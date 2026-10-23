@@ -6,7 +6,10 @@ resources:
   - ../../base
   - externalsecret-worklode-secrets.yaml
   - httproutes.yaml
+  - externalsecret-cnpg-backup-key.yaml
+  - postgres-backup.yaml
 patches:
+  - path: postgres-cluster-patch.yaml
   - patch: |-
       apiVersion: v1
       kind: Namespace
