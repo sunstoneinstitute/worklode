@@ -152,7 +152,8 @@ lode task abandon
 lode board                              # what the project page shows: past due, awaiting review, crew, open tasks
 lode project rally <project>            # the active rally and its open members
 lode show <ref>                         # any entity by id: task, doc, project
-lode search <query>                     # rank docs, tasks and skills by meaning and by exact token
+lode search <query>                     # rank docs, tasks and skills by meaning and by exact token;
+                                        # --include-drafts/-plans/-retired widen it
 lode diff <ref>                         # word diff between two versions of a rule, spec or plan
 lode task timeline <id>                 # full history: states, PRs, CI, deploys
 
