@@ -152,7 +152,7 @@ func TestGovernAndUngovern(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				return Govern(tx, task.ID, id, "manual", false)
+				return Govern(tx, task.ID, id, "manual", false, txEventID(t, tx))
 			})
 		return err
 	}
@@ -185,7 +185,7 @@ func TestGovernAndUngovern(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				return Ungovern(tx, task.ID, id)
+				return Ungovern(tx, task.ID, id, txEventID(t, tx))
 			})
 		return err
 	}
@@ -212,7 +212,7 @@ func TestGovernPin(t *testing.T) {
 	task := createTask(t, s, now, TaskInput{ProjectID: "p1", Title: "t", Kind: "feature", Priority: "medium", CreatedBy: "stig"})
 	ctx := context.Background()
 	id := ruleID(t, s, "P1", 3)
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return Govern(tx, task.ID, id, "manual", true) }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return Govern(tx, task.ID, id, "manual", true, txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
 	// Land a revision so the rule is at v2.
@@ -232,7 +232,7 @@ func TestGovernPin(t *testing.T) {
 	if len(g) != 1 || g[0].Pinned != 1 || g[0].Current != 2 || g[0].URL != "/projects/p1/rule/3/1" {
 		t.Errorf("pinned: %+v", g)
 	}
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return Govern(tx, task.ID, id, "manual", false) }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return Govern(tx, task.ID, id, "manual", false, txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
 	g, _ = s.GovernedBy(ctx, task.ID)
@@ -248,7 +248,7 @@ func govern(t *testing.T, s *Store, taskID string, number int64) {
 	t.Helper()
 	id := ruleID(t, s, "P1", number)
 	if err := s.Tx(context.Background(), func(tx *sql.Tx) error {
-		return Govern(tx, taskID, id, "manual", false)
+		return Govern(tx, taskID, id, "manual", false, txEventID(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -370,10 +370,10 @@ func TestGovernGateLeavesExistingLinkUntouched(t *testing.T) {
 	task := createTask(t, s, now, TaskInput{ProjectID: "p1", Title: "t", Kind: "feature", Priority: "medium", CreatedBy: "stig"})
 	ctx := context.Background()
 	id := ruleID(t, s, "P1", 3)
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return Govern(tx, task.ID, id, "manual", true) }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return Govern(tx, task.ID, id, "manual", true, txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return Govern(tx, task.ID, id, "gate", false) }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return Govern(tx, task.ID, id, "gate", false, txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
 	g, err := s.GovernedBy(ctx, task.ID)
@@ -412,7 +412,7 @@ func TestHasPlanGovernance(t *testing.T) {
 		}
 	}
 	check(false, "creation")
-	if err := s.Tx(context.Background(), func(tx *sql.Tx) error { return Govern(tx, task.ID, ruleID, "gate", false) }); err != nil {
+	if err := s.Tx(context.Background(), func(tx *sql.Tx) error { return Govern(tx, task.ID, ruleID, "gate", false, txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
 	check(false, "a gate link")

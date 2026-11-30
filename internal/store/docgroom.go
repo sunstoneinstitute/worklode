@@ -276,7 +276,7 @@ func WithdrawDoc(tx *sql.Tx, now time.Time, id, eventID int64) (*model.Doc, erro
 	// so every task it minted gets at least one governing link before the
 	// plan is gone to hold it to (S5).
 	if d.kind == "plan" {
-		if err := governPlanTasks(tx, id); err != nil {
+		if err := governPlanTasks(tx, id, eventID); err != nil {
 			return nil, err
 		}
 	}

@@ -240,3 +240,59 @@ func TestProjectionFailuresRoundTrip(t *testing.T) {
 		t.Fatalf("quarantine after clear = %v, %v; want empty", fails, err)
 	}
 }
+
+// TestGovernanceAndRuleWritesDirtyProject: each governance link and rule
+// write logs state_log rows DirtyProjects reads, so the projector re-renders
+// the project without any other change in it (WL-REQ-1710).
+func TestGovernanceAndRuleWritesDirtyProject(t *testing.T) {
+	s := openDocStore(t)
+	ctx := t.Context()
+	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
+	task := createTask(t, s, time.Now(), TaskInput{ProjectID: "p1", Title: "a task", Body: "b", Priority: "medium", Kind: "bug", CreatedBy: "stig"})
+	r1, r3 := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3)
+	inTx := func(f func(tx *sql.Tx, eventID int64) error) error {
+		_, _, err := s.RecordEvent(ctx, "cli", nextExt(t), "test.write", nil, f)
+		return err
+	}
+
+	for _, c := range []struct {
+		name  string
+		write func() error
+	}{
+		{"govern", func() error {
+			return inTx(func(tx *sql.Tx, ev int64) error { return Govern(tx, task.ID, r3, "manual", false, ev) })
+		}},
+		{"ungovern", func() error {
+			return inTx(func(tx *sql.Tx, ev int64) error { return Ungovern(tx, task.ID, r3, ev) })
+		}},
+		{"edit rule", func() error {
+			_, err := s.EditRule(ctx, "P1", 1, model.EditRuleInput{Heading: "One", Body: "A changed.\n"}, "stig")
+			return err
+		}},
+		{"link rules", func() error {
+			return inTx(func(tx *sql.Tx, ev int64) error { return LinkRules(tx, r1, r3, "refines", ev) })
+		}},
+		{"unlink rules", func() error {
+			return inTx(func(tx *sql.Tx, ev int64) error { return UnlinkRules(tx, r1, r3, "refines", ev) })
+		}},
+		{"supersede", func() error {
+			_, err := s.SupersedeRules(ctx, "p1", "stig", model.SupersedeInput{
+				Entries: []model.SupersedeEntry{{Old: "P1-REQ-2", New: []string{"P1-REQ-3"}}}})
+			return err
+		}},
+	} {
+		AwaitCommitHorizon(t, s)
+		_, from, err := s.DirtyProjects(ctx, 0, 1000)
+		if err != nil {
+			t.Fatalf("%s: watermark: %v", c.name, err)
+		}
+		if err := c.write(); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		AwaitCommitHorizon(t, s)
+		projects, _, err := s.DirtyProjects(ctx, from, 100)
+		if err != nil || len(projects) != 1 || projects[0] != "p1" {
+			t.Errorf("%s: dirty = %v, %v; want [p1]", c.name, projects, err)
+		}
+	}
+}

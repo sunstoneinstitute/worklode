@@ -100,12 +100,12 @@ func (s *server) patchRule(w http.ResponseWriter, r *http.Request) {
 	}
 	payload := map[string]any{"rule": r.PathValue("id"), "owner": req.Owner, "tags": req.Tags, "kind": req.Kind}
 	err := s.recordEvent(r.Context(), "cli", "rule.updated", payload,
-		func(tx *sql.Tx, _ int64) error {
+		func(tx *sql.Tx, eventID int64) error {
 			id, err := store.RuleIDByRef(tx, ref.Key, ref.Number)
 			if err != nil {
 				return err
 			}
-			return store.SetRuleMeta(tx, id, req)
+			return store.SetRuleMeta(tx, id, req, eventID)
 		})
 	if err != nil {
 		s.mapStoreErr(w, err)

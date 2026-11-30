@@ -433,10 +433,10 @@ func taskStateForTest(t *testing.T, tx *sql.Tx, id string) string {
 	return st
 }
 
-// deliveryEventID inserts an event row inside tx and returns its id.
-// Transition writes a state_log row with a NOT NULL FK to events, so
-// resolver tests need a real event id, not a zero placeholder.
-func deliveryEventID(t *testing.T, tx *sql.Tx) int64 {
+// txEventID inserts an event row inside tx and returns its id. A write that
+// logs to state_log (Transition, Govern, LinkRules) has a NOT NULL FK to
+// events, so its tests need a real event id, not a zero placeholder.
+func txEventID(t *testing.T, tx *sql.Tx) int64 {
 	t.Helper()
 	var id int64
 	if err := tx.QueryRow(
@@ -463,7 +463,7 @@ func TestResolveDeliveryFullFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	ev := deliveryEventID(t, tx)
+	ev := txEventID(t, tx)
 
 	// Not landed: no-op.
 	if _, err := ResolveDelivery(tx, now, taskID, "acme/app", ev); err != nil {
@@ -531,7 +531,7 @@ func TestResolveDeliveryOutOfOrderCatchUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	ev := deliveryEventID(t, tx)
+	ev := txEventID(t, tx)
 
 	if err := InsertTaskCommit(tx, TaskCommit{TaskID: taskID, Repo: "acme/app", SHA: "c1", Source: "pr", SeenAt: now}); err != nil {
 		t.Fatal(err)
@@ -580,7 +580,7 @@ func TestResolveDeliveryReleased(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	ev := deliveryEventID(t, tx)
+	ev := txEventID(t, tx)
 
 	if err := InsertTaskCommit(tx, TaskCommit{TaskID: taskID, Repo: "acme/app", SHA: "c1", Source: "marker", SeenAt: now}); err != nil {
 		t.Fatal(err)
@@ -614,7 +614,7 @@ func TestResolveDeliveryNeverAdvancesDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	ev := deliveryEventID(t, tx)
+	ev := txEventID(t, tx)
 	if err := InsertTaskCommit(tx, TaskCommit{TaskID: taskID, Repo: "acme/app", SHA: "c1", Source: "marker", SeenAt: now}); err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +641,7 @@ func TestResolveDeliveryReleaseIgnoredForServiceRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	ev := deliveryEventID(t, tx)
+	ev := txEventID(t, tx)
 	if err := InsertTaskCommit(tx, TaskCommit{TaskID: taskID, Repo: "acme/app", SHA: "c1", Source: "pr", SeenAt: now}); err != nil {
 		t.Fatal(err)
 	}
@@ -679,7 +679,7 @@ func TestResolveDeliveryProdIgnoredForReleaseRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	ev := deliveryEventID(t, tx)
+	ev := txEventID(t, tx)
 
 	if err := InsertTaskCommit(tx, TaskCommit{TaskID: taskID, Repo: "acme/app", SHA: "c1", Source: "pr", SeenAt: now}); err != nil {
 		t.Fatal(err)
@@ -740,7 +740,7 @@ func TestResolveDeliveryKeepsActiveLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	ev := deliveryEventID(t, tx)
+	ev := txEventID(t, tx)
 
 	if err := InsertTaskCommit(tx, TaskCommit{TaskID: taskID, Repo: "acme/app", SHA: "c1", Source: "branch_push", SeenAt: now}); err != nil {
 		t.Fatal(err)
@@ -833,7 +833,7 @@ func TestResolveDeliveryArrivalOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback() // restores the seeded ready task for the next order
-			ev := deliveryEventID(t, tx)
+			ev := txEventID(t, tx)
 			for _, name := range order {
 				if err := steps[name](tx); err != nil {
 					t.Fatalf("step %s: %v", name, err)
@@ -866,7 +866,7 @@ func TestResolveDeliveryIgnoresUnknownTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	ev := deliveryEventID(t, tx)
+	ev := txEventID(t, tx)
 	if _, err := ResolveDelivery(tx, now, "P1-999", "acme/app", ev); err != nil {
 		t.Fatalf("ResolveDelivery: %v", err)
 	}
@@ -975,7 +975,7 @@ func TestClearTaskCommitsVoidsDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	ev := deliveryEventID(t, tx)
+	ev := txEventID(t, tx)
 
 	if err := InsertTaskCommit(tx, TaskCommit{TaskID: taskID, Repo: "acme/app", SHA: "c1", Source: "pr", SeenAt: now}); err != nil {
 		t.Fatal(err)
@@ -1033,7 +1033,7 @@ func TestResolveDeliveryReportsMoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	ev := deliveryEventID(t, tx)
+	ev := txEventID(t, tx)
 
 	mustResolve := func(id string) bool {
 		t.Helper()
@@ -1096,7 +1096,7 @@ func TestResolveDeliveryLeavesCompleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	ev := deliveryEventID(t, tx)
+	ev := txEventID(t, tx)
 	if err := InsertTaskCommit(tx, TaskCommit{TaskID: taskID, Repo: "acme/app", SHA: "c1", Source: "marker", SeenAt: now}); err != nil {
 		t.Fatal(err)
 	}

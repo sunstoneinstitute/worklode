@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -176,6 +177,10 @@ func bumpRuleVersion(tx *sql.Tx, ruleID int64, heading, body, change string, eve
 		`INSERT INTO rule_versions (rule_id, version, heading, body, change) VALUES ($1, $2, $3, $4, $5)`,
 		ruleID, version, heading, body, change); err != nil {
 		return 0, fmt.Errorf("insert rule %d v%d: %w", ruleID, version, err)
+	}
+	if err := logRuleChange(tx, ruleID, eventID, map[string]string{
+		"field": "rule_version", "rule": ruleRefOf(tx, ruleID), "old": strconv.Itoa(version - 1), "new": strconv.Itoa(version)}); err != nil {
+		return 0, err
 	}
 	return version, relocateRuleThreads(tx, ruleID, version-1, version, old, body, eventID)
 }

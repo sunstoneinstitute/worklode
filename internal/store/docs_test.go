@@ -919,8 +919,15 @@ func TestDocAcceptDraftSpec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("state log: %v", err)
 	}
-	if len(entries) != 2 || !strings.Contains(entries[1].Change, `"accepted"`) {
-		t.Fatalf("state log = %+v, want a second, accepted entry", entries)
+	// The accepted rules log rule_status rows on the doc too (WL-REQ-1710).
+	var status []string
+	for _, e := range entries {
+		if strings.Contains(e.Change, `"field": "status"`) {
+			status = append(status, e.Change)
+		}
+	}
+	if len(status) != 2 || !strings.Contains(status[1], `"accepted"`) {
+		t.Fatalf("state log = %+v, want a second, accepted status entry", entries)
 	}
 }
 
@@ -1678,10 +1685,10 @@ func TestDocSectionReferrers(t *testing.T) {
 		return id
 	}
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		if err := LinkRules(tx, ruleID(tx, 4), ruleID(tx, 2), "amends"); err != nil {
+		if err := LinkRules(tx, ruleID(tx, 4), ruleID(tx, 2), "amends", txEventID(t, tx)); err != nil {
 			return err
 		}
-		if err := LinkRules(tx, ruleID(tx, 6), ruleID(tx, 1), "amends"); err != nil {
+		if err := LinkRules(tx, ruleID(tx, 6), ruleID(tx, 1), "amends", txEventID(t, tx)); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO rule_edges (from_rule, to_rule, type, source) VALUES ($1, $2, 'supersedes', 'refactor')`,

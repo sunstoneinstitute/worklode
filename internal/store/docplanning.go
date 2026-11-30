@@ -98,7 +98,7 @@ func acceptPlanDoc(tx *sql.Tx, now time.Time, id int64, d lockedDoc, actorID str
 		taskID[def.Number] = task.ID
 		fresh[def.Number] = true
 		for _, ruleID := range governing {
-			if err := Govern(tx, task.ID, ruleID, "plan", false); err != nil {
+			if err := Govern(tx, task.ID, ruleID, "plan", false, eventID); err != nil {
 				return nil, nil, fmt.Errorf("govern task %d of plan %d: %w", def.Number, id, err)
 			}
 		}

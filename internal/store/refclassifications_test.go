@@ -224,7 +224,7 @@ func TestCueTaskGovernedBy(t *testing.T) {
 		}
 	}
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		return Govern(tx, "P1-1", ruleID(t, s, "P1", 2), "manual", false)
+		return Govern(tx, "P1-1", ruleID(t, s, "P1", 2), "manual", false, txEventID(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestCueRuleRefines(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, r2, r1, "needs") }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, r2, r1, "needs", txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
 	derive("Intro.\nThis refines P1-REQ-1.\n")

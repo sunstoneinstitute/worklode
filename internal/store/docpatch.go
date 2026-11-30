@@ -375,7 +375,7 @@ func publishPatch(tx *sql.Tx, now time.Time, in DocPatchInput, d lockedDoc,
 		}
 	}
 	// A patch's own WL-REQ-171 gate covers its rule versions; they are not gated again.
-	if _, _, err := publishDocSections(tx, in.ID); err != nil {
+	if _, _, err := publishDocSections(tx, in.ID, eventID); err != nil {
 		return 0, err
 	}
 	return version, logDocChange(tx, in.ID, eventID, map[string]string{

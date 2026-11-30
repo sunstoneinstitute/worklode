@@ -290,7 +290,7 @@ func writeClassifiedEdge(tx *sql.Tx, c model.RefClassification, eventID int64) e
 	case "task":
 		if c.ToKind == "rule" {
 			ruleID, _ := strconv.ParseInt(c.ToID, 10, 64)
-			err = Govern(tx, c.FromID, ruleID, "manual", false)
+			err = Govern(tx, c.FromID, ruleID, "manual", false, classEvent)
 			mark = `UPDATE task_governed_by SET classification_id = $4 WHERE task_id = $1 AND rule_id = $2::bigint AND $3 = 'governedBy'`
 			break
 		}
@@ -300,7 +300,7 @@ func writeClassifiedEdge(tx *sql.Tx, c model.RefClassification, eventID int64) e
 	case "rule":
 		fromID, _ := strconv.ParseInt(c.FromID, 10, 64)
 		toID, _ := strconv.ParseInt(c.ToID, 10, 64)
-		err = LinkRules(tx, fromID, toID, c.Predicate)
+		err = LinkRules(tx, fromID, toID, c.Predicate, classEvent)
 		mark = `UPDATE rule_edges SET classification_id = $4 WHERE from_rule = $1::bigint AND to_rule = $2::bigint AND type = $3`
 	case "doc":
 		fromID, _ := strconv.ParseInt(c.FromID, 10, 64)

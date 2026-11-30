@@ -103,12 +103,13 @@ func (f *reconcilerFixture) governedEvents(t *testing.T, taskID string) int {
 // case.
 func (f *reconcilerFixture) govern(t *testing.T, taskID string, ruleNumber int64, source string) {
 	t.Helper()
-	if err := f.st.Tx(context.Background(), func(tx *sql.Tx) error {
+	extID := fmt.Sprintf("test-govern-%s-%d", taskID, ruleNumber)
+	if _, _, err := f.st.RecordEvent(context.Background(), "cli", extID, "task.governed", nil, func(tx *sql.Tx, eventID int64) error {
 		id, err := store.RuleIDByRef(tx, "WL", ruleNumber)
 		if err != nil {
 			return err
 		}
-		return store.Govern(tx, taskID, id, source, false)
+		return store.Govern(tx, taskID, id, source, false, eventID)
 	}); err != nil {
 		t.Fatalf("govern %s by rule %d: %v", taskID, ruleNumber, err)
 	}

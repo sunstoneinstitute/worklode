@@ -47,8 +47,9 @@ func checkRuleEdgeType(typ string) error {
 // whose reverse exists: the relation is symmetric and stored once per pair
 // (rule_edges_symmetric_once). A self edge or an unknown type is
 // ErrInvalidInput; an unknown rule id is ErrNotFound. supersedes has one
-// writer, lode rule supersede (S22, R4): LinkRules refuses it.
-func LinkRules(tx *sql.Tx, fromID, toID int64, typ string) error {
+// writer, lode rule supersede (S22, R4): LinkRules refuses it. The from
+// rule's arranging documents are logged under eventID (WL-REQ-1710).
+func LinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) error {
 	if err := checkRuleEdgeType(typ); err != nil {
 		return err
 	}
@@ -59,7 +60,10 @@ func LinkRules(tx *sql.Tx, fromID, toID int64, typ string) error {
 		return fmt.Errorf("a rule cannot relate to itself: %w", ErrInvalidInput)
 	}
 	if typ == "references" {
-		return linkReference(tx, fromID, toID)
+		if err := linkReference(tx, fromID, toID); err != nil {
+			return err
+		}
+		return logRuleEdge(tx, fromID, toID, typ, "add", eventID)
 	}
 	_, err := tx.Exec(
 		`INSERT INTO rule_edges (from_rule, to_rule, type, source) VALUES ($1, $2, $3, 'manual')`,
@@ -72,20 +76,39 @@ func LinkRules(tx *sql.Tx, fromID, toID int64, typ string) error {
 	case err != nil:
 		return fmt.Errorf("link rule %d %s %d: %w", fromID, typ, toID, err)
 	}
-	return nil
+	return logRuleEdge(tx, fromID, toID, typ, "add", eventID)
+}
+
+// logRuleEdge logs an edge write on the from rule's arranging documents, and
+// for supersedes on the to rule's too: the old rule's graph carries its
+// successor's dct:replaces.
+func logRuleEdge(tx *sql.Tx, fromID, toID int64, typ, op string, eventID int64) error {
+	change := map[string]string{"field": "edge", "op": op, "type": typ,
+		"from": ruleRefOf(tx, fromID), "to": ruleRefOf(tx, toID)}
+	if err := logRuleChange(tx, fromID, eventID, change); err != nil {
+		return err
+	}
+	if typ != "supersedes" {
+		return nil
+	}
+	return logRuleChange(tx, toID, eventID, change)
 }
 
 // UnlinkRules removes a manual edge, or reports ErrNotFound. A derived
 // edge cannot be removed by hand: it comes back on the next version anyway.
 // A refactor edge cannot be removed by hand either (S22, R4): it is undone
 // only by a later refactor. A conflictsWith edge is removed whichever
-// direction it was stored in.
-func UnlinkRules(tx *sql.Tx, fromID, toID int64, typ string) error {
+// direction it was stored in. The from rule's arranging documents are logged
+// under eventID.
+func UnlinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) error {
 	if err := checkRuleEdgeType(typ); err != nil {
 		return err
 	}
 	if typ == "references" {
-		return unlinkReference(tx, fromID, toID)
+		if err := unlinkReference(tx, fromID, toID); err != nil {
+			return err
+		}
+		return logRuleEdge(tx, fromID, toID, typ, "remove", eventID)
 	}
 	var source string
 	err := tx.QueryRow(`SELECT from_rule, to_rule, source FROM rule_edges
@@ -108,7 +131,7 @@ func UnlinkRules(tx *sql.Tx, fromID, toID int64, typ string) error {
 		fromID, toID, typ); err != nil {
 		return fmt.Errorf("unlink rule %d %s %d: %w", fromID, typ, toID, err)
 	}
-	return nil
+	return logRuleEdge(tx, fromID, toID, typ, "remove", eventID)
 }
 
 // ListDocAmendments lists the amends edges onto the rules a document

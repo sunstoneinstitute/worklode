@@ -34,7 +34,7 @@ func TestLinkRules(t *testing.T) {
 	a, b := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3)
 	ctx := context.Background()
 	link := func(from, to int64, typ string) error {
-		return s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, from, to, typ) })
+		return s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, from, to, typ, txEventID(t, tx)) })
 	}
 	if err := link(a, b, "refines"); err != nil {
 		t.Fatal(err)
@@ -62,10 +62,10 @@ func TestLinkRules(t *testing.T) {
 	if len(to.Edges) != 1 || to.Edges[0].From != "P1-REQ-1" || to.Edges[0].FromHeading != "One" {
 		t.Errorf("to side: %+v", to.Edges)
 	}
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "refines") }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "refines", txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "refines") }); !errors.Is(err, ErrNotFound) {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "refines", txEventID(t, tx)) }); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unlink absent: got %v, want ErrNotFound", err)
 	}
 }
@@ -82,7 +82,7 @@ func TestDocRuleEdges(t *testing.T) {
 		from, to int64
 		typ      string
 	}{{a, b, "refines"}, {b, c, "needs"}, {c, a, "references"}} {
-		if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, l.from, l.to, l.typ) }); err != nil {
+		if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, l.from, l.to, l.typ, txEventID(t, tx)) }); err != nil {
 			t.Fatalf("link %s: %v", l.typ, err)
 		}
 	}
@@ -120,13 +120,13 @@ func TestConflictsWithOncePerPair(t *testing.T) {
 	a, b := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3)
 	ctx := context.Background()
 	tx := func(f func(tx *sql.Tx) error) error { return s.Tx(ctx, f) }
-	if err := tx(func(tx *sql.Tx) error { return LinkRules(tx, a, b, "conflictsWith") }); err != nil {
+	if err := tx(func(tx *sql.Tx) error { return LinkRules(tx, a, b, "conflictsWith", txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx(func(tx *sql.Tx) error { return LinkRules(tx, b, a, "conflictsWith") }); !errors.Is(err, ErrEdgeExists) {
+	if err := tx(func(tx *sql.Tx) error { return LinkRules(tx, b, a, "conflictsWith", txEventID(t, tx)) }); !errors.Is(err, ErrEdgeExists) {
 		t.Fatalf("link B->A after A->B: got %v, want ErrEdgeExists", err)
 	}
-	if err := tx(func(tx *sql.Tx) error { return UnlinkRules(tx, b, a, "conflictsWith") }); err != nil {
+	if err := tx(func(tx *sql.Tx) error { return UnlinkRules(tx, b, a, "conflictsWith", txEventID(t, tx)) }); err != nil {
 		t.Fatalf("unlink B->A: %v", err)
 	}
 	var n int
@@ -147,7 +147,7 @@ func TestLinkRulesLineage(t *testing.T) {
 	a, b := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3)
 	ctx := context.Background()
 	link := func(from, to int64, typ string) error {
-		return s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, from, to, typ) })
+		return s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, from, to, typ, txEventID(t, tx)) })
 	}
 	if err := link(b, a, "wasDerivedFrom"); err != nil {
 		t.Fatal(err)
@@ -179,10 +179,10 @@ func TestLinkRulesAmends(t *testing.T) {
 	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
 	a, b := ruleID(t, s, "P1", 3), ruleID(t, s, "P1", 1)
 	ctx := context.Background()
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, a, b, "amends") }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, a, b, "amends", txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, b, a, "amendedBy") }); !errors.Is(err, ErrInvalidInput) {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, b, a, "amendedBy", txEventID(t, tx)) }); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("amendedBy via link: got %v, want ErrInvalidInput", err)
 	}
 	amended, err := s.GetRule(ctx, "P1", 1)
@@ -192,7 +192,7 @@ func TestLinkRulesAmends(t *testing.T) {
 	if len(amended.Edges) != 1 || amended.Edges[0].Type != "amends" || amended.Edges[0].From != "P1-REQ-3" || amended.Edges[0].Source != "manual" {
 		t.Errorf("amended side: %+v", amended.Edges)
 	}
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "amends") }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "amends", txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
 	if amended, err = s.GetRule(ctx, "P1", 1); err != nil {
@@ -212,7 +212,7 @@ func TestLinkRulesNeeds(t *testing.T) {
 	a, b := ruleID(t, s, "P1", 3), ruleID(t, s, "P1", 1)
 	ctx := context.Background()
 	link := func(from, to int64, typ string) error {
-		return s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, from, to, typ) })
+		return s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, from, to, typ, txEventID(t, tx)) })
 	}
 	if err := link(a, b, "needs"); err != nil {
 		t.Fatal(err)
@@ -248,7 +248,7 @@ func TestUnlinkRulesRefactor(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "supersedes") }); !errors.Is(err, ErrInvalidInput) {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "supersedes", txEventID(t, tx)) }); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("unlink refactor: got %v, want ErrInvalidInput", err)
 	}
 }
@@ -267,7 +267,7 @@ func TestUnlinkRulesDerived(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "references") }); !errors.Is(err, ErrInvalidInput) {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "references", txEventID(t, tx)) }); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("unlink derived: got %v, want ErrInvalidInput", err)
 	}
 }
@@ -302,7 +302,7 @@ func TestDerivedReferences(t *testing.T) {
 	// manual row on (from, to, type), so ON CONFLICT DO NOTHING must fire and
 	// leave the manual row's source alone rather than erroring the write.
 	self, two := ruleID(t, s, "P1", 4), ruleID(t, s, "P1", 2)
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, self, two, "references") }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, self, two, "references", txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := updateDocBody(t, s, u.ID, "---\nstatus: draft\n---\n# U\n\n## 1. Uno {#sec-1}\n\nSee P1-SPEC-1#sec-2 and P1-REQ-2.\n"); err != nil {

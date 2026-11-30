@@ -231,7 +231,7 @@ func TestRunOnceProjectsGovernedBy(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return store.Govern(tx, id, ruleID, "manual", false)
+			return store.Govern(tx, id, ruleID, "manual", false, eventID)
 		})
 	if err != nil {
 		t.Fatalf("create doc and govern: %v", err)
@@ -497,7 +497,9 @@ func TestRunOnceProjectsRules(t *testing.T) {
 	if err != nil || len(rules) != 2 {
 		t.Fatalf("rules = %+v, %v; want two", rules, err)
 	}
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return store.LinkRules(tx, rules[0].ID, rules[1].ID, "needs") }); err != nil {
+	if _, _, err := s.RecordEvent(ctx, "cli", "link-needs", "rule.linked", nil, func(tx *sql.Tx, eventID int64) error {
+		return store.LinkRules(tx, rules[0].ID, rules[1].ID, "needs", eventID)
+	}); err != nil {
 		t.Fatalf("link rules: %v", err)
 	}
 	_, _, err = s.RecordDocEvent(ctx, "accept", "cli", "doc-sec1-accept", "doc.accept", nil,

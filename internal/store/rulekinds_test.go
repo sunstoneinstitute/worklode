@@ -17,7 +17,7 @@ func setRuleKind(t *testing.T, s *Store, n int64, kind string) {
 	t.Helper()
 	id := ruleID(t, s, "P1", n)
 	if err := s.Tx(context.Background(), func(tx *sql.Tx) error {
-		return SetRuleMeta(tx, id, model.RuleMetaInput{Kind: &kind})
+		return SetRuleMeta(tx, id, model.RuleMetaInput{Kind: &kind}, txEventID(t, tx))
 	}); err != nil {
 		t.Fatalf("set rule %d kind %s: %v", n, kind, err)
 	}
@@ -50,7 +50,7 @@ func TestRuleKindSetsRefInfix(t *testing.T) {
 	}
 	bad := "obligation"
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		return SetRuleMeta(tx, ruleID(t, s, "P1", 1), model.RuleMetaInput{Kind: &bad})
+		return SetRuleMeta(tx, ruleID(t, s, "P1", 1), model.RuleMetaInput{Kind: &bad}, txEventID(t, tx))
 	}); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("unknown kind: %v, want ErrInvalidInput", err)
 	}
