@@ -56,6 +56,17 @@ func DeclaredEdges(table string) []string {
 	return out
 }
 
+// Property is the declared property IRI of the stored edge type typ in
+// table, "" when the table stores no such type.
+func Property(table, typ string) string {
+	for _, e := range EdgeTerms {
+		if e.Table == table && e.Type == typ {
+			return e.Property
+		}
+	}
+	return ""
+}
+
 // ConceptNS is the wlc: namespace of ns/concept.ttl.
 const ConceptNS = "https://worklode.io/ns/concept/"
 

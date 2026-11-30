@@ -1,8 +1,11 @@
 package store
 
 import (
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // TestProjectGraph: one read returns the project's live tasks and task edges,
@@ -112,7 +115,45 @@ func TestProjectGraphEmptyProjectHasEmptySlices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.Tasks == nil || g.TaskEdges == nil || g.Docs == nil || g.DocEdges == nil || g.Links == nil {
+	if g.Tasks == nil || g.TaskEdges == nil || g.Docs == nil || g.DocEdges == nil || g.Links == nil ||
+		g.GovernedBy == nil {
 		t.Errorf("slices must be non-nil: %+v", g)
+	}
+}
+
+// TestProjectGovernedBy: the project's stored task_governed_by rows of live
+// tasks, ordered by task then rule; a deleted task's links are left out, and
+// ProjectGraph carries the same rows.
+func TestProjectGovernedBy(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
+	governed := createTask(t, s, time.Now(), TaskInput{ProjectID: "p1", Title: "governed", Priority: "medium", Kind: "feature", CreatedBy: "stig"})
+	createTask(t, s, time.Now(), TaskInput{ProjectID: "p1", Title: "loose", Priority: "medium", Kind: "feature", CreatedBy: "stig"})
+	gone := createTask(t, s, time.Now(), TaskInput{ProjectID: "p1", Title: "gone", Priority: "medium", Kind: "feature", CreatedBy: "stig"})
+	govern(t, s, governed.ID, 3)
+	govern(t, s, governed.ID, 1)
+	govern(t, s, gone.ID, 2)
+	if err := deleteTask(t, s, gone.ID, "stig", "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []model.GraphGovernance{
+		{Task: governed.ID, RuleProject: "p1", Rule: 1},
+		{Task: governed.ID, RuleProject: "p1", Rule: 3},
+	}
+	got, err := s.ProjectGovernedBy(t.Context(), "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("ProjectGovernedBy = %+v, want %+v", got, want)
+	}
+	g, err := s.ProjectGraph(t.Context(), "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(g.GovernedBy, want) {
+		t.Errorf("ProjectGraph.GovernedBy = %+v, want %+v", g.GovernedBy, want)
 	}
 }

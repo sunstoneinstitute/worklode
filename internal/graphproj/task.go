@@ -5,6 +5,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/kg/iri"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
 
 // Reused-vocabulary IRIs (Dublin Core Terms, PROV-O, XSD, RDF). wl: terms are
@@ -22,8 +23,8 @@ const (
 )
 
 // TaskTriples projects a backbone task row, plus its outgoing and incoming
-// edges, into the triples of WL-REQ-251. It is subject-complete for the
-// task's IRI: every triple returned has S == iri.Task(t.ID), and no triple
+// edges and its stored governing links, into the triples of WL-REQ-251. It is
+// subject-complete for the task's IRI: every triple returned has S == iri.Task(t.ID), and no triple
 // with any other subject is produced — a graph rebuilt task-by-task is a
 // faithful full projection only if each task's projection stays within its
 // own subject.
@@ -43,7 +44,12 @@ const (
 // declares them owl:inverseOf: the graph store runs no reasoner, so each
 // direction must be materialised at projection time for a query to traverse
 // it.
-func TaskTriples(t model.Task, out, in []model.Edge) []Triple {
+//
+// gov holds the task's stored task_governed_by rows, each emitted as
+// wl:governedBy onto the rule's IRI in the rule's own project. Its inverse
+// wl:governs would have the rule as subject, so subject-completeness keeps it
+// out; invariants governing on read (WL-REQ-1643) are never passed in.
+func TaskTriples(t model.Task, out, in []model.Edge, gov []model.GraphGovernance) []Triple {
 	subj := iri.Task(t.ID)
 	triples := []Triple{
 		{S: subj, P: RDFType, O: IRIRef(iri.Term("Task"))},
@@ -85,6 +91,10 @@ func TaskTriples(t model.Task, out, in []model.Edge) []Triple {
 		}
 		// in childOf, in followUpTo, in duplicateOf: belong to the other task's subject,
 		// not this one — emit nothing (subject-completeness).
+	}
+
+	for _, g := range gov {
+		triples = append(triples, Triple{S: subj, P: ns.Property("task_governed_by", "governedBy"), O: IRIRef(iri.Rule(g.RuleProject, g.Rule))})
 	}
 
 	return triples

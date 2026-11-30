@@ -82,14 +82,14 @@ func TestProjectGraphReplaceRoundTrip(t *testing.T) {
 	render := func(secondState string) []byte {
 		first := testTask("WL-101", alpha, "ready")
 		second := testTask("WL-102", alpha, secondState)
-		triples := TaskTriples(first, nil, []model.Edge{dependsOn})
-		triples = append(triples, TaskTriples(second, []model.Edge{dependsOn}, nil)...)
+		triples := TaskTriples(first, nil, []model.Edge{dependsOn}, nil)
+		triples = append(triples, TaskTriples(second, []model.Edge{dependsOn}, nil, nil)...)
 		return Document(append(triples, ProjectTriples(model.Project{ID: alpha, Name: "Alpha"})...))
 	}
 
 	graphtest.PutGraph(t, base, alphaGraph, render("ready"))
 	third := testTask("WL-201", beta, "ready")
-	graphtest.PutGraph(t, base, betaGraph, Document(TaskTriples(third, nil, nil)))
+	graphtest.PutGraph(t, base, betaGraph, Document(TaskTriples(third, nil, nil, nil)))
 
 	// Re-project alpha with WL-102 merged; the PUT replaces the whole graph.
 	graphtest.PutGraph(t, base, alphaGraph, render("merged"))
@@ -136,9 +136,9 @@ func TestDependsOnPath(t *testing.T) {
 	second := model.Edge{From: "WL-3", To: "WL-2", Type: "dependsOn"}
 
 	var triples []Triple
-	triples = append(triples, TaskTriples(testTask("WL-1", project, "ready"), nil, []model.Edge{first})...)
-	triples = append(triples, TaskTriples(testTask("WL-2", project, "ready"), []model.Edge{first}, []model.Edge{second})...)
-	triples = append(triples, TaskTriples(testTask("WL-3", project, "ready"), []model.Edge{second}, nil)...)
+	triples = append(triples, TaskTriples(testTask("WL-1", project, "ready"), nil, []model.Edge{first}, nil)...)
+	triples = append(triples, TaskTriples(testTask("WL-2", project, "ready"), []model.Edge{first}, []model.Edge{second}, nil)...)
+	triples = append(triples, TaskTriples(testTask("WL-3", project, "ready"), []model.Edge{second}, nil, nil)...)
 	graphtest.PutGraph(t, base, graph, Document(triples))
 
 	rows := graphtest.Select(t, base, fmt.Sprintf(

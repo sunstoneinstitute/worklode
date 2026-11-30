@@ -127,3 +127,19 @@ func TestDeclaredEdges(t *testing.T) {
 		t.Errorf("DeclaredEdges(rule_edges) = %v, want supersedes and not supersededBy", rule)
 	}
 }
+
+// TestProperty resolves a stored edge type to its declared property, and an
+// unknown type or a type of another table to "".
+func TestProperty(t *testing.T) {
+	cases := []struct{ table, typ, want string }{
+		{"task_governed_by", "governedBy", "https://worklode.io/ns/ontology#governedBy"},
+		{"task_edges", "childOf", "http://purl.org/dc/terms/isPartOf"},
+		{"task_edges", "governedBy", ""},
+		{"task_governed_by", "nope", ""},
+	}
+	for _, c := range cases {
+		if got := ns.Property(c.table, c.typ); got != c.want {
+			t.Errorf("Property(%q, %q) = %q, want %q", c.table, c.typ, got, c.want)
+		}
+	}
+}

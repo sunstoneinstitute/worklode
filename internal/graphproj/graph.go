@@ -6,8 +6,8 @@ import (
 )
 
 // ProjectGraphTriples projects one model.ProjectGraph: every task through
-// TaskTriples, every document through DocTriples (without version pointers —
-// the graph read carries none), and one triple per document edge, one covers triple per rule a plan covers, and per
+// TaskTriples with its governing links, every document through DocTriples
+// (without version pointers — the graph read carries none), and one triple per document edge, one covers triple per rule a plan covers, and per
 // task-to-document link. A generated_by link is not emitted here because
 // DocTriples already states it as prov:wasGeneratedBy. An edge whose far end
 // is not among g.Docs names nothing this graph knows and is skipped.
@@ -18,6 +18,10 @@ func ProjectGraphTriples(g model.ProjectGraph) []Triple {
 		out[e.From] = append(out[e.From], e)
 		in[e.To] = append(in[e.To], e)
 	}
+	gov := map[string][]model.GraphGovernance{}
+	for _, l := range g.GovernedBy {
+		gov[l.Task] = append(gov[l.Task], l)
+	}
 	key := map[int64]string{}
 	for _, d := range g.Docs {
 		key[d.ID] = DocKey(d)
@@ -25,7 +29,7 @@ func ProjectGraphTriples(g model.ProjectGraph) []Triple {
 
 	var triples []Triple
 	for _, t := range g.Tasks {
-		triples = append(triples, TaskTriples(t, out[t.ID], in[t.ID])...)
+		triples = append(triples, TaskTriples(t, out[t.ID], in[t.ID], gov[t.ID])...)
 	}
 	for _, d := range g.Docs {
 		triples = append(triples, DocTriples(d, nil)...)
