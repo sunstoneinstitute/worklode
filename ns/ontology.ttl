@@ -337,12 +337,12 @@ wl:RuntimeEvent a owl:Class ;
 # Properties — intent
 # ---------------------------------------------------------------------------
 
-wl:governs a owl:ObjectProperty ;
-    skos:definition "governs the architecture of" ;
+wl:describes a owl:ObjectProperty ;
+    skos:definition "describes the architecture of" ;
     wl:layer wlc:intent ;
     rdfs:domain wl:DesignDoc ;
     rdfs:range wl:Component ;
-    rdfs:comment "This design doc governs the architecture of that component." .
+    rdfs:comment "This design doc describes the architecture of that component." .
 
 wl:governedBy a owl:ObjectProperty ;
     skos:definition "is governed by" ;
@@ -353,6 +353,15 @@ wl:governedBy a owl:ObjectProperty ;
     rdfs:domain wl:Task ;
     rdfs:range wl:Rule ;
     rdfs:comment "This task is governed by that rule: the rule's context applies to the task." .
+
+wl:governs a owl:ObjectProperty ;
+    skos:definition "governs" ;
+    wl:edgeOrigin wlc:inferred ;
+    wl:layer wlc:execution ;
+    owl:inverseOf wl:governedBy ;
+    rdfs:domain wl:Rule ;
+    rdfs:range wl:Task ;
+    rdfs:comment "Inferred from wl:governedBy, never stored (WL-REQ-1288)." .
 
 wl:deliveredBy a owl:ObjectProperty ;
     skos:definition "is delivered by" ;

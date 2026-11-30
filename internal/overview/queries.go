@@ -103,13 +103,13 @@ func acknowledgedQuery() string {
 // docGapsQuery is WL-REQ-1673's documentation gap: components with no governing
 // DesignDoc.
 //
-// Co-location assumption: the type and the wl:governs edge must be in the
+// Co-location assumption: the type and the wl:describes edge must be in the
 // same named graph (?dg). The projector writes a document's declaration as a
 // unit, so this holds; a document typed in one graph and governing from
 // another would read here as no governance at all.
 const docGapsQuery = sparqlPrefixes + `SELECT DISTINCT ?c WHERE {
   GRAPH ?g { ?c a wl:Component . }
-  FILTER NOT EXISTS { GRAPH ?dg { ?d a wl:DesignDoc ; wl:governs ?c . } }
+  FILTER NOT EXISTS { GRAPH ?dg { ?d a wl:DesignDoc ; wl:describes ?c . } }
 } ORDER BY ?c`
 
 // unmatchedQuery reads deriver 2's coverage gaps.

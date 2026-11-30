@@ -55,7 +55,7 @@ var EdgeTerms = []EdgeTerm{
 	{Table: "task_edges", Type: "dependsOn", Property: "https://worklode.io/ns/ontology#dependsOn", Inverse: "https://worklode.io/ns/ontology#blocks", Symmetric: false},
 	{Table: "task_edges", Type: "duplicateOf", Property: "https://worklode.io/ns/ontology#duplicateOf", Inverse: "", Symmetric: false},
 	{Table: "task_edges", Type: "followUpTo", Property: "https://worklode.io/ns/ontology#followUpTo", Inverse: "", Symmetric: false},
-	{Table: "task_governed_by", Type: "governedBy", Property: "https://worklode.io/ns/ontology#governedBy", Inverse: "", Symmetric: false},
+	{Table: "task_governed_by", Type: "governedBy", Property: "https://worklode.io/ns/ontology#governedBy", Inverse: "https://worklode.io/ns/ontology#governs", Symmetric: false},
 }
 
 // One constant per wlc:TaskKind member, for code that names a kind.
