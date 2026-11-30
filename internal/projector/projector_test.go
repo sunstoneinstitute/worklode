@@ -461,7 +461,8 @@ func TestRunOnceProjectsVersionGraphs(t *testing.T) {
 
 // TestRunOnceProjectsRules covers WL-REQ-247 and WL-REQ-1709: a document's
 // arranged rules project as wl:Rule nodes in its declared graph, keyed by
-// rule/<project-id>/<number>, and no section node is emitted.
+// rule/<project-id>/<number>, with their outgoing rule edges, and no section
+// node is emitted.
 func TestRunOnceProjectsRules(t *testing.T) {
 	s, p, f := newProjector(t)
 	ctx := t.Context()
@@ -492,6 +493,13 @@ func TestRunOnceProjectsRules(t *testing.T) {
 	if _, err := p.RunOnce(ctx); err != nil {
 		t.Fatalf("project the draft: %v", err)
 	}
+	rules, err := s.ListRules(ctx, store.RuleFilter{Doc: docID})
+	if err != nil || len(rules) != 2 {
+		t.Fatalf("rules = %+v, %v; want two", rules, err)
+	}
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return store.LinkRules(tx, rules[0].ID, rules[1].ID, "needs") }); err != nil {
+		t.Fatalf("link rules: %v", err)
+	}
 	_, _, err = s.RecordDocEvent(ctx, "accept", "cli", "doc-sec1-accept", "doc.accept", nil,
 		func(tx *sql.Tx, eventID int64) error {
 			_, _, aerr := store.AcceptDoc(tx, s.Now(), docID, "author", eventID)
@@ -502,10 +510,6 @@ func TestRunOnceProjectsRules(t *testing.T) {
 	}
 	if _, err := p.RunOnce(ctx); err != nil {
 		t.Fatalf("project the accepted doc: %v", err)
-	}
-	rules, err := s.ListRules(ctx, store.RuleFilter{Doc: docID})
-	if err != nil || len(rules) != 2 {
-		t.Fatalf("rules = %+v, %v; want two", rules, err)
 	}
 	declared := f.last(iri.DeclaredGraph("spec-alpha-002"))
 	if strings.Contains(declared, iri.Term("Section")) || strings.Contains(declared, iri.IDNS+"section/") {
@@ -519,7 +523,8 @@ func TestRunOnceProjectsRules(t *testing.T) {
 		rule + " <" + graphproj.RDFType + "> <" + iri.Term("Rule") + ">",
 		rule + " <" + graphproj.DCTIdentifier + "> \"" + rules[0].Ref + "\"",
 		rule + " <" + graphproj.DCTIsPartOf + "> <" + iri.Doc("spec-alpha-002") + ">",
-		rule + " <" + iri.Term("status") + "> <" + iri.Concept(rules[0].Status) + ">",
+		rule + " <" + iri.Term("status") + "> <" + iri.Concept("accepted") + ">",
+		rule + " <" + iri.Term("needs") + "> <" + iri.Rule(rules[1].Project, rules[1].Number) + ">",
 	} {
 		if !strings.Contains(declared, want) {
 			t.Errorf("declared graph missing %q\n%s", want, declared)

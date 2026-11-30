@@ -3,6 +3,7 @@ package graphproj
 import (
 	"github.com/sunstoneinstitute/worklode/internal/kg/iri"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
 
 // ProjectGraphTriples projects one model.ProjectGraph: every task through
@@ -40,23 +41,11 @@ func ProjectGraphTriples(g model.ProjectGraph) []Triple {
 		if !okF || !okT {
 			continue
 		}
-		s, o := iri.Doc(from), iri.Doc(to)
-		var p string
-		switch e.Type {
-		case "implements", "defers":
-			p = iri.Term(e.Type)
-		case "blockedBy":
-			p = iri.Term("blockedByPlan")
-		case "requires":
-			p = DCTRequires
-		case "wasDerivedFrom":
-			p = ProvWasDerivedFrom
-		default:
-			continue
+		// covers runs plan to rule (WL-REQ-247), never document to document.
+		if p := ns.Property("doc_edges", e.Type); p != "" && e.Type != "covers" {
+			triples = append(triples, Triple{S: iri.Doc(from), P: p, O: IRIRef(iri.Doc(to))})
 		}
-		triples = append(triples, Triple{S: s, P: p, O: IRIRef(o)})
 	}
-	// covers runs plan to rule (WL-REQ-247), never document to document.
 	for _, c := range g.Covers {
 		if from, ok := key[c.From]; ok {
 			triples = append(triples, Triple{S: iri.Doc(from), P: iri.Term("covers"), O: IRIRef(iri.Rule(g.Project, c.Rule))})

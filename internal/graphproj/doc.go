@@ -7,6 +7,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/kg/iri"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
 
 // Reused-vocabulary IRIs for the document projection (PROV-O, DCAT 3, DCT).
@@ -140,9 +141,11 @@ func RuleIRI(ref string, projectIDs map[string]string) string {
 // rule's arranged text (lastRevisedIn, keyed by ref; absent or 0 emits
 // nothing). No section node is emitted (WL-REQ-247).
 //
-// A rule's supersession is the successor's dct:replaces (the Rule shape,
-// WL-REQ-1705), read from each rule's incoming supersedes edges; a rule's
-// Edges are only consulted for that. projectIDs resolves the successor's ref.
+// Each outgoing edge in r.Edges projects through its ns property onto the
+// target rule's IRI; references edges come from inline_refs. An incoming
+// supersedes edge also emits the successor's dct:replaces (the Rule shape,
+// WL-REQ-1705). projectIDs resolves the far rule's ref; an unresolved one is
+// skipped.
 func RuleTriples(d model.Doc, rules []model.Rule, lastRevisedIn map[string]int, projectIDs map[string]string) []Triple {
 	var triples []Triple
 	for _, r := range rules {
@@ -159,28 +162,44 @@ func RuleTriples(d model.Doc, rules []model.Rule, lastRevisedIn map[string]int, 
 			triples = append(triples, Triple{S: subj, P: iri.Term("lastRevisedIn"), O: IRIRef(iri.DocVersion(DocKey(d), v))})
 		}
 		for _, e := range r.Edges {
-			if e.Type != "supersedes" || e.To != r.Ref {
-				continue
+			if e.From == r.Ref {
+				p := ns.Property("rule_edges", e.Type)
+				if p == "" {
+					p = ns.Property("inline_refs", e.Type)
+				}
+				if to := RuleIRI(e.To, projectIDs); p != "" && to != "" {
+					triples = append(triples, Triple{S: subj, P: p, O: IRIRef(to)})
+				}
 			}
-			if succ := RuleIRI(e.From, projectIDs); succ != "" {
-				triples = append(triples, Triple{S: succ, P: DCTReplaces, O: IRIRef(subj)})
+			if e.Type == "supersedes" && e.To == r.Ref {
+				if succ := RuleIRI(e.From, projectIDs); succ != "" {
+					triples = append(triples, Triple{S: succ, P: DCTReplaces, O: IRIRef(subj)})
+				}
 			}
 		}
 	}
 	return triples
 }
 
-// DocEdgeTriples projects d's outgoing covers and defers edges onto the rule
-// IRIs they name (WL-REQ-1709). An edge naming no rule, or a rule whose
-// project key projectIDs does not know, is skipped.
+// DocEdgeTriples projects d's outgoing edges through their ns properties
+// (WL-REQ-1709). An edge naming a rule projects onto the rule's IRI, skipped
+// when projectIDs does not know its project key. Any other edge but covers
+// projects onto the target document's IRI. An external edge projects nothing.
 func DocEdgeTriples(d model.Doc, out []model.DocEdge, projectIDs map[string]string) []Triple {
+	subj := iri.Doc(DocKey(d))
 	var triples []Triple
 	for _, e := range out {
-		if e.Type != "covers" && e.Type != "defers" {
-			continue
+		p := ns.Property("doc_edges", e.Type)
+		var o string
+		switch {
+		case p == "":
+		case e.ToRule != "":
+			o = RuleIRI(e.ToRule, projectIDs)
+		case e.ToDoc != 0 && e.Type != "covers":
+			o = iri.Doc(iri.DocKey(e.ToKind, e.ToProject, e.ToNumber))
 		}
-		if rule := RuleIRI(e.ToRule, projectIDs); rule != "" {
-			triples = append(triples, Triple{S: iri.Doc(DocKey(d)), P: iri.Term(e.Type), O: IRIRef(rule)})
+		if o != "" {
+			triples = append(triples, Triple{S: subj, P: p, O: IRIRef(o)})
 		}
 	}
 	return triples

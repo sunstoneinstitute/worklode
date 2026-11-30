@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,6 +67,47 @@ func TestLinkRules(t *testing.T) {
 	}
 	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "refines") }); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unlink absent: got %v, want ErrNotFound", err)
+	}
+}
+
+// TestDocRuleEdges: one read gives every rule of a document the edges
+// GetRule gives it, an edge to a rule of another document included.
+func TestDocRuleEdges(t *testing.T) {
+	s := openDocStore(t)
+	d := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
+	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "u", Body: "---\nstatus: draft\n---\n# U\n\n## 1. Uno {#sec-1}\n\nX.\n", CreatedBy: "stig"})
+	a, b, c := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3), ruleID(t, s, "P1", 4)
+	ctx := context.Background()
+	for _, l := range []struct {
+		from, to int64
+		typ      string
+	}{{a, b, "refines"}, {b, c, "needs"}, {c, a, "references"}} {
+		if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, l.from, l.to, l.typ) }); err != nil {
+			t.Fatalf("link %s: %v", l.typ, err)
+		}
+	}
+	got, err := s.DocRuleEdges(ctx, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sorted := func(es []model.RuleEdge) []model.RuleEdge {
+		es = slices.Clone(es)
+		slices.SortFunc(es, func(x, y model.RuleEdge) int {
+			return strings.Compare(x.Type+x.From+x.To, y.Type+y.From+y.To)
+		})
+		return es
+	}
+	for _, n := range []int64{1, 2, 3} {
+		r, err := s.GetRule(ctx, "P1", n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want, have := sorted(r.Edges), sorted(got[r.Ref]); !reflect.DeepEqual(want, have) && len(want)+len(have) > 0 {
+			t.Errorf("%s: DocRuleEdges = %+v, GetRule = %+v", r.Ref, have, want)
+		}
+	}
+	if len(got["P1-REQ-1"]) != 2 || len(got["P1-REQ-3"]) != 2 {
+		t.Errorf("edges = %+v; want two on each linked rule", got)
 	}
 }
 

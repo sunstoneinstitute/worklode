@@ -73,15 +73,8 @@ func TaskTriples(t model.Task, out, in []model.Edge, gov []model.GraphGovernance
 	}
 
 	for _, e := range out {
-		switch e.Type {
-		case "childOf":
-			triples = append(triples, Triple{S: subj, P: DCTIsPartOf, O: IRIRef(iri.Task(e.To))})
-		case "dependsOn":
-			triples = append(triples, Triple{S: subj, P: iri.Term("dependsOn"), O: IRIRef(iri.Task(e.To))})
-		case "followUpTo":
-			triples = append(triples, Triple{S: subj, P: iri.Term("followUpTo"), O: IRIRef(iri.Task(e.To))})
-		case "duplicateOf":
-			triples = append(triples, Triple{S: subj, P: iri.Term("duplicateOf"), O: IRIRef(iri.Task(e.To))})
+		if p := ns.Property("task_edges", e.Type); p != "" {
+			triples = append(triples, Triple{S: subj, P: p, O: IRIRef(iri.Task(e.To))})
 		}
 	}
 
