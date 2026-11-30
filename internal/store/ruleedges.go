@@ -140,22 +140,24 @@ func (s *Store) ListDocAmendments(ctx context.Context, docID int64) ([]model.Doc
 // headings, outgoing first, then by type and the other rule's number. A
 // references edge is a rule-to-rule inline_refs row at the referring rule's
 // current version (WL-REQ-1852), one per pair whichever fields name it.
-const ruleEdgesSQL = `WITH ids(id) AS (SELECT $1::bigint),` + ruleEdgesOfIDs
+const ruleEdgesSQL = `WITH ids(a) AS (SELECT ARRAY[$1::bigint]),` + ruleEdgesOfIDs
 
 // docRuleEdgesSQL is ruleEdgesSQL over every rule a document arranges: an
 // edge between two of its rules is one row.
-const docRuleEdgesSQL = `WITH ids(id) AS (SELECT rule_id FROM doc_rules WHERE doc_id = $1),` + ruleEdgesOfIDs
+const docRuleEdgesSQL = `WITH ids(a) AS (SELECT array_agg(rule_id) FROM doc_rules WHERE doc_id = $1 AND rule_id IS NOT NULL),` + ruleEdgesOfIDs
 
-// ruleEdgesOfIDs is the body of ruleEdgesSQL over the rule ids in ids(id).
+// ruleEdgesOfIDs is the body of ruleEdgesSQL over the rule id array in
+// ids(a). The predicates stay scalar-array (= ANY), which the planner can
+// answer from the from/to indexes; an OR of IN-sublinks it cannot.
 const ruleEdgesOfIDs = `
 e AS (
     SELECT from_rule, to_rule, type, source, created_at FROM rule_edges
-     WHERE from_rule IN (SELECT id FROM ids) OR to_rule IN (SELECT id FROM ids)
+     WHERE from_rule = ANY((SELECT a FROM ids)::bigint[]) OR to_rule = ANY((SELECT a FROM ids)::bigint[])
     UNION ALL
     SELECT r.id, i.to_id::bigint, 'references', max(i.source), min(i.created_at)
       FROM inline_refs i JOIN rules r ON r.id::text = i.from_id AND r.version = i.from_version
      WHERE i.from_kind = 'rule' AND i.to_kind = 'rule'
-       AND (i.from_id IN (SELECT id::text FROM ids) OR i.to_id IN (SELECT id::text FROM ids))
+       AND (i.from_id = ANY((SELECT a FROM ids)::text[]) OR i.to_id = ANY((SELECT a FROM ids)::text[]))
      GROUP BY r.id, i.to_id
 )
 SELECT e.type, e.source, e.created_at,
@@ -168,7 +170,7 @@ SELECT e.type, e.source, e.created_at,
   JOIN rules ct ON ct.id = e.to_rule
   JOIN projects pt ON pt.id = ct.project_id
   JOIN rule_versions vt ON vt.rule_id = ct.id AND vt.version = ct.version
- ORDER BY (e.from_rule IN (SELECT id FROM ids)) DESC, e.type, ct.number, cf.number`
+ ORDER BY (e.from_rule = ANY((SELECT a FROM ids)::bigint[])) DESC, e.type, ct.number, cf.number`
 
 // DocRuleEdges reads the edges in and out of every rule docID arranges, in
 // one query, keyed by rule ref: an edge is listed under each of its ends.
