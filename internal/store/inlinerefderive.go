@@ -236,7 +236,7 @@ func DeriveNode(tx *sql.Tx, now time.Time, project string, kind model.NodeKind, 
 			}
 		}
 	}
-	if err := pruneClassifiedEdges(tx, kind, id, fields[len(fields)-1].version); err != nil {
+	if err := pruneClassifiedEdges(tx, kind, id, fields[len(fields)-1].version, eventID); err != nil {
 		return node, err
 	}
 	after, err := listInlineRefs(ctx, tx, kind, id, "out")

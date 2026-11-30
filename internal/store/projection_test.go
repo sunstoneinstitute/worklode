@@ -280,6 +280,17 @@ func TestGovernanceAndRuleWritesDirtyProject(t *testing.T) {
 				Entries: []model.SupersedeEntry{{Old: "P1-REQ-2", New: []string{"P1-REQ-3"}}}})
 			return err
 		}},
+		{"derive classifies governedBy", func() error {
+			return inTx(func(tx *sql.Tx, ev int64) error { return deriveTaskBody(tx, task.ID, "Governed by P1-REQ-1.\n", ev) })
+		}},
+		{"derive prunes governedBy", func() error {
+			var n int
+			if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM task_governed_by
+			    WHERE task_id = $1 AND rule_id = $2 AND classification_id IS NOT NULL`, task.ID, r1).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("classified link before prune = %d, %v; want 1", n, err)
+			}
+			return inTx(func(tx *sql.Tx, ev int64) error { return deriveTaskBody(tx, task.ID, "Nothing.\n", ev) })
+		}},
 	} {
 		AwaitCommitHorizon(t, s)
 		_, from, err := s.DirtyProjects(ctx, 0, 1000)
@@ -295,4 +306,14 @@ func TestGovernanceAndRuleWritesDirtyProject(t *testing.T) {
 			t.Errorf("%s: dirty = %v, %v; want [p1]", c.name, projects, err)
 		}
 	}
+}
+
+// deriveTaskBody sets a task's body and runs DeriveNode on it, the
+// `lode ref derive` path.
+func deriveTaskBody(tx *sql.Tx, taskID, body string, eventID int64) error {
+	if _, err := tx.Exec(`UPDATE tasks SET body = $2 WHERE id = $1`, taskID, body); err != nil {
+		return err
+	}
+	_, err := DeriveNode(tx, time.Now(), "p1", "task", taskID, eventID)
+	return err
 }
