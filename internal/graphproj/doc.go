@@ -184,7 +184,8 @@ func RuleTriples(d model.Doc, rules []model.Rule, lastRevisedIn map[string]int, 
 // DocEdgeTriples projects d's outgoing edges through their ns properties
 // (WL-REQ-1709). An edge naming a rule projects onto the rule's IRI, skipped
 // when projectIDs does not know its project key. Any other edge but covers
-// projects onto the target document's IRI. An external edge projects nothing.
+// projects onto the target document's IRI, unless that document is deleted.
+// An external edge projects nothing.
 func DocEdgeTriples(d model.Doc, out []model.DocEdge, projectIDs map[string]string) []Triple {
 	subj := iri.Doc(DocKey(d))
 	var triples []Triple
@@ -195,7 +196,7 @@ func DocEdgeTriples(d model.Doc, out []model.DocEdge, projectIDs map[string]stri
 		case p == "":
 		case e.ToRule != "":
 			o = RuleIRI(e.ToRule, projectIDs)
-		case e.ToDoc != 0 && e.Type != "covers":
+		case e.ToDoc != 0 && e.Type != "covers" && !e.ToDeleted:
 			o = iri.Doc(iri.DocKey(e.ToKind, e.ToProject, e.ToNumber))
 		}
 		if o != "" {

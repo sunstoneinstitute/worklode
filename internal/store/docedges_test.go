@@ -801,6 +801,44 @@ func TestDocResolveRefNumberPrefixIsNotANumber(t *testing.T) {
 
 // --- editorial lifecycle (WL-REQ-167, WL-REQ-170) ---------------------------------------
 
+// TestListDocEdgesFlagsDeletedTarget: an outgoing edge to a tombstoned
+// document stays listed and carries ToDeleted, so the graph projection can skip
+// it (WL-REQ-1709).
+func TestListDocEdgesFlagsDeletedTarget(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	spec := mustCreateDoc(t, s, DocInput{
+		Project: "p1", Kind: "spec", Number: 25,
+		Slug: "025-documents-in-the-backbone", Body: specBody, CreatedBy: "stig",
+	})
+	plan := mustCreateDoc(t, s, DocInput{
+		Project: "p1", Kind: "plan",
+		Slug: "025-documents-in-the-backbone-2", Body: planBody, CreatedBy: "stig",
+	})
+	deleted := func() bool {
+		out, _, err := s.ListDocEdges(t.Context(), plan.ID)
+		if err != nil {
+			t.Fatalf("ListDocEdges: %v", err)
+		}
+		for _, e := range out {
+			if e.ToDoc == spec.ID {
+				return e.ToDeleted
+			}
+		}
+		t.Fatalf("no edge to spec in %+v", out)
+		return false
+	}
+	if deleted() {
+		t.Fatal("ToDeleted = true before the spec is deleted")
+	}
+	if err := deleteDoc(t, s, spec.ID, "stig", "noise"); err != nil {
+		t.Fatalf("DeleteDoc: %v", err)
+	}
+	if !deleted() {
+		t.Error("ToDeleted = false after the spec is deleted")
+	}
+}
+
 // TestDocListEdgesBothDirections: the same row is read forward out of the
 // document that declared it and backward into the document it names, where it
 // carries its inverse spelling and points back at the other end (WL-REQ-168).

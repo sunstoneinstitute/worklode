@@ -190,9 +190,10 @@ func TestDocEdgeTriples(t *testing.T) {
 		{Type: "covers", ToRule: "AL-REQ-12"},
 		{Type: "defers", ToRule: "AL-REQ-13"},
 		{Type: "requires", ToDoc: 9, ToKind: "spec", ToProject: "alpha", ToNumber: 25},
-		{Type: "covers", ToRule: "ZZ-REQ-1"},                                         // unknown project key: skipped
-		{Type: "covers", ToDoc: 9, ToKind: "spec", ToProject: "alpha", ToNumber: 25}, // covers names a rule only
-		{Type: "requires", ToExternal: "https://example.com"},                        // external: skipped
+		{Type: "covers", ToRule: "ZZ-REQ-1"},                                                             // unknown project key: skipped
+		{Type: "covers", ToDoc: 9, ToKind: "spec", ToProject: "alpha", ToNumber: 25},                     // covers names a rule only
+		{Type: "requires", ToExternal: "https://example.com"},                                            // external: skipped
+		{Type: "requires", ToDoc: 10, ToKind: "spec", ToProject: "alpha", ToNumber: 26, ToDeleted: true}, // deleted far doc: skipped
 	}
 	doc := string(Document(DocEdgeTriples(d, out, map[string]string{"AL": "alpha"})))
 	plan := "<" + iri.Doc("plan-alpha-004") + ">"

@@ -10625,6 +10625,7 @@ export interface components {
             from_anchor?: string;
             owner?: string;
             to_anchor?: string;
+            to_deleted?: boolean;
             /** Format: int64 */
             to_doc?: number;
             to_external?: string;

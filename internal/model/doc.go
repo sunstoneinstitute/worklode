@@ -274,7 +274,8 @@ type DocEdge struct {
 	Owner      string `json:"owner,omitempty"`
 	ToRule     string `json:"to_rule,omitempty"`
 	ToTitle    string `json:"to_title,omitempty"`
-	ToKey      string `json:"to_key,omitempty"` // the far end's project key
+	ToKey      string `json:"to_key,omitempty"`     // the far end's project key
+	ToDeleted  bool   `json:"to_deleted,omitempty"` // the far document is tombstoned
 }
 
 // ToRef is the far end's ref ("WL-SPEC-25"), "" on an unresolved edge.

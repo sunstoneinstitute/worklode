@@ -1056,7 +1056,8 @@ var docEdgeInverse = map[string]string{
 //
 // Inbound edges from a tombstoned document are not listed: hiding a document
 // hides the edges leaving it. Outbound edges are unfiltered — they are this
-// document's own view, and a deleted target is still resolvable by id.
+// document's own view, and a deleted target is still resolvable by id. Such
+// an edge carries ToDeleted so a projection can skip it.
 //
 // Both lists are fully ordered, so a caller may compare them as sequences.
 func (s *Store) ListDocEdges(ctx context.Context, docID int64) (out, in []model.DocEdge, err error) {
@@ -1065,7 +1066,8 @@ func (s *Store) ListDocEdges(ctx context.Context, docID int64) (out, in []model.
 		        coalesce(e.to_anchor, ra.anchor, ''), coalesce(e.to_external,''),
 		        coalesce(d.project_id,''), coalesce(d.slug,''), coalesce(d.kind,''),
 		        coalesce(d.number,0), coalesce(d.status,''), coalesce(`+docRefSQL("op", "od")+`, od.slug, e.owner_external, ''),
-		        coalesce(`+ruleRefSQL("rp", "r")+`, ''), coalesce(d.title,''), coalesce(dp.key,'')
+		        coalesce(`+ruleRefSQL("rp", "r")+`, ''), coalesce(d.title,''), coalesce(dp.key,''),
+		        d.deleted_at IS NOT NULL
 		   FROM doc_edges e
 		   LEFT JOIN rules r ON r.id = e.to_rule
 		   LEFT JOIN projects rp ON rp.id = r.project_id
@@ -1100,7 +1102,7 @@ func (s *Store) ListDocEdges(ctx context.Context, docID int64) (out, in []model.
 	inRows, err := s.db.QueryContext(ctx,
 		`SELECT DISTINCT e.type, coalesce(e.to_anchor,''), e.from_doc, coalesce(e.from_anchor,''), '',
 		        d.project_id, d.slug, d.kind, coalesce(d.number,0), d.status,
-		        coalesce(`+docRefSQL("op", "od")+`, od.slug, e.owner_external, ''), '', d.title, dp.key
+		        coalesce(`+docRefSQL("op", "od")+`, od.slug, e.owner_external, ''), '', d.title, dp.key, false
 		   FROM (SELECT type, from_doc, from_anchor, to_anchor, owner_doc, owner_external
 		           FROM doc_edges WHERE to_doc = $1
 		         UNION ALL
@@ -1132,8 +1134,8 @@ func (s *Store) ListDocEdges(ctx context.Context, docID int64) (out, in []model.
 
 // scanDocEdges drains a query selecting the DocEdge columns in order: the
 // five stored ones, the joined far end's project, slug, kind, number and
-// status, the defers owner, the rule ref, then the far end's title and
-// project key.
+// status, the defers owner, the rule ref, then the far end's title,
+// project key and whether it is tombstoned.
 func scanDocEdges(rows *sql.Rows) ([]model.DocEdge, error) {
 	defer rows.Close()
 	var out []model.DocEdge
@@ -1141,7 +1143,7 @@ func scanDocEdges(rows *sql.Rows) ([]model.DocEdge, error) {
 		var e model.DocEdge
 		if err := rows.Scan(&e.Type, &e.FromAnchor, &e.ToDoc, &e.ToAnchor, &e.ToExternal,
 			&e.ToProject, &e.ToSlug, &e.ToKind, &e.ToNumber, &e.ToStatus,
-			&e.Owner, &e.ToRule, &e.ToTitle, &e.ToKey); err != nil {
+			&e.Owner, &e.ToRule, &e.ToTitle, &e.ToKey, &e.ToDeleted); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
