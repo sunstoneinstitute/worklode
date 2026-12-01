@@ -190,7 +190,7 @@ func newDocAddCmd() *cobra.Command {
 	cmd.Flags().IntVar(&number, "number", 0,
 		"corpus number (omit to auto-assign the next free one; an explicit value is a rare reservation)")
 	cmd.Flags().StringVar(&owner, "owner", "", "actor id to own the document (default: yourself)")
-	cmd.Flags().StringVar(&file, "file", "", `markdown source file, frontmatter included ("-" for stdin) (required)`)
+	cmd.Flags().StringVar(&file, "file", "", `markdown source file, optionally opening with a header ("-" for stdin) (required)`)
 	cmd.Flags().BoolVar(&updateAnchors, "update-section-anchors", false,
 		"rewrite the body's section numbers and {#sec-N} anchors to agree with the heading structure")
 	cmd.MarkFlagRequired("kind")

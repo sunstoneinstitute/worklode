@@ -1,9 +1,14 @@
 ---
 name: writing-docs
-description: Use when creating or editing a Worklode spec, rule or plan, or editing ns/*.ttl — "write a new spec", "add a plan", "lode doc add", "what goes in the frontmatter", "covers vs implements", "NO-SPEC", "renumber the sections", "add a rule", "lode rule add", "arrange rules", "edit a rule", "governedBy", "amend a spec", "supersede a rule", "{#sec-N} anchors", "add a wl: property", "SKOS concept", "is spec NNN implemented" — and for the spec/plan/task model (design tasks, minted tasks, why groupings are queries not rows). For splitting one spec across a numbered plan series, use lode:splitting-specs-into-plans instead.
+description: Use when creating or editing a Worklode spec, rule, plan or task, or editing ns/*.ttl — "write a new spec", "add a plan", "lode doc add", "file a task", "lode task add", "task body", "lode task edit", "what goes in the frontmatter", "covers vs implements", "NO-SPEC", "renumber the sections", "add a rule", "lode rule add", "arrange rules", "edit a rule", "governedBy", "amend a spec", "supersede a rule", "{#sec-N} anchors", "add a wl: property", "SKOS concept", "is spec NNN implemented" — and for the spec/plan/task model (design tasks, minted tasks, why groupings are queries not rows). For splitting one spec across a numbered plan series, use lode:splitting-specs-into-plans instead.
 ---
 
-# Authoring specs and plans
+# Authoring specs, plans, rules and tasks
+
+**Load the `lode:writing-style` skill before you write any prose.** That
+covers rule bodies, spec text, plan prose and task bodies. This skill covers
+the Worklode model and commands. `lode:writing-style` covers how the text
+reads: plain words, and structure instead of walls of text.
 
 Documents live in the Postgres backbone, not in the git tree — no
 `docs/specs/`, no `docs/plans/`, no file to open, no pre-commit hook.
@@ -22,7 +27,8 @@ lineage and refactor maps, read the `lode:worklode` skill's
 
 ## Where a document lives, and how it gets there
 
-Draft the markdown — frontmatter included — in a scratch file, then:
+Draft the markdown in a scratch file, with an optional header (see "Metadata
+and edges live in rows"), then:
 
 ```bash
 lode doc lint <file>                                # local lint: anchors, plan ## Tasks
@@ -53,9 +59,8 @@ it once the command above succeeds. `lode doc edit` replaces a draft's body,
 and a plan's at any status (plans are edited in place — WL-REQ-172). On an
 accepted spec it is WL-REQ-171's in-place amendment, and the server
 gates it mechanically: an edit that changes a `wl:`/`wlc:` term, a code
-span or fenced block, an acceptance-criteria section, the frontmatter
-`requires` list, or a section that open work already points at is
-refused, naming the rule. That edit goes through `lode doc revise` instead:
+span or fenced block, an acceptance-criteria section, or a section that open
+work already points at is refused, naming the rule. That edit goes through `lode doc revise` instead:
 open a candidate, edit it, `--accept` to land it or `--discard` to drop it.
 An amendment that passes the gates needs `--note` saying what changed and
 why, or `--substantive`, which asks the document's reviewers again and marks
@@ -233,42 +238,48 @@ an ADR. Existing ADR references remain valid. Preserve accepted section
 anchors even though the rule has its own identity. Removing prose alone does
 not redirect task governance.
 
-## Frontmatter is mandatory
+## Metadata and edges live in rows
 
-**Every document you create starts with YAML frontmatter — no exceptions.**
-A spec needs `status` and, once accepted, `issued`. A plan needs `status`
-and `covers` — requirement refs, document/section references, or
-whole-document references selecting the requirements it builds, each a
-plain reference: a `covers` edge always means the plan builds the whole
-requirement, no levels — or
-`covers: NO-SPEC` (WL-REQ-200, valid only here) when nothing governs
-it, never omitted, since an absent `covers` reads as a forgotten one. See
-`lode:splitting-specs-into-plans` for the cases that used to be expressed
-with a coverage level: splitting a rule the plan only partly builds,
-invariants, definitions and principles.
+A stored body carries no YAML header (WL-REQ-168). A document's metadata is
+`docs` columns, and its edges are `doc_edges` rows owned by the document.
+`lode doc show <ref> --json` returns both.
 
-Keys are ontology property local names (WL-SPEC-77, WL-SPEC-78, WL-SPEC-79), not a second
-vocabulary — a key with no term behind it means the ontology is missing one,
-not that you should invent one. Order them lifecycle → `covers` → `defers` →
-dependency → amendment → supersession:
+**A header is transport, read once.** `lode doc add` accepts an optional
+header at the top of the input file, and `lode doc import` requires one. The
+create path turns it into rows and stores the body without it. Every later
+body write (`lode doc edit --file`, `lode doc revise --file`) refuses a body
+that opens with a header. After creation, change metadata with `lode doc edit
+<ref> --title` or `--issued`, and edges with `lode doc link` and `lode doc
+unlink`.
 
-| Key | On | Meaning |
-|---|---|---|
-| `status` | spec | `draft`, `accepted`, or `superseded` (`proposed` is retired — a document under review stays `draft`) |
-| `issued` | spec | `YYYY-MM-DD` of first publication |
-| `covers` | plan | scalar or list of requirement refs (`WL-REQ-<n>`), spec-section references, or whole-document references this plan undertakes to build in full; a section or document entry skips invariants, definitions and principles, a direct ref to one is refused; `coverage:`/`fullCoverageWith:` are refused |
-| `implements` | plan | retired spelling of `covers`; still parses, reported as retired. A document carrying both is an error |
-| `defers` | plan | list of `{spec, to}`: a section this plan hands off, and the document expected to cover it (WL-REQ-204) |
-| `requires` | any | list of references; plain dependency, no ordering semantics |
-| `blockedBy` | plan | list of plans whose whole execution runs before this one's (WL-REQ-169), declared on the later plan |
-| `isRequiredBy`, `blocks` | none | inverse spellings, not keys: a header carrying one is refused, naming `requires` or `blockedBy` (WL-REQ-1288) |
-| `wasDerivedFrom` | spec | scalar reference (provenance) |
-| `amends`, `amendedBy`, `replaces`, `isReplacedBy` | none | not keys: a header carrying one is refused. Amendment and supersession are rule edges, see below |
-| `artifact` | any | catalog address(es) (`bigquery://…`, `gs://…`) this document is verified by (WL-RULE-121); declares additively |
+**A plan always declares its coverage.** Give it `covers` edges to the
+requirements it builds, or `covers: NO-SPEC` (WL-REQ-200) when nothing governs
+it. An absent `covers` reads as a forgotten one. Each entry is a plain
+reference: a `covers` edge means the plan builds the whole requirement, with
+no levels. See `lode:splitting-specs-into-plans` for the cases that used to
+be expressed with a coverage level: splitting a rule the plan only partly
+builds, invariants, definitions and principles.
 
-A retired `task` key once named the lode task a plan's execution hung off; it
-still parses (plan bodies are stored verbatim) but nothing reads it — find a
-plan's minted tasks with `lode task list --plan <plan>`.
+Header keys are ontology property local names (WL-SPEC-77, WL-SPEC-78,
+WL-SPEC-79). A key with no term behind it means the ontology is missing one,
+so do not invent one. An unknown key is an error.
+
+| Key | On | Meaning | After creation |
+|---|---|---|---|
+| `status` | spec, plan | ignored by `lode doc add`, which creates every document as `draft`. Only `lode doc import` reads it, and takes `draft`, `accepted`, `stale` (plan), `superseded` (spec), `withdrawn` or `executed` (plan). `proposed` is retired: a document under review stays `draft` | `lode doc submit`, `accept` |
+| `issued` | spec | `YYYY-MM-DD` of first publication | `lode doc edit --issued` |
+| `covers` | plan | scalar or list of requirement refs (`WL-REQ-<n>`), spec-section references, or whole-document references this plan builds in full; a section or document entry skips invariants, definitions and principles, a direct ref to one is refused; `coverage:`/`fullCoverageWith:` are refused | `lode doc link --covers` |
+| `implements` | plan | retired spelling of `covers`; still parses, reported as retired. A header carrying both is an error | none |
+| `defers` | plan | list of `{spec, to}`: a section this plan hands off, and the document expected to cover it (WL-REQ-204) | `lode doc link --defers --owner` |
+| `requires` | any | list of references; plain dependency, no ordering semantics | `lode doc link --requires` |
+| `blockedBy` | plan | list of plans whose whole execution runs before this one's (WL-REQ-169), declared on the later plan | `lode doc link --blocked-by` |
+| `wasDerivedFrom` | spec | scalar reference (provenance) | `lode doc link --derived-from` |
+| `artifact` | any | catalog address(es) (`bigquery://…`, `gs://…`) this document is verified by (WL-RULE-121); declares additively | none |
+| `isRequiredBy`, `blocks` | none | inverse spellings, refused, naming `requires` or `blockedBy` (WL-REQ-1288) | none |
+| `amends`, `amendedBy`, `replaces`, `isReplacedBy` | none | refused. Amendment and supersession are rule edges, see below | `lode rule link`, `lode rule supersede` |
+
+A retired `task` key still parses but nothing reads it. Find a plan's minted
+tasks with `lode task list --plan <plan>`.
 
 ## References resolve by slug, not filename
 
@@ -337,6 +348,78 @@ supersedes every document whose rules are all withdrawn and superseded by
 rules it arranges. `lode doc list --bare-superseded` lists withdrawn rules
 with no successor.
 
+## Filing a task
+
+A free-standing task is one filed with `lode task add`, outside a plan.
+Filing one takes five steps: check for a duplicate, pick the kind, fill the
+gap that kind needs, link the governing rules, then write the body. The
+`/lode:add` command walks a person through the same steps interactively.
+
+**Check for a duplicate first.** Run `lode task list --kind <kind>` and
+`lode search <the problem>`. If an open task already covers the problem,
+point at it rather than filing a near-duplicate. Mark a duplicate that slipped
+through with `lode task duplicate`.
+
+**Pick the kind.** Infer it from the problem. Ask only when it fits two kinds.
+
+| Kind | Use when |
+|---|---|
+| `bug` | something is broken |
+| `feature` | something new is built |
+| `chore` | repetitive upkeep |
+| `design` | writing or revising a spec or other design document |
+| `review` | reviewing a submitted document or change |
+| `spike` | an open question to answer before building |
+| `decision` | a posed question whose answer is recorded on the task |
+| `rally` | no work of its own, only `dependsOn` edges to tasks that already exist |
+
+A `rally` is assembled by hand, as the `lode:worklode` skill's "Rally"
+section shows. Plans never mint `review`, `spike` or `rally` tasks (see
+Declaring a plan's tasks).
+
+**Fill the gap the kind needs.** Each kind has one thing a task is much weaker
+without:
+
+- **bug:** how to reproduce it: what was run, what happened, what was
+  expected. A bug with no repro is still worth filing. Say in the body that
+  the repro is missing, so whoever picks it up finds one first.
+- **feature:** the rules that govern it. Find them with `lode search` or
+  `lode rule list --doc <spec-ref>`. If no spec covers non-trivial work, say so
+  and file a `design` task for the spec instead of, or as well as, the feature.
+- **chore:** whether it can be automated away. One line in the body on what
+  would remove the need to repeat it.
+- Other kinds need nothing extra.
+
+**Link the governing rules.** Pass `--governed-by <rule-ref>` once per rule on
+`lode task add`, or add one later with `lode task govern`. The link is what
+puts the rule in front of whoever claims the task. A rule named only in the
+body creates no link. Accepted invariants govern every task in their project
+without a link.
+
+**Write the body.** Open with what the task is about, then one labelled
+block per subject (`**Repro**`, `**Done when**`).
+Name the files, the test that proves it, and the rules by ref. Other useful
+flags are `--priority`, `--parent`, `--follow-up-to` (spun out of another
+task) and `--concern` (`completeness`, `performance`, `usability`,
+`security`).
+
+```bash
+lode task add --title "<title>" --kind <kind> --governed-by <rule-ref> --body-file - --json <<'BODY'
+<body>
+BODY
+```
+
+**Change a task later.** Use `lode task edit <id>` with `--title`,
+`--body-file`, `--kind`, `--priority` or `--concern`. Whether to re-body
+depends on task state:
+
+- **Open (`ready`, `in_progress`, `in_review`):** re-body it when its scope or
+  approach changes. Someone is about to work from the text.
+- **Closed (`merged`, `completed`, `deployed_dev`, `deployed_prod`,
+  `released`, `abandoned`):** leave it. A finished task is execution fact, and
+  a title naming the wrong migration number is history, not an error to
+  correct.
+
 ## Declaring a plan's tasks
 
 A plan's `covers` names requirement refs (`WL-REQ-<n>`). Spec sections and
@@ -370,7 +453,7 @@ Prose: files to touch, the test that proves it. Then optional `- [ ]` steps.
 
 | Key | Required | Default | Values |
 |---|---|---|---|
-| `kind` | yes | — | `feature`, `bug`, `chore`, `design` — never `review`/`spike`, which plans don't mint |
+| `kind` | yes | — | `feature`, `bug`, `chore`, `design`, `decision` — never `review`, `spike` or `rally`, which plans don't mint |
 | `priority` | no | `medium` | `critical`, `high`, `medium`, `low` |
 | `skills` | no | none | skill-registry names; `plugin:skill` is the registry's identity, a bare name resolves while it names one skill |
 | `blockedBy` | no | none | task numbers **in this file**; becomes `dependsOn` edges at mint |
@@ -414,13 +497,8 @@ a guess: a minted task records `plan_doc` and `plan_task_key` (the declaration
 title), unique together, so a task renamed during execution still points at
 the declaration it came from.
 
-The judgment is yours, and it splits on task state:
-
-- **Open (`ready`, `in_progress`, `in_review`)** — re-body it. Someone is about to
-  work from prose you now know is wrong.
-- **Closed (`deployed_dev`, `merged`, abandoned)** — leave it. A finished
-  task is execution fact, and a title naming the wrong migration number is
-  history, not an error to correct.
+Whether to re-body a drifted task depends on its state, as "Change a task
+later" under Filing a task says.
 
 Two failure modes worth checking for by hand, since no linter covers them:
 **repo paths that stopped resolving** (a deleted doc, a renamed script) —
@@ -438,12 +516,14 @@ to compare; a new rule version does not rewrite those snapshots.
 
 `ns/` holds the `wl:` ontology extracted from WL-SPEC-77, WL-SPEC-78 and WL-SPEC-79 —
 `ontology.ttl` (classes, properties, axioms), `concept.ttl` (SKOS enums),
-`shapes.ttl` (SHACL) — the vocabulary the frontmatter keys come from and the
+`shapes.ttl` (SHACL) — the vocabulary the header keys come from and the
 parseable form; the specs' own Turtle blocks are illustrative and don't
 parse. `ns/` owns the shared schema, the specs own the rationale (WL-REQ-178):
 amend the spec first, then mirror the term here (`riot --validate
-ns/*.ttl`); never edit `wlc:TaskKind` apart from the migration and
-`validKinds`, which a test holds together.
+ns/*.ttl`). Task kinds are generated: edit `ns/concept.ttl` and
+`ns/task-kinds.ttl`, run `scripts/nsgen.py`, and write the migration that
+moves the `tasks.kind` CHECK constraint, in one commit (see the header of
+`internal/ns/gen.go`).
 
 Term names are camelCase: `wl:` properties lowerCamelCase
 (`wl:coveringPlan`), classes and concept schemes UpperCamelCase

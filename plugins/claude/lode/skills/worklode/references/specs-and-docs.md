@@ -45,13 +45,15 @@ split it into a requirement and an invariant.
   declarations mints tasks governed by those same rules. No
   container task is minted. Re-acceptance mints only declarations not already
   represented by a task; keep declaration titles stable.
-- **Existing ADRs** — still readable and arrange rules like specs. Put new
-  durable rationale in the spec owning the subject.
+- **Former ADRs** — the `adr` kind is retired. Every ADR is now a spec, and
+  its `<KEY>-ADR-<n>` ref resolves to that spec. Put new durable rationale in
+  the spec owning the subject.
 
 Specs use `draft`, `accepted`, `superseded` and `withdrawn`; plans can also be
 `stale` or `executed`.
-A submitted spec stays `draft` while review runs. Rules have their own status, including
-`withdrawn`. A rule's text can change while it is draft; changing accepted
+A submitted spec stays `draft` while review runs. Rules have their own status:
+`draft`, `accepted`, `superseded` or `withdrawn`. `lode rule supersede` sets an
+old rule to `withdrawn`. A rule's text can change while it is draft; changing accepted
 text creates a new draft version, preserving the accepted version.
 
 ## Reading and changing rules
@@ -171,8 +173,7 @@ lode doc accept <ref>                                # owner-gated; on a plan, m
 lode doc transfer <ref> --to <actor>                 # owner-gated; reassigns the document to another actor
 ```
 
-Draft the markdown — frontmatter included — in a scratch file first; it's an
-editor buffer, nothing reads it again after `lode doc add`. Read a document
+Draft the markdown in a scratch file first; it's an editor buffer, nothing reads it again after `lode doc add`. Read a document
 back with `lode show <ref>` (see shorthand below) or `lode doc show
 <ref> --json` for the body plus parsed sections and edges.
 
@@ -181,26 +182,12 @@ document: bare, it is every section in the project (`--project=` widens it to
 every project); with a number or anchor, `lode doc sections 8.2` answers
 "which document defines §8.2".
 
-## Frontmatter
+## Metadata and edges
 
-Mandatory, no exceptions. Keys are ontology property names (`ns/ontology.ttl`,
-`ns/concept.ttl`), ordered lifecycle → `covers` → `defers` → dependency →
-amendment → supersession:
-
-| Key | Shape | On |
-|---|---|---|
-| `status` | `draft` \| `accepted` \| `superseded` | all |
-| `issued` | `YYYY-MM-DD` | specs |
-| `covers` | requirement ref(s) (`WL-REQ-<n>`), spec section reference(s), or whole-document reference(s) — plain references only, no coverage level — or `NO-SPEC` | **plans**, mandatory |
-| `defers` | list of `{spec, to}`: a section this plan hands off (`spec`, with a section anchor) and the document that owns it (`to`, no fragment) — reported `deferred` with its owner by `--needs-planning` until some plan covers it (WL-REQ-204) | **plans** |
-| `requires` | reference list (`isRequiredBy` is refused) | all |
-| `blockedBy` | plan references — the named plans run first; both ends must be plans in the same project (`blocks` is refused) | **plans** |
-| `wasDerivedFrom` | scalar reference | specs |
-| `amends`, `amendedBy`, `replaces`, `isReplacedBy` | refused: amendment and supersession are rule edges (`lode rule link --amends`, `lode rule supersede`) | none |
-
-`covers: NO-SPEC` is the reserved sentinel for a plan answering to no
-governing spec (a mechanical refactor, a build fix) — write it explicitly;
-an absent `covers` reads as a forgotten one, not a deliberate choice.
+A stored body carries no header: metadata is `docs` columns and edges are
+`doc_edges` rows (WL-REQ-168). The `lode:writing-docs` skill's "Metadata and
+edges live in rows" section covers the create-time header, its keys, and the
+commands that change each one later.
 
 ### The `<KEY>-SPEC-<n>` shorthand
 
@@ -264,7 +251,7 @@ double-accept never double-mints):
 | Event | Mints | Guard |
 |---|---|---|
 | `lode doc submit` (any kind) | a `review` task, `about_doc` = the doc | suppressed if a review task on it is already open |
-| `lode doc accept` **of a spec** | a `design` task charged with decomposing it into plans, `about_doc` = the doc | suppressed if a design task on it is already open; accepting an ADR or a plan mints nothing here — a plan's own acceptance mints its *task set* directly, not through this watcher |
+| `lode doc accept` **of a spec** | a `design` task charged with decomposing it into plans, `about_doc` = the doc | suppressed if a design task on it is already open; accepting a plan mints nothing here — a plan's own acceptance mints its *task set* directly, not through this watcher |
 
 Minting the prompt is not performing the act: nothing here reviews, accepts,
 or decomposes anything on its own — those stay manual, owner-gated

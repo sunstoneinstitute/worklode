@@ -9,7 +9,7 @@ Two decisions, in this order. Get the first wrong and the second is wasted
 work.
 
 1. **The split** — which rules each part undertakes, and how completely.
-   This is the `covers:` frontmatter. Write it for every part before
+   These are the `covers` edges. Write them for every part before
    drafting any part's body.
 2. **The decomposition** — how one part's requirements become tasks governed
    by those rules. This is the layer order in §3.
@@ -20,10 +20,10 @@ in quality, because nothing recorded the split.
 
 A spec arranges independently versioned rules. A plan is governed by the rules
 reached through `covers`; acceptance gives its minted tasks `governedBy` links to the
-governing set. Planning allocates work against the rules, while the existing
-frontmatter and gap queries still address their document sections.
+governing set. Planning allocates work against the rules, while `covers`
+edges and gap queries still address their document sections.
 
-## 1. Section coverage frontmatter
+## 1. Section coverage
 
 A plan's `covers:` is a list of plain references — a requirement ref
 (`WL-REQ-<n>`), a `<doc>#sec-N` reference, or a whole-document reference.

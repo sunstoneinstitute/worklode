@@ -15,9 +15,9 @@ import (
 
 // --- docs ---------------------------------------------------------------
 
-// CreateDoc calls POST /api/v1/docs. The whole markdown artifact goes in
-// in.Body, frontmatter included: the server parses it, so the body is the
-// authority for the document's title, issued date, sections and edges.
+// CreateDoc calls POST /api/v1/docs. in.Body may open with a header: the
+// server turns it into the document's metadata and edges and stores the body
+// without it (WL-REQ-168).
 func (c *Client) CreateDoc(ctx context.Context, in model.CreateDocInput) (model.Doc, []byte, error) {
 	return doJSON[model.Doc](ctx, c, http.MethodPost, "/api/v1/docs", in, "doc")
 }
