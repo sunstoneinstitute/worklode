@@ -2,7 +2,7 @@
 
 > Before starting work, read `.worklode/agent-instructions.md` in the repository root if it exists.
 
-Apply the `lode:anti-smartass` skill's plain-language style whenever writing
+Apply the `lode:writing-style` skill's plain-language style whenever writing
 specs, plans, docs, or other prose in this repo.
 
 ## What this is
