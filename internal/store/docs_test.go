@@ -1471,20 +1471,12 @@ func TestDocIRIRoundTrip(t *testing.T) {
 
 // --- CreateDoc re-points references that named it before it existed (WL-130) -
 
-// TestDocEdgeTypesWithoutWriter pins the one gap between the doc_edges type
-// set and what can produce a row in it. rebuildEdges derives every edge from
-// frontmatter through frontmatterEdges, which records designdoc.ActingRels,
-// so a type outside
-// that set is a value the CHECK admits and no surface writes.
-//
-// Today that is exactly `implements`, and deliberately so: WL-RULE-202 makes
-// `implements` the retired frontmatter spelling of `covers` (read as covers,
-// never written as implements), while the `implements` *edge type* is reserved
-// for a component's evidence about its own code (WL-REQ-208) — a different
-// subject, declared in `.worklode/implements.yaml`, whose machinery is WL-REQ-177
-// and is not built. WL-132 filed that gap so it is not re-diagnosed as a
-// defect; this test is the record. When WL-REQ-177's writer lands, or a new type
-// joins docEdgeInverse, update the want list deliberately.
+// TestDocEdgeTypesWithoutWriter holds that every doc_edges type has a writer.
+// rebuildEdges derives every edge from frontmatter through frontmatterEdges,
+// which records designdoc.ActingRels, so a type outside that set is one the
+// CHECK admits and no surface writes. `implements` was the last (WL-132); it
+// left the CHECK and the registry because the implements edge is a
+// component's evidence from `.worklode/implements.yaml`, never a doc_edges row.
 func TestDocEdgeTypesWithoutWriter(t *testing.T) {
 	t.Parallel()
 	var unwritten []string
@@ -1494,8 +1486,8 @@ func TestDocEdgeTypesWithoutWriter(t *testing.T) {
 		}
 	}
 	slices.Sort(unwritten)
-	if want := []string{"implements"}; !slices.Equal(unwritten, want) {
-		t.Errorf("doc_edges types with no writer = %v, want %v", unwritten, want)
+	if len(unwritten) > 0 {
+		t.Errorf("doc_edges types with no writer = %v, want none", unwritten)
 	}
 }
 

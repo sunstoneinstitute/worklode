@@ -1022,7 +1022,7 @@ func TestDocListEdgesInverseCoversEveryType(t *testing.T) {
 		Project: "p1", Kind: "spec", Number: 26, Slug: "026-to", Body: specBody, CreatedBy: "stig",
 	})
 
-	types := []string{"covers", "implements", "requires", "wasDerivedFrom", "blockedBy"}
+	types := []string{"covers", "requires", "wasDerivedFrom", "blockedBy"}
 	for _, typ := range types {
 		// A covers edge runs to one of the document's rules instead of the
 		// document (doc_edges_covers_rule).

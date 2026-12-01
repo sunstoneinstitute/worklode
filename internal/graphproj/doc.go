@@ -190,17 +190,20 @@ func DocEdgeTriples(d model.Doc, out []model.DocEdge, projectIDs map[string]stri
 	subj := iri.Doc(DocKey(d))
 	var triples []Triple
 	for _, e := range out {
-		p := ns.Property("doc_edges", e.Type)
+		term, ok := ns.Edge("doc_edges", e.Type)
+		if !ok {
+			continue
+		}
+		// The declared range picks the far end: covers and defers name a
+		// rule, the rest a document.
 		var o string
-		switch {
-		case p == "":
-		case e.ToRule != "":
+		if term.TargetsRule() {
 			o = RuleIRI(e.ToRule, projectIDs)
-		case e.ToDoc != 0 && e.Type != "covers" && !e.ToDeleted:
+		} else if e.ToDoc != 0 && !e.ToDeleted {
 			o = iri.Doc(iri.DocKey(e.ToKind, e.ToProject, e.ToNumber))
 		}
 		if o != "" {
-			triples = append(triples, Triple{S: subj, P: p, O: IRIRef(o)})
+			triples = append(triples, Triple{S: subj, P: term.Property, O: IRIRef(o)})
 		}
 	}
 	return triples

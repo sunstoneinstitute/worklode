@@ -42,6 +42,13 @@ type EdgeTerm struct {
 	Property  string // full IRI of the declared property
 	Inverse   string // full IRI of the inferred inverse, "" when none
 	Symmetric bool
+	Range     string // full IRI of the declared rdfs:range, "" when none
+}
+
+// TargetsRule reports whether the edge's declared range is a rule (wl:Rule,
+// or wl:Section, which wl:Rule subclasses).
+func (e EdgeTerm) TargetsRule() bool {
+	return e.Range == ontologyNS+"Rule" || e.Range == ontologyNS+"Section"
 }
 
 // DeclaredEdges returns the stored types of one edge table, sorted.
@@ -59,13 +66,22 @@ func DeclaredEdges(table string) []string {
 // Property is the declared property IRI of the stored edge type typ in
 // table, "" when the table stores no such type.
 func Property(table, typ string) string {
+	e, _ := Edge(table, typ)
+	return e.Property
+}
+
+// Edge is the registry entry of the stored edge type typ in table.
+func Edge(table, typ string) (EdgeTerm, bool) {
 	for _, e := range EdgeTerms {
 		if e.Table == table && e.Type == typ {
-			return e.Property
+			return e, true
 		}
 	}
-	return ""
+	return EdgeTerm{}, false
 }
+
+// ontologyNS is the wl: namespace of ns/ontology.ttl.
+const ontologyNS = "https://worklode.io/ns/ontology#"
 
 // ConceptNS is the wlc: namespace of ns/concept.ttl.
 const ConceptNS = "https://worklode.io/ns/concept/"

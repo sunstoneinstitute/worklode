@@ -22,9 +22,14 @@ func TestEveryEdgeTermProjects(t *testing.T) {
 		case "task_governed_by":
 			triples = TaskTriples(model.Task{ID: "AL-1"}, nil, nil, []model.GraphGovernance{{Task: "AL-1", RuleProject: "alpha", Rule: 12}})
 		case "doc_edges":
-			e := model.DocEdge{Type: term.Type, ToDoc: 9, ToKind: "spec", ToProject: "alpha", ToNumber: 25}
-			if term.Type == "covers" {
+			toDoc := model.DocEdge{Type: term.Type, ToDoc: 9, ToKind: "spec", ToProject: "alpha", ToNumber: 25}
+			e := toDoc
+			if term.TargetsRule() {
 				e = model.DocEdge{Type: term.Type, ToRule: "AL-REQ-12"}
+				// A rule-range edge that resolved to no rule names no node.
+				if got := DocEdgeTriples(d, []model.DocEdge{toDoc}, ids); len(got) > 0 {
+					t.Errorf("%s.%s to a document projected %v, want nothing", term.Table, term.Type, got)
+				}
 			}
 			triples = DocEdgeTriples(d, []model.DocEdge{e}, ids)
 		case "rule_edges", "inline_refs":

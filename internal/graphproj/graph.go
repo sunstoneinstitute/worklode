@@ -41,9 +41,10 @@ func ProjectGraphTriples(g model.ProjectGraph) []Triple {
 		if !okF || !okT {
 			continue
 		}
-		// covers runs plan to rule (WL-REQ-247), never document to document.
-		if p := ns.Property("doc_edges", e.Type); p != "" && e.Type != "covers" {
-			triples = append(triples, Triple{S: iri.Doc(from), P: p, O: IRIRef(iri.Doc(to))})
+		// An edge whose declared range is a rule (covers, defers) never
+		// projects document to document (WL-REQ-247); covers comes from g.Covers.
+		if term, ok := ns.Edge("doc_edges", e.Type); ok && !term.TargetsRule() {
+			triples = append(triples, Triple{S: iri.Doc(from), P: term.Property, O: IRIRef(iri.Doc(to))})
 		}
 	}
 	for _, c := range g.Covers {

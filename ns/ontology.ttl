@@ -436,8 +436,6 @@ wl:reviewer a owl:ObjectProperty ;
 
 wl:implements a owl:ObjectProperty ;
     skos:definition "implements" ;
-    wl:edgeOrigin wlc:declared ;
-    wl:storedAs "doc_edges.implements" ;
     wl:layer wlc:execution ;
     rdfs:domain wl:Component ;
     rdfs:range wl:Section ;

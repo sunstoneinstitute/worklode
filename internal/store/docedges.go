@@ -1027,7 +1027,6 @@ func (s *Store) LintDocs(ctx context.Context, project string) ([]model.DocLintFi
 // because emitting the forward name would state the relation backwards.
 var docEdgeInverse = map[string]string{
 	"covers":         "isCoveredBy",
-	"implements":     "isImplementedBy",
 	"requires":       "isRequiredBy",
 	"wasDerivedFrom": "hadDerivation",
 	"blockedBy":      "blocks",
