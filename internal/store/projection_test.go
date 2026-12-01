@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"slices"
 	"testing"
 	"time"
 
@@ -305,6 +306,30 @@ func TestGovernanceAndRuleWritesDirtyProject(t *testing.T) {
 		if err != nil || len(projects) != 1 || projects[0] != "p1" {
 			t.Errorf("%s: dirty = %v, %v; want [p1]", c.name, projects, err)
 		}
+	}
+
+	// A rule arranged by documents in two projects dirties both.
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO projects (id, name, key) VALUES ('p2','P2','P2')`); err != nil {
+		t.Fatal(err)
+	}
+	other := mustCreateDoc(t, s, DocInput{Project: "p2", Kind: "spec", Slug: "u", Body: ruleDocV1, CreatedBy: "stig"})
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO doc_rules (doc_id, position, rule_id, rule_version, depth)
+	    SELECT $1, 99, id, version, 1 FROM rules WHERE id = $2`, other.ID, r1); err != nil {
+		t.Fatal(err)
+	}
+	AwaitCommitHorizon(t, s)
+	_, from, err := s.DirtyProjects(ctx, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EditRule(ctx, "P1", 1, model.EditRuleInput{Heading: "One", Body: "A changed again.\n"}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	AwaitCommitHorizon(t, s)
+	projects, _, err := s.DirtyProjects(ctx, from, 100)
+	slices.Sort(projects)
+	if err != nil || !slices.Equal(projects, []string{"p1", "p2"}) {
+		t.Errorf("rule arranged in two projects: dirty = %v, %v; want [p1 p2]", projects, err)
 	}
 }
 

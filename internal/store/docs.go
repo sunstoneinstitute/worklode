@@ -103,25 +103,11 @@ func logDocChange(tx *sql.Tx, docID, eventID int64, change map[string]string) er
 	return LogChange(tx, docEntityKind, strconv.FormatInt(docID, 10), eventID, change)
 }
 
-// logRuleChange dirties every live document that arranges rule ruleID, so the
-// projector re-renders their declared graphs (WL-REQ-1709).
+// logRuleChange records one change to rule ruleID. DirtyProjects resolves it
+// to the projects of the live documents arranging the rule, whose declared
+// graphs carry it (WL-REQ-1709).
 func logRuleChange(tx *sql.Tx, ruleID, eventID int64, change map[string]string) error {
-	rows, err := tx.Query(
-		`SELECT DISTINCT dr.doc_id FROM doc_rules dr JOIN docs d ON d.id = dr.doc_id
-		  WHERE dr.rule_id = $1 AND d.deleted_at IS NULL ORDER BY dr.doc_id`, ruleID)
-	if err != nil {
-		return fmt.Errorf("docs arranging rule %d: %w", ruleID, err)
-	}
-	docs, err := scanColumn[int64](rows, fmt.Sprintf("docs arranging rule %d", ruleID))
-	if err != nil {
-		return err
-	}
-	for _, d := range docs {
-		if err := logDocChange(tx, d, eventID, change); err != nil {
-			return err
-		}
-	}
-	return nil
+	return LogChange(tx, "rule", strconv.FormatInt(ruleID, 10), eventID, change)
 }
 
 // CreateDoc inserts a document, its section rows and its header-derived edges

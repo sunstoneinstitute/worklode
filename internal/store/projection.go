@@ -139,7 +139,8 @@ func (s *Store) DirtyProjects(ctx context.Context, after int64, limit int) (proj
 	// Documents dirty their project too (WL-289): a doc mutation logs
 	// entity_kind 'doc' with the doc id in decimal, and the projector
 	// re-renders the owning project's declared doc graphs in the same
-	// cycle as its project graph.
+	// cycle as its project graph. A rule change logs entity_kind 'rule' and
+	// dirties the project of every live document arranging the rule.
 	//
 	// batch picks the transactions first so limit bounds transactions and
 	// never cuts one in half; the outer query then reads all of their rows,
@@ -151,16 +152,24 @@ func (s *Store) DirtyProjects(ctx context.Context, after int64, limit int) (proj
 		`WITH batch AS (
 		     SELECT DISTINCT sl.txid
 		       FROM state_log sl
-		      WHERE sl.entity_kind IN ('task', 'doc')
+		      WHERE sl.entity_kind IN ('task', 'doc', 'rule')
 		        AND sl.txid > ($1::bigint)::text::xid8
 		      ORDER BY sl.txid LIMIT $2)
-		 SELECT sl.txid::text::bigint, `+stateLogHorizon+`,
-		        coalesce(t.project_id, d.project_id)
+		 SELECT sl.txid::text::bigint, `+stateLogHorizon+`, p.project_id
 		   FROM state_log sl
 		   JOIN batch b ON b.txid = sl.txid
-		   LEFT JOIN tasks t ON sl.entity_kind = 'task' AND t.id = sl.entity_id
-		   LEFT JOIN docs d ON sl.entity_kind = 'doc' AND d.id::text = sl.entity_id
-		  WHERE sl.entity_kind IN ('task', 'doc')
+		   LEFT JOIN LATERAL (
+		        SELECT t.project_id FROM tasks t
+		         WHERE sl.entity_kind = 'task' AND t.id = sl.entity_id
+		        UNION ALL
+		        SELECT d.project_id FROM docs d
+		         WHERE sl.entity_kind = 'doc' AND d.id::text = sl.entity_id
+		        UNION ALL
+		        SELECT d.project_id FROM doc_rules dr
+		          JOIN docs d ON d.id = dr.doc_id AND d.deleted_at IS NULL
+		         WHERE sl.entity_kind = 'rule' AND dr.rule_id::text = sl.entity_id
+		   ) p ON true
+		  WHERE sl.entity_kind IN ('task', 'doc', 'rule')
 		  ORDER BY sl.txid, sl.id`,
 		after, limit)
 	if err != nil {
