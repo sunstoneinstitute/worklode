@@ -367,9 +367,9 @@ through with `lode task duplicate`.
 | `decision` | a posed question whose answer is recorded on the task |
 | `rally` | no work of its own, only `dependsOn` edges to tasks that already exist |
 
-Assemble a `rally` by hand: `lode task add --kind rally --draft`, then
-`lode task block`. Plans never mint `review`, `spike` or `rally` tasks (see Declaring a
-plan's tasks).
+A `rally` is assembled by hand, as the `lode:worklode` skill's "Rally"
+section shows. Plans never mint `review`, `spike` or `rally` tasks (see
+Declaring a plan's tasks).
 
 **Fill the gap the kind needs.** Each kind has one thing a task is much weaker
 without:
@@ -390,8 +390,8 @@ puts the rule in front of whoever claims the task. A rule named only in the
 body creates no link. Accepted invariants govern every task in their project
 without a link.
 
-**Write the body.** Load `lode:writing-style` first. Open with what the task
-is about, then one labelled block per subject (`**Repro**`, `**Done when**`).
+**Write the body.** Open with what the task is about, then one labelled
+block per subject (`**Repro**`, `**Done when**`).
 Name the files, the test that proves it, and the rules by ref. Other useful
 flags are `--priority`, `--parent`, `--follow-up-to` (spun out of another
 task) and `--concern` (`completeness`, `performance`, `usability`,
@@ -404,10 +404,15 @@ BODY
 ```
 
 **Change a task later.** Use `lode task edit <id>` with `--title`,
-`--body-file`, `--kind`, `--priority` or `--concern`. Re-body an open task
-(`ready`, `in_progress`, `in_review`) when its scope or approach changes, so
-whoever claims it works from current text. Leave a finished task's body alone.
-It is a record of what was done.
+`--body-file`, `--kind`, `--priority` or `--concern`. Whether to re-body
+depends on task state:
+
+- **Open (`ready`, `in_progress`, `in_review`):** re-body it when its scope or
+  approach changes. Someone is about to work from the text.
+- **Closed (`merged`, `completed`, `deployed_dev`, `deployed_prod`,
+  `released`, `abandoned`):** leave it. A finished task is execution fact, and
+  a title naming the wrong migration number is history, not an error to
+  correct.
 
 ## Declaring a plan's tasks
 
@@ -486,14 +491,8 @@ a guess: a minted task records `plan_doc` and `plan_task_key` (the declaration
 title), unique together, so a task renamed during execution still points at
 the declaration it came from.
 
-The judgment is yours, and it splits on task state:
-
-- **Open (`ready`, `in_progress`, `in_review`)** — re-body it. Someone is about to
-  work from prose you now know is wrong.
-- **Closed (`merged`, `completed`, `deployed_dev`, `deployed_prod`,
-  `released`, `abandoned`)** — leave it. A finished
-  task is execution fact, and a title naming the wrong migration number is
-  history, not an error to correct.
+Whether to re-body a drifted task depends on its state, as "Change a task
+later" under Filing a task says.
 
 Two failure modes worth checking for by hand, since no linter covers them:
 **repo paths that stopped resolving** (a deleted doc, a renamed script) —

@@ -64,8 +64,7 @@ in the same change. Preserve symlinks and the original path conditions.
 
 When changing a closed set of values (task kinds or states, rule kinds,
 edges, doc statuses, frontmatter keys, ...) or a skill that lists one, read
-`.claude/rules/skill-enumerations.md`. Skills copy these lists, and nothing
-checks them against the code.
+`.claude/rules/skill-enumerations.md`.
 
 A **skill** is invoked by name or by its `description` matching the work,
 and carries a procedure that spans files or has no single path. The skills:

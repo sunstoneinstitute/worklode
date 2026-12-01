@@ -218,7 +218,7 @@ supersessions; `--version` selects a historical version. Accepted section
 anchors remain stable. A plan's `covers` names rule refs, with document and
 section refs as shorthand for the rules under them; a `covers` edge always
 means the plan builds the whole rule, no levels. Use `spec` for new design
-documents. The `adr` kind is retired: each former ADR is a spec, and its `<KEY>-ADR-<n>` ref resolves to that spec. Frontmatter, rule editing, governance, and refactor mechanics:
+documents. Former ADRs, frontmatter, rule editing, governance, and refactor mechanics:
 `references/specs-and-docs.md`.
 
 Writing/revising a doc is itself an ordinary task (`kind: design`) that

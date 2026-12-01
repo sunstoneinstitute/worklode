@@ -26,8 +26,8 @@ Update every skill that lists it in the same change. Find them with the table
 below, then `grep` the skill trees for the old and new values. A set is
 changed by a migration's CHECK constraint, a SKOS scheme in `ns/concept.ttl`,
 a property in `ns/ontology.ttl`, or a Go constant set. Task kinds are
-generated: edit `ns/concept.ttl` and `ns/task-kinds.ttl`, run
-`scripts/nsgen.py`, and write the migration.
+generated: the `lode:writing-docs` skill's "The `ns/` ontology" section says
+how.
 
 **When you edit a skill that lists a set**
 
@@ -38,9 +38,12 @@ must not read as the full set.
 **Prefer pointing to copying**
 
 A new skill should name the canonical source or a generated reference, not
-copy the list. `plugins/claude/lode/skills/worklode/references/commands.md`
-is generated from the CLI. `TestCommandReference` keeps commands and flags in
-sync, so do not hand-edit it.
+copy the list. Prose that states a rule lives in one file, and every other
+file points to it. A skill cannot point to a file outside its own directory,
+so when a skill and a repo file both need the prose, the skill owns it.
+Commands and flags have a generated reference:
+`plugins/claude/lode/skills/worklode/references/commands.md`, generated as
+`docs/agent-surfaces.md` describes.
 
 **Where each set is defined, and which skills list it**
 
@@ -49,7 +52,7 @@ The table names files, not lines, because lines move. "Skills" means
 
 | Set | Canonical source | Skills that list it |
 |---|---|---|
-| Task kinds | `ns/concept.ttl` (`wlc:TaskKind`), `ns/task-kinds.ttl`; generated into `internal/ns/gen.go` | `worklode/SKILL.md`, `worklode/references/entities-and-edges.md`, `writing-docs`, `add`, `next`, `start-agent-loop`, `.claude/skills/filing-follow-ups` |
+| Task kinds | `ns/concept.ttl` (`wlc:TaskKind`), `ns/task-kinds.ttl`; generated into `internal/ns/gen.go` | `worklode/SKILL.md`, `worklode/references/entities-and-edges.md`, `writing-docs`, `next`, `start-agent-loop`, `.claude/skills/filing-follow-ups` |
 | Kinds a plan may mint, plan task keys | `internal/designdoc/plantasks.go` | `writing-docs` |
 | Task states | `internal/model/task.go`; latest state migration in `deploy/base/migrations/` | `worklode/SKILL.md`, `worklode/references/entities-and-edges.md`, `worklode/references/webhooks.md`, `writing-docs`, `done` |
 | Task priorities, concerns | `internal/model/task.go` | `writing-docs`, `worklode/SKILL.md`, `.claude/skills/filing-follow-ups` |
