@@ -120,7 +120,7 @@ resolve):
 | `requires` | Dependency between docs. |
 | `wasDerivedFrom` | Provenance: this doc grew out of that one. |
 | `blockedBy` | Orders whole plan *documents* (never section-scoped): stored from the later plan to the earlier one, read back from the earlier plan as `blocks`. |
-| `defers` | Plan → spec section the plan hands off, with the document expected to cover it (frontmatter `defers`, WL-REQ-204). |
+| `defers` | Plan → spec section the plan hands off, with the document expected to cover it (`lode doc link --defers`, WL-REQ-204). |
 
 `covers` is a row in the same `doc_edges` table, but points at a rule
 (`to_rule`) rather than a document: see plan → rule in the rule-relationships

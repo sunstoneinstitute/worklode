@@ -16,7 +16,7 @@ paths:
 # Keep enumerations in skills in sync with the code
 
 Skills list closed sets of values: task kinds, task states, rule kinds, edges,
-doc statuses, frontmatter keys and more. Nothing checks those lists against
+doc statuses, document header keys and more. Nothing checks those lists against
 the code. A value added to a migration or to `ns/*.ttl` therefore leaves every
 skill that lists the set wrong, and the next agent follows it.
 
@@ -62,7 +62,7 @@ The table names files, not lines, because lines move. "Skills" means
 | Task edges | `ns/ontology.ttl`; task edge CHECK constraint | `worklode/SKILL.md`, `worklode/references/entities-and-edges.md`, `writing-docs` |
 | Doc edges | `ns/ontology.ttl`; doc edge CHECK constraints | `worklode/SKILL.md`, `worklode/references/entities-and-edges.md` |
 | Doc kinds, doc statuses | `ns/concept.ttl`; `docs` CHECK constraints | `writing-docs`, `worklode/SKILL.md`, `worklode/references/specs-and-docs.md`, `plan-spec`, `splitting-specs-into-plans`, `consolidate-specs`, `.claude/skills/reseed-project`, `.claude/skills/follow-up` |
-| Spec and plan frontmatter keys | `internal/designdoc/frontmatter.go`, `internal/designdoc/refs.go` | `writing-docs` (`worklode/references/specs-and-docs.md` points to it) |
+| Document header keys (create and import only) | `internal/designdoc/frontmatter.go`, `internal/designdoc/refs.go` | `writing-docs` (`worklode/references/specs-and-docs.md` points to it) |
 | Planning-gap outcomes | `internal/designdoc/todo.go`, `internal/designdoc/coverage.go` | `start-agent-loop`, `spec-coverage`, `.claude/skills/reseed-project` |
 | Artifact, runtime event, approval, review, inbox and actor kinds | `ns/concept.ttl`; CHECK constraints in `deploy/base/migrations/` | `worklode/SKILL.md`, `worklode/references/entities-and-edges.md` |
 

@@ -173,8 +173,7 @@ lode doc accept <ref>                                # owner-gated; on a plan, m
 lode doc transfer <ref> --to <actor>                 # owner-gated; reassigns the document to another actor
 ```
 
-Draft the markdown — frontmatter included — in a scratch file first; it's an
-editor buffer, nothing reads it again after `lode doc add`. Read a document
+Draft the markdown in a scratch file first; it's an editor buffer, nothing reads it again after `lode doc add`. Read a document
 back with `lode show <ref>` (see shorthand below) or `lode doc show
 <ref> --json` for the body plus parsed sections and edges.
 
@@ -183,16 +182,12 @@ document: bare, it is every section in the project (`--project=` widens it to
 every project); with a number or anchor, `lode doc sections 8.2` answers
 "which document defines §8.2".
 
-## Frontmatter
+## Metadata and edges
 
-Mandatory, no exceptions. Keys are ontology property names (`ns/ontology.ttl`,
-`ns/concept.ttl`). The full key table, with the values each key takes, is in
-the `lode:writing-docs` skill under "Frontmatter is mandatory". Load it before
-writing a header.
-
-`covers: NO-SPEC` is the reserved sentinel for a plan answering to no
-governing spec (a mechanical refactor, a build fix) — write it explicitly;
-an absent `covers` reads as a forgotten one, not a deliberate choice.
+A stored body carries no header: metadata is `docs` columns and edges are
+`doc_edges` rows (WL-REQ-168). The `lode:writing-docs` skill's "Metadata and
+edges live in rows" section covers the create-time header, its keys, and the
+commands that change each one later.
 
 ### The `<KEY>-SPEC-<n>` shorthand
 

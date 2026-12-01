@@ -63,14 +63,14 @@ When editing `AGENTS.md`, `CLAUDE.md`, or `.claude/rules/**`, read
 in the same change. Preserve symlinks and the original path conditions.
 
 When changing a closed set of values (task kinds or states, rule kinds,
-edges, doc statuses, frontmatter keys, ...) or a skill that lists one, read
+edges, doc statuses, document header keys, ...) or a skill that lists one, read
 `.claude/rules/skill-enumerations.md`.
 
 A **skill** is invoked by name or by its `description` matching the work,
 and carries a procedure that spans files or has no single path. The skills:
 
 - **Writing or editing a spec or plan through `lode doc`** —
-  frontmatter, `covers:`, `{#sec-N}` anchors, amend/supersede, the `ns/`
+  document metadata and edges, `covers`, `{#sec-N}` anchors, amend/supersede, the `ns/`
   `wl:` ontology and its camelCase term naming, and the spec/plan/task model
   (what is a claimable task vs a document status). See
   the `lode:writing-docs` skill.

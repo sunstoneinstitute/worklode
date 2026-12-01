@@ -27,7 +27,8 @@ lineage and refactor maps, read the `lode:worklode` skill's
 
 ## Where a document lives, and how it gets there
 
-Draft the markdown — frontmatter included — in a scratch file, then:
+Draft the markdown in a scratch file, with an optional header (see "Metadata
+and edges live in rows"), then:
 
 ```bash
 lode doc lint <file>                                # local lint: anchors, plan ## Tasks
@@ -58,9 +59,8 @@ it once the command above succeeds. `lode doc edit` replaces a draft's body,
 and a plan's at any status (plans are edited in place — WL-REQ-172). On an
 accepted spec it is WL-REQ-171's in-place amendment, and the server
 gates it mechanically: an edit that changes a `wl:`/`wlc:` term, a code
-span or fenced block, an acceptance-criteria section, the frontmatter
-`requires` list, or a section that open work already points at is
-refused, naming the rule. That edit goes through `lode doc revise` instead:
+span or fenced block, an acceptance-criteria section, or a section that open
+work already points at is refused, naming the rule. That edit goes through `lode doc revise` instead:
 open a candidate, edit it, `--accept` to land it or `--discard` to drop it.
 An amendment that passes the gates needs `--note` saying what changed and
 why, or `--substantive`, which asks the document's reviewers again and marks
@@ -238,42 +238,48 @@ an ADR. Existing ADR references remain valid. Preserve accepted section
 anchors even though the rule has its own identity. Removing prose alone does
 not redirect task governance.
 
-## Frontmatter is mandatory
+## Metadata and edges live in rows
 
-**Every document you create starts with YAML frontmatter — no exceptions.**
-A spec needs `status` and, once accepted, `issued`. A plan needs `status`
-and `covers` — requirement refs, document/section references, or
-whole-document references selecting the requirements it builds, each a
-plain reference: a `covers` edge always means the plan builds the whole
-requirement, no levels — or
-`covers: NO-SPEC` (WL-REQ-200, valid only here) when nothing governs
-it, never omitted, since an absent `covers` reads as a forgotten one. See
-`lode:splitting-specs-into-plans` for the cases that used to be expressed
-with a coverage level: splitting a rule the plan only partly builds,
-invariants, definitions and principles.
+A stored body carries no YAML header (WL-REQ-168). A document's metadata is
+`docs` columns, and its edges are `doc_edges` rows owned by the document.
+`lode doc show <ref> --json` returns both.
 
-Keys are ontology property local names (WL-SPEC-77, WL-SPEC-78, WL-SPEC-79), not a second
-vocabulary — a key with no term behind it means the ontology is missing one,
-not that you should invent one. Order them lifecycle → `covers` → `defers` →
-dependency → amendment → supersession:
+**A header is transport, read once.** `lode doc add` accepts an optional
+header at the top of the input file, and `lode doc import` requires one. The
+create path turns it into rows and stores the body without it. Every later
+body write (`lode doc edit --file`, `lode doc revise --file`) refuses a body
+that opens with a header. After creation, change metadata with `lode doc edit
+<ref> --title` or `--issued`, and edges with `lode doc link` and `lode doc
+unlink`.
 
-| Key | On | Meaning |
-|---|---|---|
-| `status` | spec, plan | write `draft`. `lode doc add` ignores the key and creates every document as `draft`; the server sets the rest: `accepted`, `stale` (plan), `superseded` (spec), `withdrawn`, `executed` (plan). Only `lode doc import` reads the key, and it takes any of those six. `proposed` is retired: a document under review stays `draft` |
-| `issued` | spec | `YYYY-MM-DD` of first publication |
-| `covers` | plan | scalar or list of requirement refs (`WL-REQ-<n>`), spec-section references, or whole-document references this plan undertakes to build in full; a section or document entry skips invariants, definitions and principles, a direct ref to one is refused; `coverage:`/`fullCoverageWith:` are refused |
-| `implements` | plan | retired spelling of `covers`; still parses, reported as retired. A document carrying both is an error |
-| `defers` | plan | list of `{spec, to}`: a section this plan hands off, and the document expected to cover it (WL-REQ-204) |
-| `requires` | any | list of references; plain dependency, no ordering semantics |
-| `blockedBy` | plan | list of plans whose whole execution runs before this one's (WL-REQ-169), declared on the later plan |
-| `isRequiredBy`, `blocks` | none | inverse spellings, not keys: a header carrying one is refused, naming `requires` or `blockedBy` (WL-REQ-1288) |
-| `wasDerivedFrom` | spec | scalar reference (provenance) |
-| `amends`, `amendedBy`, `replaces`, `isReplacedBy` | none | not keys: a header carrying one is refused. Amendment and supersession are rule edges, see below |
-| `artifact` | any | catalog address(es) (`bigquery://…`, `gs://…`) this document is verified by (WL-RULE-121); declares additively |
+**A plan always declares its coverage.** Give it `covers` edges to the
+requirements it builds, or `covers: NO-SPEC` (WL-REQ-200) when nothing governs
+it. An absent `covers` reads as a forgotten one. Each entry is a plain
+reference: a `covers` edge means the plan builds the whole requirement, with
+no levels. See `lode:splitting-specs-into-plans` for the cases that used to
+be expressed with a coverage level: splitting a rule the plan only partly
+builds, invariants, definitions and principles.
 
-A retired `task` key once named the lode task a plan's execution hung off; it
-still parses (plan bodies are stored verbatim) but nothing reads it — find a
-plan's minted tasks with `lode task list --plan <plan>`.
+Header keys are ontology property local names (WL-SPEC-77, WL-SPEC-78,
+WL-SPEC-79). A key with no term behind it means the ontology is missing one,
+so do not invent one. An unknown key is an error.
+
+| Key | On | Meaning | After creation |
+|---|---|---|---|
+| `status` | spec, plan | ignored by `lode doc add`, which creates every document as `draft`. Only `lode doc import` reads it, and takes `draft`, `accepted`, `stale` (plan), `superseded` (spec), `withdrawn` or `executed` (plan). `proposed` is retired: a document under review stays `draft` | `lode doc submit`, `accept` |
+| `issued` | spec | `YYYY-MM-DD` of first publication | `lode doc edit --issued` |
+| `covers` | plan | scalar or list of requirement refs (`WL-REQ-<n>`), spec-section references, or whole-document references this plan builds in full; a section or document entry skips invariants, definitions and principles, a direct ref to one is refused; `coverage:`/`fullCoverageWith:` are refused | `lode doc link --covers` |
+| `implements` | plan | retired spelling of `covers`; still parses, reported as retired. A header carrying both is an error | none |
+| `defers` | plan | list of `{spec, to}`: a section this plan hands off, and the document expected to cover it (WL-REQ-204) | `lode doc link --defers --owner` |
+| `requires` | any | list of references; plain dependency, no ordering semantics | `lode doc link --requires` |
+| `blockedBy` | plan | list of plans whose whole execution runs before this one's (WL-REQ-169), declared on the later plan | `lode doc link --blocked-by` |
+| `wasDerivedFrom` | spec | scalar reference (provenance) | `lode doc link --derived-from` |
+| `artifact` | any | catalog address(es) (`bigquery://…`, `gs://…`) this document is verified by (WL-RULE-121); declares additively | none |
+| `isRequiredBy`, `blocks` | none | inverse spellings, refused, naming `requires` or `blockedBy` (WL-REQ-1288) | none |
+| `amends`, `amendedBy`, `replaces`, `isReplacedBy` | none | refused. Amendment and supersession are rule edges, see below | `lode rule link`, `lode rule supersede` |
+
+A retired `task` key still parses but nothing reads it. Find a plan's minted
+tasks with `lode task list --plan <plan>`.
 
 ## References resolve by slug, not filename
 
@@ -510,7 +516,7 @@ to compare; a new rule version does not rewrite those snapshots.
 
 `ns/` holds the `wl:` ontology extracted from WL-SPEC-77, WL-SPEC-78 and WL-SPEC-79 —
 `ontology.ttl` (classes, properties, axioms), `concept.ttl` (SKOS enums),
-`shapes.ttl` (SHACL) — the vocabulary the frontmatter keys come from and the
+`shapes.ttl` (SHACL) — the vocabulary the header keys come from and the
 parseable form; the specs' own Turtle blocks are illustrative and don't
 parse. `ns/` owns the shared schema, the specs own the rationale (WL-REQ-178):
 amend the spec first, then mirror the term here (`riot --validate

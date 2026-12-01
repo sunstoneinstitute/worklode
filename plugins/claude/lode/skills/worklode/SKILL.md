@@ -218,7 +218,7 @@ supersessions; `--version` selects a historical version. Accepted section
 anchors remain stable. A plan's `covers` names rule refs, with document and
 section refs as shorthand for the rules under them; a `covers` edge always
 means the plan builds the whole rule, no levels. Use `spec` for new design
-documents. Former ADRs, frontmatter, rule editing, governance, and refactor mechanics:
+documents. Former ADRs, document edges, rule editing, governance, and refactor mechanics:
 `references/specs-and-docs.md`.
 
 Writing/revising a doc is itself an ordinary task (`kind: design`) that
@@ -252,7 +252,7 @@ nothing reads the file once the row exists.
 |---|---|
 | `references/commands.md` | Every `lode` command and its flags, generated from the CLI |
 | `references/entities-and-edges.md` | Full entity/edge grammar, exact state-machine transitions, soft-delete |
-| `references/specs-and-docs.md` | Rule arrangements, versions, governance, frontmatter and coverage queries |
+| `references/specs-and-docs.md` | Rule arrangements, versions, governance, document edges and coverage queries |
 | `references/webhooks.md` | Which GitHub/Flux event does what, event-by-event |
 
 Neighbours: **working-under-worklode** owns the in-worktree done/block/release
