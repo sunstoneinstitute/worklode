@@ -37,7 +37,7 @@ governed tasks. The backbone is the copy of record.
 **Step 3: write the plans.** Load `lode:splitting-specs-into-plans` if the spec is
 large enough to need a numbered series, and `superpowers:writing-plans` for
 each plan document. Split by the rules the work must satisfy, keeping standing
-constraints with every part they govern. A plan's `covers:` frontmatter names
+constraints with every part they govern. A plan's `covers` edges name
 the rule refs it builds; a section or whole-document ref is shorthand for the
 requirements under it. A requirement no accepted plan covers stays a gap in
 `lode doc list --needs-planning`.

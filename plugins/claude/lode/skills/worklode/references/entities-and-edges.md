@@ -34,6 +34,8 @@ Tasks and docs are **soft-deleted**, never hard-deleted: `deleted_at`/`deleted_b
 draft → ready → in_progress → in_review → merged → deployed_dev → deployed_prod
                     ↑              ↓                      ↓             ↓
                     └──────────────┘                   released ←───────┘
+
+ready / in_progress / in_review → completed   (non-code work)
 ```
 
 Every pre-merged state can also go to `abandoned`; `merged`/`deployed_dev`/
@@ -87,7 +89,7 @@ end only via release, done, block, abandon, reopen, or the expiry sweep.
 | Spec → rule | An arrangement records a rule version, position, depth and section anchor. |
 | Plan → rule (`covers`) | The requirements the plan builds. Each `covers` entry (a requirement ref, a `<doc>#sec-N` ref, or a whole-document ref) is resolved to requirements when the plan is written, skipping kinds a plan does not build, and stored as a `covers` edge from the plan to each. A direct ref to a non-requirement is refused. A `covers` edge always means the plan builds the whole requirement; there are no coverage levels. |
 | Task → rule (`governedBy`) | Governing rule, linked by plan acceptance, by hand, or by the `Spec:` trailer gate. The link records the version at link time and follows the newest text unless pinned. Every accepted invariant in the task's project also governs it; that is derived when the task is read, never stored. |
-| Rule → rule (`refines`, `constrains`, `conflictsWith`, `references`) | Design relationships. Text references also produce derived `references` edges. |
+| Rule → rule (`refines`, `needs`, `constrains`, `conflictsWith`, `references`) | Design relationships. `needs` means the subject cannot be applied without a fact or term the object states. Text references also produce derived `references` edges. |
 | Rule → rule (`amends`) | The subject changes how the object is read without replacing it; `lode show --inline` folds it in. Documents do not amend or replace each other. |
 | Rule → rule (`wasDerivedFrom`) | Lineage recorded after a split. |
 | Rule → rule (`supersedes`) | Runs from the new rule to the old rule it replaces, written only by a refactor (`lode rule supersede`). The old rule is withdrawn; its task links remain and resolve to live successors. `supersededBy` is the same fact read from the old rule's end, never stored. |
@@ -118,6 +120,7 @@ resolve):
 | `requires` | Dependency between docs. |
 | `wasDerivedFrom` | Provenance: this doc grew out of that one. |
 | `blockedBy` | Orders whole plan *documents* (never section-scoped): stored from the later plan to the earlier one, read back from the earlier plan as `blocks`. |
+| `defers` | Plan → spec section the plan hands off, with the document expected to cover it (`lode doc link --defers`, WL-REQ-204). |
 
 `covers` is a row in the same `doc_edges` table, but points at a rule
 (`to_rule`) rather than a document: see plan → rule in the rule-relationships

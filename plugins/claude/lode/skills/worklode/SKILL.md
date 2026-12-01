@@ -36,6 +36,8 @@ Full grammar, plus soft-delete semantics: `references/entities-and-edges.md`.
 draft → ready → in_progress → in_review → merged → deployed_dev → deployed_prod
                     ↑              ↓                                    ↓
                     └──────────────┘                            released
+
+ready / in_progress / in_review → completed   (non-code work)
 ```
 
 Every pre-merged state can go to `abandoned`; every terminal-ish state
@@ -82,10 +84,10 @@ refused (WL-REQ-90).
 | task ↔ task | `childOf` (subtask), `dependsOn` (`blocks` read from the far end), `followUpTo` (spun out of), `duplicateOf` (same request, filed twice) |
 | task → rule | `governedBy` (follows the newest version unless pinned) |
 | spec → rule | Arrangement: rule, version, position, depth and section anchor |
-| rule → rule | `refines`, `constrains`, `conflictsWith`, `references`, `wasDerivedFrom`, `amends`, `supersedes` (new rule → old rule; `amendedBy`/`supersededBy` are read from the far end, never stored) |
+| rule → rule | `refines`, `needs`, `constrains`, `conflictsWith`, `references`, `wasDerivedFrom`, `amends`, `supersedes` (new rule → old rule; `amendedBy`/`supersededBy` are read from the far end, never stored) |
 | plan → rule | `covers`, resolved from the plan's document/section references at write time; the plan builds the whole rule |
 | task → doc | `plan_doc` (the plan that minted this task), `about_doc` (the doc a review/design task concerns) |
-| doc ↔ doc | `implements` (code→section), `requires`, `wasDerivedFrom`, `blockedBy` (whole-plan ordering) |
+| doc ↔ doc | `implements` (code→section), `requires`, `wasDerivedFrom`, `blockedBy` (whole-plan ordering), `defers` (plan → a spec section it hands off) |
 
 Full table with direction and set-by command: `references/entities-and-edges.md`.
 
@@ -216,7 +218,7 @@ supersessions; `--version` selects a historical version. Accepted section
 anchors remain stable. A plan's `covers` names rule refs, with document and
 section refs as shorthand for the rules under them; a `covers` edge always
 means the plan builds the whole rule, no levels. Use `spec` for new design
-documents; existing ADRs stay readable. Frontmatter, rule editing, governance, and refactor mechanics:
+documents. Former ADRs, document edges, rule editing, governance, and refactor mechanics:
 `references/specs-and-docs.md`.
 
 Writing/revising a doc is itself an ordinary task (`kind: design`) that
@@ -250,7 +252,7 @@ nothing reads the file once the row exists.
 |---|---|
 | `references/commands.md` | Every `lode` command and its flags, generated from the CLI |
 | `references/entities-and-edges.md` | Full entity/edge grammar, exact state-machine transitions, soft-delete |
-| `references/specs-and-docs.md` | Rule arrangements, versions, governance, frontmatter and coverage queries |
+| `references/specs-and-docs.md` | Rule arrangements, versions, governance, document edges and coverage queries |
 | `references/webhooks.md` | Which GitHub/Flux event does what, event-by-event |
 
 Neighbours: **working-under-worklode** owns the in-worktree done/block/release

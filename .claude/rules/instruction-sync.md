@@ -21,6 +21,8 @@ corresponding instruction surface in the same change.
 - `.claude/rules/cockpit-ui.md` matches `internal/ui/AGENTS.md` and the
   `render.go` section of `internal/api/AGENTS.md`.
 - `.claude/rules/store-error-mapping.md` matches `internal/store/AGENTS.md`.
+- `.claude/rules/skill-enumerations.md` spans many trees, so it has no nested
+  `AGENTS.md` copy. Root `CLAUDE.md` points to it so Codex reads it.
 - This maintenance rule is also referenced from root `CLAUDE.md` so Codex
   reads it when editing instruction files.
 

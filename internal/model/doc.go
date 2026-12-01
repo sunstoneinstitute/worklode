@@ -36,7 +36,7 @@ type Doc struct {
 	FormerADR int      `json:"former_adr,omitempty"`
 	Slug      string   `json:"slug"`
 	Title     Markdown `json:"title"`
-	Body      Markdown `json:"body"` // the full markdown, frontmatter included
+	Body      Markdown `json:"body"` // the stored markdown, with no header (WL-REQ-168)
 	Status    string   `json:"status"`
 	Version   int      `json:"version"`
 	Issued    string   `json:"issued"` // YYYY-MM-DD, "" when unset

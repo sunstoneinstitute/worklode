@@ -10,7 +10,7 @@ disable-model-invocation: true
 One item per run, landed on `main` with no PR and no approval gate. The
 pre-commit hooks are the entire safety net: docs-only changes skip CI, and
 nothing here opens a PR, so `gofmt`, `go vet`, the migration-number check,
-the design-doc frontmatter check and the `commit-msg` spec gate (WL-REQ-1549:
+the ns codegen check, the Codex mirror check and the `commit-msg` spec gate (WL-REQ-1549:
 a commit touching a `[gate]` path needs a `Spec:` trailer) are the only review
 the change gets. Do not `--no-verify`.
 
@@ -48,10 +48,8 @@ registry_package webhooks`) are not — regardless of their priority tag.
 
 **If it is too big, do not attempt it.** Instead:
 
-1. Draft the plan in a scratch file per the `lode:writing-docs` skill —
-   frontmatter first, keys ordered lifecycle → `covers` → dependency:
-   `status: draft`, then `covers:` naming the spec sections it undertakes, or
-   `covers: NO-SPEC` when nothing governs it. Load
+1. Draft the plan in a scratch file per the `lode:writing-docs` skill,
+   including its `covers` (or `covers: NO-SPEC`). Load
    `superpowers:writing-plans` to write the body. Then create the document in
    the backbone, which is where plans live:
 
