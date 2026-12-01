@@ -45,13 +45,15 @@ split it into a requirement and an invariant.
   declarations mints tasks governed by those same rules. No
   container task is minted. Re-acceptance mints only declarations not already
   represented by a task; keep declaration titles stable.
-- **Existing ADRs** — still readable and arrange rules like specs. Put new
-  durable rationale in the spec owning the subject.
+- **Former ADRs** — the `adr` kind is retired. Every ADR is now a spec, and
+  its `<KEY>-ADR-<n>` ref resolves to that spec. Put new durable rationale in
+  the spec owning the subject.
 
 Specs use `draft`, `accepted`, `superseded` and `withdrawn`; plans can also be
 `stale` or `executed`.
-A submitted spec stays `draft` while review runs. Rules have their own status, including
-`withdrawn`. A rule's text can change while it is draft; changing accepted
+A submitted spec stays `draft` while review runs. Rules have their own status:
+`draft`, `accepted`, `superseded` or `withdrawn`. `lode rule supersede` sets an
+old rule to `withdrawn`. A rule's text can change while it is draft; changing accepted
 text creates a new draft version, preserving the accepted version.
 
 ## Reading and changing rules
@@ -184,19 +186,9 @@ every project); with a number or anchor, `lode doc sections 8.2` answers
 ## Frontmatter
 
 Mandatory, no exceptions. Keys are ontology property names (`ns/ontology.ttl`,
-`ns/concept.ttl`), ordered lifecycle → `covers` → `defers` → dependency →
-amendment → supersession:
-
-| Key | Shape | On |
-|---|---|---|
-| `status` | `draft` \| `accepted` \| `superseded` | all |
-| `issued` | `YYYY-MM-DD` | specs |
-| `covers` | requirement ref(s) (`WL-REQ-<n>`), spec section reference(s), or whole-document reference(s) — plain references only, no coverage level — or `NO-SPEC` | **plans**, mandatory |
-| `defers` | list of `{spec, to}`: a section this plan hands off (`spec`, with a section anchor) and the document that owns it (`to`, no fragment) — reported `deferred` with its owner by `--needs-planning` until some plan covers it (WL-REQ-204) | **plans** |
-| `requires` | reference list (`isRequiredBy` is refused) | all |
-| `blockedBy` | plan references — the named plans run first; both ends must be plans in the same project (`blocks` is refused) | **plans** |
-| `wasDerivedFrom` | scalar reference | specs |
-| `amends`, `amendedBy`, `replaces`, `isReplacedBy` | refused: amendment and supersession are rule edges (`lode rule link --amends`, `lode rule supersede`) | none |
+`ns/concept.ttl`). The full key table, with the values each key takes, is in
+the `lode:writing-docs` skill under "Frontmatter is mandatory". Load it before
+writing a header.
 
 `covers: NO-SPEC` is the reserved sentinel for a plan answering to no
 governing spec (a mechanical refactor, a build fix) — write it explicitly;
@@ -264,7 +256,7 @@ double-accept never double-mints):
 | Event | Mints | Guard |
 |---|---|---|
 | `lode doc submit` (any kind) | a `review` task, `about_doc` = the doc | suppressed if a review task on it is already open |
-| `lode doc accept` **of a spec** | a `design` task charged with decomposing it into plans, `about_doc` = the doc | suppressed if a design task on it is already open; accepting an ADR or a plan mints nothing here — a plan's own acceptance mints its *task set* directly, not through this watcher |
+| `lode doc accept` **of a spec** | a `design` task charged with decomposing it into plans, `about_doc` = the doc | suppressed if a design task on it is already open; accepting a plan mints nothing here — a plan's own acceptance mints its *task set* directly, not through this watcher |
 
 Minting the prompt is not performing the act: nothing here reviews, accepts,
 or decomposes anything on its own — those stay manual, owner-gated

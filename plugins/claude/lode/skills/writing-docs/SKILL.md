@@ -1,9 +1,14 @@
 ---
 name: writing-docs
-description: Use when creating or editing a Worklode spec, rule or plan, or editing ns/*.ttl — "write a new spec", "add a plan", "lode doc add", "what goes in the frontmatter", "covers vs implements", "NO-SPEC", "renumber the sections", "add a rule", "lode rule add", "arrange rules", "edit a rule", "governedBy", "amend a spec", "supersede a rule", "{#sec-N} anchors", "add a wl: property", "SKOS concept", "is spec NNN implemented" — and for the spec/plan/task model (design tasks, minted tasks, why groupings are queries not rows). For splitting one spec across a numbered plan series, use lode:splitting-specs-into-plans instead.
+description: Use when creating or editing a Worklode spec, rule, plan or task, or editing ns/*.ttl — "write a new spec", "add a plan", "lode doc add", "file a task", "lode task add", "task body", "lode task edit", "what goes in the frontmatter", "covers vs implements", "NO-SPEC", "renumber the sections", "add a rule", "lode rule add", "arrange rules", "edit a rule", "governedBy", "amend a spec", "supersede a rule", "{#sec-N} anchors", "add a wl: property", "SKOS concept", "is spec NNN implemented" — and for the spec/plan/task model (design tasks, minted tasks, why groupings are queries not rows). For splitting one spec across a numbered plan series, use lode:splitting-specs-into-plans instead.
 ---
 
-# Authoring specs and plans
+# Authoring specs, plans, rules and tasks
+
+**Load the `lode:writing-style` skill before you write any prose.** That
+covers rule bodies, spec text, plan prose and task bodies. This skill covers
+the Worklode model and commands. `lode:writing-style` covers how the text
+reads: plain words, and structure instead of walls of text.
 
 Documents live in the Postgres backbone, not in the git tree — no
 `docs/specs/`, no `docs/plans/`, no file to open, no pre-commit hook.
@@ -254,7 +259,7 @@ dependency → amendment → supersession:
 
 | Key | On | Meaning |
 |---|---|---|
-| `status` | spec | `draft`, `accepted`, or `superseded` (`proposed` is retired — a document under review stays `draft`) |
+| `status` | spec, plan | write `draft`. `lode doc add` ignores the key and creates every document as `draft`; the server sets the rest: `accepted`, `stale` (plan), `superseded` (spec), `withdrawn`, `executed` (plan). Only `lode doc import` reads the key, and it takes any of those six. `proposed` is retired: a document under review stays `draft` |
 | `issued` | spec | `YYYY-MM-DD` of first publication |
 | `covers` | plan | scalar or list of requirement refs (`WL-REQ-<n>`), spec-section references, or whole-document references this plan undertakes to build in full; a section or document entry skips invariants, definitions and principles, a direct ref to one is refused; `coverage:`/`fullCoverageWith:` are refused |
 | `implements` | plan | retired spelling of `covers`; still parses, reported as retired. A document carrying both is an error |
@@ -337,6 +342,73 @@ supersedes every document whose rules are all withdrawn and superseded by
 rules it arranges. `lode doc list --bare-superseded` lists withdrawn rules
 with no successor.
 
+## Filing a task
+
+A free-standing task is one filed with `lode task add`, outside a plan.
+Filing one takes five steps: check for a duplicate, pick the kind, fill the
+gap that kind needs, link the governing rules, then write the body. The
+`/lode:add` command walks a person through the same steps interactively.
+
+**Check for a duplicate first.** Run `lode task list --kind <kind>` and
+`lode search <the problem>`. If an open task already covers the problem,
+point at it rather than filing a near-duplicate. Mark a duplicate that slipped
+through with `lode task duplicate`.
+
+**Pick the kind.** Infer it from the problem. Ask only when it fits two kinds.
+
+| Kind | Use when |
+|---|---|
+| `bug` | something is broken |
+| `feature` | something new is built |
+| `chore` | repetitive upkeep |
+| `design` | writing or revising a spec or other design document |
+| `review` | reviewing a submitted document or change |
+| `spike` | an open question to answer before building |
+| `decision` | a posed question whose answer is recorded on the task |
+| `rally` | no work of its own, only `dependsOn` edges to tasks that already exist |
+
+Assemble a `rally` by hand: `lode task add --kind rally --draft`, then
+`lode task block`. Plans never mint `review`, `spike` or `rally` tasks (see Declaring a
+plan's tasks).
+
+**Fill the gap the kind needs.** Each kind has one thing a task is much weaker
+without:
+
+- **bug:** how to reproduce it: what was run, what happened, what was
+  expected. A bug with no repro is still worth filing. Say in the body that
+  the repro is missing, so whoever picks it up finds one first.
+- **feature:** the rules that govern it. Find them with `lode search` or
+  `lode rule list --doc <spec-ref>`. If no spec covers non-trivial work, say so
+  and file a `design` task for the spec instead of, or as well as, the feature.
+- **chore:** whether it can be automated away. One line in the body on what
+  would remove the need to repeat it.
+- Other kinds need nothing extra.
+
+**Link the governing rules.** Pass `--governed-by <rule-ref>` once per rule on
+`lode task add`, or add one later with `lode task govern`. The link is what
+puts the rule in front of whoever claims the task. A rule named only in the
+body creates no link. Accepted invariants govern every task in their project
+without a link.
+
+**Write the body.** Load `lode:writing-style` first. Open with what the task
+is about, then one labelled block per subject (`**Repro**`, `**Done when**`).
+Name the files, the test that proves it, and the rules by ref. Other useful
+flags are `--priority`, `--parent`, `--follow-up-to` (spun out of another
+task) and `--concern` (`completeness`, `performance`, `usability`,
+`security`).
+
+```bash
+lode task add --title "<title>" --kind <kind> --governed-by <rule-ref> --body-file - --json <<'BODY'
+<body>
+BODY
+```
+
+**Change a task later.** Use `lode task edit <id>` with `--title`,
+`--body-file`, `--kind`, `--priority` or `--concern`. Re-body an open task
+(`ready`, `in_progress`, `in_review`) when its scope or approach changes, so
+whoever claims it works from current text. Leave a finished task's body alone.
+It is a record of what was done.
+
 ## Declaring a plan's tasks
 
 A plan's `covers` names requirement refs (`WL-REQ-<n>`). Spec sections and
@@ -370,7 +442,7 @@ Prose: files to touch, the test that proves it. Then optional `- [ ]` steps.
 
 | Key | Required | Default | Values |
 |---|---|---|---|
-| `kind` | yes | — | `feature`, `bug`, `chore`, `design` — never `review`/`spike`, which plans don't mint |
+| `kind` | yes | — | `feature`, `bug`, `chore`, `design`, `decision` — never `review`, `spike` or `rally`, which plans don't mint |
 | `priority` | no | `medium` | `critical`, `high`, `medium`, `low` |
 | `skills` | no | none | skill-registry names; `plugin:skill` is the registry's identity, a bare name resolves while it names one skill |
 | `blockedBy` | no | none | task numbers **in this file**; becomes `dependsOn` edges at mint |
@@ -418,7 +490,8 @@ The judgment is yours, and it splits on task state:
 
 - **Open (`ready`, `in_progress`, `in_review`)** — re-body it. Someone is about to
   work from prose you now know is wrong.
-- **Closed (`deployed_dev`, `merged`, abandoned)** — leave it. A finished
+- **Closed (`merged`, `completed`, `deployed_dev`, `deployed_prod`,
+  `released`, `abandoned`)** — leave it. A finished
   task is execution fact, and a title naming the wrong migration number is
   history, not an error to correct.
 
@@ -442,8 +515,10 @@ to compare; a new rule version does not rewrite those snapshots.
 parseable form; the specs' own Turtle blocks are illustrative and don't
 parse. `ns/` owns the shared schema, the specs own the rationale (WL-REQ-178):
 amend the spec first, then mirror the term here (`riot --validate
-ns/*.ttl`); never edit `wlc:TaskKind` apart from the migration and
-`validKinds`, which a test holds together.
+ns/*.ttl`). Task kinds are generated: edit `ns/concept.ttl` and
+`ns/task-kinds.ttl`, run `scripts/nsgen.py`, and write the migration that
+moves the `tasks.kind` CHECK constraint, in one commit (see the header of
+`internal/ns/gen.go`).
 
 Term names are camelCase: `wl:` properties lowerCamelCase
 (`wl:coveringPlan`), classes and concept schemes UpperCamelCase

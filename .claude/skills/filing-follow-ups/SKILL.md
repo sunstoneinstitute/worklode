@@ -52,7 +52,7 @@ entry: dense, self-contained, readable by someone who was not in this session.
 | dogfooding friction, or an enabler | `--priority medium` |
 | chore, doc/spec hygiene | `--priority low` |
 | waiting on another decision or spec | add `--draft` |
-| wrongness / hygiene / doc / new capability | `--kind bug` / `chore` / `spec` / `feature` |
+| wrongness / hygiene / doc / new capability | `--kind bug` / `chore` / `design` / `feature` |
 
 Report the id `lode task add` prints.
 

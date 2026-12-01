@@ -11,37 +11,18 @@ Invocation arguments: $ARGUMENTS
 The arguments are the user's description of the problem. Turn it into one task.
 Do not start the work; this command only files it.
 
-**Step 1: pick the kind.** `bug`, `feature`, `chore`, `design`, `review`,
-`spike` or `decision`. Infer it from the description — something broken is a
-`bug`, something new is a `feature`, repetitive upkeep is a `chore`, an open
-question to answer before building is a `spike`, a posed question whose answer
-gets recorded on the task is a `decision`. Ask the user only when the
-description genuinely fits two kinds.
+Use the `lode:writing-docs` skill's "Filing a task" section for the rules.
+It covers the duplicate check, the kinds, the gap each kind needs, governing
+rules and the body. This command adds the conversation around them.
 
-The eighth kind, `rally`, is not filed here: it carries no work of its own,
-only `dependsOn` edges naming tasks that already exist. Assemble one by hand
-(`lode task add --kind rally --draft`, then `lode task block`).
+**Step 1: check for a duplicate.** If an open task already covers the
+problem, point the user at it and stop.
 
-**Step 2: fill the gap the kind cares about.** Each kind has one thing a task
-is much weaker without. Ask for it if the description does not already carry it,
-in one round of questions, and accept "I don't know" as an answer.
-
-- **bug** — how to reproduce it: what was run, what happened, what was expected.
-  A bug with no repro is still worth filing; say in the body that the repro is
-  missing so whoever picks it up knows to find one first.
-- **feature** — for anything beyond a small, obvious change, a spec. Check
-  whether one exists (`lode doc list --kind spec`). If it does, read its
-  arrangement with `lode rule list --doc <spec-ref>` and identify the rules
-  governing the work. Name them in the body and pass their refs with
-  `--governed-by` when filing. If it does not and the work is non-trivial,
-  say so and offer to file a `design` task for the spec instead, or alongside.
-- **chore** — whether it can be automated away. Repetitive manual upkeep is
-  worth a line in the body about what would remove the need to repeat it.
-- others — no extra question; the description is enough.
-
-Check for an existing task on the same problem before filing
-(`lode task list --kind <kind>`) and point the user at it rather than filing a
-near-duplicate.
+**Step 2: pick the kind and fill its gap.** Infer the kind. Ask the user
+only when the description fits two kinds. If the description lacks what the
+kind needs (a repro for a bug, governing rules for a feature, an automation
+note for a chore), ask for it in one round of questions. Accept "I don't know"
+as an answer. Do not file a `rally` here: assemble it by hand.
 
 **Step 3: draft, then confirm.** Show the user the title, kind, priority,
 project and body you intend to file, and ask them to confirm or correct it.
