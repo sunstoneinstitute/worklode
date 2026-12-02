@@ -185,7 +185,7 @@ func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 					"governedBy", false, actorID, eventID); err != nil {
 					return err
 				}
-				if err := store.Govern(tx, t.ID, ruleID, "manual", false); err != nil {
+				if err := store.Govern(tx, t.ID, ruleID, "manual", false, eventID); err != nil {
 					return err
 				}
 			}

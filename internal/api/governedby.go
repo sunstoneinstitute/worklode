@@ -35,7 +35,7 @@ func (s *server) govern(w http.ResponseWriter, r *http.Request) {
 				"governedBy", false, actorIDFrom(r), eventID); err != nil {
 				return err
 			}
-			return store.Govern(tx, id, ruleID, "manual", req.Pin)
+			return store.Govern(tx, id, ruleID, "manual", req.Pin, eventID)
 		})
 	if err != nil {
 		s.mapStoreErr(w, err)
@@ -67,7 +67,7 @@ func (s *server) ungovern(w http.ResponseWriter, r *http.Request) {
 				"governedBy", true, actorIDFrom(r), eventID); err != nil {
 				return err
 			}
-			return store.Ungovern(tx, id, ruleID)
+			return store.Ungovern(tx, id, ruleID, eventID)
 		})
 	if err != nil {
 		s.mapStoreErr(w, err)

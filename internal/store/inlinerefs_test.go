@@ -163,7 +163,7 @@ func TestRuleReferencesAcrossVersions(t *testing.T) {
 		t.Fatalf("after add: %q, want %q", got, want)
 	}
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		return LinkRules(tx, ruleID(t, s, "P1", 2), ruleID(t, s, "P1", 3), "references")
+		return LinkRules(tx, ruleID(t, s, "P1", 2), ruleID(t, s, "P1", 3), "references", txEventID(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}

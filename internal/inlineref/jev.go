@@ -12,7 +12,7 @@ import (
 // JevVersion is the jev classifier's classifier_version (WL-REQ-1856). Bump
 // it whenever JevQuestions' code, its instructions, its criteria or JevModel
 // changes; classify_version_test.go fails on a text change without a bump.
-const JevVersion = 1
+const JevVersion = 2
 
 // JevModel is the TypeSafe model the jev classifier asks unless
 // LODE_TYPESAFE_MODEL names another.

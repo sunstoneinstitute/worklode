@@ -290,7 +290,7 @@ func writeClassifiedEdge(tx *sql.Tx, c model.RefClassification, eventID int64) e
 	case "task":
 		if c.ToKind == "rule" {
 			ruleID, _ := strconv.ParseInt(c.ToID, 10, 64)
-			err = Govern(tx, c.FromID, ruleID, "manual", false)
+			err = Govern(tx, c.FromID, ruleID, "manual", false, classEvent)
 			mark = `UPDATE task_governed_by SET classification_id = $4 WHERE task_id = $1 AND rule_id = $2::bigint AND $3 = 'governedBy'`
 			break
 		}
@@ -300,7 +300,7 @@ func writeClassifiedEdge(tx *sql.Tx, c model.RefClassification, eventID int64) e
 	case "rule":
 		fromID, _ := strconv.ParseInt(c.FromID, 10, 64)
 		toID, _ := strconv.ParseInt(c.ToID, 10, 64)
-		err = LinkRules(tx, fromID, toID, c.Predicate)
+		err = LinkRules(tx, fromID, toID, c.Predicate, classEvent)
 		mark = `UPDATE rule_edges SET classification_id = $4 WHERE from_rule = $1::bigint AND to_rule = $2::bigint AND type = $3`
 	case "doc":
 		fromID, _ := strconv.ParseInt(c.FromID, 10, 64)
@@ -321,32 +321,70 @@ func writeClassifiedEdge(tx *sql.Tx, c model.RefClassification, eventID int64) e
 // inline_refs row of the node's current version, or unversioned, names it on a
 // line. version is a rule's current version (unused for other kinds); a doc's
 // is read from docs. An
-// edge a person wrote has no classification_id and stays.
-func pruneClassifiedEdges(tx *sql.Tx, kind model.NodeKind, id string, version *int) error {
+// edge a person wrote has no classification_id and stays. With an eventID, a
+// pruned governedBy link logs its task and a pruned rule edge its rule's
+// arranging docs (WL-REQ-1710); 0 logs nothing, for callers holding no event.
+func pruneClassifiedEdges(tx *sql.Tx, kind model.NodeKind, id string, version *int, eventID int64) error {
 	const named = `SELECT 1 FROM inline_refs r WHERE r.from_kind = $1 AND r.from_id = $2::text AND cardinality(r.lines) > 0`
 	args := []any{kind, id}
-	var stmts []string
+	type prune struct {
+		q   string
+		log func(to, typ string) error // nil: the pruned rows are not logged
+	}
+	var stmts []prune
 	switch kind {
 	case "task":
-		stmts = []string{
-			`DELETE FROM task_edges e WHERE e.from_task = $2 AND e.classification_id IS NOT NULL
-			   AND NOT EXISTS (` + named + ` AND r.to_kind = 'task' AND r.to_id = e.to_task)`,
-			`DELETE FROM task_governed_by g WHERE g.task_id = $2 AND g.classification_id IS NOT NULL
-			   AND NOT EXISTS (` + named + ` AND r.to_kind = 'rule' AND r.to_id = g.rule_id::text)`,
+		stmts = []prune{
+			{q: `DELETE FROM task_edges e WHERE e.from_task = $2 AND e.classification_id IS NOT NULL
+			   AND NOT EXISTS (` + named + ` AND r.to_kind = 'task' AND r.to_id = e.to_task)`},
+			{q: `DELETE FROM task_governed_by g WHERE g.task_id = $2 AND g.classification_id IS NOT NULL
+			   AND NOT EXISTS (` + named + ` AND r.to_kind = 'rule' AND r.to_id = g.rule_id::text)
+			 RETURNING g.rule_id::text, 'governedBy'`,
+				log: func(to, typ string) error {
+					ruleID, _ := strconv.ParseInt(to, 10, 64)
+					return LogChange(tx, "task", id, eventID, map[string]string{
+						"field": "edge", "op": "remove", "type": typ, "from": id, "to": ruleRefOf(tx, ruleID)})
+				}},
 		}
 	case "rule":
 		args = append(args, version)
-		stmts = []string{`DELETE FROM rule_edges e WHERE e.from_rule = $2::text::bigint AND e.classification_id IS NOT NULL
+		stmts = []prune{{q: `DELETE FROM rule_edges e WHERE e.from_rule = $2::text::bigint AND e.classification_id IS NOT NULL
 			   AND NOT EXISTS (` + named + ` AND r.to_kind = 'rule' AND r.to_id = e.to_rule::text
-			                   AND (r.from_version IS NULL OR r.from_version = $3::int))`}
+			                   AND (r.from_version IS NULL OR r.from_version = $3::int))
+			 RETURNING e.to_rule::text, e.type`,
+			log: func(to, typ string) error {
+				fromID, _ := strconv.ParseInt(id, 10, 64)
+				toID, _ := strconv.ParseInt(to, 10, 64)
+				return logRuleEdge(tx, fromID, toID, typ, "remove", eventID)
+			}}}
 	case "doc":
-		stmts = []string{`DELETE FROM doc_edges e WHERE e.from_doc = $2::text::bigint AND e.classification_id IS NOT NULL
+		stmts = []prune{{q: `DELETE FROM doc_edges e WHERE e.from_doc = $2::text::bigint AND e.classification_id IS NOT NULL
 			   AND NOT EXISTS (` + named + ` AND r.to_kind = 'doc' AND r.to_id = e.to_doc::text
-			                   AND (r.from_version IS NULL OR r.from_version = (SELECT version FROM docs WHERE id = $2::text::bigint)))`}
+			                   AND (r.from_version IS NULL OR r.from_version = (SELECT version FROM docs WHERE id = $2::text::bigint)))`}}
 	}
-	for _, q := range stmts {
-		if _, err := tx.Exec(q, args...); err != nil {
+	for _, p := range stmts {
+		if p.log == nil || eventID == 0 {
+			if _, err := tx.Exec(p.q, args...); err != nil {
+				return fmt.Errorf("prune classified edges of %s %s: %w", kind, id, err)
+			}
+			continue
+		}
+		rows, err := tx.Query(p.q, args...)
+		if err != nil {
 			return fmt.Errorf("prune classified edges of %s %s: %w", kind, id, err)
+		}
+		pruned, err := collectRows(rows, fmt.Sprintf("prune classified edges of %s %s", kind, id),
+			func(r rowScanner) ([2]string, error) {
+				var v [2]string
+				return v, r.Scan(&v[0], &v[1])
+			})
+		if err != nil {
+			return err
+		}
+		for _, e := range pruned {
+			if err := p.log(e[0], e[1]); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

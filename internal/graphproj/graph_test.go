@@ -33,6 +33,7 @@ func TestProjectGraphTriples(t *testing.T) {
 			{Task: "WL-1", Doc: 10, Type: "about"},
 			{Task: "WL-2", Doc: 20, Type: "generated_by"},
 		},
+		GovernedBy: []model.GraphGovernance{{Task: "WL-1", RuleProject: "worklode", Rule: 1}},
 	}
 	doc := string(Document(ProjectGraphTriples(g)))
 	want := []string{
@@ -43,6 +44,7 @@ func TestProjectGraphTriples(t *testing.T) {
 		"<" + iri.Task("WL-1") + "> <" + iri.Term("plannedIn") + "> <" + iri.Doc("plan-worklode-020") + ">",
 		"<" + iri.Task("WL-1") + "> <" + iri.Term("about") + "> <" + iri.Doc("spec-worklode-010") + ">",
 		"<" + iri.Doc("plan-worklode-020") + "> <" + ProvWasGeneratedBy + "> <" + iri.Task("WL-2") + ">",
+		"<" + iri.Task("WL-1") + "> <" + iri.Term("governedBy") + "> <" + iri.Rule("worklode", 1) + ">",
 	}
 	for _, w := range want {
 		if !strings.Contains(doc, w) {

@@ -23,7 +23,7 @@ Standards-first. A community term is reused wherever it carries the intended mea
 | Project umbrella | `wl:Project` | mint, named-graph anchor |
 | Skill and document pin | `wl:Skill`, `wl:recommendsSkill` | mint |
 | Issue, pull request | `wl:Issue`, `wl:PullRequest`, both `prov:Entity` | mint |
-| Design to component | `wl:governs` | mint |
+| Design to component | `wl:describes` | mint |
 | Deliverable to component | `wl:deliveredBy` | mint |
 | Plan to section undertaking | `wl:covers`, unqualified: the plan builds the whole section | mint |
 | Plan to section handoff | `wl:defers`, qualified by `wl:Deferral` (`wl:deferringPlan`, `wl:deferredSection`, `wl:deferredTo`) | mint |

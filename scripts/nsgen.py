@@ -40,6 +40,7 @@ RDF_NIL = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"
 RDF_FIRST = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first"
 RDF_REST = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest"
 OWL = "http://www.w3.org/2002/07/owl#"
+RDFS_RANGE = "http://www.w3.org/2000/01/rdf-schema#range"
 WL = "https://worklode.io/ns/ontology#"
 WLC = "https://worklode.io/ns/concept/"
 
@@ -360,10 +361,11 @@ EDGE_TABLES = ("doc_edges", "rule_edges", "task_edges", "task_governed_by", "inl
 _STORED_AS_RE = re.compile(r"^(doc_edges|rule_edges|task_edges|task_governed_by|inline_refs)\.[A-Za-z_]+$")
 
 
-def extract_edges(ttl: str) -> list[tuple[str, str, str, str, bool]]:
+def extract_edges(ttl: str) -> list[tuple[str, str, str, str, bool, str]]:
     """Stored edge types from ontology.ttl, sorted by table then type.
 
-    Each entry is (table, type, property IRI, inverse IRI or "", symmetric).
+    Each entry is (table, type, property IRI, inverse IRI or "", symmetric,
+    rdfs:range IRI or "" when the property declares none).
     A declared property is stored, one entry per `wl:storedAs` literal; an
     inferred one is only ever derived as the `owl:inverseOf` of a declared one.
     """
@@ -385,6 +387,7 @@ def extract_edges(ttl: str) -> list[tuple[str, str, str, str, bool]]:
         if p == OWL + "inverseOf":
             inverse_of.setdefault(s, []).append(o)
     symmetric = {s for s, p, o in triples if p == RDF_TYPE and o == OWL + "SymmetricProperty"}
+    ranges = {s: o for s, p, o in triples if p == RDFS_RANGE and isinstance(o, str) and not o.startswith(("\"", "_:"))}
 
     inverses: dict[str, str] = {}
     for s, o in origins.items():
@@ -398,7 +401,7 @@ def extract_edges(ttl: str) -> list[tuple[str, str, str, str, bool]]:
         for t in targets:
             inverses.setdefault(t, s)
 
-    edges: dict[tuple[str, str], tuple[str, str, str, str, bool]] = {}
+    edges: dict[tuple[str, str], tuple[str, str, str, str, bool, str]] = {}
     for prop in sorted(declared):
         if prop not in stored:
             raise TurtleError(f"{prop}: a declared property has no wl:storedAs")
@@ -409,7 +412,7 @@ def extract_edges(ttl: str) -> list[tuple[str, str, str, str, bool]]:
             table, _, typ = value.partition(".")
             if (table, typ) in edges:
                 raise TurtleError(f"{table}.{typ} is stored by both {edges[table, typ][2]} and {prop}")
-            edges[table, typ] = (table, typ, prop, inverses.get(prop, ""), prop in symmetric)
+            edges[table, typ] = (table, typ, prop, inverses.get(prop, ""), prop in symmetric, ranges.get(prop, ""))
     return [edges[k] for k in sorted(edges)]
 
 
@@ -558,8 +561,8 @@ def render(schemes: dict[str, list[str]], statuses: list[str], edges, task_kinds
         for name, members in sorted(schemes.items())
     )
     terms = "".join(
-        f'\t{{Table: "{t}", Type: "{typ}", Property: "{prop}", Inverse: "{inv}", Symmetric: {str(sym).lower()}}},\n'
-        for t, typ, prop, inv, sym in edges
+        f'\t{{Table: "{t}", Type: "{typ}", Property: "{prop}", Inverse: "{inv}", Symmetric: {str(sym).lower()}, Range: "{rng}"}},\n'
+        for t, typ, prop, inv, sym, rng in edges
     )
     names = {k: "TaskKind" + k[0].upper() + k[1:] for k in schemes.get("TaskKind", [])}
     width = max(map(len, names.values()), default=0)

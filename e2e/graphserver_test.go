@@ -39,7 +39,7 @@ func TestGraphServerAcceptance(t *testing.T) {
 	turtle := fmt.Sprintf(`@prefix wl: <https://worklode.io/ns/ontology#> .
 <%s> a wl:Component .
 <%s> a wl:Component .
-<%s> a wl:DesignDoc ; wl:governs <%s> .
+<%s> a wl:DesignDoc ; wl:describes <%s> .
 `, compA, compB, doc, compA)
 
 	// Step 1+2 — authenticate (the token source) and PUT to fixed main.
@@ -89,7 +89,7 @@ func TestGraphServerAcceptance(t *testing.T) {
 SELECT ?component WHERE {
   GRAPH <%s> {
     ?component a wl:Component .
-    FILTER NOT EXISTS { ?doc a wl:DesignDoc ; wl:governs ?component . }
+    FILTER NOT EXISTS { ?doc a wl:DesignDoc ; wl:describes ?component . }
   }
 }`, graphIRI)
 	deadline := time.Now().Add(90 * time.Second)

@@ -17,7 +17,7 @@ import (
 func setKind(t *testing.T, s *Store, key string, n int64, kind string) error {
 	t.Helper()
 	return s.Tx(context.Background(), func(tx *sql.Tx) error {
-		return SetRuleMeta(tx, ruleID(t, s, key, n), model.RuleMetaInput{Kind: &kind})
+		return SetRuleMeta(tx, ruleID(t, s, key, n), model.RuleMetaInput{Kind: &kind}, txEventID(t, tx))
 	})
 }
 
@@ -47,7 +47,7 @@ func openTermStore(t *testing.T) *Store {
 		}
 	}
 	if err := s.Tx(context.Background(), func(tx *sql.Tx) error {
-		return LinkRules(tx, ruleID(t, s, "P1", 2), ruleID(t, s, "P1", 1), "needs")
+		return LinkRules(tx, ruleID(t, s, "P1", 2), ruleID(t, s, "P1", 1), "needs", txEventID(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestRuleConceptIRI(t *testing.T) {
 	ctx := context.Background()
 	set := func(key string, n int64, iri string) error {
 		return s.Tx(ctx, func(tx *sql.Tx) error {
-			return SetRuleMeta(tx, ruleID(t, s, key, n), model.RuleMetaInput{Concept: &iri})
+			return SetRuleMeta(tx, ruleID(t, s, key, n), model.RuleMetaInput{Concept: &iri}, txEventID(t, tx))
 		})
 	}
 	const iri = "https://worklode.io/ns/concept/requirement"

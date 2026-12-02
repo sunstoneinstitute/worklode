@@ -32,6 +32,7 @@ func TestCueVersion(t *testing.T) {
 // at each JevVersion.
 var jevPromptHash = map[int]string{
 	1: "bdb26871cc2c5cc46cc9f4b6b8dbe71a20933f43cbaf82198e33eb9fa9966539",
+	2: "8dd3fc9589ab8cac0a320d48244dc8ffcda089f3f4a97789cd05f2c4e21679ec", // implements left the stored edges
 }
 
 // TestJevVersion fails when the jev instructions, criteria or default model

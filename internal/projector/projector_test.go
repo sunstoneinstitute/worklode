@@ -212,6 +212,44 @@ func TestRunOnceProjectsCreatedTask(t *testing.T) {
 	}
 }
 
+// TestRunOnceProjectsGovernedBy: a stored task_governed_by row projects as
+// wl:governedBy from the task onto the rule's IRI (WL-REQ-1710), and the
+// inferred inverse wl:governs is never emitted.
+func TestRunOnceProjectsGovernedBy(t *testing.T) {
+	s, p, f := newProjector(t)
+	ctx := t.Context()
+	id := createTask(t, s, "gov-t1", "alpha", "governed work")
+	_, _, err := s.RecordEvent(ctx, "cli", "gov-d1", "doc.created", nil,
+		func(tx *sql.Tx, eventID int64) error {
+			if _, err := store.CreateDoc(tx, time.Now().UTC(), store.DocInput{
+				Project: "alpha", Kind: "spec", Number: 1, Slug: "001-rules",
+				Body: "---\nstatus: draft\n---\n# Rules\n\n## 1. One {#sec-1}\n\nA.\n",
+			}, eventID); err != nil {
+				return err
+			}
+			ruleID, err := store.RuleIDByRef(tx, "AL", 1)
+			if err != nil {
+				return err
+			}
+			return store.Govern(tx, id, ruleID, "manual", false, eventID)
+		})
+	if err != nil {
+		t.Fatalf("create doc and govern: %v", err)
+	}
+
+	if _, err := p.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	doc := f.last(iri.ProjectGraph("alpha"))
+	want := "<" + iri.Task(id) + "> <" + iri.Term("governedBy") + "> <" + iri.Rule("alpha", 1) + ">"
+	if !strings.Contains(doc, want) {
+		t.Errorf("project graph missing %q\n%s", want, doc)
+	}
+	if strings.Contains(doc, "<"+iri.Term("governs")+">") {
+		t.Errorf("project graph emits the inferred inverse wl:governs:\n%s", doc)
+	}
+}
+
 // TestRunOnceProjectsDocuments covers WL-289: a document mutation dirties
 // its project, and the project's documents render into their per-document
 // declared graphs with the canonical node's facts — including
@@ -423,7 +461,8 @@ func TestRunOnceProjectsVersionGraphs(t *testing.T) {
 
 // TestRunOnceProjectsRules covers WL-REQ-247 and WL-REQ-1709: a document's
 // arranged rules project as wl:Rule nodes in its declared graph, keyed by
-// rule/<project-id>/<number>, and no section node is emitted.
+// rule/<project-id>/<number>, with their outgoing rule edges, and no section
+// node is emitted.
 func TestRunOnceProjectsRules(t *testing.T) {
 	s, p, f := newProjector(t)
 	ctx := t.Context()
@@ -454,6 +493,15 @@ func TestRunOnceProjectsRules(t *testing.T) {
 	if _, err := p.RunOnce(ctx); err != nil {
 		t.Fatalf("project the draft: %v", err)
 	}
+	rules, err := s.ListRules(ctx, store.RuleFilter{Doc: docID})
+	if err != nil || len(rules) != 2 {
+		t.Fatalf("rules = %+v, %v; want two", rules, err)
+	}
+	if _, _, err := s.RecordEvent(ctx, "cli", "link-needs", "rule.linked", nil, func(tx *sql.Tx, eventID int64) error {
+		return store.LinkRules(tx, rules[0].ID, rules[1].ID, "needs", eventID)
+	}); err != nil {
+		t.Fatalf("link rules: %v", err)
+	}
 	_, _, err = s.RecordDocEvent(ctx, "accept", "cli", "doc-sec1-accept", "doc.accept", nil,
 		func(tx *sql.Tx, eventID int64) error {
 			_, _, aerr := store.AcceptDoc(tx, s.Now(), docID, "author", eventID)
@@ -464,10 +512,6 @@ func TestRunOnceProjectsRules(t *testing.T) {
 	}
 	if _, err := p.RunOnce(ctx); err != nil {
 		t.Fatalf("project the accepted doc: %v", err)
-	}
-	rules, err := s.ListRules(ctx, store.RuleFilter{Doc: docID})
-	if err != nil || len(rules) != 2 {
-		t.Fatalf("rules = %+v, %v; want two", rules, err)
 	}
 	declared := f.last(iri.DeclaredGraph("spec-alpha-002"))
 	if strings.Contains(declared, iri.Term("Section")) || strings.Contains(declared, iri.IDNS+"section/") {
@@ -481,7 +525,8 @@ func TestRunOnceProjectsRules(t *testing.T) {
 		rule + " <" + graphproj.RDFType + "> <" + iri.Term("Rule") + ">",
 		rule + " <" + graphproj.DCTIdentifier + "> \"" + rules[0].Ref + "\"",
 		rule + " <" + graphproj.DCTIsPartOf + "> <" + iri.Doc("spec-alpha-002") + ">",
-		rule + " <" + iri.Term("status") + "> <" + iri.Concept(rules[0].Status) + ">",
+		rule + " <" + iri.Term("status") + "> <" + iri.Concept("accepted") + ">",
+		rule + " <" + iri.Term("needs") + "> <" + iri.Rule(rules[1].Project, rules[1].Number) + ">",
 	} {
 		if !strings.Contains(declared, want) {
 			t.Errorf("declared graph missing %q\n%s", want, declared)

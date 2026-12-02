@@ -287,10 +287,19 @@ func (p *Projector) projectOne(ctx context.Context, id string) error {
 		return fmt.Errorf("list edges for project %s: %w", id, err)
 	}
 
+	governedBy, err := p.st.ProjectGovernedBy(ctx, id)
+	if err != nil {
+		return fmt.Errorf("list governed-by for project %s: %w", id, err)
+	}
+	gov := map[string][]model.GraphGovernance{}
+	for _, g := range governedBy {
+		gov[g.Task] = append(gov[g.Task], g)
+	}
+
 	triples := graphproj.ProjectTriples(model.Project{ID: proj.ID, Name: proj.Name})
 	for _, t := range tasks {
 		te := edges[t.ID]
-		triples = append(triples, graphproj.TaskTriples(t, toModelEdges(te.Out), toModelEdges(te.In))...)
+		triples = append(triples, graphproj.TaskTriples(t, toModelEdges(te.Out), toModelEdges(te.In), gov[t.ID])...)
 	}
 
 	doc := graphproj.Document(triples)
@@ -330,17 +339,13 @@ func (p *Projector) projectOne(ctx context.Context, id string) error {
 		if err != nil {
 			return fmt.Errorf("list rules of doc %s: %w", d.Slug, err)
 		}
-		// A superseded rule needs its successor's dct:replaces (WL-REQ-1705),
-		// which only GetRule's edges carry.
-		for i, r := range rules {
-			if r.Status != "superseded" {
-				continue
-			}
-			full, err := p.st.GetRule(ctx, r.ProjectKey, r.Number)
-			if err != nil {
-				return fmt.Errorf("get rule %s: %w", r.Ref, err)
-			}
-			rules[i].Edges = full.Edges
+		// Every rule's edges, both directions, in one read per document.
+		ruleEdges, err := p.st.DocRuleEdges(ctx, d.ID)
+		if err != nil {
+			return fmt.Errorf("list rule edges of doc %s: %w", d.Slug, err)
+		}
+		for i := range rules {
+			rules[i].Edges = ruleEdges[rules[i].Ref]
 		}
 		out, _, err := p.st.ListDocEdges(ctx, d.ID)
 		if err != nil {

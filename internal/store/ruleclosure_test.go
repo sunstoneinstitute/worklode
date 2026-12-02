@@ -28,7 +28,7 @@ func TestRuleClosure(t *testing.T) {
 		from, to int64
 		typ      string
 	}{{a, b, "needs"}, {b, c, "refines"}, {a, d, "references"}, {c, a, "needs"}} {
-		if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, e.from, e.to, e.typ) }); err != nil {
+		if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, e.from, e.to, e.typ, txEventID(t, tx)) }); err != nil {
 			t.Fatal(err)
 		}
 	}

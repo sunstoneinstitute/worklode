@@ -384,7 +384,7 @@ func TestSupersedeDoesNotWaitOnGovern(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := Govern(tx, task.ID, old, "manual", false); err != nil {
+	if err := Govern(tx, task.ID, old, "manual", false, txEventID(t, tx)); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)

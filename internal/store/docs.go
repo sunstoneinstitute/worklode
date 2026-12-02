@@ -103,6 +103,13 @@ func logDocChange(tx *sql.Tx, docID, eventID int64, change map[string]string) er
 	return LogChange(tx, docEntityKind, strconv.FormatInt(docID, 10), eventID, change)
 }
 
+// logRuleChange records one change to rule ruleID. DirtyProjects resolves it
+// to the projects of the live documents arranging the rule, whose declared
+// graphs carry it (WL-REQ-1709).
+func logRuleChange(tx *sql.Tx, ruleID, eventID int64, change map[string]string) error {
+	return LogChange(tx, "rule", strconv.FormatInt(ruleID, 10), eventID, change)
+}
+
 // CreateDoc inserts a document, its section rows and its header-derived edges
 // inside the given transaction, and appends a state_log row attributed to
 // eventID. Call it from a RecordDocEvent apply callback with the store's clock
@@ -240,7 +247,7 @@ func CreateDoc(tx *sql.Tx, now time.Time, in DocInput, eventID int64) (*model.Do
 		return nil, err
 	}
 	if acceptedAtCreate {
-		if _, _, err := publishDocSections(tx, id); err != nil {
+		if _, _, err := publishDocSections(tx, id, eventID); err != nil {
 			return nil, err
 		}
 	}
@@ -489,7 +496,7 @@ func AcceptDoc(tx *sql.Tx, now time.Time, id int64, actorID string, eventID int6
 		`UPDATE docs SET status = 'accepted', updated_at = $2 WHERE id = $1`, id, ts); err != nil {
 		return nil, nil, fmt.Errorf("accept doc %d: %w", id, err)
 	}
-	ruleIDs, bumped, err := publishDocSections(tx, id)
+	ruleIDs, bumped, err := publishDocSections(tx, id, eventID)
 	if err != nil {
 		return nil, nil, err
 	}

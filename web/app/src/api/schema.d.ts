@@ -10625,6 +10625,7 @@ export interface components {
             from_anchor?: string;
             owner?: string;
             to_anchor?: string;
+            to_deleted?: boolean;
             /** Format: int64 */
             to_doc?: number;
             to_external?: string;
@@ -10982,6 +10983,12 @@ export interface components {
             /** Format: int64 */
             to_doc?: number;
             type?: string;
+        };
+        GraphGovernance: {
+            /** Format: int64 */
+            rule?: number;
+            rule_project?: string;
+            task?: string;
         };
         GraphLink: {
             /** Format: int64 */
@@ -11450,6 +11457,7 @@ export interface components {
             covers?: components["schemas"]["GraphCover"][] | null;
             doc_edges?: components["schemas"]["GraphDocEdge"][] | null;
             docs?: components["schemas"]["Doc"][] | null;
+            governed_by?: components["schemas"]["GraphGovernance"][] | null;
             links?: components["schemas"]["GraphLink"][] | null;
             project?: string;
             task_edges?: components["schemas"]["Edge"][] | null;

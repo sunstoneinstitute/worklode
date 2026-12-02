@@ -53,7 +53,14 @@ func TestTaskTriples(t *testing.T) {
 		{From: "WL-6", To: "WL-42", Type: "duplicateOf"}, // WL-6 duplicates WL-42 — no named inverse, must emit nothing here
 	}
 
-	triples := TaskTriples(task, out, in)
+	// Governed by a rule of its own project and one of another project: each
+	// rule IRI carries the rule's own project.
+	gov := []model.GraphGovernance{
+		{Task: "WL-42", RuleProject: "worklode", Rule: 7},
+		{Task: "WL-42", RuleProject: "dataplatform", Rule: 3},
+	}
+
+	triples := TaskTriples(task, out, in, gov)
 
 	set, subjects := triplesSet(t, triples)
 
@@ -79,6 +86,8 @@ func TestTaskTriples(t *testing.T) {
 		iri.Term("followUpTo") + " " + IRIRef(iri.Task("WL-7")).String():                    true,
 		iri.Term("duplicateOf") + " " + IRIRef(iri.Task("WL-5")).String():                   true,
 		iri.Term("blocks") + " " + IRIRef(iri.Task("WL-3")).String():                        true,
+		iri.Term("governedBy") + " " + IRIRef(iri.Rule("worklode", 7)).String():             true,
+		iri.Term("governedBy") + " " + IRIRef(iri.Rule("dataplatform", 3)).String():         true,
 	}
 
 	if len(set) != len(want) {
@@ -111,7 +120,7 @@ func TestTaskTriplesOmitsUnsetOptionalFields(t *testing.T) {
 		UpdatedAt: time.Now().UTC(),
 	}
 
-	triples := TaskTriples(task, nil, nil)
+	triples := TaskTriples(task, nil, nil, nil)
 
 	for _, tr := range triples {
 		if tr.P == iri.Term("concern") {

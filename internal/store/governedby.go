@@ -18,9 +18,10 @@ import (
 // without it the link follows the newest version. Re-governing an already
 // governed rule updates the pin either way and changes nothing else, so
 // re-accepting a plan is safe — except source "gate", which only adds a link
-// and leaves an existing one (pin, source, version) untouched (S51).
-func Govern(tx *sql.Tx, taskID string, ruleID int64, source string, pin bool) error {
-	_, err := tx.Exec(
+// and leaves an existing one (pin, source, version) untouched (S51). A written
+// row logs the task under eventID, so the projector sees it (WL-REQ-1710).
+func Govern(tx *sql.Tx, taskID string, ruleID int64, source string, pin bool, eventID int64) error {
+	res, err := tx.Exec(
 		`INSERT INTO task_governed_by (task_id, rule_id, rule_version, source, pinned_version)
 		 SELECT $1, c.id, c.version, $3, CASE WHEN $4 THEN c.version END FROM rules c WHERE c.id = $2
 		 ON CONFLICT (task_id, rule_id) DO UPDATE SET pinned_version = EXCLUDED.pinned_version
@@ -32,12 +33,16 @@ func Govern(tx *sql.Tx, taskID string, ruleID int64, source string, pin bool) er
 	if err != nil {
 		return fmt.Errorf("govern %s by rule %d: %w", taskID, ruleID, err)
 	}
-	return nil
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	return LogChange(tx, "task", taskID, eventID,
+		map[string]string{"field": "edge", "op": "add", "type": "governedBy", "from": taskID, "to": ruleRefOf(tx, ruleID)})
 }
 
 // Ungovern removes one governing link, or reports ErrNotFound when the task
-// is not governed by that rule.
-func Ungovern(tx *sql.Tx, taskID string, ruleID int64) error {
+// is not governed by that rule. It logs the task under eventID.
+func Ungovern(tx *sql.Tx, taskID string, ruleID int64, eventID int64) error {
 	res, err := tx.Exec(`DELETE FROM task_governed_by WHERE task_id = $1 AND rule_id = $2`, taskID, ruleID)
 	if err != nil {
 		return fmt.Errorf("ungovern %s from rule %d: %w", taskID, ruleID, err)
@@ -45,7 +50,8 @@ func Ungovern(tx *sql.Tx, taskID string, ruleID int64) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%s is not governed by rule %d: %w", taskID, ruleID, ErrNotFound)
 	}
-	return nil
+	return LogChange(tx, "task", taskID, eventID,
+		map[string]string{"field": "edge", "op": "remove", "type": "governedBy", "from": taskID, "to": ruleRefOf(tx, ruleID)})
 }
 
 // GovernedBy lists a task's governing rules with the version each link was

@@ -83,7 +83,7 @@ func (f driftFixture) declaredTTL(extra string) []byte {
 	return []byte(fmt.Sprintf(ttlPrefixes+`
 <%s> dct:requires <%s> .
 <%s> dct:requires <%s> .
-<%s> a wl:DesignDoc ; wl:governs <%s> .
+<%s> a wl:DesignDoc ; wl:describes <%s> .
 %s`, f.a, f.b, f.b, f.c, f.doc, f.a, extra))
 }
 

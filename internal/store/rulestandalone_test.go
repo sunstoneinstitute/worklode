@@ -140,7 +140,7 @@ func TestAcceptRule(t *testing.T) {
 func setRuleOwner(t *testing.T, s *Store, key string, number int64, owner string) {
 	t.Helper()
 	if err := s.Tx(context.Background(), func(tx *sql.Tx) error {
-		return SetRuleMeta(tx, ruleID(t, s, key, number), model.RuleMetaInput{Owner: &owner})
+		return SetRuleMeta(tx, ruleID(t, s, key, number), model.RuleMetaInput{Owner: &owner}, txEventID(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}

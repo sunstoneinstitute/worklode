@@ -148,7 +148,7 @@ func (s *server) handleSpecReconcile(ctx context.Context, ev store.Event) (event
 		externalID := fmt.Sprintf("spec-reconciler-%s-%d", taskID, ruleID)
 		var inserted bool
 		_, inserted, err = s.st.RecordEvent(ctx, watcherEventSource, externalID, "task.governed", notePayload,
-			func(tx *sql.Tx, _ int64) error {
+			func(tx *sql.Tx, eventID int64) error {
 				planned, err := store.HasPlanGovernance(tx, taskID)
 				if err != nil {
 					return err
@@ -157,7 +157,7 @@ func (s *server) handleSpecReconcile(ctx context.Context, ev store.Event) (event
 					outcome = "planned"
 					return errReconcileSkip
 				}
-				return store.Govern(tx, taskID, ruleID, "gate", false)
+				return store.Govern(tx, taskID, ruleID, "gate", false, eventID)
 			})
 		if err == nil && !inserted {
 			outcome = "already"

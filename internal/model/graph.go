@@ -19,6 +19,9 @@ type ProjectGraph struct {
 	// among Docs. DocEdges draws covers at document level for the page.
 	Covers []GraphCover `json:"covers"`
 	Links  []GraphLink  `json:"links"`
+	// GovernedBy are the stored task_governed_by links of Tasks. Invariants a
+	// task is governed by on read (WL-REQ-1643) are not stored and not here.
+	GovernedBy []GraphGovernance `json:"governed_by"`
 }
 
 // GraphDocEdge is one doc_edges relation collapsed to document level: one
@@ -45,4 +48,13 @@ type GraphLink struct {
 	Task string `json:"task"`
 	Doc  int64  `json:"doc"`
 	Type string `json:"type"`
+}
+
+// GraphGovernance is one stored task_governed_by link: Task is governed by
+// rule number Rule of project RuleProject (a project id, since a task may be
+// governed by another project's rule).
+type GraphGovernance struct {
+	Task        string `json:"task"`
+	RuleProject string `json:"rule_project"`
+	Rule        int64  `json:"rule"`
 }

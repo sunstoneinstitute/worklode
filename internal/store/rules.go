@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -410,7 +411,8 @@ func reviseRule(tx *sql.Tx, id int64, heading, body string, eventID int64) (int6
 		if _, err := tx.Exec(`UPDATE rules SET updated_at = now() WHERE id = $1`, id); err != nil {
 			return 0, 0, fmt.Errorf("touch rule %d: %w", id, err)
 		}
-		return id, version, nil
+		return id, version, logRuleChange(tx, id, eventID,
+			map[string]string{"field": "rule_text", "rule": ruleRefOf(tx, id), "new": strconv.Itoa(version)})
 	}
 	version, err := bumpRuleVersion(tx, id, heading, body, "edit", eventID)
 	if err != nil {
@@ -421,12 +423,22 @@ func reviseRule(tx *sql.Tx, id int64, heading, body string, eventID int64) (int6
 
 // publishDocSections marks a document's sections published and its arranged
 // rules accepted. Accepting a document accepts every draft rule it
-// arranges and writes nothing else (S11). It returns acceptDocRules' result.
-func publishDocSections(tx *sql.Tx, docID int64) ([]int64, map[int64]int, error) {
+// arranges and writes nothing else (S11). Each accepted rule is logged under
+// eventID on its arranging documents. It returns acceptDocRules' result.
+func publishDocSections(tx *sql.Tx, docID, eventID int64) ([]int64, map[int64]int, error) {
 	if _, err := tx.Exec(`UPDATE doc_sections SET published = true WHERE doc_id = $1`, docID); err != nil {
 		return nil, nil, fmt.Errorf("publish sections of doc %d: %w", docID, err)
 	}
-	return acceptDocRules(tx, docID)
+	ids, bumped, err := acceptDocRules(tx, docID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, id := range ids {
+		if err := logRuleChange(tx, id, eventID, map[string]string{"field": "rule_status", "rule": ruleRefOf(tx, id), "old": "draft", "new": "accepted"}); err != nil {
+			return nil, nil, err
+		}
+	}
+	return ids, bumped, nil
 }
 
 // acceptDocRules accepts every draft rule a document's current
@@ -824,8 +836,9 @@ func deref[T any](p *T) T {
 // WL-REQ-165, WL-REQ-1368). A nil field is left alone. Only a definition carries
 // a concept IRI: a rule that stops being one loses it, and naming one on
 // any other kind is refused. Dates never live on a rule; they reach it
-// through its tasks.
-func SetRuleMeta(tx *sql.Tx, ruleID int64, in model.RuleMetaInput) error {
+// through its tasks. The change is logged under eventID on the rule's
+// arranging documents.
+func SetRuleMeta(tx *sql.Tx, ruleID int64, in model.RuleMetaInput, eventID int64) error {
 	if in.Owner == nil && in.Tags == nil && in.Kind == nil && in.Concept == nil {
 		return fmt.Errorf("nothing to set: %w", ErrInvalidInput)
 	}
@@ -869,9 +882,11 @@ func SetRuleMeta(tx *sql.Tx, ruleID int64, in model.RuleMetaInput) error {
 		return fmt.Errorf("%s is a %s; only a definition carries a concept IRI: %w", ruleRefOf(tx, ruleID), kind, ErrInvalidInput)
 	}
 	if in.Kind != nil {
-		return checkTermSlug(tx, ruleID)
+		if err := checkTermSlug(tx, ruleID); err != nil {
+			return err
+		}
 	}
-	return nil
+	return logRuleChange(tx, ruleID, eventID, map[string]string{"field": "rule_meta", "rule": ruleRefOf(tx, ruleID)})
 }
 
 // ruleRefSQL is designdoc.FormatRuleRef as a SQL expression over a projects
@@ -937,6 +952,9 @@ func SetRuleStatus(tx *sql.Tx, now time.Time, ruleID int64, status string, event
 	}
 	if _, err := tx.Exec(`UPDATE rules SET status = $2, updated_at = $3 WHERE id = $1`, ruleID, status, now.UTC()); err != nil {
 		return fmt.Errorf("set rule %d status: %w", ruleID, err)
+	}
+	if err := logRuleChange(tx, ruleID, eventID, map[string]string{"field": "rule_status", "rule": designdoc.FormatRuleRef(key, number, kind), "old": old, "new": status}); err != nil {
+		return err
 	}
 	if status != "withdrawn" {
 		return nil

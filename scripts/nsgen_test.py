@@ -201,8 +201,10 @@ EDGE_PREAMBLE = """\
 @prefix wl:   <https://worklode.io/ns/ontology#> .
 @prefix wlc:  <https://worklode.io/ns/concept/> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
-wl:dependsOn a owl:ObjectProperty ; wl:edgeOrigin wlc:declared ; wl:storedAs "task_edges.dependsOn" .
+wl:dependsOn a owl:ObjectProperty ; wl:edgeOrigin wlc:declared ; wl:storedAs "task_edges.dependsOn" ;
+    rdfs:range wl:Task .
 wl:blocks a owl:ObjectProperty ; wl:edgeOrigin wlc:inferred ; owl:inverseOf wl:dependsOn .
 wl:conflictsWith a owl:ObjectProperty, owl:SymmetricProperty ;
     wl:edgeOrigin wlc:declared ; wl:storedAs "rule_edges.conflictsWith", "doc_edges.conflictsWith" .
@@ -214,14 +216,14 @@ WL = "https://worklode.io/ns/ontology#"
 class TestEdges(unittest.TestCase):
     def test_extracts_declared_edges(self):
         self.assertEqual(nsgen.extract_edges(EDGE_PREAMBLE), [
-            ("doc_edges", "conflictsWith", WL + "conflictsWith", "", True),
-            ("rule_edges", "conflictsWith", WL + "conflictsWith", "", True),
-            ("task_edges", "dependsOn", WL + "dependsOn", WL + "blocks", False),
+            ("doc_edges", "conflictsWith", WL + "conflictsWith", "", True, ""),
+            ("rule_edges", "conflictsWith", WL + "conflictsWith", "", True, ""),
+            ("task_edges", "dependsOn", WL + "dependsOn", WL + "blocks", False, WL + "Task"),
         ])
 
     def test_real_ontology_parses(self):
         edges = nsgen.extract_edges(ONTOLOGY_TTL.read_text(encoding="utf-8"))
-        self.assertIn(("task_edges", "dependsOn", WL + "dependsOn", WL + "blocks", False), edges)
+        self.assertIn(("task_edges", "dependsOn", WL + "dependsOn", WL + "blocks", False, WL + "Task"), edges)
 
     def test_classes_and_edges_have_definitions(self):
         """Every class and object property, minted or reused, carries a

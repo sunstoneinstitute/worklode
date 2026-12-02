@@ -1,7 +1,7 @@
 
 | Property | Domain | Range | Characteristics |
 |---|---|---|---|
-| `wl:governs` | DesignDoc | Component | declared intent |
+| `wl:describes` | DesignDoc | Component | declared intent |
 | `wl:deliveredBy` | Deliverable | Component | declared; at least one (SHACL); deliberately not functional |
 | `wl:covers` | Plan | Section | planning intent; the plan builds the whole section, so the edge carries no level (WL-SPEC-78#sec-4.6) |
 | `wl:defers` | Plan | Section | handoff to the owner named on the qualified `wl:Deferral` node |
