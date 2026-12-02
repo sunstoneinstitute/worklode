@@ -116,7 +116,6 @@ resolve):
 
 | Type | Direction / meaning |
 |---|---|
-| `implements` | Component (code) → doc section — "this code realises this intent". Retired spelling: `covers` used to mean this too; `implements` is now the only term for it. |
 | `requires` | Dependency between docs. |
 | `wasDerivedFrom` | Provenance: this doc grew out of that one. |
 | `blockedBy` | Orders whole plan *documents* (never section-scoped): stored from the later plan to the earlier one, read back from the earlier plan as `blocks`. |
@@ -124,7 +123,8 @@ resolve):
 
 `covers` is a row in the same `doc_edges` table, but points at a rule
 (`to_rule`) rather than a document: see plan → rule in the rule-relationships
-table above.
+table above. `implements` (a component's code → a rule) is not a `doc_edges`
+type: it is observed in the graph from `.worklode/implements.yaml`.
 
 `lode doc list --needs-planning` / `--needs-execution` are standing queries
 over the edges above, not stored flags. `--bare-superseded` reads rule edges

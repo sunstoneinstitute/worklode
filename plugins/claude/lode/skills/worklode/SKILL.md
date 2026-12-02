@@ -87,7 +87,7 @@ refused (WL-REQ-90).
 | rule → rule | `refines`, `needs`, `constrains`, `conflictsWith`, `references`, `wasDerivedFrom`, `amends`, `supersedes` (new rule → old rule; `amendedBy`/`supersededBy` are read from the far end, never stored) |
 | plan → rule | `covers`, resolved from the plan's document/section references at write time; the plan builds the whole rule |
 | task → doc | `plan_doc` (the plan that minted this task), `about_doc` (the doc a review/design task concerns) |
-| doc ↔ doc | `implements` (code→section), `requires`, `wasDerivedFrom`, `blockedBy` (whole-plan ordering), `defers` (plan → a spec section it hands off) |
+| doc ↔ doc | `requires`, `wasDerivedFrom`, `blockedBy` (whole-plan ordering), `defers` (plan → a spec section it hands off) |
 
 Full table with direction and set-by command: `references/entities-and-edges.md`.
 
