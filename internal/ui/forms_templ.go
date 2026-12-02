@@ -380,7 +380,7 @@ func NewDeliverable(v NewDeliverableView) templ.Component {
 				templ_7745c5c3_Err = MarkdownInput(MarkdownInputView{
 					ID: "description", Name: "description", Rows: 6,
 					Placeholder: "What is shipped, and how would someone recognise it?",
-					Value:       v.Description, Dictation: v.Form.Dictation,
+					Value:       v.Description,
 				}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err

@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -78,22 +77,4 @@ func FmtAge(t, now time.Time) string {
 	}
 	days := int(d / (24 * time.Hour))
 	return fmt.Sprintf("%dd ago", days)
-}
-
-// fmtBytes renders a byte count for display: exact below 1 kB, one decimal
-// place above it. Attachment sizes span a 33-byte PNG and a 100 MiB screen
-// recording (WL-REQ-230), and neither reads as a plain byte count.
-func fmtBytes(n int64) string {
-	if n < 1000 {
-		return strconv.FormatInt(n, 10) + " B"
-	}
-	size, unit := float64(n)/1000, "kB"
-	for _, u := range []string{"kB", "MB", "GB"} {
-		unit = u
-		if size < 1000 {
-			break
-		}
-		size /= 1000
-	}
-	return strconv.FormatFloat(size, 'f', 1, 64) + " " + unit
 }

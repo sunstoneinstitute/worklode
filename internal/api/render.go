@@ -630,7 +630,7 @@ func formTitle(base, errMsg string) string {
 // newDeliverableView builds the deliverable form the same way, offering the
 // project's milestones as the optional attach-at-declaration choice
 // (WL-REQ-120), default "No milestone".
-func newDeliverableView(project ui.CockpitProject, v deliverableFormValues, milestones []model.Milestone, errMsg string, dictation bool) ui.NewDeliverableView {
+func newDeliverableView(project ui.CockpitProject, v deliverableFormValues, milestones []model.Milestone, errMsg string) ui.NewDeliverableView {
 	return ui.NewDeliverableView{
 		Form: ui.FormShell{
 			Page:      ui.PageProps{Title: formTitle("worklode: "+project.Name+": new deliverable", errMsg)},
@@ -638,7 +638,6 @@ func newDeliverableView(project ui.CockpitProject, v deliverableFormValues, mile
 			Action:    "/projects/" + project.ID + "/deliverables",
 			CancelURL: "/projects/" + project.ID + "/deliverables",
 			Error:     errMsg,
-			Dictation: dictation,
 		},
 		Name:        v.Name,
 		Description: v.Description,

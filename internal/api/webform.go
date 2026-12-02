@@ -224,7 +224,7 @@ func (s *server) newDeliverablePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.renderWeb(w, r, http.StatusOK, "new deliverable page",
-		ui.NewDeliverable(newDeliverableView(project, deliverableFormValues{}, milestones, "", s.dictationEnabled())))
+		ui.NewDeliverable(newDeliverableView(project, deliverableFormValues{}, milestones, "")))
 }
 
 // createDeliverableFromForm handles POST /projects/{id}/deliverables: declare
@@ -253,7 +253,7 @@ func (s *server) createDeliverableFromForm(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		s.renderWeb(w, r, http.StatusUnprocessableEntity, "new deliverable page",
-			ui.NewDeliverable(newDeliverableView(project, values, milestones, formMessage(msg), s.dictationEnabled())))
+			ui.NewDeliverable(newDeliverableView(project, values, milestones, formMessage(msg))))
 		return
 	}
 

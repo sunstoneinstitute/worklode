@@ -202,14 +202,6 @@ type Config struct {
 	// caller passes a BackgroundCtx.
 	IndexInterval time.Duration
 
-	// Speech-to-text for the cockpit's dictation button (WL-299). Off unless
-	// SpeechToTextAPIKey is set: the forms then render no microphone and
-	// POST /dictate answers 503, with everything else unchanged.
-	// SpeechToTextURL overrides the ElevenLabs API base for tests and
-	// self-hosted gateways; empty means https://api.elevenlabs.io.
-	SpeechToTextAPIKey string `env:"LODE_ELEVENLABS_API_KEY"`
-	SpeechToTextURL    string `env:"LODE_ELEVENLABS_URL"`
-
 	// TypeSafe for the jev classifier (WL-REQ-1857). Without TypeSafeAPIKey
 	// a classify request fails as unconfigured and nothing else changes.
 	// TypeSafeModel empty means inlineref.JevModel; TypeSafeURL overrides the
@@ -535,8 +527,6 @@ type server struct {
 	// WL-REQ-1787), by fragment (spec, summary) and outcome; see progress.go and
 	// observeProgressFragmentRender.
 	progressFragmentRenders *prometheus.CounterVec
-	// dictations counts POST /dictate outcomes (WL-299); see metrics.go.
-	dictations *prometheus.CounterVec
 	// taskTokens counts task-scoped token mints (WL-306); see metrics.go.
 	taskTokens *prometheus.CounterVec
 
@@ -841,7 +831,7 @@ func (s *server) registerCockpit(r *router) {
 	r.web("GET /projects/{id}/progress/spec/{doc}", s.progressRowFragment)
 	r.web("GET /projects/{id}/progress/summary", s.progressSummaryFragment)
 	// Not navWrapped: the page script fetches it and reads JSON back, so it
-	// is never a navigated page (WL-REQ-1338 rule 4), like /preview and /dictate.
+	// is never a navigated page (WL-REQ-1338 rule 4), like /preview.
 	r.web("POST /projects/{id}/progress/accept", s.progressAccept)
 	r.web("POST /projects/{id}/progress/plan", s.progressPlan)
 	r.web("POST /projects/{id}/progress/rally/add", s.progressRallyAdd)
@@ -856,11 +846,10 @@ func (s *server) registerCockpit(r *router) {
 	r.web("GET /projects/{id}/deleted", s.navWrap("deleted", s.deletedPage))
 	r.web("POST /projects/{id}/deleted/tasks/restore", s.navWrap("deleted", s.restoreTaskFromForm))
 	r.web("POST /projects/{id}/deleted/docs/restore", s.navWrap("deleted", s.restoreDocFromForm))
-	// The MarkdownInput component's fragment endpoints (WL-299): not
-	// navWrapped — they answer a fragment or JSON to the component's fetch,
-	// never a navigated page.
+	// The MarkdownInput component's fragment endpoint (WL-299): not
+	// navWrapped — it answers a fragment to the component's fetch, never a
+	// navigated page.
 	r.web("POST /preview", s.previewMarkdown)
-	r.web("POST /dictate", s.dictate)
 	r.web("GET /projects/{id}/{section}", s.navWrap("project_section", s.projectSectionPage))
 	r.web("GET /inbox", s.navWrap("inbox", s.inboxPage))
 	r.web("GET /reviews", s.navWrap("reviews", s.reviewsPage))

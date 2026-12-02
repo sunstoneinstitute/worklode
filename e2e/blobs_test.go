@@ -271,8 +271,7 @@ func TestBlobLifecycle(t *testing.T) {
 	}
 
 	// 5. The rendered page: images become real <img> elements pointing at the
-	// permanent /blob/ reference, and the attachment is listed for download
-	// under the name it was attached with (021 §2).
+	// permanent /blob/ reference.
 	code, page := getPage(t, srv.URL+"/tasks/"+task.ID)
 	if code != http.StatusOK {
 		t.Fatalf("task page: %d", code)
@@ -280,9 +279,6 @@ func TestBlobLifecycle(t *testing.T) {
 	for _, want := range []string{
 		`<img src="/blob/` + upA.Hash + `"`,
 		`<img src="/blob/` + upB.Hash + `"`,
-		">Attachments (",
-		`href="/blob/` + upLog.Hash + `?filename=crash.log"`,
-		"crash.log",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("task page missing %q", want)

@@ -229,7 +229,7 @@ type InboxItem struct {
 
 // --- task -------------------------------------------------------------------
 
-// TaskView is one task's detail page. Task/Holder/Progress/Attachments embed
+// TaskView is one task's detail page. Task/Holder/Progress embed
 // internal/model types directly; the edge lists are task ids.
 type TaskView struct {
 	Page PageProps
@@ -248,10 +248,7 @@ type TaskView struct {
 	BodyHTML template.HTML
 	// Viewer is the session's actor, empty for an anonymous viewer; the
 	// Publish button is disabled without one.
-	Viewer string
-	// Attachments is the task's blob reference graph row, embedded and
-	// attached alike (WL-REQ-228), with URL filled in at the HTTP boundary.
-	Attachments []model.TaskBlob
+	Viewer      string
 	Blocked     bool
 	Holder      *model.Lease
 	Blocks      []string
@@ -1013,14 +1010,10 @@ type FormShell struct {
 	Action    string
 	CancelURL string
 	Error     string
-	// Dictation reports whether the server has a speech-to-text provider
-	// configured (WL-299); it decides whether MarkdownInput offers the
-	// microphone, never whether the input works.
-	Dictation bool
 }
 
 // MarkdownInputView is one MarkdownInput component (WL-299): the textarea's
-// own attributes plus whether dictation is offered. Value is the draft as
+// own attributes. Value is the draft as
 // submitted, preserved across a refused form post like every other field.
 type MarkdownInputView struct {
 	ID          string
@@ -1028,7 +1021,6 @@ type MarkdownInputView struct {
 	Rows        int
 	Placeholder string
 	Value       string
-	Dictation   bool
 }
 
 // NewDeliverableView is the "Declare a deliverable" form: exactly the
