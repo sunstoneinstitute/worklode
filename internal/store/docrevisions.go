@@ -296,7 +296,7 @@ func AcceptRevision(tx *sql.Tx, now time.Time, id int64, actorID string, eventID
 	if err := ClearPatchedSections(tx, id, version); err != nil {
 		return nil, err
 	}
-	ruleIDs, bumped, err := publishDocSections(tx, id)
+	ruleIDs, bumped, err := publishDocSections(tx, id, eventID)
 	if err != nil {
 		return nil, err
 	}

@@ -139,13 +139,13 @@ func TestBumpRuleVersionSnapshotsEdges(t *testing.T) {
 	}
 	a, b := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3)
 	ctx := context.Background()
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, a, b, "refines") }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, a, b, "refines", txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
 	var version int
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
-		_, version, err = reviseRule(tx, a, "One", "A, revised.", 0)
+		_, version, err = reviseRule(tx, a, "One", "A, revised.", txEventID(t, tx))
 		return err
 	}); err != nil {
 		t.Fatalf("reviseRule: %v", err)
@@ -165,7 +165,7 @@ func TestBumpRuleVersionSnapshotsEdges(t *testing.T) {
 	equalRows(t, "rule_edge_versions", got, want)
 
 	// Drop the live edge: version 1 still reports it.
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "refines") }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "refines", txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
 	r, err := s.GetRuleVersion(ctx, "P1", 1, 1)

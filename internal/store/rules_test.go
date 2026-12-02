@@ -265,7 +265,7 @@ func TestRuleVersionsAndGovernedTasks(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return Govern(tx, task.ID, id, "manual", false)
+		return Govern(tx, task.ID, id, "manual", false, txEventID(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +470,7 @@ func TestSetRuleMeta(t *testing.T) {
 	id := ruleID(t, s, "P1", 1)
 	owner, tags := "stig", []string{"storage", "search", "a,b", `he "said"`}
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		return SetRuleMeta(tx, id, model.RuleMetaInput{Owner: &owner, Tags: &tags})
+		return SetRuleMeta(tx, id, model.RuleMetaInput{Owner: &owner, Tags: &tags}, txEventID(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +484,7 @@ func TestSetRuleMeta(t *testing.T) {
 	}
 	none := ""
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		return SetRuleMeta(tx, id, model.RuleMetaInput{Owner: &none})
+		return SetRuleMeta(tx, id, model.RuleMetaInput{Owner: &none}, txEventID(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +494,7 @@ func TestSetRuleMeta(t *testing.T) {
 	}
 	empty := []string{}
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		return SetRuleMeta(tx, id, model.RuleMetaInput{Tags: &empty})
+		return SetRuleMeta(tx, id, model.RuleMetaInput{Tags: &empty}, txEventID(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +503,7 @@ func TestSetRuleMeta(t *testing.T) {
 		t.Errorf("tags cleared, owner kept: owner %q tags %v", c.Owner, c.Tags)
 	}
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		return SetRuleMeta(tx, 999999, model.RuleMetaInput{Owner: &owner})
+		return SetRuleMeta(tx, 999999, model.RuleMetaInput{Owner: &owner}, txEventID(t, tx))
 	}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown rule: %v", err)
 	}
@@ -522,7 +522,7 @@ func TestSetRuleMetaKindRefusedWhenCovered(t *testing.T) {
 	}
 	set := func(num int64, kind string) error {
 		id := ruleID(t, s, "P1", num)
-		return s.Tx(ctx, func(tx *sql.Tx) error { return SetRuleMeta(tx, id, model.RuleMetaInput{Kind: &kind}) })
+		return s.Tx(ctx, func(tx *sql.Tx) error { return SetRuleMeta(tx, id, model.RuleMetaInput{Kind: &kind}, txEventID(t, tx)) })
 	}
 	if err := set(1, "informative"); !errors.Is(err, ErrRuleCovered) {
 		t.Errorf("covered rule to informative: %v, want ErrRuleCovered", err)
@@ -551,10 +551,10 @@ func TestCapabilityCoveredRollsUp(t *testing.T) {
 	c, a, p, d := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 2), ruleID(t, s, "P1", 3), ruleID(t, s, "P1", 4)
 	capability, principle := "capability", "principle"
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		if err := SetRuleMeta(tx, c, model.RuleMetaInput{Kind: &capability}); err != nil {
+		if err := SetRuleMeta(tx, c, model.RuleMetaInput{Kind: &capability}, txEventID(t, tx)); err != nil {
 			return err
 		}
-		return SetRuleMeta(tx, p, model.RuleMetaInput{Kind: &principle})
+		return SetRuleMeta(tx, p, model.RuleMetaInput{Kind: &principle}, txEventID(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -571,7 +571,7 @@ func TestCapabilityCoveredRollsUp(t *testing.T) {
 	}
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
 		for _, e := range [][2]int64{{a, c}, {p, c}, {d, p}} {
-			if err := LinkRules(tx, e[0], e[1], "refines"); err != nil {
+			if err := LinkRules(tx, e[0], e[1], "refines", txEventID(t, tx)); err != nil {
 				return err
 			}
 		}

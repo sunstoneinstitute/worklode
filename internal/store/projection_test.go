@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"slices"
 	"testing"
 	"time"
 
@@ -239,4 +240,105 @@ func TestProjectionFailuresRoundTrip(t *testing.T) {
 	if fails, err := s.ProjectionFailures(ctx); err != nil || len(fails) != 0 {
 		t.Fatalf("quarantine after clear = %v, %v; want empty", fails, err)
 	}
+}
+
+// TestGovernanceAndRuleWritesDirtyProject: each governance link and rule
+// write logs state_log rows DirtyProjects reads, so the projector re-renders
+// the project without any other change in it (WL-REQ-1710).
+func TestGovernanceAndRuleWritesDirtyProject(t *testing.T) {
+	s := openDocStore(t)
+	ctx := t.Context()
+	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
+	task := createTask(t, s, time.Now(), TaskInput{ProjectID: "p1", Title: "a task", Body: "b", Priority: "medium", Kind: "bug", CreatedBy: "stig"})
+	r1, r3 := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3)
+	inTx := func(f func(tx *sql.Tx, eventID int64) error) error {
+		_, _, err := s.RecordEvent(ctx, "cli", nextExt(t), "test.write", nil, f)
+		return err
+	}
+
+	for _, c := range []struct {
+		name  string
+		write func() error
+	}{
+		{"govern", func() error {
+			return inTx(func(tx *sql.Tx, ev int64) error { return Govern(tx, task.ID, r3, "manual", false, ev) })
+		}},
+		{"ungovern", func() error {
+			return inTx(func(tx *sql.Tx, ev int64) error { return Ungovern(tx, task.ID, r3, ev) })
+		}},
+		{"edit rule", func() error {
+			_, err := s.EditRule(ctx, "P1", 1, model.EditRuleInput{Heading: "One", Body: "A changed.\n"}, "stig")
+			return err
+		}},
+		{"link rules", func() error {
+			return inTx(func(tx *sql.Tx, ev int64) error { return LinkRules(tx, r1, r3, "refines", ev) })
+		}},
+		{"unlink rules", func() error {
+			return inTx(func(tx *sql.Tx, ev int64) error { return UnlinkRules(tx, r1, r3, "refines", ev) })
+		}},
+		{"supersede", func() error {
+			_, err := s.SupersedeRules(ctx, "p1", "stig", model.SupersedeInput{
+				Entries: []model.SupersedeEntry{{Old: "P1-REQ-2", New: []string{"P1-REQ-3"}}}})
+			return err
+		}},
+		{"derive classifies governedBy", func() error {
+			return inTx(func(tx *sql.Tx, ev int64) error { return deriveTaskBody(tx, task.ID, "Governed by P1-REQ-1.\n", ev) })
+		}},
+		{"derive prunes governedBy", func() error {
+			var n int
+			if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM task_governed_by
+			    WHERE task_id = $1 AND rule_id = $2 AND classification_id IS NOT NULL`, task.ID, r1).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("classified link before prune = %d, %v; want 1", n, err)
+			}
+			return inTx(func(tx *sql.Tx, ev int64) error { return deriveTaskBody(tx, task.ID, "Nothing.\n", ev) })
+		}},
+	} {
+		AwaitCommitHorizon(t, s)
+		_, from, err := s.DirtyProjects(ctx, 0, 1000)
+		if err != nil {
+			t.Fatalf("%s: watermark: %v", c.name, err)
+		}
+		if err := c.write(); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		AwaitCommitHorizon(t, s)
+		projects, _, err := s.DirtyProjects(ctx, from, 100)
+		if err != nil || len(projects) != 1 || projects[0] != "p1" {
+			t.Errorf("%s: dirty = %v, %v; want [p1]", c.name, projects, err)
+		}
+	}
+
+	// A rule arranged by documents in two projects dirties both.
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO projects (id, name, key) VALUES ('p2','P2','P2')`); err != nil {
+		t.Fatal(err)
+	}
+	other := mustCreateDoc(t, s, DocInput{Project: "p2", Kind: "spec", Slug: "u", Body: ruleDocV1, CreatedBy: "stig"})
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO doc_rules (doc_id, position, rule_id, rule_version, depth)
+	    SELECT $1, 99, id, version, 1 FROM rules WHERE id = $2`, other.ID, r1); err != nil {
+		t.Fatal(err)
+	}
+	AwaitCommitHorizon(t, s)
+	_, from, err := s.DirtyProjects(ctx, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EditRule(ctx, "P1", 1, model.EditRuleInput{Heading: "One", Body: "A changed again.\n"}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	AwaitCommitHorizon(t, s)
+	projects, _, err := s.DirtyProjects(ctx, from, 100)
+	slices.Sort(projects)
+	if err != nil || !slices.Equal(projects, []string{"p1", "p2"}) {
+		t.Errorf("rule arranged in two projects: dirty = %v, %v; want [p1 p2]", projects, err)
+	}
+}
+
+// deriveTaskBody sets a task's body and runs DeriveNode on it, the
+// `lode ref derive` path.
+func deriveTaskBody(tx *sql.Tx, taskID, body string, eventID int64) error {
+	if _, err := tx.Exec(`UPDATE tasks SET body = $2 WHERE id = $1`, taskID, body); err != nil {
+		return err
+	}
+	_, err := DeriveNode(tx, time.Now(), "p1", "task", taskID, eventID)
+	return err
 }

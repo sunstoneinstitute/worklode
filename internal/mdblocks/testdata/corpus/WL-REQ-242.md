@@ -7,7 +7,7 @@ Layer 1, intent, declared and authored in the graph:
 | DesignDoc | `wl:ADR` / `wl:Spec`, addressable by `wl:Section` | authored in the backbone, projected |
 | Deliverable, Effect | `wl:Deliverable`, `wl:Effect` | vocabulary and shapes only; nothing authors one (§8) |
 
-Intent edges: `wl:governs`, `wl:reviewer`, `wl:deliveredBy`, `dct:hasPart`, `dct:requires`, `dct:replaces`.
+Intent edges: `wl:describes`, `wl:reviewer`, `wl:deliveredBy`, `dct:hasPart`, `dct:requires`, `dct:replaces`.
 
 Layer 2, execution and VCS, observed:
 

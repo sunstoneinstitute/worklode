@@ -31,6 +31,7 @@ func (s *Store) ProjectGraph(ctx context.Context, projectID string) (model.Proje
 		Project: projectID,
 		Tasks:   []model.Task{}, TaskEdges: []model.Edge{},
 		Docs: []model.Doc{}, DocEdges: []model.GraphDocEdge{}, Covers: []model.GraphCover{}, Links: []model.GraphLink{},
+		GovernedBy: []model.GraphGovernance{},
 	}
 	tasks, err := s.graphTasks(ctx, projectID)
 	if err != nil {
@@ -50,6 +51,11 @@ func (s *Store) ProjectGraph(ctx context.Context, projectID string) (model.Proje
 	}
 
 	covers, err := s.graphCovers(ctx, projectID)
+	if err != nil {
+		return g, err
+	}
+
+	governedBy, err := s.ProjectGovernedBy(ctx, projectID)
 	if err != nil {
 		return g, err
 	}
@@ -125,6 +131,7 @@ func (s *Store) ProjectGraph(ctx context.Context, projectID string) (model.Proje
 		}
 	}
 	g.Links = append(g.Links, links...)
+	g.GovernedBy = append(g.GovernedBy, governedBy...)
 	return g, nil
 }
 
@@ -257,6 +264,36 @@ SELECT e.from_doc, r.number
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("graph covers of %s: %w", projectID, err)
+	}
+	return out, nil
+}
+
+// ProjectGovernedBy reads the stored task_governed_by links of the project's
+// live tasks. Invariants a task is governed by on read (WL-REQ-1643) are
+// derived, not stored, and not returned. The rule may belong to another
+// project, so each row carries the rule's own project id.
+func (s *Store) ProjectGovernedBy(ctx context.Context, projectID string) ([]model.GraphGovernance, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT g.task_id, r.project_id, r.number
+  FROM task_governed_by g
+  JOIN tasks t ON t.id = g.task_id
+  JOIN rules r ON r.id = g.rule_id
+ WHERE t.project_id = $1 AND t.deleted_at IS NULL
+ ORDER BY g.task_id, r.project_id, r.number`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("governed-by of %s: %w", projectID, err)
+	}
+	defer rows.Close()
+	var out []model.GraphGovernance
+	for rows.Next() {
+		var g model.GraphGovernance
+		if err := rows.Scan(&g.Task, &g.RuleProject, &g.Rule); err != nil {
+			return nil, fmt.Errorf("scan governed-by: %w", err)
+		}
+		out = append(out, g)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("governed-by of %s: %w", projectID, err)
 	}
 	return out, nil
 }

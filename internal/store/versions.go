@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -177,6 +178,10 @@ func bumpRuleVersion(tx *sql.Tx, ruleID int64, heading, body, change string, eve
 		ruleID, version, heading, body, change); err != nil {
 		return 0, fmt.Errorf("insert rule %d v%d: %w", ruleID, version, err)
 	}
+	if err := logRuleChange(tx, ruleID, eventID, map[string]string{
+		"field": "rule_version", "rule": ruleRefOf(tx, ruleID), "old": strconv.Itoa(version - 1), "new": strconv.Itoa(version)}); err != nil {
+		return 0, err
+	}
 	return version, relocateRuleThreads(tx, ruleID, version-1, version, old, body, eventID)
 }
 
@@ -199,7 +204,8 @@ func (s *Store) storedEdgeSet(ctx context.Context, table, where string, args ...
 		        coalesce(e.to_anchor, ra.anchor, ''), coalesce(e.to_external,''),
 		        coalesce(d.project_id,''), coalesce(d.slug,''), coalesce(d.kind,''),
 		        coalesce(d.number,0), coalesce(d.status,''), coalesce(`+docRefSQL("op", "od")+`, od.slug, e.owner_external, ''),
-		        coalesce(`+ruleRefSQL("rp", "r")+`, ''), coalesce(d.title,''), coalesce(dp.key,'')
+		        coalesce(`+ruleRefSQL("rp", "r")+`, ''), coalesce(d.title,''), coalesce(dp.key,''),
+		        d.deleted_at IS NOT NULL
 		   FROM `+table+` e
 		   LEFT JOIN rules r ON r.id = e.to_rule
 		   LEFT JOIN projects rp ON rp.id = r.project_id

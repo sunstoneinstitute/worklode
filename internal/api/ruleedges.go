@@ -50,7 +50,7 @@ func (s *server) linkRule(w http.ResponseWriter, r *http.Request) {
 				"rule", strconv.FormatInt(toID, 10), req.Type, false, actorIDFrom(r), eventID); err != nil {
 				return err
 			}
-			return store.LinkRules(tx, fromID, toID, req.Type)
+			return store.LinkRules(tx, fromID, toID, req.Type, eventID)
 		})
 	if err != nil {
 		s.mapStoreErr(w, err)
@@ -80,7 +80,7 @@ func (s *server) unlinkRule(w http.ResponseWriter, r *http.Request) {
 				"rule", strconv.FormatInt(toID, 10), req.Type, true, actorIDFrom(r), eventID); err != nil {
 				return err
 			}
-			return store.UnlinkRules(tx, fromID, toID, req.Type)
+			return store.UnlinkRules(tx, fromID, toID, req.Type, eventID)
 		})
 	if err != nil {
 		s.mapStoreErr(w, err)

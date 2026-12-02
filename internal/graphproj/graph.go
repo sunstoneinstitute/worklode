@@ -3,11 +3,12 @@ package graphproj
 import (
 	"github.com/sunstoneinstitute/worklode/internal/kg/iri"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
 
 // ProjectGraphTriples projects one model.ProjectGraph: every task through
-// TaskTriples, every document through DocTriples (without version pointers —
-// the graph read carries none), and one triple per document edge, one covers triple per rule a plan covers, and per
+// TaskTriples with its governing links, every document through DocTriples
+// (without version pointers — the graph read carries none), and one triple per document edge, one covers triple per rule a plan covers, and per
 // task-to-document link. A generated_by link is not emitted here because
 // DocTriples already states it as prov:wasGeneratedBy. An edge whose far end
 // is not among g.Docs names nothing this graph knows and is skipped.
@@ -18,6 +19,10 @@ func ProjectGraphTriples(g model.ProjectGraph) []Triple {
 		out[e.From] = append(out[e.From], e)
 		in[e.To] = append(in[e.To], e)
 	}
+	gov := map[string][]model.GraphGovernance{}
+	for _, l := range g.GovernedBy {
+		gov[l.Task] = append(gov[l.Task], l)
+	}
 	key := map[int64]string{}
 	for _, d := range g.Docs {
 		key[d.ID] = DocKey(d)
@@ -25,7 +30,7 @@ func ProjectGraphTriples(g model.ProjectGraph) []Triple {
 
 	var triples []Triple
 	for _, t := range g.Tasks {
-		triples = append(triples, TaskTriples(t, out[t.ID], in[t.ID])...)
+		triples = append(triples, TaskTriples(t, out[t.ID], in[t.ID], gov[t.ID])...)
 	}
 	for _, d := range g.Docs {
 		triples = append(triples, DocTriples(d, nil)...)
@@ -36,23 +41,12 @@ func ProjectGraphTriples(g model.ProjectGraph) []Triple {
 		if !okF || !okT {
 			continue
 		}
-		s, o := iri.Doc(from), iri.Doc(to)
-		var p string
-		switch e.Type {
-		case "implements", "defers":
-			p = iri.Term(e.Type)
-		case "blockedBy":
-			p = iri.Term("blockedByPlan")
-		case "requires":
-			p = DCTRequires
-		case "wasDerivedFrom":
-			p = ProvWasDerivedFrom
-		default:
-			continue
+		// An edge whose declared range is a rule (covers, defers) never
+		// projects document to document (WL-REQ-247); covers comes from g.Covers.
+		if term, ok := ns.Edge("doc_edges", e.Type); ok && !term.TargetsRule() {
+			triples = append(triples, Triple{S: iri.Doc(from), P: term.Property, O: IRIRef(iri.Doc(to))})
 		}
-		triples = append(triples, Triple{S: s, P: p, O: IRIRef(o)})
 	}
-	// covers runs plan to rule (WL-REQ-247), never document to document.
 	for _, c := range g.Covers {
 		if from, ok := key[c.From]; ok {
 			triples = append(triples, Triple{S: iri.Doc(from), P: iri.Term("covers"), O: IRIRef(iri.Rule(g.Project, c.Rule))})

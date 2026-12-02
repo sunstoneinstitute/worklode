@@ -31,7 +31,7 @@ func TestRuleLint(t *testing.T) {
 		from, to int64
 		typ      string
 	}{{b, def, "needs"}, {a, c, "references"}, {b, c, "conflictsWith"}} {
-		if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, e.from, e.to, e.typ) }); err != nil {
+		if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, e.from, e.to, e.typ, txEventID(t, tx)) }); err != nil {
 			t.Fatal(err)
 		}
 	}

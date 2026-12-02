@@ -131,7 +131,13 @@ func TestDocVersionTriples(t *testing.T) {
 func TestRuleTriples(t *testing.T) {
 	d := model.Doc{Slug: "025-backbone", Kind: "spec", Project: "alpha", Number: 25, Status: "accepted"}
 	rules := []model.Rule{
-		{Project: "alpha", ProjectKey: "AL", Ref: "AL-REQ-12", Number: 12, Kind: "requirement", Status: "accepted", Heading: "Scope"},
+		{Project: "alpha", ProjectKey: "AL", Ref: "AL-REQ-12", Number: 12, Kind: "requirement", Status: "accepted", Heading: "Scope",
+			Edges: []model.RuleEdge{
+				{Type: "needs", From: "AL-REQ-12", To: "BE-REQ-7"},
+				{Type: "references", From: "AL-REQ-12", To: "AL-RULE-13"},
+				{Type: "refines", From: "AL-REQ-12", To: "ZZ-REQ-1"}, // unknown project key: skipped
+				{Type: "refines", From: "BE-REQ-8", To: "AL-REQ-12"}, // incoming: the other rule's subject
+			}},
 		{Project: "alpha", ProjectKey: "AL", Ref: "AL-RULE-13", Number: 13, Kind: "invariant", Status: "superseded", Heading: "Retired",
 			Edges: []model.RuleEdge{
 				{Type: "supersedes", From: "BE-REQ-7", To: "AL-RULE-13"},
@@ -154,6 +160,8 @@ func TestRuleTriples(t *testing.T) {
 		r13 + " <" + RDFType + "> <" + iri.Term("Rule") + ">",
 		r13 + " <" + iri.Term("status") + "> <" + iri.Concept("superseded") + ">",
 		"<" + iri.Rule("beta", 7) + "> <" + DCTReplaces + "> " + r13,
+		r12 + " <" + iri.Term("needs") + "> <" + iri.Rule("beta", 7) + ">",
+		r12 + " <" + iri.Term("references") + "> " + r13,
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("rule projection missing %q\n%s", want, doc)
@@ -165,32 +173,40 @@ func TestRuleTriples(t *testing.T) {
 	if strings.Contains(doc, iri.Term("Section")) || strings.Contains(doc, iri.IDNS+"section/") {
 		t.Errorf("rule projection emitted a section node:\n%s", doc)
 	}
+	if strings.Contains(doc, iri.Term("refines")) {
+		t.Errorf("projected an unresolved or incoming refines edge:\n%s", doc)
+	}
 	if strings.Contains(doc, r13+" <"+iri.Term("lastRevisedIn")+">") {
 		t.Errorf("lastRevisedIn emitted for a rule with no revision version:\n%s", doc)
 	}
 }
 
-// TestDocEdgeTriples: a plan's covers edge names the rule IRI, never the
-// document or a section.
+// TestDocEdgeTriples: an edge naming a rule projects onto the rule IRI, any
+// other edge onto the target document's IRI, except covers, which runs plan
+// to rule only. External edges project nothing.
 func TestDocEdgeTriples(t *testing.T) {
 	d := model.Doc{Kind: "plan", Project: "alpha", Number: 4}
 	out := []model.DocEdge{
 		{Type: "covers", ToRule: "AL-REQ-12"},
 		{Type: "defers", ToRule: "AL-REQ-13"},
-		{Type: "requires", ToKind: "spec", ToProject: "alpha", ToNumber: 25},
-		{Type: "covers", ToRule: "ZZ-REQ-1"}, // unknown project key: skipped
+		{Type: "requires", ToDoc: 9, ToKind: "spec", ToProject: "alpha", ToNumber: 25},
+		{Type: "covers", ToRule: "ZZ-REQ-1"},                                                             // unknown project key: skipped
+		{Type: "covers", ToDoc: 9, ToKind: "spec", ToProject: "alpha", ToNumber: 25},                     // covers names a rule only
+		{Type: "requires", ToExternal: "https://example.com"},                                            // external: skipped
+		{Type: "requires", ToDoc: 10, ToKind: "spec", ToProject: "alpha", ToNumber: 26, ToDeleted: true}, // deleted far doc: skipped
 	}
 	doc := string(Document(DocEdgeTriples(d, out, map[string]string{"AL": "alpha"})))
 	plan := "<" + iri.Doc("plan-alpha-004") + ">"
 	for _, want := range []string{
 		plan + " <" + iri.Term("covers") + "> <" + iri.Rule("alpha", 12) + ">",
 		plan + " <" + iri.Term("defers") + "> <" + iri.Rule("alpha", 13) + ">",
+		plan + " <" + DCTRequires + "> <" + iri.Doc("spec-alpha-025") + ">",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("edge projection missing %q\n%s", want, doc)
 		}
 	}
-	if n := strings.Count(strings.TrimSpace(doc), "\n") + 1; n != 2 {
-		t.Errorf("projected %d edges, want 2:\n%s", n, doc)
+	if n := strings.Count(strings.TrimSpace(doc), "\n") + 1; n != 3 {
+		t.Errorf("projected %d edges, want 3:\n%s", n, doc)
 	}
 }

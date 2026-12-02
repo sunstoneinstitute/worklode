@@ -17,7 +17,7 @@ import (
 // Called only while the caller already holds a lock on the plan's docs row
 // (settlePlan's FOR NO KEY UPDATE, WithdrawDoc's FOR UPDATE), so two closes
 // of the same plan cannot race each other's inserts here.
-func governPlanTasks(tx *sql.Tx, planID int64) error {
+func governPlanTasks(tx *sql.Tx, planID, eventID int64) error {
 	rules, err := planRules(tx, planID)
 	if err != nil {
 		return err
@@ -47,7 +47,7 @@ func governPlanTasks(tx *sql.Tx, planID int64) error {
 	}
 	for _, id := range ids {
 		for _, c := range rules {
-			if err := Govern(tx, id, c, "plan", false); err != nil {
+			if err := Govern(tx, id, c, "plan", false, eventID); err != nil {
 				return fmt.Errorf("govern task %s from plan %d: %w", id, planID, err)
 			}
 		}
@@ -122,7 +122,7 @@ func planFinished(tx *sql.Tx, planID int64) (status string, done bool, err error
 // executePlan governs the plan's tasks and flips it from status to executed,
 // attributed to eventID. Callers check planFinished first.
 func executePlan(tx *sql.Tx, now time.Time, planID int64, status string, eventID int64) error {
-	if err := governPlanTasks(tx, planID); err != nil {
+	if err := governPlanTasks(tx, planID, eventID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE docs SET status = 'executed', updated_at = $2 WHERE id = $1`,

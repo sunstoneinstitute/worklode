@@ -328,7 +328,7 @@ func deriveRuleInlineRefs(tx *sql.Tx, project string, ruleID int64, version int,
 	if err := deriveInlineRefs(tx, project, "rule", id, "body", &version, prevBody, body, 0); err != nil {
 		return err
 	}
-	return pruneClassifiedEdges(tx, "rule", id, &version)
+	return pruneClassifiedEdges(tx, "rule", id, &version, 0)
 }
 
 // markdownWriters names, for every model.Markdown field, the store function
@@ -440,7 +440,7 @@ func deriveNodeRefs(tx *sql.Tx, kind model.NodeKind, id string, prev map[string]
 			return err
 		}
 	}
-	return pruneClassifiedEdges(tx, kind, id, nil)
+	return pruneClassifiedEdges(tx, kind, id, nil, 0)
 }
 
 // refsBefore reads a node's Markdown fields before a write and returns what
@@ -470,7 +470,7 @@ func deriveDocRefs(tx *sql.Tx, docID int64, prev map[string]string) error {
 	if err := deriveInlineRefs(tx, project, "doc", id, "body", &version, prev["body"], body, 0); err != nil {
 		return err
 	}
-	return pruneClassifiedEdges(tx, "doc", id, nil)
+	return pruneClassifiedEdges(tx, "doc", id, nil, 0)
 }
 
 // deriveDocNoteRefs extracts a new doc note, held by its doc as note/<id>,

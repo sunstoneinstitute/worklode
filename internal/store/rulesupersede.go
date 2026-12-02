@@ -208,6 +208,9 @@ func applySupersede(tx *sql.Tx, now time.Time, actor string, eventID int64, line
 				 ON CONFLICT (from_rule, to_rule, type) DO NOTHING`, n, l.old); err != nil {
 				return fmt.Errorf("supersede rule %d by %d: %w", l.old, n, err)
 			}
+			if err := logRuleEdge(tx, n, l.old, "supersedes", "add", eventID); err != nil {
+				return err
+			}
 		}
 		for _, task := range l.tasks {
 			extID, err := randomExternalID()

@@ -47,8 +47,9 @@ func checkRuleEdgeType(typ string) error {
 // whose reverse exists: the relation is symmetric and stored once per pair
 // (rule_edges_symmetric_once). A self edge or an unknown type is
 // ErrInvalidInput; an unknown rule id is ErrNotFound. supersedes has one
-// writer, lode rule supersede (S22, R4): LinkRules refuses it.
-func LinkRules(tx *sql.Tx, fromID, toID int64, typ string) error {
+// writer, lode rule supersede (S22, R4): LinkRules refuses it. The from
+// rule's arranging documents are logged under eventID (WL-REQ-1710).
+func LinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) error {
 	if err := checkRuleEdgeType(typ); err != nil {
 		return err
 	}
@@ -59,7 +60,10 @@ func LinkRules(tx *sql.Tx, fromID, toID int64, typ string) error {
 		return fmt.Errorf("a rule cannot relate to itself: %w", ErrInvalidInput)
 	}
 	if typ == "references" {
-		return linkReference(tx, fromID, toID)
+		if err := linkReference(tx, fromID, toID); err != nil {
+			return err
+		}
+		return logRuleEdge(tx, fromID, toID, typ, "add", eventID)
 	}
 	_, err := tx.Exec(
 		`INSERT INTO rule_edges (from_rule, to_rule, type, source) VALUES ($1, $2, $3, 'manual')`,
@@ -72,20 +76,39 @@ func LinkRules(tx *sql.Tx, fromID, toID int64, typ string) error {
 	case err != nil:
 		return fmt.Errorf("link rule %d %s %d: %w", fromID, typ, toID, err)
 	}
-	return nil
+	return logRuleEdge(tx, fromID, toID, typ, "add", eventID)
+}
+
+// logRuleEdge logs an edge write on the from rule's arranging documents, and
+// for supersedes on the to rule's too: the old rule's graph carries its
+// successor's dct:replaces.
+func logRuleEdge(tx *sql.Tx, fromID, toID int64, typ, op string, eventID int64) error {
+	change := map[string]string{"field": "edge", "op": op, "type": typ,
+		"from": ruleRefOf(tx, fromID), "to": ruleRefOf(tx, toID)}
+	if err := logRuleChange(tx, fromID, eventID, change); err != nil {
+		return err
+	}
+	if typ != "supersedes" {
+		return nil
+	}
+	return logRuleChange(tx, toID, eventID, change)
 }
 
 // UnlinkRules removes a manual edge, or reports ErrNotFound. A derived
 // edge cannot be removed by hand: it comes back on the next version anyway.
 // A refactor edge cannot be removed by hand either (S22, R4): it is undone
 // only by a later refactor. A conflictsWith edge is removed whichever
-// direction it was stored in.
-func UnlinkRules(tx *sql.Tx, fromID, toID int64, typ string) error {
+// direction it was stored in. The from rule's arranging documents are logged
+// under eventID.
+func UnlinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) error {
 	if err := checkRuleEdgeType(typ); err != nil {
 		return err
 	}
 	if typ == "references" {
-		return unlinkReference(tx, fromID, toID)
+		if err := unlinkReference(tx, fromID, toID); err != nil {
+			return err
+		}
+		return logRuleEdge(tx, fromID, toID, typ, "remove", eventID)
 	}
 	var source string
 	err := tx.QueryRow(`SELECT from_rule, to_rule, source FROM rule_edges
@@ -108,7 +131,7 @@ func UnlinkRules(tx *sql.Tx, fromID, toID int64, typ string) error {
 		fromID, toID, typ); err != nil {
 		return fmt.Errorf("unlink rule %d %s %d: %w", fromID, typ, toID, err)
 	}
-	return nil
+	return logRuleEdge(tx, fromID, toID, typ, "remove", eventID)
 }
 
 // ListDocAmendments lists the amends edges onto the rules a document
@@ -140,15 +163,24 @@ func (s *Store) ListDocAmendments(ctx context.Context, docID int64) ([]model.Doc
 // headings, outgoing first, then by type and the other rule's number. A
 // references edge is a rule-to-rule inline_refs row at the referring rule's
 // current version (WL-REQ-1852), one per pair whichever fields name it.
-const ruleEdgesSQL = `
-WITH e AS (
+const ruleEdgesSQL = `WITH ids(a) AS (SELECT ARRAY[$1::bigint]),` + ruleEdgesOfIDs
+
+// docRuleEdgesSQL is ruleEdgesSQL over every rule a document arranges: an
+// edge between two of its rules is one row.
+const docRuleEdgesSQL = `WITH ids(a) AS (SELECT array_agg(rule_id) FROM doc_rules WHERE doc_id = $1 AND rule_id IS NOT NULL),` + ruleEdgesOfIDs
+
+// ruleEdgesOfIDs is the body of ruleEdgesSQL over the rule id array in
+// ids(a). The predicates stay scalar-array (= ANY), which the planner can
+// answer from the from/to indexes; an OR of IN-sublinks it cannot.
+const ruleEdgesOfIDs = `
+e AS (
     SELECT from_rule, to_rule, type, source, created_at FROM rule_edges
-     WHERE from_rule = $1 OR to_rule = $1
+     WHERE from_rule = ANY((SELECT a FROM ids)::bigint[]) OR to_rule = ANY((SELECT a FROM ids)::bigint[])
     UNION ALL
     SELECT r.id, i.to_id::bigint, 'references', max(i.source), min(i.created_at)
       FROM inline_refs i JOIN rules r ON r.id::text = i.from_id AND r.version = i.from_version
      WHERE i.from_kind = 'rule' AND i.to_kind = 'rule'
-       AND (i.from_id = $1::bigint::text OR i.to_id = $1::bigint::text)
+       AND (i.from_id = ANY((SELECT a FROM ids)::text[]) OR i.to_id = ANY((SELECT a FROM ids)::text[]))
      GROUP BY r.id, i.to_id
 )
 SELECT e.type, e.source, e.created_at,
@@ -161,7 +193,30 @@ SELECT e.type, e.source, e.created_at,
   JOIN rules ct ON ct.id = e.to_rule
   JOIN projects pt ON pt.id = ct.project_id
   JOIN rule_versions vt ON vt.rule_id = ct.id AND vt.version = ct.version
- ORDER BY (e.from_rule = $1) DESC, e.type, ct.number, cf.number`
+ ORDER BY (e.from_rule = ANY((SELECT a FROM ids)::bigint[])) DESC, e.type, ct.number, cf.number`
+
+// DocRuleEdges reads the edges in and out of every rule docID arranges, in
+// one query, keyed by rule ref: an edge is listed under each of its ends.
+// Each rule's list holds the rows GetRule's Edges would.
+func (s *Store) DocRuleEdges(ctx context.Context, docID int64) (map[string][]model.RuleEdge, error) {
+	rows, err := s.db.QueryContext(ctx, docRuleEdgesSQL, docID)
+	if err != nil {
+		return nil, fmt.Errorf("read rule edges of doc %d: %w", docID, err)
+	}
+	defer rows.Close()
+	edges, err := scanRuleEdges(rows)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]model.RuleEdge{}
+	for _, e := range edges {
+		out[e.From] = append(out[e.From], e)
+		if e.To != e.From {
+			out[e.To] = append(out[e.To], e)
+		}
+	}
+	return out, nil
+}
 
 // scanRuleEdges turns the rows of ruleEdgesSQL into model edges.
 func scanRuleEdges(rows *sql.Rows) ([]model.RuleEdge, error) {
