@@ -255,8 +255,7 @@ worktree-bound leases (`internal/worktree`,
 only; token usage arrives from Edge Agent telemetry as a replacement session
 total on `POST /api/v1/projects/{id}/session-usage`, and `store/pricing` prices
 it from effective-dated rows in `model_prices`, never hardcoded rates.
-`internal/transcript` parses Claude Code transcripts for historical import and
-has no live caller. Also the org skill registry with pgvector
+Also the org skill registry with pgvector
 embeddings (`internal/skillsync`, `skillstore`), the corpus index over
 documents, tasks and skills (`internal/corpusindex` chunks a subject on its
 own section anchors, `internal/indexer` is the background convergence loop
