@@ -17,6 +17,10 @@ data:
   # without a code change.
   LODE_PLAN_TOKENS_SOFT: "32000"
   LODE_PLAN_TOKENS_HARD: "64000"
+  # Deepest addressable anchored section, as a markdown heading level
+  # (WL-REQ-1636). 4 allows `####` sections: a spec's rule nested two levels
+  # under its `##` section.
+  LODE_DOC_DEPTH_LIMIT: "4"
   LODE_SKILL_SOURCES: ""
   # Kill switch for a slow or misbehaving embedding provider: skips the
   # embed call and the search query in skillMatches entirely, pins only.
