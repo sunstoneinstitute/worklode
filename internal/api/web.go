@@ -1024,12 +1024,6 @@ func summarizeEntry(e model.TimelineEntry) ui.TimelineRow {
 	case "artifact":
 		row.Label = "Artifact"
 		row.Summary = fmt.Sprintf("%s %s %s built", e.Kind, e.Name, e.Version)
-	case "deployment":
-		row.Label = "Deployment"
-		row.Summary = fmt.Sprintf("%s (%s): %s", e.Environment, e.TargetName, e.Status)
-	case "runtime":
-		row.Label = "Runtime event"
-		row.Summary = fmt.Sprintf("%s on %s/%s: %s", e.Kind, e.Cluster, e.Workload, e.Message)
 	case "landed":
 		row.Label = "Landed"
 		row.Summary = fmt.Sprintf("%s %s on main", e.Repo, shortSHA(e.SHA))

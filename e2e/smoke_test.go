@@ -124,8 +124,8 @@ func getPage(t *testing.T, url string) (int, string) {
 }
 
 // getAuthed fetches url with a bearer token and returns its status code and
-// body — the GET counterpart to postRuntimeEvent's authenticated POST, used
-// by cockpit_test.go to call the bearer-token-only cockpit endpoint.
+// body, used by cockpit_test.go to call the bearer-token-only cockpit
+// endpoint.
 func getAuthed(t *testing.T, url, token string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
@@ -340,9 +340,8 @@ func TestFullChain(t *testing.T) {
 	})
 
 	// 5. Flux webhook: reconciliation success on the release revision in
-	// cluster "testcluster" → deployment "deployed" in env "prod", linked to
-	// the artifact. This is only the Flux half of the prod frontier, so the
-	// task must not advance yet.
+	// cluster "testcluster", env "prod". This is only the Flux half of the
+	// prod frontier, so the task must not advance yet.
 	deliverFlux(t, srv.URL, map[string]any{
 		"involvedObject": map[string]any{
 			"kind": "Kustomization", "namespace": "flux-system", "name": "demo",
@@ -381,49 +380,9 @@ func TestFullChain(t *testing.T) {
 		t.Fatalf("task state after confirmed prod deploy = %q, want deployed_prod", detail.State)
 	}
 
-	// 6. Watcher path: one crashloop runtime event with a dedupe key. Its
-	// image matches no artifact, so it stays unlinked and off the task
-	// timeline.
-	postRuntimeEvent(t, srv.URL, tok.Token, map[string]any{
-		"cluster":     "testcluster",
-		"kind":        "crashloop",
-		"workload":    "default/demo",
-		"image":       "ghcr.io/sunstoneinstitute/unrelated:sha-zzz",
-		"message":     "CrashLoopBackOff",
-		"occurred_at": now(),
-		"dedupe_key":  "e2e-crashloop-1",
-	})
-
-	// 7. Final assertions.
+	// 6. Final assertions.
 	assertTimeline(t, ctx, agent, task.ID)
 	assertWebPages(t, srv.URL, task.ID)
-}
-
-// postRuntimeEvent posts to /api/v1/runtime-events with a bearer token and
-// asserts 201 {"status": "ok"}. cli.Client has no runtime-event method (it is
-// the watcher's endpoint), so this uses the raw HTTP surface.
-func postRuntimeEvent(t *testing.T, baseURL, token string, payload any) {
-	t.Helper()
-	body := mustJSON(t, payload)
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/api/v1/runtime-events", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("build runtime-event request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("post runtime event: %v", err)
-	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("runtime event: status = %d, body %s, want 201", resp.StatusCode, respBody)
-	}
-	var m map[string]any
-	if err := json.Unmarshal(respBody, &m); err != nil || m["status"] != "ok" {
-		t.Fatalf("runtime event body = %s, want status ok (err %v)", respBody, err)
-	}
 }
 
 func entryTypes(timeline []model.TimelineEntry) []string {
@@ -446,9 +405,7 @@ func findEntry(timeline []model.TimelineEntry, typ string) *model.TimelineEntry 
 
 // assertTimeline checks the task timeline is ascending by time and contains,
 // in order, the whole chain: state changes, the PR, its CI run, the review,
-// the release artifact, and the deployment. The crashloop runtime event is
-// unlinked to the artifact, so it must NOT appear here (it is asserted via
-// the board's recent_failures instead).
+// and the release artifact.
 func assertTimeline(t *testing.T, ctx context.Context, agent *cli.Client, taskID string) {
 	t.Helper()
 	tl, _, err := agent.Timeline(ctx, taskID)
@@ -477,7 +434,7 @@ func assertTimeline(t *testing.T, ctx context.Context, agent *cli.Client, taskID
 		t.Fatalf("timeline missing %q entry: %v", typ, types)
 		return -1
 	}
-	order := []string{"state", "pr", "ci", "review", "artifact", "deployment"}
+	order := []string{"state", "pr", "ci", "review", "artifact"}
 	last := -1
 	for _, typ := range order {
 		idx := firstIdx(typ)
@@ -489,9 +446,6 @@ func assertTimeline(t *testing.T, ctx context.Context, agent *cli.Client, taskID
 	}
 	if types[0] != "state" {
 		t.Fatalf("timeline starts with %q, want state (types %v)", types[0], types)
-	}
-	if e := findEntry(tl.Timeline, "runtime"); e != nil {
-		t.Fatalf("timeline contains a runtime entry %+v; the unlinked crashloop must not appear", e)
 	}
 
 	// Spot-check entry contents. firstIdx above already proved each type is
@@ -515,11 +469,6 @@ func assertTimeline(t *testing.T, ctx context.Context, agent *cli.Client, taskID
 	artifact := must("artifact")
 	if artifact.Kind != "git_tag" || artifact.Name != repo || artifact.Version != "v1.0.0" {
 		t.Fatalf("artifact entry = %+v, want git_tag %s v1.0.0", artifact, repo)
-	}
-	deployment := must("deployment")
-	if deployment.Environment != "prod" || deployment.Status != "deployed" ||
-		deployment.TargetName != "flux-system/demo" {
-		t.Fatalf("deployment entry = %+v, want prod/deployed on flux-system/demo", deployment)
 	}
 
 	// The task's state chain ends at deployed_prod.

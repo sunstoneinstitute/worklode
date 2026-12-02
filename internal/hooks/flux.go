@@ -20,18 +20,10 @@ import (
 // documents well under this.
 const maxFluxBody = 5 << 20
 
-// fluxDefaultEnvironment is the environment a deployment is filed under when
+// fluxDefaultEnvironment is the environment a delivery is filed under when
 // its cluster can't be resolved to a configured environment. See
 // resolveEnvironment.
 const fluxDefaultEnvironment = "dev"
-
-// fluxTargetKind is the deployments.target_kind value used for both
-// Kustomization and HelmRelease events. v1 collapses HelmRelease into
-// "flux_kustomization" because the deployments table's target_kind CHECK
-// constraint only allows 'flux_kustomization' | 'pypi' | 'manual' — the
-// involvedObject.kind distinction is preserved in the event type
-// ("flux.HelmRelease.*" vs "flux.Kustomization.*"), not in target_kind.
-const fluxTargetKind = "flux_kustomization"
 
 type fluxHandler struct {
 	st         *store.Store
@@ -244,97 +236,23 @@ func (h *fluxHandler) confirmFluxDelivery(tx *sql.Tx, now time.Time, environment
 	return resolveFrontier(tx, now, repo, environment, eventID)
 }
 
-// apply resolves the target deployment and records its effect: a status
-// update, and for failures/recoveries a runtime event. It must run inside
-// the same transaction as the event insert (via RecordEvent) so a delivery
-// is all-or-nothing.
+// apply records a ReconciliationSucceeded delivery against the deploy
+// frontier; every other reason is recorded as an event and changes nothing.
+// It must run inside the same transaction as the event insert (via
+// RecordEvent) so a delivery is all-or-nothing.
 func (h *fluxHandler) apply(tx *sql.Tx, eventID int64, ev fluxEvent) error {
-	cluster := ev.Metadata["cluster"]
-	environment := resolveEnvironment(cluster, h.clusterEnv)
-	targetName := ev.InvolvedObject.Namespace + "/" + ev.InvolvedObject.Name
-
+	if ev.Reason != "ReconciliationSucceeded" || ev.Severity == "error" {
+		return nil
+	}
+	environment := resolveEnvironment(ev.Metadata["cluster"], h.clusterEnv)
 	gitSHA, ociDigest := parseRevision(ev.Metadata["revision"])
-	var artifactID *int64
 	var artifact *store.Artifact
-	switch {
-	case ociDigest != "":
+	if ociDigest != "" {
 		a, err := store.ArtifactByDigest(tx, ociDigest)
 		if err != nil {
 			return err
 		}
 		artifact = a
-		if a != nil {
-			artifactID = &a.ID
-		}
-	case gitSHA != "":
-		id, err := store.ArtifactIDBySourceSHA(tx, gitSHA)
-		if err != nil {
-			return err
-		}
-		artifactID = id
 	}
-
-	now := h.st.Now()
-	occurredAt := now
-	if ev.Timestamp != "" {
-		if t, err := time.Parse(time.RFC3339, ev.Timestamp); err == nil {
-			occurredAt = t
-		}
-	}
-
-	// The three outcomes below differ only in the status they record and
-	// whether they emit a runtime event, so the target identity is built
-	// once here.
-	setStatus := func(status string) error {
-		return store.UpsertDeployment(tx, now, store.Deployment{
-			ArtifactID:  artifactID,
-			Environment: environment,
-			TargetKind:  fluxTargetKind,
-			TargetName:  targetName,
-			Status:      status,
-		})
-	}
-	runtimeEvent := func(kind string) error {
-		_, err := store.InsertRuntimeEvent(tx, store.RuntimeEvent{
-			Cluster:    cluster,
-			Kind:       kind,
-			Workload:   targetName,
-			ArtifactID: artifactID,
-			Message:    ev.Message,
-			OccurredAt: occurredAt,
-		})
-		return err
-	}
-
-	failed := ev.Severity == "error" || ev.Reason == "ReconciliationFailed" || ev.Reason == "HealthCheckFailed"
-	switch {
-	case failed:
-		if err := setStatus("failed"); err != nil {
-			return err
-		}
-		return runtimeEvent("flux_failure")
-
-	case ev.Reason == "ReconciliationSucceeded":
-		// Read the prior status before upserting: a success arriving after
-		// a failed status is a recovery, worth its own runtime event.
-		priorStatus, err := store.DeploymentStatus(tx, environment, fluxTargetKind, targetName)
-		if err != nil {
-			return err
-		}
-		if err := setStatus("deployed"); err != nil {
-			return err
-		}
-		if err := h.confirmFluxDelivery(tx, now, environment, gitSHA, artifact, eventID); err != nil {
-			return err
-		}
-		if priorStatus != "failed" {
-			return nil
-		}
-		return runtimeEvent("flux_recovery")
-
-	default:
-		// Other info-severity reasons (Progressing, garbage collection,
-		// ...): reconciliation is underway but not yet resolved either way.
-		return setStatus("reconciling")
-	}
+	return h.confirmFluxDelivery(tx, h.st.Now(), environment, gitSHA, artifact, eventID)
 }

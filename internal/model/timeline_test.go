@@ -51,16 +51,6 @@ func TestTimelineEntryKeysPerType(t *testing.T) {
 		},
 		want: []string{"at", "kind", "name", "type", "version"},
 	}, {
-		entry: model.TimelineEntry{
-			At: at, Type: "deployment", Environment: "prod", TargetName: "flux/demo", Status: "deployed",
-		},
-		want: []string{"at", "environment", "status", "target_name", "type"},
-	}, {
-		entry: model.TimelineEntry{
-			At: at, Type: "runtime", Kind: "crashloop", Cluster: "c", Workload: "w", Message: "m",
-		},
-		want: []string{"at", "cluster", "kind", "message", "type", "workload"},
-	}, {
 		entry: model.TimelineEntry{At: at, Type: "landed", Repo: "o/r", SHA: "abc"},
 		want:  []string{"at", "repo", "sha", "type"},
 	}, {

@@ -1,6 +1,5 @@
 # No ServiceAccount, no RBAC, no kubeconfig here: the prober talks HTTP
-# outward only (lode-watch -mode artifacts against the server's API), unlike
-# the pod informer's in-cluster watch. Read credentials for future non-HTTP
+# outward only (lode-watch -mode artifacts against the server's API). Read credentials for future non-HTTP
 # checkers mount into this Deployment, never into the server's.
 #
 # LODE_TOKEN comes from the worklode-prober-token Secret, which the operator

@@ -60,7 +60,7 @@ var routeDocs = mergeRouteDocs(
 	openapiRouteDocs, overviewRouteDocs, probeRouteDocs, progressRouteDocs,
 	projectionRouteDocs, projectsettingRouteDocs, rallyRouteDocs,
 	reconcileRouteDocs, referenceRouteDocs, reviewRouteDocs, replanRouteDocs, ruleRouteDocs,
-	ruleedgeRouteDocs, rulesupersedeRouteDocs, runtimeRouteDocs,
+	ruleedgeRouteDocs, rulesupersedeRouteDocs,
 	searchRouteDocs, secretRouteDocs, skillRouteDocs, softdeleteRouteDocs,
 	taskRouteDocs, termRouteDocs, taskblockerRouteDocs, tasktokenRouteDocs,
 	timelineRouteDocs, summaryRouteDocs, projectDocumentRouteDocs,

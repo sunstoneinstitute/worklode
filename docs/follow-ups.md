@@ -155,11 +155,6 @@ outright once it is fixed over annotating it as resolved.
   role a person holds in one project cannot be expressed at all. The failure
   direction is safe (unknown permission → deny, open deployment → never admin),
   which is what makes it a scaffold rather than a hazard.
-- `[P3]` **k8s deployment manifests for the watcher**; RBAC for the `worklode-watch` image
-  in-cluster. The server's own manifests landed in `deploy/base/`.
-- `[P4]` **Watcher test timing**: `TestBelowRestartThresholdNotReported` uses a 5s
-  `eventually` timeout and flaked once under heavy host load; bump the fence
-  timeout or make it load-tolerant.
 - `[P4]` **`LogChange` clock**: `state_log.at` uses the wall clock, not the store's
   injectable `nowFn`; plumb `now` through for fully deterministic timelines.
 - `[gated]` **Shared HTTP helpers**: `writeJSON`/`writeErr` are duplicated between
