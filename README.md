@@ -420,6 +420,10 @@ without ever storing a value in worklode (WL-REQ-67).
   `worklode-secrets-catalog` Secret by an ExternalSecret. It's deliberately
   not in this repo (WL-REQ-69); entries are added in 1Password, not
   by PR — `deploy/secrets-catalog.example.toml` shows the shape.
+  Both deployments currently run without a catalog, so the feature is off
+  there and `lode secret status` says so. Turning it back on means restoring
+  the overlay ExternalSecret, the base volume and `LODE_SECRETS_CATALOG_PATH`
+  that WL-1534 removed.
 - **Guarantees:** worklode stores names only — values never touch disk, logs,
   or the event log; the `secrets_materialized` event records names, not
   values.

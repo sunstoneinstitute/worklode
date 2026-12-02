@@ -9,7 +9,7 @@ import (
 )
 
 // SecretsCatalog calls GET /api/v1/secrets/catalog (authenticated; 404 when
-// the server has no catalog configured).
+// the server has secrets disabled).
 func (c *Client) SecretsCatalog(ctx context.Context) (model.SecretCatalogResponse, []byte, error) {
 	return doJSON[model.SecretCatalogResponse](ctx, c, http.MethodGet, "/api/v1/secrets/catalog", nil, "secrets catalog")
 }

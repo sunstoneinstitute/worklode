@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/secrets"
 )
 
@@ -30,6 +32,15 @@ func init() {
 	rootCmd.AddCommand(cmd)
 }
 
+// errSecretsDisabled is what `lode secret` reports when the server runs
+// without a catalog: the catalog route answers 404.
+var errSecretsDisabled = errors.New("secrets are disabled on this server")
+
+func secretsDisabled(err error) bool {
+	var ce *cli.ClientError
+	return errors.As(err, &ce) && ce.Status == http.StatusNotFound
+}
+
 func newSecretsCatalogCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "catalog",
@@ -41,6 +52,9 @@ func newSecretsCatalogCmd() *cobra.Command {
 				return err
 			}
 			resp, raw, err := c.SecretsCatalog(cmd.Context())
+			if secretsDisabled(err) {
+				return errSecretsDisabled
+			}
 			if err != nil {
 				return err
 			}
@@ -73,6 +87,10 @@ func newSecretsStatusCmd() *cobra.Command {
 			c, err := newAPIClient()
 			if err != nil {
 				return err
+			}
+			if _, _, err := c.SecretsCatalog(cmd.Context()); secretsDisabled(err) {
+				fmt.Fprintln(cmd.OutOrStdout(), errSecretsDisabled)
+				return nil
 			}
 			layout, err := layoutFrom(".")
 			if err != nil {

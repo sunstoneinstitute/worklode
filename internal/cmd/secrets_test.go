@@ -379,3 +379,36 @@ func TestSecretsCatalogLegendOnlyWithEntries(t *testing.T) {
 		t.Fatalf("empty catalog printed the legend:\n%s", out.String())
 	}
 }
+
+// A server without a catalog (LODE_SECRETS_CATALOG_PATH empty) answers the
+// catalog route 404: status reports the feature off, catalog fails saying so.
+func TestSecretsDisabledOnServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"error":"secrets are disabled on this server"}`)
+	}))
+	defer srv.Close()
+	t.Setenv("LODE_SERVER", srv.URL)
+	t.Setenv("LODE_TOKEN", "wl_test")
+	t.Setenv("HOME", t.TempDir())
+
+	status := newSecretsStatusCmd()
+	var out bytes.Buffer
+	status.SetOut(&out)
+	status.SetArgs(nil)
+	if err := status.Execute(); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "secrets are disabled on this server" {
+		t.Fatalf("status output = %q; want the disabled message", out.String())
+	}
+
+	catalog := newSecretsCatalogCmd()
+	catalog.SetOut(new(bytes.Buffer))
+	catalog.SetErr(new(bytes.Buffer))
+	catalog.SetArgs(nil)
+	if err := catalog.Execute(); err == nil || err.Error() != "secrets are disabled on this server" {
+		t.Fatalf("catalog: %v; want the disabled message", err)
+	}
+}
