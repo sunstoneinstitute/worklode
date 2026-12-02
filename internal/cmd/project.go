@@ -20,7 +20,7 @@ func newProjectCmd() *cobra.Command {
 	cmd.AddCommand(newProjectAddCmd(), newProjectListCmd(), newProjectRepoCmd(),
 		newProjectFocusCmd(), newProjectSetCmd(),
 		newProjectResolveCmd(), newProjectShowCmd(),
-		newProjectHealthCmd(), newProjectCrewCmd(),
+		newProjectCrewCmd(),
 		newProjectRallyCmd())
 	return cmd
 }
@@ -805,36 +805,6 @@ func costWindowLabel(days int) string {
 		return "all time"
 	}
 	return fmt.Sprintf("last %d days", days)
-}
-
-// newProjectHealthCmd builds `lode project health [repo]`: is ingestion
-// working for this repo (operator view, admin token required).
-func newProjectHealthCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "health [repo]",
-		Short: "Report webhook-ingestion health per mapped repo",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := newAPIClient()
-			if err != nil {
-				return err
-			}
-			repo := ""
-			if len(args) == 1 {
-				repo = args[0]
-			}
-			resp, raw, err := c.ReposDoctor(cmd.Context(), repo)
-			if err != nil {
-				return err
-			}
-			if jsonOut(cmd) {
-				printRaw(cmd, raw)
-				return nil
-			}
-			cli.ReposDoctorRender(cmd.OutOrStdout(), resp)
-			return nil
-		},
-	}
 }
 
 // scopeOrigin describes where a scope came from, for humans.

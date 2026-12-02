@@ -1184,7 +1184,6 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/projects/{id}/approval-flow", s.applyApprovalFlow)
 	r.api("PATCH /api/v1/repos/{owner}/{name}", s.patchRepo)
 	r.api("DELETE /api/v1/repos/{owner}/{name}", s.removeRepo)
-	r.api("GET /api/v1/repos/doctor", s.reposDoctor)
 
 	r.api("POST /api/v1/actors", s.createActor)
 	r.api("POST /api/v1/tasks/{id}/tokens", s.mintTaskToken)

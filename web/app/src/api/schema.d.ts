@@ -5475,53 +5475,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/repos/doctor": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Report per-repo GitHub ingestion health */
-        get: {
-            parameters: {
-                query?: {
-                    repo?: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ReposDoctorResponse"];
-                    };
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/repos/{owner}/{name}": {
         parameters: {
             query?: never;
@@ -11448,19 +11401,6 @@ export interface components {
             pull_request?: null | boolean;
             repo?: string;
         };
-        RepoDoctor: {
-            app_error?: string;
-            app_installed?: null | boolean;
-            event_types?: string[] | null;
-            /** Format: date-time */
-            last_event_at?: null | string;
-            /** Format: date-time */
-            mapped_at?: string;
-            project?: string;
-            repo?: string;
-            stale?: boolean;
-            unapplied_events?: number;
-        };
         RepoMapping: {
             done_state?: string;
             repo?: string;
@@ -11468,10 +11408,6 @@ export interface components {
         ReportDeliverableInput: {
             note?: string;
             state?: string;
-        };
-        ReposDoctorResponse: {
-            repos?: components["schemas"]["RepoDoctor"][] | null;
-            unmapped_senders?: components["schemas"]["UnmappedSender"][] | null;
         };
         Repository: {
             done_state?: string;
@@ -12135,12 +12071,6 @@ export interface components {
         };
         TransferDocOwnerInput: {
             owner?: string;
-        };
-        UnmappedSender: {
-            events?: number;
-            /** Format: date-time */
-            last_event_at?: string;
-            repo?: string;
         };
         UpdateDocBodyInput: {
             blocks?: components["schemas"]["EditorBlock"][];

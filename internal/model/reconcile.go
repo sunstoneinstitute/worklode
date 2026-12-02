@@ -1,7 +1,5 @@
 package model
 
-import "time"
-
 // ReplayResult is one reconcile replay run's report (WL-REQ-297). It is
 // the "replay" section of the POST /api/v1/reconcile response body, so ADR
 // 036 puts it here rather than in internal/hooks.
@@ -28,46 +26,6 @@ type WhoAmI struct {
 	ID    string `json:"id"`
 	Kind  string `json:"kind"`
 	Admin bool   `json:"admin"`
-}
-
-// RepoDoctor is one mapped repo's ingestion health, from GET
-// /api/v1/repos/doctor (WL-REQ-296). AppInstalled is nil
-// when the check could not run — no GitHub App configured, GitHub unreachable
-// or erroring, or the report's time budget spent before this repo's turn —
-// which is different from "not installed". AppError says which, and is set
-// alongside a false AppInstalled too (GitHub's own "not installed" answer).
-type RepoDoctor struct {
-	Repo            string     `json:"repo"`
-	Project         string     `json:"project"`
-	AppInstalled    *bool      `json:"app_installed"`
-	AppError        string     `json:"app_error,omitempty"`
-	MappedAt        time.Time  `json:"mapped_at"`
-	LastEventAt     *time.Time `json:"last_event_at"`
-	EventTypes      []string   `json:"event_types"`
-	UnappliedEvents int        `json:"unapplied_events"`
-	// Stale: this repo has never delivered a webhook, or its last delivery
-	// predates the mapping — the signal to run lode task reconcile.
-	Stale bool `json:"stale"`
-}
-
-// UnmappedSender is a repo that has sent webhooks but maps to no project, on
-// the wire (GET /api/v1/repos/doctor's unmapped_senders section).
-type UnmappedSender struct {
-	Repo        string    `json:"repo"`
-	Events      int       `json:"events"`
-	LastEventAt time.Time `json:"last_event_at"`
-}
-
-// ReposDoctorResponse is the response body of GET /api/v1/repos/doctor.
-type ReposDoctorResponse struct {
-	Repos           []RepoDoctor     `json:"repos"`
-	UnmappedSenders []UnmappedSender `json:"unmapped_senders"`
-}
-
-// ReposDoctorParams is the query string of GET /api/v1/repos/doctor.
-type ReposDoctorParams struct {
-	// Repo narrows the report to one mapped repo; omitted reports every repo.
-	Repo string `query:"repo,omitempty"`
 }
 
 // ReconcileInput is the request body of POST /api/v1/reconcile, and what

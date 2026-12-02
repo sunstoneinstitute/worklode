@@ -167,7 +167,6 @@ Flags: --server
 - `lode project crew transfer` — Request, or cancel, a handoff of a project's lead
   Flags: --cancel
 - `lode project focus` — Show a project's ranking focus (ordered list of concerns)
-- `lode project health` — Report webhook-ingestion health per mapped repo
 - `lode project list` — List projects
 - `lode project rally` — Show a project's active rally and its transitive open blockers
 - `lode project repo` — Map, edit, and unmap a project's GitHub repos
