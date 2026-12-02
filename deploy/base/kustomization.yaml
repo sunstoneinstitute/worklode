@@ -85,5 +85,5 @@ configMapGenerator:
       - migrations/0132_task-informed-by.down.sql
       - migrations/0133_event-retention-indexes.up.sql
       - migrations/0133_event-retention-indexes.down.sql
-      - migrations/NEW-doc-edges-drop-implements.up.sql
-      - migrations/NEW-doc-edges-drop-implements.down.sql
+      - migrations/0134_doc-edges-drop-implements.up.sql
+      - migrations/0134_doc-edges-drop-implements.down.sql
