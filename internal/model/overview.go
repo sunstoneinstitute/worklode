@@ -33,30 +33,6 @@ type GapList struct {
 	Gaps []Gap `json:"gaps"`
 }
 
-// Claim is one wl:implements edge (WL-REQ-177): a component's claim that its
-// code satisfies a rule.
-type Claim struct {
-	Component string `json:"component"`
-	Rule      string `json:"rule"`
-}
-
-// DeliveredClaim is one wl:implements claim shown live: the environment the
-// claiming component's deliverable is deployed to (WL-REQ-177 row 5). One row
-// per environment, so a claim live in two of them appears twice.
-type DeliveredClaim struct {
-	Component   string `json:"component"`
-	Rule        string `json:"rule"`
-	Environment string `json:"environment"`
-}
-
-// DocCoverage is one document's implementation coverage: how many of its
-// non-superseded rules some component claims.
-type DocCoverage struct {
-	Doc         string `json:"doc"`
-	Implemented int    `json:"implemented"`
-	Total       int    `json:"total"`
-}
-
 // FrontierTask is one row of the frontier mirror, annotated with the
 // overview-only critical-path measures (never consumed by claim --next).
 type FrontierTask struct {
@@ -92,36 +68,6 @@ type Drift struct {
 type DriftParams struct {
 	// Acknowledged also returns the accepted deviations, active and expired.
 	Acknowledged bool `query:"acknowledged,omitempty"`
-}
-
-// Overview is the one-screen roll-up. The WL-REQ-177 coverage reads land here
-// as totals: the per-document rows are DocCoverage, and summing them keeps the
-// roll-up one screen whatever the corpus size.
-type Overview struct {
-	Violations  int `json:"violations"`
-	StaleIntent int `json:"stale_intent"`
-	Gaps        int `json:"gaps"`
-	// Unimplemented counts accepted sections no component claims;
-	// SectionsCovered/SectionsTotal are the corpus-wide coverage ratio over
-	// non-superseded sections.
-	Unimplemented   int `json:"unimplemented"`
-	SectionsCovered int `json:"sections_covered"`
-	SectionsTotal   int `json:"sections_total"`
-	StaleClaims     int `json:"stale_claims"`
-	OrphanedClaims  int `json:"orphaned_claims"`
-	// DeliveredClaims counts (claim, environment) pairs a deliverable is
-	// deployed in. Zero until Deliverable nodes are projected (WL-REQ-243).
-	DeliveredClaims int           `json:"delivered_claims"`
-	FrontierSize    int           `json:"frontier_size"`
-	Cycles          [][]string    `json:"cycles,omitempty"`
-	CriticalHead    *FrontierTask `json:"critical_head,omitempty"`
-	GraphEnabled    bool          `json:"graph_enabled"`
-}
-
-// OverviewParams is the query string of GET /api/v1/overview.
-type OverviewParams struct {
-	// Project narrows the roll-up to one project; empty rolls up every project.
-	Project string `query:"project,omitempty"`
 }
 
 // DeriveResult reports one deriver run (WL-SPEC-82). internal/derive aliases

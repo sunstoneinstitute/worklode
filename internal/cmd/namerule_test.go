@@ -27,7 +27,7 @@ var (
 	}
 	l8Workflow  = "work"           // L8: the one workflow group
 	l9Shortcuts = map[string]bool{ // L9: the four permanent aliases
-		"board": true, "next": true, "overview": true, "status": true,
+		"board": true, "next": true, "status": true,
 	}
 )
 
@@ -92,7 +92,6 @@ var nounViews = map[string]bool{
 	"lode review guide":       true,
 	"lode project focus":      true,
 	"lode project health":     true,
-	"lode project overview":   true,
 	"lode project rally":      true,
 	"lode project repo":       true,
 	"lode secret catalog":     true,

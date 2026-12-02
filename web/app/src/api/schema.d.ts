@@ -3902,53 +3902,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/overview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Roll up a project's spec, plan and task status */
-        get: {
-            parameters: {
-                query?: {
-                    project?: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Overview"];
-                    };
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/probe-targets": {
         parameters: {
             query?: never;
@@ -11099,21 +11052,6 @@ export interface components {
             intent?: string;
             raised_by_session?: string;
             raised_by_task?: string;
-        };
-        Overview: {
-            critical_head?: components["schemas"]["FrontierTask"];
-            cycles?: string[][];
-            delivered_claims?: number;
-            frontier_size?: number;
-            gaps?: number;
-            graph_enabled?: boolean;
-            orphaned_claims?: number;
-            sections_covered?: number;
-            sections_total?: number;
-            stale_claims?: number;
-            stale_intent?: number;
-            unimplemented?: number;
-            violations?: number;
         };
         ParticipantListResponse: {
             lead_handoff?: components["schemas"]["LeadHandoff"];

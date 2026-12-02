@@ -771,7 +771,7 @@ func TestOverviewOutcome(t *testing.T) {
 
 // TestObserveOverviewRead: every read/outcome pair the handlers can produce
 // is counted, and the pre-initialised series are there before the first
-// request — except no_graph on the three backbone-authoritative reads, which
+// request — except no_graph on the backbone-authoritative critical-path read, which
 // cannot return ErrNoGraph and must not carry a permanently flat series.
 func TestObserveOverviewRead(t *testing.T) {
 	t.Parallel()
@@ -779,7 +779,7 @@ func TestObserveOverviewRead(t *testing.T) {
 	s := &server{}
 	s.initMetrics(reg)
 
-	s.observeOverviewRead(readOverview, overviewOutcome(nil))
+	s.observeOverviewRead(readCriticalPath, overviewOutcome(nil))
 	s.observeOverviewRead(readDrift, overviewOutcome(overview.ErrNoGraph))
 	s.observeOverviewRead(readDrift, overviewOutcome(overview.ErrNoGraph))
 	s.observeOverviewRead(readGaps, overviewOutcome(errors.New("sparql said no")))
@@ -788,10 +788,10 @@ func TestObserveOverviewRead(t *testing.T) {
 		read, outcome string
 		want          float64
 	}{
-		{readOverview, "ok", 1},
+		{readCriticalPath, "ok", 1},
 		{readDrift, "no_graph", 2},
 		{readGaps, "error", 1},
-		{readCriticalPath, "ok", 0}, // pre-initialised, never observed
+		{readGaps, "ok", 0}, // pre-initialised, never observed
 	} {
 		got := testutil.ToFloat64(s.overviewReads.WithLabelValues(tc.read, tc.outcome))
 		if got != tc.want {
@@ -800,7 +800,7 @@ func TestObserveOverviewRead(t *testing.T) {
 	}
 
 	labels := gatheredLabelPairs(t, reg, "worklode_overview_reads_total", "read", "outcome")
-	for _, read := range []string{readOverview, readCriticalPath} {
+	for _, read := range []string{readCriticalPath} {
 		if slices.Contains(labels, read+"/"+overviewNoGraph) {
 			t.Errorf("worklode_overview_reads_total has a %s/no_graph series; that read is backbone-authoritative and cannot return ErrNoGraph", read)
 		}
