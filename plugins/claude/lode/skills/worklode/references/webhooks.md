@@ -4,7 +4,7 @@ Deep reference for the `worklode` skill: which ingested event does what.
 Every handler below only *records a fact*; the two functions that actually
 change task state (`store.Transition`, `store.ResolveDelivery`) are called
 from the fact-recording code, never the other way around, so replaying an
-old webhook (`lode inbox import`) is always safe.
+old webhook is always safe.
 
 ## GitHub App (HMAC-signed)
 
@@ -87,11 +87,3 @@ writes `runtime_events` of kind `crashloop` or `oom` when a container's
 termination reason matches, deduped per (pod, container, kind). These are
 observability facts only — no task-state effect. `lode-watch` is what a
 cluster runs continuously; nothing about it is triggered by GitHub or Flux.
-
-## `lode inbox import`
-
-Not a webhook — a backfill path that replays GitHub issues/PRs through the
-*same* store functions the live webhook uses, so running it twice, or
-running it after the live webhook already saw an event, is safe: the
-event log's `(source, external_id)` uniqueness absorbs the duplicate before
-any of the above logic runs again.

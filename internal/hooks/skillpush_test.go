@@ -156,7 +156,7 @@ func TestSkillPushNonPushEventNeverCallsCallback(t *testing.T) {
 		return true
 	})
 
-	deliverOK(t, e, "issues", "d-1", "issues_opened.json")
+	deliverOK(t, e, "pull_request", "d-1", "pull_request_opened_uncorrelated.json")
 	if called {
 		t.Fatalf("onSkillPush was called for a non-push event")
 	}

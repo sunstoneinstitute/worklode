@@ -48,7 +48,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/overview"
 	"github.com/sunstoneinstitute/worklode/internal/reconcile"
 	"github.com/sunstoneinstitute/worklode/internal/review"
-	"github.com/sunstoneinstitute/worklode/internal/safefetch"
 	"github.com/sunstoneinstitute/worklode/internal/skillsync"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/storederive"
@@ -459,11 +458,6 @@ type server struct {
 	// answer 501 and nothing else changes.
 	blobs blobstore.Store
 
-	// mirrorFetcherForTest overrides the SSRF-guarded fetcher used by
-	// mirrorRemoteImages. Tests only; production leaves it nil so the host
-	// allowlist and IP checks apply.
-	mirrorFetcherForTest *safefetch.Fetcher
-
 	// mdcache memoises rendered task- and document-body HTML on the body's
 	// content hash, so a hostile body costs one render per edit rather than
 	// one per view (WL-222). Nil in every test that builds a *server directly;
@@ -657,23 +651,6 @@ type server struct {
 	// on, by action. See blobgc.go and observeBlobGC.
 	blobGCRuns    *prometheus.CounterVec
 	blobGCObjects *prometheus.CounterVec
-
-	// imageMirrors counts remote issue images mirroring attempted to turn
-	// into blobs on promote, by outcome; see inbox_mirror.go and
-	// observeImageMirror. Distinct from blobUploads because this is the one
-	// blob path driven by an outbound fetch of an attacker-chosen URL:
-	// sustained fetch_failed is GitHub or the SSRF guard refusing, and every
-	// such failure leaves a remote reference in a body that WL-REQ-1698 then renders
-	// as nothing.
-	imageMirrors *prometheus.CounterVec
-
-	// mirrorTokens counts the installation tokens a mirroring pass minted for
-	// the images it was about to fetch, by outcome; see inbox_mirror.go and
-	// observeMirrorToken. Counted apart from imageMirrors because one token
-	// covers a whole pass, and because a failure here is silent by design:
-	// mirroring falls back to unauthenticated fetches, so a private repo's
-	// images turn into fetch_failed with nothing on that series saying why.
-	mirrorTokens *prometheus.CounterVec
 
 	// taskBlobRefs counts the explicit half of a task's blob reference graph
 	// changed by the attach/detach endpoints, by action; see blobs.go and
@@ -1189,14 +1166,6 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/tasks/{id}/tokens", s.mintTaskToken)
 	r.api("POST /api/v1/actors/{id}/tokens", s.createToken)
 	r.api("DELETE /api/v1/tokens", s.revokeToken)
-
-	// The repo half of an inbox item contains a slash ("owner/name"), so
-	// promote/dismiss take it as a body field instead of a path segment.
-	r.api("GET /api/v1/inbox", s.listInbox)
-	r.api("POST /api/v1/inbox/promote", s.promoteInbox)
-	r.api("POST /api/v1/inbox/dismiss", s.dismissInbox)
-	r.api("POST /api/v1/inbox/link", s.linkInbox)
-	r.api("POST /api/v1/inbox/import", s.importInbox)
 
 	r.api("GET /api/v1/events", s.listEvents)
 	r.api("GET /api/v1/events/stream", s.streamEvents)
@@ -1892,8 +1861,8 @@ func (s *server) recordEvent(ctx context.Context, source, eventType string, v an
 // attributes the event without a second read of state_log. v may be nil for
 // an event whose payload is the attribution and nothing else.
 //
-// Events whose task id is minted inside the transaction (task.created,
-// issue.promoted) cannot use this — nothing knows the id yet when the
+// Events whose task id is minted inside the transaction (task.created)
+// cannot use this — nothing knows the id yet when the
 // payload is marshalled. They call store.AttributeEventToTask from apply
 // instead.
 func (s *server) recordTaskEvent(ctx context.Context, source, eventType, taskID string, v any,

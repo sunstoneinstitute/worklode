@@ -283,7 +283,7 @@ func (h *githubHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // subscription check compares an installation's subscriptions against them, so
 // adding one more event cannot leave the check behind.
 var handledEvents = []string{
-	"issues", "push", "pull_request", "deployment_status",
+	"push", "pull_request", "deployment_status",
 	"pull_request_review", "workflow_run", "release", "registry_package",
 	"merge_group", "repository_ruleset", "check_run", "check_suite",
 }
@@ -300,28 +300,6 @@ func eventLabel(event string) string {
 		return event
 	}
 	return "other"
-}
-
-func applyIssue(tx *sql.Tx, repo string, body []byte) error {
-	var p struct {
-		Issue struct {
-			Number    int64     `json:"number"`
-			Title     string    `json:"title"`
-			State     string    `json:"state"`
-			HTMLURL   string    `json:"html_url"`
-			UpdatedAt time.Time `json:"updated_at"`
-		} `json:"issue"`
-	}
-	if err := json.Unmarshal(body, &p); err != nil {
-		return fmt.Errorf("parse issues payload: %w", err)
-	}
-	return store.UpsertIssue(tx, model.Issue{
-		Repo:   repo,
-		Number: p.Issue.Number,
-		Title:  p.Issue.Title,
-		State:  p.Issue.State,
-		URL:    p.Issue.HTMLURL,
-	}, p.Issue.UpdatedAt)
 }
 
 func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action string, body []byte) error {

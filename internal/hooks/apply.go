@@ -61,10 +61,6 @@ func (a *applier) applyFunc(event string, env envelope, body []byte, resolvedCom
 	}
 	repo := env.Repository.FullName
 	switch event {
-	case "issues":
-		return func(tx *sql.Tx, _ int64) error {
-			return applyIssue(tx, repo, body)
-		}
 	case "push":
 		return func(tx *sql.Tx, eventID int64) error {
 			return a.applyPush(tx, eventID, repo, env.Repository.DefaultBranch, body)

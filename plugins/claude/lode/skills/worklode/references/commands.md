@@ -122,17 +122,6 @@ Flags: --from, --to
 - `lode graph triples` — Write a project's tasks, the documents they reach, and the edges between them as N-Triples
   Flags: --output, --project, --repo
 
-## `lode inbox` — Triage GitHub issues into tasks
-
-- `lode inbox dismiss` — Dismiss an inbox issue without creating a task
-- `lode inbox import` — Backfill an inbox from a repo's existing GitHub issues
-  Flags: --dry-run, --include-prs, --since, --state
-- `lode inbox link` — Attach an inbox issue to a task that already exists
-- `lode inbox list` — List inbox issues
-  Flags: --project, --repo, --state
-- `lode inbox promote` — Turn an inbox issue into a task
-  Flags: --applies-to, --body, --draft, --kind, --parent, --priority, --title
-
 ## `lode install` — Install Worklode's hooks for this repo's VCS and coding agent
 
 Flags: --agent, --no-agent, --no-statusline, --no-vcs, --scope, --skills, --statusline, --vcs

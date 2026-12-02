@@ -46,7 +46,7 @@ type ActorProject struct {
 // ErrNotFound if the project does not exist.
 //
 // projectID == "" is the repo's established "all" form (matching
-// ListProjectWorkFacts and ListIssues): every row across every project,
+// ListProjectWorkFacts): every row across every project,
 // grouped by project id ascending and lead-first within each project — the
 // one bulk read Home's card grid needs to avoid an N+1 per-project call.
 // There is no single project to check existence of in that form, so the

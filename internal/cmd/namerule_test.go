@@ -15,7 +15,7 @@ var (
 		"actor": true, "approval": true, "blob": true, "channel": true,
 		"decision": true, "deliverable": true, "doc": true, "event": true,
 		"gate": true, "graph": true,
-		"inbox": true, "milestone": true, "project": true, "review": true, "rule": true, "secret": true,
+		"milestone": true, "project": true, "review": true, "rule": true, "secret": true,
 		"skill": true, "task": true, "token": true,
 	}
 	l2Machine = map[string]bool{ // L2: acts on this machine or this checkout

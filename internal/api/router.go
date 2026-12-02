@@ -562,13 +562,6 @@ var routeGuards = map[string]routeGuard{
 	// bound to.
 	"POST /otlp/v1/logs": guardedAny(permProjectReport),
 
-	// --- inbox ---------------------------------------------------------------
-	"GET /api/v1/inbox":          guarded(permInboxRead),
-	"POST /api/v1/inbox/promote": guarded(permInboxTriage),
-	"POST /api/v1/inbox/dismiss": guarded(permInboxTriage),
-	"POST /api/v1/inbox/link":    guarded(permInboxTriage),
-	"POST /api/v1/inbox/import":  guarded(permInboxAdmin),
-
 	// --- events (WL-RULE-179/WL-REQ-182) --------------------------------------------
 	"GET /api/v1/events": guarded(permEventRead),
 	// A route of its own rather than ?follow=1 on the line above: the table

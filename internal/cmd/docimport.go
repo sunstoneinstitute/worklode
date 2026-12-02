@@ -1,8 +1,7 @@
 // docimport.go is `lode doc import`: the one-way cutover that moves a git
 // corpus of design documents into the backbone (WL-REQ-177). It is a client-side
-// walker over internal/designdoc writing through the public API only — the
-// same re-runnable-backfill shape as `lode inbox import` — so the server keeps
-// one create path and one edge-resolution path.
+// walker over internal/designdoc writing through the public API only, so the
+// server keeps one create path and one edge-resolution path.
 //
 // Import runs in two passes because the corpus references forward as well as
 // backward: a spec requires a spec written after it, a plan covers a spec it

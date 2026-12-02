@@ -2,19 +2,15 @@ package cmd
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 func TestBareTaskNumberResolves(t *testing.T) {
@@ -324,51 +320,6 @@ func TestBoardProjectFlagAndPositional(t *testing.T) {
 	// The project page is one project's, so the board refuses to show none.
 	if out, err := runLode(t, "board", "--json", "--project="); err == nil {
 		t.Fatalf("board --project= succeeded; want an error\noutput: %s", out)
-	}
-}
-
-func TestInboxListScopesToCurrentProject(t *testing.T) {
-	st, c := lifecycleTestServer(t)
-	setupProject(t, c)
-	mapProjectRepo(t, c, "proj", "acme/proj")
-	createOtherProjectTask(t, c)
-	mapProjectRepo(t, c, "other", "acme/other")
-	seedIssue(t, st, "acme/proj", 1)
-	seedIssue(t, st, "acme/other", 2)
-
-	setupRepoConfig(t, "proj")
-
-	out, err := runLode(t, "inbox", "list", "--json")
-	if err != nil {
-		t.Fatalf("lode inbox list: %v\noutput: %s", err, out)
-	}
-	var resp struct {
-		Issues []struct {
-			Repo string `json:"repo"`
-		} `json:"issues"`
-	}
-	if err := json.Unmarshal([]byte(out), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if len(resp.Issues) != 1 || resp.Issues[0].Repo != "acme/proj" {
-		t.Fatalf("inbox list = %+v; want only acme/proj", resp.Issues)
-	}
-}
-
-// seedIssue inserts a triage_state="new" inbox issue through the event log,
-// the same path a GitHub webhook takes.
-func seedIssue(t *testing.T, st *store.Store, repo string, number int64) {
-	t.Helper()
-	_, _, err := st.RecordEvent(context.Background(), "github",
-		fmt.Sprintf("%s-%s-%d", t.Name(), repo, number), "issues.opened", nil,
-		func(tx *sql.Tx, eventID int64) error {
-			return store.UpsertIssue(tx, model.Issue{
-				Repo: repo, Number: number, Title: "issue", State: "open",
-				URL: "https://example.test/x",
-			}, time.Time{})
-		})
-	if err != nil {
-		t.Fatalf("seed issue %s#%d: %v", repo, number, err)
 	}
 }
 

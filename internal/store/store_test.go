@@ -15,7 +15,6 @@ var wantTables = []string{
 	"tasks",
 	"task_edges",
 	"leases",
-	"github_issues",
 	"github_pull_requests",
 	"github_ci_runs",
 	"github_reviews",
@@ -90,8 +89,7 @@ func TestMigrateRoundTrip(t *testing.T) {
 // 0069's down migration must clear before DELETE FROM tasks: a dependsOn edge
 // (task_edges), a lease (leases), a document it authored
 // (docs.generated_by_task), a note raised against it (review_threads.raised_by_task, doc_notes.task_id once migrated down), a
-// promoted issue and PR pointing at it (github_issues.task_id,
-// github_pull_requests.task_id), and a decisions row attached to it
+// PR pointing at it (github_pull_requests.task_id), and a decisions row attached to it
 // (decisions.task_id). Every one of these is a non-CASCADE foreign key onto
 // tasks(id), so any one left populated fails the whole MigrateDown.
 //
@@ -138,11 +136,6 @@ func TestMigrateRoundTripWithLiveRally(t *testing.T) {
 		t.Fatalf("insert doc note raised by the rally: %v", err)
 	}
 	if _, err := s.db.ExecContext(t.Context(),
-		`INSERT INTO github_issues (repo, number, task_id) VALUES ('horndb/repo', 1, $1)`,
-		rally.ID); err != nil {
-		t.Fatalf("insert issue promoted to the rally: %v", err)
-	}
-	if _, err := s.db.ExecContext(t.Context(),
 		`INSERT INTO github_pull_requests (repo, number, state, task_id) VALUES ('horndb/repo', 1, 'open', $1)`,
 		rally.ID); err != nil {
 		t.Fatalf("insert PR linked to the rally: %v", err)
@@ -155,7 +148,7 @@ func TestMigrateRoundTripWithLiveRally(t *testing.T) {
 	}
 
 	if err := s.MigrateDown(MigrationsDirForTests()); err != nil {
-		t.Fatalf("migrate down with a live rally (edge + lease + doc + note + issue + PR + decision): %v", err)
+		t.Fatalf("migrate down with a live rally (edge + lease + doc + note + PR + decision): %v", err)
 	}
 	if err := s.Migrate(MigrationsDirForTests()); err != nil {
 		t.Fatalf("migrate back up: %v", err)

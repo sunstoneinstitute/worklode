@@ -129,62 +129,6 @@ func TestEventPayloadTaskDecomposed(t *testing.T) {
 	}
 }
 
-// TestEventPayloadIssuePromoted covers POST /api/v1/inbox/promote: like
-// task.created, the minted id is attributed after the fact
-// (store.AttributeEventToTask in admin.go).
-func TestEventPayloadIssuePromoted(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	mapRepo(t, h, token, "proj", "PR", "acme/widgets")
-	seedIssue(t, st, "acme/widgets", 1, "an issue")
-
-	rr := doReq(t, h, http.MethodPost, "/api/v1/inbox/promote", token, map[string]any{
-		"repo": "acme/widgets", "number": 1, "priority": "low", "kind": "bug",
-	})
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("promote status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	id := decodeMap(t, rr)["id"].(string)
-
-	events := storeEventsOfType(t, st, "issue.promoted", 1)
-	payload := decodePayload(t, events[len(events)-1].Payload)
-	if payload["task"] != id {
-		t.Fatalf(`payload["task"] = %v, want %q`, payload["task"], id)
-	}
-	if payload["repo"] != "acme/widgets" {
-		t.Fatalf("payload missing pre-existing fields: %v", payload)
-	}
-}
-
-// TestEventPayloadIssueLinked covers POST /api/v1/inbox/link: "task" is
-// merged in via recordTaskEvent alongside the pre-existing "task_id" field
-// LinkInput already carries (admin.go).
-func TestEventPayloadIssueLinked(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	mapRepo(t, h, token, "proj", "PR", "acme/widgets")
-	seedIssue(t, st, "acme/widgets", 1, "an issue")
-	taskID := createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "already tracked", "priority": "low", "kind": "bug",
-	})["id"].(string)
-
-	rr := doReq(t, h, http.MethodPost, "/api/v1/inbox/link", token, map[string]any{
-		"repo": "acme/widgets", "number": 1, "task_id": taskID,
-	})
-	if rr.Code != http.StatusNoContent {
-		t.Fatalf("link status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	events := storeEventsOfType(t, st, "issue.linked", 1)
-	payload := decodePayload(t, events[len(events)-1].Payload)
-	if payload["task"] != taskID {
-		t.Fatalf(`payload["task"] = %v, want %q`, payload["task"], taskID)
-	}
-	if payload["task_id"] != taskID {
-		t.Fatalf(`payload["task_id"] = %v, want %q (the pre-existing field)`, payload["task_id"], taskID)
-	}
-}
-
 // --- regression coverage: emitters that already named their task -----------
 //
 // These four built their payload literally with "task": id from the start,

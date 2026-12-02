@@ -7,7 +7,8 @@
 //
 // There are two flavours of body, differing only in the parser option and the
 // one attribute that option produces — see flavour. A task body is untrusted
-// (WL-SPEC-80's inbox import writes GitHub issue text straight into it); a
+// (any token holder writes it, and older bodies hold promoted GitHub issue
+// text); a
 // design-document body arrives through the doc.write-gated docs API, which is
 // a different threat model but not a reason to run a different pipeline. Both
 // run this one.
@@ -365,9 +366,8 @@ func balance(fragment []byte) ([]byte, error) {
 // goldmark's inline parser is quadratic on some shapes — "[x](" repeated costs
 // seconds of CPU well before the input gets large — and nothing caches the
 // result, so this cap is the only thing bounding one page view. 64 KiB is
-// GitHub's own issue-body limit and therefore the largest body WL-SPEC-80's
-// inbox import can produce; the API's 1 MiB request cap sizes a request, not a
-// body a human wrote. The cap does not make a hostile 64 KiB body cheap, it
+// GitHub's own issue-body limit; the API's 1 MiB request cap sizes a request,
+// not a body a human wrote. The cap does not make a hostile 64 KiB body cheap, it
 // only stops the cost from growing; Cache is what stops it from being paid
 // again on every view.
 const maxBody = 64 << 10
