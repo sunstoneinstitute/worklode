@@ -748,8 +748,7 @@ so re-delivering it does not double-count. The numbers are the vendor's own
 `model_prices`.
 
 `lode-hook` reports session lifecycle only — open, still alive, closed. It
-sends no usage. `internal/transcript` still parses Claude Code's JSONL
-transcript, as historical-import code with no live caller.
+sends no usage.
 
 A prompt is not one number. It bills as four separate classes, at rates that
 span a factor of twenty:
