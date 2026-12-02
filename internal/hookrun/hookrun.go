@@ -404,8 +404,7 @@ func (o Options) agentName() string {
 // Lifecycle only. This hook once also parsed the agent's transcript and
 // posted the session's running token total; Edge Agent telemetry is the live
 // source of those numbers now, and it reports replacement totals to the same
-// backbone endpoint. `internal/transcript` still holds the parser, as
-// historical-import code with no hook caller.
+// backbone endpoint.
 //
 // A touch can come back with EndedAt set: the lease closed between this
 // call's ActiveLease check and its write, so the store left the session
