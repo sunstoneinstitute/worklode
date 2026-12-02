@@ -149,7 +149,7 @@ lode task unassign [<id>]               # clear assignee (needed before `start` 
 lode task block --by <id>
 lode task complete                      # non-code outcome (research, decision, ops): ->completed
 lode task abandon
-lode board                              # in-progress / in-review / blocked / ready, at a glance
+lode board                              # what the project page shows: past due, awaiting review, crew, open tasks
 lode project rally <project>            # the active rally and its open members
 lode show <ref>                         # any entity by id: task, doc, project
 lode search <query>                     # rank docs, tasks and skills by meaning and by exact token

@@ -49,9 +49,8 @@ tell an adjective from a verb or a view from an action.
   `assign`/`unassign`, `delete`/`undelete`, `install`/`uninstall`.
 - **L6** — Named views are nouns, never verbs. A read-only projection over one
   entity may be a subcommand named for the view: `task brief`, `task board`,
-  `task tree`, `task blockers`, `task cost`, `task frontier`,
-  `task critical-path`, `doc todo`, `doc versions`, `doc reviewers`,
-  `secret catalog`, `event subscribers`, `graph quarantines`,
+  `task tree`, `task blockers`, `task cost`, `task critical-path`, `doc todo`,
+  `doc versions`, `doc reviewers`, `secret catalog`, `event subscribers`, `graph quarantines`,
   `project overview`, `project health`, `project focus`, `project rally`,
   `project crew`, `review guide`. A view never writes; the paired write is `set <field>` (L3),
   never a `--set` flag on the view — except `project rally`, whose subject is

@@ -1016,20 +1016,6 @@ func TestTaskClaimFromLinkedWorktreeBindsLease(t *testing.T) {
 	}
 }
 
-func TestTaskFrontierCommandPassesProject(t *testing.T) {
-	var gotQuery string
-	fakeOverviewServer(t, func(r *http.Request) (int, string) {
-		gotQuery = r.URL.RawQuery
-		return http.StatusOK, `{"tasks":[]}`
-	})
-	if _, err := runLode(t, "task", "frontier", "--project", "worklode", "--json"); err != nil {
-		t.Fatalf("task frontier: %v", err)
-	}
-	if !strings.Contains(gotQuery, "project=worklode") {
-		t.Fatalf("query = %q; want project=worklode", gotQuery)
-	}
-}
-
 // TestTaskSetState covers `lode task set state <state> <id>`: the four states
 // it accepts, and the two rejections it makes itself. The bad field and the
 // bad state are refused before any request goes out, so both cases name the

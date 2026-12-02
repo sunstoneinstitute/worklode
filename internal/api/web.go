@@ -9,7 +9,7 @@
 // when OIDC is unconfigured, every route stays open and the bind address is
 // the only access control. Each handler maps the read model into a ui view
 // (see render.go) and calls ui.<Page>(view).Render; the views reuse the same
-// assembly functions as the JSON API (assembleBoard, assembleTimeline,
+// assembly functions as the JSON API (assembleTimeline,
 // assembleProjectCockpit) so that logic lives in exactly one place.
 package api
 

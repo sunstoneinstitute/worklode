@@ -3,7 +3,7 @@ package ui
 // views.go defines the presentation view types the templ components render,
 // plus the small presentation helpers (chip-variant mapping, pluralization)
 // they call. These types are ui's own vocabulary: internal/api maps
-// internal/model values (model.BoardResponse, model.CockpitProjection, ...)
+// internal/model values (model.CockpitProjection, ...)
 // into them in render.go, so the dependency only ever points api -> ui. View
 // types may embed internal/model types (ui may import model) but never
 // reference api's DTOs (WL-RULE-1349).

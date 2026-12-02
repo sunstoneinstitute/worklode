@@ -98,7 +98,6 @@ func TestAPIDeniesWithoutPermission(t *testing.T) {
 	for _, tt := range []struct{ method, path string }{
 		{"GET", "/api/v1/tasks"},
 		{"GET", "/api/v1/projects"},
-		{"GET", "/api/v1/board"},
 		{"GET", "/api/v1/inbox"},
 		{"GET", "/api/v1/projects/proj/deliverables"},
 	} {
@@ -127,7 +126,7 @@ func TestAPIUnauthenticatedIs401(t *testing.T) {
 	// A closed instance: WL-1115 gives a non-bearer /api/v1 request the open
 	// subject on a WebOpen instance, which is not what "no credential" means.
 	_, h, _ := newTestServerWithConfig(t, api.Config{})
-	for _, path := range []string{"/api/v1/tasks", "/api/v1/projects", "/api/v1/board"} {
+	for _, path := range []string{"/api/v1/tasks", "/api/v1/projects"} {
 		rr := doReq(t, h, "GET", path, "", nil)
 		if rr.Code != http.StatusUnauthorized {
 			t.Errorf("GET %s without a token = %d, want 401", path, rr.Code)

@@ -1670,7 +1670,7 @@ func (s *server) observeDelete(entity, op, outcome string) {
 // and unbounded, and which project someone looked at is a question for the
 // access log, not for a counter.
 var (
-	overviewReadKinds    = []string{readOverview, readDrift, readGaps, readFrontier, readCriticalPath}
+	overviewReadKinds    = []string{readOverview, readDrift, readGaps, readCriticalPath}
 	overviewReadOutcomes = []string{overviewOK, overviewNoGraph, overviewErrored}
 )
 
@@ -1678,7 +1678,6 @@ const (
 	readOverview     = "overview"
 	readDrift        = "drift"
 	readGaps         = "gaps"
-	readFrontier     = "frontier"
 	readCriticalPath = "critical_path"
 
 	overviewOK      = "ok"
