@@ -87,5 +87,5 @@ configMapGenerator:
       - migrations/0133_event-retention-indexes.down.sql
       - migrations/0134_doc-edges-drop-implements.up.sql
       - migrations/0134_doc-edges-drop-implements.down.sql
-      - migrations/NEW-drop-github-issues.up.sql
-      - migrations/NEW-drop-github-issues.down.sql
+      - migrations/0135_drop-github-issues.up.sql
+      - migrations/0135_drop-github-issues.down.sql
