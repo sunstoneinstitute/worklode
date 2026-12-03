@@ -7694,7 +7694,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["CompleteTaskInput"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -9729,6 +9733,9 @@ export interface components {
             status_evidence?: components["schemas"]["EvidenceSummary"];
             title?: string;
             url?: string;
+        };
+        CompleteTaskInput: {
+            message?: string;
         };
         CostDay: {
             /** Format: int64 */

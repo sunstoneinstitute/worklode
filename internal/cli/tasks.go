@@ -209,9 +209,11 @@ func (c *Client) AbandonTask(ctx context.Context, id string) (model.Task, []byte
 	return c.taskAction(ctx, id, "abandon")
 }
 
-// CompleteTask calls POST /api/v1/tasks/{id}/complete.
-func (c *Client) CompleteTask(ctx context.Context, id string) (model.Task, []byte, error) {
-	return c.taskAction(ctx, id, "complete")
+// CompleteTask calls POST /api/v1/tasks/{id}/complete. message, when not
+// empty, records why (WL-REQ-1931).
+func (c *Client) CompleteTask(ctx context.Context, id, message string) (model.Task, []byte, error) {
+	return doJSON[model.Task](ctx, c, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/complete",
+		model.CompleteTaskInput{Message: message}, "task")
 }
 
 // ReopenTask calls POST /api/v1/tasks/{id}/reopen: move a delivered or

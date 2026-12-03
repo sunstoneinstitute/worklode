@@ -1190,12 +1190,17 @@ func newTaskAbandonCmd() *cobra.Command {
 }
 
 func newTaskCompleteCmd() *cobra.Command {
+	var message string
 	cmd := newTaskTransitionCmd("complete <id>", "Complete a task whose outcome is not code (ready|in_progress|in_review -> completed)",
-		true, (*cli.Client).CompleteTask)
+		true, func(c *cli.Client, ctx context.Context, id string) (model.Task, []byte, error) {
+			return c.CompleteTask(ctx, id, message)
+		})
 	cmd.Long = "Complete a task whose outcome is not code: research, a decision, an ops change,\n" +
 		"a document. No pull request or merge webhook will close such a task, so this\n" +
 		"does. Code work closes by landing on main, so a task with a pull request is\n" +
-		"refused (WL-REQ-1884); merge or abandon it instead."
+		"refused (WL-REQ-1884); merge or abandon it instead.\n\n" +
+		"--message records why; `lode task timeline` shows it (WL-REQ-1931)."
+	cmd.Flags().StringVarP(&message, "message", "m", "", "why the task was completed")
 	return cmd
 }
 
