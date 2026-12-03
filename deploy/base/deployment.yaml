@@ -80,9 +80,6 @@ spec:
                   name: worklode-postgres-app
                   key: uri
           volumeMounts:
-            - name: secrets-catalog
-              mountPath: /etc/worklode/secrets-catalog
-              readOnly: true
             # The only writable path in the container. Must stay in sync with
             # LODE_BLOB_SPOOL_DIR in configmap.yaml.
             - name: blob-spool
@@ -126,13 +123,6 @@ spec:
         - name: migrations
           configMap:
             name: worklode-migrations
-        # Projected per environment by the overlay's ExternalSecret
-        # (externalsecret-worklode-secrets-catalog.yaml); optional so base
-        # alone, and any environment without the catalog item, still starts.
-        - name: secrets-catalog
-          secret:
-            secretName: worklode-secrets-catalog
-            optional: true
         # Scratch space for blob uploads. The root filesystem is read-only, so
         # without this every POST /api/v1/blobs fails EROFS in os.CreateTemp.
         #

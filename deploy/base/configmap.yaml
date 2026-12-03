@@ -55,7 +55,6 @@ data:
   # How often the corpus index converges (WL-REQ-260); empty means 5m. The loop
   # runs with or without an embedding provider.
   LODE_INDEX_INTERVAL: ""
-  LODE_SECRETS_CATALOG_PATH: "/etc/worklode/secrets-catalog/catalog.toml"
   # Must match the blob-spool volumeMount in deployment.yaml; unset means
   # os.TempDir(), which is on the read-only root.
   LODE_BLOB_SPOOL_DIR: "/var/spool/worklode/blobs"

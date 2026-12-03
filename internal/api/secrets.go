@@ -17,17 +17,18 @@ import (
 // is why the route table guards it with permSecretRead rather than reusing
 // task.read. The file is re-read per request so a Secret update propagates
 // without a restart; it is small and requests are rare (one per claim).
-// The catalog Secret is projected per environment and mounted optional, so an
-// absent file means "no catalog here", not a server fault: same 404 as an
-// unconfigured path.
+// An empty path or an absent file turns the feature off (WL-REQ-67): the
+// route answers 404 with secretsDisabledMsg, which `lode secret` relays.
+const secretsDisabledMsg = "secrets are disabled on this server"
+
 func (s *server) secretsCatalog(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.SecretsCatalogPath == "" {
-		writeErr(w, http.StatusNotFound, "secrets catalog not configured")
+		writeErr(w, http.StatusNotFound, secretsDisabledMsg)
 		return
 	}
 	data, err := os.ReadFile(s.cfg.SecretsCatalogPath)
 	if errors.Is(err, fs.ErrNotExist) {
-		writeErr(w, http.StatusNotFound, "secrets catalog not configured")
+		writeErr(w, http.StatusNotFound, secretsDisabledMsg)
 		return
 	}
 	if err != nil {
