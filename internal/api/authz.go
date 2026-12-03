@@ -225,14 +225,13 @@ const (
 	// the CLI (and lode doctor) confirms a token is accepted and whose it is.
 	permWhoAmI Permission = "whoami"
 
-	// permReconcile covers WL-SPEC-80's reconciliation surface: GET
-	// /api/v1/repos/doctor (ingestion health across the org) and POST
-	// /api/v1/reconcile (replays/repairs ingestion). Admin-only — both read and
-	// act across every project's repos, not just the caller's own work.
+	// permReconcile covers WL-SPEC-80's reconciliation surface: POST
+	// /api/v1/reconcile (replays/repairs ingestion). Admin-only — it acts
+	// across every project's repos, not just the caller's own work.
 	permReconcile Permission = "reconcile"
 
-	// permOverviewRead covers WL-SPEC-82's four read surfaces: the roll-up,
-	// drift, gaps and the critical path. Its own
+	// permOverviewRead covers WL-SPEC-82's three read surfaces: drift, gaps
+	// and the critical path. Its own
 	// capability rather than a flavour of task.read because what it discloses
 	// is a different object — the org-wide shape of the work and where the
 	// code has drifted from the design, joined across the backbone and the

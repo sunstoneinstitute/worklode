@@ -118,13 +118,6 @@ func (c *Client) AddRepo(ctx context.Context, projectID, repo, doneState string)
 	return doJSON[model.AddRepoResult](ctx, c, http.MethodPost, "/api/v1/projects/"+url.PathEscape(projectID)+"/repos", model.AddRepoInput{Repo: repo, DoneState: doneState}, "repo add response")
 }
 
-// ReposDoctor calls GET /api/v1/repos/doctor. An empty repo reports every
-// mapped repo. Admin-only on the server.
-func (c *Client) ReposDoctor(ctx context.Context, repo string) (model.ReposDoctorResponse, []byte, error) {
-	return doJSON[model.ReposDoctorResponse](ctx, c, http.MethodGet,
-		withParams("/api/v1/repos/doctor", model.ReposDoctorParams{Repo: repo}), nil, "repos doctor")
-}
-
 // Reconcile calls POST /api/v1/reconcile and returns the run report.
 // Admin-only on the server; synchronous.
 func (c *Client) Reconcile(ctx context.Context, in model.ReconcileInput) (model.ReconcileResponse, []byte, error) {
@@ -260,42 +253,6 @@ func FocusLine(w io.Writer, focus []string) {
 		return
 	}
 	fmt.Fprintf(w, "focus: %s\n", strings.Join(focus, ", "))
-}
-
-// ReposDoctorRender prints `lode project health`: per mapped repo, whether the
-// GitHub App check ran and what it found, when the last delivery arrived, and
-// the reconcile hint for a repo that has never delivered. Senders that map to
-// no project follow.
-func ReposDoctorRender(w io.Writer, resp model.ReposDoctorResponse) {
-	for _, r := range resp.Repos {
-		// A nil app_installed means the check did not run; the reason is in
-		// app_error when there is one, and its absence means no GitHub App is
-		// configured at all.
-		app := "unchecked (no GitHub App configured)"
-		switch {
-		case r.AppInstalled == nil && r.AppError != "":
-			app = "unchecked (" + r.AppError + ")"
-		case r.AppInstalled != nil && *r.AppInstalled:
-			app = "installed"
-		case r.AppInstalled != nil:
-			app = "NOT INSTALLED (" + r.AppError + ")"
-		}
-		last := "never"
-		if r.LastEventAt != nil {
-			last = LocalTime(*r.LastEventAt)
-		}
-		fmt.Fprintf(w, "%s (project %s)\n", r.Repo, r.Project)
-		fmt.Fprintf(w, "  app:        %s\n", app)
-		fmt.Fprintf(w, "  last event: %s (types: %s)\n", last, strings.Join(r.EventTypes, ", "))
-		fmt.Fprintf(w, "  unapplied:  %d\n", r.UnappliedEvents)
-		if r.Stale {
-			fmt.Fprintf(w, "  STALE: no delivery since mapping — run `lode task reconcile --repo %s`\n", r.Repo)
-		}
-	}
-	for _, u := range resp.UnmappedSenders {
-		fmt.Fprintf(w, "unmapped sender: %s (%d events, last %s)\n",
-			u.Repo, u.Events, LocalTime(u.LastEventAt))
-	}
 }
 
 // ReconcileRender prints `lode task reconcile`: the run id, what the replay pass

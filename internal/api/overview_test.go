@@ -9,10 +9,10 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// overviewReadPaths are the WL-SPEC-82 reads, which share one permission and
-// one authentication guard.
+// overviewReadPaths are the three WL-SPEC-82 reads, which share one permission
+// and one authentication guard.
 var overviewReadPaths = []string{
-	"/api/v1/overview", "/api/v1/drift", "/api/v1/gaps", "/api/v1/critical-path",
+	"/api/v1/drift", "/api/v1/gaps", "/api/v1/critical-path",
 }
 
 func TestOverviewEndpointsRequireAuth(t *testing.T) {
@@ -53,7 +53,7 @@ func TestBackboneReadsAnswerWithoutGraph(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
-	for _, path := range []string{"/api/v1/critical-path", "/api/v1/overview"} {
+	for _, path := range []string{"/api/v1/critical-path"} {
 		rec := doReq(t, h, http.MethodGet, path, token, nil)
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s without graph: %d %s; want 200", path, rec.Code, rec.Body.String())
@@ -89,32 +89,6 @@ func TestDeriveWithoutGraphIs503(t *testing.T) {
 	rec := doReq(t, h, http.MethodPost, "/api/v1/derive", token, nil)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("derive as admin without graph: %d %s; want 503", rec.Code, rec.Body.String())
-	}
-}
-
-// TestOverviewRollWithoutGraph checks the roll-up reports the graph is off
-// rather than reporting zero drift, and still counts the backbone frontier.
-func TestOverviewRollWithoutGraph(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "a task", "priority": "medium", "kind": "chore",
-	})
-
-	rec := doReq(t, h, http.MethodGet, "/api/v1/overview?project=proj", token, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("overview: %d %s", rec.Code, rec.Body.String())
-	}
-	var o model.Overview
-	if err := json.Unmarshal(rec.Body.Bytes(), &o); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if o.GraphEnabled {
-		t.Errorf("graph_enabled = true; want false with no graph configured")
-	}
-	if o.FrontierSize != 1 {
-		t.Errorf("frontier_size = %d; want 1", o.FrontierSize)
 	}
 }
 

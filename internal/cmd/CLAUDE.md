@@ -51,7 +51,7 @@ tell an adjective from a verb or a view from an action.
   entity may be a subcommand named for the view: `task brief`, `task board`,
   `task tree`, `task blockers`, `task cost`, `task critical-path`, `doc todo`,
   `doc versions`, `doc reviewers`, `secret catalog`, `event subscribers`, `graph quarantines`,
-  `project overview`, `project health`, `project focus`, `project rally`,
+  `project focus`, `project rally`,
   `project crew`, `review guide`. A view never writes; the paired write is `set <field>` (L3),
   never a `--set` flag on the view — except `project rally`, whose subject is
   assembled with `task block`. WL-REQ-306 tables every noun subcommand in the
@@ -67,11 +67,11 @@ tell an adjective from a verb or a view from an action.
 - **L8** — One workflow group, `lode work`. Commands acting on the task in
   the worktree the caller is standing in, rather than on a named entity, live
   under `work` and nowhere else.
-- **L9** — A closed shortcut list. Exactly four top-level aliases, each
+- **L9** — A closed shortcut list. Exactly three top-level aliases, each
   because it runs many times per session: `lode next` (`work next`),
-  `lode status` (`work status`; given a task, `task show --status <task>`), `lode board` (`task board`), `lode overview`
-  (`project overview`). These are permanent API, not compatibility aliases.
-  Adding a fifth requires amending WL-REQ-305.
+  `lode status` (`work status`; given a task, `task show --status <task>`), `lode board` (`task board`).
+  These are permanent API, not compatibility aliases. Adding a fourth requires
+  amending WL-REQ-305.
 
 The resulting top-level, twenty-eight commands and four shortcuts:
 

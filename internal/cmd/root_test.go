@@ -11,9 +11,9 @@ import (
 func TestShortcuts(t *testing.T) {
 	groupTopLevel()
 
-	if len(shortcuts) > 4 {
-		t.Errorf("061 §1 L9 closes the shortcut list at four; the table has %d. "+
-			"Adding a fifth requires amending L9.", len(shortcuts))
+	if len(shortcuts) > 3 {
+		t.Errorf("WL-REQ-305 L9 closes the shortcut list at three; the table has %d. "+
+			"Adding a fourth requires amending L9.", len(shortcuts))
 	}
 
 	for _, s := range shortcuts {

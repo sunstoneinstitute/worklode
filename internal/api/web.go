@@ -378,8 +378,7 @@ func (s *server) homePage(w http.ResponseWriter, r *http.Request) {
 // An unconfigured graph is not an error here. The JSON API answers 503 for a
 // graph-backed read (see failedOverviewRead) because a client asked for
 // exactly that read; the page asked for all four, two of which are
-// backbone-authoritative, so ErrNoGraph degrades the page to its honest half
-// the way overview.Roll degrades its counts.
+// backbone-authoritative, so ErrNoGraph degrades the page to its honest half.
 func (s *server) driftPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
