@@ -80,8 +80,10 @@ func TestSecretsCatalogUnconfigured(t *testing.T) {
 	t.Parallel()
 	_, h, token := newTestServer(t) // no SecretsCatalogPath
 	rec := doReq(t, h, http.MethodGet, "/api/v1/secrets/catalog", token, nil)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("unconfigured catalog: %d; want 404", rec.Code)
+	if rec.Code != http.StatusNotFound ||
+		!strings.Contains(rec.Body.String(), "secrets are disabled on this server") {
+		t.Fatalf("unconfigured catalog: %d %s; want 404 saying secrets are disabled",
+			rec.Code, rec.Body.String())
 	}
 }
 
