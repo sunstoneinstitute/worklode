@@ -69,39 +69,8 @@ func ArtifactTriples(a store.Artifact, known CommitKnown) []graphproj.Triple {
 	return ts
 }
 
-// DeploymentTriples projects one deployments row. artifact is the row
-// deployments.artifact_id resolves to, nil when unset, in which case prov:used
-// is simply absent rather than invented (the
-// column stayed null until registry_package ingest began minting docker_image
-// artifacts, and stays null for any repo whose GitHub App lacks the
-// subscription).
-//
-// wl:toEnvironment is emitted unguarded: deployments.environment is plain
-// NOT NULL text with no CHECK (0100_baseline.up.sql), so the dev/prod closure
-// wl:EnvironmentShape asserts rests on store.NormalizeEnvironment alone. A row
-// that escaped it projects an edge to an untyped node.
-func DeploymentTriples(d store.Deployment, artifact *store.Artifact) []graphproj.Triple {
-	s := iri.Deployment(d.Environment, d.TargetKind, d.TargetName)
-	ts := []graphproj.Triple{
-		{S: s, P: graphproj.RDFType, O: graphproj.IRIRef(iri.Term("Deployment"))},
-		{S: s, P: iri.Term("toEnvironment"), O: graphproj.IRIRef(iri.Environment(d.Environment))},
-		{S: s, P: iri.Term("targetKind"), O: graphproj.IRIRef(iri.Concept(targetKindConcept(d.TargetKind)))},
-		{S: s, P: iri.Term("deploymentStatus"), O: graphproj.IRIRef(iri.Concept(d.Status))},
-		{S: s, P: graphproj.DCTIdentifier, O: graphproj.Text(d.TargetName)},
-		{S: s, P: graphproj.ProvStartedAtTime, O: graphproj.Typed(xsdTime(d.FirstSeen), graphproj.XSDDateTime)},
-		{S: s, P: graphproj.DCTModified, O: graphproj.Typed(xsdTime(d.LastUpdate), graphproj.XSDDateTime)},
-	}
-	if artifact != nil {
-		_, artifactIRI := artifactCoordinate(*artifact)
-		ts = append(ts, graphproj.Triple{S: s, P: graphproj.ProvUsed, O: graphproj.IRIRef(artifactIRI)})
-	}
-	return ts
-}
-
 // EnvironmentTriples projects the fixed instance set {dev, prod} — static,
-// matching wl:EnvironmentShape's closure and store.NormalizeEnvironment. It is
-// the only place that closure is honoured by construction; see
-// DeploymentTriples for where it is merely assumed.
+// matching wl:EnvironmentShape's closure and store.NormalizeEnvironment.
 func EnvironmentTriples() []graphproj.Triple {
 	var ts []graphproj.Triple
 	for _, name := range []string{"dev", "prod"} {
@@ -145,17 +114,6 @@ func ReleaseCutFromTriples(repo, tag, sha string) []graphproj.Triple {
 		P: iri.Term("cutFrom"),
 		O: graphproj.IRIRef(iri.Commit(graphproj.GitHubHost, owner, name, sha)),
 	}}
-}
-
-// targetKindConcept maps a deployments.target_kind DB value to its concept
-// id. The DB stores 'pypi' for the target kind, but the concept is
-// wlc:pypi_target — the artifact kind and target kind are different concepts
-// that share a name in the relational schema (WL-REQ-240).
-func targetKindConcept(dbKind string) string {
-	if dbKind == "pypi" {
-		return "pypi_target"
-	}
-	return dbKind
 }
 
 func xsdTime(t time.Time) string {

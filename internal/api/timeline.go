@@ -13,8 +13,7 @@ import (
 // taskTimeline handles GET /api/v1/tasks/{id}/timeline: one ascending
 // time-ordered array merging the task's state changes, its linked PRs, CI
 // runs and reviews on those PRs, artifacts built from the PRs' merge SHAs,
-// deployments and runtime events referencing those artifacts, and the
-// delivery milestones its commits reached.
+// and the delivery milestones its commits reached.
 func (s *server) taskTimeline(w http.ResponseWriter, r *http.Request) {
 	t, entries, err := s.assembleTimeline(r.Context(), r.PathValue("id"))
 	if err != nil {
@@ -26,8 +25,7 @@ func (s *server) taskTimeline(w http.ResponseWriter, r *http.Request) {
 
 // assembleTimeline returns a task and its full timeline — state changes,
 // linked PRs, CI runs and reviews on those PRs, artifacts built from the
-// PRs' merge SHAs, deployments and runtime events referencing those
-// artifacts, and delivery milestones — ascending by time. Entries are
+// PRs' merge SHAs, and delivery milestones — ascending by time. Entries are
 // appended source-by-source and then stably sorted, so equal timestamps keep
 // that order. Shared by the JSON /api/v1/tasks/{id}/timeline handler and the
 // GET /tasks/{id} web page.
@@ -75,12 +73,6 @@ func (s *server) assembleTimeline(ctx context.Context, id string) (*model.Task, 
 		return nil, nil, err
 	}
 	if err := add(artifactEntries(artifacts), nil); err != nil {
-		return nil, nil, err
-	}
-	if err := add(s.deploymentEntries(ctx, artifacts)); err != nil {
-		return nil, nil, err
-	}
-	if err := add(s.runtimeEntries(ctx, artifacts)); err != nil {
 		return nil, nil, err
 	}
 	if err := add(s.deliveryEntries(ctx, id)); err != nil {
@@ -220,39 +212,6 @@ func artifactEntries(artifacts []store.Artifact) []model.TimelineEntry {
 	return out
 }
 
-// artifactIDs is the id list the batched deployment and runtime readers are
-// keyed on. Ranging over it rather than the map keeps entries in artifact
-// order, which the stable sort tie-breaks on.
-func artifactIDs(artifacts []store.Artifact) []int64 {
-	ids := make([]int64, 0, len(artifacts))
-	for _, a := range artifacts {
-		ids = append(ids, a.ID)
-	}
-	return ids
-}
-
-func (s *server) deploymentEntries(ctx context.Context, artifacts []store.Artifact) ([]model.TimelineEntry, error) {
-	ids := artifactIDs(artifacts)
-	byID, err := s.st.DeploymentsForArtifacts(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-
-	var out []model.TimelineEntry
-	for _, id := range ids {
-		for _, d := range byID[id] {
-			out = append(out, model.TimelineEntry{
-				At:          d.LastUpdate,
-				Type:        "deployment",
-				Environment: d.Environment,
-				TargetName:  d.TargetName,
-				Status:      d.Status,
-			})
-		}
-	}
-	return out, nil
-}
-
 // deliveryEntries reports the task's delivery milestones: where its work
 // landed, which environments have confirmably received it, and the release
 // that shipped it — one set per repo the task landed commits in.
@@ -274,29 +233,6 @@ func (s *server) deliveryEntries(ctx context.Context, taskID string) ([]model.Ti
 		if f.ReleaseTag != "" {
 			out = append(out, model.TimelineEntry{
 				At: f.ReleasedAt, Type: "released", Repo: f.Repo, Tag: f.ReleaseTag,
-			})
-		}
-	}
-	return out, nil
-}
-
-func (s *server) runtimeEntries(ctx context.Context, artifacts []store.Artifact) ([]model.TimelineEntry, error) {
-	ids := artifactIDs(artifacts)
-	byID, err := s.st.RuntimeEventsForArtifacts(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-
-	var out []model.TimelineEntry
-	for _, id := range ids {
-		for _, re := range byID[id] {
-			out = append(out, model.TimelineEntry{
-				At:       re.OccurredAt,
-				Type:     "runtime",
-				Kind:     re.Kind,
-				Cluster:  re.Cluster,
-				Workload: re.Workload,
-				Message:  re.Message,
 			})
 		}
 	}

@@ -223,7 +223,7 @@ func TestArtifactReportsRequireAuth(t *testing.T) {
 }
 
 // TestArtifactReportsValidation pins the two 422s: an unknown state and a
-// blank dedupe_key, matching the runtime-events endpoint's shape.
+// blank dedupe_key.
 func TestArtifactReportsValidation(t *testing.T) {
 	t.Parallel()
 	_, h, token := newTestServer(t)

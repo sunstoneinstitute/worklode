@@ -72,10 +72,6 @@ func timelineSummary(e model.TimelineEntry) string {
 		return fmt.Sprintf("%s reviewed %s#%d: %s", e.Reviewer, e.Repo, e.Number, e.State)
 	case "artifact":
 		return fmt.Sprintf("%s %s %s", e.Kind, e.Name, e.Version)
-	case "deployment":
-		return fmt.Sprintf("%s/%s: %s", e.Environment, e.TargetName, e.Status)
-	case "runtime":
-		return fmt.Sprintf("%s on %s: %s", e.Kind, e.Workload, e.Message)
 	case "landed":
 		return fmt.Sprintf("%s %s on main", e.Repo, e.SHA)
 	case "deployed":

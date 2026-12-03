@@ -17,25 +17,13 @@ import (
 var schemeChecks = map[string]struct {
 	table  string
 	column string
-	// rename maps a concept's local name to the value the column stores,
-	// for the schemes where the two deliberately differ.
-	rename map[string]string
 }{
-	"TaskKind":         {table: "tasks", column: "kind"},
-	"RuleKind":         {table: "rules", column: "kind"},
-	"DesignDocStatus":  {table: "docs", column: "status"},
-	"ArtifactKind":     {table: "artifacts", column: "kind"},
-	"DeploymentStatus": {table: "deployments", column: "status"},
-	"RuntimeEventKind": {table: "runtime_events", column: "kind"},
-	"ReviewIntent":     {table: "review_threads", column: "intent"},
-	"ReviewVerdict":    {table: "review_rounds", column: "verdict"},
-	// wlc:pypi_target is spelled apart from wlc:pypi because the artifact
-	// kind and the target kind are different concepts; the relational schema
-	// lets them share the name.
-	"DeployTargetKind": {
-		table: "deployments", column: "target_kind",
-		rename: map[string]string{"pypi_target": "pypi"},
-	},
+	"TaskKind":        {table: "tasks", column: "kind"},
+	"RuleKind":        {table: "rules", column: "kind"},
+	"DesignDocStatus": {table: "docs", column: "status"},
+	"ArtifactKind":    {table: "artifacts", column: "kind"},
+	"ReviewIntent":    {table: "review_threads", column: "intent"},
+	"ReviewVerdict":   {table: "review_rounds", column: "verdict"},
 }
 
 // schemesWithoutTable are the schemes that tag terms in the ontology rather
@@ -43,6 +31,11 @@ var schemeChecks = map[string]struct {
 var schemesWithoutTable = map[string]string{
 	"ModelLayer": "wl:layer tags ontology terms; it is never stored",
 	"EdgeOrigin": "wl:edgeOrigin tags ontology terms; it is never stored",
+	// The deployments and runtime_events tables were dropped (WL-1532); the
+	// schemes remain graph vocabulary with no backbone column.
+	"DeploymentStatus": "graph vocabulary only; the deployments table was dropped",
+	"DeployTargetKind": "graph vocabulary only; the deployments table was dropped",
+	"RuntimeEventKind": "graph vocabulary only; the runtime_events table was dropped",
 }
 
 // checkedValues returns the values the single CHECK constraint over
@@ -111,13 +104,7 @@ func TestConceptSchemesMatchCheckConstraints(t *testing.T) {
 				"nor schemesWithoutTable — say which column stores it, or why none does", scheme)
 			continue
 		}
-		want := make([]string, 0, len(members))
-		for _, m := range members {
-			if renamed, ok := col.rename[m]; ok {
-				m = renamed
-			}
-			want = append(want, m)
-		}
+		want := slices.Clone(members)
 		slices.Sort(want)
 		got := checkedValues(t, s, col.table, col.column)
 		if !slices.Equal(got, want) {

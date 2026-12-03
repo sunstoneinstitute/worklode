@@ -20,9 +20,8 @@ import (
 
 const fluxTestSecret = "test-flux-secret"
 
-// fluxSeededSHA is the source_sha shared by the kustomization_succeeded.json
-// and kustomization_failed.json fixtures, so tests can seed a matching
-// artifact and assert it gets linked.
+// fluxSeededSHA is the revision sha of the kustomization_succeeded.json
+// fixture, so tests can seed a matching main commit.
 const fluxSeededSHA = "abc1230000000000000000000000000000000000"
 
 // fluxEnv is a webhook test fixture: a real store and the Flux handler with
@@ -41,29 +40,6 @@ func newFluxEnv(t *testing.T) *fluxEnv {
 		dbEnv: dbEnv{st: st},
 		h:     hooks.NewFluxHandler(st, fluxTestSecret, map[string]string{"prod-1": "prod"}, nil, nil),
 	}
-}
-
-// seedArtifact inserts an artifact with the given source_sha and returns its
-// id.
-func (e *fluxEnv) seedArtifact(t *testing.T, sha string) int64 {
-	t.Helper()
-	var id int64
-	_, _, err := e.st.RecordEvent(t.Context(), "github", "seed-"+sha, "release.published", nil,
-		func(tx *sql.Tx, _ int64) error {
-			var err error
-			id, err = store.CreateArtifact(tx, store.Artifact{
-				Kind:      "docker_image",
-				Name:      "sunstoneinstitute/demo",
-				Version:   "v1.2.3",
-				Repo:      "sunstoneinstitute/demo",
-				SourceSHA: sha,
-			})
-			return err
-		})
-	if err != nil {
-		t.Fatalf("seed artifact: %v", err)
-	}
-	return id
 }
 
 // seedMainCommit inserts a main_commits row for repo/sha directly, for tests
@@ -113,26 +89,10 @@ func (e *fluxEnv) eventCount(t *testing.T) int {
 	return e.rawQueryInt(t, `SELECT COUNT(*) FROM events WHERE source = 'flux'`)
 }
 
-// deployment reads (status, artifact_id, environment) for one target; ok is
-// false if no row exists.
-func (e *fluxEnv) deployment(t *testing.T, environment, targetKind, targetName string) (status string, artifactID *int64, ok bool) {
-	t.Helper()
-	var st string
-	var aid sql.NullInt64
-	ok = e.rawQueryRow(t, []any{&st, &aid},
-		`SELECT status, artifact_id FROM deployments WHERE environment = $1 AND target_kind = $2 AND target_name = $3`,
-		environment, targetKind, targetName)
-	if !ok {
-		return "", nil, false
-	}
-	if aid.Valid {
-		artifactID = &aid.Int64
-	}
-	return st, artifactID, true
-}
-
-func (e *fluxEnv) runtimeEventCount(t *testing.T, kind string) int {
-	return e.rawQueryInt(t, `SELECT COUNT(*) FROM runtime_events WHERE kind = $1`, kind)
+// envDeployRows counts the deploy-frontier rows the Flux side wrote for
+// environment.
+func (e *fluxEnv) envDeployRows(t *testing.T, environment string) int {
+	return e.rawQueryInt(t, `SELECT COUNT(*) FROM env_deploys WHERE environment = $1`, environment)
 }
 
 func TestFluxSignatureRejected(t *testing.T) {
@@ -195,50 +155,6 @@ func TestFluxIdempotency(t *testing.T) {
 	if n := e.eventCount(t); n != 1 {
 		t.Fatalf("event rows = %d, want 1", n)
 	}
-	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM deployments`); n != 1 {
-		t.Fatalf("deployment rows = %d, want 1", n)
-	}
-}
-
-func TestFluxKustomizationSucceededWithArtifact(t *testing.T) {
-	e := newFluxEnv(t)
-	artifactID := e.seedArtifact(t, fluxSeededSHA)
-
-	rr := fluxDeliver(t, e.h, "kustomization_succeeded.json")
-	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
-		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
-	}
-
-	status, aid, ok := e.deployment(t, "prod", "flux_kustomization", "flux-system/demo")
-	if !ok {
-		t.Fatalf("no deployment row for flux-system/demo")
-	}
-	if status != "deployed" {
-		t.Fatalf("status = %q, want deployed", status)
-	}
-	if aid == nil || *aid != artifactID {
-		t.Fatalf("artifact_id = %v, want %d", aid, artifactID)
-	}
-}
-
-func TestFluxKustomizationSucceededNoArtifactMatch(t *testing.T) {
-	e := newFluxEnv(t)
-
-	rr := fluxDeliver(t, e.h, "kustomization_succeeded.json")
-	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
-		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
-	}
-
-	status, aid, ok := e.deployment(t, "prod", "flux_kustomization", "flux-system/demo")
-	if !ok {
-		t.Fatalf("no deployment row for flux-system/demo")
-	}
-	if status != "deployed" {
-		t.Fatalf("status = %q, want deployed", status)
-	}
-	if aid != nil {
-		t.Fatalf("artifact_id = %v, want nil (no seeded artifact)", *aid)
-	}
 }
 
 func TestParseRevision(t *testing.T) {
@@ -288,16 +204,8 @@ func TestFluxOCIRevisionCorrelatesThroughArtifact(t *testing.T) {
 		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
 	}
 
-	got := e.rawQueryInt(t,
-		`SELECT COUNT(*) FROM deployments d
-		   JOIN artifacts a ON a.id = d.artifact_id
-		  WHERE a.digest = $1`, digest)
-	if got != 1 {
-		t.Fatalf("deployments linked to the digest artifact = %d, want 1", got)
-	}
-	// The apply half only links the artifact. The correlation this test is
-	// named for happens in confirmFluxDelivery, which reads the artifact's
-	// source_sha back to a main commit and advances the Flux frontier.
+	// confirmFluxDelivery reads the digest artifact's source_sha back to a
+	// main commit and advances the Flux frontier.
 	if n := e.rawQueryInt(t,
 		`SELECT COUNT(*) FROM env_deploys WHERE flux_seen AND flux_main_id IS NOT NULL`); n != 1 {
 		t.Fatalf("latched env_deploys rows = %d, want 1 (digest resolved to a main commit)", n)
@@ -316,114 +224,8 @@ func TestFluxOCIRevisionNoArtifactDoesNotLatch(t *testing.T) {
 		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
 	}
 
-	status, aid, ok := e.deployment(t, "prod", "flux_kustomization", "flux-system/demo")
-	if !ok {
-		t.Fatalf("no deployment row for flux-system/demo")
-	}
-	if status != "deployed" {
-		t.Fatalf("status = %q, want deployed", status)
-	}
-	if aid != nil {
-		t.Fatalf("artifact_id = %v, want nil (no artifact matches the digest)", *aid)
-	}
 	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM env_deploys`); n != 0 {
 		t.Fatalf("env_deploys rows = %d, want 0 (digest with no artifact must not latch)", n)
-	}
-}
-
-func TestFluxKustomizationFailedRecordsFailureAndRuntimeEvent(t *testing.T) {
-	e := newFluxEnv(t)
-	artifactID := e.seedArtifact(t, fluxSeededSHA)
-
-	rr := fluxDeliver(t, e.h, "kustomization_failed.json")
-	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
-		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
-	}
-
-	status, aid, ok := e.deployment(t, "prod", "flux_kustomization", "flux-system/demo")
-	if !ok {
-		t.Fatalf("no deployment row for flux-system/demo")
-	}
-	if status != "failed" {
-		t.Fatalf("status = %q, want failed", status)
-	}
-	if aid == nil || *aid != artifactID {
-		t.Fatalf("artifact_id = %v, want %d", aid, artifactID)
-	}
-	if n := e.runtimeEventCount(t, "flux_failure"); n != 1 {
-		t.Fatalf("flux_failure runtime events = %d, want 1", n)
-	}
-
-	var message, workload, cluster string
-	ok = e.rawQueryRow(t, []any{&message, &workload, &cluster},
-		`SELECT message, workload, cluster FROM runtime_events WHERE kind = 'flux_failure'`)
-	if !ok {
-		t.Fatalf("no flux_failure row")
-	}
-	if message != "Health check failed after 5m0s" || workload != "flux-system/demo" || cluster != "prod-1" {
-		t.Fatalf("flux_failure row: message=%q workload=%q cluster=%q", message, workload, cluster)
-	}
-}
-
-func TestFluxRecoveryAfterFailure(t *testing.T) {
-	e := newFluxEnv(t)
-
-	rr := fluxDeliver(t, e.h, "kustomization_failed.json")
-	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
-		t.Fatalf("failed delivery: code=%d body=%s", rr.Code, rr.Body.String())
-	}
-	status, _, ok := e.deployment(t, "prod", "flux_kustomization", "flux-system/demo")
-	if !ok || status != "failed" {
-		t.Fatalf("precondition: status = %q ok=%v, want failed", status, ok)
-	}
-
-	// A different body (later timestamp) than kustomization_succeeded.json,
-	// so it hashes to a different idempotency key.
-	recoveryBody := []byte(`{
-		"involvedObject": {"kind": "Kustomization", "namespace": "flux-system", "name": "demo"},
-		"severity": "info",
-		"timestamp": "2026-07-19T10:15:00Z",
-		"message": "Applied revision: main@sha1:abc1230000000000000000000000000000000000",
-		"reason": "ReconciliationSucceeded",
-		"metadata": {
-			"revision": "main@sha1:abc1230000000000000000000000000000000000",
-			"cluster": "prod-1"
-		}
-	}`)
-	rr = fluxDeliverBody(t, e.h, recoveryBody)
-	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
-		t.Fatalf("recovery delivery: code=%d body=%s", rr.Code, rr.Body.String())
-	}
-
-	status, _, ok = e.deployment(t, "prod", "flux_kustomization", "flux-system/demo")
-	if !ok || status != "deployed" {
-		t.Fatalf("status after recovery = %q ok=%v, want deployed", status, ok)
-	}
-	if n := e.runtimeEventCount(t, "flux_recovery"); n != 1 {
-		t.Fatalf("flux_recovery runtime events = %d, want 1", n)
-	}
-	if n := e.runtimeEventCount(t, "flux_failure"); n != 1 {
-		t.Fatalf("flux_failure runtime events = %d, want 1 (unchanged)", n)
-	}
-}
-
-func TestFluxHelmReleaseUsesFluxKustomizationTargetKind(t *testing.T) {
-	e := newFluxEnv(t)
-
-	rr := fluxDeliver(t, e.h, "helmrelease_succeeded.json")
-	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
-		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
-	}
-
-	status, aid, ok := e.deployment(t, "prod", "flux_kustomization", "flux-system/demo-helm")
-	if !ok {
-		t.Fatalf("no deployment row for flux-system/demo-helm")
-	}
-	if status != "deployed" {
-		t.Fatalf("status = %q, want deployed", status)
-	}
-	if aid != nil {
-		t.Fatalf("artifact_id = %v, want nil (sha not seeded)", *aid)
 	}
 }
 
@@ -433,9 +235,6 @@ func TestFluxUnknownKindIgnored(t *testing.T) {
 	rr := fluxDeliver(t, e.h, "unknown_kind.json")
 	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ignored" {
 		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
-	}
-	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM deployments`); n != 0 {
-		t.Fatalf("deployment rows = %d, want 0", n)
 	}
 	if n := e.eventCount(t); n != 1 {
 		t.Fatalf("event rows = %d, want 1 (still recorded)", n)
@@ -451,26 +250,6 @@ func TestFluxUnknownKindIgnored(t *testing.T) {
 	}
 	if typ != "flux.GitRepository.GitOperationSucceeded.ignored" {
 		t.Fatalf("event type = %q, want flux.GitRepository.GitOperationSucceeded.ignored", typ)
-	}
-}
-
-func TestFluxOtherReasonSetsReconciling(t *testing.T) {
-	e := newFluxEnv(t)
-	body := []byte(`{
-		"involvedObject": {"kind": "Kustomization", "namespace": "flux-system", "name": "demo"},
-		"severity": "info",
-		"timestamp": "2026-07-19T10:00:00Z",
-		"message": "Reconciliation in progress",
-		"reason": "Progressing",
-		"metadata": {"cluster": "prod-1"}
-	}`)
-	rr := fluxDeliverBody(t, e.h, body)
-	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
-		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
-	}
-	status, _, ok := e.deployment(t, "prod", "flux_kustomization", "flux-system/demo")
-	if !ok || status != "reconciling" {
-		t.Fatalf("status = %q ok=%v, want reconciling", status, ok)
 	}
 }
 
@@ -492,23 +271,25 @@ func TestFluxClusterEnvResolution(t *testing.T) {
 
 	t.Run("mapped cluster", func(t *testing.T) {
 		e := newFluxEnv(t) // clusterEnv: {"prod-1": "prod"}
+		e.seedMainCommit(t, demoRepo, fluxSeededSHA)
 		rr := fluxDeliverBody(t, e.h, mkBody("prod-1"))
 		if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
 			t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
 		}
-		if _, _, ok := e.deployment(t, "prod", "flux_kustomization", "flux-system/demo"); !ok {
-			t.Fatalf("no deployment row in environment prod")
+		if n := e.envDeployRows(t, "prod"); n != 1 {
+			t.Fatalf("env_deploys rows in prod = %d, want 1", n)
 		}
 	})
 
 	t.Run("no cluster, single-entry map", func(t *testing.T) {
 		e := newFluxEnv(t) // clusterEnv: {"prod-1": "prod"}
+		e.seedMainCommit(t, demoRepo, fluxSeededSHA)
 		rr := fluxDeliverBody(t, e.h, mkBody(""))
 		if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
 			t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
 		}
-		if _, _, ok := e.deployment(t, "prod", "flux_kustomization", "flux-system/demo"); !ok {
-			t.Fatalf("no deployment row in environment prod (single-entry fallback)")
+		if n := e.envDeployRows(t, "prod"); n != 1 {
+			t.Fatalf("env_deploys rows in prod = %d, want 1 (single-entry fallback)", n)
 		}
 	})
 
@@ -516,13 +297,14 @@ func TestFluxClusterEnvResolution(t *testing.T) {
 		st := store.OpenTestStore(t)
 		h := hooks.NewFluxHandler(st, fluxTestSecret, map[string]string{"prod-1": "prod"}, nil, nil)
 		e := &fluxEnv{dbEnv: dbEnv{st: st}, h: h}
+		e.seedMainCommit(t, demoRepo, fluxSeededSHA)
 
 		rr := fluxDeliverBody(t, e.h, mkBody("staging-9"))
 		if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
 			t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
 		}
-		if _, _, ok := e.deployment(t, "dev", "flux_kustomization", "flux-system/demo"); !ok {
-			t.Fatalf("no deployment row in environment dev (unmapped cluster fallback)")
+		if n := e.envDeployRows(t, "dev"); n != 1 {
+			t.Fatalf("env_deploys rows in dev = %d, want 1 (unmapped cluster fallback)", n)
 		}
 	})
 }
@@ -635,11 +417,6 @@ func TestFluxSuccessConfirmsFrontier(t *testing.T) {
 	if st := e.taskState(t, taskID); st != "deployed_dev" {
 		t.Fatalf("task state after flux = %q, want deployed_dev (idempotent)", st)
 	}
-	// The deployments table keeps its own behaviour alongside the frontier.
-	if n := e.rawQueryInt(t,
-		`SELECT COUNT(*) FROM deployments WHERE environment = 'dev' AND status = 'deployed'`); n != 1 {
-		t.Fatalf("deployed deployments rows = %d, want 1", n)
-	}
 }
 
 // TestFluxGatesAfterFirstSeen: once a repo/env has seen a Flux revision, the
@@ -719,15 +496,6 @@ func TestFluxFailureDoesNotConfirm(t *testing.T) {
 	if st := e.taskState(t, taskID); st != "merged" {
 		t.Fatalf("task state = %q, want merged", st)
 	}
-	// Existing failure handling is untouched.
-	if n := e.rawQueryInt(t,
-		`SELECT COUNT(*) FROM deployments WHERE environment = 'dev' AND status = 'failed'`); n != 1 {
-		t.Fatalf("failed deployments rows = %d, want 1", n)
-	}
-	if n := e.rawQueryInt(t,
-		`SELECT COUNT(*) FROM runtime_events WHERE kind = 'flux_failure'`); n != 1 {
-		t.Fatalf("flux_failure runtime events = %d, want 1", n)
-	}
 }
 
 // TestFluxUnknownRevisionDoesNotLatch: a revision we cannot correlate to a
@@ -749,17 +517,11 @@ func TestFluxUnknownRevisionDoesNotLatch(t *testing.T) {
 	if st := e.taskState(t, taskID); st != "merged" {
 		t.Fatalf("task state = %q, want merged", st)
 	}
-	// The deployment itself is still recorded.
-	if n := e.rawQueryInt(t,
-		`SELECT COUNT(*) FROM deployments WHERE environment = 'dev' AND status = 'deployed'`); n != 1 {
-		t.Fatalf("deployed deployments rows = %d, want 1", n)
-	}
 }
 
 // TestFluxUnknownEnvironmentSkipsConfirmation: LODE_CLUSTER_ENV_MAP is
 // unvalidated operator config, so a cluster can map to something env_deploys
-// rejects. The delivery must still succeed and the deployment still be
-// recorded.
+// rejects. The delivery must still succeed.
 func TestFluxUnknownEnvironmentSkipsConfirmation(t *testing.T) {
 	e := newEnv(t)
 	fh := fluxHandlerFor(e, map[string]string{"staging-1": "staging"})
@@ -774,10 +536,6 @@ func TestFluxUnknownEnvironmentSkipsConfirmation(t *testing.T) {
 	}
 	if st := e.taskState(t, taskID); st != "merged" {
 		t.Fatalf("task state = %q, want merged", st)
-	}
-	if n := e.rawQueryInt(t,
-		`SELECT COUNT(*) FROM deployments WHERE environment = 'staging'`); n != 1 {
-		t.Fatalf("staging deployments rows = %d, want 1", n)
 	}
 }
 

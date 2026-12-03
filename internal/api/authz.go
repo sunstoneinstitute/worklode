@@ -66,7 +66,7 @@ const (
 // Permission names one guarded capability. Permissions are coarser than
 // routes and finer than roles: they are the unit a future policy would grant,
 // so they split where a policy would plausibly want to (an agent that may
-// claim work but not assign it; a watcher that may report runtime events and
+// claim work but not assign it; a prober that may report what it found and
 // nothing else), not wherever a URL happens to split.
 type Permission string
 
@@ -159,12 +159,9 @@ const (
 	// can gate it independently of the three reads it currently mirrors.
 	permSearchRead Permission = "search.read"
 
-	permRuntimeWrite Permission = "runtime.write"
-
 	// permArtifactProbe covers the prober's two bearer-API routes (WL-RULE-121):
 	// reading the addresses to probe and reporting what it found. One
-	// permission for both, the same way permRuntimeWrite covers the watcher's
-	// single write — the prober has no read/write split worth a second
+	// permission for both: the prober has no read/write split worth a second
 	// permission today.
 	permArtifactProbe Permission = "artifact.probe"
 
@@ -342,8 +339,6 @@ var grants = map[Permission][]Role{
 	// permission over three subject kinds is only honest while all three
 	// reads are granted identically (WL-REQ-261).
 	permSearchRead: {RoleUser, RoleAdmin},
-
-	permRuntimeWrite: {RoleUser, RoleAdmin},
 
 	permArtifactProbe: {RoleUser, RoleAdmin},
 

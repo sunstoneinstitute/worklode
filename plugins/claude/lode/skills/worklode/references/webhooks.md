@@ -43,16 +43,16 @@ support, never backslides, and never touches `draft`, `completed` or
 
 ## Flux (HMAC-signed notification receiver)
 
-One event per `Kustomization` reconciliation attempt:
+One event per `Kustomization` or `HelmRelease` reconciliation attempt. Every
+delivery is recorded in the event log; only one reason has an effect:
 
 | Condition | Effect |
 |---|---|
-| `severity: error`, or reason `ReconciliationFailed`/`HealthCheckFailed` | Deployment status → `failed`; emits a `flux_failure` runtime event. |
-| reason `ReconciliationSucceeded` | Deployment status → `deployed`; calls into `ResolveDelivery` for tasks below this frontier. If the *prior* status was `failed`, also emits a `flux_recovery` runtime event. |
-| anything else (`Progressing`, GC, …) | Deployment status → `reconciling`. No task effect. |
+| reason `ReconciliationSucceeded`, severity not `error` | Advances the Flux side of the environment's deploy frontier and calls into `ResolveDelivery` for tasks below it. |
+| anything else (failures, `Progressing`, GC, …) | No effect beyond the event row. |
 
-The artifact a Flux event concerns is resolved either by OCI digest or by
-git-commit SHA (`revision` field), whichever the event's payload carries.
+The commit a Flux event concerns is resolved from its `revision`: a git SHA
+directly, or an OCI digest through the matching `docker_image` artifact.
 
 ## Data catalog (HMAC-signed, `POST /hooks/catalog`)
 
@@ -79,11 +79,3 @@ Today only a deliverable can declare an address, via `artifact` on `POST
 /api/v1/projects/{id}/deliverables`. **The contract is provisional** — no
 data-platform emitter exists yet; see the doc block atop
 `internal/hooks/catalog.go` for the payload.
-
-## Kubernetes pod watcher (`lode-watch`, not a webhook)
-
-An informer, not an ingest endpoint: it watches pod status directly and
-writes `runtime_events` of kind `crashloop` or `oom` when a container's
-termination reason matches, deduped per (pod, container, kind). These are
-observability facts only — no task-state effect. `lode-watch` is what a
-cluster runs continuously; nothing about it is triggered by GitHub or Flux.

@@ -14,8 +14,7 @@ import (
 
 // DeployTriples derives the observed/deploy document (WL-SPEC-82 deriver 4,
 // vocabulary and guards per WL-SPEC-79): a projection of already-
-// ingested artifacts, deployments, environments, commit links and release
-// frontiers. Projection, not new build (D6) — every triple comes from a row.
+// ingested artifacts, environments, commit links and release frontiers. Projection, not new build (D6) — every triple comes from a row.
 func DeployTriples(ctx context.Context, s *store.Store) ([]byte, error) {
 	var ts []graphproj.Triple
 	ts = append(ts, EnvironmentTriples()...)
@@ -42,20 +41,6 @@ func DeployTriples(ctx context.Context, s *store.Store) ([]byte, error) {
 		if a.Repo != "" && a.SourceSHA != "" && known(a.Repo, a.SourceSHA) {
 			ts = append(ts, CommitTriples(graphproj.GitHubHost, a.Repo, a.SourceSHA)...)
 		}
-	}
-
-	deployments, err := s.ListDeployments(ctx, "")
-	if err != nil {
-		return nil, fmt.Errorf("deploy deriver: %w", err)
-	}
-	for _, d := range deployments {
-		var artifact *store.Artifact
-		if d.ArtifactID != nil {
-			if a, ok := artifacts[*d.ArtifactID]; ok {
-				artifact = &a
-			}
-		}
-		ts = append(ts, DeploymentTriples(d, artifact)...)
 	}
 
 	frontiers, err := s.AllReleaseFrontiers(ctx)

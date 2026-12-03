@@ -29,9 +29,8 @@ func forbidden(dep string) string {
 	case strings.HasPrefix(dep, "github.com/yuin/goldmark"):
 		return "the Goldmark markdown renderer"
 	case dep == modulePath+"/internal/api",
-		dep == modulePath+"/internal/store",
-		dep == modulePath+"/internal/watch":
-		return "a server, store, or watcher package"
+		dep == modulePath+"/internal/store":
+		return "a server or store package"
 	case strings.HasPrefix(dep, "github.com/prometheus/"):
 		return "a Prometheus package"
 	case strings.HasPrefix(dep, "k8s.io/"):
@@ -71,9 +70,9 @@ func TestHotPathDependencyBoundaries(t *testing.T) {
 }
 
 // WL-REQ-16's third boundary (WL-324): internal/cmd is the `lode` CLI surface
-// and no longer imports internal/api, internal/store, internal/watch,
-// internal/hookrun, or internal/statusline — the split's whole point is that
-// editing a server or watcher package does not rebuild the CLI, and k8s.io
+// and no longer imports internal/api, internal/store, internal/hookrun, or
+// internal/statusline — the split's whole point is that editing a server
+// package does not rebuild the CLI, and k8s.io
 // staying out of the user binary is what closed WL-236. Cobra and Goldmark
 // are legitimate here, so the CLI has its own forbidden set rather than the
 // hot-path one.
@@ -81,10 +80,9 @@ func cliForbidden(dep string) string {
 	switch {
 	case dep == modulePath+"/internal/api",
 		dep == modulePath+"/internal/store",
-		dep == modulePath+"/internal/watch",
 		dep == modulePath+"/internal/hookrun",
 		dep == modulePath+"/internal/statusline":
-		return "a server-, watcher-, or hot-path-mode package (053 §2)"
+		return "a server- or hot-path-mode package (053 §2)"
 	case strings.HasPrefix(dep, "k8s.io/"):
 		return "a Kubernetes package (WL-236)"
 	}

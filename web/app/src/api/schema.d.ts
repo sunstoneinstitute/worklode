@@ -6485,64 +6485,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/runtime-events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Record a crash-loop or OOM event from the runtime watcher */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["RuntimeEventInput"];
-                };
-            };
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["RuntimeEventAck"];
-                    };
-                };
-                /** @description Created */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["RuntimeEventAck"];
-                    };
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/search": {
         parameters: {
             query?: never;
@@ -11380,20 +11322,6 @@ export interface components {
             heading?: string;
             version?: number;
         };
-        RuntimeEventAck: {
-            /** Format: int64 */
-            id?: number;
-            status?: string;
-        };
-        RuntimeEventInput: {
-            cluster?: string;
-            dedupe_key?: string;
-            image?: string;
-            kind?: string;
-            message?: string;
-            occurred_at?: string;
-            workload?: string;
-        };
         SearchHit: {
             anchor?: string;
             dense_rank?: number;
@@ -11729,7 +11657,6 @@ export interface components {
             /** Format: date-time */
             at?: string;
             change?: unknown;
-            cluster?: string;
             /** Format: date-time */
             completed_at?: null | string;
             conclusion?: null | string;
@@ -11739,7 +11666,6 @@ export interface components {
             kind?: string;
             /** Format: date-time */
             merged_at?: null | string;
-            message?: string;
             name?: string;
             /** Format: int64 */
             number?: number;
@@ -11749,13 +11675,11 @@ export interface components {
             state?: string;
             status?: string;
             tag?: string;
-            target_name?: string;
             title?: string;
             type?: string;
             url?: string;
             version?: string;
             workflow?: string;
-            workload?: string;
         };
         TimelineResponse: {
             task?: components["schemas"]["Task"];

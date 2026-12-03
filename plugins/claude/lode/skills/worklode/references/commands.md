@@ -327,7 +327,7 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
 - `lode task start` — Start working on a task you own (assigns you if unassigned). No worktree, no lease — for agent claims use `lode task claim`.
 - `lode task stop` — Put a started task back to ready; keeps the assignment.
 - `lode task submit` — Move your in-progress task to review.
-- `lode task timeline` — Show a task's full history: state changes, PRs, CI, reviews, deployments, runtime events
+- `lode task timeline` — Show a task's full history: state changes, PRs, CI, reviews, artifacts, delivery milestones
 - `lode task tree` — Show tasks with children, and their children, with per-parent progress
   Flags: --project, --repo
 - `lode task unassign` — Clear a task's assignee
