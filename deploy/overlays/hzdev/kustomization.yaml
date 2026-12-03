@@ -66,5 +66,5 @@ patches:
         namespace: worklode
 images:
   - name: ghcr.io/sunstoneinstitute/worklode
-    newTag: "6c166f62"
+    newTag: "de6e403f"
     newName: ghcr.io/sunstoneinstitute/worklode
