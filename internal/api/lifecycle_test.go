@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -1022,4 +1024,54 @@ func TestCompleteTask(t *testing.T) {
 	if rr = doReq(t, h, "POST", "/api/v1/tasks/WL-3/state", token, map[string]any{"state": "completed"}); rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("state completed status = %d, want 422", rr.Code)
 	}
+}
+
+// TestCompleteTaskMessage covers the optional completion message
+// (WL-REQ-1931): it lands in the event payload and as a "message" change on
+// the task's timeline, and a blank message records nothing.
+func TestCompleteTaskMessage(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "Research", "priority": "high", "kind": "chore"})
+	createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "Blank", "priority": "high", "kind": "chore"})
+
+	rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/complete", token, map[string]any{"message": "  No re-plan needed.  "})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("complete status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	if got := queryString(t, st,
+		`SELECT payload->>'message' FROM events WHERE type = 'task.completed' AND payload->>'task' = 'WL-1'`); got != "No re-plan needed." {
+		t.Fatalf("event payload message = %q, want the trimmed message", got)
+	}
+	if got := timelineMessages(t, h, token, "WL-1"); !slices.Equal(got, []string{"No re-plan needed."}) {
+		t.Fatalf("timeline messages = %q, want [No re-plan needed.]", got)
+	}
+
+	rr = doReq(t, h, "POST", "/api/v1/tasks/WL-2/complete", token, map[string]any{"message": "   "})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("complete blank status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	if got := timelineMessages(t, h, token, "WL-2"); len(got) != 0 {
+		t.Fatalf("timeline messages for a blank message = %q, want none", got)
+	}
+}
+
+// timelineMessages returns the "message" changes on a task's timeline.
+func timelineMessages(t *testing.T, h http.Handler, token, id string) []string {
+	t.Helper()
+	rr := doReq(t, h, "GET", "/api/v1/tasks/"+id+"/timeline", token, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("timeline status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	var resp model.TimelineResponse
+	decodeInto(t, rr, &resp)
+	var out []string
+	for _, e := range resp.Timeline {
+		var change struct{ Field, New string }
+		if e.Type == "state" && json.Unmarshal(e.Change, &change) == nil && change.Field == "message" {
+			out = append(out, change.New)
+		}
+	}
+	return out
 }
