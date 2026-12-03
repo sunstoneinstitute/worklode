@@ -552,12 +552,11 @@ narrowed it client-side:
 | `lode overview` | one-screen roll-up: drift counts, gaps, frontier size, critical head |
 | `lode graph drift [--component IRI] [--acknowledged]` | violations and stale intent; accepted deviations, marked expired |
 | `lode graph gaps` | components with no governing document, and repo paths no component claims |
-| `lode task frontier` | the ranked ready set, annotated with depth and fan-out |
 | `lode task critical-path [--task ID]` | the estimate-free critical path, plus any dependency cycles |
 
 `GET /drift` renders the same views as a read-only web page. All of it needs
-`LODE_GRAPHSERVER_URL` (see the table above) — without it the frontier and
-critical path still work, since those come from the backbone, and the
+`LODE_GRAPHSERVER_URL` (see the table above) — without it the critical
+path still works, since it comes from the backbone, and the
 graph-backed reads answer 503.
 
 ## Cluster watcher

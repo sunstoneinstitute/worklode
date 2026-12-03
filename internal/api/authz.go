@@ -231,8 +231,8 @@ const (
 	// act across every project's repos, not just the caller's own work.
 	permReconcile Permission = "reconcile"
 
-	// permOverviewRead covers WL-SPEC-82's five read surfaces: the roll-up,
-	// drift, gaps, the frontier mirror and the critical path. Its own
+	// permOverviewRead covers WL-SPEC-82's four read surfaces: the roll-up,
+	// drift, gaps and the critical path. Its own
 	// capability rather than a flavour of task.read because what it discloses
 	// is a different object — the org-wide shape of the work and where the
 	// code has drifted from the design, joined across the backbone and the

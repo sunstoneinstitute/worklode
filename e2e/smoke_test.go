@@ -382,8 +382,8 @@ func TestFullChain(t *testing.T) {
 	}
 
 	// 6. Watcher path: one crashloop runtime event with a dedupe key. Its
-	// image matches no artifact, so it stays unlinked (and off the task
-	// timeline) — it must surface on the board instead.
+	// image matches no artifact, so it stays unlinked and off the task
+	// timeline.
 	postRuntimeEvent(t, srv.URL, tok.Token, map[string]any{
 		"cluster":     "testcluster",
 		"kind":        "crashloop",
@@ -396,7 +396,6 @@ func TestFullChain(t *testing.T) {
 
 	// 7. Final assertions.
 	assertTimeline(t, ctx, agent, task.ID)
-	assertBoard(t, ctx, agent)
 	assertWebPages(t, srv.URL, task.ID)
 
 	// 8. Inbox flow: issues.opened webhook → promote to a ready task.
@@ -574,36 +573,6 @@ func assertTimeline(t *testing.T, ctx context.Context, agent *cli.Client, taskID
 	}
 	if lastState == nil || json.Unmarshal(lastState.Change, &change) != nil || change.New != "deployed_prod" {
 		t.Fatalf("last state entry = %+v, want change.new deployed_prod", lastState)
-	}
-}
-
-// assertBoard checks the board response: the demo project exists, the done
-// task sits in no bucket (buckets only show in_progress/in_review/ready/
-// blocked), and recent_failures carries the crashloop.
-func assertBoard(t *testing.T, ctx context.Context, agent *cli.Client) {
-	t.Helper()
-	board, _, err := agent.Board(ctx, "")
-	if err != nil {
-		t.Fatalf("board: %v", err)
-	}
-	var demo *model.BoardProject
-	for i := range board.Projects {
-		if board.Projects[i].ID == "demo" {
-			demo = &board.Projects[i]
-		}
-	}
-	if demo == nil {
-		t.Fatalf("board has no demo project: %+v", board.Projects)
-	}
-	if n := len(demo.InProgress) + len(demo.InReview) + len(demo.Ready) + len(demo.Blocked); n != 0 {
-		t.Fatalf("board buckets not empty (done task must appear in none): %+v", demo)
-	}
-	if len(board.RecentFailures) != 1 {
-		t.Fatalf("recent_failures = %+v, want exactly the crashloop", board.RecentFailures)
-	}
-	f := board.RecentFailures[0]
-	if f.Kind != "crashloop" || f.Cluster != "testcluster" || f.Message != "CrashLoopBackOff" {
-		t.Fatalf("recent failure = %+v, want the posted crashloop", f)
 	}
 }
 

@@ -287,8 +287,8 @@ type Config struct {
 	// token source are graphserver.FromEnv's business (WL-REQ-251), and
 	// handing the server a URL would mean a second client with a second token
 	// source against the same endpoint. Nil disables the graph-backed reads
-	// (drift, gaps) and POST /api/v1/derive; the frontier and the critical
-	// path are backbone-authoritative and answer either way.
+	// (drift, gaps) and POST /api/v1/derive; the critical path is
+	// backbone-authoritative and answers either way.
 	Graph *graphserver.Client
 
 	// Metrics is the registry the server registers its instruments on and
@@ -1199,8 +1199,6 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/inbox/link", s.linkInbox)
 	r.api("POST /api/v1/inbox/import", s.importInbox)
 
-	r.api("GET /api/v1/board", s.board)
-
 	r.api("GET /api/v1/events", s.listEvents)
 	r.api("GET /api/v1/events/stream", s.streamEvents)
 	r.api("GET /api/v1/event-subscribers", s.listEventSubscribers)
@@ -1210,14 +1208,13 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/whoami", s.whoami)
 	r.api("POST /api/v1/reconcile", s.reconcile)
 
-	// WL-SPEC-82's read surface (overview.go). The frontier and the critical
-	// path answer from the backbone alone; drift and gaps need a graph and
+	// WL-SPEC-82's read surface (overview.go). The critical path answers
+	// from the backbone alone; drift and gaps need a graph and
 	// 503 without one. The derive POST is admin-only — it replaces org-wide
 	// named graphs.
 	r.api("GET /api/v1/overview", s.getOverview)
 	r.api("GET /api/v1/drift", s.getDrift)
 	r.api("GET /api/v1/gaps", s.getGaps)
-	r.api("GET /api/v1/frontier", s.getFrontier)
 	r.api("GET /api/v1/critical-path", s.getCriticalPath)
 	r.api("POST /api/v1/derive", s.postDerive)
 

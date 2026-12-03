@@ -967,8 +967,8 @@ func (s *Store) GetTask(ctx context.Context, id string) (*model.Task, error) {
 // TestChildrenOfOrderMatchesModelCompareTaskIDs (WL-REQ-307 S3).
 //
 // WL-REQ-307 S4: this is the default order and tiebreak, never a ranking. `task
-// frontier`, `task board` and `task critical-path` order by the 005 ranking
-// instead; `task list` (this function) orders by priority first, id second.
+// critical-path` orders by the 005 ranking instead; `task list` and `task
+// board` (this function) order by priority first, id second.
 func taskListOrder(alias string) string {
 	return ` ORDER BY CASE ` + alias + `.priority
 	         WHEN 'critical' THEN 0

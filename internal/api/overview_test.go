@@ -9,11 +9,10 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// overviewReadPaths are the five WL-SPEC-82 reads, which share one permission
-// and one authentication guard.
+// overviewReadPaths are the WL-SPEC-82 reads, which share one permission and
+// one authentication guard.
 var overviewReadPaths = []string{
-	"/api/v1/overview", "/api/v1/drift", "/api/v1/gaps",
-	"/api/v1/frontier", "/api/v1/critical-path",
+	"/api/v1/overview", "/api/v1/drift", "/api/v1/gaps", "/api/v1/critical-path",
 }
 
 func TestOverviewEndpointsRequireAuth(t *testing.T) {
@@ -46,57 +45,18 @@ func TestGraphBackedReadsWithoutGraphAre503(t *testing.T) {
 	}
 }
 
-// TestBackboneReadsAnswerWithoutGraph is the other half: the frontier and the
-// critical path are computed from the backbone, so they must answer on an
+// TestBackboneReadsAnswerWithoutGraph is the other half: the critical path and
+// the overview are computed from the backbone, so they must answer on an
 // instance with no graph configured. That is why NewServer always builds the
 // overview service instead of leaving it nil.
 func TestBackboneReadsAnswerWithoutGraph(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
-	for _, path := range []string{"/api/v1/frontier", "/api/v1/critical-path", "/api/v1/overview"} {
+	for _, path := range []string{"/api/v1/critical-path", "/api/v1/overview"} {
 		rec := doReq(t, h, http.MethodGet, path, token, nil)
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s without graph: %d %s; want 200", path, rec.Code, rec.Body.String())
-		}
-	}
-}
-
-func TestFrontierEndpointOrdersAndAnnotates(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "low one", "priority": "low", "kind": "chore",
-	})
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "critical one", "priority": "critical", "kind": "chore",
-	})
-
-	rec := doReq(t, h, http.MethodGet, "/api/v1/frontier", token, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("frontier: %d %s", rec.Code, rec.Body.String())
-	}
-	var resp model.FrontierList
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if len(resp.Tasks) != 2 {
-		t.Fatalf("frontier = %+v; want 2 tasks", resp.Tasks)
-	}
-	// WL-2 is the critical one, and the backbone's D9 order puts priority
-	// ahead of age — the same order ClaimNext consumes.
-	if resp.Tasks[0].ID != "WL-2" || resp.Tasks[0].Priority != "critical" {
-		t.Fatalf("frontier[0] = %+v; want WL-2 (critical) first", resp.Tasks[0])
-	}
-	if resp.Tasks[1].ID != "WL-1" {
-		t.Fatalf("frontier[1] = %+v; want WL-1 second", resp.Tasks[1])
-	}
-	// Nothing blocks anything here, so the annotations are the empty DAG's:
-	// no fan-out, depth zero, nothing critical.
-	for _, task := range resp.Tasks {
-		if task.FanOut != 0 || task.Depth != 0 || task.IsCritical {
-			t.Errorf("%s annotated %+v; want fan_out=0 depth=0 is_critical=false with no edges", task.ID, task)
 		}
 	}
 }

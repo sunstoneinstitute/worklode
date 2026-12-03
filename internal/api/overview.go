@@ -74,21 +74,6 @@ func (s *server) getGaps(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, model.GapList{Gaps: g})
 }
 
-// getFrontier handles GET /api/v1/frontier?project=<id> — the read-only
-// mirror of the backbone frontier, pre-sorted by the D9 key.
-func (s *server) getFrontier(w http.ResponseWriter, r *http.Request) {
-	var p model.FrontierParams
-	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	tasks, err := s.overview.Frontier(r.Context(), p.Project)
-	if s.failedOverviewRead(w, readFrontier, err) {
-		return
-	}
-	writeJSON(w, http.StatusOK, model.FrontierList{Tasks: tasks})
-}
-
 // getCriticalPath handles GET /api/v1/critical-path.
 func (s *server) getCriticalPath(w http.ResponseWriter, r *http.Request) {
 	cp, err := s.overview.CriticalPath(r.Context())
@@ -225,11 +210,6 @@ var overviewRouteDocs = map[string]routeDoc{
 	"GET /api/v1/gaps": {
 		summary:   "List backbone gaps",
 		responses: map[int]any{http.StatusOK: model.GapList{}},
-	},
-	"GET /api/v1/frontier": {
-		summary:   "List the frontier of claimable tasks for a project",
-		responses: map[int]any{http.StatusOK: model.FrontierList{}},
-		params:    model.FrontierParams{},
 	},
 	"GET /api/v1/critical-path": {
 		summary:   "Get the critical path across open tasks",

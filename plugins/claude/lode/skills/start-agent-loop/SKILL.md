@@ -22,7 +22,7 @@ unbounded.
 | $ARGUMENTS | Focus | Selection rule |
 |---|---|---|
 | nothing | any ready task | `lode work next --json` |
-| `--kind <k>`, `--strict-focus` | narrowed frontier | the same, with those flags |
+| `--kind <k>`, `--strict-focus` | narrowed ready set | the same, with those flags |
 | bugs, bugfixes, chores, "clean up" | maintenance | `lode work next --kind bug --json`, then `--kind chore` once it returns nothing |
 | a spec (`032`, `WL-SPEC-32`), a plan ref (`WL-PLAN-7`), or "finish <feature>" | one spec through to done | see **Spec focus** |
 | a milestone (`WL-MILE-2`) | one milestone's tasks | `lode task list --milestone <ref> --status ready --json`; the first task is the pick |

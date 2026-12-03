@@ -197,47 +197,6 @@ func TestDocPlanningTableAnnotatesDeferredAnchorWithOwner(t *testing.T) {
 	}
 }
 
-// TestBoardSectionGroupsChildren checks that a parent's children render
-// directly beneath it while the rest of the rows keep the order the server
-// sent — the server already sorts by priority, so a plain id sort would be
-// wrong. The fixture is built so id order and the wanted order disagree:
-// WL-5 is critical and arrives first, and parent WL-1's children are WL-9 and
-// WL-4.
-func TestBoardSectionGroupsChildren(t *testing.T) {
-	var buf bytes.Buffer
-	BoardRender(&buf, model.BoardResponse{Projects: []model.BoardProject{{
-		ID: "proj", Name: "Proj",
-		Ready: []model.BoardTask{
-			{Task: model.Task{ID: "WL-5", Title: "Urgent", Priority: "critical"}},
-			{Task: model.Task{ID: "WL-9", Title: "Child B", Priority: "medium"}, Parent: "WL-1"},
-			{Task: model.Task{ID: "WL-1", Title: "Container", Priority: "medium"}},
-			{Task: model.Task{ID: "WL-4", Title: "Child A", Priority: "medium"}, Parent: "WL-1"},
-			{Task: model.Task{ID: "WL-2", Title: "Orphan", Priority: "medium"}, Parent: "WL-7"},
-		},
-	}}})
-	got := buf.String()
-	urgent := strings.Index(got, "WL-5")
-	parent := strings.Index(got, "WL-1")
-	childB := strings.Index(got, "WL-9")
-	childA := strings.Index(got, "WL-4")
-	orphan := strings.Index(got, "WL-2")
-	if !(parent < childB && childB < childA) {
-		t.Fatalf("children are not grouped under their parent in arrival order:\n%s", got)
-	}
-	if urgent > parent {
-		t.Fatalf("grouping moved the critical task below the parent:\n%s", got)
-	}
-	if orphan < childA {
-		t.Fatalf("the orphan should keep its own position, last:\n%s", got)
-	}
-	if !strings.Contains(got, "└ WL-9") || !strings.Contains(got, "└ WL-4") {
-		t.Fatalf("child rows are not marked:\n%s", got)
-	}
-	if strings.Contains(got, "└ WL-2") {
-		t.Fatalf("the orphan's parent is not in this bucket, so it must not be marked:\n%s", got)
-	}
-}
-
 // TestSkillTableWraps checks the two things the skill list needs that a plain
 // tabwriter cannot give it: the description column wraps at the terminal width
 // instead of running off the edge, and its continuation lines line up under
@@ -529,108 +488,37 @@ func TestEventStreamRow(t *testing.T) {
 	}
 }
 
-// TestBoardHolderShowsUsernameAndTimeLeft pins the HOLDER cell to
-// "stig (1h14m left)". Actor ids are Keycloak preferred_username values, which
-// in a realm that logs users in by email carry a domain the column has no room
-// for, and an absolute expiry timestamp makes the reader do the subtraction.
-func TestBoardHolderShowsUsernameAndTimeLeft(t *testing.T) {
-	var buf bytes.Buffer
-	BoardRender(&buf, model.BoardResponse{Projects: []model.BoardProject{{
-		ID: "proj", Name: "Proj",
-		InProgress: []model.BoardTask{{
-			Task: model.Task{ID: "WL-1", Title: "Work", Priority: "medium"},
-			Holder: &model.Holder{
-				ActorID:   "stig@sunstoneinstitute.ai",
-				ExpiresAt: time.Now().Add(74*time.Minute + 30*time.Second),
-			},
-		}},
-	}}})
-	got := buf.String()
-	if !strings.Contains(got, "stig (1h14m left)") {
-		t.Fatalf("holder cell is not %q:\n%s", "stig (1h14m left)", got)
-	}
-	if strings.Contains(got, "sunstoneinstitute.ai") {
-		t.Fatalf("the email domain is still in the holder cell:\n%s", got)
-	}
-}
-
-// TestBoardBlockedAndReadyShowKind checks that blocked and ready rows, which
-// can never have a holder, show the task kind in that column instead — and
-// that the column header reads KIND rather than HOLDER for those buckets.
-func TestBoardBlockedAndReadyShowKind(t *testing.T) {
-	var buf bytes.Buffer
-	BoardRender(&buf, model.BoardResponse{Projects: []model.BoardProject{{
-		ID: "proj", Name: "Proj",
-		Blocked: []model.BoardTask{{
-			Task: model.Task{ID: "WL-1", Title: "Stuck", Priority: "medium", Kind: "bug"},
-		}},
-		Ready: []model.BoardTask{{
-			Task: model.Task{ID: "WL-2", Title: "Next", Priority: "medium", Kind: "design"},
-		}},
-	}}})
-	got := buf.String()
-	if strings.Contains(got, "HOLDER") {
-		t.Fatalf("blocked/ready sections should not show a HOLDER column:\n%s", got)
-	}
-	if !strings.Contains(got, "KIND") {
-		t.Fatalf("blocked/ready sections should show a KIND column:\n%s", got)
-	}
-	if !strings.Contains(got, "bug") || !strings.Contains(got, "design") {
-		t.Fatalf("kind values not rendered:\n%s", got)
-	}
-}
-
-// TestBoardInProgressShowsHolderAndKind checks that the IN PROGRESS bucket
-// carries both columns: HOLDER (who's on it) and KIND (what it is), with KIND
-// trailing HOLDER.
-func TestBoardInProgressShowsHolderAndKind(t *testing.T) {
-	var buf bytes.Buffer
-	BoardRender(&buf, model.BoardResponse{Projects: []model.BoardProject{{
-		ID: "proj", Name: "Proj",
-		InProgress: []model.BoardTask{{
-			Task: model.Task{ID: "WL-1", Title: "Work", Priority: "medium", Kind: "bug"},
-			Holder: &model.Holder{
-				ActorID:   "stig@sunstoneinstitute.ai",
-				ExpiresAt: time.Now().Add(74*time.Minute + 30*time.Second),
-			},
-		}},
-	}}})
-	got := buf.String()
-	if !strings.Contains(got, "HOLDER") || !strings.Contains(got, "KIND") {
-		t.Fatalf("in progress section should show both HOLDER and KIND columns:\n%s", got)
-	}
-	if strings.Index(got, "HOLDER") > strings.Index(got, "KIND") {
-		t.Fatalf("KIND header should trail HOLDER:\n%s", got)
-	}
-	if !strings.Contains(got, "stig (1h14m left)") || !strings.Contains(got, "bug") {
-		t.Fatalf("holder and kind values not rendered:\n%s", got)
-	}
-}
-
-// TestLeaseLeft covers the boundaries of the remaining-lease rendering: a
-// sub-minute lease must not read as "0m left", and an expired one must say so
-// rather than counting backwards.
-func TestLeaseLeft(t *testing.T) {
-	now := time.Now()
-	for _, tc := range []struct {
-		in   time.Duration
-		want string
-	}{
-		{2 * time.Hour, "2h0m left"},
-		{74*time.Minute + 30*time.Second, "1h14m left"},
-		{59 * time.Minute, "59m left"},
-		{30 * time.Second, "<1m left"},
-		{0, "expired"},
-		{-time.Hour, "expired"},
-	} {
-		if got := leaseLeft(now.Add(tc.in), now); got != tc.want {
-			t.Errorf("leaseLeft(+%s) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 // TestActorName keeps the shortening conservative: only an email-shaped id
 // loses anything, and an id that is already a bare username is untouched.
+func TestBoardRender(t *testing.T) {
+	var buf bytes.Buffer
+	BoardRender(&buf, model.Board{
+		Project: "proj",
+		Summary: model.ProjectSummary{
+			PastDue:        []model.SummaryItem{{ID: "WL-1", Label: "Late thing", Due: "2026-01-01"}},
+			AwaitingReview: []model.SummaryItem{{ID: "WL-2", Label: "Review me"}},
+			Workloads: []model.Workload{{Actor: "alice@example.com", Availability: "open", Done: 1, Total: 3,
+				Upcoming: []model.SummaryItem{{ID: "WL-3"}}}},
+		},
+		Tasks: []model.Task{
+			{ID: "WL-3", Title: "First", Priority: "high", State: "ready", Assignee: "alice@example.com"},
+			{ID: "WL-1", Title: "Second", Priority: "low", State: "draft"},
+		},
+		Crew: []model.CrewMember{{Actor: "alice@example.com", DisplayName: "Alice A"}},
+	})
+	out := buf.String()
+	for _, want := range []string{"== proj ==", "PAST DUE", "Late thing", "AWAITING REVIEW", "Review me",
+		"CREW", "Alice A", "1/3", "TASKS"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("board missing %q:\n%s", want, out)
+		}
+	}
+	// Tasks keep the server's order: the page shows them unsorted by default.
+	if strings.Index(out, "First") > strings.Index(out, "Second") {
+		t.Errorf("tasks reordered:\n%s", out)
+	}
+}
+
 func TestActorName(t *testing.T) {
 	for in, want := range map[string]string{
 		"stig@sunstoneinstitute.ai": "stig",
@@ -1075,42 +963,6 @@ func TestApprovalTableNamesWhoItAwaits(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("ApprovalTable output missing %q:\n%s", want, out)
 		}
-	}
-}
-
-// TestBoardShowsBlockerColumns checks the two sides of a blocker edge: a
-// blocked row names what holds it, a ready row names what it holds up, and a
-// ready bucket where nothing blocks anything grows no column of dashes.
-func TestBoardShowsBlockerColumns(t *testing.T) {
-	render := func(b model.BoardProject) string {
-		var buf bytes.Buffer
-		BoardRender(&buf, model.BoardResponse{Projects: []model.BoardProject{b}})
-		return buf.String()
-	}
-	got := render(model.BoardProject{
-		ID: "proj", Name: "Proj",
-		Ready: []model.BoardTask{{
-			Task:     model.Task{ID: "WL-1", Title: "Blocker", Priority: "medium", Kind: "task"},
-			Blocking: []string{"WL-2"},
-		}},
-		Blocked: []model.BoardTask{{
-			Task:      model.Task{ID: "WL-2", Title: "Stuck", Priority: "medium", Kind: "task"},
-			BlockedBy: []string{"WL-1", "0042-some-plan"},
-		}},
-	})
-	if !strings.Contains(got, "BLOCKED BY") || !strings.Contains(got, "WL-1, 0042-some-plan") {
-		t.Fatalf("blocked row does not name its blockers:\n%s", got)
-	}
-	if !strings.Contains(got, "BLOCKING") || !strings.Contains(got, "WL-2") {
-		t.Fatalf("ready row does not name what it blocks:\n%s", got)
-	}
-
-	quiet := render(model.BoardProject{
-		ID: "proj", Name: "Proj",
-		Ready: []model.BoardTask{{Task: model.Task{ID: "WL-3", Title: "Free", Priority: "medium", Kind: "task"}}},
-	})
-	if strings.Contains(quiet, "BLOCKING") {
-		t.Fatalf("ready bucket with no blocker edges still has the column:\n%s", quiet)
 	}
 }
 

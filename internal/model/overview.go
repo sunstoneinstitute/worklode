@@ -70,25 +70,13 @@ type FrontierTask struct {
 	IsCritical bool   `json:"is_critical"`
 }
 
-// FrontierList is the response envelope of the frontier mirror.
-type FrontierList struct {
-	Tasks []FrontierTask `json:"tasks"`
-}
-
-// FrontierParams is the query string of GET /api/v1/frontier.
-type FrontierParams struct {
-	// Project narrows the frontier to one project; empty returns every
-	// project's ready set.
-	Project string `query:"project,omitempty"`
-}
-
 // CriticalPath is the `lode task critical-path` payload.
 type CriticalPath struct {
 	MaxDepth int `json:"max_depth"`
 	// Tasks are the critical tasks by depth. The rows come from the DAG, not
 	// from a task read, so Title, Project and Priority are always zero here —
 	// only ID, Depth, FanOut and IsCritical are populated. Callers wanting the
-	// other three read /api/v1/frontier or the task itself.
+	// other three read the task itself.
 	Tasks  []FrontierTask `json:"tasks"`
 	Cycles [][]string     `json:"cycles,omitempty"`
 }

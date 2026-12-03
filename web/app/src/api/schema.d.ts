@@ -438,53 +438,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/board": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get the board: each project's tasks bucketed by state */
-        get: {
-            parameters: {
-                query?: {
-                    project?: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["BoardResponse"];
-                    };
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/crew": {
         parameters: {
             query?: never;
@@ -2628,53 +2581,6 @@ export interface paths {
                     };
                     content: {
                         "text/event-stream": string;
-                    };
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/frontier": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List the frontier of claimable tasks for a project */
-        get: {
-            parameters: {
-                query?: {
-                    project?: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["FrontierList"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -10071,54 +9977,6 @@ export interface components {
             blocking_plans?: components["schemas"]["DocRef"][] | null;
             root?: string;
         };
-        BoardProject: {
-            blocked?: components["schemas"]["BoardTask"][] | null;
-            id?: string;
-            in_progress?: components["schemas"]["BoardTask"][] | null;
-            in_review?: components["schemas"]["BoardTask"][] | null;
-            name?: string;
-            ready?: components["schemas"]["BoardTask"][] | null;
-        };
-        BoardResponse: {
-            projects?: components["schemas"]["BoardProject"][] | null;
-            recent_failures?: components["schemas"]["RuntimeEvent"][] | null;
-        };
-        BoardTask: {
-            about_anchor?: string;
-            /** Format: int64 */
-            about_doc?: number;
-            assignee?: string;
-            blocked_by?: string[];
-            blocking?: string[];
-            body?: string;
-            branch?: string;
-            closed?: boolean;
-            concern?: string;
-            /** Format: date-time */
-            created_at?: string;
-            created_by?: string;
-            due?: string;
-            holder?: components["schemas"]["Holder"];
-            human_only?: boolean;
-            id?: string;
-            /** Format: int64 */
-            informed_by?: number;
-            kind?: string;
-            milestone?: string;
-            needs_decomposition?: boolean;
-            parent?: string;
-            /** Format: int64 */
-            plan_doc?: number;
-            priority?: string;
-            project?: string;
-            secrets?: string[] | null;
-            skills?: string[] | null;
-            state?: string;
-            title?: string;
-            tombstone?: components["schemas"]["Tombstone"];
-            /** Format: date-time */
-            updated_at?: string;
-        };
         BodyConflict: {
             blocks?: components["schemas"]["EditorBlock"][] | null;
             body?: string;
@@ -10941,9 +10799,6 @@ export interface components {
             pinned_at?: string;
             pinned_by?: components["schemas"]["ActorSummary"];
         };
-        FrontierList: {
-            tasks?: components["schemas"]["FrontierTask"][] | null;
-        };
         FrontierTask: {
             concern?: string;
             depth?: number;
@@ -11015,11 +10870,6 @@ export interface components {
             decided_by?: string;
             from?: number;
             to?: number;
-        };
-        Holder: {
-            actor_id?: string;
-            /** Format: date-time */
-            expires_at?: string;
         };
         Idea: {
             author?: string;
@@ -11954,17 +11804,6 @@ export interface components {
             created_at?: string;
             heading?: string;
             version?: number;
-        };
-        RuntimeEvent: {
-            cluster?: string;
-            /** Format: int64 */
-            id?: number;
-            image?: string;
-            kind?: string;
-            message?: string;
-            /** Format: date-time */
-            occurred_at?: string;
-            workload?: string;
         };
         RuntimeEventAck: {
             /** Format: int64 */
