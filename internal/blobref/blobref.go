@@ -140,32 +140,6 @@ func LocalImages(body string) []string {
 	return out
 }
 
-// RemoteImages returns the body's http(s) image destinations, deduplicated
-// in document order. These are what import mirrors into blobs (WL-REQ-233).
-//
-// Markdown images only -- deliberately not the raw-HTML `<img src="https://…">`
-// that Extract also scans. ReplaceDestination moves *ast.Image destinations
-// and nothing else, so a raw-HTML URL returned here could be fetched and
-// stored but never referenced: bytes in the bucket that no body points at,
-// which is exactly what GC then has to clean up. Raw-HTML remote images stay
-// remote, and the renderer (WL-REQ-225) drops them rather than rendering a
-// beacon.
-func RemoteImages(body string) []string {
-	var out []string
-	seen := map[string]bool{}
-	walkImages(body, func(dest string) {
-		if seen[dest] {
-			return
-		}
-		if !strings.HasPrefix(dest, "http://") && !strings.HasPrefix(dest, "https://") {
-			return
-		}
-		seen[dest] = true
-		out = append(out, dest)
-	})
-	return out
-}
-
 // EmptyAltImages returns the destinations of images whose alt text is empty
 // -- `![](dest)` -- in document order. Alt text is an image's label, the
 // text between `![` and `]`, which is distinct from Destination and Title:

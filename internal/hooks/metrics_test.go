@@ -25,7 +25,7 @@ func TestGitHubWebhookMetrics(t *testing.T) {
 
 	// Unmapped repo → ignored (no project mapping exists in this store).
 	body := []byte(`{"action":"opened","repository":{"full_name":"acme/unmapped"}}`)
-	rr := deliverBody(t, h, "issues", "d-1", body)
+	rr := deliverBody(t, h, "pull_request", "d-1", body)
 	if rr.Code != 200 {
 		t.Fatalf("delivery status = %d, want 200", rr.Code)
 	}
@@ -33,7 +33,7 @@ func TestGitHubWebhookMetrics(t *testing.T) {
 	// Bad signature → rejected.
 	req := httptest.NewRequest("POST", "/hooks/github", bytes.NewReader(body))
 	req.Header.Set("X-Hub-Signature-256", "sha256=deadbeef")
-	req.Header.Set("X-GitHub-Event", "issues")
+	req.Header.Set("X-GitHub-Event", "pull_request")
 	req.Header.Set("X-GitHub-Delivery", "d-2")
 	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
@@ -48,13 +48,13 @@ func TestGitHubWebhookMetrics(t *testing.T) {
 	}
 
 	// Redelivering d-1 dedupes: !inserted wins over ignored, so it counts ok.
-	if rr := deliverBody(t, h, "issues", "d-1", body); rr.Code != 200 {
+	if rr := deliverBody(t, h, "pull_request", "d-1", body); rr.Code != 200 {
 		t.Fatalf("redelivery status = %d, want 200", rr.Code)
 	}
 
 	// Malformed JSON exits before any outcome is decided: the sentinel's
 	// "error" default stands.
-	rr = deliverBody(t, h, "issues", "d-4", []byte(`{not json`))
+	rr = deliverBody(t, h, "pull_request", "d-4", []byte(`{not json`))
 	if rr.Code != 400 {
 		t.Fatalf("malformed-body status = %d, want 400", rr.Code)
 	}
@@ -63,10 +63,10 @@ func TestGitHubWebhookMetrics(t *testing.T) {
 		event, result string
 		want          float64
 	}{
-		{"issues", "ignored", 1},
-		{"issues", "ok", 1},
-		{"issues", "rejected", 1},
-		{"issues", "error", 1},
+		{"pull_request", "ignored", 1},
+		{"pull_request", "ok", 1},
+		{"pull_request", "rejected", 1},
+		{"pull_request", "error", 1},
 		{"other", "ignored", 1},
 	} {
 		got := testutil.ToFloat64(m.Events().WithLabelValues("github", tc.event, tc.result))

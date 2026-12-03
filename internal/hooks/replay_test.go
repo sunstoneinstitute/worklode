@@ -39,10 +39,10 @@ func mapDemoRepo(t *testing.T, e *env) {
 
 func TestReplayAppliesIgnoredEventsAfterMapping(t *testing.T) {
 	e := newUnmappedEnv(t)
-	rr := deliverBody(t, e.h, "issues", "d-1", []byte(`{
+	rr := deliverBody(t, e.h, "pull_request", "d-1", []byte(`{
 		"action": "opened",
 		"repository": {"full_name": "sunstoneinstitute/demo"},
-		"issue": {"number": 7, "title": "late issue", "state": "open", "html_url": "u"}
+		"pull_request": {"number": 7, "title": "late PR", "state": "open", "html_url": "u"}
 	}`))
 	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ignored" {
 		t.Fatalf("delivery: %d %s", rr.Code, rr.Body.String())
@@ -56,8 +56,8 @@ func TestReplayAppliesIgnoredEventsAfterMapping(t *testing.T) {
 	if res.Candidates != 1 || res.Replayed != 1 || res.StillUnmapped != 0 {
 		t.Fatalf("replay result = %+v; want 1 candidate, 1 replayed", res)
 	}
-	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_issues WHERE repo = 'sunstoneinstitute/demo' AND number = 7`); n != 1 {
-		t.Fatalf("issue rows after replay = %d, want 1", n)
+	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_pull_requests WHERE repo = 'sunstoneinstitute/demo' AND number = 7`); n != 1 {
+		t.Fatalf("PR rows after replay = %d, want 1", n)
 	}
 	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM events WHERE external_id = 'd-1' AND applied_at IS NOT NULL`); n != 1 {
 		t.Fatalf("applied_at set = %d rows, want 1", n)
@@ -226,10 +226,10 @@ func assertPR42Merged(t *testing.T, e *env, when, wantUpdated string) {
 
 func TestReplayDryRunWritesNothing(t *testing.T) {
 	e := newUnmappedEnv(t)
-	deliverBody(t, e.h, "issues", "d-1", []byte(`{
+	deliverBody(t, e.h, "pull_request", "d-1", []byte(`{
 		"action": "opened",
 		"repository": {"full_name": "sunstoneinstitute/demo"},
-		"issue": {"number": 7, "title": "late issue", "state": "open", "html_url": "u"}
+		"pull_request": {"number": 7, "title": "late PR", "state": "open", "html_url": "u"}
 	}`))
 	mapDemoRepo(t, e)
 
@@ -240,8 +240,8 @@ func TestReplayDryRunWritesNothing(t *testing.T) {
 	if !res.DryRun || res.Candidates != 1 || res.Replayed != 1 {
 		t.Fatalf("dry-run result = %+v; want 1 would-replay", res)
 	}
-	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_issues`); n != 0 {
-		t.Fatalf("dry-run wrote %d issue rows, want 0", n)
+	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_pull_requests`); n != 0 {
+		t.Fatalf("dry-run wrote %d PR rows, want 0", n)
 	}
 	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM events WHERE applied_at IS NOT NULL`); n != 0 {
 		t.Fatalf("dry-run set applied_at on %d events, want 0", n)
@@ -250,10 +250,10 @@ func TestReplayDryRunWritesNothing(t *testing.T) {
 
 func TestReplaySkipsStillUnmapped(t *testing.T) {
 	e := newUnmappedEnv(t)
-	deliverBody(t, e.h, "issues", "d-1", []byte(`{
+	deliverBody(t, e.h, "pull_request", "d-1", []byte(`{
 		"action": "opened",
 		"repository": {"full_name": "never/mapped"},
-		"issue": {"number": 1, "title": "x", "state": "open", "html_url": "u"}
+		"pull_request": {"number": 1, "title": "late PR", "state": "open", "html_url": "u"}
 	}`))
 
 	res, err := hooks.Replay(context.Background(), e.st, hooks.ReplayOptions{})
@@ -308,15 +308,15 @@ func TestReplaySkipsSkillPushRows(t *testing.T) {
 // outcome label.
 func TestReplayRecordsMetrics(t *testing.T) {
 	e := newUnmappedEnv(t)
-	deliverBody(t, e.h, "issues", "d-1", []byte(`{
+	deliverBody(t, e.h, "pull_request", "d-1", []byte(`{
 		"action": "opened",
 		"repository": {"full_name": "sunstoneinstitute/demo"},
-		"issue": {"number": 7, "title": "late issue", "state": "open", "html_url": "u"}
+		"pull_request": {"number": 7, "title": "late PR", "state": "open", "html_url": "u"}
 	}`))
-	deliverBody(t, e.h, "issues", "d-2", []byte(`{
+	deliverBody(t, e.h, "pull_request", "d-2", []byte(`{
 		"action": "opened",
 		"repository": {"full_name": "never/mapped"},
-		"issue": {"number": 1, "title": "x", "state": "open", "html_url": "u"}
+		"pull_request": {"number": 1, "title": "late PR", "state": "open", "html_url": "u"}
 	}`))
 	mapDemoRepo(t, e)
 
@@ -349,10 +349,10 @@ func TestReplayRecordsMetrics(t *testing.T) {
 func TestReplayBatchIsBoundedAndResumes(t *testing.T) {
 	e := newUnmappedEnv(t)
 	for _, id := range []string{"d-1", "d-2", "d-3"} {
-		deliverBody(t, e.h, "issues", id, []byte(`{
+		deliverBody(t, e.h, "pull_request", id, []byte(`{
 			"action": "opened",
 			"repository": {"full_name": "sunstoneinstitute/demo"},
-			"issue": {"number": 7, "title": "late issue", "state": "open", "html_url": "u"}
+			"pull_request": {"number": 7, "title": "late PR", "state": "open", "html_url": "u"}
 		}`))
 	}
 	mapDemoRepo(t, e)
@@ -389,7 +389,7 @@ func TestReplayCapsReportedErrors(t *testing.T) {
 	// parse, which is the cheapest way to make every candidate an error.
 	if _, err := e.st.DBForTests().Exec(
 		`INSERT INTO events (source, external_id, type, payload, received_at)
-		 SELECT 'github', 'd-bad-' || i, 'issues.opened.ignored', '{"repository": 5}'::jsonb, now()
+		 SELECT 'github', 'd-bad-' || i, 'pull_request.opened.ignored', '{"repository": 5}'::jsonb, now()
 		 FROM generate_series(1, $1) i`,
 		hooks.MaxReplayErrorsForTest+overflow,
 	); err != nil {

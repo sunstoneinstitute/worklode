@@ -197,7 +197,7 @@ func TestTaskIDCompletionIsSilentOnFailure(t *testing.T) {
 // only ever fires at position 0 would leave `lode task set state merged WL-…`
 // silently uncompletable while still looking wired, so the position is a
 // property of the wiring (taskIDAt, and taskSetArgs for the field-dispatched
-// arguments of `task set`) and is checked here per shape: ref-first, ref-mid,
+// arguments of `task set`) and is checked here per shape: ref-first
 // and the trailing ref of `task set`.
 func TestTaskIDCompletionFiresAtTheRightPosition(t *testing.T) {
 	tests := []struct {
@@ -209,8 +209,6 @@ func TestTaskIDCompletionFiresAtTheRightPosition(t *testing.T) {
 		{name: "attach, file argument is not a ref", args: []string{"task", "attach", "WL-1", "WL-"}},
 		{name: "detach, ref first", args: []string{"task", "detach", "WL-"}, want: true},
 		{name: "assign, ref first", args: []string{"task", "assign", "WL-"}, want: true},
-		{name: "inbox link, ref third", args: []string{"inbox", "link", "acme/repo", "7", "WL-"}, want: true},
-		{name: "inbox link, repo argument is not a ref", args: []string{"inbox", "link", "WL-"}},
 		{name: "set state, ref last", args: []string{"task", "set", "state", "merged", "WL-"}, want: true},
 		{name: "set checklist, ref last", args: []string{"task", "set", "checklist", "0", "true", "WL-"}, want: true},
 		{name: "set, value argument is not a ref", args: []string{"task", "set", "state", "WL-"}},
@@ -499,13 +497,12 @@ func TestTaskKindFlagCompletesTheLiveKindsOnly(t *testing.T) {
 	// pick never hands out a decision or a rally, so offering either would
 	// complete a value that matches nothing (WL-REQ-171).
 	cases := map[string][]string{
-		"task add":      ns.TaskKinds,
-		"task list":     ns.TaskKinds,
-		"task edit":     ns.TaskKinds,
-		"task claim":    claimableTaskKinds,
-		"work next":     claimableTaskKinds,
-		"work listen":   ns.TaskKinds,
-		"inbox promote": ns.TaskKinds,
+		"task add":    ns.TaskKinds,
+		"task list":   ns.TaskKinds,
+		"task edit":   ns.TaskKinds,
+		"task claim":  claimableTaskKinds,
+		"work next":   claimableTaskKinds,
+		"work listen": ns.TaskKinds,
 	}
 	for path, want := range cases {
 		args := append(strings.Split(path, " "), "--kind", "")

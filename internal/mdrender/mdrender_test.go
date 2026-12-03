@@ -103,9 +103,8 @@ var hostileBodies = []struct {
 	{"aside script stripped", `<aside><script>alert(1)</script></aside>`, []string{"<script", "alert(1)"}},
 }
 
-// TestHostileBodies is the load-bearing test. Task bodies are untrusted:
-// WL-SPEC-80's inbox import writes GitHub issue text straight into tasks.body,
-// so anyone who can open an issue on a mapped repo controls this input.
+// TestHostileBodies is the load-bearing test. Task bodies are untrusted: any
+// token holder writes them, and older ones hold promoted GitHub issue text.
 func TestHostileBodies(t *testing.T) {
 	for _, tc := range hostileBodies {
 		t.Run(tc.name, func(t *testing.T) {

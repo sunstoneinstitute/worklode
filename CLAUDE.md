@@ -241,9 +241,8 @@ a bare project name. `e2e/mcp_test.go` drives it over HTTP.
 
 Ingest paths write through the same store layer: `internal/hooks` (GitHub App
 webhooks — including `merge_group` and `repository_ruleset` for the merge
-queue — and Flux webhooks, both HMAC-signed), `internal/watch` (pod informer
-for crash loops/OOM kills), and `lode inbox import` (backfill through the
-webhook store path, so re-running is safe).
+queue — and Flux webhooks, both HMAC-signed) and `internal/watch` (pod
+informer for crash loops/OOM kills).
 
 Cross-cutting pieces: `internal/gitexec` (every `git` subprocess in the
 binary, so environment policy and error shape live in one place — a guard

@@ -142,28 +142,3 @@ func TestClaimNextAliasesDeprecatedKind(t *testing.T) {
 		t.Errorf("metrics missing kind alias counter: %s", metrics)
 	}
 }
-
-// TestPromoteInboxAliasesDeprecatedKind proves promote-inbox accepts "spec",
-// creates a design task, and counts the alias use on the promote surface.
-func TestPromoteInboxAliasesDeprecatedKind(t *testing.T) {
-	t.Parallel()
-	st, h, admin, token := newTestServerWithAdmin(t)
-	mapRepo(t, h, token, "proj", "PR", "acme/widgets")
-	seedIssue(t, st, "acme/widgets", 1, "an issue")
-
-	rr := doReq(t, h, http.MethodPost, "/api/v1/inbox/promote", token, map[string]any{
-		"repo": "acme/widgets", "number": 1, "priority": "low", "kind": "spec",
-	})
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	got := decodeMap(t, rr)
-	if got["kind"] != "design" {
-		t.Fatalf("kind = %v, want design", got["kind"])
-	}
-
-	metrics := doReq(t, admin, "GET", "/metrics", "", nil).Body.String()
-	if !strings.Contains(metrics, `worklode_task_kind_alias_uses_total{alias="spec",surface="promote"} 1`) {
-		t.Errorf("metrics missing kind alias counter: %s", metrics)
-	}
-}

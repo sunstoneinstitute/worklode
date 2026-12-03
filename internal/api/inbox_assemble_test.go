@@ -10,9 +10,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
-// These are inbox.go's tests. They live under inbox_assemble_test.go rather
-// than inbox_test.go, which is WL-SPEC-80's /api/v1/inbox HTTP suite in
-// package api_test.
+// These are inbox.go's package-internal tests.
 
 // inboxFact builds an active-state store.ProjectWorkFact for the inbox
 // assembly tests: identity, project, state, the two ownership fields §3.2

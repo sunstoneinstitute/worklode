@@ -3229,246 +3229,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/inbox": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List inbox issues */
-        get: {
-            parameters: {
-                query?: {
-                    state?: string;
-                    project?: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["IssueListResponse"];
-                    };
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inbox/dismiss": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Dismiss an inbox issue */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["DismissInput"];
-                };
-            };
-            responses: {
-                /** @description No Content */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inbox/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Backfill a repo's GitHub issues and pull requests */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["ImportInput"];
-                };
-            };
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ImportResult"];
-                    };
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inbox/link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Link an inbox issue to an existing task */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["LinkInput"];
-                };
-            };
-            responses: {
-                /** @description No Content */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inbox/promote": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Promote an inbox issue into a task */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["PromoteInput"];
-                };
-            };
-            responses: {
-                /** @description Created */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Task"];
-                    };
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/instructions/claim": {
         parameters: {
             query?: never;
@@ -10306,11 +10066,6 @@ export interface components {
             to?: string;
             valid_until?: string;
         };
-        DismissInput: {
-            /** Format: int64 */
-            number?: number;
-            repo?: string;
-        };
         Doc: {
             body?: string;
             /** Format: date-time */
@@ -10800,28 +10555,6 @@ export interface components {
         IdeaListResponse: {
             ideas?: components["schemas"]["Idea"][] | null;
         };
-        ImportCounts: {
-            new?: number;
-            truncated?: boolean;
-            updated?: number;
-        };
-        ImportInput: {
-            dry_run?: boolean;
-            include_prs?: boolean;
-            repo?: string;
-            /** Format: date-time */
-            since?: null | string;
-            state?: string;
-        };
-        ImportResult: {
-            dry_run?: boolean;
-            issues?: components["schemas"]["ImportCounts"];
-            /** Format: date-time */
-            newest_updated_at?: null | string;
-            prs?: components["schemas"]["ImportCounts"];
-            repo?: string;
-            truncated?: boolean;
-        };
         InlineContent: {
             content?: components["schemas"]["InlineContent"][];
             href?: string;
@@ -10862,20 +10595,6 @@ export interface components {
         InstructionsResponse: {
             instructions?: components["schemas"]["Instruction"][] | null;
         };
-        Issue: {
-            applies_to_versions?: string[];
-            /** Format: int64 */
-            number?: number;
-            repo?: string;
-            state?: string;
-            task_id?: string;
-            title?: string;
-            triage_state?: string;
-            url?: string;
-        };
-        IssueListResponse: {
-            issues?: components["schemas"]["Issue"][] | null;
-        };
         LadderEventResult: {
             recorded?: boolean;
         };
@@ -10906,12 +10625,6 @@ export interface components {
             renewed_at?: string;
             task_id?: string;
             worktree?: string;
-        };
-        LinkInput: {
-            /** Format: int64 */
-            number?: number;
-            repo?: string;
-            task_id?: string;
         };
         LitmusTest: {
             date?: string;
@@ -11243,18 +10956,6 @@ export interface components {
         };
         ProjectionFailureListResponse: {
             failures?: components["schemas"]["ProjectionFailure"][] | null;
-        };
-        PromoteInput: {
-            applies_to_versions?: string[];
-            body?: string;
-            draft?: boolean;
-            kind?: string;
-            /** Format: int64 */
-            number?: number;
-            parent?: string;
-            priority?: string;
-            repo?: string;
-            title?: string;
         };
         PutPreResearchInput: {
             date?: string;
