@@ -83,26 +83,12 @@ func TestClientTaskLifecycle(t *testing.T) {
 		t.Fatalf("timeline is empty")
 	}
 
-	board, _, err := c.Board(ctx, "proj")
+	board, err := c.Board(ctx, "proj")
 	if err != nil {
-		t.Fatalf("Board (project scoped): %v", err)
+		t.Fatalf("Board: %v", err)
 	}
-	if len(board.Projects) != 1 || len(board.Projects[0].InProgress) != 1 {
-		t.Fatalf("board = %+v", board.Projects)
-	}
-	if board.Projects[0].InProgress[0].Holder == nil || board.Projects[0].InProgress[0].Holder.ActorID != "alice" {
-		t.Fatalf("board holder = %+v", board.Projects[0].InProgress[0].Holder)
-	}
-	if board.RecentFailures != nil {
-		t.Fatalf("board recent_failures with project filter = %v, want nil", board.RecentFailures)
-	}
-
-	boardAll, _, err := c.Board(ctx, "")
-	if err != nil {
-		t.Fatalf("Board (unscoped): %v", err)
-	}
-	if boardAll.RecentFailures == nil {
-		t.Fatalf("board recent_failures without project filter = nil, want present")
+	if board.Project != "proj" || len(board.Tasks) != 1 || board.Tasks[0].State != "in_progress" {
+		t.Fatalf("board = %+v", board)
 	}
 
 	if _, err := c.ReleaseLease(ctx, "WL-1"); err != nil {

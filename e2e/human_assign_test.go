@@ -110,14 +110,17 @@ func TestHumanAssignLifecycle(t *testing.T) {
 		t.Fatalf("started task = %+v, want in_progress assigned to alice", started)
 	}
 
-	// The board row for this task must show assignee set AND no holder —
-	// the central claim of the whole plan.
-	row := boardRowFor(t, ctx, alice, "human", "in_progress", task.ID)
-	if row.Assignee != "alice" {
-		t.Fatalf("board in_progress row assignee = %q, want alice", row.Assignee)
+	// The task must show assignee set AND no lease — the central claim of
+	// the whole plan.
+	row, _, err := alice.GetTask(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("get started task: %v", err)
 	}
-	if row.Holder != nil {
-		t.Fatalf("board in_progress row holder = %+v, want nil (no lease for a human-owned task)", row.Holder)
+	if row.Assignee != "alice" {
+		t.Fatalf("started task assignee = %q, want alice", row.Assignee)
+	}
+	if row.Lease != nil {
+		t.Fatalf("started task lease = %+v, want nil (no lease for a human-owned task)", row.Lease)
 	}
 
 	reviewed, _, err := alice.SubmitTask(ctx, task.ID)
@@ -183,46 +186,4 @@ func TestHumanAssignLifecycle(t *testing.T) {
 	if after.State != "ready" || after.Assignee != "alice" {
 		t.Fatalf("second task after bob's failed start = state %q assignee %q, want unchanged ready/alice", after.State, after.Assignee)
 	}
-}
-
-// boardRowFor fetches the board and returns the row for taskID under the
-// named project and bucket ("in_progress", "in_review", "ready", "blocked"),
-// failing the test if the project, bucket, or task is not found there. This
-// guards against asserting on the wrong row when other tasks share the
-// board.
-func boardRowFor(t *testing.T, ctx context.Context, c *cli.Client, projectID, bucket, taskID string) model.BoardTask {
-	t.Helper()
-	board, _, err := c.Board(ctx, projectID)
-	if err != nil {
-		t.Fatalf("board: %v", err)
-	}
-	var proj *model.BoardProject
-	for i := range board.Projects {
-		if board.Projects[i].ID == projectID {
-			proj = &board.Projects[i]
-		}
-	}
-	if proj == nil {
-		t.Fatalf("board has no project %q: %+v", projectID, board.Projects)
-	}
-	var bucketTasks []model.BoardTask
-	switch bucket {
-	case "in_progress":
-		bucketTasks = proj.InProgress
-	case "in_review":
-		bucketTasks = proj.InReview
-	case "ready":
-		bucketTasks = proj.Ready
-	case "blocked":
-		bucketTasks = proj.Blocked
-	default:
-		t.Fatalf("boardRowFor: unknown bucket %q", bucket)
-	}
-	for _, bt := range bucketTasks {
-		if bt.ID == taskID {
-			return bt
-		}
-	}
-	t.Fatalf("board bucket %q in project %q has no task %s: %+v", bucket, projectID, taskID, bucketTasks)
-	return model.BoardTask{}
 }

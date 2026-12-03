@@ -1,5 +1,5 @@
-// render.go maps internal/model values (model.BoardResponse,
-// model.CockpitProjection, timeline entries, ...) into the presentation view
+// render.go maps internal/model values (model.CockpitProjection,
+// timeline entries, ...) into the presentation view
 // types internal/ui's templ components render. This is the one-way seam that
 // keeps the dependency pointing api -> ui: ui never sees an api type, api
 // never imports ui's templates' internals. The web page handlers in web.go

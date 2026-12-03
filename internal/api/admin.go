@@ -1,7 +1,6 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -749,39 +748,14 @@ func (s *server) linkInbox(w http.ResponseWriter, r *http.Request) {
 
 // --- board ---------------------------------------------------------------
 
-func toRuntimeEventJSON(re *store.RuntimeEvent) model.RuntimeEvent {
-	return model.RuntimeEvent{
-		ID: re.ID, Cluster: re.Cluster, Kind: re.Kind, Workload: re.Workload,
-		Image: re.Image, Message: re.Message, OccurredAt: re.OccurredAt,
-	}
-}
-
-// board handles GET /api/v1/board?project=: a read-only summary of each
-// project's tasks bucketed by state, for the CLI's `lode board` command.
-func (s *server) board(w http.ResponseWriter, r *http.Request) {
-	var p model.BoardParams
-	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	resp, err := s.assembleBoard(r.Context(), p.Project)
-	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, resp)
-}
-
-// workBuckets is the per-project bucketing of work facts shared by the
-// board (assembleBoard) and Home's card counts, keyed by model.DisplayState;
-// done tasks bucket nowhere. Order within each bucket matches the input
-// order.
+// workBuckets is the per-project bucketing of work facts behind Home's card
+// counts, keyed by model.DisplayState; done tasks bucket nowhere. Order within
+// each bucket matches the input order.
 type workBuckets struct {
 	InProgress, InReview, Ready, Blocked []store.ProjectWorkFact
 }
 
-// bucketWorkFacts buckets one project's facts the way assembleBoard and
-// Home's card counts both need.
+// bucketWorkFacts buckets one project's facts for Home's card counts.
 func bucketWorkFacts(facts []store.ProjectWorkFact) workBuckets {
 	var b workBuckets
 	for _, f := range facts {
@@ -799,24 +773,6 @@ func bucketWorkFacts(facts []store.ProjectWorkFact) workBuckets {
 	return b
 }
 
-// blockerNames lists what holds a task: its open blocker tasks by id, then
-// the ref of any unfinished plan ordered before its plan. A draft plan has
-// minted no task, so it names nothing in OpenBlockers and would otherwise
-// leave a blocked task with no visible reason.
-func blockerNames(f store.ProjectWorkFact) []string {
-	if !f.Blocked() {
-		return nil
-	}
-	names := make([]string, 0, len(f.OpenBlockers)+len(f.BlockingPlans))
-	for _, b := range f.OpenBlockers {
-		names = append(names, b.ID)
-	}
-	for _, p := range f.BlockingPlans {
-		names = append(names, cmp.Or(p.Ref, p.Slug))
-	}
-	return names
-}
-
 // lastActivity returns the newest Task.UpdatedAt across facts (all states,
 // done included), or the zero time for an empty slice.
 func lastActivity(facts []store.ProjectWorkFact) time.Time {
@@ -827,109 +783,6 @@ func lastActivity(facts []store.ProjectWorkFact) time.Time {
 		}
 	}
 	return newest
-}
-
-// assembleBoard builds the board for one project (projectFilter set) or
-// every project (projectFilter ""): each project's tasks bucketed by state
-// (in_progress with lease holder, in_review, ready, blocked) plus, when
-// projectFilter is "", the last 10 runtime events store-wide.
-//
-// It is assembled here from ListProjectWorkFacts, the store's shared,
-// UI-neutral bulk reader (parent/lease/blocker facts in one read), rather
-// than a dedicated Store.Board method — there is no additional query
-// complexity to hide behind a store API. Shared by the JSON /api/v1/board
-// handler; Home's card counts share only the
-// bucketing (bucketWorkFacts), not this assembly.
-//
-// recent_failures is simplified from the full deployments->artifacts join
-// described in the design to the last 10 runtime events store-wide, and is
-// only included when no project filter is given (it is not project-scoped):
-// RecentFailures is left nil (serializes as JSON null, decoded as a nil
-// slice by callers) when a project filter narrows the response, and set to a
-// non-nil (possibly empty) slice otherwise — that is how a CLI or other
-// caller tells "board scoped to one project" from "board with no recent
-// failures" apart.
-func (s *server) assembleBoard(ctx context.Context, projectFilter string) (*model.BoardResponse, error) {
-	var projects []store.Project
-	if projectFilter != "" {
-		p, err := s.st.GetProject(ctx, projectFilter)
-		if err != nil {
-			return nil, err
-		}
-		projects = []store.Project{*p}
-	} else {
-		ps, err := s.st.ListProjects(ctx)
-		if err != nil {
-			return nil, err
-		}
-		projects = ps
-	}
-
-	facts, err := s.st.ListProjectWorkFacts(ctx, projectFilter)
-	if err != nil {
-		return nil, err
-	}
-	// Facts come back in one global (priority, id) order; grouping by
-	// project here preserves that order within each group, since it is the
-	// same order a per-project query would have produced.
-	byProject := make(map[string][]store.ProjectWorkFact, len(projects))
-	for _, f := range facts {
-		byProject[f.Task.Project] = append(byProject[f.Task.Project], f)
-	}
-	// The reverse of the blocker edges, so a task can name what it holds up.
-	// Built across every fact rather than per project, since a blocker and
-	// its dependent can sit in different projects.
-	blocking := make(map[string][]string)
-	for _, f := range facts {
-		for _, b := range f.OpenBlockers {
-			blocking[b.ID] = append(blocking[b.ID], f.Task.ID)
-		}
-	}
-
-	resp := &model.BoardResponse{Projects: make([]model.BoardProject, 0, len(projects))}
-
-	for _, p := range projects {
-		bp := model.BoardProject{
-			ID: p.ID, Name: p.Name,
-			InProgress: []model.BoardTask{}, InReview: []model.BoardTask{},
-			Ready: []model.BoardTask{}, Blocked: []model.BoardTask{},
-		}
-		buckets := bucketWorkFacts(byProject[p.ID])
-		toBoardTasks := func(fs []store.ProjectWorkFact, holders bool) []model.BoardTask {
-			out := make([]model.BoardTask, 0, len(fs))
-			for _, f := range fs {
-				bt := model.BoardTask{Task: f.Task}
-				if f.Parent != nil {
-					bt.Parent = f.Parent.ID
-				}
-				if holders && f.Lease != nil {
-					bt.Holder = &model.Holder{ActorID: f.Lease.ActorID, ExpiresAt: f.Lease.ExpiresAt}
-				}
-				bt.BlockedBy = blockerNames(f)
-				bt.Blocking = blocking[f.Task.ID]
-				out = append(out, bt)
-			}
-			return out
-		}
-		bp.InProgress = toBoardTasks(buckets.InProgress, true)
-		bp.InReview = toBoardTasks(buckets.InReview, false)
-		bp.Ready = toBoardTasks(buckets.Ready, false)
-		bp.Blocked = toBoardTasks(buckets.Blocked, false)
-		resp.Projects = append(resp.Projects, bp)
-	}
-
-	if projectFilter == "" {
-		events, err := s.st.ListRuntimeEvents(ctx, "", 10)
-		if err != nil {
-			return nil, err
-		}
-		resp.RecentFailures = make([]model.RuntimeEvent, 0, len(events))
-		for i := range events {
-			resp.RecentFailures = append(resp.RecentFailures, toRuntimeEventJSON(&events[i]))
-		}
-	}
-
-	return resp, nil
 }
 
 // adminRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
@@ -986,11 +839,6 @@ var adminRouteDocs = map[string]routeDoc{
 		summary:   "Revoke a token by plaintext or hash",
 		request:   model.RevokeTokenInput{},
 		responses: map[int]any{http.StatusNoContent: nil},
-	},
-	"GET /api/v1/board": {
-		summary:   "Get the board: each project's tasks bucketed by state",
-		responses: map[int]any{http.StatusOK: model.BoardResponse{}},
-		params:    model.BoardParams{},
 	},
 	"GET /api/v1/inbox": {
 		summary:   "List inbox issues",

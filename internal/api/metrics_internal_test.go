@@ -791,7 +791,7 @@ func TestObserveOverviewRead(t *testing.T) {
 		{readOverview, "ok", 1},
 		{readDrift, "no_graph", 2},
 		{readGaps, "error", 1},
-		{readFrontier, "ok", 0}, // pre-initialised, never observed
+		{readCriticalPath, "ok", 0}, // pre-initialised, never observed
 	} {
 		got := testutil.ToFloat64(s.overviewReads.WithLabelValues(tc.read, tc.outcome))
 		if got != tc.want {
@@ -800,7 +800,7 @@ func TestObserveOverviewRead(t *testing.T) {
 	}
 
 	labels := gatheredLabelPairs(t, reg, "worklode_overview_reads_total", "read", "outcome")
-	for _, read := range []string{readOverview, readFrontier, readCriticalPath} {
+	for _, read := range []string{readOverview, readCriticalPath} {
 		if slices.Contains(labels, read+"/"+overviewNoGraph) {
 			t.Errorf("worklode_overview_reads_total has a %s/no_graph series; that read is backbone-authoritative and cannot return ErrNoGraph", read)
 		}

@@ -325,7 +325,6 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/instructions/claim":  guarded(permTaskClaim),
 	"POST /api/v1/tasks/{id}/assign":   guarded(permTaskAssign),
 	"POST /api/v1/tasks/{id}/unassign": guarded(permTaskAssign),
-	"GET /api/v1/board":                guarded(permTaskRead),
 
 	// --- documents (WL-REQ-164, WL-REQ-167, WL-REQ-170) --------------------------------------
 	// Reading and writing the corpus is its own capability (see permDocRead in
@@ -589,13 +588,11 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/reconcile":   guarded(permReconcile),
 
 	// --- drift & overview (WL-SPEC-82) ------------------------------------------
-	// One permission for all five reads: they are one screen's worth of the
-	// same picture, and an actor who may see the frontier may see what is
-	// drifting from it.
+	// One permission for all four reads: they are one screen's worth of the
+	// same picture.
 	"GET /api/v1/overview":      guarded(permOverviewRead),
 	"GET /api/v1/drift":         guarded(permOverviewRead),
 	"GET /api/v1/gaps":          guarded(permOverviewRead),
-	"GET /api/v1/frontier":      guarded(permOverviewRead),
 	"GET /api/v1/critical-path": guarded(permOverviewRead),
 	// The one write on this surface, and admin-only; see permDeriveRun.
 	"POST /api/v1/derive": guarded(permDeriveRun),

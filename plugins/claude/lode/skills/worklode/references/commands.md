@@ -288,7 +288,7 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
   Flags: --by
 - `lode task blockers` — Show what transitively blocks a task, or every blocked task in scope, as a tree
   Flags: --project, --repo
-- `lode task board` — Show the task board: what's in progress, in review, blocked, and ready
+- `lode task board` — Show what the project page shows: past due, awaiting review, crew workloads, and open tasks
   Flags: --project, --repo
 - `lode task brief` — Fetch a task's brief: body, branch, open blockers, and active lease
 - `lode task checklist` — Show the checklist items parsed from the task's body
@@ -316,8 +316,6 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
   Flags: --doc, --outcome, --phase, --tier
 - `lode task follow-up` — Record that a task was spun out of the work on another task
   Flags: --of
-- `lode task frontier` — Ready, unblocked tasks in pickup order
-  Flags: --project, --repo
 - `lode task gap` — Log that the plan or spec does not cover this case, without escalating it
   Flags: --reason
 - `lode task govern` — Record a design rule that governs a task

@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -283,27 +282,20 @@ func TestTaskAddWithoutAnyProjectFails(t *testing.T) {
 	}
 }
 
-// boardProjectIDs runs `lode board --json` and returns the project ids shown.
-func boardProjectIDs(t *testing.T, args ...string) []string {
+// boardProject runs `lode board --json` and returns the project it shows.
+func boardProject(t *testing.T, args ...string) string {
 	t.Helper()
 	out, err := runLode(t, append([]string{"board", "--json"}, args...)...)
 	if err != nil {
 		t.Fatalf("lode board: %v\noutput: %s", err, out)
 	}
 	var resp struct {
-		Projects []struct {
-			ID string `json:"id"`
-		} `json:"projects"`
+		Project string `json:"project"`
 	}
 	if err := json.Unmarshal([]byte(out), &resp); err != nil {
 		t.Fatalf("decode board %q: %v", out, err)
 	}
-	ids := make([]string, 0, len(resp.Projects))
-	for _, p := range resp.Projects {
-		ids = append(ids, p.ID)
-	}
-	sort.Strings(ids)
-	return ids
+	return resp.Project
 }
 
 func TestBoardScopesToCurrentProject(t *testing.T) {
@@ -312,8 +304,8 @@ func TestBoardScopesToCurrentProject(t *testing.T) {
 	createOtherProjectTask(t, c)
 	setupRepoConfig(t, "proj")
 
-	if got := boardProjectIDs(t); len(got) != 1 || got[0] != "proj" {
-		t.Fatalf("board = %v; want only proj", got)
+	if got := boardProject(t); got != "proj" {
+		t.Fatalf("board = %q; want proj", got)
 	}
 }
 
@@ -323,14 +315,15 @@ func TestBoardProjectFlagAndPositional(t *testing.T) {
 	createOtherProjectTask(t, c)
 	setupRepoConfig(t, "proj")
 
-	if got := boardProjectIDs(t, "--project", "other"); len(got) != 1 || got[0] != "other" {
-		t.Fatalf("board --project other = %v; want only other", got)
+	if got := boardProject(t, "--project", "other"); got != "other" {
+		t.Fatalf("board --project other = %q; want other", got)
 	}
-	if got := boardProjectIDs(t, "other"); len(got) != 1 || got[0] != "other" {
-		t.Fatalf("board other = %v; want only other", got)
+	if got := boardProject(t, "other"); got != "other" {
+		t.Fatalf("board other = %q; want other", got)
 	}
-	if got := boardProjectIDs(t, "--project="); len(got) != 2 {
-		t.Fatalf("board --project= = %v; want both projects", got)
+	// The project page is one project's, so the board refuses to show none.
+	if out, err := runLode(t, "board", "--json", "--project="); err == nil {
+		t.Fatalf("board --project= succeeded; want an error\noutput: %s", out)
 	}
 }
 

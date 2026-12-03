@@ -12,7 +12,7 @@ func newBoardCmd() *cobra.Command {
 	var scope scopeFlags
 	cmd := &cobra.Command{
 		Use:   "board [project]",
-		Short: "Show the task board: what's in progress, in review, blocked, and ready",
+		Short: "Show what the project page shows: past due, awaiting review, crew workloads, and open tasks",
 		Args:  cobra.MaximumNArgs(1),
 		// The positional is the older spelling of --project (see RunE), so it
 		// completes from the same live project listing the flag does.
@@ -36,15 +36,17 @@ func newBoardCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			resp, raw, err := c.Board(cmd.Context(), sc.Project)
+			if sc.Project == "" {
+				return errNoProject
+			}
+			board, err := c.Board(cmd.Context(), sc.Project)
 			if err != nil {
 				return err
 			}
 			if jsonOut(cmd) {
-				printRaw(cmd, raw)
-				return nil
+				return printJSON(cmd, board)
 			}
-			cli.BoardRender(cmd.OutOrStdout(), resp)
+			cli.BoardRender(cmd.OutOrStdout(), board)
 			return nil
 		},
 	}

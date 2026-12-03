@@ -33,13 +33,6 @@ func (c *Client) Gaps(ctx context.Context) (model.GapList, []byte, error) {
 	return doJSON[model.GapList](ctx, c, http.MethodGet, "/api/v1/gaps", nil, "gaps")
 }
 
-// Frontier calls GET /api/v1/frontier: the ready set in pickup order,
-// annotated with the overview-only criticality measures.
-func (c *Client) Frontier(ctx context.Context, project string) (model.FrontierList, []byte, error) {
-	p := model.FrontierParams{Project: project}
-	return doJSON[model.FrontierList](ctx, c, http.MethodGet, withParams("/api/v1/frontier", p), nil, "frontier")
-}
-
 // CriticalPath calls GET /api/v1/critical-path: the estimate-free critical
 // path over blocks + requires, plus any cycles found on the way.
 func (c *Client) CriticalPath(ctx context.Context) (model.CriticalPath, []byte, error) {
@@ -161,30 +154,6 @@ func GapTable(w io.Writer, gaps []model.Gap) {
 		fmt.Fprintf(tw, "unmatched path\t%s\t%s\n", g.Repo, g.Path)
 	}
 	tw.Flush()
-}
-
-// FrontierTable prints `lode task frontier`: the ready set in the order the server
-// ranked it, with the criticality measures the overview adds. CRIT marks the
-// tasks on the critical path.
-func FrontierTable(w io.Writer, tasks []model.FrontierTask) {
-	tbl := newTable(
-		column{header: "ID"},
-		column{header: "PRIO"},
-		column{header: "CONCERN"},
-		column{header: "FAN-OUT"},
-		column{header: "DEPTH"},
-		column{header: "CRIT"},
-		titleColumn("TITLE"),
-	)
-	for _, t := range tasks {
-		crit := ""
-		if t.IsCritical {
-			crit = "*"
-		}
-		tbl.add(t.ID, t.Priority, dash(t.Concern),
-			strconv.Itoa(t.FanOut), strconv.Itoa(t.Depth), crit, t.Title)
-	}
-	tbl.flush(w)
 }
 
 // CriticalPathRender prints `lode task critical-path`: the chain length, one

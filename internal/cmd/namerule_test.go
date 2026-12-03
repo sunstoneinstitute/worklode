@@ -103,7 +103,6 @@ var nounViews = map[string]bool{
 	"lode task checklist":     true,
 	"lode task cost":          true,
 	"lode task critical-path": true,
-	"lode task frontier":      true,
 	"lode task skills":        true,
 	"lode task timeline":      true,
 	"lode task tree":          true,
