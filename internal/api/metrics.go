@@ -570,7 +570,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}
 	// Every reachable read/outcome pair, so an instance nobody has asked for
 	// an overview on reads as a flat zero rather than as no-data. no_graph is
-	// minted only for the two graph-backed reads: the other three are
+	// minted only for the two graph-backed reads: the other two are
 	// computed from the backbone and cannot return ErrNoGraph, so the series
 	// would be permanently flat while claiming to mean something.
 	for _, read := range overviewReadKinds {
@@ -1670,12 +1670,11 @@ func (s *server) observeDelete(entity, op, outcome string) {
 // and unbounded, and which project someone looked at is a question for the
 // access log, not for a counter.
 var (
-	overviewReadKinds    = []string{readOverview, readDrift, readGaps, readCriticalPath}
+	overviewReadKinds    = []string{readDrift, readGaps, readCriticalPath}
 	overviewReadOutcomes = []string{overviewOK, overviewNoGraph, overviewErrored}
 )
 
 const (
-	readOverview     = "overview"
 	readDrift        = "drift"
 	readGaps         = "gaps"
 	readCriticalPath = "critical_path"

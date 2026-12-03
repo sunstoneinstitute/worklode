@@ -11,14 +11,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// --- drift & overview (WL-SPEC-82) -------------------------------------------
-
-// Overview calls GET /api/v1/overview: the one-screen roll-up. An empty
-// project rolls up every project.
-func (c *Client) Overview(ctx context.Context, project string) (model.Overview, []byte, error) {
-	p := model.OverviewParams{Project: project}
-	return doJSON[model.Overview](ctx, c, http.MethodGet, withParams("/api/v1/overview", p), nil, "overview")
-}
+// --- drift, gaps, frontier and critical path (WL-SPEC-82) -------------------------------------------
 
 // Drift calls GET /api/v1/drift. With acknowledged the response also carries
 // the accepted deviations, active and expired.
@@ -44,29 +37,6 @@ func (c *Client) CriticalPath(ctx context.Context) (model.CriticalPath, []byte, 
 // through `lode graph derive` without --server.
 func (c *Client) RunDerive(ctx context.Context) (model.DeriveResponse, []byte, error) {
 	return doJSON[model.DeriveResponse](ctx, c, http.MethodPost, "/api/v1/derive", nil, "derive results")
-}
-
-// OverviewRender prints `lode overview`: the roll-up counts as a label/value
-// block, then any cycles found, then the note that says the counts are
-// missing rather than zero when no graph is configured. Coverage is the
-// corpus-wide ratio, not one line per document — the roll-up is one screen.
-func OverviewRender(w io.Writer, o model.Overview) {
-	tw := newTabwriter(w)
-	fmt.Fprintf(tw, "violations\t%d\nstale intent\t%d\ngaps\t%d\nready frontier\t%d\n",
-		o.Violations, o.StaleIntent, o.Gaps, o.FrontierSize)
-	fmt.Fprintf(tw, "unimplemented sections\t%d\nsection coverage\t%d/%d\nstale claims\t%d\norphaned claims\t%d\ndelivered claims\t%d\n",
-		o.Unimplemented, o.SectionsCovered, o.SectionsTotal, o.StaleClaims, o.OrphanedClaims,
-		o.DeliveredClaims)
-	if o.CriticalHead != nil {
-		fmt.Fprintf(tw, "critical head\t%s\n", o.CriticalHead.ID)
-	}
-	for _, cyc := range o.Cycles {
-		fmt.Fprintf(tw, "CYCLE\t%s\n", strings.Join(cyc, " -> "))
-	}
-	if !o.GraphEnabled {
-		fmt.Fprintf(tw, "note\tgraph not configured; drift, gap and coverage counts unavailable\n")
-	}
-	tw.Flush()
 }
 
 // DriftFiltered returns d with both edge lists and the acknowledged list

@@ -250,16 +250,12 @@ it to the same local endpoint.
 
 ## Setup checks & reconciliation
 
-Three commands answer "is this wired up, and did anything get missed" (WL-REQ-294):
+Two commands answer "is this wired up, and did anything get missed" (WL-REQ-294):
 
 - `lode doctor` — client-side setup checks: config, token, server
   reachability, `current_project`, git hooks, worktree lease. It exits
   non-zero on any failure and names the fix for each, and still reports what
   it can with the server unreachable.
-- `lode project health [repo]` — per-repo webhook-ingestion health, admin
-  only: App installation, last delivery, unapplied events, and repos that
-  send webhooks but map to no project. A repo flagged `STALE` — no delivery
-  since it was mapped — is the cue to reconcile.
 - `lode task reconcile [--repo X | --task Y] [--since D] [--dry-run]` — repair
   what ingestion missed, admin only. Engine 1 replays stored `*.ignored`
   events; engine 2 polls GitHub for missed PR, merge and release facts. Each
@@ -268,7 +264,6 @@ Three commands answer "is this wired up, and did anything get missed" (WL-REQ-29
   server has no GitHub App configured.
 
 ```bash
-lode project health                            # every mapped repo
 lode task reconcile --repo acme/app --dry-run  # what would be repaired
 lode task reconcile --since 720h               # org-wide, last 30 days
 ```
@@ -549,7 +544,6 @@ narrowed it client-side:
 
 | Command | Shows |
 |---|---|
-| `lode overview` | one-screen roll-up: drift counts, gaps, frontier size, critical head |
 | `lode graph drift [--component IRI] [--acknowledged]` | violations and stale intent; accepted deviations, marked expired |
 | `lode graph gaps` | components with no governing document, and repo paths no component claims |
 | `lode task critical-path [--task ID]` | the estimate-free critical path, plus any dependency cycles |

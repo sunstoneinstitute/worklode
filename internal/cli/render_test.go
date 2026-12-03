@@ -777,41 +777,6 @@ func TestPinnedSkillListOnePerLine(t *testing.T) {
 	}
 }
 
-// --- ReposDoctorRender ------------------------------------------------
-
-// A nil app_installed renders as unchecked either way, but the reason
-// separates "no App configured" from "the check did not finish"; only a false
-// one may read as NOT INSTALLED.
-func TestReposDoctorRenderDistinguishesAppStates(t *testing.T) {
-	no := false
-	var buf bytes.Buffer
-	ReposDoctorRender(&buf, model.ReposDoctorResponse{
-		Repos: []model.RepoDoctor{
-			{Repo: "acme/app", Project: "demo", Stale: true, UnappliedEvents: 3},
-			{Repo: "acme/slow", Project: "demo", AppError: "context deadline exceeded"},
-			{Repo: "acme/gone", Project: "demo", AppInstalled: &no,
-				AppError: "github app is not installed on this repo"},
-		},
-		UnmappedSenders: []model.UnmappedSender{
-			{Repo: "acme/unmapped", Events: 2, LastEventAt: time.Now()},
-		},
-	})
-	out := buf.String()
-	for _, want := range []string{
-		"acme/app (project demo)",
-		"unchecked (no GitHub App configured)",
-		"unchecked (context deadline exceeded)",
-		"NOT INSTALLED (github app is not installed on this repo)",
-		"last event: never",
-		"STALE: no delivery since mapping — run `lode task reconcile --repo acme/app`",
-		"unmapped sender: acme/unmapped (2 events",
-	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("output missing %q:\n%s", want, out)
-		}
-	}
-}
-
 // --- ReconcileRender --------------------------------------------------
 
 // A dry run has to say it repaired nothing; the counts are otherwise

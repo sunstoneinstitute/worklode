@@ -698,7 +698,7 @@ type server struct {
 	// watching a request-shaped metric (WL-138).
 	kindAliasUses *prometheus.CounterVec
 
-	// overviewReads counts WL-SPEC-82's five read endpoints by read and
+	// overviewReads counts WL-SPEC-82's four read endpoints by read and
 	// outcome, and deriveRuns counts each server-side deriver a POST
 	// /api/v1/derive ran, by source and outcome. See overview.go and
 	// observeOverviewRead/observeDeriveRun. http_requests_total cannot stand
@@ -1184,7 +1184,6 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/projects/{id}/approval-flow", s.applyApprovalFlow)
 	r.api("PATCH /api/v1/repos/{owner}/{name}", s.patchRepo)
 	r.api("DELETE /api/v1/repos/{owner}/{name}", s.removeRepo)
-	r.api("GET /api/v1/repos/doctor", s.reposDoctor)
 
 	r.api("POST /api/v1/actors", s.createActor)
 	r.api("POST /api/v1/tasks/{id}/tokens", s.mintTaskToken)
@@ -1212,7 +1211,6 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	// from the backbone alone; drift and gaps need a graph and
 	// 503 without one. The derive POST is admin-only — it replaces org-wide
 	// named graphs.
-	r.api("GET /api/v1/overview", s.getOverview)
 	r.api("GET /api/v1/drift", s.getDrift)
 	r.api("GET /api/v1/gaps", s.getGaps)
 	r.api("GET /api/v1/critical-path", s.getCriticalPath)

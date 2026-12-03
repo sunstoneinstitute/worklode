@@ -1,4 +1,4 @@
-// overview.go serves WL-SPEC-82's read surface — the roll-up, drift, gaps, the
+// overview.go serves WL-SPEC-82's read surface — drift, gaps, the
 // frontier mirror and the critical path — plus the on-demand run of the
 // server-side derivers. The reads are computed in internal/overview; this
 // file is the thin HTTP skin over it: parse the query, map the one domain
@@ -35,20 +35,6 @@ func (s *server) failedOverviewRead(w http.ResponseWriter, read string, err erro
 		writeErr(w, http.StatusInternalServerError, err.Error())
 	}
 	return true
-}
-
-// getOverview handles GET /api/v1/overview?project=<id>.
-func (s *server) getOverview(w http.ResponseWriter, r *http.Request) {
-	var p model.OverviewParams
-	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	o, err := s.overview.Roll(r.Context(), p.Project)
-	if s.failedOverviewRead(w, readOverview, err) {
-		return
-	}
-	writeJSON(w, http.StatusOK, o)
 }
 
 // getDrift handles GET /api/v1/drift?acknowledged=1.
@@ -197,11 +183,6 @@ func (s *server) runServerDerivers(ctx context.Context) ([]model.DeriveResult, e
 
 // overviewRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var overviewRouteDocs = map[string]routeDoc{
-	"GET /api/v1/overview": {
-		summary:   "Roll up a project's spec, plan and task status",
-		responses: map[int]any{http.StatusOK: model.Overview{}},
-		params:    model.OverviewParams{},
-	},
 	"GET /api/v1/drift": {
 		summary:   "List drift between the backbone and observed reality",
 		responses: map[int]any{http.StatusOK: model.Drift{}},

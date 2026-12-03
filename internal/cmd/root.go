@@ -40,9 +40,9 @@ const (
 // shortcut is one of the top-level aliases WL-REQ-305 L9 fixes: a nested command
 // that also sits at the root because it runs many times per session. This
 // table is the only place a top-level alias is declared — no cobra `Aliases`
-// anywhere — and L9 closes the list at four entries: `next` (work next),
-// `status` (work status), `board` (task board), `overview` (project
-// overview). Adding a fifth requires amending WL-REQ-305 L9. They are permanent
+// anywhere — and L9 closes the list at three entries: `next` (work next),
+// `status` (work status), `board` (task board). Adding a fourth requires
+// amending WL-REQ-305 L9. They are permanent
 // API, not compatibility aliases.
 type shortcut struct {
 	// target is the real command's path below the root, e.g. task board.
@@ -67,8 +67,6 @@ var shortcuts = []shortcut{
 	// With a task id it is the same check on a named task.
 	{target: []string{"work", "status"}, build: newStatusShortcutCmd, reason: "run many times per session",
 		argTarget: []string{"task", "show", "--status"}},
-	// overview is the one-screen roll-up, read many times per session.
-	{target: []string{"project", "overview"}, build: newProjectOverviewCmd, reason: "read many times per session"},
 }
 
 func init() {

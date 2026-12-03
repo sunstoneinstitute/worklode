@@ -584,13 +584,11 @@ var routeGuards = map[string]routeGuard{
 	"GET /api/v1/whoami": guardedAny(permWhoAmI),
 
 	// --- reconciliation (WL-SPEC-80) ---------------------------------------------
-	"GET /api/v1/repos/doctor": guarded(permReconcile),
-	"POST /api/v1/reconcile":   guarded(permReconcile),
+	"POST /api/v1/reconcile": guarded(permReconcile),
 
-	// --- drift & overview (WL-SPEC-82) ------------------------------------------
-	// One permission for all four reads: they are one screen's worth of the
+	// --- drift, gaps and critical path (WL-SPEC-82) ----------------------------
+	// One permission for all three reads: they are one screen's worth of the
 	// same picture.
-	"GET /api/v1/overview":      guarded(permOverviewRead),
 	"GET /api/v1/drift":         guarded(permOverviewRead),
 	"GET /api/v1/gaps":          guarded(permOverviewRead),
 	"GET /api/v1/critical-path": guarded(permOverviewRead),
