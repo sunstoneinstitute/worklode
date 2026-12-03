@@ -15,7 +15,6 @@ func TestUserCLIDoesNotLinkExtractedOperatorImplementations(t *testing.T) {
 		if dep == "github.com/sunstoneinstitute/worklode/internal/api" ||
 			dep == "github.com/sunstoneinstitute/worklode/internal/projector" ||
 			dep == "github.com/sunstoneinstitute/worklode/internal/serverapp" ||
-			dep == "github.com/sunstoneinstitute/worklode/internal/watchapp" ||
 			dep == "github.com/sunstoneinstitute/worklode/internal/migrateapp" ||
 			strings.HasPrefix(dep, "k8s.io/client-go/") {
 			t.Errorf("lode must not link operator dependency %s", dep)

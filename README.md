@@ -6,11 +6,10 @@ worklode is Sunstone Institute's org-wide work tracker: one authoritative
 view of planned and in-progress work across all repos, replacing a
 hand-maintained `TASKS.md` + GitHub issue sync. It ships as a single Go
 binary, `lode`, backed by a PostgreSQL database, with an append-only event log
-giving full provenance for every state change. Work arrives from three
-sources — a GitHub App (issues, PRs, reviews, CI, releases), a Flux
-notification-controller webhook (deployments), and a Kubernetes pod watcher
-(crash loops, OOM kills) — and is read back through the `lode` CLI or a
-read-only web UI. The design lives in the backbone itself: `docs/specs.md`
+giving full provenance for every state change. Work arrives from two
+sources — a GitHub App (issues, PRs, reviews, CI, releases) and a Flux
+notification-controller webhook (deployments) — and is read back through the
+`lode` CLI or a read-only web UI. The design lives in the backbone itself: `docs/specs.md`
 maps it, and `lode show WL-SPEC-75` is the execution backbone the
 rest builds on.
 
@@ -530,20 +529,6 @@ narrowed it client-side:
 `LODE_GRAPHSERVER_URL` (see the table above) — without it the critical
 path still works, since it comes from the backbone, and the
 graph-backed reads answer 503.
-
-## Cluster watcher
-
-`lode-watch` runs a pod informer against one cluster and reports crash loops
-and OOM kills to the server:
-
-```bash
-lode-watch --kubeconfig ~/.kube/config --cluster dev \
-  --server http://localhost:8080 --token $LODE_TOKEN
-```
-
-`--server`/`--token` default to the `LODE_SERVER`/`LODE_TOKEN` environment
-variables, same as the CLI client. Omit `--kubeconfig` when running in-cluster
-(it falls back to the in-cluster config).
 
 ## Backups
 

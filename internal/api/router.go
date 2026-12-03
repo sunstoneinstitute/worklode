@@ -443,9 +443,6 @@ var routeGuards = map[string]routeGuard{
 	// like the skills reads above.
 	"GET /api/v1/search": guardedAny(permSearchRead),
 
-	// --- runtime -------------------------------------------------------------
-	"POST /api/v1/runtime-events": guarded(permRuntimeWrite),
-
 	// --- prober (WL-RULE-121) -----------------------------------------------------
 	"GET /api/v1/probe-targets":     guarded(permArtifactProbe),
 	"POST /api/v1/artifact-reports": guarded(permArtifactProbe),

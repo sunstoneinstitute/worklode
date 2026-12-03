@@ -20,8 +20,7 @@ command to run (that's `commands.md`) or how documents version (that's
 | Approval | `(entity_kind, entity_id, subject_revision)` | WL-REQ-124's one-table model of "does this need a sign-off". Rows come from GitHub PR review requests and from `lode approval add`/`request` (`awaiting → approved/rejected/changes_requested`). `lode approval decide` makes the same decision as the cockpit's Reviews form. |
 | Project participant | `(project_id, actor_id, role)` | WL-REQ-123 "Project Crew" — role-labelled, visible before any task is claimed. At most one `is_lead` and at most one `is_deputy` row per project. `lode project crew`. |
 | PullRequest | `(repo, number)` | GitHub facts ingested by the App webhook, optionally correlated to a task. |
-| Artifact / Deployment | numeric id | A built thing (`docker_image`, `pypi`, `git_tag`, `binary`) and where it landed (Flux Kustomization, PyPI, manual). |
-| RuntimeEvent | numeric id | Pod-watcher facts: `crashloop`, `oom`, `flux_failure`, `flux_recovery`. |
+| Artifact | numeric id | A built thing (`docker_image`, `pypi`, `git_tag`, `binary`). |
 | Blob | content digest | Content-addressed file storage; attached to tasks via `lode task attach`. |
 | Event | monotonic id | The append-only log everything above is derived from. Never deleted or compacted. `lode event tail --follow`. |
 

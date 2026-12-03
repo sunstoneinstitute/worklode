@@ -88,50 +88,20 @@ func TestTaskTimeline(t *testing.T) {
 	})
 	// Artifact built from the merge sha; a decoy built from the head sha must
 	// not be linked (artifacts correlate via merge_sha only).
-	var artifactID, decoyID int64
 	seedEvent(t, st, "artifact", func(tx *sql.Tx, _ int64) error {
-		var err error
-		artifactID, err = store.CreateArtifact(tx, store.Artifact{
+		_, err := store.CreateArtifact(tx, store.Artifact{
 			Kind: "docker_image", Name: "reg/app", Version: "1.2.3",
 			Repo: repo, SourceSHA: mergeSHA, BuiltAt: at(5),
 		})
 		if err != nil {
 			return err
 		}
-		decoyID, err = store.CreateArtifact(tx, store.Artifact{
+		_, err = store.CreateArtifact(tx, store.Artifact{
 			Kind: "docker_image", Name: "reg/app", Version: "0.0.1-dev",
 			Repo: repo, SourceSHA: headSHA, BuiltAt: at(5),
 		})
 		return err
 	})
-	// Deployment and runtime event on the merge-sha artifact; decoys on the
-	// decoy artifact must not appear.
-	seedEvent(t, st, "deploy", func(tx *sql.Tx, _ int64) error {
-		if err := store.UpsertDeployment(tx, at(6), store.Deployment{
-			ArtifactID: &artifactID, Environment: "prod",
-			TargetKind: "flux_kustomization", TargetName: "app", Status: "deployed",
-		}); err != nil {
-			return err
-		}
-		return store.UpsertDeployment(tx, at(6), store.Deployment{
-			ArtifactID: &decoyID, Environment: "dev",
-			TargetKind: "flux_kustomization", TargetName: "app-dev", Status: "deployed",
-		})
-	})
-	seedEvent(t, st, "runtime", func(tx *sql.Tx, _ int64) error {
-		if _, err := store.InsertRuntimeEvent(tx, store.RuntimeEvent{
-			Cluster: "prod-1", Kind: "crashloop", Workload: "app",
-			ArtifactID: &artifactID, Message: "CrashLoopBackOff", OccurredAt: at(7),
-		}); err != nil {
-			return err
-		}
-		_, err := store.InsertRuntimeEvent(tx, store.RuntimeEvent{
-			Cluster: "dev-1", Kind: "oom", Workload: "app-dev",
-			ArtifactID: &decoyID, Message: "OOMKilled", OccurredAt: at(7),
-		})
-		return err
-	})
-
 	rr = doReq(t, h, "GET", "/api/v1/tasks/WL-1/timeline", token, nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("timeline status = %d, body %s", rr.Code, rr.Body.String())
@@ -161,7 +131,7 @@ func TestTaskTimeline(t *testing.T) {
 	}
 	// Two "state" entries: CreateTask's own state_log row (see store.CreateTask),
 	// then the claim's ready -> in_progress transition.
-	want := []string{"state", "state", "pr", "ci", "review", "artifact", "deployment", "runtime"}
+	want := []string{"state", "state", "pr", "ci", "review", "artifact"}
 	if len(types) != len(want) {
 		t.Fatalf("timeline types = %v, want %v", types, want)
 	}
@@ -209,15 +179,6 @@ func TestTaskTimeline(t *testing.T) {
 	artifact := byType["artifact"]
 	if artifact["kind"] != "docker_image" || artifact["name"] != "reg/app" || artifact["version"] != "1.2.3" {
 		t.Fatalf("artifact entry = %v", artifact)
-	}
-	deployment := byType["deployment"]
-	if deployment["environment"] != "prod" || deployment["target_name"] != "app" || deployment["status"] != "deployed" {
-		t.Fatalf("deployment entry = %v", deployment)
-	}
-	runtime := byType["runtime"]
-	if runtime["kind"] != "crashloop" || runtime["cluster"] != "prod-1" ||
-		runtime["workload"] != "app" || runtime["message"] != "CrashLoopBackOff" {
-		t.Fatalf("runtime entry = %v", runtime)
 	}
 }
 

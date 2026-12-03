@@ -80,63 +80,6 @@ func TestArtifactWithoutRepoProjectsNoCommitEdge(t *testing.T) {
 	}
 }
 
-func TestDeploymentTriples(t *testing.T) {
-	artifactID := int64(1)
-	d := store.Deployment{
-		ArtifactID:  &artifactID,
-		Environment: "prod",
-		TargetKind:  "flux_kustomization",
-		TargetName:  "graph-server",
-		Status:      "deployed",
-		FirstSeen:   time.Date(2026, 7, 28, 12, 5, 0, 0, time.UTC),
-		LastUpdate:  time.Date(2026, 7, 29, 9, 0, 0, 0, time.UTC),
-	}
-	a := testArtifact()
-	got := string(graphproj.Document(DeploymentTriples(d, &a)))
-	want := []string{
-		`<https://worklode.io/ns/id/deployment/prod/flux_kustomization/graph-server> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://worklode.io/ns/ontology#Deployment> .`,
-		`<https://worklode.io/ns/id/deployment/prod/flux_kustomization/graph-server> <https://worklode.io/ns/ontology#toEnvironment> <https://worklode.io/ns/id/environment/prod> .`,
-		`<https://worklode.io/ns/id/deployment/prod/flux_kustomization/graph-server> <https://worklode.io/ns/ontology#targetKind> <https://worklode.io/ns/concept/flux_kustomization> .`,
-		`<https://worklode.io/ns/id/deployment/prod/flux_kustomization/graph-server> <https://worklode.io/ns/ontology#deploymentStatus> <https://worklode.io/ns/concept/deployed> .`,
-		`<https://worklode.io/ns/id/deployment/prod/flux_kustomization/graph-server> <http://purl.org/dc/terms/identifier> "graph-server" .`,
-		`<https://worklode.io/ns/id/deployment/prod/flux_kustomization/graph-server> <http://www.w3.org/ns/prov#startedAtTime> "2026-07-28T12:05:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .`,
-		`<https://worklode.io/ns/id/deployment/prod/flux_kustomization/graph-server> <http://purl.org/dc/terms/modified> "2026-07-29T09:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .`,
-		`<https://worklode.io/ns/id/deployment/prod/flux_kustomization/graph-server> <http://www.w3.org/ns/prov#used> <https://worklode.io/ns/id/artifact/docker_image/ghcr.io/sunstoneinstitute/graph-server/v1> .`,
-	}
-	for _, line := range want {
-		if !strings.Contains(got, line+"\n") {
-			t.Errorf("missing line:\n%s\ngot:\n%s", line, got)
-		}
-	}
-}
-
-// deployments.artifact_id is null whenever nothing resolved it (WL-REQ-251,
-// WL-REQ-259 question 11): the prov:used edge is specified but must simply be
-// absent, not invented.
-func TestDeploymentWithoutArtifactHasNoUsedEdge(t *testing.T) {
-	d := store.Deployment{
-		Environment: "dev", TargetKind: "manual", TargetName: "x",
-		Status:    "pending",
-		FirstSeen: time.Unix(0, 0).UTC(), LastUpdate: time.Unix(0, 0).UTC(),
-	}
-	if got := string(graphproj.Document(DeploymentTriples(d, nil))); strings.Contains(got, "prov#used") {
-		t.Fatalf("deployment without artifact projected prov:used:\n%s", got)
-	}
-}
-
-// The DB stores target_kind 'pypi'; the concept is wlc:pypi_target (WL-REQ-240).
-func TestPyPITargetKindConcept(t *testing.T) {
-	d := store.Deployment{
-		Environment: "prod", TargetKind: "pypi", TargetName: "sunstone-py",
-		Status:    "deployed",
-		FirstSeen: time.Unix(0, 0).UTC(), LastUpdate: time.Unix(0, 0).UTC(),
-	}
-	got := string(graphproj.Document(DeploymentTriples(d, nil)))
-	if !strings.Contains(got, "<https://worklode.io/ns/concept/pypi_target>") {
-		t.Fatalf("target kind pypi not mapped to wlc:pypi_target:\n%s", got)
-	}
-}
-
 func TestEnvironmentAndCommitTriples(t *testing.T) {
 	envs := string(graphproj.Document(EnvironmentTriples()))
 	for _, line := range []string{

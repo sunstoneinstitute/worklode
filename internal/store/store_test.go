@@ -19,8 +19,6 @@ var wantTables = []string{
 	"github_ci_runs",
 	"github_reviews",
 	"artifacts",
-	"deployments",
-	"runtime_events",
 	"state_log",
 	"github_user_tokens",
 	"agent_sessions",

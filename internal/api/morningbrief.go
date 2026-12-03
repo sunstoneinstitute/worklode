@@ -68,13 +68,11 @@ const (
 // keeps a new producer from paging a human by accident.
 func morningBriefTierOf(eventType string) morningBriefTier {
 	switch eventType {
-	case "task.stopped", "task.abandoned", "lease.expired",
-		"runtime.crashloop", "runtime.oom", "runtime.flux_failure":
+	case "task.stopped", "task.abandoned", "lease.expired":
 		return briefTierStopped
 	case "wl:DocumentSubmitted", "wl:DocumentAccepted", "task.done",
 		"task.reopened", "deliverable.created", "approval.decided",
-		"crew.member_added", "crew.member_removed", "issue.promoted",
-		"runtime.flux_recovery":
+		"crew.member_added", "crew.member_removed", "issue.promoted":
 		return briefTierOutcome
 	default:
 		return briefTierRoutine

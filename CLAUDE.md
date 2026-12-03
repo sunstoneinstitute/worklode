@@ -112,7 +112,7 @@ make vet        # go vet ./...
 
 `lode-hook` and `lode-statusline` run on every agent lifecycle event, so their
 transitive imports are a guarded boundary: no Cobra, Goldmark, `internal/api`,
-`internal/store`, `internal/watch`, Prometheus, or Kubernetes.
+`internal/store`, Prometheus, or Kubernetes.
 `internal/disttest/deps_test.go` fails the build when one creeps back.
 
 For anything a Makefile target doesn't cover — a single test, one package —
@@ -241,8 +241,7 @@ a bare project name. `e2e/mcp_test.go` drives it over HTTP.
 
 Ingest paths write through the same store layer: `internal/hooks` (GitHub App
 webhooks — including `merge_group` and `repository_ruleset` for the merge
-queue — and Flux webhooks, both HMAC-signed) and `internal/watch` (pod
-informer for crash loops/OOM kills).
+queue — and Flux webhooks, both HMAC-signed).
 
 Cross-cutting pieces: `internal/gitexec` (every `git` subprocess in the
 binary, so environment policy and error shape live in one place — a guard

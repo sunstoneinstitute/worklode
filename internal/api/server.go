@@ -1083,8 +1083,6 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 
 	r.api("GET /api/v1/search", s.search)
 
-	r.api("POST /api/v1/runtime-events", s.createRuntimeEvent)
-
 	r.api("GET /api/v1/probe-targets", s.probeTargets)
 	r.api("POST /api/v1/artifact-reports", s.createArtifactReport)
 

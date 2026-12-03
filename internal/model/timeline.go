@@ -21,14 +21,12 @@ type TimelineResponse struct {
 //	ci          Repo, Workflow, Status, Conclusion, URL, CompletedAt
 //	review      Repo, Number, Reviewer, State
 //	artifact    Kind, Name, Version
-//	deployment  Environment, TargetName, Status
-//	runtime     Kind, Cluster, Workload, Message
 //	landed      Repo, SHA
 //	deployed    Repo, Environment
 //	released    Repo, Tag
 //
 // One flat struct rather than a per-type struct behind a payload object
-// (WL-RULE-1349): the entries are flat on the wire, seven of the fields are
+// (WL-RULE-1349): the entries are flat on the wire, four of the fields are
 // shared by two or more types, and Go has no sum type that would buy a
 // consumer exhaustiveness checking for the nesting it would cost. A consumer
 // switches on Type either way — the difference is only whether the fields it
@@ -61,10 +59,6 @@ type TimelineEntry struct {
 	Name        string     `json:"name,omitempty"`
 	Version     string     `json:"version,omitempty"`
 	Environment string     `json:"environment,omitempty"`
-	TargetName  string     `json:"target_name,omitempty"`
-	Cluster     string     `json:"cluster,omitempty"`
-	Workload    string     `json:"workload,omitempty"`
-	Message     string     `json:"message,omitempty"`
 	SHA         string     `json:"sha,omitempty"`
 	Tag         string     `json:"tag,omitempty"`
 }
