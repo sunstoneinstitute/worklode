@@ -639,18 +639,6 @@ func (s *server) renderTaskPage(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 
-	// The reference graph row, embedded and attached alike — the same list
-	// GET /api/v1/tasks/{id}/blobs answers with, URL filled in here for the
-	// same reason (see listTaskBlobs): the store leaves it empty.
-	refs, err := s.st.ListTaskBlobs(ctx, id)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	for i := range refs {
-		refs[i].URL = blobURL(refs[i].Hash, refs[i].Filename)
-	}
-
 	// The header's PR chips (WL-933): only the task's open PRs, each rolled
 	// up to one CI state from the runs recorded on its head SHA — merged and
 	// closed PRs stay in the timeline (assembleTimeline/prEntries) rather
@@ -694,7 +682,6 @@ func (s *server) renderTaskPage(w http.ResponseWriter, r *http.Request, id strin
 		s.webStoreErr(w, err)
 		return
 	}
-	view.Attachments = refs
 	view.Viewer = actorIDFrom(r)
 	if lease, err := s.st.ActiveLease(ctx, id); err == nil {
 		l := toLeaseJSON(lease)

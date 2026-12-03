@@ -58,11 +58,6 @@ func TestTaskPageRendersMarkdown(t *testing.T) {
 		t.Errorf("remote image source survived:\n%s", body)
 	}
 
-	// The blob the body embeds is a reference the task carries, so it is
-	// listed as an attachment too — the same row GET
-	// /api/v1/tasks/{id}/blobs answers with, addressed the same way.
-	bodyContains(t, body, ">Attachments (1)<", `href="/blob/`+hash+`"`, "image/png")
-
 	// Every directive is load-bearing: without img-src/media-src the blob
 	// redirect's origin is refused, and without object-src/base-uri a body
 	// that slipped past the sanitiser would have somewhere to go.
@@ -115,23 +110,4 @@ func TestTaskPageCSPNamesTheBlobOrigin(t *testing.T) {
 	if strings.Contains(csp, origin+"/some/path") {
 		t.Errorf("CSP carries the endpoint path, not just its origin: %q", csp)
 	}
-}
-
-// TestTaskPageWithoutAttachmentsOmitsTheCard: the attachments card is a fact
-// about the task, not page furniture — a task with no blobs must not render
-// an empty one.
-func TestTaskPageWithoutAttachmentsOmitsTheCard(t *testing.T) {
-	t.Parallel()
-	st, h, token, _ := newTestServerBlobs(t)
-	createProject(t, st, "proj")
-	created := createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "plain", "priority": "medium", "kind": "bug",
-		"body": "no attachments here",
-	})
-
-	body := getPage(t, h, "/tasks/"+created["id"].(string)).Body.String()
-	if strings.Contains(body, ">Attachments<") {
-		t.Errorf("attachments card rendered for a task with no blobs:\n%s", body)
-	}
-	assertShell(t, body)
 }
