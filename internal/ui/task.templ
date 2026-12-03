@@ -9,7 +9,7 @@ import (
 
 // task.templ renders one task's detail page (GET /tasks/{id}): identity,
 // state/priority/kind and project link, then the body, then collapsed
-// sections for prerequisites, agent sessions, activity, attachments, edges
+// sections for prerequisites, agent sessions, activity, edges
 // and the full timeline.
 //
 // The body is the page's one piece of untrusted markup (WL-REQ-231): it
@@ -112,26 +112,6 @@ templ Task(v TaskView) {
 							if len(v.Activity) == 0 {
 								<p class="activity-empty muted">No activity recorded yet.</p>
 							}
-						</div>
-					</details>
-				}
-
-				if len(v.Attachments) > 0 {
-					<details class="card" aria-labelledby="attachments-heading">
-						<summary class="hd"><h3 id="attachments-heading">Attachments ({ strconv.Itoa(len(v.Attachments)) })</h3></summary>
-						<div class="bd">
-							<ul class="attachments">
-								for _, b := range v.Attachments {
-									<li>
-										if b.Filename != "" {
-											<a href={ b.URL }>{ b.Filename }</a>
-										} else {
-											<a href={ b.URL } class="mono">{ b.Hash }</a>
-										}
-										<span class="meta">{ b.MediaType } &middot; { fmtBytes(b.Size) }</span>
-									</li>
-								}
-							</ul>
 						</div>
 					</details>
 				}

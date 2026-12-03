@@ -155,11 +155,6 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Help: "Task-scoped token mints (POST /tasks/{id}/tokens, WL-REQ-48), by outcome (" +
 			strings.Join(taskTokenOutcomes, ", ") + ").",
 	}, []string{"outcome"})
-	s.dictations = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "worklode_dictations_total",
-		Help: "Dictation requests (POST /dictate, WL-299), by outcome (" +
-			strings.Join(dictationOutcomes, ", ") + "). The proxy call to the speech-to-text provider is the only outbound work; 'unconfigured' on a deployment with no provider is a stale page or a hand-built request, never the button, which is not rendered then.",
-	}, []string{"outcome"})
 	s.formSubmissions = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_web_form_submissions_total",
 		Help: "Web UI write-form submissions, by form (deliverable, task_restore, doc_restore, milestone_reference) and outcome (created, invalid, forbidden, not_found, error); \"created\" is an accepted submission.",
@@ -382,7 +377,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// built here rather than in NewServer: this is where the registerer is.
 	s.mdcache = mdrender.NewCache(reg)
 	reg.MustRegister(s.requests, s.durations, s.syncRuns, s.syncDuration, s.syncItems, s.assignments,
-		s.cockpitProjections, s.cockpitRootCauseCalls, s.navigations, s.homeRenders, s.spaRequests, s.inboxRenders, s.formSubmissions, s.progressWrites, s.progressFragmentRenders, s.dictations, s.taskTokens, s.authzDecisions, s.apiSessionRequests, s.refsDerived, s.refsNormalized,
+		s.cockpitProjections, s.cockpitRootCauseCalls, s.navigations, s.homeRenders, s.spaRequests, s.inboxRenders, s.formSubmissions, s.progressWrites, s.progressFragmentRenders, s.taskTokens, s.authzDecisions, s.apiSessionRequests, s.refsDerived, s.refsNormalized,
 		s.approvalDecisions, s.approvalActs, s.approvalRequirements, s.approvalFlowApplies,
 		s.crewChanges,
 		s.milestoneChanges,
@@ -493,9 +488,6 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		for _, outcome := range progressFragmentOutcomes {
 			s.progressFragmentRenders.WithLabelValues(fragment, outcome)
 		}
-	}
-	for _, outcome := range dictationOutcomes {
-		s.dictations.WithLabelValues(outcome)
 	}
 	for _, outcome := range taskTokenOutcomes {
 		s.taskTokens.WithLabelValues(outcome)
@@ -1243,18 +1235,6 @@ func (s *server) observeTaskToken(outcome string) {
 		return
 	}
 	s.taskTokens.WithLabelValues(outcome).Inc()
-}
-
-// dictationOutcomes bounds worklode_dictations_total's one label.
-var dictationOutcomes = []string{"ok", "unconfigured", "too_large", "bad_request", "provider_error"}
-
-// observeDictation records one POST /dictate, by outcome. Nil-safe like
-// every observer here.
-func (s *server) observeDictation(outcome string) {
-	if s.dictations == nil {
-		return
-	}
-	s.dictations.WithLabelValues(outcome).Inc()
 }
 
 // observeGitHubCall records one GitHub API call worklode makes itself, by

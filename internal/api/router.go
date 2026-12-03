@@ -160,7 +160,6 @@ var routeGuards = map[string]routeGuard{
 	"POST /projects/{id}/deleted/tasks/restore": guarded(permTaskWrite),
 	"POST /projects/{id}/deleted/docs/restore":  guarded(permDocWrite),
 	"POST /preview":                             guarded(permWebWrite),
-	"POST /dictate":                             guarded(permWebWrite),
 	"GET /projects/{id}/{section}":              guarded(permWebRead),
 	"GET /inbox":                                guarded(permWebRead),
 	"GET /reviews":                              guarded(permWebRead),
