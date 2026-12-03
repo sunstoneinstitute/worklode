@@ -63,6 +63,10 @@ func (c *RepoClient) FileAt(ctx context.Context, path string) ([]byte, error) {
 	return data, nil
 }
 
+// maxPerPage is GitHub's maximum page size. The pager treats a short page as
+// the end of the list, which is why the value must match what it requests.
+const maxPerPage = 100
+
 // maxPRFilesPages caps PRFiles' pagination. It sits one page past GitHub's
 // own hard cap of 3000 changed files on this endpoint (maxPerPage*30)
 // deliberately: a PR at exactly that cap returns a full page 30, so the
@@ -74,9 +78,8 @@ func (c *RepoClient) FileAt(ctx context.Context, path string) ([]byte, error) {
 // boundary it was meant to sit outside.
 const maxPRFilesPages = 31
 
-// PRFiles lists a pull request's changed file paths, paging the same way
-// ListIssues/ListPulls do (list.go): per_page=maxPerPage, page-number
-// pagination, a short page means the list is done. The PR files endpoint
+// PRFiles lists a pull request's changed file paths: per_page=maxPerPage,
+// page-number pagination, a short page means the list is done. The PR files endpoint
 // has no Link-header alternative worth using here, since the rest of this
 // package already standardizes on page-number paging.
 func (c *RepoClient) PRFiles(ctx context.Context, number int64) ([]string, error) {

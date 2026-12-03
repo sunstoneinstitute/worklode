@@ -19,11 +19,10 @@ command to run (that's `commands.md`) or how documents version (that's
 | Lease | numeric id | One worktree's claim on one task. At most one active lease per task and per worktree. Ending a lease (release/done/block/abandon/reopen) never itself changes task state. |
 | Approval | `(entity_kind, entity_id, subject_revision)` | WL-REQ-124's one-table model of "does this need a sign-off". Rows come from GitHub PR review requests and from `lode approval add`/`request` (`awaiting → approved/rejected/changes_requested`). `lode approval decide` makes the same decision as the cockpit's Reviews form. |
 | Project participant | `(project_id, actor_id, role)` | WL-REQ-123 "Project Crew" — role-labelled, visible before any task is claimed. At most one `is_lead` and at most one `is_deputy` row per project. `lode project crew`. |
-| Issue / PullRequest | `(repo, number)` | GitHub facts ingested by the App webhook, optionally correlated to a task. |
+| PullRequest | `(repo, number)` | GitHub facts ingested by the App webhook, optionally correlated to a task. |
 | Artifact / Deployment | numeric id | A built thing (`docker_image`, `pypi`, `git_tag`, `binary`) and where it landed (Flux Kustomization, PyPI, manual). |
 | RuntimeEvent | numeric id | Pod-watcher facts: `crashloop`, `oom`, `flux_failure`, `flux_recovery`. |
 | Blob | content digest | Content-addressed file storage; attached to tasks via `lode task attach`. |
-| Inbox item | GitHub issue reference | A triage row (`new`/`promoted`/`dismissed`) — `lode inbox` turns issues into tasks without hand-copying. |
 | Event | monotonic id | The append-only log everything above is derived from. Never deleted or compacted. `lode event tail --follow`. |
 
 Tasks and docs are **soft-deleted**, never hard-deleted: `deleted_at`/`deleted_by`/`delete_justification` columns, `lode task delete`/`lode doc delete --justification`. Every event, edge, and artifact referencing a deleted row stays valid — `deleted_at IS NULL` is a filter, not a rewrite of history.
@@ -133,10 +132,9 @@ instead — withdrawn rules with no `supersedes` edge pointing at them — see
 
 ## Webhooks in one paragraph
 
-GitHub App and Flux webhooks are HMAC-signed and land in `internal/hooks`;
-`lode inbox import` replays the same store path for backfill, so re-running is
-always safe. They only ever *record facts* (a PR opened, a check ran, a
-Kustomization reconciled) and then call the one place lifecycle rules live —
+GitHub App and Flux webhooks are HMAC-signed and land in `internal/hooks`.
+They only ever *record facts* (a PR opened, a check ran, a Kustomization
+reconciled) and then call the one place lifecycle rules live —
 `Transition` for the single `in_progress→in_review` jump, `ResolveDelivery`
 for everything from `merged` onward. See `webhooks.md` for the event-by-event
 table.

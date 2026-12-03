@@ -2,9 +2,8 @@ package api_test
 
 // inbox_page_test.go exercises GET /inbox (WL-REQ-347) through the same
 // newOIDCServer + webLogin session harness web_test.go's actor-tier tests
-// use. It is a separate file from inbox_test.go (WL-SPEC-80's /api/v1/inbox
-// triage suite) and inbox_assemble_test.go (inbox.go's own package-internal
-// pure-assembly tests) — same word, three different things.
+// use. inbox_assemble_test.go holds inbox.go's package-internal
+// pure-assembly tests.
 
 import (
 	"context"

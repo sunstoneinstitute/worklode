@@ -46,7 +46,8 @@ var touchKinds = map[string]string{
 	"lease":         "task",
 	"agent_session": "task",
 	"decision":      "task",
-	// internal/api/admin.go: issue.promoted, issue.linked, issue.dismissed.
+	// issue.promoted, issue.linked, issue.dismissed: the retired GitHub issue
+	// inbox (WL-1533) wrote these; the event log still holds them.
 	"issue": "task",
 	// internal/api/docs.go via recordDocEvent, plus the two typed events
 	// internal/eventbus emits (WL-RULE-179), which carry no dot.

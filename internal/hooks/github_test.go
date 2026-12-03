@@ -297,11 +297,11 @@ func (e *env) eventType(t *testing.T, deliveryID string) string {
 
 func TestSignatureRejected(t *testing.T) {
 	e := newEnv(t)
-	body := fixture(t, "issues_opened.json")
+	body := fixture(t, "pull_request_opened_uncorrelated.json")
 
 	t.Run("missing signature", func(t *testing.T) {
 		req := httptest.NewRequest("POST", "/hooks/github", bytes.NewReader(body))
-		req.Header.Set("X-GitHub-Event", "issues")
+		req.Header.Set("X-GitHub-Event", "pull_request")
 		req.Header.Set("X-GitHub-Delivery", "d-nosig")
 		rr := httptest.NewRecorder()
 		e.h.ServeHTTP(rr, req)
@@ -312,7 +312,7 @@ func TestSignatureRejected(t *testing.T) {
 	t.Run("bad signature", func(t *testing.T) {
 		req := httptest.NewRequest("POST", "/hooks/github", bytes.NewReader(body))
 		req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(make([]byte, 32)))
-		req.Header.Set("X-GitHub-Event", "issues")
+		req.Header.Set("X-GitHub-Event", "pull_request")
 		req.Header.Set("X-GitHub-Delivery", "d-badsig")
 		rr := httptest.NewRecorder()
 		e.h.ServeHTTP(rr, req)
@@ -327,10 +327,10 @@ func TestSignatureRejected(t *testing.T) {
 
 func TestMissingHeaders(t *testing.T) {
 	e := newEnv(t)
-	if rr := deliver(t, e.h, "", "d-1", "issues_opened.json"); rr.Code != http.StatusBadRequest {
+	if rr := deliver(t, e.h, "", "d-1", "pull_request_opened_uncorrelated.json"); rr.Code != http.StatusBadRequest {
 		t.Fatalf("missing event header: status = %d, want 400", rr.Code)
 	}
-	if rr := deliver(t, e.h, "issues", "", "issues_opened.json"); rr.Code != http.StatusBadRequest {
+	if rr := deliver(t, e.h, "pull_request", "", "pull_request_opened_uncorrelated.json"); rr.Code != http.StatusBadRequest {
 		t.Fatalf("missing delivery id: status = %d, want 400", rr.Code)
 	}
 	if n := e.eventCount(t); n != 0 {
@@ -341,7 +341,7 @@ func TestMissingHeaders(t *testing.T) {
 func TestEmptySecretIs503(t *testing.T) {
 	e := newEnv(t)
 	h := hooks.NewGitHubHandler(e.st, "", slog.Default(), nil, nil, nil, nil)
-	rr := deliver(t, h, "issues", "d-1", "issues_opened.json")
+	rr := deliver(t, h, "pull_request", "d-1", "pull_request_opened_uncorrelated.json")
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", rr.Code)
 	}
@@ -351,29 +351,29 @@ func TestEmptySecretIs503(t *testing.T) {
 // apply fails must answer 500 but keep its event row (applied_at NULL), so
 // the replay engine repairs it — previously the rollback took the row with
 // it and the delivery was gone. The apply failure is induced by hiding the
-// issues table for the first delivery.
+// PR table for the first delivery.
 func TestFailedApplyKeepsDeliveryForReplay(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	m := hooks.NewMetrics(reg)
 	e := newEnvWithMetrics(t, m)
 	db := e.st.DBForTests()
 
-	if _, err := db.Exec(`ALTER TABLE github_issues RENAME TO issues_hidden`); err != nil {
-		t.Fatalf("hide issues table: %v", err)
+	if _, err := db.Exec(`ALTER TABLE github_pull_requests RENAME TO prs_hidden`); err != nil {
+		t.Fatalf("hide PR table: %v", err)
 	}
-	rr := deliver(t, e.h, "issues", "d-fail", "issues_opened.json")
+	rr := deliver(t, e.h, "pull_request", "d-fail", "pull_request_opened_uncorrelated.json")
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("delivery with broken apply: code=%d body=%s", rr.Code, rr.Body.String())
 	}
-	if _, err := db.Exec(`ALTER TABLE issues_hidden RENAME TO github_issues`); err != nil {
-		t.Fatalf("restore issues table: %v", err)
+	if _, err := db.Exec(`ALTER TABLE prs_hidden RENAME TO github_pull_requests`); err != nil {
+		t.Fatalf("restore PR table: %v", err)
 	}
 
 	if n := e.rawQueryInt(t,
 		`SELECT COUNT(*) FROM events WHERE external_id = 'd-fail' AND applied_at IS NULL`); n != 1 {
 		t.Fatalf("unapplied event rows = %d, want 1 (the delivery must survive the failed apply)", n)
 	}
-	if got := testutil.ToFloat64(m.Events().WithLabelValues("github", "issues", "apply_failed")); got != 1 {
+	if got := testutil.ToFloat64(m.Events().WithLabelValues("github", "pull_request", "apply_failed")); got != 1 {
 		t.Fatalf("apply_failed metric = %v, want 1", got)
 	}
 
@@ -384,8 +384,8 @@ func TestFailedApplyKeepsDeliveryForReplay(t *testing.T) {
 	if res.Candidates != 1 || res.Replayed != 1 {
 		t.Fatalf("replay result = %+v; want 1 candidate, 1 replayed", res)
 	}
-	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_issues`); n != 1 {
-		t.Fatalf("issue rows after replay = %d, want 1", n)
+	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_pull_requests`); n != 1 {
+		t.Fatalf("PR rows after replay = %d, want 1", n)
 	}
 	if n := e.rawQueryInt(t,
 		`SELECT COUNT(*) FROM events WHERE external_id = 'd-fail' AND applied_at IS NOT NULL`); n != 1 {
@@ -393,12 +393,12 @@ func TestFailedApplyKeepsDeliveryForReplay(t *testing.T) {
 	}
 
 	// A redelivery of an already-applied event stays a duplicate no-op.
-	rr = deliver(t, e.h, "issues", "d-fail", "issues_opened.json")
+	rr = deliver(t, e.h, "pull_request", "d-fail", "pull_request_opened_uncorrelated.json")
 	if rr.Code != http.StatusOK || ackStatus(t, rr) != "duplicate" {
 		t.Fatalf("redelivery after replay: code=%d body=%s", rr.Code, rr.Body.String())
 	}
-	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_issues`); n != 1 {
-		t.Fatalf("issue rows after redelivery = %d, want 1", n)
+	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_pull_requests`); n != 1 {
+		t.Fatalf("PR rows after redelivery = %d, want 1", n)
 	}
 }
 
@@ -409,23 +409,23 @@ func TestFailedApplyRepairedByRedelivery(t *testing.T) {
 	e := newEnv(t)
 	db := e.st.DBForTests()
 
-	if _, err := db.Exec(`ALTER TABLE github_issues RENAME TO issues_hidden`); err != nil {
-		t.Fatalf("hide issues table: %v", err)
+	if _, err := db.Exec(`ALTER TABLE github_pull_requests RENAME TO prs_hidden`); err != nil {
+		t.Fatalf("hide PR table: %v", err)
 	}
-	rr := deliver(t, e.h, "issues", "d-retry", "issues_opened.json")
+	rr := deliver(t, e.h, "pull_request", "d-retry", "pull_request_opened_uncorrelated.json")
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("delivery with broken apply: code=%d body=%s", rr.Code, rr.Body.String())
 	}
-	if _, err := db.Exec(`ALTER TABLE issues_hidden RENAME TO github_issues`); err != nil {
-		t.Fatalf("restore issues table: %v", err)
+	if _, err := db.Exec(`ALTER TABLE prs_hidden RENAME TO github_pull_requests`); err != nil {
+		t.Fatalf("restore PR table: %v", err)
 	}
 
-	rr = deliver(t, e.h, "issues", "d-retry", "issues_opened.json")
+	rr = deliver(t, e.h, "pull_request", "d-retry", "pull_request_opened_uncorrelated.json")
 	if rr.Code != http.StatusOK || ackStatus(t, rr) != "duplicate" {
 		t.Fatalf("redelivery: code=%d body=%s", rr.Code, rr.Body.String())
 	}
-	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_issues`); n != 1 {
-		t.Fatalf("issue rows after redelivery = %d, want 1 (apply must re-run)", n)
+	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_pull_requests`); n != 1 {
+		t.Fatalf("PR rows after redelivery = %d, want 1 (apply must re-run)", n)
 	}
 	if n := e.rawQueryInt(t,
 		`SELECT COUNT(*) FROM events WHERE external_id = 'd-retry' AND applied_at IS NOT NULL`); n != 1 {
@@ -438,49 +438,19 @@ func TestFailedApplyRepairedByRedelivery(t *testing.T) {
 
 func TestIdempotency(t *testing.T) {
 	e := newEnv(t)
-	rr := deliver(t, e.h, "issues", "d-1", "issues_opened.json")
+	rr := deliver(t, e.h, "pull_request", "d-1", "pull_request_opened_uncorrelated.json")
 	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
 		t.Fatalf("first delivery: code=%d body=%s", rr.Code, rr.Body.String())
 	}
-	rr = deliver(t, e.h, "issues", "d-1", "issues_opened.json")
+	rr = deliver(t, e.h, "pull_request", "d-1", "pull_request_opened_uncorrelated.json")
 	if rr.Code != http.StatusOK || ackStatus(t, rr) != "duplicate" {
 		t.Fatalf("second delivery: code=%d body=%s", rr.Code, rr.Body.String())
 	}
 	if n := e.eventCount(t); n != 1 {
 		t.Fatalf("event rows = %d, want 1", n)
 	}
-	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_issues`); n != 1 {
-		t.Fatalf("issue rows = %d, want 1", n)
-	}
-}
-
-func TestIssuesOpenedThenClosed(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-
-	deliver(t, e.h, "issues", "d-1", "issues_opened.json")
-	issues, err := e.st.ListIssues(ctx, "", "")
-	if err != nil || len(issues) != 1 {
-		t.Fatalf("issues = %v, err = %v, want 1 row", issues, err)
-	}
-	is := issues[0]
-	if is.Repo != "sunstoneinstitute/demo" || is.Number != 7 || is.Title != "Crash on load" ||
-		is.State != "open" || is.TriageState != "new" ||
-		is.URL != "https://github.com/sunstoneinstitute/demo/issues/7" {
-		t.Fatalf("issue = %+v", is)
-	}
-	if typ := e.eventType(t, "d-1"); typ != "issues.opened" {
-		t.Fatalf("event type = %q, want issues.opened", typ)
-	}
-
-	deliver(t, e.h, "issues", "d-2", "issues_closed.json")
-	issues, err = e.st.ListIssues(ctx, "", "")
-	if err != nil || len(issues) != 1 {
-		t.Fatalf("issues = %v, err = %v, want 1 row", issues, err)
-	}
-	is = issues[0]
-	if is.State != "closed" || is.Title != "Crash on load (fixed)" || is.TriageState != "new" {
-		t.Fatalf("issue after close = %+v", is)
+	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_pull_requests`); n != 1 {
+		t.Fatalf("PR rows = %d, want 1", n)
 	}
 }
 
@@ -1011,17 +981,17 @@ func TestUnmappedRepoIgnored(t *testing.T) {
 	body := []byte(`{
 		"action": "opened",
 		"repository": {"full_name": "other/repo"},
-		"issue": {"number": 1, "title": "x", "state": "open", "html_url": "u"}
+		"pull_request": {"number": 1, "title": "x", "state": "open", "html_url": "u"}
 	}`)
-	rr := deliverBody(t, e.h, "issues", "d-1", body)
+	rr := deliverBody(t, e.h, "pull_request", "d-1", body)
 	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ignored" {
 		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
 	}
-	if typ := e.eventType(t, "d-1"); typ != "issues.opened.ignored" {
-		t.Fatalf("event type = %q, want issues.opened.ignored", typ)
+	if typ := e.eventType(t, "d-1"); typ != "pull_request.opened.ignored" {
+		t.Fatalf("event type = %q, want pull_request.opened.ignored", typ)
 	}
-	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_issues`); n != 0 {
-		t.Fatalf("issue rows = %d, want 0", n)
+	if n := e.rawQueryInt(t, `SELECT COUNT(*) FROM github_pull_requests`); n != 0 {
+		t.Fatalf("PR rows = %d, want 0", n)
 	}
 }
 
@@ -1039,7 +1009,7 @@ func TestUnknownEventRecorded(t *testing.T) {
 func TestOversizedBody413(t *testing.T) {
 	e := newEnv(t)
 	body := bytes.Repeat([]byte("a"), 5<<20+1)
-	rr := deliverBody(t, e.h, "issues", "d-big", body)
+	rr := deliverBody(t, e.h, "pull_request", "d-big", body)
 	if rr.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want 413", rr.Code)
 	}
@@ -1056,7 +1026,7 @@ func TestMountedOnServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}
-	rr := deliver(t, h, "issues", "d-1", "issues_opened.json")
+	rr := deliver(t, h, "pull_request", "d-1", "pull_request_opened_uncorrelated.json")
 	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
 		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
 	}
@@ -1068,7 +1038,7 @@ func TestMountedOnServer(t *testing.T) {
 func TestAppliedAtMarksMappedDeliveries(t *testing.T) {
 	e := newEnv(t)
 
-	rr := deliver(t, e.h, "issues", "d-applied", "issues_opened.json")
+	rr := deliver(t, e.h, "pull_request", "d-applied", "pull_request_opened_uncorrelated.json")
 	if rr.Code != http.StatusOK || ackStatus(t, rr) != "ok" {
 		t.Fatalf("mapped delivery: %d %s", rr.Code, rr.Body.String())
 	}
@@ -1088,10 +1058,10 @@ func TestAppliedAtMarksMappedDeliveries(t *testing.T) {
 		t.Fatalf("nil-apply delivery applied_at set = %d rows, want 1", n)
 	}
 
-	rr = deliverBody(t, e.h, "issues", "d-ignored", []byte(`{
+	rr = deliverBody(t, e.h, "pull_request", "d-ignored", []byte(`{
 		"action": "opened",
 		"repository": {"full_name": "other/repo"},
-		"issue": {"number": 1, "title": "x", "state": "open", "html_url": "u"}
+		"pull_request": {"number": 1, "title": "x", "state": "open", "html_url": "u"}
 	}`))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("ignored delivery: %d %s", rr.Code, rr.Body.String())
@@ -1104,7 +1074,7 @@ func TestAppliedAtMarksMappedDeliveries(t *testing.T) {
 
 func TestHandledEventsMatchesApplyFunc(t *testing.T) {
 	want := map[string]bool{
-		"issues": true, "push": true, "pull_request": true, "deployment_status": true,
+		"push": true, "pull_request": true, "deployment_status": true,
 		"pull_request_review": true, "workflow_run": true, "release": true,
 		"registry_package": true, "merge_group": true, "repository_ruleset": true,
 		"check_run": true, "check_suite": true,

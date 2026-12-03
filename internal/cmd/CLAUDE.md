@@ -24,7 +24,7 @@ tell an adjective from a verb or a view from an action.
 - **L1** — Entity commands are `lode <entity> <verb>`. Entity nouns are
   singular and exactly what the backbone models: `actor`, `approval`, `blob`,
   `channel`, `decision`, `deliverable`, `doc`, `event`, `gate`, `graph`,
-  `inbox`, `milestone`, `project`, `review`, `rule`, `secret`, `skill`, `task`, `token`. No bare
+  `milestone`, `project`, `review`, `rule`, `secret`, `skill`, `task`, `token`. No bare
   top-level command may act on an entity.
 - **L2** — Bare top-level commands act on this machine or this checkout, not
   on an entity. The set is closed: `doctor`, `install`, `uninstall`, `login`,
@@ -73,11 +73,11 @@ tell an adjective from a verb or a view from an action.
   These are permanent API, not compatibility aliases. Adding a fourth requires
   amending WL-REQ-305.
 
-The resulting top-level, twenty-eight commands and four shortcuts:
+The resulting top-level, twenty-seven commands and four shortcuts:
 
 | Class | Commands |
 |---|---|
-| Entities (L1) | `actor`, `approval`, `blob`, `channel`, `decision`, `deliverable`, `doc`, `event`, `gate`, `graph`, `inbox`, `milestone`, `project`, `review`, `rule`, `secret`, `skill`, `task`, `token` |
+| Entities (L1) | `actor`, `approval`, `blob`, `channel`, `decision`, `deliverable`, `doc`, `event`, `gate`, `graph`, `milestone`, `project`, `review`, `rule`, `secret`, `skill`, `task`, `token` |
 | Workflow (L8) | `work` |
 | Cross-entity readers (L7) | `show`, `search`, `diff` |
 | Machine (L2) | `doctor`, `install`, `uninstall`, `login`, `logout` |

@@ -108,7 +108,7 @@ func TestOpenSubjectIsNeverAdmin(t *testing.T) {
 func TestAdminOnlyDenialWording(t *testing.T) {
 	t.Parallel()
 	for _, perm := range []Permission{
-		permProjectAdmin, permActorAdmin, permSkillAdmin, permInboxAdmin, permDocImport,
+		permProjectAdmin, permActorAdmin, permSkillAdmin, permDocImport,
 	} {
 		d := Decide(Request{Subject: userSubject(), Permission: perm})
 		if got := denialMessage(d); got != "admin required" {

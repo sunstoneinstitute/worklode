@@ -25,7 +25,7 @@ those on demand, not up front.
 | Actor | free text | Human, agent, or service account |
 | Lease | numeric | One worktree's claim on one task |
 | Approval | `(entity, id, revision)` | A required sign-off on a doc, task, deliverable or PR; `lode approval decide` settles one |
-| Issue / PullRequest / Artifact / Deployment | `(repo,n)` / numeric | GitHub and delivery facts, correlated to tasks |
+| PullRequest / Artifact / Deployment | `(repo,n)` / numeric | GitHub and delivery facts, correlated to tasks |
 | Event | monotonic id | The append-only log everything else derives from |
 
 Full grammar, plus soft-delete semantics: `references/entities-and-edges.md`.

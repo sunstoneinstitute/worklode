@@ -331,8 +331,8 @@ func TestAddRepoWarnsOnMissingEventSubscription(t *testing.T) {
 	if len(got.Warnings) == 0 {
 		t.Fatal("no warnings; want one naming the unsubscribed events")
 	}
-	if !strings.Contains(got.Warnings[0], "issues") {
-		t.Errorf("warning = %q, want it to name the missing issues event", got.Warnings[0])
+	if !strings.Contains(got.Warnings[0], "deployment_status") {
+		t.Errorf("warning = %q, want it to name the missing deployment_status event", got.Warnings[0])
 	}
 }
 

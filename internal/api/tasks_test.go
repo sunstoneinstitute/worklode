@@ -42,8 +42,7 @@ func mintedPlanTasks(t *testing.T, h http.Handler, token string) []model.Task {
 // taskAboutDoc creates a task directly through the store with AboutDoc set
 // to docID. The API accepts no about_doc creation input yet — only the
 // doc-lifecycle watcher (a later task in this plan) writes it (WL-RULE-179) —
-// so tests exercising the read/filter surface seed it this way, mirroring
-// inbox_import_test.go's direct store.CreateTask use.
+// so tests exercising the read/filter surface seed it this way.
 func taskAboutDoc(t *testing.T, st *store.Store, project, kind string, docID int64) *model.Task {
 	t.Helper()
 	var task *model.Task

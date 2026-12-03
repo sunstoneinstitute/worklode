@@ -289,7 +289,7 @@ func EventPayload(v any) ([]byte, error) {
 
 // AttributeEventToTask sets "task" on the payload of the event being
 // recorded, for the events whose task id does not exist until apply runs:
-// task.created and issue.promoted mint the id from the project counter
+// task.created mints the id from the project counter
 // inside the transaction, after RecordEvent has already marshalled the
 // payload (WL-RULE-179).
 //

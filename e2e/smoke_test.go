@@ -397,45 +397,6 @@ func TestFullChain(t *testing.T) {
 	// 7. Final assertions.
 	assertTimeline(t, ctx, agent, task.ID)
 	assertWebPages(t, srv.URL, task.ID)
-
-	// 8. Inbox flow: issues.opened webhook → promote to a ready task.
-	deliverGitHub(t, srv.URL, "issues", "e2e-issue-1", map[string]any{
-		"action":     "opened",
-		"repository": map[string]any{"full_name": repo},
-		"issue": map[string]any{
-			"number":   7,
-			"title":    "Crash on load",
-			"state":    "open",
-			"html_url": "https://github.com/" + repo + "/issues/7",
-		},
-	})
-	issues, _, err := agent.ListIssues(ctx, "new", "")
-	if err != nil {
-		t.Fatalf("list inbox: %v", err)
-	}
-	if len(issues.Issues) != 1 || issues.Issues[0].Number != 7 {
-		t.Fatalf("inbox = %+v, want the one opened issue #7", issues.Issues)
-	}
-	promoted, _, err := agent.PromoteIssue(ctx, model.PromoteInput{
-		Repo:              repo,
-		Number:            7,
-		Priority:          "medium",
-		Kind:              "bug",
-		AppliesToVersions: []string{"v1.0.0"},
-	})
-	if err != nil {
-		t.Fatalf("promote issue: %v", err)
-	}
-	if promoted.State != "ready" || promoted.Project != "demo" || promoted.Title != "Crash on load" {
-		t.Fatalf("promoted task = %+v, want ready bug in demo titled from the issue", promoted)
-	}
-	pd, _, err := agent.GetTask(ctx, promoted.ID)
-	if err != nil {
-		t.Fatalf("get promoted task: %v", err)
-	}
-	if pd.State != "ready" {
-		t.Fatalf("promoted task state = %q, want ready", pd.State)
-	}
 }
 
 // postRuntimeEvent posts to /api/v1/runtime-events with a bearer token and

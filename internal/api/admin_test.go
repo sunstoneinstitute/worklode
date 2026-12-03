@@ -2,15 +2,9 @@ package api_test
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 func TestCreateAndListProjects(t *testing.T) {
@@ -702,7 +696,7 @@ func TestAdminGatedEndpoints(t *testing.T) {
 		}
 	}
 
-	// Non-admin tokens keep read access and task and inbox endpoints.
+	// Non-admin tokens keep read access and task endpoints.
 	// (workerToken was revoked above by the admin DELETE — mint a new one.)
 	workerToken2, err := st.CreateToken(ctx, "worker", "worker token 2", nil)
 	if err != nil {
@@ -711,38 +705,11 @@ func TestAdminGatedEndpoints(t *testing.T) {
 	for _, ep := range []struct{ method, path string }{
 		{"GET", "/api/v1/projects"},
 		{"GET", "/api/v1/tasks"},
-		{"GET", "/api/v1/inbox"},
 	} {
 		rr := doReq(t, h, ep.method, ep.path, workerToken2, nil)
 		if rr.Code != http.StatusOK {
 			t.Fatalf("non-admin %s %s status = %d, want 200; body %s", ep.method, ep.path, rr.Code, rr.Body.String())
 		}
-	}
-}
-
-// TestImportRouteRequiresAdmin covers the one admin-gated route
-// TestAdminGatedEndpoints cannot fold into its shared gated slice: POST
-// /api/v1/inbox/import needs s.appAuth configured to succeed, which
-// newTestServer's zero-value Config does not provide, so an admin-token call
-// would 503 before ever exercising the admin gate — breaking that test's
-// shared "admin succeeds" loop for every other route in it. This test
-// isolates the assertion that actually matters for the admin gate: a
-// non-admin token must be rejected with 403 before importInbox ever runs,
-// proving the gate is still wired on this route (rather than relying on
-// importInbox's own checks to reject it). It goes through the real mux,
-// unlike inbox_import_test.go's fixtures, which call s.importInbox directly
-// and so never exercise the guard.
-func TestImportRouteRequiresAdmin(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	workerToken := seedActor(t, st, "worker", "agent", "Worker", false)
-
-	rr := doReq(t, h, "POST", "/api/v1/inbox/import", workerToken, map[string]any{"repo": "acme/widgets"})
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("non-admin status = %d, want 403; body %s", rr.Code, rr.Body.String())
-	}
-	if got := decodeMap(t, rr)["error"]; got != "admin required" {
-		t.Fatalf("error = %v, want admin required", got)
 	}
 }
 
@@ -766,94 +733,6 @@ func TestCreateActorAdminFlag(t *testing.T) {
 	}
 	if !a.Admin {
 		t.Fatalf("stored actor admin = false, want true")
-	}
-}
-
-func TestInboxListPromoteDismiss(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	if err := st.AddRepo(context.Background(), "proj", "acme/widgets"); err != nil {
-		t.Fatalf("add repo: %v", err)
-	}
-	seedIssue(t, st, "acme/widgets", 1, "Fix the frobnicator")
-
-	rr := doReq(t, h, "GET", "/api/v1/inbox", token, nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("list inbox status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	var listBody struct {
-		Issues []struct {
-			Repo        string `json:"repo"`
-			Number      int64  `json:"number"`
-			Title       string `json:"title"`
-			TriageState string `json:"triage_state"`
-		} `json:"issues"`
-	}
-	decodeInto(t, rr, &listBody)
-	if len(listBody.Issues) != 1 || listBody.Issues[0].TriageState != "new" {
-		t.Fatalf("issues = %+v", listBody.Issues)
-	}
-
-	rr = doReq(t, h, "GET", "/api/v1/inbox?state=promoted", token, nil)
-	decodeInto(t, rr, &listBody)
-	if len(listBody.Issues) != 0 {
-		t.Fatalf("promoted issues before promote = %+v, want none", listBody.Issues)
-	}
-
-	// Promote without a title: defaults to the issue's title.
-	rr = doReq(t, h, "POST", "/api/v1/inbox/promote", token, map[string]any{
-		"repo": "acme/widgets", "number": 1, "priority": "high", "kind": "bug",
-		"applies_to_versions": []string{"v1.2"},
-	})
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("promote status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	got := decodeMap(t, rr)
-	if got["title"] != "Fix the frobnicator" || got["project"] != "proj" || got["priority"] != "high" {
-		t.Fatalf("promoted task = %v", got)
-	}
-	if got["id"] != "WL-1" {
-		t.Fatalf("promoted task id = %v, want WL-1", got["id"])
-	}
-
-	// A second promote of the same issue fails: no longer 'new'.
-	rr = doReq(t, h, "POST", "/api/v1/inbox/promote", token, map[string]any{
-		"repo": "acme/widgets", "number": 1, "priority": "high", "kind": "bug",
-	})
-	if rr.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("re-promote status = %d, want 422; body %s", rr.Code, rr.Body.String())
-	}
-
-	// Unmapped repo -> 404.
-	seedIssue(t, st, "acme/unmapped", 5, "Orphan issue")
-	rr = doReq(t, h, "POST", "/api/v1/inbox/promote", token, map[string]any{
-		"repo": "acme/unmapped", "number": 5, "priority": "low", "kind": "chore",
-	})
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("promote unmapped repo status = %d, want 404; body %s", rr.Code, rr.Body.String())
-	}
-
-	// Dismiss a fresh issue.
-	seedIssue(t, st, "acme/widgets", 2, "Not worth doing")
-	rr = doReq(t, h, "POST", "/api/v1/inbox/dismiss", token, map[string]any{"repo": "acme/widgets", "number": 2})
-	if rr.Code != http.StatusNoContent {
-		t.Fatalf("dismiss status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	rr = doReq(t, h, "POST", "/api/v1/inbox/dismiss", token, map[string]any{"repo": "acme/widgets", "number": 2})
-	if rr.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("re-dismiss status = %d, want 422; body %s", rr.Code, rr.Body.String())
-	}
-}
-
-func TestInboxPromoteValidation(t *testing.T) {
-	t.Parallel()
-	_, h, token := newTestServer(t)
-	rr := doReq(t, h, "POST", "/api/v1/inbox/promote", token, map[string]any{
-		"repo": "acme/widgets", "number": 1, "priority": "nonsense", "kind": "bug",
-	})
-	if rr.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("bad priority status = %d, want 422", rr.Code)
 	}
 }
 
@@ -884,20 +763,5 @@ func TestGetTaskIncludesLease(t *testing.T) {
 	}
 	if lease["actor_id"] != "alice" || lease["task_id"] != "WL-1" {
 		t.Fatalf("lease = %v", lease)
-	}
-}
-
-// seedIssue inserts a fresh (triage_state='new') inbox issue directly via
-// the store, as a webhook delivery would.
-func seedIssue(t *testing.T, st *store.Store, repo string, number int64, title string) {
-	t.Helper()
-	err := st.Tx(context.Background(), func(tx *sql.Tx) error {
-		return store.UpsertIssue(tx, model.Issue{
-			Repo: repo, Number: number, Title: title, State: "open",
-			URL: "https://github.com/" + repo + "/issues/" + strconv.FormatInt(number, 10),
-		}, time.Time{})
-	})
-	if err != nil {
-		t.Fatalf("seed issue %s#%d: %v", repo, number, err)
 	}
 }

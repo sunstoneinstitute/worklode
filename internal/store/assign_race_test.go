@@ -5,7 +5,31 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
+
+// waitForBlockedBackend blocks until a backend on this test's database is
+// waiting on a lock: the loser transaction is stuck on the winner's
+// uncommitted row. Waiting for that interleaving is what makes a race test
+// deterministic rather than dependent on goroutine timing.
+func waitForBlockedBackend(t *testing.T, s *Store) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		if err := s.db.QueryRow(
+			`SELECT COUNT(*) FROM pg_stat_activity
+			 WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+		).Scan(&n); err != nil {
+			t.Fatalf("poll pg_stat_activity: %v", err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no backend blocked on a lock within 10s")
+}
 
 // TestAssignVsCrewRemovalRace pins the serialisation between assignment and
 // crew removal (WL-374). RemoveParticipant's open-work guard reads tasks

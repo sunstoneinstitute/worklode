@@ -41,7 +41,6 @@ func TestWarnDeprecatedTaskKind(t *testing.T) {
 // cobra tree, so a new command that adds a task-kind --kind flag without
 // updating this list fails loudly instead of silently skipping the warning.
 var taskKindCommands = []string{
-	"lode inbox promote",
 	"lode next",
 	"lode work next",
 	"lode task add",

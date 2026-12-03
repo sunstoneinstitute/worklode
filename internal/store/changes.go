@@ -135,7 +135,7 @@ func taskExists(tx *sql.Tx, taskID string) (bool, error) {
 //
 //	WHERE coalesce(excluded.<col>, '-infinity') >= coalesce(<table>.<col>, '-infinity')
 //
-// clause on DO UPDATE that UpsertCIRun, UpsertIssue and CreateArtifact also
+// clause on DO UPDATE that UpsertCIRun and CreateArtifact also
 // carry. Deliveries arrive out of order — GitHub does not guarantee order,
 // and reconcile replays backlogged .ignored events after newer ones already
 // applied (WL-REQ-297) — so an unconditional upsert lets a stale payload
@@ -229,28 +229,6 @@ func UpsertPR(tx *sql.Tx, pr PullRequest, body string) (*PullRequest, bool, erro
 		return nil, false, err
 	}
 	return row, affected > 0, nil
-}
-
-// ExistingPRNumbers returns the pull-request numbers already stored for repo.
-// See ExistingIssueNumbers for why import needs it.
-func ExistingPRNumbers(tx *sql.Tx, repo string) (map[int64]bool, error) {
-	rows, err := tx.Query(`SELECT number FROM github_pull_requests WHERE repo = $1`, repo)
-	if err != nil {
-		return nil, fmt.Errorf("existing pr numbers for %s: %w", repo, err)
-	}
-	defer rows.Close()
-	out := map[int64]bool{}
-	for rows.Next() {
-		var n int64
-		if err := rows.Scan(&n); err != nil {
-			return nil, fmt.Errorf("scan pr number: %w", err)
-		}
-		out[n] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("existing pr numbers for %s: %w", repo, err)
-	}
-	return out, nil
 }
 
 // prColumns is the SELECT list scanPR expects, in order.

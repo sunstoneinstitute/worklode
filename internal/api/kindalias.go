@@ -11,12 +11,11 @@ import (
 // label and lets initMetrics pre-initialise every series to zero, which is
 // what makes "nothing has sent the alias" readable as a flat zero rather than
 // as no-data.
-var kindAliasSurfaces = []string{"create", "list", "claim_next", "promote", "edit"}
+var kindAliasSurfaces = []string{"create", "list", "claim_next", "edit"}
 
 // normalizeTaskKind applies ns.DeprecatedTaskKinds to a caller-supplied kind
 // and counts the alias use. Normalising in the handler rather than the CLI is
-// deliberate: the web form, the plugin and `lode inbox import` all reach the
-// same gate. surface must be one of kindAliasSurfaces.
+// deliberate: the web form and the plugin reach the same gate. surface must be one of kindAliasSurfaces.
 func (s *server) normalizeTaskKind(kind, surface string) string {
 	current, aliased := ns.NormalizeTaskKind(kind)
 	if !aliased {

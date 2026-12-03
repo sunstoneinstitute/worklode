@@ -113,16 +113,6 @@ outright once it is fixed over annotating it as resolved.
   form.
 - `[P2]` **PR closed without merge**: release the lease and surface the task on the
   board (today it stays `in_review`; `lode task rework` is the manual path).
-- `[P2]` **Bulk inbox dismiss**: `lode inbox dismiss` takes one issue at a time, which
-  does not scale to `lode inbox import --state all` on a mature repo — WL-SPEC-80
-  keeps the import default narrow for this reason.
-- `[P4]` **e2e coverage for the inbox verbs**: `lode inbox import` and `lode inbox link`
-  are tested per layer but never through CLI → API → store. `link` is the cheap
-  one to add (no fake GitHub needed) and covers the seam the unit tests split.
-- `[P4]` **Split the inbox handlers out of `internal/api/admin.go`**: the file is 977
-  lines across projects, actors/tokens, inbox, and the board. The inbox section
-  alone is ~233 lines, and `internal/api/inbox_import.go` already exists as the
-  sibling to move them next to.
 - `[P4]` **Unmodelled billing dimensions**: `service_tier` (batch is half price) and
   server-side tool use (`web_search_requests`, billed per request) are both
   present in the transcript's `usage` block and both ignored. Claude Code runs

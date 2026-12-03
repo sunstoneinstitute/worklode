@@ -159,10 +159,6 @@ const (
 	// can gate it independently of the three reads it currently mirrors.
 	permSearchRead Permission = "search.read"
 
-	permInboxRead   Permission = "inbox.read"
-	permInboxTriage Permission = "inbox.triage"
-	permInboxAdmin  Permission = "inbox.admin"
-
 	permRuntimeWrite Permission = "runtime.write"
 
 	// permArtifactProbe covers the prober's two bearer-API routes (WL-RULE-121):
@@ -346,10 +342,6 @@ var grants = map[Permission][]Role{
 	// permission over three subject kinds is only honest while all three
 	// reads are granted identically (WL-REQ-261).
 	permSearchRead: {RoleUser, RoleAdmin},
-
-	permInboxRead:   {RoleUser, RoleAdmin},
-	permInboxTriage: {RoleUser, RoleAdmin},
-	permInboxAdmin:  {RoleAdmin},
 
 	permRuntimeWrite: {RoleUser, RoleAdmin},
 

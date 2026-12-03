@@ -81,7 +81,6 @@ func TestAPIDeniesWithoutPermission(t *testing.T) {
 		{"POST", "/api/v1/actors/worker/tokens"},
 		{"DELETE", "/api/v1/tokens"},
 		{"POST", "/api/v1/skills/sync"},
-		{"POST", "/api/v1/inbox/import"},
 	} {
 		t.Run("denied "+tt.method+" "+tt.path, func(t *testing.T) {
 			rr := doReq(t, h, tt.method, tt.path, workerToken, map[string]any{})
@@ -98,7 +97,6 @@ func TestAPIDeniesWithoutPermission(t *testing.T) {
 	for _, tt := range []struct{ method, path string }{
 		{"GET", "/api/v1/tasks"},
 		{"GET", "/api/v1/projects"},
-		{"GET", "/api/v1/inbox"},
 		{"GET", "/api/v1/projects/proj/deliverables"},
 	} {
 		t.Run("allowed "+tt.method+" "+tt.path, func(t *testing.T) {

@@ -115,10 +115,9 @@ func taskIDs(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Comp
 
 // taskIDAt completes a task id at argument position n (0-based). Which
 // position holds the id is a property of the command being wired, not of the
-// lookup: `lode task attach <task-id> <file>...` takes it first,
-// `lode inbox link <repo> <number> <task-id>` third. Any other position falls
-// through to the shell's own default, so wiring an id argument never takes
-// away the filename completion the arguments after it already had.
+// lookup: `lode task attach <task-id> <file>...` takes it first. Any other
+// position falls through to the shell's own default, so wiring an id argument
+// never takes away the filename completion the arguments after it already had.
 func taskIDAt(n int) func(*cobra.Command, []string, string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	return func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 		if len(args) != n {
