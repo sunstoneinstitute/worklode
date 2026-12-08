@@ -41,8 +41,10 @@ supersede`. Touch a spec only to change its arrangement (`lode rule arrange`,
 `lode rule unarrange`). A plan's `covers` names rule refs. `lode doc add` and
 `lode doc edit` still create plans and specs; the `lode:writing-docs` skill
 covers both.
-`docs/follow-ups.md` holds known non-blocking gaps — check it before filing
-something as new.
+**Never add a gap to `docs/follow-ups.md`.** It is the frozen v1 backlog: read
+it to avoid filing a duplicate, but file a new gap as a Worklode task marked as
+a follow-up (`lode task add --follow-up-to <task>`), or fix it in the task you
+are on. The `filing-follow-ups` skill says which.
 
 ## Where the rest of the guidance lives
 
