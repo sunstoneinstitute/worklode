@@ -235,6 +235,11 @@ const (
 	// from an ordinary one — it replaces org-wide named graphs wholesale, and
 	// it spends GitHub App API calls across every repo the org has mapped.
 	permDeriveRun Permission = "derive.run"
+	// permRefRename covers POST /api/v1/refs/rename (WL-REQ-1945): giving a
+	// doc, rule, task, milestone or deliverable a new ref and rewriting every
+	// citation of the old one. Every working actor, like doc and task
+	// writes: the rename is reversible and the old ref keeps resolving.
+	permRefRename Permission = "ref.rename"
 
 	// permApprovalDecide covers deciding an approval (WL-REQ-1608): POST
 	// /approvals/{id}/decide (session-only) and POST
@@ -384,6 +389,7 @@ var grants = map[Permission][]Role{
 	// derivers is admin-only — see permDeriveRun.
 	permOverviewRead: {RoleUser, RoleAdmin},
 	permDeriveRun:    {RoleAdmin},
+	permRefRename:    {RoleUser, RoleAdmin},
 
 	// Every authenticated actor, because who may decide a *given* approval is
 	// not a role question: WL-REQ-124 gates it on the approval's own

@@ -332,6 +332,7 @@ func runMilestoneShow(cmd *cobra.Command, id string) error {
 	if err != nil {
 		return err
 	}
+	cli.RenamedNotice(cmd.ErrOrStderr(), id, d.ID)
 	if jsonOut(cmd) {
 		printRaw(cmd, raw)
 		return nil
@@ -371,6 +372,7 @@ func runDeliverableShow(cmd *cobra.Command, id string) error {
 	if err != nil {
 		return err
 	}
+	cli.RenamedNotice(cmd.ErrOrStderr(), id, d.ID)
 	if jsonOut(cmd) {
 		printRaw(cmd, raw)
 		return nil
@@ -399,6 +401,7 @@ func runRuleShow(cmd *cobra.Command, ref string, version int, versionSet, inline
 	if err != nil {
 		return err
 	}
+	cli.RenamedNotice(cmd.ErrOrStderr(), ref, rule.Ref)
 	if jsonOut(cmd) {
 		printRaw(cmd, raw)
 		return nil

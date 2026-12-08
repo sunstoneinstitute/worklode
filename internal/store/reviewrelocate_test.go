@@ -176,7 +176,7 @@ func TestBodyWriteRelocates(t *testing.T) {
 // storeSpecTemplate settles the text a writer above it relocates to, and
 // insertRule creates version 1, which no thread can name yet.
 var bodyWriters = map[string]bool{
-	"updateDocBodyPinned": true, "publishPatch": true, "AcceptRevision": true, "normalizeDoc": true,
+	"updateDocBodyPinned": true, "publishPatch": true, "AcceptRevision": true, "writeDocText": true,
 	"reviseRule": true, "bumpRuleVersion": true, "storeSpecTemplate": true, "insertRule": true,
 }
 

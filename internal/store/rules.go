@@ -487,6 +487,11 @@ func (s *Store) GetRule(ctx context.Context, projectKey string, number int64) (*
 	).Scan(&c.ID, &c.Project, &c.ProjectKey, &c.Number, &c.Kind, &c.Status, &c.Version, &c.Change,
 		&c.Heading, &c.Body, &c.ConceptIRI, &owner, &tagsRaw, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
+		if to, ok := s.renamedTo(ctx, "rule", designdoc.FormatRuleRef(projectKey, number, "")); ok {
+			if rr, ok := designdoc.ParseRuleRef(to); ok {
+				return s.GetRule(ctx, rr.Key, rr.Number)
+			}
+		}
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -915,6 +920,11 @@ func RuleIDByRef(tx *sql.Tx, projectKey string, number int64) (int64, error) {
 		`SELECT c.id FROM rules c JOIN projects p ON p.id = c.project_id
 		  WHERE p.key = $1 AND c.number = $2`, projectKey, number).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
+		if kind, to, ok, aerr := aliasTarget(tx, designdoc.FormatRuleRef(projectKey, number, "")); aerr != nil {
+			return 0, aerr
+		} else if ok && kind == "rule" {
+			return strconv.ParseInt(to, 10, 64)
+		}
 		return 0, fmt.Errorf("rule %s: %w", designdoc.FormatRuleRef(projectKey, number, ""), ErrNotFound)
 	}
 	if err != nil {

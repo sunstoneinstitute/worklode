@@ -18,7 +18,7 @@ func newDeliverableCmd() *cobra.Command {
 		Use:   "deliverable",
 		Short: "Deliverables: a project's declared, checkable outputs",
 	}
-	cmd.AddCommand(newDeliverableListCmd(), newDeliverableAddCmd(), newDeliverableReportCmd())
+	cmd.AddCommand(newDeliverableListCmd(), newDeliverableAddCmd(), newDeliverableReportCmd(), newRenameCmd("deliverable"))
 	return cmd
 }
 

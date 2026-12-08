@@ -144,7 +144,7 @@ func resolveHit(tx *sql.Tx, project, key string, h inlineref.Hit, prior *priorRe
 	if h.Infix == "" {
 		var id string
 		err := tx.QueryRow(`SELECT id FROM tasks WHERE id = $1`, hitRef(h, key)).Scan(&id)
-		return found("task", id, err)
+		return foundOrAlias(tx, "task", hitRef(h, key), id, err)
 	}
 	switch target, _ := refkind.Lookup(h.Infix); target {
 	case refkind.Rule:
@@ -156,11 +156,11 @@ func resolveHit(tx *sql.Tx, project, key string, h inlineref.Hit, prior *priorRe
 	case refkind.Milestone:
 		var id string
 		err := tx.QueryRow(`SELECT id FROM milestones WHERE id = $1`, hitRef(h, key)).Scan(&id)
-		return found("milestone", id, err)
+		return foundOrAlias(tx, "milestone", hitRef(h, key), id, err)
 	case refkind.Deliverable:
 		var id string
 		err := tx.QueryRow(`SELECT id FROM deliverables WHERE id = $1`, hitRef(h, key)).Scan(&id)
-		return found("deliverable", id, err)
+		return foundOrAlias(tx, "deliverable", hitRef(h, key), id, err)
 	}
 	docID, k, ok, err := hitDoc(tx, project, key, h)
 	if err != nil || !ok {
@@ -742,6 +742,13 @@ func normalizeRuleNode(tx *sql.Tx, n *normalizer, id string, eventID int64, b *s
 // normalization, and every spec arranging it moves to that version
 // (WL-REQ-1298, WL-REQ-1855).
 func normalizeRule(tx *sql.Tx, project string, ruleID int64, heading, body string, eventID int64) error {
+	return writeRuleText(tx, project, ruleID, heading, body, eventID, true)
+}
+
+// writeRuleText is normalizeRule with the pure-normalization check optional:
+// a rename (WL-REQ-1947) also rewrites literal citations, which derive's
+// verifier refuses, and checks its own rewrite instead.
+func writeRuleText(tx *sql.Tx, project string, ruleID int64, heading, body string, eventID int64, verify bool) error {
 	var status, oldHeading, oldBody string
 	var oldVersion int
 	if err := tx.QueryRow(
@@ -765,17 +772,19 @@ func normalizeRule(tx *sql.Tx, project string, ruleID int64, heading, body strin
 			return err
 		}
 		id := strconv.FormatInt(ruleID, 10)
-		if err := n.field("rule", id, "heading", &oldVersion, oldHeading); err != nil {
-			return err
-		}
-		if err := n.verify(ref, "heading", oldHeading, heading); err != nil {
-			return err
-		}
-		if err := n.field("rule", id, "body", &oldVersion, oldBody); err != nil {
-			return err
-		}
-		if err := n.verify(ref, "body", oldBody, body); err != nil {
-			return err
+		if verify {
+			if err := n.field("rule", id, "heading", &oldVersion, oldHeading); err != nil {
+				return err
+			}
+			if err := n.verify(ref, "heading", oldHeading, heading); err != nil {
+				return err
+			}
+			if err := n.field("rule", id, "body", &oldVersion, oldBody); err != nil {
+				return err
+			}
+			if err := n.verify(ref, "body", oldBody, body); err != nil {
+				return err
+			}
 		}
 		if version, err = bumpRuleVersion(tx, ruleID, heading, body, "normalize", eventID); err != nil {
 			return err
@@ -826,8 +835,17 @@ func normalizeDoc(tx *sql.Tx, now time.Time, n *normalizer, id string, eventID i
 	if err != nil {
 		return err
 	}
+	lineDiff(b, ref+" title", title, newTitle)
+	lineDiff(b, ref+" body", body, newBody)
+	return writeDocText(tx, now, n, docID, kind, status, ref, title, body, newTitle, newBody, eventID, true)
+}
+
+// writeDocText writes a doc's rewritten title and body: a plan or draft in
+// place, an accepted doc as a normalize version (WL-REQ-1855). verify is
+// normalizeDoc's pure-normalization check, which a rename skips
+// (WL-REQ-1947).
+func writeDocText(tx *sql.Tx, now time.Time, n *normalizer, docID int64, kind, status, ref, title, body, newTitle, newBody string, eventID int64, verify bool) error {
 	if newTitle != title {
-		lineDiff(b, ref+" title", title, newTitle)
 		t := model.Markdown(newTitle)
 		if _, err := SetDocColumns(tx, now, docID, model.DocColumnsInput{Title: &t}, eventID); err != nil {
 			return err
@@ -836,7 +854,6 @@ func normalizeDoc(tx *sql.Tx, now time.Time, n *normalizer, id string, eventID i
 	if newBody == body {
 		return nil
 	}
-	lineDiff(b, ref+" body", body, newBody)
 	switch {
 	case kind == "plan" || status == "draft":
 		// UpdateDocBody takes a spec's editable form: the template with its
@@ -848,8 +865,10 @@ func normalizeDoc(tx *sql.Tx, now time.Time, n *normalizer, id string, eventID i
 		_, err = UpdateDocBody(tx, now, docID, renderBody(newBody, texts[docID]), 0, eventID)
 		return err
 	case status == "accepted":
-		if err := n.verify(ref, "body", body, newBody); err != nil {
-			return err
+		if verify {
+			if err := n.verify(ref, "body", body, newBody); err != nil {
+				return err
+			}
 		}
 		next, err := bumpDocVersion(tx, docID, "normalize")
 		if err != nil {

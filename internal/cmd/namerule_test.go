@@ -66,6 +66,7 @@ var l3DomainActions = map[string]bool{
 	"comment":   true, // lode review comment: open or reply to a thread (WL-REQ-1775)
 	"approve":   true, // lode review approve: a round with verdict approved (WL-REQ-1775)
 	"wait":      true, // lode review wait: long-poll a review's events (WL-REQ-1775)
+	"rename":    true, // lode <kind> rename: give a node a new ref (WL-REQ-1945)
 }
 
 // nounViews is the noun-subcommand table of WL-REQ-308, transcribed by full

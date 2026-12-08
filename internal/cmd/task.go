@@ -75,6 +75,7 @@ func newTaskCmd() *cobra.Command {
 		newTaskDetachCmd(),
 		newTaskInstructCmd(),
 		newDeriveCmd("task"),
+		newRenameCmd("task"),
 		newTaskEscalateCmd(),
 		newTaskGapCmd(),
 		newTaskFixCmd(),
@@ -539,6 +540,7 @@ func runTaskShow(cmd *cobra.Command, arg string, usage bool) error {
 	if err != nil {
 		return err
 	}
+	cli.RenamedNotice(cmd.ErrOrStderr(), id, t.ID)
 	if !usage {
 		if jsonOut(cmd) {
 			printRaw(cmd, raw)
