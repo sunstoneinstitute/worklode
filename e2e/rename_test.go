@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -61,11 +62,23 @@ func TestTaskRenameEndToEnd(t *testing.T) {
 	t.Setenv("LODE_SERVER", srv.URL)
 	t.Setenv("LODE_TOKEN", bootstrapToken)
 
-	out, err := runLodeCLI(t, "task", "rename", task.ID, "RN-40")
+	// --json explicitly: runLodeCLI reuses one root command, so a flag an
+	// earlier test set would otherwise decide the output format.
+	out, err := runLodeCLI(t, "task", "rename", task.ID, "RN-40", "--json")
 	if err != nil {
 		t.Fatalf("task rename: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "Renamed task "+task.ID+" → RN-40") || !strings.Contains(out, "notes.md") {
+	var res struct {
+		Result model.RefRenameResult `json:"result"`
+		Files  []struct {
+			Path string `json:"path"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("decode %q: %v", out, err)
+	}
+	if len(res.Result.Renames) != 1 || res.Result.Renames[0].From != task.ID || res.Result.Renames[0].To != "RN-40" ||
+		len(res.Files) != 1 || res.Files[0].Path != "notes.md" {
 		t.Errorf("output = %q", out)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "notes.md")); string(b) != "See RN-40.\n" {
