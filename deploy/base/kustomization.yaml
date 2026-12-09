@@ -91,5 +91,5 @@ configMapGenerator:
       - migrations/0135_drop-github-issues.down.sql
       - migrations/0136_drop-runtime-events-and-deployments.up.sql
       - migrations/0136_drop-runtime-events-and-deployments.down.sql
-      - migrations/NEW-ref-rename.up.sql
-      - migrations/NEW-ref-rename.down.sql
+      - migrations/0137_ref-rename.up.sql
+      - migrations/0137_ref-rename.down.sql
