@@ -138,9 +138,10 @@ func TestMCPProjectTools(t *testing.T) {
 	body := scrapeMetrics(t, admin)
 	for _, want := range []string{
 		`worklode_mcp_tool_calls_total{outcome="confirm_project",tool="project_use"} 1`,
-		`worklode_mcp_tool_calls_total{outcome="ok",tool="file"} 2`,
+		`worklode_mcp_tool_calls_total{outcome="ok",tool="file"} 3`,
 		`worklode_mcp_tool_calls_total{outcome="ok",tool="decision_resolve"} 2`,
 		`worklode_mcp_tool_calls_total{outcome="ok",tool="approval_decide"} 2`,
+		`worklode_mcp_tool_calls_total{outcome="ok",tool="rename"} 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics missing %s", want)
@@ -253,5 +254,19 @@ func mcpJourney(t *testing.T, call func(string, map[string]any) *sdk.CallToolRes
 	reviewer(map[string]any{"id": id, "verdict": "approve", "confirmed": true})
 	if awaiting() {
 		t.Fatal("confirmed approval_decide left the approval awaiting")
+	}
+
+	// rename moves the bug to a new id, rewrites a task citing it, and the
+	// old id still resolves (WL-REQ-1945).
+	out = first(ok("file", map[string]any{"project": h, "what": "bug", "title": "Follows the crash", "body": "After " + bug + "."}))
+	cites := strings.TrimRight(strings.Fields(out)[1], ":,")
+	if out = first(ok("rename", map[string]any{"project": h, "ref": bug, "to": "WL-900"})); !strings.HasPrefix(out, "Renamed "+bug+" to WL-900") {
+		t.Fatalf("rename = %q", out)
+	}
+	if got, _, err := api.GetTask(ctx, cites); err != nil || !strings.Contains(string(got.Body), "After WL-900.") {
+		t.Fatalf("citing task = %q, %v", got.Body, err)
+	}
+	if out := first(ok("show", map[string]any{"project": h, "ref": bug})); !strings.Contains(out, "WL-900") {
+		t.Fatalf("show %s after rename = %q", bug, out)
 	}
 }
