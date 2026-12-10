@@ -205,6 +205,9 @@ func (s *Store) GetMilestone(ctx context.Context, id string) (*model.MilestoneDe
 	m, err := scanMilestone(s.db.QueryRowContext(ctx,
 		`SELECT `+milestoneColumns+` FROM milestones WHERE id = $1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
+		if to, ok := s.renamedTo(ctx, "milestone", id); ok {
+			return s.GetMilestone(ctx, to)
+		}
 		return nil, ErrNotFound
 	}
 	if err != nil {

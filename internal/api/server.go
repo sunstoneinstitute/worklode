@@ -561,6 +561,9 @@ type server struct {
 	// and diffs write nothing and count nothing.
 	refsDerived    *prometheus.CounterVec
 	refsNormalized *prometheus.CounterVec
+	// refRenames counts `lode <kind> rename` requests (WL-REQ-1945), by
+	// kind and outcome; a dry run is not counted.
+	refRenames *prometheus.CounterVec
 
 	// approvalDecisions counts decisions submitted to the web and API decide
 	// routes, by decision and outcome; see observeApprovalDecision. The session refusal in front of the route is
@@ -1030,6 +1033,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/locks/{kind}/{id}/unlock", s.unlockBody)
 	r.api("POST /api/v1/projects/{id}/rules/supersede", s.supersedeRules)
 	r.api("POST /api/v1/projects/{id}/refs/derive", s.deriveRefs)
+	r.api("POST /api/v1/refs/rename", s.renameRef)
 	r.api("GET /api/v1/projects/{id}/refs/stats", s.refStats)
 	r.api("GET /api/v1/projects/{id}/terms", s.listTerms)
 	r.api("PUT /api/v1/docs/{id}/body", s.updateDocBody)
@@ -1804,6 +1808,7 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 		errors.Is(err, store.ErrBlocked),
 		errors.Is(err, store.ErrRepoTaken),
 		errors.Is(err, store.ErrKeyTaken),
+		errors.Is(err, store.ErrRefTaken),
 		errors.Is(err, store.ErrEdgeExists),
 		errors.Is(err, store.ErrDocExists),
 		errors.Is(err, store.ErrRevisionExists),

@@ -263,6 +263,9 @@ func (s *Store) GetDeliverable(ctx context.Context, id string) (*model.Deliverab
 	d, err := scanDeliverable(s.db.QueryRowContext(ctx,
 		`SELECT `+deliverableSelect+` `+deliverableFrom+` WHERE id = $1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
+		if to, ok := s.renamedTo(ctx, "deliverable", id); ok {
+			return s.GetDeliverable(ctx, to)
+		}
 		return nil, ErrNotFound
 	}
 	if err != nil {

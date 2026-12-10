@@ -104,6 +104,11 @@ var (
 	// closed: the reviews_open_doc and reviews_open_task partial unique
 	// indexes (WL-REQ-1322).
 	ErrReviewOpen = errors.New("subject already has an open review")
+	// ErrRefTaken means a rename's new ref is held by a node or reserved by
+	// an earlier rename: the primary keys of tasks, milestones and
+	// deliverables, rules_project_id_number_key, docs_project_kind_number
+	// and ref_aliases_pkey (WL-REQ-1945, WL-RULE-1946).
+	ErrRefTaken = errors.New("ref already taken")
 )
 
 // FieldError is an ErrInvalidInput that names the one request field at

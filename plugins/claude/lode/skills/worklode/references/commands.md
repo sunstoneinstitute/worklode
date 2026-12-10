@@ -44,6 +44,8 @@ Shortcuts: `lode board` runs `lode task board`; `lode next` runs `lode work next
 - `lode deliverable add` — Declare a deliverable on a project
   Flags: --artifact, --description, --milestone, --url
 - `lode deliverable list` — List a project's deliverables
+- `lode deliverable rename` — Give a deliverable a new ref and rewrite every citation of the old one
+  Flags: --dry-run, --no-files, --project, --rewrite-main, --rewrite-prs, --yes
 - `lode deliverable report` — Report a deliverable's state as a person (published, updated, deprecated, removed, failed)
   Flags: --note
 
@@ -75,6 +77,8 @@ Flags: --from, --to
 - `lode doc progress` — How much of each spec in a project exists, and what moves it next
   Flags: --project, --repo
 - `lode doc referrers` — List the open work pointing at one section of a document
+- `lode doc rename` — Give a doc a new ref and rewrite every citation of the old one
+  Flags: --dry-run, --no-files, --project, --rewrite-main, --rewrite-prs, --yes
 - `lode doc resolve` — Re-resolve every plan's unresolved covers entries to rules
 - `lode doc reviewers` — Show a document's assigned reviewer set
 - `lode doc revise` — Open, update, land, or discard a document's candidate revision
@@ -144,6 +148,8 @@ Flags: --server
 - `lode milestone detach` — Detach a deliverable from its milestone
 - `lode milestone list` — List a project's milestones, in position order
   Flags: --project, --repo
+- `lode milestone rename` — Give a milestone a new ref and rewrite every citation of the old one
+  Flags: --dry-run, --no-files, --project, --rewrite-main, --rewrite-prs, --yes
 
 ## `lode project` — Manage projects and their repos
 
@@ -221,6 +227,8 @@ Flags: --server
   Flags: --project, --repo
 - `lode rule list` — List rules, or one document's rules in arrangement order
   Flags: --doc, --project, --repo, --status
+- `lode rule rename` — Give a rule a new ref and rewrite every citation of the old one
+  Flags: --dry-run, --no-files, --project, --rewrite-main, --rewrite-prs, --yes
 - `lode rule set` — Set a rule's kind, concept IRI, owner or tags
   Flags: --concept, --kind
 - `lode rule set owner` — Set a rule's owner; "" clears it
@@ -315,6 +323,8 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
 - `lode task reconcile` — Repair what webhook ingestion missed
   Flags: --dry-run, --repo, --since, --task
 - `lode task release` — Release the caller's lease on a task, returning it to ready
+- `lode task rename` — Give a task a new ref and rewrite every citation of the old one
+  Flags: --dry-run, --no-files, --project, --rewrite-main, --rewrite-prs, --yes
 - `lode task renew` — Extend the caller's lease on a task
   Flags: --ttl
 - `lode task reopen` — Reopen a delivered, completed or abandoned task (merged|deployed_dev|deployed_prod|released|completed|abandoned -> ready; a fresh claim is then required)

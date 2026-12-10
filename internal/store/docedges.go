@@ -844,6 +844,16 @@ func docIDByShorthand(q rowQuerier, sh designdoc.Shorthand) (int64, error) {
 		`SELECT d.id FROM docs d JOIN projects p ON p.id = d.project_id
 		  WHERE p.key = $1 AND `+match+`
 		  ORDER BY (d.deleted_at IS NULL) DESC, d.id LIMIT 1`, args...).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) && sh.Type != "ADR" {
+		// A renamed doc's old ref resolves to it (WL-RULE-1946).
+		kind, to, ok, aerr := aliasTarget(q, fmt.Sprintf("%s-%s-%d", sh.Key, sh.Type, sh.Number))
+		if aerr != nil {
+			return 0, aerr
+		}
+		if ok && kind == "doc" {
+			return strconv.ParseInt(to, 10, 64)
+		}
+	}
 	return id, err
 }
 

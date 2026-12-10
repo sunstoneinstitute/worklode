@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -109,6 +110,12 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Name: "worklode_refs_normalized_total",
 		Help: "Nodes whose text derive rewrote into plain reference form (WL-REQ-1861), by kind.",
 	}, []string{"kind"})
+	s.refRenames = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_ref_renames_total",
+		Help: "Refs renamed by lode <kind> rename (WL-REQ-1945), by kind (" +
+			strings.Join(refRenameKinds, ", ") + ") and outcome (" + strings.Join(refRenameOutcomes, ", ") +
+			"). Dry runs are not counted.",
+	}, []string{"kind", "outcome"})
 	s.authzDecisions = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_authz_decisions_total",
 		Help: "Authorization decisions, by permission and outcome (allow, deny). A deny rate above zero on a permission nobody should be attempting is the signal worth alerting on.",
@@ -365,7 +372,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// built here rather than in NewServer: this is where the registerer is.
 	s.mdcache = mdrender.NewCache(reg)
 	reg.MustRegister(s.requests, s.durations, s.syncRuns, s.syncDuration, s.syncItems, s.assignments,
-		s.cockpitProjections, s.cockpitRootCauseCalls, s.navigations, s.homeRenders, s.spaRequests, s.inboxRenders, s.formSubmissions, s.progressWrites, s.progressFragmentRenders, s.taskTokens, s.authzDecisions, s.apiSessionRequests, s.refsDerived, s.refsNormalized,
+		s.cockpitProjections, s.cockpitRootCauseCalls, s.navigations, s.homeRenders, s.spaRequests, s.inboxRenders, s.formSubmissions, s.progressWrites, s.progressFragmentRenders, s.taskTokens, s.authzDecisions, s.apiSessionRequests, s.refsDerived, s.refsNormalized, s.refRenames,
 		s.approvalDecisions, s.approvalActs, s.approvalRequirements, s.approvalFlowApplies,
 		s.crewChanges,
 		s.milestoneChanges,
@@ -412,6 +419,11 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}
 	for _, outcome := range apiSessionRequestOutcomes {
 		s.apiSessionRequests.WithLabelValues(outcome)
+	}
+	for _, kind := range refRenameKinds {
+		for _, outcome := range refRenameOutcomes {
+			s.refRenames.WithLabelValues(kind, outcome)
+		}
 	}
 	for _, kind := range refsDeriveKinds {
 		s.refsNormalized.WithLabelValues(kind)
@@ -1712,6 +1724,8 @@ func (s *server) observeBriefReview(outcome string) {
 var (
 	refsDeriveKinds    = []string{"doc", "task", "rule"}
 	refsDeriveOutcomes = []string{"changed", "unchanged", "error"}
+	refRenameKinds     = []string{"doc", "rule", "task", "milestone", "deliverable"}
+	refRenameOutcomes  = []string{"renamed", "refused", "error"}
 )
 
 // observeRefsDerived records one node of a derive run (WL-REQ-1861). A run
@@ -1776,4 +1790,14 @@ func (m *retentionMetrics) failed() {
 		return
 	}
 	m.errors.Inc()
+}
+
+// observeRefRename records one rename request (WL-REQ-1945). kind is the
+// kind the caller named, bounded by refRenameKinds; refused is a 4xx store
+// error, error anything else.
+func (s *server) observeRefRename(kind model.NodeKind, outcome string) {
+	if s.refRenames == nil || !slices.Contains(refRenameKinds, string(kind)) {
+		return
+	}
+	s.refRenames.WithLabelValues(string(kind), outcome).Inc()
 }
