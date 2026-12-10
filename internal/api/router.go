@@ -363,7 +363,9 @@ var routeGuards = map[string]routeGuard{
 	// rules in bulk: the permission `lode doc edit` needs (WL-REQ-1860).
 	"POST /api/v1/projects/{id}/refs/derive": guardedAny(permDocWrite),
 	"GET /api/v1/projects/{id}/refs/stats":   guardedAny(permDocRead),
-	"GET /api/v1/projects/{id}/terms":        guardedAny(permDocRead),
+	// Renaming a ref spans projects, so it is not project-scoped (WL-REQ-1945).
+	"POST /api/v1/refs/rename":        guarded(permRefRename),
+	"GET /api/v1/projects/{id}/terms": guardedAny(permDocRead),
 	// The body editor's lock (WL-REQ-1868): permDocWrite here, and the
 	// handler also checks permTaskWrite for a task. guarded, not guardedAny:
 	// agents take no lock.

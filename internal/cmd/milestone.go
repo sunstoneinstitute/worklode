@@ -19,6 +19,7 @@ func newMilestoneCmd() *cobra.Command {
 	cmd.AddCommand(newMilestoneAttachCmd())
 	cmd.AddCommand(newMilestoneDetachCmd())
 	cmd.AddCommand(newMilestoneDeleteCmd())
+	cmd.AddCommand(newRenameCmd("milestone"))
 	return cmd
 }
 

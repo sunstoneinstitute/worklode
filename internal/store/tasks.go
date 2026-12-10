@@ -945,6 +945,9 @@ func (s *Store) GetTask(ctx context.Context, id string) (*model.Task, error) {
 		`SELECT `+taskColumns+` FROM tasks WHERE id = $1`, id)
 	t, err := scanTask(row)
 	if errors.Is(err, sql.ErrNoRows) {
+		if to, ok := s.renamedTo(ctx, "task", id); ok {
+			return s.GetTask(ctx, to)
+		}
 		return nil, ErrNotFound
 	}
 	if err != nil {

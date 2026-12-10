@@ -7,7 +7,8 @@ import (
 	"testing"
 )
 
-// wantTools is the WL-REQ-1824 tool table, transcribed. A tool added or
+// wantTools is the WL-REQ-1824 tool table, transcribed, with the rename
+// tool WL-REQ-1945 adds to it. A tool added or
 // dropped without changing that rule fails TestToolsListMatchesTable.
 var wantTools = []string{
 	"project_list", "project_resolve", "project_use",
@@ -16,6 +17,7 @@ var wantTools = []string{
 	"task_list", "task_add", "task_update", "task_set_state",
 	"doc_list", "doc_add", "doc_edit", "doc_transition",
 	"rule_list", "rule_add", "rule_edit", "rule_link", "rule_supersede",
+	"rename",
 	"doc_reviewers", "approval_request", "approval_list", "approval_add", "approval_decide",
 	"decision_list", "decision_show", "decision_add", "decision_resolve",
 }

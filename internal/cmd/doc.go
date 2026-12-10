@@ -97,6 +97,7 @@ func newDocCmd() *cobra.Command {
 		newDocReviewersCmd(),
 		newDocSetCmd(),
 		newDeriveCmd("doc"),
+		newRenameCmd("doc"),
 	)
 	return cmd
 }

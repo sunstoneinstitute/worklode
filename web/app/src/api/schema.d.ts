@@ -5188,6 +5188,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/refs/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a doc, rule, task, milestone or deliverable a new ref and rewrite every citation of the old one */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["RefRenameInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RefRenameResult"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/branch-rules": {
         parameters: {
             query?: never;
@@ -10991,6 +11067,28 @@ export interface components {
         RefDeriveReport: {
             next?: string;
             nodes?: components["schemas"]["RefDeriveNode"][] | null;
+        };
+        RefRename: {
+            from?: string;
+            kind?: string;
+            to?: string;
+        };
+        RefRenameInput: {
+            dry_run?: boolean;
+            from?: string;
+            kind?: string;
+            project?: string;
+            to?: string;
+        };
+        RefRenameResult: {
+            dry_run?: boolean;
+            renames?: components["schemas"]["RefRename"][] | null;
+            rewrites?: components["schemas"]["RefRewrite"][] | null;
+        };
+        RefRewrite: {
+            citations?: number;
+            field?: string;
+            where?: string;
         };
         RefStats: {
             rows?: components["schemas"]["RefStatsRow"][] | null;

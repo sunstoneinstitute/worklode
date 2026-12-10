@@ -175,7 +175,7 @@ func (s *server) refShortcut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if t, err := s.st.GetTask(r.Context(), ref); err == nil {
-		target := "/tasks/" + url.PathEscape(ref)
+		target := "/tasks/" + url.PathEscape(t.ID) // t.ID, not ref: a renamed id redirects (WL-RULE-1946)
 		if p, err := s.st.GetProject(r.Context(), t.Project); err == nil {
 			if u := taskCanonicalURL(t, p.Key); u != "" {
 				target = u

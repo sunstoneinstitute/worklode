@@ -45,6 +45,7 @@ func New(cfg Config) http.Handler {
 	s.addTaskTools()
 	s.addDocTools()
 	s.addRuleTools()
+	s.addRenameTools()
 	s.addFileTools()
 	s.addReviewTools()
 	s.addDecisionTools()
