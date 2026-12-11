@@ -594,6 +594,16 @@ func docEdgeRows(edges []model.DocEdge, keys mdrender.ProjectKeys) []ui.DocEdgeR
 				}
 			}
 		}
+		if e.ToRule != "" {
+			// A covers edge names a rule (WL-REQ-169); a far document, when
+			// set, is only the section arranging it, so the rule leads.
+			row.URL = "/" + e.ToRule
+			if row.Label != "" {
+				row.Label = e.ToRule + " (" + row.Label + ")"
+			} else {
+				row.Label = e.ToRule
+			}
+		}
 		out = append(out, row)
 	}
 	return out
