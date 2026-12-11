@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -79,9 +80,12 @@ func TestDocPage(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("plan page status = %d, body %s", rr.Code, rr.Body.String())
 	}
-	bodyContains(t, rr.Body.String(),
-		`href="/projects/proj/spec/25#sec-1">WL-SPEC-25#sec-1 Documents in the backbone</a>`,
-	)
+	// A covers edge names the rule it covers and links to it; the section
+	// arranging the rule follows in brackets (WL-1665).
+	coversRule := regexp.MustCompile(`href="/WL-(?:REQ|RULE)-\d+">WL-(?:REQ|RULE)-\d+ \(WL-SPEC-25#sec-1 Documents in the backbone\)</a>`)
+	if !coversRule.MatchString(rr.Body.String()) {
+		t.Errorf("plan page does not name the covered rule:\n%s", rr.Body.String())
+	}
 
 	if rr := doReq(t, h, "GET", "/docs/"+strconv.FormatInt(spec.ID, 10), "", nil); rr.Code != http.StatusNotFound {
 		t.Errorf("numeric URL status = %d, want 404", rr.Code)
