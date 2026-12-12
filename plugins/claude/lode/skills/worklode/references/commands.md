@@ -289,6 +289,7 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
 - `lode task claim` — Lease a task to the current worktree and move it to in_progress
   Flags: --dry-run, --kind, --next, --project, --repo, --strict-focus, --ttl, --worktree
 - `lode task complete` — Complete a task whose outcome is not code (ready|in_progress|in_review -> completed)
+  Flags: --message
 - `lode task cost` — Show the token cost billed to a task
   Flags: --children, --days
 - `lode task critical-path` — Estimate-free critical path over blocks + requires (D12)

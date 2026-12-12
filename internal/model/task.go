@@ -120,6 +120,12 @@ type DeleteInput struct {
 	Justification string `json:"justification,omitempty"`
 }
 
+// CompleteTaskInput is the optional request body of POST
+// /api/v1/tasks/{id}/complete (WL-REQ-1931): why the task was completed.
+type CompleteTaskInput struct {
+	Message string `json:"message,omitempty"`
+}
+
 // SetTaskStateInput is the request body for POST /api/v1/tasks/{id}/state:
 // the delivery state to move the task into.
 type SetTaskStateInput struct {

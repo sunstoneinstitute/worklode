@@ -232,9 +232,15 @@ func (s *server) releaseLease(w http.ResponseWriter, r *http.Request) {
 // lease, then the updated task JSON.
 func (s *server) finishTask(w http.ResponseWriter, r *http.Request, eventType string,
 	transition func(tx *sql.Tx, now time.Time, taskID string, eventID int64) error) {
+	s.finishTaskWith(w, r, eventType, map[string]string{"task": r.PathValue("id")}, transition)
+}
+
+// finishTaskWith is finishTask with the caller's own event payload.
+func (s *server) finishTaskWith(w http.ResponseWriter, r *http.Request, eventType string, payload any,
+	transition func(tx *sql.Tx, now time.Time, taskID string, eventID int64) error) {
 	id := r.PathValue("id")
 
-	err := s.recordEvent(r.Context(), "cli", eventType, map[string]string{"task": id},
+	err := s.recordEvent(r.Context(), "cli", eventType, payload,
 		func(tx *sql.Tx, eventID int64) error {
 			now := s.st.Now()
 			if err := transition(tx, now, id, eventID); err != nil {
@@ -326,10 +332,31 @@ func (s *server) abandonTask(w http.ResponseWriter, r *http.Request) {
 // in_review -> completed, closing any active lease in the same transaction.
 // Completed is for work whose outcome is not code (WL-REQ-1884), so the store
 // refuses a task with a pull request, and a parent (WL-REQ-90).
+//
+// An optional body carries a message saying why (WL-REQ-1931). It goes into
+// the event payload and is logged as a "message" change under the same
+// event, so the task's timeline shows it beside the state change.
 func (s *server) completeTask(w http.ResponseWriter, r *http.Request) {
-	s.finishTask(w, r, "task.completed",
+	var req model.CompleteTaskInput
+	if err := readOptionalJSON(w, r, &req); err != nil {
+		writeBodyErr(w, err)
+		return
+	}
+	msg := strings.TrimSpace(req.Message)
+	payload := map[string]string{"task": r.PathValue("id")}
+	if msg != "" {
+		payload["message"] = msg
+	}
+	s.finishTaskWith(w, r, "task.completed", payload,
 		func(tx *sql.Tx, now time.Time, taskID string, eventID int64) error {
-			return store.ManualTransition(tx, now, taskID, "completed", eventID)
+			if err := store.ManualTransition(tx, now, taskID, "completed", eventID); err != nil {
+				return err
+			}
+			if msg == "" {
+				return nil
+			}
+			return store.LogChange(tx, "task", taskID, eventID,
+				map[string]string{"field": "message", "new": msg})
 		})
 }
 
@@ -401,6 +428,7 @@ var lifecycleRouteDocs = map[string]routeDoc{
 	},
 	"POST /api/v1/tasks/{id}/complete": {
 		summary:   "Complete a task whose outcome is not code",
+		request:   model.CompleteTaskInput{},
 		responses: map[int]any{http.StatusOK: model.Task{}},
 	},
 	"POST /api/v1/tasks/{id}/reopen": {
