@@ -227,7 +227,7 @@ func (s *server) taskSetState(ctx context.Context, c *cli.Client, req *mcp.CallT
 	case state == "abandoned" || state == "abandon":
 		t, _, err = c.AbandonTask(ctx, id)
 	case state == "completed" || state == "complete":
-		t, _, err = c.CompleteTask(ctx, id)
+		t, _, err = c.CompleteTask(ctx, id, "")
 	case state == "ready" || state == "reopened" || state == "reopen":
 		t, _, err = c.ReopenTask(ctx, id)
 	case slices.Contains(model.SettableTaskStates, state):

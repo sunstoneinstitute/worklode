@@ -245,3 +245,21 @@ func TestTaskEdgeCommands(t *testing.T) {
 		}
 	})
 }
+
+// TestTaskCompleteMessage passes `--message` through to the timeline
+// (WL-REQ-1931).
+func TestTaskCompleteMessage(t *testing.T) {
+	st, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	task := createTaskInState(t, st, c, "research", "ready")
+	if out, err := runLode(t, "task", "complete", "--message", "Answered in the spike notes.", task.ID); err != nil {
+		t.Fatalf("lode task complete --message: %v\noutput: %s", err, out)
+	}
+	out, err := runLode(t, "task", "timeline", task.ID)
+	if err != nil {
+		t.Fatalf("lode task timeline: %v\noutput: %s", err, out)
+	}
+	if !strings.Contains(out, "message: Answered in the spike notes.") {
+		t.Fatalf("timeline lacks the completion message:\n%s", out)
+	}
+}
