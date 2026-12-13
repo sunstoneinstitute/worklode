@@ -1,30 +1,10 @@
-// frame.go answers, for one backbone event, which task or document the
-// Progress page has to refresh (WL-REQ-1339). Pure, like the rest of
-// this package: the event type and its recorded payload, nothing else.
+// frame.go answers, for one backbone event, whether the Progress page has to
+// refresh on it and what kind of thing the frame is about (WL-REQ-1339).
+// Which entity the event names is event attribution's answer
+// (store.AttributeEvents, WL-REQ-1916). Pure: the event type, nothing else.
 package progress
 
-import (
-	"encoding/json"
-	"strings"
-)
-
-// Touch is what one backbone event names: at most one task and one
-// document, by id. Zero values mean the event touches nothing this page
-// shows.
-type Touch struct {
-	Task string
-	// Tasks is the set a delivery event transitioned, recorded on the event
-	// by the resolver's callers because the transitions log no event of their
-	// own. Task stays for the events that name exactly one task, which is
-	// most of them; a producer sets one field or the other, not both.
-	Tasks []string
-	Doc   int64
-	// DocIRI is the document's subject IRI (wlid:doc/spec-worklode-066),
-	// set when the event names its document that way and not by row id.
-	// The reader resolves it to a row id; this package stays pure.
-	DocIRI string
-	Kind   string // "task" | "doc" | "pr" | "ci" | "deploy" | "rally" | ""
-}
+import "strings"
 
 // touchKinds maps an event type's family — the segment before its first dot,
 // which is how every producer in the backbone names its events — to the kind
@@ -67,37 +47,9 @@ var touchKinds = map[string]string{
 	"flux":              "deploy",
 }
 
-// Resolve returns the ids one event names. eventType is events.type and
-// payload is the event's recorded payload. A type whose family is not in
-// touchKinds resolves to the zero Touch; a type that is resolves to its kind
-// even when the payload names no id, which is still a signal the page's
-// summary is stale (WL-REQ-1787 refreshes it on any frame).
-func Resolve(eventType string, payload []byte) Touch {
+// FrameKind returns the kind of thing a frame about an event of this type is,
+// or "" when the page shows nothing about it. eventType is events.type.
+func FrameKind(eventType string) string {
 	family, _, _ := strings.Cut(eventType, ".")
-	kind, ok := touchKinds[family]
-	if !ok {
-		return Touch{}
-	}
-	t := Touch{Kind: kind}
-	// Decoded key by key: an event this page does not model is free to use
-	// "task" or "doc" for something else, and one bad key must not cost the
-	// other one.
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(payload, &fields) != nil {
-		return t
-	}
-	_ = json.Unmarshal(fields["task"], &t.Task)
-	_ = json.Unmarshal(fields["tasks"], &t.Tasks)
-	// "doc" is the row id in a document mutation's payload and the document's
-	// IRI in the events minted about one (api/progress.go, api/docwatch.go);
-	// the typed WL-RULE-179 events name their document in "wl:subject" and
-	// nowhere else. Whichever form is there, the document is named — the row
-	// id directly, the IRI for the reader to resolve (WL-REQ-1339).
-	if json.Unmarshal(fields["doc"], &t.Doc) != nil {
-		_ = json.Unmarshal(fields["doc"], &t.DocIRI)
-	}
-	if t.Doc == 0 && t.DocIRI == "" {
-		_ = json.Unmarshal(fields["wl:subject"], &t.DocIRI)
-	}
-	return t
+	return touchKinds[family]
 }

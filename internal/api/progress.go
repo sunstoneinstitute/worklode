@@ -596,11 +596,10 @@ func (s *server) writeRallyConflict(ctx context.Context, w http.ResponseWriter, 
 // what changed rather than polling the whole derivation. Same poll loop as
 // streamEvents (cursor, heartbeats, Last-Event-ID, flush, context
 // cancellation) — see that handler's comment for why it is a poller and not
-// a listener. Where this route differs: every polled event is resolved
-// through progress.Resolve and looked up in one batched store.ProgressRefs
-// call, and only the refs scoped to this route's project become frames — a
-// project with nothing this page shows still advances its cursor and sends
-// nothing.
+// a listener. Where this route differs: every polled page is attributed
+// through store.AttributeEvents (WL-REQ-1916), and only the events attributed
+// to this route's project become frames — a project with nothing this page
+// shows still advances its cursor and sends nothing.
 //
 // permWebRead, not permEventStream: unlike the admin-only log follow, this
 // route is open to every cockpit reader, which WL-REQ-1786 allows because a frame
@@ -646,19 +645,24 @@ func (s *server) progressEvents(w http.ResponseWriter, r *http.Request) {
 		// still running, otherwise advancing past it would permanently lose
 		// the task frame. Applied events with no correlation are complete and
 		// may still be consumed.
+		attrs, err := s.st.AttributeEvents(ctx, events)
+		if err != nil {
+			s.streamEnd(ctx, "attribute progress events", err)
+			return
+		}
 		for i, e := range events {
-			touch := progress.Resolve(e.Type, e.Payload)
-			if e.Source == "github" && !e.Applied && touch.Task == "" &&
-				(touch.Kind == "pr" || touch.Kind == "ci") {
-				events = events[:i]
+			kind := progress.FrameKind(e.Type)
+			if e.Source == "github" && !e.Applied && attrs[i].Kind != model.EventEntityTask &&
+				(kind == "pr" || kind == "ci") {
+				events, attrs = events[:i], attrs[:i]
 				break
 			}
 		}
 		var frames []progressFrame
 		if len(events) > 0 {
-			frames, err = s.progressFrames(ctx, project.ID, events)
+			frames, err = s.progressFrames(ctx, project.ID, events, attrs)
 			if err != nil {
-				s.streamEnd(ctx, "resolve progress refs", err)
+				s.streamEnd(ctx, "place progress frames", err)
 				return
 			}
 		}
@@ -712,114 +716,91 @@ type progressFrame struct {
 	frame model.ProgressEventFrame
 }
 
-// progressOrigin is the one fact about an event that progress.Resolve throws
-// away and a frame still needs: which event, and when, produced the touch a
-// ProgressRef came back for.
+// progressOrigin is what a frame takes from the event that produced it:
+// which event, its type and time, and the task's state when it names a task.
 type progressOrigin struct {
 	eventID int64
 	typ     string
 	at      time.Time
+	state   string
 }
 
-// progressFrames resolves one poll's events into the frames this project's
-// stream sends. Every event is reduced to a touch (progress.Resolve), every
-// touch's task or document id is batched into one store.ProgressRefs call —
-// never one call per event — and a ref outside projectID is dropped (WL-REQ-1339).
+// progressFrames shapes one poll's attributed events into the frames this
+// project's stream sends. Attribution (store.AttributeEvents) says which task
+// or document each event names and its project; an event attributed outside
+// projectID, to another entity kind, or to nothing is dropped (WL-REQ-1339),
+// as is an event whose type this page does not model (progress.FrameKind).
+// The tasks and documents left are placed under their plan and specs in one
+// batched store.ProgressPlacements call, never one call per event.
 //
-// A delivery event transitions a set of tasks, so its touch names them in
-// Tasks and fans out into one frame per task, batched into the same refs
-// call as everything else. A touch with a kind but no id at all contributes
-// no frame, as does an event whose family this page does not model
-// (progress.Resolve's zero Touch).
-//
-// A document named by IRI rather than row id — the typed WL-RULE-179 events,
-// whose wl:subject is the only name they carry — is resolved in one further
-// batched call before the refs read, so a submission or an acceptance on a
-// plan reaches the page as the frame WL-REQ-1339 asks for.
-func (s *server) progressFrames(ctx context.Context, projectID string, events []store.Event) ([]progressFrame, error) {
+// A delivery event transitions a set of tasks, so its attribution lists them
+// in Tasks and it fans out into one frame per task. When several events in a
+// poll name the same entity, the latest one is the frame's event.
+func (s *server) progressFrames(ctx context.Context, projectID string, events []store.Event, attrs []model.EventAttribution) ([]progressFrame, error) {
 	var taskIDs []string
 	var docIDs []int64
-	var docIRIs []string
 	taskOrigin := map[string]progressOrigin{}
 	docOrigin := map[int64]progressOrigin{}
-	iriOrigin := map[string]progressOrigin{}
-	// noteDoc records which event a document's frame is attributed to. The
-	// latest event wins, which is the event id, because the IRI-named touches
-	// are merged in after the loop below has run through the poll in order.
-	noteDoc := func(id int64, o progressOrigin) {
-		prev, seen := docOrigin[id]
-		if !seen {
-			docIDs = append(docIDs, id)
-		} else if prev.eventID > o.eventID {
-			return
+	for i, e := range events {
+		if progress.FrameKind(e.Type) == "" {
+			continue
 		}
-		docOrigin[id] = o
-	}
-	noteTask := func(id string, o progressOrigin) {
-		if _, seen := taskOrigin[id]; !seen {
-			taskIDs = append(taskIDs, id)
-		}
-		taskOrigin[id] = o
-	}
-	for _, e := range events {
-		t := progress.Resolve(e.Type, e.Payload)
+		a := attrs[i]
 		o := progressOrigin{eventID: e.ID, typ: e.Type, at: e.ReceivedAt}
-		switch {
-		case t.Task != "":
-			noteTask(t.Task, o)
-		case len(t.Tasks) > 0:
-			for _, id := range t.Tasks {
-				noteTask(id, o)
+		switch a.Kind {
+		case model.EventEntityTask:
+			tasks := a.Tasks
+			if len(tasks) == 0 {
+				tasks = []model.EventTask{{ID: a.ID, Project: a.Project, State: a.State}}
 			}
-		case t.Doc != 0:
-			noteDoc(t.Doc, o)
-		case t.DocIRI != "":
-			if _, seen := iriOrigin[t.DocIRI]; !seen {
-				docIRIs = append(docIRIs, t.DocIRI)
+			for _, t := range tasks {
+				if t.Project != projectID {
+					continue
+				}
+				if _, seen := taskOrigin[t.ID]; !seen {
+					taskIDs = append(taskIDs, t.ID)
+				}
+				o.state = t.State
+				taskOrigin[t.ID] = o
 			}
-			iriOrigin[t.DocIRI] = o
-		}
-	}
-	if len(docIRIs) > 0 {
-		ids, err := s.st.DocIDsBySubjectIRI(ctx, docIRIs)
-		if err != nil {
-			return nil, err
-		}
-		for iri, id := range ids {
-			noteDoc(id, iriOrigin[iri])
+		case model.EventEntityDoc:
+			id, err := strconv.ParseInt(a.ID, 10, 64)
+			if err != nil || a.Project != projectID {
+				continue
+			}
+			if _, seen := docOrigin[id]; !seen {
+				docIDs = append(docIDs, id)
+			}
+			docOrigin[id] = o
 		}
 	}
 	if len(taskIDs) == 0 && len(docIDs) == 0 {
 		return nil, nil
 	}
 
-	refs, err := s.st.ProgressRefs(ctx, taskIDs, docIDs)
+	placements, err := s.st.ProgressPlacements(ctx, taskIDs, docIDs)
 	if err != nil {
 		return nil, err
 	}
 
-	var out []progressFrame
-	for _, ref := range refs {
-		if ref.Project != projectID {
-			continue
-		}
-		// The id ProgressRefs was asked about is a task id for a task ref;
-		// for a doc ref it is the plan's id, or — a bare spec, which
-		// resolves to itself — the sole entry of Specs.
+	out := make([]progressFrame, 0, len(placements))
+	for _, p := range placements {
+		// A document placement's Plan is the document itself, or, for a bare
+		// spec, the sole entry of Specs.
 		var o progressOrigin
 		switch {
-		case ref.Task != "":
-			o = taskOrigin[ref.Task]
-		case ref.Plan != 0:
-			o = docOrigin[ref.Plan]
-		case len(ref.Specs) == 1:
-			o = docOrigin[ref.Specs[0]]
+		case p.Task != "":
+			o = taskOrigin[p.Task]
+		case p.Plan != 0:
+			o = docOrigin[p.Plan]
+		case len(p.Specs) == 1:
+			o = docOrigin[p.Specs[0]]
 		}
 		out = append(out, progressFrame{
 			id: o.eventID,
 			frame: model.ProgressEventFrame{
-				Event: o.typ, Task: ref.Task, State: ref.State,
-				Plan: ref.Plan, Specs: ref.Specs, Rally: ref.Rally, At: o.at,
+				Event: o.typ, Task: p.Task, State: o.state,
+				Plan: p.Plan, Specs: p.Specs, Rally: p.Rally, At: o.at,
 			},
 		})
 	}
