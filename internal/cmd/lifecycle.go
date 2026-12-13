@@ -711,6 +711,22 @@ type statusResult struct {
 	SessionMarker bool                 `json:"session_marker"`
 	Project       string               `json:"project,omitempty"`
 	ProjectSource string               `json:"project_source"`
+	ServerURL     string               `json:"server_url"` // "" when no server is configured
+	Actor         string               `json:"actor"`      // "" when not signed in
+}
+
+// statusServerAndActor is the server URL for dir and the actor the configured
+// token authenticates as. Either is "" when unavailable: status never fails
+// on them.
+func statusServerAndActor(ctx context.Context, c *cli.Client, cfg cli.Config, dir string) (serverURL, actor string) {
+	serverURL = cli.ServerURLFrom(dir)
+	if c == nil || cfg.ServerURL == "" || cfg.Token == "" {
+		return serverURL, ""
+	}
+	if who, _, err := c.WhoAmI(ctx); err == nil {
+		actor = who.ID
+	}
+	return serverURL, actor
 }
 
 // leaseState classifies lease relative to identity (this worktree) and now.
@@ -779,9 +795,12 @@ func runStatus(cmd *cobra.Command) error {
 	state := leaseState(brief.Lease, identity, time.Now())
 
 	scope := currentScope(cmd.Context(), c, cfg)
+	serverURL, actor := statusServerAndActor(cmd.Context(), c, cfg, root)
 
 	if jsonOut(cmd) {
 		return printJSON(cmd, statusResult{
+			ServerURL:     serverURL,
+			Actor:         actor,
 			Worktree:      root,
 			Task:          brief.Task,
 			LeaseState:    state,
@@ -797,6 +816,7 @@ func runStatus(cmd *cobra.Command) error {
 	o := cmd.OutOrStdout()
 	fmt.Fprintf(o, "worktree: %s\n", root)
 	fmt.Fprintf(o, "project:  %s (%s)\n", cmp.Or(scope.Project, "-"), scope.Source)
+	fmt.Fprintf(o, "server:  %s\n", cmp.Or(serverURL, "-"))
 	fmt.Fprintf(o, "task: %s — %s\n", brief.Task.ID, brief.Task.Title)
 	fmt.Fprintf(o, "state: %s   priority: %s\n", brief.Task.State, brief.Task.Priority)
 	switch state {
