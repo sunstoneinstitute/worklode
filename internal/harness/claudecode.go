@@ -482,3 +482,35 @@ func stripOTelHeadersHelper(settings map[string]any) bool {
 	delete(settings, "otelHeadersHelper")
 	return true
 }
+
+// ClaudePluginEnabled reports whether plugin is enabled in the user, project
+// or local Claude Code settings file for the repo containing dir. Keys in
+// enabledPlugins are "<plugin>@<marketplace>"; only the plugin part is matched.
+// An unreadable or malformed file counts as not enabled.
+func ClaudePluginEnabled(dir, plugin string) bool {
+	var paths []string
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, ".claude", "settings.json"))
+	}
+	if root, ok := worktree.Root(dir); ok {
+		for _, scope := range []string{ScopeProject, ScopeLocal} {
+			if p, err := claudeSettingsPath(root, scope); err == nil {
+				paths = append(paths, p)
+			}
+		}
+	}
+	for _, p := range paths {
+		settings, err := ReadJSONFile(p)
+		if err != nil {
+			continue
+		}
+		plugins, _ := settings["enabledPlugins"].(map[string]any)
+		for key, v := range plugins {
+			name, _, _ := strings.Cut(key, "@")
+			if on, _ := v.(bool); on && name == plugin {
+				return true
+			}
+		}
+	}
+	return false
+}
