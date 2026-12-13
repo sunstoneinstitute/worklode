@@ -69,3 +69,34 @@ type EventSubscriberListResponse struct {
 type EventSubscriberSeekRequest struct {
 	To int64 `json:"to"`
 }
+
+// The entity kinds event attribution finds (WL-REQ-1916). An event whose
+// attribution has an empty Kind is unattributed.
+const (
+	EventEntityTask    = "task"
+	EventEntityDoc     = "doc"
+	EventEntityRule    = "rule"
+	EventEntityIdea    = "idea"
+	EventEntityProject = "project"
+)
+
+// EventAttribution is the entity one event is about, as event attribution
+// finds it (WL-REQ-1916): its kind, id and project, and the task's state when
+// the entity is a task. ID is the task id, the doc's row id in decimal, the
+// rule's ref, the idea id or the project id. An unshared idea has no project.
+type EventAttribution struct {
+	Kind    string `json:"kind,omitempty"`
+	ID      string `json:"id,omitempty"`
+	Project string `json:"project,omitempty"`
+	State   string `json:"state,omitempty"`
+	// Tasks is every live task a "tasks" payload names, in payload order. The
+	// first is also ID, Project and State. Empty for every other payload.
+	Tasks []EventTask `json:"tasks,omitempty"`
+}
+
+// EventTask is one task an event names, with its project and state.
+type EventTask struct {
+	ID      string `json:"id"`
+	Project string `json:"project"`
+	State   string `json:"state"`
+}

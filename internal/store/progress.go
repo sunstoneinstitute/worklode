@@ -509,7 +509,7 @@ func (s *Store) progressRally(ctx context.Context, projectID string) (*model.Ral
 
 // rallyLandedCount counts a rally's members whose state has landed —
 // deliveredRankStates, the same ranks that decide "landed" everywhere else
-// in this package. Shared by progressRally and ProgressRefs so the two never
+// in this package. Shared by progressRally and ProgressPlacements so the two never
 // disagree about what counts.
 func (s *Store) rallyLandedCount(ctx context.Context, rallyID string) (int, error) {
 	var landed int
@@ -581,26 +581,25 @@ SELECT count(*) FROM (
 	return n, nil
 }
 
-// ProgressRef maps tasks and documents to the project and specs the
-// Progress page shows them under (WL-REQ-1339): a task through its
-// plan_doc or about_doc to the specs that plan covers, a plan through its
-// covers edges, a spec to itself.
-type ProgressRef struct {
-	Project string
-	Task    string
-	State   string
-	Plan    int64
-	Specs   []int64
-	Rally   *model.RallyBand // set when Task is a rally or a rally member
+// ProgressPlacement places one attributed task or document on the Progress
+// page (WL-REQ-1339): a task through its plan_doc or about_doc to the specs
+// that plan covers, a plan through its covers edges, a spec to itself. Which
+// project the entity belongs to, and a task's state, are event attribution's
+// answer (WL-REQ-1916), not this read's.
+type ProgressPlacement struct {
+	Task  string
+	Plan  int64
+	Specs []int64
+	Rally *model.RallyBand // set when Task is a rally or a rally member
 }
 
-// ProgressRefs resolves tasks and docs to the project and specs WL-SPEC-85's
-// Progress page groups them under, one query per id family — no per-id round
+// ProgressPlacements places tasks and docs under the specs WL-SPEC-85's
+// Progress page groups them by, one query per id family — no per-id round
 // trips. A task's plan_doc wins over its about_doc when both are set; either
 // way the referenced doc is joined on kind and deleted_at only, so a plan
 // stuck at the "no_record" progress state still resolves through plan_doc —
 // that state is progress.Derive's judgment, not a fact this read filters on.
-func (s *Store) ProgressRefs(ctx context.Context, tasks []string, docs []int64) ([]ProgressRef, error) {
+func (s *Store) ProgressPlacements(ctx context.Context, tasks []string, docs []int64) ([]ProgressPlacement, error) {
 	if len(tasks) == 0 && len(docs) == 0 {
 		return nil, nil
 	}
@@ -616,14 +615,14 @@ func (s *Store) ProgressRefs(ctx context.Context, tasks []string, docs []int64) 
 			docIDs = append(docIDs, t.resolveDoc)
 		}
 	}
-	docInfo, err := s.progressRefDocs(ctx, docIDs)
+	docKind, err := s.progressRefDocs(ctx, docIDs)
 	if err != nil {
 		return nil, err
 	}
 
 	var planIDs []int64
-	for id, d := range docInfo {
-		if d.kind == "plan" {
+	for id, kind := range docKind {
+		if kind == "plan" {
 			planIDs = append(planIDs, id)
 		}
 	}
@@ -637,42 +636,38 @@ func (s *Store) ProgressRefs(ctx context.Context, tasks []string, docs []int64) 
 		return nil, err
 	}
 
-	var out []ProgressRef
+	var out []ProgressPlacement
 	for _, id := range docs {
-		d, ok := docInfo[id]
+		kind, ok := docKind[id]
 		if !ok {
 			continue
 		}
-		ref := ProgressRef{Project: d.project}
-		if d.kind == "spec" {
-			ref.Specs = []int64{id}
+		var p ProgressPlacement
+		if kind == "spec" {
+			p.Specs = []int64{id}
 		} else {
-			ref.Plan, ref.Specs = id, covers[id]
+			p.Plan, p.Specs = id, covers[id]
 		}
-		out = append(out, ref)
+		out = append(out, p)
 	}
 	for _, t := range taskRows {
-		ref := ProgressRef{
-			Project: t.project, Task: t.id, State: t.state, Rally: bands[rallyOf[t.id]],
+		p := ProgressPlacement{Task: t.id, Rally: bands[rallyOf[t.id]]}
+		switch docKind[t.resolveDoc] {
+		case "spec":
+			p.Specs = []int64{t.resolveDoc}
+		case "plan":
+			p.Plan, p.Specs = t.resolveDoc, covers[t.resolveDoc]
 		}
-		if d, ok := docInfo[t.resolveDoc]; ok {
-			switch d.kind {
-			case "spec":
-				ref.Specs = []int64{t.resolveDoc}
-			case "plan":
-				ref.Plan, ref.Specs = t.resolveDoc, covers[t.resolveDoc]
-			}
-		}
-		out = append(out, ref)
+		out = append(out, p)
 	}
 	return out, nil
 }
 
-// progressRefTask is one task's identity plus the single doc id its
-// plan_doc or about_doc resolves to (plan_doc wins, 0 means neither is set).
+// progressRefTask is one task's id plus the single doc id its plan_doc or
+// about_doc resolves to (plan_doc wins, 0 means neither is set).
 type progressRefTask struct {
-	id, project, state string
-	resolveDoc         int64
+	id         string
+	resolveDoc int64
 }
 
 func (s *Store) progressRefTasks(ctx context.Context, ids []string) ([]progressRefTask, error) {
@@ -680,7 +675,7 @@ func (s *Store) progressRefTasks(ctx context.Context, ids []string) ([]progressR
 		return nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, project_id, state, coalesce(plan_doc, about_doc, 0)
+SELECT id, coalesce(plan_doc, about_doc, 0)
   FROM tasks
  WHERE id = ANY($1) AND deleted_at IS NULL`, ids)
 	if err != nil {
@@ -691,7 +686,7 @@ SELECT id, project_id, state, coalesce(plan_doc, about_doc, 0)
 	var out []progressRefTask
 	for rows.Next() {
 		var t progressRefTask
-		if err := rows.Scan(&t.id, &t.project, &t.state, &t.resolveDoc); err != nil {
+		if err := rows.Scan(&t.id, &t.resolveDoc); err != nil {
 			return nil, fmt.Errorf("scan progress ref task: %w", err)
 		}
 		out = append(out, t)
@@ -699,19 +694,15 @@ SELECT id, project_id, state, coalesce(plan_doc, about_doc, 0)
 	return out, rows.Err()
 }
 
-// progressRefDoc is one doc's project and kind — enough to tell a spec from
-// a plan and to place either under its project.
-type progressRefDoc struct {
-	project, kind string
-}
-
-func (s *Store) progressRefDocs(ctx context.Context, ids []int64) (map[int64]progressRefDoc, error) {
-	out := map[int64]progressRefDoc{}
+// progressRefDocs maps each live doc to its kind: enough to tell a spec
+// from a plan.
+func (s *Store) progressRefDocs(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := map[int64]string{}
 	if len(ids) == 0 {
 		return out, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, project_id, kind
+SELECT id, kind
   FROM docs
  WHERE id = ANY($1) AND deleted_at IS NULL`, ids)
 	if err != nil {
@@ -721,11 +712,11 @@ SELECT id, project_id, kind
 
 	for rows.Next() {
 		var id int64
-		var d progressRefDoc
-		if err := rows.Scan(&id, &d.project, &d.kind); err != nil {
+		var kind string
+		if err := rows.Scan(&id, &kind); err != nil {
 			return nil, fmt.Errorf("scan progress ref doc: %w", err)
 		}
-		out[id] = d
+		out[id] = kind
 	}
 	return out, rows.Err()
 }
