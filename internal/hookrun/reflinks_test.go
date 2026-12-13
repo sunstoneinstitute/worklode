@@ -95,3 +95,50 @@ func TestSessionStartRefLinksDisabled(t *testing.T) {
 
 // mustStdout drops the stderr half of a runSessionStart result.
 func mustStdout(stdout, _ string) string { return stdout }
+
+// writeClaudeSettings writes a Claude Code settings file at path.
+func writeClaudeSettings(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRefLinkHintLodePane: the hint is dropped only for Claude Code with
+// lode-pane enabled in the user or project settings file (WL-REQ-1944).
+func TestRefLinkHintLodePane(t *testing.T) {
+	enabled := `{"enabledPlugins":{"lode-pane@lode":true}}`
+	disabled := `{"enabledPlugins":{"lode-pane@lode":false}}`
+	cases := []struct {
+		name, harness, user, project string
+		wantHint                     bool
+	}{
+		{"no settings", "", "", "", true},
+		{"disabled", "", disabled, disabled, true},
+		{"codex with pane enabled", "codex", enabled, enabled, true},
+		{"user enabled", "", enabled, "", false},
+		{"project enabled", "claude-code", "", enabled, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hyperlinkTerminal(t)
+			t.Setenv("LODE_SERVER", "http://lode.test")
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			root := initGitRepo(t)
+			if tc.user != "" {
+				writeClaudeSettings(t, filepath.Join(home, ".claude", "settings.json"), tc.user)
+			}
+			if tc.project != "" {
+				writeClaudeSettings(t, filepath.Join(root, ".claude", "settings.json"), tc.project)
+			}
+			got := refLinkHint(Options{Harness: tc.harness}, root)
+			if (got != "") != tc.wantHint {
+				t.Fatalf("hint = %q, want hint %v", got, tc.wantHint)
+			}
+		})
+	}
+}
