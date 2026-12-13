@@ -32,6 +32,16 @@ patterns are `CODE_INERT` and `CODE_ANYWAY` in `pr-checks.yml`, tested by
 `can-be-tested` does **not** force it — that label authorises CI, it does not
 make untouched Go worth rebuilding.
 
+## The plugins job
+
+The `plugins` job runs when a PR changes anything under `plugins/claude/`
+(the `triage` job's `plugins` output). It runs `claude plugin validate` on
+every folder there and `claude plugin test` on each one with `*.test.ts` or
+`*.test.tsx` files, so a new plugin needs no workflow edit. Warnings do not
+fail it. It runs on the `gha-agent-host` label, which asserts `claude` is
+installed, and only for trusted PRs. When the runner cannot find `claude`,
+fix the `gh-runner` role in the `host-setup` repo, never the workflow.
+
 ## The spec gate
 
 The `spec-gate` job runs `lode gate check` on every admitted pull request

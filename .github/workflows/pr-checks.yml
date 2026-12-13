@@ -41,6 +41,7 @@ jobs:
       run: ${{ steps.decide.outputs.run }}
       code: ${{ steps.decide.outputs.code }}
       trusted: ${{ steps.decide.outputs.trusted }}
+      plugins: ${{ steps.decide.outputs.plugins }}
     steps:
       - name: Decide whether to run checks
         id: decide
@@ -85,10 +86,10 @@ jobs:
             echo "trusted=true" >> "$GITHUB_OUTPUT"
             if already_passed; then
               echo "::notice::Queue entry's tree is the PR head's, which already passed every check — skipping."
-              printf 'code=true\nrun=false\n' >> "$GITHUB_OUTPUT"
+              printf 'code=true\nplugins=true\nrun=false\n' >> "$GITHUB_OUTPUT"
             else
               echo "Merge-queue build — running every check on the trusted runners."
-              printf 'code=true\nrun=true\n' >> "$GITHUB_OUTPUT"
+              printf 'code=true\nplugins=true\nrun=true\n' >> "$GITHUB_OUTPUT"
             fi
             exit 0
           fi
@@ -146,6 +147,14 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          # The plugins job runs only when something under plugins/claude/
+          # changed; an empty list fails open towards running.
+          if [ -z "$CHANGED" ] || echo "$CHANGED" | grep -qE '^plugins/claude/'; then
+            echo "plugins=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "plugins=false" >> "$GITHUB_OUTPUT"
           fi
 
           # Opt-in label (needs Triage+, so authors cannot self-authorise).
@@ -272,6 +281,34 @@ jobs:
           overlay-base: deploy/overlays
           environments: hzdev hzprod
 
+  # Validates every plugin folder under plugins/claude/ and runs the tests of
+  # each one that has them (WL-REQ-1933), so a plugin added later is checked
+  # without editing this job. Warnings exit 0 and do not fail it.
+  plugins:
+    needs: triage
+    # gha-agent-host is the label that asserts `claude` is installed (see
+    # docs/self-hosted-runner.md). A fork PR is never trusted, so it skips this
+    # job rather than run on a hosted runner without `claude`.
+    if: needs.triage.outputs.run == 'true' && needs.triage.outputs.plugins == 'true' && needs.triage.outputs.trusted == 'true'
+    runs-on: ["gha-agent-host"]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate and test each plugin
+        run: |
+          set -uo pipefail
+          fail=0
+          for dir in plugins/claude/*/; do
+            dir=${dir%/}
+            echo "::group::$dir"
+            claude plugin validate "$dir" || fail=1
+            if [ -n "$(find "$dir" \( -name '*.test.ts' -o -name '*.test.tsx' \) -print -quit)" ]; then
+              claude plugin test "$dir" || fail=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$fail"
+
   # A [gate] path needs a Spec: trailer (a rule ref or none <reason>), and the PR
   # body and added lines must not cite a spec section by number (WL-REQ-1791).
   # Keys on `run`, not `code`, since gated paths include deploy/base/**.
@@ -308,7 +345,7 @@ jobs:
   # one of them never reports; this job always runs, and passes when every
   # job it needs either succeeded or was skipped by its own `if:`.
   checks:
-    needs: [triage, lint, webapp, test, build-image, validate-kustomize, spec-gate]
+    needs: [triage, lint, webapp, test, build-image, validate-kustomize, plugins, spec-gate]
     if: always()
     # Needs only jq. An untrusted or failed triage leaves `trusted` unset, which
     # falls back to ubuntu-26.04.
