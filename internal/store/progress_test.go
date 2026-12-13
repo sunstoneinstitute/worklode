@@ -388,11 +388,11 @@ func findProgressSpec(p model.ProjectProgress, doc int64) (model.ProgressSpec, b
 	return model.ProgressSpec{}, false
 }
 
-// TestProgressRefs: a minted task resolves through plan_doc to the specs its
+// TestProgressPlacements: a minted task resolves through plan_doc to the specs its
 // plan covers, a planning task resolves through about_doc straight to the
 // spec it is about, and a task in the project's draft rally carries that
 // rally's band while a sibling task does not.
-func TestProgressRefs(t *testing.T) {
+func TestProgressPlacements(t *testing.T) {
 	t.Parallel()
 	s := openDocStore(t)
 	specID, planID, taskIDs := seedProgressCorpus(t, s)
@@ -417,12 +417,12 @@ func TestProgressRefs(t *testing.T) {
 		t.Fatalf("AddRallyMembers: %v", err)
 	}
 
-	refs, err := s.ProgressRefs(t.Context(),
+	refs, err := s.ProgressPlacements(t.Context(),
 		[]string{taskIDs[0], taskIDs[1], planning.ID}, nil)
 	if err != nil {
-		t.Fatalf("ProgressRefs: %v", err)
+		t.Fatalf("ProgressPlacements: %v", err)
 	}
-	byTask := map[string]ProgressRef{}
+	byTask := map[string]ProgressPlacement{}
 	for _, r := range refs {
 		byTask[r.Task] = r
 	}
