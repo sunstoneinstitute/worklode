@@ -1448,3 +1448,61 @@ func TestTaskBriefCmdShowsSkills(t *testing.T) {
 		t.Fatalf("brief output = %q, want the missing-skill warning", out)
 	}
 }
+
+func TestStatusReportsServerURLAndActor(t *testing.T) {
+	_, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	task := createTestTask(t, c, "Who am I")
+
+	root := initGitRepo(t)
+	t.Chdir(root)
+	if _, err := runLode(t, "work", "next", task.ID, "--json"); err != nil {
+		t.Fatalf("lode work next: %v", err)
+	}
+	t.Chdir(filepath.Join(root, worktree.DefaultBase, task.ID+"-who-am-i"))
+
+	out, err := runLode(t, "work", "status", "--json")
+	if err != nil {
+		t.Fatalf("lode work status: %v\noutput: %s", err, out)
+	}
+	var result statusResult
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatalf("decode output %q: %v", out, err)
+	}
+	if result.ServerURL != os.Getenv("LODE_SERVER") || result.ServerURL == "" {
+		t.Fatalf("server_url = %q, want %q", result.ServerURL, os.Getenv("LODE_SERVER"))
+	}
+	if result.Actor != "alice" {
+		t.Fatalf("actor = %q, want alice", result.Actor)
+	}
+
+	human, err := runLode(t, "work", "status")
+	if err != nil {
+		t.Fatalf("lode work status: %v", err)
+	}
+	if !strings.Contains(human, "server:  "+result.ServerURL) {
+		t.Fatalf("human output lacks a server line:\n%s", human)
+	}
+}
+
+func TestStatusServerAndActorEmptyWhenUnconfigured(t *testing.T) {
+	t.Setenv("LODE_SERVER", "")
+	t.Setenv("LODE_TOKEN", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(t.TempDir())
+
+	url, actor := statusServerAndActor(context.Background(), nil, cli.Config{}, ".")
+	if url != "" || actor != "" {
+		t.Fatalf("unconfigured: server_url=%q actor=%q, want both empty", url, actor)
+	}
+}
+
+func TestStatusActorEmptyWhenNotSignedIn(t *testing.T) {
+	_, c := lifecycleTestServer(t)
+	bad := cli.NewClient(cli.Config{ServerURL: os.Getenv("LODE_SERVER"), Token: "wl_" + strings.Repeat("0", 40)})
+	_ = c
+	url, actor := statusServerAndActor(context.Background(), bad, cli.Config{ServerURL: os.Getenv("LODE_SERVER")}, ".")
+	if url == "" || actor != "" {
+		t.Fatalf("bad token: server_url=%q actor=%q, want url set and actor empty", url, actor)
+	}
+}
