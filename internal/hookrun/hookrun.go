@@ -33,6 +33,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/sunstoneinstitute/worklode/internal/cli"
+	"github.com/sunstoneinstitute/worklode/internal/harness"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/secrets"
 	"github.com/sunstoneinstitute/worklode/internal/skillstore"
@@ -505,7 +506,7 @@ func purgeSecrets(opts Options, taskID string) {
 func handleSessionStart(ctx context.Context, opts Options, p Payload, dir string, l worktree.Layout) {
 	// The citation instruction goes into every checkout's context, whatever
 	// else fails (WL-REQ-1791).
-	hint := joinContext(citeRulesContext, refLinkHint(dir))
+	hint := joinContext(citeRulesContext, refLinkHint(opts, dir))
 	root, taskID, ok := leasedWorktree(l, dir)
 	if !ok {
 		if root != "" {
@@ -554,15 +555,20 @@ func joinContext(sections ...string) string {
 // so a reader can click a task, document or rule ref straight through to the
 // cockpit. Empty — so nothing is emitted — unless this terminal is one known
 // to render OSC 8, a server URL is configured, and the checkout has not turned
-// ref_links off.
+// ref_links off, and the harness is not Claude Code with the lode-pane plugin
+// enabled, whose pane draws the links itself (WL-REQ-1944).
 //
 // It asks for a markdown link, not the escape sequence. An agent's reply is
 // text handed to the harness's renderer, not a byte stream it controls, so
 // asking it for `\x1b]8;;…` got the four characters and a terminal full of
 // raw escapes (WL-854). The renderer is the only party that can emit the
 // bytes, and it does so from a markdown link.
-func refLinkHint(dir string) string {
+func refLinkHint(opts Options, dir string) string {
 	if !cli.TerminalHyperlinks() || !cli.RefLinksFrom(dir) {
+		return ""
+	}
+	if (opts.Harness == "" || opts.Harness == "claude-code") &&
+		harness.ClaudePluginEnabled(dir, "lode-pane") {
 		return ""
 	}
 	server := cli.ServerURLFrom(dir)
