@@ -39,6 +39,14 @@ describe("TaskList", () => {
     expect(await screen.findByRole("link", { name: "Draft launch copy" })).toHaveAttribute("href", "/WL-1")
   })
 
+  it("shows Ref as the first column, linked to the task", async () => {
+    await renderApp("/tasks")
+    const row = await screen.findByRole("row", { name: /Draft launch copy/ })
+    expect(screen.getAllByRole("columnheader")[0]).toHaveTextContent("Ref")
+    expect(within(row).getByRole("link", { name: "WL-1" })).toHaveAttribute("href", "/WL-1")
+    expect(row.querySelector("[data-column-id]")).toHaveAttribute("data-column-id", "id")
+  })
+
   it("editing a due date patches {due}", async () => {
     const user = userEvent.setup()
     let patched: components["schemas"]["EditTaskInput"] | undefined
