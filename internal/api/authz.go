@@ -205,6 +205,11 @@ const (
 	// query open for as long as the client watches, which is a resource an
 	// instance hands out deliberately.
 	permEventStream Permission = "event.stream"
+	// permEventReadAll covers reading every event unfiltered, unattributed
+	// events and other authors' private ideas included (WL-RULE-1918). It
+	// guards no route: event log visibility checks it per event, and a
+	// subject without it reads only what eventEntityPerms admits.
+	permEventReadAll Permission = "event.read_all"
 
 	// permProjectionRead covers GET /api/v1/graph/projection/failures: which
 	// projects the knowledge-graph projector has quarantined, since when, and
@@ -379,6 +384,7 @@ var grants = map[Permission][]Role{
 	permProjectionRead: {RoleUser, RoleAdmin},
 	permEventAdmin:     {RoleAdmin},
 	permEventStream:    {RoleAdmin},
+	permEventReadAll:   {RoleAdmin},
 
 	permWhoAmI: {RoleUser, RoleAdmin},
 
@@ -399,6 +405,19 @@ var grants = map[Permission][]Role{
 	// Every authenticated actor, for the same reason: whose note an impact
 	// review takes is a per-row fact, not a role.
 	permApprovalNote: {RoleUser, RoleAdmin},
+}
+
+// eventEntityPerms is event log visibility's policy (WL-RULE-1918): the
+// permission a subject needs to read an event attributed to each entity
+// kind, the one that kind's own read routes require. An idea event also needs
+// the ideas predicate (store.VisibleIdeas). An unattributed event has no
+// entry, so only permEventReadAll reads it.
+var eventEntityPerms = map[string]Permission{
+	model.EventEntityTask:    permTaskRead,
+	model.EventEntityDoc:     permDocRead,
+	model.EventEntityRule:    permDocRead,
+	model.EventEntityProject: permProjectRead,
+	model.EventEntityIdea:    permIdeaRead,
 }
 
 // roleLead and roleCrew are the project roles a fieldGrant may name
@@ -750,27 +769,17 @@ func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.Hand
 // client cannot follow one.
 func (s *server) apiGuard(g routeGuard, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var sub Subject
-		if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && token != "" {
-			actor, boundTask, err := s.st.Authenticate(r.Context(), token)
-			if err != nil {
-				if errors.Is(err, store.ErrNotFound) {
-					// Never falls through to webSubject: on an instance with
-					// LODE_WEB_OPEN set, falling through would hand the open
-					// subject to a caller whose own credential was rejected
-					// (same reasoning as eitherGuard).
-					s.observeAPISessionRequest("unauthenticated")
-					writeErr(w, http.StatusUnauthorized, "unauthorized")
-					return
-				}
-				s.mapStoreErr(w, err)
+		sub, bearer, err := s.requestSubject(r.Context(), r)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				s.observeAPISessionRequest("unauthenticated")
+				writeErr(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
-			sub = subjectFromActor(actor, authToken)
-			sub.TaskID = boundTask
-		} else {
-			sub = s.webSubject(r.Context(), r)
-
+			s.mapStoreErr(w, err)
+			return
+		}
+		if !bearer {
 			// A non-bearer subject on a state-changing method gets the
 			// same-origin, page-header and content-type checks (WL-REQ-1770)
 			// before anything else: unskippable, and applied whether the
@@ -817,6 +826,59 @@ func (s *server) apiGuard(g routeGuard, next http.HandlerFunc) http.HandlerFunc 
 		s.observeAPISessionRequest("allowed")
 		s.requireTaskScope(g, next)(w, withSubject(r, sub))
 	}
+}
+
+// requestSubject derives the subject behind r: the actor of its bearer
+// token, else the web subject (webSubject). bearer reports that a token was
+// presented. A rejected token is store.ErrNotFound and never falls through to
+// webSubject: on an instance with LODE_WEB_OPEN set, that would hand the open
+// subject to a caller whose own credential was rejected (same reasoning as
+// eitherGuard).
+func (s *server) requestSubject(ctx context.Context, r *http.Request) (sub Subject, bearer bool, err error) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || token == "" {
+		return s.webSubject(ctx, r), false, nil
+	}
+	actor, boundTask, err := s.st.Authenticate(ctx, token)
+	if err != nil {
+		return Subject{}, true, err
+	}
+	sub = subjectFromActor(actor, authToken)
+	sub.TaskID = boundTask
+	return sub, true, nil
+}
+
+// errStreamRevoked ends an open stream whose subject no longer holds what
+// the stream was opened with (WL-RULE-1918).
+var errStreamRevoked = errors.New("stream subject revoked")
+
+// reauthenticate is the check an open stream runs on every poll
+// (WL-RULE-1918). It derives r's subject again, as the route's guard did,
+// and returns it while it is still the subject the stream opened under: the
+// same actor by the same means, holding every role it held then, and still
+// allowed the route's permission. Anything else is errStreamRevoked: a
+// revoked or expired token, an expired session, a deleted actor, a lost role.
+func (s *server) reauthenticate(ctx context.Context, r *http.Request) (Subject, error) {
+	opened := subjectFrom(r)
+	sub, _, err := s.requestSubject(ctx, r)
+	if errors.Is(err, store.ErrNotFound) {
+		return Subject{}, errStreamRevoked
+	}
+	if err != nil {
+		return Subject{}, err
+	}
+	if sub.ActorID != opened.ActorID || sub.Via != opened.Via || sub.TaskID != opened.TaskID {
+		return Subject{}, errStreamRevoked
+	}
+	for _, role := range opened.Roles {
+		if !sub.HasRole(role) {
+			return Subject{}, errStreamRevoked
+		}
+	}
+	if !Decide(Request{Subject: sub, Permission: routeGuards[r.Pattern].perm}).Allowed {
+		return Subject{}, errStreamRevoked
+	}
+	return sub, nil
 }
 
 // webGuard is the web UI's combined authentication and policy enforcement

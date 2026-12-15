@@ -597,8 +597,9 @@ func (s *server) writeRallyConflict(ctx context.Context, w http.ResponseWriter, 
 // streamEvents (cursor, heartbeats, Last-Event-ID, flush, context
 // cancellation) — see that handler's comment for why it is a poller and not
 // a listener. Where this route differs: every polled page is attributed
-// through store.AttributeEvents (WL-REQ-1916), and only the events attributed
-// to this route's project become frames — a project with nothing this page
+// through store.AttributeEvents (WL-REQ-1916), and only the events the
+// subject may read (WL-RULE-1918) and attributed to this route's project
+// become frames — a project with nothing this page
 // shows still advances its cursor and sends nothing.
 //
 // permWebRead, not permEventStream: unlike the admin-only log follow, this
@@ -635,6 +636,11 @@ func (s *server) progressEvents(w http.ResponseWriter, r *http.Request) {
 	lastWrite := time.Now()
 
 	for {
+		sub, err := s.reauthenticate(ctx, r)
+		if err != nil {
+			s.streamEnd(ctx, "re-authenticate progress stream", err)
+			return
+		}
 		events, err := s.st.ListEvents(ctx, store.EventFilter{After: cursor, Limit: streamPageSize})
 		if err != nil {
 			s.streamEnd(ctx, "list progress events", err)
@@ -658,9 +664,15 @@ func (s *server) progressEvents(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+		shown, shownAttrs, err := s.visibleEvents(ctx, sub, events, attrs)
+		if err != nil {
+			s.streamEnd(ctx, "decide progress event visibility", err)
+			return
+		}
+		s.observeEventStreamWithheld("progress", len(events)-len(shown))
 		var frames []progressFrame
-		if len(events) > 0 {
-			frames, err = s.progressFrames(ctx, project.ID, events, attrs)
+		if len(shown) > 0 {
+			frames, err = s.progressFrames(ctx, project.ID, shown, shownAttrs)
 			if err != nil {
 				s.streamEnd(ctx, "place progress frames", err)
 				return
