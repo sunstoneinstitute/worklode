@@ -41,6 +41,19 @@ function taskHref(task: Task) {
   return `/${task.id}`
 }
 
+// key is the Task field ("id"), so sort and the text filter act on the ref
+const REF_COLUMN: DataTableColumn<Task> = {
+  key: "id",
+  label: "Ref",
+  type: "text",
+  width: "w-30",
+  render: (task) => (
+    <a href={taskHref(task)} className="underline-offset-2 transition-colors hover:text-highlight hover:underline">
+      {task.id}
+    </a>
+  ),
+}
+
 const TITLE_COLUMN: DataTableColumn<Task> = {
   key: "title",
   label: "Title",
@@ -92,7 +105,7 @@ const OTHER_COLUMNS: DataTableColumn<Task>[] = [
 
 // Module-level so DataTable gets a stable array and function; new ones each
 // render would rebuild every column
-const COLUMNS = [TITLE_COLUMN, ...OTHER_COLUMNS]
+const COLUMNS = [REF_COLUMN, TITLE_COLUMN, ...OTHER_COLUMNS]
 
 function getTaskId(task: Task) {
   return task.id ?? ""
@@ -121,7 +134,7 @@ export function TaskList({
   // The Project column exists from the first render, so URL filters on it
   // are never dropped as unknown
   const columns = useMemo(
-    () => (showProject ? [TITLE_COLUMN, projectColumn(projects.data), ...OTHER_COLUMNS] : COLUMNS),
+    () => (showProject ? [REF_COLUMN, TITLE_COLUMN, projectColumn(projects.data), ...OTHER_COLUMNS] : COLUMNS),
     [showProject, projects.data],
   )
   const urlState = useTableUrlState(columns, { enabled: syncWithUrl })
