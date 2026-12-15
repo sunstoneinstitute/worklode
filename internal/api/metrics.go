@@ -279,6 +279,16 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Name: "worklode_progress_stream_frames_sent_total",
 		Help: "Frames pushed to Progress page followers, summed across all open streams.",
 	})
+	// WL-REQ-111's withheld counter: what visibility (WL-RULE-1918) keeps
+	// from each follow's subject. Neither sent counter shows it, because a
+	// withheld event moves the cursor and sends nothing.
+	s.eventStreamEventsWithheld = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_event_stream_events_withheld_total",
+		Help: "Events event log visibility (WL-RULE-1918) kept from a stream's subject, by stream (" + strings.Join(eventStreams, ", ") + ").",
+	}, []string{"stream"})
+	for _, stream := range eventStreams {
+		s.eventStreamEventsWithheld.WithLabelValues(stream)
+	}
 	// The task page's Activity follow (WL-REQ-1237), the same two
 	// instruments again: a follow lasts as long as the page is open, so
 	// http_requests_total says nothing about how many are running or how
@@ -380,7 +390,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.repoMappings,
 		s.localMerges,
 		s.eventSubscriberSeeks, s.eventStreamsActive, s.eventStreamEventsSent,
-		s.progressStreamsActive, s.progressStreamFramesSent,
+		s.progressStreamsActive, s.progressStreamFramesSent, s.eventStreamEventsWithheld,
 		s.activityStreamsActive, s.activityStreamFramesSent, s.listExpansions,
 		s.blobUploads, s.blobServes, s.posterExtractions, s.taskBlobRefs,
 		s.blobGCRuns, s.blobGCObjects,
@@ -1374,6 +1384,20 @@ func (s *server) observeEventStreamSent(n int) {
 		return
 	}
 	s.eventStreamEventsSent.Add(float64(n))
+}
+
+// eventStreams is the bounded stream label: the admin log follow and the
+// Progress page follow.
+var eventStreams = []string{"log", "progress"}
+
+// observeEventStreamWithheld records n events visibility kept from one
+// stream's subject in one poll.
+// Nil-safe: tests build a *server directly without initMetrics.
+func (s *server) observeEventStreamWithheld(stream string, n int) {
+	if s.eventStreamEventsWithheld == nil || n == 0 {
+		return
+	}
+	s.eventStreamEventsWithheld.WithLabelValues(stream).Add(float64(n))
 }
 
 // observeProgressStreamOpen and observeProgressStreamClose bracket one open

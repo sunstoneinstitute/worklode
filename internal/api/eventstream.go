@@ -18,7 +18,8 @@ import (
 
 // eventstream.go serves GET /api/v1/events/stream: the ordered event log
 // followed live over server-sent events (WL-RULE-179/WL-REQ-182), behind
-// permEventStream.
+// permEventStream. Each poll re-authenticates the subject and sends only the
+// events it may read (WL-RULE-1918).
 //
 // It is a poller, not a listener. Every read goes through the same
 // horizon-bounded store.ListEvents every other consumer uses, so a stream
@@ -180,13 +181,29 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	lastWrite := time.Now()
 
 	for {
+		sub, err := s.reauthenticate(ctx, r)
+		if err != nil {
+			s.streamEnd(ctx, "re-authenticate", err)
+			return
+		}
 		events, err := s.st.ListEvents(ctx, store.EventFilter{After: cursor, Type: typ, Limit: streamPageSize})
 		if err != nil {
 			s.streamEnd(ctx, "list events", err)
 			return
 		}
-		if len(events) > 0 {
-			for _, e := range events {
+		attrs, err := s.st.AttributeEvents(ctx, events)
+		if err != nil {
+			s.streamEnd(ctx, "attribute events", err)
+			return
+		}
+		shown, _, err := s.visibleEvents(ctx, sub, events, attrs)
+		if err != nil {
+			s.streamEnd(ctx, "decide event visibility", err)
+			return
+		}
+		s.observeEventStreamWithheld("log", len(events)-len(shown))
+		if len(shown) > 0 {
+			for _, e := range shown {
 				if err := writeEventFrame(w, e); err != nil {
 					// A write error is the client hanging up mid-frame, which
 					// is normal and silent. An encoding error is ours, and
@@ -196,12 +213,11 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 					}
 					return
 				}
-				cursor = e.ID
 			}
 			if err := rc.Flush(); err != nil {
 				return
 			}
-			s.observeEventStreamSent(len(events))
+			s.observeEventStreamSent(len(shown))
 			lastWrite = time.Now()
 		} else if time.Since(lastWrite) >= streamHeartbeat() {
 			// An SSE comment: ignored by every client, but it keeps proxies
@@ -213,6 +229,10 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			lastWrite = time.Now()
+		}
+		// A withheld event still moves the cursor (WL-REQ-1917).
+		if len(events) > 0 {
+			cursor = events[len(events)-1].ID
 		}
 
 		if len(events) == streamPageSize {
@@ -260,6 +280,10 @@ func (s *server) streamHead(ctx context.Context, typ string) (int64, error) {
 func (s *server) streamEnd(ctx context.Context, what string, err error) {
 	if ctx.Err() != nil {
 		s.log.Debug("event stream closed by client", "during", what)
+		return
+	}
+	if errors.Is(err, errStreamRevoked) {
+		s.log.Info("event stream closed: subject no longer authorized")
 		return
 	}
 	s.log.Error("event stream failed", "during", what, "err", err)

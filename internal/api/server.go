@@ -612,6 +612,11 @@ type server struct {
 	progressStreamsActive    prometheus.Gauge
 	progressStreamFramesSent prometheus.Counter
 
+	// eventStreamEventsWithheld counts the events event log visibility
+	// (WL-RULE-1918) kept from a stream's subject, by stream ("log" or
+	// "progress").
+	eventStreamEventsWithheld *prometheus.CounterVec
+
 	// activityStreamsActive and activityStreamFramesSent are the same pair
 	// for the task page's Activity follow (GET /tasks/{id}/activity/events,
 	// WL-REQ-1237).
