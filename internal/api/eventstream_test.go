@@ -569,3 +569,53 @@ func TestEventStreamEndsOnShutdown(t *testing.T) {
 		}
 	}
 }
+
+// TestEventStreamEndsOnRevokedToken covers re-authentication (WL-RULE-1918):
+// an open stream checks its subject on every poll, so revoking its token, or
+// taking away the admin role it was opened under, ends the stream at the
+// next poll and nothing recorded afterwards reaches the client.
+func TestEventStreamEndsOnRevokedToken(t *testing.T) {
+	t.Parallel()
+	api.SetStreamPollInterval(t, 20*time.Millisecond)
+	api.SetStreamHeartbeatInterval(t, 50*time.Millisecond)
+	for name, revoke := range map[string]func(f streamFixture) error{
+		"revoked token": func(f streamFixture) error {
+			return f.st.RevokeToken(context.Background(), f.adminToken)
+		},
+		"lost role": func(f streamFixture) error {
+			return f.st.UpsertHumanActor(context.Background(), "alice", "Alice", false, "", "", nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newStreamTestServer(t)
+			s := openEventStream(t, context.Background(), f, "?type=stream.revoked", f.adminToken, "")
+			s.awaitLive(t)
+			if err := revoke(f); err != nil {
+				t.Fatal(err)
+			}
+			recordStreamEvent(t, f.st, "sr-1", "stream.revoked", []byte(`{}`))
+			s.awaitEnd(t)
+		})
+	}
+}
+
+// awaitEnd waits for the server to close the stream, failing on any event
+// delivered first.
+func (s *sseStream) awaitEnd(t *testing.T) {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case m, ok := <-s.msgs:
+			if !ok {
+				return
+			}
+			if !m.Comment {
+				t.Fatalf("stream delivered event %s after its subject was revoked", m.ID)
+			}
+		case <-deadline:
+			t.Fatal("stream did not end within 10s of its subject being revoked")
+		}
+	}
+}

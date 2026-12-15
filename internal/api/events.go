@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -18,6 +19,42 @@ func toEventJSON(e store.Event) model.Event {
 		Payload:    json.RawMessage(e.Payload),
 		ReceivedAt: e.ReceivedAt,
 	}
+}
+
+// visibleEvents is event log visibility (WL-RULE-1918): the events of an
+// attributed batch that sub may read, with their attributions, in order. A
+// subject holding permEventReadAll reads every event. Any other subject reads
+// an event only when it holds the permission eventEntityPerms names for the
+// event's entity kind, and an idea event only when the ideas predicate admits
+// the idea, checked in one query for the batch. An unattributed event names
+// no entity, so it is withheld; an event naming a renamed rule's old ref is
+// one.
+func (s *server) visibleEvents(ctx context.Context, sub Subject, events []store.Event, attrs []model.EventAttribution) ([]store.Event, []model.EventAttribution, error) {
+	if Decide(Request{Subject: sub, Permission: permEventReadAll}).Allowed {
+		return events, attrs, nil
+	}
+	may := func(a model.EventAttribution) bool {
+		perm, ok := eventEntityPerms[a.Kind]
+		return ok && Decide(Request{Subject: sub, Permission: perm}).Allowed
+	}
+	var ideaIDs []string
+	for _, a := range attrs {
+		if a.Kind == model.EventEntityIdea && may(a) {
+			ideaIDs = append(ideaIDs, a.ID)
+		}
+	}
+	ideas, err := s.st.VisibleIdeas(ctx, sub.ActorID, ideaIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	var outEvents []store.Event
+	var outAttrs []model.EventAttribution
+	for i, a := range attrs {
+		if may(a) && (a.Kind != model.EventEntityIdea || ideas[a.ID]) {
+			outEvents, outAttrs = append(outEvents, events[i]), append(outAttrs, a)
+		}
+	}
+	return outEvents, outAttrs, nil
 }
 
 func toEventSubscriberJSON(st store.EventSubscriberStatus) model.EventSubscriberStatus {

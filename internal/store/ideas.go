@@ -35,6 +35,8 @@ const (
 		WHERE i.id = $2 AND i.author = $1 AND ` + visibleTo + ` FOR UPDATE`
 	ideaLockQuery   = `SELECT ` + ideaColumns + ` FROM ideas i WHERE i.id = $2 AND ` + visibleTo + ` FOR UPDATE`
 	ideaSharedQuery = `SELECT i.shared_at IS NOT NULL FROM ideas i WHERE i.id = $2 AND ` + visibleTo
+	// ideaVisibleQuery is event log visibility's idea check (WL-RULE-1918).
+	ideaVisibleQuery = `SELECT i.id FROM ideas i WHERE i.id = ANY($2) AND ` + visibleTo
 
 	ideaUpdateQuery = `UPDATE ideas i SET title = $3, body = $4, type = $5, story_type = $6,
 		litmus_test_id = $7, updated_at = $8 WHERE i.id = $2 AND i.author = $1 AND ` + visibleTo
@@ -109,6 +111,28 @@ func (s *Store) ListIdeas(ctx context.Context, caller string) ([]model.Idea, err
 	}
 	out, err := collectRows(rows, "list ideas", byValue(scanIdea))
 	return nonNil(out), err
+}
+
+// VisibleIdeas returns which of ids caller may read, by visibleTo, in one
+// query. Event log visibility (WL-RULE-1918) calls it once per batch.
+func (s *Store) VisibleIdeas(ctx context.Context, caller string, ids []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, ideaVisibleQuery, caller, ids)
+	if err != nil {
+		return nil, fmt.Errorf("visible ideas: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan visible idea: %w", err)
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 // GetIdea returns one idea, ErrNotFound when it is absent or not visible.

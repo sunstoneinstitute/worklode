@@ -140,6 +140,8 @@ func TestEveryGuardedPermissionIsGranted(t *testing.T) {
 	}
 	// Granted ahead of their routes, which WL-1177 adds; delete the entry then.
 	pending := map[Permission]bool{permIdeaRead: true, permIdeaWrite: true}
+	// Checked per event by event log visibility (WL-RULE-1918), not per route.
+	pending[permEventReadAll] = true
 	for perm := range grants {
 		if !used[perm] && !pending[perm] {
 			t.Errorf("permission %q is granted to roles but guards no route", perm)
