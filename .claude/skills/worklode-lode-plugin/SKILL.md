@@ -50,7 +50,9 @@ are generated:
 ```
 
 The generator strips the leading Claude surface tag (`[code]`) from Codex
-descriptions and adds Codex interface and installation metadata. Schema
+descriptions and adds Codex interface and installation metadata. It skips a
+plugin whose `hooks/hooks.json` names `modules`, such as `lode-pane`: that is a
+Claude Code mod, and Codex has no mod API (WL-REQ-1933). Schema
 validation is deliberately not vendored — it needs the third-party `jsonschema`
 package, and `--check` plus `claude plugin validate .` cover the ground without
 adding a Python stack to a Go repo.
