@@ -13,7 +13,7 @@ patches:
       metadata:
         name: worklode
         labels:
-          sunstone.institute/ghcr-pull: "true"
+          sunstone.institute/ghcr-pull: sunstoneinstitute
   - target:
       kind: ConfigMap
       name: worklode-config
