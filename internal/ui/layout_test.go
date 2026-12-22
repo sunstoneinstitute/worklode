@@ -60,3 +60,15 @@ func TestChingScriptReachesEveryPage(t *testing.T) {
 		}
 	}
 }
+
+// TestJumpBoxReachesEveryPage: the shared jump box (WL-REQ-1246) is loaded
+// from the shell, so every page opens it.
+func TestJumpBoxReachesEveryPage(t *testing.T) {
+	for name, body := range pages(t) {
+		for _, want := range []string{`src="/assets/jump.js?v=`, `href="/assets/jump.css?v=`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: does not load %s", name, want)
+			}
+		}
+	}
+}

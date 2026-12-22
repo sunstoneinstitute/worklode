@@ -1,0 +1,74 @@
+/* jump.css: the jump box (jump.js, WL-REQ-1246). Each colour is the templ
+ * cockpit's token with the SPA's as fallback. */
+.jump {
+  box-sizing: border-box;
+  width: 40rem;
+  max-width: calc(100vw - 2rem);
+  max-height: 80vh;
+  margin: 10vh auto auto;
+  padding: 0.5rem;
+  border: 1px solid var(--line-2, var(--border));
+  border-radius: 8px;
+  background: var(--surface, var(--popover));
+  color: var(--ink, var(--popover-foreground));
+}
+.jump::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+.jump input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--control-line, var(--input));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.jump ul {
+  max-height: 60vh;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.jump li {
+  display: flex;
+  align-items: baseline;
+  column-gap: 0.75rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.jump li:hover {
+  background: var(--sunk, var(--muted));
+}
+.jump li[aria-selected="true"] {
+  border-color: var(--control-line, var(--ring));
+  background: var(--sunk, var(--muted));
+}
+.jump-ref {
+  flex: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.jump-state {
+  flex: none;
+  color: var(--ink-2, var(--muted-foreground));
+  font-size: 0.875rem;
+}
+.jump-state:empty {
+  display: none;
+}
+.jump-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.jump p {
+  margin: 0;
+  padding: 0.5rem 0.75rem 0.25rem;
+  color: var(--ink-2, var(--muted-foreground));
+}
+.jump p:empty {
+  padding: 0;
+}

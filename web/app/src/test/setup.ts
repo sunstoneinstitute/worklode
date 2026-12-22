@@ -35,6 +35,17 @@ if (!Element.prototype.hasPointerCapture) {
   Element.prototype.releasePointerCapture = () => {}
 }
 
+// jsdom has no modal dialogs; the jump box opens one
+if (!HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false
+    this.dispatchEvent(new Event("close"))
+  }
+}
+
 // jsdom has no matchMedia; default to "no match" (tests can stub their own)
 if (!window.matchMedia) {
   window.matchMedia = ((query: string) => ({
