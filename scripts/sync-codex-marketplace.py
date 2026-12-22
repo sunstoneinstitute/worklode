@@ -58,6 +58,12 @@ def display_name(name: str) -> str:
     return " ".join(part.capitalize() for part in name.split("-"))
 
 
+def is_mod(plugin_root: Path) -> bool:
+    """A Claude Code mod (hooks module) has no Codex counterpart: Codex has no mod API."""
+    hooks = plugin_root / "hooks" / "hooks.json"
+    return hooks.is_file() and "modules" in load_json(hooks)
+
+
 def require_string(
     value: dict[str, Any], key: str, *, context: str = "marketplace entry"
 ) -> str:
@@ -126,6 +132,8 @@ def generated_files() -> dict[Path, str]:
         plugin_root = ROOT / plugin_source
         if not plugin_root.is_dir():
             raise ValueError(f"plugin directory does not exist: {plugin_source}")
+        if is_mod(plugin_root):
+            continue
 
         manifest = codex_manifest(raw_entry, plugin_root)
         files[plugin_root / ".codex-plugin" / "plugin.json"] = encode(manifest)

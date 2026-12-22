@@ -20,6 +20,7 @@ and the rules for adding and retiring skills.
 | Path-scoped rules | `.claude/rules/*.md` | agents editing the files each rule's `paths:` glob names | no |
 | Shipped plugin, Claude | `plugins/claude/lode/skills/*/SKILL.md`, `plugins/claude/lode/agents/`, `.claude-plugin/marketplace.json` | `lode` users on Claude Code | no — **source of truth** |
 | Shipped plugin, Codex | `.agents/plugins/marketplace.json`, `plugins/claude/lode/.codex-plugin/plugin.json` | `lode` users on Codex | yes — `scripts/sync-codex-marketplace.py` |
+| Task pane mod, Claude Code only | `plugins/claude/lode-pane/hooks/` | `lode` users on Claude Code who turn the mod on | no — **not in the Codex mirror** |
 | `worklode` orientation skill's command catalog | `plugins/claude/lode/skills/worklode/references/commands.md` | `lode` users, on demand | yes — `go test ./internal/cmd -run TestCommandReference -update-command-ref` |
 | Org onboarding | `sunstoneinstitute/claude-plugins` → `plugins/sunstone-dev/skills/worklode-onboarding/SKILL.md` | any Sunstone repo adopting Worklode | no — **and out of this tree** |
 | Agent host scripts | `.github/agent-host/supervisor.sh`, `.github/agent-host/poke.sh` | the unattended sessions on hel01 | no |
@@ -29,6 +30,12 @@ Three of these need care beyond ordinary editing.
 **The Codex mirror is generated.** Edit the Claude JSON; `sync-codex-marketplace.py`
 regenerates the rest, and `--check` runs in pre-commit and in `_lint.yml`. Details
 in the `worklode-lode-plugin` skill.
+
+**The task pane runs `lode` from TypeScript (WL-REQ-1933).** `TestAgentSurfaces`
+reads markdown, not the pane's hooks, so this list is the check. The pane only
+reads (WL-RULE-1941), and runs these commands:
+
+- none yet
 
 **The command catalog is generated, straight off the cobra tree.**
 `TestCommandReference` (`internal/cmd/commandref_test.go`) re-renders it from
