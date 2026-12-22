@@ -67,7 +67,10 @@ type Plan struct {
 	Owner    string // WL-REQ-1783: the only actor who may accept it
 	Covers   []Cover
 	Requires []string
-	Tasks    []Task
+	// BlockedBy are the refs of the unfinished plans this plan is blockedBy
+	// (WL-REQ-1962).
+	BlockedBy []string
+	Tasks     []Task
 }
 
 // Cover is one covers edge from a plan to a spec section.
@@ -82,6 +85,8 @@ type Task struct {
 	ID, Title, State, DoneState, Position string
 	// Stall is the task's StallReason for the reading subject, "" when landed.
 	Stall string
+	// BlockedBy is the task's first open blocker task id, "" when none.
+	BlockedBy string
 	// Merge is the open pull request WL-REQ-1785's button acts on, nil when
 	// the task has none. A reader fills it with MergeAct.
 	Merge *model.ProgressMerge
