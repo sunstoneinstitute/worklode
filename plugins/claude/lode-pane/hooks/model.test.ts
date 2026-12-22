@@ -1,0 +1,80 @@
+import { expect, test } from 'claude-code/testing'
+
+import { type Brief, type GovernedRule, chooseView, leaseLeft, ruleChanges, sourceLabel, statusText } from './model'
+
+const rule = (over: Partial<GovernedRule> = {}): GovernedRule => ({
+  rule: 'WL-REQ-1',
+  rule_version: 1,
+  current: 1,
+  heading: 'h',
+  status: 'accepted',
+  source: 'plan',
+  ...over,
+})
+
+const brief = (over: Partial<Brief['task']> = {}, rest: Partial<Brief> = {}): Brief => ({
+  task: { id: 'WL-1', state: 'in_progress', title: 't', ...over },
+  branch: 'WL-1-t',
+  open_blockers: [],
+  lease: { expires_at: '2026-12-22T08:42:30Z' },
+  governed_by: [],
+  ...rest,
+})
+
+const now = new Date('2026-12-22T08:00:00Z')
+
+test('chooseView follows the rows of WL-REQ-1934', () => {
+  const cases: [string, string, Brief | null, boolean, string][] = [
+    ['no task id', '', null, false, 'picking'],
+    ['no task id, branch present', '', brief(), true, 'picking'],
+    ['merged', 'WL-1', brief({ state: 'merged' }), true, 'stale'],
+    ['deployed_dev', 'WL-1', brief({ state: 'deployed_dev' }), true, 'stale'],
+    ['deployed_prod', 'WL-1', brief({ state: 'deployed_prod' }), true, 'stale'],
+    ['abandoned', 'WL-1', brief({ state: 'abandoned' }), true, 'stale'],
+    ['branch missing', 'WL-1', brief(), false, 'stale'],
+    ['in progress, branch exists', 'WL-1', brief(), true, 'task'],
+    ['in review, branch exists', 'WL-1', brief({ state: 'in_review' }), true, 'task'],
+  ]
+  for (const [name, id, b, branch, want] of cases) expect(chooseView(id, b, branch), name).toBe(want)
+})
+
+test('ruleChanges lists newer and withdrawn rules', () => {
+  const same = rule({ rule: 'A' })
+  const newer = rule({ rule: 'B', current: 2 })
+  const withdrawn = rule({ rule: 'C', status: 'withdrawn' })
+  const inv = rule({ rule: 'D', source: 'invariant', current: 3, rule_version: 1 })
+  const cases: [string, GovernedRule[], string[]][] = [
+    ['none', [], []],
+    ['unchanged', [same], []],
+    ['newer', [same, newer], ['B']],
+    ['withdrawn', [withdrawn], ['C']],
+    ['invariant newer', [inv], ['D']],
+    ['order kept', [withdrawn, same, newer], ['C', 'B']],
+  ]
+  for (const [name, gov, want] of cases)
+    expect(ruleChanges(brief({}, { governed_by: gov })).map(r => r.rule), name).toEqual(want)
+})
+
+test('leaseLeft gives minutes or "no lease"', () => {
+  const at = (expires_at: string) => ({ expires_at })
+  expect(leaseLeft(at('2026-12-22T08:42:30Z'), now)).toBe(42)
+  expect(leaseLeft(at('2026-12-22T08:00:59Z'), now)).toBe(0)
+  expect(leaseLeft(at('2026-12-22T07:00:00Z'), now)).toBe(0)
+  expect(leaseLeft(null, now)).toBe('no lease')
+})
+
+test('statusText builds the WL-REQ-1940 entry', () => {
+  const one = [rule({ current: 2 })]
+  const two = [rule({ current: 2 }), rule({ status: 'withdrawn' })]
+  expect(statusText(brief(), one, now)).toBe('in_progress · lease 42m · 1 rule change')
+  expect(statusText(brief(), two, now)).toBe('in_progress · lease 42m · 2 rule changes')
+  expect(statusText(brief(), [], now)).toBe('in_progress · lease 42m')
+  expect(statusText(brief({}, { lease: null }), [], now)).toBe('in_progress · no lease')
+  expect(statusText(brief({}, { lease: null }), one, now)).toBe('in_progress · no lease · 1 rule change')
+  expect(statusText(null, [], now)).toBe('')
+})
+
+test('sourceLabel shows invariants as inv', () => {
+  expect(sourceLabel(rule({ source: 'invariant' }))).toBe('inv')
+  expect(sourceLabel(rule({ source: 'plan' }))).toBe('plan')
+})
