@@ -1,0 +1,10 @@
+{
+  "name": "lode-pane",
+  "description": "[code] A Claude Code pane beside the chat that shows the session's Worklode task. Opt-in mod; toggle it with /lode-pane.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Stig Bakken",
+    "email": "stig@sunstone.institute"
+  },
+  "keywords": ["worklode", "lode", "pane", "mod"]
+}
