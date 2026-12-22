@@ -11,13 +11,14 @@ import (
 // stays pure: no store, no HTTP, no clock reads beyond the Now field a
 // caller fills.
 type PositionFacts struct {
-	State    string
-	Assignee string
-	Lease    *LeaseFact // nil when none live
-	PR       *PRFact    // nil when no open PR carries the task
-	CI       *CIFact    // latest run for PR.HeadSHA, nil when none
-	Queued   bool       // part 4 sets this; false until then
-	Now      time.Time
+	State     string
+	DoneState string // the task's repo done_state, "" when none (TaskClass)
+	Assignee  string
+	Lease     *LeaseFact // nil when none live
+	PR        *PRFact    // nil when no open PR carries the task
+	CI        *CIFact    // latest run for PR.HeadSHA, nil when none
+	Queued    bool       // part 4 sets this; false until then
+	Now       time.Time
 }
 
 // LeaseFact is a live lease on a task (WL-REQ-94).
@@ -58,7 +59,7 @@ var deliveryText = map[string]string{
 // PR or CI fact, so a stale PR row on a merged task can't outrank the
 // delivery state that already superseded it.
 func Position(f PositionFacts) string {
-	if TaskClass(f.State) == "landed" {
+	if TaskClass(f.State, f.DoneState) == "landed" {
 		if text, ok := deliveryText[f.State]; ok {
 			return text
 		}
@@ -96,7 +97,7 @@ func Position(f PositionFacts) string {
 // Whether a PR is a draft or mergeable is not stored, so GitHub refuses
 // those and its message reaches the page as a 409.
 func MergeAct(f PositionFacts) *model.ProgressMerge {
-	if f.PR == nil || TaskClass(f.State) == "landed" {
+	if f.PR == nil || TaskClass(f.State, f.DoneState) == "landed" {
 		return nil
 	}
 	m := &model.ProgressMerge{Repo: f.PR.Repo, Number: f.PR.Number, Queue: f.PR.MergeQueue}

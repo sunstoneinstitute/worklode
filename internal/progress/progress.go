@@ -76,9 +76,10 @@ type Cover struct {
 	Anchor string
 }
 
-// Task is one task minted from a plan.
+// Task is one task minted from a plan. DoneState is the done_state of the
+// repo it resolves to, "" when it has none (WL-REQ-1335).
 type Task struct {
-	ID, Title, State, Position string
+	ID, Title, State, DoneState, Position string
 	// Merge is the open pull request WL-REQ-1785's button acts on, nil when
 	// the task has none. A reader fills it with MergeAct.
 	Merge *model.ProgressMerge
@@ -103,15 +104,19 @@ var BarOrder = append(append([]string{}, sectionRank...), "unplanned")
 // groupOrder is WL-REQ-1335's fixed group order.
 var groupOrder = []string{"active", "planning", "no_record", "built"}
 
-// TaskClass is the one place WL-REQ-1335's task classification lives; it reads
-// the state machine rather than listing states, so a state added to
-// model.TaskStates lands in a class without touching this function.
-// TestTaskClassPartitionsTaskStates fails the build until someone names the new
-// state's class. `completed` is named here because it is closed without being
-// settable (WL-REQ-1884). PlanState, Derive's counts and the task strip all call this;
-// nothing else compares a task state to a literal.
-func TaskClass(state string) string {
-	if state == "completed" || slices.Contains(model.SettableTaskStates, state) {
+// TaskClass is the one place WL-REQ-1335's task classification lives. A task
+// is landed once its delivery rank (model.DeliveryRanks) reaches doneState's,
+// the done_state of its repo (WL-REQ-85); with no repo (doneState "") it is
+// landed at merged. `completed` is closed without a delivery (WL-REQ-1884), so
+// it is landed under every doneState. Anything else past ready is active, so a
+// state added to model.TaskStates lands in a class without touching this
+// function; TestTaskClassPartitionsTaskStates fails the build until someone
+// names the new state's class. Nothing else compares a task state to a literal.
+func TaskClass(state, doneState string) string {
+	if doneState == "" {
+		doneState = "merged"
+	}
+	if rank := model.DeliveryRanks[state]; state == "completed" || rank > 0 && rank >= model.DeliveryRanks[doneState] {
 		return "landed"
 	}
 	if state == "abandoned" {
@@ -134,7 +139,7 @@ func PlanState(status string, tasks []Task) string {
 	}
 	var landed, active, unstarted int
 	for _, t := range tasks {
-		switch TaskClass(t.State) {
+		switch TaskClass(t.State, t.DoneState) {
 		case "landed":
 			landed++
 		case "active":
@@ -190,7 +195,7 @@ func Derive(in Input) model.ProjectProgress {
 	for _, p := range in.Plans {
 		pi := planInfo{Plan: p, State: PlanState(p.Status, p.Tasks)}
 		for _, t := range p.Tasks {
-			class := TaskClass(t.State)
+			class := TaskClass(t.State, t.DoneState)
 			if class == "abandoned" {
 				continue
 			}

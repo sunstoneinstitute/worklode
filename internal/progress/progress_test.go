@@ -1,7 +1,9 @@
 package progress
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,6 +30,10 @@ func TestPlanState(t *testing.T) {
 		{"stale counts as accepted", "stale", []Task{landed, unstarted}, "in_progress"},
 		{"abandoned ignored", "accepted", []Task{landed, {State: "abandoned"}}, "built"},
 		{"only abandoned is no record", "accepted", []Task{{State: "abandoned"}}, "no_record"},
+		{"merged short of the repo's done_state is active", "accepted",
+			[]Task{{State: "merged", DoneState: "deployed_prod"}}, "in_progress"},
+		{"merged in a merged repo is landed", "accepted",
+			[]Task{{State: "merged", DoneState: "merged"}}, "built"},
 	}
 	for _, c := range cases {
 		if got := PlanState(c.status, c.tasks); got != c.want {
@@ -36,22 +42,39 @@ func TestPlanState(t *testing.T) {
 	}
 }
 
-// TestTaskClassPartitionsTaskStates pins today's membership and is what
-// makes a new state fail the build until someone names its class.
+// TestTaskClassPartitionsTaskStates pins every state's class under every
+// done_state, including none (WL-REQ-1335). The classes plus abandoned
+// partition model.TaskStates for each done_state, and a new state fails the
+// build until someone names its class.
 func TestTaskClassPartitionsTaskStates(t *testing.T) {
-	want := map[string]string{
+	early := map[string]string{
 		"draft": "unstarted", "ready": "unstarted",
 		"in_progress": "active", "in_review": "active",
-		"merged": "landed", "deployed_dev": "landed",
-		"deployed_prod": "landed", "released": "landed",
 		"completed": "landed", "abandoned": "abandoned",
 	}
-	if len(want) != len(model.TaskStates) {
-		t.Fatalf("table has %d states, model.TaskStates has %d: name the new state's class", len(want), len(model.TaskStates))
+	landedFromMerged := map[string]string{
+		"merged": "landed", "deployed_dev": "landed", "deployed_prod": "landed", "released": "landed",
 	}
-	for _, st := range model.TaskStates {
-		if got := TaskClass(st); got != want[st] {
-			t.Errorf("TaskClass(%q) = %q, want %q", st, got, want[st])
+	landedAtTerminal := map[string]string{
+		"merged": "active", "deployed_dev": "active", "deployed_prod": "landed", "released": "landed",
+	}
+	for doneState, delivery := range map[string]map[string]string{
+		"": landedFromMerged, "merged": landedFromMerged,
+		"deployed_prod": landedAtTerminal, "released": landedAtTerminal,
+	} {
+		want := maps.Clone(early)
+		maps.Copy(want, delivery)
+		if len(want) != len(model.TaskStates) {
+			t.Fatalf("table has %d states, model.TaskStates has %d: name the new state's class", len(want), len(model.TaskStates))
+		}
+		for _, st := range model.TaskStates {
+			got := TaskClass(st, doneState)
+			if !slices.Contains([]string{"landed", "active", "unstarted", "abandoned"}, got) {
+				t.Errorf("TaskClass(%q, %q) = %q, outside the partition", st, doneState, got)
+			}
+			if got != want[st] {
+				t.Errorf("TaskClass(%q, %q) = %q, want %q", st, doneState, got, want[st])
+			}
 		}
 	}
 }
