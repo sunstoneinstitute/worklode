@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/progress"
 )
@@ -102,7 +104,7 @@ func TestProjectProgress(t *testing.T) {
 	specID, planID, taskIDs := seedProgressCorpus(t, s)
 	walkTo(t, s, taskIDs[0], "merged")
 
-	in, err := s.ProjectProgress(t.Context(), "p1", nil)
+	in, err := s.ProjectProgress(t.Context(), "p1", "", nil)
 	if err != nil {
 		t.Fatalf("ProjectProgress: %v", err)
 	}
@@ -201,7 +203,7 @@ func TestProjectProgressFollowsRepoDoneState(t *testing.T) {
 
 	planState := func() string {
 		t.Helper()
-		in, err := s.ProjectProgress(ctx, "p1", nil)
+		in, err := s.ProjectProgress(ctx, "p1", "", nil)
 		if err != nil {
 			t.Fatalf("ProjectProgress: %v", err)
 		}
@@ -246,7 +248,7 @@ func TestProjectProgressPositionFromPRAndCI(t *testing.T) {
 		t.Fatalf("UpsertCIRun: %v", err)
 	}
 
-	in, err := s.ProjectProgress(t.Context(), "p1", nil)
+	in, err := s.ProjectProgress(t.Context(), "p1", "", nil)
 	if err != nil {
 		t.Fatalf("ProjectProgress: %v", err)
 	}
@@ -300,7 +302,7 @@ func TestProjectProgressPositionQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	in, err := s.ProjectProgress(t.Context(), "p1", nil)
+	in, err := s.ProjectProgress(t.Context(), "p1", "", nil)
 	if err != nil {
 		t.Fatalf("ProjectProgress: %v", err)
 	}
@@ -327,7 +329,7 @@ func TestProjectProgressPlanningTask(t *testing.T) {
 	s := openDocStore(t)
 	specID, _, _ := seedProgressCorpus(t, s)
 
-	if in, err := s.ProjectProgress(t.Context(), "p1", nil); err != nil {
+	if in, err := s.ProjectProgress(t.Context(), "p1", "", nil); err != nil {
 		t.Fatalf("ProjectProgress: %v", err)
 	} else if in.Specs[0].PlanningTask != "" {
 		t.Fatalf("PlanningTask = %q before any mint, want empty", in.Specs[0].PlanningTask)
@@ -337,7 +339,7 @@ func TestProjectProgressPlanningTask(t *testing.T) {
 		ProjectID: "p1", Title: "Plan it", Body: "body", Priority: "medium",
 		Kind: "design", AboutDoc: specID, CreatedBy: "stig",
 	})
-	in, err := s.ProjectProgress(t.Context(), "p1", nil)
+	in, err := s.ProjectProgress(t.Context(), "p1", "", nil)
 	if err != nil {
 		t.Fatalf("ProjectProgress: %v", err)
 	}
@@ -347,7 +349,7 @@ func TestProjectProgressPlanningTask(t *testing.T) {
 
 	// The same rule OpenTaskForDoc holds: an abandoned task is not open.
 	walkTo(t, s, planning.ID, "abandoned")
-	if in, err := s.ProjectProgress(t.Context(), "p1", nil); err != nil {
+	if in, err := s.ProjectProgress(t.Context(), "p1", "", nil); err != nil {
 		t.Fatalf("ProjectProgress: %v", err)
 	} else if in.Specs[0].PlanningTask != "" {
 		t.Errorf("PlanningTask = %q after abandoning it, want empty", in.Specs[0].PlanningTask)
@@ -378,7 +380,7 @@ func TestProjectProgressSpecsFilter(t *testing.T) {
 		t.Fatalf("AcceptDoc(otherPlan): %v", err)
 	}
 
-	full, err := s.ProjectProgress(t.Context(), "p1", nil)
+	full, err := s.ProjectProgress(t.Context(), "p1", "", nil)
 	if err != nil {
 		t.Fatalf("ProjectProgress (unfiltered): %v", err)
 	}
@@ -386,7 +388,7 @@ func TestProjectProgressSpecsFilter(t *testing.T) {
 		t.Fatalf("unfiltered read: got %d specs, %d plans, want 2, 2", len(full.Specs), len(full.Plans))
 	}
 
-	filtered, err := s.ProjectProgress(t.Context(), "p1", []int64{specID})
+	filtered, err := s.ProjectProgress(t.Context(), "p1", "", []int64{specID})
 	if err != nil {
 		t.Fatalf("ProjectProgress (filtered): %v", err)
 	}
@@ -605,7 +607,7 @@ func TestProjectProgressQueryFootprint(t *testing.T) {
 		t.Fatalf("pg_stat_reset: %v", err)
 	}
 
-	in, err := s.ProjectProgress(ctx, "p1", nil)
+	in, err := s.ProjectProgress(ctx, "p1", "", nil)
 	if err != nil {
 		t.Fatalf("ProjectProgress: %v", err)
 	}
@@ -644,7 +646,7 @@ func TestProjectProgressSkipsWithdrawnPlans(t *testing.T) {
 	if _, err := s.db.ExecContext(t.Context(), `UPDATE docs SET status = 'withdrawn' WHERE id = $1`, planID); err != nil {
 		t.Fatalf("withdraw plan: %v", err)
 	}
-	in, err := s.ProjectProgress(t.Context(), "p1", nil)
+	in, err := s.ProjectProgress(t.Context(), "p1", "", nil)
 	if err != nil {
 		t.Fatalf("ProjectProgress: %v", err)
 	}
@@ -666,7 +668,7 @@ func TestProjectProgressInformativeSection(t *testing.T) {
 	// progressSpecBody arranges sec-1, sec-2, sec-3 as rules 1, 2, 3.
 	setRuleKind(t, s, 2, "informative")
 
-	in, err := s.ProjectProgress(t.Context(), "p1", nil)
+	in, err := s.ProjectProgress(t.Context(), "p1", "", nil)
 	if err != nil {
 		t.Fatalf("ProjectProgress: %v", err)
 	}
@@ -690,7 +692,7 @@ func TestProjectProgressSkipsRetiredSpecs(t *testing.T) {
 			if _, err := s.db.ExecContext(t.Context(), `UPDATE docs SET status = $2 WHERE id = $1`, specID, status); err != nil {
 				t.Fatalf("set spec status: %v", err)
 			}
-			in, err := s.ProjectProgress(t.Context(), "p1", nil)
+			in, err := s.ProjectProgress(t.Context(), "p1", "", nil)
 			if err != nil {
 				t.Fatalf("ProjectProgress: %v", err)
 			}
@@ -698,5 +700,238 @@ func TestProjectProgressSkipsRetiredSpecs(t *testing.T) {
 				t.Errorf("got %d specs, want 0", len(in.Specs))
 			}
 		})
+	}
+}
+
+// progressTaskByID finds one task in a read, failing the test when it is absent.
+func progressTaskByID(t *testing.T, in progress.Input, id string) progress.Task {
+	t.Helper()
+	for _, p := range in.Plans {
+		for _, task := range p.Tasks {
+			if task.ID == id {
+				return task
+			}
+		}
+	}
+	t.Fatalf("task %s not in the read", id)
+	return progress.Task{}
+}
+
+// seedPRApproval gives a task an open PR numbered n, with a passing CI run,
+// whose approval awaits actor.
+func seedPRApproval(t *testing.T, s *Store, taskID string, n int64, actor string) {
+	t.Helper()
+	if _, err := upsertPR(t, s, PullRequest{
+		Repo: "org/repo", Number: n, Title: taskID, State: "open",
+		HeadRef: taskID + "-work", HeadSHA: fmt.Sprintf("sha-%d", n),
+		URL: fmt.Sprintf("https://example.test/pr/%d", n), OpenedAt: s.Now(), UpdatedAt: s.Now(),
+	}, "body"); err != nil {
+		t.Fatalf("UpsertPR: %v", err)
+	}
+	success := "success"
+	if err := upsertCIRun(t, s, CIRun{
+		Repo: "org/repo", HeadSHA: fmt.Sprintf("sha-%d", n), Workflow: "ci",
+		Status: "completed", Conclusion: &success, StartedAt: s.Now(), UpdatedAt: s.Now(),
+	}); err != nil {
+		t.Fatalf("UpsertCIRun: %v", err)
+	}
+	seedApproval(t, s, "pr", PREntityID("org/repo", n), actor, "")
+}
+
+// seedApproval inserts one awaiting approval on an entity for an actor or a role.
+func seedApproval(t *testing.T, s *Store, kind, entityID, actor, role string) {
+	t.Helper()
+	if _, err := s.db.ExecContext(t.Context(), `
+INSERT INTO approvals (entity_kind, entity_id, subject_revision, required_actor, required_role,
+                       state, created_at)
+VALUES ($1, $2, 'r1', nullif($3, ''), nullif($4, ''), 'awaiting', now())`,
+		kind, entityID, actor, role); err != nil {
+		t.Fatalf("insert approval: %v", err)
+	}
+}
+
+// seedDecision poses one open decision on a task.
+func seedDecision(t *testing.T, s *Store, taskID, key string) {
+	t.Helper()
+	if _, err := s.db.ExecContext(t.Context(), `
+INSERT INTO decisions (task_id, key, position, question, response_type)
+VALUES ($1, $2, 1, 'Which?', 'freetext')`, taskID, key); err != nil {
+		t.Fatalf("insert decision: %v", err)
+	}
+}
+
+// TestProjectProgressStallReasons covers WL-REQ-1962's store facts: the same
+// read differs by subject. An approval on a task's PR awaiting ada is ada's
+// turn and nobody else's; an approval whose role stig's groups hold is stig's
+// turn; a decision is its assignee's to answer; a blocked task names its
+// blocker; a plan names the unfinished plan it is blockedBy.
+func TestProjectProgressStallReasons(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	ctx := t.Context()
+	_, planID, ids := seedProgressCorpus(t, s)
+	t0, t1 := ids[0], ids[1]
+
+	seedPRApproval(t, s, t0, 7, "ada")
+	if err := addEdge(t, s, t1, t0, "dependsOn"); err != nil {
+		t.Fatalf("addEdge: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE actors SET groups = '["leads"]' WHERE id = 'stig'`); err != nil {
+		t.Fatalf("set groups: %v", err)
+	}
+	seedApproval(t, s, "task", t1, "", "leads")
+
+	later := mustCreateDoc(t, s, DocInput{
+		Project: "p1", Kind: "plan", Slug: "later",
+		Body: progressLoadPlanBody("later", 1), CreatedBy: "stig",
+	})
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO doc_edges (from_doc, type, to_doc) VALUES ($1, 'blockedBy', $2)`,
+		later.ID, planID); err != nil {
+		t.Fatalf("insert blockedBy: %v", err)
+	}
+
+	read := func(subject string) progress.Input {
+		t.Helper()
+		in, err := s.ProjectProgress(ctx, "p1", subject, nil)
+		if err != nil {
+			t.Fatalf("ProjectProgress(%s): %v", subject, err)
+		}
+		return in
+	}
+	for subject, want := range map[string][2]string{
+		"ada":  {"your_turn", "blocked"},
+		"stig": {"idle", "your_turn"},
+		"":     {"idle", "blocked"},
+	} {
+		in := read(subject)
+		if got := progressTaskByID(t, in, t0).Stall; got != want[0] {
+			t.Errorf("%s: %s stall = %q, want %q", subject, t0, got, want[0])
+		}
+		blocked := progressTaskByID(t, in, t1)
+		if blocked.Stall != want[1] {
+			t.Errorf("%s: %s stall = %q, want %q", subject, t1, blocked.Stall, want[1])
+		}
+		if blocked.BlockedBy != t0 {
+			t.Errorf("%s: %s blocked by %q, want %q", subject, t1, blocked.BlockedBy, t0)
+		}
+	}
+
+	in := read("ada")
+	for _, p := range in.Plans {
+		var want []string
+		if p.Doc == later.ID {
+			want = []string{"P1-PLAN-1"}
+		}
+		if !slices.Equal(p.BlockedBy, want) {
+			t.Errorf("plan %s blocked by %v, want %v", p.Ref, p.BlockedBy, want)
+		}
+	}
+
+	// The PR approval decided, a decision on t0 assigned to ada is still her turn.
+	if _, err := s.db.ExecContext(ctx, `UPDATE approvals SET state = 'approved' WHERE entity_kind = 'pr'`); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE tasks SET assignee = 'ada' WHERE id = $1`, t0); err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+	seedDecision(t, s, t0, "which")
+	if got := progressTaskByID(t, read("ada"), t0).Stall; got != "your_turn" {
+		t.Errorf("ada after decision: %s stall = %q, want your_turn", t0, got)
+	}
+	if got := progressTaskByID(t, read("stig"), t0).Stall; got != "idle" {
+		t.Errorf("stig after decision: %s stall = %q, want idle", t0, got)
+	}
+
+	// Unassigned, the decision is the crew's to answer: stig is on it, ada is not.
+	if _, err := s.db.ExecContext(ctx, `UPDATE tasks SET assignee = NULL WHERE id = $1`, t0); err != nil {
+		t.Fatalf("unassign: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO project_participants (project_id, actor_id, role, added_at) VALUES ('p1', 'stig', 'member', now())`); err != nil {
+		t.Fatalf("add crew: %v", err)
+	}
+	if got := progressTaskByID(t, read("stig"), t0).Stall; got != "your_turn" {
+		t.Errorf("stig on the crew: %s stall = %q, want your_turn", t0, got)
+	}
+	if got := progressTaskByID(t, read("ada"), t0).Stall; got != "idle" {
+		t.Errorf("ada off the crew: %s stall = %q, want idle", t0, got)
+	}
+}
+
+// storeQueries is the sum of worklode_store_queries_total across every
+// store function: how many queries the store has issued so far.
+func storeQueries(t *testing.T, reg *prometheus.Registry) float64 {
+	t.Helper()
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	var n float64
+	for _, mf := range mfs {
+		if mf.GetName() == "worklode_store_queries_total" {
+			for _, m := range mf.GetMetric() {
+				n += m.GetCounter().GetValue()
+			}
+		}
+	}
+	return n
+}
+
+// TestProjectProgressQueryCount: the number of queries one read issues does
+// not grow with the number of tasks, approvals, decisions or blockers. Every
+// fact family is present before the first read, so the second read's count
+// differs only if some read runs per row.
+func TestProjectProgressQueryCount(t *testing.T) {
+	t.Parallel()
+	reg := prometheus.NewRegistry()
+	s := OpenTestStore(t, WithMetrics(reg))
+	seedDocsProject(t, s)
+	seedDocsActor(t, s, "stig")
+	seedDocsActor(t, s, "ada")
+	ctx := t.Context()
+	_, firstPlan, _ := seedProgressCorpus(t, s)
+
+	var pr int64
+	addLoad := func(name string, blockedBy int64) int64 {
+		t.Helper()
+		plan := mustCreateDoc(t, s, DocInput{
+			Project: "p1", Kind: "plan", Slug: name,
+			Body: progressLoadPlanBody(name, 6), CreatedBy: "stig",
+		})
+		_, minted, err := acceptDoc(t, s, plan.ID, "stig")
+		if err != nil {
+			t.Fatalf("AcceptDoc(%s): %v", name, err)
+		}
+		if _, err := s.db.ExecContext(ctx,
+			`INSERT INTO doc_edges (from_doc, type, to_doc) VALUES ($1, 'blockedBy', $2)`,
+			plan.ID, blockedBy); err != nil {
+			t.Fatalf("insert blockedBy: %v", err)
+		}
+		for i := 0; i+1 < len(minted); i += 2 {
+			pr++
+			seedPRApproval(t, s, minted[i].ID, pr, "ada")
+			seedApproval(t, s, "task", minted[i+1].ID, "stig", "")
+			seedDecision(t, s, minted[i+1].ID, "q")
+			if err := addEdge(t, s, minted[i+1].ID, minted[i].ID, "dependsOn"); err != nil {
+				t.Fatalf("addEdge: %v", err)
+			}
+		}
+		return plan.ID
+	}
+	count := func() float64 {
+		t.Helper()
+		before := storeQueries(t, reg)
+		if _, err := s.ProjectProgress(ctx, "p1", "ada", nil); err != nil {
+			t.Fatalf("ProjectProgress: %v", err)
+		}
+		return storeQueries(t, reg) - before
+	}
+
+	second := addLoad("load-a", firstPlan)
+	small := count()
+	addLoad("load-c", addLoad("load-b", second))
+	if big := count(); big != small {
+		t.Errorf("queries per read = %v with 8 tasks, %v with 20: the read runs a query per row", small, big)
 	}
 }

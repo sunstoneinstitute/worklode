@@ -41,7 +41,7 @@ func (s *server) progressPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	in, err := s.st.ProjectProgress(ctx, project.ID, nil)
+	in, err := s.st.ProjectProgress(ctx, project.ID, actorIDFrom(r), nil)
 	if err != nil {
 		s.webStoreErr(w, err)
 		return
@@ -83,7 +83,7 @@ func (s *server) progressRowFragment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	in, err := s.st.ProjectProgress(ctx, project.ID, []int64{docID})
+	in, err := s.st.ProjectProgress(ctx, project.ID, actorIDFrom(r), []int64{docID})
 	if err != nil {
 		s.observeProgressFragmentRender("spec", "error")
 		s.webStoreErr(w, err)
@@ -129,7 +129,7 @@ func (s *server) progressSummaryFragment(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	in, err := s.st.ProjectProgress(ctx, project.ID, nil)
+	in, err := s.st.ProjectProgress(ctx, project.ID, actorIDFrom(r), nil)
 	if err != nil {
 		s.observeProgressFragmentRender("summary", "error")
 		s.webStoreErr(w, err)
@@ -177,7 +177,7 @@ func (s *server) getProjectProgress(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	in, err := s.st.ProjectProgress(ctx, projectID, nil)
+	in, err := s.st.ProjectProgress(ctx, projectID, actorIDFrom(r), nil)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -349,7 +349,7 @@ func (s *server) progressPlan(w http.ResponseWriter, r *http.Request) {
 // so a route can never refuse an act the page offered, or offer one the route
 // refuses.
 func (s *server) progressSpec(ctx context.Context, projectID string, doc int64) (*model.ProgressSpec, error) {
-	in, err := s.st.ProjectProgress(ctx, projectID, []int64{doc})
+	in, err := s.st.ProjectProgress(ctx, projectID, "", []int64{doc})
 	if err != nil {
 		return nil, err
 	}

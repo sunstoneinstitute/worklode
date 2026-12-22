@@ -42,7 +42,10 @@ var deliveredRankStates = func() string {
 // progressDocs actually returned, so the narrowing holds all the way down
 // instead of only at the first query. An empty specs reads the whole
 // project, as ProjectProgress always did.
-func (s *Store) ProjectProgress(ctx context.Context, projectID string, specs []int64) (progress.Input, error) {
+//
+// subject is the actor reading: each open task's stall reason is computed for
+// them (WL-REQ-1962). An empty subject has no turn on anything.
+func (s *Store) ProjectProgress(ctx context.Context, projectID, subject string, specs []int64) (progress.Input, error) {
 	in := progress.Input{Project: projectID}
 
 	specDocs, plans, err := s.progressDocs(ctx, projectID, specs)
@@ -58,6 +61,9 @@ func (s *Store) ProjectProgress(ctx context.Context, projectID string, specs []i
 	if err := s.progressEdges(ctx, projectID, plans); err != nil {
 		return progress.Input{}, err
 	}
+	if err := s.progressPlanBlockers(ctx, plans); err != nil {
+		return progress.Input{}, err
+	}
 	tasks, err := s.progressTasks(ctx, projectID, plans)
 	if err != nil {
 		return progress.Input{}, err
@@ -65,7 +71,7 @@ func (s *Store) ProjectProgress(ctx context.Context, projectID string, specs []i
 	if err := s.progressDoneStates(ctx, tasks); err != nil {
 		return progress.Input{}, err
 	}
-	if err := s.progressPositions(ctx, projectID, tasks); err != nil {
+	if err := s.progressPositions(ctx, projectID, subject, tasks, plans); err != nil {
 		return progress.Input{}, err
 	}
 	for _, pt := range tasks {
@@ -340,6 +346,36 @@ SELECT e.from_doc, e.type, e.to_doc, coalesce(e.to_anchor, ''),
 	return nil
 }
 
+// progressPlanBlockers fills each plan's BlockedBy: the unfinished plans
+// (planUnfinished, the predicate the ready set is gated on) it is blockedBy.
+func (s *Store) progressPlanBlockers(ctx context.Context, plans map[int64]*progress.Plan) error {
+	planIDs := slices.Collect(maps.Keys(plans))
+	if len(planIDs) == 0 {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT DISTINCT de.from_doc, coalesce(`+docRefSQL("bp", "bd")+`, bd.slug)
+  FROM doc_edges de
+  JOIN docs bd ON bd.id = de.to_doc
+  JOIN projects bp ON bp.id = bd.project_id
+ WHERE de.type = 'blockedBy' AND de.from_doc = ANY($1)
+   AND `+planUnfinished("bd")+`
+ ORDER BY 1, 2`, planIDs)
+	if err != nil {
+		return fmt.Errorf("progress plan blockers: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var planID int64
+		var ref string
+		if err := rows.Scan(&planID, &ref); err != nil {
+			return fmt.Errorf("scan progress plan blocker: %w", err)
+		}
+		plans[planID].BlockedBy = append(plans[planID].BlockedBy, ref)
+	}
+	return rows.Err()
+}
+
 // progressTask is one minted task, the plan that minted it, and the
 // assignee Position needs but progress.Task does not carry. Positions are
 // computed over these before anything is appended to a plan.
@@ -426,11 +462,14 @@ SELECT DISTINCT ON (tc.task_id) tc.task_id, `+doneState+`
 	return nil
 }
 
-// progressPositions fills every task's Position. A landed task needs no
-// facts — its delivery state outranks any PR or CI row — so the open ones
-// alone drive four bulk reads: their leases, their PRs, those PRs' repo
-// branch rules, and the CI runs on those PRs' head SHAs.
-func (s *Store) progressPositions(ctx context.Context, projectID string, tasks []*progressTask) error {
+// progressPositions fills every task's Position, and its Stall for subject
+// (WL-REQ-1962). A landed task needs no facts — its delivery state outranks
+// any PR or CI row, and it has no stall reason — so the open ones alone drive
+// the bulk reads: their leases, their PRs, those PRs' repo branch rules, the
+// CI runs on those PRs' head SHAs, the approvals and decisions awaiting
+// someone, and their open blockers.
+func (s *Store) progressPositions(ctx context.Context, projectID, subject string,
+	tasks []*progressTask, plans map[int64]*progress.Plan) error {
 	open := map[string]*progressTask{}
 	for _, pt := range tasks {
 		if progress.TaskClass(pt.task.State, pt.task.DoneState) != "landed" {
@@ -495,6 +534,26 @@ func (s *Store) progressPositions(ctx context.Context, projectID string, tasks [
 	if err != nil {
 		return err
 	}
+	openIDs := slices.Collect(maps.Keys(open))
+	approvals, err := s.progressApprovalsFor(ctx, openIDs)
+	if err != nil {
+		return err
+	}
+	decisions, err := s.progressDecisionsFor(ctx, openIDs)
+	if err != nil {
+		return err
+	}
+	// A plan-level hold is PlanBlocked, read per plan; BlockedBy names only
+	// the open task a 'dependsOn' edge waits on.
+	blockers := map[string]string{}
+	err = s.eachOpenBlocker(ctx, "", openIDs, false, func(depID string, ref TaskRef) {
+		if cur, ok := blockers[depID]; !ok || model.CompareTaskIDs(ref.ID, cur) < 0 {
+			blockers[depID] = ref.ID
+		}
+	})
+	if err != nil {
+		return err
+	}
 	for _, pt := range tasks {
 		f := progress.PositionFacts{
 			State: pt.task.State, DoneState: pt.task.DoneState,
@@ -510,10 +569,73 @@ func (s *Store) progressPositions(ctx context.Context, projectID string, tasks [
 				}
 			}
 			pt.task.Merge = progress.MergeAct(f)
+			f.ApprovalFor, f.DecisionFor = approvals[pt.task.ID], decisions[pt.task.ID]
+			f.BlockedBy = blockers[pt.task.ID]
+			if plan := plans[pt.plan]; plan != nil && len(plan.BlockedBy) > 0 {
+				f.PlanBlocked = plan.BlockedBy[0]
+			}
+			pt.task.BlockedBy = f.BlockedBy
+			pt.task.Stall = progress.StallReason(f, subject)
 		}
 		pt.task.Position = progress.Position(f)
 	}
 	return nil
+}
+
+// progressApprovalsFor maps each task to the actors an awaiting approval on
+// the task, or on its open PR, waits for: the required actor, and every actor
+// whose stored groups hold the required role (the match ApprovalsAwaiting
+// makes against a subject's groups).
+func (s *Store) progressApprovalsFor(ctx context.Context, taskIDs []string) (map[string][]string, error) {
+	return s.progressActorsFor(ctx, "approvals", `
+WITH subj AS (
+  SELECT id AS task_id, 'task' AS kind, id AS entity_id FROM unnest($1::text[]) id
+  UNION ALL
+  SELECT task_id, 'pr', repo || '#' || number
+    FROM github_pull_requests WHERE task_id = ANY($1) AND state = 'open'
+)
+SELECT DISTINCT subj.task_id, act.id
+  FROM subj
+  JOIN approvals a ON a.entity_kind = subj.kind AND a.entity_id = subj.entity_id
+                  AND a.state = 'awaiting'
+  JOIN actors act ON act.id = a.required_actor OR act.groups ? a.required_role
+ ORDER BY 1, 2`, taskIDs)
+}
+
+// progressDecisionsFor maps each task with an open decision to the actors who
+// may answer it: its assignee, or, while it has none, its project's crew
+// (RecordDecision's rule).
+func (s *Store) progressDecisionsFor(ctx context.Context, taskIDs []string) (map[string][]string, error) {
+	return s.progressActorsFor(ctx, "decisions", `
+SELECT DISTINCT t.id, coalesce(nullif(t.assignee, ''), pp.actor_id)
+  FROM tasks t
+  LEFT JOIN project_participants pp ON nullif(t.assignee, '') IS NULL AND pp.project_id = t.project_id
+ WHERE t.id = ANY($1)
+   AND EXISTS (SELECT 1 FROM decisions d WHERE d.task_id = t.id AND d.answer IS NULL)
+   AND coalesce(nullif(t.assignee, ''), pp.actor_id) IS NOT NULL
+ ORDER BY 1, 2`, taskIDs)
+}
+
+// progressActorsFor runs a (task id, actor id) query over taskIDs and groups
+// the actors by task.
+func (s *Store) progressActorsFor(ctx context.Context, what, query string, taskIDs []string) (map[string][]string, error) {
+	rows, err := s.db.QueryContext(ctx, query, taskIDs)
+	if err != nil {
+		return nil, fmt.Errorf("progress %s: %w", what, err)
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var taskID, actor string
+		if err := rows.Scan(&taskID, &actor); err != nil {
+			return nil, fmt.Errorf("scan progress %s: %w", what, err)
+		}
+		out[taskID] = append(out[taskID], actor)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("progress %s: %w", what, err)
+	}
+	return out, nil
 }
 
 // latestRun is the run reported most recently for a SHA — the one whose
