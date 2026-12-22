@@ -7,6 +7,7 @@ import { changeView } from './change'
 import { linkRefs } from './links'
 import { blockedBy, chooseView, headerLine, refURL, ruleChanges, versionLabel } from './model'
 import { readDiff, readRule, readSession } from './session'
+import { staleView } from './stale'
 
 // The task pane (WL-RULE-1932). It only reads (WL-RULE-1941).
 export const PANE = 'lode-pane'
@@ -120,6 +121,7 @@ export const register: Register = on => {
     const { Box, Button, Link, Text } = $.ui.resolve(e)
     // The session atom lives in session.ts; the scan reads a literal ref here.
     const s = await read($, { plugin: 'lode-pane', key: 'session' } as const)
+    if (s && chooseView(s.taskId, s.brief, s.branchExists) === 'stale') return staleView($, e, s)
     const brief = s?.brief
     if (!s || !brief || chooseView(s.taskId, brief, s.branchExists) !== 'task') {
       return <Text dimColor>No Worklode views yet.</Text>
