@@ -709,6 +709,8 @@ type server struct {
 	// ideaWrites counts successful ideas writes (WL-REQ-1799) by op; see
 	// ideas.go.
 	ideaWrites *prometheus.CounterVec
+	// jumpCompletions counts jump box requests (WL-REQ-1246); see observeJump.
+	jumpCompletions *prometheus.CounterVec
 
 	// planBudgetChecks counts createDoc/updateDocBody's plan token budget
 	// check (S6, S19), by outcome (ok, warn, refused); see planbudget.go and
@@ -1091,6 +1093,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/skills/sync", s.syncSkills)
 
 	r.api("GET /api/v1/search", s.search)
+	r.api("GET /api/v1/jump", s.jump)
 
 	r.api("GET /api/v1/probe-targets", s.probeTargets)
 	r.api("POST /api/v1/artifact-reports", s.createArtifactReport)
