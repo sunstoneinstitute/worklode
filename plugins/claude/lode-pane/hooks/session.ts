@@ -58,3 +58,10 @@ export async function readSession($: EngineInterface, cwd: string): Promise<Sess
 export async function readRule($: EngineInterface, cwd: string, rule: string): Promise<string> {
   return ok(await run($, cwd, ['lode', 'show', rule, '--inline'])) || `Could not read ${rule}.`
 }
+
+// A rule's change since the task's governed version (WL-REQ-1936).
+export async function readDiff($: EngineInterface, cwd: string, rule: string, from: number, to: number): Promise<string> {
+  const argv = ['lode', 'diff', rule, '--from', String(from), '--to', String(to)]
+
+  return ok(await run($, cwd, argv)) || `Could not read the diff of ${rule}.`
+}

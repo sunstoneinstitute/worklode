@@ -37,6 +37,7 @@ reads (WL-RULE-1941), and runs these commands:
 
 - `git config --worktree --get worklode.task-id`
 - `git rev-parse --verify <branch>`
+- `lode diff <rule> --from <version> --to <version>`
 - `lode project list --json`
 - `lode show <rule> --inline`
 - `lode status --json`

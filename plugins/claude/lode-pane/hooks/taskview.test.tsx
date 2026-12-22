@@ -103,8 +103,8 @@ test('the task view draws every block and opens the pane', async ($, on) => {
     'Event log visibility inv',
     'The event stream v1 → v2',
     'One actor per person v1',
+    '▸ WL-REQ-17  v1 → v2',
   ])
-  expect(await ui.find({ type: 'Text', text: /▸ WL-REQ-17\s+v1 → v2/ })).toBeDefined()
   await ui.unmount()
 })
 
