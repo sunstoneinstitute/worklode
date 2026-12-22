@@ -59,6 +59,9 @@ func (s *server) handleDocLifecycle(ctx context.Context, ev store.Event) (eventb
 	switch ev.Type {
 	case eventbus.TypeDocumentSubmitted, eventbus.TypeDocumentAccepted,
 		watcher.TypeDocPatched, watcher.TypeDocStale:
+	case watcher.TypeRuleAccepted, watcher.TypeApprovalDecided, eventbus.TypeReviewClosed:
+		// These name no document to act on; they only settle reviews.
+		return s.performDocActions(ctx, ev, nil, watcher.Input{EventID: ev.ID, EventType: ev.Type})
 	default:
 		// The vendor/webhook population of the log passes through
 		// untouched: it carries dotted types (push, pod.crashloop, …;
@@ -119,7 +122,19 @@ func (s *server) handleDocLifecycle(ctx context.Context, ev store.Event) (eventb
 	if err != nil {
 		return eventbus.OutcomeApplied, fmt.Errorf("doc-lifecycle: event %d: %w", ev.ID, err)
 	}
+	return s.performDocActions(ctx, ev, doc, in)
+}
 
+// performDocActions fills in the settled reviews when the event can settle
+// any, evaluates the rules and carries out what they return. doc is nil for an
+// event that names no document.
+func (s *server) performDocActions(ctx context.Context, ev store.Event, doc *model.Doc, in watcher.Input) (eventbus.Outcome, error) {
+	if watcher.SettlesReviews(ev.Type) {
+		var err error
+		if in.SettledReviews, err = s.st.SettledReviewTasks(ctx); err != nil {
+			return eventbus.OutcomeApplied, fmt.Errorf("doc-lifecycle: event %d: %w", ev.ID, err)
+		}
+	}
 	outcome := eventbus.OutcomeApplied
 	for _, act := range watcher.Evaluate(in) {
 		if err := s.performDocAction(ctx, ev, doc, act); err != nil {
@@ -136,9 +151,10 @@ func (s *server) handleDocLifecycle(ctx context.Context, ev store.Event) (eventb
 	return outcome, nil
 }
 
-// performDocAction carries out one rule decision. Three shapes reach it, in
+// performDocAction carries out one rule decision. Four shapes reach it, in
 // the order it tests them: a suppression, an approval materialization
-// (Action.MintApproval), and otherwise a task mint.
+// (Action.MintApproval), a review completion (Action.CompleteTask), and
+// otherwise a task mint.
 //
 // A suppression with no NoteTask records nothing at all: there is no entity
 // whose timeline the absence of a mint belongs on, and the metric already
@@ -172,6 +188,9 @@ func (s *server) performDocAction(ctx context.Context, ev store.Event, doc *mode
 	}
 	if act.MintApproval {
 		return s.materializeDocApproval(ctx, ev, doc, act)
+	}
+	if act.CompleteTask != "" {
+		return s.completeSettledReview(ctx, ev, act)
 	}
 
 	// The payload names the rule and the document; the minted task id is
@@ -249,6 +268,29 @@ func (s *server) materializeDocApproval(ctx context.Context, ev store.Event, doc
 	if err != nil {
 		return fmt.Errorf("doc-lifecycle: materialize approval on doc %d for event %d: %w",
 			doc.ID, ev.ID, err)
+	}
+	return nil
+}
+
+// completeSettledReview performs the complete-review-on-settle rule
+// (WL-REQ-1929). One event can settle several reviews, so the external id
+// carries the task as well as the triggering event.
+func (s *server) completeSettledReview(ctx context.Context, ev store.Event, act watcher.Action) error {
+	payload, err := json.Marshal(map[string]any{
+		"rule":               act.Rule,
+		"task":               act.CompleteTask,
+		"prov:wasInformedBy": eventIRI(ev.ID),
+	})
+	if err != nil {
+		return fmt.Errorf("doc-lifecycle: marshal completion payload: %w", err)
+	}
+	_, _, err = s.st.RecordEvent(ctx, watcherEventSource,
+		fmt.Sprintf("doc-lifecycle:%s:%d:%s", act.Rule, ev.ID, act.CompleteTask), "task.completed", payload,
+		func(tx *sql.Tx, eventID int64) error {
+			return store.CompleteSettledReview(tx, s.st.Now(), act.CompleteTask, ev.ID, eventID)
+		})
+	if err != nil {
+		return fmt.Errorf("doc-lifecycle: complete review %s for event %d: %w", act.CompleteTask, ev.ID, err)
 	}
 	return nil
 }

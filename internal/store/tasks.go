@@ -57,6 +57,10 @@ type TaskInput struct {
 	// document. Written by the escalation path (WL-REQ-171), which dedups on the
 	// (AboutDoc, AboutAnchor) pair.
 	AboutAnchor string
+	// AboutRule and AboutRuleVersion name the rule version a review task
+	// judges (WL-REQ-1929); both are 0 for none.
+	AboutRule        int64
+	AboutRuleVersion int
 	// InformedBy is the event that caused this task to be minted (0 = none):
 	// its prov:wasInformedBy relation (WL-REQ-109).
 	InformedBy int64
@@ -279,11 +283,12 @@ func CreateTask(tx *sql.Tx, now time.Time, in TaskInput, eventID int64) (*model.
 		secretNames = []string{}
 	}
 	_, err = tx.Exec(
-		`INSERT INTO tasks (id, project_id, title, body, priority, kind, state, concern, created_by, created_at, updated_at, skills, secrets, plan_doc, plan_task_key, about_doc, about_anchor, due, informed_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15, $16, $17, $18, $19)`,
+		`INSERT INTO tasks (id, project_id, title, body, priority, kind, state, concern, created_by, created_at, updated_at, skills, secrets, plan_doc, plan_task_key, about_doc, about_anchor, due, informed_by, about_rule, about_rule_version)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15, $16, $17, $18, $19, $20, $21)`,
 		id, in.ProjectID, in.Title, in.Body, in.Priority, in.Kind, state, concern, createdBy, ts, ts,
 		string(skillsJSON), string(secretsVal), nullID(in.PlanDoc), nullText(in.PlanTaskKey), nullID(in.AboutDoc),
 		nullText(in.AboutAnchor), dueArg(in.Due), nullID(in.InformedBy),
+		nullID(in.AboutRule), nullID(int64(in.AboutRuleVersion)),
 	)
 	if err != nil {
 		if mapped := rallyUniqueConflict(err, id); mapped != err {
