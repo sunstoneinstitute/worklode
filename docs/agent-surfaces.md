@@ -35,7 +35,8 @@ in the `worklode-lode-plugin` skill.
 reads markdown, not the pane's hooks, so this list is the check. The pane only
 reads (WL-RULE-1941), and runs these commands:
 
-- none yet
+- `lode project list --json`
+- `lode status --json`
 
 **The command catalog is generated, straight off the cobra tree.**
 `TestCommandReference` (`internal/cmd/commandref_test.go`) re-renders it from
