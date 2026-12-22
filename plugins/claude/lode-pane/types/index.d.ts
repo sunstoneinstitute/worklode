@@ -4,14 +4,15 @@ export type Links = { keys: string[]; serverURL: string }
 
 /** The fields of `lode task brief --json` the pane reads. */
 export type Brief = {
-  task: { id: string; state: string; title: string }
+  task: { id: string; state: string; title: string; assignee?: string }
   branch: string
   open_blockers: { id: string; title?: string }[]
+  blocking_plans: { ref: string; title: string }[]
   lease: Lease | null
   governed_by: GovernedRule[]
 }
 
-export type Lease = { expires_at: string }
+export type Lease = { expires_at: string; actor_id?: string }
 
 export type GovernedRule = {
   rule: string
@@ -43,6 +44,7 @@ export type Session = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'lode-pane': { links: Links; session: Session }
+    // shown: each opened rule row's `lode show --inline` text, by rule ref.
+    'lode-pane': { links: Links; session: Session; shown: Record<string, string> }
   }
 }

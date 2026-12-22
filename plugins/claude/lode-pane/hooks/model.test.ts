@@ -1,6 +1,19 @@
 import { expect, test } from 'claude-code/testing'
 
-import { type Brief, type GovernedRule, chooseView, leaseLeft, ruleChanges, sourceLabel, statusText, taskIdFromDir } from './model'
+import {
+  type Brief,
+  type GovernedRule,
+  blockedBy,
+  chooseView,
+  headerLine,
+  leaseLeft,
+  refURL,
+  ruleChanges,
+  sourceLabel,
+  statusText,
+  taskIdFromDir,
+  versionLabel,
+} from './model'
 
 const rule = (over: Partial<GovernedRule> = {}): GovernedRule => ({
   rule: 'WL-REQ-1',
@@ -16,6 +29,7 @@ const brief = (over: Partial<Brief['task']> = {}, rest: Partial<Brief> = {}): Br
   task: { id: 'WL-1', state: 'in_progress', title: 't', ...over },
   branch: 'WL-1-t',
   open_blockers: [],
+  blocking_plans: [],
   lease: { expires_at: '2026-12-22T08:42:30Z' },
   governed_by: [],
   ...rest,
@@ -88,4 +102,45 @@ test('taskIdFromDir reads the id a worktree directory name starts with', () => {
     ['/', ''],
   ]
   for (const [dir, want] of cases) expect(taskIdFromDir(dir)).toBe(want)
+})
+
+test('versionLabel shows the governed version, inv, or both versions', () => {
+  const cases: [string, GovernedRule, string][] = [
+    ['plan rule', rule({ rule_version: 2, current: 2 }), 'v2'],
+    ['invariant', rule({ source: 'invariant' }), 'inv'],
+    ['newer', rule({ rule_version: 1, current: 2 }), 'v1 → v2'],
+    ['newer invariant', rule({ source: 'invariant', current: 3 }), 'v1 → v3'],
+  ]
+  for (const [name, r, want] of cases) expect(versionLabel(r), name).toBe(want)
+})
+
+test('headerLine gives state, assignee and lease', () => {
+  const cases: [string, Brief, string][] = [
+    ['assignee', brief({ assignee: 'stig' }), 'in_progress · stig · lease 42m left'],
+    ['lease holder', brief({}, { lease: { expires_at: '2026-12-22T08:42:30Z', actor_id: 'ann' } }), 'in_progress · ann · lease 42m left'],
+    ['no lease', brief({}, { lease: null }), 'in_progress · no lease'],
+  ]
+  for (const [name, b, want] of cases) expect(headerLine(b, now), name).toBe(want)
+})
+
+test('blockedBy lists open blockers, then blocking plans', () => {
+  const b = brief({}, {
+    open_blockers: [{ id: 'WL-2', title: 'two' }, { id: 'WL-3' }],
+    blocking_plans: [{ ref: 'WL-PLAN-4', title: 'four' }],
+  })
+  expect(blockedBy(b)).toEqual([
+    { ref: 'WL-2', title: 'two' },
+    { ref: 'WL-3', title: '' },
+    { ref: 'WL-PLAN-4', title: 'four' },
+  ])
+  expect(blockedBy(brief())).toEqual([])
+})
+
+test('refURL joins the server URL and the ref', () => {
+  const cases: [string, string][] = [
+    ['https://lode.example', 'https://lode.example/WL-1'],
+    ['https://lode.example/', 'https://lode.example/WL-1'],
+    ['', ''],
+  ]
+  for (const [base, want] of cases) expect(refURL(base, 'WL-1')).toBe(want)
 })
