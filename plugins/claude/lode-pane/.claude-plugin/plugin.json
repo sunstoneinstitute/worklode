@@ -6,5 +6,6 @@
     "name": "Stig Bakken",
     "email": "stig@sunstone.institute"
   },
-  "keywords": ["worklode", "lode", "pane", "mod"]
+  "keywords": ["worklode", "lode", "pane", "mod"],
+  "types": "./types/index.d.ts"
 }
