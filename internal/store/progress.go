@@ -19,10 +19,8 @@ import (
 )
 
 // deliveredRankStates is the SQL "IN (...)" literal list of every state in
-// deliveryRanks (tasks.go), sorted — the states progress.TaskClass calls
-// "landed". Built from the map the way openWorkExcludedStates is built from
-// deliveredStateSet, so SQL and TaskClass cannot disagree about what landed
-// means.
+// deliveryRanks (tasks.go), sorted. Built from the map the way
+// openWorkExcludedStates is built from deliveredStateSet.
 var deliveredRankStates = func() string {
 	states := slices.Sorted(maps.Keys(deliveryRanks))
 	quoted := make([]string, len(states))
@@ -62,6 +60,9 @@ func (s *Store) ProjectProgress(ctx context.Context, projectID string, specs []i
 	}
 	tasks, err := s.progressTasks(ctx, projectID, plans)
 	if err != nil {
+		return progress.Input{}, err
+	}
+	if err := s.progressDoneStates(ctx, tasks); err != nil {
 		return progress.Input{}, err
 	}
 	if err := s.progressPositions(ctx, projectID, tasks); err != nil {
@@ -384,6 +385,47 @@ SELECT t.id, t.title, t.state, t.plan_doc, coalesce(t.assignee, '')
 	return out, nil
 }
 
+// progressDoneStates fills each task's DoneState in one query: the done_state
+// of the repos its work landed in, the highest-ranked one when there are
+// several. The repo set and the unmapped-repo default are taskClosed's, so
+// the page and the blocking predicate agree on when a task has landed. A
+// task with no landed commit keeps "", which TaskClass reads as merged.
+func (s *Store) progressDoneStates(ctx context.Context, tasks []*progressTask) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	byID := make(map[string]*progressTask, len(tasks))
+	for _, pt := range tasks {
+		byID[pt.task.ID] = pt
+	}
+	doneState := `COALESCE(pr.done_state, '` + DefaultDoneState + `')`
+	// MATERIALIZED reads project_repos once; a plain join probes its index
+	// per landed task (TestProjectProgressQueryFootprint).
+	rows, err := s.db.QueryContext(ctx, `
+WITH pr AS MATERIALIZED (SELECT repo, done_state FROM project_repos)
+SELECT DISTINCT ON (tc.task_id) tc.task_id, `+doneState+`
+  FROM task_commits tc
+  JOIN main_commits mc ON mc.repo = tc.repo AND mc.sha = tc.sha
+  LEFT JOIN pr ON pr.repo = tc.repo
+ WHERE tc.task_id = ANY($1)
+ ORDER BY tc.task_id, `+deliveryRank(doneState)+` DESC`, slices.Collect(maps.Keys(byID)))
+	if err != nil {
+		return fmt.Errorf("progress done states: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, state string
+		if err := rows.Scan(&id, &state); err != nil {
+			return fmt.Errorf("scan progress done state: %w", err)
+		}
+		byID[id].task.DoneState = state
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("progress done states: %w", err)
+	}
+	return nil
+}
+
 // progressPositions fills every task's Position. A landed task needs no
 // facts — its delivery state outranks any PR or CI row — so the open ones
 // alone drive four bulk reads: their leases, their PRs, those PRs' repo
@@ -391,14 +433,15 @@ SELECT t.id, t.title, t.state, t.plan_doc, coalesce(t.assignee, '')
 func (s *Store) progressPositions(ctx context.Context, projectID string, tasks []*progressTask) error {
 	open := map[string]*progressTask{}
 	for _, pt := range tasks {
-		if progress.TaskClass(pt.task.State) != "landed" {
+		if progress.TaskClass(pt.task.State, pt.task.DoneState) != "landed" {
 			open[pt.task.ID] = pt
 		}
 	}
 	if len(open) == 0 {
 		for _, pt := range tasks {
 			pt.task.Position = progress.Position(progress.PositionFacts{
-				State: pt.task.State, Assignee: pt.assignee, Now: s.Now(),
+				State: pt.task.State, DoneState: pt.task.DoneState,
+				Assignee: pt.assignee, Now: s.Now(),
 			})
 		}
 		return nil
@@ -454,7 +497,8 @@ func (s *Store) progressPositions(ctx context.Context, projectID string, tasks [
 	}
 	for _, pt := range tasks {
 		f := progress.PositionFacts{
-			State: pt.task.State, Assignee: pt.assignee, Now: s.Now(),
+			State: pt.task.State, DoneState: pt.task.DoneState,
+			Assignee: pt.assignee, Now: s.Now(),
 		}
 		if open[pt.task.ID] != nil {
 			f.Lease, f.PR = leases[pt.task.ID], prs[pt.task.ID]

@@ -180,6 +180,48 @@ func TestProjectProgress(t *testing.T) {
 	}
 }
 
+// TestProjectProgressFollowsRepoDoneState: a merged task is landed only once
+// it reaches its repo's done_state (WL-REQ-1335). In a deployed_prod repo
+// the plan stays in_progress; once the repo gates on merged it is built.
+func TestProjectProgressFollowsRepoDoneState(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	ctx := t.Context()
+	if err := s.AddRepo(ctx, "p1", "acme/app"); err != nil {
+		t.Fatalf("AddRepo: %v", err)
+	}
+	if err := s.SetRepoDoneState(ctx, "acme/app", "deployed_prod"); err != nil {
+		t.Fatalf("SetRepoDoneState: %v", err)
+	}
+	_, _, taskIDs := seedProgressCorpus(t, s)
+	for i, id := range taskIDs {
+		walkTo(t, s, id, "merged")
+		landCommit(t, s, id, "acme/app", fmt.Sprintf("sha%04d", i))
+	}
+
+	planState := func() string {
+		t.Helper()
+		in, err := s.ProjectProgress(ctx, "p1", nil)
+		if err != nil {
+			t.Fatalf("ProjectProgress: %v", err)
+		}
+		if len(in.Plans) != 1 {
+			t.Fatalf("got %d plans, want 1", len(in.Plans))
+		}
+		return progress.PlanState(in.Plans[0].Status, in.Plans[0].Tasks)
+	}
+
+	if got := planState(); got != "in_progress" {
+		t.Errorf("deployed_prod repo: plan state = %q, want in_progress", got)
+	}
+	if err := s.SetRepoDoneState(ctx, "acme/app", "merged"); err != nil {
+		t.Fatalf("SetRepoDoneState: %v", err)
+	}
+	if got := planState(); got != "built" {
+		t.Errorf("merged repo: plan state = %q, want built", got)
+	}
+}
+
 // TestProjectProgressPositionFromPRAndCI: an open task carrying a PR whose
 // head SHA has a running CI run reports the checks rung of WL-REQ-1336's ladder.
 func TestProjectProgressPositionFromPRAndCI(t *testing.T) {

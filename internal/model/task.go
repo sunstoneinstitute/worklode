@@ -140,6 +140,22 @@ type SetTaskStateInput struct {
 // transition table's call; this list only bounds the endpoint.
 var SettableTaskStates = []string{"merged", "deployed_dev", "deployed_prod", "released"}
 
+// DeliveryRanks places the delivery states on one "how far delivered" axis, so
+// "at or past a repo's done_state" (WL-REQ-85) is a single integer comparison.
+// A state not in the map ranks 0.
+//
+// The two terminals share a rank deliberately. WL-REQ-83's branches never meet: a
+// prod repo walks merged → deployed_dev → deployed_prod, a release repo walks
+// merged → deployed_dev → released, and `deployed_prod → released` is not a
+// legal transition. Ordering one terminal above the other would wedge a task
+// that reached the *other* branch's terminal — after `lode project repo edit
+// --done-state` (WL-RULE-112), or when a multi-repo task's prod deploy lands before
+// its release — permanently open with no state left to advance to. Calling
+// them peers under-blocks in that corner instead.
+var DeliveryRanks = map[string]int{
+	"merged": 1, "deployed_dev": 2, "deployed_prod": 3, "released": 3,
+}
+
 // CreateTaskInput is the request body for CreateTask (POST /api/v1/tasks).
 type CreateTaskInput struct {
 	Project  string   `json:"project"`
