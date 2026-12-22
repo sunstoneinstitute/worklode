@@ -41,6 +41,7 @@ func TestInlineRuns(t *testing.T) {
 		{"a :tada: b\n", `[{"type":"text","text":"a ","offset":0},{"type":"text","text":"🎉","offset":2},{"type":"text","text":" b","offset":8}]`},
 		{"a\nb\n", `[{"type":"text","text":"a b","offset":0}]`},
 		{"a  \nb\n", `[{"type":"text","text":"a","offset":0},{"type":"text","text":"\nb","offset":3}]`},
+		{"a \\<b> c\n", `[{"type":"text","text":"a ","offset":0},{"type":"text","text":"\u003cb\u003e c","offset":3}]`},
 		{"a\\\nb\n", `[{"type":"text","text":"a","offset":0},{"type":"text","text":"\nb","offset":2}]`},
 	}
 	for _, c := range cases {

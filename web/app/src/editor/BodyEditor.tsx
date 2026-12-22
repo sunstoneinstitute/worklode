@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react"
-import { BlockNoteSchema } from "@blocknote/core"
+import { type BlockNoteEditorOptions, BlockNoteSchema, markdownToHTML } from "@blocknote/core"
 import { SideMenuExtension } from "@blocknote/core/extensions"
 import {
   BlockColorsItem,
@@ -127,11 +127,38 @@ function BodyDragHandleMenu() {
   )
 }
 
+// A `<` that opens a tag, comment or declaration, not `<https://…>`,
+// `<a@b.c>` or a link's `(<destination>)`
+const TAG_OPEN = /(?<!\]\()<(?=[a-z/!?])(?![a-z][a-z0-9+.-]+:|[^\s<>@]+@[^\s<>]+>)/gi
+// A private-use character, which no Markdown rule reads
+const LT = "\uE000"
+
+/** BlockNote's Markdown to HTML, with raw tags kept as text */
+const markdownToSafeHTML = (md: string) => markdownToHTML(md.replace(TAG_OPEN, LT)).replaceAll(LT, "&lt;")
+
+// BlockNote pastes text by way of HTML and leaves its tags raw, so a pasted
+// `<ref>` vanishes and a `<title>` takes the rest of the text with it.
+const pasteHandler: NonNullable<BlockNoteEditorOptions<any, any, any>["pasteHandler"]> = ({ event, editor, defaultPasteHandler }) => {
+  const vscode = event.clipboardData?.getData("vscode-editor-data")
+  const mode = vscode && JSON.parse(vscode).mode
+  if (mode && editor.getTextCursorPosition().block.type !== "codeBlock") {
+    const code = document.createElement("code")
+    code.className = `language-${mode}`
+    code.textContent = event.clipboardData!.getData("text/plain").replace(/\r\n?/g, "\n")
+    editor.pasteHTML(`<pre>${code.outerHTML}</pre>`, true)
+    return true
+  }
+  // The default handler decides what is Markdown, then calls this
+  editor.pasteMarkdown = (md) => editor.pasteHTML(markdownToSafeHTML(md))
+  return defaultPasteHandler()
+}
+
 // One editor for editing and reading. It reads `blocks` once, when made:
 // to show other blocks, remount it (a new key).
 export function useBodyEditor(blocks: Blocks) {
   return useCreateBlockNote({
     schema: bodySchema,
+    pasteHandler,
     initialContent: blocks.length ? blocks : undefined,
     domAttributes: { editor: { "aria-label": "Body" } },
     extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights] })],

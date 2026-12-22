@@ -26,7 +26,8 @@ func TestNormalize(t *testing.T) {
 		{"item with code", "- a\n\n  ```\n  x\n\n  y\n  ```\n", "- a\n\n  ```\n  x\n\n  y\n  ```\n"},
 		{"emphasis", "_i_ and __b__ and ~~s~~ and `c`\n", "*i* and **b** and ~~s~~ and `c`\n"},
 		{"nested emphasis", "**bold _nested_ text** ***bi*** *a **b***\n", "**bold *nested* text** ***bi*** *a **b***\n"},
-		{"escapes kept", "a \\* b &amp; c\n", "a \\* b &amp; c\n"},
+		{"needed escapes kept", "\\*a\\* b &amp; c\n", "\\*a\\* b &amp; c\n"},
+		{"needless escape dropped", "a \\* b\n", "a * b\n"},
 		{"code span with backtick", "`` a`b ``\n", "``a`b``\n"},
 		{"link", "[a **b**](http://x) <http://y> http://z.io\n", "[a **b**](http://x) <http://y> <http://z.io>\n"},
 		{"emoji", "a :tada: b\n", "a 🎉 b\n"},
@@ -240,5 +241,115 @@ func TestTableCellOtherHTML(t *testing.T) {
 		if blocks[0].Type != "source" {
 			t.Errorf("%q: block is %s, want source", md, blocks[0].Type)
 		}
+	}
+}
+
+// TestTypedMarkdownStaysText: text that spells markup, as typed in the visual
+// editor, is stored escaped and comes back as the same text, never as markup
+// or a source block (WL-REQ-1871).
+func TestTypedMarkdownStaysText(t *testing.T) {
+	for typed, want := range map[string]string{
+		`item's "<ref> <state> <title>":`: `item's "\<ref> \<state> \<title>":`,
+		"<b>x</b> <br/>":                  `\<b>x\</b> \<br/>`,
+		"<div>":                           `\<div>`,
+		"<!-- c --> <?p?>":                `\<!-- c --> \<?p?>`,
+		"a < b <3":                        "a < b <3",
+		"run `lode` and `x`":              "run \\`lode\\` and \\`x\\`",
+		"a *b* **c** ~~d~~":               `a \*b\* \*\*c\*\* \~\~d\~\~`,
+		"_a_ snake_case_name":             `\_a\_ snake_case_name`,
+		"5*3 = 15, 2 * 4, a_b, [x], `":    "5*3 = 15, 2 * 4, a_b, [x], `",
+		"[a](http://b) ![c](d)":           `\[a\](http://b) !\[c\](d)`,
+		`C:\*x`:                           `C:\\\*x`,
+		`a\`:                              `a\`,
+	} {
+		run := []model.InlineContent{{Type: "text", Text: typed}}
+		cell := model.TableCell{Content: run}
+		for _, b := range []model.EditorBlock{
+			{Type: "paragraph", Content: run},
+			{Type: "heading", Props: []byte(`{"level":2}`), Content: run},
+			{Type: "bulletListItem", Content: run},
+			{Type: "quote", Content: run},
+			{Type: "table", TableContent: &model.TableContent{Type: "tableContent", Rows: []model.TableRow{{Cells: []model.TableCell{cell}}}}},
+		} {
+			md, err := mdblocks.Write([]model.EditorBlock{b})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(md), want) {
+				t.Errorf("%s %q stored as %q, want %q in it", b.Type, typed, md, want)
+			}
+			back, err := mdblocks.Parse(md)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs := back[0].Content
+			if tc := back[0].TableContent; tc != nil {
+				runs = tc.Rows[0].Cells[0].Content
+			}
+			got := ""
+			for _, r := range runs {
+				got += r.Text
+			}
+			if back[0].Type != b.Type || got != typed {
+				t.Errorf("%q came back as %s %q", md, back[0].Type, got)
+			}
+			if again := mdblocks.Normalize(md); string(again) != string(md) {
+				t.Errorf("%q normalises to %q", md, again)
+			}
+		}
+	}
+	code := []model.EditorBlock{{Type: "paragraph", Content: []model.InlineContent{{Type: "text", Text: "<b>", Styles: map[string]bool{"code": true}}}}}
+	if md, _ := mdblocks.Write(code); string(md) != "`<b>`\n" {
+		t.Errorf("code span stored as %q", md)
+	}
+}
+
+// TestTypedBlockMarkersStayText: a paragraph whose text starts like another
+// block stays a paragraph, after a hard line break too.
+func TestTypedBlockMarkersStayText(t *testing.T) {
+	for _, text := range []string{"# a", "- a", "+ a", "* a", "1. a", "12) a", "> a", "---", "***", "```", "~~~", "===", "[ ] a",
+		"a\n- b", "a\n# b", "a\n1. b", "a\n---", "-5 degrees", "1.5 m", "#tag"} {
+		for _, typ := range []string{"paragraph", "bulletListItem", "quote"} {
+			md, err := mdblocks.Write([]model.EditorBlock{{Type: typ, Content: []model.InlineContent{{Type: "text", Text: text}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			back, _ := mdblocks.Parse(md)
+			got := ""
+			for _, r := range back[0].Content {
+				got += r.Text
+			}
+			if len(back) != 1 || back[0].Type != typ || len(back[0].Children) != 0 || got != text {
+				t.Errorf("%s %q stored as %q, came back as %+v", typ, text, md, back)
+			}
+			if again := mdblocks.Normalize(md); string(again) != string(md) {
+				t.Errorf("%q normalises to %q", md, again)
+			}
+		}
+	}
+}
+
+// TestLiteralTextBesideMarkup: only text is escaped, not styles, code or links.
+func TestLiteralTextBesideMarkup(t *testing.T) {
+	md, err := mdblocks.Write([]model.EditorBlock{
+		{Type: "paragraph", Content: []model.InlineContent{
+			{Type: "text", Text: "*a* "},
+			{Type: "text", Text: "b*", Styles: map[string]bool{"bold": true}},
+			{Type: "text", Text: " "},
+			{Type: "text", Text: "*c*", Styles: map[string]bool{"code": true}},
+			{Type: "text", Text: " !"},
+			{Type: "link", Href: "http://x", Content: []model.InlineContent{{Type: "text", Text: "d]"}}},
+		}},
+		{Type: "image", Props: []byte(`{"caption":"a]*b*","url":"/blob/x"}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "\\*a\\* **b\\*** `*c*` \\![d\\]](http://x)\n\n![a\\]\\*b\\*](/blob/x)\n"
+	if string(md) != want {
+		t.Errorf("got  %q\nwant %q", md, want)
+	}
+	if again := mdblocks.Normalize(md); string(again) != want {
+		t.Errorf("normalises to %q", again)
 	}
 }
