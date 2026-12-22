@@ -68,8 +68,15 @@ func toEventSubscriberJSON(st store.EventSubscriberStatus) model.EventSubscriber
 	}
 }
 
+// eventScanFactor bounds one GET /api/v1/events request to examining this
+// many times its limit (WL-REQ-1921), so a long run of events the caller may
+// not read cannot make one request scan the whole log.
+const eventScanFactor = 10
+
 // listEvents handles GET /api/v1/events?type=&since=&after=&limit=. Any
-// authenticated actor may read it (permEventRead).
+// authenticated actor may read it (permEventRead), and each page holds only
+// the events the caller may read (WL-RULE-1918). It pages on next_after
+// (WL-REQ-1921).
 func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 	var p model.EventListParams
 	if err := readQuery(r, &p); err != nil {
@@ -86,26 +93,71 @@ func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 		f.Since = t
 	}
 	// Limit is validated only when the caller actually supplied one: nil
-	// means absent (server default/cap applies), so a bare GET keeps
-	// meaning "no limit", not "invalid limit".
+	// means absent, and the store's default/cap applies.
+	limit := store.MaxEventListLimit
 	if p.Limit != nil {
 		if *p.Limit < 1 {
 			writeErr(w, http.StatusUnprocessableEntity, "invalid limit: must be a positive integer")
 			return
 		}
-		f.Limit = *p.Limit
+		limit = min(*p.Limit, store.MaxEventListLimit)
 	}
 
-	events, err := s.st.ListEvents(r.Context(), f)
+	out, next, err := s.visibleEventPage(r.Context(), subjectFrom(r), f, limit, eventScanFactor*limit)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
-	out := make([]model.Event, 0, len(events))
-	for _, e := range events {
-		out = append(out, toEventJSON(e))
+	resp := model.EventListResponse{Events: make([]model.Event, 0, len(out)), NextAfter: next}
+	for _, e := range out {
+		resp.Events = append(resp.Events, toEventJSON(e))
 	}
-	writeJSON(w, http.StatusOK, model.EventListResponse{Events: out})
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// visibleEventPage reads events matching f, from f.After on, and keeps the
+// ones sub may read (visibleEvents) until it holds limit of them, has
+// examined budget events, or reaches the commit horizon. next is the id of
+// the last event examined, 0 when it examined none; an event past the last
+// one kept is not examined, so the next page starts at it.
+func (s *server) visibleEventPage(ctx context.Context, sub Subject, f store.EventFilter, limit, budget int) (out []store.Event, next int64, err error) {
+	for budget > 0 && len(out) < limit {
+		f.Limit = min(budget, store.MaxEventListLimit)
+		page, err := s.st.ListEvents(ctx, f)
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		attrs, err := s.st.AttributeEvents(ctx, page)
+		if err != nil {
+			return nil, 0, err
+		}
+		shown, _, err := s.visibleEvents(ctx, sub, page, attrs)
+		if err != nil {
+			return nil, 0, err
+		}
+		examined := page
+		if room := limit - len(out); len(shown) > room {
+			shown = shown[:room]
+			last := shown[room-1].ID
+			for i, e := range page {
+				if e.ID == last {
+					examined = page[:i+1]
+					break
+				}
+			}
+		}
+		out = append(out, shown...)
+		next = examined[len(examined)-1].ID
+		budget -= len(examined)
+		f.After = next
+		if len(page) < f.Limit {
+			break // short page: reached the horizon
+		}
+	}
+	return out, next, nil
 }
 
 // listEventSubscribers handles GET /api/v1/event-subscribers. Any

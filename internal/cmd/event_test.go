@@ -188,3 +188,44 @@ func TestEventTailFollowServerClose(t *testing.T) {
 		t.Errorf("the event received before the close was not printed:\n%s", out.String())
 	}
 }
+
+// TestReadEventsPages covers `lode event tail` without --follow: it pages on
+// next_after (WL-REQ-1921) past pages the server filtered down, and stops at
+// the limit or at a page with no next_after.
+func TestReadEventsPages(t *testing.T) {
+	// Pages keyed by after: a filtered page, an empty one past hidden events,
+	// then the horizon.
+	pages := map[string]model.EventListResponse{
+		"":   {Events: []model.Event{{ID: 1}}, NextAfter: 5},
+		"5":  {Events: []model.Event{}, NextAfter: 9},
+		"9":  {Events: []model.Event{{ID: 10}, {ID: 12}}, NextAfter: 12},
+		"12": {Events: []model.Event{}},
+	}
+	var afters []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		after := r.URL.Query().Get("after")
+		afters = append(afters, after+"/"+r.URL.Query().Get("limit"))
+		json.NewEncoder(w).Encode(pages[after])
+	}))
+	t.Cleanup(ts.Close)
+	c := cli.NewClient(cli.Config{ServerURL: ts.URL, Token: "wl_" + strings.Repeat("a", 40)})
+
+	resp, err := readEvents(context.Background(), c, model.EventListParams{}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Events) != 3 || resp.NextAfter != 12 {
+		t.Errorf("events %v, next_after %d; want 3 events, 12", resp.Events, resp.NextAfter)
+	}
+	if want := []string{"/10", "5/9", "9/9", "12/7"}; strings.Join(afters, " ") != strings.Join(want, " ") {
+		t.Errorf("requests (after/limit) = %v, want %v", afters, want)
+	}
+
+	afters = nil
+	if resp, err = readEvents(context.Background(), c, model.EventListParams{}, 1); err != nil || len(resp.Events) != 1 {
+		t.Fatalf("limit 1: %v, %v", resp.Events, err)
+	}
+	if len(afters) != 1 {
+		t.Errorf("limit 1 made %d requests, want 1", len(afters))
+	}
+}

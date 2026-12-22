@@ -18,37 +18,25 @@ import (
 // summarize-then-page, only if real briefs ever hit the cap.
 const morningBriefEventCap = 2000
 
-// briefEventsSince pages ListEvents (After cursor) until a short page, the
-// cap, or the horizon. Ascending id order, horizon-bounded by ListEvents
-// itself. truncated reports hitting the cap with more behind it.
-func (s *server) briefEventsSince(ctx context.Context, after int64) (events []store.Event, truncated bool, err error) {
-	cursor := after
-	for len(events) < morningBriefEventCap {
-		limit := morningBriefEventCap - len(events)
-		if limit > store.MaxEventListLimit {
-			limit = store.MaxEventListLimit
-		}
-		page, err := s.st.ListEvents(ctx, store.EventFilter{After: cursor, Limit: limit})
-		if err != nil {
-			return nil, false, err
-		}
-		if len(page) == 0 {
-			return events, false, nil
-		}
-		events = append(events, page...)
-		cursor = page[len(page)-1].ID
-		if len(page) < limit {
-			return events, false, nil // short page: reached the horizon
-		}
-	}
-	// Hit the cap exactly (the last page's limit was shrunk to fit it). One
-	// more page, asking for a single row, is enough to say whether anything
-	// sits behind the cap without pulling it all in.
-	more, err := s.st.ListEvents(ctx, store.EventFilter{After: cursor, Limit: 1})
+// briefEventsSince reads the events after the boundary that sub may read
+// (WL-RULE-1918), in ascending id order, examining at most
+// morningBriefEventCap of them. through is the id of the last event examined,
+// after when none was, so reviewing the brief moves the boundary past the
+// events it withheld. truncated reports more events behind through.
+func (s *server) briefEventsSince(ctx context.Context, sub Subject, after int64) (events []store.Event, through int64, truncated bool, err error) {
+	events, through, err = s.visibleEventPage(ctx, sub, store.EventFilter{After: after}, morningBriefEventCap, morningBriefEventCap)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
-	return events, len(more) > 0, nil
+	if through == 0 {
+		return events, after, false, nil
+	}
+	// One row is enough to say whether anything sits behind through.
+	more, err := s.st.ListEvents(ctx, store.EventFilter{After: through, Limit: 1})
+	if err != nil {
+		return nil, 0, false, err
+	}
+	return events, through, len(more) > 0, nil
 }
 
 // morningBriefTier is WL-REQ-346's ordering, from the spec's own numbered list.
@@ -113,13 +101,16 @@ func morningBriefProject(ev store.Event, keyToProject, repoToProject map[string]
 }
 
 // morningBriefInputs is everything the brief derivation reads, already
-// fetched. Events are ascending by id, all above Boundary; Truncated means
-// the fetch hit its cap and Events is a prefix. Order is the project-id
-// display order (the Home cards' order); Awaiting and Assigned are the
-// tier-1 open state, keyed by project id, and are independent of Events.
+// fetched. Events are ascending by id, all above Boundary, and only those the
+// actor may read. Through is the last event id the fetch examined, at or
+// above the last of Events; Truncated means more events follow it. Order is
+// the project-id display order (the Home cards' order); Awaiting and Assigned
+// are the tier-1 open state, keyed by project id, and are independent of
+// Events.
 type morningBriefInputs struct {
 	Events        []store.Event
 	Truncated     bool
+	Through       int64
 	Boundary      int64 // the stored cursor (0 = never reviewed)
 	Order         []string
 	Projects      map[string]store.Project // by id, for Name and FocusNote
@@ -134,8 +125,8 @@ type morningBriefInputs struct {
 // then does not render. Groups appear in Order; a project with neither
 // tier-1 state nor attributed events gets no group. Within a group: tier 1
 // from Awaiting/Assigned, tiers 2 and 3 from events in id order, tier 4 as
-// a count. Cutoff is the highest event id seen (Boundary when Events is
-// empty); CanReview is Cutoff > Boundary.
+// a count. Cutoff is the highest event id examined, shown or withheld
+// (Boundary when none was); CanReview is Cutoff > Boundary.
 func assembleMorningBrief(in morningBriefInputs) *ui.MorningBriefView {
 	hasState := false
 	for _, n := range in.Awaiting {
@@ -152,13 +143,12 @@ func assembleMorningBrief(in morningBriefInputs) *ui.MorningBriefView {
 			}
 		}
 	}
-	if !hasState && len(in.Events) == 0 {
-		return nil
-	}
-
-	cutoff := in.Boundary
+	cutoff := max(in.Boundary, in.Through)
 	if n := len(in.Events); n > 0 {
-		cutoff = in.Events[n-1].ID
+		cutoff = max(cutoff, in.Events[n-1].ID)
+	}
+	if !hasState && cutoff == in.Boundary {
+		return nil
 	}
 
 	inOrder := make(map[string]bool, len(in.Order))

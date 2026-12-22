@@ -10439,6 +10439,8 @@ export interface components {
         };
         EventListResponse: {
             events?: components["schemas"]["Event"][] | null;
+            /** Format: int64 */
+            next_after?: number;
         };
         EventSubscriberListResponse: {
             subscribers?: components["schemas"]["EventSubscriberStatus"][] | null;

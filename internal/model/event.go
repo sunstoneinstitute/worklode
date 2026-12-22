@@ -15,9 +15,14 @@ type Event struct {
 	ReceivedAt time.Time       `json:"received_at"`
 }
 
-// EventListResponse is the response body of GET /api/v1/events.
+// EventListResponse is the response body of GET /api/v1/events. Events are
+// the ones the caller may read (WL-RULE-1918), so a page can hold fewer than
+// limit while more follow. NextAfter is the id of the last event the server
+// examined, the after of the next page; it is absent only when the page
+// examined nothing, having reached the commit horizon (WL-REQ-1921).
 type EventListResponse struct {
-	Events []Event `json:"events"`
+	Events    []Event `json:"events"`
+	NextAfter int64   `json:"next_after,omitempty"`
 }
 
 // EventListParams is the query string of GET /api/v1/events. Zero-valued

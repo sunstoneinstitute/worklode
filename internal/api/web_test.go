@@ -735,6 +735,24 @@ func pollHomeGET(t *testing.T, h http.Handler, session, want string) *httptest.R
 	}
 }
 
+// seedBriefTasks creates tasks WL-1 to WL-n in proj1, so the brief events a
+// test records name tasks a user may read (WL-RULE-1918). The events that
+// create them carry no payload, so the brief withholds them from a user.
+func seedBriefTasks(t *testing.T, st *store.Store, actor string, n int) {
+	t.Helper()
+	for i := 1; i <= n; i++ {
+		seedEvent(t, st, fmt.Sprintf("brief-task-%d", i), func(tx *sql.Tx, eventID int64) error {
+			task, err := store.CreateTask(tx, st.Now(), store.TaskInput{
+				ProjectID: "proj1", Title: "t", Kind: "feature", Priority: "medium", CreatedBy: actor,
+			}, eventID)
+			if err == nil && task.ID != fmt.Sprintf("WL-%d", i) {
+				err = fmt.Errorf("task id = %s, want WL-%d", task.ID, i)
+			}
+			return err
+		})
+	}
+}
+
 // TestHomePageMorningBrief drives Home as a signed-in member and checks the
 // Morning Brief section it assembles (WL-REQ-346): a tier-2 outcome, a
 // tier-3 stopped event, and three tier-4 routine events collapsed to a
@@ -755,6 +773,8 @@ func TestHomePageMorningBrief(t *testing.T) {
 	seedEvent(t, st, "brief-crew", func(tx *sql.Tx, eventID int64) error {
 		return store.AddParticipant(tx, st.Now(), "proj1", "grace", "engineer", false, false, "", eventID)
 	})
+
+	seedBriefTasks(t, st, "grace", 5)
 
 	ctx := context.Background()
 	record := func(extID, typ, payload string) int64 {
@@ -801,6 +821,8 @@ func TestHomePageDoesNotAdvanceBoundary(t *testing.T) {
 	seedEvent(t, st, "boundary-crew", func(tx *sql.Tx, eventID int64) error {
 		return store.AddParticipant(tx, st.Now(), "proj1", "grace", "engineer", false, false, "", eventID)
 	})
+
+	seedBriefTasks(t, st, "grace", 1)
 
 	ctx := context.Background()
 	if _, _, err := st.RecordEvent(ctx, "system", "boundary-event", "task.done",
