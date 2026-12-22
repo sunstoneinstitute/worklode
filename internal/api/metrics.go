@@ -366,6 +366,12 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Help: "Successful documents register writes (WL-REQ-1798), by op (" +
 			strings.Join(projectDocumentWriteOps, ", ") + ").",
 	}, []string{"op"})
+	s.jumpCompletions = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_jump_completions_total",
+		Help: "Jump box completion requests (GET /api/v1/jump, WL-REQ-1246), by stage (" +
+			strings.Join(store.JumpStages, ", ") + ") and outcome (" + strings.Join(jumpOutcomes, ", ") +
+			"). Labels are bounded: the project, the actor and the typed text are deliberately not among them.",
+	}, []string{"stage", "outcome"})
 	s.ideaWrites = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_ideas_writes_total",
 		Help: "Successful ideas writes (WL-REQ-1799, WL-REQ-1800), by op (" +
@@ -398,7 +404,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.overviewReads, s.deriveRuns,
 		s.morningBriefRenders, s.briefReviews,
 		s.githubCalls, s.probeReports, s.deliverableReports, s.planBudgetChecks,
-		s.projectDocumentWrites, s.ideaWrites)
+		s.projectDocumentWrites, s.ideaWrites, s.jumpCompletions)
 
 	// Pre-initialise so alert expressions see 0, not no-data (as serve.go does
 	// for the sweeper). listExpansions is deliberately left out: an absent
@@ -624,6 +630,11 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}
 	for _, op := range ideaWriteOps {
 		s.ideaWrites.WithLabelValues(op)
+	}
+	for _, stage := range store.JumpStages {
+		for _, outcome := range jumpOutcomes {
+			s.jumpCompletions.WithLabelValues(stage, outcome)
+		}
 	}
 }
 
@@ -1316,6 +1327,16 @@ func (s *server) observeProjectDocumentWrite(op string) {
 
 // ideaWriteOps bounds worklode_ideas_writes_total's one label.
 var ideaWriteOps = []string{"create", "update", "share", "intake", "delete", "litmus", "pre_research"}
+
+var jumpOutcomes = []string{"ok", "empty", "error"}
+
+// observeJump counts one completion request. Nil-safe.
+func (s *server) observeJump(stage, outcome string) {
+	if s.jumpCompletions == nil {
+		return
+	}
+	s.jumpCompletions.WithLabelValues(stage, outcome).Inc()
+}
 
 // observeIdeaWrite counts one successful ideas write. Nil-safe.
 func (s *server) observeIdeaWrite(op string) {

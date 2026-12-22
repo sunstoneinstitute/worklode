@@ -445,6 +445,10 @@ var routeGuards = map[string]routeGuard{
 	// like the skills reads above.
 	"GET /api/v1/search": guardedAny(permSearchRead),
 
+	// The jump box's completions (WL-REQ-1246). Not sessionOnly, which would
+	// refuse the open subject and break the box on an open instance.
+	"GET /api/v1/jump": guarded(permWebRead),
+
 	// --- prober (WL-RULE-121) -----------------------------------------------------
 	"GET /api/v1/probe-targets":     guarded(permArtifactProbe),
 	"POST /api/v1/artifact-reports": guarded(permArtifactProbe),
