@@ -595,13 +595,19 @@ type server struct {
 	// subscriber; see events.go and observeEventSubscriberSeek.
 	eventSubscriberSeeks *prometheus.CounterVec
 
-	// eventStreamsActive is the number of open SSE follows and
-	// eventStreamEventsSent the events pushed over them; see eventstream.go.
-	// Both are unlabelled: a stream is a whole-instance resource, and the
-	// only cardinality worth adding (the client) is exactly the unbounded
-	// one.
-	eventStreamsActive    prometheus.Gauge
-	eventStreamEventsSent prometheus.Counter
+	// eventStreamsActive is the number of open follows on the fan-out and
+	// eventStreamEventsSent the events pushed over them, eventStreamClosed
+	// how they ended and eventStreamRejected the requests refused over the
+	// per-actor limit; see eventstream.go. All carry the bounded stream label
+	// (eventStreams) and nothing finer: the only cardinality worth adding
+	// (the client) is exactly the unbounded one.
+	eventStreamsActive    *prometheus.GaugeVec
+	eventStreamEventsSent *prometheus.CounterVec
+	eventStreamClosed     *prometheus.CounterVec
+	eventStreamRejected   *prometheus.CounterVec
+
+	// fan is the event log reader the streams share (WL-REQ-1919).
+	fan eventFanout
 
 	// progressStreamsActive is the number of open Progress page follows
 	// (GET /projects/{id}/progress/events, WL-REQ-1339) and progressStreamFramesSent

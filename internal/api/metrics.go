@@ -252,20 +252,36 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Name: "worklode_event_subscriber_seeks_total",
 		Help: "Admin seeks of a subscriber's offsets (POST /api/v1/event-subscribers/{name}/seek), by subscriber.",
 	}, []string{"subscriber"})
-	// The stream's own two instruments. http_requests_total cannot stand in
-	// for either: a follow is one request that lasts hours, so it is counted
-	// once at the end and its duration lands in http_request_duration_seconds
-	// only when the client hangs up. How many follows are open right now, and
-	// how much they are pushing, are the two questions an operator actually
-	// asks about this route.
-	s.eventStreamsActive = prometheus.NewGauge(prometheus.GaugeOpts{
+	// The fan-out streams' instruments (WL-REQ-111), labelled by stream.
+	// http_requests_total cannot stand in for them: a follow is one request
+	// that lasts hours, so it is counted once at the end and its duration
+	// lands in http_request_duration_seconds only when the client hangs up.
+	// How many follows are open, how much they push, and why they end are
+	// the questions an operator actually asks.
+	s.eventStreamsActive = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "worklode_event_streams_active",
-		Help: "Open event-log follows (GET /api/v1/events/stream). Each holds a connection and a repeating horizon-bounded query.",
-	})
-	s.eventStreamEventsSent = prometheus.NewCounter(prometheus.CounterOpts{
+		Help: "Open event log follows on the fan-out, by stream (" + strings.Join(eventStreams, ", ") + ").",
+	}, []string{"stream"})
+	s.eventStreamEventsSent = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_event_stream_events_sent_total",
-		Help: "Events pushed to event-log followers, summed across all open streams.",
-	})
+		Help: "Event frames pushed to event log followers, summed across all open streams, by stream.",
+	}, []string{"stream"})
+	s.eventStreamClosed = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_event_stream_closed_total",
+		Help: "Event log follows ended, by stream and reason (" + strings.Join(streamCloseReasons, ", ") + ").",
+	}, []string{"stream", "reason"})
+	s.eventStreamRejected = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_event_stream_rejected_total",
+		Help: "Event log follow requests refused over the per-actor stream limit, by stream.",
+	}, []string{"stream"})
+	for _, stream := range eventStreams {
+		s.eventStreamsActive.WithLabelValues(stream)
+		s.eventStreamEventsSent.WithLabelValues(stream)
+		s.eventStreamRejected.WithLabelValues(stream)
+		for _, reason := range streamCloseReasons {
+			s.eventStreamClosed.WithLabelValues(stream, reason)
+		}
+	}
 	// The Progress page's own follow (WL-REQ-1339), the same two-instrument shape as
 	// the admin log stream above, for the same reason: how many page follows
 	// are open, and how much they are pushing, are the two operational
@@ -390,6 +406,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.repoMappings,
 		s.localMerges,
 		s.eventSubscriberSeeks, s.eventStreamsActive, s.eventStreamEventsSent,
+		s.eventStreamClosed, s.eventStreamRejected,
 		s.progressStreamsActive, s.progressStreamFramesSent, s.eventStreamEventsWithheld,
 		s.activityStreamsActive, s.activityStreamFramesSent, s.listExpansions,
 		s.blobUploads, s.blobServes, s.posterExtractions, s.taskBlobRefs,
@@ -1362,33 +1379,49 @@ func (s *server) observeEventSubscriberSeek(subscriber string) {
 // follow; eventstream.go pairs them with a defer so a panicking handler still
 // decrements.
 // Nil-safe: tests build a *server directly without initMetrics.
-func (s *server) observeEventStreamOpen() {
+func (s *server) observeEventStreamOpen(stream string) {
 	if s.eventStreamsActive == nil {
 		return
 	}
-	s.eventStreamsActive.Inc()
+	s.eventStreamsActive.WithLabelValues(stream).Inc()
 }
 
-func (s *server) observeEventStreamClose() {
+func (s *server) observeEventStreamClose(stream string) {
 	if s.eventStreamsActive == nil {
 		return
 	}
-	s.eventStreamsActive.Dec()
+	s.eventStreamsActive.WithLabelValues(stream).Dec()
 }
 
-// observeEventStreamSent records n events pushed to one follower, called once
-// per flushed batch rather than once per event.
+// observeEventStreamSent records n frames pushed to one follower, called
+// once per flushed batch rather than once per frame.
 // Nil-safe: tests build a *server directly without initMetrics.
-func (s *server) observeEventStreamSent(n int) {
+func (s *server) observeEventStreamSent(stream string, n int) {
 	if s.eventStreamEventsSent == nil {
 		return
 	}
-	s.eventStreamEventsSent.Add(float64(n))
+	s.eventStreamEventsSent.WithLabelValues(stream).Add(float64(n))
 }
 
-// eventStreams is the bounded stream label: the admin log follow and the
+// observeEventStreamClosed records why one follow ended, one of
+// streamCloseReasons.
+// Nil-safe: tests build a *server directly without initMetrics.
+func (s *server) observeEventStreamClosed(stream, reason string) {
+	if s.eventStreamClosed == nil {
+		return
+	}
+	s.eventStreamClosed.WithLabelValues(stream, reason).Inc()
+}
+
+// eventStreams is the bounded stream label: the event log follow and the
 // Progress page follow.
 var eventStreams = []string{"log", "progress"}
+
+// streamCloseReasons is the bounded reason label of
+// worklode_event_stream_closed_total: the client hung up, its buffer
+// overflowed (WL-REQ-1919), its subject was revoked (WL-RULE-1918), the
+// server shut down, or a read or write failed.
+var streamCloseReasons = []string{"client", "overflow", "revoked", "shutdown", "error"}
 
 // observeEventStreamWithheld records n events visibility kept from one
 // stream's subject in one poll.
