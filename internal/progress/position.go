@@ -19,6 +19,12 @@ type PositionFacts struct {
 	CI        *CIFact    // latest run for PR.HeadSHA, nil when none
 	Queued    bool       // part 4 sets this; false until then
 	Now       time.Time
+
+	// WL-REQ-1962's stall facts, read by StallReason.
+	ApprovalFor []string // actors an open approval on the task or its PR awaits
+	DecisionFor []string // actors who may answer an open decision on the task
+	BlockedBy   string   // first open blocker task id, "" when none
+	PlanBlocked string   // ref of an unfinished plan the task's plan is blockedBy, "" when none
 }
 
 // LeaseFact is a live lease on a task (WL-REQ-94).

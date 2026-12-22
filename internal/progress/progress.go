@@ -80,6 +80,8 @@ type Cover struct {
 // repo it resolves to, "" when it has none (WL-REQ-1335).
 type Task struct {
 	ID, Title, State, DoneState, Position string
+	// Stall is the task's StallReason for the reading subject, "" when landed.
+	Stall string
 	// Merge is the open pull request WL-REQ-1785's button acts on, nil when
 	// the task has none. A reader fills it with MergeAct.
 	Merge *model.ProgressMerge
