@@ -19,6 +19,7 @@ import (
 	"errors"
 	"html/template"
 	"regexp"
+	"strings"
 
 	"github.com/microcosm-cc/bluemonday"
 	"github.com/yuin/goldmark"
@@ -146,6 +147,53 @@ var (
 	docPolicy = buildDocPolicy()
 )
 
+// plainElements are the elements buildPolicy allows without attributes.
+var plainElements = []string{
+	"h1", "h2", "h3", "h4", "h5", "h6",
+	"p", "div", "span", "br", "hr", "pre", "blockquote",
+	"article", "aside", "section", "figure", "figcaption", "summary",
+	"abbr", "acronym", "b", "cite", "code", "del", "dfn", "em", "i",
+	"ins", "kbd", "mark", "s", "samp", "small", "strike", "strong",
+	"sub", "sup", "tt", "u", "var", "wbr",
+	"rp", "rt", "ruby",
+}
+
+// htmlTags are the tag names left for the sanitiser to judge: the rest of the
+// allowlist, then elements it drops because they are active content or
+// obsolete styling. Any other name is a placeholder such as <ref> or <title>.
+var htmlTags = func() map[string]bool {
+	m := map[string]bool{}
+	for _, names := range [][]string{plainElements, {
+		"a", "details", "q", "ul", "ol", "li", "dl", "dt", "dd",
+		"table", "caption", "col", "colgroup", "thead", "tbody", "tfoot", "tr", "th", "td",
+		"img", "video", "source", "input",
+	}, {
+		"script", "style", "noscript", "template", "iframe", "frame", "frameset", "noframes",
+		"object", "embed", "noembed", "applet", "param", "svg", "math", "foreignobject",
+		"html", "head", "body", "base", "link", "meta", "form", "picture", "audio",
+		"center", "font", "big",
+	}} {
+		for _, n := range names {
+			m[n] = true
+		}
+	}
+	return m
+}()
+
+var tagOpen = regexp.MustCompile(`</?([a-zA-Z][^\s/>]*)`)
+
+// escapePlaceholders turns a tag whose name is not in htmlTags into text. The
+// sanitiser would drop <ref>, and drop everything after <title> with it. It
+// runs before the sanitiser, which stays the security boundary.
+func escapePlaceholders(b []byte) []byte {
+	return tagOpen.ReplaceAllFunc(b, func(t []byte) []byte {
+		if htmlTags[strings.ToLower(strings.TrimLeft(string(t), "</"))] {
+			return t
+		}
+		return append([]byte("&lt;"), t[1:]...)
+	})
+}
+
 // buildPolicy assembles the allowlist from an empty policy rather than from
 // bluemonday.UGCPolicy.
 //
@@ -179,15 +227,7 @@ func buildPolicy() *bluemonday.Policy {
 	// same trap buildPolicy exists to avoid.
 	p.AllowAttrs("href").Matching(linkHref).OnElements("a")
 
-	p.AllowElements(
-		"h1", "h2", "h3", "h4", "h5", "h6",
-		"p", "div", "span", "br", "hr", "pre", "blockquote",
-		"article", "aside", "section", "figure", "figcaption", "summary",
-		"abbr", "acronym", "b", "cite", "code", "del", "dfn", "em", "i",
-		"ins", "kbd", "mark", "s", "samp", "small", "strike", "strong",
-		"sub", "sup", "tt", "u", "var", "wbr",
-		"rp", "rt", "ruby",
-	)
+	p.AllowElements(plainElements...)
 	p.AllowAttrs("cite").OnElements("blockquote", "q")
 	p.AllowAttrs("open").Matching(openAttr).OnElements("details")
 	p.AllowLists()
@@ -431,7 +471,7 @@ func render(f flavour, keys ProjectKeys, body string) (template.HTML, string) {
 		// that a future sink which can fail does not lose the body.
 		return template.HTML(template.HTMLEscapeString(body)), outcomeFallback
 	}
-	out, err := balance(f.policy.SanitizeBytes(buf.Bytes()))
+	out, err := balance(f.policy.SanitizeBytes(escapePlaceholders(buf.Bytes())))
 	if err != nil {
 		// Escaped source reads badly, but it is the only safe fallback: the
 		// unbalanced fragment is exactly what balance exists to suppress.

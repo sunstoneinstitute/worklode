@@ -77,3 +77,26 @@ test("a table as the server sends it shows its handles on hover and grows a row 
   const [grown] = onChange.mock.lastCall![0]
   expect(grown.content.rows).toHaveLength(3)
 })
+
+// `<title>` in particular: the HTML parser swallows everything after it
+const tags = `every entry shows the item's "<ref> <state> <title>"`
+test.each([
+  ["plain text", { "text/plain": `${tags}\n\nAfter **b**` }, [tags, "After b"]],
+  ["a code span and an autolink", { "text/plain": "`<title>` at <https://x.io/a> end" }, ["<title> at https://x.io/a end"]],
+  ["VS Code", { "vscode-editor-data": '{"mode":"go"}', "text/plain": `${tags}\nAfter` }, [`${tags}\nAfter`]],
+])("pasting %s keeps <tag> text and what follows it", async (_name, data: Record<string, string>, want) => {
+  // jsdom has no ClipboardEvent, which ProseMirror constructs
+  vi.stubGlobal("ClipboardEvent", class extends Event {})
+  let editor: BodyEditorInstance | null = null
+  await renderWithRouter(<BodyEditor blocks={paragraph("")} onChange={() => {}} onEditor={(e) => (editor ??= e)} />)
+  const clipboardData = { types: Object.keys(data), getData: (type: string) => data[type] ?? "" }
+  act(() => {
+    fireEvent(editor!.prosemirrorView!.dom, Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData }))
+  })
+  const texts: string[] = []
+  editor!.prosemirrorState.doc.descendants((node) => {
+    if (node.isTextblock && node.textContent) texts.push(node.textContent)
+  })
+  expect(texts).toEqual(want)
+  vi.unstubAllGlobals()
+})
