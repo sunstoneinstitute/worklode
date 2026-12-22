@@ -1388,21 +1388,9 @@ func (s *Store) ListEdgesForTasks(ctx context.Context, ids []string) (map[string
 	return m, nil
 }
 
-// deliveryRanks places the delivery states on one "how far delivered" axis, so
-// "at or past a repo's done_state" is a single integer comparison.
-//
-// The two terminals share a rank deliberately. WL-REQ-83's branches never meet: a
-// prod repo walks merged → deployed_dev → deployed_prod, a release repo walks
-// merged → deployed_dev → released, and `deployed_prod → released` is not a
-// legal transition. Ordering one terminal above the other would wedge a task
-// that reached the *other* branch's terminal — after `lode project repo edit
-// --done-state` (WL-RULE-112), or when a multi-repo task's prod deploy lands before
-// its release — permanently open with no state left to advance to. Calling
-// them peers under-blocks in that corner instead, which is where the old
-// fixed tuple already sat.
-var deliveryRanks = map[string]int{
-	"merged": 1, "deployed_dev": 2, "deployed_prod": 3, "released": 3,
-}
+// deliveryRanks is model.DeliveryRanks, the axis taskClosed and
+// progress.TaskClass both compare on.
+var deliveryRanks = model.DeliveryRanks
 
 // deliveredStateSet is every ranked state plus abandoned and completed (neither
 // is a delivery state, so neither is ranked): the states in which
