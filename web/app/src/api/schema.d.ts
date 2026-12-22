@@ -3274,6 +3274,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jump": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Complete a reference typed into the jump box */
+        get: {
+            parameters: {
+                query?: {
+                    q?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["JumpResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/locks/{kind}/{id}": {
         parameters: {
             query?: never;
@@ -10621,6 +10668,15 @@ export interface components {
         };
         InstructionsResponse: {
             instructions?: components["schemas"]["Instruction"][] | null;
+        };
+        JumpEntry: {
+            fill?: string;
+            ref?: string;
+            state?: string;
+            title?: string;
+        };
+        JumpResponse: {
+            entries?: components["schemas"]["JumpEntry"][] | null;
         };
         LadderEventResult: {
             recorded?: boolean;

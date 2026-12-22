@@ -55,7 +55,7 @@ var routeDocs = mergeRouteDocs(
 	branchrulesRouteDocs, briefRouteDocs, checklistRouteDocs, cockpitRouteDocs, crewRouteDocs,
 	decisionRouteDocs, deliverableRouteDocs, docRouteDocs, escalateRouteDocs,
 	eventRouteDocs, eventstreamRouteDocs, governedbyRouteDocs, graphRouteDocs,
-	hierarchyRouteDocs, instructionRouteDocs,
+	hierarchyRouteDocs, instructionRouteDocs, jumpRouteDocs,
 	ladderRouteDocs, lifecycleRouteDocs, mergesRouteDocs, milestoneRouteDocs,
 	openapiRouteDocs, overviewRouteDocs, probeRouteDocs, progressRouteDocs,
 	projectionRouteDocs, projectsettingRouteDocs, rallyRouteDocs,
