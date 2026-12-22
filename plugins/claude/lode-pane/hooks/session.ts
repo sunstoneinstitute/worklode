@@ -35,7 +35,8 @@ const json = (ran: Ran) => {
 // overwrites a newer one.
 let latest = 0
 
-export async function readSession($: EngineInterface, cwd: string): Promise<void> {
+// Resolves to what it stored, or undefined when a newer read superseded it.
+export async function readSession($: EngineInterface, cwd: string): Promise<Session | undefined> {
   const mine = ++latest
   const stamped = ok(await run($, cwd, ['git', 'config', '--worktree', '--get', 'worklode.task-id']))
   const taskId = stamped || taskIdFromDir(cwd)
@@ -46,6 +47,14 @@ export async function readSession($: EngineInterface, cwd: string): Promise<void
   const branch: string = brief?.branch ?? ''
   const branchExists =
     branch !== '' && (await run($, cwd, ['git', 'rev-parse', '--verify', branch]))?.exitCode === 0
-  if (mine !== latest) return
-  await update($, session, () => ({ cwd, taskId, status, brief, branchExists }))
+  if (mine !== latest) return undefined
+  const read: Session = { cwd, taskId, status, brief, branchExists }
+  await update($, session, () => read)
+
+  return read
+}
+
+// A rule's text as the task view shows it beneath its row (WL-REQ-1935).
+export async function readRule($: EngineInterface, cwd: string, rule: string): Promise<string> {
+  return ok(await run($, cwd, ['lode', 'show', rule, '--inline'])) || `Could not read ${rule}.`
 }
