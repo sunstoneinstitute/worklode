@@ -601,3 +601,54 @@ func TestDocWatchMintsReplanOnStale(t *testing.T) {
 	}
 	f.wantActions(t, "groom-on-stale", "suppressed", 1)
 }
+
+// TestDocWatchCompletesSettledReview: an accept completes the review task the
+// submission minted, once, and an event that names no document runs the same
+// check (WL-REQ-1929).
+func TestDocWatchCompletesSettledReview(t *testing.T) {
+	t.Parallel()
+	f := newDocWatchFixture(t)
+	f.handle(t, f.submitted(t, 1))
+	review := f.tasksAbout(t)[0]
+
+	record := func(ext, typ string, apply func(tx *sql.Tx, eventID int64) error) store.Event {
+		t.Helper()
+		id, _, err := f.st.RecordEvent(t.Context(), "cli", ext, typ, []byte(`{}`), apply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev, err := f.st.GetEvent(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	state := func() string {
+		t.Helper()
+		got, err := f.st.GetTask(t.Context(), review.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.State
+	}
+
+	f.handle(t, record("rule-1", watcher.TypeRuleAccepted, nil))
+	if got := state(); got != "ready" {
+		t.Fatalf("state with the approval awaiting = %s, want ready", got)
+	}
+	decided := record("decide-1", watcher.TypeApprovalDecided, func(tx *sql.Tx, _ int64) error {
+		a, err := store.OpenApprovalForLane(tx, "doc", store.DocEntityID(f.doc.ID), "")
+		if err != nil {
+			return err
+		}
+		actor := "alice"
+		return store.ResolveApproval(tx, a.ID, "approved", &actor, f.st.Now())
+	})
+	f.handle(t, decided)
+	if got := state(); got != "completed" {
+		t.Errorf("state after the approval = %s, want completed", got)
+	}
+	f.handle(t, decided)
+	f.wantActions(t, "complete-review-on-settle", "applied", 1)
+	f.wantActions(t, "complete-review-on-settle", "error", 0)
+}

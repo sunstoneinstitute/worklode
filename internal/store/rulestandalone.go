@@ -260,7 +260,7 @@ type ruleVersionReview struct {
 	bumped  map[int64]int
 }
 
-// reviewRuleVersion performs WL-REQ-171's consequences of a substantive
+// reviewRuleVersion performs WL-REQ-1679's consequences of a substantive
 // rule version (WL-REQ-1298): one review task for the rule owner and the reviewers
 // of the accepting and bumped specs, an awaiting approval for each reviewer on
 // a bumped spec's new version, and every accepted plan covering the rule
@@ -271,6 +271,7 @@ func reviewRuleVersion(tx *sql.Tx, now time.Time, in ruleVersionReview, eventID 
 		specs = append([]int64{in.spec}, specs...)
 	}
 	reviewers := []string{in.owner}
+	requested := false
 	for _, spec := range specs {
 		rs, err := docReviewers(tx, spec)
 		if err != nil {
@@ -280,8 +281,10 @@ func reviewRuleVersion(tx *sql.Tx, now time.Time, in ruleVersionReview, eventID 
 			continue
 		}
 		// The accepting spec's reviewers gate its own accept; only a bumped
-		// spec owes a new approval.
-		if spec != in.spec {
+		// spec owes a new approval, and only from someone other than the
+		// actor who just accepted the version (WL-REQ-1929).
+		if spec != in.spec && slices.ContainsFunc(rs, func(r string) bool { return r != in.actor }) {
+			requested = true
 			if err := RequestDocApproval(tx, now, spec, in.bumped[spec]); err != nil {
 				return err
 			}
@@ -292,22 +295,25 @@ func reviewRuleVersion(tx *sql.Tx, now time.Time, in ruleVersionReview, eventID 
 			}
 		}
 	}
-	var about int64
-	if len(specs) > 0 {
-		about = specs[0]
-	}
-	task, err := CreateTask(tx, now, TaskInput{
-		ProjectID: in.project,
-		Kind:      "review",
-		Priority:  "medium",
-		Title:     fmt.Sprintf("Review %s v%d", in.ref, in.version),
-		Body: fmt.Sprintf("Version %d of %s was accepted and is substantive (%s, WL-REQ-171).\n\nReviewers: %s.\n",
-			in.version, in.ref, in.gate, strings.Join(reviewers, ", ")),
-		AboutDoc:  about,
-		CreatedBy: in.actor,
-	}, eventID)
-	if err != nil {
-		return err
+	fields := map[string]any{"gate": in.gate}
+	// No approval requested means nothing is left to decide, so the review
+	// would be settled before anyone saw it (WL-REQ-1929).
+	if requested {
+		task, err := CreateTask(tx, now, TaskInput{
+			ProjectID: in.project,
+			Kind:      "review",
+			Priority:  "medium",
+			Title:     fmt.Sprintf("Review %s v%d", in.ref, in.version),
+			Body: fmt.Sprintf("Version %d of %s was accepted and is substantive (%s, WL-REQ-1679).\n\nReviewers: %s.\n",
+				in.version, in.ref, in.gate, strings.Join(reviewers, ", ")),
+			AboutRule:        in.id,
+			AboutRuleVersion: in.version,
+			CreatedBy:        in.actor,
+		}, eventID)
+		if err != nil {
+			return err
+		}
+		fields["review_task"] = task.ID
 	}
 	plans, err := acceptedPlansCovering(tx, []int64{in.id})
 	if err != nil {
@@ -317,7 +323,7 @@ func reviewRuleVersion(tx *sql.Tx, now time.Time, in ruleVersionReview, eventID 
 	if err != nil {
 		return err
 	}
-	fields := map[string]any{"gate": in.gate, "review_task": task.ID, "stale_plans": stale}
+	fields["stale_plans"] = stale
 	if in.spec != 0 {
 		// A spec accept can land several rule versions under one event.
 		fields = map[string]any{in.ref: fields}

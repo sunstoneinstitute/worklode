@@ -21,12 +21,30 @@ import (
 // than repeating the literal.
 const TypeDocPatched = "doc.patched"
 
+// Dotted backbone types that only settle reviews (WL-REQ-1929), written by
+// internal/store and internal/api.
+const (
+	TypeRuleAccepted    = "rule.accepted"
+	TypeApprovalDecided = "approval.decided"
+)
+
+// SettlesReviews reports whether an event of this type can settle what an open
+// review task asks for, so the executor should fill Input.SettledReviews.
+func SettlesReviews(eventType string) bool {
+	switch eventType {
+	case eventbus.TypeDocumentAccepted, TypeRuleAccepted, TypeApprovalDecided, eventbus.TypeReviewClosed:
+		return true
+	}
+	return false
+}
+
 // Rule labels Evaluate emits — also the "rule" metric label (WL-REQ-111).
 const (
 	ruleReviewOnSubmit   = "review-on-submit"
 	rulePlanOnAccept     = "plan-on-accept"
 	ruleReviewOnPatch    = "review-on-patch"
 	ruleApprovalOnSubmit = "approval-on-submit"
+	ruleCompleteOnSettle = "complete-review-on-settle"
 )
 
 // Input is everything the rules of WL-REQ-109 may consult. The
@@ -59,6 +77,9 @@ type Input struct {
 	// sweeper (WL-REQ-170). One rule mints for both; only the body's first
 	// sentence differs.
 	StaleCause string
+	// SettledReviews are the open review tasks whose subjects are all settled
+	// (WL-REQ-1929).
+	SettledReviews []string
 }
 
 // Action is one consequence for the executor to perform.
@@ -70,7 +91,10 @@ type Action struct {
 	// mint: materialize the document's awaiting approvals row (WL-REQ-344).
 	// The mint parameters below stay empty on such an action.
 	MintApproval bool
-	// Mint parameters (Suppressed == false && !MintApproval):
+	// CompleteTask names the settled review task to complete (WL-REQ-1929);
+	// the mint parameters stay empty on such an action.
+	CompleteTask string
+	// Mint parameters (Suppressed == false && !MintApproval && CompleteTask == ""):
 	TaskKind string // "review" | "design"
 	Title    string
 	Body     string
@@ -80,6 +104,17 @@ type Action struct {
 // emit an event this subscriber consumes (no cascades — a rule, reviewed
 // here, not a mechanism).
 func Evaluate(in Input) []Action {
+	actions := evaluateDoc(in)
+	if SettlesReviews(in.EventType) {
+		for _, id := range in.SettledReviews {
+			actions = append(actions, Action{Rule: ruleCompleteOnSettle, CompleteTask: id})
+		}
+	}
+	return actions
+}
+
+// evaluateDoc applies the rules about the event's own document.
+func evaluateDoc(in Input) []Action {
 	switch in.EventType {
 	case eventbus.TypeDocumentSubmitted:
 		return evaluateSubmitted(in)

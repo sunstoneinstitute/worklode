@@ -333,7 +333,7 @@ var ruleRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusCreated: model.Rule{}},
 	},
 	"POST /api/v1/rules/{id}/accept": {
-		summary:   "Accept a rule's newest draft version; owner only. Specs arranging it move to it, and a substantive version mints a review",
+		summary:   "Accept a rule's newest draft version; owner only. Specs arranging it move to it, and a substantive version mints a review when another reviewer owes an approval",
 		request:   model.AcceptRuleInput{},
 		responses: map[int]any{http.StatusOK: model.Rule{}},
 	},

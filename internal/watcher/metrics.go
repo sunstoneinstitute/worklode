@@ -14,7 +14,7 @@ type Metrics struct {
 // (WL-REQ-111). rules bounds "rule" to the labels Evaluate emits.
 var (
 	rules = []string{ruleReviewOnSubmit, rulePlanOnAccept, ruleReviewOnPatch,
-		ruleGroomOnStale, ruleApprovalOnSubmit}
+		ruleGroomOnStale, ruleApprovalOnSubmit, ruleCompleteOnSettle}
 	outcomes = []string{"applied", "suppressed", "error"}
 )
 

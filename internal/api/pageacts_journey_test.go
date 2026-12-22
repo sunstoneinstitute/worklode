@@ -8,14 +8,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 func TestDocAndTaskPageActsJourney(t *testing.T) {
@@ -195,7 +193,7 @@ func TestRulePageAcceptJourney(t *testing.T) {
 		t.Fatalf("accepted rule page still offers Accept")
 	}
 
-	// Accept as substantive on a second version mints its review.
+	// Accept as substantive on a second version records the judgment.
 	if rr := doReq(t, h, http.MethodPut, "/api/v1/rules/WL-RULE-1", token, model.EditRuleInput{Heading: "Alone", Body: "Text, reworded."}); rr.Code != http.StatusOK {
 		t.Fatalf("edit rule = %d, body %s", rr.Code, rr.Body.String())
 	}
@@ -205,11 +203,14 @@ func TestRulePageAcceptJourney(t *testing.T) {
 	if rr := jsonPost(t, h, route, dana, `{"substantive":true}`); rr.Code != http.StatusOK {
 		t.Fatalf("substantive accept = %d, body %s", rr.Code, rr.Body.String())
 	}
-	tasks, err := st.ListTasks(t.Context(), store.TaskFilter{Project: projID})
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
+	// No spec arranges the rule, so no approval is owed and no review is
+	// minted (WL-REQ-1929); the event records the gate.
+	var judged int
+	if err := st.DBForTests().QueryRow(`SELECT count(*) FROM events
+		WHERE type = 'rule.accepted' AND payload->>'gate' = 'judged' AND NOT payload ? 'review_task'`).Scan(&judged); err != nil {
+		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(tasks, func(tk model.Task) bool { return tk.Title == "Review WL-RULE-1 v2" }) {
-		t.Fatalf("substantive accept minted no review; tasks %+v", tasks)
+	if judged != 1 {
+		t.Fatalf("substantive accept events = %d, want 1", judged)
 	}
 }

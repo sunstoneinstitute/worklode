@@ -206,9 +206,24 @@ func TestAcceptRuleBumpsArrangingSpecs(t *testing.T) {
 }
 
 // TestAcceptRuleSubstantiveGates: a version its author judges substantive
-// mints one review task and marks the accepted plan covering the rule stale
-// (WL-REQ-171, WL-REQ-1298).
+// marks the accepted plan covering the rule stale, and mints one review task
+// about the rule version when a reviewer other than the accepting actor owes
+// an approval (WL-REQ-1679, WL-REQ-1929).
 func TestAcceptRuleSubstantiveGates(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		reviewers []string
+		want      int
+	}{
+		{"no reviewers", nil, 0},
+		{"accepting actor is the only reviewer", []string{"stig"}, 0},
+		{"another reviewer", []string{"stig", "ada"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testAcceptRuleSubstantive(t, tc.reviewers, tc.want) })
+	}
+}
+
+func testAcceptRuleSubstantive(t *testing.T, reviewers []string, want int) {
 	s := openDocStore(t)
 	ctx := context.Background()
 	spec := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
@@ -220,18 +235,22 @@ func TestAcceptRuleSubstantiveGates(t *testing.T) {
 		t.Fatal(err)
 	}
 	setRuleOwner(t, s, "P1", 1, "stig")
+	if reviewers != nil {
+		assignDocReviewers(t, s, spec.ID, reviewers)
+	}
 	if err := editRule(t, s, "P1", 1, model.EditRuleInput{Heading: "One", Body: "A narrowed."}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AcceptRule(ctx, "P1", 1, true, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	var reviews int
-	if err := s.db.QueryRow(`SELECT count(*) FROM tasks WHERE kind = 'review' AND title LIKE 'Review P1-REQ-1 v2%'`).Scan(&reviews); err != nil {
+	var reviews, about int
+	if err := s.db.QueryRow(`SELECT count(*), count(*) FILTER (WHERE about_rule = $1 AND about_rule_version = 2 AND about_doc IS NULL)
+		FROM tasks WHERE kind = 'review'`, ruleID(t, s, "P1", 1)).Scan(&reviews, &about); err != nil {
 		t.Fatal(err)
 	}
-	if reviews != 1 {
-		t.Errorf("review tasks = %d, want 1", reviews)
+	if reviews != want || about != want {
+		t.Errorf("review tasks = %d, about the rule version = %d, want %d", reviews, about, want)
 	}
 	if d, err := s.GetDoc(ctx, plan.ID); err != nil || d.Status != "stale" {
 		t.Errorf("covering plan = %v %v, want stale", d.Status, err)
@@ -239,9 +258,10 @@ func TestAcceptRuleSubstantiveGates(t *testing.T) {
 }
 
 // TestAcceptRevisionGatesRuleVersions: a spec revision that adds a code span
-// to one rule mints one review task for that rule and marks the plan covering
-// it stale; a rule left unchanged, and one reworded without tripping a
-// check, mint nothing (WL-REQ-1298).
+// to one rule trips the gate for that rule and marks the plan covering it
+// stale; a rule left unchanged, and one reworded without tripping a check,
+// trip nothing (WL-REQ-1298). No other spec is bumped, so no approval is
+// requested and no review is minted (WL-REQ-1929).
 func TestAcceptRevisionGatesRuleVersions(t *testing.T) {
 	s := openDocStore(t)
 	ctx := context.Background()
@@ -264,21 +284,20 @@ func TestAcceptRevisionGatesRuleVersions(t *testing.T) {
 	if _, err := acceptRevision(t, s, spec.ID, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	var titles []string
-	rows, err := s.db.Query(`SELECT title FROM tasks WHERE kind = 'review' ORDER BY id`)
-	if err != nil {
+	var gated, others int
+	if err := s.db.QueryRow(`SELECT count(*) FILTER (WHERE payload ? 'P1-REQ-1'),
+		count(*) FILTER (WHERE payload ?| array['P1-REQ-2', 'P1-REQ-3']) FROM events`).Scan(&gated, &others); err != nil {
 		t.Fatal(err)
 	}
-	for rows.Next() {
-		var title string
-		if err := rows.Scan(&title); err != nil {
-			t.Fatal(err)
-		}
-		titles = append(titles, title)
+	if gated != 1 || others != 0 {
+		t.Errorf("gated events: P1-REQ-1 = %d, other rules = %d, want 1 and 0", gated, others)
 	}
-	rows.Close()
-	if len(titles) != 1 || !strings.HasPrefix(titles[0], "Review P1-REQ-1 v2") {
-		t.Errorf("review tasks = %q, want one for P1-REQ-1 v2", titles)
+	var reviews int
+	if err := s.db.QueryRow(`SELECT count(*) FROM tasks WHERE kind = 'review'`).Scan(&reviews); err != nil {
+		t.Fatal(err)
+	}
+	if reviews != 0 {
+		t.Errorf("review tasks = %d, want 0: the accept requested no approval", reviews)
 	}
 	if d, err := s.GetDoc(ctx, plan.ID); err != nil || d.Status != "stale" {
 		t.Errorf("covering plan = %v %v, want stale", d.Status, err)
