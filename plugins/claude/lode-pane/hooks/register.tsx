@@ -1,8 +1,28 @@
+import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
+
+import { linkRefs } from './links'
 
 // The task pane (WL-RULE-1932). It only reads (WL-RULE-1941).
 export const PANE = 'lode-pane'
 const TITLE = 'Worklode'
+
+const links = atom({ plugin: 'lode-pane', key: 'links' } as const, {
+  keys: [],
+  serverURL: '',
+})
+
+// parse reads a `lode ... --json` run, or undefined when it failed.
+function parse(ran: { exitCode: number; stdout: string }): any {
+  if (ran.exitCode !== 0) {
+    return undefined
+  }
+  try {
+    return JSON.parse(ran.stdout)
+  } catch {
+    return undefined
+  }
+}
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -10,8 +30,29 @@ export const register: Register = on => {
       name: PANE,
       description: 'Open or close the Worklode task pane',
     })
+    // Read once the session has started, so it never waits on lode.
+    $.clock.after(0, async () => {
+      const [projects, status] = await Promise.all([
+        $.process.run(['lode', 'project', 'list', '--json']).then(parse),
+        $.process.run(['lode', 'status', '--json']).then(parse),
+      ])
+      await update($, links, () => ({
+        keys: (projects?.projects ?? []).map((p: { key: string }) => p.key),
+        serverURL: status?.server_url ?? '',
+      }))
+    })
 
     return next(e)
+  })
+
+  // Draws refs as links; the stored message keeps the plain text (WL-REQ-1943).
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    const { keys, serverURL } = await read($, links)
+
+    return next({
+      ...e,
+      props: { ...e.props, text: linkRefs(e.props.text, keys, serverURL) },
+    })
   })
 
   // Run by the person, so an open is placed at any width.
