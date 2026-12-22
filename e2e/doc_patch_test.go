@@ -472,14 +472,19 @@ func TestDocPatch(t *testing.T) {
 			accepted.Doc.Status, accepted.Doc.Version)
 	}
 
-	// The review task the submit minted has served its purpose. Closing it
-	// matters to step 5: an open review task about this document is what the
-	// review-on-patch rule suppresses itself on.
+	// The review task the submit minted completes on its own once the document
+	// is approved and accepted (WL-REQ-1929). Waiting for it matters to step 5:
+	// an open review task about this document is what the review-on-patch rule
+	// suppresses itself on.
 	submitReview := pollTasksAboutDoc(t, ctx, admin, author, doc.ID, "review", 1,
 		"after submitting the spec")[0]
-	if _, _, err := author.AbandonTask(ctx, submitReview.ID); err != nil {
-		t.Fatalf("abandon the review task %s: %v", submitReview.ID, err)
-	}
+	eventually(t, "review task "+submitReview.ID+" completed after the accept", func() bool {
+		got, _, err := author.GetTask(ctx, submitReview.ID)
+		if err != nil {
+			t.Fatalf("read review task %s: %v", submitReview.ID, err)
+		}
+		return got.State == "completed"
+	})
 
 	// 3. A non-substantive amendment: the version moves, the reviewers are
 	// not reopened, and §8.5's note records what changed and why — readable
@@ -588,9 +593,9 @@ func TestDocPatch(t *testing.T) {
 	}
 	reopened := wantLanes(t, ctx, admin, doc.ID, 3, reviewers, "after the substantive patch")
 
-	// Two review tasks reference the document now: the abandoned one from the
+	// Two review tasks reference the document now: the completed one from the
 	// submit, and the mint this patch caused. The count is what the poll
-	// waits on — the abandoned row is there from the start, so waiting for
+	// waits on — the completed row is there from the start, so waiting for
 	// one would return before the watcher had run at all.
 	reviews := pollTasksAboutDoc(t, ctx, admin, author, doc.ID, "review", 2,
 		"after the substantive patch")
@@ -601,7 +606,7 @@ func TestDocPatch(t *testing.T) {
 		}
 	}
 	if rereview.ID == "" {
-		t.Fatalf("no review task about doc %d beyond the abandoned %s: %s",
+		t.Fatalf("no review task about doc %d beyond the completed %s: %s",
 			doc.ID, submitReview.ID, describeTasks(reviews))
 	}
 	if rereview.State != "ready" || rereview.CreatedBy != "watcher" {

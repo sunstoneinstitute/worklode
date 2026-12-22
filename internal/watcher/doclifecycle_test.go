@@ -39,6 +39,21 @@ func TestEvaluate(t *testing.T) {
 			}},
 		},
 		{
+			name: "a decided approval completes every settled review",
+			in: watcher.Input{EventID: 50, EventType: watcher.TypeApprovalDecided,
+				SettledReviews: []string{"WL-1", "WL-2"}},
+			want: []watcher.Action{
+				{Rule: "complete-review-on-settle", CompleteTask: "WL-1"},
+				{Rule: "complete-review-on-settle", CompleteTask: "WL-2"},
+			},
+		},
+		{
+			name: "an event that settles nothing completes nothing",
+			in: watcher.Input{EventID: 51, EventType: eventbus.TypeReviewClosed + "x",
+				SettledReviews: []string{"WL-1"}},
+			want: nil,
+		},
+		{
 			name: "submit with open review task suppresses only the review",
 			in: watcher.Input{
 				EventID:        43,

@@ -941,7 +941,7 @@ type RuleView struct {
 
 // ruleActions is the rule page's two Accept buttons, drawn on a draft rule's
 // current version: plain Accept, and Accept as substantive, which is `lode
-// rule accept --substantive` and always mints a review (WL-REQ-171). A first
+// rule accept --substantive` and records the judgment (WL-REQ-171). A first
 // version amends nothing, so it gets plain Accept only. A signed-in viewer
 // who is not Rule.Owner gets no buttons, since only the owner may accept
 // (WL-REQ-1296). When Rule.Owner is empty the store resolves the owner from
