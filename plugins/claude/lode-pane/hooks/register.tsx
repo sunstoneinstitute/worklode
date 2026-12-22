@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import { linkRefs } from './links'
+import { readSession } from './session'
 
 // The task pane (WL-RULE-1932). It only reads (WL-RULE-1941).
 export const PANE = 'lode-pane'
@@ -41,6 +42,14 @@ export const register: Register = on => {
         serverURL: status?.server_url ?? '',
       }))
     })
+    $.clock.after(0, () => readSession($, e.cwd))
+
+    return next(e)
+  })
+
+  // A subagent's directory is its own, not the session's.
+  on('classic.CwdChanged', async ($, e, next) => {
+    if (!e.agent_id) $.clock.after(0, () => readSession($, e.new_cwd))
 
     return next(e)
   })
