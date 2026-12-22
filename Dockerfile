@@ -14,6 +14,8 @@ COPY web/app/package.json web/app/pnpm-lock.yaml web/app/pnpm-workspace.yaml ./
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 COPY web/app/ ./
+# The jump box the SPA shares with the templ cockpit (WL-REQ-1246).
+COPY internal/ui/assets/jump.js internal/ui/assets/jump.css /src/internal/ui/assets/
 RUN pnpm build
 
 FROM golang:1.27 AS build
