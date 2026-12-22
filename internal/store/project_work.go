@@ -160,6 +160,19 @@ SELECT `+taskColumnsT+`,
 // A blocking plan still draft has minted no task and so names none here; it
 // reaches the fact through attachBlockingPlans instead.
 func (s *Store) attachOpenBlockers(ctx context.Context, projectID string, facts map[string]*ProjectWorkFact) error {
+	return s.eachOpenBlocker(ctx, projectID, nil, true, func(depID string, ref TaskRef) {
+		if f, ok := facts[depID]; ok {
+			f.OpenBlockers = append(f.OpenBlockers, ref)
+		}
+	})
+}
+
+// eachOpenBlocker is attachOpenBlockers' read: it calls add once per open
+// blocker of a dependent in projectID's scope, narrowed to taskIDs unless
+// that is nil. withPlans adds the open tasks of the plans a dependent's plan
+// is blockedBy; without it only 'dependsOn' edges count.
+func (s *Store) eachOpenBlocker(ctx context.Context, projectID string, taskIDs []string, withPlans bool,
+	add func(depID string, ref TaskRef)) error {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT e.from_task, b.id, b.title, b.state
   FROM task_edges e
@@ -170,16 +183,19 @@ SELECT e.from_task, b.id, b.title, b.state
    AND NOT `+taskClosed("b")+`
    AND dep.deleted_at IS NULL
    AND ($1 = '' OR dep.project_id = $1)
+   AND ($2::text[] IS NULL OR dep.id = ANY($2))
 UNION
 SELECT dep.id, b.id, b.title, b.state
   FROM tasks dep
   JOIN doc_edges de ON de.type = 'blockedBy' AND de.from_doc = dep.plan_doc
   JOIN tasks b ON b.plan_doc = de.to_doc
- WHERE dep.plan_doc IS NOT NULL
+ WHERE $3
+   AND dep.plan_doc IS NOT NULL
    AND b.deleted_at IS NULL
    AND NOT `+taskClosed("b")+`
    AND dep.deleted_at IS NULL
-   AND ($1 = '' OR dep.project_id = $1)`, projectID)
+   AND ($1 = '' OR dep.project_id = $1)
+   AND ($2::text[] IS NULL OR dep.id = ANY($2))`, projectID, taskIDs, withPlans)
 	if err != nil {
 		return fmt.Errorf("open blockers: %w", err)
 	}
@@ -191,9 +207,7 @@ SELECT dep.id, b.id, b.title, b.state
 		if err := rows.Scan(&depID, &ref.ID, &ref.Title, &ref.State); err != nil {
 			return fmt.Errorf("scan open blocker: %w", err)
 		}
-		if f, ok := facts[depID]; ok {
-			f.OpenBlockers = append(f.OpenBlockers, ref)
-		}
+		add(depID, ref)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("open blockers: %w", err)
