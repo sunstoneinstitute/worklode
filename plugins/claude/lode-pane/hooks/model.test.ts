@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { type Brief, type GovernedRule, chooseView, leaseLeft, ruleChanges, sourceLabel, statusText } from './model'
+import { type Brief, type GovernedRule, chooseView, leaseLeft, ruleChanges, sourceLabel, statusText, taskIdFromDir } from './model'
 
 const rule = (over: Partial<GovernedRule> = {}): GovernedRule => ({
   rule: 'WL-REQ-1',
@@ -77,4 +77,15 @@ test('statusText builds the WL-REQ-1940 entry', () => {
 test('sourceLabel shows invariants as inv', () => {
   expect(sourceLabel(rule({ source: 'invariant' }))).toBe('inv')
   expect(sourceLabel(rule({ source: 'plan' }))).toBe('plan')
+})
+
+test('taskIdFromDir reads the id a worktree directory name starts with', () => {
+  const cases: [string, string][] = [
+    ['/repo/.worktrees/WL-1625-find-the-task', 'WL-1625'],
+    ['/repo/.worktrees/DP-3', 'DP-3'],
+    ['/repo/.worktrees/WL-9-x/', 'WL-9'],
+    ['/repo/worklode', ''],
+    ['/', ''],
+  ]
+  for (const [dir, want] of cases) expect(taskIdFromDir(dir)).toBe(want)
 })

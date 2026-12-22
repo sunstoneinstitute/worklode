@@ -1,34 +1,9 @@
 // Pure view model for the task pane (WL-RULE-1932). No I/O: every function
 // takes what the lode commands printed and returns what the pane draws.
 
-/** The fields of `lode task brief --json` the pane reads. */
-export type Brief = {
-  task: { id: string; state: string; title: string }
-  branch: string
-  open_blockers: { id: string; title?: string }[]
-  lease: Lease | null
-  governed_by: GovernedRule[]
-}
+import type { Brief, GovernedRule, Lease } from '../types'
 
-export type Lease = { expires_at: string }
-
-export type GovernedRule = {
-  rule: string
-  rule_version: number
-  current: number
-  heading: string
-  status: string
-  source: string
-}
-
-/** The fields of `lode status --json` the pane reads. */
-export type Status = {
-  worktree: string
-  task?: { id: string; state: string }
-  project: string
-  server_url?: string
-  actor?: string
-}
+export type { Brief, GovernedRule, Lease, Status } from '../types'
 
 /** The fields of `lode task list --json` the pane reads. */
 export type TaskList = { tasks: { id: string; title: string; state: string; branch: string }[] }
@@ -76,3 +51,9 @@ export const statusText = (
 
 /** Shown label for a rule's source: invariants read `inv`. */
 export const sourceLabel = (r: GovernedRule): string => (r.source === 'invariant' ? 'inv' : r.source)
+
+// The task id in a worktree's directory name, as the hooks read it (WL-REQ-1719).
+// ponytail: matches any directory, not only those under worktree_dir; check
+// the parent if a main checkout's name ever carries an id.
+export const taskIdFromDir = (dir: string): string =>
+  /[A-Z][A-Z0-9]*-[0-9]+/.exec(dir.split('/').filter(Boolean).pop() ?? '')?.[0] ?? ''

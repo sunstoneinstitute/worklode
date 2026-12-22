@@ -1,0 +1,51 @@
+import { atom, update } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
+
+import type { Session } from '../types'
+import { taskIdFromDir } from './model'
+
+// Finds the session's task and reads it (WL-REQ-1934). Only read commands
+// run here (WL-RULE-1941).
+
+export const session = atom({ plugin: 'lode-pane', key: 'session' } as const, {
+  cwd: '',
+  taskId: '',
+  status: null,
+  brief: null,
+  branchExists: false,
+} as Session)
+
+type Ran = { exitCode: number; stdout: string } | undefined
+
+function run($: EngineInterface, cwd: string, argv: string[]): Promise<Ran> {
+  return $.process.run(argv, { cwd }).catch(() => undefined)
+}
+
+const ok = (ran: Ran): string => (ran?.exitCode === 0 ? ran.stdout.trim() : '')
+
+const json = (ran: Ran) => {
+  try {
+    return ok(ran) ? JSON.parse(ok(ran)) : null
+  } catch {
+    return null
+  }
+}
+
+// Each read is numbered so a slow read for an older directory never
+// overwrites a newer one.
+let latest = 0
+
+export async function readSession($: EngineInterface, cwd: string): Promise<void> {
+  const mine = ++latest
+  const stamped = ok(await run($, cwd, ['git', 'config', '--worktree', '--get', 'worklode.task-id']))
+  const taskId = stamped || taskIdFromDir(cwd)
+  const [status, brief] = await Promise.all([
+    run($, cwd, ['lode', 'status', '--json']).then(json),
+    taskId ? run($, cwd, ['lode', 'task', 'brief', taskId, '--json']).then(json) : null,
+  ])
+  const branch: string = brief?.branch ?? ''
+  const branchExists =
+    branch !== '' && (await run($, cwd, ['git', 'rev-parse', '--verify', branch]))?.exitCode === 0
+  if (mine !== latest) return
+  await update($, session, () => ({ cwd, taskId, status, brief, branchExists }))
+}
