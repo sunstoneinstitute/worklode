@@ -2,6 +2,7 @@ package mdrender_test
 
 import (
 	"fmt"
+	"html/template"
 	"strings"
 	"testing"
 
@@ -137,6 +138,28 @@ func TestPolicyIsNotUGCPolicy(t *testing.T) {
 		if strings.Contains(got, "src=") || strings.Contains(got, "example.com") {
 			t.Fatalf("non-blob image source survived %q:\n%s", body, got)
 		}
+	}
+}
+
+// TestPlaceholderTagsAreText: a name in angle brackets that is no HTML the
+// allowlist knows shows as typed, and <title> does not swallow what follows.
+func TestPlaceholderTagsAreText(t *testing.T) {
+	for _, body := range []string{
+		"the item's \"<ref> <state> <title>\":\n\nAfter <b>bold</b>\n",
+		"<title>\n\n<ref> <state>\n\nAfter <b>bold</b>\n",
+	} {
+		for _, render := range []func(mdrender.ProjectKeys, string) template.HTML{mdrender.Body, mdrender.DocBody} {
+			got := string(render(mdrender.ProjectKeys{}, body))
+			for _, want := range []string{"&lt;ref&gt; &lt;state&gt;", "&lt;title&gt;", "After <b>bold</b>"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%q: output lacks %q:\n%s", body, want, got)
+				}
+			}
+		}
+	}
+	got := string(mdrender.Body(mdrender.ProjectKeys{}, `<ref onclick="alert(1)"><script>alert(2)</script>`))
+	if strings.Contains(got, "<ref") || strings.Contains(got, "alert(2)") {
+		t.Errorf("placeholder let markup through:\n%s", got)
 	}
 }
 

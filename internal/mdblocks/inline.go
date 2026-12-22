@@ -34,7 +34,7 @@ func (c *inlineConv) walk(n ast.Node, styles map[string]bool) {
 	for k := n.FirstChild(); k != nil; k = k.NextSibling() {
 		switch k := k.(type) {
 		case *ast.Text:
-			c.text(string(k.Segment.Value(c.src)), k.Segment.Start, styles, false)
+			c.source(string(k.Segment.Value(c.src)), k.Segment.Start, styles)
 			switch {
 			case k.HardLineBreak():
 				c.text("\n", lineEnd(c.src, k.Segment.Stop), styles, false)
@@ -74,6 +74,21 @@ func (c *inlineConv) walk(n ast.Node, styles map[string]bool) {
 			c.walk(k, styles)
 		}
 	}
+}
+
+// source appends t, the source text at at, without its backslash escapes. The
+// run after a dropped backslash starts at the escaped character, so offsets
+// still map. A code span has no escapes.
+func (c *inlineConv) source(t string, at int, styles map[string]bool) {
+	from := 0
+	for i := 0; i+1 < len(t) && !styles["code"]; i++ {
+		if t[i] == '\\' && escapable(t[i+1]) {
+			c.text(t[from:i], at+from, styles, false)
+			from = i + 1
+			i++
+		}
+	}
+	c.text(t[from:], at+from, styles, false)
 }
 
 // text appends a run, merging it into the previous one when both are plain
