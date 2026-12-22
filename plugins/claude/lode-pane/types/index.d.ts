@@ -21,6 +21,8 @@ export type GovernedRule = {
   heading: string
   status: string
   source: string
+  // A withdrawn rule's replacements.
+  resolves_to?: string[]
 }
 
 /** The fields of `lode status --json` the pane reads. */
@@ -45,6 +47,7 @@ export type Session = {
 declare module 'claude-code' {
   interface PluginState {
     // shown: each opened rule row's `lode show --inline` text, by rule ref.
-    'lode-pane': { links: Links; session: Session; shown: Record<string, string> }
+    // change: the opened rule change and its diff; an empty rule is none.
+    'lode-pane': { links: Links; session: Session; shown: Record<string, string>; change: { rule: string; diff: string } }
   }
 }

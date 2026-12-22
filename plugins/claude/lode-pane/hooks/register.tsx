@@ -1,9 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
+import type { GovernedRule } from '../types'
+
+import { changeView } from './change'
 import { linkRefs } from './links'
 import { blockedBy, chooseView, headerLine, refURL, ruleChanges, versionLabel } from './model'
-import { readRule, readSession } from './session'
+import { readDiff, readRule, readSession } from './session'
 
 // The task pane (WL-RULE-1932). It only reads (WL-RULE-1941).
 export const PANE = 'lode-pane'
@@ -16,6 +19,15 @@ const links = atom({ plugin: 'lode-pane', key: 'links' } as const, {
 
 // The rule rows opened in the task view, with their text (WL-REQ-1935).
 const shown = atom({ plugin: 'lode-pane', key: 'shown' } as const, {} as Record<string, string>)
+
+// The opened rule change (WL-REQ-1936); an empty rule draws the task view.
+const change = atom({ plugin: 'lode-pane', key: 'change' } as const, { rule: '', diff: '' })
+
+// Opens a rule change. A withdrawn rule has no diff to read.
+async function openChange($: EngineInterface, cwd: string, r: GovernedRule): Promise<void> {
+  const diff = r.status === 'withdrawn' ? '' : await readDiff($, cwd, r.rule, r.rule_version, r.current)
+  await update($, change, () => ({ rule: r.rule, diff }))
+}
 
 // A second selection hides the rule's text.
 async function toggleRule($: EngineInterface, cwd: string, rule: string): Promise<void> {
@@ -103,7 +115,7 @@ export const register: Register = on => {
     return { text: 'Worklode pane opened.', isTextDisplayOnly: true }
   })
 
-  // The task view of WL-REQ-1935.
+  // The task view of WL-REQ-1935, its rule changes last (WL-REQ-1936).
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Link, Text } = $.ui.resolve(e)
     // The session atom lives in session.ts; the scan reads a literal ref here.
@@ -121,6 +133,11 @@ export const register: Register = on => {
     }
     const blockers = blockedBy(brief)
     const changes = ruleChanges(brief)
+    const opened = await read($, change)
+    const r = changes.find(c => c.rule === opened.rule)
+    if (r) {
+      return changeView($, e, brief.task.id, r, opened.diff, () => update($, change, () => ({ rule: '', diff: '' })))
+    }
 
     return (
       <Box flexDirection="column">
@@ -160,9 +177,9 @@ export const register: Register = on => {
           <Box flexDirection="column" marginTop={1}>
             <Text bold>Rule changes ({changes.length})</Text>
             {changes.map(r => (
-              <Text>
+              <Button key={`change-${r.rule}`} plain onPress={() => openChange($, s.cwd, r)}>
                 ▸ {r.rule}  {r.status === 'withdrawn' ? 'withdrawn' : versionLabel(r)}
-              </Text>
+              </Button>
             ))}
           </Box>
         )}
