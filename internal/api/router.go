@@ -342,6 +342,7 @@ var routeGuards = map[string]routeGuard{
 	"GET /api/v1/docs/sections":          guardedAny(permDocRead),
 	"GET /api/v1/docs/{id}":              guardedAny(permDocRead),
 	"GET /api/v1/docs/{id}/versions":     guardedAny(permDocRead),
+	"GET /api/v1/docs/{id}/progress":     guardedAny(permDocRead),
 	"GET /api/v1/docs/{id}/referrers":    guardedAny(permDocRead),
 	"GET /api/v1/docs/{id}/versions/{n}": guardedAny(permDocRead),
 	"GET /api/v1/rules":                  guardedAny(permDocRead),

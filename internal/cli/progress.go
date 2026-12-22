@@ -23,6 +23,58 @@ func (c *Client) ProjectProgress(ctx context.Context, id string) (model.ProjectP
 		http.MethodGet, "/api/v1/projects/"+url.PathEscape(id)+"/progress", nil, "progress")
 }
 
+// SpecProgress calls GET /api/v1/docs/{id}/progress (WL-REQ-1963).
+func (c *Client) SpecProgress(ctx context.Context, id int64) (model.SpecProgress, []byte, error) {
+	return doJSON[model.SpecProgress](ctx, c, http.MethodGet, docPath(id, "/progress"), nil, "progress")
+}
+
+// SpecProgressRender prints one spec's progress (WL-REQ-1963): a header with
+// its next act and reason counts, then one line per plan in blockedBy order
+// with its tasks indented under it, each with its stall reason in words.
+// Tasks the reader may not see are counted under their plan, never named.
+func SpecProgressRender(w io.Writer, sp model.SpecProgress) {
+	fmt.Fprintf(w, "%s  %s  %s\n", sp.Ref, sp.Title, sp.Status)
+	fmt.Fprintf(w, "sections: %s\n", progressStates(sp.Sections))
+	fmt.Fprintf(w, "next: %s\n", sp.Next.Text)
+	if len(sp.Counts) > 0 {
+		var parts []string
+		for _, c := range sp.Counts {
+			parts = append(parts, fmt.Sprintf("%d %s", c.Count, reasonWords(c.State)))
+		}
+		fmt.Fprintln(w, strings.Join(parts, " · "))
+	}
+	for _, p := range sp.Plans {
+		fmt.Fprintln(w)
+		line := fmt.Sprintf("%s  %s  %s", p.Ref, p.Title, reasonWords(p.State))
+		if len(p.BlockedBy) > 0 {
+			line += "  blocked by " + strings.Join(p.BlockedBy, ", ")
+		}
+		fmt.Fprintln(w, line)
+		for _, t := range p.Tasks {
+			line := fmt.Sprintf("  %s  %s  ", t.ID, t.Title)
+			switch {
+			case t.Stall == "":
+				line += t.Class
+			case t.BlockedBy != "":
+				line += "blocked by " + t.BlockedBy
+			default:
+				line += reasonWords(t.Stall)
+			}
+			if t.PR != 0 {
+				line += fmt.Sprintf("  PR #%d", t.PR)
+			}
+			fmt.Fprintln(w, line)
+		}
+		if hidden := p.Landed + p.Open - len(p.Tasks); hidden > 0 {
+			fmt.Fprintf(w, "  %d more task(s) you may not read\n", hidden)
+		}
+	}
+}
+
+// reasonWords renders a stall reason or plan state as words: your_turn is
+// "your turn" (WL-REQ-1962).
+func reasonWords(s string) string { return strings.ReplaceAll(s, "_", " ") }
+
 // progressGroupLabels and progressGroupHelp are WL-REQ-1335's group names and the
 // one line saying why the group ranks where it does — the same words the page
 // prints above each group.
@@ -81,7 +133,7 @@ func progressStates(sections []model.ProgressSection) string {
 	var parts []string
 	for _, state := range progress.BarOrder {
 		if n := counts[state]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", strings.ReplaceAll(state, "_", " "), n))
+			parts = append(parts, fmt.Sprintf("%s %d", reasonWords(state), n))
 		}
 	}
 	if len(parts) == 0 {

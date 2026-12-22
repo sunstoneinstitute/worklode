@@ -135,6 +135,10 @@ func TestProjectProgress(t *testing.T) {
 		if spec.Sections[i].Anchor != want {
 			t.Errorf("section %d anchor = %q, want %q", i, spec.Sections[i].Anchor, want)
 		}
+		// WL-REQ-1963: each section names the rule arranged at it.
+		if !strings.HasPrefix(spec.Sections[i].Rule, "P1-REQ-") {
+			t.Errorf("section %d rule = %q, want a P1-REQ ref", i, spec.Sections[i].Rule)
+		}
 	}
 
 	if len(in.Plans) != 1 {

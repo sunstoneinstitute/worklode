@@ -49,6 +49,7 @@ type Spec struct {
 type Section struct {
 	Anchor  string
 	Heading string
+	Rule    string // the rule arranged at this section, "" for a heading
 	Depth   int
 	// NotOwed is true when the section is a spec heading, or has rules and
 	// none is of a covered kind (requirement, catalogue). Such a section is
@@ -211,10 +212,17 @@ func Derive(in Input) model.ProjectProgress {
 			} else {
 				pi.Open++
 			}
-			pi.TaskCells = append(pi.TaskCells, model.ProgressTask{
+			cell := model.ProgressTask{
 				ID: t.ID, Title: t.Title, State: t.State,
-				Class: class, Position: t.Position, Merge: t.Merge,
-			})
+				Class: class, Position: t.Position, Merge: t.Merge, Stall: t.Stall,
+			}
+			if t.Stall == "blocked" {
+				cell.BlockedBy = t.BlockedBy
+			}
+			if t.Merge != nil {
+				cell.PR = t.Merge.Number
+			}
+			pi.TaskCells = append(pi.TaskCells, cell)
 		}
 		plans[p.Doc] = pi
 	}
@@ -252,7 +260,7 @@ func Derive(in Input) model.ProjectProgress {
 				coverPlans = append(coverPlans, c.PlanRef)
 			}
 			sections = append(sections, model.ProgressSection{
-				Anchor: sec.Anchor, Heading: sec.Heading, Depth: sec.Depth,
+				Anchor: sec.Anchor, Heading: sec.Heading, Rule: sec.Rule, Depth: sec.Depth,
 				State: state, Plans: coverPlans,
 			})
 			barCounts[state]++
@@ -293,7 +301,7 @@ func Derive(in Input) model.ProjectProgress {
 			specPlans = append(specPlans, model.ProgressPlan{
 				Doc: pi.Doc, Ref: pi.Ref, Title: pi.Title, Status: pi.Status,
 				Owner: pi.Owner,
-				State: pi.State, Requires: pi.Requires, Tasks: pi.TaskCells,
+				State: pi.State, Requires: pi.Requires, BlockedBy: pi.BlockedBy, Tasks: pi.TaskCells,
 				Landed: pi.Landed, Open: pi.Open,
 			})
 			switch pi.State {

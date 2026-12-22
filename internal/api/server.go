@@ -1016,6 +1016,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/docs/covers/resolve", s.resolveExternalCovers)
 	r.api("GET /api/v1/docs/sections", s.listCorpusSections)
 	r.api("GET /api/v1/docs/{id}", s.getDoc)
+	r.api("GET /api/v1/docs/{id}/progress", s.getSpecProgress)
 	r.api("GET /api/v1/docs/{id}/versions", s.listDocVersions)
 	r.api("GET /api/v1/docs/{id}/referrers", s.listDocReferrers)
 	r.api("GET /api/v1/docs/{id}/versions/{n}", s.getDocVersion)

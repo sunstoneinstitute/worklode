@@ -1524,6 +1524,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/docs/{id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one spec's progress for the caller */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SpecProgress"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/docs/{id}/referrers": {
         parameters: {
             query?: never;
@@ -10831,6 +10887,7 @@ export interface components {
             repo?: string;
         };
         ProgressPlan: {
+            blocked_by?: string[];
             /** Format: int64 */
             doc?: number;
             landed?: number;
@@ -10848,6 +10905,7 @@ export interface components {
             depth?: number;
             heading?: string;
             plans?: string[] | null;
+            rule?: string;
             state?: string;
         };
         ProgressSlice: {
@@ -10870,10 +10928,14 @@ export interface components {
             updated_at?: string;
         };
         ProgressTask: {
+            blocked_by?: string;
             class?: string;
             id?: string;
             merge?: components["schemas"]["ProgressMerge"];
             position?: string;
+            /** Format: int64 */
+            pr?: number;
+            stall?: string;
             state?: string;
             title?: string;
         };
@@ -11530,6 +11592,17 @@ export interface components {
         };
         SkillsListResponse: {
             skills?: components["schemas"]["Skill"][] | null;
+        };
+        SpecProgress: {
+            counts?: components["schemas"]["ProgressSlice"][] | null;
+            /** Format: int64 */
+            doc?: number;
+            next?: components["schemas"]["ProgressAct"];
+            plans?: components["schemas"]["ProgressPlan"][] | null;
+            ref?: string;
+            sections?: components["schemas"]["ProgressSection"][] | null;
+            status?: string;
+            title?: string;
         };
         SummaryItem: {
             due?: string;
