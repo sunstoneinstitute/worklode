@@ -1,10 +1,17 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,25 +104,39 @@ func TestObserveEventStream(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	s := &server{}
 	s.initMetrics(reg)
+	active := s.eventStreamsActive.WithLabelValues("log")
 
-	if got := testutil.ToFloat64(s.eventStreamsActive); got != 0 {
+	if got := testutil.ToFloat64(active); got != 0 {
 		t.Fatalf("streams active before any stream = %v, want 0 (pre-initialised, not no-data)", got)
 	}
 
-	s.observeEventStreamOpen()
-	s.observeEventStreamOpen()
-	if got := testutil.ToFloat64(s.eventStreamsActive); got != 2 {
+	s.observeEventStreamOpen("log")
+	s.observeEventStreamOpen("log")
+	if got := testutil.ToFloat64(active); got != 2 {
 		t.Fatalf("streams active = %v, want 2", got)
 	}
-	s.observeEventStreamClose()
-	if got := testutil.ToFloat64(s.eventStreamsActive); got != 1 {
+	s.observeEventStreamClose("log")
+	if got := testutil.ToFloat64(active); got != 1 {
 		t.Fatalf("streams active after one close = %v, want 1", got)
 	}
 
-	s.observeEventStreamSent(3)
-	s.observeEventStreamSent(2)
-	if got := testutil.ToFloat64(s.eventStreamEventsSent); got != 5 {
+	s.observeEventStreamSent("log", 3)
+	s.observeEventStreamSent("log", 2)
+	if got := testutil.ToFloat64(s.eventStreamEventsSent.WithLabelValues("log")); got != 5 {
 		t.Fatalf("events sent = %v, want 5", got)
+	}
+
+	s.observeEventStreamClosed("progress", "overflow")
+	if got := testutil.ToFloat64(s.eventStreamClosed.WithLabelValues("progress", "overflow")); got != 1 {
+		t.Fatalf("closed overflow = %v, want 1", got)
+	}
+	// Every stream and reason pair, and the rejected counter, exist before
+	// anything happens: pre-initialised, not no-data.
+	if got := testutil.CollectAndCount(s.eventStreamClosed); got != len(eventStreams)*len(streamCloseReasons) {
+		t.Fatalf("closed series = %d, want %d", got, len(eventStreams)*len(streamCloseReasons))
+	}
+	if got := testutil.CollectAndCount(s.eventStreamRejected); got != len(eventStreams) {
+		t.Fatalf("rejected series = %d, want %d", got, len(eventStreams))
 	}
 }
 
@@ -125,7 +146,210 @@ func TestObserveEventStream(t *testing.T) {
 func TestObserveEventStreamNilSafe(t *testing.T) {
 	t.Parallel()
 	s := &server{}
-	s.observeEventStreamOpen()
-	s.observeEventStreamClose()
-	s.observeEventStreamSent(1)
+	s.observeEventStreamOpen("log")
+	s.observeEventStreamClose("log")
+	s.observeEventStreamSent("log", 1)
+	s.observeEventStreamClosed("log", "client")
+}
+
+// newFanoutTestServer is a *server serving every /api/v1 route with metrics,
+// its background context bound to the test, plus an admin token.
+func newFanoutTestServer(t *testing.T) (*server, http.Handler, string) {
+	t.Helper()
+	SetStreamPollInterval(t, 20*time.Millisecond)
+	SetStreamHeartbeatInterval(t, 50*time.Millisecond)
+	s, mux := newAPIGuardTestServer(t, false, nil)
+	s.bgCtx = t.Context()
+	s.initMetrics(prometheus.NewRegistry())
+	return s, mux, seedBearerToken(t, s.st, "alice", true)
+}
+
+// fanoutClient is one live GET /api/v1/events/stream: lines carries every
+// non-empty line the server sends.
+type fanoutClient struct{ lines chan string }
+
+func openFanoutClient(t *testing.T, url, token string) fanoutClient {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/api/v1/events/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream status = %d", resp.StatusCode)
+	}
+	c := fanoutClient{lines: make(chan string, 1024)}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer close(c.lines)
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			if line := sc.Text(); line != "" {
+				c.lines <- line
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		resp.Body.Close()
+		for range c.lines { //nolint:revive // drain so the reader can finish
+		}
+		<-done
+	})
+	return c
+}
+
+// await reads lines until one equals want.
+func (c fanoutClient) await(t *testing.T, want string) {
+	t.Helper()
+	deadline := time.After(15 * time.Second)
+	for {
+		select {
+		case line, ok := <-c.lines:
+			if !ok {
+				t.Fatalf("stream closed before %q", want)
+			}
+			if line == want {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no %q within 15s", want)
+		}
+	}
+}
+
+func recordFanoutEvent(t *testing.T, st *store.Store, extID string) int64 {
+	t.Helper()
+	id, _, err := st.RecordEvent(context.Background(), "system", extID, "fanout.test", []byte(`{}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// TestFanoutOneLogReadPerPoll is WL-REQ-1919's cost claim: with 50
+// connections open, the log is read once per poll, not once per connection,
+// and every connection still receives each event.
+func TestFanoutOneLogReadPerPoll(t *testing.T) {
+	t.Parallel()
+	s, mux, token := newFanoutTestServer(t)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	clients := make([]fanoutClient, 50)
+	for i := range clients {
+		clients[i] = openFanoutClient(t, ts.URL, token)
+	}
+	// A heartbeat follows a read that reached the head: every connection
+	// has caught up and follows the reader.
+	for _, c := range clients {
+		c.await(t, ":")
+	}
+
+	reads0, polls0 := s.fan.reads.Load(), s.fan.polls.Load()
+	id := recordFanoutEvent(t, s.st, "fanout-1")
+	for _, c := range clients {
+		c.await(t, fmt.Sprintf("id: %d", id))
+	}
+	for s.fan.polls.Load() < polls0+20 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	reads, polls := s.fan.reads.Load()-reads0, s.fan.polls.Load()-polls0
+	// One read may be counted before its poll is.
+	if reads > polls+1 {
+		t.Fatalf("%d log reads over %d polls with 50 connections, want one per poll", reads, polls)
+	}
+}
+
+// stuckWriter is a client that stopped reading: once stuck, a write blocks
+// until a write deadline is set, then fails, as a full socket would.
+type stuckWriter struct {
+	header   http.Header
+	mu       sync.Mutex
+	body     bytes.Buffer
+	stuck    bool
+	deadline chan struct{}
+}
+
+func (w *stuckWriter) Header() http.Header { return w.header }
+func (w *stuckWriter) WriteHeader(int)     {}
+func (w *stuckWriter) Flush()              {}
+
+func (w *stuckWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	stuck := w.stuck
+	if !stuck {
+		w.body.Write(p)
+	}
+	w.mu.Unlock()
+	if stuck {
+		<-w.deadline
+		return 0, os.ErrDeadlineExceeded
+	}
+	return len(p), nil
+}
+
+func (w *stuckWriter) SetWriteDeadline(time.Time) error {
+	close(w.deadline)
+	return nil
+}
+
+func (w *stuckWriter) live() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return strings.Contains(w.body.String(), ":\n\n")
+}
+
+func (w *stuckWriter) stop() {
+	w.mu.Lock()
+	w.stuck = true
+	w.mu.Unlock()
+}
+
+// TestFanoutOverflowClosesSlowConnection: a connection that never reads is
+// closed with reason overflow once more than streamConnBuffer events wait
+// for it, and the other connections keep receiving.
+func TestFanoutOverflowClosesSlowConnection(t *testing.T) {
+	t.Parallel()
+	s, mux, token := newFanoutTestServer(t)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	others := []fanoutClient{openFanoutClient(t, ts.URL, token), openFanoutClient(t, ts.URL, token)}
+	for _, c := range others {
+		c.await(t, ":")
+	}
+
+	slow := &stuckWriter{header: http.Header{}, deadline: make(chan struct{})}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/events/stream", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		mux.ServeHTTP(slow, req)
+	}()
+	for !slow.live() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	slow.stop()
+
+	var last int64
+	for i := range streamConnBuffer + streamPageSize + 50 {
+		last = recordFanoutEvent(t, s.st, fmt.Sprintf("overflow-%d", i))
+	}
+
+	select {
+	case <-served:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the slow connection was not closed")
+	}
+	if got := testutil.ToFloat64(s.eventStreamClosed.WithLabelValues("log", "overflow")); got != 1 {
+		t.Fatalf("closed{log,overflow} = %v, want 1", got)
+	}
+	for _, c := range others {
+		c.await(t, fmt.Sprintf("id: %d", last))
+	}
 }

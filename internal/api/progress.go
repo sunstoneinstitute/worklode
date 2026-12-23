@@ -634,15 +634,13 @@ func (s *server) writeRallyConflict(ctx context.Context, w http.ResponseWriter, 
 // --- the live stream (WL-REQ-1339) --------------------------------------
 
 // progressEvents handles GET /projects/{id}/progress/events: the project's
-// slice of the event log, followed live, so the Progress page redraws on
-// what changed rather than polling the whole derivation. Same poll loop as
-// streamEvents (cursor, heartbeats, Last-Event-ID, flush, context
-// cancellation) — see that handler's comment for why it is a poller and not
-// a listener. Where this route differs: every polled page is attributed
-// through store.AttributeEvents (WL-REQ-1916), and only the events the
-// subject may read (WL-RULE-1918) and attributed to this route's project
-// become frames — a project with nothing this page
-// shows still advances its cursor and sends nothing.
+// slice of the event log, followed live on the fan-out (WL-REQ-1919), so the
+// Progress page redraws on what changed rather than polling the whole
+// derivation. Cursor, heartbeats, Last-Event-ID and re-authentication are
+// the fan-out's, shared with streamEvents. Where this route differs: only
+// the events the subject may read (WL-RULE-1918) and attributed to this
+// route's project become frames — a project with nothing this page shows
+// still advances its cursor and sends nothing.
 //
 // permWebRead, not permEventStream: unlike the admin-only log follow, this
 // route is open to every cockpit reader, which WL-REQ-1786 allows because a frame
@@ -668,36 +666,18 @@ func (s *server) progressEvents(w http.ResponseWriter, r *http.Request) {
 	if cursor < 0 {
 		var err error
 		if cursor, err = s.streamHead(ctx, ""); err != nil {
-			s.streamEnd(ctx, "find progress stream head", err)
+			s.observeEventStreamClosed("progress", s.streamEnd(ctx, "find progress stream head", err))
 			return
 		}
 	}
 
-	ticker := time.NewTicker(streamPoll())
-	defer ticker.Stop()
-	lastWrite := time.Now()
-
-	for {
-		sub, err := s.reauthenticate(ctx, r)
-		if err != nil {
-			s.streamEnd(ctx, "re-authenticate progress stream", err)
-			return
-		}
-		events, err := s.st.ListEvents(ctx, store.EventFilter{After: cursor, Limit: streamPageSize})
-		if err != nil {
-			s.streamEnd(ctx, "list progress events", err)
-			return
-		}
+	s.follow(ctx, w, r, rc, "progress", cursor, func(ctx context.Context, sub Subject, events []store.Event, attrs []model.EventAttribution) (int, bool, error) {
 		// A GitHub correlation is added to the recorded payload by the
 		// delivery's second transaction. Stop before an event whose apply is
 		// still running, otherwise advancing past it would permanently lose
-		// the task frame. Applied events with no correlation are complete and
-		// may still be consumed.
-		attrs, err := s.st.AttributeEvents(ctx, events)
-		if err != nil {
-			s.streamEnd(ctx, "attribute progress events", err)
-			return
-		}
+		// the task frame; the fan-out reads it again from this cursor.
+		// Applied events with no correlation are complete and may still be
+		// consumed.
 		for i, e := range events {
 			kind := progress.FrameKind(e.Type)
 			if e.Source == "github" && !e.Applied && attrs[i].Kind != model.EventEntityTask &&
@@ -708,58 +688,31 @@ func (s *server) progressEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		shown, shownAttrs, err := s.visibleEvents(ctx, sub, events, attrs)
 		if err != nil {
-			s.streamEnd(ctx, "decide progress event visibility", err)
-			return
+			return 0, false, fmt.Errorf("decide progress event visibility: %w", err)
 		}
 		s.observeEventStreamWithheld("progress", len(events)-len(shown))
-		var frames []progressFrame
-		if len(shown) > 0 {
-			frames, err = s.progressFrames(ctx, project.ID, shown, shownAttrs)
-			if err != nil {
-				s.streamEnd(ctx, "place progress frames", err)
-				return
+		if len(shown) == 0 {
+			return len(events), false, nil
+		}
+		frames, err := s.progressFrames(ctx, project.ID, shown, shownAttrs)
+		if err != nil {
+			return 0, false, fmt.Errorf("place progress frames: %w", err)
+		}
+		if len(frames) == 0 {
+			return len(events), false, nil
+		}
+		for _, f := range frames {
+			if err := writeProgressFrame(w, f); err != nil {
+				return 0, false, streamWriteErr(err)
 			}
 		}
-		switch {
-		case len(frames) > 0:
-			for _, f := range frames {
-				if err := writeProgressFrame(w, f); err != nil {
-					if errors.Is(err, errEncodeEvent) {
-						s.log.Error("progress event stream: encoding a frame failed", "event", f.id, "err", err)
-					}
-					return
-				}
-			}
-			if err := rc.Flush(); err != nil {
-				return
-			}
-			s.observeProgressStreamFrames(len(frames))
-			lastWrite = time.Now()
-		case time.Since(lastWrite) >= streamHeartbeat():
-			// An SSE comment, same as streamEvents': ignored by every client,
-			// but it keeps proxies and idle timeouts from dropping a stream
-			// that is live but has nothing to say.
-			if _, err := w.Write([]byte(":\n\n")); err != nil {
-				return
-			}
-			if err := rc.Flush(); err != nil {
-				return
-			}
-			lastWrite = time.Now()
+		if err := rc.Flush(); err != nil {
+			return 0, false, streamWriteErr(err)
 		}
-		for _, e := range events {
-			cursor = e.ID
-		}
-
-		if len(events) == streamPageSize {
-			continue // behind: keep draining without waiting a tick
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+		s.observeProgressStreamFrames(len(frames))
+		s.observeEventStreamSent("progress", len(frames))
+		return len(events), true, nil
+	})
 }
 
 // progressFrame pairs one derived model.ProgressEventFrame with the id of
