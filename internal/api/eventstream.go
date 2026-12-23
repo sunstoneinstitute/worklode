@@ -147,7 +147,10 @@ func (s *server) beginEventStream(w http.ResponseWriter, r *http.Request, name, 
 	return ctx, rc, cursor, func() { stopBgWatch(); endStream() }, true
 }
 
-// streamEvents handles GET /api/v1/events/stream?type=&after=.
+// streamEvents handles GET /api/v1/events/stream?type=&project=&task=&after=.
+// Any actor may follow it, at most maxStreamsPerActor at once; what each one
+// receives is event log visibility's decision (WL-RULE-1918), made per event
+// after the filters.
 //
 // The start cursor is the Last-Event-ID request header when the client is
 // reconnecting, else ?after=, else the current head — a bare follow shows
@@ -161,6 +164,15 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	typ := p.Type
+
+	actor := subjectFrom(r).ActorID
+	if !s.acquireStream(actor) {
+		s.observeEventStreamRejected("log")
+		writeErr(w, http.StatusTooManyRequests,
+			fmt.Sprintf("too many open event streams: an actor may hold %d", maxStreamsPerActor))
+		return
+	}
+	defer s.releaseStream(actor)
 
 	// p.After is decoded above only to catch a malformed value early; the
 	// real cursor (including the Last-Event-ID header's precedence over it)
@@ -183,11 +195,11 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		var matched []store.Event
 		var matchedAttrs []model.EventAttribution
 		for i, e := range events {
-			if typ == "" || e.Type == typ {
+			if (typ == "" || e.Type == typ) && attributedTo(attrs[i], p.Project, p.Task) {
 				matched, matchedAttrs = append(matched, e), append(matchedAttrs, attrs[i])
 			}
 		}
-		shown, _, err := s.visibleEvents(ctx, sub, matched, matchedAttrs)
+		shown, shownAttrs, err := s.visibleEvents(ctx, sub, matched, matchedAttrs)
 		if err != nil {
 			return 0, false, fmt.Errorf("decide event visibility: %w", err)
 		}
@@ -196,8 +208,8 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		if len(shown) == 0 {
 			return len(events), false, nil
 		}
-		for _, e := range shown {
-			if err := writeEventFrame(w, e); err != nil {
+		for i, e := range shown {
+			if err := writeEventFrame(w, e, shownAttrs[i]); err != nil {
 				return 0, false, streamWriteErr(err)
 			}
 		}
@@ -207,6 +219,62 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		s.observeEventStreamSent("log", len(shown))
 		return len(events), true, nil
 	})
+}
+
+// maxStreamsPerActor is the most event streams one actor may hold open on
+// one server process (WL-REQ-1917).
+const maxStreamsPerActor = 8
+
+// acquireStream takes one of actor's stream slots, or reports false when it
+// holds maxStreamsPerActor already.
+func (s *server) acquireStream(actor string) bool {
+	f := &s.fan
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.open[actor] >= maxStreamsPerActor {
+		return false
+	}
+	if f.open == nil {
+		f.open = map[string]int{}
+	}
+	f.open[actor]++
+	return true
+}
+
+func (s *server) releaseStream(actor string) {
+	f := &s.fan
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.open[actor]--; f.open[actor] <= 0 {
+		delete(f.open, actor)
+	}
+}
+
+// attributedTo applies the stream's project and task filters to one event's
+// attribution (WL-REQ-1917). An event that names several tasks matches when
+// any of them does.
+func attributedTo(a model.EventAttribution, project, task string) bool {
+	tasks := a.Tasks
+	if len(tasks) == 0 && a.Kind == model.EventEntityTask {
+		tasks = []model.EventTask{{ID: a.ID, Project: a.Project}}
+	}
+	if task != "" {
+		for _, t := range tasks {
+			if t.ID == task && (project == "" || t.Project == project) {
+				return true
+			}
+		}
+		return false
+	}
+	if project == "" || a.Project == project {
+		return true
+	}
+	for _, t := range tasks {
+		if t.Project == project {
+			return true
+		}
+	}
+	return false
 }
 
 // streamConnBuffer is the events one connection may have waiting before the
@@ -245,6 +313,8 @@ type eventFanout struct {
 	mu      sync.Mutex
 	conns   map[*streamConn]struct{}
 	running bool
+	// open counts each actor's open GET /api/v1/events/stream requests.
+	open map[string]int
 
 	// reads counts every stream read of the log, the reader's and a
 	// connection's own catch-up alike, and polls the reader's polls. A test
@@ -638,12 +708,12 @@ var eventLineBreaks = strings.NewReplacer("\r\n", "", "\r", "", "\n", "")
 // reconnecting client can send it back as Last-Event-ID, and `event:` the
 // event type so a browser can addEventListener on it; both are also inside
 // the JSON, which is the form a non-browser client parses.
-func writeEventFrame(w io.Writer, e store.Event) error {
-	// eventJSON is the same projection GET /api/v1/events serves, so a
-	// follower and a poller see identical objects. Marshalling compacts the
-	// embedded payload and escapes any newline inside it, so the data: line
-	// is safe by construction.
-	data, err := json.Marshal(toEventJSON(e))
+func writeEventFrame(w io.Writer, e store.Event, a model.EventAttribution) error {
+	// The data is the projection GET /api/v1/events serves plus the event's
+	// attribution (WL-REQ-1917), so a follower and a poller see the same
+	// event object. Marshalling compacts the embedded payload and escapes any
+	// newline inside it, so the data: line is safe by construction.
+	data, err := json.Marshal(model.EventStreamFrame{Event: toEventJSON(e), Attribution: a})
 	if err != nil {
 		return fmt.Errorf("%w %d: %w", errEncodeEvent, e.ID, err)
 	}
@@ -662,9 +732,10 @@ func writeEventFrame(w io.Writer, e store.Event) error {
 // eventstreamRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var eventstreamRouteDocs = map[string]routeDoc{
 	"GET /api/v1/events/stream": {
-		summary:             "Follow the event log live over server-sent events",
+		summary:             "Follow the event log live over server-sent events; 429 past 8 open streams per actor",
 		responseContentType: "text/event-stream",
-		responses:           map[int]any{http.StatusOK: nil},
-		params:              model.EventStreamParams{},
+		// Each frame's data: line is one EventStreamFrame.
+		responses: map[int]any{http.StatusOK: model.EventStreamFrame{}},
+		params:    model.EventStreamParams{},
 	},
 }

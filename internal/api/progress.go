@@ -642,8 +642,8 @@ func (s *server) writeRallyConflict(ctx context.Context, w http.ResponseWriter, 
 // route's project become frames — a project with nothing this page shows
 // still advances its cursor and sends nothing.
 //
-// permWebRead, not permEventStream: unlike the admin-only log follow, this
-// route is open to every cockpit reader, which WL-REQ-1786 allows because a frame
+// permWebRead, not permEventStream: this route is open to every cockpit
+// reader, which WL-REQ-1786 allows because a frame
 // carries nothing about a task, plan or spec that reader could not already
 // read off the page itself.
 func (s *server) progressEvents(w http.ResponseWriter, r *http.Request) {

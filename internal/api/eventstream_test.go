@@ -260,29 +260,18 @@ func recordStreamEvent(t *testing.T, st *store.Store, extID, typ string, payload
 
 // --- tests ------------------------------------------------------------------
 
-// TestEventStreamGuard covers the route's guard and its headers: the stream
-// is admin-only (permEventStream) while the bounded GET /api/v1/events beside
-// it is not, and a refusal is a plain JSON error, never a stream.
+// TestEventStreamGuard covers the route's guard and its headers: any actor
+// may follow the stream (WL-REQ-1917), no credential is 401, and a refusal is
+// a plain JSON error, never a stream.
 func TestEventStreamGuard(t *testing.T) {
 	t.Parallel()
 	f := newStreamTestServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// A plain user token is refused.
-	resp := streamRequest(t, ctx, f, "", f.workerToken, "")
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("worker stream status = %d, want 403", resp.StatusCode)
-	}
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-		t.Fatalf("refused stream Content-Type = %q, want application/json", ct)
-	}
-
-	// The same token still reads the bounded log, so the split is
-	// operational, not a wider data grant.
-	if rr := doReq(t, f.h, "GET", "/api/v1/events", f.workerToken, nil); rr.Code != http.StatusOK {
-		t.Fatalf("worker GET /api/v1/events status = %d, want 200", rr.Code)
+	// A plain user token gets the stream.
+	if s := openEventStream(t, ctx, f, "", f.workerToken, ""); s.resp.StatusCode != http.StatusOK {
+		t.Fatalf("worker stream status = %d, want 200", s.resp.StatusCode)
 	}
 
 	// No credential at all is 401, not 403.
@@ -290,6 +279,9 @@ func TestEventStreamGuard(t *testing.T) {
 	defer anon.Body.Close()
 	if anon.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("anonymous stream status = %d, want 401", anon.StatusCode)
+	}
+	if ct := anon.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("refused stream Content-Type = %q, want application/json", ct)
 	}
 
 	// An admin gets the stream, with the headers a proxy needs to leave it

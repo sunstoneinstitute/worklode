@@ -568,9 +568,8 @@ var routeGuards = map[string]routeGuard{
 	// --- events (WL-RULE-179/WL-REQ-182) --------------------------------------------
 	"GET /api/v1/events": guarded(permEventRead),
 	// A route of its own rather than ?follow=1 on the line above: the table
-	// keys on the exact pattern, which is how "the stream is admin, the
-	// bounded read is not" stays data instead of becoming a branch inside a
-	// handler.
+	// keys on the exact pattern, so the stream's permission stays data
+	// instead of becoming a branch inside a handler.
 	"GET /api/v1/events/stream":                  guarded(permEventStream),
 	"GET /api/v1/event-subscribers":              guarded(permEventRead),
 	"GET /api/v1/graph/projection/failures":      guarded(permProjectionRead),

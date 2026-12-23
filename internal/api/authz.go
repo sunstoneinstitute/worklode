@@ -198,12 +198,11 @@ const (
 	// correction of consumer state, not a domain fact (it deliberately
 	// bypasses RecordEvent — see events.go).
 	permEventAdmin Permission = "event.admin"
-	// permEventStream covers following the log live over server-sent events.
-	// Admin-only although it exposes exactly the rows permEventRead already
-	// does: the grant being narrowed is operational, not informational — a
-	// follow holds a connection, a goroutine and a repeating horizon-bounded
-	// query open for as long as the client watches, which is a resource an
-	// instance hands out deliberately.
+	// permEventStream covers following the log live over server-sent events
+	// (WL-REQ-1917). Any authenticated actor may: the fan-out (WL-REQ-1919)
+	// removed the per-connection query that made it admin-only, and the
+	// per-actor stream limit bounds what one actor holds open. Each event is
+	// still gated by event log visibility (WL-RULE-1918).
 	permEventStream Permission = "event.stream"
 	// permEventReadAll covers reading every event unfiltered, unattributed
 	// events and other authors' private ideas included (WL-RULE-1918). It
@@ -383,7 +382,7 @@ var grants = map[Permission][]Role{
 	permEventRead:      {RoleUser, RoleAdmin},
 	permProjectionRead: {RoleUser, RoleAdmin},
 	permEventAdmin:     {RoleAdmin},
-	permEventStream:    {RoleAdmin},
+	permEventStream:    {RoleUser, RoleAdmin},
 	permEventReadAll:   {RoleAdmin},
 
 	permWhoAmI: {RoleUser, RoleAdmin},
