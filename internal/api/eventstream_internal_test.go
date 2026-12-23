@@ -18,6 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -71,7 +72,7 @@ func TestWriteEventFrameStripsLineBreaks(t *testing.T) {
 		ID:      7,
 		Type:    "a\r\nevent: forged\r\ndata: {}\r\n\r\nb",
 		Payload: []byte(`{"k":"v"}`),
-	})
+	}, model.EventAttribution{})
 	if err != nil {
 		t.Fatalf("writeEventFrame: %v", err)
 	}
@@ -93,7 +94,7 @@ func TestWriteEventFrameStripsLineBreaks(t *testing.T) {
 // handler branches on it to decide whether anything gets logged.
 func TestWriteEventFrameReportsEncodeFailure(t *testing.T) {
 	t.Parallel()
-	err := writeEventFrame(io.Discard, store.Event{ID: 9, Type: "bad", Payload: []byte(`{"unterminated`)})
+	err := writeEventFrame(io.Discard, store.Event{ID: 9, Type: "bad", Payload: []byte(`{"unterminated`)}, model.EventAttribution{})
 	if !errors.Is(err, errEncodeEvent) {
 		t.Fatalf("writeEventFrame with an invalid payload = %v, want errEncodeEvent", err)
 	}
@@ -150,6 +151,70 @@ func TestObserveEventStreamNilSafe(t *testing.T) {
 	s.observeEventStreamClose("log")
 	s.observeEventStreamSent("log", 1)
 	s.observeEventStreamClosed("log", "client")
+	s.observeEventStreamRejected("log")
+}
+
+// TestEventStreamPerActorLimit: an actor holds at most maxStreamsPerActor
+// streams, the next request is 429 and counted, and another actor is
+// unaffected (WL-REQ-1917).
+func TestEventStreamPerActorLimit(t *testing.T) {
+	t.Parallel()
+	s, mux, token := newFanoutTestServer(t)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	for range maxStreamsPerActor {
+		openFanoutClient(t, ts.URL, token)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/events/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("stream %d status = %d, want 429", maxStreamsPerActor+1, resp.StatusCode)
+	}
+	if got := testutil.ToFloat64(s.eventStreamRejected.WithLabelValues("log")); got != 1 {
+		t.Fatalf("rejected{log} = %v, want 1", got)
+	}
+	openFanoutClient(t, ts.URL, seedBearerToken(t, s.st, "bob", false))
+}
+
+// TestAttributedTo covers the stream's project and task filters, including
+// an event that names several tasks.
+func TestAttributedTo(t *testing.T) {
+	t.Parallel()
+	task := model.EventAttribution{Kind: model.EventEntityTask, ID: "A-1", Project: "a"}
+	many := model.EventAttribution{Kind: model.EventEntityTask, ID: "A-1", Project: "a",
+		Tasks: []model.EventTask{{ID: "A-1", Project: "a"}, {ID: "B-1", Project: "b"}}}
+	idea := model.EventAttribution{Kind: model.EventEntityIdea, ID: "i", Project: "a"}
+	privateIdea := model.EventAttribution{Kind: model.EventEntityIdea, ID: "i"}
+	for _, c := range []struct {
+		name          string
+		a             model.EventAttribution
+		project, task string
+		want          bool
+	}{
+		{"no filter", privateIdea, "", "", true},
+		{"project", task, "a", "", true},
+		{"other project", task, "b", "", false},
+		{"shared idea in project", idea, "a", "", true},
+		{"private idea has no project", privateIdea, "a", "", false},
+		{"task", task, "", "A-1", true},
+		{"other task", task, "", "A-2", false},
+		{"task filter skips ideas", idea, "", "A-1", false},
+		{"any named task", many, "", "B-1", true},
+		{"any named task's project", many, "b", "", true},
+		{"task and project", many, "a", "B-1", false},
+	} {
+		if got := attributedTo(c.a, c.project, c.task); got != c.want {
+			t.Errorf("%s: attributedTo = %v, want %v", c.name, got, c.want)
+		}
+	}
 }
 
 // newFanoutTestServer is a *server serving every /api/v1 route with metrics,
@@ -236,13 +301,14 @@ func recordFanoutEvent(t *testing.T, st *store.Store, extID string) int64 {
 // and every connection still receives each event.
 func TestFanoutOneLogReadPerPoll(t *testing.T) {
 	t.Parallel()
-	s, mux, token := newFanoutTestServer(t)
+	s, mux, _ := newFanoutTestServer(t)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 
+	// One actor per connection: an actor may hold only maxStreamsPerActor.
 	clients := make([]fanoutClient, 50)
 	for i := range clients {
-		clients[i] = openFanoutClient(t, ts.URL, token)
+		clients[i] = openFanoutClient(t, ts.URL, seedBearerToken(t, s.st, fmt.Sprintf("reader-%d", i), true))
 	}
 	// A heartbeat follows a read that reached the head: every connection
 	// has caught up and follows the reader.

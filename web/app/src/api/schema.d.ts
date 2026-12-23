@@ -2617,12 +2617,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Follow the event log live over server-sent events */
+        /** Follow the event log live over server-sent events; 429 past 8 open streams per actor */
         get: {
             parameters: {
                 query?: {
                     type?: string;
                     after?: number;
+                    project?: string;
+                    task?: string;
                 };
                 header?: never;
                 path?: never;
@@ -2636,7 +2638,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "text/event-stream": string;
+                        "text/event-stream": components["schemas"]["EventStreamFrame"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -10540,8 +10542,26 @@ export interface components {
             source?: string;
             type?: string;
         };
+        EventAttribution: {
+            id?: string;
+            kind?: string;
+            project?: string;
+            state?: string;
+            tasks?: components["schemas"]["EventTask"][];
+        };
         EventListResponse: {
             events?: components["schemas"]["Event"][] | null;
+        };
+        EventStreamFrame: {
+            attribution?: components["schemas"]["EventAttribution"];
+            external_id?: string;
+            /** Format: int64 */
+            id?: number;
+            payload?: unknown;
+            /** Format: date-time */
+            received_at?: string;
+            source?: string;
+            type?: string;
         };
         EventSubscriberListResponse: {
             subscribers?: components["schemas"]["EventSubscriberStatus"][] | null;
@@ -10562,6 +10582,11 @@ export interface components {
             name?: string;
             /** Format: date-time */
             updated_at?: string;
+        };
+        EventTask: {
+            id?: string;
+            project?: string;
+            state?: string;
         };
         EvidenceReference: {
             category?: string;

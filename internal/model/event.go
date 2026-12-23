@@ -45,6 +45,19 @@ type EventStreamParams struct {
 	// After is the exclusive resume cursor: absent means the current head; 0
 	// replays from the first event.
 	After int64 `query:"after,omitempty"`
+	// Project narrows the stream to events attributed to this project
+	// (WL-REQ-1917); empty matches every project.
+	Project string `query:"project,omitempty"`
+	// Task narrows the stream to events attributed to this task; empty
+	// matches every task.
+	Task string `query:"task,omitempty"`
+}
+
+// EventStreamFrame is the data: payload of one GET /api/v1/events/stream
+// frame: the event row plus its attribution (WL-REQ-1917).
+type EventStreamFrame struct {
+	Event
+	Attribution EventAttribution `json:"attribution"`
 }
 
 // EventSubscriberStatus is the wire form of one event_subscribers row plus

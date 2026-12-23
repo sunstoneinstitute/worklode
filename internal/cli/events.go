@@ -38,7 +38,7 @@ const maxAPIErrBody = 64 << 10
 // from a clean stop.
 var ErrStreamEnded = errors.New("event stream closed by the server")
 
-// StreamEvents follows GET /api/v1/events/stream, calling fn once per event
+// StreamEvents follows GET /api/v1/events/stream, calling fn once per frame
 // until the context is cancelled (returning the context's error), the server
 // closes the stream (ErrStreamEnded), or fn returns an error (returned
 // unchanged, so a caller can stop cleanly).
@@ -46,7 +46,7 @@ var ErrStreamEnded = errors.New("event stream closed by the server")
 // A dropped connection is returned, not retried: reconnecting means deciding
 // what to do about the gap, and the server already has the mechanism for that
 // (Last-Event-ID). docs/follow-ups.md records it.
-func (c *Client) StreamEvents(ctx context.Context, p model.EventStreamParams, fn func(model.Event) error) error {
+func (c *Client) StreamEvents(ctx context.Context, p model.EventStreamParams, fn func(model.EventStreamFrame) error) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		c.baseURL+withParams("/api/v1/events/stream", p), nil)
 	if err != nil {
@@ -84,7 +84,7 @@ func (c *Client) StreamEvents(ctx context.Context, p model.EventStreamParams, fn
 			if len(data) == 0 {
 				continue
 			}
-			var e model.Event
+			var e model.EventStreamFrame
 			if err := json.Unmarshal(data, &e); err != nil {
 				return fmt.Errorf("decode streamed event %q: %w", data, err)
 			}

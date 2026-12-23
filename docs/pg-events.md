@@ -9,7 +9,7 @@ whoever designs against it later.
 The server serves the event log live over server-sent events (SSE) on two
 routes, both reading the same `events` table:
 
-- `GET /api/v1/events/stream`, the admin log follow, handled by `streamEvents`
+- `GET /api/v1/events/stream`, the log follow, handled by `streamEvents`
   (`internal/api/eventstream.go:76`).
 - `GET /projects/{id}/progress/events`, the Progress page's live follow
   (WL-REQ-1339), handled by `progressEvents`

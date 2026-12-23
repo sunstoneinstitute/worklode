@@ -53,7 +53,7 @@ func intPtr(n int) *int { return &n }
 // source intact (WL-RULE-179's "one log, two populations"), the subscriber and
 // seek surfaces answer correctly (including the admin-only guard on seek),
 // and the live SSE stream (WL-REQ-182) delivers a delivery made while it is
-// open — admin-only, with a plain 403 for an agent token.
+// open.
 func TestEventLog(t *testing.T) {
 	ctx := context.Background()
 
@@ -143,8 +143,8 @@ func TestEventLog(t *testing.T) {
 	go func() {
 		var got model.Event
 		err := admin.StreamEvents(streamCtx, model.EventStreamParams{Type: "push", After: firstID},
-			func(e model.Event) error {
-				got = e
+			func(f model.EventStreamFrame) error {
+				got = f.Event
 				return errGotIt
 			})
 		resultCh <- streamResult{got, err}
@@ -169,18 +169,6 @@ func TestEventLog(t *testing.T) {
 		}
 	case <-streamCtx.Done():
 		t.Fatal("admin stream: the second delivery never arrived within the deadline")
-	}
-
-	// The same stream is refused for an agent token: a plain 403, not a
-	// silently empty connection. Its own bounded deadline ends the attempt
-	// even if the refusal never came (which would itself be the bug).
-	refuseCtx, cancelRefuse := context.WithTimeout(ctx, 10*time.Second)
-	defer cancelRefuse()
-	err = agent.StreamEvents(refuseCtx, model.EventStreamParams{Type: "push"}, func(model.Event) error {
-		return errors.New("callback must not run for a non-admin token")
-	})
-	if !isClientStatus(err, http.StatusForbidden) {
-		t.Fatalf("agent stream = %v, want a 403 ClientError", err)
 	}
 }
 

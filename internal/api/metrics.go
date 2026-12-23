@@ -283,7 +283,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		}
 	}
 	// The Progress page's own follow (WL-REQ-1339), the same two-instrument shape as
-	// the admin log stream above, for the same reason: how many page follows
+	// the log stream above, for the same reason: how many page follows
 	// are open, and how much they are pushing, are the two operational
 	// questions, and http_requests_total answers neither for a request that
 	// lasts as long as the page stays open.
@@ -1444,6 +1444,16 @@ var eventStreams = []string{"log", "progress"}
 // server shut down, or a read or write failed.
 var streamCloseReasons = []string{"client", "overflow", "revoked", "shutdown", "error"}
 
+// observeEventStreamRejected records one stream request refused over the
+// per-actor limit (WL-REQ-1917).
+// Nil-safe: tests build a *server directly without initMetrics.
+func (s *server) observeEventStreamRejected(stream string) {
+	if s.eventStreamRejected == nil {
+		return
+	}
+	s.eventStreamRejected.WithLabelValues(stream).Inc()
+}
+
 // observeEventStreamWithheld records n events visibility kept from one
 // stream's subject in one poll.
 // Nil-safe: tests build a *server directly without initMetrics.
@@ -1456,7 +1466,7 @@ func (s *server) observeEventStreamWithheld(stream string, n int) {
 
 // observeProgressStreamOpen and observeProgressStreamClose bracket one open
 // Progress page follow, the same way observeEventStreamOpen/Close do for the
-// admin log stream; progress.go pairs them with a defer.
+// log stream; progress.go pairs them with a defer.
 // Nil-safe: tests build a *server directly without initMetrics.
 func (s *server) observeProgressStreamOpen() {
 	if s.progressStreamsActive == nil {

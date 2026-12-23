@@ -67,7 +67,7 @@ func newEventTailCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&since, "since", 0, "only events received within this duration (e.g. 2h)")
 	cmd.Flags().IntVar(&limit, "limit", 0, "max events returned (default/cap 200)")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false,
-		"after printing the backlog, keep the connection open and print events as they arrive (admin only)")
+		"after printing the backlog, keep the connection open and print events as they arrive")
 	return cmd
 }
 
@@ -101,7 +101,8 @@ func followEvents(cmd *cobra.Command, c *cli.Client, typ string, backlog []model
 		after = e.ID
 	}
 
-	err := c.StreamEvents(ctx, model.EventStreamParams{Type: typ, After: after}, emit)
+	err := c.StreamEvents(ctx, model.EventStreamParams{Type: typ, After: after},
+		func(f model.EventStreamFrame) error { return emit(f.Event) })
 	switch {
 	// Ctrl-C is how a follow ends, so it is a success.
 	case errors.Is(err, context.Canceled) && ctx.Err() != nil:
