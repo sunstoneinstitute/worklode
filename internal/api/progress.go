@@ -185,6 +185,48 @@ func (s *server) getProjectProgress(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, progress.Derive(in))
 }
 
+// getSpecProgress handles GET /api/v1/docs/{id}/progress: one spec's progress
+// for the caller (WL-REQ-1963), from a ProjectProgress read narrowed to that
+// spec. 404 for a document that is not a live spec. Tasks the caller may not
+// read are dropped from the plans and kept in every count (WL-RULE-1918).
+func (s *server) getSpecProgress(w http.ResponseWriter, r *http.Request) {
+	id, ok := docID(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	d, err := s.st.GetDoc(ctx, id)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	sub := subjectFrom(r)
+	in, err := s.st.ProjectProgress(ctx, d.Project, sub.ActorID, []int64{id})
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	sp, ok := progress.DeriveSpec(in, id, sub.ActorID)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "not a spec")
+		return
+	}
+	for i := range sp.Plans {
+		sp.Plans[i].Tasks = slices.DeleteFunc(sp.Plans[i].Tasks, func(t model.ProgressTask) bool {
+			return !mayReadTask(sub, t.ID)
+		})
+	}
+	writeJSON(w, http.StatusOK, sp)
+}
+
+// mayReadTask is the task visibility predicate (WL-RULE-1918): what the task's
+// own read route, GET /api/v1/tasks/{id}, admits. A task-scoped token reads
+// only its bound task there.
+func mayReadTask(sub Subject, task string) bool {
+	return Decide(Request{Subject: sub, Permission: permTaskRead}).Allowed &&
+		(sub.TaskID == "" || sub.TaskID == task)
+}
+
 // --- writes (WL-REQ-1337) -------------------------------------------------
 
 // progressAccept handles POST /projects/{id}/progress/accept (WL-REQ-1783). It
@@ -834,6 +876,13 @@ func writeProgressFrame(w io.Writer, f progressFrame) error {
 
 // progressRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var progressRouteDocs = map[string]routeDoc{
+	"GET /api/v1/docs/{id}/progress": {
+		summary: "Get one spec's progress for the caller",
+		responses: map[int]any{
+			http.StatusOK:       model.SpecProgress{},
+			http.StatusNotFound: model.ErrorResponse{},
+		},
+	},
 	"GET /api/v1/projects/{id}/progress": {
 		summary:   "Get a project's spec and plan progress",
 		responses: map[int]any{http.StatusOK: model.ProjectProgress{}},

@@ -65,6 +65,23 @@ type ProgressSpec struct {
 	Plans        []ProgressPlan    `json:"plans"`
 }
 
+// SpecProgress is one spec's progress for the subject reading it
+// (WL-REQ-1963): GET /api/v1/docs/{id}/progress and `lode doc progress <spec>`.
+// Plans come in blockedBy order and tasks in plan order. Tasks the subject
+// may not read are left out of Plans but kept in every count (WL-RULE-1918).
+type SpecProgress struct {
+	Doc      int64             `json:"doc"`
+	Ref      string            `json:"ref"`
+	Title    string            `json:"title"`
+	Status   string            `json:"status"`
+	Next     ProgressAct       `json:"next"`
+	Sections []ProgressSection `json:"sections"`
+	Plans    []ProgressPlan    `json:"plans"`
+	// Counts are the open tasks per stall reason, plus the spec's accept and
+	// unplanned items, in WL-REQ-1962's order. A reason with none is left out.
+	Counts []ProgressSlice `json:"counts"`
+}
+
 // ProgressAct is WL-REQ-1335's next act: Kind names the state that decides it
 // and Text is the rendered line, plans never shortened.
 type ProgressAct struct {
@@ -76,22 +93,26 @@ type ProgressAct struct {
 type ProgressSection struct {
 	Anchor  string   `json:"anchor"`
 	Heading string   `json:"heading"`
+	Rule    string   `json:"rule,omitempty"` // the rule arranged at this section, "" for a heading
 	Depth   int      `json:"depth"`
 	State   string   `json:"state"` // built | in_progress | not_started | no_record | draft | unplanned
 	Plans   []string `json:"plans"` // refs of covering plans
 }
 
 type ProgressPlan struct {
-	Doc      int64          `json:"doc"`
-	Ref      string         `json:"ref"`
-	Title    string         `json:"title"`
-	Status   string         `json:"status"` // draft | accepted | superseded
-	Owner    string         `json:"owner,omitempty"`
-	State    string         `json:"state"` // draft | built | in_progress | not_started | no_record
-	Requires []string       `json:"requires"`
-	Tasks    []ProgressTask `json:"tasks"`
-	Landed   int            `json:"landed"`
-	Open     int            `json:"open"` // active plus unstarted
+	Doc      int64    `json:"doc"`
+	Ref      string   `json:"ref"`
+	Title    string   `json:"title"`
+	Status   string   `json:"status"` // draft | accepted | superseded
+	Owner    string   `json:"owner,omitempty"`
+	State    string   `json:"state"` // draft | built | in_progress | not_started | no_record
+	Requires []string `json:"requires"`
+	// BlockedBy are the refs of the unfinished plans this plan is blockedBy
+	// (WL-REQ-1962).
+	BlockedBy []string       `json:"blocked_by,omitempty"`
+	Tasks     []ProgressTask `json:"tasks"`
+	Landed    int            `json:"landed"`
+	Open      int            `json:"open"` // active plus unstarted
 }
 
 type ProgressTask struct {
@@ -100,6 +121,13 @@ type ProgressTask struct {
 	State    string `json:"state"`
 	Class    string `json:"class"`    // landed | active | unstarted (WL-REQ-1335)
 	Position string `json:"position"` // WL-REQ-1782's ladder, one line
+	// Stall is the task's stall reason for the reading subject (WL-REQ-1962),
+	// "" when landed.
+	Stall string `json:"stall,omitempty"`
+	// BlockedBy is the open task blocking it, set only when Stall is blocked.
+	BlockedBy string `json:"blocked_by,omitempty"`
+	// PR is the number of the task's open pull request, 0 when it has none.
+	PR int64 `json:"pr,omitempty"`
 	// Merge is the open pull request WL-REQ-1785's button acts on, nil when
 	// the task has none.
 	Merge *ProgressMerge `json:"merge,omitempty"`

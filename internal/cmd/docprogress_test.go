@@ -115,3 +115,99 @@ func TestDocProgressJSON(t *testing.T) {
 		}
 	}
 }
+
+// setupSpecProgress is setupDocProgress for one spec: the stub resolves
+// WL-SPEC-66 to doc 66 and answers its progress route with sp. Any other ref
+// is a 404.
+func setupSpecProgress(t *testing.T, sp model.SpecProgress) {
+	t.Helper()
+	setupDocProgress(t, model.ProjectProgress{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/docs/resolve", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ref") != "WL-SPEC-66" {
+			w.WriteHeader(http.StatusNotFound)
+			writeTestJSON(t, w, model.ErrorResponse{Error: "not found"})
+			return
+		}
+		writeTestJSON(t, w, model.Doc{ID: 66, Kind: "spec"})
+	})
+	mux.HandleFunc("GET /api/v1/docs/66/progress", func(w http.ResponseWriter, r *http.Request) {
+		writeTestJSON(t, w, sp)
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	t.Setenv("LODE_SERVER", ts.URL)
+}
+
+// twoPlanSpec is a spec whose second plan waits on its first. The first plan
+// has a landed task, a failing one and one the reader may not see.
+func twoPlanSpec() model.SpecProgress {
+	return model.SpecProgress{
+		Doc: 66, Ref: "WL-SPEC-66", Title: "The project Progress page", Status: "accepted",
+		Next:     model.ProgressAct{Kind: "in_progress", Text: "3 open task(s) in WL-PLAN-9, WL-PLAN-10"},
+		Sections: []model.ProgressSection{{Anchor: "sec-1", Rule: "WL-REQ-1", State: "in_progress"}},
+		Plans: []model.ProgressPlan{
+			{Ref: "WL-PLAN-9", Title: "First plan", State: "in_progress", Landed: 1, Open: 2, Tasks: []model.ProgressTask{
+				{ID: "WL-1", Title: "Landed one", Class: "landed"},
+				{ID: "WL-2", Title: "Failing one", Class: "active", Stall: "failing", PR: 12},
+			}},
+			{Ref: "WL-PLAN-10", Title: "Second plan", State: "not_started", BlockedBy: []string{"WL-PLAN-9"}, Open: 1,
+				Tasks: []model.ProgressTask{{ID: "WL-4", Title: "Waits", Class: "unstarted", Stall: "your_turn"}}},
+		},
+		Counts: []model.ProgressSlice{{State: "your_turn", Count: 1}, {State: "failing", Count: 1}, {State: "idle", Count: 1}},
+	}
+}
+
+// TestDocProgressSpec is the human form of one spec: one line per plan with
+// its tasks indented, reasons in words, and the withheld task counted.
+func TestDocProgressSpec(t *testing.T) {
+	setupSpecProgress(t, twoPlanSpec())
+
+	out, err := runLode(t, "doc", "progress", "WL-SPEC-66")
+	if err != nil {
+		t.Fatalf("doc progress WL-SPEC-66: %v\noutput: %s", err, out)
+	}
+	for _, line := range [][]string{
+		{"1 your turn · 1 failing · 1 idle"},
+		{"WL-PLAN-9", "First plan", "in progress"},
+		{"WL-1", "Landed one", "landed"},
+		{"WL-2", "Failing one", "failing", "PR #12"},
+		{"1 more task(s) you may not read"},
+		{"WL-PLAN-10", "Second plan", "not started", "blocked by WL-PLAN-9"},
+		{"WL-4", "Waits", "your turn"},
+	} {
+		if !hasLine(out, line...) {
+			t.Errorf("output = %q, want a line %q", out, line)
+		}
+	}
+	if strings.Index(out, "WL-PLAN-9") > strings.Index(out, "WL-PLAN-10") {
+		t.Errorf("output = %q, want WL-PLAN-9 before WL-PLAN-10", out)
+	}
+	if !strings.Contains(out, "\n  WL-2") {
+		t.Errorf("output = %q, want tasks indented under their plan", out)
+	}
+}
+
+// TestDocProgressSpecJSON echoes the response body.
+func TestDocProgressSpecJSON(t *testing.T) {
+	setupSpecProgress(t, twoPlanSpec())
+
+	out, err := runLode(t, "doc", "progress", "WL-SPEC-66", "--json")
+	if err != nil {
+		t.Fatalf("doc progress --json: %v\noutput: %s", err, out)
+	}
+	for _, want := range []string{`"ref":"WL-SPEC-66"`, `"stall":"failing"`, `"pr":12`, `"blocked_by":["WL-PLAN-9"]`, `"rule":"WL-REQ-1"`} {
+		if !strings.Contains(strings.ReplaceAll(out, " ", ""), want) {
+			t.Errorf("--json output = %q, want it to carry %s", out, want)
+		}
+	}
+}
+
+// TestDocProgressSpecUnknownRef exits non-zero on a ref that names nothing.
+func TestDocProgressSpecUnknownRef(t *testing.T) {
+	setupSpecProgress(t, twoPlanSpec())
+
+	if out, err := runLode(t, "doc", "progress", "WL-SPEC-404"); err == nil {
+		t.Fatalf("doc progress WL-SPEC-404 succeeded, want an error; output: %s", out)
+	}
+}

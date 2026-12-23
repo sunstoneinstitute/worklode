@@ -58,6 +58,13 @@ catalogued in `references/commands.md` by the generator above. They take
 `--dry-run`, `--diff`, `--classify`, `--reclassify`, `--stats` (WL-REQ-1859, the
 classification quality report) and `--json`. No skill or other surface names them yet.
 
+**`lode doc progress <spec> [--json]` (WL-REQ-1963)** reads one spec for the
+caller: its plans in `blockedBy` order, each task's stall reason (WL-REQ-1962),
+PR number and blocker, and the count per reason, from `GET
+/api/v1/docs/{id}/progress`. The `worklode` skill and its
+`references/specs-and-docs.md` name it. Without a spec it prints the whole
+project, as before.
+
 **The agent host scripts are instructions by another route.** `supervisor.sh`
 does not merely invoke `lode`: it reads
 `plugins/claude/lode/skills/start-agent-loop/SKILL.md`, strips its frontmatter,
