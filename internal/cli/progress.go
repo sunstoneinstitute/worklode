@@ -37,11 +37,7 @@ func SpecProgressRender(w io.Writer, sp model.SpecProgress) {
 	fmt.Fprintf(w, "sections: %s\n", progressStates(sp.Sections))
 	fmt.Fprintf(w, "next: %s\n", sp.Next.Text)
 	if len(sp.Counts) > 0 {
-		var parts []string
-		for _, c := range sp.Counts {
-			parts = append(parts, fmt.Sprintf("%d %s", c.Count, reasonWords(c.State)))
-		}
-		fmt.Fprintln(w, strings.Join(parts, " · "))
+		fmt.Fprintln(w, stallCounts(sp.Counts))
 	}
 	for _, p := range sp.Plans {
 		fmt.Fprintln(w)
@@ -71,6 +67,16 @@ func SpecProgressRender(w io.Writer, sp model.SpecProgress) {
 	}
 }
 
+// stallCounts renders counts per stall reason as WL-REQ-1962 writes them:
+// "2 your turn · 1 failing · 3 idle".
+func stallCounts(counts []model.ProgressSlice) string {
+	var parts []string
+	for _, c := range counts {
+		parts = append(parts, fmt.Sprintf("%d %s", c.Count, reasonWords(c.State)))
+	}
+	return strings.Join(parts, " · ")
+}
+
 // reasonWords renders a stall reason or plan state as words: your_turn is
 // "your turn" (WL-REQ-1962).
 func reasonWords(s string) string { return strings.ReplaceAll(s, "_", " ") }
@@ -92,7 +98,8 @@ var progressGroupHelp = map[string]string{
 
 // ProgressTable prints one spec per line under its WL-REQ-1335 group header: the
 // spec's reference and title, the count of its sections in each state, and
-// the act that moves it next. An empty group is omitted rather than printed
+// the act that moves it next, followed by its open tasks per stall reason
+// (WL-REQ-1962). An empty group is omitted rather than printed
 // as a heading with nothing under it.
 func ProgressTable(w io.Writer, p model.ProjectProgress) {
 	printed := false
@@ -112,7 +119,11 @@ func ProgressTable(w io.Writer, p model.ProjectProgress) {
 			titleColumn("NEXT"),
 		)
 		for _, s := range g.Specs {
-			tbl.add(s.Ref, s.Title, progressStates(s.Sections), s.Next.Text)
+			next := s.Next.Text
+			if len(s.Counts) > 0 {
+				next += " · " + stallCounts(s.Counts)
+			}
+			tbl.add(s.Ref, s.Title, progressStates(s.Sections), next)
 		}
 		tbl.flush(w)
 	}

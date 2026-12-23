@@ -111,3 +111,39 @@ func TestBlockedByOrderCycle(t *testing.T) {
 		t.Errorf("order = %v, want %v", got, want)
 	}
 }
+
+// TestDeriveRowCounts: each spec row counts its covering plans' open tasks
+// per reason, and only tasks: the Progress page row carries neither accept
+// nor unplanned items (WL-REQ-1962). A spec with no open task has no counts.
+func TestDeriveRowCounts(t *testing.T) {
+	in := Input{
+		Specs: []Spec{
+			{Doc: 1, Ref: "WL-SPEC-1", Sections: []Section{{Anchor: "sec-1"}, {Anchor: "sec-2"}}},
+			{Doc: 2, Ref: "WL-SPEC-2", Sections: []Section{{Anchor: "sec-1"}}},
+		},
+		Plans: []Plan{
+			{Doc: 3, Ref: "WL-PLAN-3", Status: "accepted", Covers: []Cover{{Spec: 1, Anchor: "sec-1"}},
+				Tasks: []Task{
+					{ID: "WL-4", State: "ready", Stall: "idle"},
+					{ID: "WL-5", State: "merged"},
+					{ID: "WL-6", State: "ready", Stall: "your_turn"},
+				}},
+			{Doc: 7, Ref: "WL-PLAN-7", Status: "draft", Owner: "ann", Covers: []Cover{{Spec: 1, Anchor: "sec-1"}}},
+			{Doc: 8, Ref: "WL-PLAN-8", Status: "accepted", Covers: []Cover{{Spec: 2, Anchor: "sec-1"}},
+				Tasks: []Task{{ID: "WL-9", State: "merged"}}},
+		},
+	}
+	counts := map[string][]model.ProgressSlice{}
+	for _, g := range Derive(in).Groups {
+		for _, s := range g.Specs {
+			counts[s.Ref] = s.Counts
+		}
+	}
+	want := []model.ProgressSlice{{State: "your_turn", Count: 1}, {State: "idle", Count: 1}}
+	if got := counts["WL-SPEC-1"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("WL-SPEC-1 counts = %+v, want %+v", got, want)
+	}
+	if got := counts["WL-SPEC-2"]; got != nil {
+		t.Errorf("WL-SPEC-2 counts = %+v, want none", got)
+	}
+}

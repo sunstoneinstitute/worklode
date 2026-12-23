@@ -200,6 +200,10 @@ var textPairs = []struct{ fg, bg, where string }{
 	{"danger", "surface", ".prose .callout-caution .callout-title"},
 	{"danger", "surface-2", ".prose .callout-caution .callout-title"},
 	{"ink", "warn-bg", ".prose mark — highlighted text in a task body"},
+	// A Progress row's stall counts (WL-REQ-1962) sit on a card.
+	{"ev-user", "surface", ".stall-your_turn"},
+	{"crit", "surface", ".stall-failing, .stall-idle"},
+	{"ev-rec", "surface", ".stall-machine, .stall-working"},
 }
 
 func TestTextContrastMeetsAA(t *testing.T) {

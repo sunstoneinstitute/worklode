@@ -2625,6 +2625,21 @@ form.def select,form.def button {
   gap: 6px;
   justify-self: end;
 }
+.prog-row .stalls {
+  display: block;
+}
+.stall-your_turn {
+  color: var(--ev-user);
+}
+.stall-failing,.stall-idle {
+  color: var(--crit);
+}
+.stall-blocked {
+  color: var(--ink-3);
+}
+.stall-machine,.stall-working {
+  color: var(--ev-rec);
+}
 @media (max-width:880px) {
   .prog-row {
     grid-template-columns: minmax(0,1fr);

@@ -63,6 +63,9 @@ type ProgressSpec struct {
 	Next         ProgressAct       `json:"next"`
 	Sections     []ProgressSection `json:"sections"`
 	Plans        []ProgressPlan    `json:"plans"`
+	// Counts are the open tasks of the covering plans per stall reason, in
+	// WL-REQ-1962's order. Unlike SpecProgress.Counts, it holds tasks only.
+	Counts []ProgressSlice `json:"counts"`
 }
 
 // SpecProgress is one spec's progress for the subject reading it

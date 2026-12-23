@@ -55,8 +55,9 @@ func oneActiveSpec() model.ProjectProgress {
 		Groups: []model.ProgressGroup{
 			{Key: "active", Specs: []model.ProgressSpec{{
 				Doc: 66, Ref: "WL-SPEC-66", Title: "The project Progress page",
-				Group: "active",
-				Next:  model.ProgressAct{Kind: "in_progress", Text: "2 open task(s) in WL-PLAN-9"},
+				Group:  "active",
+				Next:   model.ProgressAct{Kind: "in_progress", Text: "2 open task(s) in WL-PLAN-9"},
+				Counts: []model.ProgressSlice{{State: "your_turn", Count: 1}, {State: "idle", Count: 1}},
 				Sections: []model.ProgressSection{
 					{Anchor: "sec-1", State: "built"},
 					{Anchor: "sec-2", State: "built"},
@@ -87,7 +88,7 @@ func TestDocProgressTable(t *testing.T) {
 		t.Errorf("output = %q, want the Active group header", out)
 	}
 	if !hasLine(out, "WL-SPEC-66", "The project Progress page",
-		"built 3 · in progress 1", "2 open task(s) in WL-PLAN-9") {
+		"built 3 · in progress 1", "2 open task(s) in WL-PLAN-9 · 1 your turn · 1 idle") {
 		t.Errorf("output = %q, want one row for WL-SPEC-66", out)
 	}
 	// A group with no spec is not printed at all, heading included.
