@@ -10969,6 +10969,7 @@ export interface components {
             state?: string;
         };
         ProgressSpec: {
+            counts?: components["schemas"]["ProgressSlice"][] | null;
             /** Format: int64 */
             doc?: number;
             group?: string;

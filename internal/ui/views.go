@@ -1361,6 +1361,10 @@ func progressTaskTip(t model.ProgressTask) string {
 	return s
 }
 
+// progressStallLabel is a stall reason in words: your_turn is "your turn"
+// (WL-REQ-1962).
+func progressStallLabel(reason string) string { return strings.ReplaceAll(reason, "_", " ") }
+
 // progressRefTip is a plan or spec reference's tooltip text (WL-REQ-1336).
 func progressRefTip(ref, title string) string { return ref + " · " + title }
 

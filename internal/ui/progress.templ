@@ -169,7 +169,8 @@ templ progressGroup(g model.ProgressGroup, viewer string, reviewEnabled, mergeEn
 	}
 }
 
-// progressRow is WL-REQ-1336's row: reference, title, strip, next act, and the
+// progressRow is WL-REQ-1336's row: reference, title, strip, next act with its
+// open tasks per stall reason (WL-REQ-1962), and the
 // right-aligned action slot the row-level acts of WL-REQ-1337 render into — Accept
 // (WL-REQ-1337), Plan, Rally and Review, the last disabled
 // until hasReviewSurface (internal/api) says WL-SPEC-84's routes exist. A spec
@@ -193,7 +194,19 @@ templ progressRow(s model.ProgressSpec, viewer string, reviewEnabled, mergeEnabl
 				}
 			}
 		</div>
-		<div class="next muted small">{ s.Next.Text }</div>
+		<div class="next muted small">
+			{ s.Next.Text }
+			if len(s.Counts) > 0 {
+				<span class="stalls">
+					for i, c := range s.Counts {
+						if i > 0 {
+							&middot;
+						}
+						<span class={ "stall stall-" + c.State }>{ strconv.Itoa(c.Count) } { progressStallLabel(c.State) }</span>
+					}
+				</span>
+			}
+		</div>
 		<div class="act">
 			if s.PlanningTask != "" {
 				<a href={ "/tasks/" + s.PlanningTask } class="mono">Planning: { s.PlanningTask }</a>

@@ -13,7 +13,8 @@ func newDocProgressCmd() *cobra.Command {
 		ValidArgsFunction: docRefAt(0),
 		Short:             "How much of each spec in a project exists, and what moves it next",
 		Long: `Print the project's derived progress (WL-REQ-1334): one line per spec, grouped
-by the act that moves it next.
+by the act that moves it next. NEXT ends with the spec's open tasks per stall
+reason (WL-REQ-1962), e.g. "2 your turn · 1 failing · 3 idle".
 
 This is the same reading the cockpit's Progress page draws, so an agent
 sees what a person sees. Nothing here is stored — every state is
