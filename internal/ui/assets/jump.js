@@ -49,7 +49,10 @@
       const li = e.target.closest("li");
       if (li) choose(entries[[...list.children].indexOf(li)]);
     });
-    dialog.addEventListener("close", stop);
+    dialog.addEventListener("close", () => {
+      stop();
+      window.removeEventListener("keydown", escape, true);
+    });
   }
 
   // stop drops the pending request, so a slow answer never replaces a newer one
@@ -121,10 +124,18 @@
       else if (complete.test(typed)) go(typed);
       // Not while the list still answers an earlier input
       else if (n && listed === input.value) choose(entries[0]);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      dialog.close();
     }
+  }
+
+  // escape takes the key on window, ahead of a dialog under the box that listens
+  // on document. It keeps an IME's Escape from that dialog too.
+  function escape(e) {
+    // The close event lags close(), so the box may already be shut
+    if (e.key !== "Escape" || !dialog.open) return;
+    e.stopImmediatePropagation();
+    if (e.isComposing) return;
+    e.preventDefault();
+    dialog.close();
   }
 
   function choose(entry) {
@@ -150,6 +161,7 @@
     listed = null;
     show([], "");
     dialog.showModal();
+    window.addEventListener("keydown", escape, true); // added once however often
     input.focus();
     load();
   }
