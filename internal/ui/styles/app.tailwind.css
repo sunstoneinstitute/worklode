@@ -398,6 +398,8 @@ nav.local a .cnt{margin-left:auto;font-size:0.8125rem;font-weight:600;color:var(
  * reach 24px on its own (it rendered 21px tall, the line-height). */
 .dodrow .ev a{display:flex;align-items:center;min-height:24px}
 .dodrow .st{justify-self:end;text-align:right}
+/* The Report menu and button are under 24px at their native size (WCAG 2.5.8). */
+form.def select,form.def button{min-height:24px}
 /* A per-row action form (the Crew roster's Remove button): .btn is
  * full-width by default, which is right in a form's button row and wrong
  * beside a table row. */
@@ -918,7 +920,7 @@ details.card[open] > summary.hd::before{transform:rotate(90deg)}
 .pq-node[open] > summary .pq-depth::before{content:"\25BE  "}
 .pq-ref{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;padding:4px 8px;border:1px dashed var(--line-2);border-radius:8px;font-size:0.875rem;max-width:100%}
 .pq-ref.cycle{border-color:var(--crit)}
-.pq-all summary{cursor:pointer;font-size:0.9375rem;color:var(--ink-2)}
+.pq-all summary{cursor:pointer;min-height:24px;font-size:0.9375rem;color:var(--ink-2)}
 .pq-list{margin:6px 0 0;padding-left:20px}
 .pq-list li{margin:2px 0;overflow-wrap:anywhere}
 

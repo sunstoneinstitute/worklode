@@ -408,6 +408,8 @@ func TestStylesheetKeepsTheNarrowWidthRules(t *testing.T) {
 		{".tab-more{display:flex;cursor:pointer", "narrow layouts expose the hidden destinations through More"},
 		{".dodrow.eva{display:flex;align-items:center;min-height:24px", "a deliverable's URL is a link on its own line, so it needs a 24px box (WCAG 2.5.8)"},
 		{".fieldrow.checkinput{width:24px;height:24px", "the draft checkbox meets the minimum target size (WCAG 2.5.8)"},
+		{"form.defselect,form.defbutton{min-height:24px", "a deliverable's Report menu and button meet the minimum target size (WCAG 2.5.8)"},
+		{".pq-allsummary{cursor:pointer;min-height:24px", "the full prerequisite list's disclosure meets the minimum target size (WCAG 2.5.8)"},
 		{".homegrid{display:grid;grid-template-columns:1fr1fr", "Home's two-column grid must stay fixed, never auto-fit/auto-fill (WL-SPEC-82 §4)"},
 		{"@media(max-width:820px){.homegrid{grid-template-columns:1fr;}}", "Home's grid must collapse to one column below 820px (WL-SPEC-82 §4)"},
 		{".proj-name{font-size:1.4375rem;line-height:1.2;margin:8px010px;min-width:0;overflow-wrap:anywhere", "an unbroken project name must not overrun the 236px sidebar at desktop widths, not just below 880px (WL-90)"},
