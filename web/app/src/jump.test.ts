@@ -1,6 +1,9 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
+import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { server } from "@/mocks/node"
 // The jump box the templ cockpit and the SPA share (WL-REQ-1246)
 import "../../../internal/ui/assets/jump.js"
@@ -184,5 +187,54 @@ describe("jump box", () => {
     await waitFor(() => expect(options()).toHaveLength(1))
     expect(options()[0].querySelector("img")).toBeNull()
     expect(options()[0]).toHaveTextContent("<img src=x>")
+  })
+})
+
+describe("jump box over a Radix dialog (WL-REQ-1246)", () => {
+  const under = () => screen.queryByRole("textbox", { name: "URL", hidden: true })
+
+  function openUnder() {
+    // Radix hides what is already on the page from role queries
+    document.querySelector("dialog.jump")?.remove()
+    render(
+      createElement(
+        Dialog,
+        { defaultOpen: true },
+        createElement(
+          DialogContent,
+          { "aria-describedby": undefined },
+          createElement(DialogTitle, null, "Link"),
+          createElement("input", { "aria-label": "URL", defaultValue: "https://example.org" }),
+        ),
+      ),
+    )
+  }
+
+  it("takes the first Escape and leaves the second to the dialog", async () => {
+    openUnder()
+    await open()
+    // On the box's input: jsdom has no inert, so the dialog's focus trap takes focus
+    press("Escape")
+    expect(box()).toBeNull()
+    expect(under()).toHaveValue("https://example.org")
+    await userEvent.keyboard("{Escape}")
+    expect(under()).toBeNull()
+  })
+
+  it("keeps the Escape that ends an IME composition from the dialog", async () => {
+    openUnder()
+    await open()
+    fireEvent.keyDown(input(), { key: "Escape", isComposing: true })
+    expect(box()).not.toBeNull()
+    expect(under()).not.toBeNull()
+  })
+
+  it("leaves Escape to the dialog after the box closed another way", async () => {
+    openUnder()
+    await open()
+    shortcut()
+    expect(box()).toBeNull()
+    await userEvent.keyboard("{Escape}")
+    expect(under()).toBeNull()
   })
 })
