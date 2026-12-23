@@ -3,11 +3,14 @@ package api_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -144,6 +147,77 @@ func TestListEventsFilters(t *testing.T) {
 		rr = doReq(t, h, "GET", "/api/v1/events?"+q, token, nil)
 		if rr.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("GET /api/v1/events?%s status = %d, want 422; body %s", q, rr.Code, rr.Body.String())
+		}
+	}
+}
+
+// TestListEventsVisibility pages GET /api/v1/events as a user across another
+// author's private idea events (WL-RULE-1918, WL-REQ-1921). A page leaves
+// them out, examines at most ten times its limit, and returns next_after
+// past what it examined; the next page continues from there. An admin gets
+// every event.
+func TestListEventsVisibility(t *testing.T) {
+	t.Parallel()
+	st, h, adminToken := newTestServer(t)
+	ctx := context.Background()
+	createProject(t, st, "proj1")
+	userToken := seedActor(t, st, "bob", "human", "Bob", false)
+	idea, err := st.CreateIdea(ctx, "alice", model.CreateIdeaInput{Title: "private", Type: "general"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(i int, payload string) int64 {
+		t.Helper()
+		id, _, err := st.RecordEvent(ctx, "system", fmt.Sprintf("vis-%d", i), "test.vis", []byte(payload), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	// One readable event, 25 hidden ones, one readable event.
+	first := record(0, `{"project":"proj1"}`)
+	var hidden []int64
+	for i := 1; i <= 25; i++ {
+		hidden = append(hidden, record(i, `{"idea":"`+idea.ID+`"}`))
+	}
+	last := record(26, `{"project":"proj1"}`)
+
+	if got := pollEvents(t, h, adminToken, "?type=test.vis", 27); len(got) != 27 {
+		t.Fatalf("admin page = %d events, want all 27", len(got))
+	}
+
+	page := func(after int64) (ids []int64, next int64) {
+		t.Helper()
+		rr := doReq(t, h, "GET", fmt.Sprintf("/api/v1/events?type=test.vis&limit=1&after=%d", after), userToken, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status = %d, body %s", rr.Code, rr.Body.String())
+		}
+		var resp model.EventListResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range resp.Events {
+			ids = append(ids, e.ID)
+		}
+		return ids, resp.NextAfter
+	}
+	steps := []struct {
+		after    int64
+		wantIDs  []int64
+		wantNext int64
+	}{
+		// Each page examines ten times its limit. The first holds the one
+		// readable event and moves past the nine hidden ones behind it.
+		{0, []int64{first}, hidden[8]},
+		{hidden[8], nil, hidden[18]},
+		{hidden[18], []int64{last}, last},
+		// The commit horizon: nothing examined, no next_after.
+		{last, nil, 0},
+	}
+	for _, st := range steps {
+		ids, next := page(st.after)
+		if !slices.Equal(ids, st.wantIDs) || next != st.wantNext {
+			t.Errorf("after=%d: events %v, next_after %d; want %v, %d", st.after, ids, next, st.wantIDs, st.wantNext)
 		}
 	}
 }
