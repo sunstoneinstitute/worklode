@@ -612,7 +612,7 @@ type server struct {
 	// progressStreamsActive is the number of open Progress page follows
 	// (GET /projects/{id}/progress/events, WL-REQ-1339) and progressStreamFramesSent
 	// the frames pushed over them; see progress.go. A per-project label is
-	// deliberately not added: unlike the admin log follow, one of these opens
+	// deliberately not added: unlike the log follow, one of these opens
 	// per Progress page view, so a project label here would be the page's own
 	// unbounded traffic all over again.
 	progressStreamsActive    prometheus.Gauge

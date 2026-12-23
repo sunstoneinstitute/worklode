@@ -43,9 +43,15 @@ func TestAPIOpenSubjectMatchesWebPosture(t *testing.T) {
 	if rr := doReq(t, h, "GET", "/api/v1/projects", "", nil); rr.Code != http.StatusOK {
 		t.Fatalf("GET /api/v1/projects anonymous on WebOpen = %d, want 200: %s", rr.Code, rr.Body)
 	}
-	// permEventStream is admin-only — the open subject never carries RoleAdmin.
-	if rr := doReq(t, h, "GET", "/api/v1/events/stream", "", nil); rr.Code != http.StatusForbidden {
-		t.Fatalf("GET /api/v1/events/stream anonymous on WebOpen = %d, want 403: %s", rr.Code, rr.Body)
+	// permReconcile is admin-only — the open subject never carries RoleAdmin.
+	req := httptest.NewRequest("POST", "/api/v1/reconcile", strings.NewReader("{}"))
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("X-Requested-With", "lode-web")
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("POST /api/v1/reconcile anonymous on WebOpen = %d, want 403: %s", rr.Code, rr.Body)
 	}
 
 	// WebOpen is ignored once OIDC is configured: same anonymous request, 401.

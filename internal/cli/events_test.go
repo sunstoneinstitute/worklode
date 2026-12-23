@@ -130,11 +130,10 @@ func TestClientEvents(t *testing.T) {
 
 // TestClientStreamEvents covers StreamEvents against a real server: the
 // resume cursor is exclusive, the JSON body of each message decodes into the
-// same Event the bounded list returns, a callback error stops the stream and
-// is returned unchanged, and a non-admin token is refused as a ClientError
-// rather than as an empty stream.
+// same Event the bounded list returns, and a callback error stops the stream
+// and is returned unchanged.
 func TestClientStreamEvents(t *testing.T) {
-	st, c, serverURL := newTestServer(t)
+	st, c, _ := newTestServer(t)
 	ctx := context.Background()
 
 	var ids []int64
@@ -156,8 +155,8 @@ func TestClientStreamEvents(t *testing.T) {
 	errEnough := errors.New("enough")
 	var got []model.Event
 	err := c.StreamEvents(streamCtx, model.EventStreamParams{Type: "cli.stream", After: ids[0]},
-		func(e model.Event) error {
-			got = append(got, e)
+		func(f model.EventStreamFrame) error {
+			got = append(got, f.Event)
 			if len(got) == 2 {
 				return errEnough
 			}
@@ -174,22 +173,6 @@ func TestClientStreamEvents(t *testing.T) {
 	}
 	if string(got[1].Payload) != `{"n":3}` {
 		t.Fatalf("streamed payload = %s, want {\"n\":3}", got[1].Payload)
-	}
-
-	// The stream is admin-only even though the bounded list beside it is not.
-	if err := st.CreateActor(ctx, "streamworker", "agent", "Worker", false); err != nil {
-		t.Fatalf("create worker: %v", err)
-	}
-	workerToken, err := st.CreateToken(ctx, "streamworker", "worker token", nil)
-	if err != nil {
-		t.Fatalf("create worker token: %v", err)
-	}
-	wc := cli.NewClient(cli.Config{ServerURL: serverURL, Token: workerToken})
-	err = wc.StreamEvents(streamCtx, model.EventStreamParams{Type: "cli.stream"},
-		func(model.Event) error { return errors.New("callback must not run") })
-	var ce *cli.ClientError
-	if !errors.As(err, &ce) || ce.Status != http.StatusForbidden {
-		t.Fatalf("non-admin StreamEvents = %v, want a 403 ClientError", err)
 	}
 }
 
@@ -214,8 +197,8 @@ func TestClientStreamEventsFraming(t *testing.T) {
 
 	c := cli.NewClient(cli.Config{ServerURL: ts.URL, Token: "wl_" + strings.Repeat("a", 40)})
 	var got []model.Event
-	err := c.StreamEvents(context.Background(), model.EventStreamParams{}, func(e model.Event) error {
-		got = append(got, e)
+	err := c.StreamEvents(context.Background(), model.EventStreamParams{}, func(f model.EventStreamFrame) error {
+		got = append(got, f.Event)
 		return nil
 	})
 	if !errors.Is(err, cli.ErrStreamEnded) {
