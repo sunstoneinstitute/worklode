@@ -14,6 +14,18 @@ export const handlers = [
     return HttpResponse.json(me)
   }),
 
+  // Matches by prefix only: ranking and the document infixes are the server's (WL-REQ-1246)
+  http.get("/api/v1/jump", async ({ request }) => {
+    await delay(LATENCY_MS)
+    const q = (new URL(request.url).searchParams.get("q") ?? "").trim().toUpperCase()
+    const body: Ok<"/api/v1/jump", "get"> = {
+      entries: q.includes("-")
+        ? db.tasks.filter((t) => t.id?.startsWith(q)).map((t) => ({ ref: t.id, state: t.state, title: t.title }))
+        : db.projects.filter((p) => p.key?.startsWith(q)).map((p) => ({ ref: p.key, title: p.name, fill: `${p.key}-` })),
+    }
+    return HttpResponse.json(body)
+  }),
+
   http.get("/api/v1/projects", async () => {
     await delay(LATENCY_MS)
     const projects: Ok<"/api/v1/projects", "get"> = { projects: db.projects }

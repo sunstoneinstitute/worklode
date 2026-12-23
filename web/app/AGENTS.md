@@ -141,6 +141,13 @@ route it replaces in the same change.
 page renders. A 401 sends the browser to `/auth/login?next=<this page>`;
 any other failure shows `RootError` with Retry.
 
+`RootLayout` also imports the jump box (Cmd+K, WL-REQ-1246), which the SPA
+shares with the templ cockpit. Its script and stylesheet live in
+`internal/ui/assets/` (`jump.js`, `jump.css`), and `src/jump.test.ts` tests
+it. The box ignores a prevented event. BlockNote prevents Cmd+K (insert link)
+only while its floating toolbar shows over selected text, so there the link
+form opens; with only a caret the jump box does.
+
 Table pages use `validateSearch: coerceSearch` so their sort, filters and
 search live in the URL (`src/hooks/use-table-url-state.ts`).
 

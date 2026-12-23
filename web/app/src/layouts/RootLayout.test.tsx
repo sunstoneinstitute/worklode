@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react"
+import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
 import { renderApp } from "@/test/render"
@@ -46,5 +46,25 @@ describe("mobile menu", () => {
     await user.click(screen.getByRole("button", { name: "Open menu" }))
     await user.click(menu().getByRole("link", { name: "Projects" }))
     expect(menuOpen()).toBe(false)
+  })
+})
+
+describe("jump box (WL-REQ-1246)", () => {
+  afterEach(() => document.querySelector("dialog")?.close())
+
+  const options = () => screen.queryAllByRole("option").map((o) => o.textContent?.replace(/\s+/g, " ").trim())
+
+  it("opens on the shortcut and lists the projects, then a project's tasks", async () => {
+    await renderApp("/projects")
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true })
+    expect(screen.getByRole("dialog", { name: "Jump to a reference" })).toBeInTheDocument()
+    await waitFor(() => expect(options()).toEqual(["WL Worklode", "DP Data platform"]))
+
+    const input = screen.getByRole("combobox", { name: "Reference" })
+    fireEvent.input(input, { target: { value: "d" } })
+    await waitFor(() => expect(options()).toEqual(["DP Data platform"]))
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(input).toHaveValue("DP-")
+    await waitFor(() => expect(options()).toEqual(["DP-1 ready Load the glacier data"]))
   })
 })
