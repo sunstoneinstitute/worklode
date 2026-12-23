@@ -61,8 +61,9 @@ func newStreamTestServerWithBackground(t *testing.T, bg context.Context) streamF
 		adminToken: adminToken, workerToken: workerToken}
 }
 
-// metric returns the current value of a no-label metric from the admin
-// listener's /metrics, or -1 when the sample is absent.
+// metric returns the current value of one series from the admin listener's
+// /metrics, named with its labels exactly as exposed, or -1 when the sample
+// is absent.
 func (f streamFixture) metric(t *testing.T, name string) float64 {
 	t.Helper()
 	rr := httptest.NewRecorder()
@@ -407,7 +408,7 @@ func TestEventStreamDeliversLive(t *testing.T) {
 
 	s := openEventStream(t, ctx, f, "?type=stream.live", f.adminToken, "")
 	s.awaitLive(t)
-	f.waitMetric(t, "worklode_event_streams_active", 1)
+	f.waitMetric(t, `worklode_event_streams_active{stream="log"}`, 1)
 
 	id := recordStreamEvent(t, f.st, "sl-1", "stream.live", []byte(`{"hello":"world"}`))
 
@@ -429,7 +430,7 @@ func TestEventStreamDeliversLive(t *testing.T) {
 		t.Fatalf("data payload = %v, want {hello: world}", payload)
 	}
 
-	f.waitMetric(t, "worklode_event_stream_events_sent_total", 1)
+	f.waitMetric(t, `worklode_event_stream_events_sent_total{stream="log"}`, 1)
 
 	// A second event keeps arriving on the same connection: the cursor
 	// advanced rather than replaying or stalling.
@@ -518,7 +519,7 @@ func TestEventStreamClientDisconnect(t *testing.T) {
 
 	s := openEventStream(t, ctx, f, "?type=stream.bye", f.adminToken, "")
 	s.awaitLive(t)
-	f.waitMetric(t, "worklode_event_streams_active", 1)
+	f.waitMetric(t, `worklode_event_streams_active{stream="log"}`, 1)
 
 	cancel()
 
@@ -527,7 +528,7 @@ func TestEventStreamClientDisconnect(t *testing.T) {
 		select {
 		case _, ok := <-s.msgs:
 			if !ok {
-				f.waitMetric(t, "worklode_event_streams_active", 0)
+				f.waitMetric(t, `worklode_event_streams_active{stream="log"}`, 0)
 				return
 			}
 		case <-deadline:
@@ -552,7 +553,7 @@ func TestEventStreamEndsOnShutdown(t *testing.T) {
 
 	s := openEventStream(t, context.Background(), f, "?type=stream.bye", f.adminToken, "")
 	s.awaitLive(t)
-	f.waitMetric(t, "worklode_event_streams_active", 1)
+	f.waitMetric(t, `worklode_event_streams_active{stream="log"}`, 1)
 
 	sigterm()
 
@@ -561,7 +562,7 @@ func TestEventStreamEndsOnShutdown(t *testing.T) {
 		select {
 		case _, ok := <-s.msgs:
 			if !ok {
-				f.waitMetric(t, "worklode_event_streams_active", 0)
+				f.waitMetric(t, `worklode_event_streams_active{stream="log"}`, 0)
 				return
 			}
 		case <-deadline:
