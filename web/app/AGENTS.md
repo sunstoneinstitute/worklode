@@ -151,6 +151,15 @@ form opens; with only a caret the jump box does.
 Table pages use `validateSearch: coerceSearch` so their sort, filters and
 search live in the URL (`src/hooks/use-table-url-state.ts`).
 
+## Injected styles
+
+The server's policy blocks a `<style>` element a library adds at run time unless
+its hash is listed (WL-REQ-1304). `pnpm dev` sends no policy, so a blocked style
+shows only on `lode-server`. `src/style-hashes.json` lists the hashes, and
+`spaStyleHashes` in `internal/api/spa.go` carries the same list.
+`src/style-hashes.test.tsx` fails when a library upgrade changes a hash: update
+both.
+
 ## Data layer (`src/api/`, `src/mocks/`)
 
 Every read goes through `src/api/`:

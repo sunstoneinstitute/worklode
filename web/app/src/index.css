@@ -268,6 +268,14 @@
 }
 
 /*
+ * Radix dialogs lock page scroll with an injected stylesheet that holds the
+ * measured scrollbar width, so the server's policy cannot allow it by hash.
+ */
+body[data-scroll-locked] {
+  overflow: hidden;
+}
+
+/*
  * Header scroll show/hide (useHeaderScroll in src/hooks/use-header-scroll.ts
  * toggles `header-hidden` on <html> on scroll). The CSS below keys off that
  * class, which also drives the secondary toolbar (ProjectToolbar) and the

@@ -8,6 +8,16 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/webapp"
 )
 
+// spaStyleHashes are the stylesheets the SPA's libraries inject at run time,
+// which style-src 'self' alone would block (WL-REQ-1304).
+// web/app/src/style-hashes.json carries the same list;
+// TestSPAStyleHashesMatchApp fails when the two disagree.
+var spaStyleHashes = []string{
+	"sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=", // the empty string: sonner and BlockNote's placeholder plugin
+	"sha256-StEaX+se6YS7pqjzrzMIA0KaX9zF/8zAhvQXZAe5epY=", // sonner
+	"sha256-PlumsSlvJ7vvWzjqibGAYKq92O3y/4JTxWWsWJvyUYA=", // @tiptap/core
+}
+
 // spaFS returns the SPA's build output: Config.WebAppForTest when a test
 // injected one, else webapp.FS().
 func (s *server) spaFS() fs.FS {
@@ -64,6 +74,7 @@ func (s *server) serveSPAShell(w http.ResponseWriter, outcome string) {
 		return
 	}
 	s.setWebHeaders(w)
+	w.Header().Set("Content-Security-Policy", s.contentSecurityPolicy(spaStyleHashes...))
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
 	w.Write(b)
