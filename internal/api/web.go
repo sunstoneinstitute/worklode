@@ -129,14 +129,21 @@ func (s *server) blobOrigin() string {
 //   - form-action 'self': the two creation forms post to this origin only.
 //
 // default-src 'self' covers the rest (connect, worker, manifest, frame).
-func (s *server) contentSecurityPolicy() string {
+//
+// styleHashes are added to style-src; only the SPA shell passes any
+// (spaStyleHashes).
+func (s *server) contentSecurityPolicy(styleHashes ...string) string {
 	media := selfAnd(s.blobOrigin())
+	styleSrc := "style-src 'self'"
+	for _, h := range styleHashes {
+		styleSrc += " '" + h + "'"
+	}
 	return strings.Join([]string{
 		"default-src 'self'",
 		"img-src " + media,
 		"media-src " + media,
 		"script-src 'self'",
-		"style-src 'self'",
+		styleSrc,
 		"font-src 'self'",
 		"object-src 'none'",
 		"base-uri 'none'",

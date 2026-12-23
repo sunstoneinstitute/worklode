@@ -1,8 +1,12 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -42,6 +46,53 @@ func TestSPAShellAndAssets(t *testing.T) {
 	rec = get("/assets/app.css")
 	if ct := rec.Header().Get("Content-Type"); rec.Code != 200 || !strings.HasPrefix(ct, "text/css") {
 		t.Fatalf("cockpit asset: %d %q", rec.Code, ct)
+	}
+}
+
+// TestSPAStyleHashesMatchApp checks spaStyleHashes against the checked-in
+// web/app/src/style-hashes.json, which a Vitest test checks against the
+// stylesheets the libraries inject.
+func TestSPAStyleHashesMatchApp(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "web", "app", "src", "style-hashes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fromApp []string
+	if err := json.Unmarshal(raw, &fromApp); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(fromApp, spaStyleHashes) {
+		t.Fatalf("web/app/src/style-hashes.json = %v, spaStyleHashes = %v: change both", fromApp, spaStyleHashes)
+	}
+}
+
+// TestSPAStylePolicy checks the shell's policy is the cockpit's plus
+// spaStyleHashes, and the cockpit's names no hash (WL-REQ-1304).
+func TestSPAStylePolicy(t *testing.T) {
+	h, _, err := NewServer(store.OpenTestStore(t), Config{WebOpen: true, WebAppForTest: fstest.MapFS{
+		"index.html": {Data: []byte("<div id=root></div>")},
+	}})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	policy := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d", path, rec.Code)
+		}
+		return rec.Header().Get("Content-Security-Policy")
+	}
+	cockpit := policy("/reviews")
+	if !strings.Contains(cockpit, "; style-src 'self'; ") {
+		t.Fatalf("cockpit policy = %q, want style-src 'self' alone", cockpit)
+	}
+	hashes := "'" + strings.Join(spaStyleHashes, "' '") + "'"
+	want := strings.Replace(cockpit, "style-src 'self'", "style-src 'self' "+hashes, 1)
+	for _, path := range []string{"/projects", "/projects/web/spec/89/edit"} {
+		if got := policy(path); got != want {
+			t.Errorf("%s policy = %q, want %q", path, got, want)
+		}
 	}
 }
 
