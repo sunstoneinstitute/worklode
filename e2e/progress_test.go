@@ -18,6 +18,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/oidc/oidctest"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -382,4 +383,149 @@ func progressSpecByRef(t *testing.T, p model.ProjectProgress, ref string) model.
 	}
 	t.Fatalf("progress reading has no spec %s: %+v", ref, p.Groups)
 	return model.ProgressSpec{}
+}
+
+// TestSpecProgressPerSubject drives WL-REQ-1963 and WL-REQ-1962 over public
+// surfaces only: a plan minted over the API, a PR opened on one of its tasks
+// by a signed delivery, and an approval on that PR required of ada. Reading
+// GET /api/v1/docs/{id}/progress, ada sees the PR's task as her turn and bob
+// does not, the other task is idle for both, and ada's Progress page shows
+// the counts. The stack runs behind a fake issuer because the page reads as
+// its session's actor, and an open instance has no session.
+func TestSpecProgressPerSubject(t *testing.T) {
+	ctx := context.Background()
+
+	st := store.OpenTestStore(t)
+	iss := oidctest.NewIssuer(t)
+	handler, _, err := api.NewServer(st, api.Config{
+		BootstrapToken:      bootstrapToken,
+		GitHubWebhookSecret: githubSecret,
+		OIDCIssuer:          iss.URL(),
+		OIDCClientID:        iss.ClientID,
+		PublicURL:           "http://localhost:8080",
+		SessionSecret:       "e2e-session-secret",
+	})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	admin := cli.NewClient(cli.Config{ServerURL: srv.URL, Token: bootstrapToken})
+	if _, _, err := admin.CreateProject(ctx, model.CreateProjectInput{
+		ID: "turns", Name: "Turns", Key: "TRN",
+	}); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	if _, _, err := admin.AddRepo(ctx, "turns", repo, ""); err != nil {
+		t.Fatalf("add repo: %v", err)
+	}
+
+	// ada and bob exist because they logged in; each also gets a token for
+	// the API read.
+	sessions := map[string]string{}
+	clients := map[string]*cli.Client{}
+	for _, who := range []string{"ada", "bob"} {
+		sessions[who] = webSession(t, srv.URL, iss, who)
+		tok, _, err := admin.CreateToken(ctx, who, "e2e spec progress", nil)
+		if err != nil {
+			t.Fatalf("create token for %s: %v", who, err)
+		}
+		clients[who] = cli.NewClient(cli.Config{ServerURL: srv.URL, Token: tok.Token})
+	}
+
+	// 1. A spec, a plan covering it, and the plan's two minted tasks.
+	spec, _, err := admin.CreateDoc(ctx, model.CreateDocInput{
+		Project: "turns", Kind: "spec", Number: 1, Slug: "001-widget",
+		Body: progressSpecBodyE2E,
+	})
+	if err != nil {
+		t.Fatalf("create spec: %v", err)
+	}
+	plan, _, err := admin.CreateDoc(ctx, model.CreateDocInput{
+		Project: "turns", Kind: "plan", Slug: "001-widget-plan",
+		Body: progressPlanBodyE2E,
+	})
+	if err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	accepted, _, err := admin.AcceptDoc(ctx, plan.ID)
+	if err != nil {
+		t.Fatalf("accept plan: %v", err)
+	}
+	if len(accepted.Tasks) != 2 {
+		t.Fatalf("plan minted %d tasks, want 2: %+v", len(accepted.Tasks), accepted.Tasks)
+	}
+	prTask, otherTask := accepted.Tasks[0], accepted.Tasks[1]
+
+	// 2. A PR on the first task, correlated by its branch, and an approval on
+	// that PR required of ada.
+	const prNumber = 9
+	deliverGitHub(t, srv.URL, "pull_request", "e2e-spec-progress-pr", map[string]any{
+		"action":     "opened",
+		"repository": map[string]any{"full_name": repo},
+		"pull_request": map[string]any{
+			"number":     prNumber,
+			"title":      "Build the widget",
+			"state":      "open",
+			"html_url":   fmt.Sprintf("https://github.com/%s/pull/%d", repo, prNumber),
+			"created_at": "2026-12-24T10:00:00Z",
+			"head":       map[string]any{"ref": prTask.ID + "-build-the-widget", "sha": headSHA},
+			"user":       map[string]any{"login": "author-ann"},
+		},
+	})
+	if _, _, err := admin.RequireApproval(ctx, model.RequireApprovalInput{
+		EntityKind: "pr", EntityID: fmt.Sprintf("%s#%d", repo, prNumber), Actor: "ada",
+	}); err != nil {
+		t.Fatalf("require approval of ada: %v", err)
+	}
+
+	// 3. The read as ada, polled against the commit horizon the way
+	// pollProgressFragment is, then as bob.
+	stalls := func(who string) map[string]string {
+		sp, _, err := clients[who].SpecProgress(ctx, spec.ID)
+		if err != nil {
+			t.Fatalf("GET /api/v1/docs/%d/progress as %s: %v", spec.ID, who, err)
+		}
+		out := map[string]string{}
+		for _, p := range sp.Plans {
+			for _, task := range p.Tasks {
+				out[task.ID] = task.Stall
+			}
+		}
+		return out
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	ada := stalls("ada")
+	for ada[prTask.ID] != "your_turn" {
+		if time.Now().After(deadline) {
+			t.Fatalf("ada's stall for %s never became your_turn after 20s: %v", prTask.ID, ada)
+		}
+		time.Sleep(20 * time.Millisecond)
+		ada = stalls("ada")
+	}
+	if ada[otherTask.ID] != "idle" {
+		t.Fatalf("ada's stall for %s = %q, want idle", otherTask.ID, ada[otherTask.ID])
+	}
+	bob := stalls("bob")
+	if got := bob[prTask.ID]; got == "your_turn" || got == "" {
+		t.Fatalf("bob's stall for %s = %q, want an open reason other than your_turn", prTask.ID, got)
+	}
+	if bob[otherTask.ID] != "idle" {
+		t.Fatalf("bob's stall for %s = %q, want idle", otherTask.ID, bob[otherTask.ID])
+	}
+
+	// 4. ada's Progress page shows the counts on the spec's row.
+	status, body := getPageAs(t, srv.URL+"/projects/turns/progress", sessions["ada"])
+	if status != 200 {
+		t.Fatalf("GET /projects/turns/progress as ada status = %d", status)
+	}
+	for _, want := range []string{
+		`<span class="stall stall-your_turn">1 your turn</span>`,
+		`<span class="stall stall-idle">1 idle</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("ada's progress page missing %q:\n%s", want, body)
+		}
+	}
 }
