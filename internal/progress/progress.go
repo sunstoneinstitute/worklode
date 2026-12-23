@@ -295,9 +295,11 @@ func Derive(in Input) model.ProjectProgress {
 
 		var specPlans []model.ProgressPlan
 		var openPlans, draftPlans, noRecordPlans []string
+		var specTasks []Task
 		openTasks := 0
 		for _, d := range docs {
 			pi := plans[d]
+			specTasks = append(specTasks, pi.Tasks...)
 			specPlans = append(specPlans, model.ProgressPlan{
 				Doc: pi.Doc, Ref: pi.Ref, Title: pi.Title, Status: pi.Status,
 				Owner: pi.Owner,
@@ -324,6 +326,7 @@ func Derive(in Input) model.ProjectProgress {
 			Next:         nextAct(openTasks, openPlans, draftPlans, unplannedCount, noRecordPlans),
 			Sections:     sections,
 			Plans:        specPlans,
+			Counts:       StallCounts(specTasks, 0, 0),
 		})
 	}
 

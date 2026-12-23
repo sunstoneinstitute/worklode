@@ -792,6 +792,14 @@ form.def select,form.def button{min-height:24px}
 .prog-row .ref a{font-weight:600}
 .prog-row .strip{display:flex;flex-wrap:wrap;gap:2px}
 .prog-row .act{display:flex;gap:6px;justify-self:end}
+/* A row's open tasks per stall reason, under its next act, in WL-REQ-1962's
+ * colours: blue your turn, red failing and idle, grey blocked, yellow machine
+ * and working. */
+.prog-row .stalls{display:block}
+.stall-your_turn{color:var(--ev-user)}
+.stall-failing,.stall-idle{color:var(--crit)}
+.stall-blocked{color:var(--ink-3)}
+.stall-machine,.stall-working{color:var(--ev-rec)}
 @media(max-width:880px){.prog-row{grid-template-columns:minmax(0,1fr)}}
 
 /* The expanded row (WL-REQ-1336). Every detail block is rendered; the row's "open"

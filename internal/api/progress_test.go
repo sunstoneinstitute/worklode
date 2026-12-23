@@ -2,12 +2,14 @@ package api_test
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -458,4 +460,68 @@ func between(t *testing.T, body, open, close string) string {
 		t.Fatalf("markup %q has no closing %q", open, close)
 	}
 	return rest[:j]
+}
+
+// TestProgressRowReasonCounts is WL-REQ-1962 on the page: a signed-in reader
+// sees, after a spec row's next act, its open tasks counted per reason in the
+// rule's order. One task waits on the reader's decision (your turn), the
+// other has nobody on it (idle). A spec with no open task shows no counts.
+func TestProgressRowReasonCounts(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+	token := seedActor(t, st, "carol", "human", "Carol", true)
+	createProject(t, st, "proj")
+	createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "spec", Number: 66, Slug: "066-progress", Body: progressSpecBody,
+	})
+	createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "spec", Number: 67, Slug: "067-unplanned", Body: progressSpecBody,
+	})
+	plan := createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "plan", Slug: "066-progress-plan", Body: progressPlanBody,
+	})
+	tasks := acceptPlanViaAPI(t, h, token, plan.ID)
+
+	session := sessionFor(t, h, iss, map[string]any{
+		"preferred_username": "dana", "name": "Dana", "groups": []string{"user"},
+	})
+	if rr := doReq(t, h, "POST", "/api/v1/projects/proj/participants", token,
+		map[string]any{"actor": "dana", "role": "editor"}); rr.Code != http.StatusCreated {
+		t.Fatalf("add crew status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/"+tasks[1]+"/assign", token,
+		map[string]any{"assignee": "dana"}); rr.Code != http.StatusOK {
+		t.Fatalf("assign status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/"+tasks[1]+"/decisions", token,
+		poseBody("way", "yes_no")); rr.Code != http.StatusCreated {
+		t.Fatalf("pose decision status = %d, body %s", rr.Code, rr.Body.String())
+	}
+
+	req := httptest.NewRequest("GET", "/projects/proj/progress", nil)
+	req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET progress page = %d, body %s", rr.Code, rr.Body.String())
+	}
+	body := rr.Body.String()
+	text := func(markup string) string {
+		return html.UnescapeString(strings.Join(strings.Fields(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(markup, " ")), " "))
+	}
+
+	next := between(t, body, `aria-controls="d-WL-SPEC-66">`, `<div class="act">`)
+	if got, want := text(between(t, next, `<div class="next muted small">`, "</div>")), " 1 your turn · 1 idle"; !strings.HasSuffix(got, want) {
+		t.Errorf("WL-SPEC-66 next act = %q, want it to end %q", got, want)
+	}
+	for _, want := range []string{`class="stall stall-your_turn"`, `class="stall stall-idle"`} {
+		if !strings.Contains(next, want) {
+			t.Errorf("WL-SPEC-66 row has no %s: %s", want, next)
+		}
+	}
+
+	other := between(t, body, `aria-controls="d-WL-SPEC-67">`, `<div class="act">`)
+	if strings.Contains(other, "stall") {
+		t.Errorf("WL-SPEC-67 has no open task but shows counts: %s", other)
+	}
 }
