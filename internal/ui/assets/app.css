@@ -1279,6 +1279,9 @@ nav.local a .cnt {
   justify-self: end;
   text-align: right;
 }
+form.def select,form.def button {
+  min-height: 24px;
+}
 .rowform .btn {
   width: auto;
   padding: 6px 10px;
@@ -2986,6 +2989,7 @@ details.card[open] > summary.hd::before {
 }
 .pq-all summary {
   cursor: pointer;
+  min-height: 24px;
   font-size: 0.9375rem;
   color: var(--ink-2);
 }
