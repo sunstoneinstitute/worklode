@@ -339,6 +339,13 @@ func TestFanoutOverflowClosesSlowConnection(t *testing.T) {
 	var last int64
 	for i := range streamConnBuffer + streamPageSize + 50 {
 		last = recordFanoutEvent(t, s.st, fmt.Sprintf("overflow-%d", i))
+		// Never let more than half a buffer wait for the others: a reader that
+		// falls behind hands out whole pages, and two of them overflow anyone.
+		if i%(streamConnBuffer/2) == 0 {
+			for _, c := range others {
+				c.await(t, fmt.Sprintf("id: %d", last))
+			}
+		}
 	}
 
 	select {
