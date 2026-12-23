@@ -172,6 +172,22 @@ test("Link saves as its stored spelling", async () => {
   expect(rule().body).toContain("[v1 text](https://example.org)")
 })
 
+test("Cmd+K with text selected opens the editor's link form, not the jump box (WL-REQ-1246)", async () => {
+  await open()
+  await selectAll()
+  await userEvent.keyboard("{Control>}k{/Control}")
+  expect(await screen.findByPlaceholderText("Edit URL")).toBeInTheDocument()
+  expect(screen.queryByRole("dialog", { name: "Jump to a reference" })).not.toBeInTheDocument()
+})
+
+test("Cmd+K with only a caret opens the jump box (WL-REQ-1246)", async () => {
+  await open()
+  await userEvent.click(await body())
+  await userEvent.keyboard("{Control>}k{/Control}")
+  expect(screen.getByRole("dialog", { name: "Jump to a reference" })).toBeInTheDocument()
+  document.querySelector("dialog")!.close()
+})
+
 test("Apply in the Link dialog of a task form links the text and leaves the form alone", async () => {
   layOut(1000)
   const assign = vi.spyOn(browser, "assign").mockImplementation(() => {})

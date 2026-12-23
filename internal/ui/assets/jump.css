@@ -11,6 +11,8 @@
   border-radius: 8px;
   background: var(--surface, var(--popover));
   color: var(--ink, var(--popover-foreground));
+  /* The SPA's own modals turn pointer events off on <body> */
+  pointer-events: auto;
 }
 .jump::backdrop {
   background: rgb(0 0 0 / 0.4);

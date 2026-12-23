@@ -40,18 +40,20 @@ export default defineConfig(({ mode }) => {
       // No data: URIs: the server's CSP allows fonts and images from 'self' only
       assetsInlineLimit: 0,
     },
-    // With the mock API off, every path except Vite's own and the SPA's routes
-    // goes to the Go server, so links into the templ cockpit work too
-    server: mocksOff
-      ? {
-          proxy: {
+    server: {
+      // The jump box lives outside this package, with the templ cockpit's assets
+      fs: { allow: ['.', '../../internal/ui/assets'] },
+      // With the mock API off, every path except Vite's own and the SPA's routes
+      // goes to the Go server, so links into the templ cockpit work too
+      proxy: mocksOff
+        ? {
             '/': {
               target: env.VITE_API_TARGET || 'http://localhost:8080',
               bypass: (req) => (keepInVite(req.url ?? '/') ? req.url : undefined),
             },
-          },
-        }
-      : undefined,
+          }
+        : undefined,
+    },
     test: {
       environment: 'jsdom',
       globals: true,
