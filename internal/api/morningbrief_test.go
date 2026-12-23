@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
@@ -332,6 +333,26 @@ func TestAssembleMorningBrief(t *testing.T) {
 				}
 			},
 		},
+		{
+			// withheld-only: every examined event was withheld from the
+			// actor, so the view still offers the review that moves the
+			// boundary past them.
+			name: "withheld-only",
+			in: morningBriefInputs{
+				Through:  8,
+				Boundary: 2,
+				Order:    order1,
+				Projects: proj1,
+			},
+			check: func(t *testing.T, got *ui.MorningBriefView) {
+				if got == nil {
+					t.Fatal("got nil, want a non-nil view")
+				}
+				if got.Cutoff != 8 || !got.CanReview {
+					t.Errorf("Cutoff = %d, CanReview = %v, want 8 and true", got.Cutoff, got.CanReview)
+				}
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -341,6 +362,9 @@ func TestAssembleMorningBrief(t *testing.T) {
 		})
 	}
 }
+
+// briefAdmin reads every event (WL-RULE-1918), for the paging tests below.
+var briefAdmin = Subject{ActorID: "root", Roles: []Role{RoleUser, RoleAdmin}, Via: authToken}
 
 // TestBriefEventsSince seeds more events than one store.ListEvents page (200)
 // but fewer than morningBriefEventCap (2000), and checks briefEventsSince
@@ -363,7 +387,7 @@ func TestBriefEventsSince(t *testing.T) {
 		ids = append(ids, id)
 	}
 
-	events, truncated := pollBriefEventsSince(t, ctx, s, 0, n)
+	events, truncated := pollBriefEventsSince(t, ctx, s, briefAdmin, 0, n)
 	if len(events) != n {
 		t.Fatalf("briefEventsSince(0) returned %d events, want %d", len(events), n)
 	}
@@ -380,7 +404,7 @@ func TestBriefEventsSince(t *testing.T) {
 	// already known visible from the poll above, so this read needs no
 	// further polling.
 	mid := events[100].ID
-	tail, truncated, err := s.briefEventsSince(ctx, mid)
+	tail, through, truncated, err := s.briefEventsSince(ctx, briefAdmin, mid)
 	if err != nil {
 		t.Fatalf("briefEventsSince(after=%d): %v", mid, err)
 	}
@@ -390,8 +414,64 @@ func TestBriefEventsSince(t *testing.T) {
 	if want := n - 101; len(tail) != want {
 		t.Fatalf("briefEventsSince(after=%d) returned %d events, want %d", mid, len(tail), want)
 	}
-	if tail[0].ID != events[101].ID {
-		t.Fatalf("tail[0].ID = %d, want %d", tail[0].ID, events[101].ID)
+	if tail[0].ID != events[101].ID || through != ids[n-1] {
+		t.Fatalf("tail[0].ID = %d, through = %d, want %d and %d", tail[0].ID, through, events[101].ID, ids[n-1])
+	}
+}
+
+// TestBriefEventsSinceVisibility is the morning brief's check under event
+// log visibility (WL-RULE-1918): a user's brief leaves out another author's
+// private idea and keeps its own, while through still moves past the one it
+// withheld. An admin's brief holds both.
+func TestBriefEventsSinceVisibility(t *testing.T) {
+	t.Parallel()
+	st := store.OpenTestStore(t)
+	ctx := context.Background()
+	s := &server{st: st}
+	for _, a := range []string{"ann", "bob"} {
+		if err := st.EnsureActor(ctx, a, "human", a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(actor, title string) int64 {
+		t.Helper()
+		idea, err := st.CreateIdea(ctx, actor, model.CreateIdeaInput{Title: model.Markdown(title), Type: "general"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _, err := st.RecordEvent(ctx, "system", t.Name()+"-"+idea.ID, "idea.test",
+			[]byte(`{"idea":"`+idea.ID+`"}`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	own := record("ann", "ann's")
+	other := record("bob", "bob's")
+
+	// Wait until the admin read reaches bob's event: the commit horizon is
+	// then past every event this test recorded.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		all, _, _, err := s.briefEventsSince(ctx, briefAdmin, own-1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(all); n > 0 && all[n-1].ID == other {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("admin brief never reached event %d: %v", other, all)
+		}
+	}
+	events, through, _, err := s.briefEventsSince(ctx, Subject{ActorID: "ann", Roles: []Role{RoleUser}, Via: authSession}, own-1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].ID != own {
+		t.Errorf("user brief events = %v, want only its own idea event %d", events, own)
+	}
+	if through != other {
+		t.Errorf("through = %d, want %d: the withheld event still moves the cutoff", through, other)
 	}
 }
 
@@ -400,12 +480,12 @@ func TestBriefEventsSince(t *testing.T) {
 // briefEventsSince reads through (store.ListEvents's eventHorizon) can be
 // held back by a concurrent transaction elsewhere on the same Postgres
 // instance, same as store.pollListEvents in events_test.go.
-func pollBriefEventsSince(t *testing.T, ctx context.Context, s *server, after int64, want int) (events []store.Event, truncated bool) {
+func pollBriefEventsSince(t *testing.T, ctx context.Context, s *server, sub Subject, after int64, want int) (events []store.Event, truncated bool) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var err error
-		events, truncated, err = s.briefEventsSince(ctx, after)
+		events, _, truncated, err = s.briefEventsSince(ctx, sub, after)
 		if err != nil {
 			t.Fatalf("briefEventsSince: %v", err)
 		}

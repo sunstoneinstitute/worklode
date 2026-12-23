@@ -42,20 +42,20 @@ func newEventTailCmd() *cobra.Command {
 				return err
 			}
 			f := model.EventListParams{Type: typ}
-			if limit != 0 {
-				f.Limit = &limit
-			}
 			if since > 0 {
 				f.Since = time.Now().Add(-since).UTC().Format(time.RFC3339)
 			}
-			resp, raw, err := c.ListEvents(cmd.Context(), f)
+			want := limit
+			if want <= 0 {
+				want = eventTailDefault
+			}
+			resp, err := readEvents(cmd.Context(), c, f, want)
 			if err != nil {
 				return err
 			}
 			if !follow {
 				if jsonOut(cmd) {
-					printRaw(cmd, raw)
-					return nil
+					return printJSON(cmd, resp)
 				}
 				cli.EventTable(cmd.OutOrStdout(), resp.Events)
 				return nil
@@ -65,10 +65,36 @@ func newEventTailCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&typ, "type", "", "filter to this event type")
 	cmd.Flags().DurationVar(&since, "since", 0, "only events received within this duration (e.g. 2h)")
-	cmd.Flags().IntVar(&limit, "limit", 0, "max events returned (default/cap 200)")
+	cmd.Flags().IntVar(&limit, "limit", 0, "max events returned (default 200)")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false,
 		"after printing the backlog, keep the connection open and print events as they arrive (admin only)")
 	return cmd
+}
+
+// eventTailDefault is how many events `lode event tail` prints when --limit
+// is not given: one full page at the server's cap.
+const eventTailDefault = 200
+
+// readEvents pages GET /api/v1/events on next_after (WL-REQ-1921) until it
+// holds want events or the server reports the commit horizon. A page can hold
+// fewer events than asked for while more follow, because the server leaves
+// out the ones the caller may not read (WL-RULE-1918).
+func readEvents(ctx context.Context, c *cli.Client, p model.EventListParams, want int) (model.EventListResponse, error) {
+	out := model.EventListResponse{Events: []model.Event{}}
+	for len(out.Events) < want {
+		n := want - len(out.Events)
+		p.Limit = &n
+		resp, _, err := c.ListEvents(ctx, p)
+		if err != nil {
+			return out, err
+		}
+		out.Events = append(out.Events, resp.Events...)
+		if resp.NextAfter == 0 {
+			break
+		}
+		out.NextAfter, p.After = resp.NextAfter, resp.NextAfter
+	}
+	return out, nil
 }
 
 // followEvents is `tail -f`: print the bounded backlog the one-shot call

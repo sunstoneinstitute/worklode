@@ -304,7 +304,7 @@ func (s *server) homePage(w http.ResponseWriter, r *http.Request) {
 			s.webStoreErr(w, err)
 			return
 		}
-		events, truncated, err := s.briefEventsSince(ctx, boundary)
+		events, through, truncated, err := s.briefEventsSince(ctx, sub, boundary)
 		if err != nil {
 			s.webStoreErr(w, err)
 			return
@@ -350,6 +350,7 @@ func (s *server) homePage(w http.ResponseWriter, r *http.Request) {
 		brief = assembleMorningBrief(morningBriefInputs{
 			Events:        events,
 			Truncated:     truncated,
+			Through:       through,
 			Boundary:      boundary,
 			Order:         order,
 			Projects:      projectsByID,
