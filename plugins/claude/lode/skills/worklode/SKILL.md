@@ -163,6 +163,7 @@ lode doc list --needs-execution    # accepted plans whose minted task set still 
 lode doc show <ref> --json        # body, sections, edges
 lode doc todo <ref> --deps             # one spec's remaining work, recursively
 lode doc progress                       # every spec in the project: how much exists, what moves it next
+lode doc progress <spec> --json         # one spec: plans in blockedBy order, each task's stall reason, counts per reason
 lode doc submit <id>
 lode doc accept <id>
 lode doc transfer <ref> --to <actor>    # owner-gated; move ownership to another actor

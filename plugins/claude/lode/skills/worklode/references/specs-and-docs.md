@@ -235,6 +235,7 @@ lode doc list --needs-execution    # accepted plans whose minted task set still 
 lode doc list --bare-superseded    # withdrawn rules no rule supersedes
 lode doc todo <ref> --deps        # one spec's remaining work, recursively through its dependencies
 lode doc progress                  # the whole project at a glance: each spec's state and next act
+lode doc progress <spec>           # one spec for you: plans, tasks and why each open task is not landed
 ```
 
 `implements` (component → doc section, "this code realises this intent") is
