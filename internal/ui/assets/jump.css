@@ -47,7 +47,7 @@
   background: var(--sunk, var(--muted));
 }
 .jump li[aria-selected="true"] {
-  border-color: var(--control-line, var(--ring));
+  border-color: var(--control-line, var(--muted-foreground));
   background: var(--sunk, var(--muted));
 }
 .jump-ref {
