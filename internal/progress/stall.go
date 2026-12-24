@@ -34,6 +34,21 @@ func StallReason(f PositionFacts, subject string) string {
 	}
 }
 
+// TurnKind is what awaits subject on a your_turn task: "approval" or
+// "decision", approval first when both do. It is "" when neither does.
+func TurnKind(f PositionFacts, subject string) string {
+	switch {
+	case subject == "":
+		return ""
+	case slices.Contains(f.ApprovalFor, subject):
+		return "approval"
+	case slices.Contains(f.DecisionFor, subject):
+		return "decision"
+	default:
+		return ""
+	}
+}
+
 // StallCounts counts tasks per stall reason plus a spec's accept items (draft
 // plans the subject owns) and unplanned sections, in StallOrder. Items with no
 // count are left out (WL-REQ-1962).

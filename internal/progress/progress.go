@@ -88,6 +88,11 @@ type Task struct {
 	Stall string
 	// BlockedBy is the task's first open blocker task id, "" when none.
 	BlockedBy string
+	// Turn is the task's TurnKind for the reading subject, "" unless Stall
+	// is your_turn.
+	Turn string
+	// LeaseHolder is the actor holding a live lease, PRURL the open PR's URL.
+	LeaseHolder, PRURL string
 	// Merge is the open pull request WL-REQ-1785's button acts on, nil when
 	// the task has none. A reader fills it with MergeAct.
 	Merge *model.ProgressMerge
@@ -215,6 +220,7 @@ func Derive(in Input) model.ProjectProgress {
 			cell := model.ProgressTask{
 				ID: t.ID, Title: t.Title, State: t.State,
 				Class: class, Position: t.Position, Merge: t.Merge, Stall: t.Stall,
+				Turn: t.Turn, LeaseHolder: t.LeaseHolder, PRURL: t.PRURL,
 			}
 			if t.Stall == "blocked" {
 				cell.BlockedBy = t.BlockedBy

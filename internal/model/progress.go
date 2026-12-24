@@ -129,8 +129,16 @@ type ProgressTask struct {
 	Stall string `json:"stall,omitempty"`
 	// BlockedBy is the open task blocking it, set only when Stall is blocked.
 	BlockedBy string `json:"blocked_by,omitempty"`
+	// Turn says what awaits the subject when Stall is your_turn: approval or
+	// decision, approval when both do (WL-REQ-1935, WL-REQ-1964).
+	Turn string `json:"turn,omitempty"`
+	// LeaseHolder is the actor holding a live lease on the task, "" when
+	// none (WL-REQ-1934).
+	LeaseHolder string `json:"lease_holder,omitempty"`
 	// PR is the number of the task's open pull request, 0 when it has none.
 	PR int64 `json:"pr,omitempty"`
+	// PRURL is that pull request's URL, "" when it has none (WL-REQ-1964).
+	PRURL string `json:"pr_url,omitempty"`
 	// Merge is the open pull request WL-REQ-1785's button acts on, nil when
 	// the task has none.
 	Merge *ProgressMerge `json:"merge,omitempty"`
