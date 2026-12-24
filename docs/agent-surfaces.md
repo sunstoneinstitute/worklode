@@ -46,6 +46,10 @@ reads (WL-RULE-1941), and runs these commands:
 - `lode status --json`
 - `lode task brief <id> --json`
 
+Its actions menu (WL-REQ-1964) fills the prompt with `/lode:start-agent-loop
+<plan>` and `/lode:next <id>`, and with a request to run `lode doc accept
+<plan>`. Renaming either slash command or that subcommand breaks the menu.
+
 **The command catalog is generated, straight off the cobra tree.**
 `TestCommandReference` (`internal/cmd/commandref_test.go`) re-renders it from
 `rootCmd` and fails the diff if the checked-in file disagrees, so it runs

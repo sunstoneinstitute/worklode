@@ -100,6 +100,19 @@ export type Session = {
 // read in the same order, then the other stalled specs, read with the session.
 export type Focus = { specs: string[]; progress: ProgressSpec[]; others: ProgressSpec[] }
 
+// A ref the pane draws, as its actions menu reads it (WL-REQ-1964). A task
+// carries its plan, PR and blocker; a section line carries every unplanned
+// section of its spec; a spec whether it is pinned.
+export type Entity =
+  | { kind: 'task'; ref: string; plan?: string; pr?: number; blocker?: string }
+  | { kind: 'plan'; ref: string }
+  | { kind: 'section'; ref: string; sections: string[] }
+  | { kind: 'spec'; ref: string; pinned?: boolean }
+  | { kind: 'rule'; ref: string }
+
+// The open actions menu: the entity and its stall reason; none is closed.
+export type Menu = { entity: Entity | null; reason: string }
+
 declare module 'claude-code' {
   interface PluginState {
     // change: the opened rule change and its diff; an empty rule is none.
@@ -109,6 +122,7 @@ declare module 'claude-code' {
       session: Session
       change: { rule: string; diff: string }
       focus: Focus
+      menu: Menu
     }
   }
 }
