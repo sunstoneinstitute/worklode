@@ -195,7 +195,7 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		var matched []store.Event
 		var matchedAttrs []model.EventAttribution
 		for i, e := range events {
-			if (typ == "" || e.Type == typ) && attributedTo(attrs[i], p.Project, p.Task) {
+			if (typ == "" || e.Type == typ) && attrs[i].AttributedTo(p.Project, p.Task) {
 				matched, matchedAttrs = append(matched, e), append(matchedAttrs, attrs[i])
 			}
 		}
@@ -248,33 +248,6 @@ func (s *server) releaseStream(actor string) {
 	if f.open[actor]--; f.open[actor] <= 0 {
 		delete(f.open, actor)
 	}
-}
-
-// attributedTo applies the stream's project and task filters to one event's
-// attribution (WL-REQ-1917). An event that names several tasks matches when
-// any of them does.
-func attributedTo(a model.EventAttribution, project, task string) bool {
-	tasks := a.Tasks
-	if len(tasks) == 0 && a.Kind == model.EventEntityTask {
-		tasks = []model.EventTask{{ID: a.ID, Project: a.Project}}
-	}
-	if task != "" {
-		for _, t := range tasks {
-			if t.ID == task && (project == "" || t.Project == project) {
-				return true
-			}
-		}
-		return false
-	}
-	if project == "" || a.Project == project {
-		return true
-	}
-	for _, t := range tasks {
-		if t.Project == project {
-			return true
-		}
-	}
-	return false
 }
 
 // streamConnBuffer is the events one connection may have waiting before the

@@ -24,7 +24,7 @@ const morningBriefEventCap = 2000
 // after when none was, so reviewing the brief moves the boundary past the
 // events it withheld. truncated reports more events behind through.
 func (s *server) briefEventsSince(ctx context.Context, sub Subject, after int64) (events []store.Event, through int64, truncated bool, err error) {
-	events, through, err = s.visibleEventPage(ctx, sub, store.EventFilter{After: after}, morningBriefEventCap, morningBriefEventCap)
+	events, _, through, err = s.visibleEventPage(ctx, sub, store.EventFilter{After: after}, morningBriefEventCap, morningBriefEventCap)
 	if err != nil {
 		return nil, 0, false, err
 	}

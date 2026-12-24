@@ -8,10 +8,12 @@ specs, plans, docs, or other prose in this repo.
 ## What this is
 
 Worklode is Sunstone's org-wide work tracker and coordination layer for
-multi-agent, multi-repo work. It builds seven Go executables from one module
+multi-agent, multi-repo work. It builds eight Go executables from one module
 (WL-REQ-15): `lode` (CLI), `lode-hook` and `lode-statusline` (short-lived agent
-hot paths), `lode-server`, `lode-watch`, `lode-migrate` (operator side), and
-`lode-gate-check` (CI's spec gate, never shipped), backed by Postgres with an append-only event log for provenance. The old
+hot paths), `lode-eventbus` (the local event bus, WL-REQ-1922), `lode-server`,
+`lode-watch`, `lode-migrate` (operator side), and `lode-gate-check` (CI's spec
+gate, never shipped), backed by Postgres with an append-only event log for
+provenance. The old
 subcommand shims (hook, statusline, serve, watch, migrate) were removed
 after the first split release shipped (WL-REQ-18, WL-319).
 
@@ -102,10 +104,10 @@ shares one build cache instead of recompiling the world per worktree:
 
 ```bash
 make build      # go build -trimpath -o bin/lode ./cmd/lode
-make build-user # the three end-user binaries: lode, lode-hook, lode-statusline
-make build-all  # all seven executables
-make bin/lode-server   # one executable, by name: bin/<any of the seven>
-make install    # build and install the three end-user binaries to /usr/local/bin
+make build-user # the four end-user binaries: lode, lode-hook, lode-statusline, lode-eventbus
+make build-all  # all eight executables
+make bin/lode-server   # one executable, by name: bin/<any of the eight>
+make install    # build and install the four end-user binaries to /usr/local/bin
 make test       # go test -trimpath -race -count=1 ./...
 make test-e2e   # e2e suite (build tag required, TEST_POSTGRES_DSN reachable)
 make test-scripts # the tests scripts/ keeps for its own tooling; CI's lint job runs this
@@ -114,7 +116,8 @@ make vet        # go vet ./...
 
 `lode-hook` and `lode-statusline` run on every agent lifecycle event, so their
 transitive imports are a guarded boundary: no Cobra, Goldmark, `internal/api`,
-`internal/store`, Prometheus, or Kubernetes.
+`internal/store`, Prometheus, or Kubernetes. `lode-eventbus` is held to the
+same boundary.
 `internal/disttest/deps_test.go` fails the build when one creeps back.
 
 For anything a Makefile target doesn't cover — a single test, one package —
