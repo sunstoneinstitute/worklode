@@ -147,6 +147,10 @@ func followEvents(cmd *cobra.Command, bus cli.EventBus, sub model.EventBusSubscr
 	// so a supervisor can restart the follow with --after.
 	case errors.Is(err, cli.ErrEventBusClosed) && last != nil:
 		return fmt.Errorf("%w; last event id %d, resume with --after %d", err, *last, *last)
+	// Events may have been missed, and with none delivered there is no id to
+	// name: the caller must pick one.
+	case errors.Is(err, cli.ErrEventBusClosed):
+		return fmt.Errorf("%w; restart with --after <id of the last event you have>", err)
 	}
 	return err
 }
