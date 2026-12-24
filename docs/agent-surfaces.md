@@ -68,6 +68,16 @@ PR number and blocker, and the count per reason, from `GET
 `references/specs-and-docs.md` name it. Without a spec it prints the whole
 project, as before.
 
+**`lode event tail --follow` (WL-REQ-1920)** reads through the local event bus
+`lode-eventbus` (WL-REQ-1922), starting it when none answers. `--type`,
+`--project`, `--task` and `--after <event id>` narrow what the bus sends.
+Without `--after` it prints only new events. It refuses `--since` and `--limit`.
+`--json` prints NDJSON: one event with its `attribution` per line. When the bus
+closes the connection the command exits non-zero, and its stderr names the last
+event id it delivered, so a supervisor restarts it with `--after <id>`.
+`--project` and `--task` need `--follow`. The `worklode` skill's
+`references/entities-and-edges.md` names the command.
+
 **The agent host scripts are instructions by another route.** `supervisor.sh`
 does not merely invoke `lode`: it reads
 `plugins/claude/lode/skills/start-agent-loop/SKILL.md`, strips its frontmatter,

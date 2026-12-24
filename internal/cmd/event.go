@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/sunstoneinstitute/worklode/internal/buildinfo"
 	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -28,20 +29,39 @@ func newEventCmd() *cobra.Command {
 func init() { rootCmd.AddCommand(newEventCmd()) }
 
 func newEventTailCmd() *cobra.Command {
-	var typ string
+	var typ, project, task string
 	var since time.Duration
 	var limit int
+	var after int64
 	var follow bool
 	cmd := &cobra.Command{
 		Use:   "tail",
 		Short: "List recent events, newest last (--follow to keep watching)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := newAPIClient()
+			c, cfg, err := newAPIClientWithConfig()
 			if err != nil {
 				return err
 			}
-			f := model.EventListParams{Type: typ}
+			if follow {
+				if since > 0 || limit > 0 {
+					return errors.New("--since and --limit bound the one-shot read; use --after to replay with --follow")
+				}
+				sock, err := cli.EventBusSocket(cfg.ServerURL)
+				if err != nil {
+					return err
+				}
+				sub := model.EventBusSubscription{Type: typ, Project: project, Task: task}
+				if cmd.Flags().Changed("after") {
+					sub.After = &after
+				}
+				bus := cli.EventBus{Socket: sock, Release: buildinfo.Version, Start: cli.StartEventBus}
+				return followEvents(cmd, bus, sub)
+			}
+			if project != "" || task != "" {
+				return errors.New("--project and --task narrow --follow only")
+			}
+			f := model.EventListParams{Type: typ, After: after}
 			if since > 0 {
 				f.Since = time.Now().Add(-since).UTC().Format(time.RFC3339)
 			}
@@ -53,21 +73,21 @@ func newEventTailCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if !follow {
-				if jsonOut(cmd) {
-					return printJSON(cmd, resp)
-				}
-				cli.EventTable(cmd.OutOrStdout(), resp.Events)
-				return nil
+			if jsonOut(cmd) {
+				return printJSON(cmd, resp)
 			}
-			return followEvents(cmd, c, typ, resp.Events)
+			cli.EventTable(cmd.OutOrStdout(), resp.Events)
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&typ, "type", "", "filter to this event type")
-	cmd.Flags().DurationVar(&since, "since", 0, "only events received within this duration (e.g. 2h)")
-	cmd.Flags().IntVar(&limit, "limit", 0, "max events returned (default 200)")
+	cmd.Flags().DurationVar(&since, "since", 0, "only events received within this duration (e.g. 2h); not with --follow")
+	cmd.Flags().IntVar(&limit, "limit", 0, "max events returned (default 200); not with --follow")
+	cmd.Flags().Int64Var(&after, "after", 0, "only events after this event id; with --follow, replay them first")
+	cmd.Flags().StringVar(&project, "project", "", "with --follow, only this project's events")
+	cmd.Flags().StringVar(&task, "task", "", "with --follow, only this task's events")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false,
-		"after printing the backlog, keep the connection open and print events as they arrive")
+		"keep watching through the local event bus, printing events as they arrive")
 	return cmd
 }
 
@@ -97,48 +117,36 @@ func readEvents(ctx context.Context, c *cli.Client, p model.EventListParams, wan
 	return out, nil
 }
 
-// followEvents is `tail -f`: print the bounded backlog the one-shot call
-// already fetched, then stream from the last id printed. Handing the stream
-// its own cursor is what closes the gap — the server's own default would
-// start at the head it sees now, which is not necessarily where this page
-// ended, and events landing in between would be lost.
-func followEvents(cmd *cobra.Command, c *cli.Client, typ string, backlog []model.Event) error {
+// followEvents is `lode event tail --follow` (WL-REQ-1920): it subscribes to
+// the local event bus with sub and prints each event it sends, as a row or,
+// under --json, as NDJSON of the event and its attribution.
+func followEvents(cmd *cobra.Command, bus cli.EventBus, sub model.EventBusSubscription) error {
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	out := cmd.OutOrStdout()
-	asJSON := jsonOut(cmd)
 	enc := json.NewEncoder(out)
-
-	// NDJSON under --json: a stream has no closing bracket, so one object per
-	// line is the only form a reader can consume incrementally.
-	emit := func(e model.Event) error { cli.EventStreamRow(out, e); return nil }
-	if asJSON {
-		emit = func(e model.Event) error { return enc.Encode(e) }
-	} else {
+	asJSON := jsonOut(cmd)
+	if !asJSON {
 		cli.EventStreamHeader(out)
 	}
-
-	var after int64
-	for _, e := range backlog {
-		if err := emit(e); err != nil {
-			return err
+	last := sub.After
+	err := bus.Follow(ctx, sub, func(f model.EventStreamFrame) error {
+		last = &f.ID
+		if asJSON {
+			return enc.Encode(f)
 		}
-		after = e.ID
-	}
-
-	err := c.StreamEvents(ctx, model.EventStreamParams{Type: typ, After: after},
-		func(f model.EventStreamFrame) error { return emit(f.Event) })
+		cli.EventStreamRow(out, f.Event)
+		return nil
+	})
 	switch {
 	// Ctrl-C is how a follow ends, so it is a success.
 	case errors.Is(err, context.Canceled) && ctx.Err() != nil:
 		return nil
-	// The server closing the connection is not. Reconnecting is not
-	// implemented yet, so the follow is over and the user's view of the log
-	// has quietly stopped advancing — say so rather than exit 0 as if they
-	// had pressed Ctrl-C.
-	case errors.Is(err, cli.ErrStreamEnded):
-		return fmt.Errorf("%w: reconnect is not implemented yet — rerun to resume", err)
+	// The bus closing the connection is not: name the last event delivered
+	// so a supervisor can restart the follow with --after.
+	case errors.Is(err, cli.ErrEventBusClosed) && last != nil:
+		return fmt.Errorf("%w; last event id %d, resume with --after %d", err, *last, *last)
 	}
 	return err
 }

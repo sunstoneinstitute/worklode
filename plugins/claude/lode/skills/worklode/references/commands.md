@@ -108,7 +108,7 @@ Flags: --from, --to
   Flags: --to
 - `lode event subscribers` — Show subscriber offsets, lag, and lock holder
 - `lode event tail` — List recent events, newest last (--follow to keep watching)
-  Flags: --follow, --limit, --since, --type
+  Flags: --after, --follow, --limit, --project, --since, --task, --type
 
 ## `lode gate` — The design authority gate
 
