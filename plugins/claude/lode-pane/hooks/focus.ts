@@ -7,7 +7,7 @@ import { json, run } from './session'
 // The pane's focus (WL-REQ-1934): the specs the session works on, and the
 // project's other stalled specs.
 
-export const focus = atom({ plugin: 'lode-pane', key: 'focus' } as const, { specs: [], others: [] } as Focus)
+export const focus = atom({ plugin: 'lode-pane', key: 'focus' } as const, { specs: [], progress: [], others: [] } as Focus)
 
 /** What the lode reads printed, as focusSpecs takes it. */
 export type FocusInput = {
@@ -109,7 +109,7 @@ async function readJSON($: EngineInterface, cwd: string, argv: string[]) {
 // overwrites a newer one.
 let latest = 0
 
-/** Reads what the focus needs for the session, and stores the focus and the other specs. */
+/** Reads what the focus needs for the session, and stores the focus, each focus spec's read and the other specs. */
 export async function readFocus($: EngineInterface, s: Session): Promise<void> {
   const mine = ++latest
   const planDoc = s.brief?.task.plan_doc
@@ -128,6 +128,7 @@ export async function readFocus($: EngineInterface, s: Session): Promise<void> {
     progress,
     actor: s.status?.actor ?? '',
   })
+  const reads = await Promise.all(specs.map(r => readJSON($, s.cwd, ['lode', 'doc', 'progress', r, '--json'])))
   if (mine !== latest) return
-  await update($, focus, () => ({ specs, others: otherSpecs(progress, specs) }))
+  await update($, focus, () => ({ specs, progress: reads.filter(Boolean), others: otherSpecs(progress, specs) }))
 }

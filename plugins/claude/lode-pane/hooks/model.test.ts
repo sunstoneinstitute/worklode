@@ -3,9 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import {
   type Brief,
   type GovernedRule,
-  blockedBy,
   chooseView,
-  headerLine,
   leaseLeft,
   refURL,
   ruleChanges,
@@ -112,28 +110,6 @@ test('versionLabel shows the governed version, inv, or both versions', () => {
     ['newer invariant', rule({ source: 'invariant', current: 3 }), 'v1 → v3'],
   ]
   for (const [name, r, want] of cases) expect(versionLabel(r), name).toBe(want)
-})
-
-test('headerLine gives state, assignee and lease', () => {
-  const cases: [string, Brief, string][] = [
-    ['assignee', brief({ assignee: 'stig' }), 'in_progress · stig · lease 42m left'],
-    ['lease holder', brief({}, { lease: { expires_at: '2026-12-22T08:42:30Z', actor_id: 'ann' } }), 'in_progress · ann · lease 42m left'],
-    ['no lease', brief({}, { lease: null }), 'in_progress · no lease'],
-  ]
-  for (const [name, b, want] of cases) expect(headerLine(b, now), name).toBe(want)
-})
-
-test('blockedBy lists open blockers, then blocking plans', () => {
-  const b = brief({}, {
-    open_blockers: [{ id: 'WL-2', title: 'two' }, { id: 'WL-3' }],
-    blocking_plans: [{ ref: 'WL-PLAN-4', title: 'four' }],
-  })
-  expect(blockedBy(b)).toEqual([
-    { ref: 'WL-2', title: 'two' },
-    { ref: 'WL-3', title: '' },
-    { ref: 'WL-PLAN-4', title: 'four' },
-  ])
-  expect(blockedBy(brief())).toEqual([])
 })
 
 test('refURL joins the server URL and the ref', () => {

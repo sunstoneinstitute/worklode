@@ -39,9 +39,9 @@ reads (WL-RULE-1941), and runs these commands:
 - `git rev-parse --verify <branch>`
 - `lode diff <rule> --from <version> --to <version>`
 - `lode doc progress --json`
+- `lode doc progress <spec> --json`
 - `lode doc show <plan> --json`
 - `lode project list --json`
-- `lode show <rule> --inline`
 - `lode show <rule> --json`
 - `lode status --json`
 - `lode task brief <id> --json`
