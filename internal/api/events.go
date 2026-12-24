@@ -103,12 +103,12 @@ func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 		limit = min(*p.Limit, store.MaxEventListLimit)
 	}
 
-	out, next, err := s.visibleEventPage(r.Context(), subjectFrom(r), f, limit, eventScanFactor*limit)
+	out, attrs, next, err := s.visibleEventPage(r.Context(), subjectFrom(r), f, limit, eventScanFactor*limit)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
-	resp := model.EventListResponse{Events: make([]model.Event, 0, len(out)), NextAfter: next}
+	resp := model.EventListResponse{Events: make([]model.Event, 0, len(out)), Attributions: append([]model.EventAttribution{}, attrs...), NextAfter: next}
 	for _, e := range out {
 		resp.Events = append(resp.Events, toEventJSON(e))
 	}
@@ -116,31 +116,32 @@ func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 // visibleEventPage reads events matching f, from f.After on, and keeps the
-// ones sub may read (visibleEvents) until it holds limit of them, has
-// examined budget events, or reaches the commit horizon. next is the id of
+// ones sub may read (visibleEvents) with their attributions until it holds
+// limit of them, has examined budget events, or reaches the commit horizon.
+// next is the id of
 // the last event examined, 0 when it examined none; an event past the last
 // one kept is not examined, so the next page starts at it.
-func (s *server) visibleEventPage(ctx context.Context, sub Subject, f store.EventFilter, limit, budget int) (out []store.Event, next int64, err error) {
+func (s *server) visibleEventPage(ctx context.Context, sub Subject, f store.EventFilter, limit, budget int) (out []store.Event, outAttrs []model.EventAttribution, next int64, err error) {
 	for budget > 0 && len(out) < limit {
 		f.Limit = min(budget, store.MaxEventListLimit)
 		page, err := s.st.ListEvents(ctx, f)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
 		if len(page) == 0 {
 			break
 		}
 		attrs, err := s.st.AttributeEvents(ctx, page)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
-		shown, _, err := s.visibleEvents(ctx, sub, page, attrs)
+		shown, shownAttrs, err := s.visibleEvents(ctx, sub, page, attrs)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
 		examined := page
 		if room := limit - len(out); len(shown) > room {
-			shown = shown[:room]
+			shown, shownAttrs = shown[:room], shownAttrs[:room]
 			last := shown[room-1].ID
 			for i, e := range page {
 				if e.ID == last {
@@ -149,7 +150,7 @@ func (s *server) visibleEventPage(ctx context.Context, sub Subject, f store.Even
 				}
 			}
 		}
-		out = append(out, shown...)
+		out, outAttrs = append(out, shown...), append(outAttrs, shownAttrs...)
 		next = examined[len(examined)-1].ID
 		budget -= len(examined)
 		f.After = next
@@ -157,7 +158,7 @@ func (s *server) visibleEventPage(ctx context.Context, sub Subject, f store.Even
 			break // short page: reached the horizon
 		}
 	}
-	return out, next, nil
+	return out, outAttrs, next, nil
 }
 
 // listEventSubscribers handles GET /api/v1/event-subscribers. Any

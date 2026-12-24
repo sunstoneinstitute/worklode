@@ -73,7 +73,7 @@ jobs:
           set -euo pipefail
           make build-user
           install -d -m 0755 "$AGENT_ROOT/bin" "$AGENT_ROOT/logs"
-          install -m 0755 bin/lode bin/lode-hook bin/lode-statusline "$AGENT_ROOT/bin/"
+          install -m 0755 bin/lode bin/lode-hook bin/lode-statusline bin/lode-eventbus "$AGENT_ROOT/bin/"
           install -m 0755 \
             .github/agent-host/supervisor.sh \
             .github/agent-host/poke.sh \

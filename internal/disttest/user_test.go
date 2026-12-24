@@ -19,6 +19,7 @@ func TestUserDistributionTemplates(t *testing.T) {
 		{"lode", "./cmd/lode"},
 		{"lode-hook", "./cmd/lode-hook"},
 		{"lode-statusline", "./cmd/lode-statusline"},
+		{"lode-eventbus", "./cmd/lode-eventbus"},
 	} {
 		if !strings.Contains(homebrew, "output: bin/\""+binary.name+"\"), \""+binary.source+"\"") ||
 			!strings.Contains(homebrew, "#{bin}/"+binary.name+" --version") {

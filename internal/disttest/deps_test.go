@@ -11,7 +11,8 @@ import (
 // clear of the command tree, the document renderer, and everything the server
 // and watcher pull in. Nothing else in the build fails when one of these
 // creeps back, hence this guard. lode-gate-check is held to the same bound
-// so CI's spec-gate job keeps building it in seconds.
+// so CI's spec-gate job keeps building it in seconds, and lode-eventbus
+// because it is an HTTP client that a client starts on demand.
 
 const modulePath = "github.com/sunstoneinstitute/worklode"
 
@@ -19,6 +20,7 @@ var hotPathTargets = []string{
 	modulePath + "/cmd/lode-hook",
 	modulePath + "/cmd/lode-statusline",
 	modulePath + "/cmd/lode-gate-check",
+	modulePath + "/cmd/lode-eventbus",
 }
 
 // forbidden reports why dep is not allowed in a hot path, or "" if it is.

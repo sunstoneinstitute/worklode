@@ -20,9 +20,13 @@ type Event struct {
 // limit while more follow. NextAfter is the id of the last event the server
 // examined, the after of the next page; it is absent only when the page
 // examined nothing, having reached the commit horizon (WL-REQ-1921).
+// Attributions[i] is Events[i]'s attribution (WL-REQ-1916), which lets the
+// local event bus apply a subscription's project and task filters to a
+// backfill (WL-REQ-1923).
 type EventListResponse struct {
-	Events    []Event `json:"events"`
-	NextAfter int64   `json:"next_after,omitempty"`
+	Events       []Event            `json:"events"`
+	Attributions []EventAttribution `json:"attributions"`
+	NextAfter    int64              `json:"next_after,omitempty"`
 }
 
 // EventListParams is the query string of GET /api/v1/events. Zero-valued
@@ -63,6 +67,19 @@ type EventStreamParams struct {
 type EventStreamFrame struct {
 	Event
 	Attribution EventAttribution `json:"attribution"`
+}
+
+// EventBusSubscription is the JSON line a client writes to the local event
+// bus socket (WL-REQ-1923). Every filter is optional. After absent means only
+// new events; present, the bus replays the events after it first. Release is
+// the client's build version: a bus of another release exits instead of
+// serving it (WL-REQ-1922), and the client starts a new one.
+type EventBusSubscription struct {
+	Type    string `json:"type,omitempty"`
+	Project string `json:"project,omitempty"`
+	Task    string `json:"task,omitempty"`
+	After   *int64 `json:"after,omitempty"`
+	Release string `json:"release,omitempty"`
 }
 
 // EventSubscriberStatus is the wire form of one event_subscribers row plus
@@ -117,4 +134,32 @@ type EventTask struct {
 	ID      string `json:"id"`
 	Project string `json:"project"`
 	State   string `json:"state"`
+}
+
+// AttributedTo applies the event stream's project and task filters
+// (WL-REQ-1917) to a. The server's stream and the local event bus
+// (WL-REQ-1923) both filter with it. An event that names several tasks
+// matches when any of them does.
+func (a EventAttribution) AttributedTo(project, task string) bool {
+	tasks := a.Tasks
+	if len(tasks) == 0 && a.Kind == EventEntityTask {
+		tasks = []EventTask{{ID: a.ID, Project: a.Project}}
+	}
+	if task != "" {
+		for _, t := range tasks {
+			if t.ID == task && (project == "" || t.Project == project) {
+				return true
+			}
+		}
+		return false
+	}
+	if project == "" || a.Project == project {
+		return true
+	}
+	for _, t := range tasks {
+		if t.Project == project {
+			return true
+		}
+	}
+	return false
 }
