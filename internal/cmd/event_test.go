@@ -5,19 +5,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/sunstoneinstitute/worklode/internal/cli"
+	"github.com/sunstoneinstitute/worklode/internal/localbus"
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // syncBuffer is a bytes.Buffer safe to read from the test while the follow
@@ -37,29 +41,6 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
-}
-
-// pollTailBacklog waits until the events recorded by a test are readable past
-// the cluster-wide commit horizon, the same accommodation as
-// internal/cli's pollClientEvents.
-func pollTailBacklog(t *testing.T, c *cli.Client, typ string, want int) []model.Event {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		resp, _, err := c.ListEvents(context.Background(), model.EventListParams{Type: typ})
-		if err != nil {
-			t.Fatalf("ListEvents: %v", err)
-		}
-		if len(resp.Events) >= want {
-			return resp.Events
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("ListEvents(type=%s): got %d after polling, want %d "+
-				"(commit horizon held back by a concurrent transaction elsewhere on the instance?)",
-				typ, len(resp.Events), want)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 }
 
 // followCmd builds a bare command carrying ctx and the --json flag
@@ -87,105 +68,217 @@ func waitFor(t *testing.T, out *syncBuffer, want string) {
 	}
 }
 
-// TestEventTailFollow covers `lode event tail --follow`: the bounded backlog
-// prints first, the stream resumes from the last id printed so nothing is
-// repeated or missed across the seam, and a cancelled context (Ctrl-C) is a
-// clean exit rather than an error.
-func TestEventTailFollow(t *testing.T) {
-	st, c := lifecycleTestServer(t)
-	recordTailEvent(t, st, "tf-1", "tail.follow")
-	backlog := pollTailBacklog(t, c, "tail.follow", 1)
+// eventBusUpstream is a fake Worklode server for a bus under test: a stream
+// that sends nothing, so every event reaches a client through the bus's
+// backfill from the bounded read, in id order.
+func eventBusUpstream(t *testing.T, frames ...model.EventStreamFrame) string {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/events/stream", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	mux.HandleFunc("GET /api/v1/events", func(w http.ResponseWriter, r *http.Request) {
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		resp := model.EventListResponse{Events: []model.Event{}, Attributions: []model.EventAttribution{}}
+		for _, f := range frames {
+			if f.ID > after {
+				resp.Events = append(resp.Events, f.Event)
+				resp.Attributions = append(resp.Attributions, f.Attribution)
+				resp.NextAfter = f.ID
+			}
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	return ts.URL
+}
 
-	out := &syncBuffer{}
+// busEvent is event id attributed to task in project, or to the project
+// itself when task is empty.
+func busEvent(id int64, project, task string) model.EventStreamFrame {
+	a := model.EventAttribution{Kind: model.EventEntityProject, ID: project, Project: project}
+	if task != "" {
+		a = model.EventAttribution{Kind: model.EventEntityTask, ID: task, Project: project}
+	}
+	return model.EventStreamFrame{
+		Event: model.Event{ID: id, Source: "test", Type: "t.ev", ExternalID: fmt.Sprintf("ext-%d", id),
+			Payload: json.RawMessage(`{}`), ReceivedAt: time.Now().UTC()},
+		Attribution: a,
+	}
+}
+
+// busSocket is a short socket path: a Unix socket path is limited to about
+// 104 bytes, which t.TempDir can exceed on macOS.
+func busSocket(t *testing.T) string {
+	dir, err := os.MkdirTemp("", "eb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return filepath.Join(dir, "lode", "eventbus-test.sock")
+}
+
+// runBus runs a bus of release on sock until the returned stop is called or
+// the test ends. The channel closes when the bus exits.
+func runBus(t *testing.T, upstream, sock, release string) (stop func(), exited <-chan struct{}) {
 	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = localbus.Run(ctx, localbus.Config{
+			Client:  cli.NewClient(cli.Config{ServerURL: upstream, Token: "wl_" + strings.Repeat("a", 40)}),
+			Socket:  sock,
+			Window:  time.Hour,
+			Idle:    time.Minute,
+			Release: release,
+		})
+	}()
+	stop = func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("bus did not stop")
+		}
+	}
+	t.Cleanup(stop)
+	return stop, done
+}
+
+// testEventBus is the client side of a bus of release "v1" on a temporary
+// socket. Its Start runs a bus in-process and counts the starts.
+func testEventBus(t *testing.T, upstream string) (cli.EventBus, *atomic.Int32) {
+	sock := busSocket(t)
+	var starts atomic.Int32
+	return cli.EventBus{Socket: sock, Release: "v1", Start: func() (<-chan struct{}, error) {
+		starts.Add(1)
+		_, exited := runBus(t, upstream, sock, "v1")
+		return exited, nil
+	}}, &starts
+}
+
+// follow runs followEvents in the background and returns its result channel
+// and the cancel that ends it as Ctrl-C would.
+func follow(t *testing.T, bus cli.EventBus, sub model.EventBusSubscription, out *syncBuffer, asJSON bool) (<-chan error, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- followEvents(followCmd(ctx, out, false), c, "tail.follow", backlog) }()
-	defer cancel()
+	go func() { done <- followEvents(followCmd(ctx, out, asJSON), bus, sub) }()
+	return done, cancel
+}
 
-	waitFor(t, out, "tf-1")
-	recordTailEvent(t, st, "tf-2", "tail.follow")
-	waitFor(t, out, "tf-2")
+func afterID(id int64) *int64 { return &id }
 
+// TestEventTailFollowProjectJSON covers `--follow --project <id> --json`:
+// NDJSON, one event and its attribution per line, of that project only.
+func TestEventTailFollowProjectJSON(t *testing.T) {
+	up := eventBusUpstream(t, busEvent(1, "alpha", ""), busEvent(2, "beta", ""), busEvent(3, "alpha", "AL-1"))
+	bus, _ := testEventBus(t, up)
+	out := &syncBuffer{}
+	done, cancel := follow(t, bus, model.EventBusSubscription{Project: "alpha", After: afterID(0)}, out, true)
+
+	waitFor(t, out, "ext-3")
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("followEvents after cancel = %v, want nil (Ctrl-C exits 0)", err)
 	}
-
-	got := out.String()
-	if !strings.Contains(got, "EXTERNAL_ID") {
-		t.Fatalf("follow output has no column header:\n%s", got)
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("NDJSON lines = %d, want 2 (alpha's events only):\n%s", len(lines), out.String())
 	}
-	if n := strings.Count(got, "tf-1"); n != 1 {
-		t.Fatalf("backlog event printed %d times, want once (the stream resumes after it):\n%s", n, got)
+	for i, line := range lines {
+		var f model.EventStreamFrame
+		if err := json.Unmarshal([]byte(line), &f); err != nil {
+			t.Fatalf("line %d is not one JSON event (%v): %s", i, err, line)
+		}
+		if f.Attribution.Project != "alpha" {
+			t.Errorf("line %d attribution project = %q, want alpha", i, f.Attribution.Project)
+		}
 	}
 }
 
-// TestEventTailFollowJSON covers the --json form: NDJSON, one event object
-// per line, because a stream has no closing bracket for an array to have.
-func TestEventTailFollowJSON(t *testing.T) {
-	st, c := lifecycleTestServer(t)
-	recordTailEvent(t, st, "tj-1", "tail.json")
-	backlog := pollTailBacklog(t, c, "tail.json", 1)
-
+// TestEventTailFollowTask covers `--task` narrowing in the table form.
+func TestEventTailFollowTask(t *testing.T) {
+	up := eventBusUpstream(t, busEvent(1, "alpha", "AL-1"), busEvent(2, "alpha", "AL-2"), busEvent(3, "alpha", "AL-1"))
+	bus, _ := testEventBus(t, up)
 	out := &syncBuffer{}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- followEvents(followCmd(ctx, out, true), c, "tail.json", backlog) }()
-	defer cancel()
+	done, cancel := follow(t, bus, model.EventBusSubscription{Task: "AL-1", After: afterID(0)}, out, false)
 
-	waitFor(t, out, "tj-1")
-	recordTailEvent(t, st, "tj-2", "tail.json")
-	waitFor(t, out, "tj-2")
-
+	waitFor(t, out, "ext-3")
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("followEvents after cancel = %v, want nil", err)
 	}
-
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("NDJSON lines = %d, want 2:\n%s", len(lines), out.String())
-	}
-	for i, line := range lines {
-		var e model.Event
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			t.Fatalf("line %d is not one JSON event (%v): %s", i, err, line)
-		}
-		if e.Type != "tail.json" {
-			t.Fatalf("line %d event type = %q, want tail.json", i, e.Type)
-		}
+	got := out.String()
+	if !strings.Contains(got, "EXTERNAL_ID") || !strings.Contains(got, "ext-1") || strings.Contains(got, "ext-2") {
+		t.Fatalf("follow --task AL-1 output, want the header, ext-1 and ext-3, not ext-2:\n%s", got)
 	}
 }
 
-func recordTailEvent(t *testing.T, st *store.Store, extID, typ string) {
-	t.Helper()
-	if _, _, err := st.RecordEvent(context.Background(), "system", extID, typ, nil, nil); err != nil {
-		t.Fatalf("RecordEvent %s: %v", extID, err)
-	}
-}
-
-// TestEventTailFollowServerClose covers the other way a follow ends: the
-// server closes the connection. Ctrl-C exits 0, but this must not — with
-// reconnect deferred, a silent exit 0 would tell the user their view of the
-// log is current when it stopped advancing at the restart.
-func TestEventTailFollowServerClose(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, "id: 1\nevent: t.one\ndata: {\"id\":1,\"type\":\"t.one\"}\n\n")
-	}))
-	t.Cleanup(ts.Close)
-	c := cli.NewClient(cli.Config{ServerURL: ts.URL, Token: "wl_" + strings.Repeat("a", 40)})
-
+// TestEventTailFollowAfter covers `--after` resume: only events after it.
+func TestEventTailFollowAfter(t *testing.T) {
+	up := eventBusUpstream(t, busEvent(1, "alpha", ""), busEvent(2, "alpha", ""), busEvent(3, "alpha", ""))
+	bus, _ := testEventBus(t, up)
 	out := &syncBuffer{}
-	err := followEvents(followCmd(context.Background(), out, false), c, "", nil)
-	if !errors.Is(err, cli.ErrStreamEnded) {
-		t.Fatalf("followEvents on a server-closed stream = %v, want ErrStreamEnded", err)
+	done, cancel := follow(t, bus, model.EventBusSubscription{After: afterID(1)}, out, true)
+
+	waitFor(t, out, "ext-3")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("followEvents after cancel = %v, want nil", err)
 	}
-	if !strings.Contains(err.Error(), "rerun") {
-		t.Errorf("error does not tell the user what to do: %v", err)
+	if got := out.String(); strings.Contains(got, "ext-1") || !strings.Contains(got, "ext-2") {
+		t.Fatalf("follow --after 1, want ext-2 and ext-3 only:\n%s", got)
 	}
-	if !strings.Contains(out.String(), "t.one") {
-		t.Errorf("the event received before the close was not printed:\n%s", out.String())
+}
+
+// TestEventTailFollowStartsBus covers starting the bus when none runs, and
+// replacing a bus of another release, which exits on seeing this client
+// (WL-REQ-1922).
+func TestEventTailFollowStartsBus(t *testing.T) {
+	up := eventBusUpstream(t, busEvent(1, "alpha", ""))
+	for _, old := range []string{"", "v0"} {
+		t.Run("running="+old, func(t *testing.T) {
+			bus, starts := testEventBus(t, up)
+			if old != "" {
+				runBus(t, up, bus.Socket, old)
+			}
+			out := &syncBuffer{}
+			done, cancel := follow(t, bus, model.EventBusSubscription{After: afterID(0)}, out, false)
+			waitFor(t, out, "ext-1")
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatalf("followEvents after cancel = %v, want nil", err)
+			}
+			// Replacing a bus may start a second one that loses the lock
+			// race to the exiting bus.
+			if n := starts.Load(); n < 1 || (old == "" && n != 1) {
+				t.Errorf("buses started = %d, want 1", n)
+			}
+		})
+	}
+}
+
+// TestEventTailFollowBusClose covers the bus closing the connection: not a
+// success, and the error names the last event delivered so a supervisor can
+// restart with --after.
+func TestEventTailFollowBusClose(t *testing.T) {
+	up := eventBusUpstream(t, busEvent(1, "alpha", ""), busEvent(2, "alpha", ""))
+	bus, _ := testEventBus(t, up)
+	stop, _ := runBus(t, up, bus.Socket, "v1")
+	out := &syncBuffer{}
+	done, _ := follow(t, bus, model.EventBusSubscription{After: afterID(0)}, out, false)
+	waitFor(t, out, "ext-2")
+	stop()
+
+	err := <-done
+	if !errors.Is(err, cli.ErrEventBusClosed) {
+		t.Fatalf("followEvents on a closed bus = %v, want ErrEventBusClosed", err)
+	}
+	if !strings.Contains(err.Error(), "--after 2") {
+		t.Errorf("error does not name the last event delivered: %v", err)
 	}
 }
 
