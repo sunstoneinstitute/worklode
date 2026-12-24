@@ -44,6 +44,8 @@ export type ProjectProgress = {
 // One spec as the project read lists it, and as `lode doc progress <spec>
 // --json` prints it alone (WL-REQ-1963): the fields both carry.
 export type ProgressSpec = {
+  // doc is the spec's row id, as an event's doc attribution names it.
+  doc?: number
   ref: string
   title: string
   // WL-REQ-1335's next act, as the Progress page prints it. A focus stored
@@ -57,6 +59,7 @@ export type ProgressSpec = {
 }
 
 export type ProgressPlan = {
+  doc?: number
   ref: string
   title: string
   status: string
