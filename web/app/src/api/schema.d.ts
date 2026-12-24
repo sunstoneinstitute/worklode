@@ -11016,13 +11016,16 @@ export interface components {
             blocked_by?: string;
             class?: string;
             id?: string;
+            lease_holder?: string;
             merge?: components["schemas"]["ProgressMerge"];
             position?: string;
             /** Format: int64 */
             pr?: number;
+            pr_url?: string;
             stall?: string;
             state?: string;
             title?: string;
+            turn?: string;
         };
         Project: {
             approval_flow_name?: string;
