@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -207,5 +208,71 @@ func TestSelfReviewableApprovals(t *testing.T) {
 	}
 	if got, err = s.SelfReviewableApprovals(t.Context(), ""); err != nil || len(got) != 0 {
 		t.Errorf("anonymous viewer: got %v, %v; want nothing", got, err)
+	}
+}
+
+// TestDecideOwnAgentsPR (WL-RULE-1321, WL-1711): an agent loop pushes its PR
+// under the person's GitHub account, so the PR's author and its human
+// reviewer are the same actor. The person may decide it from a human session
+// while they hold no live lease on the PR's task; the row records it as a
+// self-review. A decision from an agent session, or while the lease is held,
+// stays refused.
+func TestDecideOwnAgentsPR(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		humanSession bool
+		leaseHeld    bool
+		want         error
+	}{
+		{"human session, no lease", true, false, nil},
+		{"agent session", false, false, ErrSelfApproval},
+		{"human session holding the lease", true, true, ErrSelfApproval},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := openTaskStore(t) // project "horndb", actor "stig"
+			task := createTask(t, s, taskTestNow, TaskInput{
+				ProjectID: "horndb", Title: "agent work", Body: "b", Priority: "medium",
+				Kind: "feature", CreatedBy: "stig",
+			})
+			tx := mustBegin(t, s)
+			if _, err := tx.Exec(`UPDATE actors SET github_username = 'stigsb' WHERE id = 'stig'`); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := UpsertPR(tx, PullRequest{
+				Repo: "acme/site", Number: 7, Title: "t", State: "open",
+				HeadRef: task.ID + "-fix", HeadSHA: "sha1", OpenedAt: taskTestNow,
+				Author: "stigsb",
+			}, ""); err != nil {
+				t.Fatal(err)
+			}
+			if tc.leaseHeld {
+				if _, err := tx.Exec(
+					`INSERT INTO leases (task_id, actor_id, worktree, acquired_at, expires_at)
+					 VALUES ($1, 'stig', '/wt', $2, $3)`,
+					task.ID, taskTestNow, taskTestNow.Add(time.Hour)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id := openApprovalID(t, tx, "pr", PREntityID("acme/site", 7), "sha1", "")
+
+			got, err := DecideApproval(tx, DecideInput{
+				ApprovalID: id, Decision: "approve", ActorID: "stig",
+				HumanSession: tc.humanSession, Now: taskTestNow,
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if tc.want != nil {
+				return
+			}
+			if got.State != "approved" {
+				t.Errorf("state = %q, want approved", got.State)
+			}
+			if by := got.ExceptionAuthorizedBy; by == nil || *by != "stig" {
+				t.Errorf("exception_authorized_by = %v, want stig", by)
+			}
+		})
 	}
 }

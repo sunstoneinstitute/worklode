@@ -520,7 +520,10 @@ type DecideInput struct {
 	Decision   string // approve | request_changes | reject
 	ActorID    string // the deciding actor; never "" (requireSession holds)
 	Groups     []string
-	Now        time.Time
+	// HumanSession is true when a human decides on their own credential: a
+	// cockpit session or a `lode login` token, never a task-scoped one.
+	HumanSession bool
+	Now          time.Time
 }
 
 // DecideApproval records a decision on an open approval, composing the pure
@@ -533,10 +536,12 @@ type DecideInput struct {
 //
 // Self-approval is refused by default (WL-REQ-124), except on a plan
 // and where the project's flow allows self-review of the entity's kind
-// (SelfReviewAllowed). An allowed self-decision stamps the author as
-// exception_authorized_by, so the row records that it was self-reviewed. An
-// unknown author on either side proves nothing, so it does not refuse — see
-// IsSelfApproval.
+// (SelfReviewAllowed). A person may also decide a PR their agent opened under
+// their account, from a human session while they hold no live lease on the
+// PR's task (WL-RULE-1321, agentPRReviewAllowed). An allowed self-decision
+// stamps the author as exception_authorized_by, so the row records that it
+// was self-reviewed. An unknown author on either side proves nothing, so it
+// does not refuse — see IsSelfApproval.
 //
 // The row is locked FOR UPDATE, so two concurrent decisions serialize and the
 // second sees the resolved state rather than overwriting it: ResolveApproval
@@ -592,6 +597,9 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 		}
 		if IsSelfApproval(author, decider) && !selfPlan {
 			allowed, err := SelfReviewAllowed(tx, a.EntityKind, a.EntityID)
+			if err == nil && !allowed && in.HumanSession && a.EntityKind == "pr" {
+				allowed, err = agentPRReviewAllowed(tx, a.EntityID, in.ActorID)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -844,6 +852,24 @@ func SelfReviewAllowed(tx *sql.Tx, kind, entityID string) (bool, error) {
 		return false, err
 	}
 	return slices.Contains(snap.Flow.SelfReview, kind), nil
+}
+
+// agentPRReviewAllowed reports whether actorID holds no live lease on the
+// task PR entityID correlates to. WL-RULE-1321 refuses the lease holder and
+// the agent session that authored the round; no row records the session
+// behind a request, so the lease holder stands in for it.
+// ponytail: an agent using its person's `lode login` token after the lease
+// ended passes; recording the calling session on the request would close it.
+func agentPRReviewAllowed(tx *sql.Tx, entityID, actorID string) (bool, error) {
+	var held bool
+	if err := tx.QueryRow(
+		`SELECT EXISTS (SELECT 1 FROM github_pull_requests p
+		                  JOIN leases l ON l.task_id = p.task_id AND l.released_at IS NULL
+		                 WHERE `+prEntityIDSQL+` = $1 AND l.actor_id = $2)`,
+		entityID, actorID).Scan(&held); err != nil {
+		return false, fmt.Errorf("lease on the task of %s: %w", entityID, err)
+	}
+	return !held, nil
 }
 
 // ReopenApproval flips changes_requested back to awaiting (WL-REQ-124's
