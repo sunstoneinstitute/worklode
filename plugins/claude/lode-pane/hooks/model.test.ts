@@ -81,9 +81,12 @@ test('statusText builds the WL-REQ-1940 entry', () => {
     ['first focus spec only', [read([['failing', 1]]), read([['your_turn', 5]])], 'SPEC-90 · 1 failing'],
     // The read lists WL-REQ-1962's order; the entry ranks WL-REQ-1935's.
     ['idle before blocked', [read([['blocked', 2], ['machine', 1], ['idle', 1]])], 'SPEC-90 · 1 idle'],
-    ['working before blocked', [read([['blocked', 1], ['working', 1]])], 'SPEC-90 · 1 working'],
+    // working and machine need nobody, so they never rank.
+    ['blocked, not working', [read([['blocked', 1], ['working', 1]])], 'SPEC-90 · 1 blocked'],
     ['all working or machine: the next act', [read([['machine', 1], ['working', 2]])], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
-    ['spec items are not task reasons', [read([['accept', 1], ['unplanned', 2]])], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
+    // A draft plan the subject owns counts as your_turn (WL-REQ-1962).
+    ['accept is your turn', [read([['idle', 3], ['accept', 1], ['unplanned', 2]])], 'SPEC-90 · 1 to accept'],
+    ['unplanned alone: the next act', [read([['unplanned', 2]])], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
     ['no stall: the next act', [read([])], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
     ['null counts: the next act', [read(null)], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
     ['empty focus clears', [], undefined],
