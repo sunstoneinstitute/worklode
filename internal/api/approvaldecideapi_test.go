@@ -76,17 +76,48 @@ func TestDecideApprovalAPIVerdicts(t *testing.T) {
 	assertUntouched(t, st, seeded.ID)
 }
 
-func TestDecideApprovalAPIRefusesOwnWork(t *testing.T) {
+// holdLease gives actorID a live lease on taskID; release ends it.
+func holdLease(t *testing.T, st *store.Store, taskID, actorID string) (release func()) {
+	t.Helper()
+	seedEvent(t, st, "lease-"+taskID+"-"+actorID, func(tx *sql.Tx, _ int64) error {
+		_, err := tx.Exec(`INSERT INTO leases (task_id, actor_id, worktree, acquired_at, expires_at)
+			VALUES ($1, $2, '/wt', now(), now() + interval '1 hour')`, taskID, actorID)
+		return err
+	})
+	return func() {
+		seedEvent(t, st, "release-"+taskID+"-"+actorID, func(tx *sql.Tx, _ int64) error {
+			_, err := tx.Exec(`UPDATE leases SET released_at = now() WHERE task_id = $1`, taskID)
+			return err
+		})
+	}
+}
+
+// TestDecideApprovalAPIOwnAgentsPR (WL-RULE-1321): a PR author holding the
+// lease on its task is refused with the authorship message. Once the lease
+// is released, the same human token decides it as a self-review.
+func TestDecideApprovalAPIOwnAgentsPR(t *testing.T) {
 	t.Parallel()
 	st, h, _ := newTestServer(t)
 	seeded := seedPRApproval(t, st, prApprovalSeed{EntityID: "acme/api#20", Title: "Mine", Author: "danah"})
 	token := humanToken(t, st, "dana", "danah", []string{"user"})
+	release := holdLease(t, st, seeded.TaskID, "dana")
 
 	rr := decideAPI(t, h, token, seeded.ID, "approve")
 	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "you authored this change") {
-		t.Fatalf("own-work decide = %d %s, want 403 naming authorship", rr.Code, rr.Body.String())
+		t.Fatalf("own-work decide under lease = %d %s, want 403 naming authorship", rr.Code, rr.Body.String())
 	}
 	assertUntouched(t, st, seeded.ID)
+
+	release()
+	rr = decideAPI(t, h, token, seeded.ID, "approve")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("own-work decide after release = %d %s, want 200", rr.Code, rr.Body.String())
+	}
+	var got model.Approval
+	decodeInto(t, rr, &got)
+	if got.ExceptionAuthorizedBy == nil || *got.ExceptionAuthorizedBy != "dana" {
+		t.Errorf("exception_authorized_by = %v, want dana", got.ExceptionAuthorizedBy)
+	}
 }
 
 // TestDecideApprovalAPIStaleGroups: a token whose groups were synced more than
