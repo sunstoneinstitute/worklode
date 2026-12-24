@@ -9,6 +9,7 @@ import { changeView } from './change'
 import { featureView, fitRow, layout, rowView, taskLine, WIDTH } from './featureview'
 import type { Ref, Row } from './featureview'
 import { pin, readFocus, readPins, unpin } from './focus'
+import { follow, unfollow } from './follow'
 import { linkRefs } from './links'
 import { chooseView, refURL, ruleChanges, versionLabel } from './model'
 import { readDiff, readSession } from './session'
@@ -99,14 +100,23 @@ async function openChange($: EngineInterface, cwd: string, r: GovernedRule): Pro
 
 // Reads the session's task and its focus, and opens the pane unasked when it
 // has a view. The engine seats an unasked pane only where a side pane fits.
-async function refresh($: EngineInterface, cwd: string): Promise<void> {
+// The follow of WL-REQ-1939 tracks the task, and an event that touches the
+// focus reads both again without opening the pane.
+async function refresh($: EngineInterface, cwd: string, open = true): Promise<void> {
   const s = await readSession($, cwd)
   if (!s) return
-  if (chooseView(s.taskId, s.brief, s.branchExists) === 'task') {
+  follow($, s, watched($), () => refresh($, cwd, false))
+  if (open && chooseView(s.taskId, s.brief, s.branchExists) === 'task') {
     await $.ui.open({ id: PANE, title: TITLE })
   }
   await readFocus($, s)
 }
+
+// The scan reads literal refs, as the pane's render does.
+const watched = ($: EngineInterface) => async () => ({
+  progress: (await read($, { plugin: 'lode-pane', key: 'focus' } as const))?.progress ?? [],
+  brief: (await read($, { plugin: 'lode-pane', key: 'session' } as const))?.brief ?? null,
+})
 
 // parse reads a `lode ... --json` run, or undefined when it failed.
 function parse(ran: { exitCode: number; stdout: string }): any {
@@ -138,6 +148,12 @@ export const register: Register = on => {
       }))
     })
     $.clock.after(0, () => refresh($, e.cwd))
+
+    return next(e)
+  })
+
+  on('session.end', async ($, e, next) => {
+    unfollow()
 
     return next(e)
   })

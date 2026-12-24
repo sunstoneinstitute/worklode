@@ -182,7 +182,7 @@ test('the feature view draws the WL-REQ-1935 example and opens the pane', async 
 
 // Only reads ran: every lode command the pane ran is a read (WL-RULE-1941).
 const onlyReads = (ran: string[]) =>
-  ran.filter(c => c.startsWith('lode')).every(c => / (status|brief|show|progress|list)( |$)/.test(c))
+  ran.filter(c => c.startsWith('lode')).every(c => / (status|brief|show|progress|list|event tail)( |$)/.test(c))
 
 test('in fullscreen every ref is a link, and pressing an idle task fills a loop on its plan', async ($, on) => {
   const { seen, ui } = await mounted($, on, true)
