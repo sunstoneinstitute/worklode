@@ -79,6 +79,11 @@ test('statusText builds the WL-REQ-1940 entry', () => {
   const cases: [string, ProgressSpec[], string | undefined][] = [
     ['your_turn before idle', [read([['your_turn', 2], ['idle', 3]])], 'SPEC-90 · 2 your turn'],
     ['first focus spec only', [read([['failing', 1]]), read([['your_turn', 5]])], 'SPEC-90 · 1 failing'],
+    // The read lists WL-REQ-1962's order; the entry ranks WL-REQ-1935's.
+    ['idle before blocked', [read([['blocked', 2], ['machine', 1], ['idle', 1]])], 'SPEC-90 · 1 idle'],
+    ['working before blocked', [read([['blocked', 1], ['working', 1]])], 'SPEC-90 · 1 working'],
+    ['all working or machine: the next act', [read([['machine', 1], ['working', 2]])], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
+    ['spec items are not task reasons', [read([['accept', 1], ['unplanned', 2]])], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
     ['no stall: the next act', [read([])], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
     ['null counts: the next act', [read(null)], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
     ['empty focus clears', [], undefined],

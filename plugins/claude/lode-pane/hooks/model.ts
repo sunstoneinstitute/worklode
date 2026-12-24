@@ -28,14 +28,19 @@ export const chooseView = (
 export const ruleChanges = (brief: Brief): GovernedRule[] =>
   brief.governed_by.filter(r => r.current > r.rule_version || r.status === 'withdrawn')
 
+/** The task reasons in WL-REQ-1935's order of urgency. */
+export const URGENCY = ['your_turn', 'failing', 'idle', 'machine', 'working', 'blocked']
+
 // The status line entry of WL-REQ-1940: the first focus spec's most urgent
-// reason with a count, else its next act. The read lists counts in
-// WL-REQ-1962's order, so the first is the most urgent. No spec clears the
-// entry. The task id stays with lode-statusline.
+// task reason with a count, in WL-REQ-1935's order. A spec with no task
+// reason, or whose open tasks are all working or machine, shows its next act.
+// No spec clears the entry. The task id stays with lode-statusline.
 export const statusText = (progress: ProgressSpec[]): string | undefined => {
   const s = progress[0]
   if (!s) return undefined
-  const c = s.counts?.[0]
+  const counts = (s.counts ?? []).filter(c => URGENCY.includes(c.state) && c.count > 0)
+  const busy = counts.every(c => c.state === 'working' || c.state === 'machine')
+  const c = busy ? undefined : counts.sort((a, b) => URGENCY.indexOf(a.state) - URGENCY.indexOf(b.state))[0]
   const what = c ? `${c.count} ${c.state.replace(/_/g, ' ')}` : s.next?.text
   const ref = s.ref.replace(/^[A-Z][A-Z0-9]*-/, '')
 

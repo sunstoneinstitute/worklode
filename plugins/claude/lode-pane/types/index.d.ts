@@ -49,7 +49,8 @@ export type ProgressSpec = {
   // WL-REQ-1335's next act, as the Progress page prints it. A focus stored
   // before the pane read it has none.
   next?: { kind: string; text: string }
-  sections: { anchor: string; state: string }[] | null
+  // rule is the rule arranged at the section, absent for a heading.
+  sections: { anchor: string; state: string; rule?: string }[] | null
   plans: ProgressPlan[] | null
   // Open tasks per stall reason, in WL-REQ-1962's order.
   counts: { state: string; count: number }[] | null
@@ -67,8 +68,9 @@ export type ProgressPlan = {
 
 // class is landed, active or unstarted. stall is the reason for the reading
 // actor (WL-REQ-1962), absent when landed; blocked_by is set when it is
-// blocked by a task. pr is the open pull request, and position its run-board
-// line, such as "queued for merge".
+// blocked by a task, and turn (approval or decision) when it is your_turn.
+// lease_holder is the actor with a live lease. pr and pr_url are the open
+// pull request, and position its run-board line, such as "queued for merge".
 export type ProgressTask = {
   id: string
   title: string
@@ -77,7 +79,10 @@ export type ProgressTask = {
   position: string
   stall?: string
   blocked_by?: string
+  turn?: string
+  lease_holder?: string
   pr?: number
+  pr_url?: string
 }
 
 /** The fields of `lode status --json` the pane reads. */
@@ -104,12 +109,12 @@ export type Session = {
 export type Focus = { specs: string[]; progress: ProgressSpec[]; others: ProgressSpec[] }
 
 // A ref the pane draws, as its actions menu reads it (WL-REQ-1964). A task
-// carries its plan, PR and blocker; a section line carries every unplanned
-// section of its spec; a spec whether it is pinned.
+// carries its plan, PR, blocker and turn; a section line carries the rules
+// of every unplanned section of its spec; a spec whether it is pinned.
 export type Entity =
-  | { kind: 'task'; ref: string; plan?: string; pr?: number; blocker?: string }
+  | { kind: 'task'; ref: string; plan?: string; pr?: number; prURL?: string; blocker?: string; turn?: string }
   | { kind: 'plan'; ref: string }
-  | { kind: 'section'; ref: string; sections: string[] }
+  | { kind: 'section'; ref: string; rules: string[] }
   | { kind: 'spec'; ref: string; pinned?: boolean }
   | { kind: 'rule'; ref: string }
 

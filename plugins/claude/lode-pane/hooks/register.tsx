@@ -57,7 +57,8 @@ async function act($: EngineInterface, s: Session | undefined, x: Entity, a: Act
   }
 }
 
-// The menu of WL-REQ-1964: the recommended action first and marked, Open a link.
+// The menu of WL-REQ-1964: the recommended action first and marked, Open a
+// link to the action's own href or the ref's cockpit page.
 function menuView(
   $: EngineInterface,
   e: RenderInput<'Pane'>,
@@ -75,7 +76,7 @@ function menuView(
         a.do === 'open' ? (
           <Text>
             {'  '}
-            {href ? <Link href={href}>{a.label}</Link> : a.label}
+            {(a.href ?? href) ? <Link href={a.href ?? href}>{a.label}</Link> : a.label}
           </Text>
         ) : (
           <Button key={`act-${a.key}`} plain autoFocus={i === 0 || undefined} onPress={() => run(a)}>
@@ -213,7 +214,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {brief && rowView($, e, fitRow(taskLine(brief, progress), width), serverURL, pick, 'task-line')}
-        {featureView($, e, layout(progress, free, others, s?.status?.actor ?? ''), width, serverURL, pick)}
+        {featureView($, e, layout(progress, free, others, s?.status?.actor ?? '', brief?.task.id), width, serverURL, pick)}
         {changes.length > 0 && (
           <Box flexDirection="column" marginTop={1}>
             <Text bold>Rule changes ({changes.length})</Text>
