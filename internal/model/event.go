@@ -82,6 +82,20 @@ type EventBusSubscription struct {
 	Release string `json:"release,omitempty"`
 }
 
+// EventBusCloseRelease is the EventBusClose.Close value of a bus that exits
+// because the client is of another release.
+const EventBusCloseRelease = "release"
+
+// EventBusClose is the one line a local event bus writes before it closes a
+// connection on purpose (WL-REQ-1923). Event lines never have a "close" key,
+// so a client tells the two apart by it. Only EventBusCloseRelease exists: the
+// client may subscribe again and reach a bus of its own release. A close
+// without the line is a bus that went away, and a new subscription would skip
+// the events in between.
+type EventBusClose struct {
+	Close string `json:"close"`
+}
+
 // EventSubscriberStatus is the wire form of one event_subscribers row plus
 // its derived lag and lock holder (WL-REQ-182).
 type EventSubscriberStatus struct {

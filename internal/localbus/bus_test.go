@@ -397,7 +397,15 @@ func TestOtherReleaseStopsBus(t *testing.T) {
 	u := newUpstream(t)
 	sock := socketPath(t)
 	done := start(t, testConfig(u, sock))
-	subscribe(t, sock, model.EventBusSubscription{Release: "v2"})
+	c := subscribe(t, sock, model.EventBusSubscription{Release: "v2"})
+	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if !c.sc.Scan() {
+		t.Fatalf("no close line before the close: %v", c.sc.Err())
+	}
+	var cl model.EventBusClose
+	if err := json.Unmarshal(c.sc.Bytes(), &cl); err != nil || cl.Close != model.EventBusCloseRelease {
+		t.Fatalf("first line %q, want a release close", c.sc.Bytes())
+	}
 	select {
 	case err := <-done:
 		if err != nil {

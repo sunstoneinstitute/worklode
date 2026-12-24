@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -144,6 +145,14 @@ func runBus(t *testing.T, upstream, sock, release string) (stop func(), exited <
 		}
 	}
 	t.Cleanup(stop)
+	// Return once the socket answers, so a client never races the bus's
+	// listen into starting a second bus it would then follow instead.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if c, err := net.Dial("unix", sock); err == nil {
+			c.Close()
+			break
+		}
+	}
 	return stop, done
 }
 
@@ -279,6 +288,23 @@ func TestEventTailFollowBusClose(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "--after 2") {
 		t.Errorf("error does not name the last event delivered: %v", err)
+	}
+}
+
+// TestEventTailFollowBusGone covers a bus that closes with no close line and
+// no event delivered: an error that tells the user to restart with --after.
+func TestEventTailFollowBusGone(t *testing.T) {
+	up := eventBusUpstream(t)
+	bus, _ := testEventBus(t, up)
+	stop, _ := runBus(t, up, bus.Socket, "v1")
+	out := &syncBuffer{}
+	done, _ := follow(t, bus, model.EventBusSubscription{}, out, false)
+	time.Sleep(200 * time.Millisecond)
+	stop()
+
+	err := <-done
+	if !errors.Is(err, cli.ErrEventBusClosed) || !strings.Contains(err.Error(), "restart with --after") {
+		t.Fatalf("followEvents on a closed bus = %v, want ErrEventBusClosed naming --after", err)
 	}
 }
 
