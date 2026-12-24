@@ -46,6 +46,9 @@ export type ProjectProgress = {
 export type ProgressSpec = {
   ref: string
   title: string
+  // WL-REQ-1335's next act, as the Progress page prints it. A focus stored
+  // before the pane read it has none.
+  next?: { kind: string; text: string }
   sections: { anchor: string; state: string }[] | null
   plans: ProgressPlan[] | null
   // Open tasks per stall reason, in WL-REQ-1962's order.

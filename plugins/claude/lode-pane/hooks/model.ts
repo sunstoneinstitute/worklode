@@ -1,7 +1,7 @@
 // Pure view model for the task pane (WL-RULE-1932). No I/O: every function
 // takes what the lode commands printed and returns what the pane draws.
 
-import type { Brief, GovernedRule, Lease } from '../types'
+import type { Brief, GovernedRule, ProgressSpec } from '../types'
 
 export type { Brief, GovernedRule, Lease, Status } from '../types'
 
@@ -28,25 +28,18 @@ export const chooseView = (
 export const ruleChanges = (brief: Brief): GovernedRule[] =>
   brief.governed_by.filter(r => r.current > r.rule_version || r.status === 'withdrawn')
 
-/** Whole minutes left on the lease, or "no lease". Never negative. */
-export const leaseLeft = (lease: Lease | null, now: Date): number | 'no lease' => {
-  if (!lease) return 'no lease'
+// The status line entry of WL-REQ-1940: the first focus spec's most urgent
+// reason with a count, else its next act. The read lists counts in
+// WL-REQ-1962's order, so the first is the most urgent. No spec clears the
+// entry. The task id stays with lode-statusline.
+export const statusText = (progress: ProgressSpec[]): string | undefined => {
+  const s = progress[0]
+  if (!s) return undefined
+  const c = s.counts?.[0]
+  const what = c ? `${c.count} ${c.state.replace(/_/g, ' ')}` : s.next?.text
+  const ref = s.ref.replace(/^[A-Z][A-Z0-9]*-/, '')
 
-  return Math.max(0, Math.floor((Date.parse(lease.expires_at) - now.getTime()) / 60000))
-}
-
-// The status line entry of WL-REQ-1940. The task id stays with lode-statusline.
-export const statusText = (
-  brief: Brief | null,
-  changes: GovernedRule[],
-  now: Date = new Date(),
-): string => {
-  if (!brief) return ''
-  const left = leaseLeft(brief.lease, now)
-  const parts = [brief.task.state, left === 'no lease' ? left : `lease ${left}m`]
-  if (changes.length) parts.push(`${changes.length} rule change${changes.length > 1 ? 's' : ''}`)
-
-  return parts.join(' · ')
+  return what ? `${ref} · ${what}` : ref
 }
 
 /** Shown label for a rule's source: invariants read `inv`. */
