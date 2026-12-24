@@ -581,6 +581,15 @@ func (s *Store) progressPositions(ctx context.Context, projectID, subject string
 			}
 			pt.task.BlockedBy = f.BlockedBy
 			pt.task.Stall = progress.StallReason(f, subject)
+			if pt.task.Stall == "your_turn" {
+				pt.task.Turn = progress.TurnKind(f, subject)
+			}
+			if f.Lease != nil {
+				pt.task.LeaseHolder = f.Lease.Actor
+			}
+			if f.PR != nil {
+				pt.task.PRURL = f.PR.URL
+			}
 		}
 		pt.task.Position = progress.Position(f)
 	}

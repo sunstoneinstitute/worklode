@@ -1,12 +1,15 @@
 package api_test
 
 import (
+	"database/sql"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // specProgressPlan is a plan covering one section of progressSpecBody. Its
@@ -130,5 +133,73 @@ func TestSpecProgress(t *testing.T) {
 	scrape := doReq(t, admin, "GET", "/metrics", "", nil).Body.String()
 	if want := `route="/api/v1/docs/{id}/progress"`; !strings.Contains(scrape, want) {
 		t.Errorf("metrics carry no %s", want)
+	}
+}
+
+// TestSpecProgressTaskFacts covers the per-task facts the task pane reads
+// from WL-REQ-1963: who holds a live lease (WL-REQ-1934), the open PR's URL
+// (WL-REQ-1964), and which kind of turn awaits the subject (WL-REQ-1935).
+func TestSpecProgressTaskFacts(t *testing.T) {
+	t.Parallel()
+	st, h, _, token := newTestServerWithAdmin(t)
+	createProject(t, st, "proj")
+	store.SeedCrewForTests(t, st, "proj", "alice")
+	spec := createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "spec", Number: 66, Slug: "066-progress", Body: progressSpecBody,
+	})
+	body := "---\nstatus: draft\ncovers:\n  - 066-progress.md#sec-1\n---\n\n# Plan\n\n## Tasks\n"
+	for i, name := range []string{"Leased", "With PR", "Awaiting approval", "Awaiting decision"} {
+		body += fmt.Sprintf("\n### Task %d — %s", i+1, name) + "\n\n```yaml\nkind: feature\npriority: high\n```\n\nDo it.\n"
+	}
+	plan := createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "plan", Slug: "066-a", Body: model.Markdown(body),
+	})
+	ids := acceptPlanViaAPI(t, h, token, plan.ID)
+	leased, withPR, approval, decision := ids[0], ids[1], ids[2], ids[3]
+
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/"+leased+"/claim", token,
+		map[string]any{"worktree": "host:/wt-leased"}); rr.Code != http.StatusOK {
+		t.Fatalf("claim status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	const prURL = "https://github.com/org/repo/pull/7"
+	seedEvent(t, st, "spec-progress-facts-pr", func(tx *sql.Tx, _ int64) error {
+		_, _, err := store.UpsertPR(tx, store.PullRequest{
+			Repo: "org/repo", Number: 7, Title: "work", State: "open",
+			HeadRef: withPR + "-work", HeadSHA: "sha7", URL: prURL, OpenedAt: st.Now(),
+		}, "")
+		return err
+	})
+	alice := "alice"
+	seedEvent(t, st, "spec-progress-facts-approval", func(tx *sql.Tx, _ int64) error {
+		_, err := store.InsertAwaitingApproval(tx, st.Now(), "task", approval, "r1", "", nil, &alice, nil)
+		return err
+	})
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/"+decision+"/decisions", token,
+		poseBody("scope", "yes_no")); rr.Code != http.StatusCreated {
+		t.Fatalf("pose decision status = %d, body %s", rr.Code, rr.Body.String())
+	}
+
+	rr := doReq(t, h, "GET", docPath(spec.ID, "/progress"), token, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET progress status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	var sp model.SpecProgress
+	decodeInto(t, rr, &sp)
+	if len(sp.Plans) != 1 {
+		t.Fatalf("plans = %+v, want one", sp.Plans)
+	}
+	type facts struct{ LeaseHolder, PRURL, Stall, Turn string }
+	got := map[string]facts{}
+	for _, task := range sp.Plans[0].Tasks {
+		got[task.ID] = facts{task.LeaseHolder, task.PRURL, task.Stall, task.Turn}
+	}
+	want := map[string]facts{
+		leased:   {LeaseHolder: "alice", Stall: "working"},
+		withPR:   {PRURL: prURL, Stall: "idle"},
+		approval: {Stall: "your_turn", Turn: "approval"},
+		decision: {Stall: "your_turn", Turn: "decision"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("task facts = %+v, want %+v", got, want)
 	}
 }
