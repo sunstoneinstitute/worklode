@@ -2,14 +2,14 @@ import type { EngineInterface, RenderInput } from 'claude-code'
 
 import type { Brief, Entity, ProgressPlan, ProgressSpec, ProgressTask } from '../types'
 import { planReason } from './actions'
-import { refURL } from './model'
+import { refURL, URGENCY } from './model'
 
 // The feature view (WL-REQ-1935): each focus spec as a tree of its plans and
 // their open tasks. Every stall reason comes from the spec read, never
 // derived here (WL-REQ-1962).
 
-/** The widest a row is drawn (WL-PLAN-180). */
-export const WIDTH = 38
+/** The widest a row is drawn: WL-REQ-1935's widest example row. */
+export const WIDTH = 39
 
 /** A ref a row draws, and its stall reason: what its actions menu reads (WL-REQ-1964). */
 export type Ref = { entity: Entity; reason: string }
@@ -17,9 +17,6 @@ export type Ref = { entity: Entity; reason: string }
 /** One run of a row's text, coloured on its own; a `ref` part is the row's link. */
 export type Part = { text: string; color?: string; dim?: boolean; bold?: boolean; ref?: Ref }
 export type Row = Part[]
-
-// WL-REQ-1935's order of urgency.
-const URGENCY = ['your_turn', 'failing', 'idle', 'machine', 'working', 'blocked']
 
 // WL-REQ-1962's colours. Landed is green; unstarted with no reason is grey.
 const COLOR: Record<string, string> = {
@@ -37,9 +34,12 @@ const word = (reason: string): string => WORDS[reason] ?? reason.replace(/_/g, '
 // A ref without its project key: WL-PLAN-175 reads PLAN-175.
 const short = (ref: string): string => ref.replace(/^[A-Z][A-Z0-9]*-/, '')
 
-const open = (p: ProgressPlan): ProgressTask[] => (p.tasks ?? []).filter(t => t.class !== 'landed')
+// A plan's open tasks, less the session's task `self`, which the task line shows.
+const open = (p: ProgressPlan, self = ''): ProgressTask[] =>
+  (p.tasks ?? []).filter(t => t.class !== 'landed' && t.id !== self)
 
-const urgent = (p: ProgressPlan): boolean => open(p).some(t => t.stall === 'your_turn' || t.stall === 'failing')
+const urgent = (p: ProgressPlan, self: string): boolean =>
+  open(p, self).some(t => t.stall === 'your_turn' || t.stall === 'failing')
 
 // Unknown reasons, and none, sort last.
 const rank = (t: ProgressTask): number => {
@@ -48,15 +48,19 @@ const rank = (t: ProgressTask): number => {
   return i < 0 ? URGENCY.length : i
 }
 
+// your_turn says what awaits by the read's turn, and "your turn" without one.
+const TURN: Record<string, string> = { approval: 'your review', decision: 'your decision' }
+
 const reasonWords = (t: ProgressTask): string => {
+  if (t.stall === 'your_turn') return TURN[t.turn ?? ''] ?? word(t.stall)
   if (t.stall !== 'blocked') return word(t.stall ?? '')
 
   return t.blocked_by ? `after ${short(t.blocked_by)}` : 'blocked'
 }
 
 /** A plan's open tasks per reason, in order of urgency: `2 idle · 1 after`. */
-export const reasonCounts = (p: ProgressPlan): string =>
-  URGENCY.map(r => [r, open(p).filter(t => t.stall === r).length] as const)
+export const reasonCounts = (p: ProgressPlan, self = ''): string =>
+  URGENCY.map(r => [r, open(p, self).filter(t => t.stall === r).length] as const)
     .filter(([, n]) => n > 0)
     .map(([r, n]) => `${n} ${word(r)}`)
     .join(' · ')
@@ -82,29 +86,30 @@ export const fitRow = (row: Row, width: number): Row => {
 
 export const rowText = (row: Row): string => row.map(p => p.text).join('')
 
-/** A task's link: its plan, PR and blocking task go to its menu. */
+/** A task's link: its plan, PR, blocking task and turn go to its menu. */
 export const taskRef = (t: ProgressTask, plan?: string): Ref => ({
-  entity: { kind: 'task', ref: t.id, plan, pr: t.pr, blocker: t.blocked_by },
+  entity: { kind: 'task', ref: t.id, plan, pr: t.pr, prURL: t.pr_url, blocker: t.blocked_by, turn: t.turn },
   reason: t.stall ?? '',
 })
 
-// The reason column starts at 26, as in WL-REQ-1935's example.
+// The reason column starts at 26, as in WL-REQ-1935's example. A task with
+// an open PR shows its number in place of its title.
 const taskRow = (t: ProgressTask, plan: string): Row => {
   const lead = `    ${t.id} `
 
   return [
     { text: '    ' },
     { text: t.id, ref: taskRef(t, plan) },
-    { text: ` ${pad(t.title, Math.max(1, 25 - lead.length))} ` },
+    { text: ` ${pad(t.pr ? `#${t.pr}` : t.title, Math.max(1, 25 - lead.length))} ` },
     { text: reasonWords(t), color: COLOR[t.stall ?? ''] ?? 'gray' },
   ]
 }
 
-const planRow = (p: ProgressPlan, hidden: boolean, actor: string): Row => {
+const planRow = (p: ProgressPlan, hidden: boolean, actor: string, self: string): Row => {
   const squares = (p.tasks ?? []).map(t =>
     t.class === 'landed' ? { text: '■', color: 'green' } : { text: '□', color: COLOR[t.stall ?? ''] ?? 'gray' },
   )
-  const tail = [p.blocked_by?.length ? `after ${short(p.blocked_by[0])}` : '', hidden ? reasonCounts(p) : '']
+  const tail = [p.blocked_by?.length ? `after ${short(p.blocked_by[0])}` : '', hidden ? reasonCounts(p, self) : '']
     .filter(Boolean)
     .join(' · ')
 
@@ -116,7 +121,7 @@ const planRow = (p: ProgressPlan, hidden: boolean, actor: string): Row => {
 }
 
 // One spec's rows. A plan in `hidden` shows its reason counts in place of its task rows.
-const specRows = (s: ProgressSpec, hidden: Set<ProgressPlan>, actor: string): Row[] => {
+const specRows = (s: ProgressSpec, hidden: Set<ProgressPlan>, actor: string, self: string): Row[] => {
   const rows: Row[] = [
     [
       { text: '━ ', bold: true },
@@ -125,13 +130,14 @@ const specRows = (s: ProgressSpec, hidden: Set<ProgressPlan>, actor: string): Ro
     ],
   ]
   for (const p of s.plans ?? []) {
-    rows.push(planRow(p, hidden.has(p), actor))
-    if (!hidden.has(p)) rows.push(...[...open(p)].sort((a, b) => rank(a) - rank(b)).map(t => taskRow(t, p.ref)))
+    rows.push(planRow(p, hidden.has(p), actor, self))
+    if (!hidden.has(p)) rows.push(...open(p, self).sort((a, b) => rank(a) - rank(b)).map(t => taskRow(t, p.ref)))
   }
-  const unplanned = (s.sections ?? []).filter(x => x.state === 'unplanned').map(x => `${s.ref}#${x.anchor}`)
+  // The line links its first section's rule; a heading has none, so its anchor stands in.
+  const unplanned = (s.sections ?? []).filter(x => x.state === 'unplanned').map(x => x.rule || `${s.ref}#${x.anchor}`)
   const n = unplanned.length
   if (n) {
-    const entity: Entity = { kind: 'section', ref: unplanned[0]!, sections: unplanned }
+    const entity: Entity = { kind: 'section', ref: unplanned[0]!, rules: unplanned }
     rows.push([{ text: '  ' }, { text: `${n} section${n > 1 ? 's' : ''} unplanned`, dim: true, ref: { entity, reason: 'unplanned' } }])
   }
 
@@ -142,14 +148,15 @@ const specRows = (s: ProgressSpec, hidden: Set<ProgressPlan>, actor: string): Ro
  * The rows to draw in `rows` lines. It drops, in order and each from the
  * last: other specs, the task rows of plans with no your_turn or failing
  * task, then the remaining task rows. Headings and plan rows always stay.
+ * `self` is the session's task, which no plan lists.
  */
-export const layout = (specs: ProgressSpec[], rows: number, others: ProgressSpec[] = [], actor = ''): Row[] => {
+export const layout = (specs: ProgressSpec[], rows: number, others: ProgressSpec[] = [], actor = '', self = ''): Row[] => {
   const hidden = new Set<ProgressPlan>()
   let kept = others.length
-  const draw = () => [...specs, ...others.slice(0, kept)].flatMap(s => specRows(s, hidden, actor))
+  const draw = () => [...specs, ...others.slice(0, kept)].flatMap(s => specRows(s, hidden, actor, self))
   while (kept > 0 && draw().length > rows) kept--
-  const plans = specs.flatMap(s => s.plans ?? []).filter(p => open(p).length > 0).reverse()
-  for (const p of [...plans.filter(p => !urgent(p)), ...plans.filter(urgent)]) {
+  const plans = specs.flatMap(s => s.plans ?? []).filter(p => open(p, self).length > 0).reverse()
+  for (const p of [...plans.filter(p => !urgent(p, self)), ...plans.filter(p => urgent(p, self))]) {
     if (draw().length <= rows) break
     hidden.add(p)
   }

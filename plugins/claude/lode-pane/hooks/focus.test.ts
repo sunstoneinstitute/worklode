@@ -1,6 +1,6 @@
 import { type Engine, expect, mock, test } from 'claude-code/testing'
 
-import type { Brief, PlanDoc, ProgressSpec, ProjectProgress, RuleShow } from '../types'
+import type { Brief, PlanDoc, ProgressSpec, ProgressTask, ProjectProgress, RuleShow } from '../types'
 import { type FocusInput, focusSpecs, otherSpecs } from './focus'
 
 const brief = (plan_doc?: number, governed_by: Brief['governed_by'] = []): Brief => ({
@@ -47,7 +47,15 @@ const spec = (
   counts: counts && counts.map(([state, count]) => ({ state, count })),
 })
 
-const task = (id: string, stall?: string) => ({ id, title: id, state: 'ready', stall })
+const task = (id: string, stall?: string, more: Partial<ProgressTask> = {}): ProgressTask => ({
+  id,
+  title: id,
+  state: 'ready',
+  class: 'unstarted',
+  position: '',
+  stall,
+  ...more,
+})
 
 // Shaped like `lode doc progress --json`: groups may hold null specs, plans or tasks.
 const PROGRESS: ProjectProgress = {
@@ -57,16 +65,18 @@ const PROGRESS: ProjectProgress = {
       key: 'active',
       specs: [
         spec('WL-SPEC-82', [['blocked', 2], ['idle', 1]], [
-          { ref: 'WL-PLAN-1', title: '', status: 'accepted', tasks: [task('WL-10', 'blocked'), task('WL-11', 'idle')] },
+          { ref: 'WL-PLAN-1', title: '', status: 'accepted', tasks: [task('WL-10', 'blocked', { lease_holder: 'stig' }), task('WL-11', 'idle')] },
         ]),
         spec('WL-SPEC-90', [['your_turn', 1], ['working', 1]], [
-          { ref: 'WL-PLAN-2', title: '', status: 'accepted', tasks: [task('WL-12', 'your_turn')] },
+          { ref: 'WL-PLAN-2', title: '', status: 'accepted', tasks: [task('WL-12', 'your_turn', { turn: 'approval' })] },
           { ref: 'WL-PLAN-3', title: '', status: 'accepted', tasks: null },
         ]),
         spec('WL-SPEC-75', [['failing', 1], ['idle', 3]], [
-          { ref: 'WL-PLAN-4', title: '', status: 'accepted', tasks: [task('WL-13', 'working'), task('WL-14', 'failing')] },
+          { ref: 'WL-PLAN-4', title: '', status: 'accepted', tasks: [task('WL-13', 'working', { lease_holder: 'ola' }), task('WL-14', 'failing')] },
         ]),
-        spec('WL-SPEC-77', [['machine', 1]], null),
+        spec('WL-SPEC-77', [['your_turn', 1]], [
+          { ref: 'WL-PLAN-7', title: '', status: 'accepted', tasks: [task('WL-16', 'your_turn', { turn: 'decision' })] },
+        ]),
       ],
     },
     { key: 'built', specs: null },
@@ -105,9 +115,12 @@ test('focusSpecs follows the order of WL-REQ-1934', () => {
     ],
     ['a task whose plan covers no spec falls to pins', input({ brief: brief(9), plan: { ref: 'WL-PLAN-9', edges: null }, pins: ['WL-SPEC-1'] }), ['WL-SPEC-1']],
     ['pins', input({ pins: ['WL-SPEC-86', 'WL-SPEC-72'] }), ['WL-SPEC-86', 'WL-SPEC-72']],
-    // your_turn (90), working (75), and the actor's draft plan (74); ann's draft (73) is not stig's.
-    ['in flight', input(), ['WL-SPEC-90', 'WL-SPEC-75', 'WL-SPEC-74']],
-    ['in flight for another actor', input({ actor: 'ann' }), ['WL-SPEC-90', 'WL-SPEC-75', 'WL-SPEC-73']],
+    // stig's lease (82), an approval (90), and stig's draft plan (74). Ola's
+    // lease (75), a decision (77) and ann's draft (73) are not stig's work in
+    // flight. The read computes turn for its reader, so 90 holds for anyone.
+    ['in flight', input(), ['WL-SPEC-82', 'WL-SPEC-90', 'WL-SPEC-74']],
+    ['in flight for another actor', input({ actor: 'ann' }), ['WL-SPEC-90', 'WL-SPEC-73']],
+    ['in flight for the lease holder', input({ actor: 'ola' }), ['WL-SPEC-90', 'WL-SPEC-75']],
     ['nothing read', input({ progress: null }), []],
   ]
   for (const [name, i, want] of cases) expect(focusSpecs(i), name).toEqual(want)
@@ -115,9 +128,9 @@ test('focusSpecs follows the order of WL-REQ-1934', () => {
 
 test('otherSpecs orders the rest your_turn, then failing, then idle', () => {
   const refs = (focus: string[]) => otherSpecs(PROGRESS, focus).map(s => s.ref)
-  // 77 stalls only on machine, 73 has no counts: neither is shown.
-  expect(refs([])).toEqual(['WL-SPEC-90', 'WL-SPEC-74', 'WL-SPEC-75', 'WL-SPEC-76', 'WL-SPEC-82'])
-  expect(refs(['WL-SPEC-90', 'WL-SPEC-75'])).toEqual(['WL-SPEC-74', 'WL-SPEC-76', 'WL-SPEC-82'])
+  // 73 has no counts, so it is not shown.
+  expect(refs([])).toEqual(['WL-SPEC-90', 'WL-SPEC-77', 'WL-SPEC-74', 'WL-SPEC-75', 'WL-SPEC-76', 'WL-SPEC-82'])
+  expect(refs(['WL-SPEC-90', 'WL-SPEC-75'])).toEqual(['WL-SPEC-77', 'WL-SPEC-74', 'WL-SPEC-76', 'WL-SPEC-82'])
   expect(otherSpecs(null, [])).toEqual([])
 })
 
@@ -168,13 +181,13 @@ function host(on: On, b: Brief | null, progress: ProjectProgress | null = PROGRE
   return seen
 }
 
-const OTHERS = ['WL-SPEC-90', 'WL-SPEC-74', 'WL-SPEC-75', 'WL-SPEC-76', 'WL-SPEC-82']
+const OTHERS = ['WL-SPEC-90', 'WL-SPEC-77', 'WL-SPEC-74', 'WL-SPEC-75', 'WL-SPEC-76', 'WL-SPEC-82']
 
 const reads: [string, Brief | null, Record<string, unknown>, string[]][] = [
   ['a task with a plan', brief(9), {}, ['WL-SPEC-90', 'WL-SPEC-82']],
   ['a task without one', brief(undefined, [gov('WL-RULE-1', 'invariant'), gov('WL-REQ-6', 'plan')]), {}, ['WL-SPEC-77', 'WL-SPEC-75']],
   ['pins from the mod store', null, { pins: { worklode: ['WL-SPEC-86'], other: ['X-SPEC-1'] } }, ['WL-SPEC-86']],
-  ['the in-flight fallback', null, {}, ['WL-SPEC-90', 'WL-SPEC-75', 'WL-SPEC-74']],
+  ['the in-flight fallback', null, {}, ['WL-SPEC-82', 'WL-SPEC-90', 'WL-SPEC-74']],
 ]
 
 for (const [name, b, store, specs] of reads) {

@@ -37,9 +37,9 @@ const SPEC90: ProgressSpec = {
   ref: 'WL-SPEC-90',
   title: 'Claude Code task pane',
   sections: [
-    { anchor: 'sec-2', state: 'built' },
-    { anchor: 'sec-9', state: 'unplanned' },
-    { anchor: 'sec-13', state: 'unplanned' },
+    { anchor: 'sec-2', state: 'built', rule: 'WL-REQ-1934' },
+    { anchor: 'sec-9', state: 'unplanned', rule: 'WL-REQ-1939' },
+    { anchor: 'sec-13', state: 'unplanned', rule: 'WL-REQ-1945' },
   ],
   plans: [
     plan('WL-PLAN-176', [
@@ -48,6 +48,7 @@ const SPEC90: ProgressSpec = {
         state: 'in_review',
         class: 'active',
         pr: 1166,
+        pr_url: 'https://github.com/org/repo/pull/1166',
         position: 'queued for merge',
       }),
       task('WL-1627', 'rule changes', 'blocked', { blocked_by: 'WL-1626' }),
@@ -69,23 +70,21 @@ const SPEC75: ProgressSpec = {
   plans: [
     plan('WL-PLAN-175', [
       ...range(1520, 4),
-      task('WL-1524', 'review gate', 'your_turn', { pr: 1163 }),
+      task('WL-1524', 'review gate', 'your_turn', { pr: 1163, pr_url: 'https://github.com/org/repo/pull/1163', turn: 'approval' }),
       task('WL-1525', 'lease sweep', 'blocked', { blocked_by: 'WL-1524' }),
-      task('WL-1527', 'merge queue', 'your_turn', { pr: 1164 }),
+      task('WL-1527', 'merge queue', 'your_turn', { pr: 1164, turn: 'decision' }),
     ]),
   ],
   counts: null,
 }
 
-// The example's tree under its task line, with three differences the rule's
-// text decides: the session's task WL-1626 is an open task too, every task
-// shows its title, and your_turn reads "your turn".
+// WL-REQ-1935's example tree under its task line. The session's task WL-1626
+// is not listed under its plan.
 const EXAMPLE = [
   '━ WL-SPEC-90 Claude Code task pane',
   '  PLAN-176 ■■■■■■■■□□□□',
   '    WL-1629 picking       idle',
   '    WL-1630 status line   idle',
-  '    WL-1626 task view     machine',
   '    WL-1627 rule changes  after 1626',
   '  PLAN-177 □□ after PLAN-175',
   '    WL-1633 live updates  blocked',
@@ -93,8 +92,8 @@ const EXAMPLE = [
   '  2 sections unplanned',
   '━ WL-SPEC-75 Tasks and execution',
   '  PLAN-175 ■■■■□□□',
-  '    WL-1524 review gate   your turn',
-  '    WL-1527 merge queue   your turn',
+  '    WL-1524 #1163         your review',
+  '    WL-1527 #1164         your decision',
   '    WL-1525 lease sweep   after 1524',
 ]
 
@@ -175,6 +174,7 @@ test('the feature view draws the WL-REQ-1935 example and opens the pane', async 
   expect(seen.opened).toEqual([PANE])
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
   for (const line of ['WL-1626 in_review · #1166 queued', ...EXAMPLE]) expect(texts, line).toContain(line)
+  expect(texts.filter(t => t.startsWith('    WL-1626'))).toEqual([])
   for (const gone of ['Blocked by', 'Governing rules']) expect(await ui.find({ type: 'Text', text: gone })).toBeUndefined()
   expect(onlyReads(seen.ran)).toBe(true)
   await ui.unmount()
@@ -219,6 +219,22 @@ test('outside fullscreen a ref is a button whose enter opens its menu; Back clos
   await ui.unmount()
 })
 
+test('a task awaiting review opens its PR, and the unplanned line plans its rules', async ($, on) => {
+  const { seen, ui } = await mounted($, on)
+
+  await ui.press({ key: 'ref-WL-1524' })
+  expect((await ui.findAll({ type: 'Button' })).map(b => b.text)).toEqual(['● Review the PR', 'Back'])
+  const open = await ui.find({ type: 'Link' })
+  expect([open?.children, open?.props.href]).toEqual([['Open the PR'], 'https://github.com/org/repo/pull/1163'])
+  await ui.press({ key: 'back' })
+
+  await ui.press({ key: 'ref-WL-REQ-1939' })
+  await ui.press({ key: 'act-plan' })
+  expect(seen.filled).toEqual(['Write a plan covering WL-REQ-1939, WL-REQ-1945.'])
+  expect(onlyReads(seen.ran)).toBe(true)
+  await ui.unmount()
+})
+
 test('Pin writes the mod store and never lode', async ($, on) => {
   const { seen, ui } = await mounted($, on)
 
@@ -258,7 +274,7 @@ test('layout drops other specs, then calm plans, then the rest', () => {
   ])
   const at8 = [
     '━ WL-SPEC-90 Claude Code task pane',
-    '  PLAN-176 ■■■■■■■■□□□□ 2 idle · 1 machine · 1 after',
+    '  PLAN-176 ■■■■■■■■□□□□ 2 idle · 1 after',
     '  PLAN-177 □□ after PLAN-175 · 2 after',
     '  2 sections unplanned',
     '━ WL-SPEC-75 Tasks and execution',
@@ -267,11 +283,11 @@ test('layout drops other specs, then calm plans, then the rest', () => {
   ]
   const cases: [number, string[]][] = [
     [40, full],
-    [20, [...EXAMPLE, '  PLAN-178 □□□□□ 5 idle']],
+    [18, [...EXAMPLE, '  PLAN-178 □□□□□ 5 idle']],
     [8, at8],
   ]
   for (const [rows, want] of cases) {
-    expect(layout([SPEC90, WIDE75], rows, [OTHER]).map(rowText), `${rows} rows`).toEqual(want)
+    expect(layout([SPEC90, WIDE75], rows, [OTHER], '', 'WL-1626').map(rowText), `${rows} rows`).toEqual(want)
   }
 })
 
@@ -287,6 +303,6 @@ test('a row is cut at the pane width with …', () => {
   const row = layout([SPEC90], 3)[1]
   const cut = rowText(fitRow(row, WIDTH))
 
-  expect([cut.length, cut]).toEqual([WIDTH, '  PLAN-176 ■■■■■■■■□□□□ 2 idle · 1 ma…'])
+  expect([cut.length, cut]).toEqual([WIDTH, '  PLAN-176 ■■■■■■■■□□□□ 2 idle · 1 mac…'])
   expect(fitRow(row, 80)).toBe(row)
 })

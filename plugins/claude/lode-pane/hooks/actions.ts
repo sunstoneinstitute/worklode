@@ -6,7 +6,7 @@ import type { Entity, ProgressPlan } from '../types'
 
 type Row = { key: string; label: string } & (
   | { do: 'fill'; text: string } // `$.prompt.fill`
-  | { do: 'open' } // the ref's cockpit page
+  | { do: 'open'; href?: string } // href, else the ref's cockpit page
   | { do: 'pin' }
   | { do: 'unpin' }
   | { do: 'select'; ref: string } // moves the selection to that ref's row
@@ -19,14 +19,18 @@ const short = (ref: string): string => ref.replace(/^[A-Z][A-Z0-9]*-/, '')
 
 const open = (label = 'Open'): Row => ({ key: 'open', label, do: 'open' })
 
+// "Open the PR" opens the PR's URL; without one, Open is the cockpit page.
+const openPR = (href?: string): Row => (href ? { key: 'open', label: 'Open the PR', do: 'open', href } : open())
+
 const fill = (key: string, label: string, text: string): Row => ({ key, label, do: 'fill', text })
+
+const prName = (pr?: number): string => (pr ? `PR #${pr}` : 'the PR')
 
 const loop = (plan: string, label: string): Row => fill('loop', label, `/lode:start-agent-loop ${plan}`)
 
 // The catalogue's rows for one ref, the recommended one first when there is one.
-// ponytail: a your_turn task with a PR is read as a review and one without as a
-// decision; the spec read says neither, so a decision on a task with a PR reads
-// as a review until it does.
+// A your_turn task is a review or a decision by the read's turn; a read
+// without one offers neither.
 const rows = (x: Entity, reason: string): [Row | null, ...Row[]] => {
   switch (x.kind) {
     case 'task':
@@ -35,16 +39,17 @@ const rows = (x: Entity, reason: string): [Row | null, ...Row[]] => {
           ? [loop(x.plan, `Start a loop on ${short(x.plan)}`), fill('next', 'Work it here', `/lode:next ${x.ref}`)]
           : [null, fill('next', 'Work it here', `/lode:next ${x.ref}`)]
       }
-      if (reason === 'your_turn' && x.pr) {
-        return [fill('review', 'Review the PR', `Review PR #${x.pr} for ${x.ref}.`), open('Open the PR')]
+      if (reason === 'your_turn' && x.turn === 'approval') {
+        return [fill('review', 'Review the PR', `Review ${prName(x.pr)} for ${x.ref}.`), openPR(x.prURL)]
       }
-      if (reason === 'your_turn') {
+      if (reason === 'your_turn' && x.turn === 'decision') {
         return [fill('decide', 'Answer the decision', `Show me the open decision on ${x.ref} and help me answer it.`), open()]
       }
       if (reason === 'failing') {
-        const pr = x.pr ? `PR #${x.pr}` : 'the PR'
-
-        return [fill('fix', 'Fix the checks', `Investigate the failing checks on ${pr} for ${x.ref} and fix them.`), open('Open the PR')]
+        return [
+          fill('fix', 'Fix the checks', `Investigate the failing checks on ${prName(x.pr)} for ${x.ref} and fix them.`),
+          openPR(x.prURL),
+        ]
       }
       if (reason === 'blocked' && x.blocker) {
         return [{ key: 'blocker', label: 'Show the blocker', do: 'select', ref: x.blocker }, open()]
@@ -57,7 +62,7 @@ const rows = (x: Entity, reason: string): [Row | null, ...Row[]] => {
 
       return [null, open()]
     case 'section':
-      return [fill('plan', 'Plan it', `Write a plan covering the rules of ${x.sections.join(', ')}.`), open()]
+      return [fill('plan', 'Plan it', `Write a plan covering ${x.rules.join(', ')}.`), open()]
     case 'spec':
       return [x.pinned ? { key: 'pin', label: 'Unpin it', do: 'unpin' } : { key: 'pin', label: 'Pin it', do: 'pin' }, open()]
     case 'rule':

@@ -44,16 +44,16 @@ const taskSpecs = (i: FocusInput): string[] => {
   return i.rules.filter(r => mine.includes(r.ref)).flatMap(r => (r.arranged_in ?? []).map(a => a.doc_ref))
 }
 
-// A spec is in flight for the actor when one of its tasks is the actor's
-// turn or being worked, or the actor owns a draft plan of it. Stall reasons
-// come from the read, never derived here (WL-REQ-1962).
+// A spec is in flight for the actor when the actor holds a lease on one of
+// its tasks, an approval on one awaits the actor, or the actor owns a draft
+// plan of it. The read computes turn for its reader, the session's actor.
 const inFlight = (i: FocusInput): string[] =>
   allSpecs(i.progress)
     .filter(s =>
       (s.plans ?? []).some(
         p =>
           (p.status === 'draft' && p.owner === i.actor) ||
-          (p.tasks ?? []).some(t => t.stall === 'your_turn' || t.stall === 'working'),
+          (p.tasks ?? []).some(t => (i.actor !== '' && t.lease_holder === i.actor) || t.turn === 'approval'),
       ),
     )
     .map(s => s.ref)

@@ -11,9 +11,11 @@ const task = (more: Partial<Extract<Entity, { kind: 'task' }>> = {}): Entity => 
   ...more,
 })
 
+const PR = 'https://github.com/org/repo/pull/'
+
 // What a menu row does, in one string: its label, then what it fills or does.
 const row = (a: Action): string => {
-  const what = a.do === 'fill' ? a.text : a.do === 'select' ? `select ${a.ref}` : a.do
+  const what = a.do === 'fill' ? a.text : a.do === 'select' ? `select ${a.ref}` : a.do === 'open' && a.href ? `open ${a.href}` : a.do
 
   return `${a.recommended ? '* ' : ''}${a.label}: ${what}`
 }
@@ -28,21 +30,21 @@ const CATALOGUE: [string, Entity, string, string[]][] = [
   ],
   [
     'task, your_turn (review)',
-    task({ pr: 1163 }),
+    task({ pr: 1163, prURL: `${PR}1163`, turn: 'approval' }),
     'your_turn',
-    ['* Review the PR: Review PR #1163 for WL-1629.', 'Open the PR: open'],
+    ['* Review the PR: Review PR #1163 for WL-1629.', `Open the PR: open ${PR}1163`],
   ],
   [
     'task, your_turn (decision)',
-    task(),
+    task({ pr: 1163, prURL: `${PR}1163`, turn: 'decision' }),
     'your_turn',
     ['* Answer the decision: Show me the open decision on WL-1629 and help me answer it.', 'Open: open'],
   ],
   [
     'task, failing',
-    task({ pr: 1164 }),
+    task({ pr: 1164, prURL: `${PR}1164` }),
     'failing',
-    ['* Fix the checks: Investigate the failing checks on PR #1164 for WL-1629 and fix them.', 'Open the PR: open'],
+    ['* Fix the checks: Investigate the failing checks on PR #1164 for WL-1629 and fix them.', `Open the PR: open ${PR}1164`],
   ],
   ['task, blocked', task({ blocker: 'WL-1626' }), 'blocked', ['* Show the blocker: select WL-1626', 'Open: open']],
   ['task, working', task(), 'working', ['Open: open']],
@@ -61,9 +63,9 @@ const CATALOGUE: [string, Entity, string, string[]][] = [
   ],
   [
     'section, unplanned',
-    { kind: "section", ref: "X-SPEC-1#sec-2", sections: ["X-SPEC-1#sec-2", "X-SPEC-1#sec-3"] },
+    { kind: 'section', ref: 'WL-REQ-1936', rules: ['WL-REQ-1936', 'WL-REQ-1937'] },
     'unplanned',
-    ["* Plan it: Write a plan covering the rules of X-SPEC-1#sec-2, X-SPEC-1#sec-3.", "Open: open"],
+    ['* Plan it: Write a plan covering WL-REQ-1936, WL-REQ-1937.', 'Open: open'],
   ],
   ['spec', { kind: 'spec', ref: 'WL-SPEC-90' }, '', ['* Pin it: pin', 'Open: open']],
   ['spec, pinned', { kind: 'spec', ref: 'WL-SPEC-90', pinned: true }, '', ['* Unpin it: unpin', 'Open: open']],
@@ -74,9 +76,17 @@ test('menuFor returns the catalogue row, recommended first', () => {
   for (const [name, entity, reason, want] of CATALOGUE) expect(menuFor(entity, reason).map(row), name).toEqual(want)
 })
 
-test('a task without its plan or blocker keeps the rest of its row', () => {
+test('a task without its plan, blocker, PR or turn keeps the rest of its row', () => {
   expect(menuFor(task({ plan: undefined }), 'idle').map(row)).toEqual(['Work it here: /lode:next WL-1629'])
   expect(menuFor(task(), 'blocked').map(row)).toEqual(['Open: open'])
+  // An approval on the task itself, with no PR: Open is the cockpit page.
+  expect(menuFor(task({ turn: 'approval' }), 'your_turn').map(row)).toEqual(['* Review the PR: Review the PR for WL-1629.', 'Open: open'])
+  expect(menuFor(task({ pr: 1164 }), 'failing').map(row)).toEqual([
+    '* Fix the checks: Investigate the failing checks on PR #1164 for WL-1629 and fix them.',
+    'Open: open',
+  ])
+  // A read without turn says neither, so the menu offers neither.
+  expect(menuFor(task({ pr: 1163 }), 'your_turn').map(row)).toEqual(['Open: open'])
 })
 
 test('planReason: a draft the actor owns is accept, else idle tasks are idle', () => {
