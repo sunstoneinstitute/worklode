@@ -4,6 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { GovernedRule } from '../types'
 
 import { changeView } from './change'
+import { readFocus } from './focus'
 import { linkRefs } from './links'
 import { blockedBy, chooseView, headerLine, refURL, ruleChanges, versionLabel } from './model'
 import { readDiff, readRule, readSession } from './session'
@@ -41,13 +42,15 @@ async function toggleRule($: EngineInterface, cwd: string, rule: string): Promis
   await update($, shown, all => ({ ...all, [rule]: text }))
 }
 
-// Reads the session's task and opens the pane unasked when it has a view.
-// The engine seats an unasked pane only where a side pane fits.
+// Reads the session's task and its focus, and opens the pane unasked when it
+// has a view. The engine seats an unasked pane only where a side pane fits.
 async function refresh($: EngineInterface, cwd: string): Promise<void> {
   const s = await readSession($, cwd)
-  if (s && chooseView(s.taskId, s.brief, s.branchExists) === 'task') {
+  if (!s) return
+  if (chooseView(s.taskId, s.brief, s.branchExists) === 'task') {
     await $.ui.open({ id: PANE, title: TITLE })
   }
+  await readFocus($, s)
 }
 
 // parse reads a `lode ... --json` run, or undefined when it failed.
