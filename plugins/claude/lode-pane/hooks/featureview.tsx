@@ -1,6 +1,8 @@
 import type { EngineInterface, RenderInput } from 'claude-code'
 
-import type { Brief, ProgressPlan, ProgressSpec, ProgressTask } from '../types'
+import type { Brief, Entity, ProgressPlan, ProgressSpec, ProgressTask } from '../types'
+import { planReason } from './actions'
+import { refURL } from './model'
 
 // The feature view (WL-REQ-1935): each focus spec as a tree of its plans and
 // their open tasks. Every stall reason comes from the spec read, never
@@ -9,8 +11,11 @@ import type { Brief, ProgressPlan, ProgressSpec, ProgressTask } from '../types'
 /** The widest a row is drawn (WL-PLAN-180). */
 export const WIDTH = 38
 
-/** One run of a row's text, coloured on its own. */
-export type Part = { text: string; color?: string; dim?: boolean; bold?: boolean }
+/** A ref a row draws, and its stall reason: what its actions menu reads (WL-REQ-1964). */
+export type Ref = { entity: Entity; reason: string }
+
+/** One run of a row's text, coloured on its own; a `ref` part is the row's link. */
+export type Part = { text: string; color?: string; dim?: boolean; bold?: boolean; ref?: Ref }
 export type Row = Part[]
 
 // WL-REQ-1935's order of urgency.
@@ -77,17 +82,25 @@ export const fitRow = (row: Row, width: number): Row => {
 
 export const rowText = (row: Row): string => row.map(p => p.text).join('')
 
+/** A task's link: its plan, PR and blocking task go to its menu. */
+export const taskRef = (t: ProgressTask, plan?: string): Ref => ({
+  entity: { kind: 'task', ref: t.id, plan, pr: t.pr, blocker: t.blocked_by },
+  reason: t.stall ?? '',
+})
+
 // The reason column starts at 26, as in WL-REQ-1935's example.
-const taskRow = (t: ProgressTask): Row => {
+const taskRow = (t: ProgressTask, plan: string): Row => {
   const lead = `    ${t.id} `
 
   return [
-    { text: `${lead}${pad(t.title, Math.max(1, 25 - lead.length))} ` },
+    { text: '    ' },
+    { text: t.id, ref: taskRef(t, plan) },
+    { text: ` ${pad(t.title, Math.max(1, 25 - lead.length))} ` },
     { text: reasonWords(t), color: COLOR[t.stall ?? ''] ?? 'gray' },
   ]
 }
 
-const planRow = (p: ProgressPlan, hidden: boolean): Row => {
+const planRow = (p: ProgressPlan, hidden: boolean, actor: string): Row => {
   const squares = (p.tasks ?? []).map(t =>
     t.class === 'landed' ? { text: '■', color: 'green' } : { text: '□', color: COLOR[t.stall ?? ''] ?? 'gray' },
   )
@@ -95,18 +108,32 @@ const planRow = (p: ProgressPlan, hidden: boolean): Row => {
     .filter(Boolean)
     .join(' · ')
 
-  return [{ text: `  ${short(p.ref)} ` }, ...squares, ...(tail ? [{ text: ` ${tail}`, dim: true }] : [])]
+  return [
+    { text: '  ' },
+    { text: short(p.ref), ref: { entity: { kind: 'plan', ref: p.ref }, reason: planReason(p, actor) } },
+    { text: ' ' },
+    ...squares, ...(tail ? [{ text: ` ${tail}`, dim: true }] : [])]
 }
 
 // One spec's rows. A plan in `hidden` shows its reason counts in place of its task rows.
-const specRows = (s: ProgressSpec, hidden: Set<ProgressPlan>): Row[] => {
-  const rows: Row[] = [[{ text: `━ ${s.ref} ${s.title}`, bold: true }]]
+const specRows = (s: ProgressSpec, hidden: Set<ProgressPlan>, actor: string): Row[] => {
+  const rows: Row[] = [
+    [
+      { text: '━ ', bold: true },
+      { text: s.ref, bold: true, ref: { entity: { kind: 'spec', ref: s.ref }, reason: '' } },
+      { text: ` ${s.title}`, bold: true },
+    ],
+  ]
   for (const p of s.plans ?? []) {
-    rows.push(planRow(p, hidden.has(p)))
-    if (!hidden.has(p)) rows.push(...[...open(p)].sort((a, b) => rank(a) - rank(b)).map(taskRow))
+    rows.push(planRow(p, hidden.has(p), actor))
+    if (!hidden.has(p)) rows.push(...[...open(p)].sort((a, b) => rank(a) - rank(b)).map(t => taskRow(t, p.ref)))
   }
-  const n = (s.sections ?? []).filter(x => x.state === 'unplanned').length
-  if (n) rows.push([{ text: `  ${n} section${n > 1 ? 's' : ''} unplanned`, dim: true }])
+  const unplanned = (s.sections ?? []).filter(x => x.state === 'unplanned').map(x => `${s.ref}#${x.anchor}`)
+  const n = unplanned.length
+  if (n) {
+    const entity: Entity = { kind: 'section', ref: unplanned[0]!, sections: unplanned }
+    rows.push([{ text: '  ' }, { text: `${n} section${n > 1 ? 's' : ''} unplanned`, dim: true, ref: { entity, reason: 'unplanned' } }])
+  }
 
   return rows
 }
@@ -116,10 +143,10 @@ const specRows = (s: ProgressSpec, hidden: Set<ProgressPlan>): Row[] => {
  * last: other specs, the task rows of plans with no your_turn or failing
  * task, then the remaining task rows. Headings and plan rows always stay.
  */
-export const layout = (specs: ProgressSpec[], rows: number, others: ProgressSpec[] = []): Row[] => {
+export const layout = (specs: ProgressSpec[], rows: number, others: ProgressSpec[] = [], actor = ''): Row[] => {
   const hidden = new Set<ProgressPlan>()
   let kept = others.length
-  const draw = () => [...specs, ...others.slice(0, kept)].flatMap(s => specRows(s, hidden))
+  const draw = () => [...specs, ...others.slice(0, kept)].flatMap(s => specRows(s, hidden, actor))
   while (kept > 0 && draw().length > rows) kept--
   const plans = specs.flatMap(s => s.plans ?? []).filter(p => open(p).length > 0).reverse()
   for (const p of [...plans.filter(p => !urgent(p)), ...plans.filter(urgent)]) {
@@ -133,15 +160,57 @@ export const layout = (specs: ProgressSpec[], rows: number, others: ProgressSpec
 // The PR's run-board line without its number: "queued for merge" reads "queued".
 const prState = (position: string): string => position.replace(/ for merge$| on PR #\d+$/, '').replace(/^PR #\d+ /, '')
 
-/** The task line after its id: state, then the PR and its state when the reads list one. */
-export const taskLine = (brief: Brief, specs: ProgressSpec[]): string => {
-  const t = specs
+/** The task line: the task's id as its link, its state, then the PR and its state when the reads list one. */
+export const taskLine = (brief: Brief, specs: ProgressSpec[]): Row => {
+  const found = specs
     .flatMap(s => s.plans ?? [])
-    .flatMap(p => p.tasks ?? [])
-    .find(t => t.id === brief.task.id)
+    .flatMap(p => (p.tasks ?? []).map(t => [t, p.ref] as const))
+    .find(([t]) => t.id === brief.task.id)
+  const [t, plan] = found ?? []
   const pr = t?.pr ? ` · #${t.pr} ${prState(t.position)}` : ''
+  const ref: Ref = t ? taskRef(t, plan) : { entity: { kind: 'task', ref: brief.task.id }, reason: '' }
 
-  return `${brief.task.state}${pr}`
+  return [{ text: brief.task.id, ref }, { text: ` ${brief.task.state}${pr}` }]
+}
+
+/**
+ * One row. Its ref is a markdown link in fullscreen, whose press opens the
+ * ref's menu (WL-REQ-1964); elsewhere the row is a Button the person selects
+ * and presses enter on. `key` addresses the Button, by default `ref-<ref>`.
+ */
+export function rowView(
+  $: EngineInterface,
+  e: RenderInput<'Pane'>,
+  row: Row,
+  serverURL: string,
+  choose: (r: Ref) => unknown,
+  key?: string,
+) {
+  const { Box, Button, Markdown, Text } = $.ui.resolve(e)
+  const text = (p: Part) => (
+    <Text color={p.color} dimColor={p.dim} bold={p.bold}>
+      {p.text}
+    </Text>
+  )
+  const ref = row.find(p => p.ref)?.ref
+  if (!ref) return <Text>{row.map(text)}</Text>
+  const id = key ?? `ref-${ref.entity.ref}`
+  const href = refURL(serverURL, ref.entity.ref)
+  if (e.viewport?.isFullscreen && href) {
+    return (
+      <Box flexDirection="row">
+        {row.map(p =>
+          p.ref ? <Markdown key={id} text={`[${p.text}](${href})`} onLinkPress={() => choose(ref)} /> : text(p),
+        )}
+      </Box>
+    )
+  }
+
+  return (
+    <Button key={id} plain onPress={() => choose(ref)}>
+      <Text>{row.map(text)}</Text>
+    </Button>
+  )
 }
 
 export function featureView(
@@ -149,20 +218,10 @@ export function featureView(
   e: RenderInput<'Pane'>,
   rows: Row[],
   width: number,
+  serverURL: string,
+  choose: (r: Ref) => unknown,
 ) {
-  const { Box, Text } = $.ui.resolve(e)
+  const { Box } = $.ui.resolve(e)
 
-  return (
-    <Box flexDirection="column">
-      {rows.map(r => (
-        <Text>
-          {fitRow(r, width).map(p => (
-            <Text color={p.color} dimColor={p.dim} bold={p.bold}>
-              {p.text}
-            </Text>
-          ))}
-        </Text>
-      ))}
-    </Box>
-  )
+  return <Box flexDirection="column">{rows.map(r => rowView($, e, fitRow(r, width), serverURL, choose))}</Box>
 }

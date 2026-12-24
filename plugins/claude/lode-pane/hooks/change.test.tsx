@@ -87,16 +87,17 @@ test('the rule-change list sits at the bottom of the pane', async ($, on) => {
   const { ui } = await mounted($, on)
 
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
-  expect(texts.indexOf('Rule changes (2)')).toBeGreaterThan(texts.indexOf('in_progress'))
+  expect(texts.indexOf('Rule changes (2)')).toBeGreaterThan(texts.indexOf('WL-9 in_progress'))
   const keys = (await ui.findAll({ type: 'Button' })).map(b => b.key)
-  expect(keys.slice(-2)).toEqual(['change-WL-REQ-17', 'change-WL-REQ-20'])
+  expect(keys.slice(-2)).toEqual(['ref-WL-REQ-17', 'ref-WL-REQ-20'])
   await ui.unmount()
 })
 
 test('a rule change shows its diff; Apply only fills the prompt; Back returns', async ($, on) => {
   const { seen, ui } = await mounted($, on)
 
-  await ui.press({ key: 'change-WL-REQ-17' })
+  await ui.press({ key: 'ref-WL-REQ-17' })
+  await ui.press({ key: 'act-show' })
   expect(seen.ran).toContain('lode diff WL-REQ-17 --from 1 --to 2')
   expect(await ui.find({ type: 'Text', text: 'The [-project event stream,-]' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'Rule changes (2)' })).toBeUndefined()
@@ -115,7 +116,8 @@ test('a rule change shows its diff; Apply only fills the prompt; Back returns', 
 test('a withdrawn rule shows its withdrawal instead of a diff', async ($, on) => {
   const { seen, ui } = await mounted($, on)
 
-  await ui.press({ key: 'change-WL-REQ-20' })
+  await ui.press({ key: 'ref-WL-REQ-20' })
+  await ui.press({ key: 'act-show' })
   expect(seen.ran.some(c => c.startsWith('lode diff'))).toBe(false)
   expect(await ui.find({ type: 'Text', text: 'WL-REQ-20 was withdrawn. It resolves to WL-REQ-21.' })).toBeDefined()
 
