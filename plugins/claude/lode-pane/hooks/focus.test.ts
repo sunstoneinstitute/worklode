@@ -129,12 +129,23 @@ type On = Parameters<Extract<Parameters<typeof test>[1], (...a: never[]) => unkn
 
 const STAMPED = '/repo/.worktrees/stamped'
 
+// Shaped like `lode doc progress WL-SPEC-90 --json`.
+const SPEC_90 = {
+  ...spec('WL-SPEC-90', [['your_turn', 2], ['idle', 1]]),
+  next: { kind: 'in_progress', text: '3 open task(s) in WL-PLAN-180' },
+}
+
 // Stands for the engine at session start: the worktree's task, the reads the
 // focus makes, and what the pane stores.
-function host(on: On, b: Brief | null) {
-  const seen = { ran: [] as string[], focus: undefined as unknown }
+function host(on: On, b: Brief | null, progress: ProjectProgress | null = PROGRESS) {
+  const seen = { ran: [] as string[], focus: undefined as unknown, status: [] as (string | undefined)[] }
   on('state.set', (_, e, next) => {
     if (e.key === 'focus') seen.focus = e.value
+
+    return next(e)
+  })
+  on('ui.status', (_, e, next) => {
+    seen.status.push(e.text)
 
     return next(e)
   })
@@ -148,7 +159,8 @@ function host(on: On, b: Brief | null) {
     if (argv.startsWith('lode task brief')) return b ? answer(0, JSON.stringify(b)) : answer(1)
     if (argv === 'lode doc show 9 --json') return answer(0, JSON.stringify(PLAN))
     if (argv === 'lode show WL-REQ-6 --json') return answer(0, JSON.stringify(RULES[1]))
-    if (argv === 'lode doc progress --json') return answer(0, JSON.stringify(PROGRESS))
+    if (argv === 'lode doc progress --json') return progress ? answer(0, JSON.stringify(progress)) : answer(1)
+    if (argv === 'lode doc progress WL-SPEC-90 --json') return answer(0, JSON.stringify(SPEC_90))
 
     return answer(1)
   })
@@ -181,5 +193,24 @@ for (const [name, b, store, specs] of reads) {
     expect(seen.ran.some(a => a.includes('WL-RULE-1'))).toBe(false)
     const lode = seen.ran.filter(a => a.startsWith('lode '))
     expect(lode.every(a => /^lode (status|project list|task brief|doc show|show|doc progress) /.test(a))).toBe(true)
+  })
+}
+
+// The status line entry of WL-REQ-1940 follows the stored focus.
+const statuses: [string, Brief | null, ProjectProgress | null, string | undefined][] = [
+  ['the first focus spec', brief(9), PROGRESS, 'SPEC-90 · 2 your turn'],
+  ['an empty focus', null, null, undefined],
+]
+
+for (const [name, b, progress, want] of statuses) {
+  test(`session start sets the status line from ${name}`, async ($, on) => {
+    const seen = host(on, b, progress)
+    mock.store(on, {})
+    const clock = mock.clock(on)
+
+    await $.session.start({ cwd: STAMPED, surface: 'terminal', isInteractive: true })
+    await clock.settle()
+
+    expect(seen.status).toEqual([want])
   })
 }

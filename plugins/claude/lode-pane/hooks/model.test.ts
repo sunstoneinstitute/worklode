@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
+import type { ProgressSpec } from '../types'
 import {
   type Brief,
   type GovernedRule,
   chooseView,
-  leaseLeft,
   refURL,
   ruleChanges,
   sourceLabel,
@@ -32,8 +32,6 @@ const brief = (over: Partial<Brief['task']> = {}, rest: Partial<Brief> = {}): Br
   governed_by: [],
   ...rest,
 })
-
-const now = new Date('2026-12-22T08:00:00Z')
 
 test('chooseView follows the rows of WL-REQ-1934', () => {
   const cases: [string, string, Brief | null, boolean, string][] = [
@@ -67,23 +65,25 @@ test('ruleChanges lists newer and withdrawn rules', () => {
     expect(ruleChanges(brief({}, { governed_by: gov })).map(r => r.rule), name).toEqual(want)
 })
 
-test('leaseLeft gives minutes or "no lease"', () => {
-  const at = (expires_at: string) => ({ expires_at })
-  expect(leaseLeft(at('2026-12-22T08:42:30Z'), now)).toBe(42)
-  expect(leaseLeft(at('2026-12-22T08:00:59Z'), now)).toBe(0)
-  expect(leaseLeft(at('2026-12-22T07:00:00Z'), now)).toBe(0)
-  expect(leaseLeft(null, now)).toBe('no lease')
+// Shaped like `lode doc progress <spec> --json`: counts in WL-REQ-1962's order.
+const read = (counts: [string, number][] | null): ProgressSpec => ({
+  ref: 'WL-SPEC-90',
+  title: 'The Claude Code task pane',
+  next: { kind: 'in_progress', text: '4 open task(s) in WL-PLAN-180' },
+  sections: [],
+  plans: [],
+  counts: counts && counts.map(([state, count]) => ({ state, count })),
 })
 
 test('statusText builds the WL-REQ-1940 entry', () => {
-  const one = [rule({ current: 2 })]
-  const two = [rule({ current: 2 }), rule({ status: 'withdrawn' })]
-  expect(statusText(brief(), one, now)).toBe('in_progress · lease 42m · 1 rule change')
-  expect(statusText(brief(), two, now)).toBe('in_progress · lease 42m · 2 rule changes')
-  expect(statusText(brief(), [], now)).toBe('in_progress · lease 42m')
-  expect(statusText(brief({}, { lease: null }), [], now)).toBe('in_progress · no lease')
-  expect(statusText(brief({}, { lease: null }), one, now)).toBe('in_progress · no lease · 1 rule change')
-  expect(statusText(null, [], now)).toBe('')
+  const cases: [string, ProgressSpec[], string | undefined][] = [
+    ['your_turn before idle', [read([['your_turn', 2], ['idle', 3]])], 'SPEC-90 · 2 your turn'],
+    ['first focus spec only', [read([['failing', 1]]), read([['your_turn', 5]])], 'SPEC-90 · 1 failing'],
+    ['no stall: the next act', [read([])], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
+    ['null counts: the next act', [read(null)], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
+    ['empty focus clears', [], undefined],
+  ]
+  for (const [name, progress, want] of cases) expect(statusText(progress), name).toBe(want)
 })
 
 test('sourceLabel shows invariants as inv', () => {

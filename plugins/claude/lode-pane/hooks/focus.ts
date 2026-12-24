@@ -2,6 +2,7 @@ import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Brief, Focus, PlanDoc, ProgressSpec, ProjectProgress, RuleShow, Session } from '../types'
+import { statusText } from './model'
 import { json, run } from './session'
 
 // The pane's focus (WL-REQ-1934): the specs the session works on, and the
@@ -130,5 +131,7 @@ export async function readFocus($: EngineInterface, s: Session): Promise<void> {
   })
   const reads = await Promise.all(specs.map(r => readJSON($, s.cwd, ['lode', 'doc', 'progress', r, '--json'])))
   if (mine !== latest) return
-  await update($, focus, () => ({ specs, progress: reads.filter(Boolean), others: otherSpecs(progress, specs) }))
+  const read = reads.filter(Boolean)
+  await update($, focus, () => ({ specs, progress: read, others: otherSpecs(progress, specs) }))
+  $.ui.status(statusText(read))
 }
