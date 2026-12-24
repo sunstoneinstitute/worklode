@@ -15,15 +15,15 @@ export const session = atom({ plugin: 'lode-pane', key: 'session' } as const, {
   branchExists: false,
 } as Session)
 
-type Ran = { exitCode: number; stdout: string } | undefined
+export type Ran = { exitCode: number; stdout: string } | undefined
 
-function run($: EngineInterface, cwd: string, argv: string[]): Promise<Ran> {
+export function run($: EngineInterface, cwd: string, argv: string[]): Promise<Ran> {
   return $.process.run(argv, { cwd }).catch(() => undefined)
 }
 
 const ok = (ran: Ran): string => (ran?.exitCode === 0 ? ran.stdout.trim() : '')
 
-const json = (ran: Ran) => {
+export const json = (ran: Ran) => {
   try {
     return ok(ran) ? JSON.parse(ok(ran)) : null
   } catch {
