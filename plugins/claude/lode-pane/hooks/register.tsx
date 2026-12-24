@@ -1,11 +1,14 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderInput } from 'claude-code'
 
-import type { GovernedRule } from '../types'
+import type { Entity, GovernedRule, Session } from '../types'
 
+import { menuFor } from './actions'
+import type { Action } from './actions'
 import { changeView } from './change'
-import { featureView, layout, taskLine, WIDTH } from './featureview'
-import { readFocus } from './focus'
+import { featureView, fitRow, layout, rowView, taskLine, WIDTH } from './featureview'
+import type { Ref, Row } from './featureview'
+import { pin, readFocus, readPins, unpin } from './focus'
 import { linkRefs } from './links'
 import { chooseView, refURL, ruleChanges, versionLabel } from './model'
 import { readDiff, readSession } from './session'
@@ -22,6 +25,70 @@ const links = atom({ plugin: 'lode-pane', key: 'links' } as const, {
 
 // The opened rule change (WL-REQ-1936); an empty rule draws the feature view.
 const change = atom({ plugin: 'lode-pane', key: 'change' } as const, { rule: '', diff: '' })
+
+// The open actions menu (WL-REQ-1964); a null entity is closed.
+const menu = atom({ plugin: 'lode-pane', key: 'menu' } as const, { entity: null, reason: '' })
+const closeMenu = ($: EngineInterface) => update($, menu, () => ({ entity: null, reason: '' }))
+
+// Opens a ref's menu. A spec reads its pin from the store, so the menu offers Pin or Unpin.
+async function choose($: EngineInterface, s: Session | undefined, r: Ref): Promise<void> {
+  const entity: Entity =
+    r.entity.kind === 'spec'
+      ? { ...r.entity, pinned: (await readPins($, s?.status?.project ?? '')).includes(r.entity.ref) }
+      : r.entity
+  await update($, menu, () => ({ entity, reason: r.reason }))
+}
+
+// Runs a menu choice. Only Pin writes, and to the mod's own store (WL-RULE-1941).
+async function act($: EngineInterface, s: Session | undefined, x: Entity, a: Action, rules: GovernedRule[]): Promise<void> {
+  await closeMenu($)
+  if (a.do === 'fill') {
+    await $.prompt.fill({ text: a.text })
+  } else if (a.do === 'pin' || a.do === 'unpin') {
+    const project = s?.status?.project ?? ''
+    if (a.do === 'pin') await pin($, project, x.ref)
+    else await unpin($, project, x.ref)
+    if (s) await readFocus($, s)
+  } else if (a.do === 'select') {
+    await $.ui.focus({ requestId: PANE, key: `ref-${a.ref}` })
+  } else if (a.do === 'show') {
+    const r = rules.find(r => r.rule === x.ref)
+    if (r && s) await openChange($, s.cwd, r)
+  }
+}
+
+// The menu of WL-REQ-1964: the recommended action first and marked, Open a link.
+function menuView(
+  $: EngineInterface,
+  e: RenderInput<'Pane'>,
+  x: Entity,
+  reason: string,
+  href: string,
+  run: (a: Action) => Promise<void>,
+) {
+  const { Box, Button, Link, Text } = $.ui.resolve(e)
+
+  return (
+    <Box flexDirection="column">
+      <Text bold>{x.ref}</Text>
+      {menuFor(x, reason).map((a, i) =>
+        a.do === 'open' ? (
+          <Text>
+            {'  '}
+            {href ? <Link href={href}>{a.label}</Link> : a.label}
+          </Text>
+        ) : (
+          <Button key={`act-${a.key}`} plain autoFocus={i === 0 || undefined} onPress={() => run(a)}>
+            {`${a.recommended ? '● ' : '  '}${a.label}`}
+          </Button>
+        ),
+      )}
+      <Button key="back" plain onPress={() => closeMenu($)}>
+        Back
+      </Button>
+    </Box>
+  )
+}
 
 // Opens a rule change. A withdrawn rule has no diff to read.
 async function openChange($: EngineInterface, cwd: string, r: GovernedRule): Promise<void> {
@@ -108,7 +175,7 @@ export const register: Register = on => {
 
   // The feature view of WL-REQ-1935, its rule changes last (WL-REQ-1936).
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Link, Text } = $.ui.resolve(e)
+    const { Box, Text } = $.ui.resolve(e)
     // The session and focus atoms live in session.ts and focus.ts; the scan
     // reads literal refs here. A focus stored before its reads were added has none.
     const s = await read($, { plugin: 'lode-pane', key: 'session' } as const)
@@ -123,30 +190,34 @@ export const register: Register = on => {
     if (brief && r) {
       return changeView($, e, brief.task.id, r, opened.diff, () => update($, change, () => ({ rule: '', diff: '' })))
     }
+    const serverURL = s?.status?.server_url ?? ''
+    const m = await read($, menu)
+    if (m.entity) {
+      const x = m.entity
+
+      return menuView($, e, x, m.reason, refURL(serverURL, x.ref), a => act($, s, x, a, changes))
+    }
     if (!brief && !progress.length && !others.length) {
       return <Text dimColor>No Worklode views yet.</Text>
     }
-    const href = brief ? refURL(s?.status?.server_url ?? '', brief.task.id) : ''
+    const pick = (r: Ref) => choose($, s, r)
+    const width = Math.min(WIDTH, e.props.bodyColumns)
     // The task line and the rule changes block take their rows first.
     const free = e.props.scroll.bodyRows - (brief ? 1 : 0) - (changes.length ? changes.length + 2 : 0)
+    const changeRow = (r: GovernedRule): Row => [
+      { text: '▸ ' },
+      { text: r.rule, ref: { entity: { kind: 'rule', ref: r.rule }, reason: '' } },
+      { text: `  ${r.status === 'withdrawn' ? 'withdrawn' : versionLabel(r)}` },
+    ]
 
     return (
       <Box flexDirection="column">
-        {brief && (
-          <Box flexDirection="row" gap={1}>
-            {href ? <Link href={href}>{brief.task.id}</Link> : <Text>{brief.task.id}</Text>}
-            <Text wrap="truncate-end">{taskLine(brief, progress)}</Text>
-          </Box>
-        )}
-        {featureView($, e, layout(progress, free, others), Math.min(WIDTH, e.props.bodyColumns))}
+        {brief && rowView($, e, fitRow(taskLine(brief, progress), width), serverURL, pick, 'task-line')}
+        {featureView($, e, layout(progress, free, others, s?.status?.actor ?? ''), width, serverURL, pick)}
         {changes.length > 0 && (
           <Box flexDirection="column" marginTop={1}>
             <Text bold>Rule changes ({changes.length})</Text>
-            {changes.map(r => (
-              <Button key={`change-${r.rule}`} plain onPress={() => openChange($, s!.cwd, r)}>
-                ▸ {r.rule}  {r.status === 'withdrawn' ? 'withdrawn' : versionLabel(r)}
-              </Button>
-            ))}
+            {changes.map(r => rowView($, e, changeRow(r), serverURL, pick))}
           </Box>
         )}
       </Box>

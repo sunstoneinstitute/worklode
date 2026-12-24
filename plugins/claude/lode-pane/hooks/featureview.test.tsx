@@ -114,8 +114,13 @@ const answer = (exitCode: number, stdout = '') => ({
 type Args = Parameters<Extract<Parameters<typeof test>[1], (...a: never[]) => unknown>>
 
 // Stands for the engine: answers the pane's read commands for WL-1626.
-async function mounted($: Args[0], on: Args[1]) {
-  const seen = { ran: [] as string[], opened: [] as string[] }
+async function mounted($: Args[0], on: Args[1], isFullscreen = false) {
+  const seen = { ran: [] as string[], opened: [] as string[], filled: [] as string[] }
+  on('prompt.fill', (_, e) => {
+    seen.filled.push(e.text)
+
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
   on('command.register', () => ({ value: { command: PANE } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('ui.open', (_, e) => {
@@ -150,6 +155,7 @@ async function mounted($: Args[0], on: Args[1]) {
     surface: 'terminal',
     component: 'Pane',
     requestId: PANE,
+    viewport: { columns: 200, rows: 50, isFullscreen },
     props: {
       title: 'Worklode',
       isFocused: false,
@@ -168,12 +174,64 @@ test('the feature view draws the WL-REQ-1935 example and opens the pane', async 
 
   expect(seen.opened).toEqual([PANE])
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
-  for (const line of ['in_review · #1166 queued', ...EXAMPLE]) expect(texts, line).toContain(line)
-  const link = await ui.find({ type: 'Link' })
-  expect([link?.children, link?.props.href]).toEqual([['WL-1626'], `${URL}/WL-1626`])
+  for (const line of ['WL-1626 in_review · #1166 queued', ...EXAMPLE]) expect(texts, line).toContain(line)
   for (const gone of ['Blocked by', 'Governing rules']) expect(await ui.find({ type: 'Text', text: gone })).toBeUndefined()
-  // It only reads (WL-RULE-1941).
-  expect(seen.ran.filter(c => c.startsWith('lode')).every(c => / (status|brief|show|progress|list)( |$)/.test(c))).toBe(true)
+  expect(onlyReads(seen.ran)).toBe(true)
+  await ui.unmount()
+})
+
+// Only reads ran: every lode command the pane ran is a read (WL-RULE-1941).
+const onlyReads = (ran: string[]) =>
+  ran.filter(c => c.startsWith('lode')).every(c => / (status|brief|show|progress|list)( |$)/.test(c))
+
+test('in fullscreen every ref is a link, and pressing an idle task fills a loop on its plan', async ($, on) => {
+  const { seen, ui } = await mounted($, on, true)
+
+  const md = (await ui.findAll({ type: 'Markdown' })).map(m => m.text)
+  for (const link of [`[WL-1626](${URL}/WL-1626)`, `[WL-SPEC-90](${URL}/WL-SPEC-90)`, `[PLAN-176](${URL}/WL-PLAN-176)`, `[WL-1629](${URL}/WL-1629)`]) {
+    expect(md, link).toContain(link)
+  }
+  await ui.press({ key: 'ref-WL-1629', link: { href: `${URL}/WL-1629` } })
+  const menu = (await ui.findAll({ type: 'Button' })).map(b => b.text)
+  expect(menu.slice(0, 2)).toEqual(['● Start a loop on PLAN-176', '  Work it here'])
+
+  const ran = seen.ran.length
+  await ui.press({ key: 'act-loop' })
+  expect(seen.filled).toEqual(['/lode:start-agent-loop WL-PLAN-176'])
+  expect(seen.ran.length).toBe(ran)
+  expect(onlyReads(seen.ran)).toBe(true)
+  // The menu closes on a choice.
+  expect(await ui.find({ type: 'Button', key: 'act-loop' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('outside fullscreen a ref is a button whose enter opens its menu; Back closes it', async ($, on) => {
+  const { seen, ui } = await mounted($, on)
+
+  expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
+  await ui.press({ key: 'ref-WL-1627' })
+  expect((await ui.findAll({ type: 'Button' })).map(b => b.text)).toEqual(['● Show the blocker', 'Back'])
+  const open = await ui.find({ type: 'Link' })
+  expect([open?.children, open?.props.href]).toEqual([['Open'], `${URL}/WL-1627`])
+  await ui.press({ key: 'back' })
+  expect(await ui.find({ type: 'Button', key: 'ref-WL-1627' })).toBeDefined()
+  expect(seen.filled).toEqual([])
+  await ui.unmount()
+})
+
+test('Pin writes the mod store and never lode', async ($, on) => {
+  const { seen, ui } = await mounted($, on)
+
+  await ui.press({ key: 'ref-WL-SPEC-90' })
+  expect((await ui.find({ type: 'Button', key: 'act-pin' }))?.text).toBe('● Pin it')
+  await ui.press({ key: 'act-pin' })
+  // The menu reads the pin back from the store.
+  await ui.press({ key: 'ref-WL-SPEC-90' })
+  expect((await ui.find({ type: 'Button', key: 'act-pin' }))?.text).toBe('● Unpin it')
+  await ui.press({ key: 'act-pin' })
+  await ui.press({ key: 'ref-WL-SPEC-90' })
+  expect((await ui.find({ type: 'Button', key: 'act-pin' }))?.text).toBe('● Pin it')
+  expect(onlyReads(seen.ran)).toBe(true)
   await ui.unmount()
 })
 
