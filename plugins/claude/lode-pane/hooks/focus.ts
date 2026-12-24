@@ -45,15 +45,16 @@ const taskSpecs = (i: FocusInput): string[] => {
 }
 
 // A spec is in flight for the actor when the actor holds a lease on one of
-// its tasks, an approval on one awaits the actor, or the actor owns a draft
-// plan of it. The read computes turn for its reader, the session's actor.
+// its tasks, an approval or a decision on one awaits the actor, or the actor
+// owns a draft plan of it. The read computes turn for its reader, the
+// session's actor (WL-REQ-1963).
 const inFlight = (i: FocusInput): string[] =>
   allSpecs(i.progress)
     .filter(s =>
       (s.plans ?? []).some(
         p =>
           (p.status === 'draft' && p.owner === i.actor) ||
-          (p.tasks ?? []).some(t => (i.actor !== '' && t.lease_holder === i.actor) || t.turn === 'approval'),
+          (p.tasks ?? []).some(t => (i.actor !== '' && t.lease_holder === i.actor) || Boolean(t.turn)),
       ),
     )
     .map(s => s.ref)

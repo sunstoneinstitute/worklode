@@ -40,7 +40,10 @@ const rows = (x: Entity, reason: string): [Row | null, ...Row[]] => {
           : [null, fill('next', 'Work it here', `/lode:next ${x.ref}`)]
       }
       if (reason === 'your_turn' && x.turn === 'approval') {
-        return [fill('review', 'Review the PR', `Review ${prName(x.pr)} for ${x.ref}.`), openPR(x.prURL)]
+        // Without a PR the approval is on the task: review it on its cockpit page.
+        return x.prURL
+          ? [fill('review', 'Review the PR', `Review ${prName(x.pr)} for ${x.ref}.`), openPR(x.prURL)]
+          : [open('Review it')]
       }
       if (reason === 'your_turn' && x.turn === 'decision') {
         return [fill('decide', 'Answer the decision', `Show me the open decision on ${x.ref} and help me answer it.`), open()]

@@ -32,16 +32,21 @@ export const ruleChanges = (brief: Brief): GovernedRule[] =>
 export const URGENCY = ['your_turn', 'failing', 'idle', 'machine', 'working', 'blocked']
 
 // The status line entry of WL-REQ-1940: the first focus spec's most urgent
-// task reason with a count, in WL-REQ-1935's order. A spec with no task
-// reason, or whose open tasks are all working or machine, shows its next act.
-// No spec clears the entry. The task id stays with lode-statusline.
+// reason with a count. A draft plan the subject owns (`accept`) counts as
+// your_turn; working and machine need nobody and are skipped. A spec with
+// none of RANKED shows its next act. No spec clears the entry. The task id
+// stays with lode-statusline.
+const RANKED = ['your_turn', 'accept', 'failing', 'idle', 'blocked']
+
+const reasonLabel = (state: string): string => (state === 'accept' ? 'to accept' : state.replace(/_/g, ' '))
+
 export const statusText = (progress: ProgressSpec[]): string | undefined => {
   const s = progress[0]
   if (!s) return undefined
-  const counts = (s.counts ?? []).filter(c => URGENCY.includes(c.state) && c.count > 0)
-  const busy = counts.every(c => c.state === 'working' || c.state === 'machine')
-  const c = busy ? undefined : counts.sort((a, b) => URGENCY.indexOf(a.state) - URGENCY.indexOf(b.state))[0]
-  const what = c ? `${c.count} ${c.state.replace(/_/g, ' ')}` : s.next?.text
+  const c = (s.counts ?? [])
+    .filter(c => RANKED.includes(c.state) && c.count > 0)
+    .sort((a, b) => RANKED.indexOf(a.state) - RANKED.indexOf(b.state))[0]
+  const what = c ? `${c.count} ${reasonLabel(c.state)}` : s.next?.text
   const ref = s.ref.replace(/^[A-Z][A-Z0-9]*-/, '')
 
   return what ? `${ref} · ${what}` : ref

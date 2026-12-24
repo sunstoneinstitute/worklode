@@ -34,6 +34,8 @@ const CATALOGUE: [string, Entity, string, string[]][] = [
     'your_turn',
     ['* Review the PR: Review PR #1163 for WL-1629.', `Open the PR: open ${PR}1163`],
   ],
+  // An approval on the task itself, with no PR: review it on the cockpit page.
+  ['task, your_turn (review) without a PR', task({ turn: 'approval' }), 'your_turn', ['* Review it: open']],
   [
     'task, your_turn (decision)',
     task({ pr: 1163, prURL: `${PR}1163`, turn: 'decision' }),
@@ -79,8 +81,6 @@ test('menuFor returns the catalogue row, recommended first', () => {
 test('a task without its plan, blocker, PR or turn keeps the rest of its row', () => {
   expect(menuFor(task({ plan: undefined }), 'idle').map(row)).toEqual(['Work it here: /lode:next WL-1629'])
   expect(menuFor(task(), 'blocked').map(row)).toEqual(['Open: open'])
-  // An approval on the task itself, with no PR: Open is the cockpit page.
-  expect(menuFor(task({ turn: 'approval' }), 'your_turn').map(row)).toEqual(['* Review the PR: Review the PR for WL-1629.', 'Open: open'])
   expect(menuFor(task({ pr: 1164 }), 'failing').map(row)).toEqual([
     '* Fix the checks: Investigate the failing checks on PR #1164 for WL-1629 and fix them.',
     'Open: open',

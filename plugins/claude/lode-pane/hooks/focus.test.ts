@@ -115,12 +115,22 @@ test('focusSpecs follows the order of WL-REQ-1934', () => {
     ],
     ['a task whose plan covers no spec falls to pins', input({ brief: brief(9), plan: { ref: 'WL-PLAN-9', edges: null }, pins: ['WL-SPEC-1'] }), ['WL-SPEC-1']],
     ['pins', input({ pins: ['WL-SPEC-86', 'WL-SPEC-72'] }), ['WL-SPEC-86', 'WL-SPEC-72']],
-    // stig's lease (82), an approval (90), and stig's draft plan (74). Ola's
-    // lease (75), a decision (77) and ann's draft (73) are not stig's work in
-    // flight. The read computes turn for its reader, so 90 holds for anyone.
-    ['in flight', input(), ['WL-SPEC-82', 'WL-SPEC-90', 'WL-SPEC-74']],
-    ['in flight for another actor', input({ actor: 'ann' }), ['WL-SPEC-90', 'WL-SPEC-73']],
-    ['in flight for the lease holder', input({ actor: 'ola' }), ['WL-SPEC-90', 'WL-SPEC-75']],
+    // stig's lease (82), an approval (90), a decision (77) and stig's draft
+    // plan (74). Ola's lease (75) and ann's draft (73) are not stig's work in
+    // flight. The read computes turn for its reader, so 90 and 77 hold for anyone.
+    ['in flight', input(), ['WL-SPEC-82', 'WL-SPEC-90', 'WL-SPEC-77', 'WL-SPEC-74']],
+    ['in flight for another actor', input({ actor: 'ann' }), ['WL-SPEC-90', 'WL-SPEC-77', 'WL-SPEC-73']],
+    ['in flight for the lease holder', input({ actor: 'ola' }), ['WL-SPEC-90', 'WL-SPEC-75', 'WL-SPEC-77']],
+    [
+      'a decision alone is in flight',
+      input({
+        progress: {
+          project: 'worklode',
+          groups: [{ key: 'active', specs: [spec('WL-SPEC-77', [['your_turn', 1]], [{ ref: 'WL-PLAN-7', title: '', status: 'accepted', tasks: [task('WL-16', 'your_turn', { turn: 'decision' })] }])] }],
+        },
+      }),
+      ['WL-SPEC-77'],
+    ],
     ['nothing read', input({ progress: null }), []],
   ]
   for (const [name, i, want] of cases) expect(focusSpecs(i), name).toEqual(want)
@@ -187,7 +197,7 @@ const reads: [string, Brief | null, Record<string, unknown>, string[]][] = [
   ['a task with a plan', brief(9), {}, ['WL-SPEC-90', 'WL-SPEC-82']],
   ['a task without one', brief(undefined, [gov('WL-RULE-1', 'invariant'), gov('WL-REQ-6', 'plan')]), {}, ['WL-SPEC-77', 'WL-SPEC-75']],
   ['pins from the mod store', null, { pins: { worklode: ['WL-SPEC-86'], other: ['X-SPEC-1'] } }, ['WL-SPEC-86']],
-  ['the in-flight fallback', null, {}, ['WL-SPEC-82', 'WL-SPEC-90', 'WL-SPEC-74']],
+  ['the in-flight fallback', null, {}, ['WL-SPEC-82', 'WL-SPEC-90', 'WL-SPEC-77', 'WL-SPEC-74']],
 ]
 
 for (const [name, b, store, specs] of reads) {
