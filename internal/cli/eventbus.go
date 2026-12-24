@@ -38,7 +38,7 @@ var ErrEventBusClosed = errors.New("event bus closed the connection")
 
 const (
 	busStartWait = 5 * time.Second // how long a started bus has to answer (WL-REQ-1922)
-	busRetries   = 3               // starts per dial, and resubscribes after an empty close
+	busRetries   = 3               // starts per dial, and resubscribes after a release close
 )
 
 // EventBus is a client of the local event bus (WL-REQ-1922) on Socket.
@@ -54,14 +54,16 @@ type EventBus struct {
 // once per event until ctx ends (ctx's error), fn fails (its error), or the
 // bus closes the connection (ErrEventBusClosed).
 //
-// A bus of another release exits on seeing this client's subscription, so a
-// close before any event arrived means "start a new bus": Follow subscribes
-// again, up to busRetries times.
+// A bus of another release exits on seeing this client's subscription, after
+// writing a close line that says so (model.EventBusClose). Only that close
+// means "start a new bus": Follow subscribes again, up to busRetries times.
+// Any other close may have skipped events, so it is ErrEventBusClosed; a
+// subscription without after asks for new events only.
 func (b EventBus) Follow(ctx context.Context, sub model.EventBusSubscription, fn func(model.EventStreamFrame) error) error {
 	sub.Release = b.Release
 	for attempt := 1; ; attempt++ {
-		delivered, err := b.follow(ctx, sub, fn)
-		if !errors.Is(err, ErrEventBusClosed) || delivered > 0 || attempt == busRetries {
+		released, err := b.follow(ctx, sub, fn)
+		if !errors.Is(err, ErrEventBusClosed) || !released || attempt == busRetries {
 			return err
 		}
 		// Give the exiting bus time to unlink its socket and drop its lock.
@@ -73,44 +75,47 @@ func (b EventBus) Follow(ctx context.Context, sub model.EventBusSubscription, fn
 	}
 }
 
-func (b EventBus) follow(ctx context.Context, sub model.EventBusSubscription, fn func(model.EventStreamFrame) error) (int, error) {
+func (b EventBus) follow(ctx context.Context, sub model.EventBusSubscription, fn func(model.EventStreamFrame) error) (released bool, err error) {
 	conn, err := b.dial(ctx)
 	if err != nil {
-		return 0, err
+		return false, err
 	}
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 
 	line, err := json.Marshal(sub)
 	if err != nil {
-		return 0, err
+		return false, err
 	}
 	if _, err := conn.Write(append(line, '\n')); err != nil {
 		if ctx.Err() != nil {
-			return 0, ctx.Err()
+			return false, ctx.Err()
 		}
-		return 0, fmt.Errorf("%w: %v", ErrEventBusClosed, err)
+		return false, fmt.Errorf("%w: %v", ErrEventBusClosed, err)
 	}
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, 0, 64<<10), maxSSELine)
-	n := 0
 	for sc.Scan() {
+		var c model.EventBusClose
+		if json.Unmarshal(sc.Bytes(), &c) == nil && c.Close != "" {
+			released = c.Close == model.EventBusCloseRelease
+			continue
+		}
 		var f model.EventStreamFrame
 		if err := json.Unmarshal(sc.Bytes(), &f); err != nil {
-			return n, fmt.Errorf("decode event bus line %q: %w", sc.Bytes(), err)
+			return false, fmt.Errorf("decode event bus line %q: %w", sc.Bytes(), err)
 		}
-		n++
 		if err := fn(f); err != nil {
-			return n, err
+			return false, err
 		}
 	}
 	if ctx.Err() != nil {
-		return n, ctx.Err()
+		return false, ctx.Err()
 	}
 	if err := sc.Err(); err != nil {
-		return n, fmt.Errorf("%w: %v", ErrEventBusClosed, err)
+		return false, fmt.Errorf("%w: %v", ErrEventBusClosed, err)
 	}
-	return n, ErrEventBusClosed
+	return released, ErrEventBusClosed
 }
 
 // dial connects to the bus, starting one when nothing answers and retrying

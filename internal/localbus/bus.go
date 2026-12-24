@@ -354,6 +354,8 @@ func (b *bus) serve(ctx context.Context, conn net.Conn) {
 	err = nil
 	if sub.Release != "" && sub.Release != b.cfg.Release {
 		b.cfg.Log.Info("exiting for a client of another release", "release", sub.Release)
+		// Tell the client why, so it knows to subscribe again (WL-REQ-1923).
+		_ = json.NewEncoder(conn).Encode(model.EventBusClose{Close: model.EventBusCloseRelease})
 		b.stop()
 		return
 	}
