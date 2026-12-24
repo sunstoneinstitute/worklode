@@ -376,7 +376,7 @@ inherited.
 
 ```
 /home/ghrunner/gha-agent/
-  bin/          lode, lode-hook, lode-statusline + the agent-host scripts
+  bin/          lode, lode-hook, lode-statusline, lode-eventbus + the agent-host scripts
   home/         the supervisors' HOME
     .config/worklode/config.toml     server = https://worklode.dev.sunstoneinstitute.ai
     .config/worklode/token           0600, "<server> <token>" — one line per server

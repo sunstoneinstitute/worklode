@@ -42,11 +42,13 @@ glossary.
 intake task (WL-REQ-1799). An id that names no project fails the boot.
 Unset, ideas can be filed but sharing one is refused.
 
-Install the end-user binaries: the `lode` CLI plus `lode-hook` and
-`lode-statusline`, which agent harnesses invoke on every lifecycle event.
+Install the end-user binaries: the `lode` CLI, `lode-hook` and
+`lode-statusline`, which agent harnesses invoke on every lifecycle event, and
+`lode-eventbus`, the local event bus that shares one event stream among a
+machine's clients.
 
 ```bash
-make install    # builds all three with -trimpath into /usr/local/bin or ~/bin
+make install    # builds all four with -trimpath into /usr/local/bin or ~/bin
 ```
 
 Or via a package manager:

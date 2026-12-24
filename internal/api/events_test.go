@@ -154,8 +154,8 @@ func TestListEventsFilters(t *testing.T) {
 // TestListEventsVisibility pages GET /api/v1/events as a user across another
 // author's private idea events (WL-RULE-1918, WL-REQ-1921). A page leaves
 // them out, examines at most ten times its limit, and returns next_after
-// past what it examined; the next page continues from there. An admin gets
-// every event.
+// past what it examined; the next page continues from there. Each event
+// carries its attribution. An admin gets every event.
 func TestListEventsVisibility(t *testing.T) {
 	t.Parallel()
 	st, h, adminToken := newTestServer(t)
@@ -196,8 +196,14 @@ func TestListEventsVisibility(t *testing.T) {
 		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 			t.Fatal(err)
 		}
-		for _, e := range resp.Events {
+		if len(resp.Attributions) != len(resp.Events) {
+			t.Fatalf("after=%d: %d attributions for %d events", after, len(resp.Attributions), len(resp.Events))
+		}
+		for i, e := range resp.Events {
 			ids = append(ids, e.ID)
+			if a := resp.Attributions[i]; a.Kind != model.EventEntityProject || a.Project != "proj1" {
+				t.Errorf("event %d attribution = %+v, want project proj1", e.ID, a)
+			}
 		}
 		return ids, resp.NextAfter
 	}

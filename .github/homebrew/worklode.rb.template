@@ -16,6 +16,7 @@ __BOTTLE_BLOCK__
     system "go", "build", *std_go_args(ldflags:, output: bin/"lode"), "./cmd/lode"
     system "go", "build", *std_go_args(ldflags:, output: bin/"lode-hook"), "./cmd/lode-hook"
     system "go", "build", *std_go_args(ldflags:, output: bin/"lode-statusline"), "./cmd/lode-statusline"
+    system "go", "build", *std_go_args(ldflags:, output: bin/"lode-eventbus"), "./cmd/lode-eventbus"
 
     generate_completions_from_executable(bin/"lode", "completion")
   end
@@ -24,5 +25,6 @@ __BOTTLE_BLOCK__
     assert_match "lode version", shell_output("#{bin}/lode --version")
     assert_match version.to_s, shell_output("#{bin}/lode-hook --version")
     assert_match version.to_s, shell_output("#{bin}/lode-statusline --version")
+    assert_match version.to_s, shell_output("#{bin}/lode-eventbus --version")
   end
 end

@@ -44,15 +44,28 @@ var ErrStreamEnded = errors.New("event stream closed by the server")
 // unchanged, so a caller can stop cleanly).
 //
 // A dropped connection is returned, not retried: reconnecting means deciding
-// what to do about the gap, and the server already has the mechanism for that
-// (Last-Event-ID). docs/follow-ups.md records it.
+// what to do about the gap. ResumeEvents is the reconnect.
 func (c *Client) StreamEvents(ctx context.Context, p model.EventStreamParams, fn func(model.EventStreamFrame) error) error {
+	return c.streamEvents(ctx, p, "", fn)
+}
+
+// ResumeEvents is StreamEvents reconnecting after lastEventID, sent as the
+// Last-Event-ID header (WL-REQ-1917). The local event bus resumes with it
+// (WL-REQ-1922).
+func (c *Client) ResumeEvents(ctx context.Context, p model.EventStreamParams, lastEventID int64, fn func(model.EventStreamFrame) error) error {
+	return c.streamEvents(ctx, p, strconv.FormatInt(lastEventID, 10), fn)
+}
+
+func (c *Client) streamEvents(ctx context.Context, p model.EventStreamParams, lastEventID string, fn func(model.EventStreamFrame) error) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		c.baseURL+withParams("/api/v1/events/stream", p), nil)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Accept", "text/event-stream")
+	if lastEventID != "" {
+		req.Header.Set("Last-Event-ID", lastEventID)
+	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}

@@ -1,9 +1,9 @@
 .PHONY: build build-user build-all install test test-scripts test-e2e vet openapi clean graph-serve graph-query web web-gen web-clean up dev-up dev-down dev-db dev-embeddings dev-server dev-server-watch dev-web seed FORCE
 
-# WL-REQ-15: seven executables from one module. The three user binaries are what
+# WL-REQ-15: eight executables from one module. The four user binaries are what
 # Homebrew installs; three more ship in the container images, and
 # lode-gate-check runs only in CI.
-USER_BINARIES := lode lode-hook lode-statusline
+USER_BINARIES := lode lode-hook lode-statusline lode-eventbus
 ALL_BINARIES := $(USER_BINARIES) lode-server lode-watch lode-migrate lode-gate-check
 
 PREFIX := $(if $(shell test -w /usr/local/bin && echo yes),/usr/local,$(HOME))
@@ -23,11 +23,11 @@ TESTCOUNT ?= -count=1
 
 build: bin/lode ## Build the lode binary into bin/lode
 
-build-user: $(addprefix bin/,$(USER_BINARIES)) ## Build the three end-user binaries
+build-user: $(addprefix bin/,$(USER_BINARIES)) ## Build the four end-user binaries
 
-build-all: $(addprefix bin/,$(ALL_BINARIES)) ## Build all seven executables
+build-all: $(addprefix bin/,$(ALL_BINARIES)) ## Build all eight executables
 
-install: ## Build and install the three end-user binaries to $(PREFIX)/bin
+install: ## Build and install the four end-user binaries to $(PREFIX)/bin
 	@for b in $(USER_BINARIES); do \
 		go build -trimpath -o $(PREFIX)/bin/$$b ./cmd/$$b || exit 1; \
 	done

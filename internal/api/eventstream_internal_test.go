@@ -211,8 +211,8 @@ func TestAttributedTo(t *testing.T) {
 		{"any named task's project", many, "b", "", true},
 		{"task and project", many, "a", "B-1", false},
 	} {
-		if got := attributedTo(c.a, c.project, c.task); got != c.want {
-			t.Errorf("%s: attributedTo = %v, want %v", c.name, got, c.want)
+		if got := c.a.AttributedTo(c.project, c.task); got != c.want {
+			t.Errorf("%s: AttributedTo = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

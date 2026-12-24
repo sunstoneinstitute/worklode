@@ -10550,6 +10550,7 @@ export interface components {
             tasks?: components["schemas"]["EventTask"][];
         };
         EventListResponse: {
+            attributions?: components["schemas"]["EventAttribution"][] | null;
             events?: components["schemas"]["Event"][] | null;
             /** Format: int64 */
             next_after?: number;
