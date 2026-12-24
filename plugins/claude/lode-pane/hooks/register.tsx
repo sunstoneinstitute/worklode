@@ -4,10 +4,11 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { GovernedRule } from '../types'
 
 import { changeView } from './change'
+import { featureView, layout, taskLine, WIDTH } from './featureview'
 import { readFocus } from './focus'
 import { linkRefs } from './links'
-import { blockedBy, chooseView, headerLine, refURL, ruleChanges, versionLabel } from './model'
-import { readDiff, readRule, readSession } from './session'
+import { chooseView, refURL, ruleChanges, versionLabel } from './model'
+import { readDiff, readSession } from './session'
 import { staleView } from './stale'
 
 // The task pane (WL-RULE-1932). It only reads (WL-RULE-1941).
@@ -19,27 +20,13 @@ const links = atom({ plugin: 'lode-pane', key: 'links' } as const, {
   serverURL: '',
 })
 
-// The rule rows opened in the task view, with their text (WL-REQ-1935).
-const shown = atom({ plugin: 'lode-pane', key: 'shown' } as const, {} as Record<string, string>)
-
-// The opened rule change (WL-REQ-1936); an empty rule draws the task view.
+// The opened rule change (WL-REQ-1936); an empty rule draws the feature view.
 const change = atom({ plugin: 'lode-pane', key: 'change' } as const, { rule: '', diff: '' })
 
 // Opens a rule change. A withdrawn rule has no diff to read.
 async function openChange($: EngineInterface, cwd: string, r: GovernedRule): Promise<void> {
   const diff = r.status === 'withdrawn' ? '' : await readDiff($, cwd, r.rule, r.rule_version, r.current)
   await update($, change, () => ({ rule: r.rule, diff }))
-}
-
-// A second selection hides the rule's text.
-async function toggleRule($: EngineInterface, cwd: string, rule: string): Promise<void> {
-  if (rule in (await read($, shown))) {
-    await update($, shown, ({ [rule]: _, ...rest }) => rest)
-
-    return
-  }
-  const text = await readRule($, cwd, rule)
-  await update($, shown, all => ({ ...all, [rule]: text }))
 }
 
 // Reads the session's task and its focus, and opens the pane unasked when it
@@ -119,70 +106,44 @@ export const register: Register = on => {
     return { text: 'Worklode pane opened.', isTextDisplayOnly: true }
   })
 
-  // The task view of WL-REQ-1935, its rule changes last (WL-REQ-1936).
+  // The feature view of WL-REQ-1935, its rule changes last (WL-REQ-1936).
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Link, Text } = $.ui.resolve(e)
-    // The session atom lives in session.ts; the scan reads a literal ref here.
+    // The session and focus atoms live in session.ts and focus.ts; the scan
+    // reads literal refs here. A focus stored before its reads were added has none.
     const s = await read($, { plugin: 'lode-pane', key: 'session' } as const)
     if (s && chooseView(s.taskId, s.brief, s.branchExists) === 'stale') return staleView($, e, s)
-    const brief = s?.brief
-    if (!s || !brief || chooseView(s.taskId, brief, s.branchExists) !== 'task') {
-      return <Text dimColor>No Worklode views yet.</Text>
-    }
-    const open = await read($, shown)
-    const base = s.status?.server_url ?? ''
-    const ref = (r: string) => {
-      const href = refURL(base, r)
-
-      return href ? <Link href={href}>{r}</Link> : <Text>{r}</Text>
-    }
-    const blockers = blockedBy(brief)
-    const changes = ruleChanges(brief)
+    const f = await read($, { plugin: 'lode-pane', key: 'focus' } as const)
+    const progress = f?.progress ?? []
+    const others = f?.others ?? []
+    const brief = s && chooseView(s.taskId, s.brief, s.branchExists) === 'task' ? s.brief : null
+    const changes = brief ? ruleChanges(brief) : []
     const opened = await read($, change)
     const r = changes.find(c => c.rule === opened.rule)
-    if (r) {
+    if (brief && r) {
       return changeView($, e, brief.task.id, r, opened.diff, () => update($, change, () => ({ rule: '', diff: '' })))
     }
+    if (!brief && !progress.length && !others.length) {
+      return <Text dimColor>No Worklode views yet.</Text>
+    }
+    const href = brief ? refURL(s?.status?.server_url ?? '', brief.task.id) : ''
+    // The task line and the rule changes block take their rows first.
+    const free = e.props.scroll.bodyRows - (brief ? 1 : 0) - (changes.length ? changes.length + 2 : 0)
 
     return (
       <Box flexDirection="column">
-        <Box flexDirection="row" gap={2}>
-          {ref(brief.task.id)}
-          <Text bold wrap="truncate-end">{brief.task.title}</Text>
-        </Box>
-        <Text dimColor>{headerLine(brief)}</Text>
-        {blockers.length > 0 && (
-          <Box flexDirection="column" marginTop={1}>
-            <Text bold>Blocked by</Text>
-            {blockers.map(b => (
-              <Box flexDirection="row" gap={2} paddingLeft={2}>
-                {ref(b.ref)}
-                <Text wrap="truncate-end">{b.title}</Text>
-              </Box>
-            ))}
+        {brief && (
+          <Box flexDirection="row" gap={1}>
+            {href ? <Link href={href}>{brief.task.id}</Link> : <Text>{brief.task.id}</Text>}
+            <Text wrap="truncate-end">{taskLine(brief, progress)}</Text>
           </Box>
         )}
-        {brief.governed_by.length > 0 && (
-          <Box flexDirection="column" marginTop={1}>
-            <Text bold>Governing rules</Text>
-            {brief.governed_by.map(r => (
-              <Box flexDirection="column" paddingLeft={2}>
-                <Box flexDirection="row" gap={2}>
-                  {ref(r.rule)}
-                  <Button key={r.rule} plain onPress={() => toggleRule($, s.cwd, r.rule)}>
-                    {r.heading} <Text dimColor>{versionLabel(r)}</Text>
-                  </Button>
-                </Box>
-                {r.rule in open && <Text>{open[r.rule]}</Text>}
-              </Box>
-            ))}
-          </Box>
-        )}
+        {featureView($, e, layout(progress, free, others), Math.min(WIDTH, e.props.bodyColumns))}
         {changes.length > 0 && (
           <Box flexDirection="column" marginTop={1}>
             <Text bold>Rule changes ({changes.length})</Text>
             {changes.map(r => (
-              <Button key={`change-${r.rule}`} plain onPress={() => openChange($, s.cwd, r)}>
+              <Button key={`change-${r.rule}`} plain onPress={() => openChange($, s!.cwd, r)}>
                 ▸ {r.rule}  {r.status === 'withdrawn' ? 'withdrawn' : versionLabel(r)}
               </Button>
             ))}

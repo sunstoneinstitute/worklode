@@ -41,9 +41,12 @@ export type ProjectProgress = {
   groups: { key: string; specs: ProgressSpec[] | null }[]
 }
 
+// One spec as the project read lists it, and as `lode doc progress <spec>
+// --json` prints it alone (WL-REQ-1963): the fields both carry.
 export type ProgressSpec = {
   ref: string
   title: string
+  sections: { anchor: string; state: string }[] | null
   plans: ProgressPlan[] | null
   // Open tasks per stall reason, in WL-REQ-1962's order.
   counts: { state: string; count: number }[] | null
@@ -54,11 +57,25 @@ export type ProgressPlan = {
   title: string
   status: string
   owner?: string
+  // The unfinished plans this plan is blockedBy.
+  blocked_by?: string[]
   tasks: ProgressTask[] | null
 }
 
-// stall is the reason for the reading actor (WL-REQ-1962), absent when landed.
-export type ProgressTask = { id: string; title: string; state: string; stall?: string }
+// class is landed, active or unstarted. stall is the reason for the reading
+// actor (WL-REQ-1962), absent when landed; blocked_by is set when it is
+// blocked by a task. pr is the open pull request, and position its run-board
+// line, such as "queued for merge".
+export type ProgressTask = {
+  id: string
+  title: string
+  state: string
+  class: string
+  position: string
+  stall?: string
+  blocked_by?: string
+  pr?: number
+}
 
 /** The fields of `lode status --json` the pane reads. */
 export type Status = {
@@ -79,19 +96,17 @@ export type Session = {
   branchExists: boolean
 }
 
-// The pane's focus (WL-REQ-1934): spec refs in order, then the other
-// stalled specs, read with the session.
-export type Focus = { specs: string[]; others: ProgressSpec[] }
+// The pane's focus (WL-REQ-1934): spec refs in order, each focus spec's own
+// read in the same order, then the other stalled specs, read with the session.
+export type Focus = { specs: string[]; progress: ProgressSpec[]; others: ProgressSpec[] }
 
 declare module 'claude-code' {
   interface PluginState {
-    // shown: each opened rule row's `lode show --inline` text, by rule ref.
     // change: the opened rule change and its diff; an empty rule is none.
     // pins are not here: they live in the mod's store, `pins[<project>]`.
     'lode-pane': {
       links: Links
       session: Session
-      shown: Record<string, string>
       change: { rule: string; diff: string }
       focus: Focus
     }

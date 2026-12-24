@@ -52,29 +52,13 @@ export const statusText = (
 /** Shown label for a rule's source: invariants read `inv`. */
 export const sourceLabel = (r: GovernedRule): string => (r.source === 'invariant' ? 'inv' : r.source)
 
-// The task view's version column (WL-REQ-1935): both versions when the rule
+// A rule change row's version (WL-REQ-1936): both versions when the rule
 // is newer, else `inv` for an invariant, else the governed version.
 export const versionLabel = (r: GovernedRule): string => {
   if (r.current > r.rule_version) return `v${r.rule_version} → v${r.current}`
 
   return r.source === 'invariant' ? 'inv' : `v${r.rule_version}`
 }
-
-/** The header's second line: state, assignee, and lease time left. */
-export const headerLine = (brief: Brief, now: Date = new Date()): string => {
-  const left = leaseLeft(brief.lease, now)
-  const who = brief.task.assignee || brief.lease?.actor_id || ''
-
-  return [brief.task.state, who, left === 'no lease' ? left : `lease ${left}m left`]
-    .filter(Boolean)
-    .join(' · ')
-}
-
-/** "Blocked by": open blockers, then unfinished plans ordered before this one. */
-export const blockedBy = (brief: Brief): { ref: string; title: string }[] => [
-  ...brief.open_blockers.map(b => ({ ref: b.id, title: b.title ?? '' })),
-  ...(brief.blocking_plans ?? []).map(p => ({ ref: p.ref, title: p.title })),
-]
 
 /** The cockpit URL of a ref (WL-RULE-1306), or empty without a server URL. */
 export const refURL = (serverURL: string, ref: string): string => {
