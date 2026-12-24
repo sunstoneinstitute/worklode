@@ -259,11 +259,12 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	}, func(tx *sql.Tx, _ int64) error {
 		var err error
 		decided, err = store.DecideApproval(tx, store.DecideInput{
-			ApprovalID: id,
-			Decision:   verdict,
-			ActorID:    sub.ActorID,
-			Groups:     sub.Groups,
-			Now:        s.st.Now(),
+			ApprovalID:   id,
+			Decision:     verdict,
+			ActorID:      sub.ActorID,
+			Groups:       sub.Groups,
+			HumanSession: sub.humanSession(),
+			Now:          s.st.Now(),
 		})
 		return err
 	})

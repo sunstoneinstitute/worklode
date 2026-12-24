@@ -361,11 +361,12 @@ func (s *server) decideApproval(w http.ResponseWriter, r *http.Request) {
 		"approval_id": id, "decision": decision, "actor": sub.ActorID,
 	}, func(tx *sql.Tx, _ int64) error {
 		_, err := store.DecideApproval(tx, store.DecideInput{
-			ApprovalID: id,
-			Decision:   decision,
-			ActorID:    sub.ActorID,
-			Groups:     sub.Groups,
-			Now:        s.st.Now(),
+			ApprovalID:   id,
+			Decision:     decision,
+			ActorID:      sub.ActorID,
+			Groups:       sub.Groups,
+			HumanSession: sub.humanSession(),
+			Now:          s.st.Now(),
 		})
 		return err
 	})

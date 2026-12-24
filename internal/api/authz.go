@@ -615,6 +615,13 @@ func (s Subject) Authenticated() bool {
 	return s.Via == authToken || s.Via == authSession
 }
 
+// humanSession reports whether a human acts on their own credential: a
+// cockpit session or a `lode login` token, never a task-scoped token
+// (WL-RULE-1321).
+func (s Subject) humanSession() bool {
+	return s.Kind == "human" && s.TaskID == "" && s.Authenticated()
+}
+
 // HasRole reports whether the subject holds role.
 func (s Subject) HasRole(role Role) bool { return slices.Contains(s.Roles, role) }
 
