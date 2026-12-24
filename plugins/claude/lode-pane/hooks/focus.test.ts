@@ -215,7 +215,7 @@ for (const [name, b, store, specs] of reads) {
     // Invariants are never read, and every lode run is a read (WL-RULE-1941).
     expect(seen.ran.some(a => a.includes('WL-RULE-1'))).toBe(false)
     const lode = seen.ran.filter(a => a.startsWith('lode '))
-    expect(lode.every(a => /^lode (status|project list|task brief|doc show|show|doc progress) /.test(a))).toBe(true)
+    expect(lode.every(a => /^lode (status|project list|task brief|doc show|show|doc progress|event tail) /.test(a))).toBe(true)
   })
 }
 
