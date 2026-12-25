@@ -2,7 +2,7 @@ import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Session } from '../types'
-import { taskIdFromDir } from './model'
+import { failureLine, taskIdFromDir } from './model'
 
 // Finds the session's task and reads it (WL-REQ-1934). Only read commands
 // run here (WL-RULE-1941).
@@ -15,10 +15,15 @@ export const session = atom({ plugin: 'lode-pane', key: 'session' } as const, {
   branchExists: false,
 } as Session)
 
-export type Ran = { exitCode: number; stdout: string } | undefined
+export type Ran = { exitCode: number; stdout: string; stderr?: string } | undefined
 
+// A run that cannot start or times out reads as exit -1, its reason as stderr.
 export function run($: EngineInterface, cwd: string, argv: string[]): Promise<Ran> {
-  return $.process.run(argv, { cwd }).catch(() => undefined)
+  return $.process.run(argv, { cwd }).catch((e: unknown) => ({
+    exitCode: -1,
+    stdout: '',
+    stderr: e instanceof Error ? e.message : String(e),
+  }))
 }
 
 const ok = (ran: Ran): string => (ran?.exitCode === 0 ? ran.stdout.trim() : '')
@@ -40,15 +45,18 @@ export async function readSession($: EngineInterface, cwd: string): Promise<Sess
   const mine = ++latest
   const stamped = ok(await run($, cwd, ['git', 'config', '--worktree', '--get', 'worklode.task-id']))
   const taskId = stamped || taskIdFromDir(cwd)
-  const [status, brief] = await Promise.all([
-    run($, cwd, ['lode', 'status', '--json']).then(json),
-    taskId ? run($, cwd, ['lode', 'task', 'brief', taskId, '--json']).then(json) : null,
+  const [statusRan, briefRan] = await Promise.all([
+    run($, cwd, ['lode', 'status', '--json']),
+    taskId ? run($, cwd, ['lode', 'task', 'brief', taskId, '--json']) : undefined,
   ])
+  const status = json(statusRan)
+  const brief = json(briefRan)
+  const failure = failureLine(statusRan, taskId) ?? failureLine(briefRan, taskId)
   const branch: string = brief?.branch ?? ''
   const branchExists =
     branch !== '' && (await run($, cwd, ['git', 'rev-parse', '--verify', branch]))?.exitCode === 0
   if (mine !== latest) return undefined
-  const read: Session = { cwd, taskId, status, brief, branchExists }
+  const read: Session = { cwd, taskId, status, brief, branchExists, ...(failure ? { failure } : {}) }
   await update($, session, () => read)
 
   return read
