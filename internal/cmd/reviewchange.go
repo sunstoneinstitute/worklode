@@ -39,7 +39,7 @@ func worktreeRoot() (string, error) {
 // openChangeReview opens a review over a task's change.
 func openChangeReview(cmd *cobra.Command, taskID, baseRef, reason string, allowReady bool) error {
 	ctx := cmd.Context()
-	c, err := newAPIClient()
+	c, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
@@ -257,7 +257,7 @@ func proposeGuide(cmd *cobra.Command, idArg, file, overview string) error {
 	if err != nil {
 		return err
 	}
-	c, err := newAPIClient()
+	c, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}

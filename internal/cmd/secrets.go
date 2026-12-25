@@ -47,7 +47,7 @@ func newSecretsCatalogCmd() *cobra.Command {
 		Short: "List the org secrets catalog: names, baseline flag, descriptions",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -84,7 +84,7 @@ func newSecretsStatusCmd() *cobra.Command {
 		Short: "Show declared vs materialized secret names for the bound task (names only)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}

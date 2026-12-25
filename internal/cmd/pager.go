@@ -11,18 +11,21 @@ import (
 const pagerFlagUsage = "page output through $PAGER (falls back to less -R) when connected to a terminal"
 
 // pagerFn is cli.Pager, indirected through a package var so tests can stub
-// it out. cli.Pager touches the real os.Stdout and can exec a real external
-// process — a unit test must never do either: run from an interactive
-// terminal, `go test` would otherwise block on a real `less` waiting for a
-// 'q' keypress that never comes.
+// it out. cli.Pager can exec a real external process, which a unit test must
+// never do: run from an interactive terminal, `go test` would otherwise block
+// on a real `less` waiting for a 'q' keypress that never comes.
 var pagerFn = cli.Pager
 
 // withPager wires cmd's output through a pager when requested, returning a
 // cleanup func the caller must defer. A no-op — cmd is left completely
-// unchanged — whenever pagerFn declines to page (see cli.Pager: not
-// requested, stdout isn't a terminal, or the pager couldn't start).
+// unchanged — under WithClient, or whenever pagerFn declines to page (see
+// cli.Pager: not requested, stdout isn't a terminal, or the pager couldn't
+// start).
 func withPager(cmd *cobra.Command, requested bool) func() {
-	w, cleanup := pagerFn(requested)
+	if notTerminal(cmd) {
+		return func() {}
+	}
+	w, cleanup := pagerFn(requested, cmd.OutOrStdout(), cmd.ErrOrStderr())
 	if w == nil {
 		return func() {}
 	}

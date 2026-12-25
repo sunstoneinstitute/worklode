@@ -31,7 +31,7 @@ is not landed (your turn, failing, blocked, machine, working, idle), and the
 count of tasks per reason. Tasks you may not read are counted, never named.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, cfg, err := newAPIClientWithConfig()
+			c, cfg, err := newAPIClientWithConfig(cmd)
 			if err != nil {
 				return err
 			}

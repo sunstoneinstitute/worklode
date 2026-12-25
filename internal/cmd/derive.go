@@ -40,7 +40,7 @@ predicate and confidence bucket.`, kind, kind),
 			if stats && (classify || dryRun || diff) {
 				return errors.New("--stats cannot combine with --classify, --dry-run or --diff")
 			}
-			c, cfg, err := newAPIClientWithConfig()
+			c, cfg, err := newAPIClientWithConfig(cmd)
 			if err != nil {
 				return err
 			}
