@@ -59,8 +59,9 @@ func newRenameCmd(kind model.NodeKind) *cobra.Command {
 		"milestone": "WL-MILE-2 WL-MILE-5", "deliverable": "WL-DEL-3 WL-DEL-8",
 	}[kind]
 	cmd := &cobra.Command{
-		Use:   fmt.Sprintf("rename <%s> [<new-ref>]", kind),
-		Short: fmt.Sprintf("Give a %s a new ref and rewrite every citation of the old one", kind),
+		Use:         fmt.Sprintf("rename <%s> [<new-ref>]", kind),
+		Annotations: localUnless("--no-files, without --rewrite-main or --rewrite-prs"),
+		Short:       fmt.Sprintf("Give a %s a new ref and rewrite every citation of the old one", kind),
 		Long: fmt.Sprintf(`Give a %[1]s a new ref (WL-REQ-1945). Name the new ref, or pass --project
 <KEY> to move the %[1]s to another project under its next number:
 

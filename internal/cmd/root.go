@@ -58,6 +58,7 @@ func newRootCmd() *cobra.Command {
 	// Execute, so they have to be materialised first or the walk never sees
 	// them and `lode completion bogus` keeps exiting 0.
 	root.InitDefaultCompletionCmd()
+	markCompletionRemote(root)
 	rejectStrayGroupArgs(root)
 	return root
 }

@@ -33,9 +33,10 @@ func newEventTailCmd() *cobra.Command {
 	var after int64
 	var follow bool
 	cmd := &cobra.Command{
-		Use:   "tail",
-		Short: "List recent events, newest last (--follow to keep watching)",
-		Args:  cobra.NoArgs,
+		Use:         "tail",
+		Annotations: remote(),
+		Short:       "List recent events, newest last (--follow to keep watching)",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, cfg, err := newAPIClientWithConfig(cmd)
 			if err != nil {
@@ -155,9 +156,10 @@ func followEvents(cmd *cobra.Command, bus cli.EventBus, sub model.EventBusSubscr
 
 func newEventSubscribersCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "subscribers",
-		Short: "Show subscriber offsets, lag, and lock holder",
-		Args:  cobra.NoArgs,
+		Use:         "subscribers",
+		Annotations: remote(),
+		Short:       "Show subscriber offsets, lag, and lock holder",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {
@@ -180,9 +182,10 @@ func newEventSubscribersCmd() *cobra.Command {
 func newEventSeekCmd() *cobra.Command {
 	var to int64
 	cmd := &cobra.Command{
-		Use:   "seek <name>",
-		Short: "Move a subscriber's offsets (admin; a replay relies on handler idempotency)",
-		Args:  cobra.ExactArgs(1),
+		Use:         "seek <name>",
+		Annotations: remote(),
+		Short:       "Move a subscriber's offsets (admin; a replay relies on handler idempotency)",
+		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {

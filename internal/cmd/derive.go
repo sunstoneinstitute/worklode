@@ -20,8 +20,9 @@ func newDeriveCmd(kind model.NodeKind) *cobra.Command {
 	var nodeKind string
 	var all, dryRun, diff, classify, reclassify, stats bool
 	cmd := &cobra.Command{
-		Use:   "derive [<ref>...]",
-		Short: fmt.Sprintf("Normalize and re-extract the inline references of %ss", kind),
+		Use:         "derive [<ref>...]",
+		Annotations: remote(),
+		Short:       fmt.Sprintf("Normalize and re-extract the inline references of %ss", kind),
 		Long: fmt.Sprintf(`Rewrite the inline references in the text of the selected %ss into plain
 form, then re-derive their reference rows. Name refs, give a filter, or pass
 --all. --dry-run and --diff report what would change and write nothing.

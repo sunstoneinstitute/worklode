@@ -15,6 +15,7 @@ import (
 func newTaskInstructCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "instruct <id> <message>",
+		Annotations:       remote(),
 		Short:             "Queue a steering instruction for whichever actor next holds the task's lease",
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: taskIDAt(0),
