@@ -26,6 +26,7 @@ func addScopeFlags(cmd *cobra.Command, f *scopeFlags, projectHelp string) {
 		projectHelp+" (default: the current repo's project — from current_project in config, else the git remote); pass --project= for all projects")
 	cmd.Flags().StringVar(&f.repo, "repo", "",
 		"name the project by one of its repos, as owner/name (alternative to --project)")
+	_ = cmd.Flags().SetAnnotation("repo", annotationScope, []string{"true"})
 	completeProjectFlag(cmd, "project")
 }
 
@@ -56,7 +57,7 @@ func resolveScope(ctx context.Context, cmd *cobra.Command, c *cli.Client, cfg cl
 
 // errNoProject is what every project-scoped create command returns when the
 // resolution chain came up empty.
-var errNoProject = errors.New(`no project: pass --project or --repo, set current_project in .worklode/config.toml or ~/.config/worklode/config.toml, or map this repo with "lode project repo add"`)
+var errNoProject = cli.ErrNoProject
 
 // bareTaskNumber matches a task number without its project key, as accepted
 // by every id-taking command.
@@ -106,10 +107,15 @@ func workingDir() (string, error) {
 // directory of its own, so only its injected project counts.
 func currentScope(ctx context.Context, c *cli.Client, cfg cli.Config) cli.Scope {
 	wd, err := os.Getwd()
-	if _, injected := inProcessFromContext(ctx); err != nil || injected {
+	in, injected := inProcessFromContext(ctx)
+	if err != nil || injected {
 		wd = ""
 	}
-	return cli.ResolveScope(ctx, c, cfg, wd)
+	sc := cli.ResolveScope(ctx, c, cfg, wd)
+	if injected && sc.Project == in.project {
+		sc.Key = in.key
+	}
+	return sc
 }
 
 // resolveTaskIDInScope is resolveTaskID against an already-resolved scope, for
@@ -121,13 +127,36 @@ func resolveTaskIDInScope(ctx context.Context, arg string, c *cli.Client, scope 
 	}
 	key := scope.Key
 	if key == "" {
-		key = cli.ProjectKey(ctx, c, scope.Project)
+		key = projectKey(ctx, c, scope.Project)
 	}
 	if key == "" {
 		if scope.Project == "" {
-			return "", fmt.Errorf("%s is a task number, not a task id, and no current project is set:\npass a full id like WL-%s, or set current_project", arg, arg)
+			return "", noProjectError{fmt.Errorf("%s is a task number, not a task id, and no current project is set:\npass a full id like WL-%s, or set current_project", arg, arg)}
 		}
 		return "", fmt.Errorf("%s is a task number, and no task-id key could be looked up for project %s:\ncheck that the project exists and that the server is reachable", arg, scope.Project)
 	}
 	return key + "-" + arg, nil
+}
+
+// noProjectError is an error that a current project would have avoided: it
+// matches errNoProject under errors.Is and keeps its own message.
+type noProjectError struct{ error }
+
+func (noProjectError) Is(target error) bool { return target == errNoProject }
+
+// projectKey is cli.ProjectKey, except that a run under WithClient asks the
+// server every time: the lookup cache lives in the process's home directory,
+// which on the server every caller would share.
+func projectKey(ctx context.Context, c *cli.Client, project string) string {
+	if _, ok := inProcessFromContext(ctx); !ok {
+		return cli.ProjectKey(ctx, c, project)
+	}
+	if project == "" {
+		return ""
+	}
+	p, err := c.GetProject(ctx, project)
+	if err != nil {
+		return ""
+	}
+	return p.Key
 }

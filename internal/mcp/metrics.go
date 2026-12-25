@@ -15,14 +15,15 @@ const (
 	outcomeError           = "error"
 )
 
-// Metrics holds the MCP server's instruments (WL-REQ-1825). A nil *Metrics
-// records nothing.
+// Metrics holds the MCP server's instruments (WL-REQ-1825, WL-REQ-1865). A
+// nil *Metrics records nothing.
 type Metrics struct {
-	toolCalls *prometheus.CounterVec
-	oauth     *prometheus.CounterVec
+	toolCalls   *prometheus.CounterVec
+	oauth       *prometheus.CounterVec
+	cliCommands *prometheus.CounterVec
 }
 
-// NewMetrics registers both MCP counters on reg.
+// NewMetrics registers the MCP counters on reg.
 func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		toolCalls: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -33,14 +34,25 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "worklode_mcp_oauth_requests_total",
 			Help: "MCP OAuth requests, by endpoint (metadata, authorize, callback, consent, token) and outcome (ok, not_found, or the OAuth error code).",
 		}, []string{"endpoint", "outcome"}),
+		cliCommands: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_mcp_cli_commands_total",
+			Help: "Commands the MCP lode tool ran, by command path (from the command tree, or unknown) and outcome (the tool call outcomes).",
+		}, []string{"command", "outcome"}),
 	}
-	reg.MustRegister(m.toolCalls, m.oauth)
+	reg.MustRegister(m.toolCalls, m.oauth, m.cliCommands)
 	return m
 }
 
 func (m *Metrics) toolCall(tool, outcome string) {
 	if m != nil {
 		m.toolCalls.WithLabelValues(tool, outcome).Inc()
+	}
+}
+
+// cliCommand counts one lode tool call by the command it named (WL-REQ-1865).
+func (m *Metrics) cliCommand(command, outcome string) {
+	if m != nil {
+		m.cliCommands.WithLabelValues(command, outcome).Inc()
 	}
 }
 

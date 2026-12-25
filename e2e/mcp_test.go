@@ -16,6 +16,8 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/cli"
+	lodecmd "github.com/sunstoneinstitute/worklode/internal/cmd"
+	"github.com/sunstoneinstitute/worklode/internal/mcp"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
@@ -53,6 +55,7 @@ func TestMCPProjectTools(t *testing.T) {
 		SessionSecret:  "e2e-mcp-secret",
 		PublicURL:      "http://lode.test",
 		Metrics:        reg,
+		MCPLode:        mcp.LodeCLI{Run: lodecmd.RunRemote, CommandPath: lodecmd.CommandPath},
 	})
 	if err != nil {
 		t.Fatalf("new server: %v", err)
@@ -135,6 +138,21 @@ func TestMCPProjectTools(t *testing.T) {
 
 	mcpJourney(t, call, h, tok.Token, srv.URL)
 
+	// The lode tool runs the CLI's own tree (WL-REQ-1862): file a task with
+	// task add, read it back with show.
+	res = call("lode", map[string]any{"project": h, "args": []string{"task", "add", "--title", "Filed by the lode tool", "--body", "Over HTTP.", "--json"}})
+	if res.IsError || len(res.Content) != 3 {
+		t.Fatalf("lode task add = %+v", res.Content)
+	}
+	var filed struct{ ID string }
+	if err := json.Unmarshal([]byte(res.Content[0].(*sdk.TextContent).Text), &filed); err != nil || !strings.HasPrefix(filed.ID, "WL-") {
+		t.Fatalf("lode task add stdout = %q: %v", res.Content[0].(*sdk.TextContent).Text, err)
+	}
+	res = call("lode", map[string]any{"args": []string{"show", filed.ID}})
+	if res.IsError || !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "Filed by the lode tool") {
+		t.Fatalf("lode show %s = %+v", filed.ID, res.Content)
+	}
+
 	body := scrapeMetrics(t, admin)
 	for _, want := range []string{
 		`worklode_mcp_tool_calls_total{outcome="confirm_project",tool="project_use"} 1`,
@@ -142,6 +160,9 @@ func TestMCPProjectTools(t *testing.T) {
 		`worklode_mcp_tool_calls_total{outcome="ok",tool="decision_resolve"} 2`,
 		`worklode_mcp_tool_calls_total{outcome="ok",tool="approval_decide"} 2`,
 		`worklode_mcp_tool_calls_total{outcome="ok",tool="rename"} 1`,
+		`worklode_mcp_tool_calls_total{outcome="ok",tool="lode"} 2`,
+		`worklode_mcp_cli_commands_total{command="task add",outcome="ok"} 1`,
+		`worklode_mcp_cli_commands_total{command="show",outcome="ok"} 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics missing %s", want)

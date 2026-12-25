@@ -18,9 +18,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/archive"
+	lodecmd "github.com/sunstoneinstitute/worklode/internal/cmd"
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/graphserver"
 	"github.com/sunstoneinstitute/worklode/internal/indexer"
+	"github.com/sunstoneinstitute/worklode/internal/mcp"
 	"github.com/sunstoneinstitute/worklode/internal/projector"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
@@ -101,6 +103,7 @@ func Run(ctx context.Context, opts Options) error {
 		Graph:                gc,
 		Metrics:              reg,
 		EventRetention:       retention,
+		MCPLode:              mcp.LodeCLI{Run: lodecmd.RunRemote, CommandPath: lodecmd.CommandPath},
 	}
 	setEnvTaggedFields(&cfg)
 	if archive.Enabled(os.Getenv) {
