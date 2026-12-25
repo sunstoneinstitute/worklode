@@ -253,7 +253,7 @@ func newRuleListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "list",
 		Annotations: remote(),
-		Short:       "List rules, or one document's rules in arrangement order",
+		Short:       "List rules, or one document's rules in arrangement order (withdrawn and superseded are hidden unless requested with --status)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, cfg, err := newAPIClientWithConfig(cmd)
 			if err != nil {
@@ -270,7 +270,7 @@ func newRuleListCmd() *cobra.Command {
 				project = sc.Project
 			}
 			rules, raw, err := c.ListRules(cmd.Context(), model.RuleListParams{
-				Project: project, Doc: doc, Status: status,
+				Project: project, Doc: doc, Status: status, HideTerminal: status == "",
 			})
 			if err != nil {
 				return err
@@ -285,9 +285,9 @@ func newRuleListCmd() *cobra.Command {
 	}
 	addScopeFlags(cmd, &scope, "filter by project id")
 	cmd.Flags().StringVar(&doc, "doc", "", "only the rules a document arranges, in order, e.g. WL-SPEC-73")
-	cmd.Flags().StringVar(&status, "status", "", "filter by status: draft, accepted, superseded, withdrawn")
+	cmd.Flags().StringVar(&status, "status", "", "filter by status: draft, accepted, superseded, withdrawn, or all to include withdrawn and superseded rules")
 	cmd.RegisterFlagCompletionFunc("doc", docRefAt(0))
-	completeFlagValues(cmd, "status", []string{"draft", "accepted", "superseded", "withdrawn"})
+	completeFlagValues(cmd, "status", []string{"draft", "accepted", "superseded", "withdrawn", "all"})
 	return cmd
 }
 

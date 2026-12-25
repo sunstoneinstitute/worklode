@@ -31,9 +31,25 @@ describe("/projects/$projectId/documents", () => {
     expect(screen.queryByText("DP-REQ-1")).not.toBeInTheDocument()
   })
 
-  it("says No plans yet for a project without plans", async () => {
+  it("says so for a project without plans", async () => {
+    const user = userEvent.setup()
     await renderApp("/projects/p2/documents?tab=plans")
+    expect(await screen.findByText("No open plans")).toBeInTheDocument()
+    await user.click(screen.getByRole("checkbox", { name: "Show closed" }))
     expect(await screen.findByText("No plans yet")).toBeInTheDocument()
+  })
+
+  it.each([
+    { tab: "plans", open: "WL-PLAN-5", closed: "WL-PLAN-6" },
+    { tab: "rules", open: "WL-REQ-10", closed: "WL-REQ-13" },
+  ])("hides closed $tab until Show closed is checked (WL-REQ-1805)", async ({ tab, open, closed }) => {
+    const user = userEvent.setup()
+    await renderApp(`/projects/p1/documents?tab=${tab}`)
+    expect(await screen.findByRole("link", { name: open })).toBeInTheDocument()
+    expect(screen.queryByText(closed)).not.toBeInTheDocument()
+    await user.click(screen.getByRole("checkbox", { name: "Show closed" }))
+    expect(await screen.findByRole("link", { name: closed })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: open })).toBeInTheDocument()
   })
 
   it("lists the register on Files & links with category labels", async () => {

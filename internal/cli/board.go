@@ -18,7 +18,7 @@ func (c *Client) Board(ctx context.Context, project string) (model.Board, error)
 	if err != nil {
 		return model.Board{}, err
 	}
-	tasks, _, err := c.ListTasks(ctx, model.TaskListParams{Project: project, States: model.BoardStates})
+	tasks, _, err := c.ListTasks(ctx, model.TaskListParams{Project: project, States: model.OpenTaskStates})
 	if err != nil {
 		return model.Board{}, err
 	}

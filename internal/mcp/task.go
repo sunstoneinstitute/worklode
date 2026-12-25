@@ -56,8 +56,8 @@ type taskStateArgs struct {
 }
 
 func (s *server) addTaskTools() {
-	s.addTool("task_list", "List the project's tasks, ten at a time. The kind may be a spoken word such as \"bugs\".",
-		`{"type":"object","properties":{`+projectProp+`,"kind":{"type":"string","description":"Task kind or an alias word, such as bug, bugs or chore."},"state":{"type":"string","description":"Only tasks in this state, such as ready or in_progress."},"assignee":{"type":"string","description":"Only tasks assigned to this actor."},"cursor":{"type":"string","description":"The cursor from the previous page."}}}`,
+	s.addTool("task_list", "List the project's tasks, ten at a time. Delivered, completed and abandoned tasks are left out unless state asks for them. The kind may be a spoken word such as \"bugs\".",
+		`{"type":"object","properties":{`+projectProp+`,"kind":{"type":"string","description":"Task kind or an alias word, such as bug, bugs or chore."},"state":{"type":"string","description":"Only tasks in this state, such as ready or in_progress, or all for every task."},"assignee":{"type":"string","description":"Only tasks assigned to this actor."},"cursor":{"type":"string","description":"The cursor from the previous page."}}}`,
 		s.taskList)
 	s.addTool("task_add", "File a task in the project. blocked_by and governed_by are lists of task and rule refs.",
 		`{"type":"object","properties":{`+projectProp+`,"kind":{"type":"string","description":"Task kind or an alias word, such as bug or feature."},"title":{"type":"string"},"body":{"type":"string"},"parent":{"type":"string","description":"The parent task's ref."},"blocked_by":{"type":"array","items":{"type":"string"},"description":"Tasks that block this one."},"governed_by":{"type":"array","items":{"type":"string"},"description":"Rules that govern this task."}},"required":["kind","title","body"]}`,
@@ -119,7 +119,11 @@ func (s *server) taskList(ctx context.Context, c *cli.Client, req *mcp.CallToolR
 			return nil, err
 		}
 	}
-	if a.State != "" {
+	switch a.State {
+	case "":
+		params.States = model.OpenTaskStates
+	case "all":
+	default:
 		params.States = []string{a.State}
 	}
 	resp, _, err := c.ListTasks(ctx, params)

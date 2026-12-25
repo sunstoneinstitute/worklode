@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -555,5 +556,34 @@ func TestBodyEditsSendNoEditorChecks(t *testing.T) {
 	}
 	if writes != 2 {
 		t.Fatalf("writes = %d, want 2: %q", writes, sent)
+	}
+}
+
+// TestRuleListHidesTerminalByDefault: only a list with no --status asks the
+// server to hide withdrawn and superseded rules (WL-REQ-1639).
+func TestRuleListHidesTerminalByDefault(t *testing.T) {
+	var query url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/rules" {
+			query = r.URL.Query()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte("[]"))
+	}))
+	defer srv.Close()
+	t.Setenv("LODE_SERVER", srv.URL)
+	t.Setenv("LODE_TOKEN", "test-token")
+
+	for _, tc := range []struct{ status, hide string }{{"", "true"}, {"all", ""}, {"withdrawn", ""}} {
+		args := []string{"rule", "list", "--project", "cow"}
+		if tc.status != "" {
+			args = append(args, "--status", tc.status)
+		}
+		if out, err := runLode(t, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		if query.Get("status") != tc.status || query.Get("hide_terminal") != tc.hide {
+			t.Errorf("%v sent %v", args, query)
+		}
 	}
 }

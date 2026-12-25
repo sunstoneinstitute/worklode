@@ -62,11 +62,13 @@ function seed() {
     { id: 1, ref: "WL-SPEC-3", project: "p1", kind: "spec", title: "Launch plan", status: "draft", updated_at: "2026-10-01T09:00:00Z" },
     { id: 2, ref: "WL-SPEC-4", project: "p1", kind: "spec", title: "Icon set", status: "accepted", updated_at: "2026-10-02T09:00:00Z" },
     { id: 3, ref: "WL-PLAN-5", project: "p1", kind: "plan", title: "Launch rollout", status: "accepted", updated_at: "2026-10-03T09:00:00Z" },
+    { id: 6, ref: "WL-PLAN-6", project: "p1", kind: "plan", title: "Old rollout", status: "executed", updated_at: "2026-09-01T09:00:00Z" },
     { id: 4, ref: "DP-SPEC-1", project: "p2", kind: "spec", title: "Glacier schema", status: "draft", updated_at: "2026-10-04T09:00:00Z" },
   ]
   const rules: Rule[] = [
     { id: 10, ref: "WL-REQ-10", project: "p1", heading: "Launch copy is reviewed", kind: "requirement", status: "accepted" },
     { id: 11, ref: "WL-RULE-11", project: "p1", heading: "One icon font", kind: "invariant", status: "draft" },
+    { id: 13, ref: "WL-REQ-13", project: "p1", heading: "Copy needs two reviews", kind: "requirement", status: "withdrawn" },
     { id: 12, ref: "DP-REQ-1", project: "p2", heading: "Glacier ids are stable", kind: "requirement", status: "draft" },
   ]
   // The documents register (WL-REQ-1798)

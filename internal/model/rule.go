@@ -161,8 +161,12 @@ type SupersedeResult struct {
 // document's arrangement in order instead of every rule by number.
 type RuleListParams struct {
 	Project string `query:"project,omitempty"`
-	Status  string `query:"status,omitempty"`
+	Status  string `query:"status,omitempty"` // draft | accepted | superseded | withdrawn | all
 	Doc     string `query:"doc,omitempty"`
+	// HideTerminal hides withdrawn and superseded rules (WL-REQ-1639) when
+	// Status is empty. Surfaces that list rules for a reader set it; callers
+	// that resolve refs need every rule.
+	HideTerminal bool `query:"hide_terminal,omitempty"`
 }
 
 // RuleClosure is GET /api/v1/rules/{id}/closure: a rule and every rule
