@@ -67,7 +67,7 @@ test('a lode that fails once and then answers clears the line on the next read',
     if (argv === 'lode status --json') return answer(0, JSON.stringify({ worktree: CWD, project: 'worklode' }))
     if (argv.startsWith('lode task brief')) return answer(0, JSON.stringify(BRIEF))
     if (argv.startsWith('git rev-parse')) return answer(0)
-    if (argv === 'lode event tail --since 1m --json') return answer(0, JSON.stringify({ events: [{ id: 7 }], next_after: 7 }))
+    if (argv === 'lode event tail --limit 1 --json') return answer(0, JSON.stringify({ events: [{ id: 7 }], next_after: 7 }))
 
     return answer(1)
   })

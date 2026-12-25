@@ -62,6 +62,8 @@ func newEventTailCmd() *cobra.Command {
 				return errors.New("--project and --task narrow --follow only")
 			}
 			f := model.EventListParams{Type: typ, After: after}
+			// Without --after this is a real tail: the newest events.
+			f.Latest = !cmd.Flags().Changed("after")
 			if since > 0 {
 				f.Since = time.Now().Add(-since).UTC().Format(time.RFC3339)
 			}
@@ -69,7 +71,15 @@ func newEventTailCmd() *cobra.Command {
 			if want <= 0 {
 				want = eventTailDefault
 			}
-			resp, err := readEvents(cmd.Context(), c, f, want)
+			var resp model.EventListResponse
+			if f.Latest {
+				// One request: the server returns the newest page, capped at its page size.
+				n := min(want, eventTailDefault)
+				f.Limit = &n
+				resp, _, err = c.ListEvents(cmd.Context(), f)
+			} else {
+				resp, err = readEvents(cmd.Context(), c, f, want)
+			}
 			if err != nil {
 				return err
 			}
@@ -82,7 +92,7 @@ func newEventTailCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&typ, "type", "", "filter to this event type")
 	cmd.Flags().DurationVar(&since, "since", 0, "only events received within this duration (e.g. 2h); not with --follow")
-	cmd.Flags().IntVar(&limit, "limit", 0, "max events returned (default 200); not with --follow")
+	cmd.Flags().IntVar(&limit, "limit", 0, "max events returned, 200 at most (default 200); the newest ones unless --after is given; not with --follow")
 	cmd.Flags().Int64Var(&after, "after", 0, "only events after this event id; with --follow, replay them first")
 	cmd.Flags().StringVar(&project, "project", "", "with --follow, only this project's events")
 	cmd.Flags().StringVar(&task, "task", "", "with --follow, only this task's events")

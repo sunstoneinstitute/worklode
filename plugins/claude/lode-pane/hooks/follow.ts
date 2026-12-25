@@ -53,24 +53,11 @@ async function setLast($: EngineInterface, project: string, id: number): Promise
   await $.store.set('lastEvent', { ...all, [project]: id })
 }
 
-// The one-shot tail's page size: a shorter page reached the newest event.
-const PAGE = 200
-
-// The newest event id. The one-shot tail lists oldest first, so this reads the
-// narrowest recent window that holds events and pages to its end.
+// The newest event id: the one-shot tail's newest page is the head, and its
+// next_after is the newest id examined even when that event is hidden from us.
 export async function readHead($: EngineInterface, cwd: string): Promise<number | undefined> {
-  for (const since of ['1m', '1h', '24h']) {
-    let page = json(await run($, cwd, ['lode', 'event', 'tail', '--since', since, '--json']))
-    let head: number | undefined
-    while (page?.events?.length) {
-      head = page.next_after ?? page.events[page.events.length - 1].id
-      if (page.events.length < PAGE) break
-      page = json(await run($, cwd, ['lode', 'event', 'tail', '--after', String(head), '--json']))
-    }
-    if (head) return head
-  }
-
-  return undefined
+  const page = json(await run($, cwd, ['lode', 'event', 'tail', '--limit', '1', '--json']))
+  return page?.next_after ?? page?.events?.[0]?.id
 }
 
 const MIN_DELAY = 1000

@@ -43,6 +43,10 @@ type EventListParams struct {
 	// Limit caps the page returned; nil means the server default/cap. A
 	// present value must be positive.
 	Limit *int `query:"limit,omitempty"`
+	// Latest reads the newest page instead of the oldest: the newest Limit
+	// events the caller may read, still oldest first, with NextAfter the id
+	// of the newest event examined, the head (WL-REQ-1921). Not with After.
+	Latest bool `query:"latest,omitempty"`
 }
 
 // EventStreamParams is the query string of GET /api/v1/events/stream. The
