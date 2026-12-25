@@ -287,6 +287,10 @@ type Config struct {
 	// empty registry; serve.go passes the process-wide one, which also
 	// carries the Go/process collectors and the store's instruments.
 	Metrics *prometheus.Registry
+
+	// MCPLode is the lode command tree the MCP lode tool runs (WL-REQ-1862).
+	// serverapp passes internal/cmd's; unset (tests) leaves the tool out.
+	MCPLode mcp.LodeCLI
 }
 
 // githubAPIBase is the public GitHub REST endpoint. A var, not a const, so
@@ -941,7 +945,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	s.mcpMetrics = mcp.NewMetrics(reg)
 	mcpHandler := mcp.New(mcp.Config{
 		API: r.mux, PublicURL: s.cfg.PublicURL, SessionSecret: s.cfg.SessionSecret, Now: s.st.Now,
-		Metrics: s.mcpMetrics,
+		Metrics: s.mcpMetrics, Lode: s.cfg.MCPLode,
 	})
 	r.bearerAPI("POST /mcp", mcpHandler.ServeHTTP)
 	r.bearerAPI("GET /mcp", mcpHandler.ServeHTTP)

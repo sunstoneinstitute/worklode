@@ -240,7 +240,7 @@ from the base_ref commit; --anchor-text supplies it when there is no checkout.`,
 				Anchor: model.ReviewAnchor{Doc: r.Doc, Version: d.Version, ByteStart: start,
 					ByteEnd: start + len(quote), Quote: quote},
 				Intent: intent, Body: body,
-				RaisedByTask: currentTaskID(), RaisedBySession: currentSessionID(),
+				RaisedByTask: currentTaskID(cmd.Context()), RaisedBySession: currentSessionID(cmd.Context()),
 			})
 			if err != nil {
 				return err
@@ -386,6 +386,7 @@ func newReviewSetCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&focused, "focused", false, "verdict: the round was read with the guide's skims applied")
 	cmd.Flags().StringVar(&file, "file", "", `guide: a JSON file holding an array of guide files ("-" for stdin)`)
+	pathFlag(cmd, "file", true)
 	cmd.Flags().StringVar(&overview, "overview", "", "guide: the overview text")
 	return cmd
 }
@@ -557,7 +558,7 @@ func importCritFinish(cmd *cobra.Command, id int64, anchors string) error {
 	case rev.Task == "":
 		return fmt.Errorf("review %d is of a document: pass --anchors <sidecar>", id)
 	default:
-		root, err := worktreeRoot()
+		root, err := worktreeRoot(cmd.Context())
 		if err != nil {
 			return err
 		}
@@ -575,7 +576,7 @@ func importCritFinish(cmd *cobra.Command, id int64, anchors string) error {
 		if th.Anchor.Path == "" {
 			continue
 		}
-		if in.Threads[i].Anchor, err = changeAnchor(th.Anchor, rev.BaseRef, th.Anchor.AnchorText); err != nil {
+		if in.Threads[i].Anchor, err = changeAnchor(cmd.Context(), th.Anchor, rev.BaseRef, th.Anchor.AnchorText); err != nil {
 			return fmt.Errorf("%w (payload saved at %s)", err, saved)
 		}
 	}

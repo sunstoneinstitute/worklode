@@ -83,7 +83,11 @@ func resolveWorktreeTask(l worktree.Layout, dir, byName string) (taskID, root st
 // precondition it enforces: `lode doc add` run from a plain checkout still
 // creates the document (WL-REQ-177, migration 0044). Commands that genuinely
 // need the binding use resolveWorktreeTask and get its diagnosis.
-func currentTaskID() string {
+// A run under WithClient has no worktree: the process's is the server's.
+func currentTaskID(ctx context.Context) string {
+	if _, ok := inProcessFromContext(ctx); ok {
+		return ""
+	}
 	dir, err := workingDir()
 	if err != nil {
 		return ""
@@ -107,7 +111,10 @@ func currentTaskID() string {
 //
 // Like currentTaskID, every failure is the same answer: a session id is
 // provenance a command records when it has it, never a precondition.
-func currentSessionID() string {
+func currentSessionID(ctx context.Context) string {
+	if _, ok := inProcessFromContext(ctx); ok {
+		return ""
+	}
 	dir, err := workingDir()
 	if err != nil {
 		return ""
@@ -129,7 +136,7 @@ func currentSessionID() string {
 // Claude Code it does nothing. Failures warn and never fail the claim.
 func linkClaudeSession(cmd *cobra.Command, c *cli.Client, taskID, root string) {
 	sessionID := os.Getenv("CLAUDE_CODE_SESSION_ID")
-	if sessionID == "" {
+	if _, ok := inProcessFrom(cmd); ok || sessionID == "" {
 		return
 	}
 	if root != "" {

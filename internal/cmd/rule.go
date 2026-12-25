@@ -69,6 +69,7 @@ func newRuleAddCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&heading, "heading", "", "the rule's heading (required)")
 	cmd.Flags().StringVar(&file, "file", "", `file holding the rule's body ("-" for stdin) (required)`)
+	pathFlag(cmd, "file", true)
 	cmd.Flags().StringArrayVar(&tags, "tag", nil, "a tag for the rule; repeat for more")
 	cmd.Flags().StringVar(&kind, "kind", designdoc.RuleKindRequirement, "the rule's kind: "+strings.Join(designdoc.RuleKinds, ", "))
 	completeFlagValues(cmd, "kind", designdoc.RuleKinds)
@@ -339,6 +340,7 @@ func newRuleEditCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&file, "file", "", `file holding the new body, the text under the heading ("-" for stdin) (required)`)
+	pathFlag(cmd, "file", true)
 	cmd.Flags().StringVar(&heading, "heading", "", "new heading text; unchanged when omitted")
 	return cmd
 }
@@ -630,6 +632,7 @@ func newRuleSupersedeCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&mapFile, "map", "", `file holding the refactor map, one entry per line ("-" for stdin) (required)`)
+	pathFlag(cmd, "map", true)
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "resolve and report what would change, without writing")
 	addScopeFlags(cmd, &scope, "project id")
 	return cmd

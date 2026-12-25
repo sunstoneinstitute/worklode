@@ -5,10 +5,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	lodecmd "github.com/sunstoneinstitute/worklode/internal/cmd"
 )
 
 // wantTools is the WL-REQ-1824 tool table, transcribed, with the rename
-// tool WL-REQ-1945 adds to it. A tool added or
+// tool WL-REQ-1945 adds to it and the lode tool WL-REQ-1862 adds. A tool added or
 // dropped without changing that rule fails TestToolsListMatchesTable.
 var wantTools = []string{
 	"project_list", "project_resolve", "project_use",
@@ -20,10 +22,11 @@ var wantTools = []string{
 	"rename",
 	"doc_reviewers", "approval_request", "approval_list", "approval_add", "approval_decide",
 	"decision_list", "decision_show", "decision_add", "decision_resolve",
+	"lode",
 }
 
 func TestToolsListMatchesTable(t *testing.T) {
-	rr := post(t, New(Config{API: stubAPI}), "wl_test", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`)
+	rr := post(t, New(Config{API: stubAPI, Lode: LodeCLI{Run: lodecmd.RunRemote, CommandPath: lodecmd.CommandPath}}), "wl_test", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`)
 	body := rr.Body.String()
 	if i := strings.Index(body, "data: "); i >= 0 {
 		body = body[i+len("data: "):]

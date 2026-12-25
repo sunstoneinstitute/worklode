@@ -53,7 +53,7 @@ func TestWithClientCallsInjectedClient(t *testing.T) {
 	root.SetErr(&errOut)
 	root.SetArgs([]string{"task", "list", "--json"})
 	client := cli.NewClient(cli.Config{ServerURL: injected.URL, Token: "wl_" + strings.Repeat("1", 40)})
-	err := root.ExecuteContext(WithClient(context.Background(), client, "injected-proj"))
+	err := root.ExecuteContext(WithClient(context.Background(), client, "injected-proj", ""))
 
 	if got := realOut(); got != "" {
 		t.Errorf("wrote to the process's stdout: %q", got)

@@ -350,6 +350,7 @@ func newTaskAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&body, "body", "", "task body")
 	cmd.Flags().StringVar(&bodyFile, "body-file", "",
 		"read the body from this file (- for stdin); local images referenced from a file are uploaded and rewritten")
+	pathFlag(cmd, "body-file", true)
 	cmd.MarkFlagsMutuallyExclusive("body", "body-file")
 	cmd.Flags().BoolVar(&noUpload, "no-upload", false, "do not upload local images referenced by --body-file")
 	cmd.Flags().StringVar(&priority, "priority", "medium", "priority: critical, high, medium, low")
@@ -734,6 +735,7 @@ func newTaskEditCmd() *cobra.Command {
 	cmd.Flags().StringVar(&body, "body", "", "replace the task body with this text")
 	cmd.Flags().StringVar(&bodyFile, "body-file", "",
 		"replace the task body with the contents of this file (- for stdin); local images referenced from a file are uploaded and rewritten")
+	pathFlag(cmd, "body-file", true)
 	cmd.Flags().BoolVar(&noUpload, "no-upload", false, "do not upload local images referenced by --body-file")
 	cmd.Flags().StringVar(&concern, "concern", "", "concern: completeness, performance, usability, security, or none to clear")
 	cmd.Flags().StringVar(&priority, "priority", "", "priority: critical, high, medium, low")
