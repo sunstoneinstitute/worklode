@@ -67,8 +67,8 @@ export const queryKeys = {
     litmusTests: (id: string) => ["ideas", "litmus-tests", id] as const,
     preResearch: (id: string) => ["ideas", "pre-research", id] as const,
   },
-  docs: (project: string, kind: string) => ["docs", { project, kind }] as const,
-  rules: (project: string) => ["rules", { project }] as const,
+  docs: (project: string, kind: string, closed: boolean) => ["docs", { project, kind, closed }] as const,
+  rules: (project: string, closed: boolean) => ["rules", { project, closed }] as const,
 }
 
 export const meQueryOptions = queryOptions({
@@ -212,24 +212,24 @@ export function useProjectDocuments(id: string) {
   })
 }
 
-/** A project's backbone documents of one kind, "spec" or "plan" (WL-REQ-1805) */
-export function useProjectDocs(id: string, kind: "spec" | "plan") {
+/** A project's backbone documents of one kind (WL-REQ-1805); `closed` adds withdrawn, superseded and executed ones */
+export function useProjectDocs(id: string, kind: "spec" | "plan", closed: boolean) {
   return useQuery({
-    queryKey: queryKeys.docs(id, kind),
+    queryKey: queryKeys.docs(id, kind, closed),
     queryFn: async () => {
-      const { data, error, response } = await api.GET("/api/v1/docs", { params: { query: { project: id, kind } } })
+      const { data, error, response } = await api.GET("/api/v1/docs", { params: { query: { project: id, kind, hide_terminal: !closed } } })
       if (error) throw failure(error, response)
       return data.docs ?? []
     },
   })
 }
 
-/** A project's rules (WL-REQ-1805) */
-export function useProjectRules(id: string) {
+/** A project's rules (WL-REQ-1805); `closed` adds withdrawn and superseded ones */
+export function useProjectRules(id: string, closed: boolean) {
   return useQuery({
-    queryKey: queryKeys.rules(id),
+    queryKey: queryKeys.rules(id, closed),
     queryFn: async () => {
-      const { data, error, response } = await api.GET("/api/v1/rules", { params: { query: { project: id } } })
+      const { data, error, response } = await api.GET("/api/v1/rules", { params: { query: { project: id, hide_terminal: !closed } } })
       if (error) throw failure(error, response)
       return data ?? []
     },
@@ -446,9 +446,9 @@ export function useProjectReviews(projectId: string) {
     },
   })
   const project = useProject(projectId)
-  const specs = useProjectDocs(projectId, "spec")
-  const plans = useProjectDocs(projectId, "plan")
-  const rules = useProjectRules(projectId)
+  const specs = useProjectDocs(projectId, "spec", true)
+  const plans = useProjectDocs(projectId, "plan", true)
+  const rules = useProjectRules(projectId, true)
   const queries = [open, project, specs, plans, rules]
   const data = (() => {
     if (!open.data || !project.data || !specs.data || !plans.data || !rules.data) return undefined

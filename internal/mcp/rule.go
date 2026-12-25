@@ -17,6 +17,7 @@ import (
 type ruleListArgs struct {
 	Project string `json:"project"`
 	Doc     string `json:"doc"`
+	Status  string `json:"status"`
 	Cursor  string `json:"cursor"`
 }
 
@@ -48,8 +49,8 @@ type ruleSupersedeArgs struct {
 }
 
 func (s *server) addRuleTools() {
-	s.addTool("rule_list", "List the project's rules, ten at a time. With doc, list the rules that document arranges, in order.",
-		`{"type":"object","properties":{`+projectProp+`,"doc":{"type":"string","description":"A spec's ref, as written or spoken."},"cursor":{"type":"string","description":"The cursor from the previous page."}}}`,
+	s.addTool("rule_list", "List the project's rules, ten at a time. With doc, list the rules that document arranges, in order. Withdrawn and superseded rules are left out unless status asks for them.",
+		`{"type":"object","properties":{`+projectProp+`,"doc":{"type":"string","description":"A spec's ref, as written or spoken."},"status":{"type":"string","description":"draft, accepted, superseded or withdrawn, or all for every rule."},"cursor":{"type":"string","description":"The cursor from the previous page."}}}`,
 		s.ruleList)
 	s.addTool("rule_add", "Add a rule as a draft you own, arranged in no document. kind is requirement unless you say otherwise.",
 		`{"type":"object","properties":{`+projectProp+`,"heading":{"type":"string"},"body":{"type":"string","description":"The text under the heading."},"kind":{"type":"string","description":"requirement, catalogue, invariant, definition, principle or an alias word."}},"required":["heading","body"]}`,
@@ -111,7 +112,7 @@ func (s *server) ruleList(ctx context.Context, c *cli.Client, req *mcp.CallToolR
 	if err != nil {
 		return nil, err
 	}
-	params := model.RuleListParams{Project: p.ID}
+	params := model.RuleListParams{Project: p.ID, Status: a.Status, HideTerminal: a.Status == ""}
 	if a.Doc != "" {
 		params.Doc = parseRef(a.Doc, p.Key, keys)
 	}

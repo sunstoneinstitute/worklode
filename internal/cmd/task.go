@@ -465,7 +465,7 @@ func resolveDeletedStatusFilter(statuses []string, deleted, statusGiven bool) []
 // filtering entirely.
 func resolveStatusFilter(statuses []string) []string {
 	if len(statuses) == 0 {
-		return []string{"draft", "ready", "in_progress", "in_review"}
+		return model.OpenTaskStates
 	}
 	var states []string
 	for _, s := range statuses {

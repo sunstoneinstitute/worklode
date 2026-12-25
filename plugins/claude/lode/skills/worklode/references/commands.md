@@ -225,7 +225,7 @@ Flags: --server
   Flags: --amends, --conflicts-with, --constrains, --derived-from, --needs, --references, --refines
 - `lode rule lint` — Report rules per spec, closure sizes, undefined terms, conflicts, positional and unresolved references, and converted headings
   Flags: --project, --repo
-- `lode rule list` — List rules, or one document's rules in arrangement order
+- `lode rule list` — List rules, or one document's rules in arrangement order (withdrawn and superseded are hidden unless requested with --status)
   Flags: --doc, --project, --repo, --status
 - `lode rule rename` — Give a rule a new ref and rewrite every citation of the old one
   Flags: --dry-run, --no-files, --project, --rewrite-main, --rewrite-prs, --yes

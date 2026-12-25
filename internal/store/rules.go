@@ -578,6 +578,9 @@ type RuleFilter struct {
 	// returned in arrangement order.
 	Doc    int64
 	Status string
+	// HideTerminal hides withdrawn and superseded rules (WL-REQ-1639). It is
+	// ignored when Status names one.
+	HideTerminal bool
 }
 
 // ListRules reads rules with their current heading, owner, tags and every
@@ -600,7 +603,11 @@ func (s *Store) ListRules(ctx context.Context, f RuleFilter) ([]model.Rule, erro
 		args = append(args, f.Doc)
 		order = ` ORDER BY dc.position`
 	}
-	q += ` WHERE ($1 = '' OR c.project_id = $1) AND ($2 = '' OR c.status = $2)` + order
+	q += ` WHERE ($1 = '' OR c.project_id = $1) AND ($2 = '' OR c.status = $2)`
+	if f.HideTerminal && f.Status == "" {
+		q += ` AND c.status NOT IN ('withdrawn', 'superseded')`
+	}
+	q += order
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list rules: %w", err)

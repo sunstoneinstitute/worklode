@@ -21,7 +21,7 @@ def text(ref, v):
 
 commit, show_diff = sys.argv[1], "--diff" in sys.argv
 cut = ts(run("git", "log", "-1", "--format=%cI", commit).strip())
-for r in json.loads(run("lode", "rule", "list", "--json")):
+for r in json.loads(run("lode", "rule", "list", "--status", "all", "--json")):
     if ts(r["updated_at"]) < cut:
         continue
     vs = json.loads(run("lode", "rule", "versions", r["ref"], "--json"))

@@ -219,16 +219,19 @@ export const handlers = [
     const query = new URL(request.url).searchParams
     const project = query.get("project")
     const kind = query.get("kind")
+    const hidden = query.get("hide_terminal") === "true" ? ["withdrawn", "superseded", "executed"] : []
     const body: Ok<"/api/v1/docs", "get"> = {
-      docs: db.docs.filter((d) => (!project || d.project === project) && (!kind || d.kind === kind)),
+      docs: db.docs.filter((d) => (!project || d.project === project) && (!kind || d.kind === kind) && !hidden.includes(d.status ?? "")),
     }
     return HttpResponse.json(body)
   }),
 
   http.get("/api/v1/rules", async ({ request }) => {
     await delay(LATENCY_MS)
-    const project = new URL(request.url).searchParams.get("project")
-    const body: Ok<"/api/v1/rules", "get"> = db.rules.filter((r) => !project || r.project === project)
+    const query = new URL(request.url).searchParams
+    const project = query.get("project")
+    const hidden = query.get("hide_terminal") === "true" ? ["withdrawn", "superseded"] : []
+    const body: Ok<"/api/v1/rules", "get"> = db.rules.filter((r) => (!project || r.project === project) && !hidden.includes(r.status ?? ""))
     return HttpResponse.json(body)
   }),
 

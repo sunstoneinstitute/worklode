@@ -14,7 +14,7 @@ def lode(*args):
                                      capture_output=True, text=True).stdout)
 
 tasks = {t["id"]: t for t in lode("task", "list")["tasks"]}
-refs = [r["ref"] for r in lode("rule", "list")]
+refs = [r["ref"] for r in lode("rule", "list", "--status", "all")]
 # rule list can omit governed_tasks; rule show is authoritative.
 with ThreadPoolExecutor(8) as ex:
     rules = {r["ref"]: r for r in ex.map(lambda ref: json.loads(subprocess.run(
