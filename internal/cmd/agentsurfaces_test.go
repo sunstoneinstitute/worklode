@@ -221,8 +221,10 @@ func checkInvocation(root *cobra.Command, text string) string {
 	if cmd == root && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		return fmt.Sprintf("%q is not a lode command", rest[0])
 	}
+	// A group refuses a word it has no subcommand for through its Args
+	// (rejectStrayGroupArgs); a parent such as `project crew` takes one.
 	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") && !placeholder(rest[0]) &&
-		!cmd.Runnable() && cmd.HasSubCommands() {
+		cmd.HasSubCommands() && cmd.Args != nil && cmd.Args(cmd, rest[:1]) != nil {
 		return fmt.Sprintf("%q is not a subcommand of %q", rest[0], cmd.CommandPath())
 	}
 
@@ -326,6 +328,7 @@ func TestAgentSurfaces(t *testing.T) {
 	// internal/cmd before any test runs.
 	repoRoot := filepath.Join(packageDir, "..", "..")
 	exempt := exemptions(t)
+	root := newRootCmd()
 
 	var failures []string
 	for _, rel := range surfaceFiles(t, repoRoot) {
@@ -337,7 +340,7 @@ func TestAgentSurfaces(t *testing.T) {
 			if exempt[inv.text] {
 				continue
 			}
-			if reason := checkInvocation(rootCmd, inv.text); reason != "" {
+			if reason := checkInvocation(root, inv.text); reason != "" {
 				failures = append(failures,
 					fmt.Sprintf("%s:%d: %s\n\t%s", inv.file, inv.line, reason, inv.text))
 			}
@@ -383,8 +386,9 @@ func TestCheckInvocation(t *testing.T) {
 		{"lode work next --jsonn", true},
 		{"lode task add --titel x", true},
 	}
+	root := newRootCmd()
 	for _, c := range cases {
-		reason := checkInvocation(rootCmd, c.text)
+		reason := checkInvocation(root, c.text)
 		if (reason != "") != c.wantFail {
 			t.Errorf("%q: got %q, wantFail=%v", c.text, reason, c.wantFail)
 		}
@@ -415,7 +419,7 @@ func TestFindInvocations(t *testing.T) {
 // to ns.TaskKinds, the generated source of truth (WL-REQ-178). Without this the
 // value check would quietly follow a usage string that had itself drifted.
 func TestKindEnumMatchesNS(t *testing.T) {
-	cmd, _ := resolve(rootCmd, []string{"task", "add"})
+	cmd, _ := resolve(newRootCmd(), []string{"task", "add"})
 	got := slices.Clone(enumValues(lookupFlag(cmd, "kind")))
 	slices.Sort(got)
 

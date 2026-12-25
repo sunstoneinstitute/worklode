@@ -22,14 +22,14 @@ import (
 // environment (as the child of `op run`) and the exec command's child
 // environment. Neither is ever written, logged, or echoed.
 
-func init() {
+func newSecretCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "secret",
 		Short: "Task-declared secrets: catalog, status, exec, purge (WL-REQ-67)",
 	}
 	cmd.AddCommand(newSecretsCatalogCmd(), newSecretsStatusCmd(), newSecretsExecCmd(),
 		newSecretsPurgeCmd(), newSecretsPackCmd())
-	rootCmd.AddCommand(cmd)
+	return cmd
 }
 
 // errSecretsDisabled is what `lode secret` reports when the server runs
