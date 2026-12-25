@@ -43,6 +43,7 @@ func New(cfg Config) http.Handler {
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
 	s := &server{cfg: cfg, srv: srv}
+	srv.AddReceivingMiddleware(s.toolSet)
 	s.addProjectTools()
 	s.addFindTools()
 	s.addTaskTools()
@@ -61,6 +62,10 @@ func New(cfg Config) http.Handler {
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if bearer(r.Header) == "" {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if _, ok := toolSetOf(r.Header); !ok {
+		http.Error(w, "invalid: "+toolSetHeader+" is not a tool set; leave it out or use cli", http.StatusBadRequest)
 		return
 	}
 	s.h.ServeHTTP(w, r)
