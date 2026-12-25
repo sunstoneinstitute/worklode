@@ -101,6 +101,7 @@ func newSkillsRecommendCmd() *cobra.Command {
 	cmd.Flags().StringVar(&taskID, "task", "", "recommend for this task id")
 	cmd.Flags().StringVar(&text, "text", "", "recommend for this free text")
 	cmd.Flags().StringVar(&file, "file", "", `recommend for this file's contents ("-" for stdin)`)
+	pathFlag(cmd, "file", true)
 	cmd.Flags().IntVar(&limit, "limit", 5, "max matches")
 	return cmd
 }

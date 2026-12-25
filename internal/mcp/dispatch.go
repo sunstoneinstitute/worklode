@@ -44,6 +44,23 @@ func statusOutcome(status int) string {
 	return outcomeError
 }
 
+// outcomeOf is the metric outcome of a tool body's error.
+func outcomeOf(err error) string {
+	var oe *toolError
+	var ce *cli.ClientError
+	switch {
+	case err == nil:
+		return outcomeOK
+	case errors.Is(err, errInvalidCursor):
+		return outcomeInvalid
+	case errors.As(err, &oe):
+		return oe.outcome
+	case errors.As(err, &ce):
+		return statusOutcome(ce.Status)
+	}
+	return outcomeError
+}
+
 func errorResult(msg string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: msg}}}
 }
@@ -71,22 +88,17 @@ func (s *server) tool(name string, fn toolFunc) mcp.ToolHandler {
 		if err == nil {
 			return res, nil
 		}
+		outcome = outcomeOf(err)
 		var oe *toolError
 		var ce *cli.ClientError
 		switch {
-		case errors.Is(err, errInvalidCursor):
-			outcome = outcomeInvalid
 		case errors.As(err, &oe):
-			outcome = oe.outcome
 			if oe.res != nil {
 				oe.res.IsError = true
 				return oe.res, nil
 			}
 		case errors.As(err, &ce):
-			outcome = statusOutcome(ce.Status)
 			err = fmt.Errorf("%s", ce.Msg)
-		default:
-			outcome = outcomeError
 		}
 		return errorResult(err.Error()), nil
 	}

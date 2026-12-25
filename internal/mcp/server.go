@@ -19,8 +19,11 @@ type Config struct {
 	PublicURL string
 	// SessionSecret keys the signed project handles and page cursors.
 	SessionSecret string
-	Metrics       *Metrics
-	Now           func() time.Time
+	// Lode is the command tree the lode tool runs (WL-REQ-1862); without it
+	// the tool is not offered.
+	Lode    LodeCLI
+	Metrics *Metrics
+	Now     func() time.Time
 }
 
 type server struct {
@@ -49,6 +52,7 @@ func New(cfg Config) http.Handler {
 	s.addFileTools()
 	s.addReviewTools()
 	s.addDecisionTools()
+	s.addCLITools()
 	s.h = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true})
 	return s

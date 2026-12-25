@@ -2,6 +2,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 
 	"github.com/spf13/cobra"
 
@@ -13,20 +16,22 @@ import (
 type inProcess struct {
 	client  *cli.Client
 	project string
+	key     string
 }
 
 type inProcessKey struct{}
 
 // WithClient returns a context under which a lode command run calls the
-// server through c and acts in project, its current project. Neither comes
-// from a config file, environment variable or keychain. An empty project
-// means no current project: the run does not fall back to a git remote.
+// server through c and acts in project, its current project, whose task-id
+// key is key ("WL"). None of them comes from a config file, environment
+// variable or keychain. An empty project means no current project: the run
+// does not fall back to a git remote.
 //
 // The run is also not a terminal: the pager stays off and no command prompts
 // on standard input. Colour and terminal-width detection follow the command's
 // output writer, which is never a terminal when it is a buffer.
-func WithClient(ctx context.Context, c *cli.Client, project string) context.Context {
-	return context.WithValue(ctx, inProcessKey{}, inProcess{client: c, project: project})
+func WithClient(ctx context.Context, c *cli.Client, project, key string) context.Context {
+	return context.WithValue(ctx, inProcessKey{}, inProcess{client: c, project: project, key: key})
 }
 
 // inProcessFrom returns the values WithClient put in cmd's context.
@@ -47,7 +52,7 @@ func inProcessFromContext(ctx context.Context) (inProcess, bool) {
 
 // config is the client config an injected run's commands read.
 func (in inProcess) config() cli.Config {
-	return cli.Config{ServerURL: in.client.ServerURL(), CurrentProject: in.project}
+	return cli.Config{ServerURL: in.client.ServerURL(), CurrentProject: in.project, ProjectKey: in.key}
 }
 
 // notTerminal reports whether cmd runs under WithClient, so it must never
@@ -55,4 +60,58 @@ func (in inProcess) config() cli.Config {
 func notTerminal(cmd *cobra.Command) bool {
 	_, ok := inProcessFrom(cmd)
 	return ok
+}
+
+// RunRemote runs one lode command line for a caller on another machine, the
+// MCP lode tool's caller (WL-REQ-1862), under WithClient(ctx, c, project,
+// key). It builds its own tree, so no flag value carries from one run to the
+// next and concurrent runs share nothing. stdin is the command's standard
+// input.
+//
+// A command that needs the caller's machine, or a flag naming a path on it,
+// does not run: the error is a *cli.RemoteError and nothing is written. Any other
+// error is the command's own, written to stderr as the lode binary prints it.
+// code is the exit status.
+func RunRemote(ctx context.Context, c *cli.Client, project, key string, args []string, stdin io.Reader, stdout, stderr io.Writer) (code int, err error) {
+	root := remoteRoot()
+	root.PersistentPreRunE = gateRemote
+	if args == nil {
+		args = []string{} // cobra reads os.Args when the args are nil
+	}
+	root.SetArgs(args)
+	root.SetIn(stdin)
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	err = root.ExecuteContext(WithClient(ctx, c, project, key))
+	if err == nil {
+		return 0, nil
+	}
+	var re *cli.RemoteError
+	if !errors.As(err, &re) {
+		fmt.Fprintln(stderr, err)
+	}
+	return 1, err
+}
+
+// CommandPath is the path below lode of the command args name, such as
+// "task gap", or "unknown" when they name none. Paths come from the tree, so
+// the MCP lode tool's metric label stays bounded (WL-REQ-1865).
+func CommandPath(args []string) string {
+	root := remoteRoot()
+	c, _, err := root.Find(args)
+	if err != nil || c == root {
+		return "unknown"
+	}
+	return commandPath(c)
+}
+
+// remoteRoot is the tree with cobra's help command built and marked remote:
+// it prints from the tree, as --help does.
+func remoteRoot() *cobra.Command {
+	root := newRootCmd()
+	root.InitDefaultHelpCmd()
+	if h, _, err := root.Find([]string{"help"}); err == nil && h != root {
+		h.Annotations = remote()
+	}
+	return root
 }

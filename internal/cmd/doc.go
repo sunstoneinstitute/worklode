@@ -165,7 +165,7 @@ func newDocAddCmd() *cobra.Command {
 			// agent working ad hoc both author documents legitimately.
 			d, raw, err := c.CreateDoc(cmd.Context(), model.CreateDocInput{
 				Project: sc.Project, Kind: kind, Number: number, Slug: slug, Body: model.Markdown(body), Owner: owner,
-				GeneratedByTask: currentTaskID(),
+				GeneratedByTask: currentTaskID(cmd.Context()),
 			})
 			if err != nil {
 				return err
@@ -189,6 +189,7 @@ func newDocAddCmd() *cobra.Command {
 		"corpus number (omit to auto-assign the next free one; an explicit value is a rare reservation)")
 	cmd.Flags().StringVar(&owner, "owner", "", "actor id to own the document (default: yourself)")
 	cmd.Flags().StringVar(&file, "file", "", `markdown source file, optionally opening with a header ("-" for stdin) (required)`)
+	pathFlag(cmd, "file", true)
 	cmd.Flags().BoolVar(&updateAnchors, "update-section-anchors", false,
 		"rewrite the body's section numbers and {#sec-N} anchors to agree with the heading structure")
 	cmd.MarkFlagRequired("kind")
@@ -576,7 +577,9 @@ func newDocShowCmd() *cobra.Command {
 	cmd.Flags().IntVar(&version, "version", 0, "get a specific past version instead of the current one (WL-REQ-166)")
 	cmd.Flags().BoolVar(&editable, "editable", false, "print only the body, each rule's heading naming it ({#sec-3 rule=WL-REQ-12}), to edit and feed back to doc edit or doc revise --file (WL-REQ-1680)")
 	cmd.Flags().StringVar(&anchors, "anchors", "", "write the body as the server returns it (to --out or stdout) and a line-to-byte sidecar to this file, for lode review exec (WL-REQ-1776)")
+	pathFlag(cmd, "anchors", false)
 	cmd.Flags().StringVar(&out, "out", "", "with --anchors: write the body to this file instead of stdout")
+	pathFlag(cmd, "out", false)
 	cmd.MarkFlagsMutuallyExclusive("version", "editable", "anchors")
 	return cmd
 }
@@ -820,7 +823,7 @@ func newDocEditCmd() *cobra.Command {
 			}
 			res, raw, err := c.PatchDoc(cmd.Context(), id, model.PatchDocInput{
 				Body: model.Markdown(body), Substantive: substantive, Note: model.Markdown(note),
-				Task: currentTaskID(), Session: currentSessionID(),
+				Task: currentTaskID(cmd.Context()), Session: currentSessionID(cmd.Context()),
 				IfVersion: ifVersion,
 			})
 			if err != nil {
@@ -838,6 +841,7 @@ func newDocEditCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&file, "file", "", `markdown source file with no header ("-" for stdin)`)
+	pathFlag(cmd, "file", true)
 	cmd.Flags().StringVar(&title, "title", "", "set the document's title")
 	cmd.Flags().StringVar(&issued, "issued", "", "set the document's issued date (YYYY-MM-DD)")
 	cmd.Flags().BoolVar(&substantive, "substantive", false,
@@ -997,7 +1001,7 @@ func newDocNoteCmd() *cobra.Command {
 			}
 			n, raw, err := c.AddDocNote(cmd.Context(), id, model.AddDocNoteInput{
 				Anchor: cli.NormalizeSection(anchor), Body: model.Markdown(text),
-				Task: currentTaskID(), Session: currentSessionID(),
+				Task: currentTaskID(cmd.Context()), Session: currentSessionID(cmd.Context()),
 			})
 			if err != nil {
 				return err
@@ -1017,6 +1021,7 @@ func newDocNoteCmd() *cobra.Command {
 	cmd.Flags().StringVar(&body, "body", "", "the note")
 	cmd.Flags().StringVar(&bodyFile, "body-file", "",
 		`read the note from a file ("-" for stdin), instead of --body`)
+	pathFlag(cmd, "body-file", true)
 	cmd.MarkFlagsMutuallyExclusive("body", "body-file")
 	return cmd
 }
@@ -1290,6 +1295,7 @@ func newDocReviseCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&file, "file", "", `replace the open candidate's body with this file ("-" for stdin)`)
+	pathFlag(cmd, "file", true)
 	cmd.Flags().BoolVar(&accept, "accept", false, "land the open candidate as the document's next version")
 	cmd.Flags().BoolVar(&discard, "discard", false, "withdraw the open candidate without landing it")
 	cmd.MarkFlagsMutuallyExclusive("file", "accept", "discard")

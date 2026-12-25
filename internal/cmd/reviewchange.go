@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,8 +24,12 @@ import (
 // task's change, whose threads anchor to lines of the branch. The server never
 // sees the repository, so the git reads happen here.
 
-// worktreeRoot is the git worktree root of the working directory.
-func worktreeRoot() (string, error) {
+// worktreeRoot is the git worktree root of the working directory. A run under
+// WithClient has none: the process's working directory is the server's.
+func worktreeRoot(ctx context.Context) (string, error) {
+	if _, ok := inProcessFromContext(ctx); ok {
+		return "", errors.New("no checkout on the server")
+	}
 	dir, err := workingDir()
 	if err != nil {
 		return "", err
@@ -44,7 +49,7 @@ func openChangeReview(cmd *cobra.Command, taskID, baseRef, reason string, allowR
 		return err
 	}
 	if baseRef == "" {
-		root, err := worktreeRoot()
+		root, err := worktreeRoot(cmd.Context())
 		if err != nil {
 			return fmt.Errorf("%w: pass --base-ref <sha> to review a branch head from here", err)
 		}
@@ -100,8 +105,8 @@ func fileLines(text string) []string {
 // changeAnchor fills the anchor_text and blob_sha of a change anchor: text from
 // the working tree at that line, else from `git show <base_ref>:<path>`;
 // anchorText overrides for a reviewer with no checkout (WL-REQ-1317).
-func changeAnchor(a model.ReviewAnchor, baseRef, anchorText string) (model.ReviewAnchor, error) {
-	root, rootErr := worktreeRoot()
+func changeAnchor(ctx context.Context, a model.ReviewAnchor, baseRef, anchorText string) (model.ReviewAnchor, error) {
+	root, rootErr := worktreeRoot(ctx)
 	if rootErr == nil {
 		a.BlobSHA, _ = gitexec.Text(root, "rev-parse", baseRef+":"+a.Path)
 	}
@@ -134,11 +139,11 @@ func commentOnChange(cmd *cobra.Command, c *cli.Client, r model.Review, anchor, 
 	if err != nil {
 		return err
 	}
-	if a, err = changeAnchor(a, r.BaseRef, anchorText); err != nil {
+	if a, err = changeAnchor(cmd.Context(), a, r.BaseRef, anchorText); err != nil {
 		return err
 	}
 	th, raw, err := c.OpenReviewThread(cmd.Context(), r.ID, model.OpenThreadInput{
-		Anchor: a, Intent: intent, Body: body, RaisedByTask: currentTaskID(), RaisedBySession: currentSessionID(),
+		Anchor: a, Intent: intent, Body: body, RaisedByTask: currentTaskID(cmd.Context()), RaisedBySession: currentSessionID(cmd.Context()),
 	})
 	if err != nil {
 		return err
@@ -157,7 +162,7 @@ func commentOnChange(cmd *cobra.Command, c *cli.Client, r model.Review, anchor, 
 // ponytail: deletions threads are left as they were; they anchor into the
 // old file, which this round does not change.
 func submitChange(cmd *cobra.Command, c *cli.Client, r model.Review) error {
-	root, err := worktreeRoot()
+	root, err := worktreeRoot(cmd.Context())
 	if err != nil {
 		return fmt.Errorf("%w: submit a change review from the task's worktree", err)
 	}
@@ -213,8 +218,8 @@ func submitChange(cmd *cobra.Command, c *cli.Client, r model.Review) error {
 // reviewDiff is the raw `git diff <merge-base>..<base_ref>` of a change
 // review, read in the working directory's checkout (WL-REQ-1326). The merge
 // base is against the default branch.
-func reviewDiff(r model.Review) (string, error) {
-	root, err := worktreeRoot()
+func reviewDiff(ctx context.Context, r model.Review) (string, error) {
+	root, err := worktreeRoot(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -239,7 +244,7 @@ func reviewDiff(r model.Review) (string, error) {
 // printReviewDiff prints the diff after the threads, or says where it is.
 func printReviewDiff(cmd *cobra.Command, r model.Review) {
 	w := cmd.OutOrStdout()
-	diff, err := reviewDiff(r)
+	diff, err := reviewDiff(cmd.Context(), r)
 	if err != nil {
 		fmt.Fprintf(w, "\ndiff: not available here (%v). In the worktree of %s run: git diff $(git merge-base origin/HEAD %s)..%s\n",
 			err, r.Task, r.BaseRef, r.BaseRef)
@@ -276,7 +281,7 @@ func proposeGuide(cmd *cobra.Command, idArg, file, overview string) error {
 		}
 	}
 	if r.Task != "" {
-		if p.Diff, err = reviewDiff(r); err != nil {
+		if p.Diff, err = reviewDiff(cmd.Context(), r); err != nil {
 			return fmt.Errorf("the proposal carries the change's diff: %w", err)
 		}
 	}

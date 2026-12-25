@@ -131,6 +131,7 @@ func newGraphTriplesCmd() *cobra.Command {
 	}
 	addScopeFlags(cmd, &scope, "limit the export to one project id")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write to this file instead of stdout")
+	pathFlag(cmd, "output", false)
 	return cmd
 }
 

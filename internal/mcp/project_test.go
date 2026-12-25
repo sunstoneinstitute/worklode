@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	lodecmd "github.com/sunstoneinstitute/worklode/internal/cmd"
 	wlmcp "github.com/sunstoneinstitute/worklode/internal/mcp"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
@@ -60,7 +61,8 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.api = apiH
-	h := wlmcp.New(wlmcp.Config{API: apiH, PublicURL: "http://lode.test", SessionSecret: testSecret, Metrics: wlmcp.NewMetrics(f.reg)})
+	h := wlmcp.New(wlmcp.Config{API: apiH, PublicURL: "http://lode.test", SessionSecret: testSecret, Metrics: wlmcp.NewMetrics(f.reg),
+		Lode: wlmcp.LodeCLI{Run: lodecmd.RunRemote, CommandPath: lodecmd.CommandPath}})
 	wlmcp.AddScopedProbe(h)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
