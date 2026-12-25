@@ -22,6 +22,7 @@ import (
 func newDocReviewersCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "reviewers <ref>",
+		Annotations:       remote(),
 		ValidArgsFunction: docRefAt(0),
 		Short:             "Show a document's assigned reviewer set",
 		Long: "Show the durable reviewer set WL-REQ-1658 assigns to a document\n" +
@@ -88,6 +89,7 @@ var docSetFields = []string{"reviewers"}
 func newDocSetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "set <field> <value…> <ref>",
+		Annotations:       remote(),
 		ValidArgsFunction: docSetArgs,
 		Short:             "Set one field on a document, e.g. `lode doc set reviewers alice bob rev-spec`",
 		Long: `Set one named field on a document. The document ref is always the last

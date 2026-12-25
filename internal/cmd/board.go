@@ -11,9 +11,10 @@ import (
 func newBoardCmd() *cobra.Command {
 	var scope scopeFlags
 	cmd := &cobra.Command{
-		Use:   "board [project]",
-		Short: "Show what the project page shows: past due, awaiting review, crew workloads, and open tasks",
-		Args:  cobra.MaximumNArgs(1),
+		Use:         "board [project]",
+		Annotations: remote(),
+		Short:       "Show what the project page shows: past due, awaiting review, crew workloads, and open tasks",
+		Args:        cobra.MaximumNArgs(1),
 		// The positional is the older spelling of --project (see RunE), so it
 		// completes from the same live project listing the flag does.
 		ValidArgsFunction: projectKeyAt(0),

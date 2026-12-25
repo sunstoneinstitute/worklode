@@ -42,6 +42,7 @@ func newDocTransferCmd() *cobra.Command {
 	var to, from string
 	cmd := &cobra.Command{
 		Use:               "transfer [ref...] --to <actor>",
+		Annotations:       remote(),
 		ValidArgsFunction: docRefs,
 		Short:             "Transfer document ownership to another actor",
 		Long: "Transfer ownership of one or more documents (WL-REQ-1658).\n\n" +
