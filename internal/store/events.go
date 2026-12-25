@@ -510,6 +510,10 @@ type EventFilter struct {
 	Since time.Time
 	After int64 // exclusive id cursor, for cursor-based paging
 	Limit int   // default/cap 200
+	// Before is an exclusive upper id cursor; Latest orders newest first.
+	// Both serve the newest-page read (WL-REQ-1921).
+	Before int64
+	Latest bool
 }
 
 // MaxEventListLimit is both the default and the cap for ListEvents: a
@@ -523,7 +527,8 @@ type EventFilter struct {
 // pins the relationship at compile time.
 const MaxEventListLimit = 200
 
-// ListEvents returns matching events in id order (newest last, WL-REQ-182),
+// ListEvents returns matching events in id order (newest last, WL-REQ-182;
+// newest first when f.Latest),
 // horizon-bounded like every subscriber read so the tail never shows an id
 // that later reads would order before.
 func (s *Store) ListEvents(ctx context.Context, f EventFilter) ([]Event, error) {
@@ -538,6 +543,13 @@ func (s *Store) ListEvents(ctx context.Context, f EventFilter) ([]Event, error) 
 	if f.After != 0 {
 		where += " AND id > " + args.next(f.After)
 	}
+	if f.Before != 0 {
+		where += " AND id < " + args.next(f.Before)
+	}
+	order := "id"
+	if f.Latest {
+		order = "id DESC"
+	}
 	limit := f.Limit
 	if limit <= 0 || limit > MaxEventListLimit {
 		limit = MaxEventListLimit
@@ -550,7 +562,7 @@ func (s *Store) ListEvents(ctx context.Context, f EventFilter) ([]Event, error) 
 		`SELECT `+eventColumns+`
 		   FROM events
 		  WHERE `+where+`
-		  ORDER BY id
+		  ORDER BY `+order+`
 		  LIMIT `+limitArg, args.vals...)
 	if err != nil {
 		return nil, fmt.Errorf("list events: %w", err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -73,7 +74,7 @@ func toEventSubscriberJSON(st store.EventSubscriberStatus) model.EventSubscriber
 // not read cannot make one request scan the whole log.
 const eventScanFactor = 10
 
-// listEvents handles GET /api/v1/events?type=&since=&after=&limit=. Any
+// listEvents handles GET /api/v1/events?type=&since=&after=&limit=&latest=. Any
 // authenticated actor may read it (permEventRead), and each page holds only
 // the events the caller may read (WL-RULE-1918). It pages on next_after
 // (WL-REQ-1921).
@@ -81,6 +82,10 @@ func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 	var p model.EventListParams
 	if err := readQuery(r, &p); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if p.Latest && p.After != 0 {
+		writeErr(w, http.StatusUnprocessableEntity, "latest reads the newest page: it cannot be combined with after")
 		return
 	}
 	f := store.EventFilter{Type: p.Type, After: p.After}
@@ -103,7 +108,11 @@ func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 		limit = min(*p.Limit, store.MaxEventListLimit)
 	}
 
-	out, attrs, next, err := s.visibleEventPage(r.Context(), subjectFrom(r), f, limit, eventScanFactor*limit)
+	page := s.visibleEventPage
+	if p.Latest {
+		page = s.visibleLatestEventPage
+	}
+	out, attrs, next, err := page(r.Context(), subjectFrom(r), f, limit, eventScanFactor*limit)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -158,6 +167,55 @@ func (s *server) visibleEventPage(ctx context.Context, sub Subject, f store.Even
 			break // short page: reached the horizon
 		}
 	}
+	return out, outAttrs, next, nil
+}
+
+// visibleLatestEventPage is visibleEventPage from the newest event down: it
+// keeps the newest limit events sub may read, within the same examination
+// budget (WL-RULE-1918), and returns them oldest first. next is the id of the
+// newest event examined, the head, even when it is hidden from sub.
+func (s *server) visibleLatestEventPage(ctx context.Context, sub Subject, f store.EventFilter, limit, budget int) (out []store.Event, outAttrs []model.EventAttribution, next int64, err error) {
+	f.Latest = true
+	for budget > 0 && len(out) < limit {
+		f.Limit = min(budget, store.MaxEventListLimit)
+		page, err := s.st.ListEvents(ctx, f)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		if next == 0 {
+			next = page[0].ID
+		}
+		attrs, err := s.st.AttributeEvents(ctx, page)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		shown, shownAttrs, err := s.visibleEvents(ctx, sub, page, attrs)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		examined := page
+		if room := limit - len(out); len(shown) > room {
+			shown, shownAttrs = shown[:room], shownAttrs[:room]
+			last := shown[room-1].ID
+			for i, e := range page {
+				if e.ID == last {
+					examined = page[:i+1]
+					break
+				}
+			}
+		}
+		out, outAttrs = append(out, shown...), append(outAttrs, shownAttrs...)
+		budget -= len(examined)
+		f.Before = examined[len(examined)-1].ID
+		if len(page) < f.Limit {
+			break // short page: reached the oldest event
+		}
+	}
+	slices.Reverse(out)
+	slices.Reverse(outAttrs)
 	return out, outAttrs, next, nil
 }
 
