@@ -9,6 +9,14 @@ You are in a worktree bound to a leased task. Machinery (hooks) already
 handles lease renewal, resume, and release — NEVER think about heartbeats,
 renewal, or lease TTLs; committing at a normal cadence is the heartbeat.
 
+## Without the `lode` binary
+
+When `command -v lode` fails and the Worklode MCP server is connected, pass the
+same arguments to its `lode` tool and use the GitHub MCP tools in place of `gh`.
+Replace the `work` commands with the session-key lease (WL-REQ-265): `task claim
+<id> --worktree mcp:<session id>`, `task renew <id>`, `task submit <id>` or `task
+block <id> --by <id>`, then `task release <id>`. `task start` takes no lease.
+
 ## The three judgments that are yours
 
 **Done** — a task is done when its definition-of-done / Deliverable holds,
