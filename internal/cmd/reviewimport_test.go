@@ -123,9 +123,7 @@ func TestReviewImportBothPaths(t *testing.T) {
 	f.Mode, f.CommentsJSON = "files", []critjson.ListedComment{comment("c_1", "rule body", "fix the rule"), comment("c_2", "Second body.", "why two?")}
 	f.CommentsUnresolvedJSON, f.UnresolvedCount, f.TotalCount = f.CommentsJSON, 2, 2
 	payload, _ := json.Marshal(f)
-	rootCmd.SetIn(strings.NewReader(string(payload)))
-	t.Cleanup(func() { rootCmd.SetIn(nil) })
-	out, err := runLode(t, "review", "import", "--review", strconv.FormatInt(critRev.ID, 10), "--anchors", side)
+	out, err := runLodeIn(t, strings.NewReader(string(payload)), "review", "import", "--review", strconv.FormatInt(critRev.ID, 10), "--anchors", side)
 	if err != nil {
 		t.Fatalf("review import: %v\n%s", err, out)
 	}
@@ -136,8 +134,7 @@ func TestReviewImportBothPaths(t *testing.T) {
 		t.Errorf("finish.json not saved beside the sidecar: %v", err)
 	}
 	// Re-running the hook opens nothing new.
-	rootCmd.SetIn(strings.NewReader(string(payload)))
-	out, err = runLode(t, "review", "import", "--review", strconv.FormatInt(critRev.ID, 10), "--anchors", side)
+	out, err = runLodeIn(t, strings.NewReader(string(payload)), "review", "import", "--review", strconv.FormatInt(critRev.ID, 10), "--anchors", side)
 	if err != nil || !strings.Contains(out, "0 threads opened, 2 comments matched existing threads") {
 		t.Errorf("re-run = %q, %v; want no new thread", out, err)
 	}

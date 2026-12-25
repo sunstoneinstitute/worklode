@@ -12,20 +12,54 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/cli"
 )
 
-var rootCmd = &cobra.Command{
-	Use:     "lode",
-	Short:   "lode is the Sunstone Institute work tracker",
-	Version: buildinfo.Version,
-	// SilenceUsage/SilenceErrors: main.go already prints the error returned
-	// by Execute() and exits 1. Without these, cobra additionally prints
-	// "Error: ..." itself and dumps a full usage block for every runtime
-	// error (e.g. a 404 from the server), which drowns the one line that
-	// actually matters.
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		return cmd.Help()
-	},
+// newRootCmd builds the whole lode command tree. Each call returns a fresh
+// tree: cobra keeps parsed flag values on its commands, so a tree run once
+// must not be run again with other arguments (WL-REQ-1862).
+func newRootCmd() *cobra.Command {
+	root := &cobra.Command{
+		Use:     "lode",
+		Short:   "lode is the Sunstone Institute work tracker",
+		Version: buildinfo.Version,
+		// SilenceUsage/SilenceErrors: main.go already prints the error returned
+		// by Execute() and exits 1. Without these, cobra additionally prints
+		// "Error: ..." itself and dumps a full usage block for every runtime
+		// error (e.g. a 404 from the server), which drowns the one line that
+		// actually matters.
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return cmd.Help()
+		},
+	}
+	root.PersistentFlags().Bool("json", false, "print the raw JSON response instead of a table")
+
+	root.AddGroup(
+		&cobra.Group{ID: commandGroupID, Title: "Available Commands:"},
+		&cobra.Group{ID: shortcutGroupID, Title: "Shortcuts:"},
+	)
+	root.SetHelpCommandGroupID(commandGroupID)
+	root.SetCompletionCommandGroupID(commandGroupID)
+	for _, s := range shortcuts {
+		cmd := s.build()
+		cmd.GroupID = shortcutGroupID
+		root.AddCommand(cmd)
+	}
+	root.AddCommand(
+		newActorCmd(), newApprovalCmd(), newBlobCmd(), newChannelCmd(),
+		newDecisionCmd(), newDeliverableCmd(), newDiffCmd(), newDocCmd(),
+		newDoctorCmd(), newEventCmd(), newGateCmd(), newGraphCmd(),
+		newInstallCmd(), newLoginCmd(), newLogoutCmd(), newMilestoneCmd(),
+		newProjectCmd(), newReviewCmd(), newRuleCmd(), newSearchCmd(),
+		newSecretCmd(), newShowCmd(), newSkillCmd(), newTaskCmd(),
+		newTokenCmd(), newUninstallCmd(), newWorkCmd(),
+	)
+	groupTopLevel(root)
+	// cobra builds `completion` and its four shell subcommands lazily inside
+	// Execute, so they have to be materialised first or the walk never sees
+	// them and `lode completion bogus` keeps exiting 0.
+	root.InitDefaultCompletionCmd()
+	rejectStrayGroupArgs(root)
+	return root
 }
 
 // Help headings for the top-level command list. Cobra only splits that list
@@ -69,27 +103,10 @@ var shortcuts = []shortcut{
 		argTarget: []string{"task", "show", "--status"}},
 }
 
-func init() {
-	rootCmd.PersistentFlags().Bool("json", false, "print the raw JSON response instead of a table")
-
-	rootCmd.AddGroup(
-		&cobra.Group{ID: commandGroupID, Title: "Available Commands:"},
-		&cobra.Group{ID: shortcutGroupID, Title: "Shortcuts:"},
-	)
-	rootCmd.SetHelpCommandGroupID(commandGroupID)
-	rootCmd.SetCompletionCommandGroupID(commandGroupID)
-	for _, s := range shortcuts {
-		cmd := s.build()
-		cmd.GroupID = shortcutGroupID
-		rootCmd.AddCommand(cmd)
-	}
-}
-
 // groupTopLevel files every ordinary top-level command under the "Available
-// Commands:" heading. Registration is spread across per-file init() funcs
-// whose relative order is not fixed, so this runs once all of them have.
-func groupTopLevel() {
-	for _, c := range rootCmd.Commands() {
+// Commands:" heading.
+func groupTopLevel(root *cobra.Command) {
+	for _, c := range root.Commands() {
 		if c.GroupID == "" {
 			c.GroupID = commandGroupID
 		}
@@ -134,13 +151,7 @@ func rejectStrayGroupArgs(c *cobra.Command) {
 
 // Execute runs the root command.
 func Execute() error {
-	groupTopLevel()
-	// cobra builds `completion` and its four shell subcommands lazily inside
-	// Execute, so they have to be materialised first or the walk never sees
-	// them and `lode completion bogus` keeps exiting 0.
-	rootCmd.InitDefaultCompletionCmd()
-	rejectStrayGroupArgs(rootCmd)
-	return rootCmd.Execute()
+	return newRootCmd().Execute()
 }
 
 // jsonOut reports whether --json was passed to cmd (or an ancestor of it).

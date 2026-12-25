@@ -26,8 +26,6 @@ func newEventCmd() *cobra.Command {
 	return cmd
 }
 
-func init() { rootCmd.AddCommand(newEventCmd()) }
-
 func newEventTailCmd() *cobra.Command {
 	var typ, project, task string
 	var since time.Duration
