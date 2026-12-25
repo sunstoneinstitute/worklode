@@ -321,3 +321,30 @@ func TestArrangeAndUnarrangeRule(t *testing.T) {
 		t.Errorf("unarrange twice: status %d, want 404", rr.Code)
 	}
 }
+
+// TestListRulesHidesTerminal: hide_terminal leaves withdrawn rules out,
+// while a plain list and status=all return every rule (WL-REQ-1639).
+func TestListRulesHidesTerminal(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	projID := seedProjectWithKey(t, st, "WL")
+	createDocViaAPI(t, h, token, model.CreateDocInput{Project: projID, Kind: "spec", Slug: "t", Body: ruleDocV1}) // WL-REQ-1..3
+	rr := doReq(t, h, http.MethodPost, "/api/v1/projects/"+projID+"/rules/supersede", token,
+		model.SupersedeInput{Entries: []model.SupersedeEntry{{Old: "WL-REQ-2"}}})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("supersede: %d %s", rr.Code, rr.Body)
+	}
+	for query, want := range map[string]int{
+		"":                                     3,
+		"&hide_terminal=true":                  2,
+		"&status=all":                          3,
+		"&status=withdrawn&hide_terminal=true": 1,
+	} {
+		rr := doReq(t, h, http.MethodGet, "/api/v1/rules?project="+projID+query, token, nil)
+		var rules []model.Rule
+		decodeInto(t, rr, &rules)
+		if len(rules) != want {
+			t.Errorf("%q: %d rules, want %d", query, len(rules), want)
+		}
+	}
+}

@@ -1,6 +1,6 @@
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import type { UseQueryResult } from "@tanstack/react-query"
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { useProjectDocs, useProjectRules } from "@/api/queries"
 import { BackboneDocList } from "@/components/BackboneDocList"
 import { BackboneRuleList } from "@/components/BackboneRuleList"
@@ -57,15 +57,37 @@ function Loaded<T>({ query, noun, children }: { query: UseQueryResult<T>; noun: 
 }
 
 function SpecsOrPlans({ projectId, kind }: { projectId: string; kind: "spec" | "plan" }) {
-  const docs = useProjectDocs(projectId, kind)
+  const [closed, setClosed] = useState(false)
+  const docs = useProjectDocs(projectId, kind, closed)
   return (
-    <Loaded query={docs} noun={`${kind}s`}>
-      {(data) => <BackboneDocList docs={data} empty={kind === "spec" ? "No specs yet" : "No plans yet"} />}
-    </Loaded>
+    <>
+      <ShowClosed checked={closed} onChange={setClosed} />
+      <Loaded query={docs} noun={`${kind}s`}>
+        {(data) => <BackboneDocList docs={data} empty={closed ? `No ${kind}s yet` : `No open ${kind}s`} />}
+      </Loaded>
+    </>
   )
 }
 
 function Rules({ projectId }: { projectId: string }) {
-  const rules = useProjectRules(projectId)
-  return <Loaded query={rules} noun="rules">{(data) => <BackboneRuleList rules={data} />}</Loaded>
+  const [closed, setClosed] = useState(false)
+  const rules = useProjectRules(projectId, closed)
+  return (
+    <>
+      <ShowClosed checked={closed} onChange={setClosed} />
+      <Loaded query={rules} noun="rules">
+        {(data) => <BackboneRuleList rules={data} empty={closed ? "No rules yet" : "No open rules"} />}
+      </Loaded>
+    </>
+  )
+}
+
+/** Lists hide withdrawn, superseded and executed items until this is checked (WL-REQ-1805) */
+function ShowClosed({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-1.5 py-2.5 text-sm text-text-primary">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      Show closed
+    </label>
+  )
 }

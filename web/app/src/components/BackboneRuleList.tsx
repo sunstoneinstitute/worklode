@@ -2,8 +2,8 @@ import type { Rule } from "@/api/types"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 
 /** A read-only list of rules; they are written through `lode rule` (WL-REQ-1805) */
-export function BackboneRuleList({ rules }: { rules: Rule[] }) {
-  if (rules.length === 0) return <p className="py-5 text-sm text-text-primary">No rules yet</p>
+export function BackboneRuleList({ rules, empty }: { rules: Rule[]; empty: string }) {
+  if (rules.length === 0) return <p className="py-5 text-sm text-text-primary">{empty}</p>
   return (
     <Table>
       <TableHeader>

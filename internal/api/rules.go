@@ -294,7 +294,10 @@ func (s *server) listRules(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	f := store.RuleFilter{Project: p.Project, Status: p.Status}
+	f := store.RuleFilter{Project: p.Project, Status: p.Status, HideTerminal: p.HideTerminal}
+	if f.Status == "all" { // every status, as on GET /api/v1/docs
+		f.Status, f.HideTerminal = "", false
+	}
 	if ref := strings.TrimSpace(p.Doc); ref != "" {
 		id, err := s.docIDByRef(r.Context(), ref)
 		if err != nil {

@@ -41,6 +41,25 @@ func TestDocTools(t *testing.T) {
 		t.Fatalf("doc_list = %+v", res.Content)
 	}
 
+	// A list leaves withdrawn documents out until status asks for them (WL-REQ-1824).
+	call(t, cs, "doc_add", map[string]any{"project": h, "kind": "spec", "title": "Dropped thing", "body": "## 1. Scope {#sec-1}\n\nText.\n"})
+	dropped, err := api.ResolveDoc(ctx, "dropped-thing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := api.AcceptDoc(ctx, dropped.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := api.WithdrawDoc(ctx, dropped.ID, "not needed"); err != nil {
+		t.Fatal(err)
+	}
+	for status, want := range map[string]bool{"": false, "withdrawn": true, "all": true} {
+		res = call(t, cs, "doc_list", map[string]any{"project": h, "status": status})
+		if res.IsError || strings.Contains(text(res, 1), "Dropped thing") != want {
+			t.Errorf("doc_list status %q: shows withdrawn = %v, want %v", status, !want, want)
+		}
+	}
+
 	// A version the document has moved past is a conflict that names the current one.
 	call(t, cs, "doc_add", map[string]any{"project": h, "kind": "spec", "title": "Stale thing", "body": "## 1. Scope {#sec-1}\n\nText.\n"})
 	spec, err := api.ResolveDoc(ctx, "stale-thing")

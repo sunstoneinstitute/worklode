@@ -75,4 +75,12 @@ func TestRuleTools(t *testing.T) {
 	if got, _, _ := api.GetRule(ctx, b); got.Status == "draft" {
 		t.Fatalf("superseded rule = %+v", got)
 	}
+
+	// A list leaves the withdrawn rule out until status asks for it (WL-REQ-1824).
+	for status, want := range map[string]bool{"": false, "withdrawn": true, "all": true} {
+		res = call(t, cs, "rule_list", map[string]any{"project": h, "status": status})
+		if res.IsError || strings.Contains(text(res, 1), "Second rule") != want {
+			t.Errorf("rule_list status %q: shows withdrawn = %v, want %v", status, !want, want)
+		}
+	}
 }

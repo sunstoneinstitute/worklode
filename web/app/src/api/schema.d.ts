@@ -6135,6 +6135,7 @@ export interface paths {
                     project?: string;
                     status?: string;
                     doc?: string;
+                    hide_terminal?: boolean;
                 };
                 header?: never;
                 path?: never;

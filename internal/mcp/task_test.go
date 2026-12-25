@@ -48,6 +48,20 @@ func TestTaskTools(t *testing.T) {
 		t.Fatalf("task_list bugs = %+v", res.Content)
 	}
 
+	// A list leaves closed tasks out until state asks for them (WL-REQ-1824).
+	if _, _, err := api.AbandonTask(ctx, blocker.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := api.CreateTask(ctx, model.CreateTaskInput{Project: "worklode", Title: "Open chore", Kind: "chore", Priority: "low"}); err != nil {
+		t.Fatal(err)
+	}
+	for state, want := range map[string]bool{"": false, "abandoned": true, "all": true} {
+		res = call(t, cs, "task_list", map[string]any{"project": h, "kind": "chore", "state": state})
+		if res.IsError || strings.Contains(text(res, 1), "Blocker") != want {
+			t.Errorf("task_list state %q: shows abandoned = %v, want %v", state, !want, want)
+		}
+	}
+
 	// Update.
 	res = call(t, cs, "task_update", map[string]any{"project": h, "id": id, "title": "Crash on load"})
 	if res.IsError {

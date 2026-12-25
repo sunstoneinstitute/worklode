@@ -49,8 +49,8 @@ type docTransitionArgs struct {
 }
 
 func (s *server) addDocTools() {
-	s.addTool("doc_list", "List the project's specs and plans, ten at a time.",
-		`{"type":"object","properties":{`+projectProp+`,"kind":{"type":"string","description":"spec, plan or an alias word."},"status":{"type":"string","description":"draft, accepted or superseded."},"cursor":{"type":"string","description":"The cursor from the previous page."}}}`,
+	s.addTool("doc_list", "List the project's specs and plans, ten at a time. Withdrawn, superseded and executed documents are left out unless status asks for them.",
+		`{"type":"object","properties":{`+projectProp+`,"kind":{"type":"string","description":"spec, plan or an alias word."},"status":{"type":"string","description":"draft, accepted, stale, superseded, withdrawn or executed, or all for every document."},"cursor":{"type":"string","description":"The cursor from the previous page."}}}`,
 		s.docList)
 	s.addTool("doc_add", "Create a draft spec or plan. The title becomes the heading and the body follows it. covers lists the rule refs a plan covers.",
 		`{"type":"object","properties":{`+projectProp+`,"kind":{"type":"string","description":"spec, plan or an alias word."},"title":{"type":"string"},"body":{"type":"string","description":"The markdown after the title."},"covers":{"type":"array","items":{"type":"string"},"description":"Rule refs a plan covers."}},"required":["kind","title","body"]}`,
@@ -94,7 +94,7 @@ func (s *server) docList(ctx context.Context, c *cli.Client, req *mcp.CallToolRe
 		return nil, err
 	}
 	p, _ := exactProject(key, ps)
-	params := model.DocListParams{Project: p.ID, Status: a.Status}
+	params := model.DocListParams{Project: p.ID, Status: a.Status, HideTerminal: a.Status == ""}
 	if a.Kind != "" {
 		if params.Kind, err = docKind(a.Kind); err != nil {
 			return nil, err

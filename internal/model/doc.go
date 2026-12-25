@@ -620,8 +620,8 @@ type DocListParams struct {
 	// filters a listing client-side.
 	HasNotes bool `query:"has_notes,omitempty"`
 	// HideTerminal hides withdrawn, superseded and executed documents (WL-REQ-1664).
-	// Only `lode doc list` with no --status sets it; every other caller
-	// needs the whole corpus.
+	// Surfaces that list documents for a reader set it when no status is
+	// named (WL-REQ-186); callers that resolve refs need the whole corpus.
 	HideTerminal bool `query:"hide_terminal,omitempty"`
 }
 
