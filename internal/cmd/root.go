@@ -160,18 +160,21 @@ func jsonOut(cmd *cobra.Command) bool {
 	return v
 }
 
-// newAPIClient loads the client config (LODE_SERVER/LODE_TOKEN env vars override
-// a repo-local .worklode/config.toml, which overrides
-// ~/.config/worklode/config.toml) and returns a ready-to-use Client, or an error
-// telling the user how to configure the server URL.
-func newAPIClient() (*cli.Client, error) {
-	c, _, err := newAPIClientWithConfig()
+// newAPIClient returns the client cmd's commands call the server with: the
+// one injected through cmd's context by WithClient, or else one built from
+// loadConfig, with an error telling the user how to configure the server URL.
+// A nil cmd skips the context, for callers outside a command run.
+func newAPIClient(cmd *cobra.Command) (*cli.Client, error) {
+	c, _, err := newAPIClientWithConfig(cmd)
 	return c, err
 }
 
 // newAPIClientWithConfig is newAPIClient plus the config it was built from,
 // for commands that also read config values such as current_project.
-func newAPIClientWithConfig() (*cli.Client, cli.Config, error) {
+func newAPIClientWithConfig(cmd *cobra.Command) (*cli.Client, cli.Config, error) {
+	if in, ok := inProcessFrom(cmd); ok {
+		return in.client, in.config(), nil
+	}
 	cfg, err := cli.LoadConfig()
 	if err != nil {
 		return nil, cli.Config{}, err
@@ -180,6 +183,17 @@ func newAPIClientWithConfig() (*cli.Client, cli.Config, error) {
 		return nil, cli.Config{}, errors.New(`server URL not set: set LODE_SERVER, or add server = "https://..." to ~/.config/worklode/config.toml`)
 	}
 	return cli.NewClient(cfg), cfg, nil
+}
+
+// loadConfig is cli.LoadConfig (LODE_SERVER/LODE_TOKEN env vars override a
+// repo-local .worklode/config.toml, which overrides
+// ~/.config/worklode/config.toml), or the injected run's config when cmd's
+// context carries one.
+func loadConfig(cmd *cobra.Command) (cli.Config, error) {
+	if in, ok := inProcessFrom(cmd); ok {
+		return in.config(), nil
+	}
+	return cli.LoadConfig()
 }
 
 // printJSON writes v as the command's --json output. Used by the commands

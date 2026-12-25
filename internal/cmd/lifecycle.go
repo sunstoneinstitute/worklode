@@ -326,7 +326,7 @@ func newNextCmd() *cobra.Command {
 func runNext(cmd *cobra.Command, id string, scope *scopeFlags, kinds []string, strictFocus, replan bool) error {
 	warnDeprecatedTaskKinds(cmd, kinds)
 	kind := strings.Join(kinds, ",")
-	c, cfg, err := newAPIClientWithConfig()
+	c, cfg, err := newAPIClientWithConfig(cmd)
 	if err != nil {
 		return err
 	}
@@ -515,7 +515,7 @@ func newResumeCmd() *cobra.Command {
 }
 
 func runResume(cmd *cobra.Command, dir string) error {
-	c, err := newAPIClient()
+	c, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
@@ -583,7 +583,7 @@ func newSubmitCmd() *cobra.Command {
 			"`lode task set state merged <id>` once it has actually landed.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -648,7 +648,7 @@ func newBlockCmd() *cobra.Command {
 		Short: "Record that another task blocks the current worktree's task, and release its lease",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, cfg, err := newAPIClientWithConfig()
+			c, cfg, err := newAPIClientWithConfig(cmd)
 			if err != nil {
 				return err
 			}
@@ -765,7 +765,7 @@ func newStatusCmd() *cobra.Command {
 // runStatus is `lode work status`'s body: read the worktree's task, classify its
 // lease, and report both with the project the directory scopes to.
 func runStatus(cmd *cobra.Command) error {
-	c, cfg, err := newAPIClientWithConfig()
+	c, cfg, err := newAPIClientWithConfig(cmd)
 	if err != nil {
 		return err
 	}

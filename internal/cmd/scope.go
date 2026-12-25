@@ -102,10 +102,11 @@ func workingDir() (string, error) {
 
 // currentScope resolves the project the working directory belongs to. An
 // unreadable working directory is not fatal — the config/git-remote chain
-// simply has one fewer input.
+// simply has one fewer input. A run under WithClient has no working
+// directory of its own, so only its injected project counts.
 func currentScope(ctx context.Context, c *cli.Client, cfg cli.Config) cli.Scope {
 	wd, err := os.Getwd()
-	if err != nil {
+	if _, injected := inProcessFromContext(ctx); err != nil || injected {
 		wd = ""
 	}
 	return cli.ResolveScope(ctx, c, cfg, wd)

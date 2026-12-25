@@ -105,7 +105,7 @@ commit messages keep the old ref, which still resolves, unless asked:
 					return refrename.ErrDirty
 				}
 			}
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}

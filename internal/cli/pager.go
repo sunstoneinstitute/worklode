@@ -8,14 +8,15 @@ import (
 	"strings"
 )
 
-// Pager starts an external pager when enabled and os.Stdout is an
-// interactive terminal, and returns the writer command output should be
-// sent to plus a cleanup func to defer once rendering finishes.
+// Pager starts an external pager when enabled and out is an interactive
+// terminal, and returns the writer command output should be sent to plus a
+// cleanup func to defer once rendering finishes. The pager prints to out and
+// errOut, which are the command's own stdout and stderr.
 //
-// Off-TTY (piped, redirected, or otherwise non-interactive) --pager is a
-// silent no-op: piping rendered content into `less` when nothing is
-// watching the terminal makes no sense, and scripts must never end up
-// blocking on a pager waiting for a keypress that will never come.
+// Off-TTY (piped, redirected, a buffer, or otherwise non-interactive)
+// --pager is a silent no-op: piping rendered content into `less` when
+// nothing is watching the terminal makes no sense, and scripts must never
+// end up blocking on a pager waiting for a keypress that will never come.
 //
 // Callers must treat a nil writer as "use my existing output unchanged."
 //
@@ -23,21 +24,21 @@ import (
 // command that fails before producing any output prints its error and exits
 // without ever launching an empty pager (WL-331). A pager that turns out to
 // be unstartable at that point (nothing in $PAGER or "less" resolves on
-// $PATH) prints one note to stderr and the writer falls back to printing
+// $PATH) prints one note to errOut and the writer falls back to printing
 // directly rather than losing the output.
-func Pager(enabled bool) (io.Writer, func()) {
+func Pager(enabled bool, out, errOut io.Writer) (io.Writer, func()) {
 	if !enabled {
 		return nil, func() {}
 	}
-	fd, isTTY := terminalFd(os.Stdout)
+	fd, isTTY := terminalFd(out)
 	if !isTTY {
 		return nil, func() {}
 	}
 	l := &lazyPager{
 		ttyFd:    uintptr(fd),
-		start:    func() (io.Writer, func(), error) { return startPager(pagerArgv(), os.Stdout, os.Stderr) },
-		fallback: os.Stdout,
-		note:     os.Stderr,
+		start:    func() (io.Writer, func(), error) { return startPager(pagerArgv(), out, errOut) },
+		fallback: out,
+		note:     errOut,
 	}
 	return l, l.cleanup
 }

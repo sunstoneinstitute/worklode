@@ -75,7 +75,7 @@ task is refused unless --allow-ready, which moves it to in_review.`,
 			if baseRef != "" || reason != "" || allowReady {
 				return errors.New("--base-ref, --reason and --allow-ready apply to a task's change review only")
 			}
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -104,7 +104,7 @@ func newReviewListCmd() *cobra.Command {
 		Short: "List reviews",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -143,7 +143,7 @@ func newReviewShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -187,7 +187,7 @@ from the base_ref commit; --anchor-text supplies it when there is no checkout.`,
 			if n := count(quote != "", thread != "", anchor != ""); n != 1 {
 				return errors.New("pass --quote or --anchor to open a thread or --thread to reply, one of the three")
 			}
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -270,7 +270,7 @@ func newReviewResolveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -295,7 +295,7 @@ func submitVerdict(cmd *cobra.Command, idArg, verdict string, focused bool) erro
 	if err != nil {
 		return err
 	}
-	c, err := newAPIClient()
+	c, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
@@ -332,7 +332,7 @@ func newReviewGuideCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -392,7 +392,7 @@ func newReviewSubmitCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -436,7 +436,7 @@ it prints nothing and exits 0. A review that is closed or missing exits 1.`,
 			if err != nil {
 				return err
 			}
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -516,7 +516,7 @@ func importCritFinish(cmd *cobra.Command, id int64, anchors string) error {
 		return fmt.Errorf("decode the finish payload: %w", err)
 	}
 	ctx := cmd.Context()
-	c, err := newAPIClient()
+	c, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
@@ -616,7 +616,7 @@ func newReviewExecCmd() *cobra.Command {
 
 func execDesk(cmd *cobra.Command, id int64, focused bool, worktreeDir string) error {
 	ctx := cmd.Context()
-	c, cfg, err := newAPIClientWithConfig()
+	c, cfg, err := newAPIClientWithConfig(cmd)
 	if err != nil {
 		return err
 	}
