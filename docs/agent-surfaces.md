@@ -145,11 +145,17 @@ Put this in the project's `.mcp.json`. For dev use
     "worklode": {
       "type": "http",
       "url": "https://worklode.sunstone.internal/mcp",
+      "headers": { "Worklode-Tools": "cli" },
       "oauth": { "clientId": "worklode-mcp", "callbackPort": 33418 }
     }
   }
 }
 ```
+
+The `Worklode-Tools: cli` header lists only `lode` and the three project
+tools (WL-REQ-1864); leave it out to list every tool. Any other value answers
+`invalid` with HTTP 400 on every request. claude.ai and Cowork cannot set
+headers and get every tool.
 
 Run `/mcp` in Claude Code and choose Authenticate. The browser opens the
 Worklode login, then the consent page; Allow returns to the loopback callback
