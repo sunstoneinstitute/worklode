@@ -39,7 +39,7 @@ func TestPagerArgvBlankPagerFallsBack(t *testing.T) {
 }
 
 func TestPagerDisabledIsNoop(t *testing.T) {
-	w, cleanup := Pager(false)
+	w, cleanup := Pager(false, nil, nil)
 	if w != nil {
 		t.Fatalf("Pager(false) writer = %v, want nil", w)
 	}

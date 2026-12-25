@@ -52,7 +52,7 @@ func newDiffCmd() *cobra.Command {
 			default:
 				return fmt.Errorf("lode diff takes a rule (WL-REQ-<n>, WL-RULE-<n>), a spec or a plan; %s is not one", args[0])
 			}
-			c, err := newAPIClient()
+			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}

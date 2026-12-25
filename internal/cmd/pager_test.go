@@ -13,7 +13,7 @@ import (
 
 func TestWithPagerNoopWhenDeclined(t *testing.T) {
 	old := pagerFn
-	pagerFn = func(bool) (io.Writer, func()) { return nil, func() {} }
+	pagerFn = func(bool, io.Writer, io.Writer) (io.Writer, func()) { return nil, func() {} }
 	t.Cleanup(func() { pagerFn = old })
 
 	var buf bytes.Buffer
@@ -32,7 +32,7 @@ func TestWithPagerSwapsAndRestoresOutput(t *testing.T) {
 	old := pagerFn
 	var pagerBuf bytes.Buffer
 	called := false
-	pagerFn = func(requested bool) (io.Writer, func()) {
+	pagerFn = func(requested bool, _, _ io.Writer) (io.Writer, func()) {
 		if !requested {
 			t.Fatal("pagerFn called with requested=false")
 		}
@@ -81,7 +81,7 @@ func TestWithPagerSwapsAndRestoresOutput(t *testing.T) {
 func TestWithPagerCleanupDoesNotPinStaleWriter(t *testing.T) {
 	old := pagerFn
 	var pagerBuf bytes.Buffer
-	pagerFn = func(bool) (io.Writer, func()) { return &pagerBuf, func() {} }
+	pagerFn = func(bool, io.Writer, io.Writer) (io.Writer, func()) { return &pagerBuf, func() {} }
 	t.Cleanup(func() { pagerFn = old })
 
 	var first bytes.Buffer
@@ -109,7 +109,7 @@ func TestShowPagerFlagWiresOutputThroughPager(t *testing.T) {
 
 	old := pagerFn
 	var pagerBuf bytes.Buffer
-	pagerFn = func(requested bool) (io.Writer, func()) {
+	pagerFn = func(requested bool, _, _ io.Writer) (io.Writer, func()) {
 		if !requested {
 			t.Fatal("pagerFn called with requested=false; --pager was passed")
 		}
@@ -136,7 +136,7 @@ func TestShowPagerFlagDeclinedLeavesOutputOnStdout(t *testing.T) {
 	setupRepoConfig(t, "proj")
 
 	old := pagerFn
-	pagerFn = func(bool) (io.Writer, func()) { return nil, func() {} }
+	pagerFn = func(bool, io.Writer, io.Writer) (io.Writer, func()) { return nil, func() {} }
 	t.Cleanup(func() { pagerFn = old })
 
 	out, err := runLode(t, "show", task.ID, "--pager")
@@ -156,7 +156,7 @@ func TestTaskShowPagerFlagWiresOutputThroughPager(t *testing.T) {
 
 	old := pagerFn
 	var pagerBuf bytes.Buffer
-	pagerFn = func(requested bool) (io.Writer, func()) {
+	pagerFn = func(requested bool, _, _ io.Writer) (io.Writer, func()) {
 		if !requested {
 			t.Fatal("pagerFn called with requested=false; --pager was passed")
 		}
@@ -182,7 +182,7 @@ func TestTaskShowPagerFlagWiresOutputThroughPager(t *testing.T) {
 func TestShowErrorPathWritesNothingToPager(t *testing.T) {
 	old := pagerFn
 	var pagerBuf bytes.Buffer
-	pagerFn = func(bool) (io.Writer, func()) { return &pagerBuf, func() {} }
+	pagerFn = func(bool, io.Writer, io.Writer) (io.Writer, func()) { return &pagerBuf, func() {} }
 	t.Cleanup(func() { pagerFn = old })
 
 	mux := http.NewServeMux()
