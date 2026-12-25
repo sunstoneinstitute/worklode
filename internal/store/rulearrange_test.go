@@ -442,3 +442,41 @@ func TestAcceptRevisionRuleEdits(t *testing.T) {
 		t.Errorf("rule after refused accept = %+v %v, want v3 C4.", r, err)
 	}
 }
+
+// TestAcceptRevisionRestoredRuleText: a candidate section restored to the
+// rule's current text is not an edit of a moved rule, so the revision lands
+// and the rule keeps its version (WL-1730, WL-1479, WL-REQ-1300).
+func TestAcceptRevisionRestoredRuleText(t *testing.T) {
+	s := openDocStore(t)
+	ctx := context.Background()
+	a := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "a", Body: ruleDocV1, CreatedBy: "stig"})
+	if _, _, err := acceptDoc(t, s, a.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	if err := reviseDoc(t, s, a.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := s.GetDocRevision(ctx, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EditRule(ctx, "P1", 3, model.EditRuleInput{Heading: "Two", Body: "C2.\n"}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AcceptRule(ctx, "P1", 3, false, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateRevision(t, s, a.ID, strings.Replace(rev.Body, "\nC.\n", "\nC2.\n", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acceptRevision(t, s, a.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.GetRule(ctx, "P1", 3)
+	if err != nil || r.Version != 2 || !strings.Contains(string(r.Body), "C2.") {
+		t.Fatalf("rule after accept = %+v %v, want v2 C2.", r, err)
+	}
+	if body := docBody(t, s, a.ID); !strings.Contains(body, "C2.") {
+		t.Errorf("spec does not render the rule's current text:\n%s", body)
+	}
+}
