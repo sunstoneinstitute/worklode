@@ -76,8 +76,6 @@ func newDiffCmd() *cobra.Command {
 	return cmd
 }
 
-func init() { rootCmd.AddCommand(newDiffCmd()) }
-
 // pickDiffVersions chooses the pair to compare from versions, sorted
 // ascending. A zero from or to means pick for me.
 func pickDiffVersions(ref string, versions []int, from, to int) (int, int, error) {

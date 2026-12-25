@@ -36,10 +36,6 @@ func newReviewCmd() *cobra.Command {
 	return cmd
 }
 
-func init() {
-	rootCmd.AddCommand(newReviewCmd())
-}
-
 // parseID reads a positive integer argument named what.
 func parseID(s, what string) (int64, error) {
 	id, err := strconv.ParseInt(s, 10, 64)

@@ -52,7 +52,7 @@ Its actions menu (WL-REQ-1964) fills the prompt with `/lode:start-agent-loop
 
 **The command catalog is generated, straight off the cobra tree.**
 `TestCommandReference` (`internal/cmd/commandref_test.go`) re-renders it from
-`rootCmd` and fails the diff if the checked-in file disagrees, so it runs
+`newRootCmd()` and fails the diff if the checked-in file disagrees, so it runs
 under `make test` on any PR that touches a command or a flag — unlike
 `TestAgentSurfaces`, which only catches an invocation that stopped resolving,
 this one also catches a command that went missing from the catalog. Add a
