@@ -101,11 +101,17 @@ async function openChange($: EngineInterface, cwd: string, r: GovernedRule): Pro
 // Reads the session's task and its focus, and opens the pane unasked when it
 // has a view. The engine seats an unasked pane only where a side pane fits.
 // The follow of WL-REQ-1939 tracks the task, and an event that touches the
-// focus reads both again without opening the pane.
+// focus reads both again without opening the pane. A failed read leaves the
+// status line entry empty and is read again on the follow's schedule (WL-REQ-1942).
 async function refresh($: EngineInterface, cwd: string, open = true): Promise<void> {
   const s = await readSession($, cwd)
   if (!s) return
   follow($, s, watched($), () => refresh($, cwd, false))
+  if (s.failure) {
+    $.ui.status(undefined)
+
+    return
+  }
   if (open && chooseView(s.taskId, s.brief, s.branchExists) === 'task') {
     await $.ui.open({ id: PANE, title: TITLE })
   }
@@ -196,6 +202,7 @@ export const register: Register = on => {
     // The session and focus atoms live in session.ts and focus.ts; the scan
     // reads literal refs here. A focus stored before its reads were added has none.
     const s = await read($, { plugin: 'lode-pane', key: 'session' } as const)
+    if (s?.failure) return <Text>{s.failure}</Text>
     if (s && chooseView(s.taskId, s.brief, s.branchExists) === 'stale') return staleView($, e, s)
     const f = await read($, { plugin: 'lode-pane', key: 'focus' } as const)
     const progress = f?.progress ?? []

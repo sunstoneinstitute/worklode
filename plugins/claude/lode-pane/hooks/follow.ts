@@ -85,14 +85,17 @@ let current: Follow | undefined
 /**
  * Keeps one follow running for the session's project and task, and starts a
  * new one when either changes. reread is the read an event that touches the
- * focus triggers; watched is what it is checked against.
+ * focus triggers; watched is what it is checked against. A session whose read
+ * failed (WL-REQ-1942) gets no follow: reread runs on the restart schedule
+ * until a read succeeds and starts the follow.
  */
 export function follow($: EngineInterface, s: Session, watched: () => Promise<Watched>, reread: () => Promise<void>): void {
   const project = s.status?.project ?? ''
-  const key = `${project} ${s.taskId}`
+  const key = s.failure ? `retry ${s.cwd}` : `${project} ${s.taskId}`
   if (current?.key === key) return
   unfollow()
-  if (project) current = start($, s.cwd, project, key, watched, reread)
+  if (s.failure) current = { key, stop: restart($, reread, true) }
+  else if (project) current = { key, stop: start($, s.cwd, project, watched, reread) }
 }
 
 /** Stops the follow, as the session ends. */
@@ -101,18 +104,14 @@ export function unfollow(): void {
   current = undefined
 }
 
-function start(
-  $: EngineInterface,
-  cwd: string,
-  project: string,
-  key: string,
-  watched: () => Promise<Watched>,
-  reread: () => Promise<void>,
-): Follow {
+/**
+ * Runs attempt until stopped, after a wait when wait is set. The delay between
+ * runs doubles from 1 s to 60 s and resets after a minute of uptime; an attempt
+ * that throws is restarted like one that returned. halt runs on stop.
+ */
+function restart($: EngineInterface, attempt: () => Promise<void>, wait = false, halt = () => {}): () => void {
   let stopped = false
-  let child: HookStream<ProcessSpawnChunk, ProcessSpawnResult> | undefined
   let wake: (() => void) | undefined
-  let pending: Timer | undefined
 
   const sleep = (ms: number) =>
     new Promise<void>(resolve => {
@@ -122,6 +121,42 @@ function start(
         resolve()
       }
     })
+
+  // The loop ends when stopped or when the clock is gone with the module.
+  void (async () => {
+    let delay = MIN_DELAY
+    for (let first = !wait; !stopped; first = false) {
+      if (!first) {
+        await sleep(delay)
+        delay = Math.min(delay * 2, MAX_DELAY)
+        if (stopped) return
+      }
+      const began = await $.clock.now()
+      try {
+        await attempt()
+      } catch {}
+      if ((await $.clock.now()) - began >= UPTIME_RESET) delay = MIN_DELAY
+    }
+  })().catch(() => {})
+
+  return () => {
+    stopped = true
+    halt()
+    wake?.()
+  }
+}
+
+// The follow itself: one child at a time, restarted when it exits.
+function start(
+  $: EngineInterface,
+  cwd: string,
+  project: string,
+  watched: () => Promise<Watched>,
+  reread: () => Promise<void>,
+): () => void {
+  let stopped = false
+  let child: HookStream<ProcessSpawnChunk, ProcessSpawnResult> | undefined
+  let pending: Timer | undefined
 
   const onFrame = async (f: Frame) => {
     await setLast($, project, f.id)
@@ -160,39 +195,27 @@ function start(
     return m ? Number(m[1]) : undefined
   }
 
-  // A read that fails is restarted like a child that exited; the loop ends
-  // when the follow stops or the clock is gone with the module.
-  void (async () => {
-    let delay = MIN_DELAY
-    while (!stopped) {
-      const began = await $.clock.now()
-      try {
-        let after = await readLast($, project)
-        if (after === undefined) {
-          after = await readHead($, cwd)
-          if (after !== undefined) await setLast($, project, after)
-        }
-        if (after !== undefined && !stopped) {
-          const resume = await once(after)
-          if (resume !== undefined && !stopped) await setLast($, project, resume)
-        }
-      } catch {}
-      if (stopped) return
-      if ((await $.clock.now()) - began >= UPTIME_RESET) delay = MIN_DELAY
-      await sleep(delay)
-      delay = Math.min(delay * 2, MAX_DELAY)
-    }
-  })().catch(() => {})
-
-  return {
-    key,
-    stop: () => {
+  // A read that fails is restarted like a child that exited.
+  return restart(
+    $,
+    async () => {
+      let after = await readLast($, project)
+      if (after === undefined) {
+        after = await readHead($, cwd)
+        if (after !== undefined) await setLast($, project, after)
+      }
+      if (after !== undefined && !stopped) {
+        const resume = await once(after)
+        if (resume !== undefined && !stopped) await setLast($, project, resume)
+      }
+    },
+    false,
+    () => {
       stopped = true
       pending?.cancel()
-      wake?.()
       void child?.return({ code: null, signal: null })
     },
-  }
+  )
 }
 
 // A line that is not an event frame (no numeric id) is skipped.
