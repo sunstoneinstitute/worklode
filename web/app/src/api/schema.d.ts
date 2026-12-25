@@ -2575,6 +2575,7 @@ export interface paths {
                     since?: string;
                     after?: number;
                     limit?: null | number;
+                    latest?: boolean;
                 };
                 header?: never;
                 path?: never;

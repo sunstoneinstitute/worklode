@@ -72,6 +72,12 @@ PR number and blocker, and the count per reason, from `GET
 `references/specs-and-docs.md` name it. Without a spec it prints the whole
 project, as before.
 
+**`lode event tail` without `--follow` (WL-REQ-1921)** prints the newest
+`--limit` events (at most 200), oldest first, from `GET /api/v1/events?latest=true`.
+With `--after <id>` it pages forward from that id as before. `--json` carries
+`next_after`, the newest id examined, so `lode event tail --limit 1 --json` gives
+the head. The `lode-pane` plugin reads it that way.
+
 **`lode event tail --follow` (WL-REQ-1920)** reads through the local event bus
 `lode-eventbus` (WL-REQ-1922), starting it when none answers. `--type`,
 `--project`, `--task` and `--after <event id>` narrow what the bus sends.

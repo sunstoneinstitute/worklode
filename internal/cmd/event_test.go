@@ -348,3 +348,48 @@ func TestReadEventsPages(t *testing.T) {
 		t.Errorf("limit 1 made %d requests, want 1", len(afters))
 	}
 }
+
+// Without --after, tail is a real tail: the server's newest --limit events,
+// oldest first (WL-REQ-1921).
+func TestEventTailPrintsNewestEvents(t *testing.T) {
+	all := []model.Event{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}, {ID: 5}}
+	var query string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.RawQuery
+		q := r.URL.Query()
+		n, _ := strconv.Atoi(q.Get("limit"))
+		n = min(n, len(all))
+		evs := all
+		if q.Get("latest") == "true" {
+			evs = all[len(all)-n:]
+		} else {
+			evs = all[:n]
+		}
+		json.NewEncoder(w).Encode(model.EventListResponse{Events: evs, NextAfter: 5})
+	}))
+	t.Cleanup(ts.Close)
+	t.Setenv("LODE_SERVER", ts.URL)
+	t.Setenv("LODE_TOKEN", "wl_"+strings.Repeat("a", 40))
+
+	out, err := runLode(t, "event", "tail", "--limit", "2", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp model.EventListResponse
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Events) != 2 || resp.Events[0].ID != 4 || resp.Events[1].ID != 5 {
+		t.Errorf("events %v, want 4 and 5 (query %q)", resp.Events, query)
+	}
+	if !strings.Contains(query, "latest=true") {
+		t.Errorf("query %q lacks latest=true", query)
+	}
+
+	if _, err := runLode(t, "event", "tail", "--after", "3", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(query, "latest") {
+		t.Errorf("--after query %q must not ask for latest", query)
+	}
+}

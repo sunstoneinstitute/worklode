@@ -323,3 +323,74 @@ func TestSeekEventSubscriber(t *testing.T) {
 		t.Fatalf("subscriber seek-api-sub not found after seek")
 	}
 }
+
+// TestListEventsLatest reads the newest page (latest=true, WL-REQ-1921): the
+// newest limit events oldest first, next_after the newest id examined, and a
+// newest run the subject may not read skipped within the scan bound
+// (WL-RULE-1918).
+func TestListEventsLatest(t *testing.T) {
+	t.Parallel()
+	st, h, adminToken := newTestServer(t)
+	ctx := context.Background()
+	createProject(t, st, "proj1")
+	userToken := seedActor(t, st, "bob", "human", "Bob", false)
+	idea, err := st.CreateIdea(ctx, "alice", model.CreateIdeaInput{Title: "private", Type: "general"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(i int, payload string) int64 {
+		t.Helper()
+		id, _, err := st.RecordEvent(ctx, "system", fmt.Sprintf("lat-%d", i), "test.lat", []byte(payload), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	// Two readable events, then three hidden ones as the newest.
+	a := record(0, `{"project":"proj1"}`)
+	b := record(1, `{"project":"proj1"}`)
+	var hidden []int64
+	for i := 2; i <= 4; i++ {
+		hidden = append(hidden, record(i, `{"idea":"`+idea.ID+`"}`))
+	}
+	pollEvents(t, h, adminToken, "?type=test.lat", 5)
+
+	get := func(token, q string) (ids []int64, next int64) {
+		t.Helper()
+		rr := doReq(t, h, "GET", "/api/v1/events?type=test.lat&"+q, token, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: status %d, body %s", q, rr.Code, rr.Body.String())
+		}
+		var resp model.EventListResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if len(resp.Attributions) != len(resp.Events) {
+			t.Fatalf("%s: %d attributions for %d events", q, len(resp.Attributions), len(resp.Events))
+		}
+		for _, e := range resp.Events {
+			ids = append(ids, e.ID)
+		}
+		return ids, resp.NextAfter
+	}
+	for _, c := range []struct {
+		name, token, q string
+		wantIDs        []int64
+		wantNext       int64
+	}{
+		{"admin newest 2", adminToken, "latest=true&limit=2", hidden[1:], hidden[2]},
+		{"admin newest 1", adminToken, "latest=true&limit=1", hidden[2:], hidden[2]},
+		// The user skips the hidden run and still reports the head.
+		{"user newest 2", userToken, "latest=true&limit=2", []int64{a, b}, hidden[2]},
+		{"user newest 1", userToken, "latest=true&limit=1", []int64{b}, hidden[2]},
+	} {
+		ids, next := get(c.token, c.q)
+		if !slices.Equal(ids, c.wantIDs) || next != c.wantNext {
+			t.Errorf("%s: events %v, next_after %d; want %v, %d", c.name, ids, next, c.wantIDs, c.wantNext)
+		}
+	}
+
+	if rr := doReq(t, h, "GET", "/api/v1/events?latest=true&after=1", adminToken, nil); rr.Code != http.StatusUnprocessableEntity {
+		t.Errorf("latest with after: status %d, want 422", rr.Code)
+	}
+}

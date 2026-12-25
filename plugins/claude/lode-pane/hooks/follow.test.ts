@@ -85,7 +85,7 @@ function host(on: On, children: (n: number) => Child) {
     if (argv.startsWith('git config')) return answer(0, `${STAMPS[cwd]}\n`)
     if (argv === 'lode status --json') return answer(0, JSON.stringify(STATUS))
     if (argv === 'lode doc progress WL-SPEC-90 --json') return answer(0, JSON.stringify(SPEC))
-    if (argv === 'lode event tail --since 1m --json') return answer(0, JSON.stringify({ events: [{ id: 70 }], next_after: 70 }))
+    if (argv === 'lode event tail --limit 1 --json') return answer(0, JSON.stringify({ events: [{ id: 70 }], next_after: 70 }))
 
     return answer(1)
   })
@@ -163,6 +163,7 @@ test('a closed bus resumes from the id its exit names', async ($, on) => {
 test('with no stored id the follow starts after the head', async ($, on) => {
   const { seen } = await start($, on, () => ({ frames: [] }), {})
   expect(seen.spawned[0]?.argv).toBe('lode event tail --follow --project worklode --json --after 70')
+  expect(seen.ran.filter(a => a.startsWith('lode event tail'))).toEqual(['lode event tail --limit 1 --json'])
 })
 
 test('a task change stops the child', async ($, on) => {
