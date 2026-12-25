@@ -52,6 +52,21 @@ export const statusText = (progress: ProgressSpec[]): string | undefined => {
   return what ? `${ref} · ${what}` : ref
 }
 
+// The pane lines of WL-REQ-1942, from a failed lode read. lode exits 1 on
+// every error, so its stderr names the cause; exit -1 is a run that could not
+// start or timed out (session.ts). An unknown failure, such as `lode status`
+// in a directory bound to no task, has no line.
+export const failureLine = (ran: { exitCode: number; stderr?: string } | undefined, taskId: string): string | undefined => {
+  if (!ran || ran.exitCode === 0) return undefined
+  const err = ran.stderr ?? ''
+  if (ran.exitCode === -1 && /ENOENT|not found/i.test(err)) return 'lode not found'
+  if (/server error \(401\)/.test(err)) return 'not signed in: run lode login'
+  if (/dial tcp|no such host|timeout|timed out|server error \(50[234]\)/i.test(err)) return 'server unreachable, retrying'
+  if (taskId && /server error \(404\)/.test(err)) return `task ${taskId} not found`
+
+  return undefined
+}
+
 /** Shown label for a rule's source: invariants read `inv`. */
 export const sourceLabel = (r: GovernedRule): string => (r.source === 'invariant' ? 'inv' : r.source)
 

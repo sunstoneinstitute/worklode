@@ -98,13 +98,15 @@ export type Status = {
 }
 
 // The session's task and what the pane read about it (WL-REQ-1934), read at
-// session start and on each change of the session's directory.
+// session start and on each change of the session's directory. failure is the
+// pane line of a failed read (WL-REQ-1942), absent when no read failed for a known cause.
 export type Session = {
   cwd: string
   taskId: string
   status: Status | null
   brief: Brief | null
   branchExists: boolean
+  failure?: string
 }
 
 // The pane's focus (WL-REQ-1934): spec refs in order, each focus spec's own
