@@ -59,6 +59,7 @@ func newReviewAddCmd() *cobra.Command {
 	var allowReady bool
 	cmd := &cobra.Command{
 		Use:               "add <doc-ref|task-id> [--base-ref <sha>] [--reason <text>] [--allow-ready]",
+		Annotations:       remote(),
 		ValidArgsFunction: docRefAt(0),
 		Short:             "Open a review of a document or of a task's change",
 		Long: `Open a review of a document (reviewers from 'lode doc set reviewers') or of a
@@ -100,9 +101,10 @@ task is refused unless --allow-ready, which moves it to in_review.`,
 func newReviewListCmd() *cobra.Command {
 	var mine, open bool
 	cmd := &cobra.Command{
-		Use:   "list [--mine] [--open]",
-		Short: "List reviews",
-		Args:  cobra.NoArgs,
+		Use:         "list [--mine] [--open]",
+		Annotations: remote(),
+		Short:       "List reviews",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {
@@ -135,9 +137,10 @@ func newReviewListCmd() *cobra.Command {
 
 func newReviewShowCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "show <review-id>",
-		Short: "Show a review: reviewers and their verdicts, threads, rounds",
-		Args:  cobra.ExactArgs(1),
+		Use:         "show <review-id>",
+		Annotations: remote(),
+		Short:       "Show a review: reviewers and their verdicts, threads, rounds",
+		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseID(args[0], "review")
 			if err != nil {
@@ -163,8 +166,9 @@ func newReviewShowCmd() *cobra.Command {
 func newReviewCommentCmd() *cobra.Command {
 	var quote, intent, body, thread, anchor, anchorText string
 	cmd := &cobra.Command{
-		Use:   "comment <review-id> (--quote <text> | --anchor <a> --intent <intent> | --thread <thread-id>) --body <text>",
-		Short: "Open a thread on quoted text of the subject, or reply to a thread",
+		Use:         "comment <review-id> (--quote <text> | --anchor <a> --intent <intent> | --thread <thread-id>) --body <text>",
+		Annotations: remote(),
+		Short:       "Open a thread on quoted text of the subject, or reply to a thread",
 		Long: `Open a thread anchored to text of the review's subject, or reply to one.
 
   --quote must occur exactly once in the document's current text (for a spec,
@@ -262,9 +266,10 @@ from the base_ref commit; --anchor-text supplies it when there is no checkout.`,
 
 func newReviewResolveCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "resolve <thread-id>",
-		Short: "Resolve a thread",
-		Args:  cobra.ExactArgs(1),
+		Use:         "resolve <thread-id>",
+		Annotations: remote(),
+		Short:       "Resolve a thread",
+		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			tid, err := parseID(args[0], "thread")
 			if err != nil {
@@ -310,9 +315,10 @@ func submitVerdict(cmd *cobra.Command, idArg, verdict string, focused bool) erro
 func newReviewApproveCmd() *cobra.Command {
 	var focused bool
 	cmd := &cobra.Command{
-		Use:   "approve <review-id> [--focused]",
-		Short: "Submit a reviewer round with verdict approved",
-		Args:  cobra.ExactArgs(1),
+		Use:         "approve <review-id> [--focused]",
+		Annotations: remote(),
+		Short:       "Submit a reviewer round with verdict approved",
+		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return submitVerdict(cmd, args[0], "approved", focused)
 		},
@@ -324,9 +330,10 @@ func newReviewApproveCmd() *cobra.Command {
 func newReviewGuideCmd() *cobra.Command {
 	var focused bool
 	cmd := &cobra.Command{
-		Use:   "guide <review-id> [--focused]",
-		Short: "Show the review's guide; --focused applies its skims",
-		Args:  cobra.ExactArgs(1),
+		Use:         "guide <review-id> [--focused]",
+		Annotations: remote(),
+		Short:       "Show the review's guide; --focused applies its skims",
+		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseID(args[0], "review")
 			if err != nil {
@@ -356,8 +363,9 @@ func newReviewSetCmd() *cobra.Command {
 	var focused bool
 	var file, overview string
 	cmd := &cobra.Command{
-		Use:   "set <field> [<value>] <review-id>",
-		Short: "Set one field of a review, e.g. `lode review set verdict changes_requested 12`",
+		Use:         "set <field> [<value>] <review-id>",
+		Annotations: localUnless("verdict, or guide on a document review"),
+		Short:       "Set one field of a review, e.g. `lode review set verdict changes_requested 12`",
 		Long: `Set one named field of a review. The review id is the last argument.
 
   verdict  changes_requested: submit a reviewer round with that verdict
@@ -377,16 +385,17 @@ func newReviewSetCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&focused, "focused", false, "verdict: the round was read with the guide's skims applied")
-	cmd.Flags().StringVar(&file, "file", "", "guide: a JSON file holding an array of guide files")
+	cmd.Flags().StringVar(&file, "file", "", `guide: a JSON file holding an array of guide files ("-" for stdin)`)
 	cmd.Flags().StringVar(&overview, "overview", "", "guide: the overview text")
 	return cmd
 }
 
 func newReviewSubmitCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "submit <review-id>",
-		Short: "Author: submit a new round at the document's current version, or the change's HEAD with threads re-anchored",
-		Args:  cobra.ExactArgs(1),
+		Use:         "submit <review-id>",
+		Annotations: localUnless("a document review"),
+		Short:       "Author: submit a new round at the document's current version, or the change's HEAD with threads re-anchored",
+		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseID(args[0], "review")
 			if err != nil {
@@ -423,8 +432,9 @@ func newReviewWaitCmd() *cobra.Command {
 	var after int64
 	var timeout int
 	cmd := &cobra.Command{
-		Use:   "wait <review-id> [--after <seq>] [--timeout <s>]",
-		Short: "Author: wait for messages after a seq and resolved threads, printed as one JSON envelope",
+		Use:         "wait <review-id> [--after <seq>] [--timeout <s>]",
+		Annotations: remote(),
+		Short:       "Author: wait for messages after a seq and resolved threads, printed as one JSON envelope",
 		Long: `Long-poll a review. Prints one JSON envelope
 {"review": id, "after": seq, "threads": [...], "messages": [...]} and exits 0
 once there is a message after --after or a thread was resolved. Pass the
@@ -478,9 +488,10 @@ func count(bs ...bool) int {
 func newReviewImportCmd() *cobra.Command {
 	var reviewArg, anchors string
 	cmd := &cobra.Command{
-		Use:   "import --review <id> [--anchors <sidecar>] < result.json",
-		Short: "Land a crit finish payload as a reviewer round with its open comments as threads",
-		Args:  cobra.NoArgs,
+		Use:         "import --review <id> [--anchors <sidecar>] < result.json",
+		Annotations: local(),
+		Short:       "Land a crit finish payload as a reviewer round with its open comments as threads",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			id, err := parseID(reviewArg, "--review")
 			if err != nil {
@@ -598,9 +609,10 @@ func newReviewExecCmd() *cobra.Command {
 	var focused bool
 	var worktreeDir string
 	cmd := &cobra.Command{
-		Use:   "exec <review-id> [--focused] [--worktree <dir>]",
-		Short: "Review at the crit desk: launch crit with finish hooks that land each finish as a round",
-		Args:  cobra.ExactArgs(1),
+		Use:         "exec <review-id> [--focused] [--worktree <dir>]",
+		Annotations: local(),
+		Short:       "Review at the crit desk: launch crit with finish hooks that land each finish as a round",
+		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseID(args[0], "review")
 			if err != nil {

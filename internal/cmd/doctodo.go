@@ -22,6 +22,7 @@ func newDocTodoCmd() *cobra.Command {
 	var deps bool
 	cmd := &cobra.Command{
 		Use:               "todo <ref>",
+		Annotations:       remote(),
 		ValidArgsFunction: docRefAt(0),
 		Short:             "What is left before a spec is fully implemented",
 		Long: `Join a spec's planning gap, its unexecuted plans, and the ordering

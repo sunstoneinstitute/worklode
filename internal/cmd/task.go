@@ -94,6 +94,7 @@ type taskTransition func(*cli.Client, context.Context, string) (model.Task, []by
 func newTaskTransitionCmd(use, short string, clearBinding bool, call taskTransition) *cobra.Command {
 	return &cobra.Command{
 		Use:               use,
+		Annotations:       remote(),
 		Short:             short,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -140,6 +141,7 @@ func newTaskEdgeCmd(use, short, flag, flagHelp, msg string, call taskEdge) *cobr
 	var other string
 	cmd := &cobra.Command{
 		Use:               use,
+		Annotations:       remote(),
 		Short:             short,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -166,6 +168,7 @@ func newTaskEdgeCmd(use, short, flag, flagHelp, msg string, call taskEdge) *cobr
 func newTaskUnEdgeCmd(use, short, msg string, find func(model.TaskDetail) (string, error), call taskEdge) *cobra.Command {
 	return &cobra.Command{
 		Use:               use,
+		Annotations:       remote(),
 		Short:             short,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -304,8 +307,9 @@ func newTaskAddCmd() *cobra.Command {
 	var secretNames []string
 	var governedBy []string
 	cmd := &cobra.Command{
-		Use:   "add",
-		Short: "Create a task",
+		Use:         "add",
+		Annotations: remote(),
+		Short:       "Create a task",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			warnDeprecatedTaskKind(cmd, kind)
 			body, err := resolveBody(body, bodyFile, cmd.InOrStdin())
@@ -378,8 +382,9 @@ func newTaskListCmd() *cobra.Command {
 	var statuses []string
 	var deleted bool
 	cmd := &cobra.Command{
-		Use:   "list",
-		Short: "List tasks (delivered and abandoned are hidden unless requested with --status)",
+		Use:         "list",
+		Annotations: remote(),
+		Short:       "List tasks (delivered and abandoned are hidden unless requested with --status)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			warnDeprecatedTaskKind(cmd, kind)
 			states := resolveDeletedStatusFilter(statuses, deleted, cmd.Flags().Changed("status"))
@@ -477,6 +482,7 @@ func newTaskShowCmd() *cobra.Command {
 	var pager, usage, status bool
 	cmd := &cobra.Command{
 		Use:               "show <id>",
+		Annotations:       remote(),
 		Short:             "Show a task's details: body, edges, blocked status, and lease holder",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -575,6 +581,7 @@ type taskShowUsageResult struct {
 func newTaskSkillsCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "skills <id>",
+		Annotations:       remote(),
 		Short:             "Show the task's pinned skills",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -607,6 +614,7 @@ func newTaskSkillsCmd() *cobra.Command {
 func newTaskReviewersCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "reviewers <id>",
+		Annotations:       remote(),
 		Short:             "Show the task's assigned reviewers",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -639,6 +647,7 @@ func newTaskEditCmd() *cobra.Command {
 	var secretNames, artifacts []string
 	cmd := &cobra.Command{
 		Use:               "edit <id>",
+		Annotations:       remote(),
 		Short:             "Edit a task's title, body, concern, priority, milestone, plan link, needs-decomposition or human-only flag, or declare an artifact it is verified by",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -829,6 +838,7 @@ func newTaskClaimCmd() *cobra.Command {
 	var scope scopeFlags
 	cmd := &cobra.Command{
 		Use:               "claim [id]",
+		Annotations:       localUnless("--worktree"),
 		Short:             "Lease a task to the current worktree and move it to in_progress",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -944,6 +954,7 @@ func newTaskRenewCmd() *cobra.Command {
 	var ttl time.Duration
 	cmd := &cobra.Command{
 		Use:               "renew <id>",
+		Annotations:       remote(),
 		Short:             "Extend the caller's lease on a task",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -975,6 +986,7 @@ func newTaskRenewCmd() *cobra.Command {
 func newTaskReleaseCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "release <id>",
+		Annotations:       remote(),
 		Short:             "Release the caller's lease on a task, returning it to ready",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -1007,6 +1019,7 @@ func newTaskAssignCmd() *cobra.Command {
 	var to string
 	cmd := &cobra.Command{
 		Use:               "assign <id> [--to <actor>]",
+		Annotations:       remote(),
 		Short:             "Assign a task to an actor (default: yourself)",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -1071,8 +1084,9 @@ var taskSetFields = []string{"state", "skills", "reviewers", "checklist"}
 // returned unchanged.
 func newTaskSetCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "set <field> <value…> <id>",
-		Short: "Set one field on a task, e.g. `lode task set state merged WL-5`",
+		Use:         "set <field> <value…> <id>",
+		Annotations: remote(),
+		Short:       "Set one field on a task, e.g. `lode task set state merged WL-5`",
 		Long: `Set one named field on a task. The task id is always the last argument;
 everything between the field and the id is the value.
 
@@ -1210,8 +1224,9 @@ func newTaskCompleteCmd() *cobra.Command {
 func newTaskDeleteCmd() *cobra.Command {
 	var justification string
 	cmd := &cobra.Command{
-		Use:   "delete <id>",
-		Short: "Delete a task: hide a row that should not have existed",
+		Use:         "delete <id>",
+		Annotations: remote(),
+		Short:       "Delete a task: hide a row that should not have existed",
 		Long: "Delete a task. Prefer `lode task abandon`, which keeps the decision\n" +
 			"record that work was considered and dropped; delete is for a row that\n" +
 			"should not have existed at all (WL-REQ-117). The row is tombstoned, not\n" +
@@ -1277,6 +1292,7 @@ func newTaskBlockersCmd() *cobra.Command {
 	var scope scopeFlags
 	cmd := &cobra.Command{
 		Use:               "blockers [id]",
+		Annotations:       remote(),
 		Short:             "Show what transitively blocks a task, or every blocked task in scope, as a tree",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -1324,6 +1340,7 @@ func newTaskBlockersCmd() *cobra.Command {
 func newTaskBriefCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "brief <id>",
+		Annotations:       remote(),
 		Short:             "Fetch a task's brief: body, branch, open blockers, and active lease",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -1359,8 +1376,9 @@ func newTaskCostCmd() *cobra.Command {
 	var days int
 	var children bool
 	cmd := &cobra.Command{
-		Use:   "cost <id>",
-		Short: "Show the token cost billed to a task",
+		Use:         "cost <id>",
+		Annotations: remote(),
+		Short:       "Show the token cost billed to a task",
 		Long: "Show the token cost billed to a task: the usage of agent sessions\n" +
 			"that held a lease on the task. A container task reports its own\n" +
 			"sessions unless --children is given, which folds in its childOf\n" +
@@ -1408,6 +1426,7 @@ func newTaskRuleCmd(use, short, msg string, call taskEdge) *cobra.Command {
 	var by string
 	cmd := &cobra.Command{
 		Use:               use,
+		Annotations:       remote(),
 		Short:             short,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -1436,6 +1455,7 @@ func newTaskGovernCmd() *cobra.Command {
 	var pin bool
 	cmd := &cobra.Command{
 		Use:               "govern <id>",
+		Annotations:       remote(),
 		Short:             "Record a design rule that governs a task",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -1550,6 +1570,7 @@ func newTaskTreeCmd() *cobra.Command {
 	var scope scopeFlags
 	cmd := &cobra.Command{
 		Use:               "tree [id]",
+		Annotations:       remote(),
 		Short:             "Show tasks with children, and their children, with per-parent progress",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -1591,6 +1612,7 @@ func newTaskDecomposeCmd() *cobra.Command {
 	var into []string
 	cmd := &cobra.Command{
 		Use:               "decompose <id>",
+		Annotations:       remote(),
 		Short:             "Split an oversized task into children, in place",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
@@ -1631,8 +1653,9 @@ func newTaskAttachCmd() *cobra.Command {
 	var noEmbed bool
 	var alt string
 	cmd := &cobra.Command{
-		Use:   "attach <task-id> <file>...",
-		Short: "Upload files and attach them to a task",
+		Use:         "attach <task-id> <file>...",
+		Annotations: local(),
+		Short:       "Upload files and attach them to a task",
 		Long: "Images and videos are appended to the task body as markdown so they render\n" +
 			"inline; every other type is attached only. Use - to read one blob from stdin,\n" +
 			"which pairs with a clipboard tool: pngpaste - | lode task attach WL-42 -\n\n" +
@@ -1756,6 +1779,7 @@ func embedMarkup(alt string, blob model.BlobResponse) string {
 func newTaskDetachCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "detach <task-id> <hash>",
+		Annotations:       remote(),
 		Short:             "Remove an attached blob from a task",
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: taskIDAt(0),
@@ -1792,8 +1816,9 @@ func newTaskDetachCmd() *cobra.Command {
 func newTaskEscalateCmd() *cobra.Command {
 	var to, reason, doc, section string
 	cmd := &cobra.Command{
-		Use:   "escalate --to plan|spec --reason <why>",
-		Short: "Report that the plan or spec does not cover this case, and hand the fix upward",
+		Use:         "escalate --to plan|spec --reason <why>",
+		Annotations: remote(),
+		Short:       "Report that the plan or spec does not cover this case, and hand the fix upward",
 		Long: "Report that the plan or spec does not cover this case, and hand the fix upward.\n\n" +
 			"The current worktree's task goes back to ready with its lease released, and a\n" +
 			"design task against the document is minted and assigned to whoever wrote it.\n" +
@@ -1848,9 +1873,10 @@ func newTaskEscalateCmd() *cobra.Command {
 func newTaskGapCmd() *cobra.Command {
 	var reason string
 	cmd := &cobra.Command{
-		Use:   "gap <docref> --reason <why>",
-		Short: "Log that the plan or spec does not cover this case, without escalating it",
-		Args:  cobra.ExactArgs(1),
+		Use:         "gap <docref> --reason <why>",
+		Annotations: remote(),
+		Short:       "Log that the plan or spec does not cover this case, without escalating it",
+		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {
@@ -1889,9 +1915,10 @@ func newTaskGapCmd() *cobra.Command {
 func newTaskFixCmd() *cobra.Command {
 	var phase, tier, doc, outcome string
 	cmd := &cobra.Command{
-		Use:   "fix --phase started|finished",
-		Short: "Log the start or finish of a design fix",
-		Args:  cobra.NoArgs,
+		Use:         "fix --phase started|finished",
+		Annotations: remote(),
+		Short:       "Log the start or finish of a design fix",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {

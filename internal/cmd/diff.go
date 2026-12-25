@@ -31,8 +31,9 @@ type diffOpJSON struct {
 func newDiffCmd() *cobra.Command {
 	var from, to int
 	cmd := &cobra.Command{
-		Use:   "diff <ref>",
-		Short: "Show what changed between two versions of a rule, spec or plan",
+		Use:         "diff <ref>",
+		Annotations: remote(),
+		Short:       "Show what changed between two versions of a rule, spec or plan",
 		Long: "Word-level diff between two versions of a rule (WL-REQ-<n>, WL-RULE-<n>),\n" +
 			"a spec or a plan. Deleted words show as [-old-] and inserted words as\n" +
 			"{+new+}, or in red and green on a terminal.\n\n" +

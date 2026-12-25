@@ -28,9 +28,10 @@ func newDeliverableCmd() *cobra.Command {
 func newDeliverableReportCmd() *cobra.Command {
 	var note string
 	cmd := &cobra.Command{
-		Use:   "report <deliverable> <state>",
-		Short: "Report a deliverable's state as a person (published, updated, deprecated, removed, failed)",
-		Args:  cobra.ExactArgs(2),
+		Use:         "report <deliverable> <state>",
+		Annotations: remote(),
+		Short:       "Report a deliverable's state as a person (published, updated, deprecated, removed, failed)",
+		Args:        cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {
@@ -56,6 +57,7 @@ func newDeliverableReportCmd() *cobra.Command {
 func newDeliverableListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "list <project>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectKeyAt(0),
 		Short:             "List a project's deliverables",
 		Args:              cobra.ExactArgs(1),
@@ -83,6 +85,7 @@ func newDeliverableAddCmd() *cobra.Command {
 	var description, deliverableURL, artifact, milestone string
 	cmd := &cobra.Command{
 		Use:               "add <project> <name>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectKeyAt(0),
 		Short:             "Declare a deliverable on a project",
 		Args:              cobra.ExactArgs(2),

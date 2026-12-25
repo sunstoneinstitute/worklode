@@ -267,11 +267,11 @@ func proposeGuide(cmd *cobra.Command, idArg, file, overview string) error {
 	}
 	p := model.GuideProposal{Overview: overview, Files: []model.GuideFile{}}
 	if file != "" {
-		b, err := os.ReadFile(file)
+		b, err := resolveBody("", file, cmd.InOrStdin())
 		if err != nil {
 			return err
 		}
-		if err := json.Unmarshal(b, &p.Files); err != nil {
+		if err := json.Unmarshal([]byte(b), &p.Files); err != nil {
 			return fmt.Errorf("%s: want a JSON array of guide files: %w", file, err)
 		}
 	}

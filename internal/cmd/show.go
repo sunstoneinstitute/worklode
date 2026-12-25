@@ -120,6 +120,7 @@ func newShowCmd() *cobra.Command {
 	var version int
 	cmd := &cobra.Command{
 		Use:               "show [id]",
+		Annotations:       remote(),
 		ValidArgsFunction: showRefs,
 		Short:             "Show any entity by id or kind flag: a task, a design doc, a project",
 		Long: `Show any entity, in one of two forms:

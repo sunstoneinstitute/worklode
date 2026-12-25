@@ -10,6 +10,7 @@ func newDocProgressCmd() *cobra.Command {
 	var scope scopeFlags
 	cmd := &cobra.Command{
 		Use:               "progress [spec]",
+		Annotations:       remote(),
 		ValidArgsFunction: docRefAt(0),
 		Short:             "How much of each spec in a project exists, and what moves it next",
 		Long: `Print the project's derived progress (WL-REQ-1334): one line per spec, grouped

@@ -29,9 +29,10 @@ func newProjectAddCmd() *cobra.Command {
 	var name string
 	var key string
 	cmd := &cobra.Command{
-		Use:   "add <id>",
-		Short: "Create a project",
-		Args:  cobra.ExactArgs(1),
+		Use:         "add <id>",
+		Annotations: remote(),
+		Short:       "Create a project",
+		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {
@@ -60,8 +61,9 @@ func newProjectAddCmd() *cobra.Command {
 
 func newProjectListCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "list",
-		Short: "List projects",
+		Use:         "list",
+		Annotations: remote(),
+		Short:       "List projects",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {
@@ -102,6 +104,7 @@ func newProjectRepoAddCmd() *cobra.Command {
 	var doneState string
 	cmd := &cobra.Command{
 		Use:               "add <project> <owner/name>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectKeyAt(0),
 		Short:             "Map a GitHub repo to a project",
 		Args:              cobra.ExactArgs(2),
@@ -140,6 +143,7 @@ func newProjectRepoAddCmd() *cobra.Command {
 func newProjectCrewCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "crew <project>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectKeyAt(0),
 		Short:             "List, or manage, a project's Crew",
 		Args:              cobra.ExactArgs(1),
@@ -170,6 +174,7 @@ func newProjectCrewTransferCmd() *cobra.Command {
 	var cancel bool
 	cmd := &cobra.Command{
 		Use:               "transfer <project> [<to-actor>]",
+		Annotations:       remote(),
 		ValidArgsFunction: projectThenActor,
 		Short:             "Request, or cancel, a handoff of a project's lead",
 		Long: "Request a handoff of the project's lead to another human Crew member,\n" +
@@ -219,6 +224,7 @@ func newProjectCrewAddCmd() *cobra.Command {
 	var lead, deputy bool
 	cmd := &cobra.Command{
 		Use:               "add <project> <actor>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectThenActor,
 		Short:             "Add an actor to a project's Crew",
 		Long: "Add an actor to a project's Crew with a role label.\n\n" +
@@ -265,6 +271,7 @@ func newProjectCrewAddCmd() *cobra.Command {
 func newProjectCrewRemoveCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "remove <project> <actor>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectThenActor,
 		Short:             "Remove an actor from a project's Crew",
 		Long: "Remove an actor from a project's Crew, dropping every role they hold\n" +
@@ -298,9 +305,10 @@ func newProjectCrewRemoveCmd() *cobra.Command {
 func newProjectRepoEditCmd() *cobra.Command {
 	var doneState string
 	cmd := &cobra.Command{
-		Use:   "edit <owner/name>",
-		Short: "Update settings on an already-mapped repo",
-		Args:  cobra.ExactArgs(1),
+		Use:         "edit <owner/name>",
+		Annotations: remote(),
+		Short:       "Update settings on an already-mapped repo",
+		Args:        cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {
@@ -327,8 +335,9 @@ func newProjectRepoEditCmd() *cobra.Command {
 // most one project, so the repo names the mapping on its own.
 func newProjectRepoRemoveCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "remove <owner/name>",
-		Short: "Unmap a repo from its project",
+		Use:         "remove <owner/name>",
+		Annotations: remote(),
+		Short:       "Unmap a repo from its project",
 		Long: "Unmap a repo from its project.\n\n" +
 			"Only the mapping goes. Tasks, documents and ingestion history filed\n" +
 			"while the repo was mapped keep their project and stay addressable;\n" +
@@ -360,6 +369,7 @@ func newProjectRepoRemoveCmd() *cobra.Command {
 func newProjectFocusCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "focus <id>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectKeyAt(0),
 		Short:             "Show a project's ranking focus (ordered list of concerns)",
 		Args:              cobra.ExactArgs(1),
@@ -390,6 +400,7 @@ func newProjectFocusCmd() *cobra.Command {
 func newProjectRallyCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "rally <id>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectKeyAt(0),
 		Short:             "Show a project's active rally and its transitive open blockers",
 		Args:              cobra.ExactArgs(1),
@@ -435,6 +446,7 @@ func newProjectSetCmd() *cobra.Command {
 func newProjectSetSettingsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "settings <id> <key=value>...",
+		Annotations:       remote(),
 		ValidArgsFunction: projectKeyAt(0),
 		Short:             "Set or clear project settings (e.g. plan_tokens_soft, plan_tokens_hard)",
 		Args:              cobra.MinimumNArgs(2),
@@ -498,6 +510,7 @@ func newProjectSetFlowCmd() *cobra.Command {
 	var reviewerArgs []string
 	cmd := &cobra.Command{
 		Use:               "flow <id>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectKeyAt(0),
 		Short:             "Apply an approval flow to a project, backfilling what it demands",
 		Args:              cobra.ExactArgs(1),
@@ -556,6 +569,7 @@ func newProjectSetFocusCmd() *cobra.Command {
 	var clear bool
 	cmd := &cobra.Command{
 		Use:               "focus <concern…> <id>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectSetFocusArgs,
 		Short:             "Set or clear a project's ranking focus (ordered list of concerns)",
 		Args:              cobra.MinimumNArgs(1),
@@ -598,6 +612,7 @@ func newProjectSetFocusNoteCmd() *cobra.Command {
 	var clear bool
 	cmd := &cobra.Command{
 		Use:               "focus-note <id>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectKeyAt(0),
 		Short:             "Set or clear a project's pinned-focus note (cockpit card)",
 		Args:              cobra.ExactArgs(1),
@@ -641,6 +656,7 @@ func newProjectSetDecisionCmd() *cobra.Command {
 	var clear bool
 	cmd := &cobra.Command{
 		Use:               "decision <id>",
+		Annotations:       remote(),
 		ValidArgsFunction: projectKeyAt(0),
 		Short:             "Set or clear a project's next-decision card (cockpit card)",
 		Args:              cobra.ExactArgs(1),
@@ -690,9 +706,10 @@ type resolveResult struct {
 func newProjectResolveCmd() *cobra.Command {
 	var refresh bool
 	cmd := &cobra.Command{
-		Use:   "resolve",
-		Short: "Show which project this directory scopes to, and why",
-		Args:  cobra.NoArgs,
+		Use:         "resolve",
+		Annotations: local(),
+		Short:       "Show which project this directory scopes to, and why",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, cfg, err := newAPIClientWithConfig(cmd)
 			if err != nil {
@@ -739,9 +756,10 @@ func newProjectShowCmd() *cobra.Command {
 	var project string
 	var days int
 	cmd := &cobra.Command{
-		Use:   "show",
-		Short: "Show a project's repos, focus, and token cost",
-		Args:  cobra.NoArgs,
+		Use:         "show",
+		Annotations: remote(),
+		Short:       "Show a project's repos, focus, and token cost",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runProjectShow(cmd, project, days)
 		},

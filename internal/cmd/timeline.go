@@ -9,6 +9,7 @@ import (
 func newTimelineCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "timeline <task-id>",
+		Annotations:       remote(),
 		Short:             "Show a task's full history: state changes, PRs, CI, reviews, artifacts, delivery milestones",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
