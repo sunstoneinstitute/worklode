@@ -237,6 +237,15 @@ func refuseStaleCopies(tx *sql.Tx, doc *designdoc.Document, match []*ruleRow) er
 			  WHERE r.id = $1`, m.id).Scan(&version, &heading, &body); err != nil {
 			return fmt.Errorf("read rule %d: %w", m.id, err)
 		}
+		// A section restored to the rule's current text is not an edit
+		// (WL-1730). Rebase the match onto the current version so syncRules
+		// neither revises the rule nor arranges the stale one.
+		if heading == sec.Title && sameRuleBody(body, sec.Body) {
+			cur := *m
+			cur.version, cur.heading, cur.body = version, heading, body
+			match[i] = &cur
+			continue
+		}
 		if version != m.version || heading != m.heading || !sameRuleBody(body, m.body) {
 			stale = append(stale, ruleRefOf(tx, m.id))
 		}
