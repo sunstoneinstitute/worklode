@@ -29,6 +29,12 @@ flags and standing guidance. With no rule given, the rule is
    `merged` arrives from the PR-merge webhook. A real blocker instead:
    `lode work block --on <id> --json`. Back to 1.
 
+**No `lode` binary:** When `command -v lode` fails and the Worklode MCP server is connected, pass the
+same arguments to its `lode` tool and use the GitHub MCP tools in place of `gh`.
+Replace the `work` commands with the session-key lease (WL-REQ-265): `task claim
+<id> --worktree mcp:<session id>`, `task renew <id>`, `task submit <id>` or `task
+block <id> --by <id>`, then `task release <id>`. `task start` takes no lease.
+
 A claimed `review` task is worked through `lode review`, not through a PR:
 read the review with `lode review show <id>`, and take the guide from the
 brief's Review section or `lode review guide` and nowhere else (WL-RULE-1321).

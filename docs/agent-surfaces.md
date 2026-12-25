@@ -157,6 +157,13 @@ tools (WL-REQ-1864); leave it out to list every tool. Any other value answers
 `invalid` with HTTP 400 on every request. claude.ai and Cowork cannot set
 headers and get every tool.
 
+Without the `lode` binary, root `CLAUDE.md`, the `worklode` and
+`working-under-worklode` skills and the `lode-worker` agent send the agent to the
+`lode` tool, the GitHub MCP tools, and the session-key lease (WL-REQ-265,
+WL-REQ-1862). Keep those four in step. They name `task claim --worktree
+mcp:<session id>`, `task renew`, `task submit`, `task block --by` and `task
+release`, which `internal/cmd/remote.go` marks remote.
+
 Run `/mcp` in Claude Code and choose Authenticate. The browser opens the
 Worklode login, then the consent page; Allow returns to the loopback callback
 on port 33418.

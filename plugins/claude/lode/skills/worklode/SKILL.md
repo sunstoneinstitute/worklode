@@ -228,6 +228,14 @@ closes on submission for review, not on acceptance. A plan's execution *is*
 the task set minted when it's accepted — there's no container row above
 them; "this plan's tasks" is a query, never something you create.
 
+## Without the `lode` binary
+
+When `command -v lode` fails and the Worklode MCP server is connected, pass the
+same arguments to its `lode` tool and use the GitHub MCP tools in place of `gh`.
+Replace the `work` commands with the session-key lease (WL-REQ-265): `task claim
+<id> --worktree mcp:<session id>`, `task renew <id>`, `task submit <id>` or `task
+block <id> --by <id>`, then `task release <id>`. `task start` takes no lease.
+
 ## Adding this to a project
 
 Paste this into the project's `CLAUDE.md` so every session picks it up:

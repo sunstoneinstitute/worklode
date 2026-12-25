@@ -2,6 +2,16 @@
 
 > Before starting work, read `.worklode/agent-instructions.md` in the repository root if it exists.
 
+Worklode project: worklode
+
+**No `lode` binary.** When `command -v lode` fails and the Worklode MCP server
+is connected, pass the same arguments to the server's `lode` tool (WL-REQ-1862)
+and use the GitHub MCP tools in place of `gh`. Replace the `work` commands with
+the session-key lease (WL-REQ-265): claim with `task claim <id> --worktree
+mcp:<session id>`, renew with `task renew <id>`, finish with `task submit <id>`
+or `task block <id> --by <id>`, then `task release <id>`. `task start` takes no
+lease.
+
 Apply the `lode:writing-style` skill's plain-language style whenever writing
 specs, plans, docs, or other prose in this repo.
 
