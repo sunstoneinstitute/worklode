@@ -1030,53 +1030,30 @@ func TestRecordDocOpMetric(t *testing.T) {
 	}
 }
 
-// TestDocAcceptSupersedesRetiredDoc covers WL-REQ-170: accepting a
-// document supersedes, in the same transaction, every draft or accepted
-// document whose rules are all withdrawn, each with a successor anywhere, and
-// at least one successor arranged by the accepted document. A document with
-// one rule withdrawn without a successor, or with no successor in the
-// accepted document, stays as it is.
-func TestDocAcceptSupersedesRetiredDoc(t *testing.T) {
+// TestDocAcceptSupersedesNoDoc: a spec whose rules all have successors stays
+// accepted when the successors' document is accepted (WL-REQ-170), and
+// `lode doc withdraw` is what closes it.
+func TestDocAcceptSupersedesNoDoc(t *testing.T) {
 	t.Parallel()
 	s := openDocStore(t)
-	spec := func(slug, status, body string) *model.Doc {
-		t.Helper()
-		return mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: slug, Body: body, CreatedBy: "stig", Status: status})
-	}
-	x := spec("x", "accepted", ruleDocV1)                                                         // rules 1-3
-	y := spec("y", "draft", "# Y\n\n## 1. Why {#sec-1}\n\nY.\n")                                  // rule 4
-	z := spec("z", "accepted", "# Z\n\n## 1. Zed {#sec-1}\n\nZ.\n\n## 2. Zwei {#sec-2}\n\nZ2.\n") // rules 5-6
-	w := spec("w", "accepted", "# W\n\n## 1. Wa {#sec-1}\n\nW.\n")                                // rule 7
-	o := spec("o", "draft", "# O\n\n## 1. Oh {#sec-1}\n\nO.\n")                                   // rule 8
-	d := spec("d", "draft", supersedeDocU)                                                        // rules 9-10
-	m := spec("m", "accepted", "# M\n\n## 1. Em {#sec-1}\n\nM.\n\n## 2. Emm {#sec-2}\n\nM2.\n")   // rules 11-12
-	mustSupersede(t, s,
-		entry("P1-REQ-11", "P1-REQ-9"), entry("P1-REQ-12", "P1-REQ-8"),
-		entry("P1-REQ-1", "P1-REQ-9"), entry("P1-REQ-2", "P1-REQ-9"), entry("P1-REQ-3", "P1-REQ-10"),
-		entry("P1-REQ-4", "P1-REQ-10"),
-		entry("P1-REQ-5", "P1-REQ-9"), entry("P1-REQ-6"),
-		entry("P1-REQ-7", "P1-REQ-8"))
-
-	if _, _, err := acceptDoc(t, s, d.ID, "stig"); err != nil {
+	old := mustCreateDoc(t, s, DocInput{
+		Project: "p1", Kind: "spec", Slug: "old", Body: ruleDocV1, CreatedBy: "stig", Status: "accepted",
+	}) // rules 1-3
+	successor := mustCreateDoc(t, s, DocInput{
+		Project: "p1", Kind: "spec", Slug: "new", Body: supersedeDocU, CreatedBy: "stig",
+	}) // rules 4-5
+	mustSupersede(t, s, entry("P1-REQ-1", "P1-REQ-4"), entry("P1-REQ-2", "P1-REQ-4"), entry("P1-REQ-3", "P1-REQ-5"))
+	if _, _, err := acceptDoc(t, s, successor.ID, "stig"); err != nil {
 		t.Fatalf("AcceptDoc: %v", err)
 	}
-	for _, tc := range []struct {
-		doc  *model.Doc
-		want string
-	}{{x, "superseded"}, {y, "superseded"}, {z, "accepted"}, {w, "accepted"}, {o, "draft"}, {d, "accepted"}, {m, "superseded"}} {
-		if got := docStatus(t, s, tc.doc.ID); got != tc.want {
-			t.Errorf("doc %s status = %q, want %q", tc.doc.Slug, got, tc.want)
-		}
+	if got := docStatus(t, s, old.ID); got != "accepted" {
+		t.Fatalf("old status = %q, want accepted", got)
 	}
-	for _, target := range []*model.Doc{x, y, m} {
-		entries, err := s.StateLogForEntity(t.Context(), "doc", strconv.FormatInt(target.ID, 10))
-		if err != nil {
-			t.Fatal(err)
-		}
-		last := entries[len(entries)-1].Change
-		if !strings.Contains(last, `"superseded"`) || !strings.Contains(last, `"superseded_by": "`+strconv.FormatInt(d.ID, 10)+`"`) {
-			t.Errorf("doc %s state log = %+v, want a superseded entry naming doc %d", target.Slug, entries, d.ID)
-		}
+	if _, err := withdrawDoc(t, s, old.ID, "replaced"); err != nil {
+		t.Fatalf("WithdrawDoc: %v", err)
+	}
+	if got := docStatus(t, s, old.ID); got != "withdrawn" {
+		t.Errorf("old status = %q, want withdrawn", got)
 	}
 }
 
