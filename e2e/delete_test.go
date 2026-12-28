@@ -49,7 +49,7 @@ func deleteFixture(t *testing.T, instanceEnv string) (*cli.Client, func()) {
 
 	admin := cli.NewClient(cli.Config{ServerURL: srv.URL, Token: bootstrapToken})
 	if _, _, err := admin.CreateProject(ctx, model.CreateProjectInput{
-		ID: "del", Name: "Delete E2E", Key: "DEL",
+		ID: "del", Name: "Delete E2E", Key: "DELE",
 	}); err != nil {
 		srv.Close()
 		t.Fatalf("create project: %v", err)

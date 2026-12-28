@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/refkind"
 )
 
 func TestDocSchemaBlockedByEdgeWithAnchorViolatesCheck(t *testing.T) {
@@ -719,25 +721,39 @@ requires:
 	}
 }
 
-// TestProjectKeySpecAndADRReserved: SPEC and ADR are the <TYPE> token of the
-// document shorthand, which resolves on the project key alone (WL-REQ-168), so
-// the projects_key_format CHECK rejects them as keys.
-func TestProjectKeySpecAndADRReserved(t *testing.T) {
+// TestProjectKeyRefTypesReserved holds projects_key_format to
+// refkind.ReservedKeys in both directions, so neither can drift (WL-REQ-1654).
+func TestProjectKeyRefTypesReserved(t *testing.T) {
 	t.Parallel()
 	s := openDocStore(t)
-	for _, key := range []string{"SPEC", "ADR"} {
+	var def string
+	if err := s.db.QueryRowContext(t.Context(),
+		`SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'projects_key_format'`).Scan(&def); err != nil {
+		t.Fatal(err)
+	}
+	_, list, ok := strings.Cut(def, "ARRAY[")
+	if !ok {
+		t.Fatalf("no key list in %s", def)
+	}
+	var got []string
+	for _, m := range regexp.MustCompile(`'([A-Z0-9]+)'`).FindAllStringSubmatch(list, -1) {
+		got = append(got, m[1])
+	}
+	want := refkind.ReservedKeys()
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("projects_key_format refuses %v, refkind.ReservedKeys is %v: add a migration", got, want)
+	}
+	for _, key := range want {
 		_, err := s.db.ExecContext(t.Context(),
 			`INSERT INTO projects (id, name, key) VALUES ($1, $1, $2)`,
 			strings.ToLower(key), key)
-		if err == nil {
-			t.Errorf("project key %q accepted, want rejected by projects_key_format", key)
-			continue
-		}
-		if !strings.Contains(err.Error(), "projects_key_format") {
+		if err == nil || !strings.Contains(err.Error(), "projects_key_format") {
 			t.Errorf("project key %q: err = %v, want a projects_key_format violation", key, err)
 		}
 	}
-	// A key that merely contains them is still fine.
+	// A key that merely contains one is still fine.
 	if _, err := s.db.ExecContext(t.Context(),
 		`INSERT INTO projects (id, name, key) VALUES ('specs','Specs','SPECS')`); err != nil {
 		t.Errorf("project key SPECS rejected: %v", err)
