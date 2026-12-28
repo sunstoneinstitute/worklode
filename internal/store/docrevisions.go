@@ -79,7 +79,7 @@ func openRevision(tx *sql.Tx, now time.Time, id int64, body, actorID string) err
 // the edit rather than at the accept gate. ErrNotFound if no revision is open.
 //
 // The document's status is rechecked, not only its revision: a document
-// superseded since the revision opened has nothing left to land, and saying so
+// withdrawn since the revision opened has nothing left to land, and saying so
 // at the edit beats a confusing refusal at the accept gate.
 func UpdateRevision(tx *sql.Tx, now time.Time, id int64, body string, eventID int64) error {
 	d, err := lockDoc(tx, id)
@@ -121,7 +121,7 @@ func UpdateRevision(tx *sql.Tx, now time.Time, id int64, body string, eventID in
 // unwanted candidate can always be cleared by someone.
 //
 // Unlike AcceptRevision this checks no status: a candidate left behind on a
-// document that has since been superseded is exactly the litter discard
+// document that has since been withdrawn is exactly the litter discard
 // exists to remove.
 //
 // Nothing is stamped, so now goes unused; the signature matches the other
@@ -171,8 +171,7 @@ func DiscardRevision(tx *sql.Tx, _ time.Time, id int64, actorID string, eventID 
 // the body, bumps the version, rebuilds sections, lands the candidate's own
 // edge set (title and issued are columns, untouched by the body), stamps
 // last_revised_in on exactly the changed anchors, publishes every anchor the
-// new version carries, supersedes the documents its rules retire
-// (supersedeRetiredDocs), and consumes the candidate — one transaction, owner-gated like AcceptDoc.
+// new version carries, and consumes the candidate — one transaction, owner-gated like AcceptDoc.
 //
 // The append-only rule protects the anchors the accepted version *published*
 // (WL-REQ-170), so a never-published row that disappears is legal; renumbering
@@ -305,9 +304,6 @@ func AcceptRevision(tx *sql.Tx, now time.Time, id int64, actorID string, eventID
 	}
 	if _, err := tx.Exec(`DELETE FROM doc_revisions WHERE doc_id = $1`, id); err != nil {
 		return nil, fmt.Errorf("consume revision of doc %d: %w", id, err)
-	}
-	if err := supersedeRetiredDocs(tx, ts, id, eventID); err != nil {
-		return nil, err
 	}
 	if err := logDocChange(tx, id, eventID,
 		map[string]string{

@@ -50,7 +50,8 @@ split it into a requirement and an invariant.
   the spec owning the subject.
 
 Specs use `draft`, `accepted`, `superseded` and `withdrawn`; plans can also be
-`stale` or `executed`.
+`stale` or `executed`. Nothing sets `superseded` on an existing document; older
+documents have it, and `lode doc import` keeps it from a header.
 A submitted spec stays `draft` while review runs. Rules have their own status:
 `draft`, `accepted`, `superseded` or `withdrawn`. `lode rule supersede` sets an
 old rule to `withdrawn`. A rule's text can change while it is draft; changing accepted
