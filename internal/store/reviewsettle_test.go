@@ -101,6 +101,8 @@ func TestSettledRuleReview(t *testing.T) {
 	if _, _, err := acceptDoc(t, s, spec.ID, "stig"); err != nil {
 		t.Fatal(err)
 	}
+	// Only a rule arranged in several specs mints a review (WL-REQ-1679).
+	acceptSpecArranging(t, s, "P1-REQ-1")
 	assignDocReviewers(t, s, spec.ID, []string{"ada", "stig"})
 	setRuleOwner(t, s, "P1", 1, "stig")
 	if err := editRule(t, s, "P1", 1, model.EditRuleInput{Heading: "One", Body: "A narrowed."}, "stig"); err != nil {
