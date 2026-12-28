@@ -105,7 +105,7 @@ func newRuleAcceptCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&in.Substantive, "substantive", false,
-		"judge the version substantive (WL-REQ-171): mark covering plans stale and, when another reviewer owes an approval, mint a review")
+		"judge the version substantive (WL-REQ-171): mark covering plans stale and, when several specs arrange the rule and another reviewer owes an approval, mint a review")
 	return cmd
 }
 

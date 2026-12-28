@@ -961,7 +961,7 @@ func ruleActions(v RuleView) []ProgressAction {
 	acts := []ProgressAction{{Route: route, Label: "Accept", Confirm: "Accept " + v.Rule.Ref, Reason: reason}}
 	if v.Rule.Version > 1 {
 		acts = append(acts, ProgressAction{Route: route, Body: `{"substantive":true}`, Label: "Accept as substantive",
-			Confirm: "Accept " + v.Rule.Ref + " and request review", Reason: reason})
+			Confirm: "Accept " + v.Rule.Ref + " as substantive", Reason: reason})
 	}
 	return acts
 }

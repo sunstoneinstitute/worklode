@@ -6350,7 +6350,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept a rule's newest draft version; owner only. Specs arranging it move to it, and a substantive version mints a review when another reviewer owes an approval */
+        /** Accept a rule's newest draft version; owner only. Specs arranging it move to it, and a substantive version mints a review when several specs arrange the rule and another reviewer owes an approval */
         post: {
             parameters: {
                 query?: never;
