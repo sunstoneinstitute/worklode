@@ -81,7 +81,7 @@ refused (WL-REQ-90).
 
 | Between | Types |
 |---|---|
-| task ↔ task | `childOf` (subtask), `dependsOn` (`blocks` read from the far end), `followUpTo` (spun out of), `duplicateOf` (same request, filed twice) |
+| task ↔ task | `childOf` (subtask), `dependsOn` (`blocks` read from the far end), `followUpTo` (spun out of), `duplicateOf` (same request, filed twice). `specDependsOn` and `buildDependsOn` are stored types that do not block yet (WL-REQ-1901): write `dependsOn` |
 | task → rule | `governedBy` (follows the newest version unless pinned) |
 | spec → rule | Arrangement: rule, version, position, depth and section anchor |
 | rule → rule | `refines`, `needs`, `constrains`, `conflictsWith`, `references`, `wasDerivedFrom`, `amends`, `supersedes` (new rule → old rule; `amendedBy`/`supersededBy` are read from the far end, never stored) |
