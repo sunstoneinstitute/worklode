@@ -115,7 +115,7 @@ func TestEdgeTermsMatchTurtle(t *testing.T) {
 // TestDeclaredEdges pins the stored types per table: declared terms only,
 // never their inferred inverses.
 func TestDeclaredEdges(t *testing.T) {
-	if got, want := ns.DeclaredEdges("task_edges"), []string{"childOf", "dependsOn", "duplicateOf", "followUpTo"}; !slices.Equal(got, want) {
+	if got, want := ns.DeclaredEdges("task_edges"), []string{"buildDependsOn", "childOf", "dependsOn", "duplicateOf", "followUpTo", "specDependsOn"}; !slices.Equal(got, want) {
 		t.Errorf("DeclaredEdges(task_edges) = %v, want %v", got, want)
 	}
 	doc := ns.DeclaredEdges("doc_edges")
@@ -125,6 +125,9 @@ func TestDeclaredEdges(t *testing.T) {
 	rule := ns.DeclaredEdges("rule_edges")
 	if !slices.Contains(rule, "supersedes") || slices.Contains(rule, "supersededBy") {
 		t.Errorf("DeclaredEdges(rule_edges) = %v, want supersedes and not supersededBy", rule)
+	}
+	if !slices.Contains(rule, "buildDependsOn") {
+		t.Errorf("DeclaredEdges(rule_edges) = %v, want buildDependsOn", rule)
 	}
 }
 
