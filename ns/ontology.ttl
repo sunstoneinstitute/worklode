@@ -560,10 +560,13 @@ wl:needs a owl:ObjectProperty ;
     wl:edgeOrigin wlc:declared ;
     wl:storedAs "rule_edges.needs" ;
     wl:layer wlc:intent ;
+    rdfs:subPropertyOf wl:specDependsOn ;
     rdfs:domain wl:Rule ;
     rdfs:range wl:Rule ;
     rdfs:comment """Subject cannot be applied without a fact or term the object states, and does
-        not narrow the object. In the subject's context closure (WL-REQ-1367).""" .
+        not narrow the object. In the subject's context closure (WL-REQ-1367). Satisfied when the
+        needed rule's newest version is accepted; the only automation it drives is derivation
+        rule 2 of WL-REQ-1901.""" .
 
 wl:neededBy a owl:ObjectProperty ;
     skos:definition "is needed by" ;
@@ -737,9 +740,35 @@ wl:dependsOn a owl:ObjectProperty, owl:TransitiveProperty ;
     rdfs:subPropertyOf dct:requires ;
     rdfs:domain wl:Task ;
     rdfs:range wl:Task ;
-    rdfs:comment """This task needs that task done first, stored as a task_edges `dependsOn` row
-        from the dependent task (WL-REQ-87). Transitive, so reachability is a SPARQL property path (?t wl:dependsOn+ ?x) with no
-        reasoner, and CI/owlrl proves the closure. Type-homogeneous by ADR-0004.""" .
+    rdfs:comment """The dependency family (WL-REQ-1901): every stored dependency edge is one of
+        wl:specDependsOn or wl:buildDependsOn, and a query for this property matches both.
+        Projections emit the stored sub-property, so a query without a reasoner names the
+        sub-properties too. Transitive; type-homogeneous by ADR-0004. The declared origin and
+        task_edges.dependsOn cover the legacy rows only and go with them (WL-REQ-1907); no new
+        row is stored as dependsOn.""" .
+
+wl:specDependsOn a owl:ObjectProperty, owl:TransitiveProperty ;
+    skos:definition "depends on for design" ;
+    skos:prefLabel "depends on for design" ;
+    wl:edgeOrigin wlc:declared ;
+    wl:storedAs "task_edges.specDependsOn" ;
+    wl:layer wlc:execution ;
+    rdfs:subPropertyOf wl:dependsOn ;
+    rdfs:comment """The subject cannot be designed or applied without what the object decides
+        (WL-REQ-1901). Satisfied when the object is a task that is closed (WL-RULE-86), or a rule
+        whose newest version is accepted.""" .
+
+wl:buildDependsOn a owl:ObjectProperty, owl:TransitiveProperty ;
+    skos:definition "depends on for build" ;
+    skos:prefLabel "depends on for build" ;
+    wl:edgeOrigin wlc:declared ;
+    wl:storedAs "task_edges.buildDependsOn", "rule_edges.buildDependsOn" ;
+    wl:layer wlc:execution ;
+    rdfs:subPropertyOf wl:dependsOn ;
+    rdfs:comment """The subject's code needs the object's code on main to build or test
+        (WL-REQ-1901). Satisfied when the object is a task that is closed (WL-RULE-86) or has
+        reached merged in every repo its work landed in. No rdfs:domain or rdfs:range: it joins
+        tasks to tasks and rules to rules.""" .
 
 wl:blocks a owl:ObjectProperty, owl:TransitiveProperty ;
     skos:definition "blocks" ;
