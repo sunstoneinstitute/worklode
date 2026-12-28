@@ -344,11 +344,10 @@ result: a section's own text plus every in-force amendment of its rule,
 attributed to the amending rule.
 
 **Superseding** runs through `lode rule supersede --map <file>`: it withdraws
-the old rules and writes a `supersedes` edge from each successor. A document
-is superseded when all its rules are withdrawn, and accepting a document
-supersedes every document whose rules are all withdrawn and superseded by
-rules it arranges. `lode doc list --bare-superseded` lists withdrawn rules
-with no successor.
+the old rules and writes a `supersedes` edge from each successor. It changes no
+document status: close a spec whose rules are all withdrawn with `lode doc
+withdraw`. `lode doc list --bare-superseded` lists withdrawn rules with no
+successor.
 
 ## Filing a task
 

@@ -742,43 +742,6 @@ func TestRepointExternalEdgesSkipsDeletedDocs(t *testing.T) {
 	}
 }
 
-// TestSupersedeRetiredDocsSkipsDeletedTarget: accepting a live successor must
-// not flip a tombstoned target to superseded or log against it.
-func TestSupersedeRetiredDocsSkipsDeletedTarget(t *testing.T) {
-	t.Parallel()
-	s := openDocStore(t)
-	ctx := t.Context()
-	old := mustCreateDoc(t, s, DocInput{
-		Project: "p1", Kind: "spec", Number: 6, Slug: "006-old", Body: specBody,
-		CreatedBy: "stig", Status: "accepted",
-	}) // rules 1-3
-	successor := mustCreateDoc(t, s, DocInput{
-		Project: "p1", Kind: "spec", Number: 25, Slug: "025-new", CreatedBy: "stig",
-		Body: "---\nstatus: draft\n---\n\n# New\n\n## 1. Scope {#sec-1}\n\na\n",
-	}) // rule 4
-	mustSupersede(t, s, entry("P1-RULE-1", "P1-RULE-4"), entry("P1-RULE-2", "P1-RULE-4"), entry("P1-RULE-3", "P1-RULE-4"))
-	if err := deleteDoc(t, s, old.ID, "stig", "duplicate import"); err != nil {
-		t.Fatalf("DeleteDoc: %v", err)
-	}
-	before := docChangeFields(t, s, old.ID)
-
-	if _, _, err := acceptDoc(t, s, successor.ID, "stig"); err != nil {
-		t.Fatalf("AcceptDoc: %v", err)
-	}
-
-	got, err := s.GetDoc(ctx, old.ID)
-	if err != nil {
-		t.Fatalf("GetDoc: %v", err)
-	}
-	if got.Status != "accepted" {
-		t.Fatalf("tombstoned target status = %q, want accepted (a tombstone is not mutated "+
-			"by a sweep that found it)", got.Status)
-	}
-	if after := docChangeFields(t, s, old.ID); !slices.Equal(before, after) {
-		t.Fatalf("state_log for the tombstoned target grew from %v to %v", before, after)
-	}
-}
-
 // docChangeFields returns the `field` of every state_log row against a
 // document, oldest first.
 func docChangeFields(t *testing.T, s *Store, docID int64) []string {

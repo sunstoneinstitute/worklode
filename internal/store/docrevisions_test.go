@@ -735,36 +735,6 @@ func TestDocAcceptRevisionWrongStatus(t *testing.T) {
 	}
 }
 
-// TestDocAcceptRevisionSupersedesRetiredDoc: landing a revision supersedes
-// a document whose rules are all withdrawn and superseded by the revised
-// document's rules (WL-REQ-170). Withdrawing the rules alone moves nothing.
-func TestDocAcceptRevisionSupersedesRetiredDoc(t *testing.T) {
-	t.Parallel()
-	s := openDocStore(t)
-	old := mustCreateDoc(t, s, DocInput{
-		Project: "p1", Kind: "spec", Number: 6, Slug: "006-old", Body: specBody,
-		CreatedBy: "stig", Status: "accepted",
-	}) // rules 1-3
-	doc := mustAcceptedSpec(t, s, "025-x") // rules 4-6
-	mustSupersede(t, s, entry("P1-RULE-1", "P1-RULE-4"), entry("P1-RULE-2", "P1-RULE-5"), entry("P1-RULE-3", "P1-RULE-6"))
-	if got := docStatus(t, s, old.ID); got != "accepted" {
-		t.Fatalf("006-old status = %q before the revision lands, want accepted", got)
-	}
-
-	if err := reviseDoc(t, s, doc.ID, "stig"); err != nil {
-		t.Fatalf("ReviseDoc: %v", err)
-	}
-	if err := updateRevision(t, s, doc.ID, revisedSpecBody); err != nil {
-		t.Fatalf("UpdateRevision: %v", err)
-	}
-	if _, err := acceptRevision(t, s, doc.ID, "stig"); err != nil {
-		t.Fatalf("AcceptRevision: %v", err)
-	}
-	if got := docStatus(t, s, old.ID); got != "superseded" {
-		t.Errorf("006-old status = %q, want superseded", got)
-	}
-}
-
 // TestUpdateDocBodyIfVersion: the compare-and-swap on a body edit. A plan's
 // edit bumps its version, so the second writer holding the version it read is
 // exactly the race the option closes — it is refused rather than allowed to

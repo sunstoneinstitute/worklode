@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -125,8 +124,7 @@ func logRuleChange(tx *sql.Tx, ruleID, eventID int64, change map[string]string) 
 //
 // Status is the corpus importer's affordance. Creating a spec or ADR straight
 // at accepted must therefore establish what AcceptDoc would have: the WL-REQ-165
-// depth gate runs here too and the sections land published. It supersedes
-// nothing: a new document's rules are new, so no rule edge leaves them yet.
+// depth gate runs here too and the sections land published.
 func CreateDoc(tx *sql.Tx, now time.Time, in DocInput, eventID int64) (*model.Doc, error) {
 	if !validDocKinds[in.Kind] {
 		return nil, fmt.Errorf("doc kind %q: %w", in.Kind, ErrInvalidInput)
@@ -429,9 +427,8 @@ func SetDocColumns(tx *sql.Tx, now time.Time, id int64, in model.DocColumnsInput
 }
 
 // AcceptDoc is the manual commit of WL-REQ-170: draft -> accepted, gated on the
-// owner. For a spec or ADR it freezes the document's published anchor set
-// and supersedes every document whose rules this one's rules supersede
-// (supersedeRetiredDocs), in the same transaction. For a plan it mints the plan's execution tasks
+// owner. For a spec or ADR it freezes the document's published anchor set.
+// For a plan it mints the plan's execution tasks
 // instead (see acceptPlanDoc) — the second return is that minted set, in
 // definition order, and nil for a spec or ADR.
 //
@@ -501,9 +498,6 @@ func AcceptDoc(tx *sql.Tx, now time.Time, id int64, actorID string, eventID int6
 		return nil, nil, err
 	}
 	if err := gateDocRuleVersions(tx, now, id, ruleIDs, bumped, d.owner, actorID, eventID); err != nil {
-		return nil, nil, err
-	}
-	if err := supersedeRetiredDocs(tx, ts, id, eventID); err != nil {
 		return nil, nil, err
 	}
 	if err := closeDocReview(tx, now, id, "accepted", eventID); err != nil {
@@ -706,55 +700,6 @@ func TransferDocOwner(tx *sql.Tx, now time.Time, id int64, newOwner, actorID str
 		return nil, err
 	}
 	return getDocTx(tx, id)
-}
-
-// supersedeRetiredDocs supersedes, in the accepting transaction, every draft
-// or accepted document that meets WL-REQ-170's three conditions: every rule
-// it contains is withdrawn, each of those rules has a successor (a rule
-// anywhere with a `supersedes` edge to it), and at least one of those
-// successors is arranged by document docID. A document arranging no rule is
-// never a candidate.
-//
-// A draft target moves too: a superseded draft is reachable by no verb, which
-// is how a refactor retires specs that were never accepted. A tombstoned
-// target does not move: it is found for the caller, not named by them, and
-// flipping it would mutate and log against a row nothing can see (WL-REQ-117).
-func supersedeRetiredDocs(tx *sql.Tx, ts time.Time, docID, eventID int64) error {
-	rows, err := tx.Query(
-		`UPDATE docs x SET status = 'superseded', updated_at = $2
-		  WHERE x.id IN (
-		        SELECT xr.doc_id
-		          FROM doc_rules dr
-		          JOIN rule_edges e ON e.from_rule = dr.rule_id AND e.type = 'supersedes'
-		          JOIN doc_rules xr ON xr.rule_id = e.to_rule
-		         WHERE dr.doc_id = $1 AND xr.doc_id <> $1)
-		    AND x.status IN ('draft', 'accepted') AND x.deleted_at IS NULL
-		    AND NOT EXISTS (
-		        SELECT 1 FROM doc_rules xr JOIN rules r ON r.id = xr.rule_id
-		         WHERE xr.doc_id = x.id
-		           AND (r.status <> 'withdrawn' OR NOT EXISTS (
-		                SELECT 1 FROM rule_edges e
-		                 WHERE e.to_rule = r.id AND e.type = 'supersedes')))
-		 RETURNING x.id`, docID, ts)
-	if err != nil {
-		return fmt.Errorf("supersede docs retired by %d: %w", docID, err)
-	}
-	moved, err := scanColumn[int64](rows, fmt.Sprintf("supersede docs retired by %d", docID))
-	if err != nil {
-		return err
-	}
-	slices.Sort(moved)
-	for _, target := range moved {
-		if err := logDocChange(tx, target, eventID,
-			map[string]string{
-				"field":         "status",
-				"new":           "superseded",
-				"superseded_by": strconv.FormatInt(docID, 10),
-			}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // parsedDoc is a body parsed and validated once, for the fields both write
