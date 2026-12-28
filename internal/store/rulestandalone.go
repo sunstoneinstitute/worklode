@@ -77,10 +77,11 @@ func (s *Store) AddRule(ctx context.Context, in model.AddRuleInput, actor string
 // one through a version bump (WL-REQ-1679). WL-REQ-171's gates then apply to the
 // version: when it trips a mechanical check (a wl: term, code surface or
 // acceptance criteria changed, or the rule has a referrer), or substantive
-// says its author judged it so, a review task is minted for the rule owner
-// and the reviewers of every bumped spec, those reviewers owe an approval of
-// the spec's new version, and every accepted plan covering the rule is
-// marked stale. A first version amends nothing and passes no gate.
+// says its author judged it so, every accepted plan covering the rule is
+// marked stale. When more than one accepted spec arranges the rule, the
+// reviewers of every bumped spec also owe an approval of the spec's new
+// version and a review task is minted for them and the rule owner. A first
+// version amends nothing and passes no gate.
 func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64, substantive bool, actor string) (r *model.Rule, err error) {
 	defer func() { s.metrics.ruleOp("accept", err) }()
 	ref := designdoc.FormatRuleRef(projectKey, number, "")
@@ -261,10 +262,10 @@ type ruleVersionReview struct {
 }
 
 // reviewRuleVersion performs WL-REQ-1679's consequences of a substantive
-// rule version (WL-REQ-1298): one review task for the rule owner and the reviewers
-// of the accepting and bumped specs, an awaiting approval for each reviewer on
-// a bumped spec's new version, and every accepted plan covering the rule
-// marked stale.
+// rule version (WL-REQ-1298): every accepted plan covering the rule marked
+// stale and, when more than one accepted spec arranges the rule, an awaiting
+// approval for each reviewer on a bumped spec's new version and one review
+// task for the rule owner and the reviewers of the accepting and bumped specs.
 func reviewRuleVersion(tx *sql.Tx, now time.Time, in ruleVersionReview, eventID int64) error {
 	specs := slices.Sorted(maps.Keys(in.bumped))
 	if in.spec != 0 {
@@ -280,10 +281,11 @@ func reviewRuleVersion(tx *sql.Tx, now time.Time, in ruleVersionReview, eventID 
 		if len(rs) == 0 {
 			continue
 		}
-		// The accepting spec's reviewers gate its own accept; only a bumped
-		// spec owes a new approval, and only from someone other than the
+		// A rule arranged in one accepted spec needs no approval beyond its
+		// own accept. The accepting spec's reviewers gate that accept; only a
+		// bumped spec owes a new approval, and only from someone other than the
 		// actor who just accepted the version (WL-REQ-1929).
-		if spec != in.spec && slices.ContainsFunc(rs, func(r string) bool { return r != in.actor }) {
+		if len(specs) > 1 && spec != in.spec && slices.ContainsFunc(rs, func(r string) bool { return r != in.actor }) {
 			requested = true
 			if err := RequestDocApproval(tx, now, spec, in.bumped[spec]); err != nil {
 				return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -206,29 +207,39 @@ func TestAcceptRuleBumpsArrangingSpecs(t *testing.T) {
 }
 
 // TestAcceptRuleSubstantiveGates: a version its author judges substantive
-// marks the accepted plan covering the rule stale, and mints one review task
-// about the rule version when a reviewer other than the accepting actor owes
-// an approval (WL-REQ-1679, WL-REQ-1929).
+// marks the accepted plan covering the rule stale. Only when two accepted specs
+// arrange the rule does it request approval on each with a reviewer other than
+// the accepting actor, and mint one review task about the rule version
+// (WL-REQ-1679, WL-REQ-1929).
 func TestAcceptRuleSubstantiveGates(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
+		specs     int
 		reviewers []string
-		want      int
+		approvals int // specs asked to approve
+		reviews   int
 	}{
-		{"no reviewers", nil, 0},
-		{"accepting actor is the only reviewer", []string{"stig"}, 0},
-		{"another reviewer", []string{"stig", "ada"}, 1},
+		{"no reviewers", 2, nil, 0, 0},
+		{"accepting actor is the only reviewer", 2, []string{"stig"}, 0, 0},
+		{"one spec, another reviewer", 1, []string{"stig", "ada"}, 0, 0},
+		{"two specs, another reviewer", 2, []string{"stig", "ada"}, 2, 1},
 	} {
-		t.Run(tc.name, func(t *testing.T) { testAcceptRuleSubstantive(t, tc.reviewers, tc.want) })
+		t.Run(tc.name, func(t *testing.T) {
+			testAcceptRuleSubstantive(t, tc.specs, tc.reviewers, tc.approvals, tc.reviews)
+		})
 	}
 }
 
-func testAcceptRuleSubstantive(t *testing.T, reviewers []string, want int) {
+func testAcceptRuleSubstantive(t *testing.T, specs int, reviewers []string, approvals, want int) {
 	s := openDocStore(t)
 	ctx := context.Background()
 	spec := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
 	if _, _, err := acceptDoc(t, s, spec.ID, "stig"); err != nil {
 		t.Fatal(err)
+	}
+	arranging := []int64{spec.ID}
+	if specs == 2 {
+		arranging = append(arranging, acceptSpecArranging(t, s, "P1-REQ-1"))
 	}
 	plan := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "plan", Slug: "pl", Body: governedPlanBody, CreatedBy: "stig"})
 	if _, _, err := acceptDoc(t, s, plan.ID, "stig"); err != nil {
@@ -236,7 +247,9 @@ func testAcceptRuleSubstantive(t *testing.T, reviewers []string, want int) {
 	}
 	setRuleOwner(t, s, "P1", 1, "stig")
 	if reviewers != nil {
-		assignDocReviewers(t, s, spec.ID, reviewers)
+		for _, id := range arranging {
+			assignDocReviewers(t, s, id, reviewers)
+		}
 	}
 	if err := editRule(t, s, "P1", 1, model.EditRuleInput{Heading: "One", Body: "A narrowed."}, "stig"); err != nil {
 		t.Fatal(err)
@@ -252,8 +265,73 @@ func testAcceptRuleSubstantive(t *testing.T, reviewers []string, want int) {
 	if reviews != want || about != want {
 		t.Errorf("review tasks = %d, about the rule version = %d, want %d", reviews, about, want)
 	}
+	if got := awaitingDocs(t, s); len(got) != approvals {
+		t.Errorf("docs awaiting approval = %v, want %d", got, approvals)
+	}
 	if d, err := s.GetDoc(ctx, plan.ID); err != nil || d.Status != "stale" {
 		t.Errorf("covering plan = %v %v, want stale", d.Status, err)
+	}
+}
+
+// acceptSpecArranging accepts a second spec that arranges rule.
+func acceptSpecArranging(t *testing.T, s *Store, rule string) int64 {
+	t.Helper()
+	b := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "b", CreatedBy: "stig",
+		Body: "---\nstatus: draft\n---\n# B\n\n## 1. Own {#sec-1}\n\nX.\n"})
+	if _, err := arrangeRule(t, s, b.ID, model.ArrangeRuleInput{Rule: rule}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := acceptDoc(t, s, b.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	return b.ID
+}
+
+// awaitingDocs is the entity ids of the documents with an awaiting approval.
+func awaitingDocs(t *testing.T, s *Store) []string {
+	t.Helper()
+	rows, err := s.db.Query(`SELECT DISTINCT entity_id FROM approvals WHERE entity_kind = 'doc' AND state = 'awaiting'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := scanColumn[string](rows, "docs awaiting approval")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+// TestAcceptRevisionApprovesSharedRuleElsewhere: a spec revision landing a
+// rule version also arranged in a second accepted spec requests approval on
+// that spec only, and mints one review task (WL-REQ-1679).
+func TestAcceptRevisionApprovesSharedRuleElsewhere(t *testing.T) {
+	s := openDocStore(t)
+	spec := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
+	if _, _, err := acceptDoc(t, s, spec.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	other := acceptSpecArranging(t, s, "P1-REQ-1")
+	for _, id := range []int64{spec.ID, other} {
+		assignDocReviewers(t, s, id, []string{"ada"})
+	}
+	if err := reviseDoc(t, s, spec.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateRevision(t, s, spec.ID, strings.Replace(ruleDocV1, "\nA.\n", "\nA calls `Frob()`.\n", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acceptRevision(t, s, spec.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := awaitingDocs(t, s), []string{DocEntityID(other)}; !slices.Equal(got, want) {
+		t.Errorf("docs awaiting approval = %v, want %v", got, want)
+	}
+	var reviews int
+	if err := s.db.QueryRow(`SELECT count(*) FROM tasks WHERE kind = 'review'`).Scan(&reviews); err != nil {
+		t.Fatal(err)
+	}
+	if reviews != 1 {
+		t.Errorf("review tasks = %d, want 1", reviews)
 	}
 }
 
