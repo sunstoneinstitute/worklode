@@ -62,8 +62,8 @@ the backbone — not git — as the place a document lives:
   or plan in the backbone and move it through its lifecycle.
 - `lode doc list` / `lode doc show` — list documents, and read one back with its
   body, sections and edges.
-- `lode doc import` — the one-shot, admin-gated corpus walker that seeded the
-  backbone from git. A migration, not a standing sync.
+- `lode doc import` — brings `docs/superpowers/` specs and plans into the
+  backbone (WL-REQ-180). Admin only when a header states a status.
 - `lode show WL-REQ-172` — renders a section, resolving the ref against
   the backbone rather than local files, so it works in a checkout holding no
   documents on disk.

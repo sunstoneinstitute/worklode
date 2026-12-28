@@ -1,5 +1,5 @@
-// docimport.go is `lode doc import`: the one-way cutover that moves a git
-// corpus of design documents into the backbone (WL-REQ-177). It is a client-side
+// docimport.go is `lode doc import`: it brings the specs and plans written by
+// the superpowers skills into the backbone (WL-REQ-180). It is a client-side
 // walker over internal/designdoc writing through the public API only, so the
 // server keeps one create path and one edge-resolution path.
 //
@@ -26,13 +26,13 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -47,9 +47,8 @@ import (
 type importDoc struct {
 	path   string // the file, for error messages
 	kind   string // spec | plan
-	number int    // a plan's filename carries none, so this stays 0 (auto-assigned)
 	slug   string
-	status string
+	status string // the header's, verbatim; empty when it states none
 	title  string
 	body   string // the file, header included: what POST /api/v1/docs reads
 	stored string // the body without its header, as the server stores it
@@ -76,9 +75,6 @@ const noSpecSentinel = "NO-SPEC"
 // view of the same specs, and importing it would duplicate the corpus.
 var importSubdirs = []struct{ sub, kind string }{{"specs", "spec"}, {"plans", "plan"}}
 
-// importLeadingNumber extracts a spec or ADR filename's corpus number.
-var importLeadingNumber = regexp.MustCompile(`^(\d+)-`)
-
 func newDocImportCmd() *cobra.Command {
 	var scope scopeFlags
 	var docsDir string
@@ -86,15 +82,16 @@ func newDocImportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "import",
 		Annotations: local(),
-		Short:       "Import a git corpus of design documents into the backbone",
-		Long: `Import a git corpus of design documents into the backbone.
+		Short:       "Import superpowers specs and plans into the backbone",
+		Long: `Import superpowers specs and plans into the backbone.
 
-Walks <docs>/specs/*.md and <docs>/plans/*.md — the top level of each, never a
-subdirectory — and creates one document per file, keeping the frontmatter's
-status verbatim. A plan with no status is imported accepted: the corpus's executed
-plans predate the status key, and importing them as draft would list shipped
-work as pending review. Importing an accepted plan does not mint tasks, because
-the import states the status directly instead of going through the accept gate.
+Walks <docs>/specs/*.md and <docs>/plans/*.md, by default under
+docs/superpowers in the current checkout — the top level of each, never a
+subdirectory — and creates one document per file. A document gets the status its
+header states, and draft when it states none. The server assigns numbers; the
+slug, which is the filename, is the document's identity. Importing an accepted
+plan does not mint tasks, because the import states the status directly instead
+of going through the accept gate.
 
 Edges are wired in a second pass, once every document exists, because the
 corpus references forward as well as backward. A reference no document in the
@@ -117,7 +114,10 @@ where an in-place edit is legal (a plan at any status, a draft spec);
 a drifted accepted spec is reported on stderr instead — revise it with
 lode doc revise. A dry run is entirely local and cannot see drift.
 
-Stating a status needs the admin-only doc.import permission.`,
+Only a header that states a status needs the admin-only doc.import permission.
+Without it the second pass is skipped: new documents get their header's edges
+when they are created, and the edges of documents already present stay as
+stored. Change those with lode doc link and lode doc unlink.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// The whole corpus is parsed and locally resolved before anything
@@ -190,7 +190,7 @@ Stating a status needs the admin-only doc.import permission.`,
 					continue
 				}
 				nd, _, err := c.CreateDoc(cmd.Context(), model.CreateDocInput{
-					Project: sc.Project, Kind: d.kind, Number: d.number,
+					Project: sc.Project, Kind: d.kind,
 					Slug: d.slug, Body: model.Markdown(d.body), Status: d.status,
 				})
 				if err != nil {
@@ -204,27 +204,41 @@ Stating a status needs the admin-only doc.import permission.`,
 			// between the passes left their references unresolved, and a
 			// header edited since the first run restates its edges. A drifted
 			// document keeps what it has: it is revised, not re-imported.
+			// Replacing an edge set needs doc.import. A caller without it
+			// keeps the edges each create wrote from its header, which the
+			// server re-points as later targets appear.
+			wired := len(docs) - len(skipEdges)
+			var unwired int
 			for _, d := range docs {
 				if skipEdges[d.slug] {
 					continue
 				}
-				if _, _, err := c.ReplaceDocEdges(cmd.Context(), ids[d.slug], importEdges(d.fm)); err != nil {
+				_, _, err := c.ReplaceDocEdges(cmd.Context(), ids[d.slug], importEdges(d.fm))
+				var ce *cli.ClientError
+				if errors.As(err, &ce) && ce.Status == http.StatusForbidden {
+					wired, unwired = created, present-len(drifted)
+					break
+				}
+				if err != nil {
 					return fmt.Errorf("wire the edges of %s: %w", d.path, err)
 				}
 			}
 			summary := fmt.Sprintf("imported %d document(s) into %s: %d created, %d already present, %d updated, %d wired",
-				len(docs), sc.Project, created, present, updated, len(docs)-len(skipEdges))
+				len(docs), sc.Project, created, present, updated, wired)
 			if len(drifted) > 0 {
 				summary += fmt.Sprintf(", %d drifted (not updated)", len(drifted))
 			}
 			fmt.Fprintln(out, summary)
 			printDriftedDocs(errOut, drifted)
+			if unwired > 0 {
+				fmt.Fprintf(errOut, "%d document(s) already present kept their stored edges: rewiring needs doc.import\n", unwired)
+			}
 			printUnresolvedRefs(errOut, unresolved)
 			return nil
 		},
 	}
 	addScopeFlags(cmd, &scope, "project id")
-	cmd.Flags().StringVar(&docsDir, "docs", "docs", "corpus root holding specs/ and plans/")
+	cmd.Flags().StringVar(&docsDir, "docs", "docs/superpowers", "corpus root holding specs/ and plans/")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
 		"print the would-be corpus and every unresolvable reference; write nothing")
 	return cmd
@@ -232,8 +246,8 @@ Stating a status needs the admin-only doc.import permission.`,
 
 // walkImportCorpus reads every markdown file at the top level of
 // <docsDir>/specs and <docsDir>/plans, in filename order, and derives what the
-// backbone needs from each. A file that does not parse, or a spec-corpus file
-// with no leading corpus number, aborts the walk naming the file.
+// backbone needs from each. A file that does not parse aborts the walk naming
+// the file.
 func walkImportCorpus(docsDir string) ([]importDoc, error) {
 	var out []importDoc
 	for _, sub := range importSubdirs {
@@ -304,16 +318,9 @@ func readImportDoc(file, defaultKind string) (importDoc, error) {
 		return importDoc{}, fmt.Errorf(
 			"%s declares kind: adr, which is retired: drop the key to import it as a spec (WL-REQ-163)", file)
 	}
-	if d.kind != "plan" {
-		m := importLeadingNumber.FindStringSubmatch(name)
-		if m == nil {
-			return importDoc{}, fmt.Errorf(
-				"%s has no leading corpus number: a %s is identified by its number (WL-REQ-168)", file, d.kind)
-		}
-		// The regexp matched digits, so the conversion cannot fail.
-		d.number, _ = strconv.Atoi(m[1])
+	if d.fm != nil {
+		d.status = strings.TrimSpace(d.fm.Status)
 	}
-	d.status = importStatus(d.kind, d.fm)
 	if title, ok := designdoc.Title(doc); ok {
 		d.title = title
 	} else {
@@ -324,45 +331,15 @@ func readImportDoc(file, defaultKind string) (importDoc, error) {
 	return d, nil
 }
 
-// importStatus is the status a corpus file is imported at: its frontmatter's,
-// verbatim, and otherwise a default per kind.
-//
-// A plan with no status is accepted. The corpus's executed plans predate the
-// status key, and importing them as draft would list shipped work as pending
-// review; their task sets stay empty, and an empty set is not pending work. A
-// spec or ADR with no status is a draft: it has been through no gate.
-func importStatus(kind string, fm *designdoc.Frontmatter) string {
-	if fm != nil {
-		if s := strings.TrimSpace(fm.Status); s != "" {
-			return s
-		}
-	}
-	if kind == "plan" {
-		return "accepted"
-	}
-	return "draft"
-}
-
 // importIndex resolves a frontmatter reference to the walked document it
-// names, the way the server resolves one within a project: by slug, or by a
-// bare corpus number when exactly one spec or ADR carries it — a corpus can
-// hold both a spec 25 and an ADR 25.
-//
-// The WL-REQ-168 <KEY>-<TYPE>-<n> shorthand is deliberately not resolved here:
-// it is matched against the project's key, which the walker cannot know
-// without a round trip.
-type importIndex struct {
-	bySlug   map[string]int
-	byNumber map[int][]int
-}
+// names, by slug. Numbers are the server's at write time, so a number or a
+// <KEY>-<TYPE>-<n> shorthand names nothing in the walk.
+type importIndex map[string]int
 
 func newImportIndex(docs []importDoc) importIndex {
-	ix := importIndex{bySlug: make(map[string]int, len(docs)), byNumber: map[int][]int{}}
+	ix := make(importIndex, len(docs))
 	for i, d := range docs {
-		ix.bySlug[d.slug] = i
-		if d.kind != "plan" {
-			ix.byNumber[d.number] = append(ix.byNumber[d.number], i)
-		}
+		ix[d.slug] = i
 	}
 	return ix
 }
@@ -370,14 +347,8 @@ func newImportIndex(docs []importDoc) importIndex {
 // lookup returns the position in the walk of the document a reference names.
 func (ix importIndex) lookup(ref string) (int, bool) {
 	base, _, _ := strings.Cut(ref, "#")
-	base = strings.TrimSuffix(path.Base(base), ".md")
-	if i, ok := ix.bySlug[base]; ok {
-		return i, true
-	}
-	if n, err := strconv.Atoi(base); err == nil && len(ix.byNumber[n]) == 1 {
-		return ix.byNumber[n][0], true
-	}
-	return 0, false
+	i, ok := ix[strings.TrimSuffix(path.Base(base), ".md")]
+	return i, ok
 }
 
 // importCreateOrder returns the corpus in the order pass 1 must create it: a
@@ -470,8 +441,11 @@ func importRefs(fm *designdoc.Frontmatter) []string {
 func printImportCorpus(w io.Writer, docs []importDoc) {
 	var specs, plans int
 	for _, d := range docs {
-		fmt.Fprintf(w, "%-4s %4s  %-56s %-10s %s\n",
-			d.kind, cli.DocNumber(d.number), d.slug, d.status, d.title)
+		status := d.status
+		if status == "" {
+			status = "draft"
+		}
+		fmt.Fprintf(w, "%-4s %-56s %-10s %s\n", d.kind, d.slug, status, d.title)
 		switch d.kind {
 		case "spec":
 			specs++
