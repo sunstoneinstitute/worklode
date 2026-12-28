@@ -90,6 +90,7 @@ an overlapping rule may already be waiting.
 lode search --include-drafts <query>         # find the spec sections a change touches
 lode rule list --doc <spec-ref>              # a spec's arrangement, in order
 lode show <rule-ref> --closure               # a rule and the context it needs
+lode rule referrers <rule-ref>               # what points to a rule; read it before changing or withdrawing one
 lode rule add --heading <text> --file <body> [--kind <kind>] [--tag <t>]  # new draft rule, arranged in no spec
 lode rule edit <rule-ref> --file <body>      # rewrites the draft, or adds the next draft; --heading
 lode rule accept <rule-ref>                  # owner only; every accepted spec arranging it moves to it

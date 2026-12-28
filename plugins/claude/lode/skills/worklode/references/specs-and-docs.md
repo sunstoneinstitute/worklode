@@ -64,6 +64,7 @@ lode search <query>                          # rank docs, tasks and skills; a sp
 lode rule list --doc <spec-ref>              # spec arrangement; --doc <plan-ref> lists governing rules
 lode show <rule-ref> --json                  # text, arrangements, governed tasks and edges
 lode rule versions <rule-ref>
+lode rule referrers <rule-ref>               # what points to it; marks what makes a new version substantive
 lode show <rule-ref> --version <n>
 lode diff <rule-ref> [--from <n>] [--to <n>]  # what changed; defaults to the newest version against the one before it
 lode rule add --heading <text> --file <body> [--kind <kind>] [--tag <t>]  # new draft rule in no spec

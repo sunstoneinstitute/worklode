@@ -17,9 +17,9 @@ import (
 func newRuleCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "rule",
-		Short: "Design rules: add, accept, show or list them, edit one, list its versions, link or unlink it to another, arrange it in a spec, list terms",
+		Short: "Design rules: add, accept, show or list them, edit one, list its versions or what refers to it, link or unlink it to another, arrange it in a spec, list terms",
 	}
-	cmd.AddCommand(newRuleAddCmd(), newRuleAcceptCmd(), newRuleArrangeCmd(), newRuleUnarrangeCmd(), newRuleShowCmd(), newRuleListCmd(), newRuleLintCmd(), newRuleEditCmd(), newRuleVersionsCmd(), newRuleLinkCmd(), newRuleUnlinkCmd(), newRuleSetCmd(), newRuleSupersedeCmd(), newRuleTermsCmd(), newDeriveCmd("rule"), newRenameCmd("rule"))
+	cmd.AddCommand(newRuleAddCmd(), newRuleAcceptCmd(), newRuleArrangeCmd(), newRuleUnarrangeCmd(), newRuleShowCmd(), newRuleListCmd(), newRuleLintCmd(), newRuleEditCmd(), newRuleVersionsCmd(), newRuleReferrersCmd(), newRuleLinkCmd(), newRuleUnlinkCmd(), newRuleSetCmd(), newRuleSupersedeCmd(), newRuleTermsCmd(), newDeriveCmd("rule"), newRenameCmd("rule"))
 	return cmd
 }
 
@@ -577,6 +577,34 @@ func newRuleVersionsCmd() *cobra.Command {
 				return nil
 			}
 			cli.RuleVersionsTable(cmd.OutOrStdout(), vs)
+			return nil
+		},
+	}
+}
+
+// newRuleReferrersCmd is `lode rule referrers <ref>` (WL-REQ-1974): what an
+// author reads before changing or withdrawing a rule.
+func newRuleReferrersCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "referrers <ref>",
+		Annotations:       remote(),
+		Short:             "List everything that points to a rule, marking what makes a new version substantive",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: ruleRefAt(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newAPIClient(cmd)
+			if err != nil {
+				return err
+			}
+			refs, raw, err := c.RuleReferrers(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if jsonOut(cmd) {
+				printRaw(cmd, raw)
+				return nil
+			}
+			cli.RuleReferrersTable(cmd.OutOrStdout(), refs.Referrers)
 			return nil
 		},
 	}
