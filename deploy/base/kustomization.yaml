@@ -95,3 +95,5 @@ configMapGenerator:
       - migrations/0137_ref-rename.down.sql
       - migrations/0138_task-about-rule.up.sql
       - migrations/0138_task-about-rule.down.sql
+      - migrations/0139_dependency-kinds.up.sql
+      - migrations/0139_dependency-kinds.down.sql

@@ -261,6 +261,31 @@ func TestTaskEdgesCheckRefusesBlocks(t *testing.T) {
 	}
 }
 
+// TestTaskEdgesDependencyKindsAndSource: the CHECK constraints admit both
+// dependency kinds (WL-REQ-1901) with every source, and no other source.
+func TestTaskEdgesDependencyKindsAndSource(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	from := createTask(t, s, taskTestNow, defaultTaskInput())
+
+	const insert = `INSERT INTO task_edges (from_task, to_task, type, source, created_at)
+		VALUES ($1, $2, $3, $4, now())`
+	for _, source := range []string{"manual", "plan", "derived"} {
+		to := createTask(t, s, taskTestNow, defaultTaskInput())
+		for _, typ := range []string{"specDependsOn", "buildDependsOn"} {
+			if _, err := s.db.Exec(insert, from.ID, to.ID, typ, source); err != nil {
+				t.Fatalf("insert %s source %s: %v", typ, source, err)
+			}
+		}
+	}
+
+	to := createTask(t, s, taskTestNow, defaultTaskInput())
+	_, err := s.db.Exec(insert, from.ID, to.ID, "buildDependsOn", "bogus")
+	if !isCheckViolationOn(err, "task_edges_source_check") {
+		t.Fatalf("bogus source: want task_edges_source_check violation, got %v", err)
+	}
+}
+
 // TestDependsOnMigrationRoundTrip: the migration rewrites "A blocks B" as
 // "B dependsOn A", and its down migration restores the blocks row.
 func TestDependsOnMigrationRoundTrip(t *testing.T) {
