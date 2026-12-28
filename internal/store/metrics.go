@@ -33,14 +33,6 @@ func WithMetrics(reg prometheus.Registerer) Option {
 	}
 }
 
-// WithDocStalenessDays overrides the instance default doc-staleness
-// threshold (WL-REQ-170) sweepStaleDocs applies to a document whose project
-// sets no override. Open sets 30 by default; the caller (serverapp.Run)
-// passes this only when LODE_DOC_STALENESS_DAYS is set.
-func WithDocStalenessDays(days int) Option {
-	return func(s *Store) { s.docStalenessDays = days }
-}
-
 // storeMetrics holds the store's domain instruments. All methods are nil-safe
 // so call sites need no guards on stores opened without WithMetrics.
 type storeMetrics struct {
@@ -49,9 +41,7 @@ type storeMetrics struct {
 	releases              *prometheus.CounterVec
 	expiries              prometheus.Counter
 	sweeperRuns           *prometheus.CounterVec
-	docGroomRuns          *prometheus.CounterVec
 	activityPurgeRuns     *prometheus.CounterVec
-	docsStaleEmitted      prometheus.Counter
 	projectWorkReads      *prometheus.CounterVec
 	docOps                *prometheus.CounterVec
 	docTasksMinted        prometheus.Counter
@@ -100,18 +90,10 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 			Name: "worklode_lease_sweeper_runs_total",
 			Help: "Lease sweeper runs by result.",
 		}, []string{"result"}),
-		docGroomRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "worklode_doc_groom_runs_total",
-			Help: "Stale-doc sweeper runs (WL-REQ-170) by outcome.",
-		}, []string{"outcome"}),
 		activityPurgeRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_activity_purge_runs_total",
 			Help: "Task activity purge sweeper runs by outcome.",
 		}, []string{"outcome"}),
-		docsStaleEmitted: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "worklode_docs_stale_emitted_total",
-			Help: "doc.stale events emitted by the WL-REQ-170 idle sweeper.",
-		}),
 		projectWorkReads: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_project_work_reads_total",
 			Help: "ListProjectWorkFacts reads by outcome.",
@@ -231,7 +213,7 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 			m.bodySaveConflicts.WithLabelValues(kind, r)
 		}
 	}
-	reg.MustRegister(m.claims, m.renewals, m.releases, m.expiries, m.sweeperRuns, m.docGroomRuns, m.activityPurgeRuns, m.docsStaleEmitted, m.projectWorkReads, m.docOps, m.docTasksMinted, m.skillAmbiguous, m.instructions, m.instructionsDelivered, m.decisions, m.searchRequests, m.searchSeconds, m.searchArmEmpties, m.rallyReads, m.escalations, m.gaps, m.fixes, m.ruleSupersedes, m.ruleClosureSize, m.ruleLints, m.ruleOps, m.termResolves, m.queries, m.querySeconds)
+	reg.MustRegister(m.claims, m.renewals, m.releases, m.expiries, m.sweeperRuns, m.activityPurgeRuns, m.projectWorkReads, m.docOps, m.docTasksMinted, m.skillAmbiguous, m.instructions, m.instructionsDelivered, m.decisions, m.searchRequests, m.searchSeconds, m.searchArmEmpties, m.rallyReads, m.escalations, m.gaps, m.fixes, m.ruleSupersedes, m.ruleClosureSize, m.ruleLints, m.ruleOps, m.termResolves, m.queries, m.querySeconds)
 	// Pre-initialise both arms: a lexical arm that has never gone empty and
 	// one nobody has searched with look identical otherwise, and the alert in
 	// WL-REQ-261 is about the first of those becoming the second.
@@ -241,8 +223,6 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 	// no-data, on a server whose sweeper has not ticked yet.
 	m.sweeperRuns.WithLabelValues("ok")
 	m.sweeperRuns.WithLabelValues("error")
-	m.docGroomRuns.WithLabelValues("ok")
-	m.docGroomRuns.WithLabelValues("error")
 	m.activityPurgeRuns.WithLabelValues("ok")
 	m.activityPurgeRuns.WithLabelValues("error")
 	return m
@@ -350,31 +330,13 @@ func (m *storeMetrics) sweeperRun(err error) {
 	m.sweeperRuns.WithLabelValues(outcome(err)).Inc()
 }
 
-// docGroomRun records one WL-REQ-170 stale-doc sweep tick by outcome. Like
-// sweeperRun, this is plain operational success/failure.
-func (m *storeMetrics) docGroomRun(err error) {
-	if m == nil {
-		return
-	}
-	m.docGroomRuns.WithLabelValues(outcome(err)).Inc()
-}
-
 // activityPurgeRun records one task-activity purge sweep tick by outcome.
-// Like sweeperRun and docGroomRun, this is plain operational success/failure.
+// Like sweeperRun, this is plain operational success/failure.
 func (m *storeMetrics) activityPurgeRun(err error) {
 	if m == nil {
 		return
 	}
 	m.activityPurgeRuns.WithLabelValues(outcome(err)).Inc()
-}
-
-// emitStaleDocs adds n to worklode_docs_stale_emitted_total, the doc.stale
-// events one sweep tick actually recorded. n <= 0 records nothing.
-func (m *storeMetrics) emitStaleDocs(n int) {
-	if m == nil || n <= 0 {
-		return
-	}
-	m.docsStaleEmitted.Add(float64(n))
 }
 
 // ruleOp records one AddRule, EditRule or AcceptRule call by op and outcome.

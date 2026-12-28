@@ -232,8 +232,8 @@ func TestPlanNeverExecutedWithNoLiveTasks(t *testing.T) {
 }
 
 // TestExecutedPlanStillCounts: a executed plan is a finished accepted plan. Its
-// spec's covered section stays planned, the spec stays executed, and the
-// WL-REQ-170 sweeper does not pick the plan up (final review C2, increment 3).
+// spec's covered section stays planned, the spec stays executed, and
+// neither is listed as unresolved (final review C2, increment 3).
 func TestExecutedPlanStillCounts(t *testing.T) {
 	s := openDocStore(t)
 	spec := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
@@ -264,16 +264,8 @@ func TestExecutedPlanStillCounts(t *testing.T) {
 		}
 	}
 
-	cands, err := s.StaleCandidateDocs(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := candidateByID(cands, plan.ID); ok {
-		t.Errorf("executed plan %d is a stale candidate", plan.ID)
-	}
-	specC, ok := candidateByID(cands, spec.ID)
-	if !ok || !specC.HasExecution {
-		t.Errorf("spec covered by a executed plan: candidate %v, HasExecution %v, want true", ok, specC.HasExecution)
+	if got := docSlugs(mustUnresolved(t, s, "p1", "", 0)); len(got) != 0 {
+		t.Errorf("unresolved = %v, want neither the executed plan nor the spec it covers", got)
 	}
 }
 

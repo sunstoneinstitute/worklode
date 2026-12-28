@@ -24,10 +24,6 @@ type Store struct {
 	dsn     string
 	nowFn   func() time.Time
 	metrics *storeMetrics
-	// docStalenessDays is the instance default staleness threshold
-	// sweepStaleDocs applies (WL-REQ-170) when a document's project sets no
-	// override (projects.doc_staleness_days). WithDocStalenessDays changes it.
-	docStalenessDays int
 	// glossaryProject is the project whose glossary spec is the instance
 	// glossary (WL-REQ-1368); empty means none. WithGlossaryProject sets it.
 	glossaryProject string
@@ -44,7 +40,7 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 	db.SetMaxOpenConns(16)
 	db.SetMaxIdleConns(4)
 	db.SetConnMaxLifetime(30 * time.Minute)
-	st := &Store{db: &meteredDB{DB: db}, dsn: dsn, nowFn: func() time.Time { return time.Now().UTC() }, docStalenessDays: defaultDocStalenessDays}
+	st := &Store{db: &meteredDB{DB: db}, dsn: dsn, nowFn: func() time.Time { return time.Now().UTC() }}
 	for _, o := range opts {
 		o(st)
 	}

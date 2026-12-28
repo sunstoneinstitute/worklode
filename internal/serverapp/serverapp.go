@@ -74,13 +74,6 @@ func Run(ctx context.Context, opts Options) error {
 	reg.MustRegister(collectors.NewGoCollector())
 	reg.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	storeOpts := []store.Option{store.WithMetrics(reg)}
-	if v := os.Getenv("LODE_DOC_STALENESS_DAYS"); v != "" {
-		days, err := strconv.Atoi(v)
-		if err != nil || days < 1 {
-			return fmt.Errorf("LODE_DOC_STALENESS_DAYS: want an integer >= 1, got %q", v)
-		}
-		storeOpts = append(storeOpts, store.WithDocStalenessDays(days))
-	}
 	if opts.GlossaryProject != "" {
 		storeOpts = append(storeOpts, store.WithGlossaryProject(opts.GlossaryProject))
 	}
