@@ -39,8 +39,8 @@ func TestReviewDocumentVerbs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create doc: %v", err)
 	}
-	if _, err := runLode(t, "doc", "set", "reviewers", "bob", "040-reviewed"); err != nil {
-		t.Fatalf("doc set reviewers: %v", err)
+	if _, err := runLode(t, "doc", "reviewers", "add", "bob", "040-reviewed"); err != nil {
+		t.Fatalf("doc reviewers add: %v", err)
 	}
 
 	out, err := runLode(t, "review", "add", "040-reviewed", "--json")

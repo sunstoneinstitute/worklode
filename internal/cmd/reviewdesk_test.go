@@ -139,7 +139,7 @@ func TestReviewDeskExec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.SetDocReviewers(ctx, d.ID, []string{"bob"}); err != nil {
+	if _, _, err := c.SetDocReviewers(ctx, d.ID, model.SetDocReviewersInput{Reviewers: []string{"bob"}}); err != nil {
 		t.Fatal(err)
 	}
 	dr, _, err := c.OpenReview(ctx, model.OpenReviewInput{Doc: d.ID})

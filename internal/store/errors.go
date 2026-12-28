@@ -12,6 +12,9 @@ import (
 var (
 	// ErrNotFound means the requested entity does not exist.
 	ErrNotFound = errors.New("not found")
+	// ErrReviewerLocked refuses removing a reviewer whose approval stands on
+	// the document's current version (WL-RULE-1882).
+	ErrReviewerLocked = errors.New("reviewer has approved the current version")
 	// ErrBadTransition means the requested task state transition is not allowed.
 	ErrBadTransition = errors.New("invalid state transition")
 	// ErrLeased means the task already has an active lease.

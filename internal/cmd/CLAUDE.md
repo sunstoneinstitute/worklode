@@ -54,7 +54,8 @@ tell an adjective from a verb or a view from an action.
   `doc versions`, `doc reviewers`, `secret catalog`, `event subscribers`, `graph quarantines`,
   `project focus`, `project rally`,
   `project crew`, `review guide`. A view never writes; the paired write is `set <field>` (L3),
-  never a `--set` flag on the view — except `project rally`, whose subject is
+  never a `--set` flag on the view. A collection is instead a nested group with
+  `add` and `remove` (`doc reviewers`, `project crew`) — except `project rally`, whose subject is
   assembled with `task block`. WL-REQ-306 tables every noun subcommand in the
   tree, this rule's members included; that table is closed, so a new view is
   added there and in `namerule_test.go` together.

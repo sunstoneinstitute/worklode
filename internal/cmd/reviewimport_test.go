@@ -62,7 +62,7 @@ func TestReviewImportBothPaths(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runLode(t, "doc", "set", "reviewers", "bob", slug); err != nil {
+		if _, err := runLode(t, "doc", "reviewers", "add", "bob", slug); err != nil {
 			t.Fatal(err)
 		}
 		rev, _, err := c.OpenReview(ctx, model.OpenReviewInput{Doc: d.ID})

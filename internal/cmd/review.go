@@ -62,7 +62,7 @@ func newReviewAddCmd() *cobra.Command {
 		Annotations:       remote(),
 		ValidArgsFunction: docRefAt(0),
 		Short:             "Open a review of a document or of a task's change",
-		Long: `Open a review of a document (reviewers from 'lode doc set reviewers') or of a
+		Long: `Open a review of a document (reviewers from 'lode doc reviewers add') or of a
 task's change (reviewers from 'lode task set reviewers').
 
 For a task, --base-ref is the branch head sha, default HEAD of the current

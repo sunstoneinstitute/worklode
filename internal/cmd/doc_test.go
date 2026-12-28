@@ -883,8 +883,11 @@ func TestDocListByOwner(t *testing.T) {
 		t.Fatalf("doc add (alice plan): %v", err)
 	}
 	if _, err := runLode(t, "doc", "add", "--project", "proj", "--kind", "spec",
-		"--slug", "bob-spec", "--owner", "bob", "--file", specFile); err != nil {
+		"--slug", "bob-spec", "--file", specFile); err != nil {
 		t.Fatalf("doc add (bob spec): %v", err)
+	}
+	if _, err := runLode(t, "doc", "set", "owner", "bob", "bob-spec"); err != nil {
+		t.Fatalf("doc set owner: %v", err)
 	}
 
 	out, err := runLode(t, "doc", "list", "--project", "proj", "--owner", "bob", "--json")

@@ -166,7 +166,10 @@ lode doc progress                       # every spec in the project: how much ex
 lode doc progress <spec> --json         # one spec: plans in blockedBy order, each task's stall reason, counts per reason
 lode doc submit <id>
 lode doc accept <id>
-lode doc transfer <ref> --to <actor>    # owner-gated; move ownership to another actor
+lode doc set owner <actor> <ref>        # owner-gated; move one document to another owner
+lode doc transfer --from <actor> --to <actor>  # move every document one actor owns
+lode doc reviewers add <actor>... <ref>  # owner-gated; keeps the reviewers already assigned
+lode doc reviewers remove <actor>... <ref>  # owner-gated; an approved reviewer is locked
 ```
 
 Every command also takes `--json`. Full command-by-command reference,

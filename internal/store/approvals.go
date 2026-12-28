@@ -87,7 +87,7 @@ func RequestDocApproval(tx *sql.Tx, now time.Time, docID int64, version int) err
 		return err
 	}
 	if len(reviewers) == 0 {
-		return fmt.Errorf("%w: doc %d has no assigned reviewers; set them with `lode doc set reviewers` first", ErrInvalidInput, docID)
+		return fmt.Errorf("%w: doc %d has no assigned reviewers; add them with `lode doc reviewers add` first", ErrInvalidInput, docID)
 	}
 	entityID := DocEntityID(docID)
 	revision := strconv.Itoa(version)
@@ -208,18 +208,19 @@ func (s *Store) docReviewersCtx(ctx context.Context, docID int64) ([]string, err
 	return collectRows(rows, fmt.Sprintf("load reviewers for doc %d", docID), scanString)
 }
 
-// SetDocReviewers replaces doc's durable reviewer set wholesale (WL-REQ-170):
-// "who reviews stays a social choice", decided once per change the way a
-// PR's reviewer list is, not accumulated a name at a time — so this is a
-// replace, with no separate add/remove verb. The set is not versioned: it
-// survives an accept/revise cycle, which is what lets a review task minted
-// for a WL-REQ-171 in-place amendment name "the original approvers" (WL-REQ-170) without
-// the caller having to re-assign them.
+// SetDocReviewers changes doc's durable reviewer set (WL-REQ-1658): in.Add
+// and in.Remove leave the other reviewers assigned, and with neither,
+// in.Reviewers replaces the set. The new set is computed under the document
+// row's lock, so concurrent adds and removes cannot drop each other. The set is
+// not versioned: it survives an accept/revise cycle.
 //
-// The current owner or an admin may set it — the same authority
+// Removing a reviewer whose approval stands on the current version is refused
+// with ErrReviewerLocked (WL-RULE-1882).
+//
+// The current owner or an admin may change it — the same authority
 // TransferDocOwner checks — since who reviews a document is the same kind of
 // call as who owns it: the author's, not a role's.
-func SetDocReviewers(tx *sql.Tx, now time.Time, docID int64, actorID string, reviewers []string, eventID int64) error {
+func SetDocReviewers(tx *sql.Tx, now time.Time, docID int64, actorID string, in model.SetDocReviewersInput, eventID int64) error {
 	d, err := lockDoc(tx, docID)
 	if err != nil {
 		return err
@@ -227,7 +228,11 @@ func SetDocReviewers(tx *sql.Tx, now time.Time, docID int64, actorID string, rev
 	if err := checkDocOwnerOrAdmin(tx, docID, d.owner, actorID); err != nil {
 		return err
 	}
-	for _, r := range reviewers {
+	edit := len(in.Add) > 0 || len(in.Remove) > 0
+	if edit && len(in.Reviewers) > 0 {
+		return fmt.Errorf("%w: send reviewers, or add and remove, not both", ErrInvalidInput)
+	}
+	for _, r := range slices.Concat(in.Reviewers, in.Add, in.Remove) {
 		// required_actor (via doc_reviewers.actor_id) is an FK to actors, so
 		// an unknown reviewer would otherwise surface as a constraint
 		// violation — a 500 naming a constraint instead of the name the
@@ -240,13 +245,42 @@ func SetDocReviewers(tx *sql.Tx, now time.Time, docID int64, actorID string, rev
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM doc_reviewers WHERE doc_id = $1`, docID); err != nil {
-		return fmt.Errorf("clear reviewers for doc %d: %w", docID, err)
+	want := in.Reviewers
+	if edit {
+		want = slices.Concat(old, in.Add)
+		for _, r := range in.Remove {
+			if slices.Contains(in.Add, r) {
+				return fmt.Errorf("%w: %s is both added and removed", ErrInvalidInput, r)
+			}
+		}
+		want = slices.DeleteFunc(want, func(r string) bool { return slices.Contains(in.Remove, r) })
 	}
-	for _, r := range reviewers {
-		// A repeated name is the same set, so it is not an error the caller
-		// has to act on -- without DO NOTHING doc_reviewers_pkey fires and
-		// the raw error reaches mapStoreErr's default branch as a 500.
+	for _, r := range old {
+		if slices.Contains(want, r) {
+			continue
+		}
+		// FOR UPDATE waits out a decision in flight on this lane, so it cannot
+		// slip past the lock.
+		var state string
+		err := tx.QueryRow(
+			`SELECT state FROM approvals
+			 WHERE entity_kind = 'doc' AND entity_id = $1 AND subject_revision = $2
+			   AND required_actor = $3
+			 ORDER BY (state = 'approved') DESC LIMIT 1 FOR UPDATE`,
+			DocEntityID(docID), strconv.Itoa(d.version), r).Scan(&state)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("load approval of %s on doc %d: %w", r, docID, err)
+		}
+		if state == "approved" {
+			return fmt.Errorf("%w: %s approved version %d and cannot be removed", ErrReviewerLocked, r, d.version)
+		}
+		if _, err := tx.Exec(`DELETE FROM doc_reviewers WHERE doc_id = $1 AND actor_id = $2`, docID, r); err != nil {
+			return fmt.Errorf("remove reviewer %s from doc %d: %w", r, docID, err)
+		}
+	}
+	for _, r := range want {
+		// DO NOTHING keeps an assigned reviewer's row, and makes a repeated
+		// name the same set rather than a doc_reviewers_pkey 500.
 		if _, err := tx.Exec(
 			`INSERT INTO doc_reviewers (doc_id, actor_id, assigned_at) VALUES ($1, $2, $3)
 			 ON CONFLICT DO NOTHING`,
@@ -254,10 +288,14 @@ func SetDocReviewers(tx *sql.Tx, now time.Time, docID int64, actorID string, rev
 			return fmt.Errorf("assign reviewer %s to doc %d: %w", r, docID, err)
 		}
 	}
+	got, err := docReviewers(tx, docID)
+	if err != nil {
+		return err
+	}
 	return logDocChange(tx, docID, eventID, map[string]string{
 		"field": "reviewers",
 		"old":   strings.Join(old, ","),
-		"new":   strings.Join(reviewers, ","),
+		"new":   strings.Join(got, ","),
 	})
 }
 

@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -630,15 +633,14 @@ func assignDocReviewers(t *testing.T, s *Store, docID int64, reviewers []string)
 	_, _, err := s.RecordDocEvent(t.Context(), "set_reviewers", "cli",
 		fmt.Sprintf("doc-reviewers-%d", docEventSeq.Add(1)), "doc.reviewers_changed", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return SetDocReviewers(tx, taskTestNow, docID, "stig", reviewers, eventID)
+			return SetDocReviewers(tx, taskTestNow, docID, "stig", model.SetDocReviewersInput{Reviewers: reviewers}, eventID)
 		})
 	if err != nil {
 		t.Fatalf("assign reviewers %v to doc %d: %v", reviewers, docID, err)
 	}
 }
 
-// TestSetDocReviewersDedupes: `lode doc set reviewers alice alice` names one
-// reviewer twice. The list is a set, so the repeat collapses instead of
+// TestSetDocReviewersDedupes: a set naming one reviewer twice. The list is a set, so the repeat collapses instead of
 // tripping doc_reviewers_pkey into a 500.
 func TestSetDocReviewersDedupes(t *testing.T) {
 	t.Parallel()
@@ -657,6 +659,83 @@ func TestSetDocReviewersDedupes(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, []string{"stig"}) {
 		t.Errorf("reviewers = %v, want [stig]", got)
+	}
+}
+
+// TestSetDocReviewersConcurrentAdds: adds read the set under the document
+// row's lock, so none drops another's.
+func TestSetDocReviewersConcurrentAdds(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	doc := docForApproval(t, s, "025-concurrent", 27)
+	want := []string{"a1", "a2", "a3", "a4", "a5", "a6"}
+	var wg sync.WaitGroup
+	for _, r := range want {
+		if err := s.CreateActor(t.Context(), r, "human", r, false); err != nil {
+			t.Fatalf("create actor: %v", err)
+		}
+	}
+	for _, r := range want {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, err := s.RecordDocEvent(t.Context(), "set_reviewers", "cli",
+				"doc-reviewers-add-"+r, "doc.reviewers_changed", nil,
+				func(tx *sql.Tx, eventID int64) error {
+					return SetDocReviewers(tx, taskTestNow, doc.ID, "stig",
+						model.SetDocReviewersInput{Add: []string{r}}, eventID)
+				})
+			if err != nil {
+				t.Errorf("add %s: %v", r, err)
+			}
+		}()
+	}
+	wg.Wait()
+	got, err := s.docReviewersCtx(t.Context(), doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("reviewers = %v, want %v", got, want)
+	}
+}
+
+// TestSetDocReviewersApprovedIsLocked: a reviewer whose approval stands on the
+// current version cannot be removed, the set is left as it was, and others can
+// still be removed (WL-RULE-1882).
+func TestSetDocReviewersApprovedIsLocked(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	doc := docForApproval(t, s, "025-locked", 28)
+	for _, r := range []string{"ann", "ben"} {
+		if err := s.CreateActor(t.Context(), r, "human", r, false); err != nil {
+			t.Fatalf("create actor: %v", err)
+		}
+	}
+	assignDocReviewers(t, s, doc.ID, []string{"ann", "ben"})
+	if _, err := s.db.Exec(
+		`INSERT INTO approvals (entity_kind, entity_id, subject_revision, lane, required_actor, resolving_actor, state, created_at, created_by, resolved_at)
+		 VALUES ('doc', $1, $2, 'ann', 'ann', 'ann', 'approved', now(), 'stig', now())`,
+		DocEntityID(doc.ID), strconv.Itoa(doc.Version)); err != nil {
+		t.Fatalf("seed approval: %v", err)
+	}
+	remove := func(r ...string) error {
+		_, _, err := s.RecordDocEvent(t.Context(), "set_reviewers", "cli",
+			fmt.Sprintf("doc-reviewers-%d", docEventSeq.Add(1)), "doc.reviewers_changed", nil,
+			func(tx *sql.Tx, eventID int64) error {
+				return SetDocReviewers(tx, taskTestNow, doc.ID, "stig", model.SetDocReviewersInput{Remove: r}, eventID)
+			})
+		return err
+	}
+	if err := remove("ben", "ann"); !errors.Is(err, ErrReviewerLocked) {
+		t.Fatalf("remove approved reviewer = %v, want ErrReviewerLocked", err)
+	}
+	if got, _ := s.docReviewersCtx(t.Context(), doc.ID); len(got) != 2 {
+		t.Errorf("reviewers after refusal = %v, want both", got)
+	}
+	if err := remove("ben"); err != nil {
+		t.Errorf("remove the other reviewer: %v", err)
 	}
 }
 

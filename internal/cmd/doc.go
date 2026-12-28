@@ -126,7 +126,7 @@ func renumberAnchors(body string) (string, error) {
 
 func newDocAddCmd() *cobra.Command {
 	var scope scopeFlags
-	var kind, slug, owner, file string
+	var kind, slug, file string
 	var number int
 	var updateAnchors bool
 	cmd := &cobra.Command{
@@ -164,7 +164,7 @@ func newDocAddCmd() *cobra.Command {
 			// rather than refusing the create — a human in the cockpit and an
 			// agent working ad hoc both author documents legitimately.
 			d, raw, err := c.CreateDoc(cmd.Context(), model.CreateDocInput{
-				Project: sc.Project, Kind: kind, Number: number, Slug: slug, Body: model.Markdown(body), Owner: owner,
+				Project: sc.Project, Kind: kind, Number: number, Slug: slug, Body: model.Markdown(body),
 				GeneratedByTask: currentTaskID(cmd.Context()),
 			})
 			if err != nil {
@@ -187,7 +187,6 @@ func newDocAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&slug, "slug", "", "document slug (required)")
 	cmd.Flags().IntVar(&number, "number", 0,
 		"corpus number (omit to auto-assign the next free one; an explicit value is a rare reservation)")
-	cmd.Flags().StringVar(&owner, "owner", "", "actor id to own the document (default: yourself)")
 	cmd.Flags().StringVar(&file, "file", "", `markdown source file, optionally opening with a header ("-" for stdin) (required)`)
 	pathFlag(cmd, "file", true)
 	cmd.Flags().BoolVar(&updateAnchors, "update-section-anchors", false,
