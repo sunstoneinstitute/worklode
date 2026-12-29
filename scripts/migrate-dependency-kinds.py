@@ -10,23 +10,30 @@ change is an event, and it is a dry run unless given --apply:
 LODE_SERVER and LODE_TOKEN are the variables the lode CLI reads. Both must be
 set: the script never falls back to the CLI's config file or keychain.
 
-The server must already run WL-1551. An older one does not know the
-buildDependsOn key of a plan's task declarations: it refuses the rename on a
-plan that has minted tasks, and stores it unread on one that has not.
+The server must already run WL-1551 and WL-1787. One without WL-1551 does not
+know the buildDependsOn key of a plan's task declarations: it refuses the rename
+on a plan that has minted tasks, and stores it unread on one that has not. One
+without WL-1787 refuses to change the edges of a settled plan and makes a new
+version of any other plan it drops an edge from.
+
+The ordering of a settled plan (executed, superseded or withdrawn) is deleted
+when none of its tasks is open, because nothing waits for it any more. A settled
+plan with open tasks is handled like any other.
 
 It prints one line per action and a count per action. Rows it cannot move are
 listed and left:
 
-    restate   the plan ordering has no tasks to carry it yet (a draft plan)
-    stuck     the later plan is executed, superseded or withdrawn, and the
-              server refuses to change its edges
+    restate   the plan ordering has no tasks to carry it yet (a draft plan).
+              An architect states it on tasks or rules, then removes the row
+              with lode doc unlink --blocked-by
     conflict  the plan was edited while the script ran, or a declaration
               already has buildDependsOn beside blockedBy
     old key   an accepted plan, which keeps blockedBy until its next edit
 
 A refused request is printed with the server's answer, the old row it was for
 is kept, and the run goes on with the next item. The script exits 1 after a
-refusal or a conflict. Running it again continues from what is stored.
+refusal or a conflict and while any row is left, so also after a dry run that
+found work. Running it again continues from what is stored.
 """
 
 import argparse
@@ -40,7 +47,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# Plan statuses whose edges the server refuses to change.
+# Plan statuses that end a plan.
 SETTLED = ("executed", "superseded", "withdrawn")
 
 NUMBER = r"(?:\d+(?:\.\d+)*[a-z]?\.?[ \t]+)?"
@@ -208,14 +215,25 @@ class Migration:
     def plan_tasks(self, plan_id):
         return get("/api/v1/tasks", plan_doc=plan_id)["tasks"] or []
 
-    def plan_edge(self, plan, edge):
-        to = str(edge["to_doc"] or edge["to_external"])
+    def plan_edge(self, plan, edge, kept):
+        """Move one ordering row. kept holds the refs whose row stays."""
+        to = edge["to_external"] or edge["to_slug"]
         if edge["to_doc"] and edge["to_number"]:
             to = f"{edge['to_key']}-{edge['to_kind'].upper()}-{edge['to_number']}"
         row = f"{plan['ref']} blockedBy {to}"
-        if plan["status"] in SETTLED:
-            self.say("stuck", f"{row} (later plan is {plan['status']}, its edges no longer change)")
+        if to in kept:
+            # The DELETE names its target by ref, and the server takes the row
+            # to a live document before one to a deleted document.
+            self.say("restate", f"{row} (row is to deleted document {edge['to_doc']}, another row names the same ref)")
             return
+        kept.add(to)
+        waiting = self.plan_tasks(plan["id"])
+        if plan["status"] in SETTLED:
+            waiting = [t for t in waiting if not t["closed"]]
+            if not waiting:
+                self.drop_ordering(plan, edge, to, row)
+                kept.discard(to)
+                return
         if not edge["to_doc"]:
             self.say("restate", f"{row} (names no plan on this instance)")
             return
@@ -227,13 +245,16 @@ class Migration:
                 return
             blockers = [t["id"] for t in self.plan_tasks(edge["to_doc"]) if not t["closed"]]
         if blockers:
-            waiting = self.plan_tasks(plan["id"])
             if not waiting:
                 self.say("restate", f"{row} (later plan has no tasks, earlier plan has open ones)")
                 return
             held = [self.build_edges(task["id"], blockers)[0] for task in waiting]
             if any(h != set(blockers) for h in held):
                 return  # reported above; the ordering row still holds the plan
+        self.drop_ordering(plan, edge, to, row)
+        kept.discard(to)
+
+    def drop_ordering(self, plan, edge, to, row):
         self.write("DELETE", f"/api/v1/docs/{plan['id']}/edges", {
             "type": "blockedBy", "from_anchor": edge["from_anchor"],
             "to": to + ("#" + edge["to_anchor"] if edge["to_anchor"] else "")})
@@ -262,15 +283,12 @@ class Migration:
     def move_plan(self, plan_id):
         plan = get(f"/api/v1/docs/{plan_id}")
         ordering = [e for e in plan["edges"] or [] if e["type"] == "blockedBy"]
-        for edge in ordering:
+        kept = set()
+        for edge in sorted(ordering, key=lambda e: bool(e.get("to_deleted"))):
             with self.reporting():
-                self.plan_edge(plan, edge)
-        if plan["status"] not in ("draft", "stale", "accepted"):
-            return
-        if ordering and self.apply:
-            # Dropping an edge moves the plan to its next version.
-            plan = get(f"/api/v1/docs/{plan_id}")
-        self.plan_key(plan)
+                self.plan_edge(plan, edge, kept)
+        if plan["status"] in ("draft", "stale", "accepted"):
+            self.plan_key(plan)
 
     def run(self):
         with self.reporting():
@@ -280,7 +298,8 @@ class Migration:
             self.plans()
         total = ", ".join(f"{n} {action}" for action, n in sorted(self.counts.items()))
         print(("applied: " if self.apply else "dry run: ") + (total or "nothing to do"))
-        return 1 if self.counts["refused"] or self.counts["conflict"] else 0
+        left = ["refused", "conflict", "restate"] + ([] if self.apply else ["delete", "rename"])
+        return 1 if any(self.counts[action] for action in left) else 0
 
 
 def main(argv=None):

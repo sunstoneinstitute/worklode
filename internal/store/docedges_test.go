@@ -1491,3 +1491,176 @@ func TestLintDocsRuleFragment(t *testing.T) {
 		t.Errorf("plan findings = %v, want %v", got, want)
 	}
 }
+
+// TestUnlinkRetiredEdgeInAnyState: a requires or blockedBy edge is removed from
+// a document in every status, deleted or not, with no new version, no candidate
+// and no status change, and the log names the edge (WL-REQ-1907).
+func TestUnlinkRetiredEdgeInAnyState(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	target := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "plan", Slug: "target", Body: "# Target\n", CreatedBy: "stig"})
+	number := 100
+	for _, c := range []struct {
+		kind, typ string
+		statuses  []string
+	}{
+		{"spec", "requires", []string{"draft", "accepted", "superseded", "withdrawn"}},
+		{"plan", "requires", []string{"draft", "accepted", "stale", "executed", "superseded", "withdrawn"}},
+		{"plan", "blockedBy", []string{"draft", "accepted", "stale", "executed", "superseded", "withdrawn"}},
+	} {
+		for _, status := range c.statuses {
+			for _, deleted := range []bool{false, true} {
+				number++
+				name := fmt.Sprintf("%s-%s-%s-%v", c.kind, strings.ToLower(c.typ), status, deleted)
+				doc := mustCreateDoc(t, s, DocInput{
+					Project: "p1", Kind: c.kind, Number: number, Slug: name, Body: "# Doc\n", CreatedBy: "stig",
+				})
+				edge := model.DocEdgeInput{Type: c.typ, To: "target"}
+				if err := linkDocEdge(t, s, doc.ID, edge); err != nil {
+					t.Fatalf("%s: link: %v", name, err)
+				}
+				setDocStatus(t, s, doc.ID, status)
+				if deleted {
+					if err := deleteDoc(t, s, doc.ID, "stig", "test"); err != nil {
+						t.Fatalf("%s: delete: %v", name, err)
+					}
+				}
+				before, err := s.GetDoc(t.Context(), doc.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := unlinkDocEdge(t, s, doc.ID, edge); err != nil {
+					t.Errorf("%s: unlink: %v", name, err)
+					continue
+				}
+				after, err := s.GetDoc(t.Context(), doc.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(after, before) {
+					t.Errorf("%s: doc = %+v, want it unchanged %+v", name, after, before)
+				}
+				if edges := docEdges(t, s, doc.ID); len(edges) != 0 {
+					t.Errorf("%s: edges = %+v, want none", name, edges)
+				}
+				if _, err := s.GetDocRevision(t.Context(), doc.ID); !errors.Is(err, ErrNotFound) {
+					t.Errorf("%s: revision = %v, want none opened", name, err)
+				}
+				var logged bool
+				if err := s.db.QueryRowContext(t.Context(),
+					`SELECT EXISTS (SELECT 1 FROM state_log l JOIN events e ON e.id = l.event_id
+					  WHERE e.type = 'doc.edge_unlinked' AND l.entity_id = $1
+					    AND l.change->>'removed' = $2 AND l.change->>'to' = 'target' AND l.change->>'to_doc' = $3)`,
+					strconv.FormatInt(doc.ID, 10), c.typ, strconv.FormatInt(target.ID, 10)).Scan(&logged); err != nil {
+					t.Fatal(err)
+				}
+				if !logged {
+					t.Errorf("%s: no log entry names the removed edge", name)
+				}
+				if err := unlinkDocEdge(t, s, doc.ID, edge); !errors.Is(err, ErrNotFound) {
+					t.Errorf("%s: second unlink = %v, want ErrNotFound", name, err)
+				}
+			}
+		}
+	}
+}
+
+// TestUnlinkOtherEdgesKeepTheGuard: the any-state removal covers the retired
+// types only, and adding one of those is still refused (WL-REQ-1907).
+func TestUnlinkOtherEdgesKeepTheGuard(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	mustAcceptedSpec(t, s, "025-documents-in-the-backbone")
+	plan := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "plan", Slug: "a-plan", Body: "# Plan\n", CreatedBy: "stig"})
+	covers := model.DocEdgeInput{Type: "covers", To: "025-documents-in-the-backbone#sec-1"}
+	derived := model.DocEdgeInput{Type: "wasDerivedFrom", To: "025-documents-in-the-backbone"}
+	for _, e := range []model.DocEdgeInput{covers, derived} {
+		if err := linkDocEdge(t, s, plan.ID, e); err != nil {
+			t.Fatalf("link %s: %v", e.Type, err)
+		}
+	}
+	setDocStatus(t, s, plan.ID, "executed")
+	before := docEdges(t, s, plan.ID)
+	for _, e := range []model.DocEdgeInput{covers, derived} {
+		if err := unlinkDocEdge(t, s, plan.ID, e); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("unlink %s on an executed plan = %v, want ErrInvalidInput", e.Type, err)
+		}
+	}
+	if err := linkDocEdge(t, s, plan.ID, model.DocEdgeInput{Type: "requires", To: derived.To}); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("link requires on an executed plan = %v, want ErrInvalidInput", err)
+	}
+	if after := docEdges(t, s, plan.ID); !reflect.DeepEqual(after, before) {
+		t.Errorf("edges = %+v, want %+v", after, before)
+	}
+}
+
+// TestUnlinkRetiredEdgeInOpenCandidate: the edge leaves an already open
+// candidate too, so accepting it does not bring the row back (WL-REQ-1907).
+func TestUnlinkRetiredEdgeInOpenCandidate(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	for i, slug := range []string{"026-live", "027-proposed"} {
+		mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Number: 26 + i, Slug: slug, Body: specBody, CreatedBy: "stig"})
+	}
+	doc := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Number: 25, Slug: "025-x", Body: "# Doc\n", CreatedBy: "stig"})
+	if err := linkDocEdge(t, s, doc.ID, model.DocEdgeInput{Type: "requires", To: "026-live"}); err != nil {
+		t.Fatal(err)
+	}
+	setDocStatus(t, s, doc.ID, "accepted")
+	if err := linkDocEdge(t, s, doc.ID, model.DocEdgeInput{Type: "requires", To: "027-proposed"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{"026-live", "027-proposed"} {
+		if err := unlinkDocEdge(t, s, doc.ID, model.DocEdgeInput{Type: "requires", To: to}); err != nil {
+			t.Errorf("unlink %s: %v", to, err)
+		}
+	}
+	rev, err := s.GetDocRevision(t.Context(), doc.ID)
+	if err != nil {
+		t.Fatalf("the open candidate is gone: %v", err)
+	}
+	if live := docEdges(t, s, doc.ID); len(live) != 0 || len(rev.Edges) != 0 {
+		t.Errorf("live = %+v, candidate = %+v; want both empty", live, rev.Edges)
+	}
+}
+
+// TestUnlinkRetiredEdgeMatchesTheStoredRow: a row whose reference does not
+// resolve to its target any more is still removable: one to a deleted document
+// whose slug a live one took, and an unresolved one (WL-REQ-1907).
+func TestUnlinkRetiredEdgeMatchesTheStoredRow(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	doc := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Number: 25, Slug: "025-x", Body: "# Doc\n", CreatedBy: "stig"})
+	taken := model.DocEdgeInput{Type: "requires", To: "026-taken#sec-1"}
+	target := func() int64 {
+		d := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Number: 26, Slug: "026-taken", Body: specBody, CreatedBy: "stig"})
+		if err := linkDocEdge(t, s, doc.ID, taken); err != nil {
+			t.Fatal(err)
+		}
+		return d.ID
+	}
+	old := target()
+	if err := deleteDoc(t, s, old, "stig", "test"); err != nil {
+		t.Fatal(err)
+	}
+	target()
+	external := model.DocEdgeInput{Type: "requires", To: "docs/nowhere.md#sec-9"}
+	if err := linkDocEdge(t, s, doc.ID, external); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := unlinkDocEdge(t, s, doc.ID, taken); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(docEdges(t, s, doc.ID), func(e model.DocEdge) bool { return e.ToDoc == old }) {
+		t.Error("the first unlink took the row to the deleted document, want the live one first")
+	}
+	for _, e := range []model.DocEdgeInput{taken, external} {
+		if err := unlinkDocEdge(t, s, doc.ID, e); err != nil {
+			t.Errorf("unlink %s: %v", e.To, err)
+		}
+	}
+	if left := docEdges(t, s, doc.ID); len(left) != 0 {
+		t.Errorf("edges = %+v, want none", left)
+	}
+}

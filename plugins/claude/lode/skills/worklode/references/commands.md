@@ -96,7 +96,7 @@ Flags: --from, --to
 - `lode doc transfer` — Move every document one actor owns to another
   Flags: --from, --project, --repo, --to
 - `lode doc undelete` — Restore a deleted document, clearing its tombstone
-- `lode doc unlink` — Remove an edge from a document, routed as lode doc link routes it
+- `lode doc unlink` — Remove an edge from a document, routed as lode doc link routes it (--blocked-by and --requires: from a document in any state)
   Flags: --blocked-by, --covers, --defers, --derived-from, --from-anchor, --owner, --requires
 - `lode doc versions` — List a document's version history
 - `lode doc withdraw` — Withdraw an accepted or stale document that will not be executed

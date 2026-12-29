@@ -886,7 +886,8 @@ func (s *server) replaceDocEdges(w http.ResponseWriter, r *http.Request) {
 // linkDocEdge handles POST /api/v1/docs/{id}/edges and unlinkDocEdge DELETE:
 // add or remove one edge (WL-REQ-164). The store routes the write: a
 // plan's next version, a draft's live set, or an accepted document's
-// candidate revision.
+// candidate revision. A blockedBy or requires edge is removed from a document
+// in any state (WL-REQ-1907).
 func (s *server) linkDocEdge(w http.ResponseWriter, r *http.Request) {
 	s.changeDocEdge(w, r, "doc.edge_linked", store.LinkDocEdge)
 }

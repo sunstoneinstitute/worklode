@@ -126,6 +126,41 @@ func TestDocEditRefusesHeader(t *testing.T) {
 	}
 }
 
+// TestDocUnlinkOnDeletedDoc: unlinking a requires edge reaches a deleted
+// document by its slug, through the CLI and the API (WL-REQ-1907).
+func TestDocUnlinkOnDeletedDoc(t *testing.T) {
+	_, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	ctx := context.Background()
+	var ids []int64
+	for i, slug := range []string{"my-spec", "other-spec"} {
+		d, _, err := c.CreateDoc(ctx, model.CreateDocInput{
+			Project: "proj", Kind: "spec", Number: i + 1, Slug: slug, Body: docTestBody,
+		})
+		if err != nil {
+			t.Fatalf("create %s: %v", slug, err)
+		}
+		ids = append(ids, d.ID)
+	}
+	for _, args := range [][]string{
+		{"doc", "link", "my-spec", "--requires", "other-spec"},
+		{"doc", "delete", "my-spec", "--justification", "test"},
+		{"doc", "delete", "other-spec", "--justification", "test"},
+		{"doc", "unlink", "my-spec", "--requires", "other-spec"},
+	} {
+		if out, err := runLode(t, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	d, _, err := c.GetDoc(ctx, ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Edges) != 0 || d.Tombstone == nil {
+		t.Errorf("edges = %+v, tombstone = %v; want no edges on a document still deleted", d.Edges, d.Tombstone)
+	}
+}
+
 // TestDocLinkFlags: lode doc link and unlink take exactly one relation flag,
 // write the edge the server routes, and lode doc edit --title sets the title.
 func TestDocLinkFlags(t *testing.T) {

@@ -892,7 +892,7 @@ func newDocLinkCmd() *cobra.Command {
 }
 
 func newDocUnlinkCmd() *cobra.Command {
-	return newDocEdgeCmd("unlink <ref>", "Remove an edge from a document, routed as lode doc link routes it",
+	return newDocEdgeCmd("unlink <ref>", "Remove an edge from a document, routed as lode doc link routes it (--blocked-by and --requires: from a document in any state)",
 		(*cli.Client).UnlinkDocEdge)
 }
 

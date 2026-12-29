@@ -54,7 +54,8 @@ func LinkDocEdge(tx *sql.Tx, now time.Time, docID int64, in model.DocEdgeInput, 
 }
 
 // UnlinkDocEdge removes one edge from document docID, routed exactly as
-// LinkDocEdge routes. An edge the target set does not hold is ErrNotFound.
+// LinkDocEdge routes, except that a retired type goes through
+// unlinkRetiredEdge. An edge the target set does not hold is ErrNotFound.
 func UnlinkDocEdge(tx *sql.Tx, now time.Time, docID int64, in model.DocEdgeInput, actor string, eventID int64) error {
 	return changeDocEdge(tx, now, docID, in, actor, eventID, false)
 }
@@ -67,6 +68,9 @@ func changeDocEdge(tx *sql.Tx, now time.Time, docID int64, in model.DocEdgeInput
 	d, err := lockDoc(tx, docID)
 	if err != nil {
 		return err
+	}
+	if !link && slices.Contains(retiredDocEdges, e.typ) {
+		return unlinkRetiredEdge(tx, now, docID, d.project, e, actor, eventID)
 	}
 	candidate := false
 	switch {
@@ -116,6 +120,69 @@ func changeDocEdge(tx *sql.Tx, now time.Time, docID int64, in model.DocEdgeInput
 	return logDocChange(tx, docID, eventID, map[string]string{"field": "edges"})
 }
 
+// retiredDocEdges are the types whose rows can be removed from a document in
+// any state, until the types are dropped (WL-REQ-1907).
+var retiredDocEdges = []string{"blockedBy", "requires"}
+
+// unlinkRetiredEdge removes the edge e names from docID's live set and from an
+// open candidate, which would bring it back when accepted. It moves no version,
+// opens no candidate and leaves the status alone, whatever state the document
+// is in (WL-REQ-1907).
+//
+// It matches stored rows, not what the reference resolves to now: a row may be
+// unresolved, or run to a deleted document whose ref a live one has taken. The
+// row e resolves to wins, then an unresolved one, then a live target.
+func unlinkRetiredEdge(tx *sql.Tx, now time.Time, docID int64, project string, e docEdgeRef, actor string, eventID int64) error {
+	base, fragment := designdoc.SplitFragment(e.ref)
+	resolvedDoc, _, err := resolveDocRef(tx, project, base)
+	if err != nil {
+		return err
+	}
+	name := strings.TrimSuffix(path.Base(base), ".md")
+	row := docEdgeRow{fromAnchor: e.fromAnchor, typ: e.typ}
+	err = tx.QueryRow(
+		`SELECT coalesce(e.to_doc,0), coalesce(e.to_anchor,''), coalesce(e.to_external,'')
+		   FROM (SELECT from_doc, from_anchor, type, to_doc, to_anchor, to_external FROM doc_edges
+		         UNION SELECT doc_id, from_anchor, type, to_doc, to_anchor, to_external FROM doc_revision_edges) e
+		   LEFT JOIN docs d ON d.id = e.to_doc
+		   LEFT JOIN projects p ON p.id = d.project_id
+		  WHERE e.from_doc = $1 AND coalesce(e.from_anchor,'') = $2 AND e.type = $3
+		    AND (e.to_external = $4
+		         OR (coalesce(e.to_anchor,'') = $5
+		             AND (e.to_doc = $6 OR d.slug = $7 OR `+docRefSQL("p", "d")+` = $7)))
+		  ORDER BY e.to_doc IS NOT DISTINCT FROM $6 DESC, e.to_doc IS NOT NULL,
+		           d.deleted_at IS NOT NULL, e.to_doc
+		  LIMIT 1`,
+		docID, e.fromAnchor, e.typ, e.ref, fragment, resolvedDoc, name,
+	).Scan(&row.toDoc, &row.toAnchor, &row.toExternal)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("doc %d has no %s edge to %q: %w", docID, e.typ, e.ref, ErrNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("find %s edge of doc %d to %q: %w", e.typ, docID, e.ref, err)
+	}
+	if row.toDoc != 0 && row.fromAnchor == "" && row.toAnchor == "" {
+		// A whole-document edge is the shape a classifier writes (WL-REQ-1858).
+		if err := RepairClassifications(tx, now, "doc", strconv.FormatInt(docID, 10),
+			"doc", strconv.FormatInt(row.toDoc, 10), e.typ, true, actor, eventID); err != nil {
+			return err
+		}
+	}
+	for _, candidate := range []bool{false, true} {
+		if _, err := deleteEdgeRow(tx, docID, row, candidate); err != nil {
+			return err
+		}
+	}
+	change := map[string]string{"field": "edges", "removed": e.typ, "to": e.ref}
+	if row.fromAnchor != "" {
+		change["from_anchor"] = row.fromAnchor
+	}
+	if row.toDoc != 0 {
+		change["to_doc"] = strconv.FormatInt(row.toDoc, 10)
+	}
+	return logDocChange(tx, docID, eventID, change)
+}
+
 // edgeRefFromInput checks one caller-named edge and turns it into the
 // docEdgeRef a header entry would have produced. The type must be a declared
 // doc_edges type with a writer; an inverse spelling is refused naming the
@@ -161,21 +228,9 @@ func deleteEdgeRef(tx *sql.Tx, docID int64, kind, project string, e docEdgeRef, 
 	if err != nil {
 		return err
 	}
-	table, from := "doc_edges", "from_doc"
-	if candidate {
-		table, from = "doc_revision_edges", "doc_id"
-	}
 	var n int64
 	for _, row := range rows {
-		res, err := tx.Exec(
-			`DELETE FROM `+table+` WHERE `+from+` = $1 AND coalesce(from_anchor,'') = $2 AND type = $3
-			    AND coalesce(to_doc,0) = $4 AND coalesce(to_rule,0) = $5
-			    AND coalesce(to_anchor,'') = $6 AND coalesce(to_external,'') = $7`,
-			docID, row.fromAnchor, row.typ, row.toDoc, row.toRule, row.toAnchor, row.toExternal)
-		if err != nil {
-			return fmt.Errorf("unlink %s edge of doc %d to %q: %w", e.typ, docID, e.ref, err)
-		}
-		k, err := res.RowsAffected()
+		k, err := deleteEdgeRow(tx, docID, row, candidate)
 		if err != nil {
 			return err
 		}
@@ -185,6 +240,24 @@ func deleteEdgeRef(tx *sql.Tx, docID int64, kind, project string, e docEdgeRef, 
 		return fmt.Errorf("doc %d has no %s edge to %q: %w", docID, e.typ, e.ref, ErrNotFound)
 	}
 	return nil
+}
+
+// deleteEdgeRow deletes one resolved row from docID's live or candidate edge
+// set and returns how many rows went.
+func deleteEdgeRow(tx *sql.Tx, docID int64, row docEdgeRow, candidate bool) (int64, error) {
+	table, from := "doc_edges", "from_doc"
+	if candidate {
+		table, from = "doc_revision_edges", "doc_id"
+	}
+	res, err := tx.Exec(
+		`DELETE FROM `+table+` WHERE `+from+` = $1 AND coalesce(from_anchor,'') = $2 AND type = $3
+		    AND coalesce(to_doc,0) = $4 AND coalesce(to_rule,0) = $5
+		    AND coalesce(to_anchor,'') = $6 AND coalesce(to_external,'') = $7`,
+		docID, row.fromAnchor, row.typ, row.toDoc, row.toRule, row.toAnchor, row.toExternal)
+	if err != nil {
+		return 0, fmt.Errorf("unlink %s edge of doc %d: %w", row.typ, docID, err)
+	}
+	return res.RowsAffected()
 }
 
 // docEdgeRef is one frontmatter reference before resolution. ref is verbatim,
