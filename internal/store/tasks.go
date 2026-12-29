@@ -1546,8 +1546,9 @@ func buildSatisfied(alias string) string {
 //   - It has merged and has a landed commit. Without one nothing says whether
 //     its work is deployed. A task with live children skips this test, because
 //     its state and its work are theirs (WL-REQ-90).
-//   - None of its pull requests is open, and each repo where one merged has a
-//     landed commit: the merge can be recorded before the push that lands it.
+//   - None of its pull requests is open, and each merged one is on main: the
+//     merge can be recorded before the push that lands it. One merged into
+//     another branch holds the edge. One whose commits a reopen cleared does not.
 //   - In every other repo its work landed in, the confirmed frontier covers it
 //     in the environment merging into repo deploys to.
 //
@@ -1585,10 +1586,12 @@ func deploySatisfied(alias, repo string) string {
 	                OR NOT EXISTS (` + landed + ` WHERE dtc.task_id = dw.id)))
 	          OR EXISTS (SELECT 1 FROM github_pull_requests dpr
 	                      WHERE dpr.task_id = dw.id AND dpr.state = 'open')
-	          OR EXISTS (SELECT 1 FROM task_commits dpc
-	                      WHERE dpc.task_id = dw.id AND dpc.source = 'pr'
-	                        AND NOT EXISTS (` + landed + `
-	                                         WHERE dtc.task_id = dw.id AND dtc.repo = dpc.repo))
+	          OR EXISTS (SELECT 1 FROM github_pull_requests dpr
+	                      JOIN task_commits dpc ON dpc.task_id = dpr.task_id AND dpc.repo = dpr.repo
+	                                           AND dpc.sha = COALESCE(dpr.merge_sha, dpr.head_sha)
+	                      WHERE dpr.task_id = dw.id AND dpr.state = 'merged'
+	                        AND NOT EXISTS (SELECT 1 FROM main_commits dmc
+	                                         WHERE dmc.repo = dpc.repo AND dmc.sha = dpc.sha))
 	          OR EXISTS (` + landed + `
 	                     JOIN env_deploys ded ON ded.repo = dtc.repo
 	                     WHERE dtc.task_id = dw.id

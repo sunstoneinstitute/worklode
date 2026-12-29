@@ -641,11 +641,12 @@ func TestDeploySatisfied(t *testing.T) {
 		repo    string // default app
 		state   string // default merged
 		landed  []string
-		prs     []string // "repo state"
+		prs     []string // "repo state", merged as sha-b; "repo merged unlanded" or "repo merged reopened" as a commit not on main
+		pushed  []string // repos with a branch push that never landed
 		deploys []string
 		want    bool
 	}{
-		{name: "same repo, in review", state: "in_review", want: false},
+		{name: "same repo, in review", state: "in_review", landed: []string{app}, want: false},
 		{name: "same repo, merged", landed: []string{app}, deploys: []string{app + " dev old"}, want: true},
 		{name: "other repo, not deployed", landed: []string{infra}, deploys: []string{app + " dev", infra + " dev old"}, want: false},
 		{name: "other repo, deployed to dev", landed: []string{infra}, deploys: []string{app + " dev", app + " prod", infra + " dev", infra + " prod old"}, want: true},
@@ -661,7 +662,10 @@ func TestDeploySatisfied(t *testing.T) {
 		{name: "merged, no landed commit", want: false},
 		{name: "landed in one repo, open in the other", landed: []string{app}, prs: []string{app + " merged", infra + " open"}, want: false},
 		{name: "landed in one repo, closed in the other", landed: []string{app}, prs: []string{app + " merged", infra + " closed"}, want: true},
-		{name: "landed in one repo, merge not on main in the other", landed: []string{app}, prs: []string{app + " merged", infra + " merged"}, want: false},
+		{name: "landed in one repo, merge not on main in the other", landed: []string{app}, prs: []string{app + " merged", infra + " merged unlanded"}, want: false},
+		{name: "second pull request in the repo not on main", landed: []string{infra}, prs: []string{infra + " merged", infra + " merged unlanded"}, deploys: []string{app + " dev", infra + " dev"}, want: false},
+		{name: "old pull request voided by a reopen", landed: []string{app}, prs: []string{app + " merged", infra + " merged reopened"}, want: true},
+		{name: "unlanded branch push in the other", landed: []string{app}, pushed: []string{infra}, deploys: []string{app + " dev", infra + " dev old"}, want: true},
 		{name: "landed in both, other deployed", landed: []string{app, infra}, prs: []string{app + " merged", infra + " merged"}, deploys: []string{app + " dev", infra + " dev"}, want: true},
 		{name: "completed", state: "completed", landed: []string{infra}, deploys: []string{infra + " dev old"}, want: true},
 		{name: "abandoned", state: "abandoned", landed: []string{infra}, deploys: []string{infra + " dev old"}, want: true},
@@ -691,14 +695,23 @@ func TestDeploySatisfied(t *testing.T) {
 					}
 				}
 				for i, p := range tc.prs {
-					f := strings.Fields(p)
-					if _, _, err := UpsertPR(tx, PullRequest{Repo: f[0], Number: int64(i + 1), State: f[1], HeadRef: b.ID + "-x"}, ""); err != nil {
+					f := append(strings.Fields(p), "")
+					sha := "sha-b"
+					if f[2] != "" {
+						sha = "sha-pr"
+					}
+					if _, _, err := UpsertPR(tx, PullRequest{Repo: f[0], Number: int64(i + 1), State: f[1], HeadRef: b.ID + "-x", MergeSHA: &sha}, ""); err != nil {
 						return err
 					}
-					if f[1] == "merged" {
-						if err := InsertTaskCommit(tx, TaskCommit{TaskID: b.ID, Repo: f[0], SHA: "sha-pr", Source: "pr", SeenAt: taskTestNow}); err != nil {
+					if f[1] == "merged" && f[2] != "reopened" {
+						if err := InsertTaskCommit(tx, TaskCommit{TaskID: b.ID, Repo: f[0], SHA: sha, Source: "pr", SeenAt: taskTestNow}); err != nil {
 							return err
 						}
+					}
+				}
+				for _, repo := range tc.pushed {
+					if err := InsertTaskCommit(tx, TaskCommit{TaskID: b.ID, Repo: repo, SHA: "sha-wip", Source: "branch_push", SeenAt: taskTestNow}); err != nil {
+						return err
 					}
 				}
 				for _, d := range tc.deploys {
@@ -806,6 +819,19 @@ func TestDeploySatisfiedChildren(t *testing.T) {
 	mid := mk(top.ID, "ready", "")
 	mk(mid.ID, "merged", "sha-new")
 	check("grandchild undeployed", top.ID, "merged", false)
+	// Set directly: the roll-up would move a completed task with a merged child.
+	setState := func(id, state string) {
+		t.Helper()
+		if _, err := s.db.Exec(`UPDATE tasks SET state = $2 WHERE id = $1`, id, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setState(mid.ID, "completed")
+	check("undeployed grandchild under a completed child", top.ID, "merged", true)
+	setState(mid.ID, "merged")
+	setState(top.ID, "completed")
+	check("completed parent, undeployed grandchild", top.ID, "completed", true)
+	setState(top.ID, "merged")
 
 	dead := mk("", "ready", "")
 	mk(dead.ID, "merged", "sha-old")
