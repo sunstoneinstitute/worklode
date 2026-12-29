@@ -146,9 +146,15 @@ func checkHierarchy(tx *sql.Tx, child, parent string, project map[string]string)
 			child, project[child], parent, project[parent], ErrInvalidInput)
 	}
 
-	var parentKind string
-	if err := tx.QueryRow(`SELECT kind FROM tasks WHERE id = $1`, parent).Scan(&parentKind); err != nil {
-		return fmt.Errorf("parent kind of %s: %w", parent, err)
+	var parentKind, parentState string
+	if err := tx.QueryRow(`SELECT kind, state FROM tasks WHERE id = $1`, parent).Scan(&parentKind, &parentState); err != nil {
+		return fmt.Errorf("parent kind and state of %s: %w", parent, err)
+	}
+	// A child here would deadlock the pair: the roll-up cannot move the parent
+	// out of a forbidden state, so the child could never close (WL-REQ-90).
+	if containerForbiddenStates[parentState] {
+		return fmt.Errorf("task %s is in state %s and cannot take children; use --follow-up-to for work spun out of it: %w",
+			parent, parentState, ErrBadTransition)
 	}
 	policy, err := taskKindPolicy(parentKind)
 	if err != nil {
