@@ -294,6 +294,47 @@ func TestDerivedDependenciesParentLoop(t *testing.T) {
 	}
 }
 
+// TestDerivedDependenciesNewDependencyLoop: a dependency added after the
+// derived edge can close a loop through a parent, which AddEdge does not
+// refuse. The derived edge gives way, also when a rally's members close the
+// loop (WL-REQ-1901).
+func TestDerivedDependenciesNewDependencyLoop(t *testing.T) {
+	for _, tc := range []struct{ typ, source string }{
+		{"buildDependsOn", "manual"}, {"specDependsOn", "manual"}, {"deployDependsOn", "manual"},
+		{"buildDependsOn", "plan"}, {"deployDependsOn", "plan"},
+	} {
+		t.Run(tc.typ+" "+tc.source, func(t *testing.T) {
+			f := newDerivedFixture(t)
+			parent, T, u := f.task("parent"), f.task("t", 1), f.task("u", 3)
+			f.edge(T, parent, "childOf")
+			f.link()
+			f.wantEdges(T + ">" + u + " derived")
+			f.tx(func(tx *sql.Tx) error {
+				return AddEdge(tx, taskTestNow, u, parent, tc.typ, tc.source, txEventID(t, tx))
+			})
+			if tc.typ == "buildDependsOn" {
+				f.wantEdges(u + ">" + parent + " " + tc.source)
+			} else {
+				f.wantEdges()
+			}
+		})
+	}
+	t.Run("rally members", func(t *testing.T) {
+		f := newDerivedFixture(t)
+		parent, T, u := f.task("parent"), f.task("t", 1), f.task("u", 3)
+		rally := createTask(t, f.s, taskTestNow, TaskInput{ProjectID: "p1", Title: "r", Body: "b", Priority: "medium", Kind: ns.TaskKindRally, CreatedBy: "stig"}).ID
+		f.edge(rally, parent, "childOf")
+		f.edge(u, parent, "buildDependsOn")
+		f.link()
+		f.wantEdges(T+">"+u+" derived", u+">"+parent+" manual")
+		f.tx(func(tx *sql.Tx) error {
+			_, err := AddRallyMembers(tx, taskTestNow, rally, []string{T}, txEventID(t, tx))
+			return err
+		})
+		f.wantEdges(u+">"+parent+" manual", rally+">"+T+" manual")
+	})
+}
+
 // TestDerivedDependenciesSkipRally: a rally's edges are its members, so none
 // is derived at either end (WL-REQ-1901).
 func TestDerivedDependenciesSkipRally(t *testing.T) {

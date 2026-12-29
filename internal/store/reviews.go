@@ -173,7 +173,8 @@ func openTaskReview(tx *sql.Tx, now time.Time, in model.OpenReviewInput, actorID
 			map[string]string{"field": "assignee", "old": "", "new": r}); err != nil {
 			return nil, err
 		}
-		if err := AddEdge(tx, ts, in.Task, rt.ID, "buildDependsOn", "manual", eventID); err != nil {
+		// insertEdge: a fresh review task waits for nothing, so it closes no loop.
+		if err := insertEdge(tx, ts, in.Task, rt.ID, "buildDependsOn", "manual", eventID); err != nil {
 			return nil, err
 		}
 	}

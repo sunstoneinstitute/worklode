@@ -117,7 +117,7 @@ func acceptPlanDoc(tx *sql.Tx, now time.Time, id int64, d lockedDoc, actorID str
 			nums []int
 		}{{"specDependsOn", def.SpecDependsOn}, {"buildDependsOn", def.BuildDependsOn}} {
 			for _, blocker := range dep.nums {
-				if err := AddEdge(tx, now, taskID[def.Number], taskID[blocker], dep.typ, "plan", eventID); err != nil {
+				if err := insertEdge(tx, now, taskID[def.Number], taskID[blocker], dep.typ, "plan", eventID); err != nil {
 					return nil, nil, fmt.Errorf(
 						"wire %s edge task %d -> %d of plan %d: %w", dep.typ, def.Number, blocker, id, err)
 				}

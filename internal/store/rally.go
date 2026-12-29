@@ -240,12 +240,17 @@ func AddRallyMembers(tx *sql.Tx, now time.Time, rallyID string, taskIDs []string
 			continue
 		}
 		seen[id] = true
-		if err := AddEdge(tx, now, rallyID, id, "buildDependsOn", "manual", eventID); err != nil {
+		if err := insertEdge(tx, now, rallyID, id, "buildDependsOn", "manual", eventID); err != nil {
 			return added, err
 		}
 		added++
 	}
-	return added, nil
+	if added == 0 {
+		return 0, nil
+	}
+	// Once for all members: a rally with a parent can close a loop.
+	_, _, err = RecomputeDerivedDependencies(tx, now, eventID)
+	return added, err
 }
 
 // AcceptDecisionTitle is the title of the decision task WL-REQ-1337 mints for a

@@ -1149,9 +1149,24 @@ var edgeSources = ns.Set([]string{"manual", "plan", "derived"})
 // partial unique indexes: both are cross-project by design and nothing walks
 // either transitively. A missing endpoint returns ErrNotFound. Appends a
 // state_log row for both endpoints, attributed to eventID, so a cross-project
-// edge dirties both projects. A childOf edge recomputes the derived
-// dependencies (WL-REQ-1901).
+// edge dirties both projects.
+//
+// A childOf edge and a manual or plan dependency recompute the derived
+// dependencies: the new wait can put a derived edge on a loop (WL-REQ-1901).
 func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string, eventID int64) error {
+	if err := insertEdge(tx, now, fromTask, toTask, typ, source, eventID); err != nil {
+		return err
+	}
+	if typ != "childOf" && (!ns.IsDependency(typ) || source == "derived") {
+		return nil
+	}
+	_, _, err := RecomputeDerivedDependencies(tx, now, eventID)
+	return err
+}
+
+// insertEdge is AddEdge without the recompute, for a caller that recomputes once
+// after its last edge or whose edges cannot close a loop.
+func insertEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string, eventID int64) error {
 	if !storedTaskEdgeTypes[typ] {
 		return fmt.Errorf("unknown edge type %q: %w", typ, ErrInvalidInput)
 	}
@@ -1231,15 +1246,7 @@ func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string, ev
 		}
 		return fmt.Errorf("insert edge %s %s %s: %w", fromTask, typ, toTask, err)
 	}
-	if err := logTaskEdge(tx, "add", Edge{FromTask: fromTask, ToTask: toTask, Type: typ, Source: source}, eventID); err != nil {
-		return err
-	}
-	// The parent now waits for this child, which can put a derived edge on a
-	// loop (WL-REQ-1901).
-	if typ == "childOf" {
-		_, _, err = RecomputeDerivedDependencies(tx, now, eventID)
-	}
-	return err
+	return logTaskEdge(tx, "add", Edge{FromTask: fromTask, ToTask: toTask, Type: typ, Source: source}, eventID)
 }
 
 // logTaskEdge logs an edge write (op add or remove) on both endpoints.
