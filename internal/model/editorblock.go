@@ -61,8 +61,12 @@ type TableCell struct {
 	Content []InlineContent `json:"content"`
 }
 
-// MarshalJSON writes the bare array form when Type is empty.
+// MarshalJSON writes the bare array form when Type is empty. An empty cell's
+// content is [], never null.
 func (c TableCell) MarshalJSON() ([]byte, error) {
+	if c.Content == nil {
+		c.Content = []InlineContent{}
+	}
 	if c.Type == "" {
 		return json.Marshal(c.Content)
 	}

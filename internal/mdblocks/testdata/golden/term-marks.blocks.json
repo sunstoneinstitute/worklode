@@ -54,7 +54,7 @@
       "type": "table",
       "range": {
         "start": 81,
-        "end": 155
+        "end": 163
       },
       "content": {
         "type": "tableContent",
@@ -119,6 +119,18 @@
                   "type": "text",
                   "text": "|tasks]]",
                   "offset": 145
+                }
+              ]
+            ]
+          },
+          {
+            "cells": [
+              [],
+              [
+                {
+                  "type": "text",
+                  "text": "x",
+                  "offset": 160
                 }
               ]
             ]
