@@ -12,7 +12,7 @@ import { pin, readFocus, readPins, unpin } from './focus'
 import { follow, unfollow } from './follow'
 import { linkRefs } from './links'
 import { chooseView, refURL, ruleChanges, versionLabel } from './model'
-import { readDiff, readSession } from './session'
+import { markFailed, readDiff, readSession } from './session'
 import { staleView } from './stale'
 
 // The task pane (WL-RULE-1932). It only reads (WL-RULE-1941).
@@ -101,21 +101,24 @@ async function openChange($: EngineInterface, cwd: string, r: GovernedRule): Pro
 // Reads the session's task and its focus, and opens the pane unasked when it
 // has a view. The engine seats an unasked pane only where a side pane fits.
 // The follow of WL-REQ-1939 tracks the task, and an event that touches the
-// focus reads both again without opening the pane. A failed read leaves the
-// status line entry empty and is read again on the follow's schedule (WL-REQ-1942).
+// focus reads both again without opening the pane. A failed read, the
+// session's or the project's, leaves the status line entry empty and is read
+// again on the follow's schedule (WL-REQ-1942).
 async function refresh($: EngineInterface, cwd: string, open = true): Promise<void> {
-  const s = await readSession($, cwd)
+  let s = await readSession($, cwd)
   if (!s) return
+  if (!s.failure) {
+    if (open && chooseView(s.taskId, s.brief, s.branchExists) === 'task') {
+      await $.ui.open({ id: PANE, title: TITLE })
+    }
+    const failure = await readFocus($, s)
+    if (failure) {
+      s = { ...s, failure }
+      await markFailed($, cwd, failure)
+    }
+  }
   follow($, s, watched($), () => refresh($, cwd, false))
-  if (s.failure) {
-    $.ui.status(undefined)
-
-    return
-  }
-  if (open && chooseView(s.taskId, s.brief, s.branchExists) === 'task') {
-    await $.ui.open({ id: PANE, title: TITLE })
-  }
-  await readFocus($, s)
+  if (s.failure) $.ui.status(undefined)
 }
 
 // The scan reads literal refs, as the pane's render does.

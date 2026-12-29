@@ -62,6 +62,11 @@ export async function readSession($: EngineInterface, cwd: string): Promise<Sess
   return read
 }
 
+// Records a failed read that came after the session's, such as the project read.
+export async function markFailed($: EngineInterface, cwd: string, failure: string): Promise<void> {
+  await update($, session, s => (s.cwd === cwd ? { ...s, failure } : s))
+}
+
 // A rule's change since the task's governed version (WL-REQ-1936).
 export async function readDiff($: EngineInterface, cwd: string, rule: string, from: number, to: number): Promise<string> {
   const argv = ['lode', 'diff', rule, '--from', String(from), '--to', String(to)]

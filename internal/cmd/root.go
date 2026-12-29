@@ -20,8 +20,8 @@ func newRootCmd() *cobra.Command {
 		Use:     "lode",
 		Short:   "lode is the Sunstone Institute work tracker",
 		Version: buildinfo.Version,
-		// SilenceUsage/SilenceErrors: main.go already prints the error returned
-		// by Execute() and exits 1. Without these, cobra additionally prints
+		// SilenceUsage/SilenceErrors: run (exitcode.go) prints the error and
+		// exits with its class's code. Without these, cobra additionally prints
 		// "Error: ..." itself and dumps a full usage block for every runtime
 		// error (e.g. a 404 from the server), which drowns the one line that
 		// actually matters.
@@ -150,7 +150,9 @@ func rejectStrayGroupArgs(c *cobra.Command) {
 	}
 }
 
-// Execute runs the root command.
+// Execute runs the root command with os.Args and returns its error, without
+// printing it or mapping it to an exit code. Tests that drive the real CLI
+// use it; the binary's entry point is Main.
 func Execute() error {
 	return newRootCmd().Execute()
 }
