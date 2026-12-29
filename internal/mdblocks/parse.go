@@ -103,10 +103,7 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 			break
 		}
 		if img, ok := soleImage(n); ok {
-			return model.EditorBlock{Type: "image", Range: r, Props: props(struct {
-				Caption string `json:"caption"`
-				URL     string `json:"url"`
-			}{plainText(inline(src, img)), string(img.Destination)})}
+			return image(src, img, r)
 		}
 		return model.EditorBlock{Type: "paragraph", Range: r, Content: inline(src, n)}
 	case *ast.Heading:
@@ -153,6 +150,13 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 	return source(src, r)
 }
 
+func image(src []byte, img *ast.Image, r model.ByteRange) model.EditorBlock {
+	return model.EditorBlock{Type: "image", Range: r, Props: props(struct {
+		Caption string `json:"caption"`
+		URL     string `json:"url"`
+	}{plainText(inline(src, img)), string(img.Destination)})}
+}
+
 func listItem(src []byte, l *ast.List, it ast.Node, index int) model.EditorBlock {
 	r := span(src, it)
 	b := model.EditorBlock{Type: "bulletListItem", Range: r}
@@ -175,13 +179,21 @@ func listItem(src []byte, l *ast.List, it ast.Node, index int) model.EditorBlock
 				Checked bool `json:"checked"`
 			}{cb.IsChecked})
 		}
-		b.Content = inline(src, rest)
+		// An image is a block, so an item that opens with one has no text.
+		if img, ok := soleImage(rest); ok {
+			b.Children = append(b.Children, image(src, img, span(src, rest)))
+		} else {
+			b.Content = inline(src, rest)
+		}
 		rest = rest.NextSibling()
 	}
-	b.Children = blocks(src, rest)
+	b.Children = append(b.Children, blocks(src, rest)...)
 	return b
 }
 
+// table is t as a table block. It is source when a row holds text after the
+// header's last column: the table parser drops that text, so a block of its
+// cells would lose it on a save.
 func table(src []byte, t *east.Table, r model.ByteRange) model.EditorBlock {
 	one := 1
 	tc := &model.TableContent{Type: "tableContent", ColumnWidths: make([]*int, len(t.Alignments)), HeaderRows: &one}
@@ -192,6 +204,12 @@ func table(src []byte, t *east.Table, r model.ByteRange) model.EditorBlock {
 				return source(src, r)
 			}
 			tr.Cells = append(tr.Cells, model.TableCell{Content: inline(src, cell)})
+		}
+		if l := row.LastChild().Lines(); l.Len() > 0 {
+			end := l.At(0).Stop
+			if len(bytes.Trim(src[end:lineEnd(src, end)], "| \t\r")) > 0 {
+				return source(src, r)
+			}
 		}
 		tc.Rows = append(tc.Rows, tr)
 	}
@@ -266,14 +284,19 @@ func plainText(runs []model.InlineContent) string {
 func span(src []byte, n ast.Node) model.ByteRange {
 	start := first(n)
 	if _, ok := n.(*ast.CodeBlock); ok {
-		start = lineStart(src, start) // indented code keeps its indentation
+		// Indented code keeps its indentation, but not its list item's.
+		start = max(lineStart(src, start), start-4)
 	}
 	return model.ByteRange{Start: start, End: lineEnd(src, last(src, n))}
 }
 
 // first is the lowest offset n or a descendant starts at. A definition list's
-// node starts at its first definition, after its term.
+// node starts at its first definition, after its term, and a table's at the
+// paragraph text above its header row.
 func first(n ast.Node) int {
+	if t, ok := n.(*east.Table); ok {
+		return first(t.FirstChild())
+	}
 	m := n.Pos()
 	if n.Type() == ast.TypeBlock && n.Lines().Len() > 0 {
 		m = minPos(m, n.Lines().At(0).Start)
@@ -294,8 +317,10 @@ func minPos(a, b int) int {
 }
 
 // last is an offset on the last line of n: its last segment, a descendant's,
-// or the line after it that closes a fence or underlines a setext heading.
-// A closed callout fence ends on its closing line.
+// or the line after it that closes a fence, underlines a setext heading or
+// delimits a table's header row.
+// A closed callout fence ends on its closing line. It is -1 for a cell the
+// table parser adds to a short row, which has no source.
 func last(src []byte, n ast.Node) int {
 	if c, ok := n.(*mdrender.CalloutNode); ok && c.Close > 0 {
 		return c.Close
@@ -316,6 +341,9 @@ func last(src []byte, n ast.Node) int {
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		m = max(m, last(src, c))
 	}
+	if m < 0 {
+		return m
+	}
 	next := lineEnd(src, m) + 1
 	if next >= len(src) {
 		return m
@@ -330,6 +358,10 @@ func last(src []byte, n ast.Node) int {
 		}
 	case *ast.Heading:
 		if src[n.Pos()] != '#' {
+			return next
+		}
+	case *east.Table:
+		if n.ChildCount() == 1 { // no body row: the delimiter row is last
 			return next
 		}
 	}

@@ -120,9 +120,22 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 		w.WriteString(breaks(strings.TrimRight(marker+text, " "), indent+strings.Repeat(" ", len(marker))))
 		if len(b.Children) > 0 {
 			child := indent + strings.Repeat(" ", len(marker))
-			w.WriteString(sep(b, b.Children[0]))
-			w.WriteString(child)
-			writeBlocks(w, b.Children, child)
+			var kids strings.Builder
+			writeBlocks(&kids, b.Children, child)
+			switch {
+			case text != "":
+				w.WriteString(sep(b, b.Children[0]) + child)
+			// A blank line after a bare marker ends the item, so the first
+			// child opens on the marker's line, or on the next one when it
+			// starts with a space, or with a dash after a "- " marker: "- ---"
+			// is a thematic break.
+			case strings.IndexAny(kids.String(), " \t") == 0,
+				marker == "- " && strings.HasPrefix(kids.String(), "-"):
+				w.WriteString("\n" + child)
+			default:
+				w.WriteString(" ")
+			}
+			w.WriteString(kids.String())
 		}
 	case "codeBlock":
 		var p struct{ Language string }

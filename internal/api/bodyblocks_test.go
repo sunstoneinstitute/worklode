@@ -143,3 +143,38 @@ func TestDocBlocks(t *testing.T) {
 		t.Errorf("plan blocks write: %d body %q", rr.Code, d.Body)
 	}
 }
+
+// TestShortTableRowSaves: a body whose table has a row shorter than its header
+// saves as a task, a rule and a plan, and reads back as blocks (WL-REQ-1867).
+func TestShortTableRowSaves(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	projID := seedProjectWithKey(t, st, "WL")
+	const table = "| a | b |\n|---|---|\n| y |\n"
+	const stored = "| a | b |\n|---|---|\n| y | |\n"
+	for _, c := range []struct {
+		path string
+		in   any
+	}{
+		{"/api/v1/tasks", map[string]any{"project": projID, "title": "T", "priority": "medium", "kind": "chore", "body": table}},
+		{"/api/v1/rules", model.AddRuleInput{Project: projID, Heading: "R", Kind: "invariant", Body: table}},
+		{"/api/v1/docs", model.CreateDocInput{Project: projID, Kind: "plan", Slug: "p", Body: "---\nstatus: draft\n---\n# P\n\n" + table}},
+	} {
+		rr := doReq(t, h, http.MethodPost, c.path, token, c.in)
+		if rr.Code != http.StatusCreated {
+			t.Errorf("%s: %d %s", c.path, rr.Code, rr.Body)
+			continue
+		}
+		var got struct{ Body string }
+		decodeInto(t, rr, &got)
+		if !strings.HasSuffix(got.Body, stored) {
+			t.Errorf("%s: body %q, want it to end %q", c.path, got.Body, stored)
+		}
+	}
+
+	var read model.BlocksBody
+	decodeInto(t, doReq(t, h, http.MethodGet, "/api/v1/tasks/WL-1?as=blocks", token, nil), &read)
+	if len(read.Blocks) != 1 || read.Blocks[0].Type != "table" {
+		t.Fatalf("blocks = %+v, want one table", read.Blocks)
+	}
+}
