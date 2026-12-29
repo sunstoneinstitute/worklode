@@ -1106,6 +1106,17 @@ func TestEdgesDependsOnMeetsLegacyRow(t *testing.T) {
 	if typ != "buildDependsOn" || source != "manual" {
 		t.Errorf("edge_removed event = %s from %s, want buildDependsOn from manual", typ, source)
 	}
+
+	// buildDependsOn also removes a legacy row, which is a build dependency
+	// (WL-REQ-1901).
+	if _, err := st.DBForTests().Exec(
+		`INSERT INTO task_edges (from_task, to_task, type, created_at) VALUES ('WL-2', 'WL-1', 'dependsOn', now())`); err != nil {
+		t.Fatal(err)
+	}
+	edge("DELETE", "buildDependsOn", http.StatusNoContent)
+	if got := stored(); len(got) != 0 {
+		t.Fatalf("after DELETE buildDependsOn of a legacy row: %v, want none", got)
+	}
 }
 
 func TestEdgesFromDirection(t *testing.T) {

@@ -289,16 +289,16 @@ func (c *Client) taskAction(ctx context.Context, id, action string) (model.Task,
 	return doJSON[model.Task](ctx, c, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/"+action, nil, "task")
 }
 
-// Block calls POST /api/v1/tasks/{id}/edges to record that id buildDependsOn by.
-func (c *Client) Block(ctx context.Context, id, by string) ([]byte, error) {
-	return c.do(ctx, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/edges", model.EdgeInput{To: &by, Type: "buildDependsOn"})
+// Block calls POST /api/v1/tasks/{id}/edges to record that id depends on by.
+// kind is specDependsOn or buildDependsOn (WL-REQ-1901).
+func (c *Client) Block(ctx context.Context, id, by, kind string) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/edges", model.EdgeInput{To: &by, Type: kind})
 }
 
-// Unblock calls DELETE /api/v1/tasks/{id}/edges to remove id's dependency on
-// by. It sends dependsOn, the family, so it also removes an escalation's
-// specDependsOn edge and a dependsOn row stored before the kinds (WL-REQ-1901).
-func (c *Client) Unblock(ctx context.Context, id, by string) ([]byte, error) {
-	return c.do(ctx, http.MethodDelete, "/api/v1/tasks/"+url.PathEscape(id)+"/edges", model.EdgeInput{To: &by, Type: "dependsOn"})
+// Unblock calls DELETE /api/v1/tasks/{id}/edges to remove id's dependency of
+// that kind on by.
+func (c *Client) Unblock(ctx context.Context, id, by, kind string) ([]byte, error) {
+	return c.do(ctx, http.MethodDelete, "/api/v1/tasks/"+url.PathEscape(id)+"/edges", model.EdgeInput{To: &by, Type: kind})
 }
 
 // Parent calls POST /api/v1/tasks/{id}/edges to file id under a parent.

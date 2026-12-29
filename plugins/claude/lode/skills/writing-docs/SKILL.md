@@ -452,7 +452,7 @@ kind: feature
 priority: medium
 skills:
   - superpowers:test-driven-development
-blockedBy: [ ]
+buildDependsOn: [ ]
 ```
 
 Prose: files to touch, the test that proves it. Then optional `- [ ]` steps.
@@ -463,7 +463,8 @@ Prose: files to touch, the test that proves it. Then optional `- [ ]` steps.
 | `kind` | yes | — | `feature`, `bug`, `chore`, `design`, `decision` — never `review`, `spike` or `rally`, which plans don't mint |
 | `priority` | no | `medium` | `critical`, `high`, `medium`, `low` |
 | `skills` | no | none | skill-registry names; `plugin:skill` is the registry's identity, a bare name resolves while it names one skill |
-| `blockedBy` | no | none | task numbers **in this file**; becomes `buildDependsOn` edges at mint |
+| `specDependsOn` | no | none | task numbers **in this file** that must decide something before this task can be designed or done |
+| `buildDependsOn` | no | none | task numbers **in this file** whose code this task needs on `main` to build or test |
 
 A task's **title is its declaration's identity**: titles must be unique
 within the plan, and accepting an edited plan mints only the declarations

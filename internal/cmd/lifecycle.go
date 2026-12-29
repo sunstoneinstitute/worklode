@@ -676,7 +676,7 @@ func newBlockCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			raw, err := c.Block(ctx, taskID, on)
+			raw, err := c.Block(ctx, taskID, on, "buildDependsOn")
 			if err != nil {
 				return err
 			}

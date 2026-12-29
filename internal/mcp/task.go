@@ -184,7 +184,7 @@ func (s *server) addTask(ctx context.Context, c *cli.Client, a taskAddArgs) (*mc
 	}
 	for _, by := range a.BlockedBy {
 		by = parseRef(by, key, keys)
-		if _, err := c.Block(ctx, t.ID, by); err != nil {
+		if _, err := c.Block(ctx, t.ID, by, "buildDependsOn"); err != nil {
 			return nil, fmt.Errorf("Filed %s, but it is not blocked by %s: %w", t.ID, by, err)
 		}
 	}

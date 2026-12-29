@@ -18,13 +18,16 @@ import (
 // the plan task format WL-REQ-172 mints from (docs/authoring-design-docs.md
 // carries the canonical definition).
 type PlanTask struct {
-	Number    int
-	Title     string   // heading text after "Task N — "
-	Body      string   // the section's own content, yaml fence excluded
-	Kind      string   // required; one of the plan-mintable kinds (WL-REQ-173)
-	Priority  string   // default "medium"
-	Skills    []string // plugin:skill ids the executing agent loads
-	BlockedBy []int    // task numbers within this plan
+	Number   int
+	Title    string   // heading text after "Task N — "
+	Body     string   // the section's own content, yaml fence excluded
+	Kind     string   // required; one of the plan-mintable kinds (WL-REQ-173)
+	Priority string   // default "medium"
+	Skills   []string // plugin:skill ids the executing agent loads
+
+	// Task numbers within this plan, by dependency kind (WL-REQ-1901).
+	SpecDependsOn  []int
+	BuildDependsOn []int
 }
 
 // planTaskHeadingRE matches a task subsection heading's Title (the heading
@@ -48,18 +51,20 @@ var planPriorities = model.TaskPriorities
 // KnownFields makes a typoed key an error rather than a silent drop,
 // matching parseFrontmatter's stance.
 type planTaskFence struct {
-	Kind      string   `yaml:"kind"`
-	Priority  string   `yaml:"priority"`
-	Skills    []string `yaml:"skills"`
-	BlockedBy []int    `yaml:"blockedBy"`
+	Kind           string   `yaml:"kind"`
+	Priority       string   `yaml:"priority"`
+	Skills         []string `yaml:"skills"`
+	SpecDependsOn  []int    `yaml:"specDependsOn"`
+	BuildDependsOn []int    `yaml:"buildDependsOn"`
+	BlockedBy      []int    `yaml:"blockedBy"` // read as buildDependsOn until WL-1555
 }
 
 // PlanTasks extracts the task definitions the accept transaction mints:
 // the `### Task N — Title` sections under the single `## Tasks` heading,
 // each opening with a yaml metadata fence (kind required; priority, skills,
-// blockedBy optional). Validation errors name the task; the numbers run
-// 1, 2, 3… in document order without gaps, and blockedBy must be acyclic
-// (WL-REQ-172).
+// specDependsOn, buildDependsOn optional). Validation errors name the task; the
+// numbers run 1, 2, 3… in document order without gaps, and the dependencies of
+// both kinds together must be acyclic (WL-REQ-172).
 func PlanTasks(d *Document) ([]PlanTask, error) {
 	var sections []*Section
 	for _, sec := range d.Sections {
@@ -99,7 +104,7 @@ func PlanTasks(d *Document) ([]PlanTask, error) {
 	if err := checkPlanTaskTitles(defs); err != nil {
 		return nil, err
 	}
-	if err := checkPlanTaskBlockedBy(defs); err != nil {
+	if err := checkPlanTaskDependencies(defs); err != nil {
 		return nil, err
 	}
 
@@ -161,14 +166,30 @@ func parsePlanTask(sec *Section) (PlanTask, error) {
 			number, priority, strings.Join(planPriorities, ", "))
 	}
 
+	if meta.BlockedBy != nil {
+		if meta.SpecDependsOn != nil || meta.BuildDependsOn != nil {
+			return PlanTask{}, fmt.Errorf(
+				"task %d: blockedBy cannot be combined with specDependsOn or buildDependsOn; write it as buildDependsOn (WL-REQ-1901)", number)
+		}
+		meta.BuildDependsOn = meta.BlockedBy
+	}
+	for _, n := range meta.SpecDependsOn {
+		if slices.Contains(meta.BuildDependsOn, n) {
+			return PlanTask{}, fmt.Errorf(
+				"task %d: task %d is in both specDependsOn and buildDependsOn", number, n)
+		}
+	}
+
 	return PlanTask{
-		Number:    number,
-		Title:     title,
-		Body:      body,
-		Kind:      meta.Kind,
-		Priority:  priority,
-		Skills:    meta.Skills,
-		BlockedBy: meta.BlockedBy,
+		Number:   number,
+		Title:    title,
+		Body:     body,
+		Kind:     meta.Kind,
+		Priority: priority,
+		Skills:   meta.Skills,
+
+		SpecDependsOn:  meta.SpecDependsOn,
+		BuildDependsOn: meta.BuildDependsOn,
 	}, nil
 }
 
@@ -269,33 +290,41 @@ func checkPlanTaskTitles(defs []PlanTask) error {
 	return nil
 }
 
-// checkPlanTaskBlockedBy validates that every blockedBy entry names another
-// task this plan defines, not itself, and that the resulting graph is
-// acyclic.
-func checkPlanTaskBlockedBy(defs []PlanTask) error {
+// checkPlanTaskDependencies validates that every specDependsOn and
+// buildDependsOn entry names another task this plan defines, not itself, and
+// that the two together are acyclic.
+func checkPlanTaskDependencies(defs []PlanTask) error {
 	n := len(defs)
 	for _, def := range defs {
-		for _, b := range def.BlockedBy {
-			if b == def.Number {
-				return fmt.Errorf("task %d: blockedBy names itself", def.Number)
-			}
-			if b < 1 || b > n {
-				return fmt.Errorf(
-					"task %d: blockedBy names task %d, which this plan does not define",
-					def.Number, b)
+		for _, list := range []struct {
+			key  string
+			nums []int
+		}{{"specDependsOn", def.SpecDependsOn}, {"buildDependsOn", def.BuildDependsOn}} {
+			for i, b := range list.nums {
+				if slices.Contains(list.nums[:i], b) {
+					return fmt.Errorf("task %d: %s names task %d twice", def.Number, list.key, b)
+				}
+				if b == def.Number {
+					return fmt.Errorf("task %d: %s names itself", def.Number, list.key)
+				}
+				if b < 1 || b > n {
+					return fmt.Errorf(
+						"task %d: %s names task %d, which this plan does not define",
+						def.Number, list.key, b)
+				}
 			}
 		}
 	}
-	if cycle := findBlockedByCycle(defs); cycle != nil {
-		return fmt.Errorf("blockedBy cycle among tasks %v", cycle)
+	if cycle := findDependencyCycle(defs); cycle != nil {
+		return fmt.Errorf("dependency cycle among tasks %v", cycle)
 	}
 	return nil
 }
 
-// findBlockedByCycle walks BlockedBy depth-first and returns the task
+// findDependencyCycle walks both dependency lists depth-first and returns the task
 // numbers on the first cycle found, or nil if the graph is acyclic. Numbers
 // are visited in order so the result is deterministic.
-func findBlockedByCycle(defs []PlanTask) []int {
+func findDependencyCycle(defs []PlanTask) []int {
 	byNumber := make(map[int]PlanTask, len(defs))
 	numbers := make([]int, 0, len(defs))
 	for _, def := range defs {
@@ -317,7 +346,7 @@ func findBlockedByCycle(defs []PlanTask) []int {
 	visit = func(n int) bool {
 		color[n] = gray
 		stack = append(stack, n)
-		for _, b := range byNumber[n].BlockedBy {
+		for _, b := range slices.Concat(byNumber[n].SpecDependsOn, byNumber[n].BuildDependsOn) {
 			switch color[b] {
 			case white:
 				if visit(b) {

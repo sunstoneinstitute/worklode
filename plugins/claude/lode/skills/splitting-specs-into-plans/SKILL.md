@@ -192,7 +192,7 @@ carrying durable rationale means the spec was incomplete (see the
 
 ## 5. Worklode plan conventions
 
-Body format, task YAML keys (`kind`/`priority`/`skills`/`blockedBy`), and
+Body format, task YAML keys (`kind`/`priority`/`skills`/`specDependsOn`/`buildDependsOn`), and
 reference syntax: the `lode:writing-docs` skill's "Declaring a plan's
 tasks" section, which also covers how a document is created. A series
 part restarts task numbering at 1; ordering across parts is a document-level

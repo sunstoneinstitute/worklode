@@ -1276,10 +1276,9 @@ func newTaskUndeleteCmd() *cobra.Command {
 }
 
 func newTaskBlockCmd() *cobra.Command {
-	return newTaskEdgeCmd("block <id>",
+	return newTaskStageCmd("block <id>",
 		"Record that another task blocks this one",
-		"by", "id of the blocking task (required)",
-		"%s is now blocked by %s", (*cli.Client).Block)
+		func(id, _, by string) string { return id + " is now blocked by " + by }, (*cli.Client).Block)
 }
 
 // newTaskBlockersCmd is `lode task blockers [id]`: the transitive blocker
@@ -1415,10 +1414,9 @@ func newTaskCostCmd() *cobra.Command {
 }
 
 func newTaskUnblockCmd() *cobra.Command {
-	return newTaskEdgeCmd("unblock <id>",
+	return newTaskStageCmd("unblock <id>",
 		"Remove a blocking edge from another task",
-		"by", "id of the blocking task (required)",
-		"%s is no longer blocked by %s", (*cli.Client).Unblock)
+		func(id, kind, by string) string { return "removed " + id + " " + kind + " " + by }, (*cli.Client).Unblock)
 }
 
 // newTaskRuleCmd builds a `lode task <verb> <id> --by <rule-ref>`

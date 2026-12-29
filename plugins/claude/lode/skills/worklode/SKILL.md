@@ -146,7 +146,8 @@ lode task start [<id>]                  # ready->in_progress, no worktree/lease 
 lode task submit [<id>]                 # in_progress->in_review
 lode task set state merged <id>         # in_review->merged
 lode task unassign [<id>]               # clear assignee (needed before `start` on someone else's task)
-lode task block --by <id>
+lode task block <id> --by <id>           # --stage spec|build (default build)
+lode task unblock <id> --by <id>         # --stage names the kind to remove
 lode task complete                      # non-code outcome (research, decision, ops): ->completed
 lode task abandon
 lode board                              # what the project page shows: past due, awaiting review, crew, open tasks
