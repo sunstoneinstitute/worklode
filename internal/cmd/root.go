@@ -150,6 +150,13 @@ func rejectStrayGroupArgs(c *cobra.Command) {
 	}
 }
 
+// Execute runs the root command with os.Args and returns its error, without
+// printing it or mapping it to an exit code. Tests that drive the real CLI
+// use it; the binary's entry point is Main.
+func Execute() error {
+	return newRootCmd().Execute()
+}
+
 // jsonOut reports whether --json was passed to cmd (or an ancestor of it).
 func jsonOut(cmd *cobra.Command) bool {
 	v, _ := cmd.Flags().GetBool("json")
