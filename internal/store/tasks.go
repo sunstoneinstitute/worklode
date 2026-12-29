@@ -1563,6 +1563,9 @@ func buildSatisfied(alias string) string {
 //     deploys nowhere or is NULL, the frontier of every environment the
 //     prerequisite's repo has must cover it.
 //
+// OFFSET 0 on the frontier test keeps Postgres from planning it as a hashed
+// subplan, which it would rebuild for every pair of tasks a query compares.
+//
 // The frontier test is confirmedFrontierFrom's rule. It binds `dw`, `dch`,
 // `dct`, `dpr`, `dpc`, `dtc`, `dmc`, `ded` and `deo`.
 func deploySatisfied(alias, repo string) string {
@@ -1600,7 +1603,8 @@ func deploySatisfied(alias, repo string) string {
 	                            OR NOT EXISTS (SELECT 1 FROM env_deploys deo
 	                                           WHERE deo.repo = dtc.repo AND deo.environment = ` + target + `))
 	                       AND (ded.gh_main_id >= dmc.id
-	                            AND (NOT ded.flux_seen OR ded.flux_main_id >= dmc.id)) IS NOT TRUE))))`
+	                            AND (NOT ded.flux_seen OR ded.flux_main_id >= dmc.id)) IS NOT TRUE
+	                     OFFSET 0))))`
 }
 
 // edgeBlocks holds when the task_edges row `e` is a dependency its

@@ -112,9 +112,9 @@ func LinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) error 
 }
 
 // recomputeForRuleEdge recomputes the derived task dependencies after an edge
-// write of the one type they derive from (WL-REQ-1901).
+// write of a type they derive from (WL-REQ-1901).
 func recomputeForRuleEdge(tx *sql.Tx, typ string, eventID int64) error {
-	if typ != "buildDependsOn" {
+	if typ != "buildDependsOn" && typ != "deployDependsOn" {
 		return nil
 	}
 	_, _, err := RecomputeDerivedDependencies(tx, time.Now(), eventID)
