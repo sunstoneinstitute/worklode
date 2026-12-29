@@ -47,7 +47,7 @@ Fan-out answers agree across the two, and agree with `store.BlockingFanOut`
 (`lode task frontier`). Three independent implementations is a useful check
 that an export is faithful. One known divergence: `store.ListEdgesForTasks`
 does not filter the far end of an edge by `deleted_at`, so a live task can
-export a `wl:dependsOn` naming a deleted blocker. On the materialized
+export a dependency triple naming a deleted blocker. On the materialized
 endpoint, `owl:inverseOf` plus transitivity turns that into a `wl:blocks` hop,
 which `BlockingFanOut` explicitly excludes.
 

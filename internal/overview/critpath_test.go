@@ -7,7 +7,7 @@ import (
 )
 
 // Edges are (from, to) = "from must be done before to" — a blocks edge or a
-// reversed dependsOn edge, normalized by the caller.
+// reversed buildDependsOn edge, normalized by the caller.
 func TestAnalyzeKnownDAG(t *testing.T) {
 	//   A → B → C
 	//        ↘  D

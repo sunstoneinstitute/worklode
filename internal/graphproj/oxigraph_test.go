@@ -78,7 +78,7 @@ func TestProjectGraphReplaceRoundTrip(t *testing.T) {
 	alphaGraph := iri.ProjectGraph(alpha)
 	betaGraph := iri.ProjectGraph(beta)
 
-	dependsOn := model.Edge{From: "WL-102", To: "WL-101", Type: "dependsOn"}
+	dependsOn := model.Edge{From: "WL-102", To: "WL-101", Type: "buildDependsOn"}
 	render := func(secondState string) []byte {
 		first := testTask("WL-101", alpha, "ready")
 		second := testTask("WL-102", alpha, secondState)
@@ -132,8 +132,8 @@ func TestDependsOnPath(t *testing.T) {
 
 	project := uniqueID("chain")
 	graph := iri.ProjectGraph(project)
-	first := model.Edge{From: "WL-2", To: "WL-1", Type: "dependsOn"}
-	second := model.Edge{From: "WL-3", To: "WL-2", Type: "dependsOn"}
+	first := model.Edge{From: "WL-2", To: "WL-1", Type: "specDependsOn"}
+	second := model.Edge{From: "WL-3", To: "WL-2", Type: "buildDependsOn"}
 
 	var triples []Triple
 	triples = append(triples, TaskTriples(testTask("WL-1", project, "ready"), nil, []model.Edge{first}, nil)...)
@@ -142,8 +142,8 @@ func TestDependsOnPath(t *testing.T) {
 	graphtest.PutGraph(t, base, graph, Document(triples))
 
 	rows := graphtest.Select(t, base, fmt.Sprintf(
-		"SELECT ?x WHERE { GRAPH <%s> { <%s> <%s>+ ?x } }",
-		graph, iri.Task("WL-3"), iri.Term("dependsOn")))
+		"SELECT ?x WHERE { GRAPH <%s> { <%s> (<%s>|<%s>|<%s>)+ ?x } }",
+		graph, iri.Task("WL-3"), iri.Term("dependsOn"), iri.Term("specDependsOn"), iri.Term("buildDependsOn")))
 	var reached []string
 	for _, r := range rows {
 		reached = append(reached, r["x"])
@@ -151,7 +151,7 @@ func TestDependsOnPath(t *testing.T) {
 	sort.Strings(reached)
 	want := []string{iri.Task("WL-1"), iri.Task("WL-2")}
 	if fmt.Sprint(reached) != fmt.Sprint(want) {
-		t.Errorf("wl:dependsOn+ from WL-3 reached %v, want %v", reached, want)
+		t.Errorf("the dependency path from WL-3 reached %v, want %v", reached, want)
 	}
 
 	rows = graphtest.Select(t, base, fmt.Sprintf(
