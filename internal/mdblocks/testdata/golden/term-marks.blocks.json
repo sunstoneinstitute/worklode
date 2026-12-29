@@ -1,0 +1,130 @@
+{
+  "blocks": [
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "A [[Task]] and [[Task|",
+          "offset": 0
+        },
+        {
+          "type": "text",
+          "text": "tasks",
+          "styles": {
+            "bold": true
+          },
+          "offset": 24
+        },
+        {
+          "type": "text",
+          "text": "]], then \\[\\[Task]] and ",
+          "offset": 31
+        },
+        {
+          "type": "text",
+          "text": "[[Task]]",
+          "styles": {
+            "code": true
+          },
+          "offset": 56
+        },
+        {
+          "type": "text",
+          "text": " beside ",
+          "offset": 65
+        },
+        {
+          "type": "text",
+          "text": "*x",
+          "offset": 74
+        },
+        {
+          "type": "text",
+          "text": "*.",
+          "offset": 77
+        }
+      ],
+      "range": {
+        "start": 0,
+        "end": 79
+      }
+    },
+    {
+      "type": "table",
+      "range": {
+        "start": 81,
+        "end": 155
+      },
+      "content": {
+        "type": "tableContent",
+        "columnWidths": [
+          null,
+          null
+        ],
+        "headerRows": 1,
+        "rows": [
+          {
+            "cells": [
+              [
+                {
+                  "type": "text",
+                  "text": "Mark",
+                  "offset": 83
+                }
+              ],
+              [
+                {
+                  "type": "text",
+                  "text": "Literal",
+                  "offset": 90
+                }
+              ]
+            ]
+          },
+          {
+            "cells": [
+              [
+                {
+                  "type": "text",
+                  "text": "[[Task",
+                  "offset": 112
+                },
+                {
+                  "type": "text",
+                  "text": "|",
+                  "offset": 119
+                },
+                {
+                  "type": "text",
+                  "text": "open",
+                  "styles": {
+                    "italic": true
+                  },
+                  "offset": 121
+                },
+                {
+                  "type": "text",
+                  "text": " tasks]]",
+                  "offset": 126
+                }
+              ],
+              [
+                {
+                  "type": "text",
+                  "text": "\\[[Task",
+                  "offset": 137
+                },
+                {
+                  "type": "text",
+                  "text": "|tasks]]",
+                  "offset": 145
+                }
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
