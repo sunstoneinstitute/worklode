@@ -39,6 +39,12 @@ func TestTermMarksRoundTrip(t *testing.T) {
 			"a [[Task]]**(b)** c",
 			`a [[Task|\*tasks\*]] b`,
 			`a [[Task|\<tasks>]] b`,
+			// Marks whose term holds a character that can be markup.
+			"a [[*b]] b",
+			"a [[b*|*x*]] b",
+			"a [[a`b]] b",
+			`a [[done\_state]] b`,
+			`a [[\*b\*|x]] b`,
 			"a [[Task]] and [[Plan|*plans*]] b",
 			"[the [[Task|**tasks**]] page](http://x)",
 			// Literal brackets.
@@ -104,6 +110,7 @@ func TestTypedTermMark(t *testing.T) {
 		`\\[[Task]] *x*`:     `\\\[[Task]] \*x\*`,
 		`\[x\]`:              `\\\[x\\\]`,
 		`\[[Task]](/x)`:      `\\\[\[Task\]\](/x)`,
+		`[[\*b]] *x*`:        `\[\[\\\*b\]\] \*x\*`,
 		`[[a\b]] *x*`:        `\[\[a\b\]\] \*x\*`,
 		`[[Task|]] *x*`:      `\[\[Task|\]\] \*x\*`,
 		`[[Task|x\]] *x*`:    `[[Task|x\]] \*x\*`,
