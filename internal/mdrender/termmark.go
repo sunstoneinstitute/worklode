@@ -4,19 +4,61 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yuin/goldmark"
 	gast "github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 )
 
-// linkTermMarks replaces each term mark in doc with its shown text, styles
-// kept, linked to the term's page in the home project (WL-REQ-1640). Without a
-// home there is no page to name, and a mark stays text.
-func linkTermMarks(doc *gast.Document, source []byte, home string) {
-	if home == "" {
-		return
+// markParser reads a body as the cockpit does, without linking anything.
+var markParser = goldmark.New(
+	goldmark.WithExtensions(extension.GFM, CalloutFence),
+	goldmark.WithParserOptions(parser.WithAttribute()),
+).Parser()
+
+// TermMarks returns the term marks of a Markdown body in order (WL-REQ-1640).
+// Markdown decides what is code, a link or an escape, as it does for the marks
+// the cockpit links. Marks the cockpit cannot link count too: those in link
+// text, in a caption or in raw HTML.
+func TermMarks(body string) []designdoc.TermMark {
+	if !strings.Contains(body, "[[") {
+		return nil
 	}
-	// A mark sits on one line, and holds no link, image, code or raw HTML.
+	source := []byte(body)
+	doc := markParser.Parse(text.NewReader(source))
+	var out []designdoc.TermMark
+	add := func(start, stop int) {
+		for _, m := range designdoc.FindTermMarks(body[start:stop]) {
+			m.Start, m.TextStart, m.TextEnd, m.End = start+m.Start, start+m.TextStart, start+m.TextEnd, start+m.End
+			out = append(out, m)
+		}
+	}
+	for _, line := range textLines(doc, true) {
+		add(line[0].Segment.Start, line[len(line)-1].Segment.Stop)
+	}
+	_ = gast.Walk(doc, func(n gast.Node, entering bool) (gast.WalkStatus, error) {
+		if h, ok := n.(*gast.HTMLBlock); ok && entering {
+			for _, l := range h.Lines().Sliced(0, h.Lines().Len()) {
+				add(l.Start, l.Stop)
+			}
+			if h.HasClosure() {
+				add(h.ClosureLine.Start, h.ClosureLine.Stop)
+			}
+		}
+		return gast.WalkContinue, nil
+	})
+	slices.SortFunc(out, func(a, b designdoc.TermMark) int { return a.Start - b.Start })
+	return out
+}
+
+// textLines returns the text nodes of each stretch of doc that can hold a
+// mark: one line, without code. A link, an image and raw HTML end a stretch.
+// With all, raw HTML and a bare URL are part of the stretch around them, and
+// the text of a link or an image is a stretch of its own.
+func textLines(doc gast.Node, all bool) [][]*gast.Text {
 	var lines [][]*gast.Text
 	var line []*gast.Text
 	flush := func() {
@@ -26,18 +68,26 @@ func linkTermMarks(doc *gast.Document, source []byte, home string) {
 		}
 	}
 	_ = gast.Walk(doc, func(n gast.Node, entering bool) (gast.WalkStatus, error) {
-		if !entering {
-			return gast.WalkContinue, nil
-		}
 		if n.Type() == gast.TypeBlock {
 			flush()
+			return gast.WalkContinue, nil
 		}
 		switch n.Kind() {
-		case gast.KindLink, gast.KindAutoLink, gast.KindImage, gast.KindCodeSpan, gast.KindRawHTML:
+		case gast.KindCodeSpan:
 			flush()
 			return gast.WalkSkipChildren, nil
+		case gast.KindLink, gast.KindImage:
+			flush()
+			if !all {
+				return gast.WalkSkipChildren, nil
+			}
+		case gast.KindAutoLink, gast.KindRawHTML:
+			if !all {
+				flush()
+			}
+			return gast.WalkSkipChildren, nil
 		}
-		if t, ok := n.(*gast.Text); ok {
+		if t, ok := n.(*gast.Text); ok && entering {
 			line = append(line, t)
 			if t.SoftLineBreak() || t.HardLineBreak() {
 				flush()
@@ -46,7 +96,17 @@ func linkTermMarks(doc *gast.Document, source []byte, home string) {
 		return gast.WalkContinue, nil
 	})
 	flush()
-	for _, line := range lines {
+	return lines
+}
+
+// linkTermMarks replaces each term mark in doc with its shown text, styles
+// kept, linked to the term's page in the home project (WL-REQ-1640). Without a
+// home there is no page to name, and a mark stays text.
+func linkTermMarks(doc *gast.Document, source []byte, home string) {
+	if home == "" {
+		return
+	}
+	for _, line := range textLines(doc, false) {
 		start := line[0].Segment.Start
 		for _, m := range designdoc.FindTermMarks(string(source[start:line[len(line)-1].Segment.Stop])) {
 			m.Start, m.TextStart, m.TextEnd, m.End = start+m.Start, start+m.TextStart, start+m.TextEnd, start+m.End

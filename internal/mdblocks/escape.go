@@ -202,6 +202,8 @@ func escapeText(t string, lineStart bool, keep map[int]bool) string {
 			esc = true
 		case '[', ']':
 			esc = true
+		case '(':
+			esc = prev == ']' && keep[i-1] // else the term mark is a link's text
 		case '<':
 			esc = isWord(next) || next == '/' || next == '!' || next == '?'
 		case '*', '~':

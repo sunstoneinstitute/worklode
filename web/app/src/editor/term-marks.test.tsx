@@ -42,7 +42,7 @@ test("a mark split by a table cell's escaped pipe still links", () => {
 test("code, link text and children", () => {
   const code = paragraph(run("[[Task]]", 1, { code: true }))
   const fence: Block = { type: "codeBlock", content: [run("[[Task]]")] }
-  const linked = paragraph(run("[[Task]](/x)"))
+  const linked = paragraph({ type: "link", href: "/x", content: [run("[Task]", 1)], offset: 1 })
   expect(linkTerms([code, fence, linked], "p1")).toEqual([code, fence, linked])
   expect(linkTerms([{ ...paragraph(run("x")), children: [paragraph(run("[[Task]]"))] }], "p1")[0].children).toEqual([
     paragraph(link("task", run("Task", 2))),
@@ -78,6 +78,14 @@ test("styles in the term or between the brackets make no link", () => {
     paragraph(run("[[Task|"), run("]]", 9, bold)),
   ])
     expect(linkTerms([block], "p1")).toEqual([block])
+})
+
+// The blocks of `[[Task]]\\(x) b` and of "\\`[[a\\`b\\`c]]\\`"
+test("a mark beside an escaped parenthesis or backtick links", () => {
+  expect(linkTerms([paragraph(run("[[Task]]"), run("(x) b", 9))], "p1")).toEqual([paragraph(link("task", run("Task", 2)), run("(x) b", 9))])
+  expect(linkTerms([paragraph(run("`[[a", 1), run("`b", 6), run("`c]]", 9), run("`", 14))], "p1")).toEqual([
+    paragraph(run("`", 1), link("a-b-c", run("a", 4), run("`b", 6), run("`c", 9)), run("`", 14)),
+  ])
 })
 
 test("a backslash before a mark keeps it literal", () => {

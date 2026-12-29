@@ -12,7 +12,7 @@ type TableContent = { rows?: { cells?: TableCell[] }[] }
 // Stands where Markdown has the delimiter between two styles
 const STYLE_CHANGE = "\uFFFF"
 
-const MARK = /(?<!\\)\[\[[ \t]*([^[\]|\\\s\uFFFF](?:[^[\]|\\\n\uFFFF]*[^[\]|\\\s\uFFFF])?)[ \t]*(?:\|[ \t]*([^[\]|\\\s]|[^[\]|\s][^[\]|\n]*[^[\]|\\\s])[ \t]*)?\]\](?!\()/dgu
+const MARK = /(?<!\\)\[\[[ \t]*([^[\]|\\\s\uFFFF](?:[^[\]|\\\n\uFFFF]*[^[\]|\\\s\uFFFF])?)[ \t]*(?:\|[ \t]*([^[\]|\\\s]|[^[\]|\s][^[\]|\n]*[^[\]|\\\s])[ \t]*)?\]\]/dgu
 
 /** A term's slug, as internal/designdoc's TermSlug makes it */
 export const termSlug = (term: string) =>
