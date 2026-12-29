@@ -43,3 +43,31 @@ func TestCalloutFenceNestedFences(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
 	}
 }
+
+// TestCalloutFenceShortLine: a line shorter than the indentation of the one
+// before it does not stop the parse.
+func TestCalloutFenceShortLine(t *testing.T) {
+	for _, md := range []string{
+		"::: {.callout-tip}\n  \n\n:::\n",
+		"::: {.callout-tip}\n- c\n    d ![x](y)\n\n- a\n:::\n",
+	} {
+		if got := string(Body(ProjectKeys{}, md)); !strings.Contains(got, "callout-tip") {
+			t.Errorf("%q rendered as %q", md, got)
+		}
+	}
+}
+
+// TestCalloutFenceIndentedClose: an indented fence closes the innermost open
+// callout.
+func TestCalloutFenceIndentedClose(t *testing.T) {
+	for _, md := range []string{
+		"::: {.callout-tip}\n  a\n  :::\n\nafter\n",
+		"::: {.callout-tip}\na\n  :::\n\nafter\n",
+		"::: {.callout-tip}\n<div>x</div>\n  :::\n\nafter\n",
+		"::: {.callout-tip}\n- a\n\n  ::: {.callout-note}\n  b\n  :::\n:::\n\nafter\n",
+	} {
+		if got := renderTaskRaw(t, md); !strings.HasSuffix(got, "</aside>\n<p>after</p>\n") {
+			t.Errorf("%q rendered as %q", md, got)
+		}
+	}
+}

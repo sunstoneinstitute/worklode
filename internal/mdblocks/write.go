@@ -3,9 +3,12 @@ package mdblocks
 import (
 	"encoding/json"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/yuin/goldmark/util"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -172,7 +175,7 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 		w.WriteString("::: {.callout-" + p.Kind + "}\n")
 		if len(b.Children) > 0 {
 			w.WriteString(indent)
-			writeBlocks(w, b.Children, indent)
+			writeBlocks(w, indentFences(b.Children), indent)
 			w.WriteString("\n")
 		}
 		w.WriteString(indent + ":::")
@@ -183,12 +186,38 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 	case "table":
 		writeTable(w, b.TableContent, indent)
 	case "source":
-		// Lines after the first keep their source indentation, which is at
-		// least the container's.
 		var p struct{ Markdown string }
 		_ = json.Unmarshal(b.Props, &p)
-		w.WriteString(p.Markdown)
+		for i, line := range strings.Split(p.Markdown, "\n") {
+			if i > 0 {
+				w.WriteByte('\n')
+				if line != "" {
+					w.WriteString(indent)
+				}
+			}
+			w.WriteString(line)
+		}
 	}
+}
+
+var calloutFence = regexp.MustCompile(`(?m)^ :{3,}[ \t\r]*$`)
+
+// indentFences returns a callout's children with each code block holding a
+// `:::` line indented by one space, as source: at the callout's own
+// indentation that line would close the callout.
+func indentFences(children []model.EditorBlock) []model.EditorBlock {
+	out := slices.Clone(children)
+	for i, b := range out {
+		if b.Type != "codeBlock" {
+			continue
+		}
+		var w strings.Builder
+		writeBlock(&w, b, " ", 0)
+		if calloutFence.MatchString(w.String()) {
+			out[i] = model.EditorBlock{Type: "source", Props: sourceProps(" " + w.String())}
+		}
+	}
+	return out
 }
 
 func writeTable(w *strings.Builder, tc *model.TableContent, indent string) {
@@ -331,11 +360,18 @@ func lasts(runs []model.InlineContent, s string) int {
 func writeLink(l model.InlineContent, cell, esc bool) string {
 	text := writeInline(l.Content, cell, esc, false, true)
 	if len(l.Content) == 1 && len(l.Content[0].Styles) == 0 {
-		if t := l.Content[0].Text; t == l.Href || "mailto:"+t == l.Href {
+		// Only a URL with a scheme or an email address is an autolink: <a.md> is not.
+		t := l.Content[0].Text
+		if t == l.Href && util.FindURLIndex([]byte(t)) == len(t) ||
+			(t == l.Href || "mailto:"+t == l.Href) && util.FindEmailIndex([]byte(t)) == len(t) {
 			return "<" + t + ">"
 		}
 	}
-	return "[" + text + "](" + dest(l.Href) + ")"
+	href := dest(l.Href)
+	if cell {
+		href = escapePipes(href)
+	}
+	return "[" + text + "](" + href + ")"
 }
 
 func dest(u string) string {

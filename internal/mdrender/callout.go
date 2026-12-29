@@ -52,8 +52,9 @@ type calloutNode struct {
 	Name string // lowercase key into calloutTitles: "note", "tip", ...
 	// Close is the byte offset of a callout fence's closing line, 0 for an
 	// alert or an unclosed fence (quarto.go).
-	Close int
-	fence int // colon count of a callout fence's opening line
+	Close  int
+	fence  int // colon count of a callout fence's opening line
+	indent int // that line's indentation, in columns
 }
 
 var kindCallout = gast.NewNodeKind("Callout")
