@@ -117,7 +117,7 @@ func (s *Store) RallyMemberCount(ctx context.Context, rallyID string) (int, erro
 // AddEdge refused cycles stops at its repeat.
 func (s *Store) rallyMembers(ctx context.Context) (map[string]bool, error) {
 	rows, err := s.db.QueryContext(ctx, `
-WITH RECURSIVE blockers(blocked, id, title, state, project_id) AS (`+blockerRelation+`),
+WITH RECURSIVE blockers(`+blockerColumns+`) AS (`+blockerRelation+`),
 members(id) AS (
     SELECT b.id FROM blockers b
       JOIN tasks r ON r.id = b.blocked AND (`+rallyActiveCondition("r")+`)
