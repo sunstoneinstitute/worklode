@@ -282,7 +282,7 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
 - `lode task attach` — Upload files and attach them to a task
   Flags: --alt, --no-embed
 - `lode task block` — Record that another task blocks this one
-  Flags: --by
+  Flags: --by, --stage
 - `lode task blockers` — Show what transitively blocks a task, or every blocked task in scope, as a tree
   Flags: --project, --repo
 - `lode task board` — Show what the project page shows: past due, awaiting review, crew workloads, and open tasks
@@ -346,7 +346,7 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
   Flags: --project, --repo
 - `lode task unassign` — Clear a task's assignee
 - `lode task unblock` — Remove a blocking edge from another task
-  Flags: --by
+  Flags: --by, --stage
 - `lode task undelete` — Restore a deleted task, clearing its tombstone
 - `lode task unduplicate` — Drop a task's duplicate edge to its canonical task
 - `lode task unfollow-up` — Drop a task's follow-up edge to its origin

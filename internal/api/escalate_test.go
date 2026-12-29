@@ -101,9 +101,10 @@ func TestEscalateTaskToPlan(t *testing.T) {
 	}
 }
 
-// TestUnblockEscalatedTask: `lode task unblock` sends dependsOn, which names no
-// kind, so it also removes the specDependsOn edge an escalation wrote
-// (WL-REQ-171, WL-REQ-1901).
+// TestUnblockEscalatedTask: DELETE dependsOn, which names no kind and is what
+// older lode binaries send, also removes the specDependsOn edge an escalation
+// wrote (WL-REQ-171, WL-REQ-1901). Asking for buildDependsOn is a 404 that names
+// the kind the pair has.
 func TestUnblockEscalatedTask(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
@@ -118,6 +119,13 @@ func TestUnblockEscalatedTask(t *testing.T) {
 	decodeInto(t, rr, &res)
 	if got := decodeMap(t, doReq(t, h, "GET", "/api/v1/tasks/"+task.ID, token, nil)); got["blocked"] != true {
 		t.Fatalf("blocked after escalating = %v, want true", got["blocked"])
+	}
+
+	rr = doReq(t, h, "DELETE", "/api/v1/tasks/"+task.ID+"/edges", token,
+		model.EdgeInput{To: &res.Minted.ID, Type: "buildDependsOn"})
+	want := task.ID + " has no buildDependsOn edge to " + res.Minted.ID + "; it has specDependsOn (--stage spec)"
+	if rr.Code != http.StatusNotFound || !strings.Contains(rr.Body.String(), want) {
+		t.Fatalf("unblock --stage build: status = %d, body %s, want 404 %q", rr.Code, rr.Body.String(), want)
 	}
 
 	rr = doReq(t, h, "DELETE", "/api/v1/tasks/"+task.ID+"/edges", token,

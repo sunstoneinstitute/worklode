@@ -75,8 +75,8 @@ Do the third thing.
 	if !reflect.DeepEqual(defs[0].Skills, []string{"superpowers:test-driven-development"}) {
 		t.Errorf("def 1 skills = %v", defs[0].Skills)
 	}
-	if len(defs[0].BlockedBy) != 0 {
-		t.Errorf("def 1 blockedBy = %v, want empty", defs[0].BlockedBy)
+	if len(defs[0].BuildDependsOn) != 0 {
+		t.Errorf("def 1 blockedBy = %v, want empty", defs[0].BuildDependsOn)
 	}
 	if !strings.Contains(defs[0].Body, "Do the first thing.") || !strings.Contains(defs[0].Body, "- [ ] step one") {
 		t.Errorf("def 1 body = %q, missing prose/steps", defs[0].Body)
@@ -88,8 +88,8 @@ Do the third thing.
 	if defs[1].Kind != "bug" || defs[1].Priority != "low" {
 		t.Errorf("def 2 kind/priority = %q/%q, want bug/low", defs[1].Kind, defs[1].Priority)
 	}
-	if !reflect.DeepEqual(defs[1].BlockedBy, []int{1}) {
-		t.Errorf("def 2 blockedBy = %v, want [1]", defs[1].BlockedBy)
+	if !reflect.DeepEqual(defs[1].BuildDependsOn, []int{1}) {
+		t.Errorf("def 2 blockedBy = %v, want [1]", defs[1].BuildDependsOn)
 	}
 
 	// Fence carrying only kind: defaults apply.
@@ -102,8 +102,8 @@ Do the third thing.
 	if len(defs[2].Skills) != 0 {
 		t.Errorf("def 3 skills = %v, want none", defs[2].Skills)
 	}
-	if len(defs[2].BlockedBy) != 0 {
-		t.Errorf("def 3 blockedBy = %v, want none", defs[2].BlockedBy)
+	if len(defs[2].BuildDependsOn) != 0 {
+		t.Errorf("def 3 blockedBy = %v, want none", defs[2].BuildDependsOn)
 	}
 }
 
@@ -189,8 +189,8 @@ Second.
 	if err != nil {
 		t.Fatalf("PlanTasks: %v", err)
 	}
-	if !reflect.DeepEqual(defs[1].BlockedBy, []int{1}) {
-		t.Errorf("def 2 blockedBy = %v, want [1]", defs[1].BlockedBy)
+	if !reflect.DeepEqual(defs[1].BuildDependsOn, []int{1}) {
+		t.Errorf("def 2 blockedBy = %v, want [1]", defs[1].BuildDependsOn)
 	}
 }
 
@@ -229,8 +229,8 @@ First.
 			if !strings.Contains(err.Error(), "1") {
 				t.Errorf("error = %q, want it to name task 1", err)
 			}
-			if !strings.Contains(err.Error(), "blockedBy") {
-				t.Errorf("error = %q, want it to name the blockedBy number", err)
+			if !strings.Contains(err.Error(), "buildDependsOn") {
+				t.Errorf("error = %q, want it to name the dependency key", err)
 			}
 		})
 	}
@@ -726,5 +726,54 @@ func TestUncountedTaskHeadings(t *testing.T) {
 	clean := mustParsePlan(t, "## Tasks\n\n"+planTaskSection(1, "First", "Body."))
 	if got := UncountedTaskHeadings(clean); len(got) != 0 {
 		t.Errorf("clean plan: UncountedTaskHeadings = %q, want none", got)
+	}
+}
+
+// depPlan is a three-task plan whose third task carries the given fence lines.
+func depPlan(t *testing.T, first, third string) *Document {
+	t.Helper()
+	fence := func(n, extra string) string {
+		return "\n### Task " + n + " — T" + n + "\n\n```yaml\nkind: feature\n" + extra + "```\n"
+	}
+	return mustParsePlan(t, "## Tasks\n"+fence("1", first)+fence("2", "")+fence("3", third))
+}
+
+// The dependency keys of WL-REQ-1901; blockedBy is read as buildDependsOn.
+func TestPlanTasksDependencyKeys(t *testing.T) {
+	for _, tc := range []struct {
+		fence       string
+		spec, build []int
+	}{
+		{"specDependsOn: [1]\n", []int{1}, nil},
+		{"buildDependsOn: [1]\n", nil, []int{1}},
+		{"specDependsOn: [1]\nbuildDependsOn: [2]\n", []int{1}, []int{2}},
+		{"blockedBy: [2]\n", nil, []int{2}},
+	} {
+		defs, err := PlanTasks(depPlan(t, "", tc.fence))
+		if err != nil {
+			t.Fatalf("%q: %v", tc.fence, err)
+		}
+		if got := defs[2]; !reflect.DeepEqual(got.SpecDependsOn, tc.spec) || !reflect.DeepEqual(got.BuildDependsOn, tc.build) {
+			t.Errorf("%q: spec %v build %v, want %v %v", tc.fence, got.SpecDependsOn, got.BuildDependsOn, tc.spec, tc.build)
+		}
+	}
+}
+
+func TestPlanTasksDependencyKeyErrors(t *testing.T) {
+	for _, tc := range []struct{ first, third, want string }{
+		{"", "blockedBy: [1]\nspecDependsOn: [2]\n", "task 3: blockedBy cannot be combined"},
+		{"", "blockedBy: [1]\nbuildDependsOn: []\n", "task 3: blockedBy cannot be combined"},
+		{"", "specDependsOn: [1]\nbuildDependsOn: [1]\n", "task 3: task 1 is in both"},
+		{"", "specDependsOn: [1, 1]\n", "task 3: specDependsOn names task 1 twice"},
+		{"", "buildDependsOn: [2, 1, 2]\n", "task 3: buildDependsOn names task 2 twice"},
+		{"", "specDependsOn: [3]\n", "task 3: specDependsOn names itself"},
+		{"", "buildDependsOn: [9]\n", "task 3: buildDependsOn names task 9"},
+		{"specDependsOn: [3]\n", "buildDependsOn: [1]\n", "dependency cycle"},
+		{"", "deployDependsOn: [1]\n", "task 3: yaml fence"},
+	} {
+		_, err := PlanTasks(depPlan(t, tc.first, tc.third))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q/%q: err = %v, want %q", tc.first, tc.third, err, tc.want)
+		}
 	}
 }

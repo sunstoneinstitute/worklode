@@ -77,7 +77,7 @@ end only via release, done, block, abandon, reopen, or the expiry sweep.
 |---|---|---|
 | `childOf` | Decomposition — `from_task` is a subtask of `to_task` | `lode task parent` / `lode task decompose` |
 | `buildDependsOn` | `from_task`'s code needs `to_task`'s code, so it cannot be claimed while `to_task` is open. `blocks` is the inverse and is never stored. A `rally` task's own `buildDependsOn` edges are its membership: they name what to finish now, and those tasks rank first in pickup. A rally is never a `to_task`. | `lode task block`, plan acceptance |
-| `specDependsOn` | `from_task` cannot be designed or applied without what `to_task` decides. Blocks a claim the same way (WL-REQ-1901). | `lode task escalate` |
+| `specDependsOn` | `from_task` cannot be designed or applied without what `to_task` decides. Blocks a claim the same way (WL-REQ-1901). | `lode task block --stage spec`, plan acceptance, `lode task escalate` |
 | `dependsOn` | The family of the two kinds above. No new row is stored under this name; one stored before the kinds blocks the same way. | nothing |
 | `followUpTo` | `from_task` was spun out of the work on `to_task` | `lode task follow-up`, or `--follow-up-to` on `task add` |
 | `duplicateOf` | `from_task` is the same request as `to_task`, which is the canonical one. A pointer only: it closes nothing, gates nothing, and moves nothing onto the canonical task | `lode task duplicate` |

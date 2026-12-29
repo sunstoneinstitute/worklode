@@ -1054,3 +1054,29 @@ func TestDocBareSupersededRules(t *testing.T) {
 		}
 	}
 }
+
+// A plan's two dependency keys mint an edge each, of the kind named, with
+// source plan (WL-REQ-1901).
+func TestDocAcceptPlanMintsBothDependencyKinds(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	body := strings.Replace(planMintBody, "blockedBy: [1]", "specDependsOn: [1]", 1)
+	body = strings.Replace(body, "priority: low\nblockedBy: []", "priority: low\nbuildDependsOn: [1]", 1)
+	doc := mustCreateDoc(t, s, DocInput{
+		Project: "p1", Kind: "plan", Slug: "two-kinds", Body: body, CreatedBy: "stig",
+	})
+	_, minted, err := acceptDoc(t, s, doc.ID, "stig")
+	if err != nil {
+		t.Fatalf("AcceptDoc: %v", err)
+	}
+	for i, want := range map[int]string{1: "specDependsOn", 2: "buildDependsOn"} {
+		var typ, source string
+		if err := s.db.QueryRow(`SELECT type, source FROM task_edges WHERE from_task = $1 AND to_task = $2`,
+			minted[i].ID, minted[0].ID).Scan(&typ, &source); err != nil {
+			t.Fatalf("read edge of task %d: %v", i+1, err)
+		}
+		if typ != want || source != "plan" {
+			t.Errorf("task %d edge = %q from %q, want %q from plan", i+1, typ, source, want)
+		}
+	}
+}

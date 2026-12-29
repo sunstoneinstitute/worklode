@@ -97,7 +97,7 @@ func TestPickupLoop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create task E: %v", err)
 	}
-	if _, err := agent.Block(ctx, taskE.ID, blocker.ID); err != nil {
+	if _, err := agent.Block(ctx, taskE.ID, blocker.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("block E by blocker: %v", err)
 	}
 
