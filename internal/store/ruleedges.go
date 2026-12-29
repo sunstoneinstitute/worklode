@@ -12,23 +12,23 @@ import (
 )
 
 // ruleEdgeTypes are the wl: properties a rule edge may carry (S12, S26,
-// S22, WL-REQ-165). supersedes and wasDerivedFrom reuse dct:replaces and
+// S22, WL-REQ-165, WL-REQ-1901). supersedes and wasDerivedFrom reuse dct:replaces and
 // prov:wasDerivedFrom (ns/ontology.ttl's reuse list). supersedes runs new ->
 // old and amends runs amending -> amended; their inverses (supersededBy,
 // amendedBy) are read from the far end and never stored.
 var ruleEdgeTypes = map[string]bool{
 	"refines": true, "needs": true, "constrains": true, "conflictsWith": true, "references": true,
-	"amends": true, "supersedes": true, "wasDerivedFrom": true,
+	"amends": true, "supersedes": true, "wasDerivedFrom": true, "buildDependsOn": true,
 }
 
 // ruleEdgeTypesList names every recognized type, for error messages.
-const ruleEdgeTypesList = "refines, needs, constrains, conflictsWith, references, amends, supersedes, wasDerivedFrom"
+const ruleEdgeTypesList = "refines, needs, constrains, conflictsWith, references, amends, supersedes, wasDerivedFrom, buildDependsOn"
 
 // ruleEdgeInverses maps each inferred inverse to its declared term. A write
 // naming an inverse is refused, naming the declared term (WL-REQ-1288).
 var ruleEdgeInverses = map[string]string{
 	"refinedBy": "refines", "neededBy": "needs", "referencedBy": "references",
-	"supersededBy": "supersedes", "amendedBy": "amends",
+	"supersededBy": "supersedes", "amendedBy": "amends", "buildDependedOnBy": "buildDependsOn",
 }
 
 // checkRuleEdgeType refuses a type that is not a stored rule edge type.
@@ -46,7 +46,8 @@ func checkRuleEdgeType(typ string) error {
 // A second identical edge is ErrEdgeExists, and so is a conflictsWith edge
 // whose reverse exists: the relation is symmetric and stored once per pair
 // (rule_edges_symmetric_once). A self edge or an unknown type is
-// ErrInvalidInput; an unknown rule id is ErrNotFound. supersedes has one
+// ErrInvalidInput; an unknown rule id is ErrNotFound. A buildDependsOn edge
+// that closes a cycle is ErrCycle. supersedes has one
 // writer, lode rule supersede (S22, R4): LinkRules refuses it. The from
 // rule's arranging documents are logged under eventID (WL-REQ-1710).
 func LinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) error {
@@ -65,6 +66,17 @@ func LinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) error 
 		}
 		return logRuleEdge(tx, fromID, toID, typ, "add", eventID)
 	}
+	if typ == "buildDependsOn" {
+		// Task buildDependsOn edges derive from these (WL-REQ-1901), so a
+		// loop here would deadlock the tasks.
+		cycle, err := closesBuildCycle(tx, fromID, toID)
+		if err != nil {
+			return err
+		}
+		if cycle {
+			return fmt.Errorf("edge rule %s buildDependsOn %s: %w", ruleRefOf(tx, fromID), ruleRefOf(tx, toID), ErrCycle)
+		}
+	}
 	_, err := tx.Exec(
 		`INSERT INTO rule_edges (from_rule, to_rule, type, source) VALUES ($1, $2, $3, 'manual')`,
 		fromID, toID, typ)
@@ -77,6 +89,24 @@ func LinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) error 
 		return fmt.Errorf("link rule %d %s %d: %w", fromID, typ, toID, err)
 	}
 	return logRuleEdge(tx, fromID, toID, typ, "add", eventID)
+}
+
+// closesBuildCycle reports whether fromID is reachable from toID over
+// buildDependsOn edges. UNION keeps the walk finite on a stored cycle.
+func closesBuildCycle(tx *sql.Tx, fromID, toID int64) (bool, error) {
+	var found bool
+	err := tx.QueryRow(`
+		WITH RECURSIVE reach(id) AS (
+		    SELECT $1::bigint
+		     UNION
+		    SELECT e.to_rule FROM rule_edges e JOIN reach r ON e.from_rule = r.id
+		     WHERE e.type = 'buildDependsOn'
+		)
+		SELECT EXISTS (SELECT 1 FROM reach WHERE id = $2)`, toID, fromID).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("walk buildDependsOn edges out of rule %d: %w", toID, err)
+	}
+	return found, nil
 }
 
 // logRuleEdge logs an edge write on the from rule's arranging documents, and
