@@ -204,7 +204,7 @@ func syncRules(tx *sql.Tx, docID int64, doc *designdoc.Document, priorTable stri
 	}
 	return minted, func() error {
 		for _, c := range changed {
-			if err := deriveRuleInlineRefs(tx, project, c.id, c.version, c.prevHeading, c.prevBody, c.heading, c.body); err != nil {
+			if err := deriveRuleText(tx, project, c.id, c.version, c.prevHeading, c.prevBody, c.heading, c.body, eventID); err != nil {
 				return err
 			}
 			if err := checkTermSlug(tx, c.id); err != nil {
@@ -795,7 +795,7 @@ func (s *Store) EditRule(ctx context.Context, projectKey string, number int64, i
 		if err != nil {
 			return err
 		}
-		return deriveRuleInlineRefs(tx, project, id, version, heading, current, string(in.Heading), body)
+		return deriveRuleText(tx, project, id, version, heading, current, string(in.Heading), body, eventID)
 	})
 	if err != nil {
 		return nil, err
@@ -880,7 +880,7 @@ func SetRuleMeta(tx *sql.Tx, ruleID int64, in model.RuleMetaInput, eventID int64
 				ruleRefOf(tx, ruleID), ErrRuleCovered)
 		}
 	}
-	var kind string
+	var kind, project string
 	err := tx.QueryRow(
 		`UPDATE rules
 		    SET owner = CASE WHEN $2::boolean THEN nullif($3, '') ELSE owner END,
@@ -890,9 +890,9 @@ func SetRuleMeta(tx *sql.Tx, ruleID int64, in model.RuleMetaInput, eventID int64
 		                           WHEN $8::boolean THEN nullif($9, '') ELSE concept_iri END,
 		        updated_at = now()
 		  WHERE id = $1
-		  RETURNING kind`,
+		  RETURNING kind, project_id`,
 		ruleID, in.Owner != nil, deref(in.Owner), in.Tags != nil, deref(in.Tags), in.Kind != nil, deref(in.Kind),
-		in.Concept != nil, deref(in.Concept)).Scan(&kind)
+		in.Concept != nil, deref(in.Concept)).Scan(&kind, &project)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("rule %d: %w", ruleID, ErrNotFound)
 	}
@@ -904,6 +904,12 @@ func SetRuleMeta(tx *sql.Tx, ruleID int64, in model.RuleMetaInput, eventID int64
 	}
 	if in.Kind != nil {
 		if err := checkTermSlug(tx, ruleID); err != nil {
+			return err
+		}
+	}
+	// The rule may have become a definition or stopped being one.
+	if in.Kind != nil {
+		if err := recomputeTermScope(tx, project, eventID); err != nil {
 			return err
 		}
 	}
@@ -962,11 +968,11 @@ func SetRuleStatus(tx *sql.Tx, now time.Time, ruleID int64, status string, event
 	if !ruleStatuses[status] {
 		return fmt.Errorf("rule status %q: %w", status, ErrInvalidInput)
 	}
-	var old, key, kind string
+	var old, key, kind, project string
 	var number int64
 	err := tx.QueryRow(
-		`SELECT c.status, p.key, c.number, c.kind FROM rules c JOIN projects p ON p.id = c.project_id
-		  WHERE c.id = $1 FOR NO KEY UPDATE OF c`, ruleID).Scan(&old, &key, &number, &kind)
+		`SELECT c.status, p.key, c.number, c.kind, c.project_id FROM rules c JOIN projects p ON p.id = c.project_id
+		  WHERE c.id = $1 FOR NO KEY UPDATE OF c`, ruleID).Scan(&old, &key, &number, &kind, &project)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("rule %d: %w", ruleID, ErrNotFound)
 	}
@@ -981,6 +987,11 @@ func SetRuleStatus(tx *sql.Tx, now time.Time, ruleID int64, status string, event
 	}
 	if err := logRuleChange(tx, ruleID, eventID, map[string]string{"field": "rule_status", "rule": designdoc.FormatRuleRef(key, number, kind), "old": old, "new": status}); err != nil {
 		return err
+	}
+	if kind == designdoc.RuleKindDefinition {
+		if err := recomputeTermScope(tx, project, eventID); err != nil {
+			return err
+		}
 	}
 	if status != "withdrawn" {
 		return nil

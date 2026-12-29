@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -124,7 +125,8 @@ func isWord(c byte) bool {
 }
 
 // escapeText backslash-escapes the characters of t that can be markup where
-// they stand. lineStart says t opens a line of its block.
+// they stand. lineStart says t opens a line of its block. The brackets of a
+// term mark (WL-REQ-1640) are never escaped: `\[\[Task\]\]` marks nothing.
 func escapeText(t string, lineStart bool) string {
 	at := func(i int) byte { // 0 past either end
 		if i < 0 || i >= len(t) {
@@ -133,6 +135,10 @@ func escapeText(t string, lineStart bool) string {
 		return t[i]
 	}
 	space := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' }
+	mark := map[int]bool{}
+	for _, m := range designdoc.FindTermMarks(t) {
+		mark[m.Start], mark[m.Start+1], mark[m.End-2], mark[m.End-1] = true, true, true, true
+	}
 	var b strings.Builder
 	digits := 0 // length of the digits opening this line, -1 after anything else
 	if !lineStart {
@@ -145,8 +151,10 @@ func escapeText(t string, lineStart bool) string {
 		switch c {
 		case '\\':
 			esc = next == 0 || next == '\n' || escapable(next)
-		case '`', '[', ']':
+		case '`':
 			esc = true
+		case '[', ']':
+			esc = !mark[i]
 		case '<':
 			esc = isWord(next) || next == '/' || next == '!' || next == '?'
 		case '*', '~':

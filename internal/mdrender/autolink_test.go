@@ -60,6 +60,36 @@ func TestEntityRefAutolink(t *testing.T) {
 // TestRuleRefAutolinkInPage covers WL-REQ-1633: on a spec page, a ref to a
 // rule the spec arranges links to its section in the same page; any other
 // rule ref keeps the redirect.
+// TestTermMarkLink: a term mark renders as its shown text, linked to the
+// term's page in the home project (WL-REQ-1640).
+func TestTermMarkLink(t *testing.T) {
+	home := NewProjectKeys([]string{"WL"}).For("WL")
+	link := func(slug, text string) string {
+		return `href="/projects/WL/term/` + slug + `" rel="nofollow">` + text + `</a>`
+	}
+	for _, tc := range []struct {
+		name string
+		keys ProjectKeys
+		in   string
+		want string
+	}{
+		{"plain", home, "A [[Task]].", link("task", "Task") + "."},
+		{"shown text", home, "Many [[Task|tasks]] run", link("task", "tasks") + " run"},
+		{"slug", home, "[[Edge Agent|agents]]", link("edge-agent", "agents")},
+		{"beside a ref", home, "[[Task]] WL-REQ-2", link("task", "Task") + " <a "},
+		{"table cell", home, "| a |\n|---|\n| [[Task\\|tasks]] |", link("task", "tasks")},
+		{"code span", home, "`[[Task]]`", "<code>[[Task]]</code>"},
+		{"fence", home, "```\n[[Task]]\n```", "[[Task]]"},
+		{"no home project", ProjectKeys{}, "[[Task|tasks]]", "[[Task|tasks]]"},
+	} {
+		for _, got := range []string{string(Body(tc.keys, tc.in)), string(DocBody(tc.keys, tc.in))} {
+			if !strings.Contains(got, tc.want) || (tc.want[0] == 'h' && strings.Contains(got, "[[")) {
+				t.Errorf("%s: %q rendered %q, want it to hold %q", tc.name, tc.in, got, tc.want)
+			}
+		}
+	}
+}
+
 func TestRuleRefAutolinkInPage(t *testing.T) {
 	keys := ProjectKeys{}.InPage(map[string]string{"WL-REQ-13": "sec-4"})
 	got := string(DocBody(keys, "see WL-REQ-13 and WL-RULE-12."))
