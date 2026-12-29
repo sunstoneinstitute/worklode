@@ -2,8 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 
 	"github.com/spf13/cobra"
@@ -69,10 +67,10 @@ func notTerminal(cmd *cobra.Command) bool {
 // input.
 //
 // A command that needs the caller's machine, or a flag naming a path on it,
-// does not run: the error is a *cli.RemoteError and nothing is written. Any other
-// error is the command's own, written to stderr as the lode binary prints it.
-// code is the exit status.
-func RunRemote(ctx context.Context, c *cli.Client, project, key string, args []string, stdin io.Reader, stdout, stderr io.Writer) (code int, err error) {
+// does not run: the error is a *cli.RemoteError. Every error is reported on
+// stderr as the lode binary reports it, and code and class are its WL-REQ-1965
+// exit code and failure class. Success is code 0, class "ok".
+func RunRemote(ctx context.Context, c *cli.Client, project, key string, args []string, stdin io.Reader, stdout, stderr io.Writer) (code int, class string, err error) {
 	root := remoteRoot()
 	root.PersistentPreRunE = gateRemote
 	if args == nil {
@@ -82,15 +80,14 @@ func RunRemote(ctx context.Context, c *cli.Client, project, key string, args []s
 	root.SetIn(stdin)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	err = root.ExecuteContext(WithClient(ctx, c, project, key))
+	ran := false
+	markRun(root, &ran)
+	cmd, err := root.ExecuteContextC(WithClient(ctx, c, project, key))
 	if err == nil {
-		return 0, nil
+		return 0, "ok", nil
 	}
-	var re *cli.RemoteError
-	if !errors.As(err, &re) {
-		fmt.Fprintln(stderr, err)
-	}
-	return 1, err
+	class, code = report(cmd, args, err, ran, stderr)
+	return code, class, err
 }
 
 // CommandPath is the path below lode of the command args name, such as

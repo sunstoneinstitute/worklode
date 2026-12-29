@@ -78,16 +78,16 @@ func TestLodeTool(t *testing.T) {
 	}
 
 	// A local command is refused, a path flag is invalid; neither runs.
-	if res = lode(t, cs, h, "", "work", "next"); !res.IsError || !strings.Contains(text(res, 0), "lode work next needs the lode binary on the caller's machine") {
+	if res = lode(t, cs, h, "", "work", "next"); !res.IsError || !strings.Contains(text(res, 1), "lode work next needs the lode binary on the caller's machine") {
 		t.Fatalf("work next = %+v", res.Content)
 	}
-	if res = lode(t, cs, h, "", "task", "add", "--title", "t", "--body-file", "/etc/passwd"); !res.IsError || !strings.Contains(text(res, 0), "--body-file names a file") {
+	if res = lode(t, cs, h, "", "task", "add", "--title", "t", "--body-file", "/etc/passwd"); !res.IsError || !strings.Contains(text(res, 1), "--body-file names a file") {
 		t.Fatalf("--body-file /etc/passwd = %+v", res.Content)
 	}
 
 	// A non-zero exit is an error result carrying stdout, stderr and the code.
 	res = lode(t, cs, "", "", "show", "WL-99999")
-	if !res.IsError || len(res.Content) != 3 || text(res, 2) != "exit code 1" || text(res, 1) == "" {
+	if !res.IsError || len(res.Content) != 3 || text(res, 2) != "exit code 5 (not_found)" || text(res, 1) == "" {
 		t.Fatalf("show WL-99999 = %+v", res.Content)
 	}
 
