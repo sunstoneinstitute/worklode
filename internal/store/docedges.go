@@ -756,8 +756,8 @@ func frontmatterEdges(fm *designdoc.Frontmatter) []docEdgeRef {
 // nothing outside the corpus that mints it, so a cross-corpus reference in
 // either form belongs in to_external. The shorthand is the one form that
 // crosses, which is what it exists for — it carries the project key, and
-// projects_key_format makes projects.key unique and excludes SPEC/ADR, so the
-// key alone identifies the corpus and the middle token can never be one.
+// projects.key is unique and projects_key_format excludes every ref type, so
+// the key alone identifies the corpus and the middle token can never be one.
 //
 // WL-REQ-198's NO-SPEC sentinel needs no case of its own: it matches none of the
 // three forms, so it falls through to to_external, which is where a

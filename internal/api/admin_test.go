@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/sunstoneinstitute/worklode/internal/refkind"
 )
 
 func TestCreateAndListProjects(t *testing.T) {
@@ -578,12 +580,11 @@ func TestCreateProjectKeyValidation(t *testing.T) {
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("duplicate WL status = %d, want 409; body %s", rr.Code, rr.Body.String())
 	}
-	// SPEC and ADR are the document shorthand's type token (WL-REQ-168) and are
-	// reserved, so they are a clean 422 rather than a raw CHECK violation.
-	for _, key := range []string{"SPEC", "ADR"} {
+	// Ref types are reserved (WL-REQ-1654): a clean 422, not a raw CHECK violation.
+	for _, key := range refkind.ReservedKeys() {
 		rr = doReq(t, h, "POST", "/api/v1/projects", token,
 			map[string]any{"id": strings.ToLower(key), "name": key, "key": key})
-		if rr.Code != http.StatusUnprocessableEntity {
+		if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "is reserved") {
 			t.Fatalf("reserved key %s status = %d, want 422; body %s",
 				key, rr.Code, rr.Body.String())
 		}

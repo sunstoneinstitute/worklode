@@ -46,6 +46,17 @@ var All = []Kind{
 	{MILE, Milestone}, {DEL, Deliverable},
 }
 
+// ReservedKeys lists what a project may not use as its key (WL-REQ-1654): every
+// registered infix, and US, which WL-REQ-1654 names but All does not register.
+// projects_key_format refuses the same set.
+func ReservedKeys() []string {
+	out := make([]string, 0, len(All)+1)
+	for _, k := range All {
+		out = append(out, k.Infix)
+	}
+	return append(out, "US")
+}
+
 // KeyPattern is a project key's regexp (projects_key_format).
 const KeyPattern = `[A-Z][A-Z0-9]{1,9}`
 
