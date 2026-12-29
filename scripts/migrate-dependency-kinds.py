@@ -24,12 +24,14 @@ listed and left:
               already has buildDependsOn beside blockedBy
     old key   an accepted plan, which keeps blockedBy until its next edit
 
-It exits 1 on a refused request, after printing the answer, and on a conflict.
-Running it again continues from what is stored.
+A refused request is printed with the server's answer, the old row it was for
+is kept, and the run goes on with the next item. The script exits 1 after a
+refusal or a conflict. Running it again continues from what is stored.
 """
 
 import argparse
 import collections
+import contextlib
 import json
 import os
 import re
@@ -132,6 +134,14 @@ class Migration:
         self.counts[action] += 1
         print(f"{action}: {what}", flush=True)
 
+    @contextlib.contextmanager
+    def reporting(self):
+        """Report a refusal inside the block and go on after it."""
+        try:
+            yield
+        except Refused as e:
+            self.say("refused", e)
+
     def write(self, method, path, body):
         if self.apply:
             return call(method, path, body)[0]
@@ -150,41 +160,50 @@ class Migration:
 
     def build_edges(self, task, targets):
         """Make task buildDependsOn every target with an edge that no
-        recompute removes, and return the task's edges as they then stand."""
+        recompute removes. Returns the targets it holds such an edge to and
+        the task's edges as they then stand; a refused target is reported."""
         path = f"/api/v1/tasks/{task}/edges"
         have = self.dependencies(task)
+        held = set()
         for to in targets:
             source = have.get((to, "buildDependsOn"))
             if source and source != "derived":
                 self.say("skip (exists)", f"{task} buildDependsOn {to}")
+                held.add(to)
                 continue
-            self.say("add", f"{task} buildDependsOn {to}")
             edge = {"to": to, "type": "buildDependsOn"}
-            if source:
-                # A derived row goes away with the rule edge it came from, so
-                # it cannot stand in for the row a person wrote.
-                self.write("DELETE", path, edge)
-            self.write("POST", path, edge)
+            with self.reporting():
+                if source:
+                    # A derived row goes away with the rule edge it came from,
+                    # so it cannot stand in for the row a person wrote.
+                    self.write("DELETE", path, edge)
+                self.write("POST", path, edge)
+                self.say("add", f"{task} buildDependsOn {to}")
+                held.add(to)
         if self.apply:
             have = self.dependencies(task)
-            for to in targets:
+            for to in sorted(held):
                 if have.get((to, "buildDependsOn"), "derived") == "derived":
-                    raise Refused(f"{task} has no stored buildDependsOn edge to {to}; the old row is kept")
-        return have
+                    held.remove(to)
+                    self.say("refused", f"{task} has no stored buildDependsOn edge to {to}; the old row is kept")
+        return held, have
 
     def task_edges(self):
         for task in list(self.rows("/api/v1/tasks", "tasks", detail="true")):
             targets = [e["to"] for e in task["edges"]["out"] or [] if e["type"] == "dependsOn"]
-            if not targets:
-                continue
-            have = self.build_edges(task["id"], targets)
-            for to in targets:
-                # DELETE dependsOn falls back to the new row when the old one
-                # is gone, so it is sent only for an old row just seen.
-                if (to, "dependsOn") in have:
-                    self.say("delete", f"{task['id']} dependsOn {to}")
-                    self.write("DELETE", f"/api/v1/tasks/{task['id']}/edges",
-                               {"to": to, "type": "dependsOn"})
+            if targets:
+                with self.reporting():
+                    self.move_task(task["id"], targets)
+
+    def move_task(self, task, targets):
+        held, have = self.build_edges(task, targets)
+        for to in targets:
+            # DELETE dependsOn falls back to the new row when the old one is
+            # gone, so it is sent only for an old row just seen.
+            if to in held and (to, "dependsOn") in have:
+                with self.reporting():
+                    self.write("DELETE", f"/api/v1/tasks/{task}/edges", {"to": to, "type": "dependsOn"})
+                    self.say("delete", f"{task} dependsOn {to}")
 
     def plan_tasks(self, plan_id):
         return get("/api/v1/tasks", plan_doc=plan_id)["tasks"] or []
@@ -212,12 +231,13 @@ class Migration:
             if not waiting:
                 self.say("restate", f"{row} (later plan has no tasks, earlier plan has open ones)")
                 return
-            for task in waiting:
-                self.build_edges(task["id"], blockers)
-        self.say("delete", row)
+            held = [self.build_edges(task["id"], blockers)[0] for task in waiting]
+            if any(h != set(blockers) for h in held):
+                return  # reported above; the ordering row still holds the plan
         self.write("DELETE", f"/api/v1/docs/{plan['id']}/edges", {
             "type": "blockedBy", "from_anchor": edge["from_anchor"],
             "to": to + ("#" + edge["to_anchor"] if edge["to_anchor"] else "")})
+        self.say("delete", row)
 
     def plan_key(self, plan):
         body, both = rename_key(plan["body"])
@@ -236,24 +256,28 @@ class Migration:
     def plans(self):
         plans = list(self.rows("/api/v1/docs", "docs", kind="plan"))
         for row in plans:
-            plan = get(f"/api/v1/docs/{row['id']}")
-            ordering = [e for e in plan["edges"] or [] if e["type"] == "blockedBy"]
-            for edge in ordering:
+            with self.reporting():
+                self.move_plan(row["id"])
+
+    def move_plan(self, plan_id):
+        plan = get(f"/api/v1/docs/{plan_id}")
+        ordering = [e for e in plan["edges"] or [] if e["type"] == "blockedBy"]
+        for edge in ordering:
+            with self.reporting():
                 self.plan_edge(plan, edge)
-            if plan["status"] not in ("draft", "stale", "accepted"):
-                continue
-            if ordering and self.apply:
-                # Dropping an edge moves the plan to its next version.
-                plan = get(f"/api/v1/docs/{row['id']}")
-            self.plan_key(plan)
+        if plan["status"] not in ("draft", "stale", "accepted"):
+            return
+        if ordering and self.apply:
+            # Dropping an edge moves the plan to its next version.
+            plan = get(f"/api/v1/docs/{plan_id}")
+        self.plan_key(plan)
 
     def run(self):
-        try:
+        with self.reporting():
+            if self.project and self.project not in [p["id"] for p in get("/api/v1/projects")["projects"] or []]:
+                raise Refused(f"no project {self.project!r} that this token sees")
             self.task_edges()
             self.plans()
-        except Refused as e:
-            print(f"refused: {e}", flush=True)
-            self.counts["refused"] += 1
         total = ", ".join(f"{n} {action}" for action, n in sorted(self.counts.items()))
         print(("applied: " if self.apply else "dry run: ") + (total or "nothing to do"))
         return 1 if self.counts["refused"] or self.counts["conflict"] else 0

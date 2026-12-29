@@ -98,6 +98,8 @@ class FakeServer:
         if method != "GET":
             self.writes.append((method, url.path, body))
         deleted = q.get("deleted") == "true"
+        if parts == ["projects"]:
+            return 200, {"projects": [{"id": "p"}]}
         if parts == ["tasks"]:
             return 200, {"tasks": [{**t, "edges": {"out": self.out(t["id"])}} for t in self.tasks.values()
                                    if t["deleted"] == deleted
@@ -192,11 +194,35 @@ class MigrateTest(unittest.TestCase):
         s = self.srv
         s.task("WL-1")
         s.task("WL-2")
-        s.edges = {("WL-1", "WL-2", "dependsOn"): "manual", ("WL-2", "WL-1", "buildDependsOn"): "manual"}
+        s.task("WL-3")
+        s.edges = {("WL-1", "WL-2", "dependsOn"): "manual", ("WL-2", "WL-1", "buildDependsOn"): "manual",
+                   ("WL-1", "WL-3", "dependsOn"): "manual", ("WL-3", "WL-2", "dependsOn"): "manual"}
+        s.plan(1, "draft", BODY)
         out = self.run_script("--apply")
         self.assertEqual(self.code, 1)
-        self.assertIn(("WL-1", "WL-2", "dependsOn"), s.edges)
+        # Only the refused pair keeps its old row; everything after it moves.
+        self.assertEqual(sorted(s.edges), [
+            ("WL-1", "WL-2", "dependsOn"), ("WL-1", "WL-3", "buildDependsOn"),
+            ("WL-2", "WL-1", "buildDependsOn"), ("WL-3", "WL-2", "buildDependsOn")])
         self.assertTrue(any("422 cycle" in line for line in out), out)
+        self.assertNotIn("add: WL-1 buildDependsOn WL-2", out)
+        self.assertEqual(out[-1], "applied: 2 add, 2 delete, 1 refused, 1 rename")
+
+    def test_refused_plan_edge_keeps_the_ordering(self):
+        self.ordered_plans()
+        self.srv.edges[("WL-1", "WL-4", "buildDependsOn")] = "manual"
+        self.srv.plan(3, "draft", BODY)
+        out = self.run_script("--apply")
+        self.assertEqual(self.srv.orders, [(2, 1)])
+        self.assertIn(("WL-4", "WL-2", "buildDependsOn"), self.srv.edges)
+        self.assertEqual(out[-1], "applied: 1 add, 1 refused, 1 rename")
+        self.assertEqual(self.code, 1)
+
+    def test_unknown_project_is_an_error(self):
+        self.assertIn("refused: no project 'nope' that this token sees", self.run_script("--project", "nope"))
+        self.assertEqual(self.code, 1)
+        self.run_script("--project", "p")
+        self.assertEqual(self.code, 0)
 
     def test_plan_ordering_becomes_task_edges(self):
         self.ordered_plans()
