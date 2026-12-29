@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -85,6 +86,25 @@ func TestRuleEdgesAPI(t *testing.T) {
 	}
 	if rr = doReq(t, h, http.MethodDelete, "/api/v1/rules/WL-REQ-1/edges", token, build); rr.Code != http.StatusNoContent {
 		t.Errorf("unlink buildDependsOn: %d %s", rr.Code, rr.Body)
+	}
+
+	// needs is refused, naming specDependsOn; a legacy row is still removed
+	// (WL-REQ-1901).
+	needs := model.RuleEdgeInput{Type: "needs", To: "WL-REQ-3"}
+	if rr = doReq(t, h, http.MethodPost, "/api/v1/rules/WL-REQ-1/edges", token, needs); rr.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rr.Body.String(), "specDependsOn") {
+		t.Errorf("link needs: %d %s, want 422 naming specDependsOn", rr.Code, rr.Body)
+	}
+	if _, err := st.DBForTests().Exec(`INSERT INTO rule_edges (from_rule, to_rule, type, source)
+		SELECT a.id, b.id, 'needs', 'manual' FROM rules a, rules b WHERE a.number = 1 AND b.number = 3`); err != nil {
+		t.Fatal(err)
+	}
+	if rr = doReq(t, h, http.MethodDelete, "/api/v1/rules/WL-REQ-1/edges", token, needs); rr.Code != http.StatusNoContent {
+		t.Errorf("unlink needs: %d %s", rr.Code, rr.Body)
+	}
+	decodeInto(t, doReq(t, h, http.MethodGet, "/api/v1/rules/WL-REQ-1", token, nil), &c)
+	if len(c.Edges) != 0 {
+		t.Errorf("edges after unlink needs: %+v", c.Edges)
 	}
 
 	// amends is a manual edge: written and removed over the same path.

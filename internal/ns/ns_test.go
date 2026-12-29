@@ -126,8 +126,10 @@ func TestDeclaredEdges(t *testing.T) {
 	if !slices.Contains(rule, "supersedes") || slices.Contains(rule, "supersededBy") {
 		t.Errorf("DeclaredEdges(rule_edges) = %v, want supersedes and not supersededBy", rule)
 	}
-	if !slices.Contains(rule, "buildDependsOn") {
-		t.Errorf("DeclaredEdges(rule_edges) = %v, want buildDependsOn", rule)
+	for _, typ := range []string{"buildDependsOn", "specDependsOn"} {
+		if !slices.Contains(rule, typ) {
+			t.Errorf("DeclaredEdges(rule_edges) = %v, want %s", rule, typ)
+		}
 	}
 }
 

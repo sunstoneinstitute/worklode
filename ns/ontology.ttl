@@ -751,12 +751,21 @@ wl:specDependsOn a owl:ObjectProperty, owl:TransitiveProperty ;
     skos:definition "depends on for design" ;
     skos:prefLabel "depends on for design" ;
     wl:edgeOrigin wlc:declared ;
-    wl:storedAs "task_edges.specDependsOn" ;
+    wl:storedAs "task_edges.specDependsOn", "rule_edges.specDependsOn" ;
     wl:layer wlc:execution ;
     rdfs:subPropertyOf wl:dependsOn ;
     rdfs:comment """The subject cannot be designed or applied without what the object decides
         (WL-REQ-1901). Satisfied when the object is a task that is closed (WL-RULE-86), or a rule
-        whose newest version is accepted.""" .
+        whose newest version is accepted. Between rules it is in the subject's context closure
+        (WL-REQ-1367). No rdfs:domain or rdfs:range: it joins tasks to tasks and rules to
+        rules.""" .
+
+wl:specDependencyOf a owl:ObjectProperty, owl:TransitiveProperty ;
+    skos:definition "is depended on for design by" ;
+    wl:edgeOrigin wlc:inferred ;
+    wl:layer wlc:execution ;
+    owl:inverseOf wl:specDependsOn ;
+    rdfs:comment "Inferred from wl:specDependsOn, never stored (WL-REQ-1288)." .
 
 wl:buildDependsOn a owl:ObjectProperty, owl:TransitiveProperty ;
     skos:definition "depends on for build" ;

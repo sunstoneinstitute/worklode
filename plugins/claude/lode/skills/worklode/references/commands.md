@@ -223,8 +223,8 @@ Flags: --server
   Flags: --all, --classify, --diff, --dry-run, --project, --reclassify, --repo, --stats, --status
 - `lode rule edit` — Write a rule's next draft version (body and heading) from a file
   Flags: --file, --heading
-- `lode rule link` — Relate a rule to another: --refines, --needs, --constrains, --conflicts-with, --references, --amends, --derived-from or --build-depends-on <ref>
-  Flags: --amends, --build-depends-on, --conflicts-with, --constrains, --derived-from, --needs, --references, --refines
+- `lode rule link` — Relate a rule to another: --refines, --spec-depends-on, --constrains, --conflicts-with, --references, --amends, --derived-from or --build-depends-on <ref>
+  Flags: --amends, --build-depends-on, --conflicts-with, --constrains, --derived-from, --references, --refines, --spec-depends-on
 - `lode rule lint` — Report rules per spec, closure sizes, undefined terms, conflicts, positional and unresolved references, and converted headings
   Flags: --project, --repo
 - `lode rule list` — List rules, or one document's rules in arrangement order (withdrawn and superseded are hidden unless requested with --status)
@@ -244,7 +244,7 @@ Flags: --server
   Flags: --project, --repo
 - `lode rule unarrange` — Remove a rule from a spec without withdrawing it; an accepted spec loses it in its candidate revision
 - `lode rule unlink` — Remove a relation written with rule link
-  Flags: --amends, --build-depends-on, --conflicts-with, --constrains, --derived-from, --needs, --references, --refines
+  Flags: --amends, --build-depends-on, --conflicts-with, --constrains, --derived-from, --references, --refines, --spec-depends-on
 - `lode rule versions` — List a rule's versions, newest first
 
 ## `lode search` — Search documents, tasks and skills by meaning and by exact token

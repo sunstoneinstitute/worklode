@@ -152,7 +152,7 @@ it):
 | Edge | Meaning | In closure |
 |---|---|---|
 | `--refines` | A narrows B, a principle or wider rule | yes |
-| `--needs` | A cannot be applied without a fact or term B states; A does not narrow B | yes |
+| `--spec-depends-on` | A cannot be applied without a fact or term B states; A does not narrow B | yes |
 | `--references` | B helps a reader and A does not need it | no |
 | `--build-depends-on` | A's governed code needs B's governed code on main | no |
 
@@ -160,9 +160,9 @@ Text that names a rule ref also yields a derived `references` edge. The other
 edges are `--amends`, `--constrains`, `--conflicts-with` and `--derived-from`.
 
 A rule's **context closure** is the rule plus everything reachable over
-`refines` and `needs`. Read it with `lode show <rule-ref> --closure`. A spec
-arranges rules, never closures: arrange the context rules too if the spec
-should show them.
+`refines` and `specDependsOn` (an older edge may still read `needs`). Read it
+with `lode show <rule-ref> --closure`. A spec arranges rules, never closures:
+arrange the context rules too if the spec should show them.
 
 ### Every rule has an ancestor chain
 
@@ -190,9 +190,10 @@ complies. Apply the six sizing tests (WL-REQ-1367) before submitting:
 1. **It decides something.** It is one of the five kinds. Overviews,
    motivation, non-goals, plan indexes and open questions are template text.
 2. **It is self-contained over its closure.** No reference by position ("§N",
-   "above"); needed context is a `refines` or `needs` edge. Every term it uses
-   is a `definition` in its closure or defined in the rule. A fact lives in one
-   rule, its owner, and rules that need it `needs` the owner.
+   "above"); needed context is a `refines` or `specDependsOn` edge. Every term
+   it uses is a `definition` in its closure or defined in the rule. A fact
+   lives in one rule, its owner, and rules that need it have a `specDependsOn`
+   edge to the owner.
    **No island rules.** A rule's heading and spec position are not context.
    A rule that only makes sense under its spec heading ("Tool results", "The
    token endpoint") is missing its parent: `refines` the wider rule or root,

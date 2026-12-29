@@ -264,19 +264,55 @@ func TestCueRuleRefines(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, r2, r1, "needs", txEventID(t, tx)) }); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, r2, r1, "specDependsOn", txEventID(t, tx)) }); err != nil {
 		t.Fatal(err)
 	}
 	derive("Intro.\nThis refines P1-REQ-1.\n")
-	if got, want := classifiedRows(t, s, edges, from), []string{"needs " + to + " false", "refines " + to + " true"}; !slices.Equal(got, want) {
+	if got, want := classifiedRows(t, s, edges, from), []string{"refines " + to + " true", "specDependsOn " + to + " false"}; !slices.Equal(got, want) {
 		t.Errorf("after hit: got %q, want %q", got, want)
 	}
 	if pred, conf, _ := cueRow(t, s, "rule", from, to); pred != "refines" || conf != 1 {
 		t.Errorf("classification = %s %v", pred, conf)
 	}
 	derive("Nothing.\n")
-	if got, want := classifiedRows(t, s, edges, from), []string{"needs " + to + " false"}; !slices.Equal(got, want) {
+	if got, want := classifiedRows(t, s, edges, from), []string{"specDependsOn " + to + " false"}; !slices.Equal(got, want) {
 		t.Errorf("after reference removed: got %q, want %q", got, want)
+	}
+}
+
+// TestCueRuleNeeds: "needs" in a rule body stores a classified specDependsOn
+// edge, never a needs one (WL-REQ-1901), and a pair that already has either row
+// gets no second edge.
+func TestCueRuleNeeds(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	ctx := context.Background()
+	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
+	r1, r2 := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 2)
+	from, to := strconv.FormatInt(r2, 10), strconv.FormatInt(r1, 10)
+	const edges = `SELECT type, to_rule::text, classification_id IS NOT NULL FROM rule_edges WHERE from_rule = $1::bigint ORDER BY type`
+	derive := func(body string) {
+		t.Helper()
+		if err := s.Tx(ctx, func(tx *sql.Tx) error { return deriveRuleInlineRefs(tx, "p1", r2, 1, "", "", "H", body) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const body = "This rule needs P1-REQ-1.\n"
+	derive(body)
+	if got, want := classifiedRows(t, s, edges, from), []string{"specDependsOn " + to + " true"}; !slices.Equal(got, want) {
+		t.Errorf("after hit: got %q, want %q", got, want)
+	}
+	if pred, _, _ := cueRow(t, s, "rule", from, to); pred != "needs" {
+		t.Errorf("classification predicate = %s, want needs", pred)
+	}
+	makeLegacyNeeds(t, s)
+	derive(body)
+	if got, want := classifiedRows(t, s, edges, from), []string{"needs " + to + " true"}; !slices.Equal(got, want) {
+		t.Errorf("beside a needs row: got %q, want %q", got, want)
+	}
+	derive("Nothing.\n")
+	if got := classifiedRows(t, s, edges, from); len(got) != 0 {
+		t.Errorf("after reference removed: got %q, want none", got)
 	}
 }
 

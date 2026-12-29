@@ -49,6 +49,7 @@ var EdgeTerms = []EdgeTerm{
 	{Table: "rule_edges", Type: "constrains", Property: "https://worklode.io/ns/ontology#constrains", Inverse: "", Symmetric: false, Range: "https://worklode.io/ns/ontology#Rule"},
 	{Table: "rule_edges", Type: "needs", Property: "https://worklode.io/ns/ontology#needs", Inverse: "https://worklode.io/ns/ontology#neededBy", Symmetric: false, Range: "https://worklode.io/ns/ontology#Rule"},
 	{Table: "rule_edges", Type: "refines", Property: "https://worklode.io/ns/ontology#refines", Inverse: "https://worklode.io/ns/ontology#refinedBy", Symmetric: false, Range: "https://worklode.io/ns/ontology#Rule"},
+	{Table: "rule_edges", Type: "specDependsOn", Property: "https://worklode.io/ns/ontology#specDependsOn", Inverse: "https://worklode.io/ns/ontology#specDependencyOf", Symmetric: false, Range: ""},
 	{Table: "rule_edges", Type: "supersedes", Property: "http://purl.org/dc/terms/replaces", Inverse: "http://purl.org/dc/terms/isReplacedBy", Symmetric: false, Range: ""},
 	{Table: "rule_edges", Type: "wasDerivedFrom", Property: "http://www.w3.org/ns/prov#wasDerivedFrom", Inverse: "", Symmetric: false, Range: ""},
 	{Table: "task_edges", Type: "buildDependsOn", Property: "https://worklode.io/ns/ontology#buildDependsOn", Inverse: "", Symmetric: false, Range: ""},
@@ -56,7 +57,7 @@ var EdgeTerms = []EdgeTerm{
 	{Table: "task_edges", Type: "dependsOn", Property: "https://worklode.io/ns/ontology#dependsOn", Inverse: "https://worklode.io/ns/ontology#blocks", Symmetric: false, Range: "https://worklode.io/ns/ontology#Task"},
 	{Table: "task_edges", Type: "duplicateOf", Property: "https://worklode.io/ns/ontology#duplicateOf", Inverse: "", Symmetric: false, Range: "https://worklode.io/ns/ontology#Task"},
 	{Table: "task_edges", Type: "followUpTo", Property: "https://worklode.io/ns/ontology#followUpTo", Inverse: "", Symmetric: false, Range: "https://worklode.io/ns/ontology#Task"},
-	{Table: "task_edges", Type: "specDependsOn", Property: "https://worklode.io/ns/ontology#specDependsOn", Inverse: "", Symmetric: false, Range: ""},
+	{Table: "task_edges", Type: "specDependsOn", Property: "https://worklode.io/ns/ontology#specDependsOn", Inverse: "https://worklode.io/ns/ontology#specDependencyOf", Symmetric: false, Range: ""},
 	{Table: "task_governed_by", Type: "governedBy", Property: "https://worklode.io/ns/ontology#governedBy", Inverse: "https://worklode.io/ns/ontology#governs", Symmetric: false, Range: "https://worklode.io/ns/ontology#Rule"},
 }
 

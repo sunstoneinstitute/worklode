@@ -11,6 +11,12 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
+// contextEdgeTypes is the SQL list of the rule edge types in the context
+// closure (WL-REQ-1367): the one list every reader of it matches on. needs is
+// the legacy spelling of specDependsOn, read the same way until its rows are
+// migrated (WL-REQ-1901).
+const contextEdgeTypes = `('refines', 'needs', 'specDependsOn')`
+
 // ruleClosureEdgesSQL lists the closure edges out of one rule with the
 // target's current text, in a stable order: type, then project and number.
 var ruleClosureEdgesSQL = `
@@ -19,11 +25,11 @@ SELECT e.type, r.id, ` + ruleRefSQL("p", "r") + `, r.kind, v.heading, v.body
   JOIN rules r ON r.id = e.to_rule
   JOIN projects p ON p.id = r.project_id
   JOIN rule_versions v ON v.rule_id = r.id AND v.version = r.version
- WHERE e.from_rule = $1 AND e.type IN ('refines', 'needs')
+ WHERE e.from_rule = $1 AND e.type IN ` + contextEdgeTypes + `
  ORDER BY e.type, p.key, r.number`
 
 // RuleClosure reads a rule's context closure (WL-REQ-1367): the rule plus
-// every rule reachable over refines and needs, breadth-first, each rule once,
+// every rule reachable over contextEdgeTypes, breadth-first, each rule once,
 // with the edge it was first reached by. references and buildDependsOn edges are
 // outside it.
 // An unknown rule is ErrNotFound.

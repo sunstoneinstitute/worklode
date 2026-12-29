@@ -30,7 +30,7 @@ func TestRuleLint(t *testing.T) {
 	for _, e := range []struct {
 		from, to int64
 		typ      string
-	}{{b, def, "needs"}, {a, c, "references"}, {b, c, "conflictsWith"}} {
+	}{{b, def, "specDependsOn"}, {a, c, "references"}, {b, c, "conflictsWith"}} {
 		if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, e.from, e.to, e.typ, txEventID(t, tx)) }); err != nil {
 			t.Fatal(err)
 		}
@@ -48,7 +48,7 @@ func TestRuleLint(t *testing.T) {
 		Findings: []model.RuleLintFinding{
 			{Rule: "P1-REQ-2", Check: "undefined-term", Detail: `"Closure" (P1-RULE-1) is not in the closure`},
 			{Rule: "P1-REQ-2", Check: "positional-reference", Detail: "above"},
-			{Rule: "P1-REQ-3", Check: "one-context-edge", Detail: "needs P1-RULE-1"},
+			{Rule: "P1-REQ-3", Check: "one-context-edge", Detail: "specDependsOn P1-RULE-1"},
 			{Rule: "P1-REQ-3", Check: "conflict", Detail: "conflictsWith P1-REQ-4"},
 			{Rule: "P1-REQ-4", Check: "positional-reference", Detail: "Section 2"},
 		},
@@ -58,6 +58,11 @@ func TestRuleLint(t *testing.T) {
 	}
 	if n := testutil.ToFloat64(s.metrics.ruleLints.WithLabelValues("findings")); n != 1 {
 		t.Errorf("worklode_rule_lint_total{outcome=findings} = %v, want 1", n)
+	}
+	makeLegacyNeeds(t, s)
+	want.Findings[2].Detail = "needs P1-RULE-1"
+	if got, err = s.RuleLint(ctx, "p1"); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("lint over needs rows: %v\n got %+v\nwant %+v", err, got, want)
 	}
 	empty, err := s.RuleLint(ctx, "nope")
 	if err != nil || empty.Rules != 0 || len(empty.Findings) != 0 {

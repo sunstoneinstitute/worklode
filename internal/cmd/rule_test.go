@@ -306,8 +306,9 @@ func TestRuleSupersedeCommand(t *testing.T) {
 	}
 }
 
-// TestRuleLinkBuildDependsOn covers --build-depends-on on link and unlink.
-func TestRuleLinkBuildDependsOn(t *testing.T) {
+// TestRuleLinkDependencyKinds covers --build-depends-on and --spec-depends-on
+// on link and unlink, and --needs refused before any request (WL-REQ-1901).
+func TestRuleLinkDependencyKinds(t *testing.T) {
 	var got []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in model.RuleEdgeInput
@@ -328,13 +329,26 @@ func TestRuleLinkBuildDependsOn(t *testing.T) {
 	t.Setenv("LODE_TOKEN", "test-token")
 
 	for _, verb := range []string{"link", "unlink"} {
-		if out, err := runLode(t, "rule", verb, "WL-REQ-1", "--build-depends-on", "WL-REQ-3"); err != nil {
-			t.Fatalf("lode rule %s: %v\noutput: %s", verb, err, out)
+		for _, flag := range []string{"--build-depends-on", "--spec-depends-on"} {
+			if out, err := runLode(t, "rule", verb, "WL-REQ-1", flag, "WL-REQ-3"); err != nil {
+				t.Fatalf("lode rule %s %s: %v\noutput: %s", verb, flag, err, out)
+			}
+		}
+		for _, args := range [][]string{{"--needs", "WL-REQ-3"}, {"--needs=WL-REQ-3"}} {
+			_, err := runLode(t, append([]string{"rule", verb, "WL-REQ-1"}, args...)...)
+			if err == nil || !strings.Contains(err.Error(), "--spec-depends-on") {
+				t.Errorf("lode rule %s %v: %v, want an error naming --spec-depends-on", verb, args, err)
+			}
+		}
+		if _, err := runLode(t, "rule", verb, "WL-REQ-1", "--bogus", "x"); err == nil || strings.Contains(err.Error(), "--spec-depends-on") {
+			t.Errorf("lode rule %s --bogus: %v, want the plain unknown-flag error", verb, err)
 		}
 	}
 	want := []string{
 		"POST /api/v1/rules/WL-REQ-1/edges buildDependsOn WL-REQ-3",
+		"POST /api/v1/rules/WL-REQ-1/edges specDependsOn WL-REQ-3",
 		"DELETE /api/v1/rules/WL-REQ-1/edges buildDependsOn WL-REQ-3",
+		"DELETE /api/v1/rules/WL-REQ-1/edges specDependsOn WL-REQ-3",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("requests = %v, want %v", got, want)
