@@ -66,6 +66,22 @@ func TestEditorBlockTableContentIsContentOnTheWire(t *testing.T) {
 	}
 }
 
+// An empty cell is [] on the wire: the web app reads a cell without a null check.
+func TestEmptyTableCellMarshalsAsEmptyList(t *testing.T) {
+	for cell, want := range map[*model.TableCell]string{
+		{}:                  `[]`,
+		{Type: "tableCell"}: `{"type":"tableCell","content":[]}`,
+	} {
+		got, err := json.Marshal(cell)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+}
+
 func TestEditorBlockParagraphRoundTrip(t *testing.T) {
 	in := model.EditorBlock{ID: "p", Type: "paragraph", Content: []model.InlineContent{{Type: "text", Text: "hi", Styles: map[string]bool{"bold": true}}}}
 	generic, out := roundTrip(t, in)
