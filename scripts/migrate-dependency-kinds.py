@@ -222,9 +222,9 @@ class Migration:
             to = f"{edge['to_key']}-{edge['to_kind'].upper()}-{edge['to_number']}"
         row = f"{plan['ref']} blockedBy {to}"
         if to in kept:
-            # The DELETE names its target by ref, and the server takes the row
-            # to a live document before one to a deleted document.
-            self.say("restate", f"{row} (row is to deleted document {edge['to_doc']}, another row names the same ref)")
+            # The DELETE names its target by ref, and the server takes an
+            # unresolved row first, then a live target, then a deleted one.
+            self.say("restate", f"{row} (another row that stays names the same ref)")
             return
         kept.add(to)
         waiting = self.plan_tasks(plan["id"])

@@ -267,8 +267,7 @@ class Migration:
                                                       else "another row that stays names the same ref)"))
                 continue
             with self.reporting():
-                # One DELETE per row: the ref of a deleted document may name a
-                # live one now, and the server then takes the live row first.
+                # One DELETE per row: each removes one of the rows the ref names.
                 for _ in rows:
                     after = self.write("DELETE", f"/api/v1/docs/{doc['id']}/edges",
                                        {"type": "requires", "from_anchor": anchor, "to": to})

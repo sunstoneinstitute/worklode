@@ -130,8 +130,10 @@ var retiredDocEdges = []string{"blockedBy", "requires"}
 // is in (WL-REQ-1907).
 //
 // It matches stored rows, not what the reference resolves to now: a row may be
-// unresolved, or run to a deleted document whose ref a live one has taken. The
-// row e resolves to wins, then an unresolved one, then a live target.
+// unresolved, or run to a deleted document whose ref a live one has taken. An
+// unresolved row stored with exactly this reference wins, then the row the
+// reference resolves to, then a live target before a deleted one. A slug names
+// a document of docID's own project only; a full ref names one in any project.
 func unlinkRetiredEdge(tx *sql.Tx, now time.Time, docID int64, project string, e docEdgeRef, actor string, eventID int64) error {
 	base, fragment := designdoc.SplitFragment(e.ref)
 	resolvedDoc, _, err := resolveDocRef(tx, project, base)
@@ -149,11 +151,10 @@ func unlinkRetiredEdge(tx *sql.Tx, now time.Time, docID int64, project string, e
 		  WHERE e.from_doc = $1 AND coalesce(e.from_anchor,'') = $2 AND e.type = $3
 		    AND (e.to_external = $4
 		         OR (coalesce(e.to_anchor,'') = $5
-		             AND (e.to_doc = $6 OR d.slug = $7 OR `+docRefSQL("p", "d")+` = $7)))
-		  ORDER BY e.to_doc IS NOT DISTINCT FROM $6 DESC, e.to_doc IS NOT NULL,
-		           d.deleted_at IS NOT NULL, e.to_doc
+		             AND (e.to_doc = $6 OR (d.slug = $7 AND d.project_id = $8) OR `+docRefSQL("p", "d")+` = $7)))
+		  ORDER BY e.to_doc IS NULL DESC, e.to_doc = $6 DESC, d.deleted_at IS NOT NULL, e.to_doc
 		  LIMIT 1`,
-		docID, e.fromAnchor, e.typ, e.ref, fragment, resolvedDoc, name,
+		docID, e.fromAnchor, e.typ, e.ref, fragment, resolvedDoc, name, project,
 	).Scan(&row.toDoc, &row.toAnchor, &row.toExternal)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("doc %d has no %s edge to %q: %w", docID, e.typ, e.ref, ErrNotFound)

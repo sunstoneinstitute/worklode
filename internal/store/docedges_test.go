@@ -1664,3 +1664,67 @@ func TestUnlinkRetiredEdgeMatchesTheStoredRow(t *testing.T) {
 		t.Errorf("edges = %+v, want none", left)
 	}
 }
+
+// TestUnlinkRetiredEdgePrefersTheExactReference: an unresolved row in an open
+// candidate, stored with exactly the named reference, goes before the live row
+// to the document that reference resolves to now (WL-REQ-1907).
+func TestUnlinkRetiredEdgePrefersTheExactReference(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	doc := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Number: 25, Slug: "025-x", Body: "# Doc\n", CreatedBy: "stig"})
+	setDocStatus(t, s, doc.ID, "accepted")
+	external := model.DocEdgeInput{Type: "requires", To: "docs/foo.md"}
+	if err := linkDocEdge(t, s, doc.ID, external); err != nil { // into the candidate, unresolved
+		t.Fatal(err)
+	}
+	foo := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Number: 26, Slug: "foo", Body: "# Foo\n", CreatedBy: "stig"})
+	if _, err := s.db.ExecContext(t.Context(),
+		`INSERT INTO doc_edges (from_doc, type, to_doc) VALUES ($1, 'requires', $2)`, doc.ID, foo.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rev, err := s.GetDocRevision(t.Context(), doc.ID); err != nil || len(rev.Edges) != 1 || rev.Edges[0].ToExternal != external.To {
+		t.Fatalf("candidate = %+v, %v; want the unresolved row", rev, err)
+	}
+
+	if err := unlinkDocEdge(t, s, doc.ID, external); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := s.GetDocRevision(t.Context(), doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live := docEdges(t, s, doc.ID); len(live) != 1 || live[0].ToDoc != foo.ID || len(rev.Edges) != 0 {
+		t.Errorf("live = %+v, candidate = %+v; want only the live row to foo left", live, rev.Edges)
+	}
+	if err := unlinkDocEdge(t, s, doc.ID, external); err != nil {
+		t.Errorf("unlink the resolved row by the same reference: %v", err)
+	}
+	if live := docEdges(t, s, doc.ID); len(live) != 0 {
+		t.Errorf("live = %+v, want none", live)
+	}
+}
+
+// TestUnlinkRetiredEdgeSlugStaysInTheProject: a slug does not reach a row to
+// another project's document, and its full ref does (WL-REQ-1907).
+func TestUnlinkRetiredEdgeSlugStaysInTheProject(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	if _, err := s.db.ExecContext(t.Context(), `INSERT INTO projects (id, name, key) VALUES ('p2', 'P2', 'PTWO')`); err != nil {
+		t.Fatal(err)
+	}
+	other := mustCreateDoc(t, s, DocInput{Project: "p2", Kind: "spec", Number: 7, Slug: "far", Body: "# Far\n", CreatedBy: "stig"})
+	doc := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Number: 25, Slug: "025-x", Body: "# Doc\n", CreatedBy: "stig"})
+	ref := model.DocEdgeInput{Type: "requires", To: "PTWO-SPEC-7"}
+	if err := linkDocEdge(t, s, doc.ID, ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := unlinkDocEdge(t, s, doc.ID, model.DocEdgeInput{Type: "requires", To: "far"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unlink by another project's slug = %v, want ErrNotFound", err)
+	}
+	if left := docEdges(t, s, doc.ID); len(left) != 1 || left[0].ToDoc != other.ID {
+		t.Fatalf("edges = %+v, want the row to %d", left, other.ID)
+	}
+	if err := unlinkDocEdge(t, s, doc.ID, ref); err != nil {
+		t.Errorf("unlink by full ref: %v", err)
+	}
+}

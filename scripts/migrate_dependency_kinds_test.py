@@ -287,6 +287,23 @@ class MigrateTest(unittest.TestCase):
             self.run_script("--apply")
             self.assertEqual((self.srv.orders, self.code), (orders, 1 if orders else 0))
 
+    def test_unresolved_row_with_the_ref_of_a_live_plan(self):
+        # Plan 2 also has an unresolved row spelled WL-PLAN-1.
+        self.ordered_plans()
+        doc = self.srv.doc
+        def with_unresolved(d):
+            out = doc(d)
+            if d["id"] == 2:
+                live = out["edges"][0]
+                out["edges"].insert(0, {**live, "to_doc": 0, "to_number": 0, "to_status": "", "to_external": "WL-PLAN-1"})
+            return out
+        self.srv.doc = with_unresolved
+        out = self.run_script("--apply")
+        self.assertEqual((self.srv.writes, self.code), ([], 1))
+        self.assertEqual(out[:2], [
+            "restate: WL-PLAN-2 blockedBy WL-PLAN-1 (names no plan on this instance)",
+            "restate: WL-PLAN-2 blockedBy WL-PLAN-1 (another row that stays names the same ref)"])
+
     def test_key_rename(self):
         for i, status in enumerate(("draft", "stale", "accepted", "executed"), 1):
             self.srv.plan(i, status, BODY)
