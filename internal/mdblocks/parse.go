@@ -103,10 +103,7 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 			break
 		}
 		if img, ok := soleImage(n); ok {
-			return model.EditorBlock{Type: "image", Range: r, Props: props(struct {
-				Caption string `json:"caption"`
-				URL     string `json:"url"`
-			}{plainText(inline(src, img)), string(img.Destination)})}
+			return image(src, img, r)
 		}
 		return model.EditorBlock{Type: "paragraph", Range: r, Content: inline(src, n)}
 	case *ast.Heading:
@@ -153,6 +150,13 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 	return source(src, r)
 }
 
+func image(src []byte, img *ast.Image, r model.ByteRange) model.EditorBlock {
+	return model.EditorBlock{Type: "image", Range: r, Props: props(struct {
+		Caption string `json:"caption"`
+		URL     string `json:"url"`
+	}{plainText(inline(src, img)), string(img.Destination)})}
+}
+
 func listItem(src []byte, l *ast.List, it ast.Node, index int) model.EditorBlock {
 	r := span(src, it)
 	b := model.EditorBlock{Type: "bulletListItem", Range: r}
@@ -175,10 +179,15 @@ func listItem(src []byte, l *ast.List, it ast.Node, index int) model.EditorBlock
 				Checked bool `json:"checked"`
 			}{cb.IsChecked})
 		}
-		b.Content = inline(src, rest)
+		// An image is a block, so an item that opens with one has no text.
+		if img, ok := soleImage(rest); ok {
+			b.Children = append(b.Children, image(src, img, span(src, rest)))
+		} else {
+			b.Content = inline(src, rest)
+		}
 		rest = rest.NextSibling()
 	}
-	b.Children = blocks(src, rest)
+	b.Children = append(b.Children, blocks(src, rest)...)
 	return b
 }
 

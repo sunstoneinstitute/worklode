@@ -413,3 +413,47 @@ func TestTableRowShapes(t *testing.T) {
 		})
 	}
 }
+
+// TestListItemFirstBlock checks an item with no text keeps its first block, an
+// image or a nested list, on a save from the editor and from Markdown
+// (WL-REQ-1867).
+func TestListItemFirstBlock(t *testing.T) {
+	image := model.EditorBlock{Type: "image", Props: json.RawMessage(`{"caption":"cap","url":"u.png"}`)}
+	for typ, want := range map[string]string{"bulletListItem": "- ![cap](u.png)\n", "numberedListItem": "1. ![cap](u.png)\n"} {
+		md, err := mdblocks.Write([]model.EditorBlock{{Type: typ, Children: []model.EditorBlock{image}}})
+		if err != nil || string(md) != want {
+			t.Errorf("%s: wrote %q, %v, want %q", typ, md, err, want)
+		}
+	}
+	for _, c := range []struct{ md, want string }{
+		{"- ![cap](u.png)\n", ""},
+		{"1. ![cap](u.png)\n2. b\n", ""},
+		{"- ![cap](u.png)\n\n  text\n", ""},
+		{"- x\n  - ![cap](u.png)\n", ""},
+		{"1. - a\n", ""},
+		{"- 1. - a\n", ""},
+		{"- x\n  1. - a\n", ""},
+		{"- x\n  1. ---\n", ""},
+		{"- - a\n", "-\n  - a\n"},
+	} {
+		if c.want == "" {
+			c.want = c.md
+		}
+		saved := mdblocks.Normalize([]byte(c.md))
+		if string(saved) != c.want {
+			t.Errorf("%q: saved %q, want %q", c.md, saved, c.want)
+		}
+		if again := mdblocks.Normalize(saved); !bytes.Equal(again, saved) {
+			t.Errorf("%q: second save %q, want %q", c.md, again, saved)
+		}
+		a, _ := mdblocks.Parse([]byte(c.md))
+		b, _ := mdblocks.Parse(saved)
+		if ja, jb := comparable(a), comparable(b); ja != jb {
+			t.Errorf("%q: blocks differ after a save:\n%s", c.md, lineDiff(ja, jb))
+		}
+	}
+	item, _ := mdblocks.Parse([]byte("- ![cap](u.png)\n"))
+	if k := item[0].Children; len(k) != 1 || k[0].Type != "image" || string(k[0].Props) != string(image.Props) {
+		t.Errorf("item = %+v, want an image child", item[0])
+	}
+}
