@@ -114,8 +114,7 @@ func scanTaskActivity(rows *sql.Rows) ([]model.TaskActivity, error) {
 // PurgeTaskActivity deletes rows past their retention window (WL-REQ-1235):
 // a closed task's rows older than 2 hours, or any task's rows older than 7
 // days regardless of state (assumption A1 — an open task should not
-// accumulate unbounded rows). Called as a third sweeper step alongside
-// ExpireLeases and sweepStaleDocs.
+// accumulate unbounded rows). Called on the lease sweeper's tick.
 func (s *Store) PurgeTaskActivity(ctx context.Context, now time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx,
 		`DELETE FROM task_activity a USING tasks t

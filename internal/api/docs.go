@@ -543,7 +543,7 @@ func docSelectorFrom(p model.DocListParams) (docListSelector, error) {
 		olderThanDays:  p.OlderThanDays,
 	}
 	// A day count, not a duration: the CLI's "30d" is parsed there, so what
-	// crosses the wire is already the number WL-REQ-170's clock counts in.
+	// crosses the wire is a plain number.
 	// OlderThanDays is a plain int (not a pointer), so an explicit 0 reads
 	// the same as absent; that only changes behavior for older_than_days=0
 	// combined with unresolved=false, which no longer errors.

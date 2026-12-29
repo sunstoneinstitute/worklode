@@ -6,13 +6,6 @@
 // an amendment that leaves an unexecuted covering plan stale and the re-plan
 // task that follows, the withdrawal that resolves a document, and the per-tier
 // kind filter a worker loop claims under (§8.8).
-//
-// §8.7's idle sweeper is deliberately absent. sweepStaleDocs runs only on
-// store.StartLeaseSweeper's 60-second tick, which internal/serverapp starts
-// and no HTTP surface reaches, so an e2e run cannot provoke a clock-caused
-// doc.stale without sleeping out that tick. internal/store/docgroom_test.go
-// covers it; what is reachable here is the §8.6 amendment path, which mints
-// the groom task through the same rule.
 package e2e
 
 import (
@@ -132,7 +125,7 @@ priority: high
 Modelling prose.
 `
 
-// planThreeBody is the plan a grooming pass closes: accepted, covering a
+// planThreeBody is the plan step 5 withdraws: accepted, covering a
 // section the amendment left alone, and never executed.
 const planThreeBody = `---
 status: draft
@@ -440,10 +433,10 @@ func TestEscalationLadder(t *testing.T) {
 	}
 	replan := pollTasksAboutDoc(t, ctx, admin, admin, planTwo.ID, "design", 1, "after the amendment")[0]
 	if want := "Re-plan: " + staleDoc.Title; replan.Title != want {
-		t.Fatalf("groom task title = %q, want %q", replan.Title, want)
+		t.Fatalf("re-plan task title = %q, want %q", replan.Title, want)
 	}
 	if replan.State != "ready" || replan.CreatedBy != "watcher" {
-		t.Fatalf("groom task %s = state %q created_by %q, want a ready watcher mint",
+		t.Fatalf("re-plan task %s = state %q created_by %q, want a ready watcher mint",
 			replan.ID, replan.State, replan.CreatedBy)
 	}
 
@@ -470,10 +463,7 @@ func TestEscalationLadder(t *testing.T) {
 		t.Fatalf("claim-time warning = %q, want it to name the stale plan", warning.String())
 	}
 
-	// 5. §8.7's idle sweeper is out of reach from here — see this file's
-	// header. The mint it shares with §8.6 is what step 4 just exercised.
-
-	// 6. Grooming closes what will not be executed. An accepted plan nobody
+	// 5. Withdrawal closes what will not be executed. An accepted plan nobody
 	// has claimed work from is unresolved; withdrawing it takes it out of that
 	// set, which is what makes full resolution reachable.
 	planThree, _, err := alice.CreateDoc(ctx, model.CreateDocInput{
@@ -508,7 +498,7 @@ func TestEscalationLadder(t *testing.T) {
 		t.Fatalf("unresolved docs after withdrawing plan three = %+v, want none", unresolved.Docs)
 	}
 
-	// 7. §8.8: a loop restricted to the design tier picks the escalation up,
+	// 6. A loop restricted to the design tier picks the escalation up,
 	// and a loop restricted to the execution tier never sees it.
 	designed := claimLoop(t, ctx, alice, "ladder", "design,review")
 	if !slices.Contains(designed, design.ID) {

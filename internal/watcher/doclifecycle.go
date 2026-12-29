@@ -73,9 +73,10 @@ type Input struct {
 	Classification string
 	ChangedAnchors []string
 	// StaleCause is a doc.stale event's payload cause: "amended" when a
-	// covered spec section moved under the plan (WL-REQ-171), empty for the idle
-	// sweeper (WL-REQ-170). One rule mints for both; only the body's first
-	// sentence differs.
+	// covered section or rule changed under the plan (WL-REQ-171,
+	// WL-REQ-1679), "rule_withdrawn" when a covered rule was withdrawn
+	// (WL-REQ-1664). One rule mints for both; only the body's first sentence
+	// differs.
 	StaleCause string
 	// SettledReviews are the open review tasks whose subjects are all settled
 	// (WL-REQ-1929).
