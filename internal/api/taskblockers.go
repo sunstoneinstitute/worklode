@@ -23,7 +23,7 @@ func (s *server) getTaskBlockers(w http.ResponseWriter, r *http.Request) {
 }
 
 // getBlockers handles GET /api/v1/blockers?project=<id>: the same walk as
-// getTaskBlockers with no task named, rooted at every blocked task in scope.
+// getTaskBlockers with no task named, rooted at every blocked or merge-held task in scope.
 // An absent project spans every project, the way the board's own scope does.
 func (s *server) getBlockers(w http.ResponseWriter, r *http.Request) {
 	var p model.BlockersParams
@@ -42,12 +42,12 @@ func (s *server) getBlockers(w http.ResponseWriter, r *http.Request) {
 // taskblockerRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var taskblockerRouteDocs = map[string]routeDoc{
 	"GET /api/v1/blockers": {
-		summary:   "List blocked tasks and their blocker trees; each blocker carries the kind and source of its edge",
+		summary:   "List blocked and merge-held tasks and their blocker trees; each blocker carries the kind and source of its edge, and a deployDependsOn one holds only the merge",
 		responses: map[int]any{http.StatusOK: model.BlockerForest{}},
 		params:    model.BlockersParams{},
 	},
 	"GET /api/v1/tasks/{id}/blockers": {
-		summary:   "Get a task's full transitive blocker tree; each blocker carries the kind and source of its edge",
+		summary:   "Get a task's full transitive blocker tree; each blocker carries the kind and source of its edge, and a deployDependsOn one holds only the merge",
 		responses: map[int]any{http.StatusOK: model.BlockerTree{}},
 	},
 }

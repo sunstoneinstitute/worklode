@@ -1614,6 +1614,33 @@ var edgeBlocks = `(b.deleted_at IS NULL
 	 AND ((e.type = 'specDependsOn' AND NOT ` + specSatisfied("b") + `)
 	      OR (e.type IN ('dependsOn','buildDependsOn') AND NOT ` + buildSatisfied("b") + `)))`
 
+// mergeTargets selects, as `repo`, the repos that the unmerged work of the
+// task_edges row `e`'s dependent merges into: those of its open pull requests.
+// A task that has not merged and has none open yet merges into its project's
+// repo, or into NULL, unknown, when the project does not have exactly one. A
+// task with nothing left to merge, a rally included, has no row. It binds
+// `mpr`, `mt` and `mp`.
+var mergeTargets = `
+	SELECT mpr.repo FROM github_pull_requests mpr
+	 WHERE mpr.task_id = e.from_task AND mpr.state = 'open'
+	UNION
+	SELECT CASE WHEN count(*) = 1 THEN min(mp.repo) END
+	  FROM tasks mt LEFT JOIN project_repos mp ON mp.project_id = mt.project_id
+	 WHERE mt.id = e.from_task AND mt.kind <> 'rally'
+	   AND mt.state NOT IN ('abandoned','completed')
+	   AND ` + deliveryRank("mt.state") + ` < ` + deliveryRank("'merged'") + `
+	   AND NOT EXISTS (SELECT 1 FROM github_pull_requests mpr
+	                   WHERE mpr.task_id = mt.id AND mpr.state = 'open')
+	 GROUP BY mt.id`
+
+// deployHolds holds when the task_edges row `e` is a deployDependsOn edge its
+// prerequisite, the live tasks row `b`, does not satisfy for some repo the
+// dependent still has to merge into. It holds that merge and never a claim, so
+// only readers that list dependencies render it (WL-REQ-1901).
+var deployHolds = `(e.type = 'deployDependsOn' AND b.deleted_at IS NULL
+	 AND EXISTS (SELECT 1 FROM (` + mergeTargets + `) mr
+	              WHERE NOT ` + deploySatisfied("b", "mr.repo") + `))`
+
 // dependencyKind selects the kind of the task_edges row `e`: its type, with a
 // stored dependsOn row read as buildDependsOn (WL-REQ-1901).
 const dependencyKind = `CASE e.type WHEN 'dependsOn' THEN 'buildDependsOn' ELSE e.type END`

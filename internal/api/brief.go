@@ -20,6 +20,7 @@ func toBriefJSON(b *store.Brief) model.Brief {
 		Branch:        b.Branch,
 		OpenBlockers:  append(make([]model.BriefBlocker, 0, len(b.OpenBlockers)), b.OpenBlockers...),
 		BlockingPlans: append(make([]model.DocRef, 0, len(b.BlockingPlans)), b.BlockingPlans...),
+		MergeHeldBy:   append(make([]model.BriefBlocker, 0, len(b.MergeHeldBy)), b.MergeHeldBy...),
 		StalePlan:     b.StalePlan,
 		Blobs:         make([]model.TaskBlob, 0, len(b.Blobs)),
 		Skills: model.SkillRecommendation{
@@ -167,7 +168,7 @@ func (s *server) rebindWorktree(w http.ResponseWriter, r *http.Request) {
 // briefRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var briefRouteDocs = map[string]routeDoc{
 	"GET /api/v1/tasks/{id}/brief": {
-		summary:   "Get a task's bounded start-of-work brief; open_blockers has one entry per unsatisfied edge, with its kind and source",
+		summary:   "Get a task's bounded start-of-work brief; open_blockers has one entry per unsatisfied edge that blocks it, with its kind and source, and merge_held_by one per unsatisfied deployDependsOn edge, which holds only the merge",
 		responses: map[int]any{http.StatusOK: model.Brief{}},
 		params:    model.BriefParams{},
 	},

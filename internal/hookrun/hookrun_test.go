@@ -674,8 +674,8 @@ func transcriptLine(cwd, msgID, model string, in, write5m, write1h, read, out in
 func TestCompactBriefNamesBlockerOnce(t *testing.T) {
 	got := compactBrief(model.Brief{OpenBlockers: []model.BriefBlocker{
 		{ID: "WL-2", Kind: "buildDependsOn"}, {ID: "WL-2", Kind: "specDependsOn"}, {ID: "WL-3"},
-	}}, nil)
-	if !strings.Contains(got, "open blockers: WL-2, WL-3") {
-		t.Errorf("compactBrief = %q, want each blocker named once", got)
+	}, MergeHeldBy: []model.BriefBlocker{{ID: "WL-4", Kind: "deployDependsOn"}}}, nil)
+	if !strings.Contains(got, "open blockers: WL-2, WL-3\nmerge held by: WL-4") {
+		t.Errorf("compactBrief = %q, want each blocker named once and the merge line apart", got)
 	}
 }

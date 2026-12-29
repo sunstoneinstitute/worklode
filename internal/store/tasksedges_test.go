@@ -529,8 +529,8 @@ func TestAddEdgeCycleAcrossThreeKinds(t *testing.T) {
 }
 
 // TestDeployEdgeNeverBlocks: an unsatisfied deployDependsOn edge leaves the
-// dependent in the ready set and claimable, and no blocker reader names it. It
-// still counts towards blocking_fan_out and the critical path (WL-REQ-1901).
+// dependent in the ready set and claimable. The brief names it apart from the
+// blockers, and the blocker tree with its kind. It still counts towards blocking_fan_out and the critical path (WL-REQ-1901).
 func TestDeployEdgeNeverBlocks(t *testing.T) {
 	t.Parallel()
 	s := openTaskStore(t)
@@ -547,13 +547,15 @@ func TestDeployEdgeNeverBlocks(t *testing.T) {
 	if ids, err := s.BlockedTaskIDs(ctx); err != nil || len(ids) != 0 {
 		t.Errorf("BlockedTaskIDs = %v, %v", ids, err)
 	}
-	if got, err := s.openBlockers(ctx, dep.ID); err != nil || len(got) != 0 {
-		t.Errorf("openBlockers = %v, %v", got, err)
+	brief, err := s.Brief(ctx, dep.ID, BriefOptions{})
+	if err != nil || len(brief.OpenBlockers) != 0 || len(brief.MergeHeldBy) != 1 ||
+		brief.MergeHeldBy[0].ID != pre.ID || brief.MergeHeldBy[0].Kind != "deployDependsOn" {
+		t.Errorf("Brief = %+v, %v, want only MergeHeldBy to name %s", brief, err, pre.ID)
 	}
-	if tree, err := s.BlockerTree(ctx, dep.ID); err != nil || len(tree.Blockers) != 0 {
+	if tree, err := s.BlockerTree(ctx, dep.ID); err != nil || len(tree.Blockers) != 1 || tree.Blockers[0].Kind != "deployDependsOn" {
 		t.Errorf("BlockerTree = %+v, %v", tree, err)
 	}
-	if forest, err := s.BlockerForest(ctx, "horndb"); err != nil || len(forest) != 0 {
+	if forest, err := s.BlockerForest(ctx, "horndb"); err != nil || len(forest) != 1 || forest[0].Root != dep.ID {
 		t.Errorf("BlockerForest = %+v, %v", forest, err)
 	}
 	if err := s.eachOpenBlocker(ctx, "", nil, false, func(id string, _ TaskRef) { t.Errorf("eachOpenBlocker names %s", id) }); err != nil {
@@ -574,9 +576,104 @@ func TestDeployEdgeNeverBlocks(t *testing.T) {
 	}
 }
 
-// TestRallyDeployEdgeIsNotMembership: rally membership matches the ranking,
-// which follows blocking edges only, so a deployDependsOn edge adds no member
-// and does not stop the task from being added.
+// TestMergeHeldBy: which repo the dependent merges into decides whether a merged
+// but undeployed prerequisite still holds it (WL-REQ-1901).
+func TestMergeHeldBy(t *testing.T) {
+	t.Parallel()
+	const app, infra = "acme/app", "acme/infra"
+	for _, tc := range []struct {
+		name  string
+		repos []string // the project's
+		state string   // the dependent's, default ready
+		prs   []string // the dependent's, "repo state"
+		want  bool
+	}{
+		{name: "sole repo is the prerequisite's", repos: []string{app}, want: false},
+		{name: "sole repo is another", repos: []string{infra}, want: true},
+		{name: "no repo", want: true},
+		{name: "two repos, none chosen", repos: []string{app, infra}, want: true},
+		{name: "open pull request in the same repo", repos: []string{app, infra}, state: "in_review", prs: []string{app + " open"}, want: false},
+		{name: "open pull request in the other repo", repos: []string{app, infra}, state: "in_review", prs: []string{infra + " open"}, want: true},
+		{name: "open pull requests in both", repos: []string{app, infra}, state: "in_review", prs: []string{app + " open", infra + " open"}, want: true},
+		{name: "merged in the other repo", repos: []string{infra}, state: "merged", prs: []string{infra + " merged"}, want: false},
+		{name: "abandoned", repos: []string{infra}, state: "abandoned", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := openTaskStore(t)
+			for _, r := range tc.repos {
+				mapRepo(t, s, "horndb", r, "merged")
+			}
+			dep := createTask(t, s, taskTestNow, defaultTaskInput())
+			pre := createTask(t, s, taskTestNow, defaultTaskInput())
+			if err := addEdge(t, s, dep.ID, pre.ID, "deployDependsOn"); err != nil {
+				t.Fatal(err)
+			}
+			// pre is merged in app, whose dev environment is one commit behind.
+			if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+				old, err := AppendMainCommit(tx, app, "sha-old", taskTestNow)
+				if err != nil {
+					return err
+				}
+				if _, err := AppendMainCommit(tx, app, "sha-b", taskTestNow); err != nil {
+					return err
+				}
+				if err := InsertTaskCommit(tx, TaskCommit{TaskID: pre.ID, Repo: app, SHA: "sha-b", Source: "marker", SeenAt: taskTestNow}); err != nil {
+					return err
+				}
+				for i, p := range tc.prs {
+					f := strings.Fields(p)
+					if _, _, err := UpsertPR(tx, PullRequest{Repo: f[0], Number: int64(i + 1), State: f[1], HeadRef: dep.ID + "-x", HeadSHA: "sha-head"}, ""); err != nil {
+						return err
+					}
+				}
+				return BumpEnvDeployGH(tx, taskTestNow, app, "dev", old)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			walkTo(t, s, pre.ID, "merged")
+			if tc.state != "" {
+				walkTo(t, s, dep.ID, tc.state)
+			}
+			if held, err := s.mergeHeldBy(t.Context(), dep.ID); err != nil || (len(held) == 1) != tc.want {
+				t.Errorf("mergeHeldBy = %+v, %v, want held %v", held, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestRallyFollowsDeployEdges: a rally waits for the task holding the merge of
+// one of its members, and for what blocks that task (WL-REQ-1901).
+func TestRallyFollowsDeployEdges(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	rally := createTask(t, s, taskTestNow, rallyInput())
+	member := createTask(t, s, taskTestNow, defaultTaskInput())
+	holder := createTask(t, s, taskTestNow, defaultTaskInput())
+	blocker := createTask(t, s, taskTestNow, defaultTaskInput())
+	for _, e := range [][3]string{
+		{rally.ID, member.ID, "buildDependsOn"},
+		{member.ID, holder.ID, "deployDependsOn"},
+		{holder.ID, blocker.ID, "buildDependsOn"},
+	} {
+		if err := addEdge(t, s, e[0], e[1], e[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when string, want map[string]bool) {
+		t.Helper()
+		if got, err := s.rallyMembers(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: rallyMembers = %v, %v, want %v", when, got, err, want)
+		}
+	}
+	check("open", map[string]bool{member.ID: true, holder.ID: true, blocker.ID: true})
+	walkTo(t, s, holder.ID, "abandoned")
+	check("holder abandoned", map[string]bool{member.ID: true})
+}
+
+// TestRallyDeployEdgeIsNotMembership: a rally has nothing to merge, so a
+// deployDependsOn edge from the rally itself adds no member and does not stop
+// the task from being added.
 func TestRallyDeployEdgeIsNotMembership(t *testing.T) {
 	t.Parallel()
 	s := openTaskStore(t)
@@ -589,6 +686,9 @@ func TestRallyDeployEdgeIsNotMembership(t *testing.T) {
 	}
 	if n, err := s.RallyMemberCount(t.Context(), rally.ID); err != nil || n != 0 {
 		t.Errorf("RallyMemberCount = %d, %v, want 0", n, err)
+	}
+	if tree, err := s.BlockerTree(t.Context(), rally.ID); err != nil || len(tree.Blockers) != 0 {
+		t.Errorf("BlockerTree = %+v, %v, want no member", tree, err)
 	}
 	err := s.Tx(t.Context(), func(tx *sql.Tx) error {
 		added, err := AddRallyMembers(tx, taskTestNow, rally.ID, []string{task.ID}, txEventID(t, tx))

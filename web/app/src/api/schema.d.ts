@@ -398,7 +398,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List blocked tasks and their blocker trees; each blocker carries the kind and source of its edge */
+        /** List blocked and merge-held tasks and their blocker trees; each blocker carries the kind and source of its edge, and a deployDependsOn one holds only the merge */
         get: {
             parameters: {
                 query?: {
@@ -7692,7 +7692,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a task's full transitive blocker tree; each blocker carries the kind and source of its edge */
+        /** Get a task's full transitive blocker tree; each blocker carries the kind and source of its edge, and a deployDependsOn one holds only the merge */
         get: {
             parameters: {
                 query?: never;
@@ -7739,7 +7739,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a task's bounded start-of-work brief; open_blockers has one entry per unsatisfied edge, with its kind and source */
+        /** Get a task's bounded start-of-work brief; open_blockers has one entry per unsatisfied edge that blocks it, with its kind and source, and merge_held_by one per unsatisfied deployDependsOn edge, which holds only the merge */
         get: {
             parameters: {
                 query?: {
@@ -9871,6 +9871,7 @@ export interface components {
             branch?: string;
             governed_by?: components["schemas"]["TaskGovernance"][];
             lease?: components["schemas"]["Lease"];
+            merge_held_by?: components["schemas"]["BriefBlocker"][] | null;
             open_blockers?: components["schemas"]["BriefBlocker"][] | null;
             parent?: components["schemas"]["TaskParent"];
             review?: components["schemas"]["BriefReview"];

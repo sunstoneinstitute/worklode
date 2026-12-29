@@ -664,11 +664,15 @@ func TestBlockersRender(t *testing.T) {
 		{ID: "WL-12", Title: "title", State: "ready", Kind: "buildDependsOn", Source: "plan"},
 		{ID: "WL-12", Title: "title", State: "ready", Kind: "specDependsOn", Source: "manual"},
 		{ID: "WL-13", Title: "ordered", State: "ready"},
-	}, nil)
+	}, nil, []model.BriefBlocker{
+		{ID: "WL-14", Title: "schema", State: "merged", Kind: "deployDependsOn", Source: "manual"},
+	})
 	want := `blocked by:
   - WL-12: title (ready)  build, plan
   - WL-12: title (ready)  spec, manual
   - WL-13: ordered (ready)
+merge held by (does not block the task):
+  - WL-14: schema (merged)  deploy, manual
 `
 	if got := buf.String(); got != want {
 		t.Fatalf("BlockersRender =\n%s\nwant\n%s", got, want)

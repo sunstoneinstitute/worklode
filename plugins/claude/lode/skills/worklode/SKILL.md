@@ -81,7 +81,7 @@ refused (WL-REQ-90).
 
 | Between | Types |
 |---|---|
-| task ↔ task | `childOf` (subtask), `buildDependsOn`, `specDependsOn` and `deployDependsOn` (the three kinds of `dependsOn`, `blocks` read from the far end; the first two hold a claim, `deployDependsOn` holds only the merge), `followUpTo` (spun out of), `duplicateOf` (same request, filed twice). A `dependsOn` row is one stored before the kinds and blocks like `buildDependsOn` (WL-REQ-1901) |
+| task ↔ task | `childOf` (subtask), `buildDependsOn`, `specDependsOn` and `deployDependsOn` (the three kinds of `dependsOn`, `blocks` read from the far end; the first two hold a claim, `deployDependsOn` holds only the merge), `followUpTo` (spun out of), `duplicateOf` (same request, filed twice). A `dependsOn` row is one stored before the kinds and blocks like `buildDependsOn` (WL-REQ-1901). When to use each: the `lode:writing-docs` skill's "Choosing a dependency kind" |
 | task → rule | `governedBy` (follows the newest version unless pinned) |
 | spec → rule | Arrangement: rule, version, position, depth and section anchor |
 | rule → rule | `refines`, `specDependsOn`, `constrains`, `conflictsWith`, `references`, `wasDerivedFrom`, `buildDependsOn`, `deployDependsOn`, `amends`, `supersedes` (new rule → old rule; `amendedBy`/`supersededBy` are read from the far end, never stored) |
@@ -146,7 +146,7 @@ lode task start [<id>]                  # ready->in_progress, no worktree/lease 
 lode task submit [<id>]                 # in_progress->in_review
 lode task set state merged <id>         # in_review->merged
 lode task unassign [<id>]               # clear assignee (needed before `start` on someone else's task)
-lode task block <id> --by <id>           # --stage spec|build (default build)
+lode task block <id> --by <id>           # --stage spec|build|deploy (default build; deploy holds the merge only)
 lode task unblock <id> --by <id>         # --stage names the kind to remove
 lode task complete                      # non-code outcome (research, decision, ops): ->completed
 lode task abandon

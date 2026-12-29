@@ -741,20 +741,22 @@ func depPlan(t *testing.T, first, third string) *Document {
 // The dependency keys of WL-REQ-1901; blockedBy is read as buildDependsOn.
 func TestPlanTasksDependencyKeys(t *testing.T) {
 	for _, tc := range []struct {
-		fence       string
-		spec, build []int
+		fence               string
+		spec, build, deploy []int
 	}{
-		{"specDependsOn: [1]\n", []int{1}, nil},
-		{"buildDependsOn: [1]\n", nil, []int{1}},
-		{"specDependsOn: [1]\nbuildDependsOn: [2]\n", []int{1}, []int{2}},
-		{"blockedBy: [2]\n", nil, []int{2}},
+		{"specDependsOn: [1]\n", []int{1}, nil, nil},
+		{"buildDependsOn: [1]\n", nil, []int{1}, nil},
+		{"specDependsOn: [1]\nbuildDependsOn: [2]\n", []int{1}, []int{2}, nil},
+		{"blockedBy: [2]\n", nil, []int{2}, nil},
+		{"deployDependsOn: [1, 2]\n", nil, nil, []int{1, 2}},
+		{"buildDependsOn: [1]\ndeployDependsOn: [1]\n", nil, []int{1}, []int{1}},
 	} {
 		defs, err := PlanTasks(depPlan(t, "", tc.fence))
 		if err != nil {
 			t.Fatalf("%q: %v", tc.fence, err)
 		}
-		if got := defs[2]; !reflect.DeepEqual(got.SpecDependsOn, tc.spec) || !reflect.DeepEqual(got.BuildDependsOn, tc.build) {
-			t.Errorf("%q: spec %v build %v, want %v %v", tc.fence, got.SpecDependsOn, got.BuildDependsOn, tc.spec, tc.build)
+		if got := defs[2]; !reflect.DeepEqual(got.SpecDependsOn, tc.spec) || !reflect.DeepEqual(got.BuildDependsOn, tc.build) || !reflect.DeepEqual(got.DeployDependsOn, tc.deploy) {
+			t.Errorf("%q: spec %v build %v deploy %v, want %v %v %v", tc.fence, got.SpecDependsOn, got.BuildDependsOn, got.DeployDependsOn, tc.spec, tc.build, tc.deploy)
 		}
 	}
 }
@@ -769,7 +771,12 @@ func TestPlanTasksDependencyKeyErrors(t *testing.T) {
 		{"", "specDependsOn: [3]\n", "task 3: specDependsOn names itself"},
 		{"", "buildDependsOn: [9]\n", "task 3: buildDependsOn names task 9"},
 		{"specDependsOn: [3]\n", "buildDependsOn: [1]\n", "dependency cycle"},
-		{"", "deployDependsOn: [1]\n", "task 3: yaml fence"},
+		{"", "blockedBy: [1]\ndeployDependsOn: [2]\n", "task 3: blockedBy cannot be combined"},
+		{"", "deployDependsOn: [1, 1]\n", "task 3: deployDependsOn names task 1 twice"},
+		{"", "deployDependsOn: [3]\n", "task 3: deployDependsOn names itself"},
+		{"", "deployDependsOn: [9]\n", "task 3: deployDependsOn names task 9"},
+		{"deployDependsOn: [3]\n", "buildDependsOn: [1]\n", "dependency cycle"},
+		{"specDependsOn: [3]\n", "deployDependsOn: [1]\n", "dependency cycle"},
 	} {
 		_, err := PlanTasks(depPlan(t, tc.first, tc.third))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
