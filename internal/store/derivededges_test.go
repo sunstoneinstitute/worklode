@@ -16,17 +16,31 @@ import (
 )
 
 // derivedFixture is a store holding rule A (P1 rule 1) and rule B (P1 rule 3).
+// typ is the edge type link, unlink and wantEdges work on.
 type derivedFixture struct {
 	t    *testing.T
 	s    *Store
 	a, b int64
+	typ  string
+}
+
+// eachDerivedType runs fn once per edge type that derives task edges.
+func eachDerivedType(t *testing.T, fn func(t *testing.T, f derivedFixture)) {
+	t.Helper()
+	for _, typ := range []string{"buildDependsOn", "deployDependsOn"} {
+		t.Run(typ, func(t *testing.T) {
+			f := newDerivedFixture(t)
+			f.typ = typ
+			fn(t, f)
+		})
+	}
 }
 
 func newDerivedFixture(t *testing.T) derivedFixture {
 	t.Helper()
 	s := openDocStore(t)
 	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
-	return derivedFixture{t, s, ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3)}
+	return derivedFixture{t, s, ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3), "buildDependsOn"}
 }
 
 // task creates a ready task governed by the numbered rules.
@@ -48,12 +62,12 @@ func (f derivedFixture) tx(fn func(tx *sql.Tx) error) {
 
 func (f derivedFixture) link() {
 	f.t.Helper()
-	f.tx(func(tx *sql.Tx) error { return LinkRules(tx, f.a, f.b, "buildDependsOn", txEventID(f.t, tx)) })
+	f.tx(func(tx *sql.Tx) error { return LinkRules(tx, f.a, f.b, f.typ, txEventID(f.t, tx)) })
 }
 
 func (f derivedFixture) unlink() {
 	f.t.Helper()
-	f.tx(func(tx *sql.Tx) error { return UnlinkRules(tx, f.a, f.b, "buildDependsOn", txEventID(f.t, tx)) })
+	f.tx(func(tx *sql.Tx) error { return UnlinkRules(tx, f.a, f.b, f.typ, txEventID(f.t, tx)) })
 }
 
 func (f derivedFixture) recompute() (added, removed int) {
@@ -73,12 +87,12 @@ func (f derivedFixture) move(id, from, to string) {
 	}
 }
 
-// wantEdges asserts the stored buildDependsOn rows, as "from>to source".
+// wantEdges asserts the stored rows of f.typ, as "from>to source".
 func (f derivedFixture) wantEdges(want ...string) {
 	f.t.Helper()
 	rows, err := f.s.db.QueryContext(context.Background(),
 		`SELECT from_task || '>' || to_task || ' ' || source FROM task_edges
-		  WHERE type = 'buildDependsOn' ORDER BY from_task, to_task`)
+		  WHERE type = $1 ORDER BY from_task, to_task`, f.typ)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -94,7 +108,7 @@ func (f derivedFixture) wantEdges(want ...string) {
 	}
 }
 
-// TestDerivedDependencies walks rule 1 of WL-REQ-1901's derivation: rule A
+// TestDerivedDependencies walks derivation 1 of WL-REQ-1901: rule A
 // buildDependsOn rule B gives a task under A an edge to every open task
 // under B, and each write that changes the inputs recomputes.
 func TestDerivedDependencies(t *testing.T) {
@@ -167,28 +181,30 @@ func TestDerivedDependenciesLogged(t *testing.T) {
 	}
 }
 
-// TestDerivedDependenciesKeepManual: a hand-written edge holds the pair's one
+// TestDerivedDependenciesKeepStated: a manual or plan edge holds the pair's one
 // row, and no recompute touches it.
-func TestDerivedDependenciesKeepManual(t *testing.T) {
-	f := newDerivedFixture(t)
-	T, u1, u2 := f.task("t", 1), f.task("u1", 3), f.task("u2", 3)
-	f.tx(func(tx *sql.Tx) error {
-		return AddEdge(tx, taskTestNow, T, u1, "buildDependsOn", "manual", txEventID(t, tx))
+func TestDerivedDependenciesKeepStated(t *testing.T) {
+	eachDerivedType(t, func(t *testing.T, f derivedFixture) {
+		T, u1, u2, u3 := f.task("t", 1), f.task("u1", 3), f.task("u2", 3), f.task("u3", 3)
+		manual, plan := T+">"+u1+" manual", T+">"+u2+" plan"
+		f.edge(T, u1, f.typ)
+		f.tx(func(tx *sql.Tx) error { return AddEdge(tx, taskTestNow, T, u2, f.typ, "plan", txEventID(t, tx)) })
+		f.link()
+		f.wantEdges(manual, plan, T+">"+u3+" derived")
+		f.unlink()
+		f.wantEdges(manual, plan)
 	})
-	f.link()
-	f.wantEdges(T+">"+u1+" manual", T+">"+u2+" derived")
-	f.unlink()
-	f.wantEdges(T + ">" + u1 + " manual")
 }
 
 // TestDerivedDependenciesMutual: two tasks governed by both rules would wait
 // for each other, so neither edge is written (WL-REQ-1901).
 func TestDerivedDependenciesMutual(t *testing.T) {
-	f := newDerivedFixture(t)
-	f.task("t", 1, 3)
-	f.task("u", 1, 3)
-	f.link()
-	f.wantEdges()
+	eachDerivedType(t, func(t *testing.T, f derivedFixture) {
+		f.task("t", 1, 3)
+		f.task("u", 1, 3)
+		f.link()
+		f.wantEdges()
+	})
 }
 
 // edge writes a manual edge from one task to another.
@@ -255,6 +271,119 @@ func TestDerivedDependenciesDerivedLoop(t *testing.T) {
 	f.wantEdges(off + ">" + end + " derived")
 }
 
+// TestDerivedDependenciesMixedLoop: the loop check covers both types together.
+// One derived build edge and one derived deploy edge that wait for each other
+// are both left out, though the rule edges close no loop (WL-REQ-1901).
+func TestDerivedDependenciesMixedLoop(t *testing.T) {
+	f := newDerivedFixture(t)
+	for n := 4; n <= 5; n++ {
+		if _, err := f.s.AddRule(t.Context(), model.AddRuleInput{Project: "p1", Heading: model.Markdown(fmt.Sprint("Rule ", n)), Body: "B."}, "stig"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deploy := f
+	deploy.typ, deploy.a, deploy.b = "deployDependsOn", ruleID(t, f.s, "P1", 4), ruleID(t, f.s, "P1", 5)
+	x, y := f.task("x", 1, 5), f.task("y", 3, 4)
+
+	f.link()
+	f.wantEdges(x + ">" + y + " derived")
+	deploy.link()
+	f.wantEdges()
+	deploy.wantEdges()
+
+	deploy.unlink()
+	f.wantEdges(x + ">" + y + " derived")
+	f.unlink()
+	deploy.link()
+	deploy.wantEdges(y + ">" + x + " derived")
+}
+
+// TestDerivedDependenciesBothTypes: rules joined by both types give a pair of
+// tasks one edge of each, and unlinking one type leaves the other's edge.
+func TestDerivedDependenciesBothTypes(t *testing.T) {
+	f := newDerivedFixture(t)
+	deploy := f
+	deploy.typ = "deployDependsOn"
+	want := f.task("t", 1) + ">" + f.task("u", 3) + " derived"
+	f.link()
+	deploy.link()
+	f.wantEdges(want)
+	deploy.wantEdges(want)
+	f.unlink()
+	f.wantEdges()
+	deploy.wantEdges(want)
+}
+
+// TestDerivedDeployDependencies: a merged prerequisite, closed because its
+// repo's done_state is merged, still gets the edge until it is deployed where
+// the dependent merges to (WL-REQ-1901).
+func TestDerivedDeployDependencies(t *testing.T) {
+	const app, infra = "acme/app", "acme/infra"
+	for _, tc := range []struct {
+		name  string
+		repos []string // the project's
+		pr    string   // the repo of the dependent's open pull request
+		want  bool
+	}{
+		{name: "another repo", repos: []string{app}, want: true},
+		{name: "the same repo", repos: []string{infra}, want: false},
+		{name: "repo unknown", repos: []string{app, infra}, want: true},
+		{name: "open pull request in the same repo", repos: []string{app, infra}, pr: infra, want: false},
+		{name: "open pull request in another repo", repos: []string{infra}, pr: app, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDerivedFixture(t)
+			for _, repo := range tc.repos {
+				if err := f.s.AddRepo(t.Context(), "p1", repo); err != nil {
+					t.Fatal(err)
+				}
+			}
+			T, u := f.task("t", 1), f.task("u", 3)
+			var landed int64
+			f.tx(func(tx *sql.Tx) error {
+				old, err := AppendMainCommit(tx, infra, "sha-old", taskTestNow)
+				if err != nil {
+					return err
+				}
+				if landed, err = AppendMainCommit(tx, infra, "sha-u", taskTestNow); err != nil {
+					return err
+				}
+				if err := InsertTaskCommit(tx, TaskCommit{TaskID: u, Repo: infra, SHA: "sha-u", Source: "marker", SeenAt: taskTestNow}); err != nil {
+					return err
+				}
+				if tc.pr != "" {
+					if _, _, err := UpsertPR(tx, PullRequest{Repo: tc.pr, Number: 1, State: "open", HeadRef: T + "-x", HeadSHA: "sha-t"}, ""); err != nil {
+						return err
+					}
+				}
+				return BumpEnvDeployGH(tx, taskTestNow, infra, "dev", old)
+			})
+			walkTo(t, f.s, u, "merged")
+			if closed, err := f.s.ClosedTaskIDs(t.Context(), []string{u}); err != nil || !closed[u] {
+				t.Fatalf("ClosedTaskIDs = %v, %v, want %s closed", closed, err, u)
+			}
+
+			f.link()
+			f.wantEdges() // a closed task satisfies the build edge
+			f.typ = "deployDependsOn"
+			f.link()
+			if !tc.want {
+				f.wantEdges()
+				return
+			}
+			f.wantEdges(T + ">" + u + " derived")
+
+			// Deploying does not recompute; the next recompute drops the edge.
+			f.tx(func(tx *sql.Tx) error { return BumpEnvDeployGH(tx, taskTestNow, infra, "dev", landed) })
+			f.wantEdges(T + ">" + u + " derived")
+			if added, removed := f.recompute(); added != 0 || removed != 1 {
+				t.Errorf("recompute after the deploy = +%d -%d, want +0 -1", added, removed)
+			}
+			f.wantEdges()
+		})
+	}
+}
+
 // TestDerivedDependenciesParentChild: neither a parent nor its direct child
 // gets a derived edge to the other (WL-REQ-1901).
 func TestDerivedDependenciesParentChild(t *testing.T) {
@@ -263,11 +392,12 @@ func TestDerivedDependenciesParentChild(t *testing.T) {
 		parent, child int64
 	}{{"child to parent", 3, 1}, {"parent to child", 1, 3}} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newDerivedFixture(t)
-			parent, child := f.task("parent", tc.parent), f.task("child", tc.child)
-			f.edge(child, parent, "childOf")
-			f.link()
-			f.wantEdges()
+			eachDerivedType(t, func(t *testing.T, f derivedFixture) {
+				parent, child := f.task("parent", tc.parent), f.task("child", tc.child)
+				f.edge(child, parent, "childOf")
+				f.link()
+				f.wantEdges()
+			})
 		})
 	}
 }
@@ -343,12 +473,13 @@ func TestDerivedDependenciesSkipRally(t *testing.T) {
 		rally, task int64
 	}{{"dependent", 1, 3}, {"prerequisite", 3, 1}} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newDerivedFixture(t)
-			rally := createTask(t, f.s, taskTestNow, TaskInput{ProjectID: "p1", Title: "r", Body: "b", Priority: "medium", Kind: ns.TaskKindRally, CreatedBy: "stig"})
-			govern(t, f.s, rally.ID, tc.rally)
-			f.task("t", tc.task)
-			f.link()
-			f.wantEdges()
+			eachDerivedType(t, func(t *testing.T, f derivedFixture) {
+				rally := createTask(t, f.s, taskTestNow, TaskInput{ProjectID: "p1", Title: "r", Body: "b", Priority: "medium", Kind: ns.TaskKindRally, CreatedBy: "stig"})
+				govern(t, f.s, rally.ID, tc.rally)
+				f.task("t", tc.task)
+				f.link()
+				f.wantEdges()
+			})
 		})
 	}
 }
@@ -356,29 +487,31 @@ func TestDerivedDependenciesSkipRally(t *testing.T) {
 // TestDerivedDependenciesSkipClosedDependent: a closed task has nothing left
 // to wait for, and reopening it brings the edge back (WL-REQ-1901).
 func TestDerivedDependenciesSkipClosedDependent(t *testing.T) {
-	f := newDerivedFixture(t)
-	T, u := f.task("t", 1), f.task("u", 3)
-	f.move(T, "ready", "abandoned")
-	f.link()
-	f.wantEdges()
-	f.move(T, "abandoned", "ready")
-	f.wantEdges(T + ">" + u + " derived")
-	f.move(T, "ready", "abandoned")
-	f.recompute()
-	f.wantEdges()
+	eachDerivedType(t, func(t *testing.T, f derivedFixture) {
+		T, u := f.task("t", 1), f.task("u", 3)
+		f.move(T, "ready", "abandoned")
+		f.link()
+		f.wantEdges()
+		f.move(T, "abandoned", "ready")
+		f.wantEdges(T + ">" + u + " derived")
+		f.move(T, "ready", "abandoned")
+		f.recompute()
+		f.wantEdges()
+	})
 }
 
 // TestDerivedDependenciesSkipDeleted: a deleted task neither waits nor blocks.
 func TestDerivedDependenciesSkipDeleted(t *testing.T) {
-	f := newDerivedFixture(t)
-	T, u1, u2 := f.task("t", 1), f.task("u1", 3), f.task("u2", 3)
-	gone := f.task("gone", 1)
-	if _, err := f.s.db.ExecContext(context.Background(),
-		`UPDATE tasks SET deleted_at = now() WHERE id IN ($1, $2)`, u1, gone); err != nil {
-		t.Fatal(err)
-	}
-	f.link()
-	f.wantEdges(T + ">" + u2 + " derived")
+	eachDerivedType(t, func(t *testing.T, f derivedFixture) {
+		T, u1, u2 := f.task("t", 1), f.task("u1", 3), f.task("u2", 3)
+		gone := f.task("gone", 1)
+		if _, err := f.s.db.ExecContext(context.Background(),
+			`UPDATE tasks SET deleted_at = now() WHERE id IN ($1, $2)`, u1, gone); err != nil {
+			t.Fatal(err)
+		}
+		f.link()
+		f.wantEdges(T + ">" + u2 + " derived")
+	})
 }
 
 // TestAcceptPlanDerivesDependencies: accepting a plan recomputes once, after
@@ -461,11 +594,16 @@ func TestDerivedDependencyMetrics(t *testing.T) {
 	f.task("u2", 3)
 	f.link()
 	f.unlink()
-	for _, op := range []string{"add", "remove"} {
-		if got := testutil.ToFloat64(m.derivedDependencyEdges.WithLabelValues(op)); got != 2 {
-			t.Errorf("worklode_derived_dependency_edges_total{op=%q} = %v, want 2", op, got)
+	f.typ = "deployDependsOn"
+	f.link()
+	for _, tc := range []struct {
+		typ, op string
+		want    float64
+	}{{"buildDependsOn", "add", 2}, {"buildDependsOn", "remove", 2}, {"deployDependsOn", "add", 2}, {"deployDependsOn", "remove", 0}} {
+		if got := testutil.ToFloat64(m.derivedDependencyEdges.WithLabelValues(tc.typ, tc.op)); got != tc.want {
+			t.Errorf("worklode_derived_dependency_edges_total{type=%q,op=%q} = %v, want %v", tc.typ, tc.op, got, tc.want)
 		}
 	}
 	var none *storeMetrics
-	none.derivedDependencies(1, 1)
+	none.derivedDependency("buildDependsOn", "add")
 }

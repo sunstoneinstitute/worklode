@@ -179,8 +179,8 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 		}, []string{"outcome"}),
 		derivedDependencyEdges: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_derived_dependency_edges_total",
-			Help: "Derived task dependency edges written by op (add|remove) (WL-REQ-1901).",
-		}, []string{"op"}),
+			Help: "Derived task dependency edges written by type (buildDependsOn|deployDependsOn) and op (add|remove) (WL-REQ-1901).",
+		}, []string{"type", "op"}),
 		ruleTermEdges: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_rule_term_edges_total",
 			Help: "Term edges derived from marked terms (WL-REQ-1640) by op (add|remove).",
@@ -216,6 +216,11 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 		}, []string{"kind", "reason"}),
 	}
 	reg.MustRegister(m.ruleTermEdges, m.derivedDependencyEdges)
+	for _, typ := range []string{"buildDependsOn", "deployDependsOn"} {
+		for _, op := range []string{"add", "remove"} {
+			m.derivedDependencyEdges.WithLabelValues(typ, op)
+		}
+	}
 	reg.MustRegister(m.bodyLocksHeld, m.bodyLockEvents, m.bodySaveConflicts)
 	for _, kind := range lockKinds {
 		m.bodyLocksHeld.WithLabelValues(kind)
@@ -361,13 +366,12 @@ func (m *storeMetrics) termEdges(added, removed int) {
 	m.ruleTermEdges.WithLabelValues("remove").Add(float64(removed))
 }
 
-// derivedDependencies records the edges one recompute added and removed.
-func (m *storeMetrics) derivedDependencies(added, removed int) {
+// derivedDependency records one derived edge write (op add or remove).
+func (m *storeMetrics) derivedDependency(typ, op string) {
 	if m == nil {
 		return
 	}
-	m.derivedDependencyEdges.WithLabelValues("add").Add(float64(added))
-	m.derivedDependencyEdges.WithLabelValues("remove").Add(float64(removed))
+	m.derivedDependencyEdges.WithLabelValues(typ, op).Inc()
 }
 
 // ruleOp records one AddRule, EditRule or AcceptRule call by op and outcome.
