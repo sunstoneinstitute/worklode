@@ -20,9 +20,10 @@ import { createAppRouter } from "@/router"
 export async function renderWithRouter(ui: ReactElement, { path = "/" }: { path?: string } = {}) {
   const rootRoute = createRootRoute({ component: Outlet })
   const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: () => ui })
+  const projectRoute = createRoute({ getParentRoute: () => rootRoute, path: "projects/$projectId/$", component: () => ui })
   const splatRoute = createRoute({ getParentRoute: () => rootRoute, path: "$", component: () => ui })
   const router = createRouter({
-    routeTree: rootRoute.addChildren([indexRoute, splatRoute]),
+    routeTree: rootRoute.addChildren([indexRoute, projectRoute, splatRoute]),
     history: createMemoryHistory({ initialEntries: [path] }),
   })
   await router.load()
