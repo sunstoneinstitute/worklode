@@ -20,8 +20,8 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/worktree"
 )
 
-// runLodeCLI executes the real lode CLI entry point (internal/cmd.Execute,
-// the same function main.go calls) with args, as a real process boundary
+// runLodeCLI executes the real lode CLI (internal/cmd.Execute, the same root
+// command main.go's cmd.Main runs) with args, as a real process boundary
 // would: it swaps os.Args, captures os.Stdout, and points os.Stdin at the
 // null device for the duration of the call. Callers must already have set
 // LODE_SERVER/LODE_TOKEN and t.Chdir'd into the directory the command should

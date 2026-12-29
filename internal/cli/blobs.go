@@ -28,7 +28,7 @@ func (c *Client) UploadBlob(ctx context.Context, r io.Reader, size int64) (model
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return model.BlobResponse{}, fmt.Errorf("upload blob: %w", err)
+		return model.BlobResponse{}, &UnreachableError{fmt.Errorf("upload blob: %w", err)}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
