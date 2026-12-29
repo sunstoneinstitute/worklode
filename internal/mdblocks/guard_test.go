@@ -2,8 +2,11 @@ package mdblocks_test
 
 import (
 	"bytes"
+	"fmt"
 	"math/rand"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,8 +15,8 @@ import (
 )
 
 // sameLayout is what a save may change in the cockpit's HTML: whitespace,
-// loose lists, how styles nest and the break between two bullet lists.
-var sameLayout = regexp.MustCompile(`\s+|</?(?:p|em|strong|del)>`)
+// loose lists, code colours, how styles nest and the break between two bullet lists.
+var sameLayout = regexp.MustCompile(`\s+|</?(?:p|em|strong|del)>|</?span[^>]*>`)
 
 func cockpit(md []byte) string {
 	h := sameLayout.ReplaceAllString(string(mdrender.Body(mdrender.ProjectKeys{}, string(md))), "")
@@ -49,10 +52,16 @@ func TestSaveKeepsMeaning(t *testing.T) {
 		{"reference link", "* [a][r]\n\n|b|\n|-:|\n| [c][r] |\n\n[r]: /u\n", "- [a](/u)\n\n|b|\n|-:|\n| [c][r] |\n\n[r]: /u\n", "bulletListItem source source"},
 		// After a blank line the cockpit reads the definition as a link's and hides it.
 		{"footnote right after text", "a\nb\n[^1]: f\n\n* c\n", "a\nb\n[^1]: f\n\n- c\n", "source bulletListItem"},
+		{"footnotes right after text", "a\n[^1]: f\n[^2]: g\n[^3]: h\n\n* c\n", "a\n[^1]: f\n[^2]: g\n[^3]: h\n\n- c\n", "source bulletListItem"},
+		{"link defined twice", "- a\n\n  [r]: /u\n\n  [r]: /v\n", "", "bulletListItem"},
+		{"code fence with more than a language", "```go title=x\nc\n```\n\n* a\n", "```go title=x\nc\n```\n\n- a\n", "source bulletListItem"},
+		{"code fence with a space after the language", "```go  \nc\n```\n", "```go\nc\n```\n", "codeBlock"},
+		{"open comment and blank lines at the end", "* a\n\n<!-- b\n\n", "- a\n\n<!-- b\n", "bulletListItem source"},
+		{"blank", "\n\n", "", ""},
 		{"no part keeps its meaning", "> <pre>\n  -\n**b**\n      -\n", "", "source"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if c.want == "" {
+			if c.want == "" && c.types != "" {
 				c.want = c.md
 			}
 			blocks, err := mdblocks.Parse([]byte(c.md))
@@ -83,13 +92,35 @@ func TestSaveKeepsMeaning(t *testing.T) {
 	}
 }
 
+// TestSaveKeepsFootnotes: a page does not show these definitions, so only the
+// saved text tells whether each is still there, once and in its place.
+func TestSaveKeepsFootnotes(t *testing.T) {
+	word := regexp.MustCompile(`\w+`)
+	for _, md := range []string{
+		"- x[^1]\n\n  [^1]: one\n\n- y[^2]\n\n  [^2]: two\n",
+		"# h\n\n* x[^1]\n\n  [^1]: one\n\n* y[^2]\n\n  [^2]: two\n\nz\n",
+		"- a\n  - x[^1]\n\n    [^1]: one\n\n  - y[^2]\n\n    [^2]: two\n",
+		"- a\n\n  [^1]: one\n- c\n\n[^2]: two\n",
+		"[^1]: one\n\n> q\n>\n> [^2]: two\n",
+		"::: {.callout-note}\n[^1]: one\n:::\n\nb[^2]\n\n[^2]: two\n",
+	} {
+		saved := mdblocks.Normalize([]byte(md))
+		if want, got := word.FindAllString(md, -1), word.FindAllString(string(saved), -1); !slices.Equal(got, want) {
+			t.Errorf("%q: saved %q", md, saved)
+		}
+		if again := mdblocks.Normalize(saved); !bytes.Equal(again, saved) {
+			t.Errorf("%q: second save %q, want %q", md, again, saved)
+		}
+	}
+}
+
 // TestSaveKeepsMeaningOfAnyBody saves bodies put together at random and reads
 // each before and after as the cockpit does.
 func TestSaveKeepsMeaningOfAnyBody(t *testing.T) {
 	t.Parallel()
 	lines := []string{"", "- a", "-", "- - a", "-     code", "*   x", "1. a", "1) b", "10. c", "- [ ] t", "# h", "> q", "> [!NOTE]",
 		"```", "    code", "      more", "\tcode", "\t\tcode", "|a|b|", "|:--|--:|", "|---|---|", "| `x\\\\|y` | z |", "::: {.callout-note}", ":::",
-		"<pre>", "<b>x</b>", "---", "===", "text", "[l](u)", "[r]", "[r]: /u", "a  ", "*e", "`c", "**b [k](u) x**", "&amp;", ":tada:"}
+		"<pre>", "<b>x</b>", "<!-- c", "```go x", "[^1]: f", "x[^2]", "[^2]: g", "---", "===", "text", "[l](u)", "[r]", "[r]: /u", "a  ", "*e", "`c", "**b [k](u) x**", "&amp;", ":tada:"}
 	indents := []string{"", "", "", "  ", "   ", "    ", "\t", "> ", "      "}
 	rng := rand.New(rand.NewSource(1))
 	for range 2000 {
@@ -105,6 +136,46 @@ func TestSaveKeepsMeaningOfAnyBody(t *testing.T) {
 			t.Errorf("%q: second save %q, want %q", md, again, saved)
 		}
 	}
+}
+
+// TestLongBodiesStayCheap: a body eight times as long takes about eight times
+// the work, however its definitions and the blocks a save would change lie.
+// The work is counted in bytes allocated, which do not depend on the machine.
+func TestLongBodiesStayCheap(t *testing.T) {
+	work := func(md string) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		mdblocks.Normalize([]byte(md))
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	for name, body := range map[string]func(n int) string{
+		"footnotes on consecutive lines": func(n int) string { return "a\n" + numbered(n, "[^%d]: x\n") },
+		"text and footnotes in turn":     func(n int) string { return numbered(n, "a\n[^%d]: x\n") },
+		"definitions and one bad block":  func(n int) string { return numbered(n, "para\n\n[r%d]: /u\n\n") + "|a|\n|-:|\n" },
+		"many bad blocks":                func(n int) string { return numbered(n, "|a%d|\n|-:|\n\n") },
+	} {
+		if short, long := work(body(250)), work(body(2000)); long > 20*short {
+			t.Errorf("%s: %d bytes allocated for 250, %d for 2000, want about 8 times as many", name, short, long)
+		} else {
+			t.Logf("%s: %.1f times the work", name, float64(long)/float64(short))
+		}
+	}
+	// Kept as written: longer than the cockpit renders, and many times longer once indented.
+	for _, md := range []string{"* a\n\n```\n" + strings.Repeat("code\n", 110_000) + "```\n", strings.Repeat("- ", 1000) + "a\n"} {
+		if saved := mdblocks.Normalize([]byte(md)); string(saved) != md {
+			t.Errorf("a body of %d bytes is changed by a save", len(md))
+		}
+	}
+}
+
+// numbered is format n times, given 0 to n-1.
+func numbered(n int, format string) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, format, i)
+	}
+	return b.String()
 }
 
 func BenchmarkNormalize(b *testing.B) {

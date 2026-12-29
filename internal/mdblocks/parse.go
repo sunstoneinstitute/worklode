@@ -149,9 +149,9 @@ func blocks(src []byte, n ast.Node) []model.EditorBlock {
 		for i, it := 0, l.FirstChild(); it != nil; i, it = i+1, it.NextSibling() {
 			b := dedent(src, listItem(src, l, it, i))
 			// The writer counts from 1 after a source item, so this item says its
-			// number. The writer starts a list at 1 or more.
+			// number.
 			if i > 0 && b.Type == "numberedListItem" && items[i-1].Type == "source" {
-				b.Props = startProp(max(l.Start, 1) + i)
+				b.Props = startProp(l.Start + i)
 			}
 			items = append(items, b)
 		}
@@ -225,6 +225,10 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 			Kind string `json:"kind"`
 		}{n.Name})}
 	case *ast.FencedCodeBlock:
+		// A code block holds a language only.
+		if n.Info != nil && !bytes.Equal(bytes.TrimSpace(n.Info.Segment.Value(src)), n.Language(src)) {
+			break
+		}
 		b := model.EditorBlock{Type: "codeBlock", Range: r}
 		if lang := strings.TrimPrefix(strings.Trim(string(n.Language(src)), "{}"), "."); lang != "" {
 			b.Props = props(struct {
@@ -318,8 +322,13 @@ func table(src []byte, t *east.Table, r model.ByteRange) model.EditorBlock {
 // unclosed <pre> or fence in a list takes in: the writer adds one there itself,
 // so they would grow on each save.
 func source(src []byte, r model.ByteRange) model.EditorBlock {
-	r.End = lineEnd(src, r.Start+len(bytes.TrimRight(src[r.Start:r.End], " \t\r\n")))
+	r.End = r.Start + textEnd(src[r.Start:r.End])
 	return model.EditorBlock{Type: "source", Range: r, Props: sourceProps(string(src[r.Start:r.End]))}
+}
+
+// textEnd is the end of md's last line that is not blank.
+func textEnd(md []byte) int {
+	return lineEnd(md, len(bytes.TrimRight(md, " \t\r\n")))
 }
 
 func sourceProps(md string) json.RawMessage {
