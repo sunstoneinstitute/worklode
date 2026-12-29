@@ -34,7 +34,9 @@ const (
 // To: B, Type: "buildDependsOn"} (WL-REQ-1655). For this task's out-edges
 // (From == t.ID), an out childOf means this task is the child (dct:isPartOf the
 // parent in To); an out dependency means this task depends on To, under the
-// stored type's own property (WL-REQ-1901). For in-edges (To == t.ID), an in
+// stored kind's own property, wl:specDependsOn or wl:buildDependsOn (a
+// dependsOn row is a buildDependsOn one). wl:dependsOn is the family and is
+// never emitted (WL-REQ-1901). For in-edges (To == t.ID), an in
 // dependency means From depends on this task, i.e. this task blocks it
 // (wl:blocks). An in childOf means this task is somebody else's parent; that
 // triple belongs on the child's own projection (dct:isPartOf with this task as
@@ -73,7 +75,11 @@ func TaskTriples(t model.Task, out, in []model.Edge, gov []model.GraphGovernance
 	}
 
 	for _, e := range out {
-		if p := ns.Property("task_edges", e.Type); p != "" {
+		typ := e.Type
+		if typ == "dependsOn" {
+			typ = "buildDependsOn"
+		}
+		if p := ns.Property("task_edges", typ); p != "" {
 			triples = append(triples, Triple{S: subj, P: p, O: IRIRef(iri.Task(e.To))})
 		}
 	}

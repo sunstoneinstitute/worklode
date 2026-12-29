@@ -29,7 +29,7 @@ WHERE {
   OPTIONAL { ?task wl:blocks+ ?blocked . ?blocked wl:taskState ?bstate .
              FILTER(?bstate NOT IN ("abandoned","merged","deployed_dev","deployed_prod","released")) }
 
-  OPTIONAL { ?task wl:dependsOn ?blocker . ?blocker wl:taskState ?blockerState .
+  OPTIONAL { ?task (wl:dependsOn|wl:specDependsOn|wl:buildDependsOn) ?blocker . ?blocker wl:taskState ?blockerState .
              FILTER(?blockerState NOT IN ("abandoned","merged","deployed_dev","deployed_prod","released")) }
   FILTER(!BOUND(?blocker))
 }

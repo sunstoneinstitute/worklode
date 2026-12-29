@@ -38,7 +38,7 @@ func TestProjectGraphTriples(t *testing.T) {
 	doc := string(Document(ProjectGraphTriples(g)))
 	want := []string{
 		"<" + iri.Task("WL-1") + "> <" + iri.Term("blocks") + "> <" + iri.Task("WL-2") + ">",
-		"<" + iri.Task("WL-2") + "> <" + iri.Term("dependsOn") + "> <" + iri.Task("WL-1") + ">",
+		"<" + iri.Task("WL-2") + "> <" + iri.Term("buildDependsOn") + "> <" + iri.Task("WL-1") + ">",
 		"<" + iri.Doc("plan-worklode-020") + "> <" + iri.Term("covers") + "> <" + iri.Rule("worklode", 1) + ">",
 		"<" + iri.Doc("plan-worklode-020") + "> <" + iri.Term("covers") + "> <" + iri.Rule("worklode", 2) + ">",
 		"<" + iri.Task("WL-1") + "> <" + iri.Term("plannedIn") + "> <" + iri.Doc("plan-worklode-020") + ">",
