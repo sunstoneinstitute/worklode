@@ -641,10 +641,12 @@ func TestDeploySatisfied(t *testing.T) {
 		repo    string // default app
 		state   string // default merged
 		landed  []string
+		prs     []string // "repo state", merged as sha-b; "repo merged unlanded" or "repo merged reopened" as a commit not on main
+		pushed  []string // repos with a branch push that never landed
 		deploys []string
 		want    bool
 	}{
-		{name: "same repo, in review", state: "in_review", want: false},
+		{name: "same repo, in review", state: "in_review", landed: []string{app}, want: false},
 		{name: "same repo, merged", landed: []string{app}, deploys: []string{app + " dev old"}, want: true},
 		{name: "other repo, not deployed", landed: []string{infra}, deploys: []string{app + " dev", infra + " dev old"}, want: false},
 		{name: "other repo, deployed to dev", landed: []string{infra}, deploys: []string{app + " dev", app + " prod", infra + " dev", infra + " prod old"}, want: true},
@@ -657,6 +659,14 @@ func TestDeploySatisfied(t *testing.T) {
 		{name: "dependent's repo unknown", repo: "NULL", landed: []string{app}, deploys: []string{app + " dev old"}, want: false},
 		{name: "other repo deploys nowhere", landed: []string{infra}, deploys: []string{app + " dev"}, want: true},
 		{name: "landed in both, other not deployed", landed: []string{app, infra}, deploys: []string{app + " dev", infra + " dev old"}, want: false},
+		{name: "merged, no landed commit", want: false},
+		{name: "landed in one repo, open in the other", landed: []string{app}, prs: []string{app + " merged", infra + " open"}, want: false},
+		{name: "landed in one repo, closed in the other", landed: []string{app}, prs: []string{app + " merged", infra + " closed"}, want: true},
+		{name: "landed in one repo, merge not on main in the other", landed: []string{app}, prs: []string{app + " merged", infra + " merged unlanded"}, want: false},
+		{name: "second pull request in the repo not on main", landed: []string{infra}, prs: []string{infra + " merged", infra + " merged unlanded"}, deploys: []string{app + " dev", infra + " dev"}, want: false},
+		{name: "old pull request voided by a reopen", landed: []string{app}, prs: []string{app + " merged", infra + " merged reopened"}, want: true},
+		{name: "unlanded branch push in the other", landed: []string{app}, pushed: []string{infra}, deploys: []string{app + " dev", infra + " dev old"}, want: true},
+		{name: "landed in both, other deployed", landed: []string{app, infra}, prs: []string{app + " merged", infra + " merged"}, deploys: []string{app + " dev", infra + " dev"}, want: true},
 		{name: "completed", state: "completed", landed: []string{infra}, deploys: []string{infra + " dev old"}, want: true},
 		{name: "abandoned", state: "abandoned", landed: []string{infra}, deploys: []string{infra + " dev old"}, want: true},
 	} {
@@ -681,6 +691,30 @@ func TestDeploySatisfied(t *testing.T) {
 				}
 				for _, repo := range tc.landed {
 					if err := InsertTaskCommit(tx, TaskCommit{TaskID: b.ID, Repo: repo, SHA: "sha-b", Source: "pr", SeenAt: taskTestNow}); err != nil {
+						return err
+					}
+				}
+				for i, p := range tc.prs {
+					f := append(strings.Fields(p), "")
+					sha := "sha-b"
+					if f[2] != "" {
+						sha = "sha-pr"
+					}
+					if _, _, err := UpsertPR(tx, PullRequest{Repo: f[0], Number: int64(i + 1), State: f[1], HeadRef: b.ID + "-x", HeadSHA: "sha-head", MergeSHA: &sha}, ""); err != nil {
+						return err
+					}
+					if f[1] == "merged" && f[2] != "reopened" {
+						if err := InsertTaskCommit(tx, TaskCommit{TaskID: b.ID, Repo: f[0], SHA: sha, Source: "pr", SeenAt: taskTestNow}); err != nil {
+							return err
+						}
+						// A squash merge: the head commit never lands.
+						if err := InsertTaskCommit(tx, TaskCommit{TaskID: b.ID, Repo: f[0], SHA: "sha-head", Source: "pr", SeenAt: taskTestNow}); err != nil {
+							return err
+						}
+					}
+				}
+				for _, repo := range tc.pushed {
+					if err := InsertTaskCommit(tx, TaskCommit{TaskID: b.ID, Repo: repo, SHA: "sha-wip", Source: "branch_push", SeenAt: taskTestNow}); err != nil {
 						return err
 					}
 				}
@@ -715,4 +749,121 @@ func TestDeploySatisfied(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDeploySatisfiedChildren covers a prerequisite with children: every live
+// descendant has to satisfy the edge (WL-REQ-1901). The dependent merges into
+// acme/app, and a child's work lands in acme/infra, deployed up to sha-old.
+func TestDeploySatisfiedChildren(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	mk := func(parent, state, sha string) *model.Task {
+		t.Helper()
+		in := defaultTaskInput()
+		if state == "completed" {
+			in.Kind = "design"
+		}
+		task := createTask(t, s, taskTestNow, in)
+		if parent != "" {
+			if err := addEdge(t, s, task.ID, parent, "childOf"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if sha != "" {
+			if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+				return InsertTaskCommit(tx, TaskCommit{TaskID: task.ID, Repo: "acme/infra", SHA: sha, Source: "marker", SeenAt: taskTestNow})
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		walkTo(t, s, task.ID, state)
+		return task
+	}
+	var newID int64
+	if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+		oldID, err := AppendMainCommit(tx, "acme/infra", "sha-old", taskTestNow)
+		if err != nil {
+			return err
+		}
+		if newID, err = AppendMainCommit(tx, "acme/infra", "sha-new", taskTestNow); err != nil {
+			return err
+		}
+		appID, err := AppendMainCommit(tx, "acme/app", "sha-app", taskTestNow)
+		if err != nil {
+			return err
+		}
+		if err := BumpEnvDeployGH(tx, taskTestNow, "acme/app", "dev", appID); err != nil {
+			return err
+		}
+		return BumpEnvDeployGH(tx, taskTestNow, "acme/infra", "dev", oldID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when, id, state string, want bool) {
+		t.Helper()
+		var gotState string
+		var got bool
+		if err := s.db.QueryRow(`SELECT b.state, `+deploySatisfied("b", "'acme/app'")+` FROM tasks b WHERE b.id = $1`, id).Scan(&gotState, &got); err != nil {
+			t.Fatal(err)
+		}
+		if gotState != state || got != want {
+			t.Errorf("%s: state %s, deploySatisfied %v; want %s, %v", when, gotState, got, state, want)
+		}
+	}
+
+	parent := mk("", "ready", "")
+	mk(parent.ID, "merged", "sha-old")
+	mk(parent.ID, "completed", "")
+	mk(parent.ID, "abandoned", "sha-new")
+	check("children deployed, completed and abandoned", parent.ID, "merged", true)
+	mk(parent.ID, "merged", "sha-new")
+	check("one child undeployed", parent.ID, "merged", false)
+
+	top := mk("", "ready", "")
+	mid := mk(top.ID, "ready", "")
+	mk(mid.ID, "merged", "sha-new")
+	check("grandchild undeployed", top.ID, "merged", false)
+	// Set directly: the roll-up would move a completed task with a merged child.
+	setState := func(id, state string) {
+		t.Helper()
+		if _, err := s.db.Exec(`UPDATE tasks SET state = $2 WHERE id = $1`, id, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setState(mid.ID, "completed")
+	check("undeployed grandchild under a completed child", top.ID, "merged", true)
+	setState(mid.ID, "merged")
+	setState(top.ID, "completed")
+	check("completed parent, undeployed grandchild", top.ID, "completed", true)
+	setState(top.ID, "merged")
+
+	dead := mk("", "ready", "")
+	mk(dead.ID, "merged", "sha-old")
+	gone := mk(dead.ID, "merged", "sha-new")
+	if _, err := s.db.Exec(`UPDATE tasks SET deleted_at = now() WHERE id = $1`, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("undeployed child deleted", dead.ID, "merged", true)
+
+	open := mk("", "ready", "")
+	mk(open.ID, "merged", "sha-old")
+	mk(open.ID, "in_progress", "")
+	check("one child in progress", open.ID, "in_progress", false)
+
+	if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+		return BumpEnvDeployGH(tx, taskTestNow, "acme/infra", "dev", newID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("every child deployed", parent.ID, "merged", true)
+	check("grandchild deployed", top.ID, "merged", true)
+
+	// A repo that closes tasks later than merged keeps the parent from rolling
+	// up, but the children alone decide the edge.
+	if _, err := s.db.Exec(`INSERT INTO project_repos (project_id, repo, done_state) VALUES ($1, 'acme/infra', 'released')`, parent.Project); err != nil {
+		t.Fatal(err)
+	}
+	late := mk("", "ready", "")
+	mk(late.ID, "merged", "sha-new")
+	check("child deployed, not released", late.ID, "in_progress", true)
 }
