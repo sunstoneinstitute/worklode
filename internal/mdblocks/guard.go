@@ -49,6 +49,8 @@ type part struct {
 // read of a body as blocks, so its cost is bounded: repair has a budget of
 // rendered bytes, 32 times the body's length and at most maxRepair.
 func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte, err error) {
+	stored := md
+	md = md[:textEnd(md)] // source leaves out blank lines at the end
 	parsed, err := parse(md, opts...)
 	if err != nil {
 		return nil, nil, err
@@ -59,7 +61,7 @@ func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte,
 		return blocks, saved, err
 	}
 	// A body in its stored form, the usual one, needs no rendering.
-	if saved, err = Write(parsed); err != nil || bytes.Equal(saved, md) {
+	if saved, err = Write(parsed); err != nil || bytes.Equal(saved, stored) {
 		return parsed, saved, err
 	}
 	left := min(maxRepair, 64<<10+32*len(md)) // the budget
@@ -190,10 +192,7 @@ var blockTags = map[string]bool{"p": true, "ul": true, "ol": true, "li": true, "
 	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "hr": true, "br": true, "pre": true, "div": true,
 	"table": true, "thead": true, "tbody": true, "tr": true, "th": true, "td": true}
 
-var (
-	spaces    = regexp.MustCompile(`\s+`)
-	langBrace = strings.NewReplacer("{.", "", "{", "", "}", "")
-)
+var spaces = regexp.MustCompile(`\s+`)
 
 // meaning is md's HTML in a form that is equal for two bodies that read the
 // same. It ignores the whitespace HTML ignores, how styles and links nest,
@@ -253,7 +252,7 @@ func meaning(md []byte, pc gparser.Context) string {
 				out = bytes.TrimRight(out, " \t\r\n")
 			}
 			if pre && t.Data == "code" && len(t.Attr) == 1 {
-				t.Attr[0].Val = langBrace.Replace(t.Attr[0].Val)
+				t.Attr[0].Val = codeLang(strings.TrimPrefix(t.Attr[0].Val, "language-"))
 			}
 			out = append(out, inline+t.String()+inline...)
 		}

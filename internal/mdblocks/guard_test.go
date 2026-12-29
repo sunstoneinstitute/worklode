@@ -16,7 +16,7 @@ import (
 
 // sameLayout is what a save may change in the cockpit's HTML: whitespace,
 // loose lists, code colours, how styles nest and the break between two bullet lists.
-var sameLayout = regexp.MustCompile(`\s+|</?(?:p|em|strong|del)>|</?span[^>]*>`)
+var sameLayout = regexp.MustCompile(`\s+|</?(?:p|em|strong|del)>|</?span[^>]*>|class="hl-chroma"`)
 
 func cockpit(md []byte) string {
 	h := sameLayout.ReplaceAllString(string(mdrender.Body(mdrender.ProjectKeys{}, string(md))), "")
@@ -56,6 +56,9 @@ func TestSaveKeepsMeaning(t *testing.T) {
 		{"link defined twice", "- a\n\n  [r]: /u\n\n  [r]: /v\n", "", "bulletListItem"},
 		{"code fence with more than a language", "```go title=x\nc\n```\n\n* a\n", "```go title=x\nc\n```\n\n- a\n", "source bulletListItem"},
 		{"code fence with a space after the language", "```go  \nc\n```\n", "```go\nc\n```\n", "codeBlock"},
+		{"brace in a code language", "```c{1,3}\nx\n```\n", "", "codeBlock"},
+		{"braces around a code language", "```{.go}\nx\n```\n", "```go\nx\n```\n", "codeBlock"},
+		{"two braces around a code language", "```{{go}}\nx\n```\n", "", "source"},
 		{"open comment and blank lines at the end", "* a\n\n<!-- b\n\n", "- a\n\n<!-- b\n", "bulletListItem source"},
 		{"blank", "\n\n", "", ""},
 		{"no part keeps its meaning", "> <pre>\n  -\n**b**\n      -\n", "", "source"},
@@ -166,6 +169,13 @@ func TestLongBodiesStayCheap(t *testing.T) {
 		if saved := mdblocks.Normalize([]byte(md)); string(saved) != md {
 			t.Errorf("a body of %d bytes is changed by a save", len(md))
 		}
+	}
+}
+
+// TestBlankLinesAtTheEndDoNotCount: they do not make a body too long to check.
+func TestBlankLinesAtTheEndDoNotCount(t *testing.T) {
+	if saved := mdblocks.Normalize([]byte("* a\n" + strings.Repeat("\n", 600<<10))); string(saved) != "- a\n" {
+		t.Errorf("saved %q", saved)
 	}
 }
 

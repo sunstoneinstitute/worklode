@@ -230,7 +230,7 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 			break
 		}
 		b := model.EditorBlock{Type: "codeBlock", Range: r}
-		if lang := strings.TrimPrefix(strings.Trim(string(n.Language(src)), "{}"), "."); lang != "" {
+		if lang := codeLang(string(n.Language(src))); lang != "" {
 			b.Props = props(struct {
 				Language string `json:"language"`
 			}{lang})
@@ -252,6 +252,14 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 		return table(src, n, r)
 	}
 	return source(src, r)
+}
+
+// codeLang is the language a code fence names: go for `go`, `{go}` and `{.go}`.
+func codeLang(word string) string {
+	if in, ok := strings.CutPrefix(word, "{"); ok && strings.HasSuffix(in, "}") {
+		return strings.TrimPrefix(strings.TrimSuffix(in, "}"), ".")
+	}
+	return word
 }
 
 func image(src []byte, img *ast.Image, r model.ByteRange) model.EditorBlock {
