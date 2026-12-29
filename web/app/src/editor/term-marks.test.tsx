@@ -108,6 +108,11 @@ test("an edit in BodyEditor reports the marks and literal brackets beside it as 
   expect(text(edited.content)).toBe("edited")
 })
 
+test("BodyView shows a table with an empty cell under a project's route", async () => {
+  await renderWithRouter(<BodyView blocks={golden.blocks} />, { path: "/projects/p1/rule/3/edit" })
+  expect(screen.getByRole("cell", { name: "x" })).toBeInTheDocument()
+})
+
 test("termSlug matches the server's", () => {
   expect(["Edge Agent", " done_state ", "C++ / Go", "Ångström 2"].map(termSlug)).toEqual(["edge-agent", "done-state", "c-go", "ångström-2"])
 })
