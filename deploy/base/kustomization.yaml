@@ -105,5 +105,5 @@ configMapGenerator:
       - migrations/0142_rule-spec-depends-on.down.sql
       - migrations/0143_deploy-depends-on.up.sql
       - migrations/0143_deploy-depends-on.down.sql
-      - migrations/NEW-merge-status.up.sql
-      - migrations/NEW-merge-status.down.sql
+      - migrations/0144_merge-status.up.sql
+      - migrations/0144_merge-status.down.sql
