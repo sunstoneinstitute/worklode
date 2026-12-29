@@ -1203,13 +1203,13 @@ func TestTaskBlockStage(t *testing.T) {
 	t.Setenv("LODE_TOKEN", "test-token")
 
 	for _, verb := range []string{"block", "unblock"} {
-		for _, stage := range [][]string{nil, {"--stage", "spec"}, {"--stage", "build"}} {
+		for _, stage := range [][]string{nil, {"--stage", "spec"}, {"--stage", "build"}, {"--stage", "deploy"}} {
 			args := append([]string{"task", verb, "WL-1", "--by", "WL-2"}, stage...)
 			if out, err := runLode(t, args...); err != nil {
 				t.Fatalf("lode %v: %v\noutput: %s", args, err, out)
 			}
 		}
-		for _, bad := range []string{"deploy", ""} {
+		for _, bad := range []string{"prod", ""} {
 			_, err := runLode(t, "task", verb, "WL-1", "--by", "WL-2", "--stage", bad)
 			if err == nil || !strings.Contains(err.Error(), "--stage") {
 				t.Errorf("lode task %s --stage %q: %v, want a --stage error", verb, bad, err)
@@ -1217,8 +1217,8 @@ func TestTaskBlockStage(t *testing.T) {
 		}
 	}
 	want := []string{
-		"POST buildDependsOn", "POST specDependsOn", "POST buildDependsOn",
-		"DELETE buildDependsOn", "DELETE specDependsOn", "DELETE buildDependsOn",
+		"POST buildDependsOn", "POST specDependsOn", "POST buildDependsOn", "POST deployDependsOn",
+		"DELETE buildDependsOn", "DELETE specDependsOn", "DELETE buildDependsOn", "DELETE deployDependsOn",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("requests = %v, want %v", got, want)

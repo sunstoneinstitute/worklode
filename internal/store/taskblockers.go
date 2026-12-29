@@ -15,18 +15,20 @@ import (
 const blockerColumns = `blocked, id, title, state, project_id, kind, source`
 
 // blockerRelation is "(blocked, blocker)" over open blockers: the to_task of
-// an unsatisfied dependency edge (edgeBlocks), and the open tasks of a plan
-// ordered before the blocked task's plan (WL-REQ-172). It is openBlockers' body
-// with the blocked task left free instead of bound to one id, so the two
-// surfaces cannot disagree about what blocks what. A pair has a row per edge
+// an unsatisfied dependency edge (edgeBlocks, or deployHolds for a
+// deployDependsOn edge, which holds only the merge), and the open tasks of a plan
+// ordered before the blocked task's plan (WL-REQ-172). It is openBlockers' and
+// mergeHeldBy's body with the blocked task left free instead of bound to one
+// id, so the surfaces cannot disagree about what blocks what. A pair has a row per edge
 // joining it, with that edge's kind and source, both empty for a plan's task.
 //
-// It binds `e`, `b`, `dep` and `de` on top of the aliases taskClosed binds.
+// It binds `e`, `b`, `dep` and `de` on top of the aliases taskClosed and
+// deployHolds bind.
 var blockerRelation = `
 	SELECT e.from_task AS blocked, b.id, b.title, b.state, b.project_id, ` + dependencyKind + `, e.source
 	  FROM task_edges e
 	  JOIN tasks b ON b.id = e.to_task
-	 WHERE ` + edgeBlocks + `
+	 WHERE ` + edgeBlocks + ` OR ` + deployHolds + `
 	UNION
 	SELECT dep.id AS blocked, b.id, b.title, b.state, b.project_id, '', ''
 	  FROM tasks dep
@@ -47,7 +49,7 @@ var blockerRelation = `
 // only once per edge, which is why the rows are grouped: the same edge reached
 // by two paths would otherwise print its whole subtree twice. For the same
 // reason the walk carries no kind and is UNION, which collapses a pair joined by
-// both dependency kinds; the final join gives such a pair a row per edge
+// two dependency kinds; the final join gives such a pair a row per edge
 // (WL-REQ-1901). A cycle stops at its
 // repeat, marked Cycle: AddEdge refuses a new dependency cycle, but rows
 // written before that check may hold one, so this query must survive one, and
@@ -106,18 +108,17 @@ SELECT t.id, t.title, t.state, t.project_id, t.via, MIN(t.depth), bool_or(t.is_c
 	return out, nil
 }
 
-// BlockerForest returns one blocker tree per blocked task in projectID
+// BlockerForest returns one blocker tree per blocked or merge-held task in projectID
 // ("" for every project), for the id-less form of `lode task blockers`.
 //
-// The seed set is blockedTaskIDsIn — the same predicate BlockedTaskIDs and
-// the claim path use — and every seed is walked in one query rather than one
-// per task. A seed that turns up inside another seed's tree is dropped, so a
+// The seed set is waitingTaskIDsIn, and every seed is walked in one query
+// rather than one per task. A seed that turns up inside another seed's tree is dropped, so a
 // chain prints once from its top instead of once per task on it. When every
 // seed is covered but seeds exist, the blocker graph is one or more cycles
 // among the seeds themselves; all of them are kept rather than reporting
 // nothing, and `lode task critical-path` is what names the cycle.
 func (s *Store) BlockerForest(ctx context.Context, projectID string) ([]model.BlockerTree, error) {
-	seeds, err := s.blockedTaskIDsIn(ctx, projectID)
+	seeds, err := s.waitingTaskIDsIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -193,23 +194,24 @@ SELECT t.root, t.id, t.title, t.state, t.project_id, t.via, MIN(t.depth), bool_o
 	return out, nil
 }
 
-// blockedTaskIDsIn is BlockedTaskIDs narrowed to one project and returned in
-// the ranked order every other task list uses (priority, then id), so the
+// waitingTaskIDsIn is BlockedTaskIDs narrowed to one project, plus the tasks
+// whose merge a deployDependsOn edge holds (deployHolds), returned in the
+// ranked order every other task list uses (priority, then id), so the
 // forest's trees come out in the order the board and `lode task list` would
 // put their roots in. projectID == "" spans every project.
-func (s *Store) blockedTaskIDsIn(ctx context.Context, projectID string) ([]string, error) {
+func (s *Store) waitingTaskIDsIn(ctx context.Context, projectID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT t.id FROM tasks t
 		  WHERE t.deleted_at IS NULL
 		    AND ($1 = '' OR t.project_id = $1)
-		    AND (EXISTS (SELECT 1 FROM task_edges e
-		                  WHERE e.from_task = t.id AND `+blockedCondition+`)
+		    AND (EXISTS (SELECT 1 FROM task_edges e JOIN tasks b ON b.id = e.to_task
+		                  WHERE e.from_task = t.id AND (`+edgeBlocks+` OR `+deployHolds+`))
 		         OR `+planBlockedCondition+`)`+
 			taskListOrder("t"), projectID)
 	if err != nil {
-		return nil, fmt.Errorf("blocked tasks in %q: %w", projectID, err)
+		return nil, fmt.Errorf("waiting tasks in %q: %w", projectID, err)
 	}
-	return collectRows(rows, fmt.Sprintf("blocked tasks in %q", projectID),
+	return collectRows(rows, fmt.Sprintf("waiting tasks in %q", projectID),
 		func(r rowScanner) (string, error) {
 			var id string
 			return id, r.Scan(&id)

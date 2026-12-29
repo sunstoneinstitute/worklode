@@ -357,9 +357,10 @@ var edgeTypeFlagTypes = []struct{ flag, typ string }{
 	{"amends", "amends"},
 	{"derived-from", "wasDerivedFrom"},
 	{"build-depends-on", "buildDependsOn"},
+	{"deploy-depends-on", "deployDependsOn"},
 }
 
-// edgeTypeFlags binds the eight edge-type flags and returns a resolver that
+// edgeTypeFlags binds the edge-type flags and returns a resolver that
 // yields the wl: type and target of whichever one the caller set.
 // MarkFlagsOneRequired and MarkFlagsMutuallyExclusive guarantee exactly one
 // is set before RunE runs, so the resolver itself cannot fail. It checks
@@ -372,8 +373,8 @@ func edgeTypeFlags(cmd *cobra.Command) func() (typ, target string) {
 		v := cmd.Flags().String(e.flag, "", edgeFlagUsage[e.flag])
 		vals[e.flag] = v
 	}
-	cmd.MarkFlagsOneRequired("refines", "spec-depends-on", "constrains", "conflicts-with", "references", "amends", "derived-from", "build-depends-on")
-	cmd.MarkFlagsMutuallyExclusive("refines", "spec-depends-on", "constrains", "conflicts-with", "references", "amends", "derived-from", "build-depends-on")
+	cmd.MarkFlagsOneRequired("refines", "spec-depends-on", "constrains", "conflicts-with", "references", "amends", "derived-from", "build-depends-on", "deploy-depends-on")
+	cmd.MarkFlagsMutuallyExclusive("refines", "spec-depends-on", "constrains", "conflicts-with", "references", "amends", "derived-from", "build-depends-on", "deploy-depends-on")
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		var unknown *pflag.NotExistError
 		if errors.As(err, &unknown) && unknown.GetSpecifiedName() == "needs" {
@@ -394,21 +395,22 @@ func edgeTypeFlags(cmd *cobra.Command) func() (typ, target string) {
 // edgeFlagUsage holds each edge-type flag's help text, keyed the same as
 // edgeTypeFlagTypes.
 var edgeFlagUsage = map[string]string{
-	"refines":          "rule this one narrows or details",
-	"spec-depends-on":  "rule this one cannot be applied without (its context closure, WL-REQ-1901)",
-	"constrains":       "rule this one must hold alongside",
-	"conflicts-with":   "rule this one is in recorded tension with",
-	"references":       "rule this one points at (a derived edge is written for you when the text names it)",
-	"amends":           "rule this one changes the reading of without replacing it (folded in by lode show --inline)",
-	"derived-from":     "rule this one was derived from, e.g. by a split (supersedes is written by lode rule supersede, not this flag)",
-	"build-depends-on": "rule whose governed code this rule's governed code needs on main first (outside the closure; derives buildDependsOn task edges, WL-REQ-1901)",
+	"refines":           "rule this one narrows or details",
+	"spec-depends-on":   "rule this one cannot be applied without (its context closure, WL-REQ-1901)",
+	"constrains":        "rule this one must hold alongside",
+	"conflicts-with":    "rule this one is in recorded tension with",
+	"references":        "rule this one points at (a derived edge is written for you when the text names it)",
+	"amends":            "rule this one changes the reading of without replacing it (folded in by lode show --inline)",
+	"derived-from":      "rule this one was derived from, e.g. by a split (supersedes is written by lode rule supersede, not this flag)",
+	"build-depends-on":  "rule whose governed code this rule's governed code needs on main first (outside the closure; derives buildDependsOn task edges, WL-REQ-1901)",
+	"deploy-depends-on": "rule whose governed work must be deployed before this rule's (outside the closure, WL-REQ-1901)",
 }
 
 func newRuleLinkCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "link <ref>",
 		Annotations: remote(),
-		Short:       "Relate a rule to another: --refines, --spec-depends-on, --constrains, --conflicts-with, --references, --amends, --derived-from or --build-depends-on <ref>",
+		Short:       "Relate a rule to another: --refines, --spec-depends-on, --constrains, --conflicts-with, --references, --amends, --derived-from, --build-depends-on or --deploy-depends-on <ref>",
 		Args:        cobra.ExactArgs(1),
 	}
 	typ := edgeTypeFlags(cmd)

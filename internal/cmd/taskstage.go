@@ -10,7 +10,7 @@ import (
 )
 
 // taskStages maps `--stage` to the dependency kind it writes (WL-REQ-1901).
-var taskStages = map[string]string{"spec": "specDependsOn", "build": "buildDependsOn"}
+var taskStages = map[string]string{"spec": "specDependsOn", "build": "buildDependsOn", "deploy": "deployDependsOn"}
 
 // newTaskStageCmd is newTaskEdgeCmd with the `--stage` flag block and unblock
 // share. A bad stage is refused before any request. msg formats the task, the
@@ -27,7 +27,7 @@ func newTaskStageCmd(use, short string, msg func(id, kind, by string) string,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			kind := taskStages[stage]
 			if kind == "" {
-				return fmt.Errorf("--stage %q: want spec or build", stage)
+				return fmt.Errorf("--stage %q: want spec, build or deploy", stage)
 			}
 			c, cfg, err := newAPIClientWithConfig(cmd)
 			if err != nil {
@@ -49,8 +49,8 @@ func newTaskStageCmd(use, short string, msg func(id, kind, by string) string,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&by, "by", "", "id of the blocking task (required)")
+	cmd.Flags().StringVar(&by, "by", "", "id of the task to wait for (required)")
 	cmd.MarkFlagRequired("by")
-	cmd.Flags().StringVar(&stage, "stage", "build", "what waits on the other task: spec or build")
+	cmd.Flags().StringVar(&stage, "stage", "build", "what waits on the other task: spec, build or deploy (deploy holds the merge, not the claim)")
 	return cmd
 }

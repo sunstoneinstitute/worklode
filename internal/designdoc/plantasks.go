@@ -26,8 +26,25 @@ type PlanTask struct {
 	Skills   []string // plugin:skill ids the executing agent loads
 
 	// Task numbers within this plan, by dependency kind (WL-REQ-1901).
-	SpecDependsOn  []int
-	BuildDependsOn []int
+	SpecDependsOn   []int
+	BuildDependsOn  []int
+	DeployDependsOn []int
+}
+
+// PlanDependency is one dependency key of a declaration and the task numbers it
+// lists. The key is also the edge type it mints.
+type PlanDependency struct {
+	Kind  string
+	Tasks []int
+}
+
+// Dependencies returns the declaration's three dependency keys (WL-REQ-173).
+func (t PlanTask) Dependencies() []PlanDependency {
+	return []PlanDependency{
+		{"specDependsOn", t.SpecDependsOn},
+		{"buildDependsOn", t.BuildDependsOn},
+		{"deployDependsOn", t.DeployDependsOn},
+	}
 }
 
 // planTaskHeadingRE matches a task subsection heading's Title (the heading
@@ -51,20 +68,21 @@ var planPriorities = model.TaskPriorities
 // KnownFields makes a typoed key an error rather than a silent drop,
 // matching parseFrontmatter's stance.
 type planTaskFence struct {
-	Kind           string   `yaml:"kind"`
-	Priority       string   `yaml:"priority"`
-	Skills         []string `yaml:"skills"`
-	SpecDependsOn  []int    `yaml:"specDependsOn"`
-	BuildDependsOn []int    `yaml:"buildDependsOn"`
-	BlockedBy      []int    `yaml:"blockedBy"` // read as buildDependsOn until WL-1555
+	Kind            string   `yaml:"kind"`
+	Priority        string   `yaml:"priority"`
+	Skills          []string `yaml:"skills"`
+	SpecDependsOn   []int    `yaml:"specDependsOn"`
+	BuildDependsOn  []int    `yaml:"buildDependsOn"`
+	DeployDependsOn []int    `yaml:"deployDependsOn"`
+	BlockedBy       []int    `yaml:"blockedBy"` // read as buildDependsOn until WL-1555
 }
 
 // PlanTasks extracts the task definitions the accept transaction mints:
 // the `### Task N — Title` sections under the single `## Tasks` heading,
 // each opening with a yaml metadata fence (kind required; priority, skills,
-// specDependsOn, buildDependsOn optional). Validation errors name the task; the
+// specDependsOn, buildDependsOn, deployDependsOn optional). Validation errors name the task; the
 // numbers run 1, 2, 3… in document order without gaps, and the dependencies of
-// both kinds together must be acyclic (WL-REQ-172).
+// all three kinds together must be acyclic (WL-REQ-172).
 func PlanTasks(d *Document) ([]PlanTask, error) {
 	var sections []*Section
 	for _, sec := range d.Sections {
@@ -167,12 +185,14 @@ func parsePlanTask(sec *Section) (PlanTask, error) {
 	}
 
 	if meta.BlockedBy != nil {
-		if meta.SpecDependsOn != nil || meta.BuildDependsOn != nil {
+		if meta.SpecDependsOn != nil || meta.BuildDependsOn != nil || meta.DeployDependsOn != nil {
 			return PlanTask{}, fmt.Errorf(
-				"task %d: blockedBy cannot be combined with specDependsOn or buildDependsOn; write it as buildDependsOn (WL-REQ-1901)", number)
+				"task %d: blockedBy cannot be combined with specDependsOn, buildDependsOn or deployDependsOn; write it as buildDependsOn (WL-REQ-1901)", number)
 		}
 		meta.BuildDependsOn = meta.BlockedBy
 	}
+	// A closed task satisfies both keys, so naming one twice says nothing more.
+	// deployDependsOn may repeat either: it waits for a deploy, which neither does.
 	for _, n := range meta.SpecDependsOn {
 		if slices.Contains(meta.BuildDependsOn, n) {
 			return PlanTask{}, fmt.Errorf(
@@ -188,8 +208,9 @@ func parsePlanTask(sec *Section) (PlanTask, error) {
 		Priority: priority,
 		Skills:   meta.Skills,
 
-		SpecDependsOn:  meta.SpecDependsOn,
-		BuildDependsOn: meta.BuildDependsOn,
+		SpecDependsOn:   meta.SpecDependsOn,
+		BuildDependsOn:  meta.BuildDependsOn,
+		DeployDependsOn: meta.DeployDependsOn,
 	}, nil
 }
 
@@ -290,27 +311,24 @@ func checkPlanTaskTitles(defs []PlanTask) error {
 	return nil
 }
 
-// checkPlanTaskDependencies validates that every specDependsOn and
-// buildDependsOn entry names another task this plan defines, not itself, and
-// that the two together are acyclic.
+// checkPlanTaskDependencies validates that every entry of the three dependency
+// keys names another task this plan defines, not itself, and that the three
+// together are acyclic.
 func checkPlanTaskDependencies(defs []PlanTask) error {
 	n := len(defs)
 	for _, def := range defs {
-		for _, list := range []struct {
-			key  string
-			nums []int
-		}{{"specDependsOn", def.SpecDependsOn}, {"buildDependsOn", def.BuildDependsOn}} {
-			for i, b := range list.nums {
-				if slices.Contains(list.nums[:i], b) {
-					return fmt.Errorf("task %d: %s names task %d twice", def.Number, list.key, b)
+		for _, dep := range def.Dependencies() {
+			for i, b := range dep.Tasks {
+				if slices.Contains(dep.Tasks[:i], b) {
+					return fmt.Errorf("task %d: %s names task %d twice", def.Number, dep.Kind, b)
 				}
 				if b == def.Number {
-					return fmt.Errorf("task %d: %s names itself", def.Number, list.key)
+					return fmt.Errorf("task %d: %s names itself", def.Number, dep.Kind)
 				}
 				if b < 1 || b > n {
 					return fmt.Errorf(
 						"task %d: %s names task %d, which this plan does not define",
-						def.Number, list.key, b)
+						def.Number, dep.Kind, b)
 				}
 			}
 		}
@@ -321,7 +339,7 @@ func checkPlanTaskDependencies(defs []PlanTask) error {
 	return nil
 }
 
-// findDependencyCycle walks both dependency lists depth-first and returns the task
+// findDependencyCycle walks the three dependency lists depth-first and returns the task
 // numbers on the first cycle found, or nil if the graph is acyclic. Numbers
 // are visited in order so the result is deterministic.
 func findDependencyCycle(defs []PlanTask) []int {
@@ -346,7 +364,7 @@ func findDependencyCycle(defs []PlanTask) []int {
 	visit = func(n int) bool {
 		color[n] = gray
 		stack = append(stack, n)
-		for _, b := range slices.Concat(byNumber[n].SpecDependsOn, byNumber[n].BuildDependsOn) {
+		for _, b := range slices.Concat(byNumber[n].SpecDependsOn, byNumber[n].BuildDependsOn, byNumber[n].DeployDependsOn) {
 			switch color[b] {
 			case white:
 				if visit(b) {

@@ -248,17 +248,21 @@ type TaskView struct {
 	BodyHTML template.HTML
 	// Viewer is the session's actor, empty for an anonymous viewer; the
 	// Publish button is disabled without one.
-	Viewer      string
-	Blocked     bool
-	Holder      *model.Lease
-	Blocks      []TaskDependency
-	BlockedBy   []TaskDependency
-	Parent      string
-	Children    []string
-	FollowUpTo  string
-	FollowUps   []string
-	DuplicateOf string
-	Duplicates  []string
+	Viewer    string
+	Blocked   bool
+	Holder    *model.Lease
+	Blocks    []TaskDependency
+	BlockedBy []TaskDependency
+	// DeploysAfter and DeploysBefore are the far ends of the task's
+	// deployDependsOn edges, which block neither task (WL-REQ-1901).
+	DeploysAfter  []string
+	DeploysBefore []string
+	Parent        string
+	Children      []string
+	FollowUpTo    string
+	FollowUps     []string
+	DuplicateOf   string
+	Duplicates    []string
 	// GovernedBy is the task's governing rules, listed in the Edges card.
 	GovernedBy []model.TaskGovernance
 	// InformedByType is the type of the event Task.InformedBy names, listed
@@ -287,7 +291,7 @@ type TaskView struct {
 }
 
 // TaskDependency is one task on the other end of a dependency edge, with the
-// kinds of the edges joining the pair: "build", "spec" or both (WL-REQ-1901).
+// kinds of the blocking edges joining the pair: "build", "spec" or both (WL-REQ-1901).
 type TaskDependency struct {
 	ID    string
 	Kinds []string
@@ -316,9 +320,12 @@ type Prerequisites struct {
 	Remaining int
 	Direct    int
 	// Candidates is the dependency frontier: prerequisites with no open
-	// prerequisite of their own. A plan gate or a lease can still hold one,
+	// prerequisite that blocks them. A plan gate or a lease can still hold one,
 	// so the page never calls them claimable.
 	Candidates []string
+	// MergeHeldBy names the tasks the target has an unsatisfied deployDependsOn
+	// edge to. They hold its merge and never block it (WL-REQ-1901).
+	MergeHeldBy []string
 	// Cycle names the tasks on a dependsOn loop. Empty when acyclic.
 	Cycle []string
 	Plans []PrerequisitePlan

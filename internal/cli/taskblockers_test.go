@@ -47,6 +47,17 @@ func TestBlockerTreeRender(t *testing.T) {
 		}
 	}
 
+	// Only a deploy edge holds WL-1: it is not called blocked. WL-3, which
+	// blocks WL-2, does not change that.
+	buf.Reset()
+	cli.BlockerTreeRender(&buf, model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
+		{ID: "WL-2", Title: "schema", State: "ready", Via: "WL-1", Depth: 1, Kind: "deployDependsOn", Source: "manual"},
+		{ID: "WL-3", Title: "far", State: "ready", Via: "WL-2", Depth: 2, Kind: "buildDependsOn", Source: "plan"},
+	}})
+	if got, want := buf.String(), "WL-1 is not blocked, but its merge is held by:\n  WL-2  schema  (ready)  deploy, manual, holds the merge\n    WL-3  far  (ready)  build, plan\n"; got != want {
+		t.Fatalf("deploy tree =\n%s\nwant\n%s", got, want)
+	}
+
 	buf.Reset()
 	cli.BlockerTreeRender(&buf, model.BlockerTree{Root: "WL-9"})
 	if got := buf.String(); got != "nothing is blocking WL-9\n" {

@@ -29,8 +29,11 @@ type Brief struct {
 	// (WL-REQ-172) whose work is unfinished. A blocking plan still draft has
 	// minted no task, so it lands here with nothing in OpenBlockers.
 	BlockingPlans []model.DocRef
-	Parent        *model.Task // the task's parent, or nil; only ID/Title/State are populated
-	Lease         *Lease      // active lease, or nil
+	// MergeHeldBy are the tasks holding this one's merge, one per unsatisfied
+	// deployDependsOn edge. They never block it (WL-REQ-1901).
+	MergeHeldBy []model.BriefBlocker
+	Parent      *model.Task // the task's parent, or nil; only ID/Title/State are populated
+	Lease       *Lease      // active lease, or nil
 	// PinnedSkills are the task's pinned skills, content included; deleted
 	// pins still resolve (with a warning) so briefs never break.
 	PinnedSkills []Skill
@@ -69,6 +72,11 @@ func (s *Store) Brief(ctx context.Context, taskID string, opts BriefOptions) (*B
 	}
 
 	blockers, err := s.openBlockers(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+
+	held, err := s.mergeHeldBy(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +123,7 @@ func (s *Store) Brief(ctx context.Context, taskID string, opts BriefOptions) (*B
 		Branch:        BranchFor(t),
 		OpenBlockers:  blockers,
 		BlockingPlans: plans,
+		MergeHeldBy:   held,
 		Parent:        parent,
 		Lease:         lease,
 		PinnedSkills:  pinned,
@@ -209,11 +218,30 @@ func (s *Store) openBlockers(ctx context.Context, taskID string) ([]model.BriefB
 	if err != nil {
 		return nil, fmt.Errorf("open blockers of %s: %w", taskID, err)
 	}
-	return collectRows(rows, fmt.Sprintf("open blockers of %s", taskID), func(r rowScanner) (model.BriefBlocker, error) {
-		var b model.BriefBlocker
-		err := r.Scan(&b.ID, &b.Title, &b.State, &b.Kind, &b.Source)
-		return b, err
-	})
+	return collectRows(rows, fmt.Sprintf("open blockers of %s", taskID), scanBriefBlocker)
+}
+
+// mergeHeldBy returns the tasks holding the merge of taskID's work: the to_task
+// of each unsatisfied deployDependsOn edge (deployHolds), by numeric id. None of
+// them blocks the claim, so openBlockers leaves them out (WL-REQ-1901).
+func (s *Store) mergeHeldBy(ctx context.Context, taskID string) ([]model.BriefBlocker, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT b.id, b.title, b.state, e.type, e.source
+		   FROM task_edges e
+		   JOIN tasks b ON b.id = e.to_task
+		  WHERE e.from_task = $1
+		    AND `+deployHolds+`
+		  ORDER BY CAST(split_part(b.id, '-', 2) AS INTEGER), b.id`, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("tasks holding the merge of %s: %w", taskID, err)
+	}
+	return collectRows(rows, fmt.Sprintf("tasks holding the merge of %s", taskID), scanBriefBlocker)
+}
+
+func scanBriefBlocker(r rowScanner) (model.BriefBlocker, error) {
+	var b model.BriefBlocker
+	err := r.Scan(&b.ID, &b.Title, &b.State, &b.Kind, &b.Source)
+	return b, err
 }
 
 // blockingPlans returns the unfinished plans ordered before taskID's own plan

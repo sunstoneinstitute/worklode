@@ -715,6 +715,7 @@ type statusResult struct {
 	Lease         *model.Lease         `json:"lease,omitempty"`
 	OpenBlockers  []model.BriefBlocker `json:"open_blockers"`
 	BlockingPlans []model.DocRef       `json:"blocking_plans"`
+	MergeHeldBy   []model.BriefBlocker `json:"merge_held_by"`
 	SessionMarker bool                 `json:"session_marker"`
 	Project       string               `json:"project,omitempty"`
 	ProjectSource string               `json:"project_source"`
@@ -815,6 +816,7 @@ func runStatus(cmd *cobra.Command) error {
 			Lease:         brief.Lease,
 			OpenBlockers:  brief.OpenBlockers,
 			BlockingPlans: brief.BlockingPlans,
+			MergeHeldBy:   brief.MergeHeldBy,
 			SessionMarker: sessionPresent,
 			Project:       scope.Project,
 			ProjectSource: string(scope.Source),
@@ -839,7 +841,7 @@ func runStatus(cmd *cobra.Command) error {
 		fmt.Fprintf(o, "lease: held, expires %s (renewed %s)\n",
 			cli.LocalTime(brief.Lease.ExpiresAt), cli.LocalTime(brief.Lease.RenewedAt))
 	}
-	cli.BlockersRender(o, brief.OpenBlockers, brief.BlockingPlans)
+	cli.BlockersRender(o, brief.OpenBlockers, brief.BlockingPlans, brief.MergeHeldBy)
 	marker := "absent"
 	if sessionPresent {
 		marker = "present"

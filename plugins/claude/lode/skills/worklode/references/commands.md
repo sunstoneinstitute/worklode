@@ -223,8 +223,8 @@ Flags: --server
   Flags: --all, --classify, --diff, --dry-run, --project, --reclassify, --repo, --stats, --status
 - `lode rule edit` — Write a rule's next draft version (body and heading) from a file
   Flags: --file, --heading
-- `lode rule link` — Relate a rule to another: --refines, --spec-depends-on, --constrains, --conflicts-with, --references, --amends, --derived-from or --build-depends-on <ref>
-  Flags: --amends, --build-depends-on, --conflicts-with, --constrains, --derived-from, --references, --refines, --spec-depends-on
+- `lode rule link` — Relate a rule to another: --refines, --spec-depends-on, --constrains, --conflicts-with, --references, --amends, --derived-from, --build-depends-on or --deploy-depends-on <ref>
+  Flags: --amends, --build-depends-on, --conflicts-with, --constrains, --deploy-depends-on, --derived-from, --references, --refines, --spec-depends-on
 - `lode rule lint` — Report rules per spec, closure sizes, unresolved term marks, conflicts, positional and unresolved references, and converted headings
   Flags: --project, --repo
 - `lode rule list` — List rules, or one document's rules in arrangement order (withdrawn and superseded are hidden unless requested with --status)
@@ -244,7 +244,7 @@ Flags: --server
   Flags: --project, --repo
 - `lode rule unarrange` — Remove a rule from a spec without withdrawing it; an accepted spec loses it in its candidate revision
 - `lode rule unlink` — Remove a relation written with rule link
-  Flags: --amends, --build-depends-on, --conflicts-with, --constrains, --derived-from, --references, --refines, --spec-depends-on
+  Flags: --amends, --build-depends-on, --conflicts-with, --constrains, --deploy-depends-on, --derived-from, --references, --refines, --spec-depends-on
 - `lode rule versions` — List a rule's versions, newest first
 
 ## `lode search` — Search documents, tasks and skills by meaning and by exact token
@@ -283,7 +283,7 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
   Flags: --alt, --no-embed
 - `lode task block` — Record that another task blocks this one
   Flags: --by, --stage
-- `lode task blockers` — Show what transitively blocks a task, or every blocked task in scope, as a tree
+- `lode task blockers` — Show what transitively blocks a task or holds its merge, or every such task in scope, as a tree
   Flags: --project, --repo
 - `lode task board` — Show what the project page shows: past due, awaiting review, crew workloads, and open tasks
   Flags: --project, --repo

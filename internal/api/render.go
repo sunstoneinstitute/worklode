@@ -725,6 +725,8 @@ func taskView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Task, proj
 	for _, e := range out {
 		view.BlockedBy = addDependency(view.BlockedBy, e.ToTask, e.Type)
 		switch e.Type {
+		case "deployDependsOn":
+			view.DeploysAfter = append(view.DeploysAfter, e.ToTask)
 		case "childOf":
 			view.Parent = e.ToTask
 		case "followUpTo":
@@ -736,6 +738,8 @@ func taskView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Task, proj
 	for _, e := range in {
 		view.Blocks = addDependency(view.Blocks, e.FromTask, e.Type)
 		switch e.Type {
+		case "deployDependsOn":
+			view.DeploysBefore = append(view.DeploysBefore, e.FromTask)
 		case "childOf":
 			view.Children = append(view.Children, e.FromTask)
 		case "followUpTo":
@@ -747,11 +751,12 @@ func taskView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Task, proj
 	return view
 }
 
-// addDependency adds the dependency edge of type typ joining the task to id,
-// merging the kinds of a pair joined twice. Any other edge type adds nothing.
+// addDependency adds the blocking dependency edge of type typ joining the task
+// to id, merging the kinds of a pair joined twice. Any other edge type adds
+// nothing, deployDependsOn included: it blocks nothing (WL-REQ-1901).
 func addDependency(deps []ui.TaskDependency, id, typ string) []ui.TaskDependency {
 	kind := model.DependencyStage(typ)
-	if kind == "" {
+	if kind == "" || typ == "deployDependsOn" {
 		return deps
 	}
 	i := slices.IndexFunc(deps, func(d ui.TaskDependency) bool { return d.ID == id })

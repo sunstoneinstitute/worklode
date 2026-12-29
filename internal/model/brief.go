@@ -1,22 +1,22 @@
 package model
 
 // BriefBlocker is the slim projection of an open blocker in a Brief: just
-// the fields an agent needs to see why a task is blocked. There is one per
-// unsatisfied edge, so a blocker joined by both kinds is listed twice
+// the fields an agent needs to see why a task waits. There is one per
+// unsatisfied edge, so a blocker joined by two kinds is listed twice
 // (WL-REQ-1901).
 type BriefBlocker struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	State string `json:"state"`
-	// Kind is the edge's sub-property, specDependsOn or buildDependsOn, and
-	// Source who wrote it: manual, plan or derived. Both are empty for a task
-	// that blocks only through plan ordering (WL-REQ-172).
+	// Kind is the edge's sub-property, specDependsOn, buildDependsOn or
+	// deployDependsOn, and Source who wrote it: manual, plan or derived. Both
+	// are empty for a task that blocks only through plan ordering (WL-REQ-172).
 	Kind   string `json:"kind"`
 	Source string `json:"source"`
 }
 
 // DependencyStage is the word a view shows for a task dependency's edge type:
-// "spec" or "build". A stored dependsOn row reads as buildDependsOn
+// "spec", "build" or "deploy". A stored dependsOn row reads as buildDependsOn
 // (WL-REQ-1901). It is "" for every other type.
 func DependencyStage(typ string) string {
 	switch typ {
@@ -24,6 +24,8 @@ func DependencyStage(typ string) string {
 		return "spec"
 	case "buildDependsOn", "dependsOn":
 		return "build"
+	case "deployDependsOn":
+		return "deploy"
 	}
 	return ""
 }
@@ -33,7 +35,9 @@ func DependencyStage(typ string) string {
 // active lease. OpenBlockers and BlockingPlans are always arrays (never
 // null); BlockingPlans names the unfinished plans ordered before this task's
 // plan (WL-REQ-172), which is the only thing holding a task whose blocking plan
-// is still draft and has minted no task to name. Parent is
+// is still draft and has minted no task to name. MergeHeldBy is always an array
+// too: the unsatisfied deployDependsOn edges, which hold the merge of the task's
+// pull request and leave the task claimable (WL-REQ-1901). Parent is
 // null for a root task (no omitempty, so the key is always present — see
 // TaskHierarchy.Parent for the same convention on task detail). Skills carries the task's
 // pinned skills (content inline) plus embedding-matched suggestions, in the
@@ -47,6 +51,7 @@ type Brief struct {
 	Branch        string              `json:"branch"`
 	OpenBlockers  []BriefBlocker      `json:"open_blockers"`
 	BlockingPlans []DocRef            `json:"blocking_plans"`
+	MergeHeldBy   []BriefBlocker      `json:"merge_held_by"`
 	Parent        *TaskParent         `json:"parent"`
 	Lease         *Lease              `json:"lease"`
 	Skills        SkillRecommendation `json:"skills"`

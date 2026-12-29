@@ -18,11 +18,13 @@ import (
 const prereqMaxCards = 60
 
 // prerequisitesView lays out a blocker tree top-down, one level per
-// dependency hop of either kind. Tasks are deduplicated by ID and edges by (ID, Via). A
+// dependency hop of any kind. Tasks are deduplicated by ID and edges by (ID, Via). A
 // breadth-first walk from the target gives each task its shallowest
 // position, where it is drawn in full; every other edge into it becomes a
 // reference, marked Cycle when the task it points at depends back on the one
-// holding the reference. Nil when nothing holds the task.
+// holding the reference. A deployDependsOn edge holds only the merge, so it
+// leaves the task waiting on it unblocked (WL-REQ-1901). Nil when nothing holds
+// the task.
 func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 	if len(tree.Blockers) == 0 && len(tree.BlockingPlans) == 0 {
 		return nil
@@ -32,12 +34,23 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 	dependsOn := map[string][]string{}
 	seen := map[[2]string]bool{}
 	kinds := map[[2]string][]string{}
+	blocked := map[string]bool{}
+	var mergeHeldBy []string
 	for _, b := range tree.Blockers {
 		if b.ID != root && info[b.ID] == nil {
 			info[b.ID] = &ui.PrerequisiteNode{ID: b.ID, Title: b.Title, State: b.State}
 		}
 		edge := [2]string{b.Via, b.ID}
-		if k := model.DependencyStage(b.Kind); k != "" && !slices.Contains(kinds[edge], k) {
+		k := model.DependencyStage(b.Kind)
+		if b.Kind != "deployDependsOn" {
+			blocked[b.Via] = true
+		} else {
+			k += ": holds the merge"
+			if b.Via == root {
+				mergeHeldBy = append(mergeHeldBy, b.ID)
+			}
+		}
+		if k != "" && !slices.Contains(kinds[edge], k) {
 			kinds[edge] = append(kinds[edge], k)
 		}
 		if seen[edge] {
@@ -66,7 +79,7 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 		}
 	}
 
-	v := &ui.Prerequisites{Remaining: len(order)}
+	v := &ui.Prerequisites{Remaining: len(order), MergeHeldBy: mergeHeldBy}
 	v.Levels, v.Below = below(root, root, dependsOn)
 	for _, id := range dependsOn[root] {
 		if id != root {
@@ -81,10 +94,10 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 				n.NeededBy[i] = by + " (" + strings.Join(k, ", ") + ")"
 			}
 		}
-		if len(dependsOn[id]) == 0 {
+		if !blocked[id] {
 			v.Candidates = append(v.Candidates, id)
 		}
-		n.State = model.DisplayState(n.State, len(dependsOn[id]) > 0)
+		n.State = model.DisplayState(n.State, blocked[id])
 		if reaches(id, id, dependsOn) {
 			n.Cycle = true
 			v.Cycle = append(v.Cycle, id)

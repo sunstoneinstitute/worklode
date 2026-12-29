@@ -45,7 +45,7 @@ When no item is `unexecuted`, the loop has taken the spec as far as it can:
 report what is left, by type, and stop.
 
 **Unblock focus.** `lode task blockers --json` returns `trees`, one per blocked
-task. Count how often each id appears across every `blockers` array, and pick
+or merge-held task. Count how often each id appears across every `blockers` array, and pick
 the `"state": "ready"` blocker with the highest count — ties break on lower
 `depth`, then on list order. Recount on every pass: landing one blocker
 reshapes the rest.

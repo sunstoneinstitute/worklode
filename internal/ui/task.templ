@@ -59,6 +59,18 @@ templ Task(v TaskView) {
 					if v.Holder != nil {
 						<p><strong>Held by:</strong> { v.Holder.ActorID } (expires { fmtTime(v.Holder.ExpiresAt) })</p>
 					}
+					if v.Prerequisites != nil && len(v.Prerequisites.MergeHeldBy) > 0 {
+						<p>
+							<strong>Merge held by:</strong>
+							for i, id := range v.Prerequisites.MergeHeldBy {
+								if i > 0 {
+									{ ", " }
+								}
+								<a href={ "/tasks/" + id }>{ id }</a>
+							}
+							<span class="muted">(deploy order; it does not hold the claim)</span>
+						</p>
+					}
 					if u := taskEditURL(v); u != "" {
 						<p><a href={ u }>Edit</a></p>
 					}
@@ -138,6 +150,8 @@ templ Task(v TaskView) {
 						<ul>
 							@taskDependencies("Blocks", v.Blocks)
 							@taskDependencies("Blocked by", v.BlockedBy)
+							@taskEdgeIDs("Deploys after", v.DeploysAfter)
+							@taskEdgeIDs("Deploys before", v.DeploysBefore)
 							@taskEdgeID("Parent", v.Parent)
 							<li>Children:
 								if len(v.Children) == 0 {
@@ -385,7 +399,7 @@ templ taskPrerequisites(v TaskView) {
 						}
 						<a href={ "/tasks/" + id }>{ id }</a>
 					}
-					<span class="muted">(no open prerequisite task of their own; a plan gate or a lease can still hold them)</span>
+					<span class="muted">(no open prerequisite task blocks them; a plan gate or a lease can still hold them)</span>
 				}
 			</p>
 			if len(p.Cycle) > 0 {

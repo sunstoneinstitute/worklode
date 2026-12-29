@@ -137,7 +137,7 @@ inspect and update affected open tasks explicitly.
 
 Use `lode rule link <ref>` with one of `--refines`, `--spec-depends-on`,
 `--references`, `--constrains`, `--conflicts-with`, `--amends`,
-`--derived-from` or `--build-depends-on <other-ref>`.
+`--derived-from`, `--build-depends-on` or `--deploy-depends-on <other-ref>`.
 `refines` and `specDependsOn` put the target in the rule's context closure,
 which `lode show <ref> --closure` reads; `references` does not. `lode rule
 terms` lists a project's definitions and `lode rule lint` reports unresolved term
