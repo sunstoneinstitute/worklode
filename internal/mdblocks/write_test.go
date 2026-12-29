@@ -357,3 +357,103 @@ func TestLiteralTextBesideMarkup(t *testing.T) {
 		t.Errorf("normalises to %q", again)
 	}
 }
+
+// TestTableRowShapes checks a save keeps every table's structure and text: a
+// row shorter than the header, an empty one, and one with text past the last
+// column, which the table parser drops, so its table is a source block
+// (WL-REQ-1867, WL-REQ-1871).
+func TestTableRowShapes(t *testing.T) {
+	const h = "| a | b |\n|---|---|\n"
+	cases := []struct{ name, md, want, typ string }{
+		{"short row", h + "| y |\n", h + "| y | |\n", "table"},
+		{"short row, no final newline", h + "| y", h + "| y | |\n", "table"},
+		{"empty row", h + "|\n| 1 | 2 |\n", h + "| | |\n| 1 | 2 |\n", "table"},
+		{"empty cells past the header", h + "| 1 | 2 | |\n", h + "| 1 | 2 |\n", "table"},
+		{"text past the header", h + "| 1 | 2 | 3 |\n", "", "source"},
+		{"text past an empty cell", h + "| 1 | | 3\n", "", "source"},
+		{"unescaped pipe in a code span", h + "| 1 | `x|y` |\n", "", "source"},
+		{"paragraph above, short row", "t\n" + h + "| y |\n", "t\n\n" + h + "| y | |\n", "paragraph"},
+		{"paragraph above, text past the header", "t\n" + h + "| 1 | 2 | 3 |\n", "t\n\n" + h + "| 1 | 2 | 3 |\n", "paragraph"},
+		{"short row in a list", "- x\n\n  | a | b |\n  |---|---|\n  | y |\n- z\n", "- x\n\n  | a | b |\n  |---|---|\n  | y | |\n- z\n", "bulletListItem"},
+		{"text past the header in a list", "- x\n\n  | a | b |\n  |---|---|\n  | 1 | 2 | 3 |\n- z\n", "", "bulletListItem"},
+		{"list item opening with a table", "- x\n  - | a | b |\n    |---|---|\n    | y |\n", "- x\n  - | a | b |\n    |---|---|\n    | y | |\n", "bulletListItem"},
+		{"nested items opening with a table", "- - | a | b |\n    |---|---|\n    | y |\n", "-\n  - | a | b |\n    |---|---|\n    | y | |\n", "bulletListItem"},
+		{"list item opening with a thematic break", "-\n  ---\n", "", "bulletListItem"},
+		{"list item opening with indented code", "-     code\n      more\n", "-\n      code\n      more\n", "bulletListItem"},
+		{"indented code in a list item", "- x\n\n      code\n        more\n", "", "bulletListItem"},
+		{"short row in a quote", "> | a | b |\n> |---|---|\n> | y |\n", "", "source"},
+		{"text past the header in a quote", "> | a | b |\n> |---|---|\n> | 1 | 2 | 3 |\n", "", "source"},
+		{"header only in a quote", "> | a | b |\n> |---|---|\n", "", "source"},
+		{"header only, source", "| <b> |\n|---|\n", "", "source"},
+		{"short row in a callout", "::: {.callout-note}\n" + h + "| y |\n:::\n", "::: {.callout-note}\n" + h + "| y | |\n:::\n", "callout"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if c.want == "" {
+				c.want = c.md
+			}
+			blocks, err := mdblocks.Parse([]byte(c.md))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if blocks[0].Type != c.typ {
+				t.Errorf("block is %s, want %s", blocks[0].Type, c.typ)
+			}
+			saved := mdblocks.Normalize([]byte(c.md))
+			if string(saved) != c.want {
+				t.Errorf("saved %q, want %q", saved, c.want)
+			}
+			back, _ := mdblocks.Parse(saved)
+			if a, b := comparable(blocks), comparable(back); a != b {
+				t.Errorf("blocks differ after a save:\n%s", lineDiff(a, b))
+			}
+			if again := mdblocks.Normalize(saved); !bytes.Equal(again, saved) {
+				t.Errorf("second save %q, want %q", again, saved)
+			}
+		})
+	}
+}
+
+// TestListItemFirstBlock checks an item with no text keeps its first block, an
+// image or a nested list, on a save from the editor and from Markdown
+// (WL-REQ-1867).
+func TestListItemFirstBlock(t *testing.T) {
+	image := model.EditorBlock{Type: "image", Props: json.RawMessage(`{"caption":"cap","url":"u.png"}`)}
+	for typ, want := range map[string]string{"bulletListItem": "- ![cap](u.png)\n", "numberedListItem": "1. ![cap](u.png)\n"} {
+		md, err := mdblocks.Write([]model.EditorBlock{{Type: typ, Children: []model.EditorBlock{image}}})
+		if err != nil || string(md) != want {
+			t.Errorf("%s: wrote %q, %v, want %q", typ, md, err, want)
+		}
+	}
+	for _, c := range []struct{ md, want string }{
+		{"- ![cap](u.png)\n", ""},
+		{"1. ![cap](u.png)\n2. b\n", ""},
+		{"- ![cap](u.png)\n\n  text\n", ""},
+		{"- x\n  - ![cap](u.png)\n", ""},
+		{"1. - a\n", ""},
+		{"- 1. - a\n", ""},
+		{"- x\n  1. - a\n", ""},
+		{"- x\n  1. ---\n", ""},
+		{"- - a\n", "-\n  - a\n"},
+	} {
+		if c.want == "" {
+			c.want = c.md
+		}
+		saved := mdblocks.Normalize([]byte(c.md))
+		if string(saved) != c.want {
+			t.Errorf("%q: saved %q, want %q", c.md, saved, c.want)
+		}
+		if again := mdblocks.Normalize(saved); !bytes.Equal(again, saved) {
+			t.Errorf("%q: second save %q, want %q", c.md, again, saved)
+		}
+		a, _ := mdblocks.Parse([]byte(c.md))
+		b, _ := mdblocks.Parse(saved)
+		if ja, jb := comparable(a), comparable(b); ja != jb {
+			t.Errorf("%q: blocks differ after a save:\n%s", c.md, lineDiff(ja, jb))
+		}
+	}
+	item, _ := mdblocks.Parse([]byte("- ![cap](u.png)\n"))
+	if k := item[0].Children; len(k) != 1 || k[0].Type != "image" || string(k[0].Props) != string(image.Props) {
+		t.Errorf("item = %+v, want an image child", item[0])
+	}
+}
