@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/hooks"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/ns"
+	"github.com/sunstoneinstitute/worklode/internal/refkind"
 	"github.com/sunstoneinstitute/worklode/internal/repourl"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
@@ -25,11 +27,6 @@ var validActorKinds = ns.Set(model.ActorKinds)
 // projectKeyRe mirrors the projects_key_format CHECK constraint, so callers
 // get a clean 422 instead of a raw constraint violation.
 var projectKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,9}$`)
-
-// reservedProjectKeys are the <TYPE> tokens of the <PROJECTKEY>-<TYPE>-<n>
-// document shorthand (WL-REQ-168). The same CHECK constraint rejects them; this
-// mirrors it for a clean 422.
-var reservedProjectKeys = map[string]bool{"SPEC": true, "ADR": true}
 
 // --- projects ---------------------------------------------------------
 
@@ -77,9 +74,11 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 			"key must be an uppercase code matching ^[A-Z][A-Z0-9]{1,9}$")
 		return
 	}
-	if reservedProjectKeys[req.Key] {
-		writeErr(w, http.StatusUnprocessableEntity,
-			"key SPEC and ADR are reserved by the document shorthand (WL-REQ-77)")
+	// projects_key_format refuses the same keys; this is the clean 422.
+	if reserved := refkind.ReservedKeys(); slices.Contains(reserved, req.Key) {
+		writeErr(w, http.StatusUnprocessableEntity, fmt.Sprintf(
+			"key %s is reserved: %s are ref types, not project keys (WL-REQ-1654)",
+			req.Key, strings.Join(reserved, ", ")))
 		return
 	}
 	horizon := req.Horizon
