@@ -379,3 +379,46 @@ func TestDerivedReferencesSkipPlanArrangement(t *testing.T) {
 		t.Errorf("edges through a plan's borrowed arrangement: %+v", got.Edges)
 	}
 }
+
+// TestLinkRulesBuildDependsOn: a buildDependsOn edge links and unlinks, one
+// that closes a cycle is ErrCycle, its inverse is refused, and it stays
+// outside the context closure (WL-REQ-1901).
+func TestLinkRulesBuildDependsOn(t *testing.T) {
+	s := openDocStore(t)
+	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
+	a, b, c := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3), ruleID(t, s, "P1", 2)
+	ctx := context.Background()
+	link := func(from, to int64, typ string) error {
+		return s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, from, to, typ, txEventID(t, tx)) })
+	}
+	for _, l := range [][2]int64{{a, b}, {b, c}} {
+		if err := link(l[0], l[1], "buildDependsOn"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, l := range [][2]int64{{b, a}, {c, a}} {
+		if err := link(l[0], l[1], "buildDependsOn"); !errors.Is(err, ErrCycle) {
+			t.Errorf("cycle %v: got %v, want ErrCycle", l, err)
+		}
+	}
+	if err := link(c, a, "buildDependedOnBy"); !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "write buildDependsOn") {
+		t.Errorf("inverse: got %v", err)
+	}
+	cl, err := s.RuleClosure(ctx, "P1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cl.Members) != 1 {
+		t.Errorf("closure members = %+v, want the rule alone", cl.Members)
+	}
+	if err := s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, "buildDependsOn", txEventID(t, tx)) }); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.GetRule(ctx, "P1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Edges) != 0 {
+		t.Errorf("edges after unlink: %+v", r.Edges)
+	}
+}

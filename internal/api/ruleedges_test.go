@@ -71,6 +71,22 @@ func TestRuleEdgesAPI(t *testing.T) {
 		t.Errorf("unlink absent: %d", rr.Code)
 	}
 
+	// buildDependsOn links and unlinks; its reverse would close a cycle and
+	// its inverse is never stored (WL-REQ-1901).
+	build := model.RuleEdgeInput{Type: "buildDependsOn", To: "WL-REQ-3"}
+	if rr = doReq(t, h, http.MethodPost, "/api/v1/rules/WL-REQ-1/edges", token, build); rr.Code != http.StatusCreated {
+		t.Errorf("link buildDependsOn: %d %s", rr.Code, rr.Body)
+	}
+	for _, typ := range []string{"buildDependsOn", "buildDependedOnBy"} {
+		rr = doReq(t, h, http.MethodPost, "/api/v1/rules/WL-REQ-3/edges", token, model.RuleEdgeInput{Type: typ, To: "WL-REQ-1"})
+		if rr.Code != http.StatusUnprocessableEntity {
+			t.Errorf("reverse %s: %d %s, want 422", typ, rr.Code, rr.Body)
+		}
+	}
+	if rr = doReq(t, h, http.MethodDelete, "/api/v1/rules/WL-REQ-1/edges", token, build); rr.Code != http.StatusNoContent {
+		t.Errorf("unlink buildDependsOn: %d %s", rr.Code, rr.Body)
+	}
+
 	// amends is a manual edge: written and removed over the same path.
 	amends := model.RuleEdgeInput{Type: "amends", To: "WL-REQ-1"}
 	if rr = doReq(t, h, http.MethodPost, "/api/v1/rules/WL-REQ-3/edges", token, amends); rr.Code != http.StatusCreated {

@@ -154,6 +154,7 @@ it):
 | `--refines` | A narrows B, a principle or wider rule | yes |
 | `--needs` | A cannot be applied without a fact or term B states; A does not narrow B | yes |
 | `--references` | B helps a reader and A does not need it | no |
+| `--build-depends-on` | A's governed code needs B's governed code on main | no |
 
 Text that names a rule ref also yields a derived `references` edge. The other
 edges are `--amends`, `--constrains`, `--conflicts-with` and `--derived-from`.

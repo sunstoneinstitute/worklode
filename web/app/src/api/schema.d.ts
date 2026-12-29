@@ -6466,7 +6466,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Relate two rules with a typed edge */
+        /** Relate two rules with a typed edge; a buildDependsOn edge that closes a cycle is refused */
         post: {
             parameters: {
                 query?: never;
