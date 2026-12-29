@@ -201,6 +201,9 @@
     },
     {
       "type": "numberedListItem",
+      "props": {
+        "start": 5
+      },
       "content": [
         {
           "type": "text",

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yuin/goldmark/util"
+
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -331,11 +333,18 @@ func lasts(runs []model.InlineContent, s string) int {
 func writeLink(l model.InlineContent, cell, esc bool) string {
 	text := writeInline(l.Content, cell, esc, false, true)
 	if len(l.Content) == 1 && len(l.Content[0].Styles) == 0 {
-		if t := l.Content[0].Text; t == l.Href || "mailto:"+t == l.Href {
+		// Only a URL with a scheme or an email address is an autolink: <a.md> is not.
+		t := l.Content[0].Text
+		if t == l.Href && util.FindURLIndex([]byte(t)) == len(t) ||
+			(t == l.Href || "mailto:"+t == l.Href) && util.FindEmailIndex([]byte(t)) == len(t) {
 			return "<" + t + ">"
 		}
 	}
-	return "[" + text + "](" + dest(l.Href) + ")"
+	href := dest(l.Href)
+	if cell {
+		href = escapePipes(href)
+	}
+	return "[" + text + "](" + href + ")"
 }
 
 func dest(u string) string {

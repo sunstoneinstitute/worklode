@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/yuin/goldmark"
+	emast "github.com/yuin/goldmark-emoji/ast"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	east "github.com/yuin/goldmark/extension/ast"
@@ -89,7 +90,12 @@ func blocks(src []byte, n ast.Node) []model.EditorBlock {
 			continue
 		}
 		for i, it := 0, l.FirstChild(); it != nil; i, it = i+1, it.NextSibling() {
-			out = append(out, listItem(src, l, it, i))
+			b := listItem(src, l, it, i)
+			// The writer counts from 1 after a source item, so this item says its number.
+			if i > 0 && b.Type == "numberedListItem" && out[len(out)-1].Type == "source" {
+				b.Props = startProp(l.Start + i)
+			}
+			out = append(out, b)
 		}
 	}
 	return out
@@ -163,9 +169,7 @@ func listItem(src []byte, l *ast.List, it ast.Node, index int) model.EditorBlock
 	if l.IsOrdered() {
 		b.Type = "numberedListItem"
 		if index == 0 && l.Start != 1 {
-			b.Props = props(struct {
-				Start int `json:"start"`
-			}{l.Start})
+			b.Props = startProp(l.Start)
 		}
 	}
 	rest := it.FirstChild()
@@ -222,27 +226,41 @@ func source(src []byte, r model.ByteRange) model.EditorBlock {
 	}{string(src[r.Start:r.End])})}
 }
 
+func startProp(n int) json.RawMessage {
+	return props(struct {
+		Start int `json:"start"`
+	}{n})
+}
+
 func props(v any) json.RawMessage {
 	b, _ := json.Marshal(v) // props are flat structs of strings, ints and bools
 	return b
 }
 
-// inProfile reports whether n's inline content is all Worklode Markdown: no
-// raw HTML (but a table cell's <br>, <br/> and <br />, a hard break), no
-// footnote reference and no code span over more than one line (WL-REQ-1871).
+// inProfile reports whether a save keeps all of n's inline content
+// (WL-REQ-1867): every node is one inline converts and the writer can spell
+// (WL-REQ-1871). A node of any other kind, such as raw HTML, a footnote
+// reference or an image among text, makes n's block source.
 func inProfile(src []byte, n ast.Node, cell bool) bool {
 	ok := true
-	_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
+	_ = ast.Walk(n, func(c ast.Node, _ bool) (ast.WalkStatus, error) {
 		switch c := c.(type) {
+		case *ast.Text, *ast.Emphasis, *east.Strikethrough, *emast.Emoji, *east.TaskCheckBox:
+		case *ast.AutoLink:
+			ok = !inLink(c) // a link run holds text only
+		case *ast.Link:
+			ok = storable(c.Destination, c.Title)
+		case *ast.Image:
+			ok = isImageBlock(n, c)
 		case *ast.RawHTML:
-			ok = cell && isBr(src, c)
-		case *east.FootnoteLink:
-			ok = false
+			ok = cell && isBr(src, c) // a hard break
 		case *ast.CodeSpan:
 			first, last := c.FirstChild(), c.LastChild()
 			if first != nil && bytes.ContainsAny(src[first.(*ast.Text).Segment.Start:last.(*ast.Text).Segment.Stop], "\n") {
-				ok = false
+				ok = false // a code span over more than one line
 			}
+		default:
+			ok = c == n
 		}
 		if !ok {
 			return ast.WalkStop, nil
@@ -250,6 +268,40 @@ func inProfile(src []byte, n ast.Node, cell bool) bool {
 		return ast.WalkContinue, nil
 	})
 	return ok
+}
+
+func inLink(n ast.Node) bool {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		if p.Kind() == ast.KindLink {
+			return true
+		}
+	}
+	return false
+}
+
+// storable reports whether the writer can spell a link or image to d: it writes no
+// title, and d must read back as itself.
+func storable(d, title []byte) bool {
+	md := []byte("[x](" + dest(string(d)) + ")")
+	l, ok := parser.Parse(text.NewReader(md)).FirstChild().FirstChild().(*ast.Link)
+	return ok && len(title) == 0 && bytes.Equal(l.Destination, d)
+}
+
+// isImageBlock reports whether img, in paragraph p, becomes an image block:
+// it is all of p, p is a block of its own, and the block's plain caption and
+// URL hold everything img has.
+func isImageBlock(p ast.Node, img *ast.Image) bool {
+	in := p.Parent().Kind()
+	sole, ok := soleImage(p)
+	if !ok || sole != img || p.Kind() != ast.KindParagraph || in == ast.KindListItem || in == ast.KindBlockquote {
+		return false
+	}
+	for c := img.FirstChild(); c != nil; c = c.NextSibling() {
+		if t, ok := c.(*ast.Text); ok && t.HardLineBreak() || !ok && c.Kind() != emast.KindEmoji {
+			return false
+		}
+	}
+	return storable(img.Destination, img.Title)
 }
 
 // isBr reports whether h is a <br>, <br/> or <br /> tag.

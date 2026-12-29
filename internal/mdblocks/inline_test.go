@@ -1,9 +1,15 @@
 package mdblocks_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 
 	"github.com/sunstoneinstitute/worklode/internal/mdblocks"
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -123,5 +129,107 @@ func TestInlineSourceMap(t *testing.T) {
 	}
 	if !hard {
 		t.Error("no run starts with the hard break")
+	}
+}
+
+// TestSaveKeepsUnwritableInline: a block with inline content the editor has no
+// run for is a source block, so a save returns it as it was (WL-REQ-1867).
+func TestSaveKeepsUnwritableInline(t *testing.T) {
+	for _, md := range []string{
+		"see ![a](b) here\n",
+		"- [ ] ![a](b)\n",
+		"> ![a](b)\n",
+		"# ![a](b)\n",
+		"| h |\n|---|\n| ![a](b) |\n",
+		"[![a](b)](c)\n",
+		"![a](b \"title\")\n",
+		"![a *i*](b)\n",
+		"![a [x](y)](b)\n",
+		"[a](b \"title\")\n",
+		"[a](b>c)\n",
+		"[*<http://b.co>*](c)\n",
+	} {
+		blocks, err := mdblocks.Parse([]byte(md))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(blocks) != 1 || blocks[0].Type != "source" {
+			t.Errorf("%q: blocks = %+v, want one source block", md, blocks)
+		}
+		if got := string(mdblocks.Normalize([]byte(md))); got != md {
+			t.Errorf("%q: saved %q", md, got)
+		}
+	}
+}
+
+// TestLinkToItsOwnText: a link whose text is its target is an autolink only
+// when the target is a URL or an address; `<a.md>` is not a link.
+func TestLinkToItsOwnText(t *testing.T) {
+	for md, want := range map[string]string{
+		"[docs/a.md](docs/a.md)\n":       "[docs/a.md](docs/a.md)\n",
+		"[b](b)\n":                       "[b](b)\n",
+		"[x](mailto:x)\n":                "[x](mailto:x)\n",
+		"[http://b.co](http://b.co)\n":   "<http://b.co>\n",
+		"[a@b.co](mailto:a@b.co)\n":      "<a@b.co>\n",
+		"| h |\n|---|\n| [a](x\\|y) |\n": "| h |\n|---|\n| [a](x\\|y) |\n",
+	} {
+		blocks, _ := mdblocks.Parse([]byte(md))
+		if blocks[0].Type == "source" {
+			t.Errorf("%q is a source block", md)
+		}
+		if got := string(mdblocks.Normalize([]byte(md))); got != want {
+			t.Errorf("%q: saved %q, want %q", md, got, want)
+		}
+	}
+}
+
+// TestNumberAfterSourceItem: the item after a source item keeps its number.
+func TestNumberAfterSourceItem(t *testing.T) {
+	got := string(mdblocks.Normalize([]byte("1) a\n2) ![x](y) b\n3) c\n4) d\n")))
+	if want := "1. a\n\n2) ![x](y) b\n\n3. c\n4. d\n"; got != want {
+		t.Errorf("saved %q, want %q", got, want)
+	}
+}
+
+var urlAttr = regexp.MustCompile(`(?:href|src|title|alt)="[^"]*"`)
+
+// TestSaveKeepsURLs puts each inline shape in each block and compares the
+// rendered targets, titles and alt texts before and after a save (WL-REQ-1867).
+func TestSaveKeepsURLs(t *testing.T) {
+	html := goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote, extension.DefinitionList))
+	urls := func(md []byte) []string {
+		var b bytes.Buffer
+		if err := html.Convert(md, &b); err != nil {
+			t.Fatal(err)
+		}
+		return urlAttr.FindAllString(b.String(), -1)
+	}
+	shapes := []string{
+		"![a](b)", `![a](b "t")`, "![](b)", "![a\\]b](c)", "![a *i* `c`](b)", "![a [x](y)](b)", "![a ![x](y)](b)", "![a <http://x>](b)",
+		"[![a](b)](c)", "[x ![a](b) y](c)", "**![a](b)**",
+		"[a](b)", `[a](b "t")`, "[a](<b c>)", "[a](<b\\>c>)", "[a](b>c)", "[a](b\\)c)", "[a](b(c)d)", "[a](b\\|c)", "[a](b&amp;c)", "[a](<b\tc>)", "[a]()", "[](b)",
+		"[b](b)", "[docs/b.md](docs/b.md)", "[x](mailto:x)", "[a@b.co](mailto:a@b.co)", "[http://b.co](http://b.co)", "[`x`](b)", "*x [a](b) y*",
+		"<http://b.co>", "http://b.co/x", "www.b.co", "a@b.co", "<a@b.co>", "[<http://b.co>](c)", "[*<http://b.co>*](c)",
+		"[a][r]", "[a][t]", "[r]", "[p][]", "![a][r]", "![a][t]", "![r]", "<b>x</b> [a][t]",
+		"x[^1] ![a](b)", "<b>x</b> [a](b)", "<!-- c --> [a](b)", "&copy; :tada: `x` [a](b)",
+	}
+	containers := []string{
+		"%s", "see %s here", "# %s", "# see %s here", "- %s", "- see %s here\n  - %s", "1. x\n2. see %s\n3. y",
+		"- [ ] %s", "- [x] see %s", "- x\n\n  see %s\n- y", "> %s", "> see %s here", "T\n: %s", "%s\n===",
+		"| a | b |\n|---|---|\n| %s | see %s here |", "| %s | b |\n|---|---|\n| c | d |", "- x\n\n  | a |\n  |---|\n  | %s |",
+		"::: {.callout-note}\n%s\n:::", "::: {.callout-note}\n- see %s\n:::",
+	}
+	const refs = "\n\n[r]: http://r\n[p]: http://p|q\n[t]: http://t \"tt\"\n\n[^1]: n\n"
+	for _, shape := range shapes {
+		for _, container := range containers {
+			md := []byte(strings.ReplaceAll(container, "%s", shape) + refs)
+			saved := mdblocks.Normalize(md)
+			if was, is := urls(md), urls(saved); !slices.Equal(was, is) {
+				t.Errorf("%q: saved %q\n was %q\n  is %q", md, saved, was, is)
+			}
+			if again := mdblocks.Normalize(saved); !bytes.Equal(again, saved) {
+				t.Errorf("%q: second save %q, want %q", md, again, saved)
+			}
+		}
 	}
 }
