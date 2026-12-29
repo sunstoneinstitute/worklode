@@ -103,5 +103,5 @@ configMapGenerator:
       - migrations/0141_reserve-ref-type-keys.down.sql
       - migrations/0142_rule-spec-depends-on.up.sql
       - migrations/0142_rule-spec-depends-on.down.sql
-      - migrations/NEW-deploy-depends-on.up.sql
-      - migrations/NEW-deploy-depends-on.down.sql
+      - migrations/0143_deploy-depends-on.up.sql
+      - migrations/0143_deploy-depends-on.down.sql
