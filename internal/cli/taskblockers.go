@@ -49,7 +49,8 @@ func BlockerForestRender(w io.Writer, f model.BlockerForest) {
 // asked for per level.
 //
 // A node the server marked Cycle is printed and not expanded: its blockers
-// are the ones already above it on the same branch.
+// are the ones already above it on the same branch. A blocker joined by two
+// edges has a line each and is expanded under the last.
 func BlockerTreeRender(w io.Writer, t model.BlockerTree) {
 	if len(t.Blockers) == 0 && len(t.BlockingPlans) == 0 {
 		fmt.Fprintf(w, "nothing is blocking %s\n", t.Root)
@@ -65,14 +66,15 @@ func BlockerTreeRender(w io.Writer, t model.BlockerTree) {
 	}
 	var walk func(via string, indent int)
 	walk = func(via string, indent int) {
-		for _, n := range children[via] {
+		nodes := children[via]
+		for i, n := range nodes {
 			mark := ""
 			if n.Cycle {
 				mark = "  (cycle)"
 			}
-			fmt.Fprintf(w, "%s%s  %s  (%s)%s\n",
-				strings.Repeat("  ", indent+1), n.ID, n.Title, n.State, mark)
-			if !n.Cycle {
+			fmt.Fprintf(w, "%s%s  %s  (%s)%s%s\n",
+				strings.Repeat("  ", indent+1), n.ID, n.Title, n.State, edgeWords(n.Kind, n.Source), mark)
+			if again := i+1 < len(nodes) && nodes[i+1].ID == n.ID; !again && !n.Cycle {
 				walk(n.ID, indent+1)
 			}
 		}

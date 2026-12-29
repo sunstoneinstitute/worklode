@@ -1,11 +1,31 @@
 package model
 
 // BriefBlocker is the slim projection of an open blocker in a Brief: just
-// the fields an agent needs to see why a task is blocked.
+// the fields an agent needs to see why a task is blocked. There is one per
+// unsatisfied edge, so a blocker joined by both kinds is listed twice
+// (WL-REQ-1901).
 type BriefBlocker struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	State string `json:"state"`
+	// Kind is the edge's sub-property, specDependsOn or buildDependsOn, and
+	// Source who wrote it: manual, plan or derived. Both are empty for a task
+	// that blocks only through plan ordering (WL-REQ-172).
+	Kind   string `json:"kind"`
+	Source string `json:"source"`
+}
+
+// DependencyStage is the word a view shows for a task dependency's edge type:
+// "spec" or "build". A stored dependsOn row reads as buildDependsOn
+// (WL-REQ-1901). It is "" for every other type.
+func DependencyStage(typ string) string {
+	switch typ {
+	case "specDependsOn":
+		return "spec"
+	case "buildDependsOn", "dependsOn":
+		return "build"
+	}
+	return ""
 }
 
 // Brief is the wire form of GET /api/v1/tasks/{id}/brief: the bounded

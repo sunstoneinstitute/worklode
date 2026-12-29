@@ -109,6 +109,18 @@ func TestReviewGuideRoutes(t *testing.T) {
 			t.Errorf("brief guide carries skims on %s", f.Path)
 		}
 	}
+	// Only the review edge finds the review: a buildDependsOn, or a dependsOn
+	// row stored before the kinds. A specDependsOn is some other dependency.
+	for typ, want := range map[string]bool{"specDependsOn": false, "dependsOn": true, "buildDependsOn": true} {
+		if _, err := st.DBForTests().Exec(`UPDATE task_edges SET type = $1 WHERE from_task = $2 AND to_task = $3`, typ, id, rt); err != nil {
+			t.Fatal(err)
+		}
+		var b model.Brief
+		decodeInto(t, doReq(t, h, "GET", "/api/v1/tasks/"+rt+"/brief?skills=false", token, nil), &b)
+		if (b.Review != nil) != want {
+			t.Errorf("review brief over a %s edge = %+v, want review: %v", typ, b.Review, want)
+		}
+	}
 	var plain model.Brief
 	decodeInto(t, doReq(t, h, "GET", "/api/v1/tasks/"+id+"/brief?skills=false", token, nil), &plain)
 	if plain.Review != nil {

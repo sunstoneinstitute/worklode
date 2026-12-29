@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -196,7 +197,7 @@ func strPtr(s string) *string { return &s }
 
 // TestTaskViewDependsOnEdges: an out edge of any dependency type names a
 // prerequisite (Blocked by), an in edge a dependent (Blocks), and a pair joined
-// by several types is listed once.
+// by several types is listed once with its kinds.
 func TestTaskViewDependsOnEdges(t *testing.T) {
 	task := &model.Task{ID: "WL-2"}
 	var out, in []store.Edge
@@ -205,11 +206,18 @@ func TestTaskViewDependsOnEdges(t *testing.T) {
 		in = append(in, store.Edge{FromTask: "WL-3", ToTask: "WL-2", Type: typ})
 	}
 	v := taskView(nil, mdrender.ProjectKeys{}, task, ui.CockpitProject{}, true, nil, out, in)
-	if len(v.BlockedBy) != 1 || v.BlockedBy[0] != "WL-1" {
-		t.Errorf("BlockedBy = %v, want [WL-1]", v.BlockedBy)
+	if want := []ui.TaskDependency{{ID: "WL-1", Kinds: []string{"build", "spec"}}}; !reflect.DeepEqual(v.BlockedBy, want) {
+		t.Errorf("BlockedBy = %v, want %v", v.BlockedBy, want)
 	}
-	if len(v.Blocks) != 1 || v.Blocks[0] != "WL-3" {
-		t.Errorf("Blocks = %v, want [WL-3]", v.Blocks)
+	if want := []ui.TaskDependency{{ID: "WL-3", Kinds: []string{"build", "spec"}}}; !reflect.DeepEqual(v.Blocks, want) {
+		t.Errorf("Blocks = %v, want %v", v.Blocks, want)
+	}
+	var b strings.Builder
+	if err := ui.Task(v).Render(context.Background(), &b); err != nil {
+		t.Fatalf("render Task: %v", err)
+	}
+	if want := `<a href="/tasks/WL-1">WL-1</a> <span class="muted">(build, spec)</span>`; !strings.Contains(b.String(), want) {
+		t.Errorf("task page lacks %s", want)
 	}
 }
 

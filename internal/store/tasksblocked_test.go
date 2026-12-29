@@ -533,7 +533,9 @@ func TestDependencyReadersAgree(t *testing.T) {
 	insertEdgeRaw(t, s, both.ID, blocker.ID, "buildDependsOn")
 	landCommit(t, s, blocker.ID, "acme/app", "sha-app")
 
-	check := func(when string, want map[string]bool) {
+	// want is each dependent's unsatisfied edges: the brief and the tree list
+	// every one with its kind, and the other readers see one blocker.
+	check := func(when string, want map[string][]string) {
 		t.Helper()
 		blocked, err := s.BlockedTaskIDs(ctx)
 		if err != nil {
@@ -555,12 +557,9 @@ func TestDependencyReadersAgree(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BlockerForest %s: %v", when, err)
 		}
-		for id, wantBlocked := range want {
-			// A blocker joined by two kinds is still one blocker.
-			n := 0
-			if wantBlocked {
-				n = 1
-			}
+		for id, kinds := range want {
+			wantBlocked := len(kinds) > 0
+			n := min(len(kinds), 1)
 			if got := isBlocked(t, s, id); got != wantBlocked {
 				t.Errorf("%s: IsBlocked(%s) = %v, want %v", when, id, got, wantBlocked)
 			}
@@ -571,15 +570,23 @@ func TestDependencyReadersAgree(t *testing.T) {
 			if err != nil {
 				t.Fatalf("openBlockers(%s) %s: %v", id, when, err)
 			}
-			if len(open) != n {
-				t.Errorf("%s: openBlockers(%s) = %+v, want %d", when, id, open, n)
+			var got []string
+			for _, b := range open {
+				got = append(got, b.Kind)
+			}
+			if !slices.Equal(got, kinds) {
+				t.Errorf("%s: openBlockers(%s) = %+v, want kinds %v", when, id, open, kinds)
 			}
 			tree, err := s.BlockerTree(ctx, id)
 			if err != nil {
 				t.Fatalf("BlockerTree(%s) %s: %v", id, when, err)
 			}
-			if len(tree.Blockers) != n {
-				t.Errorf("%s: BlockerTree(%s) = %+v, want %d", when, id, tree.Blockers, n)
+			got = nil
+			for _, b := range tree.Blockers {
+				got = append(got, b.Kind)
+			}
+			if !slices.Equal(got, kinds) {
+				t.Errorf("%s: BlockerTree(%s) = %+v, want kinds %v", when, id, tree.Blockers, kinds)
 			}
 			if perFact[id] != n {
 				t.Errorf("%s: ListProjectWorkFacts gives %s %d open blockers, want %d", when, id, perFact[id], n)
@@ -602,17 +609,18 @@ func TestDependencyReadersAgree(t *testing.T) {
 		}
 	}
 
-	check("prerequisite ready", map[string]bool{
-		spec.ID: true, build.ID: true, legacy.ID: true, both.ID: true})
+	const buildKind, specKind = "buildDependsOn", "specDependsOn"
+	check("prerequisite ready", map[string][]string{
+		spec.ID: {specKind}, build.ID: {buildKind}, legacy.ID: {buildKind}, both.ID: {buildKind, specKind}})
 	walkTo(t, s, blocker.ID, "merged")
-	check("prerequisite merged", map[string]bool{
-		spec.ID: true, build.ID: false, legacy.ID: false, both.ID: true})
+	check("prerequisite merged", map[string][]string{
+		spec.ID: {specKind}, build.ID: nil, legacy.ID: nil, both.ID: {specKind}})
 	for _, st := range []string{"deployed_dev", "deployed_prod"} {
 		from := map[string]string{"deployed_dev": "merged", "deployed_prod": "deployed_dev"}[st]
 		if err := transition(t, s, taskTestNow, blocker.ID, from, st); err != nil {
 			t.Fatalf("transition to %s: %v", st, err)
 		}
 	}
-	check("prerequisite deployed_prod", map[string]bool{
-		spec.ID: false, build.ID: false, legacy.ID: false, both.ID: false})
+	check("prerequisite deployed_prod", map[string][]string{
+		spec.ID: nil, build.ID: nil, legacy.ID: nil, both.ID: nil})
 }

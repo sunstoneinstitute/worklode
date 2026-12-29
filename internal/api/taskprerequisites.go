@@ -7,6 +7,7 @@ package api
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
@@ -17,7 +18,7 @@ import (
 const prereqMaxCards = 60
 
 // prerequisitesView lays out a blocker tree top-down, one level per
-// dependsOn hop. Tasks are deduplicated by ID and edges by (ID, Via). A
+// dependency hop of either kind. Tasks are deduplicated by ID and edges by (ID, Via). A
 // breadth-first walk from the target gives each task its shallowest
 // position, where it is drawn in full; every other edge into it becomes a
 // reference, marked Cycle when the task it points at depends back on the one
@@ -30,11 +31,15 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 	info := map[string]*ui.PrerequisiteNode{}
 	dependsOn := map[string][]string{}
 	seen := map[[2]string]bool{}
+	kinds := map[[2]string][]string{}
 	for _, b := range tree.Blockers {
 		if b.ID != root && info[b.ID] == nil {
 			info[b.ID] = &ui.PrerequisiteNode{ID: b.ID, Title: b.Title, State: b.State}
 		}
 		edge := [2]string{b.Via, b.ID}
+		if k := model.DependencyStage(b.Kind); k != "" && !slices.Contains(kinds[edge], k) {
+			kinds[edge] = append(kinds[edge], k)
+		}
 		if seen[edge] {
 			continue
 		}
@@ -71,6 +76,11 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 	for _, id := range order {
 		n := info[id]
 		n.Levels, n.Below = below(id, root, dependsOn)
+		for i, by := range n.NeededBy {
+			if k := kinds[[2]string{by, id}]; len(k) > 0 {
+				n.NeededBy[i] = by + " (" + strings.Join(k, ", ") + ")"
+			}
+		}
 		if len(dependsOn[id]) == 0 {
 			v.Candidates = append(v.Candidates, id)
 		}
@@ -101,19 +111,20 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 	build = func(u string) []ui.PrerequisiteNode {
 		var out []ui.PrerequisiteNode
 		for _, c := range dependsOn[u] {
+			kind := strings.Join(kinds[[2]string{u, c}], ", ")
 			switch {
 			case c == root:
-				out = append(out, ui.PrerequisiteNode{ID: root, Ref: true, Cycle: true})
+				out = append(out, ui.PrerequisiteNode{ID: root, Kinds: kind, Ref: true, Cycle: true})
 			case !drawn[c]:
 				// Past the cap: counted in Hidden, carried by the list.
 			case parent[c] == u:
 				n := *info[c]
-				n.Cycle = false
+				n.Kinds, n.Cycle = kind, false
 				n.Children = build(c)
 				out = append(out, n)
 			default:
 				n := info[c]
-				out = append(out, ui.PrerequisiteNode{ID: c, Title: n.Title, State: n.State, Ref: true, Cycle: reaches(c, u, dependsOn)})
+				out = append(out, ui.PrerequisiteNode{ID: c, Title: n.Title, State: n.State, Kinds: kind, Ref: true, Cycle: reaches(c, u, dependsOn)})
 			}
 		}
 		return out
