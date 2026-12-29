@@ -28,7 +28,6 @@ func TestWalkImportCorpus(t *testing.T) {
 	}
 	type want struct {
 		kind   string
-		number int
 		status string
 	}
 	// Filename order, specs before plans. 900-generated-view.md lives under
@@ -37,13 +36,13 @@ func TestWalkImportCorpus(t *testing.T) {
 		slug string
 		want
 	}{
-		{"001-forward-spec", want{"spec", 1, "accepted"}},
-		{"002-target-spec", want{"spec", 2, "draft"}},
-		{"003-record-a-decision", want{"spec", 3, "draft"}},
-		{"2026-01-01-mintable-plan", want{"plan", 0, "accepted"}},
-		{"2026-01-02-legacy-plan", want{"plan", 0, "accepted"}},
-		{"2026-01-03-task-key-plan", want{"plan", 0, "accepted"}},
-		{"2026-01-04-cross-corpus-plan", want{"plan", 0, "draft"}},
+		{"001-forward-spec", want{"spec", "accepted"}},
+		{"002-target-spec", want{"spec", "draft"}},
+		{"003-record-a-decision", want{"spec", "draft"}},
+		{"2026-01-01-mintable-plan", want{"plan", "accepted"}},
+		{"2026-01-02-legacy-plan", want{"plan", ""}},
+		{"2026-01-03-task-key-plan", want{"plan", "accepted"}},
+		{"2026-01-04-cross-corpus-plan", want{"plan", "draft"}},
 	}
 	if len(docs) != len(expected) {
 		t.Fatalf("walked %d documents, want %d: %+v", len(docs), len(expected), docs)
@@ -53,24 +52,13 @@ func TestWalkImportCorpus(t *testing.T) {
 		if got.slug != e.slug {
 			t.Fatalf("document %d = %q, want %q", i, got.slug, e.slug)
 		}
-		if got.kind != e.kind || got.number != e.number || got.status != e.status {
-			t.Errorf("%s = {kind:%s number:%d status:%s}, want {kind:%s number:%d status:%s}",
-				got.slug, got.kind, got.number, got.status, e.kind, e.number, e.status)
+		if got.kind != e.kind || got.status != e.status {
+			t.Errorf("%s = {kind:%s status:%q}, want {kind:%s status:%q}",
+				got.slug, got.kind, got.status, e.kind, e.status)
 		}
 		if got.body == "" || !strings.HasPrefix(got.body, "---\n") {
 			t.Errorf("%s: body is not the file verbatim, frontmatter included", got.slug)
 		}
-	}
-}
-
-// TestWalkImportCorpusRejectsUnnumberedSpec: a spec or ADR is identified by its
-// corpus number (WL-REQ-168), so a spec-directory file with none is a defect in
-// the corpus, not a document to guess a number for.
-func TestWalkImportCorpusRejectsUnnumberedSpec(t *testing.T) {
-	dir := writeCorpus(t, map[string]string{"specs/no-number.md": "# A spec\n"})
-	_, err := walkImportCorpus(dir)
-	if err == nil || !strings.Contains(err.Error(), "no-number.md") {
-		t.Fatalf("err = %v, want it to name the file", err)
 	}
 }
 
@@ -224,7 +212,7 @@ func TestDocImport(t *testing.T) {
 			"002-target-spec":              "draft",
 			"003-record-a-decision":        "draft",
 			"2026-01-01-mintable-plan":     "accepted",
-			"2026-01-02-legacy-plan":       "accepted", // no status key: an executed plan
+			"2026-01-02-legacy-plan":       "draft", // no status key
 			"2026-01-03-task-key-plan":     "accepted",
 			"2026-01-04-cross-corpus-plan": "draft",
 		} {
@@ -234,19 +222,13 @@ func TestDocImport(t *testing.T) {
 		}
 	})
 
-	t.Run("kinds and numbers", func(t *testing.T) {
-		for slug, want := range map[string]struct {
-			kind   string
-			number int
-		}{
-			"001-forward-spec":         {"spec", 1},
-			"003-record-a-decision":    {"spec", 3},
-			"2026-01-01-mintable-plan": {"plan", 1}, // WL-REQ-122: allocated, not 0
+	t.Run("kinds", func(t *testing.T) {
+		for slug, want := range map[string]string{
+			"001-forward-spec":         "spec",
+			"2026-01-01-mintable-plan": "plan",
 		} {
-			d := importedDoc(t, c, slug)
-			if d.Kind != want.kind || d.Number != want.number {
-				t.Errorf("%s = {kind:%s number:%d}, want {kind:%s number:%d}",
-					slug, d.Kind, d.Number, want.kind, want.number)
+			if d := importedDoc(t, c, slug); d.Kind != want || d.Number == 0 {
+				t.Errorf("%s = {kind:%s number:%d}, want kind %s and a server number", slug, d.Kind, d.Number, want)
 			}
 		}
 	})
@@ -591,5 +573,62 @@ func TestDocImportRerunSeesWithdrawnPlan(t *testing.T) {
 		if got := strings.Contains(out, "2026-01-01-mintable-plan"); got != tc.want {
 			t.Errorf("%v lists the withdrawn plan = %v, want %v\noutput: %s", tc.args, got, tc.want, out)
 		}
+	}
+}
+
+// TestDocImportSuperpowersAsUser: the default root is docs/superpowers, dated
+// spec filenames carry no corpus number, and a corpus stating no status needs
+// no doc.import — forward references still end up wired (WL-REQ-180).
+func TestDocImportSuperpowersAsUser(t *testing.T) {
+	st, admin := lifecycleTestServer(t)
+	setupProject(t, admin)
+	ctx := context.Background()
+	if err := st.CreateActor(ctx, "bob", "human", "Bob", false); err != nil {
+		t.Fatal(err)
+	}
+	token, err := st.CreateToken(ctx, "bob", "test token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LODE_TOKEN", token)
+
+	const spec, other, plan = "2026-01-01-a-design", "2026-01-01-b-design", "2026-01-02-a"
+	root := writeCorpus(t, map[string]string{
+		"docs/superpowers/specs/" + spec + ".md":  "---\nrequires: docs/superpowers/specs/" + other + ".md\n---\n\n# A\n",
+		"docs/superpowers/specs/" + other + ".md": "# B\n\n## Why {#sec-1}\n\nText.\n",
+		"docs/superpowers/plans/" + plan + ".md":  "# Plan A\n",
+	})
+	t.Chdir(root)
+
+	stdout, stderr, err := runLodeOutErr(t, "doc", "import", "--project", "proj")
+	if err != nil {
+		t.Fatalf("doc import: %v\nstderr: %s", err, stderr)
+	}
+	if !strings.Contains(stdout, "3 created") || !strings.Contains(stdout, "3 wired") || stderr != "" {
+		t.Fatalf("stdout = %q, stderr = %q, want 3 created and wired, nothing reported", stdout, stderr)
+	}
+	for _, slug := range []string{spec, other, plan} {
+		if d := importedDoc(t, admin, slug); d.Status != "draft" || d.Version != 1 {
+			t.Errorf("%s = {status:%s version:%d}, want draft at version 1", slug, d.Status, d.Version)
+		}
+	}
+	d := importedDoc(t, admin, spec)
+	if len(d.Edges) != 1 || d.Edges[0].ToDoc != importedDoc(t, admin, other).ID {
+		t.Errorf("edges = %+v, want the forward requires resolved", d.Edges)
+	}
+
+	stdout, stderr, err = runLodeOutErr(t, "doc", "import", "--project", "proj")
+	if err != nil {
+		t.Fatalf("second doc import: %v\nstderr: %s", err, stderr)
+	}
+	if !strings.Contains(stdout, "3 already present") || !strings.Contains(stderr, "needs doc.import") {
+		t.Errorf("stdout = %q, stderr = %q, want the kept edges reported", stdout, stderr)
+	}
+
+	// A stated status is still refused, draft included.
+	stated := writeCorpus(t, map[string]string{"plans/2026-01-03-stated.md": "---\nstatus: draft\n---\n\n# S\n"})
+	if _, err := runLode(t, "doc", "import", "--project", "proj", "--docs", stated); err == nil ||
+		!strings.Contains(err.Error(), "import-only") {
+		t.Errorf("err = %v, want the stated status refused", err)
 	}
 }
