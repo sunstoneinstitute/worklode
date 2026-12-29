@@ -286,6 +286,40 @@ func TestAddEdgeAcceptsOrdinaryParent(t *testing.T) {
 	}
 }
 
+// TestAddEdgeRejectsParentInForbiddenState: a parent in a delivery state could
+// not follow its child out of it, so neither would ever close (WL-1773). A
+// merged parent takes a child, and a follow-up is always allowed.
+func TestAddEdgeRejectsParentInForbiddenState(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	parent := createTask(t, s, taskTestNow, defaultTaskInput())
+	child := createTask(t, s, taskTestNow, defaultTaskInput())
+	state := "ready"
+	for _, next := range []string{"in_review", "merged", "deployed_dev", "released"} {
+		if err := transition(t, s, taskTestNow, parent.ID, state, next); err != nil {
+			t.Fatalf("%s -> %s: %v", state, next, err)
+		}
+		state = next
+		if !containerForbiddenStates[state] {
+			continue
+		}
+		err := addEdge(t, s, child.ID, parent.ID, "childOf")
+		if !errors.Is(err, ErrBadTransition) || !strings.Contains(err.Error(), "--follow-up-to") {
+			t.Errorf("child under a parent in %s: error = %v, want ErrBadTransition naming --follow-up-to", state, err)
+		}
+	}
+	if err := addEdge(t, s, child.ID, parent.ID, "followUpTo"); err != nil {
+		t.Errorf("follow-up to a released task: %v", err)
+	}
+	merged := createTask(t, s, taskTestNow, defaultTaskInput())
+	if err := transition(t, s, taskTestNow, merged.ID, "ready", "merged"); err != nil {
+		t.Fatal(err)
+	}
+	if err := addEdge(t, s, child.ID, merged.ID, "childOf"); err != nil {
+		t.Errorf("child under a merged parent: %v", err)
+	}
+}
+
 func TestAddEdgeRejectsSecondParent(t *testing.T) {
 	t.Parallel()
 	s := openTaskStore(t)
