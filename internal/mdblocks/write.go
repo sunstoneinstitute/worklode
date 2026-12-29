@@ -57,7 +57,7 @@ func writeBlocks(w *strings.Builder, blocks []model.EditorBlock, indent string) 
 	number := 0
 	for i, b := range blocks {
 		if i > 0 {
-			w.WriteString(sep(blocks[i-1], b))
+			w.WriteString(sep(blocks[i-1], b, indent))
 			w.WriteString(indent)
 		}
 		if b.Type == "numberedListItem" {
@@ -76,11 +76,34 @@ func writeBlocks(w *strings.Builder, blocks []model.EditorBlock, indent string) 
 	}
 }
 
-func sep(prev, next model.EditorBlock) string {
+func sep(prev, next model.EditorBlock, indent string) string {
 	if isItem(prev) && isItem(next) {
 		return "\n"
 	}
+	// Goldmark ends every open list at a blank line after an empty item, so
+	// inside a list the next block follows that item directly. Indented code
+	// would then be the empty item's own.
+	if indent != "" && endsEmpty(prev) && !indentedCode(next) {
+		return "\n"
+	}
 	return "\n\n"
+}
+
+// endsEmpty reports whether b's last line is a list marker alone.
+func endsEmpty(b model.EditorBlock) bool {
+	if !isItem(b) {
+		return false
+	}
+	if n := len(b.Children); n > 0 {
+		return endsEmpty(b.Children[n-1])
+	}
+	return b.Type != "checkListItem" && strings.TrimSpace(writeText(b.Content, "- ")) == ""
+}
+
+func indentedCode(b model.EditorBlock) bool {
+	var p struct{ Markdown string }
+	_ = json.Unmarshal(b.Props, &p)
+	return b.Type == "source" && strings.HasPrefix(p.Markdown, " ")
 }
 
 func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number int) {
@@ -126,8 +149,10 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 			var kids strings.Builder
 			writeBlocks(&kids, b.Children, child)
 			switch {
+			case text != "" && notUnderText.MatchString(kids.String()):
+				w.WriteString("\n\n" + child)
 			case text != "":
-				w.WriteString(sep(b, b.Children[0]) + child)
+				w.WriteString(sep(b, b.Children[0], "") + child)
 			// A blank line after a bare marker ends the item, so the first
 			// child opens on the marker's line, or on the next one when it
 			// starts with a space, or with a dash after a "- " marker: "- ---"
@@ -199,6 +224,11 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 		}
 	}
 }
+
+// notUnderText matches an item that needs a blank line between it and text
+// above: a bare "-" underlines the text as a heading, and any other empty item
+// or a number but 1 continues it.
+var notUnderText = regexp.MustCompile(`\A(?:(?:-|\d+\.)(?:\n|\z)|(?:[2-9]|\d{2,})\. )`)
 
 var calloutFence = regexp.MustCompile(`(?m)^ :{3,}[ \t\r]*$`)
 
