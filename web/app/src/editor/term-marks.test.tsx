@@ -2,13 +2,18 @@ import { act, screen } from "@testing-library/react"
 import { beforeAll, expect, test, vi } from "vitest"
 import type { components } from "@/api/schema"
 import { renderWithRouter } from "@/test/render"
-import golden from "../../../../internal/mdblocks/testdata/golden/term-marks.blocks.json"
 import { BodyEditor, type BodyEditorInstance, type Blocks } from "./BodyEditor"
 import { BodyView } from "./BodyView"
 import { linkTerms, termSlug } from "./term-marks"
 
 type Block = components["schemas"]["EditorBlock"]
 type Run = components["schemas"]["InlineContent"]
+
+// Globbed, as in contract.test.ts: the image's web stage type-checks this file
+// without internal/mdblocks.
+const [golden] = Object.values(
+  import.meta.glob<{ blocks: Blocks }>("../../../../internal/mdblocks/testdata/golden/term-marks.blocks.json", { eager: true, import: "default" }),
+)
 
 beforeAll(() => {
   for (const proto of [Range.prototype, Text.prototype]) {
