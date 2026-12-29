@@ -6,15 +6,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/mdblocks"
+	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // terms is the terms and shown texts md marks.
 func terms(md string) []string {
 	var out []string
-	for _, m := range designdoc.TermMarks(md) {
+	for _, m := range mdrender.TermMarks(md) {
 		out = append(out, m.Term+"|"+m.Text)
 	}
 	return out
@@ -109,7 +109,9 @@ func TestTypedTermMark(t *testing.T) {
 		`\[\[Task]] *x*`:     `\[\[Task]] \*x\*`,
 		`\\[[Task]] *x*`:     `\\\[[Task]] \*x\*`,
 		`\[x\]`:              `\\\[x\\\]`,
-		`\[[Task]](/x)`:      `\\\[\[Task\]\](/x)`,
+		`\[[Task]](/x)`:      `\[[Task]](/x)`,
+		`[[Task]](/x)`:       `[[Task]]\(/x)`,
+		`[[Task]](x`:         `[[Task]](x`,
 		`[[\*b]] *x*`:        `\[\[\\\*b\]\] \*x\*`,
 		`[[a\b]] *x*`:        `\[\[a\b\]\] \*x\*`,
 		`[[Task|]] *x*`:      `\[\[Task|\]\] \*x\*`,
@@ -177,6 +179,62 @@ func TestLiteralMarkInLinkText(t *testing.T) {
 	for _, md := range []string{`[the \[[Task]](http://z)`, `[\\[[Task]](http://z)`} {
 		if got := string(mdblocks.Normalize([]byte(md + "\n"))); links(t, got) != 1 || links(t, md) != 1 {
 			t.Errorf("%q stored as %q, want one link in both", md, got)
+		}
+	}
+}
+
+// TestTermMarkSurvivesSave: these bodies hold one mark, before a save and
+// after it (WL-1790).
+func TestTermMarkSurvivesSave(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{`a [[Task]]\(x b`, "Task|Task"},
+		{`a [[Task]]\(x) b`, "Task|Task"},
+		{`a [[Task|tasks]]\(x) \*b\*`, "Task|tasks"},
+		{"a \\`[[Task]]\\` b", "Task|Task"},
+		{"a [[a\\`b\\`c]] b", "a`b`c|a`b`c"},
+		{"a [[a``b`c]] \\*b\\*", "a``b`c|a``b`c"},
+	} {
+		if got := terms(tc.body); !slices.Equal(got, []string{tc.want}) {
+			t.Errorf("%q marks %q, want %q", tc.body, got, tc.want)
+		}
+		saved := string(mdblocks.Normalize([]byte(tc.body + "\n")))
+		if got := terms(saved); !slices.Equal(got, []string{tc.want}) {
+			t.Errorf("%q stored as %q, which marks %q, want %q", tc.body, saved, got, tc.want)
+		}
+	}
+}
+
+// TestTermMarkCombinations: two saves keep every term and mark no new one,
+// for every three pieces of markup in each kind of block. Not covered:
+// `_`, a line break or an emoji shortcode inside a mark, which a save respells.
+func TestTermMarkCombinations(t *testing.T) {
+	pieces := []string{"[[T]]", "[[T|x]]", "[[a``b`c]]", "[[", "]]", "]", `\`, "`", "(", "(x)", "**", "|", " ", "x"}
+	marked := func(md string) []string {
+		var out []string
+		for _, m := range mdrender.TermMarks(md) {
+			out = append(out, m.Term)
+		}
+		return out
+	}
+	for _, a := range pieces {
+		for _, b := range pieces {
+			for _, c := range pieces {
+				s := "a " + a + b + c
+				for _, body := range []string{
+					s + "\n",
+					s + " \\*x\\*\n", // makes the writer escape the block
+					"- " + s + "\n- ` " + s + "\n",
+					"| " + s + " | ` |\n|---|---|\n| " + s + " | ` |\n",
+					"[" + s + "](http://z)\n",
+				} {
+					saved := string(mdblocks.Normalize([]byte(body)))
+					again := string(mdblocks.Normalize([]byte(saved)))
+					want := marked(body)
+					if !slices.Equal(marked(saved), want) || !slices.Equal(marked(again), want) {
+						t.Errorf("%q stored as %q, then %q: marks %q and %q, want %q", body, saved, again, marked(saved), marked(again), want)
+					}
+				}
+			}
 		}
 	}
 }

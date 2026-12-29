@@ -97,6 +97,11 @@ func TestTermMarkLink(t *testing.T) {
 		{"no shown text but markup", home, "[[Task|**]]**", "[[Task|<strong>]]</strong>"},
 		{"escaped mark", home, `\[[Task|*tasks*]]`, "[[Task|<em>tasks</em>]]"},
 		{"in link text", home, "[a [[Task|*t*]]](/x)", ">a [[Task|<em>t</em>]]</a>"},
+		{"before an escaped parenthesis", home, `[[Task]]\(x) b`, link("task", "Task") + "(x) b"},
+		{"before a parenthesis that makes no link", home, "[[Task]](x b", link("task", "Task") + "(x b"},
+		{"as link text", home, "[[Task]](/x)", ">[Task]</a>"},
+		{"between escaped backticks", home, "\\`[[Task]]\\`", link("task", "Task") + "`"},
+		{"backticks in the term", home, "[[a\\`b\\`c]]", link("a-b-c", "a`b`c")},
 		{"no home project", ProjectKeys{}, "[[Task|tasks]]", "[[Task|tasks]]"},
 	} {
 		for _, got := range []string{string(Body(tc.keys, tc.in)), string(DocBody(tc.keys, tc.in))} {

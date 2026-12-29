@@ -40,7 +40,7 @@ func TestNormalize(t *testing.T) {
 		{"term marks", "A [[Task]] and [[Edge Agent|agents]].\n", "A [[Task]] and [[Edge Agent|agents]].\n"},
 		{"term marks beside an escape", "\\*a\\* [[done_state|states]] [x]\n", "\\*a\\* [[done_state|states]] \\[x\\]\n"},
 		{"term mark in a table", "| a \\*b\\* |\n|---|\n| \\*c\\* [[Task\\|tasks]] |\n", "| a \\*b\\* |\n|---|\n| \\*c\\* [[Task\\|tasks]] |\n"},
-		{"double brackets as link text", "\\[[a]](u)\n", "\\[\\[a\\]\\](u)\n"},
+		{"double brackets as link text", "\\[[a]](u)\n", "\\[[a]](u)\n"},
 		{"source", "<div>\nhi\n</div>\n\nx\n", "<div>\nhi\n</div>\n\nx\n"},
 		{"hard break, two spaces", "a  \nb\n", "a\\\nb\n"},
 		{"hard break, backslash", "a\\\nb\n", "a\\\nb\n"},
