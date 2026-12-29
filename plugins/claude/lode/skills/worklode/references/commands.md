@@ -209,7 +209,7 @@ Flags: --server
 - `lode review wait` — Author: wait for messages after a seq and resolved threads, printed as one JSON envelope
   Flags: --after, --timeout
 
-## `lode rule` — Design rules: add, accept, show or list them, edit one, list its versions, link or unlink it to another, arrange it in a spec, list terms
+## `lode rule` — Design rules: add, accept, show or list them, edit one, list its versions or what refers to it, link or unlink it to another, arrange it in a spec, list terms
 
 - `lode rule accept` — Accept a rule's newest draft version (owner only); the specs arranging it move to it
   Flags: --substantive
@@ -227,6 +227,7 @@ Flags: --server
   Flags: --project, --repo
 - `lode rule list` — List rules, or one document's rules in arrangement order (withdrawn and superseded are hidden unless requested with --status)
   Flags: --doc, --project, --repo, --status
+- `lode rule referrers` — List everything that points to a rule, marking what makes a new version substantive
 - `lode rule rename` — Give a rule a new ref and rewrite every citation of the old one
   Flags: --dry-run, --no-files, --project, --rewrite-main, --rewrite-prs, --yes
 - `lode rule set` — Set a rule's kind, concept IRI, owner or tags

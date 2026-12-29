@@ -210,6 +210,33 @@ func RuleClosureTable(w io.Writer, c model.RuleClosure) {
 	fmt.Fprintf(w, "\n%d rules, %d words\n", len(c.Members), c.Words)
 }
 
+// RuleReferrers calls GET /api/v1/rules/{ref}/referrers.
+func (c *Client) RuleReferrers(ctx context.Context, ref string) (model.RuleReferrersResponse, []byte, error) {
+	return doJSON[model.RuleReferrersResponse](ctx, c, http.MethodGet, "/api/v1/rules/"+url.PathEscape(ref)+"/referrers", nil, "rule referrers")
+}
+
+// RuleReferrersTable prints `lode rule referrers`: one row per edge pointing
+// at the rule. SUBSTANTIVE is yes on a referrer that makes a new version of
+// the rule substantive (WL-REQ-1665).
+func RuleReferrersTable(w io.Writer, refs []model.RuleReferrer) {
+	tbl := newTable(
+		column{header: "KIND"},
+		column{header: "REF"},
+		column{header: "EDGE"},
+		column{header: "STATUS"},
+		column{header: "SUBSTANTIVE"},
+		titleColumn("TITLE"),
+	)
+	for _, r := range refs {
+		mark := "-"
+		if r.Substantive {
+			mark = "yes"
+		}
+		tbl.add(r.Kind, r.Ref, r.Edge, r.Status, mark, r.Title)
+	}
+	tbl.flush(w)
+}
+
 // RuleLint calls GET /api/v1/projects/{id}/rules/lint.
 func (c *Client) RuleLint(ctx context.Context, project string) (model.RuleLint, []byte, error) {
 	return doJSON[model.RuleLint](ctx, c, http.MethodGet, "/api/v1/projects/"+url.PathEscape(project)+"/rules/lint", nil, "rule lint")

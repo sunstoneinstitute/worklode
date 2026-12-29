@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -214,6 +215,37 @@ func TestRuleVersionsCommand(t *testing.T) {
 	}
 	if !strings.HasPrefix(out, "VERSION") || !strings.Contains(out, "2") || !strings.Contains(out, "1") {
 		t.Fatalf("output = %q; want a version table with both versions", out)
+	}
+}
+
+// TestRuleReferrersCommand covers `lode rule referrers <ref>`: one row per edge,
+// with the substantive entries marked (WL-REQ-1974).
+func TestRuleReferrersCommand(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/rules/WL-REQ-1/referrers" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"referrers":[
+			{"kind":"rule","ref":"WL-REQ-2","edge":"amends","title":"Newer","status":"accepted","substantive":true},
+			{"kind":"task","ref":"WL-7","edge":"governedBy","title":"Build it","status":"ready","substantive":false}]}`)
+	}))
+	defer srv.Close()
+	t.Setenv("LODE_SERVER", srv.URL)
+	t.Setenv("LODE_TOKEN", "test-token")
+
+	out, err := runLode(t, "rule", "referrers", "WL-REQ-1")
+	if err != nil {
+		t.Fatalf("lode rule referrers WL-REQ-1: %v\noutput: %s", err, out)
+	}
+	var rows []string
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		rows = append(rows, strings.Join(strings.Fields(l), " "))
+	}
+	want := []string{"KIND REF EDGE STATUS SUBSTANTIVE TITLE", "rule WL-REQ-2 amends accepted yes Newer", "task WL-7 governedBy ready - Build it"}
+	if !slices.Equal(rows, want) {
+		t.Errorf("rows = %q, want %q", rows, want)
 	}
 }
 

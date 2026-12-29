@@ -354,6 +354,7 @@ var routeGuards = map[string]routeGuard{
 	"PUT /api/v1/rules/{id}":              guardedAny(permDocWrite),
 	"PATCH /api/v1/rules/{id}":            guardedAny(permDocWrite),
 	"GET /api/v1/rules/{id}/closure":      guardedAny(permDocRead),
+	"GET /api/v1/rules/{id}/referrers":    guardedAny(permDocRead),
 	"GET /api/v1/rules/{id}/versions":     guardedAny(permDocRead),
 	"GET /api/v1/rules/{id}/versions/{n}": guardedAny(permDocRead),
 	"POST /api/v1/rules/{id}/edges":       guardedAny(permDocWrite),

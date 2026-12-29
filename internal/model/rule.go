@@ -191,6 +191,31 @@ type RuleClosureMember struct {
 	From    string `json:"from,omitempty"`
 }
 
+// RuleReferrer is one edge pointing at a rule (WL-REQ-1974); a referrer that
+// points at it in several ways has one entry per edge. Title is the heading
+// for a rule, Status the state for a task.
+//
+// Edge is the document's arranges, covers, defers or requires, the rule edge's
+// type, the task's governedBy or about, or references for the rule's ref in
+// the referrer's text. A task with a covers edge is claimed and unfinished
+// work of an accepted plan that covers the rule.
+type RuleReferrer struct {
+	Kind   string `json:"kind"` // doc | rule | task
+	Ref    string `json:"ref"`
+	Edge   string `json:"edge"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+	// Substantive marks an entry that makes a new version of the rule
+	// substantive (WL-REQ-1665).
+	Substantive bool `json:"substantive"`
+}
+
+// RuleReferrersResponse is the body of GET /api/v1/rules/{id}/referrers.
+// Referrers is never nil.
+type RuleReferrersResponse struct {
+	Referrers []RuleReferrer `json:"referrers"`
+}
+
 // RuleLint is GET /api/v1/projects/{id}/rules/lint: a project's corpus
 // measured against the targets of WL-REQ-1367. Rules counts the project's
 // draft and accepted rules; the closure spreads are over those rules.
