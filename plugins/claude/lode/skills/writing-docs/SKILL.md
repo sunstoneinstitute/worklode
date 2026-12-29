@@ -247,7 +247,7 @@ A stored body carries no YAML header (WL-REQ-168). A document's metadata is
 `lode doc show <ref> --json` returns both.
 
 **A header is transport, read once.** `lode doc add` accepts an optional
-header at the top of the input file, and `lode doc import` requires one. The
+header at the top of the input file, and `lode doc import` reads one when the file has it. The
 create path turns it into rows and stores the body without it. Every later
 body write (`lode doc edit --file`, `lode doc revise --file`) refuses a body
 that opens with a header. After creation, change metadata with `lode doc edit
@@ -268,7 +268,7 @@ so do not invent one. An unknown key is an error.
 
 | Key | On | Meaning | After creation |
 |---|---|---|---|
-| `status` | spec, plan | ignored by `lode doc add`, which creates every document as `draft`. Only `lode doc import` reads it, and takes `draft`, `accepted`, `stale` (plan), `superseded` (spec), `withdrawn` or `executed` (plan). `proposed` is retired: a document under review stays `draft` | `lode doc submit`, `accept` |
+| `status` | spec, plan | ignored by `lode doc add`, which creates every document as `draft`. Only `lode doc import` reads it (none stated means `draft`; stating one needs admin), and takes `draft`, `accepted`, `stale` (plan), `superseded` (spec), `withdrawn` or `executed` (plan). `proposed` is retired: a document under review stays `draft` | `lode doc submit`, `accept` |
 | `issued` | spec | `YYYY-MM-DD` of first publication | `lode doc edit --issued` |
 | `covers` | plan | scalar or list of requirement refs (`WL-REQ-<n>`), spec-section references, or whole-document references this plan builds in full; a section or document entry skips invariants, definitions and principles, a direct ref to one is refused; `coverage:`/`fullCoverageWith:` are refused | `lode doc link --covers` |
 | `implements` | plan | retired spelling of `covers`; still parses, reported as retired. A header carrying both is an error | none |

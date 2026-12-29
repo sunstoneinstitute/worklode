@@ -84,7 +84,8 @@ COMMIT;
 ## 3. Seed
 
 1. **Import the documents**, if the project has none — a git corpus of specs
-   and plans goes in with one command (WL-REQ-167):
+   and plans goes in with one command (WL-REQ-180). `<corpus-root>` defaults to
+   `docs/superpowers`:
 
    ```bash
    lode doc import --docs <corpus-root> --project <P> --dry-run   # inspect first
@@ -92,7 +93,8 @@ COMMIT;
    ```
 
    It walks the top level of `<corpus-root>/specs` and `<corpus-root>/plans`,
-   keeps each file's frontmatter status verbatim, wires edges in a second pass,
+   keeps each file's frontmatter status verbatim (`draft` when it states none;
+   executed plans need `status: accepted` to import as such), wires edges in a second pass,
    and is safe to re-run: an unchanged slug is left alone, a drifted body is
    updated in place where that is legal (plans, draft specs/ADRs), and a
    drifted accepted spec is reported on stderr for `lode doc revise`.
@@ -108,7 +110,7 @@ COMMIT;
    ```
 
    Do not hand-create execute-tasks. The mint is the seeding.
-3. **Leave executed plans alone.** Imported accepted, no task set, nothing owed.
+3. **Leave executed plans alone.** Imported as `accepted`, no task set, nothing owed.
 4. **Wire series ordering** between the minted tasks — roots are tasks, and
    blocking stays a task-level verb:
 

@@ -234,15 +234,25 @@ func TestCreateDocRejectsStatus(t *testing.T) {
 	createProject(t, st, "proj")
 	bobToken := docActor(t, st, "bob")
 
-	rr := doReq(t, h, "POST", "/api/v1/docs", bobToken, map[string]any{
-		"project": "proj", "kind": "spec", "number": 25,
-		"slug": "025-x", "body": docSpecBody, "status": "accepted",
-	})
-	if rr.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("status = %d, body %s", rr.Code, rr.Body.String())
+	for _, status := range []string{"draft", "accepted", "superseded", "bogus"} {
+		for _, kind := range []string{"spec", "plan"} {
+			rr := doReq(t, h, "POST", "/api/v1/docs", bobToken, map[string]any{
+				"project": "proj", "kind": kind, "slug": "x", "body": docSpecBody, "status": status,
+			})
+			if rr.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("%s %s: status = %d, body %s", kind, status, rr.Code, rr.Body.String())
+			}
+			if msg, _ := decodeMap(t, rr)["error"].(string); !strings.Contains(msg, "status") {
+				t.Errorf("error = %q, want it to name the status field", msg)
+			}
+		}
 	}
-	if msg, _ := decodeMap(t, rr)["error"].(string); !strings.Contains(msg, "status") {
-		t.Errorf("error = %q, want it to name the status field", msg)
+	// A header's status is not a way round: the create path ignores it.
+	got := createDocViaAPI(t, h, bobToken, model.CreateDocInput{
+		Project: "proj", Kind: "spec", Slug: "headed", Body: "---\nstatus: accepted\n---\n\n# Headed\n",
+	})
+	if got.Status != "draft" {
+		t.Errorf("status = %q, want draft", got.Status)
 	}
 }
 

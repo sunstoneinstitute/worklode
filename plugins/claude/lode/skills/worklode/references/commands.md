@@ -64,7 +64,7 @@ Flags: --from, --to
   Flags: --all, --classify, --diff, --dry-run, --kind, --project, --reclassify, --repo, --stats, --status
 - `lode doc edit` — Replace a document's body (a draft or plan in place, an accepted spec as an amendment) or set its title and issued date
   Flags: --file, --if-version, --issued, --note, --substantive, --title, --update-section-anchors
-- `lode doc import` — Import a git corpus of design documents into the backbone
+- `lode doc import` — Import superpowers specs and plans into the backbone
   Flags: --docs, --dry-run, --project, --repo
 - `lode doc link` — Add an edge to a document (a plan's next version, a draft in place, an accepted spec on its candidate revision)
   Flags: --blocked-by, --covers, --defers, --derived-from, --from-anchor, --owner, --requires
