@@ -63,6 +63,7 @@ func TestCalloutFenceIndentedClose(t *testing.T) {
 	for _, md := range []string{
 		"::: {.callout-tip}\n  a\n  :::\n\nafter\n",
 		"::: {.callout-tip}\na\n  :::\n\nafter\n",
+		"::: {.callout-tip}\n<div>x</div>\n  :::\n\nafter\n",
 		"::: {.callout-tip}\n- a\n\n  ::: {.callout-note}\n  b\n  :::\n:::\n\nafter\n",
 	} {
 		if got := renderTaskRaw(t, md); !strings.HasSuffix(got, "</aside>\n<p>after</p>\n") {

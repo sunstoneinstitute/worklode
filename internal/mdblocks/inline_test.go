@@ -259,6 +259,45 @@ func TestCalloutFenceAfterIndent(t *testing.T) {
 	}
 }
 
+// TestCalloutFenceInCode: a `:::` line in a code block or <pre> is that block's
+// text, on a second save too.
+func TestCalloutFenceInCode(t *testing.T) {
+	const open, end = "::: {.callout-note}\n", ":::\n\nafter\n"
+	for body, want := range map[string]string{
+		"```\n  :::\n```\n":                              "",
+		"- a\n\n  ```\n  :::\n  ```\n- b\n":              "",
+		"- a\n\n  ~~~\n  :::\n  ~~~\n- b\n":              "- a\n\n  ```\n  :::\n  ```\n- b\n",
+		"1. a\n\n   ```\n   :::\n   ```\n2. b\n":         "",
+		"- a\n\n  <pre>\n  :::\n  </pre>\n- b\n":         "",
+		"- <b>x</b>\n\n  ```\n  :::\n  ```\n":            "",
+		"-   a\n\n    ```\n    :::\n    ```\n":           "- a\n\n  ```\n  :::\n  ```\n",
+		"<!--\n  :::\n-->\n":                             "",
+		"  ```\n  x\n  :::\n\n    y\n  ```\n\n![a](b)\n": " ```\n x\n :::\n\n   y\n ```\n\n![a](b)\n",
+	} {
+		if want == "" {
+			want = body
+		}
+		got := mdblocks.Normalize([]byte(open + body + end))
+		if string(got) != open+want+end {
+			t.Errorf("%q: saved %q", body, got)
+		}
+		if again := mdblocks.Normalize(got); !bytes.Equal(again, got) {
+			t.Errorf("%q: second save %q", body, again)
+		}
+	}
+
+	// A code block typed in the editor.
+	code := model.EditorBlock{Type: "codeBlock", Content: []model.InlineContent{{Type: "text", Text: ":::\nx"}}}
+	md, err := mdblocks.Write([]model.EditorBlock{{Type: "callout", Props: json.RawMessage(`{"kind":"note"}`), Children: []model.EditorBlock{code}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, _ := mdblocks.Parse(md)
+	if len(back) != 1 || len(back[0].Children) != 1 || back[0].Children[0].Type != "codeBlock" || len(back[0].Children[0].Content) != 2 {
+		t.Errorf("code block stored as %q, came back as %+v", md, back)
+	}
+}
+
 // layout is what a save may change in the rendered HTML: whitespace, and the
 // <p> tags that tell a loose list from a tight one.
 var layout = regexp.MustCompile(`\s+|</?p>`)

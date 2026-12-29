@@ -51,12 +51,14 @@ func (calloutFenceParser) Open(_ gast.Node, reader text.Reader, pc parser.Contex
 	return n, parser.HasChildren
 }
 
-func (calloutFenceParser) Continue(n gast.Node, reader text.Reader, _ parser.Context) parser.State {
+func (calloutFenceParser) Continue(n gast.Node, reader text.Reader, pc parser.Context) parser.State {
 	line, seg := reader.PeekLine()
 	cn := n.(*calloutNode)
 	// Not pc.BlockOffset, which is still an earlier line's here. A fence indented
-	// more than the opening one closes the open callout inside this one, if any.
-	if indent, pos := util.IndentWidth(line, reader.LineOffset()); indent <= cn.indent || indent < 4 && !holdsOpenCallout(cn) {
+	// more than the opening one closes the open callout inside this one, if any,
+	// and is text in a code block.
+	if indent, pos := util.IndentWidth(line, reader.LineOffset()); indent <= cn.indent ||
+		indent < 4 && !holdsOpenCallout(cn) && !isVerbatim(pc.LastOpenedBlock().Node) {
 		rest := bytes.TrimLeft(line[pos:], ":")
 		if colons := len(line) - pos - len(rest); colons >= cn.fence && util.IsBlank(rest) {
 			cn.Close = seg.Start + pos
@@ -65,6 +67,18 @@ func (calloutFenceParser) Continue(n gast.Node, reader text.Reader, _ parser.Con
 		}
 	}
 	return parser.Continue | parser.HasChildren
+}
+
+// isVerbatim reports whether n is a code fence, or an HTML block that runs to
+// its own end marker, such as <pre> or a comment.
+func isVerbatim(n gast.Node) bool {
+	switch n := n.(type) {
+	case *gast.FencedCodeBlock:
+		return true
+	case *gast.HTMLBlock:
+		return n.HTMLBlockType <= gast.HTMLBlockType5
+	}
+	return false
 }
 
 // holdsOpenCallout reports whether a callout fence inside n is still open. The

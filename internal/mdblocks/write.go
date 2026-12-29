@@ -3,6 +3,7 @@ package mdblocks
 import (
 	"encoding/json"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -174,7 +175,7 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 		w.WriteString("::: {.callout-" + p.Kind + "}\n")
 		if len(b.Children) > 0 {
 			w.WriteString(indent)
-			writeBlocks(w, b.Children, indent)
+			writeBlocks(w, indentFences(b.Children), indent)
 			w.WriteString("\n")
 		}
 		w.WriteString(indent + ":::")
@@ -197,6 +198,26 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 			w.WriteString(line)
 		}
 	}
+}
+
+var calloutFence = regexp.MustCompile(`(?m)^ :{3,}[ \t\r]*$`)
+
+// indentFences returns a callout's children with each code block holding a
+// `:::` line indented by one space, as source: at the callout's own
+// indentation that line would close the callout.
+func indentFences(children []model.EditorBlock) []model.EditorBlock {
+	out := slices.Clone(children)
+	for i, b := range out {
+		if b.Type != "codeBlock" {
+			continue
+		}
+		var w strings.Builder
+		writeBlock(&w, b, " ", 0)
+		if calloutFence.MatchString(w.String()) {
+			out[i] = model.EditorBlock{Type: "source", Props: sourceProps(" " + w.String())}
+		}
+	}
+	return out
 }
 
 func writeTable(w *strings.Builder, tc *model.TableContent, indent string) {
