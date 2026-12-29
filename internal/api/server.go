@@ -244,6 +244,10 @@ type Config struct {
 	// (router_host_test.go) so SPA tests don't depend on a real `pnpm build`.
 	WebAppForTest fs.FS
 
+	// GitHubAPIForTest is the REST base the GitHub App calls, replacing
+	// githubAPIBase. Tests only: it lets e2e see the merge status posts.
+	GitHubAPIForTest string
+
 	// BackgroundCtx governs goroutines NewServer starts on its own (boot
 	// skill sync, webhook-triggered skill syncs) — not any HTTP request.
 	// Defaults to context.Background() when nil, so background syncs run
@@ -258,7 +262,8 @@ type Config struct {
 
 	// EventPoll is how often the doc-lifecycle subscriber polls the log. Zero
 	// takes eventbus's 1s default; e2e sets it low so the test does not wait
-	// a second per step.
+	// a second per step. Set, it is also the merge status loop's interval in
+	// place of mergeStatusEvery.
 	EventPoll time.Duration
 
 	// ArchiveExporter is the OTLP log exporter the archive subscriber sends
@@ -312,7 +317,7 @@ func newAppAuth(cfg Config) (*githubauth.AppAuth, error) {
 	if err != nil {
 		return nil, fmt.Errorf("LODE_GITHUB_APP_PRIVATE_KEY: %w", err)
 	}
-	return &githubauth.AppAuth{AppID: cfg.GitHubAppID, Key: key, BaseURL: githubAPIBase}, nil
+	return &githubauth.AppAuth{AppID: cfg.GitHubAppID, Key: key, BaseURL: cmp.Or(cfg.GitHubAPIForTest, githubAPIBase)}, nil
 }
 
 type server struct {
@@ -464,9 +469,11 @@ type server struct {
 	durations *prometheus.HistogramVec
 
 	// githubCalls counts the GitHub API calls worklode makes itself — on its
-	// own schedule (branchrules.go) or for a Progress page act
+	// own schedule (branchrules.go, mergestatus.go) or for a Progress page act
 	// (progressmerge.go) — by op; see metrics.go's observeGitHubCall.
 	githubCalls *prometheus.CounterVec
+	// mergeStatusPosts counts merge statuses posted to GitHub (mergestatus.go).
+	mergeStatusPosts *prometheus.CounterVec
 
 	syncRuns     *prometheus.CounterVec
 	syncDuration prometheus.Histogram
@@ -1539,6 +1546,9 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 		if appAuth != nil {
 			s.branchRulesKick = make(chan struct{}, 1)
 			go s.branchRulesLoop(cfg.BackgroundCtx)
+			// The merge status (WL-REQ-1901), which needs the App as well.
+			poster := &mergeStatusPoster{s: s, retries: map[string]mergeStatusRetry{}}
+			go lockSweepLoop(cfg.BackgroundCtx, cmp.Or(cfg.EventPoll, mergeStatusEvery), poster.post)
 		}
 
 		// The body lock sweep (WL-REQ-1868), gated like the loops above.

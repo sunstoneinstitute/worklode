@@ -398,6 +398,7 @@ func TestMetricsEndpointDomainFamilies(t *testing.T) {
 		"worklode_review_open_threads",
 		"worklode_review_skimmed_blocks_total",
 		"worklode_body_locks_held",
+		"worklode_merge_status_posts_total",
 		"worklode_body_lock_events_total",
 		"worklode_body_save_conflicts_total",
 		// The one otlp instrument that carries no label: the three

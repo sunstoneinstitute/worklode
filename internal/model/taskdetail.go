@@ -66,9 +66,12 @@ type TaskDetail struct {
 		Out []TaskEdgeOut `json:"out"`
 		In  []TaskEdgeIn  `json:"in"`
 	} `json:"edges"`
-	Lease         *Lease         `json:"lease,omitempty"`
-	AgentSessions []AgentSession `json:"agent_sessions,omitempty"`
-	Hierarchy     TaskHierarchy  `json:"hierarchy"`
+	// DeployWarnings names the tasks this one was deployed ahead of, against its
+	// deployDependsOn edges (WL-REQ-1901), omitted when none.
+	DeployWarnings []DeployWarning `json:"deploy_warnings,omitempty"`
+	Lease          *Lease          `json:"lease,omitempty"`
+	AgentSessions  []AgentSession  `json:"agent_sessions,omitempty"`
+	Hierarchy      TaskHierarchy   `json:"hierarchy"`
 	// Reviewers is the task's reviewer roster in assignment order
 	// (WL-REQ-1322), omitted when empty.
 	Reviewers []string `json:"reviewers,omitempty"`
@@ -89,6 +92,15 @@ type TaskDetail struct {
 	Generated []TaskGeneratedDoc `json:"generated,omitempty"`
 	// FieldAccess names the fields the caller may not change (WL-REQ-1890).
 	FieldAccess FieldAccess `json:"field_access,omitempty"`
+}
+
+// DeployWarning says a task is deployed in Environment while the task ID, which
+// has to be deployed there first, is not (WL-REQ-1901).
+type DeployWarning struct {
+	Environment string `json:"environment"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	State       string `json:"state"`
 }
 
 // TaskGeneratedDoc is one document a task wrote (docs.generated_by_task) and

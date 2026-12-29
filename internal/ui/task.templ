@@ -71,6 +71,12 @@ templ Task(v TaskView) {
 							<span class="muted">(deploy order; it does not hold the claim)</span>
 						</p>
 					}
+					for _, d := range v.DeployWarnings {
+						<p>
+							<span class="chip warn">deploy order</span>
+							&nbsp;On { d.Environment } before <a href={ "/tasks/" + d.ID }>{ d.ID }</a> { d.Title }
+						</p>
+					}
 					if u := taskEditURL(v); u != "" {
 						<p><a href={ u }>Edit</a></p>
 					}

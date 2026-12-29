@@ -135,6 +135,58 @@ rebuilds on top of `main`, so requiring the PR branch itself to be current
 would only force the rebase round-trips the queue exists to remove.
 `SQUASH` matches how PRs have been landing (`<title> (#N)` commits).
 
+## The deploy order status
+
+Worklode posts a commit status named `worklode/deploy-order` (WL-REQ-1901). It
+is `pending` while a `deployDependsOn` edge holds the merge, and its description
+names the tasks it waits for. Otherwise it is `success`. Worklode posts it on:
+
+- the head commit of every open pull request that belongs to a task
+- the merge queue commit of such a pull request, where a pull request of the
+  same repo that is ahead in the queue counts as merged
+
+Worklode checks every 10 seconds which statuses have to change. After a failed
+post it tries again, waiting at most 10 minutes between tries. The GitHub App
+needs `Commit statuses: write` and the `Merge group` event.
+
+**The status is advisory. Do not make it required in any ruleset until WL-1792 is
+done.** `admin-cluster` and `provisioning` do not report their deploys
+correctly yet, so the status can turn to `success` before the prerequisite is
+deployed.
+
+`gh pr checks --watch` waits for a pending status, required or not. Add
+`--required` to wait only for the checks the ruleset names.
+
+### Making it required
+
+This is a ruleset change per repo, and a person makes it. Before the change:
+
+1. WL-1792 is done.
+2. The status has been seen turning from `pending` to `success` on real pull
+   requests of the repo, and arriving on a merge queue commit.
+3. Every pull request the repo merges belongs to a task. One without a task gets
+   no status, so it could not merge.
+4. The merge queue's `grouping_strategy` is `ALLGREEN`, as in the ruleset above.
+   Each queue commit answers for its own pull request only.
+
+Then add the status to `required_status_checks` in the ruleset file above and
+send the `PUT`:
+
+```json
+"required_status_checks": [{"context": "checks"}, {"context": "worklode/deploy-order"}]
+```
+
+### When Worklode is down
+
+No status arrives, so merges wait once the status is required. It is posted when
+Worklode is back, and nothing has to be repeated. To merge before that, a
+repository admin does one of these:
+
+- Merge the one pull request past the rules: `gh pr merge <n> --squash --admin`.
+  The admin first checks the task's `deployDependsOn` edges by hand.
+- For a long outage, take `worklode/deploy-order` out of
+  `required_status_checks` with the same `PUT`, and put it back afterwards.
+
 ## Checking it works
 
 ```bash

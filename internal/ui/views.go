@@ -257,12 +257,15 @@ type TaskView struct {
 	// deployDependsOn edges, which block neither task (WL-REQ-1901).
 	DeploysAfter  []string
 	DeploysBefore []string
-	Parent        string
-	Children      []string
-	FollowUpTo    string
-	FollowUps     []string
-	DuplicateOf   string
-	Duplicates    []string
+	// DeployWarnings names the tasks this one was deployed ahead of, against
+	// those edges (WL-REQ-1901).
+	DeployWarnings []model.DeployWarning
+	Parent         string
+	Children       []string
+	FollowUpTo     string
+	FollowUps      []string
+	DuplicateOf    string
+	Duplicates     []string
 	// GovernedBy is the task's governing rules, listed in the Edges card.
 	GovernedBy []model.TaskGovernance
 	// InformedByType is the type of the event Task.InformedBy names, listed
