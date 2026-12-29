@@ -113,16 +113,21 @@ func walkTo(t *testing.T, s *Store, taskID, state string) {
 
 func addEdge(t *testing.T, s *Store, fromTask, toTask, typ string) error {
 	t.Helper()
+	return addEdgeFrom(t, s, fromTask, toTask, typ, "manual")
+}
+
+func addEdgeFrom(t *testing.T, s *Store, fromTask, toTask, typ, source string) error {
+	t.Helper()
 	_, _, err := s.RecordEvent(t.Context(), "cli", nextExt(t), "edge.add", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return AddEdge(tx, taskTestNow, fromTask, toTask, typ, eventID)
+			return AddEdge(tx, taskTestNow, fromTask, toTask, typ, source, eventID)
 		})
 	return err
 }
 
 // insertEdgeRaw writes a task_edges row straight past AddEdge's validation.
-// Only for tests that need a graph AddEdge now refuses — a 'dependsOn' cycle
-// stored before the guard existed — to prove the readers still terminate.
+// Only for tests that need a graph AddEdge now refuses — a legacy 'dependsOn'
+// row, or a cycle stored before the guard existed — to prove the readers still terminate.
 func insertEdgeRaw(t *testing.T, s *Store, fromTask, toTask, typ string) {
 	t.Helper()
 	if _, err := s.db.ExecContext(t.Context(),

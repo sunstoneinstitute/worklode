@@ -29,7 +29,7 @@ func TestProjectGraph(t *testing.T) {
 
 	// A standalone task blocked by a minted one.
 	loose := createTask(t, s, time.Now(), TaskInput{ProjectID: "p1", Title: "Loose", Priority: "low", Kind: "chore", CreatedBy: "stig"})
-	if err := addEdge(t, s, loose.ID, taskIDs[0], "dependsOn"); err != nil {
+	if err := addEdge(t, s, loose.ID, taskIDs[0], "buildDependsOn"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -80,7 +80,7 @@ func TestProjectGraph(t *testing.T) {
 		}
 	}
 	for _, e := range g.TaskEdges {
-		if e.Type == "dependsOn" && e.From == loose.ID && e.To == taskIDs[0] {
+		if e.Type == "buildDependsOn" && e.From == loose.ID && e.To == taskIDs[0] {
 			sawBlocks = true
 		}
 	}

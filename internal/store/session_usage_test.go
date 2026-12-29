@@ -758,7 +758,7 @@ func TestTaskCostIncludeChildren(t *testing.T) {
 		t.Helper()
 		if _, _, err := s.RecordEvent(ctx, "cli", nextExt(t), "task.edge_added", nil,
 			func(tx *sql.Tx, eventID int64) error {
-				return AddEdge(tx, leaseTestNow, child, parent, "childOf", eventID)
+				return AddEdge(tx, leaseTestNow, child, parent, "childOf", "manual", eventID)
 			}); err != nil {
 			t.Fatalf("AddEdge %s childOf %s: %v", child, parent, err)
 		}

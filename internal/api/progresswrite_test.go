@@ -949,7 +949,7 @@ func rallyMemberIDs(t *testing.T, s *server, rallyID string) []string {
 	}
 	var out []string
 	for _, e := range edges {
-		if e.Type == "dependsOn" {
+		if e.Type == "buildDependsOn" {
 			out = append(out, e.ToTask)
 		}
 	}

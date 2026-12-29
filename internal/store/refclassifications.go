@@ -176,9 +176,12 @@ func setClassificationOutcome(tx *sql.Tx, now time.Time, id int64, outcome, adju
 }
 
 // typedEdgeExists asks whether from already holds a typed edge of predicate
-// to to, whoever wrote it, for each kind pair inlineref.Candidates allows.
+// to to, whoever wrote it, for each kind pair inlineref.Candidates allows. A
+// task's dependsOn is the family, so an edge of either kind answers it
+// (WL-REQ-1901).
 var typedEdgeExists = map[[2]model.NodeKind]string{
-	{"task", "task"}: `SELECT EXISTS (SELECT 1 FROM task_edges WHERE from_task = $1 AND to_task = $2 AND type = $3)`,
+	{"task", "task"}: `SELECT EXISTS (SELECT 1 FROM task_edges WHERE from_task = $1 AND to_task = $2
+		AND (type = $3 OR ($3 = 'dependsOn' AND type IN ` + dependencyTypes + `)))`,
 	{"rule", "rule"}: `SELECT EXISTS (SELECT 1 FROM rule_edges WHERE from_rule = $1::bigint AND to_rule = $2::bigint AND type = $3)`,
 	{"doc", "doc"}:   `SELECT EXISTS (SELECT 1 FROM doc_edges WHERE from_doc = $1::bigint AND to_doc = $2::bigint AND type = $3)`,
 	{"task", "rule"}: `SELECT EXISTS (SELECT 1 FROM task_governed_by WHERE task_id = $1 AND rule_id = $2::bigint AND $3 = 'governedBy')`,
@@ -286,6 +289,7 @@ func writeClassifiedEdge(tx *sql.Tx, c model.RefClassification, eventID int64) e
 		return err
 	}
 	var mark string
+	typ := c.Predicate
 	switch c.FromKind {
 	case "task":
 		if c.ToKind == "rule" {
@@ -295,7 +299,13 @@ func writeClassifiedEdge(tx *sql.Tx, c model.RefClassification, eventID int64) e
 			break
 		}
 		// The classification's own event stands for the write in state_log.
-		err = AddEdge(tx, c.CreatedAt, c.FromID, c.ToID, c.Predicate, classEvent)
+		// "depends on" names no kind, so the edge takes the default one
+		// (WL-REQ-1901) while the classification keeps the predicate read.
+		// Its source is manual: a derived edge is recomputed from rules.
+		if typ == "dependsOn" {
+			typ = "buildDependsOn"
+		}
+		err = AddEdge(tx, c.CreatedAt, c.FromID, c.ToID, typ, "manual", classEvent)
 		mark = `UPDATE task_edges SET classification_id = $4 WHERE from_task = $1 AND to_task = $2 AND type = $3`
 	case "rule":
 		fromID, _ := strconv.ParseInt(c.FromID, 10, 64)
@@ -310,7 +320,7 @@ func writeClassifiedEdge(tx *sql.Tx, c model.RefClassification, eventID int64) e
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(mark, c.FromID, c.ToID, c.Predicate, id); err != nil {
+	if _, err := tx.Exec(mark, c.FromID, c.ToID, typ, id); err != nil {
 		return fmt.Errorf("mark %s %s %s %s classified: %w", c.FromKind, c.FromID, c.Predicate, c.ToID, err)
 	}
 	return nil

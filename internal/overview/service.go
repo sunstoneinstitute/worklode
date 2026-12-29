@@ -24,7 +24,7 @@ type Service struct {
 	Graph *graphserver.Client
 }
 
-// taskDAG joins backbone dependsOn edges with KG wl:dependsOn edges into
+// taskDAG joins backbone dependency edges with the KG's into
 // (before, after) pairs. Both reverse: the dependency comes first. With no graph configured the KG half is empty, not an error — the
 // backbone half alone is still meaningful.
 func (s *Service) taskDAG(ctx context.Context) ([][2]string, error) {

@@ -177,7 +177,7 @@ func TestJumpTaskTierOrder(t *testing.T) {
 	        VALUES ('LD-13', 'me', '/wt', $1, $1)`, jumpAt(3))
 	j.task("LD-14", "feature", "ready", "", "me", 4)
 	j.task("LD-15", "feature", "ready", "", "", 5) // blocks LD-14
-	j.exec(`INSERT INTO task_edges (from_task, to_task, type, created_at) VALUES ('LD-14', 'LD-15', 'dependsOn', $1)`, jumpAt(5))
+	j.exec(`INSERT INTO task_edges (from_task, to_task, type, created_at) VALUES ('LD-14', 'LD-15', 'buildDependsOn', $1)`, jumpAt(5))
 	j.task("LD-16", "feature", "ready", "", "me", 0) // owned, not blocked
 	j.task("LD-17", "feature", "ready", "", "", 7)
 	j.task("LD-18", "feature", "ready", "", "", 7) // same instant: higher number first

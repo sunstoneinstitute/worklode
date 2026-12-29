@@ -84,7 +84,7 @@ func TestOpenChangeReview(t *testing.T) {
 	}
 	assignees := map[string]bool{}
 	for _, e := range out {
-		if e.Type != "dependsOn" {
+		if e.Type != "buildDependsOn" || e.Source != "manual" {
 			continue
 		}
 		rt, err := s.GetTask(t.Context(), e.ToTask)

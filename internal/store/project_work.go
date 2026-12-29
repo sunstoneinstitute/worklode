@@ -150,11 +150,11 @@ SELECT `+taskColumnsT+`,
 
 // attachOpenBlockers fills in OpenBlockers on every fact in facts (keyed by
 // task id) with the open tasks holding a dependent in scope for projectID (""
-// meaning every project): the to_task of a 'dependsOn' edge, and the open tasks
+// meaning every project): the to_task of a dependency edge, and the open tasks
 // of any plan ordered before the dependent's plan (WL-REQ-172). "Open" uses the
 // same predicate as blockedCondition and planBlockedCondition: the blocker is
 // live and has not reached its repo's done_state (taskClosed). The blocker
-// itself need not be in the same project as its dependent — 'dependsOn' edges,
+// itself need not be in the same project as its dependent — dependency edges,
 // unlike childOf, are not project-scoped (see AddEdge).
 //
 // A blocking plan still draft has minted no task and so names none here; it
@@ -170,7 +170,7 @@ func (s *Store) attachOpenBlockers(ctx context.Context, projectID string, facts 
 // eachOpenBlocker is attachOpenBlockers' read: it calls add once per open
 // blocker of a dependent in projectID's scope, narrowed to taskIDs unless
 // that is nil. withPlans adds the open tasks of the plans a dependent's plan
-// is blockedBy; without it only 'dependsOn' edges count.
+// is blockedBy; without it only dependency edges count.
 func (s *Store) eachOpenBlocker(ctx context.Context, projectID string, taskIDs []string, withPlans bool,
 	add func(depID string, ref TaskRef)) error {
 	rows, err := s.db.QueryContext(ctx, `
@@ -178,7 +178,7 @@ SELECT e.from_task, b.id, b.title, b.state
   FROM task_edges e
   JOIN tasks b ON b.id = e.to_task
   JOIN tasks dep ON dep.id = e.from_task
- WHERE e.type = 'dependsOn'
+ WHERE e.type IN `+dependencyTypes+`
    AND b.deleted_at IS NULL
    AND NOT `+taskClosed("b")+`
    AND dep.deleted_at IS NULL

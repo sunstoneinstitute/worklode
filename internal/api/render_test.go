@@ -9,6 +9,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
@@ -193,12 +194,16 @@ func TestPRCIState(t *testing.T) {
 
 func strPtr(s string) *string { return &s }
 
-// TestTaskViewDependsOnEdges: an out dependsOn edge names a prerequisite
-// (Blocked by), an in dependsOn edge names a dependent (Blocks).
+// TestTaskViewDependsOnEdges: an out edge of any dependency type names a
+// prerequisite (Blocked by), an in edge a dependent (Blocks), and a pair joined
+// by several types is listed once.
 func TestTaskViewDependsOnEdges(t *testing.T) {
 	task := &model.Task{ID: "WL-2"}
-	out := []store.Edge{{FromTask: "WL-2", ToTask: "WL-1", Type: "dependsOn"}}
-	in := []store.Edge{{FromTask: "WL-3", ToTask: "WL-2", Type: "dependsOn"}}
+	var out, in []store.Edge
+	for _, typ := range ns.DependencyEdges {
+		out = append(out, store.Edge{FromTask: "WL-2", ToTask: "WL-1", Type: typ})
+		in = append(in, store.Edge{FromTask: "WL-3", ToTask: "WL-2", Type: typ})
+	}
 	v := taskView(nil, mdrender.ProjectKeys{}, task, ui.CockpitProject{}, true, nil, out, in)
 	if len(v.BlockedBy) != 1 || v.BlockedBy[0] != "WL-1" {
 		t.Errorf("BlockedBy = %v, want [WL-1]", v.BlockedBy)

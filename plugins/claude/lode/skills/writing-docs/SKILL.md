@@ -376,7 +376,7 @@ through with `lode task duplicate`.
 | `review` | reviewing a submitted document or change |
 | `spike` | an open question to answer before building |
 | `decision` | a posed question whose answer is recorded on the task |
-| `rally` | no work of its own, only `dependsOn` edges to tasks that already exist |
+| `rally` | no work of its own, only `buildDependsOn` edges to tasks that already exist |
 
 A `rally` is assembled by hand, as the `lode:worklode` skill's "Rally"
 section shows. Plans never mint `review`, `spike` or `rally` tasks (see
@@ -461,7 +461,7 @@ Prose: files to touch, the test that proves it. Then optional `- [ ]` steps.
 | `kind` | yes | — | `feature`, `bug`, `chore`, `design`, `decision` — never `review`, `spike` or `rally`, which plans don't mint |
 | `priority` | no | `medium` | `critical`, `high`, `medium`, `low` |
 | `skills` | no | none | skill-registry names; `plugin:skill` is the registry's identity, a bare name resolves while it names one skill |
-| `blockedBy` | no | none | task numbers **in this file**; becomes `dependsOn` edges at mint |
+| `blockedBy` | no | none | task numbers **in this file**; becomes `buildDependsOn` edges at mint |
 
 A task's **title is its declaration's identity**: titles must be unique
 within the plan, and accepting an edited plan mints only the declarations

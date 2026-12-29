@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -86,7 +87,20 @@ func TestEscalateTask(t *testing.T) {
 			stored.AboutDoc, stored.AboutAnchor, plan.ID)
 	}
 
-	// 3. The blocks edge holds the escalating task until the fix lands.
+	wantSpecEdge := func(from string) {
+		t.Helper()
+		out, _, err := s.ListEdges(ctx, from)
+		if err != nil {
+			t.Fatalf("ListEdges %s: %v", from, err)
+		}
+		want := []Edge{{FromTask: from, ToTask: design.ID, Type: "specDependsOn", Source: "manual"}}
+		if !slices.Equal(out, want) {
+			t.Errorf("edges out of %s = %+v, want %+v", from, out, want)
+		}
+	}
+	wantSpecEdge(first.ID)
+
+	// 3. The specDependsOn edge holds the escalating task until the fix lands.
 	blocked, err := s.BlockedTaskIDs(ctx)
 	if err != nil {
 		t.Fatalf("BlockedTaskIDs: %v", err)
@@ -115,6 +129,7 @@ func TestEscalateTask(t *testing.T) {
 	if res2.Minted != nil || res2.Joined != design.ID {
 		t.Fatalf("second escalation = %+v, want joined %s", res2, design.ID)
 	}
+	wantSpecEdge(second.ID)
 	designs, err := s.ListTasks(ctx, TaskFilter{Project: "horndb", Kind: "design"})
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)

@@ -30,20 +30,20 @@ const (
 // own subject.
 //
 // Edge direction convention (model.Edge{From, To, Type}): an edge reads
-// subject-predicate-object, so "A dependsOn B" is stored as {From: A, To: B,
-// Type: "dependsOn"} (WL-REQ-1655). For this task's out-edges (From == t.ID),
-// an out childOf means this task is the child (dct:isPartOf the parent in
-// To); an out dependsOn means this task depends on To (wl:dependsOn). For
-// in-edges (To == t.ID), an in dependsOn means From depends on this task,
-// i.e. this task blocks it (wl:blocks). An in childOf means this task is somebody else's
-// parent; that triple belongs on the child's own projection (dct:isPartOf
-// with this task as object), not here — subject-completeness requires
-// emitting nothing for it.
+// subject-predicate-object, so "A buildDependsOn B" is stored as {From: A,
+// To: B, Type: "buildDependsOn"} (WL-REQ-1655). For this task's out-edges
+// (From == t.ID), an out childOf means this task is the child (dct:isPartOf the
+// parent in To); an out dependency means this task depends on To, under the
+// stored type's own property (WL-REQ-1901). For in-edges (To == t.ID), an in
+// dependency means From depends on this task, i.e. this task blocks it
+// (wl:blocks). An in childOf means this task is somebody else's parent; that
+// triple belongs on the child's own projection (dct:isPartOf with this task as
+// object), not here — subject-completeness requires emitting nothing for it.
 //
-// Both wl:blocks and wl:dependsOn are emitted even though ns/ontology.ttl
-// declares them owl:inverseOf: the graph store runs no reasoner, so each
-// direction must be materialised at projection time for a query to traverse
-// it.
+// Both wl:blocks and the dependency are emitted even though ns/ontology.ttl
+// declares wl:blocks the inverse of the family wl:dependsOn: the graph
+// store runs no reasoner, so each direction must be materialised at projection
+// time for a query to traverse it.
 //
 // gov holds the task's stored task_governed_by rows, each emitted as
 // wl:governedBy onto the rule's IRI in the rule's own project. Its inverse
@@ -79,7 +79,7 @@ func TaskTriples(t model.Task, out, in []model.Edge, gov []model.GraphGovernance
 	}
 
 	for _, e := range in {
-		if e.Type == "dependsOn" {
+		if ns.IsDependency(e.Type) {
 			triples = append(triples, Triple{S: subj, P: iri.Term("blocks"), O: IRIRef(iri.Task(e.From))})
 		}
 		// in childOf, in followUpTo, in duplicateOf: belong to the other task's subject,
