@@ -1563,8 +1563,9 @@ func buildSatisfied(alias string) string {
 //     deploys nowhere or is NULL, the frontier of every environment the
 //     prerequisite's repo has must cover it.
 //
-// OFFSET 0 on the frontier test keeps Postgres from planning it as a hashed
-// subplan, which it would rebuild for every pair of tasks a query compares.
+// OFFSET 0 on the pull request and frontier tests keeps Postgres from planning
+// them as hashed subplans, which it would rebuild for every pair of tasks a
+// query compares.
 //
 // It binds `dw`, `dch`, `dct`, `dpr`, `dpc`, `dtc`, `dmc`, `ded` and `deo`.
 func deploySatisfied(alias, repo string) string {
@@ -1607,15 +1608,15 @@ func deploySatisfiedIn(alias, repo, target, ahead string) string {
 	           AND (` + deliveryRank("dw.state") + ` < ` + deliveryRank("'merged'") + `
 	                OR NOT EXISTS (` + landed + ` WHERE dtc.task_id = dw.id))
 	           AND NOT EXISTS (SELECT 1 FROM github_pull_requests dpr
-	                            WHERE dpr.task_id = dw.id AND ` + isAhead + `))
+	                            WHERE dpr.task_id = dw.id AND ` + isAhead + ` OFFSET 0))
 	          OR EXISTS (SELECT 1 FROM github_pull_requests dpr
-	                      WHERE dpr.task_id = dw.id AND dpr.state = 'open' AND NOT ` + isAhead + `)
+	                      WHERE dpr.task_id = dw.id AND dpr.state = 'open' AND NOT ` + isAhead + ` OFFSET 0)
 	          OR EXISTS (SELECT 1 FROM github_pull_requests dpr
 	                      JOIN task_commits dpc ON dpc.task_id = dpr.task_id AND dpc.repo = dpr.repo
 	                                           AND dpc.sha = COALESCE(dpr.merge_sha, dpr.head_sha)
 	                      WHERE dpr.task_id = dw.id AND dpr.state = 'merged' AND NOT ` + isAhead + `
 	                        AND NOT EXISTS (SELECT 1 FROM main_commits dmc
-	                                         WHERE dmc.repo = dpc.repo AND dmc.sha = dpc.sha))
+	                                         WHERE dmc.repo = dpc.repo AND dmc.sha = dpc.sha) OFFSET 0)
 	          OR EXISTS (` + landed + `
 	                     JOIN env_deploys ded ON ded.repo = dtc.repo
 	                     WHERE dtc.task_id = dw.id
