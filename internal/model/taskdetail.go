@@ -1,14 +1,17 @@
 package model
 
 // TaskEdgeOut and TaskEdgeIn are the two halves of a TaskDetail's edge list.
+// Source is who wrote the edge: manual, plan or derived (WL-REQ-1901).
 type TaskEdgeOut struct {
-	To   string `json:"to"`
-	Type string `json:"type"`
+	To     string `json:"to"`
+	Type   string `json:"type"`
+	Source string `json:"source"`
 }
 
 type TaskEdgeIn struct {
-	From string `json:"from"`
-	Type string `json:"type"`
+	From   string `json:"from"`
+	Type   string `json:"type"`
+	Source string `json:"source"`
 }
 
 // TaskParent is the one-hop-up projection of a task's parent: enough to

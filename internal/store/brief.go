@@ -21,10 +21,10 @@ import (
 // "Delivery lifecycle" without spelunking, while the full ancestry and the
 // sibling list are both unbounded and stay out.
 type Brief struct {
-	Task         model.Task   // the task row
-	Body         string       // task body (mirrors Task.Body for the wire contract)
-	Branch       string       // <prefix><id>-<slug>
-	OpenBlockers []model.Task // the open tasks holding this one; only ID/Title/State are populated
+	Task         model.Task           // the task row
+	Body         string               // task body (mirrors Task.Body for the wire contract)
+	Branch       string               // <prefix><id>-<slug>
+	OpenBlockers []model.BriefBlocker // the open tasks holding this one, one per edge
 	// BlockingPlans are the plan documents ordered before this task's plan
 	// (WL-REQ-172) whose work is unfinished. A blocking plan still draft has
 	// minted no task, so it lands here with nothing in OpenBlockers.
@@ -180,23 +180,22 @@ func (s *Store) ResolvePins(ctx context.Context, pins []string) ([]Skill, []stri
 
 // openBlockers returns the tasks holding taskID: the to_task of each of its
 // unsatisfied dependency edges (edgeBlocks, the claim gate's predicate), and
-// the open tasks of any plan ordered before its plan (WL-REQ-172). The inner
-// query has a row per edge with its type and source, both empty for a plan's
-// task; the outer one names each blocker once. Only ID, Title, and State are
-// populated (the brief surfaces no more than that). Ordered by numeric id for
-// a stable payload.
+// the open tasks of any plan ordered before its plan (WL-REQ-172). Each edge is
+// a row with its kind and source, so a blocker joined by both kinds is listed
+// twice (WL-REQ-1901); a plan's task has neither. Ordered by numeric id, then
+// kind, for a stable payload.
 //
 // A blocking plan still draft has minted no task and so names none here; the
 // brief reports it through blockingPlans instead.
-func (s *Store) openBlockers(ctx context.Context, taskID string) ([]model.Task, error) {
+func (s *Store) openBlockers(ctx context.Context, taskID string) ([]model.BriefBlocker, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, title, state FROM (
-		   SELECT b.id, b.title, b.state, e.type, e.source
+		`SELECT id, title, state, kind, source FROM (
+		   SELECT b.id, b.title, b.state, `+dependencyKind+` AS kind, e.source
 		     FROM task_edges e
 		     JOIN tasks b ON b.id = e.to_task
 		    WHERE e.from_task = $1
 		      AND `+edgeBlocks+`
-		   UNION ALL
+		   UNION
 		   SELECT b.id, b.title, b.state, '', ''
 		     FROM tasks dep
 		     JOIN doc_edges de ON de.type = 'blockedBy' AND de.from_doc = dep.plan_doc
@@ -204,18 +203,16 @@ func (s *Store) openBlockers(ctx context.Context, taskID string) ([]model.Task, 
 		    WHERE dep.id = $1
 		      AND b.deleted_at IS NULL
 		      AND NOT `+taskClosed("b")+`
+		      AND `+planOnlyBlocks+`
 		 ) t
-		  GROUP BY id, title, state
-		  ORDER BY CAST(split_part(id, '-', 2) AS INTEGER)`, taskID)
+		  ORDER BY CAST(split_part(id, '-', 2) AS INTEGER), id, kind, source`, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("open blockers of %s: %w", taskID, err)
 	}
-	return collectRows(rows, fmt.Sprintf("open blockers of %s", taskID), func(r rowScanner) (model.Task, error) {
-		var t model.Task
-		if err := r.Scan(&t.ID, &t.Title, &t.State); err != nil {
-			return model.Task{}, err
-		}
-		return t, nil
+	return collectRows(rows, fmt.Sprintf("open blockers of %s", taskID), func(r rowScanner) (model.BriefBlocker, error) {
+		var b model.BriefBlocker
+		err := r.Scan(&b.ID, &b.Title, &b.State, &b.Kind, &b.Source)
+		return b, err
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -228,6 +229,9 @@ func TestClientBlockUnblock(t *testing.T) {
 	}
 	if !detail.Blocked {
 		t.Fatalf("blockee.Blocked = false, want true")
+	}
+	if want := []model.TaskEdgeOut{{To: blocker.ID, Type: "buildDependsOn", Source: "manual"}}; !slices.Equal(detail.Edges.Out, want) {
+		t.Fatalf("Block stored %+v, want %+v", detail.Edges.Out, want)
 	}
 
 	if _, err := c.Unblock(ctx, blockee.ID, blocker.ID); err != nil {

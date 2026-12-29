@@ -668,3 +668,14 @@ func transcriptLine(cwd, msgID, model string, in, write5m, write1h, read, out in
 		`"cache_creation":{"ephemeral_5m_input_tokens":%d,"ephemeral_1h_input_tokens":%d}}}}`,
 		cwd, msgID, model, in, write5m+write1h, read, out, write5m, write1h)
 }
+
+// TestCompactBriefNamesBlockerOnce: a brief has a blocker entry per edge, and
+// the injected line names each task once.
+func TestCompactBriefNamesBlockerOnce(t *testing.T) {
+	got := compactBrief(model.Brief{OpenBlockers: []model.BriefBlocker{
+		{ID: "WL-2", Kind: "buildDependsOn"}, {ID: "WL-2", Kind: "specDependsOn"}, {ID: "WL-3"},
+	}}, nil)
+	if !strings.Contains(got, "open blockers: WL-2, WL-3") {
+		t.Errorf("compactBrief = %q, want each blocker named once", got)
+	}
+}

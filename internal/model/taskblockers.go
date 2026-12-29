@@ -3,7 +3,8 @@ package model
 // BlockerNode is one task in a blocker tree: the blocking task, the task it
 // holds up (Via), and how many blocker hops from the root it sits. Only ID,
 // Title, State and Project are read from the task row — the same slim
-// projection BriefBlocker carries, for the same reason.
+// projection BriefBlocker carries, for the same reason. A pair joined by both
+// dependency kinds has a node per edge, next to each other.
 type BlockerNode struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
@@ -13,6 +14,9 @@ type BlockerNode struct {
 	// blocker below that. It is what makes the flat slice a tree.
 	Via   string `json:"via"`
 	Depth int    `json:"depth"`
+	// Kind and Source describe the edge from Via to ID, as on BriefBlocker.
+	Kind   string `json:"kind"`
+	Source string `json:"source"`
 	// Cycle marks a node whose expansion stopped because its id already
 	// appeared on its own path: the blocker graph cycles through it. Its
 	// blockers are not listed under it, they are the ones above it.

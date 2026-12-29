@@ -12,18 +12,18 @@ import (
 )
 
 // blockerColumns is blockerRelation's column list, for the CTEs that name it.
-const blockerColumns = `blocked, id, title, state, project_id, type, source`
+const blockerColumns = `blocked, id, title, state, project_id, kind, source`
 
 // blockerRelation is "(blocked, blocker)" over open blockers: the to_task of
 // an unsatisfied dependency edge (edgeBlocks), and the open tasks of a plan
 // ordered before the blocked task's plan (WL-REQ-172). It is openBlockers' body
 // with the blocked task left free instead of bound to one id, so the two
 // surfaces cannot disagree about what blocks what. A pair has a row per edge
-// joining it, with that edge's type and source, both empty for a plan's task.
+// joining it, with that edge's kind and source, both empty for a plan's task.
 //
 // It binds `e`, `b`, `dep` and `de` on top of the aliases taskClosed binds.
 var blockerRelation = `
-	SELECT e.from_task AS blocked, b.id, b.title, b.state, b.project_id, e.type, e.source
+	SELECT e.from_task AS blocked, b.id, b.title, b.state, b.project_id, ` + dependencyKind + `, e.source
 	  FROM task_edges e
 	  JOIN tasks b ON b.id = e.to_task
 	 WHERE ` + edgeBlocks + `
@@ -34,7 +34,8 @@ var blockerRelation = `
 	  JOIN tasks b ON b.plan_doc = de.to_doc
 	 WHERE dep.deleted_at IS NULL
 	   AND b.deleted_at IS NULL
-	   AND NOT ` + taskClosed("b")
+	   AND NOT ` + taskClosed("b") + `
+	   AND ` + planOnlyBlocks
 
 // BlockerTree returns every open task transitively blocking rootID, plus the
 // unfinished plans ordered before rootID's own plan. ErrNotFound when rootID
@@ -43,10 +44,11 @@ var blockerRelation = `
 // Each row carries the task it blocks (Via) and its hop count from the root,
 // so a caller renders the tree without a second pass. A blocker reachable by
 // two routes appears once per route — that is the tree, not a duplicate — but
-// only once per (blocker, blocked) pair, which is why the rows are grouped:
-// the same edge reached by two paths would otherwise print its whole subtree
-// twice. For the same reason the recursion is UNION, which collapses a pair
-// joined by both dependency kinds before it is walked. A cycle stops at its
+// only once per edge, which is why the rows are grouped: the same edge reached
+// by two paths would otherwise print its whole subtree twice. For the same
+// reason the walk carries no kind and is UNION, which collapses a pair joined by
+// both dependency kinds; the final join gives such a pair a row per edge
+// (WL-REQ-1901). A cycle stops at its
 // repeat, marked Cycle: AddEdge refuses a new dependency cycle, but rows
 // written before that check may hold one, so this query must survive one, and
 // a renderer must not expand a node it marks.
@@ -73,17 +75,17 @@ tree(id, title, state, project_id, via, depth) AS (
     SELECT b.id, b.title, b.state, b.project_id, b.blocked, t.depth + 1
       FROM tree t JOIN blockers b ON b.blocked = t.id
 ) CYCLE id SET is_cycle USING path
-SELECT id, title, state, project_id, via, MIN(depth), bool_or(is_cycle)
-  FROM tree
- GROUP BY id, title, state, project_id, via
- ORDER BY MIN(depth), via, CAST(split_part(id, '-', 2) AS INTEGER), id`, rootID)
+SELECT t.id, t.title, t.state, t.project_id, t.via, MIN(t.depth), bool_or(t.is_cycle), b.kind, b.source
+  FROM tree t JOIN blockers b ON b.blocked = t.via AND b.id = t.id
+ GROUP BY t.id, t.title, t.state, t.project_id, t.via, b.kind, b.source
+ ORDER BY MIN(t.depth), t.via, CAST(split_part(t.id, '-', 2) AS INTEGER), t.id, b.kind, b.source`, rootID)
 	if err != nil {
 		return model.BlockerTree{}, fmt.Errorf("blocker tree of %s: %w", rootID, err)
 	}
 	nodes, err := collectRows(rows, fmt.Sprintf("blocker tree of %s", rootID),
 		func(r rowScanner) (model.BlockerNode, error) {
 			var n model.BlockerNode
-			err := r.Scan(&n.ID, &n.Title, &n.State, &n.Project, &n.Via, &n.Depth, &n.Cycle)
+			err := r.Scan(&n.ID, &n.Title, &n.State, &n.Project, &n.Via, &n.Depth, &n.Cycle, &n.Kind, &n.Source)
 			return n, err
 		})
 	if err != nil {
@@ -132,10 +134,10 @@ tree(root, id, title, state, project_id, via, depth) AS (
     SELECT t.root, b.id, b.title, b.state, b.project_id, b.blocked, t.depth + 1
       FROM tree t JOIN blockers b ON b.blocked = t.id
 ) CYCLE id SET is_cycle USING path
-SELECT root, id, title, state, project_id, via, MIN(depth), bool_or(is_cycle)
-  FROM tree
- GROUP BY root, id, title, state, project_id, via
- ORDER BY root, MIN(depth), via, CAST(split_part(id, '-', 2) AS INTEGER), id`, seeds)
+SELECT t.root, t.id, t.title, t.state, t.project_id, t.via, MIN(t.depth), bool_or(t.is_cycle), b.kind, b.source
+  FROM tree t JOIN blockers b ON b.blocked = t.via AND b.id = t.id
+ GROUP BY t.root, t.id, t.title, t.state, t.project_id, t.via, b.kind, b.source
+ ORDER BY t.root, MIN(t.depth), t.via, CAST(split_part(t.id, '-', 2) AS INTEGER), t.id, b.kind, b.source`, seeds)
 	if err != nil {
 		return nil, fmt.Errorf("blocker forest of %q: %w", projectID, err)
 	}
@@ -147,7 +149,8 @@ SELECT root, id, title, state, project_id, via, MIN(depth), bool_or(is_cycle)
 		func(r rowScanner) (rooted, error) {
 			var x rooted
 			err := r.Scan(&x.root, &x.node.ID, &x.node.Title, &x.node.State,
-				&x.node.Project, &x.node.Via, &x.node.Depth, &x.node.Cycle)
+				&x.node.Project, &x.node.Via, &x.node.Depth, &x.node.Cycle,
+				&x.node.Kind, &x.node.Source)
 			return x, err
 		})
 	if err != nil {

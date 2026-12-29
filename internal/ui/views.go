@@ -251,8 +251,8 @@ type TaskView struct {
 	Viewer      string
 	Blocked     bool
 	Holder      *model.Lease
-	Blocks      []string
-	BlockedBy   []string
+	Blocks      []TaskDependency
+	BlockedBy   []TaskDependency
 	Parent      string
 	Children    []string
 	FollowUpTo  string
@@ -284,6 +284,13 @@ type TaskView struct {
 	// Generated is the documents the task wrote and their review tasks
 	// (WL-927). Empty omits the card.
 	Generated []model.TaskGeneratedDoc
+}
+
+// TaskDependency is one task on the other end of a dependency edge, with the
+// kinds of the edges joining the pair: "build", "spec" or both (WL-REQ-1901).
+type TaskDependency struct {
+	ID    string
+	Kinds []string
 }
 
 // TaskPR is one open pull request linked from the task page header. Label is
@@ -334,9 +341,12 @@ type Prerequisites struct {
 // levels hold) and its Children, the next level down. A Ref is a later
 // occurrence of a task drawn in full elsewhere: it links to that card and
 // has no children. Cycle marks a Ref whose edge closes a loop, and a listed
-// task that sits on one. NeededBy is the tasks that depend on it directly.
+// task that sits on one. NeededBy is the tasks that depend on it directly, each
+// with its edge's kinds. Kinds is those of the edge that puts the node here
+// ("build, spec"), empty when only plan ordering does.
 type PrerequisiteNode struct {
 	ID, Title, State string
+	Kinds            string
 	Ref, Cycle       bool
 	Levels, Below    int
 	Children         []PrerequisiteNode

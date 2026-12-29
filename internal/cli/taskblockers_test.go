@@ -12,15 +12,18 @@ import (
 // TestBlockerTreeRender checks the two things the flat-to-nested rebuild can
 // get wrong: a deeper node must indent under its Via and not under the root,
 // and a node marked Cycle must not be expanded (its child is itself, so
-// expanding it never terminates).
+// expanding it never terminates). WL-2 holds WL-1 by two edges, so it has a
+// line each and is expanded once; WL-3 is held by plan ordering, which has no
+// kind or source to print.
 func TestBlockerTreeRender(t *testing.T) {
 	var buf bytes.Buffer
 	cli.BlockerTreeRender(&buf, model.BlockerTree{
 		Root: "WL-1",
 		Blockers: []model.BlockerNode{
-			{ID: "WL-2", Title: "near", State: "ready", Via: "WL-1", Depth: 1},
+			{ID: "WL-2", Title: "near", State: "ready", Via: "WL-1", Depth: 1, Kind: "buildDependsOn", Source: "plan"},
+			{ID: "WL-2", Title: "near", State: "ready", Via: "WL-1", Depth: 1, Kind: "specDependsOn", Source: "manual"},
 			{ID: "WL-3", Title: "far", State: "blocked", Via: "WL-2", Depth: 2},
-			{ID: "WL-2", Title: "near", State: "ready", Via: "WL-3", Depth: 3, Cycle: true},
+			{ID: "WL-2", Title: "near", State: "ready", Via: "WL-3", Depth: 3, Cycle: true, Kind: "buildDependsOn", Source: "derived"},
 		},
 		BlockingPlans: []model.DocRef{{Slug: "a-plan", Title: "A plan", Status: "draft"}},
 	})
@@ -28,9 +31,10 @@ func TestBlockerTreeRender(t *testing.T) {
 
 	want := []string{
 		"WL-1 is blocked by:",
-		"  WL-2  near  (ready)",
+		"  WL-2  near  (ready)  build, plan",
+		"  WL-2  near  (ready)  spec, manual",
 		"    WL-3  far  (blocked)",
-		"      WL-2  near  (ready)  (cycle)",
+		"      WL-2  near  (ready)  build, derived  (cycle)",
 		"and by plans:",
 		"  a-plan  A plan  (draft)",
 	}

@@ -42,12 +42,12 @@ func (s *server) getBlockers(w http.ResponseWriter, r *http.Request) {
 // taskblockerRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var taskblockerRouteDocs = map[string]routeDoc{
 	"GET /api/v1/blockers": {
-		summary:   "List blocked tasks and their blocker trees",
+		summary:   "List blocked tasks and their blocker trees; each blocker carries the kind and source of its edge",
 		responses: map[int]any{http.StatusOK: model.BlockerForest{}},
 		params:    model.BlockersParams{},
 	},
 	"GET /api/v1/tasks/{id}/blockers": {
-		summary:   "Get a task's full transitive blocker tree",
+		summary:   "Get a task's full transitive blocker tree; each blocker carries the kind and source of its edge",
 		responses: map[int]any{http.StatusOK: model.BlockerTree{}},
 	},
 }

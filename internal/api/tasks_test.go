@@ -975,7 +975,7 @@ func TestEdges(t *testing.T) {
 		t.Fatalf("WL-2 edges.out = %v, want 1 edge", out)
 	}
 	e := out[0].(map[string]any)
-	if e["to"] != "WL-1" || e["type"] != "buildDependsOn" {
+	if e["to"] != "WL-1" || e["type"] != "buildDependsOn" || e["source"] != "manual" {
 		t.Fatalf("WL-2 out edge = %v", e)
 	}
 
@@ -990,7 +990,7 @@ func TestEdges(t *testing.T) {
 		t.Fatalf("WL-1 edges.in = %v, want 1 edge", in)
 	}
 	e = in[0].(map[string]any)
-	if e["from"] != "WL-2" || e["type"] != "buildDependsOn" {
+	if e["from"] != "WL-2" || e["type"] != "buildDependsOn" || e["source"] != "manual" {
 		t.Fatalf("WL-1 in edge = %v", e)
 	}
 

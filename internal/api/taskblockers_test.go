@@ -20,7 +20,7 @@ func TestBlockerRoutes(t *testing.T) {
 	// WL-3 blocks WL-2 blocks WL-1.
 	for _, e := range [][2]string{{"WL-2", "WL-1"}, {"WL-3", "WL-2"}} {
 		rr := doReq(t, h, "POST", "/api/v1/tasks/"+e[0]+"/edges", token,
-			map[string]any{"from": e[1], "type": "dependsOn"})
+			map[string]any{"from": e[1], "type": "buildDependsOn"})
 		if rr.Code != http.StatusCreated {
 			t.Fatalf("add edge %s->%s status = %d, body %s", e[0], e[1], rr.Code, rr.Body.String())
 		}
@@ -34,6 +34,11 @@ func TestBlockerRoutes(t *testing.T) {
 	blockers, _ := got["blockers"].([]any)
 	if len(blockers) != 2 {
 		t.Fatalf("blockers = %v, want WL-2 at depth 1 and WL-3 at depth 2", got["blockers"])
+	}
+	for _, b := range blockers {
+		if n := b.(map[string]any); n["kind"] != "buildDependsOn" || n["source"] != "manual" {
+			t.Errorf("blocker = %v, want kind buildDependsOn, source manual", n)
+		}
 	}
 
 	rr = doReq(t, h, "GET", "/api/v1/blockers?project=proj", token, nil)

@@ -57,6 +57,9 @@ func TestTaskBrief(t *testing.T) {
 	if blk["id"] != "WL-2" || blk["state"] != "ready" || blk["title"] != "Blocker" {
 		t.Fatalf("open blocker = %v, want id WL-2 state ready title Blocker", blk)
 	}
+	if blk["kind"] != "buildDependsOn" || blk["source"] != "manual" {
+		t.Errorf("open blocker = %v, want kind buildDependsOn, source manual", blk)
+	}
 
 	lease, ok := got["lease"].(map[string]any)
 	if !ok || lease["worktree"] != "host:/wt-1" {
