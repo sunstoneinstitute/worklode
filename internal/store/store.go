@@ -153,14 +153,15 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// Tx runs fn inside a transaction, committing on nil and rolling back on error.
+// Tx runs fn inside a transaction, committing on nil and rolling back on error
+// or panic.
 func (s *Store) Tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback() // does nothing once committed
 	if err := fn(tx); err != nil {
-		tx.Rollback()
 		return err
 	}
 	return tx.Commit()
