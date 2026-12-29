@@ -115,7 +115,7 @@ func cueRow(t *testing.T, s *Store, fromKind, fromID, toID string) (predicate st
 }
 
 // TestCueTaskDependsOn: derive turns "depends on" into a classified
-// dependsOn edge informed by the derive's event; dropping the reference
+// buildDependsOn edge informed by the derive's event; dropping the reference
 // removes it and leaves a person's edge to the same task (WL-REQ-1853,
 // WL-REQ-1857, WL-REQ-1858).
 func TestCueTaskDependsOn(t *testing.T) {
@@ -141,13 +141,13 @@ func TestCueTaskDependsOn(t *testing.T) {
 		}
 	}
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		return AddEdge(tx, s.Now(), "P1-1", "P1-2", "followUpTo", seedEvent(t, tx))
+		return AddEdge(tx, s.Now(), "P1-1", "P1-2", "followUpTo", "manual", seedEvent(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}
 
 	derive("Intro.\nThis depends on P1-2.\nSee P1-3.\n")
-	if got, want := classifiedRows(t, s, edges, "P1-1"), []string{"dependsOn P1-2 true", "followUpTo P1-2 false"}; !slices.Equal(got, want) {
+	if got, want := classifiedRows(t, s, edges, "P1-1"), []string{"buildDependsOn P1-2 true", "followUpTo P1-2 false"}; !slices.Equal(got, want) {
 		t.Errorf("after hit: got %q, want %q", got, want)
 	}
 	pred, conf, informed := cueRow(t, s, "task", "P1-1", "P1-2")
@@ -180,7 +180,7 @@ func TestCueTaskDependsOnRefused(t *testing.T) {
 	seedDocNoteTask(t, s, "P1-1")
 	seedDocNoteTask(t, s, "P1-2")
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		if err := AddEdge(tx, s.Now(), "P1-2", "P1-1", "dependsOn", seedEvent(t, tx)); err != nil {
+		if err := AddEdge(tx, s.Now(), "P1-2", "P1-1", "buildDependsOn", "manual", seedEvent(t, tx)); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE tasks SET body = 'Depends on P1-2.' WHERE id = 'P1-1'`); err != nil {
@@ -440,5 +440,31 @@ func TestRefStats(t *testing.T) {
 	}
 	if _, err := s.RefStats(t.Context(), "p1", model.RefStatsParams{Kind: "task"}); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("nothing selected: %v", err)
+	}
+}
+
+// TestCueTaskDependsOnExisting: "depends on" names the dependency family, so
+// a pair a person already joined with either kind gets no second edge
+// (WL-REQ-1901).
+func TestCueTaskDependsOnExisting(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	ctx := context.Background()
+	seedDocNoteTask(t, s, "P1-1")
+	seedDocNoteTask(t, s, "P1-2")
+	if err := s.Tx(ctx, func(tx *sql.Tx) error {
+		if err := AddEdge(tx, s.Now(), "P1-1", "P1-2", "specDependsOn", "manual", seedEvent(t, tx)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE tasks SET body = 'Depends on P1-2.' WHERE id = 'P1-1'`); err != nil {
+			return err
+		}
+		return deriveNodeRefs(tx, "task", "P1-1", nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const edges = `SELECT type, to_task, classification_id IS NOT NULL FROM task_edges WHERE from_task = $1 ORDER BY type, to_task`
+	if got, want := classifiedRows(t, s, edges, "P1-1"), []string{"specDependsOn P1-2 false"}; !slices.Equal(got, want) {
+		t.Errorf("edges = %q, want %q", got, want)
 	}
 }

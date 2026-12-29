@@ -811,8 +811,8 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 
 // resolveEdge validates an edge request against the {id} path task and
 // returns the (from, to) endpoints, rewriting a legacy type name in req.
-// "A blocks B" from an older client is stored as "B dependsOn A"
-// (WL-REQ-1655). A written response means failure.
+// "A blocks B" from an older client reads as "B dependsOn A" (WL-REQ-1655). A
+// written response means failure.
 func resolveEdge(w http.ResponseWriter, id string, req *model.EdgeInput) (from, to string, ok bool) {
 	if t, ok := legacyEdgeTypes[req.Type]; ok {
 		req.Type = t
@@ -844,7 +844,26 @@ func resolveEdge(w http.ResponseWriter, id string, req *model.EdgeInput) (from, 
 	return from, to, true
 }
 
-// addEdge handles POST /api/v1/tasks/{id}/edges.
+// storedEdge returns the stored edge from -> to of the first of types that has
+// one, store.ErrNotFound when none does.
+func (s *server) storedEdge(ctx context.Context, from, to string, types ...string) (store.Edge, error) {
+	out, _, err := s.st.ListEdges(ctx, from)
+	if err != nil {
+		return store.Edge{}, err
+	}
+	for _, typ := range types {
+		for _, e := range out {
+			if e.ToTask == to && e.Type == typ {
+				return e, nil
+			}
+		}
+	}
+	return store.Edge{}, store.ErrNotFound
+}
+
+// addEdge handles POST /api/v1/tasks/{id}/edges. dependsOn names no kind and is
+// stored as buildDependsOn, the default kind (WL-REQ-1901); a pair that still
+// holds a legacy dependsOn row already has that edge.
 func (s *server) addEdge(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req model.EdgeInput
@@ -857,8 +876,20 @@ func (s *server) addEdge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Type == "dependsOn" {
+		_, err := s.storedEdge(r.Context(), from, to, "dependsOn")
+		if err == nil {
+			err = fmt.Errorf("edge %s dependsOn %s: %w", from, to, store.ErrEdgeExists)
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			s.mapStoreErr(w, err)
+			return
+		}
+		req.Type = "buildDependsOn"
+	}
+
 	err := s.recordEvent(r.Context(), "cli", "task.edge_added",
-		map[string]string{"from": from, "to": to, "type": req.Type},
+		map[string]string{"from": from, "to": to, "type": req.Type, "source": "manual"},
 		func(tx *sql.Tx, eventID int64) error {
 			return s.addTaskEdge(tx, s.st.Now(), from, to, req.Type, actorIDFrom(r), eventID)
 		})
@@ -875,10 +906,13 @@ func (s *server) addTaskEdge(tx *sql.Tx, now time.Time, from, to, typ, actor str
 	if err := store.RepairClassifications(tx, now, "task", from, "task", to, typ, false, actor, eventID); err != nil {
 		return err
 	}
-	return store.AddEdge(tx, now, from, to, typ, eventID)
+	return store.AddEdge(tx, now, from, to, typ, "manual", eventID)
 }
 
-// removeEdge handles DELETE /api/v1/tasks/{id}/edges.
+// removeEdge handles DELETE /api/v1/tasks/{id}/edges. dependsOn removes the
+// legacy dependsOn row when there is one, else the buildDependsOn row it is
+// stored as now, never both: the data migration posts the new row and then
+// deletes the old one (WL-REQ-1907).
 func (s *server) removeEdge(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req model.EdgeInput
@@ -891,14 +925,24 @@ func (s *server) removeEdge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := s.recordEvent(r.Context(), "cli", "task.edge_removed",
-		map[string]string{"from": from, "to": to, "type": req.Type},
+	types := []string{req.Type}
+	if req.Type == "dependsOn" {
+		types = append(types, "buildDependsOn")
+	}
+	edge, err := s.storedEdge(r.Context(), from, to, types...)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+
+	err = s.recordEvent(r.Context(), "cli", "task.edge_removed",
+		map[string]string{"from": from, "to": to, "type": edge.Type, "source": edge.Source},
 		func(tx *sql.Tx, eventID int64) error {
-			if err := store.RepairClassifications(tx, s.st.Now(), "task", from, "task", to, req.Type,
+			if err := store.RepairClassifications(tx, s.st.Now(), "task", from, "task", to, edge.Type,
 				true, actorIDFrom(r), eventID); err != nil {
 				return err
 			}
-			return store.RemoveEdge(tx, from, to, req.Type, eventID)
+			return store.RemoveEdge(tx, from, to, edge.Type, eventID)
 		})
 	if err != nil {
 		s.mapStoreErr(w, err)

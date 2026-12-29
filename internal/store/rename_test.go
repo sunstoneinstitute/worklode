@@ -47,7 +47,7 @@ func TestRenameTask(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `UPDATE tasks SET body = 'Needs P1-7 and `+"`P1-7`"+`, not P1-70.' WHERE id = 'P1-8'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO task_edges (from_task, to_task, type, created_at) VALUES ('P1-8', 'P1-7', 'dependsOn', now())`); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO task_edges (from_task, to_task, type, created_at) VALUES ('P1-8', 'P1-7', 'buildDependsOn', now())`); err != nil {
 		t.Fatal(err)
 	}
 	r, err := s.AddRule(ctx, model.AddRuleInput{Project: "p1", Heading: "H", Body: "Done in P1-7."}, "stig")

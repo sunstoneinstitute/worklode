@@ -138,7 +138,7 @@ func descendantDepth(tx *sql.Tx, id string) (int, error) {
 // a decision, which never is (WL-REQ-97 as amended): a decision closes by its
 // recorded answer in one transaction, a parent closes by roll-up, and the two
 // cannot both hold. A rally is never a parent either: its members are its
-// own 'dependsOn' edges, and children would be a second, contradicting
+// own dependency edges, and children would be a second, contradicting
 // set. Either kind as a child stays legal, a leaf like any other.
 func checkHierarchy(tx *sql.Tx, child, parent string, project map[string]string) error {
 	if project[child] != project[parent] {
@@ -492,7 +492,7 @@ func Decompose(tx *sql.Tx, now time.Time, parentID string, titles []string, crea
 		if err != nil {
 			return nil, err
 		}
-		if err := AddEdge(tx, now, child.ID, parentID, "childOf", eventID); err != nil {
+		if err := AddEdge(tx, now, child.ID, parentID, "childOf", "manual", eventID); err != nil {
 			return nil, err
 		}
 		children = append(children, *child)

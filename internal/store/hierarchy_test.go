@@ -71,7 +71,7 @@ func TestAddEdgeFollowUpTo(t *testing.T) {
 
 	if _, _, err := s.RecordEvent(t.Context(), "cli", nextExt(t), "task.edge_added", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return AddEdge(tx, taskTestNow, followUp.ID, origin.ID, "followUpTo", eventID)
+			return AddEdge(tx, taskTestNow, followUp.ID, origin.ID, "followUpTo", "manual", eventID)
 		}); err != nil {
 		t.Fatalf("AddEdge followUpTo: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestAddEdgeDuplicateOf(t *testing.T) {
 
 	if _, _, err := s.RecordEvent(t.Context(), "cli", nextExt(t), "task.edge_added", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return AddEdge(tx, taskTestNow, dupe.ID, canonical.ID, "duplicateOf", eventID)
+			return AddEdge(tx, taskTestNow, dupe.ID, canonical.ID, "duplicateOf", "manual", eventID)
 		}); err != nil {
 		t.Fatalf("AddEdge duplicateOf: %v", err)
 	}
@@ -136,13 +136,13 @@ func TestSingleCanonicalIndex(t *testing.T) {
 
 	if _, _, err := s.RecordEvent(t.Context(), "cli", nextExt(t), "task.edge_added", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return AddEdge(tx, taskTestNow, dupe.ID, canonicalA.ID, "duplicateOf", eventID)
+			return AddEdge(tx, taskTestNow, dupe.ID, canonicalA.ID, "duplicateOf", "manual", eventID)
 		}); err != nil {
 		t.Fatalf("first canonical: %v", err)
 	}
 	_, _, err := s.RecordEvent(t.Context(), "cli", nextExt(t), "task.edge_added", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return AddEdge(tx, taskTestNow, dupe.ID, canonicalB.ID, "duplicateOf", eventID)
+			return AddEdge(tx, taskTestNow, dupe.ID, canonicalB.ID, "duplicateOf", "manual", eventID)
 		})
 	if !errors.Is(err, ErrEdgeExists) {
 		t.Fatalf("second canonical error = %v, want ErrEdgeExists", err)
@@ -165,7 +165,7 @@ func TestDuplicateOfIsNotSingleOrigin(t *testing.T) {
 	} {
 		if _, _, err := s.RecordEvent(t.Context(), "cli", nextExt(t), "task.edge_added", nil,
 			func(tx *sql.Tx, eventID int64) error {
-				return AddEdge(tx, taskTestNow, subject.ID, e.to, e.typ, eventID)
+				return AddEdge(tx, taskTestNow, subject.ID, e.to, e.typ, "manual", eventID)
 			}); err != nil {
 			t.Fatalf("AddEdge %s: %v", e.typ, err)
 		}
@@ -192,7 +192,7 @@ func TestAddEdgeMissingEndpoint(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := s.RecordEvent(t.Context(), "cli", nextExt(t), "task.edge_added", nil,
 				func(tx *sql.Tx, eventID int64) error {
-					return AddEdge(tx, taskTestNow, tc.from, tc.to, "dependsOn", eventID)
+					return AddEdge(tx, taskTestNow, tc.from, tc.to, "buildDependsOn", "manual", eventID)
 				})
 			if !errors.Is(err, ErrNotFound) {
 				t.Fatalf("AddEdge error = %v, want ErrNotFound", err)
@@ -215,13 +215,13 @@ func TestSingleOriginIndex(t *testing.T) {
 
 	if _, _, err := s.RecordEvent(t.Context(), "cli", nextExt(t), "task.edge_added", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return AddEdge(tx, taskTestNow, followUp.ID, originA.ID, "followUpTo", eventID)
+			return AddEdge(tx, taskTestNow, followUp.ID, originA.ID, "followUpTo", "manual", eventID)
 		}); err != nil {
 		t.Fatalf("first origin: %v", err)
 	}
 	_, _, err := s.RecordEvent(t.Context(), "cli", nextExt(t), "task.edge_added", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return AddEdge(tx, taskTestNow, followUp.ID, originB.ID, "followUpTo", eventID)
+			return AddEdge(tx, taskTestNow, followUp.ID, originB.ID, "followUpTo", "manual", eventID)
 		})
 	if !errors.Is(err, ErrEdgeExists) {
 		t.Fatalf("second origin error = %v, want ErrEdgeExists", err)
@@ -466,7 +466,7 @@ func TestChildProgress(t *testing.T) {
 	// A blocks edge into the container shares childOf's direction (to_task =
 	// container). It must not be counted: pins the e.type = 'childOf' predicate.
 	blocker := createTask(t, s, taskTestNow, defaultTaskInput())
-	if err := addEdge(t, s, container.ID, blocker.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, container.ID, blocker.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("blocks: %v", err)
 	}
 
@@ -1088,7 +1088,7 @@ func TestDecompose(t *testing.T) {
 	// split: the task on the other end of it must still resolve to the same
 	// id, in place, once the parent takes children.
 	blocker := createTask(t, s, taskTestNow, defaultTaskInput())
-	if err := addEdge(t, s, parent.ID, blocker.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, parent.ID, blocker.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("dependsOn edge out of parent: %v", err)
 	}
 
@@ -1147,7 +1147,7 @@ func TestDecompose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListEdges: %v", err)
 	}
-	wantBlock := Edge{FromTask: parent.ID, ToTask: blocker.ID, Type: "dependsOn"}
+	wantBlock := Edge{FromTask: parent.ID, ToTask: blocker.ID, Type: "buildDependsOn", Source: "manual"}
 	if !slices.Contains(outEdges, wantBlock) {
 		t.Fatalf("dependsOn edge out of %s did not survive decomposition: out=%v", parent.ID, outEdges)
 	}

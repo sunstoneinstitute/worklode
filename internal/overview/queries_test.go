@@ -1,8 +1,16 @@
 package overview
 
 import (
+	"fmt"
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/graphproj/graphtest"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
 
 func TestQueriesConfineLayersByGraphFamily(t *testing.T) {
@@ -34,5 +42,23 @@ func TestDeviationsAreConfinedToTheDeclaredFamily(t *testing.T) {
 	ack := acknowledgedQuery()
 	if !strings.Contains(ack, `FILTER(STRSTARTS(STR(?g), "https://worklode.io/ns/graph/declared/"))`) {
 		t.Errorf("acknowledged query does not confine the deviation graph:\n%s", ack)
+	}
+}
+
+// TestTaskRequiresQueryMatchesEveryKind: the graph store runs no reasoner, so
+// the query has to name both sub-properties beside the family (WL-REQ-1901).
+func TestTaskRequiresQueryMatchesEveryKind(t *testing.T) {
+	base := graphtest.Endpoint(t)
+	run := fmt.Sprintf("urn:wl1547:%d:%d", os.Getpid(), time.Now().UnixNano())
+	var ttl string
+	for _, typ := range ns.DependencyEdges {
+		ttl += fmt.Sprintf("<%s:a> <%s> <%s:%s> .\n", run, ns.Property("task_edges", typ), run, typ)
+	}
+	graphtest.PutGraph(t, base, run, []byte(ttl))
+	for _, typ := range ns.DependencyEdges {
+		want := map[string]string{"from": run + ":a", "to": run + ":" + typ}
+		if !slices.ContainsFunc(graphtest.Select(t, base, taskRequiresQuery), func(r map[string]string) bool { return maps.Equal(r, want) }) {
+			t.Errorf("no row for a %s triple", typ)
+		}
 	}
 }

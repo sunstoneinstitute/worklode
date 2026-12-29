@@ -594,7 +594,7 @@ func TestProjectProgressQueryFootprint(t *testing.T) {
 		walkTo(t, s, id, "merged")
 		landCommit(t, s, id, "acme/app", fmt.Sprintf("sha%04d", i))
 	}
-	if err := addEdge(t, s, taskIDs[0], taskIDs[4], "dependsOn"); err != nil {
+	if err := addEdge(t, s, taskIDs[0], taskIDs[4], "buildDependsOn"); err != nil {
 		t.Fatalf("addEdge: %v", err)
 	}
 	// taskIDs[4] is open and sits in the first plan, so nothing blocks it.
@@ -777,7 +777,7 @@ func TestProjectProgressStallReasons(t *testing.T) {
 	t0, t1 := ids[0], ids[1]
 
 	seedPRApproval(t, s, t0, 7, "ada")
-	if err := addEdge(t, s, t1, t0, "dependsOn"); err != nil {
+	if err := addEdge(t, s, t1, t0, "buildDependsOn"); err != nil {
 		t.Fatalf("addEdge: %v", err)
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE actors SET groups = '["leads"]' WHERE id = 'stig'`); err != nil {
@@ -917,7 +917,7 @@ func TestProjectProgressQueryCount(t *testing.T) {
 			seedPRApproval(t, s, minted[i].ID, pr, "ada")
 			seedApproval(t, s, "task", minted[i+1].ID, "stig", "")
 			seedDecision(t, s, minted[i+1].ID, "q")
-			if err := addEdge(t, s, minted[i+1].ID, minted[i].ID, "dependsOn"); err != nil {
+			if err := addEdge(t, s, minted[i+1].ID, minted[i].ID, "buildDependsOn"); err != nil {
 				t.Fatalf("addEdge: %v", err)
 			}
 		}

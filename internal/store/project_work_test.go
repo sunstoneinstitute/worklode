@@ -101,7 +101,7 @@ func TestListProjectWorkFacts(t *testing.T) {
 	if err := addEdge(t, s, child.ID, container.ID, "childOf"); err != nil {
 		t.Fatalf("childOf edge: %v", err)
 	}
-	if err := addEdge(t, s, container.ID, blocker.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, container.ID, blocker.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("blocks edge: %v", err)
 	}
 
@@ -248,7 +248,7 @@ func TestListProjectWorkFactsClosedBlockerDisappears(t *testing.T) {
 
 	dependent := createTask(t, s, taskTestNow, projectWorkTaskInput("project-a", "medium", "feature", "Dependent"))
 	blocker := createTask(t, s, taskTestNow, projectWorkTaskInput("project-a", "medium", "feature", "Blocker"))
-	if err := addEdge(t, s, dependent.ID, blocker.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, dependent.ID, blocker.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("blocks edge: %v", err)
 	}
 

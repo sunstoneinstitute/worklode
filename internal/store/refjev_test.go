@@ -75,7 +75,7 @@ func TestJevClassify(t *testing.T) {
 		t.Fatalf("pending lines = %q, want %q", got, want)
 	}
 	classify(b, "dependsOn", "references")
-	if got, want := classifiedRows(t, s, edges, "P1-1"), []string{"dependsOn P1-2 true", "dependsOn P1-3 true"}; !slices.Equal(got, want) {
+	if got, want := classifiedRows(t, s, edges, "P1-1"), []string{"buildDependsOn P1-2 true", "buildDependsOn P1-3 true"}; !slices.Equal(got, want) {
 		t.Errorf("after classify: got %q, want %q", got, want)
 	}
 	if b := pending(false); len(b.Refs) != 0 {
@@ -87,7 +87,7 @@ func TestJevClassify(t *testing.T) {
 		if _, err := tx.Exec(`UPDATE ref_classifications SET classifier_version = 0 WHERE classifier = 'jev'`); err != nil {
 			return err
 		}
-		return AddEdge(tx, s.Now(), "P1-1", "P1-4", "childOf", seedEvent(t, tx))
+		return AddEdge(tx, s.Now(), "P1-1", "P1-4", "childOf", "manual", seedEvent(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestJevClassify(t *testing.T) {
 		t.Errorf("pending without reclassify = %+v", b.Refs)
 	}
 	classify(pending(true), "followUpTo", "dependsOn")
-	if got, want := classifiedRows(t, s, edges, "P1-1"), []string{"childOf P1-4 false", "dependsOn P1-3 true", "dependsOn P1-4 true", "followUpTo P1-2 true"}; !slices.Equal(got, want) {
+	if got, want := classifiedRows(t, s, edges, "P1-1"), []string{"buildDependsOn P1-3 true", "buildDependsOn P1-4 true", "childOf P1-4 false", "followUpTo P1-2 true"}; !slices.Equal(got, want) {
 		t.Errorf("after reclassify: got %q, want %q", got, want)
 	}
 

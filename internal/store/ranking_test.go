@@ -20,13 +20,13 @@ func TestBlockingFanOutChainAndBranch(t *testing.T) {
 	c := createTask(t, s, taskTestNow, defaultTaskInput())
 	d := createTask(t, s, taskTestNow, defaultTaskInput())
 
-	if err := addEdge(t, s, b.ID, a.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, b.ID, a.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("AddEdge a blocks b: %v", err)
 	}
-	if err := addEdge(t, s, c.ID, b.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, c.ID, b.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("AddEdge b blocks c: %v", err)
 	}
-	if err := addEdge(t, s, d.ID, a.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, d.ID, a.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("AddEdge a blocks d: %v", err)
 	}
 
@@ -58,10 +58,10 @@ func TestBlockingFanOutCycleTerminates(t *testing.T) {
 	a := createTask(t, s, taskTestNow, defaultTaskInput())
 	b := createTask(t, s, taskTestNow, defaultTaskInput())
 
-	if err := addEdge(t, s, b.ID, a.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, b.ID, a.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("AddEdge a blocks b: %v", err)
 	}
-	insertEdgeRaw(t, s, a.ID, b.ID, "dependsOn")
+	insertEdgeRaw(t, s, a.ID, b.ID, "buildDependsOn")
 
 	got, err := s.BlockingFanOut(t.Context())
 	if err != nil {
@@ -83,16 +83,16 @@ func TestBlockingFanOutDiamond(t *testing.T) {
 	c := createTask(t, s, taskTestNow, defaultTaskInput())
 	d := createTask(t, s, taskTestNow, defaultTaskInput())
 
-	if err := addEdge(t, s, b.ID, a.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, b.ID, a.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("AddEdge a blocks b: %v", err)
 	}
-	if err := addEdge(t, s, c.ID, a.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, c.ID, a.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("AddEdge a blocks c: %v", err)
 	}
-	if err := addEdge(t, s, d.ID, b.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, d.ID, b.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("AddEdge b blocks d: %v", err)
 	}
-	if err := addEdge(t, s, d.ID, c.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, d.ID, c.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("AddEdge c blocks d: %v", err)
 	}
 
@@ -257,7 +257,7 @@ func openClaimNextStore(t *testing.T) *Store {
 	return s
 }
 
-// workedExampleFiller creates n draft filler tasks and adds a "dependsOn" edge
+// workedExampleFiller creates n draft filler tasks and adds a "buildDependsOn" edge
 // from each to task, giving task the desired blocking fan-out without
 // affecting task's own ready-set membership (a draft filler is never a
 // candidate, and blocking a filler does not block the blocker).
@@ -267,7 +267,7 @@ func workedExampleFiller(t *testing.T, s *Store, task *model.Task, n int) {
 		in := defaultTaskInput()
 		in.Draft = true
 		filler := createTask(t, s, claimNextTestNow, in)
-		if err := addEdge(t, s, filler.ID, task.ID, "dependsOn"); err != nil {
+		if err := addEdge(t, s, filler.ID, task.ID, "buildDependsOn"); err != nil {
 			t.Fatalf("addEdge filler for %s: %v", task.ID, err)
 		}
 	}
@@ -588,7 +588,7 @@ func TestClaimNextIgnoresFollowUpTo(t *testing.T) {
 
 	if _, _, err := s.RecordEvent(ctx, "cli", nextExt(t), "task.edge_added", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return AddEdge(tx, claimNextTestNow, followUp.ID, origin.ID, "followUpTo", eventID)
+			return AddEdge(tx, claimNextTestNow, followUp.ID, origin.ID, "followUpTo", "manual", eventID)
 		}); err != nil {
 		t.Fatalf("AddEdge followUpTo: %v", err)
 	}
@@ -622,7 +622,7 @@ func TestClaimNextIgnoresDuplicateOf(t *testing.T) {
 
 	if _, _, err := s.RecordEvent(ctx, "cli", nextExt(t), "task.edge_added", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return AddEdge(tx, claimNextTestNow, dupe.ID, canonical.ID, "duplicateOf", eventID)
+			return AddEdge(tx, claimNextTestNow, dupe.ID, canonical.ID, "duplicateOf", "manual", eventID)
 		}); err != nil {
 		t.Fatalf("AddEdge duplicateOf: %v", err)
 	}
@@ -838,7 +838,7 @@ func TestBlockingFanOutCountsOnlyOpenTasks(t *testing.T) {
 	b := createTask(t, s, taskTestNow, defaultTaskInput())
 	c := createTask(t, s, taskTestNow, defaultTaskInput())
 	for _, e := range [][2]string{{a.ID, b.ID}, {b.ID, c.ID}} {
-		if err := addEdge(t, s, e[1], e[0], "dependsOn"); err != nil {
+		if err := addEdge(t, s, e[1], e[0], "buildDependsOn"); err != nil {
 			t.Fatalf("AddEdge: %v", err)
 		}
 	}

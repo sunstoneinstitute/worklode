@@ -81,7 +81,7 @@ refused (WL-REQ-90).
 
 | Between | Types |
 |---|---|
-| task ↔ task | `childOf` (subtask), `dependsOn` (`blocks` read from the far end), `followUpTo` (spun out of), `duplicateOf` (same request, filed twice). `specDependsOn` and `buildDependsOn` are stored types that do not block yet (WL-REQ-1901): write `dependsOn` |
+| task ↔ task | `childOf` (subtask), `buildDependsOn` and `specDependsOn` (the two kinds of `dependsOn`, `blocks` read from the far end), `followUpTo` (spun out of), `duplicateOf` (same request, filed twice). A `dependsOn` row is one stored before the two kinds and blocks the same way (WL-REQ-1901) |
 | task → rule | `governedBy` (follows the newest version unless pinned) |
 | spec → rule | Arrangement: rule, version, position, depth and section anchor |
 | rule → rule | `refines`, `needs`, `constrains`, `conflictsWith`, `references`, `wasDerivedFrom`, `amends`, `supersedes` (new rule → old rule; `amendedBy`/`supersededBy` are read from the far end, never stored) |
@@ -93,7 +93,7 @@ Full table with direction and set-by command: `references/entities-and-edges.md`
 
 ## Rally
 
-A `rally` is a task kind that carries no work of its own. Its `dependsOn`
+A `rally` is a task kind that carries no work of its own. Its dependency
 edges name the tasks a person picked as the thing to finish now. Those tasks, plus
 everything they transitively wait on, sort first in `lode work next` — ahead
 of critical and priority, in both default and `--strict-focus` mode.

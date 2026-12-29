@@ -95,7 +95,7 @@ func TestReviewGuideRoutes(t *testing.T) {
 	decodeInto(t, doReq(t, h, "GET", "/api/v1/tasks/"+id, token, nil), &det)
 	var rt string
 	for _, e := range det.Edges.Out {
-		if e.Type == "dependsOn" {
+		if e.Type == "buildDependsOn" {
 			rt = e.To
 		}
 	}

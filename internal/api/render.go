@@ -17,6 +17,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
@@ -706,7 +707,8 @@ func cockpitProject(p model.CockpitProject) ui.CockpitProject {
 
 // taskView maps one task, its edges and its timeline into the task page's
 // view. The edge loops classify by type rather than by direction, so an
-// outgoing childOf names the parent while an incoming one names a child.
+// outgoing childOf names the parent while an incoming one names a child. A pair
+// joined by two dependency kinds is listed once.
 //
 // md may be nil, which renders every body afresh; see the mdcache field.
 func taskView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Task, project ui.CockpitProject, blocked bool, entries []model.TimelineEntry, out, in []store.Edge) ui.TaskView {
@@ -722,9 +724,10 @@ func taskView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Task, proj
 		Timeline: timelineRows(entries),
 	}
 	for _, e := range out {
-		switch e.Type {
-		case "dependsOn":
+		if ns.IsDependency(e.Type) && !slices.Contains(view.BlockedBy, e.ToTask) {
 			view.BlockedBy = append(view.BlockedBy, e.ToTask)
+		}
+		switch e.Type {
 		case "childOf":
 			view.Parent = e.ToTask
 		case "followUpTo":
@@ -734,9 +737,10 @@ func taskView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Task, proj
 		}
 	}
 	for _, e := range in {
-		switch e.Type {
-		case "dependsOn":
+		if ns.IsDependency(e.Type) && !slices.Contains(view.Blocks, e.FromTask) {
 			view.Blocks = append(view.Blocks, e.FromTask)
+		}
+		switch e.Type {
 		case "childOf":
 			view.Children = append(view.Children, e.FromTask)
 		case "followUpTo":

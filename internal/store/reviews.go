@@ -74,7 +74,7 @@ var gitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // The task must be in_progress, in_review, or ready with in.AllowReady; the
 // first and last move it to in_review. The roster is task_reviewers, set to
 // the creator (a human) or the project lead first when empty (WL-REQ-1779).
-// Each reviewer gets a review task the reviewed task dependsOn.
+// Each reviewer gets a review task the reviewed task buildDependsOn.
 func openTaskReview(tx *sql.Tx, now time.Time, in model.OpenReviewInput, actorID string, eventID int64) (*model.Review, error) {
 	if !gitSHA.MatchString(in.BaseRef) {
 		return nil, fmt.Errorf("base_ref must be a 40-hex git sha, got %q: %w", in.BaseRef, ErrInvalidInput)
@@ -173,7 +173,7 @@ func openTaskReview(tx *sql.Tx, now time.Time, in model.OpenReviewInput, actorID
 			map[string]string{"field": "assignee", "old": "", "new": r}); err != nil {
 			return nil, err
 		}
-		if err := AddEdge(tx, ts, in.Task, rt.ID, "dependsOn", eventID); err != nil {
+		if err := AddEdge(tx, ts, in.Task, rt.ID, "buildDependsOn", "manual", eventID); err != nil {
 			return nil, err
 		}
 	}

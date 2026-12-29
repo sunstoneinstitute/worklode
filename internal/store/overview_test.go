@@ -50,7 +50,7 @@ func TestAllDependsOnEdges(t *testing.T) {
 	a := createTask(t, s, taskTestNow, defaultTaskInput())
 	b := createTask(t, s, taskTestNow, defaultTaskInput())
 
-	if err := addEdge(t, s, b.ID, a.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, b.ID, a.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("addEdge blocks: %v", err)
 	}
 	if err := addEdge(t, s, b.ID, a.ID, "childOf"); err != nil {
@@ -61,8 +61,8 @@ func TestAllDependsOnEdges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AllDependsOnEdges: %v", err)
 	}
-	if len(edges) != 1 || edges[0].FromTask != b.ID || edges[0].ToTask != a.ID || edges[0].Type != "dependsOn" {
-		t.Fatalf("AllDependsOnEdges = %+v; want exactly %s dependsOn %s", edges, b.ID, a.ID)
+	if len(edges) != 1 || edges[0].FromTask != b.ID || edges[0].ToTask != a.ID || edges[0].Type != "buildDependsOn" || edges[0].Source != "manual" {
+		t.Fatalf("AllDependsOnEdges = %+v; want exactly %s buildDependsOn %s", edges, b.ID, a.ID)
 	}
 }
 
@@ -79,7 +79,7 @@ func TestAllDependsOnEdgesExcludesDeletedEndpoints(t *testing.T) {
 	c := createTask(t, s, taskTestNow, defaultTaskInput())
 
 	for _, e := range [][2]string{{a.ID, b.ID}, {b.ID, c.ID}} {
-		if err := addEdge(t, s, e[1], e[0], "dependsOn"); err != nil {
+		if err := addEdge(t, s, e[1], e[0], "buildDependsOn"); err != nil {
 			t.Fatalf("addEdge blocks %s->%s: %v", e[0], e[1], err)
 		}
 	}
@@ -118,7 +118,7 @@ func TestFrontierMirrorsClaimNextOrder(t *testing.T) {
 
 	// Give low a blocking fan-out so the fan-out map has something to assert on.
 	filler := createTask(t, s, claimNextTestNow, defaultTaskInput())
-	if err := addEdge(t, s, filler.ID, low.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, filler.ID, low.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("addEdge: %v", err)
 	}
 

@@ -15,8 +15,8 @@ import (
 
 // BlockingFanOut returns, for every task that blocks at least one other task,
 // the transitive count of distinct OPEN tasks that depend on it over
-// 'dependsOn' edges. A task absent from the returned map has fan-out 0. The
-// closure itself walks every live 'dependsOn' edge — a closed intermediate does not cut
+// dependency edges. A task absent from the returned map has fan-out 0. The
+// closure itself walks every live dependency edge — a closed intermediate does not cut
 // an open dependent off from its root — but the count keeps only open tasks
 // (the taskClosed predicate, per-repo done_state and all): WL-SPEC-82's
 // closed-task rule (WL-354). "How much work t unblocks when done" is about
@@ -33,10 +33,10 @@ func (s *Store) BlockingFanOut(ctx context.Context) (map[string]int, error) {
 		    SELECT e.to_task, e.from_task FROM task_edges e
 		      JOIN tasks f ON f.id = e.from_task AND f.deleted_at IS NULL
 		      JOIN tasks b ON b.id = e.to_task   AND b.deleted_at IS NULL
-		     WHERE e.type = 'dependsOn'
+		     WHERE e.type IN `+dependencyTypes+`
 		  UNION
 		    SELECT c.root, e.from_task
-		    FROM closure c JOIN task_edges e ON e.to_task = c.task AND e.type = 'dependsOn'
+		    FROM closure c JOIN task_edges e ON e.to_task = c.task AND e.type IN `+dependencyTypes+`
 		      JOIN tasks f ON f.id = e.from_task AND f.deleted_at IS NULL
 		)
 		SELECT c.root, COUNT(DISTINCT c.task)
@@ -66,7 +66,7 @@ func (s *Store) BlockingFanOut(ctx context.Context) (map[string]int, error) {
 
 // readyCandidates returns every task eligible for pickup: state ready, no
 // childOf children, neither a decision nor a rally, not
-// needs_decomposition, not human_only, unleased, without a 'dependsOn' edge
+// needs_decomposition, not human_only, unleased, without a dependency edge
 // to a task not in a closed state, and not held by a plan-to-plan ordering edge
 // (planBlockedCondition, WL-REQ-172). An empty projectID matches every
 // project; kind is a comma-separated list of kinds and matches every kind

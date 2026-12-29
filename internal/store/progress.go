@@ -549,7 +549,7 @@ func (s *Store) progressPositions(ctx context.Context, projectID, subject string
 		return err
 	}
 	// A plan-level hold is PlanBlocked, read per plan; BlockedBy names only
-	// the open task a 'dependsOn' edge waits on.
+	// the open task a dependency edge waits on.
 	blockers := map[string]string{}
 	err = s.eachOpenBlocker(ctx, "", openIDs, false, func(depID string, ref TaskRef) {
 		if cur, ok := blockers[depID]; !ok || model.CompareTaskIDs(ref.ID, cur) < 0 {
@@ -694,9 +694,9 @@ func (s *Store) progressRally(ctx context.Context, projectID string) (*model.Ral
 func (s *Store) rallyLandedCount(ctx context.Context, rallyID string) (int, error) {
 	var landed int
 	if err := s.db.QueryRowContext(ctx, `
-SELECT count(*) FROM task_edges e
+SELECT count(DISTINCT e.to_task) FROM task_edges e
   JOIN tasks f ON f.id = e.to_task AND f.deleted_at IS NULL
- WHERE e.from_task = $1 AND e.type = 'dependsOn'
+ WHERE e.from_task = $1 AND e.type IN `+dependencyTypes+`
    AND f.state IN (`+deliveredRankStates+`)`, rallyID).Scan(&landed); err != nil {
 		return 0, fmt.Errorf("rally landed count for %s: %w", rallyID, err)
 	}
@@ -741,7 +741,7 @@ WITH members AS (
   SELECT f.plan_doc, f.about_doc
     FROM task_edges e
     JOIN tasks f ON f.id = e.to_task AND f.deleted_at IS NULL
-   WHERE e.from_task = $1 AND e.type = 'dependsOn'
+   WHERE e.from_task = $1 AND e.type IN `+dependencyTypes+`
 ), plans AS (
   SELECT plan_doc AS doc FROM members WHERE plan_doc IS NOT NULL
   UNION
@@ -934,7 +934,7 @@ type progressRefRallyInfo struct {
 }
 
 // progressRefRallies resolves, for each task, the rally it is either a
-// member of or itself is: one query joining each task to a 'dependsOn' edge
+// member of or itself is: one query joining each task to a dependency edge
 // that ends at it (its membership, if any) and then to whichever of the task
 // itself or that edge's source is a live rally row — a task that is neither drops out of
 // the join. The bands are then built per distinct rally found, a count
@@ -948,7 +948,7 @@ func (s *Store) progressRefRallies(ctx context.Context, taskIDs []string) (map[s
 	rows, err := s.db.QueryContext(ctx, `
 SELECT t.id, r.id, r.title, r.state
   FROM tasks t
-  LEFT JOIN task_edges e ON e.to_task = t.id AND e.type = 'dependsOn'
+  LEFT JOIN task_edges e ON e.to_task = t.id AND e.type IN `+dependencyTypes+`
   JOIN tasks r ON r.id = CASE WHEN t.kind = 'rally' THEN t.id ELSE e.from_task END
               AND r.kind = 'rally' AND r.deleted_at IS NULL
  WHERE t.id = ANY($1) AND t.deleted_at IS NULL`, taskIDs)
