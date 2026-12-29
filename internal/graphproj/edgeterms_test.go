@@ -40,12 +40,17 @@ func TestEveryEdgeTermProjects(t *testing.T) {
 			t.Errorf("%s.%s: no probe for table %s; add its projection to graphproj and a probe to this test", term.Table, term.Type, term.Table)
 			continue
 		}
+		want := term.Property
+		if term.Table == "task_edges" && term.Type == "dependsOn" {
+			// The family is never emitted (WL-REQ-1901).
+			want = ns.Property("task_edges", "buildDependsOn")
+		}
 		found := false
 		for _, tr := range triples {
-			found = found || tr.P == term.Property
+			found = found || tr.P == want
 		}
 		if !found {
-			t.Errorf("%s.%s: no triple with predicate %s", term.Table, term.Type, term.Property)
+			t.Errorf("%s.%s: no triple with predicate %s", term.Table, term.Type, want)
 		}
 	}
 }
