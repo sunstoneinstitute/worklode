@@ -642,9 +642,38 @@ func TestMergeHeldBy(t *testing.T) {
 	}
 }
 
-// TestRallyDeployEdgeIsNotMembership: rally membership matches the ranking,
-// which follows blocking edges only, so a deployDependsOn edge adds no member
-// and does not stop the task from being added.
+// TestRallyFollowsDeployEdges: a rally waits for the task holding the merge of
+// one of its members, and for what blocks that task (WL-REQ-1901).
+func TestRallyFollowsDeployEdges(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	rally := createTask(t, s, taskTestNow, rallyInput())
+	member := createTask(t, s, taskTestNow, defaultTaskInput())
+	holder := createTask(t, s, taskTestNow, defaultTaskInput())
+	blocker := createTask(t, s, taskTestNow, defaultTaskInput())
+	for _, e := range [][3]string{
+		{rally.ID, member.ID, "buildDependsOn"},
+		{member.ID, holder.ID, "deployDependsOn"},
+		{holder.ID, blocker.ID, "buildDependsOn"},
+	} {
+		if err := addEdge(t, s, e[0], e[1], e[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when string, want map[string]bool) {
+		t.Helper()
+		if got, err := s.rallyMembers(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: rallyMembers = %v, %v, want %v", when, got, err, want)
+		}
+	}
+	check("open", map[string]bool{member.ID: true, holder.ID: true, blocker.ID: true})
+	walkTo(t, s, holder.ID, "abandoned")
+	check("holder abandoned", map[string]bool{member.ID: true})
+}
+
+// TestRallyDeployEdgeIsNotMembership: a rally has nothing to merge, so a
+// deployDependsOn edge from the rally itself adds no member and does not stop
+// the task from being added.
 func TestRallyDeployEdgeIsNotMembership(t *testing.T) {
 	t.Parallel()
 	s := openTaskStore(t)

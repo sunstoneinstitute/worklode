@@ -94,7 +94,9 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 				n.NeededBy[i] = by + " (" + strings.Join(k, ", ") + ")"
 			}
 		}
-		if !blocked[id] {
+		// A merged task can still hold a merge until it is deployed, but there is
+		// nothing left in it to start.
+		if _, merged := model.DeliveryRanks[n.State]; !blocked[id] && !merged {
 			v.Candidates = append(v.Candidates, id)
 		}
 		n.State = model.DisplayState(n.State, blocked[id])

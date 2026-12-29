@@ -110,9 +110,12 @@ func (s *Store) RallyMemberCount(ctx context.Context, rallyID string) (int, erro
 // ranking pass, so it takes no project filter — the ready set it feeds may
 // span projects.
 //
-// The relation walked is blockerRelation, the one `lode task blockers` reports
-// and openBlockers gates claims on, so rally membership and the blocker view
-// cannot disagree about what blocks what — including about what "open" means.
+// The relation walked is blockerRelation, the one `lode task blockers` reports,
+// so rally membership and the blocker view cannot disagree. It includes the
+// unsatisfied deployDependsOn edges, which no claim is gated on: a member cannot
+// merge before the task its merge waits for, so the rally waits for that task
+// too. A deployDependsOn edge from the rally itself adds nothing, because a
+// rally has nothing to merge (deployHolds, WL-REQ-1901).
 // Recursion is UNION over one column, so a dependency cycle written before
 // AddEdge refused cycles stops at its repeat.
 func (s *Store) rallyMembers(ctx context.Context) (map[string]bool, error) {

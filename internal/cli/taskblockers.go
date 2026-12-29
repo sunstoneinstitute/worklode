@@ -52,21 +52,26 @@ func BlockerForestRender(w io.Writer, f model.BlockerForest) {
 // A node the server marked Cycle is printed and not expanded: its blockers
 // are the ones already above it on the same branch. A blocker joined by two
 // edges has a line each and is expanded under the last. A deployDependsOn edge
-// is marked as holding the merge, and a root held by nothing else is not called
-// blocked (WL-REQ-1901).
+// is marked as holding the merge, and when the root has no other edge the heading
+// says so. Its plans, if any, are what block it (WL-REQ-1901).
 func BlockerTreeRender(w io.Writer, t model.BlockerTree) {
 	if len(t.Blockers) == 0 && len(t.BlockingPlans) == 0 {
 		fmt.Fprintf(w, "nothing is blocking %s\n", t.Root)
 		return
 	}
-	blocked := len(t.BlockingPlans) > 0 || slices.ContainsFunc(t.Blockers, func(n model.BlockerNode) bool {
+	blocked := slices.ContainsFunc(t.Blockers, func(n model.BlockerNode) bool {
 		return n.Via == t.Root && n.Kind != "deployDependsOn"
 	})
+	plansHeading := "and by plans:"
 	switch {
-	case !blocked:
-		fmt.Fprintf(w, "%s is not blocked, but its merge is held by:\n", t.Root)
-	case len(t.Blockers) > 0:
+	case len(t.Blockers) == 0:
+	case blocked:
 		fmt.Fprintf(w, "%s is blocked by:\n", t.Root)
+	case len(t.BlockingPlans) > 0:
+		fmt.Fprintf(w, "the merge of %s is held by:\n", t.Root)
+		plansHeading = "and it is blocked by plans:"
+	default:
+		fmt.Fprintf(w, "%s is not blocked, but its merge is held by:\n", t.Root)
 	}
 
 	children := map[string][]model.BlockerNode{}
@@ -94,7 +99,7 @@ func BlockerTreeRender(w io.Writer, t model.BlockerTree) {
 	walk(t.Root, 0)
 
 	if len(t.BlockingPlans) > 0 {
-		fmt.Fprintln(w, "and by plans:")
+		fmt.Fprintln(w, plansHeading)
 		for _, p := range t.BlockingPlans {
 			fmt.Fprintf(w, "  %s  %s  (%s)\n", cmp.Or(p.Ref, p.Slug), p.Title, p.Status)
 		}

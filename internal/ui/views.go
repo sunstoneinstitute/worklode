@@ -319,7 +319,7 @@ type Prerequisites struct {
 	// ones the task depends on with no task in between.
 	Remaining int
 	Direct    int
-	// Candidates is the dependency frontier: prerequisites with no open
+	// Candidates is the dependency frontier: unmerged prerequisites with no open
 	// prerequisite that blocks them. A plan gate or a lease can still hold one,
 	// so the page never calls them claimable.
 	Candidates []string
