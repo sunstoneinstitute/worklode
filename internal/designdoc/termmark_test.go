@@ -20,6 +20,8 @@ func TestTermMarks(t *testing.T) {
 		{"escaped, link text and empty", `\[[Task]] [[Task]](/x) [[]] [[ ]] [[Task|]] [[Task| ]]`, nil},
 		{"escaped closing bracket", `[[Task|\]] [[Task|tasks\]] [[Task\]]`, nil},
 		{"escape in the shown text", `[[Task|\*tasks\*x]]`, []TermMark{{Term: "Task", Text: `\*tasks\*x`}}},
+		{"escape in the term", `[[done\_state]] [[\*b\*|x]] | [[\*c\|y]] |`, []TermMark{{Term: "done_state", Text: "done_state"}, {Term: "*b*", Text: "x"}, {Term: "*c", Text: "y"}}},
+		{"other backslashes in the term", `[[a\b]] [[a\\*b]] [[a\:b]]`, nil},
 		{"one line only", "[[Edge\nAgent]]", nil},
 	} {
 		got := TermMarks(tc.body)
