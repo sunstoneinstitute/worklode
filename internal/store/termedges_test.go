@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -95,6 +96,22 @@ func TestTermEdgesFollowTheText(t *testing.T) {
 	if add, rm := testutil.ToFloat64(reg.ruleTermEdges.WithLabelValues("add")), testutil.ToFloat64(reg.ruleTermEdges.WithLabelValues("remove")); add != 2 || rm != 2 {
 		t.Errorf("worklode_rule_term_edges_total add=%v remove=%v, want 2 and 2", add, rm)
 	}
+}
+
+// TestTermEdgesFromAnEscapedTerm: a backslash escape in a mark's term is only
+// its spelling (WL-REQ-1640, WL-REQ-1871). A write stores `[[done\_state]]`
+// without the escape, and keeps the one in `[[A\*]]` beside other escapes.
+func TestTermEdgesFromAnEscapedTerm(t *testing.T) {
+	s := openMarkStore(t)
+	state := addRule(t, s, "p1", "definition", "done_state", "Text.")
+	r := addRule(t, s, "p1", "requirement", "R", `Set [[done\_state]].`)
+	wantDeps(t, s, `[[done\_state]]`, r, state.Ref+" derived")
+	star := addRule(t, s, "p1", "definition", "A*", "Text.")
+	reviseText(t, s, r, "R", `Run [[A\*]], \*not\* B.`)
+	if got, err := s.GetRule(context.Background(), r.ProjectKey, r.Number); err != nil || strings.TrimSpace(string(got.Body)) != `Run [[A\*]], \*not\* B.` {
+		t.Fatalf("stored %q, %v", got.Body, err)
+	}
+	wantDeps(t, s, `[[A\*]]`, r, star.Ref+" derived")
 }
 
 // TestTermEdgesFromSpecText: the rules a spec write creates or edits get

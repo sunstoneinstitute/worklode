@@ -32,7 +32,7 @@
 // package-level values shared by every concurrent render.
 //
 // A term mark ([[Task]], [[Task|tasks]]) links its shown text to the term's
-// page, /projects/<HOME>/term/<slug> (WL-REQ-1640).
+// page, /projects/<HOME>/term/<slug> (WL-REQ-1640; see termmark.go).
 //
 // The transformer runs post-parse, skipping links, autolinks, images and
 // code spans, so a reference inside a code fence or an explicit link is left
@@ -202,6 +202,8 @@ func (docRefLinker) Transform(doc *gast.Document, reader text.Reader, pc parser.
 		keys, _ = pc.Get(projectKeysKey).(ProjectKeys)
 	}
 	source := reader.Source()
+	// Marks first: a reference in a mark's shown text is part of its link.
+	linkTermMarks(doc, source, keys.home)
 	// Collect the runs first, mutate after: replacing nodes mid-walk would
 	// strand the walker on removed nodes' sibling pointers.
 	var runs [][]*gast.Text
@@ -254,12 +256,10 @@ func textRuns(parent gast.Node, source []byte) [][]*gast.Text {
 }
 
 // refMatch is one located reference in a run's byte span: its offsets within
-// the span and the href it links to. A term mark shows only part of itself;
-// shown is nil for a reference that shows whole.
+// the span and the href it links to.
 type refMatch struct {
 	start, end int
 	href       string
-	shown      *[2]int
 }
 
 // trimDot drops a sentence-final dot from a match end: the section grammar
@@ -296,19 +296,12 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 		}
 		return false
 	}
-	// A term mark links to the term's page in the home project (WL-REQ-1640).
-	// Without a home there is no page to name, and the mark stays text.
-	if keys.home != "" {
-		for _, m := range designdoc.FindTermMarks(string(value)) {
-			out = append(out, refMatch{m.Start, m.End, "/projects/" + keys.home + "/term/" + designdoc.TermSlug(m.Term), &[2]int{m.TextStart, m.TextEnd}})
-		}
-	}
 	for _, loc := range shorthandRef.FindAllIndex(value, -1) {
 		if taken(loc[0], loc[1]) {
 			continue
 		}
 		end := trimDot(value, loc[1])
-		out = append(out, refMatch{loc[0], end, "/" + string(value[loc[0]:end]), nil})
+		out = append(out, refMatch{loc[0], end, "/" + string(value[loc[0]:end])})
 	}
 	for _, loc := range ruleRefRe.FindAllIndex(value, -1) {
 		if taken(loc[0], loc[1]) {
@@ -319,13 +312,13 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 		if anchor, ok := keys.inPage[ref]; ok && anchor != self {
 			href = "#" + anchor
 		}
-		out = append(out, refMatch{loc[0], loc[1], href, nil})
+		out = append(out, refMatch{loc[0], loc[1], href})
 	}
 	for _, loc := range entityRef.FindAllIndex(value, -1) {
 		if taken(loc[0], loc[1]) {
 			continue
 		}
-		out = append(out, refMatch{loc[0], loc[1], "/" + string(value[loc[0]:loc[1]]), nil})
+		out = append(out, refMatch{loc[0], loc[1], "/" + string(value[loc[0]:loc[1]])})
 	}
 	// A bare number names a spec on the home project's sequence (WL-723), so
 	// "spec 042" links to /<HOME>-SPEC-42, its section riding as the fragment.
@@ -339,7 +332,7 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 			end = trimDot(value, end)
 			href += "#sec-" + string(value[secStart:min(secEnd, end)])
 		}
-		return refMatch{loc[0], end, href, nil}
+		return refMatch{loc[0], end, href}
 	}
 	for _, loc := range keywordRef.FindAllSubmatchIndex(value, -1) {
 		if keys.home == "" || taken(loc[0], loc[1]) {
@@ -362,7 +355,7 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 		if taken(loc[0], loc[1]) {
 			continue
 		}
-		out = append(out, refMatch{loc[0], loc[1], taskRefPrefix + string(value[loc[0]:loc[1]]), nil})
+		out = append(out, refMatch{loc[0], loc[1], taskRefPrefix + string(value[loc[0]:loc[1]])})
 	}
 	for i := 1; i < len(out); i++ {
 		for j := i; j > 0 && out[j].start < out[j-1].start; j-- {
@@ -403,14 +396,9 @@ func linkifyRun(run []*gast.Text, source []byte, keys ProjectKeys) {
 		}
 		link := gast.NewLink()
 		link.Destination = []byte(m.href)
-		show := [2]int{m.start, m.end}
-		if m.shown != nil {
-			show = *m.shown
-		} else {
-			// ref-link keeps the ref on one line: a break at its hyphen splits it.
-			link.SetAttributeString("class", []byte("ref-link"))
-		}
-		link.AppendChild(link, gast.NewTextSegment(text.NewSegment(start+show[0], start+show[1])))
+		// ref-link keeps the ref on one line: a break at its hyphen splits it.
+		link.SetAttributeString("class", []byte("ref-link"))
+		link.AppendChild(link, gast.NewTextSegment(text.NewSegment(start+m.start, start+m.end)))
 		insert(link)
 		pos = m.end
 	}

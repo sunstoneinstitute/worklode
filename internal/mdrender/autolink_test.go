@@ -3,6 +3,7 @@ package mdrender
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestDocRefAutolink covers WL-301: the three reference spellings link to
@@ -80,6 +81,22 @@ func TestTermMarkLink(t *testing.T) {
 		{"table cell", home, "| a |\n|---|\n| [[Task\\|tasks]] |", link("task", "tasks")},
 		{"code span", home, "`[[Task]]`", "<code>[[Task]]</code>"},
 		{"fence", home, "```\n[[Task]]\n```", "[[Task]]"},
+		{"styled shown text", home, "A [[Task|**tasks**]].", link("task", "<strong>tasks</strong>") + "."},
+		{"partly styled", home, "[[Task|open *bold ~~x~~* tasks]]", link("task", "open <em>bold <del>x</del></em> tasks")},
+		{"in emphasis", home, "**a [[Task|*tasks*]] b**", "<strong>a <a " + link("task", "<em>tasks</em>") + " b</strong>"},
+		{"emphasis that ends in the mark", home, "**a [[Task|tasks** x]] b", "<strong>a <a " + link("task", "tasks") + "</strong><a " + link("task", " x") + " b"},
+		{"emphasis that starts in the mark", home, "[[Task|x **tasks]] b** c", link("task", "x ") + "<strong><a " + link("task", "tasks") + " b</strong> c"},
+		{"two marks and a ref", home, "[[Task|*t*]], [[Plan|*p*]] WL-REQ-2\nb", link("plan", "<em>p</em>") + " <a class=\"ref-link\" href=\"/rules/WL-REQ-2\" rel=\"nofollow\">WL-REQ-2</a>\nb"},
+		{"break after a mark", home, "[[Task|*t*]]\nb", link("task", "<em>t</em>") + "\nb"},
+		{"styled in a table cell", home, "| a |\n|---|\n| [[Task\\|*open* tasks]] |", link("task", "<em>open</em> tasks")},
+		{"ref in the shown text", home, "[[Task|*WL-REQ-2*]]", link("task", "<em>WL-REQ-2</em>")},
+		{"emoji in the shown text", home, "[[Task|:tada: tasks]]", link("task", "🎉 tasks")},
+		{"escaped term", home, `[[done\_state]]`, link("done-state", "done_state")},
+		{"styled term", home, "[[**Task**]]", "[[<strong>Task</strong>]]"},
+		{"code in the shown text", home, "[[Task|`tasks`]]", "[[Task|<code>tasks</code>]]"},
+		{"no shown text but markup", home, "[[Task|**]]**", "[[Task|<strong>]]</strong>"},
+		{"escaped mark", home, `\[[Task|*tasks*]]`, "[[Task|<em>tasks</em>]]"},
+		{"in link text", home, "[a [[Task|*t*]]](/x)", ">a [[Task|<em>t</em>]]</a>"},
 		{"no home project", ProjectKeys{}, "[[Task|tasks]]", "[[Task|tasks]]"},
 	} {
 		for _, got := range []string{string(Body(tc.keys, tc.in)), string(DocBody(tc.keys, tc.in))} {
@@ -87,6 +104,23 @@ func TestTermMarkLink(t *testing.T) {
 				t.Errorf("%s: %q rendered %q, want it to hold %q", tc.name, tc.in, got, tc.want)
 			}
 		}
+	}
+}
+
+// TestTermMarksOnALongLine: linking takes time in proportion to the line.
+// Reading the whole line for each mark takes far longer than the limit.
+func TestTermMarksOnALongLine(t *testing.T) {
+	const marks = 40000 // more than DocBody's output cap lets through
+	var out strings.Builder
+	start := time.Now()
+	if err := mdDoc.Convert([]byte(strings.Repeat("[[a]] ", marks)), &out, withProjectKeys(ProjectKeys{}.For("WL"))); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out.String(), `/term/a"`); n != marks {
+		t.Errorf("%d links, want %d", n, marks)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("%d marks took %v", marks, d)
 	}
 }
 

@@ -49,6 +49,37 @@ test("code, link text and children", () => {
   ])
 })
 
+test("a mark with styled shown text links it, styles kept", () => {
+  const bold = { bold: true }
+  expect(linkTerms([paragraph(run("a [[Task|open "), run("tasks", 16, bold), run(" x]] b", 23))], "p1")).toEqual([
+    paragraph(run("a "), link("task", run("open ", 9), run("tasks", 16, bold), run(" x", 23)), run(" b", 27)),
+  ])
+  // The style starts or ends beside the mark, or inside it
+  expect(linkTerms([paragraph(run("[[Task]]"), run("(b)", 10, bold))], "p1")).toEqual([paragraph(link("task", run("Task", 2)), run("(b)", 10, bold))])
+  expect(linkTerms([paragraph(run("[[Task|x ", 2, bold), run("tasks]]", 13))], "p1")).toEqual([
+    paragraph(link("task", run("x ", 9, bold), run("tasks", 13))),
+  ])
+})
+
+// Reading the whole line for each mark takes far longer than the limit
+test("a long line of marks links in proportion to its length", { timeout: 5000 }, () => {
+  const mark = [run("[[a|"), run("b", 0, { bold: true }), run("]] ")]
+  const [got] = linkTerms([paragraph(...Array.from({ length: 20000 }, () => mark).flat())], "p1")
+  expect((got.content as Run[]).filter((r) => r.type === "link")).toHaveLength(20000)
+})
+
+test("styles in the term or between the brackets make no link", () => {
+  const bold = { bold: true }
+  for (const block of [
+    paragraph(run("[["), run("Task", 4, bold), run("]]", 10)),
+    paragraph(run("[[Ta"), run("sk|tasks]]", 6, bold)),
+    paragraph(run("[[Task]"), run("]", 9, bold)),
+    paragraph(run("[[Task|"), run("tasks", 8, { code: true }), run("]]", 14)),
+    paragraph(run("[[Task|"), run("]]", 9, bold)),
+  ])
+    expect(linkTerms([block], "p1")).toEqual([block])
+})
+
 test("a backslash before a mark keeps it literal", () => {
   const literal = paragraph(run("\\[[Task]] and \\[\\[Task|tasks]] and [[Task|tasks\\]]"))
   expect(linkTerms([literal], "p1")).toEqual([literal])
