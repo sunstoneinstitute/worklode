@@ -218,13 +218,18 @@ func breaks(line, indent string) string {
 // that runs on longer is opened first, so it closes last. Consecutive code
 // runs are one code span split at an escape. In a table cell an unescaped
 // pipe is escaped: the table parser drops the backslash inside a code span.
-// With esc, text is backslash-escaped; lineStart says runs open a line.
-func writeInline(runs []model.InlineContent, cell, esc, lineStart bool) string {
+// With esc, text is backslash-escaped; lineStart says runs open a line, and
+// inLink that they are a link's text.
+func writeInline(runs []model.InlineContent, cell, esc, lineStart, inLink bool) string {
 	runs = mergeText(runs)
 	var b strings.Builder
 	var open []string
-	closeTo := func(keep map[string]bool) {
-		for len(open) > 0 && !keepAll(open, keep) {
+	keep := make([]map[int]bool, len(runs))
+	if esc {
+		keep = markBrackets(runs, inLink)
+	}
+	closeTo := func(styles map[string]bool) {
+		for len(open) > 0 && !keepAll(open, styles) {
 			b.WriteString(delim[open[len(open)-1]])
 			open = open[:len(open)-1]
 		}
@@ -257,7 +262,7 @@ func writeInline(runs []model.InlineContent, cell, esc, lineStart bool) string {
 			text = strings.ReplaceAll(text, "\n", " ")
 		}
 		if esc && !r.Styles["code"] {
-			text = escapeText(text, lineStart && i == 0)
+			text = escapeText(text, lineStart && i == 0, keep[i])
 		}
 		if cell {
 			text = strings.ReplaceAll(escapePipes(text), "\n", "<br>")
@@ -311,7 +316,7 @@ func lasts(runs []model.InlineContent, s string) int {
 }
 
 func writeLink(l model.InlineContent, cell, esc bool) string {
-	text := writeInline(l.Content, cell, esc, false)
+	text := writeInline(l.Content, cell, esc, false, true)
 	if len(l.Content) == 1 && len(l.Content[0].Styles) == 0 {
 		if t := l.Content[0].Text; t == l.Href || "mailto:"+t == l.Href {
 			return "<" + t + ">"

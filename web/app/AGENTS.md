@@ -236,7 +236,9 @@ under the lock of the form's `lockKind` (WL-REQ-1892).
 
 `src/editor/BodyEditor.tsx` edits a body as BlockNote
 blocks and `BodyView.tsx` shows it read-only, with term marks (`[[Task|tasks]]`)
-as links to the project's term pages (`term-marks.ts`, WL-REQ-1640). `useBodyLock`
+as links to the project's term pages (`term-marks.ts`, WL-REQ-1640). Typing
+a mark marks the term. A backslash before a bracket (`\[[Task]]`) keeps it
+literal and stays visible in the editor. `useBodyLock`
 (`src/editor/use-body-lock.ts`) takes the lock, checks in, and reports a lost
 lock, which `LockedDialog.tsx` explains (WL-REQ-1868). Saves send
 `if_body_sha256` and `lock_session`; a 409 carries the stored text as

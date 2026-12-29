@@ -21,13 +21,47 @@ import (
 func inline(src []byte, n ast.Node) []model.InlineContent {
 	c := inlineConv{src: src}
 	c.walk(n, nil)
-	return c.out
+	return c.runs()
 }
 
 type inlineConv struct {
 	src []byte
 	out []model.InlineContent
 	end int // source offset just past the last run, for finding a shortcode
+	// Offsets of the backslashes before a bracket, still in out: runs drops them.
+	brackets map[int]bool
+}
+
+// runs is c.out without its bracket escapes, except those that keep the text
+// from being a term mark (markBrackets).
+func (c *inlineConv) runs() []model.InlineContent {
+	if len(c.brackets) == 0 {
+		return c.out
+	}
+	keep := markBrackets(c.out, false)
+	var out []model.InlineContent
+	for i, r := range c.out {
+		from := 0
+		add := func(to int) {
+			if to > from {
+				part := r
+				part.Text, part.Offset = r.Text[from:to], r.Offset+from
+				out = append(out, part)
+			}
+		}
+		if r.Type == "link" {
+			out = append(out, r)
+			continue
+		}
+		for j := range len(r.Text) {
+			if r.Text[j] == '\\' && c.brackets[r.Offset+j] && !keep[i][j] {
+				add(j)
+				from = j + 1
+			}
+		}
+		add(len(r.Text))
+	}
+	return out
 }
 
 func (c *inlineConv) walk(n ast.Node, styles map[string]bool) {
@@ -82,11 +116,19 @@ func (c *inlineConv) walk(n ast.Node, styles map[string]bool) {
 func (c *inlineConv) source(t string, at int, styles map[string]bool) {
 	from := 0
 	for i := 0; i+1 < len(t) && !styles["code"]; i++ {
-		if t[i] == '\\' && escapable(t[i+1]) {
+		if t[i] != '\\' || !escapable(t[i+1]) {
+			continue
+		}
+		if t[i+1] == '[' || t[i+1] == ']' {
+			if c.brackets == nil {
+				c.brackets = map[int]bool{}
+			}
+			c.brackets[at+i] = true
+		} else {
 			c.text(t[from:i], at+from, styles, false)
 			from = i + 1
-			i++
 		}
+		i++
 	}
 	c.text(t[from:], at+from, styles, false)
 }
@@ -125,9 +167,9 @@ func (c *inlineConv) isEmoji(r model.InlineContent) bool {
 func (c *inlineConv) link(href string, pos int, fill func(*inlineConv)) {
 	sub := inlineConv{src: c.src, end: c.end}
 	fill(&sub)
-	l := model.InlineContent{Type: "link", Href: href, Content: sub.out, Offset: pos}
-	if len(sub.out) > 0 {
-		l.Offset = sub.out[0].Offset
+	l := model.InlineContent{Type: "link", Href: href, Content: sub.runs(), Offset: pos}
+	if len(l.Content) > 0 {
+		l.Offset = l.Content[0].Offset
 	}
 	c.out = append(c.out, l)
 	c.end = sub.end

@@ -18,6 +18,8 @@ func TestTermMarks(t *testing.T) {
 		{"fenced block", "```bash\nif [[ -f x ]]\n```\n\n~~~\n[[Task]]\n~~~\n[[Rule]]", []TermMark{{Term: "Rule", Text: "Rule"}}},
 		{"table cell pipe", `| [[Task\|tasks]] |`, []TermMark{{Term: "Task", Text: "tasks"}}},
 		{"escaped, link text and empty", `\[[Task]] [[Task]](/x) [[]] [[ ]] [[Task|]] [[Task| ]]`, nil},
+		{"escaped closing bracket", `[[Task|\]] [[Task|tasks\]] [[Task\]]`, nil},
+		{"escape in the shown text", `[[Task|\*tasks\*x]]`, []TermMark{{Term: "Task", Text: `\*tasks\*x`}}},
 		{"one line only", "[[Edge\nAgent]]", nil},
 	} {
 		got := TermMarks(tc.body)
