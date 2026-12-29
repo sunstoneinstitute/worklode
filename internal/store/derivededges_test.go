@@ -10,6 +10,9 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
 
 // derivedFixture is a store holding rule A (P1 rule 1) and rule B (P1 rule 3).
@@ -185,6 +188,142 @@ func TestDerivedDependenciesMutual(t *testing.T) {
 	f.task("t", 1, 3)
 	f.task("u", 1, 3)
 	f.link()
+	f.wantEdges()
+}
+
+// edge writes a manual edge from one task to another.
+func (f derivedFixture) edge(from, to, typ string) {
+	f.t.Helper()
+	f.tx(func(tx *sql.Tx) error {
+		return AddEdge(tx, taskTestNow, from, to, typ, "manual", txEventID(f.t, tx))
+	})
+}
+
+// TestDerivedDependenciesManualLoop: a manual edge the other way suppresses
+// the derived one and is kept, whichever dependency kind it has (WL-REQ-1901).
+func TestDerivedDependenciesManualLoop(t *testing.T) {
+	for _, typ := range ns.DependencyEdges {
+		t.Run(typ, func(t *testing.T) {
+			f := newDerivedFixture(t)
+			T, u, free := f.task("t", 1), f.task("u", 3), f.task("free", 3)
+			// Written directly: AddEdge refuses the family type, but rows of
+			// it are still stored.
+			if _, err := f.s.db.ExecContext(context.Background(),
+				`INSERT INTO task_edges (from_task, to_task, type, source, created_at)
+				 VALUES ($1, $2, $3, 'manual', now())`, u, T, typ); err != nil {
+				t.Fatal(err)
+			}
+			f.link()
+			want := []string{T + ">" + free + " derived"}
+			if typ == "buildDependsOn" {
+				want = append(want, u+">"+T+" manual")
+			}
+			f.wantEdges(want...)
+			var kept int
+			if err := f.s.db.QueryRowContext(context.Background(),
+				`SELECT count(*) FROM task_edges WHERE from_task = $1 AND to_task = $2 AND type = $3 AND source = 'manual'`,
+				u, T, typ).Scan(&kept); err != nil {
+				t.Fatal(err)
+			}
+			if kept != 1 {
+				t.Errorf("manual %s edge was removed", typ)
+			}
+		})
+	}
+}
+
+// TestDerivedDependenciesDerivedLoop: three tasks that would wait for each
+// other in a ring get no edge, and a derived edge off the ring is still
+// written (WL-REQ-1901).
+func TestDerivedDependenciesDerivedLoop(t *testing.T) {
+	f := newDerivedFixture(t)
+	for n := 4; n <= 8; n++ {
+		if _, err := f.s.AddRule(context.Background(), model.AddRuleInput{Project: "p1", Heading: model.Markdown(fmt.Sprint("Rule ", n)), Body: "B."}, "stig"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// x waits for y by 1 -> 3, y for z by 2 -> 4, z for x by 5 -> 6. The rule
+	// edges themselves have no loop.
+	f.task("x", 1, 6)
+	f.task("y", 3, 2)
+	f.task("z", 4, 5)
+	off, end := f.task("off", 7), f.task("end", 8)
+	for _, r := range [][2]int64{{1, 3}, {2, 4}, {7, 8}, {5, 6}} {
+		from, to := ruleID(t, f.s, "P1", r[0]), ruleID(t, f.s, "P1", r[1])
+		f.tx(func(tx *sql.Tx) error { return LinkRules(tx, from, to, "buildDependsOn", txEventID(t, tx)) })
+	}
+	f.wantEdges(off + ">" + end + " derived")
+}
+
+// TestDerivedDependenciesParentChild: neither a parent nor its direct child
+// gets a derived edge to the other (WL-REQ-1901).
+func TestDerivedDependenciesParentChild(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		parent, child int64
+	}{{"child to parent", 3, 1}, {"parent to child", 1, 3}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDerivedFixture(t)
+			parent, child := f.task("parent", tc.parent), f.task("child", tc.child)
+			f.edge(child, parent, "childOf")
+			f.link()
+			f.wantEdges()
+		})
+	}
+}
+
+// TestDerivedDependenciesParentLoop: a parent waits for its children, so a
+// child cannot wait for a task that waits for the parent. Setting the parent
+// afterwards removes the derived edge that was fine until then (WL-REQ-1901).
+func TestDerivedDependenciesParentLoop(t *testing.T) {
+	for _, parentFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("parentFirst=%v", parentFirst), func(t *testing.T) {
+			f := newDerivedFixture(t)
+			parent, child, mid := f.task("parent"), f.task("child", 1), f.task("mid", 3)
+			f.edge(mid, parent, "buildDependsOn")
+			if parentFirst {
+				f.edge(child, parent, "childOf")
+				f.link()
+			} else {
+				f.link()
+				f.wantEdges(child+">"+mid+" derived", mid+">"+parent+" manual")
+				f.edge(child, parent, "childOf")
+			}
+			f.wantEdges(mid + ">" + parent + " manual")
+		})
+	}
+}
+
+// TestDerivedDependenciesSkipRally: a rally's edges are its members, so none
+// is derived at either end (WL-REQ-1901).
+func TestDerivedDependenciesSkipRally(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		rally, task int64
+	}{{"dependent", 1, 3}, {"prerequisite", 3, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDerivedFixture(t)
+			rally := createTask(t, f.s, taskTestNow, TaskInput{ProjectID: "p1", Title: "r", Body: "b", Priority: "medium", Kind: ns.TaskKindRally, CreatedBy: "stig"})
+			govern(t, f.s, rally.ID, tc.rally)
+			f.task("t", tc.task)
+			f.link()
+			f.wantEdges()
+		})
+	}
+}
+
+// TestDerivedDependenciesSkipClosedDependent: a closed task has nothing left
+// to wait for, and reopening it brings the edge back (WL-REQ-1901).
+func TestDerivedDependenciesSkipClosedDependent(t *testing.T) {
+	f := newDerivedFixture(t)
+	T, u := f.task("t", 1), f.task("u", 3)
+	f.move(T, "ready", "abandoned")
+	f.link()
+	f.wantEdges()
+	f.move(T, "abandoned", "ready")
+	f.wantEdges(T + ">" + u + " derived")
+	f.move(T, "ready", "abandoned")
+	f.recompute()
 	f.wantEdges()
 }
 

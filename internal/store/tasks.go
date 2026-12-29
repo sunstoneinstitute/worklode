@@ -1149,7 +1149,8 @@ var edgeSources = ns.Set([]string{"manual", "plan", "derived"})
 // partial unique indexes: both are cross-project by design and nothing walks
 // either transitively. A missing endpoint returns ErrNotFound. Appends a
 // state_log row for both endpoints, attributed to eventID, so a cross-project
-// edge dirties both projects.
+// edge dirties both projects. A childOf edge recomputes the derived
+// dependencies (WL-REQ-1901).
 func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string, eventID int64) error {
 	if !storedTaskEdgeTypes[typ] {
 		return fmt.Errorf("unknown edge type %q: %w", typ, ErrInvalidInput)
@@ -1230,7 +1231,15 @@ func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string, ev
 		}
 		return fmt.Errorf("insert edge %s %s %s: %w", fromTask, typ, toTask, err)
 	}
-	return logTaskEdge(tx, "add", Edge{FromTask: fromTask, ToTask: toTask, Type: typ, Source: source}, eventID)
+	if err := logTaskEdge(tx, "add", Edge{FromTask: fromTask, ToTask: toTask, Type: typ, Source: source}, eventID); err != nil {
+		return err
+	}
+	// The parent now waits for this child, which can put a derived edge on a
+	// loop (WL-REQ-1901).
+	if typ == "childOf" {
+		_, _, err = RecomputeDerivedDependencies(tx, now, eventID)
+	}
+	return err
 }
 
 // logTaskEdge logs an edge write (op add or remove) on both endpoints.
