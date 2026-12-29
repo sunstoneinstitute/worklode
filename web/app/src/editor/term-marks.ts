@@ -8,7 +8,7 @@ type Run = components["schemas"]["InlineContent"]
 type TableCell = Run[] | { content?: Run[] }
 type TableContent = { rows?: { cells?: TableCell[] }[] }
 
-const MARK = /\[\[[ \t]*([^[\]|\\\s](?:[^[\]|\\\n]*[^[\]|\\\s])?)[ \t]*(?:\|[ \t]*([^[\]|\s](?:[^[\]|\n]*[^[\]|\s])?)[ \t]*)?\]\](?!\()/dgu
+const MARK = /(?<!\\)\[\[[ \t]*([^[\]|\\\s](?:[^[\]|\\\n]*[^[\]|\\\s])?)[ \t]*(?:\|[ \t]*([^[\]|\s](?:[^[\]|\n]*[^[\]|\s])?)[ \t]*)?\]\](?!\()/dgu
 
 /** A term's slug, as internal/designdoc's TermSlug makes it */
 export const termSlug = (term: string) =>

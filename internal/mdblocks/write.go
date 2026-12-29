@@ -223,8 +223,12 @@ func writeInline(runs []model.InlineContent, cell, esc, lineStart bool) string {
 	runs = mergeText(runs)
 	var b strings.Builder
 	var open []string
-	closeTo := func(keep map[string]bool) {
-		for len(open) > 0 && !keepAll(open, keep) {
+	keep := make([]map[int]bool, len(runs))
+	if esc {
+		keep = markBrackets(runs)
+	}
+	closeTo := func(styles map[string]bool) {
+		for len(open) > 0 && !keepAll(open, styles) {
 			b.WriteString(delim[open[len(open)-1]])
 			open = open[:len(open)-1]
 		}
@@ -257,7 +261,7 @@ func writeInline(runs []model.InlineContent, cell, esc, lineStart bool) string {
 			text = strings.ReplaceAll(text, "\n", " ")
 		}
 		if esc && !r.Styles["code"] {
-			text = escapeText(text, lineStart && i == 0)
+			text = escapeText(text, lineStart && i == 0, keep[i])
 		}
 		if cell {
 			text = strings.ReplaceAll(escapePipes(text), "\n", "<br>")

@@ -1,8 +1,9 @@
-import { screen } from "@testing-library/react"
-import { beforeAll, expect, test } from "vitest"
+import { act, screen } from "@testing-library/react"
+import { beforeAll, expect, test, vi } from "vitest"
 import type { components } from "@/api/schema"
 import { renderWithRouter } from "@/test/render"
-import type { Blocks } from "./BodyEditor"
+import golden from "../../../../internal/mdblocks/testdata/golden/term-marks.blocks.json"
+import { BodyEditor, type BodyEditorInstance, type Blocks } from "./BodyEditor"
 import { BodyView } from "./BodyView"
 import { linkTerms, termSlug } from "./term-marks"
 
@@ -41,6 +42,26 @@ test("code, link text and children", () => {
   expect(linkTerms([{ ...paragraph(run("x")), children: [paragraph(run("[[Task]]"))] }], "p1")[0].children).toEqual([
     paragraph(link("task", run("Task", 2))),
   ])
+})
+
+test("a backslash before a mark keeps it literal", () => {
+  const literal = paragraph(run("\\[[Task]] and \\[\\[Task|tasks]]"))
+  expect(linkTerms([literal], "p1")).toEqual([literal])
+})
+
+test("an edit in BodyEditor reports the marks and literal brackets beside it as they were", async () => {
+  const onChange = vi.fn()
+  let editor: BodyEditorInstance | null = null
+  const blocks = [...golden.blocks, paragraph(run("end"))] as Blocks
+  await renderWithRouter(<BodyEditor blocks={blocks} onChange={onChange} onEditor={(e) => (editor ??= e)} />)
+  act(() => {
+    editor!.updateBlock(editor!.document[2], { content: "edited" })
+  })
+  const [prose, table, edited] = onChange.mock.lastCall![0]
+  const text = (runs: Run[]) => runs.map((r) => (r.styles?.bold ? `**${r.text}**` : r.styles?.italic ? `*${r.text}*` : r.styles?.code ? `\`${r.text}\`` : r.text)).join("")
+  expect(text(prose.content)).toBe("A [[Task]] and [[Task|**tasks**]], then \\[\\[Task]] and `[[Task]]` beside *x*.")
+  expect(table.content.rows[1].cells.map((c: { content: Run[] }) => text(c.content))).toEqual(["[[Task|*open* tasks]]", "\\[[Task|tasks]]"])
+  expect(text(edited.content)).toBe("edited")
 })
 
 test("termSlug matches the server's", () => {

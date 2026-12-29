@@ -17,8 +17,15 @@ type TermMark struct {
 	Start, End, TextStart, TextEnd int
 }
 
-// The pipe may carry the backslash a table cell needs.
-var termMarkRE = regexp.MustCompile(`\[\[[ \t]*([^\[\]|\\\s](?:[^\[\]|\\\n]*[^\[\]|\\\s])?)[ \t]*(?:\\?\|[ \t]*([^\[\]|\s](?:[^\[\]|\n]*[^\[\]|\s])?)[ \t]*)?\]\]`)
+// What a mark holds between its brackets. The pipe may carry the backslash a
+// table cell needs.
+const termMarkInner = `[ \t]*([^\[\]|\\\s](?:[^\[\]|\\\n]*[^\[\]|\\\s])?)[ \t]*(?:\\?\|[ \t]*([^\[\]|\s](?:[^\[\]|\n]*[^\[\]|\s])?)[ \t]*)?`
+
+var (
+	termMarkRE = regexp.MustCompile(`\[\[` + termMarkInner + `\]\]`)
+	// A mark whose brackets may be escaped.
+	bracketsRE = regexp.MustCompile(`\[\\?\[` + termMarkInner + `\\?\]\\?\]`)
+)
 
 // TermMarks returns the marks of a Markdown body in order, leaving out those
 // in code spans and fenced blocks.
@@ -69,6 +76,27 @@ func FindTermMarks(text string) []TermMark {
 		}
 		t.Text = text[t.TextStart:t.TextEnd]
 		out = append(out, t)
+	}
+	return out
+}
+
+// TermMarkBrackets returns the byte offsets of the four brackets of each mark
+// in text, and of each run of text that would be one were its brackets not
+// escaped.
+func TermMarkBrackets(text string) [][4]int {
+	var out [][4]int
+	for _, m := range bracketsRE.FindAllStringIndex(text, -1) {
+		if strings.HasPrefix(text[m[1]:], "(") {
+			continue
+		}
+		b := [4]int{m[0], m[0] + 1, m[1] - 2, m[1] - 1}
+		if text[b[1]] == '\\' {
+			b[1]++
+		}
+		if text[b[2]] == '\\' {
+			b[2]--
+		}
+		out = append(out, b)
 	}
 	return out
 }

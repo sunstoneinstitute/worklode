@@ -45,7 +45,7 @@ func writeCaption(caption string) string {
 			return caption
 		}
 	}
-	return escapeText(caption, false)
+	return escapeText(caption, false, markBrackets([]model.InlineContent{{Type: "text", Text: caption}})[0])
 }
 
 var leadType = map[string]string{"": "paragraph", "# ": "heading", "- ": "bulletListItem", "- [ ] ": "checkListItem", "> ": "quote"}
@@ -116,6 +116,7 @@ func mergeText(runs []model.InlineContent) []model.InlineContent {
 // escapable reports whether a backslash before c is an escape the editor
 // hides. An escaped `&`, `:`, `@` or `{` stays visible: entities, emoji
 // shortcodes, addresses and heading anchors are read from the text itself.
+// So does a literal term mark's bracket (markBrackets).
 func escapable(c byte) bool {
 	return c > ' ' && c < 0x7f && !isWord(c) && strings.IndexByte("&:@{", c) < 0
 }
@@ -124,10 +125,54 @@ func isWord(c byte) bool {
 	return c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' || c >= 0x80
 }
 
+// markBrackets returns, for each run, the byte offsets in its text of the
+// brackets of term marks (WL-REQ-1640) and of the backslash before each. Like
+// an emoji shortcode, a mark is read from the text itself, so `[[Task]]` in a
+// block is a mark and `\[[Task]]` is literal: the backslash stays visible. A
+// mark may cross styles, but not a link or a code span.
+func markBrackets(runs []model.InlineContent) []map[int]bool {
+	type pos struct{ run, at int }
+	var text strings.Builder
+	var from []pos // for each byte of text, where it is in runs
+	add := func(s string, run int) {
+		for i := range len(s) {
+			from = append(from, pos{run, i})
+		}
+		text.WriteString(s)
+	}
+	for i, r := range runs {
+		switch {
+		case r.Type == "link" || r.Styles["code"]:
+			add("\n", -1) // no mark holds a newline
+			continue
+		case i > 0 && !maps.Equal(runs[i-1].Styles, r.Styles):
+			add("*", -1) // the delimiter written here
+		}
+		add(r.Text, i)
+	}
+	out := make([]map[int]bool, len(runs))
+	keep := func(p pos) {
+		if out[p.run] == nil {
+			out[p.run] = map[int]bool{}
+		}
+		out[p.run][p.at] = true
+	}
+	t := text.String()
+	for _, m := range designdoc.TermMarkBrackets(t) {
+		for _, b := range m {
+			keep(from[b])
+			if b > 0 && t[b-1] == '\\' {
+				keep(from[b-1])
+			}
+		}
+	}
+	return out
+}
+
 // escapeText backslash-escapes the characters of t that can be markup where
-// they stand. lineStart says t opens a line of its block. The brackets of a
-// term mark (WL-REQ-1640) are never escaped: `\[\[Task\]\]` marks nothing.
-func escapeText(t string, lineStart bool) string {
+// they stand. lineStart says t opens a line of its block. The bytes in keep
+// (markBrackets) are written as they are.
+func escapeText(t string, lineStart bool, keep map[int]bool) string {
 	at := func(i int) byte { // 0 past either end
 		if i < 0 || i >= len(t) {
 			return 0
@@ -135,10 +180,6 @@ func escapeText(t string, lineStart bool) string {
 		return t[i]
 	}
 	space := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' }
-	mark := map[int]bool{}
-	for _, m := range designdoc.FindTermMarks(t) {
-		mark[m.Start], mark[m.Start+1], mark[m.End-2], mark[m.End-1] = true, true, true, true
-	}
 	var b strings.Builder
 	digits := 0 // length of the digits opening this line, -1 after anything else
 	if !lineStart {
@@ -154,7 +195,7 @@ func escapeText(t string, lineStart bool) string {
 		case '`':
 			esc = true
 		case '[', ']':
-			esc = !mark[i]
+			esc = true
 		case '<':
 			esc = isWord(next) || next == '/' || next == '!' || next == '?'
 		case '*', '~':
@@ -170,7 +211,7 @@ func escapeText(t string, lineStart bool) string {
 		case '.', ')':
 			esc = digits > 0 && (next == 0 || space(next))
 		}
-		if esc {
+		if esc && !keep[i] {
 			b.WriteByte('\\')
 		}
 		b.WriteByte(c)
