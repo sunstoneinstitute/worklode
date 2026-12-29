@@ -185,11 +185,17 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 	case "table":
 		writeTable(w, b.TableContent, indent)
 	case "source":
-		// Lines after the first keep their source indentation, which is at
-		// least the container's.
 		var p struct{ Markdown string }
 		_ = json.Unmarshal(b.Props, &p)
-		w.WriteString(p.Markdown)
+		for i, line := range strings.Split(p.Markdown, "\n") {
+			if i > 0 {
+				w.WriteByte('\n')
+				if line != "" {
+					w.WriteString(indent)
+				}
+			}
+			w.WriteString(line)
+		}
 	}
 }
 

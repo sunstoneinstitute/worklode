@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -86,20 +87,60 @@ func blocks(src []byte, n ast.Node) []model.EditorBlock {
 		}
 		l, ok := n.(*ast.List)
 		if !ok {
-			out = append(out, block(src, n))
-			continue
-		}
-		for i, it := 0, l.FirstChild(); it != nil; i, it = i+1, it.NextSibling() {
-			b := listItem(src, l, it, i)
-			// The writer counts from 1 after a source item, so this item says its number.
-			if i > 0 && b.Type == "numberedListItem" && out[len(out)-1].Type == "source" {
-				b.Props = startProp(l.Start + i)
+			b := block(src, n)
+			if within(n, ast.KindListItem) {
+				b = dedent(src, b)
 			}
 			out = append(out, b)
+			continue
 		}
+		var items []model.EditorBlock
+		for i, it := 0, l.FirstChild(); it != nil; i, it = i+1, it.NextSibling() {
+			b := dedent(src, listItem(src, l, it, i))
+			// The writer counts from 1 after a source item, so this item says its
+			// number. The writer starts a list at 1 or more.
+			if i > 0 && b.Type == "numberedListItem" && items[i-1].Type == "source" {
+				b.Props = startProp(max(l.Start, 1) + i)
+			}
+			items = append(items, b)
+		}
+		if !within(l, ast.KindListItem) && tabIndented(src, items) {
+			r := span(src, l)
+			r.Start = lineStart(src, r.Start)
+			items = []model.EditorBlock{source(src, r)}
+		}
+		out = append(out, items...)
 	}
 	return out
 }
+
+// dedent moves a source block's later lines left by the column its first line
+// starts at, so the writer can put the whole block at any indentation.
+func dedent(src []byte, b model.EditorBlock) model.EditorBlock {
+	col := b.Range.Start - lineStart(src, b.Range.Start)
+	if b.Type != "source" || col == 0 {
+		return b
+	}
+	lines := strings.Split(string(src[b.Range.Start:b.Range.End]), "\n")
+	for i, l := range lines[1:] {
+		lines[i+1] = l[min(col, len(l)-len(strings.TrimLeft(l, " "))):]
+	}
+	b.Props = sourceProps(strings.Join(lines, "\n"))
+	return b
+}
+
+// tabIndented reports whether dedent moves a line a tab indents: the tab's
+// width changes with its column, and goldmark misplaces an item after one.
+// The list around such a block is source as a whole.
+func tabIndented(src []byte, bs []model.EditorBlock) bool {
+	return slices.ContainsFunc(bs, func(b model.EditorBlock) bool {
+		from := lineStart(src, b.Range.Start)
+		return b.Type == "source" && from < b.Range.Start && tabIndent.Match(src[from:b.Range.End]) ||
+			tabIndented(src, b.Children)
+	})
+}
+
+var tabIndent = regexp.MustCompile(`(?m)^ *\t`)
 
 func block(src []byte, n ast.Node) model.EditorBlock {
 	r := span(src, n)
@@ -221,9 +262,13 @@ func table(src []byte, t *east.Table, r model.ByteRange) model.EditorBlock {
 }
 
 func source(src []byte, r model.ByteRange) model.EditorBlock {
-	return model.EditorBlock{Type: "source", Range: r, Props: props(struct {
+	return model.EditorBlock{Type: "source", Range: r, Props: sourceProps(string(src[r.Start:r.End]))}
+}
+
+func sourceProps(md string) json.RawMessage {
+	return props(struct {
 		Markdown string `json:"markdown"`
-	}{string(src[r.Start:r.End])})}
+	}{md})
 }
 
 func startProp(n int) json.RawMessage {
@@ -247,7 +292,7 @@ func inProfile(src []byte, n ast.Node, cell bool) bool {
 		switch c := c.(type) {
 		case *ast.Text, *ast.Emphasis, *east.Strikethrough, *emast.Emoji, *east.TaskCheckBox:
 		case *ast.AutoLink:
-			ok = !inLink(c) // a link run holds text only
+			ok = !within(c, ast.KindLink) // a link run holds text only
 		case *ast.Link:
 			ok = storable(c.Destination, c.Title)
 		case *ast.Image:
@@ -270,9 +315,10 @@ func inProfile(src []byte, n ast.Node, cell bool) bool {
 	return ok
 }
 
-func inLink(n ast.Node) bool {
+// within reports whether n has an ancestor of the given kind.
+func within(n ast.Node, kind ast.NodeKind) bool {
 	for p := n.Parent(); p != nil; p = p.Parent() {
-		if p.Kind() == ast.KindLink {
+		if p.Kind() == kind {
 			return true
 		}
 	}
@@ -288,12 +334,13 @@ func storable(d, title []byte) bool {
 }
 
 // isImageBlock reports whether img, in paragraph p, becomes an image block:
-// it is all of p, p is a block of its own, and the block's plain caption and
-// URL hold everything img has.
+// it is all of p, p is not a quote's text or its item's, and the block's plain
+// caption and URL hold everything img has.
 func isImageBlock(p ast.Node, img *ast.Image) bool {
 	in := p.Parent().Kind()
 	sole, ok := soleImage(p)
-	if !ok || sole != img || p.Kind() != ast.KindParagraph || in == ast.KindListItem || in == ast.KindBlockquote {
+	if !ok || sole != img || p.Kind() != ast.KindParagraph || in == ast.KindBlockquote ||
+		in == ast.KindListItem && p.PreviousSibling() == nil {
 		return false
 	}
 	for c := img.FirstChild(); c != nil; c = c.NextSibling() {
