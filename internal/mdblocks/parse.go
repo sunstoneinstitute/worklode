@@ -35,10 +35,22 @@ func newParser(opts ...gparser.Option) gparser.Parser {
 			extension.DefinitionList, mdrender.Emoji, mdrender.CalloutFence,
 		),
 		goldmark.WithParserOptions(append(opts,
-			gparser.WithBlockParsers(util.Prioritized(extension.NewFootnoteBlockParser(), 999)),
+			gparser.WithBlockParsers(util.Prioritized(footnoteInPlace{extension.NewFootnoteBlockParser()}, 999)),
 			gparser.WithInlineParsers(util.Prioritized(extension.NewFootnoteParser(), 101)),
 		)...),
 	).Parser()
+}
+
+// footnoteInPlace leaves a footnote definition where it is written. Goldmark's
+// parser moves each one to a list at the first one's place, and loses a
+// definition nested in another. That list, by which a reference finds its
+// definition, gets a copy outside the document.
+type footnoteInPlace struct{ gparser.BlockParser }
+
+func (p footnoteInPlace) Close(n ast.Node, reader text.Reader, pc gparser.Context) {
+	outside, def := ast.NewDocument(), east.NewFootnote(n.(*east.Footnote).Ref)
+	outside.AppendChild(outside, def)
+	p.BlockParser.Close(def, reader, pc)
 }
 
 var (
@@ -69,30 +81,18 @@ func Parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
 		p = attrParser
 	}
 	doc := p.Parse(text.NewReader(md))
-	out := blocks(md, doc.FirstChild())
-	// The footnote parser gathers every definition at the first one's place.
-	slices.SortStableFunc(out, func(a, b model.EditorBlock) int { return cmp.Compare(a.Range.Start, b.Range.Start) })
-	return out, nil
+	return blocks(md, doc.FirstChild()), nil
 }
 
 // blocks converts n and its following siblings. A list contributes its items.
 func blocks(src []byte, n ast.Node) []model.EditorBlock {
 	var out []model.EditorBlock
+	inItem := n != nil && within(n, ast.KindListItem)
 	for ; n != nil; n = n.NextSibling() {
-		if fl, ok := n.(*east.FootnoteList); ok {
-			for fn := fl.FirstChild(); fn != nil; fn = fn.NextSibling() {
-				b := source(src, span(src, fn))
-				if within(fn, ast.KindListItem) {
-					b = dedent(src, b)
-				}
-				out = append(out, b)
-			}
-			continue
-		}
 		l, ok := n.(*ast.List)
 		if !ok {
 			b := block(src, n)
-			if within(n, ast.KindListItem) {
+			if inItem {
 				b = dedent(src, b)
 			}
 			out = append(out, b)
@@ -108,12 +108,37 @@ func blocks(src []byte, n ast.Node) []model.EditorBlock {
 			}
 			items = append(items, b)
 		}
-		if !within(l, ast.KindListItem) && tabIndented(src, items, false) {
+		if !inItem && tabIndented(src, items, false) {
 			r := span(src, l)
 			r.Start = lineStart(src, r.Start)
 			items = []model.EditorBlock{source(src, r)}
 		}
 		out = append(out, items...)
+	}
+	return joinOverlaps(src, out, inItem)
+}
+
+// joinOverlaps returns sibling blocks in source order, with blocks whose
+// ranges overlap joined as one source block, so no byte is saved twice.
+// Goldmark takes a table out of the text around it, so a definition or an
+// underlined heading whose text is above a table spans that table.
+func joinOverlaps(src []byte, bs []model.EditorBlock, inItem bool) []model.EditorBlock {
+	slices.SortStableFunc(bs, func(a, b model.EditorBlock) int { return cmp.Compare(a.Range.Start, b.Range.Start) })
+	var out []model.EditorBlock
+	for _, b := range bs {
+		if len(out) == 0 || b.Range.Start >= out[len(out)-1].Range.End {
+			out = append(out, b)
+			continue
+		}
+		r := out[len(out)-1].Range
+		r.End = max(r.End, b.Range.End)
+		if inItem {
+			b = dedent(src, source(src, r))
+		} else {
+			r.Start = lineStart(src, r.Start)
+			b = source(src, r)
+		}
+		out[len(out)-1] = b
 	}
 	return out
 }
@@ -440,6 +465,9 @@ func last(src []byte, n ast.Node) int {
 	}
 	if h, ok := n.(*ast.HTMLBlock); ok && h.HasClosure() {
 		m = max(m, h.ClosureLine.Start)
+	}
+	if t, ok := n.PreviousSibling().(*east.Table); ok && n.Kind() == ast.KindHeading && first(n) < first(t) {
+		m = last(src, t) // a table taken out of a heading's text is above its underline
 	}
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		m = max(m, last(src, c))
