@@ -1563,14 +1563,34 @@ func buildSatisfied(alias string) string {
 //     deploys nowhere or is NULL, the frontier of every environment the
 //     prerequisite's repo has must cover it.
 //
-// OFFSET 0 on the frontier test keeps Postgres from planning it as a hashed
-// subplan, which it would rebuild for every pair of tasks a query compares.
+// OFFSET 0 on the pull request and frontier tests keeps Postgres from planning
+// them as hashed subplans, which it would rebuild for every pair of tasks a
+// query compares.
 //
-// The frontier test is confirmedFrontierFrom's rule. It binds `dw`, `dch`,
-// `dct`, `dpr`, `dpc`, `dtc`, `dmc`, `ded` and `deo`.
+// It binds `dw`, `dch`, `dct`, `dpr`, `dpc`, `dtc`, `dmc`, `ded` and `deo`.
 func deploySatisfied(alias, repo string) string {
+	return deploySatisfiedIn(alias, repo, mergeEnvironment(repo), "'{}'::integer[]")
+}
+
+// mergeEnvironment renders the environment a merge into repo deploys to, or
+// NULL when repo deploys nowhere.
+func mergeEnvironment(repo string) string {
 	// 'dev' sorts before 'prod', the only two values env_deploys allows.
-	target := `(SELECT min(environment) FROM env_deploys WHERE repo = ` + repo + `)`
+	return `(SELECT min(environment) FROM env_deploys WHERE repo = ` + repo + `)`
+}
+
+// deployCovers holds when the confirmed frontier of the env_deploys row alias
+// covers the main commit mainID. It is confirmedFrontierFrom's rule.
+func deployCovers(alias, mainID string) string {
+	return `((` + alias + `.gh_main_id >= ` + mainID + `
+	         AND (NOT ` + alias + `.flux_seen OR ` + alias + `.flux_main_id >= ` + mainID + `)) IS TRUE)`
+}
+
+// deploySatisfiedIn is deploySatisfied for the environment target instead of the
+// one a merge into repo deploys to. ahead is an integer array of pull requests of
+// repo that count as merged, for a merge queue entry that contains them.
+func deploySatisfiedIn(alias, repo, target, ahead string) string {
+	isAhead := `((dpr.repo = ` + repo + ` AND dpr.number = ANY(` + ahead + `)) IS TRUE)`
 	children := `task_edges dch JOIN tasks dct ON dct.id = dch.from_task AND dct.deleted_at IS NULL`
 	landed := `SELECT 1 FROM task_commits dtc
 	           JOIN main_commits dmc ON dmc.repo = dtc.repo AND dmc.sha = dtc.sha`
@@ -1586,15 +1606,17 @@ func deploySatisfied(alias, repo string) string {
 	     AND ((NOT EXISTS (SELECT 1 FROM ` + children + `
 	                        WHERE dch.to_task = dw.id AND dch.type = 'childOf')
 	           AND (` + deliveryRank("dw.state") + ` < ` + deliveryRank("'merged'") + `
-	                OR NOT EXISTS (` + landed + ` WHERE dtc.task_id = dw.id)))
+	                OR NOT EXISTS (` + landed + ` WHERE dtc.task_id = dw.id))
+	           AND NOT EXISTS (SELECT 1 FROM github_pull_requests dpr
+	                            WHERE dpr.task_id = dw.id AND ` + isAhead + ` OFFSET 0))
 	          OR EXISTS (SELECT 1 FROM github_pull_requests dpr
-	                      WHERE dpr.task_id = dw.id AND dpr.state = 'open')
+	                      WHERE dpr.task_id = dw.id AND dpr.state = 'open' AND NOT ` + isAhead + ` OFFSET 0)
 	          OR EXISTS (SELECT 1 FROM github_pull_requests dpr
 	                      JOIN task_commits dpc ON dpc.task_id = dpr.task_id AND dpc.repo = dpr.repo
 	                                           AND dpc.sha = COALESCE(dpr.merge_sha, dpr.head_sha)
-	                      WHERE dpr.task_id = dw.id AND dpr.state = 'merged'
+	                      WHERE dpr.task_id = dw.id AND dpr.state = 'merged' AND NOT ` + isAhead + `
 	                        AND NOT EXISTS (SELECT 1 FROM main_commits dmc
-	                                         WHERE dmc.repo = dpc.repo AND dmc.sha = dpc.sha))
+	                                         WHERE dmc.repo = dpc.repo AND dmc.sha = dpc.sha) OFFSET 0)
 	          OR EXISTS (` + landed + `
 	                     JOIN env_deploys ded ON ded.repo = dtc.repo
 	                     WHERE dtc.task_id = dw.id
@@ -1602,8 +1624,7 @@ func deploySatisfied(alias, repo string) string {
 	                       AND (ded.environment = ` + target + `
 	                            OR NOT EXISTS (SELECT 1 FROM env_deploys deo
 	                                           WHERE deo.repo = dtc.repo AND deo.environment = ` + target + `))
-	                       AND (ded.gh_main_id >= dmc.id
-	                            AND (NOT ded.flux_seen OR ded.flux_main_id >= dmc.id)) IS NOT TRUE
+	                       AND NOT ` + deployCovers("ded", "dmc.id") + `
 	                     OFFSET 0))))`
 }
 

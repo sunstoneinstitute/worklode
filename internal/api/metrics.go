@@ -355,14 +355,21 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		reg.MustRegister(&dbStatsCollector{stats: s.st.Stats})
 	}
 	// githubCalls counts the GitHub API calls worklode makes itself: the
-	// branch-rules refresh on its own schedule, and the calls a Progress page
+	// branch-rules refresh and the merge status on their own schedule, and the calls a Progress page
 	// merge act makes. op is a fixed set of call sites (branch_rules,
-	// pr_node_id, enqueue_pr, merge_method, merge_pr), never a repo or a
+	// pr_node_id, enqueue_pr, merge_method, merge_pr, commit_status), never a repo or a
 	// URL, so the cardinality is bounded by the code.
 	s.githubCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_github_calls_total",
 		Help: "GitHub API calls worklode makes itself, by operation.",
 	}, []string{"op"})
+	s.mergeStatusPosts = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_merge_status_posts_total",
+		Help: "Merge statuses posted to GitHub (WL-REQ-1901), by outcome (" + strings.Join(mergeStatusOutcomes, ", ") + ").",
+	}, []string{"outcome"})
+	for _, o := range mergeStatusOutcomes {
+		s.mergeStatusPosts.WithLabelValues(o)
+	}
 	s.probeReports = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_probe_reports_total",
 		Help: "POST /api/v1/artifact-reports attempts (WL-RULE-121), by state (" +
@@ -420,7 +427,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.kindAliasUses, s.deletes,
 		s.overviewReads, s.deriveRuns,
 		s.morningBriefRenders, s.briefReviews,
-		s.githubCalls, s.probeReports, s.deliverableReports, s.planBudgetChecks,
+		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.planBudgetChecks,
 		s.projectDocumentWrites, s.ideaWrites, s.jumpCompletions)
 
 	// Pre-initialise so alert expressions see 0, not no-data (as serve.go does
@@ -1278,6 +1285,19 @@ func (s *server) observeGitHubCall(op string) {
 		return
 	}
 	s.githubCalls.WithLabelValues(op).Inc()
+}
+
+// mergeStatusOutcomes bounds worklode_merge_status_posts_total's outcome label:
+// the state posted, or "error" when GitHub did not take it.
+var mergeStatusOutcomes = []string{"success", "pending", "error"}
+
+// observeMergeStatus records one attempt to post a merge status. Nil-safe, like
+// observeGitHubCall.
+func (s *server) observeMergeStatus(outcome string) {
+	if s.mergeStatusPosts == nil {
+		return
+	}
+	s.mergeStatusPosts.WithLabelValues(outcome).Inc()
 }
 
 // probeReportResults bounds worklode_probe_reports_total's result label:

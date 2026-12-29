@@ -1597,6 +1597,50 @@ func TestDeployDependency(t *testing.T) {
 	}
 }
 
+// TestDeployWarningShown: the task page and the task detail say when a task was
+// deployed ahead of a prerequisite from another repo (WL-REQ-1901).
+func TestDeployWarningShown(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	for _, title := range []string{"Uses the record", "Adds the record"} {
+		createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": title, "priority": "medium", "kind": "chore"})
+	}
+	pre := "WL-2"
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/edges", token, model.EdgeInput{To: &pre, Type: "deployDependsOn"}); rr.Code != 201 {
+		t.Fatalf("add edge: %d %s", rr.Code, rr.Body.String())
+	}
+	var detail model.TaskDetail
+	decodeInto(t, doReq(t, h, "GET", "/api/v1/tasks/WL-1", token, nil), &detail)
+	if len(detail.DeployWarnings) != 0 || strings.Contains(getCanonical(t, h, "/tasks/WL-1").Body.String(), "before <a") {
+		t.Errorf("warnings = %+v before anything is deployed", detail.DeployWarnings)
+	}
+
+	if err := st.Tx(t.Context(), func(tx *sql.Tx) error {
+		now := st.Now()
+		for id, repo := range map[string]string{"WL-1": "acme/app", "WL-2": "acme/infra"} {
+			if _, err := store.AppendMainCommit(tx, repo, "sha", now); err != nil {
+				return err
+			}
+			if err := store.InsertTaskCommit(tx, store.TaskCommit{TaskID: id, Repo: repo, SHA: "sha", Source: "marker", SeenAt: now}); err != nil {
+				return err
+			}
+		}
+		main, err := store.MainIDForSHA(tx, "acme/app", "sha")
+		if err != nil {
+			return err
+		}
+		return store.BumpEnvDeployGH(tx, now, "acme/app", "prod", *main)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	decodeInto(t, doReq(t, h, "GET", "/api/v1/tasks/WL-1", token, nil), &detail)
+	if want := (model.DeployWarning{Environment: "prod", ID: "WL-2", Title: "Adds the record", State: "ready"}); len(detail.DeployWarnings) != 1 || detail.DeployWarnings[0] != want {
+		t.Errorf("warnings = %+v, want %+v", detail.DeployWarnings, want)
+	}
+	bodyContains(t, getCanonical(t, h, "/tasks/WL-1").Body.String(), "deploy order", `On prod before <a href="/tasks/WL-2">WL-2</a>`)
+}
+
 // TestTaskPageRendersEdgeChangeSummary pins summarizeStateChange's "edge"
 // case: store.AddEdge/RemoveEdge log {"field":"edge","op",...}, not the
 // {"field","old","new"} shape every other state_log row uses, so a naive
