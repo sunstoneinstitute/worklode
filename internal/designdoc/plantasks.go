@@ -300,7 +300,10 @@ func checkPlanTaskDependencies(defs []PlanTask) error {
 			key  string
 			nums []int
 		}{{"specDependsOn", def.SpecDependsOn}, {"buildDependsOn", def.BuildDependsOn}} {
-			for _, b := range list.nums {
+			for i, b := range list.nums {
+				if slices.Contains(list.nums[:i], b) {
+					return fmt.Errorf("task %d: %s names task %d twice", def.Number, list.key, b)
+				}
 				if b == def.Number {
 					return fmt.Errorf("task %d: %s names itself", def.Number, list.key)
 				}

@@ -203,7 +203,7 @@ func TestTaskEdgeCommands(t *testing.T) {
 		if err != nil {
 			t.Fatalf("lode task unblock: %v\noutput: %s", err, out)
 		}
-		if want := fmt.Sprintf("%s is no longer blocked by %s\n", subject.ID, blocker.ID); out != want {
+		if want := fmt.Sprintf("removed %s buildDependsOn %s\n", subject.ID, blocker.ID); out != want {
 			t.Errorf("unblock printed %q, want %q", out, want)
 		}
 		if taskBlocked(t, subject.ID) {

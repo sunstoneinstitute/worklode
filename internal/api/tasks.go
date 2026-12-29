@@ -861,6 +861,31 @@ func (s *server) storedEdge(ctx context.Context, from, to string, types ...strin
 	return store.Edge{}, store.ErrNotFound
 }
 
+// otherKindsMsg says which dependency edges from has on to when it has none of
+// kind typ, with the --stage that removes each. "" when the pair has none.
+func (s *server) otherKindsMsg(ctx context.Context, from, to, typ string) (string, error) {
+	out, _, err := s.st.ListEdges(ctx, from)
+	if err != nil {
+		return "", err
+	}
+	stages := map[string]string{"specDependsOn": "spec", "buildDependsOn": "build", "dependsOn": "build"}
+	var has []string
+	for _, e := range out {
+		if e.ToTask != to || !ns.IsDependency(e.Type) {
+			continue
+		}
+		if stage := stages[e.Type]; stage != "" {
+			has = append(has, fmt.Sprintf("%s (--stage %s)", e.Type, stage))
+		} else {
+			has = append(has, e.Type)
+		}
+	}
+	if has == nil {
+		return "", nil
+	}
+	return fmt.Sprintf("%s has no %s edge to %s; it has %s", from, typ, to, strings.Join(has, ", ")), nil
+}
+
 // addEdge handles POST /api/v1/tasks/{id}/edges. dependsOn names no kind and is
 // stored as buildDependsOn, the default kind (WL-REQ-1901); a pair that still
 // holds a legacy dependsOn row already has that edge. WL-1555 removes this
@@ -936,6 +961,17 @@ func (s *server) removeEdge(w http.ResponseWriter, r *http.Request) {
 		types = append(types, "dependsOn")
 	}
 	edge, err := s.storedEdge(r.Context(), from, to, types...)
+	if errors.Is(err, store.ErrNotFound) && ns.IsDependency(req.Type) {
+		msg, lerr := s.otherKindsMsg(r.Context(), from, to, req.Type)
+		if lerr != nil {
+			s.mapStoreErr(w, lerr)
+			return
+		}
+		if msg != "" {
+			writeErr(w, http.StatusNotFound, msg)
+			return
+		}
+	}
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return

@@ -764,6 +764,8 @@ func TestPlanTasksDependencyKeyErrors(t *testing.T) {
 		{"", "blockedBy: [1]\nspecDependsOn: [2]\n", "task 3: blockedBy cannot be combined"},
 		{"", "blockedBy: [1]\nbuildDependsOn: []\n", "task 3: blockedBy cannot be combined"},
 		{"", "specDependsOn: [1]\nbuildDependsOn: [1]\n", "task 3: task 1 is in both"},
+		{"", "specDependsOn: [1, 1]\n", "task 3: specDependsOn names task 1 twice"},
+		{"", "buildDependsOn: [2, 1, 2]\n", "task 3: buildDependsOn names task 2 twice"},
 		{"", "specDependsOn: [3]\n", "task 3: specDependsOn names itself"},
 		{"", "buildDependsOn: [9]\n", "task 3: buildDependsOn names task 9"},
 		{"specDependsOn: [3]\n", "buildDependsOn: [1]\n", "dependency cycle"},
