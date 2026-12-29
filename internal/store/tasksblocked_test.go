@@ -161,7 +161,8 @@ func TestBlockedTaskIDsAbandonedBlocker(t *testing.T) {
 // (WL-REQ-87): a blocker stops blocking at or past *its repo mapping's*
 // done_state, not at one fixed tuple of states. The same merged blocker is
 // closed in a repo that gates on merged and still open in one that gates on
-// released.
+// released. The edge is specDependsOn, which waits for closed; buildDependsOn
+// is TestBuildDependsOnWaitsForMain's.
 func TestBlockedTaskIDsPerRepoDoneState(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -194,7 +195,7 @@ func TestBlockedTaskIDsPerRepoDoneState(t *testing.T) {
 
 			blocker := createTask(t, s, taskTestNow, defaultTaskInput())
 			blocked := createTask(t, s, taskTestNow, defaultTaskInput())
-			if err := addEdge(t, s, blocked.ID, blocker.ID, "buildDependsOn"); err != nil {
+			if err := addEdge(t, s, blocked.ID, blocker.ID, "specDependsOn"); err != nil {
 				t.Fatalf("AddEdge blocks: %v", err)
 			}
 			landCommit(t, s, blocker.ID, repo, "sha-"+blocker.ID)
@@ -227,7 +228,7 @@ func TestBlockedTaskIDsMultiRepoBlocker(t *testing.T) {
 
 	blocker := createTask(t, s, taskTestNow, defaultTaskInput())
 	blocked := createTask(t, s, taskTestNow, defaultTaskInput())
-	if err := addEdge(t, s, blocked.ID, blocker.ID, "buildDependsOn"); err != nil {
+	if err := addEdge(t, s, blocked.ID, blocker.ID, "specDependsOn"); err != nil {
 		t.Fatalf("AddEdge blocks: %v", err)
 	}
 	landCommit(t, s, blocker.ID, "acme/lib", "sha-lib")
@@ -260,7 +261,7 @@ func TestBlockedTaskIDsContainerBlocker(t *testing.T) {
 	if err := addEdge(t, s, child.ID, parent.ID, "childOf"); err != nil {
 		t.Fatalf("AddEdge childOf: %v", err)
 	}
-	if err := addEdge(t, s, blocked.ID, parent.ID, "buildDependsOn"); err != nil {
+	if err := addEdge(t, s, blocked.ID, parent.ID, "specDependsOn"); err != nil {
 		t.Fatalf("AddEdge blocks: %v", err)
 	}
 	landCommit(t, s, child.ID, "acme/app", "sha-child")
@@ -330,7 +331,7 @@ func TestBlockedTaskIDsContainerWithOwnCommits(t *testing.T) {
 
 	parent := createTask(t, s, taskTestNow, defaultTaskInput())
 	blocked := createTask(t, s, taskTestNow, defaultTaskInput())
-	if err := addEdge(t, s, blocked.ID, parent.ID, "buildDependsOn"); err != nil {
+	if err := addEdge(t, s, blocked.ID, parent.ID, "specDependsOn"); err != nil {
 		t.Fatalf("AddEdge blocks: %v", err)
 	}
 	landCommit(t, s, parent.ID, "acme/app", "sha-parent")
@@ -357,7 +358,7 @@ func TestBlockedTaskIDsDoneStateFlipAfterDelivery(t *testing.T) {
 
 	blocker := createTask(t, s, taskTestNow, defaultTaskInput())
 	blocked := createTask(t, s, taskTestNow, defaultTaskInput())
-	if err := addEdge(t, s, blocked.ID, blocker.ID, "buildDependsOn"); err != nil {
+	if err := addEdge(t, s, blocked.ID, blocker.ID, "specDependsOn"); err != nil {
 		t.Fatalf("AddEdge blocks: %v", err)
 	}
 	landCommit(t, s, blocker.ID, "acme/app", "sha-app")
@@ -380,7 +381,7 @@ func TestBlockedTaskIDsDoneStateFlipAfterDelivery(t *testing.T) {
 // alias collision or a mis-parenthesised predicate shows up here rather than
 // only in IsBlocked. The blocker's repo belongs to a *second* project, which
 // is what the deliberately project-unscoped repo join has to tolerate:
-// 'dependsOn' edges are not project-scoped.
+// dependency edges are not project-scoped.
 func TestOpenBlockersPerRepoDoneState(t *testing.T) {
 	t.Parallel()
 	s := openTaskStore(t)
@@ -388,7 +389,7 @@ func TestOpenBlockersPerRepoDoneState(t *testing.T) {
 
 	blocker := createTask(t, s, taskTestNow, defaultTaskInput())
 	blocked := createTask(t, s, taskTestNow, defaultTaskInput())
-	if err := addEdge(t, s, blocked.ID, blocker.ID, "buildDependsOn"); err != nil {
+	if err := addEdge(t, s, blocked.ID, blocker.ID, "specDependsOn"); err != nil {
 		t.Fatalf("AddEdge blocks: %v", err)
 	}
 	landCommit(t, s, blocker.ID, "acme/app", "sha-app")
@@ -442,4 +443,176 @@ func TestOpenBlockersPerRepoDoneState(t *testing.T) {
 	if !slices.ContainsFunc(ready, func(c model.Task) bool { return c.ID == blocked.ID }) {
 		t.Fatalf("readyCandidates after release omitted %s", blocked.ID)
 	}
+}
+
+// TestSpecDependsOnWaitsForClosed pins specSatisfied (WL-REQ-1901): a design
+// prerequisite that merged in a repo gating on deployed_prod still blocks, and
+// one that completed does not.
+func TestSpecDependsOnWaitsForClosed(t *testing.T) {
+	t.Parallel()
+	for state, want := range map[string]bool{"merged": true, "completed": false} {
+		t.Run(state, func(t *testing.T) {
+			s := openTaskStore(t)
+			mapRepo(t, s, "horndb", "acme/app", "deployed_prod")
+			in := defaultTaskInput()
+			if state == "completed" {
+				in.Kind = "design" // a design task closes when its document is submitted
+			}
+			blocker := createTask(t, s, taskTestNow, in)
+			blocked := createTask(t, s, taskTestNow, defaultTaskInput())
+			if err := addEdge(t, s, blocked.ID, blocker.ID, "specDependsOn"); err != nil {
+				t.Fatalf("AddEdge: %v", err)
+			}
+			if state == "merged" {
+				landCommit(t, s, blocker.ID, "acme/app", "sha-app")
+			}
+			walkTo(t, s, blocker.ID, state)
+			if got := isBlocked(t, s, blocked.ID); got != want {
+				t.Errorf("IsBlocked = %v, want %v with the prerequisite %s", got, want, state)
+			}
+		})
+	}
+}
+
+// TestBuildDependsOnWaitsForMain pins buildSatisfied (WL-REQ-1901): a build
+// prerequisite stops blocking once it merged and every commit attributed to it
+// is on main, whatever its repo's done_state still waits for. A dependsOn row
+// stored before the two kinds reads the same way.
+func TestBuildDependsOnWaitsForMain(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []string{"buildDependsOn", "dependsOn"} {
+		for _, tc := range []struct {
+			name, state string
+			unlanded    bool
+			want        bool
+		}{
+			{"in review", "in_review", false, true},
+			{"merged, all on main", "merged", false, false},
+			{"merged, one commit not on main", "merged", true, true},
+			{"closed, one commit not on main", "deployed_prod", true, false},
+		} {
+			t.Run(typ+"/"+tc.name, func(t *testing.T) {
+				s := openTaskStore(t)
+				mapRepo(t, s, "horndb", "acme/app", "deployed_prod")
+				blocker := createTask(t, s, taskTestNow, defaultTaskInput())
+				blocked := createTask(t, s, taskTestNow, defaultTaskInput())
+				insertEdgeRaw(t, s, blocked.ID, blocker.ID, typ)
+				landCommit(t, s, blocker.ID, "acme/app", "sha-landed")
+				if tc.unlanded {
+					pushBranchCommit(t, s, blocker.ID, "acme/app", "sha-unlanded")
+				}
+				walkTo(t, s, blocker.ID, tc.state)
+				if got := isBlocked(t, s, blocked.ID); got != tc.want {
+					t.Errorf("IsBlocked = %v, want %v", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// TestDependencyReadersAgree holds every blocked reader to one answer on one
+// fixture (WL-REQ-1901): a dependent per edge kind, plus one joined to the same
+// prerequisite by both, against a prerequisite that merged in a deployed_prod
+// repo. That satisfies the build edges and not the spec ones. Before the merge
+// every edge blocks.
+func TestDependencyReadersAgree(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	ctx := t.Context()
+	mapRepo(t, s, "horndb", "acme/app", "deployed_prod")
+
+	blocker := createTask(t, s, taskTestNow, defaultTaskInput())
+	spec := createTask(t, s, taskTestNow, defaultTaskInput())
+	build := createTask(t, s, taskTestNow, defaultTaskInput())
+	legacy := createTask(t, s, taskTestNow, defaultTaskInput())
+	both := createTask(t, s, taskTestNow, defaultTaskInput())
+	insertEdgeRaw(t, s, spec.ID, blocker.ID, "specDependsOn")
+	insertEdgeRaw(t, s, build.ID, blocker.ID, "buildDependsOn")
+	insertEdgeRaw(t, s, legacy.ID, blocker.ID, "dependsOn")
+	insertEdgeRaw(t, s, both.ID, blocker.ID, "specDependsOn")
+	insertEdgeRaw(t, s, both.ID, blocker.ID, "buildDependsOn")
+	landCommit(t, s, blocker.ID, "acme/app", "sha-app")
+
+	check := func(when string, want map[string]bool) {
+		t.Helper()
+		blocked, err := s.BlockedTaskIDs(ctx)
+		if err != nil {
+			t.Fatalf("BlockedTaskIDs %s: %v", when, err)
+		}
+		facts, err := s.ListProjectWorkFacts(ctx, "horndb")
+		if err != nil {
+			t.Fatalf("ListProjectWorkFacts %s: %v", when, err)
+		}
+		perFact := map[string]int{}
+		for _, f := range facts {
+			perFact[f.Task.ID] = len(f.OpenBlockers)
+		}
+		ready, err := s.readyCandidates(ctx, "horndb", "")
+		if err != nil {
+			t.Fatalf("readyCandidates %s: %v", when, err)
+		}
+		forest, err := s.BlockerForest(ctx, "horndb")
+		if err != nil {
+			t.Fatalf("BlockerForest %s: %v", when, err)
+		}
+		for id, wantBlocked := range want {
+			// A blocker joined by two kinds is still one blocker.
+			n := 0
+			if wantBlocked {
+				n = 1
+			}
+			if got := isBlocked(t, s, id); got != wantBlocked {
+				t.Errorf("%s: IsBlocked(%s) = %v, want %v", when, id, got, wantBlocked)
+			}
+			if blocked[id] != wantBlocked {
+				t.Errorf("%s: BlockedTaskIDs[%s] = %v, want %v", when, id, blocked[id], wantBlocked)
+			}
+			open, err := s.openBlockers(ctx, id)
+			if err != nil {
+				t.Fatalf("openBlockers(%s) %s: %v", id, when, err)
+			}
+			if len(open) != n {
+				t.Errorf("%s: openBlockers(%s) = %+v, want %d", when, id, open, n)
+			}
+			tree, err := s.BlockerTree(ctx, id)
+			if err != nil {
+				t.Fatalf("BlockerTree(%s) %s: %v", id, when, err)
+			}
+			if len(tree.Blockers) != n {
+				t.Errorf("%s: BlockerTree(%s) = %+v, want %d", when, id, tree.Blockers, n)
+			}
+			if perFact[id] != n {
+				t.Errorf("%s: ListProjectWorkFacts gives %s %d open blockers, want %d", when, id, perFact[id], n)
+			}
+			if got := slices.ContainsFunc(ready, func(c model.Task) bool { return c.ID == id }); got == wantBlocked {
+				t.Errorf("%s: readyCandidates offers %s = %v, want %v", when, id, got, !wantBlocked)
+			}
+			if got := slices.ContainsFunc(forest, func(b model.BlockerTree) bool { return b.Root == id }); got != wantBlocked {
+				t.Errorf("%s: BlockerForest roots %s = %v, want %v", when, id, got, wantBlocked)
+			}
+		}
+		// Fan-out counts open dependents over every kind, each once, whether
+		// or not the edge is satisfied (WL-REQ-100).
+		fan, err := s.BlockingFanOut(ctx)
+		if err != nil {
+			t.Fatalf("BlockingFanOut %s: %v", when, err)
+		}
+		if fan[blocker.ID] != len(want) {
+			t.Errorf("%s: BlockingFanOut[%s] = %d, want %d", when, blocker.ID, fan[blocker.ID], len(want))
+		}
+	}
+
+	check("prerequisite ready", map[string]bool{
+		spec.ID: true, build.ID: true, legacy.ID: true, both.ID: true})
+	walkTo(t, s, blocker.ID, "merged")
+	check("prerequisite merged", map[string]bool{
+		spec.ID: true, build.ID: false, legacy.ID: false, both.ID: true})
+	for _, st := range []string{"deployed_dev", "deployed_prod"} {
+		from := map[string]string{"deployed_dev": "merged", "deployed_prod": "deployed_dev"}[st]
+		if err := transition(t, s, taskTestNow, blocker.ID, from, st); err != nil {
+			t.Fatalf("transition to %s: %v", st, err)
+		}
+	}
+	check("prerequisite deployed_prod", map[string]bool{
+		spec.ID: false, build.ID: false, legacy.ID: false, both.ID: false})
 }

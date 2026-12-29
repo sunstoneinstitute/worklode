@@ -178,27 +178,26 @@ func (s *Store) ResolvePins(ctx context.Context, pins []string) ([]Skill, []stri
 	return pinned, warnings, nil
 }
 
-// openBlockers returns the open tasks holding taskID: the to_task of each of
-// its dependency edges, and the open tasks of any plan ordered before
-// its plan (WL-REQ-172). "Open" uses the same predicate as blockedCondition and
-// planBlockedCondition: the blocker is live and has not reached its repo's
-// done_state (taskClosed). Only ID, Title, and State are populated (the brief
-// surfaces no more than that). Ordered by numeric id for a stable payload.
+// openBlockers returns the tasks holding taskID: the to_task of each of its
+// unsatisfied dependency edges (edgeBlocks, the claim gate's predicate), and
+// the open tasks of any plan ordered before its plan (WL-REQ-172). The inner
+// query has a row per edge with its type and source, both empty for a plan's
+// task; the outer one names each blocker once. Only ID, Title, and State are
+// populated (the brief surfaces no more than that). Ordered by numeric id for
+// a stable payload.
 //
 // A blocking plan still draft has minted no task and so names none here; the
 // brief reports it through blockingPlans instead.
 func (s *Store) openBlockers(ctx context.Context, taskID string) ([]model.Task, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, title, state FROM (
-		   SELECT b.id, b.title, b.state
+		   SELECT b.id, b.title, b.state, e.type, e.source
 		     FROM task_edges e
 		     JOIN tasks b ON b.id = e.to_task
 		    WHERE e.from_task = $1
-		      AND e.type IN `+dependencyTypes+`
-		      AND b.deleted_at IS NULL
-		      AND NOT `+taskClosed("b")+`
-		   UNION
-		   SELECT b.id, b.title, b.state
+		      AND `+edgeBlocks+`
+		   UNION ALL
+		   SELECT b.id, b.title, b.state, '', ''
 		     FROM tasks dep
 		     JOIN doc_edges de ON de.type = 'blockedBy' AND de.from_doc = dep.plan_doc
 		     JOIN tasks b ON b.plan_doc = de.to_doc
@@ -206,7 +205,8 @@ func (s *Store) openBlockers(ctx context.Context, taskID string) ([]model.Task, 
 		      AND b.deleted_at IS NULL
 		      AND NOT `+taskClosed("b")+`
 		 ) t
-		  ORDER BY CAST(split_part(t.id, '-', 2) AS INTEGER)`, taskID)
+		  GROUP BY id, title, state
+		  ORDER BY CAST(split_part(id, '-', 2) AS INTEGER)`, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("open blockers of %s: %w", taskID, err)
 	}

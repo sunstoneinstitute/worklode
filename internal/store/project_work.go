@@ -149,11 +149,10 @@ SELECT `+taskColumnsT+`,
 }
 
 // attachOpenBlockers fills in OpenBlockers on every fact in facts (keyed by
-// task id) with the open tasks holding a dependent in scope for projectID (""
-// meaning every project): the to_task of a dependency edge, and the open tasks
-// of any plan ordered before the dependent's plan (WL-REQ-172). "Open" uses the
-// same predicate as blockedCondition and planBlockedCondition: the blocker is
-// live and has not reached its repo's done_state (taskClosed). The blocker
+// task id) with the tasks holding a dependent in scope for projectID (""
+// meaning every project): the to_task of an unsatisfied dependency edge
+// (edgeBlocks, the claim gate's predicate), and the open tasks of any plan
+// ordered before the dependent's plan (WL-REQ-172). The blocker
 // itself need not be in the same project as its dependent — dependency edges,
 // unlike childOf, are not project-scoped (see AddEdge).
 //
@@ -170,22 +169,23 @@ func (s *Store) attachOpenBlockers(ctx context.Context, projectID string, facts 
 // eachOpenBlocker is attachOpenBlockers' read: it calls add once per open
 // blocker of a dependent in projectID's scope, narrowed to taskIDs unless
 // that is nil. withPlans adds the open tasks of the plans a dependent's plan
-// is blockedBy; without it only dependency edges count.
+// is blockedBy; without it only dependency edges count. The inner query has a
+// row per edge with its type and source, both empty for a plan's task; the
+// outer one gives each pair once.
 func (s *Store) eachOpenBlocker(ctx context.Context, projectID string, taskIDs []string, withPlans bool,
 	add func(depID string, ref TaskRef)) error {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT e.from_task, b.id, b.title, b.state
+SELECT DISTINCT dep_id, id, title, state FROM (
+SELECT e.from_task AS dep_id, b.id, b.title, b.state, e.type, e.source
   FROM task_edges e
   JOIN tasks b ON b.id = e.to_task
   JOIN tasks dep ON dep.id = e.from_task
- WHERE e.type IN `+dependencyTypes+`
-   AND b.deleted_at IS NULL
-   AND NOT `+taskClosed("b")+`
+ WHERE `+edgeBlocks+`
    AND dep.deleted_at IS NULL
    AND ($1 = '' OR dep.project_id = $1)
    AND ($2::text[] IS NULL OR dep.id = ANY($2))
-UNION
-SELECT dep.id, b.id, b.title, b.state
+UNION ALL
+SELECT dep.id, b.id, b.title, b.state, '', ''
   FROM tasks dep
   JOIN doc_edges de ON de.type = 'blockedBy' AND de.from_doc = dep.plan_doc
   JOIN tasks b ON b.plan_doc = de.to_doc
@@ -195,7 +195,7 @@ SELECT dep.id, b.id, b.title, b.state
    AND NOT `+taskClosed("b")+`
    AND dep.deleted_at IS NULL
    AND ($1 = '' OR dep.project_id = $1)
-   AND ($2::text[] IS NULL OR dep.id = ANY($2))`, projectID, taskIDs, withPlans)
+   AND ($2::text[] IS NULL OR dep.id = ANY($2))) o`, projectID, taskIDs, withPlans)
 	if err != nil {
 		return fmt.Errorf("open blockers: %w", err)
 	}
