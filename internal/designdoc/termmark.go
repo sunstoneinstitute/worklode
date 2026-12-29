@@ -18,8 +18,9 @@ type TermMark struct {
 }
 
 // What a mark holds between its brackets. The pipe may carry the backslash a
-// table cell needs.
-const termMarkInner = `[ \t]*([^\[\]|\\\s](?:[^\[\]|\\\n]*[^\[\]|\\\s])?)[ \t]*(?:\\?\|[ \t]*([^\[\]|\s](?:[^\[\]|\n]*[^\[\]|\s])?)[ \t]*)?`
+// table cell needs. The shown text never ends in a backslash, which would
+// escape the closing bracket.
+const termMarkInner = `[ \t]*([^\[\]|\\\s](?:[^\[\]|\\\n]*[^\[\]|\\\s])?)[ \t]*(?:\\?\|[ \t]*([^\[\]|\\\s]|[^\[\]|\s][^\[\]|\n]*[^\[\]|\\\s])[ \t]*)?`
 
 var (
 	termMarkRE = regexp.MustCompile(`\[\[` + termMarkInner + `\]\]`)

@@ -38,7 +38,7 @@ func (c *inlineConv) runs() []model.InlineContent {
 	if len(c.brackets) == 0 {
 		return c.out
 	}
-	keep := markBrackets(c.out)
+	keep := markBrackets(c.out, false)
 	var out []model.InlineContent
 	for i, r := range c.out {
 		from := 0

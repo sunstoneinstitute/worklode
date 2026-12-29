@@ -45,7 +45,7 @@ test("code, link text and children", () => {
 })
 
 test("a backslash before a mark keeps it literal", () => {
-  const literal = paragraph(run("\\[[Task]] and \\[\\[Task|tasks]]"))
+  const literal = paragraph(run("\\[[Task]] and \\[\\[Task|tasks]] and [[Task|tasks\\]]"))
   expect(linkTerms([literal], "p1")).toEqual([literal])
 })
 

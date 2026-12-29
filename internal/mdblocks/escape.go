@@ -19,7 +19,7 @@ import (
 // writeText is runs as the text of a block that opens with lead ("" for a
 // paragraph).
 func writeText(runs []model.InlineContent, lead string) string {
-	raw := writeInline(runs, false, false, true)
+	raw := writeInline(runs, false, false, true, false)
 	indent := strings.Repeat(" ", len(lead))
 	if lead == "> " {
 		indent = lead
@@ -27,14 +27,14 @@ func writeText(runs []model.InlineContent, lead string) string {
 	if readsAs(lead+breaks(raw, indent), runs, lead) {
 		return raw
 	}
-	return writeInline(runs, false, true, true)
+	return writeInline(runs, false, true, true, false)
 }
 
 // writeCell is runs as the text of a table cell, where no block can start.
 func writeCell(runs []model.InlineContent) string {
-	line := strings.ReplaceAll(writeInline(runs, false, false, false), "\n", " ")
+	line := strings.ReplaceAll(writeInline(runs, false, false, false, false), "\n", " ")
 	want := append([]model.InlineContent{{Type: "text", Text: "x "}}, runs...)
-	return writeInline(runs, true, !readsAs("x "+line, want, ""), false)
+	return writeInline(runs, true, !readsAs("x "+line, want, ""), false, false)
 }
 
 func writeCaption(caption string) string {
@@ -45,7 +45,7 @@ func writeCaption(caption string) string {
 			return caption
 		}
 	}
-	return escapeText(caption, false, markBrackets([]model.InlineContent{{Type: "text", Text: caption}})[0])
+	return escapeText(caption, false, markBrackets([]model.InlineContent{{Type: "text", Text: caption}}, true)[0])
 }
 
 var leadType = map[string]string{"": "paragraph", "# ": "heading", "- ": "bulletListItem", "- [ ] ": "checkListItem", "> ": "quote"}
@@ -129,8 +129,10 @@ func isWord(c byte) bool {
 // brackets of term marks (WL-REQ-1640) and of the backslash before each. Like
 // an emoji shortcode, a mark is read from the text itself, so `[[Task]]` in a
 // block is a mark and `\[[Task]]` is literal: the backslash stays visible. A
-// mark may cross styles, but not a link or a code span.
-func markBrackets(runs []model.InlineContent) []map[int]bool {
+// mark may cross styles, but not a link or a code span. With balanced, for
+// text between a link's brackets, the bare brackets of a literal mark are left
+// out, so they are escaped too: an unbalanced one would end the link.
+func markBrackets(runs []model.InlineContent, balanced bool) []map[int]bool {
 	type pos struct{ run, at int }
 	var text strings.Builder
 	var from []pos // for each byte of text, where it is in runs
@@ -159,11 +161,15 @@ func markBrackets(runs []model.InlineContent) []map[int]bool {
 	}
 	t := text.String()
 	for _, m := range designdoc.TermMarkBrackets(t) {
+		escaped := func(b int) bool { return b > 0 && t[b-1] == '\\' }
+		literal := slices.ContainsFunc(m[:], escaped)
 		for _, b := range m {
-			keep(from[b])
-			if b > 0 && t[b-1] == '\\' {
+			if escaped(b) {
 				keep(from[b-1])
+			} else if balanced && literal {
+				continue
 			}
+			keep(from[b])
 		}
 	}
 	return out

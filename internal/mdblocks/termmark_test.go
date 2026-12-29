@@ -1,6 +1,7 @@
 package mdblocks_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -53,6 +54,15 @@ func TestTermMarksRoundTrip(t *testing.T) {
 			`a \[\[x]] and [[Task|*tasks*]] b`,
 			`[the \[\[x\]\] page](http://x)`,
 			"a `[[x]]` b",
+			// The same in link text and an image caption, where they must balance.
+			`[the \[[Task\]]](http://z)`,
+			`[the \[[Task]](http://z)`,
+			`[the \[[Task]]](http://z)`,
+			`[\\[[Task]](http://z)`,
+			`[\\[[Task]]](http://z)`,
+			// No shown text, so no mark.
+			"a [[Task|]] b",
+			`a [[Task|x\]] b`,
 			// Not a mark, so its brackets are ordinary text.
 			"a [x] b",
 		} {
@@ -95,6 +105,8 @@ func TestTypedTermMark(t *testing.T) {
 		`\[x\]`:              `\\\[x\\\]`,
 		`\[[Task]](/x)`:      `\\\[\[Task\]\](/x)`,
 		`[[a\b]] *x*`:        `\[\[a\b\]\] \*x\*`,
+		`[[Task|]] *x*`:      `\[\[Task|\]\] \*x\*`,
+		`[[Task|x\]] *x*`:    `[[Task|x\]] \*x\*`,
 		`[[*Task*]]`:         `[[\*Task\*]]`,
 		`\[\[*Task*\]\] *x*`: `\[\[\*Task\*\]\] \*x\*`,
 	} {
@@ -114,4 +126,72 @@ func TestTypedTermMark(t *testing.T) {
 			t.Errorf("%q came back as %q", md, got)
 		}
 	}
+}
+
+// TestLiteralMarkInLinkText: a literal mark in link text or an image caption
+// is written with every bracket escaped, since an unbalanced one ends the
+// link. A real mark there stays a mark.
+func TestLiteralMarkInLinkText(t *testing.T) {
+	for text, want := range map[string]string{
+		`the \[[Task]]`:            `the \[\[Task\]\]`,
+		`\[[Task]]`:                `\[\[Task\]\]`,
+		`[[Task]\]`:                `\[\[Task\]\]`,
+		`\[[Task|a]] [[Task]] *x*`: `\[\[Task|a\]\] [[Task]] \*x\*`,
+	} {
+		for _, b := range []model.EditorBlock{
+			{Type: "paragraph", Content: []model.InlineContent{{Type: "link", Href: "http://z", Content: []model.InlineContent{{Type: "text", Text: text}}}}},
+			{Type: "image", Props: mustJSON(t, map[string]string{"caption": text, "url": "http://z"})},
+		} {
+			md, err := mdblocks.Write([]model.EditorBlock{b})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimPrefix(string(md), "!"); got != "["+want+"](http://z)\n" {
+				t.Errorf("%s %q stored as %q, want %q in it", b.Type, text, md, want)
+			}
+			back, _ := mdblocks.Parse(md)
+			if back[0].Type != b.Type || b.Type == "paragraph" && (len(back[0].Content) != 1 || back[0].Content[0].Type != "link") {
+				t.Errorf("%q came back as %+v", md, back)
+			}
+			if again := string(mdblocks.Normalize(md)); again != string(md) {
+				t.Errorf("%q normalises to %q", md, again)
+			}
+		}
+	}
+	// From Markdown: a body that parses as a link keeps it.
+	for md, want := range map[string]string{
+		`[\\[[Task]]](http://z)`:     `[\[\[Task\]\]](http://z)`,
+		`[the \[[Task\]]](http://z)`: `[the \[[Task\]]](http://z)`,
+	} {
+		if got := string(mdblocks.Normalize([]byte(md + "\n"))); got != want+"\n" {
+			t.Errorf("%q stored as %q, want %q", md, got, want)
+		}
+	}
+	for _, md := range []string{`[the \[[Task]](http://z)`, `[\\[[Task]](http://z)`} {
+		if got := string(mdblocks.Normalize([]byte(md + "\n"))); links(t, got) != 1 || links(t, md) != 1 {
+			t.Errorf("%q stored as %q, want one link in both", md, got)
+		}
+	}
+}
+
+func links(t *testing.T, md string) int {
+	blocks, err := mdblocks.Parse([]byte(md))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, r := range blocks[0].Content {
+		if r.Type == "link" {
+			n++
+		}
+	}
+	return n
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
