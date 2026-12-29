@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -20,7 +21,18 @@ import (
 // re-accepting a plan is safe — except source "gate", which only adds a link
 // and leaves an existing one (pin, source, version) untouched (S51). A written
 // row logs the task under eventID, so the projector sees it (WL-REQ-1710).
+// The derived task dependencies are recomputed from the new link (WL-REQ-1901).
 func Govern(tx *sql.Tx, taskID string, ruleID int64, source string, pin bool, eventID int64) error {
+	if err := governLink(tx, taskID, ruleID, source, pin, eventID); err != nil {
+		return err
+	}
+	_, _, err := RecomputeDerivedDependencies(tx, time.Now(), eventID)
+	return err
+}
+
+// governLink is Govern without the recompute, for a caller that writes many
+// links and recomputes once after the last.
+func governLink(tx *sql.Tx, taskID string, ruleID int64, source string, pin bool, eventID int64) error {
 	res, err := tx.Exec(
 		`INSERT INTO task_governed_by (task_id, rule_id, rule_version, source, pinned_version)
 		 SELECT $1, c.id, c.version, $3, CASE WHEN $4 THEN c.version END FROM rules c WHERE c.id = $2
@@ -41,7 +53,8 @@ func Govern(tx *sql.Tx, taskID string, ruleID int64, source string, pin bool, ev
 }
 
 // Ungovern removes one governing link, or reports ErrNotFound when the task
-// is not governed by that rule. It logs the task under eventID.
+// is not governed by that rule. It logs the task under eventID and recomputes
+// the derived task dependencies (WL-REQ-1901).
 func Ungovern(tx *sql.Tx, taskID string, ruleID int64, eventID int64) error {
 	res, err := tx.Exec(`DELETE FROM task_governed_by WHERE task_id = $1 AND rule_id = $2`, taskID, ruleID)
 	if err != nil {
@@ -50,8 +63,12 @@ func Ungovern(tx *sql.Tx, taskID string, ruleID int64, eventID int64) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%s is not governed by rule %d: %w", taskID, ruleID, ErrNotFound)
 	}
-	return LogChange(tx, "task", taskID, eventID,
-		map[string]string{"field": "edge", "op": "remove", "type": "governedBy", "from": taskID, "to": ruleRefOf(tx, ruleID)})
+	if err := LogChange(tx, "task", taskID, eventID,
+		map[string]string{"field": "edge", "op": "remove", "type": "governedBy", "from": taskID, "to": ruleRefOf(tx, ruleID)}); err != nil {
+		return err
+	}
+	_, _, err = RecomputeDerivedDependencies(tx, time.Now(), eventID)
+	return err
 }
 
 // GovernedBy lists a task's governing rules with the version each link was

@@ -98,7 +98,7 @@ func acceptPlanDoc(tx *sql.Tx, now time.Time, id int64, d lockedDoc, actorID str
 		taskID[def.Number] = task.ID
 		fresh[def.Number] = true
 		for _, ruleID := range governing {
-			if err := Govern(tx, task.ID, ruleID, "plan", false, eventID); err != nil {
+			if err := governLink(tx, task.ID, ruleID, "plan", false, eventID); err != nil {
 				return nil, nil, fmt.Errorf("govern task %d of plan %d: %w", def.Number, id, err)
 			}
 		}
@@ -123,6 +123,11 @@ func acceptPlanDoc(tx *sql.Tx, now time.Time, id int64, d lockedDoc, actorID str
 				}
 			}
 		}
+	}
+	// Once, after every link and declared edge: a recompute between them would
+	// see half-governed tasks, and a derived row would refuse a declared one.
+	if _, _, err := RecomputeDerivedDependencies(tx, now, eventID); err != nil {
+		return nil, nil, fmt.Errorf("derive dependencies of plan %d: %w", id, err)
 	}
 
 	ts := now.UTC().Truncate(time.Second)

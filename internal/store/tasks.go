@@ -415,7 +415,15 @@ func transitionKnown(tx *sql.Tx, now time.Time, taskID, current, from, to string
 	if err := resolveParent(tx, now, taskID, eventID); err != nil {
 		return err
 	}
-	return settlePlan(tx, now, taskID, eventID)
+	if err := settlePlan(tx, now, taskID, eventID); err != nil {
+		return err
+	}
+	// A recompute while the task was closed dropped the derived edges to it,
+	// so a reopen puts them back (WL-REQ-1901).
+	if to == "ready" && deliveredStateSet[from] {
+		_, _, err = RecomputeDerivedDependencies(tx, now, eventID)
+	}
+	return err
 }
 
 // checkNoPullRequests refuses completing a task that has a pull request in any
@@ -1222,15 +1230,17 @@ func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string, ev
 		}
 		return fmt.Errorf("insert edge %s %s %s: %w", fromTask, typ, toTask, err)
 	}
-	change := map[string]string{"field": "edge", "op": "add", "type": typ,
-		"from": fromTask, "to": toTask, "source": source}
-	if err := LogChange(tx, "task", fromTask, eventID, change); err != nil {
+	return logTaskEdge(tx, "add", Edge{FromTask: fromTask, ToTask: toTask, Type: typ, Source: source}, eventID)
+}
+
+// logTaskEdge logs an edge write (op add or remove) on both endpoints.
+func logTaskEdge(tx *sql.Tx, op string, e Edge, eventID int64) error {
+	change := map[string]string{"field": "edge", "op": op, "type": e.Type,
+		"from": e.FromTask, "to": e.ToTask, "source": e.Source}
+	if err := LogChange(tx, "task", e.FromTask, eventID, change); err != nil {
 		return err
 	}
-	if err := LogChange(tx, "task", toTask, eventID, change); err != nil {
-		return err
-	}
-	return nil
+	return LogChange(tx, "task", e.ToTask, eventID, change)
 }
 
 // reachesViaEdge reports whether target is reachable from start by following
@@ -1294,15 +1304,7 @@ func RemoveEdge(tx *sql.Tx, fromTask, toTask, typ string, eventID int64) error {
 	if err != nil {
 		return fmt.Errorf("delete edge %s %s %s: %w", fromTask, typ, toTask, err)
 	}
-	change := map[string]string{"field": "edge", "op": "remove", "type": typ,
-		"from": fromTask, "to": toTask, "source": source}
-	if err := LogChange(tx, "task", fromTask, eventID, change); err != nil {
-		return err
-	}
-	if err := LogChange(tx, "task", toTask, eventID, change); err != nil {
-		return err
-	}
-	return nil
+	return logTaskEdge(tx, "remove", Edge{FromTask: fromTask, ToTask: toTask, Type: typ, Source: source}, eventID)
 }
 
 // ListEdges returns the edges leaving taskID (out) and pointing at it (in).
