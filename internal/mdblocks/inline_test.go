@@ -212,6 +212,13 @@ func TestNestedSourceIndent(t *testing.T) {
 		{"   - see ![x](y)\n       - child\n", "- see ![x](y)\n    - child\n", "source", ""},
 		{"- a\n\t- see ![x](y)\n", "- a\n\t- see ![x](y)\n", "source", ""},
 		{"   - a\n   - b\n\t- see ![x](y)\n\t\t- c\n", "   - a\n   - b\n\t- see ![x](y)\n\t\t- c\n", "source", ""},
+		{" -\tsee <b>x</b>\n\n    para\n", "", "source", ""},
+		{" -\tsee ![x](y)\n    - c\n", "", "source", ""},
+		{"- a\n\n\t| h |\n\t|---|\n\t| <b>x</b> |\n", "", "source", ""},
+		{"- a\n\n  [^1]: n\n      more\n\nx[^1]\n", "", "bulletListItem", "source"},
+		// The range of a tab-indented heading or fence ends on its own last line.
+		{"- see ![x](y)\n\n\t# h\n- b\n", "- see ![x](y)\n\n\t# h\n\n- b\n", "source", ""},
+		{"- see ![x](y)\n\n\t```\n\tx\n\t```\n- b\n", "- see ![x](y)\n\n\t```\n\tx\n\t```\n\n- b\n", "source", ""},
 		{"1. step\n\n   ![shot](s.png)\n2. step\n", "1. step\n\n   ![shot](s.png)\n2. step\n", "numberedListItem", "image"},
 	} {
 		blocks, err := mdblocks.Parse([]byte(c.md))
@@ -226,11 +233,28 @@ func TestNestedSourceIndent(t *testing.T) {
 			t.Errorf("%q: block %s with child %q, want %s with %q", c.md, blocks[0].Type, child, c.typ, c.child)
 		}
 		got := mdblocks.Normalize([]byte(c.md))
+		if c.want == "" {
+			c.want = c.md
+		}
 		if string(got) != c.want {
 			t.Errorf("%q: saved %q, want %q", c.md, got, c.want)
 		}
 		if again := mdblocks.Normalize(got); !bytes.Equal(again, got) {
 			t.Errorf("%q: second save %q, want %q", c.md, again, got)
+		}
+	}
+}
+
+// TestCalloutFenceAfterIndent: a callout whose last line is indented still
+// ends at its fence, and one in a list item does not end the one around it.
+func TestCalloutFenceAfterIndent(t *testing.T) {
+	for _, md := range []string{
+		"::: {.callout-tip}\n- c\n    d ![x](y)\n\n- a\n:::\n",
+		"::: {.callout-tip}\n- see ![x](y)\n\n   z\n:::\n\nafter\n",
+		"::: {.callout-tip}\n- a\n\n  ::: {.callout-note}\n  b\n  :::\n:::\n\nafter\n",
+	} {
+		if got := string(mdblocks.Normalize([]byte(md))); got != md {
+			t.Errorf("%q: saved %q", md, got)
 		}
 	}
 }

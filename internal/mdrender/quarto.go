@@ -44,16 +44,19 @@ func (calloutFenceParser) Open(_ gast.Node, reader text.Reader, pc parser.Contex
 	if m == nil {
 		return nil, parser.NoChildren
 	}
-	n := &calloutNode{Name: string(m[2]), fence: len(m[1])}
+	indent, _ := util.IndentWidth(line, reader.LineOffset())
+	n := &calloutNode{Name: string(m[2]), fence: len(m[1]), indent: indent}
 	n.SetPos(seg.Start + pos)
 	reader.AdvanceToEOL()
 	return n, parser.HasChildren
 }
 
-func (calloutFenceParser) Continue(n gast.Node, reader text.Reader, pc parser.Context) parser.State {
+func (calloutFenceParser) Continue(n gast.Node, reader text.Reader, _ parser.Context) parser.State {
 	line, seg := reader.PeekLine()
 	cn := n.(*calloutNode)
-	if pos := pc.BlockOffset(); pos >= 0 {
+	// Not pc.BlockOffset, which is still an earlier line's here. A fence indented
+	// more than the opening one closes the open callout inside this one, if any.
+	if indent, pos := util.IndentWidth(line, reader.LineOffset()); indent <= cn.indent || indent < 4 && !holdsOpenCallout(cn) {
 		rest := bytes.TrimLeft(line[pos:], ":")
 		if colons := len(line) - pos - len(rest); colons >= cn.fence && util.IsBlank(rest) {
 			cn.Close = seg.Start + pos
@@ -62,6 +65,17 @@ func (calloutFenceParser) Continue(n gast.Node, reader text.Reader, pc parser.Co
 		}
 	}
 	return parser.Continue | parser.HasChildren
+}
+
+// holdsOpenCallout reports whether a callout fence inside n is still open. The
+// open blocks are the chain of last children.
+func holdsOpenCallout(n gast.Node) bool {
+	for c := n.LastChild(); c != nil; c = c.LastChild() {
+		if cn, ok := c.(*calloutNode); ok && cn.Close == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (calloutFenceParser) Close(gast.Node, text.Reader, parser.Context) {}

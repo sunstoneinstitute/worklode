@@ -81,7 +81,11 @@ func blocks(src []byte, n ast.Node) []model.EditorBlock {
 	for ; n != nil; n = n.NextSibling() {
 		if fl, ok := n.(*east.FootnoteList); ok {
 			for fn := fl.FirstChild(); fn != nil; fn = fn.NextSibling() {
-				out = append(out, source(src, span(src, fn)))
+				b := source(src, span(src, fn))
+				if within(fn, ast.KindListItem) {
+					b = dedent(src, b)
+				}
+				out = append(out, b)
 			}
 			continue
 		}
@@ -104,7 +108,7 @@ func blocks(src []byte, n ast.Node) []model.EditorBlock {
 			}
 			items = append(items, b)
 		}
-		if !within(l, ast.KindListItem) && tabIndented(src, items) {
+		if !within(l, ast.KindListItem) && tabIndented(src, items, false) {
 			r := span(src, l)
 			r.Start = lineStart(src, r.Start)
 			items = []model.EditorBlock{source(src, r)}
@@ -129,18 +133,20 @@ func dedent(src []byte, b model.EditorBlock) model.EditorBlock {
 	return b
 }
 
-// tabIndented reports whether dedent moves a line a tab indents: the tab's
-// width changes with its column, and goldmark misplaces an item after one.
-// The list around such a block is source as a whole.
-func tabIndented(src []byte, bs []model.EditorBlock) bool {
+// tabIndented reports whether a source block in bs that dedent or the writer
+// moves has a tab in a line's indentation: the tab's width changes with its
+// column, and goldmark misplaces an item after one. The list around such a
+// block is source as a whole. A top-level item at column 0 does not move.
+func tabIndented(src []byte, bs []model.EditorBlock, nested bool) bool {
 	return slices.ContainsFunc(bs, func(b model.EditorBlock) bool {
 		from := lineStart(src, b.Range.Start)
-		return b.Type == "source" && from < b.Range.Start && tabIndent.Match(src[from:b.Range.End]) ||
-			tabIndented(src, b.Children)
+		return b.Type == "source" && (nested || from < b.Range.Start) && tabIndent.Match(src[from:b.Range.End]) ||
+			tabIndented(src, b.Children, true)
 	})
 }
 
-var tabIndent = regexp.MustCompile(`(?m)^ *\t`)
+// tabIndent matches a line with a tab in its indentation or after its list markers.
+var tabIndent = regexp.MustCompile(`(?m)^(?: |[-*+]|\d+[.)])*\t`)
 
 func block(src []byte, n ast.Node) model.EditorBlock {
 	r := span(src, n)
@@ -154,7 +160,7 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 		}
 		return model.EditorBlock{Type: "paragraph", Range: r, Content: inline(src, n)}
 	case *ast.Heading:
-		if src[n.Pos()] != '#' || !inProfile(src, n, false) {
+		if !isATX(src, n) || !inProfile(src, n, false) {
 			break
 		}
 		// An `{#id}` attribute is the only one Worklode Markdown lists.
@@ -334,13 +340,11 @@ func storable(d, title []byte) bool {
 }
 
 // isImageBlock reports whether img, in paragraph p, becomes an image block:
-// it is all of p, p is not a quote's text or its item's, and the block's plain
-// caption and URL hold everything img has.
+// it is all of p, p is not a quote's text, and the block's plain caption and
+// URL hold everything img has.
 func isImageBlock(p ast.Node, img *ast.Image) bool {
-	in := p.Parent().Kind()
 	sole, ok := soleImage(p)
-	if !ok || sole != img || p.Kind() != ast.KindParagraph || in == ast.KindBlockquote ||
-		in == ast.KindListItem && p.PreviousSibling() == nil {
+	if !ok || sole != img || p.Kind() != ast.KindParagraph && p.Kind() != ast.KindTextBlock || p.Parent().Kind() == ast.KindBlockquote {
 		return false
 	}
 	for c := img.FirstChild(); c != nil; c = c.NextSibling() {
@@ -450,13 +454,15 @@ func last(src []byte, n ast.Node) int {
 	nextLine := string(src[next:lineEnd(src, next)])
 	switch n := n.(type) {
 	case *ast.FencedCodeBlock:
-		marker, _ := mdfence.Open(string(src[n.Pos():lineEnd(src, n.Pos())]))
+		// n.Pos is past the fence on a tab-indented line.
+		line := string(src[lineStart(src, n.Pos()):lineEnd(src, n.Pos())])
+		marker, _ := mdfence.Open(line[max(strings.IndexAny(line, "`~"), 0):])
 		// A fence in a quote closes on a "> ```" line.
-		if marker != "" && mdfence.Closes(strings.TrimLeft(nextLine, " >"), marker) {
+		if marker != "" && mdfence.Closes(strings.TrimLeft(nextLine, " \t>"), marker) {
 			return next
 		}
 	case *ast.Heading:
-		if src[n.Pos()] != '#' {
+		if !isATX(src, n) {
 			return next
 		}
 	case *east.Table:
@@ -465,6 +471,16 @@ func last(src []byte, n ast.Node) int {
 		}
 	}
 	return m
+}
+
+// isATX reports whether h is a `#` heading, not an underlined one. h.Pos is
+// past the marker on a tab-indented line, so this reads what is before h's text.
+func isATX(src []byte, h *ast.Heading) bool {
+	if h.Lines().Len() == 0 {
+		return true
+	}
+	text := h.Lines().At(0).Start
+	return bytes.HasSuffix(bytes.TrimRight(src[lineStart(src, text):text], " \t"), []byte("#"))
 }
 
 func lineStart(src []byte, i int) int {
