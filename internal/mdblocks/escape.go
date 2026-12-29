@@ -38,7 +38,7 @@ func writeCell(runs []model.InlineContent) string {
 }
 
 func writeCaption(caption string) string {
-	blocks, err := Parse([]byte("![" + caption + "](u)"))
+	blocks, err := parse([]byte("![" + caption + "](u)"))
 	if err == nil && len(blocks) == 1 && blocks[0].Type == "image" {
 		var p struct{ Caption string }
 		if json.Unmarshal(blocks[0].Props, &p) == nil && p.Caption == caption {
@@ -52,7 +52,7 @@ var leadType = map[string]string{"": "paragraph", "# ": "heading", "- ": "bullet
 
 // readsAs reports whether md is one block of lead's type whose text is runs.
 func readsAs(md string, runs []model.InlineContent, lead string) bool {
-	blocks, err := Parse([]byte(md))
+	blocks, err := parse([]byte(md))
 	if err != nil {
 		return false
 	}

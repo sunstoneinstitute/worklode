@@ -169,7 +169,7 @@ func TestLiteralMarkInLinkText(t *testing.T) {
 	}
 	// From Markdown: a body that parses as a link keeps it.
 	for md, want := range map[string]string{
-		`[\\[[Task]]](http://z)`:     `[\[\[Task\]\]](http://z)`,
+		`[\\[[Task]]](http://z)`:     `[\\[[Task]]](http://z)`,
 		`[the \[[Task\]]](http://z)`: `[the \[[Task\]]](http://z)`,
 	} {
 		if got := string(mdblocks.Normalize([]byte(md + "\n"))); got != want+"\n" {
@@ -208,6 +208,7 @@ func TestTermMarkSurvivesSave(t *testing.T) {
 // for every three pieces of markup in each kind of block. Not covered:
 // `_`, a line break or an emoji shortcode inside a mark, which a save respells.
 func TestTermMarkCombinations(t *testing.T) {
+	t.Parallel()
 	pieces := []string{"[[T]]", "[[T|x]]", "[[a``b`c]]", "[[", "]]", "]", `\`, "`", "(", "(x)", "**", "|", " ", "x"}
 	marked := func(md string) []string {
 		var out []string

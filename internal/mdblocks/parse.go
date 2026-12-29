@@ -105,9 +105,8 @@ type config struct{ subject string }
 // no subject is given, `{#id}` stays heading text.
 func Subject(s string) Option { return func(c *config) { c.subject = s } }
 
-// Parse returns md's top-level blocks. Each block's Range is the byte span of
-// its node, including list markers and fence lines, without the final newline.
-func Parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
+// parse returns md's top-level blocks, before Parse checks what a save keeps.
+func parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
 	var c config
 	for _, o := range opts {
 		o(&c)
@@ -199,7 +198,7 @@ var tabIndent = regexp.MustCompile(`(?m)^(?: |[-*+]|\d+[.)])*\t`)
 func block(src []byte, n ast.Node) model.EditorBlock {
 	r := span(src, n)
 	switch n := n.(type) {
-	case *ast.Paragraph:
+	case *ast.Paragraph, *ast.TextBlock:
 		if !inProfile(src, n, false) {
 			break
 		}

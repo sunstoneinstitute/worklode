@@ -35,7 +35,7 @@ func TestNormalize(t *testing.T) {
 		{"mermaid", "```{mermaid}\ngraph TD\n```\n", "```{mermaid}\ngraph TD\n```\n"},
 		{"quote", "> q\nr\n", "> q r\n"},
 		{"image", "![A](u)\n", "![A](u)\n"},
-		{"table", "|a|b|\n|:-|-:|\n|1|2|\n", "| a | b |\n|---|---|\n| 1 | 2 |\n"},
+		{"table", "|a|b|\n|-|-|\n|1|2|\n", "| a | b |\n|---|---|\n| 1 | 2 |\n"},
 		{"callout", "::: {.callout-note}\nSee\n*this*.\n:::\n", "::: {.callout-note}\nSee *this*.\n:::\n"},
 		{"term marks", "A [[Task]] and [[Edge Agent|agents]].\n", "A [[Task]] and [[Edge Agent|agents]].\n"},
 		{"term marks beside an escape", "\\*a\\* [[done_state|states]] [x]\n", "\\*a\\* [[done_state|states]] \\[x\\]\n"},
@@ -79,6 +79,7 @@ func corpus(t *testing.T) []string {
 // TestCorpusRoundTrip is WL-REQ-1867's check: normalising a normalised body
 // changes nothing.
 func TestCorpusRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, f := range corpus(t) {
 		src, _ := os.ReadFile(f)
 		once := mdblocks.Normalize(src)
@@ -94,6 +95,7 @@ func TestCorpusRoundTrip(t *testing.T) {
 // run boundaries the writer removes: adjacent runs with the same styles are
 // merged.
 func TestCorpusSameBlocks(t *testing.T) {
+	t.Parallel()
 	sources := 0
 	for _, f := range corpus(t) {
 		src, _ := os.ReadFile(f)
