@@ -56,56 +56,47 @@ func linkTermMarks(doc *gast.Document, source []byte, home string) {
 }
 
 // linkTermMark links the mark m, whose offsets are in source, on a line of
-// text nodes. It returns the line with the nodes it split. A mark with markup
-// in its term names no term, and stays as it is.
+// text nodes, and returns the nodes after it: marks come in order, so each
+// node is read once. A mark with markup in its term names no term, and stays
+// as it is.
 func linkTermMark(line []*gast.Text, m designdoc.TermMark, source []byte, home string) []*gast.Text {
-	for _, at := range []int{m.Start, m.TextStart, m.TextEnd, m.End} {
-		line = splitText(line, at)
-	}
-	plain := m.TextStart // the end of the part that can hold no markup
-	if !strings.Contains(string(source[m.Start:m.TextStart]), "|") {
-		plain = m.End
-	}
-	var brackets []*gast.Text // the text before and after the shown text
-	var open, shut *gast.Text // those of them beside it
-	at := m.Start
-	for _, t := range line {
-		s := t.Segment
-		if s.Start == at && s.Stop <= plain {
-			at = s.Stop
+	// take removes the text before the source offset at from line, splitting
+	// the node that holds it.
+	take := func(at int) []*gast.Text {
+		i := 0
+		for i < len(line) && line[i].Segment.Stop <= at {
+			i++
 		}
-		switch {
-		case s.Start >= m.Start && s.Stop <= m.TextStart:
-			open = t
-		case s.Start >= m.TextEnd && s.Stop <= m.End:
-			if shut == nil {
-				shut = t
-			}
-		default:
-			continue
-		}
-		brackets = append(brackets, t)
-	}
-	if at != plain || open == nil || shut == nil {
-		return line
-	}
-	if linkBetween(open, shut, "/projects/"+home+"/term/"+designdoc.TermSlug(m.Term)) {
-		// Emptied, not removed: the last one may carry the line's break.
-		for _, t := range brackets {
-			t.Segment = t.Segment.WithStart(t.Segment.Stop)
-		}
-	}
-	return line
-}
-
-// splitText splits the node of line that holds the source offset at inside it.
-func splitText(line []*gast.Text, at int) []*gast.Text {
-	for i, t := range line {
-		if t.Segment.Start < at && at < t.Segment.Stop {
+		taken := line[:i:i]
+		line = line[i:]
+		if len(line) > 0 && line[0].Segment.Start < at {
+			t := line[0]
 			head := gast.NewTextSegment(t.Segment.WithStop(at))
 			t.Parent().InsertBefore(t.Parent(), t, head)
 			t.Segment = t.Segment.WithStart(at)
-			return slices.Insert(line, i, head)
+			taken = append(taken, head)
+		}
+		return taken
+	}
+	take(m.Start)
+	before, shown, after := take(m.TextStart), take(m.TextEnd), take(m.End)
+	plain, end := before, m.TextStart // the part that can hold no markup
+	if !strings.Contains(string(source[m.Start:m.TextStart]), "|") {
+		plain, end = slices.Concat(before, shown), m.TextEnd
+	}
+	at := m.Start
+	for _, t := range plain {
+		if t.Segment.Start == at {
+			at = t.Segment.Stop
+		}
+	}
+	if at != end || len(before) == 0 || len(after) == 0 {
+		return line
+	}
+	if linkBetween(before[len(before)-1], after[0], "/projects/"+home+"/term/"+designdoc.TermSlug(m.Term)) {
+		// Emptied, not removed: the last one may carry the line's break.
+		for _, t := range slices.Concat(before, after) {
+			t.Segment = t.Segment.WithStart(t.Segment.Stop)
 		}
 	}
 	return line
@@ -115,13 +106,21 @@ func splitText(line []*gast.Text, at int) []*gast.Text {
 // block to href: in one link, or in several where emphasis starts or ends
 // around only one of the two. It reports whether there was anything to link.
 func linkBetween(open, shut gast.Node, href string) bool {
-	holdsShut := func(n gast.Node) bool {
-		for p := shut.Parent(); p != nil; p = p.Parent() {
-			if p == n {
-				return true
-			}
+	// The emphasis around shut but not around open. Climbing from both in step
+	// reads no more than starts or ends between them.
+	aroundShut, aroundOpen := map[gast.Node]bool{}, map[gast.Node]bool{}
+	for a, b := open.Parent(), shut.Parent(); !aroundShut[a]; {
+		aroundOpen[a] = true
+		if aroundOpen[b] {
+			break
 		}
-		return false
+		aroundShut[b] = true
+		if p := a.Parent(); p != nil {
+			a = p
+		}
+		if p := b.Parent(); p != nil {
+			b = p
+		}
 	}
 	linked := false
 	var link *gast.Link
@@ -130,7 +129,7 @@ func linkBetween(open, shut gast.Node, href string) bool {
 		switch {
 		case n == nil:
 			n, parent, link = parent.NextSibling(), parent.Parent(), nil
-		case holdsShut(n):
+		case aroundShut[n]:
 			parent, n, link = n, n.FirstChild(), nil
 		default:
 			if link == nil {

@@ -25,18 +25,30 @@ const utf8 = new TextEncoder()
 const canHoldMark = (run: Run) => run.type === "text" && !run.styles?.code
 const sameStyles = (a: Run, b: Run) => JSON.stringify(a.styles ?? {}) === JSON.stringify(b.styles ?? {})
 
-// The part of a group of text runs between two character positions, each run
-// with the byte offset of its first character, without the style changes.
-function cut(group: Run[], from: number, to: number): Run[] {
+// Reads a group of text runs from its start: each call returns the part up to
+// a character position, each run with the byte offset of its first character,
+// without the style changes.
+function reader(group: Run[]) {
   let at = 0
-  return group.flatMap((run) => {
-    const text = run.text ?? ""
-    const start = Math.max(from - at, 0)
-    const end = Math.min(to - at, text.length)
-    at += text.length
-    if (start >= end || text === STYLE_CHANGE) return []
-    return [{ ...run, text: text.slice(start, end), offset: (run.offset ?? 0) + utf8.encode(text.slice(0, start)).length }]
-  })
+  let run = 0
+  let chars = 0 // read of group[run]
+  let bytes = 0
+  return (to: number): Run[] => {
+    const out: Run[] = []
+    while (at < to) {
+      const text = group[run].text ?? ""
+      const part = text.slice(chars, chars + to - at)
+      if (part && text !== STYLE_CHANGE) out.push({ ...group[run], text: part, offset: (group[run].offset ?? 0) + bytes })
+      at += part.length
+      chars += part.length
+      bytes += utf8.encode(part).length
+      if (chars === text.length) {
+        run++
+        chars = bytes = 0
+      }
+    }
+    return out
+  }
 }
 
 function linkRuns(runs: Run[], projectId: string): Run[] {
@@ -55,20 +67,25 @@ function linkRuns(runs: Run[], projectId: string): Run[] {
       group.push(runs[i])
     }
     const text = group.map((r) => r.text ?? "").join("")
-    let at = 0
+    const read = reader(group)
+    let marks = 0
     for (const m of text.matchAll(MARK)) {
+      marks++
       const [from, to] = (m.indices![2] ?? m.indices![1])!
-      const content = cut(group, from, to)
-      if (!content.length) continue
-      out.push(...cut(group, at, m.index), {
-        type: "link",
-        href: `/projects/${encodeURIComponent(projectId)}/term/${encodeURIComponent(termSlug(m[1]))}`,
-        content,
-        offset: content[0].offset,
-      })
-      at = m.index + m[0].length
+      out.push(...read(m.index))
+      const before = read(from)
+      const content = read(to)
+      const after = read(m.index + m[0].length)
+      if (content.length)
+        out.push({
+          type: "link",
+          href: `/projects/${encodeURIComponent(projectId)}/term/${encodeURIComponent(termSlug(m[1]))}`,
+          content,
+          offset: content[0].offset,
+        })
+      else out.push(...before, ...after)
     }
-    out.push(...(at ? cut(group, at, text.length) : group.filter((r) => r.text !== STYLE_CHANGE)))
+    out.push(...(marks ? read(text.length) : group.filter((r) => r.text !== STYLE_CHANGE)))
   }
   return out
 }

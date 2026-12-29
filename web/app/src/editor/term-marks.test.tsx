@@ -61,6 +61,13 @@ test("a mark with styled shown text links it, styles kept", () => {
   ])
 })
 
+// Reading the whole line for each mark takes far longer than the limit
+test("a long line of marks links in proportion to its length", { timeout: 5000 }, () => {
+  const mark = [run("[[a|"), run("b", 0, { bold: true }), run("]] ")]
+  const [got] = linkTerms([paragraph(...Array.from({ length: 20000 }, () => mark).flat())], "p1")
+  expect((got.content as Run[]).filter((r) => r.type === "link")).toHaveLength(20000)
+})
+
 test("styles in the term or between the brackets make no link", () => {
   const bold = { bold: true }
   for (const block of [

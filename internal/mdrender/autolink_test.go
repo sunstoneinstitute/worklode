@@ -3,6 +3,7 @@ package mdrender
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestDocRefAutolink covers WL-301: the three reference spellings link to
@@ -103,6 +104,23 @@ func TestTermMarkLink(t *testing.T) {
 				t.Errorf("%s: %q rendered %q, want it to hold %q", tc.name, tc.in, got, tc.want)
 			}
 		}
+	}
+}
+
+// TestTermMarksOnALongLine: linking takes time in proportion to the line.
+// Reading the whole line for each mark takes far longer than the limit.
+func TestTermMarksOnALongLine(t *testing.T) {
+	const marks = 40000 // more than DocBody's output cap lets through
+	var out strings.Builder
+	start := time.Now()
+	if err := mdDoc.Convert([]byte(strings.Repeat("[[a]] ", marks)), &out, withProjectKeys(ProjectKeys{}.For("WL"))); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out.String(), `/term/a"`); n != marks {
+		t.Errorf("%d links, want %d", n, marks)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("%d marks took %v", marks, d)
 	}
 }
 
