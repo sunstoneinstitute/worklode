@@ -1275,10 +1275,31 @@ func newTaskUndeleteCmd() *cobra.Command {
 		false, (*cli.Client).UndeleteTask)
 }
 
+// taskStages maps `--stage` to the dependency kind it writes (WL-REQ-1901).
+var taskStages = map[string]string{"spec": "specDependsOn", "build": "buildDependsOn"}
+
+// newTaskStageCmd is newTaskEdgeCmd with the `--stage` flag block and unblock
+// share. A bad stage is refused before any request.
+func newTaskStageCmd(use, short, msg string,
+	call func(*cli.Client, context.Context, string, string, string) ([]byte, error)) *cobra.Command {
+	var stage, kind string
+	cmd := newTaskEdgeCmd(use, short, "by", "id of the blocking task (required)", msg,
+		func(c *cli.Client, ctx context.Context, id, by string) ([]byte, error) {
+			return call(c, ctx, id, by, kind)
+		})
+	cmd.Flags().StringVar(&stage, "stage", "build", "what waits on the other task: spec or build")
+	cmd.PreRunE = func(*cobra.Command, []string) error {
+		if kind = taskStages[stage]; kind == "" {
+			return fmt.Errorf("--stage %q: want spec or build", stage)
+		}
+		return nil
+	}
+	return cmd
+}
+
 func newTaskBlockCmd() *cobra.Command {
-	return newTaskEdgeCmd("block <id>",
+	return newTaskStageCmd("block <id>",
 		"Record that another task blocks this one",
-		"by", "id of the blocking task (required)",
 		"%s is now blocked by %s", (*cli.Client).Block)
 }
 
@@ -1415,9 +1436,8 @@ func newTaskCostCmd() *cobra.Command {
 }
 
 func newTaskUnblockCmd() *cobra.Command {
-	return newTaskEdgeCmd("unblock <id>",
+	return newTaskStageCmd("unblock <id>",
 		"Remove a blocking edge from another task",
-		"by", "id of the blocking task (required)",
 		"%s is no longer blocked by %s", (*cli.Client).Unblock)
 }
 

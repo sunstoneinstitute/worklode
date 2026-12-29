@@ -212,7 +212,7 @@ func TestProjectCockpitPublicSurface(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create dependent task: %v", err)
 	}
-	if _, err := admin.Block(ctx, dependent.ID, blocker.ID); err != nil {
+	if _, err := admin.Block(ctx, dependent.ID, blocker.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("block dependent on blocker: %v", err)
 	}
 

@@ -220,7 +220,7 @@ func TestClientBlockUnblock(t *testing.T) {
 		t.Fatalf("CreateTask blockee: %v", err)
 	}
 
-	if _, err := c.Block(ctx, blockee.ID, blocker.ID); err != nil {
+	if _, err := c.Block(ctx, blockee.ID, blocker.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("Block: %v", err)
 	}
 	detail, _, err := c.GetTask(ctx, blockee.ID)
@@ -234,7 +234,7 @@ func TestClientBlockUnblock(t *testing.T) {
 		t.Fatalf("Block stored %+v, want %+v", detail.Edges.Out, want)
 	}
 
-	if _, err := c.Unblock(ctx, blockee.ID, blocker.ID); err != nil {
+	if _, err := c.Unblock(ctx, blockee.ID, blocker.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("Unblock: %v", err)
 	}
 	detail, _, err = c.GetTask(ctx, blockee.ID)

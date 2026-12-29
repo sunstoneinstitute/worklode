@@ -16,8 +16,8 @@ import (
 
 // acceptPlanDoc is AcceptDoc's plan branch (WL-REQ-172): parse the plan body's
 // ## Tasks declarations, mint one draft task per declaration that has no row
-// yet with plan_doc set to id, wire the newly minted tasks' blockedBy numbers
-// as buildDependsOn edges, then flip the document to accepted — all inside the
+// yet with plan_doc set to id, wire the newly minted tasks' dependency numbers
+// as edges of the declared kind, then flip the document to accepted — all inside the
 // caller's transaction, so accept and mint are one commit and a failed mint
 // leaves the document as it was.
 //
@@ -70,8 +70,8 @@ func acceptPlanDoc(tx *sql.Tx, now time.Time, id int64, d lockedDoc, actorID str
 	}
 
 	// First pass resolves every definition number to a task id — minting the
-	// ones that have none — and the second wires blockedBy once every number
-	// resolves, so a forward reference (task 1 blockedBy task 2) needs no
+	// ones that have none — and the second wires the dependencies once every number
+	// resolves, so a forward reference (task 1 depending on task 2) needs no
 	// reordering.
 	taskID := make(map[int]string, len(defs))
 	fresh := make(map[int]bool, len(defs))
@@ -112,10 +112,15 @@ func acceptPlanDoc(tx *sql.Tx, now time.Time, id int64, d lockedDoc, actorID str
 		if !fresh[def.Number] {
 			continue
 		}
-		for _, blocker := range def.BlockedBy {
-			if err := AddEdge(tx, now, taskID[def.Number], taskID[blocker], "buildDependsOn", "plan", eventID); err != nil {
-				return nil, nil, fmt.Errorf(
-					"wire buildDependsOn edge task %d -> %d of plan %d: %w", def.Number, blocker, id, err)
+		for _, dep := range []struct {
+			typ  string
+			nums []int
+		}{{"specDependsOn", def.SpecDependsOn}, {"buildDependsOn", def.BuildDependsOn}} {
+			for _, blocker := range dep.nums {
+				if err := AddEdge(tx, now, taskID[def.Number], taskID[blocker], dep.typ, "plan", eventID); err != nil {
+					return nil, nil, fmt.Errorf(
+						"wire %s edge task %d -> %d of plan %d: %w", dep.typ, def.Number, blocker, id, err)
+				}
 			}
 		}
 	}

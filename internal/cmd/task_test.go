@@ -1180,3 +1180,47 @@ func TestTaskReviewersSet(t *testing.T) {
 		t.Fatalf("reviewers after clear = %v", got.Reviewers)
 	}
 }
+
+// TestTaskBlockStage: --stage names the dependency kind sent (WL-REQ-1901), and
+// any other value is refused before a request.
+func TestTaskBlockStage(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in model.EdgeInput
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Errorf("%s %s: %v", r.Method, r.URL.Path, err)
+		}
+		got = append(got, r.Method+" "+in.Type)
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(in)
+	}))
+	defer srv.Close()
+	t.Setenv("LODE_SERVER", srv.URL)
+	t.Setenv("LODE_TOKEN", "test-token")
+
+	for _, verb := range []string{"block", "unblock"} {
+		for _, stage := range [][]string{nil, {"--stage", "spec"}, {"--stage", "build"}} {
+			args := append([]string{"task", verb, "WL-1", "--by", "WL-2"}, stage...)
+			if out, err := runLode(t, args...); err != nil {
+				t.Fatalf("lode %v: %v\noutput: %s", args, err, out)
+			}
+		}
+		for _, bad := range []string{"deploy", ""} {
+			_, err := runLode(t, "task", verb, "WL-1", "--by", "WL-2", "--stage", bad)
+			if err == nil || !strings.Contains(err.Error(), "--stage") {
+				t.Errorf("lode task %s --stage %q: %v, want a --stage error", verb, bad, err)
+			}
+		}
+	}
+	want := []string{
+		"POST buildDependsOn", "POST specDependsOn", "POST buildDependsOn",
+		"DELETE buildDependsOn", "DELETE specDependsOn", "DELETE buildDependsOn",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("requests = %v, want %v", got, want)
+	}
+}

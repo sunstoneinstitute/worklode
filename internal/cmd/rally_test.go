@@ -28,7 +28,7 @@ func TestProjectRally(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create rally: %v", err)
 	}
-	if _, err := c.Block(ctx, rally.ID, work.ID); err != nil {
+	if _, err := c.Block(ctx, rally.ID, work.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("block rally by work: %v", err)
 	}
 
