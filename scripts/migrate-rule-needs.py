@@ -26,11 +26,15 @@ cannot delete are listed and left:
     revise    a rule edge exists, but the document is an accepted spec, whose
               edges change only when a person accepts a revision of it
     stuck     the document is executed, superseded or withdrawn, and the
-              server refuses to change its edges
+              server refuses to change its edges, or the row's target is a
+              deleted document whose ref now names another one
 
 A refused request is printed with the server's answer, the old row it was for
 is kept, and the run goes on with the next item. The script exits 1 after a
-refusal. Running it again continues from what is stored.
+refusal. When the server cannot be reached or answers something that is not
+JSON, the run stops there, prints its counts and exits 1; a write it was
+waiting for may have been stored. Running it again continues from what is
+stored.
 """
 
 import argparse
@@ -42,6 +46,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.client import HTTPException
 
 # Document statuses whose edges the server refuses to change.
 SETTLED = ("executed", "superseded", "withdrawn")
@@ -53,6 +58,10 @@ class Refused(Exception):
     """A request the server did not carry out."""
 
 
+class Unreachable(Exception):
+    """A request with no usable answer; the run cannot go on."""
+
+
 def http(method, path, body=None):
     """Send one request and return (status, decoded body). Tests replace this."""
     req = urllib.request.Request(
@@ -61,11 +70,14 @@ def http(method, path, body=None):
         headers={"Authorization": "Bearer " + os.environ["LODE_TOKEN"],
                  "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            raw = resp.read()
-            return resp.status, json.loads(raw) if raw else None
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode(errors="replace")
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                raw = resp.read()
+                return resp.status, json.loads(raw) if raw else None
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode(errors="replace")
+    except (OSError, HTTPException, ValueError) as e:  # URLError and timeouts are OSErrors
+        raise Unreachable(f"{method} {path}: {e or type(e).__name__}") from e
 
 
 def call(method, path, body=None):
@@ -195,6 +207,10 @@ class Migration:
                     done = doc["revision"] and key not in candidate
                     self.say("revise", f"{row} (" + ("its open revision drops this, accept it)" if done
                                                      else "accepted spec, drop this in a revision and accept it)"))
+                elif get("/api/v1/docs/resolve", ref=to.partition("#")[0])["id"] != key[1]:
+                    # The DELETE names its target by ref, and a live document
+                    # takes the ref before a deleted one.
+                    self.say("stuck", f"{row} (row is to deleted document {key[1]}, the ref now names another one)")
                 else:
                     after = self.write("DELETE", f"/api/v1/docs/{doc['id']}/edges",
                                        {"type": "requires", "from_anchor": key[0], "to": to})
@@ -205,14 +221,17 @@ class Migration:
             self.say("revise", f"{doc['ref']} requires {candidate[key]} (stored in its open revision only)")
 
     def run(self):
-        with self.reporting():
-            if self.project and self.project not in [p["id"] for p in get("/api/v1/projects")["projects"] or []]:
-                raise Refused(f"no project {self.project!r} that this token sees")
-            self.rules()
-            self.docs()
+        try:
+            with self.reporting():
+                if self.project and self.project not in [p["id"] for p in get("/api/v1/projects")["projects"] or []]:
+                    raise Refused(f"no project {self.project!r} that this token sees")
+                self.rules()
+                self.docs()
+        except Unreachable as e:
+            self.say("stopped", e)
         total = ", ".join(f"{n} {action}" for action, n in sorted(self.counts.items()))
         print(("applied: " if self.apply else "dry run: ") + (total or "nothing to do"))
-        return 1 if self.counts["refused"] else 0
+        return 1 if self.counts["refused"] or self.counts["stopped"] else 0
 
 
 def main(argv=None):

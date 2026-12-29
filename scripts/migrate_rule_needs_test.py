@@ -9,12 +9,13 @@ an accepted spec changes its open revision only.
 """
 
 import contextlib
+import http.client
 import importlib.util
 import io
 import os
-import re
 import sys
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
@@ -46,10 +47,14 @@ class FakeServer:
         for ref in rules:
             self.rules[ref]["covered_by" if kind == "plan" else "arranged_in"].append({"doc": doc_id})
 
+    def resolve(self, ref):
+        """The document a ref names, a live one before a deleted one."""
+        return min((d["deleted"], i) for i, d in self.docs.items() if d["ref"] == ref)[1]
+
     def doc_edges(self, targets):
         # An empty Go slice arrives as null.
         return [{"type": "requires", "from_anchor": "", "to_doc": to, "to_anchor": "", "to_external": "",
-                 "to_slug": "s", "to_kind": self.docs[to]["kind"], "to_number": to, "to_key": "WL"}
+                 "to_slug": "s", "to_kind": self.docs[to]["kind"], "to_number": int(self.docs[to]["ref"].split("-")[2]), "to_key": "WL"}
                 for to in sorted(targets)] or None
 
     def detail(self, d):
@@ -64,6 +69,8 @@ class FakeServer:
             self.writes.append((method, url.path, body))
         if parts == ["projects"]:
             return 200, {"projects": [{"id": "p"}, {"id": "other"}]}
+        if parts == ["docs", "resolve"]:
+            return 200, {"id": self.resolve(q["ref"])}
         if parts == ["rules"]:
             return 200, [{**r, "edges": []} for r in self.rules.values()]
         if parts == ["docs"]:
@@ -90,11 +97,13 @@ class FakeServer:
         d = self.docs[int(parts[1])]
         if d["status"] in ("executed", "superseded", "withdrawn"):
             return 422, "its edges no longer change"
-        to = int(re.fullmatch(r"WL-[A-Z]+-(\d+)", body["to"]).group(1))
+        to = self.resolve(body["to"])
         if d["kind"] == "spec" and d["status"] == "accepted":
             d["candidate"] = set(d["requires"]) if d["candidate"] is None else d["candidate"]
             d["candidate"].discard(to)
         else:
+            if to not in d["requires"]:
+                return 404, "not found"
             d["requires"].remove(to)
         return 200, self.detail(d)
 
@@ -213,6 +222,32 @@ class MigrateTest(unittest.TestCase):
             "revise: WL-SPEC-10 requires WL-SPEC-11 (its open revision drops this, accept it)",
             "revise: WL-SPEC-10 requires WL-SPEC-12 (stored in its open revision only)",
             "dry run: 2 revise"])
+
+    def test_deleted_target_whose_ref_was_reused(self):
+        # The covered row is to deleted 11; its ref now names live 12, to
+        # which the document has an uncovered row of its own.
+        self.corpus()
+        self.srv.docs[11].update(deleted=True, ref="WL-SPEC-12")
+        out = self.run_script("--apply")
+        self.assertEqual(self.srv.docs[10]["requires"], {11, 12})
+        self.assertIn("stuck: WL-SPEC-10 requires WL-SPEC-12"
+                      " (row is to deleted document 11, the ref now names another one)", out)
+        self.assertEqual((out[-1], self.code), ("applied: 2 add, 2 delete, 1 restate, 1 stuck", 0))
+
+    def test_no_usable_answer_stops_the_run(self):
+        self.corpus()
+        real, fake = migrate.http, self.srv
+        page = mock.MagicMock(status=200)
+        page.__enter__.return_value.read.return_value = b"<html>"
+        for failure in (urllib.error.URLError("refused"), TimeoutError("timed out"),
+                        http.client.RemoteDisconnected("closed"), [page]):
+            def server(method, path, body=None):
+                return (real if path.startswith("/api/v1/docs") else fake)(method, path, body)
+            with mock.patch("urllib.request.urlopen", side_effect=failure):
+                self.srv = server
+                out = self.run_script()
+            self.assertTrue(out[-2].startswith("stopped: GET /api/v1/docs"), out)
+            self.assertEqual((out[-1], self.code), ("dry run: 2 add, 2 delete, 1 stopped", 1))
 
     def test_project(self):
         self.assertIn("refused: no project 'nope' that this token sees", self.run_script("--project", "nope"))
