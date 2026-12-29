@@ -12,7 +12,7 @@ import (
 // CueVersion is the cue classifier's classifier_version (WL-REQ-1856). Bump it
 // whenever Cue's code or ns.EdgeLabels changes; classify_version_test.go fails
 // on a label change without a bump.
-const CueVersion = 2
+const CueVersion = 3
 
 // Candidates lists the predicates a node kind pair allows (WL-REQ-1857).
 // fromDocKind and toDocKind matter only for doc → doc, where blockedBy needs

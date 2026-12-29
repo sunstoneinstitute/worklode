@@ -45,6 +45,7 @@ func TestTaskTriples(t *testing.T) {
 		{From: "WL-42", To: "WL-99", Type: "dependsOn"}, // a stored dependsOn row projects as buildDependsOn
 		{From: "WL-42", To: "WL-98", Type: "specDependsOn"},
 		{From: "WL-42", To: "WL-97", Type: "buildDependsOn"},
+		{From: "WL-42", To: "WL-96", Type: "deployDependsOn"},
 		{From: "WL-42", To: "WL-7", Type: "followUpTo"},  // WL-42 is a follow-up to WL-7
 		{From: "WL-42", To: "WL-5", Type: "duplicateOf"}, // WL-42 duplicates WL-5
 	}
@@ -89,6 +90,7 @@ func TestTaskTriples(t *testing.T) {
 		iri.Term("buildDependsOn") + " " + IRIRef(iri.Task("WL-99")).String():               true,
 		iri.Term("specDependsOn") + " " + IRIRef(iri.Task("WL-98")).String():                true,
 		iri.Term("buildDependsOn") + " " + IRIRef(iri.Task("WL-97")).String():               true,
+		iri.Term("deployDependsOn") + " " + IRIRef(iri.Task("WL-96")).String():              true,
 		iri.Term("followUpTo") + " " + IRIRef(iri.Task("WL-7")).String():                    true,
 		iri.Term("duplicateOf") + " " + IRIRef(iri.Task("WL-5")).String():                   true,
 		iri.Term("blocks") + " " + IRIRef(iri.Task("WL-3")).String():                        true,

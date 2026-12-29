@@ -34,7 +34,7 @@ const (
 // To: B, Type: "buildDependsOn"} (WL-REQ-1655). For this task's out-edges
 // (From == t.ID), an out childOf means this task is the child (dct:isPartOf the
 // parent in To); an out dependency means this task depends on To, under the
-// stored kind's own property, wl:specDependsOn or wl:buildDependsOn (a
+// stored kind's own property, wl:specDependsOn, wl:buildDependsOn or wl:deployDependsOn (a
 // dependsOn row is a buildDependsOn one). wl:dependsOn is the family and is
 // never emitted (WL-REQ-1901). For in-edges (To == t.ID), an in
 // dependency means From depends on this task, i.e. this task blocks it

@@ -88,6 +88,14 @@ func TestRuleEdgesAPI(t *testing.T) {
 		t.Errorf("unlink buildDependsOn: %d %s", rr.Code, rr.Body)
 	}
 
+	deploy := model.RuleEdgeInput{Type: "deployDependsOn", To: "WL-REQ-3"}
+	if rr = doReq(t, h, http.MethodPost, "/api/v1/rules/WL-REQ-1/edges", token, deploy); rr.Code != http.StatusCreated {
+		t.Errorf("link deployDependsOn: %d %s", rr.Code, rr.Body)
+	}
+	if rr = doReq(t, h, http.MethodDelete, "/api/v1/rules/WL-REQ-1/edges", token, deploy); rr.Code != http.StatusNoContent {
+		t.Errorf("unlink deployDependsOn: %d %s", rr.Code, rr.Body)
+	}
+
 	// needs is refused, naming specDependsOn; a legacy row is still removed
 	// (WL-REQ-1901).
 	needs := model.RuleEdgeInput{Type: "needs", To: "WL-REQ-3"}

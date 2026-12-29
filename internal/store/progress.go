@@ -696,7 +696,7 @@ func (s *Store) rallyLandedCount(ctx context.Context, rallyID string) (int, erro
 	if err := s.db.QueryRowContext(ctx, `
 SELECT count(DISTINCT e.to_task) FROM task_edges e
   JOIN tasks f ON f.id = e.to_task AND f.deleted_at IS NULL
- WHERE e.from_task = $1 AND e.type IN `+dependencyTypes+`
+ WHERE e.from_task = $1 AND e.type IN `+blockingTypes+`
    AND f.state IN (`+deliveredRankStates+`)`, rallyID).Scan(&landed); err != nil {
 		return 0, fmt.Errorf("rally landed count for %s: %w", rallyID, err)
 	}
@@ -741,7 +741,7 @@ WITH members AS (
   SELECT f.plan_doc, f.about_doc
     FROM task_edges e
     JOIN tasks f ON f.id = e.to_task AND f.deleted_at IS NULL
-   WHERE e.from_task = $1 AND e.type IN `+dependencyTypes+`
+   WHERE e.from_task = $1 AND e.type IN `+blockingTypes+`
 ), plans AS (
   SELECT plan_doc AS doc FROM members WHERE plan_doc IS NOT NULL
   UNION
@@ -948,7 +948,7 @@ func (s *Store) progressRefRallies(ctx context.Context, taskIDs []string) (map[s
 	rows, err := s.db.QueryContext(ctx, `
 SELECT t.id, r.id, r.title, r.state
   FROM tasks t
-  LEFT JOIN task_edges e ON e.to_task = t.id AND e.type IN `+dependencyTypes+`
+  LEFT JOIN task_edges e ON e.to_task = t.id AND e.type IN `+blockingTypes+`
   JOIN tasks r ON r.id = CASE WHEN t.kind = 'rally' THEN t.id ELSE e.from_task END
               AND r.kind = 'rally' AND r.deleted_at IS NULL
  WHERE t.id = ANY($1) AND t.deleted_at IS NULL`, taskIDs)

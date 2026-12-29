@@ -741,7 +741,8 @@ wl:dependsOn a owl:ObjectProperty, owl:TransitiveProperty ;
     rdfs:domain wl:Task ;
     rdfs:range wl:Task ;
     rdfs:comment """The dependency family (WL-REQ-1901): every stored dependency edge is one of
-        wl:specDependsOn or wl:buildDependsOn, and a query for this property matches both.
+        wl:specDependsOn, wl:buildDependsOn or wl:deployDependsOn, and a query for this property
+        matches all three.
         Projections emit the stored sub-property, so a query without a reasoner names the
         sub-properties too. Transitive; type-homogeneous by ADR-0004. The declared origin and
         task_edges.dependsOn cover the legacy rows only and go with them (WL-REQ-1907); no new
@@ -778,6 +779,24 @@ wl:buildDependsOn a owl:ObjectProperty, owl:TransitiveProperty ;
         (WL-REQ-1901). Satisfied when the object is a task that is closed (WL-RULE-86) or has
         reached merged in every repo its work landed in. No rdfs:domain or rdfs:range: it joins
         tasks to tasks and rules to rules.""" .
+
+wl:deployDependsOn a owl:ObjectProperty, owl:TransitiveProperty ;
+    skos:definition "depends on for deployment" ;
+    skos:prefLabel "depends on for deployment" ;
+    wl:edgeOrigin wlc:declared ;
+    wl:storedAs "task_edges.deployDependsOn", "rule_edges.deployDependsOn" ;
+    wl:layer wlc:execution ;
+    rdfs:subPropertyOf wl:dependsOn ;
+    rdfs:comment """The subject's deployed output needs the object's output running in the same
+        environment (WL-REQ-1901). It holds the merge of the subject's work and never a claim.
+        No rdfs:domain or rdfs:range: it joins tasks to tasks and rules to rules.""" .
+
+wl:deployDependencyOf a owl:ObjectProperty, owl:TransitiveProperty ;
+    skos:definition "is depended on for deployment by" ;
+    wl:edgeOrigin wlc:inferred ;
+    wl:layer wlc:execution ;
+    owl:inverseOf wl:deployDependsOn ;
+    rdfs:comment "Inferred from wl:deployDependsOn, never stored (WL-REQ-1288)." .
 
 wl:blocks a owl:ObjectProperty, owl:TransitiveProperty ;
     skos:definition "blocks" ;
