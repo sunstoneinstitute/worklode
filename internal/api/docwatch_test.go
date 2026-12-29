@@ -556,7 +556,7 @@ func (f *docWatchFixture) stale(t *testing.T, plan *model.Doc, version int) stor
 }
 
 // TestDocWatchMintsReplanOnStale: the doc.stale event the patch path records
-// reaches the §8.7 groom rule, which mints one "Re-plan" design task for the
+// reaches the groom-on-stale rule (WL-REQ-109), which mints one "Re-plan" design task for the
 // plan (WL-REQ-171). A second stale event while that task is open is
 // suppressed onto it.
 func TestDocWatchMintsReplanOnStale(t *testing.T) {
@@ -580,8 +580,7 @@ func TestDocWatchMintsReplanOnStale(t *testing.T) {
 	if want := "Re-plan: " + plan.Title; tasks[0].Title != want {
 		t.Errorf("title = %q, want %q", tasks[0].Title, want)
 	}
-	// The §8.6 cause, not §8.7's idle clock: the plan is stale because the
-	// spec moved under it.
+	// The plan is stale because the spec moved under it.
 	if !strings.Contains(string(tasks[0].Body), "amended in") {
 		t.Errorf("body = %q, want it to name the amendment as the cause", tasks[0].Body)
 	}

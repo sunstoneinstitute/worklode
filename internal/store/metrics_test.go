@@ -132,9 +132,6 @@ func TestStoreMetricsNilSafe(t *testing.T) {
 	m.expire(3)
 	m.sweeperRun(nil)
 	m.sweeperRun(errors.New("boom"))
-	m.docGroomRun(nil)
-	m.docGroomRun(errors.New("boom"))
-	m.emitStaleDocs(2)
 	m.projectWorkRead(nil)
 	m.projectWorkRead(errors.New("boom"))
 	m.instruction("enqueue", "ok")
@@ -407,7 +404,7 @@ func TestSplitSymbol(t *testing.T) {
 	for _, tc := range []struct{ sym, pkg, fn string }{
 		{mod + "internal/store.(*Store).ListProjectWorkFacts", "internal/store", "ListProjectWorkFacts"},
 		{mod + "internal/store.blockedByEdgeOrPlan", "internal/store", "blockedByEdgeOrPlan"},
-		{mod + "internal/store.(*Store).sweepStaleDocs.func1", "internal/store", "sweepStaleDocs"},
+		{mod + "internal/store.(*Store).sweepLeases.func1", "internal/store", "sweepLeases"},
 		{mod + "internal/store.(*Store).x.func1.2", "internal/store", "x"},
 		{mod + "internal/skillstore.Upsert", "internal/skillstore", "Upsert"},
 		// A name the compiler would never emit, and a genuine method whose

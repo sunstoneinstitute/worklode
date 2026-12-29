@@ -66,9 +66,7 @@ func LocalTime(t time.Time) string {
 }
 
 // Age renders how long ago t was, in whole days: "31d", "0d" for today, "-"
-// for the zero value. A staleness clock counts in days (WL-REQ-170), so a
-// coarser unit than LocalTime's timestamp is what the column is for. A future
-// t reads "0d" rather than a negative age.
+// for the zero value. A future t reads "0d" rather than a negative age.
 func Age(t time.Time) string {
 	if t.IsZero() {
 		return "-"

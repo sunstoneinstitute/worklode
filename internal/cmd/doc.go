@@ -218,7 +218,7 @@ func newDocListCmd() *cobra.Command {
 				return err
 			}
 			if olderThanDays > 0 && !unresolved {
-				return errors.New("--older-than applies to --unresolved only (WL-REQ-1663)")
+				return errors.New("--older-than applies to --unresolved only")
 			}
 			c, cfg, err := newAPIClientWithConfig(cmd)
 			if err != nil {
@@ -268,7 +268,7 @@ func newDocListCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&bareSuperseded, "bare-superseded", false,
 		"withdrawn rules no rule supersedes")
 	cmd.Flags().BoolVar(&unresolved, "unresolved", false,
-		"accepted specs and plans nothing has executed (WL-REQ-1663)")
+		"accepted specs and plans nothing has executed")
 	cmd.Flags().StringVar(&olderThan, "older-than", "",
 		`with --unresolved, only those untouched for at least this long, in days ("30d")`)
 	cmd.Flags().BoolVar(&deleted, "deleted", false,
@@ -281,8 +281,7 @@ func newDocListCmd() *cobra.Command {
 
 // parseDayDuration reads `--older-than`: a whole number of days, with or
 // without the "d" suffix ("30d", "30"). Days rather than time.ParseDuration's
-// units because WL-REQ-170's clock counts in days and "720h" is nobody's way of
-// saying a month. "" is no bound, and returns 0.
+// units because "720h" is nobody's way of saying a month. "" is no bound, and returns 0.
 func parseDayDuration(s string) (int, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
