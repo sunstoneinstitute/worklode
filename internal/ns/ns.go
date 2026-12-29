@@ -63,11 +63,15 @@ func DeclaredEdges(table string) []string {
 	return out
 }
 
+// BlockingEdges are the task_edges types that hold a claim of from_task until
+// to_task satisfies them (WL-REQ-1901), and dependsOn for the rows stored
+// before the kinds, until those are migrated (WL-REQ-1907).
+var BlockingEdges = []string{"dependsOn", "specDependsOn", "buildDependsOn"}
+
 // DependencyEdges are the task_edges types that make from_task wait for
-// to_task: the two kinds of WL-REQ-1901, and dependsOn for the rows stored
-// before them, until those are migrated (WL-REQ-1907). It is the one list every
-// reader of the dependency relation matches on.
-var DependencyEdges = []string{"dependsOn", "specDependsOn", "buildDependsOn"}
+// to_task: BlockingEdges, and deployDependsOn, which holds only the merge. A
+// reader that asks whether a task is blocked matches BlockingEdges instead.
+var DependencyEdges = append(slices.Clone(BlockingEdges), "deployDependsOn")
 
 // IsDependency reports whether typ is one of DependencyEdges.
 func IsDependency(typ string) bool {

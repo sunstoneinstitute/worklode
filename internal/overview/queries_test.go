@@ -46,7 +46,7 @@ func TestDeviationsAreConfinedToTheDeclaredFamily(t *testing.T) {
 }
 
 // TestTaskRequiresQueryMatchesEveryKind: the graph store runs no reasoner, so
-// the query has to name both sub-properties beside the family (WL-REQ-1901).
+// the query has to name every sub-property beside the family (WL-REQ-1901).
 func TestTaskRequiresQueryMatchesEveryKind(t *testing.T) {
 	base := graphtest.Endpoint(t)
 	run := fmt.Sprintf("urn:wl1547:%d:%d", os.Getpid(), time.Now().UnixNano())

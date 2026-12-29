@@ -195,16 +195,19 @@ func TestPRCIState(t *testing.T) {
 
 func strPtr(s string) *string { return &s }
 
-// TestTaskViewDependsOnEdges: an out edge of any dependency type names a
+// TestTaskViewDependsOnEdges: an out edge of any blocking type names a
 // prerequisite (Blocked by), an in edge a dependent (Blocks), and a pair joined
 // by several types is listed once with its kinds.
 func TestTaskViewDependsOnEdges(t *testing.T) {
 	task := &model.Task{ID: "WL-2"}
 	var out, in []store.Edge
-	for _, typ := range ns.DependencyEdges {
+	for _, typ := range ns.BlockingEdges {
 		out = append(out, store.Edge{FromTask: "WL-2", ToTask: "WL-1", Type: typ})
 		in = append(in, store.Edge{FromTask: "WL-3", ToTask: "WL-2", Type: typ})
 	}
+	// A deploy edge alone holds only the merge, so neither list names it.
+	out = append(out, store.Edge{FromTask: "WL-2", ToTask: "WL-4", Type: "deployDependsOn"})
+	in = append(in, store.Edge{FromTask: "WL-5", ToTask: "WL-2", Type: "deployDependsOn"})
 	v := taskView(nil, mdrender.ProjectKeys{}, task, ui.CockpitProject{}, true, nil, out, in)
 	if want := []ui.TaskDependency{{ID: "WL-1", Kinds: []string{"build", "spec"}}}; !reflect.DeepEqual(v.BlockedBy, want) {
 		t.Errorf("BlockedBy = %v, want %v", v.BlockedBy, want)

@@ -1186,12 +1186,12 @@ var taskRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.TaskReviewers{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},
 	"POST /api/v1/tasks/{id}/edges": {
-		summary:   "Add an edge from or to a task; a dependency is specDependsOn or buildDependsOn, and dependsOn is stored as buildDependsOn",
+		summary:   "Add an edge from or to a task; a dependency is specDependsOn, buildDependsOn or deployDependsOn, and dependsOn is stored as buildDependsOn",
 		request:   model.EdgeInput{},
 		responses: map[int]any{http.StatusCreated: model.Edge{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},
 	"DELETE /api/v1/tasks/{id}/edges": {
-		summary:   "Remove an edge from or to a task; dependsOn removes one dependency of either kind",
+		summary:   "Remove an edge from or to a task; dependsOn removes one specDependsOn or buildDependsOn dependency",
 		request:   model.EdgeInput{},
 		responses: map[int]any{http.StatusNoContent: nil},
 	},

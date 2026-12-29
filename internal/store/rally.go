@@ -87,7 +87,7 @@ func (s *Store) DraftRally(ctx context.Context, projectID string) (*model.Task, 
 }
 
 // RallyMemberCount returns how many live tasks a rally's direct membership
-// names: the to_task of its dependency edges, whatever state those tasks are
+// names: the to_task of its blocking dependency edges, whatever state those tasks are
 // in. The tombstone filter is the point — ListEdges has none while
 // blockerRelation does, so a total taken from the raw edges would keep a
 // soft-deleted member in the denominator while the open set dropped it, and
@@ -97,7 +97,7 @@ func (s *Store) RallyMemberCount(ctx context.Context, rallyID string) (int, erro
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT count(DISTINCT e.to_task) FROM task_edges e
 		   JOIN tasks f ON f.id = e.to_task AND f.deleted_at IS NULL
-		  WHERE e.from_task = $1 AND e.type IN `+dependencyTypes, rallyID).Scan(&n); err != nil {
+		  WHERE e.from_task = $1 AND e.type IN `+blockingTypes, rallyID).Scan(&n); err != nil {
 		return 0, fmt.Errorf("rally member count for %s: %w", rallyID, err)
 	}
 	return n, nil
@@ -215,7 +215,7 @@ func AddRallyMembers(tx *sql.Tx, now time.Time, rallyID string, taskIDs []string
 	}
 	rows, err := tx.Query(
 		`SELECT to_task FROM task_edges
-		  WHERE from_task = $1 AND type IN `+dependencyTypes+` AND to_task = ANY($2)`,
+		  WHERE from_task = $1 AND type IN `+blockingTypes+` AND to_task = ANY($2)`,
 		rallyID, taskIDs)
 	if err != nil {
 		return 0, fmt.Errorf("rally %s membership: %w", rallyID, err)
