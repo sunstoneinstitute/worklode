@@ -38,8 +38,7 @@ func Main() int {
 }
 
 // run executes one lode command line. A child program's exit status passes
-// through unchanged. Any other failure prints its message to stderr, plus
-// the WL-REQ-1965 JSON failure shape under --json, and returns its class's
+// through unchanged. Any other failure is reported and returns its class's
 // code.
 func run(args []string, stdout, stderr io.Writer) int {
 	root := newRootCmd()
@@ -55,6 +54,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if code, ok := ExitCode(err); ok {
 		return code
 	}
+	_, code := report(c, args, err, ran, stderr)
+	return code
+}
+
+// report prints a failed run's error to stderr, plus the WL-REQ-1965 JSON
+// failure shape under --json, and returns its class and exit code. ran says
+// whether any command's RunE started: an error before that is a usage error.
+func report(c *cobra.Command, args []string, err error, ran bool, stderr io.Writer) (class string, code int) {
 	if !ran {
 		err = usageError{err}
 	}
@@ -67,7 +74,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}})
 		fmt.Fprintln(stderr, string(b))
 	}
-	return code
+	return class, code
 }
 
 // markRun sets *ran as any command's RunE starts. cobra parses flags,
@@ -85,10 +92,12 @@ func markRun(c *cobra.Command, ran *bool) {
 	}
 }
 
-// failure is err's class, HTTP status (0 when none) and exit code.
+// failure is err's class, HTTP status (0 when none) and exit code. A command
+// RunRemote will not run for its caller (*cli.RemoteError) is a usage error.
 func failure(err error) (class string, status, code int) {
 	var ue usageError
-	if errors.As(err, &ue) {
+	var re *cli.RemoteError
+	if errors.As(err, &ue) || errors.As(err, &re) {
 		class = "usage"
 	} else {
 		class, status = cli.ErrorClass(err)
