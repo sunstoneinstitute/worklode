@@ -572,15 +572,15 @@ func TestPlanAcceptanceMintsTasks(t *testing.T) {
 		}
 	}
 
-	// 5. The intra-plan blockedBy became a task-to-task dependsOn edge.
+	// 5. The intra-plan blockedBy became a task-to-task buildDependsOn edge.
 	secondDetail, _, err := planner.GetTask(ctx, second.ID)
 	if err != nil {
 		t.Fatalf("get task %s: %v", second.ID, err)
 	}
 	if !slices.ContainsFunc(secondDetail.Edges.Out, func(e model.TaskEdgeOut) bool {
-		return e.Type == "dependsOn" && e.To == first.ID
+		return e.Type == "buildDependsOn" && e.To == first.ID
 	}) {
-		t.Fatalf("task %s outbound edges = %+v, want a dependsOn edge to %s",
+		t.Fatalf("task %s outbound edges = %+v, want a buildDependsOn edge to %s",
 			second.ID, secondDetail.Edges.Out, first.ID)
 	}
 

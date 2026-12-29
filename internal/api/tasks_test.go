@@ -975,7 +975,7 @@ func TestEdges(t *testing.T) {
 		t.Fatalf("WL-2 edges.out = %v, want 1 edge", out)
 	}
 	e := out[0].(map[string]any)
-	if e["to"] != "WL-1" || e["type"] != "dependsOn" {
+	if e["to"] != "WL-1" || e["type"] != "buildDependsOn" {
 		t.Fatalf("WL-2 out edge = %v", e)
 	}
 
@@ -990,7 +990,7 @@ func TestEdges(t *testing.T) {
 		t.Fatalf("WL-1 edges.in = %v, want 1 edge", in)
 	}
 	e = in[0].(map[string]any)
-	if e["from"] != "WL-2" || e["type"] != "dependsOn" {
+	if e["from"] != "WL-2" || e["type"] != "buildDependsOn" {
 		t.Fatalf("WL-1 in edge = %v", e)
 	}
 
@@ -1011,7 +1011,7 @@ func TestEdges(t *testing.T) {
 }
 
 // TestEdgesLegacyBlocks: an older client still names the inverse, blocks.
-// "A blocks B" is stored as "B dependsOn A" (WL-REQ-1655), whichever end the
+// "A blocks B" is stored as "B buildDependsOn A" (WL-REQ-1655, WL-REQ-1901), whichever end the
 // request names, and DELETE removes it the same way.
 func TestEdgesLegacyBlocks(t *testing.T) {
 	t.Parallel()
@@ -1029,7 +1029,7 @@ func TestEdgesLegacyBlocks(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &edge); err != nil {
 		t.Fatal(err)
 	}
-	if want := (model.Edge{From: "WL-2", To: "WL-1", Type: "dependsOn"}); edge != want {
+	if want := (model.Edge{From: "WL-2", To: "WL-1", Type: "buildDependsOn"}); edge != want {
 		t.Fatalf("stored edge = %+v, want %+v", edge, want)
 	}
 	if got := decodeMap(t, doReq(t, h, "GET", "/api/v1/tasks/WL-2", token, nil)); got["blocked"] != true {
@@ -1048,6 +1048,63 @@ func TestEdgesLegacyBlocks(t *testing.T) {
 	}
 	if got := decodeMap(t, doReq(t, h, "GET", "/api/v1/tasks/WL-2", token, nil)); got["blocked"] != false {
 		t.Fatalf("WL-2 blocked after removal = %v, want false", got["blocked"])
+	}
+}
+
+// TestEdgesDependsOnMeetsLegacyRow: until the data migration, a pair may hold a
+// stored dependsOn row (WL-REQ-1907). Asking for dependsOn again is a
+// conflict; asking for buildDependsOn stands beside it; and DELETE dependsOn
+// takes the legacy row first, so the migration's POST-then-DELETE keeps the
+// new row.
+func TestEdgesDependsOnMeetsLegacyRow(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	for _, title := range []string{"Blocker", "Blocked"} {
+		createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": title, "priority": "high", "kind": "feature"})
+	}
+	if _, err := st.DBForTests().Exec(
+		`INSERT INTO task_edges (from_task, to_task, type, created_at) VALUES ('WL-2', 'WL-1', 'dependsOn', now())`); err != nil {
+		t.Fatal(err)
+	}
+	edge := func(method, typ string, want int) {
+		t.Helper()
+		rr := doReq(t, h, method, "/api/v1/tasks/WL-2/edges", token, map[string]any{"to": "WL-1", "type": typ})
+		if rr.Code != want {
+			t.Fatalf("%s %s: status = %d, want %d; body %s", method, typ, rr.Code, want, rr.Body.String())
+		}
+	}
+	stored := func() []string {
+		t.Helper()
+		out, _, err := st.ListEdges(t.Context(), "WL-2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		types := []string{}
+		for _, e := range out {
+			types = append(types, e.Type)
+		}
+		return types
+	}
+	edge("POST", "dependsOn", http.StatusConflict)
+	edge("POST", "buildDependsOn", http.StatusCreated)
+	edge("DELETE", "dependsOn", http.StatusNoContent)
+	if got := stored(); !slices.Equal(got, []string{"buildDependsOn"}) {
+		t.Fatalf("after first DELETE: %v, want the buildDependsOn row", got)
+	}
+	edge("DELETE", "dependsOn", http.StatusNoContent)
+	if got := stored(); len(got) != 0 {
+		t.Fatalf("after second DELETE: %v, want none", got)
+	}
+
+	// The event names the row removed, not the family asked for.
+	var typ, source string
+	if err := st.DBForTests().QueryRow(`SELECT payload->>'type', payload->>'source' FROM events
+		 WHERE type = 'task.edge_removed' ORDER BY id DESC LIMIT 1`).Scan(&typ, &source); err != nil {
+		t.Fatal(err)
+	}
+	if typ != "buildDependsOn" || source != "manual" {
+		t.Errorf("edge_removed event = %s from %s, want buildDependsOn from manual", typ, source)
 	}
 }
 
@@ -1590,8 +1647,8 @@ func TestListTasksDetailExpansion(t *testing.T) {
 	if wl2.Blocked == nil || !*wl2.Blocked {
 		t.Errorf("WL-2 blocked = %v, want true", wl2.Blocked)
 	}
-	if wl2.Edges == nil || len(wl2.Edges.Out) != 1 || wl2.Edges.Out[0].To != "WL-1" || wl2.Edges.Out[0].Type != "dependsOn" {
-		t.Errorf("WL-2 edges.out = %+v, want [{WL-1 dependsOn}]", wl2.Edges)
+	if wl2.Edges == nil || len(wl2.Edges.Out) != 1 || wl2.Edges.Out[0].To != "WL-1" || wl2.Edges.Out[0].Type != "buildDependsOn" {
+		t.Errorf("WL-2 edges.out = %+v, want [{WL-1 buildDependsOn}]", wl2.Edges)
 	}
 
 	wl1 := byID["WL-1"]
@@ -1602,9 +1659,9 @@ func TestListTasksDetailExpansion(t *testing.T) {
 		t.Errorf("WL-1 edges.out = %+v, want []", wl1.Edges)
 	}
 	if wl1.Edges == nil || len(wl1.Edges.In) != 2 ||
-		wl1.Edges.In[0].From != "WL-2" || wl1.Edges.In[0].Type != "dependsOn" ||
+		wl1.Edges.In[0].From != "WL-2" || wl1.Edges.In[0].Type != "buildDependsOn" ||
 		wl1.Edges.In[1].From != "WL-3" || wl1.Edges.In[1].Type != "childOf" {
-		t.Errorf("WL-1 edges.in = %+v, want [{WL-2 dependsOn} {WL-3 childOf}]", wl1.Edges)
+		t.Errorf("WL-1 edges.in = %+v, want [{WL-2 buildDependsOn} {WL-3 childOf}]", wl1.Edges)
 	}
 
 	wl4 := byID["WL-4"]

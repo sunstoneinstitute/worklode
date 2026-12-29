@@ -107,13 +107,15 @@ type TaskFilter struct {
 	OmitBody bool
 }
 
-// Edge is a typed, directed link between two tasks. "A dependsOn B" means A
-// is blocked until B reaches a closed state (see taskClosed); "A childOf B"
-// makes B a container.
+// Edge is a typed, directed link between two tasks. "A buildDependsOn B" and
+// "A specDependsOn B" mean A is blocked until B reaches a closed state (see
+// taskClosed); "A childOf B" makes B a container. Source says who wrote it:
+// manual, plan or derived (WL-REQ-1901).
 type Edge struct {
 	FromTask string
 	ToTask   string
 	Type     string
+	Source   string
 }
 
 // legalTransitions is the complete task state machine: draft → ready →
@@ -551,7 +553,7 @@ func checkKindRetag(tx *sql.Tx, id, kind string) error {
 			return fmt.Errorf("task %s is held by %s in %s and a %s is never claimed; release it first: %w", id, lease.ActorID, lease.Worktree, kind, ErrInvalidInput)
 		}
 	}
-	// Rally membership comes only from dependsOn edges; plan ordering must not
+	// Rally membership comes only from dependency edges; plan ordering must not
 	// introduce a second set. PlanMintable governs creation, not retagging.
 	if policy.AllowsDecisions && policy.CanBlock && kind != ns.TaskKindRally {
 		return nil
@@ -560,13 +562,13 @@ func checkKindRetag(tx *sql.Tx, id, kind string) error {
 	var planned bool
 	if err := tx.QueryRow(
 		`SELECT (SELECT count(*) FROM decisions WHERE task_id = $1),
-          (SELECT count(*) FROM task_edges WHERE to_task = $1 AND type = 'dependsOn'),
+          (SELECT count(DISTINCT from_task) FROM task_edges WHERE to_task = $1 AND type IN `+dependencyTypes+`),
           COALESCE((SELECT plan_doc IS NOT NULL FROM tasks WHERE id = $1), false)`,
 		id).Scan(&decisions, &blocks, &planned); err != nil {
 		return fmt.Errorf("kind retag checks for %s: %w", id, err)
 	}
 	if kind == ns.TaskKindRally && planned {
-		return fmt.Errorf("task %s was minted from a plan, which a rally cannot be (a plan orders its blockers, and a rally's members are its 'dependsOn' edges): %w", id, ErrInvalidInput)
+		return fmt.Errorf("task %s was minted from a plan, which a rally cannot be (a plan orders its blockers, and a rally's members are its dependency edges): %w", id, ErrInvalidInput)
 	}
 	if !policy.AllowsDecisions && decisions > 0 {
 		return fmt.Errorf("task %s carries %d decision row(s), which a %s cannot: %w", id, decisions, kind, ErrInvalidInput)
@@ -1112,21 +1114,37 @@ func taskProjects(tx *sql.Tx, ids ...string) (map[string]string, error) {
 // ontology (WL-REQ-1655).
 var storedTaskEdgeTypes = ns.Set(ns.DeclaredEdges("task_edges"))
 
-// AddEdge inserts a typed edge between two existing tasks inside the given
-// transaction. Self-edges are rejected for all four types. A childOf edge
-// must also satisfy the spec-004 hierarchy invariants (see checkHierarchy):
-// one project, one parent per task, no cycle, and at most maxHierarchyDepth
-// edges. A 'dependsOn' edge may not end at a rally: a rally's own
+// dependencyTypes is ns.DependencyEdges as an SQL IN list. Every query over the
+// dependency relation renders it, so the writes and all their readers agree on
+// what a dependency is.
+var dependencyTypes = `('` + strings.Join(ns.DependencyEdges, `','`) + `')`
+
+// edgeSources is the task_edges.source CHECK (WL-REQ-1901).
+var edgeSources = ns.Set([]string{"manual", "plan", "derived"})
+
+// AddEdge inserts a typed edge from source (manual, plan or derived) between
+// two existing tasks inside the given transaction. Self-edges are rejected for
+// every type. A childOf edge must also satisfy the spec-004 hierarchy
+// invariants (see checkHierarchy): one project, one parent per task, no cycle,
+// and at most maxHierarchyDepth edges. A dependency is stored as
+// specDependsOn or buildDependsOn, never as the family dependsOn (WL-REQ-1901)
+// or its inverse blocks (WL-REQ-1655). It may not end at a rally: a rally's own
 // prerequisites are its membership, and nothing depends on it in turn; nor may
-// it close a 'dependsOn' loop, which would deadlock every task on it (ErrCycle).
-// 'blocks' is the inverse of 'dependsOn' and is never stored (WL-REQ-1655).
-// followUpTo and duplicateOf are unchecked beyond their partial unique indexes: both are
-// cross-project by design and nothing walks either transitively. A missing
-// endpoint returns ErrNotFound. Appends a state_log row for both endpoints,
-// attributed to eventID, so a cross-project edge dirties both projects.
-func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ string, eventID int64) error {
+// it close a loop of dependencies of any kind, which would deadlock every task
+// on it (ErrCycle). followUpTo and duplicateOf are unchecked beyond their
+// partial unique indexes: both are cross-project by design and nothing walks
+// either transitively. A missing endpoint returns ErrNotFound. Appends a
+// state_log row for both endpoints, attributed to eventID, so a cross-project
+// edge dirties both projects.
+func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string, eventID int64) error {
 	if !storedTaskEdgeTypes[typ] {
 		return fmt.Errorf("unknown edge type %q: %w", typ, ErrInvalidInput)
+	}
+	if typ == "dependsOn" {
+		return fmt.Errorf("dependsOn is not stored, use specDependsOn or buildDependsOn (WL-REQ-1901): %w", ErrInvalidInput)
+	}
+	if !edgeSources[source] {
+		return fmt.Errorf("unknown edge source %q: %w", source, ErrInvalidInput)
 	}
 	if fromTask == toTask {
 		return fmt.Errorf("self-edge %s %s %s not allowed: %w", fromTask, typ, toTask, ErrInvalidInput)
@@ -1149,9 +1167,9 @@ func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ string, eventID in
 			return err
 		}
 	}
-	if typ == "dependsOn" {
-		// A rally is only ever the from_task of a 'dependsOn' edge: its own
-		// 'dependsOn' rows are its membership. Letting something depend on
+	if ns.IsDependency(typ) {
+		// A rally is only ever the from_task of a dependency: its own
+		// dependency rows are its membership. Letting something depend on
 		// one would make finishing that thing wait on a goal nobody works.
 		var toKind string
 		if err := tx.QueryRow(`SELECT kind FROM tasks WHERE id = $1`, toTask).Scan(&toKind); err != nil {
@@ -1164,20 +1182,21 @@ func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ string, eventID in
 		if !policy.CanBlock {
 			return fmt.Errorf("task %s is a %s and cannot block another task: %w", toTask, toKind, ErrInvalidInput)
 		}
-		// A 'dependsOn' loop is a deadlock: every task on it waits for the
-		// next one and none can ever be worked. The readers already survive a
-		// stored cycle, but only the write closing it can refuse it.
-		reaches, err := reachesViaEdge(tx, toTask, fromTask, "dependsOn")
+		// A dependency loop is a deadlock whatever kinds it mixes: every task
+		// on it waits for the next one and none can ever be worked. The readers
+		// already survive a stored cycle, but only the write closing it can
+		// refuse it.
+		reaches, err := reachesViaEdge(tx, toTask, fromTask, ns.DependencyEdges...)
 		if err != nil {
 			return err
 		}
 		if reaches {
-			return fmt.Errorf("edge %s dependsOn %s: %w", fromTask, toTask, ErrCycle)
+			return fmt.Errorf("edge %s %s %s: %w", fromTask, typ, toTask, ErrCycle)
 		}
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO task_edges (from_task, to_task, type, created_at) VALUES ($1, $2, $3, $4)`,
-		fromTask, toTask, typ, now.UTC(),
+		`INSERT INTO task_edges (from_task, to_task, type, source, created_at) VALUES ($1, $2, $3, $4, $5)`,
+		fromTask, toTask, typ, source, now.UTC(),
 	); err != nil {
 		// The partial unique index is the backstop for a second parent racing
 		// checkHierarchy's read; both report the same shape.
@@ -1198,7 +1217,7 @@ func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ string, eventID in
 		return fmt.Errorf("insert edge %s %s %s: %w", fromTask, typ, toTask, err)
 	}
 	change := map[string]string{"field": "edge", "op": "add", "type": typ,
-		"from": fromTask, "to": toTask}
+		"from": fromTask, "to": toTask, "source": source}
 	if err := LogChange(tx, "task", fromTask, eventID, change); err != nil {
 		return err
 	}
@@ -1209,11 +1228,11 @@ func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ string, eventID in
 }
 
 // reachesViaEdge reports whether target is reachable from start by following
-// edges of type typ in the from_task -> to_task direction. The visited set
+// edges of the given types in the from_task -> to_task direction. The visited set
 // keeps the walk terminating even if the stored graph already contains a
 // cycle. Used to refuse the edge that would close one: for childOf that
-// direction is child -> parent, for dependsOn it is dependent -> prerequisite.
-func reachesViaEdge(tx *sql.Tx, start, target, typ string) (bool, error) {
+// direction is child -> parent, for a dependency it is dependent -> prerequisite.
+func reachesViaEdge(tx *sql.Tx, start, target string, types ...string) (bool, error) {
 	visited := map[string]bool{start: true}
 	frontier := []string{start}
 	for len(frontier) > 0 {
@@ -1221,22 +1240,22 @@ func reachesViaEdge(tx *sql.Tx, start, target, typ string) (bool, error) {
 		frontier = frontier[1:]
 
 		rows, err := tx.Query(
-			`SELECT to_task FROM task_edges WHERE from_task = $1 AND type = $2`, cur, typ)
+			`SELECT to_task FROM task_edges WHERE from_task = $1 AND type = ANY($2)`, cur, types)
 		if err != nil {
-			return false, fmt.Errorf("walk %s edges out of %s: %w", typ, cur, err)
+			return false, fmt.Errorf("walk %v edges out of %s: %w", types, cur, err)
 		}
 		var parents []string
 		for rows.Next() {
 			var p string
 			if err := rows.Scan(&p); err != nil {
 				rows.Close()
-				return false, fmt.Errorf("scan %s edge out of %s: %w", typ, cur, err)
+				return false, fmt.Errorf("scan %v edge out of %s: %w", types, cur, err)
 			}
 			parents = append(parents, p)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return false, fmt.Errorf("walk %s edges out of %s: %w", typ, cur, err)
+			return false, fmt.Errorf("walk %v edges out of %s: %w", types, cur, err)
 		}
 		rows.Close()
 
@@ -1253,26 +1272,24 @@ func reachesViaEdge(tx *sql.Tx, start, target, typ string) (bool, error) {
 	return false, nil
 }
 
-// RemoveEdge deletes an edge inside the given transaction. Returns
-// ErrNotFound if the edge does not exist. Appends a state_log row for both
-// endpoints, attributed to eventID, matching AddEdge.
+// RemoveEdge deletes the edge of exactly type typ inside the given
+// transaction; a dependsOn row stored before WL-REQ-1901 is removed by that
+// name. Returns ErrNotFound if the edge does not exist. Appends a state_log row
+// for both endpoints, attributed to eventID, matching AddEdge.
 func RemoveEdge(tx *sql.Tx, fromTask, toTask, typ string, eventID int64) error {
-	res, err := tx.Exec(
-		`DELETE FROM task_edges WHERE from_task = $1 AND to_task = $2 AND type = $3`,
+	var source string
+	err := tx.QueryRow(
+		`DELETE FROM task_edges WHERE from_task = $1 AND to_task = $2 AND type = $3 RETURNING source`,
 		fromTask, toTask, typ,
-	)
+	).Scan(&source)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("delete edge %s %s %s: %w", fromTask, typ, toTask, err)
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("delete edge rows affected: %w", err)
-	}
-	if affected == 0 {
-		return ErrNotFound
-	}
 	change := map[string]string{"field": "edge", "op": "remove", "type": typ,
-		"from": fromTask, "to": toTask}
+		"from": fromTask, "to": toTask, "source": source}
 	if err := LogChange(tx, "task", fromTask, eventID, change); err != nil {
 		return err
 	}
@@ -1286,7 +1303,7 @@ func RemoveEdge(tx *sql.Tx, fromTask, toTask, typ string, eventID int64) error {
 func (s *Store) ListEdges(ctx context.Context, taskID string) (out, in []Edge, err error) {
 	list := func(where string) ([]Edge, error) {
 		rows, err := s.db.QueryContext(ctx,
-			`SELECT from_task, to_task, type FROM task_edges WHERE `+where+` ORDER BY from_task, to_task, type`,
+			`SELECT from_task, to_task, type, source FROM task_edges WHERE `+where+` ORDER BY from_task, to_task, type`,
 			taskID)
 		if err != nil {
 			return nil, fmt.Errorf("list edges for %s: %w", taskID, err)
@@ -1295,7 +1312,7 @@ func (s *Store) ListEdges(ctx context.Context, taskID string) (out, in []Edge, e
 		var edges []Edge
 		for rows.Next() {
 			var e Edge
-			if err := rows.Scan(&e.FromTask, &e.ToTask, &e.Type); err != nil {
+			if err := rows.Scan(&e.FromTask, &e.ToTask, &e.Type, &e.Source); err != nil {
 				return nil, fmt.Errorf("scan edge: %w", err)
 			}
 			edges = append(edges, e)
@@ -1314,11 +1331,11 @@ func (s *Store) ListEdges(ctx context.Context, taskID string) (out, in []Edge, e
 	return out, in, nil
 }
 
-// AllDependsOnEdges returns every 'dependsOn' edge as stored (FromTask is
-// the dependent, ToTask its prerequisite), ordered by from_task then to_task,
-// for the overview's critical-path join: the DAG spans backbone dependsOn
-// edges plus KG requires edges, and the deriver needs the whole edge set at
-// once rather than one task's edges via ListEdges.
+// AllDependsOnEdges returns every edge of the dependsOn family as stored
+// (FromTask is the dependent, ToTask its prerequisite), ordered by from_task,
+// to_task then type, for the overview's critical-path join: the DAG spans
+// backbone dependency edges plus KG requires edges, and the deriver needs the
+// whole edge set at once rather than one task's edges via ListEdges.
 //
 // Both ends are filtered to live tasks (WL-REQ-117). Soft delete leaves the
 // task_edges rows in place, so without the joins a deleted task would enter
@@ -1326,16 +1343,16 @@ func (s *Store) ListEdges(ctx context.Context, taskID string) (out, in []Edge, e
 // reads BlockingFanOut, which does filter, so the two must agree.
 func (s *Store) AllDependsOnEdges(ctx context.Context) ([]Edge, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT e.from_task, e.to_task FROM task_edges e
+		`SELECT e.from_task, e.to_task, e.type, e.source FROM task_edges e
 		   JOIN tasks f ON f.id = e.from_task AND f.deleted_at IS NULL
 		   JOIN tasks b ON b.id = e.to_task   AND b.deleted_at IS NULL
-		  WHERE e.type = 'dependsOn' ORDER BY e.from_task, e.to_task`)
+		  WHERE e.type IN `+dependencyTypes+` ORDER BY e.from_task, e.to_task, e.type`)
 	if err != nil {
 		return nil, fmt.Errorf("all dependsOn edges: %w", err)
 	}
 	return collectRows(rows, "all dependsOn edges", func(r rowScanner) (Edge, error) {
-		e := Edge{Type: "dependsOn"}
-		err := r.Scan(&e.FromTask, &e.ToTask)
+		var e Edge
+		err := r.Scan(&e.FromTask, &e.ToTask, &e.Type, &e.Source)
 		return e, err
 	})
 }
@@ -1365,7 +1382,7 @@ func (s *Store) ListEdgesForTasks(ctx context.Context, ids []string) (map[string
 	}
 
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT from_task, to_task, type FROM task_edges WHERE from_task = ANY($1) OR to_task = ANY($1) ORDER BY from_task, to_task, type`,
+		`SELECT from_task, to_task, type, source FROM task_edges WHERE from_task = ANY($1) OR to_task = ANY($1) ORDER BY from_task, to_task, type`,
 		ids)
 	if err != nil {
 		return nil, fmt.Errorf("list edges for tasks: %w", err)
@@ -1373,7 +1390,7 @@ func (s *Store) ListEdgesForTasks(ctx context.Context, ids []string) (map[string
 	defer rows.Close()
 	for rows.Next() {
 		var e Edge
-		if err := rows.Scan(&e.FromTask, &e.ToTask, &e.Type); err != nil {
+		if err := rows.Scan(&e.FromTask, &e.ToTask, &e.Type, &e.Source); err != nil {
 			return nil, fmt.Errorf("scan edge: %w", err)
 		}
 		if inSet[e.FromTask] {
@@ -1477,11 +1494,11 @@ func taskClosed(alias string) string {
 	                               ` + deliveryRank(`COALESCE(pr.done_state, '`+DefaultDoneState+`')`) + `))))`
 }
 
-// blockedCondition matches 'dependsOn' edges whose prerequisite (to_task) is
+// blockedCondition matches dependency edges whose prerequisite (to_task) is
 // still open, i.e. the edge currently blocks its from_task. The prerequisite
 // must also be live: a deleted blocker stops blocking without its edge being retracted
 // (WL-REQ-117), which is why the filter sits here and not in taskClosed.
-var blockedCondition = `e.type = 'dependsOn'
+var blockedCondition = `e.type IN ` + dependencyTypes + `
 	 AND EXISTS (SELECT 1 FROM tasks b
 	             WHERE b.id = e.to_task
 	               AND b.deleted_at IS NULL
@@ -1528,7 +1545,7 @@ var planBlockedCondition = `t.plan_doc IS NOT NULL AND EXISTS (
 	  WHERE de.type = 'blockedBy' AND de.from_doc = t.plan_doc
 	    AND ` + planUnfinished("bd") + `)`
 
-// BlockedTaskIDs returns the ids of tasks that have at least one 'dependsOn'
+// BlockedTaskIDs returns the ids of tasks that have at least one dependency
 // edge to an open prerequisite (one not in a closed state), plus
 // the tasks a plan-to-plan ordering edge holds. It answers the same question
 // IsBlocked answers per task, so the two must name the same set: a task shown
@@ -1593,7 +1610,7 @@ func (s *Store) ClosedTaskIDs(ctx context.Context, ids []string) (map[string]boo
 	return out, nil
 }
 
-// IsBlocked reports whether taskID has a 'dependsOn' edge to an open task,
+// IsBlocked reports whether taskID has a dependency edge to an open task,
 // or sits in a plan another plan is ordered before (planBlockedCondition). It
 // runs inside the given transaction so lease claims can check it atomically.
 func IsBlocked(tx *sql.Tx, taskID string) (bool, error) {

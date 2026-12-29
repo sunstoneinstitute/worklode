@@ -117,10 +117,11 @@ const unmatchedQuery = sparqlPrefixes + `SELECT DISTINCT ?repo ?path WHERE {
 } ORDER BY ?repo ?path`
 
 // taskRequiresQuery pulls the KG half of the critical-path DAG:
-// wl:dependsOn is the projected task dependency (subPropertyOf
-// dct:requires; queried directly — no reasoner, WL-SPEC-79).
+// wl:dependsOn is the task dependency family and its two sub-properties are
+// what new edges project as (WL-REQ-1901). All three are named because the
+// graph store runs no reasoner (WL-SPEC-79).
 const taskRequiresQuery = sparqlPrefixes + `SELECT DISTINCT ?from ?to WHERE {
-  GRAPH ?g { ?from wl:dependsOn ?to . }
+  GRAPH ?g { ?from wl:dependsOn|wl:specDependsOn|wl:buildDependsOn ?to . }
 } ORDER BY ?from ?to`
 
 // today formats the injected query clock.

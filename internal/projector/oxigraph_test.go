@@ -24,7 +24,7 @@ import (
 // event flows through the outbox, the projector renders and PUTs the whole
 // project graph, and a real SPARQL endpoint answers the read-back — proving
 // the event → projection → read-back criterion, the promise that
-// wl:dependsOn+ is resolved query-time with no reasoner, and design call 4
+// wl:buildDependsOn+ is resolved query-time with no reasoner, and design call 4
 // (abandoned tasks stay projected, not deleted).
 //
 // Oxigraph does not speak graph-server's branch-scoped Graph Store Protocol
@@ -54,12 +54,12 @@ func TestProjectorEndToEnd(t *testing.T) {
 
 	p := projector.New(s, graphserver.New(proxy.URL, nil), nil, 100)
 
-	// 2. Seed tasks a, b, c and edges b dependsOn a, c dependsOn b.
+	// 2. Seed tasks a, b, c and edges b buildDependsOn a, c buildDependsOn b.
 	a := createTask(t, s, "e2e-a", proj, "task a")
 	b := createTask(t, s, "e2e-b", proj, "task b")
 	c := createTask(t, s, "e2e-c", proj, "task c")
-	addEdge(t, s, "e2e-ab", b, a, "dependsOn")
-	addEdge(t, s, "e2e-bc", c, b, "dependsOn")
+	addEdge(t, s, "e2e-ab", b, a, "buildDependsOn")
+	addEdge(t, s, "e2e-bc", c, b, "buildDependsOn")
 
 	n, err := p.RunOnce(ctx)
 	if err != nil || n != 1 {
@@ -69,14 +69,14 @@ func TestProjectorEndToEnd(t *testing.T) {
 	// 3a. a's wl:taskState binds exactly one solution, "ready".
 	assertSingleState(t, base, graph, a, "ready")
 
-	// 3b. The property path <c> <wl:dependsOn>+ <a> binds: c depends on b
+	// 3b. The property path <c> <wl:buildDependsOn>+ <a> binds: c depends on b
 	// which depends on a, so the transitive closure reaches a with no
 	// reasoner, purely as a query-time property path.
 	pathRows := graphtest.Select(t, base, fmt.Sprintf(
 		"SELECT ?x WHERE { GRAPH <%s> { <%s> <%s>+ ?x } FILTER(?x = <%s>) }",
-		graph, iri.Task(c), iri.Term("dependsOn"), iri.Task(a)))
+		graph, iri.Task(c), iri.Term("buildDependsOn"), iri.Task(a)))
 	if len(pathRows) != 1 {
-		t.Fatalf("wl:dependsOn+ from c to a: %d solutions, want 1", len(pathRows))
+		t.Fatalf("wl:buildDependsOn+ from c to a: %d solutions, want 1", len(pathRows))
 	}
 
 	// 3c. GROUP BY/COUNT: exactly one wl:inProject per projected task
@@ -156,7 +156,7 @@ func addEdge(t *testing.T, s *store.Store, extID, from, to, typ string) {
 	t.Helper()
 	_, _, err := s.RecordEvent(t.Context(), "cli", extID, "task.edge_added", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return store.AddEdge(tx, time.Now().UTC(), from, to, typ, eventID)
+			return store.AddEdge(tx, time.Now().UTC(), from, to, typ, "manual", eventID)
 		})
 	if err != nil {
 		t.Fatalf("add edge %s %s %s: %v", from, typ, to, err)

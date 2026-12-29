@@ -179,7 +179,7 @@ func (s *Store) ResolvePins(ctx context.Context, pins []string) ([]Skill, []stri
 }
 
 // openBlockers returns the open tasks holding taskID: the to_task of each of
-// its 'dependsOn' edges, and the open tasks of any plan ordered before
+// its dependency edges, and the open tasks of any plan ordered before
 // its plan (WL-REQ-172). "Open" uses the same predicate as blockedCondition and
 // planBlockedCondition: the blocker is live and has not reached its repo's
 // done_state (taskClosed). Only ID, Title, and State are populated (the brief
@@ -194,7 +194,7 @@ func (s *Store) openBlockers(ctx context.Context, taskID string) ([]model.Task, 
 		     FROM task_edges e
 		     JOIN tasks b ON b.id = e.to_task
 		    WHERE e.from_task = $1
-		      AND e.type = 'dependsOn'
+		      AND e.type IN `+dependencyTypes+`
 		      AND b.deleted_at IS NULL
 		      AND NOT `+taskClosed("b")+`
 		   UNION

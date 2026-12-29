@@ -22,14 +22,14 @@ import (
 //     lane. The accepting actor's own lane does not count. The version itself
 //     needs no check: the task is only minted by accepting it.
 //   - A change: the review opened with the task is closed.
-const settledReview = `t.kind = 'review' AND t.deleted_at IS NULL
+var settledReview = `t.kind = 'review' AND t.deleted_at IS NULL
 	AND t.state IN ('ready', 'in_progress', 'in_review')
 	AND NOT EXISTS (SELECT 1 FROM github_pull_requests pr WHERE pr.task_id = t.id)
 	AND NOT EXISTS (SELECT 1 FROM task_edges ce JOIN tasks c ON c.id = ce.from_task
 	                 WHERE ce.to_task = t.id AND ce.type = 'childOf' AND c.deleted_at IS NULL)
 	AND (t.about_doc IS NOT NULL OR t.about_rule IS NOT NULL OR EXISTS (
 	       SELECT 1 FROM task_edges e JOIN reviews rv ON rv.task_id = e.from_task
-	        WHERE e.to_task = t.id AND e.type = 'dependsOn' AND rv.opened_at = t.created_at))
+	        WHERE e.to_task = t.id AND e.type IN ` + dependencyTypes + ` AND rv.opened_at = t.created_at))
 	AND (t.about_doc IS NULL OR (
 	       NOT EXISTS (SELECT 1 FROM approvals a JOIN docs d ON a.entity_id = 'doc:' || d.id
 	                    WHERE d.id = t.about_doc AND a.entity_kind = 'doc' AND a.review_kind = 'review'
@@ -53,7 +53,7 @@ const settledReview = `t.kind = 'review' AND t.deleted_at IS NULL
 	                             AND b.lane = a.lane AND b.review_kind = 'review'
 	                             AND b.id >= a.id AND b.state = 'approved')))
 	AND NOT EXISTS (SELECT 1 FROM task_edges e JOIN reviews rv ON rv.task_id = e.from_task
-	                 WHERE e.to_task = t.id AND e.type = 'dependsOn'
+	                 WHERE e.to_task = t.id AND e.type IN ` + dependencyTypes + `
 	                   AND rv.opened_at = t.created_at AND rv.closed_at IS NULL)`
 
 // SettledReviewTasks returns every open review task whose subjects are all

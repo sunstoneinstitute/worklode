@@ -63,6 +63,17 @@ func DeclaredEdges(table string) []string {
 	return out
 }
 
+// DependencyEdges are the task_edges types that make from_task wait for
+// to_task: the two kinds of WL-REQ-1901, and dependsOn for the rows stored
+// before them, until those are migrated (WL-REQ-1907). It is the one list every
+// reader of the dependency relation matches on.
+var DependencyEdges = []string{"dependsOn", "specDependsOn", "buildDependsOn"}
+
+// IsDependency reports whether typ is one of DependencyEdges.
+func IsDependency(typ string) bool {
+	return slices.Contains(DependencyEdges, typ)
+}
+
 // Property is the declared property IRI of the stored edge type typ in
 // table, "" when the table stores no such type.
 func Property(table, typ string) string {

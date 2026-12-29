@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -107,7 +108,7 @@ func (s *server) taskBrief(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// briefReview finds the open review of the task that dependsOn this review
+// briefReview finds the open review of the task that depends on this review
 // task (WL-REQ-1778) and attaches its guide, unfocused, from the same store
 // read GET /reviews/{id}/guide uses (WL-RULE-1321). Nil when there is none.
 func (s *server) briefReview(ctx context.Context, id string) (*model.BriefReview, error) {
@@ -116,7 +117,7 @@ func (s *server) briefReview(ctx context.Context, id string) (*model.BriefReview
 		return nil, err
 	}
 	for _, e := range in {
-		if e.Type != "dependsOn" {
+		if !ns.IsDependency(e.Type) {
 			continue
 		}
 		rev, err := s.st.ReviewForTask(ctx, e.FromTask)

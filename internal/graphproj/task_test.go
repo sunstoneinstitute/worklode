@@ -47,7 +47,9 @@ func TestTaskTriples(t *testing.T) {
 		{From: "WL-42", To: "WL-5", Type: "duplicateOf"}, // WL-42 duplicates WL-5
 	}
 	in := []model.Edge{
-		{From: "WL-3", To: "WL-42", Type: "dependsOn"},   // WL-3 depends on WL-42
+		{From: "WL-3", To: "WL-42", Type: "dependsOn"}, // WL-3 depends on WL-42
+		{From: "WL-4", To: "WL-42", Type: "buildDependsOn"},
+		{From: "WL-4", To: "WL-42", Type: "specDependsOn"},
 		{From: "WL-9", To: "WL-42", Type: "childOf"},     // WL-9 is a child of WL-42 — belongs on WL-9's subject, must emit nothing here
 		{From: "WL-8", To: "WL-42", Type: "followUpTo"},  // WL-8 is a follow-up to WL-42 — no named inverse, must emit nothing here
 		{From: "WL-6", To: "WL-42", Type: "duplicateOf"}, // WL-6 duplicates WL-42 — no named inverse, must emit nothing here
@@ -86,6 +88,7 @@ func TestTaskTriples(t *testing.T) {
 		iri.Term("followUpTo") + " " + IRIRef(iri.Task("WL-7")).String():                    true,
 		iri.Term("duplicateOf") + " " + IRIRef(iri.Task("WL-5")).String():                   true,
 		iri.Term("blocks") + " " + IRIRef(iri.Task("WL-3")).String():                        true,
+		iri.Term("blocks") + " " + IRIRef(iri.Task("WL-4")).String():                        true,
 		iri.Term("governedBy") + " " + IRIRef(iri.Rule("worklode", 7)).String():             true,
 		iri.Term("governedBy") + " " + IRIRef(iri.Rule("dataplatform", 3)).String():         true,
 	}

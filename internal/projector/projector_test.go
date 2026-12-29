@@ -674,7 +674,7 @@ func TestCrossProjectEdgeProjectsBothGraphs(t *testing.T) {
 
 	_, _, err := s.RecordEvent(ctx, "cli", "p4", "task.edge_added", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return store.AddEdge(tx, time.Now().UTC(), b, a, "dependsOn", eventID)
+			return store.AddEdge(tx, time.Now().UTC(), b, a, "buildDependsOn", "manual", eventID)
 		})
 	if err != nil {
 		t.Fatalf("add edge: %v", err)
@@ -689,8 +689,8 @@ func TestCrossProjectEdgeProjectsBothGraphs(t *testing.T) {
 		t.Errorf("alpha graph missing wl:blocks\n%s", doc)
 	}
 	if doc := f.last(iri.ProjectGraph("beta")); !strings.Contains(doc,
-		"<"+iri.Task(b)+"> <"+iri.Term("dependsOn")+"> <"+iri.Task(a)+">") {
-		t.Errorf("beta graph missing wl:dependsOn\n%s", doc)
+		"<"+iri.Task(b)+"> <"+iri.Term("buildDependsOn")+"> <"+iri.Task(a)+">") {
+		t.Errorf("beta graph missing wl:buildDependsOn\n%s", doc)
 	}
 }
 

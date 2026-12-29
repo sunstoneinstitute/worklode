@@ -202,15 +202,15 @@ func TestDocAcceptPlanBlockedByMintsBlocksEdge(t *testing.T) {
 	}
 	task1, task2 := minted[0].ID, minted[1].ID
 
-	var edgeType string
+	var edgeType, source string
 	err = s.db.QueryRow(
-		`SELECT type FROM task_edges WHERE from_task = $1 AND to_task = $2`, task2, task1,
-	).Scan(&edgeType)
+		`SELECT type, source FROM task_edges WHERE from_task = $1 AND to_task = $2`, task2, task1,
+	).Scan(&edgeType, &source)
 	if err != nil {
 		t.Fatalf("read edge %s -> %s: %v", task2, task1, err)
 	}
-	if edgeType != "dependsOn" {
-		t.Fatalf("edge %s -> %s type = %q, want dependsOn", task2, task1, edgeType)
+	if edgeType != "buildDependsOn" || source != "plan" {
+		t.Fatalf("edge %s -> %s = %q from %q, want buildDependsOn from plan", task2, task1, edgeType, source)
 	}
 
 	// Minted tasks start ready (WL-REQ-172), so the ready-set check below already
@@ -306,14 +306,14 @@ func TestDocAcceptPlanReAcceptMintsOnlyNewDeclarations(t *testing.T) {
 
 	// The new task's blockedBy names a task the first accept minted, so the
 	// edge crosses the two accepts.
-	var edgeType string
-	err = s.db.QueryRow(`SELECT type FROM task_edges WHERE from_task = $1 AND to_task = $2`,
-		again[0].ID, minted[0].ID).Scan(&edgeType)
+	var edgeType, source string
+	err = s.db.QueryRow(`SELECT type, source FROM task_edges WHERE from_task = $1 AND to_task = $2`,
+		again[0].ID, minted[0].ID).Scan(&edgeType, &source)
 	if err != nil {
 		t.Fatalf("read edge %s -> %s: %v", again[0].ID, minted[0].ID, err)
 	}
-	if edgeType != "dependsOn" {
-		t.Errorf("edge type = %q, want dependsOn", edgeType)
+	if edgeType != "buildDependsOn" || source != "plan" {
+		t.Errorf("edge = %q from %q, want buildDependsOn from plan", edgeType, source)
 	}
 }
 

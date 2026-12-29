@@ -165,7 +165,7 @@ func TestCompletedTaskClosedDespiteReleaseGate(t *testing.T) {
 
 	blocker := createTask(t, s, taskTestNow, defaultTaskInput())
 	blocked := createTask(t, s, taskTestNow, defaultTaskInput())
-	if err := addEdge(t, s, blocked.ID, blocker.ID, "dependsOn"); err != nil {
+	if err := addEdge(t, s, blocked.ID, blocker.ID, "buildDependsOn"); err != nil {
 		t.Fatalf("AddEdge: %v", err)
 	}
 	landCommit(t, s, blocker.ID, "acme/app", "sha-app")

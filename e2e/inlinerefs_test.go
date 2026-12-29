@@ -147,7 +147,7 @@ func TestRuleShowInlineRefsEndToEnd(t *testing.T) {
 
 // TestTaskDeriveClassifyEndToEnd: `lode task derive --classify` against a
 // stub TypeSafe server: --dry-run reports the classified edge and writes
-// nothing, a real run writes the dependsOn edge, and --reclassify re-asks
+// nothing, a real run writes the buildDependsOn edge, and --reclassify re-asks
 // nothing while the classifier version is current (WL-REQ-1857, WL-REQ-1858,
 // WL-REQ-1860).
 func TestTaskDeriveClassifyEndToEnd(t *testing.T) {
@@ -220,7 +220,7 @@ func TestTaskDeriveClassifyEndToEnd(t *testing.T) {
 	if !strings.Contains(out, "1 classified") {
 		t.Errorf("derive output = %q", out)
 	}
-	if e := edgesOut(); len(e) != 1 || e[0].Type != "dependsOn" {
+	if e := edgesOut(); len(e) != 1 || e[0].Type != "buildDependsOn" {
 		t.Errorf("edges after classify = %+v", e)
 	}
 

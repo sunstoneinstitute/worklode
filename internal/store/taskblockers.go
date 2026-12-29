@@ -12,7 +12,7 @@ import (
 )
 
 // blockerRelation is "(blocked, blocker)" over open blockers: the to_task of
-// a 'dependsOn' edge, and the open tasks of a plan ordered before the blocked
+// a dependency edge, and the open tasks of a plan ordered before the blocked
 // task's plan (WL-REQ-172). It is openBlockers' body with the blocked task left
 // free instead of bound to one id, so the two surfaces cannot disagree about
 // what blocks what — including on what "open" means, which is taskClosed in
@@ -23,7 +23,7 @@ var blockerRelation = `
 	SELECT e.from_task AS blocked, b.id, b.title, b.state, b.project_id
 	  FROM task_edges e
 	  JOIN tasks b ON b.id = e.to_task
-	 WHERE e.type = 'dependsOn'
+	 WHERE e.type IN ` + dependencyTypes + `
 	   AND b.deleted_at IS NULL
 	   AND NOT ` + taskClosed("b") + `
 	UNION
@@ -45,7 +45,7 @@ var blockerRelation = `
 // only once per (blocker, blocked) pair, which is why the rows are grouped:
 // the same edge reached by two paths would otherwise print its whole subtree
 // twice. A cycle stops at its repeat, marked Cycle: AddEdge refuses a new
-// 'dependsOn' cycle, but rows written before that check may hold one, so this
+// dependency cycle, but rows written before that check may hold one, so this
 // query must survive one, and a renderer must not expand a node it marks.
 //
 // The blocker relation is computed whole (Postgres materialises a CTE that is
