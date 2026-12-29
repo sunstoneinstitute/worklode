@@ -15,12 +15,11 @@ import (
 )
 
 // sameLayout is what a save may change in the cockpit's HTML: whitespace,
-// loose lists, code colours, how styles nest and the break between two bullet lists.
+// loose lists, code colours and how styles nest.
 var sameLayout = regexp.MustCompile(`\s+|</?(?:p|em|strong|del)>|</?span[^>]*>|class="hl-chroma"`)
 
 func cockpit(md []byte) string {
-	h := sameLayout.ReplaceAllString(string(mdrender.Body(mdrender.ProjectKeys{}, string(md))), "")
-	return strings.ReplaceAll(h, "</ul><ul>", "")
+	return sameLayout.ReplaceAllString(string(mdrender.Body(mdrender.ProjectKeys{}, string(md))), "")
 }
 
 // TestSaveKeepsMeaning: each body is saved in a form that means the same and
@@ -61,6 +60,34 @@ func TestSaveKeepsMeaning(t *testing.T) {
 		{"two braces around a code language", "```{{go}}\nx\n```\n", "", "source"},
 		{"open comment and blank lines at the end", "* a\n\n<!-- b\n\n", "- a\n\n<!-- b\n", "bulletListItem source"},
 		{"blank", "\n\n", "", ""},
+		{"numbered checkbox", "1. [ ] a\n", "", "source"},
+		{"checkbox in a numbered list", "* x\n\n1. a\n2. [x] b\n", "* x\n\n1. a\n2. [x] b\n", "source"},
+		{"numbered checkbox in a list", "- x\n  1. [ ] a\n", "", "source"},
+		{"code fence with a title", "```go title=\"x\"\nc\n```\n", "", "source"},
+		{"code fence with a title in a list", "* a\n\n  ```go title=\"x\"\n  c\n  ```\n", "- a\n\n  ```go title=\"x\"\n  c\n  ```\n", "bulletListItem"},
+		{"unindented === under source in a list", "- x\n\n  see <b>y</b>\n===\n", "", "source"},
+		{"unindented === under a source item", "- see <b>y</b>\n===\n", "", "source"},
+		{"HTML after a list", "* a\n\n <div>x</div>\n", "- a\n\n <div>x</div>\n", "bulletListItem source"},
+		{"HTML after a wide number", "10. a\n\n   <div>x</div>\n", "", "numberedListItem source"},
+		{"HTML after a wide marker", "-   a\n\n   <div>x</div>\n", "", "source"},
+		{"HTML after an indented list", "  - a\n\n   <div>x</div>\n", "", "source"},
+		{"code after an indented list", "  1. a\n\n    code\n", "", "source"},
+		{"code after an empty item", "* a\n*\n\n    code\n", "- a\n-\n\n    code\n", "bulletListItem bulletListItem source"},
+		// The later lines move, which means nothing in a table or a paragraph.
+		{"source from an unindented table row", "- x\n|a|\n  |---|\n  |<b>b</b>|\n", "- x\n\n  |a|\n    |---|\n    |<b>b</b>|\n", "bulletListItem"},
+		{"source from an unindented line", "- [r]: /u\n<b>y</b>\n    z\n", "- [r]: /u\n\n  <b>y</b>\n      z\n", "bulletListItem"},
+		{"source from an unindented aligned row", "- x\n|a|\n  |:-:|\n  |b|\n", "", "source"},
+		{"footnote and code from an unindented line", "- x\n[^1]: f\n\n      code\n", "", "source"},
+		{"two numbered lists", "2. z\n  2) c\n", "", "source"},
+		{"two bullet lists", "- a\n* b\n", "", "source"},
+		{"two bullet lists apart", "- a\n\n* b\n\nz\n", "- a\n\n* b\n\nz\n", "source paragraph"},
+		{"two bullet lists in a list", "- x\n  - a\n  + b\n", "", "source"},
+		{"two check lists", "- [ ] a\n* [ ] b\n", "", "source"},
+		{"two bullet lists in a callout", "::: {.callout-note}\n- a\n* b\n:::\n", "", "source"},
+		{"one loose bullet list", "* a\n\n* b\n", "- a\n- b\n", "bulletListItem bulletListItem"},
+		// A page drops the relative link, so only the saved text shows it.
+		{"address linked to a path", "[a@b.co](a@b.co)\n", "", "source"},
+		{"address linked to itself", "[a@b.co](mailto:a@b.co)\n", "<a@b.co>\n", "paragraph"},
 		{"no part keeps its meaning", "> <pre>\n  -\n**b**\n      -\n", "", "source"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -123,7 +150,8 @@ func TestSaveKeepsMeaningOfAnyBody(t *testing.T) {
 	t.Parallel()
 	lines := []string{"", "- a", "-", "- - a", "-     code", "*   x", "1. a", "1) b", "10. c", "- [ ] t", "# h", "> q", "> [!NOTE]",
 		"```", "    code", "      more", "\tcode", "\t\tcode", "|a|b|", "|:--|--:|", "|---|---|", "| `x\\\\|y` | z |", "::: {.callout-note}", ":::",
-		"<pre>", "<b>x</b>", "<!-- c", "```go x", "[^1]: f", "x[^2]", "[^2]: g", "---", "===", "text", "[l](u)", "[r]", "[r]: /u", "a  ", "*e", "`c", "**b [k](u) x**", "&amp;", ":tada:"}
+		"<pre>", "<b>x</b>", "<!-- c", "```go x", "[^1]: f", "x[^2]", "[^2]: g", "---", "===", "text", "[l](u)", "[r]", "[r]: /u", "a  ", "*e", "`c", "**b [k](u) x**", "&amp;", ":tada:",
+		"* b", "2. [ ] t", "```go title=x", "<div>x</div>", "```\n:::\n```", "::: {.callout-tip}", "[a@b.co](a@b.co)"}
 	indents := []string{"", "", "", "  ", "   ", "    ", "\t", "> ", "      "}
 	rng := rand.New(rand.NewSource(1))
 	for range 2000 {
@@ -156,6 +184,8 @@ func TestLongBodiesStayCheap(t *testing.T) {
 		"footnotes on consecutive lines": func(n int) string { return "a\n" + numbered(n, "[^%d]: x\n") },
 		"text and footnotes in turn":     func(n int) string { return numbered(n, "a\n[^%d]: x\n") },
 		"definitions and one bad block":  func(n int) string { return numbered(n, "para\n\n[r%d]: /u\n\n") + "|a|\n|-:|\n" },
+		"fences in code in a callout":    func(n int) string { return "::: {.callout-note}\n```\n" + numbered(n, "%d\n:::\n") + "```\n:::\n" },
+		"callouts with open code":        func(n int) string { return numbered(n, "::: {.callout-note}\n```go%d\n:::\n") },
 		"many bad blocks":                func(n int) string { return numbered(n, "|a%d|\n|-:|\n\n") },
 	} {
 		if short, long := work(body(250)), work(body(2000)); long > 20*short {
