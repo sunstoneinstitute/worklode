@@ -19,7 +19,10 @@ const glossarySlug = "glossary"
 // instance glossary (WL-REQ-1368). Without it the instance has none.
 // serverapp passes it from --glossary-project / LODE_GLOSSARY_PROJECT.
 func WithGlossaryProject(projectID string) Option {
-	return func(s *Store) { s.glossaryProject = projectID }
+	return func(s *Store) {
+		s.glossaryProject = projectID
+		termGlossary.Store(&projectID)
+	}
 }
 
 // liveDefinition is a definition that holds: draft or accepted. A

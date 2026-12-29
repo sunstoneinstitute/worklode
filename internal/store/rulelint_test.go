@@ -12,10 +12,10 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-const lintDoc = "---\nstatus: draft\n---\n# T\n\n## 1. Closure {#sec-1}\n\na set of rules\n\n## 2. A {#sec-2}\n\nThe closure of this rule, see above.\n\n## 3. B {#sec-3}\n\nUses the Closure term\n\n## 4. C {#sec-4}\n\nSection 2 says enclosure\n"
+const lintDoc = "---\nstatus: draft\n---\n# T\n\n## 1. Closure {#sec-1}\n\na set of rules\n\n## 2. A {#sec-2}\n\nThe [[closure]] of a [[Nope|nopes]] rule, see above.\n\n## 3. B {#sec-3}\n\nUses the Closure term\n\n## 4. C {#sec-4}\n\nSection 2 says enclosure\n"
 
-// TestRuleLint: rule 1 defines "Closure". A uses the term without the
-// definition in its closure and points above; B needs the definition (one
+// TestRuleLint: rule 1 defines "Closure". A marks it, marks a term nothing
+// defines and points above; B uses the bare word and needs the definition (one
 // context edge) and conflicts with C; C cites a section by number, and
 // "enclosure" is not the term (WL-REQ-1367).
 func TestRuleLint(t *testing.T) {
@@ -46,7 +46,7 @@ func TestRuleLint(t *testing.T) {
 		ClosureRules: model.RuleLintSpread{Median: 1, P90: 2},
 		ClosureWords: model.RuleLintSpread{Median: 4, P90: 8},
 		Findings: []model.RuleLintFinding{
-			{Rule: "P1-REQ-2", Check: "undefined-term", Detail: `"Closure" (P1-RULE-1) is not in the closure`},
+			{Rule: "P1-REQ-2", Check: "unresolved-term", Detail: "[[Nope]] names no definition"},
 			{Rule: "P1-REQ-2", Check: "positional-reference", Detail: "above"},
 			{Rule: "P1-REQ-3", Check: "one-context-edge", Detail: "specDependsOn P1-RULE-1"},
 			{Rule: "P1-REQ-3", Check: "conflict", Detail: "conflictsWith P1-REQ-4"},

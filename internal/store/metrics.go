@@ -26,6 +26,7 @@ func WithMetrics(reg prometheus.Registerer) Option {
 	return func(s *Store) {
 		s.metrics = newStoreMetrics(reg)
 		bodyNormMetrics.Store(mdblocks.NewMetrics(reg))
+		termEdgeMetrics.Store(s.metrics)
 		s.db.m = s.metrics
 		reg.MustRegister(collectors.NewDBStatsCollector(s.db.DB, "worklode"))
 		reg.MustRegister(&leaseCollector{db: s.db.DB, now: s.Now})
@@ -60,6 +61,7 @@ type storeMetrics struct {
 	ruleClosureSize       prometheus.Histogram
 	ruleLints             *prometheus.CounterVec
 	ruleOps               *prometheus.CounterVec
+	ruleTermEdges         *prometheus.CounterVec
 	termResolves          *prometheus.CounterVec
 	queries               *prometheus.CounterVec
 	querySeconds          *prometheus.CounterVec
@@ -173,6 +175,10 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 			Name: "worklode_rule_lint_total",
 			Help: "Corpus lint runs (lode rule lint, WL-REQ-1367) by outcome (clean|findings|error).",
 		}, []string{"outcome"}),
+		ruleTermEdges: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_rule_term_edges_total",
+			Help: "Term edges derived from marked terms (WL-REQ-1640) by op (add|remove).",
+		}, []string{"op"}),
 		ruleOps: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_rule_ops_total",
 			Help: "Standalone rule writes (WL-REQ-1296) by op (add|edit|accept) and outcome (ok|invalid|not_found|forbidden|conflict|error).",
@@ -203,6 +209,7 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 			Help: "Refused body saves by kind (doc|rule|task) and reason (moved|lock) (WL-REQ-1868).",
 		}, []string{"kind", "reason"}),
 	}
+	reg.MustRegister(m.ruleTermEdges)
 	reg.MustRegister(m.bodyLocksHeld, m.bodyLockEvents, m.bodySaveConflicts)
 	for _, kind := range lockKinds {
 		m.bodyLocksHeld.WithLabelValues(kind)
@@ -337,6 +344,15 @@ func (m *storeMetrics) activityPurgeRun(err error) {
 		return
 	}
 	m.activityPurgeRuns.WithLabelValues(outcome(err)).Inc()
+}
+
+// termEdges records the term edges one recompute added and removed.
+func (m *storeMetrics) termEdges(added, removed int) {
+	if m == nil {
+		return
+	}
+	m.ruleTermEdges.WithLabelValues("add").Add(float64(added))
+	m.ruleTermEdges.WithLabelValues("remove").Add(float64(removed))
 }
 
 // ruleOp records one AddRule, EditRule or AcceptRule call by op and outcome.

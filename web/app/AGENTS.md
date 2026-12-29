@@ -235,7 +235,8 @@ under the lock of the form's `lockKind` (WL-REQ-1892).
 ## Body editor
 
 `src/editor/BodyEditor.tsx` edits a body as BlockNote
-blocks and `BodyView.tsx` shows it read-only. `useBodyLock`
+blocks and `BodyView.tsx` shows it read-only, with term marks (`[[Task|tasks]]`)
+as links to the project's term pages (`term-marks.ts`, WL-REQ-1640). `useBodyLock`
 (`src/editor/use-body-lock.ts`) takes the lock, checks in, and reports a lost
 lock, which `LockedDialog.tsx` explains (WL-REQ-1868). Saves send
 `if_body_sha256` and `lock_session`; a 409 carries the stored text as

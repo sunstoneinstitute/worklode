@@ -318,9 +318,11 @@ func deriveInlineRefs(tx *sql.Tx, project string, from model.NodeKind, fromID, f
 	return cueInlineRefs(tx, from, fromID, field, version, text, refs, eventID)
 }
 
-// deriveRuleInlineRefs re-extracts a rule's heading and body at version; the
-// prev texts are the rule's text before this write.
-func deriveRuleInlineRefs(tx *sql.Tx, project string, ruleID int64, version int, prevHeading, prevBody, heading, body string) error {
+// deriveRuleText re-extracts the inline references of a rule's heading and
+// body at version and recomputes the term edges the write can change, logged
+// under eventID. The prev texts are the rule's text before this write. Every
+// write of rule text ends here.
+func deriveRuleText(tx *sql.Tx, project string, ruleID int64, version int, prevHeading, prevBody, heading, body string, eventID int64) error {
 	id := strconv.FormatInt(ruleID, 10)
 	if err := deriveInlineRefs(tx, project, "rule", id, "heading", &version, prevHeading, heading, 0); err != nil {
 		return err
@@ -328,7 +330,10 @@ func deriveRuleInlineRefs(tx *sql.Tx, project string, ruleID int64, version int,
 	if err := deriveInlineRefs(tx, project, "rule", id, "body", &version, prevBody, body, 0); err != nil {
 		return err
 	}
-	return pruneClassifiedEdges(tx, "rule", id, &version, 0)
+	if err := pruneClassifiedEdges(tx, "rule", id, &version, 0); err != nil {
+		return err
+	}
+	return recomputeRuleTerms(tx, ruleID, eventID)
 }
 
 // markdownWriters names, for every model.Markdown field, the store function
@@ -765,7 +770,7 @@ func writeRuleText(tx *sql.Tx, project string, ruleID int64, heading, body strin
 		if err != nil {
 			return err
 		}
-		return deriveRuleInlineRefs(tx, project, ruleID, version, oldHeading, oldBody, heading, body)
+		return deriveRuleText(tx, project, ruleID, version, oldHeading, oldBody, heading, body, eventID)
 	case "accepted":
 		n, err := newNormalizer(tx, project)
 		if err != nil {
@@ -789,7 +794,7 @@ func writeRuleText(tx *sql.Tx, project string, ruleID int64, heading, body strin
 		if version, err = bumpRuleVersion(tx, ruleID, heading, body, "normalize", eventID); err != nil {
 			return err
 		}
-		if err := deriveRuleInlineRefs(tx, project, ruleID, version, oldHeading, oldBody, heading, body); err != nil {
+		if err := deriveRuleText(tx, project, ruleID, version, oldHeading, oldBody, heading, body, eventID); err != nil {
 			return err
 		}
 		_, err = moveSpecsToAcceptedRules(tx, []int64{ruleID}, 0, "normalize")

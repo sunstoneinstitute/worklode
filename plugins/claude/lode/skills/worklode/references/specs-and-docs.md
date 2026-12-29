@@ -140,8 +140,8 @@ Use `lode rule link <ref>` with one of `--refines`, `--spec-depends-on`,
 `--derived-from` or `--build-depends-on <other-ref>`.
 `refines` and `specDependsOn` put the target in the rule's context closure,
 which `lode show <ref> --closure` reads; `references` does not. `lode rule
-terms` lists a project's definitions and `lode rule lint` reports undefined terms,
-oversized closures, conflicts and positional references.
+terms` lists a project's definitions and `lode rule lint` reports unresolved term
+marks, oversized closures, conflicts and positional references.
 `lode rule unlink` removes a manually written link. References in rule text
 also produce derived `references` edges; edit the text to change those.
 

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sunstoneinstitute/worklode/internal/mdfence"
 	"github.com/sunstoneinstitute/worklode/internal/ns"
 	"github.com/sunstoneinstitute/worklode/internal/refkind"
 )
@@ -120,7 +121,7 @@ func paragraphCodeSpans(lines []string, scanned []bool) [][][2]int {
 			j++
 		}
 		para := strings.Join(lines[i:j], "\n")
-		for _, sp := range codeSpans(para) {
+		for _, sp := range mdfence.CodeSpans(para) {
 			off := 0
 			for k := i; k < j; k++ {
 				s, e := max(sp[0]-off, 0), min(sp[1]-off, len(lines[k]))
@@ -268,34 +269,6 @@ func quoteSpans(line string, code [][2]int) [][2]int {
 
 func isAlnum(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-// codeSpans returns the [start,end) of each inline code span on the line,
-// backticks included. A run of n backticks closes on the next run of n.
-func codeSpans(line string) [][2]int {
-	var out [][2]int
-	for i := 0; i < len(line); {
-		if line[i] != '`' {
-			i++
-			continue
-		}
-		j := i
-		for j < len(line) && line[j] == '`' {
-			j++
-		}
-		run := line[i:j]
-		if k := strings.Index(line[j:], run); k >= 0 {
-			// the closing run must be exactly n long; skip longer runs
-			end := j + k + len(run)
-			if end >= len(line) || line[end] != '`' {
-				out = append(out, [2]int{i, end})
-				i = end
-				continue
-			}
-		}
-		i = j
-	}
-	return out
 }
 
 // parseURL reads a Worklode node URL in any shape internal/api/router.go

@@ -467,6 +467,11 @@ func moveNode(tx *sql.Tx, now time.Time, n renameNode, project string, to parsed
 	if err != nil {
 		return fmt.Errorf("rename %s to %s: %w", n.ref, to, err)
 	}
+	if n.kind == "rule" && n.project != project {
+		if err := moveRuleTerms(tx, n, eventID); err != nil {
+			return err
+		}
+	}
 	id := n.id
 	if n.kind == "task" || n.kind == "milestone" || n.kind == "deliverable" {
 		id = to.String()

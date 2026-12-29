@@ -1,6 +1,6 @@
-// Package mdfence recognises CommonMark fenced code block markers. It is a
-// stdlib-only leaf so the hook binaries can use it without pulling in
-// internal/designdoc.
+// Package mdfence recognises CommonMark fenced code block markers and inline
+// code spans. It is a stdlib-only leaf so the hook binaries can use it without
+// pulling in internal/designdoc.
 package mdfence
 
 import "strings"
@@ -46,4 +46,33 @@ func (t *Tracker) Fence(line string) bool {
 	}
 	t.marker, _ = Open(line)
 	return t.marker != ""
+}
+
+// CodeSpans returns the [start,end) of each inline code span in one line or
+// paragraph, backticks included. A run of n backticks closes on the next run
+// of n.
+func CodeSpans(line string) [][2]int {
+	var out [][2]int
+	for i := 0; i < len(line); {
+		if line[i] != '`' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(line) && line[j] == '`' {
+			j++
+		}
+		run := line[i:j]
+		if k := strings.Index(line[j:], run); k >= 0 {
+			// the closing run must be exactly n long; skip longer runs
+			end := j + k + len(run)
+			if end >= len(line) || line[end] != '`' {
+				out = append(out, [2]int{i, end})
+				i = end
+				continue
+			}
+		}
+		i = j
+	}
+	return out
 }
