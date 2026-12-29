@@ -6466,7 +6466,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Relate two rules with a typed edge; a buildDependsOn edge that closes a cycle is refused, and so is needs, which specDependsOn replaces */
+        /** Relate two rules with a typed edge; a buildDependsOn or deployDependsOn edge that closes a cycle is refused, and so is needs, which specDependsOn replaces */
         post: {
             parameters: {
                 query?: never;
@@ -8303,7 +8303,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add an edge from or to a task; a dependency is specDependsOn or buildDependsOn, and dependsOn is stored as buildDependsOn */
+        /** Add an edge from or to a task; a dependency is specDependsOn, buildDependsOn or deployDependsOn, and dependsOn is stored as buildDependsOn */
         post: {
             parameters: {
                 query?: never;
@@ -8348,7 +8348,7 @@ export interface paths {
                 };
             };
         };
-        /** Remove an edge from or to a task; dependsOn removes one dependency of either kind */
+        /** Remove an edge from or to a task; dependsOn removes one specDependsOn or buildDependsOn dependency */
         delete: {
             parameters: {
                 query?: never;

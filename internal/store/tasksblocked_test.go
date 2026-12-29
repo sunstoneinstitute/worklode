@@ -1,7 +1,10 @@
 package store
 
 import (
+	"cmp"
+	"database/sql"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -623,4 +626,93 @@ func TestDependencyReadersAgree(t *testing.T) {
 	}
 	check("prerequisite deployed_prod", map[string][]string{
 		spec.ID: nil, build.ID: nil, legacy.ID: nil, both.ID: nil})
+}
+
+// TestDeploySatisfied walks the Deploy order table of WL-REQ-1901. The
+// dependent merges into acme/app unless repo says otherwise, and the
+// prerequisite lands sha-b in each of its repos. A deploy reads "repo env", or
+// "repo env old" for one that covers only the commit before sha-b, or
+// "repo env flux-old" for one whose Flux signal does.
+func TestDeploySatisfied(t *testing.T) {
+	t.Parallel()
+	const app, infra = "acme/app", "acme/infra"
+	for _, tc := range []struct {
+		name    string
+		repo    string // default app
+		state   string // default merged
+		landed  []string
+		deploys []string
+		want    bool
+	}{
+		{name: "same repo, in review", state: "in_review", want: false},
+		{name: "same repo, merged", landed: []string{app}, deploys: []string{app + " dev old"}, want: true},
+		{name: "other repo, not deployed", landed: []string{infra}, deploys: []string{app + " dev", infra + " dev old"}, want: false},
+		{name: "other repo, deployed to dev", landed: []string{infra}, deploys: []string{app + " dev", app + " prod", infra + " dev", infra + " prod old"}, want: true},
+		{name: "other repo, Flux not confirmed", landed: []string{infra}, deploys: []string{app + " dev", infra + " dev flux-old"}, want: false},
+		{name: "other repo has only prod, not deployed", landed: []string{infra}, deploys: []string{app + " dev", infra + " prod old"}, want: false},
+		{name: "other repo has only prod, deployed", landed: []string{infra}, deploys: []string{app + " dev", infra + " prod"}, want: true},
+		{name: "dependent has only prod, other on dev", landed: []string{infra}, deploys: []string{app + " prod", infra + " dev", infra + " prod old"}, want: false},
+		{name: "dependent deploys nowhere, other on dev only", landed: []string{infra}, deploys: []string{infra + " dev", infra + " prod old"}, want: false},
+		{name: "dependent deploys nowhere, other on all", landed: []string{infra}, deploys: []string{infra + " dev", infra + " prod"}, want: true},
+		{name: "dependent's repo unknown", repo: "NULL", landed: []string{app}, deploys: []string{app + " dev old"}, want: false},
+		{name: "other repo deploys nowhere", landed: []string{infra}, deploys: []string{app + " dev"}, want: true},
+		{name: "landed in both, other not deployed", landed: []string{app, infra}, deploys: []string{app + " dev", infra + " dev old"}, want: false},
+		{name: "completed", state: "completed", landed: []string{infra}, deploys: []string{infra + " dev old"}, want: true},
+		{name: "abandoned", state: "abandoned", landed: []string{infra}, deploys: []string{infra + " dev old"}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := openTaskStore(t)
+			in := defaultTaskInput()
+			if tc.state == "completed" {
+				in.Kind = "design"
+			}
+			b := createTask(t, s, taskTestNow, in)
+			ids := map[string]int64{}
+			err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+				for _, sha := range []string{"sha-old", "sha-b"} {
+					for _, repo := range []string{app, infra} {
+						id, err := AppendMainCommit(tx, repo, sha, taskTestNow)
+						if err != nil {
+							return err
+						}
+						ids[repo+sha] = id
+					}
+				}
+				for _, repo := range tc.landed {
+					if err := InsertTaskCommit(tx, TaskCommit{TaskID: b.ID, Repo: repo, SHA: "sha-b", Source: "pr", SeenAt: taskTestNow}); err != nil {
+						return err
+					}
+				}
+				for _, d := range tc.deploys {
+					f := append(strings.Fields(d), "")
+					sha := "sha-b"
+					if f[2] == "old" {
+						sha = "sha-old"
+					}
+					if err := BumpEnvDeployGH(tx, taskTestNow, f[0], f[1], ids[f[0]+sha]); err != nil {
+						return err
+					}
+					if f[2] == "flux-old" {
+						if _, err := BumpEnvDeployFlux(tx, taskTestNow, f[0], f[1], ids[f[0]+"sha-old"]); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			walkTo(t, s, b.ID, cmp.Or(tc.state, "merged"))
+			repo := cmp.Or(tc.repo, "'"+app+"'")
+			var got bool
+			if err := s.db.QueryRow(`SELECT `+deploySatisfied("b", repo)+` FROM tasks b WHERE b.id = $1`, b.ID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("deploySatisfied = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

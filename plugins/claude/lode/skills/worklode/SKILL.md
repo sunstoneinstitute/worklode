@@ -81,10 +81,10 @@ refused (WL-REQ-90).
 
 | Between | Types |
 |---|---|
-| task ↔ task | `childOf` (subtask), `buildDependsOn` and `specDependsOn` (the two kinds of `dependsOn`, `blocks` read from the far end), `followUpTo` (spun out of), `duplicateOf` (same request, filed twice). A `dependsOn` row is one stored before the two kinds and blocks the same way (WL-REQ-1901) |
+| task ↔ task | `childOf` (subtask), `buildDependsOn`, `specDependsOn` and `deployDependsOn` (the three kinds of `dependsOn`, `blocks` read from the far end; the first two hold a claim, `deployDependsOn` holds only the merge), `followUpTo` (spun out of), `duplicateOf` (same request, filed twice). A `dependsOn` row is one stored before the kinds and blocks like `buildDependsOn` (WL-REQ-1901) |
 | task → rule | `governedBy` (follows the newest version unless pinned) |
 | spec → rule | Arrangement: rule, version, position, depth and section anchor |
-| rule → rule | `refines`, `specDependsOn`, `constrains`, `conflictsWith`, `references`, `wasDerivedFrom`, `buildDependsOn`, `amends`, `supersedes` (new rule → old rule; `amendedBy`/`supersededBy` are read from the far end, never stored) |
+| rule → rule | `refines`, `specDependsOn`, `constrains`, `conflictsWith`, `references`, `wasDerivedFrom`, `buildDependsOn`, `deployDependsOn`, `amends`, `supersedes` (new rule → old rule; `amendedBy`/`supersededBy` are read from the far end, never stored) |
 | plan → rule | `covers`, resolved from the plan's document/section references at write time; the plan builds the whole rule |
 | task → doc | `plan_doc` (the plan that minted this task), `about_doc` (the doc a review/design task concerns) |
 | doc ↔ doc | `requires`, `wasDerivedFrom`, `blockedBy` (whole-plan ordering), `defers` (plan → a spec section it hands off) |

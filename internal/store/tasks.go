@@ -108,8 +108,9 @@ type TaskFilter struct {
 }
 
 // Edge is a typed, directed link between two tasks. "A buildDependsOn B" and
-// "A specDependsOn B" mean A is blocked until B reaches a closed state (see
-// taskClosed); "A childOf B" makes B a container. Source says who wrote it:
+// "A specDependsOn B" mean A is blocked until B satisfies the edge (see
+// edgeBlocks); "A deployDependsOn B" holds only the merge of A's work (see
+// deploySatisfied); "A childOf B" makes B a container. Source says who wrote it:
 // manual, plan or derived (WL-REQ-1901).
 type Edge struct {
 	FromTask string
@@ -1119,6 +1120,11 @@ var storedTaskEdgeTypes = ns.Set(ns.DeclaredEdges("task_edges"))
 // what a dependency is.
 var dependencyTypes = `('` + strings.Join(ns.DependencyEdges, `','`) + `')`
 
+// blockingTypes is ns.BlockingEdges as an SQL IN list, for the readers that
+// must agree with edgeBlocks: a deployDependsOn edge never blocks a claim
+// (WL-REQ-1901).
+var blockingTypes = `('` + strings.Join(ns.BlockingEdges, `','`) + `')`
+
 // edgeSources is the task_edges.source CHECK (WL-REQ-1901).
 var edgeSources = ns.Set([]string{"manual", "plan", "derived"})
 
@@ -1127,8 +1133,8 @@ var edgeSources = ns.Set([]string{"manual", "plan", "derived"})
 // every type. A childOf edge must also satisfy the spec-004 hierarchy
 // invariants (see checkHierarchy): one project, one parent per task, no cycle,
 // and at most maxHierarchyDepth edges. A dependency is stored as
-// specDependsOn or buildDependsOn, never as the family dependsOn (WL-REQ-1901)
-// or its inverse blocks (WL-REQ-1655). It may not end at a rally: a rally's own
+// specDependsOn, buildDependsOn or deployDependsOn, never as the family
+// dependsOn (WL-REQ-1901) or its inverse blocks (WL-REQ-1655). It may not end at a rally: a rally's own
 // prerequisites are its membership, and nothing depends on it in turn; nor may
 // it close a loop of dependencies of any kind, which would deadlock every task
 // on it (ErrCycle). followUpTo and duplicateOf are unchecked beyond their
@@ -1141,7 +1147,7 @@ func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string, ev
 		return fmt.Errorf("unknown edge type %q: %w", typ, ErrInvalidInput)
 	}
 	if typ == "dependsOn" {
-		return fmt.Errorf("dependsOn is not stored, use specDependsOn or buildDependsOn (WL-REQ-1901): %w", ErrInvalidInput)
+		return fmt.Errorf("dependsOn is not stored, use specDependsOn, buildDependsOn or deployDependsOn (WL-REQ-1901): %w", ErrInvalidInput)
 	}
 	if !edgeSources[source] {
 		return fmt.Errorf("unknown edge source %q: %w", source, ErrInvalidInput)
@@ -1513,12 +1519,47 @@ func buildSatisfied(alias string) string {
 	                                           WHERE bmc.repo = btc.repo AND bmc.sha = btc.sha))))`
 }
 
+// deploySatisfied renders the same for a deployDependsOn edge whose dependent
+// merges into repo, an SQL expression (WL-REQ-1901). It gates that merge and
+// never a claim, so edgeBlocks does not read it. The prerequisite is completed
+// or abandoned, or it merged and, in every other repo its work landed in, the
+// confirmed frontier covers it in the environment merging into repo deploys to:
+//
+//   - A repo's environments are its env_deploys rows, whether or not one has
+//     confirmed a deploy yet. A repo with no row deploys nowhere, so merged is
+//     enough.
+//   - A merge deploys to dev where repo has it, else to prod, which a repo with
+//     dev reaches by promotion.
+//   - Where the prerequisite's repo has no such environment, or repo itself
+//     deploys nowhere or is NULL, the frontier of every environment the
+//     prerequisite's repo has must cover it.
+//
+// The frontier test is confirmedFrontierFrom's rule. It binds `dtc`, `dmc`,
+// `ded` and `deo`.
+func deploySatisfied(alias, repo string) string {
+	// 'dev' sorts before 'prod', the only two values env_deploys allows.
+	target := `(SELECT min(environment) FROM env_deploys WHERE repo = ` + repo + `)`
+	return `(` + alias + `.state IN ('abandoned','completed')
+	     OR (` + deliveryRank(alias+".state") + ` >= ` + deliveryRank("'merged'") + `
+	         AND NOT EXISTS (SELECT 1 FROM task_commits dtc
+	                         JOIN main_commits dmc ON dmc.repo = dtc.repo AND dmc.sha = dtc.sha
+	                         JOIN env_deploys ded ON ded.repo = dtc.repo
+	                         WHERE dtc.task_id = ` + alias + `.id
+	                           AND dtc.repo IS DISTINCT FROM ` + repo + `
+	                           AND (ded.environment = ` + target + `
+	                                OR NOT EXISTS (SELECT 1 FROM env_deploys deo
+	                                               WHERE deo.repo = dtc.repo AND deo.environment = ` + target + `))
+	                           AND (ded.gh_main_id >= dmc.id
+	                                AND (NOT ded.flux_seen OR ded.flux_main_id >= dmc.id)) IS NOT TRUE)))`
+}
+
 // edgeBlocks holds when the task_edges row `e` is a dependency its
 // prerequisite, the tasks row `b`, does not satisfy yet. Every reader that asks
 // whether an edge blocks renders it, so none can disagree with the claim gate.
 // The prerequisite must be live: a deleted blocker stops blocking without its
 // edge being retracted (WL-REQ-117), which is why the filter sits here and not
-// in taskClosed. A stored dependsOn row reads as buildDependsOn.
+// in taskClosed. A stored dependsOn row reads as buildDependsOn, and a
+// deployDependsOn row never blocks.
 var edgeBlocks = `(b.deleted_at IS NULL
 	 AND ((e.type = 'specDependsOn' AND NOT ` + specSatisfied("b") + `)
 	      OR (e.type IN ('dependsOn','buildDependsOn') AND NOT ` + buildSatisfied("b") + `)))`

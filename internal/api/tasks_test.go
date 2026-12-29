@@ -1925,3 +1925,30 @@ func TestTaskReviewersRoute(t *testing.T) {
 		t.Fatalf("unknown task status = %d, want 404", rr.Code)
 	}
 }
+
+// TestDeployDependsOnEdgeRoute: the edges route stores and removes a
+// deployDependsOn edge, refuses one that closes a loop with another kind, and
+// the brief lists no blocker for the dependent (WL-REQ-1901).
+func TestDeployDependsOnEdgeRoute(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	for _, title := range []string{"First", "Second"} {
+		createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": title, "priority": "high", "kind": "feature"})
+	}
+	edge := func(method, on, to, typ string, want int) {
+		t.Helper()
+		if rr := doReq(t, h, method, "/api/v1/tasks/"+on+"/edges", token, map[string]any{"to": to, "type": typ}); rr.Code != want {
+			t.Fatalf("%s %s %s %s: %d %s, want %d", method, on, typ, to, rr.Code, rr.Body, want)
+		}
+	}
+	edge("POST", "WL-2", "WL-1", "deployDependsOn", http.StatusCreated)
+	edge("POST", "WL-1", "WL-2", "buildDependsOn", http.StatusUnprocessableEntity)
+	var brief model.Brief
+	rr := doReq(t, h, "GET", "/api/v1/tasks/WL-2/brief", token, nil)
+	if err := json.Unmarshal(rr.Body.Bytes(), &brief); err != nil || len(brief.OpenBlockers) != 0 {
+		t.Errorf("open blockers = %+v, %v, want none", brief.OpenBlockers, err)
+	}
+	edge("DELETE", "WL-2", "WL-1", "deployDependsOn", http.StatusNoContent)
+	edge("DELETE", "WL-2", "WL-1", "deployDependsOn", http.StatusNotFound)
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -475,5 +476,85 @@ func TestRuleSpecDependsOnMigration(t *testing.T) {
 	}
 	if _, err := conn.ExecContext(ctx, insert, a, b); err == nil {
 		t.Error("rule_edges accepts specDependsOn after down")
+	}
+}
+
+// TestLinkRulesDeployDependsOn: a deployDependsOn edge links, stays outside the
+// context closure, and is ErrCycle when it closes a loop, alone or with
+// buildDependsOn edges. Its inverse is never stored (WL-REQ-1901).
+func TestLinkRulesDeployDependsOn(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
+	a, b, c := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3), ruleID(t, s, "P1", 2)
+	link := func(from, to int64, typ string) error {
+		return s.Tx(t.Context(), func(tx *sql.Tx) error { return LinkRules(tx, from, to, typ, txEventID(t, tx)) })
+	}
+	if err := link(a, b, "deployDependsOn"); err != nil {
+		t.Fatal(err)
+	}
+	if err := link(b, c, "buildDependsOn"); err != nil {
+		t.Fatal(err)
+	}
+	for _, typ := range []string{"buildDependsOn", "deployDependsOn"} {
+		for _, from := range []int64{b, c} {
+			if err := link(from, a, typ); !errors.Is(err, ErrCycle) {
+				t.Errorf("%d %s %d: got %v, want ErrCycle", from, typ, a, err)
+			}
+		}
+	}
+	if err := link(c, a, "deployDependencyOf"); !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "write deployDependsOn") {
+		t.Errorf("inverse: got %v", err)
+	}
+	cl, err := s.RuleClosure(t.Context(), "P1", 1)
+	if err != nil || len(cl.Members) != 1 {
+		t.Errorf("closure = %+v, %v, want the rule alone", cl.Members, err)
+	}
+}
+
+// TestDeployDependsOnMigration: the down refuses while a task edge or a rule
+// edge of the kind exists, and otherwise restores both checks.
+func TestDeployDependsOnMigration(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
+	in := TaskInput{ProjectID: "p1", Title: "t", Body: "b", Priority: "medium", Kind: "chore", CreatedBy: "stig"}
+	from, to := createTask(t, s, taskTestNow, in), createTask(t, s, taskTestNow, in)
+	files, err := filepath.Glob(filepath.Join(MigrationsDirForTests(), "*deploy-depends-on.down.sql"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("down migration: %v, %v", files, err)
+	}
+	down, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	inserts := map[string]string{
+		"task_edges": fmt.Sprintf(`INSERT INTO task_edges (from_task, to_task, type, created_at) VALUES ('%s', '%s', 'deployDependsOn', now())`, from.ID, to.ID),
+		"rule_edges": fmt.Sprintf(`INSERT INTO rule_edges (from_rule, to_rule, type, source) VALUES (%d, %d, 'deployDependsOn', 'manual')`, ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3)),
+	}
+	for table, insert := range inserts {
+		if _, err := conn.ExecContext(ctx, insert); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ExecContext(ctx, string(down)); err == nil || !strings.Contains(err.Error(), "deployDependsOn edges exist") {
+			t.Fatalf("down with a %s row: %v, want it refused", table, err)
+		}
+		if _, err := conn.ExecContext(ctx, `ROLLBACK; DELETE FROM `+table); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := conn.ExecContext(ctx, string(down)); err != nil {
+		t.Fatalf("down without rows: %v", err)
+	}
+	for table, insert := range inserts {
+		if _, err := conn.ExecContext(ctx, insert); err == nil {
+			t.Errorf("%s accepts deployDependsOn after down", table)
+		}
 	}
 }

@@ -30,7 +30,7 @@ SELECT e.type, r.id, ` + ruleRefSQL("p", "r") + `, r.kind, v.heading, v.body
 
 // RuleClosure reads a rule's context closure (WL-REQ-1367): the rule plus
 // every rule reachable over contextEdgeTypes, breadth-first, each rule once,
-// with the edge it was first reached by. references and buildDependsOn edges are
+// with the edge it was first reached by. references, buildDependsOn and deployDependsOn edges are
 // outside it.
 // An unknown rule is ErrNotFound.
 func (s *Store) RuleClosure(ctx context.Context, projectKey string, number int64) (*model.RuleClosure, error) {

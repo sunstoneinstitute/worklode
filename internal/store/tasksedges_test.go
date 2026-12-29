@@ -60,7 +60,7 @@ func TestAddEdgeSelfRejected(t *testing.T) {
 	s := openTaskStore(t)
 
 	task := createTask(t, s, taskTestNow, defaultTaskInput())
-	for _, typ := range []string{"childOf", "specDependsOn", "buildDependsOn"} {
+	for _, typ := range []string{"childOf", "specDependsOn", "buildDependsOn", "deployDependsOn"} {
 		if err := addEdge(t, s, task.ID, task.ID, typ); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("self-edge %s: want ErrInvalidInput, got %v", typ, err)
 		}
@@ -277,7 +277,7 @@ func TestTaskEdgesDependencyKindsAndSource(t *testing.T) {
 		VALUES ($1, $2, $3, $4, now())`
 	for _, source := range []string{"manual", "plan", "derived"} {
 		to := createTask(t, s, taskTestNow, defaultTaskInput())
-		for _, typ := range []string{"specDependsOn", "buildDependsOn"} {
+		for _, typ := range []string{"specDependsOn", "buildDependsOn", "deployDependsOn"} {
 			if _, err := s.db.Exec(insert, from.ID, to.ID, typ, source); err != nil {
 				t.Fatalf("insert %s source %s: %v", typ, source, err)
 			}
@@ -323,13 +323,13 @@ func TestDependsOnMigrationRoundTrip(t *testing.T) {
 	migrateTo(t, s, 0)
 }
 
-// TestAddEdgeKindsAndSources: both dependency kinds store their type and
+// TestAddEdgeKindsAndSources: every dependency kind stores its type and
 // source, ListEdges and ListEdgesForTasks read them back, and the logged
 // change names the source on add and on remove (WL-REQ-1901).
 func TestAddEdgeKindsAndSources(t *testing.T) {
 	t.Parallel()
 	s := openTaskStore(t)
-	for _, typ := range []string{"specDependsOn", "buildDependsOn"} {
+	for _, typ := range []string{"specDependsOn", "buildDependsOn", "deployDependsOn"} {
 		for _, source := range []string{"manual", "plan", "derived"} {
 			from := createTask(t, s, taskTestNow, defaultTaskInput())
 			to := createTask(t, s, taskTestNow, defaultTaskInput())
@@ -426,11 +426,11 @@ func TestRemoveEdgeIsExactType(t *testing.T) {
 	}
 }
 
-// TestReadersMatchEveryDependencyType: every reader of the dependency
-// relation treats the two kinds and a legacy dependsOn row alike.
-func TestReadersMatchEveryDependencyType(t *testing.T) {
+// TestReadersMatchEveryBlockingType: every reader of the dependency relation
+// treats the two blocking kinds and a legacy dependsOn row alike.
+func TestReadersMatchEveryBlockingType(t *testing.T) {
 	t.Parallel()
-	for _, typ := range ns.DependencyEdges {
+	for _, typ := range ns.BlockingEdges {
 		t.Run(typ, func(t *testing.T) {
 			t.Parallel()
 			s := openTaskStore(t)
@@ -500,5 +500,104 @@ func TestRallyMembershipCountsAPairOnce(t *testing.T) {
 	walkTo(t, s, member.ID, "merged")
 	if n, err := s.rallyLandedCount(ctx, rally.ID); err != nil || n != 1 {
 		t.Errorf("rallyLandedCount = %d, %v, want 1", n, err)
+	}
+}
+
+// TestAddEdgeCycleAcrossThreeKinds: deployDependsOn closes a loop with one
+// other kind and with both (WL-REQ-1901).
+func TestAddEdgeCycleAcrossThreeKinds(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	a := createTask(t, s, taskTestNow, defaultTaskInput())
+	b := createTask(t, s, taskTestNow, defaultTaskInput())
+	c := createTask(t, s, taskTestNow, defaultTaskInput())
+
+	if err := addEdge(t, s, a.ID, b.ID, "deployDependsOn"); err != nil {
+		t.Fatal(err)
+	}
+	for _, typ := range []string{"specDependsOn", "buildDependsOn", "deployDependsOn"} {
+		if err := addEdge(t, s, b.ID, a.ID, typ); !errors.Is(err, ErrCycle) {
+			t.Errorf("deploy then %s: want ErrCycle, got %v", typ, err)
+		}
+	}
+	if err := addEdge(t, s, b.ID, c.ID, "specDependsOn"); err != nil {
+		t.Fatal(err)
+	}
+	if err := addEdge(t, s, c.ID, a.ID, "buildDependsOn"); !errors.Is(err, ErrCycle) {
+		t.Errorf("three-kind cycle: want ErrCycle, got %v", err)
+	}
+}
+
+// TestDeployEdgeNeverBlocks: an unsatisfied deployDependsOn edge leaves the
+// dependent in the ready set and claimable, and no blocker reader names it. It
+// still counts towards blocking_fan_out and the critical path (WL-REQ-1901).
+func TestDeployEdgeNeverBlocks(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	ctx := t.Context()
+	dep := createTask(t, s, taskTestNow, defaultTaskInput())
+	pre := createTask(t, s, taskTestNow, defaultTaskInput())
+	if err := addEdge(t, s, dep.ID, pre.ID, "deployDependsOn"); err != nil {
+		t.Fatal(err)
+	}
+
+	if ok, err := s.IsTaskBlocked(ctx, dep.ID); err != nil || ok {
+		t.Errorf("IsTaskBlocked = %v, %v", ok, err)
+	}
+	if ids, err := s.BlockedTaskIDs(ctx); err != nil || len(ids) != 0 {
+		t.Errorf("BlockedTaskIDs = %v, %v", ids, err)
+	}
+	if got, err := s.openBlockers(ctx, dep.ID); err != nil || len(got) != 0 {
+		t.Errorf("openBlockers = %v, %v", got, err)
+	}
+	if tree, err := s.BlockerTree(ctx, dep.ID); err != nil || len(tree.Blockers) != 0 {
+		t.Errorf("BlockerTree = %+v, %v", tree, err)
+	}
+	if forest, err := s.BlockerForest(ctx, "horndb"); err != nil || len(forest) != 0 {
+		t.Errorf("BlockerForest = %+v, %v", forest, err)
+	}
+	if err := s.eachOpenBlocker(ctx, "", nil, false, func(id string, _ TaskRef) { t.Errorf("eachOpenBlocker names %s", id) }); err != nil {
+		t.Error(err)
+	}
+	ready, err := s.readyCandidates(ctx, "horndb", "")
+	if err != nil || len(ready) != 2 {
+		t.Errorf("readyCandidates = %v, %v, want both tasks", ready, err)
+	}
+	if fan, err := s.BlockingFanOut(ctx); err != nil || fan[pre.ID] != 1 {
+		t.Errorf("BlockingFanOut = %v, %v", fan, err)
+	}
+	if edges, err := s.AllDependsOnEdges(ctx); err != nil || len(edges) != 1 {
+		t.Errorf("AllDependsOnEdges = %v, %v", edges, err)
+	}
+	if _, err := s.Claim(ctx, dep.ID, "stig", "host:/wt-a", DefaultLeaseTTL); err != nil {
+		t.Errorf("Claim: %v, want the task claimable", err)
+	}
+}
+
+// TestRallyDeployEdgeIsNotMembership: rally membership matches the ranking,
+// which follows blocking edges only, so a deployDependsOn edge adds no member
+// and does not stop the task from being added.
+func TestRallyDeployEdgeIsNotMembership(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	in := defaultTaskInput()
+	in.Kind = "rally"
+	rally := createTask(t, s, taskTestNow, in)
+	task := createTask(t, s, taskTestNow, defaultTaskInput())
+	if err := addEdge(t, s, rally.ID, task.ID, "deployDependsOn"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.RallyMemberCount(t.Context(), rally.ID); err != nil || n != 0 {
+		t.Errorf("RallyMemberCount = %d, %v, want 0", n, err)
+	}
+	err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+		added, err := AddRallyMembers(tx, taskTestNow, rally.ID, []string{task.ID}, txEventID(t, tx))
+		if added != 1 {
+			t.Errorf("added = %d, want 1", added)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
