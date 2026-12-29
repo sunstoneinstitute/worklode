@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -131,6 +132,7 @@ func remoteServer(t *testing.T, body func(r *http.Request) string) (*cli.Client,
 
 type remoteRun struct {
 	code           int
+	class          string
 	err            error
 	stdout, stderr string
 }
@@ -138,8 +140,8 @@ type remoteRun struct {
 func runRemote(t *testing.T, c *cli.Client, project, key, stdin string, args ...string) remoteRun {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code, err := RunRemote(t.Context(), c, project, key, args, strings.NewReader(stdin), &out, &errOut)
-	return remoteRun{code, err, out.String(), errOut.String()}
+	code, class, err := RunRemote(t.Context(), c, project, key, args, strings.NewReader(stdin), &out, &errOut)
+	return remoteRun{code, class, err, out.String(), errOut.String()}
 }
 
 func remoteKind(err error) cli.RemoteErrorKind {
@@ -180,11 +182,11 @@ func TestRunRemoteRefusesAndRejects(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			r := runRemote(t, c, "", "", "", tc.args...)
-			if got := remoteKind(r.err); got != tc.want || r.code == 0 {
-				t.Fatalf("kind = %d code = %d err = %v, want kind %d", got, r.code, r.err, tc.want)
+			if got := remoteKind(r.err); got != tc.want || r.code != 2 || r.class != "usage" {
+				t.Fatalf("kind = %d code = %d class = %q err = %v, want kind %d, 2 (usage)", got, r.code, r.class, r.err, tc.want)
 			}
-			if r.stdout != "" || r.stderr != "" {
-				t.Errorf("a gated command wrote: stdout %q stderr %q", r.stdout, r.stderr)
+			if r.stdout != "" || strings.TrimSpace(r.stderr) != r.err.Error() {
+				t.Errorf("a gated command wrote: stdout %q stderr %q, want only the error on stderr", r.stdout, r.stderr)
 			}
 			if tc.want == cli.RemoteRefused && !strings.Contains(r.err.Error(), "needs the lode binary on the caller's machine") {
 				t.Errorf("refusal = %q, want it to say the command needs the lode binary", r.err)
@@ -233,7 +235,7 @@ func TestRunRemoteHelpAndNoArgs(t *testing.T) {
 	}
 	// nil args must not fall back to the process's own os.Args.
 	var out bytes.Buffer
-	if code, err := RunRemote(t.Context(), c, "", "", nil, strings.NewReader(""), &out, io.Discard); code != 0 || err != nil || !strings.Contains(out.String(), "Available Commands") {
+	if code, _, err := RunRemote(t.Context(), c, "", "", nil, strings.NewReader(""), &out, io.Discard); code != 0 || err != nil || !strings.Contains(out.String(), "Available Commands") {
 		t.Errorf("nil args = %d %v %q, want the root help", code, err, out.String())
 	}
 }
@@ -241,8 +243,48 @@ func TestRunRemoteHelpAndNoArgs(t *testing.T) {
 func TestRunRemoteNonZeroExit(t *testing.T) {
 	c, _ := remoteServer(t, func(*http.Request) string { return `{}` })
 	r := runRemote(t, c, "", "", "", "task", "show")
-	if r.code != 1 || r.err == nil || !strings.Contains(r.stderr, r.err.Error()) {
+	if r.code != 2 || r.class != "usage" || r.err == nil || !strings.Contains(r.stderr, r.err.Error()) {
 		t.Fatalf("task show without an id = %d %v, stderr %q", r.code, r.err, r.stderr)
+	}
+}
+
+// TestRunRemoteFailureClasses: each WL-REQ-1965 class comes back from
+// RunRemote with its exit code, and --json adds the error line to stderr, as
+// the lode binary does.
+func TestRunRemoteFailureClasses(t *testing.T) {
+	show := []string{"task", "show", "WL-1", "--json"}
+	for _, tc := range []struct {
+		name   string
+		server string
+		args   []string
+		code   int
+		class  string
+	}{
+		{"400", serverAt(t, 400), show, 1, "other"},
+		{"unknown command", closedPort(t), []string{"bogus", "--json"}, 2, "usage"},
+		{"local command", closedPort(t), []string{"work", "next", "--json"}, 2, "usage"},
+		{"401", serverAt(t, 401), show, 3, "unauthenticated"},
+		{"403", serverAt(t, 403), show, 4, "forbidden"},
+		{"404", serverAt(t, 404), show, 5, "not_found"},
+		{"409", serverAt(t, 409), show, 6, "conflict"},
+		{"closed port", closedPort(t), show, 7, "unreachable"},
+		{"503", serverAt(t, 503), show, 7, "unreachable"},
+		{"500", serverAt(t, 500), show, 8, "server_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := cli.NewClient(cli.Config{ServerURL: tc.server, Token: "wl_" + strings.Repeat("1", 40)})
+			r := runRemote(t, c, "", "", "", tc.args...)
+			if r.code != tc.code || r.class != tc.class {
+				t.Fatalf("= %d (%s), want %d (%s); stderr:\n%s", r.code, r.class, tc.code, tc.class, r.stderr)
+			}
+			lines := strings.Split(strings.TrimSpace(r.stderr), "\n")
+			var got struct {
+				Error struct{ Class string } `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(lines[len(lines)-1]), &got); err != nil || got.Error.Class != tc.class {
+				t.Errorf("last stderr line = %q (%v), want the JSON error with class %q", lines[len(lines)-1], err, tc.class)
+			}
+		})
 	}
 }
 
