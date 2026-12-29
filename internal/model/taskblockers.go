@@ -3,7 +3,7 @@ package model
 // BlockerNode is one task in a blocker tree: the blocking task, the task it
 // holds up (Via), and how many blocker hops from the root it sits. Only ID,
 // Title, State and Project are read from the task row — the same slim
-// projection BriefBlocker carries, for the same reason. A pair joined by both
+// projection BriefBlocker carries, for the same reason. A pair joined by two
 // dependency kinds has a node per edge, next to each other.
 type BlockerNode struct {
 	ID      string `json:"id"`
@@ -14,7 +14,9 @@ type BlockerNode struct {
 	// blocker below that. It is what makes the flat slice a tree.
 	Via   string `json:"via"`
 	Depth int    `json:"depth"`
-	// Kind and Source describe the edge from Via to ID, as on BriefBlocker.
+	// Kind and Source describe the edge from Via to ID, as on BriefBlocker. A
+	// deployDependsOn node holds only the merge of Via's work: Via is not
+	// blocked by it (WL-REQ-1901).
 	Kind   string `json:"kind"`
 	Source string `json:"source"`
 	// Cycle marks a node whose expansion stopped because its id already
@@ -38,12 +40,12 @@ type BlockerTree struct {
 }
 
 // BlockerForest is the wire form of GET /api/v1/blockers?project=<id>: one
-// tree per blocked task in scope that nothing else in scope already shows as
-// a blocker, so a chain is printed once from its top rather than once per
-// task on it.
+// tree per blocked or merge-held task in scope that nothing else in scope
+// already shows as a blocker, so a chain is printed once from its top rather
+// than once per task on it.
 //
 // Trees is always an array (never null) and is empty when nothing in scope is
-// blocked.
+// blocked or held.
 type BlockerForest struct {
 	Trees []BlockerTree `json:"trees"`
 }

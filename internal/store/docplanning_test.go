@@ -1055,15 +1055,15 @@ func TestDocBareSupersededRules(t *testing.T) {
 	}
 }
 
-// A plan's two dependency keys mint an edge each, of the kind named, with
+// A plan's three dependency keys mint an edge each, of the kind named, with
 // source plan (WL-REQ-1901).
-func TestDocAcceptPlanMintsBothDependencyKinds(t *testing.T) {
+func TestDocAcceptPlanMintsDependencyKinds(t *testing.T) {
 	t.Parallel()
 	s := openDocStore(t)
 	body := strings.Replace(planMintBody, "blockedBy: [1]", "specDependsOn: [1]", 1)
-	body = strings.Replace(body, "priority: low\nblockedBy: []", "priority: low\nbuildDependsOn: [1]", 1)
+	body = strings.Replace(body, "priority: low\nblockedBy: []", "priority: low\nbuildDependsOn: [1]\ndeployDependsOn: [2]", 1)
 	doc := mustCreateDoc(t, s, DocInput{
-		Project: "p1", Kind: "plan", Slug: "two-kinds", Body: body, CreatedBy: "stig",
+		Project: "p1", Kind: "plan", Slug: "three-kinds", Body: body, CreatedBy: "stig",
 	})
 	_, minted, err := acceptDoc(t, s, doc.ID, "stig")
 	if err != nil {
@@ -1078,5 +1078,9 @@ func TestDocAcceptPlanMintsBothDependencyKinds(t *testing.T) {
 		if typ != want || source != "plan" {
 			t.Errorf("task %d edge = %q from %q, want %q from plan", i+1, typ, source, want)
 		}
+	}
+	held, err := s.mergeHeldBy(t.Context(), minted[2].ID)
+	if err != nil || len(held) != 1 || held[0].ID != minted[1].ID || held[0].Source != "plan" {
+		t.Errorf("mergeHeldBy = %+v, %v, want task 2 from plan", held, err)
 	}
 }

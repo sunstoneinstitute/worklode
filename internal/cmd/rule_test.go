@@ -306,8 +306,8 @@ func TestRuleSupersedeCommand(t *testing.T) {
 	}
 }
 
-// TestRuleLinkDependencyKinds covers --build-depends-on and --spec-depends-on
-// on link and unlink, and --needs refused before any request (WL-REQ-1901).
+// TestRuleLinkDependencyKinds covers --build-depends-on, --spec-depends-on
+// and --deploy-depends-on on link and unlink, and --needs refused before any request (WL-REQ-1901).
 func TestRuleLinkDependencyKinds(t *testing.T) {
 	var got []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -329,7 +329,7 @@ func TestRuleLinkDependencyKinds(t *testing.T) {
 	t.Setenv("LODE_TOKEN", "test-token")
 
 	for _, verb := range []string{"link", "unlink"} {
-		for _, flag := range []string{"--build-depends-on", "--spec-depends-on"} {
+		for _, flag := range []string{"--build-depends-on", "--spec-depends-on", "--deploy-depends-on"} {
 			if out, err := runLode(t, "rule", verb, "WL-REQ-1", flag, "WL-REQ-3"); err != nil {
 				t.Fatalf("lode rule %s %s: %v\noutput: %s", verb, flag, err, out)
 			}
@@ -347,8 +347,10 @@ func TestRuleLinkDependencyKinds(t *testing.T) {
 	want := []string{
 		"POST /api/v1/rules/WL-REQ-1/edges buildDependsOn WL-REQ-3",
 		"POST /api/v1/rules/WL-REQ-1/edges specDependsOn WL-REQ-3",
+		"POST /api/v1/rules/WL-REQ-1/edges deployDependsOn WL-REQ-3",
 		"DELETE /api/v1/rules/WL-REQ-1/edges buildDependsOn WL-REQ-3",
 		"DELETE /api/v1/rules/WL-REQ-1/edges specDependsOn WL-REQ-3",
+		"DELETE /api/v1/rules/WL-REQ-1/edges deployDependsOn WL-REQ-3",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("requests = %v, want %v", got, want)

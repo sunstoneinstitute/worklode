@@ -1084,6 +1084,18 @@ func emitAdditionalContext(w io.Writer, event, text string) {
 	fmt.Fprintln(w, string(b))
 }
 
+// blockerIDs joins the blockers' task ids, each once: a brief has one entry per
+// edge.
+func blockerIDs(blockers []model.BriefBlocker) string {
+	names := make([]string, 0, len(blockers))
+	for _, blk := range blockers {
+		if !slices.Contains(names, blk.ID) {
+			names = append(names, blk.ID)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 // compactBrief renders a brief as a few lines of plain text suitable for
 // injecting as session context. skillPaths is name -> local dir for skills
 // ensureSkills managed to fetch; a skill missing from it either had no hash
@@ -1104,13 +1116,10 @@ func compactBrief(b model.Brief, skillPaths map[string]string) string {
 		fmt.Fprintf(&sb, "\n%s", body)
 	}
 	if len(b.OpenBlockers) > 0 {
-		names := make([]string, 0, len(b.OpenBlockers))
-		for _, blk := range b.OpenBlockers {
-			if !slices.Contains(names, blk.ID) { // one entry per edge
-				names = append(names, blk.ID)
-			}
-		}
-		fmt.Fprintf(&sb, "\nopen blockers: %s", strings.Join(names, ", "))
+		fmt.Fprintf(&sb, "\nopen blockers: %s", blockerIDs(b.OpenBlockers))
+	}
+	if len(b.MergeHeldBy) > 0 {
+		fmt.Fprintf(&sb, "\nmerge held by: %s", blockerIDs(b.MergeHeldBy))
 	}
 	if len(b.BlockingPlans) > 0 {
 		refs := make([]string, 0, len(b.BlockingPlans))

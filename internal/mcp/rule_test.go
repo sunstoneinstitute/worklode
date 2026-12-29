@@ -48,16 +48,18 @@ func TestRuleTools(t *testing.T) {
 	}
 
 	// Link, then unlink.
-	for _, remove := range []bool{false, true} {
-		want := !remove
-		res = call(t, cs, "rule_link", map[string]any{"project": h, "id": a, "rel": "specDependsOn", "target": b, "remove": remove})
-		if res.IsError {
-			t.Fatalf("rule_link remove=%v: %q", remove, text(res, 0))
-		}
-		got, _, _ := api.GetRule(ctx, a)
-		linked := slices.ContainsFunc(got.Edges, func(e model.RuleEdge) bool { return e.Type == "specDependsOn" && e.From == a && e.To == b })
-		if linked != want {
-			t.Fatalf("after remove=%v, linked = %v", remove, linked)
+	for _, rel := range []string{"specDependsOn", "deployDependsOn"} {
+		for _, remove := range []bool{false, true} {
+			want := !remove
+			res = call(t, cs, "rule_link", map[string]any{"project": h, "id": a, "rel": rel, "target": b, "remove": remove})
+			if res.IsError {
+				t.Fatalf("rule_link %s remove=%v: %q", rel, remove, text(res, 0))
+			}
+			got, _, _ := api.GetRule(ctx, a)
+			linked := slices.ContainsFunc(got.Edges, func(e model.RuleEdge) bool { return e.Type == rel && e.From == a && e.To == b })
+			if linked != want {
+				t.Fatalf("%s after remove=%v, linked = %v", rel, remove, linked)
+			}
 		}
 	}
 	if res = call(t, cs, "rule_link", map[string]any{"project": h, "id": a, "rel": "bogus", "target": b}); !res.IsError {

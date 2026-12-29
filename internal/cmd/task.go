@@ -1278,7 +1278,12 @@ func newTaskUndeleteCmd() *cobra.Command {
 func newTaskBlockCmd() *cobra.Command {
 	return newTaskStageCmd("block <id>",
 		"Record that another task blocks this one",
-		func(id, _, by string) string { return id + " is now blocked by " + by }, (*cli.Client).Block)
+		func(id, kind, by string) string {
+			if kind == "deployDependsOn" {
+				return id + "'s merge now waits for " + by + "; it can still be claimed"
+			}
+			return id + " is now blocked by " + by
+		}, (*cli.Client).Block)
 }
 
 // newTaskBlockersCmd is `lode task blockers [id]`: the transitive blocker
@@ -1294,7 +1299,7 @@ func newTaskBlockersCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "blockers [id]",
 		Annotations:       remote(),
-		Short:             "Show what transitively blocks a task, or every blocked task in scope, as a tree",
+		Short:             "Show what transitively blocks a task or holds its merge, or every such task in scope, as a tree",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: taskIDAt(0),
 		RunE: func(cmd *cobra.Command, args []string) error {

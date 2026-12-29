@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -1548,6 +1549,52 @@ func TestTaskPageShowsDuplicates(t *testing.T) {
 		t.Fatalf("canonical page status = %d, body %s", rr.Code, rr.Body.String())
 	}
 	bodyContains(t, rr.Body.String(), "Duplicates", `/tasks/WL-2`)
+}
+
+// TestDeployDependency walks a deployDependsOn edge through the API and the task
+// page: the task stays ready and claimable, every dependency view says its
+// merge is held, and the edge can be removed (WL-REQ-1901).
+func TestDeployDependency(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	for _, title := range []string{"Uses the column", "Adds the column", "Third"} {
+		createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": title, "priority": "medium", "kind": "chore"})
+	}
+	to := func(id string) model.EdgeInput { return model.EdgeInput{To: &id, Type: "deployDependsOn"} }
+	for from, on := range map[string]string{"WL-1": "WL-2", "WL-2": "WL-3"} {
+		if rr := doReq(t, h, "POST", "/api/v1/tasks/"+from+"/edges", token, to(on)); rr.Code != 201 {
+			t.Fatalf("add edge: %d %s", rr.Code, rr.Body.String())
+		}
+	}
+
+	if got := decodeMap(t, doReq(t, h, "GET", "/api/v1/tasks/WL-1", token, nil)); got["blocked"] != false || got["state"] != "ready" {
+		t.Errorf("task = state %v blocked %v, want ready and not blocked", got["state"], got["blocked"])
+	}
+	var brief model.Brief
+	decodeInto(t, doReq(t, h, "GET", "/api/v1/tasks/WL-1/brief", token, nil), &brief)
+	if len(brief.OpenBlockers) != 0 || len(brief.MergeHeldBy) != 1 || brief.MergeHeldBy[0].ID != "WL-2" {
+		t.Errorf("brief = open_blockers %+v merge_held_by %+v, want only WL-2 holding the merge", brief.OpenBlockers, brief.MergeHeldBy)
+	}
+
+	page := getCanonical(t, h, "/tasks/WL-1").Body.String()
+	bodyContains(t, page, "Merge held by:", "deploy: holds the merge", "Deploys after",
+		"Candidates to start next:", `<a href="/tasks/WL-2">WL-2</a>,  <a href="/tasks/WL-3">WL-3</a>`)
+	if strings.Contains(page, ">blocked</span>") {
+		t.Error("the page calls a task blocked that only a deploy edge holds")
+	}
+	bodyContains(t, getCanonical(t, h, "/tasks/WL-3").Body.String(), "Deploys before")
+
+	rr := doReq(t, h, "DELETE", "/api/v1/tasks/WL-1/edges", token, model.EdgeInput{To: to("WL-2").To, Type: "buildDependsOn"})
+	if want := "it has deployDependsOn (--stage deploy)"; rr.Code != 404 || !strings.Contains(rr.Body.String(), want) {
+		t.Errorf("unblock --stage build: %d %s, want 404 %q", rr.Code, rr.Body.String(), want)
+	}
+	if rr := doReq(t, h, "DELETE", "/api/v1/tasks/WL-1/edges", token, to("WL-2")); rr.Code != 204 {
+		t.Fatalf("remove edge: %d %s", rr.Code, rr.Body.String())
+	}
+	if page := getCanonical(t, h, "/tasks/WL-1").Body.String(); strings.Contains(page, "Merge held by") {
+		t.Error("the page still says the merge is held after the edge is gone")
+	}
 }
 
 // TestTaskPageRendersEdgeChangeSummary pins summarizeStateChange's "edge"

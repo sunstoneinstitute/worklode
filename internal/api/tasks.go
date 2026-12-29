@@ -868,17 +868,12 @@ func (s *server) otherKindsMsg(ctx context.Context, from, to, typ string) (strin
 	if err != nil {
 		return "", err
 	}
-	stages := map[string]string{"specDependsOn": "spec", "buildDependsOn": "build", "dependsOn": "build"}
 	var has []string
 	for _, e := range out {
 		if e.ToTask != to || !ns.IsDependency(e.Type) {
 			continue
 		}
-		if stage := stages[e.Type]; stage != "" {
-			has = append(has, fmt.Sprintf("%s (--stage %s)", e.Type, stage))
-		} else {
-			has = append(has, e.Type)
-		}
+		has = append(has, fmt.Sprintf("%s (--stage %s)", e.Type, model.DependencyStage(e.Type)))
 	}
 	if has == nil {
 		return "", nil

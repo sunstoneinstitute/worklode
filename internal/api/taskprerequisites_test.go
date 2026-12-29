@@ -107,6 +107,19 @@ func TestPrerequisitesView(t *testing.T) {
 	}
 }
 
+// TestPrerequisitesViewMergedCandidate: a merged prerequisite that still holds
+// the merge is listed, and is not offered as work to start.
+func TestPrerequisitesViewMergedCandidate(t *testing.T) {
+	v := prerequisitesView(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
+		{ID: "WL-2", State: "merged", Via: "WL-1", Depth: 1, Kind: "deployDependsOn"},
+		{ID: "WL-3", State: "deployed_dev", Via: "WL-1", Depth: 1, Kind: "deployDependsOn"},
+		{ID: "WL-4", State: "ready", Via: "WL-1", Depth: 1, Kind: "deployDependsOn"},
+	}})
+	if !slices.Equal(v.Candidates, []string{"WL-4"}) || len(v.List) != 3 || len(v.MergeHeldBy) != 3 {
+		t.Errorf("candidates = %v, list = %+v, held by %v; want only WL-4 to start and all three listed", v.Candidates, v.List, v.MergeHeldBy)
+	}
+}
+
 // TestPrerequisitesViewKinds: a card and its list row name the kinds of the
 // edge that puts the task there, both when two edges join the pair, and none
 // for a task held by plan ordering.

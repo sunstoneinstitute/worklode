@@ -58,7 +58,7 @@ func (s *server) addRuleTools() {
 	s.addTool("rule_edit", "Write a rule's next draft version. Give a body, a heading or both; what you leave out stays as it is.",
 		`{"type":"object","properties":{`+projectProp+`,"id":{"type":"string","description":"The rule's ref, as written or spoken."},"body":{"type":"string"},"heading":{"type":"string"}},"required":["id"]}`,
 		s.ruleEdit)
-	s.addTool("rule_link", "Relate a rule to another, or remove the relation with remove. rel is refines, specDependsOn, constrains, conflictsWith, references, amends, wasDerivedFrom or buildDependsOn.",
+	s.addTool("rule_link", "Relate a rule to another, or remove the relation with remove. rel is refines, specDependsOn, constrains, conflictsWith, references, amends, wasDerivedFrom, buildDependsOn or deployDependsOn.",
 		`{"type":"object","properties":{`+projectProp+`,"id":{"type":"string","description":"The rule's ref, as written or spoken."},"rel":{"type":"string"},"target":{"type":"string","description":"The other rule's ref."},"remove":{"type":"boolean","description":"Remove the relation instead of adding it."}},"required":["id","rel","target"]}`,
 		s.ruleLink)
 	s.addTool("rule_supersede", "Apply a refactor map: withdraw old rules and link each to its successors. One line per entry, \"<old> -> <new> [<new> ...]\"; no successor withdraws the old rule.",

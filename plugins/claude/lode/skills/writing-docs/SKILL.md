@@ -155,6 +155,7 @@ it):
 | `--spec-depends-on` | A cannot be applied without a fact or term B states; A does not narrow B | yes |
 | `--references` | B helps a reader and A does not need it | no |
 | `--build-depends-on` | A's governed code needs B's governed code on main | no |
+| `--deploy-depends-on` | A's governed output needs B's governed output deployed first | no |
 
 Text that names a rule ref also yields a derived `references` edge. The other
 edges are `--amends`, `--constrains`, `--conflicts-with` and `--derived-from`.
@@ -465,6 +466,36 @@ Prose: files to touch, the test that proves it. Then optional `- [ ]` steps.
 | `skills` | no | none | skill-registry names; `plugin:skill` is the registry's identity, a bare name resolves while it names one skill |
 | `specDependsOn` | no | none | task numbers **in this file** that must decide something before this task can be designed or done |
 | `buildDependsOn` | no | none | task numbers **in this file** whose code this task needs on `main` to build or test |
+| `deployDependsOn` | no | none | task numbers **in this file** whose output must be deployed before this task's |
+
+The three dependency keys together must not form a cycle (WL-REQ-173).
+
+### Choosing a dependency kind
+
+Use the kind that says why the task waits (WL-REQ-1901). The choice is the same
+for a plan key and for `lode task block <id> --by <id> --stage <stage>`:
+
+| Kind | `--stage` | Use when | Holds |
+|---|---|---|---|
+| `specDependsOn` | `spec` | the other task decides something this one needs | the claim |
+| `buildDependsOn` | `build` (default) | this task's code needs the other's code on `main` | the claim |
+| `deployDependsOn` | `deploy` | the other's output must run in an environment before this one's does, such as a migration before the code that uses it, or a DNS record in an infrastructure repo before the app | the merge |
+
+A task with only a `deployDependsOn` edge open is ready: claim it, build it and
+have it reviewed. Flux wiring that points at an app's manifests is
+`buildDependsOn` on the app's task, because the app cannot be deployed until the
+wiring exists.
+
+Three waits need a person to confirm them, so none is a `deployDependsOn` edge:
+
+- one that crosses environments, such as dev waiting for prod
+- one for a person to run a script
+- one where the two changes must not go out in the same deploy, such as dropping
+  a column after the code that used it has stopped running
+
+Make each a task of its own that a person completes, and give the dependent a
+`buildDependsOn` edge to it. A plan cannot declare a task human-only: run `lode
+task edit <id> --human-only` on it once it is minted.
 
 A task's **title is its declaration's identity**: titles must be unique
 within the plan, and accepting an edited plan mints only the declarations

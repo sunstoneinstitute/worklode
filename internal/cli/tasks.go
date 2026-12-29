@@ -290,7 +290,7 @@ func (c *Client) taskAction(ctx context.Context, id, action string) (model.Task,
 }
 
 // Block calls POST /api/v1/tasks/{id}/edges to record that id depends on by.
-// kind is specDependsOn or buildDependsOn (WL-REQ-1901).
+// kind is specDependsOn, buildDependsOn or deployDependsOn (WL-REQ-1901).
 func (c *Client) Block(ctx context.Context, id, by, kind string) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/edges", model.EdgeInput{To: &by, Type: kind})
 }
@@ -556,7 +556,7 @@ func BriefRender(w io.Writer, b model.Brief) {
 	if b.Lease != nil {
 		fmt.Fprintf(w, "lease: %s (expires %s)\n", b.Lease.Worktree, LocalTime(b.Lease.ExpiresAt))
 	}
-	BlockersRender(w, b.OpenBlockers, b.BlockingPlans)
+	BlockersRender(w, b.OpenBlockers, b.BlockingPlans, b.MergeHeldBy)
 	GovernanceRender(w, "", b.GovernedBy)
 	if b.Body != "" {
 		fmt.Fprintln(w)
@@ -623,7 +623,8 @@ func StalePlanWarning(w io.Writer, ref string) {
 
 // BlockersRender prints what is holding a task up, shared by `lode task
 // brief`, `lode work next` and `lode work status`. Each section is
-// omitted when empty.
+// omitted when empty. held is what holds the task's merge and not its claim
+// (WL-REQ-1901), so it is a section of its own.
 //
 // A blocking plan's status rides its line, which is where WL-REQ-170's
 // brief-exclusion rule lands today: a brief inlines no document body, so the
@@ -631,19 +632,24 @@ func StalePlanWarning(w io.Writer, ref string) {
 // and a stale plan is named "(stale)" rather than quietly cited. The doc
 // endpoints that assemble reading lists inherit the same rule from the
 // `status = 'accepted'` filters they already apply.
-func BlockersRender(w io.Writer, blockers []model.BriefBlocker, plans []model.DocRef) {
-	if len(blockers) > 0 {
-		fmt.Fprintln(w, "blocked by:")
+func BlockersRender(w io.Writer, blockers []model.BriefBlocker, plans []model.DocRef, held []model.BriefBlocker) {
+	list := func(heading string, blockers []model.BriefBlocker) {
+		if len(blockers) == 0 {
+			return
+		}
+		fmt.Fprintln(w, heading)
 		for _, blk := range blockers {
 			fmt.Fprintf(w, "  - %s: %s (%s)%s\n", blk.ID, blk.Title, blk.State, edgeWords(blk.Kind, blk.Source))
 		}
 	}
+	list("blocked by:", blockers)
 	if len(plans) > 0 {
 		fmt.Fprintln(w, "blocked by plans:")
 		for _, p := range plans {
 			fmt.Fprintf(w, "  - %s: %s (%s)\n", cmp.Or(p.Ref, p.Slug), p.Title, p.Status)
 		}
 	}
+	list("merge held by (does not block the task):", held)
 }
 
 // edgeWords is the end of a blocker's line: "  build, plan", its edge's kind
