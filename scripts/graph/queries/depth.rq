@@ -11,7 +11,7 @@ WHERE {
         dct:title     ?title ;
         wl:priority   ?priority ;
         wl:taskState  ?state ;
-        (wl:dependsOn|wl:specDependsOn|wl:buildDependsOn|wl:deployDependsOn)+ ?dep .
+        (wl:dependsOn|wl:specDependsOn|wl:buildDependsOn)+ ?dep .
   ?dep wl:taskState ?dstate .
   FILTER(?state  NOT IN ("abandoned","merged","deployed_dev","deployed_prod","released"))
   FILTER(?dstate NOT IN ("abandoned","merged","deployed_dev","deployed_prod","released"))
