@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -184,4 +185,40 @@ func TestMigrateReleasesDedicatedConnection(t *testing.T) {
 		t.Fatalf("CREATE DATABASE ... TEMPLATE %s: %v (Migrate's dedicated connection was not released)", dbName, err)
 	}
 	t.Cleanup(func() { dropDatabase(t, admin, cloneName) })
+}
+
+// TestTxRollsBackOnPanic checks that a panic in fn leaves no transaction
+// open: the row lock is free, the write is gone and the connection is back in
+// the pool. The context stays live, so nothing but Tx itself can roll back.
+func TestTxRollsBackOnPanic(t *testing.T) {
+	t.Parallel()
+	s := openTestStore(t)
+	if _, err := s.db.Exec(`CREATE TABLE tx_panic (n int); INSERT INTO tx_panic VALUES (1)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+
+	func() {
+		defer func() {
+			if p := recover(); p != "boom" {
+				t.Errorf("recovered %v, want the panic from fn", p)
+			}
+		}()
+		_ = s.Tx(t.Context(), func(tx *sql.Tx) error {
+			if _, err := tx.Exec(`UPDATE tx_panic SET n = 2`); err != nil {
+				t.Errorf("update: %v", err)
+			}
+			panic("boom")
+		})
+	}()
+
+	if n := s.Stats().InUse; n != 0 {
+		t.Errorf("connections in use after the panic = %d, want 0", n)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT n FROM tx_panic FOR UPDATE NOWAIT`).Scan(&n); err != nil {
+		t.Fatalf("lock the row after the panic: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("n = %d, want 1: the panicking write was kept", n)
+	}
 }
