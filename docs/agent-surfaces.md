@@ -72,6 +72,13 @@ PR number and blocker, and the count per reason, from `GET
 `references/specs-and-docs.md` name it. Without a spec it prints the whole
 project, as before.
 
+**`lode rule referrers <ref> [--json]` (WL-REQ-1974)** lists what points to a
+rule, one entry per edge, from `GET /api/v1/rules/{id}/referrers`. `substantive`
+marks the entries that make a new version of the rule substantive (WL-REQ-1665),
+by the query the accept gate runs. The `writing-docs` skill, the
+`working-under-worklode` skill and the `worklode` skill's
+`references/specs-and-docs.md` name it.
+
 **`lode event tail` without `--follow` (WL-REQ-1921)** prints the newest
 `--limit` events (at most 200), oldest first, from `GET /api/v1/events?latest=true`.
 With `--after <id>` it pages forward from that id as before. `--json` carries

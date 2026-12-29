@@ -266,6 +266,23 @@ func (s *server) getRuleClosure(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, c)
 }
 
+// listRuleReferrers handles GET /api/v1/rules/{id}/referrers: everything that
+// points at the rule (WL-REQ-1974).
+//
+// No dedicated metric: 200, 400 and 404 are http_requests_total's {route, code}.
+func (s *server) listRuleReferrers(w http.ResponseWriter, r *http.Request) {
+	ref, ok := ruleRef(w, r)
+	if !ok {
+		return
+	}
+	refs, err := s.st.RuleReferrers(r.Context(), ref.Key, ref.Number)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, model.RuleReferrersResponse{Referrers: refs})
+}
+
 // getRuleLint handles GET /api/v1/projects/{id}/rules/lint: the project's
 // corpus against the targets of WL-REQ-1367.
 func (s *server) getRuleLint(w http.ResponseWriter, r *http.Request) {
@@ -367,6 +384,10 @@ var ruleRouteDocs = map[string]routeDoc{
 	"GET /api/v1/rules/{id}/closure": {
 		summary:   "Get a rule with its context closure over refines and needs",
 		responses: map[int]any{http.StatusOK: model.RuleClosure{}},
+	},
+	"GET /api/v1/rules/{id}/referrers": {
+		summary:   "List every document, rule, task and inline reference pointing at a rule, marking those that make a new version substantive",
+		responses: map[int]any{http.StatusOK: model.RuleReferrersResponse{}},
 	},
 	"GET /api/v1/projects/{id}/rules/lint": {
 		summary:   "Lint a project's rules against the corpus targets",

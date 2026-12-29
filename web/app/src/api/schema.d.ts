@@ -6523,6 +6523,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/rules/{id}/referrers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every document, rule, task and inline reference pointing at a rule, marking those that make a new version substantive */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RuleReferrersResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rules/{id}/threads": {
         parameters: {
             query?: never;
@@ -11567,6 +11614,17 @@ export interface components {
             doc?: number;
             doc_ref?: string;
             status?: string;
+        };
+        RuleReferrer: {
+            edge?: string;
+            kind?: string;
+            ref?: string;
+            status?: string;
+            substantive?: boolean;
+            title?: string;
+        };
+        RuleReferrersResponse: {
+            referrers?: components["schemas"]["RuleReferrer"][] | null;
         };
         RuleTask: {
             id?: string;

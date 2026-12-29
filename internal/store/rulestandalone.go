@@ -191,8 +191,9 @@ func gateDocRuleVersions(tx *sql.Tx, now time.Time, docID int64, ids []int64, bu
 
 // ruleGate is WL-REQ-171's substantive test applied to version of rule
 // id against the version before it (WL-REQ-1298): the first mechanical check it
-// trips, "referrer" when anything refers to the rule, "judged" when only the
-// caller's judgment holds, "" for a non-substantive version.
+// trips, "referrer" when a referrer of substantiveReferrersSQL points at the
+// rule, "judged" when only the caller's judgment holds, "" for a
+// non-substantive version.
 func ruleGate(tx *sql.Tx, id int64, version int, judged bool) (string, error) {
 	rows, err := tx.Query(
 		`SELECT version, heading, body FROM rule_versions WHERE rule_id = $1 AND version IN ($2, $2 - 1) ORDER BY version`,
@@ -225,16 +226,7 @@ func ruleGate(tx *sql.Tx, id int64, version int, judged bool) (string, error) {
 		}
 	}
 	var referred bool
-	if err := tx.QueryRow(
-		`SELECT EXISTS (SELECT 1 FROM rule_edges e WHERE e.to_rule = $1 AND e.type IN ('amends', 'supersedes'))
-		     OR EXISTS (SELECT 1 FROM tasks t
-		                  JOIN docs p ON p.id = t.plan_doc AND p.status = 'accepted' AND p.deleted_at IS NULL
-		                  JOIN covered_rules c ON c.plan_id = p.id AND c.rule_id = $1
-		                 WHERE t.deleted_at IS NULL AND t.state IN (`+claimedOpenStates+`))
-		     OR EXISTS (SELECT 1 FROM doc_entries dr
-		                  JOIN doc_edges e ON e.to_doc = dr.doc_id AND e.to_anchor = dr.anchor AND e.type IN ('requires', 'covers')
-		                  JOIN docs d ON d.id = e.from_doc AND d.kind <> 'plan' AND d.status = 'accepted' AND d.deleted_at IS NULL
-		                 WHERE dr.rule_id = $1)`, id).Scan(&referred); err != nil {
+	if err := tx.QueryRow(`SELECT EXISTS (`+substantiveReferrersSQL+`)`, id).Scan(&referred); err != nil {
 		return "", fmt.Errorf("referrers of rule %d: %w", id, err)
 	}
 	switch {
