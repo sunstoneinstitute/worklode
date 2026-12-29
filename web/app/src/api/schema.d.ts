@@ -6417,7 +6417,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a rule with its context closure over refines and needs */
+        /** Get a rule with its context closure over refines and specDependsOn */
         get: {
             parameters: {
                 query?: never;
@@ -6466,7 +6466,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Relate two rules with a typed edge; a buildDependsOn edge that closes a cycle is refused */
+        /** Relate two rules with a typed edge; a buildDependsOn edge that closes a cycle is refused, and so is needs, which specDependsOn replaces */
         post: {
             parameters: {
                 query?: never;
@@ -6502,7 +6502,7 @@ export interface paths {
                 };
             };
         };
-        /** Remove a typed edge between two rules */
+        /** Remove a typed edge between two rules, a legacy needs edge included */
         delete: {
             parameters: {
                 query?: never;

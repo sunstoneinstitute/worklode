@@ -177,12 +177,13 @@ func setClassificationOutcome(tx *sql.Tx, now time.Time, id int64, outcome, adju
 
 // typedEdgeExists asks whether from already holds a typed edge of predicate
 // to to, whoever wrote it, for each kind pair inlineref.Candidates allows. A
-// task's dependsOn is the family, so an edge of either kind answers it
-// (WL-REQ-1901).
+// task's dependsOn is the family, so an edge of either kind answers it, and a
+// rule's needs and specDependsOn are one relation (WL-REQ-1901).
 var typedEdgeExists = map[[2]model.NodeKind]string{
 	{"task", "task"}: `SELECT EXISTS (SELECT 1 FROM task_edges WHERE from_task = $1 AND to_task = $2
 		AND (type = $3 OR ($3 = 'dependsOn' AND type IN ` + dependencyTypes + `)))`,
-	{"rule", "rule"}: `SELECT EXISTS (SELECT 1 FROM rule_edges WHERE from_rule = $1::bigint AND to_rule = $2::bigint AND type = $3)`,
+	{"rule", "rule"}: `SELECT EXISTS (SELECT 1 FROM rule_edges WHERE from_rule = $1::bigint AND to_rule = $2::bigint
+		AND (type = $3 OR ($3 IN ('needs', 'specDependsOn') AND type IN ('needs', 'specDependsOn'))))`,
 	{"doc", "doc"}:   `SELECT EXISTS (SELECT 1 FROM doc_edges WHERE from_doc = $1::bigint AND to_doc = $2::bigint AND type = $3)`,
 	{"task", "rule"}: `SELECT EXISTS (SELECT 1 FROM task_governed_by WHERE task_id = $1 AND rule_id = $2::bigint AND $3 = 'governedBy')`,
 }
@@ -310,7 +311,12 @@ func writeClassifiedEdge(tx *sql.Tx, c model.RefClassification, eventID int64) e
 	case "rule":
 		fromID, _ := strconv.ParseInt(c.FromID, 10, 64)
 		toID, _ := strconv.ParseInt(c.ToID, 10, 64)
-		err = LinkRules(tx, fromID, toID, c.Predicate, classEvent)
+		// needs is stored as specDependsOn (WL-REQ-1901) while the
+		// classification keeps the predicate read.
+		if typ == "needs" {
+			typ = "specDependsOn"
+		}
+		err = LinkRules(tx, fromID, toID, typ, classEvent)
 		mark = `UPDATE rule_edges SET classification_id = $4 WHERE from_rule = $1::bigint AND to_rule = $2::bigint AND type = $3`
 	case "doc":
 		fromID, _ := strconv.ParseInt(c.FromID, 10, 64)

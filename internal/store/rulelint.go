@@ -97,7 +97,7 @@ func (s *Store) ruleLint(ctx context.Context, projectID string) (*model.RuleLint
 	}
 	rows, err = s.db.QueryContext(ctx,
 		`SELECT from_rule, to_rule, type FROM rule_edges
-		  WHERE type IN ('refines', 'needs', 'conflictsWith') ORDER BY type, to_rule`)
+		  WHERE type IN `+contextEdgeTypes+` OR type = 'conflictsWith' ORDER BY type, to_rule`)
 	if err != nil {
 		return nil, fmt.Errorf("read rule edges for lint: %w", err)
 	}

@@ -18,16 +18,19 @@ import (
 // amendedBy) are read from the far end and never stored.
 var ruleEdgeTypes = map[string]bool{
 	"refines": true, "needs": true, "constrains": true, "conflictsWith": true, "references": true,
-	"amends": true, "supersedes": true, "wasDerivedFrom": true, "buildDependsOn": true,
+	"amends": true, "supersedes": true, "wasDerivedFrom": true,
+	"buildDependsOn": true, "specDependsOn": true,
 }
 
-// ruleEdgeTypesList names every recognized type, for error messages.
-const ruleEdgeTypesList = "refines, needs, constrains, conflictsWith, references, amends, supersedes, wasDerivedFrom, buildDependsOn"
+// ruleEdgeTypesList names the recognized types, for error messages. needs is
+// left out: only a removal still takes it (WL-REQ-1901).
+const ruleEdgeTypesList = "refines, specDependsOn, constrains, conflictsWith, references, amends, supersedes, wasDerivedFrom, buildDependsOn"
 
 // ruleEdgeInverses maps each inferred inverse to its declared term. A write
 // naming an inverse is refused, naming the declared term (WL-REQ-1288).
 var ruleEdgeInverses = map[string]string{
-	"refinedBy": "refines", "neededBy": "needs", "referencedBy": "references",
+	"refinedBy": "refines", "referencedBy": "references",
+	"specDependencyOf": "specDependsOn", "neededBy": "specDependsOn",
 	"supersededBy": "supersedes", "amendedBy": "amends", "buildDependedOnBy": "buildDependsOn",
 }
 
@@ -47,12 +50,16 @@ func checkRuleEdgeType(typ string) error {
 // whose reverse exists: the relation is symmetric and stored once per pair
 // (rule_edges_symmetric_once). A self edge or an unknown type is
 // ErrInvalidInput; an unknown rule id is ErrNotFound. A buildDependsOn edge
-// that closes a cycle is ErrCycle. supersedes has one
+// that closes a cycle is ErrCycle. needs is ErrInvalidInput: specDependsOn
+// replaces it (WL-REQ-1901). supersedes has one
 // writer, lode rule supersede (S22, R4): LinkRules refuses it. The from
 // rule's arranging documents are logged under eventID (WL-REQ-1710).
 func LinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) error {
 	if err := checkRuleEdgeType(typ); err != nil {
 		return err
+	}
+	if typ == "needs" {
+		return fmt.Errorf("needs is no longer written, use specDependsOn (WL-REQ-1901): %w", ErrInvalidInput)
 	}
 	if typ == "supersedes" {
 		return fmt.Errorf("supersedes edges are written by lode rule supersede, not rule link: %w", ErrInvalidInput)

@@ -92,12 +92,12 @@ func (s *server) unlinkRule(w http.ResponseWriter, r *http.Request) {
 // ruleedgeRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var ruleedgeRouteDocs = map[string]routeDoc{
 	"POST /api/v1/rules/{id}/edges": {
-		summary:   "Relate two rules with a typed edge; a buildDependsOn edge that closes a cycle is refused",
+		summary:   "Relate two rules with a typed edge; a buildDependsOn edge that closes a cycle is refused, and so is needs, which specDependsOn replaces",
 		request:   model.RuleEdgeInput{},
 		responses: map[int]any{http.StatusCreated: model.RuleEdgeInput{}},
 	},
 	"DELETE /api/v1/rules/{id}/edges": {
-		summary:   "Remove a typed edge between two rules",
+		summary:   "Remove a typed edge between two rules, a legacy needs edge included",
 		request:   model.RuleEdgeInput{},
 		responses: map[int]any{http.StatusNoContent: nil},
 	},

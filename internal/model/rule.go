@@ -170,7 +170,7 @@ type RuleListParams struct {
 }
 
 // RuleClosure is GET /api/v1/rules/{id}/closure: a rule and every rule
-// reachable from it over refines and needs, in breadth-first order
+// reachable from it over refines and specDependsOn, in breadth-first order
 // (WL-REQ-1367). Members[0] is the rule itself. Words is the sum of the
 // members' body word counts.
 type RuleClosure struct {
@@ -180,14 +180,14 @@ type RuleClosure struct {
 }
 
 // RuleClosureMember is one rule in a closure. Edge and From name the edge
-// it was first reached by ("needs" from "WL-REQ-12"); both are empty on the
+// it was first reached by ("specDependsOn" from "WL-REQ-12"); both are empty on the
 // rule the closure was read for.
 type RuleClosureMember struct {
 	Ref     string `json:"ref"`
 	Kind    string `json:"kind"`
 	Heading string `json:"heading"`
 	Words   int    `json:"words"`
-	Edge    string `json:"edge,omitempty"` // refines | needs
+	Edge    string `json:"edge,omitempty"` // refines | specDependsOn | needs (legacy)
 	From    string `json:"from,omitempty"`
 }
 

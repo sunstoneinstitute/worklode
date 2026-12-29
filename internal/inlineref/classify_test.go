@@ -13,7 +13,7 @@ func TestCandidates(t *testing.T) {
 		want             []string
 	}{
 		{"task", "task", "", "", []string{"dependsOn", "childOf", "followUpTo", "duplicateOf"}},
-		{"rule", "rule", "", "", []string{"refines", "needs", "constrains", "conflictsWith", "amends", "wasDerivedFrom"}},
+		{"rule", "rule", "", "", []string{"refines", "needs", "specDependsOn", "constrains", "conflictsWith", "amends", "wasDerivedFrom"}},
 		{"doc", "doc", "spec", "plan", []string{"requires", "wasDerivedFrom"}},
 		{"doc", "doc", "plan", "plan", []string{"requires", "wasDerivedFrom", "blockedBy"}},
 		{"task", "rule", "", "", []string{"governedBy"}},

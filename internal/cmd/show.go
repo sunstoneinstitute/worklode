@@ -223,7 +223,7 @@ anchor; -s 3 is shorthand for -s sec-3.`,
 	cmd.Flags().BoolVar(&inline, "inline", false, "for a spec or rule: fold every effective amendment and supersession into the section or rule it acts on; ignored for tasks and projects")
 	cmd.Flags().BoolVar(&usage, "usage", false, "for a task: include its token usage/cost (all history, own sessions only)")
 	cmd.Flags().IntVar(&version, "version", 0, "show one version of a rule (WL-REQ-<n>)")
-	cmd.Flags().BoolVar(&closure, "closure", false, "for a rule: list it with every rule reachable over refines and needs")
+	cmd.Flags().BoolVar(&closure, "closure", false, "for a rule: list it with every rule reachable over refines and specDependsOn")
 	// --project is the only way to reach a project through show: a positional
 	// slug classifies as a document (classify, above), so the project
 	// candidates belong on the flag rather than in the positional's union.
