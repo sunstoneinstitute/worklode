@@ -1539,9 +1539,20 @@ func buildSatisfied(alias string) string {
 
 // deploySatisfied renders the same for a deployDependsOn edge whose dependent
 // merges into repo, an SQL expression (WL-REQ-1901). It gates that merge and
-// never a claim, so edgeBlocks does not read it. The prerequisite is completed
-// or abandoned, or it merged and, in every other repo its work landed in, the
-// confirmed frontier covers it in the environment merging into repo deploys to:
+// never a claim, so edgeBlocks does not read it. The prerequisite and every
+// live childOf descendant has to pass, except that a completed or abandoned
+// task passes together with everything below it. Any other task passes when:
+//
+//   - It has merged and has a landed commit. Without one nothing says whether
+//     its work is deployed. A task with live children skips this test, because
+//     its state and its work are theirs (WL-REQ-90).
+//   - None of its pull requests is open, and each merged one is on main: the
+//     merge can be recorded before the push that lands it. One merged into
+//     another branch holds the edge. One whose commits a reopen cleared does not.
+//   - In every other repo its work landed in, the confirmed frontier covers it
+//     in the environment merging into repo deploys to.
+//
+// That environment is found this way:
 //
 //   - A repo's environments are its env_deploys rows, whether or not one has
 //     confirmed a deploy yet. A repo with no row deploys nowhere, so merged is
@@ -1552,23 +1563,44 @@ func buildSatisfied(alias string) string {
 //     deploys nowhere or is NULL, the frontier of every environment the
 //     prerequisite's repo has must cover it.
 //
-// The frontier test is confirmedFrontierFrom's rule. It binds `dtc`, `dmc`,
-// `ded` and `deo`.
+// The frontier test is confirmedFrontierFrom's rule. It binds `dw`, `dch`,
+// `dct`, `dpr`, `dpc`, `dtc`, `dmc`, `ded` and `deo`.
 func deploySatisfied(alias, repo string) string {
 	// 'dev' sorts before 'prod', the only two values env_deploys allows.
 	target := `(SELECT min(environment) FROM env_deploys WHERE repo = ` + repo + `)`
-	return `(` + alias + `.state IN ('abandoned','completed')
-	     OR (` + deliveryRank(alias+".state") + ` >= ` + deliveryRank("'merged'") + `
-	         AND NOT EXISTS (SELECT 1 FROM task_commits dtc
-	                         JOIN main_commits dmc ON dmc.repo = dtc.repo AND dmc.sha = dtc.sha
-	                         JOIN env_deploys ded ON ded.repo = dtc.repo
-	                         WHERE dtc.task_id = ` + alias + `.id
-	                           AND dtc.repo IS DISTINCT FROM ` + repo + `
-	                           AND (ded.environment = ` + target + `
-	                                OR NOT EXISTS (SELECT 1 FROM env_deploys deo
-	                                               WHERE deo.repo = dtc.repo AND deo.environment = ` + target + `))
-	                           AND (ded.gh_main_id >= dmc.id
-	                                AND (NOT ded.flux_seen OR ded.flux_main_id >= dmc.id)) IS NOT TRUE)))`
+	children := `task_edges dch JOIN tasks dct ON dct.id = dch.from_task AND dct.deleted_at IS NULL`
+	landed := `SELECT 1 FROM task_commits dtc
+	           JOIN main_commits dmc ON dmc.repo = dtc.repo AND dmc.sha = dtc.sha`
+	return `(NOT EXISTS (
+	  WITH RECURSIVE dw(id, state) AS (
+	    SELECT ` + alias + `.id, ` + alias + `.state
+	    UNION
+	    SELECT dct.id, dct.state
+	      FROM dw JOIN (` + children + `) ON dch.to_task = dw.id AND dch.type = 'childOf'
+	     WHERE dw.state NOT IN ('abandoned','completed'))
+	  SELECT 1 FROM dw
+	   WHERE dw.state NOT IN ('abandoned','completed')
+	     AND ((NOT EXISTS (SELECT 1 FROM ` + children + `
+	                        WHERE dch.to_task = dw.id AND dch.type = 'childOf')
+	           AND (` + deliveryRank("dw.state") + ` < ` + deliveryRank("'merged'") + `
+	                OR NOT EXISTS (` + landed + ` WHERE dtc.task_id = dw.id)))
+	          OR EXISTS (SELECT 1 FROM github_pull_requests dpr
+	                      WHERE dpr.task_id = dw.id AND dpr.state = 'open')
+	          OR EXISTS (SELECT 1 FROM github_pull_requests dpr
+	                      JOIN task_commits dpc ON dpc.task_id = dpr.task_id AND dpc.repo = dpr.repo
+	                                           AND dpc.sha = COALESCE(dpr.merge_sha, dpr.head_sha)
+	                      WHERE dpr.task_id = dw.id AND dpr.state = 'merged'
+	                        AND NOT EXISTS (SELECT 1 FROM main_commits dmc
+	                                         WHERE dmc.repo = dpc.repo AND dmc.sha = dpc.sha))
+	          OR EXISTS (` + landed + `
+	                     JOIN env_deploys ded ON ded.repo = dtc.repo
+	                     WHERE dtc.task_id = dw.id
+	                       AND dtc.repo IS DISTINCT FROM ` + repo + `
+	                       AND (ded.environment = ` + target + `
+	                            OR NOT EXISTS (SELECT 1 FROM env_deploys deo
+	                                           WHERE deo.repo = dtc.repo AND deo.environment = ` + target + `))
+	                       AND (ded.gh_main_id >= dmc.id
+	                            AND (NOT ded.flux_seen OR ded.flux_main_id >= dmc.id)) IS NOT TRUE))))`
 }
 
 // edgeBlocks holds when the task_edges row `e` is a dependency its
