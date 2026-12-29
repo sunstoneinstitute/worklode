@@ -127,7 +127,8 @@ func (c *Client) ReplaceDocEdges(ctx context.Context, id int64, edges []model.Do
 // LinkDocEdge calls POST /api/v1/docs/{id}/edges and UnlinkDocEdge DELETE:
 // add or remove one edge (WL-REQ-164). The server decides where it lands:
 // a plan's next version, a draft's live set, or an accepted document's
-// candidate revision.
+// candidate revision. A blockedBy or requires edge is removed from a document
+// in any state (WL-REQ-1907).
 func (c *Client) LinkDocEdge(ctx context.Context, id int64, in model.DocEdgeInput) (model.DocDetail, []byte, error) {
 	return doJSON[model.DocDetail](ctx, c, http.MethodPost, docPath(id, "/edges"), in, "doc")
 }

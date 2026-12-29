@@ -4,8 +4,8 @@
 `http`, the one place the script talks to a server, is replaced by FakeServer,
 which holds rows in the wire shapes of internal/model and follows the edge
 handlers in internal/api: a second row of a kind is a 409, DELETE dependsOn
-falls back to the buildDependsOn row, and each write to a plan moves its
-version.
+falls back to the buildDependsOn row, dropping an ordering works on a plan in
+any state and moves no version, and an edit of a plan's body moves it.
 """
 
 import contextlib
@@ -76,7 +76,7 @@ class FakeServer:
         self.tasks[tid] = {"id": tid, "plan_doc": plan, "closed": closed, "deleted": deleted}
 
     def plan(self, doc_id, status, body="No tasks.\n", deleted=False):
-        self.docs[doc_id] = {"id": doc_id, "ref": f"WL-PLAN-{doc_id}", "status": status,
+        self.docs[doc_id] = {"id": doc_id, "number": doc_id, "ref": f"WL-PLAN-{doc_id}", "status": status,
                              "version": 1, "body": body, "deleted": deleted}
 
     def out(self, tid):
@@ -86,7 +86,7 @@ class FakeServer:
 
     def doc(self, d):
         edges = [{"type": "blockedBy", "from_anchor": "", "to_doc": e, "to_anchor": "", "to_external": "",
-                  "to_kind": "plan", "to_number": e, "to_key": "WL", "to_status": self.docs[e]["status"],
+                  "to_slug": "s", "to_kind": "plan", "to_number": self.docs[e]["number"], "to_key": "WL", "to_status": self.docs[e]["status"],
                   "to_deleted": self.docs[e]["deleted"]}
                  for later, e in self.orders if later == d["id"]]
         return {**d, "edges": edges or None}
@@ -130,11 +130,15 @@ class FakeServer:
             if body["if_version"] != d["version"]:
                 return 409, "version moved"
             d["body"] = body["body"]
+            d["version"] += 1
         else:
-            if d["status"] in ("executed", "superseded", "withdrawn"):
-                return 422, "its edges no longer change"
-            self.orders.remove((d["id"], int(re.fullmatch(r"WL-PLAN-(\d+)", body["to"]).group(1))))
-        d["version"] += 1
+            number = int(re.fullmatch(r"WL-PLAN-(\d+)", body["to"]).group(1))
+            # A live target before a deleted one.
+            targets = sorted((self.docs[e]["deleted"], e) for later, e in self.orders
+                             if later == d["id"] and self.docs[e]["number"] == number)
+            if not targets:
+                return 404, "not found"
+            self.orders.remove((d["id"], targets[0][1]))
         return 200, {}
 
 
@@ -169,7 +173,7 @@ class MigrateTest(unittest.TestCase):
         self.assertIn("add: WL-1 buildDependsOn WL-3", out)
         self.assertIn("rename: WL-PLAN-3 blockedBy -> buildDependsOn", out)
         self.assertEqual(out[-1], "dry run: 3 add, 2 delete, 1 rename")
-        self.assertEqual(self.code, 0)
+        self.assertEqual(self.code, 1)  # the old rows are still there
 
     def test_dependson_edges(self):
         s = self.srv
@@ -227,6 +231,7 @@ class MigrateTest(unittest.TestCase):
     def test_plan_ordering_becomes_task_edges(self):
         self.ordered_plans()
         self.run_script("--apply")
+        self.assertEqual(self.code, 0)
         self.assertEqual(self.srv.edges, {("WL-4", "WL-1", "buildDependsOn"): "manual",
                                           ("WL-4", "WL-2", "buildDependsOn"): "manual"})
         self.assertEqual(self.srv.orders, [])
@@ -234,7 +239,7 @@ class MigrateTest(unittest.TestCase):
     def test_draft_plan_ordering_is_left(self):
         self.ordered_plans(earlier="draft")
         out = self.run_script("--apply")
-        self.assertEqual(self.srv.writes, [])
+        self.assertEqual((self.srv.writes, self.code), ([], 1))
         self.assertIn("restate: WL-PLAN-2 blockedBy WL-PLAN-1 (earlier plan is a draft and has no tasks)", out)
 
     def test_later_plan_without_tasks_is_left(self):
@@ -250,11 +255,54 @@ class MigrateTest(unittest.TestCase):
         self.run_script("--apply")
         self.assertEqual((self.srv.edges, self.srv.orders), ({}, []))
 
-    def test_settled_later_plan_is_stuck(self):
-        self.ordered_plans(later="executed")
+    def test_settled_later_plan_loses_its_ordering(self):
+        for status in ("executed", "superseded", "withdrawn"):
+            for earlier in ("accepted", "draft"):
+                self.srv = FakeServer()
+                self.ordered_plans(earlier, status)
+                self.srv.tasks["WL-4"]["closed"] = True
+                out = self.run_script("--apply")
+                self.assertEqual((self.srv.edges, self.srv.orders), ({}, []))
+                self.assertEqual((out[-1], self.code), ("applied: 1 delete", 0))
+
+    def test_open_tasks_of_a_settled_plan_keep_waiting(self):
+        self.ordered_plans(later="superseded")
+        self.srv.task("WL-5", plan=2, closed=True)
+        self.run_script("--apply")
+        self.assertEqual(sorted(self.srv.edges), [("WL-4", "WL-1", "buildDependsOn"), ("WL-4", "WL-2", "buildDependsOn")])
+        self.assertEqual((self.srv.orders, self.code), ([], 0))
+        self.srv = FakeServer()
+        self.ordered_plans("draft", "superseded")
+        self.assertEqual((self.run_script("--apply")[-1], self.code), ("applied: 1 restate", 1))
+
+    def test_deleted_earlier_plan_whose_ref_was_reused(self):
+        # Deleted 1 and live 3 are both WL-PLAN-1, and plan 2 waits for both.
+        for status, orders in (("draft", [(2, 1), (2, 3)]), ("accepted", [])):
+            self.srv = FakeServer()
+            self.ordered_plans()
+            self.srv.docs[1]["deleted"] = True
+            self.srv.plan(3, status)
+            self.srv.docs[3]["number"] = 1
+            self.srv.orders.append((2, 3))
+            self.run_script("--apply")
+            self.assertEqual((self.srv.orders, self.code), (orders, 1 if orders else 0))
+
+    def test_unresolved_row_with_the_ref_of_a_live_plan(self):
+        # Plan 2 also has an unresolved row spelled WL-PLAN-1.
+        self.ordered_plans()
+        doc = self.srv.doc
+        def with_unresolved(d):
+            out = doc(d)
+            if d["id"] == 2:
+                live = out["edges"][0]
+                out["edges"].insert(0, {**live, "to_doc": 0, "to_number": 0, "to_status": "", "to_external": "WL-PLAN-1"})
+            return out
+        self.srv.doc = with_unresolved
         out = self.run_script("--apply")
-        self.assertEqual(self.srv.writes, [])
-        self.assertEqual(out[-1], "applied: 1 stuck")
+        self.assertEqual((self.srv.writes, self.code), ([], 1))
+        self.assertEqual(out[:2], [
+            "restate: WL-PLAN-2 blockedBy WL-PLAN-1 (names no plan on this instance)",
+            "restate: WL-PLAN-2 blockedBy WL-PLAN-1 (another row that stays names the same ref)"])
 
     def test_key_rename(self):
         for i, status in enumerate(("draft", "stale", "accepted", "executed"), 1):
@@ -282,12 +330,12 @@ class MigrateTest(unittest.TestCase):
 
     def test_second_run_writes_nothing(self):
         self.ordered_plans(later="stale")
-        self.srv.docs[2]["body"] = BODY  # dropping the edge moves the version the rename sends
+        self.srv.docs[2]["body"] = BODY
         self.srv.edges[("WL-1", "WL-3", "dependsOn")] = "manual"
         self.srv.plan(3, "draft")
         self.srv.orders.append((2, 3))
         self.run_script("--apply")
-        self.assertEqual((self.srv.docs[2]["body"], self.code), (RENAMED, 0))
+        self.assertEqual((self.srv.docs[2]["body"], self.code), (RENAMED, 1))
         self.srv.writes.clear()
         out = self.run_script("--apply")
         self.assertEqual(self.srv.writes, [])
