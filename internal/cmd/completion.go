@@ -240,12 +240,6 @@ func docRefsFiltered(cmd *cobra.Command, toComplete string, deleted bool) ([]cob
 	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
-// docRefs completes a document reference at any position, for the one command
-// whose refs are variadic: `lode doc transfer [ref...]`.
-func docRefs(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-	return docRefsFiltered(cmd, toComplete, false)
-}
-
 // docRefAt completes a document reference at argument position n, with
 // taskIDAt's position discipline: any other position falls through to the
 // shell's own default so a later filename argument keeps completing.
@@ -296,15 +290,24 @@ func deletedDocRefAt(n int) func(*cobra.Command, []string, string) ([]cobra.Comp
 	}
 }
 
-// docSetArgs completes `lode doc set <field> <value…> <ref>` on taskSetArgs'
-// terms: the field first, then the values and the trailing ref. "reviewers"
-// takes actor ids, which have no listing to complete from (see actorRefs), and
-// its clear form `lode doc set reviewers <ref>` puts the ref at position 1 —
-// so refs are offered from position 1 on, the whole candidate set that
-// position admits.
+// docSetArgs completes `lode doc set <field> <value> <ref>`: the field first
+// and the ref last. An owner is an actor id, which has no listing to complete
+// from (see actorRefs).
 func docSetArgs(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-	if len(args) == 0 {
+	switch len(args) {
+	case 0:
 		return staticCompletions(docSetFields, toComplete)
+	case 2:
+		return docRefsFiltered(cmd, toComplete, false)
+	}
+	return nil, cobra.ShellCompDirectiveNoFileComp
+}
+
+// docReviewerEditArgs completes `lode doc reviewers add|remove <actor>...
+// <ref>`: any position after the first actor can be the ref.
+func docReviewerEditArgs(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	if len(args) == 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	return docRefsFiltered(cmd, toComplete, false)
 }
@@ -414,7 +417,7 @@ func showRefs(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Com
 	if len(args) != 0 {
 		return nil, cobra.ShellCompDirectiveDefault
 	}
-	lookups := []func(*cobra.Command, []string, string) ([]cobra.Completion, cobra.ShellCompDirective){taskIDs, docRefs}
+	lookups := []func(*cobra.Command, []string, string) ([]cobra.Completion, cobra.ShellCompDirective){taskIDs, docRefAt(0)}
 	found := make([][]cobra.Completion, len(lookups))
 	var wg sync.WaitGroup
 	for i, lookup := range lookups {

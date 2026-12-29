@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -24,79 +23,44 @@ type docTransferResult struct {
 	Error string    `json:"error,omitempty"`
 }
 
-// newDocTransferCmd is `lode doc transfer`: POST /api/v1/docs/{id}/owner
-// (WL-REQ-170, added by an earlier task in this series) exposed as a command,
-// plus the case the whole feature exists for — reassigning every document a
-// departed actor owns — as a client-side loop over the `--owner` list filter
-// (also an earlier task). There is no bulk transfer endpoint: the owner
-// endpoint's no-op-on-same-owner rule is what makes looping it safe to just
-// run again after a partial failure.
-//
-// Positional refs and --from are mutually exclusive and exactly one is
-// required. cobra's MarkFlagsMutuallyExclusive only sees flags, so it cannot
-// express "these positional args and that flag disagree" — the Args
-// validator below carries that check instead. It runs before RunE (as flag
-// parsing does), so both-or-neither is refused before any document moves.
+// newDocTransferCmd is `lode doc transfer`: reassign every document one actor
+// owns, as a client-side loop over POST /api/v1/docs/{id}/owner. There is no
+// bulk transfer endpoint: the owner endpoint's no-op-on-same-owner rule is what
+// makes looping it safe to run again after a partial failure. One document is
+// `lode doc set owner`.
 func newDocTransferCmd() *cobra.Command {
 	var scope scopeFlags
 	var to, from string
 	cmd := &cobra.Command{
-		Use:               "transfer [ref...] --to <actor>",
-		Annotations:       remote(),
-		ValidArgsFunction: docRefs,
-		Short:             "Transfer document ownership to another actor",
-		Long: "Transfer ownership of one or more documents (WL-REQ-1658).\n\n" +
-			"Name documents by ref:\n" +
-			"  lode doc transfer WL-SPEC-77 --to ada\n\n" +
-			"Or move everything one actor owns — the rescue for a departed owner:\n" +
+		Use:         "transfer --from <actor> --to <actor>",
+		Annotations: remote(),
+		Short:       "Move every document one actor owns to another",
+		Long: "Move every document one actor owns to another (WL-REQ-1658), the\n" +
+			"rescue for a departed owner:\n" +
 			"  lode doc transfer --from bob --to ada\n\n" +
+			"For one document, use `lode doc set owner <actor> <ref>`.\n\n" +
 			"--from is project-scoped like `lode doc list`: the current repo's project\n" +
 			"by default, --project= for every project. Transferring a document to its\n" +
 			"current owner is a no-op, so a run interrupted partway can simply be\n" +
 			"repeated.",
-		Args: func(cmd *cobra.Command, args []string) error {
-			switch {
-			case from == "" && len(args) == 0:
-				return errors.New("lode doc transfer needs document refs, or --from <actor>; pass one or the other")
-			case from != "" && len(args) > 0:
-				return errors.New("document refs and --from both name what to transfer; pass only one")
-			}
-			return nil
-		},
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, cfg, err := newAPIClientWithConfig(cmd)
 			if err != nil {
 				return err
 			}
-
-			var docs []model.Doc
-			if from != "" {
-				sc, err := resolveScope(cmd.Context(), cmd, c, cfg, &scope)
-				if err != nil {
-					return err
-				}
-				resp, _, err := c.ListDocs(cmd.Context(), model.DocListParams{Project: sc.Project, Owner: from})
-				if err != nil {
-					return err
-				}
-				docs = resp.Docs
-				if !confirmDocTransfer(cmd, docs, from, to) {
-					fmt.Fprintln(cmd.ErrOrStderr(), "aborted: no documents transferred")
-					return nil
-				}
-			} else {
-				docs = make([]model.Doc, 0, len(args))
-				for _, ref := range args {
-					id, err := resolveDocID(cmd.Context(), c, ref)
-					if err != nil {
-						return err
-					}
-					d, _, err := c.GetDoc(cmd.Context(), id)
-					if err != nil {
-						return err
-					}
-					docs = append(docs, d.Doc)
-				}
+			sc, err := resolveScope(cmd.Context(), cmd, c, cfg, &scope)
+			if err != nil {
+				return err
+			}
+			resp, _, err := c.ListDocs(cmd.Context(), model.DocListParams{Project: sc.Project, Owner: from})
+			if err != nil {
+				return err
+			}
+			docs := resp.Docs
+			if !confirmDocTransfer(cmd, docs, from, to) {
+				fmt.Fprintln(cmd.ErrOrStderr(), "aborted: no documents transferred")
+				return nil
 			}
 
 			outcomes := c.TransferDocs(cmd.Context(), docs, to)
@@ -127,9 +91,10 @@ func newDocTransferCmd() *cobra.Command {
 			return nil
 		},
 	}
-	addScopeFlags(cmd, &scope, "project id (with --from)")
+	addScopeFlags(cmd, &scope, "project id")
+	cmd.Flags().StringVar(&from, "from", "", "actor whose documents to move (required)")
 	cmd.Flags().StringVar(&to, "to", "", "actor id to receive ownership (required)")
-	cmd.Flags().StringVar(&from, "from", "", "transfer every document this actor owns, instead of naming refs")
+	cmd.MarkFlagRequired("from")
 	cmd.MarkFlagRequired("to")
 	return cmd
 }

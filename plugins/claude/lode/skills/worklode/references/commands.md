@@ -57,7 +57,7 @@ Flags: --from, --to
 
 - `lode doc accept` — Accept a document (draft -> accepted, or a plan again to mint what it declares); only the owner may accept it
 - `lode doc add` — Create a document (spec or plan) in draft
-  Flags: --file, --kind, --number, --owner, --project, --repo, --slug, --update-section-anchors
+  Flags: --file, --kind, --number, --project, --repo, --slug, --update-section-anchors
 - `lode doc delete` — Delete a document: hide a row that should not have existed
   Flags: --justification
 - `lode doc derive` — Normalize and re-extract the inline references of docs
@@ -81,17 +81,19 @@ Flags: --from, --to
   Flags: --dry-run, --no-files, --project, --rewrite-main, --rewrite-prs, --yes
 - `lode doc resolve` — Re-resolve every plan's unresolved covers entries to rules
 - `lode doc reviewers` — Show a document's assigned reviewer set
+- `lode doc reviewers add` — Add reviewers to a document, keeping the ones already assigned
+- `lode doc reviewers remove` — Remove reviewers from a document
 - `lode doc revise` — Open, update, land, or discard a document's candidate revision
   Flags: --accept, --discard, --file
 - `lode doc sections` — List document sections across the corpus
   Flags: --project, --repo
-- `lode doc set` — Set one field on a document, e.g. `lode doc set reviewers alice bob rev-spec`
+- `lode doc set` — Set one field on a document, e.g. `lode doc set owner ada WL-SPEC-77`
 - `lode doc show` — Show a document: its body, sections, and edges
   Flags: --anchors, --editable, --out, --version
 - `lode doc submit` — Submit a document for review (records a review event; the document's status does not change)
 - `lode doc todo` — What is left before a spec is fully implemented
   Flags: --deps
-- `lode doc transfer` — Transfer document ownership to another actor
+- `lode doc transfer` — Move every document one actor owns to another
   Flags: --from, --project, --repo, --to
 - `lode doc undelete` — Restore a deleted document, clearing its tombstone
 - `lode doc unlink` — Remove an edge from a document, routed as lode doc link routes it

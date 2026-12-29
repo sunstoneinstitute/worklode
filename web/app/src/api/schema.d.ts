@@ -1685,7 +1685,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace a document's durable reviewer set */
+        /** Add or remove a document's reviewers, or replace the set */
         post: {
             parameters: {
                 query?: never;
@@ -1708,6 +1708,24 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Doc"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -11698,7 +11716,9 @@ export interface components {
             title?: null | string;
         };
         SetDocReviewersInput: {
-            reviewers?: string[] | null;
+            add?: string[];
+            remove?: string[];
+            reviewers?: string[];
         };
         SetRepoDoneStateInput: {
             done_state?: string;

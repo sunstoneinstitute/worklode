@@ -413,14 +413,10 @@ func TestDocAndProjectCompletionFireAtTheRightPosition(t *testing.T) {
 		want string
 	}{
 		{name: "doc accept, ref first", args: []string{"doc", "accept", ""}, want: "doc"},
-		// --to is passed because cobra offers an unset required flag as a
-		// candidate of its own, which says nothing about this wiring.
-		{name: "doc transfer, refs are variadic", args: []string{"doc", "transfer", "--to", "ada", "WL-SPEC-2", ""}, want: "doc"},
-		{name: "doc set, ref last", args: []string{"doc", "set", "reviewers", "ada", ""}, want: "doc"},
-		// The clear form `lode doc set reviewers <ref>` puts the ref where a
-		// reviewer would otherwise sit; actor ids have no listing to offer
-		// there, so the refs are the whole candidate set (WL-508).
-		{name: "doc set, clear form completes the ref", args: []string{"doc", "set", "reviewers", ""}, want: "doc"},
+		{name: "doc set owner, ref last", args: []string{"doc", "set", "owner", "ada", ""}, want: "doc"},
+		{name: "doc set owner, the actor is not a ref", args: []string{"doc", "set", "owner", ""}},
+		{name: "doc reviewers add, ref after the actors", args: []string{"doc", "reviewers", "add", "ada", ""}, want: "doc"},
+		{name: "doc reviewers remove, ref after the actors", args: []string{"doc", "reviewers", "remove", "ada", "bob", ""}, want: "doc"},
 		{name: "project repo add, project first", args: []string{"project", "repo", "add", ""}, want: "project"},
 		{name: "project repo add, repo argument is not a project", args: []string{"project", "repo", "add", "acme", ""}},
 		{name: "project set focus-note", args: []string{"project", "set", "focus-note", ""}, want: "project"},

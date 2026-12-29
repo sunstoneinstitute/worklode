@@ -42,7 +42,7 @@ func OpenReview(tx *sql.Tx, now time.Time, in model.OpenReviewInput, actorID str
 		return nil, err
 	}
 	if len(reviewers) == 0 {
-		return nil, fmt.Errorf("doc %d has no reviewers; set reviewers with `lode doc set reviewers` first: %w", in.Doc, ErrInvalidInput)
+		return nil, fmt.Errorf("doc %d has no reviewers; add them with `lode doc reviewers add` first: %w", in.Doc, ErrInvalidInput)
 	}
 	ts := now.UTC().Truncate(time.Second)
 	var id int64

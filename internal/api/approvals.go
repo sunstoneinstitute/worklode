@@ -59,8 +59,8 @@ func (s *server) requestDocApproval(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d)
 }
 
-// setDocReviewers handles POST /api/v1/docs/{id}/reviewers: replaces the
-// document's durable reviewer set wholesale (WL-REQ-170, WL-359) — the owner
+// setDocReviewers handles POST /api/v1/docs/{id}/reviewers: adds and removes
+// reviewers, or replaces the set (WL-REQ-1658) — the owner
 // or an admin's call, same authority as transferDocOwner checks. Unlike
 // request-approval this opens no approval lanes itself; it only changes what
 // the next request-approval call reads.
@@ -78,7 +78,7 @@ func (s *server) setDocReviewers(w http.ResponseWriter, r *http.Request) {
 	now := s.st.Now()
 	if err := s.recordDocEvent(w, r, "set_reviewers", "doc.reviewers_changed", id, req,
 		func(tx *sql.Tx, eventID int64) error {
-			return store.SetDocReviewers(tx, now, id, actorID, req.Reviewers, eventID)
+			return store.SetDocReviewers(tx, now, id, actorID, req, eventID)
 		}); err != nil {
 		return
 	}
@@ -337,9 +337,9 @@ var approvalRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Approval{}},
 	},
 	"POST /api/v1/docs/{id}/reviewers": {
-		summary:   "Replace a document's durable reviewer set",
+		summary:   "Add or remove a document's reviewers, or replace the set",
 		request:   model.SetDocReviewersInput{},
-		responses: map[int]any{http.StatusOK: model.Doc{}},
+		responses: map[int]any{http.StatusOK: model.Doc{}, http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusConflict: model.ErrorResponse{}},
 	},
 	"POST /api/v1/docs/{id}/request-approval": {
 		summary:   "Open approval lanes for a document's assigned reviewers",

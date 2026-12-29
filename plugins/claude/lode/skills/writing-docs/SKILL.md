@@ -42,7 +42,10 @@ lode doc revise <ref> --accept               # land the candidate as the doc's n
 lode doc revise <ref> --discard              # withdraw it unlanded: owner or its author
 lode doc submit <ref>                        # mints the review task
 lode doc accept <ref>                        # owner-gated; a plan's accept mints its tasks
-lode doc transfer <ref> --to <actor>         # owner-gated; move ownership to another actor
+lode doc set owner <actor> <ref>             # owner-gated; move one document to another owner
+lode doc transfer --from <actor> --to <actor>  # move every document one actor owns
+lode doc reviewers add <actor>... <ref>      # owner-gated; keeps the reviewers already assigned
+lode doc reviewers remove <actor>... <ref>   # owner-gated; an approved reviewer is locked
 ```
 
 Read one back with `lode show <ref>` (`WL-SPEC-77`, `WL-SPEC-77#sec-11`, or

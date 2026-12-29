@@ -1798,7 +1798,7 @@ func readQuery(r *http.Request, v any) error {
 // ErrForbidden → 403, ErrBadTransition/ErrCycle/ErrInvalidInput → 422,
 // ErrLeased/ErrBlocked/ErrRepoTaken/ErrEdgeExists/ErrDocExists/
 // ErrRevisionExists/ErrReferenceExists/ErrActorExists/ErrProjectExists/
-// ErrReviewOpen → 409,
+// ErrReviewOpen/ErrReviewerLocked → 409,
 // ErrUnknownBlob → 422, anything else → 500 with a generic body (the detail
 // is logged, not leaked).
 func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
@@ -1838,7 +1838,8 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 		errors.Is(err, store.ErrProjectExists),
 		errors.Is(err, store.ErrRuleCovered),
 		errors.Is(err, store.ErrNotShared),
-		errors.Is(err, store.ErrReviewOpen):
+		errors.Is(err, store.ErrReviewOpen),
+		errors.Is(err, store.ErrReviewerLocked):
 		writeErr(w, http.StatusConflict, err.Error())
 	default:
 		s.log.Error("internal error", "err", err)
