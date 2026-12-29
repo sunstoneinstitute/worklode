@@ -2,7 +2,7 @@ import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Brief, Focus, PlanDoc, ProgressSpec, ProjectProgress, RuleShow, Session } from '../types'
-import { statusText } from './model'
+import { failureLine, statusText } from './model'
 import { json, run } from './session'
 
 // The pane's focus (WL-REQ-1934): the specs the session works on, and the
@@ -111,17 +111,23 @@ async function readJSON($: EngineInterface, cwd: string, argv: string[]) {
 // overwrites a newer one.
 let latest = 0
 
-/** Reads what the focus needs for the session, and stores the focus, each focus spec's read and the other specs. */
-export async function readFocus($: EngineInterface, s: Session): Promise<void> {
+/**
+ * Reads what the focus needs for the session, and stores the focus, each
+ * focus spec's read and the other specs. Resolves to the pane line of a
+ * failed project read (WL-REQ-1942), so a server that cannot be reached shows
+ * its line with no task bound.
+ */
+export async function readFocus($: EngineInterface, s: Session): Promise<string | undefined> {
   const mine = ++latest
   const planDoc = s.brief?.task.plan_doc
   const ruleRefs = s.brief && !planDoc ? governing(s.brief) : []
-  const [plan, rules, pins, progress] = await Promise.all([
+  const [plan, rules, pins, progressRan] = await Promise.all([
     planDoc ? readJSON($, s.cwd, ['lode', 'doc', 'show', String(planDoc), '--json']) : null,
     Promise.all(ruleRefs.map(r => readJSON($, s.cwd, ['lode', 'show', r, '--json']))),
     readPins($, s.status?.project ?? ''),
-    readJSON($, s.cwd, ['lode', 'doc', 'progress', '--json']),
+    run($, s.cwd, ['lode', 'doc', 'progress', '--json']),
   ])
+  const progress = json(progressRan)
   const specs = focusSpecs({
     brief: s.brief,
     plan,
@@ -131,8 +137,10 @@ export async function readFocus($: EngineInterface, s: Session): Promise<void> {
     actor: s.status?.actor ?? '',
   })
   const reads = await Promise.all(specs.map(r => readJSON($, s.cwd, ['lode', 'doc', 'progress', r, '--json'])))
-  if (mine !== latest) return
+  if (mine !== latest) return undefined
   const read = reads.filter(Boolean)
   await update($, focus, () => ({ specs, progress: read, others: otherSpecs(progress, specs) }))
   $.ui.status(statusText(read))
+
+  return failureLine(progressRan, '')
 }

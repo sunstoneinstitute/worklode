@@ -546,6 +546,43 @@ func (e *ClientError) Error() string {
 	return fmt.Sprintf("server error (%d): %s", e.Status, e.Msg)
 }
 
+// UnreachableError is a request that got no response: a refused
+// connection, a DNS failure or a timeout.
+type UnreachableError struct{ Err error }
+
+func (e *UnreachableError) Error() string { return e.Err.Error() }
+func (e *UnreachableError) Unwrap() error { return e.Err }
+
+// ErrorClass names err's failure class and the HTTP status behind it, 0
+// when there is none (WL-REQ-1965). It knows the classes a request can
+// fail with; any other error is "other".
+func ErrorClass(err error) (class string, status int) {
+	var ce *ClientError
+	if errors.As(err, &ce) {
+		switch s := ce.Status; {
+		case s == http.StatusUnauthorized:
+			return "unauthenticated", s
+		case s == http.StatusForbidden:
+			return "forbidden", s
+		case s == http.StatusNotFound:
+			return "not_found", s
+		case s == http.StatusConflict:
+			return "conflict", s
+		case s == http.StatusBadGateway, s == http.StatusServiceUnavailable, s == http.StatusGatewayTimeout:
+			return "unreachable", s
+		case s >= 500:
+			return "server_error", s
+		default:
+			return "other", s
+		}
+	}
+	var ue *UnreachableError
+	if errors.As(err, &ue) {
+		return "unreachable", 0
+	}
+	return "other", 0
+}
+
 // Client is a thin, typed wrapper over the worklode HTTP API.
 type Client struct {
 	baseURL string
@@ -601,7 +638,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", method, path, err)
+		return nil, &UnreachableError{fmt.Errorf("%s %s: %w", method, path, err)}
 	}
 	defer resp.Body.Close()
 

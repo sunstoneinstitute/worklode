@@ -95,6 +95,28 @@ event id it delivered, so a supervisor restarts it with `--after <id>`.
 `--project` and `--task` need `--follow`. The `worklode` skill's
 `references/entities-and-edges.md` names the command.
 
+**`lode` exits with one code per failure class (WL-REQ-1965).** Scripts and the
+`lode-pane` plugin's degradation lines (WL-REQ-1942) read the code, never the
+error text, so a code is a contract: it never changes meaning, and a new class
+takes a new code.
+
+| Code | Class | Meaning |
+|---|---|---|
+| 0 | | success |
+| 1 | `other` | any failure not named below |
+| 2 | `usage` | unknown command, flag or argument, caught before any request |
+| 3 | `unauthenticated` | the server answered 401 |
+| 4 | `forbidden` | the server answered 403 |
+| 5 | `not_found` | the server answered 404 |
+| 6 | `conflict` | the server answered 409 |
+| 7 | `unreachable` | no response (connection error, DNS, timeout), or 502, 503, 504 |
+| 8 | `server_error` | any other 5xx |
+
+A command that hands the terminal to another program, such as crit under `lode
+review`, exits with that program's code unchanged. With `--json`, a failure's
+last stderr line is `{"error":{"class":"<class>","status":<http status or
+0>,"message":"<text>"}}`.
+
 **The agent host scripts are instructions by another route.** `supervisor.sh`
 does not merely invoke `lode`: it reads
 `plugins/claude/lode/skills/start-agent-loop/SKILL.md`, strips its frontmatter,
