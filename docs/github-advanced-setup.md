@@ -139,11 +139,18 @@ would only force the rebase round-trips the queue exists to remove.
 
 Worklode posts a commit status named `worklode/deploy-order` (WL-REQ-1901). It
 is `pending` while a `deployDependsOn` edge holds the merge, and its description
-names the tasks it waits for. Otherwise it is `success`. Worklode posts it on:
+names the tasks it waits for. Otherwise it is `success`, also when the pull
+request belongs to no task. In every repo of a Worklode project, Worklode posts
+it on:
 
-- the head commit of every open pull request that belongs to a task
-- the merge queue commit of such a pull request, where a pull request of the
-  same repo that is ahead in the queue counts as merged
+- the head commit of every open pull request
+- the merge queue commit of a pull request, where a pull request of the same
+  repo that is ahead in the queue counts as merged
+
+A pull request Worklode has no `pull_request` delivery for gets no status on
+either commit, because Worklode cannot tell which task it belongs to. This
+happens when it was opened before the repo was added to the project. Any later
+`pull_request` event, such as an edit of its title or a new commit, fixes it.
 
 Worklode checks every 10 seconds which statuses have to change. After a failed
 post it tries again, waiting at most 10 minutes between tries. The GitHub App
@@ -164,8 +171,8 @@ This is a ruleset change per repo, and a person makes it. Before the change:
 1. WL-1792 is done.
 2. The status has been seen turning from `pending` to `success` on real pull
    requests of the repo, and arriving on a merge queue commit.
-3. Every pull request the repo merges belongs to a task. One without a task gets
-   no status, so it could not merge.
+3. Every open pull request of the repo has the status, including those that
+   belong to no task.
 4. The merge queue's `grouping_strategy` is `ALLGREEN`, as in the ruleset above.
    Each queue commit answers for its own pull request only.
 

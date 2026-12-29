@@ -196,6 +196,12 @@ func TestMergeStatus(t *testing.T) {
 	gh.wait(t, "B merged", at(repo, "a2"), "success")
 	gh.wait(t, "B merged, in the queue", at(repo, "qa-alone"), "success")
 
+	// A pull request without a task passes, on its head and in the queue.
+	pr("opened", repo, 9, "tidy", "n1")
+	gh.wait(t, "no task", at(repo, "n1"), "success")
+	queued("checks_requested", 9, "qn", "main")
+	gh.wait(t, "no task, in the queue", at(repo, "qn"), "success")
+
 	// Two repos: B merging is not enough where its repo deploys.
 	seed := task("infra", "Earlier record")
 	pr("opened", infraRepo, 1, seed, "s1")

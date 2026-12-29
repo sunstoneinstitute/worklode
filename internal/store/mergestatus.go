@@ -63,9 +63,12 @@ type MergeStatus struct {
 }
 
 // DueMergeStatuses returns the statuses that differ from the last one posted
-// (WL-REQ-1901). A commit has one when it is the head of an open pull request
-// that belongs to a task, or a merge queue entry for one. A task waits for
-// each prerequisite of its deployDependsOn edges that does not pass
+// (WL-REQ-1901), pending ones first so that a caller with a limit posts those
+// before any success. In a repo of a project, a commit has one when it is the
+// head of an open pull request or a merge queue entry. A commit that belongs to
+// no task waits for none, so it can merge where the status is required. An entry
+// whose pull request is not stored has no status, because its task is unknown. A
+// task waits for each prerequisite of its deployDependsOn edges that does not pass
 // deploySatisfied for the repo the commit merges into. On a queue entry, a pull
 // request ahead of it counts as merged. The walk ahead stops at an entry that is
 // on main, where the stored facts say what merged and what was reopened since.
@@ -83,11 +86,10 @@ WITH RECURSIVE queue(repo, sha, pr_number, next, ahead) AS (
     SELECT DISTINCT ON (repo, sha) * FROM queue ORDER BY repo, sha, cardinality(ahead) DESC
 ), commits(repo, sha, task_id, ahead) AS (
     SELECT repo, head_sha, task_id, '{}'::integer[] FROM github_pull_requests
-     WHERE state = 'open' AND task_id IS NOT NULL AND head_sha <> ''
+     WHERE state = 'open' AND head_sha <> ''
   UNION ALL
     SELECT q.repo, q.sha, pr.task_id, q.ahead
       FROM entries q JOIN github_pull_requests pr ON pr.repo = q.repo AND pr.number = q.pr_number
-     WHERE pr.task_id IS NOT NULL
 ), wanted AS (
     SELECT c.repo, c.sha, COALESCE(string_agg(DISTINCT w.id, ', ' ORDER BY w.id), '') AS waits_for
       FROM commits c
@@ -104,7 +106,7 @@ WITH RECURSIVE queue(repo, sha, pr_number, next, ahead) AS (
 SELECT w.repo, w.sha, w.waits_for
   FROM wanted w LEFT JOIN merge_statuses p ON p.repo = w.repo AND p.sha = w.sha
  WHERE p.waits_for IS DISTINCT FROM w.waits_for
- ORDER BY w.repo, w.sha`, maxQueueAhead)
+ ORDER BY w.waits_for = '', w.repo, w.sha`, maxQueueAhead)
 	if err != nil {
 		return nil, fmt.Errorf("due merge statuses: %w", err)
 	}

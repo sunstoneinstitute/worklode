@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"maps"
 	"testing"
 
@@ -107,14 +108,17 @@ func TestDueMergeStatuses(t *testing.T) {
 	f.pr(other, "acme/app", 2, "open", "other-1")
 	f.pr(&model.Task{ID: "no-task"}, "acme/app", 3, "open", "none-1")
 	f.pr(other, "acme/unmapped", 4, "open", "unmapped-1")
-	f.due("opened", map[string]string{"dep-1": f.pre.ID, "other-1": ""})
+	f.pr(&model.Task{ID: "no-task"}, "acme/app", 5, "closed", "none-closed")
+	f.pr(&model.Task{ID: "no-task"}, "acme/app", 6, "merged", "none-merged")
+	f.pr(&model.Task{ID: "no-task"}, "acme/unmapped", 7, "open", "unmapped-none")
+	f.due("opened", map[string]string{"dep-1": f.pre.ID, "other-1": "", "none-1": ""})
 	f.due("nothing changed", map[string]string{})
 
 	f.pr(f.dep, "acme/app", 1, "open", "dep-2")
 	f.due("new commit", map[string]string{"dep-2": f.pre.ID})
 	var n int
-	if err := f.s.db.QueryRow(`SELECT count(*) FROM merge_statuses`).Scan(&n); err != nil || n != 2 {
-		t.Errorf("%d statuses kept (%v), want the 2 that are in force", n, err)
+	if err := f.s.db.QueryRow(`SELECT count(*) FROM merge_statuses`).Scan(&n); err != nil || n != 3 {
+		t.Errorf("%d statuses kept (%v), want the 3 that are in force", n, err)
 	}
 
 	if err := addEdge(t, f.s, other.ID, f.pre.ID, "deployDependsOn"); err != nil {
@@ -133,6 +137,51 @@ func TestDueMergeStatuses(t *testing.T) {
 	f.due("prerequisite merged elsewhere", map[string]string{})
 	f.deploy("acme/infra", "dev", "infra-1")
 	f.due("prerequisite deployed", map[string]string{"dep-2": ""})
+}
+
+// A pull request that belongs to no task waits for none, on its head and in the
+// queue, until it is linked to one that waits. A queue entry for an unknown pull
+// request has no status (WL-REQ-1901).
+func TestDueMergeStatusesWithoutTask(t *testing.T) {
+	t.Parallel()
+	f := newMergeStatusFixture(t)
+	none := &model.Task{ID: "no-task"}
+	f.pr(none, "acme/app", 1, "open", "none-1")
+	f.pr(none, "acme/unmapped", 2, "open", "unmapped-1")
+	f.group("acme/app", "q-none", "app-0", 1, false)
+	f.group("acme/app", "q-unknown", "q-none", 99, false)
+	f.group("acme/unmapped", "q-unmapped", "x-0", 2, false)
+	f.due("opened", map[string]string{"none-1": "", "q-none": ""})
+	f.due("nothing changed", map[string]string{})
+
+	f.pr(f.dep, "acme/app", 1, "open", "none-1")
+	f.due("linked to a task", map[string]string{"none-1": f.pre.ID, "q-none": f.pre.ID})
+
+	f.pr(f.dep, "acme/app", 99, "open", "late-1")
+	f.due("unknown pull request arrived", map[string]string{"late-1": f.pre.ID, "q-unknown": f.pre.ID})
+
+	f.group("acme/app", "q-none", "app-0", 1, true)
+	f.group("acme/app", "q-unknown", "q-none", 99, true)
+	f.pr(none, "acme/app", 3, "open", "none-3")
+	f.pr(none, "acme/app", 3, "closed", "none-4")
+	f.due("closed before its status", map[string]string{})
+}
+
+// Pending statuses come first, so successes cannot use up a pass before them.
+func TestDueMergeStatusesPendingFirst(t *testing.T) {
+	t.Parallel()
+	f := newMergeStatusFixture(t)
+	for i := range int64(3) {
+		f.pr(&model.Task{ID: "no-task"}, "acme/app", 10+i, "open", fmt.Sprintf("a-%d", i))
+	}
+	f.pr(f.dep, "acme/infra", 1, "open", "z-dep")
+	due, err := f.s.DueMergeStatuses(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 4 || due[0].SHA != "z-dep" {
+		t.Errorf("due = %v, want 4 with z-dep first", due)
+	}
 }
 
 // A deleted prerequisite, an abandoned one, and a deleted dependent release the
