@@ -289,12 +289,14 @@ func (c *Client) taskAction(ctx context.Context, id, action string) (model.Task,
 	return doJSON[model.Task](ctx, c, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/"+action, nil, "task")
 }
 
-// Block calls POST /api/v1/tasks/{id}/edges to record that id dependsOn by.
+// Block calls POST /api/v1/tasks/{id}/edges to record that id buildDependsOn by.
 func (c *Client) Block(ctx context.Context, id, by string) ([]byte, error) {
-	return c.do(ctx, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/edges", model.EdgeInput{To: &by, Type: "dependsOn"})
+	return c.do(ctx, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/edges", model.EdgeInput{To: &by, Type: "buildDependsOn"})
 }
 
-// Unblock calls DELETE /api/v1/tasks/{id}/edges to remove the "id dependsOn by" edge.
+// Unblock calls DELETE /api/v1/tasks/{id}/edges to remove id's dependency on
+// by. It sends dependsOn, the family, so it also removes an escalation's
+// specDependsOn edge and a dependsOn row stored before the kinds (WL-REQ-1901).
 func (c *Client) Unblock(ctx context.Context, id, by string) ([]byte, error) {
 	return c.do(ctx, http.MethodDelete, "/api/v1/tasks/"+url.PathEscape(id)+"/edges", model.EdgeInput{To: &by, Type: "dependsOn"})
 }
@@ -633,7 +635,7 @@ func BlockersRender(w io.Writer, blockers []model.BriefBlocker, plans []model.Do
 	if len(blockers) > 0 {
 		fmt.Fprintln(w, "blocked by:")
 		for _, blk := range blockers {
-			fmt.Fprintf(w, "  - %s: %s (%s)\n", blk.ID, blk.Title, blk.State)
+			fmt.Fprintf(w, "  - %s: %s (%s)%s\n", blk.ID, blk.Title, blk.State, edgeWords(blk.Kind, blk.Source))
 		}
 	}
 	if len(plans) > 0 {
@@ -642,6 +644,16 @@ func BlockersRender(w io.Writer, blockers []model.BriefBlocker, plans []model.Do
 			fmt.Fprintf(w, "  - %s: %s (%s)\n", cmp.Or(p.Ref, p.Slug), p.Title, p.Status)
 		}
 	}
+}
+
+// edgeWords is the end of a blocker's line: "  build, plan", its edge's kind
+// and source (WL-REQ-1901), or "" for a blocker with no edge.
+func edgeWords(kind, source string) string {
+	stage := model.DependencyStage(kind)
+	if stage == "" {
+		return ""
+	}
+	return "  " + stage + ", " + source
 }
 
 // PinnedSkillList prints a task's pinned skills, one per line, or a note when

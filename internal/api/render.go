@@ -17,7 +17,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/ns"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
@@ -708,7 +707,7 @@ func cockpitProject(p model.CockpitProject) ui.CockpitProject {
 // taskView maps one task, its edges and its timeline into the task page's
 // view. The edge loops classify by type rather than by direction, so an
 // outgoing childOf names the parent while an incoming one names a child. A pair
-// joined by two dependency kinds is listed once.
+// joined by two dependency kinds is listed once, with both.
 //
 // md may be nil, which renders every body afresh; see the mdcache field.
 func taskView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Task, project ui.CockpitProject, blocked bool, entries []model.TimelineEntry, out, in []store.Edge) ui.TaskView {
@@ -724,9 +723,7 @@ func taskView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Task, proj
 		Timeline: timelineRows(entries),
 	}
 	for _, e := range out {
-		if ns.IsDependency(e.Type) && !slices.Contains(view.BlockedBy, e.ToTask) {
-			view.BlockedBy = append(view.BlockedBy, e.ToTask)
-		}
+		view.BlockedBy = addDependency(view.BlockedBy, e.ToTask, e.Type)
 		switch e.Type {
 		case "childOf":
 			view.Parent = e.ToTask
@@ -737,9 +734,7 @@ func taskView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Task, proj
 		}
 	}
 	for _, e := range in {
-		if ns.IsDependency(e.Type) && !slices.Contains(view.Blocks, e.FromTask) {
-			view.Blocks = append(view.Blocks, e.FromTask)
-		}
+		view.Blocks = addDependency(view.Blocks, e.FromTask, e.Type)
 		switch e.Type {
 		case "childOf":
 			view.Children = append(view.Children, e.FromTask)
@@ -750,6 +745,23 @@ func taskView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Task, proj
 		}
 	}
 	return view
+}
+
+// addDependency adds the dependency edge of type typ joining the task to id,
+// merging the kinds of a pair joined twice. Any other edge type adds nothing.
+func addDependency(deps []ui.TaskDependency, id, typ string) []ui.TaskDependency {
+	kind := model.DependencyStage(typ)
+	if kind == "" {
+		return deps
+	}
+	i := slices.IndexFunc(deps, func(d ui.TaskDependency) bool { return d.ID == id })
+	if i < 0 {
+		return append(deps, ui.TaskDependency{ID: id, Kinds: []string{kind}})
+	}
+	if !slices.Contains(deps[i].Kinds, kind) {
+		deps[i].Kinds = append(deps[i].Kinds, kind)
+	}
+	return deps
 }
 
 // taskPRRows renders a task's open pull requests for its header chip

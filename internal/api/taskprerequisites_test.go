@@ -107,6 +107,33 @@ func TestPrerequisitesView(t *testing.T) {
 	}
 }
 
+// TestPrerequisitesViewKinds: a card and its list row name the kinds of the
+// edge that puts the task there, both when two edges join the pair, and none
+// for a task held by plan ordering.
+func TestPrerequisitesViewKinds(t *testing.T) {
+	v := prerequisitesView(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
+		{ID: "WL-2", Via: "WL-1", Depth: 1, Kind: "buildDependsOn"},
+		{ID: "WL-2", Via: "WL-1", Depth: 1, Kind: "specDependsOn"},
+		{ID: "WL-3", Via: "WL-1", Depth: 1},
+		{ID: "WL-3", Via: "WL-2", Depth: 2, Kind: "specDependsOn"},
+	}})
+	if v.Remaining != 2 || v.Direct != 2 || len(v.Tree) != 2 {
+		t.Fatalf("view = %+v, want two direct prerequisites, each drawn once", v)
+	}
+	if got := v.Tree[0].Kinds; got != "build, spec" {
+		t.Errorf("WL-2 card kinds = %q, want build, spec", got)
+	}
+	if got := v.Tree[1].Kinds; got != "" {
+		t.Errorf("WL-3 card kinds = %q, want none", got)
+	}
+	if kids := v.Tree[0].Children; len(kids) != 1 || !kids[0].Ref || kids[0].Kinds != "spec" {
+		t.Errorf("WL-2 children = %+v, want a spec reference to WL-3", kids)
+	}
+	if want := []string{"WL-1", "WL-2 (spec)"}; !slices.Equal(v.List[1].NeededBy, want) {
+		t.Errorf("WL-3 needed by %v, want %v", v.List[1].NeededBy, want)
+	}
+}
+
 func TestPrerequisitesViewEmpty(t *testing.T) {
 	if v := prerequisitesView(model.BlockerTree{Root: "WL-1"}); v != nil {
 		t.Errorf("no blockers: got %+v, want nil", v)

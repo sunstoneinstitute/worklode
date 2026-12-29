@@ -136,8 +136,8 @@ templ Task(v TaskView) {
 					<summary class="hd"><h3 id="edges-heading">Edges</h3></summary>
 					<div class="bd">
 						<ul>
-							@taskEdgeIDs("Blocks", v.Blocks)
-							@taskEdgeIDs("Blocked by", v.BlockedBy)
+							@taskDependencies("Blocks", v.Blocks)
+							@taskDependencies("Blocked by", v.BlockedBy)
 							@taskEdgeID("Parent", v.Parent)
 							<li>Children:
 								if len(v.Children) == 0 {
@@ -236,6 +236,21 @@ templ taskEdgeIDs(label string, ids []string) {
 		} else {
 			for _, id := range ids {
 				<a href={ "/tasks/" + id }>{ id }</a>{ " " }
+			}
+		}
+	</li>
+}
+
+// taskDependencies is taskEdgeIDs for dependency edges, each link followed by
+// the kinds of the edge.
+templ taskDependencies(label string, deps []TaskDependency) {
+	<li>
+		{ label }:
+		if len(deps) == 0 {
+			<span class="muted">none</span>
+		} else {
+			for _, d := range deps {
+				<a href={ "/tasks/" + d.ID }>{ d.ID }</a> <span class="muted">({ strings.Join(d.Kinds, ", ") })</span>{ " " }
 			}
 		}
 	</li>
@@ -435,6 +450,9 @@ templ prereqNode(n PrerequisiteNode) {
 	if n.Ref {
 		<a class={ "pq-ref", templ.KV("cycle", n.Cycle) } href={ "#pq-" + n.ID } title={ n.ID + ": " + n.Title }>
 			<span aria-hidden="true">&#8618;</span> { n.ID }
+			if n.Kinds != "" {
+				<span class="muted">{ n.Kinds }</span>
+			}
 			if n.Cycle {
 				<span class="chip crit">cycle</span>
 			} else {
@@ -459,7 +477,11 @@ templ prereqNode(n PrerequisiteNode) {
 // sits beneath it.
 templ prereqCard(n PrerequisiteNode) {
 	<span class="pq-card">
-		<span class="pq-head"><a href={ "/tasks/" + n.ID }>{ n.ID }</a> <span class={ "chip " + stateChip(n.State) }>{ n.State }</span></span>
+		<span class="pq-head"><a href={ "/tasks/" + n.ID }>{ n.ID }</a> <span class={ "chip " + stateChip(n.State) }>{ n.State }</span>
+			if n.Kinds != "" {
+				<span class="muted small">{ n.Kinds }</span>
+			}
+		</span>
 		<span class="pq-title">{ n.Title }</span>
 		if n.Levels > 0 {
 			<span class="pq-depth">{ prereqDepth(n.Levels, n.Below) }</span>

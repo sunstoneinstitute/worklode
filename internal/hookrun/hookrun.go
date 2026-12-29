@@ -1106,7 +1106,9 @@ func compactBrief(b model.Brief, skillPaths map[string]string) string {
 	if len(b.OpenBlockers) > 0 {
 		names := make([]string, 0, len(b.OpenBlockers))
 		for _, blk := range b.OpenBlockers {
-			names = append(names, blk.ID)
+			if !slices.Contains(names, blk.ID) { // one entry per edge
+				names = append(names, blk.ID)
+			}
 		}
 		fmt.Fprintf(&sb, "\nopen blockers: %s", strings.Join(names, ", "))
 	}

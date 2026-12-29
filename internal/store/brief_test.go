@@ -484,6 +484,20 @@ func TestBriefPlanBlockers(t *testing.T) {
 	}
 	if len(b.OpenBlockers) != 1 || b.OpenBlockers[0].ID != blockers[0] {
 		t.Errorf("OpenBlockers = %#v, want plan A's open task %s", b.OpenBlockers, blockers[0])
+	} else if b.OpenBlockers[0].Kind != "" || b.OpenBlockers[0].Source != "" {
+		t.Errorf("OpenBlockers = %#v, want no kind or source: plan ordering is no task edge", b.OpenBlockers)
+	}
+	// A task edge to the same blocker names it by that edge alone.
+	if err := addEdge(t, s, blocked[0], blockers[0], "specDependsOn"); err != nil {
+		t.Fatalf("AddEdge: %v", err)
+	}
+	open, err := s.openBlockers(t.Context(), blocked[0])
+	if err != nil || len(open) != 1 || open[0].Kind != "specDependsOn" {
+		t.Errorf("openBlockers with an edge = %#v, %v, want one specDependsOn row", open, err)
+	}
+	tree, err := s.BlockerTree(t.Context(), blocked[0])
+	if err != nil || len(tree.Blockers) != 1 || tree.Blockers[0].Kind != "specDependsOn" {
+		t.Errorf("BlockerTree with an edge = %#v, %v, want one specDependsOn row", tree.Blockers, err)
 	}
 	if len(b.BlockingPlans) != 1 || b.BlockingPlans[0].Slug != "plan-a" ||
 		!strings.HasPrefix(b.BlockingPlans[0].Ref, "P1-PLAN-") {

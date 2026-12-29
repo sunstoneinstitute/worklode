@@ -656,6 +656,25 @@ func TestBriefRenderOmitsSkillsSectionWhenEmpty(t *testing.T) {
 	}
 }
 
+// TestBlockersRender: each blocker's line ends with the kind and source of its
+// edge (WL-REQ-1901); one held by plan ordering has neither.
+func TestBlockersRender(t *testing.T) {
+	var buf bytes.Buffer
+	BlockersRender(&buf, []model.BriefBlocker{
+		{ID: "WL-12", Title: "title", State: "ready", Kind: "buildDependsOn", Source: "plan"},
+		{ID: "WL-12", Title: "title", State: "ready", Kind: "specDependsOn", Source: "manual"},
+		{ID: "WL-13", Title: "ordered", State: "ready"},
+	}, nil)
+	want := `blocked by:
+  - WL-12: title (ready)  build, plan
+  - WL-12: title (ready)  spec, manual
+  - WL-13: ordered (ready)
+`
+	if got := buf.String(); got != want {
+		t.Fatalf("BlockersRender =\n%s\nwant\n%s", got, want)
+	}
+}
+
 // TestBriefRenderRendersBlockingPlans: the plans holding a task (WL-REQ-175) are
 // rendered even when they have minted no task to list under "blocked by", and
 // each carries its status — which is where WL-REQ-170's brief-exclusion rule

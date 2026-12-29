@@ -58,18 +58,18 @@ func pages(t *testing.T) map[string]string {
 				`<pre><code>go test -trimpath -tags narrowcheck -run TestNarrowWidthAudit ./internal/ui/</code></pre>`),
 			Blocked:   true,
 			Holder:    &model.Lease{TaskID: "WL-234", ActorID: "claude-worker-01", Worktree: "hel01:/home/stig/git/worklode/.worktrees/WL-234-make-the-narrow-width-reflow-check-runna", ExpiresAt: now},
-			Blocks:    []string{"WL-235", "WL-236"},
-			BlockedBy: []string{"WL-140"},
+			Blocks:    []TaskDependency{{ID: "WL-235", Kinds: []string{"build"}}, {ID: "WL-236", Kinds: []string{"build", "spec"}}},
+			BlockedBy: []TaskDependency{{ID: "WL-140", Kinds: []string{"build", "spec"}}},
 			// The list is what a narrow screen reads once the drawing is hidden.
 			Prerequisites: &Prerequisites{
 				Remaining: 2, Direct: 1, Candidates: []string{"WL-141"}, Levels: 2, Below: 2,
 				Plans: []PrerequisitePlan{{Ref: token, Title: longTitle, Status: "draft", URL: "/docs/7"}},
 				Tree: []PrerequisiteNode{{
-					ID: "WL-140", Title: longTitle, State: "ready", Levels: 1, Below: 1,
+					ID: "WL-140", Title: longTitle, State: "ready", Kinds: "build, spec", Levels: 1, Below: 1,
 					Children: []PrerequisiteNode{{ID: "WL-141", Title: longTitle, State: "ready"}},
 				}},
 				List: []PrerequisiteNode{
-					{ID: "WL-140", Title: longTitle, State: "ready", NeededBy: []string{"WL-234"}},
+					{ID: "WL-140", Title: longTitle, State: "ready", NeededBy: []string{"WL-234 (build, spec)"}},
 					{ID: "WL-141", Title: longTitle, State: "ready", NeededBy: []string{"WL-140"}},
 				},
 			},

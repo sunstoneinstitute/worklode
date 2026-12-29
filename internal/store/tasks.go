@@ -1523,6 +1523,16 @@ var edgeBlocks = `(b.deleted_at IS NULL
 	 AND ((e.type = 'specDependsOn' AND NOT ` + specSatisfied("b") + `)
 	      OR (e.type IN ('dependsOn','buildDependsOn') AND NOT ` + buildSatisfied("b") + `)))`
 
+// dependencyKind selects the kind of the task_edges row `e`: its type, with a
+// stored dependsOn row read as buildDependsOn (WL-REQ-1901).
+const dependencyKind = `CASE e.type WHEN 'dependsOn' THEN 'buildDependsOn' ELSE e.type END`
+
+// planOnlyBlocks holds when no blocking edge joins the tasks rows `dep` and
+// `b`. The plan-ordering half of a blocker list renders it, so a blocker that
+// also has an edge is named by that edge alone.
+var planOnlyBlocks = `NOT EXISTS (SELECT 1 FROM task_edges e
+	                 WHERE e.from_task = dep.id AND e.to_task = b.id AND ` + edgeBlocks + `)`
+
 // blockedCondition is edgeBlocks for a query that has only the edge `e`.
 var blockedCondition = `EXISTS (SELECT 1 FROM tasks b
 	             WHERE b.id = e.to_task AND ` + edgeBlocks + `)`

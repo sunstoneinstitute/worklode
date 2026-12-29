@@ -398,7 +398,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List blocked tasks and their blocker trees */
+        /** List blocked tasks and their blocker trees; each blocker carries the kind and source of its edge */
         get: {
             parameters: {
                 query?: {
@@ -7692,7 +7692,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a task's full transitive blocker tree */
+        /** Get a task's full transitive blocker tree; each blocker carries the kind and source of its edge */
         get: {
             parameters: {
                 query?: never;
@@ -7739,7 +7739,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a task's bounded start-of-work brief */
+        /** Get a task's bounded start-of-work brief; open_blockers has one entry per unsatisfied edge, with its kind and source */
         get: {
             parameters: {
                 query?: {
@@ -8303,7 +8303,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add an edge from or to a task */
+        /** Add an edge from or to a task; a dependency is specDependsOn or buildDependsOn, and dependsOn is stored as buildDependsOn */
         post: {
             parameters: {
                 query?: never;
@@ -8328,6 +8328,15 @@ export interface paths {
                         "application/json": components["schemas"]["Edge"];
                     };
                 };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Any non-2xx answer */
                 default: {
                     headers: {
@@ -8339,7 +8348,7 @@ export interface paths {
                 };
             };
         };
-        /** Remove an edge from or to a task */
+        /** Remove an edge from or to a task; dependsOn removes one dependency of either kind */
         delete: {
             parameters: {
                 query?: never;
@@ -9829,7 +9838,9 @@ export interface components {
             cycle?: boolean;
             depth?: number;
             id?: string;
+            kind?: string;
             project?: string;
+            source?: string;
             state?: string;
             title?: string;
             via?: string;
@@ -9869,6 +9880,8 @@ export interface components {
         };
         BriefBlocker: {
             id?: string;
+            kind?: string;
+            source?: string;
             state?: string;
             title?: string;
         };
@@ -11917,9 +11930,11 @@ export interface components {
         };
         TaskEdgeIn: {
             from?: string;
+            source?: string;
             type?: string;
         };
         TaskEdgeOut: {
+            source?: string;
             to?: string;
             type?: string;
         };

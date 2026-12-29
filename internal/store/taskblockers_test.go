@@ -2,7 +2,10 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"testing"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // TestBlockerTree walks a chain, a diamond and a cycle in one graph:
@@ -95,6 +98,67 @@ func TestBlockerTree(t *testing.T) {
 	// an empty tree that reads as "nothing blocks it".
 	if _, err := s.BlockerTree(ctx, "WL-999999"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("BlockerTree of unknown task = %v, want ErrNotFound", err)
+	}
+}
+
+// TestBlockersNameKindAndSource: the brief, the tree and the forest list each
+// unsatisfied edge once with its kind and source (WL-REQ-1901). A pair joined
+// twice has a row per edge, a legacy dependsOn row reads as buildDependsOn, and
+// what sits below a doubled pair is not listed twice.
+func TestBlockersNameKindAndSource(t *testing.T) {
+	t.Parallel()
+	s, _ := openLeaseStore(t)
+	ctx := t.Context()
+
+	root := createTask(t, s, leaseTestNow, defaultTaskInput())
+	twice := createTask(t, s, leaseTestNow, defaultTaskInput())
+	legacy := createTask(t, s, leaseTestNow, defaultTaskInput())
+	below := createTask(t, s, leaseTestNow, defaultTaskInput())
+	for _, e := range []struct{ from, to, typ, source string }{
+		{root.ID, twice.ID, "buildDependsOn", "plan"},
+		{root.ID, twice.ID, "specDependsOn", "manual"},
+		{twice.ID, below.ID, "buildDependsOn", "derived"},
+	} {
+		if err := addEdgeFrom(t, s, e.from, e.to, e.typ, e.source); err != nil {
+			t.Fatalf("add edge %+v: %v", e, err)
+		}
+	}
+	insertEdgeRaw(t, s, root.ID, legacy.ID, "dependsOn")
+
+	open, err := s.openBlockers(ctx, root.ID)
+	if err != nil {
+		t.Fatalf("openBlockers: %v", err)
+	}
+	var got []string
+	for _, b := range open {
+		got = append(got, b.ID+" "+b.Kind+" "+b.Source)
+	}
+	direct := []string{
+		twice.ID + " buildDependsOn plan",
+		twice.ID + " specDependsOn manual",
+		legacy.ID + " buildDependsOn manual",
+	}
+	if !slices.Equal(got, direct) {
+		t.Errorf("openBlockers = %v, want %v", got, direct)
+	}
+
+	tree, err := s.BlockerTree(ctx, root.ID)
+	if err != nil {
+		t.Fatalf("BlockerTree: %v", err)
+	}
+	forest, err := s.BlockerForest(ctx, "horndb")
+	if err != nil || len(forest) != 1 {
+		t.Fatalf("BlockerForest = %+v, %v, want one tree", forest, err)
+	}
+	want := append(slices.Clone(direct), below.ID+" buildDependsOn derived")
+	for name, nodes := range map[string][]model.BlockerNode{"tree": tree.Blockers, "forest": forest[0].Blockers} {
+		got = nil
+		for _, n := range nodes {
+			got = append(got, n.ID+" "+n.Kind+" "+n.Source)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
 	}
 }
 

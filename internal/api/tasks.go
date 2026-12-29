@@ -230,11 +230,11 @@ func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 func edgesToJSON(out, in []store.Edge) ([]model.TaskEdgeOut, []model.TaskEdgeIn) {
 	outJSON := make([]model.TaskEdgeOut, 0, len(out))
 	for _, e := range out {
-		outJSON = append(outJSON, model.TaskEdgeOut{To: e.ToTask, Type: e.Type})
+		outJSON = append(outJSON, model.TaskEdgeOut{To: e.ToTask, Type: e.Type, Source: e.Source})
 	}
 	inJSON := make([]model.TaskEdgeIn, 0, len(in))
 	for _, e := range in {
-		inJSON = append(inJSON, model.TaskEdgeIn{From: e.FromTask, Type: e.Type})
+		inJSON = append(inJSON, model.TaskEdgeIn{From: e.FromTask, Type: e.Type, Source: e.Source})
 	}
 	return outJSON, inJSON
 }
@@ -863,7 +863,8 @@ func (s *server) storedEdge(ctx context.Context, from, to string, types ...strin
 
 // addEdge handles POST /api/v1/tasks/{id}/edges. dependsOn names no kind and is
 // stored as buildDependsOn, the default kind (WL-REQ-1901); a pair that still
-// holds a legacy dependsOn row already has that edge.
+// holds a legacy dependsOn row already has that edge. WL-1555 removes this
+// acceptance along with the type.
 func (s *server) addEdge(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req model.EdgeInput
@@ -1144,12 +1145,12 @@ var taskRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.TaskReviewers{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},
 	"POST /api/v1/tasks/{id}/edges": {
-		summary:   "Add an edge from or to a task",
+		summary:   "Add an edge from or to a task; a dependency is specDependsOn or buildDependsOn, and dependsOn is stored as buildDependsOn",
 		request:   model.EdgeInput{},
-		responses: map[int]any{http.StatusCreated: model.Edge{}},
+		responses: map[int]any{http.StatusCreated: model.Edge{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},
 	"DELETE /api/v1/tasks/{id}/edges": {
-		summary:   "Remove an edge from or to a task",
+		summary:   "Remove an edge from or to a task; dependsOn removes one dependency of either kind",
 		request:   model.EdgeInput{},
 		responses: map[int]any{http.StatusNoContent: nil},
 	},

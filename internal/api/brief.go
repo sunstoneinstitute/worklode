@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/ns"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -19,7 +18,7 @@ func toBriefJSON(b *store.Brief) model.Brief {
 		Task:          b.Task,
 		Body:          b.Body,
 		Branch:        b.Branch,
-		OpenBlockers:  make([]model.BriefBlocker, 0, len(b.OpenBlockers)),
+		OpenBlockers:  append(make([]model.BriefBlocker, 0, len(b.OpenBlockers)), b.OpenBlockers...),
 		BlockingPlans: append(make([]model.DocRef, 0, len(b.BlockingPlans)), b.BlockingPlans...),
 		StalePlan:     b.StalePlan,
 		Blobs:         make([]model.TaskBlob, 0, len(b.Blobs)),
@@ -29,12 +28,6 @@ func toBriefJSON(b *store.Brief) model.Brief {
 			Warnings: append([]string{}, b.SkillWarnings...),
 			Provider: "none",
 		},
-	}
-	for i := range b.OpenBlockers {
-		blk := &b.OpenBlockers[i]
-		out.OpenBlockers = append(out.OpenBlockers, model.BriefBlocker{
-			ID: blk.ID, Title: string(blk.Title), State: blk.State,
-		})
 	}
 	if b.Parent != nil {
 		out.Parent = &model.TaskParent{ID: b.Parent.ID, Title: string(b.Parent.Title), State: b.Parent.State}
@@ -110,14 +103,16 @@ func (s *server) taskBrief(w http.ResponseWriter, r *http.Request) {
 
 // briefReview finds the open review of the task that depends on this review
 // task (WL-REQ-1778) and attaches its guide, unfocused, from the same store
-// read GET /reviews/{id}/guide uses (WL-RULE-1321). Nil when there is none.
+// read GET /reviews/{id}/guide uses (WL-RULE-1321). Nil when there is none. The
+// review edge is a buildDependsOn, or a dependsOn row stored before the kinds
+// (WL-REQ-1901).
 func (s *server) briefReview(ctx context.Context, id string) (*model.BriefReview, error) {
 	_, in, err := s.st.ListEdges(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	for _, e := range in {
-		if !ns.IsDependency(e.Type) {
+		if e.Type != "buildDependsOn" && e.Type != "dependsOn" {
 			continue
 		}
 		rev, err := s.st.ReviewForTask(ctx, e.FromTask)
@@ -172,7 +167,7 @@ func (s *server) rebindWorktree(w http.ResponseWriter, r *http.Request) {
 // briefRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var briefRouteDocs = map[string]routeDoc{
 	"GET /api/v1/tasks/{id}/brief": {
-		summary:   "Get a task's bounded start-of-work brief",
+		summary:   "Get a task's bounded start-of-work brief; open_blockers has one entry per unsatisfied edge, with its kind and source",
 		responses: map[int]any{http.StatusOK: model.Brief{}},
 		params:    model.BriefParams{},
 	},
