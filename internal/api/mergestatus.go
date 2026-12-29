@@ -43,11 +43,22 @@ type mergeStatusPoster struct {
 	retries map[string]mergeStatusRetry
 }
 
-// post runs one pass. A failure to reach a repo costs one attempt for the whole
+// post runs one pass, unless another server is running one. A failure to reach a repo costs one attempt for the whole
 // repo, and a commit GitHub refuses leaves the repo's other commits alone.
 func (p *mergeStatusPoster) post(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, mergeStatusTimeout)
 	defer cancel()
+	unlock, ok, err := p.s.st.LockMergeStatuses(ctx)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			p.s.log.Error("merge status: lock", "err", err)
+		}
+		return
+	}
+	if !ok {
+		return
+	}
+	defer unlock()
 	due, err := p.s.st.DueMergeStatuses(ctx)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
@@ -72,6 +83,10 @@ func (p *mergeStatusPoster) post(ctx context.Context) {
 				continue
 			}
 			clients[m.Repo] = rc
+		}
+		if err := p.s.st.ForgetMergeStatus(ctx, m); err != nil {
+			p.s.log.Error("merge status: forget", "repo", m.Repo, "sha", m.SHA, "err", err)
+			return
 		}
 		p.s.observeGitHubCall("commit_status")
 		st := commitStatus(m)

@@ -178,9 +178,17 @@ send the `PUT`:
 
 ### When Worklode is down
 
-No status arrives, so merges wait once the status is required. It is posted when
-Worklode is back, and nothing has to be repeated. To merge before that, a
-repository admin does one of these:
+No status arrives, so merges wait once the status is required. When Worklode is
+back, it posts the statuses of the pull requests and queue commits it knows
+about. GitHub does not send again the webhooks Worklode missed, so a commit
+pushed or queued during the outage still has no status. For each one, either:
+
+- redeliver the missed `pull_request`, `merge_group`, `push` or
+  `deployment_status` delivery from the App's settings, under **Advanced >
+  Recent Deliveries**, or
+- push to the pull request again, or take it out of the queue and queue it again.
+
+To merge while Worklode is down, a repository admin does one of these:
 
 - Merge the one pull request past the rules: `gh pr merge <n> --squash --admin`.
   The admin first checks the task's `deployDependsOn` edges by hand.

@@ -15,7 +15,8 @@ CREATE TABLE github_merge_groups (
 );
 
 -- The status last posted on each commit that needs one. waits_for lists the
--- tasks a pending status names, and is empty for success.
+-- tasks a pending status names, and is empty for success. A commit has no row
+-- while what GitHub shows is unknown.
 CREATE TABLE merge_statuses (
     repo text NOT NULL,
     sha text NOT NULL,
@@ -23,5 +24,8 @@ CREATE TABLE merge_statuses (
     posted_at timestamp with time zone NOT NULL,
     PRIMARY KEY (repo, sha)
 );
+
+-- deploySatisfied looks up a task's pull requests.
+CREATE INDEX github_pull_requests_task_id ON github_pull_requests (task_id);
 
 COMMIT;

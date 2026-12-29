@@ -114,6 +114,41 @@ SELECT w.repo, w.sha, w.waits_for
 	})
 }
 
+// LockMergeStatuses lets one server at a time post statuses, because a slower one
+// could overwrite a newer status with an older one. ok is false when another
+// holds the lock; otherwise the caller calls unlock. The lock is held on its own
+// connection for the whole pass, as ExpireLeases does.
+func (s *Store) LockMergeStatuses(ctx context.Context) (unlock func(), ok bool, err error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("get merge status connection: %w", err)
+	}
+	if err := conn.QueryRowContext(ctx,
+		`SELECT pg_try_advisory_lock(hashtext('worklode-merge-status'))`).Scan(&ok); err != nil {
+		conn.Close()
+		return nil, false, fmt.Errorf("try merge status advisory lock: %w", err)
+	}
+	if !ok {
+		return nil, false, conn.Close()
+	}
+	return func() {
+		// Not cancellable, or the lock would leak into the pool.
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx),
+			`SELECT pg_advisory_unlock(hashtext('worklode-merge-status'))`)
+		conn.Close()
+	}, true, nil
+}
+
+// ForgetMergeStatus drops what was last posted on a commit, so its status is due
+// until RecordMergeStatus. Call it before posting: a post whose answer is lost
+// leaves it unknown what GitHub shows.
+func (s *Store) ForgetMergeStatus(ctx context.Context, m MergeStatus) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM merge_statuses WHERE repo = $1 AND sha = $2`, m.Repo, m.SHA); err != nil {
+		return fmt.Errorf("forget merge status %s@%s: %w", m.Repo, m.SHA, err)
+	}
+	return nil
+}
+
 // RecordMergeStatus stores the status posted on a commit, and forgets commits
 // that no longer need one.
 func (s *Store) RecordMergeStatus(ctx context.Context, m MergeStatus) error {

@@ -203,7 +203,7 @@ Create a GitHub App on the `sunstoneinstitute` org and install it org-wide
 - **Webhook secret**: a random string, set as `LODE_GITHUB_WEBHOOK_SECRET` on
   the server
 - **Subscribe to events**: Issues, Pull requests, Pull request reviews,
-  Workflow runs, Releases, Pushes, Deployment statuses
+  Workflow runs, Releases, Pushes, Deployment statuses, Merge groups
 - **Repository permissions**: Contents: read (pushes, releases), Deployments:
   read (deployment statuses), Actions: read (environment discovery), Commit
   statuses: write (the deploy order status, `docs/github-advanced-setup.md`). Without
