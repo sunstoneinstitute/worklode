@@ -291,7 +291,8 @@ func props(v any) json.RawMessage {
 // inProfile reports whether a save keeps all of n's inline content
 // (WL-REQ-1867): every node is one inline converts and the writer can spell
 // (WL-REQ-1871). A node of any other kind, such as raw HTML, a footnote
-// reference or an image among text, makes n's block source.
+// reference, an image among text or a link with no text (the editor drops it),
+// makes n's block source.
 func inProfile(src []byte, n ast.Node, cell bool) bool {
 	ok := true
 	_ = ast.Walk(n, func(c ast.Node, _ bool) (ast.WalkStatus, error) {
@@ -300,7 +301,7 @@ func inProfile(src []byte, n ast.Node, cell bool) bool {
 		case *ast.AutoLink:
 			ok = !within(c, ast.KindLink) // a link run holds text only
 		case *ast.Link:
-			ok = storable(c.Destination, c.Title)
+			ok = c.HasChildren() && storable(c.Destination, c.Title)
 		case *ast.Image:
 			ok = isImageBlock(n, c)
 		case *ast.RawHTML:

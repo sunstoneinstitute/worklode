@@ -19,10 +19,11 @@ var update = flag.Bool("update", false, "rewrite testdata/golden")
 // loads into BlockNote 0.56 (WL-REQ-1867). profile.md carries heading, callout
 // and image, which the corpus lacks; the corpus files add a quote, a table
 // with code, source blocks and nested lists. term-marks.md holds term marks
-// and literal brackets (WL-REQ-1640).
+// and literal brackets (WL-REQ-1640). empty-link.md holds links with no text.
 var goldenSources = map[string]string{
 	"profile":     "testdata/profile.md",
 	"term-marks":  "testdata/term-marks.md",
+	"empty-link":  "testdata/empty-link.md",
 	"WL-REQ-2":    "testdata/corpus/WL-REQ-2.md",
 	"WL-REQ-95":   "testdata/corpus/WL-REQ-95.md",
 	"WL-REQ-187":  "testdata/corpus/WL-REQ-187.md",
