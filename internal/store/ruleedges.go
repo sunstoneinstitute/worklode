@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -104,7 +105,20 @@ func LinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) error 
 	case err != nil:
 		return fmt.Errorf("link rule %d %s %d: %w", fromID, typ, toID, err)
 	}
-	return logRuleEdge(tx, fromID, toID, typ, "add", eventID)
+	if err := logRuleEdge(tx, fromID, toID, typ, "add", eventID); err != nil {
+		return err
+	}
+	return recomputeForRuleEdge(tx, typ, eventID)
+}
+
+// recomputeForRuleEdge recomputes the derived task dependencies after an edge
+// write of the one type they derive from (WL-REQ-1901).
+func recomputeForRuleEdge(tx *sql.Tx, typ string, eventID int64) error {
+	if typ != "buildDependsOn" {
+		return nil
+	}
+	_, _, err := RecomputeDerivedDependencies(tx, time.Now(), eventID)
+	return err
 }
 
 // closesOrderCycle reports whether fromID is reachable from toID over
@@ -177,7 +191,10 @@ func UnlinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) erro
 		fromID, toID, typ); err != nil {
 		return fmt.Errorf("unlink rule %d %s %d: %w", fromID, typ, toID, err)
 	}
-	return logRuleEdge(tx, fromID, toID, typ, "remove", eventID)
+	if err := logRuleEdge(tx, fromID, toID, typ, "remove", eventID); err != nil {
+		return err
+	}
+	return recomputeForRuleEdge(tx, typ, eventID)
 }
 
 // ListDocAmendments lists the amends edges onto the rules a document

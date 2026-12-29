@@ -498,7 +498,8 @@ func Decompose(tx *sql.Tx, now time.Time, parentID string, titles []string, crea
 		if err != nil {
 			return nil, err
 		}
-		if err := AddEdge(tx, now, child.ID, parentID, "childOf", "manual", eventID); err != nil {
+		// insertEdge: a fresh child waits for nothing, so it closes no loop.
+		if err := insertEdge(tx, now, child.ID, parentID, "childOf", "manual", eventID); err != nil {
 			return nil, err
 		}
 		children = append(children, *child)
