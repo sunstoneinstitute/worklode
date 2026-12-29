@@ -1475,7 +1475,7 @@ func deliveryRank(expr string) string {
 // state (WL-REQ-117), and this predicate is what ClosedTaskIDs answers `Closed`
 // with on the wire: a tombstoned draft is a hidden draft, not a closed one.
 // Each caller that means "live and open" adds `deleted_at IS NULL` itself —
-// blockedCondition, planUnfinished, the open-blocker queries, OpenTaskForDoc —
+// edgeBlocks, planUnfinished, the open-blocker queries, OpenTaskForDoc —
 // and the roll-up queries filter their children before they get here.
 //
 // The rendered subqueries bind `ch`, `cht`, `tc`, `mc` and `pr`; an enclosing
@@ -1494,15 +1494,38 @@ func taskClosed(alias string) string {
 	                               ` + deliveryRank(`COALESCE(pr.done_state, '`+DefaultDoneState+`')`) + `))))`
 }
 
-// blockedCondition matches dependency edges whose prerequisite (to_task) is
-// still open, i.e. the edge currently blocks its from_task. The prerequisite
-// must also be live: a deleted blocker stops blocking without its edge being retracted
-// (WL-REQ-117), which is why the filter sits here and not in taskClosed.
-var blockedCondition = `e.type IN ` + dependencyTypes + `
-	 AND EXISTS (SELECT 1 FROM tasks b
-	             WHERE b.id = e.to_task
-	               AND b.deleted_at IS NULL
-	               AND NOT ` + taskClosed("b") + `)`
+// specSatisfied renders "a specDependsOn edge to the tasks row aliased as alias
+// no longer blocks" (WL-REQ-1901): the task is closed, so a design task that
+// closes when its document is submitted satisfies it.
+func specSatisfied(alias string) string { return taskClosed(alias) }
+
+// buildSatisfied renders the same for a buildDependsOn edge (WL-REQ-1901): the
+// task is closed, or it merged and every commit attributed to it is on its
+// repo's main, whatever the repo's done_state still waits for. A branch push
+// that never landed leaves only the closed arm. It binds `btc` and `bmc` on top
+// of the aliases taskClosed binds.
+func buildSatisfied(alias string) string {
+	return `(` + taskClosed(alias) + `
+	     OR (` + deliveryRank(alias+".state") + ` >= ` + deliveryRank("'merged'") + `
+	         AND NOT EXISTS (SELECT 1 FROM task_commits btc
+	                         WHERE btc.task_id = ` + alias + `.id
+	                           AND NOT EXISTS (SELECT 1 FROM main_commits bmc
+	                                           WHERE bmc.repo = btc.repo AND bmc.sha = btc.sha))))`
+}
+
+// edgeBlocks holds when the task_edges row `e` is a dependency its
+// prerequisite, the tasks row `b`, does not satisfy yet. Every reader that asks
+// whether an edge blocks renders it, so none can disagree with the claim gate.
+// The prerequisite must be live: a deleted blocker stops blocking without its
+// edge being retracted (WL-REQ-117), which is why the filter sits here and not
+// in taskClosed. A stored dependsOn row reads as buildDependsOn.
+var edgeBlocks = `(b.deleted_at IS NULL
+	 AND ((e.type = 'specDependsOn' AND NOT ` + specSatisfied("b") + `)
+	      OR (e.type IN ('dependsOn','buildDependsOn') AND NOT ` + buildSatisfied("b") + `)))`
+
+// blockedCondition is edgeBlocks for a query that has only the edge `e`.
+var blockedCondition = `EXISTS (SELECT 1 FROM tasks b
+	             WHERE b.id = e.to_task AND ` + edgeBlocks + `)`
 
 // planUnfinished renders "the plan document aliased as alias still has work
 // outstanding" (WL-REQ-172): any open task in its set, or a set not yet minted
@@ -1514,8 +1537,8 @@ var blockedCondition = `e.type IN ` + dependencyTypes + `
 // NeedsExecution documents: the declaration is in the body, and this predicate
 // reads rows. Re-accepting the plan mints it and the gate closes again.
 //
-// "Open" is taskClosed's complement, so this and blockedCondition cannot drift
-// on what closed means. It binds `bt` on top of the aliases taskClosed binds.
+// "Open" is taskClosed's complement, the test a specDependsOn edge waits on.
+// It binds `bt` on top of the aliases taskClosed binds.
 // Every surface that reports plan-to-plan blocking renders this one predicate
 // — planBlockedCondition for the gate, the blocking-plan queries for the
 // cockpit and the brief — so no surface can disagree with Claim.
@@ -1546,8 +1569,8 @@ var planBlockedCondition = `t.plan_doc IS NOT NULL AND EXISTS (
 	    AND ` + planUnfinished("bd") + `)`
 
 // BlockedTaskIDs returns the ids of tasks that have at least one dependency
-// edge to an open prerequisite (one not in a closed state), plus
-// the tasks a plan-to-plan ordering edge holds. It answers the same question
+// edge its prerequisite does not satisfy (edgeBlocks), plus the tasks a
+// plan-to-plan ordering edge holds. It answers the same question
 // IsBlocked answers per task, so the two must name the same set: a task shown
 // as pickable that Claim then refuses is worse than no badge at all.
 func (s *Store) BlockedTaskIDs(ctx context.Context) (map[string]bool, error) {
@@ -1610,9 +1633,10 @@ func (s *Store) ClosedTaskIDs(ctx context.Context, ids []string) (map[string]boo
 	return out, nil
 }
 
-// IsBlocked reports whether taskID has a dependency edge to an open task,
-// or sits in a plan another plan is ordered before (planBlockedCondition). It
-// runs inside the given transaction so lease claims can check it atomically.
+// IsBlocked reports whether taskID has an unsatisfied dependency edge
+// (edgeBlocks), or sits in a plan another plan is ordered before
+// (planBlockedCondition). It runs inside the given transaction so lease claims
+// can check it atomically.
 func IsBlocked(tx *sql.Tx, taskID string) (bool, error) {
 	return blockedByEdgeOrPlan(context.Background(), tx, taskID)
 }

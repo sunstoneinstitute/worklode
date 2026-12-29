@@ -11,23 +11,24 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
+// blockerColumns is blockerRelation's column list, for the CTEs that name it.
+const blockerColumns = `blocked, id, title, state, project_id, type, source`
+
 // blockerRelation is "(blocked, blocker)" over open blockers: the to_task of
-// a dependency edge, and the open tasks of a plan ordered before the blocked
-// task's plan (WL-REQ-172). It is openBlockers' body with the blocked task left
-// free instead of bound to one id, so the two surfaces cannot disagree about
-// what blocks what — including on what "open" means, which is taskClosed in
-// both.
+// an unsatisfied dependency edge (edgeBlocks), and the open tasks of a plan
+// ordered before the blocked task's plan (WL-REQ-172). It is openBlockers' body
+// with the blocked task left free instead of bound to one id, so the two
+// surfaces cannot disagree about what blocks what. A pair has a row per edge
+// joining it, with that edge's type and source, both empty for a plan's task.
 //
 // It binds `e`, `b`, `dep` and `de` on top of the aliases taskClosed binds.
 var blockerRelation = `
-	SELECT e.from_task AS blocked, b.id, b.title, b.state, b.project_id
+	SELECT e.from_task AS blocked, b.id, b.title, b.state, b.project_id, e.type, e.source
 	  FROM task_edges e
 	  JOIN tasks b ON b.id = e.to_task
-	 WHERE e.type IN ` + dependencyTypes + `
-	   AND b.deleted_at IS NULL
-	   AND NOT ` + taskClosed("b") + `
+	 WHERE ` + edgeBlocks + `
 	UNION
-	SELECT dep.id AS blocked, b.id, b.title, b.state, b.project_id
+	SELECT dep.id AS blocked, b.id, b.title, b.state, b.project_id, '', ''
 	  FROM tasks dep
 	  JOIN doc_edges de ON de.type = 'blockedBy' AND de.from_doc = dep.plan_doc
 	  JOIN tasks b ON b.plan_doc = de.to_doc
@@ -44,9 +45,11 @@ var blockerRelation = `
 // two routes appears once per route — that is the tree, not a duplicate — but
 // only once per (blocker, blocked) pair, which is why the rows are grouped:
 // the same edge reached by two paths would otherwise print its whole subtree
-// twice. A cycle stops at its repeat, marked Cycle: AddEdge refuses a new
-// dependency cycle, but rows written before that check may hold one, so this
-// query must survive one, and a renderer must not expand a node it marks.
+// twice. For the same reason the recursion is UNION, which collapses a pair
+// joined by both dependency kinds before it is walked. A cycle stops at its
+// repeat, marked Cycle: AddEdge refuses a new dependency cycle, but rows
+// written before that check may hold one, so this query must survive one, and
+// a renderer must not expand a node it marks.
 //
 // The blocker relation is computed whole (Postgres materialises a CTE that is
 // referenced twice), not narrowed to the tree. That is the same shape and
@@ -62,11 +65,11 @@ func (s *Store) BlockerTree(ctx context.Context, rootID string) (model.BlockerTr
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
-WITH RECURSIVE blockers(blocked, id, title, state, project_id) AS (`+blockerRelation+`),
+WITH RECURSIVE blockers(`+blockerColumns+`) AS (`+blockerRelation+`),
 tree(id, title, state, project_id, via, depth) AS (
     SELECT id, title, state, project_id, blocked, 1
       FROM blockers WHERE blocked = $1
-  UNION ALL
+  UNION
     SELECT b.id, b.title, b.state, b.project_id, b.blocked, t.depth + 1
       FROM tree t JOIN blockers b ON b.blocked = t.id
 ) CYCLE id SET is_cycle USING path
@@ -121,11 +124,11 @@ func (s *Store) BlockerForest(ctx context.Context, projectID string) ([]model.Bl
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
-WITH RECURSIVE blockers(blocked, id, title, state, project_id) AS (`+blockerRelation+`),
+WITH RECURSIVE blockers(`+blockerColumns+`) AS (`+blockerRelation+`),
 tree(root, id, title, state, project_id, via, depth) AS (
     SELECT s.id, b.id, b.title, b.state, b.project_id, s.id, 1
       FROM unnest($1::text[]) AS s(id) JOIN blockers b ON b.blocked = s.id
-  UNION ALL
+  UNION
     SELECT t.root, b.id, b.title, b.state, b.project_id, b.blocked, t.depth + 1
       FROM tree t JOIN blockers b ON b.blocked = t.id
 ) CYCLE id SET is_cycle USING path

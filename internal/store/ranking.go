@@ -66,8 +66,8 @@ func (s *Store) BlockingFanOut(ctx context.Context) (map[string]int, error) {
 
 // readyCandidates returns every task eligible for pickup: state ready, no
 // childOf children, neither a decision nor a rally, not
-// needs_decomposition, not human_only, unleased, without a dependency edge
-// to a task not in a closed state, and not held by a plan-to-plan ordering edge
+// needs_decomposition, not human_only, unleased, without an unsatisfied
+// dependency edge (blockedCondition, WL-REQ-1901), and not held by a plan-to-plan ordering edge
 // (planBlockedCondition, WL-REQ-172). An empty projectID matches every
 // project; kind is a comma-separated list of kinds and matches every kind
 // when empty, which is how a loop restricts itself to its own tier
