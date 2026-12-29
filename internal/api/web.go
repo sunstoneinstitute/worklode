@@ -732,6 +732,10 @@ func (s *server) renderTaskPage(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	view.Prerequisites = prerequisitesView(tree)
+	if view.DeployWarnings, err = s.st.DeployWarnings(ctx, id); err != nil {
+		s.webStoreErr(w, err)
+		return
+	}
 
 	// Leaves can never have children, so skip the query — the component
 	// only reads Progress inside the len(Children) > 0 branch anyway.

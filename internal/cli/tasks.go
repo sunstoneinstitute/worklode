@@ -485,6 +485,9 @@ func TaskDetailRender(w io.Writer, t model.TaskDetail, server string) {
 	if t.Blocked {
 		fmt.Fprintf(w, "  blocked:  yes\n")
 	}
+	for _, d := range t.DeployWarnings {
+		fmt.Fprintf(w, "  warning:  deploy order: on %s before %s  %s (%s)\n", d.Environment, d.ID, d.Title, d.State)
+	}
 	if t.Lease != nil {
 		fmt.Fprintf(w, "  held by:  %s (expires %s)\n", t.Lease.ActorID, LocalTime(t.Lease.ExpiresAt))
 		fmt.Fprintf(w, "  worktree: %s\n", t.Lease.Worktree)

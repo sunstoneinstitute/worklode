@@ -1,5 +1,5 @@
-// RepoClient: authenticated reads against one repo for the reconcile poll
-// engine (WL-SPEC-80 engine 2). One installation token is minted per repo per
+// RepoClient: authenticated calls against one repo, for the reconcile poll
+// engine (WL-SPEC-80 engine 2) and the merge status (WL-REQ-1901). One installation token is minted per repo per
 // run — the spec's batching unit for rate limits.
 
 package githubauth
@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// RepoClient performs GitHub reads for one repo with an installation token.
+// RepoClient performs GitHub calls for one repo with an installation token.
 type RepoClient struct {
 	base string
 	path string // escaped "owner/name"
@@ -148,4 +148,18 @@ func (c *RepoClient) Releases(ctx context.Context) ([]ReleaseFacts, error) {
 		return nil, fmt.Errorf("list releases %s: status %d", c.path, code)
 	}
 	return rels, nil
+}
+
+// CommitStatus is one commit status, as the statuses API takes it.
+type CommitStatus struct {
+	State       string `json:"state"` // success | pending | failure | error
+	Context     string `json:"context"`
+	Description string `json:"description"` // GitHub refuses more than 140 characters
+}
+
+// PostStatus sets a commit status on sha. A later status with the same context
+// replaces it.
+func (c *RepoClient) PostStatus(ctx context.Context, sha string, st CommitStatus) error {
+	return githubCall(ctx, http.MethodPost,
+		c.base+"/repos/"+c.path+"/statuses/"+url.PathEscape(sha), c.auth, st, nil)
 }

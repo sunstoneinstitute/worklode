@@ -10262,6 +10262,12 @@ export interface components {
         DeliverableListResponse: {
             deliverables?: components["schemas"]["Deliverable"][] | null;
         };
+        DeployWarning: {
+            environment?: string;
+            id?: string;
+            state?: string;
+            title?: string;
+        };
         DeriveResponse: {
             results?: components["schemas"]["DeriveResult"][] | null;
         };
@@ -11896,6 +11902,7 @@ export interface components {
             created_at?: string;
             created_by?: string;
             decisions?: components["schemas"]["Decision"][];
+            deploy_warnings?: components["schemas"]["DeployWarning"][];
             due?: string;
             edges?: {
                 in?: components["schemas"]["TaskEdgeIn"][] | null;

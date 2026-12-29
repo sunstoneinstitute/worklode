@@ -307,6 +307,10 @@ func (s *server) getTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp.Edges.Out, resp.Edges.In = edgesToJSON(out, in)
+	if resp.DeployWarnings, err = s.st.DeployWarnings(r.Context(), id); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
 	if lease, err := s.st.ActiveLease(r.Context(), id); err == nil {
 		l := toLeaseJSON(lease)
 		resp.Lease = &l

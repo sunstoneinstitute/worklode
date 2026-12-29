@@ -567,6 +567,17 @@ func TestMarkdownAbsolutizesBlobURLs(t *testing.T) {
 	}
 }
 
+func TestTaskDetailRendersDeployWarnings(t *testing.T) {
+	var buf bytes.Buffer
+	TaskDetailRender(&buf, model.TaskDetail{
+		Task:           model.Task{ID: "WL-1", Title: "app"},
+		DeployWarnings: []model.DeployWarning{{Environment: "dev", ID: "WL-2", Title: "record", State: "merged"}},
+	}, "")
+	if want := "warning:  deploy order: on dev before WL-2  record (merged)"; !strings.Contains(buf.String(), want) {
+		t.Fatalf("output missing %q:\n%s", want, buf.String())
+	}
+}
+
 // TestTaskDetailRendersAttachments checks the attachments table names an
 // attached blob's file, media type, and size -- fields the body markdown
 // never carries for a blob that is not embedded.

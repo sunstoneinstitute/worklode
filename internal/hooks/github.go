@@ -485,7 +485,8 @@ var mergeGroupHeadRef = regexp.MustCompile(`/pr-(\d+)-[0-9a-f]+$`)
 
 // applyMergeGroup sets or clears github_pull_requests.queued_at for the PR named in
 // the merge_group's head_ref (WL-REQ-1340): checks_requested marks the PR
-// queued as of now, destroyed clears it. action is caller-guaranteed to be
+// queued as of now, destroyed clears it. The queue entry itself is recorded for
+// the merge status its commit needs (WL-REQ-1901). action is caller-guaranteed to be
 // one of those two (applyFunc filters). A head_ref that does not match the
 // expected shape names no PR to update; that is logged and treated as a
 // no-op, not a delivery failure — a correlation must never fail the
@@ -495,6 +496,8 @@ func (a *applier) applyMergeGroup(tx *sql.Tx, eventID int64, repo, action string
 	var p struct {
 		MergeGroup struct {
 			HeadRef string `json:"head_ref"`
+			HeadSHA string `json:"head_sha"`
+			BaseSHA string `json:"base_sha"`
 		} `json:"merge_group"`
 	}
 	if err := json.Unmarshal(body, &p); err != nil {
@@ -509,10 +512,17 @@ func (a *applier) applyMergeGroup(tx *sql.Tx, eventID int64, repo, action string
 	if err != nil {
 		return nil // unreachable: the regexp only captures digits
 	}
+	now := a.st.Now()
 	var at *time.Time
 	if action == "checks_requested" {
-		now := a.st.Now()
 		at = &now
+	}
+	if p.MergeGroup.HeadSHA != "" {
+		if err := store.RecordMergeGroup(tx, store.MergeGroup{
+			Repo: repo, HeadSHA: p.MergeGroup.HeadSHA, BaseSHA: p.MergeGroup.BaseSHA, PRNumber: number,
+		}, now, action == "destroyed"); err != nil {
+			return err
+		}
 	}
 	if err := store.SetPRQueued(tx, repo, number, at); err != nil {
 		return err
