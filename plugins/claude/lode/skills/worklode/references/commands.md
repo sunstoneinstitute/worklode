@@ -225,7 +225,7 @@ Flags: --server
   Flags: --file, --heading
 - `lode rule link` — Relate a rule to another: --refines, --spec-depends-on, --constrains, --conflicts-with, --references, --amends, --derived-from or --build-depends-on <ref>
   Flags: --amends, --build-depends-on, --conflicts-with, --constrains, --derived-from, --references, --refines, --spec-depends-on
-- `lode rule lint` — Report rules per spec, closure sizes, undefined terms, conflicts, positional and unresolved references, and converted headings
+- `lode rule lint` — Report rules per spec, closure sizes, unresolved term marks, conflicts, positional and unresolved references, and converted headings
   Flags: --project, --repo
 - `lode rule list` — List rules, or one document's rules in arrangement order (withdrawn and superseded are hidden unless requested with --status)
   Flags: --doc, --project, --repo, --status

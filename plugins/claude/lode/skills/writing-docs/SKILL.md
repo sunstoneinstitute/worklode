@@ -239,7 +239,7 @@ server setting `glossary_project` (`--glossary-project`,
 `LODE_GLOSSARY_PROJECT`). A term resolves to the project's definition first,
 then the instance's; a project definition that narrows an instance term
 `refines` it. `lode rule lint [--project <id>]` reports closure sizes,
-undefined terms, conflicts and positional references.
+unresolved term marks, conflicts and positional references.
 
 Use `spec` for new durable design, including rationale previously written as
 an ADR. Existing ADR references remain valid. Preserve accepted section

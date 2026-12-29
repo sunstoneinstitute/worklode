@@ -84,11 +84,19 @@ func LinkRules(tx *sql.Tx, fromID, toID int64, typ string, eventID int64) error 
 			return fmt.Errorf("edge rule %s buildDependsOn %s: %w", ruleRefOf(tx, fromID), ruleRefOf(tx, toID), ErrCycle)
 		}
 	}
-	_, err := tx.Exec(
-		`INSERT INTO rule_edges (from_rule, to_rule, type, source) VALUES ($1, $2, $3, 'manual')`,
+	// An edge derived from the rule's text becomes manual (WL-REQ-1640).
+	res, err := tx.Exec(
+		`INSERT INTO rule_edges (from_rule, to_rule, type, source) VALUES ($1, $2, $3, 'manual')
+		 ON CONFLICT (from_rule, to_rule, type) DO UPDATE SET source = 'manual' WHERE rule_edges.source = 'derived'`,
 		fromID, toID, typ)
+	written := int64(1)
+	if err == nil {
+		written, err = res.RowsAffected()
+	}
 	switch {
-	case isUniqueViolationOn(err, "rule_edges_pkey"), isUniqueViolationOn(err, "rule_edges_symmetric_once"):
+	case err == nil && written == 0:
+		return fmt.Errorf("rule %d already %s rule %d: %w", fromID, typ, toID, ErrEdgeExists)
+	case isUniqueViolationOn(err, "rule_edges_symmetric_once"):
 		return fmt.Errorf("rule %d already %s rule %d: %w", fromID, typ, toID, ErrEdgeExists)
 	case pgViolation(err, "23503", "rule_edges_from_rule_fkey"), pgViolation(err, "23503", "rule_edges_to_rule_fkey"):
 		return fmt.Errorf("rule: %w", ErrNotFound)

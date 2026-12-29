@@ -212,7 +212,7 @@ func newRuleLintCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "lint",
 		Annotations: remote(),
-		Short:       "Report rules per spec, closure sizes, undefined terms, conflicts, positional and unresolved references, and converted headings",
+		Short:       "Report rules per spec, closure sizes, unresolved term marks, conflicts, positional and unresolved references, and converted headings",
 		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, cfg, err := newAPIClientWithConfig(cmd)

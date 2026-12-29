@@ -138,6 +138,7 @@ func TestStoreMetricsNilSafe(t *testing.T) {
 	m.deliverInstructions(3)
 	m.decision("pose", "ok")
 	m.escalation("minted")
+	m.termEdges(1, 1)
 	m.gap("recorded")
 	m.fix("started", "recorded")
 }

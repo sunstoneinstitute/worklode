@@ -1,7 +1,6 @@
 // Package mdfence recognises CommonMark fenced code block markers and inline
-// code spans. It is a
-// stdlib-only leaf so the hook binaries can use it without pulling in
-// internal/designdoc.
+// code spans. It is a stdlib-only leaf so the hook binaries can use it without
+// pulling in internal/designdoc.
 package mdfence
 
 import "strings"

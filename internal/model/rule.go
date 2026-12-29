@@ -243,9 +243,10 @@ type RuleLintSpread struct {
 
 // RuleLintFinding is one line of the report, naming its rule. Check is
 // one-context-edge or converted-heading (reports, not verdicts),
-// undefined-term, conflict, positional-reference or unresolved-ref (a rule
-// ref in the rule's text that names no rule). A converted-heading finding
-// names a rule the WL-REQ-1301 migration deleted.
+// unresolved-term (a mark, [[<term>]], that resolves to no live definition),
+// conflict, positional-reference or unresolved-ref (a rule ref in the rule's
+// text that names no rule). A converted-heading finding names a rule the
+// WL-REQ-1301 migration deleted.
 type RuleLintFinding struct {
 	Rule   string `json:"rule"`
 	Check  string `json:"check"`

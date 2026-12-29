@@ -27,11 +27,9 @@ type lintRule struct {
 
 // RuleLint measures a project's rules against the targets of WL-REQ-1367:
 // rules per spec, closure spread, and one finding per rule with one
-// context edge, an undefined term, an open conflictsWith edge or a
-// positional reference. A term is the heading of a live definition rule in
-// the project; a rule whose body uses it as a whole word, case-insensitive,
-// without that definition in its closure has an undefined term. An unknown
-// project reads as an empty report.
+// context edge, a term mark that resolves to no live definition
+// (WL-REQ-1640), an open conflictsWith edge or a positional reference. An
+// unknown project reads as an empty report.
 func (s *Store) RuleLint(ctx context.Context, projectID string) (*model.RuleLint, error) {
 	out, err := s.ruleLint(ctx, projectID)
 	switch {
@@ -85,10 +83,14 @@ func (s *Store) ruleLint(ctx context.Context, projectID string) (*model.RuleLint
 		return nil, err
 	}
 	byID := make(map[int64]*lintRule, len(all))
+	terms := termIndex{}
 	exists := make(map[designdoc.RuleRef]bool, len(all))
 	for _, r := range all {
 		byID[r.id] = r
 		exists[designdoc.RuleRef{Key: r.key, Number: r.number}] = true
+		if r.live && r.kind == designdoc.RuleKindDefinition {
+			terms[termKey(r.project, r.heading)] = r.id
+		}
 	}
 
 	type edge struct {
@@ -118,20 +120,13 @@ func (s *Store) ruleLint(ctx context.Context, projectID string) (*model.RuleLint
 		}
 	}
 
-	var subjects, defs []*lintRule
+	var subjects []*lintRule
 	for _, r := range all {
 		if r.project == projectID && r.live {
 			subjects = append(subjects, r)
-			if r.kind == designdoc.RuleKindDefinition {
-				defs = append(defs, r)
-			}
 		}
 	}
 	slices.SortFunc(subjects, func(a, b *lintRule) int { return int(a.number - b.number) })
-	termRE := make(map[int64]*regexp.Regexp, len(defs))
-	for _, d := range defs {
-		termRE[d.id] = regexp.MustCompile(`(?i)(^|[^\pL\pN_])` + regexp.QuoteMeta(strings.TrimSpace(d.heading)) + `($|[^\pL\pN_])`)
-	}
 
 	var sizes, words []int
 	add := func(r *lintRule, check, detail string) {
@@ -154,9 +149,11 @@ func (s *Store) ruleLint(ctx context.Context, projectID string) (*model.RuleLint
 		if direct := ctxEdges[r.id]; len(direct) == 1 {
 			add(r, "one-context-edge", direct[0].typ+" "+byID[direct[0].to].ref)
 		}
-		for _, d := range defs {
-			if !closure[d.id] && termRE[d.id].MatchString(r.body) {
-				add(r, "undefined-term", fmt.Sprintf("%q (%s) is not in the closure", d.heading, d.ref))
+		var unresolved []string
+		for _, m := range designdoc.TermMarks(r.body) {
+			if _, ok := terms.resolve(projectID, s.glossaryProject, m.Term); !ok && !slices.Contains(unresolved, m.Term) {
+				unresolved = append(unresolved, m.Term)
+				add(r, "unresolved-term", "[["+m.Term+"]] names no definition")
 			}
 		}
 		for _, e := range conflicts[r.id] {

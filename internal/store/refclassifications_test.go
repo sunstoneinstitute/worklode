@@ -259,7 +259,7 @@ func TestCueRuleRefines(t *testing.T) {
 			if err := tx.QueryRow(`SELECT version FROM rules WHERE id = $1`, r2).Scan(&v); err != nil {
 				return err
 			}
-			return deriveRuleInlineRefs(tx, "p1", r2, v, "", "", "H", body)
+			return deriveRuleText(tx, "p1", r2, v, "", "", "H", body, 0)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -293,7 +293,7 @@ func TestCueRuleNeeds(t *testing.T) {
 	const edges = `SELECT type, to_rule::text, classification_id IS NOT NULL FROM rule_edges WHERE from_rule = $1::bigint ORDER BY type`
 	derive := func(body string) {
 		t.Helper()
-		if err := s.Tx(ctx, func(tx *sql.Tx) error { return deriveRuleInlineRefs(tx, "p1", r2, 1, "", "", "H", body) }); err != nil {
+		if err := s.Tx(ctx, func(tx *sql.Tx) error { return deriveRuleText(tx, "p1", r2, 1, "", "", "H", body, 0) }); err != nil {
 			t.Fatal(err)
 		}
 	}
