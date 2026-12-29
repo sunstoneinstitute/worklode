@@ -909,10 +909,10 @@ func (s *server) addTaskEdge(tx *sql.Tx, now time.Time, from, to, typ, actor str
 	return store.AddEdge(tx, now, from, to, typ, "manual", eventID)
 }
 
-// removeEdge handles DELETE /api/v1/tasks/{id}/edges. dependsOn removes the
-// legacy dependsOn row when there is one, else the buildDependsOn row it is
-// stored as now, never both: the data migration posts the new row and then
-// deletes the old one (WL-REQ-1907).
+// removeEdge handles DELETE /api/v1/tasks/{id}/edges. dependsOn names no
+// kind and removes one row: the legacy dependsOn row, else the buildDependsOn
+// row, else the specDependsOn row an escalation wrote. It never removes two: the
+// data migration posts the new row and then deletes the old one (WL-REQ-1907).
 func (s *server) removeEdge(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req model.EdgeInput
@@ -927,7 +927,7 @@ func (s *server) removeEdge(w http.ResponseWriter, r *http.Request) {
 
 	types := []string{req.Type}
 	if req.Type == "dependsOn" {
-		types = append(types, "buildDependsOn")
+		types = append(types, "buildDependsOn", "specDependsOn")
 	}
 	edge, err := s.storedEdge(r.Context(), from, to, types...)
 	if err != nil {

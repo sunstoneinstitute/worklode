@@ -1124,18 +1124,18 @@ var edgeSources = ns.Set([]string{"manual", "plan", "derived"})
 
 // AddEdge inserts a typed edge from source (manual, plan or derived) between
 // two existing tasks inside the given transaction. Self-edges are rejected for
-// every type. A childOf edge
-// must also satisfy the spec-004 hierarchy invariants (see checkHierarchy):
-// one project, one parent per task, no cycle, and at most maxHierarchyDepth
-// edges. A dependency is stored as specDependsOn or buildDependsOn, never as
-// the family dependsOn (WL-REQ-1901) or its inverse blocks (WL-REQ-1655). It
-// may not end at a rally: a rally's own prerequisites are its membership, and
-// nothing depends on it in turn; nor may it close a loop of dependencies of any
-// kind, which would deadlock every task on it (ErrCycle).
-// followUpTo and duplicateOf are unchecked beyond their partial unique indexes: both are
-// cross-project by design and nothing walks either transitively. A missing
-// endpoint returns ErrNotFound. Appends a state_log row for both endpoints,
-// attributed to eventID, so a cross-project edge dirties both projects.
+// every type. A childOf edge must also satisfy the spec-004 hierarchy
+// invariants (see checkHierarchy): one project, one parent per task, no cycle,
+// and at most maxHierarchyDepth edges. A dependency is stored as
+// specDependsOn or buildDependsOn, never as the family dependsOn (WL-REQ-1901)
+// or its inverse blocks (WL-REQ-1655). It may not end at a rally: a rally's own
+// prerequisites are its membership, and nothing depends on it in turn; nor may
+// it close a loop of dependencies of any kind, which would deadlock every task
+// on it (ErrCycle). followUpTo and duplicateOf are unchecked beyond their
+// partial unique indexes: both are cross-project by design and nothing walks
+// either transitively. A missing endpoint returns ErrNotFound. Appends a
+// state_log row for both endpoints, attributed to eventID, so a cross-project
+// edge dirties both projects.
 func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string, eventID int64) error {
 	if !storedTaskEdgeTypes[typ] {
 		return fmt.Errorf("unknown edge type %q: %w", typ, ErrInvalidInput)
@@ -1183,9 +1183,9 @@ func AddEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string, ev
 			return fmt.Errorf("task %s is a %s and cannot block another task: %w", toTask, toKind, ErrInvalidInput)
 		}
 		// A dependency loop is a deadlock whatever kinds it mixes: every task
-		// on it waits for the
-		// next one and none can ever be worked. The readers already survive a
-		// stored cycle, but only the write closing it can refuse it.
+		// on it waits for the next one and none can ever be worked. The readers
+		// already survive a stored cycle, but only the write closing it can
+		// refuse it.
 		reaches, err := reachesViaEdge(tx, toTask, fromTask, ns.DependencyEdges...)
 		if err != nil {
 			return err

@@ -101,6 +101,35 @@ func TestEscalateTaskToPlan(t *testing.T) {
 	}
 }
 
+// TestUnblockEscalatedTask: `lode task unblock` sends dependsOn, which names no
+// kind, so it also removes the specDependsOn edge an escalation wrote
+// (WL-REQ-171, WL-REQ-1901).
+func TestUnblockEscalatedTask(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	_, _, task := escalateFixture(t, h, token, "escalate-spec")
+	rr := doReq(t, h, "POST", "/api/v1/tasks/"+task.ID+"/escalate", token,
+		model.EscalateTaskInput{To: "plan", Reason: "the plan skips the empty case"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("escalate status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	var res model.EscalateTaskResult
+	decodeInto(t, rr, &res)
+	if got := decodeMap(t, doReq(t, h, "GET", "/api/v1/tasks/"+task.ID, token, nil)); got["blocked"] != true {
+		t.Fatalf("blocked after escalating = %v, want true", got["blocked"])
+	}
+
+	rr = doReq(t, h, "DELETE", "/api/v1/tasks/"+task.ID+"/edges", token,
+		model.EdgeInput{To: &res.Minted.ID, Type: "dependsOn"})
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("unblock status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	if got := decodeMap(t, doReq(t, h, "GET", "/api/v1/tasks/"+task.ID, token, nil)); got["blocked"] != false {
+		t.Errorf("blocked after unblocking = %v, want false", got["blocked"])
+	}
+}
+
 // TestEscalateTaskToSpec is the handler's own resolution: `--to spec` walks
 // the plan's covers edges, and takes the single spec it finds.
 func TestEscalateTaskToSpec(t *testing.T) {
