@@ -700,11 +700,15 @@ func TestDeploySatisfied(t *testing.T) {
 					if f[2] != "" {
 						sha = "sha-pr"
 					}
-					if _, _, err := UpsertPR(tx, PullRequest{Repo: f[0], Number: int64(i + 1), State: f[1], HeadRef: b.ID + "-x", MergeSHA: &sha}, ""); err != nil {
+					if _, _, err := UpsertPR(tx, PullRequest{Repo: f[0], Number: int64(i + 1), State: f[1], HeadRef: b.ID + "-x", HeadSHA: "sha-head", MergeSHA: &sha}, ""); err != nil {
 						return err
 					}
 					if f[1] == "merged" && f[2] != "reopened" {
 						if err := InsertTaskCommit(tx, TaskCommit{TaskID: b.ID, Repo: f[0], SHA: sha, Source: "pr", SeenAt: taskTestNow}); err != nil {
+							return err
+						}
+						// A squash merge: the head commit never lands.
+						if err := InsertTaskCommit(tx, TaskCommit{TaskID: b.ID, Repo: f[0], SHA: "sha-head", Source: "pr", SeenAt: taskTestNow}); err != nil {
 							return err
 						}
 					}
