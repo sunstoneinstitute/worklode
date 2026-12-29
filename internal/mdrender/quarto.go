@@ -35,7 +35,7 @@ type calloutFenceParser struct{}
 func (calloutFenceParser) Trigger() []byte { return []byte{':'} }
 
 func (calloutFenceParser) Open(_ gast.Node, reader text.Reader, pc parser.Context) (gast.Node, parser.State) {
-	line, seg := reader.PeekLine()
+	line, _ := reader.PeekLine()
 	pos := pc.BlockOffset()
 	if pos < 0 {
 		return nil, parser.NoChildren
@@ -46,7 +46,6 @@ func (calloutFenceParser) Open(_ gast.Node, reader text.Reader, pc parser.Contex
 	}
 	indent, _ := util.IndentWidth(line, reader.LineOffset())
 	n := &calloutNode{Name: string(m[2]), fence: len(m[1]), indent: indent}
-	n.SetPos(seg.Start + pos)
 	reader.AdvanceToEOL()
 	return n, parser.HasChildren
 }
@@ -60,8 +59,8 @@ func (calloutFenceParser) Continue(n gast.Node, reader text.Reader, pc parser.Co
 	if indent, pos := util.IndentWidth(line, reader.LineOffset()); indent <= cn.indent ||
 		indent < 4 && !holdsOpenCallout(cn) && !isVerbatim(pc.LastOpenedBlock().Node) {
 		rest := bytes.TrimLeft(line[pos:], ":")
-		if colons := len(line) - pos - len(rest); colons >= cn.fence && util.IsBlank(rest) {
-			cn.Close = seg.Start + pos
+		if colons := len(line) - pos - len(rest); colons >= cn.fence && util.IsBlank(rest) && !closesInner(cn, indent, colons) {
+			cn.Close = seg.Start - seg.Padding + pos
 			reader.AdvanceToEOL()
 			return parser.Close
 		}
@@ -90,6 +89,21 @@ func holdsOpenCallout(n gast.Node) bool {
 		}
 	}
 	return false
+}
+
+// closesInner reports whether a closing fence belongs to a callout opened
+// directly inside n, not in a list or quote there.
+func closesInner(n gast.Node, indent, colons int) bool {
+	for {
+		cn, ok := n.LastChild().(*calloutNode)
+		if !ok || cn.Close > 0 {
+			return false
+		}
+		if indent >= cn.indent && colons >= cn.fence {
+			return true
+		}
+		n = cn
+	}
 }
 
 func (calloutFenceParser) Close(gast.Node, text.Reader, parser.Context) {}

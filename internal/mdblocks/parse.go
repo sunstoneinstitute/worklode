@@ -20,7 +20,6 @@ import (
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 
-	"github.com/sunstoneinstitute/worklode/internal/mdfence"
 	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -29,7 +28,7 @@ import (
 // blocks. The footnote transformer is left out: it drops unreferenced
 // definitions. mdrender.CalloutFence reads Quarto's callout fence.
 func newParser(opts ...gparser.Option) gparser.Parser {
-	return goldmark.New(
+	p := goldmark.New(
 		goldmark.WithExtensions(
 			extension.Table, extension.Strikethrough, extension.Linkify, extension.TaskList,
 			extension.DefinitionList, mdrender.Emoji, mdrender.CalloutFence,
@@ -39,6 +38,55 @@ func newParser(opts ...gparser.Option) gparser.Parser {
 			gparser.WithInlineParsers(util.Prioritized(extension.NewFootnoteParser(), 101)),
 		)...),
 	).Parser()
+	p.AddOptions(fixPositions{}) // last, so it reaches the extensions' parsers
+	return p
+}
+
+// fixPositions wraps every block parser in a positioned.
+type fixPositions struct{}
+
+func (fixPositions) SetParserOption(c *gparser.Config) {
+	for i, v := range c.BlockParsers {
+		c.BlockParsers[i].Value = positioned{v.Value.(gparser.BlockParser)}
+	}
+}
+
+// fenceClose is the attribute that holds an offset on a code fence's closing line.
+const fenceClose = "close"
+
+// positioned makes the nodes its block parser opens start at their first byte.
+// Goldmark puts a node at the line's start plus the block offset, and that
+// offset also counts the spaces it pads the line with after a tab that a list
+// marker or quote used in part. The node then starts up to three bytes late,
+// which can be on the next line or past the end.
+type positioned struct{ gparser.BlockParser }
+
+func (p positioned) Open(parent ast.Node, reader text.Reader, pc gparser.Context) (ast.Node, gparser.State) {
+	_, seg := reader.PeekLine()
+	n, state := p.BlockParser.Open(parent, reader, pc)
+	if n != nil {
+		// Goldmark adds the offset after Open, and sets it again before it next reads it.
+		pc.SetBlockOffset(pc.BlockOffset() - seg.Padding)
+	}
+	return n, state
+}
+
+// Continue records where a code fence closes, which goldmark does not: the
+// line after a fence that its list item or quote ended may look like its end.
+func (p positioned) Continue(n ast.Node, reader text.Reader, pc gparser.Context) gparser.State {
+	_, seg := reader.PeekLine()
+	state := p.BlockParser.Continue(n, reader, pc)
+	if _, ok := n.(*ast.FencedCodeBlock); ok && state == gparser.Close {
+		n.SetAttributeString(fenceClose, seg.Start)
+	}
+	return state
+}
+
+// SetOption passes on WithAttribute to the parsers that take it.
+func (p positioned) SetOption(name gparser.OptionName, value any) {
+	if so, ok := p.BlockParser.(gparser.SetOptioner); ok {
+		so.SetOption(name, value)
+	}
 }
 
 var (
@@ -160,7 +208,7 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 		}
 		return model.EditorBlock{Type: "paragraph", Range: r, Content: inline(src, n)}
 	case *ast.Heading:
-		if !isATX(src, n) || !inProfile(src, n, false) {
+		if !isATX(n) || !inProfile(src, n, false) {
 			break
 		}
 		// An `{#id}` attribute is the only one Worklode Markdown lists.
@@ -267,7 +315,11 @@ func table(src []byte, t *east.Table, r model.ByteRange) model.EditorBlock {
 	return model.EditorBlock{Type: "table", Range: r, TableContent: tc}
 }
 
+// source is r as a source block. It leaves out blank lines at the end, which an
+// unclosed <pre> or fence in a list takes in: the writer adds one there itself,
+// so they would grow on each save.
 func source(src []byte, r model.ByteRange) model.EditorBlock {
+	r.End = lineEnd(src, r.Start+len(bytes.TrimRight(src[r.Start:r.End], " \t\r\n")))
 	return model.EditorBlock{Type: "source", Range: r, Props: sourceProps(string(src[r.Start:r.End]))}
 }
 
@@ -438,6 +490,9 @@ func last(src []byte, n ast.Node) int {
 	if t, ok := n.(*ast.Text); ok {
 		m = max(m, t.Segment.Stop-1)
 	}
+	if c, ok := n.AttributeString(fenceClose); ok && n.Kind() == ast.KindFencedCodeBlock {
+		return c.(int)
+	}
 	if h, ok := n.(*ast.HTMLBlock); ok && h.HasClosure() {
 		m = max(m, h.ClosureLine.Start)
 	}
@@ -451,18 +506,9 @@ func last(src []byte, n ast.Node) int {
 	if next >= len(src) {
 		return m
 	}
-	nextLine := string(src[next:lineEnd(src, next)])
 	switch n := n.(type) {
-	case *ast.FencedCodeBlock:
-		// n.Pos is past the fence on a tab-indented line.
-		line := string(src[lineStart(src, n.Pos()):lineEnd(src, n.Pos())])
-		marker, _ := mdfence.Open(line[max(strings.IndexAny(line, "`~"), 0):])
-		// A fence in a quote closes on a "> ```" line.
-		if marker != "" && mdfence.Closes(strings.TrimLeft(nextLine, " \t>"), marker) {
-			return next
-		}
 	case *ast.Heading:
-		if !isATX(src, n) {
+		if !isATX(n) {
 			return next
 		}
 	case *east.Table:
@@ -473,14 +519,10 @@ func last(src []byte, n ast.Node) int {
 	return m
 }
 
-// isATX reports whether h is a `#` heading, not an underlined one. h.Pos is
-// past the marker on a tab-indented line, so this reads what is before h's text.
-func isATX(src []byte, h *ast.Heading) bool {
-	if h.Lines().Len() == 0 {
-		return true
-	}
-	text := h.Lines().At(0).Start
-	return bytes.HasSuffix(bytes.TrimRight(src[lineStart(src, text):text], " \t"), []byte("#"))
+// isATX reports whether h is a `#` heading, not an underlined one, which
+// starts at its text.
+func isATX(h *ast.Heading) bool {
+	return h.Lines().Len() == 0 || h.Pos() < h.Lines().At(0).Start
 }
 
 func lineStart(src []byte, i int) int {
