@@ -79,8 +79,8 @@ func (s *Store) instanceTerms(ctx context.Context) ([]model.Term, error) {
 
 // ResolveTerm resolves a term slug inside a project (WL-REQ-1368): the
 // project's own definition first, then the instance glossary's. The term
-// carries the definition's full detail and every needs edge into it.
-// ErrNotFound when neither defines it.
+// carries the definition's full detail and every specDependsOn edge into it,
+// legacy needs rows included (WL-REQ-1901). ErrNotFound when neither defines it.
 func (s *Store) ResolveTerm(ctx context.Context, projectID, slug string) (*model.Term, error) {
 	term, err := s.findTerm(ctx, projectID, slug)
 	if err != nil {
@@ -98,7 +98,7 @@ func (s *Store) ResolveTerm(ctx context.Context, projectID, slug string) (*model
 	}
 	term.Rule = *full
 	for _, e := range full.Edges {
-		if e.Type == "needs" && e.To == full.Ref {
+		if (e.Type == "specDependsOn" || e.Type == "needs") && e.To == full.Ref {
 			term.NeededBy = append(term.NeededBy, e)
 		}
 	}

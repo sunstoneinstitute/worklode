@@ -22,7 +22,7 @@ func Candidates(from, to model.NodeKind, fromDocKind, toDocKind string) []string
 	case from == "task" && to == "task":
 		return []string{"dependsOn", "childOf", "followUpTo", "duplicateOf"}
 	case from == "rule" && to == "rule":
-		return []string{"refines", "needs", "constrains", "conflictsWith", "amends", "wasDerivedFrom"}
+		return []string{"refines", "needs", "specDependsOn", "constrains", "conflictsWith", "amends", "wasDerivedFrom"}
 	case from == "doc" && to == "doc":
 		if fromDocKind == "plan" && toDocKind == "plan" {
 			return []string{"requires", "wasDerivedFrom", "blockedBy"}

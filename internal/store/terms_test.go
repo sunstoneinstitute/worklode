@@ -47,7 +47,7 @@ func openTermStore(t *testing.T) *Store {
 		}
 	}
 	if err := s.Tx(context.Background(), func(tx *sql.Tx) error {
-		return LinkRules(tx, ruleID(t, s, "P1", 2), ruleID(t, s, "P1", 1), "needs", txEventID(t, tx))
+		return LinkRules(tx, ruleID(t, s, "P1", 2), ruleID(t, s, "P1", 1), "specDependsOn", txEventID(t, tx))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +86,10 @@ func TestResolveTermProjectFirst(t *testing.T) {
 	if len(term.NeededBy) != 1 || term.NeededBy[0].From != "P1-REQ-2" {
 		t.Errorf("needed by = %+v, want P1-REQ-2", term.NeededBy)
 	}
+	makeLegacyNeeds(t, s)
+	if term, err = s.ResolveTerm(ctx, "p1", "lease"); err != nil || len(term.NeededBy) != 1 || term.NeededBy[0].From != "P1-REQ-2" {
+		t.Errorf("needed by over a needs row = %+v, %v, want P1-REQ-2", term, err)
+	}
 	if _, err := s.ResolveTerm(ctx, "p1", "nothing"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown slug: %v, want ErrNotFound", err)
 	}
@@ -93,7 +97,7 @@ func TestResolveTermProjectFirst(t *testing.T) {
 	if _, err := s.ResolveTerm(ctx, "p3", "lease"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("no glossary project: %v, want ErrNotFound", err)
 	}
-	for outcome, want := range map[string]float64{"project": 3, "instance": 2, "not_found": 2} {
+	for outcome, want := range map[string]float64{"project": 4, "instance": 2, "not_found": 2} {
 		if got := testutil.ToFloat64(s.metrics.termResolves.WithLabelValues(outcome)); got != want {
 			t.Errorf("worklode_term_resolutions_total{outcome=%q} = %v, want %v", outcome, got, want)
 		}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -81,7 +83,7 @@ func TestDocRuleEdges(t *testing.T) {
 	for _, l := range []struct {
 		from, to int64
 		typ      string
-	}{{a, b, "refines"}, {b, c, "needs"}, {c, a, "references"}} {
+	}{{a, b, "refines"}, {b, c, "specDependsOn"}, {c, a, "references"}} {
 		if err := s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, l.from, l.to, l.typ, txEventID(t, tx)) }); err != nil {
 			t.Fatalf("link %s: %v", l.typ, err)
 		}
@@ -203,10 +205,11 @@ func TestLinkRulesAmends(t *testing.T) {
 	}
 }
 
-// TestLinkRulesNeeds: needs is a manual edge from the dependent rule to the
-// needed one. Every inferred inverse is refused, naming the declared term
-// (WL-REQ-1288).
-func TestLinkRulesNeeds(t *testing.T) {
+// TestLinkRulesSpecDependsOn: specDependsOn is a manual edge from the
+// dependent rule to the one it depends on. needs is refused, naming it, and a
+// legacy needs row still unlinks (WL-REQ-1901). Every inferred inverse is
+// refused, naming the declared term (WL-REQ-1288).
+func TestLinkRulesSpecDependsOn(t *testing.T) {
 	s := openDocStore(t)
 	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
 	a, b := ruleID(t, s, "P1", 3), ruleID(t, s, "P1", 1)
@@ -214,24 +217,37 @@ func TestLinkRulesNeeds(t *testing.T) {
 	link := func(from, to int64, typ string) error {
 		return s.Tx(ctx, func(tx *sql.Tx) error { return LinkRules(tx, from, to, typ, txEventID(t, tx)) })
 	}
-	if err := link(a, b, "needs"); err != nil {
+	if err := link(a, b, "specDependsOn"); err != nil {
 		t.Fatal(err)
+	}
+	if err := link(b, a, "needs"); !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "specDependsOn") {
+		t.Errorf("needs via link: %v, want ErrInvalidInput naming specDependsOn", err)
 	}
 	needed, err := s.GetRule(ctx, "P1", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(needed.Edges) != 1 || needed.Edges[0].Type != "needs" || needed.Edges[0].From != "P1-REQ-3" {
+	if len(needed.Edges) != 1 || needed.Edges[0].Type != "specDependsOn" || needed.Edges[0].From != "P1-REQ-3" {
 		t.Errorf("needed side: %+v", needed.Edges)
 	}
 	for inverse, declared := range map[string]string{
-		"neededBy": "needs", "refinedBy": "refines", "referencedBy": "references",
+		"neededBy": "specDependsOn", "specDependencyOf": "specDependsOn", "refinedBy": "refines", "referencedBy": "references",
 		"supersededBy": "supersedes", "amendedBy": "amends",
 	} {
 		err := link(b, a, inverse)
 		if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "write "+declared+" ") {
 			t.Errorf("%s via link: %v, want ErrInvalidInput naming %s", inverse, err, declared)
 		}
+	}
+	unlink := func(typ string) error {
+		return s.Tx(ctx, func(tx *sql.Tx) error { return UnlinkRules(tx, a, b, typ, txEventID(t, tx)) })
+	}
+	makeLegacyNeeds(t, s)
+	if err := unlink("needs"); err != nil {
+		t.Errorf("unlink a needs row: %v", err)
+	}
+	if err := unlink("needs"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("second unlink: %v, want ErrNotFound", err)
 	}
 }
 
@@ -420,5 +436,44 @@ func TestLinkRulesBuildDependsOn(t *testing.T) {
 	}
 	if len(r.Edges) != 0 {
 		t.Errorf("edges after unlink: %+v", r.Edges)
+	}
+}
+
+// TestRuleSpecDependsOnMigration: the down refuses while a specDependsOn rule
+// edge exists, and otherwise restores the check without it.
+func TestRuleSpecDependsOnMigration(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
+	files, err := filepath.Glob(filepath.Join(MigrationsDirForTests(), "*rule-spec-depends-on.down.sql"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("down migration: %v, %v", files, err)
+	}
+	down, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	a, b := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 3)
+	const insert = `INSERT INTO rule_edges (from_rule, to_rule, type, source) VALUES ($1, $2, 'specDependsOn', 'manual')`
+	if _, err := conn.ExecContext(ctx, insert, a, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, string(down)); err == nil || !strings.Contains(err.Error(), "specDependsOn rule edges exist") {
+		t.Fatalf("down with a row: %v, want it refused", err)
+	}
+	if _, err := conn.ExecContext(ctx, `ROLLBACK; DELETE FROM rule_edges`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, string(down)); err != nil {
+		t.Fatalf("down without rows: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, insert, a, b); err == nil {
+		t.Error("rule_edges accepts specDependsOn after down")
 	}
 }

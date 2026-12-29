@@ -101,3 +101,5 @@ configMapGenerator:
       - migrations/0140_drop-doc-staleness.down.sql
       - migrations/0141_reserve-ref-type-keys.up.sql
       - migrations/0141_reserve-ref-type-keys.down.sql
+      - migrations/0142_rule-spec-depends-on.up.sql
+      - migrations/0142_rule-spec-depends-on.down.sql

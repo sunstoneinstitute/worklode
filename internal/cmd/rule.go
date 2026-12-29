@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
@@ -199,7 +200,7 @@ func newRuleShowCmd() *cobra.Command {
 	}
 	cmd.Flags().IntVar(&version, "version", 0, "show one version of the rule")
 	cmd.Flags().BoolVar(&inline, "inline", false, "fold the rules that amend this one in beneath its text")
-	cmd.Flags().BoolVar(&closure, "closure", false, "list the rule with every rule reachable over refines and needs")
+	cmd.Flags().BoolVar(&closure, "closure", false, "list the rule with every rule reachable over refines and specDependsOn")
 	return cmd
 }
 
@@ -349,7 +350,7 @@ func newRuleEditCmd() *cobra.Command {
 // order by edgeTypeFlags's resolver.
 var edgeTypeFlagTypes = []struct{ flag, typ string }{
 	{"refines", "refines"},
-	{"needs", "needs"},
+	{"spec-depends-on", "specDependsOn"},
 	{"constrains", "constrains"},
 	{"conflicts-with", "conflictsWith"},
 	{"references", "references"},
@@ -363,15 +364,23 @@ var edgeTypeFlagTypes = []struct{ flag, typ string }{
 // MarkFlagsOneRequired and MarkFlagsMutuallyExclusive guarantee exactly one
 // is set before RunE runs, so the resolver itself cannot fail. It checks
 // Changed rather than a non-empty value, so `--refines ""` still resolves to
-// "refines" instead of silently falling through to another type.
+// "refines" instead of silently falling through to another type. --needs is
+// refused, naming the flag that replaced it (WL-REQ-1901).
 func edgeTypeFlags(cmd *cobra.Command) func() (typ, target string) {
 	vals := map[string]*string{}
 	for _, e := range edgeTypeFlagTypes {
 		v := cmd.Flags().String(e.flag, "", edgeFlagUsage[e.flag])
 		vals[e.flag] = v
 	}
-	cmd.MarkFlagsOneRequired("refines", "needs", "constrains", "conflicts-with", "references", "amends", "derived-from", "build-depends-on")
-	cmd.MarkFlagsMutuallyExclusive("refines", "needs", "constrains", "conflicts-with", "references", "amends", "derived-from", "build-depends-on")
+	cmd.MarkFlagsOneRequired("refines", "spec-depends-on", "constrains", "conflicts-with", "references", "amends", "derived-from", "build-depends-on")
+	cmd.MarkFlagsMutuallyExclusive("refines", "spec-depends-on", "constrains", "conflicts-with", "references", "amends", "derived-from", "build-depends-on")
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		var unknown *pflag.NotExistError
+		if errors.As(err, &unknown) && unknown.GetSpecifiedName() == "needs" {
+			return errors.New("--needs is replaced by --spec-depends-on (WL-REQ-1901)")
+		}
+		return err
+	})
 	return func() (string, string) {
 		for _, e := range edgeTypeFlagTypes {
 			if cmd.Flags().Changed(e.flag) {
@@ -386,7 +395,7 @@ func edgeTypeFlags(cmd *cobra.Command) func() (typ, target string) {
 // edgeTypeFlagTypes.
 var edgeFlagUsage = map[string]string{
 	"refines":          "rule this one narrows or details",
-	"needs":            "rule a reader of this one must also read (its context closure)",
+	"spec-depends-on":  "rule this one cannot be applied without (its context closure, WL-REQ-1901)",
 	"constrains":       "rule this one must hold alongside",
 	"conflicts-with":   "rule this one is in recorded tension with",
 	"references":       "rule this one points at (a derived edge is written for you when the text names it)",
@@ -399,7 +408,7 @@ func newRuleLinkCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "link <ref>",
 		Annotations: remote(),
-		Short:       "Relate a rule to another: --refines, --needs, --constrains, --conflicts-with, --references, --amends, --derived-from or --build-depends-on <ref>",
+		Short:       "Relate a rule to another: --refines, --spec-depends-on, --constrains, --conflicts-with, --references, --amends, --derived-from or --build-depends-on <ref>",
 		Args:        cobra.ExactArgs(1),
 	}
 	typ := edgeTypeFlags(cmd)

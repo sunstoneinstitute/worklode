@@ -1245,7 +1245,8 @@ func TestShowRuleClosure(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"rule":"WL-REQ-1","words":5,"members":[
 			{"ref":"WL-REQ-1","kind":"requirement","heading":"Root","words":3},
-			{"ref":"WL-RULE-4","kind":"definition","heading":"Term","words":2,"edge":"needs","from":"WL-REQ-1"}]}`)
+			{"ref":"WL-RULE-4","kind":"definition","heading":"Term","words":2,"edge":"specDependsOn","from":"WL-REQ-1"},
+			{"ref":"WL-RULE-5","kind":"definition","heading":"Old","words":0,"edge":"needs","from":"WL-REQ-1"}]}`)
 	}))
 	defer srv.Close()
 	t.Setenv("LODE_SERVER", srv.URL)
@@ -1255,7 +1256,7 @@ func TestShowRuleClosure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lode show WL-REQ-1 --closure: %v\noutput: %s", err, out)
 	}
-	for _, want := range []string{"WL-REQ-1", "Root", "WL-RULE-4", "definition", "Term", "needs WL-REQ-1", "5 words"} {
+	for _, want := range []string{"WL-REQ-1", "Root", "WL-RULE-4", "definition", "Term", "specDependsOn WL-REQ-1", "WL-RULE-5", "needs WL-REQ-1", "5 words"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("closure output missing %q:\n%s", want, out)
 		}

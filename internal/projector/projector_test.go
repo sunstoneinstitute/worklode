@@ -498,7 +498,7 @@ func TestRunOnceProjectsRules(t *testing.T) {
 		t.Fatalf("rules = %+v, %v; want two", rules, err)
 	}
 	if _, _, err := s.RecordEvent(ctx, "cli", "link-needs", "rule.linked", nil, func(tx *sql.Tx, eventID int64) error {
-		return store.LinkRules(tx, rules[0].ID, rules[1].ID, "needs", eventID)
+		return store.LinkRules(tx, rules[0].ID, rules[1].ID, "specDependsOn", eventID)
 	}); err != nil {
 		t.Fatalf("link rules: %v", err)
 	}
@@ -526,7 +526,7 @@ func TestRunOnceProjectsRules(t *testing.T) {
 		rule + " <" + graphproj.DCTIdentifier + "> \"" + rules[0].Ref + "\"",
 		rule + " <" + graphproj.DCTIsPartOf + "> <" + iri.Doc("spec-alpha-002") + ">",
 		rule + " <" + iri.Term("status") + "> <" + iri.Concept("accepted") + ">",
-		rule + " <" + iri.Term("needs") + "> <" + iri.Rule(rules[1].Project, rules[1].Number) + ">",
+		rule + " <" + iri.Term("specDependsOn") + "> <" + iri.Rule(rules[1].Project, rules[1].Number) + ">",
 	} {
 		if !strings.Contains(declared, want) {
 			t.Errorf("declared graph missing %q\n%s", want, declared)

@@ -24,8 +24,8 @@ func TestTermPageAndList(t *testing.T) {
 		t.Fatalf("set definition = %d %s", rr.Code, rr.Body)
 	}
 	if rr := doReq(t, h, http.MethodPost, "/api/v1/rules/WL-REQ-3/edges", token,
-		model.RuleEdgeInput{Type: "needs", To: "WL-RULE-1"}); rr.Code >= 300 {
-		t.Fatalf("link needs = %d %s", rr.Code, rr.Body)
+		model.RuleEdgeInput{Type: "specDependsOn", To: "WL-RULE-1"}); rr.Code >= 300 {
+		t.Fatalf("link specDependsOn = %d %s", rr.Code, rr.Body)
 	}
 
 	rr := doReq(t, h, http.MethodGet, "/projects/"+projID+"/term/one", "", nil)

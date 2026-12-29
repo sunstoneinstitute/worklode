@@ -34,7 +34,7 @@ starts you on the execution backbone. `lode search <query>` ranks documents,
 tasks and skills together when you know what you are looking for but not where
 it is (WL-REQ-261).
 A spec arranges rules of five kinds (requirement, catalogue, invariant,
-definition, principle) linked by `refines`, `needs` and `references`; a rule is
+definition, principle) linked by `refines`, `specDependsOn` and `references`; a rule is
 sized to be applied with its context closure alone (`lode show <rule> --closure`,
 WL-REQ-1367).
 

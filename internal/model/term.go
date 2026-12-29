@@ -4,7 +4,8 @@ package model
 // Slug is the heading's slug, the last segment of the term's canonical page
 // /projects/<proj>/term/<slug>. Instance is true when the term resolved
 // from the instance glossary because the project defines no such term.
-// NeededBy is every needs edge into the definition; a list leaves it empty.
+// NeededBy is every specDependsOn edge into the definition, legacy needs rows
+// included; a list leaves it empty.
 type Term struct {
 	Slug     string     `json:"slug"`
 	Instance bool       `json:"instance"`

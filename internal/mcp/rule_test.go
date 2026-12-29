@@ -50,12 +50,12 @@ func TestRuleTools(t *testing.T) {
 	// Link, then unlink.
 	for _, remove := range []bool{false, true} {
 		want := !remove
-		res = call(t, cs, "rule_link", map[string]any{"project": h, "id": a, "rel": "needs", "target": b, "remove": remove})
+		res = call(t, cs, "rule_link", map[string]any{"project": h, "id": a, "rel": "specDependsOn", "target": b, "remove": remove})
 		if res.IsError {
 			t.Fatalf("rule_link remove=%v: %q", remove, text(res, 0))
 		}
 		got, _, _ := api.GetRule(ctx, a)
-		linked := slices.ContainsFunc(got.Edges, func(e model.RuleEdge) bool { return e.Type == "needs" && e.From == a && e.To == b })
+		linked := slices.ContainsFunc(got.Edges, func(e model.RuleEdge) bool { return e.Type == "specDependsOn" && e.From == a && e.To == b })
 		if linked != want {
 			t.Fatalf("after remove=%v, linked = %v", remove, linked)
 		}

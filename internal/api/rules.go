@@ -252,7 +252,7 @@ func (s *server) getRuleVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 // getRuleClosure handles GET /api/v1/rules/{id}/closure: the rule and every
-// rule reachable over refines and needs (WL-REQ-1367).
+// rule reachable over refines and specDependsOn (WL-REQ-1367).
 func (s *server) getRuleClosure(w http.ResponseWriter, r *http.Request) {
 	ref, ok := ruleRef(w, r)
 	if !ok {
@@ -382,7 +382,7 @@ var ruleRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Rule{}},
 	},
 	"GET /api/v1/rules/{id}/closure": {
-		summary:   "Get a rule with its context closure over refines and needs",
+		summary:   "Get a rule with its context closure over refines and specDependsOn",
 		responses: map[int]any{http.StatusOK: model.RuleClosure{}},
 	},
 	"GET /api/v1/rules/{id}/referrers": {

@@ -67,7 +67,7 @@ func TestRepairsSetOutcomes(t *testing.T) {
 		{name: "task ungovern", body: "Governed by WL-REQ-1.\n", method: "DELETE", path: "/api/v1/tasks/WL-2/governed-by",
 			req: map[string]any{"rule": "WL-REQ-1"}, outcome: "rejected"},
 		{name: "rule link", method: "POST", path: "/api/v1/rules/WL-REQ-3/edges",
-			req: model.RuleEdgeInput{Type: "needs", To: "WL-REQ-1"}, outcome: "adjusted", adjustedTo: "needs"},
+			req: model.RuleEdgeInput{Type: "specDependsOn", To: "WL-REQ-1"}, outcome: "adjusted", adjustedTo: "specDependsOn"},
 		{name: "rule unlink", method: "DELETE", path: "/api/v1/rules/WL-REQ-3/edges",
 			req: model.RuleEdgeInput{Type: "refines", To: "WL-REQ-1"}, outcome: "rejected"},
 		{name: "doc link", method: "POST", path: "doc-a",
