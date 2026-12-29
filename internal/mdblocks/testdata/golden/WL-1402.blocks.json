@@ -166,6 +166,9 @@
     },
     {
       "type": "numberedListItem",
+      "props": {
+        "start": 4
+      },
       "content": [
         {
           "type": "text",
