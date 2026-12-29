@@ -48,29 +48,22 @@ func TestConfirmDocTransferSkipsPromptOnNonTerminalStdin(t *testing.T) {
 	}
 }
 
-// TestDocTransferBothOrNeitherRefused: refs and --from are mutually
-// exclusive, and exactly one is required (Task 5's Args validator).
-func TestDocTransferBothOrNeitherRefused(t *testing.T) {
-	cmd := newDocTransferCmd()
-	cmd.SetArgs([]string{"--to", "bob"})
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--from") {
-		t.Fatalf("neither refs nor --from: err = %v, want it to name both forms", err)
-	}
-
-	cmd = newDocTransferCmd()
-	cmd.SetArgs([]string{"some-ref", "--from", "bob", "--to", "ada"})
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--from") {
-		t.Fatalf("both refs and --from: err = %v, want it to name both forms", err)
+// TestDocTransferNeedsFromAndTo: transfer moves one actor's documents, so it
+// takes both flags and no refs.
+func TestDocTransferNeedsFromAndTo(t *testing.T) {
+	for _, args := range [][]string{{"--to", "bob"}, {"some-ref", "--from", "bob", "--to", "ada"}} {
+		cmd := newDocTransferCmd()
+		cmd.SetArgs(args)
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		if err := cmd.Execute(); err == nil {
+			t.Errorf("doc transfer %v: want an error, got nil", args)
+		}
 	}
 }
 
-// TestDocTransferByRefs: naming documents directly resolves them the way
-// every other `lode doc` command does and transfers each.
-func TestDocTransferByRefs(t *testing.T) {
+// TestDocSetOwner: `lode doc set owner <actor> <ref>` moves one document.
+func TestDocSetOwner(t *testing.T) {
 	st, c := lifecycleTestServer(t)
 	setupProject(t, c)
 	if err := st.CreateActor(context.Background(), "bob", "human", "Bob", false); err != nil {
@@ -82,12 +75,12 @@ func TestDocTransferByRefs(t *testing.T) {
 		t.Fatalf("doc add: %v", err)
 	}
 
-	out, err := runLode(t, "doc", "transfer", "ref-spec", "--to", "bob")
+	out, err := runLode(t, "doc", "set", "owner", "bob", "ref-spec")
 	if err != nil {
-		t.Fatalf("doc transfer: %v\noutput: %s", err, out)
+		t.Fatalf("doc set owner: %v\noutput: %s", err, out)
 	}
-	if !strings.Contains(out, "moved") {
-		t.Fatalf("doc transfer output = %q, want it to report the move", out)
+	if !strings.Contains(out, ": bob") {
+		t.Fatalf("doc set owner output = %q, want it to name bob", out)
 	}
 
 	out, err = runLode(t, "doc", "show", "ref-spec", "--json")
@@ -95,14 +88,14 @@ func TestDocTransferByRefs(t *testing.T) {
 		t.Fatalf("doc show: %v\noutput: %s", err, out)
 	}
 	if got := docJSON(t, out).Owner; got != "bob" {
-		t.Errorf("owner after transfer = %q, want bob", got)
+		t.Errorf("owner = %q, want bob", got)
 	}
 }
 
 // TestDocTransferJSONReportsNewOwner: a successful `--json` transfer reports
-// the endpoint's response, not the pre-transfer document ListDocs/GetDoc
+// the endpoint's response, not the pre-transfer document ListDocs
 // resolved it from — otherwise the emitted owner would be stale (round 1
-// finding F1). Covers both forms.
+// finding F1).
 func TestDocTransferJSONReportsNewOwner(t *testing.T) {
 	st, c := lifecycleTestServer(t)
 	setupProject(t, c)
@@ -114,36 +107,20 @@ func TestDocTransferJSONReportsNewOwner(t *testing.T) {
 	}
 	specFile := writeDocFile(t, docTestBody)
 	if _, err := runLode(t, "doc", "add", "--project", "proj", "--kind", "spec",
-		"--slug", "ref-json-spec", "--file", specFile); err != nil {
+		"--slug", "from-json-spec", "--file", specFile); err != nil {
 		t.Fatalf("doc add: %v", err)
 	}
-
-	// By ref.
-	out, err := runLode(t, "doc", "transfer", "ref-json-spec", "--to", "bob", "--json")
-	if err != nil {
-		t.Fatalf("doc transfer --json: %v\noutput: %s", err, out)
-	}
-	var results []docTransferResult
-	if err := json.Unmarshal([]byte(out), &results); err != nil {
-		t.Fatalf("decode %q: %v", out, err)
-	}
-	if len(results) != 1 || results[0].Doc.Owner != "bob" {
-		t.Fatalf("doc transfer --json results = %+v, want one result owned by bob", results)
-	}
-
-	// By --from.
-	if _, err := runLode(t, "doc", "add", "--project", "proj", "--kind", "spec",
-		"--slug", "from-json-spec", "--owner", "bob", "--file", specFile); err != nil {
-		t.Fatalf("doc add: %v", err)
+	if _, err := runLode(t, "doc", "set", "owner", "bob", "from-json-spec"); err != nil {
+		t.Fatalf("doc set owner: %v", err)
 	}
 	// --from's confirmDocTransfer prints its preview to stderr even under
 	// --json (it only skips the interactive question); split streams so
 	// that preview does not land in the JSON stdout is decoded.
-	out, _, err = runLodeOutErr(t, "doc", "transfer", "--from", "bob", "--to", "ada", "--project", "proj", "--json")
+	out, _, err := runLodeOutErr(t, "doc", "transfer", "--from", "bob", "--to", "ada", "--project", "proj", "--json")
 	if err != nil {
 		t.Fatalf("doc transfer --from --json: %v\noutput: %s", err, out)
 	}
-	results = nil
+	var results []docTransferResult
 	if err := json.Unmarshal([]byte(out), &results); err != nil {
 		t.Fatalf("decode %q: %v", out, err)
 	}
@@ -173,8 +150,11 @@ func TestDocTransferFromPromptsOnTTYAndRespectsDecline(t *testing.T) {
 	}
 	specFile := writeDocFile(t, docTestBody)
 	if _, err := runLode(t, "doc", "add", "--project", "proj", "--kind", "spec",
-		"--slug", "from-spec", "--owner", "bob", "--file", specFile); err != nil {
+		"--slug", "from-spec", "--file", specFile); err != nil {
 		t.Fatalf("doc add: %v", err)
+	}
+	if _, err := runLode(t, "doc", "set", "owner", "bob", "from-spec"); err != nil {
+		t.Fatalf("doc set owner: %v", err)
 	}
 
 	out, err := runLodeIn(t, strings.NewReader("n\n"), "doc", "transfer", "--from", "bob", "--to", "ada", "--project", "proj")
@@ -230,9 +210,10 @@ func TestDocTransferFromEmptyOwnerIsNotAnError(t *testing.T) {
 // on, simulating one transient failure in an otherwise-working run.
 func TestDocTransferPartialFailureThenRetryFinishes(t *testing.T) {
 	var ownerCalls int32
+	var armed atomic.Bool // the setup's own owner writes must succeed
 	st, c := testServer(t, api.Config{}, func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/owner") {
+			if armed.Load() && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/owner") {
 				if atomic.AddInt32(&ownerCalls, 1) == 1 {
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusInternalServerError)
@@ -253,11 +234,15 @@ func TestDocTransferPartialFailureThenRetryFinishes(t *testing.T) {
 	specFile := writeDocFile(t, docTestBody)
 	for _, slug := range []string{"doc-a", "doc-b"} {
 		if _, err := runLode(t, "doc", "add", "--project", "proj", "--kind", "spec",
-			"--slug", slug, "--owner", "bob", "--file", specFile); err != nil {
+			"--slug", slug, "--file", specFile); err != nil {
 			t.Fatalf("doc add %s: %v", slug, err)
+		}
+		if _, err := runLode(t, "doc", "set", "owner", "bob", slug); err != nil {
+			t.Fatalf("doc set owner: %v", err)
 		}
 	}
 
+	armed.Store(true)
 	out, err := runLode(t, "doc", "transfer", "--from", "bob", "--to", "ada", "--project", "proj")
 	if err == nil {
 		t.Fatalf("want a non-zero exit on partial failure, got nil; output: %s", out)

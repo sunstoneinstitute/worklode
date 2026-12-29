@@ -172,7 +172,10 @@ lode doc revise <ref> --file <file>                  # open a candidate revision
 lode doc revise <ref> --discard                      # withdraw it without landing: owner or its author
 lode doc submit <ref>                                # records a review event; mints a review task
 lode doc accept <ref>                                # owner-gated; on a plan, mints the declarations that have no task yet
-lode doc transfer <ref> --to <actor>                 # owner-gated; reassigns the document to another actor
+lode doc set owner <actor> <ref>                     # owner-gated; move one document to another owner
+lode doc transfer --from <actor> --to <actor>        # move every document one actor owns
+lode doc reviewers add <actor>... <ref>              # owner-gated; keeps the reviewers already assigned
+lode doc reviewers remove <actor>... <ref>           # owner-gated; an approved reviewer is locked
 ```
 
 Draft the markdown in a scratch file first; it's an editor buffer, nothing reads it again after `lode doc add`. Read a document

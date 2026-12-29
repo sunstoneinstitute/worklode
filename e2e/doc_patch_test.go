@@ -417,7 +417,7 @@ func TestDocPatch(t *testing.T) {
 	if doc.Status != "draft" || doc.Version != 1 {
 		t.Fatalf("created doc = status %q version %d, want draft version 1", doc.Status, doc.Version)
 	}
-	if _, _, err := author.SetDocReviewers(ctx, doc.ID, reviewers); err != nil {
+	if _, _, err := author.SetDocReviewers(ctx, doc.ID, model.SetDocReviewersInput{Reviewers: reviewers}); err != nil {
 		t.Fatalf("set reviewers: %v", err)
 	}
 	if _, _, err := author.SubmitDoc(ctx, doc.ID); err != nil {

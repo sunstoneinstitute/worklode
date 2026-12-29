@@ -231,11 +231,11 @@ func (c *Client) TransferDocOwner(ctx context.Context, id int64, owner string) (
 	return c.docWrite(ctx, http.MethodPost, docPath(id, "/owner"), model.TransferDocOwnerInput{Owner: owner})
 }
 
-// SetDocReviewers calls POST /api/v1/docs/{id}/reviewers: replaces the
-// document's durable reviewer set wholesale (WL-REQ-170, WL-359). The current
-// owner or an admin may call it, the same authority TransferDocOwner checks.
-func (c *Client) SetDocReviewers(ctx context.Context, id int64, reviewers []string) (model.Doc, []byte, error) {
-	return c.docWrite(ctx, http.MethodPost, docPath(id, "/reviewers"), model.SetDocReviewersInput{Reviewers: reviewers})
+// SetDocReviewers calls POST /api/v1/docs/{id}/reviewers: adds and removes
+// reviewers, or replaces the set. Only the document's owner or an admin may
+// call it, the same authority TransferDocOwner checks.
+func (c *Client) SetDocReviewers(ctx context.Context, id int64, in model.SetDocReviewersInput) (model.Doc, []byte, error) {
+	return c.docWrite(ctx, http.MethodPost, docPath(id, "/reviewers"), in)
 }
 
 // DocTransferOutcome is one document's result from TransferDocs: the document

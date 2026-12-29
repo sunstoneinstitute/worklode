@@ -59,6 +59,25 @@ func TestSetDocReviewers(t *testing.T) {
 		t.Errorf("reviewers after replace = %v, want [bob] (carol dropped)", got.Reviewers)
 	}
 
+	// add and remove leave the rest of the set; mixing them with a replace is
+	// refused.
+	rr = doReq(t, h, "POST", docPath(spec.ID, "/reviewers"), bobToken,
+		model.SetDocReviewersInput{Add: []string{"carol"}})
+	decodeInto(t, rr, &got)
+	if fmt.Sprint(got.Reviewers) != "[bob carol]" {
+		t.Errorf("reviewers after add = %v, want [bob carol]", got.Reviewers)
+	}
+	rr = doReq(t, h, "POST", docPath(spec.ID, "/reviewers"), bobToken,
+		model.SetDocReviewersInput{Remove: []string{"carol"}})
+	decodeInto(t, rr, &got)
+	if fmt.Sprint(got.Reviewers) != "[bob]" {
+		t.Errorf("reviewers after remove = %v, want [bob]", got.Reviewers)
+	}
+	if rr := doReq(t, h, "POST", docPath(spec.ID, "/reviewers"), bobToken,
+		model.SetDocReviewersInput{Reviewers: []string{"bob"}, Add: []string{"carol"}}); rr.Code != http.StatusUnprocessableEntity {
+		t.Errorf("replace and add status = %d, want 422, body %s", rr.Code, rr.Body.String())
+	}
+
 	// GetDoc reads the same set back.
 	rr = doReq(t, h, "GET", docPath(spec.ID, ""), token, nil)
 	if rr.Code != http.StatusOK {

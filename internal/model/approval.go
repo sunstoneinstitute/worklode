@@ -125,13 +125,14 @@ type RequireApprovalInput struct {
 	Actor      string `json:"actor,omitempty"`
 }
 
-// SetDocReviewersInput is the body of POST /api/v1/docs/{id}/reviewers:
-// replaces the document's durable reviewer set wholesale (WL-REQ-170, WL-359).
-// There is no add/remove verb — "who reviews stays a social choice",
-// decided once per change the way a PR's reviewer list is, not accumulated a
-// name at a time.
+// SetDocReviewersInput is the body of POST /api/v1/docs/{id}/reviewers. It
+// either adds and removes reviewers, leaving the others assigned (WL-REQ-1658),
+// or, with neither, replaces the whole set with Reviewers. Sending both is
+// refused.
 type SetDocReviewersInput struct {
-	Reviewers []string `json:"reviewers"`
+	Reviewers []string `json:"reviewers,omitempty"`
+	Add       []string `json:"add,omitempty"`
+	Remove    []string `json:"remove,omitempty"`
 }
 
 // DecideApprovalInput is the body of POST /api/v1/approvals/{id}/decide

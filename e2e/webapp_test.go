@@ -608,7 +608,7 @@ func TestWebAppReviewPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create spec: %v", err)
 	}
-	if _, _, err := clients["owner"].SetDocReviewers(ctx, doc.ID, []string{"a"}); err != nil {
+	if _, _, err := clients["owner"].SetDocReviewers(ctx, doc.ID, model.SetDocReviewersInput{Reviewers: []string{"a"}}); err != nil {
 		t.Fatalf("set reviewers: %v", err)
 	}
 	if _, _, err := clients["owner"].SubmitDoc(ctx, doc.ID); err != nil {

@@ -91,7 +91,7 @@ func TestDocumentReview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create spec: %v", err)
 	}
-	if _, _, err := owner.SetDocReviewers(ctx, doc.ID, []string{"a", "b"}); err != nil {
+	if _, _, err := owner.SetDocReviewers(ctx, doc.ID, model.SetDocReviewersInput{Reviewers: []string{"a", "b"}}); err != nil {
 		t.Fatalf("set reviewers: %v", err)
 	}
 	if _, _, err := owner.SubmitDoc(ctx, doc.ID); err != nil {

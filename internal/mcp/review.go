@@ -95,7 +95,7 @@ func (s *server) docReviewers(ctx context.Context, c *cli.Client, req *mcp.CallT
 	}
 	ref := cli.DocRef(d)
 	if a.Reviewers != nil {
-		if _, _, err := c.SetDocReviewers(ctx, d.ID, a.Reviewers); err != nil {
+		if _, _, err := c.SetDocReviewers(ctx, d.ID, model.SetDocReviewersInput{Reviewers: a.Reviewers}); err != nil {
 			return nil, err
 		}
 		return say(fmt.Sprintf("%s is reviewed by %s.", ref, orNobody(a.Reviewers)), nil), nil
