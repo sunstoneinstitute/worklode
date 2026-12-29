@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
+	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -150,7 +151,7 @@ func (s *Store) ruleLint(ctx context.Context, projectID string) (*model.RuleLint
 			add(r, "one-context-edge", direct[0].typ+" "+byID[direct[0].to].ref)
 		}
 		var unresolved []string
-		for _, m := range designdoc.TermMarks(r.body) {
+		for _, m := range mdrender.TermMarks(r.body) {
 			if _, ok := terms.resolve(projectID, s.glossaryProject, m.Term); !ok && !slices.Contains(unresolved, m.Term) {
 				unresolved = append(unresolved, m.Term)
 				add(r, "unresolved-term", "[["+m.Term+"]] names no definition")

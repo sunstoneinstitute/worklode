@@ -112,6 +112,8 @@ func TestTermEdgesFromAnEscapedTerm(t *testing.T) {
 		t.Fatalf("stored %q, %v", got.Body, err)
 	}
 	wantDeps(t, s, `[[A\*]]`, r, star.Ref+" derived")
+	reviseText(t, s, r, "R", "Set [[done_state]]\\(x) and \\`[[A*]]\\`.")
+	wantDeps(t, s, "escapes beside the marks", r, state.Ref+" derived", star.Ref+" derived")
 }
 
 // TestTermEdgesFromSpecText: the rules a spec write creates or edits get

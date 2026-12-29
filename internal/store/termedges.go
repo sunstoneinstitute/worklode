@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
+	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 )
 
 // Term edges (WL-REQ-1640): a derived specDependsOn edge from a rule to the
@@ -107,7 +108,7 @@ func wantedTermEdges(tx *sql.Tx, ruleIDs []int64) ([]ruleEdge, error) {
 		var m marked
 		var body string
 		err := r.Scan(&m.id, &m.project, &body)
-		m.marks = designdoc.TermMarks(body)
+		m.marks = mdrender.TermMarks(body)
 		return m, err
 	})
 	if err != nil {
