@@ -136,7 +136,8 @@ inspect and update affected open tasks explicitly.
 ## Rule relationships and refactoring
 
 Use `lode rule link <ref>` with one of `--refines`, `--needs`, `--references`,
-`--constrains`, `--conflicts-with`, `--amends` or `--derived-from <other-ref>`.
+`--constrains`, `--conflicts-with`, `--amends`, `--derived-from` or
+`--build-depends-on <other-ref>`.
 `refines` and `needs` put the target in the rule's context closure, which
 `lode show <ref> --closure` reads; `references` does not. `lode rule terms`
 lists a project's definitions and `lode rule lint` reports undefined terms,

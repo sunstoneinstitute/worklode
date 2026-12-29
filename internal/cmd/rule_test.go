@@ -306,6 +306,41 @@ func TestRuleSupersedeCommand(t *testing.T) {
 	}
 }
 
+// TestRuleLinkBuildDependsOn covers --build-depends-on on link and unlink.
+func TestRuleLinkBuildDependsOn(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in model.RuleEdgeInput
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		got = append(got, r.Method+" "+r.URL.Path+" "+in.Type+" "+in.To)
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(in)
+	}))
+	defer srv.Close()
+	t.Setenv("LODE_SERVER", srv.URL)
+	t.Setenv("LODE_TOKEN", "test-token")
+
+	for _, verb := range []string{"link", "unlink"} {
+		if out, err := runLode(t, "rule", verb, "WL-REQ-1", "--build-depends-on", "WL-REQ-3"); err != nil {
+			t.Fatalf("lode rule %s: %v\noutput: %s", verb, err, out)
+		}
+	}
+	want := []string{
+		"POST /api/v1/rules/WL-REQ-1/edges buildDependsOn WL-REQ-3",
+		"DELETE /api/v1/rules/WL-REQ-1/edges buildDependsOn WL-REQ-3",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("requests = %v, want %v", got, want)
+	}
+}
+
 // TestParseSupersedeMap covers the map parser: a comment line, a blank line,
 // a many-successor entry, a withdraw-only entry, and a malformed line naming
 // its line number.

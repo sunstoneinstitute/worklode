@@ -92,6 +92,7 @@ end only via release, done, block, abandon, reopen, or the expiry sweep.
 | Rule → rule (`refines`, `needs`, `constrains`, `conflictsWith`, `references`) | Design relationships. `needs` means the subject cannot be applied without a fact or term the object states. Text references also produce derived `references` edges. |
 | Rule → rule (`amends`) | The subject changes how the object is read without replacing it; `lode show --inline` folds it in. Documents do not amend or replace each other. |
 | Rule → rule (`wasDerivedFrom`) | Lineage recorded after a split. |
+| Rule → rule (`buildDependsOn`) | The subject's governed code needs the object's on main. Outside the context closure; a cycle is refused. |
 | Rule → rule (`supersedes`) | Runs from the new rule to the old rule it replaces, written only by a refactor (`lode rule supersede`). The old rule is withdrawn; its task links remain and resolve to live successors. `supersededBy` is the same fact read from the old rule's end, never stored. |
 
 Read a rule's `arranged_in`, `governed_tasks` and `edges` with
