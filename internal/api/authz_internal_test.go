@@ -309,7 +309,7 @@ func TestRequireSession(t *testing.T) {
 			if rr.Code != http.StatusForbidden {
 				t.Errorf("via %q: status = %d, want %d", via, rr.Code, http.StatusForbidden)
 			}
-			const want = "approving requires a signed-in browser session"
+			const want = "Approving requires a signed-in browser session"
 			if !strings.Contains(rr.Body.String(), want) {
 				t.Errorf("via %q: body = %q, want it to contain %q", via, rr.Body.String(), want)
 			}

@@ -246,7 +246,7 @@ func TestDecideApprovalRefusesUndesignatedRevision(t *testing.T) {
 	if rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("decide on an undesignated row = %d, want 422; body %s", rr.Code, rr.Body.String())
 	}
-	if !strings.Contains(rr.Body.String(), "nothing has been designated for review yet") {
+	if !strings.Contains(rr.Body.String(), "Nothing has been designated for review yet") {
 		t.Errorf("body = %q, want it to name the missing designation", rr.Body.String())
 	}
 	assertUntouched(t, st, id)

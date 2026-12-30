@@ -17,7 +17,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"math"
 	"net/http"
 	"net/url"
@@ -102,8 +101,7 @@ func (s *server) blobOrigin() string {
 // place, renderWeb). Each directive is what the pages actually load:
 //
 //   - script-src 'self': layout.templ's /assets/theme.js, /assets/nav.js,
-//     /assets/ching.js and /assets/htmx.min.js, cliauth.templ's
-//     /assets/copy.js, act.templ's
+//     /assets/ching.js and /assets/htmx.min.js, act.templ's
 //     /assets/act.js, and graph.templ's
 //     /assets/d3.min.js and /assets/graph.js. No page has an inline script.
 //   - style-src 'self': /assets/app.css, and nothing else. No page carries a
@@ -162,20 +160,6 @@ func selfAnd(origin string) string {
 		return "'self'"
 	}
 	return "'self' " + origin
-}
-
-// webErr renders a minimal HTML error page. The web UI has no JSON error
-// convention of its own (see writeErr for the API's), so this is its
-// equivalent.
-func webErr(w http.ResponseWriter, code int, msg string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// An error page loads nothing at all — no stylesheet, script, or image —
-	// so it gets a tighter policy than renderWeb's rather than that one
-	// loosened to a free function with no server to read the blob origin from.
-	w.Header().Set("Content-Security-Policy",
-		"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-	w.WriteHeader(code)
-	fmt.Fprintf(w, "<!doctype html><title>%d</title><h1>%d</h1><p>%s</p>", code, code, html.EscapeString(msg))
 }
 
 // webStoreErr maps a store error to a web error page: ErrNotFound -> 404,
