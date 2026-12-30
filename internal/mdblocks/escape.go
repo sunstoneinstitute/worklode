@@ -31,6 +31,9 @@ func (w *writer) writeText(runs []model.InlineContent, l line) string {
 	case "- [ ] ":
 		indent = "  "
 	}
+	if l.lead == "# " && w.attrs {
+		runs = spaceAnchor(runs)
+	}
 	l.open = true
 	typ := map[string]string{"": "paragraph", "# ": "heading", "- ": "bulletListItem", "- [ ] ": "checkListItem", "> ": "quote"}[l.lead]
 	read := func(w *writer, md string) (content []model.InlineContent, anchor, ok bool) {
@@ -85,6 +88,7 @@ func (w *writer) writeCell(runs []model.InlineContent) string {
 
 // pick writes runs in the first spelling that reads back as them.
 func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]model.InlineContent, bool)) string {
+	keptPlain := splitURL(runs)
 	runs = tidy(runs)
 	want := glyphs(runs)
 	must := l.item && checkbox.MatchString(plainLines(runs))
@@ -102,12 +106,27 @@ func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]m
 			continue
 		}
 		tried[text] = true
-		if got, ok := read(text); ok && likeText(want, glyphs(got)) && (links(got) <= links(runs) || w.settled(text, got, l)) {
+		if got, ok := read(text); ok && likeText(want, glyphs(got)) && (links(got) <= links(runs) || !keptPlain && w.settled(text, got, l)) {
 			return text
 		}
 	}
 	return fallback
 }
+
+// splitURL reports whether a URL's first letter is a run of its own: that is how
+// parse gives back a URL that an entity keeps from being a link.
+func splitURL(runs []model.InlineContent) bool {
+	for i, r := range runs[:max(len(runs)-1, 0)] {
+		next := runs[i+1]
+		if r.Type == "text" && len(r.Text) == 1 && next.Type == "text" && sameStyles(r.Styles, next.Styles) && urlTail.MatchString(r.Text+next.Text) {
+			return true
+		}
+	}
+	return false
+}
+
+// urlTail matches what goldmark's linkify extension takes for a URL.
+var urlTail = regexp.MustCompile(`\A(?:https?://|ftp://|www\.)`)
 
 var (
 	checkbox   = regexp.MustCompile(`\A\[[ xX]\]`)             // it is one in any block of a list item
@@ -187,8 +206,8 @@ func (w *writer) settled(text string, got []model.InlineContent, l line) bool {
 }
 
 func writeCaption(caption string) string {
-	want := glyphs([]model.InlineContent{{Type: "text", Text: caption}})
-	caption = readEmoji(caption) // a page has no text for a shortcode in an image
+	want := linkGlyphs(caption)
+	caption = readEmoji(caption, true) // a page has no text for a shortcode in an image
 	for _, s := range []spelling{{}, {esc: true}, {esc: true, url: true}, {esc: true, letter: true}} {
 		text := writeInline([]model.InlineContent{{Type: "text", Text: caption}}, s, line{link: true})
 		blocks, err := parse([]byte("![" + text + "](u)"))
@@ -196,7 +215,7 @@ func writeCaption(caption string) string {
 			continue
 		}
 		var p struct{ Caption string }
-		if json.Unmarshal(blocks[0].Props, &p) == nil && likeText(want, glyphs([]model.InlineContent{{Type: "text", Text: p.Caption}})) {
+		if json.Unmarshal(blocks[0].Props, &p) == nil && likeText(want, linkGlyphs(p.Caption)) {
 			return text
 		}
 	}
@@ -238,7 +257,7 @@ func isReader(c byte) bool { return strings.IndexByte("&:@{", c) >= 0 }
 // readFromText reports whether such a thing is read at t[i], were there no
 // backslash before it. The backslash then stays visible, since the text without
 // it is that thing. So does a literal term mark's bracket (markBrackets). head
-// says t is a heading's.
+// says t ends a heading.
 func readFromText(t string, i int, head bool) bool {
 	rest := t[i:]
 	switch t[i] {
@@ -252,7 +271,7 @@ func readFromText(t string, i int, head bool) bool {
 		_, ok := emojis.Get(rest[1 : 1+n])
 		return ok
 	case '@':
-		return i > 1 && isWord(t[i-2]) && t[i-2] < 0x80 && len(rest) > 1 && isWord(rest[1])
+		return i > 1 && isWord(t[i-2]) && t[i-2] < 0x80 && len(rest) > 1 && isWord(rest[1]) && rest[1] < 0x80
 	case '{':
 		return head && lastBraces.MatchString(rest)
 	}
@@ -261,6 +280,25 @@ func readFromText(t string, i int, head bool) bool {
 
 // lastAnchor matches a heading's anchor in its Markdown.
 var lastAnchor = regexp.MustCompile(`\{#([A-Za-z][\w.:-]*)\}\z`)
+
+// beforeAnchor matches the # that a heading's anchor follows, which would close it.
+var beforeAnchor = regexp.MustCompile(`\A#+[ \t]+\{#[A-Za-z][\w.:-]*\}\z`)
+
+// spaceAnchor puts one space before the anchor at the end of a heading's text,
+// where one is stored.
+func spaceAnchor(runs []model.InlineContent) []model.InlineContent {
+	if len(runs) == 0 {
+		return runs
+	}
+	r := runs[len(runs)-1]
+	t := strings.TrimRight(r.Text, " \t")
+	at := lastAnchor.FindStringIndex(t)
+	if r.Type != "text" || !sameStyles(r.Styles, nil) || at == nil || strings.HasSuffix(t[:at[0]], `\`) {
+		return runs
+	}
+	r.Text = strings.TrimRight(t[:at[0]], " \t") + " " + t[at[0]:]
+	return append(slices.Clone(runs[:len(runs)-1]), r)
+}
 
 // lastBraces matches what may be a heading's attributes.
 var lastBraces = regexp.MustCompile(`\A\{[^{}]*\}\s*\z`)
@@ -361,7 +399,7 @@ func escapeText(t string, lineStart, breaks, head, strict bool, keep, marks map[
 		case '+', '-', '=', '>', '|':
 			esc = first
 		case '#':
-			esc = strict && prev != '{' || first || next == 0
+			esc = first || next == 0 || head && beforeAnchor.MatchString(t[i:])
 		case '!':
 			esc = next == 0
 		case '.', ')':

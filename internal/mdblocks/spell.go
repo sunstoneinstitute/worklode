@@ -182,7 +182,7 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 		if s.split {
 			longest := 0
 			for style := range styles {
-				if !slices.Contains(open, style) {
+				if style != "code" && !slices.Contains(open, style) {
 					longest = max(longest, length(runs[i:], style))
 				}
 			}
@@ -194,9 +194,10 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 			}
 			closeTo(stay)
 		}
+		bare := s.split && r.Type == "text" && !r.Styles["code"] && strings.TrimSpace(r.Text) == "" // no style opens on spaces
 		var add []string
 		for _, s := range styleOrder {
-			if styles[s] && !slices.Contains(open, s) {
+			if styles[s] && !slices.Contains(open, s) && !bare {
 				add = append(add, s)
 			}
 		}
@@ -219,7 +220,7 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 		}
 		atStart := l.open && i == 0 || !l.cell && last() == '\n'
 		if s.esc {
-			text = escapeText(text, atStart, !l.cell, l.lead == "# ", s.letter, keep[i], marks[i])
+			text = escapeText(text, atStart, !l.cell, l.lead == "# " && i == len(runs)-1 && len(r.Styles) == 0, s.letter, keep[i], marks[i])
 		}
 		if s.url {
 			ends := plainURL.FindAllStringIndex(text, -1)
@@ -426,19 +427,29 @@ func ownRune(m string) (rune, bool) {
 // link's text, spaces and tabs at the ends of a line go, as Markdown drops
 // them, and so does a style on whitespace unless it is on both sides.
 func tidy(runs []model.InlineContent) []model.InlineContent {
-	runs = splitCode(runs)
+	runs = splitCode(runs, false)
 	trimLines(runs)
 	return bareSpaces(splitLinks(runs), false)
 }
 
-// splitCode ends each code span at a line break. The runs are copies.
-func splitCode(runs []model.InlineContent) []model.InlineContent {
+// isURL reports whether link r is only its own URL.
+func isURL(r model.InlineContent) bool {
+	t := plainText(r.Content)
+	return t != "" && (r.Href == t || r.Href == "http://"+t || r.Href == "mailto:"+t)
+}
+
+// splitCode ends each code span at a line break, and has the emoji of a
+// shortcode, which a body is stored with. The runs are copies.
+func splitCode(runs []model.InlineContent, link bool) []model.InlineContent {
 	var out []model.InlineContent
-	for _, r := range runs {
+	for _, r := range mergeText(runs) {
 		if r.Type == "link" {
-			r.Content = splitCode(r.Content)
+			r.Content = splitCode(r.Content, !isURL(r))
 			out = append(out, r)
 			continue
+		}
+		if !r.Styles["code"] {
+			r.Text = readEmoji(r.Text, link)
 		}
 		r.Styles = maps.Clone(r.Styles)
 		maps.DeleteFunc(r.Styles, func(_ string, on bool) bool { return !on })
