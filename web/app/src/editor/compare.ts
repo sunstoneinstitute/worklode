@@ -1,5 +1,4 @@
 import type { components } from "@/api/schema"
-import { TAKES_PARAGRAPH } from "./storable"
 
 export type EditorBlock = components["schemas"]["EditorBlock"]
 type Inline = components["schemas"]["InlineContent"]
@@ -87,16 +86,8 @@ function lines(blocks: EditorBlock[], depth = 0): Line[] {
   let number = 0
   for (const block of blocks) {
     const props = (block.props ?? {}) as Record<string, unknown>
-    let children = block.children ?? []
-    let content = block.content as Inline[] | { rows?: [] } | undefined
-    if (TAKES_PARAGRAPH.has(block.type ?? "") && !(Array.isArray(content) && inline(content))) {
-      // Its own line and its first paragraph are stored as one
-      const [first, ...rest] = children.slice(children.findIndex((b) => b.type !== "paragraph" || b.children?.length || inline((b.content ?? []) as Inline[])))
-      if (first?.type === "paragraph") {
-        content = first.content as Inline[]
-        children = [...(first.children ?? []), ...rest]
-      }
-    }
+    const children = block.children ?? []
+    const content = block.content as Inline[] | { rows?: [] } | undefined
     // The server leaves out the content of a block that has none
     const runs = Array.isArray(content) ? content : []
     const text = block.type === "codeBlock" ? runs.map((r) => r.text ?? "").join("") : content && !Array.isArray(content) ? cells(content) : inline(runs)

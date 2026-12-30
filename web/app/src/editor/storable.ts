@@ -1,6 +1,7 @@
-import { type EditorState, Plugin, PluginKey, Selection, TextSelection, type Transaction } from "prosemirror-state"
+import { type EditorState, Plugin, PluginKey, Selection, type Transaction } from "prosemirror-state"
 import { clearSelected, crossesCells } from "./cells"
 import { emoji } from "./emoji"
+import { dropHalves } from "./letters"
 
 // Keeps the document one that Markdown can store, after every transaction,
 // however the change came: typing, paste, drag, undo, a menu or an API call.
@@ -9,8 +10,6 @@ import { emoji } from "./emoji"
 // - Only list items and callouts hold other blocks. The children of any other
 //   block move out to follow it.
 // - A heading is one line: a line break in it becomes a space.
-// - A list item is not empty above a paragraph: Markdown has one form for the
-//   two, so the paragraph's text moves into it once the cursor is elsewhere.
 // - A table has a header row, no header column and no merged cells, and a cell
 //   holds one paragraph.
 // - A numbered item that does not start its list has no number of its own.
@@ -25,9 +24,6 @@ type Range = { from: number; to: number }
 const HOLDS_BLOCKS = new Set(["bulletListItem", "numberedListItem", "checkListItem", "callout"])
 /** Whether a block of this type may have children */
 export const holdsBlocks = (type: string) => HOLDS_BLOCKS.has(type)
-
-/** The blocks whose own line is stored as the first paragraph in them. A checkbox and a callout keep their own line. */
-export const TAKES_PARAGRAPH = new Set(["bulletListItem", "numberedListItem"])
 
 // The parser reads a body nested deeper than 32 (model.MaxBlockNesting) as
 // plain text. A quote or a code block in the last level counts too.
@@ -130,7 +126,10 @@ export function storable({ anchors }: { anchors: boolean }) {
         if (!t.getMeta("history$")) ranges = [...ranges, ...changedRanges(t)]
       }
       ranges = [...ranges, ...formerCode(trs, before.doc, state.doc)]
-      if (left && written.length) convertText(tr, written, false)
+      if (left && written.length) {
+        for (const r of written) dropHalves(tr, r.from, r.to)
+        convertText(tr, written, false)
+      }
       if (ranges.length) convertText(tr, ranges.map((r) => mapRange(tr, r)), true)
       fixBlocks(tr, anchors)
       if (!tr.docChanged) return
@@ -188,49 +187,6 @@ function changedRanges(tr: Transaction): Range[] {
 function fixBlocks(tr: Transaction, anchors: boolean) {
   const root = tr.doc.firstChild!
   if (!groupIsStorable(root, 0, anchors)) fixGroup(tr, 0, 0, anchors)
-  fillOwnLines(tr)
-}
-
-// A no-break space is text
-const hasText = (node: Node) => /[^ \t\n]/.test(node.textContent)
-
-/** The first block of a group that is stored: an empty paragraph isn't */
-function firstStored(group: Node): { node: Node | null; offset: number } {
-  let offset = 0
-  for (const node of group.children) {
-    const isEmpty = node.childCount === 1 && node.firstChild!.type.name === "paragraph" && !hasText(node)
-    if (!isEmpty) return { node, offset }
-    offset += node.nodeSize
-  }
-  return { node: null, offset }
-}
-
-function fillOwnLines(tr: Transaction) {
-  const { selection } = tr
-  const empty: number[] = []
-  tr.doc.descendants((node, pos) => {
-    if (node.isTextblock || node.type.name === "table") return false
-    if (node.type.name !== "blockContainer") return true
-    const [own, group] = node.children
-    if (!TAKES_PARAGRAPH.has(own.type.name) || !group || firstStored(group).node?.firstChild!.type.name !== "paragraph") return true
-    if (hasText(own) || selection.$from.parent === own || selection.$to.parent === own) return true
-    empty.push(pos + 1)
-    return true
-  })
-  for (const own of empty.reverse()) {
-    const start = own + tr.doc.nodeAt(own)!.nodeSize
-    const group = tr.doc.nodeAt(start)!
-    const { node, offset } = firstStored(group)
-    const [first, kids] = node!.children
-    const { anchor, head } = tr.selection
-    const at = start + 1 + offset
-    const text = at + 2
-    const inText = (pos: number) => pos >= text && pos <= text + first.content.size
-    if (group.childCount === 1 && !kids) tr.delete(start, start + group.nodeSize)
-    else tr.replaceWith(at, at + node!.nodeSize, kids?.content ?? [])
-    tr.replaceWith(own + 1, start - 1, first.content)
-    if (inText(anchor) && inText(head)) tr.setSelection(TextSelection.create(tr.doc, own + 1 + anchor - text, own + 1 + head - text))
-  }
 }
 
 // A group's children are containers: a block's content, then a group of its own children

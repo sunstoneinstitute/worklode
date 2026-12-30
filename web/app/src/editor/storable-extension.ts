@@ -1,6 +1,7 @@
 import { type BlockNoteEditor, createExtension } from "@blocknote/core"
 import { type EditorState, NodeSelection, Selection, type Transaction } from "prosemirror-state"
 import { clearSelected, copyAcrossCells, crossesCells } from "./cells"
+import { wholeLetters } from "./letters"
 import { insert } from "./paste"
 import { checkAll, holdsBlocks, storable } from "./storable"
 import { clicks, watchTyping } from "./typing"
@@ -114,7 +115,7 @@ const LINKED = /^(?:https?|ftp):\/\/|^www\.|@/i
 /** The body editor's own rules: storable.ts after every change, and keys and links that agree with it */
 export const bodyRules = createExtension(({ editor, options }: { editor: AnyEditor; options: { anchors: boolean } }) => ({
   key: "bodyRules",
-  prosemirrorPlugins: [storable(options), clicks],
+  prosemirrorPlugins: [storable(options), wholeLetters, clicks],
   keyboardShortcuts: {
     // Tab does nothing on a block that can't be nested, nor Shift+Tab on one
     // that isn't: neither may take the writer out of the editor in mid-text.

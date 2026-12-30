@@ -15,7 +15,6 @@ test.each<[string, EditorBlock[], EditorBlock[]]>([
   ["how the runs are cut", [p(t("ab", "bold"))], [p(t("a", "bold"), t("b", "bold"))]],
   ["code cut at a line break", [p(t("a\nb", "code"))], [p(t("a", "code"), t("\n"), t("b", "code"))]],
   ["an address that is a link to itself", [p(t("see https://x.io/a"))], [p(t("see "), { type: "link", href: "https://x.io/a", content: [t("https://x.io/a")] })]],
-  ["a list item's own line as its first paragraph", [block("bulletListItem", {}, [], [p(t("a"))])], [block("bulletListItem", {}, [t("a")])]],
   ["props that are not stored", [block("heading", { level: 2, isToggleable: false }, [t("a")])], [block("heading", { level: 2, anchor: "" }, [t("a")])]],
   ["a source block and what its Markdown reads back as", [block("source", { markdown: "a\n\nb" }), p(t("c"))], [p(t("a")), p(t("b")), p(t("c"))]],
 ])("%s are the same", (_name, shown, stored) => {
@@ -30,6 +29,7 @@ test.each<[string, EditorBlock[], EditorBlock[], string]>([
   ["an address", [p({ type: "link", href: "https://x.io/a", content: [t("a")] })], [p(t("a"))], "paragraph"],
   ["nesting", [block("bulletListItem", {}, [t("a")], [p(t("b"))])], [block("bulletListItem", {}, [t("a")]), p(t("b"))], "paragraph"],
   ["a heading's anchor", [block("heading", { level: 2, anchor: "a" }, [t("a")])], [block("heading", { level: 2, anchor: "" }, [t("a")])], "heading"],
+  ["a list item's own line", [block("bulletListItem", {}, [], [p(t("a"))])], [block("bulletListItem", {}, [t("a")])], "bulletListItem"],
   ["a callout's own line", [block("callout", { kind: "note" }, [], [p(t("a"))])], [block("callout", { kind: "note" }, [t("a")])], "callout"],
   ["the number an item shows", [item("a"), p(), item("b")], [item("a"), item("b")], "numberedListItem"],
   ["what follows a source block", [block("source", { markdown: "a" }), p(t("c"))], [p(t("a")), p(t("d"))], "source"],
