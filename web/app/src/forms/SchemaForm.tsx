@@ -87,8 +87,19 @@ export function SchemaForm({
   const dirty = draft.changed && !saved
   // Set while a save is in flight: state would lag behind a quick second Ctrl+S
   const inFlight = useRef(false)
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   // Counts edits, so a save can tell whether something was typed while it ran
   const edits = useRef(0)
+  const latest = useRef(values)
+  useEffect(() => {
+    latest.current = values
+  }, [values])
 
   const [showErrors, setShowErrors] = useState(false)
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({})
@@ -168,16 +179,27 @@ export function SchemaForm({
       setServerErrors({})
       setConflict(null)
       setProblem(result.problem)
-      if (result.problem || edits.current !== edit) {
-        // What was typed while the save ran is not in it, and what was stored
-        // differently is not either: both stay unsaved on top of the new record
-        const { updated_at, body_sha256 } = result.record ?? {}
-        if (updated_at) setBase(updated_at)
-        if (body_sha256) setSha(body_sha256)
-        const kept = result.problem ? Object.fromEntries(Object.entries(values).filter(([field]) => field !== bodyField)) : values
-        setInitial((current) => ({ ...current, ...kept }))
-        if (!result.problem) toast.success("Saved, except for what you typed while it was saving.")
-        return "stay"
+      // The record as it now is: what the next save and a kept draft build on
+      const { updated_at, body_sha256 } = result.record ?? {}
+      if (updated_at) setBase(updated_at)
+      if (body_sha256) setSha(body_sha256)
+      const unsaved = result.problem ? bodyField : heldBack ? bodyItem?.field : undefined
+      setInitial((current) => ({ ...current, ...Object.fromEntries(Object.entries(values).filter(([field]) => field !== unsaved)) }))
+      if (invalidates) await queryClient.invalidateQueries({ queryKey: invalidates })
+      if (result.problem) return "stay"
+      // Asked last, with nothing left to wait for: what was typed since the
+      // save was sent is not in it, so the form can't leave
+      if (edits.current !== edit) {
+        const missed = "Saved, except for what you typed while it was saving."
+        if (record) {
+          toast.success(missed)
+          return "stay"
+        }
+        // Saving a create form again would make a second record
+        draft.flush(latest.current)
+        toast.success(`${missed} That is kept as a draft.`)
+        guard.release()
+        return "saved"
       }
       if (!heldBack) {
         draft.clear()
@@ -185,7 +207,6 @@ export function SchemaForm({
         setSaved(true)
       }
       guard.release()
-      if (invalidates) await queryClient.invalidateQueries({ queryKey: invalidates })
       return "saved"
     } catch (error) {
       if (error instanceof HttpError && (error.status === 422 || error.status === 403) && error.fields) {
@@ -201,7 +222,10 @@ export function SchemaForm({
 
   async function submit(against?: string) {
     const outcome = await save(against)
-    if (outcome === "saved") onDone()
+    // Someone who has left the form meanwhile is not taken away from where they went
+    if (outcome === "saved") {
+      if (mounted.current) onDone()
+    }
     else if (outcome !== "stay") toast.error(`Couldn't save ${noun}: ${outcome.error}`)
   }
 
