@@ -198,6 +198,18 @@ func TestReviewShowDuringAPush(t *testing.T) {
 	if out, err = runLode(t, "review", "approve", id); err != nil || strings.Contains(out, "was not read here first") {
 		t.Errorf("approve after show = %q, %v", out, err)
 	}
+
+	// Without a gate a verdict covers no commits, and the review stays at the first.
+	if err := g.st.SetProjectSettings(t.Context(), "proj", map[string]json.RawMessage{"review_gate": json.RawMessage(`"off"`)}); err != nil {
+		t.Fatal(err)
+	}
+	g.push(b)
+	g.diff = func() model.ReviewDiff {
+		return model.ReviewDiff{Repo: "acme/widgets", Number: 7, HeadSHA: b, Diff: "+newest\n"}
+	}
+	if out, err = runLode(t, "review", "show", id); err != nil || !strings.Contains(out, "+newest") {
+		t.Errorf("show without a gate = %q, %v, want the diff", out, err)
+	}
 }
 
 // widgetsCheckout is a repository with a commit on branch side, and runs git in it.

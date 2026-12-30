@@ -333,8 +333,8 @@ func checkoutDiff(ctx context.Context, sha, into string) (string, error) {
 
 // printReviewDiff prints the change's diff after the threads. Where there is a
 // review gate that is the diff of every pull request at the commit a verdict
-// covers, else the one at the review's base_ref. It is an error when a diff is of
-// another commit than r says.
+// covers, and an error when one can only be read at another commit. Else it is the
+// one at the review's base_ref.
 func printReviewDiff(cmd *cobra.Command, c *cli.Client, r model.Review) error {
 	where := "the worktree of " + r.Task
 	if r.Task == "" {
@@ -352,8 +352,8 @@ func printReviewDiff(cmd *cobra.Command, c *cli.Client, r model.Review) error {
 }
 
 // printDiff prints the diff of h under title, from the checkout or else the API,
-// or says how to read it in where. The API reads the newest commit it knows, which is
-// an error when that is not h's.
+// or says how to read it in where. The API reads the newest commit it knows. When h
+// names a pull request and that is another commit, it is an error.
 func printDiff(cmd *cobra.Command, c *cli.Client, r model.Review, title, where string, h model.ReviewHead) error {
 	w := cmd.OutOrStdout()
 	diff, err := checkoutDiff(cmd.Context(), h.HeadSHA, h.BaseRef)
@@ -361,7 +361,7 @@ func printDiff(cmd *cobra.Command, c *cli.Client, r model.Review, title, where s
 		var d model.ReviewDiff
 		d, _, err = c.GetReviewDiff(cmd.Context(), r.ID, model.ReviewDiffParams{Repo: h.Repo, Number: h.Number})
 		diff = d.Diff
-		if err == nil && d.HeadSHA != h.HeadSHA {
+		if err == nil && h.Number != 0 && d.HeadSHA != h.HeadSHA {
 			return fmt.Errorf("%s: it moved from %s to %s while you read it: run `lode review show %d` again", title, h.HeadSHA, d.HeadSHA, r.ID)
 		}
 	}
