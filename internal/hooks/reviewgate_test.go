@@ -99,10 +99,11 @@ func TestLandingDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := 0
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	deliver := func(event, action, reason, sha string) {
 		t.Helper()
 		n++
-		object := map[string]any{"number": 42, "state": "open", "updated_at": "2026-12-01T10:00:00Z",
+		object := map[string]any{"number": 42, "state": "open", "updated_at": at,
 			"head": map[string]any{"ref": "WL-1-x", "sha": sha}, "base": map[string]any{"ref": "main"}}
 		if event == "merge_group" {
 			object = map[string]any{"head_sha": sha, "base_sha": prHeadSHA, "head_ref": "refs/heads/gh-readonly-queue/main/pr-42-" + prHeadSHA}
@@ -145,4 +146,22 @@ func TestLandingDropped(t *testing.T) {
 	deliver("pull_request", "auto_merge_enabled", "", prHeadSHA)
 	deliver("pull_request", "auto_merge_disabled", "", next)
 	want("disarmed by a push", false, "")
+	deliver("pull_request", "dequeued", "MERGE", prHeadSHA)
+	want("it merges", false, "")
+	deliver("pull_request", "dequeued", "ALREADY_MERGED", prHeadSHA)
+	want("it has merged", false, "")
+
+	// What happened before arrives late.
+	deliver("merge_group", "checks_requested", "", strings.Repeat("d", 40))
+	at = at.Add(time.Minute)
+	deliver("pull_request", "dequeued", "CI_FAILURE", prHeadSHA)
+	at = at.Add(-time.Minute)
+	deliver("pull_request", "enqueued", "", prHeadSHA)
+	want("a late enqueued", false, "CI_FAILURE")
+	at = at.Add(2 * time.Minute)
+	deliver("pull_request", "enqueued", "", prHeadSHA)
+	deliver("merge_group", "checks_requested", "", strings.Repeat("c", 40))
+	at = at.Add(-time.Minute)
+	deliver("pull_request", "dequeued", "CI_FAILURE", prHeadSHA)
+	want("a late dequeued", true, "")
 }

@@ -42,8 +42,9 @@ type gateLoopEnv struct {
 	reg *prometheus.Registry
 	now time.Time
 	prs map[int64]*gatePR
-	// queue gives main a merge queue.
-	queue bool
+	// queue gives main a merge queue, and merges has GitHub merge pull request 1
+	// when it is asked whether that is queued.
+	queue, merges bool
 	// fail answers a request by its method and last path element, or by the
 	// first field of its GraphQL, with a code instead of doing it. 200 does it and
 	// loses the answer. GraphQL has its errors in a 200, so 422 is one of those.
@@ -182,6 +183,9 @@ func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
 	case what == "dequeuePullRequest":
 		e.prs[1].queued = false
 	case what == "node":
+		if e.merges {
+			e.prs[1].queued, e.prs[1].closed = false, true
+		}
 		reply = map[string]any{"data": map[string]any{"node": map[string]any{"isInMergeQueue": e.prs[1].queued}}}
 	case strings.HasPrefix(p, "/pulls/"):
 		reply = object(n, pr)
@@ -653,6 +657,22 @@ func TestReviewLandingStopped(t *testing.T) {
 	}
 	sync("its checks run", nothing, 0, "It is in the merge queue")
 	sync("dropped then", func(pr *gatePR) { pr.queued = false }, 1, "It left the merge queue without merging")
+
+	// It merges after the sync listed it as open.
+	e.open(1, gateSHA("c"))
+	e.pass("before a verdict", "c pending")
+	e.decide(1, "approved")
+	e.pass("queued", "c success", "enqueuePullRequest")
+	e.now, e.merges = e.now.Add(reviewSyncEvery), true
+	if got, err := e.s.syncRepo(t.Context(), gateLoopRepo); err != nil || got != 1 {
+		t.Errorf("merged meanwhile: repaired %d, %v, want 1", got, err)
+	}
+	if asked, err := e.s.st.LandingAsked(t.Context(), gateLoopRepo, 1, gateSHA("c"), e.now); err != nil || asked.Dropped != "" {
+		t.Errorf("merged meanwhile: %+v, %v, want it not dropped", asked, err)
+	}
+	if pr, err := e.s.st.GetPR(t.Context(), gateLoopRepo, 1); err != nil || pr.State == "open" {
+		t.Errorf("merged meanwhile: %+v, %v, want it closed", pr, err)
+	}
 }
 
 // TestReviewLandingUnsure: an enqueue whose answer was lost stays one to take back,

@@ -81,7 +81,7 @@ func (s *server) syncRepo(ctx context.Context, repo string) (repaired int, err e
 			changed, err = s.syncPull(ctx, repo, pr)
 		}
 		if err == nil && !changed && pr.State == "open" {
-			changed, err = s.syncLanding(ctx, repo, pr, began)
+			changed, err = s.syncLanding(ctx, rc, repo, pr, began)
 		}
 		if changed {
 			repaired++
@@ -138,7 +138,7 @@ func (s *server) syncPull(ctx context.Context, repo string, live *githubauth.PRF
 // syncLanding is syncPull for what became of a landing: whether open pull request
 // live, read after began, still waits for GitHub to merge it. It asks about the merge
 // queue only for one that should be in it.
-func (s *server) syncLanding(ctx context.Context, repo string, live *githubauth.PRFacts, began time.Time) (changed bool, err error) {
+func (s *server) syncLanding(ctx context.Context, rc *githubauth.RepoClient, repo string, live *githubauth.PRFacts, began time.Time) (changed bool, err error) {
 	asked, err := s.st.LandingAsked(ctx, repo, live.Number, live.HeadSHA(), began)
 	if err != nil {
 		return false, err
@@ -156,11 +156,22 @@ func (s *server) syncLanding(ctx context.Context, repo string, live *githubauth.
 			return false, err
 		case queued && asked.Dropped != "":
 			action = "enqueued"
-		case queued:
+		case queued, asked.Dropped != "" && !asked.Queued:
+			return false, nil
 		case !asked.Queued && asked.Dropped == "" && asked.Op == "auto_merge":
 			action = "auto_merge_disabled"
-		case asked.Queued, asked.Dropped == "":
+		default:
 			action = "dequeued"
+		}
+		if !queued {
+			// It may have left the queue because it merged since it was listed.
+			s.observeGitHubCall("review_pull")
+			if live, err = rc.PR(ctx, live.Number); err != nil {
+				return false, err
+			}
+			if changed, err := s.syncPull(ctx, repo, live); changed || err != nil || live.State != "open" || live.AutoMergeArmed() {
+				return changed, err
+			}
 		}
 	}
 	if action == "" {

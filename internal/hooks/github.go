@@ -361,7 +361,7 @@ func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action strin
 		mergedAt = gh.MergedAt
 	}
 
-	pr, _, err := store.UpsertPR(tx, store.PullRequest{
+	pr, fresh, err := store.UpsertPR(tx, store.PullRequest{
 		Repo:      repo,
 		Number:    gh.Number,
 		Title:     gh.Title,
@@ -384,23 +384,17 @@ func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action strin
 	// A closed PR is out of the merge queue either way (merged or not,
 	// correlated to a task or not), so this clears unconditionally rather
 	// than living inside the merged/task-correlated branch below.
-	if action == "closed" || action == "dequeued" {
+	if action == "closed" || action == "dequeued" && fresh {
 		if err := store.SetPRQueued(tx, repo, gh.Number, nil); err != nil {
 			return err
 		}
 	}
-	// What becomes of a landing Worklode asked for (WL-REQ-1777).
-	var landing error
-	switch action {
-	case "auto_merge_disabled":
-		landing = store.DropLanding(tx, repo, gh.Number, gh.Head.SHA, store.LandingDisarmed)
-	case "dequeued":
-		landing = store.DropLanding(tx, repo, gh.Number, gh.Head.SHA, cmp.Or(p.Reason, "UNKNOWN_REMOVAL_REASON"))
-	case "auto_merge_enabled", "enqueued":
-		landing = store.DropLanding(tx, repo, gh.Number, gh.Head.SHA, "")
-	}
-	if landing != nil {
-		return landing
+	// What becomes of a landing Worklode asked for (WL-REQ-1777). A delivery older
+	// than one that came before says nothing about now.
+	if dropped, says := landingDropped(action, p.Reason); says && fresh {
+		if err := store.DropLanding(tx, repo, gh.Number, gh.Head.SHA, dropped); err != nil {
+			return err
+		}
 	}
 
 	if pr.TaskID == nil {
@@ -514,6 +508,21 @@ var mergeGroupHeadRef = regexp.MustCompile(`/pr-(\d+)-[0-9a-f]+$`)
 // no-op, not a delivery failure — a correlation must never fail the
 // delivery. The task the PR carries is recorded on the event, as
 // applyPullRequest does.
+// landingDropped is why GitHub no longer lands a pull request after action, "" when
+// it does. says is false for an action that is not about that. A pull request that
+// leaves the merge queue because it merged was not dropped.
+func landingDropped(action, reason string) (dropped string, says bool) {
+	switch action {
+	case "auto_merge_disabled":
+		return store.LandingDisarmed, true
+	case "auto_merge_enabled", "enqueued":
+		return "", true
+	case "dequeued":
+		return cmp.Or(reason, "UNKNOWN_REMOVAL_REASON"), reason != "MERGE" && reason != "ALREADY_MERGED"
+	}
+	return "", false
+}
+
 func (a *applier) applyMergeGroup(tx *sql.Tx, eventID int64, repo, action string, body []byte) error {
 	var p struct {
 		MergeGroup struct {
