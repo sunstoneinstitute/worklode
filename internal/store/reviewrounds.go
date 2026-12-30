@@ -78,7 +78,7 @@ func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.Rev
 	rostered := slices.Contains(roster, by.Actor)
 	var change *GateChange
 	var selfReview bool
-	if rev.Subject == "change" {
+	if rev.IsChange() {
 		if change, err = openChange(ctx, tx, reviewID); err != nil {
 			return nil, err
 		}

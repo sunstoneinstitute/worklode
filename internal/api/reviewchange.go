@@ -85,10 +85,10 @@ func (s *server) readChange(w http.ResponseWriter, r *http.Request, op string, w
 		s.mapStoreErr(w, err)
 		return
 	}
-	if !allowTaskSubject(w, r, rev.Subject == "change", permTaskRead) {
+	if !allowTaskSubject(w, r, rev.IsChange(), permTaskRead) {
 		return
 	}
-	if rev.Subject != "change" {
+	if !rev.IsChange() {
 		writeErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("review %d is of a %s, not of a change", id, rev.Subject))
 		return
 	}

@@ -301,7 +301,7 @@ func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) er
 // and returns the changes by review id.
 func fillGates(ctx context.Context, db rowsQueryer, reviews []*model.Review) (map[int64]*GateChange, error) {
 	open := slices.DeleteFunc(slices.Clone(reviews), func(r *model.Review) bool {
-		return r.Subject != "change" || r.State == "closed"
+		return !r.IsChange() || r.State == "closed"
 	})
 	changes, err := gateOfReviews(ctx, db, open)
 	if err != nil {
@@ -332,7 +332,7 @@ func openChange(ctx context.Context, db rowsQueryer, id int64) (*GateChange, err
 	if err != nil {
 		return nil, err
 	}
-	if r.Subject != "change" {
+	if !r.IsChange() {
 		return nil, fmt.Errorf("review %d is of a %s, not of a change: %w", id, r.Subject, ErrInvalidInput)
 	}
 	if r.State == "closed" {

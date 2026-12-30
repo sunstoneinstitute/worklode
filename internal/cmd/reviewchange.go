@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -21,7 +23,7 @@ import (
 )
 
 // The change arm of `lode review` (WL-REQ-1775, WL-REQ-1326): reviews of a
-// task's change, whose threads anchor to lines of the branch. The git reads use
+// change, whose threads anchor to lines of the branch. The git reads use
 // the checkout, and fall back to the API, which reads the pull request's
 // repository on GitHub.
 
@@ -171,7 +173,7 @@ func commentOnChange(cmd *cobra.Command, c *cli.Client, r model.Review, anchor, 
 func submitChange(cmd *cobra.Command, c *cli.Client, r model.Review) error {
 	root, err := worktreeRoot(cmd.Context())
 	if err != nil {
-		return fmt.Errorf("%w: submit a change review from the task's worktree", err)
+		return fmt.Errorf("%w: submit a change review from the change's worktree", err)
 	}
 	head, err := gitexec.Text(root, "rev-parse", "HEAD")
 	if err != nil {
@@ -222,48 +224,131 @@ func submitChange(cmd *cobra.Command, c *cli.Client, r model.Review) error {
 	return nil
 }
 
-// reviewDiff is the raw `git diff <merge-base>..<base_ref>` of a change
-// review, read in the working directory's checkout (WL-REQ-1326). The merge
-// base is against the default branch.
-func reviewDiff(ctx context.Context, r model.Review) (string, error) {
+// gated reports whether a verdict on r must name the commits it covers: it is a
+// change with an open pull request in a project with a review gate.
+func gated(r model.Review) bool {
+	return r.Gate != nil && r.Gate.Mode != review.GateOff && len(r.Pulls) > 0
+}
+
+// recordHeads remembers the commits r was just shown with, for the verdict that
+// follows. A run under WithClient has no machine to remember them on.
+func recordHeads(cmd *cobra.Command, c *cli.Client, r model.Review) {
+	if _, ok := inProcessFrom(cmd); ok {
+		return
+	}
+	if err := c.RecordReviewHeads(r, time.Now()); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "could not remember the commits of review %d: %v\n", r.ID, err)
+	}
+}
+
+// seenHeads are the commits review id was last shown with here, nil when it was
+// not.
+func seenHeads(cmd *cobra.Command, c *cli.Client, id int64) []model.ReviewHead {
+	if _, ok := inProcessFrom(cmd); ok {
+		return nil
+	}
+	return c.SeenReviewHeads(id)
+}
+
+// verdictHeads are the commits a verdict on r covers (WL-REQ-1777), nil where
+// there is no review gate. seen are the ones its author read, nil when that is
+// not known. A verdict never covers a commit that came after them.
+func verdictHeads(r model.Review, seen []model.ReviewHead) ([]model.ReviewHead, error) {
+	if !gated(r) {
+		return nil, nil
+	}
+	for _, p := range r.Pulls {
+		if p.HeadSHA == "" || p.BaseRef == "" {
+			return nil, fmt.Errorf("the commit of %s#%d is not known to Worklode yet: try again in a few minutes", p.Repo, p.Number)
+		}
+	}
+	if seen != nil {
+		if moved := cli.HeadsMoved(r, seen); moved != "" {
+			return nil, fmt.Errorf("review %d changed since you read it: %s. Read it again with `lode review show %d`, then decide", r.ID, moved, r.ID)
+		}
+	}
+	return cli.PullHeads(r), nil
+}
+
+// checkoutHead refuses a checkout at root that is at none of the commits a
+// verdict on r covers: crit shows the checkout, not the pull request.
+func checkoutHead(root string, r model.Review) error {
+	if len(r.Pulls) == 0 {
+		return nil
+	}
+	head, err := gitexec.Text(root, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	var want []string
+	for _, p := range r.Pulls {
+		if p.HeadSHA == head {
+			return nil
+		}
+		want = append(want, fmt.Sprintf("%s#%d is at %s", p.Repo, p.Number, p.HeadSHA))
+	}
+	return fmt.Errorf("%s is at %s, and %s: check that commit out and re-run", root, head, strings.Join(want, ", "))
+}
+
+// checkoutDiff is the raw `git diff <merge-base>..<sha>` of a change, read in the
+// working directory's checkout (WL-REQ-1326). The merge base is against branch
+// into, or the default branch when into is "".
+func checkoutDiff(ctx context.Context, sha, into string) (string, error) {
 	root, err := worktreeRoot(ctx)
 	if err != nil {
 		return "", err
 	}
-	trunk := ""
-	if b, err := worktree.DefaultBranch(root); err == nil {
-		trunk = "origin/" + b
-	}
-	for _, cand := range []string{trunk, "main", "master"} {
-		if cand == "" {
-			continue
+	cands := []string{"origin/" + into, into}
+	if into == "" {
+		cands = []string{"main", "master"}
+		if b, err := worktree.DefaultBranch(root); err == nil {
+			cands = append([]string{"origin/" + b}, cands...)
 		}
-		base, err := gitexec.Text(root, "merge-base", cand, r.BaseRef)
+	}
+	for _, cand := range cands {
+		base, err := gitexec.Text(root, "merge-base", cand, sha)
 		if err != nil {
 			continue
 		}
-		out, err := gitexec.Bytes(root, "diff", base+".."+r.BaseRef)
+		out, err := gitexec.Bytes(root, "diff", base+".."+sha)
 		return string(out), err
 	}
-	return "", fmt.Errorf("no merge base of %s with the default branch here", r.BaseRef)
+	return "", fmt.Errorf("no merge base of %s with %s here", sha, cmp.Or(into, "the default branch"))
 }
 
-// printReviewDiff prints the diff after the threads, from the checkout or else
-// the API, or says where it is.
+// printReviewDiff prints the change's diff after the threads. Where there is a
+// review gate that is the diff of every pull request at the commit a verdict
+// covers, else the one at the review's base_ref.
 func printReviewDiff(cmd *cobra.Command, c *cli.Client, r model.Review) {
+	where := "the worktree of " + r.Task
+	if r.Task == "" {
+		where = "a checkout of " + r.PRRepo
+	}
+	if !gated(r) {
+		printDiff(cmd, c, r, "diff", where, model.ReviewHead{HeadSHA: r.BaseRef})
+		return
+	}
+	for _, p := range r.Pulls {
+		printDiff(cmd, c, r, fmt.Sprintf("diff of %s#%d", p.Repo, p.Number), "a checkout of "+p.Repo, p.ReviewHead)
+	}
+}
+
+// printDiff prints the diff of h under title, from the checkout or else the API,
+// or says how to read it in where.
+func printDiff(cmd *cobra.Command, c *cli.Client, r model.Review, title, where string, h model.ReviewHead) {
 	w := cmd.OutOrStdout()
-	diff, err := reviewDiff(cmd.Context(), r)
+	diff, err := checkoutDiff(cmd.Context(), h.HeadSHA, h.BaseRef)
 	if err != nil {
 		var d model.ReviewDiff
-		d, _, err = c.GetReviewDiff(cmd.Context(), r.ID)
+		d, _, err = c.GetReviewDiff(cmd.Context(), r.ID, model.ReviewDiffParams{Repo: h.Repo, Number: h.Number})
 		diff = d.Diff
 	}
 	if err != nil {
-		fmt.Fprintf(w, "\ndiff: not available here (%v). In the worktree of %s run: git diff $(git merge-base origin/HEAD %s)..%s\n",
-			err, r.Task, r.BaseRef, r.BaseRef)
+		fmt.Fprintf(w, "\n%s: not available here (%v). In %s run: git diff $(git merge-base origin/%s %s)..%s\n",
+			title, err, where, cmp.Or(h.BaseRef, "HEAD"), h.HeadSHA, h.HeadSHA)
 		return
 	}
-	fmt.Fprintf(w, "\ndiff:\n%s", diff)
+	fmt.Fprintf(w, "\n%s:\n%s", title, diff)
 }
 
 // proposeGuide is `lode review set guide`: the author's proposal for the
@@ -293,8 +378,8 @@ func proposeGuide(cmd *cobra.Command, idArg, file, overview string) error {
 			return fmt.Errorf("%s: want a JSON array of guide files: %w", file, err)
 		}
 	}
-	if r.Task != "" {
-		if p.Diff, err = reviewDiff(cmd.Context(), r); err != nil {
+	if r.IsChange() {
+		if p.Diff, err = checkoutDiff(cmd.Context(), r.BaseRef, ""); err != nil {
 			return fmt.Errorf("the proposal carries the change's diff: %w", err)
 		}
 	}

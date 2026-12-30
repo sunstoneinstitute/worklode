@@ -65,6 +65,7 @@ var allowed = map[string]string{
 	"cli.keyEntry":    "internal/cli/remotecache.go — on-disk remote cache",
 	"cli.serverCache": "internal/cli/remotecache.go — on-disk remote cache",
 	"cli.remoteCache": "internal/cli/remotecache.go — on-disk remote cache",
+	"cli.seenHeads":   "internal/cli/reviewheads.go — on-disk record of the commits a review was shown at",
 }
 
 // bodyArg names the functions that hand a Go value to an HTTP body, and which

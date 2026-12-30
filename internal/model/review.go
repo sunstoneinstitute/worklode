@@ -3,7 +3,7 @@ package model
 import "time"
 
 // Review is one review of a subject (WL-REQ-1322): a document, a rule or a
-// task, with its reviewer roster, threads and rounds. Reviewers is the
+// change, with its reviewer roster, threads and rounds. Reviewers is the
 // roster State is derived against.
 type Review struct {
 	ID      int64  `json:"id"`
@@ -35,6 +35,10 @@ type Review struct {
 	Pulls []ReviewPull `json:"pulls,omitempty"`
 	Gate  *ReviewGate  `json:"gate,omitempty"`
 }
+
+// IsChange reports whether the review is of a change: a task's pull requests, or
+// one pull request with no task, where Task is empty.
+func (r Review) IsChange() bool { return r.Subject == "change" }
 
 // ReviewHead is one pull request at the exact commit and base branch a verdict
 // was cast on. A push, a force-push or a new base branch makes it outdated.

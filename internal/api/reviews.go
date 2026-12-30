@@ -137,7 +137,7 @@ func (s *server) getReview(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	if !allowTaskSubject(w, r, rev.Subject == "change", permTaskRead) {
+	if !allowTaskSubject(w, r, rev.IsChange(), permTaskRead) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rev)
@@ -393,7 +393,7 @@ func (s *server) submitRound(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if rev.Subject == "change" {
+	if rev.IsChange() {
 		s.kickReviewGate()
 	}
 	s.reviewMetrics.Round(rev.Subject, req.Client)
@@ -428,6 +428,8 @@ func (s *server) classifyIntents(r *http.Request, reviewID int64, threads []mode
 			if t, err := s.st.GetTask(r.Context(), rev.Task); err == nil {
 				subject.Title = string(t.Title)
 			}
+		case len(rev.Pulls) == 1:
+			subject.Title = rev.Pulls[0].Title
 		}
 	}
 	state, questions := review.IntentQuestions(subject, threads)
@@ -466,7 +468,7 @@ func (s *server) getRound(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	if !allowTaskSubject(w, r, rev.Subject == "change", permTaskRead) {
+	if !allowTaskSubject(w, r, rev.IsChange(), permTaskRead) {
 		return
 	}
 	for _, rd := range rev.Rounds {

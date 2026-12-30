@@ -204,7 +204,7 @@ func openTaskReview(tx *sql.Tx, now time.Time, in model.OpenReviewInput, actorID
 // what a route needs to decide the task half of its permission.
 func (s *Store) IsChangeReview(ctx context.Context, id int64) (bool, error) {
 	r, err := reviewRow(ctx, s.db, id)
-	return err == nil && r.Subject == "change", err
+	return err == nil && r.IsChange(), err
 }
 
 // ReviewForTask returns the open review over taskID, or ErrNotFound.
@@ -320,7 +320,7 @@ func scanReviewRow(row rowScanner) (*model.Review, error) {
 func reviewRoster(ctx context.Context, db rowsQueryer, r *model.Review) ([]string, error) {
 	q := `SELECT actor_id FROM doc_reviewers WHERE doc_id = $1 ORDER BY assigned_at, actor_id`
 	var arg any = r.Doc
-	if r.Subject == "change" {
+	if r.IsChange() {
 		q = `SELECT actor_id FROM task_reviewers WHERE task_id = $1 ORDER BY assigned_at, actor_id`
 		arg = r.Task
 	}

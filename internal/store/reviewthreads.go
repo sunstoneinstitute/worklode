@@ -45,7 +45,7 @@ func OpenThread(tx *sql.Tx, now time.Time, reviewID int64, in model.OpenThreadIn
 			return nil, err
 		}
 	}
-	if rev != nil && rev.Subject == "change" {
+	if rev != nil && rev.IsChange() {
 		return openChangeThread(tx, now, rev, in, body, actorID, taskID, sessionID, eventID)
 	}
 	if (a.Doc == 0) == (a.Rule == 0) {
