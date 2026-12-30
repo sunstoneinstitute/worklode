@@ -174,19 +174,19 @@ func EventStreamRow(w io.Writer, e model.Event) {
 // workflow what happened: that id says nothing a reader could use, and --json
 // has it.
 func eventIdentity(e model.Event) string {
-	if e.Type != "wl:AutomationFired" && e.Type != "project.workflows_set" {
-		return e.ExternalID
+	switch e.Type {
+	case "wl:AutomationFired":
+		var p model.AutomatedMove
+		if json.Unmarshal(e.Payload, &p) == nil {
+			return fmt.Sprintf("%s: %s -> %s, by automation %q", p.Task, p.From, p.To, p.Automation)
+		}
+	case "project.workflows_set":
+		var p model.ProjectWorkflowsSet
+		if json.Unmarshal(e.Payload, &p) == nil {
+			return fmt.Sprintf("workflow of project %s, by %s", p.Project, dash(p.Actor))
+		}
 	}
-	var payload map[string]any
-	if json.Unmarshal(e.Payload, &payload) != nil {
-		return e.ExternalID
-	}
-	str := func(key string) string { v, _ := payload[key].(string); return dash(v) }
-	if e.Type == "project.workflows_set" {
-		return fmt.Sprintf("workflow of project %s, by %s", str("project"), str("actor"))
-	}
-	return fmt.Sprintf("%s: %s -> %s, by automation %q",
-		str("task"), str("wl:fromState"), str("wl:toState"), str("wl:automationName"))
+	return e.ExternalID
 }
 
 // EventSubscriberTable prints one row per subscriber: name, offsets, lag,

@@ -146,14 +146,15 @@ func (s *server) automationPass(ctx context.Context, ev store.Event) (string, er
 	}
 
 	var list []model.Automation
+	var changed bool
 	var facts automations.Facts
 	if err := retryStore(ctx, func() (err error) {
-		list, facts, err = s.st.AutomationFacts(ctx, in.Task, ev.ID)
+		list, changed, facts, err = s.st.AutomationFacts(ctx, in.Task, ev.ID)
 		return err
 	}); err != nil {
 		return "", err
 	}
-	if len(list) == 0 {
+	if len(list) == 0 && !changed {
 		return automations.PassSkipped, nil
 	}
 
@@ -196,6 +197,11 @@ func (s *server) automationPass(ctx context.Context, ev store.Event) (string, er
 		if target != "" {
 			return s.fireAutomation(ctx, ev, in, step.Automation, target)
 		}
+	}
+	if changed {
+		// The next in the list might have matched, but it is not the one that
+		// stood there when the task moved.
+		return automations.PassStale, nil
 	}
 	return automations.PassNoMatch, nil
 }

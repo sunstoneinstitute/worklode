@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -20,11 +21,18 @@ func latestTransitioned(t *testing.T, s *Store, taskID string) Event {
 	return ev
 }
 
-// automate gives the project a single automation from one state to another.
+// automate gives the project a single automation from one state to another, as
+// if it had been there all along: no event says when it was written.
 func automate(t *testing.T, s *Store, from, to string) model.Automation {
 	t.Helper()
 	a := model.Automation{Name: "a", On: model.AutomationTrigger{To: from}, Then: model.AutomationThen{To: to}}
-	setWorkflows(t, s, "horndb", model.ProjectWorkflows{Default: workflow.DefaultName, Automations: []model.Automation{a}})
+	raw, err := json.Marshal(model.ProjectWorkflows{Default: workflow.DefaultName, Automations: []model.Automation{a}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE projects SET workflows = $1 WHERE id = 'horndb'`, raw); err != nil {
+		t.Fatal(err)
+	}
 	return a
 }
 
@@ -218,30 +226,36 @@ func TestMoveByAutomationLeaseAsByHand(t *testing.T) {
 	}
 }
 
-// TestMoveByAutomationNotInForce: an automation the pass read and somebody then
-// removed or edited does not act. Another one changing does not matter.
+// TestMoveByAutomationNotInForce: an automation the pass read does not act once
+// it, or one before it, has been removed or edited. One written since does not
+// matter.
 func TestMoveByAutomationNotInForce(t *testing.T) {
 	t.Parallel()
-	edited := func(a model.Automation) model.Automation { a.Prompt = "Only on Fridays."; return a }
+	auto := func(name, prompt string) model.Automation {
+		return model.Automation{Name: name, On: model.AutomationTrigger{To: "merged"}, Prompt: prompt, Then: model.AutomationThen{To: "released"}}
+	}
+	first, a, last := auto("first", "Is it Friday?"), auto("a", ""), auto("last", "")
 	for name, tc := range map[string]struct {
-		now  func(model.Automation) []model.Automation
+		now  []model.Automation
 		want error
 	}{
-		"removed": {func(model.Automation) []model.Automation { return nil }, ErrAutomationChanged},
-		"edited":  {func(a model.Automation) []model.Automation { return []model.Automation{edited(a)} }, ErrAutomationChanged},
-		"another in front": {func(a model.Automation) []model.Automation {
-			b := edited(a)
-			b.Name = "b"
-			return []model.Automation{b, a}
-		}, nil},
+		"removed":               {[]model.Automation{first, last}, ErrAutomationChanged},
+		"edited":                {[]model.Automation{first, auto("a", "Is it done?"), last}, ErrAutomationChanged},
+		"the one before edited": {[]model.Automation{auto("first", "Is it Monday?"), a, last}, ErrAutomationChanged},
+		"nothing left":          {nil, ErrAutomationChanged},
+		"the one after edited":  {[]model.Automation{first, a, auto("last", "Is it done?")}, nil},
+		"another in front":      {[]model.Automation{auto("new", ""), first, a, last}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s := openTaskStore(t)
+			set := func(list []model.Automation) {
+				setWorkflows(t, s, "horndb", model.ProjectWorkflows{Default: workflow.DefaultName, Automations: list})
+			}
+			set([]model.Automation{first, a, last})
 			task := createTask(t, s, taskTestNow, defaultTaskInput())
 			walkTo(t, s, task.ID, "merged")
-			a := automate(t, s, "merged", "released")
-			setWorkflows(t, s, "horndb", model.ProjectWorkflows{Default: workflow.DefaultName, Automations: tc.now(a)})
+			set(tc.now)
 			if err := moveBy(t, s, latestTransitioned(t, s, task.ID), a, task.ID); !errors.Is(err, tc.want) {
 				t.Errorf("err = %v, want %v", err, tc.want)
 			}
@@ -253,6 +267,42 @@ func TestMoveByAutomationNotInForce(t *testing.T) {
 				t.Errorf("task is %s, want %s", got, want)
 			}
 		})
+	}
+}
+
+// TestUnchangedSince: the list ends where it stopped being what it was.
+func TestUnchangedSince(t *testing.T) {
+	t.Parallel()
+	named := func(names string) (list []model.Automation) {
+		for _, n := range strings.Fields(names) {
+			name, prompt, _ := strings.Cut(n, "/")
+			list = append(list, model.Automation{Name: name, Prompt: prompt})
+		}
+		return list
+	}
+	for _, tc := range []struct {
+		then, now, want string
+		changed         bool
+	}{
+		{"a b c", "a b c", "a b c", false},
+		{"a b c", "x a y b c z", "a b c", false},
+		{"a b c", "a/edited b c", "", true},
+		{"a b c", "a b/edited c", "a", true},
+		{"a b c", "a c", "a", true},
+		{"a b c", "a b", "a b", true},
+		{"a b c", "b a c", "", true},
+		{"a b c", "a c b", "a", true},
+		{"a b c", "", "", true},
+		{"", "a", "", false},
+	} {
+		got, changed := unchangedSince(named(tc.then), named(tc.now))
+		var names []string
+		for _, a := range got {
+			names = append(names, a.Name)
+		}
+		if strings.Join(names, " ") != tc.want || changed != tc.changed {
+			t.Errorf("%q, now %q: %q %v, want %q %v", tc.then, tc.now, names, changed, tc.want, tc.changed)
+		}
 	}
 }
 
@@ -286,7 +336,7 @@ func TestAutomationFacts(t *testing.T) {
 	walkTo(t, s, task.ID, "merged")
 	early := latestTransitioned(t, s, task.ID).ID
 
-	list, _, err := s.AutomationFacts(t.Context(), task.ID, early)
+	list, _, _, err := s.AutomationFacts(t.Context(), task.ID, early)
 	if err != nil || len(list) != 0 {
 		t.Fatalf("no workflows chosen: %v, %v", list, err)
 	}
@@ -296,7 +346,7 @@ func TestAutomationFacts(t *testing.T) {
 	}
 	names := func(event int64) string {
 		t.Helper()
-		list, _, err := s.AutomationFacts(t.Context(), task.ID, event)
+		list, _, _, err := s.AutomationFacts(t.Context(), task.ID, event)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -327,7 +377,7 @@ func TestAutomationFacts(t *testing.T) {
 		t.Errorf("an event after both sees %q, want c b a", got)
 	}
 
-	_, f, err := s.AutomationFacts(t.Context(), task.ID, middle)
+	_, _, f, err := s.AutomationFacts(t.Context(), task.ID, middle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +390,7 @@ func TestAutomationFacts(t *testing.T) {
 	if err := setTaskWorkflow(t, s, task.ID, workflow.DefaultName); err != nil {
 		t.Fatal(err)
 	}
-	if _, f, _ = s.AutomationFacts(t.Context(), task.ID, middle); f.Workflow != workflow.DefaultName {
+	if _, _, f, _ = s.AutomationFacts(t.Context(), task.ID, middle); f.Workflow != workflow.DefaultName {
 		t.Errorf("workflow = %q, want the task's own", f.Workflow)
 	}
 
@@ -348,7 +398,7 @@ func TestAutomationFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{task.ID, "HDB-999"} {
-		if list, _, err := s.AutomationFacts(t.Context(), id, middle); err != nil || len(list) != 0 {
+		if list, _, _, err := s.AutomationFacts(t.Context(), id, middle); err != nil || len(list) != 0 {
 			t.Errorf("task %s deleted or missing: %v, %v", id, list, err)
 		}
 	}

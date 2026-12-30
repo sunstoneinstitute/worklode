@@ -181,3 +181,12 @@ func (a EventAttribution) AttributedTo(project, task string) bool {
 	}
 	return false
 }
+
+// AutomatedMove is the part of a wl:AutomationFired event's payload that tells
+// a reader what happened: which automation moved which task, and where.
+type AutomatedMove struct {
+	Automation string `json:"wl:automationName"`
+	Task       string `json:"task"`
+	From       string `json:"wl:fromState"`
+	To         string `json:"wl:toState"`
+}

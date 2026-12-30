@@ -13,8 +13,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
-
-	"github.com/sunstoneinstitute/worklode/internal/automations"
 )
 
 const (
@@ -250,26 +248,5 @@ func TestCompleteUnconfigured(t *testing.T) {
 	wantCalls(t, c.Metrics, 0, map[string]float64{CallUnconfigured: 1})
 	if _, err := (&Client{}).Complete(t.Context(), prompt, 64); !errors.Is(err, ErrUnconfigured) {
 		t.Fatalf("no metrics: err = %v, want ErrUnconfigured", err)
-	}
-}
-
-// The evaluator names the outcome of an answer without importing this package,
-// so the two spellings are pinned here.
-func TestAnswerOutcomesAreCallOutcomes(t *testing.T) {
-	one := automations.Ask{Answer: automations.AnswerMatch, Targets: []string{"a"}}
-	two := automations.Ask{Answer: automations.AnswerChoice, Targets: []string{"a", "b"}}
-	for _, tc := range []struct {
-		ask       automations.Ask
-		raw, want string
-	}{
-		{one, `{"match": true}`, CallMatch},
-		{one, `{"match": false}`, CallNoMatch},
-		{two, `{"choice": 1}`, CallChoice},
-		{two, `{"choice": null}`, CallNoChoice},
-		{two, `released`, CallUnparseable},
-	} {
-		if _, got := tc.ask.Resolve(tc.raw); got != tc.want {
-			t.Errorf("Resolve(%s) outcome = %q, want %q", tc.raw, got, tc.want)
-		}
 	}
 }

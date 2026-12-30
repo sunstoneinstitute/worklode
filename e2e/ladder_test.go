@@ -414,7 +414,7 @@ func TestEscalationLadder(t *testing.T) {
 			patched.Patch.UnexecutedCoveringPlans, planTwo.ID)
 	}
 
-	pollDocLifecycleCaughtUp(t, ctx, admin, "after the amendment")
+	waitForSubscriber(t, ctx, admin, docLifecycleSubscriberName, "ladder")
 	staleDoc, _, err := admin.GetDoc(ctx, planTwo.ID)
 	if err != nil {
 		t.Fatalf("get plan two: %v", err)

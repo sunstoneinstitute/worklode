@@ -69,26 +69,11 @@ func newAutomationStack(t *testing.T, llmURL string) (*cli.Client, string) {
 	return admin, srv.URL
 }
 
-// automationsCaughtUp waits until the subscriber has handled every event the
-// log shows, which is what makes "nothing happened" a finding.
+// automationsCaughtUp waits until the subscriber has handled everything that
+// happened before the call, which is what makes "nothing happened" a finding.
 func automationsCaughtUp(t *testing.T, c *cli.Client) {
 	t.Helper()
-	var last model.EventSubscriberStatus
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		resp, _, err := c.EventSubscribers(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, sub := range resp.Subscribers {
-			if sub.Name == automationsSubscriberName {
-				last = sub
-			}
-		}
-		if last.Name != "" && last.Lag == 0 {
-			return
-		}
-	}
-	t.Fatalf("subscriber never caught up: %+v", last)
+	waitForSubscriber(t, t.Context(), c, automationsSubscriberName, "demo")
 }
 
 func waitForTaskState(t *testing.T, c *cli.Client, id, want string) {

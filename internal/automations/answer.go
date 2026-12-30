@@ -4,6 +4,8 @@ import (
 	"errors"
 	"regexp"
 	"strconv"
+
+	"github.com/sunstoneinstitute/worklode/internal/llm"
 )
 
 // AnswerKind is the form of answer an Ask accepts (WL-REQ-1622).
@@ -79,14 +81,14 @@ func (a Ask) Resolve(raw string) (target, outcome string) {
 	ans, err := ParseAnswer(a.Answer, len(a.Targets), raw)
 	switch {
 	case err != nil || ans.Fires && ans.Index >= len(a.Targets):
-		return "", "unparseable"
+		return "", llm.CallUnparseable
 	case a.Answer == AnswerMatch && ans.Fires:
-		return a.Targets[0], "match"
+		return a.Targets[0], llm.CallMatch
 	case a.Answer == AnswerMatch:
-		return "", "no_match"
+		return "", llm.CallNoMatch
 	case ans.Fires:
-		return a.Targets[ans.Index], "choice"
+		return a.Targets[ans.Index], llm.CallChoice
 	default:
-		return "", "no_choice"
+		return "", llm.CallNoChoice
 	}
 }
