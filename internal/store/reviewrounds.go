@@ -244,7 +244,7 @@ func SubmitAuthorRound(tx *sql.Tx, now time.Time, reviewID int64, in model.Revie
 // is the new head sha, in.Reanchors say where each open thread's line went
 // (WL-REQ-1317). The server never sees the repository, so the client computes
 // them. A thread left unnamed stays as it was. The task moves back to
-// in_review when it was in_progress.
+// in_review when it was in_progress and its workflow still declares that step.
 func submitChangeAuthorRound(tx *sql.Tx, now time.Time, rev *model.Review, threads []model.ReviewThread,
 	in model.ReviewRoundInput, actorID string, eventID int64) (*model.Review, error) {
 	if !gitSHA.MatchString(in.BaseRef) {
@@ -291,7 +291,11 @@ func submitChangeAuthorRound(tx *sql.Tx, now time.Time, rev *model.Review, threa
 		return nil, fmt.Errorf("read state of task %s: %w", rev.Task, err)
 	}
 	if state == "in_progress" {
-		if err := Transition(tx, ts, rev.Task, "in_progress", "in_review", eventID); err != nil {
+		err := Transition(tx, ts, rev.Task, "in_progress", "in_review", eventID)
+		// A workflow that dropped in_review after the review opened must not
+		// strand the review: the round stands and the task stays in_progress.
+		var undeclared *UndeclaredTransitionError
+		if err != nil && !errors.As(err, &undeclared) {
 			return nil, err
 		}
 	}
