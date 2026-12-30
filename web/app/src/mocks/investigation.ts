@@ -227,7 +227,7 @@ export function projectStage(inv: Investigation): Schemas["ProjectStage"] {
 const STAGE_WORDS: Record<string, string> = { research: "Research", report: "Report", story: "Story", distribution: "External Distribution" }
 
 function mustBeOpen(inv: Investigation) {
-  if (inv.closed) throw new Refusal(409, "this project is closed: you can still read everything in it, but nothing changes any more")
+  if (inv.closed) throw new Refusal(409, "this project is closed: only tasks that were still open can be finished or dropped")
 }
 
 function mustLead(inv: Investigation, act: string) {

@@ -61,7 +61,7 @@ func (s *Store) SupersedeRules(ctx context.Context, project, actor string, in mo
 	if err != nil {
 		return model.SupersedeResult{}, err
 	}
-	payload, err := EventPayload(map[string]any{"actor": actor, "entries": in.Entries})
+	payload, err := EventPayload(map[string]any{"actor": actor, "project": project, "entries": in.Entries})
 	if err != nil {
 		return model.SupersedeResult{}, err
 	}

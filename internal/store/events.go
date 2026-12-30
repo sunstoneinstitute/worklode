@@ -57,6 +57,9 @@ func scanEvent(row rowScanner) (Event, error) {
 // replay-safe and must not lose the delivery on a failed apply uses
 // RecordEventThenApply instead.
 //
+// An act on a closed project is refused with ErrProjectClosed before apply runs
+// (see refuseClosedProject).
+//
 // apply may be nil to record an event with no side effect.
 func (s *Store) RecordEvent(
 	ctx context.Context,
@@ -89,6 +92,9 @@ func (s *Store) RecordEvent(
 			return fmt.Errorf("insert event: %w", scanErr)
 		}
 		inserted = true
+		if err := s.refuseClosedAct(tx, source, typ, payload); err != nil {
+			return err
+		}
 
 		if apply != nil {
 			if err := apply(tx, id); err != nil {
@@ -271,6 +277,9 @@ func (s *Store) RecordEventWithID(
 			return fmt.Errorf("insert event: %w", scanErr)
 		}
 		inserted = true
+		if err := s.refuseClosedAct(tx, source, typ, payload); err != nil {
+			return err
+		}
 
 		if apply != nil {
 			if err := apply(tx, id); err != nil {

@@ -41,8 +41,7 @@ func requireOpenProject(tx *sql.Tx, projectID string) error {
 		return fmt.Errorf("lock project %s: %w", projectID, err)
 	}
 	if closed {
-		return fmt.Errorf("%w: you can still read everything in it, but nothing changes any more",
-			ErrProjectClosed)
+		return ErrProjectClosed
 	}
 	return nil
 }

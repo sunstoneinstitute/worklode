@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -137,7 +138,13 @@ func (s *server) performDocActions(ctx context.Context, ev store.Event, doc *mod
 	}
 	outcome := eventbus.OutcomeApplied
 	for _, act := range watcher.Evaluate(in) {
-		if err := s.performDocAction(ctx, ev, doc, act); err != nil {
+		err := s.performDocAction(ctx, ev, doc, act)
+		if errors.Is(err, store.ErrProjectClosed) {
+			// The project closed before this event's turn came. Nothing is
+			// left to do, and an error would hold the queue up for ever.
+			act.Suppressed, err = true, nil
+		}
+		if err != nil {
 			s.watcherMetrics.Action(act.Rule, string(eventbus.OutcomeError))
 			return outcome, err
 		}

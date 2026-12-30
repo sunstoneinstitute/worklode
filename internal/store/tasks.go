@@ -251,14 +251,18 @@ func CreateTask(tx *sql.Tx, now time.Time, in TaskInput, eventID int64) (*model.
 
 	var n int64
 	var key string
+	var closed bool
 	if err := tx.QueryRow(
 		`UPDATE projects SET next_task_num = next_task_num + 1
-		 WHERE id = $1 RETURNING key, next_task_num - 1`, in.ProjectID,
-	).Scan(&key, &n); err != nil {
+		 WHERE id = $1 RETURNING key, next_task_num - 1, closed_at IS NOT NULL`, in.ProjectID,
+	).Scan(&key, &n, &closed); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("project %s: %w", in.ProjectID, ErrNotFound)
 		}
 		return nil, fmt.Errorf("allocate task id: %w", err)
+	}
+	if closed {
+		return nil, ErrProjectClosed
 	}
 	id := fmt.Sprintf("%s-%d", key, n)
 
