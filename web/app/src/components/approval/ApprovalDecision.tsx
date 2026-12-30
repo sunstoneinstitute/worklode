@@ -53,7 +53,7 @@ export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: App
   const acts = approval.review_kind === "impact" ? IMPACT : REVIEW
   const note = cn("text-13 text-text-primary/75", atEnd && "text-balance sm:max-w-80")
 
-  const movedOn = changed ? (
+  const movedOn = changed && !refused ? (
     <div role="alert" className={cn("flex flex-col items-start gap-2 rounded-card bg-secondary p-3", atEnd && "text-balance sm:max-w-80 sm:items-end sm:text-right")}>
       <p>A newer version came in while you had this open. Open it and read what changed before you decide.</p>
       <Button

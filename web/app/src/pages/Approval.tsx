@@ -9,6 +9,7 @@ import { Chip, StateChip } from "@/components/view/chip"
 import { Empty, Fact, Page, QueryPage, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
+import { roleLabel } from "@/lib/investigation"
 
 type Reference = NonNullable<ApprovalDetail["governed"]>[number]
 
@@ -61,7 +62,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
           ) : null}
           {/* On anything but a pull request the server's author is whoever asked, named next */}
           <Fact label="Author">{detail.entity_kind === "pr" ? detail.author : null}</Fact>
-          <Fact label="Role needed">{detail.required_role}</Fact>
+          <Fact label="Role needed">{detail.required_role ? roleLabel(detail.required_role) : null}</Fact>
           <Fact label="Asked for">
             {detail.created_by_name || detail.created_by ? `by ${detail.created_by_name || detail.created_by} ` : ""}
             <Time value={detail.created_at} />
@@ -72,7 +73,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
       <div className="flex min-w-0 flex-col gap-3">
         <p>
           {detail.url ? (
-            <EntityLink approval={detail}>{detail.entity_kind === "pr" ? "Read the pull request on GitHub" : `Open the ${kindName(detail.entity_kind)}`}</EntityLink>
+            <EntityLink approval={detail}>{detail.entity_kind === "pr" ? "Read the pull request on GitHub" : `Open the ${detail.url.startsWith("/ideas/") ? "idea" : kindName(detail.entity_kind)}`}</EntityLink>
           ) : (
             "Worklode has no record of what this approval is about yet."
           )}

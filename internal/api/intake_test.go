@@ -730,6 +730,31 @@ func TestWhoCanStillSign(t *testing.T) {
 	}
 }
 
+// TestDossierApprovalOpensTheDossier: a sign-off covers the whole dossier, so
+// the approval queue leads to it and not to the intake task, which shows only
+// the pitch.
+func TestDossierApprovalOpensTheDossier(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	want := "/ideas/" + c.Idea.ID + "/intake"
+	var queue model.ApprovalListResponse
+	it.getInto("/api/v1/approvals", &queue)
+	if len(queue.Approvals) != 2 {
+		t.Fatalf("approvals = %+v, want the two editorial ones", queue.Approvals)
+	}
+	for _, a := range queue.Approvals {
+		if a.URL != want {
+			t.Errorf("%s opens %q, want %q", a.Lane, a.URL, want)
+		}
+		var detail model.ApprovalDetail
+		it.getInto(fmt.Sprintf("/api/v1/approvals/%d", a.ID), &detail)
+		if detail.URL != want {
+			t.Errorf("approval %d opens %q, want %q", a.ID, detail.URL, want)
+		}
+	}
+}
+
 // TestEndedIdeaSaysWhy: both ways to end an idea keep who, when and why.
 func TestEndedIdeaSaysWhy(t *testing.T) {
 	t.Parallel()

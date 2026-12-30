@@ -37,7 +37,7 @@ describe("/reviews", () => {
   it("keeps a decision the viewer may not make on the page, disabled, with the reason", async () => {
     await renderApp("/reviews")
     const [report, dataset] = await rows("Assigned to someone else")
-    expect(report).toHaveTextContent("Waiting for anyone in editors")
+    expect(report).toHaveTextContent("Waiting for an Editor")
     expect(report).toHaveTextContent("Deciding this approval needs a role you do not hold.")
     for (const button of within(report).getAllByRole("button")) expect(button).toBeDisabled()
     // Nothing to decide on yet, so there are no buttons at all
@@ -87,6 +87,29 @@ describe("/reviews", () => {
     await user.click(within(plan).getByRole("button", { name: "Confirm" }))
     expect(await screen.findByText("this approval has already been decided")).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole("link", { name: "Launch plan" })).toBeNull())
+  })
+
+  it("names versions as people say them, and only tells those who decide that one moved on", async () => {
+    const [plan, , report, dataset] = approvals.rows
+    Object.assign(plan, { entity_kind: "task", entity_id: "IDEA-3", title: "Do clinics help?", url: "/ideas/idea_3/intake", subject_revision: "ev17", required_role: "editors", required_actor: "", required_actor_name: "" })
+    Object.assign(report, { subject_revision: "v2" })
+    Object.assign(dataset, { review_kind: "impact", subject_revision: "v1+DP-DEL-2@v3" })
+    const { queryClient } = await renderApp("/reviews")
+    const [idea] = await rows("Waiting on you")
+    expect(idea).toHaveTextContent("Version latest (ev17)")
+    expect(idea).toHaveTextContent("Waiting for an Editor")
+    expect(within(idea).getByRole("link", { name: "Do clinics help?" })).toHaveAttribute("href", "/ideas/idea_3/intake")
+    expect(within(idea).getByRole("group", { name: "Decide “Do clinics help?”, the latest version" })).toBeInTheDocument()
+    const others = await rows("Assigned to someone else")
+    const mine = (name: string) => others.find((r) => within(r).queryByRole("link", { name }))!
+    expect(mine("Launch report")).toHaveTextContent("Version 2")
+    expect(within(mine("Launch report")).getByRole("group", { name: "Decide Launch report, version 2" })).toBeInTheDocument()
+    expect(mine("Glacier dataset")).toHaveTextContent("Version 1, built on DP-DEL-2, which is now at version 3")
+
+    report.subject_revision = "v3"
+    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
+    await waitFor(() => expect(mine("Launch report")).toHaveTextContent("Version 3"))
+    expect(within(mine("Launch report")).queryByRole("alert")).toBeNull()
   })
 
   it("holds a decision when the version moved on, until the viewer has read it", async () => {

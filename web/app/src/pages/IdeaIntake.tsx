@@ -14,7 +14,7 @@ import { Moment } from "@/components/investigation/Moment"
 import { NextStep, type NextStepHandle } from "@/components/investigation/NextStep"
 import { StagePath } from "@/components/investigation/StagePath"
 import { WebLink, WithLinks } from "@/components/investigation/WebLink"
-import { ActForm, TextField } from "@/components/investigation/fields"
+import { ActForm, TextField, sent } from "@/components/investigation/fields"
 import { useNames } from "@/components/investigation/people"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -63,6 +63,7 @@ function Dossier({ idea }: { idea: Idea }) {
   const shared = idea.status === "intake"
   const candidate = useCandidate(shared ? (idea.task ?? "") : "")
   const next = useRef<NextStepHandle>(null)
+  const [justShared, setJustShared] = useState(false)
   const mine = idea.author === me
   const c = candidate.data
   // Read together with the version people sign off, so the two always agree
@@ -74,6 +75,12 @@ function Dossier({ idea }: { idea: Idea }) {
   const phase = PHASES[c?.phase ?? ""]
   const finished = c?.step === "done"
   const storyType = STORY_TYPE_OPTIONS.find((option) => option.value === shown.story_type)
+  // Where the idea stands is read once it is shared, and the focus goes there then
+  useEffect(() => {
+    if (!justShared || !c) return
+    setJustShared(false)
+    next.current?.focus()
+  }, [justShared, c])
 
   return (
     <Page
@@ -104,7 +111,7 @@ function Dossier({ idea }: { idea: Idea }) {
           )}
         </QueryPart>
       ) : (
-        <PrivateIdea idea={idea} />
+        <PrivateIdea idea={idea} onShared={() => setJustShared(true)} />
       )}
 
       <Pitch idea={shown} canEdit={mine && !finished} signing={signing} />
@@ -124,7 +131,7 @@ function Dossier({ idea }: { idea: Idea }) {
 }
 
 /** Shown instead of everything intake-side while the idea is private (WL-REQ-1807) */
-function PrivateIdea({ idea }: { idea: Idea }) {
+function PrivateIdea({ idea, onShared }: { idea: Idea; onShared: () => void }) {
   const share = useShareIdea()
   const [confirming, setConfirming] = useState(false)
   return (
@@ -135,7 +142,7 @@ function PrivateIdea({ idea }: { idea: Idea }) {
           Share
         </Button>
       </div>
-      <ConfirmDialog open={confirming} message={SHARE_IDEA_CONFIRM} onConfirm={() => share.mutate(idea.id ?? "")} onOpenChange={setConfirming} />
+      <ConfirmDialog open={confirming} message={SHARE_IDEA_CONFIRM} onConfirm={() => void sent(share.mutateAsync(idea.id ?? "").then(onShared))} onOpenChange={setConfirming} />
     </NextStep>
   )
 }

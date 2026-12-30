@@ -74,7 +74,8 @@ describe("a private idea", () => {
     const dialog = screen.getByRole("dialog")
     expect(dialog).toHaveTextContent("cannot be made private again")
     await user.click(within(dialog).getByRole("button", { name: "Yes" }))
-    expect(await next("Someone has to adopt this idea")).toBeTruthy()
+    const shared = await next("Someone has to adopt this idea")
+    await waitFor(() => expect(shared.getByRole("heading", { level: 2 })).toHaveFocus())
   })
 })
 

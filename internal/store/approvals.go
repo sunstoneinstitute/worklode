@@ -944,7 +944,9 @@ const approvalProjectID = `coalesce(t.project_id, d.project_id, del.project_id, 
 // whichever entity join matched: the title a reader scans for, and the one
 // address that opens it. A PR jumps out to GitHub and a deliverable to the
 // address of the version under review, or its declared address if it has one;
-// the rest are cockpit pages. A numbered
+// the rest are cockpit pages. An intake task opens the idea it carries,
+// because its approvers sign off the whole dossier and the task shows only the
+// pitch. A numbered
 // document opens at its canonical URL, the same spelling as
 // model.DocCanonicalURL. Every arm
 // resolves to somewhere, because the queue renders the title as a link and
@@ -961,7 +963,10 @@ const (
 		(SELECT nullif(dv.url, '') FROM deliverable_versions dv
 		  WHERE dv.deliverable_id = del.id AND 'v' || dv.n = split_part(a.subject_revision, '+', 1)),
 		nullif(del.url, ''),
-		'/projects/' || del.project_id || '/deliverables', '/tasks/' || tk.id)`
+		'/projects/' || del.project_id || '/deliverables#' || del.id,
+		(SELECT '/ideas/' || i.id || '/intake' FROM ideas i
+		  WHERE i.task = tk.id AND i.shared_at IS NOT NULL AND i.deleted_at IS NULL),
+		'/tasks/' || tk.id)`
 )
 
 // approvalPROpen is true for every non-pr approval, every pr-kind approval
