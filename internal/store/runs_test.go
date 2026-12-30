@@ -1022,6 +1022,37 @@ func TestRunExpires(t *testing.T) {
 	}
 }
 
+// TestStopAfterTheTimeIsUp stops what an expired run still has under way. A
+// run with nothing left open keeps the reason it ended for.
+func TestStopAfterTheTimeIsUp(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	f.task()
+	r := f.start(func(l *model.RunLimits) { l.ExpiresAt = f.now.Add(time.Hour) })
+	n := f.mustNext(r)
+	*f.now = f.now.Add(time.Hour)
+	f.next(r) // the server notes that the time is up
+	ended := f.run(r.ID).EndedAt
+	for range 2 {
+		got, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{Note: "enough"})
+		if err != nil || got.EndReason != model.RunEndStopped || got.EndNote != "enough" || !got.EndedAt.Equal(*ended) {
+			t.Errorf("stop = %+v, %v", got, err)
+		}
+	}
+	if n := f.count(`SELECT count(*) FROM events WHERE type = 'run.ended'`); n != 2 {
+		t.Errorf("%d run.ended events, want one for the time and one for the stop", n)
+	}
+	f.settle(r, n.Agent.ID, usd, model.AgentKilled)
+	f.park(r, n.Attempt.ID, model.ParkStopped)
+
+	r = f.start(func(l *model.RunLimits) { l.ExpiresAt = f.now.Add(time.Hour) })
+	*f.now = f.now.Add(time.Hour)
+	f.next(r)
+	if got, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil || got.EndReason != model.RunEndExpired {
+		t.Errorf("stop with nothing under way = %+v, %v", got, err)
+	}
+}
+
 func TestEndRunByAPerson(t *testing.T) {
 	t.Parallel()
 	f := newRunFixture(t)

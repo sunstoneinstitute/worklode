@@ -512,8 +512,11 @@ func beatRun(tx *sql.Tx, now time.Time, runID int64) error {
 // Without one the caller is a person, who may stop any run at any time. After
 // it commits, no agent can start and no attempt can go on to merge. Open
 // attempts stay open until the runner has saved their work and parked them,
-// or until SweepRuns does. Ending an ended run changes nothing: the first
-// reason stands.
+// or until SweepRuns does.
+//
+// Ending an ended run changes nothing: the first reason stands. One stop does
+// count. A run whose time is up may still have agents at work and changes in
+// the merge queue, and a person's stop then takes the place of the time.
 func (s *Store) EndRun(ctx context.Context, runID int64, actorID string, in model.EndRunInput) (run *model.Run, err error) {
 	defer func() { s.metrics.runOp("end", err) }()
 	reason := in.Reason
@@ -538,7 +541,11 @@ func (s *Store) EndRun(ctx context.Context, runID int64, actorID string, in mode
 			if err != nil {
 				return err
 			}
-			return endRun(tx, s.nowFn(), r, reason, strings.TrimSpace(in.Note), eventID)
+			note := strings.TrimSpace(in.Note)
+			if in.Epoch == 0 && r.EndReason == model.RunEndExpired {
+				return stopExpired(tx, r, note, eventID)
+			}
+			return endRun(tx, s.nowFn(), r, reason, note, eventID)
 		})
 	if err != nil {
 		return nil, err
@@ -558,6 +565,27 @@ func endRun(tx *sql.Tx, now time.Time, r *model.Run, reason model.RunEndReason, 
 	}
 	fields := runEventProjects(r.Limits.Projects)
 	fields["reason"], fields["note"] = reason, note
+	return MergeEventPayload(tx, eventID, fields)
+}
+
+// stopExpired makes a locked run that ended because its time was up a stopped
+// one, as long as something of it is under way.
+func stopExpired(tx *sql.Tx, r *model.Run, note string, eventID int64) error {
+	res, err := tx.Exec(`UPDATE runs SET end_reason = $2, end_note = $3
+		WHERE id = $1 AND EXISTS (SELECT 1 FROM run_attempts WHERE run_id = $1 AND ended_at IS NULL)`,
+		r.ID, model.RunEndStopped, note)
+	if err != nil {
+		return fmt.Errorf("stop run %d: %w", r.ID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errRunUnchanged
+	}
+	fields := runEventProjects(r.Limits.Projects)
+	fields["reason"], fields["note"] = model.RunEndStopped, note
 	return MergeEventPayload(tx, eventID, fields)
 }
 
