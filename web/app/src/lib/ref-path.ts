@@ -17,6 +17,9 @@ const TASK = /^\/([A-Z][A-Z0-9]*-\d+)$/
  */
 export function appPath(href: string, queryClient: QueryClient): string | undefined {
   if (isAppPath(href)) return href
+  // The browser would follow a fragment by itself, but the router would then
+  // not know the entry it leaves, and Back could not return to its place
+  if (href.startsWith("#")) return location.pathname + location.search + href
   const task = TASK.exec(href)
   // The app finds a task's project by itself
   if (task) return `/tasks/${task[1]}`

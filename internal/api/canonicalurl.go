@@ -65,9 +65,9 @@ func withQuery(path string, r *http.Request) string {
 }
 
 // projectEntityPage handles GET /projects/{proj}/{kind}/{n} and its /{ver}
-// sibling. A document kind serves the document page, or one version of it; a
-// task kind serves the task's page in the web app (taskAddress). Tasks have
-// no versions. A {ver} of
+// sibling. A document kind serves the document's page in the web app, or one
+// version of it (projectDocAddress); a task kind serves the task's page there
+// (taskAddress). Tasks have no versions. A {ver} of
 // "edit" is the SPA's body editor (spaViaCanonical), which resolves {kind}
 // itself.
 func (s *server) projectEntityPage(w http.ResponseWriter, r *http.Request) {
@@ -87,13 +87,44 @@ func (s *server) projectEntityPage(w http.ResponseWriter, r *http.Request) {
 	kind, ver := r.PathValue("kind"), r.PathValue("ver")
 	switch {
 	case slices.Contains(docKinds, kind):
-		s.projectDocPage(w, r, p, kind, n, ver)
+		s.projectDocAddress(w, r, p, kind, n, ver)
 	// "task" is no task kind: it is a kind-free alias that redirects below.
 	case (slices.Contains(ns.TaskKinds, kind) || kind == "task") && ver == "":
 		s.taskAddress(w, r, fmt.Sprintf("%s-%d", p.Key, n))
 	default:
 		webErr(w, http.StatusNotFound, "not found")
 	}
+}
+
+// projectDocAddress serves the document branch of projectEntityPage: the
+// document's page or one version's in the web app (WL-REQ-1757), once the
+// address is known to name something. ?v=<n> is a 302 to the version path. The
+// navigation metric is recorded here because the route also serves tasks,
+// which are not a navigation destination.
+func (s *server) projectDocAddress(w http.ResponseWriter, r *http.Request, p *store.Project, kind string, n int, ver string) {
+	d, err := s.docInProject(r.Context(), p, kind, n)
+	if err != nil {
+		webErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	if ver == "" {
+		if v := r.URL.Query().Get("v"); v != "" {
+			http.Redirect(w, r, model.DocCanonicalURL(d)+"/"+url.PathEscape(v), http.StatusFound)
+			return
+		}
+	}
+	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+	defer func() { s.observeNavigation("knowledge", navOutcome(sw.status)) }()
+	if ver == "" {
+		s.spaShell(sw, r)
+		return
+	}
+	version, err := strconv.Atoi(ver)
+	if err != nil || version <= 0 || version > math.MaxInt32 {
+		webErr(sw, http.StatusNotFound, "not found")
+		return
+	}
+	s.docVersionShell(sw, r, d.ID, version)
 }
 
 // taskPage handles GET /tasks/{id}.
@@ -121,35 +152,6 @@ func (s *server) taskAddress(w http.ResponseWriter, r *http.Request, id string) 
 		return
 	}
 	s.spaShell(w, r)
-}
-
-// projectDocPage serves the document branch of projectEntityPage. ?v=<n> is
-// a 302 to the version path. The navigation metric is recorded here because
-// the route also serves tasks, which are not a navigation destination.
-func (s *server) projectDocPage(w http.ResponseWriter, r *http.Request, p *store.Project, kind string, n int, ver string) {
-	d, err := s.resolveDocRefWeb(r.Context(), fmt.Sprintf("%s-%s-%d", p.Key, strings.ToUpper(kind), n), "")
-	if err != nil || d.Project != p.ID {
-		webErr(w, http.StatusNotFound, "not found")
-		return
-	}
-	if ver == "" {
-		if v := r.URL.Query().Get("v"); v != "" {
-			http.Redirect(w, r, model.DocCanonicalURL(d)+"/"+v, http.StatusFound)
-			return
-		}
-	}
-	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-	defer func() { s.observeNavigation("knowledge", navOutcome(sw.status)) }()
-	if ver == "" {
-		s.renderDocPage(sw, r, d, nil)
-		return
-	}
-	version, err := strconv.Atoi(ver)
-	if err != nil || version <= 0 || version > math.MaxInt32 {
-		webErr(sw, http.StatusNotFound, "not found")
-		return
-	}
-	s.renderDocVersion(sw, r, d, version)
 }
 
 // projectFromPath resolves {proj}: a project id as is; an uppercase project
