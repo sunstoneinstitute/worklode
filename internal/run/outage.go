@@ -1,0 +1,385 @@
+package run
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// outageMemory is how long a failure that was repeated is remembered after the
+// last repeat.
+const outageMemory = 60 * time.Minute
+
+// repeatLimit is how long a repeat may be asked for without running. A check
+// that is no workflow of the repository cannot be repeated from outside.
+const repeatLimit = 30 * time.Minute
+
+// Remember returns the Outages for the next pass, given this pass's facts and
+// the actions that were carried out. A failure is remembered from its first
+// repeat until a task it hit passes its checks, or for an hour after the last
+// repeat. It is what tells a failure that came back from a new one, and a
+// failure of one change from a failure of many.
+func Remember(f Facts, done []Action) map[string]Outage {
+	p := newPass(f)
+	out := map[string]Outage{}
+	for sig, o := range f.Outages {
+		if p.remembered(o) && !p.passedSince(sig, o) {
+			o.Tasks = slices.Clone(o.Tasks)
+			out[sig] = o
+		}
+	}
+	for _, act := range done {
+		i := slices.IndexFunc(p.open, func(a Attempt) bool { return a.ID == act.AttemptID })
+		if act.Outage == "" || i < 0 {
+			continue
+		}
+		o, ok := out[act.Outage]
+		if !ok {
+			o.Since = p.firstSeen(act.Outage)
+		}
+		o.LastRetry = f.Now
+		if task := p.open[i].Task; !slices.Contains(o.Tasks, task) {
+			o.Tasks = append(o.Tasks, task)
+		}
+		out[act.Outage] = o
+	}
+	return out
+}
+
+// signKey is what a check's signature depends on.
+type signKey struct{ name, conclusion, log string }
+
+// sign is Signature, worked out once per pass: a log can be long.
+func (p *pass) sign(c Check) string {
+	k := signKey{c.Name, c.Conclusion, c.Log}
+	sig, ok := p.signed[k]
+	if !ok {
+		sig = Signature(c)
+		p.signed[k] = sig
+	}
+	return sig
+}
+
+// readChecks notes what an attempt's checks fail with. A failure in the merge
+// queue from before the head's own checks was about an older head.
+func (p *pass) readChecks(a Attempt) {
+	all, own := map[string]bool{}, map[string]bool{}
+	var headAt time.Time
+	for _, c := range a.PR.Checks {
+		if !c.FromQueue && c.FinishedAt.After(headAt) {
+			headAt = c.FinishedAt
+		}
+	}
+	for _, c := range a.PR.Checks {
+		sig := p.sign(c)
+		if sig == "" || c.FromQueue && c.FinishedAt.Before(headAt) {
+			continue
+		}
+		all[sig] = true
+		if !c.FromQueue {
+			own[sig] = true
+		}
+	}
+	p.failing[a.ID], p.red[a.ID] = all, own
+}
+
+func (p *pass) remembered(o Outage) bool {
+	return p.since(hubNeeds, o.Since, o.LastRetry) < outageMemory
+}
+
+// passedSince is whether the failure is gone: nobody shows it, and a task it
+// hit has passed all its checks after the last repeat.
+func (p *pass) passedSince(sig string, o Outage) bool {
+	gone := false
+	for _, a := range p.open {
+		if p.failing[a.ID][sig] {
+			return false
+		}
+		if a.PR == nil || !a.PR.ChecksDone || !slices.Contains(o.Tasks, a.Task) {
+			continue
+		}
+		gone = gone || slices.ContainsFunc(a.PR.Checks, func(c Check) bool { return passed(c) && c.FinishedAt.After(o.LastRetry) })
+	}
+	return gone
+}
+
+// firstSeen is when the oldest failure with this signature that still shows
+// happened.
+func (p *pass) firstSeen(sig string) time.Time {
+	at := p.Now
+	for _, a := range p.open {
+		if !p.failing[a.ID][sig] {
+			continue
+		}
+		for _, c := range a.PR.Checks {
+			if !c.FinishedAt.IsZero() && c.FinishedAt.Before(at) && p.sign(c) == sig {
+				at = c.FinishedAt
+			}
+		}
+	}
+	return at
+}
+
+// outage returns what is remembered of a failure, or what the open attempts
+// show of it when nothing is.
+func (p *pass) outage(sig string) Outage {
+	o, ok := p.Outages[sig]
+	if ok && p.remembered(o) {
+		return o
+	}
+	return Outage{Since: p.firstSeen(sig)}
+}
+
+// classify asks Classify with all this pass knows.
+func (p *pass) classify(a Attempt, c Check) Verdict {
+	sig := p.sign(c)
+	o := p.outage(sig)
+	mine := slices.Contains(o.Tasks, a.Task)
+	seen := Seen{
+		OnMain:          sig != "" && p.onMain[a.Repo][sig],
+		PassesElsewhere: p.passesElsewhere(a, c),
+		Repeated:        mine && !p.outdated(a, c),
+		Elsewhere:       slices.ContainsFunc(o.Tasks, func(t string) bool { return t != a.Task }),
+	}
+	for _, other := range p.open {
+		seen.Elsewhere = seen.Elsewhere || other.ID != a.ID && sig != "" && p.failing[other.ID][sig]
+	}
+	for name, known := range p.Outages {
+		// Another failure is what the earlier runs were repeated for.
+		seen.New = seen.New || !mine && !strings.HasPrefix(name, askedToMerge) && p.remembered(known) && slices.Contains(known.Tasks, a.Task)
+	}
+	return Classify(c, a.Change.Diff, seen)
+}
+
+// outdated is whether a failure was repeated already and GitHub still shows
+// the run from before.
+func (p *pass) outdated(a Attempt, c Check) bool {
+	o := p.outage(p.sign(c))
+	return slices.Contains(o.Tasks, a.Task) && !c.FinishedAt.After(o.LastRetry)
+}
+
+// passesElsewhere is whether the same check passed for another change since.
+func (p *pass) passesElsewhere(a Attempt, c Check) bool {
+	return slices.ContainsFunc(p.open, func(o Attempt) bool {
+		return o.ID != a.ID && o.Repo == a.Repo && o.PR != nil && slices.ContainsFunc(o.PR.Checks, func(oc Check) bool {
+			return oc.Name == c.Name && passed(oc) && oc.FinishedAt.After(c.FinishedAt)
+		})
+	})
+}
+
+// judged is a failed check with its verdict.
+type judged struct {
+	Check
+	Verdict
+}
+
+// judge classifies the failed checks. A check that only reports another job
+// says nothing next to the job it reports.
+func (p *pass) judge(a Attempt, bad []Check) []judged {
+	var js []judged
+	for _, c := range bad {
+		js = append(js, judged{c, p.classify(a, c)})
+	}
+	if slices.ContainsFunc(js, func(j judged) bool { return j.Signature != "" }) {
+		js = slices.DeleteFunc(js, func(j judged) bool { return j.Signature == "" })
+	}
+	return js
+}
+
+// failed decides for a change whose own checks failed. One real failure is
+// enough for a repair, since the push that ends it runs every check again.
+func (p *pass) failed(a Attempt, pr *PullRequest, bad []Check, ended time.Time) []Action {
+	for _, c := range bad {
+		if p.outdated(a, c) && p.Now.Sub(p.outage(p.sign(c)).LastRetry) < lagLimit {
+			return withState(a, model.AttemptWaiting) // the repeat does not show yet
+		}
+	}
+	js := p.judge(a, bad)
+	if i := slices.IndexFunc(js, func(j judged) bool { return j.Kind == VerdictReal }); i >= 0 {
+		j := js[i]
+		switch {
+		case !j.FinishedAt.IsZero() && j.FinishedAt.Before(ended):
+			// The last agent ended after this failure and pushed nothing for
+			// it. One more run shows whether it was right.
+			return withState(a, model.AttemptWaiting, rerun(a, j, "the agent changed nothing for it: "+j.Reason))
+		case pr.Behind && !j.Own && repairs(a) == 0 && j.Check.Attempt > 1:
+			// It is not plainly the change's own, and main has moved. The fix
+			// may be there, and a repeat still tests the old main.
+			return p.rebase(a, "main has moved since: "+j.Reason, j.Signature)
+		}
+		return p.repair(a, j)
+	}
+
+	// Repeat what is due. One repeat covers every failed job of a workflow run.
+	type group struct {
+		first judged
+		due   bool
+	}
+	var order []string
+	groups := map[string]*group{}
+	for _, j := range js {
+		due, giveUp := p.due(a, j)
+		if giveUp != "" {
+			return park(a, model.ParkOutage, giveUp)
+		}
+		key := j.Name
+		if j.RunID != 0 {
+			key = fmt.Sprint(j.RunID)
+		}
+		if g, ok := groups[key]; ok {
+			g.due = g.due && due
+			continue
+		}
+		groups[key] = &group{first: j, due: due}
+		order = append(order, key)
+	}
+	var acts []Action
+	for _, key := range order {
+		g := groups[key]
+		switch {
+		case !g.due:
+		case g.first.Kind == VerdictShared && pr.Behind && read(g.first.Check).infra == "":
+			// What broke main is fixed on main, if it is, and a repeat still
+			// tests the old main.
+			return p.rebase(a, g.first.Reason, g.first.Signature)
+		default:
+			acts = append(acts, rerun(a, g.first, g.first.Reason))
+		}
+	}
+	return withState(a, model.AttemptWaiting, acts...)
+}
+
+func rerun(a Attempt, j judged, note string) Action {
+	act := one(a, ActRerun, note)
+	c := j.Check
+	act.Check, act.Outage = &c, j.Signature
+	return act
+}
+
+func repairs(a Attempt) int {
+	return max(a.Repairs, countAgents(a, func(g model.RunAgent) bool { return g.Purpose == model.AgentRepair }))
+}
+
+func (p *pass) repair(a Attempt, j judged) []Action {
+	if n := repairs(a); n >= p.Run.Limits.MaxRepairs {
+		return park(a, model.ParkChecks, fmt.Sprintf("its check %s still fails after %d repairs: %s", j.Name, n, j.Reason))
+	}
+	c := j.Check
+	return p.relaunch(a, model.AgentRepair, j.Name+": "+j.Reason, &c)
+}
+
+// due is whether a failure that is not the change's fault may be repeated now,
+// or why it is not worth waiting any longer.
+func (p *pass) due(a Attempt, j judged) (now bool, giveUp string) {
+	failedAt := j.FinishedAt
+	if failedAt.IsZero() {
+		failedAt = a.UpdatedAt
+	}
+	waited := p.since(hubNeeds, failedAt)
+	o := p.outage(j.Signature)
+	old := p.since(hubNeeds, o.Since) >= outageLimit
+	switch j.Kind {
+	case VerdictInfrastructure:
+		if old || j.Check.Attempt > len(infraWaits)+6 {
+			return false, "its checks cannot run: " + j.Reason
+		}
+		return waited >= infraWaits[min(max(j.Check.Attempt, 1), len(infraWaits))-1], ""
+	case VerdictShared:
+		if old && (slices.Contains(o.Tasks, a.Task) || j.Check.Attempt > 1 || waited >= 2*probeEvery) {
+			return false, "its checks fail for a reason that is not its own: " + j.Reason
+		}
+		if p.passesElsewhere(a, j.Check) {
+			return true, "" // the check works again for others
+		}
+		if p.prober(j.Signature) != a.ID || p.probing(a, j.Signature, o) {
+			return false, ""
+		}
+		return p.since(hubNeeds, o.LastRetry, failedAt) >= probeEvery, ""
+	}
+	if p.outdated(a, j.Check) && p.since(hubNeeds, o.Since) >= repeatLimit {
+		return false, "a repeat of its check was asked for and never ran: " + j.Reason
+	}
+	return true, ""
+}
+
+// prober is the one attempt whose checks are repeated for a shared failure
+// while the others wait: the oldest that shows it and has nothing else to do.
+func (p *pass) prober(sig string) int64 {
+	for _, a := range p.open {
+		if !p.red[a.ID][sig] || a.Sandbox.Agent != nil || a.Sandbox.Alive || !a.PR.ChecksDone || a.PR.Queued {
+			continue
+		}
+		if !slices.ContainsFunc(a.PR.Checks, func(c Check) bool {
+			return !c.FromQueue && failed(c) && p.classify(a, c).Kind == VerdictReal
+		}) {
+			return a.ID
+		}
+	}
+	return 0
+}
+
+// probing is whether another attempt's checks run again for this failure now.
+func (p *pass) probing(a Attempt, sig string, o Outage) bool {
+	return !o.LastRetry.IsZero() && p.Now.Sub(o.LastRetry) < 3*probeEvery && slices.ContainsFunc(p.open, func(b Attempt) bool {
+		return b.ID != a.ID && !p.failing[b.ID][sig] && slices.Contains(o.Tasks, b.Task) && b.PR != nil && b.PR.Open && !b.PR.ChecksDone
+	})
+}
+
+// thrownOut decides for a green change that the merge queue sent back. The
+// queue tests it together with main and the changes ahead of it.
+func (p *pass) thrownOut(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
+	times := max(1, pr.Dequeues)
+	var bad []Check
+	for _, c := range pr.Checks {
+		// An older failure was about an older head.
+		if c.FromQueue && failed(c) && (c.FinishedAt.IsZero() || c.FinishedAt.After(doneAt)) {
+			bad = append(bad, c)
+		}
+	}
+	js := p.judge(a, bad)
+	if times > maxDequeues {
+		why, note := model.ParkChecks, fmt.Sprintf("the merge queue threw it out %d times", times)
+		if len(js) > 0 {
+			note += ": " + js[0].Reason
+			if k := js[0].Kind; k == VerdictInfrastructure || k == VerdictShared {
+				why = model.ParkOutage
+			}
+		}
+		return park(a, why, note)
+	}
+	if i := slices.IndexFunc(js, func(j judged) bool { return j.Kind == VerdictReal }); i >= 0 {
+		if pr.Behind && times < maxDequeues {
+			return p.rebase(a, "it fails together with what is on main now: "+js[i].Reason, js[i].Signature)
+		}
+		return p.repair(a, js[i])
+	}
+	if len(js) == 0 {
+		if pr.Behind {
+			return p.rebase(a, "the merge queue threw it out, and main has moved", "")
+		}
+		if p.since(hubNeeds, a.UpdatedAt) < infraWaits[1] {
+			return nil
+		}
+		return p.merge(a, pr, "")
+	}
+	j := slices.MaxFunc(js, func(a, b judged) int { return cmp.Compare(p.pause(a, times), p.pause(b, times)) })
+	if p.since(hubNeeds, j.FinishedAt, a.UpdatedAt) < p.pause(j, times) {
+		return nil
+	}
+	return p.merge(a, pr, j.Signature)
+}
+
+// pause is how long a change waits before it is queued again.
+func (p *pass) pause(j judged, times int) time.Duration {
+	switch j.Kind {
+	case VerdictInfrastructure:
+		return infraWaits[min(times, len(infraWaits))-1]
+	case VerdictShared:
+		return probeEvery
+	}
+	return 0
+}

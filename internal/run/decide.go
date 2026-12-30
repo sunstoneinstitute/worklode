@@ -1,0 +1,811 @@
+package run
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// The limits the rules use. A run's own limits are in model.RunLimits.
+const (
+	// hangLimit is how long an agent may show no sign of life. One command an
+	// agent runs may take ten minutes, and one long answer of the model five
+	// more, and neither shows. Killing a healthy agent costs a restart and the
+	// money to read everything again. Waiting five minutes longer for a dead
+	// one costs five minutes and no money.
+	hangLimit = 20 * time.Minute
+	// startLimit is how long a paid launch may go without a sandbox.
+	startLimit = 2 * time.Minute
+
+	// agentGrace is how long an agent may go on after the run's time is up.
+	// Its money is reserved already and most of its work is done, so stopping
+	// it at once wastes both. The end of the run must still be near, so it gets
+	// this long or its reservation, whichever is used up first.
+	agentGrace = 30 * time.Minute
+	// mergeGrace is how long after the run's time is up a finished change may
+	// still get its checks and merge. After it the run winds down.
+	mergeGrace = 60 * time.Minute
+
+	deployLimit = 30 * time.Minute // for a merge to be confirmed on dev
+	stuckLimit  = 90 * time.Minute // for checks, a queue or a push that never end
+
+	outageLimit = 90 * time.Minute // for a shared or infrastructure failure
+	probeEvery  = 10 * time.Minute // one held change is retried this often
+
+	nextEvery  = time.Minute      // between two questions for a task
+	retryMerge = time.Minute      // between two tries to queue a pull request
+	mergeLimit = 30 * time.Minute // for GitHub to accept a merge
+	// refusedLimit is how long the server may refuse a launch it counts as one
+	// restart too many.
+	refusedLimit = 10 * time.Minute
+	// lagLimit is how long GitHub may go on showing an older head after a push.
+	lagLimit = 2 * time.Minute
+	// noChecks is how long a pull request may show no check at all.
+	noChecks = 10 * time.Minute
+
+	maxLost          = 5 // launches lost to an outage, per task
+	maxDequeues      = 4 // times the merge queue may throw a change out
+	followUpMicros   = 250_000
+	relaunchLostWait = time.Minute
+)
+
+// infraWaits are the pauses before a failure of the infrastructure is
+// repeated. The last one goes on until outageLimit.
+var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+
+// Decide returns what to do now. It is called every few seconds. The same
+// facts give the same actions, and an action that shows in the facts is not
+// asked for again.
+//
+// The actions of one attempt are in order. When one fails, the runner leaves
+// out the rest of that attempt's actions; the next pass asks again. That
+// matters most for a merge: the state "merging" is written first, and the
+// server refuses it once the run is stopped, so a merge never follows a stop
+// this pass did not know about.
+//
+// For each open attempt the first row that holds decides.
+//
+//	Worklode is down                     nothing, unless the run is over: kill, and leave the merge queue
+//
+//	with a launch open or a sandbox alive:
+//	  dead, with a result                settle with it
+//	  dead, out of money                 settle as budget
+//	  dead, never started                settle as killed after 2 minutes
+//	  dead, during an outage             settle as killed, which costs no restart
+//	  dead                               settle as crashed
+//	  alive, with a result               kill, settle with it
+//	  alive, and it has no reason to be  kill: run stopped, 30 minutes past its time,
+//	                                     task taken, pull request merged or closed
+//	  alive, out of money                kill as budget
+//	  alive, no progress for 20 minutes  kill as hung, unless the model was down
+//	  alive                              let it work
+//
+//	work not saved                       settle again, which saves it
+//	merged, by anybody                   state merged; landed or parked "deploy" by the deploy
+//	GitHub is down                       start again what died before a pull request; else wait
+//	taken, or the head is not ours       park "taken"
+//	pull request closed                  park "closed"
+//	run over or paused, or a deploy
+//	  failed, and queued                 leave the merge queue
+//	run over                             park, as "stopped" unless there is a better reason
+//
+//	by how the last launch ended:
+//	  blocked                            park "blocked"
+//	  crashed, hung                      resume, or park "crashed" after max_restarts
+//	  budget                             resume if there is money, else park "task-budget"
+//	  killed                             resume, or park "outage" after five
+//	  done, without a change             park "no-change"
+//	  done, and not pushed               publish
+//
+//	by the pull request:
+//	  in the merge queue                 wait
+//	  conflicts with main                rebase; then an agent; then park "conflict"
+//	  checks still run                   wait
+//	  a check failed                     by Classify: repeat, hold, repair, or park "checks" or "outage"
+//	  green, needs a person              park "review"
+//	  green, the run may not merge       park "merge-off"
+//	  green, paused or a deploy failed   wait
+//	  green, thrown out of the queue     queue again, rebase or repair
+//	  green                              merge
+//
+// Launches share what is left of the money and the agents: a rebase before a
+// repair before a resume, and all of them before a new task. When nothing is
+// open the run ends, or asks for the next task.
+//
+// A run ends in one of two ways. When a person stops it, it is over at once.
+// When its time is up, whether or not the server has closed it already, no
+// agent starts any more, a running one gets up to 30 minutes, and a change
+// that needs only its checks gets up to 60 minutes to merge. Then it is over.
+func Decide(f Facts) []Action {
+	p := newPass(f)
+	var groups, launches [][]Action
+	for _, a := range p.open {
+		g := p.attempt(a)
+		if len(g) == 0 {
+			continue
+		}
+		if g[len(g)-1].Kind == ActLaunch {
+			launches = append(launches, g)
+		} else {
+			groups = append(groups, g)
+		}
+	}
+	started, waiting := p.start(launches)
+	groups = append(groups, started...)
+	slices.SortStableFunc(groups, func(a, b []Action) int { return cmp.Compare(rank(a), rank(b)) })
+	actions := slices.Concat(groups...)
+	return append(actions, p.next(waiting)...)
+}
+
+// rank orders the attempts' actions in a pass: first what stops something,
+// then what frees money, then what finishes work, then what starts it.
+func rank(g []Action) int {
+	order := []ActionKind{ActUnqueue, ActKill, ActSettle, ActPark, ActMerge, ActPublish, ActRebase, ActRerun, ActLaunch}
+	best := len(order)
+	for _, a := range g {
+		if i := slices.Index(order, a.Kind); i >= 0 {
+			best = min(best, i)
+		}
+	}
+	return best
+}
+
+// pass is one call of Decide: the facts, and what several rules need from them.
+type pass struct {
+	Facts
+	open []Attempt // not final, by id
+	// stopped is whether the run ended before its time was up, over whether it
+	// did or its time and the grace after it are up.
+	stopped, over bool
+	// expired is whether the run's time is up: nothing new starts.
+	expired bool
+	paused  bool
+	// noMerge is why nothing merges in a repository now: its deploy failed.
+	noMerge map[string]string
+	// failing are the signatures of the failures each open attempt shows, red
+	// those of its own head only, and onMain those of each default branch.
+	failing, red map[int64]map[string]bool
+	onMain       map[string]map[string]bool
+	signed       map[signKey]string
+	// slots and money are what is left for launches in this pass.
+	slots int
+	money int64
+}
+
+func newPass(f Facts) *pass {
+	l := f.Run.Limits
+	ended := f.Run.State == model.RunEnded
+	p := &pass{
+		Facts:   f,
+		stopped: ended && f.Run.EndReason != model.RunEndExpired,
+		expired: ended && f.Run.EndReason == model.RunEndExpired,
+		paused:  f.Run.State == model.RunPaused,
+		noMerge: map[string]string{},
+		failing: map[int64]map[string]bool{},
+		red:     map[int64]map[string]bool{},
+		signed:  map[signKey]string{},
+		onMain:  map[string]map[string]bool{},
+		slots:   l.MaxAgents,
+		money:   l.BudgetMicros - f.Run.SpentMicros - f.Run.ReservedMicros,
+	}
+	if !l.ExpiresAt.IsZero() && !f.Now.Before(l.ExpiresAt) {
+		p.expired = true
+	}
+	p.over = p.stopped || p.expired && !f.Now.Before(l.ExpiresAt.Add(mergeGrace))
+	for _, a := range f.Attempts {
+		if a.State == model.AttemptLanded || a.State == model.AttemptParked {
+			continue
+		}
+		if last := lastAgent(a); a.Sandbox.Agent == nil && last != nil && last.EndedAt == nil && last.Outcome == "" {
+			a.Sandbox.Agent = last // the server holds a launch open
+		}
+		p.open = append(p.open, a)
+	}
+	slices.SortStableFunc(p.open, func(a, b Attempt) int { return cmp.Compare(a.ID, b.ID) })
+	for _, a := range p.open {
+		if a.Sandbox.Agent != nil || a.Sandbox.Alive {
+			p.slots--
+		}
+		if a.Deploy == DeployFailed && (a.State == model.AttemptMerged || a.PR != nil && a.PR.Merged) {
+			p.noMerge[a.Repo] = a.Task
+		}
+		if a.PR != nil && a.PR.Open {
+			p.readChecks(a)
+		}
+	}
+	for repo, checks := range f.MainChecks {
+		p.onMain[repo] = map[string]bool{}
+		for _, c := range checks {
+			p.onMain[repo][p.sign(c)] = true
+		}
+	}
+	for _, a := range f.Run.Attempts {
+		if a.ParkReason == model.ParkDeploy && !f.DeployFixed[a.Repo] {
+			p.noMerge[a.Repo] = a.Task
+		}
+	}
+	return p
+}
+
+// since is how long ago the latest of the given times was, not counting time
+// before the named services last came back.
+func (p *pass) since(services []Service, times ...time.Time) time.Duration {
+	latest := time.Time{}
+	for _, s := range services {
+		times = append(times, p.BackAt[s])
+	}
+	for _, t := range times {
+		if t.After(latest) {
+			latest = t
+		}
+	}
+	if latest.IsZero() {
+		return 0 // nothing to count from
+	}
+	return p.Now.Sub(latest)
+}
+
+var (
+	agentNeeds = []Service{ServiceModel, ServiceWorklode}
+	hubNeeds   = []Service{ServiceGitHub, ServiceWorklode}
+)
+
+func one(a Attempt, kind ActionKind, note string) Action {
+	return Action{Kind: kind, AttemptID: a.ID, Note: oneLine(note)}
+}
+
+func park(a Attempt, why model.ParkReason, note string) []Action {
+	act := one(a, ActPark, note)
+	act.Park = why
+	return []Action{act}
+}
+
+func launch(a Attempt, why model.AgentPurpose, note string) []Action {
+	act := one(a, ActLaunch, note)
+	act.Purpose = why
+	return withState(a, model.AttemptWorking, act)
+}
+
+// withState puts a change of state before the actions, when there is one.
+func withState(a Attempt, s model.AttemptState, then ...Action) []Action {
+	if a.State == s {
+		return then
+	}
+	act := one(a, ActState, "")
+	act.State = s
+	return append([]Action{act}, then...)
+}
+
+// attempt is the table in Decide's comment.
+func (p *pass) attempt(a Attempt) []Action {
+	pr := ownPR(a)
+	if p.Down[ServiceWorklode] {
+		switch {
+		case !p.over:
+		case a.Sandbox.Alive:
+			act := one(a, ActKill, "the run is over")
+			act.Outcome = cmp.Or(a.Sandbox.Result, model.AgentKilled)
+			return []Action{act}
+		case pr != nil && pr.Queued && !pr.Merged && !p.Down[ServiceGitHub]:
+			return []Action{one(a, ActUnqueue, "the run is over")}
+		}
+		return nil
+	}
+	if a.Sandbox.Agent != nil || a.Sandbox.Alive {
+		return p.sandbox(a, pr)
+	}
+	last := lastAgent(a)
+	if a.Change.Unsaved && last != nil {
+		act := one(a, ActSettle, "its last work is not saved yet")
+		act.Outcome = last.Outcome
+		return []Action{act}
+	}
+	if a.State == model.AttemptMerged || pr != nil && pr.Merged {
+		return p.merged(a)
+	}
+	if p.Down[ServiceGitHub] && !(p.over && pr == nil && a.PRNumber == 0) {
+		// What is known about the pull request may be old. Only an agent that
+		// died before there was one can go on.
+		if pr == nil && a.PRNumber == 0 && (last == nil || last.Outcome != model.AgentDone) {
+			if g := p.agentEnded(a, last); len(g) > 0 && g[len(g)-1].Kind == ActLaunch {
+				return g
+			}
+		}
+		return nil
+	}
+	if gone := p.gone(a, pr); gone != nil {
+		return gone
+	}
+	why := ""
+	switch {
+	case p.over:
+		why = "the run is over"
+	case p.paused:
+		why = "the run is paused"
+	case p.noMerge[a.Repo] != "":
+		why = "the deploy of " + p.noMerge[a.Repo] + " failed, and nothing merges until it is fixed"
+	}
+	if why != "" && (pr != nil && pr.Queued || p.over && a.State == model.AttemptMerging) {
+		// When the run is over, a merge asked for a moment ago may not show
+		// yet. The next pass parks it, or finds that it merged after all.
+		// Back to waiting, so this does not look like the queue refused it.
+		return append([]Action{one(a, ActUnqueue, why)}, withState(a, model.AttemptWaiting)...)
+	}
+	if pr != nil && a.HeadSHA != "" && pr.HeadSHA != a.HeadSHA && pr.HeadSHA != a.Change.SHA && !p.over {
+		return nil // GitHub still shows the head before the last push
+	}
+	var g []Action
+	if last == nil || last.Outcome != model.AgentDone {
+		g = p.agentEnded(a, last)
+	} else {
+		g = p.finished(a, pr, *last)
+	}
+	if p.over {
+		return p.windDown(a, g)
+	}
+	return g
+}
+
+// ownPR returns the attempt's pull request. A closed or merged one from before
+// the attempt belongs to earlier work on the same branch.
+func ownPR(a Attempt) *PullRequest {
+	if a.PR == nil || a.PR.Open || a.PRNumber == a.PR.Number || a.PR.UpdatedAt.After(a.StartedAt) {
+		return a.PR
+	}
+	return nil
+}
+
+func lastAgent(a Attempt) *model.RunAgent {
+	var last *model.RunAgent
+	for i := range a.Agents {
+		if g := &a.Agents[i]; last == nil || g.ID > last.ID {
+			last = g
+		}
+	}
+	return last
+}
+
+func countAgents(a Attempt, is func(model.RunAgent) bool) int {
+	n := 0
+	for _, g := range a.Agents {
+		if is(g) {
+			n++
+		}
+	}
+	return n
+}
+
+// sandbox decides for an attempt with an open launch or a live sandbox.
+func (p *pass) sandbox(a Attempt, pr *PullRequest) []Action {
+	s := a.Sandbox
+	end := func(o model.AgentOutcome, note string) []Action {
+		act := one(a, ActSettle, note)
+		if s.Alive {
+			act.Kind = ActKill
+		}
+		act.Outcome = o
+		return []Action{act}
+	}
+	unwanted := p.unwanted(a, pr)
+	switch {
+	case s.Agent == nil:
+		return end(model.AgentKilled, "a sandbox runs without an open launch")
+	case s.Result == model.AgentDone:
+		return end(model.AgentDone, s.Note)
+	case s.Result == model.AgentBlocked && unwanted == "":
+		// Parked in the same pass, so the agent's words are not lost.
+		return append(end(model.AgentBlocked, s.Note), park(a, model.ParkBlocked, cmp.Or(s.Note, "the agent says it cannot go on"))...)
+	case s.Result == model.AgentBlocked:
+		return end(model.AgentBlocked, s.Note)
+	case s.OutOfMoney:
+		return end(model.AgentBroke, "its money is used up")
+	case unwanted != "":
+		return end(model.AgentKilled, unwanted)
+	}
+	if s.Result != "" {
+		return end(s.Result, s.Note)
+	}
+	outage := p.Down[ServiceModel] || p.BackAt[ServiceModel].After(s.ProgressAt) && p.BackAt[ServiceModel].After(s.Agent.StartedAt)
+	if !s.Alive {
+		switch {
+		case s.ProgressAt.IsZero() && p.since([]Service{ServiceWorklode}, s.Agent.StartedAt) < startLimit:
+			return nil // it may still be starting
+		case s.ProgressAt.IsZero():
+			return end(model.AgentKilled, "its sandbox never started")
+		case outage:
+			return end(model.AgentKilled, "it died while the model could not be reached")
+		}
+		return end(model.AgentCrashed, "its sandbox died")
+	}
+	if idle := p.since(agentNeeds, s.ProgressAt, s.Agent.StartedAt); !p.Down[ServiceModel] && idle >= hangLimit {
+		return end(model.AgentHung, fmt.Sprintf("no sign of progress for %d minutes", int(idle.Minutes())))
+	}
+	return withState(a, model.AttemptWorking)
+}
+
+// unwanted says why an agent must not go on, or nothing.
+func (p *pass) unwanted(a Attempt, pr *PullRequest) string {
+	switch {
+	case p.stopped:
+		return "the run is over"
+	case p.expired && !p.Now.Before(p.Run.Limits.ExpiresAt.Add(agentGrace)):
+		return "the run's time is up"
+	case a.Taken:
+		return "somebody else holds the task"
+	case p.Down[ServiceGitHub] || pr == nil:
+		return ""
+	case pr.Merged:
+		return "its pull request was merged"
+	case !pr.Open:
+		return "its pull request was closed"
+	case p.foreignHead(a, pr):
+		return "somebody else pushed to its branch"
+	}
+	return ""
+}
+
+// foreignHead is whether somebody else pushed. An older head than ours may be
+// GitHub answering late: it counts once GitHub has touched the pull request
+// after our last write, or the lag has passed.
+func (p *pass) foreignHead(a Attempt, pr *PullRequest) bool {
+	if a.HeadSHA == "" || pr.HeadSHA == a.HeadSHA || pr.HeadSHA == a.Change.SHA {
+		return false
+	}
+	return pr.UpdatedAt.After(a.UpdatedAt.Add(lagLimit/4)) || p.since(hubNeeds, a.UpdatedAt) >= lagLimit
+}
+
+// gone parks an attempt a person has taken over or closed.
+func (p *pass) gone(a Attempt, pr *PullRequest) []Action {
+	reason, note := model.ParkReason(""), ""
+	switch {
+	case a.Taken:
+		reason, note = model.ParkTaken, "somebody else holds the task, or its lease was ended"
+	case pr == nil:
+		return nil
+	case !pr.Open:
+		reason, note = model.ParkClosed, fmt.Sprintf("pull request #%d was closed without merging", pr.Number)
+	case p.foreignHead(a, pr):
+		reason, note = model.ParkTaken, "somebody else pushed to "+a.Branch
+	default:
+		return nil
+	}
+	if pr != nil && pr.Queued {
+		return []Action{one(a, ActUnqueue, note)}
+	}
+	return park(a, reason, note)
+}
+
+// windDown turns what an attempt would do next into its end. The reason a
+// person can use wins over the plain "stopped".
+func (p *pass) windDown(a Attempt, g []Action) []Action {
+	for _, act := range g {
+		if act.Kind == ActPark && act.Park != model.ParkBudget {
+			g = []Action{act}
+			break
+		}
+	}
+	if len(g) != 1 || g[0].Kind != ActPark {
+		g = park(a, model.ParkStopped, "the run ended while it was under way")
+	}
+	return g
+}
+
+// agentEnded decides after a launch that did not finish the work.
+func (p *pass) agentEnded(a Attempt, last *model.RunAgent) []Action {
+	if last == nil {
+		return p.relaunch(a, model.AgentBuild, "it has no agent yet", nil)
+	}
+	var interrupted *Check // what a repair was about
+	if a.PR != nil && last.Purpose != model.AgentBuild {
+		if i := slices.IndexFunc(a.PR.Checks, failed); i >= 0 {
+			interrupted = &a.PR.Checks[i]
+		}
+	}
+	switch last.Outcome {
+	case model.AgentBlocked:
+		return park(a, model.ParkBlocked, cmp.Or(a.Sandbox.Note, a.Note, "the agent says it cannot go on"))
+	case model.AgentCrashed, model.AgentHung:
+		died := countAgents(a, func(g model.RunAgent) bool {
+			return g.Outcome == model.AgentCrashed || g.Outcome == model.AgentHung
+		})
+		if died > p.Run.Limits.MaxRestarts {
+			return park(a, model.ParkCrashed, fmt.Sprintf("its agent died or hung %d times", died))
+		}
+		return p.relaunch(a, model.AgentResume, "its agent "+map[bool]string{true: "hung", false: "died"}[last.Outcome == model.AgentHung], interrupted)
+	}
+	// The rest is not the agent's fault, and costs no restart. A server that
+	// counts it as one refuses the launch.
+	if !p.paused && last.EndedAt != nil && a.Restarts >= max(1, p.Run.Limits.MaxRestarts) && p.since(agentNeeds, *last.EndedAt) >= refusedLimit && p.slots > 0 {
+		return park(a, model.ParkOutage, "Worklode starts no more agents on it")
+	}
+	if last.Outcome == model.AgentBroke {
+		return p.relaunch(a, model.AgentResume, "there is money again", interrupted)
+	}
+	lost := countAgents(a, func(g model.RunAgent) bool { return g.Outcome == model.AgentKilled })
+	if lost > maxLost {
+		return park(a, model.ParkOutage, fmt.Sprintf("its agent was lost %d times", lost))
+	}
+	if last.EndedAt != nil && p.Now.Sub(*last.EndedAt) < relaunchLostWait && !p.expired {
+		return nil
+	}
+	return p.relaunch(a, model.AgentResume, "its agent was lost", interrupted)
+}
+
+// relaunch asks for another agent, or parks the attempt when it can never get
+// one. What the run can afford at this moment is decided in start.
+func (p *pass) relaunch(a Attempt, why model.AgentPurpose, note string, check *Check) []Action {
+	if p.expired {
+		return park(a, model.ParkStopped, "the run's time is up, and it still needs an agent: "+note)
+	}
+	if p.taskMoney(a) < followUpMicros {
+		return park(a, model.ParkTaskBudget, "it used the money one task may cost, and it still needs an agent: "+note)
+	}
+	g := launch(a, why, note)
+	g[len(g)-1].Check = check
+	return g
+}
+
+func (p *pass) taskMoney(a Attempt) int64 { return p.Run.Limits.TaskMicros - a.SpentMicros }
+
+// start gives the free slots and the money to the launches that need them. It
+// returns the actions that go out now, and how many launches wait.
+func (p *pass) start(launches [][]Action) (now [][]Action, waiting int) {
+	first := func(why model.AgentPurpose) int {
+		return slices.Index([]model.AgentPurpose{model.AgentRebase, model.AgentRepair, model.AgentResume, model.AgentBuild}, why)
+	}
+	slices.SortStableFunc(launches, func(a, b []Action) int {
+		return cmp.Compare(first(a[len(a)-1].Purpose), first(b[len(b)-1].Purpose))
+	})
+	paid := false
+	for _, g := range launches {
+		l := g[len(g)-1]
+		a := p.open[slices.IndexFunc(p.open, func(a Attempt) bool { return a.ID == l.AttemptID })]
+		switch {
+		case p.paused || p.Down[ServiceModel]:
+			waiting++
+			continue
+		case p.money < followUpMicros && p.Run.ReservedMicros <= 0 && !paid:
+			// Nothing that runs can give money back.
+			now = append(now, park(a, model.ParkBudget, "the run's money ran out, and it still needs an agent: "+l.Note))
+			continue
+		case p.slots <= 0 || p.money < followUpMicros:
+			waiting++
+			continue
+		}
+		paid = true
+		p.slots--
+		p.money -= min(p.money, p.taskMoney(a))
+		now = append(now, g)
+	}
+	return now, waiting
+}
+
+// finished decides for a change its agent calls done.
+func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Action {
+	if a.Change.SHA == "" {
+		return park(a, model.ParkNoChange, "the agent finished and changed nothing")
+	}
+	ended := time.Time{}
+	if last.EndedAt != nil {
+		ended = *last.EndedAt
+	}
+	if !a.Change.Pushed || pr == nil && a.PRNumber == 0 {
+		if p.since(hubNeeds, ended, a.UpdatedAt) >= stuckLimit {
+			return park(a, model.ParkOutage, "its pull request could not be opened or updated")
+		}
+		return []Action{one(a, ActPublish, "")}
+	}
+	if pr == nil {
+		return p.wait(a, model.AttemptWaiting, "its pull request cannot be found on GitHub", time.Time{})
+	}
+	if pr.Queued {
+		g := p.wait(a, model.AttemptMerging, "the merge queue does not finish it", time.Time{})
+		if len(g) == 1 && g[0].Kind == ActPark {
+			return append([]Action{one(a, ActUnqueue, g[0].Note)}, g...)
+		}
+		return g
+	}
+	if a.Change.Conflict || pr.Conflicting {
+		return p.conflict(a, pr, ended)
+	}
+
+	var bad []Check
+	head, doneAt, running := 0, time.Time{}, false
+	for _, c := range pr.Checks {
+		if c.FromQueue {
+			continue
+		}
+		head++
+		if c.FinishedAt.After(doneAt) {
+			doneAt = c.FinishedAt
+		}
+		if c.Conclusion == "" {
+			running = true
+		} else if failed(c) {
+			bad = append(bad, c)
+		}
+	}
+	switch {
+	case head == 0 && pr.ChecksDone:
+		if p.since(hubNeeds, a.UpdatedAt) >= noChecks {
+			return park(a, model.ParkReview, "no check ran on it, so a person must look at it")
+		}
+		return withState(a, model.AttemptWaiting)
+	case !pr.ChecksDone || running || head == 0:
+		return p.wait(a, model.AttemptWaiting, "its checks do not finish", doneAt)
+	case len(bad) > 0:
+		return p.failed(a, pr, bad, ended)
+	}
+	return p.green(a, pr, doneAt)
+}
+
+// wait keeps an attempt in a state, and parks it when nothing has moved for
+// too long.
+func (p *pass) wait(a Attempt, s model.AttemptState, stuck string, moved time.Time) []Action {
+	if p.since(hubNeeds, a.UpdatedAt, moved) >= stuckLimit {
+		return park(a, model.ParkOutage, fmt.Sprintf("%s after %d minutes", stuck, int(stuckLimit.Minutes())))
+	}
+	return withState(a, s)
+}
+
+// conflict moves a change onto main: without an agent, then with one, then a
+// person does it.
+func (p *pass) conflict(a Attempt, pr *PullRequest, ended time.Time) []Action {
+	last := lastAgent(a)
+	if a.Change.Conflict {
+		rebases := countAgents(a, func(g model.RunAgent) bool { return g.Purpose == model.AgentRebase })
+		tried := last.Purpose == model.AgentRebase && !pr.UpdatedAt.After(ended) && !slices.ContainsFunc(pr.Checks, func(c Check) bool { return c.FinishedAt.After(ended) })
+		if tried || rebases > max(1, p.Run.Limits.MaxRepairs) {
+			return park(a, model.ParkConflict, "it conflicts with main, and an agent could not resolve it")
+		}
+		return p.relaunch(a, model.AgentRebase, "it conflicts with main", nil)
+	}
+	if p.since(hubNeeds, a.UpdatedAt) >= stuckLimit {
+		return park(a, model.ParkConflict, "GitHub says it conflicts with main, and a rebase does not help")
+	}
+	return p.rebase(a, "it conflicts with main", "")
+}
+
+// rebase moves the change first and writes the state after, so that a rebase
+// that failed is asked for again.
+func (p *pass) rebase(a Attempt, note, signature string) []Action {
+	act := one(a, ActRebase, note)
+	act.Outage = signature
+	return append([]Action{act}, withState(a, model.AttemptWaiting)...)
+}
+
+// green decides for a change whose required checks all passed.
+func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
+	switch {
+	case a.Change.Review != "":
+		return park(a, model.ParkReview, a.Change.Review)
+	case pr.ReviewOpen:
+		return park(a, model.ParkReview, "a review is open on its pull request")
+	case !p.Run.Limits.MayMerge:
+		return park(a, model.ParkMergeOff, "it is ready, and this run may not merge")
+	case pr.HeadSHA != a.Change.SHA:
+		return p.wait(a, model.AttemptWaiting, "GitHub shows an older commit", doneAt)
+	case p.paused || p.over || p.noMerge[a.Repo] != "":
+		return withState(a, model.AttemptWaiting)
+	}
+	if a.State != model.AttemptMerging {
+		return p.merge(a, pr, "")
+	}
+	first, retried := p.Outages[askedToMerge+a.Task]
+	switch {
+	case p.Now.Sub(a.UpdatedAt) < retryMerge:
+		return nil // it may not show yet
+	case pr.Dequeued:
+		return p.thrownOut(a, pr, doneAt)
+	// It was asked for, and it neither queued nor merged.
+	case retried && p.since(hubNeeds, first.Since) >= mergeLimit:
+		return park(a, model.ParkReview, "its checks passed and GitHub does not accept the merge")
+	case pr.Behind:
+		return p.rebase(a, "GitHub did not take it, and it is behind main", "")
+	}
+	return p.merge(a, pr, askedToMerge+a.Task)
+}
+
+// askedToMerge starts the name under which Outages remembers a merge that was
+// asked for more than once.
+const askedToMerge = "merge of "
+
+// merge writes the state first. The server refuses the change to merging when
+// the run was stopped a moment ago, and then the runner does not merge. It
+// checks a change of the state only, so a second try goes back to waiting.
+func (p *pass) merge(a Attempt, pr *PullRequest, signature string) []Action {
+	var acts []Action
+	for _, s := range []model.AttemptState{model.AttemptWaiting, model.AttemptMerging} {
+		if s == model.AttemptMerging || a.State == model.AttemptMerging {
+			act := one(a, ActState, "")
+			act.State = s
+			acts = append(acts, act)
+		}
+	}
+	act := one(a, ActMerge, "")
+	act.HeadSHA, act.Outage = pr.HeadSHA, signature
+	return append(acts, act)
+}
+
+// next asks for another task when there is room and money, and ends the run
+// when nothing is left to do. waiting is how many launches wait for a slot.
+func (p *pass) next(waiting int) []Action {
+	if p.Run.State == model.RunEnded || p.Down[ServiceWorklode] {
+		return nil
+	}
+	end := func(why model.RunEndReason, note string) []Action {
+		return []Action{{Kind: ActEnd, End: why, Note: note}}
+	}
+	idle := len(p.open) == 0
+	if p.expired || p.LastNext == model.NoAttemptExpired {
+		if idle {
+			return end(model.RunEndExpired, "its time is up")
+		}
+		return nil
+	}
+	if p.paused {
+		return nil
+	}
+	changed := p.changedAt()
+	fresh := p.LastNext != "" && !p.LastNextAt.Before(changed)
+	if poor := p.money < max(1, p.Run.Limits.TaskMicros/2); poor || fresh && p.LastNext == model.NoAttemptBudget {
+		if idle && (fresh || poor && p.Run.ReservedMicros <= 0) {
+			return end(model.RunEndBudget, "what is left does not pay for another task")
+		}
+		if poor {
+			return nil
+		}
+	}
+	if idle && fresh && p.LastNext == model.NoAttemptNoneReady {
+		return end(model.RunEndIdle, "no task is ready and nothing is under way")
+	}
+	if p.slots <= 0 || waiting > 0 || p.Down[ServiceModel] || fresh && p.Now.Sub(p.LastNextAt) < nextEvery {
+		return nil
+	}
+	return []Action{{Kind: ActNext}}
+}
+
+// changedAt is when something last happened that can make a task ready or
+// free a slot: an attempt ended, or its change reached main.
+func (p *pass) changedAt() time.Time {
+	at := time.Time{}
+	later := func(t time.Time) {
+		if t.After(at) {
+			at = t
+		}
+	}
+	for _, a := range p.Run.Attempts {
+		if a.EndedAt != nil {
+			later(*a.EndedAt)
+		} else if a.State == model.AttemptMerged {
+			later(a.UpdatedAt)
+		}
+	}
+	for _, a := range p.open {
+		if a.State == model.AttemptMerged {
+			later(a.UpdatedAt)
+		}
+	}
+	return at
+}
+
+// merged follows a change on the default branch to dev. It goes on after the
+// run is over: it only looks, and the report must say what is true.
+func (p *pass) merged(a Attempt) []Action {
+	if a.State != model.AttemptMerged {
+		return withState(a, model.AttemptMerged)
+	}
+	switch a.Deploy {
+	case DeployConfirmed:
+		return withState(a, model.AttemptLanded)
+	case DeployFailed:
+		return park(a, model.ParkDeploy, "it merged, and the deploy to dev failed")
+	}
+	if !p.Down[ServiceGitHub] && p.since(hubNeeds, a.UpdatedAt) >= deployLimit {
+		return park(a, model.ParkDeploy, fmt.Sprintf("it merged, and the deploy to dev is not confirmed after %d minutes", int(deployLimit.Minutes())))
+	}
+	return nil
+}

@@ -1,0 +1,712 @@
+package run
+
+import (
+	"flag"
+	"fmt"
+	"math/rand/v2"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// This file drives Decide through whole nights in a small world in memory: a
+// server, a GitHub, sandboxes, and faults at random until a moment after which
+// everything works. The world refuses what the real ones refuse, and it checks
+// at every action that the run was allowed to do it.
+
+// world is the truth. Only facts turns it into what the runner sees.
+type world struct {
+	t    *testing.T
+	rng  *rand.Rand
+	seed uint64
+	now  time.Time
+
+	run      model.Run
+	attempts []*job
+	tasks    []*job // not handed out yet
+	calm     time.Time
+	quiet    bool // no faults at all
+	// closes is whether the server closes the run itself when its time is up,
+	// and then refuses merges.
+	closes   bool
+	alike    int // the queue fails tasks this far apart the same way
+	agents   int64
+	main     int  // commits on the default branch
+	broken   bool // the default branch fails everybody's checks
+	fixed    bool // a failed deploy was repaired
+	noNet    bool // the checks cannot reach the network
+	down     map[Service]bool
+	backAt   map[Service]time.Time
+	outages  map[string]Outage
+	lastNext model.NoAttemptReason
+	nextAt   time.Time
+	stopAt   time.Time // when a person stopped it
+	trace    []string
+}
+
+// job is one task: what its agents will do, and how far it is.
+type job struct {
+	Attempt
+	files   Diff
+	review  string // ReviewReason of files
+	minutes int
+	says    model.AgentOutcome
+	empty   bool // the agent changes nothing
+	defects int  // real failures before its checks pass
+	odd     bool // they do not name a file the change touches
+	flaky   bool // the next check run fails for nothing
+	reject  int  // how often the queue throws it out
+	bad     bool // its deploy fails
+
+	left      int // minutes the running agent needs
+	silent    bool
+	at        time.Time // of the agent's last sign
+	base      int       // the commit of main it is on
+	clash     bool      // the next move onto main conflicts
+	commits   int
+	checksAt  time.Time // when the running checks finish
+	queuedAt  time.Time
+	deployAt  time.Time
+	merges    int
+	crashes   int
+	lastOwner string // whose commit is the head
+}
+
+func newWorld(t *testing.T, seed uint64, quiet bool) *world {
+	w := &world{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 7)), now: night, quiet: quiet,
+		down: map[Service]bool{}, backAt: map[Service]time.Time{}, outages: map[string]Outage{}}
+	w.run = model.Run{ID: 1, State: model.RunActive, Limits: model.RunLimits{
+		MaxAgents: 1 + w.rng.IntN(4), BudgetMicros: int64(10+w.rng.IntN(60)) * usd, TaskMicros: 4 * usd,
+		ExpiresAt: w.now.Add(time.Duration(3+w.rng.IntN(5)) * time.Hour), MaxRestarts: w.rng.IntN(4), MaxRepairs: w.rng.IntN(4),
+		MayMerge: w.rng.IntN(5) > 0}}
+	w.closes = w.rng.IntN(2) == 0
+	w.alike = 3
+	w.calm = w.now.Add(time.Duration(1+w.rng.IntN(4)) * time.Hour)
+	if quiet {
+		w.calm, w.alike = w.now, 100
+		w.run.Limits = model.RunLimits{MaxAgents: 3, BudgetMicros: 500 * usd, TaskMicros: 10 * usd,
+			ExpiresAt: w.now.Add(20 * time.Hour), MaxRestarts: 2, MaxRepairs: 2, MayMerge: true}
+	}
+	for i := range 3 + w.rng.IntN(8) {
+		id := int64(i + 1)
+		j := &job{minutes: 5 + w.rng.IntN(50), says: model.AgentDone}
+		j.RunAttempt = model.RunAttempt{ID: id, Task: fmt.Sprintf("WL-%d", id), Repo: "acme/shop", Branch: fmt.Sprintf("WL-%d-x", id)}
+		j.files = Diff{Files: []DiffFile{file(fmt.Sprintf("internal/part%d/a.go", id), "+x"), file(fmt.Sprintf("internal/part%d/a_test.go", id), "+x")}}
+		switch w.rng.IntN(12) {
+		case 0:
+			j.says = model.AgentBlocked
+		case 1:
+			j.empty = true
+		case 2, 3:
+			j.files.Files = append(j.files.Files, file("deploy/base/migrations/1.up.sql", "+x"))
+		case 4, 5:
+			j.defects = 1 + w.rng.IntN(4)
+			j.odd = w.rng.IntN(2) == 0
+		case 6:
+			j.flaky = true
+		case 7:
+			j.reject = 1 + w.rng.IntN(6)
+		case 8:
+			j.bad = !quiet
+		}
+		j.review = ReviewReason(j.files)
+		w.tasks = append(w.tasks, j)
+	}
+	return w
+}
+
+func (w *world) chance(oneIn int) bool { return w.now.Before(w.calm) && w.rng.IntN(oneIn) == 0 }
+
+func (w *world) failf(format string, args ...any) {
+	w.t.Helper()
+	for _, l := range w.trace[max(0, len(w.trace)-60):] {
+		w.t.Log(l)
+	}
+	w.t.Fatalf("seed %d, %s: %s", w.seed, w.now.Format("15:04:05"), fmt.Sprintf(format, args...))
+}
+
+func (w *world) say(format string, args ...any) {
+	w.trace = append(w.trace, w.now.Format("15:04:05 ")+fmt.Sprintf(format, args...))
+}
+
+func (j *job) open() bool { return j.State != model.AttemptLanded && j.State != model.AttemptParked }
+
+func (j *job) launch() *model.RunAgent {
+	if n := len(j.Agents); n > 0 && j.Agents[n-1].EndedAt == nil {
+		return &j.Agents[n-1]
+	}
+	return nil
+}
+
+func (w *world) working() int {
+	n := 0
+	for _, j := range w.attempts {
+		if j.launch() != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// turn moves the world on by d and lets faults happen.
+func (w *world) turn(d time.Duration) {
+	was := w.now
+	w.now = w.now.Add(d)
+	minute := w.now.Minute() != was.Minute()
+	for _, s := range []Service{ServiceGitHub, ServiceWorklode, ServiceModel} {
+		switch {
+		case w.down[s] && (!w.now.Before(w.calm) || w.rng.IntN(60) == 0):
+			w.down[s] = false
+			w.backAt[s] = w.now
+			w.say("%s is back", s)
+		case !w.quiet && w.chance(800):
+			w.down[s] = true
+			w.say("%s is down", s)
+		}
+	}
+	if !w.now.Before(w.calm) {
+		w.broken, w.noNet, w.fixed = false, false, true
+		if w.run.State == model.RunPaused && w.rng.IntN(100) == 0 {
+			w.run.State = model.RunActive
+		}
+	}
+	if !w.quiet && w.chance(500) {
+		w.broken = !w.broken
+		w.main++
+		w.say("main is broken: %v", w.broken)
+	}
+	if !w.quiet && w.chance(500) {
+		w.noNet = !w.noNet
+		w.say("no network: %v", w.noNet)
+	}
+	if w.run.State != model.RunEnded && !w.quiet {
+		switch {
+		case w.chance(3000):
+			w.run.State, w.run.EndReason, w.stopAt = model.RunEnded, model.RunEndStopped, w.now
+			w.say("a person stops the run")
+		case w.chance(900):
+			w.run.State = map[model.RunState]model.RunState{model.RunActive: model.RunPaused, model.RunPaused: model.RunActive}[w.run.State]
+			w.say("a person sets the run %s", w.run.State)
+		}
+	}
+	if w.closes && w.run.State != model.RunEnded && !w.now.Before(w.run.Limits.ExpiresAt) {
+		w.run.State, w.run.EndReason = model.RunEnded, model.RunEndExpired
+		w.say("the server closes the run")
+	}
+	for _, j := range w.attempts {
+		if j.open() {
+			w.live(j, minute)
+			w.github(j)
+		}
+	}
+}
+
+// live moves the attempt's agent on.
+func (w *world) live(j *job, minute bool) {
+	g := j.launch()
+	if g == nil || !j.Sandbox.Alive {
+		return
+	}
+	switch {
+	case w.quiet:
+	case w.chance(400):
+		j.Sandbox.Alive = false
+		if w.down[ServiceModel] {
+			break
+		}
+		j.crashes++
+		w.say("%s: its agent dies", j.Task)
+		return
+	case w.chance(600):
+		j.silent = true
+		j.crashes++
+		w.say("%s: its agent hangs", j.Task)
+	}
+	if !minute || j.silent || w.down[ServiceModel] {
+		return
+	}
+	j.at = w.now
+	j.left--
+	if g.SpentMicros += 60_000; g.SpentMicros >= g.ReservedMicros {
+		g.SpentMicros, j.Sandbox.OutOfMoney, j.silent = g.ReservedMicros, true, true
+		return
+	}
+	if j.left > 0 {
+		return
+	}
+	j.Sandbox.Result = j.says
+	j.Sandbox.Alive = w.rng.IntN(4) == 0
+	if j.says == model.AgentDone && !j.empty {
+		j.commits++
+		j.Change.Unsaved = true
+		if g.Purpose == model.AgentRebase || g.Purpose == model.AgentResume {
+			j.clash = false
+			j.base = w.main
+		}
+		if g.Purpose != model.AgentBuild && j.defects > 0 && j.PR != nil {
+			j.defects--
+		}
+	}
+	w.say("%s: its agent says %s", j.Task, j.says)
+}
+
+// github moves the attempt's pull request on.
+func (w *world) github(j *job) {
+	pr := j.PR
+	if pr == nil {
+		return
+	}
+	pr.Behind = pr.Open && j.base < w.main
+	if pr.Open && !w.quiet {
+		switch {
+		case w.chance(4000):
+			pr.Open, pr.Queued, pr.UpdatedAt = false, false, w.now
+			w.say("%s: a person closes it", j.Task)
+		case w.chance(4000):
+			pr.HeadSHA, j.lastOwner, pr.Queued, pr.UpdatedAt = "person", "person", false, w.now
+			w.say("%s: a person pushes to it", j.Task)
+		case w.chance(4000):
+			w.land(j, "a person")
+		case w.chance(1500) && pr.Behind:
+			j.clash, pr.Conflicting, pr.Queued = true, true, false
+			w.say("%s: it conflicts now", j.Task)
+		}
+	}
+	if pr.Open && !pr.ChecksDone && !j.checksAt.IsZero() && !w.now.Before(j.checksAt) {
+		w.finishChecks(j)
+	}
+	if pr.Open && pr.Queued && w.now.Sub(j.queuedAt) >= 4*time.Minute {
+		if j.reject == 0 {
+			w.land(j, "the queue")
+			return
+		}
+		j.reject--
+		pr.Queued, pr.Dequeued, pr.UpdatedAt = false, true, w.now
+		pr.Dequeues++
+		pr.Checks = slices.DeleteFunc(pr.Checks, func(c Check) bool { return c.FromQueue })
+		if w.rng.IntN(2) == 0 {
+			pr.Checks = append(pr.Checks, Check{Name: "test", RunID: 99, Attempt: 1, Conclusion: "failure", FromQueue: true, FinishedAt: w.now,
+				Log: fmt.Sprintf("--- FAIL: TestQueued%d (0.1s)\n    queued_test.go:1: odd\nFAIL\tgithub.com/acme/shop/internal/queued\t1s\n", j.ID%int64(w.alike))})
+		}
+		w.say("%s: the queue throws it out", j.Task)
+	}
+	if pr.Merged && !j.deployAt.IsZero() && !w.now.Before(j.deployAt) {
+		j.Deploy, j.deployAt = DeployConfirmed, time.Time{}
+		if j.bad {
+			j.Deploy, w.fixed = DeployFailed, false
+		}
+	}
+}
+
+func (w *world) land(j *job, by string) {
+	w.main++
+	j.merges++
+	j.PR.Open, j.PR.Queued, j.PR.Merged, j.PR.MergeSHA, j.PR.UpdatedAt = false, false, true, fmt.Sprint("m", w.main), w.now
+	j.Deploy, j.deployAt = DeployPending, w.now.Add(3*time.Minute)
+	w.say("%s: %s merges it", j.Task, by)
+	if j.merges > 1 {
+		w.failf("%s merged twice", j.Task)
+	}
+}
+
+func (w *world) startChecks(j *job) {
+	pr := j.PR
+	run := int64(1)
+	n := 1
+	for _, c := range pr.Checks {
+		run = max(run, c.RunID)
+		if !c.FromQueue && c.Name == "test" {
+			n = c.Attempt + 1
+		}
+	}
+	pr.Checks = []Check{{Name: "test", RunID: run, Attempt: n}}
+	pr.ChecksDone = false
+	j.checksAt = w.now.Add(time.Duration(4+w.rng.IntN(10)) * time.Minute)
+}
+
+func (w *world) finishChecks(j *job) {
+	c := &j.PR.Checks[0]
+	c.Conclusion, c.FinishedAt, j.PR.ChecksDone, j.checksAt = "failure", w.now, true, time.Time{}
+	switch {
+	case w.noNet:
+		c.Log = netLog
+	case w.broken:
+		c.Log = "--- FAIL: TestBroken (0.1s)\n    broken_test.go:1: main is broken\nFAIL\tgithub.com/acme/shop/internal/broken\t1s\n"
+	case j.defects > 0:
+		where := fmt.Sprintf("part%d", j.ID)
+		if j.odd {
+			where += "x"
+		}
+		c.Log = fmt.Sprintf("--- FAIL: TestPart%d (0.1s)\n    a_test.go:1: it is wrong\nFAIL\tgithub.com/acme/shop/internal/%s\t1s\n", j.ID, where)
+	case j.flaky:
+		j.flaky = false
+		c.Log = fmt.Sprintf("--- FAIL: TestFlaky%d (0.1s)\n    flaky_test.go:1: too slow\nFAIL\tgithub.com/acme/shop/internal/flaky\t1s\n", j.ID)
+	default:
+		c.Conclusion = "success"
+	}
+	w.say("%s: its checks say %s", j.Task, c.Conclusion)
+}
+
+// facts is what the runner sees.
+func (w *world) facts() Facts {
+	f := Facts{Now: w.now, Run: w.run, Down: map[Service]bool{}, BackAt: w.backAt, Outages: w.outages,
+		MainChecks: map[string][]Check{}, DeployFixed: map[string]bool{"acme/shop": w.fixed}, LastNext: w.lastNext, LastNextAt: w.nextAt}
+	for s, d := range w.down {
+		f.Down[s] = d
+	}
+	if w.broken {
+		f.MainChecks["acme/shop"] = []Check{{Name: "test", Conclusion: "failure", Log: "--- FAIL: TestBroken (0.2s)\n    broken_test.go:1: main is broken\nFAIL\tgithub.com/acme/shop/internal/broken\t3s\n"}}
+	}
+	f.Run.Attempts = nil
+	for _, j := range w.attempts {
+		f.Run.Attempts = append(f.Run.Attempts, j.RunAttempt)
+		if !j.open() && w.rng.IntN(4) > 0 {
+			continue // sometimes the runner hands over a final one
+		}
+		a := j.Attempt
+		a.Agents = slices.Clone(j.Agents)
+		if g := a.launch2(); g != nil {
+			a.Sandbox.Agent = g
+			a.Sandbox.ProgressAt = j.at
+		}
+		if j.PR != nil {
+			pr := *j.PR
+			pr.Checks = slices.Clone(pr.Checks)
+			a.PR = &pr
+		}
+		a.Change.Diff = j.files
+		a.Change.Review = j.review
+		f.Attempts = append(f.Attempts, a)
+	}
+	return f
+}
+
+func (a Attempt) launch2() *model.RunAgent {
+	if n := len(a.Agents); n > 0 && a.Agents[n-1].EndedAt == nil {
+		g := a.Agents[n-1]
+		return &g
+	}
+	return nil
+}
+
+func (w *world) startAgent(j *job, why model.AgentPurpose) {
+	l := w.run.Limits
+	reserve := min(l.BudgetMicros-w.run.SpentMicros-w.run.ReservedMicros, l.TaskMicros-j.SpentMicros)
+	if reserve < followUpMicros {
+		w.failf("%s: a launch without money (%d)", j.Task, reserve)
+	}
+	w.agents++
+	j.Agents = append(j.Agents, model.RunAgent{ID: w.agents, Purpose: why, ReservedMicros: reserve, StartedAt: w.now})
+	w.run.ReservedMicros += reserve
+	j.State, j.UpdatedAt = model.AttemptWorking, w.now
+	j.Sandbox = Sandbox{Alive: true}
+	j.silent, j.at, j.left = false, w.now, j.minutes
+	if why != model.AgentBuild {
+		j.left = min(10, j.minutes)
+	}
+	if !w.quiet && w.chance(30) {
+		j.Sandbox.Alive, j.at = false, time.Time{} // it never starts
+	}
+}
+
+// do carries one action out, and reports whether it worked.
+func (w *world) do(f Facts, act Action) bool {
+	w.say("  -> %d %s %s", act.AttemptID, short(act), act.Note)
+	l := w.run.Limits
+	late := !w.now.Before(l.ExpiresAt)
+	if w.down[ServiceWorklode] && act.Kind != ActUnqueue && act.Kind != ActKill {
+		w.failf("%s while Worklode is down", short(act))
+	}
+	switch act.Kind {
+	case ActNext:
+		w.next()
+		return true
+	case ActEnd:
+		if slices.ContainsFunc(w.attempts, (*job).open) || w.run.State == model.RunEnded {
+			w.failf("the run ends with work open, or twice")
+		}
+		w.run.State, w.run.EndReason = model.RunEnded, act.End
+		return true
+	}
+	i := slices.IndexFunc(w.attempts, func(j *job) bool { return j.ID == act.AttemptID })
+	if i < 0 {
+		w.failf("%s for attempt %d", short(act), act.AttemptID)
+	}
+	j := w.attempts[i]
+	if !j.open() {
+		w.failf("%s: %s after it was %s", j.Task, short(act), j.State)
+	}
+	if w.down[ServiceGitHub] && slices.Contains([]ActionKind{ActPublish, ActRebase, ActRerun, ActMerge, ActUnqueue}, act.Kind) {
+		w.failf("%s: %s while GitHub is down", j.Task, short(act))
+	}
+	if !w.quiet && w.chance(25) {
+		w.say("     it fails")
+		return false
+	}
+	switch act.Kind {
+	case ActKill, ActSettle:
+		if act.Kind == ActSettle && j.Sandbox.Alive {
+			w.failf("%s: settled while its sandbox lives", j.Task)
+		}
+		j.Sandbox.Alive = false
+		if w.down[ServiceWorklode] {
+			return true
+		}
+		j.Change.Unsaved = false
+		if j.commits > 0 {
+			j.Change.SHA = fmt.Sprintf("%s-%d", j.Task, j.commits)
+			j.Change.Pushed = j.Change.SHA == j.HeadSHA
+		}
+		if g := j.launch(); g != nil {
+			g.EndedAt, g.Outcome = ptr(w.now), act.Outcome
+			w.run.ReservedMicros -= g.ReservedMicros
+			w.run.SpentMicros += g.SpentMicros
+			j.SpentMicros += g.SpentMicros
+			switch act.Outcome {
+			case model.AgentCrashed, model.AgentHung:
+				if w.down[ServiceModel] {
+					w.failf("%s: an outage costs it a restart", j.Task)
+				}
+			}
+		}
+		j.Sandbox = Sandbox{Note: j.Sandbox.Note}
+	case ActLaunch:
+		switch {
+		case j.launch() != nil || j.Sandbox.Alive:
+			w.failf("%s: a second agent", j.Task)
+		case w.working() >= l.MaxAgents:
+			w.failf("%s: more than %d agents", j.Task, l.MaxAgents)
+		case w.run.State != model.RunActive || late || w.down[ServiceModel]:
+			w.failf("%s: a launch while the run is %s, late %v, model down %v", j.Task, w.run.State, late, w.down[ServiceModel])
+		case countAgents(j.Attempt, func(g model.RunAgent) bool { return g.Outcome == model.AgentCrashed || g.Outcome == model.AgentHung }) > l.MaxRestarts:
+			w.failf("%s: more than %d restarts", j.Task, l.MaxRestarts)
+		case act.Purpose == model.AgentRepair && j.Repairs >= l.MaxRepairs:
+			w.failf("%s: repair %d of %d", j.Task, j.Repairs+1, l.MaxRepairs)
+		case act.Purpose == model.AgentRepair:
+			j.Repairs++
+			if act.Check == nil || act.Check.Log == "" {
+				w.failf("%s: a repair without a check", j.Task)
+			}
+		}
+		w.startAgent(j, act.Purpose)
+	case ActPublish:
+		if j.PR == nil {
+			j.PR = &PullRequest{Number: 100 + j.ID, Open: true}
+			j.base = w.main
+		}
+		j.PRNumber, j.Change.Pushed = j.PR.Number, true
+		w.push(j)
+	case ActRebase:
+		if j.clash {
+			j.Change.Conflict = true
+			j.UpdatedAt = w.now
+			return true
+		}
+		j.base = w.main
+		j.commits++
+		j.Change.SHA = fmt.Sprintf("%s-%d", j.Task, j.commits)
+		w.push(j)
+	case ActRerun:
+		if act.Check == nil || act.Check.Conclusion == "" {
+			w.failf("%s: a repeat of nothing", j.Task)
+		}
+		if j.PR.ChecksDone {
+			j.Reruns++
+			j.UpdatedAt = w.now
+			w.startChecks(j)
+		}
+	case ActMerge:
+		pr := j.PR
+		ok := pr.ChecksDone && len(pr.Checks) > 0
+		for _, c := range pr.Checks {
+			ok = ok && (c.Conclusion == "success" || c.FromQueue)
+		}
+		switch {
+		case !l.MayMerge, w.run.State == model.RunPaused, !w.stopAt.IsZero(), j.review != "":
+			w.failf("%s: a merge that is not allowed", j.Task)
+		case !ok, act.HeadSHA != pr.HeadSHA, act.HeadSHA != j.Change.SHA, j.lastOwner == "person":
+			w.failf("%s: a merge of %s while the head is %s and green is %v", j.Task, act.HeadSHA, pr.HeadSHA, ok)
+		case !w.fixed && slices.ContainsFunc(w.attempts, func(o *job) bool { return o.Deploy == DeployFailed && o.State == model.AttemptParked }):
+			w.failf("%s: a merge after a failed deploy", j.Task)
+		case !pr.Open || pr.Queued:
+			w.failf("%s: a merge of what is queued or closed", j.Task)
+		case w.quiet || !w.chance(20): // GitHub may also do nothing
+			pr.Queued, pr.Dequeued, j.queuedAt, pr.UpdatedAt = true, false, w.now, w.now
+		}
+	case ActUnqueue:
+		if j.PR != nil {
+			j.PR.Queued = false
+		}
+	case ActState:
+		if act.State == model.AttemptMerging && j.State != act.State && w.run.State != model.RunActive {
+			w.say("     refused")
+			return false
+		}
+		if j.State != act.State {
+			j.State, j.UpdatedAt = act.State, w.now
+		}
+		if act.State == model.AttemptLanded {
+			j.EndedAt = ptr(w.now)
+		}
+	case ActPark:
+		switch {
+		case j.launch() != nil || j.Sandbox.Alive:
+			w.failf("%s: parked with an agent open", j.Task)
+		case j.Change.Unsaved:
+			w.failf("%s: parked with work unsaved", j.Task)
+		case j.PR != nil && j.PR.Queued:
+			w.failf("%s: parked in the merge queue", j.Task)
+		case act.Park == model.ParkCrashed && j.crashes == 0:
+			w.failf("%s: parked as crashed, and no agent of it died", j.Task)
+		case act.Note == "":
+			w.failf("%s: parked without a word", j.Task)
+		}
+		j.State, j.ParkReason, j.EndedAt, j.UpdatedAt = model.AttemptParked, act.Park, ptr(w.now), w.now
+	}
+	return true
+}
+
+func (w *world) push(j *job) {
+	pr := j.PR
+	j.HeadSHA, pr.HeadSHA, j.UpdatedAt, pr.UpdatedAt, j.lastOwner = j.Change.SHA, j.Change.SHA, w.now, w.now, "run"
+	pr.Conflicting, pr.Dequeued, j.Change.Conflict, j.clash = false, false, false, false
+	pr.Checks = nil
+	w.startChecks(j)
+}
+
+func (w *world) next() {
+	l := w.run.Limits
+	left := l.BudgetMicros - w.run.SpentMicros - w.run.ReservedMicros
+	reason := model.NoAttemptReason("")
+	switch {
+	case w.run.State != model.RunActive:
+		reason = model.NoAttemptNotActive
+	case !w.now.Before(l.ExpiresAt):
+		reason = model.NoAttemptExpired
+	case w.working() >= l.MaxAgents:
+		w.failf("asks for a task with every agent at work")
+	case left < l.TaskMicros/2:
+		w.failf("asks for a task without money")
+	case len(w.tasks) == 0:
+		reason = model.NoAttemptNoneReady
+	}
+	if w.down[ServiceModel] {
+		w.failf("asks for a task without a model")
+	}
+	w.lastNext, w.nextAt = reason, w.now
+	if reason != "" {
+		return
+	}
+	j := w.tasks[0]
+	w.tasks = w.tasks[1:]
+	j.StartedAt = w.now
+	w.attempts = append(w.attempts, j)
+	w.startAgent(j, model.AgentBuild)
+}
+
+func (w *world) settled() bool {
+	return w.run.State == model.RunEnded && !slices.ContainsFunc(w.attempts, (*job).open)
+}
+
+// night runs until the run has ended and nothing is open.
+func (w *world) night() {
+	w.fixed = true
+	for pass := 0; !w.settled(); pass++ {
+		w.turn(time.Duration(20+w.rng.IntN(60)) * time.Second)
+		f := w.facts()
+		acts := Decide(f)
+		if pass%8 == 0 {
+			if again := Decide(f); !reflect.DeepEqual(acts, again) {
+				w.failf("the same facts give %s and %s", shorts(acts), shorts(again))
+			}
+		}
+		var done []Action
+		lost := map[int64]bool{}
+		for _, act := range acts {
+			if act.AttemptID != 0 && lost[act.AttemptID] {
+				continue
+			}
+			if w.do(f, act) {
+				done = append(done, act)
+			} else {
+				lost[act.AttemptID] = true
+			}
+		}
+		w.outages = Remember(f, done)
+
+		// What was carried out is not asked for again.
+		if !w.now.Before(w.calm) && len(lost) == 0 && len(done) > 0 {
+			for _, act := range Decide(w.facts()) {
+				if act.Kind != ActNext && slices.ContainsFunc(done, func(d Action) bool { return short(d) == short(act) && d.AttemptID == act.AttemptID }) {
+					w.failf("asks again for %d %s", act.AttemptID, short(act))
+				}
+			}
+		}
+		end := w.run.Limits.ExpiresAt
+		if !w.stopAt.IsZero() {
+			end = w.stopAt
+		}
+		if end.Before(w.calm) {
+			end = w.calm
+		}
+		if w.now.After(end.Add(3 * time.Hour)) {
+			w.failf("the run does not end")
+		}
+	}
+	if w.run.ReservedMicros != 0 || w.run.SpentMicros > w.run.Limits.BudgetMicros {
+		w.failf("money: %d held, %d spent", w.run.ReservedMicros, w.run.SpentMicros)
+	}
+}
+
+var nights = flag.Uint64("nights", 15, "how many random nights TestRandomNights plays")
+
+func TestRandomNights(t *testing.T) {
+	n := *nights
+	ends := map[string]int{}
+	for seed := range n {
+		w := newWorld(t, seed, false)
+		w.night()
+		for _, j := range w.attempts {
+			ends[string(j.State)+" "+string(j.ParkReason)]++
+		}
+	}
+	t.Log(ends)
+	for _, why := range []model.ParkReason{model.ParkReview, model.ParkMergeOff, model.ParkChecks, model.ParkConflict, model.ParkCrashed,
+		model.ParkTaskBudget, model.ParkBlocked, model.ParkClosed, model.ParkTaken, model.ParkDeploy, model.ParkStopped, model.ParkNoChange, model.ParkOutage} {
+		if n >= 1000 && ends["parked "+string(why)] == 0 {
+			t.Errorf("no night parked a task as %s, so they do not test it", why)
+		}
+	}
+}
+
+// A night without faults finishes everything a run can finish.
+func TestQuietNights(t *testing.T) {
+	for seed := range uint64(10) {
+		w := newWorld(t, seed, true)
+		w.night()
+		if len(w.tasks) > 0 {
+			w.failf("%d tasks were never started", len(w.tasks))
+		}
+		for _, j := range w.attempts {
+			want := model.ParkReason("")
+			switch {
+			case j.says == model.AgentBlocked:
+				want = model.ParkBlocked
+			case j.empty:
+				want = model.ParkNoChange
+			case j.review != "":
+				want = model.ParkReview
+			case j.defects > 0: // more than two repairs could mend
+				want = model.ParkChecks
+			case j.PR != nil && j.PR.Dequeues > maxDequeues:
+				want = model.ParkChecks
+			}
+			if j.ParkReason != want || want == "" && j.State != model.AttemptLanded {
+				w.failf("%s ends as %s %s, want %q", j.Task, j.State, j.ParkReason, want)
+			}
+		}
+	}
+}
