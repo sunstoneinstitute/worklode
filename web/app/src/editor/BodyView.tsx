@@ -9,6 +9,7 @@ import { cn } from "cn"
 import { useHtmlDark } from "@/hooks/use-dark-mode"
 import { appPath, isPlainClick } from "@/lib/ref-path"
 import type { Blocks } from "./BodyEditor"
+import { BodyKeys } from "./BodyKeys"
 import { drawDiagrams } from "./diagrams"
 import { linkTerms } from "./term-marks"
 import { type BodyComments, threadHighlights, useThreadMarks } from "./threads"
@@ -42,8 +43,8 @@ export function BodyView({ blocks, comments, anchors = false, label = "Body" }: 
   const editor = useCreateBlockNote({
     ...viewOptions,
     initialContent: linked.length ? (linked as never) : undefined,
-    // A stop for Tab only where text can be selected for a comment
-    domAttributes: { editor: { ...viewOptions.domAttributes.editor, "aria-label": label, ...(comments?.onSelect ? {} : { tabindex: "-1" }) } },
+    // A stop for Tab only where text can be selected for a comment (BodyKeys)
+    domAttributes: { editor: { ...viewOptions.domAttributes.editor, "aria-label": label, ...(comments?.onSelect ? { tabindex: "0" } : {}) } },
     extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights] })],
   })
   // Thread ranges map through the runs shown, so the source is linked too
@@ -52,7 +53,14 @@ export function BodyView({ blocks, comments, anchors = false, label = "Body" }: 
     [comments, projectId],
   )
   const onSelectionChange = useThreadMarks(editor, shown)
-  return <BodyCanvas editor={editor} className={anchors ? "bn-anchors" : undefined} onSelectionChange={onSelectionChange} />
+  const canvas = <BodyCanvas editor={editor} className={anchors ? "bn-anchors" : undefined} onSelectionChange={onSelectionChange} />
+  if (!comments?.onSelect) return canvas
+  return (
+    <div className="relative min-w-0">
+      {canvas}
+      <BodyKeys editor={editor as unknown as ViewEditor} onEnter={comments.onEnter} />
+    </div>
+  )
 }
 
 /** Blocks with their term marks as links to the project's term pages, under a project's route */
