@@ -42,10 +42,9 @@ type signoffEnv struct {
 	st     *store.Store
 	h      http.Handler
 	admin  string            // alice, who set the project up
-	crew   string            // cora, the Crew
+	crew   string            // cora, the Crew and its lead
 	person map[string]string // role -> token of the person holding it
 	id     map[string]string // deliverable name -> id
-	stages int
 }
 
 func newSignoffEnv(t *testing.T) *signoffEnv {
@@ -61,7 +60,7 @@ func newSignoffEnvOn(t *testing.T, st *store.Store, h http.Handler, token string
 	createProject(t, st, "heat")
 	e.crew = humanToken(t, st, "cora", "corah", []string{"user"})
 	e.want(http.StatusCreated, "POST", "/api/v1/projects/heat/participants", token,
-		map[string]any{"actor": "cora", "role": "member"}, nil)
+		map[string]any{"actor": "cora", "role": "member", "lead": true}, nil)
 	for role, who := range map[string]string{
 		"analysis-reviewers": "ana", "science-leads": "sol", "domain-experts": "dora",
 		"report-buddies": "bob", "journalists": "jo", "editors": "eddie",
@@ -110,21 +109,11 @@ func (e *signoffEnv) refused(code int, method, path, token string, body any, wor
 	}
 }
 
-// enter records a stage transition the way the stage route does: an answered
-// 'stage' question on a decision task of the project.
+// enter takes the project into a stage as its lead.
 func (e *signoffEnv) enter(stage string) {
 	e.t.Helper()
-	e.stages++
-	task := createTaskViaAPI(e.t, e.h, e.admin, map[string]any{
-		"project": "heat", "title": "Enter " + stage, "priority": "medium", "kind": "decision",
-	})["id"].(string)
-	seedEvent(e.t, e.st, fmt.Sprintf("stage-%d", e.stages), func(tx *sql.Tx, _ int64) error {
-		_, err := tx.Exec(
-			`INSERT INTO decisions (task_id, key, position, question, response_type, answer, decided_by, decided_at)
-			 VALUES ($1, 'stage', 1, 'Which stage?', 'single_select_notes', $2, 'alice', now())`,
-			task, `{"picked":["`+stage+`"]}`)
-		return err
-	})
+	e.want(http.StatusOK, "POST", "/api/v1/projects/heat/stage", e.crew,
+		model.EnterStageInput{Stage: stage, Notes: "moving on"}, nil)
 }
 
 func (e *signoffEnv) close() {

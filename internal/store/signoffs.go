@@ -563,24 +563,6 @@ func requireStageFor(tx *sql.Tx, d *flowSubject) error {
 		ErrProcess, d.name, fd.Stage)
 }
 
-// currentStage reads the stage a project is in, "" before Research. It is
-// the answer of the newest 'stage' decision, the row DeriveStage takes as the
-// latest transition.
-func currentStage(q queryer, projectID string) (string, error) {
-	var stage sql.NullString
-	err := q.QueryRowContext(context.Background(),
-		`SELECT d.answer->'picked'->>0 FROM decisions d JOIN tasks t ON t.id = d.task_id
-		  WHERE t.project_id = $1 AND t.kind = 'decision' AND d.key = 'stage' AND d.decided_at IS NOT NULL
-		  ORDER BY d.decided_at DESC, d.id DESC LIMIT 1`, projectID).Scan(&stage)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("stage of project %s: %w", projectID, err)
-	}
-	return stage.String, nil
-}
-
 // deliverablesNamed lists a project's deliverables called name, with their
 // newest version, 0 for none.
 func deliverablesNamed(tx *sql.Tx, projectID, name string) ([]flowSubject, error) {

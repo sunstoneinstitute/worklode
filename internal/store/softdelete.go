@@ -83,6 +83,9 @@ func DeleteTask(tx *sql.Tx, now time.Time, id, actorID, justification string, ev
 	if err != nil {
 		return err
 	}
+	if err := RefuseStageTask(tx, id); err != nil {
+		return err
+	}
 	if deleted {
 		return fmt.Errorf("task %s is already deleted: %w", id, ErrInvalidInput)
 	}

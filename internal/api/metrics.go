@@ -51,7 +51,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}, []string{"action"})
 	s.crewChanges = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_crew_changes_total",
-		Help: "Project Crew membership changes, by surface (api), action (add, remove, handoff_request, handoff_accept, handoff_authorize, handoff_cancel), and outcome (ok, rejected, error). Labels are bounded: the project, the actor and the role label are deliberately not among them.",
+		Help: "Project Crew membership changes, by surface (api), action (" + strings.Join(crewChangeActions, ", ") + "), and outcome (ok, rejected, error). Labels are bounded: the project, the actor and the role label are deliberately not among them.",
 	}, []string{"surface", "action", "outcome"})
 	s.milestoneChanges = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_milestone_changes_total",
@@ -441,6 +441,10 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.planBudgetChecks,
 		s.deliverableVersions, s.publishGates,
 		s.projectDocumentWrites, s.ideaWrites, s.jumpCompletions)
+	s.stageTransitions = newOutcomeCounter(reg, "worklode_stage_transitions_total",
+		"Attempts to enter a stage of an investigation (WL-REQ-1602).", stageActOutcomes)
+	s.projectCloses = newOutcomeCounter(reg, "worklode_project_closes_total",
+		"Attempts to close an investigation (WL-REQ-1602).", stageActOutcomes)
 
 	// Pre-initialise so alert expressions see 0, not no-data (as serve.go does
 	// for the sweeper). listExpansions is deliberately left out: an absent
@@ -807,9 +811,9 @@ func (s *server) observeAssignment(action string) {
 }
 
 // crewChangeActions are every action label worklode_crew_changes_total
-// carries: the two membership mutations WL-REQ-123 defines and the lead
-// handoff acts (WL-REQ-1605).
-var crewChangeActions = []string{"add", "remove",
+// carries: the two membership mutations WL-REQ-123 defines, the invitation
+// acts and the lead handoff acts (WL-REQ-1605).
+var crewChangeActions = []string{"add", "remove", "invite", "link", "withdraw",
 	"handoff_request", "handoff_accept", "handoff_authorize", "handoff_cancel"}
 
 // crewChangeOutcomes are every outcome label worklode_crew_changes_total
@@ -820,14 +824,16 @@ var crewChangeOutcomes = []string{"ok", "rejected", "error"}
 // crewOutcome classifies a Crew change error for the
 // worklode_crew_changes_total outcome label. A refused change — an unknown
 // actor, a role already held, a second lead, a member who still owns open
-// work, the lead — is "rejected": it is the caller's input or the project's
-// state, not a fault.
+// work, the lead, a closed project — is "rejected": it is the caller's input
+// or the project's state, not a fault.
 func crewOutcome(err error) string {
 	if err == nil {
 		return "ok"
 	}
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrInvalidInput) {
-		return "rejected"
+	for _, refusal := range []error{store.ErrNotFound, store.ErrInvalidInput, store.ErrForbidden, store.ErrProjectClosed} {
+		if errors.Is(err, refusal) {
+			return "rejected"
+		}
 	}
 	return "error"
 }
@@ -864,7 +870,8 @@ func (s *server) observeMilestoneChange(action string, err error) {
 	outcome := "ok"
 	switch {
 	case err == nil:
-	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrInvalidInput):
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrInvalidInput),
+		errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrProjectClosed):
 		outcome = "rejected"
 	default:
 		outcome = "error"

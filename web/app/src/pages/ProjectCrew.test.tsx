@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { describe, expect, it } from "vitest"
 import type { components } from "@/api/schema"
+import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { renderApp } from "@/test/render"
 
@@ -108,5 +109,60 @@ describe("/projects/$projectId/crew", () => {
     const banner = await screen.findByRole("region", { name: "Pending lead handoff" })
     expect(banner).toHaveTextContent("Ada Lovelace accepted")
     expect(banner).toHaveTextContent("Editor bob authorized")
+  })
+
+  it("lets both leads accept, and moves the lead with the second acceptance", async () => {
+    const user = userEvent.setup()
+    db.leadHandoffs.p1 = {
+      id: 1,
+      project: "p1",
+      from: "stig",
+      to: "ada",
+      state: "pending",
+      incoming_accepted_at: "2026-10-29T10:00:00Z",
+      requested_at: "2026-10-28T10:00:00Z",
+    }
+    db.me.id = "stig"
+    await renderApp("/projects/p1/crew")
+    const banner = await screen.findByRole("region", { name: "Pending lead handoff" })
+    expect(banner).toHaveTextContent("The lead moves once Stig Bakken accepts here.")
+    expect(within(banner).queryByRole("button", { name: /Stand in/ })).not.toBeInTheDocument()
+
+    await user.click(within(banner).getByRole("button", { name: "Hand the lead to Ada Lovelace" }))
+    const ada = await screen.findByRole("row", { name: /Ada Lovelace.*Lead/ })
+    expect(within(ada).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("region", { name: "Pending lead handoff" })).not.toBeInTheDocument()
+  })
+
+  it("offers each person only the step that is theirs, and shows a refusal", async () => {
+    const user = userEvent.setup()
+    db.leadHandoffs.p1 = { id: 1, project: "p1", from: "stig", to: "ada", state: "pending", requested_at: "2026-10-28T10:00:00Z" }
+    db.participants.p1.push({ actor: "bob", display_name: "Bob", roles: ["editor"], lead: false })
+    db.me.id = "bob"
+    server.use(
+      http.post("/api/v1/projects/:id/lead-handoff/authorize", () =>
+        HttpResponse.json({ error: "this project is closed" }, { status: 409 }),
+      ),
+    )
+    await renderApp("/projects/p1/crew")
+    const banner = await screen.findByRole("region", { name: "Pending lead handoff" })
+    expect(within(banner).queryByRole("button", { name: /Hand the lead|Take over/ })).not.toBeInTheDocument()
+    await user.click(within(banner).getByRole("button", { name: "Stand in for Stig Bakken" }))
+    expect(await within(banner).findByRole("alert")).toHaveTextContent("this project is closed")
+  })
+
+  it("lists the invited, the contributors and the Crew's history", async () => {
+    db.invitations.p1 = [
+      { id: 3, display_name: "Dr. Eva Ng", role: "domain-expert", invited_at: "2026-10-28T10:00:00Z" },
+      { id: 4, display_name: "Ada", role: "member", invited_at: "2026-10-20T10:00:00Z", linked_actor: "ada" },
+    ]
+    await renderApp("/projects/p1/crew")
+    const invited = await screen.findByRole("region", { name: "Invited" })
+    expect(within(invited).getAllByRole("listitem")).toHaveLength(1)
+    expect(invited).toHaveTextContent("Dr. Eva Ng (domain-expert)")
+    expect(await screen.findByRole("region", { name: "Contributors" })).toHaveTextContent("Stig Bakken, 1 task")
+    expect(await screen.findByRole("region", { name: "Crew history" })).toHaveTextContent(
+      "2026-10-20 Stig Bakken added Ada Lovelace (member)",
+    )
   })
 })
