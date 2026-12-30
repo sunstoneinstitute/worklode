@@ -133,6 +133,9 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		"required":    req.Actor,
 		"actor":       actor,
 	}, func(tx *sql.Tx, _ int64) error {
+		if err := store.RefuseAdHocSignOff(tx, req.EntityKind, req.EntityID); err != nil {
+			return err
+		}
 		// The same call answers "does it exist" (ErrNotFound -> 404) and
 		// "what revision does the requirement bind to".
 		revision, err := store.AdhocApprovalRevision(tx, req.EntityKind, req.EntityID, req.Lane, req.Revision)
@@ -297,6 +300,9 @@ func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
 		return err
 	})
 	s.observeApprovalDecision(decision, approvalDecisionOutcome(err))
+	if err == nil {
+		s.observeEditorialDecision(&out.Approval, out.PromotedTo)
+	}
 	return out, err
 }
 

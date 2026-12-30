@@ -1,7 +1,7 @@
 // governed.go is the seam between the one approvals table and the two kinds of
 // sign-off that belong to the editorial path (WL-REQ-1609, WL-REQ-1607): an
 // idea's dossier and a deliverable's version. DecideApproval calls these; the
-// rules themselves live in intake.go and signoffs.go.
+// rules themselves live in promotion.go and signoffs.go.
 
 package store
 
@@ -34,7 +34,7 @@ func lockApprovalSubject(tx *sql.Tx, approvalID int64) (string, error) {
 		return "", fmt.Errorf("load approval %d: %w", approvalID, err)
 	}
 	switch {
-	case kind == "task" && strings.HasPrefix(lane, "editorial/"):
+	case kind == "task" && strings.HasPrefix(lane, editorialLane):
 		return governedDossier, lockRow(tx, "tasks", id)
 	case kind == "deliverable":
 		d, err := lockFlowDeliverable(tx, id)
@@ -67,7 +67,7 @@ func checkGovernedDecision(tx *sql.Tx, governed string, a *Approval, in DecideIn
 		return ErrStaleRevision
 	}
 	if in.Decision != "approve" && strings.TrimSpace(in.Note) == "" {
-		return fmt.Errorf("%w: say why", ErrInvalidInput)
+		return intakeRefusal(ErrInvalidInput, "Say why, so the people who worked on this know what to change.")
 	}
 	if governed == governedDossier {
 		return checkDossierDecision(tx, a, in)
@@ -75,19 +75,12 @@ func checkGovernedDecision(tx *sql.Tx, governed string, a *Approval, in DecideIn
 	return checkVersionDecision(tx, a, in)
 }
 
-// checkDossierDecision is intake's half of checkGovernedDecision.
-func checkDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) error { return nil }
-
 // AfterGovernedDecision applies what a recorded decision sets in motion and
 // returns the id of the project it created, "" when it created none. Both
 // decide handlers call it after DecideApproval, in the same transaction.
 func AfterGovernedDecision(tx *sql.Tx, a *Approval, in DecideInput) (string, error) {
-	if a.EntityKind == "task" && strings.HasPrefix(a.Lane, "editorial/") {
+	if IsEditorialSignOff(a) {
 		return afterDossierDecision(tx, a, in)
 	}
 	return "", nil
 }
-
-// afterDossierDecision promotes the idea when both sign-offs stand on the
-// current dossier, and sends it back to Selection when one refuses.
-func afterDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) (string, error) { return "", nil }

@@ -699,7 +699,7 @@ func normalizeTask(tx *sql.Tx, now time.Time, n *normalizer, id string, b *strin
 	if newTitle == nil && newBody == nil {
 		return nil
 	}
-	return UpdateTaskFields(tx, now, id, newTitle, newBody, nil, nil, nil, nil, nil, nil, nil, nil)
+	return writeTaskFields(tx, now, id, newTitle, newBody, nil, nil, nil, nil, nil, nil, nil, nil)
 }
 
 func normalizeRuleNode(tx *sql.Tx, n *normalizer, id string, eventID int64, b *strings.Builder) error {

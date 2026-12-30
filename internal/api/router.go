@@ -517,13 +517,12 @@ var routeGuards = map[string]routeGuard{
 	"DELETE /api/v1/documents/{id}":        guarded(permProjectWrite),
 	// Ideas (WL-REQ-1799). Who may see or change one idea is the store's
 	// visibility predicate; these only say who may use the routes.
-	"GET /api/v1/ideas":               guardedAny(permIdeaRead),
-	"POST /api/v1/ideas":              guardedAny(permIdeaWrite),
-	"GET /api/v1/ideas/{id}":          guardedAny(permIdeaRead),
-	"PATCH /api/v1/ideas/{id}":        guardedAny(permIdeaWrite),
-	"POST /api/v1/ideas/{id}/share":   guardedAny(permIdeaWrite),
-	"DELETE /api/v1/ideas/{id}":       guardedAny(permIdeaWrite),
-	"PATCH /api/v1/ideas/{id}/intake": guardedAny(permIdeaWrite),
+	"GET /api/v1/ideas":             guardedAny(permIdeaRead),
+	"POST /api/v1/ideas":            guardedAny(permIdeaWrite),
+	"GET /api/v1/ideas/{id}":        guardedAny(permIdeaRead),
+	"PATCH /api/v1/ideas/{id}":      guardedAny(permIdeaWrite),
+	"POST /api/v1/ideas/{id}/share": guardedAny(permIdeaWrite),
+	"DELETE /api/v1/ideas/{id}":     guardedAny(permIdeaWrite),
 	// Idea findings (WL-REQ-1800) and sources (WL-REQ-1798); the store's visibility predicate decides.
 	"GET /api/v1/ideas/{id}/litmus-tests":  guardedAny(permIdeaRead),
 	"POST /api/v1/ideas/{id}/litmus-tests": guardedAny(permIdeaWrite),

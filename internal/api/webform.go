@@ -440,6 +440,8 @@ func (s *server) approvalActErr(w http.ResponseWriter, err error) {
 		webErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, store.ErrInvalidInput):
 		webErr(w, http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrKeyTaken), errors.Is(err, store.ErrProjectClosed):
+		webErr(w, http.StatusConflict, err.Error())
 	default:
 		s.webStoreErr(w, err)
 	}

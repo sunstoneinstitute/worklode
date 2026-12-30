@@ -1,8 +1,9 @@
 // ideafindings.go implements WL-REQ-1800: litmus-test results and
 // pre-research runs recorded on a shared idea as idea_findings rows. Every
 // call starts with requireShared, so a private idea is ErrNotShared to its
-// author and ErrNotFound to anyone else. Events carry the kind, never the
-// findings' text.
+// author and ErrNotFound to anyone else. A finding belongs to the round of
+// Selection it was recorded in, and is a fact in the idea's dossier. Events
+// carry the kind, never the findings' text.
 package store
 
 import (
@@ -24,9 +25,11 @@ const (
 	findingColumns = `id, to_char(date, 'YYYY-MM-DD'), summary, items`
 	findingList    = `SELECT ` + findingColumns + ` FROM idea_findings
 		WHERE idea = $1 AND kind = $2 ORDER BY date DESC, id DESC`
-	findingLatest = findingList + ` LIMIT 1`
-	findingInsert = `INSERT INTO idea_findings (idea, kind, date, summary, items, created_at, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ` + findingColumns
+	// A later round's run is the newest whatever its date says.
+	findingLatest = `SELECT ` + findingColumns + ` FROM idea_findings
+		WHERE idea = $1 AND kind = $2 ORDER BY round DESC, date DESC, id DESC LIMIT 1`
+	findingInsert = `INSERT INTO idea_findings (idea, kind, date, summary, items, created_at, created_by, round)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ` + findingColumns
 )
 
 // scanFinding reads one findingColumns row. A row of either kind scans as
@@ -112,20 +115,30 @@ func (s *Store) addFinding(ctx context.Context, caller, ideaID, kind, date, summ
 	}
 	var out *model.LitmusTest
 	err = s.recordIdeaEventWith(ctx, "idea.finding_recorded", caller, ideaID, map[string]string{"kind": kind},
-		func(tx *sql.Tx, now time.Time, _ int64) error {
+		func(tx *sql.Tx, now time.Time, eventID int64) error {
 			if err := requireShared(ctx, tx, caller, ideaID); err != nil {
 				return err
 			}
 			if caller == "" {
 				return fmt.Errorf("finding needs an author: %w", ErrInvalidInput)
 			}
+			c, err := lockIntakeOf(ctx, tx, caller, ideaID)
+			if err != nil {
+				return err
+			}
+			if err := c.requireOpen(); err != nil {
+				return err
+			}
+			if kind == findingKindPreResearch && !c.preResearchAuthorized() {
+				return intakeRefusal(ErrProcess, "Pre-research starts when Gate 1 is answered with yes. The person who adopted this idea records that.")
+			}
 			f, err := scanFinding(tx.QueryRowContext(ctx, findingInsert,
-				ideaID, kind, date, summary, raw, now, caller))
+				ideaID, kind, date, summary, raw, now, caller, c.Round))
 			if err != nil {
 				return fmt.Errorf("insert %s finding on %s: %w", kind, ideaID, err)
 			}
 			out = f
-			return nil
+			return AttributeEventToTask(tx, eventID, c.Task.ID)
 		})
 	return out, err
 }

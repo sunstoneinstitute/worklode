@@ -95,12 +95,35 @@ func (s *Store) RecordEvent(
 				return err
 			}
 		}
-		return nil
+		return settleIntakeFact(tx, receivedAt, id, source, typ)
 	})
 	if txErr != nil {
 		return 0, false, txErr
 	}
 	return id, inserted, nil
+}
+
+// InsertEventTx records a further event inside a transaction that already
+// records one, for an act that has several subjects: a promotion adds a
+// project and each of its Crew. It is written once with its act and never
+// redelivered, so it takes no external id and has no dedup.
+func InsertEventTx(tx *sql.Tx, now time.Time, source, typ string, payload any) (int64, error) {
+	ext, err := randomExternalID()
+	if err != nil {
+		return 0, err
+	}
+	raw, err := EventPayload(payload)
+	if err != nil {
+		return 0, err
+	}
+	var id int64
+	if err := tx.QueryRow(
+		`INSERT INTO events (source, external_id, type, payload, received_at)
+		 VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		source, ext, typ, raw, now.UTC()).Scan(&id); err != nil {
+		return 0, fmt.Errorf("insert %s event: %w", typ, err)
+	}
+	return id, nil
 }
 
 // ApplyFailedError reports that RecordEventThenApply durably recorded the
@@ -895,7 +918,8 @@ var sweepEventsBatch = 10000
 // and no earlier rule matches, whose received_at is older than now minus the
 // rule's TTL, that no state_log, artifact_evidence or tasks.informed_by row
 // references (WL-REQ-105), and whose id is at or below every subscriber's
-// last_acked_offset (none when there are no subscribers). Each statement is
+// last_acked_offset (none when there are no subscribers). An event about an
+// intake task stays too: the dossier's revision is read from them. Each statement is
 // its own transaction of at most sweepEventsBatch rows. It returns the rows
 // deleted per pattern, including on error.
 func (s *Store) SweepEvents(ctx context.Context, rules []RetentionRule, now time.Time) (map[string]int64, error) {
@@ -917,6 +941,7 @@ func (s *Store) SweepEvents(ctx context.Context, rules []RetentionRule, now time
 				      AND NOT EXISTS (SELECT 1 FROM state_log l WHERE l.event_id = e.id)
 				      AND NOT EXISTS (SELECT 1 FROM artifact_evidence a WHERE a.event_id = e.id)
 				      AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.informed_by = e.id)
+				      AND NOT EXISTS (SELECT 1 FROM ideas i WHERE i.task = e.payload ->> 'task')
 				    LIMIT $4
 				    FOR UPDATE SKIP LOCKED)`,
 				now.Add(-r.TTL).UTC(), re, earlier, sweepEventsBatch)

@@ -92,7 +92,13 @@ func isCrewMember(tx *sql.Tx, projectID, actorID string) (bool, error) {
 // ErrNotFound. A task with children, or one in a closed state (see
 // deliveredStateSet), cannot be assigned (ErrInvalidInput) — a container's
 // ownership follows its children, and a closed task has nothing left to own.
+//
+// An idea in intake is ErrProcess here: assigning it is adopting it, which
+// AssignTaskAs decides.
 func AssignTask(tx *sql.Tx, now time.Time, id, assignee string, eventID int64) error {
+	if err := refuseIntakeTask(tx, id); err != nil {
+		return err
+	}
 	if err := requireActor(tx, assignee); err != nil {
 		return err
 	}
@@ -131,8 +137,12 @@ func AssignTask(tx *sql.Tx, now time.Time, id, assignee string, eventID int64) e
 // Unlike AssignTask/StartTask there is no container guard: a task with
 // children is never assigned by this package, but clearing a stray assignee
 // (e.g. left over from before the task took children) must not be blocked by
-// the very fact that needs cleaning up. A missing task is ErrNotFound.
+// the very fact that needs cleaning up. A missing task is ErrNotFound. An idea
+// in intake goes through UnassignTaskAs.
 func UnassignTask(tx *sql.Tx, now time.Time, id string, eventID int64) error {
+	if err := refuseIntakeTask(tx, id); err != nil {
+		return err
+	}
 	_, state, prev, err := lockTaskOwnership(tx, id)
 	if err != nil {
 		return err

@@ -27,9 +27,8 @@ const milestoneSeqKind = refkind.MILE
 // no length on the field itself.
 const maxMilestoneTitle = 200
 
-// milestoneColumns is the milestones table's column list, in insert and scan
-// order.
-const milestoneColumns = `id, project_id, title, position, created_by, created_at, updated_at`
+// milestoneColumns is the list scanMilestone reads, in order.
+const milestoneColumns = `id, project_id, title, position, COALESCE(due_on::text, ''), created_by, created_at, updated_at`
 
 // CreateMilestone allocates the next <KEY>-MILE-<n> id from the project's
 // MILE counter and inserts the milestone inside the given transaction. Like
@@ -100,7 +99,8 @@ func CreateMilestone(tx *sql.Tx, now time.Time, projectID, title string, positio
 		UpdatedAt: ts,
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO milestones (`+milestoneColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		`INSERT INTO milestones (id, project_id, title, position, created_by, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		m.ID, m.Project, m.Title, m.Position, creator, m.CreatedAt, m.UpdatedAt,
 	); err != nil {
 		return nil, fmt.Errorf("insert milestone %s: %w", m.ID, err)
@@ -113,7 +113,7 @@ func CreateMilestone(tx *sql.Tx, now time.Time, projectID, title string, positio
 func scanMilestone(row rowScanner) (*model.Milestone, error) {
 	var m model.Milestone
 	var createdBy sql.NullString
-	if err := row.Scan(&m.ID, &m.Project, &m.Title, &m.Position,
+	if err := row.Scan(&m.ID, &m.Project, &m.Title, &m.Position, &m.DueOn,
 		&createdBy, &m.CreatedAt, &m.UpdatedAt); err != nil {
 		return nil, err
 	}

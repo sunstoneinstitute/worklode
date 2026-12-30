@@ -174,6 +174,10 @@ var ErrStaleRevision = errors.New("this version is out of date")
 // words a journalist can act on.
 var ErrProcess = errors.New("not allowed at this step")
 
+// ErrNoChange rolls an act back that would change nothing, so it leaves no
+// event behind. A caller answers with what already stands, not with an error.
+var ErrNoChange = errors.New("nothing changed")
+
 // ErrProjectClosed refuses a write on a closed project.
 var ErrProjectClosed = errors.New("this project is closed")
 

@@ -51,13 +51,6 @@ type PatchIdeaInput struct {
 	LitmusTestID *string   `json:"litmus_test_id,omitempty"`
 }
 
-// PatchIdeaIntakeInput is the request body of PATCH
-// /api/v1/ideas/{id}/intake; it replaces both fields.
-type PatchIdeaIntakeInput struct {
-	PreResearchAuthorized bool   `json:"pre_research_authorized"`
-	Decision              string `json:"decision"`
-}
-
 // IdeaListResponse is the response body of GET /api/v1/ideas.
 type IdeaListResponse struct {
 	Ideas []Idea `json:"ideas"`

@@ -411,6 +411,11 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Help: "Successful ideas writes (WL-REQ-1799, WL-REQ-1800), by op (" +
 			strings.Join(ideaWriteOps, ", ") + ").",
 	}, []string{"op"})
+	s.intakeFlow = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_intake_flow_total",
+		Help: "Steps ideas took from intake to a project (WL-REQ-1609), by action (" +
+			strings.Join(intakeActions, ", ") + ").",
+	}, []string{"action"})
 	s.planBudgetChecks = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_plan_budget_checks_total",
 		Help: "createDoc/updateDocBody's plan token budget check (S6, S19), by outcome (" +
@@ -440,7 +445,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.morningBriefRenders, s.briefReviews,
 		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.planBudgetChecks,
 		s.deliverableVersions, s.publishGates,
-		s.projectDocumentWrites, s.ideaWrites, s.jumpCompletions)
+		s.projectDocumentWrites, s.ideaWrites, s.intakeFlow, s.jumpCompletions)
 	s.stageTransitions = newOutcomeCounter(reg, "worklode_stage_transitions_total",
 		"Attempts to enter a stage of an investigation (WL-REQ-1602).", stageActOutcomes)
 	s.projectCloses = newOutcomeCounter(reg, "worklode_project_closes_total",
@@ -676,6 +681,9 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}
 	for _, op := range ideaWriteOps {
 		s.ideaWrites.WithLabelValues(op)
+	}
+	for _, action := range intakeActions {
+		s.intakeFlow.WithLabelValues(action)
 	}
 	for _, stage := range store.JumpStages {
 		for _, outcome := range jumpOutcomes {
@@ -1180,11 +1188,12 @@ func approvalDecisionOutcome(err error) string {
 		return "resolved"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
-	case errors.Is(err, store.ErrApprovalResolved):
+	case errors.Is(err, store.ErrApprovalResolved), errors.Is(err, store.ErrStaleRevision),
+		errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrKeyTaken), errors.Is(err, store.ErrProjectClosed):
 		return "conflict"
 	case errors.Is(err, store.ErrSelfApproval):
 		return "refused_self"
-	case errors.Is(err, store.ErrNotQualified):
+	case errors.Is(err, store.ErrNotQualified), errors.Is(err, store.ErrForbidden):
 		return "refused_role"
 	case errors.Is(err, store.ErrNotPriorApprover):
 		return "refused_prior"
@@ -1396,7 +1405,7 @@ func (s *server) observeProjectDocumentWrite(op string) {
 }
 
 // ideaWriteOps bounds worklode_ideas_writes_total's one label.
-var ideaWriteOps = []string{"create", "update", "share", "intake", "delete", "litmus", "pre_research"}
+var ideaWriteOps = []string{"create", "update", "share", "delete", "litmus", "pre_research"}
 
 var jumpOutcomes = []string{"ok", "empty", "error"}
 
