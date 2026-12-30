@@ -359,14 +359,14 @@ function taskCell(task: ProgressTask, touches: Touches | undefined, onMerge: (me
             size="sm"
             confirm={merge.queue ? `Queue PR #${merge.number} for merge` : `Merge PR #${merge.number}`}
             disabledReason={merge.reason}
+            reasonId={merge.reason ? `merge-${id}-reason` : undefined}
             onConfirm={() => onMerge(merge)}
           >
             {merge.queue ? "Queue for merge" : "Merge"}
           </TwoStepButton>
         ) : null}
-        {/* The button says it too, but only to a mouse or a screen reader */}
         {merge?.reason ? (
-          <span aria-hidden="true" className="basis-full text-text-primary/75">
+          <span id={`merge-${id}-reason`} className="basis-full text-text-primary/75">
             {merge.reason}
           </span>
         ) : null}
