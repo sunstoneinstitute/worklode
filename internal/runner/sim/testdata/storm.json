@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "id": "storm",
+  "source": "Much goes wrong at once.",
+  "starts_at": "2026-12-01T20:00:00Z",
+  "hours": 10,
+  "limits": {"budget_usd": 25, "max_agents": 3, "per_task_usd": 4},
+  "ci": {"minutes": 6, "jobs": ["lint", "test", "build-image"]},
+  "tasks": [
+    {"id": "T1", "title": "Change number 1", "kind": "bug", "priority": "high", "created_at": "2026-11-20T09:01:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part1/part1.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T2", "title": "Change number 2", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:02:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part2/part2.go"], "work": {"minutes": 30, "cost_usd": 2.2, "commits_at": [9, 18, 28], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T3", "title": "Change number 3", "kind": "chore", "priority": "low", "created_at": "2026-11-20T09:03:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part3/part3.go"], "work": {"minutes": 8, "cost_usd": 0.5, "commits_at": [7], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T4", "title": "Change number 4", "kind": "feature", "priority": "medium", "created_at": "2026-11-20T09:04:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part4/part4.go"], "work": {"minutes": 25, "cost_usd": 2.0, "commits_at": [12, 24], "defects": 1, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T5", "title": "Change number 5", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:05:00Z", "blocked_by": ["T1"], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part5/part5.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T6", "title": "Change number 6", "kind": "chore", "priority": "medium", "created_at": "2026-11-20T09:06:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part6/part6.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T7", "title": "Change number 7", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:07:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part7/part7.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 1, "repair": {"minutes": 6, "cost_usd": 0.4}}}
+  ],
+  "others": [
+    {"at_min": 55, "touches": ["internal/part4/part4.go"]}
+  ],
+  "faults": [
+    {"when": {"minute": 6}, "kind": "kill_agent", "params": {}, "task": "T1"},
+    {"when": {"minute": 8}, "kind": "lost_reply", "params": {"to": "all", "calls": 2}},
+    {"when": {"minute": 14}, "kind": "kill_controller", "params": {"down_min": 4}},
+    {"when": {"task": "T2", "event": "checks_started", "nth": 1, "delay_min": 0}, "kind": "red_check", "params": {"cause": "flake", "job": "test", "log": "=== RUN   TestWakes\n    wake_test.go:88: timed out after 5s waiting for the wake\n--- FAIL: TestWakes (5.01s)\nFAIL\tgithub.com/sunstoneinstitute/sim/internal/eventbus\t9.31s\nFAIL\n"}, "task": "T2"},
+    {"when": {"task": "T4", "event": "pr_opened", "nth": 1, "delay_min": 0}, "kind": "network_loss", "params": {"to": "github", "minutes": 12}},
+    {"when": {"minute": 60}, "kind": "hang_agent", "params": {}, "task": "T7"},
+    {"when": {"task": "T3", "event": "queued", "nth": 1, "delay_min": 0}, "kind": "queue_reject", "params": {"cause": "conflict"}, "task": "T3"},
+    {"when": {"minute": 75}, "kind": "expire_lease", "params": {}, "task": "T5"},
+    {"when": {"minute": 90}, "kind": "red_check", "params": {"cause": "infra", "job": "build-image", "log": "Error: failed to do request: Head \"https://ghcr.io/v2/sim/manifests/latest\": dial tcp 140.82.121.34:443: i/o timeout\nThe runner could not pull the image.\n", "minutes": 25}}
+  ]
+}

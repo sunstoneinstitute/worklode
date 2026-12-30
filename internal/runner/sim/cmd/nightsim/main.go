@@ -1,0 +1,163 @@
+// Command nightsim plays whole nights of an unattended run in virtual time and
+// scores them (internal/runner/sim). It is a tool for people who work on the
+// runner; it is not built into any release.
+//
+//	go run -trimpath ./internal/runner/sim/cmd/nightsim internal/runner/sim/testdata
+//	go run -trimpath ./internal/runner/sim/cmd/nightsim -random 200 -seed 7
+//	go run -trimpath ./internal/runner/sim/cmd/nightsim -totals-only <directory>
+//
+// It needs the Postgres the store tests use (TEST_POSTGRES_DSN).
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"runtime"
+	"sync"
+
+	"github.com/sunstoneinstitute/worklode/internal/runner/sim"
+)
+
+type options struct {
+	controller string
+	totalsOnly bool
+	each       bool
+	trace      bool
+	mutant     string
+	random     int
+	seed       int64
+	write      string
+	parallel   int
+}
+
+func main() {
+	var o options
+	flag.StringVar(&o.controller, "controller", "both", "which controller to play: new, today or both")
+	flag.BoolVar(&o.totalsOnly, "totals-only", false, "print sums only, and nothing that could name a scenario, not even in an error")
+	flag.BoolVar(&o.each, "each", false, "print a line for every night, and what went wrong in it")
+	flag.BoolVar(&o.trace, "trace", false, "print everything that happens in every night")
+	flag.StringVar(&o.mutant, "mutant", "", "take one safeguard out of the new controller; -mutant list names them")
+	flag.IntVar(&o.random, "random", 0, "play this many random scenarios as well")
+	flag.Int64Var(&o.seed, "seed", 1, "the first random scenario's seed")
+	flag.StringVar(&o.write, "write", "", "write the random scenarios to this directory and play nothing")
+	flag.IntVar(&o.parallel, "parallel", max(1, runtime.NumCPU()/2), "how many nights to play at once")
+	flag.Parse()
+	if o.totalsOnly && os.Getenv(muted) == "" {
+		os.Exit(runMuted())
+	}
+	if err := run(os.Stdout, o, flag.Args()); err != nil {
+		out := os.Stderr
+		if o.totalsOnly {
+			out = os.Stdout // the only one that is shown; run's own errors name nothing then
+		}
+		fmt.Fprintln(out, "nightsim:", err)
+		os.Exit(1)
+	}
+}
+
+// muted marks the process that plays the nights of -totals-only.
+const muted = "NIGHTSIM_MUTED"
+
+// runMuted plays in a second process and shows what that one prints on
+// standard output, so that not even a crash can name a scenario. It returns
+// the exit status.
+func runMuted() int {
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "nightsim:", err)
+		return 1
+	}
+	cmd := exec.Command(self, os.Args[1:]...)
+	cmd.Env = append(os.Environ(), muted+"=1")
+	cmd.Stdout = os.Stdout
+	if cmd.Run() != nil {
+		fmt.Fprintln(os.Stderr, "nightsim: the nights were not all played")
+		return 1
+	}
+	return 0
+}
+
+func run(out io.Writer, o options, paths []string) error {
+	// The server in the simulator logs what it does, task titles included.
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	if o.mutant == "list" {
+		for _, m := range sim.Mutants {
+			fmt.Fprintf(out, "%-14s %s\n", m.Name, m.What)
+		}
+		return nil
+	}
+	if o.totalsOnly && (o.each || o.trace || o.write != "" || o.mutant != "") {
+		return fmt.Errorf("-totals-only goes with none of -each, -trace, -write and -mutant")
+	}
+	var players []func(*sim.Scenario, sim.Options) *sim.Result
+	var totals []*sim.Totals
+	if o.controller == "today" || o.controller == "both" {
+		players, totals = append(players, sim.PlayLoop), append(totals, sim.NewTotals("today"))
+	}
+	if o.controller == "new" || o.controller == "both" {
+		players, totals = append(players, sim.PlayNight), append(totals, sim.NewTotals("new"))
+	}
+	if len(players) == 0 {
+		return fmt.Errorf("no controller %q", o.controller)
+	}
+
+	var scenarios []*sim.Scenario
+	for _, path := range paths {
+		files, err := sim.ScenarioFiles(path)
+		if err != nil {
+			if o.totalsOnly {
+				return fmt.Errorf("a path given cannot be read")
+			}
+			return err
+		}
+		for _, file := range files {
+			sc, err := sim.Load(file)
+			if err != nil {
+				if !o.totalsOnly {
+					fmt.Fprintln(out, err)
+				}
+				for _, t := range totals {
+					t.Add(&sim.Result{Broken: err})
+				}
+				continue
+			}
+			scenarios = append(scenarios, sc)
+		}
+	}
+	for i := range o.random {
+		scenarios = append(scenarios, sim.Random(o.seed+int64(i)))
+	}
+	if o.write != "" {
+		return sim.WriteScenarios(o.write, scenarios)
+	}
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, max(o.parallel, 1))
+	for _, sc := range scenarios {
+		for i, play := range players {
+			wg.Add(1)
+			slots <- struct{}{}
+			go func() {
+				defer func() { <-slots; wg.Done() }()
+				r := play(sc, sim.Options{Trace: o.trace, Mutant: sim.Mutant(o.mutant)})
+				mu.Lock()
+				defer mu.Unlock()
+				totals[i].Add(r)
+				for _, line := range r.Trace {
+					fmt.Fprintln(out, line)
+				}
+				if o.each || o.trace {
+					r.Print(out)
+				}
+			}()
+		}
+	}
+	wg.Wait()
+	sim.PrintTotals(out, totals...)
+	return nil
+}

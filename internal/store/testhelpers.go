@@ -56,6 +56,45 @@ func OpenTestStore(t *testing.T, opts ...Option) *Store {
 	return openTestDB(t, dbName, opts...)
 }
 
+// OpenScratchStore is OpenTestStore for a program that is no test: the night
+// simulator (internal/runner/sim) plays each night in a database of its own.
+// drop closes the store and deletes the database.
+func OpenScratchStore(opts ...Option) (st *Store, drop func() error, err error) {
+	admin, err := sql.Open("pgx", TestDSN())
+	if err != nil {
+		return nil, nil, err
+	}
+	fail := func(err error) (*Store, func() error, error) {
+		admin.Close()
+		return nil, nil, err
+	}
+	tmpl, err := ensureTemplate(admin, MigrationsDirForTests())
+	if err != nil {
+		return fail(fmt.Errorf("ensure template database: %w", err))
+	}
+	buf := make([]byte, 6)
+	if _, err := rand.Read(buf); err != nil {
+		return fail(err)
+	}
+	name := "wl_test_" + hex.EncodeToString(buf)
+	if err := createFromTemplate(admin, name, tmpl); err != nil {
+		return fail(fmt.Errorf("create database %s: %w", name, err))
+	}
+	remove := func() error {
+		_, err := admin.Exec(fmt.Sprintf("DROP DATABASE %s WITH (FORCE)", name))
+		return errors.Join(err, admin.Close())
+	}
+	u, err := url.Parse(TestDSN())
+	if err == nil {
+		u.Path = "/" + name
+		st, err = Open(u.String(), opts...)
+	}
+	if err != nil {
+		return nil, nil, errors.Join(err, remove())
+	}
+	return st, func() error { return errors.Join(st.Close(), remove()) }, nil
+}
+
 // OpenUnmigratedTestStore is OpenTestStore without any migrations applied,
 // for tests that need to stop at an intermediate schema version (e.g. to
 // seed data before a specific migration runs) rather than jump to latest.
