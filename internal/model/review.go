@@ -6,9 +6,13 @@ import "time"
 // task, with its reviewer roster, threads and rounds. Reviewers is the
 // roster State is derived against.
 type Review struct {
-	ID        int64      `json:"id"`
-	Subject   string     `json:"subject"`
-	Task      string     `json:"task,omitempty"`
+	ID      int64  `json:"id"`
+	Subject string `json:"subject"`
+	Task    string `json:"task,omitempty"`
+	// PRRepo and PRNumber name the one pull request of a change review with no
+	// task. Exactly one of Task, PRNumber, Doc and Rule is set.
+	PRRepo    string     `json:"pr_repo,omitempty"`
+	PRNumber  int64      `json:"pr_number,omitempty"`
 	Doc       int64      `json:"doc,omitempty"`
 	Rule      int64      `json:"rule,omitempty"`
 	State     string     `json:"state"`
@@ -25,6 +29,44 @@ type Review struct {
 	Rounds  []ReviewRound  `json:"rounds,omitempty"`
 	// Guide is the latest guide, when the author proposed one (WL-REQ-1326).
 	Guide *ReviewGuide `json:"guide,omitempty"`
+	// Pulls are the open pull requests a change review covers now, and Gate is
+	// what they add up to. Both are computed on read from the stored facts, and
+	// absent on a document or rule review.
+	Pulls []ReviewPull `json:"pulls,omitempty"`
+	Gate  *ReviewGate  `json:"gate,omitempty"`
+}
+
+// ReviewHead is one pull request at the exact commit and base branch a verdict
+// was cast on. A push, a force-push or a new base branch makes it outdated.
+type ReviewHead struct {
+	Repo    string `json:"repo"`
+	Number  int64  `json:"number"`
+	HeadSHA string `json:"head_sha"`
+	BaseRef string `json:"base_ref"`
+}
+
+// ReviewPull is one open pull request of a change, as Worklode knows it now.
+type ReviewPull struct {
+	ReviewHead
+	Title  string `json:"title"`
+	URL    string `json:"url"`
+	Author string `json:"author"`
+	Draft  bool   `json:"draft,omitempty"`
+}
+
+// ReviewGate says whether a change may merge. State is one of approved,
+// rejected, needs_person (the reviewer agent approved, and a person must too),
+// outdated (every verdict is on an earlier commit) and missing. Mode is the
+// project's review_gate setting: off, advisory (the verdict is posted and
+// blocks nothing) or enforce.
+type ReviewGate struct {
+	Mode  string `json:"mode"`
+	State string `json:"state"`
+	// Summary is one line for a person: who decided, or what is missing.
+	Summary string `json:"summary"`
+	// NeedsPerson lists why the reviewer agent may not approve this change
+	// alone, empty when it may.
+	NeedsPerson []string `json:"needs_person,omitempty"`
 }
 
 // ReviewThread is one anchored conversation. IntentClassifier and
@@ -71,6 +113,15 @@ type ReviewRound struct {
 	OverallNote string    `json:"overall_note,omitempty"`
 	Verdict     string    `json:"verdict,omitempty"`
 	SubmittedAt time.Time `json:"submitted_at"`
+	// Heads are the pull request commits the verdict covers. A change verdict
+	// counts toward the gate only while they are the change's current heads.
+	Heads []ReviewHead `json:"heads,omitempty"`
+	// NeedsPerson is why a person must approve too, recorded with an agent's
+	// verdict.
+	NeedsPerson []string `json:"needs_person,omitempty"`
+	// SelfReview marks a person's verdict on a change their own agent wrote
+	// (WL-RULE-1321).
+	SelfReview bool `json:"self_review,omitempty"`
 }
 
 // ReviewAnchor is one field per WL-REQ-1322 anchor column. A document or rule
@@ -150,6 +201,15 @@ type ReviewRoundInput struct {
 	Threads     []OpenThreadInput `json:"threads,omitempty"`
 	BaseRef     string            `json:"base_ref,omitempty"`
 	Reanchors   []ThreadReanchor  `json:"reanchors,omitempty"`
+	// Heads are the pull request commits the reviewer read: the change review's
+	// pulls, echoed back. The server answers 409 when any has moved since.
+	Heads []ReviewHead `json:"heads,omitempty"`
+	// Resolve names open threads this round settles, resolved before the
+	// verdict is judged, so an approval can clear the requests it answers.
+	Resolve []int64 `json:"resolve,omitempty"`
+	// NeedsPerson is why the reviewer agent asks for a person as well. The
+	// server adds its own reasons and drops none.
+	NeedsPerson []string `json:"needs_person,omitempty"`
 }
 
 // ReviewListParams are the query parameters of the review list route. Open
@@ -159,6 +219,9 @@ type ReviewListParams struct {
 	Reviewer string `query:"reviewer"`
 	State    string `query:"state"`
 	Open     bool   `query:"open"`
+	// Waiting keeps the open change reviews that still need a verdict from the
+	// caller on their current heads.
+	Waiting bool `query:"waiting"`
 }
 
 // DocThreadsParams are the query parameters of a document's thread list.
@@ -190,11 +253,23 @@ type ReviewEvents struct {
 	Messages []ReviewMessage `json:"messages"`
 }
 
-// ReviewDiff is a change review's diff: base_ref from its merge base with the
-// default branch of Repo, the repository that holds it.
+// ReviewDiff is a change review's diff in one repository. With a pull request
+// named, it is that pull request's head from its merge base with its base
+// branch; without one, base_ref from its merge base with the default branch.
 type ReviewDiff struct {
-	Repo string `json:"repo"`
-	Diff string `json:"diff"`
+	Repo   string `json:"repo"`
+	Number int64  `json:"number,omitempty"`
+	// HeadSHA is the commit the diff was read at. A page compares it with the
+	// pull's head before it lets a person decide.
+	HeadSHA string `json:"head_sha,omitempty"`
+	Diff    string `json:"diff"`
+}
+
+// ReviewDiffParams name one of the review's pull requests. Both are empty for
+// the diff at base_ref.
+type ReviewDiffParams struct {
+	Repo   string `query:"repo"`
+	Number int64  `query:"number"`
 }
 
 // ReviewBlobParams are the query parameters of a change review's blob route.
