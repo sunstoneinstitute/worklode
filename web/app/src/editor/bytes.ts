@@ -91,3 +91,10 @@ export async function sha256Hex(body: string): Promise<string> {
   const sum = await crypto.subtle.digest("SHA-256", utf8.encode(body))
   return Array.from(new Uint8Array(sum), (b) => b.toString(16).padStart(2, "0")).join("")
 }
+
+/** The bytes blocks cover, from their first character to their last; null when they hold no text */
+export const bodyBytes = (blocks: Block[]): Bytes | null => {
+  const all = spans(blocks)
+  const last = all.at(-1)
+  return last ? { start: all[0].byte, end: last.byte + byteLength(last.text) } : null
+}

@@ -612,12 +612,12 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 			s.mapStoreErr(w, fmt.Errorf("doc %d has no open candidate revision: %w", id, store.ErrNotFound))
 			return
 		}
-		// A candidate is stored without the rule refs the document's headings print
-		rules := make(map[string]string, len(detail.Sections))
-		for _, sec := range detail.Sections {
-			rules[sec.Anchor] = sec.Rule
+		text, err := s.st.RevisionText(r.Context(), detail.Revision)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return
 		}
-		detail.Body = model.Markdown(designdoc.PrintRuleRefs(detail.Revision.Body, rules))
+		detail.Body = model.Markdown(text)
 	}
 	// A spec serves its assembled body, the text GET returns as body.
 	if wantBlocks {
@@ -630,7 +630,7 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 }
 
 // docDetail assembles GET /api/v1/docs/{id}'s projection, shared with the
-// cockpit's document page so the two cannot drift.
+// document page's answer so the two cannot drift.
 func (s *server) docDetail(r *http.Request, id int64) (*model.DocDetail, error) {
 	ctx := r.Context()
 	d, err := s.st.GetDoc(ctx, id)

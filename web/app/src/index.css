@@ -294,10 +294,13 @@ body[data-scroll-locked] {
   /* Matches Header's own h-13 / lg:h-19 — same --spacing multiplier Tailwind
      uses to compile those utilities, kept here so this stays in sync. */
   --header-height: calc(var(--spacing) * 13);
+  /* What a place scrolled to from a link must clear: the bars above it */
+  --fragment-offset: calc(var(--header-height) + var(--spacing) * 4);
 }
 @media (min-width: 64rem) {
   :root {
     --header-height: calc(var(--spacing) * 19);
+    --fragment-offset: calc(var(--header-height) + var(--spacing) * 18);
   }
 }
 

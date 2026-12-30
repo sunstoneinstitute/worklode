@@ -291,6 +291,8 @@ var routeGuards = map[string]routeGuard{
 	// A corpus-wide edge repair, admin-only like the importer's PUT edges.
 	"POST /api/v1/docs/covers/resolve":   guarded(permDocImport),
 	"GET /api/v1/docs/sections":          guardedAny(permDocRead),
+	"GET /api/v1/docs/page":              guardedAny(permDocRead),
+	"GET /api/v1/docs/page/version":      guardedAny(permDocRead),
 	"GET /api/v1/docs/{id}":              guardedAny(permDocRead),
 	"GET /api/v1/docs/{id}/versions":     guardedAny(permDocRead),
 	"GET /api/v1/docs/{id}/progress":     guardedAny(permDocRead),

@@ -1,6 +1,6 @@
 import type { ComponentProps, MouseEvent } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { createLink, useRouter } from "@tanstack/react-router"
+import { createLink, defaultParseSearch, useRouter } from "@tanstack/react-router"
 import { cn } from "cn"
 import { isAppPath } from "@/lib/app-paths"
 import { appPath, isPlainClick } from "@/lib/ref-path"
@@ -30,7 +30,7 @@ export function AppLink({ href, className, "aria-current": current, ...props }: 
     <Link
       // Server-named paths are not route literals, so the typed `to` cannot check them
       to={url.pathname as never}
-      search={Object.fromEntries(url.searchParams) as never}
+      search={defaultParseSearch(url.search) as never}
       hash={url.hash.slice(1) || undefined}
       current={current}
       className={merged}

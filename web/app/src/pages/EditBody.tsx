@@ -11,9 +11,12 @@ import { NotFound } from "@/pages/NotFound"
 const DOC_KINDS = ["spec", "plan"]
 const TASK_KINDS: readonly string[] = TASK_PATHS
 
-/** Edits a document's body, or a task, at /projects/$projectId/$kind/$n/edit (WL-RULE-1306) */
-export function EditBody() {
-  const { projectId, kind, n } = useParams({ from: "/projects/$projectId/$kind/$n/edit" })
+/**
+ * Edits a document's body, or a task, at /projects/$projectId/$kind/$n/edit
+ * (WL-RULE-1306). A spec's and a plan's own routes name their `kind`.
+ */
+export function EditBody({ kind: named }: { kind?: string }) {
+  const { projectId, kind = named ?? "", n } = useParams({ strict: false }) as { projectId: string; kind?: string; n: string }
   const project = useProject(projectId)
   const known = DOC_KINDS.includes(kind) || TASK_KINDS.includes(kind)
   if (!known || !/^[1-9]\d*$/.test(n)) return <NotFound />

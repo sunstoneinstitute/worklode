@@ -1092,6 +1092,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/docs/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A document as its page shows it: facts, text cut at its headings with amendments folded in, notes, relations, versions, open approvals, and what the caller may do */
+        get: {
+            parameters: {
+                query?: {
+                    id?: number;
+                    project?: string;
+                    kind?: string;
+                    number?: number;
+                    version?: number;
+                    body?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocPage"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/docs/page/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One version of a document as its page shows it */
+        get: {
+            parameters: {
+                query?: {
+                    id?: number;
+                    project?: string;
+                    kind?: string;
+                    number?: number;
+                    version?: number;
+                    body?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocVersionPage"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/docs/resolve": {
         parameters: {
             query?: never;
@@ -11984,14 +12088,29 @@ export interface components {
             version?: number;
             warnings?: string[];
         };
+        DocAct: {
+            allowed?: boolean;
+            reason?: string;
+        };
         DocAmendment: {
             anchor?: string;
             by?: string;
             rule?: string;
         };
+        DocCandidate: {
+            accept?: components["schemas"]["DocAct"];
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+        };
         DocColumnsInput: {
             issued?: null | string;
             title?: null | string;
+        };
+        DocCompare: {
+            candidate?: boolean;
+            from?: number;
+            to?: number;
         };
         DocDetail: {
             amendments?: components["schemas"]["DocAmendment"][];
@@ -12094,6 +12213,60 @@ export interface components {
             session?: string;
             task?: string;
         };
+        DocPage: {
+            accept?: components["schemas"]["DocAct"];
+            approvals?: components["schemas"]["AwaitingApproval"][];
+            body?: string;
+            candidate?: components["schemas"]["DocCandidate"];
+            compare?: components["schemas"]["DocCompare"];
+            contents?: components["schemas"]["DocSection"][];
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            edit_path?: string;
+            former_adr?: number;
+            generated_by_task?: string;
+            /** Format: int64 */
+            id?: number;
+            issued?: string;
+            kind?: string;
+            notes?: components["schemas"]["DocPageNote"][];
+            number?: number;
+            owner?: string;
+            path?: string;
+            project?: string;
+            project_key?: string;
+            publish?: components["schemas"]["DocPublish"];
+            ref?: string;
+            relations?: components["schemas"]["DocRelations"];
+            reviewers?: string[];
+            reviewers_awaiting?: string[];
+            slug?: string;
+            status?: string;
+            text?: components["schemas"]["DocText"];
+            title?: string;
+            tombstone?: components["schemas"]["Tombstone"];
+            /** Format: date-time */
+            updated_at?: string;
+            url?: string;
+            version?: number;
+            versions?: components["schemas"]["DocVersionSummary"][];
+            warnings?: string[];
+        };
+        DocPageNote: {
+            anchor?: string;
+            blocks?: components["schemas"]["EditorBlock"][];
+            body?: string;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            /** Format: int64 */
+            doc?: number;
+            /** Format: int64 */
+            id?: number;
+            session?: string;
+            task?: string;
+        };
         DocPatchResponse: {
             doc?: components["schemas"]["Doc"];
             patch?: components["schemas"]["DocPatchResult"];
@@ -12110,6 +12283,11 @@ export interface components {
             doc?: number;
             gaps?: components["schemas"]["DocSectionGap"][] | null;
             sections?: number;
+        };
+        DocPublish: {
+            allowed?: boolean;
+            reason?: string;
+            tasks?: number;
         };
         DocRef: {
             /** Format: int64 */
@@ -12128,6 +12306,16 @@ export interface components {
         };
         DocReferrersResponse: {
             referrers?: components["schemas"]["DocReferrer"][] | null;
+        };
+        DocRelation: {
+            anchor?: string;
+            label?: string;
+            type?: string;
+            url?: string;
+        };
+        DocRelations: {
+            in?: components["schemas"]["DocRelation"][];
+            out?: components["schemas"]["DocRelation"][];
         };
         DocRevision: {
             body?: string;
@@ -12150,6 +12338,7 @@ export interface components {
             position?: number;
             published?: boolean;
             rule?: string;
+            rule_status?: string;
         };
         DocSectionGap: {
             anchor?: string;
@@ -12175,7 +12364,44 @@ export interface components {
             published?: boolean;
             ref?: string;
             rule?: string;
+            rule_status?: string;
             slug?: string;
+        };
+        DocText: {
+            fold_failed?: boolean;
+            folded?: boolean;
+            preamble?: components["schemas"]["EditorBlock"][];
+            sections?: components["schemas"]["DocTextSection"][];
+        };
+        DocTextAmender: {
+            arranged_at?: string;
+            ref?: string;
+        };
+        DocTextAmendment: {
+            amendments?: components["schemas"]["DocTextAmendment"][];
+            arranged_at?: string;
+            blocks?: components["schemas"]["EditorBlock"][];
+            heading?: components["schemas"]["InlineContent"][] | null;
+            ref?: string;
+        };
+        DocTextRule: {
+            draft?: number;
+            edit_path?: string;
+            kind?: string;
+            path?: string;
+            ref?: string;
+            status?: string;
+        };
+        DocTextSection: {
+            amendments?: components["schemas"]["DocTextAmendment"][];
+            anchor?: string;
+            blocks?: components["schemas"]["EditorBlock"][];
+            body_start?: number;
+            heading?: components["schemas"]["InlineContent"][] | null;
+            level?: number;
+            pending?: components["schemas"]["DocTextAmender"][];
+            rule?: components["schemas"]["DocTextRule"];
+            task?: string;
         };
         DocVersion: {
             accepted?: boolean;
@@ -12189,6 +12415,17 @@ export interface components {
             edges?: components["schemas"]["DocEdge"][] | null;
             issued?: string;
             rules?: components["schemas"]["DocVersionRule"][] | null;
+            title?: string;
+            version?: number;
+        };
+        DocVersionPage: {
+            /** Format: date-time */
+            created_at?: string;
+            current?: boolean;
+            doc?: components["schemas"]["Doc"];
+            issued?: string;
+            path?: string;
+            text?: components["schemas"]["DocText"];
             title?: string;
             version?: number;
         };

@@ -34,13 +34,16 @@ function useBodyLinks() {
  * references and renders what the editor has no block for. Under a project's
  * route, term marks show as links to the project's term pages (WL-REQ-1640).
  * `anchors` writes each heading's anchor beside it, for comparing an edit.
+ * `label` names it, where a page shows more than one.
  */
-export function BodyView({ blocks, comments, anchors = false }: { blocks: Blocks; comments?: BodyComments; anchors?: boolean }) {
+export function BodyView({ blocks, comments, anchors = false, label = "Body" }: { blocks: Blocks; comments?: BodyComments; anchors?: boolean; label?: string }) {
   const { projectId } = useParams({ strict: false })
   const linked = useLinkedTerms(blocks)
   const editor = useCreateBlockNote({
     ...viewOptions,
     initialContent: linked.length ? (linked as never) : undefined,
+    // A stop for Tab only where text can be selected for a comment
+    domAttributes: { editor: { ...viewOptions.domAttributes.editor, "aria-label": label, ...(comments?.onSelect ? {} : { tabindex: "-1" }) } },
     extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights] })],
   })
   // Thread ranges map through the runs shown, so the source is linked too

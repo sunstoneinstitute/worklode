@@ -9,14 +9,9 @@ package ui
 // reference api's DTOs (WL-RULE-1349).
 
 import (
-	"html/template"
-	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // PageProps carries the fields the Page shell needs on every page: the
@@ -104,92 +99,6 @@ type CockpitProject struct {
 	HasSpecs bool
 }
 
-// --- documents ---------------------------------------------------------------
-
-// DocView is one document's page (GET /docs/{id}): the stored row, its
-// sections with their accept-time state, its edges in both directions, and
-// the open candidate revision when one exists (nil otherwise).
-type DocView struct {
-	Page PageProps
-	Doc  model.Doc
-	// BodyHTML is Doc.Body rendered from markdown and sanitised by
-	// internal/mdrender, which internal/api calls: ui may not import it (it
-	// imports goldmark and bluemonday, and ui is a stdlib+model leaf). It is
-	// emitted unescaped, which is safe only because mdrender's allowlist
-	// already stripped every element, attribute and URL scheme not on it —
-	// never assign anything else here. The document flavour keeps a heading's anchor, so
-	// the Sections table below can link into the body; nothing else about the
-	// allowlist differs. The same "never assign anything else here" rule
-	// applies.
-	BodyHTML template.HTML
-	Ref      string
-	// ProjectKey is the document's project key ("WL"), "" when unknown. The
-	// not-arranged rule notice builds its link from it (WL-REQ-1809).
-	ProjectKey string
-	Sections   []model.DocSection
-	Edges      []DocEdgeRow
-	EdgesIn    []DocEdgeRow
-	Revision   *model.DocRevision
-	// Versions is the document's version history (WL-REQ-164), newest first —
-	// its live row and every version it has superseded — rendered as the
-	// Versions table at the bottom of the page.
-	Versions []model.DocVersionSummary
-	// Consolidated says BodyHTML is the folded view (WL-RULE-196) rather than
-	// the stored source: every effective amendment and supersession inlined
-	// under the section it acts on. That is the page's default, because a
-	// reviewer reading the source of a spec four other specs have amended is
-	// reading something no longer true. SourceURL and ConsolidatedURL are the
-	// two spellings of this page; the toggle links at whichever is not shown.
-	// Consolidated is false when the fold failed, and the page then says so
-	// rather than passing the source off as the current state.
-	Consolidated    bool
-	ConsolidatedURL string
-	SourceURL       string
-	// Notes are the document's anchored notes (WL-REQ-171), oldest first.
-	Notes []DocNoteRow
-	// Reviewers is the durable reviewer roster (WL-REQ-170), each row saying
-	// whether that reviewer still owes a verdict on the current version.
-	Reviewers []DocReviewerRow
-	// Approvals are this document's still-awaiting approval rows (WL-REQ-344),
-	// each carrying the decide form the Reviews queue uses. Empty when none
-	// is open, which is the ordinary case for an accepted document.
-	Approvals []ApprovalRow
-	// Viewer is the session's actor, empty for an anonymous viewer. It decides
-	// whether Accept is enabled, as on the Progress page.
-	Viewer string
-	// DraftTasks is how many of a plan's minted tasks are still draft, which
-	// is what the page's bulk Publish button publishes. Zero for anything else.
-	DraftTasks int
-}
-
-// docActions are the document page's acts: Accept on a draft document, through
-// the Progress page's route, and Publish on a plan with draft tasks.
-func docActions(v DocView) []ProgressAction {
-	var acts []ProgressAction
-	if v.Doc.Status == "draft" {
-		acts = append(acts, progressAcceptAction(v.Doc.Project, v.Doc.ID, v.Ref, v.Doc.Owner, v.Viewer))
-	}
-	if v.DraftTasks > 0 {
-		n := strconv.Itoa(v.DraftTasks) + " draft task"
-		if v.DraftTasks != 1 {
-			n += "s"
-		}
-		acts = append(acts, publishAction(v.Doc.Project,
-			`{"plan":`+strconv.FormatInt(v.Doc.ID, 10)+`}`, "Publish "+n, "Publish "+n+" of "+v.Ref, v.Viewer))
-	}
-	return acts
-}
-
-// docEditURL is the SPA body editor of a document (WL-REQ-1868), "" for
-// one with no canonical URL or a spec, whose text changes through its rules
-// (WL-REQ-1300).
-func docEditURL(d model.Doc) string {
-	if d.Number == 0 || d.Kind == "spec" {
-		return ""
-	}
-	return model.DocCanonicalURL(d) + "/edit"
-}
-
 // publishAction is `lode task publish` as a two-step button. Any signed-in
 // viewer may press it: the route's permTaskWrite guard is the only gate.
 func publishAction(project, body, label, confirm, viewer string) ProgressAction {
@@ -201,67 +110,6 @@ func publishAction(project, body, label, confirm, viewer string) ProgressAction 
 		a.Reason = "sign in to publish"
 	}
 	return a
-}
-
-// DocNoteRow is one anchored note rendered for the page: the note's own body
-// as sanitised markdown, plus who left it, when, and the section it hangs on.
-// Task is the task that raised it, "" when a human at a prompt did.
-type DocNoteRow struct {
-	Anchor    string
-	BodyHTML  template.HTML
-	CreatedBy string
-	CreatedAt time.Time
-	Task      string
-}
-
-// DocReviewerRow is one member of a document's reviewer roster. Awaiting is
-// true while that reviewer has neither approved nor requested changes on the
-// current version.
-type DocReviewerRow struct {
-	Actor    string
-	Awaiting bool
-}
-
-// DocVersionView is one version's page (GET /docs/versions/{id}/{n}): the
-// document's live identity for the header chips (status, project, corpus
-// reference) alongside the specific version rendered — its own title and
-// body, since a superseded version's title can differ from the current
-// one's. Current is false for every version but the document's live one,
-// which is what shows the "back to current" banner; DocURL is where that
-// banner links.
-type DocVersionView struct {
-	Page     PageProps
-	Doc      model.Doc
-	Ref      string
-	Version  model.DocVersion
-	BodyHTML template.HTML
-	Current  bool
-	DocURL   string
-}
-
-// docVersionURL is a version's page path, always addressed by the document's
-// numeric id rather than its corpus shorthand — this route, unlike docPage,
-// takes no ref form. Shaped /docs/versions/{id}/{n} rather than
-// /docs/{id}/versions/{n}: see routeGuards' comment on this route in
-// internal/api/router.go.
-func docVersionURL(docID int64, version int) string {
-	return "/docs/versions/" + strconv.FormatInt(docID, 10) + "/" + strconv.Itoa(version)
-}
-
-// DocEdgeRow is one typed link with its far end resolved for rendering.
-// Anchor is the anchor in the document being read that the edge attaches to
-// ("" for a document-level edge); Label names the other end by slug rather
-// than by id, the way the corpus spells a reference ("025-documents#sec-5");
-// Ref is that document's corpus reference ("spec 25"), shown as a chip so a
-// plan and the spec it covers are told apart, and is "" for an unresolved
-// reference. URL links to the other end and is "" for a cross-corpus
-// reference this backbone cannot resolve, which is rendered as text rather
-// than as a dead link.
-type DocEdgeRow struct {
-	Type   string
-	Anchor string
-	Label  string
-	URL    string
 }
 
 // docStatusChip returns the .chip variant class for a document status, one
@@ -371,30 +219,6 @@ type ProgressAction struct {
 	Label   string
 	Confirm string
 	Reason  string
-}
-
-// progressAcceptAction is WL-REQ-1337's Accept button for one document. It is
-// enabled only for the document's owner, because that is the only actor
-// store.AcceptDoc admits (WL-REQ-170): a button enabled for anyone else would
-// promise a write the backbone refuses. Everyone else gets it disabled with
-// the reason, never hidden. internal/api's offerAccept says the same for the
-// Progress page.
-func progressAcceptAction(project string, doc int64, ref, owner, viewer string) ProgressAction {
-	a := ProgressAction{
-		Route:   "/api/v1/projects/" + project + "/progress/accept",
-		Body:    `{"doc":` + strconv.FormatInt(doc, 10) + `}`,
-		Label:   "Accept",
-		Confirm: "Accept " + ref,
-	}
-	switch {
-	case viewer == "":
-		a.Reason = "sign in to accept"
-	case owner == "":
-		a.Reason = ref + " has no owner to accept it"
-	case owner != viewer:
-		a.Reason = ref + " is owned by " + owner
-	}
-	return a
 }
 
 // ConsentView is the MCP consent page (WL-REQ-1838): who is signing in, where

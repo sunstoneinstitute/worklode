@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -146,5 +147,48 @@ func TestDocVersionsAsBlocks(t *testing.T) {
 		if rr := doReq(t, h, http.MethodGet, docPath(spec.ID, path), token, nil); rr.Code != want {
 			t.Errorf("%s = %d, want %d", path, rr.Code, want)
 		}
+	}
+}
+
+// TestCandidateShowsRulesAsTheyLand: a rule accepted after the candidate
+// opened, which the candidate left alone, reads as its new text in the
+// candidate too, so a comparison does not show it reverted (WL-REQ-1298).
+func TestCandidateShowsRulesAsTheyLand(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	spec := acceptedSpec(t, h, token, "proj", "025-x", 25)
+	do := func(method, path string, in any) {
+		t.Helper()
+		if rr := doReq(t, h, method, path, token, in); rr.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d %s", method, path, rr.Code, rr.Body)
+		}
+	}
+	read := func(query string) string {
+		t.Helper()
+		var d model.DocDetail
+		decodeInto(t, doReq(t, h, http.MethodGet, docPath(spec.ID, query), token, nil), &d)
+		return string(d.Body)
+	}
+	do(http.MethodPost, docPath(spec.ID, "/revise"), nil)
+	stored := noHeader(t, docSpecBody)
+	do(http.MethodPut, docPath(spec.ID, "/revision"), model.UpdateDocBodyInput{Body: model.Markdown(strings.Replace(stored, "Model body.", "Model body, revised.", 1))})
+	refs := regexp.MustCompile(`\((WL-[A-Z]+-\d+)\)`).FindAllStringSubmatch(read(""), -1)
+	if len(refs) != 2 {
+		t.Fatalf("refs = %v in\n%s", refs, read(""))
+	}
+	do(http.MethodPut, "/api/v1/rules/"+refs[0][1], model.EditRuleInput{Heading: "Reach", Body: "Scope body, wider."})
+	do(http.MethodPost, "/api/v1/rules/"+refs[0][1]+"/accept", nil)
+
+	want := strings.Replace(read(""), "Model body.", "Model body, revised.", 1)
+	if !strings.Contains(want, "## 1. Reach (") || !strings.Contains(want, "Scope body, wider.") {
+		t.Fatalf("the document does not show the accepted rule:\n%s", want)
+	}
+	if got := read("?body=candidate"); got != want {
+		t.Errorf("candidate\n%s\nwant\n%s", got, want)
+	}
+	do(http.MethodPost, docPath(spec.ID, "/revision/accept"), nil)
+	if got := read(""); got != want {
+		t.Errorf("landed\n%s\nwant\n%s", got, want)
 	}
 }

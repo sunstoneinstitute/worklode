@@ -133,10 +133,10 @@ func TestPRCIState(t *testing.T) {
 
 func strPtr(s string) *string { return &s }
 
-// TestDocEdgeRowsCoversRule pins that a covers edge to a rule names the rule:
+// TestDocRelationsCoversRule pins that a covers edge to a rule names the rule:
 // unarranged, it has no far document and rendered with an empty label.
-func TestDocEdgeRowsCoversRule(t *testing.T) {
-	rows := docEdgeRows([]model.DocEdge{
+func TestDocRelationsCoversRule(t *testing.T) {
+	rows := docRelations([]model.DocEdge{
 		{Type: "covers", ToRule: "WL-REQ-1862"},
 		{Type: "covers", ToRule: "WL-REQ-1824", ToDoc: 88, ToKey: "WL", ToSlug: "mcp", ToKind: "spec", ToNumber: 88, ToAnchor: "sec-4"},
 	}, mdrender.ProjectKeys{})

@@ -1328,6 +1328,7 @@ func (s *Store) ListDocSections(ctx context.Context, docID int64) ([]model.DocSe
 		        s.last_revised_in, s.published, s.patched,
 		        CASE WHEN dr.heading IS NOT NULL THEN 'heading' ELSE coalesce(r.kind, '') END,
 		        coalesce(`+ruleRefSQL("p", "r")+`, ''),
+		        CASE WHEN r.status = 'draft' AND r.version > dr.rule_version THEN 'accepted' ELSE coalesce(r.status, '') END,
 		        CASE WHEN r.status = 'draft' AND r.version > dr.rule_version THEN r.version ELSE 0 END
 		   FROM doc_sections s
 		   LEFT JOIN doc_rules dr ON dr.doc_id = s.doc_id AND dr.position = s.position
@@ -1342,7 +1343,7 @@ func (s *Store) ListDocSections(ctx context.Context, docID int64) ([]model.DocSe
 		var sec model.DocSection
 		if err := r.Scan(&sec.Anchor, &sec.Number, &sec.Heading, &sec.Depth,
 			&sec.Position, &sec.LastRevisedIn, &sec.Published, &sec.Patched, &sec.Kind,
-			&sec.Rule, &sec.Pending); err != nil {
+			&sec.Rule, &sec.RuleStatus, &sec.Pending); err != nil {
 			return model.DocSection{}, err
 		}
 		return sec, nil
