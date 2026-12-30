@@ -697,7 +697,7 @@ func reopenDependentReview(tx *sql.Tx, now time.Time, impact *Approval) error {
 		return err
 	}
 	inserted, err := InsertAwaitingApproval(tx, now, impact.EntityKind, impact.EntityID,
-		approved.SubjectRevision, "", approved.RequiredRole, approved.RequiredActor, nil)
+		approved.SubjectRevision, "", approved.RequiredRole, approved.RequiredActor, approved.CreatedBy)
 	if err != nil || inserted {
 		return err
 	}
@@ -1030,16 +1030,16 @@ func (s *Store) ListAwaitingApprovals(ctx context.Context) ([]AwaitingApproval, 
 
 // ListApprovals returns the approvals in one state, or in every state for
 // model.ApprovalStateAll, with the entity each governs, oldest first, narrowed
-// to one project or one entity. An open row whose PR has closed is left out
-// (approvalPROpen, WL-663); a decided row on a merged PR is still a record of
-// that decision.
+// to one project or one entity. A list of open rows leaves out those whose PR
+// has closed (approvalPROpen, WL-663). The full list keeps them: a release
+// check reads it, and a review nobody finished is no approval.
 func (s *Store) ListApprovals(ctx context.Context, p model.ApprovalListParams) ([]AwaitingApproval, error) {
 	rows, err := s.db.QueryContext(ctx, awaitingApprovalSelect+`
 		 WHERE (a.state = $1 OR $1 = '`+model.ApprovalStateAll+`')
 		   AND ($2 = '' OR `+approvalProjectID+` = $2)
 		   AND ($3 = '' OR a.entity_kind = $3)
 		   AND ($4 = '' OR a.entity_id = $4)
-		   AND (a.state NOT IN ('awaiting', 'changes_requested') OR `+approvalPROpen+`)
+		   AND ($1 NOT IN ('awaiting', 'changes_requested') OR `+approvalPROpen+`)
 		 ORDER BY a.created_at, a.id`, p.State, p.Project, p.EntityKind, p.EntityID)
 	if err != nil {
 		return nil, fmt.Errorf("list %s approvals: %w", p.State, err)
@@ -1463,8 +1463,8 @@ const designationScope = `lane = '' AND review_kind = 'review'`
 
 // DesignateRevision applies OnNewRevision (approval_rules.go) inside the
 // caller's event transaction (WL-REQ-124): rebinds the open review row's
-// subject_revision, or inserts a candidate row copying required_role/
-// required_actor from the newest decided review row. A designation that moved
+// subject_revision, or inserts a candidate row copying required_role,
+// required_actor and who filed it from the newest decided review row. A designation that moved
 // something (rebind or candidate) then fans the change out to the entities
 // governed by it — see impactFanOut. Returns the outcome and how many impact
 // rows opened, both for the caller's metric.
@@ -1511,7 +1511,7 @@ func DesignateRevision(tx *sql.Tx, now time.Time,
 			return 0, 0, fmt.Errorf("newest decided review for %s %s: %w", entityKind, entityID, err)
 		}
 		if _, err := InsertAwaitingApproval(tx, now, entityKind, entityID, newRevision, "",
-			decided.RequiredRole, decided.RequiredActor, nil); err != nil {
+			decided.RequiredRole, decided.RequiredActor, decided.CreatedBy); err != nil {
 			return 0, 0, err
 		}
 	default:

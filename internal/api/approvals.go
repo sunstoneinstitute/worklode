@@ -180,10 +180,11 @@ func textPtr(s string) *string {
 // default the awaiting queue (WL-REQ-124), oldest first; state=all is every
 // state. project, entity_kind and entity_id narrow it. Each row says who it
 // waits on and whether the caller may decide it, so the Reviews page and any
-// other client show the answer the decide route would give. Excludes an open
-// row whose PR has since closed (WL-663): tasks carry no review requirement by
-// default (WL-REQ-124), so a closed, unreviewed PR is not an outstanding
-// requirement, just an ingest artifact nobody can act on any more.
+// other client show the answer the decide route would give. A list of open rows
+// leaves out one whose PR has since closed (WL-663): tasks carry no review
+// requirement by default (WL-REQ-124), so a closed, unreviewed PR is not an
+// outstanding requirement, just an ingest artifact nobody can act on any more.
+// state=all keeps it, for the release check that needs every review.
 //
 // No dedicated metric, on resolveDocRef's reasoning: every outcome this route
 // has is already a status code on http_requests_total's {route, code}.
