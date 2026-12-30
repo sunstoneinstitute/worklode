@@ -4,6 +4,7 @@ ALTER TABLE projects
     DROP COLUMN closed_by,
     DROP COLUMN closed_at;
 ALTER TABLE milestones DROP COLUMN due_on;
+ALTER TABLE approvals DROP COLUMN decision_note;
 DROP TABLE deliverable_versions;
 ALTER TABLE idea_findings DROP COLUMN round;
 ALTER TABLE ideas

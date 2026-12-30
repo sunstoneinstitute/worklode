@@ -118,6 +118,9 @@ func CreateDeliverable(tx *sql.Tx, now time.Time, in DeliverableInput) (*model.D
 		return nil, fmt.Errorf("declare an artifact address or a label, not both: %w", ErrInvalidInput)
 	}
 	milestoneID := strings.TrimSpace(in.MilestoneID)
+	if err := requireOpenProject(tx, in.ProjectID); err != nil {
+		return nil, err
+	}
 
 	var key string
 	projectQuery := `SELECT key FROM projects WHERE id = $1`
@@ -293,15 +296,32 @@ func (s *Store) GetDeliverable(ctx context.Context, id string) (*model.Deliverab
 // records what a person claims, never an observed fact, and the projection
 // carries that distinction to every reader.
 //
+// Where the project's flow governs the deliverable, a report is about one
+// submitted version, the newest when version is "", and calling it published
+// or updated needs the publish gate (WL-REQ-1608): ErrProcess says what is
+// missing. Elsewhere version is kept as given.
+//
 // state must be one of model.ArtifactStates, checked here so a caller's typo
 // is ErrInvalidInput rather than a CHECK violation reaching mapStoreErr's 500.
 // An unknown deliverable is ErrNotFound. Redelivery-safe by way of
 // InsertArtifactEvidence's (entity, artifact, event) conflict key.
 func ReportDeliverableState(tx *sql.Tx, eventID int64, now time.Time,
-	deliverableID, state, source, actorID, note string) error {
+	deliverableID, state, version, source, actorID, note string) error {
 	if !slices.Contains(model.ArtifactStates, state) {
 		return fmt.Errorf("state %q must be one of %s: %w",
 			state, strings.Join(model.ArtifactStates, ", "), ErrInvalidInput)
+	}
+	version = normalizeRef(version)
+	governed, err := lockFlowDeliverable(tx, deliverableID)
+	if err != nil {
+		return err
+	}
+	detailFields := map[string]string{"actor": actorID, "note": note}
+	if governed != nil {
+		if version, err = reportedRevision(tx, governed, state, version); err != nil {
+			return err
+		}
+		detailFields["revision"] = version
 	}
 	var artifact string
 	if err := tx.QueryRow(
@@ -315,7 +335,7 @@ func ReportDeliverableState(tx *sql.Tx, eventID int64, now time.Time,
 		}
 		return fmt.Errorf("look up deliverable %s: %w", deliverableID, err)
 	}
-	detail, err := json.Marshal(map[string]string{"actor": actorID, "note": note})
+	detail, err := json.Marshal(detailFields)
 	if err != nil {
 		return fmt.Errorf("encode report detail for %s: %w", deliverableID, err)
 	}
@@ -326,6 +346,7 @@ func ReportDeliverableState(tx *sql.Tx, eventID int64, now time.Time,
 		Source:     source,
 		State:      state,
 		Provenance: "user_reported",
+		Version:    version,
 		Detail:     detail,
 		OccurredAt: now,
 	})
@@ -344,6 +365,9 @@ func SetDeliverableMilestone(tx *sql.Tx, now time.Time, id, milestoneID string) 
 			return fmt.Errorf("deliverable %s: %w", id, ErrNotFound)
 		}
 		return fmt.Errorf("look up deliverable %s: %w", id, err)
+	}
+	if err := requireOpenProject(tx, deliverableProject); err != nil {
+		return err
 	}
 
 	var milestoneVal sql.NullString
@@ -379,9 +403,10 @@ func SetDeliverableMilestone(tx *sql.Tx, now time.Time, id, milestoneID string) 
 // fact. Its reported states (artifact_evidence, WL-RULE-121) and its references
 // (entity_edges, WL-REQ-122) describe the deliverable and say nothing once it is
 // gone, so they go with it — no surface can remove either on its own. Its
-// approvals (WL-REQ-124) are a governance record about a revision that was
-// reviewed; deleting one is a decision this function will not take silently,
-// so a deliverable carrying approvals is refused instead, naming them.
+// versions and approvals (WL-REQ-124) are a governance record about a
+// revision that was reviewed; deleting one is a decision this function will
+// not take silently, so a deliverable carrying either is refused instead,
+// naming them.
 //
 // The event log keeps the deliverable's whole history either way (WL-REQ-77);
 // what goes is the row and the projections read off it.
@@ -398,6 +423,16 @@ func DeleteDeliverable(tx *sql.Tx, id string) error {
 		return fmt.Errorf(
 			"deliverable %s carries %d approval(s), which are a governance record and are not deleted here: %w",
 			id, approvals, ErrInvalidInput)
+	}
+
+	var versions int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT count(*) FROM deliverable_versions WHERE deliverable_id = $1`, id).Scan(&versions); err != nil {
+		return fmt.Errorf("count versions of deliverable %s: %w", id, err)
+	}
+	if versions > 0 {
+		return fmt.Errorf("deliverable %s has %d submitted version(s), which are a governance record and are not deleted here: %w",
+			id, versions, ErrInvalidInput)
 	}
 
 	for _, q := range []struct{ what, stmt string }{

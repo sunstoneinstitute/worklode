@@ -26,7 +26,11 @@ const FlowActorID = "worklode"
 // SetProjectApprovalFlow stamps the effective snapshot on the project.
 // Overwrites any previous snapshot: applying is an explicit, event-logged
 // act, so this is not the silent change the snapshot exists to prevent.
+// A closed project is refused with ErrProjectClosed.
 func SetProjectApprovalFlow(tx *sql.Tx, projectID string, snap model.ApprovalFlowSnapshot) error {
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return err
+	}
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		return fmt.Errorf("marshal approval flow snapshot: %w", err)
@@ -99,31 +103,51 @@ func (s *Store) SelfReviewPolicy(ctx context.Context, kind, entityID string) (
 }
 
 // MaterializeForEntity inserts the 'awaiting' rows the snapshot's flow
-// demands of one entity, lane-keyed and idempotent. required_actor comes
-// from the reviewer template (snap.Reviewers[lane]) when set, else the
-// row carries the lane's required_role. created_by is the system
-// 'worklode' actor: the rule inserted these rows (WL-REQ-124). New
-// deliverable rows bind subject_revision ” — nothing designated yet.
-// Returns how many rows were actually inserted.
+// demands of one entity, lane-keyed and idempotent, at a deliverable's
+// current version, or at the empty revision while nothing was submitted.
+// laneRequirement says who owes each. created_by is the system 'worklode'
+// actor: the rule inserted these rows (WL-REQ-124).
+//
+// A row somebody filed by hand on one of these lanes becomes the flow's, and
+// a decision taken on it is asked again: it answered another requirement. The
+// flow's own open rows take over a changed reviewer. Returns how many rows
+// were actually inserted.
 func MaterializeForEntity(tx *sql.Tx, now time.Time,
 	snap model.ApprovalFlowSnapshot, entityKind, entityID, name string) (int, error) {
+	revision := ""
+	if entityKind == "deliverable" {
+		var err error
+		if revision, err = DefaultSubjectRevision(tx, entityKind, entityID); err != nil {
+			return 0, err
+		}
+	}
 	createdBy := FlowActorID
 	inserted := 0
 	for _, r := range RequirementsForEntity(snap.Flow, entityKind, name) {
-		// A named reviewer replaces the role: the template already answers
-		// "who owes this decision", so re-demanding the group would refuse a
-		// reviewer the project named on purpose.
-		role, actor := &r.Role, (*string)(nil)
-		if a, ok := snap.Reviewers[r.Lane]; ok && a != "" {
-			role, actor = nil, &a
-		}
-		ok, err := InsertAwaitingApproval(tx, now, entityKind, entityID, "",
+		role, actor := laneRequirement(snap, r)
+		ok, err := InsertAwaitingApproval(tx, now, entityKind, entityID, revision,
 			r.Lane, role, actor, &createdBy)
 		if err != nil {
 			return inserted, err
 		}
 		if ok {
 			inserted++
+			continue
+		}
+		if _, err := tx.Exec(
+			`UPDATE approvals SET required_role = $5, required_actor = $6, created_by = $7, state = 'awaiting',
+			   resolving_actor = NULL, resolved_at = NULL, decision_note = NULL, exception_authorized_by = NULL
+			 WHERE entity_kind = $1 AND entity_id = $2 AND subject_revision = $3 AND lane = $4
+			   AND review_kind = 'review' AND created_by IS DISTINCT FROM $7`,
+			entityKind, entityID, revision, r.Lane, role, actor, createdBy); err != nil {
+			return inserted, fmt.Errorf("take over lane %q of %s %s: %w", r.Lane, entityKind, entityID, err)
+		}
+		if _, err := tx.Exec(
+			`UPDATE approvals SET required_role = $5, required_actor = $6
+			 WHERE entity_kind = $1 AND entity_id = $2 AND subject_revision = $3 AND lane = $4
+			   AND review_kind = 'review' AND state IN ('awaiting', 'changes_requested')`,
+			entityKind, entityID, revision, r.Lane, role, actor); err != nil {
+			return inserted, fmt.Errorf("update lane %q of %s %s: %w", r.Lane, entityKind, entityID, err)
 		}
 	}
 	return inserted, nil

@@ -12,7 +12,7 @@ ALTER TABLE idea_findings
 -- One exact version of a deliverable put up for sign-off. approvals names it
 -- as subject_revision 'v<n>'. Rows are never updated.
 CREATE TABLE deliverable_versions (
-    deliverable_id text NOT NULL REFERENCES deliverables (id) ON DELETE CASCADE,
+    deliverable_id text NOT NULL REFERENCES deliverables (id) ON UPDATE CASCADE ON DELETE CASCADE,
     n              integer NOT NULL CHECK (n > 0),
     ref            text NOT NULL CHECK (ref <> ''),
     url            text NOT NULL DEFAULT '',
@@ -22,6 +22,10 @@ CREATE TABLE deliverable_versions (
     event_id       bigint NOT NULL REFERENCES events (id),
     PRIMARY KEY (deliverable_id, n)
 );
+
+-- WL-REQ-1847: why the last decision on this row was made. note stays the
+-- impact note.
+ALTER TABLE approvals ADD COLUMN decision_note text;
 
 -- WL-REQ-1872: a milestone carries its date. NULL on rows older than this.
 ALTER TABLE milestones ADD COLUMN due_on date;

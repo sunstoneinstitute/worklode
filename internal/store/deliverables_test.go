@@ -483,7 +483,7 @@ func TestSetDeliverableMilestone(t *testing.T) {
 func reportDeliverableState(s *Store, deliverableID, state, source, actorID, note string) error {
 	_, _, err := s.RecordEvent(context.Background(), source, randomID(), "deliverable.reported", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return ReportDeliverableState(tx, eventID, s.Now(), deliverableID, state, source, actorID, note)
+			return ReportDeliverableState(tx, eventID, s.Now(), deliverableID, state, "", source, actorID, note)
 		})
 	return err
 }

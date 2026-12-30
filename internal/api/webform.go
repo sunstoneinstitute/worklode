@@ -29,7 +29,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -299,7 +298,7 @@ func (s *server) reportDeliverableFromForm(w http.ResponseWriter, r *http.Reques
 		webErr(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
-	if err := s.reportDeliverableState(r.Context(), "web", id, state,
+	if err := s.reportDeliverableState(r.Context(), "web", id, state, "",
 		actorIDFrom(r), strings.TrimSpace(r.PostFormValue("note"))); err != nil {
 		s.webStoreErr(w, err)
 		return
@@ -329,8 +328,9 @@ func formMessage(msg string) string {
 //
 // The decision itself belongs to the store: DecideApproval checks the row is
 // open, that the decider holds the group required_role names, and that they
-// did not author the change under review. This handler reads the form, maps
-// the outcome, and 303s back to the queue so a reload never decides twice.
+// did not author the change under review. This handler reads the form, the
+// revision it rendered and the reason included, maps the outcome, and 303s
+// back to the queue so a reload never decides twice.
 func (s *server) decideApproval(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !s.sameOriginForm(r) {
@@ -356,23 +356,14 @@ func (s *server) decideApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sub := subjectFrom(r)
-	err = s.recordEvent(ctx, "web", "approval.decided", map[string]any{
-		"approval_id": id, "decision": decision, "actor": sub.ActorID,
-	}, func(tx *sql.Tx, _ int64) error {
-		_, err := store.DecideApproval(tx, store.DecideInput{
-			ApprovalID:   id,
-			Decision:     decision,
-			ActorID:      sub.ActorID,
-			Groups:       sub.Groups,
-			HumanSession: sub.humanSession(),
-			Now:          s.st.Now(),
-		})
-		return err
-	})
-	s.observeApprovalDecision(decision, approvalDecisionOutcome(err))
+	out, err := s.recordDecision(ctx, "web", subjectFrom(r), id, decision,
+		r.PostFormValue("revision"), r.PostFormValue("note"))
 	if err != nil {
 		s.approvalActErr(w, err)
+		return
+	}
+	if out.PromotedTo != "" {
+		http.Redirect(w, r, "/projects/"+out.PromotedTo, http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, decideReturn(r.PostFormValue("return")), http.StatusSeeOther)
@@ -417,14 +408,7 @@ func (s *server) noteApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sub := subjectFrom(r)
-	err = s.recordEvent(ctx, "web", "approval.impact_noted", map[string]any{
-		"approval_id": id, "actor": sub.ActorID,
-	}, func(tx *sql.Tx, _ int64) error {
-		return store.SetImpactNote(tx, id, r.PostFormValue("note"))
-	})
-	s.observeApprovalAct("note", approvalActOutcome(err))
-	if err != nil {
+	if err := s.recordImpactNote(ctx, "web", id, actorIDFrom(r), r.PostFormValue("note")); err != nil {
 		s.approvalActErr(w, err)
 		return
 	}
@@ -450,6 +434,10 @@ func (s *server) approvalActErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrNotPriorApprover):
 		webErr(w, http.StatusForbidden,
 			"only someone who approved this entity can say whether that decision still holds")
+	case errors.Is(err, store.ErrStaleRevision):
+		webErr(w, http.StatusConflict, errVersionMoved)
+	case errors.Is(err, store.ErrForbidden):
+		webErr(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, store.ErrInvalidInput):
 		webErr(w, http.StatusUnprocessableEntity, err.Error())
 	default:

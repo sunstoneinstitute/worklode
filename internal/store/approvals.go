@@ -103,9 +103,10 @@ func RequestDocApproval(tx *sql.Tx, now time.Time, docID int64, version int) err
 }
 
 // DefaultSubjectRevision returns the revision an ad-hoc requirement binds to
-// when the caller names none: a document's current version, a task's
-// updated_at (tasks carry no version column, and an approval without a
-// revision can never be decided, WL-REQ-1608), "" for every other kind.
+// when the caller names none: a document's or deliverable's current version, a
+// task's updated_at (tasks carry no version column, and an approval without a
+// revision can never be decided, WL-REQ-1608), "" for every other kind and for
+// a deliverable nothing was submitted for.
 //
 // It doubles as the existence check the ad-hoc route needs: ErrNotFound when
 // no row under kind has entityID, ErrInvalidInput for a kind outside
@@ -138,22 +139,23 @@ func DefaultSubjectRevision(tx *sql.Tx, kind, entityID string) (string, error) {
 	var query string
 	switch kind {
 	case "deliverable":
-		query = `SELECT 1 FROM deliverables WHERE id = $1`
+		query = `SELECT coalesce((SELECT 'v' || max(dv.n) FROM deliverable_versions dv
+		                           WHERE dv.deliverable_id = d.id), '') FROM deliverables d WHERE d.id = $1`
 	case "pr":
-		query = `SELECT 1 FROM github_pull_requests WHERE ` + prEntityIDSQL + ` = $1`
+		query = `SELECT '' FROM github_pull_requests WHERE ` + prEntityIDSQL + ` = $1`
 	default:
 		return "", fmt.Errorf("%w: entity_kind %q is not one of %v",
 			ErrInvalidInput, kind, model.ApprovalEntityKinds)
 	}
-	var one int
-	err := tx.QueryRow(query, entityID).Scan(&one)
+	var revision string
+	err := tx.QueryRow(query, entityID).Scan(&revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
 	if err != nil {
 		return "", fmt.Errorf("look up %s %s: %w", kind, entityID, err)
 	}
-	return "", nil
+	return revision, nil
 }
 
 // ApprovalByKey loads the row migration 0064's unique key names — entity
@@ -480,14 +482,14 @@ func checkActorExists(tx *sql.Tx, id string) error {
 // review_kind, note and exception_authorized_by are migration 0075's columns.
 const approvalColumns = `id, entity_kind, entity_id, subject_revision, lane,
 	required_role, required_actor, resolving_actor, state, review_kind, note,
-	exception_authorized_by, created_at, created_by, resolved_at`
+	exception_authorized_by, created_at, created_by, resolved_at, decision_note`
 
 func scanApproval(row rowScanner) (*Approval, error) {
 	var a Approval
 	err := row.Scan(&a.ID, &a.EntityKind, &a.EntityID, &a.SubjectRevision,
 		&a.Lane, &a.RequiredRole, &a.RequiredActor, &a.ResolvingActor, &a.State,
 		&a.ReviewKind, &a.Note, &a.ExceptionAuthorizedBy,
-		&a.CreatedAt, &a.CreatedBy, &a.ResolvedAt)
+		&a.CreatedAt, &a.CreatedBy, &a.ResolvedAt, &a.DecisionNote)
 	if err != nil {
 		return nil, err
 	}
@@ -539,10 +541,17 @@ func OpenApprovalsForEntity(tx *sql.Tx, entityKind, entityID string) ([]Approval
 // OpenApprovalForLane (or their own open-state check) first.
 func ResolveApproval(tx *sql.Tx, id int64, state string,
 	resolvingActor *string, at time.Time) error {
+	return resolveApproval(tx, id, state, resolvingActor, at, nil)
+}
+
+// resolveApproval is ResolveApproval with the decider's reason
+// (WL-REQ-1847), which replaces the one an earlier decision left.
+func resolveApproval(tx *sql.Tx, id int64, state string,
+	resolvingActor *string, at time.Time, reason *string) error {
 	_, err := tx.Exec(
-		`UPDATE approvals SET state = $1, resolving_actor = $2, resolved_at = $3
-		 WHERE id = $4`,
-		state, resolvingActor, at.UTC(), id)
+		`UPDATE approvals SET state = $1, resolving_actor = $2, resolved_at = $3, decision_note = $4
+		 WHERE id = $5`,
+		state, resolvingActor, at.UTC(), reason, id)
 	if err != nil {
 		return fmt.Errorf("resolve approval %d: %w", id, err)
 	}
@@ -672,14 +681,23 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 		}
 	}
 
-	if err := ResolveApproval(tx, a.ID, state, &in.ActorID, in.Now); err != nil {
+	a.DecisionNote = nil
+	if reason := strings.TrimSpace(in.Note); reason != "" {
+		a.DecisionNote = &reason
+	}
+	if err := resolveApproval(tx, a.ID, state, &in.ActorID, in.Now, a.DecisionNote); err != nil {
 		return nil, err
 	}
 	if err := clearPatchedOnFullApproval(tx, a, state); err != nil {
 		return nil, err
 	}
 	if a.ReviewKind == "impact" && ImpactDecisionEffect(state) == ImpactReopen {
-		if err := reopenDependentReview(tx, in.Now, a); err != nil {
+		if governed == governedDeliverable {
+			err = reopenSignOffs(tx, a, in)
+		} else {
+			err = reopenDependentReview(tx, in.Now, a)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -714,7 +732,7 @@ func reopenDependentReview(tx *sql.Tx, now time.Time, impact *Approval) error {
 	}
 	if _, err := tx.Exec(
 		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL,
-		   resolved_at = NULL
+		   resolved_at = NULL, decision_note = NULL
 		 WHERE id = $1`, approved.ID); err != nil {
 		return fmt.Errorf("reopen review %d after an impact decision: %w", approved.ID, err)
 	}
@@ -783,7 +801,9 @@ func prAuthorForEntity(tx *sql.Tx, entityID string) (string, error) {
 }
 
 // authorActorForEntity returns the actor id that created what entityID names
-// under kind: docs, deliverables and tasks all record it as created_by. "" on
+// under kind: docs, deliverables and tasks all record it as created_by. A
+// deliverable with versions counts as written by whoever submitted the
+// current one (deliverableAuthor). "" on
 // no row, a NULL column, or a kind with no created_by to read — and "" never
 // counts as a match, so an unknown author cannot be read as self-approval.
 //
@@ -796,7 +816,7 @@ func authorActorForEntity(tx *sql.Tx, kind, entityID string) (string, error) {
 	case "doc":
 		query = `SELECT coalesce(created_by, '') FROM docs WHERE 'doc:' || id = $1`
 	case "deliverable":
-		query = `SELECT coalesce(created_by, '') FROM deliverables WHERE id = $1`
+		query = `SELECT coalesce(` + deliverableAuthor("d") + `, '') FROM deliverables d WHERE d.id = $1`
 	case "task":
 		query = `SELECT coalesce(created_by, '') FROM tasks WHERE id = $1`
 	default:
@@ -845,6 +865,16 @@ func authorAndActorForEntity(tx *sql.Tx, kind, entityID, actorID string) (string
 	}
 	author, err := authorActorForEntity(tx, kind, entityID)
 	return author, actorID, err
+}
+
+// deliverableAuthor is the SQL for who wrote what is up for sign-off on
+// deliverable d: the submitter of its current version, else whoever declared
+// it. Promotion declares deliverables, which is no authorship of a version.
+func deliverableAuthor(d string) string {
+	return `(CASE WHEN EXISTS (SELECT 1 FROM deliverable_versions dv WHERE dv.deliverable_id = ` + d + `.id)
+	              THEN (SELECT dv.created_by FROM deliverable_versions dv
+	                     WHERE dv.deliverable_id = ` + d + `.id ORDER BY dv.n DESC LIMIT 1)
+	              ELSE ` + d + `.created_by END)`
 }
 
 // isPlanDoc reports whether an approval governs a plan document. A plan's
@@ -935,7 +965,7 @@ func agentPRReviewAllowed(tx *sql.Tx, entityID, actorID string) (bool, error) {
 func ReopenApproval(tx *sql.Tx, id int64) error {
 	_, err := tx.Exec(
 		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL,
-		   resolved_at = NULL
+		   resolved_at = NULL, decision_note = NULL
 		 WHERE id = $1 AND state = 'changes_requested'`,
 		id)
 	if err != nil {
@@ -1015,8 +1045,9 @@ const approvalProjectID = `coalesce(t.project_id, d.project_id, del.project_id, 
 
 // approvalEntityTitle and approvalEntityURL are what a queue row renders of
 // whichever entity join matched: the title a reader scans for, and the one
-// address that opens it. A PR jumps out to GitHub and a deliverable to its
-// declared address if it has one; the rest are cockpit pages. A numbered
+// address that opens it. A PR jumps out to GitHub and a deliverable to the
+// address of the version under review, or its declared address if it has one;
+// the rest are cockpit pages. A numbered
 // document opens at its canonical URL, the same spelling as
 // model.DocCanonicalURL. Every arm
 // resolves to somewhere, because the queue renders the title as a link and
@@ -1029,7 +1060,10 @@ const (
 	approvalEntityTitle = `coalesce(pr.title, d.title, del.name, tk.title)`
 	approvalEntityURL   = `coalesce(pr.url,
 		'/projects/' || d.project_id || '/' || d.kind || '/' || nullif(d.number, 0),
-		'/docs/' || d.id, nullif(del.url, ''),
+		'/docs/' || d.id,
+		(SELECT nullif(dv.url, '') FROM deliverable_versions dv
+		  WHERE dv.deliverable_id = del.id AND 'v' || dv.n = split_part(a.subject_revision, '+', 1)),
+		nullif(del.url, ''),
 		'/projects/' || del.project_id || '/deliverables', '/tasks/' || tk.id)`
 )
 
@@ -1062,7 +1096,7 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 	err := row.Scan(&aa.ID, &aa.EntityKind, &aa.EntityID, &aa.SubjectRevision,
 		&aa.Lane, &aa.RequiredRole, &aa.RequiredActor, &aa.ResolvingActor,
 		&aa.State, &aa.ReviewKind, &aa.Note, &aa.ExceptionAuthorizedBy,
-		&aa.CreatedAt, &aa.CreatedBy, &aa.ResolvedAt,
+		&aa.CreatedAt, &aa.CreatedBy, &aa.ResolvedAt, &aa.DecisionNote,
 		&title, &url, &author, &taskID, &projectID, &projectName, &actorName)
 	if err != nil {
 		return nil, err
@@ -1085,13 +1119,15 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 // matched (approvalEntityTitle/URL); Author is the PR's login where there is
 // one and otherwise the actor that filed the requirement.
 func (s *Store) ListAwaitingApprovals(ctx context.Context) ([]AwaitingApproval, error) {
-	return s.ListApprovals(ctx, "awaiting")
+	return s.ListApprovals(ctx, model.ApprovalListParams{State: "awaiting"})
 }
 
-// ListApprovals is ListAwaitingApprovals for any one state. The closed-PR
-// exclusion (WL-663) applies to the open states only: a decided row on a
-// merged PR is still a record of that decision.
-func (s *Store) ListApprovals(ctx context.Context, state string) ([]AwaitingApproval, error) {
+// ListApprovals is ListAwaitingApprovals for any one state, or for every
+// state with model.ApprovalStateAll, narrowed to the project and entity
+// params names. The closed-PR exclusion (WL-663) applies to the open states
+// only: a decided row on a merged PR is still a record of that decision.
+func (s *Store) ListApprovals(ctx context.Context, params model.ApprovalListParams) ([]AwaitingApproval, error) {
+	state := params.State
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+qualifyColumns(approvalColumns, "a")+`,
 		        `+approvalEntityTitle+`, `+approvalEntityURL+`,
@@ -1101,9 +1137,12 @@ func (s *Store) ListApprovals(ctx context.Context, state string) ([]AwaitingAppr
 		 `+approvalEntityJoins+`
 		 LEFT JOIN projects p ON p.id = `+approvalProjectID+`
 		 LEFT JOIN actors ra ON ra.id = a.required_actor
-		 WHERE a.state = $1
+		 WHERE (a.state = $1 OR $1 = '`+model.ApprovalStateAll+`')
 		   AND (a.state NOT IN ('awaiting', 'changes_requested') OR `+approvalPROpen+`)
-		 ORDER BY a.created_at, a.id`, state)
+		   AND ($2 = '' OR `+approvalProjectID+` = $2)
+		   AND ($3 = '' OR a.entity_kind = $3)
+		   AND ($4 = '' OR a.entity_id = $4)
+		 ORDER BY a.created_at, a.id`, state, params.Project, params.EntityKind, params.EntityID)
 	if err != nil {
 		return nil, fmt.Errorf("list %s approvals: %w", state, err)
 	}
@@ -1174,7 +1213,7 @@ func (s *Store) SelfReviewableApprovals(ctx context.Context, actorID string) (ma
 		 WHERE a.state = 'awaiting'
 		   AND `+approvalPROpen+`
 		   AND coalesce(p.approval_flow->'flow'->'self_review', '[]'::jsonb) ? a.entity_kind
-		   AND (coalesce(d.created_by, del.created_by, tk.created_by) = $1
+		   AND (coalesce(d.created_by, `+deliverableAuthor("del")+`, tk.created_by) = $1
 		        OR (pr.author <> '' AND lower(pr.author) = lower(me.github_username)))`,
 		actorID)
 	if err != nil {
@@ -1603,6 +1642,9 @@ func impactFanOut(tx *sql.Tx, now time.Time,
 func SetImpactNote(tx *sql.Tx, id int64, note string) error {
 	if strings.TrimSpace(note) == "" {
 		return fmt.Errorf("%w: an impact note needs text", ErrInvalidInput)
+	}
+	if _, err := lockApprovalSubject(tx, id); err != nil {
+		return err
 	}
 	var state, reviewKind string
 	err := tx.QueryRow(
