@@ -1,0 +1,367 @@
+import { type ReactNode, type Ref, useRef, useState } from "react"
+import { Link } from "@tanstack/react-router"
+import { useCandidate } from "@/api/intake"
+import { useCloseProject, useDeliverables, useEnterStage, useProjectStage, useSubmitters } from "@/api/stage"
+import { useMe, useProject, useProjectCrew } from "@/api/queries"
+import { RefLink, linkClass } from "@/components/view/app-link"
+import { Disclosure, Empty, QueryPart, Section } from "@/components/view/page"
+import { TwoStepButton } from "@/components/view/two-step-button"
+import { type WayStage, stageLabel } from "@/lib/investigation"
+import { type ProjectStage, isInvestigation, waitsForMe } from "@/lib/signoffs"
+import { DeliverablePath, type Live } from "./DeliverablePath"
+import { Quote } from "./DossierSignOffs"
+import { Moment } from "./Moment"
+import { More } from "./More"
+import { NextStep, type NextStepHandle } from "./NextStep"
+import { StagePath } from "./StagePath"
+import { ActForm, SelectField, TextArea } from "./fields"
+import { useNames } from "./people"
+
+const PROJECT_STAGES = ["research", "report", "story", "distribution"]
+
+/**
+ * An investigation's way to publication, on its Overview (WL-REQ-1602): the
+ * stage it is in, what the lead confirms next, and each deliverable with its
+ * versions and sign-offs. An engineering project has none of it and this
+ * renders nothing.
+ */
+export function ProjectPath({ projectId }: { projectId: string }) {
+  const project = useProject(projectId)
+  return isInvestigation(project.data) ? <Path projectId={projectId} /> : null
+}
+
+function Path({ projectId }: { projectId: string }) {
+  const stage = useProjectStage(projectId)
+  return (
+    <QueryPart query={stage} noun="where this project stands">
+      {(data) => <Standing projectId={projectId} stage={data} />}
+    </QueryPart>
+  )
+}
+
+function Standing({ projectId, stage }: { projectId: string; stage: ProjectStage }) {
+  const me = useMe().id
+  const name = useNames()
+  const next = useRef<NextStepHandle>(null)
+  const crew = useProjectCrew(projectId)
+  const reported = useDeliverables(projectId)
+  const gates = stage.deliverables ?? []
+  const closed = !!stage.closed_at
+  const onCrew = !!crew.data?.some((m) => m.actor === me)
+  const live = (id: string | undefined): Live | undefined => {
+    const d = reported.data?.find((x) => x.id === id)
+    return d && ["published", "updated"].includes(d.reported_state ?? "") ? { version: d.reported_version ?? "", at: d.reported_at ?? "" } : undefined
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-6 text-sm text-text-primary">
+      <StagePath current={(stage.stage || "editorial") as WayStage} finished={closed || !stage.stage} />
+      <StageNext ref={next} projectId={projectId} stage={stage} onDone={() => next.current?.focus()} />
+      <Section title="What the project delivers" count={gates.length}>
+        {crew.data && !onCrew && !closed && gates.length ? (
+          <p className="text-text-primary/75">
+            Only the Crew submits versions.{" "}
+            <Link to="/projects/$projectId/crew" params={{ projectId }} className={linkClass}>
+              See who is on the Crew
+            </Link>{" "}
+            and ask {stage.lead ? name(stage.lead) : "one of them"} to add you.
+          </p>
+        ) : null}
+        {gates.length ? (
+          <ol className="flex flex-col gap-3">
+            {gates.map((gate) => (
+              <DeliverablePath
+                key={gate.deliverable}
+                gate={gate}
+                gates={gates}
+                live={live(gate.deliverable)}
+                onCrew={onCrew}
+                closed={closed}
+              />
+            ))}
+          </ol>
+        ) : (
+          <Empty>This project has no deliverables yet.</Empty>
+        )}
+      </Section>
+      <Story stage={stage} />
+    </div>
+  )
+}
+
+interface StageProps {
+  projectId: string
+  stage: ProjectStage
+  onDone: () => void
+}
+
+/** What the project waits for, and the lead's confirm, go back and close */
+function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<NextStepHandle> }) {
+  const me = useMe()
+  const name = useNames()
+  const lead = stage.lead ?? ""
+  const leads = lead !== "" && lead === me.id
+  const unfinished = stage.unfinished ?? []
+  const here = stage.stage ?? ""
+  const next = stage.next ?? ""
+  const enter = useEnterStage(projectId)
+  const props = { projectId, stage, onDone, enter }
+
+  if (stage.closed_at) {
+    return (
+      <NextStep ref={ref} title="Nothing: this project is closed">
+        <p>
+          {stage.closed_by ? `${name(stage.closed_by)} closed it` : "It was closed"}, <Moment value={stage.closed_at} />. Everything in it stays here to read, and nothing can change any more.
+        </p>
+      </NextStep>
+    )
+  }
+
+  let title: string
+  let body: ReactNode
+  if (!here) {
+    title = leads ? "Start Research" : `${lead ? name(lead) : "The lead"} starts Research`
+    body = (
+      <>
+        <p>The idea was approved, and the project has its Crew, its dates and its deliverables. Research begins when the lead says so.</p>
+        {unfinished.length ? <Unfinished items={unfinished} /> : null}
+      </>
+    )
+  } else if (next) {
+    title = unfinished.length ? `Finish ${stageLabel(here)}` : stage.next_blocked ? `Publish everything before ${stageLabel(next)}` : leads ? `Move on to ${stageLabel(next)}` : `${lead ? name(lead) : "The lead"} can move the project on to ${stageLabel(next)}`
+    body = (
+      <>
+        {unfinished.length ? <Unfinished items={unfinished} /> : <p>Every sign-off and task of {stageLabel(here)} is done.</p>}
+        {stage.next_blocked ? (
+          <p>
+            <span className="font-medium">Before {stageLabel(next)}:</span> {stage.next_blocked}
+          </p>
+        ) : null}
+      </>
+    )
+  } else if (stage.close_blocked) {
+    title = "Publish everything, then close the project"
+    body = <p>{stage.close_blocked}</p>
+  } else {
+    title = leads ? "Everything is published: close the project" : `Everything is published: ${lead ? name(lead) : "the lead"} can close the project`
+    body = unfinished.length ? <Unfinished items={unfinished} /> : <p>Every deliverable is live with all its sign-offs.</p>
+  }
+
+  return (
+    <NextStep ref={ref} title={title} mine={leads && ((!!next && !unfinished.length && !stage.next_blocked) || (!!here && !next && !stage.close_blocked))}>
+      {enter.isError && enter.variables.stage === here ? <p role="alert">Someone else moved the project to {stageLabel(here)} while you had this open.</p> : null}
+      {body}
+      <WaitingForYou stage={stage} />
+      {lead ? null : (
+        <p>
+          This project has no lead.{" "}
+          <Link to="/projects/$projectId/crew" params={{ projectId }} className={linkClass}>
+            Add one on the Crew page
+          </Link>
+          . Until then only its deputy can move it on.
+        </p>
+      )}
+      {/* Without a lead the deputy acts, and only the server knows who that is */}
+      {leads || !lead ? (
+        <>
+          {next ? stage.next_blocked ? null : <MoveOn {...props} /> : stage.close_blocked ? null : <Close {...props} />}
+          {PROJECT_STAGES.indexOf(here) > 0 ? <GoBack {...props} /> : null}
+        </>
+      ) : (
+        <p className="text-text-primary/75">Only the project lead, {name(lead)}, moves the project from stage to stage.</p>
+      )}
+    </NextStep>
+  )
+}
+
+function Unfinished({ items }: { items: string[] }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p>Not finished yet:</p>
+      <ul className="flex list-disc flex-col gap-1 pl-5">
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** The reader's own open sign-offs and questions, by deliverable */
+function WaitingForYou({ stage }: { stage: ProjectStage }) {
+  const me = useMe()
+  const gates = stage.deliverables ?? []
+  // Nobody signs off their own version, so who submitted it has to be known
+  const submitters = useSubmitters(gates)
+  const mine = gates.map((gate, i) => ({ gate, act: submitters[i] === undefined ? "" : waitsForMe(gate, submitters[i], me) })).filter((x) => x.act)
+  if (!mine.length) return null
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="font-medium">Waiting for you</p>
+      <ul className="flex flex-col gap-1">
+        {mine.map(({ gate, act }) => (
+          <li key={gate.deliverable}>
+            <a href={`#deliverable-${gate.deliverable}`} className={linkClass}>
+              {act === "question" ? `Say whether your approval of the ${gate.name?.toLowerCase()} still holds` : `Sign off the ${gate.name?.toLowerCase()}`}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+type MoveProps = StageProps & { enter: ReturnType<typeof useEnterStage> }
+
+function MoveOn({ stage, onDone, enter }: MoveProps) {
+  const [reason, setReason] = useState("")
+  const [checked, setChecked] = useState(false)
+  const next = stage.next ?? ""
+  if (!stage.needs_reason) {
+    const label = stage.stage ? `Move on to ${stageLabel(next)}` : `Start ${stageLabel(next)}`
+    return (
+      <div>
+        <TwoStepButton confirm={label} onConfirm={() => enter.mutateAsync({ stage: next }).then(onDone)}>
+          {label}
+        </TwoStepButton>
+      </div>
+    )
+  }
+  return (
+    <More title={`Move on to ${stageLabel(next)} anyway`}>
+      <ActForm
+        label={`Move on to ${stageLabel(next)}`}
+        submit={`Move on to ${stageLabel(next)}`}
+        pending={enter.isPending}
+        error={enter.variables?.stage === next ? enter.error : null}
+        onSubmit={() => {
+          setChecked(true)
+          if (reason.trim()) enter.mutate({ stage: next, notes: reason.trim() }, { onSuccess: onDone })
+        }}
+      >
+        <TextArea
+          label="Why does the project move on with work unfinished?"
+          hint="Everyone on the project can read it."
+          rows={2}
+          value={reason}
+          onChange={setReason}
+          error={checked && !reason.trim() ? "Write why the project moves on anyway." : undefined}
+        />
+      </ActForm>
+    </More>
+  )
+}
+
+function GoBack({ stage, onDone, enter }: MoveProps) {
+  const earlier = PROJECT_STAGES.slice(0, PROJECT_STAGES.indexOf(stage.stage ?? ""))
+  const [to, setTo] = useState(earlier.at(-1) ?? "")
+  const [reason, setReason] = useState("")
+  const [checked, setChecked] = useState(false)
+  return (
+    <More title="Go back to an earlier stage">
+      <ActForm
+        label="Go back to an earlier stage"
+        submit={`Go back to ${stageLabel(to)}`}
+        pending={enter.isPending}
+        error={enter.variables?.stage === to ? enter.error : null}
+        onSubmit={() => {
+          setChecked(true)
+          if (reason.trim()) enter.mutate({ stage: to, notes: reason.trim() }, { onSuccess: onDone })
+        }}
+      >
+        <SelectField label="Stage" value={to} onChange={setTo} options={earlier.map((s) => ({ value: s, label: stageLabel(s) }))} />
+        <TextArea
+          label="Why does the project go back?"
+          hint="Versions and sign-offs stay as they are."
+          rows={2}
+          value={reason}
+          onChange={setReason}
+          error={checked && !reason.trim() ? "Write why the project goes back." : undefined}
+        />
+      </ActForm>
+    </More>
+  )
+}
+
+function Close({ projectId, stage, onDone }: StageProps) {
+  const close = useCloseProject(projectId)
+  const [notes, setNotes] = useState("")
+  const [checked, setChecked] = useState(false)
+  const unfinished = (stage.unfinished ?? []).length > 0
+  const explain = <p>Closing is for good: after it nothing in the project can change, not even its Crew. Everything stays readable.</p>
+  if (!unfinished) {
+    return (
+      <>
+        {explain}
+        <div>
+          <TwoStepButton confirm="Close this project for good" onConfirm={() => close.mutateAsync("").then(onDone)}>
+            Close the project
+          </TwoStepButton>
+        </div>
+      </>
+    )
+  }
+  return (
+    <ActForm
+      label="Close the project"
+      submit="Close this project for good"
+      pending={close.isPending}
+      error={close.error}
+      onSubmit={() => {
+        setChecked(true)
+        if (notes.trim()) close.mutate(notes.trim(), { onSuccess: onDone })
+      }}
+    >
+      {explain}
+      <TextArea
+        label="What happens to the unfinished work?"
+        hint="Closing does not finish these tasks. Say whether they are dropped or go on somewhere else."
+        rows={2}
+        value={notes}
+        onChange={setNotes}
+        error={checked && !notes.trim() ? "Write what happens to the unfinished work." : undefined}
+      />
+    </ActForm>
+  )
+}
+
+/** How the project got here: its stages with the reasons given, and the idea it came from */
+function Story({ stage }: { stage: ProjectStage }) {
+  const dossier = useCandidate(stage.seeded_by ?? "")
+  const history = [...(stage.history ?? [])].reverse()
+  const carried = stage.carryover ?? []
+  return (
+    <div>
+      <Disclosure title="Stages so far" count={history.length}>
+        {history.length ? (
+          <ol className="flex flex-col gap-3">
+            {history.map((h, i) => (
+              <li key={i} className="flex flex-col gap-1.5">
+                <p>
+                  <span className="font-medium">{stageLabel(h.stage ?? "")}</span> started <Moment value={h.decided_at} />
+                </p>
+                {h.reason ? <Quote>{h.reason}</Quote> : null}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <Empty>No stage has started yet.</Empty>
+        )}
+        {carried.length ? (
+          <p className="flex flex-wrap gap-x-2">
+            Tasks still open from an earlier stage:
+            {carried.map((task) => (
+              <RefLink key={task} refId={task} />
+            ))}
+          </p>
+        ) : null}
+        {dossier.data?.idea?.id ? (
+          <p>
+            <Link to="/ideas/$ideaId/intake" params={{ ideaId: dossier.data.idea.id }} className={linkClass}>
+              Read the idea this project came from
+            </Link>
+          </p>
+        ) : null}
+      </Disclosure>
+    </div>
+  )
+}

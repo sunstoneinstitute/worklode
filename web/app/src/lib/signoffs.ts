@@ -1,0 +1,84 @@
+import type { components } from "@/api/schema"
+import type { Project, WhoAmI } from "@/api/types"
+import type { Approval } from "./intake"
+import { oneOfRole } from "./investigation"
+
+export type PublishGate = components["schemas"]["PublishGate"]
+export type DeliverableVersion = components["schemas"]["DeliverableVersion"]
+export type ProjectStage = components["schemas"]["ProjectStage"]
+
+/** An engineering project has no stages and no sign-off path; a story does (WL-REQ-1602) */
+export function isInvestigation(project: Project | undefined) {
+  return project?.labels?.kind === "sunstone-story" || project?.approval_flow_name === "story"
+}
+
+/** "v3" as people say it */
+export function versionLabel(revision: string | undefined) {
+  const n = /^v(\d+)$/.exec(revision ?? "")
+  return n ? `version ${n[1]}` : (revision ?? "")
+}
+
+/** Still waiting for a final decision */
+export function isOpen(a: Approval) {
+  return a.state === "awaiting" || a.state === "changes_requested"
+}
+
+/** An impact question names what it is about: `v1+PFAS-DEL-2@v2` is version 1, built on PFAS-DEL-2, now at version 2 */
+export function upstreamOf(a: Approval) {
+  const found = /\+(.+)@([^@]+)$/.exec(a.subject_revision ?? "")
+  return found ? { deliverable: found[1], revision: found[2] } : undefined
+}
+
+/** Why the viewer cannot give this sign-off, or "" when they can. The server has the last word. */
+export function versionBlock(a: Approval, submitter: string, me: WhoAmI, name: (actor: string) => string): string {
+  if (me.kind === "agent") return "Only a person can sign off a version."
+  if (a.required_actor && a.required_actor !== me.id) return `Waiting for ${name(a.required_actor)}.`
+  if (me.groups && a.required_role && !me.groups.includes(a.required_role)) return `Waiting for ${oneOfRole(a.required_role)}.`
+  if (submitter === me.id) return "You submitted this version, so someone else has to sign it off."
+  return ""
+}
+
+/** The people whose approval an impact question is about */
+export function approversOf(gate: PublishGate) {
+  return [...new Set((gate.sign_offs ?? []).filter((a) => a.state === "approved").map((a) => a.resolving_actor ?? ""))].filter(Boolean)
+}
+
+/** What one deliverable waits for from the viewer: their answer about an earlier approval, or a sign-off */
+export function waitsForMe(gate: PublishGate, submitter: string, me: WhoAmI): "question" | "sign-off" | "" {
+  if (gate.impact?.length && approversOf(gate).includes(me.id ?? "")) return "question"
+  // Without the viewer's groups nobody can be told that a role waits for them
+  if (!gate.version || !me.groups) return ""
+  return (gate.sign_offs ?? []).some((a) => isOpen(a) && versionBlock(a, submitter, me, (x) => x) === "") ? "sign-off" : ""
+}
+
+/**
+ * What else keeps a version from being published. The card says the rest in
+ * its own words: each sign-off, each question about an earlier approval, that
+ * there is no version yet, and that the project is closed.
+ */
+export function otherReasons(gate: PublishGate) {
+  const lanes = (gate.sign_offs ?? []).map((a) => a.lane ?? "")
+  return (gate.reasons ?? [])
+    .filter((r) => {
+      const lane = /\(([a-z-]+\/[a-z-]+)\)/.exec(r)?.[1]
+      if (lane) return !lanes.includes(lane)
+      if (gate.impact?.length && r.startsWith("It is built on ")) return false
+      return !r.startsWith("No version has been submitted yet.") && r !== "This project is closed."
+    })
+    .map((r) => r.replaceAll(/ \([a-z-]+\/[a-z-]+\)/g, "").replaceAll(/\bv(\d+)\b/g, "version $1"))
+}
+
+const FULL_HASH = /(?:^|[^0-9a-f])([0-9a-f]{40})(?:[^0-9a-f]|$)/i
+const SHORT_COMMIT_LINK = /github\.com\/[^/]+\/[^/]+\/(?:commit|pull\/\d+\/(?:commits|changes))\/[0-9a-f]{4,39}(?:[/?#]|$)/i
+
+/** The full commit hash in a pasted GitHub link or text; `shortened` when the link has only part of one */
+export function commitIn(text: string): { hash: string; shortened: boolean } {
+  const hash = FULL_HASH.exec(text)?.[1]?.toLowerCase() ?? ""
+  return { hash, shortened: !hash && SHORT_COMMIT_LINK.test(text) }
+}
+
+/** The SHA-256 fingerprint of a file, computed in the browser: the file goes nowhere */
+export async function fingerprint(file: Blob) {
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer())
+  return `sha256:${Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")}`
+}

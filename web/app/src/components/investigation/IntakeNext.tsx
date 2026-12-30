@@ -8,6 +8,7 @@ import {
   useCloseIdea,
   useSavePreResearch,
   useStartSelection,
+  serverErrors,
 } from "@/api/intake"
 import { useMe, useProject, useProjects } from "@/api/queries"
 import { linkClass } from "@/components/view/app-link"
@@ -17,8 +18,9 @@ import { type LaunchProposal, type PlanErrors, checkPlan, oneOfRole, roleLabel, 
 import { DossierSignOffs, Quote } from "./DossierSignOffs"
 import { LaunchFields } from "./LaunchFields"
 import { Moment } from "./Moment"
+import { More } from "./More"
 import { NextStep, type NextStepHandle } from "./NextStep"
-import { ActForm, type Choice, Choices, PersonField, TextArea, TextField, serverErrors } from "./fields"
+import { ActForm, type Choice, Choices, PersonField, TextArea, TextField } from "./fields"
 import { useNames } from "./people"
 
 interface ActProps {
@@ -155,16 +157,6 @@ function HandOver({ candidate, onDone }: ActProps) {
         />
       </ActForm>
     </More>
-  )
-}
-
-/** A second, quieter act under the main one */
-function More({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <details className="group/more min-w-0">
-      <summary className={`w-fit cursor-pointer list-none rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden ${linkClass}`}>{title}</summary>
-      <div className="max-w-xl pt-3">{children}</div>
-    </details>
   )
 }
 

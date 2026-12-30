@@ -157,7 +157,7 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
   if (asked && !version) throw new Refusal(404, "not found")
   const revision = version?.revision ?? ""
   const signOffs = d.approvals.filter((a) => !isImpact(a) && a.subject_revision === revision)
-  const impact = d.approvals.filter((a) => isImpact(a) && isOpen(a))
+  const impact = d.approvals.filter((a) => isImpact(a) && a.state === "awaiting")
   const reasons: string[] = []
   if (inv.closed) reasons.push("This project is closed.")
   if (!version) reasons.push("No version has been submitted yet. Someone in the Crew submits one first.")
@@ -173,6 +173,9 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
       reasons.push(`It is built on ${inv.deliverables.find((x) => x.id === upstream[0])?.name}, which has a new version (${upstream[1]}). Someone who signed off ${revision} has to say whether that still holds.`)
     }
   }
+  const signedOff = d.lanes.every((l) => signOffs.find((a) => a.lane === l.lane)?.state === "approved")
+  const published = !!version && version === newest && d.live?.version === revision && signedOff
+  if (version && version === newest && d.live?.version === revision && !signedOff) reasons.push(`${revision} is already live without every sign-off, so it does not count as published.`)
   const allowed = reasons.length === 0
   return {
     deliverable: d.id,
@@ -182,7 +185,7 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
     reasons,
     sign_offs: signOffs,
     impact,
-    published: !!version && d.live?.version === revision && (allowed || !!inv.closed),
+    published,
   }
 }
 
@@ -224,7 +227,7 @@ export function projectStage(inv: Investigation): Schemas["ProjectStage"] {
 const STAGE_WORDS: Record<string, string> = { research: "Research", report: "Report", story: "Story", distribution: "External Distribution" }
 
 function mustBeOpen(inv: Investigation) {
-  if (inv.closed) throw new Refusal(409, "this project is closed: nothing more can be changed")
+  if (inv.closed) throw new Refusal(409, "this project is closed: you can still read everything in it, but nothing changes any more")
 }
 
 function mustLead(inv: Investigation, act: string) {
@@ -240,11 +243,11 @@ export function enterStage(inv: Investigation, stage: string, notes: string) {
   const to = STAGES.indexOf(stage)
   if (to < 0) throw new Refusal(422, `there is no stage called ${stage}`)
   if (to === from) throw new Refusal(409, `the project is already in ${STAGE_WORDS[stage]}`)
-  if (to > from + 1) throw new Refusal(409, `the next stage is ${STAGE_WORDS[STAGES[from + 1]]}: stages follow one another`)
+  if (to > from + 1) throw new Refusal(409, `stages follow one another: the next stage is ${STAGE_WORDS[STAGES[from + 1]]}`)
   const state = projectStage(inv)
-  if (to < from && !notes.trim()) throw new Refusal(422, "say why the project goes back")
+  if (to < from && !notes.trim()) throw new Refusal(422, `say why the project goes back to ${STAGE_WORDS[stage]}`)
   if (to > from && state.next_blocked) throw new Refusal(409, state.next_blocked)
-  if (to > from && state.needs_reason && !notes.trim()) throw new Refusal(422, "work in this stage is unfinished: say why the project moves on anyway")
+  if (to > from && state.needs_reason && !notes.trim()) throw new Refusal(422, `work is unfinished, so say why the project moves on anyway. ${state.unfinished!.join(". ")}.`)
   inv.history = [...inv.history, { stage, reason: notes.trim(), decided_at: new Date().toISOString() }]
 }
 
@@ -253,26 +256,26 @@ export function closeInvestigation(inv: Investigation, notes: string) {
   mustLead(inv, "close the project")
   const state = projectStage(inv)
   if (state.close_blocked) throw new Refusal(409, state.close_blocked)
-  if (openTasks(inv.project).length && !notes.trim()) throw new Refusal(422, "tasks are still open: say what happens to them")
+  if (openTasks(inv.project).length && !notes.trim()) throw new Refusal(422, "tasks are still open, so say what happens to them")
   inv.closed = { at: new Date().toISOString(), by: me() }
 }
 
 export function submitVersion(inv: Investigation, d: MockDeliverable, input: Schemas["SubmitVersionInput"]): Version {
   mustBeOpen(inv)
   if (!db.participants[inv.project]?.some((m) => m.actor === me())) {
-    throw new Refusal(403, "only members of this project's Crew can submit a version")
+    throw new Refusal(403, "only the project's Crew submits versions; ask the lead to add you")
   }
   const ref = input.ref?.trim() ?? ""
-  if (!ref) throw new Refusal(422, "say exactly which version this is")
+  if (!ref) throw new Refusal(422, "say which version this is, by commit hash, version name or fingerprint")
   if (STAGES.indexOf(stageOf(inv)) < STAGES.indexOf(d.stage)) {
-    throw new Refusal(409, `${d.name} opens for versions in ${STAGE_WORDS[d.stage]}: the project is not there yet`)
+    throw new Refusal(409, `${d.name} takes versions once the project is in the ${STAGE_WORDS[d.stage]} stage; the project lead starts it`)
   }
   const missing = d.builtOn.filter((name) => !current(byName(inv, name)))
-  if (missing.length) throw new Refusal(409, `${d.name} is built on ${missing.join(" and ")}, which has no version yet`)
+  if (missing.length) throw new Refusal(409, `${d.name} is built on ${missing.join(" and ")}, which has no version yet; submit that first`)
   if (d.lanes.some((l) => l.commit) && !/^[0-9a-f]{40}$/.test(ref)) {
-    throw new Refusal(422, "the analysis needs the full 40-character commit hash from GitHub")
+    throw new Refusal(422, "give the full commit hash, 40 characters; branch names and short hashes can change meaning")
   }
-  if (current(d)?.ref === ref) throw new Refusal(409, `this is already the current version, version ${current(d)!.n}`)
+  if (current(d)?.ref === ref) throw new Refusal(409, `${ref} is already the current version of ${d.name} (${current(d)!.revision})`)
 
   const n = d.versions.length + 1
   const version: Version = {
@@ -296,7 +299,10 @@ export function submitVersion(inv: Investigation, d: MockDeliverable, input: Sch
   // What builds on it keeps its approvals and gets one question per change
   for (const dependent of inv.deliverables.filter((x) => x.builtOn.includes(d.name))) {
     const at = current(dependent)?.revision
-    if (n > 1 && at && dependent.approvals.some((a) => !isImpact(a) && a.subject_revision === at && a.state === "approved")) {
+    // One upstream never asks twice at once: its open question moves to the new version
+    const asked = dependent.approvals.find((a) => isImpact(a) && a.state === "awaiting" && a.subject_revision?.startsWith(`${at}+${d.id}@`))
+    if (asked) Object.assign(asked, { subject_revision: `${at}+${d.id}@${version.revision}`, note: null })
+    else if (at && dependent.approvals.some((a) => !isImpact(a) && a.subject_revision === at && a.state === "approved")) {
       dependent.approvals.push(
         newApproval({ entity_kind: "deliverable", entity_id: dependent.id, lane: "", review_kind: "impact", subject_revision: `${at}+${d.id}@${version.revision}` }),
       )
@@ -317,6 +323,7 @@ export function decideVersion(inv: Investigation, d: MockDeliverable, a: Approva
   if (isImpact(a)) {
     const prior = d.approvals.some((x) => !isImpact(x) && x.state === "approved" && x.resolving_actor === me())
     const holds = d.approvals.some((x) => x.resolving_actor === me() && (db.me.groups ?? []).includes(x.required_role ?? ""))
+    if (a.state !== "awaiting") throw new Refusal(409, "this approval has already been decided")
     if (!prior || !holds) throw new Refusal(403, "only someone who approved this entity can say whether that decision still holds")
   } else {
     if (!a.required_role || !(db.me.groups ?? []).includes(a.required_role)) {
@@ -331,6 +338,7 @@ export function decideVersion(inv: Investigation, d: MockDeliverable, a: Approva
     for (const row of d.approvals.filter((x) => !isImpact(x) && x.subject_revision === newest.revision && x.state === "approved")) {
       Object.assign(row, { state: "awaiting", resolving_actor: null, resolved_at: null, decision_note: null })
     }
+    d.approvals = d.approvals.filter((x) => !isImpact(x) || x.state !== "awaiting")
   }
 }
 
@@ -338,7 +346,7 @@ export function reportDeliverable(inv: Investigation, d: MockDeliverable, input:
   mustBeOpen(inv)
   const g = gate(inv, d)
   if (["published", "updated"].includes(input.state ?? "") && !g.allowed) {
-    throw new Refusal(409, `${d.name} cannot be published yet. ${(g.reasons ?? []).join(" ")}`)
+    throw new Refusal(409, `${d.name} cannot be reported as published. ${(g.reasons ?? []).join(" ")}`)
   }
   d.live = input.state === "removed" ? undefined : { version: g.version ?? "", at: new Date().toISOString() }
 }

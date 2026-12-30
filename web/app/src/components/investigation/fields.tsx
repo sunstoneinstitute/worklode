@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, type Ref, useId, useImperativeHandle, useRef } from "react"
 import { cn } from "cn"
-import { HttpError, useCrew } from "@/api/queries"
+import { useCrew } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { FORM_INPUT, FORM_SELECT_TRIGGER, FORM_TEXTAREA } from "@/components/ui/form-fields"
 import { Input } from "@/components/ui/input"
@@ -187,11 +187,6 @@ export function Choices({
       ) : null}
     </fieldset>
   )
-}
-
-/** The refusal's messages by field, for a form whose fields are named like the server's */
-export function serverErrors(error: Error | null): Record<string, string> {
-  return (error instanceof HttpError && error.fields) || {}
 }
 
 /** Why an act was refused, in the server's own words */

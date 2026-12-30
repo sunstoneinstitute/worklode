@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { failure, queryKeys } from "./queries"
+import { HttpError, failure, queryKeys } from "./queries"
 import type { components } from "./schema"
 
 // Intake (WL-REQ-1609): a shared idea's way through Selection and Editorial
@@ -132,4 +132,9 @@ export async function decideApproval({ id, ...body }: Decide & { id: number }) {
 
 export function useDecideDossier() {
   return useAct(decideApproval, REFRESH)
+}
+
+/** The refusal's messages by field, for a form whose fields are named like the server's */
+export function serverErrors(error: Error | null): Record<string, string> {
+  return (error instanceof HttpError && error.fields) || {}
 }
