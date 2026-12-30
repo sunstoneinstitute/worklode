@@ -3,8 +3,8 @@
 // log in as a spec's owner, accept its draft plan, rally the spec, confirm
 // the rally, then read it back off both the page and the JSON API (§8). It
 // lives here rather than in e2e/ because e2e drives public surfaces with no
-// session login, and every one of these routes reads its acting actor off
-// beginJSONPost's session subject (progress.go), never a bearer token's.
+// session login, and every one of these routes takes its actor from the
+// session, never a bearer token's.
 package api_test
 
 import (
@@ -20,14 +20,18 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// jsonPost drives one page-script write the way progress.js does: a
-// same-origin JSON POST carrying the X-Requested-With header beginJSONPost
-// requires (WL-REQ-1338), plus the caller's session cookie.
+// jsonPost drives one page-script write: a same-origin JSON POST carrying the
+// X-Requested-With header its route asks for (WL-REQ-1338, WL-REQ-1307), plus
+// the caller's session cookie.
 func jsonPost(t *testing.T, h http.Handler, path, session, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Requested-With", "lode-cockpit")
+	from := "lode-cockpit"
+	if strings.HasPrefix(path, "/api/v1/") {
+		from = "lode-web"
+	}
+	req.Header.Set("X-Requested-With", from)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	if session != "" {
 		req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
@@ -68,7 +72,7 @@ func TestProgressWriteJourney(t *testing.T) {
 	})
 
 	// 1. Accept the draft plan through the page's route.
-	rr := jsonPost(t, h, "/projects/proj/progress/accept", session,
+	rr := jsonPost(t, h, "/api/v1/projects/proj/progress/accept", session,
 		`{"doc":`+strconv.FormatInt(plan.ID, 10)+`}`)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("accept = %d, body %s", rr.Code, rr.Body.String())
@@ -82,7 +86,7 @@ func TestProgressWriteJourney(t *testing.T) {
 	}
 
 	// 2. Rally the spec: both minted tasks join a new draft rally.
-	rr = jsonPost(t, h, "/projects/proj/progress/rally/add", session,
+	rr = jsonPost(t, h, "/api/v1/projects/proj/progress/rally/add", session,
 		`{"doc":`+strconv.FormatInt(spec.ID, 10)+`}`)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("rally/add = %d, body %s", rr.Code, rr.Body.String())
@@ -95,9 +99,13 @@ func TestProgressWriteJourney(t *testing.T) {
 		t.Fatalf("rally/add response = %+v, want 2 added, 2 members, 1 spec, a rally id", added)
 	}
 
+	if d := progressOf(t, h, "proj", session).Draft; d == nil || d.ID != added.Rally || d.Members != 2 || offered(d.Acts) != "confirm | discard" {
+		t.Fatalf("draft rally = %+v; want %s with 2 members, Confirm and Discard", d, added.Rally)
+	}
+
 	// 3. Confirm it: draft -> ready, the state that makes it the project's
 	// one active rally.
-	rr = jsonPost(t, h, "/projects/proj/progress/rally/confirm", session, `{}`)
+	rr = jsonPost(t, h, "/api/v1/projects/proj/progress/rally/confirm", session, `{}`)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("rally/confirm = %d, body %s", rr.Code, rr.Body.String())
 	}
@@ -109,14 +117,11 @@ func TestProgressWriteJourney(t *testing.T) {
 		t.Fatalf("rally/confirm response = %+v, want %s in state ready", confirmed, added.Rally)
 	}
 
-	// 4. The page, read as the session that just confirmed it, shows the
-	// rally band active rather than "No active rally".
-	page := withSession(t, h, "GET", "/projects/proj/progress", session, "")
-	if page.Code != http.StatusOK {
-		t.Fatalf("GET progress page = %d, body %s", page.Code, page.Body.String())
-	}
-	if body := page.Body.String(); !strings.Contains(body, `href="/tasks/`+confirmed.Rally+`"`) {
-		t.Errorf("progress page does not show the active rally %s:\n%s", confirmed.Rally, body)
+	// 4. The page's data, read as the session that just confirmed it: the
+	// rally is active and the draft is gone.
+	p := progressOf(t, h, "proj", session)
+	if p.Rally == nil || p.Rally.ID != confirmed.Rally || p.Draft != nil {
+		t.Errorf("rally = %+v, draft = %+v; want %s active and no draft", p.Rally, p.Draft, confirmed.Rally)
 	}
 
 	// 5. GET /api/v1/projects/{id}/rally agrees: the confirmed task, active.

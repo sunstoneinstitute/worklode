@@ -69,6 +69,12 @@
     --spacing-page: 4.375rem; /* 70px desktop page margin */
     --spacing-panel: 1.875rem; /* 30px panel/card internal padding */
 
+    /* What a live update just changed (WL-REQ-1788). Each runs once and moves
+       nothing: transform, opacity and shadow only. */
+    --animate-pulse-once: pulse-once 1s ease both;
+    --animate-flash: flash 1s ease both;
+    --animate-flash-still: flash-still 1s step-end both;
+
     /* Worklode Figma variables, exposed directly as Tailwind color utilities
        (bg-text-light, text-highlight, border-divider-line, etc). */
     --color-text-primary: var(--color-text-primary);
@@ -426,6 +432,20 @@ body[data-scroll-locked] {
 }
 
 
+
+@keyframes pulse-once {
+  from, to { opacity: 0; transform: scale(1); }
+  30% { opacity: 1; transform: scale(1.35); }
+}
+@keyframes flash {
+  from, to { opacity: 0; }
+  30% { opacity: 1; }
+}
+/* prefers-reduced-motion: the same mark, shown and taken away */
+@keyframes flash-still {
+  from { opacity: 1; }
+  70%, to { opacity: 0; }
+}
 
 /* BlockNote (src/editor): its own palette, font and spacing replaced by ours.
    These rely on BlockNote's internal class names; recheck them when upgrading.

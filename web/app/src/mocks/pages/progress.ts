@@ -1,0 +1,235 @@
+import { HttpResponse, http } from "msw"
+import type { ProgressPlan, ProgressSpec, ProjectProgress } from "@/api/progress"
+import type { Ok } from "../typed"
+
+/** The dummy Progress page. The server derives all of it; here it is written out. */
+function seed() {
+  const progress: ProjectProgress = {
+    project: "p1",
+    event_cursor: 40,
+    rally: { id: "WL-90", title: "October rally", members: 5, landed: 2 },
+    counts: { active: 1, planning: 1, no_record: 1, built: 0 },
+    bar: [
+      { state: "built", count: 1 },
+      { state: "in_progress", count: 2 },
+      { state: "no_record", count: 1 },
+      { state: "unplanned", count: 1 },
+    ],
+    groups: [
+      {
+        key: "active",
+        specs: [
+          {
+            doc: 2,
+            ref: "WL-SPEC-4",
+            url: "/WL-SPEC-4",
+            title: "Icon set",
+            status: "accepted",
+            group: "active",
+            next: { kind: "in_progress", text: "2 open task(s) in WL-PLAN-5", plans: ["WL-PLAN-5"] },
+            counts: [
+              { state: "your_turn", count: 1 },
+              { state: "failing", count: 1 },
+            ],
+            sections: [
+              { anchor: "sec-1", depth: 2, heading: "Icons", state: "built", plans: ["WL-PLAN-5"] },
+              { anchor: "sec-1.1", depth: 3, heading: "Sizes", state: "in_progress", plans: ["WL-PLAN-5", "WL-PLAN-8"] },
+              { anchor: "sec-1.2", depth: 3, heading: "Colours", state: "in_progress", plans: ["WL-PLAN-5"] },
+            ],
+            plans: [
+              {
+                doc: 5,
+                ref: "WL-PLAN-5",
+                url: "/WL-PLAN-5",
+                title: "Draw the icons",
+                status: "accepted",
+                state: "in_progress",
+                requires: ["WL-PLAN-4"],
+                landed: 1,
+                open: 2,
+                tasks: [
+                  { id: "WL-21", title: "Outline icons", class: "landed", position: "merged" },
+                  {
+                    id: "WL-22",
+                    title: "Filled icons",
+                    class: "active",
+                    position: "in_review",
+                    pr: 7,
+                    pr_url: "https://github.com/sunstoneinstitute/worklode/pull/7",
+                    merge: { repo: "sunstoneinstitute/worklode", number: 7 },
+                  },
+                  { id: "WL-23", title: "Two-tone icons", class: "unstarted", position: "ready" },
+                ],
+                acts: [{ act: "review" }],
+              },
+              {
+                doc: 8,
+                ref: "WL-PLAN-8",
+                url: "/WL-PLAN-8",
+                title: "Small sizes",
+                status: "draft",
+                state: "draft",
+                landed: 0,
+                open: 0,
+                tasks: [],
+                acts: [{ act: "accept", reason: "WL-PLAN-8 is owned by ada" }, { act: "review" }],
+              },
+            ],
+            acts: [{ act: "rally" }, { act: "review" }],
+          },
+        ],
+      },
+      {
+        key: "planning",
+        specs: [
+          {
+            doc: 1,
+            ref: "WL-SPEC-3",
+            url: "/WL-SPEC-3",
+            title: "Launch plan",
+            status: "draft",
+            group: "planning",
+            next: { kind: "unplanned", text: "1 section(s) unplanned" },
+            sections: [{ anchor: "sec-1", depth: 2, heading: "Copy", state: "unplanned", plans: [] }],
+            plans: [],
+            acts: [{ act: "accept" }, { act: "plan" }, { act: "rally" }, { act: "review" }],
+          },
+        ],
+      },
+      {
+        key: "no_record",
+        specs: [
+          {
+            doc: 3,
+            ref: "WL-SPEC-6",
+            url: "/WL-SPEC-6",
+            title: "Fonts",
+            status: "accepted",
+            group: "no_record",
+            next: { kind: "no_record", text: "no execution record for WL-PLAN-9", plans: ["WL-PLAN-9"] },
+            planning_task: "WL-30",
+            sections: [{ anchor: "sec-1", depth: 2, heading: "Families", state: "no_record", plans: ["WL-PLAN-9"] }],
+            plans: [
+              { doc: 9, ref: "WL-PLAN-9", url: "/WL-PLAN-9", title: "Load the fonts", status: "accepted", state: "no_record", landed: 0, open: 0, tasks: [], acts: [{ act: "review" }] },
+            ],
+            acts: [{ act: "rally" }, { act: "review" }],
+          },
+        ],
+      },
+      { key: "built", specs: [] },
+    ],
+  }
+  return { progress, cursor: 40, listeners: new Set<ReadableStreamDefaultController<Uint8Array>>() }
+}
+
+export const progressDb = seed()
+
+export function reset() {
+  Object.assign(progressDb, seed())
+}
+
+export const mockSpecs = () => (progressDb.progress.groups ?? []).flatMap((group) => group.specs ?? [])
+
+/** The mock spec with this doc id. Changing it is what "someone else did something" is here. */
+export function mockSpec(doc: number): ProgressSpec {
+  const spec = mockSpecs().find((spec) => spec.doc === doc)
+  if (!spec) throw new Error(`no mock spec ${doc}`)
+  return spec
+}
+
+/** Moves a mock spec to another group, as the server's derivation would */
+export function moveMockSpec(doc: number, group: string) {
+  const spec = mockSpec(doc)
+  spec.group = group
+  for (const each of progressDb.progress.groups ?? []) {
+    each.specs = (each.specs ?? []).filter((other) => other.doc !== doc)
+    if (each.key === group) each.specs.push(spec)
+  }
+}
+
+/** Sends a frame to every open mock stream, as the real one does after a write */
+function emit(specs: number[]) {
+  const frame = new TextEncoder().encode(`id: ${++progressDb.cursor}\nevent: progress\ndata: ${JSON.stringify({ event: "mock", specs })}\n\n`)
+  progressDb.progress.event_cursor = progressDb.cursor
+  for (const listener of progressDb.listeners) listener.enqueue(frame)
+}
+
+const base = "/api/v1/projects/:id/progress"
+const mine = (id: unknown) => id === "p1"
+const missing = () => HttpResponse.json({ error: "not found" }, { status: 404 })
+const emptyProgress = (project: string): ProjectProgress => ({ project, event_cursor: 0, counts: {}, bar: [], groups: [] })
+
+export const handlers = [
+  http.get(base, ({ params }) => {
+    const body: Ok<"/api/v1/projects/{id}/progress", "get"> = mine(params.id) ? progressDb.progress : emptyProgress(String(params.id))
+    return HttpResponse.json(body)
+  }),
+  http.get(`${base}/summary`, ({ params }) => {
+    const { rally, draft, counts, bar } = mine(params.id) ? progressDb.progress : emptyProgress(String(params.id))
+    const body: Ok<"/api/v1/projects/{id}/progress/summary", "get"> = { rally, draft, counts, bar }
+    return HttpResponse.json(body)
+  }),
+  http.get(`${base}/spec/:doc`, ({ params }) => {
+    const body: Ok<"/api/v1/projects/{id}/progress/spec/{doc}", "get"> | undefined = mockSpecs().find((spec) => String(spec.doc) === params.doc)
+    return body ? HttpResponse.json(body) : missing()
+  }),
+  http.get(`${base}/events`, () => {
+    let listener: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        listener = controller
+        progressDb.listeners.add(controller)
+        controller.enqueue(new TextEncoder().encode(": open\n\n"))
+      },
+      cancel: () => void progressDb.listeners.delete(listener),
+    })
+    return new HttpResponse(stream, { headers: { "Content-Type": "text/event-stream" } })
+  }),
+
+  http.post(`${base}/accept`, async ({ request }) => {
+    const { doc } = (await request.json()) as { doc: number }
+    const target: ProgressSpec | ProgressPlan | undefined = mockSpecs()
+      .flatMap((spec): (ProgressSpec | ProgressPlan)[] => [spec, ...(spec.plans ?? [])])
+      .find((each) => each.doc === doc)
+    if (!target) return missing()
+    target.status = "accepted"
+    target.acts = target.acts?.filter(({ act }) => act !== "accept")
+    emit(mockSpecs().filter((spec) => spec === target || spec.plans?.some((plan) => plan === target)).map((spec) => spec.doc ?? 0))
+    const body: Ok<"/api/v1/projects/{id}/progress/accept", "post"> = { doc, status: "accepted" }
+    return HttpResponse.json(body)
+  }),
+  http.post(`${base}/plan`, async ({ request }) => {
+    const { doc } = (await request.json()) as { doc: number }
+    const spec = mockSpec(doc)
+    spec.planning_task = "WL-99"
+    spec.acts = spec.acts?.filter(({ act }) => act !== "plan")
+    emit([doc])
+    const body: Ok<"/api/v1/projects/{id}/progress/plan", "post"> = { task: "WL-99" }
+    return HttpResponse.json(body)
+  }),
+  http.post(`${base}/rally/add`, () => {
+    const added = progressDb.progress.draft ? 0 : 2
+    progressDb.progress.draft ??= { id: "WL-91", title: "November rally", members: 2, landed: 0, specs: 1, acts: [{ act: "confirm" }, { act: "discard" }] }
+    emit([])
+    const body: Ok<"/api/v1/projects/{id}/progress/rally/add", "post"> = { rally: "WL-91", added }
+    return HttpResponse.json(body)
+  }),
+  http.post(`${base}/rally/confirm`, () =>
+    HttpResponse.json({ error: "WL-90 is already active; finish or abandon it first", active: "WL-90" }, { status: 409 }),
+  ),
+  http.post(`${base}/rally/discard`, () => {
+    progressDb.progress.draft = undefined
+    emit([])
+    const body: Ok<"/api/v1/projects/{id}/progress/rally/discard", "post"> = { rally: "WL-91", state: "abandoned" }
+    return HttpResponse.json(body)
+  }),
+  http.post(`${base}/merge`, async ({ request }) => {
+    const { task } = (await request.json()) as { task: string }
+    for (const each of mockSpecs().flatMap((spec) => spec.plans ?? []).flatMap((plan) => plan.tasks ?? [])) {
+      if (each.id === task) Object.assign(each, { class: "landed", position: "merged", merge: undefined })
+    }
+    emit(mockSpecs().map((spec) => spec.doc ?? 0))
+    const body: Ok<"/api/v1/projects/{id}/progress/merge", "post"> = { op: "op-1", queued: false }
+    return HttpResponse.json(body)
+  }),
+]
