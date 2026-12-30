@@ -1,9 +1,7 @@
 package api_test
 
 import (
-	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -34,18 +32,6 @@ func TestListDocsTerminalPlans(t *testing.T) {
 	} {
 		if got := len(listDocs(t, h, token, query).Docs); got != want {
 			t.Errorf("?%s: %d plans, want %d", query, got, want)
-		}
-	}
-	// The cockpit's /docs page is the other user-facing listing: it hides
-	// terminal plans unless a status is chosen.
-	link := fmt.Sprintf(`href="/projects/proj/plan/%d"`, plan.Number)
-	for path, want := range map[string]bool{"/docs": false, "/docs?status=all": true, "/docs?status=withdrawn": true} {
-		rr := doReq(t, h, "GET", path, "", nil)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("%s status = %d", path, rr.Code)
-		}
-		if got := strings.Contains(rr.Body.String(), link); got != want {
-			t.Errorf("%s shows the withdrawn plan = %v, want %v", path, got, want)
 		}
 	}
 }

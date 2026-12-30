@@ -70,6 +70,27 @@ type DriftParams struct {
 	Acknowledged bool `query:"acknowledged,omitempty"`
 }
 
+// How the knowledge graph answered a drift board read.
+const (
+	DriftGraphOK            = "ok"
+	DriftGraphNotConfigured = "not_configured"
+	DriftGraphUnavailable   = "unavailable"
+)
+
+// DriftBoard is the response body of GET /api/v1/drift/board, the four reads
+// of the Drift page (WL-REQ-1362) in one. Frontier and CriticalPath come from
+// the backbone and are always there. Violations, StaleIntent and Gaps come
+// from the knowledge graph and mean something only when Graph is "ok": with
+// "not_configured" or "unavailable" nothing looked, which is not "none found".
+type DriftBoard struct {
+	Frontier     []FrontierTask `json:"frontier"`
+	CriticalPath CriticalPath   `json:"critical_path"`
+	Graph        string         `json:"graph"`
+	Violations   []DriftEdge    `json:"violations"`
+	StaleIntent  []DriftEdge    `json:"stale_intent"`
+	Gaps         []Gap          `json:"gaps"`
+}
+
 // DeriveResult reports one deriver run (WL-SPEC-82). internal/derive aliases
 // this as derive.Result; the shape is declared here because a handler
 // serializes it (WL-RULE-1349).

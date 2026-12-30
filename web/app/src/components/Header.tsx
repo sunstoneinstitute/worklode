@@ -35,7 +35,7 @@ export function Header({ menuOpen, onToggleMenu }: { menuOpen: boolean; onToggle
           <AppLink
             key={item.label}
             href={item.path}
-            aria-current={isCurrent(pathname, item.path) ? "page" : undefined}
+            aria-current={isCurrent(pathname, item.path, "also" in item ? item.also : undefined) ? "page" : undefined}
             className="no-underline aria-[current=page]:underline"
           >
             {item.label}

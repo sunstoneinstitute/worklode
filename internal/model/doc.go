@@ -27,7 +27,10 @@ type Doc struct {
 	// <KEY>-<KIND>-<N> shorthand task.ID uses for tasks ("WL-7"). Stamped
 	// alongside ProjectKey, from which it is built (FormatRef); empty on a
 	// store-side value that never passed through the API boundary.
-	Ref    string `json:"ref,omitempty"`
+	Ref string `json:"ref,omitempty"`
+	// URL is the document's page (WL-RULE-1306): DocCanonicalURL, or DocPageURL
+	// for a tombstone. Stamped with Ref; empty on a store-side value.
+	URL    string `json:"url,omitempty"`
 	Kind   string `json:"kind"` // spec | plan
 	Number int    `json:"number"`
 	// FormerADR is the number this spec carried as an ADR before the adr
@@ -576,9 +579,12 @@ type CoversResolveResponse struct {
 
 // DocListResponse is the response body of GET /api/v1/docs. PlanningGaps is
 // populated only for ?needs_planning=true, one entry per document in Docs;
-// BareRules only for ?bare_superseded=true, which leaves Docs empty.
+// BareRules only for ?bare_superseded=true, which leaves Docs empty. Statuses
+// is every status a document can have, in lifecycle order, for a filter over
+// this list; a derived selector leaves it out.
 type DocListResponse struct {
 	Docs         []Doc            `json:"docs"`
+	Statuses     []string         `json:"statuses,omitempty"`
 	PlanningGaps []DocPlanningGap `json:"planning_gaps,omitempty"`
 	BareRules    []BareRule       `json:"bare_rules,omitempty"`
 }

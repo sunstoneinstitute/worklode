@@ -219,9 +219,19 @@ export const handlers = [
     const query = new URL(request.url).searchParams
     const project = query.get("project")
     const kind = query.get("kind")
-    const hidden = query.get("hide_terminal") === "true" ? ["withdrawn", "superseded", "executed"] : []
+    const owner = query.get("owner")
+    const status = query.get("status") === "all" ? "" : query.get("status")
+    const hidden = query.get("hide_terminal") === "true" && !status ? ["withdrawn", "superseded", "executed"] : []
     const body: Ok<"/api/v1/docs", "get"> = {
-      docs: db.docs.filter((d) => (!project || d.project === project) && (!kind || d.kind === kind) && !hidden.includes(d.status ?? "")),
+      docs: db.docs.filter(
+        (d) =>
+          (!project || d.project === project) &&
+          (!kind || d.kind === kind) &&
+          (!owner || d.owner === owner) &&
+          (!status || d.status === status) &&
+          !hidden.includes(d.status ?? ""),
+      ),
+      statuses: ["draft", "accepted", "stale", "superseded", "withdrawn", "executed"],
     }
     return HttpResponse.json(body)
   }),
