@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -26,36 +27,12 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/githubauth"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/rates"
-	runrules "github.com/sunstoneinstitute/worklode/internal/run"
+	rules "github.com/sunstoneinstitute/worklode/internal/run"
 	"github.com/sunstoneinstitute/worklode/internal/runner"
 	"github.com/sunstoneinstitute/worklode/internal/runner/meter"
+	"github.com/sunstoneinstitute/worklode/internal/runner/prompt"
+	"github.com/sunstoneinstitute/worklode/internal/runner/sandbox"
 )
-
-// serveParts is what `lode run serve` is put together from besides what this
-// file builds itself. A nil one means that this build cannot drive a run.
-type serveParts struct {
-	// The rules, from internal/run.
-	Decide   func(runrules.Facts) []runrules.Action
-	Remember func(runrules.Facts, []runrules.Action) map[string]runrules.Outage
-	Review   func(runrules.Diff) string
-	PRText   func(model.RunAttempt, runner.Result) (title, body string)
-	// Prompt is what an agent is told, from internal/runner/prompt.
-	// defaultBranch is named as the workspace names it, like origin/main.
-	Prompt func(p model.AgentPurpose, a model.RunAttempt, defaultBranch string, check *runrules.Check) (string, error)
-	// Launcher starts the sandboxes, from internal/runner/sandbox.
-	Launcher func(sandboxOptions) (runner.Launcher, error)
-}
-
-// sandboxOptions is what a launcher needs to know.
-type sandboxOptions struct {
-	Kind  string // docker, or process for tests
-	Image string
-	Dir   string // for a launcher's own records of this run
-	// Sockets names the directory that holds the meter's socket for one agent.
-	Sockets func(agentID int64) string
-}
-
-var runServeParts serveParts
 
 // The credentials of a runner. Each comes from the variable, from the file
 // that the variable with _FILE after it names, or from the file of this name
@@ -83,6 +60,7 @@ type serveOptions struct {
 	environment  string
 	sandbox      string
 	image        string
+	limits       sandbox.Limits
 	model        string
 	effort       string
 	outputTokens int
@@ -90,9 +68,10 @@ type serveOptions struct {
 	providerURL  string
 	credentials  string
 	parallel     int
+	interval     time.Duration
 	stop         stopOptions
 
-	// Tests replace these.
+	// Only tests change these.
 	gitURL, githubURL string
 }
 
@@ -104,7 +83,7 @@ type stopOptions struct {
 }
 
 func newRunServeCmd() *cobra.Command {
-	o := serveOptions{githubURL: "https://api.github.com"}
+	var o serveOptions
 	cmd := &cobra.Command{
 		Use:         "serve <run>",
 		Annotations: local(),
@@ -125,6 +104,10 @@ It reads them once and takes them out of its environment, so no program that
 it starts has them. Files are safer: every program of the same user can read
 the environment that a process was started with.
 
+A repository that names no required checks gets the careful reading: a change
+merges once every check of its newest commit has passed and none has started
+for a minute. When no check appears within ten minutes, it is left to a person.
+
 One runner drives a run. It keeps a small state directory, and a runner that is
 started again on the same directory goes on where the last one stopped.
 
@@ -141,7 +124,7 @@ need the model.`,
 			if o.runID, err = strconv.ParseInt(args[0], 10, 64); err != nil || o.runID <= 0 {
 				return fmt.Errorf("a run is named by its number, not %q; see `lode run list`", args[0])
 			}
-			return runServe(cmd, o, runServeParts)
+			return runServe(cmd, o)
 		},
 	}
 	f := cmd.Flags()
@@ -149,8 +132,8 @@ need the model.`,
 	f.StringVar(&o.githubRepo, "github-repo", "", "the repository it works in, as owner/name (required)")
 	f.StringVar(&o.appID, "github-app", "", "the id of the GitHub App it acts as")
 	f.StringVar(&o.environment, "environment", "dev", "the GitHub environment a merge deploys to; empty when the repository does not deploy")
-	f.StringVar(&o.sandbox, "sandbox", "docker", "what an agent runs in: docker, or process, which isolates nothing and is for tests")
-	f.StringVar(&o.image, "image", "", "the worker image for --sandbox docker")
+	f.StringVar(&o.sandbox, "sandbox", "docker", "what an agent runs in: docker, or process, which isolates nothing, takes claude and lode from PATH, and is for tests")
+	f.StringVar(&o.image, "image", "", "the worker image for --sandbox docker, as scripts/worker-image.sh prints it")
 	f.StringVar(&o.model, "model", "", "the model the agents use (required)")
 	f.StringVar(&o.effort, "effort", "", "the agents' reasoning effort (default: the model's own)")
 	f.IntVar(&o.outputTokens, "max-output-tokens", 32_000, "the longest answer an agent may ask the model for; each call holds back the money for it")
@@ -158,20 +141,26 @@ need the model.`,
 	f.StringVar(&o.providerURL, "provider-url", "https://api.anthropic.com", "the model provider's address")
 	f.StringVar(&o.credentials, "credentials-dir", "", "directory with the credential files (default $CREDENTIALS_DIRECTORY)")
 	f.IntVar(&o.parallel, "parallel", 4, "how many tasks it works on at the same time, so that a slow one holds nobody up")
+	f.DurationVar(&o.interval, "interval", 15*time.Second, "how long it rests between two looks at everything")
 	f.DurationVar(&o.stop.within, "stop-timeout", 10*time.Minute, "how long it may take to leave after SIGTERM; a service manager must wait longer than this")
 	f.BoolVar(&o.stop.leaveAgents, "leave-agents", false, "leave the agents running after SIGTERM, for the next runner on this directory")
+	limits := flag.NewFlagSet("", flag.ContinueOnError)
+	o.limits.AddFlags(limits)
+	f.AddGoFlagSet(limits)
+	f.StringVar(&o.githubURL, "github-url", "https://api.github.com", "GitHub's API, for tests")
+	f.StringVar(&o.gitURL, "git-url", "", "the repository to fetch from and push to, without a credential, for tests")
 	for _, name := range []string{"github-repo", "model", "author"} {
 		_ = cmd.MarkFlagRequired(name) // only fails for a flag that does not exist
+	}
+	for _, name := range []string{"github-url", "git-url"} {
+		_ = f.MarkHidden(name)
 	}
 	return cmd
 }
 
-func runServe(cmd *cobra.Command, o serveOptions, parts serveParts) error {
-	if parts.Decide == nil || parts.Remember == nil || parts.Review == nil || parts.PRText == nil || parts.Prompt == nil || parts.Launcher == nil {
-		return errors.New("this build of lode cannot drive a run: its rules or its sandboxes are missing")
-	}
-	if o.stop.within <= 0 {
-		return errors.New("--stop-timeout must be a positive time, like 10m")
+func runServe(cmd *cobra.Command, o serveOptions) error {
+	if o.stop.within <= 0 || o.interval <= 0 {
+		return errors.New("--stop-timeout and --interval must be positive times, like 10m")
 	}
 	creds, err := readCredentials(cmp.Or(o.credentials, os.Getenv(credDirectory)))
 	if err != nil {
@@ -186,7 +175,7 @@ func runServe(cmd *cobra.Command, o serveOptions, parts serveParts) error {
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
 	say := lines(cmd.OutOrStdout())
-	s, err := newServed(ctx, o, parts, creds, c, cfg, say)
+	s, err := newServed(ctx, o, creds, c, cfg, say)
 	if err != nil {
 		return err
 	}
@@ -297,7 +286,7 @@ type served struct {
 	say    func(string)
 }
 
-func newServed(ctx context.Context, o serveOptions, parts serveParts, creds map[string]string, c *cli.Client, cfg cli.Config, say func(string)) (*served, error) {
+func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *cli.Client, cfg cli.Config, say func(string)) (*served, error) {
 	author, err := mail.ParseAddress(o.author)
 	if err != nil || author.Name == "" {
 		return nil, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
@@ -345,7 +334,7 @@ func newServed(ctx context.Context, o serveOptions, parts serveParts, creds map[
 	if err != nil {
 		return nil, err
 	}
-	launcher, err := parts.Launcher(sandboxOptions{Kind: o.sandbox, Image: o.image, Dir: filepath.Join(runDir, "sandboxes"), Sockets: s.meter.SocketDir})
+	launcher, err := newLauncher(o, filepath.Join(runDir, "sandboxes"), s.meter.SocketDir)
 	if err != nil {
 		s.close()
 		return nil, err
@@ -353,22 +342,39 @@ func newServed(ctx context.Context, o serveOptions, parts serveParts, creds map[
 	s.runner, err = runner.New(runner.Config{
 		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
 		Server: c, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
-		Decide: parts.Decide, Remember: parts.Remember, Review: parts.Review, PRText: parts.PRText,
-		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *runrules.Check) (string, error) {
+		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText,
+		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check) (string, error) {
 			main, err := repo.DefaultBranch(ctx)
 			if err != nil {
 				return "", err
 			}
-			return parts.Prompt(p, a, "origin/"+main, check)
+			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check})
 		},
 		Env: agentEnv(o, agentServer, author),
-		Log: say, Parallel: o.parallel,
+		Log: say, Parallel: o.parallel, Interval: o.interval,
 	})
 	if err != nil {
 		s.close()
 		return nil, err
 	}
 	return s, nil
+}
+
+func newLauncher(o serveOptions, dir string, sockets func(agentID int64) string) (runner.Launcher, error) {
+	switch o.sandbox {
+	case "docker":
+		if o.image == "" {
+			return nil, errors.New("--sandbox docker needs a worker image (--image); scripts/worker-image.sh builds one and prints its name")
+		}
+		return sandbox.NewDocker(sandbox.DockerConfig{Image: o.image, Sockets: sockets, Limits: o.limits})
+	case "process":
+		return sandbox.NewProcess(sandbox.ProcessConfig{Dir: dir, Sockets: sockets, Unsandboxed: true})
+	}
+	return nil, fmt.Errorf("--sandbox is docker or process, not %q", o.sandbox)
+}
+
+func prText(a model.RunAttempt, r runner.Result) (title, body string) {
+	return rules.PRText(rules.PRInput{Task: a.Task, TaskTitle: string(a.TaskTitle), Title: r.Title, Body: r.Body, Note: r.Note})
 }
 
 // close lets go of everything. The agents' sandboxes, if any are left, go on.

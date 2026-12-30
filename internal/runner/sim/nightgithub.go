@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/run"
 	"github.com/sunstoneinstitute/worklode/internal/runner"
@@ -116,7 +117,7 @@ func (g githubPort) RerunFailed(_ context.Context, id int64) error {
 	return g.told(nil)
 }
 
-func (g githubPort) Merge(_ context.Context, number int64, head string) error {
+func (g githubPort) Merge(_ context.Context, number int64, head string, until time.Time) error {
 	if err := g.ask(); err != nil {
 		return err
 	}
@@ -128,6 +129,8 @@ func (g githubPort) Merge(_ context.Context, number int64, head string) error {
 		return nil
 	case pr.head != head:
 		return runner.ErrHeadMoved
+	case !until.IsZero() && !g.h.w.now.Before(until):
+		return runner.ErrTooLate
 	}
 	if err := g.h.enqueue(pr); err != nil {
 		return no("merge", "%w", err)

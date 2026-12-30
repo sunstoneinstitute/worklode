@@ -238,7 +238,7 @@ func (h *Hub) RerunFailed(_ context.Context, runID int64) error {
 }
 
 // Merge is for runner.GitHub.
-func (h *Hub) Merge(_ context.Context, number int64, sha string) error {
+func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time) error {
 	return h.do("github.Merge", func() error {
 		p, err := h.byNumber(number)
 		switch {
@@ -250,6 +250,8 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string) error {
 			return &runner.RefusedError{What: "merge", Err: errors.New("it is closed")}
 		case p.HeadSHA != sha:
 			return runner.ErrHeadMoved
+		case !until.IsZero() && !h.Clock.Now().Before(until):
+			return runner.ErrTooLate
 		case h.check(p).Conclusion != "success":
 			h.problem("asked to merge #%d while its check says %q", number, h.check(p).Conclusion)
 			return &runner.RefusedError{What: "merge", Err: errors.New("the checks have not passed")}

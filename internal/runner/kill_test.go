@@ -70,7 +70,7 @@ var stories = map[string]func(testing.TB) *night{
 		n.hub.CheckTime, n.hub.QueueTime, n.hub.DeployTime = 3*time.Minute, 4*time.Minute, 2*time.Minute
 		n.hub.Checks = func(h runnertest.Head) run.Check {
 			if h.Branch == runnertest.Branch("WL-1") && h.Attempt == 1 {
-				return run.Check{Conclusion: "failure", Log: runnertest.Flaky}
+				return run.Check{Conclusion: "failure", Log: "flaky"}
 			}
 			return run.Check{}
 		}
@@ -130,7 +130,7 @@ func TestOneFaultAnywhere(t *testing.T) {
 						return fault
 					}
 					n.play()
-					return n.compare(want, fmt.Sprintf("%s at call %d, %s", what, k, plain.calls.Names()[k-1]))
+					return n.compare(want, n.outcome(), fmt.Sprintf("%s at call %d, %s", what, k, plain.calls.Names()[k-1]))
 				})
 			})
 		}
@@ -138,7 +138,9 @@ func TestOneFaultAnywhere(t *testing.T) {
 }
 
 // TestManyFaults has the runner die, and calls fail, again and again in one
-// night, at places a seed picks.
+// night, at places a seed picks. So much trouble changes the way there: an
+// agent is counted as lost to an outage, or a check is repeated once more.
+// Where the night ends must not change.
 func TestManyFaults(t *testing.T) {
 	seeds := 300
 	if testing.Short() {
@@ -147,7 +149,7 @@ func TestManyFaults(t *testing.T) {
 	for name, story := range stories {
 		plain := story(t)
 		plain.play()
-		want := plain.outcome()
+		want := plain.ending()
 		t.Run(name, func(t *testing.T) {
 			each(t, seeds, func(seed int) error {
 				n := story(t)
@@ -165,15 +167,14 @@ func TestManyFaults(t *testing.T) {
 					return runnertest.None
 				}
 				n.play()
-				return n.compare(want, fmt.Sprintf("seed %d", seed))
+				return n.compare(want, n.ending(), fmt.Sprintf("seed %d", seed))
 			})
 		})
 	}
 }
 
 // compare says how a disturbed night differs from the undisturbed one.
-func (n *night) compare(want []string, what string) error {
-	got := n.outcome()
+func (n *night) compare(want, got []string, what string) error {
 	if err := n.clean(); err != nil {
 		return fmt.Errorf("%s: %w\n%s", what, err, n.story())
 	}

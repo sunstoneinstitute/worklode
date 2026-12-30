@@ -43,6 +43,9 @@ const (
 	modelRetry = 5 * time.Minute
 	// mainEvery is how old what is known of the default branch may get.
 	mainEvery = 2 * time.Minute
+	// agentPollEvery is how old what is known of a pull request may get while
+	// an agent works on it.
+	agentPollEvery = 5 * time.Minute
 )
 
 // Config is everything a Runner needs. Nothing in it is optional unless it

@@ -241,7 +241,8 @@ func latest(ts ...time.Time) time.Time {
 }
 
 // pullRequestFacts fills in the pull request and the deploy, asking GitHub
-// only for attempts that wait on it and only when the last answer is old.
+// only when the last answer is old. While an agent works on it the answer may
+// be older: all that counts then is whether somebody closed or merged it.
 func (r *Runner) pullRequestFacts(ctx context.Context, s *seen, githubFailed *bool) {
 	if s.State == model.AttemptMerged {
 		// Nothing about it can change any more.
@@ -255,8 +256,11 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen, githubFailed *bo
 	now := r.cfg.Now()
 	var p *poll
 	r.set(func() { p = r.polls[s.ID] })
-	stale := p == nil || now.Sub(p.at) >= r.cfg.PollEvery
-	if stale && s.Sandbox.Agent == nil && !*githubFailed {
+	every := r.cfg.PollEvery
+	if s.Sandbox.Agent != nil {
+		every = max(every, agentPollEvery)
+	}
+	if (p == nil || now.Sub(p.at) >= every) && !*githubFailed {
 		sctx, cancel := r.step(ctx)
 		pr, err := r.cfg.GitHub.PullRequest(sctx, s.Branch)
 		cancel()
