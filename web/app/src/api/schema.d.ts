@@ -5182,6 +5182,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Show a project's workflows and automations, or the built-in workflow when it chose none */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectWorkflowsResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        /** Replace a project's workflows and automations; the change is in force at once and moves no task */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ProjectWorkflows"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectWorkflowsResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reconcile": {
         parameters: {
             query?: never;
@@ -9957,6 +10039,26 @@ export interface components {
         AttachBlobResponse: {
             status?: string;
         };
+        Automation: {
+            name?: string;
+            on?: components["schemas"]["AutomationTrigger"];
+            prompt?: string;
+            then?: components["schemas"]["AutomationThen"];
+            when?: components["schemas"]["AutomationWhen"];
+        };
+        AutomationThen: {
+            choose?: string[];
+            to?: string;
+        };
+        AutomationTrigger: {
+            actor?: string;
+            from?: string;
+            to?: string;
+        };
+        AutomationWhen: {
+            kind?: string[];
+            workflow?: string[];
+        };
         AwaitingApproval: {
             author?: string;
             /** Format: date-time */
@@ -10316,6 +10418,7 @@ export interface components {
             secrets?: string[];
             skills?: string[];
             title?: string;
+            workflow?: string;
         };
         CreateTokenInput: {
             description?: string;
@@ -10752,6 +10855,7 @@ export interface components {
             secrets?: null | string[];
             state?: null | string;
             title?: null | string;
+            workflow?: null | string;
         };
         EditorBlock: {
             children?: components["schemas"]["EditorBlock"][];
@@ -11383,6 +11487,21 @@ export interface components {
             awaiting_review?: components["schemas"]["SummaryItem"][] | null;
             past_due?: components["schemas"]["SummaryItem"][] | null;
             workloads?: components["schemas"]["Workload"][] | null;
+        };
+        ProjectWorkflows: {
+            automations?: components["schemas"]["Automation"][];
+            default?: string;
+            workflows?: {
+                [key: string]: components["schemas"]["Workflow"];
+            } | null;
+        };
+        ProjectWorkflowsResponse: {
+            automations?: components["schemas"]["Automation"][];
+            default?: string;
+            warnings?: string[];
+            workflows?: {
+                [key: string]: components["schemas"]["Workflow"];
+            } | null;
         };
         ProjectionFailure: {
             attempts?: number;
@@ -12049,6 +12168,7 @@ export interface components {
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
             updated_at?: string;
+            workflow?: string;
         };
         TaskBlob: {
             attached?: boolean;
@@ -12120,6 +12240,7 @@ export interface components {
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
             updated_at?: string;
+            workflow?: string;
         };
         TaskEdgeIn: {
             from?: string;
@@ -12271,6 +12392,12 @@ export interface components {
         WithdrawDocInput: {
             justification?: string;
         };
+        Workflow: {
+            description?: string;
+            states?: string[] | null;
+            transitions?: components["schemas"]["WorkflowTransition"][];
+        };
+        WorkflowTransition: string[];
         Workload: {
             actor?: string;
             availability?: string;

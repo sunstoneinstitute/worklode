@@ -510,6 +510,7 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/references":                guarded(permReferenceWrite),
 	"GET /api/v1/references":                 guarded(permReferenceRead),
 	"GET /api/v1/projects/{id}/participants": guarded(permProjectRead),
+	"GET /api/v1/projects/{id}/workflows":    guardedAny(permProjectRead),
 	"GET /api/v1/projects/{id}/summary":      guarded(permProjectRead),
 	// The documents register (WL-REQ-1798).
 	"GET /api/v1/projects/{id}/documents":  guarded(permProjectRead),
@@ -548,6 +549,7 @@ var routeGuards = map[string]routeGuard{
 	// project setting like plan_tokens_hard changes what every caller's
 	// plan writes are refused against, not just the one making the change.
 	"PATCH /api/v1/projects/{id}/settings": guarded(permProjectAdmin),
+	"PUT /api/v1/projects/{id}/workflows":  guarded(permWorkflowWrite),
 	"POST /api/v1/projects/{id}/repos":     guarded(permProjectAdmin),
 	// Stamping governance on a project sits with the permission that creates
 	// projects; the flow vocabulary is instance configuration, so applying one

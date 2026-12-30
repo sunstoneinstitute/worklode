@@ -69,6 +69,10 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Name: "worklode_repo_mapping_changes_total",
 		Help: "Project/repo mapping changes, by action (add, edit, remove) and outcome (ok, rejected, error). Labels are bounded: the repo and the project are deliberately not among them.",
 	}, []string{"action", "outcome"})
+	s.workflowWrites = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_workflow_writes_total",
+		Help: "Attempted writes of a project's workflows and automations (WL-REQ-159), by outcome (ok, invalid, error). Labels are bounded: the project, the workflow and the automation are deliberately not among them.",
+	}, []string{"outcome"})
 	s.cockpitProjections = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_cockpit_projection_requests_total",
 		Help: "Project cockpit projection assembly attempts, by surface (api, web) and outcome (ok, not_found, error).",
@@ -417,6 +421,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.milestoneChanges,
 		s.referenceWrites,
 		s.repoMappings,
+		s.workflowWrites,
 		s.localMerges,
 		s.eventSubscriberSeeks, s.eventStreamsActive, s.eventStreamEventsSent,
 		s.eventStreamClosed, s.eventStreamRejected,
@@ -492,6 +497,9 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		for _, outcome := range repoMappingOutcomes {
 			s.repoMappings.WithLabelValues(action, outcome)
 		}
+	}
+	for _, outcome := range workflowWriteOutcomes {
+		s.workflowWrites.WithLabelValues(outcome)
 	}
 	// All three Home modes, so "nobody has hit the empty state" reads as a
 	// flat zero rather than as no-data.

@@ -13,6 +13,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/watcher"
+	"github.com/sunstoneinstitute/worklode/internal/workflow"
 )
 
 // docLifecycleSubscriber is the subscriber name this server consumes the log
@@ -62,6 +63,8 @@ func (s *server) handleDocLifecycle(ctx context.Context, ev store.Event) (eventb
 	case watcher.TypeRuleAccepted, watcher.TypeApprovalDecided, eventbus.TypeReviewClosed:
 		// These name no document to act on; they only settle reviews.
 		return s.performDocActions(ctx, ev, nil, watcher.Input{EventID: ev.ID, EventType: ev.Type})
+	case store.TypeProjectWorkflowsSet:
+		return s.handleWorkflowsSet(ctx, ev)
 	default:
 		// The vendor/webhook population of the log passes through
 		// untouched: it carries dotted types (push, pod.crashloop, …;
@@ -125,6 +128,29 @@ func (s *server) handleDocLifecycle(ctx context.Context, ev store.Event) (eventb
 	return s.performDocActions(ctx, ev, doc, in)
 }
 
+// handleWorkflowsSet runs the review-on-workflow-change rule (WL-REQ-1617).
+// The event names a project and no document, and carries both versions, so what
+// changed is read off it rather than off the project as it is by now.
+func (s *server) handleWorkflowsSet(ctx context.Context, ev store.Event) (eventbus.Outcome, error) {
+	var payload struct {
+		Project   string                 `json:"project"`
+		Actor     string                 `json:"actor"`
+		Workflows model.ProjectWorkflows `json:"workflows"`
+		Previous  model.ProjectWorkflows `json:"previous"`
+	}
+	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+		return eventbus.OutcomeApplied, fmt.Errorf("doc-lifecycle: event %d payload: %w", ev.ID, err)
+	}
+	open, err := s.st.OpenWorkflowReview(ctx, payload.Project)
+	if err != nil {
+		return eventbus.OutcomeApplied, fmt.Errorf("doc-lifecycle: event %d: %w", ev.ID, err)
+	}
+	return s.performDocActions(ctx, ev, nil, watcher.Input{
+		EventID: ev.ID, EventType: ev.Type, Project: payload.Project, Actor: payload.Actor,
+		OpenReviewTask: open, WorkflowChange: workflow.Compare(payload.Previous, payload.Workflows),
+	})
+}
+
 // performDocActions fills in the settled reviews when the event can settle
 // any, evaluates the rules and carries out what they return. doc is nil for an
 // event that names no document.
@@ -137,7 +163,7 @@ func (s *server) performDocActions(ctx context.Context, ev store.Event, doc *mod
 	}
 	outcome := eventbus.OutcomeApplied
 	for _, act := range watcher.Evaluate(in) {
-		if err := s.performDocAction(ctx, ev, doc, act); err != nil {
+		if err := s.performDocAction(ctx, ev, doc, in.Project, act); err != nil {
 			s.watcherMetrics.Action(act.Rule, string(eventbus.OutcomeError))
 			return outcome, err
 		}
@@ -161,7 +187,7 @@ func (s *server) performDocActions(ctx context.Context, ev store.Event, doc *mod
 // counts it. A suppression with one notes the absorbed event on that task,
 // so the timeline of the open design task shows the acceptances it stands
 // for rather than losing them (WL-RULE-179).
-func (s *server) performDocAction(ctx context.Context, ev store.Event, doc *model.Doc, act watcher.Action) error {
+func (s *server) performDocAction(ctx context.Context, ev store.Event, doc *model.Doc, project string, act watcher.Action) error {
 	if act.Suppressed {
 		if act.NoteTask == "" {
 			return nil
@@ -193,19 +219,24 @@ func (s *server) performDocAction(ctx context.Context, ev store.Event, doc *mode
 		return s.completeSettledReview(ctx, ev, act)
 	}
 
-	// The payload names the rule and the document; the minted task id is
+	// The payload names the rule and the document, if any; the minted task id is
 	// added by store.AttributeEventToTask inside apply, because RecordEvent
 	// marshals the payload before the transaction opens and the id is
 	// allocated from the project counter inside it (WL-RULE-179). CreateTask
 	// also writes a state_log row for the new task attributed to this event,
 	// so "why does this task exist" reads task → task.created event →
 	// prov:wasInformedBy → the document event from either direction.
-	payload, err := json.Marshal(map[string]any{
+	fields := map[string]any{
 		"rule":               act.Rule,
-		"doc":                store.DocIRI(*doc),
 		"kind":               act.TaskKind,
 		"prov:wasInformedBy": eventIRI(ev.ID),
-	})
+	}
+	var aboutDoc int64
+	if doc != nil {
+		fields["doc"] = store.DocIRI(*doc)
+		aboutDoc = doc.ID
+	}
+	payload, err := json.Marshal(fields)
 	if err != nil {
 		return fmt.Errorf("doc-lifecycle: marshal mint payload: %w", err)
 	}
@@ -216,12 +247,12 @@ func (s *server) performDocAction(ctx context.Context, ev store.Event, doc *mode
 			// event id, so there is no second LogChange here — the task's
 			// timeline already starts at the mint.
 			t, err := store.CreateTask(tx, s.st.Now(), store.TaskInput{
-				ProjectID:  doc.Project,
+				ProjectID:  project,
 				Title:      act.Title,
 				Body:       act.Body,
 				Kind:       act.TaskKind,
 				Priority:   "medium",
-				AboutDoc:   doc.ID,
+				AboutDoc:   aboutDoc,
 				CreatedBy:  watcherActorID,
 				InformedBy: ev.ID,
 			}, eventID)

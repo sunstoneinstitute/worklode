@@ -559,6 +559,10 @@ type server struct {
 	// the project are deliberately not labels: both are unbounded.
 	repoMappings *prometheus.CounterVec
 
+	// workflowWrites counts attempted workflow writes by outcome (ok, invalid,
+	// error); see workflows.go.
+	workflowWrites *prometheus.CounterVec
+
 	// authzDecisions counts policy decisions by permission and outcome; see
 	// authz.go and observeAuthz.
 	authzDecisions *prometheus.CounterVec
@@ -1176,6 +1180,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("DELETE /api/v1/projects/{id}/lead-handoff", s.cancelLeadHandoff)
 	r.api("PATCH /api/v1/projects/{id}", s.patchProject)
 	r.api("PATCH /api/v1/projects/{id}/settings", s.patchProjectSettings)
+	r.api("GET /api/v1/projects/{id}/workflows", s.getProjectWorkflows)
+	r.api("PUT /api/v1/projects/{id}/workflows", s.putProjectWorkflows)
 	r.api("POST /api/v1/projects/{id}/session-usage", s.reportProjectSessionUsage)
 	r.api("POST /api/v1/projects/{id}/repos", s.addRepo)
 	r.api("POST /api/v1/projects/{id}/approval-flow", s.applyApprovalFlow)

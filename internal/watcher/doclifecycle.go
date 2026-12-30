@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/eventbus"
+	"github.com/sunstoneinstitute/worklode/internal/store"
+	"github.com/sunstoneinstitute/worklode/internal/workflow"
 )
 
 // TypeDocPatched is events.type of an in-place amendment (WL-REQ-171). Unlike
@@ -60,7 +62,8 @@ type Input struct {
 	DocRef    string // the citable id ("WL-SPEC-25"); every minted title and body names the document by it, so the cockpit links it
 	Version   int    // document version the event concerns; the review task body names it
 	Project   string
-	// Open task of the relevant kind already referencing the doc; "" = none.
+	// Open task of the relevant kind already referencing the doc, or for a
+	// workflow change already reviewing one of the project; "" = none.
 	OpenReviewTask string
 	OpenDesignTask string
 	// OpenApprovalBound says an open approvals row already binds this
@@ -81,6 +84,10 @@ type Input struct {
 	// SettledReviews are the open review tasks whose subjects are all settled
 	// (WL-REQ-1929).
 	SettledReviews []string
+	// WorkflowChange and Actor describe a project.workflows_set event: what the
+	// write changed and who made it (WL-REQ-1617). Empty for every other event.
+	WorkflowChange workflow.Diff
+	Actor          string
 }
 
 // Action is one consequence for the executor to perform.
@@ -125,6 +132,8 @@ func evaluateDoc(in Input) []Action {
 		return evaluatePatched(in)
 	case TypeDocStale:
 		return evaluateStale(in)
+	case store.TypeProjectWorkflowsSet:
+		return evaluateWorkflowsSet(in)
 	default:
 		// Vendor dotted types (push, …) and any wl: curie this subscriber
 		// does not know about fall through here. doc.patched and doc.stale

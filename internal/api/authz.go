@@ -91,6 +91,11 @@ const (
 	// Not a claim on any one task, so every authenticated role may report it.
 	permProjectReport Permission = "project.report"
 
+	// permWorkflowWrite covers a project's workflows and automations
+	// (WL-REQ-151). Every authenticated actor holds it, because the control on
+	// a workflow change is the review task it mints, not a role (WL-REQ-1617).
+	permWorkflowWrite Permission = "workflow.write"
+
 	permDeliverableRead  Permission = "deliverable.read"
 	permDeliverableWrite Permission = "deliverable.write"
 
@@ -295,6 +300,7 @@ var grants = map[Permission][]Role{
 	permProjectAdmin:  {RoleAdmin},
 	permProjectReport: {RoleUser, RoleAdmin},
 	permProjectWrite:  {RoleUser, RoleAdmin},
+	permWorkflowWrite: {RoleUser, RoleAdmin},
 
 	// Declaring what a project ships is its own capability, not a flavour of
 	// task.write: WL-RULE-121 makes a deliverable a different object, and a

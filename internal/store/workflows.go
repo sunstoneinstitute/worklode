@@ -17,6 +17,26 @@ import (
 // workflows (WL-REQ-151).
 const TypeProjectWorkflowsSet = "project.workflows_set"
 
+// OpenWorkflowReview returns the id of the open task reviewing a workflow change
+// of the project, or "" (WL-REQ-1617). The task's own provenance says so: it was
+// minted for a project.workflows_set event, which retention keeps as long as the
+// task refers to it.
+func (s *Store) OpenWorkflowReview(ctx context.Context, projectID string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT t.id FROM tasks t JOIN events e ON e.id = t.informed_by
+		  WHERE t.project_id = $1 AND t.kind = 'review' AND e.type = $2
+		    AND t.deleted_at IS NULL AND NOT `+taskClosed("t")+`
+		  ORDER BY t.created_at, t.id LIMIT 1`, projectID, TypeProjectWorkflowsSet).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("open workflow review of project %s: %w", projectID, err)
+	}
+	return id, nil
+}
+
 // decodeWorkflows reads a projects.workflows value; nil for NULL.
 func decodeWorkflows(projectID string, raw []byte) (*model.ProjectWorkflows, error) {
 	if raw == nil {

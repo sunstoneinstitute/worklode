@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -650,4 +651,77 @@ func TestDocWatchCompletesSettledReview(t *testing.T) {
 	f.handle(t, decided)
 	f.wantActions(t, "complete-review-on-settle", "applied", 1)
 	f.wantActions(t, "complete-review-on-settle", "error", 0)
+}
+
+// TestDocWatchReviewsWorkflowChange: an accepted change of a project's
+// workflows mints one review; a change made while it is open is noted on it, and
+// one made after it closed gets its own (WL-REQ-1617).
+func TestDocWatchReviewsWorkflowChange(t *testing.T) {
+	t.Parallel()
+	f := newDocWatchFixture(t)
+	var seen int64
+	set := func(description string) store.Event {
+		t.Helper()
+		if _, err := f.st.SetProjectWorkflows(t.Context(), "proj", model.ProjectWorkflows{
+			Default: "dataset",
+			Workflows: map[string]model.Workflow{"dataset": {
+				Description: description,
+				States:      []string{"draft", "ready", "in_progress", "merged", "completed", "abandoned"},
+			}},
+		}, "alice"); err != nil {
+			t.Fatal(err)
+		}
+		// The log shows an event once no older transaction in the cluster is
+		// open, which other tests' databases can hold up.
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			events, err := f.st.ListEvents(t.Context(), store.EventFilter{Type: store.TypeProjectWorkflowsSet, After: seen})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(events) == 1 {
+				seen = events[0].ID
+				return events[0]
+			}
+		}
+		t.Fatal("no new project.workflows_set event")
+		return store.Event{}
+	}
+	reviews := func() []model.Task {
+		t.Helper()
+		tasks, err := f.st.ListTasks(t.Context(), store.TaskFilter{Project: "proj"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tasks
+	}
+	const rule = "review-on-workflow-change"
+
+	first := set("one")
+	f.handle(t, first)
+	got := reviews()
+	if len(got) != 1 || got[0].Kind != "review" || got[0].State != "ready" || got[0].CreatedBy != watcherActorID ||
+		!strings.Contains(string(got[0].Body), "alice changed the workflows of project proj.") ||
+		!strings.Contains(string(got[0].Body), "- Workflows changed: dataset\n") {
+		t.Fatalf("after one change: %+v, want one ready review naming alice and dataset", got)
+	}
+	// A redelivered event mints nothing more, even once its review is closed.
+	f.handle(t, first)
+	f.handle(t, set("two"))
+	if n := len(reviews()); n != 1 {
+		t.Fatalf("%d reviews while the first is open, want 1", n)
+	}
+	f.wantActions(t, rule, "suppressed", 2)
+
+	f.abandon(t, got[0].ID)
+	f.handle(t, first)
+	f.handle(t, set("two")) // the same object again: nothing to review
+	if n := len(reviews()); n != 1 {
+		t.Fatalf("%d reviews after an event already handled and a write that changed nothing, want 1", n)
+	}
+	f.handle(t, set("three"))
+	if n := len(reviews()); n != 2 {
+		t.Fatalf("%d reviews after the first closed and a third change, want 2", n)
+	}
+	// The counter counts deliveries performed, the replayed first one included.
+	f.wantActions(t, rule, "applied", 3)
 }
