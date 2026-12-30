@@ -3,6 +3,7 @@ package run
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -326,12 +327,77 @@ func TestExcerpt(t *testing.T) {
 	}
 }
 
+// logPieces are lines real test programs print. A failed job's log may hold
+// any of them, in any order and cut off anywhere.
+var logPieces = []string{
+	// go test
+	"=== RUN   TestClaim", "=== PAUSE TestClaim", "--- FAIL: TestClaim (0.02s)", "    --- FAIL: TestClaim/twice (0.00s)",
+	"    claim_test.go:41: got 2, want 1", "exit status 1", "exit status 2", "FAIL", "PASS", "ok  \tpkg/a\t0.012s",
+	"FAIL\tpkg/b\t0.012s", "FAIL\tgithub.com/x/y/internal/store\t1.2s", "FAIL\tpkg/c [build failed]", "?   \tpkg/d\t[no test files]",
+	"FAIL\tpkg/c\t[build failed]", "# pkg/c", "internal/store/tasks.go:12:3: undefined: Claim", "vet: internal/store/tasks.go:12:3: undefined: Claim",
+	"panic: runtime error: index out of range [0] with length 0", "panic: test timed out after 10m0s", "\trunning tests:", "\t\tTestClaim (9m59s)",
+	"goroutine 1 [running]:", "testing.(*T).Run(0x0, {0x1, 0x2})", "\t/home/runner/work/x/x/internal/store/tasks.go:88 +0x1d", "signal: killed", "coverage: 12% of statements",
+	// vitest
+	" RUN  v4.0.1 /home/runner/work/x/x/web/app", " \u2713 src/a.test.ts (3 tests) 12ms", " \u276f src/b.test.tsx (2 tests | 1 failed) 40ms",
+	"   \u00d7 shows the list 21ms", "     \u2192 expected 1 to be 2 // Object.is equality", "\u23af\u23af\u23af\u23af Failed Tests 1 \u23af\u23af\u23af\u23af",
+	" FAIL  src/b.test.tsx > List > shows the list", " FAIL  src/b.test.tsx [ src/b.test.tsx ]", "AssertionError: expected 1 to be 2 // Object.is equality",
+	" \u276f src/b.test.tsx:14:22", " Test Files  1 failed | 11 passed (12)", "      Tests  1 failed | 60 passed (61)", "Error: Test timed out in 5000ms.",
+	// playwright
+	"Running 12 tests using 2 workers", "  \u2718  3 [chromium] \u203a smoke.spec.ts:20:5 \u203a opens (5.1s)", "  1) [chromium] \u203a smoke.spec.ts:20:5 \u203a opens \u2500\u2500\u2500",
+	"    Error: expect(locator).toBeVisible() failed", "      at smoke.spec.ts:24:9", "    Retry #1 \u2500\u2500\u2500", "  1 failed", "    [chromium] \u203a smoke.spec.ts:20:5 \u203a opens",
+	"Test timeout of 30000ms exceeded.", "Error: page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:8080/",
+	// around them
+	"", "##[group]Run make test", "\x1b[36;1mmake test\x1b[0m", "##[endgroup]", "##[error]Process completed with exit code 1.", "Post job cleanup.",
+	"make: *** [Makefile:40: test] Error 1", "\u2009ELIFECYCLE\u2009 Command failed with exit code 1.", "gate: ", "gate: no Spec: trailer", "error: ", "--- ", "=== ", "a.go:1: ",
+}
+
+// TestNoLogPanics reads every pair and many longer mixtures of the lines test
+// programs print. A log that panics here stops the whole runner, and stops it
+// again after every restart.
+func TestNoLogPanics(t *testing.T) {
+	t.Parallel()
+	try := func(lines ...string) {
+		log := strings.Join(lines, "\n") + "\n"
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("%v on the log %q", r, log)
+			}
+		}()
+		c := Check{Name: "test", Conclusion: "failure", Attempt: 1, Log: log}
+		v := Classify(c, diffOf("internal/store/tasks.go"), Seen{})
+		if v.Kind == "" || v.Reason == "" || v.Signature == "" || v.Signature != Signature(c) {
+			t.Errorf("the log %q gives %+v", log, v)
+		}
+		Excerpt(log, 500)
+	}
+	// What TestMain prints when it calls os.Exit(1).
+	try("exit status 1", "FAIL\tpkg\t0.012s", "FAIL")
+	for _, a := range logPieces {
+		try(a)
+		for _, b := range logPieces {
+			try(a, b)
+		}
+	}
+	r := rand.New(rand.NewPCG(1, 2))
+	for range 5000 {
+		lines := make([]string, 3+r.IntN(12))
+		for i := range lines {
+			lines[i] = logPieces[r.IntN(len(logPieces))]
+		}
+		try(lines...)
+	}
+}
+
 func FuzzClassify(f *testing.F) {
 	for _, r := range realFailures(f) {
 		f.Add(r.log[:min(len(r.log), 4000)], "failure", 1, "internal/api/web.go")
 	}
 	f.Add("--- FAIL: TestX\npanic: x\n\t/a.go:1\nFAIL\tx\t1s\n", "timed_out", 9, "a.go")
 	f.Add("gate: \n  a\n##[error]\n##[group]Run x", "failure", -1, "")
+	f.Add("exit status 1\nFAIL\tpkg\t0.012s\nFAIL\n", "failure", 1, "")
+	for i := range logPieces {
+		f.Add(strings.Join(logPieces[i:min(len(logPieces), i+6)], "\n"), "failure", 1, "src/b.test.tsx")
+	}
 	f.Fuzz(func(t *testing.T, log, conclusion string, attempt int, file string) {
 		c := Check{Name: "test", Conclusion: conclusion, Attempt: attempt, Log: log}
 		v := Classify(c, diffOf(file), Seen{})

@@ -235,10 +235,7 @@ func read(c Check) reading {
 }
 
 func (f failure) summary() string {
-	first := ""
-	if len(f.lines) > 0 {
-		first = f.lines[0]
-	}
+	first := f.first()
 	switch {
 	case f.kind == failOther && len(f.lines) > 0:
 		return f.lines[len(f.lines)-1]
@@ -259,10 +256,10 @@ func (f failure) ownedBy(d Diff) bool {
 	if f.touches(d) {
 		return true
 	}
-	if f.kind != failCode || len(f.lines) == 0 {
+	if f.kind != failCode {
 		return false
 	}
-	missing := reIdent.FindAllString(f.lines[0], 30)
+	missing := reIdent.FindAllString(f.first(), 30)
 	for _, file := range d.Files {
 		if dependencyFile(file.Path) {
 			return true
@@ -413,16 +410,17 @@ func sign(fs []failure) string {
 			names = names[:3]
 		}
 		s := cut("test "+strings.Join(names, ", ")+more, 200)
-		if f.name == "" && !reGoPanic.MatchString(f.lines[0]) {
+		if f.name == "" && !reGoPanic.MatchString(f.first()) {
 			return s // the lines are only what stood above
 		}
 		return s + " " + digest(f.lines)
 	case failCode:
-		return cut("code "+normalise(f.files[0])+": "+normalise(f.lines[0]), 250)
+		return cut("code "+normalise(f.files[0])+": "+normalise(f.first()), 250)
 	case failGate:
-		return cut("gate "+normalise(f.lines[0]), 200) + " " + digest(f.lines)
+		return cut("gate "+normalise(f.first()), 200) + " " + digest(f.lines)
 	}
-	return cut("other "+normalise(f.lines[len(f.lines)-1]), 200) + " " + digest(f.lines[max(0, len(f.lines)-3):])
+	last := f.lines[max(0, len(f.lines)-3):]
+	return cut("other "+normalise(last[len(last)-1]), 200) + " " + digest(last)
 }
 
 // firstByName picks the failure a signature uses, among those of the first
