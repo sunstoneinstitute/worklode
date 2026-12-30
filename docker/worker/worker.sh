@@ -60,10 +60,24 @@ for _ in {1..100}; do
 done
 [ -s "$scratch/port" ] || die "the forwarder did not start"
 meter=http://127.0.0.1:$(<"$scratch/port")
+
+# What the meter needs an agent to have, as meter.AgentEnv lists it. Two of
+# them come from the launcher: ANTHROPIC_AUTH_TOKEN and
+# CLAUDE_CODE_MAX_OUTPUT_TOKENS. TestEnvironmentIsTheMeters compares the two.
 export ANTHROPIC_BASE_URL=$meter
 export HTTP_PROXY=$meter HTTPS_PROXY=$meter http_proxy=$meter https_proxy=$meter
-export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
-export NODE_USE_ENV_PROXY=1 # Node's own fetch reads no proxy settings without it
+export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+export CLAUDE_CODE_RETRY_WATCHDOG=1 CLAUDE_CODE_DISABLE_FAST_MODE=1
+export CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1 FORCE_PROMPT_CACHING_5M=1
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1
+
+# Our own additions. Node's fetch reads no proxy settings without the first.
+export NODE_USE_ENV_PROXY=1 CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1
+# The small model for work in the background is another one unless this says
+# otherwise, and the meter refuses a model it has no price for.
+[ -z "${ANTHROPIC_MODEL:-}" ] || export ANTHROPIC_DEFAULT_HAIKU_MODEL=$ANTHROPIC_MODEL
+# A test suite outlasts the two minutes a command gets by default.
+export BASH_DEFAULT_TIMEOUT_MS=900000 BASH_MAX_TIMEOUT_MS=3600000
 
 # An image may carry services the project's tests need.
 if command -v worklode-services >/dev/null; then
@@ -106,16 +120,9 @@ cd "$worktree"
 
 # --- the agent --------------------------------------------------------------
 
-# Nothing but the model's own traffic: the meter would refuse the rest anyway.
-export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1
-export DISABLE_AUTOUPDATER=1 DISABLE_UPDATES=1 CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1
-# Wait out half an hour of a busy or unreachable model instead of giving up.
-export CLAUDE_CODE_RETRY_WATCHDOG=1 CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS=1800000
-# A test suite outlasts the two minutes a command gets by default.
-export BASH_DEFAULT_TIMEOUT_MS=900000 BASH_MAX_TIMEOUT_MS=3600000
-
 # The sandbox is the permission boundary, so nothing asks: nobody is there to
-# answer. MCP servers and the web tools have nothing they could reach.
+# answer. MCP servers have nothing they could reach, and the meter refuses the
+# web tools.
 agent() { # agent <prompt> [more flags]
   claude --print --output-format stream-json --verbose \
     --permission-mode bypassPermissions --permission-prompts none \

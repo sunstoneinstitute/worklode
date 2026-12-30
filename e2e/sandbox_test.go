@@ -5,10 +5,10 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"errors"
+	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -20,20 +20,23 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/rates"
 	"github.com/sunstoneinstitute/worklode/internal/runner"
+	"github.com/sunstoneinstitute/worklode/internal/runner/meter"
 	"github.com/sunstoneinstitute/worklode/internal/runner/prompt"
 	"github.com/sunstoneinstitute/worklode/internal/runner/sandbox"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // sandboxServer is the server's address as a sandbox knows it. It does not
-// resolve: only the runner's proxy knows where it is.
-const sandboxServer = "worklode.test"
+// resolve: only the meter knows where it is.
+const sandboxServer = "worklode.test:8080"
 
-// TestSandboxWorksATask sends an agent through a sandbox with the real lode
-// and a real server: it enters with `lode work next` through the proxy on the
-// meter's socket, reads its brief, commits in the worktree, and its work comes
-// out as a bundle (WL-REQ-30, WL-REQ-31). A stand-in takes the model's place.
+// TestSandboxWorksATask sends an agent through a sandbox with the real lode,
+// the real meter and a real server: it enters with `lode work next` through the
+// meter's socket, reads its brief, calls the model, commits in the worktree,
+// and its work comes out as a bundle (WL-REQ-30, WL-REQ-31). A stand-in takes
+// the place of Claude Code, and a small server that of the provider.
 //
 // The sandbox is a plain process, so that this needs no image. With
 // TEST_WORKER_IMAGE naming a build of docker/worker/Dockerfile's `standin`
@@ -60,7 +63,7 @@ func TestSandboxWorksATask(t *testing.T) {
 	task, _, err := admin.CreateTask(ctx, model.CreateTaskInput{
 		Project: "sb", Title: "Say hello", Priority: "high", Kind: "feature",
 		// The stand-in finds its script in the brief that the real lode gets it.
-		Body: "Greet the world.\n\n```standin\nwrite hello.txt hello\\n\ncommit Say hello\n" +
+		Body: "Greet the world.\n\n```standin\nwrite hello.txt hello\\n\ncommit Say hello\ncall 200 1000\n" +
 			"write rest.txt not committed\\n\nsh git log -1 --format=%B; pwd\n" +
 			"result {\"outcome\": \"blocked\", \"note\": \"Whom to greet?\"}\n```\n",
 	})
@@ -72,18 +75,24 @@ func TestSandboxWorksATask(t *testing.T) {
 	branch := task.ID + "-say-hello"
 	e2eGit(t, workspace, "checkout", "--quiet", "-b", branch)
 
-	launcher := sandboxLauncher(t, srv)
+	id := time.Now().UnixMicro() // the names of containers are shared by everybody
+	m := sandboxMeter(t, srv)
+	key, err := m.Open(id, 1_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher := sandboxLauncher(t, m)
 	text, err := prompt.For(prompt.Input{Purpose: model.AgentBuild, Task: task.ID, Branch: branch, DefaultBranch: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := time.Now().UnixMicro() // the names of containers are shared by everybody
 	spec := runner.Spec{
 		RunID: id, AttemptID: 7,
 		Agent: model.RunAgent{ID: id, AttemptID: 7, Purpose: model.AgentBuild},
 		Task:  task.ID, Branch: branch, Workspace: workspace, Prompt: text,
 		Env: map[string]string{
-			"LODE_SERVER": "http://" + sandboxServer, "LODE_TOKEN": token.Token, "ANTHROPIC_API_KEY": "none",
+			"LODE_SERVER": "http://" + sandboxServer, "LODE_TOKEN": token.Token,
+			"ANTHROPIC_AUTH_TOKEN": key, "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "200", "ANTHROPIC_MODEL": sandboxModel,
 			"GIT_AUTHOR_NAME": "Agent One", "GIT_AUTHOR_EMAIL": "agent-1@example.com",
 		},
 	}
@@ -117,6 +126,11 @@ func TestSandboxWorksATask(t *testing.T) {
 	}
 	if s.Result == nil || s.Result.Outcome != model.AgentBlocked || s.Result.Note != "Whom to greet?" {
 		t.Fatalf("got %+v. The log:\n%s", s, log())
+	}
+
+	// 300 tokens at 1 and 50 at 5 micros.
+	if u, err := m.Close(id); err != nil || u.SpentMicros != 550 || u.OutOfMoney || u.Stopped != "" {
+		t.Errorf("the meter counted %+v, %v. The log:\n%s", u, err, log())
 	}
 
 	detail, _, err := admin.GetTask(ctx, task.ID)
@@ -166,42 +180,60 @@ func httptestServer(t *testing.T, h http.Handler) string {
 	return "http://" + ln.Addr().String()
 }
 
-// sandboxLauncher returns a launcher whose sandboxes reach the server at
-// target, by the name sandboxServer, and nothing else.
-func sandboxLauncher(t *testing.T, target string) runner.Launcher {
-	t.Helper()
-	sockets, err := os.MkdirTemp("", "meter") // a socket's path has to be short
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(sockets) })
-	socket := filepath.Join(sockets, sandbox.SocketName)
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(os.Chmod(sockets, 0o755), os.Chmod(socket, 0o666)); err != nil {
-		t.Fatal(err)
-	}
-	to, err := url.Parse(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	forward := httputil.NewSingleHostReverseProxy(to)
-	meter := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != sandboxServer {
-			http.Error(w, "this host is not allowed", http.StatusForbidden)
-			return
-		}
-		r.URL.Host, r.URL.Scheme = "", ""
-		forward.ServeHTTP(w, r)
-	})}
-	go meter.Serve(ln) //nolint:errcheck
-	t.Cleanup(func() { meter.Close() })
-	where := func(int64) string { return sockets }
+const sandboxModel = "stand-in-model"
 
+// sandboxMeter returns a meter whose agents reach the server at target, by the
+// name sandboxServer, and a provider that says one word to everything.
+func sandboxMeter(t *testing.T, target string) *meter.Meter {
+	t.Helper()
+	provider := httptestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "provider-key" && r.Header.Get("Authorization") != "Bearer provider-key" {
+			t.Errorf("the provider was called with %v", r.Header)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, e := range []string{
+			`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"` + sandboxModel + `","content":[],"stop_reason":null,"usage":{"input_tokens":300,"output_tokens":1}}}`,
+			`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+			`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`,
+			`{"type":"content_block_stop","index":0}`,
+			`{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"input_tokens":300,"output_tokens":50}}`,
+			`{"type":"message_stop"}`,
+		} {
+			var kind struct{ Type string }
+			_ = json.Unmarshal([]byte(e), &kind)
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind.Type, e)
+		}
+	}))
+	dir, err := os.MkdirTemp("", "meter") // a socket's path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	m, err := meter.New(meter.Config{
+		Dir: dir, Sockets: filepath.Join(dir, "s"),
+		ProviderURL: provider, ProviderKey: "provider-key",
+		Prices: meter.PriceList{{
+			Model: sandboxModel, Speed: rates.Standard,
+			Rates: rates.Rates{Input: 1_000_000, CacheWrite5m: 1_250_000, CacheWrite1h: 2_000_000, CacheRead: 100_000, Output: 5_000_000},
+		}},
+		Plain: meter.PlainServer{Host: sandboxServer, Addr: strings.TrimPrefix(target, "http://")},
+		Proxy: func(*http.Request) (*url.URL, error) { return nil, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := m.Shutdown(); err != nil {
+			t.Error(err)
+		}
+	})
+	return m
+}
+
+func sandboxLauncher(t *testing.T, m *meter.Meter) runner.Launcher {
+	t.Helper()
 	if image := os.Getenv("TEST_WORKER_IMAGE"); image != "" {
-		l, err := sandbox.NewDocker(sandbox.DockerConfig{Image: image, Sockets: where})
+		l, err := sandbox.NewDocker(sandbox.DockerConfig{Image: image, Sockets: m.SocketDir})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,7 +250,7 @@ func sandboxLauncher(t *testing.T, target string) runner.Launcher {
 	if err := sandbox.StandIn(bin); err != nil {
 		t.Fatal(err)
 	}
-	l, err := sandbox.NewProcess(sandbox.ProcessConfig{Dir: t.TempDir(), Path: []string{bin}, Sockets: where})
+	l, err := sandbox.NewProcess(sandbox.ProcessConfig{Dir: t.TempDir(), Path: []string{bin}, Sockets: m.SocketDir})
 	if err != nil {
 		t.Fatal(err)
 	}

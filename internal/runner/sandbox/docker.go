@@ -229,6 +229,9 @@ func (d *Docker) Start(ctx context.Context, spec runner.Spec) error {
 	if err := check(spec); err != nil {
 		return err
 	}
+	if err := throughProxy(spec.Env["LODE_SERVER"]); err != nil {
+		return err
+	}
 	in, err := input(spec)
 	if err != nil {
 		return err

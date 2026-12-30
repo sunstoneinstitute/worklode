@@ -161,8 +161,9 @@ func dockerOutput(t *testing.T, args ...string) string {
 func TestDockerIsolation(t *testing.T) {
 	// The runner's own environment must not get in.
 	const canary = "a-credential-of-the-runner"
-	t.Setenv("GITHUB_TOKEN", canary)
-	t.Setenv("ANTHROPIC_API_KEY", canary)
+	for _, name := range []string{"GITHUB_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "LODE_TOKEN"} {
+		t.Setenv(name, canary)
+	}
 	// Nor must the proxies of its Docker configuration, which docker hands to
 	// every container it creates.
 	image := testImage(t)
@@ -254,13 +255,10 @@ func TestDockerIsolation(t *testing.T) {
 	}
 
 	// Two credentials, and no other name than the ones known here.
-	secrets := map[string]string{"LODE_TOKEN": testToken, "ANTHROPIC_API_KEY": testMeterKey}
-	known := strings.Fields(`ALL_PROXY FTP_PROXY all_proxy ftp_proxy ANTHROPIC_API_KEY ANTHROPIC_BASE_URL BASH_DEFAULT_TIMEOUT_MS BASH_MAX_TIMEOUT_MS
-		CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL
-		CLAUDE_CODE_RETRY_WATCHDOG CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS CLAUDE_CODE_TMPDIR DISABLE_AUTOUPDATER
-		DISABLE_ERROR_REPORTING DISABLE_TELEMETRY DISABLE_UPDATES GOLANG_VERSION GOPATH GOTOOLCHAIN HOME HOSTNAME
-		HTTPS_PROXY HTTP_PROXY LC_CTYPE LODE_SERVER LODE_TOKEN NODE_USE_ENV_PROXY NO_PROXY OLDPWD PATH PWD SHLVL TMPDIR
-		WORKLODE_BRANCH WORKLODE_PURPOSE WORKLODE_RESULT WORKLODE_TASK _ http_proxy https_proxy no_proxy`)
+	secrets := map[string]string{"LODE_TOKEN": testToken, "ANTHROPIC_AUTH_TOKEN": testMeterKey}
+	known := strings.Fields(`ALL_PROXY FTP_PROXY all_proxy ftp_proxy
+		GOLANG_VERSION GOPATH GOTOOLCHAIN HOME HOSTNAME LC_CTYPE OLDPWD PATH PWD SHLVL _`)
+	known = append(known, wrapperEnv()...)
 	for _, line := range strings.Split(output(t, ws, "env -0"), "\n") {
 		name, value, _ := strings.Cut(line, "=")
 		if !slices.Contains(known, name) {
@@ -549,6 +547,17 @@ func TestDaemon(t *testing.T) {
 	args, err := createArgs(Settings{UID: 1, Limits: Limits{PIDs: 1}})
 	if err != nil || slices.Contains(args, "--cpus") {
 		t.Errorf("a limit of no CPUs is asked for: %v, %v", args, err)
+	}
+}
+
+func TestServerIsNotLocalhost(t *testing.T) {
+	for server, ok := range map[string]bool{
+		"https://worklode.example.com": true, "http://worklode.host:8080": true, "http://10.0.0.7:8080": true,
+		"http://localhost:8080": false, "http://a.localhost": false, "http://127.0.0.1:8080": false, "http://[::1]:8080": false,
+	} {
+		if err := throughProxy(server); (err == nil) != ok {
+			t.Errorf("%s: %v", server, err)
+		}
 	}
 }
 

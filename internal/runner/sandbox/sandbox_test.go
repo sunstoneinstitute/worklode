@@ -191,7 +191,7 @@ func (m *fakeMeter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n, _ := io.Copy(io.Discard, r.Body)
 	m.mu.Lock()
 	m.bytes += n
-	m.keys = append(m.keys, r.Header.Get("X-Api-Key"))
+	m.keys = append(m.keys, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	m.mu.Unlock()
 	w.Header().Set("Content-Type", "text/event-stream")
 	fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
@@ -211,7 +211,8 @@ func testSpec(agentID int64, workspace, script string) runner.Spec {
 		Task:  "WL-7", Branch: testBranch, Workspace: workspace,
 		Prompt: "Build the task.\n\n" + script,
 		Env: map[string]string{
-			"LODE_TOKEN": testToken, "LODE_SERVER": "http://worklode.test", "ANTHROPIC_API_KEY": testMeterKey,
+			"LODE_TOKEN": testToken, "LODE_SERVER": "http://worklode.test",
+			"ANTHROPIC_AUTH_TOKEN": testMeterKey, "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "32000",
 		},
 	}
 }
@@ -519,6 +520,7 @@ func (lt launcherTest) testRefused(t *testing.T) {
 	l := lt.open(t, m)
 	for name, change := range map[string]func(*runner.Spec){
 		"a credential":  func(s *runner.Spec) { s.Env["GITHUB_TOKEN"] = "x" },
+		"a real key":    func(s *runner.Spec) { s.Env["ANTHROPIC_API_KEY"] = "x" },
 		"a NUL":         func(s *runner.Spec) { s.Prompt = "a\x00b" },
 		"no prompt":     func(s *runner.Spec) { s.Prompt = "" },
 		"no agent":      func(s *runner.Spec) { s.Agent.ID = 0 },

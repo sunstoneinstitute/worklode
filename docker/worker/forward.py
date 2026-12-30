@@ -14,6 +14,10 @@ import time
 # The runner may be restarting, and its meter with it.
 PATIENCE = 60
 
+# After that, the answer a busy provider gives. It is the one Claude Code waits
+# out for as long as it takes (CLAUDE_CODE_RETRY_WATCHDOG); a 503 it gives up on.
+NOBODY = b"HTTP/1.1 529 Overloaded\r\nRetry-After: 30\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+
 
 def connect(path):
     deadline = time.monotonic() + PATIENCE
@@ -48,7 +52,7 @@ def serve(client, path):
             upstream = connect(path)
         except OSError:
             try:
-                client.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                client.sendall(NOBODY)
             except OSError:
                 pass
             return

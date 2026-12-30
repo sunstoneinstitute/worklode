@@ -104,7 +104,7 @@ def call(tokens, size=0):
         {
             "content-type": "application/json",
             "anthropic-version": "2023-06-01",
-            "x-api-key": os.environ.get("ANTHROPIC_API_KEY", ""),
+            "authorization": "Bearer " + os.environ.get("ANTHROPIC_AUTH_TOKEN", ""),
         },
     )
     for attempt in range(10):
