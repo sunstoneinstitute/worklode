@@ -30,14 +30,25 @@ throwaway, and it holds this machine's SSH keys, kubeconfig, and other
 credentials outside the runner user's reach only because of the isolation
 below.
 
-**An unattended agent's change never gets `trusted` either (WL-1860).** The
-runner of unattended runs opens pull requests as its own GitHub App. Once the
-repository variable `AGENT_RUNS_APP_LOGIN` holds that App's login
-(`<app>[bot]`), `triage` sends its pull requests, and every merge-queue build
-that contains one, to hosted runners. That App must not hold GitHub's
-`workflows` permission: a pull request runs its own version of a workflow, so
-an agent that could change one could send itself back here. Code already on
-`main` is trusted, whoever wrote it.
+**An unattended agent's change never gets `trusted` either (WL-1860).**
+`triage` sends such a pull request, and every merge-queue build that contains
+one, to hosted runners. Either of two signs is enough:
+
+- The text of the pull request contains `Worklode-Run:`. The runner of
+  unattended runs ends every text it writes with `Worklode-Run: <number>`, the
+  number of the run. This works with any token, a person's too.
+- The author is the runner's own GitHub App. The repository variable
+  `AGENT_RUNS_APP_LOGIN` holds its login (`<app>[bot]`). It may stay empty.
+
+`triage` reads both from GitHub when it runs. If it cannot, it takes the change
+for an agent's. A person whose text quotes the line gets hosted runners too:
+take the line out, then push again or re-run the checks.
+
+The account the runner uses must not be allowed to change workflows (the
+`workflows` permission of an App, the `workflow` scope of a token): a pull
+request runs its own version of a workflow, so an agent that could change one
+could send itself back here. Code already on `main` is trusted, whoever wrote
+it.
 
 ## Isolation
 

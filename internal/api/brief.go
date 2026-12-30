@@ -143,7 +143,8 @@ func (s *server) briefReview(ctx context.Context, id string) (*model.BriefReview
 // caller's active lease to a new worktree. A non-holder gets 404 (same
 // probe-resistant policy as renew/release); a worktree already holding another
 // active lease gets 409. On success the updated lease is returned so the caller
-// can confirm the new binding.
+// can confirm the new binding. The agent of an unattended run gets the run's
+// lease back unchanged, so that `lode work next` can enter the task.
 func (s *server) rebindWorktree(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req model.RebindWorktreeInput
@@ -173,7 +174,7 @@ var briefRouteDocs = map[string]routeDoc{
 		params:    model.BriefParams{},
 	},
 	"POST /api/v1/tasks/{id}/lease/worktree": {
-		summary:   "Move the caller's active lease to a new worktree",
+		summary:   "Move the caller's active lease to a new worktree; a lease held by an unattended run is returned unchanged",
 		request:   model.RebindWorktreeInput{},
 		responses: map[int]any{http.StatusOK: model.Lease{}},
 	},

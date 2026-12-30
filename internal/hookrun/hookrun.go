@@ -793,7 +793,7 @@ func skillLinkDir(root string) string {
 // held elsewhere, or any backbone error, is a warning only.
 func ensureLease(ctx context.Context, opts Options, c *cli.Client, taskID, identity string, lease *model.Lease) {
 	now := opts.now()
-	if lease != nil && lease.Worktree == identity && lease.ExpiresAt.After(now) {
+	if cli.HeldHere(lease, taskID, identity) && lease.ExpiresAt.After(now) {
 		if lease.ExpiresAt.Sub(now) >= leaseRenewWindow {
 			return // still ours with plenty of headroom
 		}
@@ -906,7 +906,7 @@ func handlePreCommit(ctx context.Context, opts Options, dir string, l worktree.L
 		warn(opts, "fetch brief for %s: %v (commit not blocked)", taskID, err)
 		return
 	}
-	if brief.Lease == nil || brief.Lease.Worktree != identity {
+	if !cli.HeldHere(brief.Lease, taskID, identity) {
 		return // no lease of ours: benign, and not ours to take
 	}
 

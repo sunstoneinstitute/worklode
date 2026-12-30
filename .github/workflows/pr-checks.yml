@@ -56,25 +56,24 @@ jobs:
           MG_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
           MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           # The login of the GitHub App that opens the pull requests of
-          # unattended runs, such as `worklode-runs[bot]` (WL-1860). Empty
-          # means there is none.
+          # unattended runs, such as `worklode-runs[bot]` (WL-1860). It may be
+          # empty: the text of such a pull request says it too.
           AGENT_APP: ${{ vars.AGENT_RUNS_APP_LOGIN }}
         run: |
           set -euo pipefail
 
-          # Whether an unattended agent wrote this change: its App opened the
-          # pull request, or one of those in this merge-queue build. Such code
+          # Whether an unattended agent wrote this change: the pull request,
+          # or one of those in this merge-queue build, says so. Such code
           # must not run on hel01, where a job is root-equivalent and the
           # runner of the agents keeps its credentials
-          # (docs/self-hosted-runner.md). When the queue build cannot be read,
-          # the answer is yes. The `plugins` job needs hel01, so it skips
+          # (docs/self-hosted-runner.md). When GitHub does not say, the answer
+          # is yes. The `plugins` job needs hel01, so it skips
           # these changes; a person reviews them anyway (WL-REQ-1325).
           # Tested by scripts/ci-agent-change_test.sh.
           agent_change() {
-            local titles title author
-            [ -n "$AGENT_APP" ] || return 1
+            local titles title
             if [ "${GITHUB_EVENT_NAME}" != "merge_group" ]; then
-              [ "$AUTHOR" = "$AGENT_APP" ]
+              agent_pr "$PR_NUMBER"
               return
             fi
             # The queue squashes, so each commit's title ends in its PR number.
@@ -83,10 +82,21 @@ jobs:
             [ -n "$titles" ] || return 0
             while IFS= read -r title; do
               [[ "$title" =~ \(#([0-9]+)\)$ ]] || return 0
-              author=$(gh api "repos/$REPO/pulls/${BASH_REMATCH[1]}" --jq .user.login) || return 0
-              [ "$author" != "$AGENT_APP" ] || return 0
+              ! agent_pr "${BASH_REMATCH[1]}" || return 0
             done <<<"$titles"
             return 1
+          }
+
+          # Whether pull request $1 is an unattended agent's. The runner ends
+          # the text of each with `Worklode-Run: <number>`, also when it uses a
+          # person's token. A person who quotes that gets hosted runners. The
+          # App's login counts as well, should the line be missing.
+          agent_pr() {
+            local text author
+            text=$(gh api "repos/$REPO/pulls/$1" --jq '(.user.login // ""), (.body // "")') || return 0
+            author=${text%%$'\n'*}
+            [ -n "$author" ] && [ "$author" != "$AGENT_APP" ] || return 0
+            [[ "$text" == *Worklode-Run:* ]]
           }
 
           # A merge-queue build has no pull_request payload to inspect: the
