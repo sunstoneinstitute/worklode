@@ -25,9 +25,10 @@ const (
 	// it at once wastes both. The end of the run must still be near, so it gets
 	// this long or its reservation, whichever is used up first.
 	agentGrace = 30 * time.Minute
-	// mergeGrace is how long after the run's time is up a finished change may
-	// still get its checks and merge. After it the run winds down.
-	mergeGrace = 60 * time.Minute
+	// queueGrace is how long after the run's time is up a change that is in the
+	// merge queue already may still land, and one whose checks still run may
+	// show whether it is ready. No merge begins in this time.
+	queueGrace = 60 * time.Minute
 
 	deployLimit = 30 * time.Minute // for a merge to be confirmed on dev
 	stuckLimit  = 90 * time.Minute // for checks, a queue or a push that never end
@@ -102,11 +103,14 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //
 //	by the pull request:
 //	  in the merge queue                 wait
+//	  conflicts with main, time is up    park "stopped"
 //	  conflicts with main                rebase; then an agent; then park "conflict"
 //	  checks still run                   wait
+//	  a check failed, time is up         park "stopped", or "checks" when the repairs are used up
 //	  a check failed                     by Classify: repeat, hold, repair, or park "checks" or "outage"
 //	  green, needs a person              park "review"
 //	  green, the run may not merge       park "merge-off"
+//	  green, time is up                  park "stopped", ready to merge
 //	  green, paused or a deploy failed   wait
 //	  green, thrown out of the queue     queue again, rebase or repair
 //	  green                              merge
@@ -116,9 +120,12 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 // open the run ends, or asks for the next task.
 //
 // A run ends in one of two ways. When a person stops it, it is over at once.
-// When its time is up, whether or not the server has closed it already, no
-// agent starts any more, a running one gets up to 30 minutes, and a change
-// that needs only its checks gets up to 60 minutes to merge. Then it is over.
+// When its time is up, whether or not the server has closed it already,
+// nothing begins any more: no agent, no merge, no rebase, no repeat of a check.
+// What is under way may end: an agent that runs gets up to 30 minutes, and a
+// change in the merge queue or with checks still running up to 60. Then the run
+// is over. A merged change is followed to dev in any case. A person's stop
+// counts also after the time is up.
 func Decide(f Facts) []Action {
 	p := newPass(f)
 	var groups, launches [][]Action
@@ -160,9 +167,10 @@ type pass struct {
 	// stopped is whether the run ended before its time was up, over whether it
 	// did or its time and the grace after it are up.
 	stopped, over bool
-	// expired is whether the run's time is up: nothing new starts.
-	expired bool
-	paused  bool
+	// expired is whether the run's time is up, late whether nothing may begin
+	// any more: it is, or the run was stopped.
+	expired, late bool
+	paused        bool
 	// noMerge is why nothing merges in a repository now: its deploy failed.
 	noMerge map[string]string
 	// failing are the signatures of the failures each open attempt shows, red
@@ -194,7 +202,8 @@ func newPass(f Facts) *pass {
 	if !l.ExpiresAt.IsZero() && !f.Now.Before(l.ExpiresAt) {
 		p.expired = true
 	}
-	p.over = p.stopped || p.expired && !f.Now.Before(l.ExpiresAt.Add(mergeGrace))
+	p.over = p.stopped || p.expired && !f.Now.Before(l.ExpiresAt.Add(queueGrace))
+	p.late = p.stopped || p.expired
 	for _, a := range f.Attempts {
 		if a.State == model.AttemptLanded || a.State == model.AttemptParked {
 			continue
@@ -329,7 +338,8 @@ func (p *pass) attempt(a Attempt) []Action {
 	case p.noMerge[a.Repo] != "":
 		why = "the deploy of " + p.noMerge[a.Repo] + " failed, and nothing merges until it is fixed"
 	}
-	if why != "" && (pr != nil && pr.Queued || p.over && a.State == model.AttemptMerging) {
+	refused := pr != nil && pr.Dequeued && p.Now.Sub(a.UpdatedAt) >= retryMerge
+	if why != "" && (pr != nil && pr.Queued || p.over && a.State == model.AttemptMerging && !refused) {
 		// When the run is over, a merge asked for a moment ago may not show
 		// yet. The next pass parks it, or finds that it merged after all.
 		// Back to waiting, so this does not look like the queue refused it.
@@ -525,7 +535,7 @@ func (p *pass) agentEnded(a Attempt, last *model.RunAgent) []Action {
 	if lost > maxLost {
 		return park(a, model.ParkOutage, fmt.Sprintf("its agent was lost %d times", lost))
 	}
-	if last.EndedAt != nil && p.Now.Sub(*last.EndedAt) < relaunchLostWait && !p.expired {
+	if last.EndedAt != nil && p.Now.Sub(*last.EndedAt) < relaunchLostWait && !p.late {
 		return nil
 	}
 	return p.relaunch(a, model.AgentResume, "its agent was lost", interrupted)
@@ -534,8 +544,8 @@ func (p *pass) agentEnded(a Attempt, last *model.RunAgent) []Action {
 // relaunch asks for another agent, or parks the attempt when it can never get
 // one. What the run can afford at this moment is decided in start.
 func (p *pass) relaunch(a Attempt, why model.AgentPurpose, note string, check *Check) []Action {
-	if p.expired {
-		return park(a, model.ParkStopped, "the run's time is up, and it still needs an agent: "+note)
+	if p.late {
+		return park(a, model.ParkStopped, "the run ended, and it still needs an agent: "+note)
 	}
 	if p.taskMoney(a) < followUpMicros {
 		return park(a, model.ParkTaskBudget, "it used the money one task may cost, and it still needs an agent: "+note)
@@ -605,7 +615,11 @@ func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Actio
 		return p.wait(a, model.AttemptWaiting, "its pull request cannot be found on GitHub", time.Time{})
 	}
 	if pr.Queued {
-		g := p.wait(a, model.AttemptMerging, "the merge queue does not finish it", time.Time{})
+		s := model.AttemptMerging
+		if p.late {
+			s = a.State // the server lets no attempt become "merging" now
+		}
+		g := p.wait(a, s, "the merge queue does not finish it", time.Time{})
 		if len(g) == 1 && g[0].Kind == ActPark {
 			return append([]Action{one(a, ActUnqueue, g[0].Note)}, g...)
 		}
@@ -666,6 +680,9 @@ func (p *pass) conflict(a Attempt, pr *PullRequest, ended time.Time) []Action {
 		}
 		return p.relaunch(a, model.AgentRebase, "it conflicts with main", nil)
 	}
+	if p.late {
+		return park(a, model.ParkStopped, "the run ended, and it conflicts with main")
+	}
 	if p.since(hubNeeds, a.UpdatedAt) >= stuckLimit {
 		return park(a, model.ParkConflict, "GitHub says it conflicts with main, and a rebase does not help")
 	}
@@ -691,7 +708,15 @@ func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 		return park(a, model.ParkMergeOff, "it is ready, and this run may not merge")
 	case pr.HeadSHA != a.Change.SHA:
 		return p.wait(a, model.AttemptWaiting, "GitHub shows an older commit", doneAt)
-	case p.paused || p.over || p.noMerge[a.Repo] != "":
+	case p.late && a.State != model.AttemptMerging:
+		note := "it is ready to merge: its checks passed, and the run ended before it could"
+		if task := p.noMerge[a.Repo]; task != "" {
+			note += "; first the deploy of " + task + " must be fixed"
+		}
+		return park(a, model.ParkStopped, note)
+	case (p.paused || p.noMerge[a.Repo] != "") && a.State == model.AttemptMerging && pr.Dequeued && !p.late:
+		return nil // why it was thrown out is looked at when merges go on
+	case (p.paused || p.noMerge[a.Repo] != "") && !p.late:
 		return withState(a, model.AttemptWaiting)
 	}
 	if a.State != model.AttemptMerging {
@@ -704,6 +729,9 @@ func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 	case pr.Dequeued:
 		return p.thrownOut(a, pr, doneAt)
 	// It was asked for, and it neither queued nor merged.
+	case p.late:
+		// Taken back first, so that it cannot merge after it is parked.
+		return append([]Action{one(a, ActUnqueue, "the run ended before it was queued")}, withState(a, model.AttemptWaiting)...)
 	case retried && p.since(hubNeeds, first.Since) >= mergeLimit:
 		return park(a, model.ParkReview, "its checks passed and GitHub does not accept the merge")
 	case pr.Behind:

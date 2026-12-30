@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,11 +30,11 @@ type world struct {
 	tasks    []*job // not handed out yet
 	calm     time.Time
 	quiet    bool // no faults at all
-	// closes is whether the server closes the run itself when its time is up,
-	// and then refuses merges.
+	// closes is whether the server closes the run itself when its time is up.
 	closes   bool
-	counts   bool // it counts every resume as a restart
-	alike    int  // the queue fails tasks this far apart the same way
+	seen     map[string]int // what happened after the time was up
+	counts   bool           // it counts every resume as a restart
+	alike    int            // the queue fails tasks this far apart the same way
 	agents   int64
 	main     int  // commits on the default branch
 	broken   bool // the default branch fails everybody's checks
@@ -78,10 +79,10 @@ type job struct {
 
 func newWorld(t *testing.T, seed uint64, quiet bool) *world {
 	w := &world{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 7)), now: night, quiet: quiet,
-		down: map[Service]bool{}, backAt: map[Service]time.Time{}, outages: map[string]Outage{}}
+		down: map[Service]bool{}, backAt: map[Service]time.Time{}, outages: map[string]Outage{}, seen: map[string]int{}}
 	w.run = model.Run{ID: 1, State: model.RunActive, Limits: model.RunLimits{
 		MaxAgents: 1 + w.rng.IntN(4), BudgetMicros: int64(10+w.rng.IntN(60)) * usd, TaskMicros: 4 * usd,
-		ExpiresAt: w.now.Add(time.Duration(3+w.rng.IntN(5)) * time.Hour), MaxRestarts: w.rng.IntN(4), MaxRepairs: w.rng.IntN(4),
+		ExpiresAt: w.now.Add(time.Duration(60+w.rng.IntN(420)) * time.Minute), MaxRestarts: w.rng.IntN(4), MaxRepairs: w.rng.IntN(4),
 		MayMerge: w.rng.IntN(5) > 0}}
 	w.closes = w.rng.IntN(2) == 0
 	w.counts = w.rng.IntN(2) == 0
@@ -184,13 +185,22 @@ func (w *world) turn(d time.Duration) {
 		w.noNet = !w.noNet
 		w.say("no network: %v", w.noNet)
 	}
-	if w.run.State != model.RunEnded && !w.quiet {
-		// A person's word matters most while the merge queue works.
+	if w.stopAt.IsZero() && !w.quiet {
+		// A person's word and the end of the time matter most while the merge
+		// queue works.
 		queued := slices.ContainsFunc(w.attempts, (*job).queued)
+		late := w.late()
 		switch {
-		case w.chance(3000) || queued && w.chance(60):
+		case w.chance(3000) || queued && w.chance(60) || late && w.chance(100):
+			if late {
+				w.seen["stopped"]++
+			}
 			w.run.State, w.run.EndReason, w.stopAt = model.RunEnded, model.RunEndStopped, w.now
 			w.say("a person stops the run")
+		case w.run.State == model.RunEnded:
+		case queued && !late && w.chance(40):
+			w.run.Limits.ExpiresAt = w.now
+			w.say("the time is up")
 		case w.chance(900) || queued && w.chance(30):
 			w.run.State = map[model.RunState]model.RunState{model.RunActive: model.RunPaused, model.RunPaused: model.RunActive}[w.run.State]
 			w.say("a person sets the run %s", w.run.State)
@@ -310,6 +320,9 @@ func (w *world) land(j *job, by string) {
 	j.merges++
 	j.PR.Open, j.PR.Queued, j.PR.Merged, j.PR.MergeSHA, j.PR.UpdatedAt = false, false, true, fmt.Sprint("m", w.main), w.now
 	j.Deploy, j.deployAt = DeployPending, w.now.Add(3*time.Minute)
+	if w.late() {
+		w.seen["landed"]++
+	}
 	w.say("%s: %s merges it", j.Task, by)
 	if j.merges > 1 {
 		w.failf("%s merged twice", j.Task)
@@ -420,7 +433,10 @@ func (w *world) startAgent(j *job, why model.AgentPurpose) {
 func (w *world) do(f Facts, act Action) bool {
 	w.say("  -> %d %s %s", act.AttemptID, short(act), act.Note)
 	l := w.run.Limits
-	late := !w.now.Before(l.ExpiresAt)
+	late := w.late()
+	if begins(act) && (late || !w.stopAt.IsZero()) {
+		w.failf("%s after the end of the run", short(act))
+	}
 	if w.down[ServiceWorklode] && act.Kind != ActUnqueue && act.Kind != ActKill {
 		w.failf("%s while Worklode is down", short(act))
 	}
@@ -552,7 +568,7 @@ func (w *world) do(f Facts, act Action) bool {
 			j.PR.Queued = false
 		}
 	case ActState:
-		if act.State == model.AttemptMerging && j.State != act.State && w.run.State != model.RunActive {
+		if act.State == model.AttemptMerging && j.State != act.State && (w.run.State != model.RunActive || late) {
 			w.say("     refused")
 			return false
 		}
@@ -574,6 +590,11 @@ func (w *world) do(f Facts, act Action) bool {
 			w.failf("%s: parked as crashed, and no agent of it died", j.Task)
 		case act.Note == "":
 			w.failf("%s: parked without a word", j.Task)
+		case act.Park == model.ParkStopped && j.ready() != strings.Contains(act.Note, "ready to merge"):
+			w.failf("%s: parked with a wrong word, ready is %v", j.Task, j.ready())
+		}
+		if j.ready() && late {
+			w.seen["parked ready"]++
 		}
 		j.State, j.ParkReason, j.EndedAt, j.UpdatedAt = model.AttemptParked, act.Park, ptr(w.now), w.now
 	}
@@ -618,6 +639,16 @@ func (w *world) next() {
 	w.startAgent(j, model.AgentBuild)
 }
 
+// late is whether the run's time is up.
+func (w *world) late() bool { return !w.now.Before(w.run.Limits.ExpiresAt) }
+
+// ready is whether only the merge is missing.
+func (j *job) ready() bool {
+	pr := j.PR
+	return pr != nil && pr.Open && pr.ChecksDone && !pr.Dequeued && !pr.Conflicting && pr.HeadSHA == j.Change.SHA &&
+		!slices.ContainsFunc(pr.Checks, func(c Check) bool { return !c.FromQueue && c.Conclusion != "success" })
+}
+
 func (j *job) queued() bool { return j.open() && j.PR != nil && j.PR.Queued }
 
 // quietQueue is whether the merge queue must be empty after a pass: the run
@@ -659,6 +690,13 @@ func (w *world) night() {
 		if i := slices.IndexFunc(w.attempts, (*job).queued); i >= 0 && len(lost) == 0 && w.quietQueue() {
 			w.failf("%s: left in the merge queue of a halted run", w.attempts[i].Task)
 		}
+		if w.late() && len(lost) == 0 && !w.down[ServiceGitHub] && !w.down[ServiceWorklode] {
+			for _, j := range w.attempts {
+				if j.open() && j.ready() && !j.PR.Queued && j.State == model.AttemptWaiting && j.UpdatedAt.Before(w.now) && j.launch() == nil && !j.Sandbox.Alive {
+					w.failf("%s: ready to merge after the end, and not parked at once", j.Task)
+				}
+			}
+		}
 
 		// What was carried out is not asked for again.
 		if !w.now.Before(w.calm) && len(lost) == 0 && len(done) > 0 {
@@ -684,19 +722,30 @@ func (w *world) night() {
 	}
 }
 
-var nights = flag.Uint64("nights", 15, "how many random nights TestRandomNights plays")
+var (
+	nights     = flag.Uint64("nights", 15, "how many random nights TestRandomNights plays")
+	firstNight = flag.Uint64("first-night", 0, "the seed of the first of them")
+)
 
 func TestRandomNights(t *testing.T) {
 	n := *nights
 	ends := map[string]int{}
-	for seed := range n {
-		w := newWorld(t, seed, false)
+	for i := range n {
+		w := newWorld(t, *firstNight+i, false)
 		w.night()
 		for _, j := range w.attempts {
 			ends[string(j.State)+" "+string(j.ParkReason)]++
 		}
+		for k, v := range w.seen {
+			ends["late: "+k] += v
+		}
 	}
 	t.Log(ends)
+	for _, what := range []string{"landed", "stopped", "parked ready"} {
+		if n >= 100 && ends["late: "+what] == 0 {
+			t.Errorf("no night had a change or run %s after its time was up, so they do not test it", what)
+		}
+	}
 	for _, why := range []model.ParkReason{model.ParkReview, model.ParkMergeOff, model.ParkChecks, model.ParkConflict, model.ParkCrashed,
 		model.ParkTaskBudget, model.ParkBlocked, model.ParkClosed, model.ParkTaken, model.ParkDeploy, model.ParkStopped, model.ParkNoChange, model.ParkOutage} {
 		if n >= 1000 && ends["parked "+string(why)] == 0 {
