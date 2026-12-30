@@ -499,15 +499,6 @@ func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action strin
 // trailing "pr-<digits>-<hex>" segment instead of splitting on "/".
 var mergeGroupHeadRef = regexp.MustCompile(`/pr-(\d+)-[0-9a-f]+$`)
 
-// applyMergeGroup sets or clears github_pull_requests.queued_at for the PR named in
-// the merge_group's head_ref (WL-REQ-1340): checks_requested marks the PR
-// queued as of now, destroyed clears it. The queue entry itself is recorded for
-// the merge status its commit needs (WL-REQ-1901). action is caller-guaranteed to be
-// one of those two (applyFunc filters). A head_ref that does not match the
-// expected shape names no PR to update; that is logged and treated as a
-// no-op, not a delivery failure — a correlation must never fail the
-// delivery. The task the PR carries is recorded on the event, as
-// applyPullRequest does.
 // landingDropped is why GitHub no longer lands a pull request after action, "" when
 // it does. says is false for an action that is not about that. A pull request that
 // leaves the merge queue because it merged was not dropped.
@@ -523,6 +514,15 @@ func landingDropped(action, reason string) (dropped string, says bool) {
 	return "", false
 }
 
+// applyMergeGroup sets or clears github_pull_requests.queued_at for the PR named in
+// the merge_group's head_ref (WL-REQ-1340): checks_requested marks the PR
+// queued as of now, destroyed clears it. The queue entry itself is recorded for
+// the merge status its commit needs (WL-REQ-1901). action is caller-guaranteed to be
+// one of those two (applyFunc filters). A head_ref that does not match the
+// expected shape names no PR to update; that is logged and treated as a
+// no-op, not a delivery failure — a correlation must never fail the
+// delivery. The task the PR carries is recorded on the event, as
+// applyPullRequest does.
 func (a *applier) applyMergeGroup(tx *sql.Tx, eventID int64, repo, action string, body []byte) error {
 	var p struct {
 		MergeGroup struct {
