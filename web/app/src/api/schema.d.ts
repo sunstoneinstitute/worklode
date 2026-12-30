@@ -12073,6 +12073,7 @@ export interface components {
             cost?: components["schemas"]["CostReport"];
             field_access?: components["schemas"]["FieldAccess"];
             focus?: string[] | null;
+            has_specs?: boolean;
             horizon?: string;
             id?: string;
             key?: string;

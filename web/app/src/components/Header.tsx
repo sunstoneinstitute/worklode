@@ -1,19 +1,16 @@
-import { Link } from "@tanstack/react-router"
+import { Link, useRouterState } from "@tanstack/react-router"
 import { useMe } from "@/api/queries"
 import worklodeMark from "@/assets/brand/worklode-mark.svg"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { initials } from "@/lib/initials"
 import { ColorModeToggle } from "@/components/ColorModeToggle"
 import { CloseIcon, MenuIcon, NotificationsIcon } from "@/components/icons"
-
-const NAV_ITEMS = [
-  { label: "Ideas", to: "/ideas" },
-  { label: "Projects", to: "/projects" },
-  { label: "Tasks", to: "/tasks" },
-] as const
+import { AppLink } from "@/components/view/app-link"
+import { GLOBAL_NAV_ITEMS, isCurrent } from "@/lib/project-nav"
 
 export function Header({ menuOpen, onToggleMenu }: { menuOpen: boolean; onToggleMenu: () => void }) {
   const me = useMe()
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
   return (
     <header
       data-header
@@ -32,12 +29,17 @@ export function Header({ menuOpen, onToggleMenu }: { menuOpen: boolean; onToggle
         </span>
       </Link>
 
-      <nav className="hidden items-center gap-13.5 text-15 font-medium text-text-primary lg:flex">
-        {NAV_ITEMS.map((item) => (
+      <nav aria-label="Primary" className="hidden items-center gap-8 xl:gap-13.5 text-15 font-medium text-text-primary lg:flex">
+        {GLOBAL_NAV_ITEMS.map((item) => (
           // Primary is dark navy in dark mode — highlight reads there instead
-          <Link key={item.label} to={item.to} className="hover:text-primary dark:hover:text-highlight">
+          <AppLink
+            key={item.label}
+            href={item.path}
+            aria-current={isCurrent(pathname, item.path) ? "page" : undefined}
+            className="no-underline aria-[current=page]:underline"
+          >
             {item.label}
-          </Link>
+          </AppLink>
         ))}
       </nav>
 

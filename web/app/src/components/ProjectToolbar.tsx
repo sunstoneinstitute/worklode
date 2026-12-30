@@ -1,6 +1,9 @@
-import { Link } from "@tanstack/react-router"
+import { Link, useRouterState } from "@tanstack/react-router"
 import { FolderCurve } from "@/components/FolderCurve"
-import { PROJECT_NAV_ITEMS, PROJECT_NAV_SETTINGS } from "@/lib/project-nav"
+import { MoreIcon } from "@/components/icons"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { AppLink } from "@/components/view/app-link"
+import { isCurrent, projectNavItems } from "@/lib/project-nav"
 
 // 20px (Header's own px-5) + 43px (Header's lg icon width, w-10.75) + 10px
 // (Header's icon-to-text gap-2.5) — the exact left edge of "Worklode" in
@@ -8,13 +11,27 @@ import { PROJECT_NAV_ITEMS, PROJECT_NAV_SETTINGS } from "@/lib/project-nav"
 // this alignment specifically, not the page's general 70px margin).
 const TEXT_INSET = "73px"
 
+// The current page is underlined, so it does not rest on colour alone
+const BAR_ITEM =
+  "flex items-center gap-2 border-b-2 border-transparent py-1 text-xs leading-none font-medium whitespace-nowrap text-text-light no-underline hover:text-text-light hover:border-text-light/50 dark:hover:text-text-light aria-[current=page]:border-text-light"
+
 export function ProjectToolbar({
   projectId,
   projectName = "Project Name",
+  hasSpecs = false,
 }: {
   projectId: string
   projectName?: string
+  /** Whether the project has a Progress page */
+  hasSpecs?: boolean
 }) {
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const base = `/projects/${projectId}`
+  const items = projectNavItems(hasSpecs)
+  const bar = items.filter((item) => "bar" in item)
+  const more = items.filter((item) => !("bar" in item))
+  // On a page that lives under More, the button names it
+  const current = more.find((item) => isCurrent(pathname, base + item.path))
   return (
     <div
       data-secondary-toolbar
@@ -54,31 +71,39 @@ export function ProjectToolbar({
         breadcrumb, that doesn't actually fit until well past lg (see
         AGENTS.md) — so lg gets the icon-only tier instead of overlapping.
       */}
-      <nav className="hidden shrink-0 items-center gap-6 lg:flex xl:gap-16.25">
-        {PROJECT_NAV_ITEMS.map((item) => {
-          const { label, Icon } = item
-          const className = "flex items-center gap-2 text-xs leading-none font-medium whitespace-nowrap text-text-light"
-          const body = (
-            <>
-              <Icon size={24} />
-              <span className="hidden xl:inline">{label}</span>
-            </>
-          )
-          // A ported page gets a typed <Link>; the rest are plain links the
-          // templ cockpit serves (WL-REQ-1801)
-          return item.spa ? (
-            <Link key={label} to={item.to} params={{ projectId }} aria-label={label} className={className}>
-              {body}
-            </Link>
-          ) : (
-            <a key={label} href={`/projects/${projectId}${item.path}`} aria-label={label} className={className}>
-              {body}
-            </a>
-          )
-        })}
-        <button type="button" aria-label={PROJECT_NAV_SETTINGS.label} className="text-text-light">
-          <PROJECT_NAV_SETTINGS.Icon size={24} />
-        </button>
+      <nav aria-label="Project" className="hidden shrink-0 items-center gap-6 lg:flex 2xl:gap-10">
+        {bar.map(({ label, Icon, path }) => (
+          <AppLink
+            key={label}
+            href={base + path}
+            aria-label={label}
+            aria-current={isCurrent(pathname, base + path) ? "page" : undefined}
+            className={BAR_ITEM}
+          >
+            <Icon size={24} />
+            <span className="hidden xl:inline">{label}</span>
+          </AppLink>
+        ))}
+        <DropdownMenu>
+          <DropdownMenuTrigger aria-label="More project pages" className={`${BAR_ITEM} cursor-pointer`}>
+            <MoreIcon size={24} />
+            <span className="hidden xl:inline">{current?.label ?? "More"}</span>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            {more.map(({ label, Icon, path }) => (
+              <DropdownMenuItem key={label} asChild>
+                <AppLink
+                  href={base + path}
+                  aria-current={isCurrent(pathname, base + path) ? "page" : undefined}
+                  className="gap-2.5 no-underline aria-[current=page]:font-medium"
+                >
+                  <Icon size={20} />
+                  {label}
+                </AppLink>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </nav>
     </div>
   )
