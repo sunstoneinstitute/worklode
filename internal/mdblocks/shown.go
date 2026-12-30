@@ -1,0 +1,336 @@
+package mdblocks
+
+import (
+	"encoding/json"
+	"html"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/yuin/goldmark-emoji/definition"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// shown is what a block shows a reader, in the one form in which a block a
+// person edited equals the block its stored Markdown reads as. It is made from
+// blocks alone and knows nothing of how the writer spells them.
+//
+// These differences are not text, or WL-REQ-1871 reads them from the text
+// itself, so they are gone here: an empty paragraph; spaces and tabs at the
+// ends of a block's text and beside a line break; line breaks at its end; a
+// style on whitespace at the edge of a styled stretch; an entity or an emoji
+// shortcode in place of its character; a heading's `{#id}` in place of its
+// anchor. A callout's or a list item's own line and its first paragraph are
+// one place in Markdown.
+type shown struct {
+	kind string
+	prop string // the type's own property, such as a heading's level
+	num  int    // a numbered item's number, as displayed
+	text []glyph
+	rows [][][]glyph
+	kids []shown
+	at   *place
+}
+
+// place is where a block is in the blocks a person edited.
+type place struct {
+	block *model.EditorBlock
+	path  []int
+}
+
+// glyph is one character as shown.
+type glyph struct {
+	r                          rune // 0 for a link with no text
+	bold, italic, strike, code bool
+	href                       string
+	self                       bool // the link is only its own URL
+	link                       int  // which link of the text it is in, 0 for none; not compared
+}
+
+// like reports whether a person who typed g finds it unchanged in back. A URL
+// typed as text comes back as a link to itself.
+func (g glyph) like(back glyph) bool {
+	if g.href == "" && back.self {
+		back.href = ""
+	}
+	g.link, back.link, g.self, back.self = 0, 0, false, false
+	return g == back
+}
+
+func likeText(a, b []glyph) bool { return slices.EqualFunc(a, b, glyph.like) }
+
+// show is blocks as shown. With attrs, a heading's `{#id}` is its anchor. from,
+// when set, is the path of the blocks' parent, and each block keeps its place.
+func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
+	var out []shown
+	num := 0
+	for i := range blocks {
+		b := &blocks[i]
+		s := shown{kind: b.Type}
+		if from != nil {
+			s.at = &place{b, append(slices.Clip(from), i)}
+		}
+		if b.Type != "codeBlock" {
+			s.text = glyphs(b.Content)
+		}
+		s.kids = show(b.Children, attrs, pathOf(s.at))
+		own := shown{kind: "paragraph", text: s.text, at: s.at}
+		var p struct {
+			Level                                          int
+			Anchor, Language, Kind, Caption, URL, Markdown string
+			Checked                                        bool
+			Start                                          *int
+		}
+		_ = json.Unmarshal(b.Props, &p)
+		switch b.Type {
+		case "paragraph":
+			if len(s.text) == 0 && len(s.kids) == 0 {
+				continue
+			}
+		case "heading":
+			s.prop = strings.Repeat("#", max(p.Level, 1))
+			if p.Anchor != "" {
+				s.text = trim(append(append(s.text, glyph{r: ' '}), glyphs([]model.InlineContent{{Type: "text", Text: "{#" + p.Anchor + "}"}})...))
+			}
+		case "bulletListItem", "numberedListItem":
+			if len(s.text) == 0 && len(s.kids) > 0 && s.kids[0].kind == "paragraph" && len(s.kids[0].kids) == 0 {
+				s.text, s.kids = s.kids[0].text, s.kids[1:]
+			}
+		case "checkListItem":
+			s.prop = map[bool]string{true: "x", false: " "}[p.Checked]
+		case "codeBlock":
+			s.prop = codeLang(strings.TrimSpace(p.Language))
+			for _, r := range b.Content {
+				for _, c := range r.Text {
+					s.text = append(s.text, glyph{r: c})
+				}
+			}
+		case "callout":
+			if s.prop = p.Kind; p.Kind == "" {
+				s.prop = "note"
+			}
+			if len(s.text) > 0 {
+				s.kids = append([]shown{own}, s.kids...)
+			}
+			s.text = nil
+		case "image":
+			s.prop = hrefShown(p.URL)
+			s.text = glyphs([]model.InlineContent{{Type: "text", Text: p.Caption}})
+		case "table":
+			s.rows = showRows(b.TableContent)
+		case "source":
+			s.prop = strings.TrimRight(p.Markdown, " \t\r\n")
+		}
+		if b.Type == "numberedListItem" {
+			switch {
+			case len(out) > 0 && out[len(out)-1].kind == "numberedListItem":
+				num++
+			case p.Start != nil && *p.Start > 0:
+				num = *p.Start
+			default:
+				num = 1
+			}
+			s.num = num
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func pathOf(p *place) []int {
+	if p == nil {
+		return nil
+	}
+	return p.path
+}
+
+// showRows is a table's cells, short rows filled up with empty ones.
+func showRows(tc *model.TableContent) [][][]glyph {
+	if tc == nil {
+		return nil
+	}
+	width := 0
+	for _, r := range tc.Rows {
+		width = max(width, len(r.Cells))
+	}
+	rows := make([][][]glyph, len(tc.Rows))
+	for i, r := range tc.Rows {
+		rows[i] = make([][]glyph, width)
+		for j, c := range r.Cells {
+			rows[i][j] = glyphs(c.Content)
+		}
+	}
+	return rows
+}
+
+// glyphs is the text of runs as shown.
+func glyphs(runs []model.InlineContent) []glyph {
+	var out []glyph
+	links := 0
+	var add func(runs []model.InlineContent, href string, link int)
+	add = func(runs []model.InlineContent, href string, link int) {
+		for i := 0; i < len(runs); {
+			r := runs[i]
+			i++
+			if r.Type == "link" {
+				links++
+				from := len(out)
+				add(r.Content, hrefShown(r.Href), links)
+				if len(out) == from {
+					out = append(out, glyph{href: "\x00" + r.Href, link: links}) // "\x00": even with no URL it is a link
+				}
+				t := textOf(out[from:])
+				if h := out[from].href; h == t || h == "mailto:"+t || h == "http://"+t {
+					for j := range out[from:] {
+						out[from+j].self = true
+					}
+				}
+				continue
+			}
+			g := glyph{bold: r.Styles["bold"], italic: r.Styles["italic"], strike: r.Styles["strike"], code: r.Styles["code"], href: href, link: link}
+			var joined strings.Builder
+			joined.WriteString(r.Text)
+			for ; i < len(runs) && runs[i].Type != "link" && sameStyles(runs[i].Styles, r.Styles); i++ {
+				joined.WriteString(runs[i].Text)
+			}
+			text := joined.String()
+			if !g.code {
+				text = readText(text)
+			}
+			for _, c := range text {
+				g.r = c
+				if out = append(out, g); c == '\n' {
+					out[len(out)-1].code = false // a line break ends a code span
+				}
+			}
+		}
+	}
+	add(runs, "", 0)
+	return settle(trim(out))
+}
+
+func sameStyles(a, b map[string]bool) bool {
+	for _, s := range []string{"bold", "italic", "strike", "code"} {
+		if a[s] != b[s] {
+			return false
+		}
+	}
+	return true
+}
+
+func textOf(gs []glyph) string {
+	var b strings.Builder
+	for _, g := range gs {
+		if g.r != 0 {
+			b.WriteRune(g.r)
+		}
+	}
+	return b.String()
+}
+
+// hrefShown is a link target with the characters that no URL holds as they are
+// in their percent-encoded form, which every reader takes for the same target.
+func hrefShown(u string) string {
+	return strings.NewReplacer("<", "%3C", ">", "%3E", "|", "%7C", `\`, "%5C", "\n", "%0A", "\r", "%0D", "\t", "%09").Replace(u)
+}
+
+var entity = regexp.MustCompile(`^&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]*);`)
+
+var emojis = definition.Github()
+
+// readText is t with the entities and emoji shortcodes in it as their characters.
+func readText(t string) string {
+	if !strings.ContainsAny(t, "&:") {
+		return t
+	}
+	var b strings.Builder
+	for i := 0; i < len(t); i++ {
+		switch t[i] {
+		case '&':
+			if m := entity.FindString(t[i:]); m != "" {
+				b.WriteString(html.UnescapeString(m))
+				i += len(m) - 1
+				continue
+			}
+		case ':':
+			if n := strings.IndexByte(t[i+1:], ':'); n > 0 && n < 64 {
+				if e, ok := emojis.Get(t[i+1 : i+1+n]); ok {
+					b.WriteString(string(e.Unicode))
+					i += n + 1
+					continue
+				}
+			}
+		}
+		b.WriteByte(t[i])
+	}
+	return b.String()
+}
+
+func isBlank(g glyph) bool { return !g.code && (g.r == ' ' || g.r == '\t') }
+
+// trim drops the spaces and tabs at the ends of a text and beside its line
+// breaks, and the line breaks at its end.
+func trim(gs []glyph) []glyph {
+	out := gs[:0:0]
+	for i, g := range gs {
+		if isBlank(g) {
+			if len(out) == 0 || out[len(out)-1].r == '\n' {
+				continue
+			}
+			j := i
+			for j < len(gs) && isBlank(gs[j]) {
+				j++
+			}
+			if j == len(gs) || gs[j].r == '\n' {
+				continue
+			}
+		}
+		out = append(out, g)
+	}
+	for len(out) > 0 && out[len(out)-1].r == '\n' {
+		out = out[:len(out)-1]
+	}
+	return out
+}
+
+// settle takes from whitespace what cannot be seen on it: a link from a line
+// break at the link's edge, and a style unless it runs from the character
+// before, over all the whitespace, to the one after, with no link between.
+func settle(gs []glyph) []glyph {
+	for i, j := 0, 0; i < len(gs); i = j {
+		for j = i + 1; j < len(gs) && gs[j].link == gs[i].link; j++ {
+		}
+		if gs[i].link == 0 {
+			continue
+		}
+		for k := i; k < j && gs[k].r == '\n'; k++ {
+			gs[k].href, gs[k].link, gs[k].self = "", 0, false
+		}
+		for k := j - 1; k >= i && gs[k].r == '\n'; k-- {
+			gs[k].href, gs[k].link, gs[k].self = "", 0, false
+		}
+	}
+	space := func(g glyph) bool { return !g.code && g.r != 0 && unicode.IsSpace(g.r) }
+	for i, j := 0, 0; i < len(gs); i = j {
+		j = i + 1
+		if !space(gs[i]) {
+			continue
+		}
+		s := gs[i]
+		for ; j < len(gs) && space(gs[j]) && gs[j].link == gs[i].link; j++ {
+			s.bold, s.italic, s.strike = s.bold && gs[j].bold, s.italic && gs[j].italic, s.strike && gs[j].strike
+		}
+		if i == 0 || j == len(gs) || gs[i-1].link != gs[i].link || gs[j].link != gs[i].link {
+			s.bold, s.italic, s.strike = false, false, false
+		} else {
+			l, r := gs[i-1], gs[j]
+			s.bold, s.italic, s.strike = s.bold && l.bold && r.bold, s.italic && l.italic && r.italic, s.strike && l.strike && r.strike
+		}
+		for k := i; k < j; k++ {
+			gs[k].bold, gs[k].italic, gs[k].strike = s.bold, s.italic, s.strike
+		}
+	}
+	return gs
+}

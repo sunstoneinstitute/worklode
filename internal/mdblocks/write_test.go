@@ -197,7 +197,7 @@ func itoa(i int) string { b, _ := json.Marshal(i); return string(b) }
 
 // TestTableCellBreaks checks a hard break in a table cell is written as <br>
 // and read back as one (WL-REQ-1871): the cell's runs survive a round trip,
-// a break next to emphasis too, and a break in a code span stays a space.
+// a break next to emphasis too, and a break in a code span splits it.
 func TestTableCellBreaks(t *testing.T) {
 	cases := []struct{ name, md, want string }{
 		{"breaks", "| a |\n|---|\n| feature<br>bug<br>chore |\n", ""},
@@ -234,12 +234,12 @@ func TestTableCellBreaks(t *testing.T) {
 		t.Errorf("offset after <br> = %d, want %d", cell[1].Offset, want)
 	}
 
-	// A break written by the editor, with code on the next line, stays a space in the code.
+	// A break written by the editor in code ends the code span and opens another.
 	out, _ := mdblocks.Write([]model.EditorBlock{{Type: "table", TableContent: &model.TableContent{Type: "tableContent", Rows: []model.TableRow{
 		{Cells: []model.TableCell{{Content: []model.InlineContent{{Type: "text", Text: "h"}}}}},
 		{Cells: []model.TableCell{{Content: []model.InlineContent{{Type: "text", Text: "a\nb"}, {Type: "text", Text: "c\nd", Styles: map[string]bool{"code": true}}}}}},
 	}}}})
-	if want := "| h |\n|---|\n| a<br>b`c d` |\n"; string(out) != want {
+	if want := "| h |\n|---|\n| a<br>b`c`<br>`d` |\n"; string(out) != want {
 		t.Errorf("got %q, want %q", out, want)
 	}
 }

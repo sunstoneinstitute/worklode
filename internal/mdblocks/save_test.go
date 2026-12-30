@@ -1,0 +1,178 @@
+package mdblocks_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sunstoneinstitute/worklode/internal/mdblocks"
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+func run(text string, styles ...string) model.InlineContent {
+	r := model.InlineContent{Type: "text", Text: text}
+	for _, s := range styles {
+		if r.Styles == nil {
+			r.Styles = map[string]bool{}
+		}
+		r.Styles[s] = true
+	}
+	return r
+}
+
+func linkTo(href string, content ...model.InlineContent) model.InlineContent {
+	return model.InlineContent{Type: "link", Href: href, Content: content}
+}
+
+func block(typ, props string, content ...model.InlineContent) model.EditorBlock {
+	b := model.EditorBlock{Type: typ, Content: content}
+	if props != "" {
+		b.Props = json.RawMessage(props)
+	}
+	return b
+}
+
+func under(b model.EditorBlock, children ...model.EditorBlock) model.EditorBlock {
+	b.Children = children
+	return b
+}
+
+// TestSaveSpelling: the Markdown a person's blocks are stored as.
+func TestSaveSpelling(t *testing.T) {
+	para := func(content ...model.InlineContent) []model.EditorBlock {
+		return []model.EditorBlock{block("paragraph", "", content...)}
+	}
+	for _, tc := range []struct {
+		name   string
+		blocks []model.EditorBlock
+		want   string
+	}{
+		// The rows of WL-1826.
+		{"bold ends in a break", para(run("x\n", "bold"), run("b")), "**x**\\\nb\n"},
+		{"code ends in a break", para(run("x\n", "code"), run("b")), "`x`\\\nb\n"},
+		{"link ends in a break", para(linkTo("u", run("x\n")), run("b")), "[x](u)\\\nb\n"},
+		{"bold ends in a space", para(run("b ", "bold"), run("s")), "**b** s\n"},
+		{"bold ends in a bracket", para(run("(b)", "bold"), run("s")), "**(b)**&#0115;\n"},
+		{"bold code by a letter", para(run("Task", "bold", "code"), run("s")), "**`Task`**&#0115;\n"},
+
+		{"bold opens in a space", para(run("a"), run(" b", "bold")), "a **b**\n"},
+		{"code across a break", para(run("a\nb", "code")), "`a`\\\n`b`\n"},
+		{"spaces in code", para(run(" a ", "code")), "`  a  `\n"},
+		{"adjacent links", para(linkTo("u", run("a")), linkTo("v", run("b"))), "[a](u)[b](v)\n"},
+		{"callout's own line", []model.EditorBlock{under(block("callout", `{"kind":"tip"}`, run("a")), block("paragraph", "", run("b")))}, "::: {.callout-tip}\na\n\nb\n:::\n"},
+		{"empty callout", []model.EditorBlock{block("callout", `{"kind":"tip"}`)}, "::: {.callout-tip}\n:::\n"},
+		{"code ends in a blank line", []model.EditorBlock{block("codeBlock", `{"language":"go"}`, run("a\n"))}, "```go\na\n\n```\n"},
+		{"empty code", []model.EditorBlock{block("codeBlock", `{"language":""}`)}, "```\n```\n"},
+		{"empty paragraphs go", []model.EditorBlock{block("paragraph", ""), block("paragraph", "", run("a")), block("paragraph", "", run(" "))}, "a\n"},
+		{"nothing", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := mdblocks.Save("task", tc.blocks)
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("got %q, %v, want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestSaveRefusals: what Markdown cannot hold is refused by name and place.
+func TestSaveRefusals(t *testing.T) {
+	para := block("paragraph", "", run("some text"))
+	table := func(headerRows, headerCols int, props string) model.EditorBlock {
+		b := model.EditorBlock{Type: "table"}
+		b.TableContent = &model.TableContent{Type: "tableContent", HeaderRows: &headerRows, HeaderCols: &headerCols,
+			Rows: []model.TableRow{{Cells: []model.TableCell{{Type: "tableCell", Props: json.RawMessage(props), Content: []model.InlineContent{run("x")}}}}}}
+		return b
+	}
+	source := func(md string) model.EditorBlock {
+		js, _ := json.Marshal(map[string]string{"markdown": md})
+		return block("source", string(js))
+	}
+	deep := para
+	for range model.MaxBlockNesting + 1 {
+		deep = under(block("callout", ""), deep)
+	}
+	for _, tc := range []struct {
+		name   string
+		reason string
+		path   []int
+		blocks []model.EditorBlock
+	}{
+		{"Tab on a paragraph (WL-1835)", "nested", []int{0, 0}, []model.EditorBlock{under(para, para)}},
+		{"under a heading", "nested", []int{1, 0}, []model.EditorBlock{para, under(block("heading", `{"level":2}`, run("h")), para)}},
+		{"under a quote in an item", "nested", []int{0, 0, 0}, []model.EditorBlock{under(block("bulletListItem", "", run("i")), under(block("quote", "", run("q")), para))}},
+		{"unknown type", "unknown_block", []int{0}, []model.EditorBlock{block("video", "")}},
+		{"too deep", "too_deep", nil, []model.EditorBlock{deep}},
+		{"underline", "style", []int{0}, []model.EditorBlock{block("paragraph", "", run("u", "underline"))}},
+		{"colour of a block", "format", []int{0}, []model.EditorBlock{block("paragraph", `{"textColor":"red"}`, run("u"))}},
+		{"alignment", "format", []int{0}, []model.EditorBlock{block("paragraph", `{"textAlignment":"center"}`, run("u"))}},
+		{"merged cells", "table", []int{0}, []model.EditorBlock{table(1, 0, `{"colspan":2}`)}},
+		{"two header rows", "table", []int{0}, []model.EditorBlock{table(2, 0, `{}`)}},
+		{"header column", "table", []int{0}, []model.EditorBlock{table(1, 1, `{}`)}},
+		{"break in a heading", "heading_break", []int{0}, []model.EditorBlock{block("heading", `{"level":1}`, run("a\nb"))}},
+		{"anchor in a task", "anchor", []int{0}, []model.EditorBlock{block("heading", `{"level":1,"anchor":"x"}`, run("a"))}},
+		{"language", "code_language", []int{0}, []model.EditorBlock{block("codeBlock", "{\"language\":\"a`b\"}", run("a"))}},
+		{"NUL", "character", []int{0}, []model.EditorBlock{block("paragraph", "", run("a\x00b"))}},
+		{"open fence in source", "source", []int{1}, []model.EditorBlock{para, source("```\nx"), para}},
+		{"open comment in source", "source", []int{1}, []model.EditorBlock{para, source("<!-- x"), para}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			md, err := mdblocks.Save("task", tc.blocks)
+			var refused *model.BlockRefusal
+			if !errors.As(err, &refused) {
+				t.Fatalf("got %q, %v, want a refusal", md, err)
+			}
+			if md != nil || refused.Reason != tc.reason || tc.path != nil && !slices.Equal(refused.Path, tc.path) || refused.Message == "" {
+				t.Errorf("got %+v, %q", refused, md)
+			}
+			if !slices.Contains(model.RefusalReasons, refused.Reason) {
+				t.Errorf("reason %q is not one of RefusalReasons", refused.Reason)
+			}
+			if len([]rune(refused.Excerpt)) > 41 {
+				t.Errorf("long excerpt %q", refused.Excerpt)
+			}
+		})
+	}
+}
+
+// TestSaveStoredBodies: a stored body that is opened and saved is stored as it
+// was, and is never refused.
+func TestSaveStoredBodies(t *testing.T) {
+	t.Parallel()
+	files, _ := filepath.Glob("testdata/corpus/*.md")
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored := mdblocks.Normalize(src)
+		blocks, err := mdblocks.Parse(stored, mdblocks.Subject("doc"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := mdblocks.Save("doc", blocks); err != nil || !bytes.Equal(got, stored) {
+			t.Errorf("%s: %v", filepath.Base(f), err)
+			var refused *model.BlockRefusal
+			if errors.As(err, &refused) {
+				t.Logf("%+v", refused)
+			} else {
+				t.Log(diffLine(string(got), string(stored)))
+			}
+		}
+	}
+}
+
+func diffLine(a, b string) string {
+	as, bs := strings.Split(a, "\n"), strings.Split(b, "\n")
+	for i := range min(len(as), len(bs)) {
+		if as[i] != bs[i] {
+			return as[i] + "\n" + bs[i]
+		}
+	}
+	return "one is longer"
+}

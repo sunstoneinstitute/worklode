@@ -3,9 +3,11 @@ package mdblocks
 import (
 	"encoding/json"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
-	"unicode"
+
+	"github.com/yuin/goldmark/util"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -16,104 +18,142 @@ import (
 // is, parses that back, and escapes the text only when it reads differently,
 // so text that needs no escape is never given one.
 
-// writeText is runs as the text of a block that opens with lead ("" for a
-// paragraph).
-func writeText(runs []model.InlineContent, lead string) string {
-	indent := strings.Repeat(" ", len(lead))
-	if lead == "> " {
-		indent = lead
+// writeText is runs as the text of a block that stands at l.
+func (w *writer) writeText(runs []model.InlineContent, l line) string {
+	if len(runs) == 0 {
+		return ""
 	}
-	write := func(s spelling) string { return writeInline(runs, s, false, true, false) }
-	return write(pick(runs, func(s spelling) bool { return readsAs(lead+breaks(write(s), indent), runs, lead) }))
-}
-
-// spelling is how writeInline spells runs: with backslash escapes, and with a
-// link's styles opened outside its brackets where the runs beside it share them.
-type spelling struct{ esc, around bool }
-
-// pick returns the first spelling that reads back as runs, by reads, or with
-// escapes alone when none does.
-func pick(runs []model.InlineContent, reads func(spelling) bool) spelling {
-	around := slices.ContainsFunc(runs, func(r model.InlineContent) bool { return r.Type == "link" && len(shared(r)) > 0 })
-	switch {
-	case reads(spelling{}):
-		return spelling{}
-	case around && reads(spelling{around: true}):
-		return spelling{around: true}
-	case around && !reads(spelling{esc: true}) && reads(spelling{esc: true, around: true}):
-		return spelling{esc: true, around: true}
+	indent := strings.Repeat(" ", len(l.lead))
+	if l.lead == "> " {
+		indent = l.lead
 	}
-	return spelling{esc: true}
+	l.open = true
+	typ := map[string]string{"": "paragraph", "# ": "heading", "- ": "bulletListItem", "- [ ] ": "checkListItem", "> ": "quote"}[l.lead]
+	return w.pick(runs, l, func(text string) ([]model.InlineContent, bool) {
+		md := l.lead + breaks(text, indent)
+		if text == "" {
+			md = strings.TrimRight(md, " ")
+		}
+		blocks := w.parse(md)
+		if len(blocks) == 0 && l.lead == "" {
+			return nil, true
+		}
+		if len(blocks) != 1 || blocks[0].Type != typ || len(blocks[0].Children) > 0 {
+			return nil, false
+		}
+		var p struct{ Anchor string }
+		if _ = json.Unmarshal(blocks[0].Props, &p); p.Anchor != "" {
+			return append(blocks[0].Content, model.InlineContent{Type: "text", Text: " {#" + p.Anchor + "}"}), true
+		}
+		return blocks[0].Content, true
+	})
 }
 
 // writeCell is runs as the text of a table cell, where no block can start.
-func writeCell(runs []model.InlineContent) string {
-	want := append([]model.InlineContent{{Type: "text", Text: "x "}}, runs...)
-	return writeInline(runs, pick(runs, func(s spelling) bool {
-		return readsAs("x "+strings.ReplaceAll(writeInline(runs, s, false, false, false), "\n", " "), want, "")
-	}), true, false, false)
-}
-
-func writeCaption(caption string) string {
-	blocks, err := parse([]byte("![" + caption + "](u)"))
-	if err == nil && len(blocks) == 1 && blocks[0].Type == "image" {
-		var p struct{ Caption string }
-		if json.Unmarshal(blocks[0].Props, &p) == nil && p.Caption == caption {
-			return caption
+func (w *writer) writeCell(runs []model.InlineContent) string {
+	if len(runs) == 0 {
+		return ""
+	}
+	return w.pick(runs, line{cell: true}, func(text string) ([]model.InlineContent, bool) {
+		if strings.Trim(text, " \t") == "" {
+			return nil, true
 		}
-	}
-	return escapeText(caption, false, markBrackets([]model.InlineContent{{Type: "text", Text: caption}}, true)[0])
+		blocks := w.parse("| " + text + " |\n|---|")
+		if len(blocks) != 1 || blocks[0].TableContent == nil {
+			return nil, false
+		}
+		rows := blocks[0].TableContent.Rows
+		return rows[0].Cells[0].Content, len(rows) == 1 && len(rows[0].Cells) == 1
+	})
 }
 
-var leadType = map[string]string{"": "paragraph", "# ": "heading", "- ": "bulletListItem", "- [ ] ": "checkListItem", "> ": "quote"}
-
-// readsAs reports whether md is one block of lead's type whose text is runs.
-func readsAs(md string, runs []model.InlineContent, lead string) bool {
-	blocks, err := parse([]byte(md))
-	if err != nil {
-		return false
-	}
-	if len(blocks) == 0 {
-		return len(flatten(runs)) == 0
-	}
-	return len(blocks) == 1 && blocks[0].Type == leadType[lead] && len(blocks[0].Children) == 0 &&
-		slices.Equal(flatten(blocks[0].Content), flatten(runs))
-}
-
-type styledRune struct {
-	r                          rune
-	bold, italic, strike, code bool
-	href                       string
-}
-
-// flatten is runs one character at a time, without whitespace, which Markdown
-// trims and which never decides what is markup. A link that is only its own
-// URL counts as text: a typed URL becomes that link.
-func flatten(runs []model.InlineContent) []styledRune {
-	var out []styledRune
-	for _, r := range runs {
-		if r.Type == "link" {
-			sub := flatten(r.Content)
-			var text strings.Builder
-			for _, c := range sub {
-				text.WriteRune(c.r)
-			}
-			t := text.String()
-			if r.Href != t && r.Href != "mailto:"+t && r.Href != "http://"+t {
-				for i := range sub {
-					sub[i].href = r.Href
-				}
-			}
-			out = append(out, sub...)
+// pick writes runs in the first spelling that reads back as them.
+func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]model.InlineContent, bool)) string {
+	runs = tidy(runs)
+	want := glyphs(runs)
+	must := l.callout && colonFence.MatchString(plainLines(runs)) || l.under && defLine.MatchString(plainLines(runs))
+	fallback, tried := "", map[string]bool{}
+	for _, s := range spellings(runs, l) {
+		if must && !s.colon {
 			continue
 		}
-		for _, c := range r.Text {
-			if !unicode.IsSpace(c) {
-				out = append(out, styledRune{r: c, bold: r.Styles["bold"], italic: r.Styles["italic"], strike: r.Styles["strike"], code: r.Styles["code"]})
-			}
+		text := writeInline(runs, s, l)
+		if s.esc && fallback == "" {
+			fallback = text // what no spelling can hold is refused later
+		}
+		if tried[text] {
+			continue
+		}
+		tried[text] = true
+		if got, ok := read(text); ok && likeText(want, glyphs(got)) {
+			return text
 		}
 	}
-	return out
+	return fallback
+}
+
+var (
+	colonFence = regexp.MustCompile(`(?m)^[ \t]*:{3,}[ \t]*$`) // it ends a callout
+	defLine    = regexp.MustCompile(`\A[ \t]*:[ \t]`)          // of the paragraph above it
+)
+
+// plainLines is the text of runs, with a mark where a run is not plain text.
+func plainLines(runs []model.InlineContent) string {
+	var b strings.Builder
+	for _, r := range runs {
+		if r.Type == "link" || r.Styles["code"] {
+			b.WriteByte('`')
+		} else {
+			b.WriteString(r.Text)
+		}
+	}
+	return b.String()
+}
+
+// parse is the blocks of md, a block's text on its own, read with the link and
+// footnote definitions of the body whose labels are in it.
+func (w *writer) parse(md string) []model.EditorBlock {
+	n := len(md)
+	for _, m := range bracketed.FindAllStringSubmatch(md, -1) {
+		if def, ok := w.labels[label(m[1])]; ok && len(m[1]) < 1000 {
+			md += "\n\n" + def
+		}
+	}
+	opts := []Option{}
+	if w.attrs {
+		opts = append(opts, Subject("doc"))
+	}
+	blocks, err := parse([]byte(md), opts...)
+	if err != nil {
+		return nil
+	}
+	for i, b := range blocks {
+		if b.Range.Start >= n {
+			return blocks[:i]
+		}
+	}
+	return blocks
+}
+
+// bracketed matches what may be the label of a definition.
+var bracketed = regexp.MustCompile(`\[([^\[\]]+)\]`)
+
+func label(s string) string { return util.ToLinkReference([]byte(s)) }
+
+func writeCaption(caption string) string {
+	want := glyphs([]model.InlineContent{{Type: "text", Text: caption}})
+	for _, s := range []spelling{{}, {esc: true}, {esc: true, url: true}} {
+		text := writeInline([]model.InlineContent{{Type: "text", Text: caption}}, s, line{link: true})
+		blocks, err := parse([]byte("![" + text + "](u)"))
+		if err != nil || len(blocks) != 1 || blocks[0].Type != "image" {
+			continue
+		}
+		var p struct{ Caption string }
+		if json.Unmarshal(blocks[0].Props, &p) == nil && likeText(want, glyphs([]model.InlineContent{{Type: "text", Text: p.Caption}})) {
+			return text
+		}
+	}
+	return writeInline([]model.InlineContent{{Type: "text", Text: caption}}, spelling{esc: true}, line{link: true})
 }
 
 // mergeText joins adjacent text runs of the same styles, so escapeText sees
@@ -138,12 +178,42 @@ func mergeText(runs []model.InlineContent) []model.InlineContent {
 }
 
 // escapable reports whether a backslash before c is an escape the editor
-// hides. An escaped `&`, `:`, `@` or `{` stays visible: entities, emoji
-// shortcodes, addresses and heading anchors are read from the text itself.
-// So does a literal term mark's bracket (markBrackets).
+// hides wherever c stands.
 func escapable(c byte) bool {
-	return c > ' ' && c < 0x7f && !isWord(c) && strings.IndexByte("&:@{", c) < 0
+	return c > ' ' && c < 0x7f && !isWord(c) && !isReader(c)
 }
+
+// isReader reports whether c opens or holds together something that is read
+// from the text itself: an entity, an emoji shortcode, an address or a
+// heading's anchor.
+func isReader(c byte) bool { return strings.IndexByte("&:@{", c) >= 0 }
+
+// readFromText reports whether such a thing is read at t[i], were there no
+// backslash before it. The backslash then stays visible, since the text without
+// it is that thing. So does a literal term mark's bracket (markBrackets). head
+// says t is a heading's.
+func readFromText(t string, i int, head bool) bool {
+	rest := t[i:]
+	switch t[i] {
+	case '&':
+		return entity.MatchString(rest)
+	case ':':
+		n := strings.IndexByte(rest[1:], ':')
+		if n <= 0 || n >= 64 {
+			return false
+		}
+		_, ok := emojis.Get(rest[1 : 1+n])
+		return ok
+	case '@':
+		return i > 1 && isWord(t[i-2]) && len(rest) > 1 && isWord(rest[1])
+	case '{':
+		return head && lastBraces.MatchString(rest)
+	}
+	return false
+}
+
+// lastBraces matches what may be a heading's attributes.
+var lastBraces = regexp.MustCompile(`\A\{[^{}]*\}\s*\z`)
 
 func isWord(c byte) bool {
 	return c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' || c >= 0x80
@@ -200,9 +270,10 @@ func markBrackets(runs []model.InlineContent, balanced bool) []map[int]bool {
 }
 
 // escapeText backslash-escapes the characters of t that can be markup where
-// they stand. lineStart says t opens a line of its block. The bytes in keep
-// (markBrackets) are written as they are.
-func escapeText(t string, lineStart bool, keep map[int]bool) string {
+// they stand. lineStart says t opens a line of its block, and breaks that each
+// line after a line break in it is one too. The bytes in keep (markBrackets)
+// are written as they are.
+func escapeText(t string, lineStart, breaks, head bool, keep map[int]bool) string {
 	at := func(i int) byte { // 0 past either end
 		if i < 0 || i >= len(t) {
 			return 0
@@ -221,7 +292,7 @@ func escapeText(t string, lineStart bool, keep map[int]bool) string {
 		esc := false
 		switch c {
 		case '\\':
-			esc = next == 0 || next == '\n' || escapable(next)
+			esc = next == 0 || next == '\n' || escapable(next) || isReader(next) && !readFromText(t, i+1, head)
 		case '`':
 			esc = true
 		case '[', ']':
@@ -234,7 +305,7 @@ func escapeText(t string, lineStart bool, keep map[int]bool) string {
 			esc = first || !space(prev) || !space(next)
 		case '_':
 			esc = first || !(space(prev) && space(next)) && !(isWord(prev) && isWord(next))
-		case '+', '-', '=', '>':
+		case '+', '-', '=', '>', '|':
 			esc = first
 		case '#':
 			esc = first || next == 0
@@ -248,7 +319,7 @@ func escapeText(t string, lineStart bool, keep map[int]bool) string {
 		}
 		b.WriteByte(c)
 		switch {
-		case c == '\n' && lineStart:
+		case c == '\n' && breaks:
 			digits = 0
 		case digits >= 0 && c >= '0' && c <= '9':
 			digits++

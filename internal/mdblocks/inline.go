@@ -21,6 +21,12 @@ import (
 // the newline byte (WL-1423). A table cell's <br> is a hard break at the tag.
 func inline(src []byte, n ast.Node) []model.InlineContent {
 	c := inlineConv{src: src, end: max(n.Pos(), 0)}
+	if n.Kind() == ast.KindHeading {
+		c.head = true
+		if d := n.OwnerDocument(); d != nil {
+			_, c.attrs = d.AttributeString(withAttrs)
+		}
+	}
 	if n.Type() == ast.TypeBlock && n.Lines().Len() > 0 {
 		c.end = n.Lines().At(0).Start
 	}
@@ -29,9 +35,11 @@ func inline(src []byte, n ast.Node) []model.InlineContent {
 }
 
 type inlineConv struct {
-	src []byte
-	out []model.InlineContent
-	end int // source offset just past the last run, for finding a shortcode
+	src   []byte
+	out   []model.InlineContent
+	head  bool // the text is a heading's
+	attrs bool // and the heading can have attributes
+	end   int  // source offset just past the last run, for finding a shortcode
 	// The last run's text, once a second piece is merged into it, and whether
 	// that run is the source's bytes (isSource).
 	last    strings.Builder
@@ -121,10 +129,23 @@ func (c *inlineConv) walk(n ast.Node, styles map[string]bool) {
 // source appends t, the source text at at, without its backslash escapes. The
 // run after a dropped backslash starts at the escaped character, so offsets
 // still map. A code span has no escapes.
+//
+// An entity the writer spelled is its character, in a run of its own like an
+// emoji. Any other is text.
 func (c *inlineConv) source(t string, at int, styles map[string]bool) {
 	from := 0
 	for i := 0; i+1 < len(t) && !styles["code"]; i++ {
-		if t[i] != '\\' || !escapable(t[i+1]) {
+		if m := ownEntity.FindString(t[i:min(len(t), i+maxEntity)]); m != "" {
+			if r, ok := ownRune(m); ok && (r != '{' || c.attrs) {
+				c.text(t[from:i], at+from, styles, false)
+				c.text(string(r), at+i, styles, true)
+				c.end = at + i + len(m)
+				from = i + len(m)
+				i = from - 1
+				continue
+			}
+		}
+		if t[i] != '\\' || !escapable(t[i+1]) && (!isReader(t[i+1]) || readFromText(t, i+1, c.head)) {
 			continue
 		}
 		if t[i+1] == '[' || t[i+1] == ']' {
@@ -180,7 +201,7 @@ func (c *inlineConv) isSource(t string, at int) bool {
 }
 
 func (c *inlineConv) link(href string, pos int, fill func(*inlineConv)) {
-	sub := inlineConv{src: c.src, end: c.end}
+	sub := inlineConv{src: c.src, head: c.head, attrs: c.attrs, end: c.end}
 	fill(&sub)
 	l := model.InlineContent{Type: "link", Href: href, Content: sub.runs(), Offset: pos}
 	if len(l.Content) > 0 {

@@ -62,7 +62,8 @@ func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte,
 		return asSource()
 	}
 	// A body in its stored form, the usual one, needs no rendering.
-	if saved, err = Write(parsed); err != nil || bytes.Equal(saved, stored) {
+	w := newWriter(configOf(opts).attrs(), parsed)
+	if saved, err = w.write(parsed); err != nil || bytes.Equal(saved, stored) {
 		return parsed, saved, err
 	}
 	left := min(maxRepair, 64<<10+32*len(md)) // the budget
@@ -100,7 +101,7 @@ func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte,
 			return true // to stop repair
 		}
 		in := md[p.r.Start:p.r.End]
-		out, err := Write(p.blocks)
+		out, err := w.write(p.blocks)
 		left -= len(in) + len(out) + 512 // for the set-up, most of a short part's cost
 		if err != nil {
 			return false
@@ -111,7 +112,7 @@ func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte,
 	}
 	if fixed := repair(md, parts(md, parsed), same); left >= 0 {
 		blocks = join(fixed).blocks
-		if saved, err = Write(blocks); err == nil && keeps() {
+		if saved, err = newWriter(w.attrs, blocks).write(blocks); err == nil && keeps() {
 			return blocks, saved, nil
 		}
 	}
