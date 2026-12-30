@@ -34,7 +34,7 @@ func testRun() model.Run {
 	ended := started.Add(8 * time.Hour)
 	return model.Run{
 		ID: 12, State: model.RunEnded, CreatedAt: started, EndedAt: &ended, EndReason: model.RunEndExpired,
-		AuthorizedBy: "stig", SpentMicros: 41_204_000,
+		AuthorizedBy: "ada", SpentMicros: 41_204_000,
 		Limits: model.RunLimits{Projects: []string{"worklode"}, Kinds: []string{"bug", "chore"}, MaxAgents: 3,
 			BudgetMicros: 60_000_000, TaskMicros: 10_000_000, ExpiresAt: ended, MaxRestarts: 1, MaxRepairs: 2},
 	}
@@ -135,13 +135,13 @@ func TestRunPlanRender(t *testing.T) {
 		p.Left = append(p.Left, model.RunLeftOut{Task: fmt.Sprintf("WL-9%d", i), Reason: "only a person may do it"})
 	}
 	p.Left = append(p.Left, model.RunLeftOut{Task: "WL-5", Reason: "it is blocked"})
-	got := renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "stig") })
+	got := renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "ada") })
 	wantAll(t, got, LocalTime(l.ExpiresAt), "worklode", "bug, chore", "3 at a time", "$60.00 in all, at most $10.00 for one task",
 		"1 restart after a crash and 2 repairs of failed checks", "lode run stop",
-		"no: every change waits for you", "migrations", "releases to production", "stig, who starts it",
+		"no: every change waits for you", "migrations", "releases to production", "ada, who starts it",
 		"It can take 12 tasks now", "and 2 more\n", "leaves out 13 tasks", "only a person may do it: WL-90, WL-91, WL-92, WL-93, WL-94, WL-95 and 6 more")
 	l.MayMerge, l.Tasks = true, []string{"WL-7", "WL-8"}
-	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, model.RunPreview{}, "stig") })
+	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, model.RunPreview{}, "ada") })
 	wantAll(t, got, "only WL-7, WL-8", "yes, a change that passes its checks and needs no review", "no task it could take now")
 }
 
@@ -157,7 +157,7 @@ func TestRunRenderAndTable(t *testing.T) {
 	wantAll(t, got, "run 12  ended", "it was stopped", "enough", "none yet", "$41.20 of $60.00 spent", "#4", "parked: crashed",
 		"WL-2: It ran out of memory. Its work is in saved/2.")
 	got = renderRun(func(w io.Writer) { RunTable(w, []model.Run{r}) })
-	wantAll(t, got, "RUN", "ended: stopped", "$60.00", "stig")
+	wantAll(t, got, "RUN", "ended: stopped", "$60.00", "ada")
 	got = renderRun(func(w io.Writer) { RunStoppedRender(w, r) })
 	wantAll(t, got, "2 tasks", "lode run report 12")
 }

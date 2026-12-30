@@ -180,3 +180,58 @@ func TestRunStopShowListReport(t *testing.T) {
 		t.Errorf("show of no number: %v", err)
 	}
 }
+
+// TestRunCommandsAgainstTheAPI drives a run's life through the commands and
+// the real server: every default comes from the current project.
+func TestRunCommandsAgainstTheAPI(t *testing.T) {
+	st, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	if err := st.AddRepo(t.Context(), "proj", "acme/app"); err != nil {
+		t.Fatal(err)
+	}
+	setupRepoConfig(t, "proj")
+	ready := addTask(t, "--title", "Mend the pump", "--kind", "bug")
+	addTask(t, "--title", "Look into pumps", "--kind", "spike")
+
+	lode := func(want string, args ...string) string {
+		t.Helper()
+		out, err := runLode(t, append([]string{"run"}, args...)...)
+		if err != nil || !strings.Contains(out, want) {
+			t.Fatalf("lode run %v: %v, want %q in:\n%s", args, err, want, out)
+		}
+		return out
+	}
+	lode("Mend the pump", "start", "--budget", "20", "--for", "2h", "--preview")
+	lode("the run does not take tasks of its kind", "start", "--budget", "20", "--for", "2h", "--preview")
+	lode("only "+ready.ID, "start", "--budget", "20", "--for", "2h", "--task", ready.ID, "--preview")
+	if _, err := runLode(t, "run", "show"); err == nil || !strings.Contains(err.Error(), "has had no run") {
+		t.Errorf("show before any run: %v", err)
+	}
+	lode("started", "start", "--budget", "20", "--for", "2h", "--yes")
+	if _, err := runLode(t, "run", "start", "--budget", "20", "--for", "2h", "--yes"); err == nil {
+		t.Error("a second run started in the same project")
+	}
+	lode("by alice", "show")
+	lode("active", "list", "--live")
+
+	runs, _, err := c.ListRuns(t.Context(), model.RunListParams{Live: true})
+	if err != nil || len(runs.Runs) != 1 {
+		t.Fatalf("live runs: %+v, %v", runs, err)
+	}
+	id := runs.Runs[0].ID
+	r, err := c.RunnerBeat(t.Context(), id, model.RunnerInput{Runner: "r1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := c.NextAttempt(t.Context(), id, model.NextAttemptInput{Epoch: r.Epoch, RequestID: "a"})
+	if err != nil || n.Attempt == nil || n.Attempt.Task != ready.ID {
+		t.Fatalf("next = %+v, %v, want %s", n, err, ready.ID)
+	}
+	lode("1 task still under way: "+ready.ID, "report")
+	lode("the work of 1 task", "stop", "--note", "enough")
+	if _, err := runLode(t, "run", "stop"); err == nil || !strings.Contains(err.Error(), "no run is under way") {
+		t.Errorf("stop without a live run: %v", err)
+	}
+	lode("enough", "show")
+	lode("it was stopped", "report")
+}
