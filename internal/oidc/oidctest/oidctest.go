@@ -1,8 +1,8 @@
 // Package oidctest provides a fake OIDC issuer for tests: an httptest server
 // serving an OIDC discovery document and JWKS, a SignToken helper that mints
-// ID tokens signed with the matching key, and a /token endpoint that returns a
-// caller-configured signed ID token (used by the web and CLI login-flow
-// tests). It is a normal (non-_test) package so tests in any package can
+// ID tokens signed with the matching key, an /auth endpoint that signs a
+// browser in at once, and a /token endpoint that returns a caller-configured
+// signed ID token (used by the web and CLI login-flow tests). It is a normal (non-_test) package so tests in any package can
 // import it.
 package oidctest
 
@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -58,6 +59,13 @@ func NewIssuer(t *testing.T) *Issuer {
 		writeJSON(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{
 			Key: &key.PublicKey, KeyID: keyID, Algorithm: "RS256", Use: "sig",
 		}}})
+	})
+	// The sign-in page of a real issuer asks who you are; this one sends the
+	// browser straight back, signed in as TokenClaims.
+	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		back := url.Values{"code": {"fake-code"}, "state": {q.Get("state")}}
+		http.Redirect(w, r, q.Get("redirect_uri")+"?"+back.Encode(), http.StatusFound)
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
 		claims := iss.TokenClaims
