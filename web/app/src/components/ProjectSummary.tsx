@@ -136,7 +136,7 @@ function SummaryList({
     <div className="flex flex-col items-start gap-2.5">
       <h3 className={`font-semibold text-text-light ${compact ? "text-base" : "text-xl"}`}>{title}</h3>
       <div className="flex w-full flex-col">
-        {list.length === 0 ? <p className="py-2 text-13 text-text-light/70">Nothing here</p> : null}
+        {list.length === 0 ? <p className="py-2 text-13 text-text-light/85">Nothing here</p> : null}
         {list.map((item) => {
           const [amount, ...rest] = dueLabel(item.due ?? "").split(" ")
           return (
@@ -246,7 +246,7 @@ function SummaryCard({ name, summary, crew }: { name: string; summary: Summary; 
               Back to project summary
             </Button>
             {workloads.length === 0 ? (
-              <p className="py-2 text-13 text-text-light/70">No Crew yet</p>
+              <p className="py-2 text-13 text-text-light/85">No Crew yet</p>
             ) : (
               <CrewList
                 workloads={workloads}
