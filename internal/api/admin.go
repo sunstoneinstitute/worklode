@@ -237,8 +237,9 @@ func (s *server) getProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, model.ProjectDetail{
-		Project: toProjectJSON(p, repos),
-		Cost:    toCostReportJSON(cost),
+		Project:  toProjectJSON(p, repos),
+		Cost:     toCostReportJSON(cost),
+		HasSpecs: s.hasSpecs(r.Context(), id),
 	})
 }
 

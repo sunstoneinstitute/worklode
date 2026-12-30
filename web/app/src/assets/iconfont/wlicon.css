@@ -1,8 +1,8 @@
 @font-face {
     font-family: "wlicon";
-    src: url("./wlicon.woff2?a9695c96f6af549e10a8a1308e089ced") format("woff2"),
-url("./wlicon.woff?a9695c96f6af549e10a8a1308e089ced") format("woff"),
-url("./wlicon.ttf?a9695c96f6af549e10a8a1308e089ced") format("truetype");
+    src: url("./wlicon.woff2?cb2dbdc1cc1f73dad87a3ad0066f6634") format("woff2"),
+url("./wlicon.woff?cb2dbdc1cc1f73dad87a3ad0066f6634") format("woff"),
+url("./wlicon.ttf?cb2dbdc1cc1f73dad87a3ad0066f6634") format("truetype");
 }
 
 i[class^="wlicon-"]:before, i[class*=" wlicon-"]:before {
@@ -25,99 +25,120 @@ i[class^="wlicon-"]:before, i[class*=" wlicon-"]:before {
 .wlicon-view-column:before {
     content: "\f103";
 }
-.wlicon-thumb-up:before {
+.wlicon-trending-up:before {
     content: "\f104";
 }
-.wlicon-swap-vert:before {
+.wlicon-timeline:before {
     content: "\f105";
 }
-.wlicon-star:before {
+.wlicon-thumb-up:before {
     content: "\f106";
 }
-.wlicon-settings:before {
+.wlicon-swap-vert:before {
     content: "\f107";
 }
-.wlicon-search:before {
+.wlicon-star:before {
     content: "\f108";
 }
-.wlicon-schedule:before {
+.wlicon-settings:before {
     content: "\f109";
 }
-.wlicon-preview:before {
+.wlicon-search:before {
     content: "\f10a";
 }
-.wlicon-pending:before {
+.wlicon-schedule:before {
     content: "\f10b";
 }
-.wlicon-notifications:before {
+.wlicon-rate-review:before {
     content: "\f10c";
 }
-.wlicon-menu:before {
+.wlicon-preview:before {
     content: "\f10d";
 }
-.wlicon-light-mode:before {
+.wlicon-pending:before {
     content: "\f10e";
 }
-.wlicon-history:before {
+.wlicon-notifications:before {
     content: "\f10f";
 }
-.wlicon-group:before {
+.wlicon-more-horiz:before {
     content: "\f110";
 }
-.wlicon-forward:before {
+.wlicon-menu:before {
     content: "\f111";
 }
-.wlicon-filter_list:before {
+.wlicon-light-mode:before {
     content: "\f112";
 }
-.wlicon-fact-check:before {
+.wlicon-inventory:before {
     content: "\f113";
 }
-.wlicon-error:before {
+.wlicon-history:before {
     content: "\f114";
 }
-.wlicon-edit:before {
+.wlicon-group:before {
     content: "\f115";
 }
-.wlicon-drag-indicator:before {
+.wlicon-gavel:before {
     content: "\f116";
 }
-.wlicon-download:before {
+.wlicon-forward:before {
     content: "\f117";
 }
-.wlicon-description:before {
+.wlicon-flag:before {
     content: "\f118";
 }
-.wlicon-delete:before {
+.wlicon-filter_list:before {
     content: "\f119";
 }
-.wlicon-dashboard:before {
+.wlicon-fact-check:before {
     content: "\f11a";
 }
-.wlicon-dark-mode:before {
+.wlicon-error:before {
     content: "\f11b";
 }
-.wlicon-coffee:before {
+.wlicon-edit:before {
     content: "\f11c";
 }
-.wlicon-close:before {
+.wlicon-drag-indicator:before {
     content: "\f11d";
 }
-.wlicon-chevron-right:before {
+.wlicon-download:before {
     content: "\f11e";
 }
-.wlicon-checklist:before {
+.wlicon-description:before {
     content: "\f11f";
 }
-.wlicon-check:before {
+.wlicon-delete:before {
     content: "\f120";
 }
-.wlicon-calendar-month:before {
+.wlicon-dashboard:before {
     content: "\f121";
 }
-.wlicon-arrow-forward:before {
+.wlicon-dark-mode:before {
     content: "\f122";
 }
-.wlicon-add:before {
+.wlicon-coffee:before {
     content: "\f123";
+}
+.wlicon-close:before {
+    content: "\f124";
+}
+.wlicon-chevron-right:before {
+    content: "\f125";
+}
+.wlicon-checklist:before {
+    content: "\f126";
+}
+.wlicon-check:before {
+    content: "\f127";
+}
+.wlicon-calendar-month:before {
+    content: "\f128";
+}
+.wlicon-arrow-forward:before {
+    content: "\f129";
+}
+.wlicon-add:before {
+    content: "\f12a";
 }
