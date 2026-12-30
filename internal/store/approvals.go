@@ -888,6 +888,13 @@ const (
 		'/projects/' || del.project_id || '/deliverables', '/tasks/' || tk.id)`
 )
 
+// approvalEntityRef is what a person cites the entity by: a numbered
+// document's ref, spelled as model.Doc.FormatRef does, and the entity id for
+// every other row.
+const approvalEntityRef = `coalesce(
+		(SELECT dp.key FROM projects dp WHERE dp.id = d.project_id) || '-' || upper(d.kind) || '-' || nullif(d.number, 0),
+		a.entity_id)`
+
 // approvalPROpen is true for every non-pr approval, every pr-kind approval
 // not yet correlated to a pull_requests row, and every pr-kind approval
 // whose PR is still open. Shared so the open-approval readers below cannot
@@ -918,7 +925,7 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 		&aa.Lane, &aa.RequiredRole, &aa.RequiredActor, &aa.ResolvingActor,
 		&aa.State, &aa.ReviewKind, &aa.Note, &aa.ExceptionAuthorizedBy,
 		&aa.CreatedAt, &aa.CreatedBy, &aa.ResolvedAt, &aa.DecisionNote,
-		&title, &url, &author, &taskID, &projectID, &projectName, &actorName)
+		&aa.EntityRef, &title, &url, &author, &taskID, &projectID, &projectName, &actorName)
 	if err != nil {
 		return nil, err
 	}
@@ -939,7 +946,7 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 // (approvalEntityTitle/URL); Author is the PR's login where there is one and
 // otherwise the actor that filed the requirement.
 var awaitingApprovalSelect = `SELECT ` + qualifyColumns(approvalColumns, "a") + `,
-	        ` + approvalEntityTitle + `, ` + approvalEntityURL + `,
+	        ` + approvalEntityRef + `, ` + approvalEntityTitle + `, ` + approvalEntityURL + `,
 	        coalesce(pr.author, a.created_by), t.id,
 	        ` + approvalProjectID + `, p.name, ra.display_name
 	 FROM approvals a
@@ -1241,7 +1248,7 @@ func (s *Store) ListApprovalsForEntityCtx(ctx context.Context, entityKind, entit
 func (s *Store) governedReferences(ctx context.Context, kind, id, revision string) ([]model.GovernedReference, error) {
 	from := RevisionRef(id, revision)
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT a.entity_kind, a.entity_id, a.revision,
+		`SELECT a.entity_kind, a.entity_id, `+approvalEntityRef+`, a.revision,
 		        coalesce(`+approvalEntityTitle+`, ''), coalesce(`+approvalEntityURL+`, '')
 		   FROM (SELECT to_kind AS entity_kind, split_part(to_id, '@', 1) AS entity_id,
 		                split_part(to_id, '@', 2) AS revision
@@ -1256,7 +1263,7 @@ func (s *Store) governedReferences(ctx context.Context, kind, id, revision strin
 	refs, err := collectRows(rows, fmt.Sprintf("governed references from %s %s", kind, from),
 		func(r rowScanner) (model.GovernedReference, error) {
 			var g model.GovernedReference
-			err := r.Scan(&g.Kind, &g.ID, &g.Revision, &g.Title, &g.URL)
+			err := r.Scan(&g.Kind, &g.ID, &g.Ref, &g.Revision, &g.Title, &g.URL)
 			return g, err
 		})
 	if refs == nil {
@@ -1327,14 +1334,14 @@ func (s *Store) GetApprovalDetail(ctx context.Context, id int64) (*model.Approva
 		revision, upstreamID, upstreamRevision = splitImpactRevision(row.SubjectRevision)
 		d.ReviewedRevision = revision
 		// The pair names no kind: the matching reference below does.
-		d.Upstream = &model.GovernedReference{ID: upstreamID, Revision: upstreamRevision}
+		d.Upstream = &model.GovernedReference{ID: upstreamID, Ref: upstreamID, Revision: upstreamRevision}
 	}
 	if d.Governed, err = s.governedReferences(ctx, row.EntityKind, row.EntityID, revision); err != nil {
 		return nil, err
 	}
 	for _, g := range d.Governed {
 		if d.Upstream != nil && g.ID == d.Upstream.ID {
-			d.Upstream.Kind, d.Upstream.Title, d.Upstream.URL = g.Kind, g.Title, g.URL
+			d.Upstream.Kind, d.Upstream.Ref, d.Upstream.Title, d.Upstream.URL = g.Kind, g.Ref, g.Title, g.URL
 		}
 	}
 	if row.Project != "" {

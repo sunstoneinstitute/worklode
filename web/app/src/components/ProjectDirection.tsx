@@ -2,13 +2,11 @@ import { type ProjectCockpit, useProjectCockpit } from "@/api/projectcockpit"
 import { LoadError } from "@/components/ui/load-state"
 import { AppLink, RefLink } from "@/components/view/app-link"
 import { FactCard } from "@/components/view/fact-card"
+import { ShortList } from "@/components/view/short-list"
 import { Time, hasTime } from "@/components/view/time"
 
 type Rally = NonNullable<ProjectCockpit["rally"]>
 type Focus = NonNullable<ProjectCockpit["pinned_focus"]>
-
-// Open tasks a rally shows at once; the rest open below them
-const SHOWN = 5
 
 /**
  * Where the project is heading: its active rally and its pinned focus
@@ -42,34 +40,16 @@ function RallyCard({ rally }: { rally: Rally }) {
       {open.length === 0 ? (
         <p className="text-text-primary/75">{rally.total ? "Every task in it is done." : "It has no tasks yet."}</p>
       ) : (
-        <>
-          <Members label="Still to finish in the rally" members={open.slice(0, SHOWN)} />
-          {open.length > SHOWN ? (
-            <details>
-              <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-                {open.length - SHOWN} more to finish
-              </summary>
-              <div className="pt-2">
-                <Members label="More to finish in the rally" members={open.slice(SHOWN)} />
-              </div>
-            </details>
-          ) : null}
-        </>
+        <ShortList items={open} label="Still to finish in the rally" more="more to finish">
+          {(task) => (
+            <span className="flex min-w-0 gap-3">
+              <RefLink refId={task.id ?? ""} href={task.url} />
+              <span className="min-w-0 wrap-anywhere">{task.title}</span>
+            </span>
+          )}
+        </ShortList>
       )}
     </FactCard>
-  )
-}
-
-function Members({ label, members }: { label: string; members: NonNullable<Rally["open"]> }) {
-  return (
-    <ul aria-label={label} className="flex min-w-0 flex-col gap-2">
-      {members.map((task) => (
-        <li key={task.id} className="flex min-w-0 gap-3">
-          <RefLink refId={task.id ?? ""} href={task.url} />
-          <span className="min-w-0 wrap-anywhere">{task.title}</span>
-        </li>
-      ))}
-    </ul>
   )
 }
 

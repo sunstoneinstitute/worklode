@@ -3,7 +3,7 @@ import { useInboxIndicator } from "@/api/inbox"
 import { useMe } from "@/api/queries"
 import worklodeMark from "@/assets/brand/worklode-mark.svg"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { initials } from "@/lib/initials"
+import { ownInitials } from "@/lib/initials"
 import { ColorModeToggle } from "@/components/ColorModeToggle"
 import { CloseIcon, MenuIcon, NotificationsIcon } from "@/components/icons"
 import { InboxDot } from "@/components/InboxDot"
@@ -62,7 +62,7 @@ export function Header({ menuOpen, onToggleMenu }: { menuOpen: boolean; onToggle
             Projects" variants drop it, but the user asked to keep it. */}
         <Avatar>
           <AvatarFallback className="bg-primary text-xs text-primary-foreground">
-            {initials(me.id ?? "")}
+            {ownInitials(me)}
           </AvatarFallback>
         </Avatar>
         {/* Toggles the mobile menu; the icon swaps between hamburger and

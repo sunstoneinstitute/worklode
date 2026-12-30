@@ -38,7 +38,7 @@ describe("/projects/$projectId/activity", () => {
     const days = within(screen.getByRole("main")).getAllByRole("region")
     expect(days).toHaveLength(2)
     const rows = within(days[1]).getAllByRole("listitem")
-    expect(rows[0]).toHaveTextContent("WL-2 Ship the site landed on the main branch of o/siteState: in review → merged")
+    expect(rows[0]).toHaveTextContent("WL-2 Ship the site landed on the main branch of o/siteState changed from in review to merged")
     expect(rows[1]).toHaveTextContent("Ada Lovelace withdrew WL-SPEC-4 Icon set“Replaced by the shared set.”")
     expect(screen.queryByRole("button", { name: "Show earlier" })).not.toBeInTheDocument()
   })

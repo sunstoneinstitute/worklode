@@ -23,8 +23,10 @@ type ReplayResult struct {
 // and internal/cli decodes it back — one declaration per WL-RULE-1349, not a
 // same-shaped struct in each package.
 type WhoAmI struct {
-	ID    string `json:"id"`
-	Kind  string `json:"kind"`
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	// Name is the actor's display name, "" when none is set.
+	Name  string `json:"name,omitempty"`
 	Admin bool   `json:"admin"`
 }
 

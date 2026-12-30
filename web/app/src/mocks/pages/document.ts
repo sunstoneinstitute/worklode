@@ -135,7 +135,7 @@ function seed(): DocPage[] {
       publish: { allowed: true, tasks: 2 },
       approvals: [
         {
-          id: 31, entity_kind: "doc", entity_id: "doc:7", title: "Launch party", url: "/projects/p1/plan/7", project: "p1", project_name: "Website",
+          id: 31, entity_kind: "doc", entity_id: "doc:7", entity_ref: "WL-PLAN-7", title: "Launch party", url: "/projects/p1/plan/7", project: "p1", project_name: "Website",
           subject_revision: "1", lane: "stig", state: "awaiting", required_actor: "stig", required_actor_name: "Stig", created_at: at(4), decide: { allowed: true },
         },
       ],

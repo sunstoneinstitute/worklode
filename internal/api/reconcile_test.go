@@ -22,12 +22,13 @@ func TestWhoami(t *testing.T) {
 	var got struct {
 		ID    string `json:"id"`
 		Kind  string `json:"kind"`
+		Name  string `json:"name"`
 		Admin bool   `json:"admin"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if got.ID == "" || got.Kind == "" || !got.Admin {
+	if got.ID == "" || got.Kind == "" || got.Name == "" || !got.Admin {
 		t.Fatalf("whoami = %+v; want the bootstrap admin actor", got)
 	}
 }

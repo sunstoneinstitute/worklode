@@ -29,7 +29,7 @@ describe("ProjectDirection (WL-REQ-336)", () => {
     await renderWithRouter(<ProjectDirection projectId="p1" />)
     expect(within(await screen.findByRole("list", { name: "Still to finish in the rally" })).getAllByRole("listitem")).toHaveLength(5)
     await user.click(screen.getByText("2 more to finish"))
-    expect(within(screen.getByRole("list", { name: "More to finish in the rally" })).getByText("Task 7")).toBeVisible()
+    expect(within(screen.getByRole("list", { name: "Still to finish in the rally, the rest" })).getByText("Task 7")).toBeVisible()
   })
 
   it("says so when nothing in the rally is left, or nothing was added", async () => {

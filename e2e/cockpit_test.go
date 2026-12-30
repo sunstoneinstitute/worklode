@@ -68,6 +68,10 @@ type cockpitSecondaryConcernJSON struct {
 	Title    string              `json:"title"`
 	URL      string              `json:"url"`
 	Evidence cockpitEvidenceJSON `json:"evidence"`
+	Holds    []struct {
+		ID       string `json:"id"`
+		Priority string `json:"priority"`
+	} `json:"holds"`
 }
 
 type cockpitRepositoryJSON struct {
@@ -270,9 +274,10 @@ func TestProjectCockpitPublicSurface(t *testing.T) {
 	if item.Owner.Name != "Dana" || item.Delegate.Name != "Agent One" {
 		t.Fatalf("owner/delegate names = %q/%q, want Dana/Agent One", item.Owner.Name, item.Delegate.Name)
 	}
-	if ev := got.SecondaryConcerns[0].Evidence.Summary; !strings.Contains(ev, blocker.ID+" (ready, unclaimed) has held 1 task for") ||
-		!strings.Contains(ev, "— "+dependent.ID+" (medium).") {
-		t.Fatalf("highest-signal concern evidence = %q, want %s holding %s", ev, blocker.ID, dependent.ID)
+	concern := got.SecondaryConcerns[0]
+	if ev := concern.Evidence.Summary; !strings.Contains(ev, blocker.ID+" is ready and not claimed. It has held up 1 task for") ||
+		len(concern.Holds) != 1 || concern.Holds[0].ID != dependent.ID || concern.Holds[0].Priority != "medium" {
+		t.Fatalf("highest-signal concern = %+v, want %s holding %s", concern, blocker.ID, dependent.ID)
 	}
 
 	// --- Step 3: the Overview is the SPA's page (WL-REQ-1804) ----------------

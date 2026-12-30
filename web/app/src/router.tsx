@@ -10,6 +10,7 @@ import {
 import { LoginRedirect, meQueryOptions } from "@/api/queries"
 import { coerceSearch } from "@/components/ui/data-table/url-state"
 import { LoadError } from "@/components/ui/load-state"
+import { Main } from "@/components/view/main"
 import { ProjectLayout } from "@/layouts/ProjectLayout"
 import { RootLayout } from "@/layouts/RootLayout"
 import { isDocumentTab } from "@/lib/content-types"
@@ -57,9 +58,9 @@ function RootError({ error }: ErrorComponentProps) {
   if (error instanceof LoginRedirect) return null
   return (
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
-      <main className="p-5 lg:p-page">
+      <Main className="p-5 lg:p-page">
         <LoadError message="Couldn't load the app." onRetry={() => router.invalidate()} />
-      </main>
+      </Main>
     </div>
   )
 }

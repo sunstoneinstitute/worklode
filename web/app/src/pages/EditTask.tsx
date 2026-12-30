@@ -1,5 +1,6 @@
 import { HttpError, browser, useTaskRecord } from "@/api/queries"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
+import { Main } from "@/components/view/main"
 import { taskForm } from "@/forms/configs"
 import { SchemaForm } from "@/forms/SchemaForm"
 import { NotFound } from "@/pages/NotFound"
@@ -10,7 +11,7 @@ export function EditTask({ taskRef, viewHref }: { taskRef: string; viewHref: str
   const leave = () => browser.assign(viewHref)
   if (task.error instanceof HttpError && task.error.status === 404) return <NotFound />
   return (
-    <main className="p-5 pt-8 lg:p-page">
+    <Main className="p-5 pt-8 lg:p-page">
       {task.isPending ? (
         <LoadingBlock label="Loading" className="h-80" />
       ) : task.isError ? (
@@ -18,6 +19,6 @@ export function EditTask({ taskRef, viewHref }: { taskRef: string; viewHref: str
       ) : (
         <SchemaForm key={task.data.id} config={taskForm} record={task.data} lockKind="task" title={`${task.data.id}: ${task.data.title}`} noun="the task" onDone={leave} onClose={leave} />
       )}
-    </main>
+    </Main>
   )
 }

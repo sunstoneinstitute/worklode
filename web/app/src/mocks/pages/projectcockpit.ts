@@ -92,13 +92,18 @@ export function fullCockpit(): Cockpit {
         kind: "blocker",
         title: "Audit icon set",
         url: "/tasks/WL-2",
-        evidence: { category: "declared", summary: "WL-2 (ready, unclaimed) has held 2 tasks for 7 days — WL-4 (high), WL-5 (low)." },
+        evidence: { category: "declared", summary: "WL-2 is ready and not claimed. It has held up 2 tasks for 7 days." },
+        holds: [
+          { id: "WL-4", title: "Publish the icon set", url: "/tasks/WL-4", priority: "high" },
+          { id: "WL-5", title: "Print the poster", url: "/tasks/WL-5", priority: "low", waits_for: ["WL-4"] },
+        ],
       },
       {
         kind: "blocker",
         title: "Pick a photographer",
         url: "/tasks/WL-6",
-        evidence: { category: "declared", summary: "WL-6 (ready, unclaimed) has held 1 task for 2 days — WL-7 (low)." },
+        evidence: { category: "declared", summary: "WL-6 is ready and not claimed. It has held up 1 task for 2 days." },
+        holds: [{ id: "WL-7", title: "Shoot the cover", url: "/tasks/WL-7", priority: "low" }],
       },
     ],
     cost: {

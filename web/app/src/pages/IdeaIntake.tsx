@@ -18,6 +18,7 @@ import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SidePanel, SidePanelTitle } from "@/components/ui/side-panel"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Main } from "@/components/view/main"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { STORY_TYPE_OPTIONS } from "@/lib/content-types"
 import { NotFound } from "@/pages/NotFound"
@@ -328,13 +329,13 @@ export function IdeaIntake() {
   if (ideaQuery.isPending || ideaQuery.isError) {
     return (
       <div className="min-h-screen bg-background pt-13 lg:pt-19">
-        <main className="p-5 pt-8 lg:p-page">
+        <Main className="p-5 pt-8 lg:p-page">
           {ideaQuery.isPending ? (
             <LoadingBlock label="Loading idea" className="h-80" />
           ) : (
             <LoadError message="Couldn't load the idea." onRetry={() => void ideaQuery.refetch()} />
           )}
-        </main>
+        </Main>
       </div>
     )
   }
@@ -377,7 +378,7 @@ export function IdeaIntake() {
   return (
     <div className="min-h-screen bg-background pt-13 lg:flex lg:flex-col lg:pt-19">
       <div className="flex flex-col px-5 pb-5 lg:grid lg:flex-1 lg:grid-cols-12 lg:items-stretch lg:p-0">
-        <main className="flex min-w-0 flex-col gap-8 pt-8 text-text-primary lg:col-span-8 lg:p-page">
+        <Main className="flex min-w-0 flex-col gap-8 pt-8 text-text-primary lg:col-span-8 lg:p-page">
           <div className="flex flex-col items-start gap-2">
             <h1 className="text-2xl md:text-3xl">{idea.title}</h1>
             {storyType ? <Badge className="bg-muted text-muted-foreground">{storyType.label}</Badge> : null}
@@ -404,7 +405,7 @@ export function IdeaIntake() {
               </div>
             </>
           )}
-        </main>
+        </Main>
         {shared && desktop ? (
           <aside className={`min-w-0 overflow-hidden lg:col-span-4 lg:mt-page lg:rounded-tl-panel ${GRADIENT}`}>{sidebar}</aside>
         ) : null}

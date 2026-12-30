@@ -10,6 +10,7 @@ const sha = "27cf0e6d351be57e83ee3ed304825b0fefaedd47"
 function row(id: number, fields: Partial<Detail>): Detail {
   return {
     id,
+    entity_ref: fields.entity_id,
     state: "awaiting",
     review_kind: "review",
     lane: "",
@@ -27,14 +28,14 @@ function row(id: number, fields: Partial<Detail>): Detail {
 function seed(): Detail[] {
   return [
     row(1, {
-      entity_kind: "doc", entity_id: "doc:1", title: "Launch plan", url: "/projects/p1/spec/3", lane: "actor-1",
+      entity_kind: "doc", entity_id: "doc:1", entity_ref: "WL-SPEC-3", title: "Launch plan", url: "/projects/p1/spec/3", lane: "actor-1",
       required_actor: "actor-1", required_actor_name: "Mona Reviewer", waiting_on: "you", created_by: "stig", created_by_name: "Stig Bakken",
     }),
     row(2, {
       entity_kind: "pr", entity_id: "acme/site#7", title: "Let the legend wrap", url: "https://github.com/acme/site/pull/7", task: "WL-1",
       subject_revision: sha, author: "stigsb", waiting_on: "nobody",
       compare_url: `https://github.com/acme/site/compare/aaa111...${sha}`,
-      governed: [{ kind: "doc", id: "doc:1", revision: "3", title: "Launch plan", url: "/projects/p1/spec/3" }, { kind: "pr", id: "acme/gone#1", revision: "abc" }],
+      governed: [{ kind: "doc", id: "doc:1", ref: "WL-SPEC-3", revision: "3", title: "Launch plan", url: "/projects/p1/spec/3" }, { kind: "pr", id: "acme/gone#1", ref: "acme/gone#1", revision: "abc" }],
     }),
     row(3, {
       entity_kind: "deliverable", entity_id: "WL-DEL-1", title: "Launch report", url: "/projects/p1/deliverables", lane: "report/editor",
@@ -49,22 +50,22 @@ function seed(): Detail[] {
     row(5, {
       entity_kind: "pr", entity_id: "acme/site#8", title: "Read the new column", url: "https://github.com/acme/site/pull/8", task: "WL-2", review_kind: "impact",
       subject_revision: `${sha}+acme/pipeline#12@068c7fc0`, reviewed_revision: sha, waiting_on: "nobody",
-      upstream: { kind: "pr", id: "acme/pipeline#12", revision: "068c7fc0", title: "Rename the column", url: "https://github.com/acme/pipeline/pull/12" },
+      upstream: { kind: "pr", id: "acme/pipeline#12", ref: "acme/pipeline#12", revision: "068c7fc0", title: "Rename the column", url: "https://github.com/acme/pipeline/pull/12" },
       note: "The column is ignored here.\nLook at the header.", write_note: { allowed: true },
     }),
     // The viewer's own document, in a project whose flow leaves it to its author
     row(6, {
-      entity_kind: "doc", entity_id: "doc:4", title: "Glacier schema", url: "/projects/p2/spec/1", project: "p2", project_name: "Data platform",
+      entity_kind: "doc", entity_id: "doc:4", entity_ref: "DP-SPEC-1", title: "Glacier schema", url: "/projects/p2/spec/1", project: "p2", project_name: "Data platform",
       waiting_on: "you", decide: { allowed: true, self_review: true }, flow_name: "solo", flow_rev: "1",
     }),
     row(7, {
-      entity_kind: "doc", entity_id: "doc:2", title: "Icon set", url: "/projects/p1/spec/4", state: "approved", subject_revision: "2",
+      entity_kind: "doc", entity_id: "doc:2", entity_ref: "WL-SPEC-4", title: "Icon set", url: "/projects/p1/spec/4", state: "approved", subject_revision: "2",
       resolved_at: "2026-10-09T14:00:00Z", resolving_actor: "ada", resolving_actor_name: "Ada Lovelace", decision_source: "github",
       exception_authorized_by: "ada", exception_authorized_by_name: "Ada Lovelace", flow_name: "solo", flow_rev: "1",
       decide: { allowed: false, reason: "this approval has already been decided" },
     }),
     row(8, {
-      entity_kind: "doc", entity_id: "doc:2", title: "Icon set", url: "/projects/p1/spec/4", state: "changes_requested", subject_revision: "1", lane: "stig",
+      entity_kind: "doc", entity_id: "doc:2", entity_ref: "WL-SPEC-4", title: "Icon set", url: "/projects/p1/spec/4", state: "changes_requested", subject_revision: "1", lane: "stig",
       resolved_at: "2026-10-08T14:00:00Z", resolving_actor: "stig", resolving_actor_name: "Stig Bakken", decision_source: "web",
       decision_note: "Two icons mean the same thing.\nPick one.", required_actor: "stig", required_actor_name: "Stig Bakken",
       decide: { allowed: false, reason: "you authored this change, so you cannot decide it" },

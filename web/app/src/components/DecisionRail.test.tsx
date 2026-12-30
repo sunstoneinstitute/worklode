@@ -15,12 +15,24 @@ describe("DecisionRail (WL-REQ-339)", () => {
     expect(card).toHaveTextContent("What it rests onThe load-time test on slow phones.")
   })
 
+  it("reads a keyword somebody typed as words", async () => {
+    server.use(http.get("/api/v1/projects/p1/cockpit", () => HttpResponse.json({ ...emptyCockpit("p1", "Worklode", "WL"), next_decision: { title: "Launch?", readiness: "needs-input" } })))
+    await renderWithRouter(<DecisionRail projectId="p1" />)
+    expect(await screen.findByText("Needs input")).toBeInTheDocument()
+  })
+
   it("shows only the highest-signal exception, with its evidence", async () => {
     await renderWithRouter(<DecisionRail projectId="p1" />)
     const card = await screen.findByRole("region", { name: "Unblock first" })
     expect(within(card).getByRole("link", { name: "Audit icon set" })).toHaveAttribute("href", "/tasks/WL-2")
     expect(card).toHaveTextContent("Declared")
-    expect(card).toHaveTextContent("WL-2 (ready, unclaimed) has held 2 tasks for 7 days")
+    expect(card).toHaveTextContent("WL-2 is ready and not claimed. It has held up 2 tasks for 7 days.")
+    const held = within(within(card).getByRole("list", { name: "Tasks it holds up" })).getAllByRole("listitem")
+    expect(held.map((task) => task.textContent)).toEqual([
+      "Publish the icon setWL-4 · high priority",
+      "Print the posterWL-5 · low priority · waits for WL-4",
+    ])
+    expect(within(held[0]).getByRole("link", { name: "Publish the icon set" })).toHaveAttribute("href", "/tasks/WL-4")
     expect(screen.queryByText("Pick a photographer")).not.toBeInTheDocument()
   })
 
@@ -31,7 +43,7 @@ describe("DecisionRail (WL-REQ-339)", () => {
     ]
     server.use(http.get("/api/v1/projects/p1/cockpit", () => HttpResponse.json({ ...emptyCockpit("p1", "Worklode", "WL"), cost: { days: [], totals } })))
     await renderWithRouter(<DecisionRail projectId="p1" />)
-    const card = within(await screen.findByRole("region", { name: "Automation boundary" }))
+    const card = within(await screen.findByRole("region", { name: "Agent limits and spend" }))
     const lines = card.getAllByRole("term").map((term) => `${term.textContent}: ${term.nextElementSibling?.textContent}`)
     expect(lines).toEqual([
       "Policy: not configured",
@@ -47,7 +59,7 @@ describe("DecisionRail (WL-REQ-339)", () => {
   it("omits the cards with nothing behind them, and says when no spend was recorded", async () => {
     await renderWithRouter(<DecisionRail projectId="p2" />)
     const rail = within(screen.getByRole("complementary", { name: "Decisions and exceptions" }))
-    const card = await rail.findByRole("region", { name: "Automation boundary" })
+    const card = await rail.findByRole("region", { name: "Agent limits and spend" })
     expect(card).toHaveTextContent("Agent spend, 30 daysnone recorded")
     expect(rail.getAllByRole("region")).toHaveLength(1)
   })

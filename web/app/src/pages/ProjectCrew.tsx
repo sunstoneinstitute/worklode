@@ -9,6 +9,7 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table"
 import { Input } from "@/components/ui/input"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Main } from "@/components/view/main"
 
 type Row = { actor: string; name: string; roles: string; lead: boolean }
 
@@ -90,7 +91,7 @@ export function ProjectCrew() {
     )
   }
 
-  return <main className="p-5 pt-8 lg:p-page">{content}</main>
+  return <Main className="p-5 pt-8 lg:p-page">{content}</Main>
 }
 
 function AddCrewMember({ projectId, members }: { projectId: string; members: string[] }) {

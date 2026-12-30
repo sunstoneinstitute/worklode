@@ -1103,6 +1103,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/deliverables/{id}/report", s.reportDeliverable)
 	r.api("GET /api/v1/deliverables/{id}", s.getDeliverable)
 	r.api("GET /api/v1/deliverables", s.listDeliveries)
+	r.api("POST /api/v1/projects/{id}/preview", s.previewBody)
 	r.api("GET /api/v1/projects/{id}/milestones", s.listProjectMilestones)
 	r.api("POST /api/v1/projects/{id}/milestones", s.createMilestone)
 	r.api("GET /api/v1/milestones/{id}", s.getMilestone)
