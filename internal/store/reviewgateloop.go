@@ -463,12 +463,50 @@ func writeLanding(tx *sql.Tx, now time.Time, l GateLanding, op, outcome, message
 		`INSERT INTO review_landings (repo, pr_number, head_sha, base_ref, op, outcome, message, attempts, requested_at, next_try_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		 ON CONFLICT (repo, pr_number, head_sha) DO UPDATE SET
+		   dropped = CASE WHEN excluded.outcome = 'ok' THEN review_landings.dropped ELSE '' END,
 		   base_ref = excluded.base_ref, op = excluded.op, outcome = excluded.outcome, message = excluded.message,
 		   attempts = excluded.attempts, requested_at = excluded.requested_at, next_try_at = excluded.next_try_at`,
 		l.Repo, l.Number, l.HeadSHA, l.BaseRef, op, outcome, message, l.Failures+1, now.UTC(), at); err != nil {
 		return fmt.Errorf("record landing of %s: %w", l.key(), err)
 	}
 	return nil
+}
+
+// DropLanding stores that GitHub stopped landing pull request number of repo at head
+// sha and why, or with no reason that it goes on. It changes nothing unless Worklode
+// asked for the landing.
+func DropLanding(tx *sql.Tx, repo string, number int64, sha, reason string) error {
+	if _, err := tx.Exec(
+		`UPDATE review_landings SET dropped = $4
+		  WHERE repo = $1 AND pr_number = $2 AND head_sha = $3 AND op <> 'merge' AND outcome IN ('requested', 'ok')`,
+		repo, number, sha, reason); err != nil {
+		return fmt.Errorf("record landing of %s#%d as dropped: %w", repo, number, err)
+	}
+	return nil
+}
+
+// AskedLanding is what Worklode believes GitHub does to land a pull request.
+type AskedLanding struct {
+	Op      string // auto_merge or enqueue, or "" when Worklode asked for neither
+	Dropped string // why GitHub stopped, or ""
+	Queued  bool   // in the merge queue, whoever put it there
+}
+
+// LandingAsked returns what Worklode knew at before about the landing of pull request
+// number of repo at head sha.
+func (s *Store) LandingAsked(ctx context.Context, repo string, number int64, sha string, before time.Time) (AskedLanding, error) {
+	var l AskedLanding
+	err := s.db.QueryRowContext(ctx,
+		`SELECT coalesce(l.op, ''), coalesce(l.dropped, ''), coalesce(pr.queued_at < $4, false)
+		   FROM github_pull_requests pr
+		   LEFT JOIN review_landings l ON l.repo = pr.repo AND l.pr_number = pr.number AND l.head_sha = $3
+		        AND l.op <> 'merge' AND l.outcome = 'ok' AND l.requested_at < $4
+		  WHERE pr.repo = $1 AND pr.number = $2`,
+		repo, number, sha, before.UTC()).Scan(&l.Op, &l.Dropped, &l.Queued)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return l, fmt.Errorf("read landing of %s#%d: %w", repo, number, err)
+	}
+	return l, nil
 }
 
 // GatedRepos lists the repositories whose project has the review gate on.

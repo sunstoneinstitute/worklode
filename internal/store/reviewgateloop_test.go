@@ -697,22 +697,54 @@ func TestPullLanding(t *testing.T) {
 		settle(tc.op, tc.outcome, tc.message)
 		says(tc.op+" "+tc.outcome, tc.want)
 	}
-	queue := func(ended bool) {
+	queue := func(at *time.Time) {
 		t.Helper()
-		if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
-			if err := RecordMergeGroup(tx, MergeGroup{Repo: h.Repo, HeadSHA: strings.Repeat("1", 40), BaseSHA: gateMain, PRNumber: h.Number}, now, ended); err != nil {
-				return err
-			}
-			_, err := tx.Exec(`UPDATE github_pull_requests SET queued_at = CASE WHEN $1 THEN NULL ELSE now() END`, ended)
-			return err
-		}); err != nil {
+		if err := s.Tx(t.Context(), func(tx *sql.Tx) error { return SetPRQueued(tx, h.Repo, h.Number, at) }); err != nil {
 			t.Fatal(err)
 		}
 	}
-	queue(false)
+	drop := func(sha, reason string) {
+		t.Helper()
+		if err := s.Tx(t.Context(), func(tx *sql.Tx) error { return DropLanding(tx, h.Repo, h.Number, sha, reason) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queue(&now)
 	says("queued", "It is in the merge queue")
-	queue(true)
-	says("dropped from the queue", "It left the merge queue without merging")
+	queue(nil)
+	for reason, want := range map[string]string{
+		"MANUAL":         "It was taken out of the merge queue on GitHub. Add it again there",
+		"CI_FAILURE":     "It left the merge queue because its checks failed there",
+		"CI_TIMEOUT":     "It left the merge queue because its checks took too long there",
+		"MERGE_CONFLICT": "It left the merge queue because of merge conflicts",
+		"ROLL_BACK":      "It left the merge queue without merging",
+	} {
+		drop(h.HeadSHA, reason)
+		says("dropped: "+reason, want)
+	}
+	queue(&now)
+	says("queued again by hand", "It is in the merge queue")
+	queue(nil)
+	drop(h.HeadSHA, "")
+	says("added again by hand", "Worklode put it in the merge queue")
+
+	// Turned off by hand. GitHub can say so before it answers Worklode's request,
+	// but not once Worklode takes the landing back or tries again.
+	const off = "Auto-merge was turned off on GitHub. Turn it on again or merge it there"
+	settle("auto_merge", "requested", "")
+	drop(headB, LandingDisarmed)
+	says("another commit is disarmed", "Worklode asked GitHub to merge it")
+	drop(h.HeadSHA, LandingDisarmed)
+	settle("auto_merge", "ok", "")
+	says("disarmed", off)
+	if land, undo, err := s.DueGateLandings(t.Context()); err != nil || len(land)+len(undo) != 0 {
+		t.Errorf("disarmed: to land %+v, to take back %+v, %v, want neither", land, undo, err)
+	}
+	settle("auto_merge", "cancelled", "")
+	drop(h.HeadSHA, LandingDisarmed)
+	settle("auto_merge", "requested", "")
+	settle("auto_merge", "ok", "")
+	says("armed again", "GitHub merges it when its checks pass")
 
 	settle("merge", "refused", "It has merge conflicts")
 	setGate(t, s, "advisory")

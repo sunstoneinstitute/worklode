@@ -315,6 +315,46 @@ func TestReviewGate(t *testing.T) {
 		}
 	})
 
+	landing := func(t *testing.T, p *hubPR, want string) {
+		t.Helper()
+		waitFor(t, "landing "+want, func() bool { return e.review(p).Pulls[0].Landing == want }, func() any { return e.review(p).Pulls })
+	}
+
+	t.Run("auto-merge turned off by hand", func(t *testing.T) {
+		p := e.pr(repoOne, "")
+		e.decide("bot", e.review(p), "approved")
+		landing(t, p, "GitHub merges it when its checks pass")
+		hub.change(p, "auto_merge_disabled", func() { p.armed = false })
+		landing(t, p, "Auto-merge was turned off on GitHub. Turn it on again or merge it there")
+		e.ciPasses(p)
+		e.passes()
+		if got := hub.landings(p); len(got) != 1 || hub.is(func() bool { return p.merged }) {
+			t.Errorf("landings = %v, merged = %v, want it left alone", got, p.merged)
+		}
+		hub.change(p, "auto_merge_enabled", func() { p.armed = true })
+		hub.wantMerged(t, p)
+	})
+
+	t.Run("dropped from the merge queue", func(t *testing.T) {
+		ahead := e.pr(repoQueue, "")
+		hub.mu.Lock()
+		hub.enqueue(ahead)
+		hub.mu.Unlock()
+		p := e.pr(repoQueue, "", func(p *hubPR) { p.ci = true })
+		e.decide("bot", e.review(p), "approved")
+		landing(t, p, "It is in the merge queue")
+		hub.mu.Lock()
+		hub.dequeue(p, "CI_FAILURE")
+		hub.dequeue(ahead, "MANUAL")
+		hub.mu.Unlock()
+		landing(t, p, "It left the merge queue because its checks failed there")
+		e.passes()
+		if got := hub.landings(p); len(got) != 1 {
+			t.Errorf("landings = %v, want it left alone", got)
+		}
+		e.never(ahead)
+	})
+
 	t.Run("agent asks for changes, a person overrules it", func(t *testing.T) {
 		task := e.task("enforce")
 		p := e.pr(repoOne, task, func(p *hubPR) { p.ci = true })

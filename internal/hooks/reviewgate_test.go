@@ -2,12 +2,14 @@ package hooks_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/hooks"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // TestPullRequestBaseAndDraft: the review gate reads the base branch and the draft
@@ -85,4 +87,62 @@ func TestMergeGroupHead(t *testing.T) {
 	if got := head(); got != prHeadSHA {
 		t.Errorf("head after a push = %q, want the queued %q", got, prHeadSHA)
 	}
+}
+
+// TestLandingDropped: what GitHub says about auto-merge and the merge queue reaches
+// the landing Worklode asked for, when it is about the same commit (WL-REQ-1777).
+func TestLandingDropped(t *testing.T) {
+	e := newEnv(t)
+	deliverOK(t, e, "pull_request", "d-open", "pull_request_opened.json")
+	if err := e.st.SettleLanding(t.Context(), store.GateLanding{Repo: demoRepo, Number: 42, HeadSHA: prHeadSHA, BaseRef: "main"},
+		"enqueue", "ok", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	deliver := func(event, action, reason, sha string) {
+		t.Helper()
+		n++
+		object := map[string]any{"number": 42, "state": "open", "updated_at": "2026-12-01T10:00:00Z",
+			"head": map[string]any{"ref": "WL-1-x", "sha": sha}, "base": map[string]any{"ref": "main"}}
+		if event == "merge_group" {
+			object = map[string]any{"head_sha": sha, "base_sha": prHeadSHA, "head_ref": "refs/heads/gh-readonly-queue/main/pr-42-" + prHeadSHA}
+		}
+		body, err := json.Marshal(map[string]any{"action": action, "reason": reason, event: object,
+			"repository": map[string]any{"full_name": demoRepo}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rr := deliverBody(t, e.h, event, fmt.Sprintf("d-%d", n), body); rr.Code/100 != 2 {
+			t.Fatalf("%s.%s = %d %s", event, action, rr.Code, rr.Body.String())
+		}
+	}
+	want := func(when string, queued bool, dropped string) {
+		t.Helper()
+		got, err := e.st.LandingAsked(t.Context(), demoRepo, 42, prHeadSHA, time.Now().Add(time.Hour))
+		if err != nil || got != (store.AskedLanding{Op: "enqueue", Dropped: dropped, Queued: queued}) {
+			t.Errorf("%s: %+v, %v, want queued %v, dropped %q", when, got, err, queued, dropped)
+		}
+	}
+	entry, next := strings.Repeat("e", 40), strings.Repeat("f", 40)
+	deliver("merge_group", "checks_requested", "", entry)
+	want("queued", true, "")
+	deliver("merge_group", "destroyed", "invalidated", entry)
+	want("the entry ahead left the queue", true, "")
+	deliver("merge_group", "checks_requested", "", next)
+	deliver("merge_group", "destroyed", "dequeued", next)
+	want("its entry is gone", false, "")
+	deliver("pull_request", "dequeued", "CI_FAILURE", prHeadSHA)
+	want("its checks failed", false, "CI_FAILURE")
+	deliver("pull_request", "enqueued", "", prHeadSHA)
+	want("added again", false, "")
+	deliver("merge_group", "checks_requested", "", entry)
+	deliver("pull_request", "dequeued", "", prHeadSHA)
+	want("no reason given", false, "UNKNOWN_REMOVAL_REASON")
+	deliver("pull_request", "auto_merge_enabled", "", prHeadSHA)
+	want("armed by hand", false, "")
+	deliver("pull_request", "auto_merge_disabled", "", prHeadSHA)
+	want("disarmed by hand", false, store.LandingDisarmed)
+	deliver("pull_request", "auto_merge_enabled", "", prHeadSHA)
+	deliver("pull_request", "auto_merge_disabled", "", next)
+	want("disarmed by a push", false, "")
 }

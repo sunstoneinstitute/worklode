@@ -223,7 +223,9 @@ push, and only a required status stops the new commits.
 
 A pull request that is approved and does not merge says why in `lode review
 show`, for example that it has merge conflicts. Worklode tries again after a push
-or within 10 minutes.
+or within 10 minutes. When somebody turned off auto-merge, or the pull request left
+the merge queue, it says so too, and Worklode does not land that commit again: turn
+auto-merge on or queue it on GitHub, or push a fix.
 
 ### App permissions
 

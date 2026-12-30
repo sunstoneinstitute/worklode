@@ -151,7 +151,7 @@ func (h *gateHub) change(p *hubPR, action string, f func()) {
 	f()
 	h.touch(p)
 	if action == "synchronize" { // a push leaves the queue, and auto-merge stays on
-		h.dequeue(p)
+		h.dequeue(p, "UNKNOWN_REMOVAL_REASON")
 	}
 	h.settle()
 	var sent chan struct{}
@@ -220,7 +220,9 @@ func (e *hubEntry) ref() string {
 	return fmt.Sprintf("refs/heads/gh-readonly-queue/main/pr-%d-%s", e.pr.number, e.base)
 }
 
-func (h *gateHub) dequeue(p *hubPR) bool {
+// dequeue takes p out of the merge queue and says why, or reports that it is not in
+// it. The caller holds the lock.
+func (h *gateHub) dequeue(p *hubPR, reason string) bool {
 	n := len(h.entries)
 	h.entries = slices.DeleteFunc(h.entries, func(e *hubEntry) bool {
 		if e.pr == p {
@@ -228,7 +230,11 @@ func (h *gateHub) dequeue(p *hubPR) bool {
 		}
 		return e.pr == p
 	})
-	return len(h.entries) < n
+	if len(h.entries) == n {
+		return false
+	}
+	h.send("pull_request", p.repo, map[string]any{"action": "dequeued", "reason": reason, "pull_request": h.object(p)})
+	return true
 }
 
 // settle does what GitHub does by itself: it merges armed pull requests and queue
@@ -384,6 +390,7 @@ func (h *gateHub) graphQL(body []byte, reply func(int, any)) {
 			return
 		}
 		h.enqueue(pr)
+		h.sendPR("enqueued", pr)
 	case is("enablePullRequestAutoMerge"):
 		call("auto_merge")
 		if in.Variables.Head != pr.sha || h.state(pr) != "blocked" {
@@ -391,14 +398,16 @@ func (h *gateHub) graphQL(body []byte, reply func(int, any)) {
 			return
 		}
 		pr.armed = true
+		h.sendPR("auto_merge_enabled", pr)
 	case is("disablePullRequestAutoMerge"):
 		pr.armed = false
+		h.sendPR("auto_merge_disabled", pr)
 	case strings.Contains(in.Query, "isInMergeQueue"):
 		queued := slices.ContainsFunc(h.entries, func(e *hubEntry) bool { return e.pr == pr })
 		reply(200, map[string]any{"data": map[string]any{"node": map[string]any{"isInMergeQueue": queued}}})
 		return
 	case is("dequeuePullRequest"):
-		if !h.dequeue(pr) {
+		if !h.dequeue(pr, "MANUAL") {
 			refuse("Pull request is not in the merge queue")
 			return
 		}

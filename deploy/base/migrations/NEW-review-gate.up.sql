@@ -74,6 +74,7 @@ CREATE TABLE review_statuses (
 -- What Worklode asked GitHub to land, one row per approved head. op is how:
 -- merged now, put in the merge queue, or left for GitHub to merge when its
 -- checks pass (auto_merge). outcome is requested while the answer is unknown.
+-- dropped is why GitHub stopped on the way, '' while it has not.
 CREATE TABLE review_landings (
     repo text NOT NULL,
     pr_number integer NOT NULL,
@@ -82,6 +83,7 @@ CREATE TABLE review_landings (
     op text NOT NULL,
     outcome text NOT NULL,
     message text NOT NULL DEFAULT '',
+    dropped text NOT NULL DEFAULT '',
     attempts integer NOT NULL DEFAULT 1,
     requested_at timestamp with time zone NOT NULL,
     next_try_at timestamp with time zone,

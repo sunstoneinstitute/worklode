@@ -5,6 +5,7 @@
 package hooks
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -335,6 +336,8 @@ func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action strin
 		RequestedReviewer struct {
 			Login string `json:"login"`
 		} `json:"requested_reviewer"`
+		// Reason is why the dequeued action took it out of the merge queue.
+		Reason string `json:"reason"`
 	}
 	if err := json.Unmarshal(body, &p); err != nil {
 		return fmt.Errorf("parse pull_request payload: %w", err)
@@ -381,10 +384,23 @@ func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action strin
 	// A closed PR is out of the merge queue either way (merged or not,
 	// correlated to a task or not), so this clears unconditionally rather
 	// than living inside the merged/task-correlated branch below.
-	if action == "closed" {
+	if action == "closed" || action == "dequeued" {
 		if err := store.SetPRQueued(tx, repo, gh.Number, nil); err != nil {
 			return err
 		}
+	}
+	// What becomes of a landing Worklode asked for (WL-REQ-1777).
+	var landing error
+	switch action {
+	case "auto_merge_disabled":
+		landing = store.DropLanding(tx, repo, gh.Number, gh.Head.SHA, store.LandingDisarmed)
+	case "dequeued":
+		landing = store.DropLanding(tx, repo, gh.Number, gh.Head.SHA, cmp.Or(p.Reason, "UNKNOWN_REMOVAL_REASON"))
+	case "auto_merge_enabled", "enqueued":
+		landing = store.DropLanding(tx, repo, gh.Number, gh.Head.SHA, "")
+	}
+	if landing != nil {
+		return landing
 	}
 
 	if pr.TaskID == nil {
@@ -505,6 +521,7 @@ func (a *applier) applyMergeGroup(tx *sql.Tx, eventID int64, repo, action string
 			HeadSHA string `json:"head_sha"`
 			BaseSHA string `json:"base_sha"`
 		} `json:"merge_group"`
+		Reason string `json:"reason"`
 	}
 	if err := json.Unmarshal(body, &p); err != nil {
 		return fmt.Errorf("parse merge_group payload: %w", err)
@@ -530,8 +547,12 @@ func (a *applier) applyMergeGroup(tx *sql.Tx, eventID int64, repo, action string
 			return err
 		}
 	}
-	if err := store.SetPRQueued(tx, repo, number, at); err != nil {
-		return err
+	// An entry is invalidated when one ahead of it leaves the queue. Its pull
+	// request stays, and gets a new entry.
+	if p.Reason != "invalidated" {
+		if err := store.SetPRQueued(tx, repo, number, at); err != nil {
+			return err
+		}
 	}
 	// The delivery names a queue entry, not a task; the correlation lives on
 	// the PR row. Recording it on the event is what lets the Progress page's

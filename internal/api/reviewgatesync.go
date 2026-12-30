@@ -60,6 +60,7 @@ func (s *server) syncRepo(ctx context.Context, repo string) (repaired int, err e
 	defer cancel()
 	// Read what is stored first: whatever opens in between is in neither list, or
 	// in GitHub's alone.
+	began := s.st.Now()
 	numbers, err := s.st.OpenPRNumbers(ctx, repo)
 	if err != nil {
 		return 0, err
@@ -78,6 +79,9 @@ func (s *server) syncRepo(ctx context.Context, repo string) (repaired int, err e
 		changed := false
 		if err == nil {
 			changed, err = s.syncPull(ctx, repo, pr)
+		}
+		if err == nil && !changed && pr.State == "open" {
+			changed, err = s.syncLanding(ctx, repo, pr, began)
 		}
 		if changed {
 			repaired++
@@ -125,6 +129,40 @@ func (s *server) syncPull(ctx context.Context, repo string, live *githubauth.PRF
 		return false, err
 	}
 	action := changedPull(stored, live)
+	if action == "" {
+		return false, nil
+	}
+	return true, s.observeLost(ctx, repo, "pull_request", action, live.Raw)
+}
+
+// syncLanding is syncPull for what became of a landing: whether open pull request
+// live, read after began, still waits for GitHub to merge it. It asks about the merge
+// queue only for one that should be in it.
+func (s *server) syncLanding(ctx context.Context, repo string, live *githubauth.PRFacts, began time.Time) (changed bool, err error) {
+	asked, err := s.st.LandingAsked(ctx, repo, live.Number, live.HeadSHA(), began)
+	if err != nil {
+		return false, err
+	}
+	action := ""
+	if live.AutoMergeArmed() {
+		if asked.Dropped != "" {
+			action = "auto_merge_enabled"
+		}
+	} else if asked.Op != "" || asked.Queued {
+		s.observeGitHubCall("review_queue_entry")
+		queued, err := s.appAuth.InMergeQueue(ctx, repo, live.NodeID)
+		switch {
+		case err != nil:
+			return false, err
+		case queued && asked.Dropped != "":
+			action = "enqueued"
+		case queued:
+		case !asked.Queued && asked.Dropped == "" && asked.Op == "auto_merge":
+			action = "auto_merge_disabled"
+		case asked.Queued, asked.Dropped == "":
+			action = "dequeued"
+		}
+	}
 	if action == "" {
 		return false, nil
 	}

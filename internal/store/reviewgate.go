@@ -34,10 +34,8 @@ type GatePull struct {
 	Agent     string
 	UpdatedAt time.Time
 	QueuedAt  *time.Time
-	// tried is the last try to land it at this head and base branch, and
-	// unqueued whether a merge queue entry of this head has ended.
-	tried    struct{ op, outcome, message string }
-	unqueued bool
+	// tried is the last try to land it at this head and base branch.
+	tried struct{ op, outcome, message, dropped string }
 }
 
 // landing says why the approved pull request p has not merged yet, or "" when
@@ -49,6 +47,8 @@ func (p GatePull) landing() string {
 		return ""
 	case p.QueuedAt != nil:
 		return "It is in the merge queue"
+	case t.dropped != "":
+		return landingDropped(t.dropped)
 	case t.outcome == "error":
 		return "Worklode could not ask GitHub to merge it, and tries again"
 	case t.outcome == "refused":
@@ -57,12 +57,32 @@ func (p GatePull) landing() string {
 		return "Worklode asked GitHub to merge it"
 	case t.op == "auto_merge":
 		return "GitHub merges it when its checks pass"
-	case t.op == "enqueue" && p.unqueued:
-		return "It left the merge queue without merging"
 	case t.op == "enqueue":
 		return "Worklode put it in the merge queue"
 	}
 	return "" // it has merged, and GitHub's delivery is on its way
+}
+
+// LandingDisarmed is why a landing stopped when somebody turned auto-merge off. The
+// other reasons are GitHub's own, for taking a pull request out of the merge queue.
+const LandingDisarmed = "auto_merge_disabled"
+
+// landingDropped says for a person why GitHub no longer lands a pull request.
+// Worklode does not ask again for the same commit.
+func landingDropped(reason string) string {
+	switch reason {
+	case LandingDisarmed:
+		return "Auto-merge was turned off on GitHub. Turn it on again or merge it there"
+	case "MANUAL":
+		return "It was taken out of the merge queue on GitHub. Add it again there"
+	case "CI_FAILURE":
+		return "It left the merge queue because its checks failed there"
+	case "CI_TIMEOUT":
+		return "It left the merge queue because its checks took too long there"
+	case "MERGE_CONFLICT":
+		return "It left the merge queue because of merge conflicts"
+	}
+	return "It left the merge queue without merging"
 }
 
 func (p GatePull) key() prKey { return prKey{p.Repo, p.Number} }
@@ -124,9 +144,7 @@ func (c *GateChange) Gated() bool { return c.Mode != review.GateOff }
 const gatePullColumns = `pr.repo, pr.number, coalesce(pr.head_sha, ''), coalesce(pr.base_ref, ''), coalesce(pr.title, ''),
 	coalesce(pr.url, ''), coalesce(pr.author, ''), pr.draft, coalesce(pr.task_id, ''),
 	coalesce(p.settings->>'review_gate', 'off'), coalesce(p.settings->>'review_agent', ''), pr.updated_at, pr.queued_at,
-	coalesce(l.op, ''), coalesce(l.outcome, ''), coalesce(l.message, ''),
-	EXISTS (SELECT 1 FROM github_merge_groups e WHERE e.repo = pr.repo AND e.pr_number = pr.number
-	           AND e.pr_head_sha = pr.head_sha AND e.ended_at IS NOT NULL)`
+	coalesce(l.op, ''), coalesce(l.outcome, ''), coalesce(l.message, ''), coalesce(l.dropped, '')`
 
 // gatePulls reads the open pull requests matching where, in the repositories a
 // project has. A repository no project has any more sends no deliveries, so its
@@ -146,7 +164,7 @@ func gatePulls(ctx context.Context, db rowsQueryer, where string, args ...any) (
 		var p GatePull
 		var updated, queued sql.NullTime
 		err := r.Scan(&p.Repo, &p.Number, &p.HeadSHA, &p.BaseRef, &p.Title, &p.URL, &p.Author, &p.Draft, &p.Task,
-			&p.Mode, &p.Agent, &updated, &queued, &p.tried.op, &p.tried.outcome, &p.tried.message, &p.unqueued)
+			&p.Mode, &p.Agent, &updated, &queued, &p.tried.op, &p.tried.outcome, &p.tried.message, &p.tried.dropped)
 		p.UpdatedAt = updated.Time.UTC()
 		if queued.Valid {
 			t := queued.Time.UTC()

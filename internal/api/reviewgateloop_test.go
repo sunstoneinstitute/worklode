@@ -155,10 +155,12 @@ func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
 			rules = append(rules, map[string]any{"type": "merge_queue"})
 		}
 		reply = rules
-	case strings.HasPrefix(p, "/commits/"):
+	case strings.HasPrefix(p, "/git/matching-refs/"):
+		reply = []any{}
+	case p == "/pulls", strings.HasPrefix(p, "/commits/"):
 		list := []any{}
 		for n, pr := range e.prs {
-			if !pr.closed && strings.Contains(p, pr.sha) {
+			if !pr.closed && (p == "/pulls" || strings.Contains(p, pr.sha)) {
 				list = append(list, object(n, pr))
 			}
 		}
@@ -597,4 +599,56 @@ func TestReviewLandingTakenBack(t *testing.T) {
 	if want := []string{"", "It was no longer in the merge queue", "", ""}; !slices.Equal(messages, want) {
 		t.Errorf("messages = %q, want %q", messages, want)
 	}
+}
+
+// TestReviewLandingStopped: the review says that GitHub stopped landing a pull
+// request, also when its delivery was lost, and Worklode does not ask again.
+func TestReviewLandingStopped(t *testing.T) {
+	const off = "Auto-merge was turned off on GitHub. Turn it on again or merge it there"
+	e := newGateLoopEnv(t)
+	sync := func(when string, change func(pr *gatePR), repaired int, want string) {
+		t.Helper()
+		e.now = e.now.Add(reviewSyncEvery)
+		change(e.prs[1])
+		if got, err := e.s.syncRepo(t.Context(), gateLoopRepo); err != nil || got != repaired {
+			t.Errorf("%s: repaired %d, %v, want %d", when, got, err, repaired)
+		}
+		if got := e.review(1).Pulls[0].Landing; got != want {
+			t.Errorf("%s: landing = %q, want %q", when, got, want)
+		}
+		e.pass(when)
+	}
+	nothing := func(*gatePR) {}
+
+	e.open(1, gateSHA("a"))
+	e.pass("before a verdict", "a pending")
+	e.decide(1, "approved")
+	e.prs[1].mergeable = "blocked"
+	e.pass("armed", "a success", "enablePullRequestAutoMerge")
+	sync("armed", nothing, 0, "GitHub merges it when its checks pass")
+	sync("turned off", func(pr *gatePR) { pr.armed = false }, 1, off)
+	sync("still off", nothing, 0, off)
+	sync("turned on", func(pr *gatePR) { pr.armed = true }, 1, "GitHub merges it when its checks pass")
+	sync("waits in the queue", func(pr *gatePR) { pr.armed, pr.queued = false, true }, 0, "GitHub merges it when its checks pass")
+
+	e.queue = true
+	e.open(1, gateSHA("b"))
+	e.pass("before a verdict", "b pending")
+	e.decide(1, "approved")
+	e.pass("queued", "b success", "enqueuePullRequest")
+	sync("queued", nothing, 0, "Worklode put it in the merge queue")
+	e.fail["node"] = http.StatusUnprocessableEntity
+	if _, err := e.s.syncRepo(t.Context(), gateLoopRepo); err == nil {
+		t.Error("the sync hides that GitHub did not answer")
+	}
+	clear(e.fail)
+	sync("GitHub did not say", nothing, 0, "Worklode put it in the merge queue")
+	sync("dropped", func(pr *gatePR) { pr.queued = false }, 1, "It left the merge queue without merging")
+	sync("still out", nothing, 0, "It left the merge queue without merging")
+	sync("added again", func(pr *gatePR) { pr.queued = true }, 1, "Worklode put it in the merge queue")
+	if err := e.s.st.Tx(t.Context(), func(tx *sql.Tx) error { return store.SetPRQueued(tx, gateLoopRepo, 1, &e.now) }); err != nil {
+		t.Fatal(err)
+	}
+	sync("its checks run", nothing, 0, "It is in the merge queue")
+	sync("dropped then", func(pr *gatePR) { pr.queued = false }, 1, "It left the merge queue without merging")
 }

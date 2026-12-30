@@ -57,9 +57,9 @@ type ReviewPull struct {
 	Author string `json:"author"`
 	Draft  bool   `json:"draft,omitempty"`
 	// Landing is one line for a person: why an approved pull request has not
-	// merged yet, as of the last time Worklode tried to land it. It is empty
-	// unless the project enforces the gate, the change is approved and Worklode
-	// tried at this head.
+	// merged yet, as of the last time Worklode tried to land it, or of what
+	// became of that on GitHub since. It is empty unless the project enforces the
+	// gate, the change is approved and Worklode tried at this head.
 	Landing string `json:"landing,omitempty"`
 }
 
