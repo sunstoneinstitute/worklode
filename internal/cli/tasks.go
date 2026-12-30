@@ -469,6 +469,9 @@ func TaskDetailRender(w io.Writer, t model.TaskDetail, server string) {
 	if t.Milestone != "" {
 		fmt.Fprintf(w, "  milestone: %s\n", t.Milestone)
 	}
+	if t.Workflow != "" {
+		fmt.Fprintf(w, "  workflow: %s (set on this task)\n", t.Workflow)
+	}
 	if t.Deliverables != nil {
 		fmt.Fprintf(w, "  deliverables: %s (in place of the project's default)\n", doneRefs(t.Deliverables))
 	}
@@ -555,6 +558,9 @@ func BriefRender(w io.Writer, b model.Brief) {
 	fmt.Fprintf(w, "%s: %s\n", b.Task.ID, b.Task.Title)
 	fmt.Fprintf(w, "state: %s   priority: %s\n", b.Task.State, b.Task.Priority)
 	fmt.Fprintf(w, "branch: %s\n", b.Branch)
+	if b.Task.Workflow != "" {
+		fmt.Fprintf(w, "workflow: %s (set on this task)\n", b.Task.Workflow)
+	}
 	StalePlanWarning(w, b.StalePlan)
 	if len(b.Task.Secrets) > 0 {
 		fmt.Fprintf(w, "secrets: %s\n", strings.Join(b.Task.Secrets, ", "))

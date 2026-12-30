@@ -23,6 +23,8 @@ var touchKinds = map[string]string{
 	// softdelete, deleted, progress, docwatch; internal/store: instructions,
 	// decisions.
 	"task": "task",
+	// internal/api/automations.go, via eventbus.Emit.
+	"wl:AutomationFired": "task",
 	// internal/store: leases, agent_sessions, decisions.
 	"lease":         "task",
 	"agent_session": "task",

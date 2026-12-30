@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -222,8 +221,7 @@ func checkRemovedWorkflows(tx *sql.Tx, projectID string, from, to model.ProjectW
 		return err
 	}
 	if len(tasks) > 0 {
-		return fmt.Errorf("open tasks still name a workflow this removes: %s: %w",
-			strings.Join(tasks, ", "), ErrInvalidInput)
+		return fmt.Errorf("%w: %w", workflow.StillNamedError(tasks), ErrInvalidInput)
 	}
 	return nil
 }
@@ -243,7 +241,8 @@ func checkTaskWorkflow(tx *sql.Tx, projectID, name string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("project %s has no workflow %q: %w", projectID, name, ErrInvalidInput)
+	return fmt.Errorf("project %s has no workflow %q; `lode project workflow %s` lists the ones it has: %w",
+		projectID, name, projectID, ErrInvalidInput)
 }
 
 // SetTaskWorkflow sets the task's own workflow (WL-REQ-147); "" clears it, so

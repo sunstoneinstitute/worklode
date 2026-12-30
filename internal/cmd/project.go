@@ -21,7 +21,7 @@ func newProjectCmd() *cobra.Command {
 		newProjectFocusCmd(), newProjectSetCmd(),
 		newProjectResolveCmd(), newProjectShowCmd(),
 		newProjectCrewCmd(),
-		newProjectRallyCmd())
+		newProjectRallyCmd(), newProjectWorkflowCmd())
 	return cmd
 }
 
@@ -85,7 +85,7 @@ func newProjectListCmd() *cobra.Command {
 }
 
 // doneStateFlagUsage documents --done-state on the repo subcommands.
-const doneStateFlagUsage = "terminal delivery state for the repo: merged, deployed_prod, or released"
+const doneStateFlagUsage = "terminal delivery state for the repo: merged, deployed_prod, or released; use a state of the project's workflow, or landed work never counts as done"
 
 // newProjectRepoCmd groups the repo-mapping subcommands (WL-REQ-306, WL-490):
 // a project's repos are a sub-collection of the project, nested the same way
@@ -431,11 +431,11 @@ func newProjectRallyCmd() *cobra.Command {
 func newProjectSetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "set",
-		Short: "Set one field on a project: decision, default-deliverables, flow, focus, focus-note, or settings",
+		Short: "Set one field on a project: decision, default-deliverables, flow, focus, focus-note, settings, or workflow",
 	}
 	cmd.AddCommand(newProjectSetFocusCmd(), newProjectSetFocusNoteCmd(),
 		newProjectSetDecisionCmd(), newProjectSetFlowCmd(), newProjectSetSettingsCmd(),
-		newProjectSetDefaultDeliverablesCmd())
+		newProjectSetDefaultDeliverablesCmd(), newProjectSetWorkflowCmd())
 	return cmd
 }
 

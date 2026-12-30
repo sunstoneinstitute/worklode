@@ -174,7 +174,7 @@ Flags: --server
 - `lode project repo remove` — Unmap a repo from its project
 - `lode project resolve` — Show which project this directory scopes to, and why
   Flags: --refresh
-- `lode project set` — Set one field on a project: decision, default-deliverables, flow, focus, focus-note, or settings
+- `lode project set` — Set one field on a project: decision, default-deliverables, flow, focus, focus-note, settings, or workflow
 - `lode project set decision` — Set or clear a project's next-decision card (cockpit card)
   Flags: --accountable, --clear, --rests-on, --title
 - `lode project set default-deliverables` — Replace what closes a project's tasks by default: merge, manual, or deliverable ids (no refs clears it)
@@ -185,8 +185,11 @@ Flags: --server
 - `lode project set focus-note` — Set or clear a project's pinned-focus note (cockpit card)
   Flags: --by, --clear, --note
 - `lode project set settings` — Set or clear project settings (e.g. plan_tokens_soft, plan_tokens_hard)
+- `lode project set workflow` — Replace a project's workflows and automations from a JSON file
+  Flags: --dry-run, --file
 - `lode project show` — Show a project's repos, focus, and token cost
   Flags: --days, --project
+- `lode project workflow` — Show a project's workflows: the task states and steps it uses, and its automations
 
 ## `lode review` — Reviews of documents and of task changes: anchored threads, verdicts, author rounds
 
@@ -277,7 +280,7 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
 
 - `lode task abandon` — Abandon a task from any non-terminal state
 - `lode task add` — Create a task
-  Flags: --body, --body-file, --concern, --draft, --follow-up-to, --governed-by, --kind, --no-upload, --parent, --priority, --project, --repo, --secrets, --skill, --title
+  Flags: --body, --body-file, --concern, --draft, --follow-up-to, --governed-by, --kind, --no-upload, --parent, --priority, --project, --repo, --secrets, --skill, --title, --workflow
 - `lode task assign` — Assign a task to an actor (default: yourself)
   Flags: --to
 - `lode task attach` — Upload files and attach them to a task
@@ -307,8 +310,8 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
 - `lode task detach` — Remove an attached blob from a task
 - `lode task duplicate` — Mark a task as a duplicate of the canonical task for the same request
   Flags: --of
-- `lode task edit` — Edit a task's title, body, concern, priority, milestone, plan link, needs-decomposition or human-only flag, declare what closes it, or declare an artifact it is verified by
-  Flags: --artifact, --body, --body-file, --concern, --deliverable, --deliverable-inherit, --deliverable-none, --human-only, --kind, --milestone, --needs-decomposition, --no-upload, --plan, --priority, --secrets, --title
+- `lode task edit` — Edit a task's title, body, concern, priority, milestone, plan link, workflow, needs-decomposition or human-only flag, declare what closes it, or declare an artifact it is verified by
+  Flags: --artifact, --body, --body-file, --concern, --deliverable, --deliverable-inherit, --deliverable-none, --human-only, --kind, --milestone, --needs-decomposition, --no-upload, --plan, --priority, --secrets, --title, --workflow
 - `lode task escalate` — Report that the plan or spec does not cover this case, and hand the fix upward
   Flags: --doc, --reason, --section, --to
 - `lode task fix` — Log the start or finish of a design fix
@@ -341,7 +344,7 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
 - `lode task skills` — Show the task's pinned skills
 - `lode task start` — Start working on a task you own (assigns you if unassigned). No worktree, no lease — for agent claims use `lode task claim`.
 - `lode task stop` — Put a started task back to ready; keeps the assignment.
-- `lode task submit` — Move your in-progress task to review.
+- `lode task submit` — Move your in-progress task to review, where its workflow has in_review.
 - `lode task timeline` — Show a task's full history: state changes, PRs, CI, reviews, artifacts, delivery milestones
 - `lode task tree` — Show tasks with children, and their children, with per-parent progress
   Flags: --project, --repo

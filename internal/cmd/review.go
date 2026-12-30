@@ -67,7 +67,9 @@ task's change (reviewers from 'lode task set reviewers').
 
 For a task, --base-ref is the branch head sha, default HEAD of the current
 worktree. The lease holder must give --reason, one line saying why. A ready
-task is refused unless --allow-ready, which moves it to in_review.`,
+task is refused unless --allow-ready, which moves it to in_review. A project
+that chose its own workflow has no such step: start the task first. Where the
+workflow leaves out in_review, no review of a task's change can be opened.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if taskID.MatchString(args[0]) {

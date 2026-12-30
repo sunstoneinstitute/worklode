@@ -31,6 +31,7 @@ import (
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 
 	"github.com/sunstoneinstitute/worklode/internal/archive"
+	"github.com/sunstoneinstitute/worklode/internal/automations"
 	"github.com/sunstoneinstitute/worklode/internal/blobstore"
 	"github.com/sunstoneinstitute/worklode/internal/corpusindex"
 	"github.com/sunstoneinstitute/worklode/internal/embed"
@@ -411,6 +412,9 @@ type server struct {
 	typesafeModel string
 	// automationLLM answers prompt automations; never nil (WL-REQ-1624).
 	automationLLM *llm.Client
+	// automationMetrics counts evaluation passes. Nil in every server that
+	// starts no subscriber; nil-safe.
+	automationMetrics *automations.Metrics
 	// chunkBudget is the chunk sizing derived from EmbeddingContextTokens
 	// (WL-REQ-257), passed to the indexer.
 	chunkBudget      corpusindex.Budget
@@ -1583,9 +1587,9 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 
 		s.watcherMetrics = watcher.NewMetrics(reg)
 		s.reconcilerMetrics = newReconcilerMetrics(reg)
-		// One registration of the eventbus instruments, shared by both
+		// One registration of the eventbus instruments, shared by the
 		// subscriber loops below: their labels carry the subscriber name, so
-		// one *eventbus.Metrics serves both. The horizon collector in
+		// one *eventbus.Metrics serves all. The horizon collector in
 		// metrics.go registers a different family (worklode_event_log_horizon_id),
 		// so neither collides with it.
 		busMetrics := eventbus.NewMetrics(reg, st)
@@ -1619,6 +1623,9 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 				s.log.Error("spec-reconciler subscriber stopped", "err", err)
 			}
 		}()
+		if err := s.startAutomations(cfg, reg, busMetrics); err != nil {
+			return nil, nil, err
+		}
 		// The archive subscriber (WL-REQ-1894), only with an exporter.
 		if cfg.ArchiveExporter != nil {
 			if err := st.EnsureEventSubscriber(context.Background(), archive.Subscriber); err != nil {

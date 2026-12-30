@@ -1,0 +1,196 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/automations"
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/workflow"
+)
+
+// ErrTaskMoved means the task changed state again after the transition an
+// automation reacts to (WL-REQ-156 calls that stale).
+var ErrTaskMoved = errors.New("the task has moved since the event")
+
+// AutomationFacts reads what one pass evaluates (WL-REQ-156 step 2): the
+// automations of the task's project that apply to the transition eventID
+// recorded, and the task's facts. The list is empty when there is nothing to
+// evaluate: the task is deleted, gone or renamed, or its project has no
+// automation that applies. A project that chose no workflows costs the one
+// read that finds that out.
+func (s *Store) AutomationFacts(ctx context.Context, taskID string, eventID int64) ([]model.Automation, automations.Facts, error) {
+	f := automations.Facts{ID: taskID}
+	var project, override string
+	var raw []byte
+	err := s.db.QueryRowContext(ctx,
+		`SELECT p.id, p.workflows, t.title, t.kind, t.state, t.body, coalesce(t.workflow, '')
+		   FROM tasks t JOIN projects p ON p.id = t.project_id
+		  WHERE t.id = $1 AND t.deleted_at IS NULL AND p.workflows ? 'automations'`,
+		taskID).Scan(&project, &raw, &f.Title, &f.Kind, &f.State, &f.Body, &override)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, f, nil
+	}
+	if err != nil {
+		return nil, f, fmt.Errorf("automations for task %s: %w", taskID, err)
+	}
+	pw, err := decodeWorkflows(project, raw)
+	if err != nil {
+		return nil, f, err
+	}
+	f.Workflow = workflow.Resolve(pw, override).Name
+	list, err := s.automationsInForce(ctx, project, pw.Automations, eventID)
+	if err != nil || len(list) == 0 {
+		return nil, f, err
+	}
+
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT coalesce(change->>'old', ''), change->>'new', at FROM state_log
+		  WHERE entity_kind = 'task' AND entity_id = $1 AND change->>'field' = 'state'
+		  ORDER BY at DESC, id DESC LIMIT $2`, taskID, automations.MaxLogEntries)
+	if err != nil {
+		return nil, f, fmt.Errorf("latest state changes of task %s: %w", taskID, err)
+	}
+	f.StateLog, err = collectRows(rows, "latest state changes of task "+taskID, func(r rowScanner) (automations.LogEntry, error) {
+		var e automations.LogEntry
+		err := r.Scan(&e.From, &e.To, &e.At)
+		return e, err
+	})
+	return list, f, err
+}
+
+// automationsInForce drops the automations that were not yet written when
+// event eventID was recorded. A new subscriber replays the whole log
+// (WL-REQ-107) and a stalled one catches up on it, so without this an
+// automation written today would act on every task that has rested in its
+// trigger state since before. The first write after the event carries the
+// object it replaced, which is the one the event happened under.
+func (s *Store) automationsInForce(ctx context.Context, project string, list []model.Automation, eventID int64) ([]model.Automation, error) {
+	var raw []byte
+	err := s.db.QueryRowContext(ctx,
+		`SELECT payload->'previous' FROM events
+		  WHERE id > $1 AND type = $2 AND payload->>'project' = $3
+		  ORDER BY id LIMIT 1`, eventID, TypeProjectWorkflowsSet, project).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return list, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("automations of project %s at event %d: %w", project, eventID, err)
+	}
+	var then model.ProjectWorkflows
+	if err := json.Unmarshal(raw, &then); err != nil {
+		return nil, fmt.Errorf("automations of project %s at event %d: %w", project, eventID, err)
+	}
+	return slices.DeleteFunc(slices.Clone(list), func(a model.Automation) bool {
+		return !slices.ContainsFunc(then.Automations, func(b model.Automation) bool { return reflect.DeepEqual(a, b) })
+	}), nil
+}
+
+// MoveByAutomation makes the state change an automation asks for, inside the
+// transaction of its wl:AutomationFired event eventID (WL-REQ-156). trigger is
+// the wl:TaskTransitioned event that moved the task into from.
+//
+// The task is judged as it is now, under its row lock. ErrTaskMoved says it
+// left the state trigger put it in, even if it has come back since: that
+// return has an event of its own. ErrNotFound says the task is deleted or
+// renamed. ErrBadTransition covers every refusal: the guard's, and those that
+// a person making the same move meets outside the guard.
+func MoveByAutomation(tx *sql.Tx, now time.Time, trigger Event, taskID, from, to string, eventID int64) error {
+	logID, err := transitionLogID(trigger)
+	if err != nil {
+		return err
+	}
+	var state string
+	err = tx.QueryRow(`SELECT state FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, taskID).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("task %s: %w", taskID, ErrNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("lock task %s: %w", taskID, err)
+	}
+	var latest int64
+	if err := tx.QueryRow(
+		`SELECT coalesce(max(id), 0) FROM state_log
+		  WHERE entity_kind = 'task' AND entity_id = $1 AND change->>'field' = 'state'`, taskID).Scan(&latest); err != nil {
+		return fmt.Errorf("latest state change of task %s: %w", taskID, err)
+	}
+	if state != from || latest > logID {
+		return fmt.Errorf("task %s, now %s: %w", taskID, state, ErrTaskMoved)
+	}
+
+	if err := checkAutomationMove(tx, taskID, from, to); err != nil {
+		return err
+	}
+	if err := Transition(tx, now, taskID, from, to, eventID); err != nil {
+		return err
+	}
+	switch to {
+	// Nobody works on the task any more, so its lease ends with the move
+	// (WL-REQ-136).
+	case "merged", "completed", "abandoned", "ready":
+		if err := CloseActiveLease(tx, now, taskID); err != nil {
+			return err
+		}
+	}
+	// A reopen voids the previous delivery, as POST /tasks/{id}/reopen does.
+	if to == "ready" && deliveredStateSet[from] {
+		return ClearTaskCommits(tx, taskID)
+	}
+	return nil
+}
+
+// checkAutomationMove refuses the moves the guard lets through but no person
+// can make by hand, or should not make unasked.
+func checkAutomationMove(tx *sql.Tx, taskID, from, to string) error {
+	// A parent's state follows its children (WL-REQ-90). What is left is what
+	// a person may do to one: abandon it, or reopen it.
+	if to != "abandoned" && !deliveredStateSet[from] {
+		container, err := hasChildren(tx, taskID)
+		if err != nil {
+			return err
+		}
+		if container {
+			return fmt.Errorf("task %s has children: its state follows them, so no automation moves it %s -> %s: %w",
+				taskID, from, to, ErrBadTransition)
+		}
+	}
+	if from == "ready" && to == "in_progress" {
+		blocked, err := IsBlocked(tx, taskID)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			return fmt.Errorf("task %s is blocked, so no automation starts it: %w", taskID, ErrBadTransition)
+		}
+	}
+	if to == "completed" {
+		var open bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM reviews WHERE task_id = $1 AND closed_at IS NULL)`,
+			taskID).Scan(&open); err != nil {
+			return fmt.Errorf("open review of task %s: %w", taskID, err)
+		}
+		if open {
+			return fmt.Errorf("task %s has an open change review, so no automation completes it: %w", taskID, ErrBadTransition)
+		}
+	}
+	return nil
+}
+
+// transitionLogID reads the state_log id recordTaskTransitioned put in the
+// event's external id. Those ids rise with every change of one task, because
+// each is taken under the task's row lock.
+func transitionLogID(ev Event) (int64, error) {
+	id, err := strconv.ParseInt(ev.ExternalID[strings.LastIndexByte(ev.ExternalID, ':')+1:], 10, 64)
+	if ev.Type != typeTaskTransitioned || err != nil {
+		return 0, fmt.Errorf("event %d (%s) does not name the state change it records", ev.ID, ev.Type)
+	}
+	return id, nil
+}

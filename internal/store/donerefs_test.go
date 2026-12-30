@@ -53,9 +53,9 @@ func projectDefault(t *testing.T, s *Store, id string) []string {
 	return p.DefaultDeliverables
 }
 
-// TestDoneDeclarationsMigration: the backfill gives merge to a project with a
-// repo and manual to one without, every existing task inherits, nothing else on
-// the rows moves, and the migration goes down and up again (WL-REQ-132).
+// TestDoneDeclarationsMigration: existing projects declare nothing, with or
+// without a repo, every existing task inherits, nothing else on the rows moves,
+// and the migration goes down and up again (WL-REQ-132).
 func TestDoneDeclarationsMigration(t *testing.T) {
 	t.Parallel()
 	s := OpenUnmigratedTestStore(t)
@@ -87,11 +87,10 @@ func TestDoneDeclarationsMigration(t *testing.T) {
 	migrateTo(t, s, uint(version))
 	check := func() {
 		t.Helper()
-		if got := projectDefault(t, s, "code"); !reflect.DeepEqual(got, []string{"merge"}) {
-			t.Errorf("project with repos = %v, want [merge]", got)
-		}
-		if got := projectDefault(t, s, "paper"); !reflect.DeepEqual(got, []string{"manual"}) {
-			t.Errorf("project without repos = %v, want [manual]", got)
+		for _, id := range []string{"code", "paper"} {
+			if got := projectDefault(t, s, id); len(got) != 0 {
+				t.Errorf("existing project %s = %v, want no declaration", id, got)
+			}
 		}
 		var inherits bool
 		if err := db.QueryRow(`SELECT deliverables IS NULL FROM tasks WHERE id = 'CODE-1'`).Scan(&inherits); err != nil || !inherits {
