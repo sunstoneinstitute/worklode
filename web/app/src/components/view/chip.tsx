@@ -46,6 +46,10 @@ const STATE_TONE: Record<string, Tone> = {
   delivered: "good",
   completed: "good",
   resolved: "good",
+  published: "good",
+  updated: "good",
+  deprecated: "warn",
+  removed: "bad",
 }
 
 /** A stored state word, as people read it: `in_progress` shows "in progress" */
