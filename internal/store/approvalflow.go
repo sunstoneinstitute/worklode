@@ -114,6 +114,10 @@ func (s *Store) SelfReviewPolicy(ctx context.Context, kind, entityID string) (
 // were actually inserted.
 func MaterializeForEntity(tx *sql.Tx, now time.Time,
 	snap model.ApprovalFlowSnapshot, entityKind, entityID, name string) (int, error) {
+	lanes := RequirementsForEntity(snap.Flow, entityKind, name)
+	if len(lanes) == 0 {
+		return 0, nil
+	}
 	revision := ""
 	if entityKind == "deliverable" {
 		var err error
@@ -123,7 +127,7 @@ func MaterializeForEntity(tx *sql.Tx, now time.Time,
 	}
 	createdBy := FlowActorID
 	inserted := 0
-	for _, r := range RequirementsForEntity(snap.Flow, entityKind, name) {
+	for _, r := range lanes {
 		role, actor := laneRequirement(snap, r)
 		ok, err := InsertAwaitingApproval(tx, now, entityKind, entityID, revision,
 			r.Lane, role, actor, &createdBy)
