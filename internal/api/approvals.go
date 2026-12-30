@@ -111,6 +111,7 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	req.EntityKind = strings.TrimSpace(req.EntityKind)
 	req.EntityID = strings.TrimSpace(req.EntityID)
+	req.Lane, req.Role, req.Actor = strings.TrimSpace(req.Lane), strings.TrimSpace(req.Role), strings.TrimSpace(req.Actor)
 	if req.EntityID == "" {
 		writeErr(w, http.StatusUnprocessableEntity, "entity_id is required")
 		return

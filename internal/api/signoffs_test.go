@@ -222,9 +222,15 @@ func (e *signoffEnv) publish(name, version string) model.Deliverable {
 // webhook posts a signed catalog delivery saying a deliverable is live.
 func (e *signoffEnv) webhook(name, state, version string) {
 	e.t.Helper()
+	e.webhookAt(name, state, version, e.st.Now())
+}
+
+// webhookAt is webhook for something that happened at another moment.
+func (e *signoffEnv) webhookAt(name, state, version string, at time.Time) {
+	e.t.Helper()
 	body, err := json.Marshal(map[string]string{
 		"artifact": "cms://" + strings.ReplaceAll(name, " ", "-"), "state": state, "version": version,
-		"occurred_at": e.st.Now().UTC().Format(time.RFC3339Nano),
+		"occurred_at": at.UTC().Format(time.RFC3339Nano),
 	})
 	if err != nil {
 		e.t.Fatal(err)
@@ -239,6 +245,15 @@ func (e *signoffEnv) webhook(name, state, version string) {
 	if rr.Code != http.StatusOK {
 		e.t.Fatalf("webhook = %d, body %s", rr.Code, rr.Body.String())
 	}
+}
+
+// probeAt posts the prober's report that a deliverable is live, dated at.
+func (e *signoffEnv) probeAt(name, state, version string, at time.Time) {
+	e.t.Helper()
+	e.want(http.StatusOK, "POST", "/api/v1/artifact-reports", e.admin, model.ArtifactReportInput{
+		Artifact: "cms://" + strings.ReplaceAll(name, " ", "-"), State: state, Version: version,
+		DedupeKey: fmt.Sprintf("%s-%s-%d", name, version, e.st.Now().UnixNano()), OccurredAt: at.UTC().Format(time.RFC3339Nano),
+	}, nil)
 }
 
 func (e *signoffEnv) deliverable(name string) model.Deliverable {
@@ -692,6 +707,59 @@ func TestWebhookPublishWithoutSignOffs(t *testing.T) {
 	}
 }
 
+// TestEmittersOwnVersionNumber: an emitter counts its versions too. Its "v2" is
+// Worklode's v2 only when that existed as it was reported, whatever the date on
+// the report.
+func TestEmittersOwnVersionNumber(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	e.enter("research")
+	e.submit(dataset, "d1")
+	for i, report := range []func(own string){
+		func(own string) { e.webhook(dataset, "published", own) },
+		func(own string) { e.probeAt(dataset, "published", own, e.st.Now()) },
+		func(own string) { e.probeAt(dataset, "published", own, e.st.Now().Add(48*time.Hour)) },
+		// The report before this one said it was about a later day, and still
+		// does not outrank it.
+		func(own string) { e.webhookAt(dataset, "published", own, e.st.Now().Add(24*time.Hour)) },
+	} {
+		own := fmt.Sprintf("v%d", i+2)
+		report(own)
+		if d := e.deliverable(dataset); d.ReportedVersion != own {
+			t.Errorf("report %d: %q is live, want the emitter's own %s", i, d.ReportedVersion, own)
+		}
+		e.submit(dataset, "d"+own)
+		if d := e.deliverable(dataset); d.Version != own || d.ReportedVersion != "" || e.gate(dataset, "").Published {
+			t.Errorf("report %d: the emitter's own %s counts as Worklode's: %+v", i, own, d)
+		}
+	}
+}
+
+// TestLateReportCountsWhatWasSignedThen: a report that names no version is
+// judged by the sign-offs of its own moment, not by those given since.
+func TestLateReportCountsWhatWasSignedThen(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	e.research()
+	e.submit(analysis, commit(2))
+	e.submit(methodology, "m2")
+	then := e.st.Now()
+	e.signOff(analysis, "v2")
+	e.signOff(methodology, "v2")
+	for name, late := range map[string]func(name, state, version string, at time.Time){
+		analysis: e.webhookAt, methodology: e.probeAt,
+	} {
+		late(name, "updated", "", then)
+		if d := e.deliverable(name); d.ReportedState != "updated" || d.ReportedVersion != "" || e.gate(name, "").Published {
+			t.Errorf("%s: a report from before the sign-offs counts for v2: %+v", name, d)
+		}
+		late(name, "updated", "", e.st.Now())
+		if d := e.deliverable(name); d.ReportedVersion != "v2" || !e.gate(name, "").Published {
+			t.Errorf("%s: a report after the sign-offs does not count for v2: %+v", name, d)
+		}
+	}
+}
+
 // TestMilestoneCountsOnlyPublished: milestone progress and the publish gate
 // agree about what is live.
 func TestMilestoneCountsOnlyPublished(t *testing.T) {
@@ -795,7 +863,9 @@ func TestAdhocApprovalCannotForge(t *testing.T) {
 	}
 	in, path := file(model.RequireApprovalInput{EntityKind: "deliverable", EntityID: e.id[analysis], Lane: "analysis/peer"})
 	e.refused(http.StatusConflict, "POST", path, e.crew, in, "already asks")
-	in.Revision = "v1"
+	in.Lane = " Analysis/Peer "
+	e.refused(http.StatusConflict, "POST", path, e.crew, in, "already asks")
+	in.Lane, in.Revision = "analysis/peer", "v1"
 	e.refused(http.StatusConflict, "POST", path, e.crew, in, "already asks")
 	in.Lane = "legal"
 	e.refused(http.StatusConflict, "POST", path, e.crew, in, "not the current version")
@@ -804,7 +874,8 @@ func TestAdhocApprovalCannotForge(t *testing.T) {
 	e.refused(http.StatusConflict, "POST", path, e.crew,
 		model.RequireApprovalInput{EntityKind: "task", EntityID: task, Lane: "editorial/editor"}, "Gate 2")
 
-	// An extra lane is welcome, follows the versions, and gates nothing.
+	// An extra lane is welcome, follows the versions, and replaces none of the
+	// flow's.
 	in.Revision = ""
 	e.want(http.StatusCreated, "POST", path, e.crew, in, nil)
 	e.enter("research")
@@ -812,12 +883,79 @@ func TestAdhocApprovalCannotForge(t *testing.T) {
 	e.submit(analysis, commit(1))
 	legal := e.row(analysis, "legal", "v1")
 	e.want(http.StatusOK, "POST", decidePath(legal.ID), e.admin, model.DecideApprovalInput{Verdict: "approve", Revision: "v1"}, nil)
-	if g := e.gate(analysis, ""); g.Allowed || len(g.SignOffs) != 1 {
+	if g := e.gate(analysis, ""); g.Allowed || len(g.SignOffs) != 2 {
 		t.Errorf("gate with only the extra lane approved = %+v", g)
 	}
 	e.submit(analysis, commit(2))
 	if a := e.row(analysis, "legal", "v2"); a.State != "awaiting" {
 		t.Errorf("the extra lane on v2 = %+v", a)
+	}
+}
+
+// TestSignOffAddedByHand: a sign-off somebody on the Crew asks for beside the
+// flow's holds up publishing until it is given on that version (WL-REQ-1607).
+func TestSignOffAddedByHand(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	e.enter("research")
+	e.submit(dataset, "d1")
+	in := model.RequireApprovalInput{EntityKind: "deliverable", EntityID: e.id[dataset], Lane: "legal", Role: "editors"}
+	e.refused(http.StatusForbidden, "POST", "/api/v1/approvals", e.person["editors"], in, "only somebody on this project's Crew")
+	if g := e.gate(dataset, ""); !g.Allowed {
+		t.Fatalf("gate before anybody asked = %+v", g)
+	}
+
+	e.want(http.StatusCreated, "POST", "/api/v1/approvals", e.crew, in, nil)
+	g := e.gate(dataset, "")
+	if g.Allowed || !slices.Equal(g.Reasons, []string{"Waiting for the editors to sign off (legal)."}) || len(g.SignOffs) != 1 {
+		t.Errorf("gate with a sign-off added by hand = %+v", g)
+	}
+	e.refused(http.StatusConflict, "POST", e.reportPath(dataset), e.crew,
+		model.ReportDeliverableInput{State: "published"}, "Waiting for the editors to sign off (legal)")
+	e.approve(dataset, "legal", "v1")
+	e.publish(dataset, "")
+	if g := e.gate(dataset, ""); !g.Allowed || !g.Published {
+		t.Errorf("gate once it is given = %+v", g)
+	}
+
+	// An administrator adds one that names nobody. It is open on what is live
+	// already, so that no longer counts.
+	e.want(http.StatusCreated, "POST", "/api/v1/approvals", e.admin,
+		model.RequireApprovalInput{EntityKind: "deliverable", EntityID: e.id[dataset]}, nil)
+	if g := e.gate(dataset, ""); g.Published || g.Allowed || g.Reasons[0] != "Waiting for somebody to sign off (added by hand)." {
+		t.Errorf("gate with one that names nobody = %+v", g)
+	}
+	open := e.row(dataset, "", "v1")
+	e.want(http.StatusOK, "POST", decidePath(open.ID), e.person["editors"],
+		model.DecideApprovalInput{Verdict: "request_changes", Revision: "v1", Note: "Name the source."}, nil)
+	if g := e.gate(dataset, ""); g.Allowed || g.Reasons[0] != "Changes were asked for by somebody (added by hand)." {
+		t.Errorf("gate after a request for changes = %+v", g)
+	}
+
+	// Both are asked again on the next version.
+	e.submit(dataset, "d2")
+	if g := e.gate(dataset, ""); g.Allowed || len(g.Reasons) != 2 {
+		t.Errorf("gate of the next version = %+v", g)
+	}
+	for _, lane := range []string{"legal", ""} {
+		e.want(http.StatusOK, "POST", decidePath(e.row(dataset, lane, "v2").ID), e.person["editors"],
+			model.DecideApprovalInput{Verdict: "approve", Revision: "v2"}, nil)
+	}
+	if g := e.gate(dataset, ""); !g.Allowed {
+		t.Errorf("gate of the next version, signed = %+v", g)
+	}
+
+	// What was asked for after a report changes nothing about which version the
+	// report was of.
+	e.submit(analysis, commit(1))
+	e.submit(analysis, commit(2))
+	e.signOff(analysis, "v2")
+	then := e.st.Now()
+	in.EntityID = e.id[analysis]
+	e.want(http.StatusCreated, "POST", "/api/v1/approvals", e.crew, in, nil)
+	e.webhookAt(analysis, "updated", "", then)
+	if d := e.deliverable(analysis); d.ReportedVersion != "v2" || e.gate(analysis, "").Published {
+		t.Errorf("a late report of v2 = %+v", d)
 	}
 }
 
