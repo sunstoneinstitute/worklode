@@ -552,7 +552,7 @@ func (p *pass) gone(a Attempt, pr *PullRequest) []Action {
 	case a.Change.Lost != "":
 		// Whatever came of it so far is only part of the work, and it may pass
 		// every check.
-		reason, note = model.ParkCrashed, "do not merge it as it is, because the newest work of its agent is not in it: "+a.Change.Lost
+		reason, note = model.ParkUnsaved, "do not merge it as it is, because the newest work of its agent is not in it: "+a.Change.Lost
 	default:
 		return nil
 	}

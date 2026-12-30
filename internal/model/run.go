@@ -100,6 +100,7 @@ const (
 	ParkChecks     ParkReason = "checks"      // real check failures remain after the last repair
 	ParkConflict   ParkReason = "conflict"    // it conflicts with main and could not be rebased
 	ParkCrashed    ParkReason = "crashed"     // the agent died or hung too often
+	ParkUnsaved    ParkReason = "unsaved"     // its agent's newest work could not be saved; Note says where it is
 	ParkTaskBudget ParkReason = "task-budget" // it used all the money one task may cost
 	ParkBudget     ParkReason = "budget"      // the run's money ran out before it was done
 	ParkBlocked    ParkReason = "blocked"     // the agent says it cannot go on; Note says why

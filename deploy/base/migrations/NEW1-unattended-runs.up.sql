@@ -71,7 +71,7 @@ CREATE TABLE run_attempts (
     park_reason     text CONSTRAINT run_attempts_park_reason_check
                     CHECK (park_reason IN ('review', 'merge-off', 'checks', 'conflict', 'crashed',
                                            'task-budget', 'budget', 'blocked', 'closed', 'taken',
-                                           'deploy', 'stopped', 'no-change', 'outage')),
+                                           'deploy', 'stopped', 'no-change', 'outage', 'unsaved')),
     note            text NOT NULL DEFAULT '',
     repo            text NOT NULL,
     branch          text NOT NULL,

@@ -13,7 +13,7 @@ import (
 // first: a broken deploy, then a change that waits only for them, then work
 // that went wrong, then what the next run picks up by itself.
 var parkOrder = []model.ParkReason{model.ParkDeploy, model.ParkReview, model.ParkMergeOff, model.ParkBlocked,
-	model.ParkChecks, model.ParkConflict, model.ParkClosed, model.ParkTaken, model.ParkCrashed, model.ParkNoChange,
+	model.ParkChecks, model.ParkConflict, model.ParkClosed, model.ParkTaken, model.ParkCrashed, model.ParkUnsaved, model.ParkNoChange,
 	model.ParkTaskBudget, model.ParkOutage, model.ParkBudget, model.ParkStopped}
 
 // RunReport is the morning report, worked out from the run's rows and where
