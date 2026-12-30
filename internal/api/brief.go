@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -86,6 +87,18 @@ func (s *server) taskBrief(w http.ResponseWriter, r *http.Request) {
 	if !withSkills {
 		writeJSON(w, http.StatusOK, out)
 		return
+	}
+
+	if ns.TaskKindDescriptors[b.Task.Kind].Claimable {
+		rec, err := s.st.SetupRecommendation(r.Context(), b.Task.Project, b.Task.Kind)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		// Best first, so this is the recommended setup's when that is not the
+		// baseline. GET /projects/{id}/setups has the rest.
+		rec.Evidence = rec.Evidence[:min(len(rec.Evidence), 1)]
+		out.Setup = &rec
 	}
 
 	pinnedNames := make(map[string]bool, len(b.PinnedSkills))

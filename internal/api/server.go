@@ -696,7 +696,10 @@ type server struct {
 	// derivers whose outcomes differ — a skipped no-op and a replaced graph
 	// are the same 200.
 	overviewReads *prometheus.CounterVec
-	deriveRuns    *prometheus.CounterVec
+	// costReads counts reads of the setup recommendations and the merged
+	// tasks' cost, by read and outcome (observeCostRead).
+	costReads  *prometheus.CounterVec
+	deriveRuns *prometheus.CounterVec
 
 	// morningBriefRenders counts Morning Brief section renders, by outcome
 	// (rendered, empty, truncated); see morningbrief.go and
@@ -1084,6 +1087,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/projects/{id}/progress/rally/confirm", s.progressRallyConfirm)
 	r.api("POST /api/v1/projects/{id}/progress/rally/discard", s.progressRallyDiscard)
 	r.api("POST /api/v1/projects/{id}/progress/merge", s.progressMerge)
+	r.api("GET /api/v1/projects/{id}/setups", s.getProjectSetups)
+	r.api("GET /api/v1/projects/{id}/merged-tasks", s.getMergedTasks)
 	r.api("GET /api/v1/projects/{id}/graph", s.getProjectGraph)
 	r.api("GET /api/v1/projects/{id}/activity", s.getProjectActivity)
 	r.api("GET /api/v1/projects/{id}/deliverables", s.listProjectDeliverables)
@@ -1149,6 +1154,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/projects/{id}/crew-history", s.listCrewHistory)
 	r.api("PATCH /api/v1/projects/{id}", s.patchProject)
 	r.api("PATCH /api/v1/projects/{id}/settings", s.patchProjectSettings)
+	r.api("POST /api/v1/projects/{id}/setup-trials", s.recordSetupTrials)
 	r.api("POST /api/v1/projects/{id}/repos", s.addRepo)
 	r.api("POST /api/v1/projects/{id}/approval-flow", s.applyApprovalFlow)
 	r.api("PATCH /api/v1/repos/{owner}/{name}", s.patchRepo)

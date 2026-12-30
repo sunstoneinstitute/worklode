@@ -37,6 +37,9 @@ type TaskListResponse struct {
 type ClaimNextPickLease struct {
 	Worktree  string    `json:"worktree"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Setup and SetupChosen are as on Lease.
+	Setup       *Setup `json:"setup,omitempty"`
+	SetupChosen bool   `json:"setup_chosen,omitempty"`
 }
 
 // ClaimNextPick is the wire form of a claim-next candidate/claimed task: a
@@ -71,10 +74,12 @@ type ClaimNextResponse struct {
 
 // ClaimInput is the request body for ClaimTask (POST
 // /api/v1/tasks/{id}/claim). TTLSeconds <= 0 (the zero value) means the
-// server default.
+// server default. Setup states the setup the claimer means to use in place of
+// the recommended one.
 type ClaimInput struct {
 	Worktree   string `json:"worktree"`
 	TTLSeconds int    `json:"ttl_seconds"`
+	Setup      *Setup `json:"setup,omitempty"`
 }
 
 // ClaimNextInput is the request body for ClaimNext (POST
@@ -82,7 +87,7 @@ type ClaimInput struct {
 // TTLSeconds <= 0 means the server default. Kind narrows the candidate set
 // the same way Project does, and takes a comma-separated list of kinds so a
 // loop can restrict itself to its own tier (WL-REQ-171): empty matches every
-// kind.
+// kind. Setup is as on ClaimInput.
 type ClaimNextInput struct {
 	Project     string `json:"project"`
 	Kind        string `json:"kind"`
@@ -90,6 +95,7 @@ type ClaimNextInput struct {
 	DryRun      bool   `json:"dry_run"`
 	Worktree    string `json:"worktree"`
 	TTLSeconds  int    `json:"ttl_seconds"`
+	Setup       *Setup `json:"setup,omitempty"`
 }
 
 // ReplanInput is the request body for Replan (POST /api/v1/work/replan):

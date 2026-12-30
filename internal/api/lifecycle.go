@@ -25,6 +25,8 @@ func toLeaseJSON(l *store.Lease) model.Lease {
 		AcquiredAt: l.AcquiredAt,
 		RenewedAt:  l.RenewedAt,
 		ExpiresAt:  l.ExpiresAt,
+
+		Setup: l.Setup, SetupChosen: l.SetupChosen,
 	}
 }
 
@@ -61,8 +63,8 @@ func (s *server) claimTask(w http.ResponseWriter, r *http.Request) {
 	}
 	actorID := actorIDFrom(r)
 
-	lease, err := s.st.Claim(r.Context(), id, actorID, req.Worktree,
-		time.Duration(req.TTLSeconds)*time.Second)
+	lease, err := s.st.ClaimFor(r.Context(), id, actorID, req.Worktree,
+		time.Duration(req.TTLSeconds)*time.Second, req.Setup)
 	if errors.Is(err, store.ErrLeased) {
 		body := model.ClaimConflictResponse{Error: "task already leased"}
 		// Best-effort holder info: if the lease vanished in the race window,
@@ -118,7 +120,10 @@ func (s *server) toTaskPickJSON(t *model.Task, fanOut int, lease *store.Lease) m
 		Project:  t.Project,
 	}
 	if lease != nil {
-		pick.Lease = &model.ClaimNextPickLease{Worktree: lease.Worktree, ExpiresAt: lease.ExpiresAt}
+		pick.Lease = &model.ClaimNextPickLease{
+			Worktree: lease.Worktree, ExpiresAt: lease.ExpiresAt,
+			Setup: lease.Setup, SetupChosen: lease.SetupChosen,
+		}
 	}
 	return pick
 }
@@ -155,6 +160,7 @@ func (s *server) claimNext(w http.ResponseWriter, r *http.Request) {
 		Worktree:    req.Worktree,
 		ActorID:     actorID,
 		TTL:         time.Duration(req.TTLSeconds) * time.Second,
+		Setup:       req.Setup,
 	})
 	if err != nil {
 		s.mapStoreErr(w, err)

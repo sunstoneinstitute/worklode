@@ -125,3 +125,7 @@ configMapGenerator:
       - migrations/NEW-drop-task-activity.down.sql
       - migrations/NEW-usage-effort.up.sql
       - migrations/NEW-usage-effort.down.sql
+      - migrations/NEW2-setup-trials.up.sql
+      - migrations/NEW2-setup-trials.down.sql
+      - migrations/NEW3-lease-setup.up.sql
+      - migrations/NEW3-lease-setup.down.sql

@@ -9,6 +9,14 @@ The worker-facing subset of this mapping (implementation vs review/ambiguous)
 is restated in the `working-under-worklode` skill so it travels with the lode
 plugin into any repo — keep the two in sync when tiers change.
 
+**The brief comes first.** `lode task brief <id>` names the setup (agent, model
+and effort) to run a task of that kind on, worked out from finished tasks run
+again on several setups. Run the task on it. The table is the fallback: use it
+when the brief has no recommendation, and for work that is not a whole task,
+such as planning, coordination, review and exploration. To use another setup on
+purpose, claim with `--setup agent/model/effort`, so the lease records the
+choice.
+
 | Role | Claude Code | Codex | Rationale |
 |---|---|---|---|
 | Planning: spec reading, scope decisions, writing implementation plans | Fable 5 | GPT-5.6-Sol, `ultra` | Highest reasoning tier; its job is to make plans precise enough that cheaper models can execute them. |

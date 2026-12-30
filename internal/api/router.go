@@ -102,6 +102,7 @@ var routeGuards = map[string]routeGuard{
 	"GET /projects/{projectId}/tasks":            guarded(permWebRead),
 	"GET /tasks":                                 guarded(permWebRead),
 	"GET /projects/{projectId}/activity":         guarded(permWebRead),
+	"GET /projects/{projectId}/costs":            guarded(permWebRead),
 	"GET /projects/{projectId}/crew":             guarded(permWebRead),
 	"GET /projects/{projectId}/documents":        guarded(permWebRead),
 	"GET /projects/{projectId}":                  guarded(permWebRead),
@@ -464,6 +465,8 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/projects/{id}/progress/rally/discard": sessionOnly(permTaskWrite),
 	"POST /api/v1/projects/{id}/progress/merge":         sessionOnly(permTaskWrite),
 	"GET /api/v1/projects/{id}/graph":                   guardedAny(permProjectRead),
+	"GET /api/v1/projects/{id}/setups":                  guardedAny(permProjectRead),
+	"GET /api/v1/projects/{id}/merged-tasks":            guardedAny(permProjectRead),
 	"GET /api/v1/projects/{id}/rules/lint":              guardedAny(permDocRead),
 	// Which events a caller sees is decided per event (WL-RULE-1918).
 	"GET /api/v1/projects/{id}/activity":      guarded(permProjectRead),
@@ -561,7 +564,9 @@ var routeGuards = map[string]routeGuard{
 	// project setting like plan_tokens_hard changes what every caller's
 	// plan writes are refused against, not just the one making the change.
 	"PATCH /api/v1/projects/{id}/settings": guarded(permProjectAdmin),
-	"POST /api/v1/projects/{id}/repos":     guarded(permProjectAdmin),
+	// Trials decide which setup every agent on the project is told to use.
+	"POST /api/v1/projects/{id}/setup-trials": guarded(permProjectAdmin),
+	"POST /api/v1/projects/{id}/repos":        guarded(permProjectAdmin),
 	// Stamping governance on a project sits with the permission that creates
 	// projects; the flow vocabulary is instance configuration, so applying one
 	// is an administrative act on the project, not a review act.

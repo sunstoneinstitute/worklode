@@ -326,6 +326,8 @@ type ClaimNextOpts struct {
 	Worktree    string
 	ActorID     string
 	TTL         time.Duration
+	// Setup is as on ClaimFor.
+	Setup *model.Setup
 }
 
 // ClaimNextResult reports the outcome of a ClaimNext or ReplanNext call.
@@ -369,7 +371,7 @@ func (s *Store) ClaimNext(ctx context.Context, opts ClaimNextOpts) (*ClaimNextRe
 	}
 
 	for _, t := range ranked {
-		lease, err := s.Claim(ctx, t.ID, opts.ActorID, opts.Worktree, opts.TTL)
+		lease, err := s.ClaimFor(ctx, t.ID, opts.ActorID, opts.Worktree, opts.TTL, opts.Setup)
 		if err != nil {
 			if errors.Is(err, ErrLeased) || errors.Is(err, ErrBlocked) || errors.Is(err, ErrBadTransition) || errors.Is(err, ErrProjectClosed) {
 				// These lost races are already counted under op=claim by Claim itself —

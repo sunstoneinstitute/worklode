@@ -61,6 +61,8 @@ type storeMetrics struct {
 	ruleClosureSize        prometheus.Histogram
 	ruleLints              *prometheus.CounterVec
 	ruleOps                *prometheus.CounterVec
+	setupTrials            *prometheus.CounterVec
+	claimSetups            *prometheus.CounterVec
 	ruleTermEdges          *prometheus.CounterVec
 	derivedDependencyEdges *prometheus.CounterVec
 	termResolves           *prometheus.CounterVec
@@ -173,6 +175,14 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 			Name: "worklode_rule_lint_total",
 			Help: "Corpus lint runs (lode rule lint, WL-REQ-1367) by outcome (clean|findings|error).",
 		}, []string{"outcome"}),
+		setupTrials: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_setup_trials_total",
+			Help: "Setup trials sent for recording (WL-1858) by result (added|updated|unchanged).",
+		}, []string{"result"}),
+		claimSetups: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_claim_setups_total",
+			Help: "Successful claims by where the setup on the lease came from (WL-1858): recommended|chosen|none.",
+		}, []string{"setup"}),
 		derivedDependencyEdges: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_derived_dependency_edges_total",
 			Help: "Derived task dependency edges written by type (buildDependsOn|deployDependsOn) and op (add|remove) (WL-REQ-1901).",
@@ -235,7 +245,7 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 			m.bodySaveConflicts.WithLabelValues(kind, r)
 		}
 	}
-	reg.MustRegister(m.claims, m.renewals, m.releases, m.expiries, m.sweeperRuns, m.projectWorkReads, m.docOps, m.docTasksMinted, m.skillAmbiguous, m.instructions, m.instructionsDelivered, m.decisions, m.searchRequests, m.searchSeconds, m.searchArmEmpties, m.rallyReads, m.escalations, m.gaps, m.fixes, m.ruleSupersedes, m.ruleClosureSize, m.ruleLints, m.ruleOps, m.termResolves, m.queries, m.querySeconds)
+	reg.MustRegister(m.claims, m.renewals, m.releases, m.expiries, m.sweeperRuns, m.projectWorkReads, m.docOps, m.docTasksMinted, m.skillAmbiguous, m.instructions, m.instructionsDelivered, m.decisions, m.searchRequests, m.searchSeconds, m.searchArmEmpties, m.rallyReads, m.escalations, m.gaps, m.fixes, m.ruleSupersedes, m.ruleClosureSize, m.ruleLints, m.ruleOps, m.termResolves, m.queries, m.querySeconds, m.setupTrials, m.claimSetups)
 	// Pre-initialise both arms: a lexical arm that has never gone empty and
 	// one nobody has searched with look identical otherwise, and the alert in
 	// WL-REQ-261 is about the first of those becoming the second.
@@ -330,6 +340,29 @@ func (m *storeMetrics) ruleLint(outcome string) {
 		return
 	}
 	m.ruleLints.WithLabelValues(outcome).Inc()
+}
+
+// claimSetup counts one successful claim by where its lease's setup came from.
+func (m *storeMetrics) claimSetup(l *Lease) {
+	if m == nil {
+		return
+	}
+	label := "none"
+	switch {
+	case l.SetupChosen:
+		label = "chosen"
+	case l.Setup != nil:
+		label = "recommended"
+	}
+	m.claimSetups.WithLabelValues(label).Inc()
+}
+
+// setupTrial counts n trials of one RecordSetupTrials call by result.
+func (m *storeMetrics) setupTrial(result string, n int) {
+	if m == nil {
+		return
+	}
+	m.setupTrials.WithLabelValues(result).Add(float64(n))
 }
 
 // termResolve records one ResolveTerm call by outcome: project (the

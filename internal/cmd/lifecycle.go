@@ -300,6 +300,7 @@ func newNextCmd() *cobra.Command {
 	var kinds []string
 	var strictFocus bool
 	var replan bool
+	var setup setupFlag
 	cmd := &cobra.Command{
 		Use:         "next [id]",
 		Annotations: local(),
@@ -316,7 +317,7 @@ func newNextCmd() *cobra.Command {
 			if len(args) > 0 {
 				id = args[0]
 			}
-			return runNext(cmd, id, &scope, kinds, strictFocus, replan)
+			return runNext(cmd, id, &scope, kinds, strictFocus, replan, setup.setup)
 		},
 	}
 	addScopeFlags(cmd, &scope, "restrict the pick to a project (only without an id)")
@@ -326,12 +327,14 @@ func newNextCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&strictFocus, "strict-focus", false, "restrict the pick to the project's focus concerns only (only without an id)")
 	cmd.Flags().BoolVar(&replan, "replan", false,
 		"hand out a stale plan to re-plan: mints (or reuses) a design task about it and claims it; with an id argument, that plan")
+	addSetupFlag(cmd, &setup)
 	cmd.MarkFlagsMutuallyExclusive("replan", "kind")
+	cmd.MarkFlagsMutuallyExclusive("replan", "setup")
 	cmd.MarkFlagsMutuallyExclusive("replan", "strict-focus")
 	return cmd
 }
 
-func runNext(cmd *cobra.Command, id string, scope *scopeFlags, kinds []string, strictFocus, replan bool) error {
+func runNext(cmd *cobra.Command, id string, scope *scopeFlags, kinds []string, strictFocus, replan bool, setup *model.Setup) error {
 	warnDeprecatedTaskKinds(cmd, kinds)
 	kind := strings.Join(kinds, ",")
 	c, cfg, err := newAPIClientWithConfig(cmd)
@@ -389,7 +392,7 @@ func runNext(cmd *cobra.Command, id string, scope *scopeFlags, kinds []string, s
 		taskID = resp.Task.ID
 		branch = resp.Task.Branch
 	case id != "":
-		resp, _, err := c.ClaimTask(ctx, id, pending, 0)
+		resp, _, err := c.ClaimTaskFor(ctx, id, pending, 0, setup)
 		if err != nil {
 			return err
 		}
@@ -400,7 +403,7 @@ func runNext(cmd *cobra.Command, id string, scope *scopeFlags, kinds []string, s
 		if err != nil {
 			return err
 		}
-		resp, _, err := c.ClaimNext(ctx, model.ClaimNextInput{Project: sc.Project, Kind: kind, StrictFocus: strictFocus, Worktree: pending})
+		resp, _, err := c.ClaimNext(ctx, model.ClaimNextInput{Project: sc.Project, Kind: kind, StrictFocus: strictFocus, Worktree: pending, Setup: setup})
 		if err != nil {
 			return err
 		}

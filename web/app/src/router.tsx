@@ -34,6 +34,7 @@ import { NewDeliverable } from "@/pages/NewDeliverable"
 import { NewIdea } from "@/pages/NewIdea"
 import { NotFound } from "@/pages/NotFound"
 import { ProjectActivity } from "@/pages/ProjectActivity"
+import { ProjectCosts } from "@/pages/ProjectCosts"
 import { ProjectCrew } from "@/pages/ProjectCrew"
 import { ProjectDecisions } from "@/pages/ProjectDecisions"
 import { ProjectDeleted } from "@/pages/ProjectDeleted"
@@ -220,6 +221,19 @@ const projectMilestonesRoute = createRoute({
   component: ProjectMilestones,
 })
 
+const isoDay = (value: unknown) =>
+  typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined
+
+const projectCostsRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "costs",
+  component: ProjectCosts,
+  validateSearch: (raw: Record<string, unknown>): { from?: string; split?: string } => ({
+    from: isoDay(raw.from),
+    split: isoDay(raw.split),
+  }),
+})
+
 const projectDocumentsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "documents",
@@ -363,6 +377,7 @@ export const routeTree = rootRoute.addChildren([
   projectRoute.addChildren([
     projectOverviewRoute,
     projectActivityRoute,
+    projectCostsRoute,
     projectCrewRoute,
     projectDeletedRoute,
     projectDeliverablesRoute,

@@ -57,6 +57,89 @@ function seed() {
     },
     p2: { past_due: [], awaiting_review: [], workloads: [] },
   }
+  // GET /api/v1/projects/{id}/setups and .../merged-tasks, by project id.
+  // Placeholder models and round numbers: none of this is a measured result.
+  const baseline = { agent: "claude-code", model: "model-base", effort: "high" }
+  const setups: Record<string, Ok<"/api/v1/projects/{id}/setups", "get">> = {
+    p1: {
+      project: "p1",
+      kinds: [
+        {
+          kind: "feature",
+          status: "baseline",
+          setup: baseline,
+          baseline,
+          reason: "example reason: no cheaper setup is proven yet",
+          risk_points: 10,
+          risk_default: true,
+          tasks: 1,
+          evidence: [],
+        },
+        { kind: "bug", status: "none", baseline, reason: "no trials of bug tasks yet", risk_points: 5, risk_default: false, tasks: 0, evidence: [] },
+      ],
+    },
+    p2: { project: "p2", kinds: [] },
+  }
+  const mergedTasks: Record<string, Ok<"/api/v1/projects/{id}/merged-tasks", "get">> = {
+    p1: {
+      project: "p1",
+      currency: "USD",
+      periods: [
+        {
+          label: "all",
+          totals: [
+            { kind: "", tasks: 3, covered: 1, cost: "10.000000", cost_per_task: "10.000000", cost_median: "10.000000", first_checks_passed: 1, first_checks_known: 2, reopened: 0, with_fixes: 1 },
+            { kind: "bug", tasks: 1, covered: 0, first_checks_passed: 0, first_checks_known: 0, reopened: 0, with_fixes: 0 },
+            { kind: "feature", tasks: 2, covered: 1, cost: "10.000000", cost_per_task: "10.000000", cost_median: "10.000000", first_checks_passed: 1, first_checks_known: 2, reopened: 0, with_fixes: 1 },
+          ],
+        },
+      ],
+      tasks: [
+        {
+          task: "WL-13",
+          title: "Example feature",
+          kind: "feature",
+          merged_at: "2026-10-30T09:00:00Z",
+          prs: [{ repo: "sunstoneinstitute/worklode", number: 101, url: "https://github.com/sunstoneinstitute/worklode/pull/101" }],
+          telemetry: "complete",
+          cost_amount: "10.000000",
+          setups: [{ ...baseline, cost_amount: "10.000000" }],
+          intended: baseline,
+          first_checks: "failed",
+          reopened: false,
+          fixes: ["WL-14"],
+        },
+        {
+          task: "WL-12",
+          title: "Example with an unpriced model",
+          kind: "feature",
+          merged_at: "2026-10-29T09:00:00Z",
+          prs: [],
+          telemetry: "partial",
+          cost_amount: "1.000000",
+          setups: [{ ...baseline, cost_amount: "1.000000" }, { agent: "claude-code", model: "model-new", effort: "low", unpriced_tokens: 5 }],
+          intended: { agent: "claude-code", model: "model-new", effort: "low" },
+          intended_chosen: true,
+          first_checks: "passed",
+          reopened: false,
+          fixes: [],
+        },
+        {
+          task: "WL-11",
+          title: "Example bug nobody reported usage for",
+          kind: "bug",
+          merged_at: "2026-10-28T09:00:00Z",
+          prs: [],
+          telemetry: "none",
+          setups: [],
+          first_checks: "unknown",
+          reopened: false,
+          fixes: [],
+        },
+      ],
+    },
+    p2: { project: "p2", currency: "USD", periods: [{ label: "all", totals: [{ kind: "", tasks: 0, covered: 0 }] }], tasks: [] },
+  }
   // Backbone documents and rules (GET /api/v1/docs, /api/v1/rules)
   const docs: Doc[] = [
     { id: 1, ref: "WL-SPEC-3", url: "/projects/p1/spec/3", version: 1, owner: "ada", project: "p1", kind: "spec", title: "Launch plan", status: "draft", updated_at: "2026-10-01T09:00:00Z" },
@@ -108,7 +191,7 @@ function seed() {
     { id: 2, subject: "doc", doc: 4, project: "p2", subject_ref: "DP-SPEC-1", subject_title: "Glacier schema", subject_url: "/projects/p2/spec/1", state: "open", base_ref: "1", round: 0, opened_by: "bob", opened_by_name: "Bob", opened_at: new Date().toISOString(), reviewers: ["ada"], reviewer_names: ["Ada Lovelace"], rounds: [], threads: [] },
   ]
   const guides: Record<number, ReviewGuide> = {}
-  return { reviews, guides, threads, me, projects, crew, participants, leadHandoffs, tasks, summaries, docs, rules, documents, ideas, litmusTests, preResearch, intakeConfigured, locks }
+  return { reviews, guides, threads, me, projects, crew, participants, leadHandoffs, tasks, summaries, setups, mergedTasks, docs, rules, documents, ideas, litmusTests, preResearch, intakeConfigured, locks }
 }
 
 type BodyLock = Ok<"/api/v1/locks/{kind}/{id}", "get">

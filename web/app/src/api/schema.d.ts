@@ -6267,6 +6267,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/merged-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a project's merged tasks with their cost and quality */
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                    split?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MergedTasks"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/milestones": {
         parameters: {
             query?: never;
@@ -7542,6 +7611,122 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/setup-trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record a batch of agent setup trials */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SetupTrialsInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SetupTrialsResult"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/setups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the recommended agent setup for each task kind */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SetupRecommendations"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/projects/{id}/stage": {
@@ -13108,6 +13293,7 @@ export interface components {
             open_blockers?: components["schemas"]["BriefBlocker"][] | null;
             parent?: components["schemas"]["TaskParent"];
             review?: components["schemas"]["BriefReview"];
+            setup?: components["schemas"]["SetupRecommendation"];
             skills?: components["schemas"]["SkillRecommendation"];
             stale_plan?: string;
             task?: components["schemas"]["Task"];
@@ -13148,6 +13334,7 @@ export interface components {
             expires_at?: string;
         };
         ClaimInput: {
+            setup?: components["schemas"]["Setup"];
             ttl_seconds?: number;
             worktree?: string;
         };
@@ -13155,6 +13342,7 @@ export interface components {
             dry_run?: boolean;
             kind?: string;
             project?: string;
+            setup?: components["schemas"]["Setup"];
             strict_focus?: boolean;
             ttl_seconds?: number;
             worktree?: string;
@@ -13173,6 +13361,8 @@ export interface components {
         ClaimNextPickLease: {
             /** Format: date-time */
             expires_at?: string;
+            setup?: components["schemas"]["Setup"];
+            setup_chosen?: boolean;
             worktree?: string;
         };
         ClaimNextResponse: {
@@ -14657,6 +14847,8 @@ export interface components {
             expires_at?: string;
             /** Format: date-time */
             renewed_at?: string;
+            setup?: components["schemas"]["Setup"];
+            setup_chosen?: boolean;
             task_id?: string;
             worktree?: string;
         };
@@ -14697,6 +14889,60 @@ export interface components {
         MergeResult: {
             result?: string;
             task?: string;
+        };
+        MergedTask: {
+            cost_amount?: string;
+            first_checks?: string;
+            fixes?: string[] | null;
+            intended?: components["schemas"]["Setup"];
+            intended_chosen?: boolean;
+            kind?: string;
+            /** Format: date-time */
+            merged_at?: string;
+            prs?: components["schemas"]["MergedTaskPR"][] | null;
+            reopened?: boolean;
+            setups?: components["schemas"]["MergedTaskSetup"][] | null;
+            task?: string;
+            telemetry?: string;
+            title?: string;
+        };
+        MergedTaskPR: {
+            number?: number;
+            repo?: string;
+            url?: string;
+        };
+        MergedTaskPeriod: {
+            label?: string;
+            totals?: components["schemas"]["MergedTaskTotals"][] | null;
+        };
+        MergedTaskSetup: {
+            agent?: string;
+            cost_amount?: string;
+            effort?: string;
+            model?: string;
+            /** Format: int64 */
+            unpriced_tokens?: number;
+        };
+        MergedTaskTotals: {
+            cost?: string;
+            cost_median?: string;
+            cost_per_task?: string;
+            covered?: number;
+            first_checks_known?: number;
+            first_checks_passed?: number;
+            kind?: string;
+            reopened?: number;
+            tasks?: number;
+            with_fixes?: number;
+        };
+        MergedTasks: {
+            currency?: string;
+            from?: string;
+            periods?: components["schemas"]["MergedTaskPeriod"][] | null;
+            project?: string;
+            split?: string;
+            tasks?: components["schemas"]["MergedTask"][] | null;
+            to?: string;
         };
         Milestone: {
             children?: components["schemas"]["MilestoneChildren"];
@@ -15874,6 +16120,69 @@ export interface components {
         };
         SetTaskStateInput: {
             state?: string;
+        };
+        Setup: {
+            agent?: string;
+            effort?: string;
+            model?: string;
+        };
+        SetupEvidence: {
+            baseline_cost_per_pass?: string;
+            /** Format: double */
+            baseline_pass_rate?: number;
+            better?: boolean;
+            cost_per_pass?: string;
+            currency?: string;
+            different?: number;
+            /** Format: double */
+            lower_bound?: number;
+            more_tasks?: null | number;
+            /** Format: double */
+            pass_rate?: number;
+            runs?: number;
+            saving?: null | number;
+            setup?: components["schemas"]["Setup"];
+            tasks?: number;
+            verdict?: string;
+        };
+        SetupRecommendation: {
+            baseline?: components["schemas"]["Setup"];
+            evidence?: components["schemas"]["SetupEvidence"][] | null;
+            kind?: string;
+            note?: string;
+            reason?: string;
+            risk_default?: boolean;
+            /** Format: double */
+            risk_points?: number;
+            setup?: components["schemas"]["Setup"];
+            status?: string;
+            tasks?: number;
+        };
+        SetupRecommendations: {
+            kinds?: components["schemas"]["SetupRecommendation"][] | null;
+            project?: string;
+        };
+        SetupTrial: {
+            agent?: string;
+            cost_usd?: string;
+            effort?: string;
+            kind?: string;
+            model?: string;
+            outcome?: string;
+            /** Format: date-time */
+            ran_at?: null | string;
+            run?: number;
+            task?: string;
+        };
+        SetupTrialsInput: {
+            batch?: string;
+            runs?: components["schemas"]["SetupTrial"][] | null;
+        };
+        SetupTrialsResult: {
+            added?: number;
+            batch?: string;
+            unchanged?: number;
+            updated?: number;
         };
         Skill: {
             deleted?: boolean;

@@ -79,6 +79,27 @@ by the query the accept gate runs. The `writing-docs` skill, the
 `working-under-worklode` skill and the `worklode` skill's
 `references/specs-and-docs.md` name it.
 
+**`lode project setups [--json]` and `lode project set trials <id> --file <runs>
+[--batch <name>]` (WL-1858)** are the two ends of the recommended agent setup
+(agent, model, effort) per task kind. The first reads it from `GET
+/api/v1/projects/{id}/setups`: `kinds[].status` is `cheaper`, `baseline` or
+`none`, `setup` is null for `none`, and `evidence[].verdict` is `passes`,
+`undecided`, `fails`, `dearer` or `not_comparable`. The second is for admins and
+writes the replayed trials it rests on. The project settings `setup_baseline` and
+`setup_risk_<kind>` steer it.
+
+`lode task brief` carries the answer for the task's own kind as `setup`, the same
+shape with the best setup's evidence alone. The `working-under-worklode` skill
+and `MODEL_SELECTION.md` tell a coordinator to follow it. A claim (`lode task
+claim`, `lode work next`) records it on the lease as `setup`, and
+`--setup agent/model/effort` records another one with `setup_chosen` set.
+
+**`lode project costs [--days <n>] [--split <day>] [--json]` (WL-1858)** lists
+every merged task with its cost, the setups that did the work and its quality,
+and totals per kind, from `GET /api/v1/projects/{id}/merged-tasks`. `telemetry`
+is `complete`, `partial` or `none`, and `first_checks` is `passed`, `failed` or
+`unknown`. `intended` is the setup from the lease.
+
 **`lode event tail` without `--follow` (WL-REQ-1921)** prints the newest
 `--limit` events (at most 200), oldest first, from `GET /api/v1/events?latest=true`.
 With `--after <id>` it pages forward from that id as before. `--json` carries

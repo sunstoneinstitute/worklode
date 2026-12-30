@@ -63,6 +63,10 @@ type Brief struct {
 	// GovernedBy is the task's governing rules: its links plus its project's
 	// accepted invariants (WL-REQ-165), as TaskDetail carries them.
 	GovernedBy []TaskGovernance `json:"governed_by,omitempty"`
+	// Setup is the recommended agent, model and effort for a task of this
+	// kind, with the evidence for the best setup tried alone. Absent for a
+	// kind no agent claims, and with skills=false.
+	Setup *SetupRecommendation `json:"setup,omitempty"`
 	// Review is set on a `review` task whose reviewed task has an open review.
 	Review *BriefReview `json:"review,omitempty"`
 }

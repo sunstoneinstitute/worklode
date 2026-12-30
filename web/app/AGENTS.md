@@ -158,6 +158,8 @@ SPA shell (WL-REQ-1303). What the paths do not say:
 - `/reviews` is the queue of WL-REQ-1765, `/approvals/$approvalId` one approval
   (WL-REQ-1766), `/projects/$projectId/reviews/$reviewId` a review, read-only
   (WL-REQ-1775), and `/drift` the architecture drift (WL-REQ-1362).
+- `/projects/$projectId/costs` is what merged tasks cost, and the setup Worklode
+  recommends per task kind (WL-REQ-1990).
 - `/projects/$projectId/activity` reads `GET /api/v1/projects/{id}/activity`,
   whose sentences the server writes.
 - A rule is at `/projects/$projectId/rule/$n`, and a spec or plan at `/spec/$n`
@@ -483,7 +485,9 @@ reads `GET /api/v1/projects/{id}/summary` through `useProjectSummary`
 (`ProjectDirection`), agents (`AgentsAtWork`), decision rail (`DecisionRail`)
 and the task list's Evidence column all read one request,
 `GET /api/v1/projects/{id}/cockpit`, through `useProjectCockpit` in
-`projectcockpit.ts` (WL-REQ-336). `queries.ts` also covers the Ideas pages (`useIdeas`, `useIdea` and
+`projectcockpit.ts` (WL-REQ-336). `queries.ts` also covers the Costs page
+(`src/pages/ProjectCosts.tsx`: `useProjectSetups` and `useMergedTasks`,
+WL-REQ-1990) and the Ideas pages (`useIdeas`, `useIdea` and
 the idea mutations, WL-REQ-1806). An idea is private to its author until
 `POST /api/v1/ideas/{id}/share` mints its design task in the
 `LODE_INTAKE_PROJECT` project (WL-REQ-1799). The old `/work` routes are deleted, not

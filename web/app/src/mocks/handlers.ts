@@ -67,6 +67,21 @@ export const handlers = [
     return HttpResponse.json(summary)
   }),
 
+  http.get("/api/v1/projects/:id/setups", async ({ params }) => {
+    await delay(LATENCY_MS)
+    const setups = db.setups[String(params.id)]
+    if (!setups) return HttpResponse.json({ error: "project not found" }, { status: 404 })
+    return HttpResponse.json(setups)
+  }),
+
+  // Static: the server works the totals out from the tasks, the mock does not
+  http.get("/api/v1/projects/:id/merged-tasks", async ({ params }) => {
+    await delay(LATENCY_MS)
+    const merged = db.mergedTasks[String(params.id)]
+    if (!merged) return HttpResponse.json({ error: "project not found" }, { status: 404 })
+    return HttpResponse.json(merged)
+  }),
+
   http.post("/api/v1/projects/:id/participants", async ({ params, request }) => {
     await delay(LATENCY_MS)
     const members = db.participants[String(params.id)]

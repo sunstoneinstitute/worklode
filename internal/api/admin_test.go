@@ -671,6 +671,8 @@ func TestAdminGatedEndpoints(t *testing.T) {
 		{"POST", "/api/v1/projects", map[string]any{"id": "p2", "name": "P2", "key": "P2"}},
 		{"PATCH", "/api/v1/projects/p2", map[string]any{"focus": []string{"security"}}},
 		{"POST", "/api/v1/projects/p2/repos", map[string]any{"repo": "acme/other"}},
+		{"POST", "/api/v1/projects/p2/setup-trials", map[string]any{"batch": "b", "runs": []map[string]any{
+			{"task": "P2-1", "kind": "bug", "model": "m", "outcome": "pass", "cost_usd": "1"}}}},
 		{"PATCH", "/api/v1/repos/acme/other", map[string]any{"done_state": "released"}},
 		{"POST", "/api/v1/actors", map[string]any{"id": "eve", "kind": "agent"}},
 		{"POST", "/api/v1/actors/worker/tokens", map[string]any{}},

@@ -838,6 +838,7 @@ func newTaskClaimCmd() *cobra.Command {
 	var next, strictFocus, dryRun bool
 	var kinds []string
 	var scope scopeFlags
+	var setup setupFlag
 	cmd := &cobra.Command{
 		Use:               "claim [id]",
 		Annotations:       localUnless("--worktree"),
@@ -869,7 +870,7 @@ func newTaskClaimCmd() *cobra.Command {
 						return err
 					}
 				}
-				resp, raw, err := c.ClaimTask(cmd.Context(), id, worktree, ttl)
+				resp, raw, err := c.ClaimTaskFor(cmd.Context(), id, worktree, ttl, setup.setup)
 				if err != nil {
 					return err
 				}
@@ -881,6 +882,7 @@ func newTaskClaimCmd() *cobra.Command {
 				out := cmd.OutOrStdout()
 				fmt.Fprintf(out, "claimed %s, lease expires %s\n", id, cli.LocalTime(resp.Lease.ExpiresAt))
 				fmt.Fprintf(out, "branch: %s\n", resp.Branch)
+				cli.ClaimSetupLine(out, resp.Lease.Setup, resp.Lease.SetupChosen)
 				cli.StalePlanWarning(out, resp.StalePlan)
 				fmt.Fprintln(out)
 				fmt.Fprintf(out, "  git switch -c %s\n", resp.Branch)
@@ -904,7 +906,7 @@ func newTaskClaimCmd() *cobra.Command {
 
 			in := model.ClaimNextInput{
 				Project: sc.Project, Kind: strings.Join(kinds, ","), StrictFocus: strictFocus,
-				DryRun: dryRun, Worktree: worktree,
+				DryRun: dryRun, Worktree: worktree, Setup: setup.setup,
 			}
 			if ttl > 0 {
 				in.TTLSeconds = int(ttl.Seconds())
@@ -935,13 +937,18 @@ func newTaskClaimCmd() *cobra.Command {
 				fmt.Fprintf(out, "would claim %s (%s) — branch %s\n", resp.Task.ID, resp.Task.Slug, branch)
 				return nil
 			}
-			fmt.Fprintf(out, "claimed %s (%s) — branch %s\n\n", resp.Task.ID, resp.Task.Slug, branch)
+			fmt.Fprintf(out, "claimed %s (%s) — branch %s\n", resp.Task.ID, resp.Task.Slug, branch)
+			if l := resp.Task.Lease; l != nil {
+				cli.ClaimSetupLine(out, l.Setup, l.SetupChosen)
+			}
+			fmt.Fprintln(out)
 			fmt.Fprintf(out, "  git switch -c %s\n", branch)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&worktree, "worktree", "", "worktree identity (default: <hostname>:<git worktree root> of the current directory)")
 	cmd.Flags().DurationVar(&ttl, "ttl", 0, "lease TTL (default 2h)")
+	addSetupFlag(cmd, &setup)
 	cmd.Flags().BoolVar(&next, "next", false, "claim the top-ranked ready task instead of a specific id (WL-REQ-100 ranking)")
 	addScopeFlags(cmd, &scope, "the project a bare task number belongs to; with --next, restrict the pick to a project")
 	cmd.Flags().StringSliceVar(&kinds, "kind", nil,

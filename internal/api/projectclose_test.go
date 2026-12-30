@@ -52,13 +52,14 @@ var staysOpen = map[string]string{
 	"POST /api/v1/projects/{id}/progress/rally/discard": "drops the draft rally, which is a task",
 
 	// Reports of what happened elsewhere.
-	"POST /hooks/github":            "signed report",
-	"POST /hooks/flux":              "signed report",
-	"POST /hooks/catalog":           "signed report",
-	"POST /hooks/ci":                "signed report",
-	"POST /hooks/pipeline":          "signed report",
-	"POST /hooks/cms":               "signed report",
-	"POST /api/v1/artifact-reports": "the prober's report",
+	"POST /hooks/github":                      "signed report",
+	"POST /hooks/flux":                        "signed report",
+	"POST /hooks/catalog":                     "signed report",
+	"POST /hooks/ci":                          "signed report",
+	"POST /hooks/pipeline":                    "signed report",
+	"POST /hooks/cms":                         "signed report",
+	"POST /api/v1/artifact-reports":           "the prober's report",
+	"POST /api/v1/projects/{id}/setup-trials": "how agents did on tasks already finished",
 
 	// Nothing of the project changes.
 	"POST /api/v1/home/reviewed":            "a person's own reading mark",

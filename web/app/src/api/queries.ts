@@ -120,6 +120,8 @@ export const queryKeys = {
     detail: (id: string) => ["projects", "detail", id] as const,
     crew: (id: string) => ["projects", "crew", id] as const,
     summary: (id: string) => ["projects", "summary", id] as const,
+    setups: (id: string) => ["projects", "setups", id] as const,
+    mergedTasks: (id: string, from: string, split?: string) => ["projects", "merged-tasks", id, from, split ?? null] as const,
   },
   tasks: {
     all: ["tasks"] as const,
@@ -270,6 +272,33 @@ export function useProjectSummary(id: string) {
       if (error) throw failure(error, response)
       return data
     },
+  })
+}
+
+/** The recommended agent setup per task kind, with the reason */
+export function useProjectSetups(id: string) {
+  return useQuery({
+    queryKey: queryKeys.projects.setups(id),
+    queryFn: async () => {
+      const { data, error, response } = await api.GET("/api/v1/projects/{id}/setups", { params: { path: { id } } })
+      if (error) throw failure(error, response)
+      return data.kinds ?? []
+    },
+  })
+}
+
+/** What each task merged since `from` cost and how well it held up; `split` divides the totals at that day */
+export function useMergedTasks(id: string, from: string, split?: string) {
+  return useQuery({
+    queryKey: queryKeys.projects.mergedTasks(id, from, split),
+    queryFn: async () => {
+      const { data, error, response } = await api.GET("/api/v1/projects/{id}/merged-tasks", {
+        params: { path: { id }, query: { from, split } },
+      })
+      if (error) throw failure(error, response)
+      return data
+    },
+    placeholderData: keepPreviousData,
   })
 }
 

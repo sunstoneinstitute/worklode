@@ -759,6 +759,26 @@ func TestOverviewOutcome(t *testing.T) {
 	}
 }
 
+// TestObserveCostRead: every read counts its outcome, and each series is there
+// before the first request.
+func TestObserveCostRead(t *testing.T) {
+	t.Parallel()
+	s := &server{}
+	s.observeCostRead(readSetups, nil) // no metrics: must not panic
+	s.initMetrics(prometheus.NewRegistry())
+	if got, want := testutil.CollectAndCount(s.costReads), 3*len(costReadKinds); got != want {
+		t.Errorf("series before the first read = %d, want %d", got, want)
+	}
+	s.observeCostRead(readSetups, nil)
+	s.observeCostRead(readSetups, store.ErrNotFound)
+	s.observeCostRead(readSetups, errors.New("no connection"))
+	for _, outcome := range []string{"ok", "not_found", "error"} {
+		if got := testutil.ToFloat64(s.costReads.WithLabelValues(readSetups, outcome)); got != 1 {
+			t.Errorf("costReads{setups,%s} = %v, want 1", outcome, got)
+		}
+	}
+}
+
 // TestObserveOverviewRead: every read/outcome pair the handlers can produce
 // is counted, and the pre-initialised series are there before the first
 // request — except no_graph on the backbone-authoritative critical-path read, which

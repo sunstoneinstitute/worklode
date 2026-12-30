@@ -21,7 +21,7 @@ func newProjectCmd() *cobra.Command {
 		newProjectFocusCmd(), newProjectSetCmd(),
 		newProjectResolveCmd(), newProjectShowCmd(),
 		newProjectCrewCmd(),
-		newProjectRallyCmd())
+		newProjectRallyCmd(), newProjectSetupsCmd(), newProjectCostsCmd())
 	return cmd
 }
 
@@ -521,10 +521,11 @@ func newProjectRallyCmd() *cobra.Command {
 func newProjectSetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "set",
-		Short: "Set one field on a project: decision, flow, focus, focus-note, or settings",
+		Short: "Set one field on a project: decision, flow, focus, focus-note, settings, or trials",
 	}
 	cmd.AddCommand(newProjectSetFocusCmd(), newProjectSetFocusNoteCmd(),
-		newProjectSetDecisionCmd(), newProjectSetFlowCmd(), newProjectSetSettingsCmd())
+		newProjectSetDecisionCmd(), newProjectSetFlowCmd(), newProjectSetSettingsCmd(),
+		newProjectSetTrialsCmd())
 	return cmd
 }
 

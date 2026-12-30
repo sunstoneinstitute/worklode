@@ -73,7 +73,13 @@ func (c *Client) SetTaskReviewers(ctx context.Context, id string, reviewers []st
 // worktree identity (required by the server); ttl <= 0 means the server
 // default (2h).
 func (c *Client) ClaimTask(ctx context.Context, id, worktree string, ttl time.Duration) (model.ClaimResponse, []byte, error) {
-	in := model.ClaimInput{Worktree: worktree}
+	return c.ClaimTaskFor(ctx, id, worktree, ttl, nil)
+}
+
+// ClaimTaskFor is ClaimTask with the setup the caller means to use; nil leaves
+// the lease with the recommended one.
+func (c *Client) ClaimTaskFor(ctx context.Context, id, worktree string, ttl time.Duration, setup *model.Setup) (model.ClaimResponse, []byte, error) {
+	in := model.ClaimInput{Worktree: worktree, Setup: setup}
 	if ttl > 0 {
 		in.TTLSeconds = int(ttl.Seconds())
 	}
@@ -554,6 +560,7 @@ func BriefRender(w io.Writer, b model.Brief) {
 	if b.Lease != nil {
 		fmt.Fprintf(w, "lease: %s (expires %s)\n", b.Lease.Worktree, LocalTime(b.Lease.ExpiresAt))
 	}
+	BriefSetupRender(w, b)
 	BlockersRender(w, b.OpenBlockers, b.BlockingPlans, b.MergeHeldBy)
 	GovernanceRender(w, "", b.GovernedBy)
 	if b.Body != "" {

@@ -159,6 +159,8 @@ Flags: --server
 
 - `lode project add` — Create a project
   Flags: --key, --name
+- `lode project costs` — What each merged task cost, which models did it, and how well it held up
+  Flags: --days, --project, --repo, --split
 - `lode project crew` — List, or manage, a project's Crew
 - `lode project crew add` — Add an actor to a project's Crew, or invite somebody without one
   Flags: --deputy, --email, --invite, --lead, --role
@@ -178,7 +180,7 @@ Flags: --server
 - `lode project repo remove` — Unmap a repo from its project
 - `lode project resolve` — Show which project this directory scopes to, and why
   Flags: --refresh
-- `lode project set` — Set one field on a project: decision, flow, focus, focus-note, or settings
+- `lode project set` — Set one field on a project: decision, flow, focus, focus-note, settings, or trials
 - `lode project set decision` — Set or clear a project's next-decision card (cockpit card)
   Flags: --accountable, --clear, --rests-on, --title
 - `lode project set flow` — Apply an approval flow to a project, backfilling what it demands
@@ -188,6 +190,10 @@ Flags: --server
 - `lode project set focus-note` — Set or clear a project's pinned-focus note (cockpit card)
   Flags: --by, --clear, --note
 - `lode project set settings` — Set or clear project settings (e.g. plan_tokens_soft, plan_tokens_hard)
+- `lode project set trials` — Record a batch of agent setup trials from a JSON or JSON lines file (admin)
+  Flags: --batch, --file
+- `lode project setups` — Which agent, model and effort to use for each task kind
+  Flags: --project, --repo
 - `lode project show` — Show a project's repos, focus, and token cost
   Flags: --days, --project
 
@@ -294,7 +300,7 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
 - `lode task brief` — Fetch a task's brief: body, branch, open blockers, and active lease
 - `lode task checklist` — Show the checklist items parsed from the task's body
 - `lode task claim` — Lease a task to the current worktree and move it to in_progress
-  Flags: --dry-run, --kind, --next, --project, --repo, --strict-focus, --ttl, --worktree
+  Flags: --dry-run, --kind, --next, --project, --repo, --setup, --strict-focus, --ttl, --worktree
 - `lode task complete` — Complete a task whose outcome is not code (ready|in_progress|in_review -> completed)
   Flags: --message
 - `lode task cost` — Show the token cost billed to a task
@@ -375,7 +381,7 @@ Flags: --agent, --no-agent, --no-statusline, --no-vcs, --scope, --skills, --stat
 - `lode work listen` — Wait until there is work this worker could claim, then report it
   Flags: --interval, --kind, --once, --project, --repo, --strict-focus
 - `lode work next` — Claim a task (or the top-ranked ready one), set up its worktree, and print its brief
-  Flags: --kind, --project, --replan, --repo, --strict-focus
+  Flags: --kind, --project, --replan, --repo, --setup, --strict-focus
 - `lode work resume` — Re-acquire the lease on the current (or given) worktree's task
 - `lode work status` — Show the current worktree's task, lease, and session-marker state (read-only)
 - `lode work submit` — Submit the current worktree's task for review and release its lease

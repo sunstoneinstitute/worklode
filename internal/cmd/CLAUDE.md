@@ -52,7 +52,8 @@ tell an adjective from a verb or a view from an action.
   entity may be a subcommand named for the view: `task brief`, `task board`,
   `task tree`, `task blockers`, `task cost`, `task critical-path`, `doc todo`,
   `doc versions`, `doc reviewers`, `rule referrers`, `secret catalog`, `event subscribers`, `graph quarantines`,
-  `project focus`, `project rally`,
+  `project focus`, `project rally`, `project setups`,
+  `project costs`,
   `project crew`, `review guide`. A view never writes; the paired write is `set <field>` (L3),
   never a `--set` flag on the view. A collection is instead a nested group with
   `add` and `remove` (`doc reviewers`, `project crew`) — except `project rally`, whose subject is

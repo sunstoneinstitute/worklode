@@ -319,6 +319,11 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// question: a 503 from a graph-less instance and a 500 from a broken
 	// SPARQL endpoint are both "not 200", and one POST /api/v1/derive runs
 	// two derivers whose outcomes differ independently of its status code.
+	s.costReads = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_cost_reads_total",
+		Help: "Reads of what agent work costs (WL-1858), by read (" + strings.Join(costReadKinds, ", ") +
+			") and outcome (ok, not_found, error).",
+	}, []string{"read", "outcome"})
 	s.overviewReads = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_overview_reads_total",
 		Help: "Architecture overview reads, by read (" +
@@ -463,7 +468,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.blobUploads, s.blobServes, s.posterExtractions, s.taskBlobRefs,
 		s.blobGCRuns, s.blobGCObjects,
 		s.kindAliasUses, s.deletes,
-		s.overviewReads, s.deriveRuns,
+		s.overviewReads, s.costReads, s.deriveRuns,
 		s.morningBriefRenders, s.briefReviews,
 		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.projectActivityReads, s.deliveryLists, s.planBudgetChecks,
 		s.deliverableVersions, s.publishGates,
@@ -627,6 +632,11 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 				}
 				s.deletes.WithLabelValues(entity, op, outcome)
 			}
+		}
+	}
+	for _, read := range costReadKinds {
+		for _, outcome := range []string{"ok", "not_found", "error"} {
+			s.costReads.WithLabelValues(read, outcome)
 		}
 	}
 	// Every reachable read/outcome pair, so an instance nobody has asked for
@@ -1737,6 +1747,23 @@ const (
 	overviewNoGraph = "no_graph"
 	overviewErrored = "error"
 )
+
+// The read label of worklode_cost_reads_total.
+const (
+	readSetups      = "setups"
+	readMergedTasks = "merged_tasks"
+)
+
+var costReadKinds = []string{readSetups, readMergedTasks}
+
+// observeCostRead records one read of the setup recommendations or the merged
+// tasks' cost. Nil-safe: tests build a *server directly without initMetrics.
+func (s *server) observeCostRead(read string, err error) {
+	if s.costReads == nil {
+		return
+	}
+	s.costReads.WithLabelValues(read, cockpitOutcome(err)).Inc()
+}
 
 // overviewOutcome classifies an internal/overview error for the
 // worklode_overview_reads_total outcome label. An unconfigured graph is its

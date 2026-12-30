@@ -118,7 +118,14 @@ rather than spelunking the repo to reverse-engineer intent.
 You do the leased task's work yourself — no dispatch needed. This section
 applies only when the task is big enough that you fan out subagents
 (decomposition, subagent-driven implementation, review): then you're a
-coordinator and pick each subagent's tier. Use your harness's column.
+coordinator and pick each subagent's tier.
+
+**The brief comes first.** `lode task brief <id>` names the setup (agent, model
+and effort) to run a task of that kind on. When you hand a whole task to a
+worker, start it on that setup. To use another one on purpose, claim with
+`--setup agent/model/effort`, so the lease records the choice. The table is the
+fallback, for a brief with no recommendation and for part of a task. Use your
+harness's column.
 
 | What you're dispatching | Claude Code | Codex |
 |---|---|---|

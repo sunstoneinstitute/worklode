@@ -5,6 +5,7 @@ import {
   GavelIcon,
   GroupIcon,
   InventoryIcon,
+  PaymentsIcon,
   RateReviewIcon,
   TasksIcon,
   TimelineIcon,
@@ -29,6 +30,7 @@ export const PROJECT_NAV_ITEMS = [
   { label: "Reviews", Icon: RateReviewIcon, path: "/reviews" },
   { label: "Decisions", Icon: GavelIcon, path: "/decisions" },
   { label: "Activity", Icon: TimelineIcon, path: "/activity" },
+  { label: "Costs", Icon: PaymentsIcon, path: "/costs" },
   { label: "Deleted", Icon: TrashIcon, path: "/deleted" },
 ] as const satisfies readonly { label: string; Icon: typeof DashboardIcon; path: string; also?: string; bar?: boolean; needsSpecs?: boolean }[]
 

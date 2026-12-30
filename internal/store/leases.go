@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
 
@@ -35,6 +36,10 @@ type Lease struct {
 	RenewedAt  time.Time
 	ExpiresAt  time.Time
 	ReleasedAt *time.Time
+	// Setup is nil when the claim recorded none; SetupChosen is set when the
+	// claimer stated it.
+	Setup       *model.Setup
+	SetupChosen bool
 }
 
 // DefaultLeaseTTL is used when Claim or Renew is called with ttl <= 0.
@@ -52,14 +57,20 @@ func randomExternalID() (string, error) {
 }
 
 // leaseColumns is the SELECT list scanLease expects, in order.
-const leaseColumns = `id, task_id, actor_id, worktree, acquired_at, renewed_at, expires_at, released_at`
+const leaseColumns = `id, task_id, actor_id, worktree, acquired_at, renewed_at, expires_at, released_at,
+	setup_agent, setup_model, setup_effort, setup_chosen`
 
 func scanLease(row rowScanner) (*Lease, error) {
 	var l Lease
 	var renewedAt, releasedAt sql.NullTime
+	var agent, setupModel, effort sql.NullString
 	if err := row.Scan(&l.ID, &l.TaskID, &l.ActorID, &l.Worktree,
-		&l.AcquiredAt, &renewedAt, &l.ExpiresAt, &releasedAt); err != nil {
+		&l.AcquiredAt, &renewedAt, &l.ExpiresAt, &releasedAt,
+		&agent, &setupModel, &effort, &l.SetupChosen); err != nil {
 		return nil, err
+	}
+	if agent.Valid {
+		l.Setup = &model.Setup{Agent: agent.String, Model: setupModel.String, Effort: effort.String}
 	}
 	l.AcquiredAt = l.AcquiredAt.UTC()
 	l.ExpiresAt = l.ExpiresAt.UTC()
@@ -168,6 +179,19 @@ func scanActiveLeaseRow(row rowScanner, taskID string) (*Lease, error) {
 //
 // ttl <= 0 means DefaultLeaseTTL.
 func (s *Store) Claim(ctx context.Context, taskID, actorID, worktree string, ttl time.Duration) (*Lease, error) {
+	return s.ClaimFor(ctx, taskID, actorID, worktree, ttl, nil)
+}
+
+// ClaimFor is Claim with the setup the claimer means to use, which the lease
+// records. When setup is nil the lease records the one recommended for the
+// task's kind at this moment, or none when there is no recommendation.
+// ErrInvalidInput for a setup that names no known agent or no model.
+func (s *Store) ClaimFor(ctx context.Context, taskID, actorID, worktree string, ttl time.Duration, setup *model.Setup) (*Lease, error) {
+	if setup != nil {
+		if err := setup.Validate(); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+		}
+	}
 	if ttl <= 0 {
 		ttl = DefaultLeaseTTL
 	}
@@ -175,9 +199,13 @@ func (s *Store) Claim(ctx context.Context, taskID, actorID, worktree string, ttl
 	if err != nil {
 		return nil, err
 	}
-	payload, err := EventPayload(map[string]any{
+	fields := map[string]any{
 		"task": taskID, "actor": actorID, "worktree": worktree,
-	})
+	}
+	if setup != nil {
+		fields["setup"] = setup.String()
+	}
+	payload, err := EventPayload(fields)
 	if err != nil {
 		return nil, err
 	}
@@ -190,10 +218,10 @@ func (s *Store) Claim(ctx context.Context, taskID, actorID, worktree string, ttl
 			// Lock the task row first so concurrent claims serialize here.
 			// A tombstoned task is outside the claimable universe (WL-REQ-117),
 			// so it reads as ErrNotFound rather than as some other refusal.
-			var state, kind string
+			var state, kind, project string
 			if err := tx.QueryRow(
-				`SELECT state, kind FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, taskID,
-			).Scan(&state, &kind); err != nil {
+				`SELECT state, kind, project_id FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, taskID,
+			).Scan(&state, &kind, &project); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return fmt.Errorf("task %s: %w", taskID, ErrNotFound)
 				}
@@ -252,13 +280,29 @@ func (s *Store) Claim(ctx context.Context, taskID, actorID, worktree string, ttl
 				return err
 			}
 
+			intended := setup
+			if intended == nil {
+				recs, err := setupRecommendations(ctx, tx, project, []string{kind})
+				if err != nil {
+					return err
+				}
+				intended = recs[0].Setup
+			}
+			var agent, setupModel, effort sql.NullString
+			if intended != nil {
+				agent = sql.NullString{String: intended.Agent, Valid: true}
+				setupModel = sql.NullString{String: intended.Model, Valid: true}
+				effort = sql.NullString{String: intended.Effort, Valid: true}
+			}
+
 			expires := now.Add(ttl)
 			var id int64
 			if err := tx.QueryRow(
-				`INSERT INTO leases (task_id, actor_id, worktree, acquired_at, renewed_at, expires_at)
-				 VALUES ($1, $2, $3, $4, $5, $6)
+				`INSERT INTO leases (task_id, actor_id, worktree, acquired_at, renewed_at, expires_at,
+				   setup_agent, setup_model, setup_effort, setup_chosen)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 				 RETURNING id`,
-				taskID, actorID, worktree, now, now, expires,
+				taskID, actorID, worktree, now, now, expires, agent, setupModel, effort, setup != nil,
 			).Scan(&id); err != nil {
 				// Either active-lease index (task or worktree) losing a race
 				// means the claim is refused the same way; the message says
@@ -279,6 +323,8 @@ func (s *Store) Claim(ctx context.Context, taskID, actorID, worktree string, ttl
 				AcquiredAt: now,
 				RenewedAt:  now,
 				ExpiresAt:  expires,
+
+				Setup: intended, SetupChosen: setup != nil,
 			}
 			return nil
 		})
@@ -286,6 +332,7 @@ func (s *Store) Claim(ctx context.Context, taskID, actorID, worktree string, ttl
 	if err != nil {
 		return nil, err
 	}
+	s.metrics.claimSetup(lease)
 	return lease, nil
 }
 
