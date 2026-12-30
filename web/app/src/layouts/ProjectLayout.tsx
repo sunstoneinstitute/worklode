@@ -31,7 +31,7 @@ export function ProjectLayout() {
 
   return (
     <div className="min-h-screen bg-background pt-13 lg:flex lg:flex-col lg:pt-19">
-      <ProjectToolbar projectId={projectId} projectName={project.data?.name ?? ""} />
+      <ProjectToolbar projectId={projectId} projectName={project.data?.name ?? ""} hasSpecs={project.data?.has_specs} />
       <Outlet />
     </div>
   )

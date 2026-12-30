@@ -148,8 +148,34 @@ it. The box ignores a prevented event. BlockNote prevents Cmd+K (insert link)
 only while its floating toolbar shows over selected text, so there the link
 form opens; with only a caret the jump box does.
 
+Navigation lists live in `src/lib/project-nav.ts`: `GLOBAL_NAV_ITEMS` for the
+header and `PROJECT_NAV_ITEMS` for a project's toolbar (WL-REQ-331,
+WL-REQ-332). The mobile menu shows both.
+
 Table pages use `validateSearch: coerceSearch` so their sort, filters and
 search live in the URL (`src/hooks/use-table-url-state.ts`).
+
+## Building a page
+
+`src/components/view/` holds what every read page is made of. Use it before
+writing markup of your own:
+
+- `page.tsx`: `Page` (the one `<main>`, its `<h1>`, chips, buttons, fact line
+  and tab title), `Section`, `Disclosure` (a native `<details>`), `Fact`,
+  `Empty`, and `QueryPage` / `QueryPart` for the loading, not-found and failed
+  states of a query.
+- `app-link.tsx`: `AppLink` takes a path the server names. It navigates inside
+  the app when `routes.json` has the path and is a plain link otherwise.
+  `RefLink` links a bare ref.
+- `chip.tsx`: `StateChip` for any stored state word, `Chip` for other labels.
+- `time.tsx`: `Time`, the one way a page writes a time or an age.
+- `two-step-button.tsx`: `TwoStepButton`, for every write that is not a form
+  (WL-REQ-1337). It asks in place, shows the server's refusal beside the button,
+  and draws a write the viewer may not make disabled with its reason.
+
+One page's own hooks go in `src/api/<feature>.ts` and its mocks in
+`src/mocks/pages/<feature>.ts`, which `src/mocks/all.ts` picks up by itself: it
+exports `handlers` and, when it keeps state, `reset`.
 
 ## Injected styles
 
