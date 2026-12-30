@@ -1,3 +1,4 @@
+import { changeDiffs, changeReviews } from "./changereview"
 import type { Ok } from "./typed"
 
 // The dummy database MSW answers from. Held in memory: changes last until
@@ -102,13 +103,15 @@ function seed() {
   const locks = new MockLocks()
   // Review threads on documents and rules (WL-REQ-1322)
   const threads: ReviewThread[] = []
-  // Reviews (WL-REQ-1322): an open review of a p1 spec and one of a p2 spec, and guides by review id
+  // Reviews (WL-REQ-1322): an open review of a p1 spec, one of a p2 spec and two p1 changes, and guides by review id
   const reviews: Review[] = [
     { id: 1, subject: "doc", doc: 1, project: "p1", subject_ref: "WL-SPEC-3", subject_title: "Launch plan", subject_url: "/projects/p1/spec/3", state: "open", base_ref: "1", round: 0, opened_by: "ada", opened_by_name: "Ada Lovelace", opened_at: new Date(Date.now() - 3 * 86_400_000).toISOString(), reviewers: ["stig"], reviewer_names: ["Stig Bakken"], rounds: [], threads: [] },
     { id: 2, subject: "doc", doc: 4, project: "p2", subject_ref: "DP-SPEC-1", subject_title: "Glacier schema", subject_url: "/projects/p2/spec/1", state: "open", base_ref: "1", round: 0, opened_by: "bob", opened_by_name: "Bob", opened_at: new Date().toISOString(), reviewers: ["ada"], reviewer_names: ["Ada Lovelace"], rounds: [], threads: [] },
+    ...changeReviews(),
   ]
+  const reviewDiffs = changeDiffs()
   const guides: Record<number, ReviewGuide> = {}
-  return { reviews, guides, threads, me, projects, crew, participants, leadHandoffs, tasks, summaries, docs, rules, documents, ideas, litmusTests, preResearch, intakeConfigured, locks }
+  return { reviews, reviewDiffs, guides, threads, me, projects, crew, participants, leadHandoffs, tasks, summaries, docs, rules, documents, ideas, litmusTests, preResearch, intakeConfigured, locks }
 }
 
 type BodyLock = Ok<"/api/v1/locks/{kind}/{id}", "get">

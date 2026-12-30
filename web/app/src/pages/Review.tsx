@@ -1,29 +1,51 @@
 import { useParams } from "@tanstack/react-router"
-import { useReview, useReviewGuide } from "@/api/queries"
-import type { Review as ReviewData, ReviewGuide } from "@/api/queries"
+import { HttpError, useReview, useReviewGuide } from "@/api/queries"
+import type { Review as ReviewData } from "@/api/queries"
 import { ThreadItem } from "@/editor/CommentPanel"
 import { AppLink } from "@/components/view/app-link"
 import { Main } from "@/components/view/main"
 import { People } from "@/components/view/names"
 import { QueryPage } from "@/components/view/page"
 import { usePageTitle } from "@/hooks/use-page-title"
+import { ChangeReview } from "@/review/ChangeReview"
+import { Guide } from "@/review/Guide"
 
 /**
- * A review, read-only (WL-REQ-1775): its subject, reviewers, each round's
- * verdict, the guide and every thread. Reviews are written through `lode
- * review`, so the page has no form. An `obsolete` thread is listed struck
- * through, never hidden (WL-REQ-1317).
+ * A review (WL-REQ-1775). A change, which is a task's pull requests or one
+ * pull request, gets the page that decides whether it may merge
+ * (src/review/ChangeReview.tsx).
  */
 export function Review() {
   const { reviewId } = useParams({ from: "/projects/$projectId/reviews/$reviewId" })
   const review = useReview(reviewId)
+  if (!review.data && review.error instanceof HttpError && review.error.status === 403) {
+    return (
+      <Main className="p-5 pt-8 lg:p-page">
+        <p role="alert" className="rounded-card bg-surface p-5 text-sm">
+          You may not read this review. The server said: {review.error.message}
+        </p>
+      </Main>
+    )
+  }
   return (
     <QueryPage query={review} noun="this review">
-      {(data) => <ReviewBody review={data} id={reviewId} />}
+      {(data) =>
+        data.task || data.pr_number ? (
+          <ChangeReview key={reviewId} id={reviewId} review={data} refetch={async () => (await review.refetch({ throwOnError: true })).data!} />
+        ) : (
+          <ReviewBody review={data} id={reviewId} />
+        )
+      }
     </QueryPage>
   )
 }
 
+/**
+ * A document or rule review, read-only: its subject, reviewers, each round's
+ * verdict, the guide and every thread. These are written through `lode review`,
+ * so the page has no form. An `obsolete` thread is listed struck through, never
+ * hidden (WL-REQ-1317).
+ */
 function ReviewBody({ review, id }: { review: ReviewData; id: string }) {
   usePageTitle(`Review ${review.id}: ${review.subject_title ?? ""}`)
   const rounds = review.rounds ?? []
@@ -70,28 +92,5 @@ function ReviewBody({ review, id }: { review: ReviewData; id: string }) {
         </ul>
       </section>
     </Main>
-  )
-}
-
-function Guide({ guide }: { guide: ReviewGuide }) {
-  return (
-    <section aria-label="Guide" className="flex flex-col gap-2">
-      <h2 className="font-medium">Guide</h2>
-      {guide.stale ? <p>This guide is from an earlier round.</p> : null}
-      <p>{guide.overview}</p>
-      <ul className="flex flex-col gap-2">
-        {(guide.files ?? []).map((f) => (
-          <li key={f.path} className="flex flex-col gap-1">
-            <span className="font-medium">{f.path}{f.scrutiny ? " (scrutinize)" : ""}</span>
-            {f.orientation ? <span>{f.orientation}</span> : null}
-            {(f.skims ?? []).map((s) => (
-              <span key={`${s.from}-${s.to}`} className="text-text-primary/50">
-                Lines {s.from}-{s.to}: skimmed by <People ids={[s.decided_by]} />
-              </span>
-            ))}
-          </li>
-        ))}
-      </ul>
-    </section>
   )
 }

@@ -1,0 +1,178 @@
+/* The change review page (WL-REQ-1775). A diff can hold thousands of rows, so a
+   row is three elements: its numbers and sign are generated content, which also
+   keeps them out of copied code. */
+
+/* What a file header sticks under: the site header while it shows and, from lg,
+   the project toolbar, which never hides (src/index.css) */
+:root {
+  --review-chrome: var(--header-height);
+  --review-toolbar: 0px;
+}
+@media (min-width: 64rem) {
+  :root {
+    --review-toolbar: calc(var(--spacing) * 14.5);
+    --review-chrome: calc(var(--header-height) + var(--review-toolbar));
+  }
+}
+:root.header-hidden {
+  --review-chrome: var(--review-toolbar);
+}
+
+.diff-file {
+  /* Room for the chrome when a file scrolls into view */
+  scroll-margin-top: var(--review-chrome);
+}
+.diff-file-header {
+  position: sticky;
+  top: var(--review-chrome);
+  transition: top 300ms ease-in-out;
+}
+
+.diff-body {
+  --diff-add: color-mix(in srgb, var(--color-accent-success) 14%, var(--color-surface));
+  --diff-add-gutter: color-mix(in srgb, var(--color-accent-success) 28%, var(--color-surface));
+  --diff-del: color-mix(in srgb, var(--color-accent-warn) 13%, var(--color-surface));
+  --diff-del-gutter: color-mix(in srgb, var(--color-accent-warn) 26%, var(--color-surface));
+  --diff-line: 1.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: var(--diff-line);
+}
+@media (min-width: 64rem) {
+  .diff-body {
+    --diff-line: 1.375rem;
+    font-size: 0.8125rem;
+  }
+}
+
+/* Rows are laid out only near the viewport */
+.diff-chunk {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--rows) * var(--diff-line));
+}
+
+.diff-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-height: var(--diff-line);
+  cursor: pointer;
+  scroll-margin-block: 8rem;
+}
+.diff-gutter {
+  display: flex;
+  align-items: flex-start;
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+.diff-gutter::before,
+.diff-gutter::after {
+  box-sizing: content-box;
+  width: calc(var(--digits) * 1ch);
+  padding-inline: 0.25rem;
+  text-align: right;
+}
+.diff-gutter::before {
+  content: attr(data-old);
+}
+.diff-gutter::after {
+  content: attr(data-new);
+}
+@media (min-width: 64rem) {
+  .diff-gutter::before,
+  .diff-gutter::after {
+    padding-inline: 0.5rem;
+  }
+}
+.diff-code {
+  position: relative;
+  padding-inline: 2.25ch 0.5rem;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+@media (min-width: 64rem) {
+  .diff-code {
+    tab-size: 4;
+  }
+}
+.diff-code::before {
+  position: absolute;
+  inset-inline-start: 0.625ch;
+}
+.diff-row[data-kind="addition"] {
+  background: var(--diff-add);
+}
+.diff-row[data-kind="addition"] .diff-gutter {
+  background: var(--diff-add-gutter);
+}
+.diff-row[data-kind="addition"] .diff-code::before {
+  content: "+";
+}
+.diff-row[data-kind="deletion"] {
+  background: var(--diff-del);
+}
+.diff-row[data-kind="deletion"] .diff-gutter {
+  background: var(--diff-del-gutter);
+}
+.diff-row[data-kind="deletion"] .diff-code::before {
+  content: "-";
+}
+@media (hover: hover) {
+  .diff-row:hover .diff-gutter {
+    background: var(--color-button-bg);
+    color: var(--color-button-text);
+  }
+}
+.diff-gutter:focus-visible {
+  background: var(--color-button-bg);
+  color: var(--color-button-text);
+}
+/* The line a comment is being written on, and the one a finding jumped to */
+.diff-row[data-picked],
+.diff-row:has(.diff-gutter:focus-visible) {
+  outline: 2px solid var(--color-highlight);
+  outline-offset: -2px;
+}
+
+.diff-hunk,
+.diff-remark {
+  padding: 0 0.75rem;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-remark {
+  background: none;
+  font-style: italic;
+}
+
+/* A thread or the comment form, between two lines */
+.diff-insert {
+  padding: 0.75rem;
+  border-block: thin solid var(--border);
+  background: var(--color-background);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+/* From xl the verdict and the findings stay beside the diff, with their own scroll */
+@media (min-width: 80rem) {
+  .review-side {
+    position: sticky;
+    top: calc(var(--review-chrome) + var(--spacing) * 4);
+    flex: none;
+    align-self: flex-start;
+    width: calc(var(--spacing) * 88);
+    max-height: calc(100dvh - var(--review-chrome) - var(--spacing) * 26);
+    overflow-y: auto;
+    transition: top 300ms ease-in-out;
+  }
+}

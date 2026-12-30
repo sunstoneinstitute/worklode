@@ -45,7 +45,8 @@ describe("/projects/$projectId/reviews/$reviewId", () => {
   it("lists the project's open reviews on the documents page, not another project's", async () => {
     await renderApp("/projects/p1/documents")
     const reviews = within(await screen.findByRole("list", { name: "Open reviews" }))
-    expect(reviews.getAllByRole("listitem")).toHaveLength(1)
+    expect(reviews.getAllByRole("listitem")).toHaveLength(3)
+    expect(reviews.queryByRole("link", { name: "Glacier schema" })).not.toBeInTheDocument()
     expect(reviews.getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/reviews/1")
   })
 })

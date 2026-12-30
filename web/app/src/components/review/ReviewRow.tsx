@@ -19,7 +19,7 @@ export function ReviewRow({ review, projectId }: { review: Review; projectId: st
       </p>
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 wrap-anywhere text-text-primary/75">
         <span>
-          {SUBJECTS[review.subject ?? ""] ?? review.subject} {review.subject_url ? <AppLink href={review.subject_url}>{review.subject_ref}</AppLink> : review.subject_ref}
+          {review.pr_number ? "pull request" : (SUBJECTS[review.subject ?? ""] ?? review.subject)} {review.subject_url ? <AppLink href={review.subject_url}>{review.subject_ref}</AppLink> : review.subject_ref}
         </span>
         <Fact label="Reviewers">{(review.reviewer_names ?? review.reviewers ?? []).join(", ") || "none"}</Fact>
         {review.round ? <Fact label="Round">{review.round}</Fact> : null}

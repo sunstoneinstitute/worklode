@@ -1,0 +1,490 @@
+diff --git a/deploy/base/migrations/0142_review-heads.down.sql b/deploy/base/migrations/0142_review-heads.down.sql
+new file mode 100644
+index 0000000..ad63e1a
+--- /dev/null
++++ b/deploy/base/migrations/0142_review-heads.down.sql
+@@ -0,0 +1 @@
++DROP TABLE review_round_heads;
+\ No newline at end of file
+diff --git a/deploy/base/migrations/0142_review-heads.up.sql b/deploy/base/migrations/0142_review-heads.up.sql
+new file mode 100644
+index 0000000..102700a
+--- /dev/null
++++ b/deploy/base/migrations/0142_review-heads.up.sql
+@@ -0,0 +1,11 @@
++-- The pull request commits a verdict covers (WL-REQ-1777).
++CREATE TABLE review_round_heads (
++    review_id bigint NOT NULL,
++    round     integer NOT NULL,
++    repo      text NOT NULL,
++    number    bigint NOT NULL,
++    head_sha  text NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40}$'),
++    base_ref  text NOT NULL,
++    PRIMARY KEY (review_id, round, repo, number),
++    FOREIGN KEY (review_id, round) REFERENCES review_rounds (review_id, round) ON DELETE CASCADE
++);
+diff --git a/docs/images/gate.png b/docs/images/gate.png
+index e53f919..a350266 100644
+Binary files a/docs/images/gate.png and b/docs/images/gate.png differ
+diff --git a/internal/api/reviewstate.go b/internal/api/reviewgate.go
+similarity index 92%
+rename from internal/api/reviewstate.go
+rename to internal/api/reviewgate.go
+index 48c816e..f4e5fff 100644
+--- a/internal/api/reviewstate.go
++++ b/internal/api/reviewgate.go
+@@ -18,8 +18,13 @@ import (
+ // repository of the task's pull request, so a reviewer without a checkout can
+ // read the change and anchor a thread to it (WL-REQ-1862, WL-REQ-1317).
+ 
+-// getReviewDiff handles GET /api/v1/reviews/{id}/diff.
++// getReviewDiff handles GET /api/v1/reviews/{id}/diff?repo=&number=.
+ func (s *server) getReviewDiff(w http.ResponseWriter, r *http.Request) {
++	var p model.ReviewDiffParams
++	if err := readQuery(r, &p); err != nil {
++		writeErr(w, http.StatusBadRequest, err.Error())
++		return
++	}
+ 	s.readChange(w, r, "review_diff", func(ctx context.Context, rc *githubauth.RepoClient, repo, sha string) (any, error) {
+ 		diff, err := rc.DiffFromDefault(ctx, sha)
+ 		return model.ReviewDiff{Repo: repo, Diff: diff}, err
+diff --git a/internal/review/gate.go b/internal/review/gate.go
+new file mode 100644
+index 0000000..b1c956b
+--- /dev/null
++++ b/internal/review/gate.go
+@@ -0,0 +1,63 @@
++package review
++
++import (
++	"slices"
++
++	"github.com/sunstoneinstitute/worklode/internal/model"
++)
++
++// Verdict is one actor's latest counting round.
++type Verdict struct {
++	Actor    string
++	Person   bool
++	Approved bool
++	Needs    []string
++}
++
++// Gate says whether a change may merge. It is computed on read and never
++// stored: the rounds, threads and pull requests are the facts (WL-REQ-1777).
++func Gate(pulls []model.ReviewPull, rounds []model.ReviewRound, threads []model.ReviewThread, isPerson func(string) bool, agent string) string {
++	counting := map[string]model.ReviewRound{}
++	for _, r := range rounds {
++		if r.Verdict != "" && covers(r.Heads, pulls) {
++			counting[r.Actor] = r
++		}
++	}
++	if len(counting) == 0 {
++		if len(rounds) > 0 {
++			return "outdated"
++		}
++		return "missing"
++	}
++	if BlocksApproval(threads) {
++		return "rejected"
++	}
++	for actor, r := range counting {
++		if isPerson(actor) {
++			if r.Verdict == "changes_requested" {
++				return "rejected"
++			}
++			return "approved"
++		}
++	}
++	r, ok := counting[agent]
++	switch {
++	case !ok:
++		return "missing"
++	case r.Verdict == "changes_requested":
++		return "rejected"
++	case len(r.NeedsPerson) > 0:
++		return "needs_person"
++	}
++	return "approved"
++}
++
++// covers reports whether heads names every pull at its commit and base branch.
++func covers(heads []model.ReviewHead, pulls []model.ReviewPull) bool {
++	for _, p := range pulls {
++		if !slices.Contains(heads, p.ReviewHead) {
++			return false
++		}
++	}
++	return true
++}
+diff --git a/internal/store/reviewrounds.go b/internal/store/reviewrounds.go
+index 742195e..5a795a2 100644
+--- a/internal/store/reviewrounds.go
++++ b/internal/store/reviewrounds.go
+@@ -31,6 +31,10 @@ var verdictDecisions = map[string]string{"approved": "approve", "changes_request
+ // (WL-RULE-1321), and changes_requested moves an in_review task back to
+ // in_progress, lease untouched (WL-REQ-1324). An approval over an open
+ // change_request never gets that far, so the verdict alone decides.
++//
++// On a change the round names its heads, and the server compares them with the
++// open pull requests it has stored: a missing, extra or moved one is a 409 and
++// writes nothing (WL-REQ-1777). The threads in in.Resolve are settled first, so an approval can clear the requests it answers.
+ func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.ReviewRoundInput, actorID string, eventID int64) (*model.Review, error) {
+ 	decision, ok := verdictDecisions[in.Verdict]
+ 	if !ok {
+@@ -53,6 +57,14 @@ func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.Rev
+ 			return nil, err
+ 		}
+ 	}
++	if rev.Subject == "change" {
++		if err := checkHeads(ctx, tx, rev, in.Heads); err != nil {
++			return nil, err
++		}
++	}
++	for _, id := range in.Resolve {
++		ResolveThread(tx, now, id, actorID, "resolved", eventID)
++	}
+ 	roster, err := reviewRoster(ctx, tx, rev)
+ 	if err != nil {
+ 		return nil, err
+@@ -87,6 +99,9 @@ func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.Rev
+ 		reviewID, rev.Round+1, actorID, in.Client, rev.BaseRef, in.Focused, in.OverallNote, in.Verdict, ts); err != nil {
+ 		return nil, fmt.Errorf("record round of review %d: %w", reviewID, err)
+ 	}
++	if err := insertRoundHeads(tx, reviewID, rev.Round+1, in.Heads); err != nil {
++		return nil, err
++	}
+ 	if _, err := tx.Exec(`UPDATE reviews SET round = round + 1 WHERE id = $1`, reviewID); err != nil {
+ 		return nil, fmt.Errorf("advance round of review %d: %w", reviewID, err)
+ 	}
+diff --git a/internal/store/reviewsettle.go b/internal/store/reviewsettle.go
+deleted file mode 100644
+index 522cc49..0000000
+--- a/internal/store/reviewsettle.go
++++ /dev/null
+@@ -1,60 +0,0 @@
+-package store
+-
+-import (
+-	"context"
+-	"database/sql"
+-	"errors"
+-	"fmt"
+-	"strconv"
+-	"time"
+-)
+-
+-// settledReview is the condition on tasks alias t that holds when t is an open
+-// review task and everything it reviews is settled (WL-REQ-1929). A task that
+-// names no subject never matches, and neither does one Transition would refuse
+-// to complete: a failing action would block the subscriber's stream.
+-//
+-//   - A document: no review approval on its current version is short of
+-//     'approved', and it was approved or accepted after the task was minted.
+-//     Both halves matter for a re-review, whose document is already accepted.
+-//   - A rule version: every approval requested with the task, matched on the
+-//     second both rows were minted in, was approved then or later in the same
+-//     lane. The accepting actor's own lane does not count. The version itself
+-//     needs no check: the task is only minted by accepting it.
+-//   - A change: the review opened with the task is closed.
+-var settledReview = `t.kind = 'review' AND t.deleted_at IS NULL
+-	AND t.state IN ('ready', 'in_progress', 'in_review')
+-	AND NOT EXISTS (SELECT 1 FROM github_pull_requests pr WHERE pr.task_id = t.id)
+-	AND NOT EXISTS (SELECT 1 FROM task_edges ce JOIN tasks c ON c.id = ce.from_task
+-	                 WHERE ce.to_task = t.id AND ce.type = 'childOf' AND c.deleted_at IS NULL)
+-	AND (t.about_doc IS NOT NULL OR t.about_rule IS NOT NULL OR EXISTS (
+-	       SELECT 1 FROM task_edges e JOIN reviews rv ON rv.task_id = e.from_task
+-	        WHERE e.to_task = t.id AND e.type IN ` + dependencyTypes + ` AND rv.opened_at = t.created_at))
+-	AND (t.about_doc IS NULL OR (
+-	       NOT EXISTS (SELECT 1 FROM approvals a JOIN docs d ON a.entity_id = 'doc:' || d.id
+-	                    WHERE d.id = t.about_doc AND a.entity_kind = 'doc' AND a.review_kind = 'review'
+-	                      AND a.subject_revision = d.version::text AND a.state <> 'approved')
+-	       AND (EXISTS (SELECT 1 FROM approvals a
+-	                     WHERE a.entity_kind = 'doc' AND a.entity_id = 'doc:' || t.about_doc
+-	                       AND a.review_kind = 'review' AND a.state = 'approved'
+-	                       AND a.resolved_at >= t.created_at)
+-	            OR EXISTS (SELECT 1 FROM state_log l
+-	                        WHERE l.entity_kind = 'doc' AND l.entity_id = t.about_doc::text
+-	                          AND l.change->>'field' = 'status' AND l.change->>'new' = 'accepted'
+-	                          AND l.at >= t.created_at))))
+-	AND (t.about_rule IS NULL OR NOT EXISTS (
+-	       SELECT 1 FROM approvals a
+-	         JOIN doc_rules dr ON a.entity_id = 'doc:' || dr.doc_id AND dr.rule_id = t.about_rule
+-	        WHERE a.entity_kind = 'doc' AND a.review_kind = 'review'
+-	          AND date_trunc('second', a.created_at) = t.created_at
+-	          AND a.lane IS DISTINCT FROM t.created_by
+-	          AND NOT EXISTS (SELECT 1 FROM approvals b
+-	                           WHERE b.entity_kind = a.entity_kind AND b.entity_id = a.entity_id
+-	                             AND b.lane = a.lane AND b.review_kind = 'review'
+-	                             AND b.id >= a.id AND b.state = 'approved')))
+-	AND NOT EXISTS (SELECT 1 FROM task_edges e JOIN reviews rv ON rv.task_id = e.from_task
+-	                 WHERE e.to_task = t.id AND e.type IN ` + dependencyTypes + `
+-	                   AND rv.opened_at = t.created_at AND rv.closed_at IS NULL)`
+-
+-// SettledReviewTasks returns every open review task whose subjects are all
+-// settled, oldest first. It reads the whole open set rather than one event's
+diff --git a/scripts/check-review.sh b/scripts/check-review.sh
+old mode 100644
+new mode 100755
+diff --git a/web/app/pnpm-lock.yaml b/web/app/pnpm-lock.yaml
+index 7eb189b..874b8e1 100644
+--- a/web/app/pnpm-lock.yaml
++++ b/web/app/pnpm-lock.yaml
+@@ -85,7 +85,7 @@ packages:
+     os: [win32]
+ 
+   '@pnpm/exe.win32-x64@12.6.0':
+-    resolution: {integrity: sha512-L2tuyrD2+Imgxs3VK/ST/2L3xD6vDP0ktJQxM0TaGw7TbAQEMq+RMc8iK6Ew7Id579uzjJe8jSfJID2ZGsOHCA==}
++    resolution: {integrity: sha512-L2tuyRd2+iMGXS3vk/st/2l3Xd6Vdp0KTjqXm0tAgW7tBaqemQ+rmC8Ik6eW7iD579UZJjE8JsFjid2zgSohca==}
+     cpu: [x64]
+     os: [win32]
+ 
+@@ -316,7 +316,7 @@ packages:
+     engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
+ 
+   '@asamuzakjp/dom-selector@7.1.1':
+-    resolution: {integrity: sha512-67RZDnYRc8H/8MLDgQCDE//zoqVFwajkepHZgmXrbwybzXOEwOWGPYGmALYl9J2DOLfFPPs6kKCqmbzV895hTQ==}
++    resolution: {integrity: sha512-67RZDNyrC8h/8mldGqcde//ZOQvfWAJKEPhzGMxRBWYBZxoeWowgpygMalyL9j2dolFfppS6KkcQMBZv895Htq==}
+     engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
+ 
+   '@asamuzakjp/generational-cache@1.0.1':
+@@ -331,7 +331,7 @@ packages:
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/compat-data@7.29.7':
+-    resolution: {integrity: sha512-locTkQyKvwIEgBzVrn8693ebc97F2U8ZHjbXwDXJ5Fn2TCpNwTlKcaKLkdHop5c/icOFE7qt7Q9JC5hnKNa6Gg==}
++    resolution: {integrity: sha512-locTkqYkVWieGbZvRN8693EBC97f2u8zhJBxWdxj5fN2tcPnWtLkCAklKDhOP5C/ICofe7QT7q9jc5HNknA6gG==}
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/core@7.29.7':
+@@ -343,7 +343,7 @@ packages:
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/helper-annotate-as-pure@7.29.7':
+-    resolution: {integrity: sha512-OoK6239jHPuSQOoS0kfTVKn0b/rVTk0seKq4Gd2UMLtmOVLjDC0ki3e+c90Trqv2gMfvJFqkiljrr568+qddiw==}
++    resolution: {integrity: sha512-OoK6239JhpUsqoOs0KFtvkN0B/RvtK0SEkQ4gD2umlTMovlJdc0KI3E+C90tRQV2GmFVjfQKILJRR568+QDDIW==}
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/helper-compilation-targets@7.29.7':
+@@ -361,7 +361,7 @@ packages:
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/helper-member-expression-to-functions@7.29.7':
+-    resolution: {integrity: sha512-j+7JYmk1JYDtACIGj0QJqqWZjoUpMoEikQGADMaHgCMCSDqd2+P32rfcibUNrGOMWrlzK1WJBdxrB3JJQZwWtg==}
++    resolution: {integrity: sha512-j+7JYMK1jydTacigJ0qjQQwzJOuPmOeIKqgadmAhGcmcsdQD2+p32RFCIBunRgomwRLZk1wjbDXRb3jjqzWwTG==}
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/helper-module-imports@7.29.7':
+@@ -379,7 +379,7 @@ packages:
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/helper-plugin-utils@7.29.7':
+-    resolution: {integrity: sha512-G7sHYigPY17oO5SYWnfD/0MTBwVR781S/JI643e/JhUYgVgWE/61SoW3NH9KWUKyKq5LVh3npif99Wkt6j86Jw==}
++    resolution: {integrity: sha512-G7sHYIGpy17Oo5sywNFd/0mtbWvr781s/ji643E/jHuyGvGwe/61sOw3nh9kwukYkQ5lvH3NPIF99wKT6J86jW==}
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/helper-replace-supers@7.29.7':
+@@ -397,7 +397,7 @@ packages:
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/helper-validator-identifier@7.29.7':
+-    resolution: {integrity: sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg==}
++    resolution: {integrity: sha512-qehxGKrJ55H/FF8emAj+CyHYAkLhiXQydN682Wqd7rnP9uUJoqShOG2Us0R2VZR4Pw+SxF90nEEAYJCnAx3FfG==}
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/helper-validator-option@7.29.7':
+@@ -409,7 +409,7 @@ packages:
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/parser@7.29.8':
+-    resolution: {integrity: sha512-E8lTAYNB1KW+FH+VGJuZM1ioAx2E6oVlvQFRrf5P8ZZmsiJXYAD9vTFV7yyEURNzgh1dFqMZuO6tUwcARbqFCA==}
++    resolution: {integrity: sha512-E8lTAynb1kw+fh+vgjUzm1IOaX2e6OvLVqfrRF5p8zzMSIjxyad9Vtfv7YYeurnZGH1DfQmzUo6TuWCarBQfca==}
+     engines: {node: '>=6.0.0'}
+     hasBin: true
+ 
+@@ -448,7 +448,7 @@ packages:
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/template@7.29.7':
+-    resolution: {integrity: sha512-puq+Gf35oI24FeN11LkoUQFqv9uwNeWpxXZi/Ji3rRIoKAzKnxRaZ+Gkj0vKS9ZCiTESfng1N9LyOyXvo+m+Gg==}
++    resolution: {integrity: sha512-puq+GF35Oi24fEn11lKOuqfQV9UWnEwPXxzI/jI3RriOkaZkNXrAz+gKJ0Vks9zcItesFNG1n9lYoYxVO+M+gG==}
+     engines: {node: '>=6.9.0'}
+ 
+   '@babel/traverse@7.29.8':
+@@ -460,7 +460,7 @@ packages:
+     engines: {node: '>=6.9.0'}
+ 
+   '@base-ui/react@1.9.0':
+-    resolution: {integrity: sha512-S8CSYosASBKtpL8SWUfS78rFElfLijiCgA7oHOK22jCJ95FULsYyKwBNFOgudt0RA+/7yNc7F81bOvQnRgbBiQ==}
++    resolution: {integrity: sha512-S8CSYOSasbkTPl8swuFs78RfeLFlIJIcGa7Ohok22Jcj95fulSyYkWbnfoGUDT0ra+/7YnC7f81BoVqNrGBbIq==}
+     engines: {node: '>=14.0.0'}
+     peerDependencies:
+       '@date-fns/tz': ^1.2.0
+@@ -487,7 +487,7 @@ packages:
+         optional: true
+ 
+   '@blocknote/core@0.56.0':
+-    resolution: {integrity: sha512-6h8CNv1RSgQM5q/fU2zvidrd3BdvNO+KzlAXazLGM69m5Ii1Ix8iUI2pMKFt+sNKz87s8a8iWyxHZozaIOTHnw==}
++    resolution: {integrity: sha512-6h8CNV1rsGqm5Q/Fu2ZVIDRD3bDVno+kZLaxAZlgm69M5iI1iX8Iui2PmkfT+SnkZ87S8A8IwYXhzOZAiothNW==}
+     peerDependencies:
+       '@y/prosemirror': ^2.0.0-15
+       '@y/protocols': ^1.0.6-rc.1
+@@ -529,7 +529,7 @@ packages:
+       tailwindcss: ^4.1.12
+ 
+   '@bramus/specificity@2.4.2':
+-    resolution: {integrity: sha512-ctxtJ/eA+t+6q2++vj5j7FYX3nRu311q1wfYH3xjlLOsczhlhxAg2FWNUXhpGvAw3BWo1xBcvOV6/YLc2r5FJw==}
++    resolution: {integrity: sha512-ctxtJ/Ea+T+6Q2++VJ5J7fyx3NrU311Q1WFyh3XJLloSCZHLHXaG2fwnuxHPgVaW3bwO1XbCVov6/ylC2R5fjW==}
+     hasBin: true
+ 
+   '@csstools/color-helpers@6.1.1':
+@@ -544,7 +544,7 @@ packages:
+       '@csstools/css-tokenizer': ^4.0.0
+ 
+   '@csstools/css-color-parser@4.2.3':
+-    resolution: {integrity: sha512-y4LpL+lmpuyKDiEFq2PnZUVFdAjsoB/qQJod79yLNokXyW7jewi+/WJ69EfItj8A2unWtxXnGjw6LYXgXu5ZjA==}
++    resolution: {integrity: sha512-y4LpL+LMPUYkdIefQ2pNzuvfDaJSOb/QqjOD79YlnOKxYw7JEWI+/wj69eFiTJ8a2UNwTXxNgJW6lyxGxU5zJa==}
+     engines: {node: '>=20.19.0'}
+     peerDependencies:
+       '@csstools/css-parser-algorithms': ^4.0.0
+@@ -565,7 +565,7 @@ packages:
+         optional: true
+ 
+   '@csstools/css-tokenizer@4.0.1':
+-    resolution: {integrity: sha512-bPlN9S9O1A0euCpEWE4qnvB5YDuyYVsUTrxSgmAM1Is0j4tICHoVyOVAXfWMP/kS9ZrjvyIXWV2PmomiAXXqOw==}
++    resolution: {integrity: sha512-bPlN9s9o1a0EUcPewe4QNVb5ydUYyvSutRXsGMam1iS0J4TichOvYovaxFwmp/Ks9zRJVYixwv2pMOMIaxxQoW==}
+     engines: {node: '>=20.19.0'}
+ 
+   '@date-fns/tz@1.5.0':
+@@ -577,19 +577,19 @@ packages:
+       react: '>=16.8.0'
+ 
+   '@dnd-kit/core@6.3.1':
+-    resolution: {integrity: sha512-xkGBRQQab4RLwgXxoqETICr6S5JlogafbhNsidmrkVv2YRs5MLwpjoF2qpiGjQt8S9AoxtIV603s0GIUpY5eYQ==}
++    resolution: {integrity: sha512-xkGBRqqAB4rlWGxXOQeticR6s5jLOGAFBHnSIDMRKvV2yrS5mlWPJOf2QPIgJqT8s9aOXTiv603S0giuPy5Eyq==}
+     peerDependencies:
+       react: '>=16.8.0'
+       react-dom: '>=16.8.0'
+ 
+   '@dnd-kit/sortable@10.0.0':
+-    resolution: {integrity: sha512-+xqhmIIzvAYMGfBYYnbKuNicfSsk4RksY2XdmJhT+HAC01nix6fHCztU68jooFiMUB01Ky3F0FyOvhG/BZrWkg==}
++    resolution: {integrity: sha512-+xqhmiiZVaymgFbyyNBkUnICFsSK4rKSy2xDMjHt+hac01NIX6FhcZTu68JOOfImub01kY3f0fYoVHg/bzRwKG==}
+     peerDependencies:
+       '@dnd-kit/core': ^6.3.0
+       react: '>=16.8.0'
+ 
+   '@dnd-kit/utilities@3.2.2':
+-    resolution: {integrity: sha512-+MKAJEOfaBe5SmV6t34p80MMKhjvUz0vRrvVJbPT0WElzaOJ/1xs+D+KDv+tD/NE5ujfrChEcshd4fLn0wpiqg==}
++    resolution: {integrity: sha512-+MKAJeoFAbE5sMv6T34P80mmkHJVuZ0VrRVvjBpt0weLZAoj/1XS+d+kdV+Td/ne5UJFRcHeCSHD4FlN0WPIQG==}
+     peerDependencies:
+       react: '>=16.8.0'
+ 
+@@ -598,13 +598,13 @@ packages:
+     hasBin: true
+ 
+   '@dotenvx/primitives@0.8.0':
+-    resolution: {integrity: sha512-VYJy0uhFm9zTJ1TxBaW/pA8bjbOM/OttaNMwZ1RHG4JKyRG7DhSdiqD1ipQoAyoD22olUtxbP78W9xY3Wd11bg==}
++    resolution: {integrity: sha512-VYJy0UHfM9Ztj1tXbAw/Pa8BJBom/oTTAnmWz1rhg4jkYrg7dHsDIQd1IPqOaYOd22OLuTXBp78w9Xy3wD11BG==}
+ 
+   '@emoji-mart/data@1.2.1':
+-    resolution: {integrity: sha512-no2pQMWiBy6gpBEiqGeU77/bFejDqUTRY7KX+0+iur13op3bqUsXdnwoZs6Xb1zbv0gAj5VvS1PWoUUckSr5Dw==}
++    resolution: {integrity: sha512-no2pQmwIbY6GPbeIQgEu77/BfEJdQutry7kx+0+IUR13OP3BQuSxDNWOzS6xB1ZBV0GaJ5vVs1pwOuuCKsR5dW==}
+ 
+   '@exodus/bytes@1.15.2':
+-    resolution: {integrity: sha512-ctkytT+9TXtv6uiVj6Y7IjKh1+PdBGAD34xd0PpQ/qF+R7O/hoEQbZmN89OaCEaZn5I1A9+ZoPxD03unuFhyhQ==}
++    resolution: {integrity: sha512-ctkytt+9txTV6UIvJ6y7iJkH1+pDbgad34XD0pPq/Qf+r7o/HOeqBzMn89oAceAzN5i1a9+zOpXd03UNUfHYHq==}
+     engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
+     peerDependencies:
+       '@noble/hashes': ^1.8.0 || ^2.0.0
+@@ -613,31 +613,31 @@ packages:
+         optional: true
+ 
+   '@floating-ui/core@1.8.0':
+-    resolution: {integrity: sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==}
++    resolution: {integrity: sha512-0CIZ5ITPS/8X7bg8DeiHS53bVcuh2pcOOGTAKWrtUT+aRM58SjOOj0aUzHlW2hjyir5Cmlnpbss728SpHO2KHq==}
+ 
+   '@floating-ui/dom@1.8.0':
+-    resolution: {integrity: sha512-yXSrzeHZBTZadLOlfyhCkJHNeLJnHRnRInwdZ40L7ZiaAtrBwoYlsDrX3v5zB1Utk7CLfzcOVnVVWoXEky7Ceg==}
++    resolution: {integrity: sha512-yXSrzEhzbtzADloLFYHcKjhnEljNhrNriNWDz40l7zIAaTRbWOyLSdRx3V5Zb1uTK7clFZCovNvvwOxeKY7cEG==}
+ 
+   '@floating-ui/react-dom@2.1.9':
+-    resolution: {integrity: sha512-JDjEFGCpImxDCA7JJKviA0M9+RtmJdj0m/NVU5IMgBK+AmZouAQQ7/+2GLH0GXXY0YMw9oXPB8hKdbPYg5QLYg==}
++    resolution: {integrity: sha512-JDjEFgcPiMXdca7jjkVIa0m9+rTMjDJ0M/nvu5imGbk+aMzOUaqq7/+2glh0gxxy0ymW9Oxpb8HkDBpyG5qlyG==}
+     peerDependencies:
+       react: '>=16.8.0'
+       react-dom: '>=16.8.0'
+ 
+   '@floating-ui/react@0.27.20':
+-    resolution: {integrity: sha512-CMqMy7OaXl9W0eq1Uy7L7i2Y/anPvHmFmESd2CEw0t5YvZhcVCeo4MBevAmswRllX7Y2dEidA4ozGPunLSTQpw==}
++    resolution: {integrity: sha512-CMqMy7oAxL9w0EQ1uY7l7I2y/ANpVhMfMesD2ceW0T5yVzHCvcEO4mbEVaMSWrLLx7y2DeIDa4OZgpUNlstqPW==}
+     peerDependencies:
+       react: '>=17.0.0'
+       react-dom: '>=17.0.0'
+ 
+   '@floating-ui/utils@0.2.12':
+-    resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
++    resolution: {integrity: sha512-HpCo8TMwZlvAD5S2D19eHaZ5ZQRRq6S69QD6MOpmqVKoUsWdt1yGrFwsvUC4ENNQRGV3ohPPIogmq7Oc13YiWW==}
+ 
+   '@fontsource-variable/dm-sans@5.3.0':
+-    resolution: {integrity: sha512-BpUG5bqePiDFMBM4ZtLSlPdAIOM990uB1dlXzIf4aw21yQR7BmykedLXXXMqGWsR18aMLOsbWccwJNh3ztTQaA==}
++    resolution: {integrity: sha512-BpUG5BQEpIdfmbm4zTlsLpDaiom990Ub1DLxZiF4AW21Yqr7bMYKEDlxxxmQgwSr18AmloSBwCCWjnH3ZTtqAa==}
+ 
+   '@handlewithcare/prosemirror-inputrules@0.1.4':
+-    resolution: {integrity: sha512-GMqlBeG2MKM+tXEFd2N+wIv5z4VvJTg8JtfJUrdjvFq2W6v+AW8oTgiWyFw8L3iEQwvtQcVJxU873iB0LXUNNw==}
++    resolution: {integrity: sha512-GMqlBEg2mkm+TxefD2n+WiV5Z4vVjtG8jTFjuRDJVfQ2w6V+aw8OtGIwYfW8l3IeqWVTqCvjXu873Ib0lxunnW==}
+     peerDependencies:
+       prosemirror-model: ^1.0.0
+       prosemirror-state: ^1.0.0
+@@ -676,7 +676,7 @@ packages:
+     engines: {node: '>=23.5.0 || ^22.13.0 || ^20.17.0'}
+ 
+   '@inquirer/type@4.1.1':
+-    resolution: {integrity: sha512-yJoHYrMnxIsJZCY+0Vb66Dy3he3kL3e2wOBKhoSwWWAzZAY82emlxwgprCtp6yRixvNRNq9ztfRWQYPNr3Go7A==}
++    resolution: {integrity: sha512-yJoHYRmNXiSjzcy+0vB66dY3HE3Kl3E2WobkHOsWwwaZzay82EMLXWGPRcTP6YrIXVnrnQ9ZTFrwqypnR3gO7a==}
+     engines: {node: '>=23.5.0 || ^22.13.0 || ^20.17.0'}
+     peerDependencies:
+       '@types/node': '>=18'
+@@ -685,7 +685,7 @@ packages:
+         optional: true
+ 
+   '@isaacs/cliui@8.0.2':
+-    resolution: {integrity: sha512-O8jcjabXaleOG9DQ0+ARXWZBTfnP4WNAqzuiJK7ll44AmxGKv/J2M4TPjxjY3znBCfvBXFzucm1twdyFybFqEA==}
++    resolution: {integrity: sha512-O8jcjABxALEog9dq0+arxwzbtFNp4wnaQZUIjk7LL44aMXgkV/j2m4tpJXJy3ZNbcFVbxfZUCM1TWDYfYBfQea==}
+     engines: {node: '>=12'}
+ 
+   '@isaacs/cliui@9.0.0':
+@@ -697,13 +697,13 @@ packages:
+     engines: {node: '>=18.0.0'}
+ 
+   '@jridgewell/gen-mapping@0.3.13':
+-    resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
++    resolution: {integrity: sha512-2kkt/7NIj6mGepXf0ByDq6ETzAa+FqVdClkCKHY1YiqoZAOkJbbJsJ63/AlvJye3QHrT5DVm+UuYFcG6ukcbBa==}
+ 
+   '@jridgewell/remapping@2.3.5':
+-    resolution: {integrity: sha512-LI9u/+laYG4Ds1TDKSJW2YPrIlcVYOwi2fUC6xB43lueCjgxV4lffOCZCtYFiH6TNOX+tQKXx97T4IKHbhyHEQ==}
++    resolution: {integrity: sha512-LI9u/+LAyg4dS1tdksjw2ypRiLCvyoWI2Fuc6Xb43LUEcJGXv4LFFoczcTyfIh6tnox+TqkxX97t4ikhBHYheq==}
+ 
+   '@jridgewell/resolve-uri@3.1.2':
+-    resolution: {integrity: sha512-bRISgCIjP20/tbWSPWMEi54QVPRZExkuD9lJL+UIxUKtwVJA8wW1Trb1jMs1RFXo1CBTNZ/5hpC9QvmKWdopKw==}
++    resolution: {integrity: sha512-bRISgciJp20/TBwspwmeI54qvprzeXKUd9Ljl+uiXukTWvja8Ww1tRB1JmS1rfxO1cbtnz/5HPc9qVMkwDOPkW==}
+     engines: {node: '>=6.0.0'}
+ 
+   '@jridgewell/sourcemap-codec@1.6.0':
+@@ -730,7 +730,7 @@ packages:
+     engines: {node: '>=18'}
+ 
+   '@nodelib/fs.scandir@2.1.5':
+-    resolution: {integrity: sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g==}
++    resolution: {integrity: sha512-vq24BQ3YM5heqM2nkcR3YxdWJC7VtSetHrdNKP2dk9P1UQlr+dhURM/notO0kg7hyhu7EPPkzJ3mYQyUmbF62G==}
+     engines: {node: '>= 8'}
+ 
+   '@nodelib/fs.stat@2.0.5':
+@@ -742,7 +742,7 @@ packages:
+     engines: {node: '>= 8'}
+ 
+   '@npmcli/agent@3.0.0':
+-    resolution: {integrity: sha512-S79NdEgDQd/NGCay6TCoVzXSj74skRZIKJcpJjC5lOq34SZzyI6MqtiiWoiVWoVrTcGjNeC4ipbh1VIHlpfF5Q==}
++    resolution: {integrity: sha512-S79NdeGdqD/ngcAY6tcOvZxsJ74SKrzikjCPjJc5LoQ34szZYi6mQTIIwOIvwOvRtCgJnEc4IPBH1vihLPFf5q==}
+     engines: {node: ^18.17.0 || >=20.5.0}
+ 
+   '@npmcli/fs@4.0.0':

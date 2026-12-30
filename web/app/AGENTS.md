@@ -156,7 +156,7 @@ SPA shell (WL-REQ-1303). What the paths do not say:
   deliverables (`GET /api/v1/deliverables`; no bar destination, `/projects`
   links it).
 - `/reviews` is the queue of WL-REQ-1765, `/approvals/$approvalId` one approval
-  (WL-REQ-1766), `/projects/$projectId/reviews/$reviewId` a review, read-only
+  (WL-REQ-1766), `/projects/$projectId/reviews/$reviewId` a review
   (WL-REQ-1775), and `/drift` the architecture drift (WL-REQ-1362).
 - `/projects/$projectId/activity` reads `GET /api/v1/projects/{id}/activity`,
   whose sentences the server writes.
@@ -598,7 +598,32 @@ lock, which `LockedDialog.tsx` explains (WL-REQ-1868). Saves send
 MSW mocks keep lock state in `db.locks` (`src/mocks/db.ts`), served by the lock
 handlers in `src/mocks/handlers.ts`.
 
-The review page (`src/pages/Review.tsx`) has no form: it reads the review and, when the latest round is focused, the focused guide, and lists threads with `ThreadItem readOnly`. A project's Reviews page (`src/pages/ProjectReviews.tsx`) lists what waits for a decision and every review; the project Documents page lists the open ones (`OpenReviews`).
+The review page (`src/pages/Review.tsx`) has two bodies. A document or rule
+review has no form: it reads the review and, when the latest round is focused,
+the focused guide, and lists threads with `ThreadItem readOnly`. A change
+review, over a task or a pull request, is `src/review/ChangeReview.tsx`: the
+gate, the findings, the diff of each pull request, comments on its lines, and
+the verdict (WL-REQ-1777). A project's Reviews page (`src/pages/ProjectReviews.tsx`)
+lists what waits for a decision and every review of both kinds; the project
+Documents page lists the open ones (`OpenReviews`).
+
+In `src/review/`, `diff.ts` parses a unified diff and `change.ts` holds the
+rules (which row a thread belongs on, whether a verdict covers the commits on
+screen). Both are pure and tested alone. Three rules hold the page together:
+
+- A verdict sends the commits on screen, never ones the reader has not seen.
+  `ChangeReview` pins them, and offers the new version when they move or when
+  the server answers 409.
+- Every write goes through `useReviewWrite` in `src/api/changereview.ts`, which
+  ignores a second tap while the first is on its way. Typed text lives in one
+  `useDraft` until the server has it.
+- A file body is one delegated click handler over plain rows in chunks with
+  `content-visibility: auto`, so a diff of 5,000 lines stays smooth. Keep state
+  and components out of the rows.
+
+`src/mocks/changereview.ts` is the mock change, served by
+`src/mocks/pages/changereview.ts`; its diffs are the files in
+`src/mocks/fixtures/`.
 
 A document or rule body shows its threads (WL-REQ-1317): `src/editor/threads.ts`
 paints each open thread's byte range as a ProseMirror decoration, never a mark,

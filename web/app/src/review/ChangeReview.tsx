@@ -1,0 +1,215 @@
+import { type ComponentProps, type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useState } from "react"
+import { type Review, type ReviewThread, useCrew, useMe, useReviewGuide } from "@/api/queries"
+import { type ReviewPull, useReviewDiffs } from "@/api/changereview"
+import { AppLink } from "@/components/view/app-link"
+import { Main } from "@/components/view/main"
+import { useDraft } from "@/hooks/use-draft"
+import { usePageTitle } from "@/hooks/use-page-title"
+import { type LineTarget, type Place, covers, findRow, placeThreads, pullKey, pullName, rowLine } from "./change"
+import { UnsentComment } from "./Composer"
+import { ChangeReviewContext, type Drafts, NO_DRAFTS } from "./context"
+import { DecisionBar, type Freshness } from "./DecisionBar"
+import type { FileView, PlacedThread } from "./FileDiff"
+import { Findings } from "./Findings"
+import { focusRow } from "./focus"
+import { Fold, GatePanel } from "./GatePanel"
+import { Guide } from "./Guide"
+import { PullDiff } from "./PullDiff"
+import "./review.css"
+
+const NO_PULLS: ReviewPull[] = []
+const NO_THREADS: ReviewThread[] = []
+
+/**
+ * May this change merge? The gate and its reasons, the findings, the diff of
+ * each pull request, and a verdict (WL-REQ-1775, WL-REQ-1777).
+ *
+ * A verdict names the commits on screen. `seen` pins them: a refetch that finds
+ * newer ones changes nothing the reader is looking at, but closes the verdict
+ * until the reader loads them.
+ */
+export function ChangeReview({ id, review, refetch }: {
+  id: string
+  review: Review
+  /** Reads the review again, or throws */
+  refetch: () => Promise<Review>
+}) {
+  const me = useMe().id
+  const crew = useCrew().data
+  const nameOf = useCallback((actor: string | undefined) => (actor === me ? "You" : crew?.find((m) => m.actor === actor)?.display_name || (actor ?? "")), [crew, me])
+  const guide = useReviewGuide(id, review.rounds?.at(-1)?.focused ?? false).data
+  const { values: drafts, setValues: setDrafts } = useDraft<Drafts>({ actor: me ?? "", form: "change-review", recordId: id, initial: NO_DRAFTS })
+  const [said, announce] = useState("")
+
+  const current = review.pulls ?? NO_PULLS
+  const [seen, setSeen] = useState(current)
+  const [conflict, setConflict] = useState(false)
+  // A pull request that merged or closed leaves the change; the others are still as seen
+  const moved = !covers(seen, current)
+  const pulls = moved ? seen : current
+  const diffs = useReviewDiffs(id, pulls)
+  const ahead = pulls.some((p, i) => {
+    const head = diffs.results[i].data?.head
+    return head !== undefined && head !== p.head_sha
+  })
+  const writable = review.state !== "closed"
+
+  const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState("")
+  const freshness: Freshness = {
+    stale: moved || conflict ? "This change has moved since you opened it." : ahead ? "GitHub has newer commits than this page knows of." : "",
+    loading,
+    failed,
+    load: async () => {
+      setLoading(true)
+      setFailed("")
+      try {
+        const fresh = (await refetch()).pulls ?? NO_PULLS
+        // At the same commits only the diffs can be out of date
+        if (covers(seen, fresh)) await diffs.reload()
+        setSeen(fresh)
+        setConflict(false)
+        announce("The change was loaded again")
+      } catch (e) {
+        setFailed((e as Error).message)
+      } finally {
+        setLoading(false)
+      }
+    },
+  }
+
+  const threads = review.threads ?? NO_THREADS
+  const shown = useMemo(() => pulls.map((p, i) => ({ key: pullKey(p), repo: p.repo, files: diffs.files[i] ?? [] })), [pulls, diffs.files])
+  const places = useMemo(() => placeThreads(threads, shown), [threads, shown])
+  const open = useMemo(() => {
+    const byPull = new Map(shown.map((p) => [p.key, new Map<string, PlacedThread[]>()]))
+    for (const thread of threads) {
+      const place = places.get(thread.id ?? 0)
+      if (!place || thread.status !== "open") continue
+      const byPath = byPull.get(place.pull)!
+      byPath.set(place.path, [...(byPath.get(place.path) ?? []), { thread, row: place.row }])
+    }
+    return byPull
+  }, [threads, places, shown])
+
+  // The line the comment form is on, found again by its text after a new version
+  const target = useMemo(() => {
+    const line = drafts.target
+    const file = line && shown.find((p) => p.key === line.pull)?.files.find((f) => f.path === line.path)
+    const row = file ? findRow(file, line) : null
+    const now = file && row !== null ? rowLine(file.rows[row]) : null
+    return line && row !== null && now ? { line: { ...line, ...now }, row } : null
+  }, [drafts.target, shown])
+  const settled = diffs.results.every((d) => !d.isPending)
+
+  const [views, setViews] = useState<Record<string, Record<string, FileView>>>({})
+  const setView = useCallback((pull: string, next: Record<string, FileView>) => setViews((v) => ({ ...v, [pull]: { ...v[pull], ...next } })), [])
+
+  // A jump runs once the file it opened is on the page
+  const [jump, setJump] = useState<{ thread: ReviewThread; place: Place } | null>(null)
+  useEffect(() => {
+    if (!jump) return
+    const p = shown.findIndex((s) => s.key === jump.place.pull)
+    const domId = `f${p}-${shown[p]?.files.findIndex((f) => f.path === jump.place.path)}`
+    const { row } = jump.place
+    const to = document.getElementById(row === null ? `${domId}-t${jump.thread.id}` : `${domId}-r${row}`)
+    to?.scrollIntoView({ block: "center" })
+    if (row === null) to?.querySelector("button")?.focus({ preventScroll: true })
+    else focusRow(domId, row)
+    // Lines above were laid out by estimate until now, so settle on the line once more
+    const frame = requestAnimationFrame(() => to?.scrollIntoView({ block: "center" }))
+    return () => cancelAnimationFrame(frame)
+  }, [jump]) // eslint-disable-line react-hooks/exhaustive-deps -- `shown` is read as of the jump
+  const goTo = (thread: ReviewThread, place: Place) => {
+    const view = views[place.pull]?.[place.path]
+    setView(place.pull, { [place.path]: { ...view, open: true, rows: place.row === null ? view?.rows : Math.max(view?.rows ?? 0, place.row + 1) || undefined } })
+    setJump({ thread, place })
+  }
+
+  const context = useMemo(() => ({ id, writable, drafts, setDrafts, nameOf, announce }), [id, writable, drafts, setDrafts, nameOf])
+  const name = review.task || (review.pr_repo ? pullName({ repo: review.pr_repo, number: review.pr_number }) : "")
+  const about = review.subject_title || pulls[0]?.title
+  usePageTitle([name, about].filter(Boolean).join(" "))
+
+  return (
+    <ChangeReviewContext value={context}>
+      <Main className="flex min-h-[calc(100dvh-var(--header-height))] flex-col gap-5 p-5 pt-6 pb-0 lg:min-h-0 lg:flex-1 lg:p-page lg:pt-10 lg:pb-0">
+        <h1 className="text-22 leading-tight font-medium [overflow-wrap:anywhere]">
+          {review.task ? (
+            <AppLink href={review.subject_url || `/${review.task}`}>{name}</AppLink>
+          ) : (
+            name
+          )}{" "}
+          {about}
+        </h1>
+        <div className="flex flex-col gap-8 pb-8 xl:flex-row">
+          <div className="review-side flex flex-col gap-6">
+            <GatePanel review={review} pulls={current} nameOf={nameOf} />
+            {pulls.length || threads.length ? <Findings threads={threads} places={places} onJump={goTo} /> : null}
+            {guide ? (
+              <Fold label="The author's guide">
+                <Guide guide={guide} />
+              </Fold>
+            ) : null}
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-8">
+            {drafts.comment.trim() && settled && !target && writable && pulls.length ? <UnsentComment target={drafts.target} /> : null}
+            {pulls.map((pull, i) => (
+              <Pull
+                key={pullKey(pull)}
+                index={i}
+                pull={pull}
+                titled={!!review.task}
+                diff={diffs.results[i]}
+                threads={open.get(pullKey(pull))!}
+                target={target}
+                views={views[pullKey(pull)]}
+                setView={setView}
+                setTarget={writable ? setDrafts : undefined}
+              />
+            ))}
+          </div>
+        </div>
+        <p role="status" className="sr-only">
+          {said}
+        </p>
+        {writable && pulls.length ? (
+          <DecisionBar
+            review={review}
+            me={me}
+            pulls={pulls}
+            unreadable={new Set(pulls.filter((_, i) => diffs.results[i].isError).map(pullKey))}
+            waiting={!settled}
+            freshness={freshness}
+            onConflict={() => {
+              setConflict(true)
+              void refetch().catch(() => {}) // the page already offers to load it
+            }}
+          />
+        ) : null}
+      </Main>
+    </ChangeReviewContext>
+  )
+}
+
+/** Binds one pull request's callbacks once, so typing elsewhere redraws none of its lines */
+function Pull({ index, pull, setView, setTarget, ...rest }: {
+  index: number
+  pull: ReviewPull
+  setView: (pull: string, views: Record<string, FileView>) => void
+  setTarget?: Dispatch<SetStateAction<Drafts>>
+} & Pick<ComponentProps<typeof PullDiff>, "titled" | "diff" | "threads" | "target" | "views">) {
+  const key = pullKey(pull)
+  const files = rest.diff.data?.files
+  const onView = useCallback((path: string, view: FileView) => setView(key, { [path]: view }), [setView, key])
+  const onViews = useCallback((views: Record<string, FileView>) => setView(key, views), [setView, key])
+  const onPick = useCallback(
+    (path: string, row: number | null) => {
+      const line = row === null ? null : rowLine(files?.find((f) => f.path === path)?.rows[row])
+      const target: LineTarget | null = line && { pull: key, repo: pull.repo ?? "", path, ...line }
+      setTarget?.((d) => ({ ...d, target }))
+    },
+    [setTarget, files, key, pull.repo],
+  )
+  return <PullDiff domId={`f${index}`} pull={pull} {...rest} onView={onView} onViews={onViews} onPick={setTarget && onPick} />
+}
