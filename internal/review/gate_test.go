@@ -18,6 +18,7 @@ func TestGate(t *testing.T) {
 	a2 := head("o/a", 1, "a2", "main")
 	a3 := head("o/a", 1, "a3", "main")
 	b1 := head("o/b", 7, "b1", "main")
+	b2 := head("o/b", 7, "b2", "main")
 	agent := func(approved bool, heads []model.ReviewHead, needs ...string) Verdict {
 		return Verdict{Actor: "bot", Approved: approved, Heads: heads, Judged: true, NeedsPerson: needs}
 	}
@@ -78,8 +79,25 @@ func TestGate(t *testing.T) {
 		"another person approved what the first rejected": {Change{Pulls: []model.ReviewHead{a2}, Agents: bot,
 			Verdicts: []Verdict{person("anna", false, a1), person("ben", true, a1), agent(true, []model.ReviewHead{a2})}}, "needs_person", 1},
 		"two people asked, one approved": {Change{Pulls: []model.ReviewHead{a3}, Agents: bot,
-			Verdicts: []Verdict{person("anna", false, a1), person("ben", false, a2), person("ben", true, a3),
-				person("anna", false, a1), agent(true, []model.ReviewHead{a3})}}, "approved", 1},
+			Verdicts: []Verdict{person("ben", false, a2), person("anna", false, a1), person("ben", true, a1),
+				agent(true, []model.ReviewHead{a3})}}, "needs_person", 1},
+		"back to a commit a person approved before their no": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{agent(true, one), person("anna", true, a1), person("anna", false, a2)}}, "needs_person", 1},
+		"back to a commit a person approved before another's no": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{agent(true, one), person("ben", true, a1), person("anna", false, a2)}}, "needs_person", 1},
+		"back to a commit a person approved, and no agent": {Change{Pulls: one,
+			Verdicts: []Verdict{person("anna", true, a1), person("anna", false, a2)}}, "outdated", 1},
+		"approved again after going back": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{person("anna", true, a1), person("anna", false, a2), person("ben", true, a1)}}, "approved", 0},
+		"back to an approval the no was answered after": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{person("anna", true, a1), person("anna", false, a2), person("ben", true, a3)}}, "outdated", 0},
+		"a person asked on two pull requests and approved one": {Change{Pulls: []model.ReviewHead{a2, b2}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("anna", false, b1), person("anna", true, b2),
+				agent(true, []model.ReviewHead{a2, b2})}}, "needs_person", 1},
+		"a person asked on two pull requests and approved both": {Change{Pulls: []model.ReviewHead{a2, b2}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("anna", false, b1), person("anna", true, a2, b2)}}, "approved", 0},
+		"a person's no on one of two, and another person approves both as they are": {Change{Pulls: two, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("ben", true, a1, b1)}}, "needs_person", 1},
 		"a person approved only the other pull request": {Change{Pulls: []model.ReviewHead{a2, b1}, Agents: bot,
 			Verdicts: []Verdict{person("anna", false, a1), person("anna", true, b1), agent(true, []model.ReviewHead{a2, b1})}}, "needs_person", 1},
 		"another person approved the same commit and one more": {Change{Pulls: []model.ReviewHead{a2, b1}, Agents: bot,
@@ -201,6 +219,11 @@ func TestVoted(t *testing.T) {
 	}
 	if !c.Voted("anna", true) || c.Voted("ben", true) {
 		t.Error("Voted is wrong about a person")
+	}
+	c.Verdicts = []Verdict{{Actor: "ben", Approved: true, Person: true, Heads: []model.ReviewHead{h}},
+		{Actor: "anna", Person: true, Heads: []model.ReviewHead{head("o/a", 1, "a2", "main")}}}
+	if c.Voted("ben", true) {
+		t.Error("an approval from before a request for changes counts as a vote")
 	}
 }
 

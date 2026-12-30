@@ -2,7 +2,6 @@ package review
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -82,20 +81,29 @@ func SameHeads(sent, pulls []model.ReviewHead) bool {
 	return len(sent) == len(pulls) && Covers(sent, pulls)
 }
 
-// Counts reports whether v counts toward the gate of c now.
-func (c Change) Counts(v Verdict) bool {
+// counts reports whether verdict i counts toward the gate of c now. A person's
+// approval from before a person's latest request for changes does not, not even back
+// at the commit it was for.
+func (c Change) counts(i int) bool {
+	v := c.Verdicts[i]
 	if !Covers(v.Heads, c.Pulls) {
 		return false
 	}
-	return v.Person || (slices.Contains(c.Agents, v.Actor) && (v.Judged || !v.Approved))
+	if v.Person {
+		return !v.Approved || !slices.ContainsFunc(c.Verdicts[i:], func(r Verdict) bool { return r.Person && !r.Approved })
+	}
+	return slices.Contains(c.Agents, v.Actor) && (v.Judged || !v.Approved)
 }
 
 // Voted reports whether actor has a verdict that counts, as a person or as an
 // agent.
 func (c Change) Voted(actor string, person bool) bool {
-	return slices.ContainsFunc(c.Verdicts, func(v Verdict) bool {
-		return v.Actor == actor && v.Person == person && c.Counts(v)
-	})
+	for i, v := range c.Verdicts {
+		if v.Actor == actor && v.Person == person && c.counts(i) {
+			return true
+		}
+	}
+	return false
 }
 
 // answers reports whether approval v settles what person r asked for. It must be
@@ -118,20 +126,26 @@ func (c Change) answers(v, r Verdict) bool {
 	return v.Actor == r.Actor || moved || about == 0
 }
 
-// asked returns the people whose request for changes still stands although the
-// change moved on, sorted. An agent's approval never ends one.
+// asked returns the people with a request for changes that nobody answered, sorted,
+// although the change may have moved on. One person can have several, on different
+// pull requests, and each needs its answer. An agent's approval is no answer.
 func (c Change) asked() []string {
-	open := map[string]Verdict{}
+	var open []Verdict
 	for _, v := range c.Verdicts {
 		switch {
 		case !v.Person:
 		case v.Approved:
-			maps.DeleteFunc(open, func(_ string, r Verdict) bool { return c.answers(v, r) })
+			open = slices.DeleteFunc(open, func(r Verdict) bool { return c.answers(v, r) })
 		default:
-			open[v.Actor] = v
+			open = append(open, v)
 		}
 	}
-	return slices.Sorted(maps.Keys(open))
+	var who []string
+	for _, r := range open {
+		who = append(who, r.Actor)
+	}
+	slices.Sort(who)
+	return slices.Compact(who)
 }
 
 // Gate says whether the change may merge (WL-REQ-1777). It is computed on every
@@ -149,9 +163,9 @@ func (c Change) Gate() model.ReviewGate {
 	people, agents := map[string]Verdict{}, map[string]Verdict{}
 	var order []string // people, by their latest verdict
 	earlier := false
-	for _, v := range c.Verdicts {
+	for i, v := range c.Verdicts {
 		switch {
-		case !c.Counts(v):
+		case !c.counts(i):
 			earlier = earlier || v.Person || slices.Contains(c.Agents, v.Actor)
 		case v.Person:
 			people[v.Actor] = v
@@ -170,7 +184,8 @@ func (c Change) Gate() model.ReviewGate {
 			}
 		}
 	}
-	for _, a := range c.asked() {
+	asked := c.asked()
+	for _, a := range asked {
 		if p, ok := people[a]; !ok || p.Approved {
 			g.NeedsPerson = append(g.NeedsPerson, a+" asked for changes earlier")
 		}
@@ -191,6 +206,10 @@ func (c Change) Gate() model.ReviewGate {
 		for i, id := range c.OpenIn {
 			g.Summary += fmt.Sprintf("%s review %d", []string{", see", " and"}[min(i, 1)], id)
 		}
+		return g
+	}
+	if approver != "" && len(asked) > 0 { // on one of the pull requests, at the commit it is still at
+		g.State, g.Summary = "needs_person", "Approved by "+approver+", but not by "+strings.Join(asked, ", ")+", who asked for changes"
 		return g
 	}
 	if approver != "" {
