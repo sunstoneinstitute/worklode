@@ -7,6 +7,7 @@ import "strings"
 // TestSPARoutesMatchRouter fails when the two disagree. registerSPA routes
 // each one to the SPA shell; the templ cockpit serves every other path.
 var spaRoutes = []string{
+	"/",
 	"/deliveries",
 	"/docs",
 	"/drift",
@@ -14,6 +15,7 @@ var spaRoutes = []string{
 	"/ideas/$ideaId/edit",
 	"/ideas/$ideaId/intake",
 	"/ideas/new",
+	"/inbox",
 	"/projects",
 	"/projects/$projectId",
 	"/projects/$projectId/$kind/$n/edit",
@@ -69,8 +71,12 @@ var spaViaCanonical = map[string]bool{
 }
 
 // muxPattern turns a TanStack route ("/projects/$id") into its ServeMux path
-// ("/projects/{id}"), which is also its routeGuards key.
+// ("/projects/{id}"), which is also its routeGuards key. "/" alone needs an
+// end marker: ServeMux would read it as every path.
 func muxPattern(route string) string {
+	if route == "/" {
+		return "/{$}"
+	}
 	segs := strings.Split(route, "/")
 	for i, seg := range segs {
 		if name, ok := strings.CutPrefix(seg, "$"); ok {

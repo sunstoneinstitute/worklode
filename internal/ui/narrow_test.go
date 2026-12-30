@@ -77,14 +77,6 @@ func pages(t *testing.T) map[string]string {
 				Age: "2d ago", ReturnURL: "/docs/WL-SPEC-32",
 			}},
 		}),
-		"home": Home(HomeView{
-			Page: PageProps{Title: "Home"},
-			Mode: "actor",
-			Cards: []HomeCard{
-				{ProjectID: "worklode", Name: "Worklode backbone", Key: "WL", RoleBadge: "Lead", Signal: "Three tasks are blocked on a decision only you can make", InProgress: 2, InReview: 1, Blocked: 1, CrewInitials: []string{"SB", "JD", "AK", "MP", "TL"}, CrewMore: 3, LastActivity: now},
-				{ProjectID: "casualty-reconciliation", Name: "Casualty reconciliation data platform", Key: "CRD", RoleBadge: "Member", Signal: "You are on this project", CrewInitials: []string{"AB"}},
-			},
-		}),
 		"deliverables": Deliverables(DeliverablesView{
 			Page: PageProps{Title: "Deliverables"}, Project: proj, NewURL: "/projects/worklode/deliverables/new",
 			Groups: []DeliverableGroup{{Rows: []DeliverableRow{{
@@ -284,8 +276,6 @@ func TestStylesheetKeepsTheNarrowWidthRules(t *testing.T) {
 		{".fieldrow.checkinput{width:24px;height:24px", "the draft checkbox meets the minimum target size (WCAG 2.5.8)"},
 		{"form.defselect,form.defbutton{min-height:24px", "a deliverable's Report menu and button meet the minimum target size (WCAG 2.5.8)"},
 		{".pq-allsummary{cursor:pointer;min-height:24px", "the full prerequisite list's disclosure meets the minimum target size (WCAG 2.5.8)"},
-		{".homegrid{display:grid;grid-template-columns:1fr1fr", "Home's two-column grid must stay fixed, never auto-fit/auto-fill (WL-SPEC-82 §4)"},
-		{"@media(max-width:820px){.homegrid{grid-template-columns:1fr;}}", "Home's grid must collapse to one column below 820px (WL-SPEC-82 §4)"},
 		{".proj-name{font-size:1.4375rem;line-height:1.2;margin:8px010px;min-width:0;overflow-wrap:anywhere", "an unbroken project name must not overrun the 236px sidebar at desktop widths, not just below 880px (WL-90)"},
 	} {
 		if !strings.Contains(flat, c.want) {

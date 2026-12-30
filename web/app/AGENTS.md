@@ -126,7 +126,7 @@ any future page:
 
 `src/router.tsx` declares every route in code. URLs are real paths
 (browser history), and `<Link to="...">` is typed, so a link to a missing
-route fails the type check. The pages are `/projects`, `/tasks`,
+route fails the type check. The pages are `/` (Home), `/inbox`, `/projects`, `/tasks`,
 `/projects/$projectId` (the Overview), `/projects/$projectId/crew`, `/projects/$projectId/documents`,
 `/projects/$projectId/activity` (`GET /api/v1/projects/{id}/activity`, whose sentences the server writes),
 `/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents), `/deliveries` (every project's deliverables, `GET /api/v1/deliverables`; no bar destination, `/projects` links it) and `/drift` (WL-REQ-1362); anything else
@@ -179,6 +179,10 @@ writing markup of your own:
   `/rules/<ref>` and `/<ref>` navigate inside too once the ref's page is in
   `routes.json` and its project is loaded (`src/lib/ref-path.ts`), so keep
   handing it those. `RefLink` links a bare ref.
+  the app when `routes.json` has the path and is a plain link otherwise. It is
+  marked `aria-current` only when the caller passes it: a navigation entry does,
+  a mention of the open page does not (WL-REQ-331).
+  `RefLink` links a bare ref.
 - `chip.tsx`: `StateChip` for any stored state word, `Chip` for other labels.
 - `scroll-table.tsx`: `ScrollTable`, a read-only table that scrolls inside its
   own box when the window is narrow.
@@ -269,7 +273,8 @@ litmus tests, pre-research and sources (`useLitmusTests`, `usePreResearch`,
 `useIdeaSources`) and writes the decision with `useSaveIntake` (WL-REQ-1800,
 WL-REQ-1807). The litmus-test and pre-research skills write those findings
 through the API; the page never does. Every page of the design is ported
-except Home, which is not an SPA route yet. Page code from the
+except its Home: `/` shows what the server's Home holds (WL-REQ-346), not the
+design's meetings band. Page code from the
 `worklode-design` prototype is written against `schema.d.ts`. That repo's
 `docs/API.md` describes its mock API; the server's contract is
 `GET /api/v1/openapi.json`.

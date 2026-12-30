@@ -33,8 +33,8 @@ func TestInboxDotFollowsContextFlag(t *testing.T) {
 	render := func(ctx context.Context) string {
 		t.Helper()
 		var b strings.Builder
-		if err := Home(HomeView{Page: PageProps{Title: "Home"}}).Render(ctx, &b); err != nil {
-			t.Fatalf("render Home: %v", err)
+		if err := Page(PageProps{Title: "Any page"}).Render(ctx, &b); err != nil {
+			t.Fatalf("render the page shell: %v", err)
 		}
 		return b.String()
 	}
