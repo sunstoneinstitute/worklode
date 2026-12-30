@@ -41,6 +41,7 @@ func TestFrameKind(t *testing.T) {
 		{"task.edge_removed", "task", "api/tasks.go removeEdge"},
 		// Its cause, in the same transaction, already refreshes the page.
 		{"wl:TaskTransitioned", "", "store/transitioned.go"},
+		{"wl:AutomationFired", "task", "eventbus.Emit from api/automations.go"},
 		// --- lease, session, decision, issue -----------------------------
 		{"lease.claimed", "task", "store/leases.go"},
 		{"lease.renewed", "task", "store/leases.go"},

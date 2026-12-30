@@ -73,6 +73,36 @@ func (e DocumentAccepted) Properties() map[string]any {
 	}
 }
 
+// AutomationFired records an automation moving a task (WL-REQ-1625). Its
+// external id is the triggering event and the automation, so a redelivered
+// trigger fires nothing twice (WL-REQ-1621).
+type AutomationFired struct {
+	Task       string // task id
+	Automation string
+	From, To   string // task states
+	Trigger    int64  // id of the wl:TaskTransitioned event
+	Actor      string
+	At         time.Time
+}
+
+func (e AutomationFired) EventType() string { return TypeAutomationFired }
+
+func (e AutomationFired) ExternalID() string {
+	return fmt.Sprintf("automations:%d:%s", e.Trigger, e.Automation)
+}
+
+func (e AutomationFired) Properties() map[string]any {
+	return map[string]any{
+		"prov:atTime":            e.At.UTC().Format(time.RFC3339),
+		"prov:wasAssociatedWith": iri.CURIE(iri.Agent(e.Actor)),
+		"prov:wasInformedBy":     iri.CURIE(iri.Event(e.Trigger)),
+		"wl:subject":             iri.CURIE(iri.Task(e.Task)),
+		"wl:automationName":      e.Automation,
+		"wl:fromState":           e.From,
+		"wl:toState":             e.To,
+	}
+}
+
 // Emit validates ev's payload against the generated property set and
 // records it through the store in one transaction with apply — the same
 // seam every other write uses (WL-RULE-179: an event that could commit without
