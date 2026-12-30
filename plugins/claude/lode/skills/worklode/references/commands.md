@@ -197,6 +197,8 @@ Flags: --server
   Flags: --allow-ready, --base-ref, --reason
 - `lode review approve` — Submit a reviewer round with verdict approved
   Flags: --focused
+- `lode review check` — Review a local change with the independent reviewer agent
+  Flags: --agent-timeout, --base, --effort, --head, --model
 - `lode review comment` — Open a thread on quoted text of the subject, or reply to a thread
   Flags: --anchor, --anchor-text, --body, --intent, --quote, --thread
 - `lode review exec` — Review at the crit desk: launch crit with finish hooks that land each finish as a round
@@ -208,6 +210,8 @@ Flags: --server
 - `lode review list` — List reviews
   Flags: --mine, --open
 - `lode review resolve` — Resolve a thread
+- `lode review serve` — Run the independent reviewer agent on the change reviews that wait for it
+  Flags: --agent-timeout, --cache, --clone-url, --effort, --jobs, --model, --once
 - `lode review set` — Set one field of a review, e.g. `lode review set verdict changes_requested 12`
   Flags: --file, --focused, --overview
 - `lode review show` — Show a review: reviewers and their verdicts, threads, rounds
