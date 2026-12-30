@@ -90,7 +90,7 @@ func TestReviewVerdict(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			bin, _ := fakeAgent(t, tc.output, tc.weights...)
-			r, err := Review(t.Context(), Change{Diff: "diff --git a/a.go b/a.go\n", Tree: t.TempDir(), Earlier: tc.earlier}, Options{Bin: bin})
+			r, err := Review(t.Context(), Change{Diff: "diff --git a/a.go b/a.go\n", Tree: t.TempDir(), Earlier: tc.earlier}, Options{Model: "sonnet", Bin: bin})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,7 +109,7 @@ func TestReviewVerdict(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			bin, _ := fakeAgent(t, found("a", "b"), weights...)
-			if r, err := Review(t.Context(), Change{Diff: "diff --git a/a.go b/a.go\n", Tree: t.TempDir()}, Options{Bin: bin}); err == nil {
+			if r, err := Review(t.Context(), Change{Diff: "diff --git a/a.go b/a.go\n", Tree: t.TempDir()}, Options{Model: "sonnet", Bin: bin}); err == nil {
 				t.Errorf("verdict %q, want an error", r.Verdict)
 			}
 		})
@@ -144,7 +144,7 @@ func TestAgentIsConfined(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "own-key")
 	bin, dir := fakeAgent(t, `{"summary":"s","findings":[{"file":"x","line":1,"title":"t","detail":"d","failure":"f"}],"needs_person":[]}`, 0.1)
 	tree, spent := t.TempDir(), 0.0
-	r, err := Review(t.Context(), Change{Title: "T", Body: "B", Diff: "diff --git a/x b/x\n+line", Tree: tree, Unread: []string{"g.go"}}, Options{Bin: bin, Spent: func(usd float64) { spent += usd }})
+	r, err := Review(t.Context(), Change{Title: "T", Body: "B", Diff: "diff --git a/x b/x\n+line", Tree: tree, Unread: []string{"g.go"}}, Options{Model: "sonnet", Bin: bin, Spent: func(usd float64) { spent += usd }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestReviewErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	var spent []float64
-	o := Options{Bin: bin, Spent: func(usd float64) { spent = append(spent, usd) }}
+	o := Options{Model: "sonnet", Bin: bin, Spent: func(usd float64) { spent = append(spent, usd) }}
 	if _, err := Review(t.Context(), Change{Diff: "x", Tree: t.TempDir()}, o); err == nil || !strings.Contains(err.Error(), "not signed in") {
 		t.Errorf("a failing agent = %v, want its own words", err)
 	}
@@ -207,7 +207,7 @@ func TestReviewErrors(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := Review(ctx, Change{Diff: "x", Tree: t.TempDir()}, Options{Bin: bin}); !errors.Is(err, context.Canceled) {
+	if _, err := Review(ctx, Change{Diff: "x", Tree: t.TempDir()}, Options{Model: "sonnet", Bin: bin}); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled = %v", err)
 	}
 }

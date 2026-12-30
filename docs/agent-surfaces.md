@@ -300,8 +300,9 @@ would repair it later. When the chance that at least one of them is repaired is
 settled. Both agents get file-reading tools
 only, over a copy of the repository as of the change, with no history.
 
-`--model` and `--weigher` name the models of the first and the second agent. A
-Claude model runs through Claude Code, which must be installed and signed in. The
+`--model` and `--weigher` name the models of the first and the second agent. By
+default another vendor's model reads, because Claude writes most of the code, and
+Claude weighs. A Claude model runs through Claude Code, which must be installed and signed in. The
 models listed in `apiModels` (`internal/reviewer/api.go`) are asked over their
 vendor's API instead, with the key in `OPENAI_API_KEY` or `GEMINI_API_KEY`. That
 table also holds their prices, which only feed `cost_usd` and `--monthly-limit`:

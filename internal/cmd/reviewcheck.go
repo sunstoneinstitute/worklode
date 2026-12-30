@@ -31,8 +31,9 @@ func newReviewCheckCmd() *cobra.Command {
 independent reviewer agent, and print its verdict and findings. Uncommitted
 work is not reviewed.
 
-A Claude model runs through Claude Code, which must be installed and signed in.
-Another vendor's model needs that vendor's API key in the environment. Either
+By default another vendor's model reads the change, with the API key in
+OPENAI_API_KEY, and Claude weighs what it found, through Claude Code, which must
+be installed and signed in. With --model sonnet Claude does both. An agent
 reads an exported copy of --head and can neither run commands nor reach your
 checkout. Exits non-zero when it asks for changes.`,
 		Args: cobra.NoArgs,

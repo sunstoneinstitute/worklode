@@ -166,9 +166,20 @@ func TestAPIAgentStops(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	m := apiModel{url: srv.URL, wire: newChat}
+	t.Setenv("K", "k")
+	m := apiModel{url: srv.URL, keyEnv: "K", wire: newChat}
 	if _, err := runAPI(ctx, m, Options{}, t.TempDir(), "S", "P", schema); !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, errBusy) {
 		t.Errorf("err = %v, want the time limit and why it was hit", err)
+	}
+}
+
+// TestAPINeedsKey: a missing key is named at once, before anything is sent.
+func TestAPINeedsKey(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	var spent float64
+	_, err := Review(t.Context(), Change{Diff: "x", Tree: t.TempDir()}, Options{Spent: func(usd float64) { spent += usd }})
+	if err == nil || !strings.Contains(err.Error(), "OPENAI_API_KEY") || spent != 0 {
+		t.Errorf("err = %v, spent %v", err, spent)
 	}
 }
 
