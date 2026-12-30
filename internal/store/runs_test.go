@@ -645,8 +645,9 @@ func TestRunMoneyShortByOne(t *testing.T) {
 		t.Errorf("nothing left: %+v, want budget", n)
 	}
 
-	// The first agent leaves its task one micro short of a repair.
-	f.settle(r, first.Agent.ID, 10*usd-minLaunchMicros+1, model.AgentDone)
+	// The first agent leaves its task one micro short of a repair, which needs
+	// 1 USD.
+	f.settle(r, first.Agent.ID, 9*usd+1, model.AgentDone)
 	in := model.StartAgentInput{Epoch: 1, RequestID: "repair", Purpose: model.AgentRepair}
 	out, err := f.s.StartAgent(t.Context(), r.ID, first.Attempt.ID, in)
 	if err != nil || out.Reason != model.NoAttemptBudget {
@@ -655,8 +656,23 @@ func TestRunMoneyShortByOne(t *testing.T) {
 	f.exec(`UPDATE run_attempts SET spent_micros = spent_micros - 1 WHERE id = $1`, first.Attempt.ID)
 	f.exec(`UPDATE runs SET spent_micros = spent_micros - 1 WHERE id = $1`, r.ID)
 	if out, err = f.s.StartAgent(t.Context(), r.ID, first.Attempt.ID, in); err != nil ||
-		out.Agent == nil || out.Agent.ReservedMicros != minLaunchMicros {
+		out.Agent == nil || out.Agent.ReservedMicros != 1*usd {
 		t.Errorf("repair with just enough = %+v, %v", out, err)
+	}
+
+	// The same floor holds for what the run has left: the task has 5 USD, the
+	// run 1 USD less one micro.
+	f.settle(r, out.Agent.ID, 0, model.AgentDone)
+	f.settle(r, second.Agent.ID, 0, model.AgentCrashed)
+	f.exec(`UPDATE runs SET overspent_micros = 5000001 WHERE id = $1`, r.ID)
+	resume := model.StartAgentInput{Epoch: 1, RequestID: "resume", Purpose: model.AgentResume}
+	if out, err := f.s.StartAgent(t.Context(), r.ID, second.Attempt.ID, resume); err != nil || out.Reason != model.NoAttemptBudget {
+		t.Errorf("resume with the run one micro short = %+v, %v, want budget", out, err)
+	}
+	f.exec(`UPDATE runs SET overspent_micros = 5000000 WHERE id = $1`, r.ID)
+	if out, err := f.s.StartAgent(t.Context(), r.ID, second.Attempt.ID, resume); err != nil ||
+		out.Agent == nil || out.Agent.ReservedMicros != 1*usd {
+		t.Errorf("resume with the run's last USD = %+v, %v", out, err)
 	}
 }
 

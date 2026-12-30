@@ -33,8 +33,9 @@ const (
 	maxRunMicros = 1_000_000_000_000
 	// maxRunRetries caps the retry limits a person may set.
 	maxRunRetries = 100
-	// minLaunchMicros is the least a resume, repair or rebase is started with.
-	minLaunchMicros = 250_000
+	// minLaunchMicros is the least a resume, repair or rebase is started with,
+	// 1 USD: the first model call alone can hold 0.80 USD.
+	minLaunchMicros = 1_000_000
 )
 
 // SandboxActor is the agent actor a sandboxed worker acts as. It is created
