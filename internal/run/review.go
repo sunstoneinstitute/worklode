@@ -23,6 +23,9 @@ type Policy struct {
 	// person looks at its source. List a file that way only when a required
 	// check compares all of it.
 	Generated []string
+	// ReadsMayMerge lets a change to how stored data is read merge without a
+	// person. A change to how it is written never does.
+	ReadsMayMerge bool
 }
 
 // PathRule sends a change to a person because of where it is.
@@ -123,7 +126,7 @@ func (p Policy) ReviewReason(d Diff) string {
 			}
 		}
 	}
-	for _, rule := range []func(Diff) string{p.lostTest, p.lostInterface, p.riskyLine, p.unreadable} {
+	for _, rule := range []func(Diff) string{p.lostTest, p.lostInterface, p.riskyLine, p.storedData, p.unreadable} {
 		if why := rule(d); why != "" {
 			return oneLine(why)
 		}
