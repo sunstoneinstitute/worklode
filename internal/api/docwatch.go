@@ -132,12 +132,7 @@ func (s *server) handleDocLifecycle(ctx context.Context, ev store.Event) (eventb
 // The event names a project and no document, and carries both versions, so what
 // changed is read off it rather than off the project as it is by now.
 func (s *server) handleWorkflowsSet(ctx context.Context, ev store.Event) (eventbus.Outcome, error) {
-	var payload struct {
-		Project   string                 `json:"project"`
-		Actor     string                 `json:"actor"`
-		Workflows model.ProjectWorkflows `json:"workflows"`
-		Previous  model.ProjectWorkflows `json:"previous"`
-	}
+	var payload model.ProjectWorkflowsSet
 	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
 		return eventbus.OutcomeApplied, fmt.Errorf("doc-lifecycle: event %d payload: %w", ev.ID, err)
 	}
