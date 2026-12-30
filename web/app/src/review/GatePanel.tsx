@@ -34,6 +34,8 @@ export function GatePanel({ review, pulls, nameOf }: { review: Review; pulls: Re
   const closed = review.state === "closed"
   const verdicts = (review.rounds ?? []).filter((r) => r.verdict).reverse()
   const [latest, ...earlier] = verdicts
+  // Why an approved change has not merged yet, by pull request
+  const held = closed || gate?.state !== "approved" ? [] : pulls.filter((p) => p.landing)
   // The gate names them only while it waits for a person; before that they are in the reviewers' verdicts
   const needs = gate?.needs_person?.length ? gate.needs_person : [...new Set((review.rounds ?? []).filter((r) => covers(r.heads, pulls)).flatMap((r) => r.needs_person ?? []))]
   const reasons = needs.length && pulls.length && !closed && gate?.state !== "approved" ? (
@@ -62,8 +64,21 @@ export function GatePanel({ review, pulls, nameOf }: { review: Review; pulls: Re
       )}
       {gate && pulls.length ? (
         <p className="[overflow-wrap:anywhere]">
-          {sentence(needs.length ? gate.summary?.replace(`: ${needs.join(", ")}`, "") : gate.summary)} {closed ? null : <span className="text-muted-foreground">{consequence(gate.mode, gate.state === "approved")}</span>}
+          {sentence(needs.length ? gate.summary?.replace(`: ${needs.join(", ")}`, "") : gate.summary)} {closed || held.length ? null : <span className="text-muted-foreground">{consequence(gate.mode, gate.state === "approved")}</span>}
         </p>
+      ) : null}
+      {held.length ? (
+        <div>
+          <p className="font-medium">Not merged yet:</p>
+          <ul className="ml-5 list-disc">
+            {held.map((p) => (
+              <li key={pullKey(p)} className="[overflow-wrap:anywhere]">
+                {pulls.length > 1 ? `${pullName(p)}: ` : ""}
+                {sentence(p.landing)}
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       {/* What a person is needed for matters most while that is what it waits for */}
       {!reasons ? null : gate?.state === "needs_person" ? (

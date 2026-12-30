@@ -75,6 +75,16 @@ describe("the change review page", () => {
     expect(screen.getAllByText(/It adds a migration/)).toHaveLength(1)
   })
 
+  it("says why an approved change has not merged yet", async () => {
+    change().gate = { mode: "enforce", state: "approved", summary: "Approved by worklode-reviewer" }
+    change().pulls![0]!.landing = "It has merge conflicts"
+    await open()
+    const verdict = within(screen.getByRole("region", { name: "Verdict" }))
+    expect(verdict.getByText("Not merged yet:")).toBeInTheDocument()
+    expect(verdict.getByText(/worklode#1251: It has merge conflicts\./)).toBeInTheDocument()
+    expect(verdict.queryByText(/It merges by itself/)).not.toBeInTheDocument()
+  })
+
   it.each(["documents", "reviews"])("is listed on the project's %s page, by its pull request when it has no task", async (page) => {
     await renderApp(`/projects/p1/${page}`)
     const open = within(await screen.findByRole("list", { name: "Open reviews" }))
