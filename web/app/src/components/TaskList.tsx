@@ -1,6 +1,7 @@
 import { type FormEvent, type ReactNode, useCallback, useMemo, useState } from "react"
 import { Link } from "@tanstack/react-router"
 import { useCreateTask, useDeleteTask, useUpdateTask } from "@/api/mutations"
+import { useProjectCockpit, workItems } from "@/api/projectcockpit"
 import { useCrew, useProjects, useTasks } from "@/api/queries"
 import type { Project, Task } from "@/api/types"
 import { TrashIcon } from "@/components/icons"
@@ -9,6 +10,7 @@ import { DataTable, type DataTableColumn, type DataTableUser, type TableHelpers 
 import { Input } from "@/components/ui/input"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { EvidenceChip, evidenceLabel } from "@/components/view/chip"
 import { useTableUrlState } from "@/hooks/use-table-url-state"
 
 // Worklode's task states. The server decides which a task can move to and
@@ -77,6 +79,20 @@ function projectColumn(projects: Project[] | undefined): DataTableColumn<Task> {
   }
 }
 
+/** A task with the evidence for its state, which the project's cockpit serves */
+type EvidencedTask = Task & { evidence?: string; evidenceSummary?: string }
+
+// Only on a project's Overview: how each state is known (WL-REQ-329, WL-REQ-336)
+const EVIDENCE_COLUMN: DataTableColumn<Task> = {
+  key: "evidence",
+  label: "Evidence",
+  type: "select",
+  width: "w-40",
+  options: ["declared", "user_reported", "observed"].map((value) => ({ value, label: evidenceLabel(value) })),
+  render: ({ evidence, evidenceSummary }: EvidencedTask) =>
+    evidence ? <EvidenceChip category={evidence} summary={evidenceSummary} /> : null,
+}
+
 const OTHER_COLUMNS: DataTableColumn<Task>[] = [
   { key: "assignee", label: "Assignee", type: "user", width: "w-50" },
   { key: "due", label: "Due", type: "date", width: "w-40" },
@@ -102,6 +118,7 @@ const OTHER_COLUMNS: DataTableColumn<Task>[] = [
 // Module-level so DataTable gets a stable array and function; new ones each
 // render would rebuild every column
 const COLUMNS = [REF_COLUMN, TITLE_COLUMN, ...OTHER_COLUMNS]
+const EVIDENCED_COLUMNS = COLUMNS.flatMap((column) => (column.key === "state" ? [column, EVIDENCE_COLUMN] : [column]))
 
 function getTaskId(task: Task) {
   return task.id ?? ""
@@ -111,15 +128,18 @@ function getTaskId(task: Task) {
  * The task table (WL-REQ-1803). `projectId` shows only that project's
  * tasks and new tasks join it. `showProject` adds the Project column and a
  * project picker to the new-task form, for /tasks. `syncWithUrl` keeps
- * sort, filters and search in the URL.
+ * sort, filters and search in the URL. `showEvidence` adds how each state
+ * is known, for a project's Overview.
  */
 export function TaskList({
   projectId,
   showProject = false,
+  showEvidence = false,
   syncWithUrl = false,
 }: {
   projectId?: string
   showProject?: boolean
+  showEvidence?: boolean
   syncWithUrl?: boolean
 }) {
   const crew = useCrew()
@@ -130,12 +150,26 @@ export function TaskList({
   // The Project column exists from the first render, so URL filters on it
   // are never dropped as unknown
   const columns = useMemo(
-    () => (showProject ? [REF_COLUMN, TITLE_COLUMN, projectColumn(projects.data), ...OTHER_COLUMNS] : COLUMNS),
-    [showProject, projects.data],
+    () =>
+      showProject
+        ? [REF_COLUMN, TITLE_COLUMN, projectColumn(projects.data), ...OTHER_COLUMNS]
+        : showEvidence
+          ? EVIDENCED_COLUMNS
+          : COLUMNS,
+    [showProject, showEvidence, projects.data],
   )
   const urlState = useTableUrlState(columns, { enabled: syncWithUrl })
   const stateFilter = urlState.viewState?.columnFilters.find((f) => f.id === "state")?.value as string[] | undefined
   const tasks = useTasks({ project: projectId, states: stateFilter?.length ? stateFilter : OPEN_STATES })
+  const cockpit = useProjectCockpit(projectId ?? "", { enabled: showEvidence }).data
+  const rows = useMemo<EvidencedTask[] | undefined>(() => {
+    if (!cockpit) return tasks.data
+    const evidence = new Map(workItems(cockpit).map((item) => [item.id, item.status_evidence]))
+    return tasks.data?.map((task) => {
+      const { category, summary } = evidence.get(task.id) ?? {}
+      return { ...task, evidence: category, evidenceSummary: summary }
+    })
+  }, [tasks.data, cockpit])
   const users = useMemo<DataTableUser[]>(
     () => (crew.data ?? []).map((c) => ({ id: c.actor ?? "", name: c.display_name || (c.actor ?? "") })),
     [crew.data],
@@ -158,7 +192,7 @@ export function TaskList({
   return (
     <DataTable
       columns={columns}
-      data={tasks.data}
+      data={rows ?? tasks.data}
       getRowId={getTaskId}
       users={users}
       onUpdateRow={onUpdateRow}

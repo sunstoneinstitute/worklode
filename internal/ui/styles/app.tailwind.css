@@ -169,17 +169,6 @@ nav.global a.active .cnt{color:var(--warn);border-color:transparent;background:v
 .proj-head{padding:4px 8px 16px;min-width:0}
 .proj-kicker{font-size:0.78125rem;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-3);font-weight:600;display:flex;align-items:center;gap:6px}
 .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:0 0 auto}
-/* Task page header CI dots (WL-933): a PR's rolled-up state next to its
- * link (task.templ). Outside a flex container .dot needs its own
- * display:inline-block to honor width/height. */
-.ci-running,.ci-failed,.ci-passed{display:inline-block;margin-left:4px}
-.ci-running{background:var(--warn)}
-.ci-failed{background:var(--danger)}
-.ci-passed{background:var(--ok)}
-@media (prefers-reduced-motion:no-preference){
-  .ci-running{animation:ci-pulse 1.4s ease-in-out infinite}
-  @keyframes ci-pulse{0%,100%{opacity:1}50%{opacity:0.35}}
-}
 /* min-width:0 plus overflow-wrap covers the desktop (>=881px) sidebar too: a
  * single unbroken token longer than the 236px sidebar column would otherwise
  * overflow into the canvas (WL-90). The narrow-width media query below
@@ -324,21 +313,9 @@ nav.local a .cnt{margin-left:auto;font-size:0.8125rem;font-weight:600;color:var(
 .tablewrap{overflow-x:auto;max-width:100%}
 .tablewrap th,.tablewrap td{padding:8px 12px;text-align:left;vertical-align:top}
 
-/* Timeline row type icon (WL-298): the type column used to be a text label
- * ("Pull request", "CI run", ...), which was the widest column on narrow
- * viewports. The icon replaces the text but keeps it reachable as the
- * native title tooltip (desktop hover) and the aria-label (screen readers
- * and touch) — see internal/ui/task.templ's timelineIcon. 20px matches this
- * file's other small inline glyphs (.iconbtn svg is 17px inside a 34px
- * button); this one has no hit-target requirement since it triggers no
- * action, so it is sized for legibility, not WCAG 2.5.8. */
-.ticon{display:inline-flex;color:var(--ink-2)}
-.ticon svg{width:20px;height:20px}
-
 /* Info icon beside the cockpit's "unattributed" spend label (see
  * internal/ui/cockpit.templ's unattributedInfo): a subdued inline SVG,
- * explained via its native title tooltip on hover — same convention as
- * .ticon. Sized small since it triggers no action and carries no hit-target
+ * explained via its native title tooltip on hover. Sized small since it triggers no action and carries no hit-target
  * requirement. */
 .info-icon{display:inline-flex;color:var(--ink-3)}
 .info-icon svg{width:13px;height:13px}
@@ -681,23 +658,6 @@ form.def select,form.def button{min-height:24px}
 
 @media (prefers-reduced-motion:no-preference){.mode.active{animation:fade .25s ease}@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1}}}
 
-/* Task activity (WL-REQ-1237): one line per row — time, event, summary,
- * session. The summary takes the slack so a long tool name never pushes the
- * session off the card, and the line wraps rather than scrolling the page.
- * Nothing here animates: the stream prepends rows while a reader is looking
- * at the card, and motion under the pointer is what WL-REQ-1339 of the Progress
- * spec already rules out for the same reason. */
-.activity{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
-.activity li{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;font-size:0.90625rem}
-.activity .at{color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
-.activity .ev{font-weight:600}
-.activity .sum{flex:1 1 12ch;color:var(--ink-2);overflow-wrap:anywhere}
-.activity .sess{color:var(--ink-3);white-space:nowrap}
-
-/* timeline "see more": the full text of a summary too long for its cell. */
-.tl-detail summary{cursor:pointer;font-size:0.90625rem;color:var(--muted)}
-.tl-detail pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;max-height:60vh;overflow:auto;font-size:0.90625rem}
-
 /* ---------- Page acts ---------- */
 /* An action button (WL-REQ-1337). It is one control in two states: the act, and the
  * confirmation the first click swaps in. The button keeps the width it had
@@ -724,37 +684,6 @@ details.card > summary.hd::-webkit-details-marker{display:none}
 details.card > summary.hd::before{content:"\25B8";color:var(--ink-3);transition:transform .15s}
 details.card[open] > summary.hd{border-bottom:1px solid var(--line)}
 details.card[open] > summary.hd::before{transform:rotate(90deg)}
-
-/* Prerequisite tree (WL-877, WL-902): the task on top, each level a
- * wrapping row of cards below the one that needs it. A card with a level of
- * its own is a <details>; opened, it takes the full row so its children
- * wrap beneath it. Nothing is wider than the card body, so nothing scrolls
- * sideways. */
-.pq-summary{margin:0 0 8px}
-.pq-warn{margin:0 0 8px;padding:6px 10px;border-radius:8px;color:var(--crit);background:var(--crit-bg)}
-.pq h4{font-size:0.9375rem;margin:8px 0 4px}
-.pq-plans{margin:0 0 10px;padding-left:18px}
-.pq-tree{margin:6px 0 12px;min-width:0}
-.pq-level{list-style:none;margin:8px 0 0 10px;padding:0 0 0 12px;border-left:2px solid var(--line);display:flex;flex-wrap:wrap;gap:8px;min-width:0}
-.pq-item{flex:1 1 220px;max-width:100%;min-width:0}
-.pq-item:has(> details[open]){flex-basis:100%}
-.pq-node{min-width:0}
-.pq-node > summary, div.pq-node{display:block;padding:8px 10px;border:1px solid var(--line-2);border-radius:8px;background:var(--surface-2)}
-.pq-node > summary{cursor:pointer;list-style:none}
-.pq-node > summary::-webkit-details-marker{display:none}
-.pq-node[open] > summary{border-color:var(--info)}
-.pq-node.pq-target{background:var(--info-bg);border-color:var(--info)}
-.pq-card{display:flex;flex-direction:column;gap:2px;min-width:0}
-.pq-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600}
-.pq-title{overflow-wrap:anywhere}
-.pq-depth{font-size:0.8125rem;color:var(--ink-3)}
-.pq-node > summary .pq-depth::before{content:"\25B8  ";color:var(--ink-3)}
-.pq-node[open] > summary .pq-depth::before{content:"\25BE  "}
-.pq-ref{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;padding:4px 8px;border:1px dashed var(--line-2);border-radius:8px;font-size:0.875rem;max-width:100%}
-.pq-ref.cycle{border-color:var(--crit)}
-.pq-all summary{cursor:pointer;min-height:24px;font-size:0.9375rem;color:var(--ink-2)}
-.pq-list{margin:6px 0 0;padding-left:20px}
-.pq-list li{margin:2px 0;overflow-wrap:anywhere}
 
 /* ---------- Fonts (self-hosted variable fonts) ---------- */
 /* JetBrains Mono has no self-hosted font file yet (see .mono above); it

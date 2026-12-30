@@ -618,32 +618,6 @@ nav.global a.active .cnt {
   background: var(--ok);
   flex: 0 0 auto;
 }
-.ci-running,.ci-failed,.ci-passed {
-  display: inline-block;
-  margin-left: 4px;
-}
-.ci-running {
-  background: var(--warn);
-}
-.ci-failed {
-  background: var(--danger);
-}
-.ci-passed {
-  background: var(--ok);
-}
-@media (prefers-reduced-motion:no-preference) {
-  .ci-running {
-    animation: ci-pulse 1.4s ease-in-out infinite;
-  }
-  @keyframes ci-pulse {
-    0%,100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.35;
-    }
-  }
-}
 .proj-name {
   font-size: 1.4375rem;
   line-height: 1.2;
@@ -1070,14 +1044,6 @@ nav.local a .cnt {
   padding: 8px 12px;
   text-align: left;
   vertical-align: top;
-}
-.ticon {
-  display: inline-flex;
-  color: var(--ink-2);
-}
-.ticon svg {
-  width: 20px;
-  height: 20px;
 }
 .info-icon {
   display: inline-flex;
@@ -2030,51 +1996,6 @@ form.def select,form.def button {
     }
   }
 }
-.activity {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.activity li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 0.90625rem;
-}
-.activity .at {
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.activity .ev {
-  font-weight: 600;
-}
-.activity .sum {
-  flex: 1 1 12ch;
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
-}
-.activity .sess {
-  color: var(--ink-3);
-  white-space: nowrap;
-}
-.tl-detail summary {
-  cursor: pointer;
-  font-size: 0.90625rem;
-  color: var(--muted);
-}
-.tl-detail pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 6px 0 0;
-  max-height: 60vh;
-  overflow: auto;
-  font-size: 0.90625rem;
-}
 .act {
   border: 1px solid var(--control-line);
   background: var(--surface);
@@ -2145,125 +2066,6 @@ details.card[open] > summary.hd {
 }
 details.card[open] > summary.hd::before {
   transform: rotate(90deg);
-}
-.pq-summary {
-  margin: 0 0 8px;
-}
-.pq-warn {
-  margin: 0 0 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  color: var(--crit);
-  background: var(--crit-bg);
-}
-.pq h4 {
-  font-size: 0.9375rem;
-  margin: 8px 0 4px;
-}
-.pq-plans {
-  margin: 0 0 10px;
-  padding-left: 18px;
-}
-.pq-tree {
-  margin: 6px 0 12px;
-  min-width: 0;
-}
-.pq-level {
-  list-style: none;
-  margin: 8px 0 0 10px;
-  padding: 0 0 0 12px;
-  border-left: 2px solid var(--line);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-}
-.pq-item {
-  flex: 1 1 220px;
-  max-width: 100%;
-  min-width: 0;
-}
-.pq-item:has(> details[open]) {
-  flex-basis: 100%;
-}
-.pq-node {
-  min-width: 0;
-}
-.pq-node > summary, div.pq-node {
-  display: block;
-  padding: 8px 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 8px;
-  background: var(--surface-2);
-}
-.pq-node > summary {
-  cursor: pointer;
-  list-style: none;
-}
-.pq-node > summary::-webkit-details-marker {
-  display: none;
-}
-.pq-node[open] > summary {
-  border-color: var(--info);
-}
-.pq-node.pq-target {
-  background: var(--info-bg);
-  border-color: var(--info);
-}
-.pq-card {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.pq-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-weight: 600;
-}
-.pq-title {
-  overflow-wrap: anywhere;
-}
-.pq-depth {
-  font-size: 0.8125rem;
-  color: var(--ink-3);
-}
-.pq-node > summary .pq-depth::before {
-  content: "\25B8  ";
-  color: var(--ink-3);
-}
-.pq-node[open] > summary .pq-depth::before {
-  content: "\25BE  ";
-}
-.pq-ref {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 4px 8px;
-  border: 1px dashed var(--line-2);
-  border-radius: 8px;
-  font-size: 0.875rem;
-  max-width: 100%;
-}
-.pq-ref.cycle {
-  border-color: var(--crit);
-}
-.pq-all summary {
-  cursor: pointer;
-  min-height: 24px;
-  font-size: 0.9375rem;
-  color: var(--ink-2);
-}
-.pq-list {
-  margin: 6px 0 0;
-  padding-left: 20px;
-}
-.pq-list li {
-  margin: 2px 0;
-  overflow-wrap: anywhere;
 }
 @font-face {
   font-family: "DM Sans";
