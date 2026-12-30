@@ -254,6 +254,9 @@ func storableBlocks(blocks []model.EditorBlock, attrs bool, path []int, depth in
 
 func storableBlock(b *model.EditorBlock, at *place, attrs bool) error {
 	name := blockNames[b.Type]
+	if model.BrokenText(b.Props) || slices.ContainsFunc(cellsAndText(b), func(r model.InlineContent) bool { return r.Broken }) {
+		return refusal("character", at, "This "+name+" holds a broken character, such as half an emoji, that can't be stored. Delete it, or type it again.")
+	}
 	if key := unstorable(b.Props, b.Type); key != "" {
 		return refusal("format", at, "Markdown can't hold this "+name+"'s "+formatNames(key)+".")
 	}
@@ -307,6 +310,20 @@ func storableBlock(b *model.EditorBlock, at *place, attrs bool) error {
 		}
 	}
 	return nil
+}
+
+// cellsAndText is the runs of b, with those of its cells.
+func cellsAndText(b *model.EditorBlock) []model.InlineContent {
+	if b.TableContent == nil {
+		return b.Content
+	}
+	runs := slices.Clone(b.Content)
+	for _, r := range b.TableContent.Rows {
+		for _, c := range r.Cells {
+			runs = append(runs, c.Content...)
+		}
+	}
+	return runs
 }
 
 func storableRuns(runs []model.InlineContent, at *place, texts *[]string) error {

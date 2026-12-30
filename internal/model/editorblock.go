@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
+	"unicode/utf8"
 )
 
 // EditorBlock is one block of the body editor's document in BlockNote 0.56's
@@ -36,6 +38,8 @@ type InlineContent struct {
 	Href    string          `json:"href,omitempty"`
 	Content []InlineContent `json:"content,omitempty"`
 	Offset  int             `json:"offset"`
+	// Broken says the JSON held text that decoding changed (BrokenText).
+	Broken bool `json:"-"`
 }
 
 // UnmarshalJSON reads a run. A style with a value, such as a text colour, is
@@ -50,6 +54,7 @@ func (c *InlineContent) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*c = InlineContent(raw.plain)
+	c.Broken = BrokenText(data)
 	for style, v := range raw.Styles {
 		switch string(v) {
 		case "false", "null", `""`, `"default"`:
@@ -61,6 +66,36 @@ func (c *InlineContent) UnmarshalJSON(data []byte) error {
 		}
 	}
 	return nil
+}
+
+// BrokenText reports whether JSON holds what decoding turns into U+FFFD without
+// a word: half of a character that UTF-16 writes in two, such as an emoji cut in
+// two in the browser, or bytes that are no UTF-8. A U+FFFD of its own is text.
+func BrokenText(raw []byte) bool {
+	if !utf8.Valid(raw) {
+		return true
+	}
+	unit := func(i int) uint64 { // the \uXXXX at i, or 0
+		if i+6 > len(raw) || raw[i] != '\\' || raw[i+1] != 'u' {
+			return 0
+		}
+		u, _ := strconv.ParseUint(string(raw[i+2:i+6]), 16, 16)
+		return u
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		switch u := unit(i); {
+		case u < 0xd800 || u > 0xdfff:
+			i++ // past the character that the backslash escapes
+		case u < 0xdc00 && unit(i+6) >= 0xdc00 && unit(i+6) <= 0xdfff:
+			i += 11
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 // TableContent is BlockNote 0.56's tableContent. HeaderRows and HeaderCols are
