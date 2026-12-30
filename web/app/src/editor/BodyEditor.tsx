@@ -23,7 +23,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useHtmlDark } from "@/hooks/use-dark-mode"
-import { schema } from "./schema"
+import { schema, styleSpecs } from "./schema"
 import { type BodyComments, threadHighlights, useThreadMarks } from "./threads"
 
 const { heading, source, callout } = schema.blockSpecs
@@ -71,6 +71,7 @@ export const bodySchema = BlockNoteSchema.create({
       ),
     })(),
   },
+  styleSpecs,
 })
 
 export type Blocks = (typeof bodySchema.PartialBlock)[]
@@ -159,6 +160,9 @@ export function useBodyEditor(blocks: Blocks) {
   return useCreateBlockNote({
     schema: bodySchema,
     pasteHandler,
+    // A paste is already converted. These rules read its text as Markdown again,
+    // in code too: `__init__` would become a bold `init`.
+    _tiptapOptions: { enablePasteRules: false },
     initialContent: blocks.length ? blocks : undefined,
     domAttributes: { editor: { "aria-label": "Body" } },
     extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights] })],
