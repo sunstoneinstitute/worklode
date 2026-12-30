@@ -1,6 +1,6 @@
 //go:build windows
 
-package hookrun
+package worktree
 
 import "golang.org/x/sys/windows"
 

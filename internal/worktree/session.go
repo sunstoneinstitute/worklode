@@ -76,3 +76,10 @@ func SessionID(root string) (string, bool) {
 	}
 	return m.SessionID, true
 }
+
+// SessionLive reports whether root has a session marker whose recorded pid is
+// still alive. An absent or unreadable marker, or a dead pid, is not live.
+func SessionLive(root string) bool {
+	m, ok := ReadSessionMarker(root)
+	return ok && m.PID > 0 && pidAlive(m.PID)
+}

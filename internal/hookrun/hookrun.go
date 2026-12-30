@@ -1246,15 +1246,8 @@ func removeSessionMarker(root string) error {
 	return nil
 }
 
-// sessionMarkerFresh reports whether root has a session marker whose recorded
-// pid is still alive. An absent/unreadable marker, or a dead pid, is stale.
-func sessionMarkerFresh(root string) bool {
-	m, ok := readSessionMarker(root)
-	if !ok || m.PID <= 0 {
-		return false
-	}
-	return pidAlive(m.PID)
-}
+// sessionMarkerFresh reports whether a coding session is live in root.
+func sessionMarkerFresh(root string) bool { return worktree.SessionLive(root) }
 
 // warn prints a non-fatal hook warning to stderr. Warnings never change the
 // exit code — stderr is the safe channel that can't corrupt an editor's hook

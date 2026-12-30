@@ -202,6 +202,46 @@ func addWorktree(warn io.Writer, root, dir, branch string) error {
 	return fmt.Errorf("%w (retry attaching existing branch also failed: %v)", err, err2)
 }
 
+// enterWorktree makes dir the worktree for branch. When git already has one
+// there, its lease expired under it and the work in it may be uncommitted, so
+// it is entered as it stands; otherwise it is created. created says which, and
+// is the only licence a rollback has to remove dir (WL-1829).
+//
+// It refuses, naming the way in, when a session is live in the existing
+// worktree or when the branch is checked out at another path: attaching would
+// put two agents on one task.
+func enterWorktree(warn io.Writer, l worktree.Layout, root, dir, branch string) (created bool, err error) {
+	if at, ok := worktree.OnBranch(root, branch); ok {
+		switch info, statErr := os.Stat(at); {
+		case statErr != nil:
+			// Registered but gone from disk: only git's record is left, and it
+			// blocks the add below.
+			gitexec.OK(root, "worktree", "remove", "--force", at)
+		case !sameDir(info, dir):
+			if _, bound := l.TaskID(at); !bound {
+				return false, fmt.Errorf("%s is already checked out at %s, outside %s/; finish or move that worktree first", branch, at, l.Base())
+			}
+			return false, fmt.Errorf("%s is already checked out at %s; run `lode work resume %s`", branch, at, at)
+		case worktree.SessionLive(dir):
+			return false, fmt.Errorf("a session is still running in %s; run `lode work resume %s` once it has ended", dir, dir)
+		default:
+			fmt.Fprintf(warn, "note: entering the existing worktree %s; its uncommitted changes are kept\n", dir)
+			return false, nil
+		}
+	}
+	if err := addWorktree(warn, root, dir, branch); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// sameDir reports whether path is the directory info describes, whatever
+// symlinks either was reached through.
+func sameDir(info os.FileInfo, path string) bool {
+	other, err := os.Stat(path)
+	return err == nil && os.SameFile(info, other)
+}
+
 // branchPoint is where a new task branch is cut from: origin/<default>, after
 // a best-effort fetch. Git's own default — the root checkout's HEAD — makes
 // every claimed worktree inherit whatever that checkout happens to sit on,
@@ -283,9 +323,11 @@ func purgeTaskSecrets(cmd *cobra.Command, taskID string) {
 
 // rollbackClaim undoes a `lode work next` claim after a later step (worktree add,
 // rebind, or brief fetch) fails: it releases the lease and best-effort
-// removes a half-created worktree, clearing the task stamp first in case the
-// removal is the step that fails. All three are best-effort — the caller is
-// already returning the original error and this must not mask it.
+// removes the worktree this command created, clearing the task stamp first in
+// case the removal is the step that fails. dir is "" when there is none to
+// remove: a directory that was already there is never this command's to delete
+// (WL-1829). All three are best-effort — the caller is already returning the
+// original error and this must not mask it.
 func rollbackClaim(ctx context.Context, c *cli.Client, taskID, root, dir string) {
 	if dir != "" {
 		worktree.UnsetTaskID(dir) //nolint:errcheck
@@ -421,13 +463,18 @@ func runNext(cmd *cobra.Command, id string, scope *scopeFlags, kinds []string, s
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: enable git worktree config extension: %v\n", err)
 	}
 
-	if err := addWorktree(cmd.ErrOrStderr(), root, dir, branch); err != nil {
-		rollbackClaim(ctx, c, taskID, root, dir)
+	created, err := enterWorktree(cmd.ErrOrStderr(), layout, root, dir, branch)
+	if err != nil {
+		rollbackClaim(ctx, c, taskID, root, "")
 		return fmt.Errorf("set up worktree for %s: %w", taskID, err)
+	}
+	undo := ""
+	if created {
+		undo = dir
 	}
 
 	// Printed as soon as the worktree exists, not only on full success — a
-	// later failure (e.g. the brief fetch) rolls the worktree back via
+	// later failure (e.g. the brief fetch) rolls a created worktree back via
 	// rollbackClaim, and the operator should still see where it was before
 	// that happened.
 	if !jsonOut(cmd) {
@@ -444,18 +491,18 @@ func runNext(cmd *cobra.Command, id string, scope *scopeFlags, kinds []string, s
 
 	identity, err := worktree.Identity(dir)
 	if err != nil {
-		rollbackClaim(ctx, c, taskID, root, dir)
+		rollbackClaim(ctx, c, taskID, root, undo)
 		return fmt.Errorf("resolve worktree identity: %w", err)
 	}
 
 	if _, _, err := c.RebindWorktree(ctx, taskID, identity); err != nil {
-		rollbackClaim(ctx, c, taskID, root, dir)
+		rollbackClaim(ctx, c, taskID, root, undo)
 		return fmt.Errorf("bind lease to worktree: %w", err)
 	}
 
 	brief, briefRaw, err := c.Brief(ctx, taskID)
 	if err != nil {
-		rollbackClaim(ctx, c, taskID, root, dir)
+		rollbackClaim(ctx, c, taskID, root, undo)
 		return fmt.Errorf("fetch brief for %s: %w", taskID, err)
 	}
 

@@ -470,3 +470,22 @@ func IsClean(root string) (bool, error) {
 	}
 	return out == "", nil
 }
+
+// OnBranch returns the root of the worktree that has branch checked out in
+// root's repository, or ok=false when none does. The path is git's own record,
+// so it can name a directory that no longer exists.
+func OnBranch(root, branch string) (dir string, ok bool) {
+	out, err := gitexec.Text(root, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", false
+	}
+	for line := range strings.Lines(out) {
+		line = strings.TrimRight(line, "\r\n")
+		if path, found := strings.CutPrefix(line, "worktree "); found {
+			dir = path
+		} else if line == "branch refs/heads/"+branch {
+			return dir, true
+		}
+	}
+	return "", false
+}

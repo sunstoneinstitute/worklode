@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/cli"
+	"github.com/sunstoneinstitute/worklode/internal/gitexec"
 	"github.com/sunstoneinstitute/worklode/internal/harness"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
@@ -724,6 +727,10 @@ func TestNextRollsBackOnWorktreeAddFailure(t *testing.T) {
 		t.Fatalf("lode work next with a pre-occupied worktree path: err = nil, want error")
 	}
 
+	if _, err := os.Stat(filepath.Join(dir, "stray.txt")); err != nil {
+		t.Fatalf("stray file in a directory the command did not create: %v", err)
+	}
+
 	detail, _, err := c.GetTask(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("get task: %v", err)
@@ -733,6 +740,169 @@ func TestNextRollsBackOnWorktreeAddFailure(t *testing.T) {
 	}
 	if detail.Lease != nil {
 		t.Fatalf("task lease after rollback = %+v, want nil", detail.Lease)
+	}
+}
+
+// expireInto claims task with `lode work next`, leaves an uncommitted file in
+// its worktree, and lets the sweeper reclaim the lease: the state an agent
+// that died mid-task leaves behind. It returns the worktree and the file.
+func expireInto(t *testing.T, st *store.Store, task model.Task, slug string) (dir, file string) {
+	t.Helper()
+	root := initGitRepo(t)
+	t.Chdir(root)
+	if out, err := runLode(t, "work", "next", task.ID, "--json"); err != nil {
+		t.Fatalf("first lode work next: %v\noutput: %s", err, out)
+	}
+	dir = filepath.Join(root, worktree.DefaultBase, task.ID+"-"+slug)
+	file = filepath.Join(dir, "unsaved.txt")
+	if err := os.WriteFile(file, []byte("not committed yet"), 0o644); err != nil {
+		t.Fatalf("write uncommitted file: %v", err)
+	}
+	if _, err := st.ExpireLeases(context.Background(), time.Now().Add(3*time.Hour)); err != nil {
+		t.Fatalf("expire leases: %v", err)
+	}
+	return dir, file
+}
+
+func requireUnsaved(t *testing.T, file string) {
+	t.Helper()
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("uncommitted work is gone: %v", err)
+	}
+	if string(got) != "not committed yet" {
+		t.Fatalf("uncommitted file = %q, want it untouched", got)
+	}
+}
+
+// TestNextAttachesToExistingWorktree pins WL-1829: re-claiming a task whose
+// lease expired enters the worktree that is already there, with everything
+// uncommitted in it intact, and binds the new lease to it.
+func TestNextAttachesToExistingWorktree(t *testing.T) {
+	st, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	task := createTestTask(t, c, "Keep my work")
+	dir, file := expireInto(t, st, task, "keep-my-work")
+
+	out, err := runLode(t, "work", "next", task.ID, "--json")
+	requireUnsaved(t, file)
+	if err != nil {
+		t.Fatalf("lode work next on an existing worktree: %v\noutput: %s", err, out)
+	}
+	detail, _, err := c.GetTask(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("get task: %v", err)
+	}
+	identity, err := worktree.Identity(dir)
+	if err != nil {
+		t.Fatalf("worktree identity: %v", err)
+	}
+	if detail.State != "in_progress" || detail.Lease == nil || detail.Lease.Worktree != identity {
+		t.Fatalf("after re-claim: state %q lease %+v, want in_progress bound to %s", detail.State, detail.Lease, identity)
+	}
+}
+
+// TestNextKeepsExistingWorktreeWhenALaterStepFails covers the rollbacks after
+// the attach: they give the lease back and leave the directory, and its task
+// stamp, alone.
+func TestNextKeepsExistingWorktreeWhenALaterStepFails(t *testing.T) {
+	st, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	task := createTestTask(t, c, "Later step fails")
+	dir, file := expireInto(t, st, task, "later-step-fails")
+
+	backend, err := url.Parse(os.Getenv("LODE_SERVER"))
+	if err != nil {
+		t.Fatalf("parse server url: %v", err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(backend)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/brief") {
+			http.Error(w, `{"error":"brief is down"}`, http.StatusInternalServerError)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	t.Setenv("LODE_SERVER", ts.URL)
+
+	if out, err := runLode(t, "work", "next", task.ID, "--json"); err == nil {
+		t.Fatalf("lode work next with a failing brief: err = nil, want error\noutput: %s", out)
+	}
+	requireUnsaved(t, file)
+	if id, ok := worktree.StampedTaskID(dir); !ok || id != task.ID {
+		t.Fatalf("task stamp = (%q, %v), want (%s, true)", id, ok, task.ID)
+	}
+	detail, _, err := c.GetTask(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("get task: %v", err)
+	}
+	if detail.State != "ready" || detail.Lease != nil {
+		t.Fatalf("after rollback: state %q lease %+v, want ready with no lease", detail.State, detail.Lease)
+	}
+}
+
+// TestNextRefusesAWorktreeWithALiveSession: the lease is gone but the session
+// is not, so joining it would put two agents on one task. The refusal names
+// the way in.
+func TestNextRefusesAWorktreeWithALiveSession(t *testing.T) {
+	st, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	task := createTestTask(t, c, "Someone is here")
+	dir, file := expireInto(t, st, task, "someone-is-here")
+	if err := worktree.WriteSessionMarker(dir, worktree.SessionMarker{SessionID: "other", PID: os.Getpid()}); err != nil {
+		t.Fatalf("write session marker: %v", err)
+	}
+
+	out, err := runLode(t, "work", "next", task.ID, "--json")
+	requireUnsaved(t, file)
+	if err == nil {
+		t.Fatalf("lode work next into a live session: err = nil, want refusal\noutput: %s", out)
+	}
+	if !strings.Contains(err.Error(), "lode work resume "+dir) {
+		t.Errorf("refusal %q does not name lode work resume %s", err, dir)
+	}
+}
+
+// TestNextRefusesWhenTheBranchIsCheckedOutElsewhere: a worktree for the task
+// at another path is named, never touched.
+func TestNextRefusesWhenTheBranchIsCheckedOutElsewhere(t *testing.T) {
+	_, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	task := createTestTask(t, c, "Moved away")
+	root := initGitRepo(t)
+	t.Chdir(root)
+	elsewhere := filepath.Join(root, worktree.DefaultBase, task.ID+"-renamed")
+	if err := gitexec.Run(root, "worktree", "add", "-b", task.ID+"-moved-away", elsewhere); err != nil {
+		t.Fatalf("add worktree elsewhere: %v", err)
+	}
+	file := filepath.Join(elsewhere, "unsaved.txt")
+	if err := os.WriteFile(file, []byte("not committed yet"), 0o644); err != nil {
+		t.Fatalf("write uncommitted file: %v", err)
+	}
+
+	_, err := runLode(t, "work", "next", task.ID, "--json")
+	requireUnsaved(t, file)
+	if err == nil || !strings.Contains(err.Error(), "lode work resume ") || !strings.Contains(err.Error(), task.ID+"-renamed") {
+		t.Fatalf("err = %v, want a refusal naming lode work resume and the other worktree", err)
+	}
+}
+
+// TestNextRecreatesAWorktreeDeletedByHand: git still lists the worktree, but
+// its directory is gone, so there is nothing to keep and the claim goes ahead.
+func TestNextRecreatesAWorktreeDeletedByHand(t *testing.T) {
+	st, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	task := createTestTask(t, c, "Deleted by hand")
+	dir, _ := expireInto(t, st, task, "deleted-by-hand")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatalf("remove worktree dir: %v", err)
+	}
+	if out, err := runLode(t, "work", "next", task.ID, "--json"); err != nil {
+		t.Fatalf("lode work next: %v\noutput: %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		t.Fatalf("worktree was not recreated: %v", err)
 	}
 }
 

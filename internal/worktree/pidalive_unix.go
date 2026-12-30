@@ -1,6 +1,6 @@
 //go:build unix
 
-package hookrun
+package worktree
 
 import "syscall"
 
