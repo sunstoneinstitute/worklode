@@ -197,6 +197,14 @@ func (c *Client) SetTaskState(ctx context.Context, id, state string) (model.Task
 		model.SetTaskStateInput{State: state}, "task")
 }
 
+// CloseAsMerged is SetTaskState to merged that also names the merge the caller
+// found; the server records the two in one step or, refusing, neither. A server
+// from before WL-REQ-135 refuses the body with status 400.
+func (c *Client) CloseAsMerged(ctx context.Context, id string, merge model.LandedMerge) (model.SetTaskStateResult, []byte, error) {
+	return doJSON[model.SetTaskStateResult](ctx, c, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/state",
+		model.SetTaskStateInput{State: "merged", Merge: &merge}, "task")
+}
+
 // ReportMerge calls POST /api/v1/merges: tell the backbone that sha landed on
 // repo's default branch carrying the work of these tasks. repo may be any git
 // remote URL form; the server normalizes it.

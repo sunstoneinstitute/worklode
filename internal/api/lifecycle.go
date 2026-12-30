@@ -238,6 +238,15 @@ func (s *server) finishTask(w http.ResponseWriter, r *http.Request, eventType st
 // finishTaskWith is finishTask with the caller's own event payload.
 func (s *server) finishTaskWith(w http.ResponseWriter, r *http.Request, eventType string, payload any,
 	transition func(tx *sql.Tx, now time.Time, taskID string, eventID int64) error) {
+	if t := s.finish(w, r, eventType, payload, transition); t != nil {
+		writeJSON(w, http.StatusOK, t)
+	}
+}
+
+// finish is finishTaskWith without the success response: the updated task, or
+// nil when it has written an error.
+func (s *server) finish(w http.ResponseWriter, r *http.Request, eventType string, payload any,
+	transition func(tx *sql.Tx, now time.Time, taskID string, eventID int64) error) *model.Task {
 	id := r.PathValue("id")
 
 	err := s.recordEvent(r.Context(), "cli", eventType, payload,
@@ -250,14 +259,14 @@ func (s *server) finishTaskWith(w http.ResponseWriter, r *http.Request, eventTyp
 		})
 	if err != nil {
 		s.mapStoreErr(w, err)
-		return
+		return nil
 	}
 	t, err := s.st.GetTask(r.Context(), id)
 	if err != nil {
 		s.mapStoreErr(w, err)
-		return
+		return nil
 	}
-	writeJSON(w, http.StatusOK, t)
+	return t
 }
 
 // transitionTo builds the finishTask transition that reads the task's current
@@ -314,10 +323,48 @@ func (s *server) setTaskState(w http.ResponseWriter, r *http.Request) {
 				"; use the claim, release, complete, abandon, reopen, or PATCH endpoints for other transitions")
 		return
 	}
+	if req.Merge != nil {
+		s.closeOnMerge(w, r, req)
+		return
+	}
 	s.finishTask(w, r, setStateEventType(req.State),
 		func(tx *sql.Tx, now time.Time, taskID string, eventID int64) error {
 			return store.ManualTransition(tx, now, taskID, req.State, eventID)
 		})
+}
+
+// closeOnMerge is setTaskState for a close that names the merge its caller
+// found (WL-REQ-135). One transaction records the merge, closes the task and
+// ends the lease, so the close cannot revoke a task token the report still
+// needs, and a refused close leaves no trace of the merge.
+func (s *server) closeOnMerge(w http.ResponseWriter, r *http.Request, req model.SetTaskStateInput) {
+	if req.State != "merged" {
+		writeErr(w, http.StatusUnprocessableEntity, "merge goes with state merged only")
+		return
+	}
+	repo, sha, err := parseMerge(req.Merge.Repo, req.Merge.SHA)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "merge: "+err.Error())
+		return
+	}
+	id := r.PathValue("id")
+	var result string
+	var mapped bool
+	t := s.finish(w, r, setStateEventType(req.State),
+		map[string]any{"task": id, "merge": model.LandedMerge{Repo: repo, SHA: sha}},
+		func(tx *sql.Tx, now time.Time, taskID string, eventID int64) (err error) {
+			result, mapped, err = store.CloseAsMerged(tx, now, taskID, repo, sha, eventID)
+			return err
+		})
+	if t == nil {
+		return
+	}
+	if mapped {
+		s.recordLocalMerge(result)
+	} else {
+		result = model.MergeUnmappedRepo
+	}
+	writeJSON(w, http.StatusOK, model.SetTaskStateResult{Task: *t, Merge: &model.MergeResult{Task: id, Result: result}})
 }
 
 // abandonTask handles POST /api/v1/tasks/{id}/abandon: current state ->
@@ -420,7 +467,7 @@ var lifecycleRouteDocs = map[string]routeDoc{
 	"POST /api/v1/tasks/{id}/state": {
 		summary:   "Move a task to one of its manually settable states",
 		request:   model.SetTaskStateInput{},
-		responses: map[int]any{http.StatusOK: model.Task{}},
+		responses: map[int]any{http.StatusOK: model.SetTaskStateResult{}},
 	},
 	"POST /api/v1/tasks/{id}/abandon": {
 		summary:   "Abandon a task",

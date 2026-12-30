@@ -115,12 +115,18 @@ otherwise. A move the task's workflow has no step for is refused with what to do
 instead, in the server's own error text.
 
 **The done check (WL-REQ-135).** `lode task set state merged <id>` closes the
-task and then checks what the task declares. It writes what it finds to stderr,
-and nothing it finds changes the exit code or the shape of `--json`. The task it
-prints is past `merged` when the merge it found is already deployed. For `merge` it looks for
-the task's branch on the default branch of the clone it runs in: a merge it
-finds goes to `POST /api/v1/merges`, as the `post-merge` hook does, and anything
-else is a warning that says what was looked at. For a deliverable it prints the
+task and checks what the task declares. It writes what it finds to stderr, and
+nothing it finds changes the exit code. For `merge` it looks for the task's
+branch on the default branch of the clone it runs in. A merge it finds goes out
+in the `merge` field of `POST /api/v1/tasks/{id}/state`, and the server records
+the merge and closes the task in one step, or refuses both. `--json` then also
+has `merge` with a `result`: `advanced`, `duplicate`, or `unmapped_repo` for a
+repo the task's project does not map, whose merge is not recorded. The task it
+prints is past `merged` when that merge is already deployed. Anything else is a
+warning that says what was looked at. A server without the field refuses it, so
+the command closes the task without the merge and reports the merge to `POST
+/api/v1/merges` after it. A token scoped to the task has ended by then, and the
+command warns that the merge was not recorded. For a deliverable it prints the
 reported state, or warns that there is none. For `manual` it prints nothing.
 The other states and `lode task complete` run no check. Over the MCP `lode` tool
 there is no clone, so `merge` is always reported as not checked. The `worklode`
