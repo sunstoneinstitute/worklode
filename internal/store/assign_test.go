@@ -505,8 +505,8 @@ func TestAssignTaskNonCrewMember(t *testing.T) {
 	if !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("assign to a non-crew actor: want ErrInvalidInput, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "crew") {
-		t.Fatalf("message must name the crew: %v", err)
+	if !strings.Contains(err.Error(), "Outsider is not on this project's Crew") {
+		t.Fatalf("message must name the person and the Crew: %v", err)
 	}
 	if _, err := startTask(t, s, taskTestNow, task.ID, "outsider"); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("start by a non-crew actor: want ErrInvalidInput, got %v", err)

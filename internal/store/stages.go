@@ -275,6 +275,9 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 		return nil, fmt.Errorf("stage of project %s: %w", projectID, err)
 	}
 	st.StageView = model.StageView{History: []model.StageDecision{}, Carryover: []string{}}
+	if err := explainGates(q, projectID, f.gates); err != nil {
+		return nil, err
+	}
 	st.Deliverables, st.Unfinished = nonNil(f.gates), []string{}
 	if !st.hasStages {
 		const none = "This project did not come from an approved idea, so it has no stages."

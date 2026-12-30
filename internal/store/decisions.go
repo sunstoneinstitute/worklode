@@ -543,7 +543,7 @@ func RecordDecisionTx(tx *sql.Tx, now time.Time, taskID, key, actorID string, a 
 	}
 	if assignee != "" && assignee != actorID {
 		return nil, fmt.Errorf("task %s: assigned to %s, who decides it; unassign first: %w",
-			taskID, assignee, ErrInvalidInput)
+			taskID, actorName(tx, assignee), ErrInvalidInput)
 	}
 	posed, err := lockDecision(tx, taskID, key)
 	if err != nil {

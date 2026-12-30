@@ -22,12 +22,11 @@ const (
 	findingKindLitmus      = "litmus"
 	findingKindPreResearch = "pre_research"
 
-	findingColumns = `id, to_char(date, 'YYYY-MM-DD'), summary, items`
+	findingColumns = `id, to_char(date, 'YYYY-MM-DD'), round, summary, items`
 	findingList    = `SELECT ` + findingColumns + ` FROM idea_findings
-		WHERE idea = $1 AND kind = $2 ORDER BY date DESC, id DESC`
+		WHERE idea = $1 AND kind = $2 ORDER BY round DESC, date DESC, id DESC`
 	// A later round's run is the newest whatever its date says.
-	findingLatest = `SELECT ` + findingColumns + ` FROM idea_findings
-		WHERE idea = $1 AND kind = $2 ORDER BY round DESC, date DESC, id DESC LIMIT 1`
+	findingLatest = findingList + ` LIMIT 1`
 	findingInsert = `INSERT INTO idea_findings (idea, kind, date, summary, items, created_at, created_by, round)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ` + findingColumns
 )
@@ -40,7 +39,7 @@ func scanFinding(row rowScanner) (*model.LitmusTest, error) {
 		id  int64
 		raw []byte
 	)
-	if err := row.Scan(&id, &lt.Date, &lt.Summary, &raw); err != nil {
+	if err := row.Scan(&id, &lt.Date, &lt.Round, &lt.Summary, &raw); err != nil {
 		return nil, err
 	}
 	lt.ID = strconv.FormatInt(id, 10)
@@ -59,7 +58,8 @@ func validFindingDate(d string) error {
 	return nil
 }
 
-// ListLitmusTests returns a shared idea's litmus tests, newest date first.
+// ListLitmusTests returns a shared idea's litmus tests, newest round first,
+// then newest date.
 func (s *Store) ListLitmusTests(ctx context.Context, caller, ideaID string) ([]model.LitmusTest, error) {
 	if err := requireShared(ctx, s.db, caller, ideaID); err != nil {
 		return nil, err
@@ -91,7 +91,7 @@ func (s *Store) LatestPreResearch(ctx context.Context, caller, ideaID string) (*
 	if err != nil {
 		return nil, fmt.Errorf("read pre-research of %s: %w", ideaID, err)
 	}
-	return &model.PreResearch{Findings: f.Recommendations}, nil
+	return &model.PreResearch{Findings: f.Recommendations, Date: f.Date, Round: f.Round}, nil
 }
 
 // PutPreResearch records a new pre-research run on a shared idea, records
