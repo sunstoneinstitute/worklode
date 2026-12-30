@@ -423,7 +423,7 @@ func (s *server) doneStateWarnings(ctx context.Context, project, repo, doneState
 	}
 	// Without the automations: their warnings are not about this repo.
 	return workflow.Warnings(&model.ProjectWorkflows{Default: pw.Default, Workflows: pw.Workflows},
-		[]model.RepoMapping{{Repo: repo, DoneState: doneState}})
+		[]model.RepoMapping{{Repo: repo, DoneState: doneState}}, nil)
 }
 
 // subscriptionWarnings names the events the webhook handler routes that this
