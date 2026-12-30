@@ -42,14 +42,12 @@ func lockApprovalSubject(tx *sql.Tx, approvalID int64) (string, error) {
 	return "", nil
 }
 
-// lockRow takes a row lock on one entity of a fixed table.
+// lockRow takes a row lock on one entity of a fixed table. A row that does not
+// exist locks nothing: the caller's own reads decide what that means.
 func lockRow(tx *sql.Tx, table, id string) error {
 	var one int
 	err := tx.QueryRow(`SELECT 1 FROM `+table+` WHERE id = $1 FOR UPDATE`, id).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("lock %s %s: %w", table, id, err)
 	}
 	return nil
