@@ -9,11 +9,11 @@ import { type BodyComments, type SelectionAnchor, openRanges } from "./threads"
  * highlights the open ones and reports a selection, and `panel` lists them and
  * starts a new one from that selection. `blocks`, `body` and `version` are the
  * ones the BodyView shows. `comparing` says the page shows the body's changes
- * in place of the BodyView.
+ * in place of the BodyView. `sections` is the body's headings by their anchor.
  */
 export function useBodyComments(
   subject: ThreadSubject,
-  { blocks, body, version, comparing }: { blocks: Block[]; body: string; version: number; comparing?: boolean },
+  { blocks, body, version, comparing, sections }: { blocks: Block[]; body: string; version: number; comparing?: boolean; sections?: Record<string, string> },
 ) {
   const readOnly = !useMe().id
   const threads = useThreads(subject)
@@ -37,6 +37,7 @@ export function useBodyComments(
       onOpened={() => setPending(null)}
       readOnly={readOnly}
       comparing={comparing}
+      sections={sections}
     />
   )
   return { comments, panel }

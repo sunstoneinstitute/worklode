@@ -19,7 +19,7 @@ const mounted: (() => void)[] = []
 afterEach(() => mounted.splice(0).forEach((stop) => stop()))
 
 function show(before: Block[], after: Block[]) {
-  const { editor, same } = createChangesEditor(before as Blocks, after as Blocks)
+  const { editor, same, sections } = createChangesEditor(before as Blocks, after as Blocks)
   const host = document.createElement("div")
   document.body.append(host)
   editor.mount(host)
@@ -27,7 +27,7 @@ function show(before: Block[], after: Block[]) {
     editor.unmount()
     host.remove()
   })
-  return { root: editor.domElement!, same }
+  return { root: editor.domElement!, same, sections }
 }
 
 /** The text of a changed body: [-removed-], {+added+}, ~restyled~, a line per block */
@@ -191,6 +191,33 @@ test("the same body has no marks, and an emptied one is all removed", () => {
   expect(diff([p("Gone")], [])).toEqual(["- Gone"])
   expect(diff([], [p("New")])).toEqual(["+ New"])
   expect(show([], []).same).toBe(true)
+})
+
+const h = (text: string, anchor = "", level = 2) => block("heading", text, { level, anchor })
+const changes = (before: Block[], after: Block[]) => show(before, after).sections.map(({ id, heading, change }) => [id, heading, change ?? "same"].join("|"))
+
+test("says of each section whether it changed, and only its number moved", () => {
+  const title = h("Sampling", "", 1)
+  const before = [title, p("Why we sample."), h("1. Scope", "sec-1"), p("The river."), h("2. Blanks", "sec-2"), p("One per day."), h("2.1 Jars", "sec-2.1", 3), p("Glass."), h("3. Notes", "sec-3"), p("None.")]
+  const after = [title, p("Why we sample."), h("1. Scope", "sec-1"), p("The river."), h("2. Weather", "sec-2"), p("Every hour."), h("3. Blanks", "sec-3"), p("Two per day."), h("3.1 Jars", "sec-3.1", 3), p("Glass.")]
+  expect(changes(before, after)).toEqual([
+    "||same",
+    "sec-1|1. Scope|same",
+    "sec-2|2. Weather|added",
+    "sec-3|3. Blanks|changed",
+    "sec-3.1|3.1 Jars|number",
+    // Another section has its anchor now
+    "heading-10|3. Notes|removed",
+  ])
+  const { root } = show(before, after)
+  expect(root.querySelectorAll("#sec-3")).toHaveLength(1)
+  const kept = [...root.querySelectorAll(".bn-block-outer")].filter((el) => !el.matches(".bn-unchanged")).map((el) => el.textContent)
+  expect(kept).toEqual(["2. Weather", "Every hour.", "23. Blanks", "OneTwo per day.", "3. Notes", "None."])
+})
+
+test("a section with a new heading over the same text is one that changed", () => {
+  expect(changes([h("Blanks"), p("One per day.")], [h("Empty jars"), p("One per day.")])).toEqual(["heading-1|Empty jars|changed"])
+  expect(changes([h("Blanks"), p("One per day.")], [h("Weather"), p("Hourly wind speed")])).toEqual(["heading-0|Blanks|removed", "heading-2|Weather|added"])
 })
 
 test("two long, unrelated texts finish", () => {
