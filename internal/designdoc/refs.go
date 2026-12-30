@@ -5,11 +5,11 @@ import (
 	"strings"
 )
 
-// This file is the one walk of a frontmatter's relation fields. Three
-// consumers write edges from a header — the corpus builder here, the store's
-// doc_edges rebuild, and `lode doc import`'s dry run — and they legitimately
-// differ in *which* relations they record. They must not differ in how the
-// header is read, so the traversal is here and the rel set is theirs.
+// This file is the one walk of a frontmatter's relation fields. Two
+// consumers write edges from a header — the store's doc_edges rebuild and
+// `lode doc import`'s dry run — and they legitimately differ in *which*
+// relations they record. They must not differ in how the header is read, so
+// the traversal is here and the rel set is theirs.
 
 // Ref is one reference a frontmatter declares.
 type Ref struct {
