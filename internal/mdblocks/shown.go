@@ -22,8 +22,7 @@ import (
 // ends of a block's text and beside a line break; line breaks at its end; a
 // style on whitespace at the edge of a styled stretch; an entity or an emoji
 // shortcode in place of its character; a heading's `{#id}` in place of its
-// anchor. A callout's or a list item's own line and its first paragraph are
-// one place in Markdown.
+// anchor. An empty list item's first paragraph is its own text in Markdown.
 type shown struct {
 	kind string
 	prop string // the type's own property, such as a heading's level
@@ -67,6 +66,7 @@ func likeText(a, b []glyph) bool { return slices.EqualFunc(a, b, glyph.like) }
 func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 	var out []shown
 	num := 0
+	gap := true // no numbered item is right above, not even an empty paragraph is between
 	for i := range blocks {
 		b := &blocks[i]
 		s := shown{kind: b.Type}
@@ -88,6 +88,7 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 		switch b.Type {
 		case "paragraph":
 			if len(s.text) == 0 && len(s.kids) == 0 {
+				gap = true
 				continue
 			}
 		case "heading":
@@ -114,6 +115,8 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 			}
 			if len(s.text) > 0 {
 				s.kids = append([]shown{own}, s.kids...)
+			} else if len(s.kids) > 0 && s.kids[0].kind == "paragraph" {
+				s.prop += ", own line empty"
 			}
 			s.text = nil
 		case "image":
@@ -123,12 +126,13 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 			s.rows = showRows(b.TableContent)
 		case "source":
 			if s.prop = strings.TrimRight(p.Markdown, " \t\r\n"); s.prop == "" {
+				gap = true
 				continue
 			}
 		}
 		if b.Type == "numberedListItem" {
 			switch {
-			case len(out) > 0 && out[len(out)-1].kind == "numberedListItem":
+			case !gap:
 				num++
 			case p.Start != nil && *p.Start > 0:
 				num = *p.Start
@@ -137,6 +141,7 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 			}
 			s.num = num
 		}
+		gap = b.Type != "numberedListItem"
 		out = append(out, s)
 	}
 	return out
