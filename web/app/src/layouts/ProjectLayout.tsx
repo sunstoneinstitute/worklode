@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { Outlet, useParams } from "@tanstack/react-router"
 import { HttpError, useProject } from "@/api/queries"
 import { ProjectToolbar } from "@/components/ProjectToolbar"
@@ -30,9 +31,23 @@ export function ProjectLayout() {
   }
 
   return (
-    <div className="min-h-screen bg-background pt-13 lg:flex lg:flex-col lg:pt-19">
-      <ProjectToolbar projectId={projectId} projectName={project.data?.name ?? ""} hasSpecs={project.data?.has_specs} />
+    <ProjectFrame projectId={projectId}>
       <Outlet />
+    </ProjectFrame>
+  )
+}
+
+/** The project toolbar above a page. `projectId` is undefined until a page outside the project's own addresses knows it. */
+export function ProjectFrame({ projectId, children }: { projectId: string | undefined; children: ReactNode }) {
+  return (
+    <div className="min-h-screen bg-background pt-13 lg:flex lg:flex-col lg:pt-19">
+      {projectId ? <Toolbar projectId={projectId} /> : null}
+      {children}
     </div>
   )
+}
+
+function Toolbar({ projectId }: { projectId: string }) {
+  const project = useProject(projectId)
+  return <ProjectToolbar projectId={projectId} projectName={project.data?.name ?? ""} hasSpecs={project.data?.has_specs} />
 }

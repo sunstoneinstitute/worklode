@@ -18,17 +18,27 @@ var spaRoutes = []string{
 	"/projects/$projectId",
 	"/projects/$projectId/$kind/$n/edit",
 	"/projects/$projectId/activity",
+	"/projects/$projectId/bug/$n",
+	"/projects/$projectId/chore/$n",
 	"/projects/$projectId/crew",
+	"/projects/$projectId/decision/$n",
 	"/projects/$projectId/deleted",
+	"/projects/$projectId/design/$n",
 	"/projects/$projectId/documents",
+	"/projects/$projectId/feature/$n",
 	"/projects/$projectId/progress",
+	"/projects/$projectId/rally/$n",
+	"/projects/$projectId/review/$n",
 	"/projects/$projectId/reviews/$reviewId",
 	"/projects/$projectId/rule/$n",
 	"/projects/$projectId/rule/$n/$ver",
 	"/projects/$projectId/rule/$n/edit",
+	"/projects/$projectId/spike/$n",
+	"/projects/$projectId/task/$n",
 	"/projects/$projectId/tasks",
 	"/projects/$projectId/term/$slug",
 	"/tasks",
+	"/tasks/$taskId",
 }
 
 // spaViaCanonical holds the spaRoutes paths registerSPA does not register,
@@ -43,9 +53,19 @@ var spaRoutes = []string{
 // projectEntityPage hands {ver} "edit" to the shell.
 var spaViaCanonical = map[string]bool{
 	"/projects/$projectId/$kind/$n/edit": true,
+	"/projects/$projectId/bug/$n":        true,
+	"/projects/$projectId/chore/$n":      true,
+	"/projects/$projectId/decision/$n":   true,
+	"/projects/$projectId/design/$n":     true,
+	"/projects/$projectId/feature/$n":    true,
+	"/projects/$projectId/rally/$n":      true,
+	"/projects/$projectId/review/$n":     true,
 	"/projects/$projectId/rule/$n":       true,
 	"/projects/$projectId/rule/$n/$ver":  true,
+	"/projects/$projectId/spike/$n":      true,
+	"/projects/$projectId/task/$n":       true,
 	"/projects/$projectId/term/$slug":    true,
+	"/tasks/$taskId":                     true,
 }
 
 // muxPattern turns a TanStack route ("/projects/$id") into its ServeMux path
