@@ -71,6 +71,15 @@ func GoverningWorkflow(tx *sql.Tx, taskID string) (workflow.Governing, error) {
 	return workflow.Resolve(pw, override), nil
 }
 
+// undeclaredTransition is the refusal of an edge g, which governs taskID, lacks.
+func undeclaredTransition(tx *sql.Tx, g workflow.Governing, taskID, from, to string) error {
+	e := &UndeclaredTransitionError{Task: taskID, From: from, To: to, Workflow: g.Name, OnceStarted: g.Declares("in_progress", to)}
+	if err := tx.QueryRow(`SELECT project_id FROM tasks WHERE id = $1`, taskID).Scan(&e.Project); err != nil {
+		return fmt.Errorf("project of task %s: %w", taskID, err)
+	}
+	return e
+}
+
 // ProjectWorkflows returns the project's stored workflows and automations, nil
 // when it chose nothing and runs the built-in workflow (WL-REQ-148).
 func (s *Store) ProjectWorkflows(ctx context.Context, projectID string) (*model.ProjectWorkflows, error) {

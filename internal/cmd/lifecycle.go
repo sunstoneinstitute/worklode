@@ -637,7 +637,7 @@ func newSubmitCmd() *cobra.Command {
 // should still get its lease released rather than a transition error. Any
 // other refusal is the server's to report, unchanged.
 func submitForReview(ctx context.Context, c *cli.Client, taskID string) (model.Task, []byte, error) {
-	t, raw, err := submitTask(c, ctx, taskID)
+	t, raw, err := c.SubmitTask(ctx, taskID)
 	if err == nil {
 		return t, raw, nil
 	}
@@ -650,19 +650,6 @@ func submitForReview(ctx context.Context, c *cli.Client, taskID string) (model.T
 		return model.Task{}, nil, err
 	}
 	return detail.Task, raw, nil
-}
-
-// submitTask is Client.SubmitTask that says what to do instead when the task's
-// workflow has no review step (WL-REQ-150): the refusal alone leaves a worker
-// that finished with no way to say so.
-func submitTask(c *cli.Client, ctx context.Context, taskID string) (model.Task, []byte, error) {
-	t, raw, err := c.SubmitTask(ctx, taskID)
-	detail, g, ok := undeclaredStep(ctx, c, taskID, "in_review", err)
-	if !ok || detail.State != "in_progress" {
-		return t, raw, err
-	}
-	return t, raw, fmt.Errorf("workflow %q takes no task from in_progress to in_review, so %s was not submitted: open its pull request, whose merge moves the task on, or close work that is not code with `lode task complete %s`: %w",
-		g.Name, taskID, taskID, err)
 }
 
 // newBlockCmd builds `lode work block --on <blocker-id>`.

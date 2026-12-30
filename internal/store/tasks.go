@@ -364,7 +364,7 @@ func transitionKnown(tx *sql.Tx, now time.Time, taskID, current, from, to string
 			return err
 		}
 		if !g.Declares(from, to) {
-			return &UndeclaredTransitionError{Task: taskID, From: from, To: to, Workflow: g.Name}
+			return undeclaredTransition(tx, g, taskID, from, to)
 		}
 	}
 	if to == "in_review" {

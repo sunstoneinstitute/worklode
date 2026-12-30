@@ -1071,7 +1071,7 @@ func newTaskStopCmd() *cobra.Command {
 
 func newTaskSubmitCmd() *cobra.Command {
 	return newTaskTransitionCmd("submit <id>", "Move your in-progress task to review, where its workflow has in_review.",
-		false, submitTask)
+		false, (*cli.Client).SubmitTask)
 }
 
 // taskSetFields are the fields `lode task set` writes. The switch below
@@ -1091,8 +1091,7 @@ var taskSetFields = []string{"state", "skills", "reviewers", "checklist"}
 // The field and a state value are checked here, before any client call, so a
 // typo names the valid values instead of costing a round trip. Whether the
 // named state is legal from where the task currently stands is not checked
-// here at all: that is the server's call, and its refusal comes back with what
-// to do about it when the task's workflow is what refused it.
+// here at all: that is the server's call.
 func newTaskSetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         "set <field> <value…> <id>",
@@ -1210,7 +1209,7 @@ everything between the field and the id is the value.
 				t, raw, err = c.SetTaskState(cmd.Context(), id, values[0])
 			}
 			if err != nil {
-				return explainUndeclaredStep(cmd.Context(), c, id, values[0], err)
+				return err
 			}
 			// The work on this task is over, so drop the current worktree's
 			// stamp exactly as the transition commands with clearBinding do.
