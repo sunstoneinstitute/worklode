@@ -2,12 +2,13 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -45,7 +46,7 @@ Body.
 const todoPlanOpen = `---
 status: accepted
 covers:
-  - docs/specs/001-example.md#sec-1
+  - WL-SPEC-1#sec-1
 ---
 # Plan 1-1 — Build the first section
 
@@ -59,23 +60,20 @@ Body.
 type todoServer struct {
 	listCalls, bodyCalls, taskCalls atomic.Int64
 	// edgeOverrides replaces one document's GET /docs/{id} Edges outright,
-	// keyed by its corpus slug (filename minus ".md"). It exists for a
-	// fixture whose body carries no header, so testDocDetail's own
+	// keyed by its ref. It exists for a fixture whose body carries no header, so testDocDetail's own
 	// header-derived Edges would be empty: the backbone can still hold
 	// edges for such a document (set structurally, e.g. `lode doc link`,
 	// never by parsing the body — WL-913), and this is how a test states
 	// that fact without writing one.
 	edgeOverrides map[string][]model.DocEdge
+	// resolve is what GET /docs/resolve answers for each ref, the fallback for
+	// a slug the checkout's own project does not hold.
+	resolve map[string]model.Doc
 }
 
 // setupTodoCorpus stands up a repo and the backbone that serves its corpus:
-// specs and plans keyed by the corpus filename each document was imported
-// from, since that name minus ".md" is the slug the backbone stores
-// (docimport.go) and designdoc.CorpusPath turns back into a path. tasks is
-// the GET /tasks body the closure lookup reads.
-//
-// Nothing is written to disk under the corpus directories: the command reads
-// documents from the backbone, so it must work in a checkout that holds none.
+// spec and plan bodies keyed by ref. tasks is the GET /tasks body the closure
+// lookup reads.
 func setupTodoCorpus(t *testing.T, specs, plans map[string]string, tasks string) *todoServer {
 	t.Helper()
 	home := t.TempDir()
@@ -92,53 +90,30 @@ func setupTodoCorpus(t *testing.T, specs, plans map[string]string, tasks string)
 
 	var docs []model.Doc
 	bodies := map[int64]string{}
-	planNumber := 0
-	add := func(files map[string]string, planCorpus bool) {
-		names := make([]string, 0, len(files))
-		for name := range files {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
+	add := func(kind string, byRef map[string]string) {
+		for _, ref := range slices.Sorted(maps.Keys(byRef)) {
+			sh, ok := designdoc.ParseShorthand(ref)
+			if !ok {
+				t.Fatalf("fixture key %q is not a document ref", ref)
+			}
 			id := int64(len(docs) + 1)
-			slug := strings.TrimSuffix(name, ".md")
-			kind := "plan"
-			number := 0
-			if planCorpus {
-				// Plans sit on their project's own sequence (WL-REQ-122), so
-				// they render as WL-PLAN-n like every other document.
-				planNumber++
-				number = planNumber
-			}
-			if !planCorpus {
-				kind = "spec"
-				parsed, err := designdoc.Parse([]byte(files[name]))
-				if err != nil {
-					t.Fatalf("parse fixture %s: %v", name, err)
-				}
-				if parsed.Frontmatter != nil && parsed.Frontmatter.Kind == "adr" {
-					kind = "adr"
-				}
-				if m := docFixtureNumber.FindStringSubmatch(slug); m != nil {
-					number, _ = strconv.Atoi(m[1])
-				}
-			}
+			slug := fmt.Sprintf("%s-fixture-%d", kind, sh.Number)
 			docs = append(docs, model.Doc{
-				ID: id, Project: "proj", ProjectKey: "WL", Kind: kind, Number: number,
+				ID: id, Project: "proj", ProjectKey: "WL", Kind: kind, Number: sh.Number,
 				Slug: slug, Title: model.Markdown(slug), Status: "accepted", Version: 1,
 			})
-			bodies[id] = files[name]
+			bodies[id] = byRef[ref]
 		}
 	}
-	add(specs, false)
-	add(plans, true)
+	add("spec", specs)
+	add("plan", plans)
 	// One document from another project, as `lode doc import` lands a
 	// foreign corpus: a body with no frontmatter at all. The walk must
 	// never read it — a target's corpus is its own project's (WL-722).
 	foreign := int64(len(docs) + 1)
 	docs = append(docs, model.Doc{
 		ID: foreign, Project: "other", ProjectKey: "OTHR", Kind: "spec", Number: 1,
-		Slug: "0001-foreign", Title: "Foreign", Status: "accepted", Version: 1,
+		Slug: "foreign", Title: "Foreign", Status: "accepted", Version: 1,
 	})
 	bodies[foreign] = "# Foreign\n\nNo frontmatter here.\n"
 
@@ -165,6 +140,14 @@ func setupTodoCorpus(t *testing.T, specs, plans map[string]string, tasks string)
 		}
 		writeTestJSON(t, w, model.DocListResponse{Docs: listed})
 	})
+	mux.HandleFunc("GET /api/v1/docs/resolve", func(w http.ResponseWriter, r *http.Request) {
+		d, ok := srv.resolve[r.URL.Query().Get("ref")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeTestJSON(t, w, d)
+	})
 	mux.HandleFunc("GET /api/v1/docs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		srv.bodyCalls.Add(1)
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -175,7 +158,7 @@ func setupTodoCorpus(t *testing.T, specs, plans map[string]string, tasks string)
 			d.Body = model.Markdown(bodies[id])
 			detail := model.DocDetail{Doc: d}
 			detail.Sections, detail.Edges = testDocDetail(t, d, docs)
-			if override, ok := srv.edgeOverrides[d.Slug]; ok {
+			if override, ok := srv.edgeOverrides[d.FormatRef()]; ok {
 				detail.Edges = override
 			}
 			writeTestJSON(t, w, detail)
@@ -199,7 +182,7 @@ func setupTodoCorpus(t *testing.T, specs, plans map[string]string, tasks string)
 // serves, which the backbone derives from the header when the document is
 // written: anchored sections, and covers/defers/requires edges, a defers
 // edge carrying its owner the way store.ListDocEdges returns it. A
-// reference names a fixture document only by its exact corpus path; anything
+// reference names a fixture document only by its exact ref; anything
 // else is kept verbatim in ToExternal. A fixture pinning a headerless body
 // states its edges through todoServer.edgeOverrides instead.
 func testDocDetail(t *testing.T, d model.Doc, docs []model.Doc) ([]model.DocSection, []model.DocEdge) {
@@ -221,15 +204,9 @@ func testDocDetail(t *testing.T, d model.Doc, docs []model.Doc) ([]model.DocSect
 	if parsed.Frontmatter == nil {
 		return sections, nil
 	}
-	byPath := make(map[string]model.Doc, len(docs))
+	byRef := make(map[string]model.Doc, len(docs))
 	for _, other := range docs {
-		byPath[designdoc.CorpusPath(other.Kind, other.Slug)] = other
-	}
-	refOr := func(ref string) string {
-		if other, ok := byPath[ref]; ok {
-			return other.FormatRef()
-		}
-		return ref
+		byRef[other.FormatRef()] = other
 	}
 	rels := []string{"requires"}
 	if d.Kind == "plan" {
@@ -239,14 +216,15 @@ func testDocDetail(t *testing.T, d model.Doc, docs []model.Doc) ([]model.DocSect
 	for _, r := range parsed.Frontmatter.RefsFor(rels...) {
 		de := model.DocEdge{Type: r.Rel, FromAnchor: r.SrcAnchor}
 		base, anchor := designdoc.SplitFragment(r.Ref)
-		if target, ok := byPath[base]; ok {
+		if target, ok := byRef[base]; ok {
 			de.ToDoc, de.ToSlug, de.ToKind, de.ToAnchor = target.ID, target.Slug, target.Kind, anchor
 			de.ToNumber, de.ToStatus, de.ToProject = target.Number, target.Status, target.Project
+			de.ToKey = target.ProjectKey
 		} else {
 			de.ToExternal = r.Ref
 		}
 		if r.Deferral != nil {
-			de.Owner = refOr(r.Deferral.To)
+			de.Owner = r.Deferral.To
 		}
 		edges = append(edges, de)
 	}
@@ -262,8 +240,8 @@ const noTasks = `{"tasks":[]}`
 // detail names the task.
 func TestDocTodoTable(t *testing.T) {
 	setupTodoCorpus(t,
-		map[string]string{"001-example.md": todoSpec},
-		map[string]string{"001-1-first.md": todoPlanOpen},
+		map[string]string{"WL-SPEC-1": todoSpec},
+		map[string]string{"WL-PLAN-1": todoPlanOpen},
 		`{"tasks":[{"id":"WL-1","project":"proj","title":"one","state":"ready","closed":false,"plan_doc":2}]}`)
 
 	out, err := runLode(t, "doc", "todo", "WL-SPEC-1")
@@ -277,17 +255,12 @@ func TestDocTodoTable(t *testing.T) {
 		"1 section has no covering plan",
 		"unexecuted",
 		"sec-1",
-		// Documents are named by the reference `lode show` takes, never by
-		// a corpus path: no such file exists (WL-624).
 		"WL-PLAN-1",
 		"1 task open: WL-1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q\noutput:\n%s", want, out)
 		}
-	}
-	if strings.Contains(out, ".md") {
-		t.Errorf("output still names a corpus path:\n%s", out)
 	}
 }
 
@@ -299,7 +272,7 @@ func TestDocTodoPlanTasksCostOneRequest(t *testing.T) {
 	const plans = `---
 status: accepted
 covers:
-  - docs/specs/001-example.md#sec-1
+  - WL-SPEC-1#sec-1
 ---
 # Plan 1-1 — First
 
@@ -308,7 +281,7 @@ Body.
 	const secondPlan = `---
 status: accepted
 covers:
-  - docs/specs/001-example.md#sec-2
+  - WL-SPEC-1#sec-2
 ---
 # Plan 1-2 — Second
 
@@ -321,8 +294,8 @@ Body.
 	// reading `state` fails here. WL-2 belongs to no plan, so it must not
 	// reach either item.
 	srv := setupTodoCorpus(t,
-		map[string]string{"001-example.md": todoSpec},
-		map[string]string{"001-1-first.md": plans, "001-2-second.md": secondPlan},
+		map[string]string{"WL-SPEC-1": todoSpec},
+		map[string]string{"WL-PLAN-1": plans, "WL-PLAN-2": secondPlan},
 		`{"tasks":[`+
 			`{"id":"WL-1","project":"proj","title":"one","state":"ready","closed":true,"plan_doc":2},`+
 			`{"id":"WL-2","project":"proj","title":"two","state":"merged","closed":false},`+
@@ -343,7 +316,7 @@ Body.
 			list, body, task)
 	}
 	// WL-1 is closed: its plan owes nothing and must not appear.
-	if strings.Contains(out, "001-1-first.md") {
+	if strings.Contains(out, "WL-PLAN-1") {
 		t.Errorf("closed task's plan still reported:\n%s", out)
 	}
 	// The second plan's task is minted and unpublished, which is work to
@@ -363,7 +336,7 @@ Body.
 const todoPlanStaleDraftBody = `---
 status: draft
 covers:
-  - docs/specs/001-example.md#sec-1
+  - WL-SPEC-1#sec-1
 ---
 # Plan 1-1 — Build the first section
 
@@ -377,8 +350,8 @@ Body.
 // never "plan-draft".
 func TestDocTodoStatusFromRow(t *testing.T) {
 	setupTodoCorpus(t,
-		map[string]string{"001-example.md": todoSpec},
-		map[string]string{"001-1-first.md": todoPlanStaleDraftBody}, noTasks)
+		map[string]string{"WL-SPEC-1": todoSpec},
+		map[string]string{"WL-PLAN-1": todoPlanStaleDraftBody}, noTasks)
 
 	out, err := runLode(t, "doc", "todo", "WL-SPEC-1", "--json")
 	if err != nil {
@@ -414,8 +387,8 @@ func TestDocTodoStatusFromRow(t *testing.T) {
 // no half of this question a client can answer without it.
 func TestDocTodoUnreachableServerFails(t *testing.T) {
 	setupTodoCorpus(t,
-		map[string]string{"001-example.md": todoSpec},
-		map[string]string{"001-1-first.md": todoPlanOpen}, noTasks)
+		map[string]string{"WL-SPEC-1": todoSpec},
+		map[string]string{"WL-PLAN-1": todoPlanOpen}, noTasks)
 	t.Setenv("LODE_SERVER", "http://127.0.0.1:1")
 	t.Setenv("LODE_TOKEN", "test-token")
 
@@ -431,8 +404,8 @@ func TestDocTodoUnreachableServerFails(t *testing.T) {
 // json tag fails here instead of round-tripping through its own change.
 func TestDocTodoJSON(t *testing.T) {
 	setupTodoCorpus(t,
-		map[string]string{"001-example.md": todoSpec},
-		map[string]string{"001-1-first.md": todoPlanOpen},
+		map[string]string{"WL-SPEC-1": todoSpec},
+		map[string]string{"WL-PLAN-1": todoPlanOpen},
 		`{"tasks":[{"id":"WL-1","project":"proj","title":"one","state":"ready","closed":false,"plan_doc":2}]}`)
 
 	out, err := runLode(t, "doc", "todo", "WL-SPEC-1", "--json")
@@ -520,7 +493,7 @@ func TestDocTodoTruncatesAnchorList(t *testing.T) {
 		n := strconv.Itoa(i)
 		b.WriteString("## " + n + ". Section {#sec-" + n + "}\n\nBody.\n\n")
 	}
-	setupTodoCorpus(t, map[string]string{"002-wide.md": b.String()}, nil, noTasks)
+	setupTodoCorpus(t, map[string]string{"WL-SPEC-2": b.String()}, nil, noTasks)
 
 	out, err := runLode(t, "doc", "todo", "WL-SPEC-2")
 	if err != nil {
@@ -549,7 +522,7 @@ func TestDocTodoPrintsShortAnchorListWhole(t *testing.T) {
 		n := strconv.Itoa(i)
 		b.WriteString("## " + n + ". Section {#sec-" + n + "}\n\nBody.\n\n")
 	}
-	setupTodoCorpus(t, map[string]string{"003-narrow.md": b.String()}, nil, noTasks)
+	setupTodoCorpus(t, map[string]string{"WL-SPEC-3": b.String()}, nil, noTasks)
 
 	out, err := runLode(t, "doc", "todo", "WL-SPEC-3")
 	if err != nil {
@@ -569,8 +542,8 @@ func TestDocTodoPrintsShortAnchorListWhole(t *testing.T) {
 // It used to print "unresolved: project WL not known here" and exit 0.
 func TestDocTodoResolvesShorthandWithoutProjectKey(t *testing.T) {
 	setupTodoCorpus(t,
-		map[string]string{"001-example.md": todoSpec},
-		map[string]string{"001-1-first.md": todoPlanOpen}, noTasks)
+		map[string]string{"WL-SPEC-1": todoSpec},
+		map[string]string{"WL-PLAN-1": todoPlanOpen}, noTasks)
 	// setupTodoCorpus chdir'd into the repo it wrote; drop the key line.
 	if err := os.WriteFile(filepath.Join(".worklode", "config.toml"),
 		[]byte("current_project = \"proj\"\n"), 0o600); err != nil {
@@ -593,8 +566,8 @@ func TestDocTodoResolvesShorthandWithoutProjectKey(t *testing.T) {
 // resolved, so a ref it could not resolve must not read as "no work" (WL-348).
 func TestDocTodoRefErrors(t *testing.T) {
 	setupTodoCorpus(t,
-		map[string]string{"001-example.md": todoSpec},
-		map[string]string{"001-1-first.md": todoPlanOpen, "009-1-other.md": todoPlanOpen}, noTasks)
+		map[string]string{"WL-SPEC-1": todoSpec},
+		map[string]string{"WL-PLAN-1": todoPlanOpen, "WL-PLAN-2": todoPlanOpen}, noTasks)
 
 	out, err := runLode(t, "doc", "todo", "OT-SPEC-1")
 	if err == nil {
@@ -609,15 +582,11 @@ func TestDocTodoRefErrors(t *testing.T) {
 		t.Errorf("err = %v; want the sentinel explained", err)
 	}
 
-	// A plan now resolves (WL-REQ-122 gave it a number), so it refuses at
-	// designdoc.Todo's own "this walk starts from a spec or ADR" guard, which
-	// says why rather than reporting the ref as naming nothing. The ref names
-	// plan 009-1 rather than 001-1 because a ref that matches no path falls
-	// through to the number form, where "001-1-first" would resolve to spec 1.
-	if out, err = runLode(t, "doc", "todo", "docs/plans/009-1-other.md"); err == nil {
+	// The refusal names the ref the caller passed, never a file (WL-1822).
+	if out, err = runLode(t, "doc", "todo", "WL-PLAN-2"); err == nil {
 		t.Errorf("a plan was accepted as a starting point\noutput: %s", out)
-	} else if !strings.Contains(err.Error(), "this walk starts from a spec or ADR") {
-		t.Errorf("err = %v; want it to refuse the plan path", err)
+	} else if want := "WL-PLAN-2 is a plan; this walk starts from a spec"; err.Error() != want {
+		t.Errorf("err = %q; want %q", err, want)
 	}
 }
 
@@ -637,10 +606,10 @@ Intro.
 Body.
 `
 	requiring := strings.Replace(todoSpec, "covers: NO-SPEC\n",
-		"covers: NO-SPEC\nrequires: docs/specs/003-required.md\n", 1)
+		"covers: NO-SPEC\nrequires: WL-SPEC-3\n", 1)
 	setupTodoCorpus(t,
-		map[string]string{"001-example.md": requiring, "003-required.md": required},
-		map[string]string{"001-1-first.md": todoPlanOpen}, noTasks)
+		map[string]string{"WL-SPEC-1": requiring, "WL-SPEC-3": required},
+		map[string]string{"WL-PLAN-1": todoPlanOpen}, noTasks)
 
 	out, err := runLode(t, "doc", "todo", "WL-SPEC-1", "--deps")
 	if err != nil {
@@ -681,7 +650,7 @@ Body.
 	const donePlan = `---
 status: accepted
 covers:
-  - docs/specs/004-done.md#sec-1
+  - WL-SPEC-4#sec-1
 ---
 # Plan 4-1 — Done
 
@@ -691,8 +660,8 @@ Body.
 	// the plan's document id (the spec is 1, the plan 2), which is what makes
 	// it the plan's task.
 	setupTodoCorpus(t,
-		map[string]string{"004-done.md": covered},
-		map[string]string{"004-1-done.md": donePlan},
+		map[string]string{"WL-SPEC-4": covered},
+		map[string]string{"WL-PLAN-1": donePlan},
 		`{"tasks":[{"id":"WL-1","project":"proj","title":"one","state":"ready","closed":true,"plan_doc":2}]}`)
 
 	out, err := runLode(t, "doc", "todo", "WL-SPEC-4")
@@ -711,37 +680,26 @@ Body.
 // column is still padded by what the reader sees rather than by the length of
 // the URL behind it.
 func TestDocTodoRefsLinkAndAlign(t *testing.T) {
-	refs := newDocTodoRefs([]model.Doc{
-		{Kind: "spec", Number: 1, Slug: "001-example", ProjectKey: "WL"},
-		{Kind: "plan", Number: 7, Slug: "001-1-first", ProjectKey: "WL"},
-		{Kind: "plan", Number: 12, Slug: "001-2-second", ProjectKey: "WL"},
-	}, "https://lode.example")
+	links := docTodoLinks("https://lode.example")
+	linked := func(ref string) string { return cli.Hyperlink("https://lode.example/"+ref, ref) }
 
-	link := refs.ref("docs/plans/001-1-first.md")
-	if !strings.Contains(link, "https://lode.example/WL-PLAN-7") ||
-		!strings.Contains(link, "WL-PLAN-7") {
-		t.Fatalf("plan reference is not a link to its cockpit page: %q", link)
+	// Every document ref in a line is linked, whole: WL-PLAN-1 is not a link
+	// inside WL-PLAN-12, and a rule or task id is left alone.
+	got := links.link("WL-SPEC-1 requires WL-PLAN-12, WL-PLAN-1 (WL-REQ-191, WL-7)")
+	want := linked("WL-SPEC-1") + " requires " + linked("WL-PLAN-12") + ", " + linked("WL-PLAN-1") + " (WL-REQ-191, WL-7)"
+	if got != want {
+		t.Errorf("link = %q; want %q", got, want)
 	}
-	// A reference inside a produced line is rewritten too, by either form the
-	// walk names a document in.
-	if got := refs.rewrite("requires docs/plans/001-2-second.md, not discharged"); got !=
-		"requires "+refs.ref("docs/plans/001-2-second.md")+", not discharged" {
-		t.Errorf("rewrite left a corpus path: %q", got)
-	}
-	if got := refs.rewrite("001-example.md requires 001-2-second.md"); strings.Contains(got, ".md") {
-		t.Errorf("bare filenames survived the rewrite: %q", got)
-	}
-	// A path no document claims is still not printed as a path.
-	if got := refs.ref("docs/specs/009-missing.md"); got != "009-missing" {
-		t.Errorf("unknown path = %q; want its slug", got)
+	if got := docTodoLinks("").link("WL-SPEC-1"); got != "WL-SPEC-1" {
+		t.Errorf("link with no server = %q; want the bare ref", got)
 	}
 
 	var buf strings.Builder
-	writeDocTodoTable(&buf, refs, []designdoc.TodoItem{
-		{Type: designdoc.TodoUnexecuted, Doc: "docs/specs/001-example.md", Anchor: "sec-1",
-			Plan: "docs/plans/001-1-first.md", Detail: "1 task open: WL-1"},
-		{Type: designdoc.TodoUnexecuted, Doc: "docs/specs/001-example.md", Anchor: "sec-2",
-			Plan: "docs/plans/001-2-second.md", Detail: "1 task open: WL-2"},
+	writeDocTodoTable(&buf, links, "WL-SPEC-1", []designdoc.TodoItem{
+		{Type: designdoc.TodoUnexecuted, Doc: "WL-SPEC-1", Anchor: "sec-1",
+			Plan: "WL-PLAN-7", Detail: "1 task open: WL-1"},
+		{Type: designdoc.TodoUnexecuted, Doc: "WL-SPEC-1", Anchor: "sec-2",
+			Plan: "WL-PLAN-12", Detail: "1 task open: WL-2"},
 	}, designdoc.Diagnostics{})
 	var details []int
 	for _, line := range strings.Split(buf.String(), "\n") {
@@ -754,14 +712,32 @@ func TestDocTodoRefsLinkAndAlign(t *testing.T) {
 	}
 }
 
+// TestDocTodoForeignSlugWithoutKey pins the target's identity when only GET
+// /docs/resolve can name it: that answer carries no project key, so the ref
+// the walk starts from takes the key from the project's listed documents.
+func TestDocTodoForeignSlugWithoutKey(t *testing.T) {
+	srv := setupTodoCorpus(t, map[string]string{"WL-SPEC-1": todoSpec}, nil, noTasks)
+	srv.resolve = map[string]model.Doc{
+		"foreign": {ID: 2, Project: "other", Kind: "spec", Number: 1, Slug: "foreign", Status: "accepted"},
+	}
+
+	out, err := runLode(t, "doc", "todo", "foreign")
+	if err != nil {
+		t.Fatalf("doc todo: %v\noutput: %s", err, out)
+	}
+	if want := "nothing outstanding: every section of OTHR-SPEC-1 is planned and executed\n"; out != want {
+		t.Errorf("output = %q; want %q", out, want)
+	}
+}
+
 // TestDocTodoReadsOnlyTheTargetsProject pins the corpus the walk parses to
 // the target's project. Every fixture carries one foreign document with no
 // frontmatter, so a walk that read it would fail to parse; this test states
 // the rule the others only rely on, and checks the body was never fetched.
 func TestDocTodoReadsOnlyTheTargetsProject(t *testing.T) {
 	srv := setupTodoCorpus(t,
-		map[string]string{"001-example.md": todoSpec},
-		map[string]string{"001-1-first.md": todoPlanStaleDraftBody}, noTasks)
+		map[string]string{"WL-SPEC-1": todoSpec},
+		map[string]string{"WL-PLAN-1": todoPlanStaleDraftBody}, noTasks)
 
 	out, err := runLode(t, "doc", "todo", "WL-SPEC-1", "--json")
 	if err != nil {
@@ -781,10 +757,10 @@ func TestDocTodoReadsOnlyTheTargetsProject(t *testing.T) {
 // nothing, the same as an accepted plan that declared no `covers` ever would.
 func TestDocTodoThinBodyDegrades(t *testing.T) {
 	setupTodoCorpus(t,
-		map[string]string{"001-example.md": todoSpec},
+		map[string]string{"WL-SPEC-1": todoSpec},
 		map[string]string{
-			"001-1-first.md":  todoPlanOpen,
-			"001-2-second.md": "# Plan 1-2 — Imported without frontmatter\n\nBody.\n",
+			"WL-PLAN-1": todoPlanOpen,
+			"WL-PLAN-2": "# Plan 1-2 — Imported without frontmatter\n\nBody.\n",
 		}, noTasks)
 
 	out, err := runLode(t, "doc", "todo", "WL-SPEC-1")
@@ -807,28 +783,16 @@ func TestDocTodoThinBodyDegrades(t *testing.T) {
 	}
 }
 
-// todoPlanShorthandCovers covers sec-1 in full, naming the spec by the
-// WL-SPEC-1 shorthand rather than a corpus path — the form WL-REQ-168 asks an
-// author to write, and the only form whose resolution needs a project key.
-const todoPlanShorthandCovers = `---
-status: accepted
-covers:
-  - WL-SPEC-1#sec-1
----
-# Plan 1-1 — Build the first section
-
-Body.
-`
-
-// TestDocTodoShorthandCoversWithoutConfigKey pins WL-756: the key that
-// resolves a shorthand `covers:` target is the target document's own, not
-// the checkout's. A .worklode/config.toml carrying no project_key used to
-// fail every shorthand in the corpus at once, so every covered section read
-// as unplanned — a silent false negative indistinguishable from a real gap.
-func TestDocTodoShorthandCoversWithoutConfigKey(t *testing.T) {
-	setupTodoCorpus(t,
-		map[string]string{"001-example.md": todoSpec},
-		map[string]string{"001-1-first.md": todoPlanShorthandCovers}, noTasks)
+// TestDocTodoUnresolvedRefWithoutConfigKey pins WL-756: a covers edge the
+// backbone stored unresolved still counts when its text is the ref of a spec
+// the walk holds, whether or not .worklode/config.toml carries a project_key.
+func TestDocTodoUnresolvedRefWithoutConfigKey(t *testing.T) {
+	srv := setupTodoCorpus(t,
+		map[string]string{"WL-SPEC-1": todoSpec},
+		map[string]string{"WL-PLAN-1": todoPlanOpen}, noTasks)
+	srv.edgeOverrides = map[string][]model.DocEdge{
+		"WL-PLAN-1": {{Type: "covers", ToExternal: "WL-SPEC-1#sec-1"}},
+	}
 	// The state that failed: current_project set, project_key absent.
 	repo, err := os.Getwd()
 	if err != nil {
@@ -861,27 +825,24 @@ func TestDocTodoShorthandCoversWithoutConfigKey(t *testing.T) {
 	}
 	for _, n := range got.Diagnostics.Notes {
 		if strings.Contains(n, "names no document in this corpus") {
-			t.Errorf("shorthand target reported unresolvable: %q", n)
+			t.Errorf("target reported unresolvable: %q", n)
 		}
 	}
 }
 
 // TestDocTodoUnresolvableCoversIsStated pins the other half of WL-756: a
-// covers target that resolves to nothing must be named in the footer, never
-// silently reclassified as an unplanned section.
+// covers target that names no spec of the corpus is named in the footer, never
+// silently reclassified as an unplanned section. A covers edge to a rule no
+// spec arranges names no document at all, so it is not one of them.
 func TestDocTodoUnresolvableCoversIsStated(t *testing.T) {
-	const plan = `---
-status: accepted
-covers:
-  - WL-SPEC-404#sec-1
----
-# Plan 1-1 — Build the first section
-
-Body.
-`
-	setupTodoCorpus(t,
-		map[string]string{"001-example.md": todoSpec},
-		map[string]string{"001-1-first.md": plan}, noTasks)
+	srv := setupTodoCorpus(t,
+		map[string]string{"WL-SPEC-1": todoSpec},
+		map[string]string{"WL-PLAN-1": todoPlanOpen}, noTasks)
+	srv.edgeOverrides = map[string][]model.DocEdge{"WL-PLAN-1": {
+		{Type: "covers", ToExternal: "WL-ADR-36#sec-2"},
+		{Type: "covers", ToDoc: 99, ToKind: "spec", ToKey: "WL", ToNumber: 40, ToSlug: "withdrawn", ToAnchor: "sec-1"},
+		{Type: "covers", ToRule: "WL-REQ-1862"},
+	}}
 
 	out, err := runLode(t, "doc", "todo", "WL-SPEC-1", "--json")
 	if err != nil {
@@ -891,14 +852,10 @@ Body.
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("decode --json: %v\noutput: %s", err, out)
 	}
-	var stated bool
-	for _, n := range got.Diagnostics.Notes {
-		if strings.Contains(n, "WL-SPEC-404") && strings.Contains(n, "names no document in this corpus") {
-			stated = true
-		}
-	}
-	if !stated {
-		t.Errorf("unresolvable covers target not stated:\n%s", out)
+	const why = ", which names no document in this corpus: the sections it claims read as unplanned"
+	want := []string{"WL-PLAN-1 covers WL-ADR-36" + why, "WL-PLAN-1 covers WL-SPEC-40" + why}
+	if !slices.Equal(got.Diagnostics.Notes, want) {
+		t.Errorf("notes = %q; want %q", got.Diagnostics.Notes, want)
 	}
 }
 
@@ -906,7 +863,7 @@ Body.
 // by two, by one, and deferred.
 const todoStoredSpec = `---
 status: accepted
-requires: docs/specs/002-other.md
+requires: WL-SPEC-2
 ---
 # Spec 1 — Example
 
@@ -928,47 +885,47 @@ status: accepted
 `
 
 var todoStoredPlans = map[string]string{
-	"001-1-first.md": `---
+	"WL-PLAN-1": `---
 status: accepted
 covers:
-  - docs/specs/001-example.md#sec-1
+  - WL-SPEC-1#sec-1
 defers:
-  - spec: docs/specs/001-example.md#sec-4
-    to: docs/specs/002-other.md
+  - spec: WL-SPEC-1#sec-4
+    to: WL-SPEC-2
 ---
 # Plan 1-1 — First
 `,
-	"001-2-second.md": `---
+	"WL-PLAN-2": `---
 status: accepted
 covers:
-  - docs/specs/001-example.md#sec-2
+  - WL-SPEC-1#sec-2
 ---
 # Plan 1-2 — Second
 `,
-	"001-3-third.md": `---
+	"WL-PLAN-3": `---
 status: accepted
 covers:
-  - docs/specs/001-example.md#sec-2
-  - docs/specs/001-example.md#sec-3
+  - WL-SPEC-1#sec-2
+  - WL-SPEC-1#sec-3
 ---
 # Plan 1-3 — Third
 `,
 }
 
 // todoStoredEdges is what the backbone holds for the fixtures above, keyed by
-// slug: the same claims, stated without any header to derive them from.
+// ref: the same claims, stated without any header to derive them from.
 var todoStoredEdges = map[string][]model.DocEdge{
-	"001-example": {{Type: "requires", ToDoc: 2, ToKind: "spec", ToSlug: "002-other", ToNumber: 2, ToStatus: "accepted", ToProject: "proj"}},
-	"001-1-first": {
-		{Type: "covers", ToDoc: 1, ToKind: "spec", ToSlug: "001-example", ToAnchor: "sec-1"},
-		{Type: "defers", ToDoc: 1, ToKind: "spec", ToSlug: "001-example", ToAnchor: "sec-4", Owner: "WL-SPEC-2"},
+	"WL-SPEC-1": {{Type: "requires", ToDoc: 2, ToKind: "spec", ToKey: "WL", ToNumber: 2, ToStatus: "accepted", ToProject: "proj"}},
+	"WL-PLAN-1": {
+		{Type: "covers", ToDoc: 1, ToKind: "spec", ToKey: "WL", ToNumber: 1, ToAnchor: "sec-1"},
+		{Type: "defers", ToDoc: 1, ToKind: "spec", ToKey: "WL", ToNumber: 1, ToAnchor: "sec-4", Owner: "WL-SPEC-2"},
 	},
-	"001-2-second": {
-		{Type: "covers", ToDoc: 1, ToKind: "spec", ToSlug: "001-example", ToAnchor: "sec-2"},
+	"WL-PLAN-2": {
+		{Type: "covers", ToDoc: 1, ToKind: "spec", ToKey: "WL", ToNumber: 1, ToAnchor: "sec-2"},
 	},
-	"001-3-third": {
-		{Type: "covers", ToDoc: 1, ToKind: "spec", ToSlug: "001-example", ToAnchor: "sec-2"},
-		{Type: "covers", ToDoc: 1, ToKind: "spec", ToSlug: "001-example", ToAnchor: "sec-3"},
+	"WL-PLAN-3": {
+		{Type: "covers", ToDoc: 1, ToKind: "spec", ToKey: "WL", ToNumber: 1, ToAnchor: "sec-2"},
+		{Type: "covers", ToDoc: 1, ToKind: "spec", ToKey: "WL", ToNumber: 1, ToAnchor: "sec-3"},
 	},
 }
 
@@ -988,7 +945,7 @@ func stripHeader(body string) string {
 // --json, as the header-carrying fixture.
 func TestDocTodoReadsStoredEdges(t *testing.T) {
 	report := func(t *testing.T, stored bool) (text, js string) {
-		specs := map[string]string{"001-example.md": todoStoredSpec, "002-other.md": todoStoredOther}
+		specs := map[string]string{"WL-SPEC-1": todoStoredSpec, "WL-SPEC-2": todoStoredOther}
 		plans := todoStoredPlans
 		if stored {
 			for _, m := range []*map[string]string{&specs, &plans} {
