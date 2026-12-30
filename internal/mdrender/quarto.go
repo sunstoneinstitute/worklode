@@ -24,6 +24,10 @@ type CalloutNode = calloutNode
 // into a CalloutNode. It adds no renderer: calloutExt renders the node.
 var CalloutFence goldmark.Extender = calloutFenceExtension{}
 
+// Callout is the extension that reads GitHub's alert as a CalloutNode and
+// renders the node.
+var Callout goldmark.Extender = calloutExt
+
 // calloutOpen is the opening fence: three or more colons and one callout
 // class, alone on the line.
 var calloutOpen = regexp.MustCompile(`\A(:{3,})[ \t]*\{\.callout-(note|tip|important|warning|caution)\}[ \t]*\n?\z`)

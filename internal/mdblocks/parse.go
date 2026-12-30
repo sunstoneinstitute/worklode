@@ -117,9 +117,8 @@ type config struct{ subject string }
 // no subject is given, `{#id}` stays heading text.
 func Subject(s string) Option { return func(c *config) { c.subject = s } }
 
-// Parse returns md's top-level blocks. Each block's Range is the byte span of
-// its node, including list markers and fence lines, without the final newline.
-func Parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
+// parse returns md's top-level blocks, before Parse checks what a save keeps.
+func parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
 	var c config
 	for _, o := range opts {
 		o(&c)
@@ -150,9 +149,9 @@ func blocks(src []byte, n ast.Node) []model.EditorBlock {
 		for i, it := 0, l.FirstChild(); it != nil; i, it = i+1, it.NextSibling() {
 			b := dedent(src, listItem(src, l, it, i))
 			// The writer counts from 1 after a source item, so this item says its
-			// number. The writer starts a list at 1 or more.
+			// number.
 			if i > 0 && b.Type == "numberedListItem" && items[i-1].Type == "source" {
-				b.Props = startProp(max(l.Start, 1) + i)
+				b.Props = startProp(l.Start + i)
 			}
 			items = append(items, b)
 		}
@@ -224,7 +223,7 @@ var tabIndent = regexp.MustCompile(`(?m)^(?: |[-*+]|\d+[.)])*\t`)
 func block(src []byte, n ast.Node) model.EditorBlock {
 	r := span(src, n)
 	switch n := n.(type) {
-	case *ast.Paragraph:
+	case *ast.Paragraph, *ast.TextBlock:
 		if !inProfile(src, n, false) {
 			break
 		}
@@ -251,8 +250,12 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 			Kind string `json:"kind"`
 		}{n.Name})}
 	case *ast.FencedCodeBlock:
+		// A code block holds a language only.
+		if n.Info != nil && !bytes.Equal(bytes.TrimSpace(n.Info.Segment.Value(src)), n.Language(src)) {
+			break
+		}
 		b := model.EditorBlock{Type: "codeBlock", Range: r}
-		if lang := strings.TrimPrefix(strings.Trim(string(n.Language(src)), "{}"), "."); lang != "" {
+		if lang := codeLang(string(n.Language(src))); lang != "" {
 			b.Props = props(struct {
 				Language string `json:"language"`
 			}{lang})
@@ -274,6 +277,14 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 		return table(src, n, r)
 	}
 	return source(src, r)
+}
+
+// codeLang is the language a code fence names: go for `go`, `{go}` and `{.go}`.
+func codeLang(word string) string {
+	if in, ok := strings.CutPrefix(word, "{"); ok && strings.HasSuffix(in, "}") {
+		return strings.TrimPrefix(strings.TrimSuffix(in, "}"), ".")
+	}
+	return word
 }
 
 func image(src []byte, img *ast.Image, r model.ByteRange) model.EditorBlock {
@@ -344,8 +355,13 @@ func table(src []byte, t *east.Table, r model.ByteRange) model.EditorBlock {
 // unclosed <pre> or fence in a list takes in: the writer adds one there itself,
 // so they would grow on each save.
 func source(src []byte, r model.ByteRange) model.EditorBlock {
-	r.End = lineEnd(src, r.Start+len(bytes.TrimRight(src[r.Start:r.End], " \t\r\n")))
+	r.End = r.Start + textEnd(src[r.Start:r.End])
 	return model.EditorBlock{Type: "source", Range: r, Props: sourceProps(string(src[r.Start:r.End]))}
+}
+
+// textEnd is the end of md's last line that is not blank.
+func textEnd(md []byte) int {
+	return lineEnd(md, len(bytes.TrimRight(md, " \t\r\n")))
 }
 
 func sourceProps(md string) json.RawMessage {

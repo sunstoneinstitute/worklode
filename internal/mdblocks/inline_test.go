@@ -187,9 +187,10 @@ func TestLinkToItsOwnText(t *testing.T) {
 // TestNumberAfterSourceItem: the item after a source item keeps its number.
 func TestNumberAfterSourceItem(t *testing.T) {
 	for md, want := range map[string]string{
-		"1) a\n2) ![x](y) b\n3) c\n4) d\n": "1. a\n\n2) ![x](y) b\n\n3. c\n4. d\n",
-		// The writer starts a list at 1 or more.
-		"0. a\n1. <b>t</b>\n2. b\n": "1. a\n\n1. <b>t</b>\n\n3. b\n",
+		"1. a\n2. ![x](y) b\n3. c\n4. d\n": "1. a\n\n2. ![x](y) b\n\n3. c\n4. d\n",
+		// The writer would make these two lists, or start at 1.
+		"1) a\n2) ![x](y) b\n3) c\n4) d\n": "1) a\n2) ![x](y) b\n3) c\n4) d\n",
+		"0. a\n1. <b>t</b>\n2. b\n":        "0. a\n\n1. <b>t</b>\n\n2. b\n",
 	} {
 		got := mdblocks.Normalize([]byte(md))
 		if string(got) != want {
