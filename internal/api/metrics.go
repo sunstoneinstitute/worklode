@@ -379,6 +379,17 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 			", or \"invalid\" for a payload that failed validation) and result (" +
 			strings.Join(probeReportResults, ", ") + ").",
 	}, []string{"state", "result"})
+	s.projectActivityReads = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_project_activity_reads_total",
+		Help: "Project activity pages served, by kind filter (" + strings.Join(projectActivityKindLabels(), ", ") +
+			") and outcome (" + strings.Join(projectActivityOutcomes, ", ") +
+			"). A high empty share means projects are quiet beside the rest of the log, so readers page through events that are not theirs.",
+	}, []string{"kind", "outcome"})
+	for _, kind := range projectActivityKindLabels() {
+		for _, outcome := range projectActivityOutcomes {
+			s.projectActivityReads.WithLabelValues(kind, outcome)
+		}
+	}
 	s.deliverableReports = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_deliverable_reports_total",
 		Help: "Deliverable states filed by a person (WL-RULE-121), by source (" +
@@ -429,7 +440,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.kindAliasUses, s.deletes,
 		s.overviewReads, s.deriveRuns,
 		s.morningBriefRenders, s.briefReviews,
-		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.planBudgetChecks,
+		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.projectActivityReads, s.planBudgetChecks,
 		s.projectDocumentWrites, s.ideaWrites, s.jumpCompletions)
 
 	// Pre-initialise so alert expressions see 0, not no-data (as serve.go does
@@ -1314,6 +1325,32 @@ func (s *server) observeProbeReport(state, result string) {
 		return
 	}
 	s.probeReports.WithLabelValues(state, result).Inc()
+}
+
+// projectActivityOutcomes bounds worklode_project_activity_reads_total's
+// outcome label.
+var projectActivityOutcomes = []string{"entries", "empty"}
+
+// projectActivityKindLabels bounds its kind label: every filter value, and
+// "all" for none.
+func projectActivityKindLabels() []string {
+	labels := []string{"all"}
+	for _, k := range activityKinds {
+		labels = append(labels, k.value)
+	}
+	return labels
+}
+
+// observeProjectActivity counts one served page of n entries. Nil-safe.
+func (s *server) observeProjectActivity(kind string, n int) {
+	if s.projectActivityReads == nil {
+		return
+	}
+	outcome := "entries"
+	if n == 0 {
+		outcome = "empty"
+	}
+	s.projectActivityReads.WithLabelValues(firstNonEmpty(kind, "all"), outcome).Inc()
 }
 
 // deliverableReportSources and deliverableReportOutcomes bound
