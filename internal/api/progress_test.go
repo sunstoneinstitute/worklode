@@ -186,24 +186,23 @@ func TestProjectProgressWithoutASpec(t *testing.T) {
 	}
 }
 
-// TestProgressSidebarEntry: a templ page's sidebar links the Progress page
-// once the project has a spec (WL-REQ-332), and the address serves the SPA.
-func TestProgressSidebarEntry(t *testing.T) {
+// TestProgressNavEntry: the project's own record says whether it has a spec,
+// which is what the project's navigation links Progress by (WL-REQ-332), and
+// the page's address serves the SPA.
+func TestProgressNavEntry(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
 	createProject(t, st, "bare")
 	seedProgressProject(t, h, token, "proj")
 
-	if !strings.Contains(getPage(t, h, "/projects/proj/decisions").Body.String(), "/projects/proj/progress") {
-		t.Error("the sidebar has no Progress entry")
-	}
-	bare := getPage(t, h, "/projects/bare/decisions").Body.String()
-	if strings.Contains(bare, "/projects/bare/progress") {
-		t.Error("a project with no spec still links to Progress from its sidebar")
-	}
-	if !strings.Contains(bare, "/projects/bare/tasks") {
-		t.Error("the sidebar lost its Tasks entry")
+	for project, want := range map[string]bool{"proj": true, "bare": false} {
+		rr := doReq(t, h, "GET", "/api/v1/projects/"+project, token, nil)
+		var got model.ProjectDetail
+		decodeInto(t, rr, &got)
+		if got.HasSpecs != want {
+			t.Errorf("project %s: has_specs = %v; want %v", project, got.HasSpecs, want)
+		}
 	}
 	if rr := getPage(t, h, "/projects/proj/progress"); !strings.Contains(rr.Body.String(), "<title>Worklode</title>") {
 		t.Errorf("GET /projects/proj/progress is not the SPA shell: %s", rr.Body)

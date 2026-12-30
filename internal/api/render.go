@@ -55,21 +55,6 @@ func placeholderGlobalView(destination, heading, message string) ui.PlaceholderV
 	}
 }
 
-// placeholderProjectView builds the honest placeholder for a not-yet-built
-// project section, carrying the project identity and active section so the
-// page renders the same sidebar as the overview page.
-func placeholderProjectView(c *model.CockpitProjection, heading, message, section string) ui.PlaceholderView {
-	proj := cockpitProject(c.Project)
-	return ui.PlaceholderView{
-		Page:          ui.PageProps{Title: "worklode: " + c.Project.Name + ": " + heading},
-		Heading:       heading,
-		Message:       message,
-		Project:       &proj,
-		CanonicalURL:  c.CanonicalURL,
-		ActiveSection: section,
-	}
-}
-
 // docWebRef is a document's direct cockpit reference: the cross-corpus
 // shorthand, which every kind now carries (WL-REQ-122).
 func docWebRef(d model.Doc, projectKey string) string {
