@@ -27,9 +27,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// errClosedProject refuses a write in a closed project, in words.
-var errClosedProject = fmt.Errorf("%w: you can still read everything in it, but nothing changes any more", ErrProjectClosed)
-
 // requireOpenProject locks the project row and refuses a closed project with
 // ErrProjectClosed. The lock leaves room for the key-share locks other
 // inserts take on the row, so filing a task never waits on a sign-off.
@@ -44,7 +41,7 @@ func requireOpenProject(tx *sql.Tx, projectID string) error {
 		return fmt.Errorf("lock project %s: %w", projectID, err)
 	}
 	if closed {
-		return errClosedProject
+		return ErrProjectClosed
 	}
 	return nil
 }
@@ -847,7 +844,7 @@ func (v *versionRules) mayDecide(a *Approval, actorID string, groups []string, h
 	about, _, _ := strings.Cut(a.SubjectRevision, "+")
 	switch {
 	case v.closed:
-		return errClosedProject
+		return ErrProjectClosed
 	case !humanSession:
 		return fmt.Errorf("%w: a person signs off a version, never an agent or a service", ErrForbidden)
 	case about != v.current:

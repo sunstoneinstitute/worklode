@@ -667,7 +667,13 @@ func NormalizeNode(tx *sql.Tx, now time.Time, project string, kind model.NodeKin
 	return b.Len() > 0, b.String(), nil
 }
 
+// normalizeTask rewrites a task's title and body. An idea's intake task keeps
+// the text its sign-offs are given on: a rewrite is no fact in the dossier, so
+// nobody would be asked again.
 func normalizeTask(tx *sql.Tx, now time.Time, n *normalizer, id string, b *strings.Builder) error {
+	if intake, err := isIntakeTask(tx, id); err != nil || intake {
+		return err
+	}
 	var title, body string
 	err := tx.QueryRow(`SELECT title, coalesce(body, '') FROM tasks WHERE id = $1 AND project_id = $2 FOR UPDATE`,
 		id, n.project).Scan(&title, &body)
@@ -898,9 +904,10 @@ func writeDocText(tx *sql.Tx, now time.Time, n *normalizer, docID int64, kind, s
 // dir "out" are the rows its own fields make, "in" the rows other nodes make to
 // it. A row is current when it is unversioned or at its source's current
 // version. Each row carries the display ref and title of the node at the far
-// end. Never nil.
-func (s *Store) ListInlineRefs(ctx context.Context, kind model.NodeKind, id, dir string) ([]model.InlineRef, error) {
-	return listInlineRefs(ctx, s.db, kind, id, dir)
+// end. A private idea names nothing to anyone but its author, so its rows are
+// left out for every other caller ("" for nobody). Never nil.
+func (s *Store) ListInlineRefs(ctx context.Context, caller string, kind model.NodeKind, id, dir string) ([]model.InlineRef, error) {
+	return listInlineRefs(ctx, s.db, caller, kind, id, dir)
 }
 
 // rowsQueryer is what *sql.DB and *sql.Tx share, so a read runs on either.
@@ -909,20 +916,22 @@ type rowsQueryer interface {
 	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
 }
 
-func listInlineRefs(ctx context.Context, db rowsQueryer, kind model.NodeKind, id, dir string) ([]model.InlineRef, error) {
+func listInlineRefs(ctx context.Context, db rowsQueryer, caller string, kind model.NodeKind, id, dir string) ([]model.InlineRef, error) {
 	var where string
 	switch dir {
 	case "out":
-		where = `from_kind = $1 AND from_id = $2`
+		where = `from_kind = $2 AND from_id = $3`
 	case "in":
-		where = `to_kind = $1 AND to_id = $2`
+		where = `to_kind = $2 AND to_id = $3`
 	default:
 		return nil, fmt.Errorf("inline ref direction %q must be out or in: %w", dir, ErrInvalidInput)
 	}
 	rows, err := db.QueryContext(ctx,
 		`SELECT from_kind, from_id, field, from_version, to_kind, to_id, coalesce(via_doc, ''), coalesce(via_anchor, ''),
 		        lines::text, source
-		   FROM inline_refs WHERE `+where+` ORDER BY from_kind, from_id, field, to_kind, to_id, via_doc, via_anchor`, kind, id)
+		   FROM inline_refs WHERE `+where+`
+		    AND (from_kind <> 'idea' OR EXISTS (SELECT 1 FROM ideas i WHERE i.id = from_id AND `+visibleTo+`))
+		  ORDER BY from_kind, from_id, field, to_kind, to_id, via_doc, via_anchor`, caller, kind, id)
 	if err != nil {
 		return nil, fmt.Errorf("list inline refs of %s %s: %w", kind, id, err)
 	}
@@ -1020,11 +1029,11 @@ func nodeLabel(ctx context.Context, db rowsQueryer, kind model.NodeKind, id stri
 }
 
 // InlineRefsOf is both directions of ListInlineRefs, for a node's detail.
-func (s *Store) InlineRefsOf(ctx context.Context, kind model.NodeKind, id string) (model.InlineRefs, error) {
-	out, err := s.ListInlineRefs(ctx, kind, id, "out")
+func (s *Store) InlineRefsOf(ctx context.Context, caller string, kind model.NodeKind, id string) (model.InlineRefs, error) {
+	out, err := s.ListInlineRefs(ctx, caller, kind, id, "out")
 	if err != nil {
 		return model.InlineRefs{}, err
 	}
-	in, err := s.ListInlineRefs(ctx, kind, id, "in")
+	in, err := s.ListInlineRefs(ctx, caller, kind, id, "in")
 	return model.InlineRefs{Out: out, In: in}, err
 }

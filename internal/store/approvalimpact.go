@@ -149,7 +149,7 @@ func CheckImpactNote(a *Approval, f DecisionFacts) error {
 		return ErrApprovalResolved
 	}
 	if v, ok := f.governed.(*versionRules); ok && v.closed {
-		return errClosedProject
+		return ErrProjectClosed
 	}
 	return f.note.mayWrite()
 }

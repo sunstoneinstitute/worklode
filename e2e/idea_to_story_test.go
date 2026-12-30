@@ -215,10 +215,10 @@ var (
 	yes         = model.Gate1Input{Value: "yes"}
 )
 
-// toGate2 has lena adopt an idea and take it to an open Gate 2.
+// toGate2 has lena take an idea to an open Gate 2. Starting Selection on a
+// person's pitch adopts it.
 func (s *storyTest) toGate2(i model.Idea) {
 	s.Helper()
-	s.ok("lena", "POST", "/tasks/"+i.Task+"/assign", nil, nil)
 	s.ok("lena", "POST", "/intake/"+i.Task+"/selection", nil, nil)
 	s.round(i)
 }
@@ -423,9 +423,27 @@ func (s *storyTest) walk() {
 	s.ok("wanda", "POST", idea+"/share", nil, &i)
 	s.at(i, model.IntakeIdea, model.StepAdopt, 1)
 
+	// An AI may pitch too. Its idea waits until a person says they take it on.
+	s.ok("admin", "POST", "/actors", model.CreateActorInput{ID: "scout", Kind: "agent", DisplayName: "Scout"}, nil)
+	var login struct {
+		Token string `json:"token"`
+	}
+	s.ok("admin", "POST", "/actors/scout/tokens", model.CreateTokenInput{Description: "e2e"}, &login)
+	s.people["scout"] = bearer(login.Token)
+	var ai model.Idea
+	s.ok("scout", "POST", "/ideas", model.CreateIdeaInput{Title: "Which harbours silt up?", Body: "Compare the charts.",
+		Type: "story-pitch", StoryType: "data-story"}, &ai)
+	s.ok("scout", "POST", "/ideas/"+ai.ID+"/share", nil, &ai)
+	for _, who := range []string{"scout", "lena"} {
+		s.refused(http.StatusConflict, "Nobody has adopted this idea yet", who, "POST", "/intake/"+ai.Task+"/selection", nil)
+	}
+	s.at(ai, model.IntakeIdea, model.StepAdopt, 1)
+	s.ok("lena", "POST", "/tasks/"+ai.Task+"/assign", nil, nil)
+	s.ok("lena", "POST", "/intake/"+ai.Task+"/selection", nil, nil)
+	s.at(ai, model.IntakeSelection, model.StepLitmus, 1)
+
 	// Selection. One person adopts the idea, and no step can be skipped.
 	intake := "/intake/" + i.Task
-	s.refused(http.StatusConflict, "adopt", "lena", "POST", intake+"/selection", nil)
 	s.ok("lena", "POST", "/tasks/"+i.Task+"/assign", nil, nil)
 	s.at(i, model.IntakeSelection, model.StepStartSelection, 1)
 	s.refused(http.StatusForbidden, "lena", "otto", "POST", intake+"/selection", nil)
@@ -773,7 +791,7 @@ func TestIdeaSentBackAndStopped(t *testing.T) {
 	given := s.editorial(i, "editorial/editor")
 	s.decide("emil", given, "approve", "")
 	turned := s.editorial(i, "editorial/science-lead")
-	s.refused(http.StatusUnprocessableEntity, "Say why", "sofia", "POST", decidePath(turned),
+	s.refused(http.StatusUnprocessableEntity, "say why in a note", "sofia", "POST", decidePath(turned),
 		model.DecideApprovalInput{Verdict: "reject", Revision: turned.SubjectRevision})
 	if out := s.decide("sofia", turned, "reject", "One gauge per harbour is not enough."); out.PromotedTo != "" {
 		t.Fatalf("a rejection created project %s", out.PromotedTo)
@@ -835,9 +853,9 @@ func TestIdeaSentBackAndStopped(t *testing.T) {
 }
 
 // TestNewVersionAsksAgain takes an investigation with everything signed off
-// and changes the analysis: its own reviewer is asked again, whoever signed
-// what is built on it says whether that still holds, and nothing may be
-// published in between.
+// and changes the analysis: its own reviewer is asked again, whoever carries
+// what is built on it writes what the change means, whoever signed it says
+// whether it still holds, and nothing may be published in between.
 func TestNewVersionAsksAgain(t *testing.T) {
 	s := newStoryTest(t, bySession)
 	p := s.launched("HARB")
@@ -882,9 +900,31 @@ func TestNewVersionAsksAgain(t *testing.T) {
 		return g.Impact[0].Approval
 	}
 
+	// First whoever carries the work writes what the change means for it: the
+	// one who submitted the version under review, or the lead. Nobody who
+	// signed it can answer before they read that.
+	note := func(name, signer, writer, text string) model.Approval {
+		t.Helper()
+		q := question(name)
+		path, in := fmt.Sprintf("/approvals/%d/note", q.ID), model.ApprovalNoteInput{Note: model.Markdown(text)}
+		for _, verdict := range []string{"approve", "reject"} {
+			in := approve(q)
+			in.Verdict, in.Note = verdict, "I read it."
+			s.refused(http.StatusConflict, "Nobody has written yet what this change means", signer, "POST", decidePath(q), in)
+		}
+		for _, who := range []string{signer, "rana", "otto"} {
+			s.refused(http.StatusForbidden, "can write what this change means", who, "POST", path, in)
+		}
+		s.refused(http.StatusUnprocessableEntity, "needs text", writer, "POST", path, model.ApprovalNoteInput{Note: " "})
+		s.ok(writer, "POST", path, in, nil)
+		if q = question(name); q.Note == nil || string(*q.Note) != text {
+			t.Errorf("question about %s carries the note %v, want %q", name, q.Note, text)
+		}
+		return q
+	}
+
 	// The methodology still holds, says one who signed it.
-	q := question(methodology)
-	s.ok("lena", "POST", fmt.Sprintf("/approvals/%d/note", q.ID), model.ApprovalNoteInput{Note: "Only a rounding error was fixed."}, nil)
+	q := note(methodology, "ingrid", "lena", "Only a rounding error was fixed.")
 	for _, who := range []string{"rana", "david", "otto"} {
 		s.refused(http.StatusForbidden, "", who, "POST", decidePath(q), approve(q))
 	}
@@ -894,7 +934,7 @@ func TestNewVersionAsksAgain(t *testing.T) {
 	}
 
 	// The report does not, says another. Its three reviewers sign it again.
-	q = question(report)
+	q = note(report, "jonas", submitter(report), "The headline number may be a different one.")
 	s.decide("jonas", q, "reject", "The headline number changed.")
 	for _, r := range storyReviewers[report] {
 		if a := s.lane(p, report, r.lane); a.State != "awaiting" || a.SubjectRevision != "v1" {
@@ -1193,7 +1233,7 @@ func TestDecideFromCLIAndMCP(t *testing.T) {
 	s.submit(p, methodology, "draft 1")
 	peer := fmt.Sprint(s.lane(p, analysis, "analysis/peer").ID)
 	lode("rana", which, "approval", "decide", peer, "--verdict", "approve")
-	lode("rana", "Say why", "approval", "decide", peer, "--verdict", "request_changes", "--revision", "v1")
+	lode("rana", "say why in a note", "approval", "decide", peer, "--verdict", "request_changes", "--revision", "v1")
 	lode("rana", "", "approval", "decide", peer, "--verdict", "approve", "--revision", "v1")
 	if g := s.gate(p, analysis); !g.Allowed {
 		t.Errorf("analysis approved on the command line = %+v", g)

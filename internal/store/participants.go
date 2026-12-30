@@ -280,7 +280,7 @@ func openWorkOwnedBy(ctx context.Context, q rowQueryer, projectID, actorID strin
 	rows, err := q.QueryContext(ctx,
 		`SELECT id, title, state, kind
 		   FROM tasks
-		  WHERE project_id = $1 AND assignee = $2
+		  WHERE project_id = $1 AND assignee = $2 AND deleted_at IS NULL
 		    AND state NOT IN (`+openWorkExcludedStates+`)
 		  ORDER BY id`,
 		projectID, actorID)

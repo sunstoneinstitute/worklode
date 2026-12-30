@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -96,8 +97,9 @@ func (s *Store) LatestPreResearch(ctx context.Context, caller, ideaID string) (*
 
 // PutPreResearch records a new pre-research run on a shared idea, records
 // idea.finding_recorded, and returns the newest run's findings.
+// Saving the newest run again records nothing.
 func (s *Store) PutPreResearch(ctx context.Context, caller, ideaID string, in model.PutPreResearchInput) (*model.PreResearch, error) {
-	if _, err := s.addFinding(ctx, caller, ideaID, findingKindPreResearch, in.Date, "", in.Findings); err != nil {
+	if _, err := s.addFinding(ctx, caller, ideaID, findingKindPreResearch, in.Date, "", in.Findings); err != nil && !errors.Is(err, ErrNoChange) {
 		return nil, err
 	}
 	return s.LatestPreResearch(ctx, caller, ideaID)
@@ -129,8 +131,20 @@ func (s *Store) addFinding(ctx context.Context, caller, ideaID, kind, date, summ
 			if err := c.requireOpen(); err != nil {
 				return err
 			}
-			if kind == findingKindPreResearch && !c.preResearchAuthorized() {
-				return intakeRefusal(ErrProcess, "Pre-research starts when Gate 1 is answered with yes. The person who adopted this idea records that.")
+			if err := c.requireCarrier(tx, caller); err != nil {
+				return err
+			}
+			if kind == findingKindPreResearch {
+				if !c.preResearchAuthorized() {
+					return intakeRefusal(ErrProcess, "Pre-research starts when Gate 1 is answered with yes. The person who adopted this idea records that.")
+				}
+				last, err := scanFinding(tx.QueryRowContext(ctx, findingLatest, ideaID, kind))
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("read pre-research of %s: %w", ideaID, err)
+				}
+				if err == nil && last.Round == c.Round && last.Date == date && slices.Equal(last.Recommendations, items) {
+					return ErrNoChange
+				}
 			}
 			f, err := scanFinding(tx.QueryRowContext(ctx, findingInsert,
 				ideaID, kind, date, summary, raw, now, caller, c.Round))

@@ -69,6 +69,20 @@ func (p *people) crewRole(actor, role string) {
 	p.want(http.StatusCreated, "POST", "/participants", p.alice, map[string]any{"actor": actor, "role": role})
 }
 
+// TestOnlyTheCrewAsksForAHandoff: somebody outside the Crew cannot open the
+// hand-over of the lead; the Crew and an administrator can.
+func TestOnlyTheCrewAsksForAHandoff(t *testing.T) {
+	t.Parallel()
+	p := newInvestigation(t)
+	otto := humanToken(t, p.st, "otto", "otto", nil)
+	ask := model.RequestLeadHandoffInput{To: "dag"}
+	p.refused(http.StatusForbidden, "POST", "/lead-handoff", otto, ask, "only somebody on this project's Crew can change it")
+	p.want(http.StatusNotFound, "DELETE", "/lead-handoff", p.tokens["lena"], nil)
+	p.want(http.StatusCreated, "POST", "/lead-handoff", p.tokens["mia"], ask)
+	p.want(http.StatusNoContent, "DELETE", "/lead-handoff", p.tokens["mia"], nil)
+	p.want(http.StatusCreated, "POST", "/lead-handoff", p.alice, ask)
+}
+
 // TestHandoffMovesTheLead: both leads accept in the browser, and from then on
 // the stage and the close are the new lead's.
 func TestHandoffMovesTheLead(t *testing.T) {
