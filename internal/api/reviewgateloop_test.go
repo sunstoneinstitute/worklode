@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -29,7 +30,7 @@ type gatePR struct {
 	closed, armed        bool
 }
 
-// gateLoopEnv is a review gate loop over project proj, with acme/widgets under
+// gateLoopEnv is a review gate loop over project proj, with two repositories under
 // enforce, and the GitHub it talks to. The test and the loop take turns, so nothing
 // here is locked.
 type gateLoopEnv struct {
@@ -44,9 +45,15 @@ type gateLoopEnv struct {
 	// loses the answer.
 	fail  map[string]int
 	calls []string // every write, in order
+	logs  bytes.Buffer
 }
 
-const gateLoopRepo = "acme/widgets"
+// Both are in proj. Pull request numbers and commits are never used twice, so the
+// fake GitHub does not tell the repositories apart.
+const (
+	gateLoopRepo  = "acme/widgets"
+	gateLoopRepo2 = "acme/other"
+)
 
 func gateSHA(c string) string { return strings.Repeat(c, 40) }
 
@@ -58,7 +65,7 @@ func newGateLoopEnv(t *testing.T) *gateLoopEnv {
 	t.Cleanup(srv.Close)
 	st := store.OpenTestStore(t)
 	st.SetNowFunc(func() time.Time { return e.now })
-	e.s = &server{st: st, log: slog.New(slog.DiscardHandler), reviewGateKick: make(chan struct{}, 1),
+	e.s = &server{st: st, log: slog.New(slog.NewTextHandler(&e.logs, nil)), reviewGateKick: make(chan struct{}, 1),
 		appAuth: &githubauth.AppAuth{AppID: "1", Key: appTestKey(), BaseURL: srv.URL}}
 	e.s.initMetrics(e.reg)
 	e.s.reviewMetrics = review.NewMetrics(e.reg)
@@ -75,6 +82,7 @@ func newGateLoopEnv(t *testing.T) *gateLoopEnv {
 	must(st.EnsureServiceActor(ctx, store.GateActorID, "Worklode"))
 	must(st.CreateProject(ctx, "proj", "Proj", "PR"))
 	must(st.AddRepo(ctx, "proj", gateLoopRepo))
+	must(st.AddRepo(ctx, "proj", gateLoopRepo2))
 	e.gate("enforce")
 	return e
 }
@@ -89,7 +97,7 @@ func (e *gateLoopEnv) gate(mode string) {
 
 func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
-	p := strings.TrimPrefix(r.URL.Path, "/repos/"+gateLoopRepo)
+	p := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/repos/"+gateLoopRepo), "/repos/"+gateLoopRepo2)
 	what := r.Method + " " + path.Base(p)
 	if p == "/graphql" {
 		_, what, _ = strings.Cut(string(body), "{")
@@ -170,15 +178,20 @@ func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
 // open has GitHub and Worklode know pull request n at sha.
 func (e *gateLoopEnv) open(n int64, sha string) {
 	e.t.Helper()
+	e.openIn(gateLoopRepo, n, sha)
+}
+
+func (e *gateLoopEnv) openIn(repo string, n int64, sha string) {
+	e.t.Helper()
 	e.prs[n] = &gatePR{sha: sha, base: "main", mergeable: "clean"}
 	if err := e.s.st.Tx(e.t.Context(), func(tx *sql.Tx) error {
-		_, _, err := store.UpsertPR(tx, store.PullRequest{Repo: gateLoopRepo, Number: n, State: "open", HeadRef: "side",
+		_, _, err := store.UpsertPR(tx, store.PullRequest{Repo: repo, Number: n, State: "open", HeadRef: "side",
 			HeadSHA: sha, BaseRef: "main", UpdatedAt: e.now}, "")
 		return err
 	}); err != nil {
 		e.t.Fatal(err)
 	}
-	if err := e.s.st.RecordMergeStatus(e.t.Context(), store.MergeStatus{Repo: gateLoopRepo, SHA: sha}); err != nil {
+	if err := e.s.st.RecordMergeStatus(e.t.Context(), store.MergeStatus{Repo: repo, SHA: sha}); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -280,6 +293,43 @@ func TestReviewStatusRetries(t *testing.T) {
 	}
 	unlock()
 	e.pass("alone again", "e pending")
+}
+
+// TestReviewStatusForbidden: a repository that refuses Worklode's statuses, because
+// the App lacks the permission, is asked less and less often, down to once every
+// reviewGateMaxDelay, with one log line for each try. The other repositories do not
+// notice.
+func TestReviewStatusForbidden(t *testing.T) {
+	e := newGateLoopEnv(t)
+	e.open(1, gateSHA("a"))
+	e.openIn(gateLoopRepo2, 2, gateSHA("b"))
+	e.fail["POST "+gateSHA("a")] = http.StatusForbidden
+	e.pass("first", "POST "+gateSHA("a"), "b pending")
+	logged := func(tries int) {
+		t.Helper()
+		if got := strings.Count(e.logs.String(), "\n"); got != tries || strings.Count(e.logs.String(), "status 403: no") != tries {
+			t.Errorf("%d lines logged after %d tries:\n%s", got, tries, e.logs.String())
+		}
+	}
+	logged(1)
+	for i, wait := range []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second,
+		reviewGateMaxDelay, reviewGateMaxDelay} {
+		// The other repository goes on in the meantime.
+		sha := gateSHA(string(rune('0' + i)))
+		e.openIn(gateLoopRepo2, 2, sha)
+		e.now = e.now.Add(wait - time.Second)
+		e.pass(fmt.Sprintf("%s after try %d, less a second", wait, i+1), sha[:1]+" pending")
+		logged(i + 1)
+		e.now = e.now.Add(time.Second)
+		e.pass(fmt.Sprintf("%s after try %d", wait, i+1), "POST "+gateSHA("a"))
+		logged(i + 2)
+	}
+	clear(e.fail)
+	e.now = e.now.Add(reviewGateMaxDelay)
+	e.pass("the permission was granted", "a pending")
+	if got := e.counted("worklode_review_status_posts_total", "error"); got != 7 {
+		t.Errorf("worklode_review_status_posts_total{error} = %v, want 7", got)
+	}
 }
 
 // TestReviewStatusHolds: a success goes out only after GitHub was seen to have the
