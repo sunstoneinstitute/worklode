@@ -33,15 +33,20 @@ type Server interface {
 // Every write is safe to repeat: it checks what is already true first.
 type GitHub interface {
 	// PullRequest returns the pull request for branch, newest first, or nil.
-	// Check logs are filled for failed required checks only.
+	// Its checks are the required ones, or all there are when the repository
+	// requires none, and beside a failed one the failed jobs of its workflow
+	// run. Logs are filled for the failed ones only. Where none is required,
+	// ChecksDone means that every check there is has ended, a moment ago at
+	// least. It is also set when there is none at all: that is no pass.
 	PullRequest(ctx context.Context, branch string) (*run.PullRequest, error)
 	// OpenPullRequest opens it, or updates the title and body of the open one.
 	OpenPullRequest(ctx context.Context, branch, title, body string) (*run.PullRequest, error)
 	// RerunFailed repeats the failed jobs of a workflow run.
 	RerunFailed(ctx context.Context, runID int64) error
 	// Merge queues or merges the pull request if its head is still headSHA.
-	// It returns ErrHeadMoved when it is not.
-	Merge(ctx context.Context, number int64, headSHA string) error
+	// It returns ErrHeadMoved when it is not. From until on it begins nothing
+	// and returns ErrTooLate; a zero until is no limit.
+	Merge(ctx context.Context, number int64, headSHA string, until time.Time) error
 	// Unqueue takes it out of the merge queue; not queued is no error.
 	Unqueue(ctx context.Context, number int64) error
 	// Deploy returns the state of the deploy to dev that contains sha.
@@ -208,6 +213,9 @@ var ErrHeadMoved = errorString("the branch has moved")
 
 // ErrConflict means a rebase stopped on a conflict.
 var ErrConflict = errorString("the change conflicts with the default branch")
+
+// ErrTooLate means the run's time is up, so no merge may begin.
+var ErrTooLate = errorString("the run's time is up")
 
 // ErrWorkflowChange means the branch changes something under
 // .github/workflows. GitHub runs a branch's own version of its workflows, so

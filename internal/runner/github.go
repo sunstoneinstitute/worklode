@@ -64,6 +64,9 @@ const (
 	maxCached = 1000
 	// rulesEvery is how old the repository's settings may get.
 	rulesEvery = 5 * time.Minute
+	// settleTime is how long after the last sign of life of a commit without
+	// required checks another check may still appear.
+	settleTime = time.Minute
 )
 
 // NewGitHub returns GitHub for cfg.Repository.
@@ -362,6 +365,9 @@ func (g *GitHubREST) branchRules(ctx context.Context) (branchRules, error) {
 			}
 		}
 	})
+	if status(err) == http.StatusForbidden && strings.Contains(err.Error(), "Upgrade to GitHub") {
+		err = nil // a private repository on a plan that has no rules
+	}
 	if err != nil {
 		return r, err
 	}
@@ -441,6 +447,15 @@ func (g *GitHubREST) PullRequest(ctx context.Context, branch string) (*run.PullR
 	}
 	if pr.Checks, pr.ChecksDone, err = g.checks(ctx, pr.HeadSHA, rules.required); err != nil {
 		return nil, err
+	}
+	if len(rules.required) == 0 && len(pr.Checks) > 0 {
+		// Nothing says which checks to expect, so one that starts late looks
+		// like none.
+		last := p.UpdatedAt
+		for _, c := range pr.Checks {
+			last = latest(last, c.FinishedAt)
+		}
+		pr.ChecksDone = pr.ChecksDone && g.cfg.Now().Sub(last) >= settleTime
 	}
 	var cmp struct {
 		BehindBy int `json:"behind_by"`
@@ -597,7 +612,7 @@ func (g *GitHubREST) RerunFailed(ctx context.Context, runID int64) error {
 }
 
 // Merge queues or merges a pull request. See GitHub.
-func (g *GitHubREST) Merge(ctx context.Context, number int64, headSHA string) error {
+func (g *GitHubREST) Merge(ctx context.Context, number int64, headSHA string, until time.Time) error {
 	p, err := g.pull(ctx, number)
 	switch {
 	case err != nil:
@@ -613,12 +628,17 @@ func (g *GitHubREST) Merge(ctx context.Context, number int64, headSHA string) er
 	if err != nil {
 		return err
 	}
+	method := ""
+	if !rules.queue {
+		if method, err = g.mergeMethod(ctx, rules); err != nil {
+			return err
+		}
+	}
+	if !until.IsZero() && !g.cfg.Now().Before(until) {
+		return ErrTooLate
+	}
 	if rules.queue {
 		return g.enqueue(ctx, p, headSHA)
-	}
-	method, err := g.mergeMethod(ctx, rules)
-	if err != nil {
-		return err
 	}
 	in := map[string]any{"sha": headSHA}
 	if method != "" {

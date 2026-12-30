@@ -289,7 +289,7 @@ func TestRunServeWiring(t *testing.T) {
 	put(t, filepath.Join(creds, "provider-key"), "provider-secret")
 	state := t.TempDir()
 	parts := serveParts{
-		Decide: runnertest.Decide, Remember: runnertest.Remember,
+		Decide: runrules.Decide, Remember: runrules.Remember,
 		Review: func(runrules.Diff) string { return "" },
 		PRText: func(model.RunAttempt, runner.Result) (string, string) { return "", "" },
 		Prompt: func(model.AgentPurpose, model.RunAttempt, string, *runrules.Check) (string, error) { return "", nil },

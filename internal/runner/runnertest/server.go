@@ -74,11 +74,15 @@ func (s *Server) Record() model.Run {
 	return s.copyRun()
 }
 
-// Stop ends the run as a person does.
+// Stop ends the run as a person does. It counts also when the run's time was
+// up before.
 func (s *Server) Stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.end(model.RunEndStopped, "")
+	if s.run.EndReason == model.RunEndExpired {
+		s.run.EndReason = model.RunEndStopped
+	}
 }
 
 func (s *Server) end(why model.RunEndReason, note string) {

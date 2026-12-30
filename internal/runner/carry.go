@@ -43,7 +43,8 @@ import (
 //	         2. ask GitHub, which does nothing while a repeat runs
 //	         3. tell the server the new count, which is a number and no increment
 //	merge    1. read the run once more: a stopped or paused run merges nothing
-//	         2. write down the commit, and ask GitHub for that commit only
+//	         2. write down the commit, and ask GitHub for that commit only; the
+//	            run's end is looked at right before the request that merges
 //	         3. tell the server
 //	park     1. settle what still runs
 //	         2. take the pull request out of the merge queue
@@ -180,6 +181,9 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) error {
 	case run.ActUnqueue:
 		return r.unqueue(ctx, s)
 	case run.ActState:
+		if act.State == model.AttemptMerging && r.timeUp() {
+			return ErrTooLate // and the merge that follows is left out
+		}
 		return r.moveTo(ctx, s, act.State, act.Note)
 	case run.ActPark:
 		return r.park(ctx, s, act.Park, act.Note)
@@ -643,8 +647,11 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	}
 	r.forget(s.ID)
 	sctx, cancel := r.step(ctx)
-	err := r.cfg.GitHub.Merge(sctx, s.PR.Number, head)
+	err := r.cfg.GitHub.Merge(sctx, s.PR.Number, head, r.current().Limits.ExpiresAt)
 	cancel()
+	if errors.Is(err, ErrTooLate) {
+		return err
+	}
 	r.note(run.ServiceGitHub, err == nil || refused(err) || errors.Is(err, ErrHeadMoved))
 	if errors.Is(err, ErrHeadMoved) {
 		return nil // the next look at GitHub shows whose head it is
@@ -657,6 +664,12 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 		return nil
 	}
 	return r.moveTo(ctx, s, model.AttemptMerging, "")
+}
+
+// timeUp reports whether the run's time is over, by this machine's clock.
+func (r *Runner) timeUp() bool {
+	end := r.current().Limits.ExpiresAt
+	return !end.IsZero() && !r.cfg.Now().Before(end)
 }
 
 // mayStart reads the run once more, right before something that a stopped

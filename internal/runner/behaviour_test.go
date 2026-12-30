@@ -3,6 +3,7 @@ package runner_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -232,6 +233,110 @@ func TestStopWhileInTheQueue(t *testing.T) {
 	}
 }
 
+// TestNoMergeBeginsWhenTheTimeIsUp has a change become ready at the wrong
+// moment. It is left to a person, with its pull request open.
+func TestNoMergeBeginsWhenTheTimeIsUp(t *testing.T) {
+	for name, set := range map[string]func(*night){
+		"its checks end too late": func(n *night) {
+			n.until(func() bool { return n.attempt("WL-1").State == model.AttemptWaiting })
+			n.ends(5 * time.Minute)
+		},
+		"the last request got lost": func(n *night) {
+			n.calls.Fault = func(_ int, name string) runnertest.Fault {
+				if name != "github.Merge" {
+					return runnertest.None
+				}
+				n.ends(30 * time.Second)
+				return runnertest.Fail
+			}
+			n.until(func() bool { return n.said("merge pull request #1: github.Merge") })
+			n.calls.Fault = nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := one(t, nil, good)
+			n.start()
+			set(n)
+			if err := n.goOn(200, func() bool { return false }); err != nil {
+				t.Fatal(err)
+			}
+			if a := n.attempt("WL-1"); a.ParkReason != model.ParkStopped || a.PRNumber == 0 || len(n.hub.Merges()) != 0 {
+				t.Errorf("it came to\n%s", n.story())
+			}
+			if err := n.clean(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// ends has the run's time be up after d.
+func (n *night) ends(d time.Duration) {
+	n.server.Change(func(r *model.Run) { r.Limits.ExpiresAt = n.clock.Now().Add(d) })
+}
+
+// TestInTheQueueWhenTheTimeIsUp has the run's time end behind a merge that was
+// asked for. It may land, unless a person stops the run after all.
+func TestInTheQueueWhenTheTimeIsUp(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stopped %t", stop), func(t *testing.T) {
+			n := one(t, nil, good)
+			n.hub.Queue, n.hub.QueueTime = true, 30*time.Minute
+			n.until(func() bool { return n.said("asked GitHub to merge") })
+			n.ends(time.Minute)
+			n.minutes(5)
+			if stop {
+				n.server.Stop()
+			}
+			if err := n.goOn(100, func() bool { return false }); err != nil {
+				t.Fatal(err)
+			}
+			_ = n.clock.Sleep(t.Context(), time.Hour)
+			a, merges := n.attempt("WL-1"), len(n.hub.Merges())
+			if stop && (a.ParkReason != model.ParkStopped || merges != 0) || !stop && (a.State != model.AttemptLanded || merges != 1) {
+				t.Errorf("it came to\n%s", n.story())
+			}
+		})
+	}
+}
+
+// TestStopAfterTheTimeIsUp kills an agent that was allowed to finish.
+func TestStopAfterTheTimeIsUp(t *testing.T) {
+	n := one(t, nil, nil)
+	n.minutes(7)
+	n.ends(0)
+	n.minutes(5)
+	if !n.alive() {
+		t.Fatalf("the agent may finish:\n%s", n.story())
+	}
+	n.server.Stop()
+	n.minutes(2)
+	if a := n.attempt("WL-1"); n.alive() || a.ParkReason != model.ParkStopped || !strings.Contains(a.SavedAt, "worklode/saved/") {
+		t.Errorf("it came to\n%s", n.story())
+	}
+}
+
+// TestClosedWhileAnAgentWorks has a person close the pull request that an
+// agent is repairing.
+func TestClosedWhileAnAgentWorks(t *testing.T) {
+	n := one(t, nil, func(spec runner.Spec) runnertest.Script {
+		s := good(spec)
+		if spec.Agent.Purpose == model.AgentRepair {
+			s.Takes = 3 * time.Hour
+		}
+		return s
+	})
+	n.hub.Checks = func(runnertest.Head) run.Check {
+		return run.Check{Conclusion: "failure", Log: "WL-1.txt is wrong"}
+	}
+	n.until(func() bool { return n.said("started an agent (repair)") })
+	n.hub.Edit(1, func(p *run.PullRequest) { p.Open = false })
+	n.minutes(8)
+	if a := n.attempt("WL-1"); n.alive() || a.ParkReason != model.ParkClosed {
+		t.Errorf("it came to\n%s", n.story())
+	}
+}
+
 func TestWindDownStartsNothingNew(t *testing.T) {
 	n := newNight(t, func() model.RunLimits { l := runnertest.Limits(); l.MaxAgents = 1; return l }(), good, "WL-1", "WL-2")
 	n.minutes(2)
@@ -365,7 +470,8 @@ func TestTaskFromAnotherRepositoryIsLeftAlone(t *testing.T) {
 }
 
 func TestMeterStopsAnAgent(t *testing.T) {
-	n := one(t, nil, nil)
+	// What is left after it does not pay for another agent.
+	n := one(t, func(l *model.RunLimits) { l.TaskMicros = 1_050_000 }, nil)
 	n.minutes(3)
 	id := n.attempt("WL-1").Agents[0].ID
 	n.meter.Stop(id, "it saw a cost it cannot count")

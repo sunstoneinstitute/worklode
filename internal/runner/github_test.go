@@ -1,6 +1,7 @@
 package runner_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,7 +50,6 @@ func newHub(t *testing.T) *hub {
 			"GET " + repoPath + "/commits/" + headSHA + "/check-runs":          `{"check_runs":[]}`,
 			"GET " + repoPath + "/commits/" + headSHA + "/statuses":            `[]`,
 			"GET " + repoPath + "/commits/" + headSHA + "/check-suites":        `{"check_suites":[]}`,
-			"GET " + repoPath + "/actions/workflows":                           `{"total_count":1}`,
 			"GET " + repoPath + "/compare/main..." + headSHA:                   `{"behind_by":0}`,
 			"GET " + repoPath + "/issues/7/events":                             `[]`,
 			"GET " + repoPath + "/branches/main":                               `{"commit":{"sha":"` + mainSHA + `"}}`,
@@ -164,10 +164,20 @@ func TestNoPullRequest(t *testing.T) {
 func TestChecks(t *testing.T) {
 	runs := "GET " + repoPath + "/commits/" + headSHA + "/check-runs"
 	for name, tc := range map[string]struct {
-		rules, runs, statuses, suites, workflows string
-		done                                     bool
-		want                                     string
+		rules, runs, statuses, suites string
+		age                           time.Duration // of the pull request's last change; 0 is long ago
+		done                          bool
+		want                          string
 	}{
+		"required, and the one that only sums up failed": {
+			rules: requires("checks"), runs: jobs(job(1, "checks", "failure", 5), job(2, "unit", "failure", 5), job(3, "lint", "success", 5),
+				job(4, "e2e", "cancelled", 5), job(5, "docs", "failure", 6)),
+			done: true, want: "checks#1=failure e2e#1=cancelled unit#1=failure",
+		},
+		"required and passed, another of its run failed": {
+			rules: requires("checks"), runs: jobs(job(1, "checks", "success", 5), job(2, "may fail", "failure", 5)),
+			done: true, want: "checks#1=success",
+		},
 		"required, one missing": {
 			rules: requires("test", "lint"), runs: jobs(job(1, "test", "success", 5), job(2, "docs", "failure", 5)),
 			want: "test#1=success lint#0=",
@@ -200,8 +210,12 @@ func TestChecks(t *testing.T) {
 			runs: jobs(job(1, "test", "success", 5)), suites: `{"check_suites":[{"status":"in_progress","latest_check_runs_count":1,"app":{"slug":"github-actions"}}]}`,
 			want: "test#1=success",
 		},
-		"nothing yet, and there are workflows": {want: ""},
-		"nothing, and there never will be":     {workflows: `{"total_count":0}`, done: true, want: ""},
+		"none required, and another may still come": {
+			runs: jobs(job(1, "test", "success", 5)), suites: `{"check_suites":[]}`, age: 59 * time.Second,
+			want: "test#1=success",
+		},
+		"none required, a workflow is about to start": {suites: `{"check_suites":[{"status":"queued","latest_check_runs_count":0,"app":{"slug":"github-actions"}}]}`},
+		"none required, and there is none":            {done: true}, // which the rules do not take for a pass
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHub(t)
@@ -213,7 +227,7 @@ func TestChecks(t *testing.T) {
 			set("/rules/branches/main", tc.rules)
 			set("/commits/"+headSHA+"/statuses", tc.statuses)
 			set("/commits/"+headSHA+"/check-suites", tc.suites)
-			set("/actions/workflows", tc.workflows)
+			h.now = h.now.Add(cmp.Or(tc.age, time.Hour)) // the pull request changed at h.now
 			if tc.runs != "" {
 				h.reply[runs] = tc.runs
 			}
@@ -426,7 +440,7 @@ func TestMergeWithoutQueue(t *testing.T) {
 			if head == "" {
 				head = headSHA
 			}
-			if err := h.client("").Merge(t.Context(), 7, head); !tc.want(err) {
+			if err := h.client("").Merge(t.Context(), 7, head, time.Time{}); !tc.want(err) {
 				t.Errorf("got %v", err)
 			}
 			want := ""
@@ -445,24 +459,67 @@ func isRefused(err error) bool {
 	return errors.As(err, &re)
 }
 
+// TestNoMergeBeginsAfterTheEnd asks for a merge when the run's time is up:
+// what has merged before is fine, and nothing new is asked for.
+func TestNoMergeBeginsAfterTheEnd(t *testing.T) {
+	for name, rules := range map[string]func(*hub){"queue": queueRules, "no queue": func(*hub) {}} {
+		t.Run(name, func(t *testing.T) {
+			h := newHub(t)
+			rules(h)
+			h.reply["POST /graphql"], h.reply["PUT "+repoPath+"/pulls/7/merge"] = `{"data":{}}`, `{}`
+			if err := h.client("").Merge(t.Context(), 7, headSHA, h.now); !errors.Is(err, runner.ErrTooLate) {
+				t.Errorf("got %v", err)
+			}
+			if n := h.asked("POST") + h.asked("PUT"); n != 0 {
+				t.Errorf("asked %q", h.seen)
+			}
+			if err := h.client("").Merge(t.Context(), 7, headSHA, h.now.Add(1)); err != nil || h.asked("POST")+h.asked("PUT") != 1 {
+				t.Errorf("just before the end: %v, asked %q", err, h.seen)
+			}
+			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"closed","merged":true`)
+			if err := h.client("").Merge(t.Context(), 7, headSHA, h.now); err != nil {
+				t.Errorf("it has merged already: %v", err)
+			}
+		})
+	}
+}
+
+// TestRepositoryWithoutRules is a private one on a plan that has none. GitHub
+// refuses to say so in any other way.
+func TestRepositoryWithoutRules(t *testing.T) {
+	h := newHub(t)
+	const rules = "GET " + repoPath + "/rules/branches/main"
+	h.reply[rules] = `{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature."}`
+	h.code[rules] = http.StatusForbidden
+	h.reply["GET "+repoPath+"/commits/"+headSHA+"/check-runs"] = jobs(job(1, "test", "success", 5))
+	h.now = h.now.Add(time.Hour)
+	if pr := h.pr(h.client("")); !pr.ChecksDone || len(pr.Checks) != 1 {
+		t.Errorf("got %+v", pr)
+	}
+	h.reply[rules] = `{"message":"Resource not accessible by integration"}`
+	if _, err := h.client("").PullRequest(t.Context(), "b"); err == nil {
+		t.Error("a token that may not read the rules passed for a repository without any")
+	}
+}
+
 func TestMergeWithQueue(t *testing.T) {
 	h := newHub(t)
 	queueRules(h)
 	g := h.client("")
 	const post = "POST /graphql"
 	h.reply[post] = `{"data":{}}`
-	if err := g.Merge(t.Context(), 7, headSHA); err != nil {
+	if err := g.Merge(t.Context(), 7, headSHA, h.now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if s := h.sent[post]; !strings.Contains(s, "enqueuePullRequest") || !strings.Contains(s, `"head":"`+headSHA) || !strings.Contains(s, "PR_7") {
 		t.Errorf("sent %s", s)
 	}
 	h.reply[post] = `{"errors":[{"message":"Pull request is already in the queue"}]}`
-	if err := g.Merge(t.Context(), 7, headSHA); err != nil {
+	if err := g.Merge(t.Context(), 7, headSHA, h.now.Add(time.Second)); err != nil {
 		t.Errorf("queued before: %v", err)
 	}
 	h.reply[post] = `{"errors":[{"message":"Required status checks are failing"}]}`
-	if err := g.Merge(t.Context(), 7, headSHA); !isRefused(err) {
+	if err := g.Merge(t.Context(), 7, headSHA, h.now.Add(time.Second)); !isRefused(err) {
 		t.Errorf("refused: %v", err)
 	}
 	h.reply[post] = `{"data":{}}`

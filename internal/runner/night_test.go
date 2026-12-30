@@ -50,7 +50,7 @@ func newNight(t testing.TB, limits model.RunLimits, script func(runner.Spec) run
 		RunID: 1, StateDir: n.dir, Repository: "o/r",
 		Server: n.server, GitHub: n.hub, Repo: n.repo, Launcher: n.boxes, Meter: n.meter,
 		Now: clock.Now, Sleep: clock.Sleep,
-		Decide: runnertest.Decide, Remember: runnertest.Remember,
+		Decide: run.Decide, Remember: run.Remember,
 		Review: func(d run.Diff) string {
 			for _, f := range d.Files {
 				if strings.HasPrefix(f.Path, "secret/") {
@@ -204,6 +204,20 @@ func (n *night) outcome() []string {
 		out = append(out, fmt.Sprintf("started %s for %s: %q %v", s.Agent.Purpose, s.Task, s.Prompt, n.remote.Files(s.Branch)))
 	}
 	out = append(out, fmt.Sprintf("%d pull requests, %d repeats", n.hub.PRs(), len(n.hub.Reruns())))
+	slices.Sort(out)
+	return out
+}
+
+// ending is the part of the outcome that no amount of trouble may change: how
+// every task ended, and what reached the default branch.
+func (n *night) ending() []string {
+	out := []string{fmt.Sprintf("%d pull requests", n.hub.PRs())}
+	for _, a := range n.server.Record().Attempts {
+		out = append(out, fmt.Sprintf("%s: %s %s", a.Task, a.State, a.ParkReason))
+	}
+	for _, s := range n.remote.Titles() {
+		out = append(out, "on main: "+s)
+	}
 	slices.Sort(out)
 	return out
 }
