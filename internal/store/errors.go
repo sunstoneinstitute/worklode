@@ -166,6 +166,19 @@ func isCheckViolationOn(err error, constraint string) bool {
 	return pgViolation(err, "23514", constraint)
 }
 
+// abortCause names why Postgres aborted a transaction that would succeed run
+// again: "deadlock" (SQLSTATE 40P01), "serialization" (40001), or "" when err is
+// anything else.
+func abortCause(err error) string {
+	switch {
+	case pgViolation(err, "40P01", ""):
+		return "deadlock"
+	case pgViolation(err, "40001", ""):
+		return "serialization"
+	}
+	return ""
+}
+
 // requireOneAffected turns a single-row write that matched nothing into
 // notFound. Ten update paths in the package end this way; sharing the tail
 // keeps "the row was not there" reading the same at all of them.

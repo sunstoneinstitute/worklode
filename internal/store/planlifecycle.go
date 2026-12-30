@@ -166,7 +166,9 @@ func (s *Store) SettleFinishedPlans(ctx context.Context) (executed int, err erro
 		return 0, err
 	}
 	for _, c := range cands {
+		settled := false
 		err := s.Tx(ctx, func(tx *sql.Tx) error {
+			settled = false
 			status, done, err := planFinished(tx, c.id)
 			if err != nil || !done {
 				return err
@@ -192,12 +194,15 @@ func (s *Store) SettleFinishedPlans(ctx context.Context) (executed int, err erro
 			if err := executePlan(tx, s.nowFn(), c.id, status, eventID); err != nil {
 				return err
 			}
-			executed++
-			s.metrics.docOp("executed", nil)
+			settled = true
 			return nil
 		})
 		if err != nil {
 			return executed, fmt.Errorf("settle plan %d: %w", c.id, err)
+		}
+		if settled {
+			executed++
+			s.metrics.docOp("executed", nil)
 		}
 	}
 	return executed, nil
