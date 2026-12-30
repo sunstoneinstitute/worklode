@@ -28,7 +28,13 @@ import (
 // count is a ranking input, and a deleted task neither waits on anything nor
 // lends weight to whatever blocks it.
 func (s *Store) BlockingFanOut(ctx context.Context) (map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return blockingFanOut(ctx, s.db)
+}
+
+// blockingFanOut takes its reader, so an unattended run can rank inside the
+// transaction that claims.
+func blockingFanOut(ctx context.Context, q rowsQueryer) (map[string]int, error) {
+	rows, err := q.QueryContext(ctx, `
 		WITH RECURSIVE closure(root, task) AS (
 		    SELECT e.to_task, e.from_task FROM task_edges e
 		      JOIN tasks f ON f.id = e.from_task AND f.deleted_at IS NULL
@@ -112,12 +118,12 @@ func (s *Store) readyCandidates(ctx context.Context, projectID, kind string) ([]
 
 // projectFocusMap returns each project's focus, keyed by project id, for the
 // given set of project ids in one query.
-func (s *Store) projectFocusMap(ctx context.Context, projectIDs []string) (map[string][]string, error) {
+func projectFocusMap(ctx context.Context, q rowsQueryer, projectIDs []string) (map[string][]string, error) {
 	out := map[string][]string{}
 	if len(projectIDs) == 0 {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := q.QueryContext(ctx,
 		`SELECT id, focus FROM projects WHERE id = ANY($1)`, projectIDs)
 	if err != nil {
 		return nil, fmt.Errorf("project focus map: %w", err)
@@ -145,24 +151,32 @@ func (s *Store) projectFocusMap(ctx context.Context, projectIDs []string) (map[s
 // rankedFrontier is the ranking pipeline both Frontier and ClaimNext run:
 // the ready set for (projectID, kind), ordered by rankTasks under the given
 // focus mode, plus the blocking fan-out map the ranking used. It writes
-// nothing. An empty ready set short-circuits before the fan-out, rally and
-// focus queries — none has anything to say about no tasks — and yields a nil
-// slice with a non-nil empty map.
+// nothing.
 func (s *Store) rankedFrontier(ctx context.Context, projectID, kind string, strictFocus bool) ([]model.Task, map[string]int, error) {
 	candidates, err := s.readyCandidates(ctx, projectID, kind)
 	if err != nil {
 		return nil, nil, err
 	}
+	return rankCandidates(ctx, s.db, candidates, strictFocus)
+}
+
+// rankCandidates orders candidates by rankTasks and returns the blocking
+// fan-out map it used. It is shared with an unattended run, which has its own
+// predicate for what may be picked and the same order. No candidates
+// short-circuits before the fan-out, rally and focus queries — none has
+// anything to say about no tasks — and yields a nil slice with a non-nil
+// empty map.
+func rankCandidates(ctx context.Context, q rowsQueryer, candidates []model.Task, strictFocus bool) ([]model.Task, map[string]int, error) {
 	if len(candidates) == 0 {
 		return nil, map[string]int{}, nil
 	}
 
-	fanOut, err := s.BlockingFanOut(ctx)
+	fanOut, err := blockingFanOut(ctx, q)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	inRally, err := s.rallyMembers(ctx)
+	inRally, err := rallyMembers(ctx, q)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -175,7 +189,7 @@ func (s *Store) rankedFrontier(ctx context.Context, projectID, kind string, stri
 			projectIDs = append(projectIDs, t.Project)
 		}
 	}
-	focus, err := s.projectFocusMap(ctx, projectIDs)
+	focus, err := projectFocusMap(ctx, q, projectIDs)
 	if err != nil {
 		return nil, nil, err
 	}
