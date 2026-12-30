@@ -160,8 +160,11 @@ const where = (c: Context) => {
 
 /** `rules`: how many ruled lines are in it, which a table cell shows as `---`. Runs input that adds `text`'s letters and nothing else, in place of what is selected */
 async function* adds(c: Context, text: string, input: Input[], rules = 0): Step {
-  // The editor turns these into what they stand for, where the person sees it
-  if (/&#?\w+;|:\w+:|\{#/.test(text)) return yield input
+  // The editor turns an entity, a shortcode or an anchor into what it stands
+  // for, where the person sees it: at once, or when the cursor leaves the block
+  const { $from, $to } = c.view.state.selection
+  const beside = $from.parent.textBetween(0, $from.parentOffset, undefined, "\n") + text + $to.parent.textBetween($to.parentOffset, $to.parent.content.size, undefined, "\n")
+  if (/&#?\w+;|:[\w+-]+:|\{#/.test(beside)) return yield input
   const want = lettersIn(c) - letters(selected(c)) + letters(text)
   yield input
   const isAll = () => [want, want + 3 * rules].includes(lettersIn(c))
@@ -464,7 +467,8 @@ export const ACTIONS: Record<string, (c: Context) => Step> = {
     fillClipboard({ "text/html": source, "text/plain": textOf(source) })
     // A picture arrives with its description
     const page = new DOMParser().parseFromString(source, "text/html")
-    const alts = [...page.images].map((img) => img.alt).join(" ")
+    // Code takes the plain text, where a picture has none
+    const alts = c.view.state.selection.$from.parent.type.name === "codeBlock" ? "" : [...page.images].map((img) => img.alt).join(" ")
     yield* adds(c, `${textOf(source)} ${alts}`, [{ key: "v", mods: CTRL }], page.querySelectorAll("hr").length)
   },
   async *"paste text"(c) {

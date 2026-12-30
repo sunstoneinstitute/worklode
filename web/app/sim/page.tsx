@@ -233,6 +233,7 @@ const sim = {
   /** Opens a body by hand, to try one thing in it: evaluate(`sim.open("a **b**")`) */
   open: async (md: string) => harness.open(await api.load(md, "rule")),
   text: () => harness.editor.prosemirrorState.doc.textContent,
+  blocks: () => harness.current(),
   /** What is finished so far, for a driver that lost the page */
   results: () => finished,
 }
