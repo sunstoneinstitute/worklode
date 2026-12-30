@@ -172,6 +172,22 @@ test("Link saves as its stored spelling", async () => {
   expect(rule().body).toContain("[v1 text](https://example.org)")
 })
 
+test("Inline code combines with Bold and Link, and a second click takes off the code alone", async () => {
+  await open()
+  await selectAll()
+  await userEvent.click(screen.getByRole("button", { name: "Inline code" }))
+  await userEvent.click(screen.getByRole("button", { name: "Bold" }))
+  await userEvent.click(screen.getByRole("button", { name: "Link" }))
+  await userEvent.type(screen.getByRole("textbox", { name: "URL" }), "https://example.org")
+  await userEvent.click(screen.getByRole("button", { name: "Apply" }))
+  await save()
+  expect(rule().body).toContain("[**`v1 text`**](https://example.org)")
+  await selectAll()
+  await userEvent.click(screen.getByRole("button", { name: "Inline code" }))
+  await save()
+  expect(rule().body).toContain("[**v1 text**](https://example.org)")
+})
+
 test("Cmd+K with text selected opens the editor's link form, not the jump box (WL-REQ-1246)", async () => {
   await open()
   await selectAll()

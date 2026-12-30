@@ -19,6 +19,26 @@
         "start": 28,
         "end": 68
       }
+    },
+    {
+      "type": "source",
+      "props": {
+        "markdown": "A break [\\\n](http://y) alone."
+      },
+      "range": {
+        "start": 70,
+        "end": 99
+      }
+    },
+    {
+      "type": "source",
+      "props": {
+        "markdown": "| a | b |\n|---|---|\n| [\u003cbr\u003e](http://y) | 1 |"
+      },
+      "range": {
+        "start": 101,
+        "end": 145
+      }
     }
   ]
 }

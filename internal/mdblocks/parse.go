@@ -384,8 +384,8 @@ func props(v any) json.RawMessage {
 // inProfile reports whether a save keeps all of n's inline content
 // (WL-REQ-1867): every node is one inline converts and the writer can spell
 // (WL-REQ-1871). A node of any other kind, such as raw HTML, a footnote
-// reference, an image among text or a link with no text (the editor drops it),
-// makes n's block source.
+// reference, an image among text or a link with no text but hard breaks (the
+// editor drops it), makes n's block source.
 func inProfile(src []byte, n ast.Node, cell bool) bool {
 	ok := true
 	_ = ast.Walk(n, func(c ast.Node, _ bool) (ast.WalkStatus, error) {
@@ -394,7 +394,7 @@ func inProfile(src []byte, n ast.Node, cell bool) bool {
 		case *ast.AutoLink:
 			ok = !within(c, ast.KindLink) // a link run holds text only
 		case *ast.Link:
-			ok = c.HasChildren() && storable(c.Destination, c.Title)
+			ok = hasText(src, c) && storable(c.Destination, c.Title)
 		case *ast.Image:
 			ok = isImageBlock(n, c)
 		case *ast.RawHTML:
@@ -413,6 +413,13 @@ func inProfile(src []byte, n ast.Node, cell bool) bool {
 		return ast.WalkContinue, nil
 	})
 	return ok
+}
+
+// hasText reports whether l's text is more than hard line breaks.
+func hasText(src []byte, l *ast.Link) bool {
+	c := inlineConv{src: src, end: l.Pos()}
+	c.walk(l, nil)
+	return strings.Trim(plainText(c.out), "\n") != ""
 }
 
 // within reports whether n has an ancestor of the given kind.
