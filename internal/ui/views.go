@@ -33,41 +33,6 @@ type PageProps struct {
 
 // --- reviews (WL-REQ-344) -------------------------------------------------
 
-// ApprovalRow is one awaiting-approval queue row: the entity it governs (a
-// pull request, a document), the task and project it belongs to, who it is
-// awaiting (when known), and how long it has waited. ID is the approvals row
-// id the decide form posts to.
-//
-// Everything below Title/URL is optional and rendered only when set: a
-// document hangs off its project with no task in between, and a row whose
-// kind nothing correlates has neither. Kind, Revision and Age are
-// pre-formatted for display (see FmtAge).
-//
-// Lane is the flow requirement this row answers (WL-REQ-344), "" for a row that
-// answers no named lane. Two lanes of one revision are two rows, and the lane
-// is what tells them apart on the page.
-//
-// Decidable is false for a row whose approval names no revision: the store
-// refuses that decide, so the page renders why instead of the form.
-type ApprovalRow struct {
-	ID                int64
-	Kind              string // the entity kind: "pr", "doc", "deliverable", "task"
-	EntityID          string
-	Title, URL        string
-	Revision          string // the version under review, when the kind has one
-	Lane              string
-	TaskID, ProjectID string
-	ProjectName       string
-	RequiredActorName string
-	Age               string
-	Decidable         bool
-	// ReturnURL is the page deciding this row should come back to, for a row
-	// rendered somewhere other than the Reviews queue. Empty on the queue
-	// itself, which is where the act redirects by default; it must be a path
-	// on this site, and the handler refuses anything else.
-	ReturnURL string
-}
-
 // --- placeholder ------------------------------------------------------------
 
 // PlaceholderView is an honest "not built yet" page for a global or
@@ -97,38 +62,6 @@ type CockpitProject struct {
 	// Progress entry is conditional on it (WL-REQ-1341, extending WL-REQ-332):
 	// a project with no spec has no Progress page to link to.
 	HasSpecs bool
-}
-
-// publishAction is `lode task publish` as a two-step button. Any signed-in
-// viewer may press it: the route's permTaskWrite guard is the only gate.
-func publishAction(project, body, label, confirm, viewer string) ProgressAction {
-	a := ProgressAction{
-		Route: "/projects/" + project + "/tasks/publish", Body: body,
-		Label: label, Confirm: confirm,
-	}
-	if viewer == "" {
-		a.Reason = "sign in to publish"
-	}
-	return a
-}
-
-// docStatusChip returns the .chip variant class for a document status, one
-// distinct class per status in ns.DesignDocStatuses.
-func docStatusChip(status string) string {
-	switch status {
-	case "accepted":
-		return "ok"
-	case "stale":
-		return "warn"
-	case "superseded":
-		return "plain"
-	case "withdrawn":
-		return "crit"
-	case "executed":
-		return "declared"
-	default:
-		return "info"
-	}
 }
 
 // --- presentation helpers ---------------------------------------------------
@@ -189,18 +122,4 @@ func pluralSuffix(n int) string {
 		return "s"
 	}
 	return ""
-}
-
-// --- page acts (WL-REQ-1337) -----------------------------------------------
-
-// ProgressAction is one WL-REQ-1337 action button: the absolute path act.js
-// posts to, the JSON body it sends, and the sentence the confirmation step
-// shows. A non-empty Reason renders the button disabled with that reason as
-// its hover text, because a hidden button reads as a missing feature.
-type ProgressAction struct {
-	Route   string
-	Body    string
-	Label   string
-	Confirm string
-	Reason  string
 }
