@@ -2,10 +2,13 @@ package api_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -468,5 +471,78 @@ func TestDecideDecisionRejectsAnAnswerTheTypeDoesNotDefine(t *testing.T) {
 		map[string]any{"value": "yes"})
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("unknown key status = %d, want 404; body %s", rr.Code, rr.Body.String())
+	}
+}
+
+// TestListProjectDecisions: the project's questions with their Markdown ready
+// to read, why the caller may not answer one in words a person reads, 404 for
+// an unknown project and an empty list for a quiet one.
+func TestListProjectDecisions(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+	seedActor(t, st, "dana", "human", "Dana", false)
+	seedActor(t, st, "erin", "human", "Erin", false)
+	createProject(t, st, "proj")
+	createProject(t, st, "quiet")
+	seedEvent(t, st, "decisions-crew", func(tx *sql.Tx, eventID int64) error {
+		for _, id := range []string{"dana", "erin"} {
+			if err := store.AddParticipant(tx, st.Now(), "proj", id, "member", false, false, "", eventID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	dana := sessionFor(t, h, iss, map[string]any{"preferred_username": "dana", "name": "Dana", "groups": []string{"user"}})
+	outsider := sessionFor(t, h, iss, map[string]any{"preferred_username": "max", "name": "Max", "groups": []string{"user"}})
+
+	pose := func(title string) string {
+		rr := sessionAPI(t, h, dana, "POST", "/api/v1/tasks", map[string]any{
+			"project": "proj", "title": title, "priority": "low", "kind": "decision",
+			"decisions": []map[string]any{{"key": "q1", "question": "Ship **WL-1** now?", "context": "- one\n- two", "response_type": "yes_no"}},
+		})
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("create %s = %d, body %s", title, rr.Code, rr.Body)
+		}
+		return decodeMap(t, rr)["id"].(string)
+	}
+	free, taken := pose("Free"), pose("Taken")
+	if rr := sessionAPI(t, h, dana, "POST", "/api/v1/tasks/"+taken+"/assign", map[string]any{"assignee": "erin"}); rr.Code >= 300 {
+		t.Fatalf("assign = %d, body %s", rr.Code, rr.Body)
+	}
+	list := func(session, project string) []model.ProjectDecision {
+		t.Helper()
+		rr := sessionAPI(t, h, session, "GET", "/api/v1/projects/"+project+"/decisions", nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("list %s = %d, body %s", project, rr.Code, rr.Body)
+		}
+		var rows []model.ProjectDecision
+		decodeInto(t, rr, &rows)
+		return rows
+	}
+
+	rows := list(dana, "proj")
+	if len(rows) != 2 || rows[0].Task != free || rows[1].Task != taken {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if got := *rows[0].Decide; got != (model.DecisionAct{Allowed: true, Assigns: true, Closes: true}) {
+		t.Errorf("free row act = %+v", got)
+	}
+	if got := rows[1].Decide.Reason; got != taken+" is assigned to Erin, who decides" {
+		t.Errorf("reason = %q", got)
+	}
+	if got := list(outsider, "proj")[0].Decide.Reason; got != "only the project's crew can answer" {
+		t.Errorf("outsider's reason = %q", got)
+	}
+	if len(rows[0].QuestionBlocks) != 1 || len(rows[0].ContextBlocks) != 2 {
+		t.Errorf("blocks = %d question, %d context, want 1 and 2", len(rows[0].QuestionBlocks), len(rows[0].ContextBlocks))
+	}
+	if body, _ := json.Marshal(rows[0].QuestionBlocks); !strings.Contains(string(body), `"type":"link"`) {
+		t.Errorf("the question's reference is no link: %s", body)
+	}
+	if rr := sessionAPI(t, h, dana, "GET", "/api/v1/projects/nosuch/decisions", nil); rr.Code != http.StatusNotFound {
+		t.Errorf("unknown project = %d, want 404", rr.Code)
+	}
+	if got := list(dana, "quiet"); got == nil || len(got) != 0 {
+		t.Errorf("quiet project = %#v, want an empty list", got)
 	}
 }

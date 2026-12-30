@@ -299,6 +299,90 @@ func listDecisions(tx *sql.Tx, taskID string) ([]model.Decision, error) {
 	return collectRows(rows, "list decisions of "+taskID, scanDecision)
 }
 
+// ProjectDecisionRow is one question of ListProjectDecisions and what keeps
+// the reader from answering it.
+type ProjectDecisionRow struct {
+	model.ProjectDecision
+	Bar AnswerBar
+}
+
+// ListProjectDecisions returns every question posed on a project's live
+// tasks: the open ones first, those of the oldest task leading and each task's
+// in authored order, then the answered and lapsed ones, the latest leading.
+// actorID is the reader, empty when nobody is signed in; Decide is set on the
+// open rows, without its Reason, which is the caller's to word from Bar.
+//
+// Errors: ErrNotFound for an unknown project.
+func (s *Store) ListProjectDecisions(ctx context.Context, projectID, actorID string) ([]ProjectDecisionRow, error) {
+	if _, err := s.GetProject(ctx, projectID); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`WITH posed AS (
+		   SELECT d.*, t.title, t.state, t.kind, t.created_at AS task_created, t.updated_at AS task_updated,
+		          COALESCE(t.assignee, '') AS assignee, COALESCE(asg.display_name, '') AS assignee_name,
+		          COALESCE(decider.display_name, '') AS decider_name,
+		          EXISTS (SELECT 1 FROM task_edges e WHERE e.from_task = t.id AND `+blockedCondition+`)
+		              OR (`+planBlockedCondition+`) AS blocked,
+		          EXISTS (SELECT 1 FROM project_participants pp
+		                   WHERE pp.project_id = t.project_id AND pp.actor_id = $2) AS crew,
+		          (SELECT count(*) FROM decisions o WHERE o.task_id = t.id AND o.answer IS NULL) AS unanswered,
+		          COALESCE((SELECT jsonb_agg(w.id ORDER BY w.created_at, w.id)
+		                      FROM task_edges e
+		                      JOIN tasks w ON w.id = e.from_task AND w.deleted_at IS NULL
+		                      JOIN tasks b ON b.id = e.to_task
+		                     WHERE e.to_task = t.id AND `+edgeBlocks+` AND NOT `+taskClosed("w")+`), '[]') AS holds_up,
+		          CASE WHEN d.answer IS NOT NULL THEN 'answered'
+		               WHEN t.state IN ('draft', 'ready', 'in_progress', 'in_review') THEN 'open'
+		               ELSE 'lapsed' END AS status
+		     FROM decisions d
+		     JOIN tasks t ON t.id = d.task_id AND t.deleted_at IS NULL
+		     LEFT JOIN actors asg ON asg.id = t.assignee
+		     LEFT JOIN actors decider ON decider.id = d.decided_by
+		    WHERE t.project_id = $1)
+		 SELECT `+decisionColumns+`, title, state, kind, assignee, assignee_name, decider_name,
+		        blocked, crew, unanswered, holds_up, status
+		   FROM posed
+		  ORDER BY status <> 'open',
+		           CASE WHEN status = 'open' THEN task_created END,
+		           CASE WHEN status <> 'open' THEN COALESCE(decided_at, task_updated) END DESC,
+		           task_id, position, id`,
+		projectID, actorID)
+	if err != nil {
+		return nil, fmt.Errorf("list decisions of project %s: %w", projectID, err)
+	}
+	return collectRows(rows, "list decisions of project "+projectID, func(row rowScanner) (ProjectDecisionRow, error) {
+		var r ProjectDecisionRow
+		var kind string
+		var blocked, crew bool
+		var unanswered int
+		var holdsUp []byte
+		d, err := scanDecision(extraColumns{row, []any{&r.TaskTitle, &r.TaskState, &kind, &r.Decider, &r.DeciderName,
+			&r.DecidedByName, &blocked, &crew, &unanswered, &holdsUp, &r.Status}})
+		if err != nil {
+			return r, err
+		}
+		r.Decision = d
+		if r.Status != "open" {
+			return r, nil
+		}
+		if err := json.Unmarshal(holdsUp, &r.HoldsUp); err != nil {
+			return r, fmt.Errorf("decode what %s holds up: %w", d.Task, err)
+		}
+		policy, err := taskKindPolicy(kind)
+		if err != nil {
+			return r, err
+		}
+		r.Bar = answerBar(r.TaskState, blocked, r.Decider, actorID, crew)
+		r.Decide = &model.DecisionAct{Allowed: r.Bar == AnswerOpen}
+		if r.Decide.Allowed {
+			r.Decide.Assigns = r.Decider == ""
+			r.Decide.Closes = policy.ClosesOnAnswers && unanswered == 1
+		}
+		return r, nil
+	})
+}
+
 // GetDecision returns one posed question by its <task>/<key> address.
 //
 // Errors: ErrNotFound if the task poses no question under that key.
@@ -458,6 +542,37 @@ func (s *Store) EditDecision(ctx context.Context, taskID, key, actorID string, i
 // nothing left to decide.
 var answerableStates = map[string]bool{"ready": true, "in_progress": true, "in_review": true}
 
+// AnswerBar is what keeps an actor from answering the questions a task poses.
+type AnswerBar string
+
+const (
+	AnswerOpen     AnswerBar = ""         // nothing does
+	AnswerDraft    AnswerBar = "draft"    // the task is not open for work yet
+	AnswerClosed   AnswerBar = "closed"   // the task is past deciding
+	AnswerBlocked  AnswerBar = "blocked"  // the task waits for other work
+	AnswerAssigned AnswerBar = "assigned" // someone else is the task's assignee
+	AnswerNotCrew  AnswerBar = "not_crew" // the task is unassigned and the actor may not hold it
+)
+
+// answerBar is the one place that says who may answer, for RecordDecision and
+// for the project's decision list, so a page never offers an answer the write
+// refuses. crew says whether the actor is on the project's crew.
+func answerBar(state string, blocked bool, assignee, actorID string, crew bool) AnswerBar {
+	switch {
+	case state == "draft":
+		return AnswerDraft
+	case !answerableStates[state]:
+		return AnswerClosed
+	case blocked:
+		return AnswerBlocked
+	case assignee != "" && assignee != actorID:
+		return AnswerAssigned
+	case assignee == "" && !crew:
+		return AnswerNotCrew
+	}
+	return AnswerOpen
+}
+
 // RecordDecision records actorID's answer to the question taskID poses under
 // key, as a "task.decided" cli event (WL-REQ-176). Recording is terminal: an
 // already-answered row is never written over — deciding again is another row.
@@ -499,17 +614,20 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 			if err := tx.QueryRow(`SELECT kind FROM tasks WHERE id = $1`, taskID).Scan(&kind); err != nil {
 				return fmt.Errorf("read kind of task %s: %w", taskID, err)
 			}
-			if !answerableStates[state] {
-				return fmt.Errorf("task %s is %s: nothing left to decide: %w", taskID, state, ErrBadTransition)
-			}
 			blocked, err := IsBlocked(tx, taskID)
 			if err != nil {
 				return err
 			}
-			if blocked {
+			// Crew membership is checked below, under the lock that keeps it
+			// true until the task is assigned.
+			switch answerBar(state, blocked, assignee, actorID, true) {
+			case AnswerDraft:
+				return fmt.Errorf("task %s is a draft: ready it before deciding: %w", taskID, ErrBadTransition)
+			case AnswerClosed:
+				return fmt.Errorf("task %s is %s: nothing left to decide: %w", taskID, state, ErrBadTransition)
+			case AnswerBlocked:
 				return fmt.Errorf("task %s is blocked: %w", taskID, ErrInvalidInput)
-			}
-			if assignee != "" && assignee != actorID {
+			case AnswerAssigned:
 				return fmt.Errorf("task %s: assigned to %s, who decides it; unassign first: %w",
 					taskID, assignee, ErrInvalidInput)
 			}
