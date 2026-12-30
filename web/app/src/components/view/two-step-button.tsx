@@ -1,7 +1,9 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
+import { useRefusal } from "@/hooks/use-refusal"
 import { asSentence } from "@/lib/sentence"
+import { Refusal } from "./refusal"
 
 /**
  * A write that asks before it acts (WL-REQ-1337). The first click turns the
@@ -9,7 +11,8 @@ import { asSentence } from "@/lib/sentence"
  * Cancel, Escape or a click elsewhere restores it. While the write is in
  * flight it is busy and ignores clicks. It never applies the result itself:
  * `onConfirm` writes and refreshes the queries. A refusal restores the button
- * and shows the server's reason beside it.
+ * and shows the server's reason beside it, or in the corner of the window when
+ * the page no longer has the button (`useRefusal`).
  *
  * `disabledReason` draws it disabled, never hidden. A mouse reads the reason as
  * hover text, a touch screen and a narrow window as a line under the button, and
@@ -40,7 +43,7 @@ export function TwoStepButton({
   overlay?: boolean
 }) {
   const [step, setStep] = useState<"idle" | "armed" | "sending">("idle")
-  const [error, setError] = useState("")
+  const refusal = useRefusal()
   const box = useRef<HTMLSpanElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
@@ -49,7 +52,8 @@ export function TwoStepButton({
   useEffect(() => {
     if (step === "idle" && refocus.current) {
       refocus.current = false
-      trigger.current?.focus()
+      // The page may have put the focus on what came of the act
+      if (document.activeElement === document.body) trigger.current?.focus()
     }
     if (step !== "armed") return
     const cancel = (event: KeyboardEvent | PointerEvent) => {
@@ -69,21 +73,27 @@ export function TwoStepButton({
 
   async function send() {
     setStep("sending")
-    setError("")
-    try {
-      await onConfirm()
-    } catch (e) {
-      setError(e instanceof Error && e.message ? e.message : "The request was refused.")
-    }
+    await refusal.attempt(confirm, onConfirm)
     refocus.current = true
     setStep("idle")
   }
+
+  const refused = refusal.reason ? (
+    <Refusal
+      reason={refusal.reason}
+      onDismiss={() => {
+        refusal.clear()
+        trigger.current?.focus()
+      }}
+    />
+  ) : null
 
   if (disabledReason) {
     return (
       // The hover text is on the span: the button takes no pointer events
       <span title={disabledReason} className="relative inline-flex max-w-full flex-col items-start gap-1">
         <Button
+          ref={trigger}
           type="button"
           variant={variant}
           size={size}
@@ -106,6 +116,7 @@ export function TwoStepButton({
             {asSentence(disabledReason)}
           </span>
         )}
+        {refused}
       </span>
     )
   }
@@ -122,7 +133,7 @@ export function TwoStepButton({
           // must not be a transition: a button still turning visible takes no focus.
           className={cn(overlay && "transition-colors", step !== "idle" && "invisible max-sm:hidden")}
           onClick={() => {
-            setError("")
+            refusal.clear()
             setStep("armed")
           }}
         >
@@ -158,11 +169,7 @@ export function TwoStepButton({
           </Button>
         </span>
       )}
-      {error ? (
-        <span role="alert" className="text-[color-mix(in_srgb,var(--color-accent-warn)_70%,var(--color-text-primary))]">
-          {error}
-        </span>
-      ) : null}
+      {refused}
     </span>
   )
 }

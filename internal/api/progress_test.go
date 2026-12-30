@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -285,8 +286,9 @@ func offered(acts []model.ProgressOffer) string {
 // TestProgressActsByViewer: who is offered what, and why not (WL-REQ-1337,
 // WL-REQ-1783). Accept is on a draft spec and a draft plan and is the
 // owner's alone; Plan is on a spec with an unplanned section; Rally and
-// Review are on every row. A token is offered none, since the acts are a
-// browser session's (WL-REQ-1771).
+// Review are on every row, Review refused while nobody is set to review the
+// document or a review of it is open. A token is offered none, since the acts
+// are a browser session's (WL-REQ-1771).
 func TestProgressActsByViewer(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
@@ -311,13 +313,21 @@ func TestProgressActsByViewer(t *testing.T) {
 		Project: "proj", Kind: "plan", Slug: "066-progress-plan", Body: progressPlanBody,
 	})
 
+	reviewed, _ := specIn(t, progressOf(t, h, "proj", dana), "WL-SPEC-66")
+	setReviewers := fmt.Sprintf("/api/v1/docs/%d/reviewers", reviewed.Doc)
+	if rr := doReq(t, h, "POST", setReviewers, token, model.SetDocReviewersInput{Reviewers: []string{"erin"}}); rr.Code != http.StatusOK {
+		t.Fatalf("set reviewers = %d: %s", rr.Code, rr.Body)
+	}
+
 	for _, tc := range []struct{ name, session, planned, unplanned, plan string }{
 		{name: "the owner", session: dana,
-			planned: "accept | rally | review", unplanned: "accept | plan | rally | review", plan: "accept | review"},
+			planned:   "accept | rally | review",
+			unplanned: "accept | plan | rally | review: WL-SPEC-67 has no reviewers yet",
+			plan:      "accept | review: WL-PLAN-1 has no reviewers yet"},
 		{name: "another reader", session: erin,
 			planned:   "accept: WL-SPEC-66 is owned by dana | rally | review",
-			unplanned: "accept: WL-SPEC-67 is owned by dana | plan | rally | review",
-			plan:      "accept: WL-PLAN-1 is owned by dana | review"},
+			unplanned: "accept: WL-SPEC-67 is owned by dana | plan | rally | review: WL-SPEC-67 has no reviewers yet",
+			plan:      "accept: WL-PLAN-1 is owned by dana | review: WL-PLAN-1 has no reviewers yet"},
 	} {
 		p := progressOf(t, h, "proj", tc.session)
 		spec, _ := specIn(t, p, "WL-SPEC-66")
@@ -333,7 +343,28 @@ func TestProgressActsByViewer(t *testing.T) {
 		}
 	}
 
-	rr := doReq(t, h, "GET", "/api/v1/projects/proj/progress", token, nil)
+	// The reason names its page: the document with no reviewers, the open review
+	link := func(ref string) model.SentencePart {
+		t.Helper()
+		spec, _ := specIn(t, progressOf(t, h, "proj", dana), ref)
+		if act := spec.Acts[len(spec.Acts)-1]; act.Link != nil {
+			return *act.Link
+		}
+		return model.SentencePart{}
+	}
+	if got, want := link("WL-SPEC-67"), (model.SentencePart{Text: "No reviewers", URL: "/projects/proj/spec/67"}); got != want {
+		t.Errorf("a spec with no reviewers links %+v; want %+v", got, want)
+	}
+	var opened model.Review
+	rr := doReq(t, h, "POST", "/api/v1/reviews", token, model.OpenReviewInput{Doc: reviewed.Doc})
+	if err := json.Unmarshal(rr.Body.Bytes(), &opened); err != nil || opened.ID == 0 {
+		t.Fatalf("open review = %d: %s", rr.Code, rr.Body)
+	}
+	if got, want := link("WL-SPEC-66"), (model.SentencePart{Text: fmt.Sprintf("Review %d is open", opened.ID), URL: fmt.Sprintf("/projects/proj/reviews/%d", opened.ID)}); got != want {
+		t.Errorf("a spec under review links %+v; want %+v", got, want)
+	}
+
+	rr = doReq(t, h, "GET", "/api/v1/projects/proj/progress", token, nil)
 	if strings.Contains(rr.Body.String(), `"acts"`) {
 		t.Errorf("a token is offered acts it cannot take: %s", rr.Body)
 	}
@@ -399,7 +430,7 @@ func TestProgressSpecWithAPlanningTask(t *testing.T) {
 	if row.PlanningTask == "" || row.PlanningTask != planned.Task {
 		t.Errorf("planning task = %q; want %q", row.PlanningTask, planned.Task)
 	}
-	if got := offered(row.Acts); got != "accept | rally | review" {
+	if got := offered(row.Acts); got != "accept | rally | review: WL-SPEC-66 has no reviewers yet" {
 		t.Errorf("acts = %q; want no Plan beside an open planning task", got)
 	}
 }

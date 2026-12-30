@@ -35,6 +35,9 @@ type ProgressSummary struct {
 type ProgressOffer struct {
 	Act    string `json:"act"`
 	Reason string `json:"reason,omitempty"`
+	// Link is where the reader sees to Reason: in few words what is in the
+	// way, and its page. Nil when there is no such page.
+	Link *SentencePart `json:"link,omitempty"`
 }
 
 // RallyBand is one rally reduced to what a fixed-height bar can show. The

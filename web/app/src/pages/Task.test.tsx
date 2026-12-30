@@ -67,7 +67,7 @@ describe("the task page (WL-REQ-1755)", () => {
     expect(within(main).getByRole("link", { name: "ms_1" })).toHaveAttribute("href", "/projects/p1/milestones")
     expect(within(main).getByText("Milestone").parentElement).toHaveTextContent("ms_1 Launch")
     expect(within(main).getByRole("link", { name: "WL-PLAN-5" })).toHaveAttribute("href", "/projects/p1/plan/5")
-    expect(within(main).getByText("Held by").closest("li")).toHaveTextContent("Held by stig (expires 2026-10-20 12:00) in /home/stig/worklode/.worktrees/WL-1")
+    expect(within(main).getByText("Claimed by").closest("li")).toHaveTextContent("Claimed by stig until 2026-10-20 12:00 in /home/stig/worklode/.worktrees/WL-1")
     expect(within(main).getByRole("link", { name: "Edit" })).toHaveAttribute("href", "/projects/p1/feature/1/edit")
     expect(within(main).queryByRole("button", { name: "Publish" })).not.toBeInTheDocument()
     expect(await screen.findByText("Write the copy for the launch page.")).toBeInTheDocument()
@@ -75,7 +75,7 @@ describe("the task page (WL-REQ-1755)", () => {
     const pr = within(main).getByRole("link", { name: "#12" }).closest("li")!
     expect(pr).toHaveTextContent("Launch copyopenCI running")
     expect(within(main).getByRole("link", { name: "#9" }).closest("details")).not.toHaveAttribute("open")
-    for (const name of ["Prerequisites", "Agent sessions", "Activity", "Edges", "Timeline"]) expect(await section(name)).not.toHaveAttribute("open")
+    for (const name of ["Prerequisites", "Agent sessions", "Activity", "Links to other tasks and rules", "Timeline"]) expect(await section(name)).not.toHaveAttribute("open")
   })
 
   it("leaves out what a plain task does not have", async () => {
@@ -83,14 +83,14 @@ describe("the task page (WL-REQ-1755)", () => {
     await screen.findByRole("heading", { level: 1, name: "WL-2: Audit icon set" })
     const main = screen.getByRole("main")
     expect(within(main).getByText("This task has no description.")).toBeInTheDocument()
-    expect(within(main).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Edges", "Timeline"])
+    expect(within(main).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Links to other tasks and rules", "Timeline"])
     expect(FakeEventSource.opened).toHaveLength(0)
   })
 
   it("draws the prerequisites a level at a time, and leads a later mention to its card", async () => {
     await renderApp("/projects/p1/feature/1")
     const prerequisites = await open("Prerequisites")
-    expect(prerequisites).toHaveTextContent("3 open prerequisite tasks, 2 direct. Candidates to start next: WL-2, WL-8")
+    expect(prerequisites).toHaveTextContent("3 open prerequisite tasks, 2 direct. Ready to start next: WL-2, WL-8.")
     const parent = document.getElementById("prerequisite-WL-7") as HTMLDetailsElement
     expect(parent).not.toHaveAttribute("open")
     expect(parent.querySelector("summary")).toHaveTextContent("1 level · 2 tasks below")
@@ -100,15 +100,14 @@ describe("the task page (WL-REQ-1755)", () => {
     expect(within(prerequisites).getByText("Full list, nearest first").closest("details")).toHaveTextContent("needed by WL-1 (build), WL-7 (build)")
   })
 
-  it("names every relation, with none where there is no task", async () => {
+  it("names every kind of link the task has, and no other", async () => {
     await renderApp("/projects/p1/feature/1")
-    const edges = await open("Edges")
+    const edges = await open("Links to other tasks and rules")
     const of = (label: string) => within(edges).getByText(label).nextElementSibling!
-    expect(of("Blocked by")).toHaveTextContent("WL-7 Agree the tone of voice blocked (build)")
-    expect(of("Blocks")).toHaveTextContent("none")
-    expect(within(edges).getByText("Children")).toHaveTextContent("1 of 1 closed")
-    expect(of("Governed by")).toHaveTextContent("WL-REQ-10 Launch copy is reviewed accepted (v1, rule now v2)")
-    expect(of("Informed by")).toHaveTextContent("none")
+    expect(of("Blocked by")).toHaveTextContent("WL-7 Agree the tone of voice blocked (for build)")
+    expect(within(edges).queryByText("Blocks")).not.toBeInTheDocument()
+    expect(within(edges).getByText("Subtasks")).toHaveTextContent("1 of 1 closed")
+    expect(of("Follows the rules")).toHaveTextContent("WL-REQ-10 Launch copy is reviewed accepted (at version 1; the rule is now at version 2)")
     expect(within(edges).getByRole("link", { name: "WL-9" })).toHaveAttribute("href", "/tasks/WL-9")
   })
 
@@ -148,7 +147,7 @@ describe("the task's address (WL-RULE-1306)", () => {
   it("lets a link to another task leave the page, and Back return to it", async () => {
     taskDb.tasks["WL-9"] = taskPage({ id: "WL-9", title: "Next task", path: "/projects/p1/bug/9", kind: "bug" })
     const { router } = await renderApp("/projects/p1/feature/1")
-    const edges = await open("Edges")
+    const edges = await open("Links to other tasks and rules")
     await userEvent.click(within(edges).getByRole("link", { name: "WL-9" }))
     expect(await screen.findByRole("heading", { level: 1, name: /Next task/ })).toBeInTheDocument()
     await waitFor(() => expect(router.state.location.pathname).toBe("/projects/p1/bug/9"))

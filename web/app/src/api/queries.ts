@@ -29,10 +29,15 @@ export class LoginRedirect extends HttpError {
   }
 }
 
+// The store's names for a kind of refusal, which it puts around the reason:
+// "project has no lead to hand off: invalid input"
+const KIND = "(?:invalid input|invalid state transition|forbidden)"
+const AROUND = new RegExp(`^${KIND}: |: ${KIND}$`, "g")
+
 /** A body save's 409 carries a BodyConflict or BodyLock, not an ErrorResponse; its message is the status line. */
 export function failure(error: ErrorResponse | object, response: Response) {
   const e = error as ErrorResponse
-  return new HttpError(response.status, e.error ?? `${response.status} ${response.statusText}`.trim(), e.fields)
+  return new HttpError(response.status, e.error?.replace(AROUND, "") ?? `${response.status} ${response.statusText}`.trim(), e.fields)
 }
 
 /**

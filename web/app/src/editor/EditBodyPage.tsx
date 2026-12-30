@@ -214,8 +214,8 @@ function BodyEditPage({
           </Button>
         </div>
       )}
-      <div className="grid gap-6 lg:grid-cols-4">
-      <div className={cn(conflict && "grid gap-6 lg:grid-cols-2", "lg:col-span-3")}>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-4">
+      <div className={cn(conflict && "grid grid-cols-1 gap-6 lg:grid-cols-2", "min-w-0 lg:col-span-3")}>
         {lock.status === "lost" && kept ? (
           <section aria-label="Your unsaved changes">
             <BodyView key={base.key} blocks={kept as Blocks} anchors />

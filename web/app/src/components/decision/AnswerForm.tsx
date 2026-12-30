@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useId, useState } from "react"
 import type { Decision, DecisionAnswer } from "@/api/decisions"
-import { asSentence } from "@/lib/sentence"
+import { useRefusal } from "@/hooks/use-refusal"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { YES_NO, picksHint } from "./words"
@@ -18,7 +18,10 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
   const [own, setOwn] = useState(false)
   const [text, setText] = useState("")
   const [sending, setSending] = useState(false)
-  const [error, setError] = useState("")
+  // What is missing, or why the server refused the answer
+  const [problem, setProblem] = useState("")
+  const refusal = useRefusal()
+  const error = problem || refusal.reason
 
   const type = decision.response_type
   const options = decision.options ?? []
@@ -46,16 +49,18 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
   async function send(event: FormEvent) {
     event.preventDefault()
     if (sending) return
-    const problem = missing()
-    setError(problem)
-    if (problem) return
+    refusal.clear()
+    const gap = missing()
+    setProblem(gap)
+    if (gap) return
     setSending(true)
-    try {
-      await onSubmit(answer())
-    } catch (e) {
-      setError(e instanceof Error && e.message ? asSentence(e.message) : "The request was refused.")
-    }
+    await refusal.attempt(`Answer ${decision.task}/${decision.key}`, () => onSubmit(answer()))
     setSending(false)
+  }
+
+  function cancel() {
+    refusal.clear()
+    onCancel()
   }
 
   function pick(label: string, on: boolean) {
@@ -77,7 +82,7 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
     <form
       onSubmit={(event) => void send(event)}
       onKeyDown={(event) => {
-        if (event.key === "Escape") onCancel()
+        if (event.key === "Escape") cancel()
       }}
       aria-busy={sending}
       className="flex w-full max-w-160 flex-col gap-3 pt-1"
@@ -127,7 +132,7 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
         <Button type="submit" disabled={sending}>
           {sending ? "Working…" : "Record answer"}
         </Button>
-        <Button type="button" variant="outline" disabled={sending} onClick={onCancel}>
+        <Button type="button" variant="outline" disabled={sending} onClick={cancel}>
           Cancel
         </Button>
       </div>

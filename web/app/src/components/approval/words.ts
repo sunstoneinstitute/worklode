@@ -1,4 +1,5 @@
 import type { Approval, ApprovalDetail } from "@/api/approvals"
+import { formatTime } from "@/components/view/time"
 
 const KINDS: Record<string, string> = { doc: "document", pr: "pull request", task: "task", deliverable: "deliverable" }
 
@@ -7,12 +8,23 @@ export function kindName(kind = "") {
   return KINDS[kind] ?? kind
 }
 
+/** Whether an approval's lane says more than who it waits for: a document's reviewer is a lane of their own (WL-REQ-170) */
+export function hasLane(approval: { lane?: string; required_actor?: string | null }) {
+  return !!approval.lane && approval.lane !== approval.required_actor
+}
+
+/** A task has no version of its own, so a decision on one is about how it stood at a moment */
+export function isMoment(version = "") {
+  return /^\d{4}-\d\d-\d\dT/.test(version)
+}
+
 /** What an approval is about, in a sentence: its title, or its ref when Worklode has no record of it */
 export function subjectName(approval: Approval) {
   const name = approval.title || approval.entity_ref || ""
   const version = approval.subject_revision
   // A commit or an impact review's pair of commits says nothing in a sentence
-  return version && approval.entity_kind !== "pr" ? `${name}, version ${version}` : name
+  if (!version || approval.entity_kind === "pr") return name
+  return isMoment(version) ? `${name}, as it was on ${formatTime(version)}` : `${name}, version ${version}`
 }
 
 /** Who an open approval waits for: a person, or anyone holding a role */

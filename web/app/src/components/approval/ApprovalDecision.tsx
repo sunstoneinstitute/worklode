@@ -60,6 +60,7 @@ export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: App
       <ReasonForm
         label={asking.ask ?? ""}
         submit={asking.label}
+        act={`${asking.label}: ${what}`}
         autoFocus
         onSubmit={async (note) => {
           await send(asking, note)

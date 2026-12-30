@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react"
+import type { ReactNode } from "react"
 import { useParams } from "@tanstack/react-router"
 import { toast } from "sonner"
 import { useDeletedDocs, useDeletedTasks, useRestoreDoc, useRestoreTask } from "@/api/deleted"
@@ -22,19 +22,9 @@ export function ProjectDeleted() {
   const docs = useDeletedDocs(projectId)
   const restoreTask = useRestoreTask()
   const restoreDoc = useRestoreDoc()
-  const [refusal, setRefusal] = useState("")
 
-  // A refusal shows beside its button. When the row left the list meanwhile
-  // (someone else restored it) there is no button left, so the page shows it.
-  async function restore(name: string, write: () => Promise<void>, stillListed: () => Promise<boolean>) {
-    setRefusal("")
-    try {
-      await write()
-    } catch (error) {
-      if (await stillListed()) throw error
-      setRefusal(error instanceof Error ? error.message : "The restore was refused.")
-      return
-    }
+  async function restore(name: string, write: Promise<void>) {
+    await write
     toast.success(`Restored ${name}`)
   }
 
@@ -43,11 +33,6 @@ export function ProjectDeleted() {
       <p className="max-w-prose text-text-primary/75">
         A deleted task or document is hidden from every other page but never removed. Restoring it puts it back where it was, with its history and links.
       </p>
-      {refusal ? (
-        <p role="alert" className="rounded-card bg-surface p-5 text-destructive">
-          {refusal}
-        </p>
-      ) : null}
       <Section title="Tasks" count={tasks.data?.length}>
         <QueryPart query={tasks} noun="the deleted tasks">
           {(rows) =>
@@ -63,13 +48,7 @@ export function ProjectDeleted() {
                     title={t.title}
                     facts={[t.kind, t.priority, t.state]}
                     tombstone={t.tombstone}
-                    onRestore={() =>
-                      restore(
-                        t.id ?? "",
-                        () => restoreTask.mutateAsync(t.id ?? ""),
-                        async () => !!(await tasks.refetch()).data?.some((row) => row.id === t.id),
-                      )
-                    }
+                    onRestore={() => restore(t.id ?? "", restoreTask.mutateAsync(t.id ?? ""))}
                   />
                 ))}
               </RowList>
@@ -98,13 +77,7 @@ export function ProjectDeleted() {
                       slug={d.slug}
                       facts={[d.kind, d.status]}
                       tombstone={d.tombstone}
-                      onRestore={() =>
-                        restore(
-                          name,
-                          () => restoreDoc.mutateAsync(d.id ?? 0),
-                          async () => !!(await docs.refetch()).data?.some((row) => row.id === d.id),
-                        )
-                      }
+                      onRestore={() => restore(name, restoreDoc.mutateAsync(d.id ?? 0))}
                     />
                   )
                 })}

@@ -127,7 +127,16 @@ func TestBrowser(t *testing.T) {
 		p.see("main", old.shows)
 	}
 
-	// 7. On a phone no page scrolls sideways, and all text is readable in
+	// 7. A select and a menu open without a style the page's policy blocks
+	// (WL-REQ-1304), which noErrors reports.
+	p.open(base + "/tasks")
+	p.click("[role='combobox']", "Project")
+	p.see("[role='option']", "Web Project")
+	p.open(base + "/projects/web")
+	p.click("[aria-haspopup='menu']", "More project pages")
+	p.see("[role='menuitem']", "Deleted")
+
+	// 8. On a phone no page scrolls sideways, and all text is readable in
 	// either theme.
 	p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 320, "height": 640, "deviceScaleFactor": 1, "mobile": false}, nil)
 	for _, theme := range []string{"light", "dark"} {

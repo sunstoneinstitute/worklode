@@ -306,7 +306,18 @@ describe("the acts (WL-REQ-1337, WL-REQ-1783)", () => {
     await openPage()
     await press("Accept", "Accept WL-SPEC-3", row("WL-SPEC-3"))
     await waitFor(() => expect(within(row("WL-SPEC-3")).queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
-    expect(row("WL-SPEC-3")).toHaveTextContent("WL-SPEC-3 is already accepted")
+    expect(within(row("WL-SPEC-3")).getByRole("alert")).toHaveTextContent("WL-SPEC-3 is already accepted.")
+    fireEvent.click(within(row("WL-SPEC-3")).getByRole("button", { name: "Dismiss this message" }))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it("says why a review cannot open, with a link to where that changes", async () => {
+    await openPage()
+    fireEvent.click(chevron("WL-SPEC-6"))
+    const plan = within(document.getElementById("p-WL-SPEC-6-WL-PLAN-9")!)
+    expect(plan.getByRole("button", { name: "Review", description: "No reviewers" })).toHaveAttribute("aria-disabled", "true")
+    expect(plan.getByRole("link", { name: "No reviewers" })).toHaveAttribute("href", "/WL-PLAN-9")
+    expect(plan.getByRole("link", { name: "No reviewers" })).toHaveAttribute("title", "WL-PLAN-9 has no reviewers yet")
   })
 
   it("builds a rally at the bottom of the page: add, refused confirm, discard", async () => {

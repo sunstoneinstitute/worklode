@@ -1,8 +1,10 @@
-import { type MouseEvent, type ReactNode, memo, useEffect, useRef, useState } from "react"
+import { type MouseEvent, type ReactNode, memo, useEffect, useId, useRef, useState } from "react"
 import { cn } from "cn"
 import type { ProgressActs, ProgressOffer, ProgressPlan, ProgressSpec, ProgressTask, Touches } from "@/api/progress"
 import { AppLink, linkClass } from "@/components/view/app-link"
+import { Refusal } from "@/components/view/refusal"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { asSentence } from "@/lib/sentence"
 import { type Cell, CellStrip } from "./CellStrip"
 import { StateLabel } from "./StateLabel"
 import { STALL_TONE, TASK_FILL, planLineId, sectionNumber, sectionState } from "./states"
@@ -203,7 +205,7 @@ function reviewButton(projectId: string, ref: string, setNote: (note: ReactNode)
 
 /**
  * The acts the server offers, each a two-step button, refused ones with their
- * reason. What came of one goes in the row's note, which outlives a button
+ * reason and, where the reader can see to it, a link to its page. What came of one goes in the row's note, which outlives a button
  * that the next read takes away.
  */
 function Offers({
@@ -217,10 +219,11 @@ function Offers({
   setNote: (note: ReactNode) => void
   onSettled?: () => void
 }) {
-  return (offers ?? []).map(({ act = "", reason }) => {
+  const id = useId()
+  return (offers ?? []).map(({ act = "", reason, link }) => {
     const button = buttons[act]
     if (!button) return null
-    return (
+    const twoStep = (
       <TwoStepButton
         key={act}
         size="xs"
@@ -228,18 +231,29 @@ function Offers({
         overlay
         confirm={button.confirm}
         disabledReason={reason}
+        reasonId={link ? `${id}-${act}` : undefined}
         onConfirm={async () => {
           setNote(undefined)
           try {
             await button.send()
           } catch (error) {
-            setNote(<span className={STALL_TONE.failing}>{error instanceof Error && error.message ? error.message : "The request was refused."}</span>)
+            setNote(<Refusal reason={error instanceof Error && error.message ? asSentence(error.message) : "The request was refused."} onDismiss={() => setNote(undefined)} />)
           }
           onSettled?.()
         }}
       >
         {button.label}
       </TwoStepButton>
+    )
+    return link ? (
+      <span key={act} className="inline-flex flex-wrap items-center gap-x-1.5">
+        {twoStep}
+        <AppLink id={`${id}-${act}`} href={link.url ?? ""} title={reason} className="text-13">
+          {link.text}
+        </AppLink>
+      </span>
+    ) : (
+      twoStep
     )
   })
 }

@@ -59,15 +59,4 @@ describe("/projects/$projectId/deleted", () => {
     await user.click(within(plan).getByRole("button", { name: "Confirm" }))
     expect(await within(plan).findByRole("alert")).toHaveTextContent(reason)
   })
-
-  it("still shows the reason when someone else restored the row first", async () => {
-    const user = userEvent.setup()
-    await renderApp("/projects/p1/deleted")
-    const [plan] = await rows("Deleted documents")
-    deleted.docs = []
-    await user.click(within(plan).getByRole("button", { name: "Restore" }))
-    await user.click(within(plan).getByRole("button", { name: "Confirm" }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("There is no document 90 to restore.")
-    expect(await screen.findByText("No deleted documents in this project.")).toBeInTheDocument()
-  })
 })

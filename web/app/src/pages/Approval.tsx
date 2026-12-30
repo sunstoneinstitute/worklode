@@ -3,7 +3,8 @@ import { type ApprovalDetail, type ApprovalHistoryEntry, useApproval, useNoteApp
 import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
 import { EntityLink } from "@/components/approval/ApprovalRow"
 import { ReasonForm } from "@/components/approval/ReasonForm"
-import { kindName, sourceName, waitsFor } from "@/components/approval/words"
+import { Version } from "@/components/approval/Version"
+import { hasLane, isMoment, kindName, sourceName, waitsFor } from "@/components/approval/words"
 import { asSentence } from "@/lib/sentence"
 import { AppLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
@@ -55,7 +56,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
               <AppLink href={`/tasks/${detail.task}`}>{detail.task}</AppLink>
             </Fact>
           ) : null}
-          {detail.lane ? (
+          {hasLane(detail) ? (
             <Fact label="Lane">
               <span className="font-mono wrap-anywhere">{detail.lane}</span>
             </Fact>
@@ -63,7 +64,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
           {/* On anything but a pull request the server's author is whoever asked, named next */}
           <Fact label="Author">{detail.entity_kind === "pr" ? detail.author : null}</Fact>
           <Fact label="Role needed">{detail.required_role}</Fact>
-          <Fact label="Asked for">
+          <Fact label="Asked">
             {detail.created_by_name || detail.created_by ? `by ${detail.created_by_name || detail.created_by} ` : ""}
             <Time value={detail.created_at} />
           </Fact>
@@ -79,7 +80,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
           )}
         </p>
         <p className="wrap-anywhere">
-          {impact ? "Approved before at version " : "Version "}
+          {impact ? "Approved before at version " : isMoment(detail.subject_revision) ? `The ${kindName(detail.entity_kind)} as it was on ` : "Version "}
           <Version value={impact ? detail.reviewed_revision : detail.subject_revision} />
           {impact || !detail.compare_url ? null : (
             <>
@@ -105,7 +106,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
           ))}
         </RowList>
       </Section>
-      <Section title="Governed references">
+      <Section title="What it builds on">
         {detail.governed?.length ? (
           <ul className="flex flex-col gap-2">
             {detail.governed.map((reference) => (
@@ -115,7 +116,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
             ))}
           </ul>
         ) : (
-          <Empty>None recorded.</Empty>
+          <Empty>No specs, plans or rules are recorded for it.</Empty>
         )}
       </Section>
     </Page>
@@ -200,15 +201,16 @@ function HistoryRow({ entry, current }: { entry: ApprovalHistoryEntry; current: 
   return (
     <li className="flex min-w-0 flex-col gap-1 py-4">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        <AppLink href={`/approvals/${entry.id}`} aria-current={current ? "page" : undefined} className="font-mono text-13 wrap-anywhere">
-          {entry.subject_revision || "no version yet"}
+        <AppLink href={`/approvals/${entry.id}`} aria-current={current ? "page" : undefined} className="text-13 wrap-anywhere">
+          {isMoment(entry.subject_revision) ? "As it was on " : "Version "}
+          <Version value={entry.subject_revision} />
         </AppLink>
         <StateChip state={entry.state ?? ""} />
         {entry.review_kind === "impact" ? <Chip tone="info">impact review</Chip> : null}
         {current ? <span className="text-13 text-text-primary/75">this approval</span> : null}
       </div>
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 text-text-primary/75">
-        {entry.lane ? (
+        {hasLane(entry) ? (
           <Fact label="Lane">
             <span className="font-mono wrap-anywhere">{entry.lane}</span>
           </Fact>
@@ -237,10 +239,6 @@ function ReferenceName({ reference }: { reference: Reference }) {
       {reference.url && !reference.title ? null : id}
     </>
   )
-}
-
-function Version({ value }: { value?: string }) {
-  return value ? <span className="font-mono text-13">{value}</span> : <span className="text-text-primary/75">not chosen yet</span>
 }
 
 /** What somebody wrote, with their line breaks */

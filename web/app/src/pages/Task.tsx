@@ -13,6 +13,7 @@ import { TwoStepButton } from "@/components/view/two-step-button"
 import type { Blocks } from "@/editor/BodyEditor"
 import { BodyView } from "@/editor/BodyView"
 import { ProjectFrame } from "@/layouts/ProjectLayout"
+import { stageWords } from "@/lib/words"
 import { NotFound } from "@/pages/NotFound"
 
 /** A task, at /projects/$projectId/<its kind>/$n (WL-REQ-1755) */
@@ -130,7 +131,7 @@ function TaskView({ task }: { task: TaskPage }) {
         <Sessions task={task} />
         <Activity task={task} />
         <Generated task={task} />
-        <Edges task={task} />
+        <Links task={task} />
         <Timeline task={task} />
       </div>
     </Page>
@@ -167,14 +168,13 @@ function Notices({ task, deleted }: { task: TaskPage; deleted: string }) {
     <ul className={list}>
       {task.tombstone ? (
         <li>
-          <Chip tone="bad">deleted</Chip> Deleted <Time value={task.tombstone.deleted_at} /> by {task.tombstone.deleted_by}
-. It can be restored from the{" "}
+          <Chip tone="bad">deleted</Chip> Deleted <Time value={task.tombstone.deleted_at} /> by {task.tombstone.deleted_by}. It can be restored from the{" "}
           <AppLink href={deleted}>deleted items</AppLink>.{task.tombstone.justification ? ` Reason: ${task.tombstone.justification}` : ""}
         </li>
       ) : null}
       {lease ? (
         <li>
-          <strong className="font-medium">Held by</strong> {lease.actor_id} (expires <Time value={lease.expires_at} />)
+          <strong className="font-medium">Claimed by</strong> {lease.actor_id} until <Time value={lease.expires_at} />
           {lease.worktree ? (
             <>
               {" "}
@@ -185,12 +185,12 @@ function Notices({ task, deleted }: { task: TaskPage; deleted: string }) {
       ) : null}
       {held.length ? (
         <li>
-          <strong className="font-medium">Merge held by</strong> <Ids ids={held} /> <span className={quiet}>(deploy order; it does not hold the claim)</span>
+          <strong className="font-medium">Merge later:</strong> its pull request waits for <Named ids={held} from={task.relations} />, which {held.length === 1 ? "goes" : "go"} live first. The work itself can go on.
         </li>
       ) : null}
       {warnings.map((w) => (
         <li key={`${w.environment}:${w.id}`}>
-          <Chip tone="warn">deploy order</Chip> On {w.environment} before <RefLink refId={w.id ?? ""} href={taskPath(w.id ?? "")} /> {w.title}
+          <Chip tone="warn">deployed too early</Chip> This is on {w.environment}, but <RefLink refId={w.id ?? ""} href={taskPath(w.id ?? "")} /> {w.title}, which goes first, is not.
         </li>
       ))}
       {open.map((pr) => (
@@ -258,12 +258,23 @@ function Ids({ ids }: { ids: string[] }) {
   ))
 }
 
+/** Tasks in a sentence, each with its title where the page has it */
+function Named({ ids, from }: { ids: string[]; from: TaskPage["relations"] }) {
+  const known = (from ?? []).flatMap((relation) => relation.tasks ?? [])
+  return ids.map((id, i) => (
+    <span key={id}>
+      {i === 0 ? null : i === ids.length - 1 ? " and " : ", "}
+      <RefLink refId={id} href={taskPath(id)} /> {known.find((task) => task.id === id)?.title}
+    </span>
+  ))
+}
+
 function TaskLine({ task }: { task: TaskLink }) {
   const { id = "", title, state = "", deleted, kinds } = task
   return (
     <li>
       <RefLink refId={id} href={taskPath(id)} /> {title} <StateChip state={state} /> {deleted ? <Chip tone="bad">deleted</Chip> : null}
-      {kinds?.length ? <span className={quiet}> ({kinds.join(", ")})</span> : null}
+      {kinds?.length ? <span className={quiet}> ({kinds.map(stageWords).join(", ")})</span> : null}
     </li>
   )
 }
@@ -282,15 +293,15 @@ function Prerequisites({ task }: { task: TaskPage }) {
         {candidates.length ? (
           <>
             {" "}
-            Candidates to start next: <Ids ids={candidates} />{" "}
-            <span className={quiet}>(no open prerequisite task blocks them; a plan gate or a lease can still hold them)</span>
+            Ready to start next: <Ids ids={candidates} />.{" "}
+            <span className={quiet}>No open task holds them up. An unfinished plan, or somebody already working on them, still can.</span>
           </>
         ) : null}
       </p>
       {cycle.length ? (
         <p role="note">
-          <Chip tone="bad">cycle</Chip> The prerequisites loop back through <Ids ids={cycle} />. No task on the loop can finish first, so the candidates above are incomplete. In
-          the tree, the edge that closes the loop is marked cycle.
+          <Chip tone="bad">cycle</Chip> The prerequisites loop back through <Ids ids={cycle} />. No task on the loop can finish first, so the list above is not complete. In
+          the tree, the link that closes the loop is marked cycle.
         </p>
       ) : null}
       {hidden ? (
@@ -300,7 +311,7 @@ function Prerequisites({ task }: { task: TaskPage }) {
       ) : null}
       {plans.length ? (
         <>
-          <h3 className="font-medium">Plans ordered first</h3>
+          <h3 className="font-medium">Plans that come first</h3>
           <ul className={list}>
             {plans.map((plan) => (
               <li key={plan.id}>
@@ -660,41 +671,52 @@ function Generated({ task }: { task: TaskPage }) {
   )
 }
 
-function Edges({ task }: { task: TaskPage }) {
-  const relations = task.relations ?? []
+// What the event a task came from says, by its type
+const EVENTS: Record<string, string> = { "wl:DocumentSubmitted": "a document was sent for review", "wl:DocumentAccepted": "a document was accepted" }
+
+/** The tasks and rules this one is tied to, each kind of tie that it has */
+function Links({ task }: { task: TaskPage }) {
+  const relations = (task.relations ?? []).filter((r) => r.tasks?.length)
   const rules = task.governed_by ?? []
   const progress = task.hierarchy?.progress
   const total = relations.reduce((n, r) => n + (r.tasks?.length ?? 0), rules.length)
   return (
-    <Disclosure title="Edges" count={total}>
+    <Disclosure title="Links to other tasks and rules" count={total}>
+      {total || task.informed_by ? null : <Empty>No links to other tasks or rules.</Empty>}
       <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[9rem_1fr]">
         {relations.map((r) => (
-          <Edge key={r.key} label={r.label ?? ""} note={r.key === "children" && progress?.total ? `${progress.closed} of ${progress.total} closed` : undefined}>
+          <Tie key={r.key} label={r.label ?? ""} note={r.key === "children" && progress?.total ? `${progress.closed} of ${progress.total} closed` : undefined}>
             {r.tasks?.map((t) => <TaskLine key={t.id} task={t} />)}
-          </Edge>
+          </Tie>
         ))}
-        <Edge label="Governed by">
-          {rules.map((g) => (
-            <li key={`${g.rule} ${g.source}`}>
-              <RefLink refId={g.rule ?? ""} href={g.url} /> {g.heading} <StateChip state={g.status ?? ""} /> <span className={quiet}>{ruleVersion(g)}</span>
-              {g.resolves_to?.length ? (
-                <>
-                  {" "}
-                  <span className={quiet}>now</span>{" "}
-                  {g.resolves_to.map((ref, i) => (
-                    <span key={ref}>
-                      {i ? ", " : null}
-                      <RefLink refId={ref} href={`/rules/${ref}`} />
-                    </span>
-                  ))}
-                </>
-              ) : null}
+        {rules.length ? (
+          <Tie label="Follows the rules">
+            {rules.map((g) => (
+              <li key={`${g.rule} ${g.source}`}>
+                <RefLink refId={g.rule ?? ""} href={g.url} /> {g.heading} <StateChip state={g.status ?? ""} /> <span className={quiet}>{ruleVersion(g)}</span>
+                {g.resolves_to?.length ? (
+                  <>
+                    {" "}
+                    <span className={quiet}>replaced by</span>{" "}
+                    {g.resolves_to.map((ref, i) => (
+                      <span key={ref}>
+                        {i ? ", " : null}
+                        <RefLink refId={ref} href={`/rules/${ref}`} />
+                      </span>
+                    ))}
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </Tie>
+        ) : null}
+        {task.informed_by ? (
+          <Tie label="Created because">
+            <li>
+              {EVENTS[task.informed_by_type ?? ""] ?? task.informed_by_type} <span className={quiet}>(event {task.informed_by})</span>
             </li>
-          ))}
-        </Edge>
-        <Edge label="Informed by">
-          {task.informed_by ? [<li key="event">event {task.informed_by}{task.informed_by_type ? ` (${task.informed_by_type})` : ""}</li>] : []}
-        </Edge>
+          </Tie>
+        ) : null}
       </dl>
     </Disclosure>
   )
@@ -702,18 +724,20 @@ function Edges({ task }: { task: TaskPage }) {
 
 /** How a governing link stands to its rule: the version it was made at when the rule has moved on, or the one it is held to */
 function ruleVersion({ rule_version: made = 0, current = 0, pinned }: NonNullable<TaskPage["governed_by"]>[number]) {
-  if (pinned) return `(held to v${pinned})`
-  return made > 0 && made < current ? `(v${made}, rule now v${current})` : ""
+  if (pinned) return `(held to version ${pinned})`
+  return made > 0 && made < current ? `(at version ${made}; the rule is now at version ${current})` : ""
 }
 
-function Edge({ label, note, children }: { label: string; note?: string; children: ReactNode[] | undefined }) {
+function Tie({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
   return (
     <>
       <dt className="font-medium">
         {label}
         {note ? <span className={`block font-normal ${quiet}`}>{note}</span> : null}
       </dt>
-      <dd className="min-w-0">{children?.length ? <ul className={list}>{children}</ul> : <span className={quiet}>none</span>}</dd>
+      <dd className="min-w-0">
+        <ul className={list}>{children}</ul>
+      </dd>
     </>
   )
 }

@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { Blocks } from "@/editor/BodyEditor"
 import { BodyView } from "@/editor/BodyView"
 import type { Block } from "@/editor/bytes"
+import { linkWords } from "@/lib/words"
 import { useBodyComments } from "@/editor/use-body-comments"
 import { NotFound } from "@/pages/NotFound"
 
@@ -100,7 +101,7 @@ function RulePage({ rule, current, path }: { rule: RuleVersionDetail; current: R
           <ArrangedIn rule={rule} />
           <CoveredBy rule={rule} />
           <Governs rule={rule} />
-          <Edges rule={rule} />
+          <OtherRules rule={rule} />
           <QueryPart query={versions} noun="the versions">
             {(list) => (list.length ? <Versions list={list} shown={rule.version} path={path} /> : null)}
           </QueryPart>
@@ -202,17 +203,17 @@ const quiet = "text-text-primary/70"
 function ArrangedIn({ rule }: { rule: RuleVersionDetail }) {
   const rows = rule.arranged_in ?? []
   return (
-    <Section title="Arranged in">
+    <Section title="Part of">
       {rows.length === 0 ? (
-        <Empty>Not arranged in any document.</Empty>
+        <Empty>No document has this rule yet.</Empty>
       ) : (
         <ul className={list}>
           {rows.map((a) => (
             <li key={`${a.doc}#${a.anchor}`}>
               <AppLink href={`/${a.doc_ref}#${a.anchor}`} className="font-medium">
-                {a.doc_ref}#{a.anchor}
+                {a.doc_ref}, section {(a.anchor ?? "").replace(/^sec-/, "")}
               </AppLink>{" "}
-              <span className={quiet}>depth {a.depth}</span>
+              <span className={quiet}>heading level {a.depth}</span>
             </li>
           ))}
         </ul>
@@ -251,12 +252,16 @@ function CoveredBy({ rule }: { rule: RuleVersionDetail }) {
   )
 }
 
+// How a task came to follow a rule, and a rule to name another
+const TASK_LINKS: Record<string, string> = { plan: "from its plan", manual: "linked by hand", gate: "from its pull request" }
+const RULE_LINKS: Record<string, string> = { manual: "linked by hand", derived: "read from the text", refactor: "recorded with the change" }
+
 function Governs({ rule }: { rule: RuleVersionDetail }) {
   const tasks = rule.governed_tasks ?? []
   return (
-    <Section title="Governs" count={tasks.length || undefined}>
+    <Section title="Tasks it governs" count={tasks.length || undefined}>
       {tasks.length === 0 ? (
-        <Empty>No tasks.</Empty>
+        <Empty>No task follows this rule yet.</Empty>
       ) : (
         <ul className={list}>
           {tasks.map((t) => (
@@ -267,7 +272,7 @@ function Governs({ rule }: { rule: RuleVersionDetail }) {
               <span className="min-w-0 wrap-anywhere">{t.title}</span>
               <StateChip state={t.state ?? ""} />
               <span className={quiet}>
-                {t.source} · v{t.rule_version}
+                {TASK_LINKS[t.source ?? ""] ?? t.source}, at version {t.rule_version}
               </span>
             </li>
           ))}
@@ -277,23 +282,26 @@ function Governs({ rule }: { rule: RuleVersionDetail }) {
   )
 }
 
-function Edges({ rule }: { rule: RuleVersionDetail }) {
+function OtherRules({ rule }: { rule: RuleVersionDetail }) {
   const edges = rule.edges ?? []
   return (
-    <Section title="Edges" count={edges.length || undefined}>
+    <Section title="Links to other rules" count={edges.length || undefined}>
       {edges.length === 0 ? (
-        <Empty>No edges.</Empty>
+        <Empty>No links to other rules.</Empty>
       ) : (
         <ul className={list}>
           {edges.map((e) => {
             const out = e.from === rule.ref
-            const type = <span className="font-mono text-13">{e.type}</span>
+            const [verb, tail] = linkWords(e.type)
+            const other = (
+              <>
+                <RuleRef to={(out ? e.to : e.from) ?? ""} /> {out ? e.to_heading : e.from_heading}
+              </>
+            )
             return (
               <li key={`${e.type} ${e.from} ${e.to} ${e.source}`} className="wrap-anywhere">
-                {out ? <>{type} </> : null}
-                <RuleRef to={(out ? e.to : e.from) ?? ""} /> {out ? e.to_heading : e.from_heading}{" "}
-                {out ? null : <>{type} this </>}
-                <span className={quiet}>{e.source}</span>
+                {out ? <>This rule {verb} {other}</> : <>{other} {verb} this rule</>}
+                {tail ? ` ${tail}` : null} <span className={quiet}>({RULE_LINKS[e.source ?? ""] ?? e.source})</span>
               </li>
             )
           })}

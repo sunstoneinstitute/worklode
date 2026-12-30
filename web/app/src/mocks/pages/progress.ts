@@ -110,7 +110,7 @@ function seed() {
             planning_task: "WL-30",
             sections: [{ anchor: "sec-1", depth: 2, heading: "Families", state: "no_record", plans: ["WL-PLAN-9"] }],
             plans: [
-              { doc: 9, ref: "WL-PLAN-9", url: "/WL-PLAN-9", title: "Load the fonts", status: "accepted", state: "no_record", landed: 0, open: 0, tasks: [], acts: [{ act: "review" }] },
+              { doc: 9, ref: "WL-PLAN-9", url: "/WL-PLAN-9", title: "Load the fonts", status: "accepted", state: "no_record", landed: 0, open: 0, tasks: [], acts: [{ act: "review", reason: "WL-PLAN-9 has no reviewers yet", link: { text: "No reviewers", url: "/WL-PLAN-9" } }] },
             ],
             acts: [{ act: "rally" }, { act: "review" }],
           },

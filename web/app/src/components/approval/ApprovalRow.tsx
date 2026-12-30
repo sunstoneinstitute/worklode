@@ -6,7 +6,8 @@ import { Fact } from "@/components/view/page"
 import { Row } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
 import { ApprovalDecision } from "./ApprovalDecision"
-import { kindName, subjectName, waitsFor } from "./words"
+import { Version } from "./Version"
+import { hasLane, isMoment, kindName, subjectName, waitsFor } from "./words"
 
 /** One approval that waits for a decision: what it is about, who it waits for, and the decision itself (WL-REQ-1765) */
 export function ApprovalRow({ approval, inProject = false, onDecided }: { approval: Approval; inProject?: boolean; onDecided?: () => void }) {
@@ -24,8 +25,12 @@ export function ApprovalRow({ approval, inProject = false, onDecided }: { approv
         {approval.project && !inProject ? <AppLink href={`/projects/${approval.project}`}>{approval.project_name || approval.project}</AppLink> : null}
         {approval.task ? <AppLink href={`/tasks/${approval.task}`}>{approval.task}</AppLink> : null}
         {/* A pull request's version is a commit; its approval page has it in full */}
-        {version && approval.entity_kind !== "pr" ? <Fact label="Version">{version}</Fact> : null}
-        {approval.lane ? (
+        {version && approval.entity_kind !== "pr" ? (
+          <Fact label={isMoment(version) ? "As it was on" : "Version"}>
+            <Version value={version} />
+          </Fact>
+        ) : null}
+        {hasLane(approval) ? (
           <Fact label="Lane">
             <span className="font-mono">{approval.lane}</span>
           </Fact>

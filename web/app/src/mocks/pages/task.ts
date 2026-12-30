@@ -25,7 +25,7 @@ export function taskPage(over: TaskPage & { id: string }): TaskPage {
     relations: [
       { key: "blocked_by", label: "Blocked by", tasks: [] },
       { key: "blocks", label: "Blocks", tasks: [] },
-      { key: "children", label: "Children", tasks: [] },
+      { key: "children", label: "Subtasks", tasks: [] },
     ],
     timeline: [{ at: "2026-10-01T09:00:00Z", type: "state", label: "State change", summary: "created by stig" }],
     has_activity: false,
@@ -79,7 +79,7 @@ function seed() {
       relations: [
         { key: "blocked_by", label: "Blocked by", tasks: [{ id: "WL-7", title: "Agree the tone of voice", state: "blocked", kinds: ["build"] }] },
         { key: "blocks", label: "Blocks", tasks: [] },
-        { key: "children", label: "Children", tasks: [{ id: "WL-9", title: "Check the spelling", state: "merged" }] },
+        { key: "children", label: "Subtasks", tasks: [{ id: "WL-9", title: "Check the spelling", state: "merged" }] },
       ],
       hierarchy: { progress: { closed: 1, total: 1 } },
       governed_by: [{ rule: "WL-REQ-10", heading: "Launch copy is reviewed", rule_version: 1, current: 2, status: "accepted", source: "manual", url: "/projects/p1/rule/10" }],

@@ -1,7 +1,7 @@
 import { type FormEvent, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { asSentence } from "@/lib/sentence"
+import { useRefusal } from "@/hooks/use-refusal"
 
 /**
  * A few words that go with an act: why changes are needed, what a change
@@ -11,6 +11,7 @@ import { asSentence } from "@/lib/sentence"
 export function ReasonForm({
   label,
   submit,
+  act = submit,
   initial = "",
   autoFocus,
   onSubmit,
@@ -19,6 +20,8 @@ export function ReasonForm({
   label: string
   /** The submit button's words */
   submit: string
+  /** The act named in full, for a refusal that outlives the form */
+  act?: string
   initial?: string
   autoFocus?: boolean
   onSubmit: (text: string) => Promise<unknown>
@@ -27,18 +30,19 @@ export function ReasonForm({
   const id = useId()
   const [text, setText] = useState(initial)
   const [sending, setSending] = useState(false)
-  const [error, setError] = useState("")
+  const { reason: error, attempt, clear } = useRefusal()
+
+  function cancel() {
+    if (!onCancel) return
+    clear()
+    onCancel()
+  }
 
   async function send(event: FormEvent) {
     event.preventDefault()
     if (sending) return
     setSending(true)
-    setError("")
-    try {
-      await onSubmit(text)
-    } catch (e) {
-      setError(e instanceof Error && e.message ? asSentence(e.message) : "The request was refused.")
-    }
+    await attempt(act, () => onSubmit(text))
     setSending(false)
   }
 
@@ -56,7 +60,7 @@ export function ReasonForm({
         aria-describedby={error ? `${id}-error` : undefined}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Escape") onCancel?.()
+          if (event.key === "Escape") cancel()
         }}
       />
       {error ? (
@@ -69,7 +73,7 @@ export function ReasonForm({
           {sending ? "Working…" : submit}
         </Button>
         {onCancel ? (
-          <Button type="button" variant="outline" disabled={sending} onClick={onCancel}>
+          <Button type="button" variant="outline" disabled={sending} onClick={cancel}>
             Cancel
           </Button>
         ) : null}

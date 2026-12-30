@@ -20,15 +20,15 @@ test("a draft rule shows its facts, text and links", async () => {
   expect(document.title).toBe("WL-RULE-11: One icon font · Worklode")
 
   expect(within(await part("Text")).getByLabelText("Body")).toHaveTextContent("A page never loads an icon as an image.")
-  expect(within(await part("Arranged in")).getByRole("link", { name: "WL-SPEC-4#sec-2" })).toHaveAttribute("href", "/WL-SPEC-4#sec-2")
-  expect(await part("Arranged in")).toHaveTextContent("depth 2")
-  const governs = await part("Governs")
+  expect(within(await part("Part of")).getByRole("link", { name: "WL-SPEC-4, section 2" })).toHaveAttribute("href", "/WL-SPEC-4#sec-2")
+  expect(await part("Part of")).toHaveTextContent("heading level 2")
+  const governs = await part("Tasks it governs")
   expect(within(governs).getByRole("link", { name: "WL-2" })).toHaveAttribute("href", "/tasks/WL-2")
-  expect(governs).toHaveTextContent("Audit icon setreadyplan · v1")
-  const edges = await part("Edges")
+  expect(governs).toHaveTextContent("Audit icon setreadyfrom its plan, at version 1")
+  const edges = await part("Links to other rules")
   const [out, back] = within(edges).getAllByRole("listitem")
-  expect(out).toHaveTextContent("refines WL-REQ-10 Launch copy is reviewed manual")
-  expect(back).toHaveTextContent("WL-REQ-13 Copy needs two reviews supersedes this derived")
+  expect(out).toHaveTextContent("This rule refines WL-REQ-10 Launch copy is reviewed (linked by hand)")
+  expect(back).toHaveTextContent("WL-REQ-13 Copy needs two reviews supersedes this rule (read from the text)")
   const versions = within(await part("Versions")).getAllByRole("row")
   expect(versions[1]).toHaveTextContent("2One icon font2026-10-05 10:30no")
   expect(versions[2]).toHaveTextContent("1One icon set2026-09-01 09:00yes")
@@ -103,7 +103,7 @@ test("a superseded plan is listed apart from the ones that cover the rule", asyn
 
 test("a reference to a rule opens its page inside the app", async () => {
   const { router } = await renderApp(RULE)
-  await userEvent.click(within(await part("Edges")).getByRole("link", { name: "WL-REQ-10" }))
+  await userEvent.click(within(await part("Links to other rules")).getByRole("link", { name: "WL-REQ-10" }))
   await heading("WL-REQ-10: Launch copy is reviewed")
   expect(router.state.location.pathname).toBe("/projects/p1/rule/10")
 })
@@ -127,7 +127,7 @@ test("accepting as substantive says so, and a refusal shows the server's reason"
   await renderApp(RULE)
   await userEvent.click(await screen.findByRole("button", { name: "Accept as substantive" }))
   await userEvent.click(within(screen.getByRole("group", { name: "Accept WL-RULE-11 v2 as substantive" })).getByRole("button", { name: "Confirm" }))
-  expect(await screen.findByRole("alert")).toHaveTextContent("the rule changed since you opened it")
+  expect(await screen.findByRole("alert")).toHaveTextContent("The rule changed since you opened it.")
   expect(sent).toEqual({ substantive: true })
 })
 
@@ -173,7 +173,7 @@ test("the newest version under its own number is the current page", async () => 
 test("a rule with nothing attached says so in each part", async () => {
   await renderApp("/projects/p1/rule/10")
   await heading("WL-REQ-10: Launch copy is reviewed")
-  for (const text of ["This rule has no text.", "Not arranged in any document.", "No plan covers this rule.", "No tasks.", "No edges."]) {
+  for (const text of ["This rule has no text.", "No document has this rule yet.", "No plan covers this rule.", "No task follows this rule yet.", "No links to other rules."]) {
     expect(screen.getByText(text)).toBeInTheDocument()
   }
   expect(screen.queryByRole("button", { name: /Accept/ })).not.toBeInTheDocument()

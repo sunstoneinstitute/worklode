@@ -143,7 +143,7 @@ func TestApprovalQueueSaysWhoseAndWhy(t *testing.T) {
 			model.ApprovalAct{Reason: "you authored this change, so you cannot decide it"}},
 		{"mine under a self-review flow", ownSolo, "you", model.ApprovalAct{Allowed: true, SelfReview: true}},
 		{"no revision", unready, "nobody",
-			model.ApprovalAct{Reason: "nothing has been designated for review yet"}},
+			model.ApprovalAct{Reason: "no version has been chosen for review yet"}},
 	} {
 		got := rows[c.id]
 		if got.WaitingOn != c.waitingOn || got.Decide == nil || *got.Decide != c.want {
