@@ -36,8 +36,8 @@ type Finding struct {
 	// this change.
 	Confidence float64 `json:"confidence"`
 	// Weight is the chance, 0 to 1, that the project would later repair this
-	// fault if the change merged with it, by an agent that did not find it. It
-	// decides the verdict. Why is what settled it.
+	// fault if the change merged with it, by an agent that did not find it. The
+	// weights decide the verdict. Why is what settled it.
 	Weight float64 `json:"weight"`
 	Why    string  `json:"why"`
 	// Stops marks a finding that must be settled before the change may merge.
@@ -49,6 +49,9 @@ type Report struct {
 	Verdict  string    `json:"verdict"` // approved or changes_requested
 	Summary  string    `json:"summary"`
 	Findings []Finding `json:"findings"`
+	// Risk is the chance, 0 to 1, that the project would later repair at least
+	// one of the findings.
+	Risk float64 `json:"risk"`
 	// NeedsPerson lists why a person must decide too, by content the server
 	// cannot see from file names.
 	NeedsPerson []string `json:"needs_person"`
@@ -146,10 +149,11 @@ func Review(ctx context.Context, c Change, o Options) (*Report, error) {
 	if err := json.Unmarshal(ans.output, &r); err != nil {
 		return nil, fmt.Errorf("decode the reviewer's answer: %w", err)
 	}
-	cost, err := weigh(ctx, c, r.Findings, o)
+	risk, cost, err := weigh(ctx, c, r.Findings, o)
 	if err != nil {
 		return nil, err
 	}
+	r.Risk = risk
 	r.Model, r.CostUSD, r.Seconds = o.Model+" + "+weighModel, ans.cost+cost, time.Since(start).Seconds()
 	slices.Sort(r.Resolved)
 	r.Resolved = slices.DeleteFunc(slices.Compact(r.Resolved), func(id int64) bool {

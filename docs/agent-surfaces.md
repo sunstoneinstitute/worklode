@@ -295,15 +295,16 @@ not at the tag in `internal/review/critjson/PIN`.
 `lode review check` and `lode review serve` run the independent reviewer agent
 of WL-1839, in `internal/reviewer`. Two Claude Code agents look at a change: the
 first reports faults, the second gives each fault the chance that the project
-would repair it later. A chance of 0.5 or more stops the change, and then every
-finding of 0.25 or more must be settled. Both agents get file-reading tools
+would repair it later. When the chance that at least one of them is repaired is
+0.85 or more, the change is stopped, and every finding of 0.25 or more must be
+settled. Both agents get file-reading tools
 only, over a copy of the repository as of the change, with no history.
 
 `lode review check [--base <ref>] [--head <ref>] [--json]` reviews a local range
 and prints the verdict. It needs no server and posts nothing. `--json` prints
 `{"verdict", "summary", "findings": [{"file", "line", "deleted", "title",
 "detail", "failure", "severity", "confidence", "weight", "why", "stops"}],
-"needs_person", "resolved", "model", "cost_usd", "seconds"}`.
+"risk", "needs_person", "resolved", "model", "cost_usd", "seconds"}`.
 
 `lode review serve [--once] [--jobs <n>] [--monthly-limit <usd>]` answers the
 change reviews that wait for the signed-in actor, which must be the project's

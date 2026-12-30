@@ -87,7 +87,7 @@ func addReviewerFlags(cmd *cobra.Command, o *reviewer.Options) {
 }
 
 func printReport(w io.Writer, r *reviewer.Report) {
-	fmt.Fprintf(w, "%s\n\n%s\n", r.Verdict, r.Summary)
+	fmt.Fprintf(w, "%s (risk %.2f)\n\n%s\n", r.Verdict, r.Risk, r.Summary)
 	for _, f := range r.Findings {
 		kind := "note"
 		if f.Stops {
