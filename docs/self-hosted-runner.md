@@ -224,6 +224,16 @@ read-only. The image is about 1 GB: the Docker daemon on hel01 keeps it, and an
 `ubuntu-26.04` run pulls it each time. To move to a newer Chromium, change the
 tag and the digest in `_webapp.yml`.
 
+## ClickHouse for `test`
+
+The usage and activity readers (`internal/clickhouse` and its callers) are
+tested against a real ClickHouse. `_test.yml` starts one per run, the way it
+starts Oxigraph: a random free port on `127.0.0.1`, data on tmpfs, and the
+address exported as `TEST_CLICKHOUSE_DSN`. Each test creates and drops its own
+database. With `TEST_CLICKHOUSE_DSN` set, an unreachable server fails the
+test. Unset, the tests try `http://default:test@localhost:8123` and skip when
+nothing answers. Raise the image tag when production's ClickHouse moves.
+
 ## Persistent build caches (`gha-buildcache`)
 
 `gha-buildcache` asserts one general fact about a runner: **its local disk

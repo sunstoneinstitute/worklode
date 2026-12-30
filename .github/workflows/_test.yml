@@ -73,6 +73,27 @@ jobs:
           done
           echo "::error::$NAME did not answer a SPARQL query at $url" >&2
           exit 1
+      # Same shape as Oxigraph: a container and a free port per run, on both
+      # runner kinds. The tag is production's version, whose SQL the readers
+      # must run on (WL-REQ-279, WL-REQ-1234).
+      - name: Start ephemeral ClickHouse
+        env:
+          NAME: clickhouse-ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          docker run -d --name "$NAME" -p 127.0.0.1::8123 --tmpfs /var/lib/clickhouse \
+            -e CLICKHOUSE_USER=default -e CLICKHOUSE_PASSWORD=test -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
+            clickhouse/clickhouse-server:26.9
+          addr="$(docker port "$NAME" 8123/tcp | head -n1)"
+          for i in $(seq 1 30); do
+            if curl -sf "http://$addr/ping" >/dev/null; then
+              echo "TEST_CLICKHOUSE_DSN=http://default:test@$addr" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::$NAME did not answer a ping at $addr" >&2
+          docker logs --tail 50 "$NAME" >&2
+          exit 1
       - name: Go cache paths
         id: go-cache
         if: contains(inputs.runs-on, 'ubuntu-26.04')
@@ -120,3 +141,6 @@ jobs:
       - name: Stop ephemeral Oxigraph
         if: always()
         run: docker rm -f "oxigraph-ci-${{ github.run_id }}-${{ github.run_attempt }}" || true
+      - name: Stop ephemeral ClickHouse
+        if: always()
+        run: docker rm -f "clickhouse-ci-${{ github.run_id }}-${{ github.run_attempt }}" || true

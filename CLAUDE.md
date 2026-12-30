@@ -148,7 +148,13 @@ Store tests need a reachable Postgres with **pgvector**
 `postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable`,
 override with `TEST_POSTGRES_DSN`. Each test creates and drops its own
 database. Tests skip silently when Postgres is unreachable unless `CI` is set
-— a green local run without Postgres proves less than it looks like.
+— a green local run without Postgres proves less than it looks like. The
+ClickHouse readers' tests skip the same way without a server on
+`http://default:test@localhost:8123` (or `TEST_CLICKHOUSE_DSN`):
+
+```bash
+docker run -d -p 127.0.0.1:8123:8123 -e CLICKHOUSE_PASSWORD=test -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 clickhouse/clickhouse-server:26.9
+```
 
 Local stack: `export LODE_BOOTSTRAP_TOKEN=wl_$(openssl rand -hex 20)` then
 `docker compose up -d` (Postgres + migrations + server; web UI on
