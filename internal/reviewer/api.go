@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"strconv"
@@ -76,10 +77,21 @@ const (
 	maxAPIBody    = 32 << 20
 )
 
-// apiRetryWait is how long to wait after the nth failed try of one request.
-var apiRetryWait = func(n int) time.Duration { return min(2*time.Second<<n, time.Minute) }
+// apiRetryWait is how long to wait after the nth failed try of one request. Half
+// of it is chance, so that reviews that ran into one limit do not come back
+// together.
+var apiRetryWait = func(n int) time.Duration {
+	d := min(2*time.Second<<min(n, 5), time.Minute)
+	return d/2 + rand.N(d/2)
+}
 
+// maxAPITries bounds the tries of one request that fails. Being over the
+// account's rate limit is no failure: that is waited out for as long as the
+// review may take.
 const maxAPITries = 7
+
+// errBusy is the vendor asking for fewer requests.
+var errBusy = errors.New("over the rate limit")
 
 // runAPI is runAgent for an API model.
 func runAPI(ctx context.Context, m apiModel, o Options, dir, system, prompt, schema string) (ans answer, err error) {
@@ -137,14 +149,18 @@ func runAPI(ctx context.Context, m apiModel, o Options, dir, system, prompt, sch
 
 // post sends one request, again when the vendor is busy or the connection fails.
 func (m apiModel) post(ctx context.Context, body []byte) ([]byte, error) {
+	failed := 0
 	for try := 0; ; try++ {
 		got, wait, err := m.postOnce(ctx, body)
-		if err == nil || wait < 0 || try+1 >= maxAPITries {
+		if !errors.Is(err, errBusy) {
+			failed++
+		}
+		if err == nil || wait < 0 || failed >= maxAPITries {
 			return got, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("the reviewer agent did not finish: %w", ctx.Err())
+			return nil, fmt.Errorf("the reviewer agent did not finish: %w: %w", ctx.Err(), err)
 		case <-time.After(max(wait, apiRetryWait(try))):
 		}
 	}
@@ -179,7 +195,12 @@ func (m apiModel) postOnce(ctx context.Context, body []byte) (got []byte, wait t
 		s, _ := strconv.Atoi(res.Header.Get("Retry-After"))
 		wait = min(time.Duration(max(s, 0))*time.Second, 2*time.Minute)
 	}
-	return nil, wait, fmt.Errorf("ask the reviewer's model: status %d: %s", res.StatusCode, tail(string(got)))
+	err = fmt.Errorf("ask the reviewer's model: status %d: %s", res.StatusCode, tail(string(got)))
+	// An account without credit answers 429 too, and waiting does not help it.
+	if res.StatusCode == http.StatusTooManyRequests && !bytes.Contains(got, []byte("insufficient_quota")) {
+		err = fmt.Errorf("%w: %w", errBusy, err)
+	}
+	return nil, wait, err
 }
 
 // responses speaks OpenAI's Responses API, without storing anything there.
