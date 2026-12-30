@@ -1,13 +1,13 @@
-// deliverables.go serves WL-RULE-121's deliverable over the JSON API and
-// holds the validation and creation path the cockpit's web form shares with
-// it (see webform.go), so a deliverable declared in a browser and one
-// declared by an API client are the same write, recorded the same way, and
-// differ only in the event source that records who typed it.
+// deliverables.go serves WL-RULE-121's deliverable over the JSON API, for the
+// CLI and the web app alike. The two differ only in the event source
+// (writeSource) that records which of them wrote.
 package api
 
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -29,40 +29,44 @@ const (
 	maxDeliverableArtifact    = 2000
 )
 
-// validateDeliverable trims and checks the declared fields, returning the
-// cleaned input or a message naming the one thing to fix. Shared by the JSON
-// handler and the web form so the two surfaces cannot drift into accepting
-// different deliverables. milestone is trimmed only — existence and
-// same-project containment (WL-REQ-120) are a store.CreateDeliverable check, not
-// a validator concern.
-func validateDeliverable(projectID, name, description, rawURL, artifact string, label bool, milestone, createdBy string) (store.DeliverableInput, string) {
+// validateDeliverable trims and checks the declared fields. A refusal is a
+// store.FieldError naming the one field to fix, so the web app's form shows it
+// under that field and the CLI prints it (WL-REQ-1811). milestone is trimmed
+// only: existence and same-project containment (WL-REQ-120) are a
+// store.CreateDeliverable check, not a validator concern.
+func validateDeliverable(projectID, createdBy string, req model.CreateDeliverableInput) (store.DeliverableInput, error) {
 	in := store.DeliverableInput{
 		ProjectID:   projectID,
-		Name:        strings.TrimSpace(name),
-		Description: strings.TrimSpace(description),
-		URL:         strings.TrimSpace(rawURL),
-		Artifact:    strings.TrimSpace(artifact),
-		Label:       label,
-		MilestoneID: strings.TrimSpace(milestone),
+		Name:        strings.TrimSpace(req.Name),
+		Description: strings.TrimSpace(string(req.Description)),
+		URL:         strings.TrimSpace(req.URL),
+		Artifact:    strings.TrimSpace(req.Artifact),
+		Label:       req.Label,
+		MilestoneID: strings.TrimSpace(req.Milestone),
 		CreatedBy:   createdBy,
 	}
-	// Counted in runes, not bytes, so the server and the field's HTML
-	// maxlength agree about a name written in a non-Latin script.
-	switch {
-	case in.Name == "":
-		return in, "name is required"
-	case utf8.RuneCountInString(in.Name) > maxDeliverableName:
-		return in, "name is too long"
-	case utf8.RuneCountInString(in.Description) > maxDeliverableDescription:
-		return in, "description is too long"
-	case utf8.RuneCountInString(in.URL) > maxDeliverableURL:
-		return in, "url is too long"
-	case utf8.RuneCountInString(in.Artifact) > maxDeliverableArtifact:
-		return in, "artifact is too long"
-	case in.Artifact != "" && in.Label:
+	if in.Name == "" {
+		return in, &store.FieldError{Field: "name", Msg: "A name is required."}
+	}
+	// Counted in runes, not bytes: a name in a non-Latin script gets as many
+	// characters as any other.
+	for _, f := range []struct {
+		field, value string
+		max          int
+	}{
+		{"name", in.Name, maxDeliverableName},
+		{"description", in.Description, maxDeliverableDescription},
+		{"url", in.URL, maxDeliverableURL},
+		{"artifact", in.Artifact, maxDeliverableArtifact},
+	} {
+		if n := utf8.RuneCountInString(f.value); n > f.max {
+			return in, &store.FieldError{Field: f.field, Msg: fmt.Sprintf("This is %d characters long, and at most %d fit.", n, f.max)}
+		}
+	}
+	if in.Artifact != "" && in.Label {
 		// The store refuses this too (CreateDeliverable), but naming it here
-		// gives the 422 a clean message before an event is recorded.
-		return in, "declare an artifact address or a label, not both"
+		// refuses it before an event is recorded.
+		return in, &store.FieldError{Field: "artifact", Msg: "Declare an artifact address or a label, not both."}
 	}
 	if in.URL != "" {
 		// An absolute http(s) URL only. The deliverable's URL is rendered as a
@@ -71,7 +75,7 @@ func validateDeliverable(projectID, name, description, rawURL, artifact string, 
 		// read.
 		u, err := url.Parse(in.URL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return in, "url must be an absolute http or https address"
+			return in, &store.FieldError{Field: "url", Msg: "The URL must be an absolute http:// or https:// address."}
 		}
 	}
 	// Artifact gets length only, deliberately: it is a catalog address the
@@ -79,7 +83,7 @@ func validateDeliverable(projectID, name, description, rawURL, artifact string, 
 	// "iceberg://…" and "gs://…" are all legal, and the comparison is exact
 	// after this trim — no scheme or case normalisation, because dataset
 	// identifiers are case-sensitive in the catalogs that report them.
-	return in, ""
+	return in, nil
 }
 
 // validateArtifacts checks a list of catalog addresses to declare (PATCH
@@ -104,13 +108,11 @@ func validateArtifacts(artifacts []string) string {
 
 // recordDeliverable writes one declared deliverable through RecordEvent, so
 // the event log carries the fact and the source names the surface it came
-// from ("cli" for the JSON API, "web" for a cockpit form).
+// from (writeSource).
 //
 // It also materializes the review lanes the project's stamped approval flow
 // demands of the new deliverable (WL-REQ-124), in the same transaction that
-// records the creation. The hook lives here rather than in a handler so both
-// surfaces get it: a deliverable declared in a browser owes the same reviews
-// as one declared by an API client. A project with no snapshot is untouched.
+// records the creation. A project with no snapshot is untouched.
 func (s *server) recordDeliverable(ctx context.Context, source string, in store.DeliverableInput) (*model.Deliverable, error) {
 	now := s.st.Now()
 
@@ -174,7 +176,7 @@ func (s *server) listProjectDeliverables(w http.ResponseWriter, r *http.Request)
 		s.mapStoreErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, model.DeliverableListResponse{Deliverables: items})
+	writeJSON(w, http.StatusOK, model.DeliverableListResponse{Deliverables: items, ReportStates: model.ArtifactStates})
 }
 
 // createDeliverable handles POST /api/v1/projects/{id}/deliverables.
@@ -190,14 +192,13 @@ func (s *server) createDeliverable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	actorID := actorIDFrom(r)
-	in, msg := validateDeliverable(projectID, req.Name, string(req.Description), req.URL, req.Artifact, req.Label, req.Milestone, actorID)
-	if msg != "" {
-		writeErr(w, http.StatusUnprocessableEntity, msg)
+	in, err := validateDeliverable(projectID, actorIDFrom(r), req)
+	if err != nil {
+		s.mapStoreErr(w, err)
 		return
 	}
 
-	created, err := s.recordDeliverable(r.Context(), "cli", in)
+	created, err := s.recordDeliverable(r.Context(), writeSource(r), in)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -205,11 +206,9 @@ func (s *server) createDeliverable(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, created)
 }
 
-// reportDeliverableState is the write both report surfaces share: one
-// recorded event whose apply files user-reported evidence (WL-RULE-121), with
-// the source naming the surface the person typed into. It counts the attempt
-// on worklode_deliverable_reports_total itself, so neither caller can forget
-// to, and returns the store's error for the caller to map to its own protocol.
+// reportDeliverableState files user-reported evidence (WL-RULE-121) through
+// one recorded event, with the source naming the surface the person used. It
+// counts the attempt on worklode_deliverable_reports_total.
 func (s *server) reportDeliverableState(ctx context.Context, source, id, state, actor, note string) error {
 	err := s.recordEvent(ctx, source, "deliverable.reported", map[string]string{
 		"deliverable": id,
@@ -225,8 +224,7 @@ func (s *server) reportDeliverableState(ctx context.Context, source, id, state, 
 
 // validReportState reports whether state is one the artifact_evidence CHECK
 // accepts, and the message naming the five when it is not. Checked before the
-// event is recorded so a typo leaves nothing in the log, and shared by both
-// surfaces so neither accepts what the other rejects.
+// event is recorded so a typo leaves nothing in the log.
 func validReportState(state string) (bool, string) {
 	if slices.Contains(model.ArtifactStates, state) {
 		return true, ""
@@ -240,20 +238,26 @@ func validReportState(state string) (bool, string) {
 // keeps saying that a person claimed this rather than that anything observed
 // it.
 func (s *server) reportDeliverable(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+	id, source := r.PathValue("id"), writeSource(r)
 	var req model.ReportDeliverableInput
 	if err := readJSON(w, r, &req); err != nil {
-		s.observeDeliverableReport("cli", "invalid")
+		s.observeDeliverableReport(source, "invalid")
 		writeBodyErr(w, err)
 		return
 	}
 	if ok, msg := validReportState(req.State); !ok {
-		s.observeDeliverableReport("cli", "invalid")
+		s.observeDeliverableReport(source, "invalid")
 		writeErr(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
-	if err := s.reportDeliverableState(r.Context(), "cli", id, req.State,
-		actorIDFrom(r), strings.TrimSpace(req.Note)); err != nil {
+	err := s.reportDeliverableState(r.Context(), source, id, req.State,
+		actorIDFrom(r), strings.TrimSpace(req.Note))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		// The web app shows this beside the Report button
+		writeErr(w, http.StatusNotFound, "There is no deliverable "+id+". It may have been deleted.")
+		return
+	case err != nil:
 		s.mapStoreErr(w, err)
 		return
 	}

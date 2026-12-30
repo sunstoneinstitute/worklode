@@ -67,9 +67,9 @@ type CreateEntityEdgeInput struct {
 // transaction can compose it with the rest of its writes. Cross-project ends
 // are the point of entity_edges, so unlike containment there is no
 // same-project check. A rel outside referenceShapes or ends of the wrong
-// kind is ErrInvalidInput; a missing end is ErrNotFound naming the kind and
-// id; a duplicate (from_kind, from_id, to_kind, to_id, rel) is
-// ErrReferenceExists.
+// kind is ErrInvalidInput; a missing end is ErrNotFound; a duplicate
+// (from_kind, from_id, to_kind, to_id, rel) is ErrReferenceExists. A refusal
+// about the far end is a FieldError on "to", for the form it was typed into.
 func CreateEntityEdge(tx *sql.Tx, now time.Time, in CreateEntityEdgeInput) (*model.EntityEdge, error) {
 	shape, ok := referenceShapes[in.Rel]
 	if !ok {
@@ -87,12 +87,16 @@ func CreateEntityEdge(tx *sql.Tx, now time.Time, in CreateEntityEdgeInput) (*mod
 	if !fromOK {
 		return nil, fmt.Errorf("%s %s: %w", in.FromKind, in.From, ErrNotFound)
 	}
+	if in.To == "" {
+		return nil, &FieldError{Field: "to", Msg: "A " + in.ToKind + " id is required."}
+	}
 	toOK, err := entityExists(tx, in.ToKind, in.To)
 	if err != nil {
 		return nil, err
 	}
 	if !toOK {
-		return nil, fmt.Errorf("%s %s: %w", in.ToKind, in.To, ErrNotFound)
+		return nil, &FieldError{Field: "to", Err: ErrNotFound,
+			Msg: "No " + in.ToKind + " with that id. Check the id, or declare it first."}
 	}
 
 	ts := now.UTC().Truncate(time.Second)
@@ -106,8 +110,8 @@ func CreateEntityEdge(tx *sql.Tx, now time.Time, in CreateEntityEdgeInput) (*mod
 		in.FromKind, in.From, in.ToKind, in.To, in.Rel, ts, createdBy,
 	); err != nil {
 		if isUniqueViolation(err) {
-			return nil, fmt.Errorf("reference %s %s %s %s %s: %w",
-				in.FromKind, in.From, in.Rel, in.ToKind, in.To, ErrReferenceExists)
+			return nil, &FieldError{Field: "to", Err: ErrReferenceExists,
+				Msg: "This " + in.FromKind + " already references that " + in.ToKind + "."}
 		}
 		return nil, fmt.Errorf("insert reference %s %s -> %s %s: %w", in.FromKind, in.From, in.ToKind, in.To, err)
 	}
