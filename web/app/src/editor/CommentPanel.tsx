@@ -17,8 +17,9 @@ type Intent = keyof typeof INTENTS
  * A subject's threads: each with its quote, intent, replies and resolution.
  * An obsolete thread is listed struck through, never hidden (WL-REQ-1317).
  * `pending` is the selection a new thread would anchor to. `readOnly` is for a
- * viewer who is not signed in: the threads without the forms. `comparing` is
- * for a body that shows its changes, where no text can be selected (WL-REQ-1912).
+ * viewer who is not signed in: the threads without the forms. `comparing` says
+ * the body shows its changes, or drafts in place, where a selection has no place
+ * in the stored text (WL-REQ-1912, WL-REQ-1924).
  * `sections` names the headings on the page by their anchor, so a comment links
  * to the one it is about. `reading` says the body is a BodyView, where BodyKeys
  * selects the text.
@@ -42,7 +43,7 @@ export function CommentPanel({
   pending: SelectionAnchor | null
   onOpened: () => void
   readOnly?: boolean
-  comparing?: boolean
+  comparing?: boolean | "drafts"
   sections?: Record<string, string>
   reading?: boolean
 }) {
@@ -54,13 +55,15 @@ export function CommentPanel({
       ) : subject.openOn === undefined ? (
         <p>No document arranges this rule, so it takes no comments yet.</p>
       ) : comparing ? (
-        <p className="text-text-primary/70">To comment on the text, show it without the changes.</p>
+        <p className="text-text-primary/70">To comment on the text, show it without the {comparing === "drafts" ? "drafts" : "changes"}.</p>
       ) : pending ? (
         <Composer subject={subject} openOn={subject.openOn} version={version} pending={pending} onOpened={onOpened} />
       ) : (
         <p className="text-text-primary/70">
           Select text in the body to comment on it. A comment anchors to the text as loaded.
-          {reading ? " With the keyboard, press Tab until the text has the frame, move with the arrow keys, select with Shift, then press Enter." : null}
+          {reading ? (
+            <span className="pointer-coarse:hidden"> With the keyboard, press Tab until the text has the frame, move with the arrow keys, select with Shift, then press Enter.</span>
+          ) : null}
         </p>
       )}
       {threads.length === 0 && (readOnly || subject.openOn !== undefined) ? <p className="text-text-primary/70">No comments yet.</p> : null}

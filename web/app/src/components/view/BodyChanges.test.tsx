@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react"
+import { act, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, expect, test, vi } from "vitest"
 import type { Blocks } from "@/editor/BodyEditor"
@@ -38,6 +38,17 @@ test("a text with sections starts with the list of those that changed, and can s
   expect(body).toHaveClass("bn-only-changed")
   await userEvent.click(screen.getByRole("button", { name: "Show the whole text" }))
   expect(body).not.toHaveClass("bn-only-changed")
+})
+
+test("a link to a section that is hidden shows the whole text again", async () => {
+  const text = (...bodies: string[]) => blocks(...bodies.flatMap((body, i) => [{ type: "heading", props: { level: 2, anchor: `sec-${i + 1}` }, content: [{ type: "text", text: `${i + 1}. Part`, styles: {} }] }, p(body)]))
+  const { router } = await renderWithRouter(<BodyChanges before={text("One", "Two")} after={text("One", "Two and a half")} />)
+  await userEvent.click(await screen.findByRole("button", { name: "Show only the changed sections" }))
+  const go = (hash: string) => act(() => router.navigate({ to: ".", hash } as never))
+  await go("sec-2")
+  expect(screen.getByRole("button", { name: "Show the whole text" })).toBeInTheDocument()
+  await go("sec-1")
+  expect(await screen.findByRole("button", { name: "Show only the changed sections" })).toBeInTheDocument()
 })
 
 test("many changed sections are listed a few at a time", async () => {
