@@ -48,7 +48,7 @@ type account struct {
 	closed   bool
 	down     bool
 
-	slots     chan struct{}   // one for each call being read, waiting or under way
+	slots     chan struct{}   // one for each request being read, waiting or under way
 	hosts     map[string]bool // where its tunnels may go
 	server    *listener
 	tunnels   map[net.Conn]bool
@@ -118,6 +118,19 @@ func (a *account) open() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.refusal()
+}
+
+// enter takes a slot for a request, and leave gives it back.
+func (a *account) enter() (leave func(), err error) {
+	if err := a.open(); err != nil {
+		return nil, err
+	}
+	select {
+	case a.slots <- struct{}{}:
+		return func() { <-a.slots }, nil
+	default:
+		return nil, errBusy
+	}
 }
 
 // money is what a call could hold right now, and what it could hold if no

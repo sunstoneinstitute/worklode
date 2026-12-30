@@ -3,6 +3,7 @@ package meter
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -17,60 +18,72 @@ func withBlock(block string) string {
 	return `{"model":"plain","max_tokens":10,"tools":[{"name":"look","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":[` + block + `]}]}`
 }
 
-// TestRequestsWithoutABound lists what the meter does not forward, because it
-// could cost more than the request shows.
+// refusedRequests is what the meter does not forward, neither as a call nor as
+// a token count. It could cost more than the request shows, or it makes the
+// provider fetch something from an address that the agent chose.
+var refusedRequests = map[string]string{
+	"an unknown field":             withField(`"turbo":true`),
+	"fallback models":              withField(`"fallbacks":[{"model":"small"}]`),
+	"fallbacks by default":         withField(`"fallbacks":"default"`),
+	"a conversation on the server": withField(`"thread":{"id":"x"}`),
+	"a container":                  withField(`"container":"c"`),
+	"an MCP server":                withField(`"mcp_servers":[{"type":"url","url":"https://a.example"}]`),
+	"compaction":                   withField(`"context_management":{"edits":[{"type":"compact_20260112"}]}`),
+	"an unknown edit":              withField(`"context_management":{"edits":[{"type":"clear_all_20300101"}]}`),
+	"an unknown speed":             withField(`"speed":"ludicrous"`),
+	"an unknown tier":              withField(`"service_tier":"gold"`),
+	"an unknown place":             withField(`"inference_geo":"moon"`),
+	"web search":                   withField(`"tools":[{"type":"web_search_20260318","name":"web_search"}]`),
+	"code execution":               withField(`"tools":[{"type":"code_execution_20260521","name":"code_execution"}]`),
+	"an advisor":                   withField(`"tools":[{"type":"advisor_20260301","name":"advisor","model":"small"}]`),
+	"a tool that is described by the provider": withField(`"tools":[{"type":"computer_toolset_20260801","name":"computer"}]`),
+	"a tool that is no object":                 withField(`"tools":["web_search"]`),
+	"an image by address":                      withBlock(`{"type":"image","source":{"type":"url","url":"https://a.example/x.png"}}`),
+	"an image by file":                         withBlock(`{"type":"image","source":{"type":"file","file_id":"f"}}`),
+	"a document by address":                    withBlock(`{"type":"document","source":{"type":"url","url":"https://a.example/x.pdf"}}`),
+	"a hidden image":                           withBlock(`{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"url","url":"https://a.example"}}]}`),
+	"an image inside a document":               withBlock(`{"type":"document","source":{"type":"content","content":[{"type":"image","source":{"type":"url","url":"https://a.example"}}]}}`),
+	"an unknown block":                         withBlock(`{"type":"hologram"}`),
+	"a server tool's result":                   withBlock(`{"type":"web_search_tool_result","tool_use_id":"1","content":[]}`),
+	"an unknown tool reference":                withBlock(`{"type":"tool_reference","tool_name":"other"}`),
+	"a server tool added on the way":           withBlock(`{"type":"tool_addition","tool":{"type":"tool_definition","definition":{"type":"web_search_20260318","name":"w"}}}`),
+	"an MCP toolset added on the way":          withBlock(`{"type":"tool_addition","tool":{"type":"mcp_toolset_reference","server_name":"w"}}`),
+	"content that is a number":                 `{"model":"plain","max_tokens":10,"messages":[{"role":"user","content":5}]}`,
+	"no model":                                 `{"max_tokens":10,"messages":[]}`,
+	"a field on a message":                     `{"model":"plain","max_tokens":10,"messages":[{"role":"user","content":"x","attachments":[{"type":"url","url":"https://a.example"}]}]}`,
+	"a message that is no object":              `{"model":"plain","max_tokens":10,"messages":["hello"]}`,
+}
+
+// unreadableRequests can be read in two ways, or in none.
+var unreadableRequests = map[string]string{
+	"not JSON":          `{"model":`,
+	"two values":        `{} {}`,
+	"a list":            `[]`,
+	"not UTF-8":         "{\"model\":\"\xff\"}",
+	"a key twice":       `{"model":"plain","max_tokens":10,"max_tokens":100000,"messages":[]}`,
+	"an escaped key":    `{"model":"plain","max_tokens":10,"max\u005ftokens":100000,"messages":[]}`,
+	"a key twice below": withBlock(`{"type":"text","type":"image","text":"x"}`),
+	"too deep":          withField(`"metadata":` + strings.Repeat("[", 300) + strings.Repeat("]", 300)),
+}
+
+// TestRequestsWithoutABound goes through what the meter does not forward.
 func TestRequestsWithoutABound(t *testing.T) {
-	for name, body := range map[string]string{
-		"an unknown field":             withField(`"turbo":true`),
-		"fallback models":              withField(`"fallbacks":[{"model":"small"}]`),
-		"fallbacks by default":         withField(`"fallbacks":"default"`),
-		"a conversation on the server": withField(`"thread":{"id":"x"}`),
-		"a container":                  withField(`"container":"c"`),
-		"an MCP server":                withField(`"mcp_servers":[{"type":"url","url":"https://a.example"}]`),
-		"compaction":                   withField(`"context_management":{"edits":[{"type":"compact_20260112"}]}`),
-		"an unknown edit":              withField(`"context_management":{"edits":[{"type":"clear_all_20300101"}]}`),
-		"an unknown speed":             withField(`"speed":"ludicrous"`),
-		"an unknown tier":              withField(`"service_tier":"gold"`),
-		"an unknown place":             withField(`"inference_geo":"moon"`),
-		"web search":                   withField(`"tools":[{"type":"web_search_20260318","name":"web_search"}]`),
-		"code execution":               withField(`"tools":[{"type":"code_execution_20260521","name":"code_execution"}]`),
-		"an advisor":                   withField(`"tools":[{"type":"advisor_20260301","name":"advisor","model":"small"}]`),
-		"a tool that is described by the provider": withField(`"tools":[{"type":"computer_toolset_20260801","name":"computer"}]`),
-		"a tool that is no object":                 withField(`"tools":["web_search"]`),
-		"an image by address":                      withBlock(`{"type":"image","source":{"type":"url","url":"https://a.example/x.png"}}`),
-		"an image by file":                         withBlock(`{"type":"image","source":{"type":"file","file_id":"f"}}`),
-		"a document by address":                    withBlock(`{"type":"document","source":{"type":"url","url":"https://a.example/x.pdf"}}`),
-		"a hidden image":                           withBlock(`{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"url","url":"https://a.example"}}]}`),
-		"an image inside a document":               withBlock(`{"type":"document","source":{"type":"content","content":[{"type":"image","source":{"type":"url","url":"https://a.example"}}]}}`),
-		"an unknown block":                         withBlock(`{"type":"hologram"}`),
-		"a server tool's result":                   withBlock(`{"type":"web_search_tool_result","tool_use_id":"1","content":[]}`),
-		"an unknown tool reference":                withBlock(`{"type":"tool_reference","tool_name":"other"}`),
-		"a server tool added on the way":           withBlock(`{"type":"tool_addition","tool":{"type":"tool_definition","definition":{"type":"web_search_20260318","name":"w"}}}`),
-		"an MCP toolset added on the way":          withBlock(`{"type":"tool_addition","tool":{"type":"mcp_toolset_reference","server_name":"w"}}`),
-		"content that is a number":                 `{"model":"plain","max_tokens":10,"messages":[{"role":"user","content":5}]}`,
-		"no model":                                 `{"max_tokens":10,"messages":[]}`,
-		"no max_tokens":                            `{"model":"plain","messages":[]}`,
-		"a negative max_tokens":                    `{"model":"plain","max_tokens":-1,"messages":[]}`,
-		"a huge max_tokens":                        `{"model":"plain","max_tokens":9223372036854775807,"messages":[]}`,
-		"max_tokens with an exponent":              `{"model":"plain","max_tokens":1e3,"messages":[]}`,
-		"max_tokens as text":                       `{"model":"plain","max_tokens":"10","messages":[]}`,
-		"stream as text":                           withField(`"stream":"yes"`),
-	} {
+	calls := map[string]string{
+		"no max_tokens":               `{"model":"plain","messages":[]}`,
+		"a negative max_tokens":       `{"model":"plain","max_tokens":-1,"messages":[]}`,
+		"a huge max_tokens":           `{"model":"plain","max_tokens":9223372036854775807,"messages":[]}`,
+		"max_tokens with an exponent": `{"model":"plain","max_tokens":1e3,"messages":[]}`,
+		"max_tokens as text":          `{"model":"plain","max_tokens":"10","messages":[]}`,
+		"stream as text":              withField(`"stream":"yes"`),
+	}
+	maps.Copy(calls, refusedRequests)
+	for name, body := range calls {
 		_, err := parseRequest([]byte(body))
 		if !errors.As(err, new(refused)) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for name, body := range map[string]string{
-		"not JSON":          `{"model":`,
-		"two values":        `{} {}`,
-		"a list":            `[]`,
-		"not UTF-8":         "{\"model\":\"\xff\"}",
-		"a key twice":       `{"model":"plain","max_tokens":10,"max_tokens":100000,"messages":[]}`,
-		"an escaped key":    `{"model":"plain","max_tokens":10,"max\u005ftokens":100000,"messages":[]}`,
-		"a key twice below": withBlock(`{"type":"text","type":"image","text":"x"}`),
-		"too deep":          withField(`"metadata":` + strings.Repeat("[", 300) + strings.Repeat("]", 300)),
-	} {
+	for name, body := range unreadableRequests {
 		if _, err := parseRequest([]byte(body)); !errors.Is(err, errJSON) {
 			t.Errorf("%s: %v", name, err)
 		}

@@ -27,25 +27,23 @@ const (
 
 var errIdle = errors.New("the provider went silent")
 
+// refuse answers a request that the meter does not forward.
+func (m *Meter) refuse(w http.ResponseWriter, a *account, err error) {
+	m.log.Warn("the meter refused a call", "agent", a.agent, "why", m.clean(err))
+	failFor(w, a, err)
+}
+
 // messages is one call to the model: bound it, hold the money, forward it,
 // settle it.
 func (m *Meter) messages(w http.ResponseWriter, r *http.Request, a *account) {
-	no := func(err error) {
-		m.log.Warn("the meter refused a call", "agent", a.agent, "why", m.clean(err))
-		failFor(w, a, err)
-	}
-	if err := a.open(); err != nil {
+	no := func(err error) { m.refuse(w, a, err) }
+	leave, err := a.enter()
+	if err != nil {
 		no(err)
 		return
 	}
-	select {
-	case a.slots <- struct{}{}:
-		defer func() { <-a.slots }()
-	default:
-		no(errBusy)
-		return
-	}
-	body, req, err := readRequest(w, r)
+	defer leave()
+	body, req, err := readRequest(w, r, parseRequest)
 	if err != nil {
 		no(err)
 		return
@@ -80,26 +78,22 @@ func (m *Meter) messages(w http.ResponseWriter, r *http.Request, a *account) {
 	f.run(r, body)
 }
 
-// readRequest reads and checks the body of a call.
-func readRequest(w http.ResponseWriter, r *http.Request) ([]byte, *request, error) {
-	body, err := readBody(w, r)
-	if err != nil {
-		return nil, nil, err
-	}
-	req, err := parseRequest(body)
-	return body, req, err
-}
-
-func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+// readRequest reads the body of a request and checks it with parse. It is the
+// only way to a body, so nothing gets forwarded unchecked.
+func readRequest(w http.ResponseWriter, r *http.Request, parse func([]byte) (*request, error)) ([]byte, *request, error) {
 	if e := r.Header.Get("Content-Encoding"); e != "" && e != "identity" {
-		return nil, refuse("a compressed request")
+		return nil, nil, refuse("a compressed request")
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	var large *http.MaxBytesError
 	if errors.As(err, &large) {
-		return nil, errTooLarge
+		return nil, nil, errTooLarge
 	}
-	return body, err
+	if err != nil {
+		return nil, nil, err
+	}
+	req, err := parse(body)
+	return body, req, err
 }
 
 // bound is the most that the call can cost. The size of the request gives a
@@ -188,16 +182,15 @@ func (m *Meter) countCall(r *http.Request, a *account, body []byte) (*providerEr
 
 // countTokens passes on a token count that the agent asks for.
 func (m *Meter) countTokens(w http.ResponseWriter, r *http.Request, a *account) {
-	err := a.open()
-	var body []byte
-	if err == nil {
-		body, err = readBody(w, r)
-	}
-	if err == nil {
-		_, err = parseJSON(body)
-	}
+	leave, err := a.enter()
 	if err != nil {
-		failFor(w, a, err)
+		m.refuse(w, a, err)
+		return
+	}
+	defer leave()
+	body, _, err := readRequest(w, r, parsePrompt)
+	if err != nil {
+		m.refuse(w, a, err)
 		return
 	}
 	answer, err := m.countCall(r, a, body)

@@ -64,7 +64,35 @@ var countedFields = []string{
 	"system", "thinking", "tool_choice", "tools",
 }
 
+// messageFields are the members of a message. What is in its content is up to
+// readBlocks, and clear_at only takes text away.
+var messageFields = []string{"clear_at", "content", "output_config", "role"}
+
+// parseRequest reads a call to the model.
 func parseRequest(body []byte) (*request, error) {
+	r, err := parsePrompt(body)
+	if err != nil {
+		return nil, err
+	}
+	r.maxTokens, err = strconv.ParseInt(string(r.body.get("max_tokens").raw), 10, 64)
+	if err != nil || r.maxTokens < 0 || r.maxTokens > maxOutput {
+		return nil, refuse("a request whose max_tokens is not a whole number")
+	}
+	switch s := r.body.get("stream"); s.kind {
+	case 't':
+		r.stream = true
+	case 'f', 'n':
+	default:
+		return nil, refuse("a stream field that is neither true nor false")
+	}
+	return r, nil
+}
+
+// parsePrompt reads what a call and a token count have in common, and is the
+// one place with the rules for it. They hold for a count although it costs
+// nothing: the provider would fetch an image from any address in the request,
+// and the address can carry data to a host that no tunnel may go to.
+func parsePrompt(body []byte) (*request, error) {
 	v, err := parseJSON(body)
 	if err != nil {
 		return nil, err
@@ -80,17 +108,6 @@ func parseRequest(body []byte) (*request, error) {
 	r := &request{body: v, model: v.get("model").str()}
 	if r.model == "" {
 		return nil, refuse("a request without a model")
-	}
-	r.maxTokens, err = strconv.ParseInt(string(v.get("max_tokens").raw), 10, 64)
-	if err != nil || r.maxTokens < 0 || r.maxTokens > maxOutput {
-		return nil, refuse("a request whose max_tokens is not a whole number")
-	}
-	switch s := v.get("stream"); s.kind {
-	case 't':
-		r.stream = true
-	case 'f', 'n':
-	default:
-		return nil, refuse("a stream field that is neither true nor false")
 	}
 	if err := r.readPriceFields(); err != nil {
 		return nil, err
@@ -108,6 +125,14 @@ func parseRequest(body []byte) (*request, error) {
 		return nil, err
 	}
 	for _, m := range v.get("messages").vals {
+		if m.kind != '{' {
+			return nil, refuse("a message that is not an object")
+		}
+		for _, key := range m.keys {
+			if !slices.Contains(messageFields, key) {
+				return nil, refuse("the message field %q", clip(key))
+			}
+		}
 		if err := r.readBlocks(m.get("content"), tools); err != nil {
 			return nil, err
 		}
