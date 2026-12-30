@@ -33,7 +33,7 @@ func newClient(t *testing.T, h http.HandlerFunc) *Client {
 // how many requests the histogram holds.
 func wantCalls(t *testing.T, m *Metrics, requests uint64, want map[string]float64) {
 	t.Helper()
-	for _, o := range []string{CallMatch, CallNoMatch, CallChoice, CallNoChoice, CallTimeout, CallError, CallUnparseable, CallUnconfigured, CallBudget} {
+	for _, o := range []string{CallMatch, CallNoMatch, CallChoice, CallNoChoice, CallTimeout, CallError, CallUnparseable, CallUnconfigured, CallBudget, CallCooldown} {
 		if got := testutil.ToFloat64(m.calls.WithLabelValues(o)); got != want[o] {
 			t.Errorf("calls{%s} = %v, want %v", o, got, want[o])
 		}

@@ -20,12 +20,26 @@ func latestTransitioned(t *testing.T, s *Store, taskID string) Event {
 	return ev
 }
 
-// moveByAutomation answers the event that last moved the task.
+// automate gives the project a single automation from one state to another.
+func automate(t *testing.T, s *Store, from, to string) model.Automation {
+	t.Helper()
+	a := model.Automation{Name: "a", On: model.AutomationTrigger{To: from}, Then: model.AutomationThen{To: to}}
+	setWorkflows(t, s, "horndb", model.ProjectWorkflows{Default: workflow.DefaultName, Automations: []model.Automation{a}})
+	return a
+}
+
+// moveByAutomation answers the event that last moved the task, for an
+// automation that is in force.
 func moveByAutomation(t *testing.T, s *Store, trigger Event, taskID, from, to string) error {
+	t.Helper()
+	return moveBy(t, s, trigger, automate(t, s, from, to), taskID)
+}
+
+func moveBy(t *testing.T, s *Store, trigger Event, a model.Automation, taskID string) error {
 	t.Helper()
 	_, _, err := s.RecordEvent(t.Context(), "watcher", nextExt(t), "wl:AutomationFired", nil,
 		func(tx *sql.Tx, eventID int64) error {
-			return MoveByAutomation(tx, taskTestNow, trigger, taskID, from, to, eventID)
+			return MoveByAutomation(tx, taskTestNow, trigger, a, taskID, a.On.To, a.Then.To, eventID)
 		})
 	return err
 }
@@ -89,13 +103,25 @@ func TestMoveByAutomationRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ofKind := func(kind string) func(*testing.T, *Store, string) {
+		return func(t *testing.T, s *Store, id string) {
+			setAssignee(t, s, id)
+			if _, err := s.db.Exec(`UPDATE tasks SET kind = $2 WHERE id = $1`, id, kind); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for name, tc := range map[string]struct {
 		at, to, want string
 		setup        func(*testing.T, *Store, string)
 	}{
-		"parent completed": {"in_progress", "completed", "has children", parent},
-		"parent stopped":   {"in_progress", "ready", "has children", parent},
+		"parent completed":     {"in_progress", "completed", "has children", parent},
+		"parent stopped":       {"in_progress", "ready", "has children", parent},
+		"nobody to work on it": {"ready", "in_progress", "has no assignee", func(*testing.T, *Store, string) {}},
+		"decision started":     {"ready", "in_progress", "is a decision", ofKind("decision")},
+		"rally started":        {"ready", "in_progress", "is a rally", ofKind("rally")},
 		"blocked task started": {"ready", "in_progress", "is blocked", func(t *testing.T, s *Store, id string) {
+			setAssignee(t, s, id)
 			if err := addEdge(t, s, id, createTask(t, s, taskTestNow, defaultTaskInput()).ID, "buildDependsOn"); err != nil {
 				t.Fatal(err)
 			}
@@ -138,6 +164,98 @@ func TestMoveByAutomationRefused(t *testing.T) {
 	}
 }
 
+func setAssignee(t *testing.T, s *Store, id string) {
+	t.Helper()
+	if _, err := s.db.Exec(`UPDATE tasks SET assignee = 'stig' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestMoveByAutomationStartsAnAssignedTask: the assignee can put back the task
+// an automation started.
+func TestMoveByAutomationStartsAnAssignedTask(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	task := createTask(t, s, taskTestNow, defaultTaskInput())
+	setAssignee(t, s, task.ID)
+	walkTo(t, s, task.ID, "in_progress")
+	if err := transition(t, s, taskTestNow, task.ID, "in_progress", "ready"); err != nil {
+		t.Fatal(err)
+	}
+	if err := moveByAutomation(t, s, latestTransitioned(t, s, task.ID), task.ID, "ready", "in_progress"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := s.RecordEvent(t.Context(), "cli", nextExt(t), "task.stopped", nil, func(tx *sql.Tx, eventID int64) error {
+		return StopTask(tx, taskTestNow, task.ID, "stig", eventID)
+	})
+	if err != nil || stateOf(t, s, task.ID) != "ready" {
+		t.Errorf("stop = %v, task is %s", err, stateOf(t, s, task.ID))
+	}
+}
+
+// TestMoveByAutomationLeaseAsByHand: a delivery state ends the lease a merge
+// webhook left open, as `lode task set state` does.
+func TestMoveByAutomationLeaseAsByHand(t *testing.T) {
+	t.Parallel()
+	for _, to := range model.SettableTaskStates[1:] {
+		t.Run(to, func(t *testing.T) {
+			t.Parallel()
+			s := openTaskStore(t)
+			task := createTask(t, s, taskTestNow, defaultTaskInput())
+			if _, err := s.Claim(t.Context(), task.ID, "stig", "host:/wt", 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := transition(t, s, taskTestNow, task.ID, "in_progress", "merged"); err != nil {
+				t.Fatal(err)
+			}
+			if err := moveByAutomation(t, s, latestTransitioned(t, s, task.ID), task.ID, "merged", to); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.ActiveLease(t.Context(), task.ID); !errors.Is(err, ErrNotFound) {
+				t.Errorf("active lease: %v, want none", err)
+			}
+		})
+	}
+}
+
+// TestMoveByAutomationNotInForce: an automation the pass read and somebody then
+// removed or edited does not act. Another one changing does not matter.
+func TestMoveByAutomationNotInForce(t *testing.T) {
+	t.Parallel()
+	edited := func(a model.Automation) model.Automation { a.Prompt = "Only on Fridays."; return a }
+	for name, tc := range map[string]struct {
+		now  func(model.Automation) []model.Automation
+		want error
+	}{
+		"removed": {func(model.Automation) []model.Automation { return nil }, ErrAutomationChanged},
+		"edited":  {func(a model.Automation) []model.Automation { return []model.Automation{edited(a)} }, ErrAutomationChanged},
+		"another in front": {func(a model.Automation) []model.Automation {
+			b := edited(a)
+			b.Name = "b"
+			return []model.Automation{b, a}
+		}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := openTaskStore(t)
+			task := createTask(t, s, taskTestNow, defaultTaskInput())
+			walkTo(t, s, task.ID, "merged")
+			a := automate(t, s, "merged", "released")
+			setWorkflows(t, s, "horndb", model.ProjectWorkflows{Default: workflow.DefaultName, Automations: tc.now(a)})
+			if err := moveBy(t, s, latestTransitioned(t, s, task.ID), a, task.ID); !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+			want := "released"
+			if tc.want != nil {
+				want = "merged"
+			}
+			if got := stateOf(t, s, task.ID); got != want {
+				t.Errorf("task is %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 // TestMoveByAutomationRace: a person reopens the task while the firing waits
 // for its row. The firing sees the reopen and gives way.
 func TestMoveByAutomationRace(t *testing.T) {
@@ -145,9 +263,10 @@ func TestMoveByAutomationRace(t *testing.T) {
 	task := createTask(t, s, taskTestNow, defaultTaskInput())
 	walkTo(t, s, task.ID, "merged")
 	trigger, ev := latestTransitioned(t, s, task.ID), eventFor(t, s)
+	a := automate(t, s, "merged", "released")
 	err := raceSecond(t, s,
 		func(tx *sql.Tx) error { return Transition(tx, taskTestNow, task.ID, "merged", "ready", ev) },
-		func() error { return moveByAutomation(t, s, trigger, task.ID, "merged", "released") })
+		func() error { return moveBy(t, s, trigger, a, task.ID) })
 	if !errors.Is(err, ErrTaskMoved) {
 		t.Errorf("err = %v, want ErrTaskMoved", err)
 	}

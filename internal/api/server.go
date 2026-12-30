@@ -415,6 +415,9 @@ type server struct {
 	// automationMetrics counts evaluation passes. Nil in every server that
 	// starts no subscriber; nil-safe.
 	automationMetrics *automations.Metrics
+	// automationQuietUntil is the end of the model's cool-down, in Unix
+	// nanoseconds: see automationCooldown.
+	automationQuietUntil atomic.Int64
 	// chunkBudget is the chunk sizing derived from EmbeddingContextTokens
 	// (WL-REQ-257), passed to the indexer.
 	chunkBudget      corpusindex.Budget

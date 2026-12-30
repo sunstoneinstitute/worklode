@@ -21,6 +21,10 @@ import (
 // automation reacts to (WL-REQ-156 calls that stale).
 var ErrTaskMoved = errors.New("the task has moved since the event")
 
+// ErrAutomationChanged means the automation was removed or edited after the
+// pass read it, for example while the model was asked.
+var ErrAutomationChanged = errors.New("the automation is not in force any more")
+
 // AutomationFacts reads what one pass evaluates (WL-REQ-156 step 2): the
 // automations of the task's project that apply to the transition eventID
 // recorded, and the task's facts. The list is empty when there is nothing to
@@ -90,26 +94,33 @@ func (s *Store) automationsInForce(ctx context.Context, project string, list []m
 		return nil, fmt.Errorf("automations of project %s at event %d: %w", project, eventID, err)
 	}
 	return slices.DeleteFunc(slices.Clone(list), func(a model.Automation) bool {
-		return !slices.ContainsFunc(then.Automations, func(b model.Automation) bool { return reflect.DeepEqual(a, b) })
+		return !hasAutomation(then.Automations, a)
 	}), nil
 }
 
-// MoveByAutomation makes the state change an automation asks for, inside the
+func hasAutomation(list []model.Automation, a model.Automation) bool {
+	return slices.ContainsFunc(list, func(b model.Automation) bool { return reflect.DeepEqual(a, b) })
+}
+
+// MoveByAutomation makes the state change automation a asks for, inside the
 // transaction of its wl:AutomationFired event eventID (WL-REQ-156). trigger is
 // the wl:TaskTransitioned event that moved the task into from.
 //
 // The task is judged as it is now, under its row lock. ErrTaskMoved says it
 // left the state trigger put it in, even if it has come back since: that
-// return has an event of its own. ErrNotFound says the task is deleted or
+// return has an event of its own. ErrAutomationChanged says the project no
+// longer has a as the pass read it. ErrNotFound says the task is deleted or
 // renamed. ErrBadTransition covers every refusal: the guard's, and those that
 // a person making the same move meets outside the guard.
-func MoveByAutomation(tx *sql.Tx, now time.Time, trigger Event, taskID, from, to string, eventID int64) error {
+func MoveByAutomation(tx *sql.Tx, now time.Time, trigger Event, a model.Automation, taskID, from, to string, eventID int64) error {
 	logID, err := transitionLogID(trigger)
 	if err != nil {
 		return err
 	}
-	var state string
-	err = tx.QueryRow(`SELECT state FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, taskID).Scan(&state)
+	var project, state, kind, assignee string
+	err = tx.QueryRow(
+		`SELECT project_id, state, kind, coalesce(assignee, '') FROM tasks
+		  WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, taskID).Scan(&project, &state, &kind, &assignee)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("task %s: %w", taskID, ErrNotFound)
 	}
@@ -125,17 +136,32 @@ func MoveByAutomation(tx *sql.Tx, now time.Time, trigger Event, taskID, from, to
 	if state != from || latest > logID {
 		return fmt.Errorf("task %s, now %s: %w", taskID, state, ErrTaskMoved)
 	}
+	var raw []byte
+	if err := tx.QueryRow(`SELECT workflows FROM projects WHERE id = $1`, project).Scan(&raw); err != nil {
+		return fmt.Errorf("automations of project %s: %w", project, err)
+	}
+	pw, err := decodeWorkflows(project, raw)
+	if err != nil {
+		return err
+	}
+	if pw == nil || !hasAutomation(pw.Automations, a) {
+		return fmt.Errorf("automation %s of project %s: %w", a.Name, project, ErrAutomationChanged)
+	}
 
+	if from == "ready" && to == "in_progress" {
+		if err := checkAutomationStart(tx, taskID, kind, assignee); err != nil {
+			return err
+		}
+	}
 	if err := checkAutomationMove(tx, taskID, from, to); err != nil {
 		return err
 	}
 	if err := Transition(tx, now, taskID, from, to, eventID); err != nil {
 		return err
 	}
-	switch to {
-	// Nobody works on the task any more, so its lease ends with the move
-	// (WL-REQ-136).
-	case "merged", "completed", "abandoned", "ready":
+	// The lease ends with the move, as it does when a person makes it
+	// (WL-REQ-136), unless the work goes on or into review.
+	if to != "in_progress" && to != "in_review" {
 		if err := CloseActiveLease(tx, now, taskID); err != nil {
 			return err
 		}
@@ -162,15 +188,6 @@ func checkAutomationMove(tx *sql.Tx, taskID, from, to string) error {
 				taskID, from, to, ErrBadTransition)
 		}
 	}
-	if from == "ready" && to == "in_progress" {
-		blocked, err := IsBlocked(tx, taskID)
-		if err != nil {
-			return err
-		}
-		if blocked {
-			return fmt.Errorf("task %s is blocked, so no automation starts it: %w", taskID, ErrBadTransition)
-		}
-	}
 	if to == "completed" {
 		var open bool
 		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM reviews WHERE task_id = $1 AND closed_at IS NULL)`,
@@ -180,6 +197,32 @@ func checkAutomationMove(tx *sql.Tx, taskID, from, to string) error {
 		if open {
 			return fmt.Errorf("task %s has an open change review, so no automation completes it: %w", taskID, ErrBadTransition)
 		}
+	}
+	return nil
+}
+
+// checkAutomationStart refuses starting a task that nobody would be working on.
+// In progress, a task is held by a lease or by its assignee, and an automation
+// takes no lease: without an assignee neither claim, stop nor the lease sweeper
+// could ever take the task out of the state again. The rest is what Claim
+// refuses.
+func checkAutomationStart(tx *sql.Tx, taskID, kind, assignee string) error {
+	policy, err := taskKindPolicy(kind)
+	if err != nil {
+		return err
+	}
+	if !policy.Claimable {
+		return fmt.Errorf("task %s is a %s, so no automation starts it: %w", taskID, kind, ErrBadTransition)
+	}
+	if assignee == "" {
+		return fmt.Errorf("task %s has no assignee, so no automation starts it: %w", taskID, ErrBadTransition)
+	}
+	blocked, err := IsBlocked(tx, taskID)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return fmt.Errorf("task %s is blocked, so no automation starts it: %w", taskID, ErrBadTransition)
 	}
 	return nil
 }

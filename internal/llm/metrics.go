@@ -9,7 +9,8 @@ import (
 // Outcomes of one prompt automation's question, the outcome label of
 // worklode_automation_llm_calls_total (WL-REQ-159). The client records
 // timeout, error and unconfigured. The executor records the rest, which depend
-// on what the answer says or on the pass's budget.
+// on what the answer says, on the pass's budget, or on the cool-down after a
+// call that got no answer.
 const (
 	CallMatch        = "match"
 	CallNoMatch      = "no_match"
@@ -20,6 +21,7 @@ const (
 	CallUnparseable  = "unparseable"
 	CallUnconfigured = "unconfigured"
 	CallBudget       = "budget"
+	CallCooldown     = "cooldown"
 )
 
 // Metrics instruments the calls. A nil *Metrics records nothing.
@@ -33,7 +35,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		calls: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_automation_llm_calls_total",
-			Help: "Questions prompt automations put to the language model, by outcome. unconfigured and budget sent no request.",
+			Help: "Questions prompt automations put to the language model, by outcome. unconfigured, budget and cooldown sent no request.",
 		}, []string{"outcome"}),
 		duration: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "worklode_automation_llm_duration_seconds",
@@ -44,7 +46,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	reg.MustRegister(m.calls, m.duration)
 	// So alert expressions see 0 rather than no data.
 	for _, o := range []string{CallMatch, CallNoMatch, CallChoice, CallNoChoice, CallTimeout,
-		CallError, CallUnparseable, CallUnconfigured, CallBudget} {
+		CallError, CallUnparseable, CallUnconfigured, CallBudget, CallCooldown} {
 		m.calls.WithLabelValues(o)
 	}
 	return m

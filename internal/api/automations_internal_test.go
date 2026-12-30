@@ -298,6 +298,18 @@ func TestAutomationFires(t *testing.T) {
 			t.Errorf("payload %s = %v, want %v", k, p[k], want)
 		}
 	}
+	// What a person sees on the task: the automation by name, on its own move.
+	_, entries, err := e.srv.assembleTimeline(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, entry := range entries {
+		rows = append(rows, summarizeEntry(entry).Summary)
+	}
+	if want := []string{"state set to ready", "state: ready -> merged", `state: merged -> released (by the automation "release")`}; !slices.Equal(rows, want) {
+		t.Errorf("timeline = %q, want %q", rows, want)
+	}
 	log, err := e.st.StateLogForEntity(t.Context(), "task", id)
 	if err != nil || log[len(log)-1].EventID != fired.ID {
 		t.Errorf("the move is attributed to event %d (%v), want the firing %d", log[len(log)-1].EventID, err, fired.ID)
@@ -620,14 +632,20 @@ func TestPromptAutomationBudget(t *testing.T) {
 // the task and the workflow as they are when it arrives.
 func TestAutomationChangeDuringModelCall(t *testing.T) {
 	t.Parallel()
+	ask := promptRule("ask", "merged", "released")
+	edited := ask
+	edited.Prompt = "Is it really ready?"
 	for name, tc := range map[string]struct {
 		meanwhile func(*testing.T, *engine, string)
 		want      string
 		state     string
 	}{
-		"nothing":              {func(*testing.T, *engine, string) {}, "fired", "released"},
-		"the task moved":       {func(t *testing.T, e *engine, id string) { e.move(t, id, "ready") }, "stale", "ready"},
-		"the workflow changed": {func(t *testing.T, e *engine, id string) { e.setWorkflow(t, []string{}) }, "refused", "merged"},
+		"nothing":                    {func(*testing.T, *engine, string) {}, "fired", "released"},
+		"the task moved":             {func(t *testing.T, e *engine, id string) { e.move(t, id, "ready") }, "stale", "ready"},
+		"the workflow changed":       {func(t *testing.T, e *engine, id string) { e.setWorkflow(t, []string{}, ask) }, "refused", "merged"},
+		"the automation was removed": {func(t *testing.T, e *engine, id string) { e.set(t) }, "stale", "merged"},
+		"the automation was edited":  {func(t *testing.T, e *engine, id string) { e.set(t, edited) }, "stale", "merged"},
+		"another was added":          {func(t *testing.T, e *engine, id string) { e.set(t, rule("b", "merged", "ready"), ask) }, "fired", "released"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -642,13 +660,99 @@ func TestAutomationChangeDuringModelCall(t *testing.T) {
 				tc.meanwhile(t, e, id)
 				says(`{"match": true}`)(w, p)
 			}
-			e.set(t, promptRule("ask", "merged", "released"))
+			e.set(t, ask)
 			id = e.task(t, "")
 			if got := e.pass(t, e.move(t, id, "merged")); got != tc.want {
 				t.Errorf("pass = %s, want %s", got, tc.want)
 			}
 			e.wantState(t, id, tc.state)
 		})
+	}
+}
+
+// TestPromptAutomationCooldown: an endpoint that does not answer is asked once,
+// not once per prompt and event, and is left alone for a while. Automations
+// without a prompt keep working for every project.
+func TestPromptAutomationCooldown(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fail func(*engine)
+		call string
+	}{
+		"times out": {func(e *engine) {
+			e.srv.automationLLM.Timeout = 50 * time.Millisecond
+			e.ask = func(http.ResponseWriter, string) { time.Sleep(200 * time.Millisecond) }
+		}, "timeout"},
+		"cannot be reached": {func(e *engine) { e.srv.automationLLM.URL = "http://127.0.0.1:1/" }, "error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEngine(t)
+			url := e.srv.automationLLM.URL
+			tc.fail(e)
+			e.set(t, promptRule("one", "merged", "ready"), promptRule("two", "merged", "ready"), rule("release", "merged", "released"))
+			for i := range 2 {
+				id := e.task(t, "")
+				if got := e.pass(t, e.move(t, id, "merged")); got != "fired" {
+					t.Errorf("pass %d = %s, want fired", i, got)
+				}
+				e.wantState(t, id, "released")
+			}
+			if got := e.series(t, callSeries); len(got) != 2 || got[tc.call] != 1 || got["cooldown"] != 3 {
+				t.Errorf("calls = %v, want one %s and 3 held back", got, tc.call)
+			}
+
+			// It answers again once the time is up.
+			e.srv.automationLLM.URL, e.srv.automationLLM.Timeout = url, 5*time.Second
+			e.ask = says(`{"match": true}`)
+			if left := time.Until(time.Unix(0, e.srv.automationQuietUntil.Load())); left <= 0 || left > automationCooldown {
+				t.Errorf("the cool-down has %v left", left)
+			}
+			e.srv.automationQuietUntil.Store(time.Now().UnixNano())
+			e.pass(t, e.move(t, e.task(t, ""), "merged"))
+			e.wantFired(t, "release", "release", "one")
+		})
+	}
+}
+
+// TestAutomationProgressIsKept: while one pass waits for the model, the events
+// handled before it are acknowledged, so a restart does not go through them
+// again.
+func TestAutomationProgressIsKept(t *testing.T) {
+	t.Parallel()
+	e := newEngine(t)
+	const answered = 6
+	waiting, release := make(chan struct{}), make(chan struct{})
+	e.ask = func(w http.ResponseWriter, p string) {
+		if e.calls.Load() > answered {
+			close(waiting)
+			<-release
+		}
+		says(`{"match": false}`)(w, p)
+	}
+	e.set(t, promptRule("ask", "merged", "released"))
+	var last store.Event
+	for range answered + 1 {
+		last = e.move(t, e.task(t, ""), "merged")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := e.srv.startAutomations(Config{BackgroundCtx: ctx, EventPoll: 10 * time.Millisecond}, prometheus.NewRegistry(), nil); err != nil {
+		t.Fatal(err)
+	}
+	<-waiting
+	var acked int64
+	err := e.st.DBForTests().QueryRow(`SELECT last_acked_offset FROM event_subscribers WHERE name = $1`, automationsSubscriber).Scan(&acked)
+	if err != nil || last.ID-acked > automationBatch {
+		t.Errorf("stopped at event %d with only %d acknowledged (%v)", last.ID, acked, err)
+	}
+	cancel()
+	close(release)
+	// Let the loop drop its lock before the database goes away.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		subs, err := e.st.EventSubscriberStatuses(t.Context())
+		if err == nil && !slices.ContainsFunc(subs, func(s store.EventSubscriberStatus) bool { return s.HolderPID != 0 }) {
+			break
+		}
 	}
 }
 

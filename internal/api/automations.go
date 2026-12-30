@@ -35,6 +35,18 @@ const automationsActorID = "automations"
 // goes back to the subscriber loop, which redelivers it.
 var automationRetryWaits = []time.Duration{100 * time.Millisecond, time.Second}
 
+// automationBatch is how many events the subscriber takes at a time. A pass can
+// wait for the model ten times, and a restart hands the whole batch out again,
+// so it is far below the loop's default. It is not 1 because each batch costs a
+// few round trips and a new subscriber replays the whole log (WL-REQ-107).
+const automationBatch = 5
+
+// automationCooldown is how long prompt automations are not asked about after
+// the model timed out or could not be reached. The subscriber works on one
+// event at a time for all projects, so waiting for a dead endpoint once per
+// prompt would hold up everybody's automations.
+const automationCooldown = time.Minute
+
 // newAutomationLLM builds the client prompt automations ask (WL-REQ-1624).
 // With no endpoint it still returns one, which answers llm.ErrUnconfigured and
 // counts it, so a deployment without a model runs structured automations alone
@@ -73,12 +85,13 @@ func (s *server) startAutomations(cfg Config, reg prometheus.Registerer, bus *ev
 	s.automationMetrics = automations.NewMetrics(reg)
 	go func() {
 		err := eventbus.Run(cfg.BackgroundCtx, eventbus.Options{
-			Store:   s.st,
-			Name:    automationsSubscriber,
-			Handler: s.handleAutomations,
-			Poll:    cfg.EventPoll,
-			Metrics: bus,
-			Log:     s.log,
+			Store:     s.st,
+			Name:      automationsSubscriber,
+			Handler:   s.handleAutomations,
+			Poll:      cfg.EventPoll,
+			BatchSize: automationBatch,
+			Metrics:   bus,
+			Log:       s.log,
 		})
 		if err != nil && !errors.Is(err, context.Canceled) {
 			s.log.Error("workflow-automations subscriber stopped", "err", err)
@@ -152,6 +165,10 @@ func (s *server) automationPass(ctx context.Context, ev store.Event) (string, er
 			if facts.State != in.To {
 				return automations.PassStale, nil
 			}
+			if s.st.Now().UnixNano() < s.automationQuietUntil.Load() {
+				s.automationLLM.Metrics.Call(llm.CallCooldown)
+				continue
+			}
 			if calls == automations.MaxCalls {
 				s.automationLLM.Metrics.Call(llm.CallBudget)
 				continue
@@ -164,6 +181,9 @@ func (s *server) automationPass(ctx context.Context, ev store.Event) (string, er
 				continue
 			}
 			calls++
+			if errors.Is(err, llm.ErrTimeout) || errors.Is(err, llm.ErrTransport) {
+				s.automationQuietUntil.Store(s.st.Now().Add(automationCooldown).UnixNano())
+			}
 			if err != nil {
 				s.log.Warn("workflow-automations: the model did not answer, automation does not match",
 					"event", ev.ID, "task", in.Task, "automation", step.Automation.Name, "err", err)
@@ -174,7 +194,7 @@ func (s *server) automationPass(ctx context.Context, ev store.Event) (string, er
 			s.automationLLM.Metrics.Call(outcome)
 		}
 		if target != "" {
-			return s.fireAutomation(ctx, ev, in, step.Automation.Name, target)
+			return s.fireAutomation(ctx, ev, in, step.Automation, target)
 		}
 	}
 	return automations.PassNoMatch, nil
@@ -182,28 +202,28 @@ func (s *server) automationPass(ctx context.Context, ev store.Event) (string, er
 
 // fireAutomation moves the task to target and records the wl:AutomationFired
 // event, both or neither.
-func (s *server) fireAutomation(ctx context.Context, trigger store.Event, in automations.Event, name, target string) (string, error) {
+func (s *server) fireAutomation(ctx context.Context, trigger store.Event, in automations.Event, a model.Automation, target string) (string, error) {
 	inserted := false
 	err := retryStore(ctx, func() (err error) {
 		now := s.st.Now()
 		_, inserted, err = eventbus.Emit(ctx, s.st, watcherEventSource, eventbus.AutomationFired{
-			Task: in.Task, Automation: name, From: in.To, To: target,
+			Task: in.Task, Automation: a.Name, From: in.To, To: target,
 			Trigger: trigger.ID, Actor: automationsActorID, At: now,
 		}, func(tx *sql.Tx, eventID int64) error {
 			if err := store.AttributeEventToTask(tx, eventID, in.Task); err != nil {
 				return err
 			}
-			return store.MoveByAutomation(tx, now, trigger, in.Task, in.To, target, eventID)
+			return store.MoveByAutomation(tx, now, trigger, a, in.Task, in.To, target, eventID)
 		})
 		return err
 	})
 	outcome := automationRefusal(err)
 	switch {
 	case err != nil && outcome == "":
-		return "", fmt.Errorf("automation %s: %w", name, err)
+		return "", fmt.Errorf("automation %s: %w", a.Name, err)
 	case err != nil:
 		s.log.Info("workflow-automations: automation did not fire",
-			"event", trigger.ID, "automation", name, "outcome", outcome, "reason", err)
+			"event", trigger.ID, "automation", a.Name, "outcome", outcome, "reason", err)
 		return outcome, nil
 	case !inserted:
 		return automations.PassSkipped, nil // redelivered: it fired the first time
@@ -215,7 +235,7 @@ func (s *server) fireAutomation(ctx context.Context, trigger store.Event, in aut
 // that the move is not to be made, "" for a failure to answer.
 func automationRefusal(err error) string {
 	switch {
-	case errors.Is(err, store.ErrTaskMoved):
+	case errors.Is(err, store.ErrTaskMoved), errors.Is(err, store.ErrAutomationChanged):
 		return automations.PassStale
 	case errors.Is(err, store.ErrNotFound):
 		return automations.PassSkipped
