@@ -267,7 +267,10 @@ function LinkDialog({ editor, url, onClose }: { editor: BodyEditorInstance; url:
     e.preventDefault()
     // The toolbar can sit in a form of its own, which this portal bubbles to
     e.stopPropagation()
-    editor.createLink(value.trim())
+    const address = value.trim()
+    // The field takes spaces alone for an address
+    if (!address) return
+    editor.createLink(address)
     onClose()
   }
   return (

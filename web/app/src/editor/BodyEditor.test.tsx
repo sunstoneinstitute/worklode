@@ -2,20 +2,14 @@ import { act, fireEvent, screen } from "@testing-library/react"
 import { TableHandlesExtension } from "@blocknote/core/extensions"
 import userEvent from "@testing-library/user-event"
 import { beforeAll, expect, test, vi } from "vitest"
+import { layoutShims } from "@/test/editor"
 import { renderWithRouter } from "@/test/render"
 import { BodyEditor, type BodyEditorInstance, type Blocks } from "./BodyEditor"
 import { BodyView } from "./BodyView"
 
 const paragraph = (text: string): Blocks => [{ type: "paragraph", content: text }]
 
-// ProseMirror measures text and BlockNote's side menu hit-tests the pointer,
-// neither of which jsdom lays out
-beforeAll(() => {
-  for (const proto of [Range.prototype, Text.prototype]) {
-    Object.assign(proto, { getClientRects: () => [], getBoundingClientRect: () => new DOMRect() })
-  }
-  Object.assign(document, { elementFromPoint: () => null, elementsFromPoint: () => [] })
-})
+beforeAll(layoutShims)
 
 test("reports blocks on edit, not on mount", async () => {
   const onChange = vi.fn()
@@ -85,8 +79,6 @@ test.each([
   ["a code span and an autolink", { "text/plain": "`<title>` at <https://x.io/a> end" }, ["<title> at https://x.io/a end"]],
   ["VS Code", { "vscode-editor-data": '{"mode":"go"}', "text/plain": `${tags}\nAfter` }, [`${tags}\nAfter`]],
 ])("pasting %s keeps <tag> text and what follows it", async (_name, data: Record<string, string>, want) => {
-  // jsdom has no ClipboardEvent, which ProseMirror constructs
-  vi.stubGlobal("ClipboardEvent", class extends Event {})
   let editor: BodyEditorInstance | null = null
   await renderWithRouter(<BodyEditor blocks={paragraph("")} onChange={() => {}} onEditor={(e) => (editor ??= e)} />)
   const clipboardData = { types: Object.keys(data), getData: (type: string) => data[type] ?? "" }
@@ -98,14 +90,12 @@ test.each([
     if (node.isTextblock && node.textContent) texts.push(node.textContent)
   })
   expect(texts).toEqual(want)
-  vi.unstubAllGlobals()
 })
 
 test.each([
   ["text", { "text/plain": "Use `a __init__ **b** _c_ ~~d~~ https://x.io/a` here" }],
   ["HTML", { "text/html": "<p>Use <code>a __init__ **b** _c_ ~~d~~ https://x.io/a</code> here</p>" }],
 ])("pasting code as %s keeps its characters and adds no style or link", async (_name, data: Record<string, string>) => {
-  vi.stubGlobal("ClipboardEvent", class extends Event {})
   let editor: BodyEditorInstance | null = null
   await renderWithRouter(<BodyEditor blocks={paragraph("")} onChange={() => {}} onEditor={(e) => (editor ??= e)} />)
   const clipboardData = { types: Object.keys(data), getData: (type: string) => data[type] ?? "" }
@@ -113,7 +103,6 @@ test.each([
     fireEvent(editor!.prosemirrorView!.dom, Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData }))
   })
   expect(editor!.document[0].content).toEqual([run("Use "), run("a __init__ **b** _c_ ~~d~~ https://x.io/a", "code"), run(" here")])
-  vi.unstubAllGlobals()
 })
 
 // Globbed, as in contract.test.ts
