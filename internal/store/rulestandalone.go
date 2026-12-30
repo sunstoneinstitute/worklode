@@ -47,7 +47,7 @@ func (s *Store) AddRule(ctx context.Context, in model.AddRuleInput, actor string
 			return fmt.Errorf("read project %q: %w", in.Project, err)
 		}
 		body := sectionBody(normalizeBody("rule", string(in.Body)), true)
-		id, version, err := insertRule(tx, in.Project, string(in.Heading), body)
+		id, version, err := insertRule(tx, in.Project, string(in.Heading), body, eventID)
 		if err != nil {
 			return err
 		}
