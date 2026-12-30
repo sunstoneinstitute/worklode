@@ -377,6 +377,10 @@ what they can reach. For the machine this matters:
   once. Old ones stay until
   `docker image prune --all --filter label=worklode.image` removes those that no
   container uses.
+- **The agents' lifecycle hooks are in the image** (WL-REQ-1558), as Claude Code's
+  settings for the whole machine. They report each session's start and end to
+  the server. One that fails or hangs costs an agent up to half a minute and no
+  money.
 
 The docker tests of that package run in the `test` job, on the runner's own
 daemon and with the same labels.
