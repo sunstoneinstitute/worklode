@@ -257,9 +257,13 @@ person types or pastes:
 - `storable.ts` is a ProseMirror plugin that looks at every transaction and
   fixes what the schema can't rule out: children under a block that holds none
   move out after it, a heading is one line, a table has one header row and
-  plain cells. It also turns entities, `:shortcodes:` and a heading's `{#id}`
-  into what they stand for where the writer sees it. It waits while an input
-  method composes. Put a new rule there, not in a menu or a handler.
+  plain cells, an empty list item or callout takes the paragraph under it. It
+  also turns entities, `:shortcodes:` and a heading's `{#id}` into what they
+  stand for where the writer sees it. It waits while an input method composes.
+  Put a new rule there, not in a menu or a handler.
+- `storable-extension.ts` has the keys: Tab only where a block may nest, and
+  Backspace or Delete beside a table, code, an image or source, which must not
+  delete that block with one press.
 - `input-rules.ts` replaces BlockNote's typing shortcuts, which dropped
   characters. `menus.tsx` replaces its menus: Enter is a line break unless the
   writer chose an item.
