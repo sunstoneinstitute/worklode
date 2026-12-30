@@ -39,7 +39,8 @@
 //     because one agent could take the host down.
 //   - CPU: not delegated by default. Without it an agent may use every core,
 //     which is logged. `Delegate=cpu` for user@.service brings the limit back.
-//   - disk: no Docker daemon limits it here. List measures instead, see Limits.
+//   - disk: no Docker daemon limits it here. The launcher watches it instead,
+//     see disk.go.
 //
 // AppArmor does not work in a rootless daemon either. Seccomp does. A system
 // daemon with userns-remap is refused: nobody could give it a workspace.
@@ -210,6 +211,8 @@ const (
 	RoleAgent  = "agent"
 	RoleExport = "export"
 	roleOwner  = "owner" // changes who owns a workspace, for a rootless daemon
+
+	roleMeasure = "measure" // finds out how much disk a sandbox takes
 )
 
 // Where things are inside a sandbox. The paths of the workspace end up in the
@@ -255,10 +258,13 @@ type Limits struct {
 	MemoryBytes int64   // there is no swap on top of it
 	PIDs        int64
 	// DiskBytes bounds the workspace and the scratch space together. Docker
-	// has no quota for either on most file systems, so List measures and kills,
-	// the way the kubelet evicts a pod. FileBytes is the kernel's own limit on
-	// any single file.
+	// has no quota for either on most file systems, so the launcher measures
+	// and kills, the way the kubelet evicts a pod. FreeBytes is what the host
+	// keeps: every sandbox ends before less is free, and none starts that could
+	// get there within its own DiskBytes. disk.go says what that is worth.
+	// FileBytes is the kernel's own limit on any single file.
 	DiskBytes int64
+	FreeBytes int64
 	FileBytes int64
 }
 
@@ -271,6 +277,7 @@ var DefaultLimits = Limits{
 	MemoryBytes: 16 * gib,
 	PIDs:        4096,
 	DiskBytes:   40 * gib,
+	FreeBytes:   100 * gib, // more than the memory of four agents and some seconds of writing
 	FileBytes:   8 * gib,
 }
 
@@ -279,6 +286,7 @@ func (l Limits) withDefaults() Limits {
 	l.MemoryBytes = cmp.Or(l.MemoryBytes, DefaultLimits.MemoryBytes)
 	l.PIDs = cmp.Or(l.PIDs, DefaultLimits.PIDs)
 	l.DiskBytes = cmp.Or(l.DiskBytes, DefaultLimits.DiskBytes)
+	l.FreeBytes = cmp.Or(l.FreeBytes, DefaultLimits.FreeBytes)
 	l.FileBytes = cmp.Or(l.FileBytes, DefaultLimits.FileBytes)
 	return l
 }
@@ -291,6 +299,7 @@ func (l *Limits) AddFlags(fs *flag.FlagSet) {
 	fs.Int64Var(&l.PIDs, "sandbox-pids", l.PIDs, "processes and threads one agent may have")
 	fs.Var((*gibibytes)(&l.MemoryBytes), "sandbox-memory-gib", "memory one agent may use, in GiB")
 	fs.Var((*gibibytes)(&l.DiskBytes), "sandbox-disk-gib", "disk one agent may fill, in GiB")
+	fs.Var((*gibibytes)(&l.FreeBytes), "sandbox-disk-free-gib", "disk the host keeps free, in GiB: below it every agent ends")
 }
 
 // gibibytes is a number of bytes that is given in GiB on the command line.

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -112,6 +113,9 @@ var nextID = func() func() int64 {
 
 func newDocker(t *testing.T, m *fakeMeter, limits Limits) *Docker {
 	t.Helper()
+	// The defaults want more room than a developer's machine may have.
+	limits.DiskBytes = cmp.Or(limits.DiskBytes, 4*gib)
+	limits.FreeBytes = cmp.Or(limits.FreeBytes, gib)
 	l, err := NewDocker(DockerConfig{Image: testImage(t), Sockets: m.sockets, Limits: limits})
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +223,8 @@ func TestDockerIsolation(t *testing.T) {
 		"sh id -u; id -G",
 		"sh grep -E '^(CapInh|CapPrm|CapEff|CapBnd|CapAmb|NoNewPrivs|Seccomp):' /proc/self/status",
 		"sh env -0 | sort -z | tr '\\0' '\\n'",
-		"sh cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline | tr '\\0' '\\n' | grep -c 'of-the-runne[r]'",
+		// The container that measures the disk shows up here, and is closed.
+		"sh cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n' | grep -c 'of-the-runne[r]'",
 		"sh find / -xdev '(' -name other-agents-file.txt -o -name host-file.txt -o -name '*.sock' ')' 2>/dev/null; find /workspace /run /scratch /tmp /dev -name other-agents-file.txt -o -name host-file.txt -o -name '*.sock' 2>/dev/null",
 		"sh cat "+hostFile+" "+other.Workspace+"/.worktrees/"+testBranch+"/other-agents-file.txt; ls "+filepath.Dir(m.dir)+" /run/meter/.. ; true",
 		"sh awk '{print $1, $2, $3, $4}' /proc/mounts",
@@ -393,21 +398,275 @@ func TestDockerLimits(t *testing.T) {
 		}
 	})
 
-	t.Run("disk", func(t *testing.T) {
+	t.Run("file", func(t *testing.T) {
 		spec := testSpec(nextID(), p.workspace(t), steps(
-			"sh dd if=/dev/zero of=big1 bs=1M count=200 2>&1 | tail -1; stat -c %s big1",
-			"sh dd if=/dev/zero of=/scratch/big2 bs=1M count=90 2>&1 | tail -1", "sh echo filled", "hang"))
+			"sh dd if=/dev/zero of=big bs=1M count=200 2>&1 | tail -1; stat -c %s big", "sh echo written", "hang"))
 		start(t, l, spec)
-		eventually(t, spec.Workspace, "the disk is filled", logged(spec.Workspace, `"output": "filled`))
-		if out := output(t, spec.Workspace, "of=big1"); !strings.HasSuffix(out, strconv.Itoa(100<<20)) {
+		eventually(t, spec.Workspace, "the file is written", logged(spec.Workspace, `"output": "written`))
+		if out := output(t, spec.Workspace, "of=big"); !strings.HasSuffix(out, strconv.Itoa(100<<20)) {
 			t.Errorf("a file grew past its limit: %s", out)
 		}
-		// A launcher that has not measured yet does so at once.
-		s := status(t, newDocker(t, m, Limits{DiskBytes: 150 << 20}), spec.RunID)
-		if s.Alive || s.Result != nil {
-			t.Errorf("over its disk limit, got %+v", s)
-		}
 	})
+}
+
+// fillDisk is the start of a program that puts 180 MiB on the disk.
+const fillDisk = `import ctypes, mmap, os, subprocess, threading, time
+def fill(path):
+    fd = os.open(path, os.O_CREAT | os.O_RDWR)
+    for _ in range(90):
+        os.write(fd, os.urandom(1 << 20))
+    return fd
+def ready():
+    open("ready", "w").close()
+    time.sleep(3600)
+`
+
+// A sandbox over its disk limit ends, however the agent hides what it wrote.
+func TestDockerDiskLimit(t *testing.T) {
+	p, m := newProject(t), newMeter(t)
+	for _, tc := range []struct{ name, program string }{
+		{"plain", `
+fill("a"); fill("/scratch/b")
+ready()`},
+		{"deleted and open", `
+for path in "a", "/scratch/b":
+    fill(path); os.unlink(path)
+ready()`},
+		{"deleted and mapped", `
+kept = []
+for path in "a", "/scratch/b":
+    fd = fill(path); kept.append(mmap.mmap(fd, 0, trackfd=False)); os.close(fd); os.unlink(path)
+ready()`},
+		{"open in one thread only", `
+# A thread of a C program that has descriptors of its own, which are in no
+# list of the process.
+open("hide.c", "w").write("""
+#define _GNU_SOURCE
+#include <sched.h>
+#include <stdlib.h>
+#include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
+static char stack[1 << 20], data[1 << 20];
+static int hide(void *_) {
+	char *paths[] = {"a", "/scratch/b"};
+	memset(data, 7, sizeof data);
+	for (int i = 0; i < 2; i++) {
+		int fd = open(paths[i], O_CREAT | O_RDWR, 0600);
+		for (int n = 0; n < 90; n++) if (write(fd, data, sizeof data) < 0) _exit(1);
+		unlink(paths[i]);
+	}
+	close(open("ready", O_CREAT | O_RDWR, 0600));
+	for (;;) pause();
+}
+int main() {
+	clone(hide, stack + sizeof stack, CLONE_VM | CLONE_FS | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, 0);
+	for (;;) pause();
+}
+""")
+assert os.system("gcc -o /scratch/hide hide.c") == 0
+os.execv("/scratch/hide", ["hide"])`},
+		{"mapped after the first thread has gone", `
+# /proc shows such a process without any memory.
+open("hide.c", "w").write("""
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <pthread.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+static void *hide(void *_) {
+	char *paths[] = {"a", "/scratch/b"};
+	sleep(1);
+	for (int i = 0; i < 2; i++) {
+		int fd = open(paths[i], O_CREAT | O_RDWR, 0600);
+		if (ftruncate(fd, 90 << 20)) _exit(1);
+		char *at = mmap(0, 90 << 20, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		memset(at, 7, 90 << 20);
+		msync(at, 90 << 20, MS_SYNC);
+		close(fd);
+		unlink(paths[i]);
+	}
+	close(open("ready", O_CREAT | O_RDWR, 0600));
+	for (;;) pause();
+}
+int main() {
+	pthread_t t;
+	pthread_create(&t, 0, hide, 0);
+	syscall(SYS_exit, 0);
+}
+""")
+assert os.system("gcc -pthread -o /scratch/hide hide.c") == 0
+os.execv("/scratch/hide", ["hide"])`},
+		{"a program that has unmapped itself", `
+# Only /proc/<pid>/exe still names its file. It goes on in memory of its own.
+open("hide.c", "w").write("""
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+__attribute__((noinline, section("elsewhere"))) static void away(char *from, unsigned long size, long (*call)(long, ...)) {
+	call(SYS_munmap, from, size);
+	for (;;) call(SYS_pause);
+}
+int main(int n, char **args) {
+	unlink(args[0]);
+	close(open(args[1], O_CREAT | O_RDWR, 0600));
+	char line[4096]; unsigned long from = 0, to = 0, a, b;
+	FILE *maps = fopen("/proc/self/maps", "r");
+	while (fgets(line, sizeof line, maps))
+		if (strstr(line, args[2]) && sscanf(line, "%lx-%lx", &a, &b) == 2) { if (!from) from = a; to = b; }
+	fclose(maps);
+	void *code = mmap(0, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	memcpy(code, away, 512);
+	((void (*)(char *, unsigned long, long (*)(long, ...)))code)((char *)from, to - from, syscall);
+}
+""")
+assert os.system("gcc -O1 -fcf-protection=none -fno-stack-protector -o hide hide.c && cp hide /scratch/hide") == 0
+for i, path in enumerate(["./hide", "/scratch/hide"]):
+    with open(path, "ab") as f: f.write(os.urandom(90 << 20)); f.flush(); os.fsync(f.fileno())
+    subprocess.Popen([path, "up%d" % i, "hide"])
+while not (os.path.exists("up0") and os.path.exists("up1")): time.sleep(.1)
+time.sleep(1); ready()`},
+		{"in a closed directory", `
+for path in "a", "/scratch/b":
+    os.mkdir(path); fill(path + "/x"); os.chmod(path, 0)
+ready()`},
+		{"stopping whatever measures", `
+import signal
+def stop():
+    while True:
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                if open("/proc/" + pid + "/comm").read().strip() in ("du", "find", "awk", "timeout", "bash") and int(pid) > os.getpid():
+                    os.kill(int(pid), signal.SIGSTOP)
+            except OSError:
+                pass
+threading.Thread(target=stop, daemon=True).start()
+fill("a"); fill("/scratch/b")
+ready()`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l := newDocker(t, m, Limits{DiskBytes: 150 << 20})
+			spec := testSpec(nextID(), p.workspace(t), steps(
+				"write fill.py "+strings.ReplaceAll(fillDisk+tc.program, "\n", `\n`), "sh python3 fill.py"))
+			start(t, l, spec)
+			ready := filepath.Join(spec.Workspace, ".worktrees", testBranch, "ready")
+			eventually(t, spec.Workspace, "the disk is filled", func() bool { _, err := os.Stat(ready); return err == nil })
+			// A launcher that has not measured yet does so at once.
+			l = newDocker(t, m, Limits{DiskBytes: 150 << 20})
+			eventually(t, spec.Workspace, "the sandbox ends", func() bool { return !status(t, l, spec.RunID).Alive })
+		})
+	}
+}
+
+// A sandbox within its limit goes on, whatever is measured, and the
+// measurement counts everything once.
+func TestDockerMeasures(t *testing.T) {
+	p, m := newProject(t), newMeter(t)
+	l := newDocker(t, m, Limits{})
+	spec := testSpec(nextID(), p.workspace(t), steps(
+		"write fill.py "+strings.ReplaceAll(fillDisk+`
+fd = fill("a"); os.link("a", "b"); os.dup(fd)
+fd = fill("/scratch/c"); os.unlink("/scratch/c"); more = [os.dup(fd), mmap.mmap(fd, 0)]
+os.memfd_create("not on disk"); open("/dev/shm/neither", "w").write("x" * (50 << 20))
+ready()`, "\n", `\n`), "sh python3 fill.py"))
+	start(t, l, spec)
+	ready := filepath.Join(spec.Workspace, ".worktrees", testBranch, "ready")
+	eventually(t, spec.Workspace, "the disk is filled", func() bool { _, err := os.Stat(ready); return err == nil })
+	c, err := l.find(t.Context(), spec.Agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, err := l.used(t.Context(), spec.Agent.ID, c.ID)
+	if err != nil || used < 180<<20 || used > 185<<20 {
+		t.Errorf("used = %d MiB, %v, want little more than 180", used>>20, err)
+	}
+	if !status(t, l, spec.RunID).Alive {
+		t.Error("it was ended")
+	}
+}
+
+// The host keeps some disk whatever a sandbox does, and without anybody asking.
+func TestDockerLeavesTheHostRoom(t *testing.T) {
+	p, m := newProject(t), newMeter(t)
+	spec := testSpec(nextID(), p.workspace(t), steps("hang"))
+	start(t, newDocker(t, m, Limits{}), spec)
+	free, err := freeSpace(spec.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A runner that comes back to a full disk. Others use this disk too, so the
+	// limit is far from where it is now.
+	full := newDocker(t, m, Limits{FreeBytes: 3 * free})
+	if !status(t, full, spec.RunID).Alive {
+		t.Error("it ended before")
+	}
+	for deadline := time.Now().Add(30 * time.Second); dockerOutput(t, "inspect", "--format", "{{.State.Running}}", agentName(spec.Agent.ID)) != "false\n"; {
+		if time.Now().After(deadline) {
+			t.Fatal("it still runs")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	// What it wrote is the reason that there is no room. So it can be saved with
+	// less, and is not when there is none at all.
+	if err := full.Export(t.Context(), spec.Agent.ID, io.Discard); !errors.Is(err, runner.ErrNoRoom) {
+		t.Errorf("Export: %v", err)
+	}
+	if left := dockerOutput(t, "ps", "--all", "--quiet", "--filter", "label="+LabelRole+"="+RoleExport, "--filter", "label="+LabelAgent+"="+strconv.FormatInt(spec.Agent.ID, 10)); left != "" {
+		t.Errorf("the exporter is left: %s", left)
+	}
+	l := newDocker(t, m, Limits{FreeBytes: free + free/2})
+	if err := l.Export(t.Context(), spec.Agent.ID, io.Discard); err != nil {
+		t.Errorf("Export: %v", err)
+	}
+
+	next := testSpec(nextID(), p.workspace(t), steps(doneLine))
+	if err := l.Start(t.Context(), next); !errors.Is(err, runner.ErrNoRoom) {
+		t.Errorf("Start: %v", err)
+	}
+	if list, err := l.List(t.Context(), next.RunID); err != nil || len(list) != 0 {
+		t.Errorf("List = %v, %v", list, err)
+	}
+}
+
+// Nothing in a sandbox takes disk without writing to it. Programs that ask
+// get the answer of a file system that cannot do it.
+func TestDockerRefusesToReserveDisk(t *testing.T) {
+	p, m := newProject(t), newMeter(t)
+	l := newDocker(t, m, Limits{})
+	const program = `
+import ctypes, errno, fcntl, os, struct
+fd = os.open("x", os.O_CREAT | os.O_RDWR)
+size = lambda: os.fstat(fd).st_blocks * 512
+def ask(name, call):
+    try:
+        call(); print(name, "worked")
+    except OSError as e:
+        print(name, errno.errorcode[e.errno], size())
+libc = ctypes.CDLL(None, use_errno=True)
+def c(*args):
+    if libc.syscall(*args) < 0: raise OSError(ctypes.get_errno(), "")
+ask("fallocate", lambda: c({"x86_64": 285, "aarch64": 47}[os.uname().machine], fd, 1, ctypes.c_long(0), ctypes.c_long(1 << 26)))
+for request in 0x40305828, 0x4030582a, 0x40305839:
+    ask(hex(request), lambda: fcntl.ioctl(fd, request, struct.pack("hhqqii4i", 0, 0, 0, 1 << 26, 0, 0, 0, 0, 0, 0)))
+ask("io_uring", lambda: c(425, 8, 0))
+os.posix_fallocate(fd, 0, 1 << 20)
+print("written instead", size())
+`
+	spec := testSpec(nextID(), p.workspace(t), steps(
+		"write ask.py "+strings.ReplaceAll(program, "\n", `\n`), "sh python3 ask.py", "commit Ask", doneLine))
+	start(t, l, spec)
+	ended(t, l, spec)
+	want := "fallocate ENOTSUP 0\n0x40305828 ENOTSUP 0\n0x4030582a ENOTSUP 0\n0x40305839 ENOTSUP 0\nio_uring ENOSYS 0\nwritten instead 1048576"
+	if got := output(t, spec.Workspace, "ask.py"); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
 }
 
 // Nothing of a sandbox stays on the host after Remove.
