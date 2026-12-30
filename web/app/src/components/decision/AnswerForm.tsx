@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useId, useState } from "react"
 import type { Decision, DecisionAnswer } from "@/api/decisions"
-import { asSentence } from "@/components/approval/words"
+import { asSentence } from "@/lib/sentence"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { YES_NO, picksHint } from "./words"
