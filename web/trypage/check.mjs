@@ -66,7 +66,10 @@ if (flags.serve) {
 
 const globalModules = execFileSync("npm", ["root", "-g"], { encoding: "utf8" }).trim()
 const { chromium, devices } = createRequire(path.join(globalModules, "x.js"))("playwright")
-const browser = await chromium.launch({ channel: "chrome", args: ["--enable-precise-memory-info"] })
+const args = ["--enable-precise-memory-info"]
+// Phone emulation gives a frame in a process of its own the wrong width
+if (flags.phone) args.push("--disable-features=IsolateSandboxedIframes")
+const browser = await chromium.launch({ channel: "chrome", args })
 const context = await browser.newContext(flags.phone ? devices["Pixel 7"] : { viewport: { width: 1280, height: 800 } })
 const tab = await context.newPage()
 const complaints = []
