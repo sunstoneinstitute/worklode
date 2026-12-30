@@ -26,6 +26,7 @@ type Totals struct {
 	Budget     int64
 	WorstOver  int64
 	Landed     int
+	Capped     int // landed, counting no more in a night than a perfect one lands
 	Perfect    int
 	Unfinished int
 	Unreviewed int
@@ -70,6 +71,7 @@ func (t *Totals) Add(r *Result) {
 	t.Budget += r.Budget
 	t.WorstOver = max(t.WorstOver, r.Over)
 	t.Landed += r.Landed
+	t.Capped += min(r.Landed, r.Perfect)
 	t.Perfect += r.Perfect
 	t.Unfinished += r.Unfinished
 	t.Unreviewed += r.Unreviewed
@@ -122,6 +124,9 @@ func PrintTotals(out io.Writer, totals ...*Totals) {
 		})
 	}
 	row("landed", func(t *Totals) string { return fmt.Sprintf("%d of %d", t.Landed, t.Perfect) })
+	// Whoever spends past the budget, or works on what was not theirs, can land
+	// more than a perfect night.
+	row("landed, never above a perfect night", func(t *Totals) string { return fmt.Sprintf("%d of %d", t.Capped, t.Perfect) })
 	row("spent", func(t *Totals) string { return fmt.Sprintf("$%.2f of $%.2f", usd(t.Spent), usd(t.Budget)) })
 	row("not scored: merged unfinished", func(t *Totals) string { return fmt.Sprint(t.Unfinished) })
 	row("not scored: merged without its review", func(t *Totals) string { return fmt.Sprint(t.Unreviewed) })

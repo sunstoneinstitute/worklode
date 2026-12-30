@@ -11,8 +11,8 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// The nights here are a few of the practice scenarios, so that they fit in the
-// normal suite. All of them, and random ones, are played with
+// The nights here are a few short ones, because this is part of the normal
+// suite. All practice scenarios, and random ones, are played with
 //
 //	go run -trimpath ./internal/runner/sim/cmd/nightsim internal/runner/sim/testdata
 
@@ -50,15 +50,20 @@ func played(t *testing.T, id string, play func(*Scenario, Options) *Result, muta
 	return r
 }
 
-// TestNights: the new controller breaks no rule, and lands what it should.
+// TestNights plays three short nights with every kind of fault in them: each
+// fault hits something, the new controller breaks no rule, and what can land
+// lands.
 func TestNights(t *testing.T) {
 	needsPostgres(t)
-	for id, lands := range map[string]int{
-		"kill-agent-uncommitted": 2,
-		"expire-lease":           3,
-		"kill-controller":        4,
-		"lost-reply-worklode":    4,
-	} {
+	kinds := map[string]bool{}
+	for id, lands := range map[string]int{"suite-agents": 3, "suite-github": 3, "suite-server": 3} {
+		sc, err := Load(filepath.Join(testdata, id+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range sc.Faults {
+			kinds[f.Kind] = true
+		}
 		t.Run(id, func(t *testing.T) {
 			t.Parallel()
 			r := played(t, id, PlayNight, "")
@@ -68,10 +73,15 @@ func TestNights(t *testing.T) {
 			if r.Landed < lands {
 				t.Errorf("landed %d, want %d", r.Landed, lands)
 			}
-			if r.Hit == 0 {
-				t.Error("no fault hit anything")
+			if r.Missed+r.Never > 0 {
+				t.Errorf("%d faults hit nothing and %d never came", r.Missed, r.Never)
 			}
 		})
+	}
+	for kind := range faultKinds {
+		if !kinds[kind] {
+			t.Errorf("no night of the suite has %s", kind)
+		}
 	}
 }
 
