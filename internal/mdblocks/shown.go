@@ -22,7 +22,7 @@ import (
 // ends of a block's text and beside a line break; line breaks at its end; a
 // style on whitespace at the edge of a styled stretch; an entity or an emoji
 // shortcode in place of its character; a heading's `{#id}` in place of its
-// anchor. An empty list item's first paragraph is its own text in Markdown.
+// anchor.
 type shown struct {
 	kind string
 	prop string // the type's own property, such as a heading's level
@@ -97,8 +97,8 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 			}
 			s.prop = strings.Repeat("#", max(p.Level, 1)) + p.Anchor
 		case "bulletListItem", "numberedListItem":
-			if len(s.text) == 0 && len(s.kids) > 0 && s.kids[0].kind == "paragraph" && len(s.kids[0].kids) == 0 {
-				s.text, s.kids = s.kids[0].text, s.kids[1:]
+			if len(s.text) == 0 && len(s.kids) > 0 && s.kids[0].kind == "paragraph" {
+				s.prop = "own line empty"
 			}
 		case "checkListItem":
 			s.prop = map[bool]string{true: "x", false: " "}[p.Checked]

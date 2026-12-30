@@ -66,6 +66,7 @@ func TestSaveSpelling(t *testing.T) {
 		{"adjacent links", para(linkTo("u", run("a")), linkTo("v", run("b"))), "[a](u)[b](v)\n"},
 		{"callout's own line", []model.EditorBlock{under(block("callout", `{"kind":"tip"}`, run("a")), block("paragraph", "", run("b")))}, "::: {.callout-tip}\na\n\nb\n:::\n"},
 		{"callout's empty own line", []model.EditorBlock{under(block("callout", `{"kind":"tip"}`), block("paragraph", "", run("b")))}, "::: {.callout-tip}\n\nb\n:::\n"},
+		{"an item's empty own line", []model.EditorBlock{under(block("bulletListItem", ""), block("paragraph", "", run("b")))}, "-\n  b\n"},
 		{"empty callout", []model.EditorBlock{block("callout", `{"kind":"tip"}`)}, "::: {.callout-tip}\n:::\n"},
 		{"code ends in a blank line", []model.EditorBlock{block("codeBlock", `{"language":"go"}`, run("a\n"))}, "```go\na\n\n```\n"},
 		{"empty code", []model.EditorBlock{block("codeBlock", `{"language":""}`)}, "```\n```\n"},
