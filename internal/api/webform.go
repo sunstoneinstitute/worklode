@@ -41,6 +41,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
@@ -357,17 +358,29 @@ func (s *server) decideApproval(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sub := subjectFrom(r)
+	note := r.PostFormValue("note")
+	var decided *model.Approval
+	var promotedTo string
 	err = s.recordEvent(ctx, "web", "approval.decided", map[string]any{
-		"approval_id": id, "decision": decision, "actor": sub.ActorID,
-	}, func(tx *sql.Tx, _ int64) error {
-		_, err := store.DecideApproval(tx, store.DecideInput{
+		"approval_id": id, "decision": decision, "actor": sub.ActorID, "note": note,
+	}, func(tx *sql.Tx, eventID int64) error {
+		in := store.DecideInput{
 			ApprovalID:   id,
 			Decision:     decision,
 			ActorID:      sub.ActorID,
 			Groups:       sub.Groups,
 			HumanSession: sub.humanSession(),
 			Now:          s.st.Now(),
-		})
+			Revision:     r.PostFormValue("revision"),
+			Note:         note,
+			EventID:      eventID,
+			Flows:        s.flows,
+		}
+		var err error
+		if decided, err = store.DecideApproval(tx, in); err != nil {
+			return err
+		}
+		promotedTo, err = store.AfterGovernedDecision(tx, decided, in)
 		return err
 	})
 	s.observeApprovalDecision(decision, approvalDecisionOutcome(err))
@@ -375,6 +388,7 @@ func (s *server) decideApproval(w http.ResponseWriter, r *http.Request) {
 		s.approvalActErr(w, err)
 		return
 	}
+	s.observeEditorialDecision(decided, promotedTo)
 	http.Redirect(w, r, decideReturn(r.PostFormValue("return")), http.StatusSeeOther)
 }
 
@@ -452,6 +466,12 @@ func (s *server) approvalActErr(w http.ResponseWriter, err error) {
 			"only someone who approved this entity can say whether that decision still holds")
 	case errors.Is(err, store.ErrInvalidInput):
 		webErr(w, http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, store.ErrStaleRevision):
+		webErr(w, http.StatusConflict, "this changed while you were reading it. Read the current version, then decide")
+	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrKeyTaken), errors.Is(err, store.ErrProjectClosed):
+		webErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, store.ErrForbidden):
+		webErr(w, http.StatusForbidden, err.Error())
 	default:
 		s.webStoreErr(w, err)
 	}

@@ -130,6 +130,9 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		"required":    req.Actor,
 		"actor":       actor,
 	}, func(tx *sql.Tx, _ int64) error {
+		if err := store.RefuseAdHocSignOff(tx, req.EntityKind, req.EntityID); err != nil {
+			return err
+		}
 		// The same call answers "does it exist" (ErrNotFound -> 404) and
 		// "what revision does an unqualified requirement bind to".
 		revision, err := store.DefaultSubjectRevision(tx, req.EntityKind, req.EntityID)
@@ -282,6 +285,7 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		s.approvalDecideAPIErr(w, err)
 		return
 	}
+	s.observeEditorialDecision(&out.Approval, out.PromotedTo)
 	writeJSON(w, http.StatusOK, out)
 }
 

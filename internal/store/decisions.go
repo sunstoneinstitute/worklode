@@ -385,6 +385,9 @@ func (s *Store) AddDecision(ctx context.Context, taskID, actorID string, in mode
 			if err := requireLiveTask(tx, taskID); err != nil {
 				return err
 			}
+			if err := refuseIntakeTask(tx, taskID); err != nil {
+				return err
+			}
 			if err := requireActor(tx, actorID); err != nil {
 				return err
 			}
@@ -430,6 +433,10 @@ func (s *Store) EditDecision(ctx context.Context, taskID, key, actorID string, i
 			if cur.Answer != nil || cur.DecidedAt != nil {
 				return fmt.Errorf("decision %s/%s: an answered row is immutable; pose a new one: %w",
 					taskID, key, ErrBadTransition)
+			}
+			// Neither a gate reworded nor a question moved onto an idea.
+			if err := refuseIntakeTask(tx, taskID, in.Task); err != nil {
+				return err
 			}
 			target := taskID
 			if in.Task != "" && in.Task != taskID {
@@ -486,104 +493,121 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 	var recorded *model.Decision
 	_, _, err = s.RecordEvent(ctx, "cli", extID, "task.decided", payload,
 		func(tx *sql.Tx, eventID int64) error {
-			if err := requireActor(tx, actorID); err != nil {
+			if err := refuseIntakeTask(tx, taskID); err != nil {
 				return err
 			}
-			project, state, assignee, err := lockTaskOwnership(tx, taskID)
-			if err != nil {
-				return err
-			}
-			// The kind decides whether the last answer closes the task. It is
-			// read under the lock lockTaskOwnership just took.
-			var kind string
-			if err := tx.QueryRow(`SELECT kind FROM tasks WHERE id = $1`, taskID).Scan(&kind); err != nil {
-				return fmt.Errorf("read kind of task %s: %w", taskID, err)
-			}
-			if !answerableStates[state] {
-				return fmt.Errorf("task %s is %s: nothing left to decide: %w", taskID, state, ErrBadTransition)
-			}
-			blocked, err := IsBlocked(tx, taskID)
-			if err != nil {
-				return err
-			}
-			if blocked {
-				return fmt.Errorf("task %s is blocked: %w", taskID, ErrInvalidInput)
-			}
-			if assignee != "" && assignee != actorID {
-				return fmt.Errorf("task %s: assigned to %s, who decides it; unassign first: %w",
-					taskID, assignee, ErrInvalidInput)
-			}
-			posed, err := lockDecision(tx, taskID, key)
-			if err != nil {
-				return err
-			}
-			if err := validateAnswer(posed, a); err != nil {
-				return err
-			}
-
-			now := s.nowFn().UTC().Truncate(time.Second)
-			if assignee == "" {
-				if err := requireCrewMember(tx, project, actorID); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(
-					`UPDATE tasks SET assignee = $1, updated_at = $2 WHERE id = $3`,
-					actorID, now, taskID,
-				); err != nil {
-					return fmt.Errorf("assign task %s: %w", taskID, err)
-				}
-				// old is always "" here: this branch only runs when the task
-				// was unassigned.
-				if err := LogChange(tx, "task", taskID, eventID,
-					map[string]string{"field": "assignee", "old": "", "new": actorID}); err != nil {
-					return err
-				}
-			}
-
-			answer, err := json.Marshal(a)
-			if err != nil {
-				return fmt.Errorf("encode answer of %s/%s: %w", taskID, key, err)
-			}
-			row := tx.QueryRow(
-				`UPDATE decisions SET answer = $1, decided_by = $2, decided_at = $3
-				  WHERE task_id = $4 AND key = $5 AND answer IS NULL
-				 RETURNING `+decisionColumns,
-				answer, actorID, now, taskID, key)
-			d, err := scanDecision(row)
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("decision %s/%s is already answered; recording is terminal, so pose another row: %w",
-					taskID, key, ErrBadTransition)
-			}
-			if err != nil {
-				return fmt.Errorf("record decision %s/%s: %w", taskID, key, err)
-			}
-			recorded = &d
-
-			policy, err := taskKindPolicy(kind)
-			if err != nil {
-				return err
-			}
-			if !policy.ClosesOnAnswers {
-				return nil
-			}
-			var open int
-			if err := tx.QueryRow(
-				`SELECT count(*) FROM decisions WHERE task_id = $1 AND answer IS NULL`, taskID,
-			).Scan(&open); err != nil {
-				return fmt.Errorf("count unanswered decisions of %s: %w", taskID, err)
-			}
-			if open > 0 {
-				return nil
-			}
-			// state came from lockTaskOwnership's FOR UPDATE read, so the
-			// transition needs no re-read.
-			return transitionKnown(tx, now, taskID, state, state, "merged", eventID)
+			recorded, err = RecordDecisionTx(tx, s.nowFn(), taskID, key, actorID, a, eventID)
+			return err
 		})
 	s.metrics.decision("answer", decisionOutcome(err))
 	if err != nil {
 		return nil, err
 	}
 	return recorded, nil
+}
+
+// RecordDecisionTx is RecordDecision inside a transaction the caller already
+// has open, attributed to the caller's event.
+func RecordDecisionTx(tx *sql.Tx, now time.Time, taskID, key, actorID string, a model.DecisionAnswer, eventID int64) (*model.Decision, error) {
+	if err := requireActor(tx, actorID); err != nil {
+		return nil, err
+	}
+	project, state, assignee, err := lockTaskOwnership(tx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	// The kind decides whether the last answer closes the task. It is
+	// read under the lock lockTaskOwnership just took.
+	var kind string
+	if err := tx.QueryRow(`SELECT kind FROM tasks WHERE id = $1`, taskID).Scan(&kind); err != nil {
+		return nil, fmt.Errorf("read kind of task %s: %w", taskID, err)
+	}
+	if !answerableStates[state] {
+		return nil, fmt.Errorf("task %s is %s: nothing left to decide: %w", taskID, state, ErrBadTransition)
+	}
+	blocked, err := IsBlocked(tx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if blocked {
+		return nil, fmt.Errorf("task %s is blocked: %w", taskID, ErrInvalidInput)
+	}
+	if assignee != "" && assignee != actorID {
+		return nil, fmt.Errorf("task %s: assigned to %s, who decides it; unassign first: %w",
+			taskID, assignee, ErrInvalidInput)
+	}
+	posed, err := lockDecision(tx, taskID, key)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateAnswer(posed, a); err != nil {
+		return nil, err
+	}
+
+	now = now.UTC().Truncate(time.Second)
+	if assignee == "" {
+		if err := requireCrewMember(tx, project, actorID); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(
+			`UPDATE tasks SET assignee = $1, updated_at = $2 WHERE id = $3`,
+			actorID, now, taskID,
+		); err != nil {
+			return nil, fmt.Errorf("assign task %s: %w", taskID, err)
+		}
+		// old is always "" here: this branch only runs when the task
+		// was unassigned.
+		if err := LogChange(tx, "task", taskID, eventID,
+			map[string]string{"field": "assignee", "old": "", "new": actorID}); err != nil {
+			return nil, err
+		}
+	}
+
+	recorded, err := answerDecision(tx, now, taskID, key, actorID, a)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := taskKindPolicy(kind)
+	if err != nil {
+		return nil, err
+	}
+	if !policy.ClosesOnAnswers {
+		return recorded, nil
+	}
+	var open int
+	if err := tx.QueryRow(
+		`SELECT count(*) FROM decisions WHERE task_id = $1 AND answer IS NULL`, taskID,
+	).Scan(&open); err != nil {
+		return nil, fmt.Errorf("count unanswered decisions of %s: %w", taskID, err)
+	}
+	if open > 0 {
+		return recorded, nil
+	}
+	// state came from lockTaskOwnership's FOR UPDATE read, so the
+	// transition needs no re-read.
+	return recorded, transitionKnown(tx, now, taskID, state, state, "merged", eventID)
+}
+
+// answerDecision writes an answer its caller has checked onto one row. An
+// answered row is never written over: that is ErrBadTransition.
+func answerDecision(tx *sql.Tx, now time.Time, taskID, key, actorID string, a model.DecisionAnswer) (*model.Decision, error) {
+	answer, err := json.Marshal(a)
+	if err != nil {
+		return nil, fmt.Errorf("encode answer of %s/%s: %w", taskID, key, err)
+	}
+	d, err := scanDecision(tx.QueryRow(
+		`UPDATE decisions SET answer = $1, decided_by = $2, decided_at = $3
+		  WHERE task_id = $4 AND key = $5 AND answer IS NULL
+		 RETURNING `+decisionColumns,
+		answer, actorID, now, taskID, key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("decision %s/%s is already answered; recording is terminal, so pose another row: %w",
+			taskID, key, ErrBadTransition)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("record decision %s/%s: %w", taskID, key, err)
+	}
+	return &d, nil
 }
 
 // applyDecisionInput folds in over base. pose=true builds a fresh row from
