@@ -8,6 +8,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
@@ -56,9 +57,17 @@ func (s *server) mintTaskToken(w http.ResponseWriter, r *http.Request) {
 			s.mapStoreErr(w, err)
 			return
 		}
-	} else if _, err := s.st.GetActor(r.Context(), actor); err != nil {
+	}
+	a, err := s.st.GetActor(r.Context(), actor)
+	if err != nil {
 		s.observeTaskToken("not_found")
 		s.mapStoreErr(w, err)
+		return
+	}
+	if !mayMintFor(subjectFrom(r), a) {
+		s.observeTaskToken("refused")
+		writeErr(w, http.StatusForbidden, fmt.Sprintf(
+			"a task token acts for you or for an agent without administrator rights; %s is neither", a.ID))
 		return
 	}
 
@@ -74,6 +83,15 @@ func (s *server) mintTaskToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, model.TaskTokenResponse{
 		Token: plaintext, Actor: actor, Task: taskID, ExpiresAt: expiresAt.UTC(),
 	})
+}
+
+// mayMintFor reports whether sub may mint a task token that acts as a: itself,
+// or an agent with no more rights than sub has.
+func mayMintFor(sub Subject, a *store.Actor) bool {
+	if sub.ActorID == a.ID {
+		return true
+	}
+	return a.Kind == "agent" && (!a.Admin || sub.HasRole(RoleAdmin))
 }
 
 // tasktokenRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.

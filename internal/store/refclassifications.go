@@ -456,7 +456,7 @@ func JevPending(tx *sql.Tx, project string, kind model.NodeKind, id string, recl
 	}
 	b.Node.Text = strings.Join(texts, "\n\n")
 	all := strings.Split(b.Node.Text, "\n")
-	out, err := listInlineRefs(ctx, tx, kind, id, "out")
+	out, err := listInlineRefs(ctx, tx, "", kind, id, "out")
 	if err != nil {
 		return b, err
 	}
