@@ -68,7 +68,7 @@ export function TextField({
         onChange={(e) => onChange(e.target.value)}
         aria-invalid={field.error ? true : undefined}
         aria-describedby={describedBy(id, field)}
-        className={FORM_INPUT}
+        className={cn(FORM_INPUT, type === "date" && "dark:scheme-dark")}
       />
     </FieldFrame>
   )
