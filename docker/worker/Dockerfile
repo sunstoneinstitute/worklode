@@ -51,7 +51,8 @@ RUN CGO_ENABLED=0 GOBIN=/out go install -trimpath -ldflags "-s -w" github.com/it
 COPY cmd cmd
 COPY docker docker
 COPY internal internal
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/ \
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/ \
       ./cmd/lode ./cmd/lode-hook ./cmd/lode-statusline ./cmd/lode-eventbus
 
 # --- Node, pnpm and Claude Code ----------------------------------------------------

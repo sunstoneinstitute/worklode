@@ -101,8 +101,10 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 git checkout --quiet --detach
 # The git hooks stamp and check commit messages. Without them the first news of
-# a missing trailer would be a failed check. Files of the project that this
-# brings up to date are not the agent's work.
+# a missing trailer would be a failed check. The agent's own hooks stay out: the
+# runner's heartbeat keeps the lease, and its launches are the record of who
+# worked. Files of the project that this brings up to date are not the agent's
+# work.
 lode install --no-agent --no-statusline || echo "worker: the git hooks are not installed"
 git reset --quiet --hard
 git clean --quiet --force -d
