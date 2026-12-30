@@ -595,9 +595,16 @@ func TestLongCopyPutsNothingOff(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}}
+	var down atomic.Bool
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if down.Load() && strings.HasPrefix(name, "server.") {
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
 	n.start()
 	n.beside(func() bool { return len(n.boxes.Specs()) == 1 })
-	n.away("server", true)
+	down.Store(true)
 	from, clock := time.Now(), n.clock.Now()
 	n.beside(func() bool { return !n.alive() })
 	if took := n.clock.Now().Sub(clock); took > 28*time.Minute || time.Since(from) > 30*time.Second {
