@@ -21,7 +21,7 @@ updates:
       time: "09:00"
 
   - package-ecosystem: "docker"
-    directory: "/"
+    directories: ["/", "/docker/worker"]
     open-pull-requests-limit: 5
     schedule:
       interval: "weekly"
