@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -643,7 +644,7 @@ func ensureSkills(ctx context.Context, opts Options, c *cli.Client, b model.Brie
 
 	var mu sync.Mutex
 	paths := map[string]string{}
-	linked := false // set under mu; ensureExcluded runs once, after g.Wait(), never inside this closure
+	var linked []string // set under mu; ensureExcluded runs once, after g.Wait(), never inside this closure
 	g, gctx := errgroup.WithContext(sctx)
 	g.SetLimit(skillFetchConcurrency)
 
@@ -670,7 +671,7 @@ func ensureSkills(ctx context.Context, opts Options, c *cli.Client, b model.Brie
 			}
 			paths[name] = p
 			if linkWorktreeSkill(opts, root, name, p) {
-				linked = true
+				linked = append(linked, name)
 			}
 			return nil
 		})
@@ -682,8 +683,8 @@ func ensureSkills(ctx context.Context, opts Options, c *cli.Client, b model.Brie
 		ensure(m.Name, m.Hash)
 	}
 	_ = g.Wait() // every branch above returns nil; errors are warned in place
-	if linked {
-		ensureExcluded(opts, root)
+	if len(linked) > 0 {
+		ensureExcluded(opts, root, linked...)
 	}
 	return paths
 }
@@ -726,20 +727,32 @@ func linkWorktreeSkill(opts Options, root, name, versionDir string) bool {
 }
 
 // ensureExcluded appends ".agents/" to the repo's info/exclude once — never
-// .gitignore: the links are machine-local (WL-REQ-276). Called once
-// after every skill fetch has finished, never from inside ensureSkills's
-// per-skill closure, so concurrent appends are impossible by construction.
-func ensureExcluded(opts Options, root string) {
+// .gitignore: the links are machine-local (WL-REQ-276). Where .agents/skills
+// is itself a link into another directory of the repo, the skills' links land
+// there, out of that pattern's reach, so each of them gets a line of its own.
+// Called once after every skill fetch has finished, never from inside
+// ensureSkills's per-skill closure, so concurrent appends are impossible by
+// construction.
+func ensureExcluded(opts Options, root string, linked ...string) {
 	p, err := worktree.ExcludeFile(root)
 	if err != nil {
 		warn(opts, "git exclude: %v", err)
 		return
 	}
 	data, _ := os.ReadFile(p)
+	have := map[string]bool{}
 	for _, line := range strings.Split(string(data), "\n") {
-		if strings.TrimSpace(line) == ".agents/" {
-			return
+		have[strings.TrimSpace(line)] = true
+	}
+	want := []string{".agents/"}
+	if dir := skillLinkDir(root); dir != "" {
+		for _, name := range linked {
+			want = append(want, "/"+path.Join(dir, name))
 		}
+	}
+	want = slices.DeleteFunc(want, func(line string) bool { return have[line] })
+	if len(want) == 0 {
+		return
 	}
 	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -752,7 +765,26 @@ func ensureExcluded(opts Options, root string) {
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		fmt.Fprintln(f)
 	}
-	fmt.Fprintln(f, ".agents/")
+	fmt.Fprintln(f, strings.Join(want, "\n"))
+}
+
+// skillLinkDir is the directory of the repo that root's .agents/skills leads
+// to, relative to root and with slashes. Empty when that is .agents/skills
+// itself, or a place outside root that git does not look at.
+func skillLinkDir(root string) string {
+	top, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return ""
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Join(root, ".agents", "skills"))
+	if err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(top, dir)
+	if err != nil || !filepath.IsLocal(rel) || rel == filepath.Join(".agents", "skills") {
+		return ""
+	}
+	return filepath.ToSlash(rel)
 }
 
 // ensureLease keeps this worktree's lease healthy at session start: renew a
