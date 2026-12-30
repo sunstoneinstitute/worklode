@@ -1,0 +1,47 @@
+{{/* The pages lode-server writes itself, without the web app (loginpages.go).
+     Each works with scripts off, and none has a navigation: at "code" and
+     "consent" a person is in the middle of a login. */}}
+
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<style>{{css}}</style>
+</head>
+<body>
+<main id="main-content">
+<p class="brand">Worklode</p>{{end}}
+
+{{define "foot"}}</main>
+</body>
+</html>
+{{end}}
+
+{{define "code"}}{{template "head" .}}
+<h1>Signed in as {{.ActorID}}</h1>
+<p>Copy this code and paste it into the terminal where you ran <kbd>lode login</kbd>. It can be used once, and expires in {{.ExpiresIn}}.</p>
+<code id="cli-code">{{.Code}}</code>
+<button type="button" class="primary" data-copy="cli-code" hidden>Copy</button>
+<p role="status" class="sr-only"></p>
+<p class="muted">You can close this tab once the terminal accepts it.</p>
+<script>{{copyJS}}</script>
+{{template "foot"}}{{end}}
+
+{{define "consent"}}{{template "head" .}}
+<h1>Signed in as {{.ActorID}}</h1>
+<p>Allow {{.Destination}} to use Worklode as {{.ActorID}}?</p>
+<form method="post" action="{{.Action}}">
+<input type="hidden" name="consent_id" value="{{.ConsentID}}">
+<button type="submit" class="primary" name="decision" value="allow">Allow</button>
+<button type="submit" name="decision" value="deny">Deny</button>
+</form>
+{{template "foot"}}{{end}}
+
+{{define "error"}}{{template "head" .}}
+<h1>{{.Heading}}</h1>
+<p>{{.Message}}</p>
+<p><a href="{{.LinkURL}}">{{.LinkText}}</a></p>
+<p class="muted">Error {{.Status}}</p>
+{{template "foot"}}{{end}}

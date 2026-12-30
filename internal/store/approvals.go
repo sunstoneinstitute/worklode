@@ -567,7 +567,7 @@ func resolveApproval(tx *sql.Tx, id int64, state string,
 type DecideInput struct {
 	ApprovalID int64
 	Decision   string // approve | request_changes | reject
-	ActorID    string // the deciding actor; never "" (requireSession holds)
+	ActorID    string // the deciding actor; never ""
 	Groups     []string
 	// HumanSession is true when a human decides on their own credential: a
 	// cockpit session or a `lode login` token, never a task-scoped one.
@@ -1321,7 +1321,8 @@ func (s *Store) governedReferences(ctx context.Context, kind, id, revision strin
 		`SELECT a.entity_kind, a.entity_id, a.revision,
 		        coalesce(`+approvalEntityTitle+`, ''), coalesce(`+approvalEntityURL+`, '')
 		   FROM (SELECT to_kind AS entity_kind, split_part(to_id, '@', 1) AS entity_id,
-		                split_part(to_id, '@', 2) AS revision
+		                split_part(to_id, '@', 2) AS revision,
+		                split_part(to_id, '@', 2) AS subject_revision
 		           FROM entity_edges
 		          WHERE from_kind = $1 AND from_id = $2 AND rel = 'references_revision') a
 		   `+approvalEntityJoins+`

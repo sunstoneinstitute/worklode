@@ -17,7 +17,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"math"
 	"net/http"
 	"net/url"
@@ -102,18 +101,12 @@ func (s *server) blobOrigin() string {
 // place, renderWeb). Each directive is what the pages actually load:
 //
 //   - script-src 'self': layout.templ's /assets/theme.js, /assets/nav.js,
-//     /assets/ching.js and /assets/htmx.min.js, cliauth.templ's
-//     /assets/copy.js, act.templ's
-//     /assets/act.js, and graph.templ's
-//     /assets/d3.min.js and /assets/graph.js. No page has an inline script.
+//     /assets/ching.js and /assets/htmx.min.js. No page has an inline script.
 //   - style-src 'self': /assets/app.css, and nothing else. No page carries a
 //     style attribute or a <style> element, and layout.templ's htmx-config
 //     meta turns off the unnonced <style> htmx would otherwise inject for its
 //     indicator class — which is what let 'unsafe-inline' go (WL-227). Adding
 //     either back breaks the page rather than silently loosening the policy.
-//     mermaid.js writes both into the SVG it draws, and both are refused here;
-//     mermaid-init.js re-applies them through the CSSOM, which style-src does
-//     not police, so a diagram is styled without reopening the directive.
 //   - font-src 'self': app.css's @font-face files under /assets/fonts/.
 //   - img-src/media-src: a rendered task body embeds /blob/{hash}, which
 //     redirects to presigned object storage — see blobOrigin.
@@ -164,20 +157,6 @@ func selfAnd(origin string) string {
 	return "'self' " + origin
 }
 
-// webErr renders a minimal HTML error page. The web UI has no JSON error
-// convention of its own (see writeErr for the API's), so this is its
-// equivalent.
-func webErr(w http.ResponseWriter, code int, msg string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// An error page loads nothing at all — no stylesheet, script, or image —
-	// so it gets a tighter policy than renderWeb's rather than that one
-	// loosened to a free function with no server to read the blob origin from.
-	w.Header().Set("Content-Security-Policy",
-		"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-	w.WriteHeader(code)
-	fmt.Fprintf(w, "<!doctype html><title>%d</title><h1>%d</h1><p>%s</p>", code, code, html.EscapeString(msg))
-}
-
 // webStoreErr maps a store error to a web error page: ErrNotFound -> 404,
 // ErrForbidden -> 403 with the store's words, a refusal by the process (ErrProcess, ErrProjectClosed, ErrStaleRevision) ->
 // 409 with the store's words, anything else -> 500 (logged, detail not leaked — same policy as
@@ -197,52 +176,6 @@ func (s *server) webStoreErr(w http.ResponseWriter, err error) {
 	}
 	s.log.Error("internal error", "err", err)
 	webErr(w, http.StatusInternalServerError, "internal error")
-}
-
-// globalPlaceholder returns a handler for a global destination with no
-// implemented capability yet (Intake, Deliveries). The rendered page is
-// honest: heading and owning-spec message only, no form, button, count, or
-// fabricated record.
-func (s *server) globalPlaceholder(destination, heading, message string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		s.renderWeb(w, r, http.StatusOK, "placeholder page",
-			ui.Placeholder(placeholderGlobalView(destination, heading, message)))
-	}
-}
-
-// projectSections allow-lists the project-local destinations that are not
-// implemented yet, one honest-unavailable message per key naming the owning
-// spec section. Unknown keys 404 (see projectSectionPage).
-// Deliverables is absent: it is a built destination now (see webform.go's
-// deliverablesPage), routed ahead of this wildcard. Crew, Documents, Activity
-// and Reviews are absent because the SPA serves them (WL-REQ-1802, WL-REQ-1805).
-var projectSections = map[string]struct{ Title, Message string }{
-	"decisions": {"Decisions", "Research decisions arrive with specs 025 and 029."},
-}
-
-// projectSectionPage handles GET /projects/{id}/{section}: an honest
-// placeholder for a not-yet-implemented project-local destination. It loads
-// the project cockpit first (so an unknown project 404s) and renders the
-// project header/navigation, naming the missing capability. It has no form, button,
-// count, or fake record — see the global constraints in the plan.
-func (s *server) projectSectionPage(w http.ResponseWriter, r *http.Request) {
-	section := r.PathValue("section")
-	sec, ok := projectSections[section]
-	if !ok {
-		webErr(w, http.StatusNotFound, "not found")
-		return
-	}
-
-	cockpit, err := s.assembleProjectCockpit(r.Context(), r.PathValue("id"))
-	s.observeCockpitProjection("web", err)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-
-	view := placeholderProjectView(cockpit, sec.Title, sec.Message, section)
-	view.Project.HasSpecs = s.hasSpecs(r.Context(), cockpit.Project.ID)
-	s.renderWeb(w, r, http.StatusOK, "project section page", ui.Placeholder(view))
 }
 
 // projectKeys reads the live project-key set that mdrender's autolinker needs

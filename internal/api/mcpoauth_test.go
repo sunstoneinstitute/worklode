@@ -288,7 +288,7 @@ func TestNoCodeBeforeConsent(t *testing.T) {
 	s.consents = newConsentStore(time.Now)
 	s.mcpCodes = newTTLStore[mcpCode](time.Now)
 	rr := httptest.NewRecorder()
-	s.finishLoginMCP(rr, httptest.NewRequest("GET", "/auth/callback", nil), "grace", mcpIntent{
+	s.finishLoginMCP(rr, "grace", mcpIntent{
 		ClientID: "worklode-mcp", RedirectURI: "https://claude.ai/api/mcp/auth_callback", CodeChallenge: "cc", State: "st8",
 	})
 	if len(s.mcpCodes.m) != 0 || rr.Header().Get("Location") != "" {

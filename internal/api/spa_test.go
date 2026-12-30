@@ -66,8 +66,8 @@ func TestSPAStyleHashesMatchApp(t *testing.T) {
 	}
 }
 
-// TestSPAStylePolicy checks the shell's policy is the cockpit's plus
-// spaStyleHashes, and the cockpit's names no hash (WL-REQ-1304).
+// TestSPAStylePolicy checks the shell's policy is the server's plus
+// spaStyleHashes, and the server's own names no hash (WL-REQ-1304).
 func TestSPAStylePolicy(t *testing.T) {
 	h, _, err := NewServer(store.OpenTestStore(t), Config{WebOpen: true, WebAppForTest: fstest.MapFS{
 		"index.html": {Data: []byte("<div id=root></div>")},
@@ -83,9 +83,9 @@ func TestSPAStylePolicy(t *testing.T) {
 		}
 		return rec.Header().Get("Content-Security-Policy")
 	}
-	cockpit := policy("/intake")
+	cockpit := (&server{}).contentSecurityPolicy()
 	if !strings.Contains(cockpit, "; style-src 'self'; ") {
-		t.Fatalf("cockpit policy = %q, want style-src 'self' alone", cockpit)
+		t.Fatalf("base policy = %q, want style-src 'self' alone", cockpit)
 	}
 	hashes := "'" + strings.Join(spaStyleHashes, "' '") + "'"
 	want := strings.Replace(cockpit, "style-src 'self'", "style-src 'self' "+hashes, 1)

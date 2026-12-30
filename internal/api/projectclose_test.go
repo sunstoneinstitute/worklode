@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +63,6 @@ var staysOpen = map[string]string{
 
 	// Nothing of the project changes.
 	"POST /api/v1/home/reviewed":            "a person's own reading mark",
-	"POST /preview":                         "renders text",
 	"POST /mcp":                             "calls the routes below",
 	"POST /auth/oidc/token":                 "sign-in",
 	"POST /auth/cli/token":                  "sign-in",
@@ -371,16 +369,11 @@ func (f *furnished) probes() map[string][]probe {
 		"POST /api/v1/projects/{id}/lead-handoff/authorize": {{"/api/v1/projects/proj/lead-handoff/authorize", nil}},
 		"DELETE /api/v1/projects/{id}/lead-handoff":         {{"/api/v1/projects/proj/lead-handoff", nil}},
 
+		"POST /api/v1/projects/{id}/tasks/publish":          {{"/api/v1/projects/proj/tasks/publish", map[string]any{"task": f.draft}}},
 		"POST /api/v1/projects/{id}/progress/accept":        {{"/api/v1/projects/proj/progress/accept", model.ProgressAcceptInput{Doc: f.second.ID}}},
 		"POST /api/v1/projects/{id}/progress/plan":          {{"/api/v1/projects/proj/progress/plan", model.ProgressPlanInput{Doc: f.second.ID}}},
 		"POST /api/v1/projects/{id}/progress/rally/add":     {{"/api/v1/projects/proj/progress/rally/add", model.ProgressRallyAddInput{Doc: f.spec.ID}}},
 		"POST /api/v1/projects/{id}/progress/rally/confirm": {{"/api/v1/projects/proj/progress/rally/confirm", map[string]any{}}},
-
-		"POST /api/v1/projects/{id}/tasks/publish": {{"/api/v1/projects/proj/tasks/publish", map[string]any{"task": f.draft}}},
-
-		// The cockpit's page script.
-		"POST /projects/{id}/tasks/publish": {{"/projects/proj/tasks/publish", map[string]any{"task": f.draft}}},
-		"POST /approvals/{id}/decide":       {{fmt.Sprintf("/approvals/%d/decide", f.approval), url.Values{"decision": {"approve"}, "revision": {"v1"}}}},
 	}
 }
 
@@ -392,17 +385,11 @@ func (f *furnished) try(route string, p probe) *httptest.ResponseRecorder {
 	if fromBrowser[route] {
 		return f.click(method, p.path, p.body)
 	}
-	if strings.HasPrefix(p.path, "/api/") {
-		who := f.alice
-		if strings.HasSuffix(route, "/decide") && strings.Contains(route, "approvals") {
-			who = f.tokens["peer"] // whose sign-off it is
-		}
-		return doReq(f.t, f.h, method, p.path, who, p.body)
+	who := f.alice
+	if strings.HasSuffix(route, "/decide") && strings.Contains(route, "approvals") {
+		who = f.tokens["peer"] // whose sign-off it is
 	}
-	if form, ok := p.body.(url.Values); ok {
-		return doForm(f.t, f.h, p.path, form, map[string]string{"Sec-Fetch-Site": "same-origin", "Cookie": "wl_session=" + f.session})
-	}
-	return jsonPost(f.t, f.h, p.path, f.session, f.json(p.body))
+	return doReq(f.t, f.h, method, p.path, who, p.body)
 }
 
 func (f *furnished) json(body any) string {

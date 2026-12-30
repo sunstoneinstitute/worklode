@@ -246,8 +246,7 @@ const (
 	permRefRename Permission = "ref.rename"
 
 	// permApprovalDecide covers deciding an approval (WL-REQ-1608): POST
-	// /approvals/{id}/decide (session-only) and POST
-	// /api/v1/approvals/{id}/decide (group freshness for a token). Who may
+	// /api/v1/approvals/{id}/decide, with group freshness for a token. Who may
 	// decide a given row is its required_role or required_actor, a per-row
 	// fact the store checks rather than a role in this table.
 	permApprovalDecide Permission = "approval.decide"
@@ -270,8 +269,8 @@ const (
 	// review (WL-REQ-124): POST /api/v1/approvals/{id}/note. Separate from
 	// permApprovalDecide because writing down what an upstream change means
 	// for your own entity is authoring, not deciding — the decision that
-	// follows is still the prior approver's. Like the decide route it is
-	// additionally gated by requireSession.
+	// follows is still the prior approver's. Its route is
+	// session-only.
 	permApprovalNote Permission = "approval.note"
 )
 
@@ -602,7 +601,7 @@ type Subject struct {
 	// carried through unfiltered. For a token subject it is only as fresh as
 	// the actor row's last login sync; a session subject is no fresher by
 	// itself — freshness comes from gating the act on Via, not from this
-	// field, which is why requireSession exists. Nil for authOpen/authNone.
+	// field. Nil for authOpen/authNone.
 	Groups []string
 	// DisplayName is the actor row's display name, "" when unset. The cockpit
 	// avatar derives its initials from it.
@@ -934,29 +933,6 @@ func (s *server) webGuard(perm Permission, next http.HandlerFunc) http.HandlerFu
 			return
 		}
 		webErr(w, http.StatusForbidden, denialMessage(d))
-	}
-}
-
-// requireSession refuses any subject not authenticated by a live OIDC
-// session cookie: the cockpit's approval acts, whose group claims are at most
-// as old as the login that stored them. authOpen is refused too — an open
-// instance has no identity to attribute a decision to.
-//
-// perm is the permission the route's routeGuards row already names, passed in
-// so the denial is counted and logged against the route that refused rather
-// than against whichever route happened to be written first.
-func (s *server) requireSession(perm Permission, next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		sub := subjectFrom(r)
-		if sub.Via != authSession {
-			d := Decision{Reason: "session_required"}
-			s.observeAuthz(perm, d)
-			s.logDenial(r, sub, perm, d)
-			webErr(w, http.StatusForbidden,
-				"approving requires a signed-in browser session")
-			return
-		}
-		next(w, r)
 	}
 }
 
