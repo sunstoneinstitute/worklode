@@ -2,6 +2,7 @@ import { act } from "@testing-library/react"
 import { beforeAll, expect, test } from "vitest"
 import { layoutShims, renderBody } from "@/test/editor"
 import type { Blocks } from "./BodyEditor"
+import { finishText } from "./storable"
 
 beforeAll(layoutShims)
 
@@ -119,6 +120,17 @@ test("a shortcode after an open backtick waits for the code span to close or the
   expect(outline()).toEqual(["paragraph: <c>:tada:</c> and `&copy;"])
   press("Enter")
   expect(outline()).toEqual(["paragraph: <c>:tada:</c> and `©"])
+})
+
+test.each([
+  ["https://x.io/a_b:tada:?c=&copy; d", "[https://x.io/a_b:tada:?c=&copy;](https://x.io/a_b:tada:?c=&copy;) d"],
+  ["(www.x.io/:100:), e", "([www.x.io/:100:](http://www.x.io/:100:)), e"],
+  ["https://x.io:tada: xhttps://x.io/:tada:", "https://x.io🎉 xhttps://x.io/🎉"],
+])("a pasted address that holds a shortcode or entity becomes a link: %s", async (pasted, want) => {
+  const { editor, outline } = await renderBody([])
+  act(() => editor._tiptapEditor.view.dispatch(editor.prosemirrorState.tr.insertText(pasted)))
+  act(() => editor._tiptapEditor.view.dispatch(finishText(editor.prosemirrorState)))
+  expect(outline()).toEqual([`paragraph: ${want}`])
 })
 
 test("{#id} at the end of a heading becomes its anchor in a document, and stays text in a task", async () => {

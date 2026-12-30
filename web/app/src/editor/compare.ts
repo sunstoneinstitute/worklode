@@ -23,8 +23,9 @@ function chars(content: Inline[], href = ""): Char[] {
   return content.flatMap((run) => {
     if (run.type === "link") {
       const text = (run.content ?? []).map((r) => r.text ?? "").join("")
-      const own = [text, `http://${text}`, `mailto:${text}`].includes(run.href ?? "")
-      return chars(run.content ?? [], own ? "" : decoded(run.href ?? ""))
+      const to = decoded(run.href ?? "")
+      const own = [text, `http://${text}`, `mailto:${text}`].some((address) => decoded(address) === to)
+      return chars(run.content ?? [], own ? "" : to)
     }
     const styles = Object.entries(run.styles ?? {})
       .filter(([, on]) => on)
