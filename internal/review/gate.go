@@ -2,6 +2,7 @@ package review
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -49,8 +50,10 @@ type Change struct {
 	Pulls []model.ReviewHead
 	// Verdicts are oldest first.
 	Verdicts []Verdict
-	// OpenRequests is how many change_request threads are open.
+	// OpenRequests is how many change_request threads are open, and OpenIn the
+	// other reviews that hold some of them, sorted.
 	OpenRequests int
+	OpenIn       []int64
 	// Agents are the configured reviewer agents. There is one unless the pull
 	// requests are in repositories of several projects, and then all of them
 	// must approve.
@@ -95,11 +98,48 @@ func (c Change) Voted(actor string, person bool) bool {
 	})
 }
 
+// answers reports whether approval v settles what person r asked for. It must be
+// about every pull request r was about that is still open, and come from the same
+// person, or from another one after a push to one of them.
+func (c Change) answers(v, r Verdict) bool {
+	about, moved := 0, false
+	for _, was := range r.Heads {
+		is := func(h model.ReviewHead) bool { return h.Repo == was.Repo && h.Number == was.Number }
+		if !slices.ContainsFunc(c.Pulls, is) {
+			continue
+		}
+		i := slices.IndexFunc(v.Heads, is)
+		if i < 0 {
+			return false
+		}
+		about++
+		moved = moved || v.Heads[i] != was
+	}
+	return v.Actor == r.Actor || moved || about == 0
+}
+
+// asked returns the people whose request for changes still stands although the
+// change moved on, sorted. An agent's approval never ends one.
+func (c Change) asked() []string {
+	open := map[string]Verdict{}
+	for _, v := range c.Verdicts {
+		switch {
+		case !v.Person:
+		case v.Approved:
+			maps.DeleteFunc(open, func(_ string, r Verdict) bool { return c.answers(v, r) })
+		default:
+			open[v.Actor] = v
+		}
+	}
+	return slices.Sorted(maps.Keys(open))
+}
+
 // Gate says whether the change may merge (WL-REQ-1777). It is computed on every
 // read and never stored as the truth. In order: a person who asks for changes
 // rejects it, an open change_request thread rejects it, a person's approval
 // approves it, and then the reviewer agent decides, except that a change that
-// needs a person waits for one.
+// needs a person waits for one. A change a person asked to change needs one, also
+// after a push.
 func (c Change) Gate() model.ReviewGate {
 	g := model.ReviewGate{Mode: StricterGate(c.Mode, GateOff)}
 	if len(c.Pulls) == 0 {
@@ -130,6 +170,11 @@ func (c Change) Gate() model.ReviewGate {
 			}
 		}
 	}
+	for _, a := range c.asked() {
+		if p, ok := people[a]; !ok || p.Approved {
+			g.NeedsPerson = append(g.NeedsPerson, a+" asked for changes earlier")
+		}
+	}
 	var approver string
 	for _, a := range order {
 		if !people[a].Approved {
@@ -142,6 +187,9 @@ func (c Change) Gate() model.ReviewGate {
 		g.State, g.Summary = "rejected", "1 change request is open"
 		if c.OpenRequests > 1 {
 			g.Summary = fmt.Sprintf("%d change requests are open", c.OpenRequests)
+		}
+		for i, id := range c.OpenIn {
+			g.Summary += fmt.Sprintf("%s review %d", []string{", see", " and"}[min(i, 1)], id)
 		}
 		return g
 	}

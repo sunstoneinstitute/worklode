@@ -163,6 +163,170 @@ func TestGateReviewLeftBehind(t *testing.T) {
 	}
 }
 
+// changeRequest is an open change request on repo.
+func changeRequest(repo string) model.OpenThreadInput {
+	a := changeAnchor("p.go", 1)
+	a.Repo = repo
+	return model.OpenThreadInput{Anchor: a, Intent: "change_request", Body: "no"}
+}
+
+func wantGate(t *testing.T, s *Store, id int64, when, state, summary string) {
+	t.Helper()
+	r, err := s.GetReview(t.Context(), id)
+	if err != nil || r.Gate == nil {
+		t.Fatalf("%s: review %d = %+v, %v", when, id, r, err)
+	}
+	if r.Gate.State != state || !strings.Contains(r.Gate.Summary, summary) {
+		t.Errorf("%s: gate = %s %q, want %s %q", when, r.Gate.State, r.Gate.Summary, state, summary)
+	}
+}
+
+// closed is what closing a pull request without merging it does to its row.
+func closed(pr *PullRequest) { pr.State = "closed" }
+
+func mayResolve(t *testing.T, s *Store, thread int64, by Reviewer) error {
+	t.Helper()
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	return CheckThreadResolver(tx, thread, by)
+}
+
+// TestGateReviewReopened: closing a pull request and opening it again changes
+// nothing about what was decided and asked for (WL-REQ-1777).
+func TestGateReviewReopened(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	h := prHead(gateRepo, 1, headA)
+	putPR(t, s, "", h)
+	wantWork(t, s, "new", "open")
+	id := openReviews(t, s)[0].ID
+	in := verdict("changes_requested", h)
+	in.Threads = []model.OpenThreadInput{changeRequest(gateRepo)}
+	r, err := castRound(t, s, id, in, person("a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := r.Threads[0].ID
+
+	putPR(t, s, "", h, closed)
+	wantWork(t, s, "closed", "close")
+	if err := mayResolve(t, s, thread, Reviewer{Actor: "x"}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("the author resolves it while the review is closed: err = %v, want ErrForbidden", err)
+	}
+	putPR(t, s, "", h)
+	wantWork(t, s, "open again", "open")
+	if list := openReviews(t, s); len(list) != 1 || list[0].ID != id || list[0].State != "changes_requested" || list[0].ClosedAt != nil {
+		t.Fatalf("open again: %+v, want review %d", list, id)
+	}
+	approve := verdict("approved", h)
+	if _, err := castRound(t, s, id, approve, theBot()); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("the agent approves over the change request: err = %v, want ErrInvalidInput", err)
+	}
+	approve.Resolve = []int64{thread}
+	if _, err := castRound(t, s, id, approve, theBot()); !errors.Is(err, ErrForbidden) {
+		t.Errorf("the agent resolves the change request: err = %v, want ErrForbidden", err)
+	}
+	if _, err := s.db.Exec(`UPDATE review_threads SET status = 'resolved' WHERE id = $1`, thread); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := castRound(t, s, id, verdict("approved", h), theBot()); err != nil {
+		t.Fatal(err)
+	}
+	wantGate(t, s, id, "the agent approves the same commit", "rejected", "a ")
+
+	// The same with a push while it is closed.
+	putPR(t, s, "", h, closed)
+	wantWork(t, s, "closed again", "close")
+	h.HeadSHA = headB
+	putPR(t, s, "", h)
+	wantWork(t, s, "open again with a push", "open")
+	if list := openReviews(t, s); len(list) != 1 || list[0].ID != id || list[0].BaseRef != headB {
+		t.Fatalf("open again with a push: %+v", list)
+	}
+	if _, err := castRound(t, s, id, verdict("approved", h), theBot()); err != nil {
+		t.Fatal(err)
+	}
+	wantGate(t, s, id, "the agent approves the next commit", "needs_person", "a asked for changes earlier")
+	if _, err := castRound(t, s, id, verdict("approved", h), person("b")); err != nil {
+		t.Fatal(err)
+	}
+	wantGate(t, s, id, "another person approves", "approved", "b")
+}
+
+// TestGateRejectionFollowsPull: what a person decided and asked for goes with the
+// pull request into the review of the task it turns out to belong to.
+func TestGateRejectionFollowsPull(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	id, task, h := gateReview(t, s)
+	other := prHead(gateRepo2, 5, headC)
+	putPR(t, s, "", other)
+	wantWork(t, s, "another pull request", "open")
+	i := slices.IndexFunc(openReviews(t, s), func(r model.Review) bool { return r.PRRepo == gateRepo2 })
+	side := openReviews(t, s)[i].ID
+	in := verdict("changes_requested", other)
+	in.Threads = []model.OpenThreadInput{changeRequest(gateRepo2)}
+	r, err := castRound(t, s, side, in, person("a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	putPR(t, s, "", other, closed)
+	wantWork(t, s, "it closed", "close")
+
+	// It opens again as part of the task, whose own review goes on.
+	putPR(t, s, task, other)
+	gateReviews(t, s)
+	if list := openReviews(t, s); len(list) != 1 || list[0].ID != id {
+		t.Fatalf("open reviews = %+v, want %d alone", list, id)
+	}
+	if _, err := castRound(t, s, id, verdict("approved", h, other), theBot()); err != nil {
+		t.Fatal(err)
+	}
+	wantGate(t, s, id, "it joined the task", "rejected", fmt.Sprintf("1 change request is open, see review %d", side))
+	if err := mayResolve(t, s, r.Threads[0].ID, Reviewer{Actor: "x"}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("the author resolves it: err = %v, want ErrForbidden", err)
+	}
+	if _, err := s.db.Exec(`UPDATE review_threads SET status = 'resolved' WHERE id = $1`, r.Threads[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	wantGate(t, s, id, "nothing is asked for any more", "needs_person", "a asked for changes earlier")
+	if list, err := s.WaitingReviews(t.Context(), model.ReviewListParams{}, "b", true); err != nil || len(list) != 1 {
+		t.Errorf("waiting for a person: %+v, %v", list, err)
+	}
+	if _, err := castRound(t, s, id, verdict("approved", h, other), person("a")); err != nil {
+		t.Fatal(err)
+	}
+	wantGate(t, s, id, "the person approves", "approved", "a")
+}
+
+// TestGateTaskReviewReopened: the review of a task that landed goes on when one of
+// its pull requests opens again, and not for a pull request it never saw.
+func TestGateTaskReviewReopened(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	id, task, h := gateReview(t, s)
+	if _, err := castRound(t, s, id, verdict("changes_requested", h), person("a")); err != nil {
+		t.Fatal(err)
+	}
+	putPR(t, s, task, h, closed)
+	if _, err := s.db.Exec(`UPDATE tasks SET state = 'merged' WHERE id = $1`, task); err != nil {
+		t.Fatal(err)
+	}
+	wantWork(t, s, "closed", "close")
+	putPR(t, s, task, h)
+	wantWork(t, s, "open again", "open")
+	if list := openReviews(t, s); len(list) != 1 || list[0].ID != id || list[0].State != "changes_requested" {
+		t.Fatalf("open again: %+v, want review %d", list, id)
+	}
+	putPR(t, s, task, h, closed)
+	wantWork(t, s, "closed again", "close")
+	putPR(t, s, task, prHead(gateRepo, 2, headB))
+	wantWork(t, s, "more work on the task", "open")
+	if list := openReviews(t, s); len(list) != 1 || list[0].ID == id || list[0].Gate.State != "missing" {
+		t.Errorf("more work on the task: %+v, want a new review", list)
+	}
+}
+
 // TestOpenReviewsStayListed: a change review stays in the open list whatever was
 // decided, until it closes (WL-REQ-1324).
 func TestOpenReviewsStayListed(t *testing.T) {

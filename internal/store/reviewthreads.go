@@ -430,26 +430,37 @@ func addReply(tx *sql.Tx, now time.Time, threadID int64, body, actorID string, e
 	return m, false, t.createdAt.UTC(), nil
 }
 
-// CheckThreadResolver refuses to settle a change request that an enforced review
-// gate holds a change for, unless by raised it or is a person who does not hold
-// the task's lease: the author of a change does not drop what stands against it
-// (WL-REQ-1777).
+// CheckThreadResolver refuses to settle a change request in a project whose review
+// gate is enforced, unless by raised it or is a person who does not hold the task's
+// lease: the author of a change does not drop what stands against it (WL-REQ-1777).
+// A closed review is no exception, because its pull request can open again.
 func CheckThreadResolver(tx *sql.Tx, threadID int64, by Reviewer) error {
 	ctx := context.Background()
 	var reviewID int64
 	err := tx.QueryRow(
 		`SELECT r.id FROM review_threads t JOIN reviews r ON r.id = t.review_id
-		  WHERE t.id = $1 AND t.intent = 'change_request' AND t.author_id <> $2
-		    AND r.subject = 'change' AND r.state <> 'closed'`, threadID, by.Actor).Scan(&reviewID)
+		  WHERE t.id = $1 AND t.intent = 'change_request' AND t.author_id <> $2 AND r.subject = 'change'`,
+		threadID, by.Actor).Scan(&reviewID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read thread %d: %w", threadID, err)
 	}
-	c, err := openChange(ctx, tx, reviewID)
-	if err != nil || c.Mode != review.GateEnforce {
+	r, err := reviewRow(ctx, tx, reviewID)
+	if err != nil {
 		return err
+	}
+	changes, err := gateOfReviews(ctx, tx, []*model.Review{r})
+	if err != nil {
+		return err
+	}
+	c := changes[reviewID]
+	if c.Mode != review.GateEnforce {
+		return nil
+	}
+	if c.Task == "" && len(c.Open) > 0 {
+		c.Task = c.Open[0].Task // it got one after the review opened
 	}
 	if by.Person {
 		b, err := changeBars(ctx, tx, c, by.Actor)
@@ -457,7 +468,7 @@ func CheckThreadResolver(tx *sql.Tx, threadID int64, by Reviewer) error {
 			return err
 		}
 	}
-	return fmt.Errorf("thread %d holds back %s; its author or a person who does not hold the lease resolves it: %w",
+	return fmt.Errorf("thread %d asks for changes to %s; its author or a person who does not hold the lease resolves it: %w",
 		threadID, c.Subject(), ErrForbidden)
 }
 

@@ -74,8 +74,9 @@ type ReviewGate struct {
 	// Summary is one line for a person: who decided, or what is missing.
 	Summary string `json:"summary"`
 	// NeedsPerson lists why the reviewer agent may not approve this change
-	// alone, whatever State is. It is empty when the agent may, and while it has
-	// no verdict on the current heads.
+	// alone, whatever State is: what it touches, as of the agent's verdict on the
+	// current heads, and who asked for changes before the last push. It is empty
+	// when nothing is known to need a person.
 	NeedsPerson []string `json:"needs_person,omitempty"`
 }
 

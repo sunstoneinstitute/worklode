@@ -361,6 +361,41 @@ func TestReviewGate(t *testing.T) {
 		}
 	})
 
+	t.Run("a person rejects, and the author pushes", func(t *testing.T) {
+		p := e.pr(repoOne, "", func(p *hubPR) { p.ci = true })
+		e.decide("kim", e.review(p), "changes_requested")
+		hub.want(t, p.repo, p.sha, "failure: kim asks for changes")
+		hub.push(p, e.sha())
+		r := e.review(p)
+		e.decide("bot", r, "approved")
+		hub.want(t, p.repo, p.sha, "pending: Approved by bot. A person must approve too: kim asked for changes earlier")
+		e.passes()
+		if got := hub.landings(p); len(got) > 0 {
+			t.Errorf("landed without the person: %v", got)
+		}
+		e.decide("kim", r, "approved")
+		hub.wantMerged(t, p)
+	})
+
+	t.Run("closed and opened again", func(t *testing.T) {
+		p := e.pr(repoOne, "", func(p *hubPR) { p.ci = true })
+		r := e.review(p)
+		e.decide("kim", r, "changes_requested")
+		hub.want(t, p.repo, p.sha, "failure: kim asks for changes")
+		hub.change(p, "closed", func() { p.closed = true })
+		waitFor(t, "review closed", func() bool {
+			got, _, err := e.as["kim"].GetReview(e.ctx, r.ID)
+			return err == nil && got.State == "closed"
+		}, func() any { return r.ID })
+		hub.change(p, "reopened", func() { p.closed = false })
+		again := e.review(p)
+		if again.ID != r.ID || again.Gate.State != "rejected" {
+			t.Errorf("open again: review %d %+v, want %d still rejected", again.ID, again.Gate, r.ID)
+		}
+		e.decide("bot", again, "approved")
+		e.never(p)
+	})
+
 	t.Run("pushed after the approval", func(t *testing.T) {
 		p := e.pr(repoOne, "")
 		e.decide("bot", e.review(p), "approved")

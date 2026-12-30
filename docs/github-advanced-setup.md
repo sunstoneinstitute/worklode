@@ -211,7 +211,7 @@ commit. Under `advisory` it is always `success`. Under `enforce` it is:
 
 | Status | When |
 |---|---|
-| `pending` | nobody has decided yet, the change moved since the last verdict, a person must approve too, or the pull request is a draft |
+| `pending` | nobody has decided yet, the change moved since the last verdict, a person must approve too (also after a person asked for changes and the author pushed), or the pull request is a draft |
 | `failure` | the reviewer or a person asked for changes, or a change request is open |
 | `success` | the change is approved at exactly these commits and base branches |
 

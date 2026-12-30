@@ -383,7 +383,9 @@ lode project set settings <id> review_agent=<actor> review_gate=advisory
 
 An approval counts for the exact commits and base branches it was given for. A
 change to a migration, sign-in code, deploy files or the gate itself needs a
-person too. A person decides on the web page or with a `lode login` token.
+person too. So does a change after a person asked for changes: a push does not end
+that, and neither does closing the pull request and opening it again. A person
+decides on the web page or with a `lode login` token.
 `docs/github-advanced-setup.md` covers the App permissions and how to make the
 status required, which `enforce` relies on.
 

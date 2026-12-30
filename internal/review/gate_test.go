@@ -16,6 +16,7 @@ func head(repo string, n int64, sha, base string) model.ReviewHead {
 func TestGate(t *testing.T) {
 	a1 := head("o/a", 1, "a1", "main")
 	a2 := head("o/a", 1, "a2", "main")
+	a3 := head("o/a", 1, "a3", "main")
 	b1 := head("o/b", 7, "b1", "main")
 	agent := func(approved bool, heads []model.ReviewHead, needs ...string) Verdict {
 		return Verdict{Actor: "bot", Approved: approved, Heads: heads, Judged: true, NeedsPerson: needs}
@@ -62,6 +63,33 @@ func TestGate(t *testing.T) {
 		"a push after a person's yes": {Change{Pulls: []model.ReviewHead{a2}, Agents: bot, Verdicts: []Verdict{person("anna", true, a1)}}, "outdated", 0},
 		"back to an approved commit": {Change{Pulls: one, Agents: bot,
 			Verdicts: []Verdict{agent(true, one), agent(false, []model.ReviewHead{a2})}}, "approved", 0},
+		"a push after a person's no, and the agent approves": {Change{Pulls: []model.ReviewHead{a2}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), agent(true, []model.ReviewHead{a2})}}, "needs_person", 1},
+		"a push after a person's no": {Change{Pulls: []model.ReviewHead{a2}, Agents: bot,
+			Verdicts: []Verdict{agent(true, one), person("anna", false, a1)}}, "outdated", 1},
+		"another base branch after a person's no": {Change{Pulls: []model.ReviewHead{head("o/a", 1, "a1", "release")}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), agent(true, []model.ReviewHead{head("o/a", 1, "a1", "release")})}}, "needs_person", 1},
+		"the person approves after the push": {Change{Pulls: []model.ReviewHead{a2}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("anna", true, a2)}}, "approved", 0},
+		"another person approves after the push": {Change{Pulls: []model.ReviewHead{a2}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("ben", true, a2)}}, "approved", 0},
+		"a person approved between the no and the next push": {Change{Pulls: []model.ReviewHead{a3}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("ben", true, a2), agent(true, []model.ReviewHead{a3})}}, "approved", 0},
+		"another person approved what the first rejected": {Change{Pulls: []model.ReviewHead{a2}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("ben", true, a1), agent(true, []model.ReviewHead{a2})}}, "needs_person", 1},
+		"two people asked, one approved": {Change{Pulls: []model.ReviewHead{a3}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("ben", false, a2), person("ben", true, a3),
+				person("anna", false, a1), agent(true, []model.ReviewHead{a3})}}, "approved", 1},
+		"a person approved only the other pull request": {Change{Pulls: []model.ReviewHead{a2, b1}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("anna", true, b1), agent(true, []model.ReviewHead{a2, b1})}}, "needs_person", 1},
+		"another person approved the same commit and one more": {Change{Pulls: []model.ReviewHead{a2, b1}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("ben", true, a1, b1), agent(true, []model.ReviewHead{a2, b1})}}, "needs_person", 1},
+		"the rejected pull request was replaced": {Change{Pulls: []model.ReviewHead{b1}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), agent(true, []model.ReviewHead{b1})}}, "needs_person", 1},
+		"the replacement was approved": {Change{Pulls: []model.ReviewHead{b1}, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("ben", true, b1), agent(true, []model.ReviewHead{b1})}}, "approved", 0},
+		"a person's no without heads": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{{Actor: "anna", Person: true}, agent(true, one)}}, "needs_person", 1},
 		"another base branch": {Change{Pulls: []model.ReviewHead{head("o/a", 1, "a1", "release")}, Agents: bot,
 			Verdicts: []Verdict{agent(true, one)}}, "outdated", 0},
 		"base branch unknown": {Change{Pulls: []model.ReviewHead{head("o/a", 1, "a1", "")}, Agents: bot,
@@ -112,6 +140,22 @@ func TestGate(t *testing.T) {
 				t.Errorf("gate = %+v", g)
 			}
 		})
+	}
+}
+
+func TestGateSummary(t *testing.T) {
+	h := []model.ReviewHead{head("o/a", 1, "a1", "main")}
+	was := []model.ReviewHead{head("o/a", 1, "a0", "main")}
+	for want, c := range map[string]Change{
+		"1 change request is open":                              {OpenRequests: 1},
+		"3 change requests are open, see review 4 and review 9": {OpenRequests: 3, OpenIn: []int64{4, 9}},
+		"Approved by bot. A person must approve too: anna asked for changes earlier": {Verdicts: []Verdict{
+			{Actor: "anna", Person: true, Heads: was}, {Actor: "bot", Approved: true, Judged: true, Heads: h}}},
+	} {
+		c.Pulls, c.Agents = h, []string{"bot"}
+		if got := c.Gate().Summary; got != want {
+			t.Errorf("summary = %q, want %q", got, want)
+		}
 	}
 }
 

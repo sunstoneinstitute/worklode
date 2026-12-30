@@ -81,9 +81,6 @@ type GateChange struct {
 	Open     []GatePull
 	Review   *model.Review // the row alone; nil when no review is open
 	fallback string        // the mode of a change with no open pull request
-	// holding are the open reviews of one of its pull requests, from before
-	// Worklode knew the task, with an open change request.
-	holding []int64
 }
 
 // Subject names the change for a person.
@@ -225,76 +222,111 @@ func roundHeads(alias string) string {
 
 // loadVerdicts fills in the verdicts and the open change requests of each
 // change's review. A pull request can have a review of its own from before
-// Worklode knew its task; what that asks for still holds the change.
+// Worklode knew its task; what that asks for still holds the change. What a person
+// decided or asked for on a pull request goes with it, whichever review they did it
+// in, closed or not: a new task or a new review does not lose it. The reviewer agent
+// reads the change again there.
 func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) error {
 	byReview := map[int64]*GateChange{}
-	byPR := map[prKey][]*GateChange{}
+	byPR := map[string][]*GateChange{}
+	keys := []string{}
 	for _, c := range changes {
 		if c.Review != nil {
 			byReview[c.Review.ID] = c
 		}
 		for _, p := range c.Open {
-			byPR[p.key()] = append(byPR[p.key()], c)
+			key := p.key().String()
+			byPR[key] = append(byPR[key], c)
+			keys = append(keys, key)
 		}
 	}
 	ids := slices.Collect(maps.Keys(byReview))
 	rows, err := db.QueryContext(ctx,
 		`SELECT r.review_id, r.actor_id, r.verdict = 'approved', r.person, r.needs_person IS NOT NULL,
 		        coalesce(r.needs_person, '{}')::text, `+roundHeads("r")+`
-		   FROM review_rounds r WHERE r.review_id = ANY($1) ORDER BY r.review_id, r.round`, ids)
+		   FROM review_rounds r
+		  WHERE r.review_id = ANY($1) OR (r.person AND (r.review_id, r.round) IN (
+		          SELECT h.review_id, h.round FROM review_round_heads h WHERE h.repo || '#' || h.pr_number = ANY($2)))
+		  ORDER BY r.submitted_at, r.review_id, r.round`, ids, keys)
 	if err != nil {
 		return fmt.Errorf("read verdicts: %w", err)
 	}
-	verdicts, err := groupRows(rows, "read verdicts", func(r rowScanner) (int64, review.Verdict, error) {
+	if _, err := collectRows(rows, "read verdicts", func(r rowScanner) (struct{}, error) {
 		var id int64
 		var v review.Verdict
 		var needs string
 		var heads []byte
 		if err := r.Scan(&id, &v.Actor, &v.Approved, &v.Person, &v.Judged, &needs, &heads); err != nil {
-			return id, v, err
+			return struct{}{}, err
 		}
 		var err error
 		if v.NeedsPerson, err = scanTextArray(needs); err != nil {
-			return id, v, err
-		}
-		return id, v, json.Unmarshal(heads, &v.Heads)
-	})
-	if err != nil {
-		return err
-	}
-	rows, err = db.QueryContext(ctx,
-		`SELECT t.review_id, coalesce(r.pr_repo, ''), coalesce(r.pr_number, 0), count(*)
-		   FROM review_threads t JOIN reviews r ON r.id = t.review_id AND r.state <> 'closed' AND r.subject = 'change'
-		  WHERE t.status = 'open' AND t.intent = 'change_request' AND (r.id = ANY($1) OR r.pr_number IS NOT NULL)
-		  GROUP BY t.review_id, r.pr_repo, r.pr_number`, ids)
-	if err != nil {
-		return fmt.Errorf("count open change requests: %w", err)
-	}
-	if _, err := collectRows(rows, "count open change requests", func(r rowScanner) (struct{}, error) {
-		var id int64
-		var k prKey
-		var n int
-		if err := r.Scan(&id, &k.repo, &k.number, &n); err != nil {
 			return struct{}{}, err
 		}
-		own := byReview[id]
-		if own != nil {
-			own.OpenRequests += n
+		if err := json.Unmarshal(heads, &v.Heads); err != nil {
+			return struct{}{}, err
 		}
-		for _, c := range byPR[k] {
-			if c != own {
-				c.OpenRequests += n
-				c.holding = append(c.holding, id)
+		about := map[*GateChange]bool{}
+		if own := byReview[id]; own != nil {
+			about[own] = true
+		}
+		if v.Person {
+			for _, h := range v.Heads {
+				for _, c := range byPR[prKey{h.Repo, h.Number}.String()] {
+					about[c] = true
+				}
 			}
+		}
+		for c := range about {
+			c.Verdicts = append(c.Verdicts, v)
 		}
 		return struct{}{}, nil
 	}); err != nil {
 		return err
 	}
-	for id, c := range byReview {
-		c.Verdicts = verdicts[id]
+	// An anchor names its repository with or without the owner.
+	rows, err = db.QueryContext(ctx,
+		`SELECT t.review_id,
+		        CASE WHEN r.state <> 'closed' OR a.kind = 'human' THEN coalesce(r.pr_repo || '#' || r.pr_number, '') ELSE '' END,
+		        CASE WHEN a.kind = 'human' THEN ARRAY(
+		          SELECT DISTINCT h.repo || '#' || h.pr_number FROM review_round_heads h
+		           WHERE h.review_id = r.id AND t.repo IN (h.repo, split_part(h.repo, '/', 2))) ELSE '{}' END::text
+		   FROM review_threads t JOIN reviews r ON r.id = t.review_id AND r.subject = 'change' JOIN actors a ON a.id = t.author_id
+		  WHERE t.status = 'open' AND t.intent = 'change_request'
+		    AND (r.id = ANY($1) OR r.pr_repo || '#' || r.pr_number = ANY($2) OR EXISTS (
+		          SELECT 1 FROM review_round_heads h WHERE h.review_id = r.id AND h.repo || '#' || h.pr_number = ANY($2)))
+		  ORDER BY t.review_id, t.id`, ids, keys)
+	if err != nil {
+		return fmt.Errorf("read open change requests: %w", err)
 	}
-	return nil
+	_, err = collectRows(rows, "read open change requests", func(r rowScanner) (struct{}, error) {
+		var id int64
+		var subject, named string
+		if err := r.Scan(&id, &subject, &named); err != nil {
+			return struct{}{}, err
+		}
+		prs, err := scanTextArray(named)
+		if err != nil {
+			return struct{}{}, err
+		}
+		own, holds := byReview[id], map[*GateChange]bool{}
+		if own != nil {
+			holds[own] = true
+		}
+		for _, key := range append(prs, subject) {
+			for _, c := range byPR[key] {
+				holds[c] = true
+			}
+		}
+		for c := range holds {
+			c.OpenRequests++
+			if c != own && !slices.Contains(c.OpenIn, id) {
+				c.OpenIn = append(c.OpenIn, id)
+			}
+		}
+		return struct{}{}, nil
+	})
+	return err
 }
 
 // fillGates sets the pulls and the gate of every open change review in reviews,
@@ -543,7 +575,7 @@ func gateReviewWork(ctx context.Context, db rowsQueryer) ([]GateWork, error) {
 	for _, c := range changes {
 		for _, r := range left[c] {
 			// With an open review of the task, one that holds the change stays.
-			if c.Review == nil || !slices.Contains(c.holding, r.ID) {
+			if c.Review == nil || !slices.Contains(c.OpenIn, r.ID) {
 				out = append(out, GateWork{Adopt: r})
 			}
 		}
@@ -596,8 +628,9 @@ func (c *GateChange) behind() bool {
 
 // OpenGateReview opens a review of a change nobody opened one for. It asks nobody
 // for a review and moves no task: the reviewer agent finds it in its waiting list,
-// and whoever opens a review of the task later takes this one over. ErrReviewOpen
-// when somebody was faster.
+// and whoever opens a review of the task later takes this one over. A change that
+// was closed and is open again goes on in the review it had, with the verdicts and
+// the requests in it. ErrReviewOpen when somebody was faster.
 func OpenGateReview(tx *sql.Tx, now time.Time, c *GateChange, eventID int64) error {
 	// Task before review, the order lockReviewTask states.
 	if _, err := tx.Exec(`SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE`, c.Task); err != nil {
@@ -605,11 +638,28 @@ func OpenGateReview(tx *sql.Tx, now time.Time, c *GateChange, eventID int64) err
 	}
 	ts := now.UTC().Truncate(time.Second)
 	var id int64
+	// A task goes on to other changes. Its last review was of this one when it has
+	// a verdict on a pull request that is open.
 	err := tx.QueryRow(
-		`INSERT INTO reviews (task_id, pr_repo, pr_number, subject, state, base_ref, round, opened_by, opened_at)
-		 VALUES ($1, $2, $3, 'change', 'open', $4, 0, $5, $6) ON CONFLICT DO NOTHING RETURNING id`,
-		nullText(c.Task), nullText(c.PR.Repo), nullID(c.PR.Number), c.newest(), GateActorID, ts).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
+		`UPDATE reviews SET state = 'open', closed_at = NULL WHERE id = (
+		   SELECT r.id FROM reviews r
+		    WHERE r.subject = 'change' AND r.state = 'closed'
+		      AND ((r.pr_repo = $2 AND r.pr_number = $3) OR (r.task_id = $1 AND EXISTS (
+		             SELECT 1 FROM review_round_heads h
+		               JOIN github_pull_requests pr ON pr.repo = h.repo AND pr.number = h.pr_number
+		              WHERE h.review_id = r.id AND pr.task_id = $1 AND pr.state = 'open')))
+		    ORDER BY r.id DESC LIMIT 1)
+		 RETURNING id`, nullText(c.Task), nullText(c.PR.Repo), nullID(c.PR.Number)).Scan(&id)
+	switch {
+	case err == nil:
+		err = RefreshGateReview(tx, id)
+	case errors.Is(err, sql.ErrNoRows):
+		err = tx.QueryRow(
+			`INSERT INTO reviews (task_id, pr_repo, pr_number, subject, state, base_ref, round, opened_by, opened_at)
+			 VALUES ($1, $2, $3, 'change', 'open', $4, 0, $5, $6) ON CONFLICT DO NOTHING RETURNING id`,
+			nullText(c.Task), nullText(c.PR.Repo), nullID(c.PR.Number), c.newest(), GateActorID, ts).Scan(&id)
+	}
+	if errors.Is(err, sql.ErrNoRows) || isUniqueViolationOn(err, "reviews_open_task") || isUniqueViolationOn(err, "reviews_open_pr") {
 		return fmt.Errorf("%s: %w", c.Subject(), ErrReviewOpen)
 	}
 	if err != nil {
