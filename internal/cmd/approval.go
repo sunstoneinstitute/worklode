@@ -173,15 +173,19 @@ func newApprovalListCmd() *cobra.Command {
 // newApprovalDecideCmd records a verdict on one approval (WL-REQ-1608). The
 // decider is the token's actor; the server applies every store check.
 func newApprovalDecideCmd() *cobra.Command {
-	var verdict, note string
+	var verdict, note, revision string
 	cmd := &cobra.Command{
 		Use:         "decide <id>",
 		Annotations: remote(),
 		Short:       "Approve, request changes on, or reject an approval",
 		Long: "Approve, request changes on, or reject an approval (WL-REQ-1608).\n\n" +
 			"<id> is the approval id `lode approval list` prints. --verdict is\n" +
-			"approve, request_changes or reject. Deciding a row that needs a group\n" +
-			"requires a login within the last 24 hours: run `lode login` if refused.",
+			"approve, request_changes or reject. --revision is the version you\n" +
+			"read, and the decision is refused when another one is waiting. An\n" +
+			"editorial or deliverable sign-off needs it, and turning one down\n" +
+			"needs a --note saying why.\n\n" +
+			"Deciding a row that needs a group requires a login within the last\n" +
+			"24 hours: run `lode login` if refused.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: awaitingApprovalIDs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -194,7 +198,7 @@ func newApprovalDecideCmd() *cobra.Command {
 				return err
 			}
 			a, raw, err := c.DecideApproval(cmd.Context(), id,
-				model.DecideApprovalInput{Verdict: verdict, Note: note})
+				model.DecideApprovalInput{Verdict: verdict, Note: note, Revision: revision})
 			if err != nil {
 				return err
 			}
@@ -202,12 +206,13 @@ func newApprovalDecideCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			cli.ApprovalRender(cmd.OutOrStdout(), a)
+			cli.ApprovalDecisionRender(cmd.OutOrStdout(), a)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&verdict, "verdict", "", "approve, request_changes or reject")
-	cmd.Flags().StringVar(&note, "note", "", "optional note recorded with the decision")
+	cmd.Flags().StringVar(&note, "note", "", "the reason, recorded with the decision")
+	cmd.Flags().StringVar(&revision, "revision", "", "the version you read, as the approval names it")
 	_ = cmd.MarkFlagRequired("verdict")
 	_ = cmd.RegisterFlagCompletionFunc("verdict", func(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 		return staticCompletions([]string{"approve", "request_changes", "reject"}, toComplete)

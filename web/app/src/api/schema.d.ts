@@ -111,7 +111,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the approvals in one state, by default the awaiting queue */
+        /** List approvals by state, project and entity, by default the awaiting queue */
         get: {
             parameters: {
                 query?: {
@@ -279,6 +279,24 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Approval"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -747,6 +765,15 @@ export interface paths {
                         "application/json": components["schemas"]["Deliverable"];
                     };
                 };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Any non-2xx answer */
                 default: {
                     headers: {
@@ -827,6 +854,33 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["DeliverableVersion"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -10576,6 +10630,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: null | string;
+            decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;
@@ -10626,6 +10681,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: null | string;
+            decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;
@@ -11017,6 +11073,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: null | string;
+            decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;

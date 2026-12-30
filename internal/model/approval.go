@@ -157,9 +157,8 @@ type DecideApprovalInput struct {
 	Verdict string `json:"verdict"`
 	Note    string `json:"note,omitempty"`
 	// Revision is the exact version the approver saw: the row's
-	// subject_revision as they read it. Required on an editorial or
-	// deliverable sign-off, and refused with 409 when the entity has moved
-	// on since.
+	// subject_revision as they read it. Refused with 409 when the entity has
+	// moved on since. An editorial or deliverable sign-off requires it.
 	Revision string `json:"revision,omitempty"`
 }
 

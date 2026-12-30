@@ -586,7 +586,8 @@ type DecideInput struct {
 // DecideApproval records a decision on an open approval, composing the pure
 // rules in approval_rules.go with ResolveApproval. It enforces, in order:
 // the row exists (ErrNotFound); it is open — awaiting or changes_requested
-// (ErrApprovalResolved); it names a subject_revision (ErrNoRevision); the
+// (ErrApprovalResolved); it names a subject_revision (ErrNoRevision), the one
+// the decider read when they say (ErrStaleRevision); the
 // decider holds the group required_role names (ErrNotQualified); and the
 // decider did not author the thing under review (ErrSelfApproval). Then it
 // resolves the row.
@@ -635,6 +636,8 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 		if err := checkGovernedDecision(tx, governed, a, in); err != nil {
 			return nil, err
 		}
+	} else if in.Revision != "" && in.Revision != a.SubjectRevision {
+		return nil, ErrStaleRevision
 	}
 	if !QualifiedForRole(a.RequiredRole, in.Groups) {
 		return nil, ErrNotQualified
