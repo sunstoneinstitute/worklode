@@ -73,9 +73,12 @@ type Repo interface {
 	// ErrWorkflowChange when no machine may push it.
 	Push(ctx context.Context, branch string) (sha string, err error)
 	// PushSaved keeps unfinished work on GitHub under another name, and
-	// returns that name for the report. Like Push, it refuses work with a
-	// change of a workflow in it.
+	// returns that name for the report. A newer copy replaces the one of the
+	// same attempt, and no other. Like Push, it refuses work with a change of a
+	// workflow in it.
 	PushSaved(ctx context.Context, branch string) (name string, err error)
+	// DropSaved removes that copy, once everything in it is on the branch.
+	DropSaved(ctx context.Context, branch string) error
 	// Pack writes everything kept of branch to base+".bundle", for git fetch,
 	// and to base+".patch", for reading: work that must not reach GitHub, or
 	// cannot. It replaces both files whole.
@@ -106,6 +109,15 @@ type Saved struct {
 	Snapshot string // commit holding the uncommitted files; empty when clean
 	Changed  bool   // whether the branch differs from the default branch
 	Other    int    // commits kept beside the branch, from OtherRefs or a rebase it was in
+}
+
+// Beginner is implemented by a Repo that may still hold work of an earlier
+// attempt at a task. The runner calls it before it prepares the first workspace
+// of a new one. The Repo then puts its own work on the task aside when the
+// branch on GitHub is gone, or is not where the runner left it, and never
+// touches an earlier attempt's copy on GitHub again.
+type Beginner interface {
+	Begin(ctx context.Context, branch string) error
 }
 
 // Trailers is implemented by a Repo that ends every commit an agent made with
@@ -205,9 +217,12 @@ type Meter interface {
 // Usage is one launch's money.
 type Usage struct {
 	SpentMicros int64
-	LastCallAt  time.Time
-	OutOfMoney  bool // a call was refused because it did not fit
-	Down        bool // the provider has not answered lately
+	// ConfirmedMicros is the part of it that the provider has reported, without
+	// any worst case. It is never above what was really spent.
+	ConfirmedMicros int64
+	LastCallAt      time.Time
+	OutOfMoney      bool // a call was refused because it did not fit
+	Down            bool // the provider has not answered lately
 	// Stopped says why the meter refuses every further call of this launch: it
 	// saw a cost that it could not count. Empty as long as all is well.
 	Stopped string
@@ -231,6 +246,10 @@ var ErrWorkflowChange = errorString("the change touches .github/workflows")
 // ErrFenced means another runner drives the run. The caller has nothing left
 // to do but exit.
 var ErrFenced = errorString("another runner drives this run")
+
+// ErrOpenServer means the server takes requests without a token. An agent could
+// drop the token of its task there and be allowed more, so no run is driven.
+var ErrOpenServer = errorString("the server answers without a token (LODE_WEB_OPEN), and an agent could then do more than its task allows")
 
 // RefusedError is an answer that repeating the call will not change: the other
 // side understood it and said no. Anything else is worth another try.

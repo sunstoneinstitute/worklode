@@ -47,6 +47,9 @@ const (
 	// agentPollEvery is how old what is known of a pull request may get while
 	// an agent works on it.
 	agentPollEvery = 5 * time.Minute
+	// copyPatience is how long the copy of a running agent's work may take to
+	// get to GitHub. There is another one in a few minutes.
+	copyPatience = 2 * time.Minute
 )
 
 // Config is everything a Runner needs. Nothing in it is optional unless it
@@ -137,9 +140,8 @@ type Runner struct {
 	deploys  map[int64]*deploy
 	diffs    map[int64]*diffOf
 	main     mainFailures
-	asked    run.Facts          // what the rules were last asked with
-	opened   map[int64]bool     // the agents this process's meter serves
-	reported map[int64]reported // by agent
+	asked    run.Facts      // what the rules were last asked with
+	opened   map[int64]bool // the agents this process's meter serves
 	troubles map[string]*trouble
 	busy     map[int64]context.CancelFunc
 	said     map[string]string
@@ -170,11 +172,6 @@ type diffOf struct {
 type mainFailures struct {
 	checks []run.Check
 	at     time.Time
-}
-
-type reported struct {
-	spent int64
-	at    time.Time
 }
 
 // trouble counts one thing going wrong again and again.
@@ -242,7 +239,7 @@ func New(cfg Config) (*Runner, error) {
 		health: map[run.Service]*health{
 			run.ServiceGitHub: {}, run.ServiceWorklode: {}, run.ServiceModel: {},
 		},
-		polls: map[int64]*poll{}, deploys: map[int64]*deploy{}, diffs: map[int64]*diffOf{}, reported: map[int64]reported{},
+		polls: map[int64]*poll{}, deploys: map[int64]*deploy{}, diffs: map[int64]*diffOf{},
 		troubles: map[string]*trouble{}, busy: map[int64]context.CancelFunc{}, said: map[string]string{}, opened: map[int64]bool{},
 	}
 	r.starts, r.stopStarts = context.WithCancel(context.Background())
@@ -360,6 +357,8 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	switch err := r.beat(ctx); {
 	case errors.Is(err, ErrFenced):
 		return false, r.leave(ctx)
+	case errors.Is(err, ErrOpenServer):
+		return false, err
 	case refused(err):
 		if cur := r.current(); cur.State == model.RunEnded && len(openAttempts(cur)) == 0 {
 			return true, nil
@@ -445,7 +444,7 @@ func (r *Runner) drained(w *view) bool {
 // process has not done so yet.
 func (r *Runner) beat(ctx context.Context) error {
 	epoch := r.epochNow()
-	got, err := r.cfg.Server.RunnerBeat(ctx, r.cfg.RunID, model.RunnerInput{Runner: r.st.name, Epoch: epoch})
+	got, err := r.cfg.Server.RunnerBeat(ctx, r.cfg.RunID, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: r.confirmed()})
 	if err != nil {
 		return r.serverError(ctx, "report to the server", err)
 	}
@@ -465,6 +464,27 @@ func (r *Runner) beat(ctx context.Context) error {
 		r.say("", fmt.Sprintf("This runner (%s) drives run %d now.", r.st.name, r.cfg.RunID))
 	}
 	return nil
+}
+
+// confirmed is what the agents have spent for certain. Should this machine
+// never come back, it is all the server will ever know of their cost.
+func (r *Runner) confirmed() []model.AgentSpend {
+	var ids []int64
+	r.st.read(func(s *state) {
+		for id, l := range s.Launches {
+			if l.Metered {
+				ids = append(ids, id)
+			}
+		}
+	})
+	slices.Sort(ids)
+	var out []model.AgentSpend
+	for _, id := range ids {
+		if n := r.cfg.Meter.Usage(id).ConfirmedMicros; n > 0 {
+			out = append(out, model.AgentSpend{Agent: id, ConfirmedMicros: n})
+		}
+	}
+	return out
 }
 
 // keepAlive beats when the last beat is a while ago, between two tasks of a

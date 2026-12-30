@@ -78,8 +78,10 @@ type launch struct {
 	TriedAt   time.Time `json:"tried_at,omitzero"`
 	LiveTries int       `json:"live_tries,omitempty"`
 	LiveAt    time.Time `json:"live_at,omitzero"`
-	// Final is the spend the meter gave when it was closed.
-	Final *int64 `json:"final,omitempty"`
+	// Final is the spend the meter gave when it was closed. Unknown is set when
+	// it gave none, and Final is only what is certain.
+	Final   *int64 `json:"final,omitempty"`
+	Unknown bool   `json:"unknown,omitempty"`
 	// SavedDead is set once the work of the dead sandbox is kept, so nothing
 	// is left to take out of it.
 	SavedDead bool `json:"saved_dead,omitempty"`
@@ -121,6 +123,9 @@ type attemptState struct {
 	Place   string   `json:"place,omitempty"`
 	PlaceOf string   `json:"place_of,omitempty"`
 	Held    []string `json:"held,omitempty"`
+	// Dropped is set when Place is needed no more, and the server may not have
+	// been told yet.
+	Dropped bool `json:"dropped,omitempty"`
 	// Lost is set while the newest work of the last agent is only in one of
 	// those files: what was saved before is then a part of the change.
 	Lost *lost `json:"lost,omitempty"`

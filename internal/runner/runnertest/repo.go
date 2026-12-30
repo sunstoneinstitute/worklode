@@ -189,6 +189,25 @@ func (r *Remote) length() int {
 	return len(r.main)
 }
 
+const uncommitted = "Uncommitted work"
+
+// left is what a runner on another machine left of a branch.
+func (r *Remote) left(branch string) Work {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w, ok := r.branches[runner.SavedPrefix+branch]
+	if !ok {
+		if w, ok = r.branches[branch]; !ok {
+			return Work{Base: len(r.main)}
+		}
+	}
+	w = clone(w)
+	if n := len(w.Commits) - 1; n >= 0 && w.Commits[n].Msg == uncommitted {
+		w.Loose, w.Commits = w.Commits[n].Files, w.Commits[:n]
+	}
+	return w
+}
+
 // Head is for Origin.
 func (r *Remote) Head(branch string) string {
 	r.mu.Lock()
@@ -249,14 +268,14 @@ type Repo struct {
 	mu     sync.Mutex
 	work   map[string]Work
 	pushed map[string]string
-	kept   []string
+	copied map[string]string // by the branch it is a copy of
 }
 
 var _ runner.Repo = (*Repo)(nil)
 
 // NewRepo returns an empty repository of the runner's own.
 func NewRepo(calls *Calls, remote *Remote) *Repo {
-	return &Repo{Calls: calls, Remote: remote, work: map[string]Work{}, pushed: map[string]string{}}
+	return &Repo{Calls: calls, Remote: remote, work: map[string]Work{}, pushed: map[string]string{}, copied: map[string]string{}}
 }
 
 func (r *Repo) do(name string, fn func() error) error {
@@ -272,7 +291,9 @@ func (r *Repo) Prepare(_ context.Context, dir, branch string) error {
 	return r.do("repo.Prepare", func() error {
 		w, ok := r.work[branch]
 		if !ok {
-			w = Work{Base: r.Remote.length()}
+			if w = r.Remote.left(branch); len(w.Commits)+len(w.Loose) > 0 {
+				r.work[branch], r.pushed[branch] = w, r.Remote.Head(branch)
+			}
 		}
 		b, err := json.Marshal(w)
 		if err != nil {
@@ -341,21 +362,35 @@ func (r *Repo) PushSaved(_ context.Context, branch string) (name string, err err
 	err = r.do("repo.PushSaved", func() error {
 		w := clone(r.work[branch])
 		if len(w.Loose) > 0 {
-			w.Commits = append(w.Commits, Commit{Msg: "Uncommitted work", Files: w.Loose})
+			w.Commits = append(w.Commits, Commit{Msg: uncommitted, Files: w.Loose})
 			w.Loose = nil
 		}
 		if workflows(w) {
 			return runner.ErrWorkflowChange
 		}
 		name = runner.SavedPrefix + branch
-		if r.Remote.Head(name) != w.sha() {
+		if there := r.Remote.Head(name); there != w.sha() {
 			r.Remote.mu.Lock()
 			r.Remote.put(name, w)
 			r.Remote.mu.Unlock()
 		}
+		r.copied[branch] = w.sha()
 		return nil
 	})
 	return name, err
+}
+
+// DropSaved is for runner.Repo.
+func (r *Repo) DropSaved(_ context.Context, branch string) error {
+	return r.do("repo.DropSaved", func() error {
+		if name := runner.SavedPrefix + branch; r.copied[branch] != "" && r.Remote.Head(name) == r.copied[branch] {
+			r.Remote.mu.Lock()
+			delete(r.Remote.branches, name)
+			r.Remote.mu.Unlock()
+		}
+		delete(r.copied, branch)
+		return nil
+	})
 }
 
 // Pack is for runner.Repo.

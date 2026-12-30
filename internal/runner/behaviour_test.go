@@ -577,13 +577,13 @@ func TestFullHostHoldsUpAStart(t *testing.T) {
 // TestGitHubAwayAtTheEnd stops a run while GitHub cannot take its work.
 func TestGitHubAwayAtTheEnd(t *testing.T) {
 	n := one(t, nil, nil)
-	n.minutes(7)
 	n.calls.Fault = func(_ int, name string) runnertest.Fault {
 		if strings.HasPrefix(name, "github.") || name == "repo.PushSaved" {
 			return runnertest.Fail
 		}
 		return runnertest.None
 	}
+	n.minutes(7)
 	n.server.Stop()
 	n.play2()
 	a := n.attempt("WL-1")

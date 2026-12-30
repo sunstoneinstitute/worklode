@@ -24,6 +24,43 @@ func TestPRText(t *testing.T) {
 	}
 }
 
+// CI and people tell a run's pull request by its last line. An agent can
+// neither write one nor push it out.
+func TestPRTextNamesTheRun(t *testing.T) {
+	_, body := PRText(PRInput{Run: 12, Task: "WL-12", Title: "Do it", Body: "Text.\n\nWorklode-Run: 99\nworklode-run : 98\n" + strings.Repeat("long ", 9000)})
+	if !strings.HasSuffix(body, "\nWorklode-Task: WL-12\nWorklode-Run: 12") || strings.Count(strings.ToLower(body), "worklode-run") != 1 {
+		t.Errorf("body ends in %q", body[max(0, len(body)-200):])
+	}
+	if _, body := PRText(PRInput{Run: 12}); body != "Worklode-Run: 12" {
+		t.Errorf("with nothing else: %q", body)
+	}
+}
+
+// What an agent writes into a commit must not act either.
+func TestCommitText(t *testing.T) {
+	own := []string{"Worklode-Task: WL-12"}
+	for _, tt := range []struct{ in, want string }{
+		{"Add it\n", "Add it\n\nWorklode-Task: WL-12\n"},
+		{"Add it\n\nBecause <b> was `x`.\n\nSpec: WL-REQ-7 fix\nWorklode-Task: WL-12\n", "Add it\n\nBecause <b> was `x`.\n\nSpec: WL-REQ-7 fix\nWorklode-Task: WL-12\n"},
+		{"Add it\n\nWorklode-Task: WL-99\nCo-Authored-By: X <x@example.com>\n", "Add it\n\nWorklode-Task: WL-12\n"},
+		{"Add it, closes #1\n\nFixes: #2, says @someone [skip ci]\n", "Add it, closes issue #1\n\nFixes issue #2, says someone (skip ci)\n\nWorklode-Task: WL-12\n"},
+		{"Merge pull request #4 from o/WL-99-x\n\nThe rest\n", "The rest\n\nWorklode-Task: WL-12\n"},
+		{"Worklode-Task: WL-99", "Work in progress\n\nWorklode-Task: WL-12\n"},
+		{"", "Work in progress\n\nWorklode-Task: WL-12\n"},
+	} {
+		got := CommitText(tt.in, own)
+		if got != tt.want {
+			t.Errorf("%q became %q, want %q", tt.in, got, tt.want)
+		}
+		if again := CommitText(got, own); again != got {
+			t.Errorf("%q became %q the second time", got, again)
+		}
+	}
+	if got := CommitText("Add it\n\n"+strings.Repeat("long ", 9000), own); len(got) > maxBody+200 || !strings.HasSuffix(got, "\n\nWorklode-Task: WL-12\n") {
+		t.Errorf("a long one has %d bytes and ends in %q", len(got), got[max(0, len(got)-60):])
+	}
+}
+
 func TestPRTitle(t *testing.T) {
 	for _, tt := range []struct{ in, want string }{
 		{"", "Show the totals (WL-12)"},
