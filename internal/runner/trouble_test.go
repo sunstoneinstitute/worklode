@@ -437,7 +437,7 @@ func TestMachineGoneForGood(t *testing.T) {
 	n.minutes(12)
 	branch := "worklode/saved/" + runnertest.Branch("WL-1")
 	a := n.attempt("WL-1")
-	if got := n.remote.Files(branch); got["early.txt"] != "early" || a.SavedAt != "branch "+branch {
+	if got := n.remote.Files(branch); got["early.txt"] != "early" || !strings.HasPrefix(a.SavedAt, "branch "+branch+", and what its agent did after that in the workspace of agent ") {
 		t.Fatalf("%s holds %v, and the server names %q\n%s", branch, got, a.SavedAt, n.story())
 	}
 	if a.HeadSHA != "" || n.remote.Head(a.Branch) != "" {
@@ -537,6 +537,49 @@ func TestLaterWordOnTheSameCommit(t *testing.T) {
 		n.play()
 		if a := n.attempt("WL-1"); a.State != want || strings.Contains(a.Note, "No record") || !strings.Contains(a.Note, note) {
 			t.Errorf("after the note %q it came to\n%s\n%s", note, n.story(), a.Note)
+		}
+	}
+}
+
+// slowQueue is a GitHub that goes on showing how a pull request left the merge
+// queue for a while after it was queued again.
+type slowQueue struct {
+	runner.GitHub
+	left   time.Time
+	behind func() bool
+}
+
+func (q slowQueue) PullRequest(ctx context.Context, branch string) (*run.PullRequest, error) {
+	pr, err := q.GitHub.PullRequest(ctx, branch)
+	if pr != nil && pr.Open && q.behind() {
+		pr.Queued, pr.Dequeued, pr.TakenOut, pr.LeftQueueAt = false, true, true, q.left
+	}
+	return pr, err
+}
+
+// TestTakenOutOfTheQueueBefore leaves a task to a person only when somebody took
+// its pull request out after the runner had put it in.
+func TestTakenOutOfTheQueueBefore(t *testing.T) {
+	for name, tc := range map[string]struct {
+		left time.Duration // since the run began
+		want model.ParkReason
+	}{
+		"in an earlier night": {-time.Hour, ""},
+		"after we queued it":  {3 * time.Hour, model.ParkTaken},
+	} {
+		n := one(t, nil, good)
+		n.hub.Queue = true
+		from := n.clock.Now()
+		merging := func() bool { return n.attempt("WL-1").State == model.AttemptMerging }
+		n.cfg.GitHub = slowQueue{n.hub, from.Add(tc.left), func() bool { return tc.left < 0 || merging() }}
+		var asked bool
+		n.hub.Calls.Fault = func(_ int, name string) runnertest.Fault {
+			asked = asked || name == "github.Merge"
+			return runnertest.None
+		}
+		n.play()
+		if a := n.attempt("WL-1"); !asked || a.ParkReason != tc.want {
+			t.Errorf("%s: it came to\n%s", name, n.story())
 		}
 	}
 }

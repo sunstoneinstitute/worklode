@@ -54,6 +54,8 @@ type state struct {
 	Attempts map[int64]*attemptState `json:"attempts,omitempty"`
 	// Outages is what the rules remember of failures that were repeated.
 	Outages map[string]run.Outage `json:"outages,omitempty"`
+	// Full is when the disk of this machine had no room for a sandbox.
+	Full *span `json:"full,omitempty"`
 }
 
 // launch is an agent the server has paid for, until its sandbox is removed.
@@ -110,8 +112,10 @@ type attemptState struct {
 	// Conflict is the commit that did not rebase without help.
 	Conflict string `json:"conflict,omitempty"`
 	// QueuedHead is the commit the runner last asked GitHub to merge.
-	QueuedHead string `json:"queued_head,omitempty"`
-	Rerun      *rerun `json:"rerun,omitempty"`
+	// LeftQueueAt is when the pull request had left the merge queue before that.
+	QueuedHead  string    `json:"queued_head,omitempty"`
+	LeftQueueAt time.Time `json:"left_queue_at,omitzero"`
+	Rerun       *rerun    `json:"rerun,omitempty"`
 	// Review is why ReviewedSHA needs a person's review.
 	Review      string `json:"review,omitempty"`
 	ReviewedSHA string `json:"reviewed_sha,omitempty"`
@@ -126,6 +130,8 @@ type attemptState struct {
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`
+	// NoRoom is set while an agent on it waits for room on the disk.
+	NoRoom bool `json:"no_room,omitempty"`
 	// Lost is set while the newest work of the last agent is only in one of
 	// those files: what was saved before is then a part of the change.
 	Lost *lost `json:"lost,omitempty"`
@@ -143,6 +149,12 @@ func (l *lost) say() string {
 		return ""
 	}
 	return fmt.Sprintf("The last work of its agent could not be taken over (%s). It is kept in %s.", l.Why, l.Place)
+}
+
+// span is the first and the last time something was seen.
+type span struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
 }
 
 // launchRequest is a call to StartAgent whose answer has not been stored.

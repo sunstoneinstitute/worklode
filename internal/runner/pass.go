@@ -50,6 +50,9 @@ const (
 	// copyPatience is how long the copy of a running agent's work may take to
 	// get to GitHub. There is another one in a few minutes.
 	copyPatience = 2 * time.Minute
+	// fullFor is how long the disk counts as full after a sandbox last found no
+	// room on it.
+	fullFor = 5 * time.Minute
 )
 
 // Config is everything a Runner needs. Nothing in it is optional unless it
@@ -148,7 +151,9 @@ type Runner struct {
 	lastNext model.NoAttemptReason
 	nextAt   time.Time
 	neutral  neutral
-	turn     int // whose pull request is asked for first
+	turn     int       // whose pull request is asked for first
+	noRoom   bool      // whether the last sandbox to start found no room on the disk
+	fullAt   time.Time // and when that was
 }
 
 // poll is what GitHub last said about an attempt's pull request.

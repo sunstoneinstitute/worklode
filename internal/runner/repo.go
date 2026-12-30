@@ -881,7 +881,7 @@ func (g *GitRepo) PushSaved(ctx context.Context, branch string) (string, error) 
 			name = fmt.Sprintf("%s-%d", name, n)
 		}
 		there := heads[name]
-		if there == sha {
+		if there == sha && !copied[sha] {
 			return name, nil
 		}
 		if there != "" && !copied[there] {
@@ -898,8 +898,10 @@ func (g *GitRepo) PushSaved(ctx context.Context, branch string) (string, error) 
 		if err := g.refs(ctx, moving(copiedRef(branch), there, copyingRef(branch), sha)...); err != nil {
 			return "", err
 		}
-		if err := g.push(ctx, sha, name, there); err != nil {
-			return "", err
+		if there != sha {
+			if err := g.push(ctx, sha, name, there); err != nil {
+				return "", err
+			}
 		}
 		return name, g.refs(ctx, "update "+copiedRef(branch)+" "+sha, "delete "+copyingRef(branch))
 	}
