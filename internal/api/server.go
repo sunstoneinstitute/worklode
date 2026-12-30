@@ -1045,6 +1045,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/refs/rename", s.renameRef)
 	r.api("GET /api/v1/projects/{id}/refs/stats", s.refStats)
 	r.api("GET /api/v1/projects/{id}/terms", s.listTerms)
+	r.api("GET /api/v1/projects/{id}/terms/{slug}", s.getTerm)
 	r.api("PUT /api/v1/docs/{id}/body", s.updateDocBody)
 	r.api("POST /api/v1/docs/{id}/patch", s.patchDoc)
 	r.api("PUT /api/v1/docs/{id}/edges", s.replaceDocEdges)
