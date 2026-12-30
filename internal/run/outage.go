@@ -206,7 +206,7 @@ func (p *pass) failed(a Attempt, pr *PullRequest, bad []Check, ended time.Time) 
 			// The last agent ended after this failure and pushed nothing for
 			// it. One more run shows whether it was right.
 			return withState(a, model.AttemptWaiting, rerun(a, j, "the agent changed nothing for it: "+j.Reason))
-		case pr.Behind && !j.Own && repairs(a) == 0 && j.Check.Attempt > 1:
+		case pr.Behind && !j.Own && repairs(a) == 0 && j.Attempt > 1:
 			// It is not plainly the change's own, and main has moved. The fix
 			// may be there, and a repeat still tests the old main.
 			return p.rebase(a, "main has moved since: "+j.Reason, j.Signature)
@@ -284,12 +284,12 @@ func (p *pass) due(a Attempt, j judged) (now bool, giveUp string) {
 	old := p.since(hubNeeds, o.Since) >= outageLimit
 	switch j.Kind {
 	case VerdictInfrastructure:
-		if old || j.Check.Attempt > len(infraWaits)+6 {
+		if old || j.Attempt > len(infraWaits)+6 {
 			return false, "its checks cannot run: " + j.Reason
 		}
-		return waited >= infraWaits[min(max(j.Check.Attempt, 1), len(infraWaits))-1], ""
+		return waited >= infraWaits[min(max(j.Attempt, 1), len(infraWaits))-1], ""
 	case VerdictShared:
-		if old && (slices.Contains(o.Tasks, a.Task) || j.Check.Attempt > 1 || waited >= 2*probeEvery) {
+		if old && (slices.Contains(o.Tasks, a.Task) || j.Attempt > 1 || waited >= 2*probeEvery) {
 			return false, "its checks fail for a reason that is not its own: " + j.Reason
 		}
 		if p.passesElsewhere(a, j.Check) {

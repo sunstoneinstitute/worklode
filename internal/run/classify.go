@@ -125,7 +125,7 @@ func Classify(check Check, change Diff, seen Seen) Verdict {
 		return say(VerdictReal, "the spec gate refused the change: %s", r.what)
 	case v.Own:
 		return say(VerdictReal, "it fails in files this change touches: %s", r.what)
-	case seen.Elsewhere && !(check.Attempt > maxSharedRepeats && seen.PassesElsewhere):
+	case seen.Elsewhere && (check.Attempt <= maxSharedRepeats || !seen.PassesElsewhere):
 		return say(VerdictShared, "another change fails the same way: %s", r.what)
 	case repeated:
 		return say(VerdictReal, "it failed again on the same commit: %s", r.what)

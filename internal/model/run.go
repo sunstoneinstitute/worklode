@@ -66,6 +66,10 @@ type Run struct {
 	// Limits.BudgetMicros.
 	SpentMicros    int64 `json:"spent_micros"`
 	ReservedMicros int64 `json:"reserved_micros"`
+	// OverspentMicros is what agents reported beyond their reservations. It
+	// is zero unless the runner's meter failed. It is not in SpentMicros, and
+	// it counts against what is left to reserve.
+	OverspentMicros int64 `json:"overspent_micros,omitempty"`
 	// Runner is the process driving the run, Epoch its fencing number: a call
 	// with an older epoch is refused, so a second runner cannot act.
 	Runner       string     `json:"runner,omitempty"`

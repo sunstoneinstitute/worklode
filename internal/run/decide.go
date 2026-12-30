@@ -46,9 +46,9 @@ const (
 	// noChecks is how long a pull request may show no check at all.
 	noChecks = 10 * time.Minute
 
-	maxLost          = 5 // launches lost to an outage, per task
-	maxDequeues      = 4 // times the merge queue may throw a change out
-	followUpMicros   = 250_000
+	maxLost          = 5         // launches lost to an outage, per task
+	maxDequeues      = 4         // times the merge queue may throw a change out
+	followUpMicros   = 1_000_000 // the least the server starts a resume, repair or rebase with
 	relaunchLostWait = time.Minute
 )
 
@@ -189,7 +189,7 @@ func newPass(f Facts) *pass {
 		signed:  map[signKey]string{},
 		onMain:  map[string]map[string]bool{},
 		slots:   l.MaxAgents,
-		money:   l.BudgetMicros - f.Run.SpentMicros - f.Run.ReservedMicros,
+		money:   l.BudgetMicros - f.Run.SpentMicros - f.Run.ReservedMicros - f.Run.OverspentMicros,
 	}
 	if !l.ExpiresAt.IsZero() && !f.Now.Before(l.ExpiresAt) {
 		p.expired = true
@@ -306,10 +306,11 @@ func (p *pass) attempt(a Attempt) []Action {
 	if a.State == model.AttemptMerged || pr != nil && pr.Merged {
 		return p.merged(a)
 	}
-	if p.Down[ServiceGitHub] && !(p.over && pr == nil && a.PRNumber == 0) {
+	hasPR := pr != nil || a.PRNumber != 0
+	if p.Down[ServiceGitHub] && (hasPR || !p.over) {
 		// What is known about the pull request may be old. Only an agent that
 		// died before there was one can go on.
-		if pr == nil && a.PRNumber == 0 && (last == nil || last.Outcome != model.AgentDone) {
+		if !hasPR && (last == nil || last.Outcome != model.AgentDone) {
 			if g := p.agentEnded(a, last); len(g) > 0 && g[len(g)-1].Kind == ActLaunch {
 				return g
 			}
@@ -516,11 +517,7 @@ func (p *pass) agentEnded(a Attempt, last *model.RunAgent) []Action {
 		}
 		return p.relaunch(a, model.AgentResume, "its agent "+map[bool]string{true: "hung", false: "died"}[last.Outcome == model.AgentHung], interrupted)
 	}
-	// The rest is not the agent's fault, and costs no restart. A server that
-	// counts it as one refuses the launch.
-	if !p.paused && last.EndedAt != nil && a.Restarts >= max(1, p.Run.Limits.MaxRestarts) && p.since(agentNeeds, *last.EndedAt) >= refusedLimit && p.slots > 0 {
-		return park(a, model.ParkOutage, "Worklode starts no more agents on it")
-	}
+	// The rest is not the agent's fault, and costs no restart.
 	if last.Outcome == model.AgentBroke {
 		return p.relaunch(a, model.AgentResume, "there is money again", interrupted)
 	}
@@ -542,6 +539,12 @@ func (p *pass) relaunch(a Attempt, why model.AgentPurpose, note string, check *C
 	}
 	if p.taskMoney(a) < followUpMicros {
 		return park(a, model.ParkTaskBudget, "it used the money one task may cost, and it still needs an agent: "+note)
+	}
+	if last := lastAgent(a); why == model.AgentResume && a.Restarts >= max(1, p.Run.Limits.MaxRestarts) &&
+		last.EndedAt != nil && p.since(agentNeeds, *last.EndedAt) >= refusedLimit && !p.paused && p.slots > 0 {
+		// It has restarts left by the count here, and none by the server's,
+		// which has refused this launch on every pass.
+		return park(a, model.ParkOutage, "Worklode starts no more agents on it, and it still needs one: "+note)
 	}
 	g := launch(a, why, note)
 	g[len(g)-1].Check = check

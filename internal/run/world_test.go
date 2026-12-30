@@ -32,7 +32,8 @@ type world struct {
 	// closes is whether the server closes the run itself when its time is up,
 	// and then refuses merges.
 	closes   bool
-	alike    int // the queue fails tasks this far apart the same way
+	counts   bool // it counts every resume as a restart
+	alike    int  // the queue fails tasks this far apart the same way
 	agents   int64
 	main     int  // commits on the default branch
 	broken   bool // the default branch fails everybody's checks
@@ -83,6 +84,7 @@ func newWorld(t *testing.T, seed uint64, quiet bool) *world {
 		ExpiresAt: w.now.Add(time.Duration(3+w.rng.IntN(5)) * time.Hour), MaxRestarts: w.rng.IntN(4), MaxRepairs: w.rng.IntN(4),
 		MayMerge: w.rng.IntN(5) > 0}}
 	w.closes = w.rng.IntN(2) == 0
+	w.counts = w.rng.IntN(2) == 0
 	w.alike = 3
 	w.calm = w.now.Add(time.Duration(1+w.rng.IntN(4)) * time.Hour)
 	if quiet {
@@ -490,6 +492,13 @@ func (w *world) do(f Facts, act Action) bool {
 			if act.Check == nil || act.Check.Log == "" {
 				w.failf("%s: a repair without a check", j.Task)
 			}
+		}
+		if act.Purpose == model.AgentResume {
+			if w.counts && j.Restarts >= l.MaxRestarts {
+				w.say("     refused")
+				return false
+			}
+			j.Restarts++
 		}
 		w.startAgent(j, act.Purpose)
 	case ActPublish:
