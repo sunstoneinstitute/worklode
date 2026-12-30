@@ -42,6 +42,7 @@ func TestWarnDeprecatedTaskKind(t *testing.T) {
 // updating this list fails loudly instead of silently skipping the warning.
 var taskKindCommands = []string{
 	"lode next",
+	"lode run start",
 	"lode work next",
 	"lode task add",
 	"lode task claim",

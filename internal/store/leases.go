@@ -185,108 +185,113 @@ func (s *Store) Claim(ctx context.Context, taskID, actorID, worktree string, ttl
 	var lease *Lease
 	_, _, err = s.RecordEvent(ctx, "cli", extID, "lease.claimed", payload,
 		func(tx *sql.Tx, eventID int64) error {
-			now := s.nowFn().UTC().Truncate(time.Second)
-
-			// Lock the task row first so concurrent claims serialize here.
-			// A tombstoned task is outside the claimable universe (WL-REQ-117),
-			// so it reads as ErrNotFound rather than as some other refusal.
-			var state, kind string
-			if err := tx.QueryRow(
-				`SELECT state, kind FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, taskID,
-			).Scan(&state, &kind); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return fmt.Errorf("task %s: %w", taskID, ErrNotFound)
-				}
-				return fmt.Errorf("lock task %s: %w", taskID, err)
-			}
-			// A container has nothing to check out; decomposition work that
-			// needs a worktree is a child task (WL-REQ-97). ready ->
-			// in_progress is legal for a parent — it is the roll-up trigger —
-			// so the ready-set exclusion alone would still let a direct claim
-			// through (WL-REQ-88).
-			container, err := hasChildren(tx, taskID)
-			if err != nil {
-				return err
-			}
-			if container {
-				return fmt.Errorf("task %s has children and cannot be claimed: %w", taskID, ErrBadTransition)
-			}
-			policy, err := taskKindPolicy(kind)
-			if err != nil {
-				return err
-			}
-			if !policy.Claimable {
-				hint := ""
-				switch kind {
-				case ns.TaskKindDecision:
-					hint = "; use 'lode task assign' instead"
-				case ns.TaskKindRally:
-					hint = "; claim one of its members instead"
-				}
-				return fmt.Errorf("task %s is a %s and cannot be claimed%s: %w", taskID, kind, hint, ErrBadTransition)
-			}
-
-			if err := requireActor(tx, actorID); err != nil {
-				return err
-			}
-
-			leased, err := hasActiveLease(tx, taskID)
-			if err != nil {
-				return err
-			}
-			if leased {
-				return fmt.Errorf("task %s: %w", taskID, ErrLeased)
-			}
-
-			blocked, err := IsBlocked(tx, taskID)
-			if err != nil {
-				return err
-			}
-			if blocked {
-				return fmt.Errorf("task %s: %w", taskID, ErrBlocked)
-			}
-
-			// Task not in ready → ErrBadTransition. state came from the
-			// FOR UPDATE read above, so the transition needs no re-read.
-			if err := transitionKnown(tx, now, taskID, state, "ready", "in_progress", eventID); err != nil {
-				return err
-			}
-
-			expires := now.Add(ttl)
-			var id int64
-			if err := tx.QueryRow(
-				`INSERT INTO leases (task_id, actor_id, worktree, acquired_at, renewed_at, expires_at)
-				 VALUES ($1, $2, $3, $4, $5, $6)
-				 RETURNING id`,
-				taskID, actorID, worktree, now, now, expires,
-			).Scan(&id); err != nil {
-				// Either active-lease index (task or worktree) losing a race
-				// means the claim is refused the same way; the message says
-				// which backstop fired so the caller knows what to release.
-				if isUniqueViolationOn(err, "leases_active_worktree") {
-					return fmt.Errorf("%s already holds an active lease on worktree %s: %w", actorID, worktree, ErrLeased)
-				}
-				if isUniqueViolation(err) {
-					return fmt.Errorf("task %s: %w", taskID, ErrLeased)
-				}
-				return fmt.Errorf("insert lease on %s: %w", taskID, err)
-			}
-			lease = &Lease{
-				ID:         id,
-				TaskID:     taskID,
-				ActorID:    actorID,
-				Worktree:   worktree,
-				AcquiredAt: now,
-				RenewedAt:  now,
-				ExpiresAt:  expires,
-			}
-			return nil
+			var err error
+			lease, err = claimTx(tx, s.nowFn().UTC().Truncate(time.Second), taskID, actorID, worktree, ttl, eventID)
+			return err
 		})
 	s.metrics.claim("claim", claimOutcome(err))
 	if err != nil {
 		return nil, err
 	}
 	return lease, nil
+}
+
+// claimTx is Claim's transactional body, shared with an unattended run, which
+// claims as one step of paying for its first agent.
+func claimTx(tx *sql.Tx, now time.Time, taskID, actorID, worktree string, ttl time.Duration, eventID int64) (*Lease, error) {
+	// Lock the task row first so concurrent claims serialize here.
+	// A tombstoned task is outside the claimable universe (WL-REQ-117),
+	// so it reads as ErrNotFound rather than as some other refusal.
+	var state, kind string
+	if err := tx.QueryRow(
+		`SELECT state, kind FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, taskID,
+	).Scan(&state, &kind); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("task %s: %w", taskID, ErrNotFound)
+		}
+		return nil, fmt.Errorf("lock task %s: %w", taskID, err)
+	}
+	// A container has nothing to check out; decomposition work that
+	// needs a worktree is a child task (WL-REQ-97). ready ->
+	// in_progress is legal for a parent — it is the roll-up trigger —
+	// so the ready-set exclusion alone would still let a direct claim
+	// through (WL-REQ-88).
+	container, err := hasChildren(tx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if container {
+		return nil, fmt.Errorf("task %s has children and cannot be claimed: %w", taskID, ErrBadTransition)
+	}
+	policy, err := taskKindPolicy(kind)
+	if err != nil {
+		return nil, err
+	}
+	if !policy.Claimable {
+		hint := ""
+		switch kind {
+		case ns.TaskKindDecision:
+			hint = "; use 'lode task assign' instead"
+		case ns.TaskKindRally:
+			hint = "; claim one of its members instead"
+		}
+		return nil, fmt.Errorf("task %s is a %s and cannot be claimed%s: %w", taskID, kind, hint, ErrBadTransition)
+	}
+
+	if err := requireActor(tx, actorID); err != nil {
+		return nil, err
+	}
+
+	leased, err := hasActiveLease(tx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if leased {
+		return nil, fmt.Errorf("task %s: %w", taskID, ErrLeased)
+	}
+
+	blocked, err := IsBlocked(tx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if blocked {
+		return nil, fmt.Errorf("task %s: %w", taskID, ErrBlocked)
+	}
+
+	// Task not in ready → ErrBadTransition. state came from the
+	// FOR UPDATE read above, so the transition needs no re-read.
+	if err := transitionKnown(tx, now, taskID, state, "ready", "in_progress", eventID); err != nil {
+		return nil, err
+	}
+
+	expires := now.Add(ttl)
+	var id int64
+	if err := tx.QueryRow(
+		`INSERT INTO leases (task_id, actor_id, worktree, acquired_at, renewed_at, expires_at)
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 RETURNING id`,
+		taskID, actorID, worktree, now, now, expires,
+	).Scan(&id); err != nil {
+		// Either active-lease index (task or worktree) losing a race
+		// means the claim is refused the same way; the message says
+		// which backstop fired so the caller knows what to release.
+		if isUniqueViolationOn(err, "leases_active_worktree") {
+			return nil, fmt.Errorf("%s already holds an active lease on worktree %s: %w", actorID, worktree, ErrLeased)
+		}
+		if isUniqueViolation(err) {
+			return nil, fmt.Errorf("task %s: %w", taskID, ErrLeased)
+		}
+		return nil, fmt.Errorf("insert lease on %s: %w", taskID, err)
+	}
+	return &Lease{
+		ID:         id,
+		TaskID:     taskID,
+		ActorID:    actorID,
+		Worktree:   worktree,
+		AcquiredAt: now,
+		RenewedAt:  now,
+		ExpiresAt:  expires,
+	}, nil
 }
 
 // Renew extends the active lease on taskID held by actorID: renewed_at is
@@ -297,6 +302,10 @@ func (s *Store) Claim(ctx context.Context, taskID, actorID, worktree string, ttl
 // two cases are deliberately indistinguishable so a renewal attempt does not
 // leak who holds the task; use ActiveLease to inspect the holder. An expired
 // lease that the sweeper has not yet closed can still be renewed.
+//
+// The lease of an unattended run's open attempt is returned as it is: the
+// runner's heartbeat renews it, by lease id, because every run claims as the
+// same actor.
 func (s *Store) Renew(ctx context.Context, taskID, actorID string, ttl time.Duration) (*Lease, error) {
 	if ttl <= 0 {
 		ttl = DefaultLeaseTTL
@@ -321,6 +330,12 @@ func (s *Store) Renew(ctx context.Context, taskID, actorID string, ttl time.Dura
 			if l.ActorID != actorID {
 				return fmt.Errorf("no active lease on task %s held by %s: %w", taskID, actorID, ErrNotFound)
 			}
+			lease = l
+			if held, err := runHoldsLease(tx, l.ID); err != nil {
+				return err
+			} else if held {
+				return errRunUnchanged
+			}
 			now := s.nowFn().UTC().Truncate(time.Second)
 			expires := now.Add(ttl)
 			if _, err := tx.Exec(
@@ -342,9 +357,11 @@ func (s *Store) Renew(ctx context.Context, taskID, actorID string, ttl time.Dura
 			}
 			l.RenewedAt = now
 			l.ExpiresAt = expires
-			lease = l
 			return nil
 		})
+	if errors.Is(err, errRunUnchanged) {
+		err = nil
+	}
 	s.metrics.renew(outcome(err))
 	if err != nil {
 		return nil, err
@@ -356,7 +373,8 @@ func (s *Store) Renew(ctx context.Context, taskID, actorID string, ttl time.Dura
 // now) and, if the task is still in_progress, moves it back to ready. If the
 // task has already moved on (e.g. to in_review), only the lease is closed —
 // task state is left alone. A non-holder gets ErrNotFound, same policy as
-// Renew.
+// Renew. The lease of an unattended run's open attempt is ErrForbidden: only
+// the run ends it.
 func (s *Store) Release(ctx context.Context, taskID, actorID string) error {
 	extID, err := randomExternalID()
 	if err != nil {
@@ -388,6 +406,11 @@ func releaseLeaseTx(tx *sql.Tx, now time.Time, taskID, actorID string, eventID i
 	}
 	if l.ActorID != actorID {
 		return fmt.Errorf("no active lease on task %s held by %s: %w", taskID, actorID, ErrNotFound)
+	}
+	if held, err := runHoldsLease(tx, l.ID); err != nil {
+		return err
+	} else if held {
+		return fmt.Errorf("an unattended run holds task %s and releases it itself: %w", taskID, ErrForbidden)
 	}
 	return closeLease(tx, now, l.ID, taskID, eventID)
 }
@@ -517,6 +540,10 @@ func (s *Store) ActiveLease(ctx context.Context, taskID string) (*Lease, error) 
 // double-apply. Returns the number of leases newly expired. Callers pass
 // now explicitly (the serve loop passes s.nowFn()) so sweeps are testable
 // and comparisons are consistent within one run.
+//
+// The lease of an unattended run's open attempt is not swept here: its agent
+// may still be spending, so SweepRuns ends the attempt, its money and its
+// lease together.
 func (s *Store) ExpireLeases(ctx context.Context, now time.Time) (int, error) {
 	// Hold a session-scoped advisory lock on a pinned connection for the
 	// whole sweep. A transaction-scoped pg_try_advisory_xact_lock cannot
@@ -549,7 +576,8 @@ func (s *Store) ExpireLeases(ctx context.Context, now time.Time) (int, error) {
 	defer func() { s.metrics.expire(count) }()
 
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, task_id FROM leases WHERE released_at IS NULL AND expires_at < $1 ORDER BY id`,
+		`SELECT id, task_id FROM leases l WHERE released_at IS NULL AND expires_at < $1
+		    AND NOT `+heldByRun+` ORDER BY id`,
 		now.UTC())
 	if err != nil {
 		return 0, fmt.Errorf("find expired leases: %w", err)

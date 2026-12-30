@@ -508,7 +508,8 @@ func TestTokenCountsTotalAndAdd(t *testing.T) {
 }
 
 // Every seeded per-class rate must be the documented 1.25x / 2x / 0.1x
-// multiple of its base input rate. The failure this catches is an operator
+// multiple of its base input rate. The newest models read their cache at
+// 0.05x. The failure this catches is an operator
 // editing one class by hand and misplacing a zero.
 func TestSeededModelPricesFollowCacheMultipliers(t *testing.T) {
 	t.Parallel()
@@ -523,6 +524,9 @@ func TestSeededModelPricesFollowCacheMultipliers(t *testing.T) {
 	}
 	defer rows.Close()
 
+	halfCacheRead := map[string]bool{
+		"claude-opus-5-5": true, "claude-opus-5-6": true, "claude-sonnet-5-5": true, "claude-sonnet-5-6": true,
+	}
 	seen := 0
 	for rows.Next() {
 		var model, speed string
@@ -539,8 +543,12 @@ func TestSeededModelPricesFollowCacheMultipliers(t *testing.T) {
 		if w1h != in*2 {
 			t.Errorf("%s: cache_write_1h_micros %d is not 2x input %d", id, w1h, in)
 		}
-		if read*10 != in {
-			t.Errorf("%s: cache_read_micros %d is not 0.1x input %d", id, read, in)
+		share := int64(10)
+		if halfCacheRead[model] {
+			share = 20
+		}
+		if read*share != in {
+			t.Errorf("%s: cache_read_micros %d is not 1/%d of input %d", id, read, share, in)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -548,6 +556,62 @@ func TestSeededModelPricesFollowCacheMultipliers(t *testing.T) {
 	}
 	if seen == 0 {
 		t.Fatal("no seeded rates found in model_prices")
+	}
+}
+
+// TestCurrentModelPricesMigration: the migration files the prices of the
+// current models, leaves a price already on file alone, and its down removes
+// only the rows it wrote.
+func TestCurrentModelPricesMigration(t *testing.T) {
+	t.Parallel()
+	s := openTestStore(t)
+	ctx := t.Context()
+	price := func(model string) *ModelPrice {
+		t.Helper()
+		p, err := s.ModelPriceFor(ctx, model, SpeedStandard, time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	want := map[string][5]int64{
+		"claude-opus-5-6":   {4_000_000, 5_000_000, 8_000_000, 200_000, 20_000_000},
+		"claude-opus-5-5":   {4_000_000, 5_000_000, 8_000_000, 200_000, 20_000_000},
+		"claude-sonnet-5-6": {2_000_000, 2_500_000, 4_000_000, 100_000, 10_000_000},
+		"claude-sonnet-5-5": {2_000_000, 2_500_000, 4_000_000, 100_000, 10_000_000},
+	}
+	check := func() {
+		t.Helper()
+		for model, w := range want {
+			p := price(model)
+			if p == nil {
+				t.Errorf("%s has no price", model)
+			} else if got := [5]int64{p.InputMicros, p.CacheWrite5mMicros, p.CacheWrite1hMicros, p.CacheReadMicros, p.OutputMicros}; got != w {
+				t.Errorf("%s = %v, want %v", model, got, w)
+			}
+		}
+	}
+	check()
+
+	version := uint(migrationVersion(t, "current-model-prices.up.sql"))
+	others := intColumn(t, s, `SELECT count(*) FROM model_prices`)[0] - int64(len(want))
+	migrateTo(t, s, version-1)
+	if got := intColumn(t, s, `SELECT count(*) FROM model_prices`)[0]; got != others {
+		t.Errorf("%d prices after down, want %d", got, others)
+	}
+
+	// Somebody files one of them first, at another price.
+	mine := ModelPrice{Model: "claude-opus-5-6", Speed: SpeedStandard, EffectiveFrom: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
+		InputMicros: 1, CacheWrite5mMicros: 2, CacheWrite1hMicros: 3, CacheReadMicros: 4, OutputMicros: 5}
+	if err := s.UpsertModelPrice(ctx, mine); err != nil {
+		t.Fatal(err)
+	}
+	want[mine.Model] = [5]int64{1, 2, 3, 4, 5}
+	migrateTo(t, s, version)
+	check()
+	migrateTo(t, s, version-1)
+	if p := price(mine.Model); p == nil || p.InputMicros != 1 {
+		t.Errorf("down removed a price somebody filed: %+v", p)
 	}
 }
 

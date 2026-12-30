@@ -24,7 +24,7 @@ tell an adjective from a verb or a view from an action.
 - **L1** — Entity commands are `lode <entity> <verb>`. Entity nouns are
   singular and exactly what the backbone models: `actor`, `approval`, `blob`,
   `channel`, `decision`, `deliverable`, `doc`, `event`, `gate`, `graph`,
-  `milestone`, `project`, `review`, `rule`, `secret`, `skill`, `task`, `token`. No bare
+  `milestone`, `project`, `review`, `rule`, `run`, `secret`, `skill`, `task`, `token`. No bare
   top-level command may act on an entity.
 - **L2** — Bare top-level commands act on this machine or this checkout, not
   on an entity. The set is closed: `doctor`, `install`, `uninstall`, `login`,
@@ -51,7 +51,7 @@ tell an adjective from a verb or a view from an action.
 - **L6** — Named views are nouns, never verbs. A read-only projection over one
   entity may be a subcommand named for the view: `task brief`, `task board`,
   `task tree`, `task blockers`, `task cost`, `task critical-path`, `doc todo`,
-  `doc versions`, `doc reviewers`, `rule referrers`, `secret catalog`, `event subscribers`, `graph quarantines`,
+  `doc versions`, `doc reviewers`, `rule referrers`, `run report`, `secret catalog`, `event subscribers`, `graph quarantines`,
   `project focus`, `project rally`,
   `project crew`, `review guide`. A view never writes; the paired write is `set <field>` (L3),
   never a `--set` flag on the view. A collection is instead a nested group with
@@ -75,11 +75,11 @@ tell an adjective from a verb or a view from an action.
   These are permanent API, not compatibility aliases. Adding a fourth requires
   amending WL-REQ-305.
 
-The resulting top-level, twenty-seven commands and four shortcuts:
+The resulting top-level, twenty-eight commands and four shortcuts:
 
 | Class | Commands |
 |---|---|
-| Entities (L1) | `actor`, `approval`, `blob`, `channel`, `decision`, `deliverable`, `doc`, `event`, `gate`, `graph`, `milestone`, `project`, `review`, `rule`, `secret`, `skill`, `task`, `token` |
+| Entities (L1) | `actor`, `approval`, `blob`, `channel`, `decision`, `deliverable`, `doc`, `event`, `gate`, `graph`, `milestone`, `project`, `review`, `rule`, `run`, `secret`, `skill`, `task`, `token` |
 | Workflow (L8) | `work` |
 | Cross-entity readers (L7) | `show`, `search`, `diff` |
 | Machine (L2) | `doctor`, `install`, `uninstall`, `login`, `logout` |

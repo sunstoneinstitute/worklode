@@ -247,6 +247,19 @@ Flags: --server
   Flags: --amends, --build-depends-on, --conflicts-with, --constrains, --deploy-depends-on, --derived-from, --references, --refines, --spec-depends-on
 - `lode rule versions` — List a rule's versions, newest first
 
+## `lode run` — Unattended runs: agents working ready tasks inside limits you set, usually overnight
+
+- `lode run list` — List runs, newest first
+  Flags: --limit, --live, --project, --repo
+- `lode run report` — What a run did: what needs you first, then what landed (default: the current project's newest run)
+- `lode run serve` — Drive a run from this machine: start its agents, push their work, merge what passes
+  Flags: --author, --credentials-dir, --effort, --environment, --github-app, --github-repo, --image, --leave-agents, --max-output-tokens, --model, --parallel, --provider-url, --sandbox, --state-dir, --stop-timeout
+- `lode run show` — Show a run's limits, money and tasks (default: the current project's newest run)
+- `lode run start` — Start an unattended run, after showing what it may do and asking you
+  Flags: --agents, --budget, --for, --kind, --merge, --preview, --project, --repairs, --restarts, --task, --task-budget, --yes
+- `lode run stop` — Stop a run now: no agent starts and nothing merges after it (default: the current project's live run)
+  Flags: --note
+
 ## `lode search` — Search documents, tasks and skills by meaning and by exact token
 
 Flags: --include-drafts, --include-plans, --include-retired, --kind, --limit, --mode, --project, --repo

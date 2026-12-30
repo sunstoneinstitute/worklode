@@ -1,0 +1,511 @@
+[
+ {
+  "job_id": 148427815624,
+  "pr": 1147,
+  "event": "pull_request",
+  "job": "test / test",
+  "cause": "real failure",
+  "note": "test or type-check failure",
+  "files": [
+   "CLAUDE.md",
+   "deploy/base/kustomization.yaml",
+   "deploy/base/migrations/0137_ref-rename.down.sql",
+   "deploy/base/migrations/0137_ref-rename.up.sql",
+   "e2e/mcp_test.go",
+   "e2e/rename_test.go",
+   "internal/api/authz.go",
+   "internal/api/docref.go",
+   "internal/api/metrics.go",
+   "internal/api/openapi.go",
+   "internal/api/rename.go",
+   "internal/api/rename_test.go",
+   "internal/api/router.go",
+   "internal/api/server.go",
+   "internal/cli/rename.go",
+   "internal/cmd/CLAUDE.md",
+   "internal/cmd/deliverable.go",
+   "internal/cmd/doc.go",
+   "internal/cmd/docrender.go",
+   "internal/cmd/milestone.go",
+   "internal/cmd/namerule_test.go",
+   "internal/cmd/rename.go",
+   "internal/cmd/rule.go",
+   "internal/cmd/show.go",
+   "internal/cmd/task.go",
+   "internal/inlineref/rename.go",
+   "internal/inlineref/rename_test.go",
+   "internal/mcp/rename.go",
+   "internal/mcp/rename_test.go",
+   "internal/mcp/server.go",
+   "internal/mcp/tools_test.go",
+   "internal/model/rename.go",
+   "internal/refrename/refrename.go",
+   "internal/refrename/refrename_test.go",
+   "internal/store/deliverables.go",
+   "internal/store/docedges.go",
+   "internal/store/errors.go",
+   "internal/store/inlinerefs.go",
+   "internal/store/milestones.go",
+   "internal/store/rename.go",
+   "internal/store/rename_test.go",
+   "internal/store/reviewrelocate_test.go",
+   "internal/store/rules.go",
+   "internal/store/tasks.go",
+   "plugins/claude/lode/skills/worklode/references/commands.md",
+   "web/app/src/api/schema.d.ts"
+  ]
+ },
+ {
+  "job_id": 148621160832,
+  "pr": 1147,
+  "event": "pull_request",
+  "job": "spec-gate",
+  "cause": "spec gate",
+  "note": "Spec citation rule not met",
+  "files": [
+   "CLAUDE.md",
+   "deploy/base/kustomization.yaml",
+   "deploy/base/migrations/0137_ref-rename.down.sql",
+   "deploy/base/migrations/0137_ref-rename.up.sql",
+   "e2e/mcp_test.go",
+   "e2e/rename_test.go",
+   "internal/api/authz.go",
+   "internal/api/docref.go",
+   "internal/api/metrics.go",
+   "internal/api/openapi.go",
+   "internal/api/rename.go",
+   "internal/api/rename_test.go",
+   "internal/api/router.go",
+   "internal/api/server.go",
+   "internal/cli/rename.go",
+   "internal/cmd/CLAUDE.md",
+   "internal/cmd/deliverable.go",
+   "internal/cmd/doc.go",
+   "internal/cmd/docrender.go",
+   "internal/cmd/milestone.go",
+   "internal/cmd/namerule_test.go",
+   "internal/cmd/rename.go",
+   "internal/cmd/rule.go",
+   "internal/cmd/show.go",
+   "internal/cmd/task.go",
+   "internal/inlineref/rename.go",
+   "internal/inlineref/rename_test.go",
+   "internal/mcp/rename.go",
+   "internal/mcp/rename_test.go",
+   "internal/mcp/server.go",
+   "internal/mcp/tools_test.go",
+   "internal/model/rename.go",
+   "internal/refrename/refrename.go",
+   "internal/refrename/refrename_test.go",
+   "internal/store/deliverables.go",
+   "internal/store/docedges.go",
+   "internal/store/errors.go",
+   "internal/store/inlinerefs.go",
+   "internal/store/milestones.go",
+   "internal/store/rename.go",
+   "internal/store/rename_test.go",
+   "internal/store/reviewrelocate_test.go",
+   "internal/store/rules.go",
+   "internal/store/tasks.go",
+   "plugins/claude/lode/skills/worklode/references/commands.md",
+   "web/app/src/api/schema.d.ts"
+  ]
+ },
+ {
+  "job_id": 149066852121,
+  "pr": 1148,
+  "event": "pull_request",
+  "job": "test / test",
+  "cause": "real failure",
+  "note": "test or type-check failure",
+  "files": [
+   "internal/api/render.go",
+   "internal/api/render_test.go"
+  ]
+ },
+ {
+  "job_id": 151220445608,
+  "pr": 1151,
+  "event": "pull_request",
+  "job": "plugins",
+  "cause": "infrastructure",
+  "note": "claude CLI missing on runner",
+  "files": [
+   ".claude-plugin/marketplace.json",
+   ".claude/skills/worklode-ci/SKILL.md",
+   ".claude/skills/worklode-lode-plugin/SKILL.md",
+   ".github/workflows/pr-checks.yml",
+   "docs/agent-surfaces.md",
+   "plugins/claude/lode-pane/.claude-plugin/plugin.json",
+   "plugins/claude/lode-pane/hooks/hooks.json",
+   "plugins/claude/lode-pane/hooks/pane.test.tsx",
+   "plugins/claude/lode-pane/hooks/register.tsx",
+   "scripts/sync-codex-marketplace.py"
+  ]
+ },
+ {
+  "job_id": 151527827106,
+  "pr": 1153,
+  "event": "pull_request",
+  "job": "lint / lint",
+  "cause": "real failure",
+  "note": "dependency bump left generated templ code stale (compile error)",
+  "files": [
+   "go.mod",
+   "go.sum"
+  ]
+ },
+ {
+  "job_id": 151527827123,
+  "pr": 1153,
+  "event": "pull_request",
+  "job": "webapp / webapp",
+  "cause": "real failure",
+  "note": "dependency bump left generated templ code stale (compile error)",
+  "files": [
+   "go.mod",
+   "go.sum"
+  ]
+ },
+ {
+  "job_id": 151527827157,
+  "pr": 1153,
+  "event": "pull_request",
+  "job": "test / test",
+  "cause": "real failure",
+  "note": "dependency bump left generated templ code stale (compile error)",
+  "files": [
+   "go.mod",
+   "go.sum"
+  ]
+ },
+ {
+  "job_id": 151527827209,
+  "pr": 1153,
+  "event": "pull_request",
+  "job": "build-image / build",
+  "cause": "real failure",
+  "note": "dependency bump left generated templ code stale (compile error)",
+  "files": [
+   "go.mod",
+   "go.sum"
+  ]
+ },
+ {
+  "job_id": 157538432819,
+  "pr": 1171,
+  "event": "pull_request",
+  "job": "spec-gate",
+  "cause": "spec gate",
+  "note": "Spec citation rule not met",
+  "files": [
+   "deploy/base/kustomization.yaml",
+   "deploy/base/migrations/0138_task-about-rule.down.sql",
+   "deploy/base/migrations/0138_task-about-rule.up.sql",
+   "internal/api/docwatch.go",
+   "internal/api/docwatch_test.go",
+   "internal/api/pageacts_journey_test.go",
+   "internal/api/rules.go",
+   "internal/cmd/rule.go",
+   "internal/store/reviewsettle.go",
+   "internal/store/reviewsettle_test.go",
+   "internal/store/rulestandalone.go",
+   "internal/store/rulestandalone_test.go",
+   "internal/store/taskaboutrule_migration_test.go",
+   "internal/store/tasks.go",
+   "internal/ui/views.go",
+   "internal/watcher/doclifecycle.go",
+   "internal/watcher/doclifecycle_test.go",
+   "internal/watcher/metrics.go",
+   "web/app/src/api/schema.d.ts"
+  ]
+ },
+ {
+  "job_id": 157538853751,
+  "pr": 1171,
+  "event": "pull_request",
+  "job": "test / test",
+  "cause": "real failure",
+  "note": "test or type-check failure",
+  "files": [
+   "deploy/base/kustomization.yaml",
+   "deploy/base/migrations/0138_task-about-rule.down.sql",
+   "deploy/base/migrations/0138_task-about-rule.up.sql",
+   "internal/api/docwatch.go",
+   "internal/api/docwatch_test.go",
+   "internal/api/pageacts_journey_test.go",
+   "internal/api/rules.go",
+   "internal/cmd/rule.go",
+   "internal/store/reviewsettle.go",
+   "internal/store/reviewsettle_test.go",
+   "internal/store/rulestandalone.go",
+   "internal/store/rulestandalone_test.go",
+   "internal/store/taskaboutrule_migration_test.go",
+   "internal/store/tasks.go",
+   "internal/ui/views.go",
+   "internal/watcher/doclifecycle.go",
+   "internal/watcher/doclifecycle_test.go",
+   "internal/watcher/metrics.go",
+   "web/app/src/api/schema.d.ts"
+  ]
+ },
+ {
+  "job_id": 158144960191,
+  "pr": 1175,
+  "event": "pull_request",
+  "job": "build-image / build",
+  "cause": "real failure",
+  "note": "test or type-check failure",
+  "files": [
+   "Dockerfile",
+   "internal/ui/assets/jump.css",
+   "internal/ui/assets/jump.js",
+   "internal/ui/layout.templ",
+   "internal/ui/layout_templ.go",
+   "internal/ui/layout_test.go",
+   "web/app/src/jump.test.ts",
+   "web/app/src/test/setup.ts"
+  ]
+ },
+ {
+  "job_id": 159022261354,
+  "pr": 1164,
+  "event": "merge_group",
+  "job": "test / test",
+  "cause": "flake",
+  "note": "TestFanoutOverflowClosesSlowConnection; fixed by #1183",
+  "files": [
+   "internal/api/events.go",
+   "internal/api/events_test.go",
+   "internal/api/morningbrief.go",
+   "internal/api/morningbrief_test.go",
+   "internal/api/web.go",
+   "internal/api/web_test.go",
+   "internal/cmd/event.go",
+   "internal/cmd/event_test.go",
+   "internal/model/event.go",
+   "web/app/src/api/schema.d.ts"
+  ]
+ },
+ {
+  "job_id": 159027944558,
+  "pr": 1181,
+  "event": "pull_request",
+  "job": "test / test",
+  "cause": "flake",
+  "note": "TestFanoutOverflowClosesSlowConnection; fixed by #1183",
+  "files": [
+   "internal/ui/assets/jump.css"
+  ]
+ },
+ {
+  "job_id": 160221663909,
+  "pr": 1125,
+  "event": "merge_group",
+  "job": "test / test",
+  "cause": "real failure",
+  "note": "test or type-check failure",
+  "files": [
+   "plugins/claude/lode/skills/start-agent-loop/SKILL.md"
+  ]
+ },
+ {
+  "job_id": 162156352042,
+  "pr": 1220,
+  "event": "merge_group",
+  "job": "test / test",
+  "cause": "flake",
+  "note": "TestSearchPages duplicate key; inferred flake, passed on requeue after a rebase",
+  "files": [
+   "internal/api/ruleedges.go",
+   "internal/api/ruleedges_test.go",
+   "internal/cmd/rule.go",
+   "internal/cmd/rule_test.go",
+   "internal/mcp/rule.go",
+   "internal/model/ruleedge.go",
+   "internal/store/ruleclosure.go",
+   "internal/store/ruleedges.go",
+   "internal/store/ruleedges_test.go",
+   "plugins/claude/lode/skills/worklode/SKILL.md",
+   "plugins/claude/lode/skills/worklode/references/commands.md",
+   "plugins/claude/lode/skills/worklode/references/entities-and-edges.md",
+   "plugins/claude/lode/skills/worklode/references/specs-and-docs.md",
+   "plugins/claude/lode/skills/writing-docs/SKILL.md",
+   "web/app/src/api/schema.d.ts"
+  ]
+ },
+ {
+  "job_id": 162160097666,
+  "pr": 1220,
+  "event": "pull_request",
+  "job": "spec-gate",
+  "cause": "infrastructure",
+  "note": "git diff failed; run started after the PR merged",
+  "files": [
+   "internal/api/ruleedges.go",
+   "internal/api/ruleedges_test.go",
+   "internal/cmd/rule.go",
+   "internal/cmd/rule_test.go",
+   "internal/mcp/rule.go",
+   "internal/model/ruleedge.go",
+   "internal/store/ruleclosure.go",
+   "internal/store/ruleedges.go",
+   "internal/store/ruleedges_test.go",
+   "plugins/claude/lode/skills/worklode/SKILL.md",
+   "plugins/claude/lode/skills/worklode/references/commands.md",
+   "plugins/claude/lode/skills/worklode/references/entities-and-edges.md",
+   "plugins/claude/lode/skills/worklode/references/specs-and-docs.md",
+   "plugins/claude/lode/skills/writing-docs/SKILL.md",
+   "web/app/src/api/schema.d.ts"
+  ]
+ },
+ {
+  "job_id": 162400716998,
+  "pr": 1226,
+  "event": "pull_request",
+  "job": "test / test",
+  "cause": "real failure",
+  "note": "test or type-check failure",
+  "files": [
+   "cmd/lode/main.go",
+   "docs/agent-surfaces.md",
+   "internal/cli/blobs.go",
+   "internal/cli/client.go",
+   "internal/cmd/exitcode.go",
+   "internal/cmd/exitcode_test.go",
+   "internal/cmd/root.go",
+   "plugins/claude/lode-pane/hooks/degradation.test.tsx",
+   "plugins/claude/lode-pane/hooks/focus.ts",
+   "plugins/claude/lode-pane/hooks/model.ts",
+   "plugins/claude/lode-pane/hooks/register.tsx",
+   "plugins/claude/lode-pane/hooks/session.ts"
+  ]
+ },
+ {
+  "job_id": 162488744775,
+  "pr": 1229,
+  "event": "pull_request",
+  "job": "test / test",
+  "cause": "lint",
+  "note": "file size guard test",
+  "files": [
+   "e2e/cockpit_test.go",
+   "e2e/pickup_test.go",
+   "internal/api/escalate_test.go",
+   "internal/api/tasks.go",
+   "internal/api/tasks_test.go",
+   "internal/cli/tasks.go",
+   "internal/cli/tasks_test.go",
+   "internal/cmd/lifecycle.go",
+   "internal/cmd/rally_test.go",
+   "internal/cmd/task.go",
+   "internal/cmd/task_test.go",
+   "internal/cmd/task_transition_test.go",
+   "internal/cmd/taskstage.go",
+   "internal/designdoc/plantasks.go",
+   "internal/designdoc/plantasks_test.go",
+   "internal/mcp/task.go",
+   "internal/store/docplanning.go",
+   "internal/store/docplanning_test.go",
+   "plugins/claude/lode/skills/splitting-specs-into-plans/SKILL.md",
+   "plugins/claude/lode/skills/worklode/SKILL.md",
+   "plugins/claude/lode/skills/worklode/references/commands.md",
+   "plugins/claude/lode/skills/worklode/references/entities-and-edges.md",
+   "plugins/claude/lode/skills/writing-docs/SKILL.md"
+  ]
+ },
+ {
+  "job_id": 162508695756,
+  "pr": 1232,
+  "event": "pull_request",
+  "job": "build-image / build",
+  "cause": "real failure",
+  "note": "test or type-check failure",
+  "files": [
+   "internal/designdoc/termmark.go",
+   "internal/designdoc/termmark_test.go",
+   "internal/mdblocks/escape.go",
+   "internal/mdblocks/golden_test.go",
+   "internal/mdblocks/inline.go",
+   "internal/mdblocks/termmark_test.go",
+   "internal/mdblocks/testdata/golden/term-marks.blocks.json",
+   "internal/mdblocks/testdata/term-marks.md",
+   "internal/mdblocks/write.go",
+   "web/app/AGENTS.md",
+   "web/app/src/editor/term-marks.test.tsx",
+   "web/app/src/editor/term-marks.ts"
+  ]
+ },
+ {
+  "job_id": 155638728992,
+  "pr": 1153,
+  "event": "pull_request",
+  "job": "lint / lint",
+  "cause": "real failure",
+  "note": "dependency bump left generated templ code stale (compile error)",
+  "files": [
+   "go.mod",
+   "go.sum"
+  ]
+ },
+ {
+  "job_id": 159047956383,
+  "pr": 1153,
+  "event": "pull_request",
+  "job": "lint / lint",
+  "cause": "real failure",
+  "note": "dependency bump left generated templ code stale (compile error)",
+  "files": [
+   "go.mod",
+   "go.sum"
+  ]
+ },
+ {
+  "job_id": 155638728712,
+  "pr": 1153,
+  "event": "pull_request",
+  "job": "webapp / webapp",
+  "cause": "real failure",
+  "note": "dependency bump left generated templ code stale (compile error)",
+  "files": [
+   "go.mod",
+   "go.sum"
+  ]
+ },
+ {
+  "job_id": 159047956362,
+  "pr": 1153,
+  "event": "pull_request",
+  "job": "webapp / webapp",
+  "cause": "real failure",
+  "note": "dependency bump left generated templ code stale (compile error)",
+  "files": [
+   "go.mod",
+   "go.sum"
+  ]
+ },
+ {
+  "job_id": 155638729293,
+  "pr": 1153,
+  "event": "pull_request",
+  "job": "test / test",
+  "cause": "real failure",
+  "note": "dependency bump left generated templ code stale (compile error)",
+  "files": [
+   "go.mod",
+   "go.sum"
+  ]
+ },
+ {
+  "job_id": 159047956479,
+  "pr": 1153,
+  "event": "pull_request",
+  "job": "test / test",
+  "cause": "real failure",
+  "note": "dependency bump left generated templ code stale (compile error)",
+  "files": [
+   "go.mod",
+   "go.sum"
+  ]
+ }
+]

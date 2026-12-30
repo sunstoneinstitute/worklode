@@ -1,0 +1,48 @@
+2026-12-13T20:14:23.1891377Z ##[endgroup]
+2026-12-13T20:14:23.1970436Z [command]/usr/bin/git log -1 --format=%H
+2026-12-13T20:14:23.2022555Z 957ba23f29b8ca8a01feecfec05300a8ce369ae0
+2026-12-13T20:14:23.3248773Z ##[group]Run set -uo pipefail
+2026-12-13T20:14:23.3251376Z [36;1mset -uo pipefail[0m
+2026-12-13T20:14:23.3253489Z [36;1mfail=0[0m
+2026-12-13T20:14:23.3255488Z [36;1mfor dir in plugins/claude/*/; do[0m
+2026-12-13T20:14:23.3257977Z [36;1m  dir=${dir%/}[0m
+2026-12-13T20:14:23.3260158Z [36;1m  echo "::group::$dir"[0m
+2026-12-13T20:14:23.3262788Z [36;1m  claude plugin validate "$dir" || fail=1[0m
+2026-12-13T20:14:23.3266730Z [36;1m  if [ -n "$(find "$dir" \( -name '*.test.ts' -o -name '*.test.tsx' \) -print -quit)" ]; then[0m
+2026-12-13T20:14:23.3270525Z [36;1m    claude plugin test "$dir" || fail=1[0m
+2026-12-13T20:14:23.3272994Z [36;1m  fi[0m
+2026-12-13T20:14:23.3274844Z [36;1m  echo "::endgroup::"[0m
+2026-12-13T20:14:23.3277098Z [36;1mdone[0m
+2026-12-13T20:14:23.3278575Z [36;1mexit "$fail"[0m
+2026-12-13T20:14:23.3308548Z shell: /usr/bin/bash -e {0}
+2026-12-13T20:14:23.3309751Z ##[endgroup]
+2026-12-13T20:14:23.3368130Z ##[group]plugins/claude/lode
+2026-12-13T20:14:23.3371260Z /home/ghrunner/runners/default-1/_work/_temp/977258bc-1db1-48fb-9544-577c1d3fdae2.sh: line 6: claude: command not found
+2026-12-13T20:14:23.3387694Z ##[endgroup]
+2026-12-13T20:14:23.3390139Z /home/ghrunner/runners/default-1/_work/_temp/977258bc-1db1-48fb-9544-577c1d3fdae2.sh: line 6: claude: command not found
+2026-12-13T20:14:23.3393176Z ##[group]plugins/claude/lode-pane
+2026-12-13T20:14:23.3406840Z /home/ghrunner/runners/default-1/_work/_temp/977258bc-1db1-48fb-9544-577c1d3fdae2.sh: line 8: claude: command not found
+2026-12-13T20:14:23.3410983Z ##[endgroup]
+2026-12-13T20:14:23.3422471Z ##[error]Process completed with exit code 1.
+2026-12-13T20:14:24.0392362Z Post job cleanup.
+2026-12-13T20:14:24.1707938Z [command]/usr/bin/git version
+2026-12-13T20:14:24.1750827Z git version 2.47.3
+2026-12-13T20:14:24.1782640Z Copying '/home/ghrunner/.gitconfig' to '/home/ghrunner/runners/default-1/_work/_temp/4750f70d-6a61-4141-bff4-b0990982d840/.gitconfig'
+2026-12-13T20:14:24.1791085Z Temporarily overriding HOME='/home/ghrunner/runners/default-1/_work/_temp/4750f70d-6a61-4141-bff4-b0990982d840' before making global git config changes
+2026-12-13T20:14:24.1795180Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-13T20:14:24.1798748Z [command]/usr/bin/git config --global --add safe.directory /home/ghrunner/runners/default-1/_work/worklode/worklode
+2026-12-13T20:14:24.1838049Z Removing SSH command configuration
+2026-12-13T20:14:24.1847420Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-13T20:14:24.1890845Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-13T20:14:24.2204984Z Removing HTTP extra header
+2026-12-13T20:14:24.2210943Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-13T20:14:24.2255110Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-13T20:14:24.2608596Z Removing includeIf entries pointing to credentials config files
+2026-12-13T20:14:24.2612584Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-13T20:14:24.2644680Z includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git.path
+2026-12-13T20:14:24.2647296Z includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git/worktrees/*.path
+2026-12-13T20:14:24.2649224Z includeif.gitdir:/github/workspace/.git.path
+2026-12-13T20:14:24.2650638Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-13T20:14:24.2654825Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git.path
+2026-12-13T20:14:24.2682338Z /home/ghrunner/runners/default-1/_work/_temp/git-credentials-f6b8ac8a-e5af-4308-9110-496469df1bb0.config
+2026-12-13T20:14:24.2695954Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git.path \/home\/ghrunner\/runners\/default\-1\/_work\/_temp\/git\-credentials\-f6b8ac8a\-e5af\-4308\-9110\-496469df1bb0\.config

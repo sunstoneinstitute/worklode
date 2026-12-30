@@ -1,0 +1,48 @@
+2026-12-29T01:04:15.3273494Z env:
+2026-12-29T01:04:15.3273862Z   GOTOOLCHAIN: local
+2026-12-29T01:04:15.3274259Z ##[endgroup]
+2026-12-29T01:04:15.8498913Z ##[group]Run set -euo pipefail
+2026-12-29T01:04:15.8499563Z [36;1mset -euo pipefail[0m
+2026-12-29T01:04:15.8500360Z [36;1mgh pr view "$PR_NUMBER" --json body --jq .body > "$RUNNER_TEMP/pr-body.md"[0m
+2026-12-29T01:04:15.8501580Z [36;1mbin/lode-gate-check --base "$BASE" --head "$HEAD" --body-file "$RUNNER_TEMP/pr-body.md"[0m
+2026-12-29T01:04:15.8538622Z shell: /usr/bin/bash -e {0}
+2026-12-29T01:04:15.8539029Z env:
+2026-12-29T01:04:15.8539355Z   GOTOOLCHAIN: local
+2026-12-29T01:04:15.8543299Z   GH_TOKEN: ***
+2026-12-29T01:04:15.8543728Z   PR_NUMBER: 1220
+2026-12-29T01:04:15.8544127Z   BASE: d408ad6ebe74919d665bdb402fc871297564f20a
+2026-12-29T01:04:15.8544599Z   HEAD: 4bf9a2e0432448eec872f479af0bb67fffe84a45
+2026-12-29T01:04:15.8545010Z ##[endgroup]
+2026-12-29T01:04:16.3434899Z gate: git -C /home/ghrunner/runners/default-6/_work/worklode/worklode diff --name-only --no-renames d408ad6ebe74919d665bdb402fc871297564f20a...4bf9a2e0432448eec872f479af0bb67fffe84a45: fatal: Invalid symmetric difference expression d408ad6ebe74919d665bdb402fc871297564f20a...4bf9a2e0432448eec872f479af0bb67fffe84a45
+2026-12-29T01:04:16.3459844Z ##[error]Process completed with exit code 1.
+2026-12-29T01:04:16.3657049Z Post job cleanup.
+2026-12-29T01:04:16.5054456Z [command]/usr/bin/git version
+2026-12-29T01:04:16.5123789Z git version 2.47.3
+2026-12-29T01:04:16.5173271Z Copying '/home/ghrunner/.gitconfig' to '/home/ghrunner/runners/default-6/_work/_temp/4d93078e-53dc-4abb-bdd9-8b632a82f3ea/.gitconfig'
+2026-12-29T01:04:16.5187205Z Temporarily overriding HOME='/home/ghrunner/runners/default-6/_work/_temp/4d93078e-53dc-4abb-bdd9-8b632a82f3ea' before making global git config changes
+2026-12-29T01:04:16.5189060Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-29T01:04:16.5195575Z [command]/usr/bin/git config --global --add safe.directory /home/ghrunner/runners/default-6/_work/worklode/worklode
+2026-12-29T01:04:16.5264000Z Removing SSH command configuration
+2026-12-29T01:04:16.5272310Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-29T01:04:16.5351105Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-29T01:04:16.5765765Z Removing HTTP extra header
+2026-12-29T01:04:16.5774045Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-29T01:04:16.5825177Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-29T01:04:16.6296799Z Removing includeIf entries pointing to credentials config files
+2026-12-29T01:04:16.6304638Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-29T01:04:16.6353374Z includeif.gitdir:/home/ghrunner/runners/default-6/_work/worklode/worklode/.git.path
+2026-12-29T01:04:16.6354956Z includeif.gitdir:/home/ghrunner/runners/default-6/_work/worklode/worklode/.git/worktrees/*.path
+2026-12-29T01:04:16.6356401Z includeif.gitdir:/github/workspace/.git.path
+2026-12-29T01:04:16.6357247Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-29T01:04:16.6367718Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/ghrunner/runners/default-6/_work/worklode/worklode/.git.path
+2026-12-29T01:04:16.6419858Z /home/ghrunner/runners/default-6/_work/_temp/git-credentials-93c81a70-f467-4a34-83e7-e61d4f34967d.config
+2026-12-29T01:04:16.6433133Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/ghrunner/runners/default-6/_work/worklode/worklode/.git.path \/home\/ghrunner\/runners\/default\-6\/_work\/_temp\/git\-credentials\-93c81a70\-f467\-4a34\-83e7\-e61d4f34967d\.config
+2026-12-29T01:04:16.6499957Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/ghrunner/runners/default-6/_work/worklode/worklode/.git/worktrees/*.path
+2026-12-29T01:04:16.6540688Z /home/ghrunner/runners/default-6/_work/_temp/git-credentials-93c81a70-f467-4a34-83e7-e61d4f34967d.config
+2026-12-29T01:04:16.6551722Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/ghrunner/runners/default-6/_work/worklode/worklode/.git/worktrees/*.path \/home\/ghrunner\/runners\/default\-6\/_work\/_temp\/git\-credentials\-93c81a70\-f467\-4a34\-83e7\-e61d4f34967d\.config
+2026-12-29T01:04:16.6616496Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-29T01:04:16.6657392Z /github/runner_temp/git-credentials-93c81a70-f467-4a34-83e7-e61d4f34967d.config
+2026-12-29T01:04:16.6665937Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-93c81a70\-f467\-4a34\-83e7\-e61d4f34967d\.config
+2026-12-29T01:04:16.6723637Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-29T01:04:16.6762462Z /github/runner_temp/git-credentials-93c81a70-f467-4a34-83e7-e61d4f34967d.config
+2026-12-29T01:04:16.6773884Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-93c81a70\-f467\-4a34\-83e7\-e61d4f34967d\.config

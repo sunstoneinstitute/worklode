@@ -1,0 +1,661 @@
+package runner_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/run"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
+)
+
+const (
+	repoPath = "/repos/o/r"
+	ghToken  = "ghs_nobodymayseethis"
+	headSHA  = "1111111111111111111111111111111111111111"
+	mainSHA  = "2222222222222222222222222222222222222222"
+)
+
+// hub answers with canned bodies, by "METHOD path" or "METHOD path?query",
+// and keeps what it was asked.
+type hub struct {
+	t     *testing.T
+	srv   *httptest.Server
+	mu    sync.Mutex
+	reply map[string]any // a string, or anything to encode
+	code  map[string]int
+	seen  []string
+	sent  map[string]string // the last body, by the same key
+	now   time.Time
+	extra func(w http.ResponseWriter, r *http.Request) bool // true when it answered
+}
+
+func newHub(t *testing.T) *hub {
+	h := &hub{
+		t: t, code: map[string]int{}, sent: map[string]string{}, now: time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC),
+		reply: map[string]any{
+			"GET " + repoPath:                                                  `{"default_branch":"main","allow_squash_merge":true,"allow_merge_commit":true}`,
+			"GET " + repoPath + "/rules/branches/main":                         `[]`,
+			"GET " + repoPath + "/pulls":                                       `[{"number":7}]`,
+			"GET " + repoPath + "/pulls/7":                                     pullBody(`"state":"open"`),
+			"GET " + repoPath + "/pulls/7/reviews":                             `[]`,
+			"GET " + repoPath + "/commits/" + headSHA + "/check-runs":          `{"check_runs":[]}`,
+			"GET " + repoPath + "/commits/" + headSHA + "/statuses":            `[]`,
+			"GET " + repoPath + "/commits/" + headSHA + "/check-suites":        `{"check_suites":[]}`,
+			"GET " + repoPath + "/actions/workflows":                           `{"total_count":1}`,
+			"GET " + repoPath + "/compare/main..." + headSHA:                   `{"behind_by":0}`,
+			"GET " + repoPath + "/issues/7/events":                             `[]`,
+			"GET " + repoPath + "/branches/main":                               `{"commit":{"sha":"` + mainSHA + `"}}`,
+			"GET " + repoPath + "/actions/runs?event=merge_group&per_page=100": `{"workflow_runs":[]}`,
+		},
+	}
+	h.srv = httptest.NewServer(http.HandlerFunc(h.serve))
+	t.Cleanup(h.srv.Close)
+	return h
+}
+
+func pullBody(fields string) string {
+	return fmt.Sprintf(`{"number":7,"node_id":"PR_7","title":"T","body":"B","mergeable":true,"mergeable_state":"clean",
+		"updated_at":"2026-01-02T03:00:00Z","head":{"sha":%q},"base":{"ref":"main"},%s}`, headSHA, fields)
+}
+
+func (h *hub) serve(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	key := r.Method + " " + r.URL.Path
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.seen = append(h.seen, r.Method+" "+r.URL.RequestURI())
+	h.sent[key] = string(body)
+	if got := r.Header.Get("Authorization"); got != "Bearer "+ghToken && !strings.HasPrefix(r.URL.Path, "/storage") {
+		h.t.Errorf("%s came with the authorization %q", key, got)
+	}
+	if h.extra != nil && h.extra(w, r) {
+		return
+	}
+	full := r.Method + " " + r.URL.RequestURI()
+	if _, ok := h.reply[full]; ok {
+		key = full
+	}
+	reply, ok := h.reply[key]
+	if !ok {
+		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+		return
+	}
+	if code := h.code[key]; code != 0 {
+		w.WriteHeader(code)
+	}
+	if s, ok := reply.(string); ok {
+		_, _ = io.WriteString(w, s)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(reply)
+}
+
+func (h *hub) client(env string) *runner.GitHubREST {
+	h.t.Helper()
+	g, err := runner.NewGitHub(runner.GitHubConfig{
+		Repository: "o/r", Token: runner.FixedToken(ghToken), BaseURL: h.srv.URL, Environment: env, Now: func() time.Time { return h.now },
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return g
+}
+
+func (h *hub) asked(prefix string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, s := range h.seen {
+		if strings.HasPrefix(s, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func (h *hub) pr(g *runner.GitHubREST) *run.PullRequest {
+	h.t.Helper()
+	pr, err := g.PullRequest(h.t.Context(), "b")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return pr
+}
+
+func requires(names ...string) string {
+	var cs []string
+	for _, n := range names {
+		cs = append(cs, fmt.Sprintf(`{"context":%q,"integration_id":15368}`, n))
+	}
+	return `[{"type":"required_status_checks","parameters":{"required_status_checks":[` + strings.Join(cs, ",") + `]}}]`
+}
+
+func job(id int64, name, conclusion string, suite int64) string {
+	state, end := "completed", `"2026-01-02T02:00:00Z"`
+	if conclusion == "" {
+		state, end = "in_progress", "null"
+	}
+	return fmt.Sprintf(`{"id":%d,"name":%q,"status":%q,"conclusion":%q,"completed_at":%s,
+		"details_url":"https://github.com/o/r/actions/runs/%d/job/%d","app":{"id":15368,"slug":"github-actions"},"check_suite":{"id":%d}}`,
+		id, name, state, conclusion, end, 9000+suite, id, suite)
+}
+
+func jobs(js ...string) string { return `{"check_runs":[` + strings.Join(js, ",") + `]}` }
+
+func TestNoPullRequest(t *testing.T) {
+	h := newHub(t)
+	h.reply["GET "+repoPath+"/pulls"] = `[]`
+	if pr := h.pr(h.client("")); pr != nil {
+		t.Errorf("got %+v", pr)
+	}
+	if h.asked("GET "+repoPath+"/pulls?direction=desc&head=o%3Ab&") != 1 {
+		t.Errorf("asked %q", h.seen)
+	}
+}
+
+func TestChecks(t *testing.T) {
+	runs := "GET " + repoPath + "/commits/" + headSHA + "/check-runs"
+	for name, tc := range map[string]struct {
+		rules, runs, statuses, suites, workflows string
+		done                                     bool
+		want                                     string
+	}{
+		"required, one missing": {
+			rules: requires("test", "lint"), runs: jobs(job(1, "test", "success", 5), job(2, "docs", "failure", 5)),
+			want: "test#1=success lint#0=",
+		},
+		"required and done, another still runs": {
+			rules: requires("test"), runs: jobs(job(1, "test", "success", 5), job(2, "slow", "", 5)),
+			done: true, want: "test#1=success",
+		},
+		"required, from another app": {
+			rules: requires("test"), runs: strings.ReplaceAll(jobs(job(1, "test", "success", 5)), `"id":15368`, `"id":4`),
+			want: "test#0=",
+		},
+		"required as a commit status": {
+			rules: requires("cla"), statuses: `[{"state":"success","context":"cla","updated_at":"2026-01-02T02:00:00Z"},{"state":"failure","context":"cla"}]`,
+			done: true, want: "cla#2=success",
+		},
+		"repeated in place": {
+			rules: requires("test"), runs: jobs(job(3, "test", "", 5), job(1, "test", "success", 5), job(2, "test", "failure", 5)),
+			want: "test#3=+",
+		},
+		"the same name in two workflows": {
+			rules: requires("test"), runs: jobs(job(1, "test", "success", 5), job(2, "test", "failure", 6)),
+			done: true, want: "test#1=success test#1=failure",
+		},
+		"none required": {
+			runs: jobs(job(1, "test", "success", 5)), suites: `{"check_suites":[{"status":"completed","latest_check_runs_count":1,"app":{"slug":"github-actions"}},{"status":"queued","latest_check_runs_count":0,"app":{"slug":"some-app"}}]}`,
+			done: true, want: "test#1=success",
+		},
+		"none required, a job waits for another": {
+			runs: jobs(job(1, "test", "success", 5)), suites: `{"check_suites":[{"status":"in_progress","latest_check_runs_count":1,"app":{"slug":"github-actions"}}]}`,
+			want: "test#1=success",
+		},
+		"nothing yet, and there are workflows": {want: ""},
+		"nothing, and there never will be":     {workflows: `{"total_count":0}`, done: true, want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHub(t)
+			set := func(key, v string) {
+				if v != "" {
+					h.reply["GET "+repoPath+key] = v
+				}
+			}
+			set("/rules/branches/main", tc.rules)
+			set("/commits/"+headSHA+"/statuses", tc.statuses)
+			set("/commits/"+headSHA+"/check-suites", tc.suites)
+			set("/actions/workflows", tc.workflows)
+			if tc.runs != "" {
+				h.reply[runs] = tc.runs
+			}
+			pr := h.pr(h.client(""))
+			var got []string
+			for _, c := range pr.Checks {
+				s := fmt.Sprintf("%s#%d=%s", c.Name, c.Attempt, c.Conclusion)
+				if c.PassedBefore {
+					s += "+"
+				}
+				got = append(got, s)
+			}
+			if strings.Join(got, " ") != tc.want || pr.ChecksDone != tc.done {
+				t.Errorf("got %q, done %v; want %q, done %v", strings.Join(got, " "), pr.ChecksDone, tc.want, tc.done)
+			}
+		})
+	}
+}
+
+// TestFailedJobLog reads a log that GitHub keeps elsewhere, and fails to.
+func TestFailedJobLog(t *testing.T) {
+	h := newHub(t)
+	h.reply["GET "+repoPath+"/rules/branches/main"] = requires("test")
+	h.reply["GET "+repoPath+"/commits/"+headSHA+"/check-runs"] = jobs(job(1, "test", "failure", 5))
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("the token went to the storage")
+		}
+		if r.URL.Path == "/broken" {
+			http.Error(w, "x", http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, strings.Repeat("early\n", 400_000)+"2026-01-02T02:00:00.1234567Z ##[error]it broke\n")
+	}))
+	defer storage.Close()
+	h.extra = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == repoPath+"/actions/jobs/1/logs" {
+			http.Redirect(w, r, storage.URL+"/broken?sig=secretsig", http.StatusFound)
+			return true
+		}
+		return false
+	}
+	g := h.client("")
+	if _, err := g.PullRequest(t.Context(), "b"); err == nil || strings.Contains(err.Error(), "secretsig") || strings.Contains(err.Error(), ghToken) {
+		t.Errorf("an unreadable log gives %v", err)
+	}
+	h.extra = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == repoPath+"/actions/jobs/1/logs" {
+			http.Redirect(w, r, storage.URL+"/log", http.StatusFound)
+			return true
+		}
+		return false
+	}
+	for range 2 {
+		pr := h.pr(g)
+		c := pr.Checks[0]
+		if !strings.HasSuffix(c.Log, "##[error]it broke\n") || len(c.Log) != 1<<20 || c.JobID != 1 || c.RunID != 9005 {
+			t.Errorf("job %d of run %d, log of %d bytes ending in %q", c.JobID, c.RunID, len(c.Log), c.Log[max(0, len(c.Log)-40):])
+		}
+	}
+	if n := h.asked("GET " + repoPath + "/actions/jobs/1/logs"); n != 2 {
+		t.Errorf("read the log %d times", n)
+	}
+	// One that has expired is no reason to know nothing about the change.
+	h.extra = nil
+	if pr := h.pr(h.client("")); pr.Checks[0].Log != "" || !pr.ChecksDone {
+		t.Errorf("with the log gone: %+v", pr)
+	}
+}
+
+func queueRules(h *hub) {
+	h.reply["GET "+repoPath+"/rules/branches/main"] = strings.Replace(requires("test"), "[{", `[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}},{`, 1)
+	h.reply["GET "+repoPath+"/commits/"+headSHA+"/check-runs"] = jobs(job(1, "test", "success", 5))
+}
+
+func TestMergeQueueFacts(t *testing.T) {
+	const added, out, byPerson = `{"event":"added_to_merge_queue","actor":{"login":"x"}}`,
+		`{"event":"removed_from_merge_queue","actor":{"login":"github-merge-queue[bot]"}}`,
+		`{"event":"removed_from_merge_queue","actor":{"login":"ann"}}`
+	for name, tc := range map[string]struct {
+		events           string
+		queued, dequeued bool
+		times, fromQueue int
+	}{
+		"never queued":         {``, false, false, 0, 0},
+		"queued":               {added, true, false, 0, 0},
+		"thrown out":           {added + "," + out, false, true, 1, 1},
+		"thrown out and again": {added + "," + out + "," + added, true, false, 1, 0},
+		"taken out":            {added + "," + byPerson, false, true, 0, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHub(t)
+			queueRules(h)
+			h.reply["GET "+repoPath+"/issues/7/events"] = "[" + tc.events + "]"
+			h.reply["GET "+repoPath+"/actions/runs"] = `{"workflow_runs":[
+				{"head_branch":"gh-readonly-queue/main/pr-77-aaa","head_sha":"7777"},
+				{"head_branch":"gh-readonly-queue/main/pr-7-bbb","head_sha":"3333"},
+				{"head_branch":"gh-readonly-queue/main/pr-7-ccc","head_sha":"4444"}]}`
+			delete(h.reply, "GET "+repoPath+"/actions/runs?event=merge_group&per_page=100")
+			h.reply["GET "+repoPath+"/commits/3333/check-runs"] = jobs(job(8, "test", "failure", 6))
+			h.reply["GET "+repoPath+"/commits/3333/statuses"] = `[]`
+			pr := h.pr(h.client(""))
+			n := 0
+			for _, c := range pr.Checks {
+				if c.FromQueue {
+					n++
+					if c.Conclusion != "failure" || c.JobID != 8 {
+						t.Errorf("the queue's check is %+v", c)
+					}
+				}
+			}
+			if pr.Queued != tc.queued || pr.Dequeued != tc.dequeued || pr.Dequeues != tc.times || n != tc.fromQueue || !pr.ChecksDone {
+				t.Errorf("got %+v", pr)
+			}
+		})
+	}
+}
+
+func TestPullRequestStates(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fields string
+		change func(h *hub)
+		ok     func(p *run.PullRequest) bool
+	}{
+		"open":     {`"state":"open"`, nil, func(p *run.PullRequest) bool { return p.Open && !p.Behind && !p.ReviewOpen && !p.Conflicting }},
+		"merged":   {`"state":"closed","merged":true,"merge_commit_sha":"abc"`, nil, func(p *run.PullRequest) bool { return p.Merged && !p.Open && p.MergeSHA == "abc" }},
+		"closed":   {`"state":"closed","merge_commit_sha":"abc"`, nil, func(p *run.PullRequest) bool { return !p.Merged && !p.Open && p.MergeSHA == "" }},
+		"conflict": {`"state":"open","mergeable_state":"dirty"`, nil, func(p *run.PullRequest) bool { return p.Conflicting }},
+		"behind": {`"state":"open"`, func(h *hub) { h.reply["GET "+repoPath+"/compare/main..."+headSHA] = `{"behind_by":3}` },
+			func(p *run.PullRequest) bool { return p.Behind }},
+		"review asked for": {`"state":"open","requested_reviewers":[{"login":"ann"}]`, nil, func(p *run.PullRequest) bool { return p.ReviewOpen }},
+		"changes asked for": {`"state":"open"`, func(h *hub) {
+			h.reply["GET "+repoPath+"/pulls/7/reviews"] = `[{"state":"APPROVED","user":{"login":"ann"}},{"state":"CHANGES_REQUESTED","user":{"login":"ann"}},{"state":"COMMENTED","user":{"login":"ann"}}]`
+		}, func(p *run.PullRequest) bool { return p.ReviewOpen }},
+		"changes made and approved": {`"state":"open"`, func(h *hub) {
+			h.reply["GET "+repoPath+"/pulls/7/reviews"] = `[{"state":"CHANGES_REQUESTED","user":{"login":"ann"}},{"state":"APPROVED","user":{"login":"ann"}}]`
+		}, func(p *run.PullRequest) bool { return !p.ReviewOpen }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHub(t)
+			h.reply["GET "+repoPath+"/pulls/7"] = strings.Replace(pullBody(tc.fields), `"mergeable_state":"clean",`, "", 1)
+			if tc.change != nil {
+				tc.change(h)
+			}
+			if pr := h.pr(h.client("")); !tc.ok(pr) {
+				t.Errorf("got %+v", pr)
+			}
+		})
+	}
+}
+
+func TestOpenPullRequest(t *testing.T) {
+	h := newHub(t)
+	g := h.client("")
+	pulls := "POST " + repoPath + "/pulls"
+	patch := "PATCH " + repoPath + "/pulls/7"
+	h.reply[pulls] = pullBody(`"state":"open"`)
+	h.reply[patch] = pullBody(`"state":"open"`)
+
+	if pr, err := g.OpenPullRequest(t.Context(), "b", "T", "B"); err != nil || pr.Number != 7 {
+		t.Fatalf("%+v, %v", pr, err)
+	}
+	if h.sent[pulls]+h.sent[patch] != "" {
+		t.Error("it wrote although nothing had to change")
+	}
+	if _, err := g.OpenPullRequest(t.Context(), "b", "New", "B"); err != nil || !strings.Contains(h.sent[patch], `"title":"New"`) {
+		t.Errorf("update: %v, sent %s", err, h.sent[patch])
+	}
+	h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"closed"`)
+	if _, err := g.OpenPullRequest(t.Context(), "b", "T", "B"); err != nil || !strings.Contains(h.sent[pulls], `"head":"b"`) || !strings.Contains(h.sent[pulls], `"base":"main"`) {
+		t.Errorf("open after a closed one: %v, sent %s", err, h.sent[pulls])
+	}
+	h.code[pulls], h.reply[pulls] = 422, `{"message":"Validation Failed","errors":[{"message":"No commits between main and b"}]}`
+	var re *runner.RefusedError
+	if _, err := g.OpenPullRequest(t.Context(), "b", "T", "B"); !errors.As(err, &re) || !strings.Contains(err.Error(), "No commits between") {
+		t.Errorf("refused: %v", err)
+	}
+}
+
+func TestMergeWithoutQueue(t *testing.T) {
+	put := "PUT " + repoPath + "/pulls/7/merge"
+	for name, tc := range map[string]struct {
+		pull, rules string
+		code        int
+		msg         string
+		head        string
+		want        func(error) bool
+		method      string
+	}{
+		"merges":                        {want: func(err error) bool { return err == nil }, method: "squash"},
+		"the rules want another method": {rules: `[{"type":"pull_request","parameters":{"allowed_merge_methods":["merge"]}}]`, want: func(err error) bool { return err == nil }, method: "merge"},
+		"merged before":                 {pull: `"state":"closed","merged":true`, want: func(err error) bool { return err == nil }},
+		"closed":                        {pull: `"state":"closed"`, want: isRefused},
+		"another head":                  {head: mainSHA, want: func(err error) bool { return errors.Is(err, runner.ErrHeadMoved) }},
+		"another head just now":         {code: 409, msg: "Head branch was modified. Review and try the merge again.", want: func(err error) bool { return errors.Is(err, runner.ErrHeadMoved) }, method: "squash"},
+		"not mergeable":                 {code: 405, msg: "Pull Request is not mergeable", want: isRefused, method: "squash"},
+		"main moved":                    {code: 405, msg: "Base branch was modified. Review and try the merge again.", want: func(err error) bool { return err != nil && !isRefused(err) }, method: "squash"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHub(t)
+			if tc.pull != "" {
+				h.reply["GET "+repoPath+"/pulls/7"] = pullBody(tc.pull)
+			}
+			if tc.rules != "" {
+				h.reply["GET "+repoPath+"/rules/branches/main"] = tc.rules
+			}
+			h.reply[put] = fmt.Sprintf(`{"message":%q}`, tc.msg)
+			h.code[put] = tc.code
+			head := tc.head
+			if head == "" {
+				head = headSHA
+			}
+			if err := h.client("").Merge(t.Context(), 7, head); !tc.want(err) {
+				t.Errorf("got %v", err)
+			}
+			want := ""
+			if tc.method != "" {
+				want = fmt.Sprintf(`{"merge_method":%q,"sha":%q}`, tc.method, headSHA)
+			}
+			if h.sent[put] != want {
+				t.Errorf("sent %q, want %q", h.sent[put], want)
+			}
+		})
+	}
+}
+
+func isRefused(err error) bool {
+	var re *runner.RefusedError
+	return errors.As(err, &re)
+}
+
+func TestMergeWithQueue(t *testing.T) {
+	h := newHub(t)
+	queueRules(h)
+	g := h.client("")
+	const post = "POST /graphql"
+	h.reply[post] = `{"data":{}}`
+	if err := g.Merge(t.Context(), 7, headSHA); err != nil {
+		t.Fatal(err)
+	}
+	if s := h.sent[post]; !strings.Contains(s, "enqueuePullRequest") || !strings.Contains(s, `"head":"`+headSHA) || !strings.Contains(s, "PR_7") {
+		t.Errorf("sent %s", s)
+	}
+	h.reply[post] = `{"errors":[{"message":"Pull request is already in the queue"}]}`
+	if err := g.Merge(t.Context(), 7, headSHA); err != nil {
+		t.Errorf("queued before: %v", err)
+	}
+	h.reply[post] = `{"errors":[{"message":"Required status checks are failing"}]}`
+	if err := g.Merge(t.Context(), 7, headSHA); !isRefused(err) {
+		t.Errorf("refused: %v", err)
+	}
+	h.reply[post] = `{"data":{}}`
+	if err := g.Unqueue(t.Context(), 7); err != nil || !strings.Contains(h.sent[post], "dequeuePullRequest") {
+		t.Errorf("unqueue: %v, sent %s", err, h.sent[post])
+	}
+	h.reply[post] = `{"errors":[{"message":"The pull request is not in the merge queue"}]}`
+	if err := g.Unqueue(t.Context(), 7); err != nil {
+		t.Errorf("unqueue what is not queued: %v", err)
+	}
+	if h.asked("PUT ") != 0 {
+		t.Error("it merged past the queue")
+	}
+}
+
+func TestRerunFailed(t *testing.T) {
+	path := repoPath + "/actions/runs/9005"
+	for name, tc := range map[string]struct{ state, want string }{
+		"failed":         {`{"status":"completed","conclusion":"failure"}`, "/rerun-failed-jobs"},
+		"never started":  {`{"status":"completed","conclusion":"startup_failure"}`, "/rerun"},
+		"runs already":   {`{"status":"in_progress","conclusion":null}`, ""},
+		"passed already": {`{"status":"completed","conclusion":"success"}`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHub(t)
+			h.reply["GET "+path] = tc.state
+			h.reply["POST "+path+"/rerun"], h.reply["POST "+path+"/rerun-failed-jobs"] = `{}`, `{}`
+			if err := h.client("").RerunFailed(t.Context(), 9005); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, s := range h.seen {
+				if rest, ok := strings.CutPrefix(s, "POST "+path); ok {
+					got = append(got, rest)
+				}
+			}
+			if strings.Join(got, " ") != tc.want {
+				t.Errorf("sent %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDeploy(t *testing.T) {
+	const later, older = "3333333333333333333333333333333333333333", "4444444444444444444444444444444444444444"
+	list := func(shas ...string) string {
+		var ds []string
+		for i, s := range shas {
+			ds = append(ds, fmt.Sprintf(`{"id":%d,"sha":%q}`, len(shas)-i, s))
+		}
+		return "[" + strings.Join(ds, ",") + "]"
+	}
+	for name, tc := range map[string]struct {
+		list     string
+		statuses map[int]string
+		want     run.DeployState
+	}{
+		"nothing yet":                {list(), nil, run.DeployPending},
+		"an older one only":          {list(older), map[int]string{1: "success"}, run.DeployPending},
+		"it runs":                    {list(headSHA, older), map[int]string{2: "in_progress", 1: "success"}, run.DeployPending},
+		"it failed":                  {list(headSHA), map[int]string{1: "failure"}, run.DeployFailed},
+		"it worked":                  {list(headSHA), map[int]string{1: "success"}, run.DeployConfirmed},
+		"worked, since replaced":     {list(later, headSHA), map[int]string{2: "in_progress", 1: "inactive,success"}, run.DeployConfirmed},
+		"failed, a later one works":  {list(later, headSHA), map[int]string{2: "success", 1: "failure"}, run.DeployConfirmed},
+		"failed, a later one runs":   {list(later, headSHA), map[int]string{2: "in_progress", 1: "failure"}, run.DeployPending},
+		"worked, a later one failed": {list(later, headSHA), map[int]string{2: "failure", 1: "success"}, run.DeployConfirmed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHub(t)
+			h.reply["GET "+repoPath+"/deployments"] = tc.list
+			h.reply["GET "+repoPath+"/compare/"+headSHA+"..."+later] = `{"status":"ahead"}`
+			h.reply["GET "+repoPath+"/compare/"+headSHA+"..."+older] = `{"status":"behind"}`
+			for id, s := range tc.statuses {
+				var ss []string
+				for _, one := range strings.Split(s, ",") {
+					ss = append(ss, fmt.Sprintf(`{"state":%q}`, one))
+				}
+				h.reply[fmt.Sprintf("GET %s/deployments/%d/statuses", repoPath, id)] = "[" + strings.Join(ss, ",") + "]"
+			}
+			got, err := h.client("dev").Deploy(t.Context(), headSHA)
+			if err != nil || got != tc.want {
+				t.Errorf("got %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+	if got, err := newHub(t).client("").Deploy(t.Context(), headSHA); err != nil || got != run.DeployConfirmed {
+		t.Errorf("without an environment: %q, %v", got, err)
+	}
+}
+
+// TestPolite asks for what it knows with the ETag, and stops asking when
+// GitHub says so.
+func TestPolite(t *testing.T) {
+	h := newHub(t)
+	unchanged := 0
+	limited := ""
+	h.extra = func(w http.ResponseWriter, r *http.Request) bool {
+		if limited != "" {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", fmt.Sprint(h.now.Add(7*time.Minute).Unix()))
+			http.Error(w, `{"message":"`+limited+`"}`, http.StatusForbidden)
+			return true
+		}
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			unchanged++
+			w.WriteHeader(http.StatusNotModified)
+			return true
+		}
+		w.Header().Set("ETag", `"v1"`)
+		return false
+	}
+	g := h.client("")
+	first := h.pr(g)
+	before := len(h.seen)
+	if again := h.pr(g); again.HeadSHA != first.HeadSHA || unchanged != len(h.seen)-before {
+		t.Errorf("%d of %d requests were conditional; %+v", unchanged, len(h.seen)-before, again)
+	}
+
+	limited = "API rate limit exceeded for " + ghToken
+	_, err := g.PullRequest(t.Context(), "b")
+	if err == nil || isRefused(err) || strings.Contains(err.Error(), ghToken) {
+		t.Errorf("rate limited: %v", err)
+	}
+	limited = ""
+	before = len(h.seen)
+	h.now = h.now.Add(6 * time.Minute)
+	if _, err := g.PullRequest(t.Context(), "b"); err == nil || len(h.seen) != before {
+		t.Errorf("it asked before the time GitHub named: %v", err)
+	}
+	h.now = h.now.Add(2 * time.Minute)
+	h.pr(g)
+}
+
+func TestWhichErrorsAreFinal(t *testing.T) {
+	for code, final := range map[int]bool{401: false, 403: true, 404: true, 422: true, 500: false, 502: false} {
+		h := newHub(t)
+		h.code["GET "+repoPath+"/pulls"], h.reply["GET "+repoPath+"/pulls"] = code, `{"message":"no `+ghToken+`"}`
+		_, err := h.client("").PullRequest(t.Context(), "b")
+		if err == nil || isRefused(err) != final || strings.Contains(err.Error(), ghToken) {
+			t.Errorf("%d gives %v", code, err)
+		}
+	}
+	h := newHub(t)
+	h.srv.Close()
+	if _, err := h.client("").PullRequest(t.Context(), "b"); err == nil || isRefused(err) {
+		t.Errorf("no answer gives %v", err)
+	}
+}
+
+func TestDefaultBranch(t *testing.T) {
+	h := newHub(t)
+	h.reply["GET "+repoPath+"/commits/"+mainSHA+"/check-runs"] = jobs(job(1, "test", "failure", 5), job(2, "lint", "success", 5), job(3, "e2e", "", 5))
+	h.reply["GET "+repoPath+"/commits/"+mainSHA+"/statuses"] = `[]`
+	h.reply["GET "+repoPath+"/commits/"+mainSHA+"/check-suites"] = `{"check_suites":[]}`
+	g := h.client("")
+	if sha, err := g.DefaultBranchHead(t.Context()); err != nil || sha != mainSHA {
+		t.Errorf("%s, %v", sha, err)
+	}
+	if cs, err := g.DefaultBranchFailures(t.Context()); err != nil || len(cs) != 1 || cs[0].Name != "test" {
+		t.Errorf("%+v, %v", cs, err)
+	}
+}
+
+// TestCutLog has a test fail long before the job ends.
+func TestCutLog(t *testing.T) {
+	stamp := "2026-01-02T02:00:00.1234567Z "
+	var log strings.Builder
+	line := func(s string) { log.WriteString(stamp + s + "\n") }
+	for i := range 1000 {
+		line(fmt.Sprintf("ok package%d", i))
+	}
+	line("\x1b[31m--- FAIL: TestThing\x1b[0m")
+	line("    thing_test.go:7: it is broken")
+	for i := range 1000 {
+		line(fmt.Sprintf("ok later%d", i))
+	}
+	line("##[error]Process completed with exit code 1.")
+	for range 50 {
+		line("Post job cleanup.")
+	}
+	got := runner.CutLog(log.String())
+	for _, want := range []string{"--- FAIL: TestThing\n    thing_test.go:7: it is broken\n", "ok later999\n##[error]Process", "..."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is not in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, stamp) || strings.Contains(got, "\x1b") || strings.Contains(got, "ok later500\n") || strings.Count(got, "cleanup") > 10 {
+		t.Errorf("too much is left:\n%s", got)
+	}
+	if n := len(runner.CutLog(strings.Repeat(strings.Repeat("x", 5000)+"\n", 300))); n > 16_000 {
+		t.Errorf("a wide log is cut to %d bytes", n)
+	}
+	if got := runner.CutLog(""); got != "" {
+		t.Errorf("no log gives %q", got)
+	}
+}

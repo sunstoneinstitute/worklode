@@ -112,6 +112,18 @@ var (
 	// deliverables, rules_project_id_number_key, docs_project_kind_number
 	// and ref_aliases_pkey (WL-REQ-1945, WL-RULE-1946).
 	ErrRefTaken = errors.New("ref already taken")
+	// ErrRunExists means a project already has an unattended run that has not
+	// ended: the run_projects_one_live partial unique index.
+	ErrRunExists = errors.New("a run is already under way")
+	// ErrNotRunner means the caller does not drive the run: its epoch is not
+	// the current one, or another runner is still alive.
+	ErrNotRunner = errors.New("not this run's runner")
+	// ErrRunConflict means the state of the run, the attempt or its agent
+	// does not allow the change.
+	ErrRunConflict = errors.New("the run does not allow this now")
+	// ErrOverReservation means an agent reported more money than the server
+	// reserved for it. The excess is recorded.
+	ErrOverReservation = errors.New("spend is above the reservation")
 )
 
 // FieldError is an ErrInvalidInput that names the one request field at

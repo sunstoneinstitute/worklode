@@ -1,0 +1,48 @@
+2026-12-14T09:20:32.7179160Z PKG_CONFIG='pkg-config'
+2026-12-14T09:20:32.7179602Z 
+2026-12-14T09:20:32.7180658Z ##[endgroup]
+2026-12-14T09:20:32.7288908Z ##[group]Run ./scripts/check-openapi-client.sh
+2026-12-14T09:20:32.7289683Z [36;1m./scripts/check-openapi-client.sh[0m
+2026-12-14T09:20:32.7323767Z shell: /usr/bin/bash -e {0}
+2026-12-14T09:20:32.7324639Z env:
+2026-12-14T09:20:32.7325361Z   GOTOOLCHAIN: local
+2026-12-14T09:20:32.7326114Z ##[endgroup]
+2026-12-14T09:20:32.7607322Z LODE_OPENAPI_OUT=/home/ghrunner/runners/default-6/_work/worklode/worklode/bin/openapi.json go test -trimpath -count=1 ./internal/api -run '^TestOpenAPIWrite$'
+2026-12-14T09:20:33.6425543Z # github.com/sunstoneinstitute/worklode/internal/ui
+2026-12-14T09:20:33.6468537Z ##[error]internal/ui/agentsessions_templ.go:148:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.6482861Z ##[error]internal/ui/approvals_templ.go:194:51: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.6485769Z ##[error]internal/ui/approvals_templ.go:251:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.6488506Z ##[error]internal/ui/approvals_templ.go:296:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.6491063Z ##[error]internal/ui/approvals_templ.go:442:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.6493700Z ##[error]internal/ui/approvals_templ.go:460:54: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:33.6496343Z ##[error]internal/ui/approvals_templ.go:523:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.6498921Z ##[error]internal/ui/approvals_templ.go:536:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.6501596Z ##[error]internal/ui/approvals_templ.go:549:52: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:33.6532529Z ##[error]internal/ui/approvals_templ.go:683:54: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:33.6534709Z ##[error]internal/ui/approvals_templ.go:683:54: too many errors
+2026-12-14T09:20:37.6665926Z FAIL	github.com/sunstoneinstitute/worklode/internal/api [build failed]
+2026-12-14T09:20:37.6666716Z FAIL
+2026-12-14T09:20:37.7206881Z make: *** [Makefile:53: openapi] Error 1
+2026-12-14T09:20:37.7218046Z ##[error]Process completed with exit code 2.
+2026-12-14T09:20:37.7367046Z Post job cleanup.
+2026-12-14T09:20:37.8451945Z [command]/usr/bin/git version
+2026-12-14T09:20:37.8507910Z git version 2.47.3
+2026-12-14T09:20:37.8547508Z Copying '/home/ghrunner/.gitconfig' to '/home/ghrunner/runners/default-6/_work/_temp/e6ae313d-8974-4632-8eda-162ef01a98d3/.gitconfig'
+2026-12-14T09:20:37.8568145Z Temporarily overriding HOME='/home/ghrunner/runners/default-6/_work/_temp/e6ae313d-8974-4632-8eda-162ef01a98d3' before making global git config changes
+2026-12-14T09:20:37.8570072Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-14T09:20:37.8570990Z [command]/usr/bin/git config --global --add safe.directory /home/ghrunner/runners/default-6/_work/worklode/worklode
+2026-12-14T09:20:37.8617361Z Removing SSH command configuration
+2026-12-14T09:20:37.8635151Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-14T09:20:37.8678894Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-14T09:20:37.8996695Z Removing HTTP extra header
+2026-12-14T09:20:37.8997807Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-14T09:20:37.9031730Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-14T09:20:37.9358497Z Removing includeIf entries pointing to credentials config files
+2026-12-14T09:20:37.9359618Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-14T09:20:37.9398403Z includeif.gitdir:/home/ghrunner/runners/default-6/_work/worklode/worklode/.git.path
+2026-12-14T09:20:37.9405436Z includeif.gitdir:/home/ghrunner/runners/default-6/_work/worklode/worklode/.git/worktrees/*.path
+2026-12-14T09:20:37.9406538Z includeif.gitdir:/github/workspace/.git.path
+2026-12-14T09:20:37.9407261Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-14T09:20:37.9425027Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/ghrunner/runners/default-6/_work/worklode/worklode/.git.path
+2026-12-14T09:20:37.9464028Z /home/ghrunner/runners/default-6/_work/_temp/git-credentials-cea7a438-ee2c-40e2-bd84-b3a1f7c4b1e8.config
+2026-12-14T09:20:37.9479878Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/ghrunner/runners/default-6/_work/worklode/worklode/.git.path \/home\/ghrunner\/runners\/default\-6\/_work\/_temp\/git\-credentials\-cea7a438\-ee2c\-40e2\-bd84\-b3a1f7c4b1e8\.config

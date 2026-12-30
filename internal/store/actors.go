@@ -255,16 +255,25 @@ func (s *Store) CreateToken(ctx context.Context, actorID, description string, ex
 // lease whose lifecycle it exists to follow. The lease-ending paths revoke
 // it; Renew extends it.
 func (s *Store) CreateTaskToken(ctx context.Context, actorID, taskID, description string, expiresAt time.Time) (string, error) {
+	return createTaskToken(ctx, s.db, s.nowFn(), actorID, taskID, description, expiresAt)
+}
+
+// execer is the write surface the pool and a transaction share.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func createTaskToken(ctx context.Context, q execer, now time.Time, actorID, taskID, description string, expiresAt time.Time) (string, error) {
 	raw := make([]byte, 20)
 	if _, err := rand.Read(raw); err != nil {
 		return "", fmt.Errorf("generate token: %w", err)
 	}
 	plaintext := tokenPrefix + hex.EncodeToString(raw)
 
-	_, err := s.db.ExecContext(ctx,
+	_, err := q.ExecContext(ctx,
 		`INSERT INTO tokens (token_hash, actor_id, description, created_at, expires_at, task_id)
 		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		sha256Hex(plaintext), actorID, description, s.nowFn().UTC(), expiresAt.UTC(), taskID,
+		sha256Hex(plaintext), actorID, description, now.UTC(), expiresAt.UTC(), taskID,
 	)
 	if err != nil {
 		return "", fmt.Errorf("insert task token for %s on %s: %w", actorID, taskID, err)
@@ -276,7 +285,11 @@ func (s *Store) CreateTaskToken(ctx context.Context, actorID, taskID, descriptio
 // does — the idempotent form task-token minting needs for its default agent
 // actor (WL-306). It never modifies an existing row.
 func (s *Store) EnsureActor(ctx context.Context, id, kind, displayName string) error {
-	_, err := s.db.ExecContext(ctx,
+	return ensureActor(ctx, s.db, id, kind, displayName)
+}
+
+func ensureActor(ctx context.Context, q execer, id, kind, displayName string) error {
+	_, err := q.ExecContext(ctx,
 		`INSERT INTO actors (id, kind, display_name, admin)
 		 VALUES ($1, $2, $3, false)
 		 ON CONFLICT (id) DO NOTHING`,

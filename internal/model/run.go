@@ -66,6 +66,10 @@ type Run struct {
 	// Limits.BudgetMicros.
 	SpentMicros    int64 `json:"spent_micros"`
 	ReservedMicros int64 `json:"reserved_micros"`
+	// OverspentMicros is what agents reported beyond their reservations. It
+	// is zero unless the runner's meter failed. It is not in SpentMicros, and
+	// it counts against what is left to reserve.
+	OverspentMicros int64 `json:"overspent_micros,omitempty"`
 	// Runner is the process driving the run, Epoch its fencing number: a call
 	// with an older epoch is refused, so a second runner cannot act.
 	Runner       string     `json:"runner,omitempty"`
@@ -119,7 +123,12 @@ type RunAttempt struct {
 	Note       string       `json:"note,omitempty"`
 	Repo       string       `json:"repo"`
 	Branch     string       `json:"branch"`
-	Worktree   string       `json:"worktree"` // the lease's holder
+	// Worktree is the holder name the run claimed the lease under. The agent
+	// may bind the lease to another one, so nothing is looked up by it.
+	Worktree string `json:"worktree"`
+	// LeaseLost is set on an open attempt whose lease somebody ended: a person
+	// took the task, so the runner saves the work and parks it as taken.
+	LeaseLost bool `json:"lease_lost,omitempty"`
 	// HeadSHA is the commit the runner last pushed. A different head on
 	// GitHub means somebody else pushed.
 	HeadSHA  string `json:"head_sha,omitempty"`
@@ -173,6 +182,28 @@ type RunAgent struct {
 	SpentMicros    int64        `json:"spent_micros"`
 	StartedAt      time.Time    `json:"started_at"`
 	EndedAt        *time.Time   `json:"ended_at,omitempty"`
+}
+
+// RunListParams are the query parameters of GET /api/v1/runs, newest first.
+type RunListParams struct {
+	Project string `query:"project,omitempty"`
+	// Live leaves out the runs that have ended.
+	Live  bool `query:"live,omitempty"`
+	Limit int  `query:"limit,omitempty"` // 0 means 20
+}
+
+// RunListResponse is GET /api/v1/runs. The runs carry no attempts.
+type RunListResponse struct {
+	Runs []Run `json:"runs"`
+}
+
+// RunPreviewParams are the query parameters of GET /api/v1/runs/preview: the
+// part of RunLimits that decides which tasks a run may take. A list repeats
+// its parameter.
+type RunPreviewParams struct {
+	Projects []string `query:"project,omitempty"`
+	Kinds    []string `query:"kind,omitempty"`
+	Tasks    []string `query:"task,omitempty"`
 }
 
 // StartRunInput is the body of POST /api/v1/runs. Only a person may send it.
@@ -289,7 +320,8 @@ type RunReport struct {
 	// NeedsYou comes first in every rendering (WL-REQ-1768).
 	NeedsYou []RunReportItem `json:"needs_you"`
 	Landed   []RunReportItem `json:"landed"`
-	// Underway is empty once the run has ended.
+	// Underway is empty once the run has ended and the runner has put away
+	// what was still running.
 	Underway []RunReportItem `json:"underway"`
 	// LeftOver counts eligible tasks the run did not get to.
 	LeftOver int `json:"left_over"`

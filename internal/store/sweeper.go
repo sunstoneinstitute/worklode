@@ -33,8 +33,9 @@ func (s *Store) StartLeaseSweeper(ctx context.Context) {
 // context.Canceled — so matching on the error alone would count shutdown as a
 // failed sweep.
 //
-// Each tick also runs the finished-plan settle (SettleFinishedPlans, planlifecycle.go)
-// and the WL-REQ-1235 task-activity purge (PurgeTaskActivity, activity.go), after
+// Each tick also puts away what an unattended run left behind when its runner
+// is gone (SweepRuns, runsweep.go), and runs the finished-plan settle
+// (SettleFinishedPlans, planlifecycle.go) and the WL-REQ-1235 task-activity purge (PurgeTaskActivity, activity.go), after
 // the lease sweep, on this same goroutine and ticker rather than a second
 // one each — they are independent operations the tick performs, not a
 // continuation of the lease sweep, so a lease-sweep failure does not skip
@@ -57,6 +58,18 @@ func (s *Store) sweepLeases(ctx context.Context, every time.Duration) {
 				slog.Error("expire leases", "err", err)
 			case n > 0:
 				slog.Info("expired leases", "count", n)
+			}
+
+			parked, sweepErr := s.SweepRuns(ctx, s.nowFn().UTC())
+			if sweepErr != nil && ctx.Err() != nil {
+				return
+			}
+			s.metrics.runOp("sweep", sweepErr)
+			switch {
+			case sweepErr != nil:
+				slog.Error("sweep unattended runs", "err", sweepErr)
+			case parked > 0:
+				slog.Warn("parked the work of a run whose runner is gone", "count", parked)
 			}
 
 			executed, executeErr := s.SettleFinishedPlans(ctx)
