@@ -14482,6 +14482,7 @@ export interface components {
             reasons?: string[] | null;
             sign_offs?: components["schemas"]["Approval"][] | null;
             stage?: string;
+            submit_blocked?: string;
             version?: string;
         };
         PutPreResearchInput: {

@@ -609,8 +609,7 @@ func builtOnVersions(tx *sql.Tx, d *flowSubject) ([]model.VersionRef, error) {
 		}
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("%w: %s is built on %s, which has no version yet; submit that first",
-			ErrProcess, d.name, strings.Join(missing, " and "))
+		return nil, plainly(ErrProcess, "%s", nothingToBuildOn(d.name, missing))
 	}
 	return out, nil
 }
