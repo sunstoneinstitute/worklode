@@ -98,7 +98,15 @@ export async function connect(executable, url) {
     let calls = []
     for (const step of input) {
       if (step.key) calls.push(...keyEvents(step.key, step.mods))
-      else if (step.type) for (const ch of step.type) calls.push(...(ch.length > 1 ? [["Input.insertText", { text: ch }]] : keyEvents(ch))) // no key types an emoji
+      else if (step.type) for (const [i, ch] of [...step.type].entries()) {
+        // React stops at 50 updates in a row, which no hands reach: let the page breathe
+        if (i && i % 20 === 0) {
+          await all(calls)
+          await send("Runtime.evaluate", { expression: "new Promise((r) => setTimeout(r))", awaitPromise: true })
+          calls = []
+        }
+        calls.push(...(ch.length > 1 ? [["Input.insertText", { text: ch }]] : keyEvents(ch))) // no key types an emoji
+      }
       else if (step.click) {
         const count = step.count ?? 1
         for (let i = 1; i <= count; i++) calls.push(mouse("mousePressed", step.click, { clickCount: i, modifiers: step.mods }), mouse("mouseReleased", step.click, { clickCount: i, modifiers: step.mods }))

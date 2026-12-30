@@ -58,6 +58,9 @@ const failed = (message: string, error: unknown) => errors.push({ message: messa
 addEventListener("error", (e) => e.message.startsWith("ResizeObserver loop") || failed(e.message, e.error))
 addEventListener("unhandledrejection", (e) => failed(String(e.reason?.message ?? e.reason), e.reason))
 
+// A click on a link opens it in a new tab, which nothing here needs
+window.open = () => null
+
 // ProseMirror groups undo steps by the time between edits. A clock that moves
 // with the input makes undo the same in every replay.
 let clock = 1_750_000_000_000
@@ -234,6 +237,7 @@ const sim = {
   open: async (md: string) => harness.open(await api.load(md, "rule")),
   text: () => harness.editor.prosemirrorState.doc.textContent,
   blocks: () => harness.current(),
+  selection: () => harness.editor.prosemirrorState.selection.toJSON(),
   /** What is finished so far, for a driver that lost the page */
   results: () => finished,
 }

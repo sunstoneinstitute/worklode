@@ -139,6 +139,8 @@ async function* clickAt(c: Context, pos: number): Step {
 
 async function* caret(c: Context, s: Spot, offset = c.r.below(s.node.content.size + 1)): Step {
   yield* clickAt(c, s.start + offset)
+  // Hands take longer than the editor to get from the click to the first key
+  await until(() => c.view.state.selection.empty && Math.abs(c.view.state.selection.from - s.start - offset) < 2, 60).catch(() => null)
   c.say(`click ${s.node.type.name} ${show(s.node.textContent)} at ${offset}`)
 }
 
@@ -147,7 +149,7 @@ async function* range(c: Context, from: number, to: number): Step {
   // Shift extends from the caret, so it has to have moved, as it has for a person
   await until(() => c.view.state.selection.empty && Math.abs(c.view.state.selection.from - from) < 2, 60).catch(() => c.say(`the caret is at ${c.view.state.selection.from}, not ${from}`))
   yield [{ click: yield* clear(c, to), mods: SHIFT }]
-  if (from !== to) await until(() => !c.view.state.selection.empty, 40).catch(() => null)
+  if (from !== to) await until(() => !c.view.state.selection.empty, 250).catch(() => null)
   c.say(`select ${show(selected(c))}`)
 }
 
@@ -163,8 +165,10 @@ async function* adds(c: Context, text: string, input: Input[], rules = 0): Step 
   // The editor turns an entity, a shortcode or an anchor into what it stands
   // for, where the person sees it: at once, or when the cursor leaves the block
   const { $from, $to } = c.view.state.selection
-  const beside = $from.parent.textBetween(0, $from.parentOffset, undefined, "\n") + text + $to.parent.textBetween($to.parentOffset, $to.parent.content.size, undefined, "\n")
-  if (/&#?\w+;|:[\w+-]+:|\{#/.test(beside)) return yield input
+  const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "\n")
+  const after = $to.parent.textBetween($to.parentOffset, $to.parent.content.size, undefined, "\n")
+  // Half typed, the text can meet what follows it: `&` before `ne;`
+  for (let i = 1; i <= text.length; i++) if (/&#?\w+;|:[\w+-]+:|\{#/.test(before + text.slice(0, i) + after)) return yield input
   const want = lettersIn(c) - letters(selected(c)) + letters(text)
   yield input
   const isAll = () => [want, want + 3 * rules].includes(lettersIn(c))
