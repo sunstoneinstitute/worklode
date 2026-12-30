@@ -40,3 +40,10 @@ PR-merge webhook, not from you.
 Finally run `lode work submit --json`, which submits the task for review
 (`in_review`) and releases the lease. Report the result and surface the
 printed worktree-cleanup instruction to the user.
+
+Work that has landed and will never have a PR closes with `lode task set state
+merged <id>` in place of `lode work submit`. Run it from the clone that holds
+the task's branch. It ends the lease and closes the task whatever its check
+finds, so read stderr: a warning names a merge it did not find, or a
+deliverable nobody has reported (WL-REQ-135). If the work is not done after
+all, run `lode task reopen <id>`.

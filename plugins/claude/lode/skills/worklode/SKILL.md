@@ -144,7 +144,7 @@ lode task claim [<id>]                  # lease it, create its worktree
 lode work next                      # claim the top-ranked ready task
 lode task start [<id>]                  # ready->in_progress, no worktree/lease (e.g. a design/review call)
 lode task submit [<id>]                 # in_progress->in_review
-lode task set state merged <id>         # in_review->merged
+lode task set state merged <id>         # close landed work by hand; warns on stderr when no merge is found or a deliverable is unreported
 lode task unassign [<id>]               # clear assignee (needed before `start` on someone else's task)
 lode task block <id> --by <id>           # --stage spec|build|deploy (default build; deploy holds the merge only)
 lode task unblock <id> --by <id>         # --stage names the kind to remove

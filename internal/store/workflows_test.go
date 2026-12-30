@@ -262,11 +262,7 @@ func TestProjectWorkflowsSetEvent(t *testing.T) {
 		t.Fatalf("%d events, want one per accepted write", len(payloads))
 	}
 	for i, raw := range payloads {
-		var got struct {
-			Project, Actor      string
-			Workflows, Previous model.ProjectWorkflows
-			Changed             []string
-		}
+		var got model.ProjectWorkflowsSet
 		if err := json.Unmarshal(raw, &got); err != nil {
 			t.Fatal(err)
 		}
