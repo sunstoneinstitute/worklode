@@ -48,7 +48,7 @@ func assetURL(name string) string {
 func fmtTime(t time.Time) string { return t.UTC().Format("2006-01-02 15:04") }
 
 // hasMermaid reports whether a rendered body contains a diagram, so
-// task.templ/docs.templ can skip loading mermaid.min.js (3.5MB) on the
+// docs.templ can skip loading mermaid.min.js (3.5MB) on the
 // common page that has none. The marker is mdrender's own output —
 // mermaidExt's client renderer always writes exactly
 // `<pre class="mermaid">`, and buildPolicy allows that class on no other

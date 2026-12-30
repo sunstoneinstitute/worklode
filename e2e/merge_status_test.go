@@ -236,7 +236,7 @@ func TestMergeStatus(t *testing.T) {
 	if err != nil || len(got.DeployWarnings) != 1 || got.DeployWarnings[0].ID != f || got.DeployWarnings[0].Environment != "dev" {
 		t.Fatalf("deploy warnings of %s = %+v (%v), want %s on dev", e, got.DeployWarnings, err, f)
 	}
-	if status, body := getPage(t, srv.URL+"/tasks/"+e); status != 200 || !strings.Contains(body, `On dev before <a href="/tasks/`+f+`">`) {
-		t.Fatalf("task page of %s (%d) has no deploy order warning", e, status)
+	if w := getTaskPage(t, srv.URL, e).DeployWarnings; len(w) != 1 || w[0].ID != f || w[0].Environment != "dev" {
+		t.Fatalf("task page of %s warns %+v, want %s on dev", e, w, f)
 	}
 }

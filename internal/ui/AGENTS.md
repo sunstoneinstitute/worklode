@@ -61,11 +61,9 @@ an icon that conveys meaning needs a label. Section landmarks take
 
 **The `SafeURL` trap.** templ's sanitizer turns an unsafe scheme into
 `about:invalid#TemplFailedSanitizationURL` when a plain string is
-interpolated into `href`. That is why `TimelineRow.URL` (`task.templ`) is
+interpolated into `href`. That is why a URL that came from outside is
 rendered as a string and not pre-wrapped in `templ.SafeURL` — wrapping it
-yourself asserts it is safe and skips the sanitizer
-(`TestTaskPageEscapesHostileTimelineURL` in `internal/api/web_test.go`
-pins it). Nav labels are emitted tight against their tags (`>Ideas<`, not
+yourself asserts it is safe and skips the sanitizer. Nav labels are emitted tight against their tags (`>Ideas<`, not
 `>\n  Ideas\n<`) so `internal/api/web_test.go`'s `assertOrder` and
 `>Home<`-style checks can match exact text markers — keep new nav markup
 to that convention.

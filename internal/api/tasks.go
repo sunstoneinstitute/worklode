@@ -243,17 +243,15 @@ func edgesToJSON(out, in []store.Edge) ([]model.TaskEdgeOut, []model.TaskEdgeIn)
 // the task has an active lease, so a CLI `show` can display the holder
 // without a second request.
 func (s *server) getTask(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
 	var p model.BodyParams
 	if err := readQuery(r, &p); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	wantBlocks, ok := asBlocks(w, p)
-	if !ok {
+	if _, ok := asBlocks(w, p); !ok {
 		return
 	}
-	t, err := s.st.GetTask(r.Context(), id)
+	t, err := s.st.GetTask(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -263,105 +261,89 @@ func (s *server) getTask(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	out, in, err := s.st.ListEdges(r.Context(), id)
+	resp, err := s.taskDetail(r.Context(), subjectFrom(r), t, blocked, p)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, resp)
+}
 
-	decisions, err := s.st.ListDecisions(r.Context(), id)
+// taskDetail assembles t's full detail for sub, with the body in the form p
+// asks for. blocked is store.BlockedTaskIDs. GET /api/v1/tasks/{id} and its
+// page sibling both answer with it.
+func (s *server) taskDetail(ctx context.Context, sub Subject, t *model.Task, blocked map[string]bool, p model.BodyParams) (*model.TaskDetail, error) {
+	id := t.ID // not the path's id: GetTask follows a rename
+	resp := &model.TaskDetail{Task: *t, Blocked: blocked[id]}
+	out, in, err := s.st.ListEdges(ctx, id)
 	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-
-	governed, err := s.st.GovernedBy(r.Context(), id)
-	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-
-	generated, err := s.st.GeneratedDocs(r.Context(), id)
-	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-
-	reviewers, err := s.st.TaskReviewers(r.Context(), id)
-	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-
-	entity, err := s.taskFieldEntity(r.Context(), subjectFrom(r), t)
-	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-	resp := model.TaskDetail{Task: *t, Blocked: blocked[id], Decisions: decisions, GovernedBy: governed, Generated: generated, Reviewers: reviewers,
-		FieldAccess: fieldAccess(subjectFrom(r), "task", entity)}
-	if rev, err := s.st.ReviewForTask(r.Context(), id); err == nil {
-		resp.Review = rev
-	} else if !errors.Is(err, store.ErrNotFound) {
-		s.mapStoreErr(w, err)
-		return
+		return nil, err
 	}
 	resp.Edges.Out, resp.Edges.In = edgesToJSON(out, in)
-	if resp.DeployWarnings, err = s.st.DeployWarnings(r.Context(), id); err != nil {
-		s.mapStoreErr(w, err)
-		return
+	if resp.Decisions, err = s.st.ListDecisions(ctx, id); err != nil {
+		return nil, err
 	}
-	if lease, err := s.st.ActiveLease(r.Context(), id); err == nil {
+	if resp.GovernedBy, err = s.st.GovernedBy(ctx, id); err != nil {
+		return nil, err
+	}
+	if resp.Generated, err = s.st.GeneratedDocs(ctx, id); err != nil {
+		return nil, err
+	}
+	if resp.Reviewers, err = s.st.TaskReviewers(ctx, id); err != nil {
+		return nil, err
+	}
+	entity, err := s.taskFieldEntity(ctx, sub, t)
+	if err != nil {
+		return nil, err
+	}
+	resp.FieldAccess = fieldAccess(sub, "task", entity)
+	if rev, err := s.st.ReviewForTask(ctx, id); err == nil {
+		resp.Review = rev
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if resp.DeployWarnings, err = s.st.DeployWarnings(ctx, id); err != nil {
+		return nil, err
+	}
+	if lease, err := s.st.ActiveLease(ctx, id); err == nil {
 		l := toLeaseJSON(lease)
 		resp.Lease = &l
-		sessions, err := s.st.AgentSessionsForLease(r.Context(), lease.ID)
-		if err != nil {
-			s.mapStoreErr(w, err)
-			return
+		if resp.AgentSessions, err = s.st.AgentSessionsForLease(ctx, lease.ID); err != nil {
+			return nil, err
 		}
-		resp.AgentSessions = sessions
 	} else if !errors.Is(err, store.ErrNotFound) {
-		s.mapStoreErr(w, err)
-		return
+		return nil, err
 	}
 
-	parent, err := s.st.ParentOf(r.Context(), id)
+	parent, err := s.st.ParentOf(ctx, id)
 	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-	progress, err := s.st.ChildProgress(r.Context(), id)
-	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-	resp.Hierarchy.Progress = progress
-	if resp.InlineRefs, err = s.st.InlineRefsOf(r.Context(), "task", id); err != nil {
-		s.mapStoreErr(w, err)
-		return
+		return nil, err
 	}
 	if parent != nil {
 		resp.Hierarchy.Parent = &model.TaskParent{ID: parent.ID, Title: string(parent.Title), State: parent.State}
 	}
+	if resp.Hierarchy.Progress, err = s.st.ChildProgress(ctx, id); err != nil {
+		return nil, err
+	}
+	if resp.InlineRefs, err = s.st.InlineRefsOf(ctx, "task", id); err != nil {
+		return nil, err
+	}
 
-	blobs, err := s.st.ListTaskBlobs(r.Context(), id)
+	blobs, err := s.st.ListTaskBlobs(ctx, id)
 	if err != nil {
-		s.mapStoreErr(w, err)
-		return
+		return nil, err
 	}
 	resp.Blobs = make([]model.TaskBlob, 0, len(blobs))
 	for _, b := range blobs {
 		b.URL = blobURL(b.Hash, b.Filename)
 		resp.Blobs = append(resp.Blobs, b)
 	}
-	if wantBlocks {
-		if resp.BlocksBody, err = s.readingBlocks(r.Context(), p, "task", t.Body, t.Project, nil); err != nil {
-			s.mapStoreErr(w, err)
-			return
+	if p.As == "blocks" {
+		if resp.BlocksBody, err = s.readingBlocks(ctx, p, "task", t.Body, t.Project, nil); err != nil {
+			return nil, err
 		}
 	}
-
-	writeJSON(w, http.StatusOK, resp)
+	return resp, nil
 }
 
 // getTaskCost handles
@@ -1049,10 +1031,41 @@ func (s *server) setTaskReviewers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, model.TaskReviewers{Reviewers: reviewers})
 }
 
-// publishTasksFromPage handles POST /projects/{id}/tasks/publish: the task
-// page's and a plan page's Publish button, performing `lode task publish`
-// (draft -> ready) through the page-script write gate (WL-REQ-1338). The body
-// names one task, or a plan whose draft tasks are all published.
+// publishTasksFromPage handles POST /projects/{id}/tasks/publish: the plan
+// page's Publish button in the cockpit, through the page-script write gate
+// (WL-REQ-1338).
+func (s *server) publishTasksFromPage(w http.ResponseWriter, r *http.Request) {
+	var body model.TaskPublishInput
+	_, project, ok := s.beginJSONPost(w, r, "publish", &body)
+	if !ok {
+		return
+	}
+	s.publishTasks(w, r, project.ID, body)
+}
+
+// publishTasksInProject handles POST /api/v1/projects/{id}/tasks/publish: the
+// same act from the web app's task and plan pages. Session-only, because it
+// records the event a page's button does; a token publishes with
+// PATCH /api/v1/tasks/{id}.
+func (s *server) publishTasksInProject(w http.ResponseWriter, r *http.Request) {
+	var body model.TaskPublishInput
+	if err := readJSON(w, r, &body); err != nil {
+		s.observeProgressWrite("publish", "refused")
+		writeBodyErr(w, err)
+		return
+	}
+	project, err := s.st.GetProject(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.observeProgressWrite("publish", progressWriteOutcome(err))
+		s.mapStoreErr(w, err)
+		return
+	}
+	s.publishTasks(w, r, project.ID, body)
+}
+
+// publishTasks performs `lode task publish` (draft -> ready) for a page's
+// Publish button. The body names one task, or a plan whose draft tasks are
+// all published.
 //
 // The refusals mirror progressAccept's. A task or plan of another project is
 // a 404, because the route is project-scoped. A task that is not draft, or a
@@ -1061,12 +1074,7 @@ func (s *server) setTaskReviewers(w http.ResponseWriter, r *http.Request) {
 //
 // Each task moves in its own event, so a bulk publish refused part way leaves
 // the tasks before the refusal published and names how many.
-func (s *server) publishTasksFromPage(w http.ResponseWriter, r *http.Request) {
-	var body model.TaskPublishInput
-	_, project, ok := s.beginJSONPost(w, r, "publish", &body)
-	if !ok {
-		return
-	}
+func (s *server) publishTasks(w http.ResponseWriter, r *http.Request, projectID string, body model.TaskPublishInput) {
 	ctx := r.Context()
 	fail := func(err error) {
 		s.observeProgressWrite("publish", progressWriteOutcome(err))
@@ -1085,7 +1093,7 @@ func (s *server) publishTasksFromPage(w http.ResponseWriter, r *http.Request) {
 			fail(err)
 			return
 		}
-		if t.Project != project.ID {
+		if t.Project != projectID {
 			refuse(http.StatusNotFound, "refused", "not found")
 			return
 		}
@@ -1100,12 +1108,12 @@ func (s *server) publishTasksFromPage(w http.ResponseWriter, r *http.Request) {
 			fail(err)
 			return
 		}
-		if doc.Project != project.ID || doc.Kind != "plan" {
+		if doc.Project != projectID || doc.Kind != "plan" {
 			refuse(http.StatusNotFound, "refused", "not found")
 			return
 		}
 		tasks, err := s.st.ListTasks(ctx, store.TaskFilter{
-			Project: project.ID, PlanDoc: doc.ID, States: []string{"draft"},
+			Project: projectID, PlanDoc: doc.ID, States: []string{"draft"},
 		})
 		if err != nil {
 			fail(err)
@@ -1173,6 +1181,11 @@ var taskRouteDocs = map[string]routeDoc{
 		summary:   "Update a task's fields; due is YYYY-MM-DD, and \"\" clears it; the body is Markdown or editor blocks",
 		request:   model.EditTaskInput{},
 		responses: map[int]any{http.StatusOK: model.Task{}, http.StatusForbidden: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusConflict: bodySaveConflict},
+	},
+	"POST /api/v1/projects/{id}/tasks/publish": {
+		summary:   "Publish one draft task, or every draft task of a plan, from a page",
+		request:   model.TaskPublishInput{},
+		responses: map[int]any{http.StatusOK: model.TaskPublishResponse{}},
 	},
 	"PUT /api/v1/tasks/{id}/skills": {
 		summary:   "Set a task's pinned skills",

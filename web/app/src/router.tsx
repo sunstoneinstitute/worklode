@@ -16,6 +16,7 @@ import { isDocumentTab } from "@/lib/content-types"
 import { Deliveries } from "@/pages/Deliveries"
 import { Documents } from "@/pages/Documents"
 import { Drift } from "@/pages/Drift"
+import { TASK_PATHS } from "@/lib/task-kinds"
 import { EditBody } from "@/pages/EditBody"
 import { EditIdea } from "@/pages/EditIdea"
 import { EditRule } from "@/pages/EditRule"
@@ -33,6 +34,7 @@ import { ProjectTasks } from "@/pages/ProjectTasks"
 import { Review } from "@/pages/Review"
 import { Rule } from "@/pages/Rule"
 import { Projects } from "@/pages/Projects"
+import { Task, TaskById } from "@/pages/Task"
 import { Tasks } from "@/pages/Tasks"
 import { Term } from "@/pages/Term"
 
@@ -71,6 +73,12 @@ const tasksRoute = createRoute({
   path: "tasks",
   component: Tasks,
   validateSearch: coerceSearch,
+})
+
+const taskByIdRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "tasks/$taskId",
+  component: TaskById,
 })
 
 const ideasRoute = createRoute({
@@ -193,6 +201,15 @@ const termRoute = createRoute({
   path: "term/$slug",
   component: Term,
 })
+// A task's page, under its kind (WL-REQ-1755). One route for each kind, so an
+// address of no kind stays the server's to answer.
+const taskPageRoutes = TASK_PATHS.map((kind) =>
+  createRoute({
+    getParentRoute: () => projectRoute,
+    path: `${kind}/$n`,
+    component: Task,
+  }),
+)
 
 // The body editors, on the canonical URLs (WL-RULE-1306). The literal "rule"
 // wins over $kind, as it does on the server.
@@ -217,6 +234,7 @@ const reviewRoute = createRoute({
 export const routeTree = rootRoute.addChildren([
   projectsRoute,
   tasksRoute,
+  taskByIdRoute,
   ideasRoute,
   newIdeaRoute,
   editIdeaRoute,
@@ -235,6 +253,7 @@ export const routeTree = rootRoute.addChildren([
     ruleRoute,
     ruleVersionRoute,
     termRoute,
+    ...taskPageRoutes,
     editBodyRoute,
     editRuleRoute,
     reviewRoute,

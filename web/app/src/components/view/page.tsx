@@ -80,16 +80,19 @@ export function Disclosure({
   count,
   id,
   open,
+  onToggle,
   children,
 }: {
   title: string
   count?: ReactNode
   id?: string
   open?: boolean
+  /** Told when it opens and closes, for a part that reads its data only while open */
+  onToggle?: (open: boolean) => void
   children: ReactNode
 }) {
   return (
-    <details id={id} open={open} className="group/disclosure min-w-0 border-t border-divider-line/40 py-3 last:border-b">
+    <details id={id} open={open} onToggle={onToggle && ((event) => onToggle(event.currentTarget.open))} className="group/disclosure min-w-0 border-t border-divider-line/40 py-3 last:border-b">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-lg font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
         <span aria-hidden="true" className="text-sm transition-transform group-open/disclosure:rotate-90">
           ›

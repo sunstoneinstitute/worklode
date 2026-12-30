@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
@@ -27,13 +29,13 @@ func (s *server) taskTimeline(w http.ResponseWriter, r *http.Request) {
 // linked PRs, CI runs and reviews on those PRs, artifacts built from the
 // PRs' merge SHAs, and delivery milestones — ascending by time. Entries are
 // appended source-by-source and then stably sorted, so equal timestamps keep
-// that order. Shared by the JSON /api/v1/tasks/{id}/timeline handler and the
-// GET /tasks/{id} web page.
+// that order. Shared by the timeline endpoint and the task page's data.
 func (s *server) assembleTimeline(ctx context.Context, id string) (*model.Task, []model.TimelineEntry, error) {
 	t, err := s.st.GetTask(ctx, id)
 	if err != nil {
 		return nil, nil, err
 	}
+	id = t.ID // GetTask follows a rename, and every row below hangs off the new id
 
 	// Non-nil, not `var entries []model.TimelineEntry`: this slice is the
 	// response body's "timeline", and a nil one marshals to null rather than
@@ -245,4 +247,117 @@ var timelineRouteDocs = map[string]routeDoc{
 		summary:   "Get a task's merged delivery timeline",
 		responses: map[int]any{http.StatusOK: model.TimelineResponse{}},
 	},
+}
+
+// timelineRows maps a task's timeline entries into the rows its page shows.
+func timelineRows(entries []model.TimelineEntry) []model.TimelineRow {
+	out := make([]model.TimelineRow, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, summarizeEntry(e))
+	}
+	return out
+}
+
+// summarizeEntry renders one timeline entry as a human-readable row: a type
+// label plus a one-line summary. Which fields of the entry are populated
+// follows from its Type — see model.TimelineEntry.
+func summarizeEntry(e model.TimelineEntry) model.TimelineRow {
+	row := model.TimelineRow{At: e.At, Type: e.Type}
+	switch e.Type {
+	case "state":
+		row.Label = "State change"
+		row.Summary = summarizeStateChange(e.Change)
+	case "pr":
+		row.Label = "Pull request"
+		row.Summary = fmt.Sprintf("%s#%d %q %s", e.Repo, e.Number, e.Title, e.State)
+		row.URL = webURL(e.URL)
+	case "ci":
+		row.Label = "CI run"
+		summary := fmt.Sprintf("%s: %s", e.Workflow, e.Status)
+		if e.Conclusion != nil && *e.Conclusion != "" {
+			summary += " (" + *e.Conclusion + ")"
+		}
+		row.Summary = summary
+		row.URL = webURL(e.URL)
+	case "review":
+		row.Label = "Review"
+		row.Summary = fmt.Sprintf("%s: %s", e.Reviewer, e.State)
+	case "artifact":
+		row.Label = "Artifact"
+		row.Summary = fmt.Sprintf("%s %s %s built", e.Kind, e.Name, e.Version)
+	case "landed":
+		row.Label = "Landed"
+		row.Summary = fmt.Sprintf("%s %s on main", e.Repo, shortSHA(e.SHA))
+	case "deployed":
+		row.Label = "Delivered"
+		row.Summary = fmt.Sprintf("%s confirmed in %s", e.Repo, e.Environment)
+	case "released":
+		row.Label = "Released"
+		row.Summary = fmt.Sprintf("%s %s", e.Repo, e.Tag)
+	default:
+		row.Label = e.Type
+	}
+	// A body edit's "old -> new" runs to the whole task body, which is no
+	// summary at all. Any over-long summary is cut to fit the column and
+	// carries the full text in Detail, behind "see more".
+	if r := []rune(row.Summary); len(r) > timelineSummaryMax {
+		row.Detail = row.Summary
+		row.Summary = string(r[:timelineSummaryMax]) + "\u2026"
+	}
+	return row
+}
+
+// timelineSummaryMax is how much of a timeline summary stays in the table
+// cell before the rest moves behind "see more".
+const timelineSummaryMax = 120
+
+// stateChange is the state_log "change" payload store.LogChange writes: a
+// stored row, not an HTTP body, which is why it is declared here rather than
+// in internal/model (WL-RULE-1349). Field "edge" (store.AddEdge / RemoveEdge)
+// uses Op/Type/From/To instead of Old/New — see summarizeStateChange.
+type stateChange struct {
+	Field string `json:"field"`
+	Old   string `json:"old"`
+	New   string `json:"new"`
+	Op    string `json:"op"`
+	Type  string `json:"type"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	// Names is a secrets_materialized row's, in place of Old and New.
+	Names []string `json:"names"`
+}
+
+// summarizeStateChange decodes a state-log "change" payload into a one-line
+// summary. Three shapes: a plain field update (store.LogChange callers like
+// Transition/UpdateTaskFields: {"field", "old", "new"}, "old" omitted for a
+// create), an edge change (store.AddEdge/RemoveEdge:
+// {"field":"edge","op","type","from","to"}), and the secrets a task packed
+// ({"field":"secrets_materialized","names"}).
+func summarizeStateChange(raw json.RawMessage) string {
+	var change stateChange
+	if err := json.Unmarshal(raw, &change); err != nil {
+		return ""
+	}
+	if change.Field == "edge" {
+		verb := "added"
+		if change.Op == "remove" {
+			verb = "removed"
+		}
+		return fmt.Sprintf("edge %s: %s %s %s", verb, change.From, change.Type, change.To)
+	}
+	if len(change.Names) > 0 {
+		return fmt.Sprintf("%s: %s", change.Field, strings.Join(change.Names, ", "))
+	}
+	if change.Old == "" {
+		return fmt.Sprintf("%s set to %s", change.Field, change.New)
+	}
+	return fmt.Sprintf("%s: %s -> %s", change.Field, change.Old, change.New)
+}
+
+// shortSHA abbreviates a commit sha for display.
+func shortSHA(sha string) string {
+	if len(sha) > 8 {
+		return sha[:8]
+	}
+	return sha
 }

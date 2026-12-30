@@ -311,7 +311,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// much they are pushing.
 	s.activityStreamsActive = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "worklode_activity_streams_active",
-		Help: "Open task Activity follows (GET /tasks/{id}/activity/events).",
+		Help: "Open task Activity follows (GET /api/v1/tasks/{id}/activity/events).",
 	})
 	s.activityStreamFramesSent = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "worklode_activity_stream_frames_sent_total",
