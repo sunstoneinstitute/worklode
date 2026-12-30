@@ -169,6 +169,31 @@ func TestSourceNeedsATitleOrAnAddress(t *testing.T) {
 	}
 }
 
+// TestDossierKeepsItsText: deriving references rewrites no idea behind the
+// backs of those who sign it off.
+func TestDossierKeepsItsText(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	cited := createTaskViaAPI(t, it.h, it.tokens["admin"], map[string]any{"project": "intake", "title": "Count dams", "priority": "medium", "kind": "feature"})["id"].(string)
+	link := "Needs https://lode.example/" + cited + " first."
+	c := it.adopted()
+	id := c.Task.ID
+	it.ok(id, "ada", "PATCH", "/api/v1/ideas/"+c.Idea.ID, map[string]any{"body": link + " See " + cited + "."})
+	c = it.atGate2(it.get(id))
+	c = it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")})
+	it.decided(c, "edda", "editor", "approve", "")
+	before := it.get(id)
+
+	var report model.RefDeriveReport
+	decodeBody(t, it.do("rob", "POST", "/api/v1/projects/intake/refs/derive", model.RefDeriveParams{Kind: "task", Refs: []string{id}}), http.StatusOK, &report)
+	if after := it.get(id); after.Task.Body != before.Task.Body || after.Idea.Body != before.Idea.Body || after.Revision != before.Revision {
+		t.Errorf("derive turned the text of %s into\n%s\n%s\nfrom\n%s\n%s: %+v", before.Revision, after.Task.Body, after.Idea.Body, before.Task.Body, before.Idea.Body, report)
+	}
+	if len(report.Nodes) != 1 || report.Nodes[0].Error != "" || report.Nodes[0].Rewrites != 0 {
+		t.Errorf("derive reports %+v, want the idea read and not rewritten", report.Nodes)
+	}
+}
+
 // asOf is c as if revision were the current one, to look up its sign-offs.
 func asOf(c model.IntakeCandidate, revision string) model.IntakeCandidate {
 	c.Revision = revision
