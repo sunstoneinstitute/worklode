@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
+	"github.com/sunstoneinstitute/worklode/internal/kg/iri"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
@@ -422,7 +423,7 @@ func (a *activityEvent) findActor() {
 	default:
 		for _, v := range []string{
 			a.str("actor"), a.str("created_by"),
-			strings.TrimPrefix(a.str("prov:wasAssociatedWith"), "wlid:agent/"),
+			strings.TrimPrefix(a.str("prov:wasAssociatedWith"), iri.CURIE(iri.Agent(""))),
 		} {
 			if v != "" {
 				a.actor = v
