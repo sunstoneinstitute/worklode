@@ -307,7 +307,7 @@ func TestAutomationFires(t *testing.T) {
 	for _, entry := range entries {
 		rows = append(rows, summarizeEntry(entry).Summary)
 	}
-	if want := []string{"state set to ready", "state: ready -> merged", `state: merged -> released (by the automation "release")`}; !slices.Equal(rows, want) {
+	if want := []string{"state set to ready", "state: ready -> merged", `state: merged -> released, by automation "release", after alice marked it merged`}; !slices.Equal(rows, want) {
 		t.Errorf("timeline = %q, want %q", rows, want)
 	}
 	log, err := e.st.StateLogForEntity(t.Context(), "task", id)

@@ -10,6 +10,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/kg/iri"
 )
 
 // eventHorizon is the commit-horizon predicate every cursor read of events
@@ -725,17 +727,22 @@ type StateLogEntry struct {
 	EventID int64
 	At      time.Time
 	// Automation names the workflow automation that made a state change
-	// (WL-REQ-1625), "" for any other change.
-	Automation string
+	// (WL-REQ-1625), "" for any other change. TriggeredBy is the actor of the
+	// change that set the automation off, "" when it names none.
+	Automation, TriggeredBy string
 }
 
 // StateLogForEntity returns the state_log entries for one entity, oldest
 // first (ties broken by insertion order).
 func (s *Store) StateLogForEntity(ctx context.Context, entityKind, entityID string) ([]StateLogEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT l.id, l.change, l.event_id, l.at, coalesce(e.payload->>'wl:automationName', '')
+		`SELECT l.id, l.change, l.event_id, l.at, coalesce(e.payload->>'wl:automationName', ''),
+		        coalesce(t.payload->>'prov:wasAssociatedWith', '')
 		   FROM state_log l
 		   LEFT JOIN events e ON e.id = l.event_id AND e.type = 'wl:AutomationFired' AND l.change->>'field' = 'state'
+		   -- eventbus.AutomationFired.ExternalID is automations:<trigger>:<name>
+		   LEFT JOIN events t ON t.type = '`+typeTaskTransitioned+`'
+		    AND t.id = substring(e.external_id FROM '^automations:(\d{1,18}):')::bigint
 		  WHERE l.entity_kind = $1 AND l.entity_id = $2 ORDER BY l.at, l.id`,
 		entityKind, entityID)
 	if err != nil {
@@ -743,7 +750,8 @@ func (s *Store) StateLogForEntity(ctx context.Context, entityKind, entityID stri
 	}
 	return collectRows(rows, fmt.Sprintf("state log for %s %s", entityKind, entityID), func(r rowScanner) (StateLogEntry, error) {
 		var e StateLogEntry
-		err := r.Scan(&e.ID, &e.Change, &e.EventID, &e.At, &e.Automation)
+		err := r.Scan(&e.ID, &e.Change, &e.EventID, &e.At, &e.Automation, &e.TriggeredBy)
+		e.TriggeredBy = strings.TrimPrefix(e.TriggeredBy, iri.CURIE(iri.Agent("")))
 		e.At = e.At.UTC()
 		return e, err
 	})

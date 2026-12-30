@@ -9,6 +9,7 @@ import (
 	"net/url"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/workflow"
 )
 
 // Timeline calls GET /api/v1/tasks/{id}/timeline.
@@ -31,11 +32,6 @@ func TimelineRender(w io.Writer, entries []model.TimelineEntry) {
 // entry's type-specific fields — see model.TimelineEntry for which fields
 // each type populates.
 func timelineSummary(e model.TimelineEntry) string {
-	if e.Automation != "" {
-		by := fmt.Sprintf(" (by the automation %q)", e.Automation)
-		e.Automation = ""
-		return timelineSummary(e) + by
-	}
 	switch e.Type {
 	case "state":
 		// The change payload is a stored state_log row, not a shape this API
@@ -61,6 +57,12 @@ func timelineSummary(e model.TimelineEntry) string {
 		}
 		old, _ := change["old"].(string)
 		nw, _ := change["new"].(string)
+		if field == workflow.ChangeField {
+			return nw
+		}
+		if e.Automation != "" {
+			return fmt.Sprintf("%s: %s -> %s, %s", field, old, nw, workflow.MovedBy(e.Automation, old, e.TriggeredBy))
+		}
 		if old != "" {
 			return fmt.Sprintf("%s: %s -> %s", field, old, nw)
 		}

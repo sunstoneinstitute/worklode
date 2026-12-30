@@ -170,18 +170,23 @@ func EventStreamRow(w io.Writer, e model.Event) {
 	fmt.Fprintf(w, eventStreamRowFmt, e.ID, LocalTime(e.ReceivedAt), e.Source, e.Type, eventIdentity(e))
 }
 
-// eventIdentity is the event's external id. An automation's has its name and
-// not what it did, so the task and the move follow.
+// eventIdentity is the event's external id, or for an event about a project's
+// workflow what happened: that id says nothing a reader could use, and --json
+// has it.
 func eventIdentity(e model.Event) string {
-	var p struct {
-		Task string `json:"task"`
-		From string `json:"wl:fromState"`
-		To   string `json:"wl:toState"`
-	}
-	if e.Type != "wl:AutomationFired" || json.Unmarshal(e.Payload, &p) != nil {
+	if e.Type != "wl:AutomationFired" && e.Type != "project.workflows_set" {
 		return e.ExternalID
 	}
-	return fmt.Sprintf("%s (%s: %s -> %s)", e.ExternalID, p.Task, p.From, p.To)
+	var payload map[string]any
+	if json.Unmarshal(e.Payload, &payload) != nil {
+		return e.ExternalID
+	}
+	str := func(key string) string { v, _ := payload[key].(string); return dash(v) }
+	if e.Type == "project.workflows_set" {
+		return fmt.Sprintf("workflow of project %s, by %s", str("project"), str("actor"))
+	}
+	return fmt.Sprintf("%s: %s -> %s, by automation %q",
+		str("task"), str("wl:fromState"), str("wl:toState"), str("wl:automationName"))
 }
 
 // EventSubscriberTable prints one row per subscriber: name, offsets, lag,

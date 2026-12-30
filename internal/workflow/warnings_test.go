@@ -147,11 +147,18 @@ func TestCompare(t *testing.T) {
 
 	want := Diff{
 		Workflows: []string{"edited", "gone", "new"}, OldDefault: DefaultName, NewDefault: "new",
+		WorkflowsAdded: []string{"new"}, WorkflowsRemoved: []string{"gone"}, WorkflowsRedefined: []string{"edited"},
 		AutomationsAdded: []string{"five"}, AutomationsRemoved: []string{"four"},
 		AutomationsChanged: []string{"three"}, AutomationsReordered: true,
 	}
-	if got := Compare(from, to); !reflect.DeepEqual(got, want) || got.Empty() {
-		t.Errorf("Compare = %+v, want %+v", got, want)
+	got := Compare(from, to)
+	if !reflect.DeepEqual(got, want) || got.Empty() {
+		t.Errorf("Compare = %#v, want %#v", got, want)
+	}
+	const says = `added workflow "new", removed workflow "gone", changed workflow "edited", made "new" the default instead of "default", ` +
+		`added automation "five", removed automation "four", changed automation "three", changed the order of the automations`
+	if got.String() != says {
+		t.Errorf("the change reads %s, want %s", got, says)
 	}
 	if got := Compare(from, from); !got.Empty() {
 		t.Errorf("Compare of a version with itself = %+v, want empty", got)

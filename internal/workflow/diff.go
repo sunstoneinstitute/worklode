@@ -1,9 +1,11 @@
 package workflow
 
 import (
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -11,8 +13,10 @@ import (
 // Diff is what differs between two versions of a project's workflows, by name:
 // what the review task of WL-REQ-1617 lists.
 type Diff struct {
-	// Workflows are the workflows added, removed or redefined, sorted.
-	Workflows []string
+	// Workflows are the workflows added, removed or redefined, sorted; the
+	// three lists after it say which happened to each.
+	Workflows                                            []string
+	WorkflowsAdded, WorkflowsRemoved, WorkflowsRedefined []string
 	// OldDefault and NewDefault are the two defaults, equal when it stands.
 	OldDefault, NewDefault string
 	AutomationsAdded       []string
@@ -31,6 +35,33 @@ func (d Diff) Empty() bool {
 		len(d.AutomationsChanged) == 0 && !d.AutomationsReordered
 }
 
+// String says what changed on one line: `added workflow "new", removed
+// automation "r"`.
+func (d Diff) String() string {
+	var parts []string
+	each := func(did string, names []string) {
+		for _, name := range names {
+			parts = append(parts, fmt.Sprintf("%s %q", did, name))
+		}
+	}
+	each("added workflow", d.WorkflowsAdded)
+	each("removed workflow", d.WorkflowsRemoved)
+	each("changed workflow", d.WorkflowsRedefined)
+	if d.OldDefault != d.NewDefault {
+		parts = append(parts, fmt.Sprintf("made %q the default instead of %q", d.NewDefault, d.OldDefault))
+	}
+	each("added automation", d.AutomationsAdded)
+	each("removed automation", d.AutomationsRemoved)
+	each("changed automation", d.AutomationsChanged)
+	if d.AutomationsReordered {
+		parts = append(parts, "changed the order of the automations")
+	}
+	if len(parts) == 0 {
+		return "nothing"
+	}
+	return strings.Join(parts, ", ")
+}
+
 // Compare names what differs from one version of a project's workflows to the
 // next. Both must have been decoded from JSON, so that an empty list and an
 // absent one are the same value.
@@ -41,9 +72,17 @@ func Compare(from, to model.ProjectWorkflows) Diff {
 	for _, name := range slices.Compact(names) {
 		a, inFrom := from.Workflows[name]
 		b, inTo := to.Workflows[name]
-		if inFrom != inTo || !reflect.DeepEqual(a, b) {
-			d.Workflows = append(d.Workflows, name)
+		switch {
+		case !inFrom:
+			d.WorkflowsAdded = append(d.WorkflowsAdded, name)
+		case !inTo:
+			d.WorkflowsRemoved = append(d.WorkflowsRemoved, name)
+		case !reflect.DeepEqual(a, b):
+			d.WorkflowsRedefined = append(d.WorkflowsRedefined, name)
+		default:
+			continue
 		}
+		d.Workflows = append(d.Workflows, name)
 	}
 	old := byName(from.Automations)
 	next := byName(to.Automations)
@@ -77,4 +116,17 @@ func byName(list []model.Automation) map[string]model.Automation {
 		m[a.Name] = a
 	}
 	return m
+}
+
+// ChangeField is the state_log field under which a review task's timeline notes
+// a further workflow change; its new value is a sentence and shows as it is.
+const ChangeField = "workflow_change"
+
+// MovedBy says which automation made a move and what set it off: the actor who
+// moved the task into from, "" when nobody is known.
+func MovedBy(automation, from, actor string) string {
+	if actor == "" {
+		return fmt.Sprintf("by automation %q, after it became %s", automation, from)
+	}
+	return fmt.Sprintf("by automation %q, after %s marked it %s", automation, actor, from)
 }

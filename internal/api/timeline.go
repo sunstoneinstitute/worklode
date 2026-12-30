@@ -91,11 +91,12 @@ func (s *server) stateEntries(ctx context.Context, taskID string) ([]model.Timel
 	out := make([]model.TimelineEntry, 0, len(logs))
 	for _, l := range logs {
 		out = append(out, model.TimelineEntry{
-			At:         l.At,
-			Type:       "state",
-			Change:     json.RawMessage(l.Change),
-			EventID:    l.EventID,
-			Automation: l.Automation,
+			At:          l.At,
+			Type:        "state",
+			Change:      json.RawMessage(l.Change),
+			EventID:     l.EventID,
+			Automation:  l.Automation,
+			TriggeredBy: l.TriggeredBy,
 		})
 	}
 	return out, nil

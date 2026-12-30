@@ -16,7 +16,7 @@ type TimelineResponse struct {
 // by Type. At and Type are the only fields every entry carries; the rest are
 // omitempty and populated per type:
 //
-//	state       Change, EventID, Automation
+//	state       Change, EventID, Automation, TriggeredBy
 //	pr          Repo, Number, Title, State, URL, MergedAt
 //	ci          Repo, Workflow, Status, Conclusion, URL, CompletedAt
 //	review      Repo, Number, Reviewer, State
@@ -45,7 +45,10 @@ type TimelineEntry struct {
 	EventID int64           `json:"event_id,omitempty"`
 	// Automation names the workflow automation that made the state change;
 	// absent when a person, an agent or a webhook did.
-	Automation string `json:"automation,omitempty"`
+	// TriggeredBy is the actor of the change that set the automation off, absent
+	// when none is known.
+	Automation  string `json:"automation,omitempty"`
+	TriggeredBy string `json:"triggered_by,omitempty"`
 
 	Repo        string     `json:"repo,omitempty"`
 	Number      int64      `json:"number,omitempty"`

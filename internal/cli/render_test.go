@@ -423,12 +423,18 @@ func TestEventTable(t *testing.T) {
 		{ID: 2, Source: "cli", ExternalID: "c1", Type: "docs.synced", ReceivedAt: at.Add(time.Minute)},
 	})
 	fired := model.Event{ID: 3, Source: "watcher", ExternalID: "automations:2:release", Type: "wl:AutomationFired",
-		Payload: []byte(`{"task": "WL-7", "wl:fromState": "merged", "wl:toState": "released"}`), ReceivedAt: at}
+		Payload: []byte(`{"task": "WL-7", "wl:automationName": "release", "wl:fromState": "merged", "wl:toState": "released"}`), ReceivedAt: at}
 	EventTable(&buf, []model.Event{fired})
 	EventStreamRow(&buf, fired)
 	out := buf.String()
-	if strings.Count(out, "automations:2:release (WL-7: merged -> released)") != 2 {
+	if strings.Count(out, `WL-7: merged -> released, by automation "release"`) != 2 {
 		t.Errorf("a firing does not say what it did:\n%s", out)
+	}
+	buf.Reset()
+	EventTable(&buf, []model.Event{{ID: 4, Source: "cli", ExternalID: "f00", Type: "project.workflows_set",
+		Payload: []byte(`{"project": "data", "actor": "ada"}`), ReceivedAt: at}})
+	if !strings.Contains(buf.String(), "workflow of project data, by ada") {
+		t.Errorf("a workflow change does not say whose it is:\n%s", buf.String())
 	}
 	for _, want := range []string{"ID", "RECEIVED", "SOURCE", "TYPE", "EXTERNAL_ID",
 		"1", "github", "push", "d1", "2", "cli", "docs.synced", "c1"} {
@@ -539,6 +545,26 @@ func TestActorName(t *testing.T) {
 	}
 }
 
+// TestTimelineSummaryWorkflow: a move an automation made says so and what set
+// it off, a noted workflow change reads as the sentence it is, and a person's
+// move reads as it always did.
+func TestTimelineSummaryWorkflow(t *testing.T) {
+	move := []byte(`{"field":"state","old":"merged","new":"released"}`)
+	for want, e := range map[string]model.TimelineEntry{
+		`state: merged -> released`: {Type: "state", Change: move},
+		`state: merged -> released, by automation "release", after ben marked it merged`: {
+			Type: "state", Change: move, Automation: "release", TriggeredBy: "ben"},
+		`state: merged -> released, by automation "release", after it became merged`: {
+			Type: "state", Change: move, Automation: "release"},
+		`ada changed the workflow again`: {
+			Type: "state", Change: []byte(`{"field":"workflow_change","new":"ada changed the workflow again","absorbed_event":9}`)},
+	} {
+		if got := timelineSummary(e); got != want {
+			t.Errorf("timelineSummary(%s) = %q, want %q", e.Change, got, want)
+		}
+	}
+}
+
 // TestTimelineSummaryEdgeChange pins timelineSummary's "edge" case:
 // store.AddEdge/RemoveEdge log {"field":"edge","op","type","from","to"}, not
 // the {"field","old","new"} shape every other state_log row uses, so a naive
@@ -548,10 +574,6 @@ func TestTimelineSummaryEdgeChange(t *testing.T) {
 	added := model.TimelineEntry{
 		Type:   "state",
 		Change: []byte(`{"field":"edge","op":"add","type":"dependsOn","from":"WL-2","to":"WL-1"}`),
-	}
-	if got, want := timelineSummary(model.TimelineEntry{Type: "state", Automation: "release",
-		Change: []byte(`{"field":"state","old":"merged","new":"released"}`)}), `state: merged -> released (by the automation "release")`; got != want {
-		t.Errorf("timelineSummary(automated move) = %q, want %q", got, want)
 	}
 	if got, want := timelineSummary(added), "edge added: WL-2 dependsOn WL-1"; got != want {
 		t.Fatalf("timelineSummary(add) = %q, want %q", got, want)

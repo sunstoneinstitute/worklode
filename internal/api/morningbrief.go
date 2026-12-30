@@ -86,16 +86,13 @@ func morningBriefEventType(ev store.Event) string {
 }
 
 // automatedMove is the part of a wl:AutomationFired payload a reader is told.
-type automatedMove struct {
-	Automation string `json:"wl:automationName"`
-	From       string `json:"wl:fromState"`
-	To         string `json:"wl:toState"`
-}
+type automatedMove struct{ Automation, From, To string }
 
 func automatedMoveOf(payload []byte) automatedMove {
-	var m automatedMove
+	var m map[string]any
 	_ = json.Unmarshal(payload, &m)
-	return m
+	str := func(key string) string { v, _ := m[key].(string); return v }
+	return automatedMove{Automation: str("wl:automationName"), From: str("wl:fromState"), To: str("wl:toState")}
 }
 
 // morningBriefProject attributes one event to a project: payload "project",

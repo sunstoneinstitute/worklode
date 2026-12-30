@@ -32,6 +32,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/overview"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
+	"github.com/sunstoneinstitute/worklode/internal/workflow"
 )
 
 // assetHandler serves internal/ui's embedded /assets/ tree (stylesheet and
@@ -1017,10 +1018,7 @@ func summarizeEntry(e model.TimelineEntry) ui.TimelineRow {
 	switch e.Type {
 	case "state":
 		row.Label = "State change"
-		row.Summary = summarizeStateChange(e.Change)
-		if e.Automation != "" {
-			row.Summary += fmt.Sprintf(" (by the automation %q)", e.Automation)
-		}
+		row.Summary = summarizeStateChange(e)
 	case "pr":
 		row.Label = "Pull request"
 		row.Summary = fmt.Sprintf("%s#%d %q %s", e.Repo, e.Number, e.Title, e.State)
@@ -1084,10 +1082,17 @@ type stateChange struct {
 // Transition/UpdateTaskFields: {"field", "old", "new"}, "old" omitted for a
 // create), and an edge change (store.AddEdge/RemoveEdge:
 // {"field":"edge","op","type","from","to"}).
-func summarizeStateChange(raw json.RawMessage) string {
+func summarizeStateChange(e model.TimelineEntry) string {
 	var change stateChange
-	if err := json.Unmarshal(raw, &change); err != nil {
+	if err := json.Unmarshal(e.Change, &change); err != nil {
 		return ""
+	}
+	if change.Field == workflow.ChangeField {
+		return change.New
+	}
+	if e.Automation != "" {
+		return fmt.Sprintf("%s: %s -> %s, %s", change.Field, change.Old, change.New,
+			workflow.MovedBy(e.Automation, change.Old, e.TriggeredBy))
 	}
 	if change.Field == "edge" {
 		verb := "added"

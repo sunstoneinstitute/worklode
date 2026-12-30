@@ -30,6 +30,12 @@ func TestTimelineEntryKeysPerType(t *testing.T) {
 		want: []string{"at", "change", "event_id", "type"},
 	}, {
 		entry: model.TimelineEntry{
+			At: at, Type: "state", Change: json.RawMessage(`{"field":"state"}`), EventID: 7,
+			Automation: "release", TriggeredBy: "ben",
+		},
+		want: []string{"at", "automation", "change", "event_id", "triggered_by", "type"},
+	}, {
+		entry: model.TimelineEntry{
 			At: at, Type: "pr", Repo: "o/r", Number: 42, Title: "t",
 			State: "merged", URL: "https://x", MergedAt: &merged,
 		},
