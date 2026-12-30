@@ -89,6 +89,18 @@ project. `lode task brief <id> --json` carries the result as
 (a list, never null). The task's own `deliverables` is null when it inherits.
 The `working-under-worklode` and `done` skills read the two brief fields.
 
+**The done check (WL-REQ-135).** `lode task set state merged <id>` closes the
+task and then checks what the task declares. It writes what it finds to stderr,
+and nothing it finds changes the exit code or the shape of `--json`. The task it
+prints is past `merged` when the merge it found is already deployed. For `merge` it looks for
+the task's branch on the default branch of the clone it runs in: a merge it
+finds goes to `POST /api/v1/merges`, as the `post-merge` hook does, and anything
+else is a warning that says what was looked at. For a deliverable it prints the
+reported state, or warns that there is none. For `manual` it prints nothing.
+The other states and `lode task complete` run no check. Over the MCP `lode` tool
+there is no clone, so `merge` is always reported as not checked. The `worklode`
+skill's `references/entities-and-edges.md` and the `done` skill describe it.
+
 **`lode event tail` without `--follow` (WL-REQ-1921)** prints the newest
 `--limit` events (at most 200), oldest first, from `GET /api/v1/events?latest=true`.
 With `--after <id>` it pages forward from that id as before. `--json` carries
