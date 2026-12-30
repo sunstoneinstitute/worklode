@@ -149,6 +149,7 @@ func TestSetWorkflowDryRun(t *testing.T) {
 			{"name": "y", "on": {"to": "merged"}, "then": {"to": "ready"}},
 			{"name": "z", "on": {"to": "completed"}, "then": {"to": "ready"}}]}`,
 		"project", "set", "workflow", "proj", "--file", "-")
+	stranded := createWorkflowTask(t, lode, "b") // b cannot reach deployed_prod
 	before := lode("", "project", "workflow", "proj", "--json")
 
 	next := `{"default": "d", "workflows": {
@@ -199,6 +200,9 @@ func TestSetWorkflowDryRun(t *testing.T) {
 	var resp model.ProjectWorkflowsResponse
 	if err := json.Unmarshal([]byte(lode("", append(args, "--json")...)), &resp); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(resp.Warnings, "\n"), "1 open task ("+stranded+") is set to workflow \"b\"") {
+		t.Errorf("warnings = %q, want one about %s", resp.Warnings, stranded)
 	}
 	if len(resp.Warnings) < 2 || !reflect.DeepEqual(resp.Warnings, change.Warnings) {
 		t.Errorf("the write warns %q, the dry run warned %q", resp.Warnings, change.Warnings)

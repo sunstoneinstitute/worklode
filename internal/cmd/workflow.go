@@ -311,26 +311,25 @@ func previewWorkflows(ctx context.Context, c *cli.Client, project string, pw mod
 			out.WorkflowsChanged = append(out.WorkflowsChanged, name)
 		}
 	}
-	if len(out.WorkflowsRemoved) > 0 {
-		tasks, _, err := c.ListTasks(ctx, model.TaskListParams{Project: project})
-		if err != nil {
-			return workflowChange{}, err
+	tasks, _, err := c.ListTasks(ctx, model.TaskListParams{Project: project})
+	if err != nil {
+		return workflowChange{}, err
+	}
+	open := slices.DeleteFunc(tasks.Tasks, func(t model.Task) bool { return t.Closed })
+	var named []string
+	for _, t := range open {
+		if slices.Contains(out.WorkflowsRemoved, t.Workflow) {
+			named = append(named, fmt.Sprintf("%s (%s)", t.ID, t.Workflow))
 		}
-		var named []string
-		for _, t := range tasks.Tasks {
-			if !t.Closed && slices.Contains(out.WorkflowsRemoved, t.Workflow) {
-				named = append(named, fmt.Sprintf("%s (%s)", t.ID, t.Workflow))
-			}
-		}
-		if len(named) > 0 {
-			return workflowChange{}, workflow.StillNamedError(named)
-		}
+	}
+	if len(named) > 0 {
+		return workflowChange{}, workflow.StillNamedError(named)
 	}
 	p, err := c.GetProject(ctx, project)
 	if err != nil {
 		return workflowChange{}, err
 	}
-	out.Warnings = orEmpty(workflow.Warnings(&to, p.Repos))
+	out.Warnings = orEmpty(workflow.Warnings(&to, p.Repos, open))
 	return out, nil
 }
 

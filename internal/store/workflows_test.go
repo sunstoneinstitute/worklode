@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -602,5 +603,53 @@ func TestResolveDeliveryTailFollowsTheWorkflow(t *testing.T) {
 				t.Errorf("states = %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestWorkflowTasks: the open tasks a warning can be about.
+func TestWorkflowTasks(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	if _, err := s.db.Exec(`INSERT INTO project_repos (project_id, repo, done_state) VALUES ('horndb', 'o/r', 'deployed_prod')`); err != nil {
+		t.Fatal(err)
+	}
+	add := func(state string) string {
+		id := createTask(t, s, taskTestNow, defaultTaskInput()).ID
+		walkTo(t, s, id, state)
+		return id
+	}
+	add("ready")
+	own := add("ready")
+	setWorkflows(t, s, "horndb", chose("default", map[string]model.Workflow{"w": {States: coreAnd()}}))
+	if err := setTaskWorkflow(t, s, own, "w"); err != nil {
+		t.Fatal(err)
+	}
+	add("merged") // by hand, which closes it
+	landed, gone := add("merged"), add("merged")
+	for i, id := range []string{landed, gone} {
+		if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+			sha := fmt.Sprintf("sha%d", i)
+			if err := InsertTaskCommit(tx, TaskCommit{TaskID: id, Repo: "o/r", SHA: sha, Source: "local_merge", SeenAt: taskTestNow}); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO main_commits (repo, sha, pushed_at) VALUES ('o/r', $1, now())`, sha)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE tasks SET deleted_at = now() WHERE id = $1`, gone); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := s.WorkflowTasks(t.Context(), "horndb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, task := range tasks {
+		got = append(got, task.ID+" "+task.State+" "+task.Workflow)
+	}
+	if want := []string{own + " ready w", landed + " merged "}; !slices.Equal(got, want) {
+		t.Errorf("tasks = %q, want %q", got, want)
 	}
 }

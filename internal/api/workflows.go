@@ -70,8 +70,13 @@ func (s *server) writeWorkflows(w http.ResponseWriter, r *http.Request, id strin
 		s.mapStoreErr(w, err)
 		return
 	}
+	tasks, err := s.st.WorkflowTasks(r.Context(), id)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, model.ProjectWorkflowsResponse{
-		ProjectWorkflows: pw, Warnings: workflow.Warnings(&pw, repos),
+		ProjectWorkflows: pw, Warnings: workflow.Warnings(&pw, repos, tasks),
 	})
 }
 

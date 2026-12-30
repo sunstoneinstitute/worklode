@@ -36,6 +36,26 @@ func (s *Store) OpenWorkflowReview(ctx context.Context, projectID string) (strin
 	return id, nil
 }
 
+// WorkflowTasks lists the open tasks of the project that workflow.Warnings can
+// say something about: those in a delivery state and those that name a workflow
+// of their own.
+func (s *Store) WorkflowTasks(ctx context.Context, projectID string) ([]model.Task, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT t.id, t.state, coalesce(t.workflow, '') FROM tasks t
+		  WHERE t.project_id = $1 AND t.deleted_at IS NULL
+		    AND (t.workflow IS NOT NULL OR `+deliveryRank("t.state")+` > 0)
+		    AND NOT `+taskClosed("t")+`
+		  ORDER BY t.created_at, t.id`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("open tasks of project %s: %w", projectID, err)
+	}
+	return collectRows(rows, "open tasks of project "+projectID, func(r rowScanner) (model.Task, error) {
+		var t model.Task
+		err := r.Scan(&t.ID, &t.State, &t.Workflow)
+		return t, err
+	})
+}
+
 // decodeWorkflows reads a projects.workflows value; nil for NULL.
 func decodeWorkflows(projectID string, raw []byte) (*model.ProjectWorkflows, error) {
 	if raw == nil {
