@@ -1,6 +1,7 @@
 package api
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +163,7 @@ func TestMapWorkItemMissingDisplayNameFallsBackToID(t *testing.T) {
 
 // notFoundActors is a resolveActor func that reports every non-empty id as
 // store.ErrNotFound — the real GetActor's signal for "no such actor", which
-// pinnedBySummary must treat as a fallback, not a hard failure.
+// curatedActorSummary must treat as a fallback, not a hard failure.
 func notFoundActors() func(string) (*store.Actor, error) {
 	return func(id string) (*store.Actor, error) {
 		if id == "" {
@@ -257,16 +258,48 @@ func TestBuildPinnedFocusNoPinner(t *testing.T) {
 // carries title/accountable/readiness when a title is set.
 func TestBuildNextDecision(t *testing.T) {
 	t.Parallel()
-	if got := buildNextDecision(&store.Project{}); got != nil {
-		t.Errorf("next decision = %#v, want nil for an unset title", got)
+	if got, err := buildNextDecision(&store.Project{}, notFoundActors()); got != nil || err != nil {
+		t.Errorf("next decision = %#v, %v, want nil for an unset title", got, err)
 	}
-	got := buildNextDecision(&store.Project{
+	set := &store.Project{
 		DecisionTitle: "Pick a datastore", DecisionAccountable: "stig",
 		DecisionReadiness: "blocked on benchmark",
-	})
+	}
+	got, err := buildNextDecision(set, notFoundActors())
+	if err != nil {
+		t.Fatalf("buildNextDecision: %v", err)
+	}
 	if got == nil || got.Title != "Pick a datastore" ||
 		got.Accountable != "stig" || got.Readiness != "blocked on benchmark" {
 		t.Errorf("next decision = %#v, want the three fields populated", got)
+	}
+	// Someone with no actor row keeps the name as it was set.
+	if a := got.AccountableActor; a == nil || a.ID != "" || a.Name != "stig" {
+		t.Errorf("accountable_actor = %#v, want the raw name", a)
+	}
+}
+
+// TestBuildCockpitRally asserts a rally's card counts direct members alone,
+// once each: a member joined by two kinds of dependency has a node per edge,
+// and a member's own blockers sit deeper in the tree (WL-REQ-99).
+func TestBuildCockpitRally(t *testing.T) {
+	t.Parallel()
+	rally := &model.Task{ID: "WL-9", Title: "Ship the cockpit"}
+	got := buildCockpitRally(rally, 4, model.BlockerTree{Blockers: []model.BlockerNode{
+		{ID: "WL-2", Title: "Second", Depth: 1, Kind: "buildDependsOn"},
+		{ID: "WL-2", Title: "Second", Depth: 1, Kind: "relatedTo"},
+		{ID: "WL-3", Title: "Third", Depth: 1},
+		{ID: "WL-4", Title: "Under the third", Depth: 2},
+	}})
+	want := &model.CockpitRally{
+		ID: "WL-9", Title: "Ship the cockpit", URL: "/tasks/WL-9", Done: 2, Total: 4,
+		Open: []model.CockpitRallyMember{
+			{ID: "WL-2", Title: "Second", URL: "/tasks/WL-2"},
+			{ID: "WL-3", Title: "Third", URL: "/tasks/WL-3"},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("rally = %#v, want %#v", got, want)
 	}
 }
 
@@ -307,8 +340,8 @@ func TestRankSecondaryConcernsNamesBlockingPlan(t *testing.T) {
 		t.Fatalf("Blocked() = false for a task a plan holds, which Claim refuses")
 	}
 	got, _ := rankSecondaryConcerns([]store.ProjectWorkFact{f}, time.Now())
-	if len(got) != 1 || got[0].Kind != "blocker" || got[0].Title != "Plan A" || got[0].URL != "/docs/7" {
-		t.Fatalf("concerns = %#v, want one blocker naming Plan A at /docs/7", got)
+	if len(got) != 1 || got[0].Kind != "blocker" || got[0].Title != "Plan A" || got[0].URL != "/docs/WL-PLAN-7" {
+		t.Fatalf("concerns = %#v, want one blocker naming Plan A at /docs/WL-PLAN-7", got)
 	}
 	if !strings.Contains(got[0].Evidence.Summary, "WL-PLAN-7") {
 		t.Errorf("evidence = %q, want it to name the blocking plan (WL-PLAN-7)", got[0].Evidence.Summary)
