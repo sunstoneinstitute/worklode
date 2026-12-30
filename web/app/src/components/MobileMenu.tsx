@@ -1,8 +1,11 @@
 import type { CSSProperties } from "react"
-import { Link } from "@tanstack/react-router"
+import { useParams } from "@tanstack/react-router"
+import { useProject } from "@/api/queries"
+import { AppLink } from "@/components/view/app-link"
+import { GLOBAL_NAV_ITEMS, projectNavItems } from "@/lib/project-nav"
 
-// Matches Figma's Mobile Components > Menu Mobile ("Open"), cut to the
-// pages the server serves.
+// Matches Figma's Mobile Components > Menu Mobile ("Open"): the global
+// destinations, and the open project's pages under its name.
 
 // Waits for the panel's roll-down to mostly finish before items start
 // fading in on open (see [data-mobile-menu-item] in index.css), then
@@ -10,28 +13,47 @@ import { Link } from "@tanstack/react-router"
 // property: index.css only applies it while opening, and closing uses a
 // fixed, fast, unstaggered delay instead.
 const STAGGER_BASE_MS = 180
-const STAGGER_STEP_MS = 60
+const STAGGER_STEP_MS = 40
 
 function itemDelay(index: number) {
   return { "--item-delay": `${STAGGER_BASE_MS + index * STAGGER_STEP_MS}ms` } as CSSProperties
 }
 
+const LINK = "text-text-light no-underline hover:text-text-light hover:underline dark:hover:text-text-light"
+
 export function MobileMenu({ onNavigate }: { onNavigate?: () => void }) {
+  const { projectId } = useParams({ strict: false })
   return (
     <div data-mobile-menu className="fixed inset-x-0 top-13 bottom-0 z-40 lg:hidden">
-      <div
+      <nav
+        aria-label="Menu"
         data-mobile-menu-panel
-        className="flex h-full flex-col items-center gap-22.75 overflow-y-auto bg-primary px-5 pt-12.5 pb-10"
+        className="flex h-full flex-col items-center gap-8 overflow-y-auto bg-primary px-5 pt-10 pb-10"
       >
-        <Link
-          to="/projects"
-          data-mobile-menu-item
-          style={itemDelay(0)}
-          className="text-xl font-medium text-text-light"
-          onClick={onNavigate}
-        >
-          Projects
-        </Link>
+        {GLOBAL_NAV_ITEMS.map((item, index) => (
+          <AppLink key={item.path} href={item.path} data-mobile-menu-item style={itemDelay(index)} className={`${LINK} text-xl font-medium`} onClick={onNavigate}>
+            {item.label}
+          </AppLink>
+        ))}
+        {projectId ? <ProjectLinks projectId={projectId} onNavigate={onNavigate} /> : null}
+      </nav>
+    </div>
+  )
+}
+
+function ProjectLinks({ projectId, onNavigate }: { projectId: string; onNavigate?: () => void }) {
+  const project = useProject(projectId)
+  if (!project.data) return null
+  return (
+    <div data-mobile-menu-item style={itemDelay(GLOBAL_NAV_ITEMS.length)} className="flex w-full flex-col gap-5 border-t border-text-light/40 pt-8 text-text-light">
+      <h2 className="text-lg font-medium">{project.data.name}</h2>
+      <div className="grid grid-cols-2 gap-x-5 gap-y-4">
+        {projectNavItems(project.data.has_specs ?? false).map(({ label, Icon, path }) => (
+          <AppLink key={label} href={`/projects/${projectId}${path}`} className={`${LINK} flex items-center gap-2.5 text-base`} onClick={onNavigate}>
+            <Icon size={22} />
+            {label}
+          </AppLink>
+        ))}
       </div>
     </div>
   )
