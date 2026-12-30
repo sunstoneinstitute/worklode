@@ -40,9 +40,6 @@ func pages(t *testing.T) map[string]string {
 	// on, which is what turns a narrow column into a horizontal scrollbar.
 	token := "bigquery://sunstone_prod.casualty_reconciliation.daily_partitioned_snapshot_v3"
 	longTitle := "Make the narrow-width reflow check runnable, so the WCAG fixes are measured and not just asserted"
-	// A title carrying an identifier is the ordinary case a narrow column has
-	// to survive, and the identifier is the half a browser cannot break.
-	tokenTitle := "Reconcile " + token + " against the source extract"
 	comps := map[string]templ.Component{
 		"doc": Doc(DocView{
 			Page: PageProps{Title: "Project cockpit"},
@@ -76,44 +73,6 @@ func pages(t *testing.T) map[string]string {
 				Revision: "3", RequiredActorName: "stig@sunstoneinstitute.ai",
 				Age: "2d ago", ReturnURL: "/docs/WL-SPEC-32",
 			}},
-		}),
-		"deliverables": Deliverables(DeliverablesView{
-			Page: PageProps{Title: "Deliverables"}, Project: proj, NewURL: "/projects/worklode/deliverables/new",
-			Groups: []DeliverableGroup{{Rows: []DeliverableRow{{
-				ID: "DL-4", Name: "Daily casualty reconciliation snapshot",
-				Description: "The partitioned daily snapshot the newsroom queries, republished whenever an upstream correction lands",
-				URL:         "https://console.cloud.google.com/bigquery?project=sunstone-prod&ws=!1m5!1m4!4m3!1ssunstone-prod!2scasualty_reconciliation",
-				CreatedBy:   "stig", CreatedAt: now, Artifact: token,
-				ReportedState: "published", ReportedAt: &now,
-			}}}},
-		}),
-		// Two sections: one holding a long task title, an unbreakable
-		// artifact address and a deliverable, and one holding nothing, so
-		// both branches of milestoneSection are measured.
-		"milestones": Milestones(MilestonesView{
-			Page: PageProps{Title: "Milestones"}, Project: proj,
-			CanonicalURL: "/projects/worklode/milestones",
-			Milestones: []MilestoneSection{{
-				ID: "WL-MILE-1", Title: "Internal review of the casualty reconciliation methodology",
-				TasksTotal: 3, TasksClosed: 1, DeliverablesTotal: 2, DeliverablesLive: 1,
-				Tasks: []MilestoneTaskRow{
-					{ID: "WL-234", Title: longTitle, State: "in_progress", Assignee: "stig@sunstoneinstitute.ai"},
-					{ID: "WL-141", Title: tokenTitle, State: "ready"},
-				},
-				Deliverables: []DeliverableRow{{
-					ID: "WL-DEL-4", Name: "Daily casualty reconciliation snapshot",
-					Description: "The partitioned daily snapshot the newsroom queries, republished whenever an upstream correction lands",
-					CreatedBy:   "stig", CreatedAt: now, Artifact: token,
-					ReportedState: "published", ReportedAt: &now,
-				}},
-			}, {
-				ID: "WL-MILE-2", Title: "Publication and the editorial evaluation that gates it",
-			}},
-		}),
-		"newdeliverable": NewDeliverable(NewDeliverableView{
-			Form: FormShell{Page: PageProps{Title: "Declare a deliverable"}, Project: proj, Action: "/projects/worklode/deliverables/new", CancelURL: "/projects/worklode/deliverables"},
-			Name: "Daily casualty reconciliation snapshot", Artifact: token,
-			URL: "https://console.cloud.google.com/bigquery?project=sunstone-prod",
 		}),
 		"placeholder": Placeholder(PlaceholderView{
 			Page: PageProps{Title: "Decisions"}, Heading: "Decisions", Project: &proj, ActiveSection: "decisions",

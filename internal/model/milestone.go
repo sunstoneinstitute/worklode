@@ -14,6 +14,18 @@ type Milestone struct {
 	CreatedAt time.Time         `json:"created_at"`
 	UpdatedAt time.Time         `json:"updated_at"`
 	Progress  MilestoneProgress `json:"progress"`
+	// Children is set on the list route with ?children=true only.
+	Children *MilestoneChildren `json:"children,omitempty"`
+}
+
+// MilestoneChildren is what a milestone holds and what it depends on.
+type MilestoneChildren struct {
+	// Tasks are its tasks, without their bodies.
+	Tasks        []Task        `json:"tasks"`
+	Deliverables []Deliverable `json:"deliverables"`
+	// References are the deliverables it depends on, in this project or
+	// another (WL-REQ-122).
+	References []Deliverable `json:"references"`
 }
 
 // MilestoneProgress is the derived query WL-REQ-118 makes of a milestone's
@@ -29,6 +41,17 @@ type MilestoneProgress struct {
 // MilestoneListResponse is GET /api/v1/projects/{id}/milestones.
 type MilestoneListResponse struct {
 	Milestones []Milestone `json:"milestones"`
+	// ReportStates are the states a person may report for a deliverable, in
+	// the order a menu offers them. Set with ?children=true only.
+	ReportStates []string `json:"report_states,omitempty"`
+}
+
+// MilestoneListParams is the query string of GET
+// /api/v1/projects/{id}/milestones.
+type MilestoneListParams struct {
+	// Children, when true, adds each milestone's tasks, deliverables and
+	// references.
+	Children bool `query:"children,omitempty"`
 }
 
 // MilestoneDetail is GET /api/v1/milestones/{id}: the milestone plus the

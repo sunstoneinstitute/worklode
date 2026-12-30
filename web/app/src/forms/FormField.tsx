@@ -49,30 +49,45 @@ export function FormField({
       </p>
     )
 
+  const fieldLabel = (
+    <FieldLabel htmlFor={id} className={item.hideLabel ? "sr-only" : undefined}>
+      {label}
+    </FieldLabel>
+  )
+  const control =
+    lockedReason && locked ? (
+      locked
+    ) : (
+      // oxlint-disable-next-line react/static-components -- widgetFor picks from a fixed set of module-level components
+      <Widget
+        id={id}
+        label={label}
+        value={value}
+        onChange={onChange}
+        schema={schema}
+        placeholder={item.placeholder}
+        invalid={Boolean(error)}
+        required={required}
+        describedBy={describedBy}
+        item={item}
+        readOnly={readOnly || Boolean(lockedReason)}
+        cellErrors={cellErrors}
+        fill={fill}
+      />
+    )
+
   return (
     <Field data-invalid={error ? true : undefined}>
-      <FieldLabel htmlFor={id} className={item.hideLabel ? "sr-only" : undefined}>
-        {label}
-      </FieldLabel>
-      {lockedReason && locked ? (
-        locked
+      {schema.type === "boolean" ? (
+        <div className="flex items-start gap-2.5">
+          {control}
+          {fieldLabel}
+        </div>
       ) : (
-        // oxlint-disable-next-line react/static-components -- widgetFor picks from a fixed set of module-level components
-        <Widget
-          id={id}
-          label={label}
-          value={value}
-          onChange={onChange}
-          schema={schema}
-          placeholder={item.placeholder}
-          invalid={Boolean(error)}
-          required={required}
-          describedBy={describedBy}
-          item={item}
-          readOnly={readOnly || Boolean(lockedReason)}
-          cellErrors={cellErrors}
-          fill={fill}
-        />
+        <>
+          {fieldLabel}
+          {control}
+        </>
       )}
       {lockedReason ? <p className="text-xs text-muted-foreground">{lockedReason}</p> : null}
       {schema.description ? <FieldDescription id={descriptionId}>{schema.description}</FieldDescription> : null}

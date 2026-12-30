@@ -4,13 +4,13 @@
 // public surfaces only: the bootstrap-token JSON API creates milestones,
 // attaches tasks and deliverables to them (and refuses a cross-project
 // attach), the derived progress counts come back on the list and detail
-// routes, and the two project-local web pages (Milestones, Deliverables)
-// render what the API computed. A task that carries no milestone is proven
+// routes, and the Milestones page's one read carries each milestone's children. A task that carries no milestone is proven
 // to need no such attachment anywhere.
 package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -174,62 +174,40 @@ func TestMilestoneJourney(t *testing.T) {
 		t.Fatalf("mile1 detail deliverables = %+v, want del1 and del2", detail.Deliverables)
 	}
 
-	// --- Step 5: the two web pages -------------------------------------------
+	// --- Step 5: what the Milestones page reads, before and after a detach ---
 
-	code, body := getPage(t, srv.URL+"/projects/a/milestones")
-	if code != http.StatusOK {
-		t.Fatalf("GET /projects/a/milestones: status = %d, want 200", code)
-	}
-	for _, want := range []string{
-		string(mile1.Title), string(mile2.Title),
-		"0/1 tasks closed \u00b7 0/2 deliverables live", // mile1: nothing closed or live yet
-		"0/0 tasks closed \u00b7 0/0 deliverables live", // mile2: nothing attached
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("milestones page missing %q:\n%s", want, body)
+	children := func() map[string]*model.MilestoneChildren {
+		t.Helper()
+		status, body := getAuthed(t, srv.URL+"/api/v1/projects/a/milestones?children=true", bootstrapToken)
+		if status != http.StatusOK {
+			t.Fatalf("GET milestones with children: status = %d, body %s", status, body)
 		}
-	}
-
-	// Before any detach, both deliverables sit under mile1 and none are
-	// unattached, so the page has exactly one group and renders flat (no
-	// milestone header) — today's plain list. Detaching del1 gives the page
-	// a second, unattached group, and that's what turns the header on: the
-	// milestone header and the "reappears once nullable" behavior are the
-	// same page load.
-	code, body = getPage(t, srv.URL+"/projects/a/deliverables")
-	if code != http.StatusOK {
-		t.Fatalf("GET /projects/a/deliverables (before detach): status = %d, want 200", code)
-	}
-	if strings.Contains(body, "<h4>") {
-		t.Fatalf("deliverables page has a group header before a second group exists:\n%s", body)
-	}
-	for _, want := range []string{del1.Name, del2.Name} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("deliverables page (before detach) missing %q:\n%s", want, body)
+		var list model.MilestoneListResponse
+		if err := json.Unmarshal([]byte(body), &list); err != nil {
+			t.Fatalf("decode milestones: %v (body %s)", err, body)
 		}
+		out := map[string]*model.MilestoneChildren{}
+		for _, m := range list.Milestones {
+			if m.Children == nil {
+				t.Fatalf("milestone %s came without its children: %s", m.ID, body)
+			}
+			out[m.ID] = m.Children
+		}
+		return out
+	}
+	before := children()
+	if c := before[mile1.ID]; len(c.Tasks) != 1 || c.Tasks[0].ID != task1.ID || len(c.Deliverables) != 2 {
+		t.Fatalf("mile1 children = %+v, want task1 and both deliverables", c)
+	}
+	if c := before[mile2.ID]; len(c.Tasks)+len(c.Deliverables)+len(c.References) != 0 {
+		t.Fatalf("mile2 children = %+v, want none", c)
 	}
 
 	if _, _, err := admin.SetDeliverableMilestone(ctx, del1.ID, ""); err != nil {
 		t.Fatalf("detach deliverable 1: %v", err)
 	}
-
-	code, body = getPage(t, srv.URL+"/projects/a/deliverables")
-	if code != http.StatusOK {
-		t.Fatalf("GET /projects/a/deliverables (after detach): status = %d, want 200", code)
-	}
-	if !strings.Contains(body, string("<h4>"+mile1.Title+"</h4>")) {
-		t.Fatalf("deliverables page missing the %s group header:\n%s", mile1.Title, body)
-	}
-	if !strings.Contains(body, "<h4>No milestone</h4>") {
-		t.Fatalf("deliverables page missing the unattached group header:\n%s", body)
-	}
-	mileHeaderIdx := strings.Index(body, string("<h4>"+mile1.Title+"</h4>"))
-	unattachedIdx := strings.Index(body, "<h4>No milestone</h4>")
-	del1Idx := strings.Index(body, del1.Name)
-	del2Idx := strings.Index(body, del2.Name)
-	if !(mileHeaderIdx < del2Idx && del2Idx < unattachedIdx && unattachedIdx < del1Idx) {
-		t.Fatalf("deliverables page groups out of order: mile header %d, del2 %d, unattached header %d, del1 %d:\n%s",
-			mileHeaderIdx, del2Idx, unattachedIdx, del1Idx, body)
+	if c := children()[mile1.ID]; len(c.Deliverables) != 1 || c.Deliverables[0].ID != del2.ID {
+		t.Fatalf("mile1 deliverables after the detach = %+v, want just del2", c.Deliverables)
 	}
 
 	// --- Step 6: the task with no milestone stays legal everywhere ----------

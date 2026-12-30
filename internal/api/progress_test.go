@@ -195,10 +195,10 @@ func TestProgressSidebarEntry(t *testing.T) {
 	createProject(t, st, "bare")
 	seedProgressProject(t, h, token, "proj")
 
-	if !strings.Contains(getPage(t, h, "/projects/proj/milestones").Body.String(), "/projects/proj/progress") {
+	if !strings.Contains(getPage(t, h, "/projects/proj/decisions").Body.String(), "/projects/proj/progress") {
 		t.Error("the sidebar has no Progress entry")
 	}
-	bare := getPage(t, h, "/projects/bare/milestones").Body.String()
+	bare := getPage(t, h, "/projects/bare/decisions").Body.String()
 	if strings.Contains(bare, "/projects/bare/progress") {
 		t.Error("a project with no spec still links to Progress from its sidebar")
 	}

@@ -1,5 +1,6 @@
 import type { components } from "@/api/schema"
 import type { FormConfig } from "../types"
+import deliverableJson from "./deliverable.json"
 import ideaJson from "./idea.json"
 import taskJson from "./task.json"
 
@@ -26,5 +27,7 @@ export const form =
 
 export const ideaForm = form<components["schemas"]["CreateIdeaInput"] & components["schemas"]["PatchIdeaInput"]>()(ideaJson)
 export const taskForm = form<components["schemas"]["EditTaskInput"]>()(taskJson)
+/** The New deliverable page adds the project's milestones as the milestone choices */
+export const deliverableForm = form<components["schemas"]["CreateDeliverableInput"]>()(deliverableJson)
 
-export const CONFIGS = [ideaForm, taskForm]
+export const CONFIGS = [ideaForm, taskForm, deliverableForm]
