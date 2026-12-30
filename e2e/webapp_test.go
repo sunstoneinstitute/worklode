@@ -127,6 +127,36 @@ func TestWebAppOneHost(t *testing.T) {
 		}
 	}
 
+	// 2d. So are Home and the inbox, and the session's own Home and inbox read
+	// over /api/v1 (WL-REQ-346, WL-REQ-347). Moving the Morning Brief's boundary
+	// takes the session: a bearer token is refused (WL-REQ-1771), and the session
+	// gets as far as the cutoff check.
+	for _, path := range []string{"/", "/inbox"} {
+		resp, body = do(http.MethodGet, path, "", cookie)
+		wantStatus(resp, body, http.StatusOK)
+		if strings.Contains(body, `<nav aria-label="Primary"`) {
+			t.Errorf("%s rendered the templ cockpit, want the SPA shell", path)
+		}
+	}
+	for path, want := range map[string]string{
+		"/api/v1/home":            `{"mode":"empty","cards":[]}`,
+		"/api/v1/inbox":           `{"buckets":[]}`,
+		"/api/v1/inbox/indicator": `{"has_items":false}`,
+	} {
+		resp, body = do(http.MethodGet, path, "", cookie)
+		wantStatus(resp, body, http.StatusOK)
+		if strings.TrimSpace(body) != want {
+			t.Errorf("%s for a person on no project = %s, want %s", path, body, want)
+		}
+	}
+	resp, body = do(http.MethodPost, "/api/v1/home/reviewed", `{"cutoff":1}`,
+		map[string]string{"Authorization": "Bearer " + bootstrapToken, "Content-Type": "application/json"})
+	wantStatus(resp, body, http.StatusForbidden)
+	resp, body = do(http.MethodPost, "/api/v1/home/reviewed", `{"cutoff":0}`, map[string]string{
+		"Cookie": "wl_session=" + session, "Sec-Fetch-Site": "same-origin", "X-Requested-With": "lode-web", "Content-Type": "application/json",
+	})
+	wantStatus(resp, body, http.StatusUnprocessableEntity)
+
 	// 3. /reviews is still the templ cockpit, on the same session.
 	resp, body = do(http.MethodGet, "/reviews", "", cookie)
 	wantStatus(resp, body, http.StatusOK)

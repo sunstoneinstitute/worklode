@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react"
 import { useParams, useRouterState } from "@tanstack/react-router"
+import { useInboxIndicator } from "@/api/inbox"
 import { useProject } from "@/api/queries"
+import { InboxDot } from "@/components/InboxDot"
 import { AppLink } from "@/components/view/app-link"
 import { GLOBAL_NAV_ITEMS, isCurrent, projectNavItems } from "@/lib/project-nav"
 
@@ -24,6 +26,7 @@ const LINK = "text-text-light no-underline hover:text-text-light hover:underline
 export function MobileMenu({ onNavigate }: { onNavigate?: () => void }) {
   const { projectId } = useParams({ strict: false })
   const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const waiting = useInboxIndicator(pathname)
   return (
     <div data-mobile-menu className="fixed inset-x-0 top-13 bottom-0 z-40 lg:hidden">
       <nav
@@ -44,21 +47,38 @@ export function MobileMenu({ onNavigate }: { onNavigate?: () => void }) {
             {item.label}
           </AppLink>
         ))}
-        {projectId ? <ProjectLinks projectId={projectId} onNavigate={onNavigate} /> : null}
+        <AppLink
+          href="/inbox"
+          aria-label={waiting ? "Inbox: something is waiting on you" : undefined}
+          data-mobile-menu-item
+          style={itemDelay(GLOBAL_NAV_ITEMS.length)}
+          className={`${LINK} flex items-center gap-2 text-xl font-medium`}
+          onClick={onNavigate}
+        >
+          Inbox
+          {waiting ? <InboxDot /> : null}
+        </AppLink>
+        {projectId ? <ProjectLinks projectId={projectId} pathname={pathname} onNavigate={onNavigate} /> : null}
       </nav>
     </div>
   )
 }
 
-function ProjectLinks({ projectId, onNavigate }: { projectId: string; onNavigate?: () => void }) {
+function ProjectLinks({ projectId, pathname, onNavigate }: { projectId: string; pathname: string; onNavigate?: () => void }) {
   const project = useProject(projectId)
   if (!project.data) return null
   return (
-    <div data-mobile-menu-item style={itemDelay(GLOBAL_NAV_ITEMS.length)} className="flex w-full flex-col gap-5 border-t border-text-light/40 pt-8 text-text-light">
+    <div data-mobile-menu-item style={itemDelay(GLOBAL_NAV_ITEMS.length + 1)} className="flex w-full flex-col gap-5 border-t border-text-light/40 pt-8 text-text-light">
       <h2 className="text-lg font-medium">{project.data.name}</h2>
       <div className="grid grid-cols-2 gap-x-5 gap-y-4">
         {projectNavItems(project.data.has_specs ?? false).map(({ label, Icon, path }) => (
-          <AppLink key={label} href={`/projects/${projectId}${path}`} className={`${LINK} flex items-center gap-2.5 text-base`} onClick={onNavigate}>
+          <AppLink
+            key={label}
+            href={`/projects/${projectId}${path}`}
+            aria-current={isCurrent(pathname, `/projects/${projectId}${path}`) ? "page" : undefined}
+            className={`${LINK} flex items-center gap-2.5 text-base`}
+            onClick={onNavigate}
+          >
             <Icon size={22} />
             {label}
           </AppLink>

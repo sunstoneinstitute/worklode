@@ -36,6 +36,25 @@ func taskCanonicalURL(t *model.Task, projectKey string) string {
 	return fmt.Sprintf("/projects/%s/%s/%d", url.PathEscape(t.Project), t.Kind, n)
 }
 
+// taskHref is the link to a task's page: its canonical URL, or /tasks/{id}
+// when it has none.
+func taskHref(t *model.Task, projectKey string) string {
+	if u := taskCanonicalURL(t, projectKey); u != "" {
+		return u
+	}
+	return "/tasks/" + t.ID
+}
+
+// pullRequestURL is GitHub's page for an approval's "repo#number" entity id
+// (store.PREntityID), "" for any other id.
+func pullRequestURL(entityID string) string {
+	repo, n, ok := strings.Cut(entityID, "#")
+	if !ok || repo == "" || n == "" {
+		return ""
+	}
+	return "https://github.com/" + repo + "/pull/" + n
+}
+
 // withQuery appends r's raw query to path, so a redirect keeps parameters
 // such as ?body=source.
 func withQuery(path string, r *http.Request) string {

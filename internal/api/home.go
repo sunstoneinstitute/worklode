@@ -1,29 +1,125 @@
-// home.go is the pure projection half of Home's card assembly: which
-// projects get a card and with what facts, given everything Home's page
-// handler has already fetched. It decides no ordering, no tier, and no
-// display strings — that is the next layer's job (rendering into
-// ui.HomeCard). It reads no store and no request; assembleHomeFacts is a
-// plain function over already-fetched inputs so it can be tested without a
-// database. Home's other half, the Morning Brief (WL-REQ-346), lives in
-// morningbrief.go, where assembleMorningBrief is pure the same way.
+// home.go serves GET /api/v1/home (WL-REQ-346): the project cards of the
+// post-login page. getHome reads the store; assembleHomeFacts and homeCards
+// are plain functions over what it read, so they are tested without a
+// database. Home's other half, the Morning Brief, lives in morningbrief.go.
 package api
 
 import (
 	"fmt"
+	"net/http"
 	"sort"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
+
+// getHome handles GET /api/v1/home, the default post-login destination. Its
+// mode is one of three, which are also the bounded label values of
+// worklode_web_home_renders_total:
+//
+//   - "open": no actor (LODE_WEB_OPEN). Every project by last activity, and
+//     never a role or a signal: an anonymous viewer has no relationship to
+//     claim. Membership and awaiting approvals are not even read.
+//   - "actor": a signed-in actor with at least one card (a project they are
+//     on, or one with approvals awaiting them), and the Morning Brief.
+//   - "empty": a signed-in actor on no project with nothing awaiting them.
+//
+// Groups come off the request subject, which carries the actor row's stored
+// Keycloak claim (see authz.go's Subject.Groups).
+//
+// This handler writes nothing: opening Home does not advance the actor's
+// review boundary, only POST /api/v1/home/reviewed does.
+func (s *server) getHome(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	sub := subjectFrom(r)
+
+	projects, err := s.st.ListProjects(ctx)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	workFacts, err := s.st.ListProjectWorkFacts(ctx, "")
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	participants, err := s.st.ListParticipants(ctx, "")
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+
+	in := homeInputs{
+		Projects:     projects,
+		Facts:        map[string][]store.ProjectWorkFact{},
+		Participants: map[string][]string{},
+		OpenMode:     sub.ActorID == "",
+	}
+	for _, f := range workFacts {
+		in.Facts[f.Task.Project] = append(in.Facts[f.Task.Project], f)
+	}
+	// ListParticipants already orders lead first within each project, so
+	// appending in row order gives the lead-first crew the cards want. A
+	// nameless actor falls back to its id, so no card names nobody.
+	for _, p := range participants {
+		name := p.DisplayName
+		if name == "" {
+			name = p.ActorID
+		}
+		in.Participants[p.ProjectID] = append(in.Participants[p.ProjectID], name)
+	}
+
+	if !in.OpenMode {
+		mine, err := s.st.ProjectsForActor(ctx, sub.ActorID)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		in.Membership = make(map[string]memberFacts, len(mine))
+		for _, ap := range mine {
+			in.Membership[ap.Project.ID] = memberFacts{IsLead: ap.IsLead}
+		}
+
+		awaiting, err := s.st.ApprovalsAwaiting(ctx, sub.ActorID, sub.Groups)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		in.Awaiting = make(map[string]int, len(awaiting))
+		for _, c := range awaiting {
+			in.Awaiting[c.ProjectID] = c.Count
+		}
+	}
+
+	out := model.HomeResponse{Mode: homeModeActor, Cards: homeCards(in)}
+	switch {
+	case in.OpenMode:
+		out.Mode = homeModeOpen
+	case len(out.Cards) == 0:
+		out.Mode = homeModeEmpty
+	default:
+		if out.Brief, err = s.morningBrief(ctx, sub, in, workFacts, out.Cards); err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+	}
+	s.observeHomeRender(out.Mode)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// homeRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
+var homeRouteDocs = map[string]routeDoc{
+	"GET /api/v1/home": {
+		summary:   "Read the caller's Home: their projects and the Morning Brief",
+		responses: map[int]any{http.StatusOK: model.HomeResponse{}},
+	},
+}
 
 // homeInputs is everything Home's card assembly reads, already fetched.
 // Membership and Awaiting are ignored entirely in open mode — the maps may
 // be empty, but the projection never trusts that; it only ever reads them
-// when OpenMode is false. Field shapes follow the landed store rulings in
-// constraints.md: Membership keys by project id from ProjectsForActor,
-// Awaiting keys by project id from ApprovalsAwaiting, Participants is
-// display names (lead first) built by the caller from ListParticipants.
+// when OpenMode is false.
 type homeInputs struct {
 	Projects     []store.Project                    // every project, in the order to preserve
 	Facts        map[string][]store.ProjectWorkFact // by project id
@@ -101,7 +197,8 @@ func assembleHomeFacts(in homeInputs) []homeCardFacts {
 	return cards
 }
 
-const maxCrewInitials = 5
+// maxCrewNames is how many of a project's Crew a card names.
+const maxCrewNames = 5
 
 // homeTier ranks a card for actor-mode sort order: 1 = approvals awaiting
 // the actor, 2 = the actor leads the project, 3 = the actor is on the
@@ -118,15 +215,12 @@ func homeTier(f homeCardFacts) int {
 	}
 }
 
-// homeSignal is the card's one-line "why this card is here" (exact
-// spellings pinned in constraints.md); "" in open mode, which never calls
-// this.
+// homeSignal is the card's one-line "why this card is here"; "" in open mode,
+// which never calls this.
 func homeSignal(f homeCardFacts) string {
 	switch {
-	case f.Awaiting == 1:
-		return "1 approval awaiting you"
-	case f.Awaiting > 1:
-		return fmt.Sprintf("%d approvals awaiting you", f.Awaiting)
+	case f.Awaiting > 0:
+		return approvalsAwaitingText(f.Awaiting)
 	case f.IsLead:
 		return "You lead this project"
 	case f.IsMember:
@@ -136,81 +230,60 @@ func homeSignal(f homeCardFacts) string {
 	}
 }
 
-// crewInitials maps up to maxCrewInitials display names (lead-first, as
-// assembled) to ui.Initials, plus the count truncated beyond that.
-func crewInitials(names []string) ([]string, int) {
-	if len(names) <= maxCrewInitials {
-		out := make([]string, len(names))
-		for i, n := range names {
-			out[i] = ui.Initials(n)
-		}
-		return out, 0
+// approvalsAwaitingText counts the approvals awaiting the reader, on a card
+// and in the Morning Brief.
+func approvalsAwaitingText(n int) string {
+	if n == 1 {
+		return "1 approval awaiting you"
 	}
-
-	out := make([]string, maxCrewInitials)
-	for i := 0; i < maxCrewInitials; i++ {
-		out[i] = ui.Initials(names[i])
-	}
-	return out, len(names) - maxCrewInitials
+	return fmt.Sprintf("%d approvals awaiting you", n)
 }
 
-// homeCards derives tier and signal from assembleHomeFacts's projection,
-// maps facts to ui.HomeCard, and sorts: actor mode by (tier ascending, last
-// activity descending, project ID ascending); open mode by (last activity
-// descending, project ID ascending) with no tiers and every Signal/RoleBadge
-// left "".
-func homeCards(in homeInputs) []ui.HomeCard {
+// homeCards derives role and signal from assembleHomeFacts's projection and
+// sorts: actor mode by (tier ascending, last activity descending, project ID
+// ascending); open mode by (last activity descending, project ID ascending)
+// with no tiers and every Signal and Role left "". Never nil, so the
+// response's list is never null.
+func homeCards(in homeInputs) []model.HomeCard {
 	facts := assembleHomeFacts(in)
 
-	if in.OpenMode {
-		sort.SliceStable(facts, func(i, j int) bool {
-			if !facts[i].LastActivity.Equal(facts[j].LastActivity) {
-				return facts[i].LastActivity.After(facts[j].LastActivity)
-			}
-			return facts[i].Project.ID < facts[j].Project.ID
-		})
-	} else {
-		sort.SliceStable(facts, func(i, j int) bool {
-			ti, tj := homeTier(facts[i]), homeTier(facts[j])
-			if ti != tj {
+	sort.SliceStable(facts, func(i, j int) bool {
+		if !in.OpenMode {
+			if ti, tj := homeTier(facts[i]), homeTier(facts[j]); ti != tj {
 				return ti < tj
 			}
-			if !facts[i].LastActivity.Equal(facts[j].LastActivity) {
-				return facts[i].LastActivity.After(facts[j].LastActivity)
-			}
-			return facts[i].Project.ID < facts[j].Project.ID
-		})
-	}
+		}
+		if !facts[i].LastActivity.Equal(facts[j].LastActivity) {
+			return facts[i].LastActivity.After(facts[j].LastActivity)
+		}
+		return facts[i].Project.ID < facts[j].Project.ID
+	})
 
-	cards := make([]ui.HomeCard, len(facts))
+	cards := make([]model.HomeCard, len(facts))
 	for i, f := range facts {
-		var signal, badge string
+		c := model.HomeCard{
+			Project:    f.Project.ID,
+			Name:       f.Project.Name,
+			Key:        f.Project.Key,
+			InProgress: f.InProgress,
+			InReview:   f.InReview,
+			Blocked:    f.Blocked,
+			Crew:       append([]string{}, f.CrewNames[:min(len(f.CrewNames), maxCrewNames)]...),
+			CrewMore:   max(0, len(f.CrewNames)-maxCrewNames),
+		}
 		if !in.OpenMode {
-			signal = homeSignal(f)
+			c.Signal = homeSignal(f)
 			switch {
 			case f.IsLead:
-				badge = "Lead"
+				c.Role = "Lead"
 			case f.IsMember:
-				badge = "Member"
+				c.Role = "Member"
 			}
 		}
-
-		crew, more := crewInitials(f.CrewNames)
-
-		cards[i] = ui.HomeCard{
-			ProjectID:    f.Project.ID,
-			Name:         f.Project.Name,
-			Key:          f.Project.Key,
-			RoleBadge:    badge,
-			Signal:       signal,
-			InProgress:   f.InProgress,
-			InReview:     f.InReview,
-			Blocked:      f.Blocked,
-			CrewInitials: crew,
-			CrewMore:     more,
-			LastActivity: f.LastActivity,
+		if !f.LastActivity.IsZero() {
+			c.LastActivity = &f.LastActivity
 		}
+		cards[i] = c
 	}
-
 	return cards
 }
