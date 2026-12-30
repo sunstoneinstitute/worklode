@@ -332,13 +332,17 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 			ends := plainURL.FindAllStringIndex(text, -1)
 			// An address may start here and go on in the code after this.
 			n := len(text)
-			if c := text[n-1]; i+1 < len(runs) && runs[i+1].Styles["code"] && strings.Contains(runs[i+1].Text, "@") && c > ' ' && c < utf8.RuneSelf && (len(ends) == 0 || ends[len(ends)-1][1] < n) {
+			if c := text[n-1]; addressInCode(runs[i+1:]) && c > ' ' && c < utf8.RuneSelf && (len(ends) == 0 || ends[len(ends)-1][1] < n) {
 				if n > 1 && notEscaped(text[:n-1]) != text[:n-1] {
 					text = text[:n-2] + string(c)
 				}
 				ends = append(ends, []int{0, len(text)})
 			}
 			text = asEntities(text, ends)
+		}
+		if s.url || s.auto {
+			// A shortcode is left only in a URL, which may not read as one here.
+			text = asEntities(text, shortcodes(text))
 		}
 		if s.brace {
 			text = asEntities(text, brace.FindAllStringIndex(text, -1))
@@ -381,6 +385,20 @@ func asEntities(t string, matches [][]int) string {
 	}
 	b.WriteString(t[from:])
 	return b.String()
+}
+
+// addressInCode reports whether runs open with code that has an @ in it, which
+// can make an address with the text before them.
+func addressInCode(runs []model.InlineContent) bool {
+	for _, r := range runs {
+		if !r.Styles["code"] {
+			return false
+		}
+		if strings.Contains(r.Text, "@") {
+			return true
+		}
+	}
+	return false
 }
 
 // notEscaped is t with one backslash more when it ends in one that would
@@ -565,6 +583,22 @@ func runsAsLetters(runs []model.InlineContent, high bool) []model.InlineContent 
 	for i := range out {
 		out[i].Text = asLetters(out[i].Text, high)
 		out[i].Content = runsAsLetters(out[i].Content, high)
+	}
+	return out
+}
+
+// shortcodes is where the colons are that open an emoji shortcode.
+func shortcodes(t string) [][]int {
+	var out [][]int
+	for i := range len(t) {
+		if t[i] != ':' {
+			continue
+		}
+		if n := strings.IndexByte(t[i+1:], ':'); n > 0 && n < 64 {
+			if _, ok := emojis.Get(t[i+1 : i+1+n]); ok {
+				out = append(out, []int{i, i + 1})
+			}
+		}
 	}
 	return out
 }

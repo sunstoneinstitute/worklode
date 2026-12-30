@@ -22,7 +22,7 @@ import (
 // ends of a block's text and beside a line break; line breaks at its end; a
 // style on whitespace at the edge of a styled stretch; an entity or an emoji
 // shortcode in place of its character; a heading's `{#id}` in place of its
-// anchor. An empty list item's first paragraph is its own text in Markdown.
+// anchor.
 type shown struct {
 	kind string
 	prop string // the type's own property, such as a heading's level
@@ -36,8 +36,9 @@ type shown struct {
 
 // place is where a block is in the blocks a person edited.
 type place struct {
-	block *model.EditorBlock
-	path  []int
+	block   *model.EditorBlock
+	path    []int
+	callout bool // it is in a callout
 }
 
 // glyph is one character as shown.
@@ -62,8 +63,8 @@ func (g glyph) like(back glyph) bool {
 func likeText(a, b []glyph) bool { return slices.EqualFunc(a, b, glyph.like) }
 
 // show is blocks as shown. With attrs, a heading's `{#id}` is its anchor. from,
-// when set, is the path of the blocks' parent, and each block keeps its place.
-func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
+// when set, is the place of the blocks' parent, and each block keeps its place.
+func show(blocks []model.EditorBlock, attrs bool, from *place) []shown {
 	var out []shown
 	num := 0
 	gap := true // no numbered item is right above, not even an empty paragraph is between
@@ -71,12 +72,12 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 		b := &blocks[i]
 		s := shown{kind: b.Type}
 		if from != nil {
-			s.at = &place{b, append(slices.Clip(from), i)}
+			s.at = &place{b, append(slices.Clip(from.path), i), from.callout || from.block != nil && from.block.Type == "callout"}
 		}
 		if b.Type != "codeBlock" {
 			s.text = glyphs(b.Content)
 		}
-		s.kids = show(b.Children, attrs, pathOf(s.at))
+		s.kids = show(b.Children, attrs, s.at)
 		own := shown{kind: "paragraph", text: s.text, at: s.at}
 		var p struct {
 			Level                                          int
@@ -97,8 +98,8 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 			}
 			s.prop = strings.Repeat("#", max(p.Level, 1)) + p.Anchor
 		case "bulletListItem", "numberedListItem":
-			if len(s.text) == 0 && len(s.kids) > 0 && s.kids[0].kind == "paragraph" && len(s.kids[0].kids) == 0 {
-				s.text, s.kids = s.kids[0].text, s.kids[1:]
+			if len(s.text) == 0 && len(s.kids) > 0 && s.kids[0].kind == "paragraph" {
+				s.prop = "own line empty"
 			}
 		case "checkListItem":
 			s.prop = map[bool]string{true: "x", false: " "}[p.Checked]
@@ -159,13 +160,6 @@ func typedAnchor(runs []model.InlineContent, text []glyph) (string, []glyph) {
 		return "", text
 	}
 	return m[1], trim(text[:len(text)-len(m[0])])
-}
-
-func pathOf(p *place) []int {
-	if p == nil {
-		return nil
-	}
-	return p.path
 }
 
 // showRows is a table's cells, short rows filled up with empty ones.

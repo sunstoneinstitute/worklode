@@ -56,11 +56,18 @@ func Save(subject string, blocks []model.EditorBlock) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	bad := firstDifference(show(blocks, attrs, []int{}), show(back, attrs, nil), attrs)
+	bad := firstDifference(show(blocks, attrs, &place{}), show(back, attrs, nil), attrs)
 	if bad == nil {
 		return stored, nil
 	}
 	return nil, blame(subject, blocks, bad)
+}
+
+// opensWithSource reports whether list item s has source on its own line, or an
+// item that does.
+func (s shown) opensWithSource() bool {
+	return strings.HasSuffix(s.kind, "ListItem") && len(s.text) == 0 && len(s.kids) > 0 &&
+		(s.kids[0].kind == "source" || s.kids[0].opensWithSource())
 }
 
 // asRead is a block with Markdown source as what that Markdown reads as on its
@@ -74,13 +81,15 @@ func (s shown) asRead(attrs bool) ([]shown, bool) {
 	switch {
 	case s.kind == "source":
 		md = []byte(sourceOf(*s.at.block))
-	case strings.HasSuffix(s.kind, "ListItem") && len(s.text) == 0 && len(s.kids) > 0 && s.kids[0].kind == "source":
+	case s.opensWithSource():
 		// Markdown has the source on the item's own line, so they are one.
 		item := *s.at.block
 		if s.num > 0 {
 			item.Props = startProp(s.num)
 		}
-		md, _ = newWriter(attrs, []model.EditorBlock{item}).write([]model.EditorBlock{item})
+		w := newWriter(attrs, []model.EditorBlock{item})
+		w.writeBlocks([]model.EditorBlock{item}, "", where{callout: s.at.callout})
+		md = []byte(w.String() + "\n")
 	default:
 		return nil, false
 	}
@@ -154,7 +163,7 @@ func blame(subject string, blocks []model.EditorBlock, at *place) error {
 	var walk func(bs []model.EditorBlock, path []int)
 	walk = func(bs []model.EditorBlock, path []int) {
 		for i := range bs {
-			p := &place{&bs[i], append(slices.Clip(path), i)}
+			p := &place{block: &bs[i], path: append(slices.Clip(path), i)}
 			passed = passed || slices.Equal(p.path, at.path)
 			if bs[i].Type == "source" {
 				if !passed {
@@ -218,7 +227,7 @@ func excerpt(b model.EditorBlock) string {
 func storableBlocks(blocks []model.EditorBlock, attrs bool, path []int, depth int) error {
 	for i := range blocks {
 		b := &blocks[i]
-		at := &place{b, append(slices.Clip(path), i)}
+		at := &place{block: b, path: append(slices.Clip(path), i)}
 		name, known := blockNames[b.Type]
 		if !known {
 			return refusal("unknown_block", at, fmt.Sprintf("Worklode can't store a block of type %q.", b.Type))
@@ -228,7 +237,7 @@ func storableBlocks(blocks []model.EditorBlock, attrs bool, path []int, depth in
 			return refusal("too_deep", at, fmt.Sprintf("Blocks can be nested %d deep at most.", model.MaxBlockNesting))
 		}
 		if !holds && len(b.Children) > 0 && len(show(b.Children, attrs, nil)) > 0 {
-			child := &place{&b.Children[0], append(slices.Clip(at.path), 0)}
+			child := &place{block: &b.Children[0], path: append(slices.Clip(at.path), 0)}
 			return refusal("nested", child, "This block is nested under a "+name+". Only list items and callouts can hold other blocks.")
 		}
 		if err := storableBlock(b, at, attrs); err != nil {
@@ -245,6 +254,9 @@ func storableBlocks(blocks []model.EditorBlock, attrs bool, path []int, depth in
 
 func storableBlock(b *model.EditorBlock, at *place, attrs bool) error {
 	name := blockNames[b.Type]
+	if model.BrokenText(b.Props) || slices.ContainsFunc(cellsAndText(b), func(r model.InlineContent) bool { return r.Broken }) {
+		return refusal("character", at, "This "+name+" holds a broken character, such as half an emoji, that can't be stored. Delete it, or type it again.")
+	}
 	if key := unstorable(b.Props, b.Type); key != "" {
 		return refusal("format", at, "Markdown can't hold this "+name+"'s "+formatNames(key)+".")
 	}
@@ -284,7 +296,7 @@ func storableBlock(b *model.EditorBlock, at *place, attrs bool) error {
 		}
 	case "codeBlock":
 		md, _ := Write([]model.EditorBlock{{Type: "codeBlock", Props: b.Props}})
-		if back, err := parse(md); err != nil || len(back) != 1 || firstDifference(show([]model.EditorBlock{{Type: "codeBlock", Props: b.Props}}, attrs, []int{}), show(back, attrs, nil), attrs) != nil {
+		if back, err := parse(md); err != nil || len(back) != 1 || firstDifference(show([]model.EditorBlock{{Type: "codeBlock", Props: b.Props}}, attrs, &place{}), show(back, attrs, nil), attrs) != nil {
 			return refusal("code_language", at, fmt.Sprintf("Markdown can't hold %q as the name of a code language.", p.Language))
 		}
 	case "table":
@@ -298,6 +310,20 @@ func storableBlock(b *model.EditorBlock, at *place, attrs bool) error {
 		}
 	}
 	return nil
+}
+
+// cellsAndText is the runs of b, with those of its cells.
+func cellsAndText(b *model.EditorBlock) []model.InlineContent {
+	if b.TableContent == nil {
+		return b.Content
+	}
+	runs := slices.Clone(b.Content)
+	for _, r := range b.TableContent.Rows {
+		for _, c := range r.Cells {
+			runs = append(runs, c.Content...)
+		}
+	}
+	return runs
 }
 
 func storableRuns(runs []model.InlineContent, at *place, texts *[]string) error {

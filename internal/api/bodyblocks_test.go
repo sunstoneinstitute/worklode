@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -253,6 +254,54 @@ func TestBlocksWriteRefused(t *testing.T) {
 }
 
 // TestEditorChecks: the editor's report is counted under bounded labels.
+// TestBrokenTextRefused: decoding JSON turns half an emoji and bytes that are no
+// UTF-8 into U+FFFD without an error, so every blocks write looks for them in
+// what was sent. A U+FFFD that was sent is stored.
+func TestBrokenTextRefused(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	projID := seedProjectWithKey(t, st, "WL")
+	task := createTaskViaAPI(t, h, token, map[string]any{"project": projID, "title": "T", "priority": "medium", "kind": "chore"})
+	plan := createDocViaAPI(t, h, token, model.CreateDocInput{Project: projID, Kind: "plan", Slug: "p", Body: "---\nstatus: draft\n---\n# P\n"})
+	doReq(t, h, http.MethodPost, "/api/v1/rules", token, model.AddRuleInput{Project: projID, Heading: "R", Body: "x", Kind: "invariant"})
+	routes := map[string]string{"/api/v1/tasks/" + task["id"].(string): http.MethodPatch, docPath(plan.ID, "/body"): http.MethodPut, "/api/v1/rules/WL-RULE-1": http.MethodPut}
+	send := func(method, path, blocks string) *httptest.ResponseRecorder {
+		heading := ""
+		if strings.Contains(path, "/rules/") {
+			heading = `"heading":"R",`
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(`{`+heading+`"blocks":`+blocks+`}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+	for path, method := range routes {
+		for name, block := range map[string]string{
+			"text":       `{"type":"paragraph","content":[{"type":"text","text":"a\ud83d"}]}`,
+			"link":       `{"type":"paragraph","content":[{"type":"link","href":"u","content":[{"type":"text","text":"\ude00"}]}]}`,
+			"code":       `{"type":"codeBlock","content":[{"type":"text","text":"\ud83d\n"}]}`,
+			"cell":       `{"type":"table","content":{"type":"tableContent","rows":[{"cells":[[{"type":"text","text":"\ud83d"}]]}]}}`,
+			"caption":    `{"type":"image","props":{"url":"/u","caption":"\ud83d"}}`,
+			"source":     `{"type":"source","props":{"markdown":"\ud83d"}}`,
+			"bytes":      "{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"\xf0\x9f\"}]}",
+			"no char":    `{"type":"paragraph","content":[{"type":"text","text":"a\u0000"}]}`,
+			"in an item": `{"type":"bulletListItem","children":[{"type":"paragraph","content":[{"type":"text","text":"\ud83d"}]}]}`,
+		} {
+			rr := send(method, path, `[{"type":"paragraph","content":[{"type":"text","text":"x"}]},`+block+`]`)
+			var got model.BodyRefusal
+			decodeInto(t, rr, &got)
+			if r := got.Refused; rr.Code != http.StatusUnprocessableEntity || r == nil || r.Reason != "character" || len(r.Path) == 0 || r.Path[0] != 1 {
+				t.Errorf("%s %s: %d %s", path, name, rr.Code, rr.Body)
+			}
+		}
+		if rr := send(method, path, `[{"type":"paragraph","content":[{"type":"text","text":"\ufffd \ud83d\ude00"}]}]`); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "\ufffd 😀") {
+			t.Errorf("%s: %d %s", path, rr.Code, rr.Body)
+		}
+	}
+}
+
 func TestEditorChecks(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)

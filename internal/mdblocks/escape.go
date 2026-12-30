@@ -63,7 +63,8 @@ func (w *writer) writeText(runs []model.InlineContent, l line) string {
 		// the text before it the same, for whoever reads it.
 		if l.lead == "# " && !w.attrs && strings.HasSuffix(text, "}") && lastAnchor.MatchString(text) {
 			with := &writer{attrs: true, labels: w.labels}
-			if got, anchor, ok := read(with, md); !ok || !anchor || !likeText(glyphs(got), glyphs(tidy(runs))) {
+			// Symbols may be letters here (alike), and pick compares them.
+			if got, anchor, ok := read(with, md); !ok || !anchor || !likeText(glyphs(runsAsLetters(got, false)), glyphs(runsAsLetters(tidy(runs), false))) {
 				return nil, false
 			}
 		}
@@ -127,7 +128,7 @@ func edgeSpaces(text string) string {
 		text = numeric(r) + text[n:]
 	}
 	if r, n := utf8.DecodeLastRuneInString(text); wide(r) {
-		text = text[:len(text)-n] + numeric(r)
+		text = notEscaped(text[:len(text)-n]) + numeric(r)
 	}
 	return text
 }
