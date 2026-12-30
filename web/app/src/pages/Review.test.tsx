@@ -22,7 +22,7 @@ describe("/projects/$projectId/reviews/$reviewId", () => {
   it("shows the verdict, both threads with quote and section, and the policy skim, with no form", async () => {
     seedReview()
     await renderApp("/projects/p1/reviews/7")
-    expect(await screen.findByText(/Round 1: changes_requested by stig/)).toBeInTheDocument()
+    expect(await screen.findByText(/Round 1: changes requested by stig/)).toBeInTheDocument()
     const question = (await screen.findByText("ship it on Friday")).closest("li")!
     expect(within(question).getByText("Section sec-2")).toBeInTheDocument()
     expect(within(question).getByText("Why Friday?")).toBeInTheDocument()
@@ -44,8 +44,8 @@ describe("/projects/$projectId/reviews/$reviewId", () => {
 
   it("lists the project's open reviews on the documents page, not another project's", async () => {
     await renderApp("/projects/p1/documents")
-    const link = await screen.findByRole("link", { name: "doc 1" })
-    expect(link).toHaveAttribute("href", "/projects/p1/reviews/1")
-    expect(screen.queryByRole("link", { name: "doc 4" })).not.toBeInTheDocument()
+    const reviews = within(await screen.findByRole("list", { name: "Open reviews" }))
+    expect(reviews.getAllByRole("listitem")).toHaveLength(1)
+    expect(reviews.getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/reviews/1")
   })
 })

@@ -110,48 +110,6 @@ func pages(t *testing.T) map[string]string {
 				ID: "WL-MILE-2", Title: "Publication and the editorial evaluation that gates it",
 			}},
 		}),
-		"approvals": Approvals(ApprovalsView{
-			Page: PageProps{Title: "Reviews"},
-			Groups: []ApprovalGroup{{Heading: "Waiting on you", Rows: []ApprovalRow{{
-				ID: 12, Kind: "pr", EntityID: "sunstoneinstitute/worklode#242",
-				Title:  "Make the narrow-width reflow check runnable, so the WCAG fixes are measured",
-				URL:    "https://github.com/sunstoneinstitute/worklode/pull/242",
-				TaskID: "WL-234", ProjectID: "worklode", ProjectName: "Worklode backbone",
-				RequiredActorName: "Stig Bakken", Age: "3h ago", Decidable: true,
-			}, {
-				ID: 13, Kind: "doc", EntityID: "doc:44",
-				Title: longTitle, URL: "/docs/44", Revision: "7",
-				Lane: "methodology/science-lead", ProjectID: "worklode",
-				ProjectName:       "Worklode backbone",
-				RequiredActorName: "Stig Bakken", Age: "2d ago", Decidable: true,
-			}, {
-				ID: 14, Kind: "deliverable", EntityID: "WL-DEL-3",
-				Title: longTitle, URL: "/projects/worklode/deliverables",
-				Lane: "methodology/science-lead", ProjectID: "worklode",
-				ProjectName: "Worklode backbone", Age: "1d ago",
-			}}}},
-		}),
-		"approvaldetail": ApprovalDetail(ApprovalDetailView{
-			Page: PageProps{Title: "worklode: pr sunstoneinstitute/worklode#242"},
-			ID:   13, Kind: "pr", EntityID: "sunstoneinstitute/worklode#242",
-			Title: longTitle, URL: "https://github.com/sunstoneinstitute/worklode/pull/242",
-			Revision: "bbb222aaaa1111", State: "awaiting",
-			CreatedAt:             now,
-			CompareURL:            "https://github.com/sunstoneinstitute/worklode/compare/aaa111aaaa0000...bbb222aaaa1111",
-			Note:                  "Upstream " + token + " changed shape; downstream readers were not re-validated against the new column set.",
-			ExceptionAuthorizedBy: "Stig Bakken",
-			History: []ApprovalHistoryRow{
-				{ID: 13, Revision: "bbb222aaaa1111", State: "awaiting", Current: true},
-				{
-					ID: 12, Revision: "aaa111aaaa0000", State: "approved",
-					DecidedBy: "Stig Bakken", DecidedAt: &now,
-				},
-			},
-			Governed: []GovernedRefRow{
-				{Kind: "doc", ID: "doc:44", Revision: "7"},
-				{Kind: "deliverable", ID: "WL-DEL-3", Revision: ""},
-			},
-		}),
 		"newdeliverable": NewDeliverable(NewDeliverableView{
 			Form: FormShell{Page: PageProps{Title: "Declare a deliverable"}, Project: proj, Action: "/projects/worklode/deliverables/new", CancelURL: "/projects/worklode/deliverables"},
 			Name: "Daily casualty reconciliation snapshot", Artifact: token,

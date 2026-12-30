@@ -2,18 +2,14 @@
 
 // approvals_test.go proves the approval lifecycle (spec 029 §7) over public
 // surfaces only: signed GitHub deliveries open and resolve the requirement,
-// the Reviews page renders it, and the decide route refuses a request that
-// carries no browser session. Nothing here writes to the store directly, and
-// the approval id comes from the rendered form, not from a query.
+// the awaiting queue lists it, and the decide route refuses a request that
+// carries no identity. Nothing here writes to the store directly.
 package e2e
 
 import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"regexp"
-	"strings"
 	"testing"
 	"time"
 
@@ -23,11 +19,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// decideAction finds the decide form's action on the Reviews page. Reading it
-// out of the HTML is the assertion: the rendered control and the registered
-// route have to agree.
-var decideAction = regexp.MustCompile(`action="(/approvals/\d+/decide)"`)
-
 func TestApprovalLifecycle(t *testing.T) {
 	ctx := context.Background()
 
@@ -35,9 +26,9 @@ func TestApprovalLifecycle(t *testing.T) {
 	handler, _, err := api.NewServer(st, api.Config{
 		BootstrapToken:      bootstrapToken,
 		GitHubWebhookSecret: githubSecret,
-		// No login provider is configured, so the cockpit serves pages only
-		// because the deployment opted in. The decide route is gated on a
-		// session regardless — that is what step 2 below proves.
+		// No login provider is configured, so an unidentified reader is let in
+		// only because the deployment opted in. Deciding needs an identity
+		// regardless — that is what step 2 below proves.
 		WebOpen: true,
 	})
 	if err != nil {
@@ -97,32 +88,26 @@ func TestApprovalLifecycle(t *testing.T) {
 		},
 	})
 
-	code, body := getPage(t, srv.URL+"/reviews")
-	if code != http.StatusOK {
-		t.Fatalf("GET /reviews: status = %d, want 200", code)
+	awaiting := func() []model.AwaitingApproval {
+		t.Helper()
+		list, _, err := agent.ListApprovals(ctx, model.ApprovalListParams{})
+		if err != nil {
+			t.Fatalf("list approvals: %v", err)
+		}
+		return list.Approvals
 	}
-	if !strings.Contains(body, prTitle) {
-		t.Fatalf("reviews page does not list the awaiting PR %q:\n%s", prTitle, body)
+	rows := awaiting()
+	if len(rows) != 1 || rows[0].Title != prTitle || rows[0].Task != task.ID || rows[0].SubjectRevision != headSHA {
+		t.Fatalf("awaiting approvals = %+v, want the one PR %q", rows, prTitle)
 	}
 
-	m := decideAction.FindStringSubmatch(body)
-	if m == nil {
-		t.Fatalf("reviews page has no decide form action:\n%s", body)
-	}
-	action := m[1]
-
-	// 2. The same form, submitted without a session, is refused — and the row
+	// 2. A decision sent without a session or a token is refused, and the row
 	// is still awaiting afterwards.
-	code, _ = postForm(t, srv.URL, action, url.Values{"decision": {"approve"}})
-	if code != http.StatusForbidden {
-		t.Fatalf("POST %s without a session: status = %d, want 403", action, code)
+	if code, body := decideAs(t, srv.URL, "", rows[0].ID, "approve"); code != http.StatusForbidden {
+		t.Fatalf("decide without a session: status = %d, want 403; body %s", code, body)
 	}
-	code, body = getPage(t, srv.URL+"/reviews")
-	if code != http.StatusOK {
-		t.Fatalf("GET /reviews after the refused decision: status = %d, want 200", code)
-	}
-	if !strings.Contains(body, prTitle) {
-		t.Fatalf("refused decision removed the awaiting row:\n%s", body)
+	if after := awaiting(); len(after) != 1 || after[0].State != "awaiting" {
+		t.Fatalf("after the refused decision: %+v, want the row still awaiting", after)
 	}
 
 	// 3. An approving review resolves the requirement, so the queue empties.
@@ -137,14 +122,7 @@ func TestApprovalLifecycle(t *testing.T) {
 		},
 	})
 
-	code, body = getPage(t, srv.URL+"/reviews")
-	if code != http.StatusOK {
-		t.Fatalf("GET /reviews after the review: status = %d, want 200", code)
-	}
-	if strings.Contains(body, prTitle) {
-		t.Fatalf("reviews page still lists the resolved approval:\n%s", body)
-	}
-	if !strings.Contains(body, "No approvals are waiting.") {
-		t.Fatalf("reviews page does not report an empty queue:\n%s", body)
+	if after := awaiting(); len(after) != 0 {
+		t.Fatalf("after the approving review: %+v, want an empty queue", after)
 	}
 }

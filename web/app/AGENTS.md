@@ -127,12 +127,15 @@ any future page:
 `src/router.tsx` declares every route in code. URLs are real paths
 (browser history), and `<Link to="...">` is typed, so a link to a missing
 route fails the type check. The pages are `/` (Home), `/inbox`, `/projects`, `/tasks`,
+route fails the type check. The pages are `/projects`, `/tasks`,
+`/reviews` (WL-REQ-1765), `/approvals/$approvalId` (WL-REQ-1766),
 `/projects/$projectId` (the Overview), `/projects/$projectId/crew`, `/projects/$projectId/documents`,
 `/projects/$projectId/activity` (`GET /api/v1/projects/{id}/activity`, whose sentences the server writes),
 `/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents), `/deliveries` (every project's deliverables, `GET /api/v1/deliverables`; no bar destination, `/projects` links it) and `/drift` (WL-REQ-1362); anything else
 `/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775),
 `/projects/$projectId/rule/$n` and `/$ver` (WL-REQ-1756),
 a task's page at `/projects/$projectId/<its kind>/$n` and `/tasks/$taskId` (WL-REQ-1755; `src/lib/task-kinds.ts` lists the kinds), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit` and `/ideas/$ideaId/intake`; anything else
+`/projects/$projectId/tasks`, `/projects/$projectId/reviews`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents) and `/drift` (WL-REQ-1362); anything else
 renders `NotFound`. `src/routes.json` lists the same paths for the Go
 server (WL-REQ-1305), and `src/router.test.tsx` fails when the tree and
 the file disagree. Add a page to both, and to `spaRoutes` in
@@ -222,6 +225,9 @@ A page that shows what changed between two versions uses
 `src/editor/body-diff.ts` makes the comparison and loads as its own chunk. It
 pairs blocks by the words they share and compares a pair word by word, a table by
 its rows and columns.
+`src/components/approval/` holds the parts every page with approvals shares:
+`ApprovalRow`, and `ApprovalDecision` for the decision itself. The server says in
+each row's `decide` whether the viewer may take it and why not.
 
 One page's own hooks go in `src/api/<feature>.ts` and its mocks in
 `src/mocks/pages/<feature>.ts`, which `src/mocks/all.ts` picks up by itself: it
@@ -324,7 +330,7 @@ lock, which `LockedDialog.tsx` explains (WL-REQ-1868). Saves send
 MSW mocks keep lock state in `db.locks` (`src/mocks/db.ts`), served by the lock
 handlers in `src/mocks/handlers.ts`.
 
-The review page (`src/pages/Review.tsx`) has no form: it reads the review and, when the latest round is focused, the focused guide, and lists threads with `ThreadItem readOnly`. The project Documents page lists open reviews (`ProjectReviews`).
+The review page (`src/pages/Review.tsx`) has no form: it reads the review and, when the latest round is focused, the focused guide, and lists threads with `ThreadItem readOnly`. A project's Reviews page (`src/pages/ProjectReviews.tsx`) lists what waits for a decision and every review; the project Documents page lists the open ones (`OpenReviews`).
 
 A document or rule body shows its threads (WL-REQ-1317): `src/editor/threads.ts`
 paints each open thread's byte range as a ProseMirror decoration, never a mark,

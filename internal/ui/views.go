@@ -39,21 +39,6 @@ type PageProps struct {
 
 // --- reviews (WL-REQ-344) -------------------------------------------------
 
-// ApprovalsView is the /reviews queue: every approval still awaiting a
-// decision, whatever kind of entity it governs. Groups split it by who the
-// row waits on, in display order; each group is oldest first and omitted
-// when empty. Each row carries the decide form (WL-REQ-344).
-type ApprovalsView struct {
-	Page   PageProps
-	Groups []ApprovalGroup
-}
-
-// ApprovalGroup is one headed section of the Reviews queue.
-type ApprovalGroup struct {
-	Heading string
-	Rows    []ApprovalRow
-}
-
 // ApprovalRow is one awaiting-approval queue row: the entity it governs (a
 // pull request, a document), the task and project it belongs to, who it is
 // awaiting (when known), and how long it has waited. ID is the approvals row
@@ -87,88 +72,6 @@ type ApprovalRow struct {
 	// itself, which is where the act redirects by default; it must be a path
 	// on this site, and the handler refuses anything else.
 	ReturnURL string
-}
-
-// --- approval detail (WL-REQ-344) ------------------------------------------
-
-// ApprovalDetailView is GET /approvals/{id}: one approval with everything an
-// actor needs to trust or revisit it (WL-REQ-344). Read-only except on an open
-// impact review, which carries its note and decision acts (WL-REQ-344).
-//
-// Title/URL are the governed entity's jump-out link, resolved through the
-// same join the Reviews queue uses (EntityTitleURL); both are "" when
-// nothing correlates yet, rendered as an honest "no linked record" line
-// rather than a broken link. Revision is the bound subject_revision, stated
-// verbatim regardless of kind (unlike the queue, which hides a PR's own).
-//
-// Note and ExceptionAuthorizedBy are the facts written beside a decision (an
-// impact review's note, the author who reviewed their own work); both "" when
-// unset.
-type ApprovalDetailView struct {
-	Page PageProps
-
-	ID       int64
-	Kind     string // entity_kind: "pr", "doc", "deliverable", "task"
-	EntityID string
-	Title    string
-	URL      string
-	Revision string
-	State    string
-
-	DecidedBy string // resolving actor's display name, "" until resolved
-	DecidedAt *time.Time
-	CreatedAt time.Time
-
-	// CompareURL is the GitHub diff-from-previous jump-out link for a 'pr'
-	// row with a decided predecessor (WL-REQ-344); "" otherwise — no
-	// predecessor, not a 'pr', or the stored PR URL does not parse into a
-	// compare base.
-	CompareURL string
-
-	Note                  string
-	ExceptionAuthorizedBy string
-
-	// ExceptionFlow is the project's stamped flow as "name@rev", the other
-	// fact WL-REQ-344 renders beside a decision made under a self-review
-	// exception; "" when the project carries no flow, and only ever shown
-	// next to ExceptionAuthorizedBy.
-	ExceptionFlow string
-
-	// ImpactOpen marks an impact review still awaiting an answer (WL-REQ-344):
-	// the page then offers the dependent owner's note and the prior
-	// approver's decision, both of which the store refuses on any other row.
-	ImpactOpen bool
-
-	// History is every decision recorded for this entity, newest first
-	// (ListApprovalsForEntity) — this row included, so a stale approval
-	// beside an open candidate reads as exactly that. Each row links to its
-	// own /approvals/{id} page; Current marks the one this page is showing.
-	History []ApprovalHistoryRow
-
-	// Governed is the review-graph list (WL-REQ-344): the revision-
-	// bound references this approval's own designation recorded. Empty
-	// means the designation recorded none, never a fabricated lineage.
-	Governed []GovernedRefRow
-}
-
-// ApprovalHistoryRow is one row of an entity's full decision history: its
-// exact revision, state, and who decided it and when (both "" while open).
-type ApprovalHistoryRow struct {
-	ID        int64
-	Revision  string
-	State     string
-	DecidedBy string
-	DecidedAt *time.Time
-	// Current marks the row the detail page itself is showing, so it can
-	// carry aria-current="page" — this row's own href is exactly the URL
-	// the browser is on.
-	Current bool
-}
-
-// GovernedRefRow is one revision-bound reference an approval's designation
-// recorded, rendered "kind id @ revision" (WL-REQ-344).
-type GovernedRefRow struct {
-	Kind, ID, Revision string
 }
 
 // --- placeholder ------------------------------------------------------------
@@ -644,23 +547,6 @@ func stateChip(state string) string {
 		return "warn"
 	case "ready":
 		return "ok"
-	default:
-		return "plain"
-	}
-}
-
-// approvalStateChip returns the .chip variant class for an approval state
-// (the approval detail page, WL-REQ-344).
-func approvalStateChip(state string) string {
-	switch state {
-	case "approved":
-		return "ok"
-	case "rejected":
-		return "crit"
-	case "changes_requested":
-		return "warn"
-	case "awaiting":
-		return "info"
 	default:
 		return "plain"
 	}

@@ -1,0 +1,101 @@
+import { screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { HttpResponse, http } from "msw"
+import { describe, expect, it } from "vitest"
+import { approvals } from "@/mocks/pages/approvals"
+import { server } from "@/mocks/node"
+import { renderApp } from "@/test/render"
+
+async function rows(group: string) {
+  return within(await screen.findByRole("list", { name: group })).getAllByRole("listitem")
+}
+
+describe("/reviews", () => {
+  it("lists what waits in three groups, oldest first, with what each is about", async () => {
+    await renderApp("/reviews")
+    const [plan, own] = await rows("Waiting on you")
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Waiting on you2", "Assigned to nobody2", "Assigned to someone else2"])
+    expect(document.title).toContain("Reviews")
+
+    expect(within(plan).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
+    expect(plan).toHaveTextContent("document doc:1")
+    expect(plan).toHaveTextContent("Version 1")
+    expect(plan).toHaveTextContent("Lane actor-1")
+    expect(plan).toHaveTextContent("Waiting for Mona Reviewer")
+    expect(within(plan).getByRole("link", { name: "Worklode" })).toHaveAttribute("href", "/projects/p1")
+    expect(within(plan).getByRole("link", { name: "History of Launch plan, version 1" })).toHaveAttribute("href", "/approvals/1")
+    expect(own).toHaveTextContent("This is your own work. Your decision is recorded as a self-review.")
+
+    // A pull request is reviewed on GitHub, and is the one kind that names a task
+    const [pr, impact] = await rows("Assigned to nobody")
+    expect(within(pr).getByRole("link", { name: "Let the legend wrap" })).toHaveAttribute("href", "https://github.com/acme/site/pull/7")
+    expect(within(pr).getByRole("link", { name: "WL-1" })).toHaveAttribute("href", "/tasks/WL-1")
+    expect(pr).not.toHaveTextContent("Version")
+    expect(within(impact).getAllByRole("button").map((b) => b.textContent)).toEqual(["Confirm decision holds", "Reopen"])
+  })
+
+  it("keeps a decision the viewer may not make on the page, disabled, with the reason", async () => {
+    await renderApp("/reviews")
+    const [report, dataset] = await rows("Assigned to someone else")
+    expect(report).toHaveTextContent("Waiting for anyone in editors")
+    expect(report).toHaveTextContent("Deciding this approval needs a role you do not hold.")
+    for (const button of within(report).getAllByRole("button")) expect(button).toBeDisabled()
+    // Nothing to decide on yet, so there are no buttons at all
+    expect(dataset).toHaveTextContent("No version has been chosen for review yet.")
+    expect(within(dataset).queryByRole("button")).toBeNull()
+  })
+
+  it("approves after a confirm, and the row leaves", async () => {
+    const user = userEvent.setup()
+    await renderApp("/reviews")
+    const [plan] = await rows("Waiting on you")
+    await user.click(within(plan).getByRole("button", { name: "Approve" }))
+    expect(approvals.rows[0].state).toBe("awaiting")
+    await user.click(within(within(plan).getByRole("group", { name: "Approve Launch plan, version 1" })).getByRole("button", { name: "Confirm" }))
+    expect(await screen.findByText("Approved Launch plan, version 1")).toBeInTheDocument()
+    expect(approvals.rows[0].state).toBe("approved")
+    expect(screen.queryByRole("link", { name: "Launch plan" })).toBeNull()
+    // Focus stays in the queue, not at the top of the document
+    await waitFor(() => expect(screen.getByRole("list", { name: "Waiting on you" }).closest("[tabindex]")).toHaveFocus())
+  })
+
+  it("asks why before changes are requested, and shows the server's words when nothing was written", async () => {
+    const user = userEvent.setup()
+    await renderApp("/reviews")
+    const [plan] = await rows("Waiting on you")
+    await user.click(within(plan).getByRole("button", { name: "Request changes" }))
+    const why = within(plan).getByRole("textbox", { name: "What has to change?" })
+    expect(why).toHaveFocus()
+    await user.click(within(plan).getByRole("button", { name: "Request changes" }))
+    expect(await within(plan).findByRole("alert")).toHaveTextContent("Say why in a note: the author needs it to know what to do next.")
+    expect(why).toBeInvalid()
+
+    await user.click(within(plan).getByRole("button", { name: "Cancel" }))
+    expect(within(plan).getByRole("button", { name: "Request changes" })).toHaveFocus()
+    await user.click(within(plan).getByRole("button", { name: "Reject" }))
+    await user.type(within(plan).getByRole("textbox", { name: "Why is this rejected?" }), "Not ours to launch")
+    await user.click(within(plan).getByRole("button", { name: "Reject" }))
+    await waitFor(() => expect(approvals.rows[0]).toMatchObject({ state: "rejected", decision_note: "Not ours to launch" }))
+  })
+
+  it("says so when somebody else decided first, and reads the queue again", async () => {
+    const user = userEvent.setup()
+    await renderApp("/reviews")
+    const [plan] = await rows("Waiting on you")
+    await user.click(within(plan).getByRole("button", { name: "Approve" }))
+    approvals.rows[0].state = "rejected"
+    await user.click(within(plan).getByRole("button", { name: "Confirm" }))
+    expect(await screen.findByText("this approval has already been decided")).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Launch plan" })).toBeNull())
+  })
+
+  it("says so when nothing waits, and offers a retry when the queue cannot be read", async () => {
+    approvals.rows = []
+    const { unmount } = await renderApp("/reviews")
+    expect(await screen.findByText("No approvals are waiting.")).toBeInTheDocument()
+    unmount()
+    server.use(http.get("/api/v1/approvals", () => HttpResponse.json({ error: "boom" }, { status: 500 })))
+    await renderApp("/reviews")
+    expect(await screen.findByText("Couldn't load the approvals.")).toBeInTheDocument()
+  })
+})
