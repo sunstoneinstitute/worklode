@@ -242,7 +242,7 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
           ) : closed ? (
             "Was not given"
           ) : (
-            `${again?.approvedBy ? `${sentence(who(again.approvedBy), "")} had approved it. ` : ""}${block || "Waiting for you"}`
+            `${again?.approvedBy ? `${sentence(who(again.approvedBy), "")} had approved it. ` : ""}${block || "Waiting for you."}`
           )}
         </span>
       </p>

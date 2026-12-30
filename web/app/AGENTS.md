@@ -304,10 +304,13 @@ WL-REQ-1602, WL-REQ-1608, WL-REQ-1605). Their shared parts are in
 - `/intake` (`src/pages/Intake.tsx`): every shared idea by where it stands.
 - `/ideas/$ideaId/intake` (`src/pages/IdeaIntake.tsx`): one idea's dossier. It
   opens on `IntakeNext`, which says who acts next and holds the act itself.
-- A project's Overview: `ProjectPath`, the stages and the deliverables with
-  their versions and sign-offs. It renders for a story project only
-  (`isInvestigation` in `src/lib/signoffs.ts`) and reads nothing for another.
-- `/projects/$projectId/crew`: the Crew, invitations and the lead handoff.
+- A project's Overview: `ProjectStages` over the page, and `ProjectPath`, the
+  next step and the deliverables with their versions and sign-offs, beside the
+  summary card. Both render for a story project only (`isInvestigation` in
+  `src/lib/signoffs.ts`).
+- `/projects/$projectId/crew`: the Crew and its deputy, invitations,
+  contributors from outside (an invitation without an email) and the lead
+  handoff.
 
 Rules they share:
 
@@ -320,8 +323,11 @@ Rules they share:
 - Versions, stages, roles and events get their words in
   `src/lib/investigation.ts` and `src/lib/signoffs.ts`. The exact id stays
   beside them.
-- `src/api/crew.ts` writes out the shapes of routes `schema.d.ts` did not have
-  yet. Delete them once it does.
+- What the server knows, a page does not guess: the publish gate says in which
+  stage a deliverable's versions come in, whether they must be a commit, and
+  what changed when a sign-off opened again.
+- A closed project offers no act. `useProjectClosed` (`src/api/stage.ts`) says
+  so to a page that is not about the stages, such as the task list.
 
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
 (`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows
@@ -400,6 +406,11 @@ for `select`) and renders `<DataTable columns={...} data={...} />`. See
   mode, call only one helper per action (see the comment in `types.ts`).
 - **View state can be page-owned.** `viewState` / `onViewStateChange` let
   the page own sort, filters and search, which is how they reach the URL.
+- **Phones.** `stackOnPhones` shows each row as a block under the `md`
+  breakpoint, every value behind its column's name, and the header as a
+  strip of sort and filter buttons, so nothing scrolls sideways. Ideas,
+  tasks and an idea's sources use it. Without it the table scrolls in its
+  own box beside a pinned first column.
 - **Column settings.** The toolbar's "Configure columns" button shows column
   pills (`column-settings.tsx`): drag to reorder (`@dnd-kit`, pointer,
   touch and keyboard), click the eye to hide. The actions column always

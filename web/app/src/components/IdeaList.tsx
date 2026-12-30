@@ -40,7 +40,8 @@ function ideaColumns(me: string, users: DataTableUser[], onEdit: (id: string) =>
         <Link
           to="/ideas/$ideaId/intake"
           params={{ ideaId: idea.id ?? "" }}
-          className="underline-offset-2 transition-colors hover:text-highlight hover:underline"
+          // A long title wraps, so the row actions stay on screen
+          className="whitespace-normal underline-offset-2 transition-colors hover:text-highlight hover:underline"
         >
           {idea.title}
         </Link>
@@ -148,6 +149,7 @@ export function IdeaList() {
   return (
     <div className="flex flex-col gap-4">
       <DataTable
+        stackOnPhones
         columns={columns}
         data={ideas.data}
         getRowId={getIdeaId}
