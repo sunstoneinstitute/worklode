@@ -119,6 +119,10 @@ type MainChecks interface {
 	DefaultBranchFailures(ctx context.Context) ([]run.Check, error)
 }
 
+// ErrNoRoom is why a Launcher does not start a sandbox while the disk of its
+// host is too full. It is not the launch's fault, and may pass.
+var ErrNoRoom = errors.New("not enough disk is free")
+
 // Launcher starts sandboxes. A sandbox outlives the runner process, and is
 // found again by its agent id.
 type Launcher interface {
