@@ -131,6 +131,7 @@ var reviewchangeRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.ReviewDiff{}, http.StatusNotFound: model.ErrorResponse{},
 			http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusBadGateway: model.ErrorResponse{},
 			http.StatusServiceUnavailable: model.ErrorResponse{}},
+		params: model.ReviewDiffParams{},
 	},
 	"GET /api/v1/reviews/{id}/blob": {
 		summary: "Get the git blob sha of a file at a change review's base_ref, from GitHub",

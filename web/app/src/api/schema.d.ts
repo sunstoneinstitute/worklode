@@ -5530,6 +5530,7 @@ export interface paths {
                     reviewer?: string;
                     state?: string;
                     open?: boolean;
+                    waiting?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -5776,7 +5777,10 @@ export interface paths {
         /** Get a change review's diff, from GitHub: base_ref from its merge base with the default branch */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    repo?: string;
+                    number?: number;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -11595,12 +11599,17 @@ export interface components {
             closed_at?: null | string;
             /** Format: int64 */
             doc?: number;
+            gate?: components["schemas"]["ReviewGate"];
             guide?: components["schemas"]["ReviewGuide"];
             /** Format: int64 */
             id?: number;
             /** Format: date-time */
             opened_at?: string;
             opened_by?: string;
+            /** Format: int64 */
+            pr_number?: number;
+            pr_repo?: string;
+            pulls?: components["schemas"]["ReviewPull"][];
             reason?: string;
             reviewers?: string[] | null;
             round?: number;
@@ -11635,6 +11644,9 @@ export interface components {
         };
         ReviewDiff: {
             diff?: string;
+            head_sha?: string;
+            /** Format: int64 */
+            number?: number;
             repo?: string;
         };
         ReviewEvents: {
@@ -11642,6 +11654,12 @@ export interface components {
             after?: number;
             messages?: components["schemas"]["ReviewMessage"][] | null;
             threads?: components["schemas"]["ReviewThread"][] | null;
+        };
+        ReviewGate: {
+            mode?: string;
+            needs_person?: string[];
+            state?: string;
+            summary?: string;
         };
         ReviewGuide: {
             diff_blob?: string;
@@ -11653,6 +11671,13 @@ export interface components {
         ReviewGuideResult: {
             guide?: components["schemas"]["ReviewGuide"];
             refused?: components["schemas"]["GuideRefusal"][] | null;
+        };
+        ReviewHead: {
+            base_ref?: string;
+            head_sha?: string;
+            /** Format: int64 */
+            number?: number;
+            repo?: string;
         };
         ReviewMessage: {
             author?: string;
@@ -11666,15 +11691,29 @@ export interface components {
             /** Format: int64 */
             thread?: number;
         };
+        ReviewPull: {
+            author?: string;
+            base_ref?: string;
+            draft?: boolean;
+            head_sha?: string;
+            /** Format: int64 */
+            number?: number;
+            repo?: string;
+            title?: string;
+            url?: string;
+        };
         ReviewRound: {
             actor?: string;
             base_ref?: string;
             client?: string;
             focused?: boolean;
+            heads?: components["schemas"]["ReviewHead"][];
+            needs_person?: string[];
             overall_note?: string;
             /** Format: int64 */
             review?: number;
             round?: number;
+            self_review?: boolean;
             /** Format: date-time */
             submitted_at?: string;
             verdict?: string;
@@ -11683,8 +11722,11 @@ export interface components {
             base_ref?: string;
             client?: string;
             focused?: boolean;
+            heads?: components["schemas"]["ReviewHead"][];
+            needs_person?: string[];
             overall_note?: string;
             reanchors?: components["schemas"]["ThreadReanchor"][];
+            resolve?: number[];
             threads?: components["schemas"]["OpenThreadInput"][];
             verdict?: string;
         };
