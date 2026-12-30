@@ -42,7 +42,7 @@ type ProjectActivityEntry struct {
 	Actor    string         `json:"actor,omitempty"`
 	Sentence []SentencePart `json:"sentence"`
 	// Changes are the recorded state and field changes the sentence does not
-	// spell out, such as "State: in review → merged".
+	// spell out, such as "State changed from in review to merged".
 	Changes []string `json:"changes,omitempty"`
 	// Note is the reason or message the person left with the act.
 	Note string `json:"note,omitempty"`

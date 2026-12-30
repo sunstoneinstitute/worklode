@@ -5,8 +5,10 @@ import { LoadingBlock } from "@/components/ui/load-state"
 import { AppLink } from "@/components/view/app-link"
 import { EvidenceChip } from "@/components/view/chip"
 import { FactCard } from "@/components/view/fact-card"
+import { ShortList } from "@/components/view/short-list"
 import { initials } from "@/lib/initials"
 import { formatAmount, formatCount } from "@/lib/money"
+import { asWords } from "@/lib/words"
 
 /**
  * The Overview's side panel (WL-REQ-336, WL-REQ-339): the one next decision,
@@ -52,7 +54,7 @@ function NextDecision({ decision }: { decision: NonNullable<ProjectCockpit["next
       {decision.readiness ? (
         <div>
           <h3 className="text-text-primary/75">What it rests on</h3>
-          <p className="wrap-anywhere whitespace-pre-line">{decision.readiness}</p>
+          <p className="wrap-anywhere whitespace-pre-line">{asWords(decision.readiness)}</p>
         </div>
       ) : null}
     </FactCard>
@@ -67,6 +69,19 @@ function Exception({ concern }: { concern: NonNullable<ProjectCockpit["secondary
         <AppLink href={concern.url ?? ""}>{concern.title}</AppLink>
       </p>
       <p className="wrap-anywhere text-text-primary/75">{summary}</p>
+      {concern.holds?.length ? (
+        <ShortList items={concern.holds} label="Tasks it holds up" more="more held up">
+          {(task) => (
+            <>
+              <AppLink href={task.url ?? ""}>{task.title}</AppLink>
+              <span className="block text-13 text-text-primary/75">
+                {task.id} · {task.priority} priority
+                {task.waits_for?.length ? ` · waits for ${task.waits_for.join(", ")}` : null}
+              </span>
+            </>
+          )}
+        </ShortList>
+      ) : null}
     </FactCard>
   )
 }
@@ -76,7 +91,7 @@ type CostTotal = NonNullable<NonNullable<ProjectCockpit["cost"]>["totals"]>[numb
 function Automation({ totals }: { totals: CostTotal[] }) {
   const unpriced = totals.reduce((sum, total) => sum + (total.unpriced_tokens ?? 0), 0)
   return (
-    <FactCard title="Automation boundary">
+    <FactCard title="Agent limits and spend">
       <dl className="flex flex-col gap-2">
         <Line term="Policy">not configured</Line>
         <Line term="Budget">not configured</Line>
@@ -94,8 +109,8 @@ function Automation({ totals }: { totals: CostTotal[] }) {
       </dl>
       {totals.length > 0 ? (
         <p className="text-13 text-text-primary/75">
-          Outside any task is work run outside a claimed task&rsquo;s worktree, such as a quick fix in the main checkout, or after the
-          task&rsquo;s lease ended.
+          Outside any task means an agent worked without a claimed task, such as a quick fix in the main checkout, or went on after its
+          claim ran out.
           {unpriced > 0 ? ` The spend leaves out ${formatCount(unpriced)} tokens from models with no price on file.` : null}
         </p>
       ) : null}

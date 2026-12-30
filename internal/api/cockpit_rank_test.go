@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -163,9 +164,9 @@ func TestRankSecondaryConcernsEmpty(t *testing.T) {
 	}
 }
 
-// TestRankSecondaryConcernsEvidenceLine asserts the evidence sentence is
-// templated from the computed root and chain exactly as det-v1 specifies
-// (WL-280 brief / research note §5), for the note's own worked example:
+// TestRankSecondaryConcernsEvidenceLine asserts the evidence is templated from
+// the computed root, and that the held tasks say who waits for whom, for the
+// research note's own worked example:
 // WL-66 -> WL-22 -> {WL-23, WL-49 -> WL-50}.
 func TestRankSecondaryConcernsEvidenceLine(t *testing.T) {
 	t.Parallel()
@@ -190,14 +191,23 @@ func TestRankSecondaryConcernsEvidenceLine(t *testing.T) {
 	if c.Evidence.Category != "declared" {
 		t.Errorf("evidence.category = %q, want declared (032 reserves recommended for AI-produced content)", c.Evidence.Category)
 	}
-	const want = "WL-66 (ready, unclaimed) has held 4 tasks for 7 days — WL-22 (high) -> WL-23, WL-49 -> WL-50."
+	const want = "WL-66 is ready and not claimed. It has held up 4 tasks for 7 days."
 	if c.Evidence.Summary != want {
 		t.Errorf("evidence.summary =\n%q\nwant\n%q", c.Evidence.Summary, want)
+	}
+	holds := []model.HeldTask{
+		{ID: "WL-22", Title: "WL-22 title", URL: "/tasks/WL-22", Priority: "high"},
+		{ID: "WL-23", Title: "WL-23 title", URL: "/tasks/WL-23", Priority: "medium", WaitsFor: []string{"WL-22"}},
+		{ID: "WL-49", Title: "WL-49 title", URL: "/tasks/WL-49", Priority: "medium", WaitsFor: []string{"WL-22"}},
+		{ID: "WL-50", Title: "WL-50 title", URL: "/tasks/WL-50", Priority: "low", WaitsFor: []string{"WL-49"}},
+	}
+	if !reflect.DeepEqual(c.Holds, holds) {
+		t.Errorf("holds =\n%+v\nwant\n%+v", c.Holds, holds)
 	}
 }
 
 // TestRankSecondaryConcernsClaimedRoot asserts a root with an active lease
-// reports "claimed" rather than "unclaimed" in its evidence header.
+// reports "claimed" rather than "not claimed" in its evidence.
 func TestRankSecondaryConcernsClaimedRoot(t *testing.T) {
 	t.Parallel()
 	root := fact("WL-5", "high", "ready", -1)
@@ -210,7 +220,7 @@ func TestRankSecondaryConcernsClaimedRoot(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("concerns = %#v, want exactly one root", got)
 	}
-	const want = "WL-5 (ready, claimed) has held 1 task for 1 hour — WL-6 (high)."
+	const want = "WL-5 is ready and claimed. It has held up 1 task for 1 hour."
 	if got[0].Evidence.Summary != want {
 		t.Errorf("evidence.summary = %q, want %q", got[0].Evidence.Summary, want)
 	}
@@ -243,7 +253,7 @@ func TestRankSecondaryConcernsBlockingPlan(t *testing.T) {
 	if len(got) != 1 || got[0].Title != "Plan A" || got[0].URL != "/docs/WL-PLAN-7" {
 		t.Fatalf("concerns = %#v, want one root naming Plan A at /docs/WL-PLAN-7", got)
 	}
-	const want = "Plan A plan WL-PLAN-7 (draft) has held 1 task for 1 hour — WL-2 (medium)."
+	const want = "The plan WL-PLAN-7 is a draft. It has held up 1 task for 1 hour."
 	if got[0].Evidence.Summary != want {
 		t.Errorf("evidence.summary = %q, want %q", got[0].Evidence.Summary, want)
 	}
