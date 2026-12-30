@@ -7,13 +7,10 @@
 package api
 
 import (
-	"cmp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/sunstoneinstitute/worklode/internal/designdoc"
-	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
@@ -71,165 +68,6 @@ func placeholderProjectView(c *model.CockpitProjection, heading, message, sectio
 		CanonicalURL:  c.CanonicalURL,
 		ActiveSection: section,
 	}
-}
-
-// docView maps one document's detail projection into its page. body is the
-// markdown to render — the consolidated fold (WL-REQ-192) or the stored source,
-// which consolidated says which of — and path is this page's own URL, off
-// which the two toggle spellings are built.
-//
-// md may be nil, which renders every body afresh; see the mdcache field.
-func docView(md *mdrender.Cache, keys mdrender.ProjectKeys, d *model.DocDetail, body string, consolidated bool, path string) ui.DocView {
-	keys = keys.InPage(arrangedAnchors(d.Sections))
-	return ui.DocView{
-		Page: ui.PageProps{Title: "worklode: " + cmp.Or(d.Ref, d.Slug), ActiveGlobal: "knowledge"},
-		Doc:  d.Doc,
-		// Rendered here, not in ui: internal/ui is a stdlib + internal/model
-		// leaf and cannot import mdrender (WL-RULE-1349).
-		// DocBody rather than Body: a document's {#sec-N} headings are
-		// addressable anchors, and the Sections table links at them.
-		BodyHTML:        md.DocBody(keys, body),
-		Ref:             docRef(d.Doc),
-		ProjectKey:      keys.Home(),
-		Sections:        d.Sections,
-		Edges:           docEdgeRows(d.Edges, keys),
-		EdgesIn:         docEdgeRows(d.EdgesIn, keys),
-		Revision:        d.Revision,
-		Consolidated:    consolidated,
-		ConsolidatedURL: path,
-		SourceURL:       path + "?body=source",
-		Notes:           docNoteRows(md, keys, d.Notes),
-		Reviewers:       docReviewerRows(d.Doc),
-	}
-}
-
-// arrangedAnchors maps each rule a document arranges to its section anchor,
-// so the page links refs to those rules in place (WL-REQ-1633).
-func arrangedAnchors(sections []model.DocSection) map[string]string {
-	out := make(map[string]string)
-	for _, s := range sections {
-		if s.Rule != "" {
-			out[s.Rule] = s.Anchor
-		}
-	}
-	return out
-}
-
-// docNoteRows renders each anchored note's body as markdown — a note is
-// prose an agent or a person wrote, and the corpus's other prose renders.
-// Body rather than DocBody: a note carries no addressable sections, so it
-// must not mint heading anchors that collide with the document's own.
-func docNoteRows(md *mdrender.Cache, keys mdrender.ProjectKeys, notes []model.DocNote) []ui.DocNoteRow {
-	out := make([]ui.DocNoteRow, 0, len(notes))
-	for _, n := range notes {
-		out = append(out, ui.DocNoteRow{
-			Anchor:    n.Anchor,
-			BodyHTML:  md.Body(keys, string(n.Body)),
-			CreatedBy: n.CreatedBy,
-			CreatedAt: n.CreatedAt,
-			Task:      n.Task,
-		})
-	}
-	return out
-}
-
-// docReviewerRows pairs the durable reviewer roster (WL-REQ-170) with who of it
-// still owes a verdict on the current version. Both come from GetDoc, so a
-// list row (which carries neither) renders no roster rather than an empty one.
-func docReviewerRows(d model.Doc) []ui.DocReviewerRow {
-	awaiting := make(map[string]bool, len(d.ReviewersAwaiting))
-	for _, a := range d.ReviewersAwaiting {
-		awaiting[a] = true
-	}
-	out := make([]ui.DocReviewerRow, 0, len(d.Reviewers))
-	for _, r := range d.Reviewers {
-		out = append(out, ui.DocReviewerRow{Actor: r, Awaiting: awaiting[r]})
-	}
-	return out
-}
-
-// docVersionView maps one document version into its page (GET
-// /docs/versions/{id}/{n}). doc carries the document's live identity —
-// status, project, corpus reference; projectKey is that project's key,
-// needed only to build DocURL's shorthand form when doc carries a number.
-// ver is the version rendered, current when its number matches doc's live
-// version.
-func docVersionView(md *mdrender.Cache, keys mdrender.ProjectKeys, doc model.Doc, ver model.DocVersion) ui.DocVersionView {
-	docURL := model.DocCanonicalURL(doc)
-	return ui.DocVersionView{
-		Page:     ui.PageProps{Title: "worklode: " + cmp.Or(doc.Ref, doc.Slug) + " v" + strconv.Itoa(ver.Version), ActiveGlobal: "knowledge"},
-		Doc:      doc,
-		Ref:      docRef(doc),
-		Version:  ver,
-		BodyHTML: md.DocBody(keys, ver.Body),
-		Current:  ver.Version == doc.Version,
-		DocURL:   docURL,
-	}
-}
-
-// docEdgeRows renders each edge's far end: a link to the other document's
-// canonical page, labelled with its citable id and title ("WL-SPEC-73 System
-// and deployment") — the store resolved both alongside the id — or the
-// verbatim reference when the edge names something outside this backbone. The
-// id is the last resort, for a row whose join found no document to name.
-func docEdgeRows(edges []model.DocEdge, keys mdrender.ProjectKeys) []ui.DocEdgeRow {
-	out := make([]ui.DocEdgeRow, 0, len(edges))
-	for _, e := range edges {
-		row := ui.DocEdgeRow{Type: e.Type, Anchor: e.FromAnchor, Label: e.ToExternal}
-		switch {
-		case e.ToDoc != 0:
-			far := model.Doc{ID: e.ToDoc, Project: e.ToProject, ProjectKey: e.ToKey,
-				Slug: e.ToSlug, Kind: e.ToKind, Number: e.ToNumber, Title: model.Markdown(e.ToTitle)}
-			if far.Slug == "" {
-				row.Label = "document " + strconv.FormatInt(far.ID, 10)
-				break
-			}
-			row.URL = model.DocCanonicalURL(far)
-			row.Label = far.FormatRef()
-			if e.ToAnchor != "" {
-				// The fragment rides the link, not just the label (WL-301).
-				row.URL += "#" + e.ToAnchor
-				row.Label += "#" + e.ToAnchor
-			}
-			if far.Title != "" {
-				row.Label += " " + string(far.Title)
-			}
-		case e.ToExternal != "":
-			// A reference the store kept verbatim. A bare number is a spec
-			// on the referring project's sequence (WL-723), linked through the
-			// root shortcut like an autolinked one; the href's #fragment
-			// survives the redirect. A slug or corpus filename renders as text.
-			base, frag := designdoc.SplitFragment(e.ToExternal)
-			if nf, ok := designdoc.ParseNumberForm(base); ok && nf.Rest == "" && nf.Number > 0 && keys.Home() != "" {
-				row.URL = "/" + keys.Home() + "-SPEC-" + strconv.Itoa(nf.Number)
-				if frag != "" {
-					row.URL += "#" + frag
-				}
-			}
-		}
-		if e.ToRule != "" {
-			// A covers edge names a rule (WL-REQ-169); a far document, when
-			// set, is only the section arranging it, so the rule leads.
-			row.URL = "/" + e.ToRule
-			if row.Label != "" {
-				row.Label = e.ToRule + " (" + row.Label + ")"
-			} else {
-				row.Label = e.ToRule
-			}
-		}
-		out = append(out, row)
-	}
-	return out
-}
-
-// docRef is a document's corpus reference for display: "WL-SPEC-77", or the kind
-// alone for a document with no number — which since WL-REQ-122's backfill means one
-// created before it, plans included.
-func docRef(d model.Doc) string {
-	if d.Number == 0 {
-		return d.Kind
-	}
-	return d.Kind + " " + strconv.Itoa(d.Number)
 }
 
 // docWebRef is a document's direct cockpit reference: the cross-corpus

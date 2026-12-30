@@ -82,6 +82,11 @@ type Section struct {
 	// Children are the immediately nested sections.
 	Children []*Section
 
+	// Start and BodyStart are the byte offsets of the heading line and of
+	// Body in the source Parse read. Zero on a section no Parse made, and not
+	// kept up to date by an edit.
+	Start, BodyStart int
+
 	// raw is the heading line exactly as it appeared, including its line
 	// terminator; term is that terminator alone. raw is emitted verbatim
 	// until a heading field is edited.
@@ -110,6 +115,7 @@ func Parse(src []byte) (*Document, error) {
 	// hits[i] carries section i's byte span, so the section bodies below are
 	// cut straight from it rather than from parallel offset slices.
 	hits := scanHeadings(body)
+	base := len(src) - len(body)
 	for _, h := range hits {
 		raw := body[h.start:h.end]
 		sec := &Section{
@@ -120,6 +126,8 @@ func Parse(src []byte) (*Document, error) {
 			Rule:       h.rule,
 			Ref:        h.ref,
 			Index:      len(d.Sections),
+			Start:      base + h.start,
+			BodyStart:  base + h.end,
 			raw:        raw,
 			term:       terminatorOf(raw),
 			origLevel:  len(h.hashes),
@@ -278,21 +286,6 @@ func Editable(src string, rules map[string]string) string {
 	}
 	for _, sec := range d.Sections {
 		sec.Rule, sec.Ref = rules[sec.Anchor], ""
-	}
-	return string(d.Bytes())
-}
-
-// PrintRuleRefs is src as an assembled document prints it: each heading
-// anchored at a key of rules shows that rule ref, "## 3. Scope (WL-REQ-12)
-// {#scope}". Every other byte is kept, and src that does not parse is returned
-// unchanged.
-func PrintRuleRefs(src string, rules map[string]string) string {
-	d, err := Parse([]byte(src))
-	if err != nil {
-		return src
-	}
-	for _, sec := range d.Sections {
-		sec.Rule, sec.Ref = "", rules[sec.Anchor]
 	}
 	return string(d.Bytes())
 }

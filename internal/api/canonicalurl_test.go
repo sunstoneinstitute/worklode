@@ -25,16 +25,18 @@ func TestCanonicalTaskAndDocURLs(t *testing.T) {
 
 	base := "/projects/" + projID
 	for path, want := range map[string]string{
-		base + "/bug/1":  "The web app was not built", // the web app draws a task's page
-		base + "/spec/1": "Intro.",
-		// A document version is a path segment on the canonical URL.
-		base + "/spec/1/1": "Intro.",
+		base + "/bug/1": "The web app was not built", // the web app draws a task's page
 	} {
 		rr := doReq(t, h, http.MethodGet, path, "", nil)
 		if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), want) {
 			t.Errorf("%s = %d, want 200 containing %q", path, rr.Code, want)
 		}
 	}
+
+	// A document's pages are the web app's; a version is a path segment on the
+	// canonical URL.
+	assertAppShell(t, h, base+"/spec/1")
+	assertAppShell(t, h, base+"/spec/1/1")
 
 	for path, want := range map[string]string{
 		// The root routes redirect to the canonical URL.

@@ -24,7 +24,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
@@ -104,10 +103,7 @@ func (s *server) blobOrigin() string {
 //
 //   - script-src 'self': layout.templ's /assets/theme.js, /assets/nav.js,
 //     /assets/ching.js and /assets/htmx.min.js, cliauth.templ's
-//     /assets/copy.js,
-//     docs.templ's /assets/mermaid.min.js, /assets/mermaid-init.js and
-//     /assets/rule-notice.js,
-//     act.templ's
+//     /assets/copy.js, act.templ's
 //     /assets/act.js, and graph.templ's
 //     /assets/d3.min.js and /assets/graph.js. No page has an inline script.
 //   - style-src 'self': /assets/app.css, and nothing else. No page carries a
@@ -277,204 +273,60 @@ func (s *server) projectKeys(ctx context.Context, home string) mdrender.ProjectK
 	return mdrender.NewProjectKeys(keys).For(homeKey)
 }
 
-// docPage handles GET /docs/{ref}. A numbered document's shorthand redirects
+// docAddress handles GET /docs/{ref}. A numbered document's shorthand redirects
 // to its canonical URL (S20), with ?v=<n> going to the version path. A
-// numeric database id serves the page for a document with no number: a
-// tombstone, or a row predating WL-REQ-122's backfill.
-func (s *server) docPage(w http.ResponseWriter, r *http.Request) {
+// numeric database id is the page of a document with no number: a tombstone,
+// or a row predating WL-REQ-122's backfill.
+func (s *server) docAddress(w http.ResponseWriter, r *http.Request) {
 	ref := strings.TrimSpace(r.PathValue("id"))
 	if ref == "" {
 		webErr(w, http.StatusNotFound, "not found")
 		return
 	}
 	var d model.Doc
-	var detail *model.DocDetail
 	if id, err := strconv.ParseInt(ref, 10, 64); err == nil {
-		detail, err = s.docDetail(r, id)
-		if err != nil || detail.Number != 0 && detail.Tombstone == nil {
+		if d, err = s.docByAddress(r.Context(), model.DocPageParams{ID: id}); err != nil || id <= 0 {
 			webErr(w, http.StatusNotFound, "not found")
 			return
 		}
-		d = detail.Doc
 	} else {
-		resolved, err := s.resolveDocRefWeb(r.Context(), ref, "")
-		if err != nil {
+		if d, err = s.resolveDocRefWeb(r.Context(), ref, ""); err != nil {
 			webErr(w, http.StatusNotFound, "not found")
 			return
 		}
-		p, err := s.st.GetProject(r.Context(), resolved.Project)
-		if err != nil || resolved.Number != 0 && ref != docWebRef(resolved, p.Key) {
+		p, err := s.st.GetProject(r.Context(), d.Project)
+		if err != nil || d.Number != 0 && ref != docWebRef(d, p.Key) {
 			webErr(w, http.StatusNotFound, "not found")
 			return
 		}
-		if resolved.Number != 0 {
-			u := model.DocCanonicalURL(resolved)
-			q := r.URL.Query()
-			if v := q.Get("v"); v != "" {
-				u += "/" + v
-				q.Del("v")
-			}
-			if len(q) > 0 {
-				u += "?" + q.Encode()
-			}
-			http.Redirect(w, r, u, http.StatusFound)
-			return
-		}
-		d = resolved
 	}
-	s.renderDocPage(w, r, d, detail)
+	q := r.URL.Query()
+	v := strings.TrimSpace(q.Get("v"))
+	q.Del("v")
+	switch {
+	case d.Number != 0 && d.Tombstone == nil:
+		u := model.DocCanonicalURL(d)
+		if v != "" {
+			u += "/" + v
+		}
+		if len(q) > 0 {
+			u += "?" + q.Encode()
+		}
+		http.Redirect(w, r, u, http.StatusFound)
+	case v != "":
+		http.Redirect(w, r, fmt.Sprintf("/docs/versions/%d/%s", d.ID, url.PathEscape(v)), http.StatusFound)
+	case ref != strconv.FormatInt(d.ID, 10):
+		http.Redirect(w, r, withQuery(model.DocPageURL(d.ID), r), http.StatusFound)
+	default:
+		s.spaShell(w, r)
+	}
 }
 
-// renderDocPage renders the document page for d. detail is d's detail when
-// the caller already read it, else nil. ?v=<n> serves one version of d
-// (WL-REQ-164) on the numeric-id page, which has no version path.
-func (s *server) renderDocPage(w http.ResponseWriter, r *http.Request, d model.Doc, detail *model.DocDetail) {
-	var err error
-	if q := strings.TrimSpace(r.URL.Query().Get("v")); q != "" {
-		version, err := strconv.Atoi(q)
-		if err != nil || version <= 0 || version > math.MaxInt32 {
-			webErr(w, http.StatusBadRequest, "version must be a positive integer")
-			return
-		}
-		s.renderDocVersion(w, r, d, version)
-		return
-	}
-	if detail == nil {
-		detail, err = s.docDetail(r, d.ID)
-		if err != nil {
-			s.webStoreErr(w, err)
-			return
-		}
-	}
-	body, consolidated := s.docPageBody(r, detail)
-	body = s.namePlanTasks(r, detail, body)
-	view := docView(s.mdcache, s.projectKeys(r.Context(), detail.Doc.Project), detail, body, consolidated, r.URL.Path)
-	// A failed read degrades to an empty Versions card rather than failing
-	// the whole page, the same call projectKeyByID makes for its dependency.
-	versions, err := s.st.ListDocVersions(r.Context(), detail.Doc.ID)
-	if err != nil {
-		s.log.Warn("rendering doc page without version history: versions unreadable", "doc", detail.Doc.ID, "err", err)
-	} else {
-		view.Versions = versions
-	}
-	view.Approvals = s.docPageApprovals(r, detail.Doc.ID)
-	view.Viewer = actorIDFrom(r)
-	if detail.Doc.Kind == "plan" {
-		// A failed read degrades to no Publish button, like the reads above.
-		drafts, err := s.st.ListTasks(r.Context(), store.TaskFilter{
-			Project: detail.Doc.Project, PlanDoc: detail.Doc.ID, States: []string{"draft"},
-		})
-		if err != nil {
-			s.log.Warn("rendering plan page without Publish: draft tasks unreadable", "doc", detail.Doc.ID, "err", err)
-		}
-		view.DraftTasks = len(drafts)
-	}
-	s.renderWeb(w, r, http.StatusOK, "doc page", ui.Doc(view))
-}
-
-// namePlanTasks appends the minted task's id to each of a plan's `### Task N`
-// headings, so a reader of the plan can see which task a declaration became
-// without matching titles by hand. The id renders as a link because the body's
-// autolinker links a bare task id.
-//
-// The source view (?body=source) is left alone: it is shown as the text the
-// backbone stores, and an annotation there would make it something else. A
-// failed read degrades to the unannotated body, like the version history and
-// approvals the page reads next.
-func (s *server) namePlanTasks(r *http.Request, d *model.DocDetail, body string) string {
-	if d.Doc.Kind != "plan" || r.URL.Query().Get("body") == "source" {
-		return body
-	}
-	ids, err := s.st.PlanTaskIDs(r.Context(), d.Doc.ID)
-	if err != nil {
-		s.log.Warn("rendering plan page without its task ids: minted tasks unreadable",
-			"doc", d.Doc.ID, "err", err)
-		return body
-	}
-	return designdoc.AnnotatePlanTaskHeadings(body, ids)
-}
-
-// docPageBody picks the markdown the document page renders: the consolidated
-// view (WL-REQ-192) by default, so a reviewer reads the document's current
-// state rather than what it said before four other specs amended it, and the
-// stored source under ?body=source. It reports which it returned.
-//
-// A fold that fails — an unreadable amending rule, an unparseable body —
-// degrades to the source and says so through the false, rather than failing
-// the page: the source is still worth reading, it is just not the whole
-// story, and the page labels it.
-func (s *server) docPageBody(r *http.Request, d *model.DocDetail) (string, bool) {
-	if r.URL.Query().Get("body") == "source" {
-		return string(d.Doc.Body), false
-	}
-	out, err := designdoc.NewInliner(func(ref string) (*model.Rule, error) {
-		rr, ok := designdoc.ParseRuleRef(ref)
-		if !ok {
-			return nil, fmt.Errorf("rule ref %q: %w", ref, store.ErrInvalidInput)
-		}
-		return s.st.GetRule(r.Context(), rr.Key, rr.Number)
-	}).Consolidate(d, "")
-	if err != nil {
-		s.log.Warn("rendering doc page from its stored source: consolidation failed",
-			"doc", d.Doc.ID, "err", err)
-		return withPendingMarkers(string(d.Doc.Body), d.Sections), false
-	}
-	return withPendingMarkers(out, d.Sections), true
-}
-
-// withPendingMarkers appends designdoc.PendingMarker to each section whose
-// rule has a newer draft version than the page shows (WL-REQ-1298).
-func withPendingMarkers(body string, sections []model.DocSection) string {
-	marks := map[string]string{}
-	for _, sec := range sections {
-		if sec.Pending > 0 {
-			marks[sec.Anchor] = designdoc.PendingMarker(sec.Rule, sec.Pending)
-		}
-	}
-	if len(marks) == 0 {
-		return body
-	}
-	doc, err := designdoc.Parse([]byte(body))
-	if err != nil {
-		return body
-	}
-	for _, sec := range doc.Sections {
-		if m := marks[sec.Anchor]; m != "" {
-			sec.Body = strings.TrimRight(sec.Body, "\n") + "\n\n" + m + "\n\n"
-		}
-	}
-	return string(doc.Bytes())
-}
-
-// docPageApprovals is this document's still-awaiting approval rows, filtered
-// out of the same queue the Reviews page renders so the two cannot disagree
-// about what is open. A failed read degrades to no rows, like the version
-// history above.
-func (s *server) docPageApprovals(r *http.Request, docID int64) []ui.ApprovalRow {
-	rows, err := s.st.ListAwaitingApprovals(r.Context())
-	if err != nil {
-		s.log.Warn("rendering doc page without its approvals: queue unreadable", "doc", docID, "err", err)
-		return nil
-	}
-	entity := store.DocEntityID(docID)
-	mine := make([]store.AwaitingApproval, 0, 1)
-	for _, a := range rows {
-		if a.EntityKind == "doc" && a.EntityID == entity {
-			mine = append(mine, a)
-		}
-	}
-	out := approvalRows(mine, s.st.Now())
-	for i := range out {
-		out[i].ReturnURL = r.URL.Path
-	}
-	return out
-}
-
-// docVersionPage handles GET /docs/versions/{id}/{n}: one version of a
+// docVersionAddress handles GET /docs/versions/{id}/{n}: one version of a
 // document, current or superseded (WL-REQ-164), addressed by the document's
 // numeric id like its JSON API sibling. A numbered document redirects to its
-// canonical version path (S20); a document with no number is served here.
-func (s *server) docVersionPage(w http.ResponseWriter, r *http.Request) {
+// canonical version path (S20).
+func (s *server) docVersionAddress(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		webErr(w, http.StatusBadRequest, "doc id must be a positive integer")
@@ -494,24 +346,15 @@ func (s *server) docVersionPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, fmt.Sprintf("%s/%d", model.DocCanonicalURL(*d), version), http.StatusFound)
 		return
 	}
-	s.renderDocVersion(w, r, *d, version)
+	s.docVersionShell(w, r, d.ID, version)
 }
 
-// renderDocVersion renders one version of doc, for both spellings of the
-// version page: the numeric /docs/versions/{id}/{n} and /docs/<ref>?v=<n>.
-func (s *server) renderDocVersion(w http.ResponseWriter, r *http.Request, d model.Doc, version int) {
-	v, err := s.st.GetDocVersion(r.Context(), d.ID, version)
-	if err != nil {
+// docVersionShell answers a version page's address: the app, or 404 when the
+// document has no such version.
+func (s *server) docVersionShell(w http.ResponseWriter, r *http.Request, id int64, version int) {
+	if _, err := s.st.GetDocVersion(r.Context(), id, version); err != nil {
 		s.webStoreErr(w, err)
 		return
 	}
-	// The key set the body's task autolinks match on.
-	keyByID := s.projectKeyByID(r.Context())
-	keys := make([]string, 0, len(keyByID))
-	for _, k := range keyByID {
-		keys = append(keys, k)
-	}
-	d = s.withProjectKey(r.Context(), d)
-	view := docVersionView(s.mdcache, mdrender.NewProjectKeys(keys).For(keyByID[d.Project]), d, v)
-	s.renderWeb(w, r, http.StatusOK, "doc version page", ui.DocVersion(view))
+	s.spaShell(w, r)
 }

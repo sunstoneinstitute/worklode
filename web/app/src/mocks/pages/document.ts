@@ -1,0 +1,234 @@
+import { HttpResponse, http } from "msw"
+import type { components } from "@/api/schema"
+import { db } from "../db"
+import type { Ok } from "../typed"
+
+type DocPage = Ok<"/api/v1/docs/page", "get">
+type DocVersionPage = Ok<"/api/v1/docs/page/version", "get">
+type Block = components["schemas"]["EditorBlock"]
+
+const DAY = 86_400_000
+const at = (day: number) => new Date(Date.UTC(2026, 9, 1, 9) + day * DAY).toISOString()
+
+const encoder = new TextEncoder()
+
+/**
+ * Sections cut from `body`, one paragraph each, with their byte offsets, as
+ * the server cuts them. A heading is `## 2. Text {#sec-2}`.
+ */
+export function cut(body: string): NonNullable<NonNullable<DocPage["text"]>["sections"]> {
+  const bytes = (chars: number) => encoder.encode(body.slice(0, chars)).length
+  return [...body.matchAll(/^(#{2,6}) (.*?) \{#(\S+)\}\n\n(?:([^#\n].*)\n)?/gm)].map((m) => {
+    const start = m.index
+    const text = m[4]
+    const from = text ? bytes(start + m[0].lastIndexOf(text)) : 0
+    return {
+      anchor: m[3],
+      level: m[1].length,
+      heading: [{ type: "text", text: m[2], offset: bytes(start) + m[1].length + 1 }],
+      blocks: text ? [paragraph(text, from)] : undefined,
+    }
+  })
+}
+
+const paragraph = (text: string, offset = 0): Block => ({ type: "paragraph", content: [{ type: "text", text, offset }], range: { start: offset, end: offset + encoder.encode(text).length } })
+
+const ICON_BODY = [
+  "# Icon set",
+  "",
+  "One set of icons for every page.",
+  "",
+  "## 1. Scope {#sec-1}",
+  "",
+  "Icons in the web app, not on the site.",
+  "",
+  "## 2. One font {#sec-2}",
+  "",
+  "Every page draws its icons from a [[Glyph]] font.",
+  "",
+  "### 2.1 Sizes {#sec-2.1}",
+  "",
+  "Two sizes, 16 and 24.",
+  "",
+].join("\n")
+
+const PARTY_BODY = `# Launch party
+
+Cake, then speeches.
+
+### Task 1 — Order the cake {#task-1}
+
+A cake for forty.
+`
+
+function seed(): DocPage[] {
+  const icons = cut(ICON_BODY)
+  icons[1] = {
+    ...icons[1],
+    rule: { ref: "WL-RULE-11", path: "/projects/p1/rule/11", edit_path: "/projects/p1/rule/11/edit", kind: "invariant", status: "accepted", draft: 3 },
+    amendments: [
+      { ref: "WL-REQ-10", arranged_at: "WL-SPEC-3#sec-4", heading: [{ type: "text", text: "Print is different", offset: 0 }], blocks: [paragraph("A printed page may use drawings.")] },
+    ],
+    pending: [{ ref: "WL-REQ-13" }],
+  }
+  icons[2] = { ...icons[2], rule: { ref: "WL-REQ-12", path: "/projects/p1/rule/12", edit_path: "/projects/p1/rule/12/edit", kind: "requirement", status: "draft" } }
+  return [
+    {
+      id: 2,
+      project: "p1",
+      project_key: "WL",
+      ref: "WL-SPEC-4",
+      kind: "spec",
+      number: 4,
+      slug: "icon-set",
+      title: "Icon set",
+      status: "accepted",
+      version: 2,
+      issued: "2026-10-02",
+      owner: "ada",
+      created_by: "bob",
+      generated_by_task: "WL-1",
+      created_at: at(0),
+      updated_at: at(1),
+      body: ICON_BODY,
+      path: "/projects/p1/spec/4",
+      contents: [
+        { anchor: "sec-1", number: "1", heading: "Scope", depth: 2, position: 0, last_revised_in: 1, published: true },
+        { anchor: "sec-2", number: "2", heading: "One font", depth: 2, position: 1, last_revised_in: 2, published: true, rule: "WL-RULE-11", rule_status: "accepted", pending: 3 },
+        { anchor: "sec-2.1", number: "2.1", heading: "Sizes", depth: 3, position: 2, last_revised_in: 2, published: false, rule: "WL-REQ-12", rule_status: "draft" },
+      ],
+      text: { folded: true, preamble: [paragraph("One set of icons for every page.", 12)], sections: icons },
+      notes: [{ id: 1, doc: 2, anchor: "sec-1", body: "Say why.", created_by: "stig", created_at: at(2), task: "WL-2", blocks: [paragraph("Say why.")] }],
+      relations: {
+        out: [
+          { type: "requires", label: "WL-SPEC-3#sec-2 Launch plan", url: "/projects/p1/spec/3#sec-2", anchor: "sec-1" },
+          { type: "references", label: "the brand book" },
+        ],
+        in: [{ type: "isCoveredBy", label: "WL-PLAN-5 Launch rollout", url: "/projects/p1/plan/5" }],
+      },
+      versions: [
+        { version: 2, title: "Icon set", issued: "2026-10-02", created_at: at(1), accepted: true },
+        { version: 1, title: "Icons", issued: "", created_at: at(0) },
+      ],
+    },
+    {
+      id: 7,
+      project: "p1",
+      project_key: "WL",
+      ref: "WL-PLAN-7",
+      kind: "plan",
+      number: 7,
+      slug: "launch-party",
+      title: "Launch party",
+      status: "draft",
+      version: 1,
+      owner: "ada",
+      created_by: "ada",
+      created_at: at(4),
+      updated_at: at(4),
+      reviewers: ["bob", "stig"],
+      reviewers_awaiting: ["stig"],
+      body: PARTY_BODY,
+      path: "/projects/p1/plan/7",
+      edit_path: "/projects/p1/plan/7/edit",
+      accept: { allowed: true },
+      publish: { allowed: true, tasks: 2 },
+      approvals: [
+        {
+          id: 31, entity_kind: "doc", entity_id: "doc:7", title: "Launch party", url: "/projects/p1/plan/7", project: "p1", project_name: "Website",
+          subject_revision: "1", lane: "stig", state: "awaiting", required_actor: "stig", required_actor_name: "Stig", created_at: at(4), decide: { allowed: true },
+        },
+      ],
+      text: { folded: true, preamble: [paragraph("Cake, then speeches.", 16)], sections: cut(PARTY_BODY) },
+      relations: {},
+      versions: [{ version: 1, title: "Launch party", issued: "", created_at: at(4) }],
+    },
+  ]
+}
+
+/** Opens a candidate revision of the spec, which its page then shows as changes */
+export function openCandidate() {
+  Object.assign(docPages[0], {
+    candidate: { created_by: "bob", created_at: at(3), accept: { allowed: true } },
+    compare: { from: 2, to: 3, candidate: true },
+  })
+}
+
+/** The documents with a full page; every other one in `db.docs` gets a bare one */
+export let docPages = seed()
+
+export function reset() {
+  docPages = seed()
+}
+
+function find(url: URL): DocPage | undefined {
+  const q = url.searchParams
+  const path = q.get("id") ? `/docs/${q.get("id")}` : `/projects/${q.get("project")}/${q.get("kind")}/${q.get("number")}`
+  const page = docPages.find((p) => p.path === path)
+  if (page) return page
+  const doc = db.docs.find((d) => `/projects/${d.project}/${d.kind}/${d.ref?.split("-").at(-1)}` === path)
+  return doc && { ...doc, version: 1, created_by: "ada", created_at: doc.updated_at, path, text: { folded: true }, relations: {} }
+}
+
+/** A whole body's headings and paragraphs, as a comparison reads them */
+function whole(body: string): Block[] {
+  return body
+    .split("\n\n")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const heading = /^(#+) (.*?)(?: \{#(\S+)\})?$/.exec(part)
+      if (!heading) return paragraph(part)
+      return { type: "heading", props: { level: heading[1].length, anchor: heading[3] ?? "" }, content: [{ type: "text", text: heading[2], offset: 0 }] }
+    })
+}
+
+const notFound = () => HttpResponse.json({ error: "not found" }, { status: 404 })
+const ok = () => HttpResponse.json({})
+
+export const handlers = [
+  http.get("/api/v1/docs/page", ({ request }) => {
+    const url = new URL(request.url)
+    const page = find(url)
+    if (!page) return notFound()
+    if (url.searchParams.get("body") !== "source") return HttpResponse.json<DocPage>(page)
+    const sections = page.text?.sections?.map((s) => ({ ...s, amendments: undefined, pending: undefined, task: undefined }))
+    return HttpResponse.json<DocPage>({ ...page, text: { ...page.text, folded: false, sections } })
+  }),
+  http.get("/api/v1/docs/page/version", ({ request }) => {
+    const url = new URL(request.url)
+    const page = find(url)
+    const version = page?.versions?.find((v) => v.version === Number(url.searchParams.get("version")))
+    if (!page || !version) return notFound()
+    return HttpResponse.json<DocVersionPage>({
+      doc: { ...page, body: "" },
+      path: page.path,
+      ...version,
+      current: version.version === page.version,
+      text: { folded: false, sections: cut("## 1. Scope {#sec-1}\n\nIcons, wherever they are.\n") },
+    })
+  }),
+  http.get("/api/v1/docs/:id", ({ params, request }) => {
+    const body = docPages.find((p) => p.id === Number(params.id))?.body
+    if (body === undefined || new URL(request.url).searchParams.get("body") !== "candidate") return undefined
+    return HttpResponse.json({ blocks: whole(body.replace("16 and 24", "16 and 32")), body_sha256: "candidate" })
+  }),
+  http.get("/api/v1/docs/:id/versions/:n", ({ params }) => {
+    const page = docPages.find((p) => p.id === Number(params.id))
+    if (!page?.versions?.some((v) => v.version === Number(params.n))) return notFound()
+    const body = page.body ?? ""
+    return HttpResponse.json({ blocks: whole(Number(params.n) === page.version ? body : body.replace("Two sizes", "Three sizes")), body_sha256: `v${params.n}` })
+  }),
+  http.post("/api/v1/docs/:id/accept", ({ params }) => {
+    const page = docPages.find((p) => p.id === Number(params.id))
+    if (!page) return notFound()
+    Object.assign(page, { status: "accepted", accept: undefined })
+    return ok()
+  }),
+  http.post("/api/v1/docs/:id/revision/accept", ({ params }) => {
+    const page = docPages.find((p) => p.id === Number(params.id))
+    if (!page) return notFound()
+    Object.assign(page, { version: 3, candidate: undefined, compare: undefined })
+    return ok()
+  }),
+]
