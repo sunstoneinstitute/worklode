@@ -1,0 +1,419 @@
+package api_test
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
+)
+
+// These tests cover the two editorial sign-offs on an idea and the project
+// they create together (WL-REQ-1609, WL-REQ-1610). intake_test.go holds the
+// people and the way there.
+
+// TestNewFactAsksForSignOffAgain records each kind of fact under one given
+// and one open sign-off. The open one moves to the new dossier, the given one
+// stays behind as history, and its lane is asked again.
+func TestNewFactAsksForSignOffAgain(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	id, idea := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID
+	var source model.ProjectDocument
+	decodeBody(t, it.do("rob", "POST", idea+"/sources",
+		map[string]any{"name": "Dam list", "type": "link", "status": "draft"}), http.StatusCreated, &source)
+
+	renamed := proposal("RIVERS")
+	renamed.Name = "Rivers and dams"
+	for _, fact := range []struct {
+		typ, who, method, path string
+		body                   any
+	}{
+		{"idea.updated", "ada", "PATCH", idea, map[string]any{"body": "Who dams them now?"}},
+		{"idea.finding_recorded", "rob", "POST", idea + "/litmus-tests", map[string]any{"date": "2026-10-05"}},
+		{"idea.finding_recorded", "sam", "PUT", idea + "/pre-research", map[string]any{"date": "2026-10-05"}},
+		{"document.registered", "rob", "POST", idea + "/sources", map[string]any{"name": "n", "type": "link", "status": "draft"}},
+		{"document.updated", "rob", "PATCH", "/api/v1/documents/" + source.ID, map[string]any{"status": "final"}},
+		{"document.removed", "rob", "DELETE", "/api/v1/documents/" + source.ID, nil},
+		{"intake.proposal_changed", "sam", "PUT", "/api/v1/intake/" + id + "/proposal", renamed},
+		{"task.assigned", "sam", "POST", "/api/v1/tasks/" + id + "/assign", map[string]any{"assignee": "rob"}},
+	} {
+		before := it.get(id)
+		it.decided(before, "edda", "editor", "approve", "")
+		c = it.ok(id, fact.who, fact.method, fact.path, fact.body)
+		last := c.Facts[len(c.Facts)-1]
+		if c.Revision == before.Revision || last.Type != fact.typ || last.Actor != fact.who || last.Revision != c.Revision {
+			t.Errorf("%s: revision %s -> %s, last fact %+v", fact.typ, before.Revision, c.Revision, last)
+		}
+		it.at(c, model.IntakeEditorial, model.StepSignOff)
+		for _, lane := range []string{"editor", "science-lead"} {
+			if a := it.signOff(c, lane); a.State != "awaiting" {
+				t.Errorf("%s: %s sign-off = %s at %s, want it asked again", fact.typ, lane, a.State, c.Revision)
+			}
+		}
+		if a := it.signOff(asOf(c, before.Revision), "editor"); a.State != "approved" {
+			t.Errorf("%s: the earlier approval = %+v, want it kept", fact.typ, a)
+		}
+		// What sig read a moment ago is not what is there now.
+		rr := it.do("sig", "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID),
+			model.DecideApprovalInput{Verdict: "approve", Revision: before.Revision})
+		if rr.Code != http.StatusConflict || !strings.Contains(errorText(rr), "read the current version") {
+			t.Errorf("%s: deciding on the old dossier = %d %s, want 409", fact.typ, rr.Code, rr.Body)
+		}
+	}
+
+	// Saving what is already there is no fact: nobody is asked twice.
+	it.decided(c, "edda", "editor", "approve", "")
+	before := it.get(id)
+	for _, same := range []struct {
+		who, method, path string
+		body              any
+	}{
+		{"ada", "PATCH", idea, map[string]any{"body": "Who dams them now?"}},
+		{"rob", "PUT", "/api/v1/intake/" + id + "/proposal", renamed},
+		{"rob", "POST", "/api/v1/tasks/" + id + "/assign", nil},
+	} {
+		if after := it.ok(id, same.who, same.method, same.path, same.body); after.Revision != before.Revision {
+			t.Errorf("%s %s moved the dossier %s -> %s", same.method, same.path, before.Revision, after.Revision)
+		}
+	}
+	if out := it.decided(before, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
+		t.Fatalf("promoted to %q, want rivers", out.PromotedTo)
+	}
+}
+
+// asOf is c as if revision were the current one, to look up its sign-offs.
+func asOf(c model.IntakeCandidate, revision string) model.IntakeCandidate {
+	c.Revision = revision
+	return c
+}
+
+// TestWhoSignsOffAnIdea tries everybody who may not.
+func TestWhoSignsOffAnIdea(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	// Each has both roles, so only what they did with the idea refuses them.
+	roles := []string{"editors", "science-leads"}
+	for _, id := range []string{"ada", "sam", "rob"} {
+		it.tokens[id] = humanToken(t, it.st, id, "", roles)
+	}
+	c := it.editorial("RIVERS")
+	id := c.Task.ID
+	path := fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "editor").ID)
+	approve := model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}
+
+	it.refused(id, "edda", "POST", path, model.DecideApprovalInput{Verdict: "approve"}, 422, "")
+	it.refused(id, "edda", "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: "ev1"}, 409, "read the current version")
+	for _, verdict := range []string{"reject", "request_changes"} {
+		it.refused(id, "edda", "POST", path, model.DecideApprovalInput{Verdict: verdict, Revision: c.Revision, Note: " "}, 422, "Say why")
+	}
+	it.refused(id, "sig", "POST", path, approve, 403, "needs a role you do not hold")
+	it.refused(id, "admin", "POST", path, approve, 403, "")
+	it.refused(id, "ada", "POST", path, approve, 403, "your own idea")
+	it.refused(id, "sam", "POST", path, approve, 403, "You took this idea through Selection")
+	it.refused(id, "bot", "POST", path, approve, 403, "")
+
+	// Handing the idea on does not make its former adopter a judge of it, and
+	// the new one is no judge either.
+	c = it.ok(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "rob"})
+	approve.Revision = c.Revision
+	it.refused(id, "sam", "POST", path, approve, 403, "You recorded a gate on this idea")
+	it.refused(id, "rob", "POST", path, approve, 403, "You took this idea through Selection")
+
+	// One person, one lane.
+	it.decided(c, "both", "editor", "approve", "")
+	path = fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID)
+	it.refused(id, "both", "POST", path, approve, 403, "The two have to come from two people")
+	if out := it.decided(c, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
+		t.Fatalf("promoted to %q", out.PromotedTo)
+	}
+}
+
+// TestEditorialRejectionStartsARound sends an idea back, takes it through a
+// second round and then has the adopter close it.
+func TestEditorialRejectionStartsARound(t *testing.T) {
+	t.Parallel()
+	for _, verdict := range []string{"reject", "request_changes"} {
+		it := newIntakeTest(t)
+		c := it.editorial("RIVERS")
+		id, idea, intake := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID, "/api/v1/intake/"+c.Task.ID
+		first := it.signOff(c, "editor")
+		it.decided(c, "edda", "editor", verdict, "too wide")
+
+		back := it.get(id)
+		it.at(back, model.IntakeSelection, model.StepLitmus)
+		if back.Round != 2 || len(back.Approvals) != 1 || back.Approvals[0].ID != first.ID ||
+			back.Approvals[0].State == "approved" || back.Approvals[0].State == "awaiting" || back.Gate1.Key != "gate1-2" ||
+			back.Idea.Intake.PreResearchAuthorized || back.Idea.Intake.Decision != "" {
+			t.Fatalf("after %s: %+v", verdict, back)
+		}
+		withdrawn := storeEventsOfType(t, it.st, "approval.withdrawn", 1)
+		if len(withdrawn) != 1 || !strings.Contains(string(withdrawn[0].Payload), "editorial/science-lead") {
+			t.Errorf("withdrawn = %+v, want the science lead's row", withdrawn)
+		}
+		if rr := it.do("sig", "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID),
+			model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}); rr.Code != http.StatusNotFound {
+			t.Errorf("deciding the withdrawn row = %d %s, want 404", rr.Code, rr.Body)
+		}
+		if rr := it.do("edda", "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", first.ID),
+			model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}); rr.Code != http.StatusConflict {
+			t.Errorf("taking the refusal back = %d %s, want 409", rr.Code, rr.Body)
+		}
+
+		// Round 1's findings do not count, for either gate.
+		it.refused(id, "sam", "POST", intake+"/gate1", map[string]any{"value": "yes"}, 409, "Record a litmus test for this round")
+		it.refused(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-09"}, 409, "Pre-research starts")
+		it.ok(id, "sam", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-10-09"})
+		it.ok(id, "sam", "POST", intake+"/gate1", map[string]any{"value": "yes"})
+		it.refused(id, "sam", "POST", intake+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")}, 409, "Record the pre-research findings")
+		it.refused(id, "sam", "POST", intake+"/close", nil, 400, "")
+		it.refused(id, "sam", "POST", intake+"/close", map[string]any{"reason": " "}, 422, "Say why")
+		it.refused(id, "rob", "POST", intake+"/close", map[string]any{"reason": "x"}, 403, "only sam")
+
+		if verdict == "reject" {
+			c = it.ok(id, "sam", "POST", intake+"/close", map[string]any{"reason": "no longer news"})
+			it.at(c, model.IntakeKilled, model.StepDone)
+			continue
+		}
+		it.ok(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-10"})
+		c = it.ok(id, "sam", "POST", intake+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")})
+		it.refused(id, "sam", "POST", intake+"/close", map[string]any{"reason": "x"}, 409, "are deciding on this idea")
+		it.decided(c, "edda", "editor", "approve", "")
+		if out := it.decided(c, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
+			t.Fatalf("round 2 promoted to %q", out.PromotedTo)
+		}
+	}
+}
+
+// TestRefusedPromotionLeavesNothing takes the proposed key away before the
+// second sign-off. Neither the project nor the sign-off is recorded, and the
+// adopter gets out of it by changing the key.
+func TestRefusedPromotionLeavesNothing(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	id := c.Task.ID
+	it.decided(c, "edda", "editor", "approve", "")
+	if err := it.st.CreateProject(t.Context(), "elsewhere", "Elsewhere", "RIVERS"); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID)
+	it.refused(id, "sig", "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}, 409,
+		"Another project already uses the key RIVERS. The adopter has to choose another key")
+	if a := it.signOff(it.get(id), "science-lead"); a.State != "awaiting" {
+		t.Fatalf("sign-off after a refused promotion = %s, want awaiting", a.State)
+	}
+	var left int
+	it.scan(&left, `SELECT (SELECT count(*) FROM projects WHERE id = 'rivers') + (SELECT count(*) FROM entity_edges WHERE rel = 'seeded_by')
+		+ (SELECT count(*) FROM events WHERE type = 'intake.promoted') + (SELECT count(*) FROM milestones)`)
+	if left != 0 {
+		t.Fatalf("a refused promotion left %d rows", left)
+	}
+
+	c = it.ok(id, "sam", "PUT", "/api/v1/intake/"+id+"/proposal", proposal("DAMS"))
+	it.decided(c, "edda", "editor", "approve", "")
+	if out := it.decided(c, "sig", "science-lead", "approve", ""); out.PromotedTo != "dams" {
+		t.Fatalf("promoted to %q, want dams", out.PromotedTo)
+	}
+}
+
+// TestSignOffFromTheReviewsPage decides through the cockpit's form, which
+// binds the decision to the version the page showed and promotes too.
+func TestSignOffFromTheReviewsPage(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+	createProject(t, st, "intake")
+	it := &intakeTest{T: t, st: st, h: h, tokens: map[string]string{}}
+	for _, id := range []string{"ada", "sam", "rob"} {
+		it.tokens[id] = humanToken(t, st, id, "", nil)
+	}
+	store.SeedCrewForTests(t, st, "intake", "ada", "sam")
+	i, err := st.CreateIdea(t.Context(), "ada", model.CreateIdeaInput{Title: "Rivers", Type: "general"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i, err = st.ShareIdea(t.Context(), "ada", i.ID, "intake"); err != nil {
+		t.Fatal(err)
+	}
+	c := it.atGate2(it.ok(i.Task, "sam", "POST", "/api/v1/tasks/"+i.Task+"/assign", nil))
+	c = it.ok(i.Task, "sam", "POST", "/api/v1/intake/"+i.Task+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")})
+
+	form := func(who, group, lane string, fields url.Values) *httptest.ResponseRecorder {
+		session := sessionFor(t, h, iss, map[string]any{"preferred_username": who, "name": who, "groups": []string{"user", group}})
+		req := httptest.NewRequest("POST", fmt.Sprintf("/approvals/%d/decide", it.signOff(c, lane).ID), strings.NewReader(fields.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+	for want, fields := range map[int]url.Values{
+		http.StatusConflict:            {"decision": {"approve"}, "revision": {"ev1"}},
+		http.StatusUnprocessableEntity: {"decision": {"reject"}, "revision": {c.Revision}},
+	} {
+		if rr := form("edda", "editors", "editor", fields); rr.Code != want {
+			t.Errorf("form %v = %d %s, want %d", fields, rr.Code, rr.Body, want)
+		}
+	}
+	approve := url.Values{"decision": {"approve"}, "revision": {c.Revision}}
+	if rr := form("edda", "editors", "editor", approve); rr.Code != http.StatusSeeOther {
+		t.Fatalf("editor = %d %s", rr.Code, rr.Body)
+	}
+	if rr := form("sig", "science-leads", "science-lead", approve); rr.Code != http.StatusSeeOther {
+		t.Fatalf("science lead = %d %s", rr.Code, rr.Body)
+	}
+	if c = it.get(i.Task); c.PromotedTo != "rivers" {
+		t.Fatalf("after both forms: %+v", c)
+	}
+}
+
+// race runs every act at once and returns their responses in order.
+func race(acts ...func() *httptest.ResponseRecorder) []*httptest.ResponseRecorder {
+	out := make([]*httptest.ResponseRecorder, len(acts))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, act := range acts {
+		wg.Go(func() {
+			<-start
+			out[i] = act()
+		})
+	}
+	close(start)
+	wg.Wait()
+	return out
+}
+
+// TestBothSignOffsAtOnce: two approvers press approve in the same moment, each
+// twice. Exactly one project exists afterwards, and one answer names it.
+func TestBothSignOffsAtOnce(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	approve := func(who, lane string) func() *httptest.ResponseRecorder {
+		path := fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, lane).ID)
+		return func() *httptest.ResponseRecorder {
+			return it.do(who, "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision})
+		}
+	}
+	rrs := race(approve("edda", "editor"), approve("sig", "science-lead"), approve("edda", "editor"), approve("sig", "science-lead"))
+	ok, promoted := 0, 0
+	for _, rr := range rrs {
+		switch rr.Code {
+		case http.StatusOK:
+			ok++
+			if strings.Contains(rr.Body.String(), `"promoted_to":"rivers"`) {
+				promoted++
+			}
+		case http.StatusConflict:
+		default:
+			t.Errorf("an approval = %d %s, want 200 or 409", rr.Code, rr.Body)
+		}
+	}
+	if ok != 2 || promoted != 1 {
+		t.Errorf("%d approvals counted and %d promoted, want 2 and 1", ok, promoted)
+	}
+	c = it.get(c.Task.ID)
+	it.at(c, model.IntakePromoted, model.StepDone)
+	it.checkProject(c.Task.ID)
+}
+
+// TestNewFactRacesTheLastSignOff: whichever lands first, no project is ever
+// created from a dossier that holds a fact its approvers did not see.
+func TestNewFactRacesTheLastSignOff(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	id := c.Task.ID
+	it.decided(c, "edda", "editor", "approve", "")
+	path := fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID)
+	rrs := race(
+		func() *httptest.ResponseRecorder {
+			return it.do("sig", "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision})
+		},
+		func() *httptest.ResponseRecorder {
+			return it.do("ada", "PATCH", "/api/v1/ideas/"+c.Idea.ID, map[string]any{"title": "Lakes"})
+		},
+		func() *httptest.ResponseRecorder {
+			return it.do("rob", "POST", "/api/v1/ideas/"+c.Idea.ID+"/litmus-tests", map[string]any{"date": "2026-10-20"})
+		})
+	signed, facts := rrs[0].Code == http.StatusOK, 0
+	for _, rr := range rrs[1:] {
+		if rr.Code/100 == 2 {
+			facts++
+		} else if rr.Code != http.StatusConflict {
+			t.Errorf("a fact = %d %s, want it recorded or 409", rr.Code, rr.Body)
+		}
+	}
+	if !signed && rrs[0].Code != http.StatusConflict {
+		t.Fatalf("the sign-off = %d %s, want 200 or 409", rrs[0].Code, rrs[0].Body)
+	}
+	after := it.get(id)
+	if len(after.Facts) != len(c.Facts)+facts {
+		t.Errorf("%d facts answered 2xx, but the dossier grew from %d to %d", facts, len(c.Facts), len(after.Facts))
+	}
+	for i := 1; i < len(after.Facts); i++ {
+		if after.Facts[i-1].Revision == after.Facts[i].Revision {
+			t.Errorf("two facts share %s", after.Facts[i].Revision)
+		}
+	}
+	if signed {
+		if after.PromotedTo != "rivers" || after.Revision != c.Revision || facts != 0 {
+			t.Fatalf("signed at %s with %d facts, stands at %s: %+v", c.Revision, facts, after.Revision, after.PromotedTo)
+		}
+		return
+	}
+	if facts == 0 || after.PromotedTo != "" || after.Revision == c.Revision {
+		t.Fatalf("not signed, %d facts, stands at %s promoted to %q", facts, after.Revision, after.PromotedTo)
+	}
+	for _, lane := range []string{"editor", "science-lead"} {
+		if a := it.signOff(after, lane); a.State != "awaiting" {
+			t.Errorf("%s at %s = %s, want it asked again", lane, after.Revision, a.State)
+		}
+	}
+}
+
+// TestTwoPromotionsWantOneKey: two ideas propose the same key and get their
+// last sign-off at once. One becomes the project, the other keeps waiting.
+func TestTwoPromotionsWantOneKey(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	cs := []model.IntakeCandidate{it.editorial("RIVERS"), it.editorial("RIVERS")}
+	acts := make([]func() *httptest.ResponseRecorder, len(cs))
+	for i, c := range cs {
+		it.decided(c, "edda", "editor", "approve", "")
+		path := fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID)
+		acts[i] = func() *httptest.ResponseRecorder {
+			return it.do("sig", "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision})
+		}
+	}
+	won := 0
+	for i, rr := range race(acts...) {
+		after := it.get(cs[i].Task.ID)
+		switch rr.Code {
+		case http.StatusOK:
+			won++
+			it.at(after, model.IntakePromoted, model.StepDone)
+			it.checkProject(after.Task.ID)
+		case http.StatusConflict:
+			if !strings.Contains(errorText(rr), "already uses the key RIVERS") {
+				t.Errorf("the other = %s", rr.Body)
+			}
+			it.at(after, model.IntakeEditorial, model.StepSignOff)
+			if a := it.signOff(after, "science-lead"); a.State != "awaiting" {
+				t.Errorf("the other's sign-off = %s, want awaiting", a.State)
+			}
+		default:
+			t.Errorf("a promotion = %d %s, want 200 or 409", rr.Code, rr.Body)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d of two promotions got the key, want 1", won)
+	}
+}

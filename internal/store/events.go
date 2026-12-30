@@ -919,9 +919,9 @@ var sweepEventsBatch = 10000
 // rule's TTL, that no state_log, artifact_evidence or tasks.informed_by row
 // references (WL-REQ-105), and whose id is at or below every subscriber's
 // last_acked_offset (none when there are no subscribers). An event about an
-// intake task stays too: the dossier's revision is read from them. Each statement is
-// its own transaction of at most sweepEventsBatch rows. It returns the rows
-// deleted per pattern, including on error.
+// intake task stays too: an idea's dossier is made of them (WL-REQ-1609).
+// Each statement is its own transaction of at most sweepEventsBatch rows. It
+// returns the rows deleted per pattern, including on error.
 func (s *Store) SweepEvents(ctx context.Context, rules []RetentionRule, now time.Time) (map[string]int64, error) {
 	deleted := map[string]int64{}
 	earlier := []string{} // never nil: ~ ANY(NULL) would exclude every row

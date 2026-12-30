@@ -177,6 +177,9 @@ func UnassignTask(tx *sql.Tx, now time.Time, id string, eventID int64) error {
 // settled on (actorID, whether it was already assigned or just
 // auto-assigned here), so a caller that auto-assigned can tell.
 func StartTask(tx *sql.Tx, now time.Time, id, actorID string, eventID int64) (string, error) {
+	if err := refuseIntakeTask(tx, id); err != nil {
+		return "", err
+	}
 	if err := requireActor(tx, actorID); err != nil {
 		return "", err
 	}
