@@ -5,9 +5,9 @@ import { Toaster } from "@/components/ui/sonner"
 import { SkipLink } from "@/components/view/main"
 import { useHeaderScroll } from "@/hooks/use-header-scroll"
 import { useMobileMenu } from "@/hooks/use-mobile-menu"
-// The jump box, shared with the templ cockpit (WL-REQ-1246)
-import "../../../../internal/ui/assets/jump.css"
-import "../../../../internal/ui/assets/jump.js"
+// The jump box (WL-REQ-1246)
+import "@/jump.css"
+import "@/jump.js"
 
 /** What every page shares: the way past the header, the fixed header and the mobile menu. */
 export function RootLayout() {

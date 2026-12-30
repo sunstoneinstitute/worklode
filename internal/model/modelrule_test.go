@@ -58,7 +58,7 @@ var allowed = map[string]string{
 	"api.oauthState":  "internal/api/session.go — signed into the oauth-state cookie",
 	"api.cliIntent":   "internal/api/session.go — signed into the CLI-intent cookie",
 	"api.mcpIntent":   "internal/api/mcpoauth.go — signed into the MCP-intent cookie",
-	"api.stateChange": "internal/api/web.go — decoded from a stored state_log row",
+	"api.stateChange": "internal/api/timeline.go — decoded from a stored state_log row",
 	// internal/cli/remotecache.go — the four shapes of the on-disk cache at
 	// ~/.cache/worklode/remotes.json. Nothing sends or receives them.
 	"cli.remoteEntry": "internal/cli/remotecache.go — on-disk remote cache",

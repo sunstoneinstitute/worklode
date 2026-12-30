@@ -100,7 +100,7 @@ func TestPlanActsJourney(t *testing.T) {
 	}
 }
 
-// pageAs GETs a cockpit page as a session, following one redirect to its
+// pageAs GETs a web page as a session, following one redirect to its
 // canonical URL, and fails unless it renders.
 func pageAs(t *testing.T, h http.Handler, path, session string) string {
 	t.Helper()

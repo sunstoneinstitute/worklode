@@ -16,7 +16,7 @@ import (
 
 // TestSPAShellAndAssets checks a spaRoutes path answers index.html, /static/
 // serves the build output immutable with a 404 for a missing file
-// (WL-REQ-1304), and /assets/ stays the templ cockpit's.
+// (WL-REQ-1304).
 func TestSPAShellAndAssets(t *testing.T) {
 	h, _, err := NewServer(store.OpenTestStore(t), Config{WebOpen: true, WebAppForTest: fstest.MapFS{
 		"index.html":           {Data: []byte("<div id=root></div>")},
@@ -43,10 +43,6 @@ func TestSPAShellAndAssets(t *testing.T) {
 	if rec := get("/static/missing.js"); rec.Code != 404 {
 		t.Fatalf("missing asset = %d, want 404", rec.Code)
 	}
-	rec = get("/assets/app.css")
-	if ct := rec.Header().Get("Content-Type"); rec.Code != 200 || !strings.HasPrefix(ct, "text/css") {
-		t.Fatalf("cockpit asset: %d %q", rec.Code, ct)
-	}
 }
 
 // TestSPAStyleHashesMatchApp checks spaStyleHashes against the checked-in
@@ -66,8 +62,8 @@ func TestSPAStyleHashesMatchApp(t *testing.T) {
 	}
 }
 
-// TestSPAStylePolicy checks the shell's policy is the cockpit's plus
-// spaStyleHashes, and the cockpit's names no hash (WL-REQ-1304).
+// TestSPAStylePolicy checks the shell's policy allows spaStyleHashes, and that
+// any other web reply's allows no inline style (WL-REQ-1304).
 func TestSPAStylePolicy(t *testing.T) {
 	h, _, err := NewServer(store.OpenTestStore(t), Config{WebOpen: true, WebAppForTest: fstest.MapFS{
 		"index.html": {Data: []byte("<div id=root></div>")},
@@ -83,12 +79,12 @@ func TestSPAStylePolicy(t *testing.T) {
 		}
 		return rec.Header().Get("Content-Security-Policy")
 	}
-	cockpit := policy("/intake")
-	if !strings.Contains(cockpit, "; style-src 'self'; ") {
-		t.Fatalf("cockpit policy = %q, want style-src 'self' alone", cockpit)
+	plain := (&server{}).contentSecurityPolicy()
+	if !strings.Contains(plain, "; style-src 'self'; ") {
+		t.Fatalf("policy = %q, want style-src 'self' alone", plain)
 	}
 	hashes := "'" + strings.Join(spaStyleHashes, "' '") + "'"
-	want := strings.Replace(cockpit, "style-src 'self'", "style-src 'self' "+hashes, 1)
+	want := strings.Replace(plain, "style-src 'self'", "style-src 'self' "+hashes, 1)
 	for _, path := range []string{"/projects", "/projects/web/spec/89/edit"} {
 		if got := policy(path); got != want {
 			t.Errorf("%s policy = %q, want %q", path, got, want)
@@ -98,7 +94,7 @@ func TestSPAStylePolicy(t *testing.T) {
 
 // TestSPAEditRoutes checks both body editor routes answer the SPA shell,
 // /edit under a document or task kind through the canonical route
-// (spaViaCanonical), and that a version path still reaches the cockpit.
+// (spaViaCanonical), and that a version path is still looked up.
 func TestSPAEditRoutes(t *testing.T) {
 	h, _, err := NewServer(store.OpenTestStore(t), Config{WebOpen: true, WebAppForTest: fstest.MapFS{
 		"index.html": {Data: []byte("<div id=root></div>")},

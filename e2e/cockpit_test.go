@@ -2,7 +2,7 @@
 
 // cockpit_test.go proves the Part 1 project cockpit (docs/specs/032-project-cockpit.md)
 // end to end, through public surfaces only: the bearer-token API, a signed
-// GitHub webhook delivery, and the read-only web UI. It never calls a
+// GitHub webhook delivery, and the web app's address. It never calls a
 // store writer directly — every fact in the scenario (project, repo mapping,
 // actors, tokens, task, assignment, claim, in-review transition, blocker
 // edge) is produced the same way a real caller would produce it.
@@ -115,8 +115,8 @@ func findWorkItem(t *testing.T, items []cockpitWorkItemJSON, id string) cockpitW
 // TestProjectCockpitPublicSurface is Part 1's durable acceptance test: it
 // builds a project's whole cockpit-relevant state through public writes only
 // (HTTP API calls plus one signed GitHub webhook delivery — never a direct
-// store write), then asserts the JSON cockpit contract and the
-// placeholder/asset surfaces the web UI serves.
+// store write), then asserts the JSON cockpit contract and that the Overview
+// is the web app's.
 func TestProjectCockpitPublicSurface(t *testing.T) {
 	ctx := context.Background()
 
@@ -270,7 +270,7 @@ func TestProjectCockpitPublicSurface(t *testing.T) {
 	}
 
 	// The Overview's owner/delegate copy and its exception card, which the
-	// templ page used to render, rest on these JSON facts (WL-REQ-1804).
+	// page shows, rest on these JSON facts (WL-REQ-1804).
 	if item.Owner.Name != "Dana" || item.Delegate.Name != "Agent One" {
 		t.Fatalf("owner/delegate names = %q/%q, want Dana/Agent One", item.Owner.Name, item.Delegate.Name)
 	}
@@ -286,59 +286,9 @@ func TestProjectCockpitPublicSurface(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("GET /projects/proj: status = %d, want 200", code)
 	}
-	if strings.Contains(body, `<nav aria-label="Primary"`) {
-		t.Fatalf("GET /projects/proj rendered the templ cockpit, want the SPA shell:\n%s", body)
+	if !isAppShell(body) {
+		t.Fatalf("GET /projects/proj is not the SPA shell:\n%s", body)
 	}
-
-	// --- Step 4: honest destinations and embedded assets ---------------------
-
-	// Only the unbuilt destinations belong here. /reviews left this map when
-	// the approvals queue was built; approvals_test.go asserts it instead.
-	honestDestinations := map[string]string{
-		"/intake": "WL-REQ-342",
-	}
-	for path, wantSpec := range honestDestinations {
-		code, body := getPage(t, srv.URL+path)
-		if code != http.StatusOK {
-			t.Fatalf("GET %s: status = %d, want 200", path, code)
-		}
-		if !strings.Contains(body, wantSpec) {
-			t.Fatalf("GET %s: body missing owning-spec sentence %q:\n%s", path, wantSpec, body)
-		}
-		main := mainContent(t, body)
-		if strings.Contains(main, "<form") || strings.Contains(main, "<button") {
-			t.Fatalf("GET %s unexpectedly renders a form or button in its main content:\n%s", path, body)
-		}
-	}
-
-	for _, path := range []string{
-		"/assets/app.css",
-		"/assets/fonts/dm-sans-variable.ttf",
-		"/assets/fonts/source-serif-4-variable.ttf",
-	} {
-		code, _ := getPage(t, srv.URL+path)
-		if code != http.StatusOK {
-			t.Fatalf("GET %s: status = %d, want 200 (no auth redirect)", path, code)
-		}
-	}
-}
-
-// mainContent returns the page's <main id="main-content"> region, excluding
-// the shared shell chrome (top bar, theme toggle, avatar). Honest-affordance
-// checks scope to this region so the shell's legitimate theme-toggle <button>
-// does not read as fabricated page content.
-func mainContent(t *testing.T, body string) string {
-	t.Helper()
-	i := strings.Index(body, `<main id="main-content"`)
-	if i < 0 {
-		t.Fatalf("body has no <main id=\"main-content\"> region:\n%s", body)
-	}
-	rest := body[i:]
-	j := strings.Index(rest, "</main>")
-	if j < 0 {
-		t.Fatalf("body has no closing </main>:\n%s", body)
-	}
-	return rest[:j]
 }
 
 // getCockpit fetches GET /api/v1/projects/{id}/cockpit with a bearer token
