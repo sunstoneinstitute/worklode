@@ -242,8 +242,8 @@ func TestSignOffFromTheReviewsPage(t *testing.T) {
 	if i, err = st.ShareIdea(t.Context(), "ada", i.ID, "intake"); err != nil {
 		t.Fatal(err)
 	}
-	c := it.atGate2(it.ok(i.Task, "sam", "POST", "/api/v1/tasks/"+i.Task+"/assign", nil))
-	c = it.ok(i.Task, "sam", "POST", "/api/v1/intake/"+i.Task+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")})
+	it.atGate2(it.ok(i.Task, "sam", "POST", "/api/v1/tasks/"+i.Task+"/assign", nil))
+	c := it.ok(i.Task, "sam", "POST", "/api/v1/intake/"+i.Task+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")})
 
 	form := func(who, group, lane string, fields url.Values) *httptest.ResponseRecorder {
 		session := sessionFor(t, h, iss, map[string]any{"preferred_username": who, "name": who, "groups": []string{"user", group}})

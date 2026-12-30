@@ -356,7 +356,7 @@ func (s *Store) readIntake(ctx context.Context, taskID string) ([]model.IntakeCa
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	states, err := loadIntake(ctx, tx, taskID)
 	if err != nil {
 		return nil, err
