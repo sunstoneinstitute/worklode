@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +36,9 @@ func fakeRunServer(t *testing.T) (starts, stops *[]string) {
 			out = run
 		case "POST /api/v1/runs/7/stop":
 			*stops = append(*stops, string(body))
-			run.State, run.EndReason, run.EndedAt = model.RunEnded, model.RunEndStopped, new(time.Now())
+			if run.State != model.RunEnded {
+				run.State, run.EndReason, run.EndedAt = model.RunEnded, model.RunEndStopped, new(time.Now())
+			}
 			out = run
 		case "GET /api/v1/runs/7":
 			out = run
@@ -158,8 +161,12 @@ func TestRunStartNeedsItsLimits(t *testing.T) {
 func TestRunStopShowListReport(t *testing.T) {
 	_, stops := fakeRunServer(t)
 	out, _, err := lodeRun(nil, "stop", "7", "--note", "enough")
-	if err != nil || len(*stops) != 1 || (*stops)[0] != `{"note":"enough"}` || !strings.Contains(out, "it was stopped") {
+	if err != nil || len(*stops) != 1 || (*stops)[0] != `{"note":"enough"}` || !strings.Contains(out, "it was stopped") ||
+		strings.Contains(out, "Nothing changed") {
 		t.Errorf("stop: %v %v\n%s", err, *stops, out)
+	}
+	if out, _, err := lodeRun(nil, "stop", "7"); err != nil || !strings.Contains(out, "Nothing changed: run 7 ended") {
+		t.Errorf("stop again: %v\n%s", err, out)
 	}
 	for _, tc := range []struct {
 		args []string
@@ -228,10 +235,29 @@ func TestRunCommandsAgainstTheAPI(t *testing.T) {
 		t.Fatalf("next = %+v, %v, want %s", n, err, ready.ID)
 	}
 	lode("1 task still under way: "+ready.ID, "report")
-	lode("the work of 1 task", "stop", "--note", "enough")
-	if _, err := runLode(t, "run", "stop"); err == nil || !strings.Contains(err.Error(), "no run is under way") {
-		t.Errorf("stop without a live run: %v", err)
+
+	// The runner ends the run for lack of money while the agent still works. A
+	// person's stop reaches it without naming the run.
+	if _, err := c.EndRun(t.Context(), id, model.EndRunInput{Epoch: r.Epoch, Reason: model.RunEndBudget}); err != nil {
+		t.Fatal(err)
 	}
+	lode("its money was gone", "show")
+	if out := lode("the work of 1 task", "stop", "--note", "enough"); !strings.Contains(out, "it was stopped") || strings.Contains(out, "Nothing changed") {
+		t.Errorf("stop of the ended run:\n%s", out)
+	}
+	lode("Nothing changed", "stop")
 	lode("enough", "show")
 	lode("it was stopped", "report")
+
+	if _, err := c.ReportAgent(t.Context(), id, n.Agent.ID, model.ReportAgentInput{Epoch: r.Epoch, Outcome: model.AgentKilled}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.UpdateAttempt(t.Context(), id, n.Attempt.ID, model.UpdateAttemptInput{Epoch: r.Epoch,
+		State: new(model.AttemptParked), ParkReason: new(model.ParkStopped)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runLode(t, "run", "stop"); err == nil || !strings.Contains(err.Error(), "no run is under way") {
+		t.Errorf("stop with nothing left: %v", err)
+	}
+	lode("None of its work is under way", "stop", fmt.Sprint(id))
 }

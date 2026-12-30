@@ -267,7 +267,13 @@ func TestRunEligibility(t *testing.T) {
 	other := f.task() // blocks one of the cases, so it is never closed
 
 	spoil := map[string]func(id string){
-		"human-only":          func(id string) { f.exec(`UPDATE tasks SET human_only = true WHERE id = $1`, id) },
+		"human-only": func(id string) { f.exec(`UPDATE tasks SET human_only = true WHERE id = $1`, id) },
+		"agent-filed": func(id string) {
+			if err := f.s.EnsureSandboxActor(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.exec(`UPDATE tasks SET created_by = $2 WHERE id = $1`, id, SandboxActor)
+		},
 		"needs-decomposition": func(id string) { f.exec(`UPDATE tasks SET needs_decomposition = true WHERE id = $1`, id) },
 		"assigned":            func(id string) { f.exec(`UPDATE tasks SET assignee = 'stig' WHERE id = $1`, id) },
 		"kind":                func(id string) { f.exec(`UPDATE tasks SET kind = 'spike' WHERE id = $1`, id) },
@@ -345,6 +351,71 @@ func TestRunEligibility(t *testing.T) {
 	left := []model.RunLeftOut{{Task: ok.ID, Reason: runRefusals["held"]}, {Task: other.ID, Reason: runRefusals["human-only"]}}
 	if len(p.Eligible) != 0 || !slices.Equal(p.Left, left) {
 		t.Errorf("preview of named tasks = %+v, want left out %+v", p, left)
+	}
+}
+
+// TestRunLeavesWhatAnAgentFiled: a run takes a task that an agent filed only
+// once a person has named it for a run or published it.
+func TestRunLeavesWhatAnAgentFiled(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	if err := f.s.EnsureSandboxActor(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	file := func(draft bool) string {
+		t.Helper()
+		in := defaultTaskInput()
+		in.CreatedBy, in.Draft = SandboxActor, draft
+		return createTask(t, f.s, *f.now, in).ID
+	}
+	eligible := func(tasks ...string) (ids []string) {
+		t.Helper()
+		l := f.limits()
+		l.Tasks = tasks
+		p, err := f.s.PreviewRun(t.Context(), l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range p.Eligible {
+			ids = append(ids, e.ID)
+		}
+		for _, l := range p.Left {
+			if l.Reason != runRefusals["agent-filed"] {
+				t.Errorf("%s left out because %q", l.Task, l.Reason)
+			}
+		}
+		return ids
+	}
+	named, published := file(false), file(true)
+	if err := transition(t, f.s, *f.now, published, "draft", "ready"); err != nil {
+		t.Fatal(err)
+	}
+	if got := eligible(); !slices.Equal(got, []string{published}) {
+		t.Errorf("eligible = %v, want only the published %s", got, published)
+	}
+	if got := eligible(named); !slices.Equal(got, []string{named}) {
+		t.Errorf("eligible when named = %v, want %s", got, named)
+	}
+
+	// The claim follows the preview, and naming it once is enough: the run is
+	// stopped before it gets to the task, and the next one may take it.
+	r := f.start(nil)
+	if n := f.mustNext(r); n.Attempt.Task != published {
+		t.Errorf("first task = %s, want %s", n.Attempt.Task, published)
+	}
+	if n := f.next(r); n.Reason != model.NoAttemptNoneReady {
+		t.Errorf("second task = %+v, want none-ready", n)
+	}
+	stop := func(r *model.Run) {
+		t.Helper()
+		if _, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop(r)
+	stop(f.start(func(l *model.RunLimits) { l.Tasks = []string{named} }))
+	if n := f.mustNext(f.start(nil)); n.Attempt.Task != named {
+		t.Errorf("task after it was named = %s, want %s", n.Attempt.Task, named)
 	}
 }
 
@@ -859,6 +930,75 @@ func TestStartAgent(t *testing.T) {
 	}
 }
 
+// TestRestartsCountCrashesAndHangs: only a launch after a crash or a hang uses
+// up a restart. An outage, a stop or empty money says nothing about the task.
+func TestRestartsCountCrashesAndHangs(t *testing.T) {
+	t.Parallel()
+	for outcome, counts := range map[model.AgentOutcome]bool{
+		model.AgentCrashed: true,
+		model.AgentHung:    true,
+		model.AgentKilled:  false,
+		model.AgentBroke:   false,
+		model.AgentBlocked: false,
+		model.AgentDone:    false,
+	} {
+		t.Run(string(outcome), func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			f.task()
+			r := f.start(func(l *model.RunLimits) { l.MaxRestarts = 1 })
+			n := f.mustNext(r)
+			open := n.Agent.ID
+			for i := range 3 {
+				f.settle(r, open, usd, outcome)
+				in := model.StartAgentInput{Epoch: 1, RequestID: fmt.Sprint(i), Purpose: model.AgentResume}
+				out, err := f.s.StartAgent(t.Context(), r.ID, n.Attempt.ID, in)
+				if counts && i == 1 {
+					wantErr(t, "a second restart", err, ErrRunConflict)
+					break
+				}
+				if err != nil || out.Agent == nil {
+					t.Fatalf("resume %d = %+v, %v", i, out, err)
+				}
+				if again, err := f.s.StartAgent(t.Context(), r.ID, n.Attempt.ID, in); err != nil || again.Agent.ID != out.Agent.ID {
+					t.Fatalf("resume %d repeated = %+v, %v", i, again, err)
+				}
+				open = out.Agent.ID
+			}
+			want := 0
+			if counts {
+				want = 1
+			}
+			if got := f.run(r.ID).Attempts[0].Restarts; got != want {
+				t.Errorf("%d restarts counted, want %d", got, want)
+			}
+		})
+	}
+}
+
+// TestRestartLooksAtTheLastLaunch: an old crash does not make a later resume
+// after a stop a restart.
+func TestRestartLooksAtTheLastLaunch(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	f.task()
+	r := f.start(func(l *model.RunLimits) { l.MaxRestarts = 1 })
+	n := f.mustNext(r)
+	open := n.Agent.ID
+	for i, outcome := range []model.AgentOutcome{model.AgentCrashed, model.AgentKilled, model.AgentKilled} {
+		f.settle(r, open, usd, outcome)
+		out, err := f.s.StartAgent(t.Context(), r.ID, n.Attempt.ID,
+			model.StartAgentInput{Epoch: 1, RequestID: fmt.Sprint(i), Purpose: model.AgentResume})
+		if err != nil || out.Agent == nil {
+			t.Fatalf("resume %d = %+v, %v", i, out, err)
+		}
+		open = out.Agent.ID
+	}
+	if got := f.run(r.ID).Attempts[0].Restarts; got != 1 {
+		t.Errorf("%d restarts counted, want 1", got)
+	}
+}
+
 // TestSettleRacesStart asks for the next agent while the last one is being
 // settled. At no moment may two be open, or the money be counted wrong.
 func TestSettleRacesStart(t *testing.T) {
@@ -1036,6 +1176,101 @@ func TestEndRunByAPerson(t *testing.T) {
 	}
 	_, err = f.s.EndRun(t.Context(), 999, "stig", model.EndRunInput{})
 	wantErr(t, "stop of no run", err, ErrNotFound)
+}
+
+// TestPersonStopsAnEndedRun: a run that ended by itself still has work open,
+// and a person's stop must reach it. The log keeps why it ended first.
+func TestPersonStopsAnEndedRun(t *testing.T) {
+	t.Parallel()
+	type event struct{ By, Reason, Was, Note string }
+	log := func(f *runFixture) (out []event) {
+		rows, err := f.s.db.QueryContext(f.Context(), `SELECT coalesce(payload->>'by', ''), payload->>'reason',
+			coalesce(payload->>'was', ''), payload->>'note' FROM events WHERE type = 'run.ended' ORDER BY id`)
+		if err != nil {
+			f.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var e event
+			if err := rows.Scan(&e.By, &e.Reason, &e.Was, &e.Note); err != nil {
+				f.Fatal(err)
+			}
+			out = append(out, e)
+		}
+		return out
+	}
+	for name, end := range map[string]func(*runFixture, *model.Run) model.RunEndReason{
+		"nobody has noticed the time": func(f *runFixture, r *model.Run) model.RunEndReason {
+			*f.now = r.Limits.ExpiresAt
+			return model.RunEndExpired
+		},
+		"expired": func(f *runFixture, r *model.Run) model.RunEndReason {
+			*f.now = r.Limits.ExpiresAt
+			f.next(r)
+			return model.RunEndExpired
+		},
+		"out of money": func(f *runFixture, r *model.Run) model.RunEndReason {
+			if _, err := f.s.EndRun(f.Context(), r.ID, "bot", model.EndRunInput{Epoch: 1, Reason: model.RunEndBudget}); err != nil {
+				f.Fatal(err)
+			}
+			return model.RunEndBudget
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			f.task()
+			r := f.start(nil)
+			n := f.mustNext(r)
+			f.settle(r, n.Agent.ID, usd, model.AgentDone)
+			f.update(r, n.Attempt.ID, model.UpdateAttemptInput{State: new(model.AttemptMerging), PRNumber: new(int64(4))})
+			why := end(f, r)
+			*f.now = f.now.Add(time.Minute)
+
+			for range 2 { // the answer may be lost
+				got, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{Note: "take it out"})
+				if err != nil || got.EndReason != model.RunEndStopped || got.EndNote != "take it out" || !got.EndedAt.Equal(*f.now) {
+					t.Fatalf("stop = %+v, %v", got, err)
+				}
+			}
+			// The runner learns it on its next heartbeat, and its own reason
+			// does not take the person's away.
+			beat, err := f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1})
+			if err != nil || beat.EndReason != model.RunEndStopped {
+				t.Errorf("beat = %+v, %v, want the stop", beat, err)
+			}
+			got, err := f.s.EndRun(t.Context(), r.ID, "bot", model.EndRunInput{Epoch: 1, Reason: model.RunEndExpired})
+			if err != nil || got.EndReason != model.RunEndStopped {
+				t.Errorf("the runner's end = %+v, %v, want the stop kept", got, err)
+			}
+			events := log(f)
+			if len(events) != 2 || events[0].Reason != string(why) || events[0].Was != "" ||
+				events[1] != (event{"stig", "stopped", string(why), "take it out"}) {
+				t.Errorf("run.ended events = %+v, want %s and then the stop", events, why)
+			}
+		})
+	}
+
+	t.Run("nothing open", func(t *testing.T) {
+		t.Parallel()
+		f := newRunFixture(t)
+		f.task()
+		r := f.start(nil)
+		n := f.mustNext(r)
+		*f.now = r.Limits.ExpiresAt
+		f.next(r)
+		f.settle(r, n.Agent.ID, usd, model.AgentKilled)
+		f.park(r, n.Attempt.ID, model.ParkStopped)
+		before := f.run(r.ID)
+		*f.now = f.now.Add(time.Minute)
+		got, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{Note: "late"})
+		if err != nil || got.EndReason != model.RunEndExpired || got.EndNote != "" || !got.EndedAt.Equal(*before.EndedAt) {
+			t.Errorf("stop = %+v, %v, want nothing changed", got, err)
+		}
+		if events := log(f); len(events) != 1 {
+			t.Errorf("run.ended events = %+v, want one", events)
+		}
+	})
 }
 
 // TestMergeNeedsLeave covers the server's half of "no merge after a stop".

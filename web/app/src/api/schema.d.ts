@@ -7447,7 +7447,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** End a run, as a person at any time or as its runner with the epoch; no agent starts and nothing merges after it */
+        /** End a run, as a person at any time or as its runner with the epoch; no agent starts and nothing merges after it. A person's stop also counts on a run that ended by itself and still holds a task */
         post: {
             parameters: {
                 query?: never;
