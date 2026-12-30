@@ -1,4 +1,4 @@
-// oidcweb.go gates the read-only web UI behind Keycloak, worklode's sole
+// oidcweb.go gates the web pages behind Keycloak, worklode's sole
 // interactive login provider (WL-RULE-46):
 //   - webGuard (authz.go) wraps each web page and, when unauthenticated,
 //     302s to loginTarget (/auth/login). It is a passthrough only when OIDC

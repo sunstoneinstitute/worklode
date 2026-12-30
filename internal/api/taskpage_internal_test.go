@@ -1,20 +1,17 @@
 package api
 
 import (
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// TestActivitySummary is the derivation table the Activity card reads (WL-SPEC-80
-// §8.9): one line per event kind, built from the allowlisted attributes
-// alone. The event name is the row's own cell, so no summary repeats it —
-// except for a kind this table does not model, where naming the event is the
-// honest answer.
+// TestActivitySummary is the derivation table the Activity card reads: one
+// line per event kind, built from the allowlisted attributes alone. The event
+// name is the row's own cell, so no summary repeats it — except for a kind this
+// table does not model, where naming the event is the honest answer.
 func TestActivitySummary(t *testing.T) {
 	t.Parallel()
 	yes, no := true, false
@@ -132,18 +129,3 @@ func TestPRCIState(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
-
-// TestDocRelationsCoversRule pins that a covers edge to a rule names the rule:
-// unarranged, it has no far document and rendered with an empty label.
-func TestDocRelationsCoversRule(t *testing.T) {
-	rows := docRelations([]model.DocEdge{
-		{Type: "covers", ToRule: "WL-REQ-1862"},
-		{Type: "covers", ToRule: "WL-REQ-1824", ToDoc: 88, ToKey: "WL", ToSlug: "mcp", ToKind: "spec", ToNumber: 88, ToAnchor: "sec-4"},
-	}, mdrender.ProjectKeys{})
-	if rows[0].Label != "WL-REQ-1862" || rows[0].URL != "/WL-REQ-1862" {
-		t.Errorf("unarranged rule: got %q %q", rows[0].Label, rows[0].URL)
-	}
-	if !strings.HasPrefix(rows[1].Label, "WL-REQ-1824 (") || !strings.Contains(rows[1].Label, "#sec-4") || rows[1].URL != "/WL-REQ-1824" {
-		t.Errorf("arranged rule: got %q %q", rows[1].Label, rows[1].URL)
-	}
-}

@@ -104,7 +104,7 @@ type Config struct {
 	// CI. It is ignored when OIDC is configured: the opt-in is about the
 	// absence of a provider, never about weakening one that exists. Without
 	// it, an instance with no provider refuses to serve any web page rather
-	// than serving the whole cockpit to anyone who can reach the port.
+	// than serving every project to anyone who can reach the port.
 	WebOpen bool // LODE_WEB_OPEN
 
 	// GitHub App auth. Enabled only when GitHubClientID and GitHubClientSecret
@@ -484,7 +484,7 @@ type server struct {
 	assignments *prometheus.CounterVec
 
 	// cockpitProjections counts attempted project cockpit projection
-	// assemblies, by surface (api, web) and outcome; see cockpit.go.
+	// assemblies, by surface (api) and outcome; see cockpit.go.
 	cockpitProjections *prometheus.CounterVec
 
 	// cockpitRootCauseCalls records how many rootCauses invocations one
@@ -497,8 +497,9 @@ type server struct {
 	// distribution, not a per-project breakdown.
 	cockpitRootCauseCalls prometheus.Histogram
 
-	// navigations counts web UI page requests, by destination and outcome;
-	// see web.go's navWrap and metrics.go's observeNavigation.
+	// navigations counts requests for a sign-in step or a document, rule or
+	// term address, by destination and outcome; see router.go's navWrap and
+	// metrics.go's observeNavigation.
 	navigations *prometheus.CounterVec
 
 	// homeRenders counts Home reads (GET /api/v1/home), by mode (actor, open,
@@ -516,8 +517,9 @@ type server struct {
 	// observeInboxRender.
 	inboxRenders *prometheus.CounterVec
 
-	// progressWrites counts the Progress page's script writes (WL-REQ-1338), by
-	// route and outcome; see webform.go and observeProgressWrite.
+	// progressWrites counts the Progress page's writes (WL-REQ-1338) and the
+	// task and plan pages' Publish, by route and outcome; see
+	// beginProgressWrite and observeProgressWrite.
 	progressWrites *prometheus.CounterVec
 	// progressFragmentRenders counts the Progress page's row/summary fragment
 	// requests (GET .../progress/spec/{doc}, GET .../progress/summary,
@@ -780,7 +782,7 @@ func (s *server) registerRoutes(reg prometheus.Registerer) (*http.ServeMux, erro
 	mux := http.NewServeMux()
 	r := newRouter(s, mux)
 
-	s.registerCockpit(r)
+	s.registerAddresses(r)
 	s.registerAPI(r, reg)
 	s.registerShared(r)
 	s.registerSPA(r)
@@ -803,44 +805,30 @@ func (s *server) registerRoutes(reg prometheus.Registerer) (*http.ServeMux, erro
 	return mux, nil
 }
 
-// registerCockpit registers the templ cockpit — every page, fragment and
-// form, plus the static asset handler they load — through r. A path the SPA
-// handles is registered by registerSPA instead (WL-REQ-1303).
-func (s *server) registerCockpit(r *router) {
-	// Read-mostly web UI. These resolve a session cookie to a subject and
-	// apply the policy (webGuard); an unauthenticated visitor is sent to
-	// /auth/login, and when no login provider is configured the UI stays open
-	// as in v1 — as one named decision rather than a silent passthrough (see
-	// authOpen, and the open-UI follow-up in docs/follow-ups.md). The five
-	// global destinations (WL-REQ-331) and the project-local
-	// destinations below each record one
-	// worklode_web_navigation_requests_total observation via navWrap; the
-	// routes Reviews and Deliveries kept after leaving that list record
-	// theirs the same way.
-	r.web("GET /intake", s.navWrap("intake", s.globalPlaceholder("intake", "Intake",
-		"Intake capture and the Discovery-to-Editorial-Evaluation pipeline arrive with WL-REQ-342 and WL-REQ-125.")))
-	// Knowledge is the document index at /docs, which the SPA serves
-	// (WL-REQ-331). /knowledge stays as a redirect so the rule's own spelling
-	// of the URL resolves; it renders no page, so it records no navigation.
-	r.web("GET /knowledge", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/docs", http.StatusFound)
+// registerAddresses registers the web addresses the router does not find in
+// spaRoutes: the canonical URLs, which are answered with a redirect, a 404 or
+// the SPA's shell, and every address the web interface once had
+// (WL-RULE-1306).
+func (s *server) registerAddresses(r *router) {
+	moved := func(to string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, to, http.StatusFound) }
+	}
+	r.web("GET /intake", moved("/ideas"))
+	r.web("GET /knowledge", moved("/docs"))
+	r.web("GET /projects/{id}/{section}", func(w http.ResponseWriter, _ *http.Request) {
+		webErr(w, http.StatusNotFound, "not found")
 	})
 	// /tasks/{id}, /docs/{id} and /docs/versions/{id}/{n} redirect to the S20
-	// canonical URL below and serve a page only for an entity that has none,
-	// so they are not navWrapped.
+	// canonical URL below and answer with the shell only for an entity that
+	// has none.
 	r.web("GET /tasks/{id}", s.taskPage)
 	r.web("GET /docs/{id}", s.docAddress)
 	// /docs/versions/{id}/{n}, not /docs/{id}/versions/{n}: see routeGuards'
 	// comment on this route in router.go.
 	r.web("GET /docs/versions/{id}/{n}", s.docVersionAddress)
-	// The reference redirect (WL-301): not navWrapped — it answers a 302,
-	// never a page.
 	r.web("GET /docs/ref/{ref...}", s.docRefRedirect)
-	// The S20 canonical URL scheme: the rule page and its version sibling,
-	// the task and document pages under /projects/{proj}/{kind}/{n}, and the
-	// resolving redirect the autolinker targets. projectEntityPage records
-	// the navigation metric for documents itself, since tasks share its
-	// route. ruleRefRedirect only ever 302s, like docRefRedirect above.
+	// The S20 canonical URL scheme. projectEntityPage counts its own documents
+	// in the navigation metric, since tasks share its route.
 	r.web("GET /projects/{proj}/rule/{n}", s.navWrap("knowledge", s.rulePage))
 	r.web("GET /projects/{proj}/rule/{n}/{ver}", s.navWrap("knowledge", s.rulePage))
 	r.web("GET /projects/{proj}/term/{slug}", s.navWrap("knowledge", s.termPage))
@@ -848,13 +836,10 @@ func (s *server) registerCockpit(r *router) {
 	r.web("GET /projects/{proj}/{kind}/{n}/{ver}", s.projectEntityPage)
 	r.web("GET /rules/{ref}", s.ruleRefRedirect)
 	r.web("GET /{ref}", s.refShortcut)
-	r.public("GET /assets/", s.assetHandler())
 }
 
 // registerAPI registers the JSON API, its webhooks, and the CLI/OIDC auth
-// endpoints through r. On a two-host server (WL-REQ-1303) r is the public
-// host's router; on a single-host server it is the one router every route
-// shares.
+// endpoints through r.
 func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	// Webhooks authenticate with HMAC signatures, not bearer tokens. The
 	// handler itself rejects all requests with 503 when its secret is empty.
@@ -1173,9 +1158,9 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.publicFunc("GET /api/v1/openapi.json", s.serveOpenAPI)
 }
 
-// registerShared registers the routes both the cockpit and the API reach:
-// the login/callback redirects, and the blob asset route an <img> on a
-// cockpit page and an agent's bearer-token fetch both load.
+// registerShared registers the routes both the web app and the API reach: the
+// login/callback redirects, and the blob asset route an <img> on a page and an
+// agent's bearer-token fetch both load.
 func (s *server) registerShared(r *router) {
 	// The blob asset route (WL-REQ-229). Neither an API route nor a web
 	// page: a browser <img> on a task page fetches it with a session cookie

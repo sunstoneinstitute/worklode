@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/sunstoneinstitute/worklode/internal/mdblocks"
+	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -50,6 +51,43 @@ func (s *server) readingBlocks(ctx context.Context, p model.BodyParams, subject 
 	}
 	bb.Blocks = s.mdcache.ReadingBlocks(s.projectKeys(ctx, project).InPage(inPage), string(body), bb.Blocks, subject == "doc")
 	return bb, nil
+}
+
+// projectKeys reads the live project-key set that mdrender's autolinker needs
+// to tell a bare task id (WL-129) from an acronym that happens to share its
+// shape (UTF-8, SHA-256) — see internal/mdrender/autolink.go for why the
+// renderer cannot decide that on its own.
+//
+// Read per render rather than cached on the server. It is one indexed SELECT
+// over a table with a row per project, on pages that already run several
+// queries, and reading it live is what makes a newly created project's tasks
+// link on the next page view instead of after a restart. mdrender's cache key
+// carries the set's fingerprint, so the render cache stays correct across a
+// change without any invalidation here.
+//
+// A failed read degrades to the empty set — no task links — rather than
+// failing the page: the body still renders, and no link is better than a
+// wrong one. Logged rather than counted, because the request it degrades is
+// already counted by the HTTP metrics and this adds no outcome of its own.
+//
+// home is the id of the project the body belongs to, "" when there is none.
+// The same read supplies its key, which scopes the body's bare corpus numbers
+// (WL-723) — see mdrender.ProjectKeys.For.
+func (s *server) projectKeys(ctx context.Context, home string) mdrender.ProjectKeys {
+	projects, err := s.st.ListProjects(ctx)
+	if err != nil {
+		s.log.Warn("rendering without task-id links: project keys unreadable", "err", err)
+		return mdrender.ProjectKeys{}
+	}
+	keys := make([]string, 0, len(projects))
+	homeKey := ""
+	for _, p := range projects {
+		keys = append(keys, p.Key)
+		if p.ID == home {
+			homeKey = p.Key
+		}
+	}
+	return mdrender.NewProjectKeys(keys).For(homeKey)
 }
 
 // blocksMarkdown converts a blocks write to the Markdown the write path

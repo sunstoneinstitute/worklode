@@ -22,8 +22,8 @@ func TestBuiltFalseOnCleanCheckout(t *testing.T) {
 	}
 }
 
-// A built index.html names the SPA's files under /static/ only: /assets/ is
-// the cockpit's on the legacy host (WL-REQ-1304).
+// A built index.html names the SPA's files under /static/ only, the one path
+// the server serves them at (WL-REQ-1304).
 func TestBuiltIndexUsesStaticOnly(t *testing.T) {
 	if !Built() {
 		t.Skip("placeholder only; run make web first")

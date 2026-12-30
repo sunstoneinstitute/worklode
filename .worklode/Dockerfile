@@ -28,9 +28,8 @@ RUN groupadd -g "$AGENT_GID" agent \
 
 # Node.js: a pinned tarball, not Debian's apt package (too old for the 22+
 # web/app/ needs), and not NodeSource's apt repo (one fewer
-# trusted key to manage). Same pin-plus-checksum shape as
-# scripts/tailwind.sha256, table keyed by TARGETARCH so this builds on both
-# amd64 and arm64 under buildx.
+# trusted key to manage). The checksums are keyed by TARGETARCH so this
+# builds on both amd64 and arm64 under buildx.
 ARG NODE_VERSION=22.23.2
 ARG TARGETARCH
 RUN set -eux; \
@@ -81,7 +80,7 @@ WORKDIR /
 # Claude Code and Codex CLI: intentionally unpinned. Unlike Node/gh, both
 # ship multiple releases a week; pinning here would mean this file going
 # stale by design rather than by neglect, with no bump mechanism to catch
-# it (contrast Node/gh/tailwind.sha256, which do have one).
+# it (contrast Node and gh, which do have one).
 RUN npm install -g @anthropic-ai/claude-code @openai/codex
 
 USER agent

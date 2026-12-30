@@ -1,5 +1,4 @@
-/* jump.css: the jump box (jump.js, WL-REQ-1246). Each colour is the templ
- * cockpit's token with the SPA's as fallback. */
+/* jump.css: the jump box (jump.js, WL-REQ-1246). */
 .jump {
   box-sizing: border-box;
   width: 40rem;
@@ -7,10 +6,10 @@
   max-height: 80vh;
   margin: 10vh auto auto;
   padding: 0.5rem;
-  border: 1px solid var(--line-2, var(--border));
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface, var(--popover));
-  color: var(--ink, var(--popover-foreground));
+  background: var(--popover);
+  color: var(--popover-foreground);
   /* The SPA's own modals turn pointer events off on <body> */
   pointer-events: auto;
 }
@@ -21,7 +20,7 @@
   box-sizing: border-box;
   width: 100%;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--control-line, var(--input));
+  border: 1px solid var(--input);
   border-radius: 6px;
   background: transparent;
   color: inherit;
@@ -55,11 +54,11 @@
   grid-template-columns: subgrid;
 }
 .jump li:hover {
-  background: var(--sunk, var(--muted));
+  background: var(--muted);
 }
 .jump li[aria-selected="true"] {
-  border-color: var(--control-line, var(--muted-foreground));
-  background: var(--sunk, var(--muted));
+  border-color: var(--muted-foreground);
+  background: var(--muted);
 }
 .jump-ref {
   flex: none;
@@ -67,7 +66,7 @@
 }
 .jump-state {
   flex: none;
-  color: var(--ink-2, var(--muted-foreground));
+  color: var(--muted-foreground);
   font-size: 0.875rem;
 }
 .jump-state:empty {
@@ -80,7 +79,7 @@
 .jump p {
   margin: 0;
   padding: 0.5rem 0.75rem 0.25rem;
-  color: var(--ink-2, var(--muted-foreground));
+  color: var(--muted-foreground);
 }
 .jump p:empty {
   padding: 0;
