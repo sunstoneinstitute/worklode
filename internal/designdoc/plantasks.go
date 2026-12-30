@@ -438,6 +438,18 @@ func DeclaresNoTasks(d *Document) bool {
 // leaves it to PlanTasks' error rather than accepting it as minting nothing.
 var taskishHeadingRE = regexp.MustCompile(`^Tasks?\s+\d`)
 
+// PlanTaskTitle is the declaration title of a task heading's Title ("Extract
+// the hot paths" of "Task 1 — Extract the hot paths"), and false when the
+// heading declares no task. The title is the key a minted task keeps
+// (tasks.plan_task_key).
+func PlanTaskTitle(heading string) (string, bool) {
+	m := planTaskHeadingRE.FindStringSubmatch(strings.TrimSpace(heading))
+	if m == nil {
+		return "", false
+	}
+	return strings.TrimSpace(m[2]), true
+}
+
 // AnnotatePlanTaskHeadings names the minted task in every `### Task N — Title`
 // heading of a plan body: "### Task 1 — Extract the hot paths (WL-312)". ids
 // maps a declaration title — tasks.plan_task_key, the title recorded when the
