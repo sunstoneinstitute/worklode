@@ -1,0 +1,779 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/githubauth"
+	"github.com/sunstoneinstitute/worklode/internal/run"
+)
+
+// GitHubConfig is what a GitHubREST needs.
+type GitHubConfig struct {
+	Repository string // owner/name
+	Token      string
+	BaseURL    string // defaults to https://api.github.com
+	// Environment is the GitHub environment of the deploy to dev. Empty means
+	// the repository does not deploy, so a merged change has landed.
+	Environment string
+	HTTP        *http.Client     // defaults to one with a timeout
+	Now         func() time.Time // defaults to the real clock
+}
+
+// GitHubREST is GitHub for one repository, over its REST API. The merge queue
+// has no REST API, so putting a pull request in and out of it uses GraphQL,
+// and only where the branch rules ask for a queue.
+//
+// It asks politely: what it has read before it asks for with the ETag, which
+// costs nothing when nothing changed, and when GitHub says it is too much it
+// asks nothing at all until the time GitHub named.
+type GitHubREST struct {
+	cfg   GitHubConfig
+	owner string
+	path  string // /repos/owner/name
+
+	mu      sync.Mutex // guards what follows
+	cache   map[string]cached
+	until   time.Time // no request before this
+	strikes int       // rate limits in a row without a time
+	rules   *branchRules
+	repo    *repoFacts
+	logs    map[int64]string
+}
+
+type cached struct {
+	etag string
+	body []byte
+	next string // the next page
+}
+
+const (
+	maxReply  = 32 << 20
+	maxCached = 1000
+	// rulesEvery is how old the repository's settings may get.
+	rulesEvery = 5 * time.Minute
+)
+
+// NewGitHub returns GitHub for cfg.Repository.
+func NewGitHub(cfg GitHubConfig) (*GitHubREST, error) {
+	owner, name, ok := strings.Cut(cfg.Repository, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return nil, fmt.Errorf("the repository %q is not owner/name", cfg.Repository)
+	}
+	if cfg.Token == "" {
+		return nil, errors.New("a GitHub token is needed")
+	}
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = "https://api.github.com"
+	}
+	cfg.BaseURL = strings.TrimSuffix(cfg.BaseURL, "/")
+	if cfg.HTTP == nil {
+		cfg.HTTP = &http.Client{Timeout: 30 * time.Second}
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &GitHubREST{
+		cfg: cfg, owner: owner, path: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name),
+		cache: map[string]cached{}, logs: map[int64]string{},
+	}, nil
+}
+
+// send makes one request below the base URL and returns the body of a 2xx.
+//
+// An error is a RefusedError when GitHub understood and said no. Everything
+// that may pass is an ordinary error: no answer, a 5xx, a rate limit, and a
+// token GitHub does not accept, which is nobody's change's fault.
+func (g *GitHubREST) send(ctx context.Context, method, target string, in any) (body []byte, next string, err error) {
+	what := method + " " + strings.TrimPrefix(target, g.cfg.BaseURL)
+	what, _, _ = strings.Cut(what, "?")
+	fail := func(err error) error {
+		return errors.New("GitHub: " + strings.ReplaceAll(what+": "+err.Error(), g.cfg.Token, "***"))
+	}
+	now := g.cfg.Now()
+	g.mu.Lock()
+	until, was := g.until, g.cache[target]
+	g.mu.Unlock()
+	if now.Before(until) {
+		return nil, "", fmt.Errorf("GitHub asked for fewer requests; waiting until %s", until.UTC().Format("15:04 MST"))
+	}
+
+	var payload io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return nil, "", fail(err)
+		}
+		payload = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, payload)
+	if err != nil {
+		return nil, "", fail(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+g.cfg.Token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "lode-runner")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if method == http.MethodGet && was.etag != "" {
+		req.Header.Set("If-None-Match", was.etag)
+	}
+	resp, err := g.cfg.HTTP.Do(req)
+	if err != nil {
+		return nil, "", fail(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && was.etag != "" {
+		return was.body, was.next, nil
+	}
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+	if err != nil {
+		return nil, "", fail(err)
+	}
+	if len(body) > maxReply {
+		return nil, "", fail(errors.New("the answer is too long"))
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		next = nextPage(resp.Header.Get("Link"))
+		if next != "" && !strings.HasPrefix(next, g.cfg.BaseURL+"/") {
+			next = "" // the token goes nowhere else
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.strikes = 0
+		if etag := resp.Header.Get("ETag"); method == http.MethodGet && etag != "" {
+			if len(g.cache) >= maxCached {
+				clear(g.cache)
+			}
+			g.cache[target] = cached{etag: etag, body: body, next: next}
+		}
+		return body, next, nil
+	}
+
+	msg := struct {
+		Message string `json:"message"`
+		Errors  []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}{}
+	_ = json.Unmarshal(body, &msg) // a proxy's error page has no message
+	if msg.Message == "" {
+		msg.Message = resp.Status
+	}
+	for _, e := range msg.Errors {
+		if e.Message != "" {
+			msg.Message += ": " + e.Message
+		}
+	}
+	msg.Message = strings.ReplaceAll(msg.Message, g.cfg.Token, "***")
+	if wait := g.tooMuch(resp, msg.Message, now); wait > 0 {
+		return nil, "", fail(fmt.Errorf("too many requests; waiting %s", wait.Round(time.Second)))
+	}
+	ghErr := &githubauth.GitHubError{Status: resp.StatusCode, Message: msg.Message}
+	switch {
+	case resp.StatusCode >= 500, resp.StatusCode == http.StatusRequestTimeout, resp.StatusCode == http.StatusUnauthorized:
+		return nil, "", fmt.Errorf("GitHub: %s: %w", what, ghErr)
+	}
+	return nil, "", &RefusedError{What: what, Err: ghErr}
+}
+
+// tooMuch reads GitHub's rate limits off a refusal, and stops every request
+// for as long as it asks.
+func (g *GitHubREST) tooMuch(resp *http.Response, msg string, now time.Time) time.Duration {
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
+		return 0
+	}
+	var wait time.Duration
+	after, aerr := strconv.Atoi(resp.Header.Get("Retry-After"))
+	reset, rerr := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch {
+	case aerr == nil:
+		wait = time.Duration(after) * time.Second
+	case resp.Header.Get("X-RateLimit-Remaining") == "0" && rerr == nil:
+		wait = time.Unix(reset, 0).Sub(now)
+	case resp.StatusCode == http.StatusTooManyRequests, strings.Contains(strings.ToLower(msg), "rate limit"):
+		wait = time.Minute << min(g.strikes, 5)
+		g.strikes++
+	default:
+		return 0
+	}
+	wait = min(max(wait, time.Second), time.Hour)
+	g.until = now.Add(wait)
+	return wait
+}
+
+func nextPage(link string) string {
+	for part := range strings.SplitSeq(link, ",") {
+		target, params, ok := strings.Cut(part, ">")
+		if ok && strings.Contains(params, `rel="next"`) {
+			return strings.TrimPrefix(strings.TrimSpace(target), "<")
+		}
+	}
+	return ""
+}
+
+func (g *GitHubREST) call(ctx context.Context, method, path string, in, out any) error {
+	body, _, err := g.send(ctx, method, g.cfg.BaseURL+path, in)
+	if err != nil || out == nil {
+		return err
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("GitHub: %s %s: %w", method, path, err)
+	}
+	return nil
+}
+
+func (g *GitHubREST) get(ctx context.Context, path string, out any) error {
+	return g.call(ctx, http.MethodGet, path, nil, out)
+}
+
+// pages reads a list to its end, or to a length no list here should have.
+func pages[P any](ctx context.Context, g *GitHubREST, path string, each func(P)) error {
+	target := g.cfg.BaseURL + path
+	for range 20 {
+		body, next, err := g.send(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return err
+		}
+		var page P
+		if err := json.Unmarshal(body, &page); err != nil {
+			return fmt.Errorf("GitHub: GET %s: %w", path, err)
+		}
+		each(page)
+		if next == "" {
+			return nil
+		}
+		target = next
+	}
+	return fmt.Errorf("GitHub: GET %s: the list does not end", path)
+}
+
+// status returns the HTTP status behind an error, or 0.
+func status(err error) int {
+	var ge *githubauth.GitHubError
+	if errors.As(err, &ge) {
+		return ge.Status
+	}
+	return 0
+}
+
+type repoFacts struct {
+	DefaultBranch string `json:"default_branch"`
+	Squash        *bool  `json:"allow_squash_merge"`
+	Merge         *bool  `json:"allow_merge_commit"`
+	Rebase        *bool  `json:"allow_rebase_merge"`
+	at            time.Time
+}
+
+func (g *GitHubREST) facts(ctx context.Context) (repoFacts, error) {
+	now := g.cfg.Now()
+	g.mu.Lock()
+	known := g.repo
+	g.mu.Unlock()
+	if known != nil && now.Sub(known.at) < rulesEvery {
+		return *known, nil
+	}
+	var r repoFacts
+	if err := g.get(ctx, g.path, &r); err != nil {
+		return r, err
+	}
+	if r.DefaultBranch == "" {
+		return r, errors.New("GitHub names no default branch")
+	}
+	r.at = now
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.repo = &r
+	return r, nil
+}
+
+// branchRules is what the rulesets ask of a change to the default branch.
+type branchRules struct {
+	queue    bool
+	required []requiredCheck
+	methods  []string // allowed merge methods; empty when the rules name none
+	at       time.Time
+}
+
+type requiredCheck struct {
+	Context string `json:"context"`
+	App     *int64 `json:"integration_id"`
+}
+
+func (g *GitHubREST) branchRules(ctx context.Context) (branchRules, error) {
+	now := g.cfg.Now()
+	g.mu.Lock()
+	known := g.rules
+	g.mu.Unlock()
+	if known != nil && now.Sub(known.at) < rulesEvery {
+		return *known, nil
+	}
+	repo, err := g.facts(ctx)
+	if err != nil {
+		return branchRules{}, err
+	}
+	type rule struct {
+		Type       string `json:"type"`
+		Parameters struct {
+			Checks  []requiredCheck `json:"required_status_checks"`
+			Methods []string        `json:"allowed_merge_methods"`
+		} `json:"parameters"`
+	}
+	r := branchRules{at: now}
+	err = pages(ctx, g, g.path+"/rules/branches/"+url.PathEscape(repo.DefaultBranch)+"?per_page=100", func(page []rule) {
+		for _, x := range page {
+			switch x.Type {
+			case "merge_queue":
+				r.queue = true
+			case "required_status_checks":
+				r.required = append(r.required, x.Parameters.Checks...)
+			case "pull_request":
+				r.methods = x.Parameters.Methods
+			}
+		}
+	})
+	if err != nil {
+		return r, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.rules = &r
+	return r, nil
+}
+
+// pull is a pull request as GitHub describes it.
+type pull struct {
+	Number         int64     `json:"number"`
+	NodeID         string    `json:"node_id"`
+	State          string    `json:"state"`
+	Title          string    `json:"title"`
+	Body           string    `json:"body"`
+	Merged         bool      `json:"merged"`
+	MergeCommitSHA string    `json:"merge_commit_sha"`
+	Mergeable      *bool     `json:"mergeable"`
+	MergeableState string    `json:"mergeable_state"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	Head           struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+	Reviewers []struct{} `json:"requested_reviewers"`
+	Teams     []struct{} `json:"requested_teams"`
+}
+
+func (g *GitHubREST) pullPath(number int64) string { return fmt.Sprintf("%s/pulls/%d", g.path, number) }
+
+func (g *GitHubREST) pull(ctx context.Context, number int64) (pull, error) {
+	var p pull
+	err := g.get(ctx, g.pullPath(number), &p)
+	return p, err
+}
+
+// newest returns the newest pull request for branch, or nil.
+func (g *GitHubREST) newest(ctx context.Context, branch string) (*pull, error) {
+	q := url.Values{
+		"head": {g.owner + ":" + branch}, "state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"5"},
+	}
+	var list []pull
+	if err := g.get(ctx, g.path+"/pulls?"+q.Encode(), &list); err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, nil
+	}
+	p, err := g.pull(ctx, list[0].Number)
+	return &p, err
+}
+
+// PullRequest returns the newest pull request for branch. See GitHub.
+func (g *GitHubREST) PullRequest(ctx context.Context, branch string) (*run.PullRequest, error) {
+	p, err := g.newest(ctx, branch)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	pr := &run.PullRequest{
+		Number: p.Number, HeadSHA: p.Head.SHA, Open: p.State == "open", Merged: p.Merged, UpdatedAt: p.UpdatedAt,
+		Conflicting: p.MergeableState == "dirty" || (p.Mergeable != nil && !*p.Mergeable),
+		ReviewOpen:  len(p.Reviewers)+len(p.Teams) > 0,
+	}
+	if p.Merged {
+		pr.MergeSHA = p.MergeCommitSHA
+	}
+	if !pr.Open {
+		pr.Conflicting = false
+		return pr, nil
+	}
+	rules, err := g.branchRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if pr.Checks, pr.ChecksDone, err = g.checks(ctx, pr.HeadSHA, rules.required); err != nil {
+		return nil, err
+	}
+	var cmp struct {
+		BehindBy int `json:"behind_by"`
+	}
+	// The second page leaves out the files, which nobody here reads.
+	if err := g.get(ctx, g.path+"/compare/"+url.PathEscape(p.Base.Ref)+"..."+pr.HeadSHA+"?per_page=1&page=2", &cmp); err != nil {
+		return nil, err
+	}
+	pr.Behind = cmp.BehindBy > 0
+	if !pr.ReviewOpen {
+		if pr.ReviewOpen, err = g.changesAsked(ctx, pr.Number); err != nil {
+			return nil, err
+		}
+	}
+	if rules.queue {
+		if err := g.queueFacts(ctx, pr, p.Base.Ref, rules); err != nil {
+			return nil, err
+		}
+	}
+	return pr, nil
+}
+
+// changesAsked reports whether somebody's last word on the pull request is
+// that it must change.
+func (g *GitHubREST) changesAsked(ctx context.Context, number int64) (bool, error) {
+	type review struct {
+		State string `json:"state"`
+		User  struct {
+			Login string `json:"login"`
+		} `json:"user"`
+	}
+	last := map[string]string{}
+	err := pages(ctx, g, g.pullPath(number)+"/reviews?per_page=100", func(page []review) {
+		for _, r := range page {
+			if r.State != "COMMENTED" && r.State != "PENDING" {
+				last[r.User.Login] = r.State
+			}
+		}
+	})
+	for _, state := range last {
+		if state == "CHANGES_REQUESTED" {
+			return true, err
+		}
+	}
+	return false, err
+}
+
+// queueBot is who takes a pull request out of the merge queue when its checks
+// fail there. Anybody else who does it means it.
+const queueBot = "github-merge-queue[bot]"
+
+func (g *GitHubREST) queueFacts(ctx context.Context, pr *run.PullRequest, base string, rules branchRules) error {
+	type event struct {
+		Event string `json:"event"`
+		Actor struct {
+			Login string `json:"login"`
+		} `json:"actor"`
+	}
+	err := pages(ctx, g, fmt.Sprintf("%s/issues/%d/events?per_page=100", g.path, pr.Number), func(page []event) {
+		for _, e := range page {
+			switch e.Event {
+			case "added_to_merge_queue":
+				pr.Queued, pr.Dequeued = true, false
+			case "removed_from_merge_queue":
+				pr.Queued, pr.Dequeued = false, true
+				if e.Actor.Login == queueBot {
+					pr.Dequeues++
+				}
+			}
+		}
+	})
+	if err != nil || !pr.Dequeued {
+		return err
+	}
+	// What failed did so on the queue's commit, which holds the changes ahead
+	// of this one too. Its branch is gone, its workflow runs are not.
+	var runs struct {
+		Runs []struct {
+			HeadBranch string `json:"head_branch"`
+			HeadSHA    string `json:"head_sha"`
+		} `json:"workflow_runs"`
+	}
+	if err := g.get(ctx, g.path+"/actions/runs?event=merge_group&per_page=100", &runs); err != nil {
+		return err
+	}
+	prefix := fmt.Sprintf("gh-readonly-queue/%s/pr-%d-", base, pr.Number)
+	for _, r := range runs.Runs { // newest first
+		if !strings.HasPrefix(r.HeadBranch, prefix) {
+			continue
+		}
+		checks, _, err := g.checks(ctx, r.HeadSHA, rules.required)
+		if err != nil {
+			return err
+		}
+		for _, c := range checks {
+			if c.Conclusion != "" {
+				c.FromQueue = true
+				pr.Checks = append(pr.Checks, c)
+			}
+		}
+		break
+	}
+	return nil
+}
+
+// OpenPullRequest opens the branch's pull request or updates it. See GitHub.
+func (g *GitHubREST) OpenPullRequest(ctx context.Context, branch, title, body string) (*run.PullRequest, error) {
+	p, err := g.newest(ctx, branch)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case p == nil || p.State != "open":
+		repo, err := g.facts(ctx)
+		if err != nil {
+			return nil, err
+		}
+		in := map[string]any{"title": title, "body": body, "head": branch, "base": repo.DefaultBranch}
+		p = &pull{}
+		if err := g.call(ctx, http.MethodPost, g.path+"/pulls", in, p); err != nil {
+			return nil, err
+		}
+	case p.Title != title || p.Body != body:
+		in := map[string]any{"title": title, "body": body}
+		if err := g.call(ctx, http.MethodPatch, g.pullPath(p.Number), in, p); err != nil {
+			return nil, err
+		}
+	}
+	return &run.PullRequest{Number: p.Number, HeadSHA: p.Head.SHA, Open: true, UpdatedAt: p.UpdatedAt}, nil
+}
+
+// RerunFailed repeats the failed jobs of a workflow run. See GitHub.
+func (g *GitHubREST) RerunFailed(ctx context.Context, runID int64) error {
+	path := fmt.Sprintf("%s/actions/runs/%d", g.path, runID)
+	var r struct {
+		Status     string `json:"status"`
+		Conclusion string `json:"conclusion"`
+	}
+	if err := g.get(ctx, path, &r); err != nil {
+		return err
+	}
+	if r.Status != "completed" || r.Conclusion == "success" {
+		return nil // it is running already, or somebody else repeated it
+	}
+	what := "/rerun-failed-jobs"
+	if r.Conclusion == "startup_failure" {
+		what = "/rerun" // no job of it ever failed
+	}
+	err := g.call(ctx, http.MethodPost, path+what, nil, nil)
+	if err != nil && refused(err) && strings.Contains(err.Error(), "already running") {
+		return nil
+	}
+	return err
+}
+
+// Merge queues or merges a pull request. See GitHub.
+func (g *GitHubREST) Merge(ctx context.Context, number int64, headSHA string) error {
+	p, err := g.pull(ctx, number)
+	switch {
+	case err != nil:
+		return err
+	case p.Merged:
+		return nil
+	case p.State != "open":
+		return &RefusedError{What: fmt.Sprintf("merge pull request #%d", number), Err: errors.New("it is closed")}
+	case p.Head.SHA != headSHA:
+		return ErrHeadMoved
+	}
+	rules, err := g.branchRules(ctx)
+	if err != nil {
+		return err
+	}
+	if rules.queue {
+		return g.enqueue(ctx, p, headSHA)
+	}
+	method, err := g.mergeMethod(ctx, rules)
+	if err != nil {
+		return err
+	}
+	in := map[string]any{"sha": headSHA}
+	if method != "" {
+		in["merge_method"] = method
+	}
+	err = g.call(ctx, http.MethodPut, g.pullPath(number)+"/merge", in, nil)
+	switch status(err) {
+	case http.StatusConflict:
+		return ErrHeadMoved
+	case http.StatusMethodNotAllowed:
+		if strings.Contains(err.Error(), "Base branch was modified") {
+			return errors.New("the default branch moved while GitHub merged") // the next pass tries again
+		}
+	}
+	return err
+}
+
+func (g *GitHubREST) mergeMethod(ctx context.Context, rules branchRules) (string, error) {
+	repo, err := g.facts(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, m := range []struct {
+		name string
+		on   *bool
+	}{{"squash", repo.Squash}, {"merge", repo.Merge}, {"rebase", repo.Rebase}} {
+		if (m.on == nil || *m.on) && (len(rules.methods) == 0 || slices.Contains(rules.methods, m.name)) {
+			if m.on == nil && len(rules.methods) == 0 {
+				return "", nil // GitHub does not show the settings to this token
+			}
+			return m.name, nil
+		}
+	}
+	return "", nil
+}
+
+func (g *GitHubREST) graphQL(ctx context.Context, query string, vars map[string]any) error {
+	target := g.cfg.BaseURL + "/graphql"
+	if base, ok := strings.CutSuffix(g.cfg.BaseURL, "/api/v3"); ok { // GitHub Enterprise Server
+		target = base + "/api/graphql"
+	}
+	body, _, err := g.send(ctx, http.MethodPost, target, map[string]any{"query": query, "variables": vars})
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return fmt.Errorf("GitHub: %w", err)
+	}
+	if len(out.Errors) > 0 {
+		return &RefusedError{What: "change the merge queue", Err: &githubauth.GitHubError{Status: http.StatusUnprocessableEntity, Message: out.Errors[0].Message}}
+	}
+	return nil
+}
+
+func (g *GitHubREST) enqueue(ctx context.Context, p pull, headSHA string) error {
+	err := g.graphQL(ctx,
+		`mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$head}){clientMutationId}}`,
+		map[string]any{"id": p.NodeID, "head": headSHA})
+	if err == nil || !refused(err) {
+		return err
+	}
+	if msg := strings.ToLower(err.Error()); strings.Contains(msg, "already") && strings.Contains(msg, "queue") {
+		return nil
+	}
+	if now, rerr := g.pull(ctx, p.Number); rerr == nil && now.Head.SHA != headSHA {
+		return ErrHeadMoved
+	}
+	return err
+}
+
+// Unqueue takes a pull request out of the merge queue. See GitHub.
+func (g *GitHubREST) Unqueue(ctx context.Context, number int64) error {
+	rules, err := g.branchRules(ctx)
+	if err != nil || !rules.queue {
+		return err
+	}
+	p, err := g.pull(ctx, number)
+	if err != nil || p.State != "open" {
+		return err
+	}
+	err = g.graphQL(ctx, `mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}`, map[string]any{"id": p.NodeID})
+	if err != nil && refused(err) {
+		if msg := strings.ToLower(err.Error()); strings.Contains(msg, "not in") || strings.Contains(msg, "not queued") || strings.Contains(msg, "no longer") {
+			return nil
+		}
+	}
+	return err
+}
+
+// Deploy returns the state of the deploy to dev that contains sha. See GitHub.
+//
+// The newest deployment decides. One older deployment of this same change
+// that worked is enough all the same: what failed after it was somebody
+// else's.
+func (g *GitHubREST) Deploy(ctx context.Context, sha string) (run.DeployState, error) {
+	if g.cfg.Environment == "" {
+		return run.DeployConfirmed, nil
+	}
+	var list []struct {
+		ID  int64  `json:"id"`
+		SHA string `json:"sha"`
+	}
+	if err := g.get(ctx, g.path+"/deployments?environment="+url.QueryEscape(g.cfg.Environment)+"&per_page=30", &list); err != nil {
+		return run.DeployNone, err
+	}
+	state := run.DeployPending
+	first := true
+	for _, d := range list { // newest first
+		holds, err := g.contains(ctx, d.SHA, sha)
+		if err != nil {
+			return run.DeployNone, err
+		}
+		if !holds {
+			continue
+		}
+		var statuses []struct {
+			State string `json:"state"`
+		}
+		if err := g.get(ctx, fmt.Sprintf("%s/deployments/%d/statuses?per_page=100", g.path, d.ID), &statuses); err != nil {
+			return run.DeployNone, err
+		}
+		for _, s := range statuses {
+			if s.State == "success" {
+				return run.DeployConfirmed, nil // even when a newer one has replaced it since
+			}
+		}
+		if first && len(statuses) > 0 && (statuses[0].State == "failure" || statuses[0].State == "error") {
+			state = run.DeployFailed
+		}
+		first = false
+	}
+	return state, nil
+}
+
+// contains reports whether sha is head or one of its ancestors.
+func (g *GitHubREST) contains(ctx context.Context, head, sha string) (bool, error) {
+	if head == sha {
+		return true, nil
+	}
+	var cmp struct {
+		Status string `json:"status"`
+	}
+	err := g.get(ctx, g.path+"/compare/"+url.PathEscape(sha)+"..."+url.PathEscape(head)+"?per_page=1&page=2", &cmp)
+	if status(err) == http.StatusNotFound {
+		return false, nil // a commit GitHub no longer has
+	}
+	return cmp.Status == "ahead" || cmp.Status == "identical", err
+}
+
+// DefaultBranchHead returns the newest commit on the default branch.
+func (g *GitHubREST) DefaultBranchHead(ctx context.Context) (string, error) {
+	repo, err := g.facts(ctx)
+	if err != nil {
+		return "", err
+	}
+	var b struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	if err := g.get(ctx, g.path+"/branches/"+url.PathEscape(repo.DefaultBranch), &b); err != nil {
+		return "", err
+	}
+	if b.Commit.SHA == "" {
+		return "", errors.New("GitHub names no commit for the default branch")
+	}
+	return b.Commit.SHA, nil
+}
