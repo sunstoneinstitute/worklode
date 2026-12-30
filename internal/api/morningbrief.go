@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/eventbus"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
@@ -85,15 +86,8 @@ func morningBriefEventType(ev store.Event) string {
 	return "task." + move.To
 }
 
-// automatedMove is the part of a wl:AutomationFired payload a reader is told.
-type automatedMove struct {
-	Automation string `json:"wl:automationName"`
-	From       string `json:"wl:fromState"`
-	To         string `json:"wl:toState"`
-}
-
-func automatedMoveOf(payload []byte) automatedMove {
-	var m automatedMove
+func automatedMoveOf(payload []byte) model.AutomatedMove {
+	var m model.AutomatedMove
 	_ = json.Unmarshal(payload, &m)
 	return m
 }

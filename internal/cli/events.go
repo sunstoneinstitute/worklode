@@ -173,11 +173,7 @@ func EventStreamRow(w io.Writer, e model.Event) {
 // eventIdentity is the event's external id. An automation's has its name and
 // not what it did, so the task and the move follow.
 func eventIdentity(e model.Event) string {
-	var p struct {
-		Task string `json:"task"`
-		From string `json:"wl:fromState"`
-		To   string `json:"wl:toState"`
-	}
+	var p model.AutomatedMove
 	if e.Type != "wl:AutomationFired" || json.Unmarshal(e.Payload, &p) != nil {
 		return e.ExternalID
 	}
