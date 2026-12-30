@@ -1,5 +1,7 @@
-import { type EditorState, Plugin, PluginKey, Selection, TextSelection, type Transaction } from "prosemirror-state"
+import { type EditorState, Plugin, PluginKey, Selection, type Transaction } from "prosemirror-state"
+import { clearSelected, crossesCells } from "./cells"
 import { emoji } from "./emoji"
+import { dropHalves } from "./letters"
 
 // Keeps the document one that Markdown can store, after every transaction,
 // however the change came: typing, paste, drag, undo, a menu or an API call.
@@ -8,9 +10,6 @@ import { emoji } from "./emoji"
 // - Only list items and callouts hold other blocks. The children of any other
 //   block move out to follow it.
 // - A heading is one line: a line break in it becomes a space.
-// - The own line of a callout or list item is not empty above a paragraph: the
-//   two are stored as one, so the paragraph's text moves into it once the
-//   cursor is elsewhere.
 // - A table has a header row, no header column and no merged cells, and a cell
 //   holds one paragraph.
 // - A numbered item that does not start its list has no number of its own.
@@ -25,9 +24,6 @@ type Range = { from: number; to: number }
 const HOLDS_BLOCKS = new Set(["bulletListItem", "numberedListItem", "checkListItem", "callout"])
 /** Whether a block of this type may have children */
 export const holdsBlocks = (type: string) => HOLDS_BLOCKS.has(type)
-
-/** The blocks whose own line is stored as the first paragraph in them. A checkbox keeps its own line. */
-export const TAKES_PARAGRAPH = new Set(["callout", "bulletListItem", "numberedListItem"])
 
 // The parser reads a body nested deeper than 32 (model.MaxBlockNesting) as
 // plain text. A quote or a code block in the last level counts too.
@@ -105,6 +101,13 @@ export function storable({ anchors }: { anchors: boolean }) {
         },
       }
     },
+    props: {
+      handleTextInput(view, _from, _to, text) {
+        if (!crossesCells(view.state)) return false
+        view.dispatch(clearSelected(view.state).insertText(text).scrollIntoView())
+        return true
+      },
+    },
     appendTransaction(trs, before, state) {
       // Whoever asks for the finished text, to save it, can't wait
       if (settling && trs.some((tr) => tr.getMeta(key) === "leave")) settle()
@@ -122,13 +125,31 @@ export function storable({ anchors }: { anchors: boolean }) {
         // Undo brings back what was there, so it converts nothing
         if (!t.getMeta("history$")) ranges = [...ranges, ...changedRanges(t)]
       }
-      if (left && written.length) convertText(tr, written, false)
+      ranges = [...ranges, ...formerCode(trs, before.doc, state.doc)]
+      if (left && written.length) {
+        for (const r of written) dropHalves(tr, r.from, r.to)
+        convertText(tr, written, false)
+      }
       if (ranges.length) convertText(tr, ranges.map((r) => mapRange(tr, r)), true)
       fixBlocks(tr, anchors)
       if (!tr.docChanged) return
       return state.storedMarks ? tr.setStoredMarks(state.storedMarks) : tr
     },
   })
+}
+
+/** The text of code blocks that is code no more, and now stands for what Markdown reads in it */
+function formerCode(trs: readonly Transaction[], before: Node, after: Node): Range[] {
+  if (!trs.some((tr) => tr.docChanged && !tr.getMeta("history$"))) return []
+  const ranges: Range[] = []
+  before.descendants((node, pos) => {
+    if (node.type.spec.code && node.content.size) {
+      const range = trs.reduce((r, tr) => mapRange(tr, r), { from: pos + 1, to: pos + 1 + node.content.size })
+      if (range.to > range.from && !after.resolve(range.to).parent.type.spec.code) ranges.push(range)
+    }
+    return !node.isTextblock && node.type.name !== "table"
+  })
+  return ranges
 }
 
 /** Whether the cursor went to another block, or out of the editor */
@@ -166,35 +187,6 @@ function changedRanges(tr: Transaction): Range[] {
 function fixBlocks(tr: Transaction, anchors: boolean) {
   const root = tr.doc.firstChild!
   if (!groupIsStorable(root, 0, anchors)) fixGroup(tr, 0, 0, anchors)
-  fillOwnLines(tr)
-}
-
-function fillOwnLines(tr: Transaction) {
-  const { selection } = tr
-  const empty: number[] = []
-  tr.doc.descendants((node, pos) => {
-    if (node.isTextblock || node.type.name === "table") return false
-    if (node.type.name !== "blockContainer") return true
-    const [own, group] = node.children
-    const first = group?.firstChild?.firstChild
-    // An empty paragraph isn't stored
-    if (!TAKES_PARAGRAPH.has(own.type.name) || !group || first?.type.name !== "paragraph" || !/\S/.test(first.textContent)) return true
-    if (/\S/.test(own.textContent) || selection.$from.parent === own || selection.$to.parent === own) return true
-    empty.push(pos + 1)
-    return true
-  })
-  for (const own of empty.reverse()) {
-    const start = own + tr.doc.nodeAt(own)!.nodeSize
-    const group = tr.doc.nodeAt(start)!
-    const [first, kids] = group.firstChild!.children
-    const { anchor, head } = tr.selection
-    const text = start + 3
-    const inText = (pos: number) => pos >= text && pos <= text + first.content.size
-    if (group.childCount === 1 && !kids) tr.delete(start, start + group.nodeSize)
-    else tr.replaceWith(start + 1, start + 1 + group.firstChild!.nodeSize, kids?.content ?? [])
-    tr.replaceWith(own + 1, start - 1, first.content)
-    if (inText(anchor) && inText(head)) tr.setSelection(TextSelection.create(tr.doc, own + 1 + anchor - text, own + 1 + head - text))
-  }
 }
 
 // A group's children are containers: a block's content, then a group of its own children

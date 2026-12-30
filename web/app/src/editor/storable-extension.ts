@@ -1,7 +1,10 @@
 import { type BlockNoteEditor, createExtension } from "@blocknote/core"
 import { type EditorState, NodeSelection, Selection, type Transaction } from "prosemirror-state"
+import { clearSelected, copyAcrossCells, crossesCells } from "./cells"
+import { wholeLetters } from "./letters"
 import { insert } from "./paste"
 import { checkAll, holdsBlocks, storable } from "./storable"
+import { clicks, watchTyping } from "./typing"
 
 type AnyEditor = BlockNoteEditor<any, any, any>
 
@@ -56,7 +59,12 @@ const AWAY = ["", "Mod-", "Alt-", "Shift-"]
  */
 function deleteKeys(editor: AnyEditor, key: "Backspace" | "Delete") {
   const run = (more: boolean) => {
-    const { selection, doc, tr } = editor.prosemirrorState
+    const state = editor.prosemirrorState
+    if (crossesCells(state)) {
+      editor.prosemirrorView?.dispatch(clearSelected(state).scrollIntoView())
+      return true
+    }
+    const { selection, doc, tr } = state
     const { $from, empty } = selection
     const block = $from.parent
     const back = key === "Backspace"
@@ -107,7 +115,7 @@ const LINKED = /^(?:https?|ftp):\/\/|^www\.|@/i
 /** The body editor's own rules: storable.ts after every change, and keys and links that agree with it */
 export const bodyRules = createExtension(({ editor, options }: { editor: AnyEditor; options: { anchors: boolean } }) => ({
   key: "bodyRules",
-  prosemirrorPlugins: [storable(options)],
+  prosemirrorPlugins: [storable(options), wholeLetters, clicks],
   keyboardShortcuts: {
     // Tab does nothing on a block that can't be nested, nor Shift+Tab on one
     // that isn't: neither may take the writer out of the editor in mid-text.
@@ -131,6 +139,13 @@ export const bodyRules = createExtension(({ editor, options }: { editor: AnyEdit
       view.focus()
     }
     dom.addEventListener("drop", onDrop, { capture: true, signal })
+    const onCopy = (event: ClipboardEvent) => {
+      if (copyAcrossCells(editor, event)) event.stopImmediatePropagation()
+    }
+    dom.addEventListener("copy", onCopy, { capture: true, signal })
+    dom.addEventListener("cut", onCopy, { capture: true, signal })
+    dom.addEventListener("dragstart", (event) => crossesCells(editor.prosemirrorState) && event.preventDefault(), { capture: true, signal })
+    watchTyping(editor.prosemirrorView!, signal)
     // A draft kept by an older version may hold what this one refuses
     editor.prosemirrorView?.dispatch(checkAll(editor.prosemirrorState))
     // BlockNote links any word with a known domain ending when a space follows

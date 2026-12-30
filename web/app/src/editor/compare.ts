@@ -1,5 +1,4 @@
 import type { components } from "@/api/schema"
-import { TAKES_PARAGRAPH } from "./storable"
 
 export type EditorBlock = components["schemas"]["EditorBlock"]
 type Inline = components["schemas"]["InlineContent"]
@@ -82,27 +81,21 @@ interface Line {
 
 function lines(blocks: EditorBlock[], depth = 0): Line[] {
   const out: Line[] = []
-  let previous = ""
+  // The number shown on a numbered item, which goes on from the block right
+  // above it. An empty paragraph there starts a new list.
+  let number = 0
   for (const block of blocks) {
     const props = (block.props ?? {}) as Record<string, unknown>
-    let children = block.children ?? []
-    let content = block.content as Inline[] | { rows?: [] } | undefined
-    if (TAKES_PARAGRAPH.has(block.type ?? "") && !(Array.isArray(content) && inline(content))) {
-      // Its own line and its first paragraph are stored as one
-      const [first, ...rest] = children
-      if (first?.type === "paragraph") {
-        content = first.content as Inline[]
-        children = [...(first.children ?? []), ...rest]
-      }
-    }
+    const children = block.children ?? []
+    const content = block.content as Inline[] | { rows?: [] } | undefined
     // The server leaves out the content of a block that has none
     const runs = Array.isArray(content) ? content : []
     const text = block.type === "codeBlock" ? runs.map((r) => r.text ?? "").join("") : content && !Array.isArray(content) ? cells(content) : inline(runs)
+    if (block.type !== "numberedListItem") number = 0
+    else number = number ? number + 1 : Number(props.start) || 1
     if (block.type === "paragraph" && !text && !children.length) continue
-    const start = block.type === "numberedListItem" && previous !== block.type ? props.start || 1 : ""
-    out.push({ block, key: JSON.stringify([depth, block.type, PROPS[block.type ?? ""]?.(props) ?? [start], text]) })
+    out.push({ block, key: JSON.stringify([depth, block.type, PROPS[block.type ?? ""]?.(props) ?? [number], text]) })
     out.push(...lines(children, depth + 1))
-    previous = block.type ?? ""
   }
   return out
 }

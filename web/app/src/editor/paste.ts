@@ -1,9 +1,12 @@
 import type { BlockNoteEditor, BlockNoteEditorOptions } from "@blocknote/core"
 import { blockToNode, markdownToHTML } from "@blocknote/core"
 import { type EditorState, Selection, type Transaction } from "prosemirror-state"
+import * as pmView from "prosemirror-view"
 import type { EditorView } from "prosemirror-view"
 import { toast } from "sonner"
+import { clearSelected, crossesCells } from "./cells"
 import { codeLanguage, flatten, htmlToBlocks, type Reading } from "./html-blocks"
+import { lineBelowBlock } from "./typing"
 
 // Pastes and drops. All text on the clipboard ends up in the body, in order
 // and in blocks that Markdown can store. BlockNote's own reading of a paste
@@ -38,6 +41,8 @@ export function insert(editor: AnyEditor, data: DataTransfer) {
   const text = cleaned(data.getData("text/plain"))
   const html = data.getData("text/html")
   const own = data.getData("blocknote/html")
+  lineBelowBlock(editor.prosemirrorView!)
+  if (crossesCells(editor.prosemirrorState)) editor.prosemirrorView!.dispatch(clearSelected(editor.prosemirrorState))
   const state = editor.prosemirrorState
   const { $from, $to } = state.selection
   if ($from.parent.type.spec.code && $from.sameParent($to)) {
@@ -50,7 +55,7 @@ export function insert(editor: AnyEditor, data: DataTransfer) {
   const [only, second] = reading.blocks
   if (!second && isLine(only, text)) {
     // In the style of the text it goes into, and with the spaces around it
-    put(editor, state.tr.insertText(text))
+    put(editor, state.tr.insertText(text.replace(/\n+$/, "")))
   } else if (!second && only?.type === "table" && isInCell(state) && pasteCells(editor, only)) {
     return
   } else if (only) {
@@ -123,7 +128,7 @@ const plain = (text: string): Run => ({ type: "text", text, styles: {} })
 
 /** A paragraph for each line */
 function readText(text: string): Reading {
-  const lines = text.split("\n").filter((line) => line.trim())
+  const lines = text.split("\n").filter((line) => /[^ \t]/.test(line))
   return { blocks: lines.map((line) => ({ type: "paragraph", content: [plain(line)] })), left: 0 }
 }
 
@@ -264,6 +269,12 @@ function pasteCells(editor: AnyEditor, table: Block): boolean {
 function pasteOwn(editor: AnyEditor, html: string): boolean {
   const view = editor.prosemirrorView!
   const { state } = view
+  if (isTextInCell(state)) {
+    // As cells, it would take the place of the text that is there
+    const line = onlyLine(view, html)
+    if (line) put(editor, state.tr.replaceWith(state.selection.from, state.selection.to, line))
+    return !!line
+  }
   const tr = caught(view, () => view.pasteHTML(html))
   if (!tr?.docChanged) return false
   const { from, to } = state.selection
@@ -273,6 +284,22 @@ function pasteOwn(editor: AnyEditor, html: string): boolean {
   if (after.length < before.length + rest.length || !after.startsWith(before) || !after.endsWith(rest)) return false
   view.dispatch(tr)
   return true
+}
+
+/** Whether the cursor or selected text is in one cell, and no whole cells are selected */
+const isTextInCell = ({ selection }: EditorState) => selection.$from.parent.type.name === "tableParagraph" && !("$anchorCell" in selection)
+
+// ProseMirror exports its reading of a paste, but not its type
+const { __parseFromClipboard: parseFromClipboard } = pmView as unknown as {
+  __parseFromClipboard: (view: EditorView, text: string, html: string, plain: boolean, $at: Selection["$from"]) => { content: PMNode["content"] } | null
+}
+
+/** The copied text, when it is from one block */
+function onlyLine(view: EditorView, html: string): PMNode["content"] | undefined {
+  const content = parseFromClipboard(view, "", html, false, view.state.selection.$from)?.content
+  let inside = content
+  while (inside?.childCount === 1 && !inside.firstChild!.isInline && !inside.firstChild!.isAtom) inside = inside.firstChild!.content
+  return inside?.firstChild?.isInline ? inside : undefined
 }
 
 const isInCell = ({ selection }: EditorState) => selection.$from.parent.type.name === "tableParagraph" || "$anchorCell" in selection

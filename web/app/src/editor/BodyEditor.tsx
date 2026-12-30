@@ -105,6 +105,17 @@ const SHADCN_COMPONENTS = {
   Tabs: { Tabs, TabsContent, TabsList, TabsTrigger },
 }
 
+/** Opens a clicked link. The click still puts the cursor in it: what is typed next must not go to an older selection. */
+function openLink(event: MouseEvent) {
+  const link = (event.target as Element).closest("a")
+  try {
+    if (link?.href) window.open(link.href, "_blank", "noopener,noreferrer")
+  } catch {
+    // An address the browser can't read
+  }
+  return false
+}
+
 // One editor for editing and reading. It reads `blocks` once, when made:
 // to show other blocks, remount it (a new key). `anchors`: as BodyEditor's.
 export function useBodyEditor(blocks: Blocks, anchors: boolean) {
@@ -113,7 +124,7 @@ export function useBodyEditor(blocks: Blocks, anchors: boolean) {
     pasteHandler,
     // Slots for what Markdown can't store (see schema.ts)
     disableExtensions: ["blockTextColor", "blockBackgroundColor", "textAlignment"],
-    links: { isValidLink },
+    links: { isValidLink, onClick: openLink },
     // A paste is already converted. These rules read its text as Markdown again,
     // in code too: `__init__` would become a bold `init`.
     _tiptapOptions: { enablePasteRules: false },
