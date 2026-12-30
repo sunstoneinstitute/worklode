@@ -32,6 +32,7 @@ const STATE_TONE: Record<string, Tone> = {
   blocked: "bad",
   stale: "bad",
   failed: "bad",
+  rejected: "bad",
   abandoned: "neutral",
   withdrawn: "neutral",
   superseded: "neutral",

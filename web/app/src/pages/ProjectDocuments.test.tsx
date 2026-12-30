@@ -130,6 +130,6 @@ describe("/projects/$projectId/documents", () => {
 
     expect(await screen.findByText("Couldn't load this project.")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Retry" }))
-    expect(await screen.findByRole("link", { name: "WL-SPEC-3" })).toBeInTheDocument()
+    expect((await screen.findAllByRole("link", { name: "WL-SPEC-3" })).length).toBeGreaterThan(0)
   })
 })

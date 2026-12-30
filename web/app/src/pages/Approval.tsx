@@ -1,0 +1,248 @@
+import { useParams } from "@tanstack/react-router"
+import { type ApprovalDetail, type ApprovalHistoryEntry, useApproval, useNoteApproval } from "@/api/approvals"
+import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
+import { EntityLink } from "@/components/approval/ApprovalRow"
+import { ReasonForm } from "@/components/approval/ReasonForm"
+import { asSentence, kindName, sourceName, waitsFor } from "@/components/approval/words"
+import { AppLink } from "@/components/view/app-link"
+import { Chip, StateChip } from "@/components/view/chip"
+import { Empty, Fact, Page, QueryPage, Section } from "@/components/view/page"
+import { RowList } from "@/components/view/row-list"
+import { Time } from "@/components/view/time"
+
+type Reference = NonNullable<ApprovalDetail["governed"]>[number]
+
+/** One approval: what it governs, who decided and why, and every decision before it (WL-REQ-1766) */
+export function Approval() {
+  const { approvalId } = useParams({ from: "/approvals/$approvalId" })
+  const approval = useApproval(approvalId)
+  return (
+    <div className="min-h-screen bg-background pt-13 lg:pt-19">
+      <QueryPage query={approval} noun="this approval">
+        {(detail) => <ApprovalBody detail={detail} />}
+      </QueryPage>
+    </div>
+  )
+}
+
+function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
+  const impact = detail.review_kind === "impact"
+  const name = detail.title || detail.entity_id || ""
+  return (
+    <Page
+      title={name}
+      tabTitle={`Approval of ${name}`}
+      chips={
+        <>
+          <StateChip state={detail.state ?? ""} />
+          {impact ? <Chip tone="info">impact review</Chip> : null}
+          {detail.exception_authorized_by ? <Chip tone="warn">self-review</Chip> : null}
+        </>
+      }
+      meta={
+        <>
+          <Fact label="Approval of">
+            {kindName(detail.entity_kind)} <span className="font-mono wrap-anywhere">{detail.entity_id}</span>
+          </Fact>
+          {detail.project ? (
+            <Fact label="Project">
+              <AppLink href={`/projects/${detail.project}`}>{detail.project_name || detail.project}</AppLink>
+            </Fact>
+          ) : null}
+          {detail.task ? (
+            <Fact label="Task">
+              <AppLink href={`/tasks/${detail.task}`}>{detail.task}</AppLink>
+            </Fact>
+          ) : null}
+          {detail.lane ? (
+            <Fact label="Lane">
+              <span className="font-mono wrap-anywhere">{detail.lane}</span>
+            </Fact>
+          ) : null}
+          {/* On anything but a pull request the server's author is whoever asked, named next */}
+          <Fact label="Author">{detail.entity_kind === "pr" ? detail.author : null}</Fact>
+          <Fact label="Role needed">{detail.required_role}</Fact>
+          <Fact label="Asked for">
+            {detail.created_by_name || detail.created_by ? `by ${detail.created_by_name || detail.created_by} ` : ""}
+            <Time value={detail.created_at} />
+          </Fact>
+        </>
+      }
+    >
+      <div className="flex min-w-0 flex-col gap-3">
+        <p>
+          {detail.url ? (
+            <EntityLink approval={detail}>{detail.entity_kind === "pr" ? "Read the pull request on GitHub" : `Open the ${kindName(detail.entity_kind)}`}</EntityLink>
+          ) : (
+            "Worklode has no record of what this approval is about yet."
+          )}
+        </p>
+        <p className="wrap-anywhere">
+          {impact ? "Approved before at version " : "Version "}
+          <Version value={impact ? detail.reviewed_revision : detail.subject_revision} />
+          {impact || !detail.compare_url ? null : (
+            <>
+              {" · "}
+              <AppLink href={detail.compare_url} rel="noreferrer">
+                Compare with the version decided before
+              </AppLink>
+            </>
+          )}
+        </p>
+        {detail.upstream ? (
+          <p className="wrap-anywhere">
+            Opened because <ReferenceName reference={detail.upstream} /> changed, now at version <Version value={detail.upstream.revision} />
+          </p>
+        ) : null}
+      </div>
+      <Decision detail={detail} />
+      {impact ? <ImpactNote detail={detail} /> : null}
+      <Section title="Decision history" count={detail.history?.length}>
+        <RowList label="Decision history">
+          {(detail.history ?? []).map((entry) => (
+            <HistoryRow key={entry.id} entry={entry} current={entry.id === detail.id} />
+          ))}
+        </RowList>
+      </Section>
+      <Section title="Governed references">
+        {detail.governed?.length ? (
+          <ul className="flex flex-col gap-2">
+            {detail.governed.map((reference) => (
+              <li key={`${reference.kind} ${reference.id} ${reference.revision}`} className="wrap-anywhere">
+                <ReferenceName reference={reference} /> at version <Version value={reference.revision} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <Empty>None recorded.</Empty>
+        )}
+      </Section>
+    </Page>
+  )
+}
+
+function Decision({ detail }: { detail: ApprovalDetail }) {
+  const open = detail.state === "awaiting" || detail.state === "changes_requested"
+  const decided = !!detail.resolved_at || !!detail.resolving_actor
+  const by = detail.resolving_actor_name || detail.resolving_actor
+  const flow = detail.flow_name ? `${detail.flow_name}${detail.flow_rev ? `@${detail.flow_rev}` : ""}` : ""
+  return (
+    <Section title="Decision" className="items-start">
+      {decided ? (
+        <>
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>Decided{by ? ` by ${by}` : ""}</span>
+            <Time value={detail.resolved_at} />
+            {sourceName(detail) ? <span>{sourceName(detail)}</span> : null}
+          </p>
+          {detail.decision_note ? <Quote>{detail.decision_note}</Quote> : null}
+          {detail.exception_authorized_by ? (
+            <p>
+              Self-reviewed by {detail.exception_authorized_by_name || detail.exception_authorized_by}
+              {flow ? (
+                <>
+                  {" "}
+                  under the review flow <span className="font-mono">{flow}</span>
+                </>
+              ) : null}
+              .
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <p>Not decided yet.{waitsFor(detail) ? ` Waiting for ${waitsFor(detail)}.` : ""}</p>
+      )}
+      {open ? <Acts detail={detail} /> : null}
+    </Section>
+  )
+}
+
+/**
+ * What the viewer can do here: decide an impact review, or their own work
+ * where that is allowed. Any other decision is made in the Reviews queue.
+ */
+function Acts({ detail }: { detail: ApprovalDetail }) {
+  if (detail.review_kind === "impact" || detail.decide?.self_review || !detail.subject_revision) return <ApprovalDecision approval={detail} />
+  if (detail.decide?.allowed === false) return <p>{asSentence(detail.decide.reason ?? "you cannot decide this approval")}</p>
+  if (detail.state !== "awaiting") return null
+  return (
+    <p>
+      Decide it in the <AppLink href="/reviews">Reviews</AppLink> queue.
+    </p>
+  )
+}
+
+function ImpactNote({ detail }: { detail: ApprovalDetail }) {
+  const note = useNoteApproval(String(detail.id))
+  const refused = detail.write_note?.allowed === false ? detail.write_note.reason : undefined
+  return (
+    <Section title="Impact note" className="items-start">
+      {detail.note ? <Quote>{detail.note}</Quote> : <Empty>Nobody has written what the change means here.</Empty>}
+      {refused ? (
+        <p className="text-text-primary/75">{asSentence(refused)}</p>
+      ) : (
+        <ReasonForm
+          // A saved note becomes the text to start the next edit from
+          key={detail.note ?? ""}
+          label="What does the upstream change mean here?"
+          submit="Save note"
+          initial={detail.note ?? ""}
+          onSubmit={(text) => note.mutateAsync(text)}
+        />
+      )}
+    </Section>
+  )
+}
+
+function HistoryRow({ entry, current }: { entry: ApprovalHistoryEntry; current: boolean }) {
+  const by = entry.resolving_actor_name || entry.resolving_actor
+  return (
+    <li className="flex min-w-0 flex-col gap-1 py-4">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <AppLink href={`/approvals/${entry.id}`} aria-current={current ? "page" : undefined} className="font-mono text-13 wrap-anywhere">
+          {entry.subject_revision || "no version yet"}
+        </AppLink>
+        <StateChip state={entry.state ?? ""} />
+        {entry.review_kind === "impact" ? <Chip tone="info">impact review</Chip> : null}
+        {current ? <span className="text-13 text-text-primary/75">this approval</span> : null}
+      </div>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 text-text-primary/75">
+        {entry.lane ? (
+          <Fact label="Lane">
+            <span className="font-mono wrap-anywhere">{entry.lane}</span>
+          </Fact>
+        ) : null}
+        {by || entry.resolved_at ? (
+          <span>
+            Decided{by ? ` by ${by}` : ""} <Time value={entry.resolved_at} />
+          </span>
+        ) : (
+          <Fact label="Asked">
+            <Time value={entry.created_at} />
+          </Fact>
+        )}
+        {entry.exception_authorized_by ? <span>as a self-review</span> : null}
+      </p>
+      {entry.decision_note ? <Quote>{entry.decision_note}</Quote> : null}
+    </li>
+  )
+}
+
+function ReferenceName({ reference }: { reference: Reference }) {
+  const id = <span className="font-mono">{reference.id}</span>
+  return (
+    <>
+      {kindName(reference.kind)} {reference.url ? <AppLink href={reference.url}>{reference.title || id}</AppLink> : reference.title}{" "}
+      {reference.url && !reference.title ? null : id}
+    </>
+  )
+}
+
+function Version({ value }: { value?: string }) {
+  return value ? <span className="font-mono text-13">{value}</span> : <span className="text-text-primary/75">not chosen yet</span>
+}
+
+/** What somebody wrote, with their line breaks */
+function Quote({ children }: { children: string }) {
+  return <blockquote className="max-w-prose border-l-2 border-divider-line/40 pl-3 wrap-anywhere whitespace-pre-wrap">{children}</blockquote>
+}
