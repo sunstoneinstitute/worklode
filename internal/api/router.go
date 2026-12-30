@@ -67,9 +67,7 @@ func guardedAny(perm Permission) routeGuard {
 
 // sessionOnly is guarded plus the session-only flag (WL-REQ-1771): the route
 // refuses a bearer token and the open-deployment subject, accepting only a
-// live web session. No route in this plan uses it yet — Task 10 reads the
-// field to pick the OpenAPI security scheme, and the Reviews page's approval
-// acts get it when they are ported.
+// live web session. The field also picks the OpenAPI security scheme.
 func sessionOnly(perm Permission) routeGuard {
 	return routeGuard{perm: perm, session: true}
 }
@@ -428,7 +426,9 @@ var routeGuards = map[string]routeGuard{
 	// cannot decide.
 	"GET /api/v1/approvals":              guarded(permApprovalRead),
 	"POST /api/v1/approvals":             guarded(permApprovalRequire),
+	"GET /api/v1/approvals/{id}":         guarded(permApprovalRead),
 	"POST /api/v1/approvals/{id}/decide": guarded(permApprovalDecide),
+	"POST /api/v1/approvals/{id}/note":   sessionOnly(permApprovalNote),
 
 	// --- skills --------------------------------------------------------------
 	"GET /api/v1/skills":                       guardedAny(permSkillRead),

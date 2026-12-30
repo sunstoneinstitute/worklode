@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -99,45 +100,57 @@ func TestOnNewRevision(t *testing.T) {
 	}
 }
 
-func TestPriorApprover(t *testing.T) {
+// TestCheckDecision covers every rule on who may decide an approval, and the
+// order they are asked in.
+func TestCheckDecision(t *testing.T) {
 	t.Parallel()
-	actor := func(s string) *string { return &s }
-	cases := []struct {
-		name    string
-		history []store.Approval
-		actorID string
-		want    bool
-	}{
-		{
-			"approved review row match",
-			[]store.Approval{{State: "approved", ResolvingActor: actor("alice")}},
-			"alice", true,
-		},
-		{
-			"impact row ignored",
-			[]store.Approval{{State: "approved", ResolvingActor: actor("alice"), ReviewKind: "impact"}},
-			"alice", false,
-		},
-		{
-			"changes_requested ignored",
-			[]store.Approval{{State: "changes_requested", ResolvingActor: actor("alice")}},
-			"alice", false,
-		},
-		{
-			"nil resolving_actor",
-			[]store.Approval{{State: "approved", ResolvingActor: nil}},
-			"alice", false,
-		},
-		{
-			"empty history",
-			nil,
-			"alice", false,
-		},
+	role := "science-leads"
+	mine := store.DecisionFacts{Author: "Dana", Decider: "dana"}
+	with := func(f store.DecisionFacts, set func(*store.DecisionFacts)) store.DecisionFacts {
+		set(&f)
+		return f
 	}
-	for _, c := range cases {
-		if got := store.PriorApprover(c.history, c.actorID); got != c.want {
-			t.Errorf("%s: PriorApprover(%v, %q) = %v, want %v",
-				c.name, c.history, c.actorID, got, c.want)
+	for _, c := range []struct {
+		name       string
+		row        store.Approval
+		facts      store.DecisionFacts
+		groups     []string
+		human      bool
+		want       error
+		selfReview bool
+	}{
+		{name: "open row", row: store.Approval{State: "awaiting", SubjectRevision: "1"}},
+		{name: "changes requested is still open", row: store.Approval{State: "changes_requested", SubjectRevision: "1"}},
+		{name: "approved", row: store.Approval{State: "approved", SubjectRevision: "1"}, want: store.ErrApprovalResolved},
+		{name: "rejected", row: store.Approval{State: "rejected", SubjectRevision: "1"}, want: store.ErrApprovalResolved},
+		{name: "no revision", row: store.Approval{State: "awaiting"}, want: store.ErrNoRevision},
+		{name: "role not held", row: store.Approval{State: "awaiting", SubjectRevision: "1", RequiredRole: &role},
+			groups: []string{"user"}, want: store.ErrNotQualified},
+		{name: "role held", row: store.Approval{State: "awaiting", SubjectRevision: "1", RequiredRole: &role},
+			groups: []string{role}},
+		{name: "impact, never approved it", row: store.Approval{State: "awaiting", SubjectRevision: "1", ReviewKind: "impact"},
+			want: store.ErrNotPriorApprover},
+		{name: "impact, prior approver who is also the author",
+			row:   store.Approval{State: "awaiting", SubjectRevision: "1", ReviewKind: "impact"},
+			facts: with(mine, func(f *store.DecisionFacts) { f.PriorApprover = true })},
+		{name: "own work", row: store.Approval{State: "awaiting", SubjectRevision: "1", EntityKind: "doc"},
+			facts: mine, human: true, want: store.ErrSelfApproval},
+		{name: "own plan", row: store.Approval{State: "awaiting", SubjectRevision: "1", EntityKind: "doc"},
+			facts: with(mine, func(f *store.DecisionFacts) { f.Plan = true })},
+		{name: "own work under a self-review flow", row: store.Approval{State: "awaiting", SubjectRevision: "1", EntityKind: "doc"},
+			facts: with(mine, func(f *store.DecisionFacts) { f.FlowSelfReview = true }), selfReview: true},
+		{name: "somebody else under a self-review flow", row: store.Approval{State: "awaiting", SubjectRevision: "1", EntityKind: "doc"},
+			facts: store.DecisionFacts{Author: "erin", Decider: "dana", FlowSelfReview: true}},
+		{name: "own pull request, human session, no lease", row: store.Approval{State: "awaiting", SubjectRevision: "1", EntityKind: "pr"},
+			facts: mine, human: true, selfReview: true},
+		{name: "own pull request, human session, lease held", row: store.Approval{State: "awaiting", SubjectRevision: "1", EntityKind: "pr"},
+			facts: with(mine, func(f *store.DecisionFacts) { f.HoldsLease = true }), human: true, want: store.ErrSelfApproval},
+		{name: "own pull request, agent", row: store.Approval{State: "awaiting", SubjectRevision: "1", EntityKind: "pr"},
+			facts: mine, want: store.ErrSelfApproval},
+	} {
+		selfReview, err := store.CheckDecision(&c.row, c.facts, c.groups, c.human)
+		if !errors.Is(err, c.want) || selfReview != c.selfReview {
+			t.Errorf("%s: CheckDecision = %v, %v; want %v, %v", c.name, selfReview, err, c.selfReview, c.want)
 		}
 	}
 }
