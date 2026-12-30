@@ -598,8 +598,8 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if q.Body != "" && q.Body != "candidate" {
-		writeErr(w, http.StatusUnprocessableEntity, `body must be "candidate"`)
+	if q.Body != "" && q.Body != "candidate" && q.Body != "drafts" {
+		writeErr(w, http.StatusUnprocessableEntity, `body must be "candidate" or "drafts"`)
 		return
 	}
 	detail, err := s.docDetail(r, id)
@@ -613,6 +613,14 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		text, err := s.st.RevisionText(r.Context(), detail.Revision)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		detail.Body = model.Markdown(text)
+	}
+	if q.Body == "drafts" {
+		_, text, err := s.st.DocDrafts(r.Context(), id)
 		if err != nil {
 			s.mapStoreErr(w, err)
 			return
@@ -1383,7 +1391,7 @@ var docRouteDocs = map[string]routeDoc{
 		params:    model.DocSectionsParams{},
 	},
 	"GET /api/v1/docs/{id}": {
-		summary:   "Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks, and ?body=candidate answers with the open candidate's text",
+		summary:   "Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks, ?body=candidate answers with the open candidate's text, and ?body=drafts with a spec's text with its rules' drafts in place",
 		responses: map[int]any{http.StatusOK: model.DocDetail{}},
 		params:    model.DocBodyParams{},
 	},
