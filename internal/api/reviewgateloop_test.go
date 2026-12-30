@@ -12,6 +12,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,9 +32,10 @@ type gatePR struct {
 }
 
 // gateLoopEnv is a review gate loop over project proj, with two repositories under
-// enforce, and the GitHub it talks to. The test and the loop take turns, so nothing
-// here is locked.
+// enforce, and the GitHub it talks to. The test and the loop take turns: a request
+// holds mu, and pass takes it once before and once after them all.
 type gateLoopEnv struct {
+	mu  sync.Mutex
 	t   *testing.T
 	s   *server
 	l   *reviewGateLoop
@@ -97,6 +99,8 @@ func (e *gateLoopEnv) gate(mode string) {
 
 func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	p := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/repos/"+gateLoopRepo), "/repos/"+gateLoopRepo2)
 	what := r.Method + " " + path.Base(p)
 	if p == "/graphql" {
@@ -227,8 +231,12 @@ func (e *gateLoopEnv) decide(n int64, verdict string) {
 // pass runs one pass and checks what it wrote to GitHub, in any order.
 func (e *gateLoopEnv) pass(when string, want ...string) {
 	e.t.Helper()
+	e.mu.Lock()
 	e.calls = nil
+	e.mu.Unlock()
 	e.l.pass(e.t.Context())
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	slices.Sort(e.calls)
 	slices.Sort(want)
 	if !slices.Equal(e.calls, want) {
