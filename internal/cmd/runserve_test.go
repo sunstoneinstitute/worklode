@@ -20,8 +20,6 @@ import (
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	runrules "github.com/sunstoneinstitute/worklode/internal/run"
-	"github.com/sunstoneinstitute/worklode/internal/runner"
 	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
 )
 
@@ -238,13 +236,9 @@ func TestPriceBook(t *testing.T) {
 	}
 }
 
-// serveNight is `lode run serve` in a pretend world, down to the requests it
-// makes to the server.
-type serveNight struct {
-	server *runnertest.Server
-	boxes  *runnertest.Launcher
-	opts   sandboxOptions
-}
+// serveNight is a server with a run that a person has stopped, down to the
+// requests that `lode run serve` makes.
+type serveNight struct{ server *runnertest.Server }
 
 func (n *serveNight) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
@@ -273,13 +267,13 @@ func (n *serveNight) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func TestRunServeWiring(t *testing.T) {
+// TestRunServe drives a run with nothing to do. TestRunFromReadyToLanded in
+// e2e/ drives one with a task.
+func TestRunServe(t *testing.T) {
 	clearCredentials(t)
 	t.Setenv("HOME", t.TempDir())
-	calls, clock := &runnertest.Calls{}, runnertest.NewClock()
-	n := &serveNight{server: runnertest.NewServer(calls, clock, runnertest.Limits())}
+	n := &serveNight{server: runnertest.NewServer(&runnertest.Calls{}, runnertest.NewClock(), runnertest.Limits())}
 	n.server.Stop()
-	n.boxes = runnertest.NewLauncher(calls, clock, runnertest.NewMeter(calls, clock), nil)
 	srv := httptest.NewServer(n)
 	defer srv.Close()
 	t.Setenv("LODE_SERVER", srv.URL)
@@ -288,44 +282,31 @@ func TestRunServeWiring(t *testing.T) {
 	put(t, filepath.Join(creds, "github-token"), "gh-secret")
 	put(t, filepath.Join(creds, "provider-key"), "provider-secret")
 	state := t.TempDir()
-	parts := serveParts{
-		Decide: runrules.Decide, Remember: runrules.Remember,
-		Review: func(runrules.Diff) string { return "" },
-		PRText: func(model.RunAttempt, runner.Result) (string, string) { return "", "" },
-		Prompt: func(model.AgentPurpose, model.RunAttempt, string, *runrules.Check) (string, error) { return "", nil },
-		Launcher: func(o sandboxOptions) (runner.Launcher, error) {
-			n.opts = o
-			return n.boxes, nil
-		},
-	}
-	serve := func(parts serveParts, more ...string) (string, error) {
-		old := runServeParts
-		runServeParts = parts
-		defer func() { runServeParts = old }()
+	serve := func(more ...string) (string, error) {
 		cmd := newRunServeCmd()
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
-		cmd.SetArgs(append([]string{"1", "--github-repo", "o/r", "--model", "m", "--image", "worker:1", "--author", "Agents <agents@example.com>",
+		cmd.SetArgs(append([]string{"1", "--github-repo", "o/r", "--model", "m", "--sandbox", "process", "--author", "Agents <agents@example.com>",
 			"--state-dir", state, "--credentials-dir", creds}, more...))
 		err := cmd.ExecuteContext(t.Context())
 		return out.String(), err
 	}
-	out, err := serve(parts)
+	out, err := serve()
 	if err != nil || !strings.Contains(out, "drives run 1 now") {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if n.opts.Kind != "docker" || n.opts.Image != "worker:1" || !strings.HasPrefix(n.opts.Sockets(5), filepath.Join(state, "runs", "1", "sockets")) {
-		t.Errorf("the launcher got %+v", n.opts)
+	leaks := func(text string) bool {
+		return strings.Contains(text, "gh-secret") || strings.Contains(text, "provider-secret") || strings.Contains(text, "wl_runner")
 	}
-	if strings.Contains(out, "secret") {
+	if leaks(out) {
 		t.Errorf("it printed a credential:\n%s", out)
 	}
 	err = filepath.WalkDir(state, func(path string, d os.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
-		if b, _ := os.ReadFile(path); strings.Contains(string(b), "secret") || strings.Contains(string(b), "wl_runner") {
+		if b, _ := os.ReadFile(path); leaks(string(b)) {
 			t.Errorf("%s holds a credential", path)
 		}
 		return nil
@@ -335,16 +316,17 @@ func TestRunServeWiring(t *testing.T) {
 	}
 
 	for name, tc := range map[string]struct {
-		parts serveParts
-		args  []string
-		want  string
+		args []string
+		want string
 	}{
-		"a model without a price": {parts, []string{"--model", "other"}, "no price for the model other"},
-		"a build without rules":   {serveParts{}, nil, "cannot drive a run"},
-		"an author without name":  {parts, []string{"--author", "agents@example.com"}, "--author must be like"},
-		"a token and an App":      {parts, []string{"--github-app", "5"}, "not both"},
+		"a model without a price": {[]string{"--model", "other"}, "no price for the model other"},
+		"an author without name":  {[]string{"--author", "agents@example.com"}, "--author must be like"},
+		"a token and an App":      {[]string{"--github-app", "5"}, "not both"},
+		"docker without an image": {[]string{"--sandbox", "docker"}, "needs a worker image"},
+		"an image of any age":     {[]string{"--sandbox", "docker", "--image", "worker:latest"}, "not named by its contents"},
+		"another sandbox":         {[]string{"--sandbox", "vm"}, "docker or process"},
 	} {
-		if _, err := serve(tc.parts, tc.args...); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := serve(tc.args...); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
