@@ -76,7 +76,17 @@ func (p positioned) Open(parent ast.Node, reader text.Reader, pc gparser.Context
 
 // Continue records where a code fence closes, which goldmark does not: the
 // line after a fence that its list item or quote ended may look like its end.
+//
+// It also keeps the spaces of a blank line of code in a list item, all of
+// which goldmark drops.
 func (p positioned) Continue(n ast.Node, reader text.Reader, pc gparser.Context) gparser.State {
+	if item, ok := n.(*ast.ListItem); ok && isKind(pc.LastOpenedBlock().Node, ast.KindFencedCodeBlock) {
+		if line, _ := reader.PeekLine(); util.IsBlank(line) && len(line) > 1 {
+			spaces := len(line) - len(bytes.TrimLeft(line, " "))
+			reader.Advance(min(spaces, item.Offset))
+			return gparser.Continue | gparser.HasChildren
+		}
+	}
 	_, seg := reader.PeekLine()
 	state := p.BlockParser.Continue(n, reader, pc)
 	if _, ok := n.(*ast.FencedCodeBlock); ok && state == gparser.Close {
@@ -631,3 +641,5 @@ func lineEnd(src []byte, i int) int {
 	}
 	return len(src)
 }
+
+func isKind(n ast.Node, kind ast.NodeKind) bool { return n != nil && n.Kind() == kind }
