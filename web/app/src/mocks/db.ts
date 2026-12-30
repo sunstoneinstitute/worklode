@@ -138,7 +138,6 @@ export function idea(fields: Partial<Idea> & { id: string; author: string }): Id
     shared: "",
     task: "",
     submitted: "",
-    intake: { pre_research_authorized: false, decision: "" },
     ...fields,
     status: fields.shared ? "intake" : "private",
   }

@@ -131,7 +131,8 @@ const DOCUMENTS: ListResource = {
   rootKey: queryKeys.documents.all,
   listKey: queryKeys.documents.all,
   noun: "document",
-  alsoInvalidate: [["projects", "summary"]],
+  // An idea's source is part of its dossier
+  alsoInvalidate: [["projects", "summary"], ["ideas", "intake"]],
 }
 
 export function useCreateProjectDocument(projectId: string) {
@@ -238,20 +239,6 @@ export function useShareIdea() {
     onError: (error) =>
       toast.error(error instanceof HttpError && error.status === 409 ? error.message : "Couldn't share the idea"),
     onSettled: () => queryClient.invalidateQueries({ queryKey: IDEAS.rootKey }),
-  })
-}
-
-/**
- * Records a shared idea's intake fields, shown at once and rolled back if
- * the server refuses. The route replaces both fields, so `intake` is whole.
- */
-export function useSaveIntake() {
-  return useUpdateInList<Idea>(IDEAS, async (id, { intake }) => {
-    const { error, response } = await api.PATCH("/api/v1/ideas/{id}/intake", {
-      params: { path: { id } },
-      body: { pre_research_authorized: intake?.pre_research_authorized ?? false, decision: intake?.decision ?? "" },
-    })
-    if (error) throw failure(error, response)
   })
 }
 
