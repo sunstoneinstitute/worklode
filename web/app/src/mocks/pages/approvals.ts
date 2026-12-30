@@ -103,9 +103,9 @@ export const handlers = [
   }),
 
   http.post("/api/v1/approvals/:id/decide", async ({ params, request }) => {
-    const { verdict, note } = (await request.json()) as components["schemas"]["DecideApprovalInput"]
     const found = find(params.id)
-    if (!found) return refuse("not found", 404)
+    if (!found) return // the dossier and version sign-offs of intake.ts and stage.ts
+    const { verdict, note } = (await request.json()) as components["schemas"]["DecideApprovalInput"]
     if (!isOpen(found)) return refuse("this approval has already been decided", 409)
     if (verdict !== "approve" && !note?.trim()) return refuse("say why in a note: the author needs it to know what to do next", 422)
     found.state = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "changes_requested"
@@ -119,9 +119,9 @@ export const handlers = [
   }),
 
   http.post("/api/v1/approvals/:id/note", async ({ params, request }) => {
-    const { note } = (await request.json()) as components["schemas"]["ApprovalNoteInput"]
     const found = find(params.id)
-    if (!found) return refuse("not found", 404)
+    if (!found) return
+    const { note } = (await request.json()) as components["schemas"]["ApprovalNoteInput"]
     if (!note?.trim()) return refuse("an impact note needs text", 422)
     found.note = note
     const body: Ok<"/api/v1/approvals/{id}/note", "post"> = found

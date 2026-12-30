@@ -1,6 +1,7 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
 import type { Deliverable, Milestone } from "@/api/planning"
+import { investigations } from "../investigation"
 import type { Ok } from "../typed"
 
 const REPORT_STATES = ["published", "updated", "deprecated", "removed", "failed"]
@@ -49,6 +50,7 @@ const PROJECTS = ["p1", "p2"]
 
 export const handlers = [
   http.get("/api/v1/projects/:id/deliverables", ({ params }) => {
+    if (investigations.has(String(params.id))) return // stage.ts
     if (!PROJECTS.includes(String(params.id))) return HttpResponse.json({ error: "not found" }, { status: 404 })
     const body: Ok<"/api/v1/projects/{id}/deliverables", "get"> = {
       deliverables: planning.deliverables.filter((d) => d.project === params.id),
@@ -97,9 +99,9 @@ export const handlers = [
   }),
 
   http.post("/api/v1/deliverables/:id/report", async ({ params, request }) => {
-    const { state } = (await request.json()) as components["schemas"]["ReportDeliverableInput"]
     const row = planning.deliverables.find((d) => d.id === params.id)
-    if (!row) return HttpResponse.json({ error: `There is no deliverable ${params.id}. It may have been deleted.` }, { status: 404 })
+    if (!row) return // an investigation's deliverable, in stage.ts
+    const { state } = (await request.json()) as components["schemas"]["ReportDeliverableInput"]
     Object.assign(row, { reported_state: state, reported_at: "2026-10-06T10:00:00Z", reported_provenance: "user_reported" })
     return HttpResponse.json(row)
   }),

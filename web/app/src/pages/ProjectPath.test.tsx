@@ -79,7 +79,7 @@ describe("an engineering project", () => {
       if (/\/(stage|deliverables.*)$/.test(new URL(request.url).pathname)) urls.push(request.url)
     })
     await renderApp("/projects/p1")
-    expect(await screen.findByText("Draft launch copy")).toBeInTheDocument()
+    expect((await screen.findAllByText("Draft launch copy")).length).toBeGreaterThan(0)
     expect(screen.queryByRole("list", { name: "Stages" })).not.toBeInTheDocument()
     expect(screen.queryByRole("region", { name: "What happens next" })).not.toBeInTheDocument()
     expect(urls).toEqual([])

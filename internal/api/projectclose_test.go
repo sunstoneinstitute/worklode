@@ -103,11 +103,14 @@ var staysOpen = map[string]string{
 	"POST /api/v1/intake/{id}/gate2":       "an idea",
 	"PUT /api/v1/intake/{id}/proposal":     "an idea",
 	"POST /api/v1/intake/{id}/close":       "an idea",
+}
 
-	// Decided by two people in one browser session; TestClosedCrewIsReadOnly
-	// covers them.
-	"POST /api/v1/projects/{id}/lead-handoff/accept":    "needs a browser session",
-	"POST /api/v1/projects/{id}/lead-handoff/authorize": "needs a browser session",
+// fromBrowser are the API routes whose answer is a person's own, so that they
+// take a signed-in browser and no token.
+var fromBrowser = map[string]bool{
+	"POST /api/v1/approvals/{id}/note":                  true,
+	"POST /api/v1/projects/{id}/lead-handoff/accept":    true,
+	"POST /api/v1/projects/{id}/lead-handoff/authorize": true,
 }
 
 // furnished is an investigation that holds one of everything.
@@ -358,6 +361,8 @@ func (f *furnished) probes() map[string][]probe {
 		"POST /api/v1/projects/{id}/invitations/{inv}/link": {{"/api/v1/projects/proj/invitations/" + f.invitation + "/link", model.LinkInvitationInput{Actor: "alice"}}},
 		"DELETE /api/v1/projects/{id}/invitations/{inv}":    {{"/api/v1/projects/proj/invitations/" + f.invitation, nil}},
 		"POST /api/v1/projects/{id}/lead-handoff":           {{"/api/v1/projects/proj/lead-handoff", model.RequestLeadHandoffInput{To: "dag"}}},
+		"POST /api/v1/projects/{id}/lead-handoff/accept":    {{"/api/v1/projects/proj/lead-handoff/accept", nil}},
+		"POST /api/v1/projects/{id}/lead-handoff/authorize": {{"/api/v1/projects/proj/lead-handoff/authorize", nil}},
 		"DELETE /api/v1/projects/{id}/lead-handoff":         {{"/api/v1/projects/proj/lead-handoff", nil}},
 
 		// The cockpit's pages: forms, and the page script's JSON.
@@ -382,6 +387,9 @@ func (f *furnished) probes() map[string][]probe {
 func (f *furnished) try(route string, p probe) *httptest.ResponseRecorder {
 	f.t.Helper()
 	method, _, _ := strings.Cut(route, " ")
+	if fromBrowser[route] {
+		return f.click(method, p.path, p.body)
+	}
 	if strings.HasPrefix(p.path, "/api/") {
 		who := f.alice
 		if strings.HasSuffix(route, "/decide") && strings.Contains(route, "approvals") {
@@ -392,11 +400,29 @@ func (f *furnished) try(route string, p probe) *httptest.ResponseRecorder {
 	if form, ok := p.body.(url.Values); ok {
 		return doForm(f.t, f.h, p.path, form, map[string]string{"Sec-Fetch-Site": "same-origin", "Cookie": "wl_session=" + f.session})
 	}
-	raw, err := json.Marshal(p.body)
+	return jsonPost(f.t, f.h, p.path, f.session, f.json(p.body))
+}
+
+func (f *furnished) json(body any) string {
+	f.t.Helper()
+	raw, err := json.Marshal(body)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return jsonPost(f.t, f.h, p.path, f.session, string(raw))
+	return string(raw)
+}
+
+// click sends an API request the way the web app does, from mia's browser.
+func (f *furnished) click(method, path string, body any) *httptest.ResponseRecorder {
+	f.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(f.json(body)))
+	for k, v := range map[string]string{"Content-Type": "application/json", "X-Requested-With": "lode-web",
+		"Sec-Fetch-Site": "same-origin", "Cookie": "wl_session=" + f.session} {
+		req.Header.Set(k, v)
+	}
+	rr := httptest.NewRecorder()
+	f.h.ServeHTTP(rr, req)
+	return rr
 }
 
 func TestClosedProjectRefusesEveryWrite(t *testing.T) {
@@ -454,8 +480,11 @@ func TestOpenTasksEndAfterTheClose(t *testing.T) {
 		return doReq(t, v.h, method, "/api/v1/tasks/"+path, v.alice, body)
 	}
 	finish, drop, merge, held := v.task("Call the waterworks"), v.task("Draw the map"), v.task("Fix the chart"), v.task("Read the permit")
-	started := v.task("Write to the mayor")
-	for _, id := range []string{finish, merge, held} {
+	started, landed := v.task("Write to the mayor"), v.task("Fix the map")
+	if rr := v.do("POST", "/repos", v.alice, model.AddRepoInput{Repo: "acme/water"}); rr.Code != http.StatusCreated {
+		t.Fatalf("add a repo = %d: %s", rr.Code, rr.Body)
+	}
+	for _, id := range []string{finish, merge, held, landed} {
 		if rr := try("POST", id+"/claim", model.ClaimInput{Worktree: "host:/" + id}); rr.Code != http.StatusOK {
 			t.Fatalf("claim %s = %d: %s", id, rr.Code, rr.Body)
 		}
@@ -481,7 +510,11 @@ func TestOpenTasksEndAfterTheClose(t *testing.T) {
 			t.Errorf("%s = %d: %s", act.name, rr.Code, rr.Body)
 		}
 	}
-	for _, id := range []string{finish, drop, merge, held, started} {
+	if rr := doReq(t, v.h, "POST", "/api/v1/merges", v.alice,
+		model.MergeReportRequest{Repo: "acme/water", SHA: commit(1), Tasks: []string{landed}}); rr.Code != http.StatusOK {
+		t.Errorf("report a merge = %d: %s", rr.Code, rr.Body)
+	}
+	for _, id := range []string{finish, drop, merge, held, started, landed} {
 		for _, path := range []string{"/abandon", "/complete", "/reopen", "/claim"} {
 			rr := try("POST", id+path, map[string]any{"worktree": "host:/again"})
 			if path == "/complete" || path == "/abandon" {
