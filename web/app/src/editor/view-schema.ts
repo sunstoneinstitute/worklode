@@ -86,5 +86,5 @@ export const viewOptions = {
   trailingBlock: false,
   // A link on a page opens in place, unlike one being edited
   links: { HTMLAttributes: { target: null, rel: "nofollow" } },
-  domAttributes: { editor: { "aria-label": "Body", role: "document" } },
+  domAttributes: { editor: { "aria-label": "Body", role: "document", tabindex: "-1" } },
 }

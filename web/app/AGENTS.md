@@ -226,6 +226,11 @@ address. `diagrams.ts` draws mermaid blocks. `useBodyComments`
 (`src/editor/use-body-comments.tsx`) gives a body its highlighted threads and
 its comment panel. `src/pages/Rule.tsx` uses all of it.
 
+A body that takes comments is a Tab stop with a frame, and `BodyKeys.tsx` gives
+it a caret: the arrow keys move it, Shift selects, Enter goes to the comment
+form. Bodies inside an element with `ONE_STOP` share one stop, and the caret goes
+from each to the next. Any other `BodyView` is no stop: only its links are.
+
 A document's page reads one answer, `GET /api/v1/docs/page` (`DocPage` in
 `internal/model/docpage.go`): the text cut at its headings, each section with
 its rule, its amendments and what is still a draft, and who may accept it.
