@@ -24,6 +24,7 @@ type spelling struct {
 	letter bool // whitespace stands outside delimiters, and a letter that keeps one from opening or closing is a numeric entity
 	under  bool // italic is _x_, which never joins with the ** of bold
 	url    bool // a URL in plain text starts with a numeric entity, so it cannot take in what follows it
+	auto   bool // a URL in plain text is written as a link, which ends where it does
 	colon  bool // a colon that opens a line is a numeric entity: no callout fence or definition
 	split  bool // a style that ends before one that opens after it is closed first and opened again, so none cross
 	brace  bool // braces are numeric entities: no heading attributes
@@ -61,7 +62,55 @@ func spellings(runs []model.InlineContent, l line, attrs bool) []spelling {
 			out = append(out, s)
 		}
 	}
+	n = len(out)
 	more(strings.ContainsAny(t, "@") || strings.Contains(t, "://") || strings.Contains(t, "www."), func(s *spelling) { s.url = true })
+	if strings.Contains(t, "://") || strings.Contains(t, "www.") {
+		for _, s := range out[:n:n] {
+			s.auto, s.around = true, true
+			out = append(out, s)
+		}
+	}
+	if len(t) > longText {
+		// Each spelling is a parse, so a long text gets the plainest ones, then
+		// those that spell out all they can.
+		last := out[len(out)-1]
+		kept := out[:4:4]
+		for _, s := range out[4:] {
+			if s.letter && s.colon == last.colon && s.brace == last.brace {
+				kept = append(kept, s)
+			}
+		}
+		return kept
+	}
+	return out
+}
+
+// longText is how long a text is to get few spellings.
+const longText = 4 << 10
+
+// linkURLs makes each URL in runs that goldmark would take for a link one, up
+// to the last character that belongs to it.
+func linkURLs(runs []model.InlineContent) []model.InlineContent {
+	var out []model.InlineContent
+	for _, r := range runs {
+		from := 0
+		if r.Type == "text" && !r.Styles["code"] {
+			for _, m := range urlText.FindAllStringSubmatchIndex(r.Text, -1) {
+				url, _, _ := strings.Cut(r.Text[m[2]:m[3]], ">")
+				url = strings.TrimRight(url, `?!.,:*_~)]}'"`)
+				before, text, link := r, r, model.InlineContent{Type: "link", Href: url}
+				before.Text, text.Text = r.Text[from:m[2]], url
+				if strings.HasPrefix(url, "www.") {
+					link.Href = "http://" + url
+				}
+				link.Content = []model.InlineContent{text}
+				out = append(out, before, link)
+				from = m[2] + len(url)
+			}
+		}
+		r.Text = r.Text[from:]
+		out = append(out, r)
+	}
 	return out
 }
 
@@ -116,6 +165,9 @@ const (
 // cell an unescaped pipe is escaped: the table parser drops the backslash
 // inside a code span.
 func writeInline(runs []model.InlineContent, s spelling, l line) string {
+	if s.auto && !l.link {
+		runs = linkURLs(runs)
+	}
 	runs = mergeText(runs)
 	var ps []piece
 	var open []string
@@ -139,11 +191,20 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 			open = open[:len(open)-1]
 		}
 	}
-	length := func(runs []model.InlineContent, style string) int {
-		if s.split && style == "strike" && len(runs) > 0 && shared(runs[0])[style] {
+	lasts := map[string][]int{"code": make([]int, len(runs)+1)}
+	for _, style := range styleOrder {
+		lasts[style] = make([]int, len(runs)+1)
+		for i, r := range slices.Backward(runs) {
+			if shared(r)[style] {
+				lasts[style][i] = lasts[style][i+1] + 1
+			}
+		}
+	}
+	length := func(i int, style string) int { // how many runs from i have it
+		if s.split && style == "strike" && lasts[style][i] > 0 {
 			return math.MaxInt // outside the others: it shows on the spaces they lose
 		}
-		return lasts(runs, style)
+		return lasts[style][i]
 	}
 	last := func() byte { // the last byte written
 		for i := len(ps) - 1; i >= 0; i-- {
@@ -183,12 +244,12 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 			longest := 0
 			for style := range styles {
 				if style != "code" && !slices.Contains(open, style) {
-					longest = max(longest, length(runs[i:], style))
+					longest = max(longest, length(i, style))
 				}
 			}
 			stay := maps.Clone(styles)
 			for _, style := range open {
-				if length(runs[i:], style) < longest {
+				if length(i, style) < longest {
 					delete(stay, style)
 				}
 			}
@@ -201,7 +262,7 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 				add = append(add, s)
 			}
 		}
-		slices.SortStableFunc(add, func(x, y string) int { return length(runs[i:], y) - length(runs[i:], x) })
+		slices.SortStableFunc(add, func(x, y string) int { return length(i, y) - length(i, x) })
 		for _, style := range add {
 			delim(style, opens)
 			open = append(open, style)
@@ -235,7 +296,7 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 			text = asEntities(text, ends)
 		}
 		if s.brace {
-			text = asEntities(text, regexp.MustCompile(`\{`).FindAllStringIndex(text, -1))
+			text = asEntities(text, brace.FindAllStringIndex(text, -1))
 		}
 		if s.colon && !l.cell {
 			ends := colonLine.FindAllStringIndex(text, -1)
@@ -308,7 +369,7 @@ func hop(ps []piece) {
 				j++
 			}
 			ps[j-1].text += p.text[len(t):]
-			p.text = t
+			p.text = notEscaped(t) // the space kept a backslash from escaping
 		}
 	}
 	for i := len(ps) - 1; i >= 0; i-- {
@@ -407,6 +468,8 @@ func letterOf(ps []piece, i int, r rune) int {
 
 func isPunct(r rune) bool { return util.IsPunctRune(r) }
 func isSpace(r rune) bool { return util.IsSpaceRune(r) }
+
+var brace = regexp.MustCompile(`\{`)
 
 // numeric is r as the writer's own numeric entity. Its leading zero sets it
 // apart from an entity in a person's text, which stays as it is written.

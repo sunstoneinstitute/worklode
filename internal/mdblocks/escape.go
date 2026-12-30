@@ -88,7 +88,6 @@ func (w *writer) writeCell(runs []model.InlineContent) string {
 
 // pick writes runs in the first spelling that reads back as them.
 func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]model.InlineContent, bool)) string {
-	keptPlain := splitURL(runs)
 	runs = tidy(runs)
 	want := glyphs(runs)
 	must := l.item && checkbox.MatchString(plainLines(runs))
@@ -106,27 +105,12 @@ func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]m
 			continue
 		}
 		tried[text] = true
-		if got, ok := read(text); ok && likeText(want, glyphs(got)) && (links(got) <= links(runs) || !keptPlain && w.settled(text, got, l)) {
+		if got, ok := read(text); ok && likeText(want, glyphs(got)) && (links(got) <= links(runs) || !w.exact && w.settled(text, got, l)) {
 			return text
 		}
 	}
 	return fallback
 }
-
-// splitURL reports whether a URL's first letter is a run of its own: that is how
-// parse gives back a URL that an entity keeps from being a link.
-func splitURL(runs []model.InlineContent) bool {
-	for i, r := range runs[:max(len(runs)-1, 0)] {
-		next := runs[i+1]
-		if r.Type == "text" && len(r.Text) == 1 && next.Type == "text" && sameStyles(r.Styles, next.Styles) && urlTail.MatchString(r.Text+next.Text) {
-			return true
-		}
-	}
-	return false
-}
-
-// urlTail matches what goldmark's linkify extension takes for a URL.
-var urlTail = regexp.MustCompile(`\A(?:https?://|ftp://|www\.)`)
 
 var (
 	checkbox   = regexp.MustCompile(`\A\[[ xX]\]`)             // it is one in any block of a list item
@@ -195,7 +179,7 @@ func (w *writer) settled(text string, got []model.InlineContent, l line) bool {
 	if l.cell {
 		b = model.EditorBlock{Type: "table", TableContent: &model.TableContent{Rows: []model.TableRow{{Cells: []model.TableCell{{Content: got}}}}}}
 	}
-	md := &writer{attrs: w.attrs, labels: w.labels}
+	md := &writer{attrs: w.attrs, exact: true, labels: w.labels}
 	md.writeBlock(b, "", 1, where{})
 	if l.cell {
 		text = "| " + text + " |\n|---|"

@@ -251,16 +251,16 @@ func textOf(gs []glyph) string {
 
 // hrefShown is a link target with the characters that no URL holds as they are
 // in their percent-encoded form, which every reader takes for the same target.
-func hrefShown(u string) string {
-	return strings.NewReplacer("<", "%3C", ">", "%3E", "|", "%7C", `\`, "%5C", "\n", "%0A", "\r", "%0D", "\t", "%09").Replace(u)
-}
+func hrefShown(u string) string { return hrefChars.Replace(u) }
+
+var hrefChars = strings.NewReplacer("<", "%3C", ">", "%3E", "|", "%7C", `\`, "%5C", "\n", "%0A", "\r", "%0D", "\t", "%09")
 
 var entity = regexp.MustCompile(`\A&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]*);`)
 
 var emojis = definition.Github()
 
 // urlText matches a URL as goldmark's linkify extension does.
-var urlText = regexp.MustCompile(`(?:^|[\s*_~(])(?:(?:https?|ftp)://|www\.)[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-z]+(?::\d+)?(?:[/#?][-a-zA-Z0-9@:%_+.~#$!?&/=();,'">^{}\[\]` + "`" + `]*)?`)
+var urlText = regexp.MustCompile(`(?:^|[\s*_~(])((?:(?:https?|ftp)://|www\.)[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-z]+(?::\d+)?(?:[/#?][-a-zA-Z0-9@:%_+.~#$!?&/=();,'">^{}\[\]` + "`" + `]*)?)`)
 
 // readEmoji is t with its emoji shortcodes as emoji.
 func readEmoji(t string, link bool) string { return readMarks(t, false, link) }
@@ -371,6 +371,12 @@ func settle(gs []glyph) []glyph {
 			gs[k].href, gs[k].link, gs[k].self = "", 0, false
 		}
 	}
+	link := func(i int) int { // a URL that is a link to itself is as good as none
+		if gs[i].self {
+			return 0
+		}
+		return gs[i].link
+	}
 	space := func(g glyph) bool { return !g.code && unicode.IsSpace(g.r) }
 	for i, j := 0, 0; i < len(gs); i = j {
 		j = i + 1
@@ -378,10 +384,10 @@ func settle(gs []glyph) []glyph {
 			continue
 		}
 		strike := gs[i].strike
-		for ; j < len(gs) && space(gs[j]) && gs[j].link == gs[i].link; j++ {
+		for ; j < len(gs) && space(gs[j]) && link(j) == link(i); j++ {
 			strike = strike && gs[j].strike
 		}
-		strike = strike && i > 0 && j < len(gs) && gs[i-1].link == gs[i].link && gs[j].link == gs[i].link && gs[i-1].strike && gs[j].strike
+		strike = strike && i > 0 && j < len(gs) && link(i-1) == link(i) && link(j) == link(i) && gs[i-1].strike && gs[j].strike
 		for k := i; k < j; k++ {
 			gs[k].bold, gs[k].italic, gs[k].strike = false, false, strike && gs[k].r != '\n'
 		}

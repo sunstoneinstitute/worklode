@@ -42,6 +42,7 @@ func Write(blocks []model.EditorBlock) ([]byte, error) {
 type writer struct {
 	strings.Builder
 	attrs  bool              // the body's headings have attributes (Subject)
+	exact  bool              // a URL that is not a link stays plain text
 	labels map[string]string // the link and footnote definitions in its source blocks, by label
 }
 
@@ -171,7 +172,7 @@ func (w *writer) endsEmpty(b model.EditorBlock) bool {
 	if kids := w.visible(b.Children); len(kids) > 0 {
 		return w.endsEmpty(kids[len(kids)-1])
 	}
-	return b.Type != "checkListItem" && strings.TrimSpace(w.writeText(b.Content, line{lead: "- "})) == ""
+	return b.Type != "checkListItem" && strings.Trim(w.writeText(b.Content, line{lead: "- "}), " \t") == ""
 }
 
 func indentedCode(b model.EditorBlock) bool {
@@ -225,7 +226,7 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, in w
 		w.WriteString(breaks(strings.TrimRight(marker+text, " "), indent+strings.Repeat(" ", len(marker))))
 		if len(w.visible(b.Children)) > 0 {
 			child := indent + strings.Repeat(" ", len(marker))
-			kids := &writer{attrs: w.attrs, labels: w.labels}
+			kids := &writer{attrs: w.attrs, exact: w.exact, labels: w.labels}
 			kids.writeBlocks(b.Children, child, where{item: true, callout: in.callout, under: len(b.Content) > 0 || b.Type == "checkListItem"})
 			switch {
 			case text != "" && notUnderText.MatchString(kids.String()):
@@ -388,18 +389,6 @@ func shared(r model.InlineContent) map[string]bool {
 	return styles
 }
 
-// lasts counts the leading runs carrying style s.
-func lasts(runs []model.InlineContent, s string) int {
-	n := 0
-	for _, r := range runs {
-		if !shared(r)[s] {
-			break
-		}
-		n++
-	}
-	return n
-}
-
 // writeLink writes l in a line where the styles in open are open.
 func writeLink(r model.InlineContent, open []string, s spelling, l line) string {
 	content := slices.Clone(r.Content)
@@ -426,7 +415,7 @@ func writeLink(r model.InlineContent, open []string, s spelling, l line) string 
 // dest is u as a link's destination. A character that would end it, or end a
 // table cell, is percent-encoded, which names the same target.
 func dest(u string, cell bool) string {
-	u = strings.NewReplacer("<", "%3C", ">", "%3E", "\n", "%0A", "\r", "%0D").Replace(u)
+	u = destChars.Replace(u)
 	if n := len(u) - len(strings.TrimRight(u, `\`)); n%2 == 1 {
 		u = u[:len(u)-1] + "%5C" // it would escape the bracket
 	}
@@ -460,3 +449,6 @@ func longestRun(s string, c byte) int {
 	}
 	return best
 }
+
+// destChars are what a destination between <> cannot hold.
+var destChars = strings.NewReplacer("<", "%3C", ">", "%3E", "\n", "%0A", "\r", "%0D")
