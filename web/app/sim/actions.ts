@@ -453,6 +453,8 @@ export const ACTIONS: Record<string, (c: Context) => Step> = {
     c.say(`compose ${steps.at(-1)}`)
     yield* adds(c, steps.at(-1)!, [{ compose: steps }])
     yield* write(c, plain(c.r))
+    // The editor lets an input method settle before it reads what was typed
+    await new Promise((resolve) => setTimeout(resolve, 60))
   },
   async *"paste HTML"(c) {
     yield* caret(c, spot(c))

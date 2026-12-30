@@ -36,7 +36,12 @@ export async function mount(place: HTMLElement, anchors = true): Promise<Harness
       const [mounted, setMounted] = useState<BodyEditorInstance | null>(null)
       return (
         <main className="flex flex-col gap-6 p-5">
-          <div className="h-8">{toolbar && <BodyToolbar editor={mounted} disabled={false} />}</div>
+          <div className="flex h-8 gap-2">
+            <button id="save" type="button">
+              Save
+            </button>
+            {toolbar && <BodyToolbar editor={mounted} disabled={false} />}
+          </div>
           <BodyEditor
             blocks={NO_BLOCKS}
             anchors={anchors}

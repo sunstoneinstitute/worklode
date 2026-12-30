@@ -8,7 +8,7 @@ import { endWithUs } from "./build.mjs"
 // Playwright's API waits for every event in turn; here a batch of input goes
 // out at once, and the page is asked for the next one when it has taken it.
 
-const CODES = { Enter: 13, Tab: 9, Backspace: 8, Delete: 46, Escape: 27, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, " ": 32 }
+const CODES = { Enter: 13, Tab: 9, Backspace: 8, Delete: 46, Escape: 27, Control: 17, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, " ": 32 }
 const TEXT = { Enter: "\r", Tab: "\t" }
 
 function keyEvents(key, mods = 0) {

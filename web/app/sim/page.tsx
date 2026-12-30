@@ -149,7 +149,13 @@ async function* session(spec: Spec, settings: Settings): AsyncGenerator<Input[],
     return result
   }
   const remount = r.chance(settings.remount)
-  const finish = async () => {
+  const finish = async function* (): AsyncGenerator<Input[], void, void> {
+    // The two ways to save: Ctrl+S, or the page's button, which takes the focus
+    if (overlay()) yield [{ key: "Escape" }]
+    const button = document.getElementById("save")!
+    const { left, top, width, height } = button.getBoundingClientRect()
+    if (r.chance(0.5) || top < 0) yield [{ key: "Control" }]
+    else yield [{ click: [left + width / 2, top + height / 2] }]
     const outcome = await check(harness, api, picked.subject)
     result.refused = outcome.refused
     result.markdown = outcome.md
@@ -190,11 +196,11 @@ async function* session(spec: Spec, settings: Settings): AsyncGenerator<Input[],
       result.said.push(said)
     }
     if (spec.every && i < count - 1) {
-      await finish()
+      yield* finish()
       if (result.problems.length || result.refused) return result
     }
   }
-  await finish()
+  yield* finish()
   return result
 }
 
