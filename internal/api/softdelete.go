@@ -10,9 +10,12 @@
 package api
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -85,13 +88,14 @@ func (s *server) deleteTask(w http.ResponseWriter, r *http.Request) {
 // type.
 func (s *server) undeleteTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-
-	// The write itself lives in deleted.go, shared with the cockpit's Restore
-	// button, so the two surfaces differ only in the event source.
-	err := s.recordUndeleteTask(r.Context(), "cli", id, actorIDFrom(r))
+	err := s.recordEvent(r.Context(), writeSource(r), "task.undeleted",
+		map[string]string{"task": id, "actor": actorIDFrom(r)},
+		func(tx *sql.Tx, eventID int64) error {
+			return store.UndeleteTask(tx, s.st.Now(), id, eventID)
+		})
 	s.observeDelete(entityTask, opUndelete, deleteOutcome(err))
 	if err != nil {
-		s.mapStoreErr(w, err)
+		s.undeleteErr(w, id, err)
 		return
 	}
 	s.writeTask(w, r, id)
@@ -143,16 +147,54 @@ func (s *server) undeleteDoc(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Shared with the cockpit's Restore button (deleted.go), which is why the
-	// error comes back rather than being written here: this handler owes a
-	// JSON body and that one owes an HTML page.
-	err := s.recordUndeleteDoc(r.Context(), docSource, id, actorIDFrom(r))
+	err := s.recordUndeleteDoc(r.Context(), writeSource(r), id, actorIDFrom(r))
 	s.observeDelete(entityDoc, opUndelete, deleteOutcome(err))
 	if err != nil {
-		s.mapStoreErr(w, err)
+		ref := "document " + strconv.FormatInt(id, 10)
+		if d, getErr := s.st.GetDoc(r.Context(), id); getErr == nil && d.Number != 0 {
+			ref = s.withProjectKey(r.Context(), *d).Ref
+		}
+		s.undeleteErr(w, ref, err)
 		return
 	}
 	s.writeDoc(w, r, id)
+}
+
+// recordUndeleteDoc clears a document's tombstone through the event log. It
+// calls RecordDocEvent directly because recordDocEvent writes its own error
+// response, and undeleteErr's names the document.
+func (s *server) recordUndeleteDoc(ctx context.Context, source string, id int64, actorID string) error {
+	extID, err := randomExternalID()
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(map[string]any{"doc": id, "actor": actorID, "request": nil})
+	if err != nil {
+		return err
+	}
+	_, _, err = s.st.RecordDocEvent(ctx, "undelete", source, extID, "doc.undeleted", payload,
+		func(tx *sql.Tx, eventID int64) error {
+			return store.UndeleteDoc(tx, s.st.Now(), id, eventID)
+		})
+	return err
+}
+
+// undeleteErr answers a refused undelete with the reason the Deleted page
+// shows, under the status mapStoreErr would give.
+func (s *server) undeleteErr(w http.ResponseWriter, ref string, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "There is no "+ref+" to restore.")
+	case errors.Is(err, store.ErrNotDeleted):
+		writeErr(w, http.StatusUnprocessableEntity, ref+" is not deleted. It may already have been restored.")
+	case errors.Is(err, store.ErrDocExists):
+		writeErr(w, http.StatusConflict, ref+" cannot be restored: another document has taken its number or its slug.")
+	case errors.Is(err, store.ErrInvalidInput):
+		writeErr(w, http.StatusUnprocessableEntity,
+			strings.TrimSuffix(err.Error(), ": "+store.ErrInvalidInput.Error()))
+	default:
+		s.mapStoreErr(w, err)
+	}
 }
 
 // writeDoc reads a document back after its tombstone changed and answers with
