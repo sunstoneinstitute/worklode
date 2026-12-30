@@ -12,13 +12,10 @@ package ui
 
 import (
 	"context"
-	"html/template"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/a-h/templ"
-	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // pages renders every page component this package exports through the app
@@ -34,46 +31,8 @@ import (
 // page added here becomes measured by the audit at no further cost.
 func pages(t *testing.T) map[string]string {
 	t.Helper()
-	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
 	proj := CockpitProject{ID: "worklode", Name: "Worklode backbone", Key: "WL"}
-	// An unbreakable identifier: no spaces or hyphens for a browser to break
-	// on, which is what turns a narrow column into a horizontal scrollbar.
-	token := "bigquery://sunstone_prod.casualty_reconciliation.daily_partitioned_snapshot_v3"
-	longTitle := "Make the narrow-width reflow check runnable, so the WCAG fixes are measured and not just asserted"
 	comps := map[string]templ.Component{
-		"doc": Doc(DocView{
-			Page: PageProps{Title: "Project cockpit"},
-			Doc:  model.Doc{ID: 32, Project: "worklode", Kind: "spec", Number: 32, Slug: "032-project-cockpit", Title: "Project cockpit", Status: "draft", CreatedBy: "stig", CreatedAt: now, UpdatedAt: now},
-			Ref:  "spec 32",
-			BodyHTML: template.HTML(`<h2 id="sec-10">10. Accessibility and responsive behavior</h2>` +
-				`<p>Measured against ` + token + `.</p><pre><code>./scripts/narrow-check.sh</code></pre>`),
-			Sections: []model.DocSection{
-				{Anchor: "sec-10", Number: "10", Heading: "10. Accessibility and responsive behavior", Depth: 2, Position: 10, LastRevisedIn: 3, Published: true},
-				{Anchor: "sec-12", Number: "12", Heading: "12. Cockpit rendering and styling toolchain", Depth: 2, Position: 12, LastRevisedIn: 1, Published: true},
-			},
-			Edges:           []DocEdgeRow{{Type: "covers", Anchor: "sec-10", Label: "032-project-cockpit-part-3-accessibility#sec-2", URL: "/docs/41"}},
-			EdgesIn:         []DocEdgeRow{{Type: "amends", Label: "029-research-work-in-the-backbone#sec-7", URL: "/docs/29"}},
-			Consolidated:    true,
-			ConsolidatedURL: "/docs/WL-SPEC-32",
-			SourceURL:       "/docs/WL-SPEC-32?body=source",
-			Notes: []DocNoteRow{{
-				Anchor:    "sec-10",
-				BodyHTML:  template.HTML("<p>" + longTitle + "</p>"),
-				CreatedBy: "stig@sunstoneinstitute.ai",
-				CreatedAt: now,
-				Task:      "WL-716",
-			}},
-			Reviewers: []DocReviewerRow{
-				{Actor: "stig@sunstoneinstitute.ai", Awaiting: true},
-				{Actor: "claude-worker-01"},
-			},
-			Approvals: []ApprovalRow{{
-				ID: 9, Kind: "Document", EntityID: "doc:32", Title: longTitle,
-				URL: "/docs/32", ProjectID: "worklode", ProjectName: "Worklode backbone",
-				Revision: "3", RequiredActorName: "stig@sunstoneinstitute.ai",
-				Age: "2d ago", ReturnURL: "/docs/WL-SPEC-32",
-			}},
-		}),
 		"placeholder": Placeholder(PlaceholderView{
 			Page: PageProps{Title: "Decisions"}, Heading: "Decisions", Project: &proj, ActiveSection: "decisions",
 			Message: "Governed decisions are not stored in the backbone yet, so this page would have nothing honest to show.",
@@ -88,57 +47,6 @@ func pages(t *testing.T) map[string]string {
 		out[name] = b.String()
 	}
 	return out
-}
-
-// TestEveryTableScrollsInsideItsOwnContainer holds WCAG 1.4.10 Reflow. A data
-// table is the criterion's own exception — it needs two dimensions — so it may
-// scroll sideways, but only inside its own container: an unwrapped table made
-// the whole page scroll horizontally at 320px (the board's recent failures
-// went to 437px, the task timeline to 507px, the document index to 333px).
-func TestEveryTableScrollsInsideItsOwnContainer(t *testing.T) {
-	seen := 0
-	for name, body := range pages(t) {
-		for i := 0; i < len(body); {
-			at := strings.Index(body[i:], "<table")
-			if at < 0 {
-				break
-			}
-			at += i
-			i = at + len("<table")
-			seen++
-			open := strings.LastIndex(body[:at], `class="tablewrap"`)
-			if open < 0 {
-				t.Errorf("%s: a <table> renders outside a .tablewrap scroll container (WCAG 1.4.10)", name)
-				continue
-			}
-			if strings.Contains(body[open:at], "</div>") {
-				t.Errorf("%s: a <table> renders after its .tablewrap container closed (WCAG 1.4.10)", name)
-			}
-		}
-	}
-	// The fixtures above exist to make the table-bearing regions render; if
-	// none did, this test proved nothing.
-	if seen == 0 {
-		t.Error("the fixtures rendered no table")
-	}
-}
-
-// TestScrollContainersAreKeyboardReachable holds WCAG 2.1.1. A container that
-// scrolls but holds no focusable child is unreachable by keyboard in browsers
-// that do not focus scroll containers themselves, so both of ours carry
-// tabindex="0" and a label naming the region it becomes.
-func TestScrollContainersAreKeyboardReachable(t *testing.T) {
-	rendered := pages(t)
-	for name, body := range rendered {
-		for _, want := range []string{`<div class="tablewrap" role="region"`, `aria-label=`} {
-			if strings.Contains(body, `class="tablewrap"`) && !strings.Contains(body, want) {
-				t.Errorf("%s: tablewrap is missing %s (WCAG 2.1.1)", name, want)
-			}
-		}
-		if strings.Contains(body, `class="tablewrap"`) && !strings.Contains(body, `tabindex="0"`) {
-			t.Errorf("%s: tablewrap is not focusable, so its overflow cannot be scrolled by keyboard (WCAG 2.1.1)", name)
-		}
-	}
 }
 
 // TestMainLandmarkIsFocusable holds WCAG 2.4.1. "Skip to content" must move

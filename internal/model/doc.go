@@ -112,6 +112,9 @@ type DocSection struct {
 	// Rule is the ref of the rule arranged at the anchor ("WL-REQ-12"), ""
 	// for a spec heading or nothing arranged.
 	Rule string `json:"rule,omitempty"`
+	// RuleStatus is the state of the rule version the section shows: a newer
+	// draft (Pending) leaves it "accepted".
+	RuleStatus string `json:"rule_status,omitempty"`
 	// Pending is the rule's newer draft version the section does not show
 	// yet, 0 when there is none (WL-REQ-1298).
 	Pending int `json:"pending,omitempty"`
