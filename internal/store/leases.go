@@ -412,7 +412,7 @@ func releaseLeaseTx(tx *sql.Tx, now time.Time, taskID, actorID string, eventID i
 	} else if held {
 		return fmt.Errorf("an unattended run holds task %s and releases it itself: %w", taskID, ErrForbidden)
 	}
-	return closeLease(tx, now, l.ID, taskID, eventID)
+	return closeLease(tx, now, l.ID, taskID, true, eventID)
 }
 
 // RebindLeaseWorktree moves the active lease on taskID held by actorID to a
@@ -481,16 +481,16 @@ func (s *Store) RebindLeaseWorktree(ctx context.Context, taskID, actorID, worktr
 // closeLease sets released_at on the lease and, when the task is still
 // in_progress, transitions it back to ready. Shared by Release and
 // ExpireLeases. A lease that somebody else has closed meanwhile is
-// ErrNotFound.
+// ErrNotFound. byHolder is whether its holder ends it.
 //
 // Whoever changes a lease locks the task, then the lease, then its sessions
 // and tokens. Two changes in different orders could each wait for the other.
-func closeLease(tx *sql.Tx, now time.Time, leaseID int64, taskID string, eventID int64) error {
+func closeLease(tx *sql.Tx, now time.Time, leaseID int64, taskID string, byHolder bool, eventID int64) error {
 	var state string
 	if err := tx.QueryRow(`SELECT state FROM tasks WHERE id = $1 FOR UPDATE`, taskID).Scan(&state); err != nil {
 		return fmt.Errorf("lock task %s: %w", taskID, err)
 	}
-	if err := endLease(tx, now, `id = $2`, leaseID); errors.Is(err, sql.ErrNoRows) {
+	if err := endLease(tx, now, byHolder, `id = $3`, leaseID); errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("lease %d on task %s has ended: %w", leaseID, taskID, ErrNotFound)
 	} else if err != nil {
 		return fmt.Errorf("close lease %d: %w", leaseID, err)
@@ -511,9 +511,10 @@ func closeLease(tx *sql.Tx, now time.Time, leaseID int64, taskID string, eventID
 // a no-op. Unlike closeLease it never touches task state — callers (done,
 // abandon) set the task's state themselves in the same transaction, before
 // this, which also locks the task first (see closeLease). Delivery
-// is not a caller: a merge or deploy leaves the lease alone.
+// is not a caller: a merge or deploy leaves the lease alone. Its holder may not
+// know, so the lease does not count as released by them.
 func CloseActiveLease(tx *sql.Tx, now time.Time, taskID string) error {
-	if err := endLease(tx, now, `task_id = $2`, taskID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := endLease(tx, now, false, `task_id = $3`, taskID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("close active lease on %s: %w", taskID, err)
 	}
 	// done/abandon end the lease here, so the task's scoped tokens end too
@@ -524,10 +525,11 @@ func CloseActiveLease(tx *sql.Tx, now time.Time, taskID string) error {
 
 // endLease ends the active lease that where selects by arg, and its open agent
 // sessions. It returns sql.ErrNoRows when there is none.
-func endLease(tx *sql.Tx, now time.Time, where string, arg any) error {
+func endLease(tx *sql.Tx, now time.Time, byHolder bool, where string, arg any) error {
 	var id int64
 	if err := tx.QueryRow(
-		`UPDATE leases SET released_at = $1 WHERE released_at IS NULL AND `+where+` RETURNING id`, now.UTC(), arg,
+		`UPDATE leases SET released_at = $1, released_by_holder = $2 WHERE released_at IS NULL AND `+where+` RETURNING id`,
+		now.UTC(), byHolder, arg,
 	).Scan(&id); err != nil {
 		return err
 	}
@@ -621,7 +623,7 @@ func (s *Store) ExpireLeases(ctx context.Context, now time.Time) (int, error) {
 		_, inserted, err := s.RecordEvent(ctx, "system", extID, "lease.expired", payload,
 			func(tx *sql.Tx, eventID int64) error {
 				// A release may have won the race.
-				if err := closeLease(tx, now, e.leaseID, e.taskID, eventID); !errors.Is(err, ErrNotFound) {
+				if err := closeLease(tx, now, e.leaseID, e.taskID, false, eventID); !errors.Is(err, ErrNotFound) {
 					return err
 				}
 				return nil

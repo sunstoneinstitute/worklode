@@ -107,7 +107,8 @@ func (s *Store) RunHoldOf(ctx context.Context, taskID string) (*RunHold, error) 
 const runColumns = `r.id, r.state, r.kinds, r.max_agents, r.budget_micros, r.task_micros, r.expires_at,
 	r.max_restarts, r.max_repairs, r.may_merge, r.authorized_by, r.policy_version, r.created_at,
 	r.ended_at, coalesce(r.end_reason, ''), r.end_note, r.spent_micros, r.reserved_micros,
-	r.overspent_micros, r.runner, r.epoch, r.runner_seen_at,
+	r.overspent_micros, r.unconfirmed_micros, r.runner, r.epoch, r.runner_seen_at,
+	(SELECT count(*) FROM run_attempts ra WHERE ra.run_id = r.id AND ra.ended_at IS NULL),
 	ARRAY(SELECT rp.project_id FROM run_projects rp WHERE rp.run_id = r.id ORDER BY rp.project_id),
 	ARRAY(SELECT rt.task_id FROM run_tasks rt WHERE rt.run_id = r.id ORDER BY rt.task_id)`
 
@@ -119,7 +120,7 @@ func scanRun(row rowScanner) (*model.Run, error) {
 	if err := row.Scan(&r.ID, &r.State, &kinds, &l.MaxAgents, &l.BudgetMicros, &l.TaskMicros, &l.ExpiresAt,
 		&l.MaxRestarts, &l.MaxRepairs, &l.MayMerge, &r.AuthorizedBy, &r.PolicyVersion, &r.CreatedAt,
 		&endedAt, &r.EndReason, &r.EndNote, &r.SpentMicros, &r.ReservedMicros,
-		&r.OverspentMicros, &r.Runner, &r.Epoch, &seenAt, &projects, &tasks); err != nil {
+		&r.OverspentMicros, &r.UnconfirmedMicros, &r.Runner, &r.Epoch, &seenAt, &r.OpenAttempts, &projects, &tasks); err != nil {
 		return nil, err
 	}
 	var err error
@@ -313,6 +314,39 @@ func checkRunLimits(l *model.RunLimits, now time.Time) error {
 	return nil
 }
 
+// oneRepository checks that each of the projects has one repository, and all
+// the same one, because a runner serves one. The refusal says what each has.
+func (s *Store) oneRepository(ctx context.Context, projects []string) error {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT p, coalesce(string_agg(r.repo, ' and ' ORDER BY r.repo), 'none'), count(r.repo) = 1
+		   FROM unnest($1::text[]) p LEFT JOIN project_repos r ON r.project_id = p
+		  GROUP BY p ORDER BY p`, projects)
+	if err != nil {
+		return fmt.Errorf("repositories of the run: %w", err)
+	}
+	type owned struct {
+		project, repos string
+		one            bool
+	}
+	all, err := collectRows(rows, "repositories of the run", func(r rowScanner) (owned, error) {
+		var o owned
+		err := r.Scan(&o.project, &o.repos, &o.one)
+		return o, err
+	})
+	if err != nil {
+		return err
+	}
+	shared, has := true, make([]string, len(all))
+	for i, o := range all {
+		shared = shared && o.one && o.repos == all[0].repos
+		has[i] = o.project + " has " + o.repos
+	}
+	if !shared {
+		return &FieldError{"projects", "a run works in one repository, and " + strings.Join(has, ", ")}
+	}
+	return nil
+}
+
 // StartRun starts an unattended run on the word of actorID, who must be a
 // person: every automatic action in the run rests on their decision
 // (WL-REQ-1343). A project has at most one run that has not ended, so a
@@ -330,6 +364,9 @@ func (s *Store) StartRun(ctx context.Context, actorID string, in model.StartRunI
 	policy := strings.TrimSpace(in.PolicyVersion)
 	if policy == "" {
 		return nil, &FieldError{"policy_version", "the version of the runner's rules is required"}
+	}
+	if err := s.oneRepository(ctx, l.Projects); err != nil {
+		return nil, err
 	}
 
 	fields := runEventProjects(l.Projects)
@@ -425,7 +462,8 @@ func (s *Store) ListRuns(ctx context.Context, p model.RunListParams) ([]model.Ru
 // succeeds when no runner has been seen for runnerSilence, or when the same
 // runner asks again after a restart, and it raises the epoch so the last
 // runner's calls are refused. Any other epoch must be the current one, and
-// renews the lease and the task token of every open attempt. Both work on a
+// renews the lease and the task token of every open attempt. Both record what
+// the runner says its open agents have spent (confirmSpend), and work on a
 // run that has ended, whose open attempts still have to be put away. A run
 // whose time is up is ended first.
 func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInput) (run *model.Run, err error) {
@@ -460,7 +498,7 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 				if err := MergeEventPayload(tx, eventID, map[string]any{"epoch": r.Epoch + 1}); err != nil {
 					return err
 				}
-				return beatRun(tx, now, runID)
+				return beatRun(tx, now, runID, in.Agents)
 			})
 	} else {
 		err = s.Tx(ctx, func(tx *sql.Tx) error {
@@ -471,7 +509,7 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 			if r.Runner != runner {
 				return fmt.Errorf("runner %s drives run %d, not %s: %w", r.Runner, runID, runner, ErrNotRunner)
 			}
-			return beatRun(tx, s.nowFn().UTC(), runID)
+			return beatRun(tx, s.nowFn().UTC(), runID, in.Agents)
 		})
 	}
 	if err != nil {
@@ -482,8 +520,8 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 
 // beatRun notes that the runner is alive, and renews what its open attempts
 // hold: the leases, by id, and the tokens of the agents still running. A lease
-// somebody ended stays ended.
-func beatRun(tx *sql.Tx, now time.Time, runID int64) error {
+// somebody ended stays ended. spends is what those agents have spent.
+func beatRun(tx *sql.Tx, now time.Time, runID int64, spends []model.AgentSpend) error {
 	now = now.Truncate(time.Second)
 	expires := now.Add(DefaultLeaseTTL)
 	for _, q := range []struct {
@@ -505,7 +543,7 @@ func beatRun(tx *sql.Tx, now time.Time, runID int64) error {
 			return fmt.Errorf("%s of run %d: %w", q.what, runID, err)
 		}
 	}
-	return nil
+	return confirmSpend(tx, runID, spends)
 }
 
 // EndRun ends a run. With an epoch the caller is its runner, which says why.

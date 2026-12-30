@@ -3,6 +3,11 @@
 -- through the code can pass them.
 BEGIN;
 
+-- Whether the holder ended the lease itself. False after an expiry, and when
+-- the lease was closed for it: its work may then still be on its machine. NULL
+-- while the lease is open, and for leases that ended before this column.
+ALTER TABLE leases ADD COLUMN released_by_holder boolean;
+
 CREATE TABLE runs (
     id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     state            text NOT NULL DEFAULT 'active'
@@ -31,10 +36,13 @@ CREATE TABLE runs (
     -- What agents reported beyond their reservations. spent_micros cannot
     -- hold it, so it is kept apart, and counts against what is left.
     overspent_micros bigint NOT NULL DEFAULT 0 CHECK (overspent_micros >= 0),
+    -- The part of spent_micros that nobody could confirm (run_agents).
+    unconfirmed_micros bigint NOT NULL DEFAULT 0,
     runner           text NOT NULL DEFAULT '',
     epoch            bigint NOT NULL DEFAULT 0 CHECK (epoch >= 0),
     runner_seen_at   timestamptz,
     CONSTRAINT runs_within_budget CHECK (spent_micros + reserved_micros <= budget_micros),
+    CONSTRAINT runs_unconfirmed_check CHECK (unconfirmed_micros BETWEEN 0 AND spent_micros),
     CONSTRAINT runs_time_check CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours'),
     CONSTRAINT runs_ended_check CHECK ((state = 'ended') = (ended_at IS NOT NULL)
                                    AND (state = 'ended') = (end_reason IS NOT NULL)),
@@ -87,10 +95,12 @@ CREATE TABLE run_attempts (
     budget_micros   bigint NOT NULL CHECK (budget_micros > 0),
     spent_micros    bigint NOT NULL DEFAULT 0 CHECK (spent_micros >= 0),
     reserved_micros bigint NOT NULL DEFAULT 0 CHECK (reserved_micros >= 0),
+    unconfirmed_micros bigint NOT NULL DEFAULT 0,
     started_at      timestamptz NOT NULL,
     updated_at      timestamptz NOT NULL,
     ended_at        timestamptz,
     CONSTRAINT run_attempts_within_budget CHECK (spent_micros + reserved_micros <= budget_micros),
+    CONSTRAINT run_attempts_unconfirmed_check CHECK (unconfirmed_micros BETWEEN 0 AND spent_micros),
     CONSTRAINT run_attempts_parked_check CHECK ((state = 'parked') = (park_reason IS NOT NULL)),
     CONSTRAINT run_attempts_ended_check CHECK ((state IN ('landed', 'parked')) = (ended_at IS NOT NULL)),
     -- An attempt ends only when its last agent is settled.
@@ -115,12 +125,16 @@ CREATE TABLE run_agents (
     reserved_micros bigint NOT NULL CHECK (reserved_micros > 0),
     spent_micros    bigint NOT NULL DEFAULT 0,
     overspent_micros bigint NOT NULL DEFAULT 0 CHECK (overspent_micros >= 0),
+    -- What it has spent for certain. An agent whose final cost is not known
+    -- is charged its whole reservation, and this stays below spent_micros.
+    confirmed_micros bigint NOT NULL DEFAULT 0,
     -- The hash of the launch's task token: a repeat of the request replaces
     -- that token, and ending the launch revokes it.
     token_hash      text NOT NULL,
     started_at      timestamptz NOT NULL,
     ended_at        timestamptz,
     CONSTRAINT run_agents_within_reservation CHECK (spent_micros BETWEEN 0 AND reserved_micros),
+    CONSTRAINT run_agents_confirmed_check CHECK (confirmed_micros BETWEEN 0 AND spent_micros),
     CONSTRAINT run_agents_ended_check CHECK ((outcome IS NULL) = (ended_at IS NULL)),
     CONSTRAINT run_agents_request UNIQUE (attempt_id, request_id)
 );
