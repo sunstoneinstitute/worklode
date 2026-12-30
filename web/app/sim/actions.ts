@@ -140,7 +140,7 @@ async function* clickAt(c: Context, pos: number): Step {
 async function* caret(c: Context, s: Spot, offset = c.r.below(s.node.content.size + 1)): Step {
   yield* clickAt(c, s.start + offset)
   // Hands take longer than the editor to get from the click to the first key
-  await until(() => c.view.state.selection.empty && Math.abs(c.view.state.selection.from - s.start - offset) < 2, 60).catch(() => null)
+  await until(() => c.view.state.selection.empty && Math.abs(c.view.state.selection.from - s.start - offset) < 2, 250).catch(() => null)
   c.say(`click ${s.node.type.name} ${show(s.node.textContent)} at ${offset}`)
 }
 
