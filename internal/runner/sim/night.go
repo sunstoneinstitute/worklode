@@ -138,6 +138,7 @@ func (s *seat) boot() error {
 		Meter:         meterPort{s.machine, s.proc},
 		Now:           n.w.Now,
 		Sleep:         func(context.Context, time.Duration) error { return errors.New("the simulator makes the passes") },
+		Panicked:      func(v any) { panic(v) }, // the process died, or the night is broken
 		PolicyVersion: run.PolicyVersion,
 		Decide:        run.Decide,
 		Remember:      run.Remember,

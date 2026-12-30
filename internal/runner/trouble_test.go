@@ -1,0 +1,407 @@
+package runner_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/run"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
+	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
+)
+
+var errAway = errors.New("connection refused")
+
+// oddRepo is a repository in which some calls go wrong.
+type oddRepo struct {
+	*runnertest.Repo
+	save    func(ctx context.Context, bundle string) error
+	prepare func(ctx context.Context) error
+}
+
+func (r *oddRepo) Save(ctx context.Context, branch, bundle string) (runner.Saved, error) {
+	if r.save != nil {
+		if err := r.save(ctx, bundle); err != nil {
+			return runner.Saved{}, err
+		}
+	}
+	return r.Repo.Save(ctx, branch, bundle)
+}
+
+func (r *oddRepo) Prepare(ctx context.Context, dir, branch string) error {
+	if r.prepare != nil {
+		if err := r.prepare(ctx); err != nil {
+			return err
+		}
+	}
+	return r.Repo.Prepare(ctx, dir, branch)
+}
+
+// oddHub is a GitHub in which some calls go wrong.
+type oddHub struct {
+	*runnertest.Hub
+	pull  func(branch string, pr *run.PullRequest) error
+	rerun func() error
+	main  func() error
+}
+
+func (h *oddHub) PullRequest(ctx context.Context, branch string) (*run.PullRequest, error) {
+	pr, err := h.Hub.PullRequest(ctx, branch)
+	if h.pull != nil && err == nil {
+		err = h.pull(branch, pr)
+	}
+	return pr, err
+}
+
+func (h *oddHub) RerunFailed(ctx context.Context, id int64) error {
+	if h.rerun != nil {
+		if err := h.rerun(); err != nil {
+			return err
+		}
+	}
+	return h.Hub.RerunFailed(ctx, id)
+}
+
+func (h *oddHub) DefaultBranchHead(ctx context.Context) (string, error) {
+	if h.main != nil {
+		if err := h.main(); err != nil {
+			return "", err
+		}
+	}
+	return h.Hub.DefaultBranchHead(ctx)
+}
+
+// halves is an agent whose first half is saved while it works, and whose
+// second half is what the test makes trouble with.
+func halves(runner.Spec) runnertest.Script {
+	return runnertest.Script{
+		Takes: 40 * time.Minute, Spends: 1_000_000, Result: done("Do both halves"),
+		First: func(dir string) {
+			runnertest.Write(dir, "first.txt", "half")
+			runnertest.CommitAll(dir, "First half")
+		},
+		Last: func(dir string) {
+			runnertest.Write(dir, "second.txt", "half")
+			runnertest.CommitAll(dir, "Second half")
+		},
+	}
+}
+
+// TestHalfTheWorkIsNoChange has the last work of an agent refused. What was
+// saved while it worked is half of the task, whatever the agent said.
+func TestHalfTheWorkIsNoChange(t *testing.T) {
+	n := one(t, nil, halves)
+	n.cfg.Repo = &oddRepo{Repo: n.repo, save: func(_ context.Context, bundle string) error {
+		if b, _ := os.ReadFile(bundle); strings.Contains(string(b), "second.txt") {
+			return &runner.RefusedError{What: "take the work over", Err: errors.New("second.txt has 60 MiB")}
+		}
+		return nil
+	}}
+	n.play()
+	a := n.attempt("WL-1")
+	if a.State != model.AttemptParked || len(n.hub.Merges()) != 0 || n.hub.PRs() != 0 {
+		t.Errorf("half of the work was published:\n%s", n.story())
+	}
+	for _, want := range []string{"second.txt has 60 MiB", ".refused.bundle"} {
+		if !strings.Contains(a.Note, want) {
+			t.Errorf("the note does not say %q: %q", want, a.Note)
+		}
+	}
+	if !strings.Contains(a.SavedAt, "worklode/saved/") || !strings.Contains(a.SavedAt, ".refused.bundle") {
+		t.Errorf("the places are %q", a.SavedAt)
+	}
+}
+
+// beside plays passes for a runner that works beside them, until ok.
+func (n *night) beside(ok func() bool) {
+	n.t.Helper()
+	for range 2000 {
+		if ok() {
+			return
+		}
+		if _, _, err := n.pass(); err != nil {
+			n.t.Fatal(err)
+		}
+		_ = n.clock.Sleep(n.t.Context(), n.cfg.Interval)
+		time.Sleep(time.Millisecond) // the jobs run beside the pass
+	}
+	n.t.Fatalf("it never came to that:\n%s", n.story())
+}
+
+// TestStopLetsTheSavingFinish stops a run while an export takes much longer
+// than the pause between two passes.
+func TestStopLetsTheSavingFinish(t *testing.T) {
+	n := one(t, nil, nil)
+	n.cfg.Parallel, n.cfg.Interval = 4, 15*time.Second
+	var began atomic.Int32
+	finish := make(chan struct{})
+	n.cfg.Launcher = &slowLauncher{Launcher: n.boxes, export: func(ctx context.Context) error {
+		began.Add(1)
+		select {
+		case <-finish:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	n.start()
+	n.beside(n.alive)
+	n.server.Stop()
+	n.beside(func() bool { return began.Load() > 0 })
+	end := n.clock.Now().Add(40 * time.Second)
+	n.beside(func() bool { return !n.clock.Now().Before(end) })
+	close(finish)
+	n.beside(func() bool { return n.attempt("WL-1").State == model.AttemptParked })
+	if got := began.Load(); got != 1 {
+		t.Errorf("%d exports began, want 1", got)
+	}
+	if got := n.remote.Files("worklode/saved/" + runnertest.Branch("WL-1")); got["early.txt"] != "early" {
+		t.Errorf("the work is not on GitHub: %v\n%s", got, n.story())
+	}
+	n.r.Close()
+}
+
+// TestStopInterruptsAStart is the other side: what would start an agent does
+// not hold a stop up.
+func TestStopInterruptsAStart(t *testing.T) {
+	n := one(t, nil, nil)
+	n.cfg.Parallel = 4
+	var waits, gone atomic.Bool
+	n.cfg.Repo = &oddRepo{Repo: n.repo, prepare: func(ctx context.Context) error {
+		waits.Store(true)
+		<-ctx.Done()
+		gone.Store(true)
+		return ctx.Err()
+	}}
+	n.start()
+	n.beside(waits.Load)
+	n.server.Stop()
+	n.beside(gone.Load)
+	n.beside(func() bool { return n.attempt("WL-1").State == model.AttemptParked })
+	if len(n.boxes.Specs()) != 0 {
+		t.Error("an agent started after the stop")
+	}
+	n.r.Close()
+}
+
+// TestPanicStaysWithItsTask breaks the runner's own code on one task's change.
+func TestPanicStaysWithItsTask(t *testing.T) {
+	n := newNight(t, runnertest.Limits(), good, "WL-1", "WL-2")
+	n.cfg.Panicked = nil
+	n.cfg.Review = func(d run.Diff) string {
+		if d.Files[0].Path == "WL-1.txt" {
+			return d.Files[7].Path
+		}
+		return ""
+	}
+	n.play()
+	if a, b := n.attempt("WL-1"), n.attempt("WL-2"); a.ParkReason != model.ParkBlocked || !strings.Contains(a.Note, "out of range") || b.State != model.AttemptLanded {
+		t.Errorf("it came to\n%s", n.story())
+	}
+	if got := n.remote.Files("worklode/saved/" + runnertest.Branch("WL-1")); got["WL-1.txt"] == "" {
+		t.Errorf("the work is not on GitHub: %v", got)
+	}
+
+	// The same while something is carried out.
+	n = newNight(t, runnertest.Limits(), good, "WL-1", "WL-2")
+	n.cfg.Panicked = nil
+	n.cfg.PRText = func(a model.RunAttempt, r runner.Result) (string, string) {
+		if a.Task == "WL-1" {
+			panic("no text for this one")
+		}
+		return r.Title, r.Body
+	}
+	n.play()
+	if a, b := n.attempt("WL-1"), n.attempt("WL-2"); a.ParkReason != model.ParkBlocked || !strings.Contains(a.Note, "no text for this one") || b.State != model.AttemptLanded {
+		t.Errorf("it came to\n%s", n.story())
+	}
+}
+
+// TestUnreadablePullRequest has GitHub fail for one pull request only. The
+// others go on, and at the end of the run that one is left to a person.
+func TestUnreadablePullRequest(t *testing.T) {
+	limits := runnertest.Limits()
+	limits.MaxAgents = 4
+	n := newNight(t, limits, good, "WL-1", "WL-2", "WL-3")
+	n.server.Change(func(r *model.Run) { r.Limits.ExpiresAt = n.clock.Now().Add(3 * time.Hour) })
+	n.cfg.GitHub = &oddHub{Hub: n.hub, pull: func(branch string, _ *run.PullRequest) error {
+		if branch == runnertest.Branch("WL-1") {
+			return errors.New("status 500")
+		}
+		return nil
+	}}
+	n.play()
+	if n.attempt("WL-2").State != model.AttemptLanded || n.attempt("WL-3").State != model.AttemptLanded {
+		t.Errorf("one bad pull request held the others up:\n%s", n.story())
+	}
+	if a := n.attempt("WL-1"); a.State != model.AttemptParked || a.EndedAt == nil {
+		t.Errorf("it was not left to a person:\n%s", n.story())
+	}
+	if end := n.clock.Now().Sub(n.server.Record().CreatedAt); end > 5*time.Hour {
+		t.Errorf("the run of 3 hours was over after %s", end)
+	}
+}
+
+// TestWorkspaceThatCannotBePrepared gives up on a launch when GitHub is well
+// and its workspace still does not come about.
+func TestWorkspaceThatCannotBePrepared(t *testing.T) {
+	n := one(t, nil, good)
+	n.cfg.Repo = &oddRepo{Repo: n.repo, prepare: func(context.Context) error { return errAway }}
+	n.play()
+	if a := n.attempt("WL-1"); a.State != model.AttemptParked || n.clock.Now().Sub(n.server.Record().CreatedAt) > 3*time.Hour {
+		t.Errorf("after %s it came to\n%s", n.clock.Now().Sub(n.server.Record().CreatedAt), n.story())
+	}
+}
+
+// TestNoRepeatWhileTheWorkflowRuns has another job of the workflow go on for a
+// long time after the check failed. GitHub repeats nothing before it is done.
+func TestNoRepeatWhileTheWorkflowRuns(t *testing.T) {
+	n := one(t, nil, good)
+	n.hub.Checks = func(h runnertest.Head) run.Check {
+		if h.Attempt == 1 {
+			return run.Check{Conclusion: "failure", Log: "flaky"}
+		}
+		return run.Check{}
+	}
+	var failedAt time.Time
+	busy := func() bool { return failedAt.IsZero() || n.clock.Now().Sub(failedAt) < 45*time.Minute }
+	n.cfg.GitHub = &oddHub{Hub: n.hub,
+		pull: func(_ string, pr *run.PullRequest) error {
+			if pr == nil || len(pr.Checks) == 0 || pr.Checks[0].Conclusion != "failure" {
+				return nil
+			}
+			if failedAt.IsZero() {
+				failedAt = n.clock.Now()
+			}
+			pr.Checks[0].RunBusy = busy()
+			if busy() {
+				pr.Checks = append(pr.Checks, run.Check{Name: "slow", RunID: pr.Checks[0].RunID, Attempt: 1})
+				pr.ChecksDone = false
+			}
+			return nil
+		},
+		rerun: func() error {
+			if busy() {
+				return runner.ErrRunBusy
+			}
+			return nil
+		},
+	}
+	n.play()
+	said := 0
+	for _, l := range n.log {
+		if strings.Contains(l, "repeating the check") {
+			said++
+		}
+	}
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Reruns != 1 || said != 1 {
+		t.Errorf("it said %d times that it repeats the check, and it came to\n%s", said, n.story())
+	}
+}
+
+// TestHaltNamesWhatItCouldNotDo must not call everything safe when it is not.
+func TestHaltNamesWhatItCouldNotDo(t *testing.T) {
+	n := one(t, nil, nil)
+	n.minutes(3)
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name == "launcher.Kill" {
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
+	n.r.Halt()
+	if done, _, err := n.pass(); !done || err != nil {
+		t.Fatalf("halt: %t, %v", done, err)
+	}
+	if n.said("Every agent is dead") || !n.said("could not be killed: agent 102 of WL-1") {
+		t.Errorf("it said\n%s", n.story())
+	}
+}
+
+// TestTaskTakenAtTheLastMoment has a person take the task after the runner's
+// look at everything, and before what it decided to do.
+func TestTaskTakenAtTheLastMoment(t *testing.T) {
+	for kind, script := range map[run.ActionKind]func(runner.Spec) runnertest.Script{
+		run.ActMerge: good, run.ActPublish: good,
+		run.ActLaunch: func(spec runner.Spec) runnertest.Script {
+			s := good(spec)
+			if spec.Agent.Purpose == model.AgentBuild {
+				s.Result = nil // it dies, and another one is wanted
+			}
+			return s
+		},
+	} {
+		t.Run(string(kind), func(t *testing.T) {
+			n := one(t, nil, script)
+			var starts, pushes int
+			n.cfg.Decide = func(f run.Facts) []run.Action {
+				acts := run.Decide(f)
+				if slices.ContainsFunc(acts, func(a run.Action) bool { return a.Kind == kind }) && !f.Attempts[0].Taken {
+					n.server.Change(func(r *model.Run) { r.Attempts[0].LeaseLost = true })
+					starts, pushes = len(n.boxes.Specs()), len(n.remote.Pushes())
+				}
+				return acts
+			}
+			n.play()
+			a := n.attempt("WL-1")
+			if a.ParkReason != model.ParkTaken || len(n.hub.Merges()) != 0 || len(n.boxes.Specs()) != starts {
+				t.Errorf("a task somebody took was gone on with:\n%s", n.story())
+			}
+			for _, p := range n.remote.Pushes()[pushes:] {
+				if !strings.HasPrefix(p, "worklode/saved/") {
+					t.Errorf("it pushed %s after the task was taken", p)
+				}
+			}
+			if n.said("refused again and again") {
+				t.Errorf("it took the server's no for trouble:\n%s", n.story())
+			}
+		})
+	}
+}
+
+// TestFailedSavesAreCountedAcrossRestarts lets a bundle kill the runner each
+// time it is read, as one that needs too much memory does.
+func TestFailedSavesAreCountedAcrossRestarts(t *testing.T) {
+	n := one(t, nil, good)
+	n.cfg.Repo = &oddRepo{Repo: n.repo, save: func(context.Context, string) error {
+		panic(runnertest.Killed{Call: "repo.Save"})
+	}}
+	n.start()
+	deaths := 0
+	for range 200 {
+		done, killed, err := n.pass()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done {
+			break
+		}
+		if killed {
+			deaths++
+			n.start()
+		}
+		_ = n.clock.Sleep(t.Context(), n.cfg.Interval)
+	}
+	if a := n.attempt("WL-1"); a.State != model.AttemptParked || a.SavedAt == "" || deaths == 0 || deaths > 25 {
+		t.Errorf("after %d deaths it came to\n%s", deaths, n.story())
+	}
+}
+
+type slowLauncher struct {
+	*runnertest.Launcher
+	export func(context.Context) error
+}
+
+func (l *slowLauncher) Export(ctx context.Context, agent int64, w io.Writer) error {
+	if err := l.export(ctx); err != nil {
+		return err
+	}
+	return l.Launcher.Export(ctx, agent, w)
+}

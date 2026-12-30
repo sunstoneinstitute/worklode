@@ -67,6 +67,17 @@ type launch struct {
 	Metered  bool               `json:"metered,omitempty"` // the meter may know it
 	Started  bool               `json:"started,omitempty"` // its sandbox exists or did
 	Failed   int                `json:"failed,omitempty"`  // how often starting it failed
+	// FailedAt is when starting it failed first.
+	FailedAt time.Time `json:"failed_at,omitzero"`
+	// Tries is how often taking the work out of the dead sandbox was begun and
+	// did not end well, TriedAt when it was begun first. LiveTries counts the
+	// copies of the live one that went wrong in a row, and LiveAt is when the
+	// last one was begun. They are written before each try, because the bundle
+	// itself may be what stops the runner.
+	Tries     int       `json:"tries,omitempty"`
+	TriedAt   time.Time `json:"tried_at,omitzero"`
+	LiveTries int       `json:"live_tries,omitempty"`
+	LiveAt    time.Time `json:"live_at,omitzero"`
 	// Final is the spend the meter gave when it was closed.
 	Final *int64 `json:"final,omitempty"`
 	// SavedDead is set once the work of the dead sandbox is kept, so nothing
@@ -75,6 +86,12 @@ type launch struct {
 	// Keep is set when the work could not be taken out: the sandbox and its
 	// workspace are then never removed.
 	Keep bool `json:"keep,omitempty"`
+}
+
+// gaveUp reports whether the launch has failed to start for good, and counts
+// as crashed.
+func (l launch) gaveUp(now time.Time) bool {
+	return l.Failed >= startTries && now.Sub(l.FailedAt) >= startPatience
 }
 
 // attemptState is what the runner knows about one attempt.
@@ -104,6 +121,23 @@ type attemptState struct {
 	Place   string   `json:"place,omitempty"`
 	PlaceOf string   `json:"place_of,omitempty"`
 	Held    []string `json:"held,omitempty"`
+	// Lost is set while the newest work of the last agent is only in one of
+	// those files: what was saved before is then a part of the change.
+	Lost *lost `json:"lost,omitempty"`
+}
+
+// lost says why the work of an agent was given up, and where it is.
+type lost struct {
+	Agent int64  `json:"agent"`
+	Why   string `json:"why"`
+	Place string `json:"place"`
+}
+
+func (l *lost) say() string {
+	if l == nil {
+		return ""
+	}
+	return fmt.Sprintf("The last work of its agent could not be taken over (%s). It is kept in %s.", l.Why, l.Place)
 }
 
 // launchRequest is a call to StartAgent whose answer has not been stored.
@@ -152,8 +186,9 @@ type stopped struct {
 // rerun is the last repeat of a check the runner asked for.
 type rerun struct {
 	RunID   int64     `json:"run_id"`
-	Attempt int       `json:"attempt"` // the attempt that failed
-	Reruns  int       `json:"reruns"`  // what the server's count must become
+	Check   string    `json:"check,omitempty"` // the one that failed
+	Attempt int       `json:"attempt"`         // the attempt that failed
+	Reruns  int       `json:"reruns"`          // what the server's count must become
 	At      time.Time `json:"at"`
 	// Sent is set once GitHub has answered. Before that, only GitHub knows
 	// whether the repeat was asked for.

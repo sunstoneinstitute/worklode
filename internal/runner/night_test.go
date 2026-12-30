@@ -71,6 +71,7 @@ func newNight(t testing.TB, limits model.RunLimits, script func(runner.Spec) run
 		Env: func(token, key string) map[string]string {
 			return map[string]string{"LODE_TOKEN": token, "ANTHROPIC_AUTH_TOKEN": key}
 		},
+		Panicked: func(v any) { panic(v) },
 		Log:      func(line string) { n.log = append(n.log, clock.Now().Format("15:04 ")+line) },
 		Interval: time.Minute,
 	}
