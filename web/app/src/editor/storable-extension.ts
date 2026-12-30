@@ -111,9 +111,9 @@ export const bodyRules = createExtension(({ editor, options }: { editor: AnyEdit
   keyboardShortcuts: {
     // Tab does nothing on a block that can't be nested, nor Shift+Tab on one
     // that isn't: neither may take the writer out of the editor in mid-text.
-    // They indent code. Escape leaves the editor.
+    // Tab indents code. Escape leaves the editor.
     Tab: () => toCell(editor, "next") || (!inCode(editor) && !canNest(editor)),
-    "Shift-Tab": () => toCell(editor, "previous") || (!inCode(editor) && !editor.canUnnestBlock()),
+    "Shift-Tab": () => toCell(editor, "previous") || inCode(editor) || !editor.canUnnestBlock(),
     Enter: () => toCell(editor, "below") || lineAtGap(editor),
     ...deleteKeys(editor, "Backspace"),
     ...deleteKeys(editor, "Delete"),

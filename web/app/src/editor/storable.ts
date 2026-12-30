@@ -8,8 +8,9 @@ import { emoji } from "./emoji"
 // - Only list items and callouts hold other blocks. The children of any other
 //   block move out to follow it.
 // - A heading is one line: a line break in it becomes a space.
-// - A callout's own line is not empty above a paragraph: the two are stored as
-//   one, so the paragraph's text moves into it once the cursor is elsewhere.
+// - The own line of a callout or list item is not empty above a paragraph: the
+//   two are stored as one, so the paragraph's text moves into it once the
+//   cursor is elsewhere.
 // - A table has a header row, no header column and no merged cells, and a cell
 //   holds one paragraph.
 // - A numbered item that does not start its list has no number of its own.
@@ -24,6 +25,9 @@ type Range = { from: number; to: number }
 const HOLDS_BLOCKS = new Set(["bulletListItem", "numberedListItem", "checkListItem", "callout"])
 /** Whether a block of this type may have children */
 export const holdsBlocks = (type: string) => HOLDS_BLOCKS.has(type)
+
+/** The blocks whose own line is stored as the first paragraph in them. A checkbox keeps its own line. */
+export const TAKES_PARAGRAPH = new Set(["callout", "bulletListItem", "numberedListItem"])
 
 // The parser reads a body nested deeper than 32 (model.MaxBlockNesting) as
 // plain text. A quote or a code block in the last level counts too.
@@ -162,10 +166,10 @@ function changedRanges(tr: Transaction): Range[] {
 function fixBlocks(tr: Transaction, anchors: boolean) {
   const root = tr.doc.firstChild!
   if (!groupIsStorable(root, 0, anchors)) fixGroup(tr, 0, 0, anchors)
-  fixCallouts(tr)
+  fillOwnLines(tr)
 }
 
-function fixCallouts(tr: Transaction) {
+function fillOwnLines(tr: Transaction) {
   const { selection } = tr
   const empty: number[] = []
   tr.doc.descendants((node, pos) => {
@@ -174,7 +178,7 @@ function fixCallouts(tr: Transaction) {
     const [own, group] = node.children
     const first = group?.firstChild?.firstChild
     // An empty paragraph isn't stored
-    if (own.type.name !== "callout" || !group || first?.type.name !== "paragraph" || !/\S/.test(first.textContent)) return true
+    if (!TAKES_PARAGRAPH.has(own.type.name) || !group || first?.type.name !== "paragraph" || !/\S/.test(first.textContent)) return true
     if (/\S/.test(own.textContent) || selection.$from.parent === own || selection.$to.parent === own) return true
     empty.push(pos + 1)
     return true

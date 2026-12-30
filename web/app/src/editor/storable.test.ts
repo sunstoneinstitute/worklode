@@ -163,16 +163,16 @@ test("Tab, Shift+Tab and Enter move between cells without selecting the text the
 })
 
 test("Tab and Shift+Tab that change nothing keep the cursor in the editor", async () => {
-  const { editor, press, type, cursor, outline } = await renderBody([p("a")])
-  cursor(0)
-  for (const shiftKey of [false, true]) {
+  const { editor, press, type, cursor, outline } = await renderBody([p("a"), { type: "codeBlock", content: "x" }])
+  for (const [at, shiftKey] of [[1, true], [0, false], [0, true]] as const) {
+    cursor(at)
     const event = new KeyboardEvent("keydown", { key: "Tab", keyCode: 9, shiftKey, bubbles: true, cancelable: true })
     editor.prosemirrorView!.dom.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
   }
   press("Tab")
   type("b")
-  expect(outline()).toEqual(["paragraph: ab"])
+  expect(outline()).toEqual(["paragraph: ab", "codeBlock: x"])
 })
 
 const table = { type: "table", content: { type: "tableContent", headerRows: 1, rows: [{ cells: ["a", "b"] }] } } as Blocks[number]
@@ -212,20 +212,20 @@ test.each([
   expect(outline()).toEqual(["paragraph: p", "paragraph: q"])
 })
 
-test("a callout's empty own line takes the paragraph under it once the cursor is elsewhere", async () => {
-  const callout = { type: "callout", content: "", children: [p("a"), li("b")] } as Blocks[number]
-  const { editor, type, cursor, outline } = await renderBody([p("x"), callout])
-  expect(outline()).toEqual(["paragraph: x", "callout: a", "  bulletListItem: b"])
+test.each(["callout", "bulletListItem", "numberedListItem"])("an empty %s takes the paragraph under it once the cursor is elsewhere", async (name) => {
+  const block = { type: name, content: "", children: [p("a"), li("b")] } as Blocks[number]
+  const { editor, type, cursor, outline } = await renderBody([p("x"), block])
+  expect(outline()).toEqual(["paragraph: x", `${name}: a`, "  bulletListItem: b"])
   act(() => void editor.updateBlock(editor.document[1], { content: [] }))
   cursor(1)
   act(() => void editor.insertBlocks([p("c")], editor.document[1].children[0], "before"))
   type("d")
-  expect(outline()).toEqual(["paragraph: x", "callout: d", "  paragraph: c", "  bulletListItem: b"])
+  expect(outline()).toEqual(["paragraph: x", `${name}: d`, "  paragraph: c", "  bulletListItem: b"])
   act(() => void editor.updateBlock(editor.document[1], { content: [] }))
   expect(outline()).toContain("  paragraph: c")
   cursor(2)
   type("e")
-  expect(outline()).toEqual(["paragraph: x", "callout: ce", "  bulletListItem: b"])
+  expect(outline()).toEqual(["paragraph: x", `${name}: ce`, "  bulletListItem: b"])
 })
 
 const compose = (dom: HTMLElement, ...events: string[]) => events.forEach((name) => dom.dispatchEvent(new CompositionEvent(name, { bubbles: true })))
