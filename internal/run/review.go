@@ -18,8 +18,14 @@ type Policy struct {
 	// may not take away from them without a person.
 	Tests []string
 	// Generated files may change without being readable, because a check
-	// compares them with their source.
+	// compares them with their source. An entry without a wildcard also wins
+	// over Paths while the file is only edited: it names one file, and a
+	// person looks at its source. List a file that way only when a required
+	// check compares all of it.
 	Generated []string
+	// ReadsMayMerge lets a change to how stored data is read merge without a
+	// person. A change to how it is written never does.
+	ReadsMayMerge bool
 }
 
 // PathRule sends a change to a person because of where it is.
@@ -78,7 +84,9 @@ func DefaultPolicy() Policy {
 			"**/*_test.*", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/conftest.py", "**/tests/**", "**/test/**", "**/__tests__/**",
 			"**/testdata/**", "**/fixtures/**", "**/__snapshots__/**", "**/golden/**", "e2e/**"},
 		Generated: []string{
-			"**/*_templ.go", "**/schema.d.ts", "internal/ui/assets/app.css"},
+			"**/*_templ.go", "**/schema.d.ts", "internal/ui/assets/app.css",
+			// TestCommandReference compares it with the commands themselves.
+			"plugins/claude/lode/skills/worklode/references/commands.md"},
 	}
 }
 
@@ -108,6 +116,9 @@ func (p Policy) ReviewReason(d Diff) string {
 	}
 	for _, r := range p.Paths {
 		for _, f := range d.Files {
+			if p.edited(f) {
+				continue
+			}
 			for _, name := range []string{f.Path, f.OldPath} {
 				if name != "" && matchAny(r.Globs, name) {
 					return fmt.Sprintf("It changes %s: %s.", r.Reason, oneLine(name))
@@ -115,12 +126,18 @@ func (p Policy) ReviewReason(d Diff) string {
 			}
 		}
 	}
-	for _, rule := range []func(Diff) string{p.lostTest, p.lostInterface, p.riskyLine, p.unreadable} {
+	for _, rule := range []func(Diff) string{p.lostTest, p.lostInterface, p.riskyLine, p.storedData, p.unreadable} {
 		if why := rule(d); why != "" {
 			return oneLine(why)
 		}
 	}
 	return ""
+}
+
+// edited is whether a file is a generated one, listed by its whole name, that
+// the change edits in lines that can be read.
+func (p Policy) edited(f DiffFile) bool {
+	return slices.Contains(p.Generated, f.Path) && f.Status == "M" && f.OldPath == "" && len(f.Added)+len(f.Removed) > 0
 }
 
 func (p Policy) isTest(name string) bool { return matchAny(p.Tests, name) }
@@ -198,6 +215,7 @@ var (
 	}
 	reCommand = regexp.MustCompile(`\bUse:\s*"([\w-]+)`)
 	reAlias   = regexp.MustCompile(`\bAliases:\s*\[\]string\{(.+)\}`)
+	reListed  = regexp.MustCompile("^[-*] `([\\w-]+(?: [\\w-]+)+)[^`]*`")
 	reFlag    = regexp.MustCompile(`\bFlags\(\)\.\w+\((?:&?[\w.\[\]]+,\s*)?"([\w-]+)"`)
 )
 
@@ -217,6 +235,11 @@ func (p Policy) lostInterface(d Diff) string {
 		}
 	}
 	for _, f := range d.Files {
+		if p.edited(f) && document(f.Path) {
+			if k := unlisted(f); k != "" {
+				return fmt.Sprintf("It removes or renames the %s, by %s.", k, f.Path)
+			}
+		}
 		if p.isTest(f.Path) || document(f.Path) {
 			continue
 		}
@@ -236,6 +259,40 @@ func (p Policy) lostInterface(d Diff) string {
 			}
 			if !slices.Contains(now, m[2]) {
 				return fmt.Sprintf("It changes the type of the wire field %s in %s.", m[3], f.Path)
+			}
+		}
+	}
+	return ""
+}
+
+// unlisted returns a command or flag that a generated reference names less
+// often than before. It finds what the code hides: a flag that is declared by
+// a helper, or under a name that is put together.
+func unlisted(f DiffFile) string {
+	listed := func(l string) []string {
+		var out []string
+		if m := reListed.FindStringSubmatch(l); m != nil {
+			out = append(out, "command "+m[1])
+		}
+		if _, flags, ok := strings.Cut(l, "Flags:"); ok {
+			for _, name := range strings.FieldsFunc(flags, func(r rune) bool { return r == ',' || r == ' ' }) {
+				if strings.HasPrefix(name, "--") {
+					out = append(out, "flag "+name)
+				}
+			}
+		}
+		return out
+	}
+	now := map[string]int{}
+	for _, l := range f.Added {
+		for _, k := range listed(l) {
+			now[k]++
+		}
+	}
+	for _, l := range f.Removed {
+		for _, k := range listed(l) {
+			if now[k]--; now[k] < 0 {
+				return k
 			}
 		}
 	}

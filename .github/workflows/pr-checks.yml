@@ -54,12 +54,45 @@ jobs:
           REPO: ${{ github.repository }}
           MG_HEAD_REF: ${{ github.event.merge_group.head_ref }}
           MG_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          # The login of the GitHub App that opens the pull requests of
+          # unattended runs, such as `worklode-runs[bot]` (WL-1860). Empty
+          # means there is none.
+          AGENT_APP: ${{ vars.AGENT_RUNS_APP_LOGIN }}
         run: |
           set -euo pipefail
 
+          # Whether an unattended agent wrote this change: its App opened the
+          # pull request, or one of those in this merge-queue build. Such code
+          # must not run on hel01, where a job is root-equivalent and the
+          # runner of the agents keeps its credentials
+          # (docs/self-hosted-runner.md). When the queue build cannot be read,
+          # the answer is yes. The `plugins` job needs hel01, so it skips
+          # these changes; a person reviews them anyway (WL-REQ-1325).
+          # Tested by scripts/ci-agent-change_test.sh.
+          agent_change() {
+            local titles title author
+            [ -n "$AGENT_APP" ] || return 1
+            if [ "${GITHUB_EVENT_NAME}" != "merge_group" ]; then
+              [ "$AUTHOR" = "$AGENT_APP" ]
+              return
+            fi
+            # The queue squashes, so each commit's title ends in its PR number.
+            titles=$(gh api "repos/$REPO/compare/$MG_BASE_SHA...$MG_HEAD_SHA?per_page=100" \
+              --jq '.commits[].commit.message | split("\n")[0]') || return 0
+            [ -n "$titles" ] || return 0
+            while IFS= read -r title; do
+              [[ "$title" =~ \(#([0-9]+)\)$ ]] || return 0
+              author=$(gh api "repos/$REPO/pulls/${BASH_REMATCH[1]}" --jq .user.login) || return 0
+              [ "$author" != "$AGENT_APP" ] || return 0
+            done <<<"$titles"
+            return 1
+          }
+
           # A merge-queue build has no pull_request payload to inspect: the
           # ref is main plus PRs that each already passed these checks on
-          # their own, so it is trusted and runs everything, unless its tree
+          # their own, so it runs everything, and is trusted unless an agent
+          # wrote one of them. It skips the run when its tree
           # is the PR head's tree and a pull_request run on that head passed
           # with no job skipped. That holds only for a lone entry whose PR was
           # rebased on current main; any other entry has a tree no run saw.
@@ -83,12 +116,17 @@ jobs:
             ! grep -q '^NEW' <<<"$migrations"
           }
           if [ "${{ github.event_name }}" = "merge_group" ]; then
-            echo "trusted=true" >> "$GITHUB_OUTPUT"
+            if agent_change; then
+              echo "::notice::An unattended agent's pull request is in this build — using hosted runners."
+              echo "trusted=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "trusted=true" >> "$GITHUB_OUTPUT"
+            fi
             if already_passed; then
               echo "::notice::Queue entry's tree is the PR head's, which already passed every check — skipping."
               printf 'code=true\nplugins=true\nrun=false\n' >> "$GITHUB_OUTPUT"
             else
-              echo "Merge-queue build — running every check on the trusted runners."
+              echo "Merge-queue build — running every check."
               printf 'code=true\nplugins=true\nrun=true\n' >> "$GITHUB_OUTPUT"
             fi
             exit 0
@@ -98,10 +136,10 @@ jobs:
           # at all: a fork PR's code must never execute somewhere with
           # filesystem/network access beyond a throwaway VM, no matter its
           # author's association or the `can-be-tested` label — both of those
-          # only ever route to `ubuntu-26.04` below. Non-fork is the whole
-          # test: every branch pushed to this repo, including the head-repo
-          # case `run` accepts a few lines down.
-          if [ "$HEAD_REPO" = "${{ github.repository }}" ]; then
+          # only ever route to `ubuntu-26.04` below. Every branch pushed to
+          # this repo passes, including the head-repo case `run` accepts a few
+          # lines down, except one an unattended agent wrote.
+          if [ "$HEAD_REPO" = "${{ github.repository }}" ] && ! agent_change; then
             echo "trusted=true" >> "$GITHUB_OUTPUT"
           else
             echo "trusted=false" >> "$GITHUB_OUTPUT"

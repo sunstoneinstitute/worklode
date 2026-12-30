@@ -16,8 +16,9 @@ import (
 )
 
 // PolicyVersion names this set of rules. It is recorded on every run
-// (WL-REQ-1343); change it whenever Decide or Classify changes behaviour.
-const PolicyVersion = "1"
+// (WL-REQ-1343); change it whenever Decide, Classify or ReviewReason changes
+// behaviour.
+const PolicyVersion = "2"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
