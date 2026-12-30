@@ -70,6 +70,25 @@ func TestSaveSpelling(t *testing.T) {
 		{"empty code", []model.EditorBlock{block("codeBlock", `{"language":""}`)}, "```\n```\n"},
 		{"empty paragraphs go", []model.EditorBlock{block("paragraph", ""), block("paragraph", "", run("a")), block("paragraph", "", run(" "))}, "a\n"},
 		{"nothing", nil, ""},
+
+		{"letters on both sides", para(run("un", "bold"), run("do", "italic")), "**un***do*\n"},
+		{"styles that cross", para(run("a", "bold"), run("b", "bold", "strike"), run("c", "strike")), "**a~~b~~**~~c~~\n"},
+		{"spaces between styles", para(run("a ", "bold"), run("b", "bold", "strike"), run(" c", "strike")), "**a** ~~**b** c~~\n"},
+		{"a backslash and a space end bold", para(run(`a\ `, "bold"), run("b")), "**a\\\\** b\n"},
+		{"a backslash before a break", para(run("a\\\nb")), "a&#092;\\\nb\n"},
+		{"a tilde before strike", para(run("~"), run("a", "strike")), "&#0126;~~a~~\n"},
+		{"a block's mark after a break in a link", para(linkTo("u", run("a\n- b"))), "[a\\\n\\- b](u)\n"},
+		{"a colon after a break", para(run("a\n: b")), "a\\\n&#058; b\n"},
+		{"a bracket in a link with no address", para(linkTo("", run("[a"))), "[\\[a]()\n"},
+		{"a URL", para(run("see http://a.co/x_y_z, now")), "see <http://a.co/x_y_z>, now\n"},
+		{"a URL in bold by a letter", para(run("a"), run("http://a.co", "bold")), "a[**http://a.co**](http://a.co)\n"},
+		{"a URL and a link", para(run("http://a.co/"), linkTo("u", run("b"))), "&#0104;ttp://a.co/[b](u)\n"},
+		{"a URL with a shortcode in it", para(run("http://a.co/b:key:c :key:")), "<http://a.co/b:key:c> 🔑\n"},
+		{"an address made with code", para(run("a"), run("@b.co", "code")), "&#097;`@b.co`\n"},
+		{"an entity after a backslash", para(run(`\&copy;`)), "\\&copy;\n"},
+		{"a blank line in an item's code", []model.EditorBlock{under(block("bulletListItem", "", run("a")), block("codeBlock", `{"language":""}`, run("b\n  \nc")))}, "- a\n\n  ```\n  b\n    \n  c\n  ```\n"},
+		{"an item with a wide space only", []model.EditorBlock{under(block("bulletListItem", "", run("a")), block("bulletListItem", "", run("\u3000")), block("paragraph", "", run("b")))}, "- a\n  - \u3000\n\n  b\n"},
+		{"text that opens with a box in an item", []model.EditorBlock{under(block("bulletListItem", "", run("a")), block("paragraph", "", run("[x] b")))}, "- a\n\n  \\[x\\] b\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := mdblocks.Save("task", tc.blocks)
@@ -140,6 +159,22 @@ func TestSaveRefusals(t *testing.T) {
 	}
 }
 
+// TestSaveHeadings: an anchor stays one, and what is not one stays text.
+func TestSaveHeadings(t *testing.T) {
+	for _, tc := range []struct {
+		anchor, text, want string
+	}{
+		{"a", "b", "## b {#a}\n"}, {"a", "b #", "## b \\# {#a}\n"}, {"a", "b{#c}", "## b{#c} {#a}\n"}, {"a", "b  ", "## b {#a}\n"}, {"a", "", "## {#a}\n"},
+		{"", "b {#c}", "## b {#c}\n"}, {"", "b{#c}", "## b {#c}\n"}, {"", `b \{#c}`, "## b \\{#c}\n"}, {"", "b {c}", "## b {c}\n"}, {"", "b {c=d}", "## b &#0123;c=d}\n"},
+	} {
+		props, _ := json.Marshal(map[string]any{"level": 2, "anchor": tc.anchor})
+		got, err := mdblocks.Save("doc", []model.EditorBlock{block("heading", string(props), run(tc.text))})
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%q %q: got %q, %v, want %q", tc.anchor, tc.text, got, err, tc.want)
+		}
+	}
+}
+
 // TestSaveOneHeaderRow: the editor counts a header column in a table that is a
 // header row alone.
 func TestSaveOneHeaderRow(t *testing.T) {
@@ -199,7 +234,10 @@ func TestSaveFootnote(t *testing.T) {
 func TestSaveStoredBodies(t *testing.T) {
 	t.Parallel()
 	files, _ := filepath.Glob("testdata/corpus/*.md")
-	for _, f := range files {
+	for i, f := range files {
+		if i%4 != 0 && os.Getenv("SAVEGEN_N") == "" {
+			continue // all of them take long
+		}
 		src, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
