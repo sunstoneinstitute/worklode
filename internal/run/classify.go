@@ -42,8 +42,8 @@ type Verdict struct {
 type Seen struct {
 	OnMain    bool // the default branch fails with the same signature
 	Elsewhere bool // another change failed with the same signature
-	// PassesElsewhere is whether the same check has passed on another change
-	// since this one failed.
+	// PassesElsewhere is whether the same check passed on another change while
+	// it kept failing on this one.
 	PassesElsewhere bool
 	// Repeated is whether this failure was repeated already for this change,
 	// on this commit or an earlier one.
@@ -145,7 +145,16 @@ func Signature(check Check) string {
 // Excerpt returns the lines of a failed job's log that say what went wrong,
 // for a repair agent's prompt: the end of a log is mostly the output of tests
 // that passed. It returns at most limit bytes.
-func Excerpt(log string, limit int) string {
+func Excerpt(log string, limit int) (text string) {
+	defer func() {
+		if recover() != nil {
+			text = cut(strings.ToValidUTF8(log[max(0, len(log)-limit):], "?"), limit)
+		}
+	}()
+	return excerpt(log, limit)
+}
+
+func excerpt(log string, limit int) string {
 	var b strings.Builder
 	for _, f := range readFailures(log) {
 		head := strings.TrimSpace(f.name + " " + f.pkg)
@@ -202,7 +211,18 @@ type reading struct {
 	signature string
 }
 
-func read(c Check) reading {
+// read is readCheck, whatever is in the log. The same log comes back after every
+// restart, so a mistake in the reader would stop the runner for good.
+func read(c Check) (r reading) {
+	defer func() {
+		if recover() != nil {
+			r = reading{what: "its log cannot be read", signature: "unreadable log " + c.Name}
+		}
+	}()
+	return readCheck(c)
+}
+
+func readCheck(c Check) reading {
 	switch c.Conclusion {
 	case "cancelled", "timed_out", "startup_failure", "stale":
 		what := map[string]string{

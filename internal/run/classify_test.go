@@ -364,11 +364,12 @@ func TestNoLogPanics(t *testing.T) {
 			}
 		}()
 		c := Check{Name: "test", Conclusion: "failure", Attempt: 1, Log: log}
+		readCheck(c) // read itself would hide a panic
+		excerpt(log, 500)
 		v := Classify(c, diffOf("internal/store/tasks.go"), Seen{})
 		if v.Kind == "" || v.Reason == "" || v.Signature == "" || v.Signature != Signature(c) {
 			t.Errorf("the log %q gives %+v", log, v)
 		}
-		Excerpt(log, 500)
 	}
 	// What TestMain prints when it calls os.Exit(1).
 	try("exit status 1", "FAIL\tpkg\t0.012s", "FAIL")
@@ -400,6 +401,8 @@ func FuzzClassify(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, log, conclusion string, attempt int, file string) {
 		c := Check{Name: "test", Conclusion: conclusion, Attempt: attempt, Log: log}
+		readCheck(c) // read itself would hide a panic
+		excerpt(log, 500)
 		v := Classify(c, diffOf(file), Seen{})
 		if failed(c) != (v.Kind != "") {
 			t.Fatalf("conclusion %q gives verdict %q", conclusion, v.Kind)
