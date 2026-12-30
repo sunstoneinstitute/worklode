@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -239,6 +240,36 @@ func TestMergeMethod(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Errorf("MergeMethod(%v) = %q, want %q", tc.repo, got, tc.want)
+		}
+	}
+}
+
+// Only GitHub's own yes or no says whether a pull request is queued: an error, or
+// an answer that leaves it out, is neither.
+func TestInMergeQueue(t *testing.T) {
+	t.Parallel()
+	for reply, want := range map[string]string{
+		`{"data":{"node":{"isInMergeQueue":true}}}`:                                "true <nil>",
+		`{"data":{"node":{"isInMergeQueue":false}}}`:                               "false <nil>",
+		`{"data":{"node":null}}`:                                                   "false github does not say whether PR_node7 of acme/app is in the merge queue",
+		`{"data":{"node":null},"errors":[{"type":"RATE_LIMITED","message":"no"}]}`: "false github: status 422: no",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/acme/app/installation":
+				io.WriteString(w, `{"id":7}`)
+			case "/app/installations/7/access_tokens":
+				io.WriteString(w, `{"token":"ghs_test"}`)
+			default:
+				io.WriteString(w, reply)
+			}
+		}))
+		a := (&mergeFixture{}).start(t)
+		a.BaseURL = srv.URL
+		queued, err := a.InMergeQueue(context.Background(), "acme/app", "PR_node7")
+		srv.Close()
+		if got := fmt.Sprint(queued, " ", err); got != want {
+			t.Errorf("%s = %q, want %q", reply, got, want)
 		}
 	}
 }

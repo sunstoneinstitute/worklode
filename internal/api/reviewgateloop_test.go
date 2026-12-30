@@ -27,8 +27,8 @@ import (
 
 // gatePR is a pull request as the fake GitHub of these tests has it.
 type gatePR struct {
-	sha, base, mergeable string
-	closed, armed        bool
+	sha, base, mergeable  string
+	closed, armed, queued bool
 }
 
 // gateLoopEnv is a review gate loop over project proj, with two repositories under
@@ -42,9 +42,11 @@ type gateLoopEnv struct {
 	reg *prometheus.Registry
 	now time.Time
 	prs map[int64]*gatePR
+	// queue gives main a merge queue.
+	queue bool
 	// fail answers a request by its method and last path element, or by the
-	// GraphQL mutation in it, with a code instead of doing it. 200 does it and
-	// loses the answer.
+	// first field of its GraphQL, with a code instead of doing it. 200 does it and
+	// loses the answer. GraphQL has its errors in a 200, so 422 is one of those.
 	fail  map[string]int
 	calls []string // every write, in order
 	logs  bytes.Buffer
@@ -107,10 +109,14 @@ func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
 		_, what, _ = strings.Cut(string(body), "{")
 		what, _, _ = strings.Cut(what[strings.Index(what, "{")+1:], "(")
 	}
-	if r.Method != http.MethodGet && !strings.HasSuffix(p, "/access_tokens") {
+	if r.Method != http.MethodGet && !strings.HasSuffix(p, "/access_tokens") && what != "node" {
 		e.calls = append(e.calls, what)
 	}
 	code := e.fail[what]
+	if p == "/graphql" && code == http.StatusUnprocessableEntity {
+		io.WriteString(w, `{"data":null,"errors":[{"type":"RATE_LIMITED","message":"no"}]}`)
+		return
+	}
 	if code != 0 && code != http.StatusOK {
 		w.WriteHeader(code)
 		io.WriteString(w, `{"message":"no"}`)
@@ -143,8 +149,12 @@ func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
 	case p == "":
 		reply = map[string]any{"default_branch": "main", "allow_squash_merge": true}
 	case strings.HasPrefix(p, "/rules/"):
-		reply = []any{map[string]any{"type": "required_status_checks", "parameters": map[string]any{
+		rules := []any{map[string]any{"type": "required_status_checks", "parameters": map[string]any{
 			"required_status_checks": []any{map[string]any{"context": "worklode/review"}, map[string]any{"context": "ci"}}}}}
+		if e.queue {
+			rules = append(rules, map[string]any{"type": "merge_queue"})
+		}
+		reply = rules
 	case strings.HasPrefix(p, "/commits/"):
 		list := []any{}
 		for n, pr := range e.prs {
@@ -163,6 +173,12 @@ func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
 		e.prs[1].armed = strings.Contains(string(body), e.prs[1].sha)
 	case what == "disablePullRequestAutoMerge":
 		e.prs[1].armed = false
+	case what == "enqueuePullRequest":
+		e.prs[1].queued = strings.Contains(string(body), e.prs[1].sha)
+	case what == "dequeuePullRequest":
+		e.prs[1].queued = false
+	case what == "node":
+		reply = map[string]any{"data": map[string]any{"node": map[string]any{"isInMergeQueue": e.prs[1].queued}}}
 	case strings.HasPrefix(p, "/pulls/"):
 		reply = object(n, pr)
 	case strings.HasPrefix(p, "/statuses/"):
@@ -397,6 +413,20 @@ func TestReviewStatusHolds(t *testing.T) {
 	}
 }
 
+// TestReviewStatusHoldsSuccessAlone: a status that already stops the merge goes out
+// as it is, also when it rests on an approval GitHub cannot be asked about.
+func TestReviewStatusHoldsSuccessAlone(t *testing.T) {
+	e := newGateLoopEnv(t)
+	e.open(1, gateSHA("a"))
+	e.open(2, gateSHA("a"))
+	e.pass("before a verdict", "a pending")
+	e.decide(1, "approved")
+	e.decide(2, "changes_requested")
+	e.fail["GET 1"], e.fail["GET 2"] = http.StatusBadGateway, http.StatusBadGateway
+	e.pass("one of two at the commit is rejected", "a failure")
+	e.pass("nothing left")
+}
+
 // TestReviewLandingAfterConflicts: a pull request that could not merge for a long
 // time is merged in the pass after the push that solves it is approved.
 func TestReviewLandingAfterConflicts(t *testing.T) {
@@ -490,5 +520,81 @@ func TestReviewLanding(t *testing.T) {
 	}
 	if n["pr.merge_requested"] != 4 || n["pr.merge_result"] != 4 || n["pr.merge_cancelled"] != 2 {
 		t.Errorf("landing events = %v", n)
+	}
+}
+
+// TestReviewLandingTakenBack: once the approval is gone, Worklode tries until GitHub
+// says that the pull request is neither queued nor armed. An error in between, a
+// rate limit for one, is no such answer.
+func TestReviewLandingTakenBack(t *testing.T) {
+	e := newGateLoopEnv(t)
+	ready := func(sha, mergeable string) {
+		t.Helper()
+		e.open(1, sha)
+		e.pass("before a verdict", sha[:1]+" pending")
+		e.decide(1, "approved")
+		e.prs[1].mergeable = mergeable
+	}
+	e.queue = true
+	ready(gateSHA("a"), "clean")
+	e.pass("queued", "a success", "enqueuePullRequest")
+	e.decide(1, "changes_requested")
+	e.fail["node"] = http.StatusUnprocessableEntity
+	e.pass("rejected, and GitHub does not say what it has", "a failure")
+	clear(e.fail)
+	e.fail["dequeuePullRequest"] = http.StatusUnprocessableEntity
+	e.now = e.now.Add(reviewGateEvery)
+	e.pass("GitHub does not do it", "dequeuePullRequest")
+	if !e.prs[1].queued {
+		t.Fatal("it left the queue")
+	}
+	clear(e.fail)
+	e.now = e.now.Add(2 * reviewGateEvery)
+	e.pass("taken out", "dequeuePullRequest")
+	e.now = e.now.Add(time.Hour)
+	e.pass("taken out once")
+
+	ready(gateSHA("b"), "clean")
+	e.pass("queued again", "b success", "enqueuePullRequest")
+	e.prs[1].queued = false // its checks failed there
+	e.decide(1, "changes_requested")
+	e.pass("nothing to take out", "b failure")
+	e.now = e.now.Add(time.Hour)
+	e.pass("not asked again")
+
+	ready(gateSHA("c"), "blocked")
+	e.pass("armed", "c success", "enablePullRequestAutoMerge")
+	e.decide(1, "changes_requested")
+	e.fail["disablePullRequestAutoMerge"] = http.StatusUnprocessableEntity
+	e.pass("rejected during a rate limit", "c failure", "disablePullRequestAutoMerge")
+	clear(e.fail)
+	e.now = e.now.Add(reviewGateEvery)
+	e.pass("disarmed", "disablePullRequestAutoMerge")
+	if e.prs[1].armed {
+		t.Error("auto-merge is still on")
+	}
+
+	// GitHub did it and the answer was lost, so it counts as asked for.
+	ready(gateSHA("d"), "clean")
+	e.fail["enqueuePullRequest"] = http.StatusOK
+	e.pass("queued without an answer", "d success", "enqueuePullRequest")
+	clear(e.fail)
+	e.decide(1, "changes_requested")
+	e.pass("taken out all the same", "d failure", "dequeuePullRequest")
+
+	for outcome, want := range map[string]float64{"ok": 4, "error": 3} {
+		if got := e.counted("worklode_review_landings_total", "cancel", outcome); got != want {
+			t.Errorf("worklode_review_landings_total{cancel,%s} = %v, want %v", outcome, got, want)
+		}
+	}
+	var messages []string
+	for _, ev := range mergeEventsWithin(t, e.s, 11) {
+		var p struct{ Message string }
+		if ev.Type == "pr.merge_cancelled" && json.Unmarshal(ev.Payload, &p) == nil {
+			messages = append(messages, p.Message)
+		}
+	}
+	if want := []string{"", "It was no longer in the merge queue", "", ""}; !slices.Equal(messages, want) {
+		t.Errorf("messages = %q, want %q", messages, want)
 	}
 }

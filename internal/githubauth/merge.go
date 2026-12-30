@@ -138,15 +138,17 @@ func (a *AppAuth) PRNodeID(ctx context.Context, repo string, number int64) (stri
 	return pr.NodeID, nil
 }
 
-// graphQL runs one mutation. A GraphQL refusal arrives as a 200 with an errors
-// array. It is a refusal all the same, so it comes back as a *GitHubError a caller
-// maps to a 409 like any other 4xx.
-func (a *AppAuth) graphQL(ctx context.Context, repo, query string, vars map[string]any) error {
+// graphQL runs one query or mutation and decodes its data into data, when set. A
+// GraphQL error arrives as a 200 with an errors array, and comes back as a
+// *GitHubError a caller maps to a 409 like any other 4xx. It may be a refusal, a
+// rate limit or a failure at GitHub: nothing here tells them apart.
+func (a *AppAuth) graphQL(ctx context.Context, repo, query string, vars map[string]any, data any) error {
 	token, err := a.InstallationToken(ctx, repo)
 	if err != nil {
 		return err
 	}
 	var out struct {
+		Data   json.RawMessage `json:"data"`
 		Errors []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
@@ -158,6 +160,12 @@ func (a *AppAuth) graphQL(ctx context.Context, repo, query string, vars map[stri
 	if len(out.Errors) > 0 {
 		return &GitHubError{Status: http.StatusUnprocessableEntity, Message: out.Errors[0].Message}
 	}
+	if data == nil {
+		return nil
+	}
+	if err := json.Unmarshal(out.Data, data); err != nil {
+		return fmt.Errorf("decode github graphql data: %w", err)
+	}
 	return nil
 }
 
@@ -168,16 +176,32 @@ func (a *AppAuth) graphQL(ctx context.Context, repo, query string, vars map[stri
 func (a *AppAuth) EnqueuePR(ctx context.Context, repo, nodeID, head string) error {
 	vars := map[string]any{"id": nodeID}
 	if head == "" {
-		return a.graphQL(ctx, repo, `mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){clientMutationId}}`, vars)
+		return a.graphQL(ctx, repo, `mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){clientMutationId}}`, vars, nil)
 	}
 	vars["head"] = head
 	return a.graphQL(ctx, repo,
-		`mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$head}){clientMutationId}}`, vars)
+		`mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$head}){clientMutationId}}`, vars, nil)
 }
 
 // DequeuePR takes a pull request out of the merge queue.
 func (a *AppAuth) DequeuePR(ctx context.Context, repo, nodeID string) error {
-	return a.graphQL(ctx, repo, `mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}`, map[string]any{"id": nodeID})
+	return a.graphQL(ctx, repo, `mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}`, map[string]any{"id": nodeID}, nil)
+}
+
+// InMergeQueue reports whether a pull request is in the merge queue now.
+func (a *AppAuth) InMergeQueue(ctx context.Context, repo, nodeID string) (bool, error) {
+	var out struct {
+		Node struct {
+			Queued *bool `json:"isInMergeQueue"`
+		} `json:"node"`
+	}
+	if err := a.graphQL(ctx, repo, `query($id:ID!){node(id:$id){... on PullRequest{isInMergeQueue}}}`, map[string]any{"id": nodeID}, &out); err != nil {
+		return false, err
+	}
+	if out.Node.Queued == nil {
+		return false, fmt.Errorf("github does not say whether %s of %s is in the merge queue", nodeID, repo)
+	}
+	return *out.Node.Queued, nil
 }
 
 // EnableAutoMerge leaves a pull request for GitHub to merge, or to put in its
@@ -188,17 +212,17 @@ func (a *AppAuth) EnableAutoMerge(ctx context.Context, repo, nodeID, head, metho
 	vars := map[string]any{"id": nodeID, "head": head}
 	if method == "" {
 		return a.graphQL(ctx, repo,
-			`mutation($id:ID!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$head}){clientMutationId}}`, vars)
+			`mutation($id:ID!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$head}){clientMutationId}}`, vars, nil)
 	}
 	vars["method"] = strings.ToUpper(method)
 	return a.graphQL(ctx, repo,
-		`mutation($id:ID!,$head:GitObjectID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$head,mergeMethod:$method}){clientMutationId}}`, vars)
+		`mutation($id:ID!,$head:GitObjectID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$head,mergeMethod:$method}){clientMutationId}}`, vars, nil)
 }
 
 // DisableAutoMerge undoes EnableAutoMerge.
 func (a *AppAuth) DisableAutoMerge(ctx context.Context, repo, nodeID string) error {
 	return a.graphQL(ctx, repo,
-		`mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}`, map[string]any{"id": nodeID})
+		`mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}`, map[string]any{"id": nodeID}, nil)
 }
 
 // MergeMethod is the merge method MergePR should use on repo: the first of

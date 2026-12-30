@@ -393,6 +393,10 @@ func (h *gateHub) graphQL(body []byte, reply func(int, any)) {
 		pr.armed = true
 	case is("disablePullRequestAutoMerge"):
 		pr.armed = false
+	case strings.Contains(in.Query, "isInMergeQueue"):
+		queued := slices.ContainsFunc(h.entries, func(e *hubEntry) bool { return e.pr == pr })
+		reply(200, map[string]any{"data": map[string]any{"node": map[string]any{"isInMergeQueue": queued}}})
+		return
 	case is("dequeuePullRequest"):
 		if !h.dequeue(pr) {
 			refuse("Pull request is not in the merge queue")

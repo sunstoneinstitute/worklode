@@ -412,7 +412,7 @@ func (s *Store) DueGateLandings(ctx context.Context) (land, undo []GateLanding, 
 		rows, err = db.QueryContext(ctx,
 			`SELECT l.repo, l.head_sha, l.base_ref, l.pr_number, coalesce(pr.task_id, ''), l.op, l.attempts
 			   FROM review_landings l JOIN github_pull_requests pr ON pr.repo = l.repo AND pr.number = l.pr_number
-			  WHERE pr.state = 'open' AND l.op <> 'merge' AND l.outcome IN ('requested', 'ok')
+			  WHERE pr.state = 'open' AND l.op <> 'merge' AND l.outcome IN ('requested', 'ok', 'error')
 			  ORDER BY l.repo, l.pr_number, l.requested_at`)
 		if err != nil {
 			return fmt.Errorf("read landings: %w", err)

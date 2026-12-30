@@ -185,7 +185,9 @@ func (l *reviewGateLoop) landingWay(ctx context.Context, d store.GateLanding, pr
 
 // undo takes back a landing Worklode asked for whose approval is gone: a rejection,
 // a push, or the gate no longer enforced. The status stops the merge where it is
-// required. This stops it elsewhere too.
+// required. This stops it elsewhere too. Only GitHub saying that the pull request is
+// neither armed nor queued counts as nothing to take back. An error of any kind is
+// tried again.
 func (l *reviewGateLoop) undo(ctx context.Context, d store.GateLanding) {
 	key := fmt.Sprintf("landing of %s#%d@%s", d.Repo, d.Number, d.HeadSHA)
 	if l.waiting(d.Repo) || l.waiting(key) {
@@ -206,32 +208,37 @@ func (l *reviewGateLoop) undo(ctx context.Context, d store.GateLanding) {
 		failed(err)
 		return
 	}
+	message := ""
 	switch {
 	case pr.State != "open": // the sync stores it
+		message = "It is closed"
 	case pr.AutoMergeArmed():
 		l.s.observeGitHubCall("auto_merge_pr")
 		err = l.s.appAuth.DisableAutoMerge(ctx, d.Repo, pr.NodeID)
-	case pr.HeadSHA() == d.HeadSHA: // a push took it out of the queue already
-		l.s.observeGitHubCall("dequeue_pr")
-		err = l.s.appAuth.DequeuePR(ctx, d.Repo, pr.NodeID)
+	case pr.HeadSHA() != d.HeadSHA:
+		message = "A push took it out of the merge queue"
+	default:
+		l.s.observeGitHubCall("review_queue_entry")
+		var queued bool
+		if queued, err = l.s.appAuth.InMergeQueue(ctx, d.Repo, pr.NodeID); err == nil && !queued {
+			message = "It was no longer in the merge queue"
+		} else if err == nil {
+			l.s.observeGitHubCall("dequeue_pr")
+			err = l.s.appAuth.DequeuePR(ctx, d.Repo, pr.NodeID)
+		}
 	}
-	outcome, message := "ok", ""
-	var refused *githubauth.GitHubError
-	switch {
-	case errors.As(err, &refused) && refused.Status == http.StatusUnprocessableEntity:
-		outcome, message = "refused", refused.Message // there is nothing to take back
-	case err != nil:
+	if err != nil {
 		failed(err)
 		return
 	}
 	delete(l.retries, key)
-	l.s.reviewMetrics.Landing("cancel", outcome)
+	l.s.reviewMetrics.Landing("cancel", "ok")
 	if err := l.s.st.SettleLanding(ctx, d, d.Op, "cancelled", message, nil); err != nil {
 		l.logErr("record landing", err, "repo", d.Repo, "number", d.Number)
 		return
 	}
 	if err := l.s.recordGateEvent(ctx, "pr.merge_cancelled", d.Task, map[string]any{
-		"repo": d.Repo, "number": d.Number, "op": d.Op, "head_sha": d.HeadSHA, "outcome": outcome, "message": message,
+		"repo": d.Repo, "number": d.Number, "op": d.Op, "head_sha": d.HeadSHA, "outcome": "ok", "message": message,
 	}, nil); err != nil {
 		l.logErr("record landing taken back", err, "repo", d.Repo, "number", d.Number)
 	}
