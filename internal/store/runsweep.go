@@ -23,8 +23,9 @@ const abandonedAttempt = `a.ended_at IS NULL
 // whose time is up, and parks every abandoned attempt (abandonedAttempt), one
 // transaction each. It returns the number of attempts parked.
 //
-// Nobody can say what an abandoned agent spent since its last report, so its
-// whole reservation is settled as spent. The runner's meter has refused it
+// Nobody can say what an abandoned agent spent since the last heartbeat, so its
+// whole reservation is settled as spent, and what no heartbeat confirmed is
+// noted as unconfirmed. The runner's meter has refused it
 // money since well before this (WL-SPEC-86).
 func (s *Store) SweepRuns(ctx context.Context, now time.Time) (parked int, err error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE live AND expires_at <= $1 ORDER BY id`, now)
@@ -109,10 +110,7 @@ func (s *Store) parkAbandoned(tx *sql.Tx, now time.Time, run *model.Run, a *runA
 		reason = model.ParkTaken
 	}
 	if g != nil {
-		if err := chargeAgent(tx, a, g, g.ReservedMicros); err != nil {
-			return err
-		}
-		if err := s.settleAgent(tx, now, a, g, outcome, eventID); err != nil {
+		if err := s.settleUnknown(tx, now, a, g, outcome, eventID); err != nil {
 			return err
 		}
 	}

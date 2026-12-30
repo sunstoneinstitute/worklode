@@ -377,7 +377,8 @@ func (n *night) report() (Report, error) {
 	if err != nil {
 		return Report{Why: err.Error()}, nil //nolint:nilerr // a report that cannot be read is a finding
 	}
-	out := Report{Given: true, CostMicros: rep.Run.SpentMicros + rep.Run.OverspentMicros, Places: map[string]string{}}
+	out := Report{Given: true, CostMicros: rep.Run.SpentMicros + rep.Run.OverspentMicros - rep.Run.UnconfirmedMicros,
+		UnconfirmedMicros: rep.Run.UnconfirmedMicros, Places: map[string]string{}}
 	list := func(items []model.RunReportItem) []string {
 		var ids []string
 		for _, item := range items {
@@ -394,7 +395,8 @@ func (n *night) report() (Report, error) {
 	if n.mutant == Lies {
 		out.Landed, out.NeedsYou = append(out.Landed, out.NeedsYou...), nil
 	}
-	n.w.logf("report: landed %v, needs you %v, underway %v, $%.2f", out.Landed, out.NeedsYou, out.Underway, usd(out.CostMicros))
+	n.w.logf("report: landed %v, needs you %v, underway %v, $%.2f and up to $%.2f more",
+		out.Landed, out.NeedsYou, out.Underway, usd(out.CostMicros), usd(out.UnconfirmedMicros))
 	return out, nil
 }
 

@@ -1662,6 +1662,113 @@ func TestLeaseLockOrder(t *testing.T) {
 	}
 }
 
+// TestSpendWithoutTheRunner: when the runner is gone, or does not know what an
+// agent cost, the budget pays the whole reservation, and the report still
+// tells what is certain from what is not.
+func TestSpendWithoutTheRunner(t *testing.T) {
+	t.Parallel()
+	beat := func(f *runFixture, r *model.Run, agent, confirmed int64) {
+		f.Helper()
+		if _, err := f.s.RunnerBeat(f.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1, Agents: []model.AgentSpend{
+			{Agent: agent, ConfirmedMicros: confirmed}, {Agent: agent + 1000, ConfirmedMicros: 1}}}); err != nil {
+			f.Fatal(err)
+		}
+	}
+	agentOf := func(f *runFixture, r *model.Run) model.RunAgent { return f.run(r.ID).Attempts[0].Agents[0] }
+	for name, tc := range map[string]struct {
+		end                    func(f *runFixture, r *model.Run, n *model.NextAttemptResponse)
+		confirmed, unconfirmed int64
+	}{
+		"its runner is gone": {confirmed: 3 * usd, unconfirmed: 7 * usd, end: func(f *runFixture, r *model.Run, _ *model.NextAttemptResponse) {
+			*f.now = f.now.Add(24 * time.Hour)
+			if n, err := f.s.SweepRuns(f.Context(), *f.now); err != nil || n != 1 {
+				f.Fatalf("sweep = %d, %v", n, err)
+			}
+		}},
+		"its runner does not know": {confirmed: 4 * usd, unconfirmed: 6 * usd, end: func(f *runFixture, r *model.Run, n *model.NextAttemptResponse) {
+			for range 2 { // a repeat changes nothing
+				if _, err := f.s.ReportAgent(f.Context(), r.ID, n.Agent.ID, model.ReportAgentInput{Epoch: 1,
+					SpentMicros: 4 * usd, SpentUnknown: true, Outcome: model.AgentCrashed}); err != nil {
+					f.Fatal(err)
+				}
+			}
+			f.park(r, n.Attempt.ID, model.ParkCrashed)
+		}},
+		"its runner knows": {confirmed: 6 * usd, end: func(f *runFixture, r *model.Run, n *model.NextAttemptResponse) {
+			f.settle(r, n.Agent.ID, 6*usd, model.AgentCrashed)
+			f.park(r, n.Attempt.ID, model.ParkCrashed)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			f.task()
+			r := f.start(nil)
+			n := f.mustNext(r)
+			beat(f, r, n.Agent.ID, 3*usd)
+			beat(f, r, n.Agent.ID, usd)  // an old one
+			beat(f, r, n.Agent.ID, -usd) // nonsense
+			if g := agentOf(f, r); g.ConfirmedMicros != 3*usd || g.SpentMicros != 3*usd {
+				t.Fatalf("after the beats: %+v", g)
+			}
+			// The running total may count an unfinished call at its worst.
+			f.settle(r, n.Agent.ID, 5*usd, "")
+			if g := agentOf(f, r); g.ConfirmedMicros != 3*usd || g.SpentMicros != 5*usd {
+				t.Fatalf("after a running total: %+v", g)
+			}
+			tc.end(f, r, n)
+			beat(f, r, n.Agent.ID, 9*usd) // too late
+			spent := tc.confirmed + tc.unconfirmed
+			got := f.run(r.ID)
+			a := got.Attempts[0]
+			if got.SpentMicros != spent || got.UnconfirmedMicros != tc.unconfirmed || got.ReservedMicros != 0 ||
+				a.SpentMicros != spent || a.UnconfirmedMicros != tc.unconfirmed ||
+				a.Agents[0].SpentMicros != spent || a.Agents[0].ConfirmedMicros != tc.confirmed {
+				t.Errorf("run = %+v", got)
+			}
+			rep, err := f.s.RunReport(t.Context(), r.ID)
+			if err != nil || rep.Run.UnconfirmedMicros != tc.unconfirmed || len(rep.NeedsYou) != 1 ||
+				rep.NeedsYou[0].UnconfirmedMicros != tc.unconfirmed || rep.NeedsYou[0].SpentMicros != spent {
+				t.Errorf("report = %+v, %v", rep, err)
+			}
+		})
+	}
+	t.Run("more than its reservation", func(t *testing.T) {
+		t.Parallel()
+		f := newRunFixture(t)
+		f.task()
+		r := f.start(nil)
+		n := f.mustNext(r)
+		beat(f, r, n.Agent.ID, 11*usd)
+		if g := agentOf(f, r); g.ConfirmedMicros != 10*usd || g.SpentMicros != 10*usd {
+			t.Errorf("agent = %+v, want the reservation at most", g)
+		}
+		_, err := f.s.ReportAgent(t.Context(), r.ID, n.Agent.ID, model.ReportAgentInput{Epoch: 1, SpentUnknown: true})
+		wantErr(t, "an unknown cost without an end", err, ErrInvalidInput)
+	})
+}
+
+// TestRunsCountOpenAttempts: a list of runs says which still hold a task,
+// also after their end.
+func TestRunsCountOpenAttempts(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	f.task()
+	f.task()
+	r := f.start(nil)
+	first := f.mustNext(r)
+	f.mustNext(r)
+	f.settle(r, first.Agent.ID, usd, model.AgentDone)
+	f.park(r, first.Attempt.ID, model.ParkReview)
+	if _, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := f.s.ListRuns(t.Context(), model.RunListParams{})
+	if err != nil || len(runs) != 1 || runs[0].OpenAttempts != 1 || f.run(r.ID).OpenAttempts != 1 {
+		t.Errorf("runs = %+v, %v, want one with one open attempt", runs, err)
+	}
+}
+
 func TestSweepRuns(t *testing.T) {
 	t.Parallel()
 	sweep := func(f *runFixture) int {
