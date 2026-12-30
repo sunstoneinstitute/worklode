@@ -416,12 +416,17 @@ func Decompose(tx *sql.Tx, now time.Time, parentID string, titles []string, crea
 		trimmed[i] = tt
 	}
 
+	// Creating the children locks the project, and the roll-up at the end may
+	// reach the parent's own parent: take the whole line first.
+	if err := LockTaskLines(tx, parentID); err != nil {
+		return nil, err
+	}
 	var projectID, priority, state, kind string
 	var concern sql.NullString
 	var wasFlagged bool
 	err := tx.QueryRow(
 		`SELECT project_id, priority, state, kind, concern, needs_decomposition
-		   FROM tasks WHERE id = $1 FOR UPDATE`,
+		   FROM tasks WHERE id = $1`,
 		parentID).Scan(&projectID, &priority, &state, &kind, &concern, &wasFlagged)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("task %s: %w", parentID, ErrNotFound)

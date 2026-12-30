@@ -86,9 +86,13 @@ func containerTarget(children []childState) string {
 // a live child transitioning would otherwise move — and emit events against —
 // a row nothing can see.
 func ResolveHierarchy(tx *sql.Tx, now time.Time, parentID string, eventID int64) error {
+	// Locked before anything is read: two children moving at once each see only
+	// their own move, and the later one has to wait here and then count the
+	// other's. Under READ COMMITTED the children query below starts after the
+	// lock is granted, so it sees what the earlier one committed.
 	var state string
 	var deleted bool
-	err := tx.QueryRow(`SELECT state, deleted_at IS NOT NULL FROM tasks WHERE id = $1`,
+	err := tx.QueryRow(`SELECT state, deleted_at IS NOT NULL FROM tasks WHERE id = $1 FOR NO KEY UPDATE`,
 		parentID).Scan(&state, &deleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("task %s: %w", parentID, ErrNotFound)
@@ -106,19 +110,6 @@ func ResolveHierarchy(tx *sql.Tx, now time.Time, parentID string, eventID int64)
 	}
 	target := containerTarget(children)
 	if target == "" || target == state {
-		return nil
-	}
-
-	// A move is due. Two children moving at once both get here, so take the
-	// parent's lock and decide again on what the other one committed: losing
-	// that race must not fail this child's own transition.
-	if state, err = LockTaskState(tx, parentID); err != nil {
-		return err
-	}
-	if children, err = childStates(tx, parentID); err != nil {
-		return err
-	}
-	if target = containerTarget(children); target == "" || target == state || state == "draft" {
 		return nil
 	}
 

@@ -471,6 +471,13 @@ func applyFacts(tx *sql.Tx, now time.Time, eventID int64, gathered []*repoFacts,
 				return err
 			}
 		}
+		ids := make([]string, 0, len(f.tasks))
+		for _, c := range f.tasks {
+			ids = append(ids, c.TaskID)
+		}
+		if err := store.LockTaskLines(tx, ids...); err != nil {
+			return err
+		}
 		for _, c := range f.tasks {
 			moved, err := store.ResolveDelivery(tx, now, c.TaskID, f.repo, eventID)
 			if err != nil {

@@ -575,7 +575,7 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 			if open > 0 {
 				return nil
 			}
-			// state came from lockTaskOwnership's FOR UPDATE read, so the
+			// state came from lockTaskOwnership's locked read, so the
 			// transition needs no re-read.
 			return transitionKnown(tx, now, taskID, state, state, "merged", eventID)
 		})

@@ -29,7 +29,7 @@ func requireActor(tx *sql.Tx, actorID string) error {
 // being read. A missing task is ErrNotFound.
 func lockTaskOwnership(tx *sql.Tx, id string) (project, state, assignee string, err error) {
 	err = tx.QueryRow(
-		`SELECT project_id, state, COALESCE(assignee, '') FROM tasks WHERE id = $1 FOR UPDATE`, id,
+		`SELECT project_id, state, COALESCE(assignee, '') FROM tasks WHERE id = $1 FOR NO KEY UPDATE`, id,
 	).Scan(&project, &state, &assignee)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", "", fmt.Errorf("task %s: %w", id, ErrNotFound)
@@ -216,7 +216,7 @@ func StartTask(tx *sql.Tx, now time.Time, id, actorID string, eventID int64) (st
 		assignee = actorID
 	}
 
-	// state came from lockTaskOwnership's FOR UPDATE read, so the transition
+	// state came from lockTaskOwnership's locked read, so the transition
 	// needs no re-read.
 	if err := transitionKnown(tx, now, id, state, "ready", "in_progress", eventID); err != nil {
 		return "", err

@@ -54,6 +54,10 @@ func RecordLocalMerge(tx *sql.Tx, now time.Time, repo, sha string, taskIDs []str
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
 
+	if err := LockTaskLines(tx, ids...); err != nil {
+		return nil, err
+	}
+
 	out := make([]LocalMergeOutcome, 0, len(ids))
 	var movedIDs []string
 	for _, taskID := range ids {

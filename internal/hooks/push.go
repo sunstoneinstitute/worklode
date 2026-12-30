@@ -158,8 +158,12 @@ func applyMainPush(tx *sql.Tx, eventID int64, repo string, now time.Time, p push
 	// ResolveDelivery is per-task and reads only repo-level frontiers it
 	// never writes, so the outcome is order-independent; sorting only keeps
 	// the resulting state_log ordering reproducible.
+	tasks := slices.Sorted(maps.Keys(affected))
+	if err := store.LockTaskLines(tx, tasks...); err != nil {
+		return err
+	}
 	var movedIDs []string
-	for _, taskID := range slices.Sorted(maps.Keys(affected)) {
+	for _, taskID := range tasks {
 		moved, err := store.ResolveDelivery(tx, now, taskID, repo, eventID)
 		if err != nil {
 			return err

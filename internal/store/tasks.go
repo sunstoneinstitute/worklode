@@ -326,7 +326,7 @@ func Transition(tx *sql.Tx, now time.Time, taskID, from, to string, eventID int6
 }
 
 // transitionKnown is Transition for a caller that already read the task's
-// state in this transaction under FOR UPDATE: current is that read. Holding
+// state in this transaction under a row lock: current is that read. Holding
 // the row lock is what makes passing the value in equivalent to re-reading it
 // — nothing else can move the task until the transaction ends — so a caller
 // whose read was unlocked must call Transition and pay for the re-read.
@@ -341,6 +341,11 @@ func Transition(tx *sql.Tx, now time.Time, taskID, from, to string, eventID int6
 func transitionKnown(tx *sql.Tx, now time.Time, taskID, current, from, to string, eventID int64) error {
 	if !workflow.Known(from, to) {
 		return fmt.Errorf("task %s: %s -> %s: %w", taskID, from, to, ErrBadTransition)
+	}
+	// Ahead of the children lookup, which a new childOf edge would otherwise
+	// slip past, and of every other row this move locks.
+	if err := LockTaskLines(tx, taskID); err != nil {
+		return err
 	}
 	// Only a move touching a forbidden state pays for the children lookup.
 	if containerForbiddenStates[from] || containerForbiddenStates[to] {
@@ -464,10 +469,45 @@ func TaskState(tx *sql.Tx, taskID string) (string, error) {
 
 // LockTaskState is TaskState holding the row until the transaction ends, with
 // the lock the state UPDATE takes, so a move chosen from the answer cannot lose
-// a race to another mover. Call it only when a move is due, to leave the rows
-// a transaction locks, and their order, as they were.
+// a race to another mover.
 func LockTaskState(tx *sql.Tx, taskID string) (string, error) {
 	return readTaskState(tx, taskID, " FOR NO KEY UPDATE")
+}
+
+// LockTaskLines locks the given tasks and all their ancestors until the
+// transaction ends, with the lock the state UPDATE takes: children before
+// parents, and tasks of one level in id order. A task's state follows its
+// children's (WL-REQ-90), so a move of a task may move its parent too, and
+// every transaction takes the rows in this one order. An unknown id locks
+// nothing.
+//
+// A transaction that moves several tasks names them all in one call before it
+// moves the first, and one that also locks a project, plan, lease or token row
+// calls this ahead of that. FOR NO KEY UPDATE, not FOR UPDATE: the latter would
+// also make every insert of a row referring to one of the tasks wait.
+func LockTaskLines(tx *sql.Tx, ids ...string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	// The depth is counted from the root, so one task gets the same rank
+	// whichever descendant a transaction reaches it from. The bound ends the
+	// walk on a stored cycle.
+	if _, err := tx.Exec(
+		`WITH RECURSIVE up AS (
+		     SELECT id AS start, id, 0 AS hops FROM unnest($1::text[]) AS id
+		     UNION ALL
+		     SELECT up.start, e.to_task, up.hops + 1
+		       FROM up JOIN task_edges e ON e.from_task = up.id AND e.type = 'childOf'
+		      WHERE up.hops < 8),
+		 line AS (
+		     SELECT id, max(depth) AS depth
+		       FROM (SELECT id, max(hops) OVER (PARTITION BY start) - hops AS depth FROM up) d
+		      GROUP BY id)
+		 SELECT t.id FROM tasks t JOIN line ON line.id = t.id
+		  ORDER BY line.depth DESC, t.id FOR NO KEY UPDATE OF t`, ids); err != nil {
+		return fmt.Errorf("lock %s and ancestors: %w", strings.Join(ids, ", "), err)
+	}
+	return nil
 }
 
 func readTaskState(tx *sql.Tx, taskID, lock string) (string, error) {
@@ -537,7 +577,7 @@ func checkKindRetag(tx *sql.Tx, id, kind string) error {
 		return err
 	}
 	var current string
-	if err := tx.QueryRow(`SELECT kind FROM tasks WHERE id = $1 FOR UPDATE`, id).Scan(&current); err != nil {
+	if err := tx.QueryRow(`SELECT kind FROM tasks WHERE id = $1 FOR NO KEY UPDATE`, id).Scan(&current); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("task %s: %w", id, ErrNotFound)
 		}
@@ -1213,6 +1253,11 @@ func insertEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string,
 		}
 	}
 	if typ == "childOf" {
+		// Every move of a task holds these rows too, so the parent cannot reach
+		// a state that takes no children between the check and the insert.
+		if err := LockTaskLines(tx, fromTask, toTask); err != nil {
+			return err
+		}
 		if err := checkHierarchy(tx, fromTask, toTask, project); err != nil {
 			return err
 		}
