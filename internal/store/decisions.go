@@ -424,7 +424,11 @@ func (s *Store) EditDecision(ctx context.Context, taskID, key, actorID string, i
 	if err != nil {
 		return nil, err
 	}
-	payload, err := EventPayload(map[string]any{"task": taskID, "actor": actorID, "key": key})
+	members := map[string]any{"task": taskID, "actor": actorID, "key": key}
+	if in.Task != "" && in.Task != taskID {
+		members["to_task"] = in.Task
+	}
+	payload, err := EventPayload(members)
 	if err != nil {
 		return nil, err
 	}

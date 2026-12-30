@@ -191,8 +191,9 @@ var ErrProcess = errors.New("not allowed at this step")
 // event behind. A caller answers with what already stands, not with an error.
 var ErrNoChange = errors.New("nothing changed")
 
-// ErrProjectClosed refuses a write on a closed project.
-var ErrProjectClosed = errors.New("this project is closed")
+// ErrProjectClosed refuses a write on a closed project. The sentence is the
+// whole answer, the same wherever the write came from.
+var ErrProjectClosed = errors.New("this project is closed: only tasks that were still open can be finished or dropped")
 
 // plainError is a refusal whose text is written for the person who reads it:
 // the sentinel decides the HTTP status and stays out of the sentence.

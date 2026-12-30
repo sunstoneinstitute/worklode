@@ -113,7 +113,7 @@ func validateArtifacts(artifacts []string) string {
 // It also materializes the review lanes the project's stamped approval flow
 // demands of the new deliverable (WL-REQ-124), in the same transaction that
 // records the creation. A project with no snapshot is untouched.
-func (s *server) recordDeliverable(ctx context.Context, source string, in store.DeliverableInput) (*model.Deliverable, error) {
+func (s *server) recordDeliverable(ctx context.Context, source string, in store.DeliverableInput, sub Subject) (*model.Deliverable, error) {
 	now := s.st.Now()
 
 	var created *model.Deliverable
@@ -128,6 +128,9 @@ func (s *server) recordDeliverable(ctx context.Context, source string, in store.
 		"milestone":   in.MilestoneID,
 		"created_by":  in.CreatedBy,
 	}, func(tx *sql.Tx, _ int64) error {
+		if err := requirePlanAuthority(tx, "project", in.ProjectID, sub); err != nil {
+			return err
+		}
 		d, err := store.CreateDeliverable(tx, now, in)
 		if err != nil {
 			return err
@@ -198,7 +201,7 @@ func (s *server) createDeliverable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	created, err := s.recordDeliverable(r.Context(), writeSource(r), in)
+	created, err := s.recordDeliverable(r.Context(), writeSource(r), in, subjectFrom(r))
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -210,15 +213,18 @@ func (s *server) createDeliverable(w http.ResponseWriter, r *http.Request) {
 // one recorded event, with the source naming the surface the person used. It
 // counts the attempt on worklode_deliverable_reports_total. version is the
 // version the report is about, "" for the newest.
-func (s *server) reportDeliverableState(ctx context.Context, source, id, state, version, actor, note string) error {
+func (s *server) reportDeliverableState(ctx context.Context, source, id, state, version, note string, sub Subject) error {
 	err := s.recordEvent(ctx, source, "deliverable.reported", map[string]string{
 		"deliverable": id,
 		"state":       state,
 		"version":     version,
-		"actor":       actor,
+		"actor":       sub.ActorID,
 		"note":        note,
 	}, func(tx *sql.Tx, eventID int64) error {
-		return store.ReportDeliverableState(tx, eventID, s.st.Now(), id, state, version, source, actor, note)
+		if err := requirePlanAuthority(tx, "deliverable", id, sub); err != nil {
+			return err
+		}
+		return store.ReportDeliverableState(tx, eventID, s.st.Now(), id, state, version, source, sub.ActorID, note)
 	})
 	s.observeDeliverableReport(source, deliverableReportOutcome(err))
 	return err
@@ -255,7 +261,7 @@ func (s *server) reportDeliverable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.reportDeliverableState(r.Context(), source, id, req.State, strings.TrimSpace(req.Version),
-		actorIDFrom(r), strings.TrimSpace(req.Note))
+		strings.TrimSpace(req.Note), subjectFrom(r))
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		// The web app shows this beside the Report button
@@ -293,6 +299,9 @@ func (s *server) patchDeliverable(w http.ResponseWriter, r *http.Request) {
 		"deliverable": id,
 		"milestone":   *req.Milestone,
 	}, func(tx *sql.Tx, eventID int64) error {
+		if err := requirePlanAuthority(tx, "deliverable", id, subjectFrom(r)); err != nil {
+			return err
+		}
 		if err := store.SetDeliverableMilestone(tx, s.st.Now(), id, *req.Milestone); err != nil {
 			return err
 		}

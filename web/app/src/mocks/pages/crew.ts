@@ -22,7 +22,7 @@ function roster(id: unknown) {
 
 /** The roster of a project that can still change */
 function open(id: unknown) {
-  if (investigations.get(String(id))?.closed) throw new Refusal(409, "this project is closed: you can still read everything in it, but nothing changes any more")
+  if (investigations.get(String(id))?.closed) throw new Refusal(409, "this project is closed: only tasks that were still open can be finished or dropped")
   return roster(id)
 }
 

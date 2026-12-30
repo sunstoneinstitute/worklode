@@ -511,11 +511,9 @@ func SubmitVersion(tx *sql.Tx, now time.Time, eventID int64, deliverableID, acto
 
 // requireCrew refuses anyone who is not in the project's Crew.
 func requireCrew(tx *sql.Tx, projectID, actorID string) error {
-	var member bool
-	if err := tx.QueryRow(
-		`SELECT EXISTS (SELECT 1 FROM project_participants WHERE project_id = $1 AND actor_id = $2)`,
-		projectID, actorID).Scan(&member); err != nil {
-		return fmt.Errorf("crew of project %s: %w", projectID, err)
+	member, err := inCrew(tx, projectID, actorID)
+	if err != nil {
+		return err
 	}
 	if !member {
 		return fmt.Errorf("%w: only the project's Crew submits versions; ask the lead to add you", ErrForbidden)

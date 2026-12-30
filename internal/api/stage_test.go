@@ -2,13 +2,16 @@ package api_test
 
 import (
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
@@ -726,4 +729,90 @@ func TestOnlyTheLeadChoosesTheDeputy(t *testing.T) {
 	v.want(http.StatusForbidden, "DELETE", "/participants/dag", sam, nil)
 	v.want(http.StatusOK, "POST", "/stage", dag, map[string]any{"stage": "research"})
 	v.want(http.StatusNoContent, "DELETE", "/participants/dag", dag, nil)
+}
+
+// TestOnlyTheCrewChangesThePlan: milestones, deliverables, states reported by
+// hand and sign-offs asked for by hand belong to the Crew and to an
+// administrator. Everybody else reads them.
+func TestOnlyTheCrewChangesThePlan(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+	if err := st.CreateActor(t.Context(), "alice", "human", "Alice", true); err != nil {
+		t.Fatal(err)
+	}
+	alice, err := st.CreateToken(t.Context(), "alice", "test token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := buildInvestigation(t, st, h, nil, alice)
+	browser := sessionFor(t, h, iss, map[string]any{"preferred_username": "olga", "name": "Olga",
+		"groups": []string{"user"}, "githubUsername": "olga"})
+	olga, err := st.CreateToken(t.Context(), "olga", "test token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const says = "only somebody on this project's Crew can change what it delivers"
+	send := func(token, method, path string, body any) *httptest.ResponseRecorder {
+		t.Helper()
+		return doReq(t, h, method, "/api/v1"+path, token, body)
+	}
+	made := func(rr *httptest.ResponseRecorder) string {
+		t.Helper()
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("create = %d: %s", rr.Code, rr.Body)
+		}
+		return decodeMap(t, rr)["id"].(string)
+	}
+
+	for i, who := range []string{v.tokens["mia"], alice} {
+		milestone := made(send(who, "POST", "/projects/proj/milestones", model.CreateMilestoneInput{Title: "Fieldwork"}))
+		piece := made(send(who, "POST", "/projects/proj/deliverables", model.CreateDeliverableInput{Name: fmt.Sprint("Map ", i)}))
+		acts := []struct {
+			method, path string
+			body         any
+		}{
+			{"POST", "/projects/proj/milestones", model.CreateMilestoneInput{Title: "More"}},
+			{"POST", "/projects/proj/deliverables", model.CreateDeliverableInput{Name: fmt.Sprint("More ", i)}},
+			{"PATCH", "/deliverables/" + piece, map[string]any{"milestone": milestone}},
+			{"POST", "/references", model.EntityEdge{FromKind: "milestone", From: milestone, ToKind: "deliverable", To: piece, Rel: "depends_on"}},
+			{"POST", "/deliverables/" + piece + "/report", model.ReportDeliverableInput{State: "failed"}},
+			{"POST", "/approvals", model.RequireApprovalInput{EntityKind: "deliverable", EntityID: piece, Actor: "dag"}},
+			{"PATCH", "/deliverables/" + piece, map[string]any{"milestone": ""}},
+			{"POST", "/refs/rename", model.RefRenameInput{From: piece, To: fmt.Sprint("WL-DEL-9", i, "0")}},
+			{"POST", "/refs/rename", model.RefRenameInput{From: milestone, To: fmt.Sprint("WL-MILE-9", i, "0")}},
+			{"DELETE", fmt.Sprint("/milestones/WL-MILE-9", i, "0"), nil},
+		}
+		for j, act := range acts {
+			if j == len(acts)-1 {
+				// Its old ref still finds the milestone, and the rule with it.
+				if rr := send(olga, act.method, "/milestones/"+milestone, nil); rr.Code != http.StatusForbidden {
+					t.Errorf("olga deletes a milestone by its old ref = %d: %s", rr.Code, rr.Body)
+				}
+			}
+			if rr := send(olga, act.method, act.path, act.body); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), says) {
+				t.Errorf("olga: %s %s = %d: %s", act.method, act.path, rr.Code, rr.Body)
+			}
+			if rr := send(who, act.method, act.path, act.body); rr.Code/100 != 2 {
+				t.Errorf("one who may: %s %s = %d: %s", act.method, act.path, rr.Code, rr.Body)
+			}
+		}
+	}
+
+	// The same rules hold in the cockpit.
+	headers := map[string]string{"Sec-Fetch-Site": "same-origin", "Cookie": "wl_session=" + browser}
+	for path, form := range map[string]url.Values{
+		"/projects/proj/deliverables":                         {"name": {"Olga's map"}},
+		"/deliverables/" + v.pieces[pieceDataset] + "/report": {"state": {"failed"}},
+	} {
+		if rr := doForm(t, h, path, form, headers); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "ask the project lead to add you") {
+			t.Errorf("olga posts the form %s = %d: %s", path, rr.Code, rr.Body)
+		}
+	}
+
+	// A project without stages keeps its open plan.
+	createProject(t, st, "tools")
+	id := made(send(olga, "POST", "/projects/tools/deliverables", model.CreateDeliverableInput{Name: "Release"}))
+	if rr := send(olga, "POST", "/deliverables/"+id+"/report", model.ReportDeliverableInput{State: "published"}); rr.Code != http.StatusOK {
+		t.Errorf("report in an engineering project = %d: %s", rr.Code, rr.Body)
+	}
 }

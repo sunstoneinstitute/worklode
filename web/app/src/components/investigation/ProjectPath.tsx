@@ -109,7 +109,7 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
     return (
       <NextStep ref={ref} title="Nothing: this project is closed">
         <p>
-          {stage.closed_by ? `${name(stage.closed_by)} closed it` : "It was closed"}, <Moment value={stage.closed_at} />. Everything in it stays here to read, and nothing can change any more.
+          {stage.closed_by ? `${name(stage.closed_by)} closed it` : "It was closed"}, <Moment value={stage.closed_at} />. Everything in it stays here to read. Only tasks that were still open can be finished or dropped.
         </p>
       </NextStep>
     )

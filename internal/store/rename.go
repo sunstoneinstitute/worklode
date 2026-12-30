@@ -315,11 +315,17 @@ func RenameRef(tx *sql.Tx, now time.Time, in model.RefRenameInput, eventID int64
 	if err != nil {
 		return res, err
 	}
-	if n.kind == "task" {
+	switch n.kind {
+	case "task":
 		// A dossier's revision and sign-offs name the task by its ref.
-		if err := refuseIntakeRename(tx, n.id); err != nil {
-			return res, err
-		}
+		err = refuseIntakeRename(tx, n.id)
+	case "milestone":
+		err = keepFlowPiece(tx, "milestones", n.id)
+	case "deliverable":
+		err = keepFlowPiece(tx, "deliverables", n.id)
+	}
+	if err != nil {
+		return res, err
 	}
 	if in.Kind != "" && in.Kind != n.kind {
 		return res, fmt.Errorf("%s is a %s, not a %s: %w", in.From, n.kind, in.Kind, ErrInvalidInput)
@@ -345,6 +351,13 @@ func RenameRef(tx *sql.Tx, now time.Time, in model.RefRenameInput, eventID int64
 	project, err := projectByKeyTx(tx, key)
 	if err != nil {
 		return res, err
+	}
+	// The event names the refs as they were typed. An old ref of a node that
+	// has since moved names the project it left.
+	for _, id := range []string{n.project, project} {
+		if err := requireChangeable(tx, id); err != nil {
+			return res, err
+		}
 	}
 	moving := project != n.project
 	if err := checkMove(tx, n, moving); err != nil {

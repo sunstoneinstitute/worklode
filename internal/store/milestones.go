@@ -393,6 +393,9 @@ func DeleteMilestone(tx *sql.Tx, id string, cascade bool) (*model.MilestoneDelet
 	if err != nil {
 		return nil, fmt.Errorf("get milestone %s: %w", id, err)
 	}
+	if err := keepFlowPiece(tx, "milestones", id); err != nil {
+		return nil, err
+	}
 	out := &model.MilestoneDeletion{Milestone: *m}
 
 	if !cascade {
@@ -431,6 +434,9 @@ func DeleteMilestone(tx *sql.Tx, id string, cascade bool) (*model.MilestoneDelet
 	// Detached first, so each delete works on a row that no longer names the
 	// milestone and the FK has nothing left to null.
 	for _, d := range deliverables {
+		if err := keepFlowPiece(tx, "deliverables", d); err != nil {
+			return nil, err
+		}
 		if err := keepFlowDeliverable(tx, d); err != nil {
 			return nil, err
 		}
