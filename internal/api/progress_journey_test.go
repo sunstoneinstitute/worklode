@@ -20,18 +20,14 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// jsonPost drives one page-script write: a same-origin JSON POST carrying the
-// X-Requested-With header its route asks for (WL-REQ-1338, WL-REQ-1307), plus
+// jsonPost drives one page write: a same-origin JSON POST carrying the
+// X-Requested-With header /api/v1 asks for (WL-REQ-1307), plus
 // the caller's session cookie.
 func jsonPost(t *testing.T, h http.Handler, path, session, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	from := "lode-cockpit"
-	if strings.HasPrefix(path, "/api/v1/") {
-		from = "lode-web"
-	}
-	req.Header.Set("X-Requested-With", from)
+	req.Header.Set("X-Requested-With", "lode-web")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	if session != "" {
 		req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
