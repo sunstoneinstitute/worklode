@@ -89,6 +89,13 @@ the project is refused with each item named, and the lead cannot be removed
 while lead handoff is unimplemented. The same roster, with the same
 affordances, is on the project's Crew page in the web cockpit.
 
+A project can choose its own workflow: which task states it uses, and which
+steps lead into them. `lode project workflow <project>` shows what is in force,
+and `lode project set workflow <project> --file <json>` replaces it, after a
+`--dry-run` if you want to see what would change. A project that chooses nothing
+has every state and every step. `lode project set workflow --help` explains the
+file and shows two complete ones.
+
 Managing projects, actors, and tokens requires an admin actor; the
 bootstrap actor is admin, and `lode actor add --admin` creates more.
 

@@ -55,6 +55,7 @@ The table names files, not lines, because lines move. "Skills" means
 | Task kinds | `ns/concept.ttl` (`wlc:TaskKind`), `ns/task-kinds.ttl`; generated into `internal/ns/gen.go` | `worklode/SKILL.md`, `worklode/references/entities-and-edges.md`, `writing-docs`, `next`, `start-agent-loop`, `.claude/skills/filing-follow-ups` |
 | Kinds a plan may mint, plan task keys | `internal/designdoc/plantasks.go` | `writing-docs` |
 | Task states | `internal/model/task.go`; latest state migration in `deploy/base/migrations/` | `worklode/SKILL.md`, `worklode/references/entities-and-edges.md`, `worklode/references/webhooks.md`, `writing-docs`, `done` |
+| States every workflow has, entries a workflow may allow | `internal/workflow/workflow.go` | `worklode/SKILL.md`, `worklode/references/entities-and-edges.md` |
 | Task priorities, concerns | `internal/model/task.go` | `writing-docs`, `worklode/SKILL.md`, `.claude/skills/filing-follow-ups` |
 | Reserved done references | `internal/model/donerefs.go` | `working-under-worklode` |
 | Rule kinds and ref infixes | `ns/concept.ttl`, `internal/designdoc/resolve.go`, `internal/refkind/refkind.go` | `writing-docs`, `worklode/SKILL.md`, `worklode/references/specs-and-docs.md`, `worklode/references/entities-and-edges.md`, `consolidate-specs`, `splitting-specs-into-plans` |

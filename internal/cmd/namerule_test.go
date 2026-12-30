@@ -95,6 +95,7 @@ var nounViews = map[string]bool{
 	"lode project focus":      true,
 	"lode project rally":      true,
 	"lode project repo":       true,
+	"lode project workflow":   true,
 	"lode secret catalog":     true,
 	"lode secret status":      true,
 	"lode task blockers":      true,

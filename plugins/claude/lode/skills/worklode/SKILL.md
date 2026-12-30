@@ -44,6 +44,14 @@ Every pre-merged state can go to `abandoned`; every terminal-ish state
 (`merged`, `deployed_dev`, `deployed_prod`, `released`, `completed`, `abandoned`) can be
 sent back to `ready` by `reopen`, which requires a fresh claim.
 
+A project can narrow this. Its workflow picks which of `in_review`,
+`deployed_dev`, `deployed_prod` and `released` its tasks use, and which steps
+lead into them. The other six states and every other step hold everywhere,
+except `ready→in_review`, which only the built-in workflow has. `lode project
+workflow <project>` shows what is in force; a project that chose nothing has
+the whole diagram. A task that names its own workflow shows a `workflow` line in
+`lode task show` and the brief. Details: `references/entities-and-edges.md`.
+
 **You drive:** `draft→ready` (`task publish`), `ready→in_progress` (`task
 claim`/`next` when the work needs a worktree; `task start` when it doesn't —
 e.g. a design/review task that's just a judgment call, no code),
@@ -58,7 +66,8 @@ changes), anything `→abandoned` (`task abandon`), non-code work `→completed`
 task), `→merged` (the merge SHA lands on the default branch via a `push`
 event — not the merge itself), `merged→deployed_dev/deployed_prod/released`
 (Flux reconciliation, resolved forward-only against whatever facts have
-arrived, in any order). Full event-by-event table: `references/webhooks.md`.
+arrived, in any order). A webhook skips a step the workflow leaves out. Full
+event-by-event table: `references/webhooks.md`.
 
 `review add` on a `merged` or later task, or a `draft` one, is refused: file a
 new task for the follow-up change (WL-REQ-1324).
@@ -143,7 +152,7 @@ lode task show <id>                     # body, edges, blocked status, lease hol
 lode task claim [<id>]                  # lease it, create its worktree
 lode work next                      # claim the top-ranked ready task
 lode task start [<id>]                  # ready->in_progress, no worktree/lease (e.g. a design/review call)
-lode task submit [<id>]                 # in_progress->in_review
+lode task submit [<id>]                 # in_progress->in_review, where the project's workflow has it
 lode task set state merged <id>         # close landed work by hand; warns on stderr when no merge is found or a deliverable is unreported
 lode task unassign [<id>]               # clear assignee (needed before `start` on someone else's task)
 lode task block <id> --by <id>           # --stage spec|build|deploy (default build; deploy holds the merge only)

@@ -89,6 +89,24 @@ project. `lode task brief <id> --json` carries the result as
 (a list, never null). The task's own `deliverables` is null when it inherits.
 The `working-under-worklode` and `done` skills read the two brief fields.
 
+**A project's workflow (WL-REQ-151).** `lode project workflow <id> [--json]`
+prints a project's workflows and automations. `lode project set workflow <id>
+--file <json>` (`-` for stdin) replaces them, and the `--json` of the read is a
+file it takes unchanged. `--dry-run` checks the file with the server's rules
+(`internal/workflow`), prints what would change and the warnings, and writes
+nothing; with `--json` it prints `project`, `dry_run`, `changes`,
+`default_from`, `default_to`, the `workflows_*` and `automations_*` lists
+`added`, `removed` and `changed`, `automations_reordered` and `warnings`. `lode
+task add` and `lode task edit` take `--workflow <name>`, and `--workflow ""` on
+an edit clears it. `lode task show` and `lode task brief` print a `workflow`
+line for a task that names one, which is the task's `workflow` in `--json`. The
+command's `--help` is the reference for the file: its two examples are run by
+`TestWorkflowHelpExamples`. The `worklode` skill and its
+`references/entities-and-edges.md` and `references/webhooks.md` say how a
+workflow narrows the state diagram, and the `done` skill says what to do without
+an `in_review`. The review task a change opens (WL-REQ-1617) names both commands
+in its body, from `internal/watcher/workflows.go`.
+
 **The done check (WL-REQ-135).** `lode task set state merged <id>` closes the
 task and then checks what the task declares. It writes what it finds to stderr,
 and nothing it finds changes the exit code or the shape of `--json`. The task it

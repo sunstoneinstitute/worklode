@@ -65,7 +65,7 @@ func (s *server) addTaskTools() {
 	s.addTool("task_update", "Change a task's title, body or priority.",
 		`{"type":"object","properties":{`+projectProp+`,"id":{"type":"string","description":"The task's ref, as written or spoken."},"title":{"type":"string"},"body":{"type":"string"},"priority":{"type":"string"}},"required":["id"]}`,
 		s.taskUpdate)
-	s.addTool("task_set_state", "Move a task to a state: completed completes a task whose outcome is not code, abandoned abandons it, ready or reopened reopens a delivered or abandoned one, and merged, deployed_dev, deployed_prod or released record delivery.",
+	s.addTool("task_set_state", "Move a task to a state: completed completes a task whose outcome is not code, abandoned abandons it, ready or reopened reopens a delivered or abandoned one, and merged, deployed_dev, deployed_prod or released record delivery. The project's workflow decides which of deployed_dev, deployed_prod and released a task can enter; lode project workflow <project> lists them.",
 		`{"type":"object","properties":{`+projectProp+`,"id":{"type":"string","description":"The task's ref, as written or spoken."},"state":{"type":"string"},"reason":{"type":"string"}},"required":["id","state"]}`,
 		s.taskSetState)
 }
