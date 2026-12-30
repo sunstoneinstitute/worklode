@@ -63,6 +63,7 @@ func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte,
 	}
 	// A body in its stored form, the usual one, needs no rendering.
 	w := newWriter(configOf(opts).attrs(), parsed)
+	w.exact = true
 	if saved, err = w.write(parsed); err != nil || bytes.Equal(saved, stored) {
 		return parsed, saved, err
 	}
@@ -112,7 +113,9 @@ func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte,
 	}
 	if fixed := repair(md, parts(md, parsed), same); left >= 0 {
 		blocks = join(fixed).blocks
-		if saved, err = newWriter(w.attrs, blocks).write(blocks); err == nil && keeps() {
+		fix := newWriter(w.attrs, blocks)
+		fix.exact = true
+		if saved, err = fix.write(blocks); err == nil && keeps() {
 			return blocks, saved, nil
 		}
 	}
@@ -248,7 +251,9 @@ func meaning(md []byte, pc gparser.Context) string {
 				}
 			}
 			if now != shown && strings.TrimSpace(t.Data) != "" {
-				out = append(out, style+now+style...)
+				text := strings.TrimLeft(t.Data, " ") // no one sees where on a space a style starts
+				out = append(out, t.Data[:len(t.Data)-len(text)]+style+now+style...)
+				t.Data = text
 				shown = now
 			}
 			out = append(out, t.Data...)

@@ -1,4 +1,5 @@
 import type { components } from "@/api/schema"
+import { TAKES_PARAGRAPH } from "./storable"
 
 export type EditorBlock = components["schemas"]["EditorBlock"]
 type Inline = components["schemas"]["InlineContent"]
@@ -86,8 +87,8 @@ function lines(blocks: EditorBlock[], depth = 0): Line[] {
     const props = (block.props ?? {}) as Record<string, unknown>
     let children = block.children ?? []
     let content = block.content as Inline[] | { rows?: [] } | undefined
-    if (block.type === "callout" && !(Array.isArray(content) && inline(content))) {
-      // A callout's own line and its first paragraph are stored as one
+    if (TAKES_PARAGRAPH.has(block.type ?? "") && !(Array.isArray(content) && inline(content))) {
+      // Its own line and its first paragraph are stored as one
       const [first, ...rest] = children
       if (first?.type === "paragraph") {
         content = first.content as Inline[]

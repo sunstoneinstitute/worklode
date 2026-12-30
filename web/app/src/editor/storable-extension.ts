@@ -1,5 +1,5 @@
 import { type BlockNoteEditor, createExtension } from "@blocknote/core"
-import { Selection, type Transaction } from "prosemirror-state"
+import { type EditorState, NodeSelection, Selection, type Transaction } from "prosemirror-state"
 import { insert } from "./paste"
 import { checkAll, holdsBlocks, storable } from "./storable"
 
@@ -37,6 +37,70 @@ function toCell(editor: AnyEditor, where: "next" | "previous" | "below") {
   return true
 }
 
+/** Enter before a table or a callout that starts the body, where no text line is, makes one */
+function lineAtGap(editor: AnyEditor) {
+  if (editor.prosemirrorState.selection.toJSON().type !== "gapcursor") return false
+  const [line] = editor.insertBlocks([{ type: "paragraph" }], editor.document[0], "before")
+  editor.setTextCursorPosition(line, "start")
+  return true
+}
+
+const AWAY = ["", "Mod-", "Alt-", "Shift-"]
+
+/**
+ * Backspace at the start of a block and Delete at the end of one, with or
+ * without a key that deletes more. BlockNote joins the text of two blocks, but
+ * where one can't take the other's (a table, code, an image, source) it
+ * deletes the neighbour with all that is in it. Here an image or source is
+ * selected first, and the cursor moves into a table or code.
+ */
+function deleteKeys(editor: AnyEditor, key: "Backspace" | "Delete") {
+  const run = (more: boolean) => {
+    const { selection, doc, tr } = editor.prosemirrorState
+    const { $from, empty } = selection
+    const block = $from.parent
+    const back = key === "Backspace"
+    if (!empty || !block.isTextblock || $from.node(-1).type.name !== "blockContainer") return false
+    if ($from.parentOffset !== (back ? 0 : block.content.size)) return false
+    // The browser's own word deletion would join the two blocks in the page
+    const leave = () => more && editor._tiptapEditor.commands.keyboardShortcut(key)
+    const at = nextContent(doc, back ? $from.before() : $from.after(), back)
+    // Backspace first makes another block a paragraph
+    if (at === null || (back && block.type.name !== "paragraph")) return leave()
+    const next = doc.nodeAt(at)!
+    const lone = !block.content.size && $from.node(-1).childCount === 1
+    if (next.isAtom) {
+      if (back && lone) return leave()
+      editor.prosemirrorView?.dispatch(tr.setSelection(NodeSelection.create(doc, at)).scrollIntoView())
+      return true
+    }
+    if (back || !(next.type.name === "table" || next.type.spec.code || block.type.spec.code)) return leave()
+    if (lone) {
+      const { block: here, nextBlock } = editor.getTextCursorPosition()
+      if (nextBlock) {
+        editor.transact(() => {
+          editor.setTextCursorPosition(nextBlock, "start")
+          editor.removeBlocks([here])
+        })
+        return true
+      }
+    }
+    editor.prosemirrorView?.dispatch(tr.setSelection(Selection.near(doc.resolve(at + 1), 1)).scrollIntoView())
+    return true
+  }
+  return Object.fromEntries(AWAY.map((keys) => [`${keys}${key}`, () => run(keys !== "")]))
+}
+
+/** Where the content of the block before or after `pos` starts, in reading order */
+function nextContent(doc: EditorState["doc"], pos: number, back: boolean): number | null {
+  for (let at = pos; at > 0 && at < doc.content.size; at += back ? -1 : 1) {
+    const $at = doc.resolve(at)
+    const node = back ? $at.nodeBefore : $at.nodeAfter
+    if (node && $at.parent.type.name === "blockContainer" && node.type.name !== "blockGroup") return back ? at - node.nodeSize : at
+  }
+  return null
+}
+
 // What the parser itself reads as a link: `README.md` and `node.js` are names
 const LINKED = /^(?:https?|ftp):\/\/|^www\.|@/i
 
@@ -47,10 +111,12 @@ export const bodyRules = createExtension(({ editor, options }: { editor: AnyEdit
   keyboardShortcuts: {
     // Tab does nothing on a block that can't be nested, nor Shift+Tab on one
     // that isn't: neither may take the writer out of the editor in mid-text.
-    // They indent code. Escape leaves the editor.
+    // Tab indents code. Escape leaves the editor.
     Tab: () => toCell(editor, "next") || (!inCode(editor) && !canNest(editor)),
-    "Shift-Tab": () => toCell(editor, "previous") || (!inCode(editor) && !editor.canUnnestBlock()),
-    Enter: () => toCell(editor, "below"),
+    "Shift-Tab": () => toCell(editor, "previous") || inCode(editor) || !editor.canUnnestBlock(),
+    Enter: () => toCell(editor, "below") || lineAtGap(editor),
+    ...deleteKeys(editor, "Backspace"),
+    ...deleteKeys(editor, "Delete"),
   },
   mount({ dom, signal }) {
     // What is dropped from outside goes the way of a paste

@@ -1,5 +1,6 @@
 import { act } from "@testing-library/react"
-import { beforeAll, expect, test } from "vitest"
+import { Plugin } from "prosemirror-state"
+import { beforeAll, expect, test, vi } from "vitest"
 import { layoutShims, renderBody } from "@/test/editor"
 import type { Blocks } from "./BodyEditor"
 import { finishText } from "./storable"
@@ -162,14 +163,93 @@ test("Tab, Shift+Tab and Enter move between cells without selecting the text the
 })
 
 test("Tab and Shift+Tab that change nothing keep the cursor in the editor", async () => {
-  const { editor, press, type, cursor, outline } = await renderBody([p("a")])
-  cursor(0)
-  for (const shiftKey of [false, true]) {
+  const { editor, press, type, cursor, outline } = await renderBody([p("a"), { type: "codeBlock", content: "x" }])
+  for (const [at, shiftKey] of [[1, true], [0, false], [0, true]] as const) {
+    cursor(at)
     const event = new KeyboardEvent("keydown", { key: "Tab", keyCode: 9, shiftKey, bubbles: true, cancelable: true })
     editor.prosemirrorView!.dom.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
   }
   press("Tab")
   type("b")
-  expect(outline()).toEqual(["paragraph: ab"])
+  expect(outline()).toEqual(["paragraph: ab", "codeBlock: x"])
+})
+
+const table = { type: "table", content: { type: "tableContent", headerRows: 1, rows: [{ cells: ["a", "b"] }] } } as Blocks[number]
+const code: Blocks[number] = { type: "codeBlock", content: "x" }
+const source: Blocks[number] = { type: "source", props: { markdown: "s" } }
+
+test.each<[string, Blocks[number], string]>([
+  ["a table", table, "table: ca | b"],
+  ["code", code, "codeBlock: cx"],
+])("Delete before %s moves into it", async (_name, block, want) => {
+  const { press, type, cursor, outline } = await renderBody([p("p"), block, p("q")])
+  cursor(0)
+  press("Delete")
+  type("c")
+  expect(outline()).toEqual(["paragraph: p", want, "paragraph: q"])
+})
+
+test.each<[string, Blocks[number], string]>([
+  ["a table", table, "table: a | b"],
+  ["code", code, "codeBlock: x"],
+])("Delete on an empty line before %s takes only the line away", async (_name, block, want) => {
+  const { press, cursor, outline } = await renderBody([p("p"), p(""), block])
+  cursor(1)
+  press("Delete")
+  expect(outline()).toEqual(["paragraph: p", want])
+})
+
+test.each([
+  ["Backspace", 1],
+  ["Delete", 0],
+])("%s beside a source block selects it, and deletes it only when pressed again", async (key, at) => {
+  const { press, editor, outline } = await renderBody([p("p"), source, p("q")])
+  act(() => editor.setTextCursorPosition(editor.document[at * 2], at ? "start" : "end"))
+  press(key)
+  expect(outline()).toHaveLength(3)
+  press(key)
+  expect(outline()).toEqual(["paragraph: p", "paragraph: q"])
+})
+
+test.each(["callout", "bulletListItem", "numberedListItem"])("an empty %s takes the paragraph under it once the cursor is elsewhere", async (name) => {
+  const block = { type: name, content: "", children: [p("a"), li("b")] } as Blocks[number]
+  const { editor, type, cursor, outline } = await renderBody([p("x"), block])
+  expect(outline()).toEqual(["paragraph: x", `${name}: a`, "  bulletListItem: b"])
+  act(() => void editor.updateBlock(editor.document[1], { content: [] }))
+  cursor(1)
+  act(() => void editor.insertBlocks([p("c")], editor.document[1].children[0], "before"))
+  type("d")
+  expect(outline()).toEqual(["paragraph: x", `${name}: d`, "  paragraph: c", "  bulletListItem: b"])
+  act(() => void editor.updateBlock(editor.document[1], { content: [] }))
+  expect(outline()).toContain("  paragraph: c")
+  cursor(2)
+  type("e")
+  expect(outline()).toEqual(["paragraph: x", `${name}: ce`, "  bulletListItem: b"])
+})
+
+const compose = (dom: HTMLElement, ...events: string[]) => events.forEach((name) => dom.dispatchEvent(new CompositionEvent(name, { bubbles: true })))
+
+test("the document is kept storable after an input method, though the editor's plugins change as it ends", async () => {
+  const { editor, type, outline } = await renderBody([])
+  const { dom } = editor.prosemirrorView!
+  act(() => compose(dom, "compositionstart"))
+  type("&copy;")
+  expect(outline()).toEqual(["paragraph: &copy;"])
+  act(() => {
+    compose(dom, "compositionend")
+    editor._tiptapEditor.registerPlugin(new Plugin({}))
+  })
+  await vi.waitFor(() => expect(outline()).toEqual(["paragraph: ©"]))
+  type("&reg;")
+  expect(outline()).toEqual(["paragraph: ©®"])
+})
+
+test("a save right after an input method has the finished text", async () => {
+  const { editor, type, outline } = await renderBody([])
+  act(() => compose(editor.prosemirrorView!.dom, "compositionstart"))
+  type("`:tada:")
+  act(() => compose(editor.prosemirrorView!.dom, "compositionend"))
+  act(() => editor.prosemirrorView!.dispatch(finishText(editor.prosemirrorState)))
+  expect(outline()).toEqual(["paragraph: `🎉"])
 })

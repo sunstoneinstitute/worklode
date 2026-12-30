@@ -1,4 +1,4 @@
-import { type EditorState, Plugin, PluginKey, Selection, type Transaction } from "prosemirror-state"
+import { type EditorState, Plugin, PluginKey, Selection, TextSelection, type Transaction } from "prosemirror-state"
 import { emoji } from "./emoji"
 
 // Keeps the document one that Markdown can store, after every transaction,
@@ -8,6 +8,9 @@ import { emoji } from "./emoji"
 // - Only list items and callouts hold other blocks. The children of any other
 //   block move out to follow it.
 // - A heading is one line: a line break in it becomes a space.
+// - The own line of a callout or list item is not empty above a paragraph: the
+//   two are stored as one, so the paragraph's text moves into it once the
+//   cursor is elsewhere.
 // - A table has a header row, no header column and no merged cells, and a cell
 //   holds one paragraph.
 // - A numbered item that does not start its list has no number of its own.
@@ -22,6 +25,9 @@ type Range = { from: number; to: number }
 const HOLDS_BLOCKS = new Set(["bulletListItem", "numberedListItem", "checkListItem", "callout"])
 /** Whether a block of this type may have children */
 export const holdsBlocks = (type: string) => HOLDS_BLOCKS.has(type)
+
+/** The blocks whose own line is stored as the first paragraph in them. A checkbox keeps its own line. */
+export const TAKES_PARAGRAPH = new Set(["callout", "bulletListItem", "numberedListItem"])
 
 // The parser reads a body nested deeper than 32 (model.MaxBlockNesting) as
 // plain text. A quote or a code block in the last level counts too.
@@ -46,8 +52,16 @@ export const finishText = (state: EditorState) => state.tr.setMeta(key, "leave" 
 /** `anchors`: whether a heading's `{#id}` is read, as it is in a document or rule body and not in a task's */
 export function storable({ anchors }: { anchors: boolean }) {
   // An input method owns the text node it writes in until it is done, so
-  // nothing is changed before then
+  // nothing is changed before then. `settling` runs from its end until the
+  // text is taken over from the page. Both outlive the plugin's view, which
+  // the editor makes anew with every change of its plugins.
   let composing = false
+  let settling: ReturnType<typeof setTimeout> | undefined
+  const settle = () => {
+    clearTimeout(settling)
+    settling = undefined
+    composing = false
+  }
   return new Plugin<Pending>({
     key,
     state: {
@@ -63,34 +77,37 @@ export function storable({ anchors }: { anchors: boolean }) {
       },
     },
     view: (view) => {
-      let timer: ReturnType<typeof setTimeout> | undefined
+      const settleSoon = () => {
+        clearTimeout(settling)
+        // ProseMirror reads the composed text from the page 20 ms after the end
+        settling = setTimeout(() => {
+          settle()
+          view.dispatch(view.state.tr.setMeta(key, "check" satisfies Meta))
+        }, 50)
+      }
       const listeners = {
         compositionstart() {
-          clearTimeout(timer)
+          settle()
           composing = true
         },
-        compositionend() {
-          clearTimeout(timer)
-          // ProseMirror reads the composed text from the page 20 ms after the end
-          timer = setTimeout(() => {
-            composing = false
-            view.dispatch(view.state.tr.setMeta(key, "check" satisfies Meta))
-          }, 50)
-        },
+        compositionend: settleSoon,
         blur() {
-          if (!composing && key.getState(view.state)?.written.length) view.dispatch(finishText(view.state))
+          if (settling || (!composing && key.getState(view.state)?.written.length)) view.dispatch(finishText(view.state))
         },
       }
       const { dom } = view
       for (const [name, listener] of Object.entries(listeners)) dom.addEventListener(name, listener)
+      if (settling) settleSoon()
       return {
         destroy() {
-          clearTimeout(timer)
+          clearTimeout(settling)
           for (const [name, listener] of Object.entries(listeners)) dom.removeEventListener(name, listener)
         },
       }
     },
     appendTransaction(trs, before, state) {
+      // Whoever asks for the finished text, to save it, can't wait
+      if (settling && trs.some((tr) => tr.getMeta(key) === "leave")) settle()
       if (composing) return
       const last = trs.at(-1)!
       // `before` is the state before `trs`, or before the ones not seen here yet
@@ -148,8 +165,36 @@ function changedRanges(tr: Transaction): Range[] {
 
 function fixBlocks(tr: Transaction, anchors: boolean) {
   const root = tr.doc.firstChild!
-  if (groupIsStorable(root, 0, anchors)) return
-  fixGroup(tr, 0, 0, anchors)
+  if (!groupIsStorable(root, 0, anchors)) fixGroup(tr, 0, 0, anchors)
+  fillOwnLines(tr)
+}
+
+function fillOwnLines(tr: Transaction) {
+  const { selection } = tr
+  const empty: number[] = []
+  tr.doc.descendants((node, pos) => {
+    if (node.isTextblock || node.type.name === "table") return false
+    if (node.type.name !== "blockContainer") return true
+    const [own, group] = node.children
+    const first = group?.firstChild?.firstChild
+    // An empty paragraph isn't stored
+    if (!TAKES_PARAGRAPH.has(own.type.name) || !group || first?.type.name !== "paragraph" || !/\S/.test(first.textContent)) return true
+    if (/\S/.test(own.textContent) || selection.$from.parent === own || selection.$to.parent === own) return true
+    empty.push(pos + 1)
+    return true
+  })
+  for (const own of empty.reverse()) {
+    const start = own + tr.doc.nodeAt(own)!.nodeSize
+    const group = tr.doc.nodeAt(start)!
+    const [first, kids] = group.firstChild!.children
+    const { anchor, head } = tr.selection
+    const text = start + 3
+    const inText = (pos: number) => pos >= text && pos <= text + first.content.size
+    if (group.childCount === 1 && !kids) tr.delete(start, start + group.nodeSize)
+    else tr.replaceWith(start + 1, start + 1 + group.firstChild!.nodeSize, kids?.content ?? [])
+    tr.replaceWith(own + 1, start - 1, first.content)
+    if (inText(anchor) && inText(head)) tr.setSelection(TextSelection.create(tr.doc, own + 1 + anchor - text, own + 1 + head - text))
+  }
 }
 
 // A group's children are containers: a block's content, then a group of its own children

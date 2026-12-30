@@ -31,8 +31,10 @@ func (w *writer) writeText(runs []model.InlineContent, l line) string {
 	case "- [ ] ":
 		indent = "  "
 	}
+	anchor := "" // the one that the text ends with
 	if l.lead == "# " && w.attrs {
 		runs = spaceAnchor(runs)
+		anchor, _ = typedAnchor(runs, glyphs(runs))
 	}
 	l.open = true
 	typ := map[string]string{"": "paragraph", "# ": "heading", "- ": "bulletListItem", "- [ ] ": "checkListItem", "> ": "quote"}[l.lead]
@@ -63,8 +65,8 @@ func (w *writer) writeText(runs []model.InlineContent, l line) string {
 				return nil, false
 			}
 		}
-		content, _, ok := read(w, md)
-		return content, ok
+		content, isAnchor, ok := read(w, md)
+		return content, ok && isAnchor == (anchor != "")
 	})
 }
 
@@ -88,13 +90,12 @@ func (w *writer) writeCell(runs []model.InlineContent) string {
 
 // pick writes runs in the first spelling that reads back as them.
 func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]model.InlineContent, bool)) string {
-	keptPlain := splitURL(runs)
 	runs = tidy(runs)
 	want := glyphs(runs)
 	must := l.item && checkbox.MatchString(plainLines(runs))
 	colon := l.callout && colonFence.MatchString(plainLines(runs)) || l.under && defLine.MatchString(plainLines(runs))
 	fallback, tried := "", map[string]bool{}
-	for _, s := range spellings(runs, l, w.attrs) {
+	for _, s := range spellings(runs, l, w.attrs, *w.tried > maxTried) {
 		if colon && !s.colon || must && !s.esc {
 			continue
 		}
@@ -106,27 +107,13 @@ func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]m
 			continue
 		}
 		tried[text] = true
-		if got, ok := read(text); ok && likeText(want, glyphs(got)) && (links(got) <= links(runs) || !keptPlain && w.settled(text, got, l)) {
+		*w.tried += len(text)
+		if got, ok := read(text); ok && likeText(want, glyphs(got)) && (links(got) <= links(runs) || !w.exact && w.settled(text, got, l)) {
 			return text
 		}
 	}
 	return fallback
 }
-
-// splitURL reports whether a URL's first letter is a run of its own: that is how
-// parse gives back a URL that an entity keeps from being a link.
-func splitURL(runs []model.InlineContent) bool {
-	for i, r := range runs[:max(len(runs)-1, 0)] {
-		next := runs[i+1]
-		if r.Type == "text" && len(r.Text) == 1 && next.Type == "text" && sameStyles(r.Styles, next.Styles) && urlTail.MatchString(r.Text+next.Text) {
-			return true
-		}
-	}
-	return false
-}
-
-// urlTail matches what goldmark's linkify extension takes for a URL.
-var urlTail = regexp.MustCompile(`\A(?:https?://|ftp://|www\.)`)
 
 var (
 	checkbox   = regexp.MustCompile(`\A\[[ xX]\]`)             // it is one in any block of a list item
@@ -192,16 +179,18 @@ func links(runs []model.InlineContent) int {
 // is stored so that it still reads the same: storing it spells out the link.
 func (w *writer) settled(text string, got []model.InlineContent, l line) bool {
 	b := model.EditorBlock{Type: "paragraph", Content: got}
-	if l.cell {
+	switch {
+	case l.cell:
 		b = model.EditorBlock{Type: "table", TableContent: &model.TableContent{Rows: []model.TableRow{{Cells: []model.TableCell{{Content: got}}}}}}
-	}
-	md := &writer{attrs: w.attrs, labels: w.labels}
-	md.writeBlock(b, "", 1, where{})
-	if l.cell {
 		text = "| " + text + " |\n|---|"
-	} else {
+	case l.lead == "# ":
+		b.Type = "heading"
+		text = l.lead + text
+	default:
 		text = breaks(text, "")
 	}
+	md := &writer{attrs: w.attrs, tried: w.tried, exact: true, labels: w.labels}
+	md.writeBlock(b, "", 1, where{})
 	return meaning([]byte(text), gparser.NewContext()) == meaning([]byte(md.String()), gparser.NewContext())
 }
 
