@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -109,7 +110,7 @@ func (c *Client) brief(ctx context.Context, id string, p model.BriefParams) (mod
 
 // RebindWorktree calls POST /api/v1/tasks/{id}/lease/worktree: move the
 // caller's active lease on id to a new worktree identity. Returns the
-// updated lease.
+// updated lease. A lease of an unattended run comes back unchanged.
 func (c *Client) RebindWorktree(ctx context.Context, id, worktree string) (model.Lease, []byte, error) {
 	return doJSON[model.Lease](ctx, c, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/lease/worktree", model.RebindWorktreeInput{Worktree: worktree}, "lease")
 }
@@ -166,6 +167,14 @@ func (c *Client) ReleaseLease(ctx context.Context, id string) ([]byte, error) {
 	return c.do(ctx, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/release", nil)
 }
 
+// HeldHere reports whether lease, the active lease on taskID, is held from the
+// worktree identity. An unattended run holds its leases under a name of its
+// own and renews them, so in the sandbox it started for the task, which
+// WORKLODE_TASK names, the answer is yes.
+func HeldHere(lease *model.Lease, taskID, identity string) bool {
+	return lease != nil && (lease.Worktree == identity || os.Getenv("WORKLODE_TASK") == taskID)
+}
+
 // ReacquireOrRenew re-acquires the lease on taskID for the worktree identity:
 // renew when this worktree already holds it (including an expired lease still
 // nominally ours), re-claim when no lease exists (the sweeper reclaimed it),
@@ -178,7 +187,7 @@ func ReacquireOrRenew(ctx context.Context, c *Client, taskID, identity string, l
 		if _, _, err := c.ClaimTask(ctx, taskID, identity, 0); err != nil {
 			return fmt.Errorf("re-claim %s: %w", taskID, err)
 		}
-	case lease.Worktree == identity:
+	case HeldHere(lease, taskID, identity):
 		if _, _, err := c.RenewLease(ctx, taskID, 0); err != nil {
 			return fmt.Errorf("renew lease on %s: %w", taskID, err)
 		}

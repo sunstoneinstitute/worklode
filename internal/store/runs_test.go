@@ -132,6 +132,17 @@ func (f *runFixture) count(q string, args ...any) (n int) {
 	return n
 }
 
+// finish moves a task and ends its lease, as done and abandon do.
+func (f *runFixture) finish(taskID, from, to string) {
+	f.Helper()
+	if err := transition(f.T, f.s, *f.now, taskID, from, to); err != nil {
+		f.Fatal(err)
+	}
+	if err := f.s.Tx(f.Context(), func(tx *sql.Tx) error { return CloseActiveLease(tx, *f.now, taskID) }); err != nil {
+		f.Fatal(err)
+	}
+}
+
 func wantErr(t *testing.T, what string, got, want error) {
 	t.Helper()
 	if !errors.Is(got, want) {
@@ -221,9 +232,10 @@ func TestOneRunPerProject(t *testing.T) {
 	if err := f.s.CreateProject(t.Context(), "other", "Other", "OTH"); err != nil {
 		t.Fatal(err)
 	}
-	both := f.limits()
-	both.Projects = []string{"horndb", "other"}
-	in := model.StartRunInput{Limits: both, PolicyVersion: "1"}
+	if err := f.s.AddRepo(t.Context(), "other", "sunstone/other"); err != nil {
+		t.Fatal(err)
+	}
+	in := model.StartRunInput{Limits: f.limits(), PolicyVersion: "1"}
 
 	var wg sync.WaitGroup
 	errs := make([]error, 10)
@@ -243,9 +255,10 @@ func TestOneRunPerProject(t *testing.T) {
 		t.Fatalf("%d of 10 starts succeeded, want 1", wins)
 	}
 
-	runs, err := f.s.ListRuns(t.Context(), model.RunListParams{Project: "other", Live: true})
+	f.start(func(l *model.RunLimits) { l.Projects = []string{"other"} }) // another project is free
+	runs, err := f.s.ListRuns(t.Context(), model.RunListParams{Project: "horndb", Live: true})
 	if err != nil || len(runs) != 1 {
-		t.Fatalf("live runs of other = %v, %v, want one", runs, err)
+		t.Fatalf("live runs of horndb = %v, %v, want one", runs, err)
 	}
 	if _, err := f.s.EndRun(t.Context(), runs[0].ID, "stig", model.EndRunInput{}); err != nil {
 		t.Fatal(err)
@@ -253,8 +266,52 @@ func TestOneRunPerProject(t *testing.T) {
 	if _, err := f.s.StartRun(t.Context(), "stig", in); err != nil {
 		t.Errorf("start after the first ended: %v", err)
 	}
-	if runs, _ = f.s.ListRuns(t.Context(), model.RunListParams{}); len(runs) != 2 || runs[0].State != model.RunActive {
-		t.Errorf("ListRuns = %+v, want two, newest first", runs)
+	if runs, _ = f.s.ListRuns(t.Context(), model.RunListParams{}); len(runs) != 3 || runs[0].State != model.RunActive || runs[2].State != model.RunEnded {
+		t.Errorf("ListRuns = %+v, want three, newest first", runs)
+	}
+}
+
+// TestStartRunNeedsOneRepository: one runner serves one repository, so the
+// projects of a run have to share it. The refusal says what each one has.
+func TestStartRunNeedsOneRepository(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	for _, p := range []string{"bare", "far"} {
+		if err := f.s.CreateProject(t.Context(), p, p, strings.ToUpper(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.s.AddRepo(t.Context(), "far", "sunstone/far"); err != nil {
+		t.Fatal(err)
+	}
+	start := func(projects ...string) string {
+		t.Helper()
+		l := f.limits()
+		l.Projects = projects
+		_, err := f.s.StartRun(t.Context(), "stig", model.StartRunInput{Limits: l, PolicyVersion: "1"})
+		var fe *FieldError
+		if !errors.As(err, &fe) || fe.Field != "projects" {
+			t.Fatalf("start with %v: %v, want a refusal of projects", projects, err)
+		}
+		return err.Error()
+	}
+	for _, tc := range []struct{ projects, want []string }{
+		{[]string{"horndb", "far"}, []string{"horndb has sunstone/horndb", "far has sunstone/far"}},
+		{[]string{"horndb", "bare"}, []string{"horndb has sunstone/horndb", "bare has none"}},
+		{[]string{"bare"}, []string{"bare has none"}},
+	} {
+		msg := start(tc.projects...)
+		for _, w := range tc.want {
+			if !strings.Contains(msg, w) {
+				t.Errorf("start with %v: %q does not say %q", tc.projects, msg, w)
+			}
+		}
+	}
+	if err := f.s.AddRepo(t.Context(), "horndb", "sunstone/second"); err != nil {
+		t.Fatal(err)
+	}
+	if msg := start("horndb"); !strings.Contains(msg, "horndb has sunstone/horndb and sunstone/second") {
+		t.Errorf("start with two repositories: %q", msg)
 	}
 }
 
@@ -274,6 +331,7 @@ func TestRunEligibility(t *testing.T) {
 			}
 			f.exec(`UPDATE tasks SET created_by = $2 WHERE id = $1`, id, SandboxActor)
 		},
+		"secrets":             func(id string) { f.exec(`UPDATE tasks SET secrets = '["NPM_TOKEN"]' WHERE id = $1`, id) },
 		"needs-decomposition": func(id string) { f.exec(`UPDATE tasks SET needs_decomposition = true WHERE id = $1`, id) },
 		"assigned":            func(id string) { f.exec(`UPDATE tasks SET assignee = 'stig' WHERE id = $1`, id) },
 		"kind":                func(id string) { f.exec(`UPDATE tasks SET kind = 'spike' WHERE id = $1`, id) },
@@ -342,7 +400,7 @@ func TestRunEligibility(t *testing.T) {
 		t.Errorf("second task = %+v, want none-ready", a)
 	}
 
-	// Naming a task does not make it eligible, and says why it is not.
+	// Naming a task does not make it eligible here, and says why it is not.
 	l := f.limits()
 	l.Tasks = []string{ok.ID, other.ID}
 	if p, err = f.s.PreviewRun(t.Context(), l); err != nil {
@@ -416,6 +474,107 @@ func TestRunLeavesWhatAnAgentFiled(t *testing.T) {
 	stop(f.start(func(l *model.RunLimits) { l.Tasks = []string{named} }))
 	if n := f.mustNext(f.start(nil)); n.Attempt.Task != named {
 		t.Errorf("task after it was named = %s, want %s", n.Attempt.Task, named)
+	}
+}
+
+// TestRunLeavesUnsavedWork: a lease that expired, or that somebody ended by
+// force, may leave work on its holder's machine. A run takes such a task only
+// once a person has said so. claim-next hands it out as before.
+func TestRunLeavesUnsavedWork(t *testing.T) {
+	t.Parallel()
+	claim := func(f *runFixture, id string) {
+		f.Helper()
+		if _, err := f.s.Claim(f.Context(), id, "stig", "home:/"+id, 0); err != nil {
+			f.Fatal(err)
+		}
+	}
+	release := func(f *runFixture, id string) {
+		f.Helper()
+		claim(f, id)
+		if err := f.s.Release(f.Context(), id, "stig"); err != nil {
+			f.Fatal(err)
+		}
+	}
+	expire := func(f *runFixture, id string) {
+		f.Helper()
+		claim(f, id)
+		*f.now = f.now.Add(DefaultLeaseTTL + time.Minute)
+		if n, err := f.s.ExpireLeases(f.Context(), *f.now); err != nil || n != 1 {
+			f.Fatalf("expired %d leases, %v", n, err)
+		}
+	}
+	name := func(f *runFixture, id string) {
+		f.Helper()
+		r := f.start(func(l *model.RunLimits) { l.Tasks = []string{id} })
+		if _, err := f.s.EndRun(f.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+			f.Fatal(err)
+		}
+	}
+	for what, tc := range map[string]struct {
+		do func(f *runFixture, id string)
+		ok bool
+	}{
+		"released": {ok: true, do: release},
+		"expired":  {do: expire},
+		"abandoned while it was held": {do: func(f *runFixture, id string) {
+			claim(f, id)
+			f.finish(id, "in_progress", "abandoned")
+			if err := transition(f.T, f.s, *f.now, id, "abandoned", "ready"); err != nil {
+				f.Fatal(err)
+			}
+		}},
+		"expired, then claimed and released": {ok: true, do: func(f *runFixture, id string) { expire(f, id); release(f, id) }},
+		"released, then expired":             {do: func(f *runFixture, id string) { release(f, id); expire(f, id) }},
+		"expired, then named":                {ok: true, do: func(f *runFixture, id string) { expire(f, id); name(f, id) }},
+		"named, then expired":                {do: func(f *runFixture, id string) { name(f, id); expire(f, id) }},
+		// The server did not write down how a lease ended until it knew runs.
+		"expired long ago": {do: func(f *runFixture, id string) {
+			expire(f, id)
+			f.exec(`UPDATE leases SET released_by_holder = NULL`)
+		}},
+		"released long ago": {ok: true, do: func(f *runFixture, id string) {
+			release(f, id)
+			f.exec(`UPDATE leases SET released_by_holder = NULL`)
+		}},
+		"held by a run that was stopped": {ok: true, do: func(f *runFixture, id string) {
+			r := f.start(nil)
+			n := f.mustNext(r)
+			f.settle(r, n.Agent.ID, usd, model.AgentKilled)
+			f.park(r, n.Attempt.ID, model.ParkStopped)
+			if _, err := f.s.EndRun(f.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+				f.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			id := f.task().ID
+			tc.do(f, id)
+			mustState(t, f.s, id, "ready")
+			p, err := f.s.PreviewRun(t.Context(), f.limits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.ok != (len(p.Eligible) == 1) || !tc.ok && p.Left[0].Reason != runRefusals["unsaved"] {
+				t.Errorf("preview = %+v, want eligible = %v", p, tc.ok)
+			}
+			if n, err := f.s.ClaimNext(t.Context(), ClaimNextOpts{ProjectID: "horndb", ActorID: "stig", Worktree: "w", DryRun: true}); err != nil ||
+				n.Task == nil || n.Task.ID != id {
+				t.Errorf("claim-next = %+v, %v, want %s", n, err, id)
+			}
+			// The claim follows the preview, and naming the task is enough.
+			r := f.start(nil)
+			if n := f.next(r); (n.Attempt != nil) != tc.ok {
+				t.Errorf("next = %+v, want an attempt = %v", n, tc.ok)
+			}
+			if _, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.ok {
+				f.mustNext(f.start(func(l *model.RunLimits) { l.Tasks = []string{id} }))
+			}
+		})
 	}
 }
 
@@ -497,6 +656,11 @@ func TestNextAttemptOpensEverything(t *testing.T) {
 	actor, bound, err := f.s.Authenticate(t.Context(), n.TaskToken)
 	if err != nil || actor.ID != SandboxActor || actor.Admin || actor.Kind != "agent" || bound != task.ID {
 		t.Errorf("token authenticates as %+v bound to %q, %v", actor, bound, err)
+	}
+	var about string
+	if err := f.s.db.QueryRow(`SELECT description FROM tokens WHERE task_id = $1`, task.ID).Scan(&about); err != nil ||
+		about != fmt.Sprintf("run %d, attempt %d, started by stig", r.ID, a.ID) {
+		t.Errorf("the token is described as %q, %v", about, err)
 	}
 	got := f.run(r.ID)
 	if got.ReservedMicros != 10*usd || got.SpentMicros != 0 || len(got.Attempts) != 1 || len(got.Attempts[0].Agents) != 1 {
@@ -654,6 +818,33 @@ func TestNextAttemptAgainstPeople(t *testing.T) {
 		if active, total := countLeases(t, f.s, id); active != 1 || total != 1 {
 			t.Errorf("%s has %d active leases of %d, want 1 of 1", id, active, total)
 		}
+	}
+}
+
+// TestNextAttemptSkipsWhatItCannotClaim: one task that cannot be claimed
+// does not stop the run. It leaves no trace of the try.
+func TestNextAttemptSkipsWhatItCannotClaim(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	first, second, third := f.task(), f.task(), f.task()
+	r := f.start(nil)
+	if n := f.mustNext(r); n.Attempt.Task != first.ID {
+		t.Fatalf("the first task is %s", n.Attempt.Task)
+	}
+	// Every run claims as one actor, which can hold a worktree name once.
+	f.exec(`UPDATE leases SET worktree = $1 WHERE task_id = $2`, fmt.Sprintf("run-%d/%s", r.ID, second.ID), first.ID)
+	if n := f.mustNext(r); n.Attempt.Task != third.ID {
+		t.Errorf("the next task is %s, want %s", n.Attempt.Task, third.ID)
+	}
+	mustState(t, f.s, second.ID, "ready")
+	if n := f.count(`SELECT count(*) FROM state_log WHERE entity_id = $1 AND change->>'new' = 'in_progress'`, second.ID); n != 0 {
+		t.Errorf("%d state changes of %s are left", n, second.ID)
+	}
+	if n := f.next(r); n.Reason != model.NoAttemptNoneReady {
+		t.Errorf("next = %+v, want %s", n, model.NoAttemptNoneReady)
+	}
+	if got := f.run(r.ID); got.ReservedMicros != 2*r.Limits.TaskMicros {
+		t.Errorf("%d reserved, want two tasks' worth", got.ReservedMicros)
 	}
 }
 
@@ -1310,6 +1501,58 @@ func TestMergeNeedsLeave(t *testing.T) {
 	}
 }
 
+// TestMergeNeedsLeaveEachTime: a runner that asks again after a stop is
+// refused, and one that repeats a lost request is not. What it finds out about
+// the pull request is recorded either way.
+func TestMergeNeedsLeaveEachTime(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	f.task()
+	r := f.start(nil)
+	n := f.mustNext(r)
+	f.settle(r, n.Agent.ID, usd, model.AgentDone)
+	merging := func() error {
+		_, err := f.s.UpdateAttempt(t.Context(), r.ID, n.Attempt.ID,
+			model.UpdateAttemptInput{Epoch: 1, State: new(model.AttemptMerging), PRNumber: new(int64(9))})
+		return err
+	}
+	for range 2 {
+		if err := merging(); err != nil {
+			t.Fatalf("merging: %v", err)
+		}
+	}
+	if _, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, "merging after the stop", merging(), ErrRunConflict)
+	if a := f.update(r, n.Attempt.ID, model.UpdateAttemptInput{HeadSHA: new("abc")}); a.HeadSHA != "abc" || a.State != model.AttemptMerging {
+		t.Errorf("attempt = %+v, want the new head", a)
+	}
+}
+
+// TestNoMergeOfATakenTask: once a person has ended the lease, the task is
+// theirs, and the run may not merge it. A merge that has happened is recorded.
+func TestNoMergeOfATakenTask(t *testing.T) {
+	t.Parallel()
+	for _, before := range []model.AttemptState{model.AttemptWaiting, model.AttemptMerging} {
+		t.Run(string(before), func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			task := f.task()
+			r := f.start(nil)
+			n := f.mustNext(r)
+			f.settle(r, n.Agent.ID, usd, model.AgentDone)
+			f.update(r, n.Attempt.ID, model.UpdateAttemptInput{State: &before, PRNumber: new(int64(9))})
+			f.finish(task.ID, "in_review", "abandoned")
+			_, err := f.s.UpdateAttempt(t.Context(), r.ID, n.Attempt.ID,
+				model.UpdateAttemptInput{Epoch: 1, State: new(model.AttemptMerging)})
+			wantErr(t, "merging", err, ErrLeased)
+			f.update(r, n.Attempt.ID, model.UpdateAttemptInput{State: new(model.AttemptMerged), MergeSHA: new("abc")})
+			mustState(t, f.s, task.ID, "abandoned")
+		})
+	}
+}
+
 // TestTaskFollowsAttempt walks attempts through their states, with GitHub's
 // webhook coming first, last or not at all.
 func TestTaskFollowsAttempt(t *testing.T) {
@@ -1448,7 +1691,7 @@ func TestPersonTakesTheTask(t *testing.T) {
 func TestRunLeaseIsTheRuns(t *testing.T) {
 	t.Parallel()
 	f := newRunFixture(t)
-	task := f.task()
+	task, other := f.task(), f.task()
 	r := f.start(nil)
 	f.mustNext(r)
 	before, err := f.s.ActiveLease(t.Context(), task.ID)
@@ -1461,19 +1704,221 @@ func TestRunLeaseIsTheRuns(t *testing.T) {
 	}
 	wantErr(t, "release", f.s.Release(t.Context(), task.ID, SandboxActor), ErrForbidden)
 
-	// The agent may bind the lease to the place it works in.
-	const holder = "box:/workspace/.worktrees/x"
-	if got, err = f.s.RebindLeaseWorktree(t.Context(), task.ID, SandboxActor, holder); err != nil || got.Worktree != holder {
-		t.Fatalf("rebind = %+v, %v", got, err)
+	// The agent says where it works, as `lode work next` does. The lease stays
+	// under the run's name, or an agent could take the name of another task.
+	got, err = f.s.RebindLeaseWorktree(t.Context(), task.ID, SandboxActor, "run-1/"+other.ID)
+	if err != nil || got.ID != before.ID || got.Worktree != before.Worktree {
+		t.Fatalf("rebind = %+v, %v, want the lease unchanged", got, err)
+	}
+	if n := f.count(`SELECT count(*) FROM events WHERE type = 'lease.rebound'`); n != 0 {
+		t.Errorf("%d events for a rebind that changed nothing", n)
+	}
+	if n := f.next(r); n.Attempt == nil || n.Attempt.Task != other.ID {
+		t.Errorf("next = %+v, want %s", n, other.ID)
 	}
 	*f.now = f.now.Add(time.Hour)
 	if _, err := f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1}); err != nil {
 		t.Fatal(err)
 	}
 	hold, err := f.s.RunHoldOf(t.Context(), task.ID)
-	if err != nil || hold.RunID != r.ID || hold.Lease.ID != before.ID || hold.Lease.Worktree != holder ||
+	if err != nil || hold.RunID != r.ID || hold.Lease.ID != before.ID || hold.Lease.Worktree != before.Worktree ||
 		!hold.Lease.ExpiresAt.Equal(f.now.Add(2*time.Hour)) {
 		t.Errorf("hold after a rebind and a heartbeat = %+v, %v", hold, err)
+	}
+}
+
+// TestLeaseLockOrder: whatever changes a lease locks the task, then the lease,
+// then its tokens. Two changes that take them in another order can each wait
+// for the other, and Postgres then fails one of them. The test holds one of
+// the rows until the operation waits for it, and looks at the rows after it.
+func TestLeaseLockOrder(t *testing.T) {
+	t.Parallel()
+	const (
+		task   = `SELECT 1 FROM tasks WHERE id = 'HDB-1' FOR UPDATE`
+		lease  = `SELECT 1 FROM leases WHERE task_id = 'HDB-1' FOR UPDATE`
+		tokens = `SELECT 1 FROM tokens WHERE task_id = 'HDB-1' FOR UPDATE`
+	)
+	person := func(f *runFixture) {
+		if _, err := f.s.Claim(f.Context(), "HDB-1", "stig", "home", 0); err != nil {
+			f.Fatal(err)
+		}
+		if _, err := f.s.CreateTaskToken(f.Context(), "stig", "HDB-1", "sandbox", f.now.Add(time.Hour)); err != nil {
+			f.Fatal(err)
+		}
+	}
+	run := func(f *runFixture) { f.mustNext(f.start(nil)) }
+	for name, tc := range map[string]struct {
+		prepare func(*runFixture)
+		do      func(*runFixture) error
+		locks   []string
+	}{
+		"a person's done or abandon": {prepare: run, locks: []string{task, lease, tokens}, do: func(f *runFixture) error {
+			_, _, err := f.s.RecordEvent(f.Context(), "cli", "x", "task.abandoned", nil, func(tx *sql.Tx, eventID int64) error {
+				if err := Transition(tx, *f.now, "HDB-1", "in_progress", "abandoned", eventID); err != nil {
+					return err
+				}
+				return CloseActiveLease(tx, *f.now, "HDB-1")
+			})
+			return err
+		}},
+		"a person's release": {prepare: person, locks: []string{task, lease, tokens}, do: func(f *runFixture) error {
+			return f.s.Release(f.Context(), "HDB-1", "stig")
+		}},
+		"the expiry of a person's lease": {prepare: person, locks: []string{task, lease, tokens}, do: func(f *runFixture) error {
+			_, err := f.s.ExpireLeases(f.Context(), f.now.Add(24*time.Hour))
+			return err
+		}},
+		"the heartbeat": {prepare: run, locks: []string{lease, tokens}, do: func(f *runFixture) error {
+			*f.now = f.now.Add(time.Minute)
+			_, err := f.s.RunnerBeat(f.Context(), 1, model.RunnerInput{Runner: "r1", Epoch: 1})
+			return err
+		}},
+		"the sweep of an abandoned attempt": {prepare: run, locks: []string{task, lease, tokens}, do: func(f *runFixture) error {
+			_, err := f.s.SweepRuns(f.Context(), f.now.Add(24*time.Hour))
+			return err
+		}},
+		"the repeat of a lost reply": {prepare: run, locks: []string{task, tokens}, do: func(f *runFixture) error {
+			_, err := f.s.NextAttempt(f.Context(), 1, model.NextAttemptInput{Epoch: 1, RequestID: "req-1"})
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for i := range len(tc.locks) - 1 {
+				f := newRunFixture(t)
+				f.task()
+				tc.prepare(f)
+				held, err := f.s.db.BeginTx(t.Context(), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer held.Rollback()
+				if _, err := held.Exec(tc.locks[i]); err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan error, 1)
+				go func() { done <- tc.do(f) }()
+				waitForBlockedBackend(t, f.s)
+				for _, later := range tc.locks[i+1:] {
+					if _, err := held.Exec(later + ` NOWAIT`); err != nil {
+						t.Fatalf("while it waits for %s, it holds %s: %v", tc.locks[i], later, err)
+					}
+				}
+				if err := held.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-done; err != nil {
+					t.Errorf("after the wait: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// TestSpendWithoutTheRunner: when the runner is gone, or does not know what an
+// agent cost, the budget pays the whole reservation, and the report still
+// tells what is certain from what is not.
+func TestSpendWithoutTheRunner(t *testing.T) {
+	t.Parallel()
+	beat := func(f *runFixture, r *model.Run, agent, confirmed int64) {
+		f.Helper()
+		if _, err := f.s.RunnerBeat(f.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1, Agents: []model.AgentSpend{
+			{Agent: agent, ConfirmedMicros: confirmed}, {Agent: agent + 1000, ConfirmedMicros: 1}}}); err != nil {
+			f.Fatal(err)
+		}
+	}
+	agentOf := func(f *runFixture, r *model.Run) model.RunAgent { return f.run(r.ID).Attempts[0].Agents[0] }
+	for name, tc := range map[string]struct {
+		end                    func(f *runFixture, r *model.Run, n *model.NextAttemptResponse)
+		confirmed, unconfirmed int64
+	}{
+		"its runner is gone": {confirmed: 3 * usd, unconfirmed: 7 * usd, end: func(f *runFixture, r *model.Run, _ *model.NextAttemptResponse) {
+			*f.now = f.now.Add(24 * time.Hour)
+			if n, err := f.s.SweepRuns(f.Context(), *f.now); err != nil || n != 1 {
+				f.Fatalf("sweep = %d, %v", n, err)
+			}
+		}},
+		"its runner does not know": {confirmed: 4 * usd, unconfirmed: 6 * usd, end: func(f *runFixture, r *model.Run, n *model.NextAttemptResponse) {
+			for range 2 { // a repeat changes nothing
+				if _, err := f.s.ReportAgent(f.Context(), r.ID, n.Agent.ID, model.ReportAgentInput{Epoch: 1,
+					SpentMicros: 4 * usd, SpentUnknown: true, Outcome: model.AgentCrashed}); err != nil {
+					f.Fatal(err)
+				}
+			}
+			f.park(r, n.Attempt.ID, model.ParkCrashed)
+		}},
+		"its runner knows": {confirmed: 6 * usd, end: func(f *runFixture, r *model.Run, n *model.NextAttemptResponse) {
+			f.settle(r, n.Agent.ID, 6*usd, model.AgentCrashed)
+			f.park(r, n.Attempt.ID, model.ParkCrashed)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			f.task()
+			r := f.start(nil)
+			n := f.mustNext(r)
+			beat(f, r, n.Agent.ID, 3*usd)
+			beat(f, r, n.Agent.ID, usd)  // an old one
+			beat(f, r, n.Agent.ID, -usd) // nonsense
+			if g := agentOf(f, r); g.ConfirmedMicros != 3*usd || g.SpentMicros != 3*usd {
+				t.Fatalf("after the beats: %+v", g)
+			}
+			// The running total may count an unfinished call at its worst.
+			f.settle(r, n.Agent.ID, 5*usd, "")
+			if g := agentOf(f, r); g.ConfirmedMicros != 3*usd || g.SpentMicros != 5*usd {
+				t.Fatalf("after a running total: %+v", g)
+			}
+			tc.end(f, r, n)
+			beat(f, r, n.Agent.ID, 9*usd) // too late
+			spent := tc.confirmed + tc.unconfirmed
+			got := f.run(r.ID)
+			a := got.Attempts[0]
+			if got.SpentMicros != spent || got.UnconfirmedMicros != tc.unconfirmed || got.ReservedMicros != 0 ||
+				a.SpentMicros != spent || a.UnconfirmedMicros != tc.unconfirmed ||
+				a.Agents[0].SpentMicros != spent || a.Agents[0].ConfirmedMicros != tc.confirmed {
+				t.Errorf("run = %+v", got)
+			}
+			rep, err := f.s.RunReport(t.Context(), r.ID)
+			if err != nil || rep.Run.UnconfirmedMicros != tc.unconfirmed || len(rep.NeedsYou) != 1 ||
+				rep.NeedsYou[0].UnconfirmedMicros != tc.unconfirmed || rep.NeedsYou[0].SpentMicros != spent {
+				t.Errorf("report = %+v, %v", rep, err)
+			}
+		})
+	}
+	t.Run("more than its reservation", func(t *testing.T) {
+		t.Parallel()
+		f := newRunFixture(t)
+		f.task()
+		r := f.start(nil)
+		n := f.mustNext(r)
+		beat(f, r, n.Agent.ID, 11*usd)
+		if g := agentOf(f, r); g.ConfirmedMicros != 10*usd || g.SpentMicros != 10*usd {
+			t.Errorf("agent = %+v, want the reservation at most", g)
+		}
+		_, err := f.s.ReportAgent(t.Context(), r.ID, n.Agent.ID, model.ReportAgentInput{Epoch: 1, SpentUnknown: true})
+		wantErr(t, "an unknown cost without an end", err, ErrInvalidInput)
+	})
+}
+
+// TestRunsCountOpenAttempts: a list of runs says which still hold a task,
+// also after their end.
+func TestRunsCountOpenAttempts(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	f.task()
+	f.task()
+	r := f.start(nil)
+	first := f.mustNext(r)
+	f.mustNext(r)
+	f.settle(r, first.Agent.ID, usd, model.AgentDone)
+	f.park(r, first.Attempt.ID, model.ParkReview)
+	if _, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := f.s.ListRuns(t.Context(), model.RunListParams{})
+	if err != nil || len(runs) != 1 || runs[0].OpenAttempts != 1 || f.run(r.ID).OpenAttempts != 1 {
+		t.Errorf("runs = %+v, %v, want one with one open attempt", runs, err)
 	}
 }
 
@@ -1590,6 +2035,46 @@ func TestNextRunGoesOnWithSavedWork(t *testing.T) {
 			again := f.mustNext(f.start(nil)).Attempt
 			if (again.Branch == n.Attempt.Branch) != tc.same {
 				t.Errorf("branch = %s, the first was %s", again.Branch, n.Attempt.Branch)
+			}
+		})
+	}
+}
+
+// TestSavedWorkOutlivesAnEmptyAttempt: a run that achieves nothing does not
+// make the next one forget what an earlier one saved. Work that has landed is
+// no longer waiting for anybody.
+func TestSavedWorkOutlivesAnEmptyAttempt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		second model.UpdateAttemptInput
+		same   bool
+	}{
+		"nothing saved": {second: model.UpdateAttemptInput{State: new(model.AttemptParked), ParkReason: new(model.ParkStopped)}, same: true},
+		"landed":        {second: model.UpdateAttemptInput{State: new(model.AttemptLanded), MergeSHA: new("def")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			task := f.task()
+			once := func(in model.UpdateAttemptInput) *model.RunAttempt {
+				r := f.start(nil)
+				n := f.mustNext(r)
+				f.settle(r, n.Agent.ID, usd, model.AgentKilled)
+				f.update(r, n.Attempt.ID, in)
+				if _, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+					t.Fatal(err)
+				}
+				return n.Attempt
+			}
+			first := once(model.UpdateAttemptInput{State: new(model.AttemptParked), ParkReason: new(model.ParkStopped),
+				HeadSHA: new("abc"), SavedAt: new("saved/a")})
+			f.exec(`UPDATE tasks SET title = 'another title' WHERE id = $1`, task.ID)
+			if second := once(tc.second); second.Branch != first.Branch {
+				t.Fatalf("the second run got %s, want %s", second.Branch, first.Branch)
+			}
+			f.exec(`UPDATE tasks SET state = 'ready' WHERE id = $1`, task.ID)
+			if third := f.mustNext(f.start(nil)).Attempt; (third.Branch == first.Branch) != tc.same {
+				t.Errorf("the third run got %s, the first had %s", third.Branch, first.Branch)
 			}
 		})
 	}

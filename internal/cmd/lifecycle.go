@@ -784,12 +784,13 @@ func statusServerAndActor(ctx context.Context, c *cli.Client, cfg cli.Config, di
 	return serverURL, actor
 }
 
-// leaseState classifies lease relative to identity (this worktree) and now.
-func leaseState(lease *model.Lease, identity string, now time.Time) string {
+// leaseState classifies taskID's lease relative to identity (this worktree) and
+// now.
+func leaseState(lease *model.Lease, taskID, identity string, now time.Time) string {
 	switch {
 	case lease == nil:
 		return "none"
-	case lease.Worktree != identity:
+	case !cli.HeldHere(lease, taskID, identity):
 		return "held_elsewhere"
 	case lease.ExpiresAt.Before(now):
 		return "expired"
@@ -848,7 +849,7 @@ func runStatus(cmd *cobra.Command) error {
 	}
 
 	sessionPresent := hasSessionMarker(root)
-	state := leaseState(brief.Lease, identity, time.Now())
+	state := leaseState(brief.Lease, taskID, identity, time.Now())
 
 	scope := currentScope(cmd.Context(), c, cfg)
 	serverURL, actor := statusServerAndActor(cmd.Context(), c, cfg, root)

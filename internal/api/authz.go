@@ -782,25 +782,40 @@ func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.Hand
 // unattended run may not: always, except for a task-scoped token whose task a
 // run holds. It writes the refusal.
 func (s *server) notInRun(w http.ResponseWriter, r *http.Request, perm Permission) bool {
+	held, ok := s.heldByRun(w, r)
+	if ok && held {
+		s.refuseInRun(w, r, perm, "so its agent may only edit the title, body and checklist of that task and file follow-ups;"+
+			" the run submits and finishes the task, and what else is needed belongs in the agent's result")
+	}
+	return ok && !held
+}
+
+// heldByRun reports whether the request comes from an agent of an unattended
+// run: its token is scoped to a task that a run holds. When that cannot be
+// read it writes the error and ok is false.
+func (s *server) heldByRun(w http.ResponseWriter, r *http.Request) (held, ok bool) {
 	sub := subjectFrom(r)
 	if sub.TaskID == "" {
-		return true
+		return false, true
 	}
 	_, err := s.st.RunHoldOf(r.Context(), sub.TaskID)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return true
-	case err != nil:
-		s.mapStoreErr(w, err)
-		return false
+	if errors.Is(err, store.ErrNotFound) {
+		return false, true
 	}
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return false, false
+	}
+	return true, true
+}
+
+// refuseInRun writes the refusal of a write by a run's agent.
+func (s *server) refuseInRun(w http.ResponseWriter, r *http.Request, perm Permission, why string) {
+	sub := subjectFrom(r)
 	d := Decision{Reason: "in_run"}
 	s.observeAuthz(perm, d)
 	s.logDenial(r, sub, perm, d)
-	writeErr(w, http.StatusForbidden, "an unattended run holds "+sub.TaskID+
-		", so its agent may only edit the title, body and checklist of that task and file new ones;"+
-		" the run submits and finishes the task, and what else is needed belongs in the agent's result")
-	return false
+	writeErr(w, http.StatusForbidden, "an unattended run holds "+sub.TaskID+", "+why)
 }
 
 // apiGuard is router.api's authentication and policy enforcement point.

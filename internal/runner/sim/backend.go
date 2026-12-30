@@ -230,18 +230,23 @@ func (b *backend) sweep() {
 	}
 }
 
-// expireLease ends a task's lease by force: the sweeper's own effect, for one
-// task, whoever holds it. The server has no way to do this to a lease that an
-// unattended run holds, so there it is written to the rows.
+// expireLease ends a task's lease by force, whoever holds it: the lease runs
+// out now and the sweeper takes it. The sweeper leaves a lease that an
+// unattended run holds alone, so there its effect is written to the rows.
 func (b *backend) expireLease(t *taskTruth) bool {
 	ctx := context.Background()
 	lease, err := b.st.ActiveLease(ctx, t.ref)
 	if err != nil {
 		return false
 	}
-	err = b.st.Release(ctx, t.ref, lease.ActorID)
-	if !errors.Is(err, store.ErrForbidden) {
-		return err == nil
+	if _, err := b.st.DBForTests().Exec(`UPDATE leases SET expires_at = $1 WHERE id = $2`,
+		b.w.now.Add(-time.Second), lease.ID); err != nil {
+		panic(fmt.Sprintf("simulator: %v", err))
+	}
+	if n, err := b.st.ExpireLeases(ctx, b.w.now); err != nil {
+		panic(fmt.Sprintf("simulator: %v", err))
+	} else if n > 0 {
+		return true
 	}
 	if _, err := b.st.DBForTests().Exec(
 		`WITH ended AS (UPDATE leases SET released_at = $1 WHERE id = $2 RETURNING task_id)

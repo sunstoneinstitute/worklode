@@ -2,9 +2,11 @@ package hookrun
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,6 +63,34 @@ func TestPreCommitWithoutLeaseIsSilent(t *testing.T) {
 	}
 	if rec.hitAny("/agent-session") {
 		t.Fatalf("agent-session endpoint was hit with no lease held; paths: %v", rec.list())
+	}
+}
+
+// TestHooksUnderARunsLease: an unattended run holds the lease under a name of
+// its own, whatever worktree the agent in its sandbox works in. WORKLODE_TASK
+// tells the hooks that this is that sandbox. Anywhere else the same lease is
+// somebody else's.
+func TestHooksUnderARunsLease(t *testing.T) {
+	for _, sandbox := range []bool{true, false} {
+		t.Run(fmt.Sprintf("sandbox %v", sandbox), func(t *testing.T) {
+			_, c, rec := newRealServer(t)
+			root := initGitRepo(t)
+			taskID, wtDir, _ := setupLeasedWorktree(t, c, root, "Held by a run")
+			if _, _, err := c.RebindWorktree(context.Background(), taskID, "run-1/"+taskID); err != nil {
+				t.Fatal(err)
+			}
+			if sandbox {
+				t.Setenv("WORKLODE_TASK", taskID)
+			}
+			_, stderr := runHookOutput(t, "session-start", Payload{Cwd: wtDir, SessionID: "s-run", HookEventName: "SessionStart"})
+			if warned := strings.Contains(stderr, "different worktree"); warned == sandbox {
+				t.Errorf("session-start warned: %q", stderr)
+			}
+			runHook(t, "pre-commit", Payload{Cwd: wtDir, HookEventName: "PreToolUse"})
+			if rec.hitAny("/renew") != sandbox {
+				t.Errorf("pre-commit renewed: %v", rec.list())
+			}
+		})
 	}
 }
 

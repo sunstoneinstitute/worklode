@@ -412,12 +412,16 @@ func releaseLeaseTx(tx *sql.Tx, now time.Time, taskID, actorID string, eventID i
 	} else if held {
 		return fmt.Errorf("an unattended run holds task %s and releases it itself: %w", taskID, ErrForbidden)
 	}
-	return closeLease(tx, now, l.ID, taskID, eventID)
+	return closeLease(tx, now, l.ID, taskID, true, eventID)
 }
 
 // RebindLeaseWorktree moves the active lease on taskID held by actorID to a
 // new worktree (e.g. the agent re-checked-out the task in a different
 // directory). Only the worktree changes; the lease's expiry is untouched.
+//
+// The lease of an unattended run's open attempt is returned as it is. All runs
+// claim as one actor, so a worktree name an agent could choose would stand in
+// the way of the run's next claim.
 //
 // A non-holder — no active lease at all, or one held by a different actor —
 // gets ErrNotFound, the same probe-resistant policy as Renew and Release: the
@@ -450,6 +454,12 @@ func (s *Store) RebindLeaseWorktree(ctx context.Context, taskID, actorID, worktr
 			if l.ActorID != actorID {
 				return fmt.Errorf("no active lease on task %s held by %s: %w", taskID, actorID, ErrNotFound)
 			}
+			lease = l
+			if held, err := runHoldsLease(tx, l.ID); err != nil {
+				return err
+			} else if held {
+				return errRunUnchanged
+			}
 			if _, err := tx.Exec(
 				`UPDATE leases SET worktree = $1 WHERE id = $2`,
 				worktree, l.ID,
@@ -460,10 +470,9 @@ func (s *Store) RebindLeaseWorktree(ctx context.Context, taskID, actorID, worktr
 				return fmt.Errorf("rebind lease %d worktree: %w", l.ID, err)
 			}
 			l.Worktree = worktree
-			lease = l
 			return nil
 		})
-	if err != nil {
+	if err != nil && !errors.Is(err, errRunUnchanged) {
 		return nil, err
 	}
 	return lease, nil
@@ -471,28 +480,28 @@ func (s *Store) RebindLeaseWorktree(ctx context.Context, taskID, actorID, worktr
 
 // closeLease sets released_at on the lease and, when the task is still
 // in_progress, transitions it back to ready. Shared by Release and
-// ExpireLeases.
-func closeLease(tx *sql.Tx, now time.Time, leaseID int64, taskID string, eventID int64) error {
-	if _, err := tx.Exec(
-		`UPDATE leases SET released_at = $1 WHERE id = $2`,
-		now.UTC(), leaseID,
-	); err != nil {
-		return fmt.Errorf("close lease %d: %w", leaseID, err)
+// ExpireLeases. A lease that somebody else has closed meanwhile is
+// ErrNotFound. byHolder is whether its holder ends it.
+//
+// Whoever changes a lease locks the task, then the lease, then its sessions
+// and tokens. Two changes in different orders could each wait for the other.
+func closeLease(tx *sql.Tx, now time.Time, leaseID int64, taskID string, byHolder bool, eventID int64) error {
+	var state string
+	if err := tx.QueryRow(`SELECT state FROM tasks WHERE id = $1 FOR UPDATE`, taskID).Scan(&state); err != nil {
+		return fmt.Errorf("lock task %s: %w", taskID, err)
 	}
-	if err := endOpenAgentSessionsOnLease(tx, now, leaseID); err != nil {
-		return err
+	if err := endLease(tx, now, byHolder, `id = $3`, leaseID); errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("lease %d on task %s has ended: %w", leaseID, taskID, ErrNotFound)
+	} else if err != nil {
+		return fmt.Errorf("close lease %d: %w", leaseID, err)
 	}
 	// The lease is ending, so the task's scoped tokens end with it
 	// (WL-REQ-48, WL-306) — release, expiry sweep, and delete-parking alike.
 	if err := revokeTaskTokens(tx, now, taskID); err != nil {
 		return err
 	}
-	var state string
-	if err := tx.QueryRow(`SELECT state FROM tasks WHERE id = $1`, taskID).Scan(&state); err != nil {
-		return fmt.Errorf("get task %s state: %w", taskID, err)
-	}
 	if state == "in_progress" {
-		return Transition(tx, now, taskID, "in_progress", "ready", eventID)
+		return transitionKnown(tx, now, taskID, state, "in_progress", "ready", eventID)
 	}
 	return nil
 }
@@ -500,27 +509,31 @@ func closeLease(tx *sql.Tx, now time.Time, leaseID int64, taskID string, eventID
 // CloseActiveLease sets released_at on the active lease on taskID, no matter
 // who holds it, inside the given transaction. A task with no active lease is
 // a no-op. Unlike closeLease it never touches task state — callers (done,
-// abandon) set the task's state themselves in the same transaction. Delivery
-// is not a caller: a merge or deploy leaves the lease alone.
+// abandon) set the task's state themselves in the same transaction, before
+// this, which also locks the task first (see closeLease). Delivery
+// is not a caller: a merge or deploy leaves the lease alone. Its holder may not
+// know, so the lease does not count as released by them.
 func CloseActiveLease(tx *sql.Tx, now time.Time, taskID string) error {
+	if err := endLease(tx, now, false, `task_id = $3`, taskID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("close active lease on %s: %w", taskID, err)
+	}
 	// done/abandon end the lease here, so the task's scoped tokens end too
 	// (WL-REQ-48, WL-306) — revoked even when no lease was active, because a
 	// finished task must not keep a live credential either way.
-	if err := revokeTaskTokens(tx, now, taskID); err != nil {
+	return revokeTaskTokens(tx, now, taskID)
+}
+
+// endLease ends the active lease that where selects by arg, and its open agent
+// sessions. It returns sql.ErrNoRows when there is none.
+func endLease(tx *sql.Tx, now time.Time, byHolder bool, where string, arg any) error {
+	var id int64
+	if err := tx.QueryRow(
+		`UPDATE leases SET released_at = $1, released_by_holder = $2 WHERE released_at IS NULL AND `+where+` RETURNING id`,
+		now.UTC(), byHolder, arg,
+	).Scan(&id); err != nil {
 		return err
 	}
-	var leaseID int64
-	err := tx.QueryRow(
-		`UPDATE leases SET released_at = $1 WHERE task_id = $2 AND released_at IS NULL RETURNING id`,
-		now.UTC(), taskID,
-	).Scan(&leaseID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("close active lease on %s: %w", taskID, err)
-	}
-	return endOpenAgentSessionsOnLease(tx, now, leaseID)
+	return endOpenAgentSessionsOnLease(tx, now, id)
 }
 
 // ActiveLease returns the active (unreleased) lease on taskID, or
@@ -609,18 +622,11 @@ func (s *Store) ExpireLeases(ctx context.Context, now time.Time) (int, error) {
 		}
 		_, inserted, err := s.RecordEvent(ctx, "system", extID, "lease.expired", payload,
 			func(tx *sql.Tx, eventID int64) error {
-				// Re-check inside the tx: a release may have won the race.
-				var stillActive int
-				err := tx.QueryRow(
-					`SELECT 1 FROM leases WHERE id = $1 AND released_at IS NULL`, e.leaseID,
-				).Scan(&stillActive)
-				if errors.Is(err, sql.ErrNoRows) {
-					return nil
+				// A release may have won the race.
+				if err := closeLease(tx, now, e.leaseID, e.taskID, false, eventID); !errors.Is(err, ErrNotFound) {
+					return err
 				}
-				if err != nil {
-					return fmt.Errorf("recheck lease %d: %w", e.leaseID, err)
-				}
-				return closeLease(tx, now, e.leaseID, e.taskID, eventID)
+				return nil
 			})
 		if err != nil {
 			return count, err

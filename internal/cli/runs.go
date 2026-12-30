@@ -206,7 +206,7 @@ func RunTable(w io.Writer, runs []model.Run) {
 		if r.EndedAt != nil {
 			state, ends = string(r.State)+": "+string(r.EndReason), *r.EndedAt
 		}
-		tbl.add(strconv.FormatInt(r.ID, 10), state, strings.Join(r.Limits.Projects, ","), USD(r.SpentMicros),
+		tbl.add(strconv.FormatInt(r.ID, 10), state, strings.Join(r.Limits.Projects, ","), upTo(r.SpentMicros, r.UnconfirmedMicros),
 			USD(r.Limits.BudgetMicros), LocalTime(r.CreatedAt), LocalTime(ends), r.AuthorizedBy)
 	}
 	tbl.flush(w)
@@ -256,7 +256,7 @@ func RunRender(w io.Writer, r model.Run) {
 		if a.PRNumber > 0 {
 			pr = "#" + strconv.FormatInt(a.PRNumber, 10)
 		}
-		tbl.add(a.Task, state, pr, strconv.Itoa(len(a.Agents)), USD(a.SpentMicros), string(a.TaskTitle))
+		tbl.add(a.Task, state, pr, strconv.Itoa(len(a.Agents)), upTo(a.SpentMicros, a.UnconfirmedMicros), string(a.TaskTitle))
 	}
 	tbl.flush(w)
 	for _, a := range r.Attempts {
@@ -323,11 +323,23 @@ func runState(r model.Run) string {
 }
 
 func runMoney(r model.Run) string {
-	s := fmt.Sprintf("%s of %s spent", USD(r.SpentMicros), USD(r.Limits.BudgetMicros))
+	s := fmt.Sprintf("%s of %s spent", USD(r.SpentMicros-r.UnconfirmedMicros), USD(r.Limits.BudgetMicros))
+	if r.UnconfirmedMicros > 0 {
+		s += fmt.Sprintf(", and up to %s more that nobody could confirm", USD(r.UnconfirmedMicros))
+	}
 	if r.ReservedMicros > 0 {
 		s += fmt.Sprintf(", %s held for running agents", USD(r.ReservedMicros))
 	}
 	return s
+}
+
+// upTo is what something cost, in a table: the most it can have been when a
+// part of it could not be confirmed.
+func upTo(spent, unconfirmed int64) string {
+	if unconfirmed > 0 {
+		return "up to " + USD(spent)
+	}
+	return USD(spent)
 }
 
 // overspendRender says loudly that the runner's meter failed.
@@ -429,7 +441,7 @@ func reportIDs(items []model.RunReportItem) string {
 // fitTitle is an item's title with its pull request and cost, cut to keep the
 // line inside a terminal.
 func fitTitle(w io.Writer, i model.RunReportItem) string {
-	tail := "  (" + USD(i.SpentMicros)
+	tail := "  (" + upTo(i.SpentMicros, i.UnconfirmedMicros)
 	if i.PRNumber > 0 {
 		tail += fmt.Sprintf(", %s#%d", i.Repo, i.PRNumber)
 	}

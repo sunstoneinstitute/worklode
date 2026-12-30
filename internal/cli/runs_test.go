@@ -104,6 +104,23 @@ func TestRunReportRender(t *testing.T) {
 	}
 }
 
+// TestUnconfirmedSpend: what a dead runner's agents may have cost is told
+// apart from what they did cost.
+func TestUnconfirmedSpend(t *testing.T) {
+	t.Parallel()
+	r := testRun()
+	r.SpentMicros, r.UnconfirmedMicros = 12_000_000, 9_200_000
+	r.Attempts = []model.RunAttempt{{Task: "WL-1", State: model.AttemptParked, SpentMicros: 12_000_000, UnconfirmedMicros: 9_200_000}}
+	item := reportItems(1, model.ParkCrashed)
+	item[0].SpentMicros, item[0].UnconfirmedMicros = 12_000_000, 9_200_000
+	const money = "$2.80 of $60.00 spent, and up to $9.20 more that nobody could confirm"
+	got := renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: r, NeedsYou: item}) })
+	wantAll(t, got, "1 needs you, "+money+".\n", "(up to $12.00")
+	got = renderRun(func(w io.Writer) { RunRender(w, r) })
+	wantAll(t, got, money+"\n", "up to $12.00")
+	wantAll(t, renderRun(func(w io.Writer) { RunTable(w, []model.Run{r}) }), "up to $12.00")
+}
+
 // TestParkedAdvice: every reason has words of its own.
 func TestParkedAdvice(t *testing.T) {
 	t.Parallel()

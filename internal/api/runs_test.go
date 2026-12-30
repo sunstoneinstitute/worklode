@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -226,8 +227,9 @@ func TestRunNeedsAnIdentity(t *testing.T) {
 }
 
 // TestAgentClaimsWhatItsRunHolds is how `lode work next <task>` starts inside
-// a sandbox: the claim returns the run's lease, and the lease moves to the
-// sandbox's own worktree. Only the token bound to the task gets it.
+// a sandbox: the claim returns the run's lease, and binding it to the
+// sandbox's own worktree succeeds and changes nothing. Only the token bound to
+// the task gets it.
 func TestAgentClaimsWhatItsRunHolds(t *testing.T) {
 	t.Parallel()
 	f := newRunAPI(t)
@@ -262,8 +264,8 @@ func TestAgentClaimsWhatItsRunHolds(t *testing.T) {
 	var lease model.Lease
 	f.must(http.StatusOK, "POST", "/api/v1/tasks/"+id+"/lease/worktree", next.TaskToken,
 		model.RebindWorktreeInput{Worktree: holder}, &lease)
-	if lease.Worktree != holder {
-		t.Errorf("lease = %+v, want it held by %s", lease, holder)
+	if lease.Worktree != next.Attempt.Worktree {
+		t.Errorf("lease = %+v, want it still held as %s", lease, next.Attempt.Worktree)
 	}
 
 	// The run goes on as before: its heartbeat renews the lease, a repair
@@ -278,7 +280,7 @@ func TestAgentClaimsWhatItsRunHolds(t *testing.T) {
 	f.must(http.StatusOK, "POST", attempt+"/agents", f.bot,
 		model.StartAgentInput{Epoch: 1, RequestID: "repair", Purpose: model.AgentRepair}, &repair)
 	f.must(http.StatusOK, "POST", claim, repair.TaskToken, in, &got)
-	if got.Lease.Worktree != holder {
+	if got.Lease.Worktree != next.Attempt.Worktree {
 		t.Errorf("claim by the repair = %+v", got.Lease)
 	}
 	var brief model.Brief
@@ -405,8 +407,6 @@ func TestAgentChangesNothingButItsWork(t *testing.T) {
 			{"POST", own + "/governed-by", map[string]any{"rule": "P-REQ-1"}},
 			{"DELETE", own + "/governed-by", map[string]any{"rule": "P-REQ-1"}},
 			{"POST", own + "/fix", map[string]any{"phase": "finished", "outcome": "resolved"}},
-			{"POST", "/api/v1/tasks", map[string]any{"project": "proj", "title": "x", "priority": "low", "kind": "bug", "parent": other}},
-			{"POST", "/api/v1/tasks", map[string]any{"project": "proj", "title": "x", "priority": "low", "kind": "bug", "parent": id}},
 
 			{"POST", "/api/v1/docs", map[string]any{"project": "proj", "kind": "plan", "title": "x"}},
 			{"PATCH", "/api/v1/docs/1", map[string]any{"title": "x"}},
@@ -460,50 +460,118 @@ func TestAgentChangesNothingButItsWork(t *testing.T) {
 	f.must(http.StatusOK, "GET", "/api/v1/docs?project=proj", next.TaskToken, nil, nil)
 }
 
-// TestRunLeavesWhatItsAgentFiled: an agent may file a follow-up, but no run
-// works on it before a person has named or published it.
-func TestRunLeavesWhatItsAgentFiled(t *testing.T) {
+// TestAgentFilesOnlyDrafts: what a run's agent files waits for a person, stays
+// in the agent's own project, asks for no secret and says where it came from.
+// Otherwise a misled agent could put its words in front of an ordinary agent,
+// which works on whatever claim-next hands out.
+func TestAgentFilesOnlyDrafts(t *testing.T) {
 	t.Parallel()
 	f := newRunAPI(t)
+	createProject(t, f.st, "elsewhere")
 	id := f.task("Fix the thing")
 	run := f.start()
 	next := f.next(run)
-	file := func(draft bool) string {
-		t.Helper()
-		var got model.Task
-		f.must(http.StatusCreated, "POST", "/api/v1/tasks", next.TaskToken, map[string]any{"project": "proj", "title": "More",
-			"priority": "critical", "kind": "feature", "follow_up_to": id, "draft": draft}, &got)
-		if got.CreatedBy != store.SandboxActor {
-			t.Fatalf("filed by %q, want %s", got.CreatedBy, store.SandboxActor)
-		}
-		return got.ID
+	other := f.task("Other")
+	f.must(http.StatusOK, "PATCH", "/api/v1/tasks/"+other, f.person, map[string]any{"human_only": true}, nil)
+	body := func(change map[string]any) map[string]any {
+		b := map[string]any{"project": "proj", "title": "More", "priority": "critical", "kind": "feature", "follow_up_to": id}
+		maps.Copy(b, change)
+		return b
 	}
-	ready, draft := file(false), file(true)
 
-	// The agent cannot accept its own work.
-	f.must(http.StatusForbidden, "PATCH", "/api/v1/tasks/"+draft, next.TaskToken, map[string]any{"state": "ready"}, nil)
+	for _, tc := range []struct {
+		change map[string]any
+		says   string
+	}{
+		{map[string]any{"project": "elsewhere"}, "project proj"},
+		{map[string]any{"secrets": []string{"DEPLOY_KEY"}}, "secrets"},
+		{map[string]any{"follow_up_to": ""}, "follow-up of " + id},
+		{map[string]any{"follow_up_to": other}, "follow-up of " + id},
+		{map[string]any{"parent": other}, "parent"},
+		{map[string]any{"parent": id}, "parent"},
+	} {
+		rr := doReq(t, f.h, "POST", "/api/v1/tasks", next.TaskToken, body(tc.change))
+		if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "an unattended run holds "+id) ||
+			!strings.Contains(rr.Body.String(), tc.says) {
+			t.Errorf("filing with %v = %d %s, want 403 naming %q", tc.change, rr.Code, rr.Body, tc.says)
+		}
+	}
+	if all, err := f.st.ListTasks(t.Context(), store.TaskFilter{}); err != nil || len(all) != 2 {
+		t.Fatalf("%d tasks, %v, want the two a person filed", len(all), err)
+	}
+
+	var filed model.Task
+	f.must(http.StatusCreated, "POST", "/api/v1/tasks", next.TaskToken, body(nil), &filed) // it does not ask for a draft
+	if filed.State != "draft" || filed.CreatedBy != store.SandboxActor || filed.Project != "proj" {
+		t.Fatalf("filed = %+v, want a draft by %s", filed, store.SandboxActor)
+	}
+	if out, _, err := f.st.ListEdges(t.Context(), filed.ID); err != nil || len(out) != 1 || out[0].Type != "followUpTo" || out[0].ToTask != id {
+		t.Errorf("edges = %+v, %v, want followUpTo %s", out, err, id)
+	}
+
+	// Nobody is handed the draft, and the agent cannot publish it.
+	f.must(http.StatusForbidden, "PATCH", "/api/v1/tasks/"+filed.ID, next.TaskToken, map[string]any{"state": "ready"}, nil)
+	claimNext := func() string {
+		t.Helper()
+		rr := doReq(t, f.h, "POST", "/api/v1/tasks/claim-next", f.person, map[string]any{"project": "proj", "worktree": "home:/w", "dry_run": true})
+		if rr.Code != http.StatusOK && rr.Code != http.StatusNotFound {
+			t.Fatalf("claim-next = %d %s", rr.Code, rr.Body)
+		}
+		return rr.Body.String()
+	}
+	if got := claimNext(); strings.Contains(got, filed.ID) {
+		t.Errorf("claim-next hands out the draft: %s", got)
+	}
 	if got := f.next(run); got.Reason != model.NoAttemptNoneReady {
 		t.Errorf("next = %+v, want none-ready", got)
 	}
-	preview := func(query string) (eligible []string, left []model.RunLeftOut) {
+
+	// Published by a person it is a task like any other.
+	f.must(http.StatusOK, "PATCH", "/api/v1/tasks/"+filed.ID, f.person, map[string]any{"state": "ready"}, nil)
+	if got := claimNext(); !strings.Contains(got, filed.ID) {
+		t.Errorf("claim-next = %s, want the published %s", got, filed.ID)
+	}
+	if got := f.next(run); got.Attempt == nil || got.Attempt.Task != filed.ID {
+		t.Errorf("next = %+v, want the published %s", got, filed.ID)
+	}
+}
+
+// TestTaskTokenOutsideARunFiles: a sandbox a person dispatched files tasks as
+// before. No run takes a ready one before a person has named it.
+func TestTaskTokenOutsideARunFiles(t *testing.T) {
+	t.Parallel()
+	f := newRunAPI(t)
+	createProject(t, f.st, "elsewhere")
+	id := f.task("By hand")
+	f.must(http.StatusOK, "PATCH", "/api/v1/tasks/"+id, f.person, map[string]any{"human_only": true}, nil)
+	token := mintTaskToken(t, f.h, f.person, id, nil).Token
+	file := func(project string, secrets ...string) (got model.Task) {
 		t.Helper()
-		var p model.RunPreview
-		f.must(http.StatusOK, "GET", "/api/v1/runs/preview?project=proj"+query, f.person, nil, &p)
-		for _, e := range p.Eligible {
-			eligible = append(eligible, e.ID)
+		f.must(http.StatusCreated, "POST", "/api/v1/tasks", token, map[string]any{"project": project, "title": "More",
+			"priority": "low", "kind": "feature", "secrets": secrets}, &got)
+		if got.State != "ready" {
+			t.Errorf("filed = %+v, want it ready", got)
 		}
-		return eligible, p.Left
+		return got
 	}
-	ok, left := preview("")
-	if len(ok) != 0 || len(left) != 1 || left[0].Task != ready || !strings.Contains(left[0].Reason, "an agent filed it") {
-		t.Errorf("preview = %v, left out %+v, want %s left out because an agent filed it", ok, left, ready)
+	file("elsewhere")
+	ready, secret := file("proj").ID, file("proj", "DEPLOY_KEY").ID
+
+	var p model.RunPreview
+	f.must(http.StatusOK, "GET", "/api/v1/runs/preview?project=proj", f.person, nil, &p)
+	if len(p.Eligible) != 0 || !slices.ContainsFunc(p.Left, func(l model.RunLeftOut) bool {
+		return l.Task == ready && strings.Contains(l.Reason, "an agent filed it")
+	}) {
+		t.Errorf("preview = %+v, want %s left out because an agent filed it", p, ready)
 	}
-	if ok, _ := preview("&task=" + ready); !slices.Equal(ok, []string{ready}) {
-		t.Errorf("preview with %s named = %v", ready, ok)
+	f.must(http.StatusOK, "GET", "/api/v1/runs/preview?project=proj&task="+ready, f.person, nil, &p)
+	if len(p.Eligible) != 1 || p.Eligible[0].ID != ready {
+		t.Errorf("preview with %s named = %+v", ready, p)
 	}
-	f.must(http.StatusOK, "PATCH", "/api/v1/tasks/"+draft, f.person, map[string]any{"state": "ready"}, nil)
-	if got := f.next(run); got.Attempt == nil || got.Attempt.Task != draft {
-		t.Errorf("next = %+v, want the published %s", got, draft)
+	// Naming it does not get an agent the secret it needs.
+	f.must(http.StatusOK, "GET", "/api/v1/runs/preview?project=proj&task="+secret, f.person, nil, &p)
+	if len(p.Eligible) != 0 || len(p.Left) != 1 || !strings.Contains(p.Left[0].Reason, "needs a secret") {
+		t.Errorf("preview with %s named = %+v, want it left out for its secret", secret, p)
 	}
 }
 

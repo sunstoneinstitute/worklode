@@ -129,7 +129,7 @@ one. Nothing happens until a runner drives the run.`,
 	f.StringVar(&budget, "budget", "", "the most the run may cost, in USD, e.g. 40 or 12.50 (required)")
 	f.DurationVar(&length, "for", 0, "how long it may run, e.g. 8h; at most 24h (required)")
 	f.StringVar(&taskBudget, "task-budget", "", "the most one task may cost, in USD (default 10, or the budget if that is less)")
-	f.StringSliceVar(&l.Projects, "project", nil, "project to work on (repeatable; default: the current repo's project)")
+	f.StringSliceVar(&l.Projects, "project", nil, "project to work on (default: the current repo's project); a run works in one repository")
 	f.StringSliceVar(&l.Kinds, "kind", []string{ns.TaskKindBug, ns.TaskKindChore, ns.TaskKindFeature}, "task kind it may take: bug, chore, feature, spike (repeatable)")
 	f.StringSliceVar(&l.Tasks, "task", nil, "only this task (repeatable); also lets it retry a task an earlier run left to you")
 	f.IntVar(&l.MaxAgents, "agents", 3, "how many agents may work at the same time, 1 to 20")

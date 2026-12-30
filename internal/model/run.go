@@ -70,13 +70,20 @@ type Run struct {
 	// is zero unless the runner's meter failed. It is not in SpentMicros, and
 	// it counts against what is left to reserve.
 	OverspentMicros int64 `json:"overspent_micros,omitempty"`
+	// UnconfirmedMicros is the part of SpentMicros that nobody could confirm.
+	// When an agent ends and its cost is not known, its whole reservation
+	// counts as spent, and what is above RunAgent.ConfirmedMicros is here.
+	UnconfirmedMicros int64 `json:"unconfirmed_micros,omitempty"`
 	// Runner is the process driving the run, Epoch its fencing number: a call
 	// with an older epoch is refused, so a second runner cannot act.
 	Runner       string     `json:"runner,omitempty"`
 	Epoch        int64      `json:"epoch"`
 	RunnerSeenAt *time.Time `json:"runner_seen_at,omitempty"`
 
-	Attempts []RunAttempt `json:"attempts,omitempty"`
+	// OpenAttempts counts the tasks the run still holds, also when it has
+	// ended. A list of runs has it too, and carries no Attempts.
+	OpenAttempts int          `json:"open_attempts"`
+	Attempts     []RunAttempt `json:"attempts,omitempty"`
 }
 
 // AttemptState is where one task is in a run.
@@ -124,8 +131,8 @@ type RunAttempt struct {
 	Note       string       `json:"note,omitempty"`
 	Repo       string       `json:"repo"`
 	Branch     string       `json:"branch"`
-	// Worktree is the holder name the run claimed the lease under. The agent
-	// may bind the lease to another one, so nothing is looked up by it.
+	// Worktree is the holder name of the run's lease. It is a name, not a
+	// place: the agent works in a directory of its sandbox.
 	Worktree string `json:"worktree"`
 	// LeaseLost is set on an open attempt whose lease somebody ended: a person
 	// took the task, so the runner saves the work and parks it as taken.
@@ -136,14 +143,16 @@ type RunAttempt struct {
 	PRNumber int64  `json:"pr_number,omitempty"`
 	MergeSHA string `json:"merge_sha,omitempty"`
 	// SavedAt names where unmerged work is kept, for the report.
-	SavedAt     string     `json:"saved_at,omitempty"`
-	Restarts    int        `json:"restarts"`
-	Repairs     int        `json:"repairs"`
-	Reruns      int        `json:"reruns"` // check runs repeated for flaky or infrastructure failures
-	SpentMicros int64      `json:"spent_micros"`
-	StartedAt   time.Time  `json:"started_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	EndedAt     *time.Time `json:"ended_at,omitempty"`
+	SavedAt     string `json:"saved_at,omitempty"`
+	Restarts    int    `json:"restarts"`
+	Repairs     int    `json:"repairs"`
+	Reruns      int    `json:"reruns"` // check runs repeated for flaky or infrastructure failures
+	SpentMicros int64  `json:"spent_micros"`
+	// UnconfirmedMicros is this attempt's part of Run.UnconfirmedMicros.
+	UnconfirmedMicros int64      `json:"unconfirmed_micros,omitempty"`
+	StartedAt         time.Time  `json:"started_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	EndedAt           *time.Time `json:"ended_at,omitempty"`
 
 	Agents []RunAgent `json:"agents,omitempty"`
 }
@@ -181,8 +190,12 @@ type RunAgent struct {
 	Outcome        AgentOutcome `json:"outcome,omitempty"`
 	ReservedMicros int64        `json:"reserved_micros"`
 	SpentMicros    int64        `json:"spent_micros"`
-	StartedAt      time.Time    `json:"started_at"`
-	EndedAt        *time.Time   `json:"ended_at,omitempty"`
+	// ConfirmedMicros is what the launch has spent for certain, never more
+	// than SpentMicros. The two are equal once it has ended, unless its
+	// runner was gone or did not know the cost.
+	ConfirmedMicros int64      `json:"confirmed_micros"`
+	StartedAt       time.Time  `json:"started_at"`
+	EndedAt         *time.Time `json:"ended_at,omitempty"`
 }
 
 // RunListParams are the query parameters of GET /api/v1/runs, newest first.
@@ -243,6 +256,16 @@ type EndRunInput struct {
 type RunnerInput struct {
 	Runner string `json:"runner"`
 	Epoch  int64  `json:"epoch"`
+	// Agents says what the open agents have spent so far. It is all anybody
+	// knows of their cost when the runner never comes back.
+	Agents []AgentSpend `json:"agents,omitempty"`
+}
+
+// AgentSpend is what the calls of one agent that have finished cost, without
+// an estimate for one that still runs. The server keeps the highest number.
+type AgentSpend struct {
+	Agent           int64 `json:"agent"`
+	ConfirmedMicros int64 `json:"confirmed_micros"`
 }
 
 // NextAttemptInput is the body of POST /api/v1/runs/{id}/attempts. RequestID
@@ -298,6 +321,10 @@ type ReportAgentInput struct {
 	Epoch       int64        `json:"epoch"`
 	SpentMicros int64        `json:"spent_micros"`
 	Outcome     AgentOutcome `json:"outcome,omitempty"`
+	// SpentUnknown goes with an Outcome when the runner does not know the
+	// final cost. SpentMicros is then only what is certain, and the server
+	// charges the whole reservation.
+	SpentUnknown bool `json:"spent_unknown,omitempty"`
 }
 
 // UpdateAttemptInput is the body of PATCH /api/v1/runs/{id}/attempts/{attempt}.
@@ -340,4 +367,6 @@ type RunReportItem struct {
 	Repo        string       `json:"repo,omitempty"`
 	SavedAt     string       `json:"saved_at,omitempty"`
 	SpentMicros int64        `json:"spent_micros"`
+	// UnconfirmedMicros is this task's part of Run.UnconfirmedMicros.
+	UnconfirmedMicros int64 `json:"unconfirmed_micros,omitempty"`
 }

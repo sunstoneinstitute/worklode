@@ -52,6 +52,7 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 		item := model.RunReportItem{
 			Task: a.Task, Title: a.TaskTitle, State: a.State, Reason: a.ParkReason, Note: a.Note,
 			PRNumber: a.PRNumber, Repo: a.Repo, SavedAt: a.SavedAt, SpentMicros: a.SpentMicros,
+			UnconfirmedMicros: a.UnconfirmedMicros,
 		}
 		switch where := reportList(a, states[a.Task]); where {
 		case "landed":
