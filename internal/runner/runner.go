@@ -10,6 +10,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 
@@ -75,11 +76,36 @@ type Repo interface {
 	Diff(ctx context.Context, branch string) (run.Diff, error)
 }
 
+// The refs a sandbox's bundle may carry beside refs/heads/<branch>. Any other
+// ref in it is ignored.
+const (
+	// SnapshotRef is the snapshot of uncommitted and untracked files. Its
+	// first parent is the commit the workspace was on. It is left out when the
+	// workspace is clean.
+	SnapshotRef = "refs/worklode/snapshot"
+	// OtherRefs is the prefix of commits the agent made off its branch. They
+	// are work too, and are kept with it.
+	OtherRefs = "refs/worklode/other/"
+)
+
 // Saved is what Repo.Save found.
 type Saved struct {
 	SHA      string // newest commit of the agent's branch
 	Snapshot string // commit holding the uncommitted files; empty when clean
 	Changed  bool   // whether the branch differs from the default branch
+	Other    int    // commits kept beside the branch, from OtherRefs or a rebase it was in
+}
+
+// Trailers is implemented by a Repo that ends every commit an agent made with
+// lines the agent need not know about. The runner sets them before it saves.
+type Trailers interface {
+	SetTrailers(branch string, lines []string)
+}
+
+// MainChecks is implemented by a GitHub that can say which checks fail on the
+// newest commit of the default branch.
+type MainChecks interface {
+	DefaultBranchFailures(ctx context.Context) ([]run.Check, error)
 }
 
 // Launcher starts sandboxes. A sandbox outlives the runner process, and is
@@ -111,7 +137,8 @@ type Spec struct {
 	Workspace string // host directory with the clone
 	Prompt    string
 	// Env is everything the sandbox is given: its task token, where the
-	// server and the model are, and nothing else that is secret.
+	// server is, its key for the meter, and nothing else that is secret. A
+	// launcher refuses a name it does not know.
 	Env map[string]string
 }
 
@@ -172,6 +199,25 @@ var ErrHeadMoved = errorString("the branch has moved")
 
 // ErrConflict means a rebase stopped on a conflict.
 var ErrConflict = errorString("the change conflicts with the default branch")
+
+// ErrFenced means another runner drives the run. The caller has nothing left
+// to do but exit.
+var ErrFenced = errorString("another runner drives this run")
+
+// RefusedError is an answer that repeating the call will not change: the other
+// side understood it and said no. Anything else is worth another try.
+type RefusedError struct {
+	What string // what was asked, in plain words
+	Err  error
+}
+
+func (e *RefusedError) Error() string { return e.What + ": " + e.Err.Error() }
+func (e *RefusedError) Unwrap() error { return e.Err }
+
+func refused(err error) bool {
+	var re *RefusedError
+	return errors.As(err, &re)
+}
 
 type errorString string
 
