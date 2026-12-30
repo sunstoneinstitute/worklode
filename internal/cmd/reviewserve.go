@@ -326,7 +326,7 @@ func (l loaded) thread(f reviewer.Finding) (model.OpenThreadInput, bool) {
 	}
 	a.BlobSHA, a.AnchorText = blob, lines[f.Line-1]
 	intent := "note"
-	if f.Blocks() {
+	if f.Stops {
 		intent = "change_request"
 	}
 	return model.OpenThreadInput{Anchor: a, Intent: intent, Body: findingBody(f)}, true

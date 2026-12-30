@@ -15,20 +15,28 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/gitexec"
 )
 
-// fakeAgent installs a stand-in for Claude Code that records how it was run
-// and answers with output as its structured answer.
-func fakeAgent(t *testing.T, output string) (bin, dir string) {
+// fakeAgent installs a stand-in for Claude Code that records how it was run.
+// It answers with output as the reader's structured answer, and gives finding i
+// weights[i] when asked to weigh.
+func fakeAgent(t *testing.T, output string, weights ...float64) (bin, dir string) {
 	t.Helper()
 	dir = t.TempDir()
 	bin = filepath.Join(dir, "claude")
-	ans, err := json.Marshal(map[string]any{"is_error": false, "structured_output": json.RawMessage(output), "total_cost_usd": 0.25})
-	if err != nil {
-		t.Fatal(err)
+	ws := []map[string]any{}
+	for i, w := range weights {
+		ws = append(ws, map[string]any{"finding": i, "why": "because", "real": 1, "fix": w})
 	}
-	if err := os.WriteFile(filepath.Join(dir, "answer"), ans, 0o600); err != nil {
-		t.Fatal(err)
+	for name, out := range map[string]any{"read": json.RawMessage(output), "weigh": map[string]any{"weights": ws}} {
+		ans, err := json.Marshal(map[string]any{"is_error": false, "structured_output": out, "total_cost_usd": 0.25})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name+".answer"), ans, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	script := "#!/bin/sh\nd=" + dir + "\nprintf '%s\\n' \"$@\" >$d/args\nenv >$d/env\npwd >$d/pwd\ncat >$d/stdin\ncat $d/answer\n"
+	script := "#!/bin/sh\ncase \"$*\" in *'\"weights\"'*) d=" + dir + "/weigh ;; *) d=" + dir + "/read ;; esac\n" +
+		"printf '%s\\n' \"$@\" >$d.args\nenv >$d.env\npwd >$d.pwd\ncat >$d.stdin\ncat $d.answer\n"
 	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -44,43 +52,81 @@ func read(t *testing.T, parts ...string) string {
 	return string(b)
 }
 
-// TestReviewVerdict: only a blocker the reviewer is sure enough of stops a
-// change, and an earlier finding it does not clear stops it too.
+// TestReviewVerdict: the weigher decides, not the reader's own severity. One
+// heavy finding stops the change and takes the middling ones with it; an
+// earlier finding the reader does not clear stops it too.
 func TestReviewVerdict(t *testing.T) {
 	t.Parallel()
-	finding := func(sev, conf string) string {
-		return `{"file":"a.go","line":1,"title":"t","detail":"d","failure":"f","severity":"` + sev + `","confidence":` + conf + `}`
+	found := func(titles ...string) string {
+		var fs []map[string]any
+		for _, n := range titles {
+			fs = append(fs, map[string]any{"file": "a.go", "line": 1, "title": n, "detail": "d", "failure": "f", "severity": "blocker", "confidence": 1})
+		}
+		b, err := json.Marshal(map[string]any{"summary": "s", "findings": fs, "needs_person": []string{}, "resolved": []int{7}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
 	}
-	earlier := []Earlier{{ID: 7, File: "a.go", Line: 1, Text: "old"}, {ID: 8, File: "a.go", Line: 2, Text: "older"}}
+	old := []Earlier{{ID: 7, File: "a.go", Line: 1, Text: "old"}}
 	for _, tc := range []struct {
-		name, output, want string
-		earlier            []Earlier
-		resolved           []int64
+		name, output string
+		weights      []float64
+		earlier      []Earlier
+		want         string
+		stops        []string // in the order reported
+		resolved     []int64
+		cost         float64
 	}{
-		{"clean", `{"summary":"s","findings":[],"needs_person":[]}`, "approved", nil, nil},
-		{"minor", `{"summary":"s","findings":[` + finding("minor", "1") + `],"needs_person":[]}`, "approved", nil, nil},
-		{"unsure", `{"summary":"s","findings":[` + finding("blocker", "0.5") + `],"needs_person":[]}`, "approved", nil, nil},
-		{"blocker", `{"summary":"s","findings":[` + finding("minor", "1") + `,` + finding("blocker", "0.9") + `],"needs_person":[]}`, "changes_requested", nil, nil},
-		{"earlier still open", `{"summary":"s","findings":[],"needs_person":[],"resolved":[7]}`, "changes_requested", earlier, []int64{7}},
-		{"earlier all gone", `{"summary":"s","findings":[],"needs_person":[],"resolved":[7,8,99]}`, "approved", earlier, []int64{7, 8}},
+		{"clean", found(), nil, nil, "approved", nil, nil, 0.25},
+		{"all light", found("a", "b"), []float64{0.4, 0.49}, nil, "approved", nil, nil, 0.5},
+		{"one heavy", found("a", "b", "c"), []float64{0.1, 0.3, 0.5}, nil, "changes_requested", []string{"c", "b"}, nil, 0.5},
+		{"earlier gone", found(), nil, old, "approved", nil, []int64{7}, 0.25},
+		{"earlier still open", found(), nil, append(old, Earlier{ID: 8}), "changes_requested", nil, []int64{7}, 0.25},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			bin, _ := fakeAgent(t, tc.output)
+			bin, _ := fakeAgent(t, tc.output, tc.weights...)
 			r, err := Review(t.Context(), Change{Diff: "diff --git a/a.go b/a.go\n", Tree: t.TempDir(), Earlier: tc.earlier}, Options{Bin: bin})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.Verdict != tc.want || !slices.Equal(r.Resolved, tc.resolved) {
-				t.Errorf("verdict %q resolved %v, want %q %v", r.Verdict, r.Resolved, tc.want, tc.resolved)
+			var stops []string
+			for _, f := range r.Findings {
+				if f.Stops {
+					stops = append(stops, f.Title)
+				}
 			}
-			if r.CostUSD != 0.25 || r.Model != defaultModel {
-				t.Errorf("cost %v model %q", r.CostUSD, r.Model)
-			}
-			if tc.name == "blocker" && r.Findings[0].Severity != "blocker" {
-				t.Error("the finding that stops the change should come first")
+			if r.Verdict != tc.want || !slices.Equal(stops, tc.stops) || !slices.Equal(r.Resolved, tc.resolved) || r.CostUSD != tc.cost {
+				t.Errorf("verdict %q stops %v resolved %v cost %v, want %q %v %v %v", r.Verdict, stops, r.Resolved, r.CostUSD, tc.want, tc.stops, tc.resolved, tc.cost)
 			}
 		})
+	}
+	t.Run("a finding without a weight", func(t *testing.T) {
+		t.Parallel()
+		bin, _ := fakeAgent(t, found("a", "b"), 0.1)
+		if r, err := Review(t.Context(), Change{Diff: "diff --git a/a.go b/a.go\n", Tree: t.TempDir()}, Options{Bin: bin}); err == nil {
+			t.Errorf("verdict %q, want an error", r.Verdict)
+		}
+	})
+}
+
+// TestWeighInput: the weigher reads the diff of the files the findings name,
+// under the old or the new name, and the names of the others.
+func TestWeighInput(t *testing.T) {
+	t.Parallel()
+	c := Change{Title: "T", Body: "B", Diff: "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n+in a\n" +
+		"diff --git a/old.go b/new.go\nrename from old.go\nrename to new.go\n@@ -1 +1 @@\n+in new\n" +
+		"diff --git a/gone.go b/gone.go\n--- a/gone.go\n+++ /dev/null\n@@ -1 +0,0 @@\n-in gone\n" +
+		"diff --git a/p q.png b/p q.png\nBinary files differ\n"}
+	in := weighInput(c, []Finding{{File: "old.go", Line: 3, Title: "X"}, {File: "gone.go", Line: 1, Title: "Y"}})
+	for _, want := range []string{"+in new", "-in gone", "a.go\nnew.go\ngone.go\np q.png\n", "[0] old.go:3 X", "[1] gone.go:1 Y"} {
+		if !strings.Contains(in, want) {
+			t.Errorf("input lacks %q", want)
+		}
+	}
+	if strings.Contains(in, "+in a") {
+		t.Error("input holds the diff of a file no finding names")
 	}
 }
 
@@ -91,26 +137,28 @@ func TestAgentIsConfined(t *testing.T) {
 	t.Setenv("GH_TOKEN", "secret-gh")
 	t.Setenv("LODE_TOKEN", "secret-lode")
 	t.Setenv("ANTHROPIC_API_KEY", "own-key")
-	bin, dir := fakeAgent(t, `{"summary":"s","findings":[],"needs_person":[]}`)
+	bin, dir := fakeAgent(t, `{"summary":"s","findings":[{"file":"x","line":1,"title":"t","detail":"d","failure":"f"}],"needs_person":[]}`, 0.1)
 	tree := t.TempDir()
 	if _, err := Review(t.Context(), Change{Title: "T", Body: "B", Diff: "diff --git a/x b/x\n+line", Tree: tree}, Options{Bin: bin}); err != nil {
 		t.Fatal(err)
 	}
-	args := read(t, dir, "args")
-	for _, want := range []string{"--tools\nRead,Grep,Glob\n", "--setting-sources\n\n", "--strict-mcp-config\n", "--disable-slash-commands\n", "--permission-mode\ndefault\n"} {
-		if !strings.Contains(args, want) {
-			t.Errorf("arguments lack %q", want)
+	for _, stage := range []string{"read", "weigh"} {
+		args := read(t, dir, stage+".args")
+		for _, want := range []string{"--tools\nRead,Grep,Glob\n", "--setting-sources\n\n", "--strict-mcp-config\n", "--disable-slash-commands\n", "--permission-mode\ndefault\n"} {
+			if !strings.Contains(args, want) {
+				t.Errorf("%s: arguments lack %q", stage, want)
+			}
 		}
-	}
-	env := read(t, dir, "env")
-	if strings.Contains(env, "secret-") || !strings.Contains(env, "ANTHROPIC_API_KEY=own-key") {
-		t.Error("the agent must see its own key and no other credential")
-	}
-	if got, _ := filepath.EvalSymlinks(strings.TrimSpace(read(t, dir, "pwd"))); got != must(filepath.EvalSymlinks(tree)) {
-		t.Errorf("the agent ran in %q, want the exported tree", got)
-	}
-	if in := read(t, dir, "stdin"); !strings.Contains(in, "<change_title>\nT\n") || !strings.Contains(in, "+line") {
-		t.Errorf("prompt lacks the change:\n%s", in)
+		env := read(t, dir, stage+".env")
+		if strings.Contains(env, "secret-") || !strings.Contains(env, "ANTHROPIC_API_KEY=own-key") {
+			t.Errorf("%s: the agent must see its own key and no other credential", stage)
+		}
+		if got, _ := filepath.EvalSymlinks(strings.TrimSpace(read(t, dir, stage+".pwd"))); got != must(filepath.EvalSymlinks(tree)) {
+			t.Errorf("%s: the agent ran in %q, want the exported tree", stage, got)
+		}
+		if in := read(t, dir, stage+".stdin"); !strings.Contains(in, "<change_title>\nT\n") || !strings.Contains(in, "+line") {
+			t.Errorf("%s: prompt lacks the change:\n%s", stage, in)
+		}
 	}
 	if got := read(t, tree, diffFile); !strings.Contains(got, "+line") {
 		t.Errorf("diff file = %q", got)
@@ -180,6 +228,7 @@ func TestLoad(t *testing.T) {
 	}
 	git("add", "-A")
 	git("commit", "-qm", "Change a\n\nBecause.")
+	git("commit", "-qm", "Then more", "--allow-empty")
 	git("checkout", "-q", "main")
 	write("later.go", "not in the change\n")
 	git("add", "-A")
@@ -190,7 +239,7 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Title != "Change a" || c.Body != "Because." {
+	if c.Title != "Change a" || c.Body != "Because.\n\nThen more" {
 		t.Errorf("message = %q %q", c.Title, c.Body)
 	}
 	if !strings.Contains(c.Diff, "+two") || strings.Contains(c.Diff, "later.go") {

@@ -3,6 +3,7 @@ package reviewer
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,7 +28,9 @@ func Load(ctx context.Context, repo, base, head, dir string) (Change, error) {
 	if err != nil {
 		return Change{}, err
 	}
-	msg, err := gitexec.Text(repo, "log", "-1", "--format=%B", head)
+	// Every commit's message: the reasons a reviewer needs are often in an
+	// earlier one.
+	msg, err := gitexec.Text(repo, "log", "--reverse", "--format=%B", mergeBase+".."+head)
 	if err != nil {
 		return Change{}, err
 	}
@@ -138,12 +141,8 @@ func dropEscapes(root *os.Root, links []string) error {
 func Reviewable(diff string) string {
 	hunks := review.SplitDiff(diff)
 	var b strings.Builder
-	for i, sec := range strings.SplitAfter("\n"+diff, "\ndiff --git ") {
-		if i == 0 {
-			continue
-		}
-		sec = "diff --git " + strings.TrimSuffix(sec, "diff --git ")
-		p := newPath(sec)
+	for _, sec := range fileDiffs(diff) {
+		_, p := diffNames(sec)
 		if ok, rule := review.Mechanical(p, hunks[p]); ok && written[rule] {
 			head, _, _ := strings.Cut(sec, "\n@@")
 			fmt.Fprintf(&b, "%s\n[%s file, hunks left out]\n", strings.TrimRight(head, "\n"), rule)
@@ -157,18 +156,34 @@ func Reviewable(diff string) string {
 // written are the rules of review.Mechanical that mean a tool wrote the file.
 var written = map[string]bool{"lockfile": true, "generated": true, "vendored": true, "snapshot": true}
 
-// newPath is the path one file's diff section is about.
-func newPath(sec string) string {
-	for _, l := range strings.Split(sec, "\n") {
-		if strings.HasPrefix(l, "@@") {
-			break
-		}
-		if p, ok := strings.CutPrefix(l, "+++ b/"); ok {
-			return p
-		}
-		if p, ok := strings.CutPrefix(l, "--- a/"); ok && strings.Contains(sec, "\n+++ /dev/null") {
-			return p
+// fileDiffs splits a unified diff into one section per file.
+func fileDiffs(diff string) []string {
+	var out []string
+	for i, sec := range strings.SplitAfter("\n"+diff, "\ndiff --git ") {
+		if i > 0 {
+			out = append(out, "diff --git "+strings.TrimSuffix(sec, "diff --git "))
 		}
 	}
-	return ""
+	return out
+}
+
+// diffNames are the paths a file's diff section has before and after the
+// change. A new or deleted file has the same one twice.
+func diffNames(sec string) (old, name string) {
+	head, _, _ := strings.Cut(sec, "\n@@")
+	for _, l := range strings.Split(head, "\n") {
+		for prefix, to := range map[string]*string{"--- a/": &old, "rename from ": &old, "+++ b/": &name, "rename to ": &name} {
+			if p, ok := strings.CutPrefix(l, prefix); ok {
+				*to = p
+			}
+		}
+	}
+	if old == "" && name == "" {
+		// A binary file, an empty one or a mode change names it in the first line only.
+		first, _, _ := strings.Cut(head, "\n")
+		if i := strings.LastIndex(first, " b/"); i >= 0 {
+			name = first[i+len(" b/"):]
+		}
+	}
+	return cmp.Or(old, name), cmp.Or(name, old)
 }

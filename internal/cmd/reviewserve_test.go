@@ -98,7 +98,7 @@ func newTestServer(t *testing.T, api reviewAPI, h hub, review func(context.Conte
 }
 
 func blocker(line int, deleted bool) reviewer.Finding {
-	return reviewer.Finding{File: "a.go", Line: line, Deleted: deleted, Title: "Broken", Detail: "d", Failure: "f", Severity: "blocker", Confidence: 0.9}
+	return reviewer.Finding{File: "a.go", Line: line, Deleted: deleted, Title: "Broken", Detail: "d", Failure: "f", Stops: true}
 }
 
 // TestReviewServeTwoRepositories: a change over two repositories gets one
@@ -123,7 +123,7 @@ func TestReviewServeTwoRepositories(t *testing.T) {
 				t.Errorf("acme/two got acme/one's findings: %v", c.Earlier)
 			}
 			return &reviewer.Report{Verdict: "changes_requested", Summary: "Two is broken.", NeedsPerson: []string{"removes a route"},
-				Findings: []reviewer.Finding{blocker(2, true), {File: "b.go", Line: 1, Title: "Missing", Severity: "minor", Confidence: 0.9}}}, nil
+				Findings: []reviewer.Finding{blocker(2, true), {File: "b.go", Line: 1, Title: "Missing"}}}, nil
 		}
 		if len(c.Earlier) != 1 || c.Earlier[0].ID != 11 {
 			t.Errorf("earlier findings = %v, want only the reviewer's own", c.Earlier)
