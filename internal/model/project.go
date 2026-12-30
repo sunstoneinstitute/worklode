@@ -36,6 +36,11 @@ type Project struct {
 	// means no overrides. json.RawMessage per value, not any (WL-RULE-1349: an
 	// opaque stored payload passing through, not a shape this package states).
 	Settings map[string]json.RawMessage `json:"settings"`
+
+	// DefaultDeliverables is the done declaration a task inherits when it has
+	// none of its own (WL-REQ-132): DoneMerge, DoneManual and deliverable ids,
+	// in order. Never null on the wire.
+	DefaultDeliverables []string `json:"default_deliverables"`
 }
 
 // ProjectSettingsInput is the request body for PATCH
@@ -97,6 +102,9 @@ type PatchProjectInput struct {
 	DecisionTitle       *string   `json:"decision_title"`
 	DecisionAccountable *string   `json:"decision_accountable"`
 	DecisionReadiness   *string   `json:"decision_readiness"`
+	// DefaultDeliverables, when non-nil, replaces the project's default done
+	// declaration (WL-REQ-1614); [] declares nothing.
+	DefaultDeliverables *[]string `json:"default_deliverables,omitempty"`
 }
 
 // AddRepoInput is the request body for AddRepo (POST

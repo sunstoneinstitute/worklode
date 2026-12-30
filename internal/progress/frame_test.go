@@ -92,6 +92,7 @@ func TestFrameKind(t *testing.T) {
 		{"crew.member_added", "", "api/crew.go"},
 		{"crew.member_removed", "", "api/crew.go"},
 		{"project.focus_set", "", "store/projects.go"},
+		{"project.default_deliverables_set", "", "store/donerefs.go"},
 		{"milestone.created", "", "api/milestones.go: id is the milestone"},
 		{"approval.required", "", "api/approvals.go"},
 		{"approval.decided", "", "api/webform.go"},

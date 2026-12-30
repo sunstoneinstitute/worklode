@@ -756,10 +756,10 @@ func UpdateTaskFields(tx *sql.Tx, now time.Time, id string, title, body *model.M
 // 0027 and 0028), scanned into sql.NullInt64. The three tombstone columns
 // (migration 0034) are all-null or all-set together, human_only (migration
 // 0060), milestone_id (migration 0062) and about_anchor (migration 0078) and due (migration 0108) and
-// informed_by are
+// informed_by and deliverables are
 // last for the same append-only reason.
 // prefixedTaskColumns below requires each entry to be comma-free.
-const taskColumns = `id, project_id, title, body, priority, kind, state, concern, assignee, needs_decomposition, created_by, created_at, updated_at, skills::text, secrets::text, plan_doc, about_doc, deleted_at, deleted_by, delete_justification, human_only, milestone_id, about_anchor, due::text, informed_by`
+const taskColumns = `id, project_id, title, body, priority, kind, state, concern, assignee, needs_decomposition, created_by, created_at, updated_at, skills::text, secrets::text, plan_doc, about_doc, deleted_at, deleted_by, delete_justification, human_only, milestone_id, about_anchor, due::text, informed_by, deliverables`
 
 // taskColumnsT is taskColumns under the `t` alias, for the queries that join
 // tasks against another table.
@@ -781,9 +781,11 @@ func scanTask(row rowScanner) (*model.Task, error) {
 	var deletedAt sql.NullTime
 	var deletedBy, justification sql.NullString
 	var milestone, aboutAnchor, due sql.NullString
+	var deliverables sql.NullString
 	if err := row.Scan(&t.ID, &t.Project, &t.Title, &body, &t.Priority, &t.Kind,
 		&t.State, &concern, &assignee, &t.NeedsDecomposition, &createdBy, &t.CreatedAt, &t.UpdatedAt, &skillsJSON, &secretsCol, &planDoc, &aboutDoc,
-		&deletedAt, &deletedBy, &justification, &t.HumanOnly, &milestone, &aboutAnchor, &due, &informedBy); err != nil {
+		&deletedAt, &deletedBy, &justification, &t.HumanOnly, &milestone, &aboutAnchor, &due, &informedBy,
+		&deliverables); err != nil {
 		return nil, err
 	}
 	t.Tombstone = tombstoneFrom(deletedAt, deletedBy, justification)
@@ -810,6 +812,10 @@ func scanTask(row rowScanner) (*model.Task, error) {
 	}
 	if t.Secrets == nil {
 		t.Secrets = []string{}
+	}
+	var err error
+	if t.Deliverables, err = scanDoneRefs(deliverables); err != nil {
+		return nil, fmt.Errorf("task %s deliverables: %w", t.ID, err)
 	}
 	// Branch is derived, not stored: the server owns LODE_BRANCH_TEMPLATE and
 	// is the authority on branch names (WL-REQ-267). Filling it here means every
