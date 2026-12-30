@@ -298,6 +298,8 @@ func gatherRepo(ctx context.Context, st *store.Store, app *githubauth.AppAuth, r
 				// PR a webhook already timestamped.
 				UpdatedAt: gh.UpdatedAt,
 				Author:    gh.User.Login,
+				BaseRef:   gh.Base.Ref,
+				Draft:     gh.Draft,
 			})
 			f.prBodies[gh.Number] = gh.Body
 			if gh.Merged {

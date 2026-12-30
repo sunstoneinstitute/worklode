@@ -1,0 +1,215 @@
+package review
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+func head(repo string, n int64, sha, base string) model.ReviewHead {
+	return model.ReviewHead{Repo: repo, Number: n, HeadSHA: sha, BaseRef: base}
+}
+
+func TestGate(t *testing.T) {
+	a1 := head("o/a", 1, "a1", "main")
+	a2 := head("o/a", 1, "a2", "main")
+	b1 := head("o/b", 7, "b1", "main")
+	agent := func(approved bool, heads []model.ReviewHead, needs ...string) Verdict {
+		return Verdict{Actor: "bot", Approved: approved, Heads: heads, Judged: true, NeedsPerson: needs}
+	}
+	person := func(who string, approved bool, heads ...model.ReviewHead) Verdict {
+		return Verdict{Actor: who, Approved: approved, Person: true, Heads: heads}
+	}
+	one := []model.ReviewHead{a1}
+	two := []model.ReviewHead{a1, b1}
+	bot := []string{"bot"}
+
+	tests := map[string]struct {
+		in    Change
+		state string
+		needs int
+	}{
+		"no pull requests":              {Change{Agents: bot}, "missing", 0},
+		"no verdict":                    {Change{Pulls: one, Agents: bot}, "missing", 0},
+		"no verdict and no agent":       {Change{Pulls: one}, "missing", 0},
+		"agent approves":                {Change{Pulls: one, Agents: bot, Verdicts: []Verdict{agent(true, one)}}, "approved", 0},
+		"agent asks for changes":        {Change{Pulls: one, Agents: bot, Verdicts: []Verdict{agent(false, one)}}, "rejected", 0},
+		"agent's latest verdict counts": {Change{Pulls: one, Agents: bot, Verdicts: []Verdict{agent(true, one), agent(false, one)}}, "rejected", 0},
+		"agent changes its mind":        {Change{Pulls: one, Agents: bot, Verdicts: []Verdict{agent(false, one), agent(true, one)}}, "approved", 0},
+		"agent approves, needs a person": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{agent(true, one, "a", "b")}}, "needs_person", 2},
+		"needs a person, and one approved": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{person("anna", true, a1), agent(true, one, "a")}}, "approved", 0},
+		"another agent does not count": {Change{Pulls: one, Agents: []string{"other"}, Verdicts: []Verdict{agent(true, one)}}, "missing", 0},
+		"another agent's rejection does not count": {Change{Pulls: one, Agents: []string{"other"},
+			Verdicts: []Verdict{agent(false, one)}}, "missing", 0},
+		"no agent configured, an agent approves": {Change{Pulls: one, Verdicts: []Verdict{agent(true, one)}}, "missing", 0},
+		"nobody checked the files": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{{Actor: "bot", Approved: true, Heads: one}}}, "outdated", 0},
+		"nobody checked the files of a rejection": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{{Actor: "bot", Heads: one}}}, "rejected", 0},
+		"a push":                      {Change{Pulls: []model.ReviewHead{a2}, Agents: bot, Verdicts: []Verdict{agent(true, one)}}, "outdated", 0},
+		"a push after a rejection":    {Change{Pulls: []model.ReviewHead{a2}, Agents: bot, Verdicts: []Verdict{agent(false, one)}}, "outdated", 0},
+		"a push after a person's yes": {Change{Pulls: []model.ReviewHead{a2}, Agents: bot, Verdicts: []Verdict{person("anna", true, a1)}}, "outdated", 0},
+		"back to an approved commit": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{agent(true, one), agent(false, []model.ReviewHead{a2})}}, "approved", 0},
+		"another base branch": {Change{Pulls: []model.ReviewHead{head("o/a", 1, "a1", "release")}, Agents: bot,
+			Verdicts: []Verdict{agent(true, one)}}, "outdated", 0},
+		"base branch unknown": {Change{Pulls: []model.ReviewHead{head("o/a", 1, "a1", "")}, Agents: bot,
+			Verdicts: []Verdict{agent(true, []model.ReviewHead{head("o/a", 1, "a1", "")})}}, "outdated", 0},
+		"head unknown": {Change{Pulls: []model.ReviewHead{head("o/a", 1, "", "main")}, Agents: bot,
+			Verdicts: []Verdict{agent(true, []model.ReviewHead{head("o/a", 1, "", "main")})}}, "outdated", 0},
+		"same commit, another pull request": {Change{Pulls: []model.ReviewHead{head("o/a", 2, "a1", "main")}, Agents: bot,
+			Verdicts: []Verdict{agent(true, one)}}, "outdated", 0},
+		"same commit, another repository": {Change{Pulls: []model.ReviewHead{head("o/b", 1, "a1", "main")}, Agents: bot,
+			Verdicts: []Verdict{agent(true, one)}}, "outdated", 0},
+		"verdict without heads": {Change{Pulls: one, Agents: bot, Verdicts: []Verdict{
+			{Actor: "bot", Approved: true, Judged: true}, {Actor: "anna", Approved: true, Person: true}}}, "outdated", 0},
+		"two repositories, one covered":  {Change{Pulls: two, Agents: bot, Verdicts: []Verdict{agent(true, one)}}, "outdated", 0},
+		"two repositories, both covered": {Change{Pulls: two, Agents: bot, Verdicts: []Verdict{agent(true, two)}}, "approved", 0},
+		"two repositories, one moved": {Change{Pulls: []model.ReviewHead{a2, b1}, Agents: bot,
+			Verdicts: []Verdict{agent(true, two)}}, "outdated", 0},
+		"one of two merged": {Change{Pulls: []model.ReviewHead{b1}, Agents: bot, Verdicts: []Verdict{agent(true, two)}}, "approved", 0},
+		"a person overrules the agent": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{agent(false, one), person("anna", true, a1)}}, "approved", 0},
+		"a person overrules the agent's later rejection": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{person("anna", true, a1), agent(false, one)}}, "approved", 0},
+		"a person rejects over the agent": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), agent(true, one)}}, "rejected", 0},
+		"one person rejects, another approves": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("ben", true, a1)}}, "rejected", 0},
+		"a person changes their mind": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{person("anna", false, a1), person("anna", true, a1)}}, "approved", 0},
+		"an open change request": {Change{Pulls: one, Agents: bot, OpenRequests: 1,
+			Verdicts: []Verdict{agent(true, one), person("anna", true, a1)}}, "rejected", 0},
+		"an open change request and no verdict": {Change{Pulls: one, Agents: bot, OpenRequests: 2}, "rejected", 0},
+		"an agent's name on a person's session": {Change{Pulls: one, Agents: bot,
+			Verdicts: []Verdict{{Actor: "anna", Approved: true, Judged: true, Heads: one}}}, "missing", 0},
+		"two agents, one approved": {Change{Pulls: one, Agents: []string{"bot", "bot2"},
+			Verdicts: []Verdict{agent(true, one)}}, "missing", 0},
+		"two agents, one rejected": {Change{Pulls: one, Agents: []string{"bot2", "bot"},
+			Verdicts: []Verdict{agent(false, one)}}, "rejected", 0},
+		"two agents approved": {Change{Pulls: one, Agents: []string{"bot", "bot2"},
+			Verdicts: []Verdict{agent(true, one), {Actor: "bot2", Approved: true, Judged: true, Heads: one}}}, "approved", 0},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			tc.in.Mode = GateEnforce
+			g := tc.in.Gate()
+			if g.State != tc.state || len(g.NeedsPerson) != tc.needs || g.Mode != GateEnforce {
+				t.Errorf("gate = %+v, want %s with %d reasons", g, tc.state, tc.needs)
+			}
+			if g.Summary == "" || !slices.Contains(GateStates, g.State) {
+				t.Errorf("gate = %+v", g)
+			}
+		})
+	}
+}
+
+func TestVoted(t *testing.T) {
+	h := head("o/a", 1, "a1", "main")
+	c := Change{Pulls: []model.ReviewHead{h}, Agents: []string{"bot"}, Verdicts: []Verdict{
+		{Actor: "bot", Approved: true, Heads: []model.ReviewHead{h}},
+		{Actor: "anna", Person: true, Heads: []model.ReviewHead{h}},
+	}}
+	if c.Voted("bot", false) {
+		t.Error("an approval nobody checked the files of counts as a vote")
+	}
+	if !c.Voted("anna", true) || c.Voted("ben", true) {
+		t.Error("Voted is wrong about a person")
+	}
+}
+
+func TestSameHeads(t *testing.T) {
+	a, b := head("o/a", 1, "a1", "main"), head("o/b", 2, "b1", "main")
+	for name, tc := range map[string]struct {
+		sent, pulls []model.ReviewHead
+		want        bool
+	}{
+		"equal":       {[]model.ReviewHead{b, a}, []model.ReviewHead{a, b}, true},
+		"missing one": {[]model.ReviewHead{a}, []model.ReviewHead{a, b}, false},
+		"one extra":   {[]model.ReviewHead{a, b}, []model.ReviewHead{a}, false},
+		"named twice": {[]model.ReviewHead{a, a}, []model.ReviewHead{a, b}, false},
+		"none":        {nil, nil, false},
+		"other head":  {[]model.ReviewHead{head("o/a", 1, "a2", "main")}, []model.ReviewHead{a}, false},
+		"other base":  {[]model.ReviewHead{head("o/a", 1, "a1", "dev")}, []model.ReviewHead{a}, false},
+	} {
+		if got := SameHeads(tc.sent, tc.pulls); got != tc.want {
+			t.Errorf("%s: SameHeads = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func TestStricterGate(t *testing.T) {
+	for _, tc := range [][3]string{
+		{"off", "advisory", "advisory"}, {"enforce", "advisory", "enforce"}, {"", "", "off"}, {"nonsense", "advisory", "advisory"},
+	} {
+		if got := StricterGate(tc[0], tc[1]); got != tc[2] {
+			t.Errorf("StricterGate(%q, %q) = %q, want %q", tc[0], tc[1], got, tc[2])
+		}
+	}
+}
+
+func TestStatusDescription(t *testing.T) {
+	if got := StatusDescription("a\nb  c"); got != "a b c" {
+		t.Errorf("got %q", got)
+	}
+	got := StatusDescription(strings.Repeat("ø", 200))
+	if n := utf8.RuneCountInString(got); n != 140 || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		t.Errorf("got %d characters: %q", n, got)
+	}
+}
+
+func TestNeedsPersonFor(t *testing.T) {
+	for p, want := range map[string][]string{
+		"README.md":                                   nil,
+		"internal/store/tasks.go":                     nil,
+		"docs/authoring.md":                           nil,
+		"internal/model/author.go":                    nil,
+		"deploy/base/migrations/NEW-x.up.sql":         {reasonMigration},
+		"db/migrations/1.sql":                         {reasonMigration},
+		"internal/api/authz.go":                       {reasonAccess},
+		"internal/api/router.go":                      {reasonAccess},
+		"internal/githubauth/merge.go":                {reasonAccess},
+		"internal/api/oidc.go":                        {reasonAccess},
+		"internal/api/tasktoken.go":                   {reasonAccess},
+		"internal/secretbox/box.go":                   {reasonAccess},
+		"pkg/Crypto.go":                               {reasonAccess},
+		"internal/api/sessions.go":                    {reasonAccess},
+		"docs/authorization.md":                       {reasonAccess},
+		"deploy/base/kustomization.yaml":              {reasonDeploy},
+		".github/workflows/ci.yml":                    {reasonDeploy},
+		"Dockerfile.server":                           {reasonDeploy},
+		"cmd/x/Dockerfile":                            {reasonDeploy},
+		"docker-compose.yml":                          {reasonDeploy},
+		".goreleaser.yaml":                            {reasonDeploy},
+		"internal/reviewer/run.go":                    {reasonGate},
+		"internal/review/gate.go":                     {reasonGate},
+		"internal/store/reviewgate.go":                {reasonGate},
+		"internal/store/mergestatus.go":               {reasonGate},
+		"internal/api/reviews.go":                     {reasonGate},
+		"internal/hooks/github.go":                    {reasonGate},
+		"internal/api/../../deploy/base/x.yaml":       {reasonDeploy},
+		"web/reviewer.ts":                             nil,
+		"docs/review.md":                              nil,
+		"internal/cmd/reviewserve.go":                 {reasonGate},
+		"internal/store/projectsettings.go":           {reasonGate},
+		"deploy/overlays/prod/oidc-secret.sealed.yml": {reasonAccess, reasonDeploy},
+	} {
+		slices.Sort(want)
+		if got := NeedsPersonFor([]ChangedFile{{Path: p}}, false); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", p, got, want)
+		}
+	}
+	// A renamed file counts under both names.
+	if got := NeedsPersonFor([]ChangedFile{{Path: "old/x.sql", Previous: "db/migrations/x.sql"}}, false); !slices.Equal(got, []string{reasonMigration}) {
+		t.Errorf("renamed: %q", got)
+	}
+	got := NeedsPersonFor([]ChangedFile{{Path: "a.go"}, {Path: "deploy/a"}, {Path: "deploy/b"}}, true)
+	if !slices.Equal(got, []string{reasonDeploy, reasonTruncated}) {
+		t.Errorf("truncated: %q", got)
+	}
+}

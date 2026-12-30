@@ -50,6 +50,16 @@ type PRFacts struct {
 		Ref string `json:"ref"`
 		SHA string `json:"sha"`
 	} `json:"head"`
+	// Base.Ref is the branch the PR merges into, and Draft whether it is still
+	// a draft: a review verdict covers the first, and a draft never lands
+	// (WL-REQ-1777).
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+	Draft bool `json:"draft"`
+	// ChangedFiles is how many files the PR changes. Only a read of one PR
+	// carries it, not the list.
+	ChangedFiles int `json:"changed_files"`
 	// User.Login is the PR's author (store.PullRequest.Author). Leaving it
 	// unread would let a PR the poller first observes sit with a NULL
 	// author — and therefore an unrefusable self-approval (WL-REQ-118) —

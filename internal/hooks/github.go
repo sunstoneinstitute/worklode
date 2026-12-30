@@ -319,7 +319,11 @@ func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action strin
 				Ref string `json:"ref"`
 				SHA string `json:"sha"`
 			} `json:"head"`
-			User struct {
+			Base struct {
+				Ref string `json:"ref"`
+			} `json:"base"`
+			Draft bool `json:"draft"`
+			User  struct {
 				Login string `json:"login"`
 			} `json:"user"`
 			RequestedReviewers []struct {
@@ -367,6 +371,8 @@ func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action strin
 		MergedAt:  mergedAt,
 		UpdatedAt: gh.UpdatedAt,
 		Author:    gh.User.Login,
+		BaseRef:   gh.Base.Ref,
+		Draft:     gh.Draft,
 	}, gh.Body)
 	if err != nil {
 		return err

@@ -104,9 +104,13 @@ var (
 	// ErrNotFound for a private idea.
 	ErrNotShared = errors.New("idea not shared")
 	// ErrReviewOpen means the subject already has a review that is not
-	// closed: the reviews_open_doc and reviews_open_task partial unique
-	// indexes (WL-REQ-1322).
+	// closed: the reviews_open_doc, reviews_open_task and reviews_open_pr
+	// partial unique indexes (WL-REQ-1322).
 	ErrReviewOpen = errors.New("subject already has an open review")
+	// ErrHeadsMoved means a verdict names other pull request heads than the
+	// change has now (WL-REQ-1777). The reviewer reads the change again and
+	// submits a new round.
+	ErrHeadsMoved = errors.New("the change moved")
 	// ErrRefTaken means a rename's new ref is held by a node or reserved by
 	// an earlier rename: the primary keys of tasks, milestones and
 	// deliverables, rules_project_id_number_key, docs_project_kind_number

@@ -1,0 +1,187 @@
+package review
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// The values of the project setting review_gate, weakest first.
+const (
+	GateOff      = "off"
+	GateAdvisory = "advisory"
+	GateEnforce  = "enforce"
+)
+
+// GateModes are the review_gate values, weakest first.
+var GateModes = []string{GateOff, GateAdvisory, GateEnforce}
+
+// StricterGate is the stricter of two review_gate values. A value it does not
+// know counts as off.
+func StricterGate(a, b string) string {
+	return GateModes[max(slices.Index(GateModes, a), slices.Index(GateModes, b), 0)]
+}
+
+// GateStates are the values of model.ReviewGate.State.
+var GateStates = []string{"approved", "rejected", "needs_person", "outdated", "missing"}
+
+// Verdict is one reviewer round of a change, as the gate judges it.
+type Verdict struct {
+	Actor    string
+	Approved bool
+	// Person is true when a human cast it in their own session. A verdict that
+	// is neither a person's nor a configured reviewer agent's never counts.
+	Person bool
+	Heads  []model.ReviewHead
+	// Judged is false when nobody checked the changed files for what needs a
+	// person. An agent's approval counts only when somebody did.
+	Judged      bool
+	NeedsPerson []string
+}
+
+// Change is what the gate decides on: the open pull requests of one task, or
+// one pull request with no task, and the verdicts of its review.
+type Change struct {
+	Mode  string
+	Pulls []model.ReviewHead
+	// Verdicts are oldest first.
+	Verdicts []Verdict
+	// OpenRequests is how many change_request threads are open.
+	OpenRequests int
+	// Agents are the configured reviewer agents. There is one unless the pull
+	// requests are in repositories of several projects, and then all of them
+	// must approve.
+	Agents []string
+}
+
+// Covers reports whether a verdict on heads still stands: every open pull
+// request is at a head it was cast on, into the same base branch. A pull request
+// that merged or closed since is not in pulls, and drops out (WL-REQ-1777).
+func Covers(heads, pulls []model.ReviewHead) bool {
+	if len(heads) == 0 {
+		return false
+	}
+	for _, p := range pulls {
+		if p.HeadSHA == "" || p.BaseRef == "" || !slices.Contains(heads, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// SameHeads reports whether sent names exactly the open pull requests, each at
+// its current head and base branch. An unknown head or base branch matches
+// nothing.
+func SameHeads(sent, pulls []model.ReviewHead) bool {
+	return len(sent) == len(pulls) && Covers(sent, pulls)
+}
+
+// Counts reports whether v counts toward the gate of c now.
+func (c Change) Counts(v Verdict) bool {
+	if !Covers(v.Heads, c.Pulls) {
+		return false
+	}
+	return v.Person || (slices.Contains(c.Agents, v.Actor) && (v.Judged || !v.Approved))
+}
+
+// Voted reports whether actor has a verdict that counts, as a person or as an
+// agent.
+func (c Change) Voted(actor string, person bool) bool {
+	return slices.ContainsFunc(c.Verdicts, func(v Verdict) bool {
+		return v.Actor == actor && v.Person == person && c.Counts(v)
+	})
+}
+
+// Gate says whether the change may merge (WL-REQ-1777). It is computed on every
+// read and never stored as the truth. In order: a person who asks for changes
+// rejects it, an open change_request thread rejects it, a person's approval
+// approves it, and then the reviewer agent decides, except that a change that
+// needs a person waits for one.
+func (c Change) Gate() model.ReviewGate {
+	g := model.ReviewGate{Mode: StricterGate(c.Mode, GateOff)}
+	if len(c.Pulls) == 0 {
+		g.State, g.Summary = "missing", "No open pull request"
+		return g
+	}
+	people, agents := map[string]Verdict{}, map[string]Verdict{}
+	var order []string // people, by their latest verdict
+	earlier := false
+	for _, v := range c.Verdicts {
+		switch {
+		case !c.Counts(v):
+			earlier = earlier || v.Person || slices.Contains(c.Agents, v.Actor)
+		case v.Person:
+			people[v.Actor] = v
+			order = slices.DeleteFunc(order, func(a string) bool { return a == v.Actor })
+			order = append(order, v.Actor)
+		default:
+			agents[v.Actor] = v
+		}
+	}
+	var approver string
+	for _, a := range order {
+		if !people[a].Approved {
+			g.State, g.Summary = "rejected", a+" asks for changes"
+			return g
+		}
+		approver = a
+	}
+	if c.OpenRequests > 0 {
+		g.State, g.Summary = "rejected", "1 change request is open"
+		if c.OpenRequests > 1 {
+			g.Summary = fmt.Sprintf("%d change requests are open", c.OpenRequests)
+		}
+		return g
+	}
+	if approver != "" {
+		g.State, g.Summary = "approved", "Approved by "+approver
+		return g
+	}
+	var waiting, needs []string
+	for _, a := range c.Agents {
+		v, ok := agents[a]
+		if !ok {
+			waiting = append(waiting, a)
+			continue
+		}
+		if !v.Approved {
+			g.State, g.Summary = "rejected", a+" asks for changes"
+			return g
+		}
+		for _, r := range v.NeedsPerson {
+			if !slices.Contains(needs, r) {
+				needs = append(needs, r)
+			}
+		}
+	}
+	switch names := strings.Join(c.Agents, ", "); {
+	case len(c.Agents) > 0 && len(waiting) == 0 && len(needs) == 0:
+		g.State, g.Summary = "approved", "Approved by "+names
+	case len(c.Agents) > 0 && len(waiting) == 0:
+		g.State, g.NeedsPerson = "needs_person", needs
+		g.Summary = "Approved by " + names + ". A person must approve too: " + strings.Join(needs, ", ")
+	case earlier:
+		g.State, g.Summary = "outdated", "Changed since its last review"
+	case len(waiting) > 0:
+		g.State, g.Summary = "missing", "Waits for a review by "+strings.Join(waiting, ", ")
+	default:
+		g.State, g.Summary = "missing", "Waits for a review by a person"
+	}
+	return g
+}
+
+// maxStatusDescription is how many characters GitHub takes in the description
+// of a commit status.
+const maxStatusDescription = 140
+
+// StatusDescription fits s in the description of a GitHub commit status.
+func StatusDescription(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= maxStatusDescription {
+		return s
+	}
+	return strings.TrimSpace(string([]rune(s)[:maxStatusDescription-1])) + "…"
+}

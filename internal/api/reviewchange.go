@@ -58,7 +58,7 @@ func (s *server) readChange(w http.ResponseWriter, r *http.Request, op string,
 		s.mapStoreErr(w, err)
 		return
 	}
-	if !allowTaskSubject(w, r, rev.Task, permTaskRead) {
+	if !allowTaskSubject(w, r, rev.Subject == "change", permTaskRead) {
 		return
 	}
 	if rev.Task == "" {

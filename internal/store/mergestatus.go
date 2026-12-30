@@ -32,15 +32,17 @@ const maxQueueAhead = 100
 
 // RecordMergeGroup stores a merge queue entry, ended when it has left the
 // queue. An entry that has ended stays ended, whatever order the deliveries
-// arrive in.
+// arrive in. It keeps the head the pull request had then, the commit the entry
+// was built from as far as Worklode knows: GitHub's delivery names none.
 func RecordMergeGroup(tx *sql.Tx, g MergeGroup, now time.Time, ended bool) error {
 	var endedAt sql.NullTime
 	if ended {
 		endedAt = sql.NullTime{Time: now.UTC(), Valid: true}
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO github_merge_groups (repo, head_sha, base_sha, pr_number, created_at, ended_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)
+		`INSERT INTO github_merge_groups (repo, head_sha, base_sha, pr_number, created_at, ended_at, pr_head_sha)
+		 VALUES ($1, $2, $3, $4, $5, $6,
+		         (SELECT nullif(head_sha, '') FROM github_pull_requests WHERE repo = $1 AND number = $4))
 		 ON CONFLICT (repo, head_sha) DO UPDATE SET
 		   ended_at = COALESCE(github_merge_groups.ended_at, excluded.ended_at)`,
 		g.Repo, g.HeadSHA, g.BaseSHA, g.PRNumber, now.UTC(), endedAt); err != nil {

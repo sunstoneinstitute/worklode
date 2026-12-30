@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
@@ -377,7 +378,7 @@ func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	exp := s.now().Add(ssoTokenTTL)
-	token, err := s.st.CreateToken(r.Context(), c.actor, "mcp: worklode-mcp", &exp)
+	token, err := s.st.CreateToken(r.Context(), c.actor, store.MCPTokenDescription, &exp)
 	if err != nil {
 		s.log.Error("create mcp token", "err", err)
 		fail(http.StatusInternalServerError, "server_error", "internal error")

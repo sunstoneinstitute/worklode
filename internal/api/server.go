@@ -444,6 +444,10 @@ type server struct {
 	// pass. Nil in a server that starts no loop; the send has a default, so
 	// a kick then drops instead of blocking the delivery.
 	branchRulesKick chan struct{}
+	// reviewGateKick pokes the review gate loop (reviewgate.go) after a round or
+	// a delivery that can change its answer. Nil without a GitHub App, where a
+	// kick does nothing.
+	reviewGateKick chan struct{}
 
 	// cliCodes holds pending one-time codes for the server-mediated CLI login.
 	cliCodes *cliCodeStore
@@ -1810,7 +1814,7 @@ func readQuery(r *http.Request, v any) error {
 // ErrForbidden → 403, ErrBadTransition/ErrCycle/ErrInvalidInput → 422,
 // ErrLeased/ErrBlocked/ErrRepoTaken/ErrEdgeExists/ErrDocExists/
 // ErrRevisionExists/ErrReferenceExists/ErrActorExists/ErrProjectExists/
-// ErrReviewOpen/ErrReviewerLocked → 409,
+// ErrReviewOpen/ErrHeadsMoved/ErrReviewerLocked → 409,
 // ErrUnknownBlob → 422, anything else → 500 with a generic body (the detail
 // is logged, not leaked).
 func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
@@ -1851,6 +1855,7 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 		errors.Is(err, store.ErrRuleCovered),
 		errors.Is(err, store.ErrNotShared),
 		errors.Is(err, store.ErrReviewOpen),
+		errors.Is(err, store.ErrHeadsMoved),
 		errors.Is(err, store.ErrReviewerLocked):
 		writeErr(w, http.StatusConflict, err.Error())
 	default:
