@@ -186,7 +186,7 @@ const NO_BLOCKS: Block[] = []
 function CurrentBody({ rule, ...body }: Omit<BodyProps, "rule"> & { rule: RuleDetail }) {
   const { comments, panel } = useBodyComments(
     { kind: "rule", id: rule.id ?? 0, ref: rule.ref ?? "", openOn: rule.arranged_in?.[0]?.doc },
-    { blocks: rule.blocks ?? NO_BLOCKS, body: rule.body ?? "", version: rule.version ?? 0 },
+    { blocks: rule.blocks ?? NO_BLOCKS, body: rule.body ?? "", version: rule.version ?? 0, comparing: body.from !== undefined },
   )
   return (
     <>

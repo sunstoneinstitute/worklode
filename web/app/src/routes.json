@@ -19,5 +19,6 @@
   "/projects/$projectId/rule/$n/$ver",
   "/projects/$projectId/rule/$n/edit",
   "/projects/$projectId/tasks",
+  "/projects/$projectId/term/$slug",
   "/tasks"
 ]

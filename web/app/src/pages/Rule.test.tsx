@@ -46,6 +46,7 @@ test("a draft of an accepted rule opens on its changes, and Draft shows its text
   expect(document.title).toBe("WL-RULE-11: One icon font · Worklode")
   expect(text).toHaveTextContent("Draft v2 against accepted v1")
   const show = within(within(text).getByRole("group", { name: "Show" }))
+  expect(await part("Comments")).toHaveTextContent("To comment on the text, show it without the changes.")
   expect(show.getByRole("button", { name: "Changes" })).toHaveAttribute("aria-pressed", "true")
 
   await userEvent.click(show.getByRole("button", { name: "Draft" }))
@@ -53,6 +54,7 @@ test("a draft of an accepted rule opens on its changes, and Draft shows its text
   expect(router.state.location.searchStr).toBe("?view=draft")
   expect(within(text).getByLabelText("Body")).toHaveTextContent("Every icon comes from one font.")
   expect(marks(text)).toEqual([])
+  expect(await part("Comments")).toHaveTextContent("Select text in the body to comment on it.")
   await userEvent.click(show.getByRole("button", { name: "Changes" }))
   await waitFor(() => expect(marks(text)).toHaveLength(3))
   expect(router.state.location.searchStr).toBe("")

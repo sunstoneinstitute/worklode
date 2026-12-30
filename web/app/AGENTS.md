@@ -138,8 +138,8 @@ host as the templ cockpit (WL-REQ-1303). Porting a page deletes the templ
 route it replaces in the same change.
 
 A rule, document, task or term has one canonical address
-(`/projects/$projectId/rule/$n` and `/$ver`, WL-REQ-1756), and its Go handler
-answers it before the app does: it resolves the ref, redirects or answers 404,
+(`/projects/$projectId/rule/$n` and `/$ver`, WL-REQ-1756;
+`/projects/$projectId/term/$slug`, WL-REQ-1368), and its Go handler answers it before the app does: it resolves the ref, redirects or answers 404,
 and then calls `spaShell`. Such a path is in `spaRoutes` and also in
 `spaViaCanonical`, which keeps `registerSPA` from registering it twice.
 
