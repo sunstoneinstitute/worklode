@@ -42,8 +42,8 @@ type Verdict struct {
 type Seen struct {
 	OnMain    bool // the default branch fails with the same signature
 	Elsewhere bool // another change failed with the same signature
-	// PassesElsewhere is whether the same check has passed on another change
-	// since this one failed.
+	// PassesElsewhere is whether the same check passed on another change while
+	// it kept failing on this one.
 	PassesElsewhere bool
 	// Repeated is whether this failure was repeated already for this change,
 	// on this commit or an earlier one.
@@ -145,7 +145,16 @@ func Signature(check Check) string {
 // Excerpt returns the lines of a failed job's log that say what went wrong,
 // for a repair agent's prompt: the end of a log is mostly the output of tests
 // that passed. It returns at most limit bytes.
-func Excerpt(log string, limit int) string {
+func Excerpt(log string, limit int) (text string) {
+	defer func() {
+		if recover() != nil {
+			text = cut(strings.ToValidUTF8(log[max(0, len(log)-limit):], "?"), limit)
+		}
+	}()
+	return excerpt(log, limit)
+}
+
+func excerpt(log string, limit int) string {
 	var b strings.Builder
 	for _, f := range readFailures(log) {
 		head := strings.TrimSpace(f.name + " " + f.pkg)
@@ -202,7 +211,18 @@ type reading struct {
 	signature string
 }
 
-func read(c Check) reading {
+// read is readCheck, whatever is in the log. The same log comes back after every
+// restart, so a mistake in the reader would stop the runner for good.
+func read(c Check) (r reading) {
+	defer func() {
+		if recover() != nil {
+			r = reading{what: "its log cannot be read", signature: "unreadable log " + c.Name}
+		}
+	}()
+	return readCheck(c)
+}
+
+func readCheck(c Check) reading {
 	switch c.Conclusion {
 	case "cancelled", "timed_out", "startup_failure", "stale":
 		what := map[string]string{
@@ -235,10 +255,7 @@ func read(c Check) reading {
 }
 
 func (f failure) summary() string {
-	first := ""
-	if len(f.lines) > 0 {
-		first = f.lines[0]
-	}
+	first := f.first()
 	switch {
 	case f.kind == failOther && len(f.lines) > 0:
 		return f.lines[len(f.lines)-1]
@@ -259,10 +276,10 @@ func (f failure) ownedBy(d Diff) bool {
 	if f.touches(d) {
 		return true
 	}
-	if f.kind != failCode || len(f.lines) == 0 {
+	if f.kind != failCode {
 		return false
 	}
-	missing := reIdent.FindAllString(f.lines[0], 30)
+	missing := reIdent.FindAllString(f.first(), 30)
 	for _, file := range d.Files {
 		if dependencyFile(file.Path) {
 			return true
@@ -413,16 +430,17 @@ func sign(fs []failure) string {
 			names = names[:3]
 		}
 		s := cut("test "+strings.Join(names, ", ")+more, 200)
-		if f.name == "" && !reGoPanic.MatchString(f.lines[0]) {
+		if f.name == "" && !reGoPanic.MatchString(f.first()) {
 			return s // the lines are only what stood above
 		}
 		return s + " " + digest(f.lines)
 	case failCode:
-		return cut("code "+normalise(f.files[0])+": "+normalise(f.lines[0]), 250)
+		return cut("code "+normalise(f.files[0])+": "+normalise(f.first()), 250)
 	case failGate:
-		return cut("gate "+normalise(f.lines[0]), 200) + " " + digest(f.lines)
+		return cut("gate "+normalise(f.first()), 200) + " " + digest(f.lines)
 	}
-	return cut("other "+normalise(f.lines[len(f.lines)-1]), 200) + " " + digest(f.lines[max(0, len(f.lines)-3):])
+	last := f.lines[max(0, len(f.lines)-3):]
+	return cut("other "+normalise(last[len(last)-1]), 200) + " " + digest(last)
 }
 
 // firstByName picks the failure a signature uses, among those of the first
