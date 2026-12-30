@@ -246,10 +246,13 @@ func (f *gateFacts) linkStatus(e queueEntry) (state, why string, stands []model.
 	case e.pullState == "merged":
 		return "success", name + " has merged", nil
 	case !open && e.pullState == "":
-		return "failure", name + " is not known to Worklode", nil
+		// The search for lost deliveries brings it.
+		return "pending", name + " is not known to Worklode yet", nil
 	case !open:
 		return "failure", name + " is closed", nil
-	case e.prHead == "" || e.prHead != f.pulls[k].HeadSHA:
+	case e.prHead == "":
+		return "failure", name + " was queued at a commit Worklode does not know", nil
+	case e.prHead != f.pulls[k].HeadSHA:
 		return "failure", name + " has other commits than the ones queued", nil
 	}
 	state, why = review.Status(review.GateEnforce, c.Gate(), f.pulls[k].Draft)

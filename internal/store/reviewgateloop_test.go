@@ -332,8 +332,15 @@ func TestDueQueueStatuses(t *testing.T) {
 	if g := at(lone); g.State != "success" || g.On != strings.Repeat("9", 40) || !slices.Equal(g.Stands, []model.ReviewHead{two}) {
 		t.Errorf("an entry on an unknown commit = %+v, want it to rest on GitHub", g)
 	}
-	if g := at(stray); g.State != "failure" {
+	if g := at(stray); g.State != "pending" {
 		t.Errorf("the entry of an unknown pull request = %+v", g)
+	}
+	putPR(t, s, "", prHead(gateRepo, 77, strings.Repeat("7", 40)))
+	if due, _, err = s.DueGateStatuses(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if g := at(stray); g.State != "failure" || !strings.Contains(g.Description, "does not know") {
+		t.Errorf("an entry of nobody knows which commit = %+v", g)
 	}
 
 	// The commit an entry was built from decides, not the head of today.
