@@ -62,11 +62,15 @@ type Approval struct {
 	// impact rows, empty on ordinary reviews. ExceptionAuthorizedBy is the
 	// author who decided their own entity under a flow that allows
 	// self-review (WL-REQ-124), rendered beside the decision (WL-REQ-344).
-	Note                  *Markdown  `json:"note,omitempty"`
-	ExceptionAuthorizedBy *string    `json:"exception_authorized_by,omitempty"`
-	CreatedAt             time.Time  `json:"created_at"`
-	CreatedBy             *string    `json:"created_by,omitempty"`
-	ResolvedAt            *time.Time `json:"resolved_at,omitempty"`
+	Note                  *Markdown `json:"note,omitempty"`
+	ExceptionAuthorizedBy *string   `json:"exception_authorized_by,omitempty"`
+	// DecisionNote is why the latest decision on this row was made
+	// (WL-REQ-1847), beside ResolvingActor and ResolvedAt. A new decision
+	// replaces it; the approval.decided events keep each one.
+	DecisionNote *string    `json:"decision_note,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	CreatedBy    *string    `json:"created_by,omitempty"`
+	ResolvedAt   *time.Time `json:"resolved_at,omitempty"`
 }
 
 // AwaitingApproval is one row of the awaiting queue: the approval plus what a
@@ -94,9 +98,14 @@ type AwaitingApproval struct {
 // changes_requested are open: either can still be decided (WL-REQ-1608).
 var ApprovalStates = []string{"awaiting", "changes_requested", "approved", "rejected"}
 
+// ApprovalStateAll asks GET /api/v1/approvals for every state. It is a
+// filter, never a state a row holds.
+const ApprovalStateAll = "all"
+
 // ApprovalListParams is the query string of GET /api/v1/approvals.
 type ApprovalListParams struct {
-	// State is one of ApprovalStates; omitted for awaiting.
+	// State is one of ApprovalStates, or "all" for every state; omitted for
+	// awaiting.
 	State string `query:"state,omitempty"`
 	// Project, EntityKind and EntityID narrow the list to one project or one
 	// entity.
@@ -119,8 +128,8 @@ type ApprovalListResponse struct {
 //
 // Role and Actor are optional and mutually exclusive: a lane demands a group
 // or a person, never both. Lane defaults to "", the no-lane row. Revision
-// defaults to the document's current version for a 'doc' target and "" for
-// every other kind.
+// defaults to the current version of a document or deliverable, a task's
+// updated_at, and "" otherwise.
 type RequireApprovalInput struct {
 	EntityKind string `json:"entity_kind"`
 	EntityID   string `json:"entity_id"`

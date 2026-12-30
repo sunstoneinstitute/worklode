@@ -722,9 +722,15 @@ type server struct {
 	probeReports *prometheus.CounterVec
 
 	// deliverableReports counts user-reported deliverable state (WL-RULE-121),
-	// by source (cli, web) and outcome (reported, invalid, not_found, error);
+	// by source (cli, web) and outcome (reported, refused, invalid, not_found,
+	// error);
 	// see deliverables.go and observeDeliverableReport.
 	deliverableReports *prometheus.CounterVec
+	// deliverableVersions counts versions put up for sign-off, by outcome, and
+	// publishGates the answers of the publish gate (WL-REQ-1608); see
+	// signoffs.go.
+	deliverableVersions *prometheus.CounterVec
+	publishGates        *prometheus.CounterVec
 	// projectDocumentWrites counts documents register writes (WL-REQ-1798)
 	// by op; see projectdocuments.go.
 	projectDocumentWrites *prometheus.CounterVec

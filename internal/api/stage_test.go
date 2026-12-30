@@ -2,14 +2,12 @@ package api_test
 
 import (
 	"database/sql"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
@@ -146,30 +144,41 @@ func (v *investigation) task(title string) string {
 	return decodeMap(v.t, rr)["id"].(string)
 }
 
-// signedOff records what a fully approved first version of a deliverable
-// leaves in the database; live also records that it was published.
+// signedOff puts a first version of each deliverable up for sign-off as the
+// Crew and approves it as everybody the flow asks; live also reports it
+// published. What an earlier call did is not done twice.
 func (v *investigation) signedOff(live bool, names ...string) {
 	v.t.Helper()
-	for _, name := range names {
-		id := v.pieces[name]
-		v.exec(fmt.Sprintf("version-%s-%v", id, live), func(tx *sql.Tx, eventID int64) error {
-			ref := strings.Repeat("a", 40)
-			if _, err := tx.Exec(`INSERT INTO deliverable_versions (deliverable_id, n, ref, created_by, created_at, event_id)
-				VALUES ($1, 1, $2, 'mia', now(), $3) ON CONFLICT DO NOTHING`, id, ref, eventID); err != nil {
-				return err
+	send := func(status int, method, path, token string, body, out any) {
+		v.t.Helper()
+		rr := doReq(v.t, v.h, method, "/api/v1"+path, token, body)
+		if rr.Code != status {
+			v.t.Fatalf("%s %s = %d, want %d: %s", method, path, rr.Code, status, rr.Body.String())
+		}
+		if out != nil {
+			decodeInto(v.t, rr, out)
+		}
+	}
+	for i, name := range names {
+		path := "/deliverables/" + v.pieces[name]
+		var d model.DeliverableDetail
+		send(http.StatusOK, "GET", path, v.alice, nil, &d)
+		if d.Version == "" {
+			send(http.StatusCreated, "POST", path+"/versions", v.tokens["mia"], model.SubmitVersionInput{Ref: commit(i + 1)}, nil)
+			var asked model.ApprovalListResponse
+			send(http.StatusOK, "GET", "/approvals?state=awaiting&entity_kind=deliverable&entity_id="+v.pieces[name], v.alice, nil, &asked)
+			for _, a := range asked.Approvals {
+				role := *a.RequiredRole
+				if v.tokens[role] == "" {
+					v.tokens[role] = humanToken(v.t, v.st, role, role, []string{"user", role})
+				}
+				send(http.StatusOK, "POST", decidePath(a.ID)[len("/api/v1"):], v.tokens[role],
+					model.DecideApprovalInput{Verdict: "approve", Revision: a.SubjectRevision}, nil)
 			}
-			if _, err := tx.Exec(`UPDATE approvals SET state = 'approved', subject_revision = 'v1', resolving_actor = 'alice', resolved_at = now()
-				WHERE entity_kind = 'deliverable' AND entity_id = $1`, id); err != nil {
-				return err
-			}
-			if !live {
-				return nil
-			}
-			_, err := store.InsertArtifactEvidence(tx, eventID, model.ArtifactEvidence{
-				EntityKind: "deliverable", EntityID: id, Source: "cms", State: "published",
-				Provenance: "observed", Version: "v1", OccurredAt: time.Now()})
-			return err
-		})
+		}
+		if live {
+			send(http.StatusOK, "POST", path+"/report", v.tokens["mia"], model.ReportDeliverableInput{State: "published"}, nil)
+		}
 	}
 }
 

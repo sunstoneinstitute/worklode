@@ -180,25 +180,21 @@ func (s *Store) milestoneTaskStates(ctx context.Context, projectID string) (map[
 		})
 }
 
-// milestoneDeliverableStates reads the reported state of every attached
-// deliverable in a project, keyed by milestone. It goes through the
-// deliverable projection rather than joining artifact_evidence itself, so
-// "the newest fact reported about the declared address" has one spelling.
-func (s *Store) milestoneDeliverableStates(ctx context.Context, projectID string) (map[string][]string, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+deliverableSelect+` `+deliverableFrom+`
-		  WHERE project_id = $1 AND milestone_id IS NOT NULL`, projectID)
+// milestoneDeliverableStates reads what progress counts of every attached
+// deliverable in a project (signOffs.publishedStates), keyed by milestone.
+func (s *Store) milestoneDeliverableStates(_ context.Context, projectID string) (map[string][]string, error) {
+	p, err := loadSignOffs(s.db, projectID)
 	if err != nil {
-		return nil, fmt.Errorf("milestone deliverable states for %s: %w", projectID, err)
+		return nil, fmt.Errorf("milestone deliverable states: %w", err)
 	}
-	return groupRows(rows, "milestone deliverable states for "+projectID,
-		func(r rowScanner) (string, string, error) {
-			d, err := scanDeliverable(r)
-			if err != nil {
-				return "", "", err
-			}
-			return d.Milestone, d.ReportedState, nil
-		})
+	states := p.publishedStates()
+	out := map[string][]string{}
+	for _, d := range p.deliverables {
+		if d.Milestone != "" {
+			out[d.Milestone] = append(out[d.Milestone], states[d.ID])
+		}
+	}
+	return out, nil
 }
 
 // GetMilestone returns one milestone with its tasks, its deliverables, and
@@ -236,9 +232,14 @@ func (s *Store) GetMilestone(ctx context.Context, id string) (*model.MilestoneDe
 	for i, t := range detail.Tasks {
 		taskStates[i] = t.State
 	}
+	p, err := loadSignOffs(s.db, m.Project)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	states := p.publishedStates()
 	deliverableStates := make([]string, len(detail.Deliverables))
 	for i, d := range detail.Deliverables {
-		deliverableStates[i] = d.ReportedState
+		deliverableStates[i] = states[d.ID]
 	}
 	detail.Progress = ComputeMilestoneProgress(taskStates, deliverableStates)
 	detail.Tasks = nonNil(detail.Tasks)
