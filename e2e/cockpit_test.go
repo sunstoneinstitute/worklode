@@ -299,24 +299,6 @@ func TestProjectCockpitPublicSurface(t *testing.T) {
 	}
 }
 
-// mainContent returns the page's <main id="main-content"> region, excluding
-// the shared shell chrome (top bar, theme toggle, avatar). Honest-affordance
-// checks scope to this region so the shell's legitimate theme-toggle <button>
-// does not read as fabricated page content.
-func mainContent(t *testing.T, body string) string {
-	t.Helper()
-	i := strings.Index(body, `<main id="main-content"`)
-	if i < 0 {
-		t.Fatalf("body has no <main id=\"main-content\"> region:\n%s", body)
-	}
-	rest := body[i:]
-	j := strings.Index(rest, "</main>")
-	if j < 0 {
-		t.Fatalf("body has no closing </main>:\n%s", body)
-	}
-	return rest[:j]
-}
-
 // getCockpit fetches GET /api/v1/projects/{id}/cockpit with a bearer token
 // and decodes the cockpit projection.
 func getCockpit(t *testing.T, baseURL, token, projectID string) cockpitProjectionJSON {
