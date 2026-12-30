@@ -573,7 +573,7 @@ func TestTakenOutOfTheQueueBefore(t *testing.T) {
 		merging := func() bool { return n.attempt("WL-1").State == model.AttemptMerging }
 		n.cfg.GitHub = slowQueue{n.hub, from.Add(tc.left), func() bool { return tc.left < 0 || merging() }}
 		var asked bool
-		n.hub.Calls.Fault = func(_ int, name string) runnertest.Fault {
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
 			asked = asked || name == "github.Merge"
 			return runnertest.None
 		}

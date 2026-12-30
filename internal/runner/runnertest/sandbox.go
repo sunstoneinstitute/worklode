@@ -145,20 +145,6 @@ func (m *Meter) spend(agent, total int64, at time.Time) bool {
 	return true
 }
 
-// Open accounts, by agent.
-func (m *Meter) open() []int64 {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []int64
-	for id, a := range m.accounts {
-		if !a.closed {
-			out = append(out, id)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
 // Script is what one agent does.
 type Script struct {
 	Takes time.Duration // how long it runs
@@ -198,7 +184,6 @@ type box struct {
 	end       time.Time // of the script, or when it was killed
 	over      bool
 	killed    bool
-	spending  int64
 	exitCode  int
 	lastAlive time.Time
 }
