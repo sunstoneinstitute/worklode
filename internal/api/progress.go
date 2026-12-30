@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -53,7 +54,20 @@ func (s *server) readProgress(ctx context.Context, projectID string, sub Subject
 	// The acts belong to a browser session (WL-REQ-1771), so a token's
 	// answer names none.
 	if sub.Via != authToken {
-		s.offerProgressActs(&p, sub)
+		var docs []int64
+		for _, g := range p.Groups {
+			for _, spec := range g.Specs {
+				docs = append(docs, spec.Doc)
+				for _, plan := range spec.Plans {
+					docs = append(docs, plan.Doc)
+				}
+			}
+		}
+		standings, err := s.st.ReviewStandings(ctx, docs)
+		if err != nil {
+			return model.ProjectProgress{}, err
+		}
+		s.offerProgressActs(&p, sub, standings)
 	}
 	return p, nil
 }
@@ -154,8 +168,8 @@ func (s *server) getProgressSummary(w http.ResponseWriter, r *http.Request) {
 
 // offerProgressActs puts on p every act the page offers sub, each with the
 // reason sub may not take it. The write routes hold the same gates; this only
-// lets the page say no before a click does.
-func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject) {
+// lets the page say no before a click does. standings are by document id.
+func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standings map[int64]store.ReviewStanding) {
 	viewer := ""
 	if sub.Via == authSession {
 		viewer = sub.ActorID
@@ -165,6 +179,19 @@ func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject) {
 		o := model.ProgressOffer{Act: act}
 		if viewer == "" {
 			o.Reason = "sign in to " + to
+		}
+		return o
+	}
+	review := func(doc int64, ref, page string) model.ProgressOffer {
+		o := signedIn("review", "request a review")
+		switch standing := standings[doc]; {
+		case o.Reason != "":
+		case standing.Open != 0:
+			o.Reason = "a review of " + ref + " is already open"
+			o.Link = &model.SentencePart{Text: fmt.Sprintf("Review %d is open", standing.Open), URL: fmt.Sprintf("/projects/%s/reviews/%d", url.PathEscape(p.Project), standing.Open)}
+		case standing.Reviewers == 0:
+			o.Reason = ref + " has no reviewers yet"
+			o.Link = &model.SentencePart{Text: "No reviewers", URL: page}
 		}
 		return o
 	}
@@ -184,14 +211,14 @@ func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject) {
 			}
 			// A spec with nothing outstanding is a no-op the route answers
 			// with added 0, not an act to leave out.
-			spec.Acts = append(spec.Acts, signedIn("rally", "assemble a rally"), signedIn("review", "request a review"))
+			spec.Acts = append(spec.Acts, signedIn("rally", "assemble a rally"), review(spec.Doc, spec.Ref, spec.URL))
 			for j := range spec.Plans {
 				plan := &spec.Plans[j]
 				plan.Acts = nil
 				if plan.State == "draft" {
 					plan.Acts = append(plan.Acts, offerAccept(plan.Ref, plan.Owner, viewer))
 				}
-				plan.Acts = append(plan.Acts, signedIn("review", "request a review"))
+				plan.Acts = append(plan.Acts, review(plan.Doc, plan.Ref, plan.URL))
 				for k := range plan.Tasks {
 					if m := plan.Tasks[k].Merge; m != nil {
 						switch {

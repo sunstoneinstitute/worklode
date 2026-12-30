@@ -92,19 +92,24 @@ describe("formatIsoDate", () => {
 
 describe("DateCell", () => {
   it("renders the formatted date, not the raw ISO string", () => {
-    render(<DateCell value="2026-09-15" onChange={vi.fn()} />)
+    render(<DateCell label="Due" value="2026-09-15" onChange={vi.fn()} />)
 
     expect(screen.getByRole("button")).toHaveTextContent("Sep 15, 2026")
   })
 
+  it("names the button of an unset date after its column", () => {
+    render(<DateCell label="Due" value="" onChange={vi.fn()} />)
+    expect(screen.getByRole("button", { name: "Set: Due" })).toBeInTheDocument()
+  })
+
   it("shows a calendar icon after the date", () => {
-    const { container } = render(<DateCell value="2026-09-15" onChange={vi.fn()} />)
+    const { container } = render(<DateCell label="Due" value="2026-09-15" onChange={vi.fn()} />)
     expect(container.querySelector("button i")).toHaveAttribute("aria-hidden", "true")
   })
 
   it("opens a calendar when clicked", async () => {
     const user = userEvent.setup()
-    render(<DateCell value="2026-09-15" onChange={vi.fn()} />)
+    render(<DateCell label="Due" value="2026-09-15" onChange={vi.fn()} />)
 
     await user.click(screen.getByRole("button"))
 
@@ -113,7 +118,7 @@ describe("DateCell", () => {
 
   it("opens the calendar on the month of the set date", async () => {
     const user = userEvent.setup()
-    render(<DateCell value="2020-03-15" onChange={vi.fn()} />)
+    render(<DateCell label="Due" value="2020-03-15" onChange={vi.fn()} />)
 
     await user.click(screen.getByRole("button"))
 
@@ -130,7 +135,7 @@ describe("DateCell", () => {
     const month = String(today.getMonth() + 1).padStart(2, "0")
     const user = userEvent.setup()
     const onChange = vi.fn()
-    render(<DateCell value={`${year}-${month}-15`} onChange={onChange} />)
+    render(<DateCell label="Due" value={`${year}-${month}-15`} onChange={onChange} />)
 
     await user.click(screen.getByRole("button"))
     // React-day-picker v10 renders calendar days in a grid structure

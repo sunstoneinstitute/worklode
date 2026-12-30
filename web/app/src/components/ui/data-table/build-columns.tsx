@@ -275,6 +275,7 @@ export function buildColumns<T>(
             },
             cell: ({ row }) => (
               <DateCell
+                label={column.label}
                 value={row.getValue<string>(column.key) ?? ""}
                 onChange={(next) =>
                   ctx.updateRow(ctx.getRowId(row.original), {

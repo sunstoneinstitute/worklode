@@ -20,7 +20,8 @@ describe("/reviews", () => {
     expect(within(plan).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
     expect(plan).toHaveTextContent("document WL-SPEC-3")
     expect(plan).toHaveTextContent("Version 1")
-    expect(plan).toHaveTextContent("Lane actor-1")
+    // The reviewer is their own lane, so it is said once
+    expect(plan).not.toHaveTextContent("Lane")
     expect(plan).toHaveTextContent("Waiting for Mona Reviewer")
     expect(within(plan).getByRole("link", { name: "Worklode" })).toHaveAttribute("href", "/projects/p1")
     expect(within(plan).getByRole("link", { name: "History of Launch plan, version 1" })).toHaveAttribute("href", "/approvals/1")
@@ -32,6 +33,17 @@ describe("/reviews", () => {
     expect(within(pr).getByRole("link", { name: "WL-1" })).toHaveAttribute("href", "/tasks/WL-1")
     expect(pr).not.toHaveTextContent("Version")
     expect(within(impact).getAllByRole("button").map((b) => b.textContent)).toEqual(["Confirm decision holds", "Reopen"])
+  })
+
+  it("says the moment a task's version stands for as a time, with the exact one on hover", async () => {
+    const moment = "2026-12-13T10:15:30.12472Z"
+    Object.assign(approvals.rows[0], { entity_kind: "task", entity_id: "WL-1", entity_ref: "WL-1", title: "Draw the legend", url: "/tasks/WL-1", subject_revision: moment })
+    await renderApp("/reviews")
+    const [task] = await rows("Waiting on you")
+    expect(task).toHaveTextContent("As it was on 2026-12-13")
+    expect(task).not.toHaveTextContent(moment)
+    expect(within(task).getByText(/^2026-12-13/)).toHaveAttribute("title", moment)
+    expect(within(task).getByRole("link", { name: /^History of Draw the legend, as it was on 2026-12-13/ })).toBeInTheDocument()
   })
 
   it("keeps a decision the viewer may not make on the page, disabled, with the reason", async () => {
@@ -89,7 +101,7 @@ describe("/reviews", () => {
     await user.click(within(plan).getByRole("button", { name: "Approve" }))
     approvals.rows[0].state = "rejected"
     await user.click(within(plan).getByRole("button", { name: "Confirm" }))
-    expect(await screen.findByText("this approval has already been decided")).toBeInTheDocument()
+    expect(await screen.findByText("This approval has already been decided.")).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole("link", { name: "Launch plan" })).toBeNull())
   })
 
