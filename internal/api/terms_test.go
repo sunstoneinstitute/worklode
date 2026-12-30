@@ -1,8 +1,8 @@
 package api_test
 
-// terms_test.go covers definition terms (WL-REQ-1368): the term page at
-// /projects/{proj}/term/{slug}, GET /api/v1/projects/{id}/terms, and a
-// definition's concept IRI through PATCH /api/v1/rules/{id}.
+// terms_test.go covers definition terms (WL-REQ-1368): a term's page at
+// /projects/{proj}/term/{slug}, the term and the project's term list under
+// GET /api/v1/projects/{id}/terms, and a definition's concept IRI through PATCH /api/v1/rules/{id}.
 
 import (
 	"encoding/json"
@@ -28,15 +28,36 @@ func TestTermPageAndList(t *testing.T) {
 		t.Fatalf("link specDependsOn = %d %s", rr.Code, rr.Body)
 	}
 
-	rr := doReq(t, h, http.MethodGet, "/projects/"+projID+"/term/one", "", nil)
-	body := rr.Body.String()
-	for _, want := range []string{"One", "WL-RULE-1", "WL-REQ-3", concept} {
-		if rr.Code != http.StatusOK || !strings.Contains(body, want) {
-			t.Errorf("term page = %d, want %q in\n%s", rr.Code, want, body[:min(1500, len(body))])
-		}
+	page := "/projects/" + projID + "/term/"
+	rr := doReq(t, h, http.MethodGet, page+"one", "", nil)
+	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), `<nav aria-label="Primary"`) {
+		t.Errorf("term page = %d, want the web app\n%.300s", rr.Code, rr.Body)
 	}
-	if rr := doReq(t, h, http.MethodGet, "/projects/"+projID+"/term/nope", "", nil); rr.Code != http.StatusNotFound {
-		t.Errorf("unknown term = %d, want 404", rr.Code)
+	if rr := doReq(t, h, http.MethodGet, "/projects/WL/term/one", "", nil); rr.Code != http.StatusFound || rr.Header().Get("Location") != page+"one" {
+		t.Errorf("term page by project key = %d %q", rr.Code, rr.Header().Get("Location"))
+	}
+	if rr := doReq(t, h, http.MethodGet, page+"nope", "", nil); rr.Code != http.StatusNotFound {
+		t.Errorf("unknown term page = %d, want 404", rr.Code)
+	}
+
+	api := "/api/v1/projects/" + projID + "/terms/"
+	var term model.TermDetail
+	decodeInto(t, doReq(t, h, http.MethodGet, api+"one?as=blocks&reading=true", token, nil), &term)
+	if term.Slug != "one" || term.Instance || term.Rule.Ref != "WL-RULE-1" || term.Rule.ConceptIRI != concept ||
+		len(term.NeededBy) != 1 || term.NeededBy[0].From != "WL-REQ-3" || len(term.Blocks) != 1 || term.BodySHA256 != sha(string(term.Rule.Body)) {
+		t.Errorf("term = %+v", term)
+	}
+	if rr := doReq(t, h, http.MethodGet, api+"one", token, nil); rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), `"blocks"`) {
+		t.Errorf("plain term = %d %s, want no blocks", rr.Code, rr.Body)
+	}
+	for path, want := range map[string]int{
+		api + "nope":                         http.StatusNotFound,
+		"/api/v1/projects/nowhere/terms/one": http.StatusNotFound,
+		api + "one?as=html":                  http.StatusUnprocessableEntity,
+	} {
+		if rr := doReq(t, h, http.MethodGet, path, token, nil); rr.Code != want {
+			t.Errorf("%s = %d, want %d", path, rr.Code, want)
+		}
 	}
 	if rr := doReq(t, h, http.MethodGet, "/WL-RULE-1", "", nil); rr.Code != http.StatusFound ||
 		rr.Header().Get("Location") != "/projects/"+projID+"/rule/1" {
