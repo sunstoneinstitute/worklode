@@ -33,6 +33,9 @@ var (
 	ErrEdgeExists = errors.New("edge already exists")
 	// ErrInvalidInput means a field value failed validation.
 	ErrInvalidInput = errors.New("invalid input")
+	// ErrNotDeleted means an undelete named a live row. It is an
+	// ErrInvalidInput, so a caller that maps only that still answers 422.
+	ErrNotDeleted = fmt.Errorf("not deleted: %w", ErrInvalidInput)
 	// ErrAmbiguousSkill means a bare skill name matched more than one
 	// plugin-qualified skill; the caller must qualify it (WL-REQ-321).
 	ErrAmbiguousSkill = errors.New("ambiguous skill name")

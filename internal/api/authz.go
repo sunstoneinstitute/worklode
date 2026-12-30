@@ -733,6 +733,16 @@ func actorIDFrom(r *http.Request) string {
 	return subjectFrom(r).ActorID
 }
 
+// writeSource is the events.source an /api/v1 write is recorded under: "cli"
+// for a bearer token, "web" for the web app, which acts on a session cookie or,
+// on a LODE_WEB_OPEN instance, on none.
+func writeSource(r *http.Request) string {
+	if subjectFrom(r).Via == authToken {
+		return "cli"
+	}
+	return "web"
+}
+
 // --- enforcement ------------------------------------------------------------
 
 // requireTaskScope enforces WL-REQ-48's narrowing for task-scoped subjects
