@@ -43,6 +43,10 @@ func (s *server) getDocPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, `body must be "source"`)
 		return
 	}
+	if p.View != "" && !slices.Contains(model.DocViews, p.View) {
+		writeErr(w, http.StatusUnprocessableEntity, "view must be one of "+strings.Join(model.DocViews, ", "))
+		return
+	}
 	d, err := s.docByAddress(r.Context(), p)
 	if err != nil {
 		s.mapStoreErr(w, err)
@@ -53,7 +57,7 @@ func (s *server) getDocPage(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	page, err := s.docPage(r, detail, p.Body == "source")
+	page, err := s.docPage(r, detail, p)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -139,9 +143,10 @@ func (s *server) docInProject(ctx context.Context, p *store.Project, kind string
 	return d, nil
 }
 
-// docPage is d as its page shows it to r's caller: the stored text alone when
-// source is set, else with the amendments in force folded in.
-func (s *server) docPage(r *http.Request, d *model.DocDetail, source bool) (*model.DocPage, error) {
+// docPage is d as its page shows it to r's caller, in the view p asks for: the
+// stored text alone when p.Body is "source", else with the amendments in force
+// folded in.
+func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPageParams) (*model.DocPage, error) {
 	ctx := r.Context()
 	keys, projects := s.linkKeys(ctx, d.Project)
 	keys = keys.InPage(arrangedAnchors(d.Sections))
@@ -153,8 +158,21 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, source bool) (*mod
 	if d.Number != 0 && d.Tombstone == nil && d.Kind != "spec" {
 		page.EditPath = page.Path + "/edit"
 	}
-	var err error
-	if page.Text, err = s.docPageText(ctx, d, source, keys, projects); err != nil {
+	drafts, draftsText, err := s.docDrafts(r, d, projects)
+	if err != nil {
+		return nil, err
+	}
+	page.Compare = docCompare(d)
+	page.Drafts = drafts
+	page.View = docView(p, page, actorIDFrom(r))
+	body := string(d.Doc.Body)
+	rules := docTextRules(d.Sections, projects)
+	addDrafts(rules, drafts, page.View == "drafts")
+	if page.View == "drafts" {
+		body = draftsText
+		page.Contents = draftHeadings(d.Sections, drafts)
+	}
+	if page.Text, err = s.docPageText(ctx, d, body, rules, p.Body == "source", keys); err != nil {
 		return nil, err
 	}
 	for _, n := range d.Notes {
@@ -168,14 +186,13 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, source bool) (*mod
 	if page.Versions, err = s.st.ListDocVersions(ctx, d.ID); err != nil {
 		s.log.Warn("document page without its versions: unreadable", "doc", d.ID, "err", err)
 	}
-	page.Compare = docCompare(d)
 	page.Approvals = s.docApprovals(r, d.ID)
 	s.docActs(ctx, page, d, actorIDFrom(r))
 	return page, nil
 }
 
-// docCompare is the comparison d's page opens on, nil when its text is accepted
-// or it is deleted: the open candidate, or a newest version nobody has
+// docCompare is the comparison of d's unaccepted text, nil when its text is
+// accepted or it is deleted: the open candidate, or a newest version nobody has
 // accepted, against the last accepted one.
 func docCompare(d *model.DocDetail) *model.DocCompare {
 	switch {
@@ -189,18 +206,19 @@ func docCompare(d *model.DocDetail) *model.DocCompare {
 	return nil
 }
 
-// docPageText is d's text for its page. A fold that fails (an amending rule
+// docPageText is body, one of d's texts, for its page, with rules at their
+// sections. A fold that fails (an amending rule
 // that cannot be read) leaves the stored text, which is still worth reading,
 // and says so.
-func (s *server) docPageText(ctx context.Context, d *model.DocDetail, source bool, keys mdrender.ProjectKeys, projects map[string]string) (model.DocText, error) {
-	parts := docTextParts{keys: keys, rules: docTextRules(d.Sections, projects)}
+func (s *server) docPageText(ctx context.Context, d *model.DocDetail, body string, rules map[string]model.DocTextRule, source bool, keys mdrender.ProjectKeys) (model.DocText, error) {
+	parts := docTextParts{keys: keys, rules: rules}
 	if source {
 		// The text as it is stored, so nothing is added to it.
 		for anchor, rule := range parts.rules {
 			rule.Draft = 0
 			parts.rules[anchor] = rule
 		}
-		return s.docText(string(d.Doc.Body), parts)
+		return s.docText(body, parts)
 	}
 	parts.title = string(d.Title)
 	var foldErr error
@@ -208,7 +226,7 @@ func (s *server) docPageText(ctx context.Context, d *model.DocDetail, source boo
 		s.log.Warn("document page from its stored text: amendments unreadable", "doc", d.ID, "err", foldErr)
 	}
 	parts.tasks = s.planTasks(ctx, d)
-	text, err := s.docText(string(d.Doc.Body), parts)
+	text, err := s.docText(body, parts)
 	text.Folded, text.FoldFailed = foldErr == nil, foldErr != nil
 	return text, err
 }
@@ -371,7 +389,7 @@ func docRelations(edges []model.DocEdge, keys mdrender.ProjectKeys) []model.DocR
 
 var docPageRouteDocs = map[string]routeDoc{
 	"GET /api/v1/docs/page": {
-		summary:   "A document as its page shows it: facts, text cut at its headings with amendments folded in, notes, relations, versions, open approvals, and what the caller may do",
+		summary:   "A document as its page shows it: facts, text cut at its headings with amendments folded in, notes, relations, versions, open approvals, the drafts of its rules, and what the caller may do",
 		responses: map[int]any{http.StatusOK: model.DocPage{}},
 		params:    model.DocPageParams{},
 	},

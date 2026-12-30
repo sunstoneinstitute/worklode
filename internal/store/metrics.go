@@ -187,7 +187,7 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 		}, []string{"op"}),
 		ruleOps: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_rule_ops_total",
-			Help: "Standalone rule writes (WL-REQ-1296) by op (add|edit|accept) and outcome (ok|invalid|not_found|forbidden|conflict|error).",
+			Help: "Standalone rule writes (WL-REQ-1296) by op (add|edit|accept|accept_drafts) and outcome (ok|invalid|not_found|forbidden|conflict|error).",
 		}, []string{"op", "outcome"}),
 		// Query counters rather than a histogram: the question these answer
 		// is which store function the database time is going to, and
@@ -374,7 +374,8 @@ func (m *storeMetrics) derivedDependency(typ, op string) {
 	m.derivedDependencyEdges.WithLabelValues(typ, op).Inc()
 }
 
-// ruleOp records one AddRule, EditRule or AcceptRule call by op and outcome.
+// ruleOp records one AddRule, EditRule, AcceptRule or AcceptDocRules call by op
+// and outcome.
 func (m *storeMetrics) ruleOp(op string, err error) {
 	if m == nil {
 		return
@@ -387,7 +388,7 @@ func (m *storeMetrics) ruleOp(op string, err error) {
 		o = "not_found"
 	case errors.Is(err, ErrForbidden):
 		o = "forbidden"
-	case errors.Is(err, ErrBadTransition):
+	case errors.Is(err, ErrBadTransition), errors.As(err, new(*DraftsChangedError)):
 		o = "conflict"
 	}
 	m.ruleOps.WithLabelValues(op, o).Inc()

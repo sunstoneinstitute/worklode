@@ -118,46 +118,81 @@ func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64,
 		if err != nil {
 			return err
 		}
-		var status, project string
-		var owner sql.NullString
-		var version int
-		if err := tx.QueryRow(`
-			SELECT r.status, `+ruleOwnerSQL+`, r.version, r.project_id
-			  FROM rules r WHERE r.id = $1 FOR NO KEY UPDATE OF r`, id).
-			Scan(&status, &owner, &version, &project); err != nil {
-			return fmt.Errorf("read rule %s: %w", ref, err)
-		}
-		if !owner.Valid {
-			return fmt.Errorf("rule %s has no owner and no arranging spec with one; set one with lode rule set owner %s <actor>: %w", ref, ref, ErrForbidden)
-		}
-		if actor == "" || owner.String != actor {
-			return fmt.Errorf("rule %s is owned by %s, not %s: %w", ref, owner.String, actor, ErrForbidden)
-		}
-		if status != "draft" {
-			return fmt.Errorf("rule %s is %s; only a draft version is accepted: %w", ref, status, ErrBadTransition)
-		}
-		if _, err := tx.Exec(`UPDATE rules SET status = 'accepted', updated_at = now() WHERE id = $1`, id); err != nil {
-			return fmt.Errorf("accept rule %s: %w", ref, err)
-		}
-		if err := markRulesAccepted(tx, []int64{id}); err != nil {
+		rd, err := lockRuleDraft(tx, id)
+		if err != nil {
 			return err
 		}
-		if err := logRuleChange(tx, id, eventID, map[string]string{"field": "rule_status", "rule": ruleRefOf(tx, id), "old": "draft", "new": "accepted"}); err != nil {
+		if err := rd.acceptableBy(actor); err != nil {
+			return err
+		}
+		if err := acceptRuleDraft(tx, rd, eventID); err != nil {
 			return err
 		}
 		bumped, err := moveSpecsToAcceptedRules(tx, []int64{id}, 0, "edit")
 		if err != nil {
 			return err
 		}
-		return gateRuleVersion(tx, now, ruleVersionReview{
-			id: id, project: project, ref: ruleRefOf(tx, id), version: version, owner: owner.String,
-			actor: actor, bumped: bumped,
-		}, substantive, eventID)
+		return gateRuleVersion(tx, now, rd.review(actor, bumped), substantive, eventID)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return s.GetRule(ctx, projectKey, number)
+}
+
+// ruleDraft is a rule locked for its accept, at its newest version. owner is ""
+// when no one owns it.
+type ruleDraft struct {
+	id                          int64
+	ref, project, status, owner string
+	version                     int
+	heading, body               string
+}
+
+// lockRuleDraft locks rule id and reads its newest version.
+func lockRuleDraft(tx *sql.Tx, id int64) (ruleDraft, error) {
+	rd := ruleDraft{id: id, ref: ruleRefOf(tx, id)}
+	if err := tx.QueryRow(`
+		SELECT r.status, coalesce(`+ruleOwnerSQL+`, ''), r.version, r.project_id, v.heading, v.body
+		  FROM rules r JOIN rule_versions v ON v.rule_id = r.id AND v.version = r.version
+		 WHERE r.id = $1 FOR NO KEY UPDATE OF r`, id).
+		Scan(&rd.status, &rd.owner, &rd.version, &rd.project, &rd.heading, &rd.body); err != nil {
+		return rd, fmt.Errorf("read rule %s: %w", rd.ref, err)
+	}
+	return rd, nil
+}
+
+// acceptableBy refuses an accept by anyone but the rule's owner, and of a
+// version that is no draft (WL-REQ-1679).
+func (rd ruleDraft) acceptableBy(actor string) error {
+	switch {
+	case rd.owner == "":
+		return fmt.Errorf("rule %s has no owner and no arranging spec with one; set one with lode rule set owner %s <actor>: %w", rd.ref, rd.ref, ErrForbidden)
+	case rd.owner != actor:
+		return fmt.Errorf("rule %s is owned by %s, not %s: %w", rd.ref, rd.owner, actor, ErrForbidden)
+	case rd.status != "draft":
+		return fmt.Errorf("rule %s is %s; only a draft version is accepted: %w", rd.ref, rd.status, ErrBadTransition)
+	}
+	return nil
+}
+
+func (rd ruleDraft) review(actor string, bumped map[int64]int) ruleVersionReview {
+	return ruleVersionReview{
+		id: rd.id, project: rd.project, ref: rd.ref, version: rd.version, owner: rd.owner,
+		actor: actor, bumped: bumped,
+	}
+}
+
+// acceptRuleDraft turns a draft accepted. The caller moves the specs arranging
+// it and applies the gates.
+func acceptRuleDraft(tx *sql.Tx, rd ruleDraft, eventID int64) error {
+	if _, err := tx.Exec(`UPDATE rules SET status = 'accepted', updated_at = now() WHERE id = $1`, rd.id); err != nil {
+		return fmt.Errorf("accept rule %s: %w", rd.ref, err)
+	}
+	if err := markRulesAccepted(tx, []int64{rd.id}); err != nil {
+		return err
+	}
+	return logRuleChange(tx, rd.id, eventID, map[string]string{"field": "rule_status", "rule": rd.ref, "old": "draft", "new": "accepted"})
 }
 
 // gateRuleVersion applies WL-REQ-171's gates to an accepted rule version
@@ -181,28 +216,39 @@ func gateRuleVersion(tx *sql.Tx, now time.Time, in ruleVersionReview, judged boo
 // is reviewed by owner, the accepting spec's.
 func gateDocRuleVersions(tx *sql.Tx, now time.Time, docID int64, ids []int64, bumped map[int64]int, owner, actor string, eventID int64) error {
 	for _, id := range ids {
-		in := ruleVersionReview{id: id, ref: ruleRefOf(tx, id), actor: actor, spec: docID, bumped: map[int64]int{}}
+		in := ruleVersionReview{id: id, ref: ruleRefOf(tx, id), actor: actor, spec: docID}
 		if err := tx.QueryRow(`SELECT project_id, version, coalesce(owner, $2) FROM rules WHERE id = $1`, id, owner).
 			Scan(&in.project, &in.version, &in.owner); err != nil {
 			return fmt.Errorf("read rule %s: %w", in.ref, err)
 		}
-		rows, err := tx.Query(`SELECT DISTINCT doc_id FROM doc_rules WHERE rule_id = $1 AND doc_id = ANY($2)`,
-			id, slices.Collect(maps.Keys(bumped)))
-		if err != nil {
-			return fmt.Errorf("specs arranging rule %s: %w", in.ref, err)
-		}
-		specs, err := scanColumn[int64](rows, "specs arranging rule "+in.ref)
-		if err != nil {
+		var err error
+		if in.bumped, err = specsArranging(tx, id, in.ref, bumped); err != nil {
 			return err
-		}
-		for _, sp := range specs {
-			in.bumped[sp] = bumped[sp]
 		}
 		if err := gateRuleVersion(tx, now, in, false, eventID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// specsArranging is the entries of bumped, the specs one act moved to their next
+// version, that arrange rule id.
+func specsArranging(tx *sql.Tx, id int64, ref string, bumped map[int64]int) (map[int64]int, error) {
+	rows, err := tx.Query(`SELECT DISTINCT doc_id FROM doc_rules WHERE rule_id = $1 AND doc_id = ANY($2)`,
+		id, slices.Collect(maps.Keys(bumped)))
+	if err != nil {
+		return nil, fmt.Errorf("specs arranging rule %s: %w", ref, err)
+	}
+	specs, err := scanColumn[int64](rows, "specs arranging rule "+ref)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]int{}
+	for _, sp := range specs {
+		out[sp] = bumped[sp]
+	}
+	return out, nil
 }
 
 // ruleGate is WL-REQ-171's substantive test applied to version of rule

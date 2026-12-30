@@ -115,7 +115,8 @@ type BodyParams struct {
 
 // DocBodyParams is the query of GET /api/v1/docs/{id}: BodyParams, and Body,
 // which is "candidate" for the text of the open candidate revision in place of
-// the document's own (WL-REQ-1911).
+// the document's own (WL-REQ-1911), or "drafts" for a spec's text with the
+// drafts of its rules in place (WL-REQ-1924).
 type DocBodyParams struct {
 	As      string `query:"as"`
 	Reading bool   `query:"reading"`
