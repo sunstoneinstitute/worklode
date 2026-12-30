@@ -215,10 +215,10 @@ var (
 	yes         = model.Gate1Input{Value: "yes"}
 )
 
-// toGate2 has lena adopt an idea and take it to an open Gate 2.
+// toGate2 has lena take an idea to an open Gate 2. Starting Selection on a
+// person's pitch adopts it.
 func (s *storyTest) toGate2(i model.Idea) {
 	s.Helper()
-	s.ok("lena", "POST", "/tasks/"+i.Task+"/assign", nil, nil)
 	s.ok("lena", "POST", "/intake/"+i.Task+"/selection", nil, nil)
 	s.round(i)
 }
@@ -422,6 +422,25 @@ func (s *storyTest) walk() {
 	s.refused(http.StatusNotFound, "", "lena", "POST", idea+"/share", nil)
 	s.ok("wanda", "POST", idea+"/share", nil, &i)
 	s.at(i, model.IntakeIdea, model.StepAdopt, 1)
+
+	// An AI may pitch too. Its idea waits until a person says they take it on.
+	s.ok("admin", "POST", "/actors", model.CreateActorInput{ID: "scout", Kind: "agent", DisplayName: "Scout"}, nil)
+	var login struct {
+		Token string `json:"token"`
+	}
+	s.ok("admin", "POST", "/actors/scout/tokens", model.CreateTokenInput{Description: "e2e"}, &login)
+	s.people["scout"] = bearer(login.Token)
+	var ai model.Idea
+	s.ok("scout", "POST", "/ideas", model.CreateIdeaInput{Title: "Which harbours silt up?", Body: "Compare the charts.",
+		Type: "story-pitch", StoryType: "data-story"}, &ai)
+	s.ok("scout", "POST", "/ideas/"+ai.ID+"/share", nil, &ai)
+	for _, who := range []string{"scout", "lena"} {
+		s.refused(http.StatusConflict, "Nobody has adopted this idea yet", who, "POST", "/intake/"+ai.Task+"/selection", nil)
+	}
+	s.at(ai, model.IntakeIdea, model.StepAdopt, 1)
+	s.ok("lena", "POST", "/tasks/"+ai.Task+"/assign", nil, nil)
+	s.ok("lena", "POST", "/intake/"+ai.Task+"/selection", nil, nil)
+	s.at(ai, model.IntakeSelection, model.StepLitmus, 1)
 
 	// Selection. One person adopts the idea, and no step can be skipped.
 	intake := "/intake/" + i.Task
@@ -772,7 +791,7 @@ func TestIdeaSentBackAndStopped(t *testing.T) {
 	given := s.editorial(i, "editorial/editor")
 	s.decide("emil", given, "approve", "")
 	turned := s.editorial(i, "editorial/science-lead")
-	s.refused(http.StatusUnprocessableEntity, "Say why", "sofia", "POST", decidePath(turned),
+	s.refused(http.StatusUnprocessableEntity, "say why in a note", "sofia", "POST", decidePath(turned),
 		model.DecideApprovalInput{Verdict: "reject", Revision: turned.SubjectRevision})
 	if out := s.decide("sofia", turned, "reject", "One gauge per harbour is not enough."); out.PromotedTo != "" {
 		t.Fatalf("a rejection created project %s", out.PromotedTo)
@@ -1214,7 +1233,7 @@ func TestDecideFromCLIAndMCP(t *testing.T) {
 	s.submit(p, methodology, "draft 1")
 	peer := fmt.Sprint(s.lane(p, analysis, "analysis/peer").ID)
 	lode("rana", which, "approval", "decide", peer, "--verdict", "approve")
-	lode("rana", "Say why", "approval", "decide", peer, "--verdict", "request_changes", "--revision", "v1")
+	lode("rana", "say why in a note", "approval", "decide", peer, "--verdict", "request_changes", "--revision", "v1")
 	lode("rana", "", "approval", "decide", peer, "--verdict", "approve", "--revision", "v1")
 	if g := s.gate(p, analysis); !g.Allowed {
 		t.Errorf("analysis approved on the command line = %+v", g)
