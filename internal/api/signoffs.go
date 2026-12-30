@@ -71,6 +71,9 @@ func (s *server) getPublishGate(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		gate, err = s.st.PublishGate(r.Context(), d.ID, params.Version)
 	}
+	if err == nil {
+		err = s.addGateActs(r, gate)
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		s.observePublishGate("not_found")
@@ -86,6 +89,27 @@ func (s *server) getPublishGate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, gate)
+}
+
+// addGateActs says of every open impact review on the gates whether r's
+// subject may write its note and decide it.
+func (s *server) addGateActs(r *http.Request, gates ...*model.PublishGate) error {
+	var rows []*model.AwaitingApproval
+	for _, g := range gates {
+		for _, q := range g.Impact {
+			rows = append(rows, &model.AwaitingApproval{Approval: q.Approval})
+		}
+	}
+	if err := s.addCallerFacts(r, rows); err != nil {
+		return err
+	}
+	for _, g := range gates {
+		for i := range g.Impact {
+			g.Impact[i].Decide, g.Impact[i].WriteNote = rows[0].Decide, rows[0].WriteNote
+			rows = rows[1:]
+		}
+	}
+	return nil
 }
 
 // deliverableVersionOutcomes and publishGateOutcomes bound the outcome label

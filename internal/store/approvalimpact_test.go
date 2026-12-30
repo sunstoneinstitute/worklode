@@ -7,6 +7,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -157,6 +158,14 @@ func impactFixture(t *testing.T, tx *sql.Tx, upID, depID, decider string) int64 
 	return rows[0].ID
 }
 
+// mustNote writes the note an impact review needs before it can be decided.
+func mustNote(t *testing.T, tx *sql.Tx, id int64) {
+	t.Helper()
+	if err := SetImpactNote(tx, id, "stig", "the change reaches one table"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestImpactDecideConfirmLeavesDependentUntouched: confirming that the prior
 // decision still holds resolves the impact row and touches nothing else.
 func TestImpactDecideConfirmLeavesDependentUntouched(t *testing.T) {
@@ -164,6 +173,7 @@ func TestImpactDecideConfirmLeavesDependentUntouched(t *testing.T) {
 	s := openTaskStore(t) // project "horndb", actor "stig"
 	tx := mustBegin(t, s)
 	id := impactFixture(t, tx, "acme/up#10", "acme/dep#10", "stig")
+	mustNote(t, tx, id)
 
 	got, err := DecideApproval(tx, DecideInput{
 		ApprovalID: id, Decision: "approve", ActorID: "stig", Now: taskTestNow,
@@ -196,6 +206,7 @@ func TestImpactDecideReopenMintsReviewRow(t *testing.T) {
 	s := openTaskStore(t)
 	tx := mustBegin(t, s)
 	id := impactFixture(t, tx, "acme/up#11", "acme/dep#11", "stig")
+	mustNote(t, tx, id)
 
 	if _, err := DecideApproval(tx, DecideInput{
 		ApprovalID: id, Decision: "request_changes", ActorID: "stig", Note: "no longer holds", Now: taskTestNow,
@@ -246,14 +257,14 @@ func TestSetImpactNote(t *testing.T) {
 	tx := mustBegin(t, s)
 	id := impactFixture(t, tx, "acme/up#13", "acme/dep#13", "stig")
 
-	if err := SetImpactNote(tx, id, ""); !errors.Is(err, ErrInvalidInput) {
+	if err := SetImpactNote(tx, id, "ada", ""); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("empty note: err = %v, want ErrInvalidInput", err)
 	}
 	reviewID := openApprovalID(t, tx, "pr", "acme/other#1", "sha1", "")
-	if err := SetImpactNote(tx, reviewID, "not an impact row"); !errors.Is(err, ErrInvalidInput) {
+	if err := SetImpactNote(tx, reviewID, "ada", "not an impact row"); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("review-kind row: err = %v, want ErrInvalidInput", err)
 	}
-	if err := SetImpactNote(tx, id, "the schema change does not reach us"); err != nil {
+	if err := SetImpactNote(tx, id, "ada", "the schema change does not reach us"); err != nil {
 		t.Fatal(err)
 	}
 	got := impactRows(t, tx, "pr", "acme/dep#13")
@@ -266,7 +277,69 @@ func TestSetImpactNote(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetImpactNote(tx, id, "too late"); !errors.Is(err, ErrApprovalResolved) {
+	if err := SetImpactNote(tx, id, "ada", "too late"); !errors.Is(err, ErrApprovalResolved) {
 		t.Errorf("decided row: err = %v, want ErrApprovalResolved", err)
+	}
+}
+
+// TestImpactNoteOwners: on work no flow governs, whoever wrote it, the
+// project's lead and the deputy write the note, and the refusal names them.
+// Work with none of the three leaves it to anyone.
+func TestImpactNoteOwners(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t) // stig leads horndb
+	ctx := t.Context()
+	for id, kind := range map[string]string{"ann": "human", "dev": "human", "eve": "human", "bot": "agent"} {
+		if err := s.CreateActor(ctx, id, kind, strings.ToUpper(id[:1])+id[1:], false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.CreateProject(ctx, "loose", "Loose", "LOO"); err != nil {
+		t.Fatal(err)
+	}
+	doc := mustCreateDoc(t, s, DocInput{Project: "horndb", Kind: "spec", Number: 77, Slug: "note-owners",
+		Body: specBody, CreatedBy: "ann"})
+	task := func(project, by string) string {
+		in := defaultTaskInput()
+		in.ProjectID, in.CreatedBy = project, by
+		return createTask(t, s, taskTestNow, in).ID
+	}
+	entities := []struct{ kind, id string }{
+		{"doc", DocEntityID(doc.ID)}, {"task", task("horndb", "ann")}, {"task", task("horndb", "bot")},
+		{"task", task("loose", "bot")}, {"pr", PREntityID("acme/site", 9)},
+	}
+	tx := mustBegin(t, s)
+	event, err := InsertEventTx(tx, taskTestNow, "cli", "crew.member_added", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AddParticipant(tx, taskTestNow, "horndb", "dev", "member", false, true, "stig", event); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE actors SET github_username = 'AnnLee' WHERE id = 'ann'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := UpsertPR(tx, PullRequest{Repo: "acme/site", Number: 9, Title: "t", State: "open",
+		HeadRef: entities[1].id + "-fix", HeadSHA: "sha1", OpenedAt: taskTestNow, Author: "annlee"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"Ann, Stig or Dev", "Ann, Stig or Dev", "Stig or Dev", "", "Ann, Stig or Dev"} {
+		var id int64
+		if err := tx.QueryRow(
+			`INSERT INTO approvals (entity_kind, entity_id, subject_revision, lane, state, review_kind, created_at)
+			 VALUES ($1, $2, 'r1', '', 'awaiting', 'impact', $3) RETURNING id`,
+			entities[i].kind, entities[i].id, taskTestNow).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		for actor, name := range map[string]string{"ann": "Ann", "stig": "Stig", "dev": "Dev", "eve": "Eve"} {
+			err := SetImpactNote(tx, id, actor, "by "+name)
+			if want == "" || strings.Contains(want, name) {
+				if err != nil {
+					t.Errorf("%s %s: %s's note: %v", entities[i].kind, entities[i].id, actor, err)
+				}
+			} else if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "Only "+want+" can write") {
+				t.Errorf("%s %s: %s's note: %v, want a refusal naming %s", entities[i].kind, entities[i].id, actor, err, want)
+			}
+		}
 	}
 }

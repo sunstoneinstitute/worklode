@@ -178,6 +178,7 @@ func TestDeliveriesReadTheCurrentVersion(t *testing.T) {
 	e.submit(analysis, commit(2))
 	review("question open", "awaiting", 2, 3)
 	q := e.impact(methodology, "awaiting")[0]
+	e.explain(q.ID)
 	e.want(http.StatusOK, "POST", decidePath(q.ID), e.person["science-leads"],
 		model.DecideApprovalInput{Verdict: "approve", Revision: q.SubjectRevision}, nil)
 	review("question answered", "approved", 2, 2)

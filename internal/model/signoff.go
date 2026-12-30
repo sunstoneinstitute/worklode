@@ -57,8 +57,8 @@ type PublishGate struct {
 	SignOffs []Approval `json:"sign_offs"`
 	// Impact is every open question whether an approval still holds after
 	// something this deliverable was built on changed.
-	Impact    []Approval `json:"impact"`
-	Published bool       `json:"published"`
+	Impact    []ImpactQuestion `json:"impact"`
+	Published bool             `json:"published"`
 	// Stage is the first stage in which a version may be submitted, "" when
 	// the review flow names none.
 	Stage string `json:"stage"`
@@ -68,6 +68,14 @@ type PublishGate struct {
 	// Changes is why approvals of this version are in question or were opened
 	// again, oldest answer first and open questions last.
 	Changes []UpstreamChange `json:"changes"`
+}
+
+// ImpactQuestion is one open impact review on a publish gate, with what the
+// caller may do about it: write its note, or decide it once it has one.
+type ImpactQuestion struct {
+	Approval
+	Decide    *ApprovalAct `json:"decide,omitempty"`
+	WriteNote *ApprovalAct `json:"write_note,omitempty"`
 }
 
 // UpstreamChange is a new version of something a deliverable is built on, and

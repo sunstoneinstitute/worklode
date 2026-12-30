@@ -330,7 +330,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Write the note on an open impact review */
+        /** Write the note on an open impact review, as the owner of what it is about */
         post: {
             parameters: {
                 query?: never;
@@ -353,6 +353,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Approval"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Conflict */
@@ -12442,6 +12451,7 @@ export interface components {
             title?: string;
             url?: string;
             waiting_on?: string;
+            write_note?: components["schemas"]["ApprovalAct"];
         };
         BareRule: {
             anchor?: string;
@@ -13790,6 +13800,29 @@ export interface components {
         IdeaListResponse: {
             ideas?: components["schemas"]["Idea"][] | null;
         };
+        ImpactQuestion: {
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: null | string;
+            decide?: components["schemas"]["ApprovalAct"];
+            decision_note?: null | string;
+            entity_id?: string;
+            entity_kind?: string;
+            exception_authorized_by?: null | string;
+            /** Format: int64 */
+            id?: number;
+            lane?: string;
+            note?: null | string;
+            required_actor?: null | string;
+            required_role?: null | string;
+            /** Format: date-time */
+            resolved_at?: null | string;
+            resolving_actor?: null | string;
+            review_kind?: string;
+            state?: string;
+            subject_revision?: string;
+            write_note?: components["schemas"]["ApprovalAct"];
+        };
         InboxBucket: {
             items?: components["schemas"]["InboxItem"][] | null;
             label?: string;
@@ -14442,7 +14475,7 @@ export interface components {
             allowed?: boolean;
             changes?: components["schemas"]["UpstreamChange"][] | null;
             deliverable?: string;
-            impact?: components["schemas"]["Approval"][] | null;
+            impact?: components["schemas"]["ImpactQuestion"][] | null;
             name?: string;
             needs_commit?: boolean;
             published?: boolean;

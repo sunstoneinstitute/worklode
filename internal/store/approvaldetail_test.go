@@ -77,8 +77,10 @@ func TestApprovalDecisionFacts(t *testing.T) {
 		{"impact, never approved it", impactID, DecisionFacts{Decider: "StigSB"}},
 		{"approved only the impact review", impactOnlyID, DecisionFacts{Decider: "StigSB"}},
 	} {
-		if got[c.id] != c.want {
-			t.Errorf("%s: facts = %+v, want %+v", c.name, got[c.id], c.want)
+		facts := got[c.id]
+		facts.note = nil // TestImpactNoteOwners has these
+		if facts != c.want {
+			t.Errorf("%s: facts = %+v, want %+v", c.name, facts, c.want)
 		}
 	}
 

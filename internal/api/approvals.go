@@ -229,22 +229,17 @@ func (s *server) getApproval(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	facts, err := s.addCallerFacts(r, []*model.AwaitingApproval{&d.AwaitingApproval})
-	if err != nil {
+	if err := s.addCallerFacts(r, []*model.AwaitingApproval{&d.AwaitingApproval}); err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
 	d.CompareURL = approvalCompareURL(d)
-	if d.ReviewKind == "impact" {
-		note := noteAct(subjectFrom(r), &d.Approval, facts[d.ID])
-		d.WriteNote = &note
-	}
 	writeJSON(w, http.StatusOK, d)
 }
 
-// addCallerFacts fills WaitingOn and Decide on each row for r's subject, and
-// returns the facts it read, by approval id.
-func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval) (map[int64]store.DecisionFacts, error) {
+// addCallerFacts fills WaitingOn, Decide and WriteNote on each row for r's
+// subject.
+func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval) error {
 	sub := subjectFrom(r)
 	ids := make([]int64, len(rows))
 	gated := false
@@ -254,12 +249,12 @@ func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval)
 	}
 	facts, err := s.st.ApprovalDecisionFacts(r.Context(), sub.ActorID, ids)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	stale := false
 	if gated && sub.Via == authToken {
 		if stale, err = s.groupsStale(r.Context(), sub.ActorID); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for _, a := range rows {
@@ -269,8 +264,12 @@ func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval)
 		}
 		act := decideAct(sub, &a.Approval, f, stale)
 		a.Decide = &act
+		if a.ReviewKind == "impact" {
+			note := noteAct(sub, &a.Approval, f)
+			a.WriteNote = &note
+		}
 	}
-	return facts, nil
+	return nil
 }
 
 // addQueueFacts is addCallerFacts for a list.
@@ -279,8 +278,7 @@ func (s *server) addQueueFacts(r *http.Request, rows []model.AwaitingApproval) e
 	for i := range rows {
 		each[i] = &rows[i]
 	}
-	_, err := s.addCallerFacts(r, each)
-	return err
+	return s.addCallerFacts(r, each)
 }
 
 // waitingOn is who an open approval waits on from sub's side (WL-REQ-1765):
@@ -327,6 +325,8 @@ func decideAct(sub Subject, a *model.Approval, f store.DecisionFacts, staleGroup
 func noteAct(sub Subject, a *model.Approval, f store.DecisionFacts) model.ApprovalAct {
 	err := store.CheckImpactNote(a, f)
 	switch {
+	case errors.Is(err, store.ErrForbidden) && sub.ActorID == "":
+		return model.ApprovalAct{Reason: errSignInToAct}
 	case err != nil:
 		_, msg := approvalRefusal(err)
 		return model.ApprovalAct{Reason: msg}
@@ -372,7 +372,8 @@ func prCompareURL(prURL, prev, current string) string {
 // noteApprovalAPI handles POST /api/v1/approvals/{id}/note: the dependent
 // owner's note on an open impact review (WL-REQ-124), what the upstream change
 // means for this entity, written before a prior approver decides whether
-// their approval still holds. Session-only (WL-REQ-1771).
+// their approval still holds. store.CheckImpactNote says who that owner is.
+// Session-only (WL-REQ-1771).
 func (s *server) noteApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	var req model.ApprovalNoteInput
 	if err := readJSON(w, r, &req); err != nil {
@@ -404,7 +405,7 @@ func (s *server) recordImpactNote(ctx context.Context, id int64, actor, note str
 	err := s.recordEvent(ctx, "web", "approval.impact_noted", map[string]any{
 		"approval_id": id, "actor": actor, "note": note,
 	}, func(tx *sql.Tx, _ int64) error {
-		return store.SetImpactNote(tx, id, note)
+		return store.SetImpactNote(tx, id, actor, note)
 	})
 	s.observeApprovalAct("note", approvalActOutcome(err))
 	return err
@@ -594,10 +595,11 @@ var approvalRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.ApprovalDetail{}, http.StatusNotFound: model.ErrorResponse{}},
 	},
 	"POST /api/v1/approvals/{id}/note": {
-		summary: "Write the note on an open impact review",
+		summary: "Write the note on an open impact review, as the owner of what it is about",
 		request: model.ApprovalNoteInput{},
 		responses: map[int]any{
 			http.StatusOK:                  model.Approval{},
+			http.StatusForbidden:           model.ErrorResponse{},
 			http.StatusConflict:            model.ErrorResponse{},
 			http.StatusUnprocessableEntity: model.ErrorResponse{},
 		},

@@ -203,7 +203,7 @@ func PublishGateFor(q queryer, deliverableID, version string) (*model.PublishGat
 	g := p.gate(d, revision)
 	if problem != "" {
 		g.Version, g.Allowed, g.Published = version, false, false
-		g.Reasons, g.SignOffs, g.Impact = []string{problem}, []Approval{}, []Approval{}
+		g.Reasons, g.SignOffs, g.Impact = []string{problem}, []Approval{}, []model.ImpactQuestion{}
 	}
 	return &g, nil
 }
@@ -306,7 +306,7 @@ func loadSignOffs(q queryer, projectID string) (*signOffs, error) {
 // change waits for an answer, and the project is open.
 func (p *signOffs) gate(d model.Deliverable, revision string) model.PublishGate {
 	g := model.PublishGate{Deliverable: d.ID, Name: d.Name, Version: revision,
-		Reasons: []string{}, SignOffs: []Approval{}, Impact: []Approval{}}
+		Reasons: []string{}, SignOffs: []Approval{}, Impact: []model.ImpactQuestion{}}
 	block := func(format string, args ...any) { g.Reasons = append(g.Reasons, fmt.Sprintf(format, args...)) }
 
 	live := liveDeliverableStates[d.ReportedState]
@@ -324,7 +324,7 @@ func (p *signOffs) gate(d model.Deliverable, revision string) model.PublishGate 
 	for _, a := range p.approvals[d.ID] {
 		if a.ReviewKind == "impact" && a.State == "awaiting" &&
 			strings.HasPrefix(a.SubjectRevision, revision+"+") {
-			g.Impact = append(g.Impact, a)
+			g.Impact = append(g.Impact, model.ImpactQuestion{Approval: a})
 		}
 	}
 	switch {
@@ -338,8 +338,12 @@ func (p *signOffs) gate(d model.Deliverable, revision string) model.PublishGate 
 	default:
 		g.Reasons = append(g.Reasons, waiting...)
 		for _, a := range g.Impact {
-			block("%s Someone who signed off %s has to say whether that still holds.",
-				p.upstreamChange(a), revision)
+			first := ""
+			if a.Note == nil {
+				first = fmt.Sprintf(" First, whoever submitted %s or the project's lead or deputy writes what that means.", revision)
+			}
+			block("%s%s Someone who signed off %s has to say whether that still holds.",
+				p.upstreamChange(a.Approval), first, revision)
 		}
 		signedOff := len(waiting) == 0
 		liveNow := live && d.ReportedVersion == d.Version
