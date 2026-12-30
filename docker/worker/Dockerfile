@@ -88,7 +88,7 @@ COPY --from=lode /out/ /usr/local/bin/
 # needs no network. What it lacks comes through the meter.
 COPY --from=lode /go/pkg/mod/cache/download /usr/local/share/go-modules
 ENV GOPROXY=file:///usr/local/share/go-modules,https://proxy.golang.org
-COPY docker/worker/services.sh /usr/local/bin/worklode-services
+COPY --chmod=755 docker/worker/services.sh /usr/local/bin/worklode-services
 RUN --mount=type=bind,from=postgres,source=/out,target=/postgres set -eux; \
     cp -a /postgres/usr/. /usr/; \
     # Only the libraries this image lacks: both are the same Debian release.
