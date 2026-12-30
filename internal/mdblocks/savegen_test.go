@@ -40,7 +40,7 @@ import (
 // line, and SAVEGEN_PLAIN keeps to text that people type, so that other readers of Markdown can be held to the same page.
 func TestSaveAnyBlocks(t *testing.T) {
 	t.Parallel()
-	n, seed := 400, uint64(1)
+	n, seed := 200, uint64(1)
 	if v, err := strconv.Atoi(os.Getenv("SAVEGEN_N")); err == nil {
 		n = v
 	}

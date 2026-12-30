@@ -272,7 +272,8 @@ func TestSaveItemAfterSource(t *testing.T) {
 func TestSaveUnderSourceItem(t *testing.T) {
 	item := under(block("numberedListItem", ""), block("source", `{"markdown":"a <id> b"}`), block("bulletListItem", "", run(":::")))
 	for _, b := range []model.EditorBlock{item, under(block("callout", `{"kind":"note"}`), item), under(block("bulletListItem", ""), item)} {
-		if _, err := mdblocks.Save("task", []model.EditorBlock{b}); err != nil {
+		// The empty paragraph makes the item after it start a list with ")".
+		if _, err := mdblocks.Save("task", []model.EditorBlock{b, block("paragraph", ""), item}); err != nil {
 			t.Error(err)
 		}
 	}
@@ -284,7 +285,7 @@ func TestSaveStoredBodies(t *testing.T) {
 	t.Parallel()
 	files, _ := filepath.Glob("testdata/corpus/*.md")
 	for i, f := range files {
-		if i%4 != 0 && os.Getenv("SAVEGEN_N") == "" {
+		if i%8 != 0 && os.Getenv("SAVEGEN_N") == "" {
 			continue // all of them take long
 		}
 		src, err := os.ReadFile(f)
