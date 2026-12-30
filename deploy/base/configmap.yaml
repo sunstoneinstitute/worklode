@@ -12,6 +12,10 @@ data:
   # decision records. Overlays for dev instances patch it to "dev".
   LODE_INSTANCE_ENV: "prod"
   LODE_BRANCH_TEMPLATE: ""
+  # The project that holds the intake task of every shared idea (WL-REQ-1799).
+  # Empty means nobody can share an idea. Overlays name an existing project;
+  # the server refuses to start on an id that names none.
+  LODE_INTAKE_PROJECT: ""
   # Plan token budget, soft and hard (12 S19). Empty means the server
   # defaults (32000, 64000); set here so an operator can see and tune them
   # without a code change.
