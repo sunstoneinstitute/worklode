@@ -426,6 +426,7 @@ func TestDocAndProjectCompletionFireAtTheRightPosition(t *testing.T) {
 		{name: "project set focus, first argument is a concern", args: []string{"project", "set", "focus", ""}},
 		// --clear takes no concerns, so the id is the only argument left
 		// (WL-508).
+		{name: "project set default-deliverables, id last", args: []string{"project", "set", "default-deliverables", "merge", "a"}, want: "project"},
 		{name: "project set focus --clear, id first", args: []string{"project", "set", "focus", "--clear", ""}, want: "project"},
 	}
 	want := map[string]string{

@@ -646,10 +646,12 @@ func newTaskEditCmd() *cobra.Command {
 	var title, body, bodyFile, concern, priority, kindFlag, milestone, plan string
 	var needsDecomposition, humanOnly, noUpload bool
 	var secretNames, artifacts []string
+	var deliverables []string
+	var deliverableInherit, deliverableNone bool
 	cmd := &cobra.Command{
 		Use:               "edit <id>",
 		Annotations:       remote(),
-		Short:             "Edit a task's title, body, concern, priority, milestone, plan link, needs-decomposition or human-only flag, or declare an artifact it is verified by",
+		Short:             "Edit a task's title, body, concern, priority, milestone, plan link, needs-decomposition or human-only flag, declare what closes it, or declare an artifact it is verified by",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -701,8 +703,16 @@ func newTaskEditCmd() *cobra.Command {
 			if cmd.Flags().Changed("plan") {
 				in.Plan = &plan
 			}
-			if in.Title == nil && in.Body == nil && in.Concern == nil && in.Priority == nil && in.NeedsDecomposition == nil && in.HumanOnly == nil && in.Secrets == nil && in.Artifacts == nil && in.Kind == nil && in.Milestone == nil && in.Plan == nil {
-				return fmt.Errorf("nothing to edit: set --title, --body, --body-file, --concern, --priority, --kind, --needs-decomposition, --human-only, --secrets, --artifact, --milestone, or --plan")
+			switch {
+			case cmd.Flags().Changed("deliverable"):
+				in.Deliverables = model.DoneRefsEdit{Set: true, Refs: deliverables}
+			case deliverableInherit:
+				in.Deliverables = model.DoneRefsEdit{Set: true}
+			case deliverableNone:
+				in.Deliverables = model.DoneRefsEdit{Set: true, Refs: []string{}}
+			}
+			if in.Title == nil && in.Body == nil && in.Concern == nil && in.Priority == nil && in.NeedsDecomposition == nil && in.HumanOnly == nil && in.Secrets == nil && in.Artifacts == nil && in.Kind == nil && in.Milestone == nil && in.Plan == nil && !in.Deliverables.Set {
+				return fmt.Errorf("nothing to edit: set --title, --body, --body-file, --concern, --priority, --kind, --needs-decomposition, --human-only, --secrets, --artifact, --milestone, --plan, --deliverable, --deliverable-inherit, or --deliverable-none")
 			}
 
 			c, cfg, err := newAPIClientWithConfig(cmd)
@@ -752,6 +762,14 @@ func newTaskEditCmd() *cobra.Command {
 		"attach the task to a milestone in its own project (WL-REQ-120), or none to detach")
 	cmd.Flags().StringVar(&plan, "plan", "",
 		"link the task to the plan document it executed (ref such as WL-PLAN-7, id, or slug); refused if it already carries a different plan, no detach")
+	cmd.Flags().StringArrayVar(&deliverables, "deliverable", nil,
+		"declare what closes the task: merge, manual, or a deliverable id in its project (repeat the flag for each; replaces the whole list)")
+	cmd.Flags().BoolVar(&deliverableInherit, "deliverable-inherit", false,
+		"drop the task's own list, so its project's default deliverables apply again")
+	cmd.Flags().BoolVar(&deliverableNone, "deliverable-none", false,
+		"declare that nothing in particular closes the task: its body is the contract, and the project's default does not apply")
+	completeFlagValues(cmd, "deliverable", []string{model.DoneMerge, model.DoneManual})
+	cmd.MarkFlagsMutuallyExclusive("deliverable", "deliverable-inherit", "deliverable-none")
 	return cmd
 }
 

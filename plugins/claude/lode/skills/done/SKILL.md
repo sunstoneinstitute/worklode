@@ -5,9 +5,9 @@ disable-model-invocation: true
 allowed-tools: Bash(lode *) Bash(git *) Bash(gh *)
 ---
 
-Before running anything, verify the Deliverable is actually met (see
-working-under-worklode: done means the definition-of-done holds, not "code
-written"). If it is not met, say what's missing and stop.
+Before running anything, verify the brief's `definition_of_done` actually
+holds, or the task body when it is null (see working-under-worklode: done
+does not mean "code written"). If it is not met, say what's missing and stop.
 
 Then commit, push the branch, and open its PR.
 

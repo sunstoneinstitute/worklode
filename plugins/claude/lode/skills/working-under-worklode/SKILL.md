@@ -19,9 +19,12 @@ block <id> --by <id>`, then `task release <id>`. `task start` takes no lease.
 
 ## The three judgments that are yours
 
-**Done** — a task is done when its definition-of-done / Deliverable holds,
-not when code is written. The task body is the contract. Tests pass, the deliverable exists where it
-should. Then push the branch and open its PR. Check the change against
+**Done** — a task is done when its definition of done holds, not when code is
+written. The brief's `definition_of_done` says what closes the task, one line
+per reference, and `deliverables` lists the same references resolved: `merge`,
+`manual`, or a deliverable of the project. When it is null the task declares
+nothing, and the task body is the contract. Tests pass, the deliverable exists
+where it should. Then push the branch and open its PR. Check the change against
 WL-REQ-1325's list (migrations and stored data, auth and secrets, deploy and
 CI, removed CLI verbs, routes or wire fields, a departure from a governing
 rule or an open plan question, an unresolved doubt; /lode:done spells it

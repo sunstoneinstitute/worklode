@@ -362,6 +362,19 @@ func projectSetFocusArgs(cmd *cobra.Command, args []string, toComplete string) (
 	return projectKeys(cmd, args, toComplete)
 }
 
+// projectSetDefaultDeliverablesArgs completes `lode project set
+// default-deliverables <ref…> <id>`. Any argument may be the last one, so every
+// position offers the two reserved refs and the project ids.
+func projectSetDefaultDeliverablesArgs(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	out, directive := projectKeys(cmd, args, toComplete)
+	for _, ref := range []string{model.DoneManual, model.DoneMerge} {
+		if strings.HasPrefix(ref, toComplete) && !slices.Contains(args, ref) {
+			out = append(out, ref)
+		}
+	}
+	return out, directive
+}
+
 // actorRefs completes an actor argument from the named project's Crew. That
 // roster is the only source there is: the API exposes no global actor
 // listing, only POST /api/v1/actors. On `lode project crew add` it therefore

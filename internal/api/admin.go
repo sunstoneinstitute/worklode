@@ -47,9 +47,14 @@ func toProjectJSON(p *store.Project, repos []model.RepoMapping) model.Project {
 	if settings == nil {
 		settings = map[string]json.RawMessage{}
 	}
+	defaultDeliverables := p.DefaultDeliverables
+	if defaultDeliverables == nil {
+		defaultDeliverables = []string{}
+	}
 	return model.Project{
 		ID: p.ID, Name: p.Name, Key: p.Key, Repos: rs, Focus: focus,
-		ApprovalFlowName: p.ApprovalFlowName, ApprovalFlowRev: p.ApprovalFlowRev,
+		DefaultDeliverables: defaultDeliverables,
+		ApprovalFlowName:    p.ApprovalFlowName, ApprovalFlowRev: p.ApprovalFlowRev,
 		Labels: labels, Horizon: p.Horizon, Settings: settings,
 	}
 }
@@ -107,7 +112,8 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, toProjectJSON(
 		&store.Project{ID: req.ID, Name: req.Name, Key: req.Key,
-			Labels: req.Labels, Horizon: horizon}, nil))
+			Labels: req.Labels, Horizon: horizon,
+			DefaultDeliverables: []string{model.DoneManual}}, nil))
 }
 
 // listProjects handles GET /api/v1/projects: every project with its mapped repos.
@@ -282,7 +288,8 @@ func derefString(p *string) string {
 // patchProject handles PATCH /api/v1/projects/{id}: updates any subset of the
 // ranking focus (store.SetProjectFocus), the curated pinned-focus card
 // (store.PinProjectFocus), and the curated next-decision card
-// (store.SetProjectNextDecision) in one call. Admin-gated like the other
+// (store.SetProjectNextDecision), and the default done declaration
+// (store.SetProjectDefaultDeliverables) in one call. Admin-gated like the other
 // project mutations, since focus affects claim-next ordering for everyone.
 func (s *server) patchProject(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -292,8 +299,8 @@ func (s *server) patchProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// FocusNote and DecisionTitle are the triggers for their cards; the guard
-	// counts them (and focus) so a body with no trigger field is a clean 422.
-	if req.Focus == nil && req.FocusNote == nil && req.DecisionTitle == nil {
+	// counts them (and the fields with no companions) so a body with no trigger field is a clean 422.
+	if req.Focus == nil && req.FocusNote == nil && req.DecisionTitle == nil && req.DefaultDeliverables == nil {
 		writeErr(w, http.StatusUnprocessableEntity, "no fields to update")
 		return
 	}
@@ -313,6 +320,13 @@ func (s *server) patchProject(w http.ResponseWriter, r *http.Request) {
 	if req.DecisionTitle != nil {
 		if err := s.st.SetProjectNextDecision(r.Context(), id, *req.DecisionTitle,
 			derefString(req.DecisionAccountable), derefString(req.DecisionReadiness)); err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+	}
+
+	if req.DefaultDeliverables != nil {
+		if err := s.st.SetProjectDefaultDeliverables(r.Context(), id, *req.DefaultDeliverables); err != nil {
 			s.mapStoreErr(w, err)
 			return
 		}

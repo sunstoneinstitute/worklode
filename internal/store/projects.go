@@ -57,6 +57,10 @@ type Project struct {
 	// json.RawMessage per value: an opaque value passing through, not a
 	// shape this package states.
 	Settings map[string]json.RawMessage
+
+	// DefaultDeliverables is the done declaration the project's tasks inherit
+	// (WL-REQ-132).
+	DefaultDeliverables []string
 }
 
 // projectExtras holds the nullable cockpit columns (migration 0013) and the
@@ -105,13 +109,14 @@ func nullIfZeroTime(t time.Time) any {
 
 // projectColumns is the SELECT list shared by GetProject and ListProjects:
 // the base columns plus the migration-0013 cockpit columns, 0063's
-// approval-flow columns, 0074's labels/horizon, and 0084's settings, in the
-// order projectExtras.dest expects the middle group.
+// approval-flow columns, 0074's labels/horizon, 0084's settings, and the
+// default done declaration, in the order projectExtras.dest expects the middle
+// group.
 const projectColumns = `id, name, key, focus,
 	focus_note, focus_pinned_by, focus_pinned_at,
 	decision_title, decision_accountable, decision_readiness,
 	approval_flow_name, approval_flow_rev,
-	labels, horizon, settings`
+	labels, horizon, settings, default_deliverables`
 
 // scanProjectFocus unmarshals a jsonb focus column (read as raw bytes) into
 // a []string. An empty or null column yields a nil slice.
@@ -156,10 +161,13 @@ func scanProjectSettings(raw []byte) (map[string]json.RawMessage, error) {
 	return settings, nil
 }
 
-// CreateProject registers a new project with the given immutable key.
+// CreateProject registers a new project with the given immutable key. It has no
+// repo yet, so its tasks are closed by hand until the first one is mapped
+// (WL-REQ-132, AddRepo).
 func (s *Store) CreateProject(ctx context.Context, id, name, key string) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO projects (id, name, key) VALUES ($1, $2, $3)`, id, name, key)
+		`INSERT INTO projects (id, name, key, default_deliverables) VALUES ($1, $2, $3, $4)`,
+		id, name, key, []string{model.DoneManual})
 	if err != nil {
 		if isUniqueViolationOn(err, "projects_key_unique") {
 			return ErrKeyTaken
@@ -180,9 +188,10 @@ var projectColumnsP = qualifyColumns(projectColumns, "p")
 func scanProject(row rowScanner) (*Project, error) {
 	var p Project
 	var focus, labels, settings []byte
+	var defaultDeliverables sql.NullString
 	var ext projectExtras
 	dest := append([]any{&p.ID, &p.Name, &p.Key, &focus}, ext.dest()...)
-	dest = append(dest, &labels, &p.Horizon, &settings)
+	dest = append(dest, &labels, &p.Horizon, &settings, &defaultDeliverables)
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
 	}
@@ -201,6 +210,9 @@ func scanProject(row rowScanner) (*Project, error) {
 		return nil, fmt.Errorf("project %s settings: %w", p.ID, err)
 	}
 	p.Settings = st
+	if p.DefaultDeliverables, err = scanDoneRefs(defaultDeliverables); err != nil {
+		return nil, fmt.Errorf("project %s default deliverables: %w", p.ID, err)
+	}
 	ext.apply(&p)
 	return &p, nil
 }
@@ -369,17 +381,19 @@ func (s *Store) SetProjectNextDecision(ctx context.Context, projectID, title, ac
 
 // AddRepo maps repo ("owner/name") to projectID. A repo may belong to at
 // most one project; adding a repo already mapped anywhere (including to the
-// same project) returns ErrRepoTaken.
+// same project) returns ErrRepoTaken. The project's first repo turns the
+// default done declaration it was created with into a merge (WL-REQ-132).
 func (s *Store) AddRepo(ctx context.Context, projectID, repo string) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO project_repos (project_id, repo) VALUES ($1, $2)`, projectID, repo)
-	if err != nil {
-		if isUniqueViolation(err) {
-			return ErrRepoTaken
+	return s.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(
+			`INSERT INTO project_repos (project_id, repo) VALUES ($1, $2)`, projectID, repo); err != nil {
+			if isUniqueViolation(err) {
+				return ErrRepoTaken
+			}
+			return fmt.Errorf("add repo %s to project %s: %w", repo, projectID, err)
 		}
-		return fmt.Errorf("add repo %s to project %s: %w", repo, projectID, err)
-	}
-	return nil
+		return defaultToMerge(tx, projectID)
+	})
 }
 
 // RemoveRepo unmaps repo from whatever project it belongs to. A repo maps to

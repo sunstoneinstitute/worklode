@@ -7471,7 +7471,7 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Update a task's fields; due is YYYY-MM-DD, and "" clears it; the body is Markdown or editor blocks */
+        /** Update a task's fields; due is YYYY-MM-DD, and "" clears it; deliverables is the task's done declaration, where null inherits the project's default and [] declares nothing; the body is Markdown or editor blocks */
         patch: {
             parameters: {
                 query?: never;
@@ -7916,7 +7916,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a task's bounded start-of-work brief; open_blockers has one entry per unsatisfied edge that blocks it, with its kind and source, and merge_held_by one per unsatisfied deployDependsOn edge, which holds only the merge */
+        /** Get a task's bounded start-of-work brief; open_blockers has one entry per unsatisfied edge that blocks it, with its kind and source, and merge_held_by one per unsatisfied deployDependsOn edge, which holds only the merge; definition_of_done says in prose what closes the task, null when nothing is declared, and deliverables lists the same references resolved */
         get: {
             parameters: {
                 query?: {
@@ -10046,6 +10046,8 @@ export interface components {
             blocking_plans?: components["schemas"]["DocRef"][] | null;
             body?: string;
             branch?: string;
+            definition_of_done?: null | string;
+            deliverables?: components["schemas"]["BriefDeliverable"][] | null;
             governed_by?: components["schemas"]["TaskGovernance"][];
             lease?: components["schemas"]["Lease"];
             merge_held_by?: components["schemas"]["BriefBlocker"][] | null;
@@ -10062,6 +10064,15 @@ export interface components {
             source?: string;
             state?: string;
             title?: string;
+        };
+        BriefDeliverable: {
+            description?: string;
+            kind?: string;
+            name?: string;
+            ref?: string;
+            reported_provenance?: string;
+            reported_state?: string;
+            url?: string;
         };
         BriefReview: {
             guide?: components["schemas"]["ReviewGuide"];
@@ -10740,6 +10751,7 @@ export interface components {
             blocks?: components["schemas"]["EditorBlock"][];
             body?: null | string;
             concern?: null | string;
+            deliverables?: string[] | null;
             due?: null | string;
             human_only?: null | boolean;
             if_body_sha256?: string;
@@ -11189,6 +11201,7 @@ export interface components {
             decision_accountable?: null | string;
             decision_readiness?: null | string;
             decision_title?: null | string;
+            default_deliverables?: null | string[];
             focus?: null | string[];
             focus_note?: null | string;
             focus_pinned_by?: null | string;
@@ -11294,6 +11307,7 @@ export interface components {
         Project: {
             approval_flow_name?: string;
             approval_flow_rev?: string;
+            default_deliverables?: string[] | null;
             focus?: string[] | null;
             horizon?: string;
             id?: string;
@@ -11311,6 +11325,7 @@ export interface components {
             approval_flow_name?: string;
             approval_flow_rev?: string;
             cost?: components["schemas"]["CostReport"];
+            default_deliverables?: string[] | null;
             field_access?: components["schemas"]["FieldAccess"];
             focus?: string[] | null;
             horizon?: string;
@@ -12030,6 +12045,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: string;
+            deliverables?: string[] | null;
             due?: string;
             human_only?: boolean;
             id?: string;
@@ -12087,6 +12103,7 @@ export interface components {
             created_at?: string;
             created_by?: string;
             decisions?: components["schemas"]["Decision"][];
+            deliverables?: string[] | null;
             deploy_warnings?: components["schemas"]["DeployWarning"][];
             due?: string;
             edges?: {

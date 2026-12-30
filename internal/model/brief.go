@@ -65,6 +65,12 @@ type Brief struct {
 	GovernedBy []TaskGovernance `json:"governed_by,omitempty"`
 	// Review is set on a `review` task whose reviewed task has an open review.
 	Review *BriefReview `json:"review,omitempty"`
+	// DefinitionOfDone says in prose what closes the task, one line per done
+	// reference, and Deliverables is the same list resolved (WL-REQ-134). When
+	// the task declares nothing, DefinitionOfDone is null, Deliverables is [],
+	// and the task body is the contract (WL-REQ-131).
+	DefinitionOfDone *string            `json:"definition_of_done"`
+	Deliverables     []BriefDeliverable `json:"deliverables"`
 }
 
 // BriefReview is the review a `review` task is claimed to work (WL-RULE-1320):

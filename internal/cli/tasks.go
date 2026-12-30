@@ -469,6 +469,9 @@ func TaskDetailRender(w io.Writer, t model.TaskDetail, server string) {
 	if t.Milestone != "" {
 		fmt.Fprintf(w, "  milestone: %s\n", t.Milestone)
 	}
+	if t.Deliverables != nil {
+		fmt.Fprintf(w, "  deliverables: %s (in place of the project's default)\n", doneRefs(t.Deliverables))
+	}
 	GovernanceRender(w, "  ", t.GovernedBy)
 	if len(t.Reviewers) > 0 {
 		fmt.Fprintf(w, "  reviewers: %s\n", strings.Join(t.Reviewers, ", "))
@@ -561,6 +564,9 @@ func BriefRender(w io.Writer, b model.Brief) {
 	}
 	BlockersRender(w, b.OpenBlockers, b.BlockingPlans, b.MergeHeldBy)
 	GovernanceRender(w, "", b.GovernedBy)
+	if b.DefinitionOfDone != nil {
+		fmt.Fprintf(w, "done when:\n  %s\n", strings.ReplaceAll(*b.DefinitionOfDone, "\n", "\n  "))
+	}
 	if b.Body != "" {
 		fmt.Fprintln(w)
 		Markdown(w, b.Body)

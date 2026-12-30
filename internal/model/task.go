@@ -91,6 +91,9 @@ type Task struct {
 	// when it is attached to none. Always in the task's own project — the
 	// store refuses a cross-project attach.
 	Milestone string `json:"milestone,omitempty"`
+	// Deliverables is the task's own done declaration (WL-REQ-131): null when it
+	// inherits the project's default, [] when it declares nothing.
+	Deliverables []string `json:"deliverables"`
 	// Closed reports whether the task has no work left for anyone to own, by
 	// the per-repo predicate of WL-REQ-87: server-derived and read-only. A
 	// client cannot compute this itself (the predicate reads other repos'
@@ -232,6 +235,8 @@ type EditTaskInput struct {
 	// plan in the task's own project. There is no detach — once set, a
 	// task's plan_doc does not change.
 	Plan *string `json:"plan,omitempty"`
+	// Deliverables, when set, replaces the task's done declaration (WL-REQ-1614).
+	Deliverables DoneRefsEdit `json:"deliverables,omitzero"`
 }
 
 // EdgeInput is the request body for adding or removing a task edge

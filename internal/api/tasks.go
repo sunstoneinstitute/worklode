@@ -646,7 +646,7 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 	if req.Title == nil && req.Body == nil && req.Priority == nil && req.Concern == nil &&
 		req.NeedsDecomposition == nil && req.HumanOnly == nil && req.State == nil &&
 		req.Secrets == nil && req.Artifacts == nil && req.Kind == nil && req.Milestone == nil &&
-		req.Plan == nil && req.Due == nil {
+		req.Plan == nil && req.Due == nil && !req.Deliverables.Set {
 		writeErr(w, http.StatusUnprocessableEntity, "no fields to update")
 		return
 	}
@@ -739,6 +739,13 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 		func(tx *sql.Tx, eventID int64) error {
 			if err := store.CheckBodySave(tx, "task", id, req.LockSession, req.IfBodySHA256); err != nil {
 				return err
+			}
+			// Ahead of the other fields, to lock the named deliverables before the
+			// task, the order a rename takes them in.
+			if req.Deliverables.Set {
+				if err := store.SetTaskDeliverables(tx, s.st.Now(), id, req.Deliverables.Refs, eventID); err != nil {
+					return err
+				}
 			}
 			if err := store.UpdateTaskFields(tx, s.st.Now(), id, req.Title, req.Body, req.Priority, req.Concern, req.Secrets, req.NeedsDecomposition, req.HumanOnly, req.Kind, req.Milestone, req.Due); err != nil {
 				return err
@@ -1170,7 +1177,7 @@ var taskRouteDocs = map[string]routeDoc{
 		params:    model.TaskCostParams{},
 	},
 	"PATCH /api/v1/tasks/{id}": {
-		summary:   "Update a task's fields; due is YYYY-MM-DD, and \"\" clears it; the body is Markdown or editor blocks",
+		summary:   "Update a task's fields; due is YYYY-MM-DD, and \"\" clears it; deliverables is the task's done declaration, where null inherits the project's default and [] declares nothing; the body is Markdown or editor blocks",
 		request:   model.EditTaskInput{},
 		responses: map[int]any{http.StatusOK: model.Task{}, http.StatusForbidden: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusConflict: bodySaveConflict},
 	},

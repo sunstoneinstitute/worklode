@@ -30,6 +30,8 @@ func toBriefJSON(b *store.Brief) model.Brief {
 			Provider: "none",
 		},
 	}
+	out.DefinitionOfDone = b.DefinitionOfDone
+	out.Deliverables = append(make([]model.BriefDeliverable, 0, len(b.Deliverables)), b.Deliverables...)
 	if b.Parent != nil {
 		out.Parent = &model.TaskParent{ID: b.Parent.ID, Title: string(b.Parent.Title), State: b.Parent.State}
 	}
@@ -168,7 +170,7 @@ func (s *server) rebindWorktree(w http.ResponseWriter, r *http.Request) {
 // briefRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var briefRouteDocs = map[string]routeDoc{
 	"GET /api/v1/tasks/{id}/brief": {
-		summary:   "Get a task's bounded start-of-work brief; open_blockers has one entry per unsatisfied edge that blocks it, with its kind and source, and merge_held_by one per unsatisfied deployDependsOn edge, which holds only the merge",
+		summary:   "Get a task's bounded start-of-work brief; open_blockers has one entry per unsatisfied edge that blocks it, with its kind and source, and merge_held_by one per unsatisfied deployDependsOn edge, which holds only the merge; definition_of_done says in prose what closes the task, null when nothing is declared, and deliverables lists the same references resolved",
 		responses: map[int]any{http.StatusOK: model.Brief{}},
 		params:    model.BriefParams{},
 	},
