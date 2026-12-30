@@ -830,18 +830,6 @@ func docStatusChip(status string) string {
 	}
 }
 
-// --- term -----------
-
-// TermView is a definition rule's term page (WL-REQ-1368).
-type TermView struct {
-	Page PageProps
-	Term model.Term
-	// BodyHTML is Term.Rule.Body rendered and sanitised the way DocView's is.
-	BodyHTML template.HTML
-	// RuleURL is the definition rule's own page, /projects/<proj>/rule/<n>.
-	RuleURL string
-}
-
 // --- creation forms ---------------------------------------------------------
 
 // FormOption is one choice in a form's <select>, pre-selected when Selected.
