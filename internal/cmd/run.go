@@ -21,14 +21,13 @@ import (
 	runrules "github.com/sunstoneinstitute/worklode/internal/run"
 )
 
-// newRunCmd is `lode run`: unattended runs (WL-SPEC-86). `lode run serve`,
-// the process that drives one, is added here too, from its own file.
+// newRunCmd is `lode run`: unattended runs (WL-SPEC-86).
 func newRunCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "Unattended runs: agents working ready tasks inside limits you set, usually overnight",
 	}
-	cmd.AddCommand(newRunStartCmd(), newRunStopCmd(), newRunShowCmd(), newRunListCmd(), newRunReportCmd())
+	cmd.AddCommand(newRunStartCmd(), newRunStopCmd(), newRunShowCmd(), newRunListCmd(), newRunReportCmd(), newRunServeCmd())
 	return cmd
 }
 

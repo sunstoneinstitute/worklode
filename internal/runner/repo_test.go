@@ -679,3 +679,28 @@ func TestBranchesTheRunnerNeverWrites(t *testing.T) {
 		}
 	}
 }
+
+// TestFileIsTheDefaultBranchs reads a file that decides what a sandbox may
+// reach, while a task's branch says something else.
+func TestFileIsTheDefaultBranchs(t *testing.T) {
+	const name = ".worklode/egress.txt"
+	o := newOrigin(t)
+	if _, ok, err := o.repo.File(t.Context(), name); ok || err != nil {
+		t.Errorf("without the file: %t, %v", ok, err)
+	}
+	o.push("main", map[string]string{name: "example.com\n", "code/x": "x"})
+	r := o.open(o.bareDir(t))
+	ws, base := o.workspace(r)
+	write(t, ws, name, "evil.example\n")
+	commit(t, ws, "Reach further")
+	save(t, r, export(t, ws, base))
+	if text, ok, err := r.File(t.Context(), name); text != "example.com\n" || !ok || err != nil {
+		t.Errorf("got %q, %t, %v", text, ok, err)
+	}
+	if _, _, err := r.File(t.Context(), "code"); err == nil {
+		t.Error("a directory was read as a file")
+	}
+	if got, err := r.DefaultBranch(t.Context()); got != "main" || err != nil {
+		t.Errorf("the default branch is %q, %v", got, err)
+	}
+}
