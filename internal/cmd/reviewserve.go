@@ -1,0 +1,337 @@
+package cmd
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/sunstoneinstitute/worklode/internal/cli"
+	"github.com/sunstoneinstitute/worklode/internal/gitexec"
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/reviewer"
+)
+
+const (
+	reviewPoll = 15 * time.Second
+	// reviewRetryMax is the longest wait before a failed review is tried again.
+	reviewRetryMax = 30 * time.Minute
+	// maxMoved is how often one pass starts over because the change moved.
+	maxMoved = 3
+)
+
+// newReviewServeCmd is `lode review serve`: the reviewer agent answering the
+// change reviews that wait for it (WL-1839).
+func newReviewServeCmd() *cobra.Command {
+	var o reviewer.Options
+	var once bool
+	var jobs int
+	var cloneURL, cache string
+	cmd := &cobra.Command{
+		Use:         "serve [--once] [--jobs <n>]",
+		Annotations: remote(),
+		Short:       "Run the independent reviewer agent on the change reviews that wait for it",
+		Long: `Review every open change review that still needs a verdict from the signed-in
+actor, and keep doing so until stopped. Sign in as the project's review_agent:
+an agent may not decide its own work, so this must not be the actor that writes
+the code.
+
+Each pull request is fetched into a local cache with this machine's git
+credentials, exported without history, and read by the agent, which can neither
+run commands nor see anything else on this machine. The verdict is submitted for
+exactly the commits that were read.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := newAPIClient(cmd)
+			if err != nil {
+				return err
+			}
+			if cache == "" {
+				d, err := os.UserCacheDir()
+				if err != nil {
+					return err
+				}
+				cache = filepath.Join(d, "worklode", "review")
+			}
+			s := &reviewServer{api: c, out: cmd.OutOrStdout(), cache: cache, cloneURL: cloneURL, jobs: max(1, jobs),
+				review: func(ctx context.Context, ch reviewer.Change) (*reviewer.Report, error) {
+					return reviewer.Review(ctx, ch, o)
+				}, failed: map[int64]retry{}, now: time.Now}
+			if once {
+				return s.pass(cmd.Context())
+			}
+			for {
+				if err := s.pass(cmd.Context()); err != nil {
+					s.logf("%v", err)
+				}
+				select {
+				case <-cmd.Context().Done():
+					return nil
+				case <-time.After(reviewPoll):
+				}
+			}
+		},
+	}
+	cmd.Flags().BoolVar(&once, "once", false, "answer what waits now, then exit")
+	cmd.Flags().IntVar(&jobs, "jobs", 2, "how many reviews to run at a time")
+	cmd.Flags().StringVar(&cloneURL, "clone-url", "https://github.com/{repo}.git", "where to fetch a repository from")
+	cmd.Flags().StringVar(&cache, "cache", "", "directory for the fetched repositories (default in the user cache)")
+	addReviewerFlags(cmd, &o)
+	return cmd
+}
+
+// reviewAPI is what the server asks of Worklode.
+type reviewAPI interface {
+	ListReviews(ctx context.Context, p model.ReviewListParams) ([]model.Review, []byte, error)
+	GetReview(ctx context.Context, id int64) (model.Review, []byte, error)
+	SubmitReviewRound(ctx context.Context, id int64, in model.ReviewRoundInput) (model.Review, []byte, error)
+}
+
+type retry struct {
+	n  int
+	at time.Time
+}
+
+type reviewServer struct {
+	api      reviewAPI
+	out      io.Writer
+	cache    string
+	cloneURL string
+	jobs     int
+	review   func(context.Context, reviewer.Change) (*reviewer.Report, error)
+	now      func() time.Time
+
+	mu     sync.Mutex // guards failed, out and the cache's repositories
+	failed map[int64]retry
+}
+
+func (s *reviewServer) logf(format string, a ...any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fmt.Fprintf(s.out, "%s "+format+"\n", append([]any{s.now().Format(time.TimeOnly)}, a...)...)
+}
+
+// pass answers every review that waits now. A review that fails is logged and
+// tried again later, and does not hold up the others.
+func (s *reviewServer) pass(ctx context.Context) error {
+	list, _, err := s.api.ListReviews(ctx, model.ReviewListParams{Subject: "change", Open: true, Waiting: true})
+	if err != nil {
+		return fmt.Errorf("list the waiting reviews: %w", err)
+	}
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, s.jobs)
+	for _, r := range list {
+		s.mu.Lock()
+		wait := s.now().Before(s.failed[r.ID].at)
+		s.mu.Unlock()
+		if wait {
+			continue
+		}
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			err := s.answer(ctx, r.ID)
+			s.mu.Lock()
+			if err == nil {
+				delete(s.failed, r.ID)
+			} else {
+				f := s.failed[r.ID]
+				s.failed[r.ID] = retry{f.n + 1, s.now().Add(min(time.Minute<<min(f.n, 10), reviewRetryMax))}
+			}
+			s.mu.Unlock()
+			if err != nil {
+				s.logf("review %d: %v", r.ID, err)
+			}
+		})
+	}
+	wg.Wait()
+	return nil
+}
+
+// answer reviews one change and submits the verdict, starting over when the
+// change moved in the meantime.
+func (s *reviewServer) answer(ctx context.Context, id int64) error {
+	for range maxMoved {
+		rev, _, err := s.api.GetReview(ctx, id)
+		if err != nil {
+			return err
+		}
+		if len(rev.Pulls) == 0 || rev.ClosedAt != nil {
+			return nil
+		}
+		in, err := s.round(ctx, rev)
+		if err != nil {
+			return err
+		}
+		_, _, err = s.api.SubmitReviewRound(ctx, id, in)
+		if apiErr := (*cli.ClientError)(nil); errors.As(err, &apiErr) && apiErr.Status == 409 {
+			s.logf("review %d: the change moved, reading it again", id)
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("submit the verdict: %w", err)
+		}
+		s.logf("review %d: %s (%d findings)", id, in.Verdict, len(in.Threads))
+		return nil
+	}
+	return errors.New("the change keeps moving")
+}
+
+// loaded is one pull request ready for the agent.
+type loaded struct {
+	pull   model.ReviewPull
+	change reviewer.Change
+	repo   string // the cached repository
+}
+
+// round reviews every pull request of rev and adds the outcomes up.
+func (s *reviewServer) round(ctx context.Context, rev model.Review) (model.ReviewRoundInput, error) {
+	in := model.ReviewRoundInput{Verdict: "approved", Client: "agent"}
+	dir, err := os.MkdirTemp("", "lode-review-")
+	if err != nil {
+		return in, err
+	}
+	defer os.RemoveAll(dir)
+	var ls []loaded
+	for i, p := range rev.Pulls {
+		l, err := s.load(ctx, p, filepath.Join(dir, fmt.Sprint(i)))
+		if err != nil {
+			return in, fmt.Errorf("read %s#%d: %w", p.Repo, p.Number, err)
+		}
+		ls = append(ls, l)
+		in.Heads = append(in.Heads, p.ReviewHead)
+	}
+	var notes []string
+	for i, l := range ls {
+		for j, o := range ls {
+			if j != i {
+				l.change.Related = append(l.change.Related, reviewer.Related{Repo: o.pull.Repo, Title: o.pull.Title, Diff: o.change.Diff})
+			}
+		}
+		l.change.Earlier = ownFindings(rev, l.pull.Repo)
+		r, err := s.review(ctx, l.change)
+		if errors.Is(err, reviewer.ErrEmptyChange) {
+			notes = append(notes, fmt.Sprintf("%s#%d changes nothing to review.", l.pull.Repo, l.pull.Number))
+			continue
+		}
+		if err != nil {
+			return in, fmt.Errorf("review %s#%d: %w", l.pull.Repo, l.pull.Number, err)
+		}
+		if r.Verdict != "approved" {
+			in.Verdict = r.Verdict
+		}
+		in.Resolve = append(in.Resolve, r.Resolved...)
+		for _, n := range r.NeedsPerson {
+			if !slices.Contains(in.NeedsPerson, n) {
+				in.NeedsPerson = append(in.NeedsPerson, n)
+			}
+		}
+		notes = append(notes, r.Summary)
+		for _, f := range r.Findings {
+			t, ok := l.thread(f)
+			if !ok {
+				notes = append(notes, fmt.Sprintf("%s:%d %s", f.File, f.Line, findingBody(f)))
+				continue
+			}
+			in.Threads = append(in.Threads, t)
+		}
+	}
+	in.OverallNote = strings.Join(notes, "\n\n")
+	return in, nil
+}
+
+// ownFindings are the open change requests the reviewer itself left in repo.
+func ownFindings(rev model.Review, repo string) []reviewer.Earlier {
+	own := map[string]bool{}
+	for _, r := range rev.Rounds {
+		if r.Client == "agent" {
+			own[r.Actor] = true
+		}
+	}
+	var out []reviewer.Earlier
+	for _, t := range rev.Threads {
+		if t.Status == "open" && t.Intent == "change_request" && own[t.Author] && cmp.Or(t.Anchor.Repo, repo) == repo && len(t.Messages) > 0 {
+			out = append(out, reviewer.Earlier{ID: t.ID, File: t.Anchor.Path, Line: t.Anchor.Line, Text: t.Messages[0].Body})
+		}
+	}
+	return out
+}
+
+// load fetches a pull request's head and base branch into the cache and
+// exports the head into dir.
+func (s *reviewServer) load(ctx context.Context, p model.ReviewPull, dir string) (loaded, error) {
+	l := loaded{pull: p, repo: filepath.Join(s.cache, filepath.FromSlash(p.Repo)+".git")}
+	if !filepath.IsLocal(filepath.FromSlash(p.Repo)) {
+		return l, fmt.Errorf("%q is not a repository name", p.Repo)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return l, err
+	}
+	// One fetch at a time: two would race on the repository's lock files.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := os.Stat(filepath.Join(l.repo, "HEAD")); err != nil {
+		if err := os.MkdirAll(l.repo, 0o700); err != nil {
+			return l, err
+		}
+		if err := gitexec.Run(l.repo, "init", "-q", "--bare"); err != nil {
+			return l, err
+		}
+	}
+	base := "refs/worklode/base/" + p.BaseRef
+	fetch := gitexec.CmdContext(ctx, l.repo, "fetch", "-q", "--no-tags", "--end-of-options",
+		strings.ReplaceAll(s.cloneURL, "{repo}", p.Repo), p.HeadSHA, "+refs/heads/"+p.BaseRef+":"+base)
+	if out, err := fetch.CombinedOutput(); err != nil {
+		return l, fmt.Errorf("fetch: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	c, err := reviewer.Load(ctx, l.repo, base, p.HeadSHA, dir)
+	if err != nil {
+		return l, err
+	}
+	c.Title, c.Body = p.Title, c.Title+"\n\n"+c.Body
+	l.change = c
+	return l, nil
+}
+
+// thread anchors a finding to its line, or reports false when the file has no
+// such line, as for a fault in something the change left out.
+func (l loaded) thread(f reviewer.Finding) (model.OpenThreadInput, bool) {
+	a := model.ReviewAnchor{Repo: l.pull.Repo, Path: f.File, Side: "additions", Line: f.Line}
+	rev := l.pull.HeadSHA
+	if f.Deleted {
+		a.Side = "deletions"
+		mb, err := gitexec.Text(l.repo, "merge-base", "refs/worklode/base/"+l.pull.BaseRef, rev)
+		if err != nil {
+			return model.OpenThreadInput{}, false
+		}
+		rev = mb
+	}
+	blob, err := gitexec.Text(l.repo, "rev-parse", "--verify", "--end-of-options", rev+":"+f.File)
+	if err != nil {
+		return model.OpenThreadInput{}, false
+	}
+	text, err := gitexec.Bytes(l.repo, "cat-file", "blob", blob)
+	lines := fileLines(string(text))
+	if err != nil || f.Line < 1 || f.Line > len(lines) {
+		return model.OpenThreadInput{}, false
+	}
+	a.BlobSHA, a.AnchorText = blob, lines[f.Line-1]
+	intent := "note"
+	if f.Blocks() {
+		intent = "change_request"
+	}
+	return model.OpenThreadInput{Anchor: a, Intent: intent, Body: findingBody(f)}, true
+}
+
+func findingBody(f reviewer.Finding) string {
+	return fmt.Sprintf("**%s**\n\n%s\n\nWhat goes wrong: %s", f.Title, f.Detail, f.Failure)
+}

@@ -1,0 +1,101 @@
+package cmd
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/sunstoneinstitute/worklode/internal/reviewer"
+	"github.com/sunstoneinstitute/worklode/internal/worktree"
+)
+
+// errChangesRequested is `lode review check` finding a fault worth stopping
+// for. The findings are already printed.
+var errChangesRequested = errors.New("the reviewer asks for changes")
+
+// newReviewCheckCmd is `lode review check`: the reviewer agent over a local
+// range, with no server (WL-1839).
+func newReviewCheckCmd() *cobra.Command {
+	var base, head string
+	var o reviewer.Options
+	cmd := &cobra.Command{
+		Use:   "check [--base <commit>] [--head <commit>]",
+		Short: "Review a local change with the independent reviewer agent",
+		Long: `Review the commits between the merge base of --base and --head with the
+independent reviewer agent, and print its verdict and findings. Uncommitted
+work is not reviewed.
+
+The agent runs through Claude Code, which must be installed and signed in. It
+reads an exported copy of --head and can neither run commands nor reach your
+checkout. Exits non-zero when it asks for changes.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			root, err := worktreeRoot(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if base == "" {
+				b, err := worktree.DefaultBranch(root)
+				if err != nil {
+					return fmt.Errorf("name the branch to compare with, --base: %w", err)
+				}
+				base = "origin/" + b
+			}
+			dir, err := os.MkdirTemp("", "lode-review-")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(dir)
+			c, err := reviewer.Load(cmd.Context(), root, base, head, dir)
+			if err != nil {
+				return err
+			}
+			r, err := reviewer.Review(cmd.Context(), c, o)
+			if err != nil {
+				return err
+			}
+			if jsonOut(cmd) {
+				if err := json.NewEncoder(cmd.OutOrStdout()).Encode(r); err != nil {
+					return err
+				}
+			} else {
+				printReport(cmd.OutOrStdout(), r)
+			}
+			if r.Verdict != "approved" {
+				return errChangesRequested
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&base, "base", "", "the commit or branch the change starts from (default the remote's default branch)")
+	cmd.Flags().StringVar(&head, "head", "HEAD", "the last commit of the change")
+	addReviewerFlags(cmd, &o)
+	return cmd
+}
+
+// addReviewerFlags binds what `review check` and `review serve` share.
+func addReviewerFlags(cmd *cobra.Command, o *reviewer.Options) {
+	cmd.Flags().StringVar(&o.Model, "model", "", "the reviewer's model (default the one its benchmark used)")
+	cmd.Flags().StringVar(&o.Effort, "effort", "", "the reviewer's reasoning effort (default the one its benchmark used)")
+	cmd.Flags().DurationVar(&o.Timeout, "agent-timeout", 0, "how long one review may take (default 25m)")
+}
+
+func printReport(w io.Writer, r *reviewer.Report) {
+	fmt.Fprintf(w, "%s\n\n%s\n", r.Verdict, r.Summary)
+	for _, f := range r.Findings {
+		kind := "note"
+		if f.Blocks() {
+			kind = "blocks"
+		}
+		fmt.Fprintf(w, "\n%s:%d  %s (%s, %.0f%% sure)\n%s\nFailure: %s\n", f.File, f.Line, f.Title, kind, f.Confidence*100, f.Detail, f.Failure)
+	}
+	for _, n := range r.NeedsPerson {
+		fmt.Fprintf(w, "\nA person should decide too: %s\n", n)
+	}
+	fmt.Fprintf(w, "\n%s, $%.2f, %s\n", r.Model, r.CostUSD, (time.Duration(r.Seconds) * time.Second).String())
+}
