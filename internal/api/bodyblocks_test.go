@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -192,5 +193,93 @@ func TestShortTableRowSaves(t *testing.T) {
 	decodeInto(t, doReq(t, h, http.MethodGet, "/api/v1/tasks/WL-1?as=blocks", token, nil), &read)
 	if len(read.Blocks) != 1 || read.Blocks[0].Type != "table" {
 		t.Fatalf("blocks = %+v, want one table", read.Blocks)
+	}
+}
+
+// TestBlocksWriteRefused: blocks Markdown cannot hold are refused by place, and
+// nothing is stored (WL-1835).
+func TestBlocksWriteRefused(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	token := seedActor(t, st, "alice", "human", "Alice", true)
+	h, admin, err := api.NewServer(st, api.Config{WebOpen: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createProject(t, st, "proj")
+	task := createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "T", "priority": "medium", "kind": "chore", "body": "before\n"})
+	path := "/api/v1/tasks/" + task["id"].(string)
+	para := func(text string) model.EditorBlock {
+		return model.EditorBlock{Type: "paragraph", Content: []model.InlineContent{{Type: "text", Text: text}}}
+	}
+	tab := para("one")
+	tab.Children = []model.EditorBlock{para("two")}
+	tab.Children[0].ID = "b2"
+	rr := doReq(t, h, http.MethodPatch, path, token, map[string]any{"blocks": []model.EditorBlock{tab}})
+	var got model.BodyRefusal
+	decodeInto(t, rr, &got)
+	if r := got.Refused; rr.Code != http.StatusUnprocessableEntity || r == nil || r.Reason != "nested" || r.BlockID != "b2" ||
+		r.BlockType != "paragraph" || r.Excerpt != "two" || len(r.Path) != 2 || !strings.Contains(got.Error, r.Message) {
+		t.Fatalf("%d %s", rr.Code, rr.Body)
+	}
+	rr = doReq(t, h, http.MethodPatch, path+"?as=html", token, map[string]any{"body": "x"})
+	if rr.Code != http.StatusUnprocessableEntity {
+		t.Errorf("as=html: %d", rr.Code)
+	}
+	var stored model.Task
+	decodeInto(t, doReq(t, h, http.MethodGet, path, token, nil), &stored)
+	if stored.Body != "before\n" {
+		t.Errorf("stored %q", stored.Body)
+	}
+
+	counted := func(line string) {
+		t.Helper()
+		if metrics := doReq(t, admin, http.MethodGet, "/metrics", "", nil).Body.String(); !strings.Contains(metrics, line+"\n") {
+			t.Errorf("metrics lack %s", line)
+		}
+	}
+	counted(`worklode_body_editor_saves_total{kind="task",outcome="nested"} 1`)
+	counted(`worklode_body_editor_saves_total{kind="task",outcome="stored"} 0`)
+
+	// A stored write answers with the blocks it stored.
+	rr = doReq(t, h, http.MethodPatch, path+"?as=blocks", token, map[string]any{"blocks": []model.EditorBlock{para("a*b*")}})
+	var saved model.SavedTask
+	decodeInto(t, rr, &saved)
+	if rr.Code != http.StatusOK || saved.Body != "a\\*b\\*\n" || saved.BodySHA256 != sha(string(saved.Body)) ||
+		len(saved.Blocks) != 1 || len(saved.Blocks[0].Content) == 0 {
+		t.Errorf("%d %s", rr.Code, rr.Body)
+	}
+	counted(`worklode_body_editor_saves_total{kind="task",outcome="stored"} 1`)
+}
+
+// TestEditorChecks: the editor's report is counted under bounded labels.
+func TestEditorChecks(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	token := seedActor(t, st, "alice", "human", "Alice", true)
+	h, admin, err := api.NewServer(st, api.Config{WebOpen: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for body, want := range map[string]int{
+		`{"kind":"doc","result":"same"}`:                               http.StatusNoContent,
+		`{"kind":"task","result":"different","block_type":"quote"}`:    http.StatusNoContent,
+		`{"kind":"task","result":"different"}`:                         http.StatusUnprocessableEntity,
+		`{"kind":"task","result":"different","block_type":"the text"}`: http.StatusUnprocessableEntity,
+		`{"kind":"idea","result":"same"}`:                              http.StatusUnprocessableEntity,
+		`{"kind":"doc","result":"nearly"}`:                             http.StatusUnprocessableEntity,
+	} {
+		if rr := doReq(t, h, http.MethodPost, "/api/v1/editor-checks", token, json.RawMessage(body)); rr.Code != want {
+			t.Errorf("%s: %d %s, want %d", body, rr.Code, rr.Body, want)
+		}
+	}
+	metrics := doReq(t, admin, http.MethodGet, "/metrics", "", nil).Body.String()
+	for _, line := range []string{
+		`worklode_body_editor_checks_total{block_type="quote",kind="task",result="different"} 1`,
+		`worklode_body_editor_checks_total{block_type="",kind="doc",result="same"} 1`,
+	} {
+		if !strings.Contains(metrics, line+"\n") {
+			t.Errorf("metrics lack %s", line)
+		}
 	}
 }

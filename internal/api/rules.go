@@ -67,13 +67,23 @@ func (s *server) editRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var p model.BodyParams
+	if err := readQuery(r, &p); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wantBlocks, ok := asBlocks(w, p)
+	if !ok {
+		return
+	}
 	var req model.EditRuleInput
 	if err := readJSON(w, r, &req); err != nil {
 		writeBodyErr(w, err)
 		return
 	}
-	if req.Blocks != nil {
-		if req.Body, ok = blocksMarkdown(w, req.Body != "", req.Blocks); !ok {
+	fromBlocks := req.Blocks != nil
+	if fromBlocks {
+		if req.Body, ok = s.blocksMarkdown(w, "rule", req.Body != "", req.Blocks); !ok {
 			return
 		}
 		req.Blocks = nil
@@ -83,7 +93,15 @@ func (s *server) editRule(w http.ResponseWriter, r *http.Request) {
 		s.mapSaveErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, c)
+	if fromBlocks {
+		s.countEditorSave("rule", "stored")
+	}
+	saved := model.SavedRule{Rule: *c}
+	if saved.BlocksBody, err = savedBlocks("rule", wantBlocks, c.Body); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
 }
 
 // patchRule handles PATCH /api/v1/rules/{id}: owner, tags and kind (S15). The
@@ -374,7 +392,8 @@ var ruleRouteDocs = map[string]routeDoc{
 	"PUT /api/v1/rules/{id}": {
 		summary:   "Write a rule's heading and body, as Markdown or as editor blocks, as its next draft version",
 		request:   model.EditRuleInput{},
-		responses: map[int]any{http.StatusOK: model.Rule{}, http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusConflict: bodySaveConflict},
+		responses: map[int]any{http.StatusOK: model.SavedRule{}, http.StatusUnprocessableEntity: model.BodyRefusal{}, http.StatusConflict: bodySaveConflict},
+		params:    model.BodyParams{},
 	},
 	"PATCH /api/v1/rules/{id}": {
 		summary:   "Edit a rule's owner, tags and kind",

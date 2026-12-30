@@ -116,6 +116,17 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 			strings.Join(refRenameKinds, ", ") + ") and outcome (" + strings.Join(refRenameOutcomes, ", ") +
 			"). Dry runs are not counted.",
 	}, []string{"kind", "outcome"})
+	s.editorSaves = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_body_editor_saves_total",
+		Help: "Body writes sent as editor blocks (WL-REQ-1867), by kind (" + strings.Join(editorKinds, ", ") +
+			") and outcome (" + strings.Join(editorSaveOutcomes, ", ") +
+			"). Every outcome but stored is a refusal: nothing was written. A save refused because the body moved or its lock ended is in worklode_body_save_conflicts_total.",
+	}, []string{"kind", "outcome"})
+	s.editorChecks = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_body_editor_checks_total",
+		Help: "The editor's comparisons of a stored body with what it shows, by kind (" + strings.Join(editorKinds, ", ") +
+			"), result (same, different) and the type of the first block that differs, empty for same. Any different is text changed by a save.",
+	}, []string{"kind", "result", "block_type"})
 	s.authzDecisions = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_authz_decisions_total",
 		Help: "Authorization decisions, by permission and outcome (allow, deny). A deny rate above zero on a permission nobody should be attempting is the signal worth alerting on.",
@@ -411,7 +422,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// built here rather than in NewServer: this is where the registerer is.
 	s.mdcache = mdrender.NewCache(reg)
 	reg.MustRegister(s.requests, s.durations, s.syncRuns, s.syncDuration, s.syncItems, s.assignments,
-		s.cockpitProjections, s.cockpitRootCauseCalls, s.navigations, s.homeRenders, s.spaRequests, s.inboxRenders, s.formSubmissions, s.progressWrites, s.progressFragmentRenders, s.taskTokens, s.authzDecisions, s.apiSessionRequests, s.refsDerived, s.refsNormalized, s.refRenames,
+		s.cockpitProjections, s.cockpitRootCauseCalls, s.navigations, s.homeRenders, s.spaRequests, s.inboxRenders, s.formSubmissions, s.progressWrites, s.progressFragmentRenders, s.taskTokens, s.authzDecisions, s.apiSessionRequests, s.refsDerived, s.refsNormalized, s.refRenames, s.editorSaves, s.editorChecks,
 		s.approvalDecisions, s.approvalActs, s.approvalRequirements, s.approvalFlowApplies,
 		s.crewChanges,
 		s.milestoneChanges,
@@ -456,6 +467,12 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		for _, outcome := range []string{"allow", "deny"} {
 			s.authzDecisions.WithLabelValues(string(perm), outcome)
 		}
+	}
+	for _, kind := range editorKinds {
+		for _, outcome := range editorSaveOutcomes {
+			s.editorSaves.WithLabelValues(kind, outcome)
+		}
+		s.editorChecks.WithLabelValues(kind, "same", "")
 	}
 	for _, outcome := range apiSessionRequestOutcomes {
 		s.apiSessionRequests.WithLabelValues(outcome)

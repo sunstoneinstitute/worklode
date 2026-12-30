@@ -1161,7 +1161,9 @@ export interface paths {
         /** Replace a document's body, as Markdown or (not on a spec) as editor blocks */
         put: {
             parameters: {
-                query?: never;
+                query?: {
+                    as?: string;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -1180,7 +1182,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Doc"];
+                        "application/json": components["schemas"]["SavedDoc"];
                     };
                 };
                 /** @description Conflict */
@@ -1198,7 +1200,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
+                        "application/json": components["schemas"]["BodyRefusal"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -2476,6 +2478,62 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/editor-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report whether the body a save stored shows what the editor shows; only counted */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["EditorCheckInput"];
+                };
+            };
+            responses: {
+                /** @description No Content */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -6443,7 +6501,9 @@ export interface paths {
         /** Write a rule's heading and body, as Markdown or as editor blocks, as its next draft version */
         put: {
             parameters: {
-                query?: never;
+                query?: {
+                    as?: string;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -6462,7 +6522,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Rule"];
+                        "application/json": components["schemas"]["SavedRule"];
                     };
                 };
                 /** @description Conflict */
@@ -6480,7 +6540,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
+                        "application/json": components["schemas"]["BodyRefusal"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -7474,7 +7534,9 @@ export interface paths {
         /** Update a task's fields; due is YYYY-MM-DD, and "" clears it; the body is Markdown or editor blocks */
         patch: {
             parameters: {
-                query?: never;
+                query?: {
+                    as?: string;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -7493,7 +7555,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Task"];
+                        "application/json": components["schemas"]["SavedTask"];
                     };
                 };
                 /** @description Forbidden */
@@ -7520,7 +7582,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
+                        "application/json": components["schemas"]["BodyRefusal"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -10008,6 +10070,14 @@ export interface components {
             size?: number;
             url?: string;
         };
+        BlockRefusal: {
+            block_id?: string;
+            block_type?: string;
+            excerpt?: string;
+            message?: string;
+            path?: number[] | null;
+            reason?: string;
+        };
         BlockerForest: {
             trees?: components["schemas"]["BlockerTree"][] | null;
         };
@@ -10040,6 +10110,10 @@ export interface components {
             kind?: string;
             session?: string;
             subject_id?: string;
+        };
+        BodyRefusal: {
+            error?: string;
+            refused?: components["schemas"]["BlockRefusal"];
         };
         Brief: {
             blobs?: components["schemas"]["TaskBlob"][] | null;
@@ -10760,6 +10834,11 @@ export interface components {
             props?: unknown;
             range?: components["schemas"]["ByteRange"];
             type?: string;
+        };
+        EditorCheckInput: {
+            block_type?: string;
+            kind?: string;
+            result?: string;
         };
         EndAgentSessionInput: {
             agent?: string;
@@ -11861,6 +11940,97 @@ export interface components {
             created_at?: string;
             heading?: string;
             version?: number;
+        };
+        SavedDoc: {
+            blocks?: components["schemas"]["EditorBlock"][];
+            body?: string;
+            body_sha256?: string;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            former_adr?: number;
+            generated_by_task?: string;
+            /** Format: int64 */
+            id?: number;
+            issued?: string;
+            kind?: string;
+            number?: number;
+            owner?: string;
+            project?: string;
+            project_key?: string;
+            ref?: string;
+            reviewers?: string[];
+            reviewers_awaiting?: string[];
+            slug?: string;
+            status?: string;
+            title?: string;
+            tombstone?: components["schemas"]["Tombstone"];
+            /** Format: date-time */
+            updated_at?: string;
+            version?: number;
+            warnings?: string[];
+        };
+        SavedRule: {
+            arranged_in?: components["schemas"]["RuleArrangement"][] | null;
+            blocks?: components["schemas"]["EditorBlock"][];
+            body?: string;
+            body_sha256?: string;
+            change?: string;
+            concept_iri?: string;
+            covered_by?: components["schemas"]["RulePlan"][] | null;
+            /** Format: date-time */
+            created_at?: string;
+            edges?: components["schemas"]["RuleEdge"][] | null;
+            governed_tasks?: components["schemas"]["RuleTask"][] | null;
+            heading?: string;
+            /** Format: int64 */
+            id?: number;
+            kind?: string;
+            /** Format: int64 */
+            number?: number;
+            owner?: string;
+            project?: string;
+            project_key?: string;
+            ref?: string;
+            status?: string;
+            tags?: string[] | null;
+            /** Format: date-time */
+            updated_at?: string;
+            version?: number;
+        };
+        SavedTask: {
+            about_anchor?: string;
+            /** Format: int64 */
+            about_doc?: number;
+            assignee?: string;
+            blocks?: components["schemas"]["EditorBlock"][];
+            body?: string;
+            body_sha256?: string;
+            branch?: string;
+            closed?: boolean;
+            concern?: string;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            due?: string;
+            human_only?: boolean;
+            id?: string;
+            /** Format: int64 */
+            informed_by?: number;
+            kind?: string;
+            milestone?: string;
+            needs_decomposition?: boolean;
+            /** Format: int64 */
+            plan_doc?: number;
+            priority?: string;
+            project?: string;
+            secrets?: string[] | null;
+            skills?: string[] | null;
+            state?: string;
+            title?: string;
+            tombstone?: components["schemas"]["Tombstone"];
+            /** Format: date-time */
+            updated_at?: string;
         };
         SearchHit: {
             anchor?: string;
