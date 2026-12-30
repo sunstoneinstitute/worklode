@@ -318,6 +318,52 @@ func TestProgressMergeRefusedByGitHub(t *testing.T) {
 	}
 }
 
+// TestProgressMergeAsksTheReviewGate: under an enforced review gate the button
+// merges an approved change alone, at the approved head (WL-REQ-1777).
+func TestProgressMergeAsksTheReviewGate(t *testing.T) {
+	f := &fakeMergeGitHub{}
+	s, task := newMergeServer(t, f.start(t), false)
+	if err := s.st.CreateActor(t.Context(), "kim", "human", "Kim", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.st.AddRepo(t.Context(), "p", mergeRepo); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.st.SetProjectSettings(t.Context(), "p", map[string]json.RawMessage{"review_gate": json.RawMessage(`"enforce"`)}); err != nil {
+		t.Fatal(err)
+	}
+	rr := mergePost(t, s, task)
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "not approved") {
+		t.Fatalf("unapproved: %d %s, want 409", rr.Code, rr.Body.String())
+	}
+	if len(f.calls) > 0 || len(mergeEvents(t, s)) > 0 {
+		t.Errorf("unapproved: calls = %v, events = %v, want none", f.calls, mergeEvents(t, s))
+	}
+
+	heads := []model.ReviewHead{{Repo: mergeRepo, Number: 7, HeadSHA: "abc123", BaseRef: "main"}}
+	if err := s.recordEvent(t.Context(), "cli", "review", nil, func(tx *sql.Tx, eventID int64) error {
+		if _, err := tx.Exec(`UPDATE tasks SET created_by = 'kim' WHERE id = $1`, task); err != nil {
+			return err
+		}
+		if _, _, err := store.UpsertPR(tx, store.PullRequest{Repo: mergeRepo, Number: 7, State: "open", HeadRef: task + "-x",
+			HeadSHA: "abc123", BaseRef: "main", UpdatedAt: s.st.Now()}, ""); err != nil {
+			return err
+		}
+		r, err := store.OpenReview(tx, s.st.Now(), model.OpenReviewInput{Task: task, BaseRef: strings.Repeat("a", 40), AllowReady: true}, "kim", eventID)
+		if err != nil {
+			return err
+		}
+		_, err = store.SubmitReviewerRound(tx, s.st.Now(), r.ID, model.ReviewRoundInput{Verdict: "approved", Client: "web", Heads: heads},
+			store.Reviewer{Actor: "kim", Person: true}, eventID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rr := mergePost(t, s, task); rr.Code != http.StatusOK || !strings.Contains(f.mergeBody, `"sha":"abc123"`) {
+		t.Errorf("approved: %d %s with merge body %s, want the merge pinned to the approved head", rr.Code, rr.Body.String(), f.mergeBody)
+	}
+}
+
 // TestProgressMergeWithoutApp: nothing to act with, and nothing is recorded.
 func TestProgressMergeWithoutApp(t *testing.T) {
 	s, task := newMergeServer(t, nil, true)

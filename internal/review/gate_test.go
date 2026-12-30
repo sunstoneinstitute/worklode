@@ -115,6 +115,37 @@ func TestGate(t *testing.T) {
 	}
 }
 
+func TestStatus(t *testing.T) {
+	for _, tc := range []struct {
+		mode, state string
+		draft       bool
+		want, says  string
+	}{
+		{GateEnforce, "approved", false, "success", "sum"},
+		{GateEnforce, "approved", true, "pending", "Draft. sum"},
+		{GateEnforce, "rejected", false, "failure", "sum"},
+		{GateEnforce, "rejected", true, "failure", "sum"},
+		{GateEnforce, "missing", false, "pending", "sum"},
+		{GateEnforce, "outdated", false, "pending", "sum"},
+		{GateEnforce, "needs_person", false, "pending", "sum"},
+		{GateAdvisory, "rejected", true, "success", "Advisory: sum"},
+		{GateAdvisory, "missing", false, "success", "Advisory: sum"},
+	} {
+		state, says := Status(tc.mode, model.ReviewGate{State: tc.state, Summary: "sum"}, tc.draft)
+		if state != tc.want || says != tc.says {
+			t.Errorf("Status(%s, %s, draft %v) = %s %q, want %s %q", tc.mode, tc.state, tc.draft, state, says, tc.want, tc.says)
+		}
+	}
+	order := []string{"success", "pending", "failure"}
+	for i, a := range order {
+		for j, b := range order {
+			if WorseStatus(a, b) != (i > j) {
+				t.Errorf("WorseStatus(%s, %s) = %v", a, b, i <= j)
+			}
+		}
+	}
+}
+
 func TestVoted(t *testing.T) {
 	h := head("o/a", 1, "a1", "main")
 	c := Change{Pulls: []model.ReviewHead{h}, Agents: []string{"bot"}, Verdicts: []Verdict{
