@@ -1,0 +1,4 @@
+BEGIN;
+ALTER TABLE tasks DROP COLUMN workflow;
+ALTER TABLE projects DROP COLUMN workflows;
+COMMIT;
