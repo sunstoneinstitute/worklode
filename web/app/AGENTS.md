@@ -216,6 +216,7 @@ A write marks everything read so far as old (`markStale` in
 `src/api/query-client.ts`), so any page reads its data again when it next shows.
 `useMutation` does this by itself; a write sent any other way calls `markStale`.
 A write that changes the page it is on also invalidates that page's own query.
+
 Show a missing fact as missing. A panel with no data is left out or says so in
 one line ("None."), and a page never makes up a count, a state or a record that
 the server did not send.
