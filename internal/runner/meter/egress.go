@@ -2,6 +2,7 @@ package meter
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -13,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -97,7 +99,21 @@ func (m *Meter) isProvider(host string) bool {
 	return host == domain || strings.HasSuffix(host, "."+domain)
 }
 
-// connect is a tunnel to an allowed host.
+// unrecognizedName is how TLS says that a server does not know the name it was
+// asked for. The agent's program shows it, which is better than a tunnel that
+// ends without a word.
+const unrecognizedName = "\x15\x03\x01\x00\x02\x02\x70"
+
+// connect is a tunnel to an allowed host. The TLS hello in it has to name the
+// same host: one address of a content delivery network serves many sites, and
+// the name in the hello picks one of them.
+//
+// Three ways to such a neighbour stay open, because the meter cannot see them.
+// The Host header travels inside TLS, and some networks do not compare it with
+// the hello. An encrypted hello can hold another name than the outer one, which
+// is the one that is checked; nobody but the network can tell it from the decoy
+// that browsers send. And the far end can ask for a second hello, which the
+// meter does not read.
 func (m *Meter) connect(w http.ResponseWriter, r *http.Request, a *account) {
 	no := func(status int, why string) {
 		m.log.Warn("the meter refused a tunnel", "agent", a.agent, "host", clip(r.Host), "why", why)
@@ -138,11 +154,35 @@ func (m *Meter) connect(w http.ResponseWriter, r *http.Request, a *account) {
 		return
 	}
 	defer a.dropTunnel(in)
-	_ = in.SetDeadline(time.Time{})
+	_ = in.SetDeadline(time.Now().Add(m.helloWait))
 	if _, err := io.WriteString(in, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
-	m.relay(in, buffered.Reader, out)
+	hello, err := checkHello(buffered.Reader, host)
+	if err != nil {
+		if errors.As(err, new(refused)) {
+			m.log.Warn("the meter refused a tunnel", "agent", a.agent, "host", host, "why", err)
+			_, _ = io.WriteString(in, unrecognizedName)
+		}
+		return
+	}
+	m.relay(in, io.MultiReader(bytes.NewReader(hello), buffered.Reader), out)
+}
+
+// checkHello reads the hello of a tunnel to host, and returns its bytes for the
+// far end. When it returns an error, the far end must not get anything.
+func checkHello(from io.Reader, host string) ([]byte, error) {
+	raw, name, err := readHello(from)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return nil, refuse("a tunnel in which no whole TLS hello comes in time")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if named, err := hostName(name); err != nil || named != host {
+		return nil, refuse("a TLS hello for %q in a tunnel to %s", clip(name), host)
+	}
+	return raw, nil
 }
 
 // relay copies both ways until both sides are done, or nothing has moved for a
