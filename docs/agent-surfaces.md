@@ -26,6 +26,7 @@ and the rules for adding and retiring skills.
 | Agent host scripts | `.github/agent-host/supervisor.sh`, `.github/agent-host/poke.sh` | the unattended sessions on hel01 | no |
 | Prompt of an unattended run | `internal/runner/prompt/agent.tmpl` | the agents of an unattended run, in their sandboxes | no |
 | Sandbox entry point | `docker/worker/worker.sh`, `docker/worker/standin.py` | the same agents, and the stand-in for them in tests | no |
+| Worker image | `.worklode/Dockerfile`, `docker/worker/lode-hook.sh` | the same agents: their tools and their lifecycle hooks | no |
 
 Three of these need care beyond ordinary editing.
 
@@ -146,6 +147,14 @@ before the agent starts, and reads their output:
 `standin.py` also runs `lode task brief <id> --json`. No test reads the scripts
 as text. `TestSandboxWorksATask` in `e2e/` runs them with the real `lode`, so
 `make test-e2e` fails when one of these commands changes.
+
+`.worklode/Dockerfile` runs `lode install --agent all --no-statusline`
+(WL-REQ-27) and takes Claude Code's hooks from `.claude/settings.local.json` and
+the other agents' from the home directory. The build fails when Claude Code's
+are not there. `TestSandboxHooks` in `e2e/` runs the image's own Claude Code
+against a scripted provider. It needs a docker daemon and `TEST_AGENT_IMAGE`,
+the name that `scripts/worker-image.sh` prints, so run it after a change to the
+hooks or to the version of Claude Code.
 
 **The onboarding skill lives in another repository.** It walks a repo through
 `lode login`, `lode project`, `.worklode/config.toml` and `lode install`, so it

@@ -49,6 +49,8 @@ echo "worker: $WORKLODE_PURPOSE $task on $branch, $(date -u +%FT%TZ)"
 
 export HOME=$scratch/home TMPDIR=$scratch/tmp CLAUDE_CODE_TMPDIR=$scratch/tmp
 mkdir -p "$HOME" "$TMPDIR"
+# The hooks of agents that look for them at home, installed at image build.
+[ ! -d "$here/home" ] || cp -R "$here/home/." "$HOME/"
 
 # The sandbox has no network. This forwards a port on 127.0.0.1 to the meter's
 # socket, which is the only way out: requests to the port itself are for the
@@ -78,6 +80,9 @@ export NODE_USE_ENV_PROXY=1 CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL
 [ -z "${ANTHROPIC_MODEL:-}" ] || export ANTHROPIC_DEFAULT_HAIKU_MODEL=$ANTHROPIC_MODEL
 # A test suite outlasts the two minutes a command gets by default.
 export BASH_DEFAULT_TIMEOUT_MS=900000 BASH_MAX_TIMEOUT_MS=3600000
+# The hook that reports the end of a session gets 1.5 seconds by default, less
+# than lode-hook gives the server to answer.
+export CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=5000
 
 # An image may carry services the project's tests need.
 if command -v worklode-services >/dev/null; then
@@ -101,10 +106,9 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 git checkout --quiet --detach
 # The git hooks stamp and check commit messages. Without them the first news of
-# a missing trailer would be a failed check. The agent's own hooks stay out: the
-# runner's heartbeat keeps the lease, and its launches are the record of who
-# worked. Files of the project that this brings up to date are not the agent's
-# work.
+# a missing trailer would be a failed check. The agent's own hooks are in the
+# image already (WL-REQ-1558). Files of the project that this brings up to date
+# are not the agent's work.
 lode install --no-agent --no-statusline || echo "worker: the git hooks are not installed"
 git reset --quiet --hard
 git clean --quiet --force -d

@@ -12,12 +12,12 @@ fail() {
 }
 
 repo=$tmp/repo
-mkdir -p "$repo"/{scripts,cmd,docker/worker,internal,web/app,docs} "$tmp/bin"
+mkdir -p "$repo"/{.worklode,scripts,cmd,docker/worker,internal,web/app,docs} "$tmp/bin"
 cp "$here/worker-image.sh" "$repo/scripts/"
 cd "$repo"
 git init --quiet
 echo '*.out' >.gitignore
-for f in go.mod go.sum web/app/package.json .dockerignore docker/worker/Dockerfile cmd/a.go "internal/with space.go" docs/a.md; do
+for f in go.mod go.sum web/app/package.json .dockerignore .worklode/Dockerfile .worklode/config.toml scripts/tailwind.sha256 docker/worker/worker.sh cmd/a.go "internal/with space.go" docs/a.md; do
   echo "$f" >"$f"
 done
 
@@ -46,6 +46,7 @@ first=$(image --print)
 [ ! -e "$tmp/builds" ] || fail "--print built something"
 
 echo changed >docs/a.md
+echo changed >.worklode/config.toml
 echo built >cmd/a.out
 [ "$(image --print)" = "$first" ] || fail "a file that is no input changed the name"
 git add . && [ "$(image --print)" = "$first" ] || fail "staging changed the name"
@@ -53,15 +54,21 @@ git add . && [ "$(image --print)" = "$first" ] || fail "staging changed the name
 [ "$(image -- --network host)" = "$first" ] || fail "the options changed the name"
 [ "$(image)" = "$first" ] || fail "the second call gave another name"
 [ "$(wc -l <"$tmp/builds")" = 1 ] || fail "built more than once: $(cat "$tmp/builds")"
-grep -q -- "--target worker .*--network host" "$tmp/builds" || fail "called: $(cat "$tmp/builds")"
+grep -q -- "--file .worklode/Dockerfile --target worker .*--network host" "$tmp/builds" || fail "called: $(cat "$tmp/builds")"
 grep -qx "internal/with space.go" "$tmp/context" || fail "a file is missing: $(cat "$tmp/context")"
-! grep -q "docs\|a.out" "$tmp/context" || fail "a file is not in the name: $(cat "$tmp/context")"
+! grep -q "docs\|a.out\|config.toml" "$tmp/context" || fail "a file is not in the name: $(cat "$tmp/context")"
 
 standin=$(image --target standin)
 [ "$standin" = "${first/worker/standin}" ] || fail "odd name: $standin"
 echo changed >"internal/with space.go"
 second=$(image --print)
 [ "$second" != "$first" ] || fail "a change to an input kept the name"
+for f in .worklode/Dockerfile docker/worker/worker.sh go.mod scripts/tailwind.sha256; do
+  echo changed >"$f"
+  third=$(image --print)
+  [ "$third" != "$second" ] || fail "a change to $f kept the name"
+  second=$third
+done
 rm cmd/a.go
 [ "$(image --print)" != "$second" ] || fail "removing an input kept the name"
 ! image --target other 2>/dev/null || fail "an unknown target was accepted"
