@@ -8,8 +8,8 @@
         "properties": {
           "finding": {"type": "integer"},
           "why": {"type": "string"},
-          "real": {"type": "number"},
-          "fix": {"type": "number"}
+          "real": {"type": "number", "minimum": 0, "maximum": 1},
+          "fix": {"type": "number", "minimum": 0, "maximum": 1}
         },
         "required": ["finding", "why", "real", "fix"]
       }

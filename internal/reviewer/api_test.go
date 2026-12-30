@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -44,14 +45,22 @@ func runScript(t *testing.T, chatFormat bool, turns ...string) (answer, []string
 	old := apiRetryWait
 	apiRetryWait = func(int) time.Duration { return 0 }
 	t.Cleanup(func() { apiRetryWait = old })
+	var mu sync.Mutex
 	var sent []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
 		sent = append(sent, string(body))
 		if r.Header.Get("Authorization") != "Bearer k" {
 			t.Errorf("signed in as %q", r.Header.Get("Authorization"))
 		}
 		turn := turns[min(len(sent), len(turns))-1]
+		if turn == "cut" {
+			w.Header().Set("Content-Length", "100")
+			io.WriteString(w, "{")
+			return
+		}
 		if status, msg, ok := strings.Cut(turn, "!"); ok && len(status) == 3 {
 			w.Header().Set("Retry-After", "0")
 			var n int
@@ -72,6 +81,9 @@ func runScript(t *testing.T, chatFormat bool, turns ...string) (answer, []string
 		t.Fatal(err)
 	}
 	ans, err := runAPI(t.Context(), m, Options{Model: "m", Effort: "high"}, dir, "SYSTEM", "PROMPT", schema)
+	srv.Close()
+	mu.Lock()
+	defer mu.Unlock()
 	return ans, sent, err
 }
 
@@ -122,7 +134,8 @@ func TestAPIAgentFails(t *testing.T) {
 	}{
 		{"refused", []string{"401!no key"}, 1, "status 401: no key"},
 		{"down for good", []string{"503!down"}, maxAPITries, "status 503"},
-		{"out of credit", []string{"429!insufficient_quota"}, maxAPITries, "status 429"},
+		{"out of credit", []string{"429!insufficient_quota"}, 1, "status 429"},
+		{"always cut off on the way", []string{"cut"}, maxAPITries, "cut off"},
 		{"never answers", []string{say(false, "", "")}, maxBadAnswers, "no usable answer"},
 		{"answers badly", []string{say(false, answerTool, `{"summary":"S","findings":null,"needs_person":[]}`)}, maxBadAnswers, "no usable answer"},
 		{"reads for ever", []string{say(false, "read_file", `{"path":"a.go"}`)}, maxTurns, "no usable answer"},
@@ -130,6 +143,9 @@ func TestAPIAgentFails(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ans, sent, err := runScript(t, false, tc.turns...)
+			if lost := tc.turns[0] == "cut"; lost != (ans.cost > 0) && !strings.HasPrefix(tc.turns[0], "{") {
+				t.Errorf("cost = %v", ans.cost)
+			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) || ans.output != nil {
 				t.Errorf("answer = %s, %v, want an error with %q", ans.output, err, tc.want)
 			}
@@ -156,6 +172,14 @@ func TestAPIAgentStops(t *testing.T) {
 	}
 }
 
+func TestRetryAfter(t *testing.T) {
+	for v, want := range map[string]time.Duration{"": 0, "soon": 0, "-5": 0, "300": 5 * time.Minute, time.Now().Add(time.Hour).UTC().Format(http.TimeFormat): time.Hour} {
+		if got := retryAfter(http.Header{"Retry-After": {v}}); (got - want).Abs() > 2*time.Second {
+			t.Errorf("Retry-After %q = %v, want %v", v, got, want)
+		}
+	}
+}
+
 func TestAPICost(t *testing.T) {
 	m := apiModel{input: 2, cached: 1, cacheWrite: 4, output: 10, longFrom: 100, longInput: 2, longOutput: 1.5}
 	short, long := m.cost(usage{input: 100, output: 10}), m.cost(usage{input: 200, cached: 100, output: 10})
@@ -173,7 +197,7 @@ func TestSchemaCheck(t *testing.T) {
 			return
 		}
 		for k, v := range m {
-			if !slices.Contains([]string{"type", "properties", "items", "required", "enum", "description"}, k) {
+			if !slices.Contains([]string{"type", "properties", "items", "required", "enum", "minimum", "maximum", "description"}, k) {
 				t.Errorf("%s: schemaNode does not check %q", at, k)
 			}
 			switch k {
@@ -200,10 +224,12 @@ func TestSchemaCheck(t *testing.T) {
 	finding := `{"file":"a","line":1,"title":"t","detail":"d","failure":"f","severity":"%s","confidence":0.5}`
 	for raw, want := range map[string]string{
 		goodAnswer: "",
-		`{"summary":"S","needs_person":[],"findings":[` + fmt.Sprintf(finding, "blocker") + `]}`: "",
-		`{"summary":"S","needs_person":[],"findings":[` + fmt.Sprintf(finding, "major") + `]}`:   ".findings[0].severity must be one of",
-		`{"summary":"S","needs_person":[],"findings":[{}]}`:                                      ".findings[0].file is missing",
-		`{"summary":"S","needs_person":[],"findings":"none"}`:                                    ".findings must be of type array",
+		`{"summary":"S","needs_person":[],"findings":[` + fmt.Sprintf(finding, "blocker") + `]}`:                                  "",
+		`{"summary":"S","needs_person":[],"findings":[` + fmt.Sprintf(finding, "major") + `]}`:                                    ".findings[0].severity must be one of",
+		`{"summary":"S","needs_person":[],"findings":[],"Findings":[]}`:                                                           ".Findings is not a field",
+		`{"summary":"S","needs_person":[],"findings":[` + strings.Replace(fmt.Sprintf(finding, "blocker"), "0.5", "50", 1) + `]}`: ".findings[0].confidence must be from 0 to 1",
+		`{"summary":"S","needs_person":[],"findings":[{}]}`:                                                                       ".findings[0].file is missing",
+		`{"summary":"S","needs_person":[],"findings":"none"}`:                                                                     ".findings must be of type array",
 		`[]`: "it must be of type object",
 	} {
 		if err := n.check("", []byte(raw)); (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {

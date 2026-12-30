@@ -105,13 +105,15 @@ func TestReviewVerdict(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a finding without a weight", func(t *testing.T) {
-		t.Parallel()
-		bin, _ := fakeAgent(t, found("a", "b"), 0.1)
-		if r, err := Review(t.Context(), Change{Diff: "diff --git a/a.go b/a.go\n", Tree: t.TempDir()}, Options{Bin: bin}); err == nil {
-			t.Errorf("verdict %q, want an error", r.Verdict)
-		}
-	})
+	for name, weights := range map[string][]float64{"a finding without a weight": {0.1}, "a weight in percent": {0.1, 40}, "a weight below zero": {-1, 0.1}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bin, _ := fakeAgent(t, found("a", "b"), weights...)
+			if r, err := Review(t.Context(), Change{Diff: "diff --git a/a.go b/a.go\n", Tree: t.TempDir()}, Options{Bin: bin}); err == nil {
+				t.Errorf("verdict %q, want an error", r.Verdict)
+			}
+		})
+	}
 }
 
 // TestWeighInput: the weigher reads the diff of the files the findings name,
