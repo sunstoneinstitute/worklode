@@ -19,10 +19,44 @@ type CrewMember struct {
 // ParticipantListResponse is the response body of GET
 // /api/v1/projects/{id}/participants. An empty roster is an empty list, not
 // null. LeadHandoff is the project's pending lead-handoff ceremony, absent
-// when none is open: the ceremony is roster state.
+// when none is open: the ceremony is roster state. Invitations are everyone
+// invited to the project, those who have not joined yet first.
 type ParticipantListResponse struct {
-	Participants []CrewMember `json:"participants"`
-	LeadHandoff  *LeadHandoff `json:"lead_handoff,omitempty"`
+	Participants []CrewMember     `json:"participants"`
+	LeadHandoff  *LeadHandoff     `json:"lead_handoff,omitempty"`
+	Invitations  []CrewInvitation `json:"invitations"`
+}
+
+// CrewInvitation is one person invited to a project's Crew before they can
+// sign in (WL-REQ-1605). LinkedActor is empty until somebody links the
+// invitation to an identity; then the person is a Crew member and the
+// invitation stays as history. An invited person owns no work and decides
+// nothing.
+type CrewInvitation struct {
+	ID          int64      `json:"id"`
+	DisplayName string     `json:"display_name"`
+	Email       string     `json:"email,omitempty"`
+	Role        string     `json:"role"`
+	InvitedAt   time.Time  `json:"invited_at"`
+	InvitedBy   string     `json:"invited_by,omitempty"`
+	LinkedActor string     `json:"linked_actor,omitempty"`
+	LinkedAt    *time.Time `json:"linked_at,omitempty"`
+}
+
+// InviteCrewInput is the request body of POST
+// /api/v1/projects/{id}/invitations. DisplayName is required; an empty Role
+// means "member", as when adding a member.
+type InviteCrewInput struct {
+	DisplayName string `json:"display_name"`
+	Email       string `json:"email"`
+	Role        string `json:"role"`
+}
+
+// LinkInvitationInput is the request body of POST
+// /api/v1/projects/{id}/invitations/{inv}/link: the actor the invited person
+// signs in as.
+type LinkInvitationInput struct {
+	Actor string `json:"actor"`
 }
 
 // LeadHandoff is the wire form of one lead-handoff ceremony (WL-REQ-1605).
@@ -70,6 +104,29 @@ type AddCrewMemberInput struct {
 	Role   string `json:"role"`
 	Lead   bool   `json:"lead"`
 	Deputy bool   `json:"deputy"`
+}
+
+// ContributorListResponse is the response body of GET
+// /api/v1/projects/{id}/contributors, most tasks first. Never null.
+type ContributorListResponse struct {
+	Contributors []Contributor `json:"contributors"`
+}
+
+// CrewHistoryEntry is one change to a project's Crew, told in a sentence
+// (WL-REQ-1605): "Ada added Bob (reporter)". Event is the recorded event the
+// sentence comes from. By is who did it, and is empty when nobody signed in
+// did.
+type CrewHistoryEntry struct {
+	Event int64     `json:"event"`
+	At    time.Time `json:"at"`
+	Text  string    `json:"text"`
+	By    string    `json:"by,omitempty"`
+}
+
+// CrewHistoryResponse is the response body of GET
+// /api/v1/projects/{id}/crew-history, newest first. Never null.
+type CrewHistoryResponse struct {
+	History []CrewHistoryEntry `json:"history"`
 }
 
 // Contributor is one human ever assigned a task in a project (WL-REQ-764,

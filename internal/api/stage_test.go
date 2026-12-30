@@ -42,6 +42,12 @@ const (
 func newInvestigation(t *testing.T) *investigation {
 	t.Helper()
 	st, h, admin, alice := newTestServerWithAdmin(t)
+	return buildInvestigation(t, st, h, admin, alice)
+}
+
+// buildInvestigation builds the same project on a server of the caller's.
+func buildInvestigation(t *testing.T, st *store.Store, h, admin http.Handler, alice string) *investigation {
+	t.Helper()
 	v := &investigation{t: t, st: st, h: h, admin: admin, alice: alice, tokens: map[string]string{}, pieces: map[string]string{}}
 	if err := st.CreateProject(t.Context(), "intake", "Intake", "IN"); err != nil {
 		t.Fatal(err)
@@ -243,7 +249,9 @@ func TestStageRefusals(t *testing.T) {
 	t.Parallel()
 	v := newInvestigation(t)
 	lena := v.tokens["lena"]
-	enter := func(stage, notes string) model.EnterStageInput { return model.EnterStageInput{Stage: stage, Notes: notes} }
+	enter := func(stage, notes string) model.EnterStageInput {
+		return model.EnterStageInput{Stage: stage, Notes: notes}
+	}
 
 	for _, who := range []string{v.alice, v.tokens["dag"]} {
 		v.refused(http.StatusForbidden, "POST", "/stage", who, enter("research", ""), "only the project lead, lena")

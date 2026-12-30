@@ -536,7 +536,7 @@ type server struct {
 	taskTokens *prometheus.CounterVec
 
 	// crewChanges counts Crew membership changes, by surface (api),
-	// action (add, remove), and outcome; see crew.go and observeCrewChange. Labels
+	// action (crewChangeActions), and outcome; see crew.go and observeCrewChange. Labels
 	// are bounded on purpose: a project id, an actor id or a role label
 	// would each be unbounded cardinality, and none of the three belongs in
 	// a metric.
@@ -1193,6 +1193,13 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("DELETE /api/v1/projects/{id}/participants/{actor}", s.removeCrewMember)
 	r.api("POST /api/v1/projects/{id}/lead-handoff", s.requestLeadHandoff)
 	r.api("DELETE /api/v1/projects/{id}/lead-handoff", s.cancelLeadHandoff)
+	r.api("POST /api/v1/projects/{id}/lead-handoff/accept", s.acceptLeadHandoff)
+	r.api("POST /api/v1/projects/{id}/lead-handoff/authorize", s.authorizeLeadHandoff)
+	r.api("POST /api/v1/projects/{id}/invitations", s.inviteToCrew)
+	r.api("POST /api/v1/projects/{id}/invitations/{inv}/link", s.linkCrewInvitation)
+	r.api("DELETE /api/v1/projects/{id}/invitations/{inv}", s.withdrawCrewInvitation)
+	r.api("GET /api/v1/projects/{id}/contributors", s.listContributors)
+	r.api("GET /api/v1/projects/{id}/crew-history", s.listCrewHistory)
 	r.api("PATCH /api/v1/projects/{id}", s.patchProject)
 	r.api("PATCH /api/v1/projects/{id}/settings", s.patchProjectSettings)
 	r.api("POST /api/v1/projects/{id}/session-usage", s.reportProjectSessionUsage)

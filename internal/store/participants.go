@@ -466,10 +466,10 @@ func AddParticipant(tx *sql.Tx, now time.Time, projectID, actorID, role string, 
 				actorID, role, projectID, ErrInvalidInput)
 		}
 		if isUniqueViolationOn(err, "project_participants_one_lead") {
-			return fmt.Errorf("project %s already has a lead: %w", projectID, ErrInvalidInput)
+			return plainly(ErrInvalidInput, "this project already has a lead; the lead moves with a handoff")
 		}
 		if isUniqueViolationOn(err, "project_participants_one_deputy") {
-			return fmt.Errorf("project %s already has a deputy: %w", projectID, ErrInvalidInput)
+			return plainly(ErrInvalidInput, "this project already has a deputy")
 		}
 		if isUniqueViolationOn(err, "project_participants_one_flag_per_actor") {
 			return fmt.Errorf("actor %s cannot hold both lead and deputy on project %s: %w", actorID, projectID, ErrInvalidInput)
@@ -550,7 +550,7 @@ func RemoveParticipant(tx *sql.Tx, now time.Time, projectID, actorID, removedBy 
 		return fmt.Errorf("actor %s is not on project %s's crew: %w", actorID, projectID, ErrNotFound)
 	}
 	if isLead {
-		return fmt.Errorf("project lead cannot be removed; hand the lead off first (lode project crew transfer): %w", ErrInvalidInput)
+		return plainly(ErrInvalidInput, "%s leads this project; hand the lead off first, then remove them", actorID)
 	}
 
 	// The same query the responsibility listing reads (WL-REQ-343), run on
@@ -568,8 +568,8 @@ func RemoveParticipant(tx *sql.Tx, now time.Time, projectID, actorID, removedBy 
 				items[i] = w.Title + " " + items[i]
 			}
 		}
-		return fmt.Errorf("actor %s still owns open work on project %s: %s: %w",
-			actorID, projectID, strings.Join(items, ", "), ErrInvalidInput)
+		return plainly(ErrInvalidInput, "%s still owns open work on this project; give it to somebody else or finish it first: %s",
+			actorID, strings.Join(items, ", "))
 	}
 
 	if _, err := tx.ExecContext(ctx,
