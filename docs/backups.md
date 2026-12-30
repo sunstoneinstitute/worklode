@@ -128,7 +128,7 @@ spec:
   method: plugin
   pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
 EOF
-kubectl -n worklode get backup
+kubectl -n worklode get backup --watch    # until its PHASE is "completed"
 ```
 
 If the first command times out, archiving does not work and the volume is

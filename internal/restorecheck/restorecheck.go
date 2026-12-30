@@ -136,7 +136,7 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 	if err := k.do(ctx, http.MethodGet, k.path(cnpgAPI, "backups", ""), nil, &backups); err != nil {
 		return fmt.Errorf("list backups: %w", err)
 	}
-	newest, err := newestBackup(backups.Items, cfg.Cluster)
+	newest, err := newestBackup(backups.Items, &live.Metadata)
 	if err != nil {
 		return err
 	}

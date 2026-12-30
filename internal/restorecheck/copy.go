@@ -27,6 +27,7 @@ type metadata struct {
 	Name              string            `json:"name"`
 	UID               string            `json:"uid"`
 	Labels            map[string]string `json:"labels"`
+	CreationTimestamp time.Time         `json:"creationTimestamp"`
 	DeletionTimestamp *time.Time        `json:"deletionTimestamp"`
 }
 
@@ -102,12 +103,15 @@ func archiveOf(live *cluster) (map[string]string, error) {
 	return nil, fmt.Errorf("cluster %s does not archive its WAL through %s: backups are off", live.Metadata.Name, barmanPlugin)
 }
 
-// newestBackup returns the most recently finished completed backup.
-func newestBackup(items []backup, clusterName string) (*backup, error) {
+// newestBackup returns the most recently finished completed backup of the live
+// cluster. A cluster rebuilt from its archive keeps its name and writes a new
+// archive, so backups older than the cluster are in one it does not use.
+func newestBackup(items []backup, live *metadata) (*backup, error) {
 	var newest *backup
 	for i := range items {
 		b := &items[i]
-		if b.Spec.Cluster.Name != clusterName || b.Status.Phase != "completed" || b.Status.BackupID == "" {
+		if b.Spec.Cluster.Name != live.Name || b.Status.Phase != "completed" || b.Status.BackupID == "" ||
+			b.Status.StoppedAt.Before(live.CreationTimestamp) {
 			continue
 		}
 		if newest == nil || b.Status.StoppedAt.After(newest.Status.StoppedAt) {
@@ -115,7 +119,7 @@ func newestBackup(items []backup, clusterName string) (*backup, error) {
 		}
 	}
 	if newest == nil {
-		return nil, fmt.Errorf("cluster %s has no completed backup", clusterName)
+		return nil, fmt.Errorf("cluster %s has no completed backup", live.Name)
 	}
 	return newest, nil
 }

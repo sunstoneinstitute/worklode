@@ -16,5 +16,7 @@ spec:
     # gzip also carries a checksum, so a damaged file fails to restore.
     data:
       compression: gzip
+      # Start at once: by default a backup waits minutes for a slow checkpoint.
+      immediateCheckpoint: true
     wal:
       compression: gzip

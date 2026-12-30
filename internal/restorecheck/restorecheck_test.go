@@ -193,6 +193,9 @@ func TestAFailedRunIsRecordedAndKeepsTheLastSuccess(t *testing.T) {
 			}
 		}},
 		{"the backup is too old", "contents match, but", func(_ *fakeCluster, c *Config) { c.MaxBackupAge = time.Minute }},
+		{"every backup is from before a rebuild", "no completed backup", func(f *fakeCluster, _ *Config) {
+			f.live["metadata"].(map[string]any)["creationTimestamp"] = time.Now()
+		}},
 		{"backups are off", "backups are off", func(f *fakeCluster, _ *Config) { delete(f.live["spec"].(map[string]any), "plugins") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
