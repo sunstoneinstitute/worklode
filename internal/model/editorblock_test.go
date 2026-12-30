@@ -112,3 +112,15 @@ func TestEditorBlockNesting(t *testing.T) {
 		}
 	}
 }
+
+func TestBrokenText(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`"😀"`: false, `"\ud83d\ude00"`: false, `"\uD83D\uDE00x"`: false, `"\ufffd"`: false, "\"\ufffd\"": false, `"\\ud83d"`: false, `"\n\u0041"`: false,
+		`"\ud83d"`: true, `"\ude00"`: true, `"\ude00\ud83d"`: true, `"\ud83d\\ude00"`: true, `"\ud83dx\ude00"`: true, `"\\\ud83d"`: true, `"\ud83d\ud83d\ude00"`: true,
+		"\"\xff\"": true, "\"\xf0\x9f\"": true, "\"\xed\xa0\xbd\"": true,
+	} {
+		if got := model.BrokenText([]byte(raw)); got != want {
+			t.Errorf("%q: %v, want %v", raw, got, want)
+		}
+	}
+}

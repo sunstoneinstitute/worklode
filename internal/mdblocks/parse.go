@@ -386,6 +386,12 @@ func listItem(src []byte, l *ast.List, it ast.Node, index int) model.EditorBlock
 			b.Children = append(b.Children, image(src, img, span(src, rest)))
 		} else {
 			b.Content = inline(src, rest)
+			// Text on the line after the marker is under an item with no text of
+			// its own.
+			if in := span(src, rest); b.Type != "checkListItem" && bytes.IndexByte(src[r.Start:in.Start], '\n') >= 0 {
+				b.Children = append(b.Children, model.EditorBlock{Type: "paragraph", Content: b.Content, Range: in})
+				b.Content = nil
+			}
 		}
 		rest = rest.NextSibling()
 	}

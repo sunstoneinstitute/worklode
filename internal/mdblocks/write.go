@@ -257,10 +257,6 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, list numbers, in
 		}
 		w.WriteString(head)
 	case "bulletListItem", "numberedListItem", "checkListItem":
-		// A paragraph in an item with no text is the item's text.
-		if i := slices.IndexFunc(b.Children, isVisible); b.Type != "checkListItem" && len(glyphs(b.Content)) == 0 && i >= 0 && b.Children[i].Type == "paragraph" && len(w.visible(b.Children[i].Children)) == 0 {
-			b.Content, b.Children = b.Children[i].Content, b.Children[i+1:]
-		}
 		marker := "- "
 		if b.Type == "numberedListItem" {
 			marker = strconv.Itoa(list.last) + list.mark + " "
@@ -290,10 +286,12 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, list numbers, in
 			case text != "":
 				w.WriteString(w.sep(b, w.visible(b.Children)[0], "", false) + child)
 			// A blank line after a bare marker ends the item, so the first
-			// child opens on the marker's line, or on the next one when it
-			// starts with a space, or with a dash after a "- " marker: "- ---"
-			// is a thematic break.
-			case strings.IndexAny(kids.String(), " \t") == 0,
+			// child opens on the marker's line, or on the next one when it is a
+			// paragraph, which is not the item's own text, or starts with a
+			// space, or with a dash after a "- " marker: "- ---" is a thematic
+			// break.
+			case w.visible(b.Children)[0].Type == "paragraph",
+				strings.IndexAny(kids.String(), " \t") == 0,
 				marker == "- " && strings.HasPrefix(kids.String(), "-"):
 				w.WriteString("\n" + child)
 			default:
@@ -369,7 +367,7 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, list numbers, in
 // notUnderText matches an item that needs a blank line between it and text
 // above: a bare "-" underlines the text as a heading, and any other empty item
 // or a number but 1 continues it.
-var notUnderText = regexp.MustCompile(`\A(?:(?:-|\d+\.)(?:\n|\z)|(?:[2-9]|\d{2,})\. )`)
+var notUnderText = regexp.MustCompile(`\A(?:(?:-|\d+[.)])(?:\n|\z)|(?:[2-9]|\d{2,})[.)] )`)
 
 func (w *writer) writeTable(tc *model.TableContent, indent string) {
 	if tc == nil {
