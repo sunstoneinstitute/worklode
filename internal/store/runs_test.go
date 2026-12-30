@@ -267,7 +267,13 @@ func TestRunEligibility(t *testing.T) {
 	other := f.task() // blocks one of the cases, so it is never closed
 
 	spoil := map[string]func(id string){
-		"human-only":          func(id string) { f.exec(`UPDATE tasks SET human_only = true WHERE id = $1`, id) },
+		"human-only": func(id string) { f.exec(`UPDATE tasks SET human_only = true WHERE id = $1`, id) },
+		"agent-filed": func(id string) {
+			if err := f.s.EnsureSandboxActor(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.exec(`UPDATE tasks SET created_by = $2 WHERE id = $1`, id, SandboxActor)
+		},
 		"needs-decomposition": func(id string) { f.exec(`UPDATE tasks SET needs_decomposition = true WHERE id = $1`, id) },
 		"assigned":            func(id string) { f.exec(`UPDATE tasks SET assignee = 'stig' WHERE id = $1`, id) },
 		"kind":                func(id string) { f.exec(`UPDATE tasks SET kind = 'spike' WHERE id = $1`, id) },
@@ -345,6 +351,71 @@ func TestRunEligibility(t *testing.T) {
 	left := []model.RunLeftOut{{Task: ok.ID, Reason: runRefusals["held"]}, {Task: other.ID, Reason: runRefusals["human-only"]}}
 	if len(p.Eligible) != 0 || !slices.Equal(p.Left, left) {
 		t.Errorf("preview of named tasks = %+v, want left out %+v", p, left)
+	}
+}
+
+// TestRunLeavesWhatAnAgentFiled: a run takes a task that an agent filed only
+// once a person has named it for a run or published it.
+func TestRunLeavesWhatAnAgentFiled(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	if err := f.s.EnsureSandboxActor(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	file := func(draft bool) string {
+		t.Helper()
+		in := defaultTaskInput()
+		in.CreatedBy, in.Draft = SandboxActor, draft
+		return createTask(t, f.s, *f.now, in).ID
+	}
+	eligible := func(tasks ...string) (ids []string) {
+		t.Helper()
+		l := f.limits()
+		l.Tasks = tasks
+		p, err := f.s.PreviewRun(t.Context(), l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range p.Eligible {
+			ids = append(ids, e.ID)
+		}
+		for _, l := range p.Left {
+			if l.Reason != runRefusals["agent-filed"] {
+				t.Errorf("%s left out because %q", l.Task, l.Reason)
+			}
+		}
+		return ids
+	}
+	named, published := file(false), file(true)
+	if err := transition(t, f.s, *f.now, published, "draft", "ready"); err != nil {
+		t.Fatal(err)
+	}
+	if got := eligible(); !slices.Equal(got, []string{published}) {
+		t.Errorf("eligible = %v, want only the published %s", got, published)
+	}
+	if got := eligible(named); !slices.Equal(got, []string{named}) {
+		t.Errorf("eligible when named = %v, want %s", got, named)
+	}
+
+	// The claim follows the preview, and naming it once is enough: the run is
+	// stopped before it gets to the task, and the next one may take it.
+	r := f.start(nil)
+	if n := f.mustNext(r); n.Attempt.Task != published {
+		t.Errorf("first task = %s, want %s", n.Attempt.Task, published)
+	}
+	if n := f.next(r); n.Reason != model.NoAttemptNoneReady {
+		t.Errorf("second task = %+v, want none-ready", n)
+	}
+	stop := func(r *model.Run) {
+		t.Helper()
+		if _, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop(r)
+	stop(f.start(func(l *model.RunLimits) { l.Tasks = []string{named} }))
+	if n := f.mustNext(f.start(nil)); n.Attempt.Task != named {
+		t.Errorf("task after it was named = %s, want %s", n.Attempt.Task, named)
 	}
 }
 
