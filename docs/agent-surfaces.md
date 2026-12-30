@@ -240,7 +240,8 @@ opens a thread on a line, `submit` posts HEAD and re-anchors the open threads
 (one stage line per thread on stdout), and `show` prints the raw diff, from the
 checkout or else from GitHub. Where the project has a review gate, a verdict
 covers commits (WL-REQ-1777). `show` remembers the pull request commits it
-printed in `~/.cache/worklode/reviews.json`. `approve` and `set verdict` send
+printed, one file per review in `~/.cache/worklode/reviews/`, and fails without
+remembering them when a pull request was pushed to while it read the diff. `approve` and `set verdict` send
 those, and are refused when a pull request changed since. When `show` was not run
 on the machine, as in the MCP `lode` tool, they cover the commits Worklode has
 now. Stderr names the commits either way. `show` prints the guide (or "no guide", or STALE) before the
@@ -269,7 +270,8 @@ heading lines are trimmed off a span and a span crossing a section is split.
 Comments whose anchor already has a thread are skipped, so re-running is safe.
 On a gated change the round covers the commits in `--heads`, else the ones
 `lode review show` or `exec` last showed. It is refused when a pull request
-changed since, or when the checkout is at none of them.
+changed since, or when the checkout is at none of them, and on a gated change with
+several pull requests: crit shows one checkout, and a verdict covers them all.
 Stdout is one line naming the round and the counts; trimmed, split and folded
 comments are named on stderr.
 
@@ -282,7 +284,8 @@ desk's `heads.json`). A document is written there with `lode doc
 show --anchors` and crit runs on the copy; a change runs `crit` in its
 worktree, which must hold no `.crit.config.json` or `.crit/hooks/`. The worktree
 must be on the task's branch, and at the pull request's commit on a gated change
-or a pull request with no task. `--focused` sets `LODE_REVIEW_FOCUSED=1` for the hook. On
+or a pull request with no task. A gated change with several pull requests is
+refused, with the commands that review it. `--focused` sets `LODE_REVIEW_FOCUSED=1` for the hook. On
 exit it prints the rounds that landed, or how to re-run the import from the
 desk's `finish.json`. `lode doctor`'s `crit` row warns when crit is missing or
 not at the tag in `internal/review/critjson/PIN`.

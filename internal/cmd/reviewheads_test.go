@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/gitexec"
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -27,11 +29,24 @@ type gatedPR struct {
 	st *store.Store
 	c  *cli.Client
 	n  int
+	// diff answers a read of a pull request's diff, where it is set. The server has
+	// no GitHub to read one from.
+	diff func() model.ReviewDiff
 }
 
 func newGatedPR(t *testing.T, sha string) (*gatedPR, model.Review) {
 	t.Helper()
-	st, c := lifecycleTestServer(t)
+	g := &gatedPR{t: t}
+	st, c := testServer(t, api.Config{}, func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if g.diff != nil && strings.HasSuffix(r.URL.Path, "/diff") {
+				json.NewEncoder(w).Encode(g.diff())
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	})
+	g.st, g.c = st, c
 	setupProject(t, c)
 	ctx := t.Context()
 	t.Setenv("HOME", t.TempDir()) // what the CLI remembers
@@ -44,7 +59,6 @@ func newGatedPR(t *testing.T, sha string) (*gatedPR, model.Review) {
 	if err := st.SetProjectSettings(ctx, "proj", map[string]json.RawMessage{"review_gate": json.RawMessage(`"enforce"`)}); err != nil {
 		t.Fatal(err)
 	}
-	g := &gatedPR{t: t, st: st, c: c}
 	g.push(sha)
 	work, err := st.GateReviewWork(ctx)
 	if err != nil || len(work) != 1 || work[0].Open == nil {
@@ -69,10 +83,15 @@ func (g *gatedPR) record(apply func(*sql.Tx, int64) error) {
 // push stores the pull request at sha.
 func (g *gatedPR) push(sha string) {
 	g.t.Helper()
+	g.put("acme/widgets", 7, "side", sha)
+}
+
+func (g *gatedPR) put(repo string, number int64, ref, sha string) {
+	g.t.Helper()
 	now := time.Now()
 	g.record(func(tx *sql.Tx, _ int64) error {
-		_, _, err := store.UpsertPR(tx, store.PullRequest{Repo: "acme/widgets", Number: 7, Title: "Faster widgets", State: "open",
-			HeadRef: "side", HeadSHA: sha, BaseRef: "main", Author: "someone", OpenedAt: now, UpdatedAt: now}, "")
+		_, _, err := store.UpsertPR(tx, store.PullRequest{Repo: repo, Number: number, Title: "Faster widgets", State: "open",
+			HeadRef: ref, HeadSHA: sha, BaseRef: "main", Author: "someone", OpenedAt: now, UpdatedAt: now}, "")
 		return err
 	})
 }
@@ -151,12 +170,41 @@ func TestReviewVerdictCoversWhatWasShown(t *testing.T) {
 	}
 }
 
-// TestReviewDeskOnAPullRequest: crit on a pull request with no task reads a
-// checkout at its commit, and its finish covers the commits of when the desk
-// opened (WL-REQ-1776, WL-REQ-1777).
-func TestReviewDeskOnAPullRequest(t *testing.T) {
-	dir := t.TempDir()
-	git := func(args ...string) string {
+// TestReviewShowDuringAPush: `lode review show` prints no diff under another commit's
+// heading, and a verdict does not count that as having read it (WL-REQ-1777).
+func TestReviewShowDuringAPush(t *testing.T) {
+	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	g, rev := newGatedPR(t, a)
+	id := strconv.FormatInt(rev.ID, 10)
+	g.diff = func() model.ReviewDiff {
+		g.push(b)
+		return model.ReviewDiff{Repo: "acme/widgets", Number: 7, HeadSHA: b, Diff: "+unseen\n"}
+	}
+	out, err := runLode(t, "review", "show", id)
+	if want := "it moved from " + a + " to " + b; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(out, "+unseen") {
+		t.Fatalf("show during a push = %q, %v, want no diff and %q", out, err, want)
+	}
+	g.push(a)
+	if out, err = runLode(t, "review", "approve", id); err != nil || !strings.Contains(out, "was not read here first") {
+		t.Errorf("approve after that = %q, %v, want it to say that nothing was read", out, err)
+	}
+
+	g.diff = func() model.ReviewDiff {
+		return model.ReviewDiff{Repo: "acme/widgets", Number: 7, HeadSHA: a, Diff: "+seen\n"}
+	}
+	if out, err = runLode(t, "review", "show", id); err != nil || !strings.Contains(out, "+seen") {
+		t.Fatalf("show = %q, %v, want the diff", out, err)
+	}
+	if out, err = runLode(t, "review", "approve", id); err != nil || strings.Contains(out, "was not read here first") {
+		t.Errorf("approve after show = %q, %v", out, err)
+	}
+}
+
+// widgetsCheckout is a repository with a commit on branch side, and runs git in it.
+func widgetsCheckout(t *testing.T) (dir, head string, git func(args ...string) string) {
+	t.Helper()
+	dir = t.TempDir()
+	git = func(args ...string) string {
 		t.Helper()
 		out, err := gitexec.Text(dir, append([]string{"-c", "user.email=t@example.com", "-c", "user.name=t"}, args...)...)
 		if err != nil {
@@ -167,10 +215,61 @@ func TestReviewDeskOnAPullRequest(t *testing.T) {
 	git("init", "-q", "-b", "main")
 	git("commit", "-q", "--allow-empty", "-m", "base")
 	git("checkout", "-q", "-b", "side")
-	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello\")\n\tfmt.Println(\"world\")\n}\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello\")\n\tfmt.Println(\"world\")\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	git("add", "-A")
 	git("commit", "-q", "-m", "feature")
-	head := git("rev-parse", "HEAD")
+	return dir, git("rev-parse", "HEAD"), git
+}
+
+// TestReviewDeskOnSeveralPullRequests: crit shows one checkout, so its verdict does
+// not land on a change with a second pull request, and nothing opens the desk
+// (WL-REQ-1777).
+func TestReviewDeskOnSeveralPullRequests(t *testing.T) {
+	dir, head, _ := widgetsCheckout(t)
+	g, rev := newGatedPR(t, head)
+	if err := g.st.AddRepo(t.Context(), "proj", "acme/other"); err != nil {
+		t.Fatal(err)
+	}
+	task := createTestTask(t, g.c, "Faster widgets")
+	g.put("acme/widgets", 7, task.ID+"-faster", head)
+	g.put("acme/other", 9, task.ID+"-faster", strings.Repeat("b", 40))
+	work, err := g.st.GateReviewWork(t.Context())
+	if err != nil || len(work) != 1 || work[0].Adopt == nil {
+		t.Fatalf("review work = %+v (%v), want the review to move to the task", work, err)
+	}
+	g.record(func(tx *sql.Tx, id int64) error { return store.AdoptGateReview(tx, time.Now(), rev.ID, id) })
+
+	id := strconv.FormatInt(rev.ID, 10)
+	t.Setenv("PATH", filepath.Join(packageDir, "testdata", "fake-crit")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Chdir(dir)
+	for _, name := range []string{"finish_approved.json", "finish_unresolved.json"} {
+		payload, err := os.ReadFile(filepath.Join(packageDir, "..", "review", "critjson", "testdata", "v0.23.2", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = runLodeIn(t, bytes.NewReader(payload), "review", "import", "--review", id)
+		for _, want := range []string{"covers acme/other#9 and acme/widgets#7, and crit shows one of them", "lode review show " + id, "payload saved at"} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("import of %s: err = %v, want %q", name, err, want)
+			}
+		}
+	}
+	if _, err := runLode(t, "review", "exec", id); err == nil || !strings.Contains(err.Error(), "crit shows one of them") {
+		t.Errorf("exec: err = %v, want it refused", err)
+	}
+	if got := g.rounds(rev.ID); len(got) != 0 {
+		t.Errorf("rounds = %+v, want none", got)
+	}
+}
+
+// TestReviewDeskOnAPullRequest: crit on a pull request with no task reads a
+// checkout at its commit, and its finish covers the commits of when the desk
+// opened (WL-REQ-1776, WL-REQ-1777).
+func TestReviewDeskOnAPullRequest(t *testing.T) {
+	dir, head, git := widgetsCheckout(t)
 
 	g, rev := newGatedPR(t, head)
 	id := strconv.FormatInt(rev.ID, 10)

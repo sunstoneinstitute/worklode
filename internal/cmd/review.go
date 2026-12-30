@@ -161,7 +161,9 @@ later on this machine covers the commits shown here.`,
 			}
 			printReview(cmd, r, raw)
 			if r.IsChange() && !jsonOut(cmd) {
-				printReviewDiff(cmd, c, r)
+				if err := printReviewDiff(cmd, c, r); err != nil {
+					return err
+				}
 			}
 			recordHeads(cmd, c, r)
 			return nil
@@ -584,6 +586,9 @@ func importCritFinish(cmd *cobra.Command, id int64, anchors, headsPath string) e
 	case !rev.IsChange():
 		return fmt.Errorf("review %d is of a %s: pass --anchors <sidecar>", id, rev.Subject)
 	default:
+		if err := oneDesk(rev); err != nil {
+			return fmt.Errorf("%w (payload saved at %s)", err, saved)
+		}
 		root, err := worktreeRoot(cmd.Context())
 		if err != nil {
 			return err
@@ -690,6 +695,9 @@ func execDesk(cmd *cobra.Command, id int64, focused bool, worktreeDir string) er
 	}
 	if r.Doc == 0 && !r.IsChange() {
 		return fmt.Errorf("review %d is of a %s: the crit desk reviews a document or a change", id, r.Subject)
+	}
+	if err := oneDesk(r); err != nil {
+		return err
 	}
 	me, _, err := c.WhoAmI(ctx)
 	if err != nil {

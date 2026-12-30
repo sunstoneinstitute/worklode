@@ -4,12 +4,13 @@
 package cli
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -19,64 +20,57 @@ import (
 // one on a review never read here.
 const seenHeadsTTL = 30 * 24 * time.Hour
 
-// seenHeads are the heads of one review as they were shown at At.
+// seenHeads is the content of one record: the heads of one review as they were last
+// shown. Each review has a file of its own in ~/.cache/worklode/reviews, so that two
+// commands that show different reviews at once do not lose each other's.
 type seenHeads struct {
-	Heads []model.ReviewHead `json:"heads"`
-	At    time.Time          `json:"at"`
+	Server string             `json:"server"`
+	Review int64              `json:"review"`
+	Heads  []model.ReviewHead `json:"heads"`
 }
 
-// seenReviews maps a server's URL to its reviews by id, the content of
-// ~/.cache/worklode/reviews.json.
-type seenReviews map[string]map[string]seenHeads
-
-func loadSeenReviews() (seenReviews, string, error) {
-	path, err := homeFile(".cache", "worklode", "reviews.json")
-	if err != nil {
-		return nil, "", err
-	}
-	all := seenReviews{}
-	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &all) != nil {
-		all = seenReviews{} // a corrupt file knows nothing
-	}
-	return all, path, nil
+// seenHeadsPath is the file of review id of c's server.
+func (c *Client) seenHeadsPath(id int64) (string, error) {
+	server := sha256.Sum256([]byte(c.ServerURL()))
+	return homeFile(".cache", "worklode", "reviews", fmt.Sprintf("%x-%d.json", server[:6], id))
 }
 
-// RecordReviewHeads remembers the heads r was just shown with. A review with no
-// pull requests is not recorded.
+// RecordReviewHeads remembers the heads r was just shown with, and forgets the
+// records that are too old. A review with no pull requests is not recorded.
 func (c *Client) RecordReviewHeads(r model.Review, now time.Time) error {
 	if len(r.Pulls) == 0 {
 		return nil
 	}
-	all, path, err := loadSeenReviews()
+	path, err := c.seenHeadsPath(r.ID)
 	if err != nil {
 		return err
 	}
-	mine := all[c.ServerURL()]
-	if mine == nil {
-		mine = map[string]seenHeads{}
-		all[c.ServerURL()] = mine
-	}
-	for id, s := range mine {
-		if now.Sub(s.At) > seenHeadsTTL {
-			delete(mine, id)
+	old, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*.json"))
+	for _, f := range old {
+		if fi, err := os.Stat(f); err == nil && now.Sub(fi.ModTime()) > seenHeadsTTL {
+			os.Remove(f)
 		}
 	}
-	mine[strconv.FormatInt(r.ID, 10)] = seenHeads{Heads: PullHeads(r), At: now.UTC()}
-	b, err := json.MarshalIndent(all, "", "  ")
+	b, err := json.MarshalIndent(seenHeads{Server: c.ServerURL(), Review: r.ID, Heads: PullHeads(r)}, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, "reviews-*.json", b)
+	return writeFileAtomic(path, "*.tmp", b)
 }
 
 // SeenReviewHeads returns the heads review id was last shown with on this
 // machine, or nil when it was not shown here.
 func (c *Client) SeenReviewHeads(id int64) []model.ReviewHead {
-	all, _, err := loadSeenReviews()
+	path, err := c.seenHeadsPath(id)
 	if err != nil {
 		return nil
 	}
-	return all[c.ServerURL()][strconv.FormatInt(id, 10)].Heads
+	var s seenHeads
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &s) != nil {
+		return nil
+	}
+	return s.Heads
 }
 
 // PullHeads are the heads of r's open pull requests: what a verdict on it covers.

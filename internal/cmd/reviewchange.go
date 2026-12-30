@@ -231,9 +231,10 @@ func gated(r model.Review) bool {
 }
 
 // recordHeads remembers the commits r was just shown with, for the verdict that
-// follows. A run under WithClient has no machine to remember them on.
+// follows. Without a review gate the diff shown is not that of the pull requests. A
+// run under WithClient has no machine to remember them on.
 func recordHeads(cmd *cobra.Command, c *cli.Client, r model.Review) {
-	if _, ok := inProcessFrom(cmd); ok {
+	if _, ok := inProcessFrom(cmd); ok || !gated(r) {
 		return
 	}
 	if err := c.RecordReviewHeads(r, time.Now()); err != nil {
@@ -268,6 +269,20 @@ func verdictHeads(r model.Review, seen []model.ReviewHead) ([]model.ReviewHead, 
 		}
 	}
 	return cli.PullHeads(r), nil
+}
+
+// oneDesk refuses the crit desk on a gated change with several pull requests: crit shows
+// one checkout, and the server takes a verdict on all of them or none.
+func oneDesk(r model.Review) error {
+	if !gated(r) || len(r.Pulls) < 2 {
+		return nil
+	}
+	var names []string
+	for _, p := range r.Pulls {
+		names = append(names, fmt.Sprintf("%s#%d", p.Repo, p.Number))
+	}
+	return fmt.Errorf("a verdict on review %d covers %s, and crit shows one of them: read them all with `lode review show %d`, comment with `lode review comment %d`, then run `lode review approve %d` or `lode review set verdict changes_requested %d`",
+		r.ID, strings.Join(names, " and "), r.ID, r.ID, r.ID, r.ID)
 }
 
 // checkoutHead refuses a checkout at root that is at none of the commits a
@@ -318,37 +333,45 @@ func checkoutDiff(ctx context.Context, sha, into string) (string, error) {
 
 // printReviewDiff prints the change's diff after the threads. Where there is a
 // review gate that is the diff of every pull request at the commit a verdict
-// covers, else the one at the review's base_ref.
-func printReviewDiff(cmd *cobra.Command, c *cli.Client, r model.Review) {
+// covers, else the one at the review's base_ref. It is an error when a diff is of
+// another commit than r says.
+func printReviewDiff(cmd *cobra.Command, c *cli.Client, r model.Review) error {
 	where := "the worktree of " + r.Task
 	if r.Task == "" {
 		where = "a checkout of " + r.PRRepo
 	}
 	if !gated(r) {
-		printDiff(cmd, c, r, "diff", where, model.ReviewHead{HeadSHA: r.BaseRef})
-		return
+		return printDiff(cmd, c, r, "diff", where, model.ReviewHead{HeadSHA: r.BaseRef})
 	}
 	for _, p := range r.Pulls {
-		printDiff(cmd, c, r, fmt.Sprintf("diff of %s#%d", p.Repo, p.Number), "a checkout of "+p.Repo, p.ReviewHead)
+		if err := printDiff(cmd, c, r, fmt.Sprintf("diff of %s#%d", p.Repo, p.Number), "a checkout of "+p.Repo, p.ReviewHead); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // printDiff prints the diff of h under title, from the checkout or else the API,
-// or says how to read it in where.
-func printDiff(cmd *cobra.Command, c *cli.Client, r model.Review, title, where string, h model.ReviewHead) {
+// or says how to read it in where. The API reads the newest commit it knows, which is
+// an error when that is not h's.
+func printDiff(cmd *cobra.Command, c *cli.Client, r model.Review, title, where string, h model.ReviewHead) error {
 	w := cmd.OutOrStdout()
 	diff, err := checkoutDiff(cmd.Context(), h.HeadSHA, h.BaseRef)
 	if err != nil {
 		var d model.ReviewDiff
 		d, _, err = c.GetReviewDiff(cmd.Context(), r.ID, model.ReviewDiffParams{Repo: h.Repo, Number: h.Number})
 		diff = d.Diff
+		if err == nil && d.HeadSHA != h.HeadSHA {
+			return fmt.Errorf("%s: it moved from %s to %s while you read it: run `lode review show %d` again", title, h.HeadSHA, d.HeadSHA, r.ID)
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(w, "\n%s: not available here (%v). In %s run: git diff $(git merge-base origin/%s %s)..%s\n",
 			title, err, where, cmp.Or(h.BaseRef, "HEAD"), h.HeadSHA, h.HeadSHA)
-		return
+		return nil
 	}
 	fmt.Fprintf(w, "\n%s:\n%s", title, diff)
+	return nil
 }
 
 // proposeGuide is `lode review set guide`: the author's proposal for the
