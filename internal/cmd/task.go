@@ -301,7 +301,7 @@ func withinDir(dir, path string) bool {
 
 func newTaskAddCmd() *cobra.Command {
 	var scope scopeFlags
-	var title, body, bodyFile, priority, kind, concern, parent, followUpTo string
+	var title, body, bodyFile, priority, kind, concern, parent, followUpTo, workflowName string
 	var draft, noUpload bool
 	var skills []string
 	var secretNames []string
@@ -338,6 +338,7 @@ func newTaskAddCmd() *cobra.Command {
 				Project: sc.Project, Title: model.Markdown(title), Body: model.Markdown(body), Priority: priority, Kind: kind,
 				Concern: concern, Draft: draft, Skills: skills, Parent: parent, FollowUpTo: followUpTo,
 				Secrets: secretNames, GovernedBy: governedBy,
+				Workflow: workflowName,
 			})
 			if err != nil {
 				return err
@@ -364,6 +365,8 @@ func newTaskAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&followUpTo, "follow-up-to", "",
 		"record that this task was spun out of the work on that task")
 	cmd.Flags().StringArrayVar(&governedBy, "governed-by", nil, "rule that governs the task, e.g. WL-REQ-12 (repeatable)")
+	cmd.Flags().StringVar(&workflowName, "workflow", "",
+		"which of the project's workflows governs the task (default: the project's default; see lode project workflow)")
 	cmd.Flags().StringSliceVar(&secretNames, "secrets", nil,
 		"org-catalog secret names this task needs, comma-separated (see `lode secret catalog`)")
 	cmd.MarkFlagRequired("title")
@@ -428,7 +431,7 @@ func newTaskListCmd() *cobra.Command {
 		},
 	}
 	addScopeFlags(cmd, &scope, "filter by project id")
-	cmd.Flags().StringArrayVar(&statuses, "status", nil, "filter by status: draft, ready, in_progress, in_review, merged, deployed_dev, deployed_prod, released, completed, abandoned, or all (repeatable; default hides merged, deployed_dev, deployed_prod, released, completed, and abandoned)")
+	cmd.Flags().StringArrayVar(&statuses, "status", nil, "filter by status: draft, ready, in_progress, in_review, merged, deployed_dev, deployed_prod, released, completed, abandoned, or all (repeatable; default hides merged, deployed_dev, deployed_prod, released, completed, and abandoned). A project's workflow may use only some of these: see lode project workflow")
 	cmd.Flags().StringVar(&parent, "parent", "", "list only the direct children of this task")
 	cmd.Flags().StringVar(&milestone, "milestone", "", "list only the tasks in this milestone, including the children of tasks attached to it")
 	cmd.Flags().StringVar(&priority, "priority", "", "filter by priority")
@@ -643,7 +646,7 @@ func newTaskReviewersCmd() *cobra.Command {
 }
 
 func newTaskEditCmd() *cobra.Command {
-	var title, body, bodyFile, concern, priority, kindFlag, milestone, plan string
+	var title, body, bodyFile, concern, priority, kindFlag, milestone, plan, workflowName string
 	var needsDecomposition, humanOnly, noUpload bool
 	var secretNames, artifacts []string
 	var deliverables []string
@@ -651,7 +654,7 @@ func newTaskEditCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "edit <id>",
 		Annotations:       remote(),
-		Short:             "Edit a task's title, body, concern, priority, milestone, plan link, needs-decomposition or human-only flag, declare what closes it, or declare an artifact it is verified by",
+		Short:             "Edit a task's title, body, concern, priority, milestone, plan link, workflow, needs-decomposition or human-only flag, declare what closes it, or declare an artifact it is verified by",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: taskIDAt(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -703,6 +706,9 @@ func newTaskEditCmd() *cobra.Command {
 			if cmd.Flags().Changed("plan") {
 				in.Plan = &plan
 			}
+			if cmd.Flags().Changed("workflow") {
+				in.Workflow = &workflowName
+			}
 			switch {
 			case cmd.Flags().Changed("deliverable"):
 				in.Deliverables = model.DoneRefsEdit{Set: true, Refs: deliverables}
@@ -711,8 +717,8 @@ func newTaskEditCmd() *cobra.Command {
 			case deliverableNone:
 				in.Deliverables = model.DoneRefsEdit{Set: true, Refs: []string{}}
 			}
-			if in.Title == nil && in.Body == nil && in.Concern == nil && in.Priority == nil && in.NeedsDecomposition == nil && in.HumanOnly == nil && in.Secrets == nil && in.Artifacts == nil && in.Kind == nil && in.Milestone == nil && in.Plan == nil && !in.Deliverables.Set {
-				return fmt.Errorf("nothing to edit: set --title, --body, --body-file, --concern, --priority, --kind, --needs-decomposition, --human-only, --secrets, --artifact, --milestone, --plan, --deliverable, --deliverable-inherit, or --deliverable-none")
+			if in.Title == nil && in.Body == nil && in.Concern == nil && in.Priority == nil && in.NeedsDecomposition == nil && in.HumanOnly == nil && in.Secrets == nil && in.Artifacts == nil && in.Kind == nil && in.Milestone == nil && in.Plan == nil && in.Workflow == nil && !in.Deliverables.Set {
+				return fmt.Errorf("nothing to edit: set --title, --body, --body-file, --concern, --priority, --kind, --needs-decomposition, --human-only, --secrets, --artifact, --milestone, --plan, --workflow, --deliverable, --deliverable-inherit, or --deliverable-none")
 			}
 
 			c, cfg, err := newAPIClientWithConfig(cmd)
@@ -762,6 +768,8 @@ func newTaskEditCmd() *cobra.Command {
 		"attach the task to a milestone in its own project (WL-REQ-120), or none to detach")
 	cmd.Flags().StringVar(&plan, "plan", "",
 		"link the task to the plan document it executed (ref such as WL-PLAN-7, id, or slug); refused if it already carries a different plan, no detach")
+	cmd.Flags().StringVar(&workflowName, "workflow", "",
+		"which of the project's workflows governs the task (see lode project workflow), or \"\" for the project's default; moves no task")
 	cmd.Flags().StringArrayVar(&deliverables, "deliverable", nil,
 		"declare what closes the task: merge, manual, or a deliverable id in its project (repeat the flag for each; replaces the whole list)")
 	cmd.Flags().BoolVar(&deliverableInherit, "deliverable-inherit", false,
@@ -1079,7 +1087,7 @@ func newTaskStopCmd() *cobra.Command {
 }
 
 func newTaskSubmitCmd() *cobra.Command {
-	return newTaskTransitionCmd("submit <id>", "Move your in-progress task to review.",
+	return newTaskTransitionCmd("submit <id>", "Move your in-progress task to review, where its workflow has in_review.",
 		false, submitTask)
 }
 
@@ -1100,8 +1108,8 @@ var taskSetFields = []string{"state", "skills", "reviewers", "checklist"}
 // The field and a state value are checked here, before any client call, so a
 // typo names the valid values instead of costing a round trip. Whether the
 // named state is legal from where the task currently stands is not checked
-// here at all: that is the server's transition table, and its refusal is
-// returned unchanged.
+// here at all: that is the server's call, and its refusal comes back with what
+// to do about it when the task's workflow is what refused it.
 func newTaskSetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         "set <field> <value…> <id>",
@@ -1112,6 +1120,9 @@ everything between the field and the id is the value.
 
   state      exactly one of the delivery states:
                lode task set state merged WL-5
+             every workflow has merged; deployed_dev, deployed_prod and released
+             work only where the task's workflow has the step, which
+             ` + "`lode project workflow <project>`" + ` lists
   skills     any number of skill names, replacing whatever was pinned:
                lode task set skills tdd debugging WL-5
              naming none clears the task's pinned skills:
@@ -1206,7 +1217,7 @@ everything between the field and the id is the value.
 			}
 			t, raw, err := c.SetTaskState(cmd.Context(), id, values[0])
 			if err != nil {
-				return err
+				return explainUndeclaredStep(cmd.Context(), c, id, values[0], err)
 			}
 			// The work on this task is over, so drop the current worktree's
 			// stamp exactly as the transition commands with clearBinding do.

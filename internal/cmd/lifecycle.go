@@ -6,10 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +20,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/harness"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/secrets"
-	"github.com/sunstoneinstitute/worklode/internal/workflow"
 	"github.com/sunstoneinstitute/worklode/internal/worktree"
 )
 
@@ -593,7 +590,9 @@ func newSubmitCmd() *cobra.Command {
 			"The task moves to in_review, not merged: `merged` records that the\n" +
 			"work landed on the default branch, which the PR-merge webhook reports.\n" +
 			"For a change that will never have a PR, close it with\n" +
-			"`lode task set state merged <id>` once it has actually landed.",
+			"`lode task set state merged <id>` once it has actually landed.\n\n" +
+			"A project whose workflow has no in_review (see `lode project workflow`)\n" +
+			"refuses this and keeps the lease; the message says what to do instead.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
@@ -658,20 +657,8 @@ func submitForReview(ctx context.Context, c *cli.Client, taskID string) (model.T
 // that finished with no way to say so.
 func submitTask(c *cli.Client, ctx context.Context, taskID string) (model.Task, []byte, error) {
 	t, raw, err := c.SubmitTask(ctx, taskID)
-	var refused *cli.ClientError
-	if !errors.As(err, &refused) || refused.Status != http.StatusUnprocessableEntity {
-		return t, raw, err
-	}
-	detail, _, getErr := c.GetTask(ctx, taskID)
-	if getErr != nil || detail.State != "in_progress" {
-		return t, raw, err
-	}
-	pw, _, getErr := c.GetProjectWorkflows(ctx, detail.Project)
-	if getErr != nil {
-		return t, raw, err
-	}
-	g := workflow.Resolve(&pw.ProjectWorkflows, detail.Workflow)
-	if g.Declares("in_progress", "in_review") {
+	detail, g, ok := undeclaredStep(ctx, c, taskID, "in_review", err)
+	if !ok || detail.State != "in_progress" {
 		return t, raw, err
 	}
 	return t, raw, fmt.Errorf("workflow %q takes no task from in_progress to in_review, so %s was not submitted: open its pull request, whose merge moves the task on, or close work that is not code with `lode task complete %s`: %w",
