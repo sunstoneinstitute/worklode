@@ -183,27 +183,10 @@ func httptestServer(t *testing.T, h http.Handler) string {
 const sandboxModel = "stand-in-model"
 
 // sandboxMeter returns a meter whose agents reach the server at target, by the
-// name sandboxServer, and a provider that says one word to everything.
+// name sandboxServer.
 func sandboxMeter(t *testing.T, target string) *meter.Meter {
 	t.Helper()
-	provider := httptestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Api-Key") != "provider-key" && r.Header.Get("Authorization") != "Bearer provider-key" {
-			t.Errorf("the provider was called with %v", r.Header)
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, e := range []string{
-			`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"` + sandboxModel + `","content":[],"stop_reason":null,"usage":{"input_tokens":300,"output_tokens":1}}}`,
-			`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
-			`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`,
-			`{"type":"content_block_stop","index":0}`,
-			`{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"input_tokens":300,"output_tokens":50}}`,
-			`{"type":"message_stop"}`,
-		} {
-			var kind struct{ Type string }
-			_ = json.Unmarshal([]byte(e), &kind)
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind.Type, e)
-		}
-	}))
+	provider := modelProvider(t)
 	dir, err := os.MkdirTemp("", "meter") // a socket's path has to be short
 	if err != nil {
 		t.Fatal(err)
@@ -230,6 +213,45 @@ func sandboxMeter(t *testing.T, target string) *meter.Meter {
 	return m
 }
 
+// modelProvider says one word to everything, for 300 tokens in and 50 out.
+func modelProvider(t *testing.T) string {
+	t.Helper()
+	return httptestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "provider-key" && r.Header.Get("Authorization") != "Bearer provider-key" {
+			t.Errorf("the provider was called with %v", r.Header)
+		}
+		var asked struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&asked); err != nil {
+			t.Errorf("the provider was sent no JSON: %v", err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, e := range []string{
+			`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"` + asked.Model + `","content":[],"stop_reason":null,"usage":{"input_tokens":300,"output_tokens":1}}}`,
+			`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+			`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`,
+			`{"type":"content_block_stop","index":0}`,
+			`{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"input_tokens":300,"output_tokens":50}}`,
+			`{"type":"message_stop"}`,
+		} {
+			var kind struct{ Type string }
+			_ = json.Unmarshal([]byte(e), &kind)
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind.Type, e)
+		}
+	}))
+}
+
+// buildInto builds commands of this module into dir.
+func buildInto(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(dir, name), "./cmd/"+name)
+		build.Dir = ".."
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", name, err, out)
+		}
+	}
+}
+
 func sandboxLauncher(t *testing.T, m *meter.Meter) runner.Launcher {
 	t.Helper()
 	if image := os.Getenv("TEST_WORKER_IMAGE"); image != "" {
@@ -240,13 +262,7 @@ func sandboxLauncher(t *testing.T, m *meter.Meter) runner.Launcher {
 		return l
 	}
 	bin := t.TempDir()
-	for _, name := range []string{"lode", "lode-hook"} {
-		build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(bin, name), "./cmd/"+name)
-		build.Dir = ".."
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", name, err, out)
-		}
-	}
+	buildInto(t, bin, "lode", "lode-hook")
 	if err := sandbox.StandIn(bin); err != nil {
 		t.Fatal(err)
 	}
