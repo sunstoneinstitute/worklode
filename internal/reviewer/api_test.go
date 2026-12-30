@@ -82,17 +82,18 @@ func TestAPIAgent(t *testing.T) {
 		t.Run(fmt.Sprintf("chat=%v", chatFormat), func(t *testing.T) {
 			ans, sent, err := runScript(t, chatFormat,
 				say(chatFormat, "read_file", `{"path":"a.go"}`),
-				"429!busy", "503!busy",
+				"429!busy", "503!busy", "429!busy", "429!busy", "429!busy", "429!busy", "429!busy", "429!busy",
 				say(chatFormat, "", ""),
 				say(chatFormat, answerTool, `{"summary":"S","needs_person":[]}`),
 				say(chatFormat, answerTool, goodAnswer))
 			if err != nil || string(ans.output) != goodAnswer {
 				t.Fatalf("answer = %s, %v", ans.output, err)
 			}
-			if len(sent) != 6 {
-				t.Fatalf("%d requests, want 6", len(sent))
+			sent = slices.Compact(sent) // a try again sends the same
+			if len(sent) != 4 {
+				t.Fatalf("%d different requests, want 4", len(sent))
 			}
-			for i, want := range map[int][]string{0: {"SYSTEM", "PROMPT", "read_file", "search", `"high"`}, 1: {"package needle", "signed"}, 4: {"Call the answer tool"}, 5: {".findings is missing"}} {
+			for i, want := range map[int][]string{0: {"SYSTEM", "PROMPT", "read_file", "search", `"high"`}, 1: {"package needle", "signed"}, 2: {"Call the answer tool"}, 3: {".findings is missing"}} {
 				for _, w := range want {
 					if !strings.Contains(sent[i], w) {
 						t.Errorf("request %d lacks %q: %s", i, w, sent[i])
@@ -120,7 +121,8 @@ func TestAPIAgentFails(t *testing.T) {
 		want  string
 	}{
 		{"refused", []string{"401!no key"}, 1, "status 401: no key"},
-		{"busy for good", []string{"429!busy"}, maxAPITries, "status 429"},
+		{"down for good", []string{"503!down"}, maxAPITries, "status 503"},
+		{"out of credit", []string{"429!insufficient_quota"}, maxAPITries, "status 429"},
 		{"never answers", []string{say(false, "", "")}, maxBadAnswers, "no usable answer"},
 		{"answers badly", []string{say(false, answerTool, `{"summary":"S","findings":null,"needs_person":[]}`)}, maxBadAnswers, "no usable answer"},
 		{"reads for ever", []string{say(false, "read_file", `{"path":"a.go"}`)}, maxTurns, "no usable answer"},
@@ -144,13 +146,13 @@ func TestAPIAgentFails(t *testing.T) {
 
 // TestAPIAgentStops: a cancelled review ends at once and says so.
 func TestAPIAgentStops(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "busy", http.StatusServiceUnavailable) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "busy", http.StatusTooManyRequests) }))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	m := apiModel{url: srv.URL, wire: newChat}
-	if _, err := runAPI(ctx, m, Options{}, t.TempDir(), "S", "P", schema); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("err = %v", err)
+	if _, err := runAPI(ctx, m, Options{}, t.TempDir(), "S", "P", schema); !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, errBusy) {
+		t.Errorf("err = %v, want the time limit and why it was hit", err)
 	}
 }
 
