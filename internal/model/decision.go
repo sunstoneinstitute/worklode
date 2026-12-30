@@ -59,3 +59,41 @@ type DecisionInput struct {
 	MinPicks     *int             `json:"min_picks,omitempty"`
 	MaxPicks     *int             `json:"max_picks,omitempty"`
 }
+
+// DecisionStatuses are the values of ProjectDecision.Status: open while its
+// task can still be decided, answered, or lapsed when the task closed first.
+var DecisionStatuses = []string{"open", "answered", "lapsed"}
+
+// ProjectDecision is one question in GET /api/v1/projects/{id}/decisions: the
+// question with its answer, the task that poses it, who decides it, and
+// whether the caller may.
+type ProjectDecision struct {
+	Decision
+	Status string `json:"status"`
+	// QuestionBlocks and ContextBlocks are the two Markdown fields for
+	// reading: references in them are links (BodyParams.Reading).
+	QuestionBlocks []EditorBlock `json:"question_blocks,omitempty"`
+	ContextBlocks  []EditorBlock `json:"context_blocks,omitempty"`
+	TaskTitle      string        `json:"task_title"`
+	TaskState      string        `json:"task_state"`
+	// Decider is the task's assignee, the one who decides; empty while the
+	// task is unassigned, when the first of the crew to answer decides.
+	Decider       string `json:"decider,omitempty"`
+	DeciderName   string `json:"decider_name,omitempty"`
+	DecidedByName string `json:"decided_by_name,omitempty"`
+	// HoldsUp are the tasks that cannot go on until this one closes.
+	HoldsUp []string `json:"holds_up,omitempty"`
+	// Decide says whether the caller may answer an open question now, by the
+	// same rules the decide route applies.
+	Decide *DecisionAct `json:"decide,omitempty"`
+}
+
+// DecisionAct says whether the caller may answer a question. Reason is why
+// not, set only when Allowed is false. Assigns is true when answering also
+// assigns the task to the caller, Closes when it also closes the task.
+type DecisionAct struct {
+	Allowed bool   `json:"allowed"`
+	Reason  string `json:"reason,omitempty"`
+	Assigns bool   `json:"assigns,omitempty"`
+	Closes  bool   `json:"closes,omitempty"`
+}

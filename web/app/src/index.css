@@ -592,6 +592,10 @@ body[data-scroll-locked] {
   padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
   font-size: 0.9em;
 }
+/* Read-only text has no selected block; the library marks a first block it holds no caret in */
+.bn-view.bn-container .ProseMirror-selectednode > ::after {
+  content: none;
+}
 /* The code ends with a line break, and ProseMirror adds one to hold a caret */
 .bn-view pre .ProseMirror-trailingBreak {
   display: none;
