@@ -140,7 +140,7 @@ func TestProjectDefaultFollowsFirstRepo(t *testing.T) {
 		t.Errorf("after a second repo = %v, want the chosen [manual]", got)
 	}
 
-	for _, chosen := range [][]string{{"UKR-DEL-1"}, {}} {
+	for _, chosen := range [][]string{{"UKR-DEL-1"}, {}, {"manual"}} {
 		if err := s.SetProjectDefaultDeliverables(ctx, "ukr", chosen); err != nil {
 			t.Fatal(err)
 		}
