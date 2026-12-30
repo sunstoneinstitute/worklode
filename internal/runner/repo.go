@@ -63,6 +63,9 @@ type GitRepo struct {
 	def      string
 	fetched  time.Time
 	trailers map[string][]string
+	// ran is called after every git command, for tests that stop the runner
+	// there.
+	ran func()
 }
 
 const (
@@ -199,6 +202,9 @@ func (g *GitRepo) git(ctx context.Context, o opt, args ...string) (string, error
 			msg = "... " + msg[len(msg)-2000:]
 		}
 		return stdout.String(), &gitexec.Error{Args: args, Stderr: msg, Err: err}
+	}
+	if g.ran != nil {
+		g.ran()
 	}
 	return stdout.String(), nil
 }
