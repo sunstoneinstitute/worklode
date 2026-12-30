@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react"
-import { useOpenChangeThread } from "@/api/changereview"
 import { ChevronRightIcon, CloseIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
@@ -29,8 +28,7 @@ export function Composer({ target, blob, onMove, focus, onClose }: {
   /** Closes the form and puts focus back on the line */
   onClose: () => void
 }) {
-  const { id, drafts, setDrafts, announce } = useChangeReview()
-  const open = useOpenChangeThread(id)
+  const { drafts, setDrafts, opening, announce } = useChangeReview()
   const form = useRef<HTMLFormElement>(null)
   useEffect(() => {
     if (!focus) return
@@ -38,16 +36,21 @@ export function Composer({ target, blob, onMove, focus, onClose }: {
     ;(arrow ?? form.current?.querySelector("textarea"))?.focus()
   }, [focus])
 
-  const send = (intent: string) =>
-    void open
-      .send({ anchor: { repo: target.repo, path: target.path, side: target.side, line: target.line, anchor_text: target.text }, blob, intent, body: drafts.comment.trim() })
-      .then((result) => {
-        if (result !== "sent") return
-        setDrafts((d) => ({ ...d, comment: "", target: null }))
-        announce(SENT[intent])
-        onClose()
-      })
-  const blocked = !drafts.comment.trim() || open.busy
+  const send = (intent: string) => {
+    const body = drafts.comment.trim()
+    void opening.send({ anchor: { repo: target.repo, path: target.path, side: target.side, line: target.line, anchor_text: target.text }, blob, intent, body }).then((result) => {
+      if (result !== "sent") return
+      announce(SENT[intent])
+      // Text typed since then is the next comment, and keeps its form
+      setDrafts((d) => (d.comment.trim() === body ? { ...d, comment: "", target: null } : d))
+      if (form.current?.querySelector("textarea")?.value.trim() === body) onClose()
+    })
+  }
+  const close = () => {
+    if (!opening.busy) opening.reset()
+    onClose()
+  }
+  const blocked = !drafts.comment.trim() || opening.busy
 
   return (
     <form
@@ -56,7 +59,7 @@ export function Composer({ target, blob, onMove, focus, onClose }: {
       className="flex flex-col gap-3"
       onSubmit={(e) => e.preventDefault()}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onClose()
+        if (e.key === "Escape") close()
       }}
     >
       <div className="flex items-center">
@@ -77,12 +80,12 @@ export function Composer({ target, blob, onMove, focus, onClose }: {
             <ChevronRightIcon className={way === "up" ? "-rotate-90" : "rotate-90"} />
           </Button>
         ))}
-        <Button type="button" variant="ghost" aria-label="Close the comment form" className="-mr-2 size-11" onClick={onClose}>
+        <Button type="button" variant="ghost" aria-label="Close the comment form" className="-mr-2 size-11" onClick={close}>
           <CloseIcon />
         </Button>
       </div>
       <Textarea aria-label="Comment" className="min-h-24" value={drafts.comment} onChange={(e) => setDrafts((d) => ({ ...d, comment: e.target.value }))} />
-      <FormError error={open.error} what="Your comment was not sent:" />
+      <FormError error={opening.error} what="Your comment was not sent:" />
       <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button type="button" className={cn(primaryButton, "col-span-2")} disabled={blocked} onClick={() => send("change_request")}>
           Request a change

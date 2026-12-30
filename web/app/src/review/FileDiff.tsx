@@ -13,7 +13,7 @@ import { quietButton } from "./styles"
 import { ThreadCard } from "./ThreadCard"
 
 /** Rows drawn before "Show more", and rows per chunk the browser may skip laying out */
-const PAGE_ROWS = 2000
+export const PAGE_ROWS = 2000
 const CHUNK_ROWS = 50
 
 /** An open thread and its row, or null when its line is not in the diff */

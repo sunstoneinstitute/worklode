@@ -1,6 +1,6 @@
 import { type ComponentProps, type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useState } from "react"
 import { type Review, type ReviewThread, useCrew, useMe, useReviewGuide } from "@/api/queries"
-import { type ReviewPull, useReviewDiffs } from "@/api/changereview"
+import { type ReviewPull, useOpenChangeThread, useReviewDiffs } from "@/api/changereview"
 import { AppLink } from "@/components/view/app-link"
 import { Main } from "@/components/view/main"
 import { useDraft } from "@/hooks/use-draft"
@@ -9,7 +9,7 @@ import { type LineTarget, type Place, covers, findRow, placeThreads, pullKey, pu
 import { UnsentComment } from "./Composer"
 import { ChangeReviewContext, type Drafts, NO_DRAFTS } from "./context"
 import { DecisionBar, type Freshness } from "./DecisionBar"
-import type { FileView, PlacedThread } from "./FileDiff"
+import { type FileView, PAGE_ROWS, type PlacedThread } from "./FileDiff"
 import { Findings } from "./Findings"
 import { focusRow } from "./focus"
 import { Fold, GatePanel } from "./GatePanel"
@@ -43,6 +43,8 @@ export function ChangeReview({ id, review, refetch }: {
 
   const current = review.pulls ?? NO_PULLS
   const [seen, setSeen] = useState(current)
+  // With nothing on screen there is nothing to hold still
+  if (!seen.length && current.length) setSeen(current)
   const [conflict, setConflict] = useState(false)
   // A pull request that merged or closed leaves the change; the others are still as seen
   const moved = !covers(seen, current)
@@ -122,11 +124,16 @@ export function ChangeReview({ id, review, refetch }: {
   }, [jump]) // eslint-disable-line react-hooks/exhaustive-deps -- `shown` is read as of the jump
   const goTo = (thread: ReviewThread, place: Place) => {
     const view = views[place.pull]?.[place.path]
-    setView(place.pull, { [place.path]: { ...view, open: true, rows: place.row === null ? view?.rows : Math.max(view?.rows ?? 0, place.row + 1) || undefined } })
+    const drawn = view?.rows ?? PAGE_ROWS
+    // A line past the end comes with a page after it
+    const rows = place.row !== null && place.row >= drawn ? place.row + PAGE_ROWS : drawn
+    setView(place.pull, { [place.path]: { ...view, open: true, rows } })
     setJump({ thread, place })
   }
 
-  const context = useMemo(() => ({ id, writable, drafts, setDrafts, nameOf, announce }), [id, writable, drafts, setDrafts, nameOf])
+  // Held here because the comment form is a new one on every line it moves to
+  const opening = useOpenChangeThread(id)
+  const context = { id, writable, drafts, setDrafts, opening, nameOf, announce }
   const name = review.task || (review.pr_repo ? pullName({ repo: review.pr_repo, number: review.pr_number }) : "")
   const about = review.subject_title || pulls[0]?.title
   usePageTitle([name, about].filter(Boolean).join(" "))

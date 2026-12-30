@@ -101,6 +101,8 @@ describe("the change review page", () => {
     expect(rounds.queryByText(CHECK_HEADS)).not.toBeInTheDocument()
     await user.click(findings().getAllByRole("button", { name: /reviewrounds\.go:66/ })[0])
     expect(rounds.getByRole("button", { name: "Comment on added line 66" })).toHaveFocus()
+    // The rest of the file is still there
+    expect(rounds.queryByRole("button", { name: /Show more/ })).not.toBeInTheDocument()
     // This finding's line is outside the diff, so its card is at the top of the file
     expect(rounds.getByText(/This line is not in the diff shown here/)).toBeInTheDocument()
   })
@@ -136,6 +138,27 @@ describe("commenting on a line", () => {
       intent: "change_request", body: "Name the pull request.",
     }])
     await waitFor(() => expect(file("internal/store/reviewrounds.go").getByRole("button", { name: "Comment on added line 61" })).toHaveFocus())
+  })
+
+  it("sends a comment once when its form moves meanwhile, and keeps what is typed next", async () => {
+    const sent = record<Thread>(/\/threads$/)
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    server.use(http.post("/api/v1/reviews/:id/threads", async () => void (await held)))
+    const { user } = await open()
+    await user.click(screen.getByText(CHECK_HEADS))
+    const text = () => screen.getByRole("textbox", { name: "Comment" })
+    await user.type(text(), "First")
+    await user.click(screen.getByRole("button", { name: "Request a change" }))
+    await user.click(screen.getByRole("button", { name: "Move one line down" }))
+    expect(screen.getByRole("button", { name: "Request a change" })).toBeDisabled()
+    await user.clear(text())
+    await user.type(text(), "Second")
+    release()
+    await waitFor(() => expect(screen.getByRole("button", { name: "Request a change" })).toBeEnabled())
+    expect(file("internal/store/reviewrounds.go").getByText("First")).toBeInTheDocument()
+    expect(text()).toHaveValue("Second")
+    expect(sent).toHaveLength(1)
   })
 
   it("anchors to a deleted file by the blob in the diff, which the blob route cannot find", async () => {
@@ -325,6 +348,19 @@ describe("what cannot be shown", () => {
     expect(await screen.findByText(/This change has no open pull request/)).toBeInTheDocument()
     expect(screen.queryByText(/^No open pull request/)).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument()
+  })
+
+  it("shows a pull request that opens while the page is up, and then holds still", async () => {
+    const pulls = change().pulls
+    change().pulls = []
+    const { queryClient } = await renderApp("/projects/p1/reviews/3")
+    await screen.findByText(/This change has no open pull request/)
+    change().pulls = pulls
+    await act(() => queryClient.invalidateQueries({ queryKey: ["reviews"] }))
+    await waitFor(() => expect(bar().getByRole("button", { name: "Approve" })).toBeEnabled())
+    push()
+    await act(() => queryClient.invalidateQueries({ queryKey: ["reviews"] }))
+    expect(await bar().findByText(/This change has moved since you opened it/)).toBeInTheDocument()
   })
 
   it("only reads once the review is closed", async () => {

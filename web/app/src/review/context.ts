@@ -1,4 +1,5 @@
 import { type Dispatch, type SetStateAction, createContext, useContext } from "react"
+import type { useOpenChangeThread } from "@/api/changereview"
 import type { LineTarget } from "./change"
 
 /** What a person has typed and not sent. Kept in localStorage, so a phone that drops the tab loses nothing. */
@@ -19,6 +20,8 @@ export type ChangeReviewContext = {
   writable: boolean
   drafts: Drafts
   setDrafts: Dispatch<SetStateAction<Drafts>>
+  /** The comment being sent, whichever line the form is on by now */
+  opening: ReturnType<typeof useOpenChangeThread>
   nameOf: (actor: string | undefined) => string
   /** Says what just happened to a screen reader */
   announce: (text: string) => void
