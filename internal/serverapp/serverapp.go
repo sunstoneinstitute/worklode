@@ -22,6 +22,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/graphserver"
 	"github.com/sunstoneinstitute/worklode/internal/indexer"
+	"github.com/sunstoneinstitute/worklode/internal/llm"
 	"github.com/sunstoneinstitute/worklode/internal/mcp"
 	"github.com/sunstoneinstitute/worklode/internal/projector"
 	"github.com/sunstoneinstitute/worklode/internal/store"
@@ -70,6 +71,10 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+	automationLLMTimeout, err := automationLLMTimeoutFromEnv()
+	if err != nil {
+		return err
+	}
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector())
 	reg.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
@@ -93,6 +98,7 @@ func Run(ctx context.Context, opts Options) error {
 		WebOpen:              webOpen,
 		DisableSkillMatching: disableSkillMatching,
 		IndexInterval:        indexInterval,
+		AutomationLLMTimeout: automationLLMTimeout,
 		Graph:                gc,
 		Metrics:              reg,
 		EventRetention:       retention,
@@ -170,17 +176,28 @@ func parseClusterEnvMap(s string) (map[string]string, error) {
 	return m, nil
 }
 
-// indexIntervalFromEnv reads LODE_INDEX_INTERVAL as a Go duration, defaulting
-// to the convergence loop's own 5 minutes (WL-REQ-260). A typo fails the boot
-// rather than silently converging on the default.
+// indexIntervalFromEnv reads LODE_INDEX_INTERVAL, defaulting to the
+// convergence loop's own 5 minutes (WL-REQ-260).
 func indexIntervalFromEnv() (time.Duration, error) {
-	v := os.Getenv("LODE_INDEX_INTERVAL")
+	return durationFromEnv("LODE_INDEX_INTERVAL", "5m", indexer.DefaultInterval)
+}
+
+// automationLLMTimeoutFromEnv reads LODE_AUTOMATION_LLM_TIMEOUT, the bound on
+// one model call of a prompt automation (WL-REQ-156).
+func automationLLMTimeoutFromEnv() (time.Duration, error) {
+	return durationFromEnv("LODE_AUTOMATION_LLM_TIMEOUT", "20s", llm.DefaultTimeout)
+}
+
+// durationFromEnv reads a variable as a positive Go duration, def when it is
+// empty. A typo fails the boot rather than silently running on the default.
+func durationFromEnv(name, example string, def time.Duration) (time.Duration, error) {
+	v := os.Getenv(name)
 	if v == "" {
-		return indexer.DefaultInterval, nil
+		return def, nil
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
-		return 0, fmt.Errorf("LODE_INDEX_INTERVAL: want a positive Go duration (e.g. 5m), got %q", v)
+		return 0, fmt.Errorf("%s: want a positive Go duration (e.g. %s), got %q", name, example, v)
 	}
 	return d, nil
 }

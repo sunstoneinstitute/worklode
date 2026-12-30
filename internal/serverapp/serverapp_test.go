@@ -85,3 +85,28 @@ func TestIndexIntervalFromEnv(t *testing.T) {
 		}
 	}
 }
+
+// TestAutomationLLMTimeoutFromEnv: a mistyped bound on a model call fails the
+// boot, and an unset one is 20s (WL-REQ-156).
+func TestAutomationLLMTimeoutFromEnv(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want time.Duration
+	}{
+		{env: "", want: 20 * time.Second},
+		{env: "1500ms", want: 1500 * time.Millisecond},
+		{env: "20"}, {env: "0s"}, {env: "-1s"}, {env: "long"},
+	} {
+		t.Setenv("LODE_AUTOMATION_LLM_TIMEOUT", tc.env)
+		got, err := automationLLMTimeoutFromEnv()
+		if tc.want == 0 {
+			if err == nil || !strings.Contains(err.Error(), "LODE_AUTOMATION_LLM_TIMEOUT") {
+				t.Errorf("%q = %v, %v; want an error naming the variable", tc.env, got, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%q = %v, %v; want %v", tc.env, got, err, tc.want)
+		}
+	}
+}

@@ -79,6 +79,12 @@ services:
       # text the lexical arm needs either way.
       LODE_INDEX_INTERVAL: ${LODE_INDEX_INTERVAL:-}
       LODE_TYPESAFE_API_KEY: ${LODE_TYPESAFE_API_KEY:-}
+      # The model prompt automations ask (WL-REQ-1624). No URL means they never
+      # match; structured automations run either way.
+      LODE_AUTOMATION_LLM_URL: ${LODE_AUTOMATION_LLM_URL:-}
+      LODE_AUTOMATION_LLM_KEY: ${LODE_AUTOMATION_LLM_KEY:-}
+      LODE_AUTOMATION_LLM_MODEL: ${LODE_AUTOMATION_LLM_MODEL:-}
+      LODE_AUTOMATION_LLM_TIMEOUT: ${LODE_AUTOMATION_LLM_TIMEOUT:-}
     restart: unless-stopped
     # No healthcheck: the image is distroless (no shell, no curl/wget), so
     # there is no in-container binary to run an HTTP probe with. /healthz and
