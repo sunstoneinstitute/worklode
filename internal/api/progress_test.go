@@ -1,11 +1,10 @@
 package api_test
 
 import (
+	"context"
 	"fmt"
-	"html"
 	"net/http"
-	"net/http/httptest"
-	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,380 +92,359 @@ func seedProgressProject(t *testing.T, h http.Handler, token, project string) mo
 	return spec
 }
 
-// TestProgressPage: the page over real data. One spec covered by one accepted
-// plan whose tasks are all unstarted lands in Active, draws one cell per
-// section, says so about the missing rally, and carries no percentage
-// anywhere (§2.5).
-func TestProgressPage(t *testing.T) {
+// progressOf reads GET /api/v1/projects/{id}/progress as a session, or as the
+// open subject when session is "".
+func progressOf(t *testing.T, h http.Handler, project, session string) model.ProjectProgress {
+	t.Helper()
+	rr := withSession(t, h, "GET", "/api/v1/projects/"+project+"/progress", session, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET progress = %d, body %s", rr.Code, rr.Body)
+	}
+	var p model.ProjectProgress
+	decodeInto(t, rr, &p)
+	return p
+}
+
+// specIn finds one spec by ref in a progress answer, with its group's key.
+func specIn(t *testing.T, p model.ProjectProgress, ref string) (model.ProgressSpec, string) {
+	t.Helper()
+	for _, g := range p.Groups {
+		for _, s := range g.Specs {
+			if s.Ref == ref {
+				return s, g.Key
+			}
+		}
+	}
+	t.Fatalf("%s is in no group: %+v", ref, p.Groups)
+	return model.ProgressSpec{}, ""
+}
+
+// TestProjectProgress: the page's data over real rows. One spec covered by
+// one accepted plan whose tasks are all unstarted lands in Active, with one
+// entry per section, the documents' own URLs, no rally, and the cursor to
+// follow from.
+func TestProjectProgress(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
 	seedProgressProject(t, h, token, "proj")
 
-	body := getPage(t, h, "/projects/proj/progress").Body.String()
-
-	for _, want := range []string{
-		"WL-SPEC-66", // the spec's ref, the row's only link
-		"/WL-SPEC-66",
-		">Active<",        // §1.3's first group
-		"No active rally", // §2.1's band with nothing to show
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("progress page does not contain %q", want)
+	p := progressOf(t, h, "proj", "")
+	spec, group := specIn(t, p, "WL-SPEC-66")
+	if group != "active" || p.Counts.Active != 1 {
+		t.Errorf("group = %q, counts = %+v; want the spec active", group, p.Counts)
+	}
+	if spec.URL != "/projects/proj/spec/66" {
+		t.Errorf("spec url = %q", spec.URL)
+	}
+	if len(spec.Sections) != 3 {
+		t.Fatalf("sections = %+v; want 3", spec.Sections)
+	}
+	for _, sec := range spec.Sections {
+		if sec.State != "not_started" {
+			t.Errorf("section %s is %q; want not_started", sec.Anchor, sec.State)
 		}
 	}
-
-	// Three sections, all "accepted, not started". The legend draws one
-	// swatch per state, so count the strip's cells alone.
-	strip := between(t, body, `<div class="strip">`, "</div>")
-	if got := strings.Count(strip, "cell-not_started"); got != 3 {
-		t.Errorf("strip has %d not_started cells, want 3 — strip was %s", got, strip)
+	if len(spec.Plans) != 1 {
+		t.Fatalf("plans = %+v; want 1", spec.Plans)
 	}
-	if got := strings.Count(strip, `<i class="cell `); got != 3 {
-		t.Errorf("strip has %d cells, want 3 — strip was %s", got, strip)
+	plan := spec.Plans[0]
+	if plan.URL != "/projects/proj/plan/1" {
+		t.Errorf("plan url = %q", plan.URL)
 	}
-
-	// §2.5: counts are counts. No count element carries a percentage.
-	for _, block := range []string{`class="prog-counts"`, `class="prog-legend"`} {
-		if seg := between(t, body, block, "</section>"); strings.Contains(seg, "%") {
-			t.Errorf("a count element carries a percentage, which 032 §4 forbids: %s", seg)
+	if plan.Landed != 0 || plan.Open != 2 || len(plan.Tasks) != 2 {
+		t.Errorf("plan = %+v; want two open tasks", plan)
+	}
+	for _, task := range plan.Tasks {
+		if task.ID == "" || task.Title == "" || task.Position == "" {
+			t.Errorf("task %+v lacks what its cell shows", task)
 		}
+	}
+	if p.Rally != nil || p.Draft != nil {
+		t.Errorf("rally = %+v, draft = %+v; want neither", p.Rally, p.Draft)
+	}
+	if head, err := st.EventLogHorizonID(context.Background()); err != nil || p.EventCursor > head {
+		t.Errorf("event cursor = %d, head = %d (%v); want a cursor at or before the head", p.EventCursor, head, err)
 	}
 }
 
-// TestProgressPageNeedsASpec: a project with no spec has no Progress page and
-// no sidebar entry pointing at one (§2, amending 056 §2).
-func TestProgressPageNeedsASpec(t *testing.T) {
+// TestProjectProgressWithoutASpec: the API answers a project with no spec with
+// nothing in any group, and 404s a project that does not exist. The page draws its
+// not-found view for both (WL-REQ-1334).
+func TestProjectProgressWithoutASpec(t *testing.T) {
 	t.Parallel()
 	st, h, _ := newTestServer(t)
 	createProject(t, st, "bare")
 
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/projects/bare/progress", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("GET /projects/bare/progress = %d, want 404", rec.Code)
+	if p := progressOf(t, h, "bare", ""); p.Counts != (model.ProgressCounts{}) {
+		t.Errorf("counts = %+v; want none", p.Counts)
 	}
-
-	overview := getPage(t, h, "/projects/bare/milestones").Body.String()
-	if strings.Contains(overview, "/projects/bare/progress") {
-		t.Error("a project with no spec still links to Progress from its sidebar")
-	}
-	if !strings.Contains(overview, "/projects/bare/tasks") {
-		t.Error("the sidebar lost its Tasks entry")
+	for _, path := range []string{"", "/summary", "/spec/1", "/events"} {
+		if rr := doReq(t, h, "GET", "/api/v1/projects/nope/progress"+path, "", nil); rr.Code != http.StatusNotFound {
+			t.Errorf("GET progress%s of an unknown project = %d; want 404", path, rr.Code)
+		}
 	}
 }
 
-// TestProgressSidebarEntry: the entry appears once the project has a spec.
+// TestProgressSidebarEntry: a templ page's sidebar links the Progress page
+// once the project has a spec (WL-REQ-332), and the address serves the SPA.
 func TestProgressSidebarEntry(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
+	createProject(t, st, "bare")
 	seedProgressProject(t, h, token, "proj")
 
-	for _, page := range []string{"/projects/proj/milestones", "/projects/proj/progress"} {
-		if !strings.Contains(getPage(t, h, page).Body.String(), "/projects/proj/progress") {
-			t.Errorf("%s has no Progress entry in its sidebar", page)
-		}
+	if !strings.Contains(getPage(t, h, "/projects/proj/milestones").Body.String(), "/projects/proj/progress") {
+		t.Error("the sidebar has no Progress entry")
+	}
+	bare := getPage(t, h, "/projects/bare/milestones").Body.String()
+	if strings.Contains(bare, "/projects/bare/progress") {
+		t.Error("a project with no spec still links to Progress from its sidebar")
+	}
+	if !strings.Contains(bare, "/projects/bare/tasks") {
+		t.Error("the sidebar lost its Tasks entry")
+	}
+	if rr := getPage(t, h, "/projects/proj/progress"); !strings.Contains(rr.Body.String(), "<title>Worklode</title>") {
+		t.Errorf("GET /projects/proj/progress is not the SPA shell: %s", rr.Body)
 	}
 }
 
-// TestProgressExpandedRow: every row ships with its detail block (§2.3) and
-// every cell with the text its tooltip shows (§2.4). progress.js has no test
-// harness, so what a Go test holds is the DOM it drives: a .detail after each
-// row, data-tip on each section and task cell, data-task on each task cell,
-// and the script tag that reads them.
-func TestProgressExpandedRow(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	seedProgressProject(t, h, token, "proj")
-
-	body := getPage(t, h, "/projects/proj/progress").Body.String()
-
-	for _, want := range []string{
-		`src="/assets/progress.js`,               // the script that expands a row
-		`aria-controls="d-WL-SPEC-66"`,           // the row names its own detail
-		`<div class="detail" id="d-WL-SPEC-66">`, // rendered server-side, hidden by CSS
-		"0 landed",                               // the plan's counts, still no percentage
-		"2 open",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("expanded row does not contain %q", want)
-		}
-	}
-
-	rows := strings.Count(body, `<div class="prog-row"`)
-	if rows == 0 {
-		t.Fatal("the page renders no spec row")
-	}
-	if got := strings.Count(body, `<div class="detail" `); got != rows {
-		t.Errorf("%d rows but %d detail blocks — every row expands into one", rows, got)
-	}
-
-	// Both minted tasks get a cell, and each carries what progress.js reads:
-	// the task id it pins on, and the line §2.4 shows.
-	cells := regexp.MustCompile(`<i class="task task-[a-z]+"[^>]*>`).FindAllString(body, -1)
-	if len(cells) != 2 {
-		t.Fatalf("task strip has %d cells, want 2: %v", len(cells), cells)
-	}
-	for _, c := range cells {
-		if !strings.Contains(c, `data-task="WL-`) || !strings.Contains(c, `data-tip="WL-`) {
-			t.Errorf("task cell %s carries no data-task/data-tip pair", c)
-		}
-	}
-
-	// Section cells carry their tooltip as data too — and no title attribute,
-	// which would show a second, native tooltip over the same cell.
-	strip := between(t, body, `<div class="strip">`, "</div>")
-	for _, c := range regexp.MustCompile(`<i class="cell[^>]*>`).FindAllString(strip, -1) {
-		if !strings.Contains(c, `data-tip="`) {
-			t.Errorf("section cell %s carries no data-tip", c)
-		}
-	}
-	if strings.Contains(strip, "title=") {
-		t.Errorf("a section cell still carries a title attribute, so it shows two tooltips: %s", strip)
-	}
-}
-
-// TestProgressRowFragment: GET .../progress/spec/{doc} renders exactly the
-// one spec's row and its detail block (§5.2), through renderWeb, so it
-// carries the page's own CSP (§4.4).
-func TestProgressRowFragment(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	spec := seedProgressProject(t, h, token, "proj")
-
-	rr := doReq(t, h, "GET", fmt.Sprintf("/projects/proj/progress/spec/%d", spec.ID), "", nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET progress/spec/%d = %d, body %s", spec.ID, rr.Code, rr.Body)
-	}
-	if got := rr.Header().Get("Content-Security-Policy"); !strings.Contains(got, "frame-ancestors 'none'") {
-		t.Errorf("Content-Security-Policy = %q, want frame-ancestors 'none'", got)
-	}
-
-	body := rr.Body.String()
-	if got := strings.Count(body, `<div class="prog-row"`); got != 1 {
-		t.Errorf("row fragment has %d .prog-row elements, want 1: %s", got, body)
-	}
-	if got := strings.Count(body, `<div class="detail" `); got != 1 {
-		t.Errorf("row fragment has %d .detail elements, want 1: %s", got, body)
-	}
-	if !strings.Contains(body, "WL-SPEC-66") {
-		t.Errorf("row fragment does not contain the spec's ref: %s", body)
-	}
-}
-
-// TestProgressRowFragmentNotFound: a doc id that is not a live spec of this
-// project 404s — a plan's own id, a spec of another project, and an id that
-// names no document at all (§5.2).
-func TestProgressRowFragmentNotFound(t *testing.T) {
+// TestProgressSpecRow: GET .../progress/spec/{doc} is exactly the row the full
+// answer holds, and 404s a doc that is not a live spec of this project: a
+// plan's own id, a spec of another project, and an id naming no document
+// (WL-REQ-1787).
+func TestProgressSpecRow(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
 	createProject(t, st, "other")
 	spec := seedProgressProject(t, h, token, "proj")
 	otherSpec := createDocViaAPI(t, h, token, model.CreateDocInput{
-		Project: "other", Kind: "spec", Number: 1, Slug: "001-other",
-		Body: progressSpecBody,
-	})
-	plan := createDocViaAPI(t, h, token, model.CreateDocInput{
-		Project: "proj", Kind: "plan", Slug: "066-progress-plan-2",
-		Body: progressPlanBody,
+		Project: "other", Kind: "spec", Number: 1, Slug: "001-other", Body: progressSpecBody,
 	})
 
+	rr := doReq(t, h, "GET", fmt.Sprintf("/api/v1/projects/proj/progress/spec/%d", spec.ID), "", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET progress/spec/%d = %d, body %s", spec.ID, rr.Code, rr.Body)
+	}
+	var row model.ProgressSpec
+	decodeInto(t, rr, &row)
+	want, _ := specIn(t, progressOf(t, h, "proj", ""), "WL-SPEC-66")
+	if fmt.Sprintf("%+v", row) != fmt.Sprintf("%+v", want) {
+		t.Errorf("row = %+v\nwant the full answer's %+v", row, want)
+	}
+
 	for name, doc := range map[string]int64{
-		"a plan's own id":           plan.ID,
+		"a plan's own id":           want.Plans[0].Doc,
 		"a spec of another project": otherSpec.ID,
 		"an id naming nothing":      spec.ID + 10000,
 	} {
-		t.Run(name, func(t *testing.T) {
-			rr := doReq(t, h, "GET", fmt.Sprintf("/projects/proj/progress/spec/%d", doc), "", nil)
-			if rr.Code != http.StatusNotFound {
-				t.Errorf("GET progress/spec/%d = %d, want 404", doc, rr.Code)
-			}
-		})
+		if rr := doReq(t, h, "GET", fmt.Sprintf("/api/v1/projects/proj/progress/spec/%d", doc), "", nil); rr.Code != http.StatusNotFound {
+			t.Errorf("%s: GET progress/spec/%d = %d, want 404", name, doc, rr.Code)
+		}
 	}
 }
 
-// TestProgressSummaryFragment: GET .../progress/summary renders the band,
-// counts, bar/legend and footer's slot — the markup the full page draws
-// outside its spec groups — through renderWeb, so it too carries
-// frame-ancestors 'none' (§4.4, §5.2).
-func TestProgressSummaryFragment(t *testing.T) {
+// TestProgressSummary: GET .../progress/summary is the full answer without its
+// spec rows (WL-REQ-1787).
+func TestProgressSummary(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
 	seedProgressProject(t, h, token, "proj")
 
-	rr := doReq(t, h, "GET", "/projects/proj/progress/summary", "", nil)
+	rr := doReq(t, h, "GET", "/api/v1/projects/proj/progress/summary", "", nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("GET progress/summary = %d, body %s", rr.Code, rr.Body)
 	}
-	if got := rr.Header().Get("Content-Security-Policy"); !strings.Contains(got, "frame-ancestors 'none'") {
-		t.Errorf("Content-Security-Policy = %q, want frame-ancestors 'none'", got)
+	if strings.Contains(rr.Body.String(), `"groups"`) {
+		t.Errorf("the summary carries spec rows, which the row route owns: %s", rr.Body)
 	}
-
-	body := rr.Body.String()
-	for _, want := range []string{
-		"prog-band",
-		`class="prog-counts"`,
-		`class="prog-bar"`,
-		`class="prog-legend"`,
-		`class="prog-footer`,
-		"No active rally",
-		">Active<",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("summary fragment does not contain %q: %s", want, body)
-		}
-	}
-	// The fragment stops at the summary: no spec row and no detail block, both
-	// of which the row fragment owns (§5.2).
-	if strings.Contains(body, `class="prog-row"`) {
-		t.Error("summary fragment renders a spec row, which is the row fragment's job")
+	var sum model.ProgressSummary
+	decodeInto(t, rr, &sum)
+	full := progressOf(t, h, "proj", "")
+	if sum.Counts != full.Counts || !slices.Equal(sum.Bar, full.Bar) || sum.Rally != nil {
+		t.Errorf("summary = %+v; want counts %+v and bar %+v", sum, full.Counts, full.Bar)
 	}
 }
 
-// TestProgressSummaryFragmentFixedHeights holds §5.4 rule 1: the band, the
-// counts, the section bar and the footer have fixed heights, so a live swap
-// of any of them moves nothing else on the page. The band and footer keep
-// their reserved slot's height whether or not there is anything to say
-// (h-12, h-14); the counts tiles hold theirs against a wrapping label
-// (h-20); the section bar renders in its own card regardless of content.
-func TestProgressSummaryFragmentFixedHeights(t *testing.T) {
+// offered renders the acts on something as "act" or "act: reason", so a test
+// can compare a whole slot at once.
+func offered(acts []model.ProgressOffer) string {
+	var out []string
+	for _, a := range acts {
+		if a.Reason != "" {
+			out = append(out, a.Act+": "+a.Reason)
+		} else {
+			out = append(out, a.Act)
+		}
+	}
+	return strings.Join(out, " | ")
+}
+
+// TestProgressActsByViewer: who is offered what, and why not (WL-REQ-1337,
+// WL-REQ-1783). Accept is on a draft spec and a draft plan and is the
+// owner's alone; Plan is on a spec with an unplanned section; Rally and
+// Review are on every row. A token is offered none, since the acts are a
+// browser session's (WL-REQ-1771).
+func TestProgressActsByViewer(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+	createProject(t, st, "proj")
+	dana := sessionFor(t, h, iss, map[string]any{
+		"preferred_username": "dana", "name": "Dana", "groups": []string{"user"},
+	})
+	erin := sessionFor(t, h, iss, map[string]any{
+		"preferred_username": "erin", "name": "Erin", "groups": []string{"user"},
+	})
+	token, err := st.CreateToken(context.Background(), "dana", "acts token", nil)
+	if err != nil {
+		t.Fatalf("create token for dana: %v", err)
+	}
+	createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "spec", Number: 66, Slug: "066-progress", Body: progressSpecBody,
+	})
+	createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "spec", Number: 67, Slug: "067-unplanned", Body: progressSpecBody,
+	})
+	createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "plan", Slug: "066-progress-plan", Body: progressPlanBody,
+	})
+
+	for _, tc := range []struct{ name, session, planned, unplanned, plan string }{
+		{name: "the owner", session: dana,
+			planned: "accept | rally | review", unplanned: "accept | plan | rally | review", plan: "accept | review"},
+		{name: "another reader", session: erin,
+			planned:   "accept: WL-SPEC-66 is owned by dana | rally | review",
+			unplanned: "accept: WL-SPEC-67 is owned by dana | plan | rally | review",
+			plan:      "accept: WL-PLAN-1 is owned by dana | review"},
+	} {
+		p := progressOf(t, h, "proj", tc.session)
+		spec, _ := specIn(t, p, "WL-SPEC-66")
+		if got := offered(spec.Acts); got != tc.planned {
+			t.Errorf("%s: a planned spec offers %q; want %q", tc.name, got, tc.planned)
+		}
+		if got := offered(spec.Plans[0].Acts); got != tc.plan {
+			t.Errorf("%s: a draft plan offers %q; want %q", tc.name, got, tc.plan)
+		}
+		bare, _ := specIn(t, p, "WL-SPEC-67")
+		if got := offered(bare.Acts); got != tc.unplanned {
+			t.Errorf("%s: an unplanned spec offers %q; want %q", tc.name, got, tc.unplanned)
+		}
+	}
+
+	rr := doReq(t, h, "GET", "/api/v1/projects/proj/progress", token, nil)
+	if strings.Contains(rr.Body.String(), `"acts"`) {
+		t.Errorf("a token is offered acts it cannot take: %s", rr.Body)
+	}
+}
+
+// TestProgressActsWhenNotSignedIn: a reader of an open instance who is not
+// signed in sees every act, each refused with its reason (WL-REQ-1337), and
+// the routes refuse them too.
+func TestProgressActsWhenNotSignedIn(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
-	seedProgressProject(t, h, token, "proj")
+	createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "spec", Number: 66, Slug: "066-progress", Body: progressSpecBody,
+	})
+	createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "plan", Slug: "066-progress-plan",
+		Body: model.Markdown(strings.Replace(string(progressPlanBody), "  - 066-progress.md#sec-3\n", "", 1)),
+	})
 
-	rr := doReq(t, h, "GET", "/projects/proj/progress/summary", "", nil)
+	spec, _ := specIn(t, progressOf(t, h, "proj", ""), "WL-SPEC-66")
+	if got, want := offered(spec.Acts), "accept: sign in to accept | plan: sign in to mint a planning task | "+
+		"rally: sign in to assemble a rally | review: sign in to request a review"; got != want {
+		t.Errorf("spec acts = %q; want %q", got, want)
+	}
+	if got, want := offered(spec.Plans[0].Acts), "accept: sign in to accept | review: sign in to request a review"; got != want {
+		t.Errorf("plan acts = %q; want %q", got, want)
+	}
+	for _, act := range progressActs {
+		if rr := jsonPost(t, h, "/api/v1/projects/proj/progress/"+act, "", `{}`); rr.Code != http.StatusForbidden {
+			t.Errorf("%s with no session = %d; want 403", act, rr.Code)
+		}
+	}
+}
+
+// progressActs are the page's write routes under .../progress/.
+var progressActs = []string{"accept", "plan", "rally/add", "rally/confirm", "rally/discard", "merge"}
+
+// TestProgressSpecWithAPlanningTask: a spec with a section no plan covers
+// offers Plan until its planning task is open, and then names the task
+// instead of offering a second one (WL-REQ-1783).
+func TestProgressSpecWithAPlanningTask(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+	createProject(t, st, "proj")
+	dana := sessionFor(t, h, iss, map[string]any{
+		"preferred_username": "dana", "name": "Dana", "groups": []string{"user"},
+	})
+	token, err := st.CreateToken(context.Background(), "dana", "plan token", nil)
+	if err != nil {
+		t.Fatalf("create token for dana: %v", err)
+	}
+	spec := createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "spec", Number: 66, Slug: "066-progress", Body: progressSpecBody,
+	})
+	rr := jsonPost(t, h, "/api/v1/projects/proj/progress/plan", dana, fmt.Sprintf(`{"doc":%d}`, spec.ID))
 	if rr.Code != http.StatusOK {
-		t.Fatalf("GET progress/summary = %d, body %s", rr.Code, rr.Body)
+		t.Fatalf("plan = %d, body %s", rr.Code, rr.Body)
 	}
+	var planned model.ProgressPlanResponse
+	decodeInto(t, rr, &planned)
+	row, _ := specIn(t, progressOf(t, h, "proj", dana), "WL-SPEC-66")
+	if row.PlanningTask == "" || row.PlanningTask != planned.Task {
+		t.Errorf("planning task = %q; want %q", row.PlanningTask, planned.Task)
+	}
+	if got := offered(row.Acts); got != "accept | rally | review" {
+		t.Errorf("acts = %q; want no Plan beside an open planning task", got)
+	}
+}
 
-	body := rr.Body.String()
-	for _, want := range []string{
-		`class="card prog-band h-12"`,
-		`class="card pad prog-count h-20"`,
-		`class="card" aria-labelledby="prog-bar-h"`,
-		`class="prog-footer h-14"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("summary fragment does not contain %q: %s", want, body)
+// TestProgressWritesNeedABrowserSession: every act is a signed-in browser
+// session's alone (WL-REQ-1771, WL-REQ-1338): a token, no session, and a post
+// without the page's headers are each refused, and a body naming an actor is
+// a 422.
+func TestProgressWritesNeedABrowserSession(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+	createProject(t, st, "proj")
+	dana := sessionFor(t, h, iss, map[string]any{
+		"preferred_username": "dana", "name": "Dana", "groups": []string{"user"},
+	})
+	token, err := st.CreateToken(context.Background(), "dana", "session token", nil)
+	if err != nil {
+		t.Fatalf("create token for dana: %v", err)
+	}
+	for _, act := range progressActs {
+		path := "/api/v1/projects/proj/progress/" + act
+		if rr := doReq(t, h, "POST", path, token, map[string]any{}); rr.Code != http.StatusForbidden {
+			t.Errorf("%s with a token = %d; want 403", act, rr.Code)
+		}
+		if rr := jsonPost(t, h, path, "", `{}`); rr.Code != http.StatusForbidden {
+			t.Errorf("%s with no session = %d; want 403", act, rr.Code)
+		}
+		if rr := withSession(t, h, "POST", path, dana, `{}`); rr.Code != http.StatusForbidden {
+			t.Errorf("%s without the page's headers = %d; want 403", act, rr.Code)
+		}
+		if rr := jsonPost(t, h, path, dana, `{"actor":"erin"}`); rr.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s naming an actor = %d; want 422", act, rr.Code)
+		}
+		if rr := jsonPost(t, h, "/api/v1/projects/nope/progress/"+act, dana, `{}`); rr.Code != http.StatusNotFound {
+			t.Errorf("%s on an unknown project = %d; want 404", act, rr.Code)
 		}
 	}
 }
 
-// TestProgressSummaryFragmentNeedsASpec: a project with no spec 404s here
-// too, matching the full page (§2, §5.2).
-func TestProgressSummaryFragmentNeedsASpec(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	createProject(t, st, "bare")
-
-	rr := doReq(t, h, "GET", "/projects/bare/progress/summary", "", nil)
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("GET progress/summary = %d, want 404", rr.Code)
-	}
-}
-
-// TestProgressDraftPlanAction: a draft plan's line and a draft spec's row
-// each carry the two-step Accept button (§3.1, §3.2). progress.js has no test
-// harness, so what a Go test holds is the DOM the script drives: a button.act
-// carrying the route it posts to and the reason it is disabled.
-//
-// This server is the open instance (WebOpen), so the viewer is nobody: the
-// button is disabled with the reason rather than hidden (§3), because the
-// store admits only the document's owner. The enabled shape is
-// TestProgressAcceptActionByViewer's, in internal/ui, where a viewer can be
-// named without a login provider.
-func TestProgressDraftPlanAction(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createDocViaAPI(t, h, token, model.CreateDocInput{
-		Project: "proj", Kind: "spec", Number: 66, Slug: "066-progress",
-		Body: progressSpecBody,
-	})
-	createDocViaAPI(t, h, token, model.CreateDocInput{
-		Project: "proj", Kind: "plan", Slug: "066-progress-plan",
-		Body: progressPlanBody,
-	})
-
-	body := getPage(t, h, "/projects/proj/progress").Body.String()
-
-	line := between(t, body, `<div class="plan" id=`, "</div>")
-	for _, want := range []string{
-		`class="act"`,
-		`data-route="accept"`,
-		`data-reason="sign in to accept"`,
-		`disabled`,
-	} {
-		if !strings.Contains(line, want) {
-			t.Errorf("the draft plan's line does not contain %q — line was %s", want, line)
-		}
-	}
-	// A disabled button carries no body and no confirmation sentence: there
-	// is nothing for the script to send.
-	accept := between(t, line, `data-route="accept"`, "</button>")
-	if strings.Contains(accept, "data-body=") {
-		t.Errorf("a disabled Accept button still carries the body it would send: %s", accept)
-	}
-	// Two buttons: the draft plan's line and the draft spec's row (§3.2).
-	if got := strings.Count(body, `data-route="accept"`); got != 2 {
-		t.Errorf("the page renders %d accept buttons, want 2 (the draft plan and the draft spec)", got)
-	}
-}
-
-// TestProgressReviewActionEnabled: POST /api/v1/reviews (WL-REQ-1323) is in
-// routeGuards, so every spec row and plan line renders its Review button,
-// pointed at that route, enabled (WL-REQ-1337).
-func TestProgressReviewActionEnabled(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createDocViaAPI(t, h, token, model.CreateDocInput{
-		Project: "proj", Kind: "spec", Number: 66, Slug: "066-progress",
-		Body: progressSpecBody,
-	})
-	createDocViaAPI(t, h, token, model.CreateDocInput{
-		Project: "proj", Kind: "plan", Slug: "066-progress-plan",
-		Body: progressPlanBody,
-	})
-
-	body := getPage(t, h, "/projects/proj/progress").Body.String()
-
-	const reason = `data-reason="Review surface (WL-SPEC-84) not yet built"`
-	if got := strings.Count(body, `data-route="/api/v1/reviews"`); got != 2 {
-		t.Errorf("the page renders %d review buttons, want 2 (the spec row and the plan line): %s", got, body)
-	}
-	if got := strings.Count(body, reason); got != 0 {
-		t.Errorf("the page renders %d disabled review reasons, want 0: %s", got, body)
-	}
-}
-
-// between returns the substring of body from the first occurrence of open
-// through the next close, for assertions scoped to one block of markup.
-func between(t *testing.T, body, open, close string) string {
-	t.Helper()
-	i := strings.Index(body, open)
-	if i < 0 {
-		t.Fatalf("markup %q not found on the page", open)
-	}
-	rest := body[i+len(open):]
-	j := strings.Index(rest, close)
-	if j < 0 {
-		t.Fatalf("markup %q has no closing %q", open, close)
-	}
-	return rest[:j]
-}
-
-// TestProgressRowReasonCounts is WL-REQ-1962 on the page: a signed-in reader
-// sees, after a spec row's next act, its open tasks counted per reason in the
-// rule's order. One task waits on the reader's decision (your turn), the
-// other has nobody on it (idle). A spec with no open task shows no counts.
-func TestProgressRowReasonCounts(t *testing.T) {
+// TestProgressStallCountsForAReader is WL-REQ-1962 in the page's data: a
+// signed-in reader gets a spec's open tasks counted per reason in the rule's
+// order. One task waits on the reader's decision (your turn), the other has
+// nobody on it (idle). A spec with no open task has no counts.
+func TestProgressStallCountsForAReader(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
 	token := seedActor(t, st, "carol", "human", "Carol", true)
@@ -498,30 +476,13 @@ func TestProgressRowReasonCounts(t *testing.T) {
 		t.Fatalf("pose decision status = %d, body %s", rr.Code, rr.Body.String())
 	}
 
-	req := httptest.NewRequest("GET", "/projects/proj/progress", nil)
-	req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET progress page = %d, body %s", rr.Code, rr.Body.String())
+	p := progressOf(t, h, "proj", session)
+	spec, _ := specIn(t, p, "WL-SPEC-66")
+	want := []model.ProgressSlice{{State: "your_turn", Count: 1}, {State: "idle", Count: 1}}
+	if !slices.Equal(spec.Counts, want) {
+		t.Errorf("WL-SPEC-66 counts = %+v; want %+v", spec.Counts, want)
 	}
-	body := rr.Body.String()
-	text := func(markup string) string {
-		return html.UnescapeString(strings.Join(strings.Fields(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(markup, " ")), " "))
-	}
-
-	next := between(t, body, `aria-controls="d-WL-SPEC-66">`, `<div class="act">`)
-	if got, want := text(between(t, next, `<div class="next muted small">`, "</div>")), " 1 your turn · 1 idle"; !strings.HasSuffix(got, want) {
-		t.Errorf("WL-SPEC-66 next act = %q, want it to end %q", got, want)
-	}
-	for _, want := range []string{`class="stall stall-your_turn"`, `class="stall stall-idle"`} {
-		if !strings.Contains(next, want) {
-			t.Errorf("WL-SPEC-66 row has no %s: %s", want, next)
-		}
-	}
-
-	other := between(t, body, `aria-controls="d-WL-SPEC-67">`, `<div class="act">`)
-	if strings.Contains(other, "stall") {
-		t.Errorf("WL-SPEC-67 has no open task but shows counts: %s", other)
+	if other, _ := specIn(t, p, "WL-SPEC-67"); len(other.Counts) != 0 {
+		t.Errorf("WL-SPEC-67 has no open task but counts %+v", other.Counts)
 	}
 }

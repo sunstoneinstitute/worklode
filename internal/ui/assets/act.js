@@ -1,9 +1,7 @@
-// act.js drives the two-step action buttons (WL-REQ-1337) outside the
-// Progress page: the document page's Accept and Publish and the task page's
-// Publish. The markup and write gate are progress.js's; what differs is that
-// data-route is an absolute path, a disabled button's reason is shown as its
-// native title, and a successful write reloads the page, since these pages
-// follow no event stream.
+// act.js drives the two-step action buttons (WL-REQ-1337) of the document,
+// task and rule pages: Accept and Publish. data-route is an absolute path, a
+// disabled button's reason is shown as its native title, and a successful
+// write reloads the page, since these pages follow no event stream.
 // Served at /assets/act.js by internal/api's assetHandler.
 (function () {
   var armed = null;
@@ -61,10 +59,13 @@
       a.parentNode.insertBefore(note, a.nextSibling);
       setTimeout(function () { if (note.parentNode) note.parentNode.removeChild(note); }, 5000);
     };
-    fetch(a.getAttribute("data-route"), {
+    var route = a.getAttribute("data-route");
+    // The API and the cockpit's own routes each ask for their page's name.
+    var from = route.indexOf("/api/v1/") === 0 ? "lode-web" : "lode-cockpit";
+    fetch(route, {
       method: "POST",
       credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-Requested-With": "lode-cockpit" },
+      headers: { "Content-Type": "application/json", "X-Requested-With": from },
       body: a.getAttribute("data-body") || "{}"
     }).then(function (res) {
       if (res.ok) {
