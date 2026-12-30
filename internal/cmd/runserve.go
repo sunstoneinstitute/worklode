@@ -111,9 +111,9 @@ puts it.
   LODE_RUNNER_GITHUB_APP_KEY  github-app-key   the private key of the GitHub App named by --github-app
   LODE_RUNNER_GITHUB_TOKEN    github-token     an App's own token (ghs_...) instead of its key
 
-It takes them out of its environment, so no program that
-it starts has them. Files are safer: every program of the same user can read
-the environment that a process was started with.
+It takes them out of its environment, so no program that it starts has them.
+Files are safer: every program of the same user can read the environment that a
+process was started with.
 
 An agent reaches the model through the runner, the Worklode server and the
 common package registries, and nothing else. A project names more hosts in
