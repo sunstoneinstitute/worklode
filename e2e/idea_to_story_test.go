@@ -834,9 +834,9 @@ func TestIdeaSentBackAndStopped(t *testing.T) {
 }
 
 // TestNewVersionAsksAgain takes an investigation with everything signed off
-// and changes the analysis: its own reviewer is asked again, whoever signed
-// what is built on it says whether that still holds, and nothing may be
-// published in between.
+// and changes the analysis: its own reviewer is asked again, whoever carries
+// what is built on it writes what the change means, whoever signed it says
+// whether it still holds, and nothing may be published in between.
 func TestNewVersionAsksAgain(t *testing.T) {
 	s := newStoryTest(t, bySession)
 	p := s.launched("HARB")
@@ -881,9 +881,31 @@ func TestNewVersionAsksAgain(t *testing.T) {
 		return g.Impact[0].Approval
 	}
 
+	// First whoever carries the work writes what the change means for it: the
+	// one who submitted the version under review, or the lead. Nobody who
+	// signed it can answer before they read that.
+	note := func(name, signer, writer, text string) model.Approval {
+		t.Helper()
+		q := question(name)
+		path, in := fmt.Sprintf("/approvals/%d/note", q.ID), model.ApprovalNoteInput{Note: model.Markdown(text)}
+		for _, verdict := range []string{"approve", "reject"} {
+			in := approve(q)
+			in.Verdict, in.Note = verdict, "I read it."
+			s.refused(http.StatusConflict, "Nobody has written yet what this change means", signer, "POST", decidePath(q), in)
+		}
+		for _, who := range []string{signer, "rana", "otto"} {
+			s.refused(http.StatusForbidden, "can write what this change means", who, "POST", path, in)
+		}
+		s.refused(http.StatusUnprocessableEntity, "needs text", writer, "POST", path, model.ApprovalNoteInput{Note: " "})
+		s.ok(writer, "POST", path, in, nil)
+		if q = question(name); q.Note == nil || string(*q.Note) != text {
+			t.Errorf("question about %s carries the note %v, want %q", name, q.Note, text)
+		}
+		return q
+	}
+
 	// The methodology still holds, says one who signed it.
-	q := question(methodology)
-	s.ok("lena", "POST", fmt.Sprintf("/approvals/%d/note", q.ID), model.ApprovalNoteInput{Note: "Only a rounding error was fixed."}, nil)
+	q := note(methodology, "ingrid", "lena", "Only a rounding error was fixed.")
 	for _, who := range []string{"rana", "david", "otto"} {
 		s.refused(http.StatusForbidden, "", who, "POST", decidePath(q), approve(q))
 	}
@@ -893,7 +915,7 @@ func TestNewVersionAsksAgain(t *testing.T) {
 	}
 
 	// The report does not, says another. Its three reviewers sign it again.
-	q = question(report)
+	q = note(report, "jonas", submitter(report), "The headline number may be a different one.")
 	s.decide("jonas", q, "reject", "The headline number changed.")
 	for _, r := range storyReviewers[report] {
 		if a := s.lane(p, report, r.lane); a.State != "awaiting" || a.SubjectRevision != "v1" {
