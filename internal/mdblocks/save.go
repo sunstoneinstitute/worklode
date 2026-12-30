@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -144,9 +145,15 @@ func firstDifference(want, got []shown, attrs bool) *place {
 
 // same reports whether s and t show the same, but for the blocks in them.
 func (s shown) same(t shown) bool {
+	if s.kind == "source" && t.kind == "source" {
+		// An item that starts a list may have either mark (numbers).
+		s.prop, t.prop = numberMark.ReplaceAllString(s.prop, "$1."), numberMark.ReplaceAllString(t.prop, "$1.")
+	}
 	return s.kind == t.kind && s.prop == t.prop && s.num == t.num && likeText(s.text, t.text) &&
 		slices.EqualFunc(s.rows, t.rows, func(a, b [][]glyph) bool { return slices.EqualFunc(a, b, likeText) })
 }
+
+var numberMark = regexp.MustCompile(`\A(\d+)\)`)
 
 // blame is the refusal of blocks whose stored form differs first at at. A
 // block that is stored well on its own is changed by a source block near it.
