@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,7 +33,7 @@ func taskCanonicalURL(t *model.Task, projectKey string) string {
 	if !ok || key != projectKey {
 		return ""
 	}
-	return fmt.Sprintf("/projects/%s/%s/%d", t.Project, t.Kind, n)
+	return fmt.Sprintf("/projects/%s/%s/%d", url.PathEscape(t.Project), t.Kind, n)
 }
 
 // withQuery appends r's raw query to path, so a redirect keeps parameters
@@ -46,8 +47,8 @@ func withQuery(path string, r *http.Request) string {
 
 // projectEntityPage handles GET /projects/{proj}/{kind}/{n} and its /{ver}
 // sibling. A document kind serves the document page, or one version of it; a
-// task kind serves the task page, and a task named under another kind, or
-// under "task", redirects to its own. Tasks have no versions. A {ver} of
+// task kind serves the task's page in the web app (taskAddress). Tasks have
+// no versions. A {ver} of
 // "edit" is the SPA's body editor (spaViaCanonical), which resolves {kind}
 // itself.
 func (s *server) projectEntityPage(w http.ResponseWriter, r *http.Request) {
@@ -70,19 +71,37 @@ func (s *server) projectEntityPage(w http.ResponseWriter, r *http.Request) {
 		s.projectDocPage(w, r, p, kind, n, ver)
 	// "task" is no task kind: it is a kind-free alias that redirects below.
 	case (slices.Contains(ns.TaskKinds, kind) || kind == "task") && ver == "":
-		t, err := s.st.GetTask(r.Context(), fmt.Sprintf("%s-%d", p.Key, n))
-		if err != nil {
-			s.webStoreErr(w, err)
-			return
-		}
-		if t.Kind != kind {
-			http.Redirect(w, r, withQuery(taskCanonicalURL(t, p.Key), r), http.StatusFound)
-			return
-		}
-		s.renderTaskPage(w, r, t.ID)
+		s.taskAddress(w, r, fmt.Sprintf("%s-%d", p.Key, n))
 	default:
 		webErr(w, http.StatusNotFound, "not found")
 	}
+}
+
+// taskPage handles GET /tasks/{id}.
+func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
+	s.taskAddress(w, r, r.PathValue("id"))
+}
+
+// taskAddress answers an address that names the task id: with the task's page
+// in the web app (WL-REQ-1755) at its own address, a redirect there from any
+// other (the task's bare id, an id it had before, another kind), and 404 when
+// there is no such task.
+func (s *server) taskAddress(w http.ResponseWriter, r *http.Request, id string) {
+	t, err := s.st.GetTask(r.Context(), id)
+	if err != nil {
+		s.webStoreErr(w, err)
+		return
+	}
+	path, _, err := s.taskPaths(r.Context(), t)
+	if err != nil {
+		s.webStoreErr(w, err)
+		return
+	}
+	if decoded, err := url.PathUnescape(path); err == nil && decoded != r.URL.Path {
+		http.Redirect(w, r, withQuery(path, r), http.StatusFound)
+		return
+	}
+	s.spaShell(w, r)
 }
 
 // projectDocPage serves the document branch of projectEntityPage. ?v=<n> is

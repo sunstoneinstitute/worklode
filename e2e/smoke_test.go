@@ -14,7 +14,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -121,6 +120,37 @@ func getPage(t *testing.T, url string) (int, string) {
 		t.Fatalf("read %s: %v", url, err)
 	}
 	return resp.StatusCode, string(body)
+}
+
+// getTaskPage opens a task's page as a browser does, the address and then the
+// data the page draws, and returns that data.
+func getTaskPage(t *testing.T, baseURL, id string) model.TaskPage {
+	t.Helper()
+	if code, body := getPage(t, baseURL+"/tasks/"+id); code != http.StatusOK {
+		t.Fatalf("GET /tasks/%s: status = %d, want 200 (body %s)", id, code, body)
+	}
+	code, body := getPage(t, baseURL+"/api/v1/tasks/"+id+"/page?as=blocks")
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/tasks/%s/page: status = %d, want 200 (body %s)", id, code, body)
+	}
+	var page model.TaskPage
+	if err := json.Unmarshal([]byte(body), &page); err != nil {
+		t.Fatalf("task page of %s: %v", id, err)
+	}
+	return page
+}
+
+// relatedTasks is the ids a task's page lists under one relation.
+func relatedTasks(page model.TaskPage, key string) []string {
+	var ids []string
+	for _, r := range page.Relations {
+		if r.Key == key {
+			for _, l := range r.Tasks {
+				ids = append(ids, l.ID)
+			}
+		}
+	}
+	return ids
 }
 
 // getAuthed fetches url with a bearer token and returns its status code and
@@ -577,8 +607,5 @@ func assertWebPages(t *testing.T, baseURL, taskID string) {
 		}
 	}
 
-	code, body = getPage(t, fmt.Sprintf("%s/tasks/%s", baseURL, taskID))
-	if code != http.StatusOK {
-		t.Fatalf("GET /tasks/%s: status = %d, want 200 (body %s)", taskID, code, body)
-	}
+	getTaskPage(t, baseURL, taskID)
 }

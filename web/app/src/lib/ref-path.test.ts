@@ -18,5 +18,8 @@ test("a page of the app is itself, and what only the server resolves stays its o
   const queryClient = createQueryClient({ test: true })
   queryClient.setQueryData(queryKeys.projects.detail("p1"), { id: "p1", key: "WL" })
   expect(appPath("/projects/p1/rule/12?view=draft", queryClient)).toBe("/projects/p1/rule/12?view=draft")
-  for (const href of ["/tasks/WL-1", "/WL-MILE-2", "https://example.com/", "#steps", "/blob/abc"]) expect(appPath(href, queryClient)).toBeUndefined()
+  // A task's page finds the project by itself, loaded or not
+  expect(appPath("/WL-1", queryClient)).toBe("/tasks/WL-1")
+  expect(appPath("/tasks/DP-1", queryClient)).toBe("/tasks/DP-1")
+  for (const href of ["/WL-MILE-2", "https://example.com/", "#steps", "/blob/abc"]) expect(appPath(href, queryClient)).toBeUndefined()
 })

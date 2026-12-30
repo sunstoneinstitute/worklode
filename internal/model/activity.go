@@ -42,3 +42,41 @@ type ActivityAttrs struct {
 	ToolInputSizeBytes  int64  `json:"tool_input_size_bytes,omitempty"`
 	ToolResultSizeBytes int64  `json:"tool_result_size_bytes,omitempty"`
 }
+
+// TaskActivityRow is one activity row as a person reads it (WL-REQ-1237):
+// when it happened, the event without its claude_code. prefix, a one-line
+// summary derived from the allowlisted attributes, and the agent session it
+// came from. ID orders the rows and is the live stream's cursor.
+type TaskActivityRow struct {
+	ID      int64     `json:"id"`
+	At      time.Time `json:"at"`
+	Event   string    `json:"event"`
+	Summary string    `json:"summary,omitempty"`
+	Session string    `json:"session,omitempty"`
+}
+
+// TaskActivityResponse is GET /api/v1/tasks/{id}/activity: one page, newest
+// first. NextBefore is the next page's before, 0 when this page ends the log.
+type TaskActivityResponse struct {
+	Activity   []TaskActivityRow `json:"activity"`
+	NextBefore int64             `json:"next_before,omitempty"`
+}
+
+// TaskActivityParams is the query string of
+// GET /api/v1/tasks/{id}/activity?before=&limit=.
+type TaskActivityParams struct {
+	// Before names the row the page ends above: rows older than it follow.
+	// Absent, the page starts at the newest row.
+	Before int64 `query:"before,omitempty"`
+	// Limit is the most rows to return, 200 when absent and at most 200.
+	Limit int `query:"limit,omitempty"`
+}
+
+// TaskActivityStreamParams is the query string of
+// GET /api/v1/tasks/{id}/activity/events?after=.
+type TaskActivityStreamParams struct {
+	// After is the id of the newest row the client has; the stream sends what
+	// follows it. Absent, the stream starts at the newest stored row. A
+	// Last-Event-ID header, which a reconnecting browser sends, wins over it.
+	After int64 `query:"after,omitempty"`
+}

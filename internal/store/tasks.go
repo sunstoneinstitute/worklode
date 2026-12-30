@@ -1355,6 +1355,29 @@ func (s *Store) ListEdges(ctx context.Context, taskID string) (out, in []Edge, e
 	return out, in, nil
 }
 
+// TaskLinks returns the title and state of every task in ids, by id. A
+// tombstoned task is included and marked: an edge to one is still stored.
+func (s *Store) TaskLinks(ctx context.Context, ids []string) (map[string]model.TaskLink, error) {
+	out := make(map[string]model.TaskLink, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, title, state, deleted_at IS NOT NULL FROM tasks WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("task links: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var l model.TaskLink
+		if err := rows.Scan(&l.ID, &l.Title, &l.State, &l.Deleted); err != nil {
+			return nil, fmt.Errorf("scan task link: %w", err)
+		}
+		out[l.ID] = l
+	}
+	return out, rows.Err()
+}
+
 // AllDependsOnEdges returns every edge of the dependsOn family as stored
 // (FromTask is the dependent, ToTask its prerequisite), ordered by from_task,
 // to_task then type, for the overview's critical-path join: the DAG spans
