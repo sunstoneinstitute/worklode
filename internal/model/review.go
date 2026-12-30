@@ -65,7 +65,8 @@ type ReviewGate struct {
 	// Summary is one line for a person: who decided, or what is missing.
 	Summary string `json:"summary"`
 	// NeedsPerson lists why the reviewer agent may not approve this change
-	// alone, empty when it may.
+	// alone, whatever State is. It is empty when the agent may, and while it has
+	// no verdict on the current heads.
 	NeedsPerson []string `json:"needs_person,omitempty"`
 }
 
@@ -273,13 +274,18 @@ type ReviewDiffParams struct {
 }
 
 // ReviewBlobParams are the query parameters of a change review's blob route.
-// Path is relative to the repository root.
+// Path is relative to the repository root. Repo and Number name one of the
+// review's pull requests, to read the file at its head, and are both empty to
+// read it at base_ref.
 type ReviewBlobParams struct {
-	Path string `query:"path"`
+	Path   string `query:"path"`
+	Repo   string `query:"repo"`
+	Number int64  `query:"number"`
 }
 
-// ReviewBlob is the git blob of one file at a change review's base_ref, the
-// blob_sha a thread on that file anchors to (WL-REQ-1317).
+// ReviewBlob is the git blob of one file at a change review's base_ref or at a
+// pull request's head, the blob_sha a thread on that file anchors to
+// (WL-REQ-1317).
 type ReviewBlob struct {
 	Repo string `json:"repo"`
 	SHA  string `json:"sha"`

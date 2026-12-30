@@ -5680,11 +5680,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the git blob sha of a file at a change review's base_ref, from GitHub */
+        /** Get the git blob sha of a file at a change review's base_ref, or at the head of the pull request repo and number name, from GitHub */
         get: {
             parameters: {
                 query?: {
                     path?: string;
+                    repo?: string;
+                    number?: number;
                 };
                 header?: never;
                 path: {
@@ -5774,7 +5776,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a change review's diff, from GitHub: base_ref from its merge base with the default branch */
+        /** Get a change review's diff, from GitHub: the head of the pull request repo and number name against its base branch, or base_ref from its merge base with the default branch */
         get: {
             parameters: {
                 query?: {
@@ -5798,8 +5800,26 @@ export interface paths {
                         "application/json": components["schemas"]["ReviewDiff"];
                     };
                 };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Not Found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Request Entity Too Large */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6055,6 +6075,15 @@ export interface paths {
                         "application/json": components["schemas"]["Review"];
                     };
                 };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Forbidden */
                 403: {
                     headers: {
@@ -6064,8 +6093,26 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Conflict */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Request Entity Too Large */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };

@@ -1,6 +1,6 @@
-// reviewgate.go is the server's part of the change review gate (WL-REQ-1777):
-// who a verdict comes from, what the changed files say about it, and the loop
-// that puts the gate's answer on GitHub.
+// reviewgate.go is what the change review gate (WL-REQ-1777) asks of a request:
+// who a verdict comes from and what the changed files say about it.
+// reviewgateloop.go puts the gate's answer on GitHub.
 package api
 
 import (
@@ -49,14 +49,17 @@ func (s *server) judgeFiles(w http.ResponseWriter, r *http.Request, id int64, in
 	case err == nil:
 		by.Judged, by.NeedsPerson = true, needs
 	case errors.Is(err, store.ErrHeadsMoved):
+		s.reviewMetrics.RoundRefused("heads")
 		s.mapStoreErr(w, err)
 		return false
 	case in.Verdict != "approved":
 		s.log.Warn("review: changed files not read for a rejection", "review", id, "err", err)
 	case s.appAuth == nil:
+		s.reviewMetrics.RoundRefused("files")
 		writeErr(w, http.StatusServiceUnavailable, "no GitHub App is configured, so nobody can tell what the change touches")
 		return false
 	default:
+		s.reviewMetrics.RoundRefused("files")
 		s.log.Error("review: changed files not read", "review", id, "err", err)
 		writeErr(w, http.StatusBadGateway, "github could not be read: "+githubMessage(err))
 		return false
@@ -101,6 +104,18 @@ func (s *server) needsPerson(ctx context.Context, heads []model.ReviewHead) ([]s
 		}
 	}
 	return review.NeedsPersonFor(files, truncated), nil
+}
+
+// kickAfterDelivery makes the review gate loop look once next has stored a GitHub
+// delivery the gate can depend on.
+func (s *server) kickAfterDelivery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+		switch r.Header.Get("X-GitHub-Event") {
+		case "pull_request", "merge_group", "push":
+			s.kickReviewGate()
+		}
+	})
 }
 
 // kickReviewGate makes the review gate loop look now.

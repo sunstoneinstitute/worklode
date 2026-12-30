@@ -65,6 +65,9 @@ func TestDiffFromDefault(t *testing.T) {
 		"/repos/acme/app/compare/trunk...b16": func(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, strings.Repeat("x", 10<<20+1))
 		},
+		"/repos/acme/app/compare/release...c0ffee": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotAcceptable) // GitHub's answer to a diff it does not make
+		},
 	})
 	if got, err := rc.DiffFromDefault(t.Context(), "c0ffee"); err != nil || got != diff {
 		t.Errorf("DiffFromDefault = %q, %v, want %q", got, err, diff)
@@ -72,7 +75,10 @@ func TestDiffFromDefault(t *testing.T) {
 	if _, err := rc.DiffFromDefault(t.Context(), "dead"); !errors.Is(err, githubauth.ErrContentNotFound) {
 		t.Errorf("unknown commit = %v, want ErrContentNotFound", err)
 	}
-	if got, err := rc.DiffFromDefault(t.Context(), "b16"); err == nil || got != "" {
+	if _, err := rc.Diff(t.Context(), "release", "c0ffee"); !errors.Is(err, githubauth.ErrDiffTooLarge) {
+		t.Errorf("a diff GitHub refuses = %v, want ErrDiffTooLarge", err)
+	}
+	if got, err := rc.DiffFromDefault(t.Context(), "b16"); !errors.Is(err, githubauth.ErrDiffTooLarge) || got != "" {
 		t.Errorf("diff over the cap = %d bytes, %v, want an error and no partial diff", len(got), err)
 	}
 }

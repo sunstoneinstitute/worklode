@@ -121,6 +121,15 @@ func (c Change) Gate() model.ReviewGate {
 			agents[v.Actor] = v
 		}
 	}
+	// Whatever the state, so that a reader knows a person must approve before the
+	// agent's own requests are settled.
+	for _, a := range c.Agents {
+		for _, r := range agents[a].NeedsPerson {
+			if !slices.Contains(g.NeedsPerson, r) {
+				g.NeedsPerson = append(g.NeedsPerson, r)
+			}
+		}
+	}
 	var approver string
 	for _, a := range order {
 		if !people[a].Approved {
@@ -140,7 +149,7 @@ func (c Change) Gate() model.ReviewGate {
 		g.State, g.Summary = "approved", "Approved by "+approver
 		return g
 	}
-	var waiting, needs []string
+	var waiting []string
 	for _, a := range c.Agents {
 		v, ok := agents[a]
 		if !ok {
@@ -151,18 +160,13 @@ func (c Change) Gate() model.ReviewGate {
 			g.State, g.Summary = "rejected", a+" asks for changes"
 			return g
 		}
-		for _, r := range v.NeedsPerson {
-			if !slices.Contains(needs, r) {
-				needs = append(needs, r)
-			}
-		}
 	}
 	switch names := strings.Join(c.Agents, ", "); {
-	case len(c.Agents) > 0 && len(waiting) == 0 && len(needs) == 0:
+	case len(c.Agents) > 0 && len(waiting) == 0 && len(g.NeedsPerson) == 0:
 		g.State, g.Summary = "approved", "Approved by "+names
 	case len(c.Agents) > 0 && len(waiting) == 0:
-		g.State, g.NeedsPerson = "needs_person", needs
-		g.Summary = "Approved by " + names + ". A person must approve too: " + strings.Join(needs, ", ")
+		g.State = "needs_person"
+		g.Summary = "Approved by " + names + ". A person must approve too: " + strings.Join(g.NeedsPerson, ", ")
 	case earlier:
 		g.State, g.Summary = "outdated", "Changed since its last review"
 	case len(waiting) > 0:
@@ -171,6 +175,29 @@ func (c Change) Gate() model.ReviewGate {
 		g.State, g.Summary = "missing", "Waits for a review by a person"
 	}
 	return g
+}
+
+// Status is the commit status a pull request of a change should show, in a
+// repository whose project asks for mode. Under advisory it blocks nothing and
+// only says what the gate says.
+func Status(mode string, g model.ReviewGate, draft bool) (state, description string) {
+	switch {
+	case mode != GateEnforce:
+		return "success", "Advisory: " + g.Summary
+	case g.State == "rejected":
+		return "failure", g.Summary
+	case draft:
+		return "pending", "Draft. " + g.Summary
+	case g.State == "approved":
+		return "success", g.Summary
+	}
+	return "pending", g.Summary
+}
+
+// WorseStatus reports whether status state a holds a merge more than b does.
+func WorseStatus(a, b string) bool {
+	order := []string{"success", "pending", "failure"}
+	return slices.Index(order, a) > slices.Index(order, b)
 }
 
 // maxStatusDescription is how many characters GitHub takes in the description

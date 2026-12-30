@@ -381,6 +381,16 @@ func (s *server) submitRound(w http.ResponseWriter, r *http.Request) {
 			}
 			return err
 		}); err != nil {
+		if req.Verdict != "" {
+			reason := "other"
+			switch {
+			case errors.Is(err, store.ErrHeadsMoved):
+				reason = "heads"
+			case errors.Is(err, store.ErrForbidden):
+				reason = "reviewer"
+			}
+			s.reviewMetrics.RoundRefused(reason)
+		}
 		return
 	}
 	if rev.Subject == "change" {
@@ -586,8 +596,10 @@ var reviewRouteDocs = map[string]routeDoc{
 		summary: "Submit a reviewer round (verdict set) or an author round (base_ref set, no verdict)",
 		request: model.ReviewRoundInput{},
 		responses: map[int]any{http.StatusCreated: model.Review{},
-			http.StatusForbidden: model.ErrorResponse{}, http.StatusConflict: model.ErrorResponse{},
-			http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusBadGateway: model.ErrorResponse{},
+			http.StatusBadRequest: model.ErrorResponse{}, http.StatusForbidden: model.ErrorResponse{},
+			http.StatusNotFound: model.ErrorResponse{}, http.StatusConflict: model.ErrorResponse{},
+			http.StatusRequestEntityTooLarge: model.ErrorResponse{},
+			http.StatusUnprocessableEntity:   model.ErrorResponse{}, http.StatusBadGateway: model.ErrorResponse{},
 			http.StatusServiceUnavailable: model.ErrorResponse{}},
 	},
 	"GET /api/v1/reviews/{id}/rounds/{n}": {

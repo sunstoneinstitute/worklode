@@ -13,6 +13,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/githubauth"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/review"
 )
 
 // progressMerge handles POST /projects/{id}/progress/merge. The branch's
@@ -76,6 +77,23 @@ func (s *server) progressMerge(w http.ResponseWriter, r *http.Request) {
 	case pr.QueuedAt != nil:
 		conflict = fmt.Sprintf("PR %s#%d is already queued for merge", pr.Repo, pr.Number)
 	}
+	// Where the review gate is enforced, the button merges what was approved and
+	// nothing else (WL-REQ-1777).
+	head := ""
+	if conflict == "" {
+		var gate *model.ReviewGate
+		if gate, err = s.st.GateOfPull(ctx, pr.Repo, pr.Number); err != nil {
+			s.observeProgressWrite("merge", "error")
+			s.mapStoreErr(w, err)
+			return
+		}
+		if gate.Mode == review.GateEnforce {
+			head = pr.HeadSHA
+			if gate.State != "approved" {
+				conflict = fmt.Sprintf("PR %s#%d is not approved: %s", pr.Repo, pr.Number, gate.Summary)
+			}
+		}
+	}
 	if conflict != "" {
 		s.observeProgressWrite("merge", "conflict")
 		writeErr(w, http.StatusConflict, conflict)
@@ -103,7 +121,7 @@ func (s *server) progressMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	callErr := s.callGitHubMerge(ctx, op, pr.Repo, pr.Number)
+	callErr := s.callGitHubMerge(ctx, op, pr.Repo, pr.Number, head)
 	outcome, message := "ok", ""
 	if callErr != nil {
 		outcome, message = "refused", githubMessage(callErr)
@@ -138,7 +156,7 @@ func (s *server) progressMerge(w http.ResponseWriter, r *http.Request) {
 // callGitHubMerge performs the operation itself. Each costs one read first:
 // enqueuing needs the PR's GraphQL node id, which REST publishes; merging
 // needs the method the repository allows.
-func (s *server) callGitHubMerge(ctx context.Context, op, repo string, number int64) error {
+func (s *server) callGitHubMerge(ctx context.Context, op, repo string, number int64, head string) error {
 	if op == "merge" {
 		s.observeGitHubCall("merge_method")
 		method, err := s.appAuth.MergeMethod(ctx, repo)
@@ -146,7 +164,7 @@ func (s *server) callGitHubMerge(ctx context.Context, op, repo string, number in
 			return err
 		}
 		s.observeGitHubCall("merge_pr")
-		return s.appAuth.MergePR(ctx, repo, number, method)
+		return s.appAuth.MergePR(ctx, repo, number, method, head)
 	}
 	s.observeGitHubCall("pr_node_id")
 	nodeID, err := s.appAuth.PRNodeID(ctx, repo, number)
@@ -154,7 +172,7 @@ func (s *server) callGitHubMerge(ctx context.Context, op, repo string, number in
 		return err
 	}
 	s.observeGitHubCall("enqueue_pr")
-	return s.appAuth.EnqueuePR(ctx, repo, nodeID)
+	return s.appAuth.EnqueuePR(ctx, repo, nodeID, head)
 }
 
 // githubMessage is what the result event records about a failure: GitHub's

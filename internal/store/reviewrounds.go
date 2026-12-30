@@ -491,8 +491,8 @@ func CloseReview(tx *sql.Tx, now time.Time, reviewID int64, outcome string, even
 // closeTaskReview closes the task's open review, if any, with outcome. The
 // caller holds the task row, and CloseReview moves no task, so a close cannot
 // re-enter transitionKnown. A task lands when its first repository does, and the
-// gate still needs the review for a pull request open in another: SyncGateReviews
-// closes it after the last one.
+// gate still needs the review for a pull request open in another: the review loop
+// closes it after the last one (GateReviewWork).
 func closeTaskReview(tx *sql.Tx, now time.Time, taskID, outcome string, eventID int64) error {
 	var id int64
 	err := tx.QueryRow(`SELECT id FROM reviews WHERE task_id = $1 AND closed_at IS NULL`, taskID).Scan(&id)

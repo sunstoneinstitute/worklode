@@ -938,7 +938,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	s.hookMetrics = hookMetrics
 	s.pollMetrics = reconcile.NewMetrics(reg)
 	s.reviewMetrics = review.NewMetrics(reg)
-	r.public("POST /hooks/github", hooks.NewGitHubHandler(s.st, s.cfg.GitHubWebhookSecret, s.log, onSkillPush, s.appAuth, s.kickBranchRules, hookMetrics))
+	r.public("POST /hooks/github", s.kickAfterDelivery(
+		hooks.NewGitHubHandler(s.st, s.cfg.GitHubWebhookSecret, s.log, onSkillPush, s.appAuth, s.kickBranchRules, hookMetrics)))
 	r.public("POST /hooks/flux", hooks.NewFluxHandler(s.st, s.cfg.FluxWebhookSecret, s.cfg.ClusterEnvMap, s.log, hookMetrics))
 	r.public("POST /hooks/catalog", hooks.NewCatalogHandler(s.st, s.cfg.CatalogWebhookSecret, s.log, hookMetrics))
 	r.public("POST /hooks/ci", hooks.NewCIHandler(s.st, s.cfg.CIWebhookSecret, s.log, hookMetrics))
@@ -1555,6 +1556,13 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 			// The merge status (WL-REQ-1901), which needs the App as well.
 			poster := &mergeStatusPoster{s: s, retries: map[string]mergeStatusRetry{}}
 			go lockSweepLoop(cfg.BackgroundCtx, cmp.Or(cfg.EventPoll, mergeStatusEvery), poster.post)
+			// The review gate (WL-REQ-1777): it opens reviews as its own actor.
+			if err := st.EnsureServiceActor(context.Background(), store.GateActorID, "Worklode"); err != nil {
+				return nil, nil, fmt.Errorf("ensure %s actor: %w", store.GateActorID, err)
+			}
+			s.reviewGateKick = make(chan struct{}, 1)
+			go newReviewGateLoop(s, cmp.Or(cfg.EventPoll, reviewGateEvery)).run(cfg.BackgroundCtx)
+			go lockSweepLoop(cfg.BackgroundCtx, cmp.Or(cfg.EventPoll, reviewSyncEvery), s.syncGatedRepos)
 		}
 
 		// The body lock sweep (WL-REQ-1868), gated like the loops above.

@@ -125,11 +125,15 @@ func openTaskReview(tx *sql.Tx, now time.Time, in model.OpenReviewInput, actorID
 		}
 	}
 	var id int64
+	var baseRef string
 	// Worklode opens a review itself where there is a gate. Whoever opens one after
 	// that takes it over: the reviewers and the task's move are still to come.
 	err = tx.QueryRow(
-		`UPDATE reviews SET opened_by = $2, opened_at = $3 WHERE task_id = $1 AND state <> 'closed' AND opened_by = $4 RETURNING id`,
-		in.Task, actorID, ts, GateActorID).Scan(&id)
+		`UPDATE reviews SET opened_by = $2, opened_at = $3 WHERE task_id = $1 AND state <> 'closed' AND opened_by = $4 RETURNING id, base_ref`,
+		in.Task, actorID, ts, GateActorID).Scan(&id, &baseRef)
+	if err == nil && baseRef != in.BaseRef {
+		err = advanceReview(tx, id, in.BaseRef)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		err = tx.QueryRow(
 			`INSERT INTO reviews (task_id, subject, state, base_ref, round, opened_by, opened_at)

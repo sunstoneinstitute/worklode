@@ -89,8 +89,10 @@ func verdict(v string, heads ...model.ReviewHead) model.ReviewRoundInput {
 
 // theBot is the configured reviewer whose files the server checked, and person a
 // human in their own session.
-func theBot(needs ...string) Reviewer { return Reviewer{Actor: "bot", Judged: true, NeedsPerson: needs} }
-func person(id string) Reviewer       { return Reviewer{Actor: id, Person: true} }
+func theBot(needs ...string) Reviewer {
+	return Reviewer{Actor: "bot", Judged: true, NeedsPerson: needs}
+}
+func person(id string) Reviewer { return Reviewer{Actor: id, Person: true} }
 
 func gateState(t *testing.T, s *Store, id int64) string {
 	t.Helper()

@@ -9,12 +9,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/kg/iri"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/review"
 )
@@ -49,6 +52,9 @@ type GateChange struct {
 	Open     []GatePull
 	Review   *model.Review // the row alone; nil when no review is open
 	fallback string        // the mode of a change with no open pull request
+	// holding are the open reviews of one of its pull requests, from before
+	// Worklode knew the task, with an open change request.
+	holding []int64
 }
 
 // Subject names the change for a person.
@@ -244,6 +250,7 @@ func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) er
 		for _, c := range byPR[k] {
 			if c != own {
 				c.OpenRequests += n
+				c.holding = append(c.holding, id)
 			}
 		}
 		return struct{}{}, nil
@@ -364,4 +371,273 @@ func (c *GateChange) waitsFor(ctx context.Context, db rowsQueryer, actorID strin
 		}
 	}
 	return false, nil
+}
+
+// changesOf groups pulls, which must hold every open pull request of each change,
+// into changes with their open reviews and verdicts. left are the open reviews of
+// a pull request that belongs to a task by now, by that task's change.
+func changesOf(ctx context.Context, db rowsQueryer, pulls []GatePull) (changes []*GateChange, left map[*GateChange][]*model.Review, err error) {
+	byTask, byPR := map[string]*GateChange{}, map[prKey]*GateChange{}
+	open := map[*GateChange][]GatePull{}
+	var tasks, keys []string
+	for _, p := range pulls {
+		c := byTask[p.Task]
+		if p.Task == "" || c == nil {
+			c = &GateChange{Task: p.Task}
+			if p.Task == "" {
+				c.PR = model.ReviewHead{Repo: p.Repo, Number: p.Number}
+			} else {
+				byTask[p.Task] = c
+				tasks = append(tasks, p.Task)
+			}
+			changes = append(changes, c)
+		}
+		byPR[p.key()] = c
+		keys = append(keys, p.key().String())
+		open[c] = append(open[c], p)
+	}
+	for _, c := range changes {
+		c.setPulls(open[c])
+	}
+	left = map[*GateChange][]*model.Review{}
+	if len(changes) == 0 {
+		return changes, left, nil
+	}
+	rows, err := db.QueryContext(ctx,
+		`SELECT `+reviewColumns+` FROM reviews r
+		  WHERE r.subject = 'change' AND r.state <> 'closed'
+		    AND (r.task_id = ANY($1) OR r.pr_repo || '#' || r.pr_number = ANY($2)) ORDER BY r.id`, nonNil(tasks), keys)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read open change reviews: %w", err)
+	}
+	reviews, err := collectRows(rows, "read open change reviews", scanReviewRow)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, r := range reviews {
+		if r.Task != "" {
+			byTask[r.Task].Review = r
+			continue
+		}
+		c := byPR[prKey{r.PRRepo, r.PRNumber}]
+		if c.Task == "" {
+			c.Review = r
+		} else {
+			left[c] = append(left[c], r)
+		}
+	}
+	return changes, left, loadVerdicts(ctx, db, changes)
+}
+
+func (k prKey) String() string { return k.repo + "#" + strconv.FormatInt(k.number, 10) }
+
+// gatedChanges matches every open pull request of the changes that have one in a
+// repository whose project has the gate on.
+const gatedChanges = `CASE WHEN pr.task_id IS NULL THEN coalesce(p.settings->>'review_gate', 'off') <> 'off'
+	ELSE pr.task_id IN (SELECT x.task_id FROM github_pull_requests x
+	                      JOIN project_repos xm ON xm.repo = x.repo JOIN projects xp ON xp.id = xm.project_id
+	                     WHERE x.state = 'open' AND x.task_id IS NOT NULL
+	                       AND coalesce(xp.settings->>'review_gate', 'off') <> 'off') END`
+
+// GateOfPull is the gate of the change the open pull request number of repo is
+// part of, with the mode of that repository's own project.
+func (s *Store) GateOfPull(ctx context.Context, repo string, number int64) (*model.ReviewGate, error) {
+	c, p, err := changeOfPull(ctx, s.db, repo, number)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		return &model.ReviewGate{Mode: review.GateOff, State: "missing", Summary: "No open pull request"}, nil
+	}
+	g := c.Gate()
+	g.Mode = p.Mode
+	return &g, nil
+}
+
+// changeOfPull reads the change an open pull request is part of, or nil when it is
+// not open or its repository has no project.
+func changeOfPull(ctx context.Context, db rowsQueryer, repo string, number int64) (*GateChange, GatePull, error) {
+	pulls, err := gatePulls(ctx, db,
+		`(pr.repo = $1 AND pr.number = $2)
+		 OR pr.task_id = (SELECT task_id FROM github_pull_requests WHERE repo = $1 AND number = $2)`, repo, number)
+	if err != nil {
+		return nil, GatePull{}, err
+	}
+	i := slices.IndexFunc(pulls, func(p GatePull) bool { return p.Repo == repo && p.Number == number })
+	if i < 0 {
+		return nil, GatePull{}, nil
+	}
+	changes, _, err := changesOf(ctx, db, pulls)
+	if err != nil {
+		return nil, GatePull{}, err
+	}
+	return changes[0], pulls[i], nil
+}
+
+// GateWork is one thing the review loop does to the reviews themselves. Exactly
+// one of its fields is set.
+type GateWork struct {
+	Open    *GateChange   // has no review
+	Refresh *GateChange   // its review is behind its pull requests or its gate
+	Adopt   *model.Review // of a pull request that belongs to a task now
+	Close   *model.Review // of a change with nothing left to merge
+}
+
+// GateReviewWork lists what the reviews of gated changes need, so that each open
+// change has one open review at its newest commit (WL-REQ-1777).
+func (s *Store) GateReviewWork(ctx context.Context) (out []GateWork, err error) {
+	err = s.snapshot(ctx, func(db rowsQueryer) error {
+		out, err = gateReviewWork(ctx, db)
+		return err
+	})
+	return out, err
+}
+
+func gateReviewWork(ctx context.Context, db rowsQueryer) ([]GateWork, error) {
+	pulls, err := gatePulls(ctx, db, gatedChanges)
+	if err != nil {
+		return nil, err
+	}
+	changes, left, err := changesOf(ctx, db, pulls)
+	if err != nil {
+		return nil, err
+	}
+	var out []GateWork
+	for _, c := range changes {
+		for _, r := range left[c] {
+			// With an open review of the task, one that holds the change stays.
+			if c.Review == nil || !slices.Contains(c.holding, r.ID) {
+				out = append(out, GateWork{Adopt: r})
+			}
+		}
+		switch {
+		case c.newest() == "":
+		case c.Review == nil && len(left[c]) == 0:
+			out = append(out, GateWork{Open: c})
+		case c.Review != nil && (c.behind() || c.Review.State != stateOfGate(c.Gate().State)):
+			out = append(out, GateWork{Refresh: c})
+		}
+	}
+	rows, err := db.QueryContext(ctx,
+		`SELECT `+reviewColumns+` FROM reviews r
+		   LEFT JOIN tasks t ON t.id = r.task_id
+		   LEFT JOIN github_pull_requests pr ON pr.repo = r.pr_repo AND pr.number = r.pr_number
+		  WHERE r.subject = 'change' AND r.state <> 'closed' AND (pr.state <> 'open' OR t.state = ANY($1))
+		  ORDER BY r.id`, slices.Sorted(maps.Keys(deliveredStateSet)))
+	if err != nil {
+		return nil, fmt.Errorf("read finished change reviews: %w", err)
+	}
+	finished, err := collectRows(rows, "read finished change reviews", scanReviewRow)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range finished {
+		if !slices.ContainsFunc(changes, func(c *GateChange) bool { return c.Review != nil && c.Review.ID == r.ID }) {
+			out = append(out, GateWork{Close: r})
+		}
+	}
+	return out, nil
+}
+
+// newest is the head of the pull request that moved last, or "" when none has a
+// known head. It is the commit a review of the change is said to be at.
+func (c *GateChange) newest() string {
+	var at GatePull
+	for _, p := range c.Open {
+		if p.HeadSHA != "" && (at.HeadSHA == "" || p.UpdatedAt.After(at.UpdatedAt)) {
+			at = p
+		}
+	}
+	return at.HeadSHA
+}
+
+// behind reports whether the review is at a commit none of the change's pull
+// requests is at any more.
+func (c *GateChange) behind() bool {
+	return c.newest() != "" && !slices.ContainsFunc(c.Pulls, func(h model.ReviewHead) bool { return h.HeadSHA == c.Review.BaseRef })
+}
+
+// OpenGateReview opens a review of a change nobody opened one for. It asks nobody
+// for a review and moves no task: the reviewer agent finds it in its waiting list,
+// and whoever opens a review of the task later takes this one over. ErrReviewOpen
+// when somebody was faster.
+func OpenGateReview(tx *sql.Tx, now time.Time, c *GateChange, eventID int64) error {
+	// Task before review, the order lockReviewTask states.
+	if _, err := tx.Exec(`SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE`, c.Task); err != nil {
+		return fmt.Errorf("lock task %s: %w", c.Task, err)
+	}
+	ts := now.UTC().Truncate(time.Second)
+	var id int64
+	err := tx.QueryRow(
+		`INSERT INTO reviews (task_id, pr_repo, pr_number, subject, state, base_ref, round, opened_by, opened_at)
+		 VALUES ($1, $2, $3, 'change', 'open', $4, 0, $5, $6) ON CONFLICT DO NOTHING RETURNING id`,
+		nullText(c.Task), nullText(c.PR.Repo), nullID(c.PR.Number), c.newest(), GateActorID, ts).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%s: %w", c.Subject(), ErrReviewOpen)
+	}
+	if err != nil {
+		return fmt.Errorf("open review of %s: %w", c.Subject(), err)
+	}
+	return recordReviewEvent(tx, ts, "wl:ReviewOpened", iri.CURIE(iri.Review(id)), GateActorID, eventID, nil)
+}
+
+// RefreshGateReview brings a review up to its change: at its newest commit when it
+// is behind, threads left open, and with the state its gate says.
+func RefreshGateReview(tx *sql.Tx, reviewID int64) error {
+	if _, err := lockReview(tx, reviewID); err != nil {
+		return err
+	}
+	c, err := openChange(context.Background(), tx, reviewID)
+	if err != nil || !c.Gated() || len(c.Pulls) == 0 {
+		return err
+	}
+	if c.behind() {
+		if err := advanceReview(tx, reviewID, c.newest()); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE reviews SET state = $2 WHERE id = $1`, reviewID, stateOfGate(c.Gate().State)); err != nil {
+		return fmt.Errorf("set state of review %d: %w", reviewID, err)
+	}
+	return nil
+}
+
+// AdoptGateReview moves the review of a pull request to the task the pull request
+// turned out to belong to. Where the task has an open review of its own, that one
+// goes on, and this one closes once nothing in it holds the change.
+func AdoptGateReview(tx *sql.Tx, now time.Time, reviewID int64, eventID int64) error {
+	var task string
+	err := tx.QueryRow(
+		`SELECT t.id FROM reviews r
+		   JOIN github_pull_requests pr ON pr.repo = r.pr_repo AND pr.number = r.pr_number
+		   JOIN tasks t ON t.id = pr.task_id WHERE r.id = $1 FOR UPDATE OF t`, reviewID).Scan(&task)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read task of review %d: %w", reviewID, err)
+	}
+	if _, err := lockReview(tx, reviewID); err != nil {
+		return err
+	}
+	var taken, holds bool
+	if err := tx.QueryRow(
+		`SELECT EXISTS (SELECT 1 FROM reviews WHERE task_id = $1 AND state <> 'closed'),
+		        EXISTS (SELECT 1 FROM review_threads WHERE review_id = $2 AND status = 'open' AND intent = 'change_request')`,
+		task, reviewID).Scan(&taken, &holds); err != nil {
+		return fmt.Errorf("read open review of task %s: %w", task, err)
+	}
+	switch {
+	case taken && holds:
+		return nil
+	case taken:
+		return CloseReview(tx, now, reviewID, "superseded", eventID)
+	}
+	if _, err := tx.Exec(`UPDATE reviews SET task_id = $2, pr_repo = NULL, pr_number = NULL WHERE id = $1`, reviewID, task); err != nil {
+		return fmt.Errorf("move review %d to task %s: %w", reviewID, task, err)
+	}
+	if _, err := tx.Exec(`UPDATE review_threads SET task_id = $2 WHERE review_id = $1`, reviewID, task); err != nil {
+		return fmt.Errorf("move threads of review %d to task %s: %w", reviewID, task, err)
+	}
+	return nil
 }

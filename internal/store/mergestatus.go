@@ -120,25 +120,28 @@ SELECT w.repo, w.sha, w.waits_for
 
 // LockMergeStatuses lets one server at a time post statuses, because a slower one
 // could overwrite a newer status with an older one. ok is false when another
-// holds the lock; otherwise the caller calls unlock. The lock is held on its own
-// connection for the whole pass, as ExpireLeases does.
+// holds the lock; otherwise the caller calls unlock.
 func (s *Store) LockMergeStatuses(ctx context.Context) (unlock func(), ok bool, err error) {
+	return s.tryLock(ctx, "worklode-merge-status")
+}
+
+// tryLock takes the advisory lock called name, if nobody holds it. The lock is held
+// on its own connection until unlock, as ExpireLeases does.
+func (s *Store) tryLock(ctx context.Context, name string) (unlock func(), ok bool, err error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("get merge status connection: %w", err)
+		return nil, false, fmt.Errorf("get connection for lock %s: %w", name, err)
 	}
-	if err := conn.QueryRowContext(ctx,
-		`SELECT pg_try_advisory_lock(hashtext('worklode-merge-status'))`).Scan(&ok); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtext($1))`, name).Scan(&ok); err != nil {
 		conn.Close()
-		return nil, false, fmt.Errorf("try merge status advisory lock: %w", err)
+		return nil, false, fmt.Errorf("try advisory lock %s: %w", name, err)
 	}
 	if !ok {
 		return nil, false, conn.Close()
 	}
 	return func() {
 		// Not cancellable, or the lock would leak into the pool.
-		_, _ = conn.ExecContext(context.WithoutCancel(ctx),
-			`SELECT pg_advisory_unlock(hashtext('worklode-merge-status'))`)
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtext($1))`, name)
 		conn.Close()
 	}, true, nil
 }
