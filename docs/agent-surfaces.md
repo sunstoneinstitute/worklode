@@ -217,10 +217,11 @@ For scripts, a minted `wl_` token still works as
 
 `lode approval decide <id> --verdict approve|request_changes|reject [--revision <version>] [--note "…"]`
 calls `POST /api/v1/approvals/{id}/decide`, which makes the same decision as
-the cockpit's Reviews form (WL-REQ-1608). An editorial or deliverable sign-off
-needs `--revision`, the version the approver read, and a `--note` when it is
-turned down. The answer names the project a decision created, `promoted_to` in
-`--json`. The MCP tool `approval_decide` takes the same `revision`. A token whose
+the cockpit's Reviews form (WL-REQ-1608). `--note` says why, and the server
+refuses `request_changes` and `reject` without one (WL-REQ-1847). An editorial
+or deliverable sign-off also needs `--revision`, the version the approver read.
+The answer names the project a decision created, `promoted_to` in `--json`. The
+MCP tool `approval_decide` takes the same `revision`. A token whose
 groups were synced more than 24 hours ago cannot decide a row that needs a
 group; the refusal says to run `lode login` or reconnect the MCP connector.
 A task-scoped token cannot decide at all.

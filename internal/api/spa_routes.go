@@ -7,6 +7,9 @@ import "strings"
 // TestSPARoutesMatchRouter fails when the two disagree. registerSPA routes
 // each one to the SPA shell; the templ cockpit serves every other path.
 var spaRoutes = []string{
+	"/deliveries",
+	"/docs",
+	"/drift",
 	"/ideas",
 	"/ideas/$ideaId/edit",
 	"/ideas/$ideaId/intake",
@@ -15,7 +18,9 @@ var spaRoutes = []string{
 	"/projects",
 	"/projects/$projectId",
 	"/projects/$projectId/$kind/$n/edit",
+	"/projects/$projectId/activity",
 	"/projects/$projectId/crew",
+	"/projects/$projectId/deleted",
 	"/projects/$projectId/documents",
 	"/projects/$projectId/reviews/$reviewId",
 	"/projects/$projectId/rule/$n/edit",

@@ -42,10 +42,14 @@ export const GLOBAL_NAV_ITEMS = [
   { label: "Intake", path: "/intake" },
   { label: "Projects", path: "/projects" },
   { label: "Tasks", path: "/tasks" },
-  { label: "Knowledge", path: "/docs" },
-] as const
+  { label: "Knowledge", path: "/docs", also: "/drift" },
+] as const satisfies readonly { label: string; path: string; also?: string }[]
 
-/** Whether `path` is the destination the current page belongs to. Only exact pages mark: a task's own page is no destination. */
-export function isCurrent(pathname: string, path: string) {
-  return pathname.replace(/(.)\/$/, "$1") === path
+/**
+ * Whether `path` is the destination the current page belongs to. Only exact pages mark: a task's own page is no
+ * destination. `also` is a page that lives under the destination without one of its own.
+ */
+export function isCurrent(pathname: string, path: string, also?: string) {
+  const page = pathname.replace(/(.)\/$/, "$1")
+  return page === path || page === also
 }

@@ -22,38 +22,29 @@ func IsEditorialSignOff(a *Approval) bool {
 	return a.EntityKind == "task" && strings.HasPrefix(a.Lane, editorialLane)
 }
 
-// checkDossierDecision refuses a decision on an idea's dossier by somebody
-// who may not judge it, or at a moment when there is nothing to judge. The
-// caller holds the lock on the intake task.
-func checkDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) error {
-	c, err := lockIntake(tx, a.EntityID)
-	if errors.Is(err, ErrNotFound) {
-		return nil // an ordinary task whose lane happens to be called editorial/
-	}
-	if err != nil {
-		return err
-	}
+// dossierRules are the rules on deciding a sign-off of one idea's dossier.
+type dossierRules struct {
+	*intakeState
+	human bool // the decider is a person
+}
+
+// mayDecide refuses a decision on an idea's dossier by somebody who may not
+// judge it, or at a moment when there is nothing to judge.
+func (c *dossierRules) mayDecide(a *Approval, actorID string, _ []string, _ bool) error {
 	if err := c.requireOpen(); err != nil {
 		return err
 	}
-	if c.Phase != model.IntakeEditorial {
+	switch {
+	case c.Phase != model.IntakeEditorial:
 		return intakeRefusal(ErrProcess, "This idea is back in Selection. A new sign-off is asked for when it passes Gate 2 again.")
-	}
-	if a.SubjectRevision != c.Revision {
+	case a.SubjectRevision != c.Revision:
 		return ErrStaleRevision
-	}
-	if a.State != "awaiting" {
+	case a.State != "awaiting":
 		return ErrApprovalResolved
-	}
-
-	human, err := isHuman(tx, in.ActorID)
-	if err != nil {
-		return err
-	}
-	if !human {
+	case !c.human:
 		return intakeRefusal(ErrForbidden, "Only a person can sign off an idea.")
 	}
-	return partInDossier(&c.IntakeCandidate, a.Lane, in.ActorID)
+	return partInDossier(&c.IntakeCandidate, a.Lane, actorID)
 }
 
 // partInDossier refuses the sign-off of one lane to somebody who had a part in
@@ -80,7 +71,7 @@ func partInDossier(c *model.IntakeCandidate, lane, actor string) error {
 
 // AddEditorialSigners fills in who can still sign each candidate off, so the
 // adopter learns that nobody can while the idea is in Selection and not after
-// it. The rules are checkDossierDecision's; a decision checks them again.
+// it. The rules are mayDecide's; a decision checks them again.
 func (s *Store) AddEditorialSigners(ctx context.Context, flows []model.ApprovalFlow, candidates ...*model.IntakeCandidate) error {
 	lanes := editorialLanes(flows)
 	for _, c := range candidates {

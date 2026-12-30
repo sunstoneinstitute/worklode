@@ -10,8 +10,9 @@ import "strconv"
 // stays the review surface for one; every other kind links to its cockpit
 // page — and names the kind, so the queue does not ask a reviewer to infer it
 // from the URL. The project name and task id stay in-app links. A row whose
-// approval names no revision says so in place of the decide form: the store
-// refuses that decide, so the page does not offer it. An empty queue states
+// approval names no revision says so in place of the decide form, and so does
+// one this reader may not decide: the store refuses that decide, so the page
+// does not offer it. An empty queue states
 // that honestly rather than showing a fabricated record.
 //
 // It also renders the approval detail page (GET /approvals/{id}, WL-REQ-344):
@@ -87,6 +88,8 @@ templ approvalRow(row ApprovalRow) {
 				<button type="submit" name="decision" value="request_changes" class="btn">Request changes</button>
 				<button type="submit" name="decision" value="reject" class="btn ghost">Reject</button>
 			</form>
+		} else if row.Refusal != "" {
+			<p class="muted">{ row.Refusal }</p>
 		} else {
 			<p class="muted">No revision designated for review yet.</p>
 		}
@@ -98,8 +101,8 @@ templ approvalRow(row ApprovalRow) {
 // decider's reason.
 templ decisionBasis(id int64, revision string) {
 	<input type="hidden" name="revision" value={ revision }/>
-	<label for={ "decision-note-" + strconv.FormatInt(id, 10) }>Reason</label>
-	<input type="text" id={ "decision-note-" + strconv.FormatInt(id, 10) } name="note"/>
+	<label for={ "why-" + strconv.FormatInt(id, 10) }>Why (needed to request changes or reject)</label>
+	<textarea id={ "why-" + strconv.FormatInt(id, 10) } name="note" rows="2"></textarea>
 }
 
 // impactActs renders the two acts an open impact review offers (WL-REQ-344):
@@ -107,19 +110,30 @@ templ decisionBasis(id int64, revision string) {
 // entity, and a prior approver then says whether their own approval still
 // holds. The buttons post the ordinary decide values — the question they
 // answer is the impact one, so they are labelled for it rather than for the
-// generic approve/request-changes pair.
-templ impactActs(id int64, revision string) {
-	<form method="post" action={ "/approvals/" + strconv.FormatInt(id, 10) + "/note" } class="decide">
-		<label for="impact-note">What does the upstream change mean here?</label>
-		<textarea id="impact-note" name="note" rows="3"></textarea>
-		<button type="submit" class="btn">Save note</button>
-	</form>
-	<form method="post" action={ "/approvals/" + strconv.FormatInt(id, 10) + "/decide" } class="decide">
-		<input type="hidden" name="return" value={ "/approvals/" + strconv.FormatInt(id, 10) }/>
-		@decisionBasis(id, revision)
-		<button type="submit" name="decision" value="approve" class="btn primary">Confirm decision holds</button>
-		<button type="submit" name="decision" value="request_changes" class="btn">Reopen</button>
-	</form>
+// generic approve/request-changes pair. An act this reader may not take gives
+// the reason in its place.
+templ impactActs(v ApprovalDetailView) {
+	if v.NoteRefusal != "" {
+		<p class="muted">{ v.NoteRefusal }</p>
+	} else {
+		<form method="post" action={ "/approvals/" + strconv.FormatInt(v.ID, 10) + "/note" } class="decide">
+			<label for="impact-note">What does the upstream change mean here?</label>
+			<textarea id="impact-note" name="note" rows="3"></textarea>
+			<button type="submit" class="btn">Save note</button>
+		</form>
+	}
+	if v.DecideRefusal != "" {
+		if v.DecideRefusal != v.NoteRefusal {
+			<p class="muted">{ v.DecideRefusal }</p>
+		}
+	} else {
+		<form method="post" action={ "/approvals/" + strconv.FormatInt(v.ID, 10) + "/decide" } class="decide">
+			<input type="hidden" name="return" value={ "/approvals/" + strconv.FormatInt(v.ID, 10) }/>
+			@decisionBasis(v.ID, v.Revision)
+			<button type="submit" name="decision" value="approve" class="btn primary">Confirm decision holds</button>
+			<button type="submit" name="decision" value="request_changes" class="btn">Reopen</button>
+		</form>
+	}
 }
 
 // ApprovalDetail renders GET /approvals/{id} (WL-REQ-344), the tracer for the
@@ -188,7 +202,7 @@ templ ApprovalDetail(v ApprovalDetailView) {
 					<p><strong>Self-reviewed by:</strong> { v.ExceptionAuthorizedBy }</p>
 				}
 				if v.ImpactOpen {
-					@impactActs(v.ID, v.Revision)
+					@impactActs(v)
 				}
 			</section>
 

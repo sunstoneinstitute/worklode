@@ -196,6 +196,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approvals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get an approval with its entity, decision history, governed references and the acts the caller may take */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApprovalDetail"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approvals/{id}/decide": {
         parameters: {
             query?: never;
@@ -230,6 +286,24 @@ export interface paths {
                         "application/json": components["schemas"]["DecideApprovalResponse"];
                     };
                 };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Any non-2xx answer */
                 default: {
                     headers: {
@@ -256,7 +330,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say what an upstream change means for this deliverable */
+        /** Write the note on an open impact review */
         post: {
             parameters: {
                 query?: never;
@@ -579,6 +653,63 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["CriticalPath"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deliverables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every project's deliverables, with their reported state, where they are and their review state */
+        get: {
+            parameters: {
+                query?: {
+                    project?: string;
+                    state?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryListResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -2721,6 +2852,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/drift/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the Drift page: the ready frontier, the critical path, and the graph's violations, stale intent and gaps */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DriftBoard"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/event-subscribers": {
         parameters: {
             query?: never;
@@ -4570,6 +4746,66 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a project's recorded events, newest first, each as a sentence */
+        get: {
+            parameters: {
+                query?: {
+                    kind?: string;
+                    before?: number;
+                    limit?: null | number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectActivityResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/projects/{id}/approval-flow": {
@@ -10834,6 +11070,7 @@ export interface components {
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
             updated_at?: string;
+            url?: string;
             version?: number;
             warnings?: string[];
         };
@@ -10933,6 +11170,73 @@ export interface components {
             state?: string;
             subject_revision?: string;
         };
+        ApprovalAct: {
+            allowed?: boolean;
+            reason?: string;
+            self_review?: boolean;
+        };
+        ApprovalDetail: {
+            author?: string;
+            compare_url?: string;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: null | string;
+            created_by_name?: string;
+            decide?: components["schemas"]["ApprovalAct"];
+            decision_note?: null | string;
+            decision_source?: string;
+            entity_id?: string;
+            entity_kind?: string;
+            exception_authorized_by?: null | string;
+            exception_authorized_by_name?: string;
+            flow_name?: string;
+            flow_rev?: string;
+            governed?: components["schemas"]["GovernedReference"][] | null;
+            history?: components["schemas"]["ApprovalHistoryEntry"][] | null;
+            /** Format: int64 */
+            id?: number;
+            lane?: string;
+            note?: null | string;
+            project?: string;
+            project_name?: string;
+            required_actor?: null | string;
+            required_actor_name?: null | string;
+            required_role?: null | string;
+            /** Format: date-time */
+            resolved_at?: null | string;
+            resolving_actor?: null | string;
+            resolving_actor_name?: string;
+            review_kind?: string;
+            state?: string;
+            subject_revision?: string;
+            task?: string;
+            title?: string;
+            url?: string;
+            waiting_on?: string;
+            write_note?: components["schemas"]["ApprovalAct"];
+        };
+        ApprovalHistoryEntry: {
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: null | string;
+            decision_note?: null | string;
+            entity_id?: string;
+            entity_kind?: string;
+            exception_authorized_by?: null | string;
+            /** Format: int64 */
+            id?: number;
+            lane?: string;
+            note?: null | string;
+            required_actor?: null | string;
+            required_role?: null | string;
+            /** Format: date-time */
+            resolved_at?: null | string;
+            resolving_actor?: null | string;
+            resolving_actor_name?: string;
+            review_kind?: string;
+            state?: string;
+            subject_revision?: string;
+        };
         ApprovalListResponse: {
             approvals?: components["schemas"]["AwaitingApproval"][] | null;
         };
@@ -10967,6 +11271,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: null | string;
+            decide?: components["schemas"]["ApprovalAct"];
             decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
@@ -10989,6 +11294,7 @@ export interface components {
             task?: string;
             title?: string;
             url?: string;
+            waiting_on?: string;
         };
         BareRule: {
             anchor?: string;
@@ -11512,6 +11818,13 @@ export interface components {
         DeliverableListResponse: {
             deliverables?: components["schemas"]["Deliverable"][] | null;
         };
+        DeliverableReview: {
+            approved?: number;
+            label?: string;
+            state?: string;
+            total?: number;
+            waiting_for?: string[];
+        };
         DeliverableVersion: {
             built_on?: components["schemas"]["VersionRef"][] | null;
             /** Format: date-time */
@@ -11526,6 +11839,35 @@ export interface components {
         };
         DeliverableVersionListResponse: {
             versions?: components["schemas"]["DeliverableVersion"][] | null;
+        };
+        Delivery: {
+            artifact?: string;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            description?: string;
+            id?: string;
+            label?: string;
+            milestone?: string;
+            milestone_title?: string;
+            name?: string;
+            project?: string;
+            project_name?: string;
+            /** Format: date-time */
+            reported_at?: null | string;
+            reported_provenance?: string;
+            reported_state?: string;
+            reported_url?: string;
+            reported_version?: string;
+            review?: components["schemas"]["DeliverableReview"];
+            /** Format: date-time */
+            updated_at?: string;
+            url?: string;
+            version?: string;
+        };
+        DeliveryListResponse: {
+            deliveries?: components["schemas"]["Delivery"][] | null;
+            states?: string[] | null;
         };
         DeployWarning: {
             environment?: string;
@@ -11574,6 +11916,7 @@ export interface components {
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
             updated_at?: string;
+            url?: string;
             version?: number;
             warnings?: string[];
         };
@@ -11621,6 +11964,7 @@ export interface components {
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
             updated_at?: string;
+            url?: string;
             version?: number;
             warnings?: string[];
         };
@@ -11670,6 +12014,7 @@ export interface components {
             bare_rules?: components["schemas"]["BareRule"][];
             docs?: components["schemas"]["Doc"][] | null;
             planning_gaps?: components["schemas"]["DocPlanningGap"][];
+            statuses?: string[];
         };
         DocNote: {
             anchor?: string;
@@ -11804,6 +12149,14 @@ export interface components {
         };
         Drift: {
             acknowledged?: components["schemas"]["Deviation"][];
+            stale_intent?: components["schemas"]["DriftEdge"][] | null;
+            violations?: components["schemas"]["DriftEdge"][] | null;
+        };
+        DriftBoard: {
+            critical_path?: components["schemas"]["CriticalPath"];
+            frontier?: components["schemas"]["FrontierTask"][] | null;
+            gaps?: components["schemas"]["Gap"][] | null;
+            graph?: string;
             stale_intent?: components["schemas"]["DriftEdge"][] | null;
             violations?: components["schemas"]["DriftEdge"][] | null;
         };
@@ -12022,6 +12375,11 @@ export interface components {
         GovernInput: {
             pin?: boolean;
             rule?: string;
+        };
+        GovernedReference: {
+            id?: string;
+            kind?: string;
+            revision?: string;
         };
         GraphCover: {
             /** Format: int64 */
@@ -12468,6 +12826,27 @@ export interface components {
             settings?: {
                 [key: string]: unknown;
             } | null;
+        };
+        ProjectActivityEntry: {
+            actor?: string;
+            /** Format: date-time */
+            at?: string;
+            changes?: string[];
+            /** Format: int64 */
+            id?: number;
+            kind?: string;
+            note?: string;
+            sentence?: components["schemas"]["SentencePart"][] | null;
+        };
+        ProjectActivityKind: {
+            label?: string;
+            value?: string;
+        };
+        ProjectActivityResponse: {
+            entries?: components["schemas"]["ProjectActivityEntry"][] | null;
+            kinds?: components["schemas"]["ProjectActivityKind"][] | null;
+            /** Format: int64 */
+            next_before?: number;
         };
         ProjectDetail: {
             approval_flow_name?: string;
@@ -13105,6 +13484,10 @@ export interface components {
         };
         SecretsMaterializedInput: {
             names?: string[] | null;
+        };
+        SentencePart: {
+            text?: string;
+            url?: string;
         };
         SessionUsageBucket: {
             /** Format: int64 */

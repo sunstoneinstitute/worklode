@@ -112,7 +112,7 @@ func TestWhoSignsOffAnIdea(t *testing.T) {
 	it.refused(id, "edda", "POST", path, model.DecideApprovalInput{Verdict: "approve"}, 422, "")
 	it.refused(id, "edda", "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: "ev1"}, 409, "read the current version")
 	for _, verdict := range []string{"reject", "request_changes"} {
-		it.refused(id, "edda", "POST", path, model.DecideApprovalInput{Verdict: verdict, Revision: c.Revision, Note: " "}, 422, "Say why")
+		it.refused(id, "edda", "POST", path, model.DecideApprovalInput{Verdict: verdict, Revision: c.Revision, Note: " "}, 422, "say why")
 	}
 	it.refused(id, "sig", "POST", path, approve, 403, "needs a role you do not hold")
 	it.refused(id, "admin", "POST", path, approve, 403, "")

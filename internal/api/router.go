@@ -68,7 +68,7 @@ func guardedAny(perm Permission) routeGuard {
 // sessionOnly is guarded plus the session-only flag (WL-REQ-1771): the route
 // refuses a bearer token and the open-deployment subject, accepting only a
 // live web session. It is for acts that are one person's consent, such as
-// accepting a lead handoff.
+// accepting a lead handoff. The field also picks the OpenAPI security scheme.
 func sessionOnly(perm Permission) routeGuard {
 	return routeGuard{perm: perm, session: true}
 }
@@ -103,9 +103,11 @@ var routeGuards = map[string]routeGuard{
 	"GET /projects":                       guarded(permWebRead),
 	"GET /projects/{projectId}/tasks":     guarded(permWebRead),
 	"GET /tasks":                          guarded(permWebRead),
+	"GET /projects/{projectId}/activity":  guarded(permWebRead),
 	"GET /projects/{projectId}/crew":      guarded(permWebRead),
 	"GET /projects/{projectId}/documents": guarded(permWebRead),
 	"GET /projects/{projectId}":           guarded(permWebRead),
+	"GET /projects/{projectId}/deleted":   guarded(permWebRead),
 	// The rule body editor; the document and task one is served through
 	// "GET /projects/{proj}/{kind}/{n}/{ver}" (spaViaCanonical).
 	"GET /projects/{projectId}/rule/{n}/edit":      guarded(permWebRead),
@@ -150,22 +152,14 @@ var routeGuards = map[string]routeGuard{
 	// deliverable ids are globally unique, and the handler reads the project
 	// off the deliverable for the redirect.
 	"POST /deliverables/{id}/report": guarded(permWebWrite),
-	// The cockpit's tombstone review (WL-REQ-117) and its two Restore buttons.
-	// Reading the page is an ordinary web read; restoring carries the
-	// permission the JSON API's undelete carries — permTaskWrite for a task,
-	// permDocWrite for a document (WL-REQ-117) — rather than permWebWrite, which
-	// is why they are two routes and not one.
-	"GET /projects/{id}/deleted":                guarded(permWebRead),
-	"POST /projects/{id}/deleted/tasks/restore": guarded(permTaskWrite),
-	"POST /projects/{id}/deleted/docs/restore":  guarded(permDocWrite),
-	"POST /preview":                             guarded(permWebWrite),
-	"GET /projects/{id}/{section}":              guarded(permWebRead),
-	"GET /inbox":                                guarded(permWebRead),
-	"GET /reviews":                              guarded(permWebRead),
-	"GET /approvals/{id}":                       guarded(permWebRead),
-	"GET /deliveries":                           guarded(permWebRead),
-	"GET /knowledge":                            guarded(permWebRead),
-	"GET /tasks/{id}":                           guarded(permWebRead),
+	"POST /preview":                  guarded(permWebWrite),
+	"GET /projects/{id}/{section}":   guarded(permWebRead),
+	"GET /inbox":                     guarded(permWebRead),
+	"GET /reviews":                   guarded(permWebRead),
+	"GET /approvals/{id}":            guarded(permWebRead),
+	"GET /deliveries":                guarded(permWebRead),
+	"GET /knowledge":                 guarded(permWebRead),
+	"GET /tasks/{id}":                guarded(permWebRead),
 	// The task page's Activity follow (WL-REQ-1237): permWebRead like the
 	// page it belongs to — a frame is the same row the page already renders.
 	"GET /tasks/{id}/activity/events": guarded(permWebRead),
@@ -434,7 +428,9 @@ var routeGuards = map[string]routeGuard{
 	// cannot decide.
 	"GET /api/v1/approvals":              guarded(permApprovalRead),
 	"POST /api/v1/approvals":             guarded(permApprovalRequire),
+	"GET /api/v1/approvals/{id}":         guarded(permApprovalRead),
 	"POST /api/v1/approvals/{id}/decide": guarded(permApprovalDecide),
+	"POST /api/v1/approvals/{id}/note":   sessionOnly(permApprovalNote),
 
 	// --- skills --------------------------------------------------------------
 	"GET /api/v1/skills":                       guardedAny(permSkillRead),
@@ -484,21 +480,24 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/merges": guardedAny(permTaskWrite),
 
 	// --- projects, actors, tokens -------------------------------------------
-	"GET /api/v1/crew":                        guarded(permProjectRead),
-	"GET /api/v1/projects":                    guardedAny(permProjectRead),
-	"GET /api/v1/projects/resolve":            guardedAny(permProjectRead),
-	"GET /api/v1/repos/branch-rules":          guardedAny(permProjectRead),
-	"GET /api/v1/projects/{id}":               guardedAny(permProjectRead),
-	"GET /api/v1/projects/{id}/cockpit":       guarded(permProjectRead),
-	"GET /api/v1/projects/{id}/rally":         guarded(permProjectRead),
-	"GET /api/v1/projects/{id}/progress":      guardedAny(permProjectRead),
-	"GET /api/v1/projects/{id}/graph":         guardedAny(permProjectRead),
-	"GET /api/v1/projects/{id}/rules/lint":    guardedAny(permDocRead),
+	"GET /api/v1/crew":                     guarded(permProjectRead),
+	"GET /api/v1/projects":                 guardedAny(permProjectRead),
+	"GET /api/v1/projects/resolve":         guardedAny(permProjectRead),
+	"GET /api/v1/repos/branch-rules":       guardedAny(permProjectRead),
+	"GET /api/v1/projects/{id}":            guardedAny(permProjectRead),
+	"GET /api/v1/projects/{id}/cockpit":    guarded(permProjectRead),
+	"GET /api/v1/projects/{id}/rally":      guarded(permProjectRead),
+	"GET /api/v1/projects/{id}/progress":   guardedAny(permProjectRead),
+	"GET /api/v1/projects/{id}/graph":      guardedAny(permProjectRead),
+	"GET /api/v1/projects/{id}/rules/lint": guardedAny(permDocRead),
+	// Which events a caller sees is decided per event (WL-RULE-1918).
+	"GET /api/v1/projects/{id}/activity":      guarded(permProjectRead),
 	"GET /api/v1/projects/{id}/deliverables":  guarded(permDeliverableRead),
 	"POST /api/v1/projects/{id}/deliverables": guarded(permDeliverableWrite),
 	"PATCH /api/v1/deliverables/{id}":         guarded(permDeliverableWrite),
 	"POST /api/v1/deliverables/{id}/report":   guarded(permDeliverableWrite),
 	"GET /api/v1/deliverables/{id}":           guarded(permDeliverableRead),
+	"GET /api/v1/deliverables":                guarded(permDeliverableRead),
 	"GET /api/v1/projects/{id}/milestones":    guarded(permMilestoneRead),
 	"POST /api/v1/projects/{id}/milestones":   guarded(permMilestoneWrite),
 	"GET /api/v1/milestones/{id}":             guarded(permMilestoneRead),
@@ -545,7 +544,6 @@ var routeGuards = map[string]routeGuard{
 	"GET /api/v1/deliverables/{id}/versions":     guarded(permDeliverableRead),
 	"POST /api/v1/deliverables/{id}/versions":    guarded(permDeliverableWrite),
 	"GET /api/v1/deliverables/{id}/publish-gate": guarded(permDeliverableRead),
-	"POST /api/v1/approvals/{id}/note":           guarded(permApprovalNote),
 	// The stage and the two acts of its lead (WL-REQ-1602); the store checks
 	// who the lead and the deputy are.
 	"GET /api/v1/projects/{id}/stage":                   guarded(permProjectRead),
@@ -617,6 +615,7 @@ var routeGuards = map[string]routeGuard{
 	// One permission for all three reads: they are one screen's worth of the
 	// same picture.
 	"GET /api/v1/drift":         guarded(permOverviewRead),
+	"GET /api/v1/drift/board":   guarded(permOverviewRead),
 	"GET /api/v1/gaps":          guarded(permOverviewRead),
 	"GET /api/v1/critical-path": guarded(permOverviewRead),
 	// The one write on this surface, and admin-only; see permDeriveRun.

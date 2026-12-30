@@ -53,7 +53,7 @@ var routeDocs = mergeRouteDocs(
 	adminRouteDocs, agentsessionRouteDocs, approvalRouteDocs,
 	approvalflowRouteDocs, assignRouteDocs, blobRouteDocs, blobgcRouteDocs,
 	branchrulesRouteDocs, briefRouteDocs, checklistRouteDocs, cockpitRouteDocs, crewRouteDocs,
-	decisionRouteDocs, deliverableRouteDocs, docRouteDocs, escalateRouteDocs,
+	decisionRouteDocs, deliverableRouteDocs, deliveryRouteDocs, docRouteDocs, escalateRouteDocs,
 	eventRouteDocs, eventstreamRouteDocs, governedbyRouteDocs, graphRouteDocs,
 	hierarchyRouteDocs, instructionRouteDocs, jumpRouteDocs,
 	ladderRouteDocs, lifecycleRouteDocs, mergesRouteDocs, milestoneRouteDocs,
@@ -63,7 +63,7 @@ var routeDocs = mergeRouteDocs(
 	ruleedgeRouteDocs, rulesupersedeRouteDocs,
 	searchRouteDocs, secretRouteDocs, skillRouteDocs, softdeleteRouteDocs,
 	taskRouteDocs, termRouteDocs, taskblockerRouteDocs, tasktokenRouteDocs,
-	timelineRouteDocs, summaryRouteDocs, projectDocumentRouteDocs,
+	timelineRouteDocs, summaryRouteDocs, projectDocumentRouteDocs, projectActivityRouteDocs,
 	ideaRouteDocs, intakeRouteDocs, signoffRouteDocs, stageRouteDocs,
 	ideaFindingRouteDocs, inlinerefsRouteDocs, renameRouteDocs, bodylocksRouteDocs,
 )

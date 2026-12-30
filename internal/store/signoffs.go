@@ -27,6 +27,9 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
+// errClosedProject refuses a write in a closed project, in words.
+var errClosedProject = fmt.Errorf("%w: you can still read everything in it, but nothing changes any more", ErrProjectClosed)
+
 // requireOpenProject locks the project row and refuses a closed project with
 // ErrProjectClosed. The lock leaves room for the key-share locks other
 // inserts take on the row, so filing a task never waits on a sign-off.
@@ -41,8 +44,7 @@ func requireOpenProject(tx *sql.Tx, projectID string) error {
 		return fmt.Errorf("lock project %s: %w", projectID, err)
 	}
 	if closed {
-		return fmt.Errorf("%w: you can still read everything in it, but nothing changes any more",
-			ErrProjectClosed)
+		return errClosedProject
 	}
 	return nil
 }
@@ -773,42 +775,39 @@ func askDependent(tx *sql.Tx, now time.Time, d, dep *flowSubject) error {
 	return nil
 }
 
-// checkVersionDecision refuses a decision on a deliverable's version the
-// path does not allow: one by an agent, one on a version that is no longer
-// current, one owed by somebody else, or an answer to an impact question by
-// someone whose approval is not at stake. DecideApproval itself refuses the
-// wrong role and the version's submitter.
-func checkVersionDecision(tx *sql.Tx, a *Approval, in DecideInput) error {
-	if !in.HumanSession {
-		return fmt.Errorf("%w: a person signs off a version, never an agent or a service", ErrForbidden)
-	}
-	var current string
-	if err := tx.QueryRow(`SELECT coalesce('v' || max(n), '') FROM deliverable_versions WHERE deliverable_id = $1`,
-		a.EntityID).Scan(&current); err != nil {
-		return fmt.Errorf("current version of %s: %w", a.EntityID, err)
-	}
+// versionRules are the rules on deciding one deliverable's version.
+type versionRules struct {
+	current string // the revision up for sign-off, "" before the first
+	closed  bool   // the project is closed
+	// approvedAs holds the role each sign-off the decider gave on the current
+	// version asked for, "" where it asked for none.
+	approvedAs []string
+}
+
+// mayDecide refuses what the path does not allow on a deliverable's version:
+// anything in a closed project, a decision by an agent, one on a version that
+// is no longer current, one owed by somebody else, or an answer to an impact
+// question by someone whose approval is not at stake. CheckDecision itself
+// refuses the wrong role and the version's submitter.
+func (v *versionRules) mayDecide(a *Approval, actorID string, groups []string, humanSession bool) error {
 	about, _, _ := strings.Cut(a.SubjectRevision, "+")
-	if about != current {
+	switch {
+	case v.closed:
+		return errClosedProject
+	case !humanSession:
+		return fmt.Errorf("%w: a person signs off a version, never an agent or a service", ErrForbidden)
+	case about != v.current:
 		return ErrStaleRevision
-	}
-	if a.ReviewKind != "impact" {
-		if a.RequiredActor != nil && *a.RequiredActor != in.ActorID {
-			return ErrNotQualified
+	case a.ReviewKind != "impact":
+		if a.RequiredActor != nil && *a.RequiredActor != actorID {
+			return ErrNotNamedReviewer
 		}
 		return nil
-	}
-	if a.State != "awaiting" {
+	case a.State != "awaiting":
 		return ErrApprovalResolved
 	}
-	rows, err := ListApprovalsForEntity(tx, a.EntityKind, a.EntityID)
-	if err != nil {
-		return err
-	}
-	for _, r := range rows {
-		if r.SubjectRevision == current && PriorApprover([]Approval{r}, in.ActorID) &&
-			QualifiedForRole(r.RequiredRole, in.Groups) {
-			return nil
-		}
+	if slices.ContainsFunc(v.approvedAs, func(role string) bool { return QualifiedForRole(&role, groups) }) {
+		return nil
 	}
 	return ErrNotPriorApprover
 }

@@ -285,27 +285,7 @@ func TestProjectCockpitPublicSurface(t *testing.T) {
 		t.Fatalf("GET /projects/proj rendered the templ cockpit, want the SPA shell:\n%s", body)
 	}
 
-	// --- Step 4: honest destinations and embedded assets ---------------------
-
-	// Only the unbuilt destinations belong here. /reviews left this map when
-	// the approvals queue was built (approvals_test.go asserts it instead) and
-	// /intake when the SPA took it.
-	honestDestinations := map[string]string{
-		"/deliveries": "WL-RULE-112",
-	}
-	for path, wantSpec := range honestDestinations {
-		code, body := getPage(t, srv.URL+path)
-		if code != http.StatusOK {
-			t.Fatalf("GET %s: status = %d, want 200", path, code)
-		}
-		if !strings.Contains(body, wantSpec) {
-			t.Fatalf("GET %s: body missing owning-spec sentence %q:\n%s", path, wantSpec, body)
-		}
-		main := mainContent(t, body)
-		if strings.Contains(main, "<form") || strings.Contains(main, "<button") {
-			t.Fatalf("GET %s unexpectedly renders a form or button in its main content:\n%s", path, body)
-		}
-	}
+	// --- Step 4: a page without data, and embedded assets --------------------
 
 	// Milestones is a built, read-only destination (spec 029 §2). This
 	// project has none, so the page states that honestly rather than

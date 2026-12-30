@@ -64,14 +64,11 @@ func ProjectApprovalFlow(q queryer, projectID string) (*model.ApprovalFlowSnapsh
 	if err != nil {
 		return nil, fmt.Errorf("load approval flow of project %s: %w", projectID, err)
 	}
-	if len(raw) == 0 {
-		return nil, nil
+	snap, err := flowSnapshot(raw)
+	if err != nil {
+		return nil, fmt.Errorf("project %s: %w", projectID, err)
 	}
-	var snap model.ApprovalFlowSnapshot
-	if err := json.Unmarshal(raw, &snap); err != nil {
-		return nil, fmt.Errorf("unmarshal approval flow of project %s: %w", projectID, err)
-	}
-	return &snap, nil
+	return snap, nil
 }
 
 // SelfReviewPolicy reports what the approval detail page has to say about

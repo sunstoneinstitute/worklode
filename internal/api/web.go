@@ -28,8 +28,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/ns"
-	"github.com/sunstoneinstitute/worklode/internal/overview"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
@@ -383,59 +381,16 @@ func (s *server) homePage(w http.ResponseWriter, r *http.Request) {
 	}))
 }
 
-// driftPage handles GET /drift: WL-SPEC-82's read surface as a page — the ready
-// frontier and the critical path from the backbone, violations, stale intent
-// and gaps from the knowledge graph. It is read-only: the page offers no act,
-// because resolving drift means changing a declaration or the code.
-//
-// An unconfigured graph is not an error here. The JSON API answers 503 for a
-// graph-backed read (see failedOverviewRead) because a client asked for
-// exactly that read; the page asked for all four, two of which are
-// backbone-authoritative, so ErrNoGraph degrades the page to its honest half.
-func (s *server) driftPage(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	frontier, err := s.overview.Frontier(ctx, "")
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	cp, err := s.overview.CriticalPath(ctx)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	graphEnabled := true
-	drift, err := s.overview.DriftReport(ctx, false)
-	if errors.Is(err, overview.ErrNoGraph) {
-		graphEnabled, drift, err = false, nil, nil
-	}
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	var gaps []model.Gap
-	if graphEnabled {
-		gaps, err = s.overview.GapReport(ctx)
-		if errors.Is(err, overview.ErrNoGraph) {
-			graphEnabled, gaps, err = false, nil, nil
-		}
-		if err != nil {
-			s.webStoreErr(w, err)
-			return
-		}
-	}
-
-	view := driftView(frontier, cp, drift, gaps, graphEnabled)
-	s.renderWeb(w, r, http.StatusOK, "drift page", ui.Drift(view))
-}
-
 // reviewsPage handles GET /reviews: the awaiting-approvals queue
 // (WL-REQ-344), the signed-in actor's rows first (see approvalsView). Every row
 // renders a decide form posting to the act route (WL-REQ-124).
 func (s *server) reviewsPage(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.st.ListAwaitingApprovals(r.Context())
 	if err != nil {
+		s.webStoreErr(w, err)
+		return
+	}
+	if err := s.addQueueFacts(r, rows); err != nil {
 		s.webStoreErr(w, err)
 		return
 	}
@@ -506,8 +461,20 @@ func (s *server) approvalPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.renderWeb(w, r, http.StatusOK, "approval detail page",
-		ui.ApprovalDetail(approvalDetailView(a, title, url, history, governed, names, policy)))
+	v := approvalDetailView(a, title, url, history, governed, names, policy)
+	if v.ImpactOpen {
+		row := model.AwaitingApproval{Approval: *a}
+		facts, err := s.addCallerFacts(r, []*model.AwaitingApproval{&row})
+		if err != nil {
+			s.webStoreErr(w, err)
+			return
+		}
+		if row.Decide.Reason != errSignInToAct {
+			v.DecideRefusal = row.Decide.Reason
+			v.NoteRefusal = noteAct(subjectFrom(r), a, facts[a.ID]).Reason
+		}
+	}
+	s.renderWeb(w, r, http.StatusOK, "approval detail page", ui.ApprovalDetail(v))
 }
 
 // selfReviewPolicy carries store.SelfReviewPolicy's flow stamp from the
@@ -518,27 +485,15 @@ type selfReviewPolicy struct {
 	flowRev  string
 }
 
-// globalPlaceholder returns a handler for a global destination with no
-// implemented capability yet (Deliveries). The rendered page is
-// honest: heading and owning-spec message only, no form, button, count, or
-// fabricated record.
-func (s *server) globalPlaceholder(destination, heading, message string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		s.renderWeb(w, r, http.StatusOK, "placeholder page",
-			ui.Placeholder(placeholderGlobalView(destination, heading, message)))
-	}
-}
-
 // projectSections allow-lists the project-local destinations that are not
 // implemented yet, one honest-unavailable message per key naming the owning
 // spec section. Unknown keys 404 (see projectSectionPage).
 // Deliverables is absent: it is a built destination now (see webform.go's
-// deliverablesPage), routed ahead of this wildcard. Crew and Documents are
-// absent because the SPA serves them (WL-REQ-1802, WL-REQ-1805).
+// deliverablesPage), routed ahead of this wildcard. Crew, Documents and
+// Activity are absent because the SPA serves them (WL-REQ-1802, WL-REQ-1805).
 var projectSections = map[string]struct{ Title, Message string }{
 	"reviews":   {"Reviews", "Governed approval reviews arrive with WL-REQ-124."},
 	"decisions": {"Decisions", "Research decisions arrive with specs 025 and 029."},
-	"activity":  {"Activity", "Project activity arrives when the ordered event view is implemented."},
 }
 
 // projectSectionPage handles GET /projects/{id}/{section}: an honest
@@ -756,25 +711,6 @@ func (s *server) renderTaskPage(w http.ResponseWriter, r *http.Request, id strin
 	s.renderWeb(w, r, http.StatusOK, "task page", ui.Task(view))
 }
 
-// docsPage handles GET /docs: the whole document corpus (WL-REQ-164), in
-// ListDocs's corpus order — project, kind, number (plans last), slug.
-// Read-only, like the document page below.
-func (s *server) docsPage(w http.ResponseWriter, r *http.Request) {
-	f := docFilterFrom(r)
-	// The page's own default: with no status chosen, withdrawn, superseded
-	// and executed documents are hidden; ?status=all shows them (WL-REQ-1664).
-	f.HideTerminal = !r.URL.Query().Has("status")
-	docs, err := s.st.ListDocs(r.Context(), f)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	view := docsView(docs, s.projectKeyByID(r.Context()))
-	view.Status = r.URL.Query().Get("status")
-	view.Statuses = ns.DesignDocStatuses
-	s.renderWeb(w, r, http.StatusOK, "docs page", ui.Docs(view))
-}
-
 // docPage handles GET /docs/{ref}. A numbered document's shorthand redirects
 // to its canonical URL (S20), with ?v=<n> going to the version path. A
 // numeric database id serves the page for a document with no number: a
@@ -960,6 +896,9 @@ func (s *server) docPageApprovals(r *http.Request, docID int64) []ui.ApprovalRow
 		if a.EntityKind == "doc" && a.EntityID == entity {
 			mine = append(mine, a)
 		}
+	}
+	if err := s.addQueueFacts(r, mine); err != nil {
+		s.log.Warn("rendering doc page without who may decide its approvals", "doc", docID, "err", err)
 	}
 	out := approvalRows(mine, s.st.Now())
 	for i := range out {

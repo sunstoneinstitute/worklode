@@ -87,7 +87,7 @@ var deliverableFrom = `FROM deliverables
 	     ORDER BY ad.id LIMIT 1
 	) decl ON true
 	LEFT JOIN LATERAL (
-	    SELECT e.state, e.provenance, e.occurred_at,
+	    SELECT e.state, e.provenance, e.occurred_at, e.url AS reported_url,
 	           ` + reportedRevisionSQL + ` AS revision
 	      FROM artifact_evidence e
 	     WHERE e.entity_kind = 'deliverable' AND e.entity_id = deliverables.id

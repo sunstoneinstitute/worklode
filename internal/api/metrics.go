@@ -164,7 +164,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}, []string{"outcome"})
 	s.formSubmissions = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_web_form_submissions_total",
-		Help: "Web UI write-form submissions, by form (deliverable, task_restore, doc_restore, milestone_reference) and outcome (created, invalid, forbidden, not_found, error); \"created\" is an accepted submission.",
+		Help: "Web UI write-form submissions, by form (deliverable, milestone_reference) and outcome (created, invalid, forbidden, not_found, error); \"created\" is an accepted submission.",
 	}, []string{"form", "outcome"})
 	s.progressWrites = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_progress_writes_total",
@@ -377,6 +377,28 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 			", or \"invalid\" for a payload that failed validation) and result (" +
 			strings.Join(probeReportResults, ", ") + ").",
 	}, []string{"state", "result"})
+	s.deliveryLists = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_delivery_lists_total",
+		Help: "Reads of every project's deliverables (the Deliveries page), by filter (" +
+			strings.Join(deliveryListFilters, ", ") + ") and outcome (" + strings.Join(deliveryListOutcomes, ", ") +
+			"). \"none\" is one unfiltered look at the page.",
+	}, []string{"filter", "outcome"})
+	for _, filter := range deliveryListFilters {
+		for _, outcome := range deliveryListOutcomes {
+			s.deliveryLists.WithLabelValues(filter, outcome)
+		}
+	}
+	s.projectActivityReads = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_project_activity_reads_total",
+		Help: "Project activity pages served, by kind filter (" + strings.Join(projectActivityKindLabels(), ", ") +
+			") and outcome (" + strings.Join(projectActivityOutcomes, ", ") +
+			"). A high empty share means projects are quiet beside the rest of the log, so readers page through events that are not theirs.",
+	}, []string{"kind", "outcome"})
+	for _, kind := range projectActivityKindLabels() {
+		for _, outcome := range projectActivityOutcomes {
+			s.projectActivityReads.WithLabelValues(kind, outcome)
+		}
+	}
 	s.deliverableReports = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_deliverable_reports_total",
 		Help: "Deliverable states filed by a person (WL-RULE-121), by source (" +
@@ -443,7 +465,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.kindAliasUses, s.deletes,
 		s.overviewReads, s.deriveRuns,
 		s.morningBriefRenders, s.briefReviews,
-		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.planBudgetChecks,
+		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.projectActivityReads, s.deliveryLists, s.planBudgetChecks,
 		s.deliverableVersions, s.publishGates,
 		s.projectDocumentWrites, s.ideaWrites, s.intakeFlow, s.jumpCompletions)
 	s.stageTransitions = newOutcomeCounter(reg, "worklode_stage_transitions_total",
@@ -529,8 +551,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	for _, outcome := range inboxRenderOutcomes {
 		s.inboxRenders.WithLabelValues(outcome)
 	}
-	for _, form := range []string{"deliverable",
-		formRestoreTask, formRestoreDoc, formMilestoneRef} {
+	for _, form := range []string{"deliverable", formMilestoneRef} {
 		for _, outcome := range []string{"created", "invalid", "forbidden", "not_found", "error"} {
 			s.formSubmissions.WithLabelValues(form, outcome)
 		}
@@ -617,12 +638,12 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}
 	// Every reachable read/outcome pair, so an instance nobody has asked for
 	// an overview on reads as a flat zero rather than as no-data. no_graph is
-	// minted only for the two graph-backed reads: the other two are
-	// computed from the backbone and cannot return ErrNoGraph, so the series
-	// would be permanently flat while claiming to mean something.
+	// not minted for the critical path: it is computed from the backbone and
+	// cannot return ErrNoGraph, so the series would be permanently flat while
+	// claiming to mean something.
 	for _, read := range overviewReadKinds {
 		for _, outcome := range overviewReadOutcomes {
-			if outcome == overviewNoGraph && read != readDrift && read != readGaps {
+			if outcome == overviewNoGraph && read == readCriticalPath {
 				continue
 			}
 			s.overviewReads.WithLabelValues(read, outcome)
@@ -1736,7 +1757,7 @@ func (s *server) observeDelete(entity, op, outcome string) {
 // and unbounded, and which project someone looked at is a question for the
 // access log, not for a counter.
 var (
-	overviewReadKinds    = []string{readDrift, readGaps, readCriticalPath}
+	overviewReadKinds    = []string{readDrift, readGaps, readCriticalPath, readBoard}
 	overviewReadOutcomes = []string{overviewOK, overviewNoGraph, overviewErrored}
 )
 
@@ -1744,6 +1765,7 @@ const (
 	readDrift        = "drift"
 	readGaps         = "gaps"
 	readCriticalPath = "critical_path"
+	readBoard        = "board"
 
 	overviewOK      = "ok"
 	overviewNoGraph = "no_graph"
@@ -1766,7 +1788,7 @@ func overviewOutcome(err error) string {
 }
 
 // observeOverviewRead records one WL-SPEC-82 read, called exactly once on every
-// exit path of each of the five handlers.
+// exit path of each of overviewReadKinds' handlers.
 // Nil-safe: tests build a *server directly without initMetrics.
 func (s *server) observeOverviewRead(read, outcome string) {
 	if s.overviewReads == nil {
