@@ -148,20 +148,19 @@ func cookieNamed(t *testing.T, resp *http.Response, name, who string) string {
 // webSession logs username in through the whole Keycloak round trip on the
 // real wire — /auth/login, the signed state cookie, /auth/callback — and
 // returns their wl_session cookie, provisioning the human actor as a side
-// effect. claims are the ID token's, so the caller states exactly which
-// identity and groups the session carries.
+// effect. groups are the login groups they hold besides user.
 //
 // internal/api's own webLogin drives the handler in process; this one cannot,
 // and it carries both cookies by hand rather than through a cookiejar: they
 // are set Secure, and a jar declines to send those back over the plain HTTP
 // an httptest server speaks.
-func webSession(t *testing.T, base string, iss *oidctest.Issuer, username string) string {
+func webSession(t *testing.T, base string, iss *oidctest.Issuer, username string, groups ...string) string {
 	t.Helper()
 	iss.TokenClaims = map[string]any{
 		"preferred_username": username,
 		"name":               username,
 		"aud":                iss.ClientID,
-		"groups":             []string{"user"},
+		"groups":             append([]string{"user"}, groups...),
 	}
 	login, err := noRedirect.Get(base + "/auth/login?next=/")
 	if err != nil {
