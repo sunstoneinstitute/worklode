@@ -98,6 +98,12 @@ type BlocksBody struct {
 	BodySHA256 string        `json:"body_sha256,omitempty"`
 }
 
+// PreviewBodyInput is the body of POST /api/v1/projects/{id}/preview: Markdown
+// somebody is still writing in that project.
+type PreviewBodyInput struct {
+	Body Markdown `json:"body"`
+}
+
 // BodyParams is the query of a GET that answers a body: a document, a rule, a
 // task, or a version of the first two. As is "blocks" or empty. Reading asks
 // for blocks to show and never save: references in the text are links, and a
@@ -109,7 +115,8 @@ type BodyParams struct {
 
 // DocBodyParams is the query of GET /api/v1/docs/{id}: BodyParams, and Body,
 // which is "candidate" for the text of the open candidate revision in place of
-// the document's own (WL-REQ-1911).
+// the document's own (WL-REQ-1911), or "drafts" for a spec's text with the
+// drafts of its rules in place (WL-REQ-1924).
 type DocBodyParams struct {
 	As      string `query:"as"`
 	Reading bool   `query:"reading"`

@@ -8,6 +8,7 @@ import { DocumentList } from "@/components/DocumentList"
 import { OpenReviews } from "@/components/review/OpenReviews"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Main } from "@/components/view/main"
 import { DOCUMENT_TABS, type DocumentTab } from "@/lib/content-types"
 
 /**
@@ -20,7 +21,7 @@ export function ProjectDocuments() {
   const navigate = useNavigate()
 
   return (
-    <main className="p-5 pt-8 lg:p-page">
+    <Main className="p-5 pt-8 lg:p-page">
       <Tabs
         value={tab}
         onValueChange={(value) => void navigate({ to: ".", search: { tab: value as DocumentTab } })}
@@ -48,7 +49,7 @@ export function ProjectDocuments() {
       <div className="mt-8 text-sm">
         <OpenReviews projectId={projectId} />
       </div>
-    </main>
+    </Main>
   )
 }
 

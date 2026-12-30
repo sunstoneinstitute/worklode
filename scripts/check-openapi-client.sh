@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Fail if web/app/src/api/schema.d.ts is stale relative to the server's
-# OpenAPI document (WL-REQ-1309). Regenerates and diffs, like
-# scripts/check-generated.sh does for templ.
+# OpenAPI document (WL-REQ-1309). Regenerates and diffs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 make openapi

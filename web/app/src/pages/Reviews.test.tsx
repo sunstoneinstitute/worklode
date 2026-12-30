@@ -18,7 +18,7 @@ describe("/reviews", () => {
     expect(document.title).toContain("Reviews")
 
     expect(within(plan).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
-    expect(plan).toHaveTextContent("document doc:1")
+    expect(plan).toHaveTextContent("document WL-SPEC-3")
     expect(plan).toHaveTextContent("Version 1")
     expect(plan).toHaveTextContent("Lane actor-1")
     expect(plan).toHaveTextContent("Waiting for Mona Reviewer")
@@ -38,8 +38,12 @@ describe("/reviews", () => {
     await renderApp("/reviews")
     const [report, dataset] = await rows("Assigned to someone else")
     expect(report).toHaveTextContent("Waiting for anyone in editors")
-    expect(report).toHaveTextContent("Deciding this approval needs a role you do not hold.")
-    for (const button of within(report).getAllByRole("button")) expect(button).toBeDisabled()
+    // Once, for all of its buttons
+    expect(within(report).getAllByText("Deciding this approval needs a role you do not hold.")).toHaveLength(1)
+    for (const button of within(report).getAllByRole("button")) {
+      expect(button).toHaveAttribute("aria-disabled", "true")
+      expect(button).toHaveAccessibleDescription("Deciding this approval needs a role you do not hold.")
+    }
     // Nothing to decide on yet, so there are no buttons at all
     expect(dataset).toHaveTextContent("No version has been chosen for review yet.")
     expect(within(dataset).queryByRole("button")).toBeNull()

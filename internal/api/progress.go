@@ -7,6 +7,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -232,10 +233,9 @@ func progressHasUnplanned(spec model.ProgressSpec) bool {
 	return slices.ContainsFunc(spec.Sections, func(sec model.ProgressSection) bool { return sec.State == "unplanned" })
 }
 
-// hasSpecs is the sidebar's Progress-entry bit. It is read here rather than
-// carried on model.CockpitProject because the JSON cockpit's shape is
-// contracted by WL-SPEC-82 and this is a page affordance, not a change to that
-// contract. A failed read logs and hides the entry: the page it leads to
+// hasSpecs says whether the web app offers the project's Progress page. It is
+// not carried on model.CockpitProject, whose shape WL-SPEC-82 fixes. A failed
+// read logs and hides the entry: the page it leads to
 // would fail the same way.
 func (s *server) hasSpecs(ctx context.Context, projectID string) bool {
 	has, err := s.st.ProjectHasSpecs(ctx, projectID)
@@ -289,6 +289,42 @@ func mayReadTask(sub Subject, task string) bool {
 }
 
 // --- writes (WL-REQ-1337) -------------------------------------------------
+
+// maxActBody caps an act's body at 64 KiB. These bodies name documents and
+// plans; nothing legitimate approaches the cap.
+const maxActBody = 64 << 10
+
+// readActBody reads the JSON object an act posts into dst, which may be nil
+// for a route that takes no fields and so may be sent no body. It returns what
+// is wrong with the body, or "".
+func readActBody(w http.ResponseWriter, r *http.Request, dst any) string {
+	r.Body = http.MaxBytesReader(w, r.Body, maxActBody)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return "the body could not be read"
+	}
+	if dst == nil && len(raw) == 0 {
+		return ""
+	}
+	// Read once into raw fields before decoding into dst, so a body naming
+	// an actor is refused by the rule it breaks rather than as an unknown
+	// field. Rule 6: the acting actor is the session's, never the body's.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return "the body is not a JSON object"
+	}
+	if _, named := fields["actor"]; named {
+		return "the actor is the session"
+	}
+	if dst != nil {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(dst); err != nil {
+			return "the body could not be read: " + err.Error()
+		}
+	}
+	return ""
+}
 
 // beginProgressWrite opens every write of this page. apiGuard has already
 // refused a request that is not same-origin, lacks the page header, is not

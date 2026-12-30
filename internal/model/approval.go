@@ -85,6 +85,9 @@ type Approval struct {
 // requirement.
 type AwaitingApproval struct {
 	Approval
+	// EntityRef is what a person cites the entity by: a numbered document's ref
+	// ("WL-PLAN-7"), the entity id otherwise.
+	EntityRef         string  `json:"entity_ref"`
 	Title             string  `json:"title"`
 	URL               string  `json:"url"`
 	Author            string  `json:"author,omitempty"`
@@ -157,11 +160,13 @@ type ApprovalHistoryEntry struct {
 }
 
 // GovernedReference is one entity, at one revision, that an approval's own
-// revision refers to (WL-REQ-124). Title and URL are the entity's, "" when
+// revision refers to (WL-REQ-124). Ref is what a person cites it by, as
+// AwaitingApproval.EntityRef is. Title and URL are the entity's, "" when
 // Worklode has no record of it.
 type GovernedReference struct {
 	Kind     string `json:"kind"`
 	ID       string `json:"id"`
+	Ref      string `json:"ref"`
 	Revision string `json:"revision"`
 	Title    string `json:"title,omitempty"`
 	URL      string `json:"url,omitempty"`

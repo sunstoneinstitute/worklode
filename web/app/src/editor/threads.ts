@@ -27,6 +27,8 @@ export type BodyComments = {
   highlights: ThreadRange[]
   /** A selection mapped to an anchor, or null for none or one that does not map */
   onSelect?: (anchor: SelectionAnchor | null) => void
+  /** Enter on a selection: takes the reader to the form that comments on it */
+  onEnter?: () => void
 }
 
 /**

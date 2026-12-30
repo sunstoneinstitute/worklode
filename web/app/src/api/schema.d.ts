@@ -1284,7 +1284,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A document as its page shows it: facts, text cut at its headings with amendments folded in, notes, relations, versions, open approvals, and what the caller may do */
+        /** A document as its page shows it: facts, text cut at its headings with amendments folded in, notes, relations, versions, open approvals, the drafts of its rules, and what the caller may do */
         get: {
             parameters: {
                 query?: {
@@ -1294,6 +1294,7 @@ export interface paths {
                     number?: number;
                     version?: number;
                     body?: string;
+                    view?: string;
                 };
                 header?: never;
                 path?: never;
@@ -1346,6 +1347,7 @@ export interface paths {
                     number?: number;
                     version?: number;
                     body?: string;
+                    view?: string;
                 };
                 header?: never;
                 path?: never;
@@ -1483,7 +1485,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks, and ?body=candidate answers with the open candidate's text */
+        /** Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks, ?body=candidate answers with the open candidate's text, and ?body=drafts with a spec's text with its rules' drafts in place */
         get: {
             parameters: {
                 query?: {
@@ -2447,6 +2449,84 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Rule"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/docs/{id}/rules/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept drafts of rules a spec arranges, all or none, as their owner; each accepted spec that arranges one gets one new version */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["AcceptDocRulesInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AcceptedDocRules"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocDraftsChanged"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -6166,6 +6246,66 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Render Markdown as the blocks a page shows, storing nothing */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["PreviewBodyInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BlocksBody"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -12302,8 +12442,21 @@ export interface components {
             version?: number;
             warnings?: string[];
         };
+        AcceptDocRule: {
+            rule?: string;
+            sha256?: string;
+            substantive?: boolean;
+            version?: number;
+        };
+        AcceptDocRulesInput: {
+            rules?: components["schemas"]["AcceptDocRule"][] | null;
+        };
         AcceptRuleInput: {
             substantive?: boolean;
+        };
+        AcceptedDocRules: {
+            rules?: string[] | null;
+            specs?: components["schemas"]["DocVersionRef"][];
         };
         Actor: {
             admin?: boolean;
@@ -12415,6 +12568,7 @@ export interface components {
             decision_source?: string;
             entity_id?: string;
             entity_kind?: string;
+            entity_ref?: string;
             exception_authorized_by?: null | string;
             exception_authorized_by_name?: string;
             flow_name?: string;
@@ -12506,6 +12660,7 @@ export interface components {
             decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
+            entity_ref?: string;
             exception_authorized_by?: null | string;
             /** Format: int64 */
             id?: number;
@@ -12570,6 +12725,10 @@ export interface components {
             blockers?: components["schemas"]["BlockerNode"][] | null;
             blocking_plans?: components["schemas"]["DocRef"][] | null;
             root?: string;
+        };
+        BlocksBody: {
+            blocks?: components["schemas"]["EditorBlock"][];
+            body_sha256?: string;
         };
         BodyConflict: {
             blocks?: components["schemas"]["EditorBlock"][] | null;
@@ -13255,6 +13414,26 @@ export interface components {
             version?: number;
             warnings?: string[];
         };
+        DocDraft: {
+            anchor?: string;
+            authors?: string[];
+            heading?: string;
+            mine?: boolean;
+            number?: string;
+            owner?: string;
+            path?: string;
+            rule?: string;
+            sha256?: string;
+            version?: number;
+        };
+        DocDrafts: {
+            accept?: components["schemas"]["DocAct"];
+            rules?: components["schemas"]["DocDraft"][] | null;
+        };
+        DocDraftsChanged: {
+            error?: string;
+            rules?: string[] | null;
+        };
         DocEdge: {
             from_anchor?: string;
             owner?: string;
@@ -13326,6 +13505,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: string;
+            drafts?: components["schemas"]["DocDrafts"];
             edit_path?: string;
             former_adr?: number;
             generated_by_task?: string;
@@ -13354,6 +13534,7 @@ export interface components {
             url?: string;
             version?: number;
             versions?: components["schemas"]["DocVersionSummary"][];
+            view?: string;
             warnings?: string[];
         };
         DocPageNote: {
@@ -13488,11 +13669,13 @@ export interface components {
             ref?: string;
         };
         DocTextRule: {
+            authors?: string[];
             draft?: number;
             edit_path?: string;
             kind?: string;
             path?: string;
             ref?: string;
+            shows_draft?: boolean;
             status?: string;
         };
         DocTextSection: {
@@ -13530,6 +13713,10 @@ export interface components {
             path?: string;
             text?: components["schemas"]["DocText"];
             title?: string;
+            version?: number;
+        };
+        DocVersionRef: {
+            ref?: string;
             version?: number;
         };
         DocVersionRule: {
@@ -13789,6 +13976,7 @@ export interface components {
         GovernedReference: {
             id?: string;
             kind?: string;
+            ref?: string;
             revision?: string;
             title?: string;
             url?: string;
@@ -13837,6 +14025,13 @@ export interface components {
             decided_by?: string;
             from?: number;
             to?: number;
+        };
+        HeldTask: {
+            id?: string;
+            priority?: string;
+            title?: string;
+            url?: string;
+            waits_for?: string[];
         };
         HomeCard: {
             blocked?: number;
@@ -14143,14 +14338,18 @@ export interface components {
             focus_note?: string;
             name?: string;
             needs_you?: components["schemas"]["MorningBriefItem"][] | null;
-            outcomes?: components["schemas"]["MorningBriefItem"][] | null;
+            outcomes?: components["schemas"]["MorningBriefKind"][] | null;
             project?: string;
             routine?: number;
-            stopped?: components["schemas"]["MorningBriefItem"][] | null;
+            stopped?: components["schemas"]["MorningBriefKind"][] | null;
         };
         MorningBriefItem: {
             href?: string;
             text?: string;
+        };
+        MorningBriefKind: {
+            entries?: components["schemas"]["ProjectActivityEntry"][] | null;
+            label?: string;
         };
         OpenReviewInput: {
             allow_ready?: boolean;
@@ -14240,6 +14439,9 @@ export interface components {
             ref?: boolean;
             state?: string;
             title?: string;
+        };
+        PreviewBodyInput: {
+            body?: string;
         };
         ProbeTargetsResponse: {
             artifacts?: string[] | null;
@@ -15073,6 +15275,7 @@ export interface components {
         };
         RuleVersion: {
             accepted?: boolean;
+            authors?: string[];
             /** Format: date-time */
             created_at?: string;
             heading?: string;
@@ -15129,6 +15332,7 @@ export interface components {
         };
         SecondaryConcern: {
             evidence?: components["schemas"]["EvidenceSummary"];
+            holds?: components["schemas"]["HeldTask"][] | null;
             kind?: string;
             title?: string;
             url?: string;
@@ -15698,6 +15902,7 @@ export interface components {
             groups?: string[] | null;
             id?: string;
             kind?: string;
+            name?: string;
         };
         WithdrawDocInput: {
             justification?: string;

@@ -1,6 +1,7 @@
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
+import { asSentence } from "@/lib/sentence"
 
 /**
  * A write that asks before it acts (WL-REQ-1337). The first click turns the
@@ -10,9 +11,10 @@ import { Button } from "@/components/ui/button"
  * `onConfirm` writes and refreshes the queries. A refusal restores the button
  * and shows the server's reason beside it.
  *
- * `disabledReason` draws it disabled with the reason as its hover text and
- * its description for screen readers; a button the viewer cannot use is
- * never hidden.
+ * `disabledReason` draws it disabled, never hidden. A mouse reads the reason as
+ * hover text, a touch screen and a narrow window as a line under the button, and
+ * the keyboard on focus. `reasonId` names the element that already says the
+ * reason on the page; the button then points at that and prints nothing.
  *
  * `overlay` is for a button in a dense row: from `sm` up the question is laid
  * over the button, ending at its right edge, so nothing around it moves.
@@ -22,6 +24,7 @@ export function TwoStepButton({
   confirm,
   onConfirm,
   disabledReason,
+  reasonId,
   variant = "default",
   size = "default",
   overlay = false,
@@ -31,6 +34,7 @@ export function TwoStepButton({
   confirm: string
   onConfirm: () => Promise<unknown>
   disabledReason?: string
+  reasonId?: string
   variant?: "default" | "outline" | "destructive"
   size?: "default" | "sm" | "xs"
   overlay?: boolean
@@ -40,6 +44,7 @@ export function TwoStepButton({
   const box = useRef<HTMLSpanElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
+  const ownReasonId = useId()
 
   useEffect(() => {
     if (step === "idle" && refocus.current) {
@@ -75,12 +80,32 @@ export function TwoStepButton({
   }
 
   if (disabledReason) {
-    // The span carries the reason: a disabled button gets no pointer events
     return (
-      <span title={disabledReason}>
-        <Button type="button" variant={variant} size={size} disabled aria-label={typeof children === "string" ? `${children} (${disabledReason})` : undefined}>
+      // The hover text is on the span: the button takes no pointer events
+      <span title={disabledReason} className="relative inline-flex max-w-full flex-col items-start gap-1">
+        <Button
+          type="button"
+          variant={variant}
+          size={size}
+          // Not `disabled`, which would keep the keyboard from reaching it
+          aria-disabled="true"
+          aria-describedby={reasonId ?? ownReasonId}
+          className="peer pointer-events-none opacity-50"
+        >
           {children}
         </Button>
+        {reasonId ? null : (
+          <span
+            id={ownReasonId}
+            className={cn(
+              "hidden max-w-64 text-13 text-text-primary/75 max-sm:block pointer-coarse:block",
+              // With a mouse and room it is laid over the page, so focus moves nothing
+              "peer-focus-visible:block sm:pointer-fine:absolute sm:pointer-fine:top-full sm:pointer-fine:right-0 sm:pointer-fine:z-30 sm:pointer-fine:mt-1.5 sm:pointer-fine:w-max sm:pointer-fine:rounded-lg sm:pointer-fine:bg-popover sm:pointer-fine:px-3 sm:pointer-fine:py-2 sm:pointer-fine:text-popover-foreground sm:pointer-fine:shadow-md sm:pointer-fine:ring-1 sm:pointer-fine:ring-border",
+            )}
+          >
+            {asSentence(disabledReason)}
+          </span>
+        )}
       </span>
     )
   }

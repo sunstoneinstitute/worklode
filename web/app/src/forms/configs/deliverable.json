@@ -30,7 +30,7 @@
     "columns": {
       "main": [
         "name",
-        { "field": "description", "widget": "textarea", "placeholder": "What is shipped, and how would someone recognise it?" },
+        { "field": "description", "widget": "markdown", "placeholder": "What is shipped, and how would someone recognise it?" },
         { "field": "url", "placeholder": "https://" },
         { "field": "artifact", "placeholder": "bigquery://project.dataset.table" },
         "label"

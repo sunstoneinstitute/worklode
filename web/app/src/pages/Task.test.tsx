@@ -184,7 +184,7 @@ describe("Publish (WL-REQ-1337)", () => {
   it("is drawn disabled, with the reason, for a viewer who is not signed in", async () => {
     db.me = { ...db.me, id: "" }
     await renderApp("/projects/p1/chore/6")
-    expect(await screen.findByRole("button", { name: "Publish (sign in to publish)" })).toBeDisabled()
+    expect(await screen.findByRole("button", { name: "Publish", description: "Sign in to publish." })).toHaveAttribute("aria-disabled", "true")
   })
 
   it("shows the server's reason when it refuses", async () => {

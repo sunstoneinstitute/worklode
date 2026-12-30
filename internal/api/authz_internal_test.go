@@ -161,7 +161,6 @@ func TestPublicRoutesAreAnExplicitList(t *testing.T) {
 		"GET /.well-known/oauth-protected-resource",
 		"GET /.well-known/oauth-protected-resource/mcp",
 		"GET /api/v1/openapi.json",
-		"GET /assets/",
 		"GET /auth/callback",
 		"GET /auth/cli/login",
 		"GET /auth/login",
@@ -277,8 +276,8 @@ func TestUnusedGuardsAreReported(t *testing.T) {
 }
 
 // TestSubjectFromActorGroups pins that Subject.Groups is a plain passthrough
-// of store.Actor.Groups — no filtering, no re-derivation — so any staleness
-// is the actor row's, not something this
+// of store.Actor.Groups — no filtering, no re-derivation — so the staleness
+// decideApprovalAPI guards against is the actor row's, not something this
 // mapping adds on top.
 func TestSubjectFromActorGroups(t *testing.T) {
 	t.Parallel()

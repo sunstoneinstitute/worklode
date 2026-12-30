@@ -12,12 +12,14 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"errors"
 	"html/template"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"strings"
 
+	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/webapp"
 )
 
@@ -113,6 +115,18 @@ func webErr(w http.ResponseWriter, code int, msg string) {
 		msg = "there is nothing at this address"
 	}
 	renderErrorPage(w, code, webErrHeading(code), msg, "/", "Go to Worklode")
+}
+
+// webStoreErr maps a store error to an error page: 404 for ErrNotFound, else
+// 500, which is logged and says nothing more (as mapStoreErr does for the JSON
+// API).
+func (s *server) webStoreErr(w http.ResponseWriter, err error) {
+	if errors.Is(err, store.ErrNotFound) {
+		webErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	s.log.Error("internal error", "err", err)
+	webErr(w, http.StatusInternalServerError, "internal error")
 }
 
 // loginErr is webErr for a login that did not finish. The person is signed

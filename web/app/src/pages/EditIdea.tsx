@@ -2,6 +2,7 @@ import { useNavigate, useParams } from "@tanstack/react-router"
 import { HttpError, useIdea } from "@/api/queries"
 import { IdeaForm } from "@/components/IdeaForm"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
+import { Main } from "@/components/view/main"
 import { NotFound } from "@/pages/NotFound"
 
 /** Edits one of the caller's ideas, read fresh from its own route (WL-REQ-1810) */
@@ -14,7 +15,7 @@ export function EditIdea() {
   if (idea.isError && idea.error instanceof HttpError && idea.error.status === 404) return <NotFound />
   return (
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
-      <main className="p-5 pt-8 lg:p-page">
+      <Main className="p-5 pt-8 lg:p-page">
         {idea.isPending ? (
           <LoadingBlock label="Loading idea" className="h-80" />
         ) : idea.isError ? (
@@ -22,7 +23,7 @@ export function EditIdea() {
         ) : (
           <IdeaForm key={ideaId} idea={idea.data} onDone={backToIdeas} onClose={backToIdeas} />
         )}
-      </main>
+      </Main>
     </div>
   )
 }

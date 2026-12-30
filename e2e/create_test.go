@@ -75,7 +75,7 @@ func TestDeclareDeliverableFromTheWebApp(t *testing.T) {
 	}
 
 	for _, path := range []string{"/projects/proj/deliverables", "/projects/proj/deliverables/new", "/projects/proj/milestones"} {
-		if code, body := getPage(t, srv.URL+path); code != http.StatusOK || strings.Contains(body, `<nav aria-label="Primary"`) {
+		if code, body := getPage(t, srv.URL+path); code != http.StatusOK || !isAppShell(body) {
 			t.Fatalf("GET %s = %d, want the web app's shell:\n%s", path, code, body)
 		}
 	}

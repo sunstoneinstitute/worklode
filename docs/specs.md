@@ -14,8 +14,8 @@ Specs live in the backbone, not in this tree. Read one with `lode show <ref> --i
 | [WL-SPEC-79](https://worklode.dev.sunstoneinstitute.ai/WL-SPEC-79) | Knowledge graph and search | The `wl:` knowledge graph projection and the corpus index. |
 | [WL-SPEC-80](https://worklode.dev.sunstoneinstitute.ai/WL-SPEC-80) | Agent harness and sessions | How a coding agent enters, holds and leaves work: hooks, statusline, `lode install`, sessions. |
 | [WL-SPEC-81](https://worklode.dev.sunstoneinstitute.ai/WL-SPEC-81) | CLI and skills | The `lode` command tree, naming rules, project scoping, org skills. |
-| [WL-SPEC-82](https://worklode.dev.sunstoneinstitute.ai/WL-SPEC-82) | Cockpit | The server-rendered web surface: shell, project Overview, inbox, Home. |
-| [WL-SPEC-83](https://worklode.dev.sunstoneinstitute.ai/WL-SPEC-83) | The web app: a React SPA on the Go server | The React SPA that replaces the templ cockpit page by page. |
+| [WL-SPEC-82](https://worklode.dev.sunstoneinstitute.ai/WL-SPEC-82) | Cockpit | What the web pages show: shell, project Overview, inbox, Home. |
+| [WL-SPEC-83](https://worklode.dev.sunstoneinstitute.ai/WL-SPEC-83) | The web app: a React SPA on the Go server | How the Go server serves the React app: routes, addresses, sign-in and writes. |
 | [WL-SPEC-84](https://worklode.dev.sunstoneinstitute.ai/WL-SPEC-84) | Review | Review threads, rounds, verdicts, anchors and the gates they feed. |
 | [WL-SPEC-85](https://worklode.dev.sunstoneinstitute.ai/WL-SPEC-85) | The project Progress page | How much of each spec exists and what moves it next. |
 | [WL-SPEC-86](https://worklode.dev.sunstoneinstitute.ai/WL-SPEC-86) | Automation and unattended execution | Automatic action on governed objects, human-only decisions, unattended runs. Draft. |

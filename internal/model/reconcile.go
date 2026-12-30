@@ -27,8 +27,10 @@ type ReplayResult struct {
 // an approval's required_role is matched against: they are what lets a page
 // say who may decide before anyone tries (WL-REQ-1608). Never null.
 type WhoAmI struct {
-	ID     string   `json:"id"`
-	Kind   string   `json:"kind"`
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	// Name is the actor's display name, "" when none is set.
+	Name   string   `json:"name,omitempty"`
 	Admin  bool     `json:"admin"`
 	Groups []string `json:"groups"`
 }

@@ -1032,7 +1032,7 @@ func (s *server) setTaskReviewers(w http.ResponseWriter, r *http.Request) {
 }
 
 // publishTasksInProject handles POST /api/v1/projects/{id}/tasks/publish: the
-// same act from the web app's task and plan pages. Session-only, because it
+// Publish button of the web app's task and plan pages. Session-only, because it
 // records the event a page's button does; a token publishes with
 // PATCH /api/v1/tasks/{id}.
 func (s *server) publishTasksInProject(w http.ResponseWriter, r *http.Request) {

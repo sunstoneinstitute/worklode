@@ -275,7 +275,7 @@ func (s *server) getProjectActivity(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	if resp.Entries, err = s.activityEntries(ctx, project.ID, events, attrs); err != nil {
+	if resp.Entries, err = s.activityEntries(ctx, slices.Repeat([]string{project.ID}, len(events)), events, attrs); err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
@@ -327,21 +327,23 @@ func (s *server) projectEventPage(ctx context.Context, sub Subject, project stri
 	return out, outAttrs, next, nil
 }
 
-// activityEntries words a page of attributed events.
-func (s *server) activityEntries(ctx context.Context, project string, events []store.Event, attrs []model.EventAttribution) ([]model.ProjectActivityEntry, error) {
+// activityEntries words attributed events. projects names, event by event, the
+// project whose page the words are for: its links lead there, and an event
+// about several projects' tasks names only that project's.
+func (s *server) activityEntries(ctx context.Context, projects []string, events []store.Event, attrs []model.EventAttribution) ([]model.ProjectActivityEntry, error) {
 	names, err := s.st.ActivityNames(ctx, attrs)
 	if err != nil {
 		return nil, err
 	}
-	projects := map[string]string{}
+	idByKey := map[string]string{}
 	for id, key := range s.projectKeyByID(ctx) {
-		projects[key] = id
+		idByKey[key] = id
 	}
 	items := make([]*activityEvent, len(events))
 	var eventIDs []int64
 	var actorIDs, logins []string
 	for i, e := range events {
-		it := &activityEvent{project: project, event: e, attr: attrs[i], names: names, projects: projects}
+		it := &activityEvent{project: projects[i], event: e, attr: attrs[i], names: names, projects: idByKey}
 		_ = json.Unmarshal(e.Payload, &it.payload)
 		it.findActor()
 		items[i] = it
@@ -687,13 +689,20 @@ func (a *activityEvent) fill(name string) []model.SentencePart {
 	case "deliverable":
 		return quoted(a.str("name"), "without a name", page+"/deliverables")
 	case "approval":
+		link := ""
+		if id := a.num("approval_id"); id != "" {
+			link = "/approvals/" + id
+		}
 		switch a.str("entity_kind") {
 		case "deliverable":
 			return append(word("the deliverable ", ""), quoted(a.str("title"), "without a name", page+"/deliverables")...)
 		case "pr":
-			return word("pull request "+a.str("entity_id"), "")
+			return []model.SentencePart{{Text: "pull request " + a.str("entity_id"), URL: link}}
 		}
-		return quoted(a.str("title"), "something", "")
+		if a.str("title") == "" {
+			return []model.SentencePart{{Text: "an approval", URL: link}}
+		}
+		return quoted(a.str("title"), "something", link)
 	case "state":
 		return word(a.str("state"), "changed")
 	case "repo":
@@ -760,7 +769,9 @@ func (a *activityEvent) tasks() []model.Task {
 		return nil
 	}
 	if len(a.attr.Tasks) == 0 {
-		return []model.Task{a.names.Tasks[a.attr.ID]}
+		t := a.names.Tasks[a.attr.ID]
+		t.ID = a.attr.ID // a task the store no longer names still has its id
+		return []model.Task{t}
 	}
 	var out []model.Task
 	for _, t := range a.attr.Tasks {
@@ -851,11 +862,11 @@ func activityChange(raw json.RawMessage) string {
 	case c.Old == "" && c.New == "":
 		return field + " changed"
 	case c.Old == "":
-		return field + ": " + value(c.New)
+		return field + " set to " + value(c.New)
 	case c.New == "":
-		return field + ": " + value(c.Old) + " removed"
+		return field + " removed, was " + value(c.Old)
 	}
-	return field + ": " + value(c.Old) + " → " + value(c.New)
+	return field + " changed from " + value(c.Old) + " to " + value(c.New)
 }
 
 // projectActivityOutcomes bounds worklode_project_activity_reads_total's

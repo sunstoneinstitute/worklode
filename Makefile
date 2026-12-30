@@ -1,4 +1,4 @@
-.PHONY: build build-user build-all install test test-scripts test-e2e vet openapi clean graph-serve graph-query web web-gen web-clean up dev-up dev-down dev-db dev-embeddings dev-server dev-server-watch dev-web seed FORCE
+.PHONY: build build-user build-all install test test-scripts test-e2e test-browser vet openapi clean graph-serve graph-query web web-gen web-clean up dev-up dev-down dev-db dev-embeddings dev-server dev-server-watch dev-web seed FORCE
 
 # WL-REQ-15: eight executables from one module. The four user binaries are what
 # Homebrew installs; three more ship in the container images, and
@@ -44,6 +44,10 @@ test-scripts: ## Run the tests for scripts/ (python + shell)
 
 test-e2e: ## Run the e2e suite (requires TEST_POSTGRES_DSN reachable)
 	go test -trimpath -race $(TESTCOUNT) -tags e2e ./e2e/
+
+test-browser: export LODE_E2E_BROWSER ?= 1
+test-browser: web ## Build the SPA and drive it in a real browser (needs Chrome or Chromium, and TEST_POSTGRES_DSN reachable)
+	go test -trimpath -count=1 -tags e2e ./e2e -run '^TestBrowser$$'
 
 vet: ## Run go vet
 	go vet ./...

@@ -3,6 +3,7 @@ import { useProjects } from "@/api/queries"
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { AppLink } from "@/components/view/app-link"
+import { Main } from "@/components/view/main"
 import { useTableUrlState } from "@/hooks/use-table-url-state"
 
 type Row = { id: string; name: string; key: string; horizon: string; repos: string }
@@ -66,12 +67,12 @@ export function Projects() {
 
   return (
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
-      <main className="flex flex-col gap-6 p-5 pt-8 lg:p-page">
+      <Main className="flex flex-col gap-6 p-5 pt-8 lg:p-page">
         {content}
         <p>
           <AppLink href="/deliveries">Every project's deliverables</AppLink>, and what has been reported about them.
         </p>
-      </main>
+      </Main>
     </div>
   )
 }
