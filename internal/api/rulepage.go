@@ -37,7 +37,10 @@ func (s *server) rulePage(w http.ResponseWriter, r *http.Request) {
 			webErr(w, http.StatusNotFound, "not found")
 			return
 		}
-		c, err = s.st.GetRuleVersion(r.Context(), p.Key, n, v)
+		var d *model.RuleVersionDetail
+		if d, err = s.st.GetRuleVersion(r.Context(), p.Key, n, v); err == nil {
+			c = &d.Rule
+		}
 	} else {
 		c, err = s.st.GetRule(r.Context(), p.Key, n)
 	}

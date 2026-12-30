@@ -139,6 +139,9 @@ func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64,
 		if _, err := tx.Exec(`UPDATE rules SET status = 'accepted', updated_at = now() WHERE id = $1`, id); err != nil {
 			return fmt.Errorf("accept rule %s: %w", ref, err)
 		}
+		if err := markRulesAccepted(tx, []int64{id}); err != nil {
+			return err
+		}
 		if err := logRuleChange(tx, id, eventID, map[string]string{"field": "rule_status", "rule": ruleRefOf(tx, id), "old": "draft", "new": "accepted"}); err != nil {
 			return err
 		}

@@ -54,6 +54,10 @@ func (s *server) getRule(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
+	if detail.LastAcceptedVersion, err = s.st.LastAcceptedRuleVersion(r.Context(), c.ID); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
 	if wantBlocks {
 		if detail.BlocksBody, err = s.readingBlocks(r.Context(), p, "rule", c.Body, c.Project, nil); err != nil {
 			s.mapStoreErr(w, err)
@@ -284,14 +288,13 @@ func (s *server) getRuleVersion(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	detail := model.RuleVersionDetail{Rule: *c}
 	if wantBlocks {
-		if detail.BlocksBody, err = s.readingBlocks(r.Context(), p, "rule", c.Body, c.Project, nil); err != nil {
+		if c.BlocksBody, err = s.readingBlocks(r.Context(), p, "rule", c.Body, c.Project, nil); err != nil {
 			s.mapStoreErr(w, err)
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, detail)
+	writeJSON(w, http.StatusOK, c)
 }
 
 // getRuleClosure handles GET /api/v1/rules/{id}/closure: the rule and every

@@ -148,6 +148,8 @@ type DocVersionSummary struct {
 	// Change is how the version was made: edit, or normalize for a rewrite
 	// of inline references only (WL-REQ-1855).
 	Change string `json:"change"`
+	// Accepted is whether the version was accepted (WL-REQ-1909).
+	Accepted bool `json:"accepted"`
 }
 
 // DocVersion is the full content of one document version, current or
@@ -164,6 +166,10 @@ type DocVersion struct {
 	// they stood at this version (WL-REQ-164).
 	Edges []DocEdge        `json:"edges"`
 	Rules []DocVersionRule `json:"rules"`
+	// Accepted is whether the version was accepted (WL-REQ-1909).
+	Accepted bool `json:"accepted"`
+	// BlocksBody is the body as blocks on ?as=blocks (WL-REQ-1911).
+	BlocksBody
 }
 
 // DocVersionRule is one entry a document version arranged, in position order:
@@ -466,6 +472,9 @@ type DocDetail struct {
 	// Amendments are the amends edges onto the rules this document's
 	// sections arrange (WL-REQ-165), which lode show --inline folds in.
 	Amendments []DocAmendment `json:"amendments,omitempty"`
+	// LastAcceptedVersion is the newest version that was accepted, left out
+	// when none was (WL-REQ-1910).
+	LastAcceptedVersion int `json:"last_accepted_version,omitempty"`
 	// FieldAccess names the fields the caller may not change (WL-REQ-1890).
 	FieldAccess FieldAccess `json:"field_access,omitempty"`
 }

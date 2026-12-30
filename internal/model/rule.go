@@ -55,6 +55,9 @@ type RuleDetail struct {
 	// Accept is whether the caller may accept the rule's draft, nil when its
 	// newest version is no draft.
 	Accept *RuleAccept `json:"accept,omitempty"`
+	// LastAcceptedVersion is the newest version that was accepted, left out
+	// when none was (WL-REQ-1910).
+	LastAcceptedVersion int `json:"last_accepted_version,omitempty"`
 }
 
 // RuleVersionDetail is the wire form of GET /api/v1/rules/{id}/versions/{n}:
@@ -63,6 +66,8 @@ type RuleDetail struct {
 type RuleVersionDetail struct {
 	Rule
 	BlocksBody
+	// Accepted is whether this version was accepted (WL-REQ-1909).
+	Accepted bool `json:"accepted"`
 }
 
 // RuleAccept is whether one caller may accept a draft rule (WL-REQ-1296), so
@@ -98,6 +103,8 @@ type RuleVersion struct {
 	Version   int       `json:"version"`
 	Heading   string    `json:"heading"`
 	CreatedAt time.Time `json:"created_at"`
+	// Accepted is whether the version was accepted (WL-REQ-1909).
+	Accepted bool `json:"accepted"`
 }
 
 // RuleTask is one task a rule governs, as the rule detail lists it.

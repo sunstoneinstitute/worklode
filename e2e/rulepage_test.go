@@ -91,8 +91,8 @@ func TestWebAppRulePage(t *testing.T) {
 	// The page lists both versions and opens the first.
 	var versions []model.RuleVersion
 	call(http.MethodGet, "/api/v1/rules/WEB-REQ-1/versions", "", http.StatusOK, &versions)
-	if len(versions) != 2 || versions[1].Heading != "First" {
-		t.Fatalf("versions = %+v, want the second then the first", versions)
+	if len(versions) != 2 || versions[1].Heading != "First" || versions[0].Accepted || !versions[1].Accepted {
+		t.Fatalf("versions = %+v, want the second, then the first accepted", versions)
 	}
 	var first model.RuleVersionDetail
 	call(http.MethodGet, "/api/v1/rules/WEB-REQ-1/versions/1?as=blocks&reading=true", "", http.StatusOK, &first)
@@ -106,10 +106,14 @@ func TestWebAppRulePage(t *testing.T) {
 	if rule.Status != "draft" || rule.Accept == nil || !rule.Accept.Allowed || !rule.Accept.Substantive {
 		t.Fatalf("draft = %s, accept %+v; want its owner allowed, also as substantive", rule.Status, rule.Accept)
 	}
+	// The page compares the draft with this version (WL-REQ-1912)
+	if rule.LastAcceptedVersion != 1 {
+		t.Errorf("last accepted version = %d, want 1", rule.LastAcceptedVersion)
+	}
 	call(http.MethodPost, "/api/v1/rules/WEB-REQ-1/accept", `{"substantive":true}`, http.StatusOK, nil)
 	rule = model.RuleDetail{}
 	call(http.MethodGet, "/api/v1/rules/WEB-REQ-1", "", http.StatusOK, &rule)
-	if rule.Status != "accepted" || rule.Accept != nil {
-		t.Errorf("after accepting: %s, accept %+v", rule.Status, rule.Accept)
+	if rule.Status != "accepted" || rule.Accept != nil || rule.LastAcceptedVersion != 2 {
+		t.Errorf("after accepting: %s, accept %+v, last accepted version %d", rule.Status, rule.Accept, rule.LastAcceptedVersion)
 	}
 }

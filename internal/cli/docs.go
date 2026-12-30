@@ -502,9 +502,10 @@ func DocVersionsTable(w io.Writer, versions []model.DocVersionSummary) {
 		column{header: "ISSUED"},
 		column{header: "SNAPSHOT AT"},
 		column{header: "CHANGE"},
+		column{header: "ACCEPTED"},
 	)
 	for _, v := range versions {
-		tbl.add(strconv.Itoa(v.Version), v.Title, dash(v.Issued), LocalTime(v.CreatedAt), dash(v.Change))
+		tbl.add(strconv.Itoa(v.Version), v.Title, dash(v.Issued), LocalTime(v.CreatedAt), dash(v.Change), yesNo(v.Accepted))
 	}
 	tbl.flush(w)
 }
