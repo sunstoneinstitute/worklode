@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -147,6 +148,7 @@ type Runner struct {
 	opened   map[int64]bool // the agents this process's meter serves
 	troubles map[string]*trouble
 	busy     map[int64]context.CancelFunc
+	stale    []int64 // the attempts that were busy when this pass began to look
 	said     map[string]string
 	lastNext model.NoAttemptReason
 	nextAt   time.Time
@@ -359,6 +361,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return true, nil
 	}
 	r.reopenAll()
+	r.set(func() { r.stale = nil })
 	switch err := r.beat(ctx); {
 	case errors.Is(err, ErrFenced):
 		return false, r.leave(ctx)
@@ -383,6 +386,8 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	r.quiet("beat")
 	r.resolve(ctx)
 
+	// What a job does from here on, the list and the run may show or not.
+	r.set(func() { r.stale = slices.Collect(maps.Keys(r.busy)) })
 	sctx, cancel := r.step(ctx)
 	boxes, err := r.cfg.Launcher.List(sctx, r.cfg.RunID)
 	cancel()
@@ -628,15 +633,18 @@ func (r *Runner) alone(ctx context.Context) {
 				r.kill(ctx, box.AgentID)
 			}
 		}
+		r.cancelJobs() // what they were copying is saved again below
+		r.wg.Wait()
 	}
 	for _, box := range boxes {
 		a, l, ok := r.owner(box.AgentID)
-		if !ok || l.SavedDead || l.Keep {
+		if !ok || l.SavedDead || l.Keep || r.isBusy(a.ID) {
 			continue
 		}
 		if box.Alive && !cut {
 			r.reopen(box.AgentID, l)
-			r.saveLive(ctx, a, box)
+			// A copy that takes long must not put off the end of the agents.
+			r.do(ctx, a.ID, func(ctx context.Context) { r.saveLive(ctx, a, box) })
 			continue
 		}
 		if err := r.saveDead(ctx, a, box); err != nil {
@@ -843,8 +851,13 @@ func (r *Runner) do(ctx context.Context, attempt int64, fn func(context.Context)
 	}()
 }
 
+// isBusy reports whether a job works on the attempt, or did when this pass
+// began to look: a sandbox that started since then would count as gone.
 func (r *Runner) isBusy(attempt int64) (busy bool) {
-	r.set(func() { _, busy = r.busy[attempt] })
+	r.set(func() {
+		_, busy = r.busy[attempt]
+		busy = busy || slices.Contains(r.stale, attempt)
+	})
 	return busy
 }
 
