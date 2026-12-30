@@ -20,8 +20,10 @@ import { TASK_PATHS } from "@/lib/task-kinds"
 import { EditBody } from "@/pages/EditBody"
 import { EditIdea } from "@/pages/EditIdea"
 import { EditRule } from "@/pages/EditRule"
+import { Home } from "@/pages/Home"
 import { IdeaIntake } from "@/pages/IdeaIntake"
 import { Ideas } from "@/pages/Ideas"
+import { Inbox } from "@/pages/Inbox"
 import { NewIdea } from "@/pages/NewIdea"
 import { NotFound } from "@/pages/NotFound"
 import { ProjectActivity } from "@/pages/ProjectActivity"
@@ -59,6 +61,18 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   errorComponent: RootError,
   // The header needs the signed-in actor on every page
   loader: ({ context }) => context.queryClient.ensureQueryData(meQueryOptions),
+})
+
+const homeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/",
+  component: Home,
+})
+
+const inboxRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "inbox",
+  component: Inbox,
 })
 
 const projectsRoute = createRoute({
@@ -232,6 +246,8 @@ const reviewRoute = createRoute({
 })
 
 export const routeTree = rootRoute.addChildren([
+  homeRoute,
+  inboxRoute,
   projectsRoute,
   tasksRoute,
   taskByIdRoute,

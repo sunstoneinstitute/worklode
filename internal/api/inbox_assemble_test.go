@@ -1,13 +1,13 @@
 package api
 
 import (
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
 // These are inbox.go's package-internal tests.
@@ -209,20 +209,11 @@ func TestAssembleInbox(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := assembleInbox(tc.in)
-			if tc.want == nil {
-				if got != nil {
-					t.Fatalf("assembleInbox = %#v, want nil (every bucket empty)", got)
-				}
-				return
-			}
-			if got == nil {
-				t.Fatalf("assembleInbox = nil, want %d buckets", len(tc.want))
-			}
-			if len(got.Buckets) != len(tc.want) {
-				t.Fatalf("buckets = %v, want %d", bucketLabels(got.Buckets), len(tc.want))
+			if len(got) != len(tc.want) {
+				t.Fatalf("buckets = %v, want %d", bucketLabels(got), len(tc.want))
 			}
 			for i, w := range tc.want {
-				b := got.Buckets[i]
+				b := got[i]
 				if b.Label != w.label {
 					t.Errorf("bucket %d label = %q, want %q", i, b.Label, w.label)
 				}
@@ -244,7 +235,7 @@ func TestAssembleInbox(t *testing.T) {
 	}
 }
 
-func bucketLabels(bs []ui.InboxBucket) []string {
+func bucketLabels(bs []model.InboxBucket) []string {
 	var out []string
 	for _, b := range bs {
 		out = append(out, b.Label)
@@ -252,30 +243,35 @@ func bucketLabels(bs []ui.InboxBucket) []string {
 	return out
 }
 
-// TestAssembleInboxItemText pins what an item renders as: the text the row
-// shows and the muted detail (project, age).
-func TestAssembleInboxItemText(t *testing.T) {
+// TestAssembleInboxItems pins what an item carries: the text the row shows,
+// its page, its project and since when it has been waiting. A pull request
+// with no title or URL stored is named and linked by its repo and number, and
+// a task whose project key is known links to its canonical URL.
+func TestAssembleInboxItems(t *testing.T) {
 	t.Parallel()
+	bare := inboxReviewFor(2, "alpha", "zed-gh", actorRef("ada"), time.Hour)
+	bare.Title, bare.URL = "", ""
+	task := inboxFact("ALPHA-10", "alpha", "in_progress", "ada", "zed")
+	task.Task.Kind = "feature"
 	got := assembleInbox(inboxInputs{
 		ActorID: "ada", ActorLogin: "ada-gh", Now: fixedNow,
 		Membership: map[string]bool{"alpha": true},
-		Led:        map[string]bool{},
-		Reviews: []store.InboxReview{
-			inboxReviewFor(1, "alpha", "zed-gh", actorRef("ada"), 26*time.Hour),
-		},
-		Facts: []store.ProjectWorkFact{
-			inboxFact("ALPHA-10", "alpha", "in_progress", "ada", "zed"),
-		},
+		Keys:       map[string]string{"alpha": "ALPHA"},
+		Reviews:    []store.InboxReview{inboxReviewFor(1, "alpha", "zed-gh", actorRef("ada"), 26*time.Hour), bare},
+		Changes:    []store.InboxChangeReview{{ReviewID: 9, Task: "ALPHA-10", Title: "Change", Project: "alpha", OpenedAt: fixedNow, Assigned: true}},
+		Facts:      []store.ProjectWorkFact{task},
 	})
-	if got == nil || len(got.Buckets) != 2 {
-		t.Fatalf("assembleInbox = %#v, want a review and a work bucket", got)
+	want := []model.InboxBucket{
+		{Label: "Reviews assigned to you", Items: []model.InboxItem{
+			{Text: "PR 1", Href: "https://example.test/pr/1", Project: "alpha", Since: fixedNow.Add(-26 * time.Hour)},
+			{Text: "org/repo#2", Href: "https://github.com/org/repo/pull/2", Project: "alpha", Since: fixedNow.Add(-time.Hour)},
+			{Text: "Change", Href: "/projects/alpha/feature/10", Project: "alpha", Since: fixedNow},
+		}},
+		{Label: "Work assigned to you", Items: []model.InboxItem{
+			{Text: "ALPHA-10 ALPHA-10 title", Href: "/projects/alpha/feature/10", Project: "alpha", Since: fixedNow.Add(-3 * time.Hour)},
+		}},
 	}
-	review := got.Buckets[0].Items[0]
-	if review.Text != "PR 1" || review.Detail != "alpha · 1 day" {
-		t.Errorf("review item = %+v, want text %q detail %q", review, "PR 1", "alpha · 1 day")
-	}
-	work := got.Buckets[1].Items[0]
-	if work.Text != "ALPHA-10 ALPHA-10 title" || work.Detail != "alpha · 3 hours" {
-		t.Errorf("work item = %+v", work)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("assembleInbox = %+v, want %+v", got, want)
 	}
 }

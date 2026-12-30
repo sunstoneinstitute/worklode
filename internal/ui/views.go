@@ -26,9 +26,8 @@ import (
 // "intake", "projects", "tasks", "knowledge" — WL-REQ-331's five
 // destinations. It is left empty on project-scoped pages, whose project-local
 // nav carries the current-page marker instead, and on pages that name no
-// destination: the task page, Home, Reviews and Deliveries, which kept their
-// routes when they left the list, and the inbox (WL-REQ-347), which never
-// had one. No page ever sets aria-current="page" twice, or on both navs.
+// destination: the task page, Reviews and Deliveries, which kept their routes
+// when they left the list. No page ever sets aria-current="page" twice, or on both navs.
 type PageProps struct {
 	Title        string
 	ActiveGlobal string
@@ -170,30 +169,6 @@ type ApprovalHistoryRow struct {
 // recorded, rendered "kind id @ revision" (WL-REQ-344).
 type GovernedRefRow struct {
 	Kind, ID, Revision string
-}
-
-// --- inbox (WL-REQ-347) -----------------------------------------------------
-
-// InboxView is the cross-project inbox at "/inbox": what is waiting on the
-// signed-in actor, in WL-REQ-347's fixed bucket order. Only buckets that hold
-// something are present, so the page never renders an empty heading.
-type InboxView struct {
-	Page    PageProps
-	Buckets []InboxBucket
-}
-
-// InboxBucket is one WL-REQ-347 bucket: its heading and its items, already ranked.
-type InboxBucket struct {
-	Label string
-	Items []InboxItem
-}
-
-// InboxItem is one row: the text it shows, where it links, and a muted
-// detail line (project, age).
-type InboxItem struct {
-	Text   string
-	Href   string
-	Detail string
 }
 
 // --- placeholder ------------------------------------------------------------
@@ -709,9 +684,8 @@ func stateLabel(state string) string {
 	}
 }
 
-// Initials returns up to two uppercase initials for a display name, for
-// internal/api's Home card crew mapping (assembled facts carry full names,
-// never truncated ones). An empty name yields "" (a blank avatar), never a
+// Initials returns up to two uppercase initials for a display name. An empty
+// name yields "" (a blank avatar), never a
 // fabricated placeholder.
 func Initials(name string) string {
 	out := make([]rune, 0, 2)
@@ -734,52 +708,6 @@ func pluralSuffix(n int) string {
 	return ""
 }
 
-// --- home project list -------------------------------------------------------
-
-// HomeView is the Home project list (WL-REQ-346, first slice). Mode is
-// "actor" (signed-in, has cards), "open" (no actor — all projects, no role
-// badge or signal), or "empty" (an actor on no projects); it also labels the
-// worklode_web_home_renders_total metric, so the three values are fixed.
-type HomeView struct {
-	Page  PageProps
-	Mode  string
-	Cards []HomeCard
-	Brief *MorningBriefView // nil = no section (open mode, or nothing to say)
-}
-
-// HomeCard is one project card, density B: identity, role badge ("Lead",
-// "Member", or "" when the viewer has no role), the one-line signal saying
-// why the card sits where it does ("" in open mode), the three-count strip,
-// up to five crew initials plus an overflow count, and last activity (zero
-// time = no tasks yet). The whole card links to /projects/{ProjectID}.
-type HomeCard struct {
-	ProjectID, Name, Key          string
-	RoleBadge                     string
-	Signal                        string
-	InProgress, InReview, Blocked int
-	CrewInitials                  []string
-	CrewMore                      int
-	LastActivity                  time.Time
-}
-
-// homeActivity renders a card's last-activity line, honest about absence.
-func homeActivity(t time.Time) string {
-	if t.IsZero() {
-		return "No activity yet"
-	}
-	return "Last activity " + fmtTime(t)
-}
-
-// homeRoleChip returns the .chip variant class for a Home card's role badge,
-// reusing the Lead affordance's existing accent styling (crew.templ) for
-// "Lead" and the neutral variant for "Member".
-func homeRoleChip(badge string) string {
-	if badge == "Lead" {
-		return "lead"
-	}
-	return "plain"
-}
-
 // --- CLI login (WL-REQ-58) ----------------------------------------------
 
 // CLICodeView is the manual-`lode login` page: the one-time code the user
@@ -794,45 +722,6 @@ type CLICodeView struct {
 	// ExpiresIn is pre-formatted for prose ("5 minutes"), like every other
 	// human-facing duration ui renders.
 	ExpiresIn string
-}
-
-// --- morning brief (WL-REQ-346; NOT the task brief in internal/api/brief.go) --
-
-// MorningBriefView is the assembled Morning Brief: WL-REQ-346's four tiers,
-// grouped by project in Home's display order. Nil (not zero) means there is
-// nothing to show — no tier-1 state and no events past the boundary.
-type MorningBriefView struct {
-	Cutoff    int64 // displayed cutoff; the hidden form value
-	CanReview bool  // Cutoff advanced past the stored boundary
-	Truncated bool
-	Shown     int // events represented, for the truncation line
-	Groups    []MorningBriefGroup
-}
-
-// MorningBriefGroup is one project's slice of the brief, in tier order.
-type MorningBriefGroup struct {
-	ProjectID, Name string
-	FocusNote       string             // pinned focus, "" = none
-	NeedsYou        []MorningBriefItem // tier 1: decisions and exceptions
-	Outcomes        []MorningBriefItem // tier 2: material outcomes and changes
-	Stopped         []MorningBriefItem // tier 3: stopped or reached a bound
-	Routine         int                // tier 4: routine, collapsed to a count
-}
-
-// MorningBriefItem is one renderable line; Href "" renders as plain text.
-type MorningBriefItem struct {
-	Text string
-	Href string
-}
-
-// routineLabel is the tier-4 collapsed count line's exact spelling. There is
-// no per-item text to pluralize against — Routine is a count, not a list
-// (judgment obvious, no firehose).
-func routineLabel(n int) string {
-	if n == 1 {
-		return "1 routine update"
-	}
-	return strconv.Itoa(n) + " routine updates"
 }
 
 // --- page acts (WL-REQ-1337) -----------------------------------------------

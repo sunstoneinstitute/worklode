@@ -1,14 +1,15 @@
 package api_test
 
-// inbox_page_test.go exercises GET /inbox (WL-REQ-347) through the same
-// newOIDCServer + webLogin session harness web_test.go's actor-tier tests
-// use. inbox_assemble_test.go holds inbox.go's package-internal
-// pure-assembly tests.
+// inbox_test.go exercises GET /api/v1/inbox and its indicator (WL-REQ-347,
+// WL-REQ-333) under web sessions. inbox_assemble_test.go holds inbox.go's
+// package-internal pure-assembly tests.
 
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,11 +45,33 @@ func ibCreateTask(t *testing.T, st *store.Store, extID string, now time.Time, pr
 	return task
 }
 
-// TestInboxPage seeds WL-REQ-347's spread — an assigned review, an
-// unassigned review in a led project, an owned PR, an assigned task, a
-// created task, and a neighbour task — and checks a lead sees all six
-// buckets, in the spec's fixed order, each linking the item it holds.
-func TestInboxPage(t *testing.T) {
+// getInboxAs reads GET /api/v1/inbox under a web session, "" for none.
+func getInboxAs(t *testing.T, h http.Handler, session string) model.InboxResponse {
+	t.Helper()
+	rr := withSession(t, h, "GET", "/api/v1/inbox", session, "")
+	var inbox model.InboxResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &inbox); rr.Code != http.StatusOK || err != nil {
+		t.Fatalf("GET /api/v1/inbox = %d (%v), want 200; body %s", rr.Code, err, rr.Body)
+	}
+	return inbox
+}
+
+// inboxHasItems reads GET /api/v1/inbox/indicator, what the bell shows.
+func inboxHasItems(t *testing.T, h http.Handler, session string) bool {
+	t.Helper()
+	rr := withSession(t, h, "GET", "/api/v1/inbox/indicator", session, "")
+	var out model.InboxIndicator
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); rr.Code != http.StatusOK || err != nil {
+		t.Fatalf("GET /api/v1/inbox/indicator = %d (%v), want 200; body %s", rr.Code, err, rr.Body)
+	}
+	return out.HasItems
+}
+
+// TestInbox seeds WL-REQ-347's spread — an assigned review, an unassigned
+// review in a led project, an owned PR, an assigned task, a created task, and
+// a neighbour's tasks — and checks a lead sees all six buckets, in the fixed
+// order, each linking the item it holds.
+func TestInbox(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
 	createProject(t, st, "alpha")
@@ -138,61 +161,57 @@ func TestInboxPage(t *testing.T) {
 	created := ibCreateTask(t, st, "task-created", now, "alpha", "Created task", "grace", "")
 	neighbour := ibCreateTask(t, st, "task-neighbour", now, "alpha", "Neighbour task", "zed", "zed")
 
-	rr := withSession(t, h, "GET", "/inbox", graceSession, "")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	assertShell(t, body)
-	assertNoAriaCurrent(t, body)
-	bodyContains(t, body, "<h1>Inbox</h1>")
-
-	for _, label := range []string{
-		"Reviews assigned to you", "Unassigned reviews in projects you lead", "Reviews you own",
-		"Work assigned to you", "Work you own", "Other in-progress work",
-	} {
-		heading := "<h3>" + label + "</h3>"
-		if n := strings.Count(body, heading); n != 1 {
-			t.Errorf("heading %q count = %d, want 1:\n%s", heading, n, body)
+	var got []string
+	for _, b := range getInboxAs(t, h, graceSession).Buckets {
+		for _, it := range b.Items {
+			got = append(got, b.Label+" | "+it.Text+" | "+it.Href+" | "+it.Project)
 		}
 	}
-	assertOrder(t, body,
-		"Reviews assigned to you", `href="https://github.com/acme/alpha/pull/1"`,
-		"Unassigned reviews in projects you lead", `href="https://github.com/acme/alpha/pull/2"`,
-		"Reviews you own", `href="https://github.com/acme/alpha/pull/3"`,
-		"Work assigned to you", `href="/tasks/`+assigned.ID+`"`,
-		"Work you own", `href="/tasks/`+created.ID+`"`,
-		"Other in-progress work", `href="/tasks/`+neighbour.ID+`"`,
-	)
+	taskLine := func(bucket string, task *model.Task) string {
+		_, n, _ := strings.Cut(task.ID, "-")
+		return bucket + " | " + task.ID + " " + string(task.Title) + " | /projects/alpha/feature/" + n + " | alpha"
+	}
+	want := []string{
+		"Reviews assigned to you | Assigned PR | https://github.com/acme/alpha/pull/1 | alpha",
+		"Unassigned reviews in projects you lead | Unassigned PR | https://github.com/acme/alpha/pull/2 | alpha",
+		"Reviews you own | Owned PR | https://github.com/acme/alpha/pull/3 | alpha",
+		taskLine("Work assigned to you", assigned),
+		taskLine("Work you own", created),
+		taskLine("Other in-progress work", reviewCtx),
+		taskLine("Other in-progress work", neighbour),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("inbox = %q\nwant %q", got, want)
+	}
+	if !inboxHasItems(t, h, graceSession) {
+		t.Error("the indicator says nothing waits on grace")
+	}
 
 	// bob is a plain member of alpha, not its lead: bucket 2 never reaches
 	// him.
-	rr = withSession(t, h, "GET", "/inbox", bobSession, "")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("bob status = %d, want 200; body %s", rr.Code, rr.Body.String())
-	}
-	bobBody := rr.Body.String()
-	if strings.Contains(bobBody, "Unassigned reviews in projects you lead") {
-		t.Errorf("non-lead member sees the unassigned-review bucket:\n%s", bobBody)
+	for _, b := range getInboxAs(t, h, bobSession).Buckets {
+		if b.Label == "Unassigned reviews in projects you lead" {
+			t.Errorf("non-lead member sees the unassigned-review bucket: %+v", b)
+		}
 	}
 }
 
-// TestInboxPageSignedOut covers the open-mode stack (newTestServer, no
-// login): 200, the honest "nothing waiting" line, and no bucket heading —
-// the page fetches nothing when there is no actor to fetch for.
-func TestInboxPageSignedOut(t *testing.T) {
+// TestInboxSignedOut covers nobody signed in on an open instance: an empty
+// list and no dot, because there is no actor to read for. Without the open
+// setting the reads are refused.
+func TestInboxSignedOut(t *testing.T) {
 	t.Parallel()
-	_, h, _ := newTestServer(t)
-
-	rr := doReq(t, h, "GET", "/inbox", "", nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body %s", rr.Code, rr.Body.String())
+	_, open, _ := newTestServer(t)
+	if inbox := getInboxAs(t, open, ""); inbox.Buckets == nil || len(inbox.Buckets) != 0 {
+		t.Errorf("signed-out inbox = %+v, want an empty list", inbox)
 	}
-	body := rr.Body.String()
-	assertShell(t, body)
-	assertNoAriaCurrent(t, body)
-	bodyContains(t, body, "<h1>Inbox</h1>", "Nothing is waiting on you.")
-	if strings.Contains(body, "<h3>") {
-		t.Errorf("signed-out inbox rendered a bucket heading:\n%s", body)
+	if inboxHasItems(t, open, "") {
+		t.Error("signed-out indicator = true, want false")
+	}
+	_, gated, _ := newOIDCServer(t, api.Config{})
+	for _, path := range []string{"/api/v1/inbox", "/api/v1/inbox/indicator"} {
+		if rr := withSession(t, gated, "GET", path, "", ""); rr.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s with no session = %d, want 401", path, rr.Code)
+		}
 	}
 }
