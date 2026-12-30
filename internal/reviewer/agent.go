@@ -65,6 +65,9 @@ func runAgent(ctx context.Context, o Options, dir, system, prompt, schema string
 			o.Spent(ans.cost)
 		}
 	}()
+	if m, ok := apiModels[o.Model]; ok {
+		return runAPI(ctx, m, o, dir, system, prompt, schema)
+	}
 	cmd := exec.CommandContext(ctx, o.Bin, agentArgs(o, system, schema)...)
 	cmd.Dir, cmd.Env = dir, agentEnv(os.Environ())
 	cmd.Stdin = strings.NewReader(prompt)

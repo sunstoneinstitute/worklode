@@ -83,6 +83,7 @@ checkout. Exits non-zero when it asks for changes.`,
 func addReviewerFlags(cmd *cobra.Command, o *reviewer.Options) {
 	cmd.Flags().StringVar(&o.Model, "model", "", "the model that reads the change (default the one its benchmark used)")
 	cmd.Flags().StringVar(&o.Effort, "effort", "", "the reasoning effort it reads with (default the one its benchmark used)")
+	cmd.Flags().StringVar(&o.Weigher, "weigher", "", "the model that weighs the findings (default the one its benchmark used)")
 	cmd.Flags().DurationVar(&o.Timeout, "agent-timeout", 0, "how long one review may take (default 25m)")
 }
 
