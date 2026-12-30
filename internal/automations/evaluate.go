@@ -47,13 +47,11 @@ type LogEntry struct {
 }
 
 // Step is one automation whose trigger and filters hold. Exactly one of
-// Matched and Ask is set.
+// Target and Ask is set.
 type Step struct {
 	Automation model.Automation
-	// Matched says the automation fires as it stands, moving the task to
-	// Target.
-	Matched bool
-	Target  string
+	// Target is where the automation moves the task as it stands.
+	Target string
 	// Ask is the question a prompt automation puts to the model first.
 	Ask *Ask
 }
@@ -67,7 +65,7 @@ type Ask struct {
 
 // Evaluate returns, in list order, the automations whose trigger and filters
 // both hold (WL-REQ-156 step 3). The caller walks the steps and fires the
-// first that is Matched or whose Ask the model confirms, then stops.
+// first that has a Target or whose Ask the model confirms, then stops.
 //
 // It does not know the engine's own actor: the caller skips an event the
 // engine caused (WL-REQ-1619).
@@ -84,7 +82,7 @@ func Evaluate(list []model.Automation, ev Event, f Facts) []Step {
 				Frame: Frame(a, f, ev), Answer: answerKind(targets), Targets: targets,
 			}})
 		case a.Prompt == "" && len(targets) == 1:
-			steps = append(steps, Step{Automation: a, Matched: true, Target: targets[0]})
+			steps = append(steps, Step{Automation: a, Target: targets[0]})
 		}
 		// Anything else names no single target and nothing to pick one by.
 		// Validation refuses it, so it never fires.

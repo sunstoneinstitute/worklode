@@ -71,16 +71,15 @@ func TestEvaluateOrderAndSteps(t *testing.T) {
 	steps := Evaluate(list, someEv, someTask)
 	type row struct {
 		name, target string
-		matched      bool
 		answer       AnswerKind
 		targets      []string
 	}
 	var got []row
 	for _, s := range steps {
-		if s.Matched == (s.Ask != nil) {
-			t.Fatalf("step %s: exactly one of Matched and Ask must be set: %+v", s.Automation.Name, s)
+		if (s.Target == "") == (s.Ask == nil) {
+			t.Fatalf("step %s: exactly one of Target and Ask must be set: %+v", s.Automation.Name, s)
 		}
-		r := row{name: s.Automation.Name, target: s.Target, matched: s.Matched}
+		r := row{name: s.Automation.Name, target: s.Target}
 		if s.Ask != nil {
 			r.answer, r.targets = s.Ask.Answer, s.Ask.Targets
 			if s.Ask.Frame != Frame(s.Automation, someTask, someEv) {
@@ -92,9 +91,9 @@ func TestEvaluateOrderAndSteps(t *testing.T) {
 	want := []row{
 		{name: "confirm", answer: AnswerMatch, targets: []string{"released"}},
 		{name: "confirm-choose", answer: AnswerMatch, targets: []string{"deployed_dev"}},
-		{name: "first", matched: true, target: "released"},
+		{name: "first", target: "released"},
 		{name: "pick", answer: AnswerChoice, targets: []string{"deployed_dev", "released"}},
-		{name: "second", matched: true, target: "deployed_prod"},
+		{name: "second", target: "deployed_prod"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("steps:\n got %+v\nwant %+v", got, want)
