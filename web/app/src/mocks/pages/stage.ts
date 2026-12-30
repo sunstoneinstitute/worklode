@@ -38,8 +38,6 @@ export async function act(run: () => Response | Promise<Response>): Promise<Resp
 
 const investigation = (id: unknown) => investigations.get(String(id))
 
-const closedRefusal = () => HttpResponse.json({ error: "this project is closed: its Crew can no longer change" }, { status: 409 })
-
 export const handlers = [
   http.get("/api/v1/projects/:id/stage", async ({ params }) => {
     await delay(LATENCY_MS)
@@ -143,11 +141,6 @@ export const handlers = [
       return HttpResponse.json(body)
     })
   }),
-
-  // A closed project's Crew no longer changes; an open one's goes on to the shared handlers
-  http.post("/api/v1/projects/:id/participants", ({ params }) => (investigation(params.id)?.closed ? closedRefusal() : undefined)),
-  http.delete("/api/v1/projects/:id/participants/:actor", ({ params }) => (investigation(params.id)?.closed ? closedRefusal() : undefined)),
-  http.post("/api/v1/projects/:id/lead-handoff", ({ params }) => (investigation(params.id)?.closed ? closedRefusal() : undefined)),
 ]
 
 function versionApproval(id: string) {

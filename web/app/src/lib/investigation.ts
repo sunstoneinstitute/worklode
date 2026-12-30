@@ -87,7 +87,9 @@ function humanize(word: string) {
 export function sentence(message: string, end = ".") {
   const text = message.trim()
   if (!text) return ""
-  return text[0].toUpperCase() + text.slice(1) + (/[.!?:]$/.test(text) ? "" : end)
+  // An address or an id keeps its spelling: "ada@example.org is already invited"
+  const start = /^[a-z]*[^a-z\s,;:.'’-]/.test(text) ? text[0] : text[0].toUpperCase()
+  return start + text.slice(1) + (/[.!?:]$/.test(text) ? "" : end)
 }
 
 /** "Ada, Bob and Eve" */

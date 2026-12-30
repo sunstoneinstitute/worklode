@@ -7,9 +7,10 @@ import { TwoStepButton } from "@/components/view/two-step-button"
 import { useSeenVersion } from "@/hooks/use-seen-version"
 import { type Approval, decisionNote } from "@/lib/intake"
 import { list, oneOfRole, roleLabel, sentence } from "@/lib/investigation"
-import { type DeliverableVersion, type PublishGate, approversOf, isOpen, otherReasons, upstreamOf, versionBlock, versionLabel } from "@/lib/signoffs"
+import { type DeliverableVersion, type PublishGate, approversOf, isOpen, mayDecide, otherReasons, upstreamOf, versionBlock, versionLabel } from "@/lib/signoffs"
 import { DecisionForm } from "./DecisionForm"
 import { Quote } from "./DossierSignOffs"
+import { LazyDetails } from "./LazyDetails"
 import { Moment } from "./Moment"
 import { More } from "./More"
 import { SubmitVersion } from "./SubmitVersion"
@@ -60,7 +61,9 @@ export function DeliverablePath({
   const versions = useDeliverableVersions(id)
   const current = versions.data?.find((v) => v.revision === gate.version)
   const me = useMe()
-  const seen = useSeenVersion(gate.version ?? "", () => current?.created_by === me.id)
+  // Only someone about to decide has to be told that the version moved under them
+  const decides = !!current && mayDecide(gate, current.created_by ?? "", me) !== ""
+  const seen = useSeenVersion(gate.version ?? "", () => !!current && !decides)
   const { tone, label } = standing(gate, live)
   // After an act the card itself is read out, with its new state
   const settle = () => requestAnimationFrame(() => heading.current?.focus())
@@ -377,24 +380,22 @@ function PublishState({ gate, live, closed, onDone }: { gate: PublishGate; live:
 
 /** The versions before the current one, each with the sign-offs it had */
 function Earlier({ deliverable, versions }: { deliverable: string; versions: DeliverableVersion[] }) {
-  const [open, setOpen] = useState(false)
   return (
-    <details className="min-w-0 border-t border-divider-line/25 pt-3" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="w-fit cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-        Earlier versions <span className="text-text-primary/75">{versions.length}</span>
-      </summary>
-      <ol className="flex flex-col gap-4 pt-3">
-        {versions.map((v) => (
-          <EarlierVersion key={v.revision} deliverable={deliverable} version={v} open={open} />
-        ))}
-      </ol>
-    </details>
+    <LazyDetails title="Earlier versions" count={versions.length}>
+      {() => (
+        <ol className="flex flex-col gap-4">
+          {versions.map((v) => (
+            <EarlierVersion key={v.revision} deliverable={deliverable} version={v} />
+          ))}
+        </ol>
+      )}
+    </LazyDetails>
   )
 }
 
-function EarlierVersion({ deliverable, version, open }: { deliverable: string; version: DeliverableVersion; open: boolean }) {
+function EarlierVersion({ deliverable, version }: { deliverable: string; version: DeliverableVersion }) {
   const who = useWho()
-  const gate = useVersionGate(deliverable, version.revision ?? "", open)
+  const gate = useVersionGate(deliverable, version.revision ?? "")
   const decided = (gate.data?.sign_offs ?? []).filter((a) => a.resolved_at)
   return (
     <li className="flex min-w-0 flex-col gap-1">

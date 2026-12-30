@@ -53,7 +53,7 @@ function Standing({ projectId, stage }: { projectId: string; stage: ProjectStage
     return d && ["published", "updated"].includes(d.reported_state ?? "") ? { version: d.reported_version ?? "", at: d.reported_at ?? "" } : undefined
   }
   return (
-    <div className="flex min-w-0 flex-col gap-6 text-sm text-text-primary">
+    <div className="flex min-w-0 flex-col gap-6 text-sm text-text-primary max-lg:pt-5">
       <StagePath current={(stage.stage || "editorial") as WayStage} finished={closed || !stage.stage} />
       <StageNext ref={next} projectId={projectId} stage={stage} onDone={() => next.current?.focus()} />
       <Section title="What the project delivers" count={gates.length}>

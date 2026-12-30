@@ -43,12 +43,16 @@ export function approversOf(gate: PublishGate) {
   return [...new Set((gate.sign_offs ?? []).filter((a) => a.state === "approved").map((a) => a.resolving_actor ?? ""))].filter(Boolean)
 }
 
-/** What one deliverable waits for from the viewer: their answer about an earlier approval, or a sign-off */
-export function waitsForMe(gate: PublishGate, submitter: string, me: WhoAmI): "question" | "sign-off" | "" {
+/** What the viewer may decide on one deliverable: whether their earlier approval holds, or a sign-off */
+export function mayDecide(gate: PublishGate, submitter: string, me: WhoAmI): "question" | "sign-off" | "" {
   if (gate.impact?.length && approversOf(gate).includes(me.id ?? "")) return "question"
-  // Without the viewer's groups nobody can be told that a role waits for them
-  if (!gate.version || !me.groups) return ""
-  return (gate.sign_offs ?? []).some((a) => isOpen(a) && versionBlock(a, submitter, me, (x) => x) === "") ? "sign-off" : ""
+  return gate.version && gate.sign_offs?.some((a) => isOpen(a) && versionBlock(a, submitter, me, (x) => x) === "") ? "sign-off" : ""
+}
+
+/** What waits for the viewer. Without their groups nobody can be told that a role waits for them. */
+export function waitsForMe(gate: PublishGate, submitter: string, me: WhoAmI) {
+  const act = mayDecide(gate, submitter, me)
+  return act === "sign-off" && !me.groups ? "" : act
 }
 
 /**

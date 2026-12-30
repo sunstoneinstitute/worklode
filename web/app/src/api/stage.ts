@@ -17,9 +17,10 @@ export const stageKeys = {
 }
 
 /** Where a project stands, what its lead may confirm next, and each deliverable's publish gate */
-export function useProjectStage(project: string) {
+export function useProjectStage(project: string, enabled = true) {
   return useQuery({
     queryKey: stageKeys.stage(project),
+    enabled,
     // People sign off on what this shows, so it is read again on every visit
     staleTime: 0,
     queryFn: async () => {
@@ -64,10 +65,9 @@ export function useSubmitters(gates: Schemas["PublishGate"][]): (string | undefi
 }
 
 /** The sign-offs one version had */
-export function useVersionGate(deliverable: string, version: string, enabled: boolean) {
+export function useVersionGate(deliverable: string, version: string) {
   return useQuery({
     queryKey: stageKeys.gate(deliverable, version),
-    enabled,
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/v1/deliverables/{id}/publish-gate", {
         params: { path: { id: deliverable }, query: { version } },
