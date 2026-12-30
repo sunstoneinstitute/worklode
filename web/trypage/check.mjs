@@ -179,8 +179,8 @@ try {
   await shot("4-editor")
   const frame = page.frameLocator("#cockpit iframe")
   await step("one of the server's own pages opens", async () => {
-    await open("/projects/heat/decisions")()
-    await frame.locator("main").waitFor()
+    await open("/auth/callback?error=access_denied")()
+    await frame.getByText("You are not signed in").waitFor()
   })
   await shot("5-cockpit")
   await step("a project page opens", async () => {
