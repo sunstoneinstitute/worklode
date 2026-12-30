@@ -37,7 +37,7 @@ func TestDocAndTaskPageActsJourney(t *testing.T) {
 		Project: "proj", Kind: "plan", Slug: "acts-plan", Body: progressPlanBody,
 	})
 	docPage := "/projects/proj/plan/" + strconv.Itoa(plan.Number)
-	acceptRoute := `data-route="/projects/proj/progress/accept"`
+	acceptRoute := `data-route="/api/v1/projects/proj/progress/accept"`
 	planBody := `{"doc":` + strconv.FormatInt(plan.ID, 10) + `}`
 
 	// The owner sees Accept enabled; anyone else sees it disabled, naming the owner.
@@ -52,7 +52,7 @@ func TestDocAndTaskPageActsJourney(t *testing.T) {
 	}
 
 	// The write gate holds: a request without the page header is refused.
-	req := httptest.NewRequest(http.MethodPost, "/projects/proj/progress/accept", strings.NewReader(planBody))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/proj/progress/accept", strings.NewReader(planBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.AddCookie(&http.Cookie{Name: "wl_session", Value: dana})
@@ -63,10 +63,10 @@ func TestDocAndTaskPageActsJourney(t *testing.T) {
 	}
 
 	// A non-owner's accept is the store's refusal, and nothing changes.
-	if rr := jsonPost(t, h, "/projects/proj/progress/accept", erin, planBody); rr.Code != http.StatusForbidden {
+	if rr := jsonPost(t, h, "/api/v1/projects/proj/progress/accept", erin, planBody); rr.Code != http.StatusForbidden {
 		t.Fatalf("non-owner accept = %d, body %s; want 403", rr.Code, rr.Body.String())
 	}
-	if rr := jsonPost(t, h, "/projects/proj/progress/accept", dana, planBody); rr.Code != http.StatusOK {
+	if rr := jsonPost(t, h, "/api/v1/projects/proj/progress/accept", dana, planBody); rr.Code != http.StatusOK {
 		t.Fatalf("accept = %d, body %s", rr.Code, rr.Body.String())
 	}
 

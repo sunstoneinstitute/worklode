@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react"
+import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 
 /**
@@ -12,6 +13,9 @@ import { Button } from "@/components/ui/button"
  * `disabledReason` draws it disabled with the reason as its hover text and
  * its description for screen readers; a button the viewer cannot use is
  * never hidden.
+ *
+ * `overlay` is for a button in a dense row: from `sm` up the question is laid
+ * over the button, ending at its right edge, so nothing around it moves.
  */
 export function TwoStepButton({
   children,
@@ -19,6 +23,8 @@ export function TwoStepButton({
   onConfirm,
   disabledReason,
   variant = "default",
+  size = "default",
+  overlay = false,
 }: {
   children: ReactNode
   /** The act named in full, without a question mark: "Accept WL-REQ-12 v3" */
@@ -26,6 +32,8 @@ export function TwoStepButton({
   onConfirm: () => Promise<unknown>
   disabledReason?: string
   variant?: "default" | "outline" | "destructive"
+  size?: "default" | "sm" | "xs"
+  overlay?: boolean
 }) {
   const [step, setStep] = useState<"idle" | "armed" | "sending">("idle")
   const [error, setError] = useState("")
@@ -70,7 +78,7 @@ export function TwoStepButton({
     // The span carries the reason: a disabled button gets no pointer events
     return (
       <span title={disabledReason}>
-        <Button type="button" variant={variant} disabled aria-label={typeof children === "string" ? `${children} (${disabledReason})` : undefined}>
+        <Button type="button" variant={variant} size={size} disabled aria-label={typeof children === "string" ? `${children} (${disabledReason})` : undefined}>
           {children}
         </Button>
       </span>
@@ -78,12 +86,16 @@ export function TwoStepButton({
   }
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
-      {step === "idle" ? (
+    <span className={cn("inline-flex flex-wrap items-center gap-2", overlay && "relative")}>
+      {step === "idle" || overlay ? (
         <Button
           ref={trigger}
           type="button"
           variant={variant}
+          size={size}
+          // Under an overlay it stays, unseen, to hold its place. Its visibility
+          // must not be a transition: a button still turning visible takes no focus.
+          className={cn(overlay && "transition-colors", step !== "idle" && "invisible max-sm:hidden")}
           onClick={() => {
             setError("")
             setStep("armed")
@@ -91,8 +103,18 @@ export function TwoStepButton({
         >
           {children}
         </Button>
-      ) : (
-        <span ref={box} role="group" aria-label={confirm} aria-busy={step === "sending"} className="inline-flex flex-wrap items-center gap-2 rounded-2xl bg-secondary px-3 py-1">
+      ) : null}
+      {step === "idle" ? null : (
+        <span
+          ref={box}
+          role="group"
+          aria-label={confirm}
+          aria-busy={step === "sending"}
+          className={cn(
+            "inline-flex flex-wrap items-center gap-2 rounded-2xl bg-secondary px-3 py-1",
+            overlay && "sm:absolute sm:top-1/2 sm:right-0 sm:z-30 sm:w-max sm:-translate-y-1/2 sm:shadow-md sm:ring-1 sm:ring-border",
+          )}
+        >
           <span>{confirm}?</span>
           <Button type="button" size="sm" variant={variant === "destructive" ? "destructive" : "default"} autoFocus disabled={step === "sending"} onClick={() => void send()}>
             {step === "sending" ? "Working…" : "Confirm"}

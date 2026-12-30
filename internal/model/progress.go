@@ -12,6 +12,29 @@ type ProjectProgress struct {
 	Counts  ProgressCounts  `json:"counts"`
 	Bar     []ProgressSlice `json:"bar"`    // owed sections by state, in state order
 	Groups  []ProgressGroup `json:"groups"` // WL-REQ-1335 order: active, planning, no_record, built
+	// EventCursor is the newest event this answer is sure to include. A
+	// reader who follows GET /api/v1/projects/{id}/progress/events from here
+	// (?after=) misses nothing recorded since.
+	EventCursor int64 `json:"event_cursor"`
+}
+
+// ProgressSummary is the part of ProjectProgress outside the spec rows
+// (WL-REQ-1787): the rally band, the draft rally, the group sizes and the
+// section bar. The page refreshes it on every frame.
+type ProgressSummary struct {
+	Rally  *RallyBand      `json:"rally,omitempty"`
+	Draft  *RallyBand      `json:"draft,omitempty"`
+	Counts ProgressCounts  `json:"counts"`
+	Bar    []ProgressSlice `json:"bar"`
+}
+
+// ProgressOffer is one act the Progress page offers on a spec, a plan or the
+// draft rally (WL-REQ-1783): accept, plan, rally, review, confirm or discard.
+// Reason says why the reader may not take it, "" when they may. The page draws
+// a refused act disabled with its reason, never hidden (WL-REQ-1337).
+type ProgressOffer struct {
+	Act    string `json:"act"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // RallyBand is one rally reduced to what a fixed-height bar can show. The
@@ -26,6 +49,8 @@ type RallyBand struct {
 	// Specs is how many specs the members come from: the distinct specs of
 	// their plans, plus the specs they are directly about. Zero on the band.
 	Specs int `json:"specs,omitempty"`
+	// Acts are Confirm and Discard, on the draft rally only (WL-REQ-1784).
+	Acts []ProgressOffer `json:"acts,omitempty"`
 }
 
 type ProgressCounts struct {
@@ -66,6 +91,10 @@ type ProgressSpec struct {
 	// Counts are the open tasks of the covering plans per stall reason, in
 	// WL-REQ-1962's order. Unlike SpecProgress.Counts, it holds tasks only.
 	Counts []ProgressSlice `json:"counts"`
+	// URL is the spec's own page.
+	URL string `json:"url,omitempty"`
+	// Acts are the row's acts for the reader, in the order the row draws them.
+	Acts []ProgressOffer `json:"acts,omitempty"`
 }
 
 // SpecProgress is one spec's progress for the subject reading it
@@ -116,6 +145,9 @@ type ProgressPlan struct {
 	Tasks     []ProgressTask `json:"tasks"`
 	Landed    int            `json:"landed"`
 	Open      int            `json:"open"` // active plus unstarted
+	// URL is the plan's own page, Acts the line's acts for the reader.
+	URL  string          `json:"url,omitempty"`
+	Acts []ProgressOffer `json:"acts,omitempty"`
 }
 
 type ProgressTask struct {
@@ -156,7 +188,7 @@ type ProgressMerge struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// ProgressAcceptInput is the body POST /projects/{id}/progress/accept takes
+// ProgressAcceptInput is the body POST /api/v1/projects/{id}/progress/accept takes
 // (WL-REQ-1783): the document to accept, and nothing else. The acting actor is
 // the session's, never the body's (WL-REQ-1338 rule 6), and the write gate
 // refuses a body that names one.
@@ -164,7 +196,7 @@ type ProgressAcceptInput struct {
 	Doc int64 `json:"doc"`
 }
 
-// ProgressAcceptResponse is the reply to POST /projects/{id}/progress/accept
+// ProgressAcceptResponse is the reply to POST /api/v1/projects/{id}/progress/accept
 // (WL-REQ-1783): the document that was accepted, the status it now
 // carries, and how many tasks the acceptance minted (WL-REQ-172 — zero for a
 // spec or ADR). The page applies none of it; it re-reads the row from the
@@ -175,14 +207,14 @@ type ProgressAcceptResponse struct {
 	Minted int    `json:"minted"`
 }
 
-// ProgressPlanInput is the body POST /projects/{id}/progress/plan takes
+// ProgressPlanInput is the body POST /api/v1/projects/{id}/progress/plan takes
 // (WL-REQ-1783): the spec to mint a planning task for. Like every other
 // act on this page, the acting actor is the session's (WL-REQ-1338 rule 6).
 type ProgressPlanInput struct {
 	Doc int64 `json:"doc"`
 }
 
-// ProgressPlanResponse is the reply to POST /projects/{id}/progress/plan: the
+// ProgressPlanResponse is the reply to POST /api/v1/projects/{id}/progress/plan: the
 // planning task about the spec. Existing is true when an open one was already
 // there and nothing was minted — repeating the request returns the same task
 // rather than a second one (WL-REQ-1338 rule 7).
@@ -191,7 +223,7 @@ type ProgressPlanResponse struct {
 	Existing bool   `json:"existing"`
 }
 
-// ProgressRallyAddInput is the body POST /projects/{id}/progress/rally/add
+// ProgressRallyAddInput is the body POST /api/v1/projects/{id}/progress/rally/add
 // takes (WL-REQ-1783): the spec whose remaining work joins the draft
 // rally. The acting actor is the session's (WL-REQ-1338 rule 6).
 type ProgressRallyAddInput struct {
@@ -223,7 +255,7 @@ type ProgressRallyConflict struct {
 	Active string `json:"active"`
 }
 
-// ProgressMergeInput is the body POST /projects/{id}/progress/merge takes
+// ProgressMergeInput is the body POST /api/v1/projects/{id}/progress/merge takes
 // (WL-REQ-1783): the task whose pull request to act on, and the PR
 // itself. Both are named so the route can refuse a page whose facts have
 // gone stale — a PR that no longer carries the task is a 409, not a merge.
@@ -248,7 +280,16 @@ type ProgressMergeResponse struct {
 	Queued bool   `json:"queued"`
 }
 
-// ProgressEventFrame is the data: payload of GET /projects/{id}/progress/events
+// ProgressEventsParams is the query string of
+// GET /api/v1/projects/{id}/progress/events.
+type ProgressEventsParams struct {
+	// After is the exclusive cursor to follow from: absent means the current
+	// head. A reader passes ProjectProgress.EventCursor. The browser's
+	// Last-Event-ID on a reconnect wins over it.
+	After int64 `query:"after,omitempty"`
+}
+
+// ProgressEventFrame is the data: payload of GET /api/v1/projects/{id}/progress/events
 // (WL-REQ-1339): what one backbone event moved, reduced to the fields
 // the page redraws on. Event is the event's own type, e.g. "task.transition";
 // Task is empty when the touch is about a plan or spec rather than a task, in

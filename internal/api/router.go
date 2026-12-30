@@ -111,34 +111,7 @@ var routeGuards = map[string]routeGuard{
 	// "GET /projects/{proj}/{kind}/{n}/{ver}" (spaViaCanonical).
 	"GET /projects/{projectId}/rule/{n}/edit":      guarded(permWebRead),
 	"GET /projects/{projectId}/reviews/{reviewId}": guarded(permWebRead),
-	"GET /projects/{id}/progress":                  guarded(permWebRead),
-	// The Progress page's live update stream (WL-REQ-1339): permWebRead like the
-	// page itself, not permEventStream — a frame carries nothing the page's
-	// own reader could not already see (WL-REQ-1786).
-	"GET /projects/{id}/progress/events": guarded(permWebRead),
-	// The Progress page's row and summary fragments (WL-REQ-1787): permWebRead like
-	// the page itself, since either fragment shows only what the page's own
-	// reader could already see.
-	"GET /projects/{id}/progress/spec/{doc}": guarded(permWebRead),
-	"GET /projects/{id}/progress/summary":    guarded(permWebRead),
-	// The Progress page's writes (WL-REQ-1341). permDocWrite for accepting a
-	// document, matching POST /api/v1/docs/{id}/accept — the owner gate that
-	// decides who may actually accept it stays inside the store (WL-REQ-1338 rule 5).
-	"POST /projects/{id}/progress/accept": guarded(permDocWrite),
-	// permTaskWrite for minting the planning task (WL-REQ-1783): the act creates a
-	// task, whatever document it is about.
-	"POST /projects/{id}/progress/plan": guarded(permTaskWrite),
-	// permTaskWrite for the rally acts (WL-REQ-1784): assembling one mints and links
-	// tasks, and confirming or discarding it moves a task's state. The rally
-	// is a task like any other (WL-REQ-97).
-	"POST /projects/{id}/progress/rally/add":     guarded(permTaskWrite),
-	"POST /projects/{id}/progress/rally/confirm": guarded(permTaskWrite),
-	"POST /projects/{id}/progress/rally/discard": guarded(permTaskWrite),
-	// permTaskWrite for the merge act (WL-REQ-1785): it is the last step of
-	// delivering a task, and it moves that task's state by way of the
-	// webhooks the merge produces. The App's installation token, not the
-	// caller's, does the writing at GitHub (WL-REQ-1338 rule 9).
-	"POST /projects/{id}/progress/merge": guarded(permTaskWrite),
+	"GET /projects/{projectId}/progress":           guarded(permWebRead),
 	// The task and plan pages' Publish button: `lode task publish` (draft ->
 	// ready) from the cockpit, permTaskWrite like PATCH /api/v1/tasks/{id}.
 	"POST /projects/{id}/tasks/publish":               guarded(permTaskWrite),
@@ -478,16 +451,32 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/merges": guardedAny(permTaskWrite),
 
 	// --- projects, actors, tokens -------------------------------------------
-	"GET /api/v1/crew":                     guarded(permProjectRead),
-	"GET /api/v1/projects":                 guardedAny(permProjectRead),
-	"GET /api/v1/projects/resolve":         guardedAny(permProjectRead),
-	"GET /api/v1/repos/branch-rules":       guardedAny(permProjectRead),
-	"GET /api/v1/projects/{id}":            guardedAny(permProjectRead),
-	"GET /api/v1/projects/{id}/cockpit":    guarded(permProjectRead),
-	"GET /api/v1/projects/{id}/rally":      guarded(permProjectRead),
-	"GET /api/v1/projects/{id}/progress":   guardedAny(permProjectRead),
-	"GET /api/v1/projects/{id}/graph":      guardedAny(permProjectRead),
-	"GET /api/v1/projects/{id}/rules/lint": guardedAny(permDocRead),
+	"GET /api/v1/crew":                   guarded(permProjectRead),
+	"GET /api/v1/projects":               guardedAny(permProjectRead),
+	"GET /api/v1/projects/resolve":       guardedAny(permProjectRead),
+	"GET /api/v1/repos/branch-rules":     guardedAny(permProjectRead),
+	"GET /api/v1/projects/{id}":          guardedAny(permProjectRead),
+	"GET /api/v1/projects/{id}/cockpit":  guarded(permProjectRead),
+	"GET /api/v1/projects/{id}/rally":    guarded(permProjectRead),
+	"GET /api/v1/projects/{id}/progress": guardedAny(permProjectRead),
+	// The Progress page's live refresh (WL-REQ-1787) and stream
+	// (WL-REQ-1339). permWebRead and not permEventStream: a frame carries
+	// nothing the page's own reader could not already see (WL-REQ-1786).
+	"GET /api/v1/projects/{id}/progress/spec/{doc}": guarded(permWebRead),
+	"GET /api/v1/projects/{id}/progress/summary":    guarded(permWebRead),
+	"GET /api/v1/projects/{id}/progress/events":     guarded(permWebRead),
+	// The Progress page's writes (WL-REQ-1783), a browser session's alone:
+	// the actor is the session's and no token stands in for one
+	// (WL-REQ-1338 rules 6 and 9). Each carries the permission of what it
+	// writes. Who may accept a document is the store's owner gate (rule 5).
+	"POST /api/v1/projects/{id}/progress/accept":        sessionOnly(permDocWrite),
+	"POST /api/v1/projects/{id}/progress/plan":          sessionOnly(permTaskWrite),
+	"POST /api/v1/projects/{id}/progress/rally/add":     sessionOnly(permTaskWrite),
+	"POST /api/v1/projects/{id}/progress/rally/confirm": sessionOnly(permTaskWrite),
+	"POST /api/v1/projects/{id}/progress/rally/discard": sessionOnly(permTaskWrite),
+	"POST /api/v1/projects/{id}/progress/merge":         sessionOnly(permTaskWrite),
+	"GET /api/v1/projects/{id}/graph":                   guardedAny(permProjectRead),
+	"GET /api/v1/projects/{id}/rules/lint":              guardedAny(permDocRead),
 	// Which events a caller sees is decided per event (WL-RULE-1918).
 	"GET /api/v1/projects/{id}/activity":      guarded(permProjectRead),
 	"GET /api/v1/projects/{id}/deliverables":  guarded(permDeliverableRead),
@@ -589,25 +578,6 @@ var routeGuards = map[string]routeGuard{
 	"GET /api/v1/critical-path": guarded(permOverviewRead),
 	// The one write on this surface, and admin-only; see permDeriveRun.
 	"POST /api/v1/derive": guarded(permDeriveRun),
-}
-
-// hasReviewSurface reports whether WL-SPEC-84's routes are registered. The
-// Progress page renders Review disabled until they are, and enables it the
-// day they land with no change here (WL-REQ-1337).
-func (s *server) hasReviewSurface() bool {
-	return hasReviewSurfaceIn(routeGuards)
-}
-
-// hasReviewSurfaceIn is hasReviewSurface over an explicit table, so a test
-// can ask the question of a table that carries WL-SPEC-84's routes without
-// mutating the real one.
-func hasReviewSurfaceIn(guards map[string]routeGuard) bool {
-	for pattern := range guards {
-		if strings.HasPrefix(pattern, "POST /api/v1/reviews") {
-			return true
-		}
-	}
-	return false
 }
 
 // router wires handlers onto a ServeMux through routeGuards, recording which

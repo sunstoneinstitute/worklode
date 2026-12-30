@@ -16,7 +16,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/review"
 )
 
-// progressMerge handles POST /projects/{id}/progress/merge. The branch's
+// progressMerge handles POST /api/v1/projects/{id}/progress/merge. The branch's
 // stored rules decide the operation: a queue-protected branch is enqueued
 // through GraphQL, since GitHub refuses a REST merge on one; anything else
 // is merged through REST.
@@ -27,7 +27,7 @@ import (
 // the ordering. pr.merge_result follows with what GitHub said.
 func (s *server) progressMerge(w http.ResponseWriter, r *http.Request) {
 	var body model.ProgressMergeInput
-	sub, project, ok := s.beginJSONPost(w, r, "merge", &body)
+	sub, projectID, ok := s.beginProgressWrite(w, r, "merge", &body)
 	if !ok {
 		return
 	}
@@ -50,7 +50,7 @@ func (s *server) progressMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	// A task of another project is not found on this project's route, as it
 	// is for every other act on this page.
-	if task.Project != project.ID {
+	if task.Project != projectID {
 		s.observeProgressWrite("merge", "refused")
 		writeErr(w, http.StatusNotFound, "not found")
 		return
