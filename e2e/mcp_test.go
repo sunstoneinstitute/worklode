@@ -4,7 +4,12 @@ package e2e
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -167,6 +172,121 @@ func TestMCPProjectTools(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics missing %s", want)
 		}
+	}
+}
+
+// TestMCPChangeReview opens a review of a task's change, anchors a thread to
+// one of its lines and reads its diff through the lode tool, with GitHub as
+// the only copy of the repository (WL-REQ-1862).
+func TestMCPChangeReview(t *testing.T) {
+	const (
+		sha  = "0123456789abcdef0123456789abcdef01234567"
+		blob = "89abcdef0123456789abcdef0123456789abcdef"
+		diff = "diff --git a/f.go b/f.go\n@@ -0,0 +1 @@\n+package f\n"
+	)
+	ctx := context.Background()
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/" + repo + "/installation":
+			io.WriteString(w, `{"id":7}`)
+		case "/app/installations/7/access_tokens":
+			io.WriteString(w, `{"token":"ghs_test"}`)
+		case "/repos/" + repo:
+			io.WriteString(w, `{"default_branch":"main"}`)
+		case "/repos/" + repo + "/compare/main..." + sha:
+			io.WriteString(w, diff)
+		case "/repos/" + repo + "/contents/f.go":
+			if r.URL.Query().Get("ref") != sha {
+				http.NotFound(w, r)
+				return
+			}
+			io.WriteString(w, `{"type":"file","sha":"`+blob+`"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ghSrv.Close()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, _, err := api.NewServer(store.OpenTestStore(t), api.Config{
+		BootstrapToken:      bootstrapToken,
+		SessionSecret:       "e2e-mcp-secret",
+		PublicURL:           "http://lode.test",
+		GitHubWebhookSecret: githubSecret,
+		GitHubAppID:         "1",
+		GitHubAppPrivateKey: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
+		GitHubAPIForTest:    ghSrv.URL,
+		MCPLode:             mcp.LodeCLI{Run: lodecmd.RunRemote, CommandPath: lodecmd.CommandPath},
+	})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	srv := httptest.NewServer(main)
+	defer srv.Close()
+
+	root := cli.NewClient(cli.Config{ServerURL: srv.URL, Token: bootstrapToken})
+	if _, _, err := root.CreateProject(ctx, model.CreateProjectInput{ID: "worklode", Name: "Worklode", Key: "WL"}); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	if _, _, err := root.AddRepo(ctx, "worklode", repo, ""); err != nil {
+		t.Fatalf("add repo: %v", err)
+	}
+	if _, _, err := root.CreateActor(ctx, model.CreateActorInput{ID: "kim", Kind: "human", DisplayName: "Kim"}); err != nil {
+		t.Fatalf("create actor: %v", err)
+	}
+	tok, _, err := root.CreateToken(ctx, "kim", "e2e mcp", nil)
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	kim := cli.NewClient(cli.Config{ServerURL: srv.URL, Token: tok.Token})
+	task, _, err := kim.CreateTask(ctx, model.CreateTaskInput{Project: "worklode", Title: "Change under review", Priority: "high", Kind: "feature"})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	deliverGitHub(t, srv.URL, "pull_request", "e2e-mcp-change-review", map[string]any{
+		"action":     "opened",
+		"repository": map[string]any{"full_name": repo, "default_branch": "main"},
+		"pull_request": map[string]any{
+			"number": 1, "title": "PR", "state": "open", "html_url": "https://github.com/" + repo + "/pull/1",
+			"created_at": "2026-07-19T10:00:00Z", "updated_at": "2026-07-19T10:00:00Z",
+			"head": map[string]any{"ref": task.ID + "-x", "sha": sha},
+			"user": map[string]any{"login": "someone"},
+		},
+	})
+
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "e2e", Version: "0"}, nil).Connect(ctx, &sdk.StreamableClientTransport{
+		Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: mcpBearerRT(tok.Token)}, DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer cs.Close()
+	lode := func(args ...string) string {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: "lode", Arguments: map[string]any{"args": args}})
+		if err != nil || res.IsError {
+			t.Fatalf("lode %v = %v %+v", args, err, res)
+		}
+		return res.Content[0].(*sdk.TextContent).Text
+	}
+
+	var rev model.Review
+	if err := json.Unmarshal([]byte(lode("review", "add", task.ID, "--base-ref", sha, "--allow-ready", "--json")), &rev); err != nil {
+		t.Fatal(err)
+	}
+	id := strconv.FormatInt(rev.ID, 10)
+	var th model.ReviewThread
+	if err := json.Unmarshal([]byte(lode("review", "comment", id, "--anchor", "worklode:f.go:additions:1", "--anchor-text", "package f",
+		"--intent", "question", "--body", "Why f?", "--json")), &th); err != nil {
+		t.Fatal(err)
+	}
+	if th.Anchor.BlobSHA != blob || th.Anchor.AnchorText != "package f" {
+		t.Errorf("anchor = %+v, want the blob GitHub has at base_ref", th.Anchor)
+	}
+	if out := lode("review", "show", id); !strings.Contains(out, "Why f?") || !strings.HasSuffix(out, "diff:\n"+diff) {
+		t.Errorf("review show = %q, want the thread, then the diff", out)
 	}
 }
 

@@ -190,6 +190,26 @@ type ReviewEvents struct {
 	Messages []ReviewMessage `json:"messages"`
 }
 
+// ReviewDiff is a change review's diff: base_ref from its merge base with the
+// default branch of Repo, the repository that holds it.
+type ReviewDiff struct {
+	Repo string `json:"repo"`
+	Diff string `json:"diff"`
+}
+
+// ReviewBlobParams are the query parameters of a change review's blob route.
+// Path is relative to the repository root.
+type ReviewBlobParams struct {
+	Path string `query:"path"`
+}
+
+// ReviewBlob is the git blob of one file at a change review's base_ref, the
+// blob_sha a thread on that file anchors to (WL-REQ-1317).
+type ReviewBlob struct {
+	Repo string `json:"repo"`
+	SHA  string `json:"sha"`
+}
+
 // GuideSpan is a skimmable line range in a guide file. DecidedBy is author
 // or policy (WL-RULE-1320).
 type GuideSpan struct {

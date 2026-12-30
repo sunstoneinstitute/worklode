@@ -93,6 +93,17 @@ func (c *Client) GetReviewRound(ctx context.Context, id int64, n int) (model.Rev
 	return doJSON[model.ReviewRound](ctx, c, http.MethodGet, reviewPath(id, "/rounds/"+strconv.Itoa(n)), nil, "round")
 }
 
+// GetReviewDiff calls GET /api/v1/reviews/{id}/diff.
+func (c *Client) GetReviewDiff(ctx context.Context, id int64) (model.ReviewDiff, []byte, error) {
+	return doJSON[model.ReviewDiff](ctx, c, http.MethodGet, reviewPath(id, "/diff"), nil, "review diff")
+}
+
+// GetReviewBlob calls GET /api/v1/reviews/{id}/blob.
+func (c *Client) GetReviewBlob(ctx context.Context, id int64, path string) (model.ReviewBlob, []byte, error) {
+	return doJSON[model.ReviewBlob](ctx, c, http.MethodGet,
+		withParams(reviewPath(id, "/blob"), model.ReviewBlobParams{Path: path}), nil, "review blob")
+}
+
 // GetReviewGuide calls GET /api/v1/reviews/{id}/guide; focused returns the
 // guide with its skims (WL-RULE-1320). A review with no guide is a 404.
 func (c *Client) GetReviewGuide(ctx context.Context, id int64, focused bool) (model.ReviewGuide, []byte, error) {

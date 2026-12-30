@@ -469,8 +469,8 @@ type server struct {
 	durations *prometheus.HistogramVec
 
 	// githubCalls counts the GitHub API calls worklode makes itself — on its
-	// own schedule (branchrules.go, mergestatus.go) or for a Progress page act
-	// (progressmerge.go) — by op; see metrics.go's observeGitHubCall.
+	// own schedule (branchrules.go, mergestatus.go), for a Progress page act
+	// (progressmerge.go) or for a change review (reviewchange.go) — by op; see metrics.go's observeGitHubCall.
 	githubCalls *prometheus.CounterVec
 	// mergeStatusPosts counts merge statuses posted to GitHub (mergestatus.go).
 	mergeStatusPosts *prometheus.CounterVec
@@ -1092,6 +1092,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/reviews/{id}/events", s.reviewEvents)
 	r.api("PUT /api/v1/reviews/{id}/guide", s.putReviewGuide)
 	r.api("GET /api/v1/reviews/{id}/guide", s.getReviewGuide)
+	r.api("GET /api/v1/reviews/{id}/diff", s.getReviewDiff)
+	r.api("GET /api/v1/reviews/{id}/blob", s.getReviewBlob)
 	r.api("GET /api/v1/docs/{id}/notes", s.listDocNotes)
 	r.api("POST /api/v1/docs/{id}/reviewers", s.setDocReviewers)
 	r.api("POST /api/v1/docs/{id}/request-approval", s.requestDocApproval)

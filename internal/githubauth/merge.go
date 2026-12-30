@@ -46,26 +46,9 @@ func githubCall(ctx context.Context, method, url, auth string, in, out any) erro
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	raw, err := githubRaw(ctx, method, url, auth, "application/vnd.github+json", body, maxGitHubBody)
 	if err != nil {
-		return fmt.Errorf("build github request %s %s: %w", method, url, err)
-	}
-	req.Header.Set("Authorization", auth)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("github %s %s: %w", method, url, err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxGitHubBody))
-	if err != nil {
-		return fmt.Errorf("read github %s %s: %w", method, url, err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &GitHubError{Status: resp.StatusCode, Message: githubMessage(raw, resp.Status)}
+		return err
 	}
 	if out != nil {
 		if err := json.Unmarshal(raw, out); err != nil {
@@ -73,6 +56,37 @@ func githubCall(ctx context.Context, method, url, auth string, in, out any) erro
 		}
 	}
 	return nil
+}
+
+// githubRaw performs an authenticated request and returns a 2xx body in the
+// media type accept names. A body over limit bytes is an error, and a status
+// outside 2xx is a *GitHubError. body, when set, is JSON.
+func githubRaw(ctx context.Context, method, url, auth, accept string, body io.Reader, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		return nil, fmt.Errorf("build github request %s %s: %w", method, url, err)
+	}
+	req.Header.Set("Authorization", auth)
+	req.Header.Set("Accept", accept)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("github %s %s: %w", method, url, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read github %s %s: %w", method, url, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &GitHubError{Status: resp.StatusCode, Message: githubMessage(raw, resp.Status)}
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("github %s %s: reply exceeds %d bytes", method, url, limit)
+	}
+	return raw, nil
 }
 
 // githubMessage is the "message" field of a GitHub error body, or the status

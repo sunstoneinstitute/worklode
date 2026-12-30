@@ -140,7 +140,11 @@ func newReviewShowCmd() *cobra.Command {
 		Use:         "show <review-id>",
 		Annotations: remote(),
 		Short:       "Show a review: reviewers and their verdicts, threads, rounds",
-		Args:        cobra.ExactArgs(1),
+		Long: `Show a review: reviewers and their verdicts, threads, rounds, guide.
+
+A task's change review ends with the change's diff, read from the checkout, or
+from the task's pull request when there is none. --json leaves the diff out.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseID(args[0], "review")
 			if err != nil {
@@ -156,7 +160,7 @@ func newReviewShowCmd() *cobra.Command {
 			}
 			printReview(cmd, r, raw)
 			if r.Task != "" && !jsonOut(cmd) {
-				printReviewDiff(cmd, r)
+				printReviewDiff(cmd, c, r)
 			}
 			return nil
 		},
@@ -178,7 +182,8 @@ func newReviewCommentCmd() *cobra.Command {
 
 On a task's change review, --anchor <repo>:<path>:<additions|deletions>:<line>
 opens a thread on that line. The line's text is read from the working tree, or
-from the base_ref commit; --anchor-text supplies it when there is no checkout.`,
+from the base_ref commit; --anchor-text supplies it when there is no checkout,
+and the server then reads the file's blob from the task's pull request.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseID(args[0], "review")
@@ -576,7 +581,7 @@ func importCritFinish(cmd *cobra.Command, id int64, anchors string) error {
 		if th.Anchor.Path == "" {
 			continue
 		}
-		if in.Threads[i].Anchor, err = changeAnchor(cmd.Context(), th.Anchor, rev.BaseRef, th.Anchor.AnchorText); err != nil {
+		if in.Threads[i].Anchor, err = changeAnchor(ctx, c, rev, th.Anchor, th.Anchor.AnchorText); err != nil {
 			return fmt.Errorf("%w (payload saved at %s)", err, saved)
 		}
 	}
