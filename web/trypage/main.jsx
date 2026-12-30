@@ -12,9 +12,10 @@ import { createAppRouter } from "@/router"
 import spaRoutes from "@/routes.json"
 import { connect } from "./bridge.js"
 import { cockpit } from "./cockpit.js"
+import { guide } from "./guide.js"
 import "./page.css"
 
-const { personas, worker: starting, failed } = window.TRYPAGE // loader.js
+const { personas, version, worker: starting, failed } = window.TRYPAGE // loader.js
 const $ = (id) => document.getElementById(id)
 
 /** Storage that a sandboxed page may not have; the app keeps drafts in it. */
@@ -100,10 +101,14 @@ async function main() {
   browser.assign = () => void become($("bar-who").value)
 
   $("bar-who").replaceChildren(...personas.map((p) => new Option(`${p.name}, ${p.role.toLowerCase()}`, p.username)))
-  $("bar-who").onchange = (event) => void become(event.target.value)
+  $("bar-who").onchange = (event) => {
+    show(false)
+    void become(event.target.value)
+  }
   $("bar-back").onclick = () => history.back()
   $("bar-go").onsubmit = (event) => {
     event.preventDefault()
+    show(false)
     history.push(`/${$("bar-path").value.replace(/^\/+/, "")}`)
   }
   $("bar-reset").onclick = () => location.reload()
@@ -119,7 +124,34 @@ async function main() {
     history.push(href)
   })
 
+  // The guide opens first, and again from the bar
+  function show(open) {
+    $("guide").hidden = !open
+    $("bar-guide").setAttribute("aria-expanded", String(open))
+    if (open) $("guide").focus({ preventScroll: true })
+  }
+  async function start({ as, to, idea }) {
+    show(false)
+    $("bar-who").value = as
+    await become(as)
+    if (idea) {
+      const { candidates } = await (await fetch("/api/v1/intake")).json()
+      const found = candidates.find((c) => c.idea.title === idea)
+      to = found ? `/ideas/${found.idea.id}/intake` : "/intake"
+    }
+    history.push(to)
+  }
+  guide($("guide"), {
+    personas,
+    version,
+    start: (what) => void start(what).catch((err) => failed(String(err))),
+    close: () => show(false),
+  })
+  $("bar-guide").onclick = () => show($("guide").hidden)
+  document.addEventListener("keydown", (event) => event.key === "Escape" && !$("guide").hidden && show(false))
+
   mount()
+  show(true)
   $("bar").hidden = false
   $("load").hidden = true
   document.documentElement.dataset.trypage = "ready"

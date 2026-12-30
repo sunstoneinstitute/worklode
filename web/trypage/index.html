@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Try Worklode</title>
-    <meta name="claude:search" content="A page in which you can use Worklode, a work tracker for research and editorial teams. Choose who you are at the bottom, write an idea, share it, and open it as someone else. The app, the server and the database all run inside the page, and what you write is gone when you reload." />
+    <meta name="claude:search" content="A page in which you can use Worklode, a work tracker for research and editorial teams. A guide lists the seven stages from idea to published story and opens each one as the right person: write an idea, approve it, sign off a version, close the project. It also asks a few questions and copies the answers. The app, the server and the database all run inside the page, and what you write is gone when you reload." />
     <style>
       #load { position: fixed; inset: 0; z-index: 100; display: grid; align-content: center; justify-items: center; gap: 1rem; padding: 1.5rem; background: #0b1f4b; color: #fff; font: 16px/1.55 "DM Sans Variable", system-ui, sans-serif; }
       #load[hidden] { display: none; }
@@ -36,10 +36,12 @@
     </main>
     <div id="root"></div>
     <div id="cockpit" hidden></div>
+    <section id="guide" tabindex="-1" aria-label="Guide" hidden></section>
     <div id="bar" role="region" aria-label="Who you are" hidden>
       <button id="bar-back" type="button" aria-label="Back">&larr;</button>
       <label><span>You are</span> <select id="bar-who"></select></label>
       <form id="bar-go"><input id="bar-path" aria-label="Address" autocomplete="off" spellcheck="false" /></form>
+      <button id="bar-guide" type="button" aria-controls="guide" aria-expanded="false">Guide</button>
       <button id="bar-reset" type="button">Start over</button>
     </div>
     <script>window.TRYPAGE = {}</script>

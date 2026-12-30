@@ -91,7 +91,17 @@ try {
     await page.locator("#load-bar").waitFor()
     await shot("0-loading")
     await page.locator("html[data-trypage=ready]").waitFor({ timeout: 120_000 })
-    await page.getByRole("heading", { name: "Ideas" }).first().waitFor()
+    await page.getByRole("heading", { name: "The seven stages" }).waitFor()
+  })
+  await shot("0-guide")
+  await step("the guide opens a step as the right person", async () => {
+    await page.getByRole("button", { name: "Approve the clinics idea as Editor" }).click()
+    await page.getByRole("button", { name: "Approve this version" }).waitFor()
+  })
+  await page.locator("#bar-who").selectOption({ label: "Nora Lind, journalist" })
+  await page.locator("#bar-path").evaluate((input) => {
+    input.value = "/ideas"
+    input.form.dispatchEvent(new Event("submit", { cancelable: true }))
   })
   await shot("1-ideas")
   const list = page.locator("table")
@@ -145,7 +155,7 @@ try {
   })
   await shot("5-cockpit-home")
   await step("a project page opens", async () => {
-    await open("/projects/city-heat")()
+    await open("/projects/heat")()
     await page.getByText("Project Summary", { exact: true }).waitFor()
   })
   await shot("6-project")
