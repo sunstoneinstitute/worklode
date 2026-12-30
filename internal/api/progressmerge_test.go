@@ -328,7 +328,7 @@ func TestProgressMergeOffer(t *testing.T) {
 		p := model.ProjectProgress{Groups: []model.ProgressGroup{{Specs: []model.ProgressSpec{{Plans: []model.ProgressPlan{{
 			Tasks: []model.ProgressTask{{ID: "WL-1"}, {ID: "WL-2", Merge: &model.ProgressMerge{Number: 7, Reason: reason}}},
 		}}}}}}}
-		s.offerProgressActs(&p, sub)
+		s.offerProgressActs(&p, sub, nil)
 		return p.Groups[0].Specs[0].Plans[0].Tasks[1].Merge.Reason
 	}
 	alice := Subject{ActorID: "alice", Via: authSession}

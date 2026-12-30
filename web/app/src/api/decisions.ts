@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { toast } from "sonner"
 import { api } from "./client"
-import { HttpError, failure } from "./queries"
+import { failure } from "./queries"
 import type { components } from "./schema"
 
 export type Decision = components["schemas"]["ProjectDecision"]
@@ -22,8 +21,7 @@ export function useProjectDecisions(project: string) {
 /**
  * Answers one question. The answer may assign and close its task, so
  * everything on screen is read again, after a refusal too: a 409 means the
- * question or its task changed under the viewer. That one is also a toast,
- * since the question may have left the list.
+ * question or its task changed under the viewer.
  */
 export function useAnswerDecision() {
   const queryClient = useQueryClient()
@@ -35,9 +33,6 @@ export function useAnswerDecision() {
       })
       if (error) throw failure(error, response)
       return data
-    },
-    onError: (error) => {
-      if (error instanceof HttpError && error.status === 409) toast.error(error.message)
     },
     onSettled: () => queryClient.invalidateQueries(),
   })

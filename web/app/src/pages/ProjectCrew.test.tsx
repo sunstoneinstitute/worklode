@@ -41,7 +41,7 @@ describe("/projects/$projectId/crew", () => {
 
   it("shows the server's message when a removal is refused", async () => {
     const user = userEvent.setup()
-    const message = "actor ada still owns open work on project p1: task WL-7 (Fix it): invalid input"
+    const message = "actor ada still owns open work on project p1: task WL-7 (Fix it)"
     server.use(
       http.delete("/api/v1/projects/:id/participants/:actor", () =>
         HttpResponse.json({ error: message }, { status: 422 }),
