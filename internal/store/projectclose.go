@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
+	"github.com/sunstoneinstitute/worklode/internal/kg/iri"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -235,10 +236,10 @@ func eventSubjects(typ string, about map[string]any) []eventSubject {
 		add("ref", about[key])
 	}
 	for _, key := range []string{"doc", "wl:subject"} {
-		if iri, ok := about[key].(string); !ok {
+		if subject, ok := about[key].(string); !ok {
 			add("doc", about[key])
-		} else if strings.HasPrefix(iri, "wlid:doc/") {
-			add("doc iri", iri)
+		} else if strings.HasPrefix(subject, iri.CURIE(iri.Doc(""))) {
+			add("doc iri", subject)
 		}
 	}
 	add("review", about["review"])
