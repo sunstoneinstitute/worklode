@@ -1188,12 +1188,11 @@ func approvalDecisionOutcome(err error) string {
 		return "resolved"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
-	case errors.Is(err, store.ErrApprovalResolved), errors.Is(err, store.ErrStaleRevision),
-		errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrKeyTaken), errors.Is(err, store.ErrProjectClosed):
+	case errors.Is(err, store.ErrApprovalResolved), errors.Is(err, store.ErrKeyTaken):
 		return "conflict"
 	case errors.Is(err, store.ErrSelfApproval):
 		return "refused_self"
-	case errors.Is(err, store.ErrNotQualified), errors.Is(err, store.ErrForbidden):
+	case errors.Is(err, store.ErrNotQualified):
 		return "refused_role"
 	case errors.Is(err, store.ErrNotPriorApprover):
 		return "refused_prior"

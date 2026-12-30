@@ -181,7 +181,7 @@ export const handlers = [
     return act(async () => {
       const found = invitation(project, params.inv)
       const { actor } = (await request.json()) as { actor: string }
-      const member = join(project, actor, found.role, false)
+      const member = join(project, actor, found.role ?? "member", false)
       Object.assign(found, { linked_actor: actor, linked_at: new Date().toISOString() })
       record(project, `${found.display_name} signed in as ${nameOf(actor)} and joined (${found.role})`)
       return HttpResponse.json(member)

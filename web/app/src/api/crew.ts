@@ -7,7 +7,7 @@ import type { components } from "./schema"
 // Invitations, the two consents a lead handoff needs, and the Crew's history
 // (WL-REQ-1605). Adding, removing and asking for a handoff are in mutations.ts.
 
-export type CrewInvitation = Required<components["schemas"]["CrewInvitation"]>
+export type CrewInvitation = components["schemas"]["CrewInvitation"]
 export type CrewHistoryEntry = components["schemas"]["CrewHistoryEntry"]
 
 // The lead decides who may move the project on, so its stage is read again too

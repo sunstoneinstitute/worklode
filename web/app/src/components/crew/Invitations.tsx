@@ -44,7 +44,7 @@ function Invitation({ projectId, invitation: i, closed }: { projectId: string; i
           {i.email ? `, ${i.email}` : ""}
         </p>
         <p className="text-text-primary/75">
-          {crewRoleLabel(i.role)}. Invited{i.invited_by ? ` by ${name(i.invited_by)}` : ""}, <Moment value={i.invited_at} />
+          {crewRoleLabel(i.role ?? "member")}. Invited{i.invited_by ? ` by ${name(i.invited_by)}` : ""}, <Moment value={i.invited_at} />
         </p>
       </div>
       {closed ? null : (
@@ -57,12 +57,12 @@ function Invitation({ projectId, invitation: i, closed }: { projectId: string; i
               error={link.error}
               onSubmit={() => {
                 setChecked(true)
-                if (actor) link.mutate({ invitation: i.id, actor })
+                if (actor) link.mutate({ invitation: i.id ?? 0, actor })
               }}
             >
               <PersonField
                 label="Who are they in Worklode?"
-                hint={`They join as ${crewRoleLabel(i.role)}. Someone who has signed in at least once is in this list.`}
+                hint={`They join as ${crewRoleLabel(i.role ?? "member")}. Someone who has signed in at least once is in this list.`}
                 value={actor}
                 onChange={setActor}
                 error={checked && !actor ? "Pick the person this invitation was for." : undefined}
@@ -70,7 +70,7 @@ function Invitation({ projectId, invitation: i, closed }: { projectId: string; i
             </ActForm>
           </More>
           <div>
-            <TwoStepButton variant="outline" confirm={`Withdraw the invitation of ${i.display_name}`} onConfirm={() => withdraw.mutateAsync(i.id)}>
+            <TwoStepButton variant="outline" confirm={`Withdraw the invitation of ${i.display_name}`} onConfirm={() => withdraw.mutateAsync(i.id ?? 0)}>
               Withdraw the invitation
             </TwoStepButton>
           </div>

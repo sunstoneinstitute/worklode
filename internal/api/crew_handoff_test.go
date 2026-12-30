@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -125,6 +126,12 @@ func TestHandoffWithoutTheOldLead(t *testing.T) {
 	p.crewRole("mia", "editor")
 	p.crewRole("mia", "science-lead")
 	p.crewRole("lena", "science-lead")
+	// A Crew role alone is a label: the login has to carry the role too.
+	p.clicked(http.StatusForbidden, "mia", "POST", "/lead-handoff/authorize", nil, "your login")
+	p.exec("groups", func(tx *sql.Tx, _ int64) error {
+		_, err := tx.Exec(`UPDATE actors SET groups = '["editors", "science-leads"]' WHERE id IN ('mia', 'lena')`)
+		return err
+	})
 	p.clicked(http.StatusOK, "mia", "POST", "/lead-handoff/authorize", nil, `"editor_authorized_by":"mia"`)
 	p.clicked(http.StatusUnprocessableEntity, "mia", "POST", "/lead-handoff/authorize", nil, "somebody else")
 	p.clicked(http.StatusOK, "dag", "POST", "/lead-handoff/accept", nil, `"state":"pending"`)

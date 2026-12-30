@@ -99,7 +99,8 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
   const me = useMe()
   const name = useNames()
   const lead = stage.lead ?? ""
-  const leads = lead !== "" && lead === me.id
+  // The deputy holds the lead's authority whenever the lead does not act
+  const leads = !!me.id && (lead === me.id || stage.deputy === me.id)
   const unfinished = stage.unfinished ?? []
   const here = stage.stage ?? ""
   const next = stage.next ?? ""
@@ -157,17 +158,21 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
           <Link to="/projects/$projectId/crew" params={{ projectId }} className={linkClass}>
             Add one on the Crew page
           </Link>
-          . Until then only its deputy can move it on.
+          . Until then {stage.deputy ? `only its deputy, ${name(stage.deputy)},` : "nobody"} can move it on.
         </p>
       )}
-      {/* Without a lead the deputy acts, and only the server knows who that is */}
-      {leads || !lead ? (
+      {leads ? (
         <>
           {next ? stage.next_blocked ? null : <MoveOn {...props} /> : stage.close_blocked ? null : <Close {...props} />}
           {PROJECT_STAGES.indexOf(here) > 0 ? <GoBack {...props} /> : null}
         </>
       ) : (
-        <p className="text-text-primary/75">Only the project lead, {name(lead)}, moves the project from stage to stage.</p>
+        lead && (
+          <p className="text-text-primary/75">
+            Only the project lead, {name(lead)}
+            {stage.deputy ? `, and the deputy, ${name(stage.deputy)}, move` : ", moves"} the project from stage to stage.
+          </p>
+        )
       )}
     </NextStep>
   )
