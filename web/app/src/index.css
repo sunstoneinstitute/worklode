@@ -528,6 +528,20 @@ body[data-scroll-locked] {
   font-size: var(--text-15);
   line-height: 1.6;
 }
+/* The keyboard is in this text: a frame around it, and the caret BodyKeys moves */
+.bn-view.bn-container .bn-editor:focus-visible {
+  border-radius: var(--radius-md);
+  outline: 2px solid var(--bn-link-color);
+  outline-offset: calc(var(--spacing) * 1.5);
+}
+.bn-caret {
+  position: absolute;
+  width: 2px;
+  margin-inline-start: -1px;
+  scroll-margin-block: calc(var(--fragment-offset) + var(--spacing) * 4) calc(var(--spacing) * 10);
+  background: var(--color-text-primary);
+  pointer-events: none;
+}
 .bn-view.bn-container .bn-editor :is(h1, h2, h3, h4, h5, h6) {
   scroll-margin-top: calc(var(--spacing) * 24);
   font-weight: 500;

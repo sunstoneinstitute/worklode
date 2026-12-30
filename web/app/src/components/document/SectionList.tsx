@@ -5,6 +5,7 @@ import { useLanding } from "@/components/document/use-landing"
 import { AppLink, RefLink } from "@/components/view/app-link"
 import { StateChip } from "@/components/view/chip"
 import type { Blocks } from "@/editor/BodyEditor"
+import { ONE_STOP } from "@/editor/BodyKeys"
 import { BodyView } from "@/editor/BodyView"
 import { type Block, bodyBytes } from "@/editor/bytes"
 import { linkTerms } from "@/editor/term-marks"
@@ -32,7 +33,7 @@ export function SectionList({ text, project, comments }: { text: DocText; projec
   }, [ready, settled])
   useLanding(ready)
   return (
-    <div className="flex min-w-0 flex-col gap-8">
+    <div className="flex min-w-0 flex-col gap-8" {...{ [ONE_STOP]: "" }}>
       {text.preamble?.length ? <Text blocks={text.preamble} label="Introduction" project={project} comments={comments} /> : null}
       {sections.map((section, i) => (
         <SectionView key={section.anchor || i} section={section} project={project} comments={comments} ready={i < ready} />
