@@ -128,7 +128,7 @@ any future page:
 (browser history), and `<Link to="...">` is typed, so a link to a missing
 route fails the type check. The pages are `/projects`, `/tasks`,
 `/projects/$projectId` (the Overview), `/projects/$projectId/crew`, `/projects/$projectId/documents`,
-`/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit` and `/ideas/$ideaId/intake`; anything else
+`/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/intake`, `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit` and `/ideas/$ideaId/intake`; anything else
 renders `NotFound`. `src/routes.json` lists the same paths for the Go
 server (WL-REQ-1305), and `src/router.test.tsx` fails when the tree and
 the file disagree. Add a page to both, and to `spaRoutes` in
@@ -218,18 +218,46 @@ reads `GET /api/v1/projects/{id}/summary` through `useProjectSummary`
 the idea mutations, WL-REQ-1806). An idea is private to its author until
 `POST /api/v1/ideas/{id}/share` mints its design task in the
 `LODE_INTAKE_PROJECT` project (WL-REQ-1799). The old `/work` routes are deleted, not
-redirected. The Intake page (`src/pages/IdeaIntake.tsx`) reads an idea's
-litmus tests, pre-research and sources (`useLitmusTests`, `usePreResearch`,
-`useIdeaSources`) and writes the decision with `useSaveIntake` (WL-REQ-1800,
-WL-REQ-1807). The litmus-test and pre-research skills write those findings
-through the API; the page never does. Every page of the design is ported
+redirected. Every page of the design is ported
 except Home, which is not an SPA route yet. Page code from the
 `worklode-design` prototype is written against `schema.d.ts`. That repo's
 `docs/API.md` describes its mock API; the server's contract is
 `GET /api/v1/openapi.json`.
 
+### From an idea to a closed project
+
+Four pages carry an idea to a published, closed project (WL-REQ-1609,
+WL-REQ-1602, WL-REQ-1608, WL-REQ-1605). Their shared parts are in
+`src/components/investigation/`.
+
+- `/intake` (`src/pages/Intake.tsx`): every shared idea by where it stands.
+- `/ideas/$ideaId/intake` (`src/pages/IdeaIntake.tsx`): one idea's dossier. It
+  opens on `IntakeNext`, which says who acts next and holds the act itself.
+- A project's Overview: `ProjectPath`, the stages and the deliverables with
+  their versions and sign-offs. It renders for a story project only
+  (`isInvestigation` in `src/lib/signoffs.ts`) and reads nothing for another.
+- `/projects/$projectId/crew`: the Crew, invitations and the lead handoff.
+
+Rules they share:
+
+- A sign-off sends the revision that was on screen. `useSeenVersion` holds the
+  decision when a newer version arrives, until the reader says they read it.
+- Someone who may not act sees why, and who can. `whoami` names the caller's
+  groups for this; the server still decides.
+- An act's hook is `useAct` (`src/api/intake.ts`): it refreshes the queries on
+  success and on refusal. Forms are `ActForm`, which keeps what was typed.
+- Versions, stages, roles and events get their words in
+  `src/lib/investigation.ts` and `src/lib/signoffs.ts`. The exact id stays
+  beside them.
+- `src/api/crew.ts` writes out the shapes of routes `schema.d.ts` did not have
+  yet. Delete them once it does.
+
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
-(`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`).
+(`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows
+"Mock: viewing as", which signs in as another example person, so one developer
+can walk an idea to a closed project: the mocks keep the server's rules and
+its refusals (`src/mocks/candidates.ts`, `src/mocks/investigation.ts`). In a
+test, `actAs` does the same and `seedExampleProject` adds the story project.
 `src/mocks/handlers.ts` and `src/mocks/db.ts` type every mock body with
 `Ok<path, method>` from `src/mocks/typed.ts`, so a mock shaped unlike the
 Go type fails `pnpm typecheck` (WL-REQ-1309). `VITE_API_MOCKS=off` turns
