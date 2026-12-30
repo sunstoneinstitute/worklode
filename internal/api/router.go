@@ -547,7 +547,7 @@ var routeGuards = map[string]routeGuard{
 	"GET /api/v1/deliverables/{id}/publish-gate": guarded(permDeliverableRead),
 	"POST /api/v1/approvals/{id}/note":           guarded(permApprovalNote),
 	// The stage and the two acts of its lead (WL-REQ-1602); the store checks
-	// who the lead is.
+	// who the lead and the deputy are.
 	"GET /api/v1/projects/{id}/stage":                   guarded(permProjectRead),
 	"POST /api/v1/projects/{id}/stage":                  guarded(permProjectWrite),
 	"POST /api/v1/projects/{id}/close":                  guarded(permProjectWrite),

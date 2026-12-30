@@ -542,7 +542,7 @@ type server struct {
 	// a metric.
 	crewChanges *prometheus.CounterVec
 
-	// stageTransitions and projectCloses count the project lead's two acts,
+	// stageTransitions and projectCloses count the two acts of a project's lead or deputy,
 	// by outcome; see stage.go.
 	stageTransitions *outcomeCounter
 	projectCloses    *outcomeCounter

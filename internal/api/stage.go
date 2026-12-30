@@ -27,8 +27,8 @@ func (s *server) getProjectStage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
-// enterStage handles POST /api/v1/projects/{id}/stage: the project lead moves
-// the project to the next stage, or back to an earlier one.
+// enterStage handles POST /api/v1/projects/{id}/stage: the project lead or
+// their deputy moves the project to the next stage, or back to an earlier one.
 func (s *server) enterStage(w http.ResponseWriter, r *http.Request) {
 	var req model.EnterStageInput
 	if err := readJSON(w, r, &req); err != nil {
@@ -57,8 +57,8 @@ func (s *server) enterStage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// closeProject handles POST /api/v1/projects/{id}/close: the project lead
-// closes the project and its Crew.
+// closeProject handles POST /api/v1/projects/{id}/close: the project lead or
+// their deputy closes the project and its Crew.
 func (s *server) closeProject(w http.ResponseWriter, r *http.Request) {
 	var req model.CloseProjectInput
 	if err := readJSON(w, r, &req); err != nil {
@@ -83,7 +83,7 @@ func (s *server) closeProject(w http.ResponseWriter, r *http.Request) {
 }
 
 // stageActOutcomes are every outcome label the two counters below carry:
-// recorded, refused because the actor is not the lead, because a reason is
+// recorded, refused because the actor is neither the lead nor the deputy, because a reason is
 // missing, because the process does not allow it yet, because the project is
 // closed, an invalid request, and a fault.
 var stageActOutcomes = []string{"recorded", "refused_lead", "refused_reason", "refused_process", "refused_closed", "invalid", "error"}
@@ -133,16 +133,16 @@ func (c *outcomeCounter) observe(outcome string) {
 // stageRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var stageRouteDocs = map[string]routeDoc{
 	"GET /api/v1/projects/{id}/stage": {
-		summary:   "Read where an investigation stands and what its lead may do next",
+		summary:   "Read where an investigation stands and what its lead or deputy may do next",
 		responses: map[int]any{http.StatusOK: model.ProjectStage{}},
 	},
 	"POST /api/v1/projects/{id}/stage": {
-		summary:   "Enter a stage (the project lead only)",
+		summary:   "Enter a stage (the project lead or their deputy)",
 		request:   model.EnterStageInput{},
 		responses: map[int]any{http.StatusOK: model.ProjectStage{}},
 	},
 	"POST /api/v1/projects/{id}/close": {
-		summary:   "Close the project and its Crew (the project lead only)",
+		summary:   "Close the project and its Crew (the project lead or their deputy)",
 		request:   model.CloseProjectInput{},
 		responses: map[int]any{http.StatusOK: model.ProjectStage{}},
 	},

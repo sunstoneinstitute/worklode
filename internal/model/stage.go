@@ -24,13 +24,16 @@ type StageView struct {
 var Stages = []string{"research", "report", "story", "distribution"}
 
 // ProjectStage is the response body of GET /api/v1/projects/{id}/stage: where
-// an investigation stands and what its lead may confirm next.
+// an investigation stands and what its lead, or their deputy, may confirm next.
 type ProjectStage struct {
 	Project string `json:"project"`
 	// SeededBy is the intake task the project came from, "" for a project
 	// that did not come from an idea.
 	SeededBy string `json:"seeded_by"`
-	Lead     string `json:"lead"`
+	// Lead and Deputy are the two people who may enter a stage or close the
+	// project (WL-REQ-1605), "" for none.
+	Lead   string `json:"lead"`
+	Deputy string `json:"deputy"`
 	StageView
 	// Deliverables is the publish gate of every deliverable, in the order
 	// the flow names them.
@@ -59,7 +62,7 @@ type EnterStageInput struct {
 }
 
 // CloseProjectInput is the body of POST /api/v1/projects/{id}/close. Notes is
-// what the lead decided about unfinished work, required when there is any.
+// what was decided about unfinished work, required when there is any.
 type CloseProjectInput struct {
 	Notes string `json:"notes,omitempty"`
 }

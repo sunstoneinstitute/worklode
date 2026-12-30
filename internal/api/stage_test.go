@@ -263,7 +263,7 @@ func TestStageRefusals(t *testing.T) {
 	}
 
 	for _, who := range []string{v.alice, v.tokens["dag"]} {
-		v.refused(http.StatusForbidden, "POST", "/stage", who, enter("research", ""), "only the project lead, lena")
+		v.refused(http.StatusForbidden, "POST", "/stage", who, enter("research", ""), "only the project lead or their deputy", "the lead is lena")
 	}
 	v.refused(http.StatusUnprocessableEntity, "POST", "/stage", lena, enter("discovery", ""), "no stage called")
 	v.refused(http.StatusUnprocessableEntity, "POST", "/stage", lena, enter("", ""), "no stage called")
@@ -312,28 +312,103 @@ func TestStageRefusals(t *testing.T) {
 	}
 }
 
-// TestStageDeputy: the deputy acts only while the project has no lead.
+// deputize makes a Crew member the project's deputy.
+func (v *investigation) deputize(actor string) {
+	v.t.Helper()
+	v.want(http.StatusCreated, "POST", "/participants", v.alice, map[string]any{"actor": actor, "role": "editor", "deputy": true})
+}
+
+// one reads a single value the tests check against the record itself.
+func (v *investigation) one(query string) string {
+	v.t.Helper()
+	var got string
+	if err := v.st.DBForTests().QueryRow(query).Scan(&got); err != nil {
+		v.t.Fatal(err)
+	}
+	return got
+}
+
+// TestStageDeputy: the deputy has the lead's authority over the stage and the
+// close while there is a lead, and the record names whoever acted.
 func TestStageDeputy(t *testing.T) {
 	t.Parallel()
 	v := newInvestigation(t)
-	v.exec("deputy", func(tx *sql.Tx, _ int64) error {
-		_, err := tx.Exec(`UPDATE project_participants SET is_deputy = true WHERE actor_id = 'dag'`)
-		return err
-	})
+	lena, dag := v.tokens["lena"], v.tokens["dag"]
 	in := model.EnterStageInput{Stage: "research"}
-	v.refused(http.StatusForbidden, "POST", "/stage", v.tokens["dag"], in, "only the project lead")
+	v.refused(http.StatusForbidden, "POST", "/stage", dag, in, "only the project lead or their deputy", "the lead is lena")
+	v.deputize("dag")
+	if at := v.stage(); at.Lead != "lena" || at.Deputy != "dag" {
+		t.Fatalf("lead %q, deputy %q", at.Lead, at.Deputy)
+	}
+	v.refused(http.StatusForbidden, "POST", "/stage", v.tokens["mia"], in, "the lead is lena and the deputy is dag")
+
+	const stagedBy = `SELECT (SELECT decided_by FROM decisions WHERE key = 'stage' ORDER BY id DESC LIMIT 1) || ' ' ||
+		(SELECT payload->>'by' FROM events WHERE type = 'project.stage_entered' ORDER BY id DESC LIMIT 1) || ' ' ||
+		(SELECT change->>'by' FROM state_log WHERE entity_kind = 'project' AND change->>'field' = 'stage' ORDER BY id DESC LIMIT 1)`
+	for i, stage := range []string{"research", "report", "story"} {
+		// They take turns: one does what the other did not.
+		token, who := dag, "dag"
+		if i == 1 {
+			token, who = lena, "lena"
+		}
+		v.enter(token, stage, "moving on")
+		if got := v.one(stagedBy); got != who+" "+who+" "+who {
+			t.Errorf("%s was entered by %s, the record says %q", stage, who, got)
+		}
+	}
+	v.signedOff(true, pieceDataset, pieceAnalysis, pieceMethodology, pieceReport, pieceStory)
+	v.enter(dag, "distribution", "")
+	v.refused(http.StatusForbidden, "POST", "/close", v.tokens["mia"], model.CloseProjectInput{Notes: "done"}, "only the project lead or their deputy")
+	v.want(http.StatusOK, "POST", "/close", dag, model.CloseProjectInput{})
+	if at := v.stage(); at.ClosedBy != "dag" || at.Lead != "lena" {
+		t.Fatalf("closed by %q under lead %q, want dag under lena", at.ClosedBy, at.Lead)
+	}
+	if got := v.one(`SELECT payload->>'by' FROM events WHERE type = 'project.closed'`); got != "dag" {
+		t.Errorf("the close is recorded as %q, want dag", got)
+	}
+}
+
+// TestStageWithoutLead: a project without a lead is its deputy's to move, and
+// nobody's when it has neither.
+func TestStageWithoutLead(t *testing.T) {
+	t.Parallel()
+	v := newInvestigation(t)
+	v.deputize("dag")
 	// No route takes the lead away; an old project may still have none.
 	v.exec("leadless", func(tx *sql.Tx, _ int64) error {
 		_, err := tx.Exec(`UPDATE project_participants SET is_lead = false`)
 		return err
 	})
-	v.refused(http.StatusForbidden, "POST", "/stage", v.tokens["mia"], in, "only its deputy, dag")
+	v.refused(http.StatusForbidden, "POST", "/stage", v.tokens["mia"], model.EnterStageInput{Stage: "research"}, "no lead", "its deputy is dag")
 	v.enter(v.tokens["dag"], "research", "")
 	v.exec("deputyless", func(tx *sql.Tx, _ int64) error {
 		_, err := tx.Exec(`UPDATE project_participants SET is_deputy = false`)
 		return err
 	})
 	v.refused(http.StatusForbidden, "POST", "/stage", v.tokens["dag"], model.EnterStageInput{Stage: "report"}, "no lead")
+}
+
+// TestLeadAndDeputyActAtOnce: of the lead's and the deputy's act at the same
+// moment one is recorded, and it is recorded as that person's.
+func TestLeadAndDeputyActAtOnce(t *testing.T) {
+	t.Parallel()
+	v := newInvestigation(t)
+	v.deputize("dag")
+	people, codes := []string{"lena", "dag"}, make([]int, 2)
+	var wg sync.WaitGroup
+	for i, who := range people {
+		wg.Go(func() {
+			codes[i] = v.do("POST", "/stage", v.tokens[who], model.EnterStageInput{Stage: "research"}).Code
+		})
+	}
+	wg.Wait()
+	won := slices.Index(codes, http.StatusOK)
+	if won < 0 || codes[1-won] != http.StatusConflict {
+		t.Fatalf("answers = %v, want one 200 and one 409", codes)
+	}
+	if got := v.one(`SELECT decided_by FROM decisions WHERE key = 'stage'`); got != people[won] {
+		t.Errorf("recorded as %q, want %q", got, people[won])
+	}
 }
 
 // TestTwoStageActsAtOnce: of several identical entries at the same moment one
@@ -387,7 +462,7 @@ func TestCloseRefusals(t *testing.T) {
 	v.signedOff(true, pieceDataset, pieceAnalysis, pieceMethodology, pieceReport, pieceStory)
 	id := v.task("Send the newsletter")
 	v.enter(lena, "distribution", "the newsletter is late")
-	v.refused(http.StatusForbidden, "POST", "/close", dag, model.CloseProjectInput{Notes: "x"}, "only the project lead, lena, can close")
+	v.refused(http.StatusForbidden, "POST", "/close", dag, model.CloseProjectInput{Notes: "x"}, "only the project lead or their deputy can close", "the lead is lena")
 	v.refused(http.StatusUnprocessableEntity, "POST", "/close", lena, model.CloseProjectInput{}, id, "Send the newsletter")
 	if at := v.stage(); !at.NeedsReason || at.RecommendClosure || at.CloseBlocked != "" {
 		t.Fatalf("before the close = %+v", at)

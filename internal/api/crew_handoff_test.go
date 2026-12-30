@@ -97,8 +97,10 @@ func TestHandoffMovesTheLead(t *testing.T) {
 		t.Errorf("crew.lead_handoff_accepted events = %d, want 1", n)
 	}
 
+	// A deputy appointed since changes nothing for the one who handed over.
+	p.deputize("mia")
 	back := model.EnterStageInput{Stage: "research", Notes: "the gap matters after all"}
-	p.refused(http.StatusForbidden, "POST", "/stage", p.tokens["lena"], back, "dag")
+	p.refused(http.StatusForbidden, "POST", "/stage", p.tokens["lena"], back, "the lead is dag and the deputy is mia")
 	p.refused(http.StatusForbidden, "POST", "/close", p.tokens["lena"], model.CloseProjectInput{Notes: "done"}, "dag")
 	p.enter(p.tokens["dag"], "research", back.Notes)
 	if at := p.stage(); at.Lead != "dag" {

@@ -8,9 +8,11 @@ package e2e
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -46,8 +48,8 @@ func crewHasMember(members []model.CrewMember, actor string) bool {
 // TestCrewLifecycle proves the Crew journey end to end: add a lead and a
 // member through the public API, see both on the JSON roster, prove the
 // removal guard refuses while the member owns open work (naming the task), then prove it succeeds once the work is
-// reassigned away, and prove the lead can never be removed at all (lead
-// handoff is deliberately not implemented).
+// reassigned away, and prove the lead cannot be removed without a handoff,
+// which a token can ask for and cancel but never accept.
 func TestCrewLifecycle(t *testing.T) {
 	ctx := context.Background()
 
@@ -193,7 +195,7 @@ func TestCrewLifecycle(t *testing.T) {
 		t.Fatalf("add mo as lead and deputy: status = %d, want 422", clientErr.Status)
 	}
 
-	// --- Step 6: the lead can never be removed -------------------------------
+	// --- Step 6: the lead is not removed without a handoff -------------------------------
 
 	_, err = admin.RemoveCrewMember(ctx, "crewproj", "lucy")
 	if err == nil {
@@ -204,5 +206,58 @@ func TestCrewLifecycle(t *testing.T) {
 	}
 	if clientErr.Status != http.StatusUnprocessableEntity {
 		t.Fatalf("remove the lead: status = %d, want 422", clientErr.Status)
+	}
+
+	// --- Step 7: an invited expert joins, and the handoff waits for consent --
+
+	inv, _, err := admin.InviteToCrew(ctx, "crewproj", model.InviteCrewInput{DisplayName: "Dr. Eva Ng", Role: "domain-expert"})
+	if err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	if _, _, err := admin.CreateActor(ctx, model.CreateActorInput{ID: "eva", Kind: "human", DisplayName: "Eva Ng"}); err != nil {
+		t.Fatalf("create actor eva: %v", err)
+	}
+	if _, _, err := admin.LinkCrewInvitation(ctx, "crewproj", strconv.FormatInt(inv.ID, 10), "eva"); err != nil {
+		t.Fatalf("link the invitation: %v", err)
+	}
+	if _, _, err := admin.RequestLeadHandoff(ctx, "crewproj", "eva"); err != nil {
+		t.Fatalf("request the handoff: %v", err)
+	}
+	call := func(method, path string, want int) string {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+"/api/v1/projects/crewproj"+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+bootstrapToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != want {
+			t.Fatalf("%s %s = %d, want %d: %s (%v)", method, path, resp.StatusCode, want, body, err)
+		}
+		return string(body)
+	}
+	call("POST", "/lead-handoff/accept", http.StatusForbidden)
+	call("POST", "/lead-handoff/authorize", http.StatusForbidden)
+	history := call("GET", "/crew-history", http.StatusOK)
+	for _, line := range []string{"asked to hand the lead from Lucy Lead to Eva Ng", "added Eva Ng (domain-expert), who had been invited",
+		"invited Dr. Eva Ng (domain-expert)", "removed Mo Member (member)", "added Lucy Lead (editor) as the lead"} {
+		if !strings.Contains(history, line) {
+			t.Errorf("crew history lacks %q: %s", line, history)
+		}
+	}
+	if body := call("GET", "/contributors", http.StatusOK); !strings.Contains(body, `"actor":"mo"`) {
+		t.Errorf("contributors = %s, want mo, who had a task before leaving", body)
+	}
+	crew, _, err = admin.ListCrew(ctx, "crewproj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !findCrewMember(t, crew, "lucy").Lead {
+		t.Fatalf("crew = %+v, want lucy leading until both accept", crew)
 	}
 }

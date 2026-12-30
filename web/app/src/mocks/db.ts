@@ -30,8 +30,6 @@ function seed() {
   }
   // Each project's pending lead handoff, by project id (WL-REQ-1605)
   const leadHandoffs: Record<string, LeadHandoff> = {}
-  // People invited to a project's Crew, by project id (WL-REQ-1605)
-  const invitations: Record<string, CrewInvitation[]> = {}
   const tasks: Task[] = [
     { id: "WL-1", project: "p1", title: "Draft launch copy", state: "in_progress", priority: "high", assignee: "stig", due: "2026-10-30" },
     { id: "WL-2", project: "p1", title: "Audit icon set", state: "ready", priority: "medium", assignee: "", due: "" },
@@ -110,7 +108,7 @@ function seed() {
     { id: 2, subject: "doc", doc: 4, state: "open", base_ref: "1", round: 0, opened_by: "bob", opened_at: new Date().toISOString(), reviewers: ["ada"], rounds: [], threads: [] },
   ]
   const guides: Record<number, ReviewGuide> = {}
-  return { reviews, guides, threads, me, projects, crew, participants, leadHandoffs, invitations, tasks, summaries, docs, rules, documents, ideas, litmusTests, preResearch, intakeConfigured, locks }
+  return { reviews, guides, threads, me, projects, crew, participants, leadHandoffs, tasks, summaries, docs, rules, documents, ideas, litmusTests, preResearch, intakeConfigured, locks }
 }
 
 type BodyLock = Ok<"/api/v1/locks/{kind}/{id}", "get">
@@ -171,7 +169,6 @@ export type ProjectDocument = NonNullable<Ok<"/api/v1/projects/{id}/documents", 
 export type Task = NonNullable<Ok<"/api/v1/tasks", "get">["tasks"]>[number]
 export type CrewMember = NonNullable<Ok<"/api/v1/projects/{id}/participants", "get">["participants"]>[number]
 export type LeadHandoff = NonNullable<Ok<"/api/v1/projects/{id}/participants", "get">["lead_handoff"]>
-export type CrewInvitation = NonNullable<Ok<"/api/v1/projects/{id}/participants", "get">["invitations"]>[number]
 
 /** What GET /api/v1/projects/{id} answers, or undefined for an unknown id */
 export function projectDetail(id: string): Ok<"/api/v1/projects/{id}", "get"> | undefined {
