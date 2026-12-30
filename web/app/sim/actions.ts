@@ -63,13 +63,11 @@ function spot(c: Context, want?: (n: PMNode) => boolean): Spot {
 const show = (s: string) => JSON.stringify(s.length > 80 ? `${s.slice(0, 77)}…` : s)
 const letters = (s: string) => (s.match(/[\p{L}\p{N}]/gu) ?? []).length
 const lettersIn = (c: Context) => letters(c.view.state.doc.textContent)
-const selected = (c: Context) => {
-  const { from, to } = c.view.state.selection
-  return c.view.state.doc.textBetween(from, to, "\n", "\n")
-}
+// Selected table cells are a range each
+const selected = (c: Context) => c.view.state.selection.ranges.map(({ $from, $to }) => c.view.state.doc.textBetween($from.pos, $to.pos, "\n", "\n")).join("\n")
 
 /** Waits for something the page shows a moment later */
-async function until<T>(find: () => T | null | undefined | false, ms = 600): Promise<T> {
+async function until<T>(find: () => T | null | undefined | false, ms = 300): Promise<T> {
   for (let waited = 0; ; waited += 4) {
     const found = find()
     if (found) return found
@@ -122,13 +120,24 @@ async function* clear(c: Context, pos: number): AsyncGenerator<Input[], [number,
   throw new Missed("covered")
 }
 
+/** Clicks in the text. An open list takes the first click to close, so a person clicks again */
+async function* clickAt(c: Context, pos: number): Step {
+  for (let i = 0; i < 2; i++) {
+    yield [{ click: yield* clear(c, pos) }]
+    if (await until(() => c.view.hasFocus(), 60).catch(() => false)) return
+  }
+  throw new Missed("the click did not reach the text")
+}
+
 async function* caret(c: Context, s: Spot, offset = c.r.below(s.node.content.size + 1)): Step {
-  yield [{ click: yield* clear(c, s.start + offset) }]
+  yield* clickAt(c, s.start + offset)
   c.say(`click ${s.node.type.name} ${show(s.node.textContent)} at ${offset}`)
 }
 
 async function* range(c: Context, from: number, to: number): Step {
-  yield [{ click: yield* clear(c, from) }]
+  yield* clickAt(c, from)
+  // Shift extends from the caret, so it has to have moved, as it has for a person
+  await until(() => c.view.state.selection.empty && Math.abs(c.view.state.selection.from - from) < 2, 60).catch(() => c.say(`the caret is at ${c.view.state.selection.from}, not ${from}`))
   yield [{ click: yield* clear(c, to), mods: SHIFT }]
   if (from !== to) await until(() => !c.view.state.selection.empty, 40).catch(() => null)
   c.say(`select ${show(selected(c))}`)
@@ -382,11 +391,12 @@ export const ACTIONS: Record<string, (c: Context) => Step> = {
   },
   async *"slash menu"(c) {
     const s = spot(c, isInline)
-    yield* caret(c, s, c.r.chance(0.7) ? s.node.content.size : undefined)
-    if (c.r.chance(0.6)) yield [{ key: "Enter" }]
+    // The menu opens on an empty line
+    yield* caret(c, s, s.node.content.size)
+    if (s.node.content.size) yield [{ key: "Enter" }]
     const item = c.r.pick(["heading 1", "heading 2", "heading 5", "quote", "numbered", "bullet", "check", "paragraph", "code", "table", "image", "emoji", "divider", "toggle", ""])
     c.say(`choose /${item}`)
-    yield [{ type: ` /${item}` }]
+    yield [{ type: `/${item}` }]
     await until(() => document.querySelector(".bn-suggestion-menu, .bn-grid-suggestion-menu"))
     if (!item) yield Array.from({ length: c.r.below(12) }, () => ({ key: "ArrowDown" }))
     yield [{ key: "Enter" }]
@@ -441,7 +451,9 @@ export const ACTIONS: Record<string, (c: Context) => Step> = {
     const source = html(c.r)
     c.say(`paste HTML ${JSON.stringify(source)}`)
     fillClipboard({ "text/html": source, "text/plain": textOf(source) })
-    yield* adds(c, textOf(source), [{ key: "v", mods: CTRL }])
+    // A picture arrives as a link with its description
+    const alts = [...new DOMParser().parseFromString(source, "text/html").images].map((img) => img.alt).join(" ")
+    yield* adds(c, `${textOf(source)} ${alts}`, [{ key: "v", mods: CTRL }])
   },
   async *"paste text"(c) {
     yield* caret(c, spot(c))

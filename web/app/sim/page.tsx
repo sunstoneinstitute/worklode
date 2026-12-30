@@ -64,6 +64,7 @@ Date.now = () => clock
 addEventListener("keydown", () => (clock += 60), { capture: true })
 
 let harness: Harness
+let task: boolean | undefined
 let names: string[] = []
 const cache = new Map<string, { blocks: Blocks; subject: string }>()
 
@@ -72,11 +73,25 @@ async function body(name: string): Promise<{ blocks: Blocks; subject: string }> 
   if (!entry) {
     const small = /^small-(\d+)$/.exec(name)
     const { md, subject } = small ? { md: SMALL_DOCS[Number(small[1])], subject: "rule" } : await (await fetch(`/md?name=${encodeURIComponent(name)}`)).json()
-    entry = { blocks: await api.load(md ?? "", subject), subject }
+    const as = task ? "task" : subject === "task" ? "rule" : subject
+    entry = { blocks: await api.load(md ?? "", as), subject: as }
     cache.set(name, entry)
   }
   return entry
 }
+
+/** One batch of seeds in five edits task bodies, where a heading has no anchor. The editor is mounted for one or the other. */
+const isTask = (seed: number) => Math.floor((seed - 1) / 50) % 5 === 4
+
+async function mountFor(seed: number) {
+  if (task === isTask(seed)) return
+  task = isTask(seed)
+  harness?.unmount()
+  harness = await mount(document.getElementById("root")!, !task)
+  cache.clear()
+}
+
+const TOOLBAR = /toolbar (block|on|link|table)|by toolbar/
 
 async function pickBody(r: Random, settings: Settings) {
   const small = r.chance(names.length ? 0.35 : 1)
@@ -101,7 +116,7 @@ async function remounted(blocks: Blocks) {
   const root = createRoot(place)
   try {
     const editor = await new Promise<BodyEditorInstance>((resolve) =>
-      root.render(<BodyEditor blocks={blocks} onChange={() => {}} onEditor={(e) => e && resolve(e)} />),
+      root.render(<BodyEditor blocks={blocks} anchors={!task} onChange={() => {}} onEditor={(e) => e && resolve(e)} />),
     )
     while (editor.headless) await new Promise((r) => setTimeout(r, 2))
     return shown(editor.prosemirrorState.doc)
@@ -112,25 +127,27 @@ async function remounted(blocks: Blocks) {
 }
 
 async function* session(spec: Spec, settings: Settings): AsyncGenerator<Input[], Result, void> {
+  await mountFor(spec.seed)
   const r = random(spec.seed)
   const picked = await pickBody(r, settings)
   const blocks = spec.blocks ? picked.blocks.filter((_, i) => spec.blocks!.includes(i)) : picked.blocks
   const result: Result = { seed: spec.seed, body: picked.name, blockCount: picked.blocks.length, actions: [], said: [], problems: [], missed: [] }
   errors.length = 0
+  const count = settings.minActions + r.below(settings.maxActions - settings.minActions + 1)
+  // Each action has its own random numbers, so leaving one out leaves the others alike
+  const plan = Array.from({ length: count }, (_, i) => {
+    const own = random(spec.seed * 31 + i * 7919 + 1)
+    return { own, kind: own.weighted(settings.weights ?? WEIGHTS) }
+  })
+  harness.toolbar(r.chance(0.05) || plan.some(({ kind }) => TOOLBAR.test(kind)))
   try {
-    phase = "open"
-    const t = performance.now()
     harness.open(blocks)
-    rec("open only", t)
   } catch (e) {
     result.problems.push({ kind: "will not open", before: "", after: (e as Error).message })
     return result
   }
-  const count = settings.minActions + r.below(settings.maxActions - settings.minActions + 1)
   const remount = r.chance(settings.remount)
   const finish = async () => {
-    phase = "finish"
-    const t = performance.now()
     const outcome = await check(harness, api, picked.subject)
     result.refused = outcome.refused
     result.markdown = outcome.md
@@ -145,18 +162,14 @@ async function* session(spec: Spec, settings: Settings): AsyncGenerator<Input[],
       const wrong = difference(outcome.after, await remounted(outcome.blocks))
       if (wrong) result.problems.push({ ...wrong, kind: `opens differently: ${wrong.kind}` })
     }
-    rec("finish only", t)
     for (const e of errors.splice(0)) {
       const kind = `threw: ${e.message.slice(0, 80)}`
       if (!result.problems.some((p) => p.kind === kind)) result.problems.push({ kind, before: "", after: e.stack.split("\n").slice(1, 9).map((l) => l.trim().replace(/ \(.*page\.js/, " (")).join(" ") })
     }
   }
-  for (let i = 0; i < count; i++) {
-    const own = random(spec.seed * 31 + i * 7919 + 1) // so leaving one action out leaves the others alike
-    const kind = own.weighted(settings.weights ?? WEIGHTS)
+  for (const [i, { own, kind }] of plan.entries()) {
     if (spec.skip?.includes(i)) continue
     const said: string[] = []
-    phase = kind
     clock += own.pick([50, 1000, 5000])
     const view = harness.editor.prosemirrorView!
     try {
@@ -195,10 +208,7 @@ const tick = () =>
     ticks.port2.postMessage(0)
   })
 
-const T: Record<string, [number, number]> = {}
-const rec = (k: string, t: number) => { const e = (T[k] ??= [0, 0]); e[0]++; e[1] += performance.now() - t }
 const sim = {
-  T,
   ready: false,
   /** Runs specs one after another; the driver calls next() until it gets results */
   begin(specs: Spec[], settings: Settings) {
@@ -206,20 +216,19 @@ const sim = {
     return sim.next()
   },
   async next(): Promise<Reply> {
-    const t = performance.now()
     await tick()
     await tick()
-    rec("ticks", t)
     const { value } = await run!.next()
     return value as Reply
   },
+  open: (blocks: Blocks) => harness.open(blocks),
+  toolbar: (on: boolean) => harness.toolbar(on),
   /** What is finished so far, for a driver that lost the page */
   results: () => finished,
 }
 
 let run: AsyncGenerator<Reply, Reply, void> | undefined
 let finished: Result[] = []
-let phase = ""
 
 async function* sessions(specs: Spec[], settings: Settings): AsyncGenerator<Reply, Reply, void> {
   const results: Result[] = []
@@ -231,12 +240,11 @@ async function* sessions(specs: Spec[], settings: Settings): AsyncGenerator<Repl
       yield { input: i % 2 ? [{ click: [4, 4] }] : [{ key: "Escape" }] }
       await new Promise((r) => setTimeout(r, 20))
     }
+    if (document.activeElement !== harness.editor.prosemirrorView!.dom) (document.activeElement as HTMLElement | null)?.blur()
     if (overlay()) return { results, reload: overlay()!.outerHTML.slice(0, 300) }
     const steps = session(spec, settings)
     for (;;) {
-      const t = performance.now()
       const step = await steps.next()
-      rec("step " + phase, t)
       if (step.done) {
         results.push(step.value)
         break
@@ -256,6 +264,6 @@ window.sim = sim
 // Menus that fade only cost time
 const still = document.head.appendChild(document.createElement("style"))
 still.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }"
-harness = await mount(document.getElementById("root")!)
+await mountFor(1)
 names = await (await fetch("/docs")).json()
 sim.ready = true

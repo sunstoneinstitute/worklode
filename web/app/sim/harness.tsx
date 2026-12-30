@@ -3,6 +3,7 @@ import { SuggestionMenu } from "@blocknote/core/extensions"
 import type { Node as PMNode } from "prosemirror-model"
 import { EditorState, Selection } from "prosemirror-state"
 import { useState } from "react"
+import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
 import { type Blocks, BodyEditor, type BodyEditorInstance } from "@/editor/BodyEditor"
 import { BodyToolbar } from "@/editor/BodyToolbar"
@@ -17,21 +18,30 @@ export interface Harness {
   open: (blocks: Blocks) => void
   /** The document an editor opened on these blocks starts with; throws where the app's does */
   docOf: (blocks: Blocks) => PMNode
+  /** Shows or leaves out the fixed toolbar, which draws itself again on every key */
+  toolbar: (on: boolean) => void
   /** The blocks a save sends: what BodyEditor last reported */
   current: () => Blocks
+  unmount: () => void
 }
 
-export async function mount(root: HTMLElement): Promise<Harness> {
+/** `anchors`: whether a heading can have one, as in every body but a task's */
+export async function mount(place: HTMLElement, anchors = true): Promise<Harness> {
   let current: Blocks = []
+  let showToolbar: (on: boolean) => void
+  const root = createRoot(place)
   const editor = await new Promise<BodyEditorInstance>((resolve) => {
     // The layout of EditBodyPage's own bar and field
     function Page() {
       const [mounted, setMounted] = useState<BodyEditorInstance | null>(null)
+      const [toolbar, setToolbar] = useState(true)
+      showToolbar = setToolbar
       return (
         <main className="flex flex-col gap-6 p-5">
-          <BodyToolbar editor={mounted} disabled={false} />
+          <div className="h-8">{toolbar && <BodyToolbar editor={mounted} disabled={false} />}</div>
           <BodyEditor
             blocks={NO_BLOCKS}
+            anchors={anchors}
             onEditor={(e) => {
               setMounted(e)
               if (e) resolve(e)
@@ -43,7 +53,7 @@ export async function mount(root: HTMLElement): Promise<Harness> {
         </main>
       )
     }
-    createRoot(root).render(<Page />)
+    root.render(<Page />)
   })
   while (editor.headless) await new Promise((r) => setTimeout(r, 5))
   // As BlockNoteEditor's constructor reads `initialContent`
@@ -65,7 +75,9 @@ export async function mount(root: HTMLElement): Promise<Harness> {
       view.updateState(EditorState.create({ doc, plugins: view.state.plugins, selection: Selection.atStart(doc) }))
       current = blocks
     },
+    toolbar: (on) => flushSync(() => showToolbar(on)),
     current: () => current,
+    unmount: () => root.unmount(),
   }
 }
 
