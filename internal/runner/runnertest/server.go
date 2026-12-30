@@ -1,0 +1,406 @@
+package runnertest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
+)
+
+// Server is the Worklode API of one run. It refuses what the real one refuses.
+type Server struct {
+	*Calls
+	Clock *Clock
+
+	mu       sync.Mutex
+	run      model.Run
+	ready    []Task
+	requests map[string]int64 // request id: agent
+	lastID   int64
+	tokens   int
+}
+
+// Task is one that is ready.
+type Task struct {
+	Ref, Title, Repo string
+}
+
+var _ runner.Server = (*Server)(nil)
+
+var (
+	errConflict  = errors.New("the run does not allow that")
+	errNotRunner = errors.New("another runner drives the run")
+)
+
+// minLaunch is the least money a launch is worth starting with.
+const minLaunch = 1_000_000
+
+// NewServer returns a run that has just been started.
+func NewServer(calls *Calls, clock *Clock, limits model.RunLimits, ready ...Task) *Server {
+	if limits.ExpiresAt.IsZero() {
+		limits.ExpiresAt = clock.Now().Add(8 * time.Hour)
+	}
+	return &Server{
+		Calls: calls, Clock: clock, ready: ready, requests: map[string]int64{}, lastID: 100,
+		run: model.Run{ID: 1, State: model.RunActive, Limits: limits, AuthorizedBy: "ann", CreatedAt: clock.Now()},
+	}
+}
+
+// Limits is what a test's run may do unless it says otherwise.
+func Limits() model.RunLimits {
+	return model.RunLimits{
+		Projects: []string{"p"}, MaxAgents: 2, BudgetMicros: 50_000_000, TaskMicros: 10_000_000,
+		MaxRestarts: 2, MaxRepairs: 2, MayMerge: true,
+	}
+}
+
+// Change edits the record as a person or another runner would.
+func (s *Server) Change(fn func(*model.Run)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(&s.run)
+}
+
+// Record returns the run as it is stored.
+func (s *Server) Record() model.Run {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.copyRun()
+}
+
+// Stop ends the run as a person does.
+func (s *Server) Stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.end(model.RunEndStopped, "")
+}
+
+func (s *Server) end(why model.RunEndReason, note string) {
+	if s.run.State != model.RunEnded {
+		now := s.Clock.Now()
+		s.run.State, s.run.EndedAt, s.run.EndReason, s.run.EndNote = model.RunEnded, &now, why, note
+	}
+}
+
+func (s *Server) copyRun() model.Run { return clone(s.run) }
+
+func clone[T any](v T) T {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	var out T
+	if err := json.Unmarshal(b, &out); err != nil {
+		panic(err)
+	}
+	return out
+}
+
+// call is one request: it ends a run whose time is up, and checks the epoch.
+func call[T any](s *Server, name string, epoch int64, fn func() (T, error)) (T, error) {
+	var out T
+	err := s.Do(name, func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.Clock.Now().Before(s.run.Limits.ExpiresAt) {
+			s.end(model.RunEndExpired, "")
+		}
+		if epoch >= 0 && epoch != s.run.Epoch {
+			return errNotRunner
+		}
+		got, err := fn()
+		if err != nil {
+			return err
+		}
+		out = clone(got)
+		return nil
+	})
+	if err != nil {
+		var none T
+		return none, err
+	}
+	return out, nil
+}
+
+// Run is for runner.Server.
+func (s *Server) Run(_ context.Context, id int64) (model.Run, error) {
+	return call(s, "server.Run", -1, func() (model.Run, error) { return s.run, s.known(id) })
+}
+
+func (s *Server) known(id int64) error {
+	if id != s.run.ID {
+		return fmt.Errorf("run %d: not found", id)
+	}
+	return nil
+}
+
+// RunnerBeat is for runner.Server.
+func (s *Server) RunnerBeat(_ context.Context, id int64, in model.RunnerInput) (model.Run, error) {
+	epoch := in.Epoch
+	if epoch == 0 {
+		epoch = -1
+	}
+	return call(s, "server.RunnerBeat", epoch, func() (model.Run, error) {
+		now := s.Clock.Now()
+		if in.Epoch == 0 {
+			if s.run.Runner != in.Runner && s.run.RunnerSeenAt != nil && now.Sub(*s.run.RunnerSeenAt) <= 30*time.Minute {
+				return s.run, errNotRunner
+			}
+			s.run.Runner = in.Runner
+			s.run.Epoch++
+		}
+		s.run.RunnerSeenAt = &now
+		return s.run, s.known(id)
+	})
+}
+
+func (s *Server) noStart() model.NoAttemptReason {
+	switch s.run.State {
+	case model.RunActive:
+		return ""
+	case model.RunEnded:
+		if s.run.EndReason == model.RunEndExpired {
+			return model.NoAttemptExpired
+		}
+	}
+	return model.NoAttemptNotActive
+}
+
+func (s *Server) left() int64 {
+	return s.run.Limits.BudgetMicros - s.run.SpentMicros - s.run.ReservedMicros
+}
+
+func (s *Server) token() string {
+	s.tokens++
+	return fmt.Sprintf("task-token-%d", s.tokens)
+}
+
+// NextAttempt is for runner.Server.
+func (s *Server) NextAttempt(_ context.Context, id int64, in model.NextAttemptInput) (model.NextAttemptResponse, error) {
+	return call(s, "server.NextAttempt", in.Epoch, func() (model.NextAttemptResponse, error) {
+		none := func(why model.NoAttemptReason) (model.NextAttemptResponse, error) {
+			return model.NextAttemptResponse{Reason: why}, s.known(id)
+		}
+		if agent, ok := s.requests[in.RequestID]; ok {
+			a, g := s.agent(agent)
+			if g.EndedAt != nil {
+				return model.NextAttemptResponse{Attempt: a, Agent: g}, nil
+			}
+			if why := s.noStart(); why != "" {
+				return none(why)
+			}
+			return model.NextAttemptResponse{Attempt: a, Agent: g, TaskToken: s.token()}, nil
+		}
+		busy := 0
+		for i := range s.run.Attempts {
+			if a := &s.run.Attempts[i]; a.EndedAt == nil && (a.State == model.AttemptWorking || openAgent(a) != nil) {
+				busy++
+			}
+		}
+		switch why, left := s.noStart(), s.left(); {
+		case why != "":
+			return none(why)
+		case busy >= s.run.Limits.MaxAgents:
+			return none(model.NoAttemptCapacity)
+		case left <= 0 || 2*left < s.run.Limits.TaskMicros:
+			return none(model.NoAttemptBudget)
+		case len(s.ready) == 0:
+			return none(model.NoAttemptNoneReady)
+		}
+		t := s.ready[0]
+		s.ready = s.ready[1:]
+		now := s.Clock.Now()
+		s.lastID++
+		s.run.Attempts = append(s.run.Attempts, model.RunAttempt{
+			ID: s.lastID, RunID: id, Task: t.Ref, TaskTitle: model.Markdown(t.Title), State: model.AttemptWorking,
+			Repo: t.Repo, Branch: Branch(t.Ref), StartedAt: now, UpdatedAt: now,
+		})
+		a := &s.run.Attempts[len(s.run.Attempts)-1]
+		g := s.open(a, model.AgentBuild, in.RequestID, min(s.left(), s.run.Limits.TaskMicros))
+		return model.NextAttemptResponse{Attempt: a, Agent: g, TaskToken: s.token()}, nil
+	})
+}
+
+// Branch is the branch of a task.
+func Branch(ref string) string { return ref + "-the-task" }
+
+func (s *Server) open(a *model.RunAttempt, why model.AgentPurpose, request string, reserve int64) *model.RunAgent {
+	s.lastID++
+	a.Agents = append(a.Agents, model.RunAgent{
+		ID: s.lastID, AttemptID: a.ID, Purpose: why, ReservedMicros: reserve, StartedAt: s.Clock.Now(),
+	})
+	s.run.ReservedMicros += reserve
+	s.requests[request] = s.lastID
+	return &a.Agents[len(a.Agents)-1]
+}
+
+func (s *Server) agent(id int64) (*model.RunAttempt, *model.RunAgent) {
+	for i := range s.run.Attempts {
+		a := &s.run.Attempts[i]
+		for j := range a.Agents {
+			if a.Agents[j].ID == id {
+				return a, &a.Agents[j]
+			}
+		}
+	}
+	return nil, nil
+}
+
+func openAgent(a *model.RunAttempt) *model.RunAgent {
+	for i := range a.Agents {
+		if a.Agents[i].EndedAt == nil {
+			return &a.Agents[i]
+		}
+	}
+	return nil
+}
+
+func (s *Server) attempt(id int64) (*model.RunAttempt, error) {
+	i := slices.IndexFunc(s.run.Attempts, func(a model.RunAttempt) bool { return a.ID == id })
+	if i < 0 {
+		return nil, fmt.Errorf("attempt %d: not found", id)
+	}
+	return &s.run.Attempts[i], nil
+}
+
+// StartAgent is for runner.Server.
+func (s *Server) StartAgent(_ context.Context, _, attemptID int64, in model.StartAgentInput) (model.StartAgentResponse, error) {
+	return call(s, "server.StartAgent", in.Epoch, func() (out model.StartAgentResponse, err error) {
+		a, err := s.attempt(attemptID)
+		if err != nil {
+			return out, err
+		}
+		if agent, ok := s.requests[in.RequestID]; ok {
+			_, g := s.agent(agent)
+			if g.EndedAt != nil {
+				return model.StartAgentResponse{Agent: g}, nil
+			}
+			if why := s.noStart(); why != "" {
+				return model.StartAgentResponse{Reason: why}, nil
+			}
+			return model.StartAgentResponse{Agent: g, TaskToken: s.token()}, nil
+		}
+		if why := s.noStart(); why != "" {
+			return model.StartAgentResponse{Reason: why}, nil
+		}
+		used := a.SpentMicros
+		switch {
+		case a.EndedAt != nil, a.State == model.AttemptMerged, a.LeaseLost, openAgent(a) != nil,
+			in.Purpose == model.AgentResume && a.Restarts >= s.run.Limits.MaxRestarts,
+			in.Purpose == model.AgentRepair && a.Repairs >= s.run.Limits.MaxRepairs:
+			return out, errConflict
+		}
+		open := 0
+		for i := range s.run.Attempts {
+			if openAgent(&s.run.Attempts[i]) != nil {
+				open++
+			}
+		}
+		if open >= s.run.Limits.MaxAgents {
+			return model.StartAgentResponse{Reason: model.NoAttemptCapacity}, nil
+		}
+		reserve := min(s.left(), s.run.Limits.TaskMicros-used)
+		if reserve < minLaunch {
+			return model.StartAgentResponse{Reason: model.NoAttemptBudget}, nil
+		}
+		switch in.Purpose {
+		case model.AgentResume:
+			a.Restarts++
+		case model.AgentRepair:
+			a.Repairs++
+		case model.AgentRebase:
+		default:
+			return out, fmt.Errorf("purpose %q is not allowed here", in.Purpose)
+		}
+		a.State, a.UpdatedAt = model.AttemptWorking, s.Clock.Now()
+		return model.StartAgentResponse{Agent: s.open(a, in.Purpose, in.RequestID, reserve), TaskToken: s.token()}, nil
+	})
+}
+
+// ReportAgent is for runner.Server.
+func (s *Server) ReportAgent(_ context.Context, _, agentID int64, in model.ReportAgentInput) (model.RunAgent, error) {
+	return call(s, "server.ReportAgent", in.Epoch, func() (model.RunAgent, error) {
+		a, g := s.agent(agentID)
+		if g == nil {
+			return model.RunAgent{}, fmt.Errorf("agent %d: not found", agentID)
+		}
+		if g.EndedAt != nil {
+			return *g, nil
+		}
+		if in.SpentMicros > g.ReservedMicros {
+			s.problem("agent %d spent %d of %d", agentID, in.SpentMicros, g.ReservedMicros)
+		}
+		g.SpentMicros = max(g.SpentMicros, min(in.SpentMicros, g.ReservedMicros))
+		if in.Outcome != "" {
+			now := s.Clock.Now()
+			g.Outcome, g.EndedAt = in.Outcome, &now
+			s.run.ReservedMicros -= g.ReservedMicros
+			s.run.SpentMicros += g.SpentMicros
+			a.SpentMicros += g.SpentMicros
+		}
+		return *g, nil
+	})
+}
+
+func set[T comparable](dst, v *T, changed *bool) {
+	if v != nil && *dst != *v {
+		*dst, *changed = *v, true
+	}
+}
+
+// UpdateAttempt is for runner.Server.
+func (s *Server) UpdateAttempt(_ context.Context, _, attemptID int64, in model.UpdateAttemptInput) (model.RunAttempt, error) {
+	return call(s, "server.UpdateAttempt", in.Epoch, func() (model.RunAttempt, error) {
+		p, err := s.attempt(attemptID)
+		if err != nil {
+			return model.RunAttempt{}, err
+		}
+		if parks := in.State != nil && *in.State == model.AttemptParked; parks != (in.ParkReason != nil) {
+			return *p, errors.New("a parked attempt needs a reason, and no other has one")
+		}
+		a, was, changed := *p, *p, false
+		set(&a.State, in.State, &changed)
+		set(&a.ParkReason, in.ParkReason, &changed)
+		set(&a.HeadSHA, in.HeadSHA, &changed)
+		set(&a.PRNumber, in.PRNumber, &changed)
+		set(&a.MergeSHA, in.MergeSHA, &changed)
+		set(&a.Reruns, in.Reruns, &changed)
+		if was.EndedAt != nil && changed {
+			return a, errConflict
+		}
+		set(&a.Note, in.Note, &changed)
+		set(&a.SavedAt, in.SavedAt, &changed)
+		if !changed {
+			return a, nil
+		}
+		final := a.State == model.AttemptLanded || a.State == model.AttemptParked
+		if a.State != was.State {
+			switch {
+			case was.State == model.AttemptMerged && !final,
+				a.State == model.AttemptMerging && (s.noStart() != "" || !s.run.Limits.MayMerge),
+				final && openAgent(&a) != nil:
+				return a, errConflict
+			}
+		}
+		a.UpdatedAt = s.Clock.Now()
+		if final && a.EndedAt == nil {
+			a.EndedAt = &a.UpdatedAt
+		}
+		*p = a
+		return a, nil
+	})
+}
+
+// EndRun is for runner.Server.
+func (s *Server) EndRun(_ context.Context, _ int64, in model.EndRunInput) (model.Run, error) {
+	return call(s, "server.EndRun", in.Epoch, func() (model.Run, error) {
+		s.end(in.Reason, in.Note)
+		return s.run, nil
+	})
+}
