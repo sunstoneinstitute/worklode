@@ -149,9 +149,9 @@ type Config struct {
 	PlanTokensSoft string `env:"LODE_PLAN_TOKENS_SOFT"`
 	PlanTokensHard string `env:"LODE_PLAN_TOKENS_HARD"`
 
-	// ClickHouseDSN (LODE_CLICKHOUSE_DSN) names the read-only ClickHouse that
-	// holds agent telemetry, as http[s]://user:password@host[:port][/database]
-	// (WL-REQ-1234, WL-REQ-279). Empty turns off what reads it: a task page
+	// ClickHouseDSN (LODE_CLICKHOUSE_DSN) names the ClickHouse account that
+	// reads the worklode database (deploy/clickhouse/worklode.sql), as
+	// http[s]://user:password@host[:port][/database] (WL-REQ-1234, WL-REQ-279). Empty turns off what reads it: a task page
 	// has no Activity card and no new usage is recorded. A value that does not
 	// parse fails the boot; a server that does not answer does not.
 	ClickHouseDSN string `env:"LODE_CLICKHOUSE_DSN"`

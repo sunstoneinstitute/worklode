@@ -421,10 +421,10 @@ func TestExpiredPartitionsKeepHistory(t *testing.T) {
 		task + " 2026-07-20 claude-sonnet-5 high standard: 0 0 0 0 1000 0.010000",
 	}
 	f.want(slices.Clone(history)...)
-	f.ch.Exec("ALTER TABLE otel_metrics_sum DROP PARTITION '2026-07-19'")
+	f.ch.Exec("ALTER TABLE token_points DROP PARTITION '2026-07-19'")
 	f.run()
 	f.want(slices.Clone(history)...)
-	f.ch.Exec("TRUNCATE TABLE otel_metrics_sum")
+	f.ch.Exec("TRUNCATE TABLE token_points")
 	f.run()
 	f.want(slices.Clone(history)...)
 	f.now = noon.Add(60 * 24 * time.Hour)
@@ -586,7 +586,7 @@ func TestCodexResponses(t *testing.T) {
 	}
 	task := f.lease("c1", noon, noon, time.Time{})
 	response := func(at time.Time, extra ...string) clickhousetest.Log {
-		return clickhousetest.Log{At: at, Service: "codex_cli_rs", Attrs: with(map[string]string{
+		return clickhousetest.Log{At: at, Service: "codex_cli_rs", Scope: "codex_otel", Attrs: with(map[string]string{
 			"event.name": "codex.sse_event", "event.kind": "response.completed", "conversation.id": "c1", "model": "gpt-test",
 			"input_token_count": "1000", "cached_token_count": "600", "output_token_count": "50", "reasoning_token_count": "20"}, extra)}
 	}

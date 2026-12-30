@@ -4,9 +4,9 @@
 #
 # The two patterns are read out of the workflow rather than copied, so this
 # tests what CI actually runs. The case that matters most is the last group:
-# deploy/base/migrations/ is the one thing under deploy/ that Go reads
-# (store.MigrationsDirForTests, scripts/check-migrations.sh), so a migration
-# must never skip the suite.
+# deploy/base/migrations/ (store.MigrationsDirForTests,
+# scripts/check-migrations.sh) and deploy/clickhouse/ (clickhousetest) are what
+# Go reads under deploy/, so a change to either must never skip the suite.
 set -euo pipefail
 
 WORKFLOW="$(dirname "$0")/../.github/workflows/pr-checks.yml"
@@ -58,6 +58,7 @@ check false "release action"         '.github/actions/update-homebrew-tap/action
 
 # Runs the Go jobs.
 check true  "migration only"         'deploy/base/migrations/0067_x.up.sql'
+check true  "ClickHouse schema only" 'deploy/clickhouse/worklode.sql'
 check true  "migration beside a manifest" 'deploy/base/embeddings.yaml
 deploy/base/migrations/0067_x.up.sql'
 check true  "go file"                'internal/indexer/indexer.go'

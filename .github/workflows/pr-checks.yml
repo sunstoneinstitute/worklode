@@ -120,11 +120,12 @@ jobs:
           # reusable workflow cannot take one. validate-kustomize is deliberately NOT scoped by this
           # — it is the one check such a change needs, and it keys on `run`.
           #
-          # deploy/base/migrations/ is excluded because it is the one thing
-          # under deploy/ that Go reads: store.MigrationsDirForTests loads that
-          # directory from disk, and _lint.yml's `migration numbers` step runs
-          # scripts/check-migrations.sh over it. A migration is a code change
-          # wearing a .sql extension.
+          # Two directories under deploy/ are exempt because Go reads them.
+          # store.MigrationsDirForTests loads deploy/base/migrations/ from disk,
+          # and _lint.yml's `migration numbers` step runs
+          # scripts/check-migrations.sh over it. clickhousetest builds every
+          # test's database from deploy/clickhouse/. Both are code wearing a
+          # .sql extension.
           #
           # The agent-surface paths carry the same exemption they have in the
           # docs skip below: TestAgentSurfaces reads them.
@@ -139,7 +140,7 @@ jobs:
           # scripts/ci-code-scope_test.sh can read them straight out of this
           # file and test the real thing rather than a copy that drifts.
           CODE_INERT='(^docs/|^www/|^deploy/|^\.github/|\.md$)'
-          CODE_ANYWAY='^(deploy/base/migrations/|docs/agent-surfaces\.md|plugins/|\.claude/skills/|CLAUDE\.md|internal/cmd/CLAUDE\.md|\.github/workflows/(pr-checks|_lint|_test|_webapp|_build-image)\.yml|\.github/homebrew/)'
+          CODE_ANYWAY='^(deploy/base/migrations/|deploy/clickhouse/|docs/agent-surfaces\.md|plugins/|\.claude/skills/|CLAUDE\.md|internal/cmd/CLAUDE\.md|\.github/workflows/(pr-checks|_lint|_test|_webapp|_build-image)\.yml|\.github/homebrew/)'
           if [ -n "$CHANGED" ] \
              && ! echo "$CHANGED" | grep -qvE "$CODE_INERT" \
              && ! echo "$CHANGED" | grep -qE "$CODE_ANYWAY"; then

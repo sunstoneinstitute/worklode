@@ -70,5 +70,5 @@ data:
   LODE_BLOB_ENDPOINT: ""
   LODE_BLOB_BUCKET: ""
   LODE_BLOB_REGION: ""
-  # LODE_CLICKHOUSE_DSN (read-only ClickHouse with agent telemetry, WL-REQ-1234)
+  # LODE_CLICKHOUSE_DSN (ClickHouse's worklode database, deploy/clickhouse/)
   # is not set here: it is a secret, wired per environment.

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -100,38 +99,6 @@ func TestQueryRoundTrip(t *testing.T) {
 	}
 	if gotS != hostile || gotI != 1<<60 || !gotAt.Equal(at) || !gotIn || gotNotIn {
 		t.Fatalf("got %q %d %v %v %v", gotS, gotI, gotAt, gotIn, gotNotIn)
-	}
-}
-
-// The production user has readonly=1, which rejects a request that sets any
-// setting.
-func TestQueryAsReadOnlyUser(t *testing.T) {
-	db := clickhousetest.New(t)
-	user := "ro_" + strings.TrimPrefix(db.DSN()[strings.LastIndex(db.DSN(), "/")+1:], "wl_test_")
-	db.Exec("CREATE USER " + user + " IDENTIFIED BY 'pw' SETTINGS readonly = 1")
-	t.Cleanup(func() { db.Exec("DROP USER " + user) })
-	db.Exec("GRANT SELECT ON *.* TO " + user)
-	db.InsertLogs(clickhousetest.Log{At: time.Now(), Attrs: map[string]string{"session.id": "s1"}},
-		clickhousetest.Log{At: time.Now(), Attrs: map[string]string{"session.id": "s2"}})
-
-	c, err := clickhouse.Open(strings.Replace(db.DSN(), "default:test@", user+":pw@", 1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	err = c.Query(t.Context(), `SELECT LogAttributes['session.id'] AS s FROM otel_logs ORDER BY s`, nil, func(r clickhouse.Row) error {
-		var s string
-		if err := r.Scan(&s); err != nil {
-			return err
-		}
-		got = append(got, s)
-		return nil
-	})
-	if err != nil || !slices.Equal(got, []string{"s1", "s2"}) {
-		t.Fatalf("got %v err=%v", got, err)
-	}
-	if err := c.Query(t.Context(), "INSERT INTO otel_logs (Body) SELECT 'x'", nil, func(clickhouse.Row) error { return nil }); err == nil {
-		t.Fatal("the read-only user wrote")
 	}
 }
 

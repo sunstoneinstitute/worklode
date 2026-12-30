@@ -1,7 +1,8 @@
-// Package clickhouse is a read-only client for ClickStack's ClickHouse, where
-// agent telemetry lands (WL-REQ-1234, WL-REQ-279). It speaks the HTTP
-// interface with the standard library alone, because Worklode runs a handful
-// of aggregate SELECTs and needs no driver.
+// Package clickhouse is a read-only client for the worklode database in
+// ClickStack's ClickHouse (WL-REQ-1234, WL-REQ-279), which
+// deploy/clickhouse/worklode.sql builds from the agents' telemetry. It speaks
+// the HTTP interface with the standard library alone, because Worklode runs a
+// handful of aggregate SELECTs and needs no driver.
 package clickhouse
 
 import (
@@ -47,7 +48,7 @@ type Client struct {
 // it. It does not connect. An empty dsn returns a nil client and no error.
 //
 // The form is http[s]://user:password@host[:port][/database]. The scheme
-// clickhouse:// is read as http://. The database defaults to otel, and the
+// clickhouse:// is read as http://. The database defaults to worklode, and the
 // port to 8123, or 8443 for https.
 func Open(dsn string) (*Client, error) {
 	if dsn == "" {
@@ -81,7 +82,7 @@ func Open(dsn string) (*Client, error) {
 		http:     &http.Client{Timeout: defaultTimeout},
 	}
 	if c.database == "" {
-		c.database = "otel"
+		c.database = "worklode"
 	}
 	if u.User != nil {
 		c.user = u.User.Username()

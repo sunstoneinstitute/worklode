@@ -1,10 +1,12 @@
-// Package clickhousetest gives a test its own ClickHouse database holding the
-// two telemetry tables Worklode reads, with production's columns, keys and
-// partitions.
+// Package clickhousetest gives a test production's path from an agent's record
+// to a Worklode query: its own otel database with the two tables telemetry
+// lands in, the worklode database deploy/clickhouse/worklode.sql builds from
+// them, and an account that can read the second one only.
 package clickhousetest
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	_ "embed"
 	"encoding/hex"
@@ -13,28 +15,40 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/clickhouse"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 //go:embed schema.sql
-var schema string
+var otelSchema string
+
+// worklodeSchema is deploy/clickhouse/worklode.sql.
+var worklodeSchema = sync.OnceValues(func() (string, error) {
+	b, err := os.ReadFile(filepath.Join(store.ModuleRootForTests(), "deploy", "clickhouse", "worklode.sql"))
+	return string(b), err
+})
 
 // DefaultDSN is the ClickHouse a test uses when TEST_CLICKHOUSE_DSN is unset.
 const DefaultDSN = "http://default:test@localhost:8123"
 
-// DB is one test's database.
+// DB is one test's pair of databases.
 type DB struct {
 	t      testing.TB
 	base   *url.URL
-	name   string
+	name   string // the worklode database, and the account that reads it
 	client *clickhouse.Client
 }
 
-// New creates a database that is dropped when the test ends. The test is
+// readerPassword is the test account's.
+const readerPassword = "reader"
+
+// New creates databases that are dropped when the test ends. The test is
 // skipped when no ClickHouse answers, unless TEST_CLICKHOUSE_DSN names one.
 func New(t testing.TB) *DB {
 	t.Helper()
@@ -60,13 +74,25 @@ func New(t testing.TB) *DB {
 	}
 	resp.Body.Close()
 
-	db.exec("", "CREATE DATABASE "+db.name)
-	t.Cleanup(func() { db.exec("", "DROP DATABASE "+db.name) })
-	for stmt := range strings.SplitSeq(schema, ";") {
-		if strings.TrimSpace(stmt) != "" {
-			db.exec(db.name, stmt)
-		}
+	worklode, err := worklodeSchema()
+	if err != nil {
+		t.Fatal(err)
 	}
+	db.exec("", "CREATE DATABASE "+db.otel())
+	t.Cleanup(func() {
+		db.exec("", "DROP USER IF EXISTS "+db.name)
+		db.exec("", "DROP DATABASE IF EXISTS "+db.name)
+		db.exec("", "DROP DATABASE "+db.otel())
+	})
+	db.script(otelSchema)
+	db.script(db.local(worklode))
+	for _, table := range []string{"token_points", "requests", "activity"} {
+		// Fixtures are dated in the past, where the TTL would delete them.
+		db.exec("", "SYSTEM STOP TTL MERGES "+db.name+"."+table)
+	}
+	// The account as production defines it.
+	db.exec("", "CREATE USER "+db.name+" IDENTIFIED BY '"+readerPassword+"' SETTINGS readonly = 1")
+	db.exec("", "GRANT SELECT ON "+db.name+".* TO "+db.name)
 	db.client, err = clickhouse.Open(db.DSN())
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -74,26 +100,51 @@ func New(t testing.TB) *DB {
 	return db
 }
 
-// DSN is the database's LODE_CLICKHOUSE_DSN value.
+// otel is the name of the database telemetry lands in.
+func (db *DB) otel() string { return db.name + "_otel" }
+
+// local turns production's SQL into this test's: its own database names, and
+// one server with no Keeper in place of two replicas.
+func (db *DB) local(sql string) string {
+	return strings.NewReplacer(" ON CLUSTER default", "", "ReplicatedReplacingMergeTree", "ReplacingMergeTree",
+		"worklode", db.name, " otel.otel_", " "+db.otel()+".otel_").Replace(sql)
+}
+
+// script runs statements in the otel database.
+func (db *DB) script(sql string) {
+	db.t.Helper()
+	for stmt := range strings.SplitSeq(sql, ";\n") {
+		if strings.TrimSpace(stmt) != "" {
+			db.exec(db.otel(), stmt)
+		}
+	}
+}
+
+// DSN is the LODE_CLICKHOUSE_DSN value of the account that reads the worklode
+// database.
 func (db *DB) DSN() string {
 	u := *db.base
+	u.User = url.UserPassword(db.name, readerPassword)
 	u.Path = "/" + db.name
 	return u.String()
 }
 
-// Client reads the database.
+// Client reads the worklode database.
 func (db *DB) Client() *clickhouse.Client { return db.client }
 
-// Exec runs one statement in the database.
+// Exec runs one administrator's statement in the worklode database, whose
+// tables it names bare. It reaches the telemetry tables as otel.otel_logs and
+// otel.otel_metrics_sum.
 func (db *DB) Exec(stmt string) {
 	db.t.Helper()
-	db.exec(db.name, stmt)
+	db.exec(db.name, db.local(stmt))
 }
 
 // Log is one otel_logs record.
 type Log struct {
 	At       time.Time
 	Service  string // defaults to claude-code
+	Scope    string // defaults to the one Claude Code's events carry
 	Body     string
 	Attrs    map[string]string // LogAttributes
 	Resource map[string]string // ResourceAttributes
@@ -106,6 +157,7 @@ func (db *DB) InsertLogs(logs ...Log) {
 	for i, l := range logs {
 		rows[i] = map[string]any{
 			"Timestamp": stamp(l.At), "ServiceName": service(l.Service), "Body": l.Body,
+			"ScopeName":     cmp.Or(l.Scope, "com.anthropic.claude_code.events"),
 			"LogAttributes": attrs(l.Attrs), "ResourceAttributes": attrs(l.Resource),
 		}
 	}
@@ -171,9 +223,8 @@ func (db *DB) insert(table string, rows []map[string]any) {
 			db.t.Fatalf("encode %s row: %v", table, err)
 		}
 	}
-	db.exec(db.name, buf.String())
+	db.exec(db.otel(), buf.String())
 }
-
 func (db *DB) exec(database, stmt string) {
 	db.t.Helper()
 	q := url.Values{}

@@ -230,7 +230,7 @@ The usage and activity readers (`internal/clickhouse` and its callers) are
 tested against a real ClickHouse. `_test.yml` starts one per run, the way it
 starts Oxigraph: a random free port on `127.0.0.1`, data on tmpfs, and the
 address exported as `TEST_CLICKHOUSE_DSN`. Each test creates and drops its own
-database. With `TEST_CLICKHOUSE_DSN` set, an unreachable server fails the
+databases and the account that reads them. With `TEST_CLICKHOUSE_DSN` set, an unreachable server fails the
 test. Unset, the tests try `http://default:test@localhost:8123` and skip when
 nothing answers. Raise the image tag when production's ClickHouse moves.
 

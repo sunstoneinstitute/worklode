@@ -1,7 +1,7 @@
 package api
 
-// Task activity: the Claude Code log records of one task, read from
-// ClickHouse's otel_logs on request (WL-REQ-1234). Nothing is stored here.
+// Task activity: the Claude Code events of one task, read from ClickHouse on
+// request (WL-REQ-1234). Nothing is stored here.
 
 import (
 	"cmp"
@@ -22,22 +22,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// activityEvents is the events the card shows (WL-REQ-1234) and, for each, the
-// only attributes the query reads (WL-REQ-1235). Body, prompt text, tool
-// content and user.* are never selected.
-var activityEvents = []struct {
-	name  string // event.name, which carries no claude_code. prefix
-	attrs []string
-}{
-	{"user_prompt", []string{"command_name"}},
-	{"subagent_completed", []string{"agent_type", "total_tool_uses", "duration_ms", "total_tokens"}},
-	{"skill_activated", []string{"skill.name"}},
-	{"compaction", []string{"trigger", "pre_tokens", "post_tokens"}},
-	{"tool_decision", []string{"tool_name", "source"}},
-	{"permission_mode_changed", []string{"from_mode", "to_mode"}},
-	{"api_retries_exhausted", []string{"status_code", "total_attempts"}},
-}
-
 const (
 	// activityPageSize is the most rows one read may carry: a page of the log,
 	// or one poll of a stream (WL-REQ-1237).
@@ -51,38 +35,19 @@ const (
 	activityPeekTimeout = 2 * time.Second
 )
 
-// activityQuery selects the records of a set of session windows. The inner
-// SELECT reads only allowlisted keys, chosen per event. h identifies a record
-// together with its timestamp, so grouping on both shows a record exported
-// twice once.
-var activityQuery = func() string {
-	names, keys := make([]string, len(activityEvents)), make([]string, 0, 2*len(activityEvents))
-	for i, e := range activityEvents {
-		names[i] = "'" + e.name + "'"
-		keys = append(keys, "event = '"+e.name+"', ['"+strings.Join(e.attrs, "', '")+"']")
-	}
-	return `
-SELECT toUnixTimestamp64Nano(ts), toString(h), sid, service, event, attrs
-FROM (
-  SELECT Timestamp AS ts,
-         toUnixTimestamp64Nano(Timestamp) AS ns,
-         ServiceName AS service,
-         LogAttributes['event.name'] AS event,
-         if(LogAttributes['session.id'] != '', LogAttributes['session.id'], ResourceAttributes['session.id']) AS sid,
-         toJSONString(mapSort(mapFilter((k, v) -> has(multiIf(` + strings.Join(keys, ", ") + `, emptyArrayString()), k), LogAttributes))) AS attrs,
-         cityHash64(sid, service, event, attrs, LogAttributes['event.sequence']) AS h
-    FROM otel_logs
-   WHERE Timestamp >= fromUnixTimestamp64Nano({lo:Int64})
-     AND Timestamp <= fromUnixTimestamp64Nano({hi:Int64})
-     AND event IN (` + strings.Join(names, ", ") + `)
-     AND (event != 'tool_decision' OR LogAttributes['decision'] = 'reject')
-     AND arrayExists((s, f, t) -> s = sid AND ns >= toInt64(f) AND ns < toInt64(t),
-                     {sids:Array(String)}, {froms:Array(String)}, {tos:Array(String)})
-     AND (ns, h) > ({after_ns:Int64}, toUInt64({after_id:String}))
-     AND ({before_ns:Int64} = 0 OR (ns, h) < ({before_ns:Int64}, toUInt64({before_id:String})))
-)
-GROUP BY ts, h, sid, service, event, attrs`
-}()
+// activityQuery selects the records of a set of session windows from the
+// activity table, which holds only the events and attributes the card shows
+// (WL-REQ-1235). FINAL shows a record exported twice once.
+const activityQuery = `
+SELECT toUnixTimestamp64Nano(at) AS ns, toString(id), session, service, event, toJSONString(attrs)
+  FROM activity FINAL
+ WHERE at >= fromUnixTimestamp64Nano({lo:Int64})
+   AND at <= fromUnixTimestamp64Nano({hi:Int64})
+   AND session IN {sids:Array(String)}
+   AND arrayExists((s, f, t) -> s = session AND ns >= toInt64(f) AND ns < toInt64(t),
+                   {sids:Array(String)}, {froms:Array(String)}, {tos:Array(String)})
+   AND (ns, id) > ({after_ns:Int64}, toUInt64({after_id:String}))
+   AND ({before_ns:Int64} = 0 OR (ns, id) < ({before_ns:Int64}, toUInt64({before_id:String})))`
 
 // activityCursor is a record's place in the log: its timestamp, then its
 // identity among records of that nanosecond (WL-REQ-1732). The zero cursor is
@@ -163,9 +128,9 @@ func (s *server) readActivity(ctx context.Context, windows []store.SessionWindow
 		hi = at
 	}
 
-	order := " ORDER BY ts DESC, h DESC"
+	order := " ORDER BY at DESC, id DESC"
 	if span.oldestFirst {
-		order = " ORDER BY ts, h"
+		order = " ORDER BY at, id"
 	}
 	var out []activityRecord
 	err := s.clickhouse.Reader("activity", s.clickhouseMetrics).Query(ctx,

@@ -160,7 +160,7 @@ func (s *Syncer) syncDay(ctx context.Context, d time.Time, projects map[string]s
 	if len(recs.bySession) == 0 {
 		return nil, nil
 	}
-	requests, err := readRequests(ctx, s.ClickHouse, d, slices.Sorted(maps.Keys(recs.services)))
+	requests, err := readRequests(ctx, s.ClickHouse, d)
 	if err != nil {
 		return nil, err
 	}

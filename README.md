@@ -713,20 +713,39 @@ completes.
 A task page's Activity card shows how its agent sessions went: prompts,
 finished subagents, skills, compactions, rejected tool calls, permission mode
 changes and exhausted API retries. Worklode stores none of it. It reads the
-Claude Code log records from ClickHouse's `otel_logs` on request, and takes a
-record for a task when its session id is registered on one of the task's
-leases and its time falls inside that lease. Only a few named attributes are
-read, never prompt, response or tool content.
+events from ClickHouse on request, and takes one for a task when its session
+id is registered on one of the task's leases and its time falls inside that
+lease.
 
 | Setting | Meaning |
 |---|---|
-| `LODE_CLICKHOUSE_DSN` | read-only ClickHouse user, `http[s]://user:password@host[:port][/database]`; empty omits the card |
+| `LODE_CLICKHOUSE_DSN` | ClickHouse account, `http[s]://user:password@host[:port][/database]`, database `worklode` by default; empty omits the card |
+
+#### The `worklode` database in ClickHouse
+
+Agents export everything they do to ClickHouse's `otel` database, prompts and
+user identities included. Worklode's account cannot read that.
+`deploy/clickhouse/worklode.sql` creates a `worklode` database with three small
+tables, and materialized views that copy the columns Worklode needs into them
+as records arrive:
+
+| Table | Holds |
+|---|---|
+| `token_points` | token counts: time, session id, service, repository, model, effort, speed, source |
+| `requests` | tokens and speed per request to the model |
+| `activity` | the Activity card's events, with only the attributes it shows |
+
+An administrator applies the file, then creates the account with `readonly = 1`
+and one grant, `SELECT ON worklode.*`. The file's header has the command that
+copies records from before the views existed. Rows expire after 30 days, as they
+do in `otel`.
 
 ### Token cost
 
 Token usage comes from the agents' own OpenTelemetry export, which the platform
 stores in ClickHouse. The server reads it every five minutes with
-`LODE_CLICKHOUSE_DSN`: `claude_code.token.usage` for Claude Code, and the
+`LODE_CLICKHOUSE_DSN`, from the `worklode` database described above. Its rows
+come from the `claude_code.token.usage` counter for Claude Code, and from the
 completed-response log records for Codex. Without a DSN nothing is read and no
 usage is recorded.
 
