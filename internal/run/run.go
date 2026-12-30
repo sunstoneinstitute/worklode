@@ -90,12 +90,16 @@ type Sandbox struct {
 	ProgressAt time.Time
 	// OutOfMoney is set when the meter refused a call for lack of money.
 	OutOfMoney bool
+	// Preparing is whether the launch is paid for and its container was never
+	// started: the runner still gets its workspace ready. It cannot hang.
+	Preparing bool
 }
 
 // Change is the work the runner has saved from the attempt's sandbox.
 type Change struct {
 	SHA      string // newest finished commit saved; empty when there is none
 	Unsaved  bool   // the sandbox may hold work newer than the last save
+	Lost     string // why the last agent's newest work was given up, so that SHA is only part of it; empty otherwise
 	Pushed   bool   // SHA is what the runner last pushed
 	Review   string // why the change needs a person's review (WL-REQ-1325); empty when it does not
 	Conflict bool   // SHA does not rebase onto main without help; false again for a new SHA
@@ -112,6 +116,7 @@ type PullRequest struct {
 	Queued      bool
 	Dequeued    bool // it left the merge queue without merging since it was last queued
 	Dequeues    int  // how often the merge queue has thrown it out, over all its heads
+	TakenOut    bool // somebody other than the merge queue took it out since it was last queued
 	Conflicting bool // GitHub says it does not merge cleanly
 	Behind      bool // its base is older than the default branch
 	Checks      []Check
@@ -136,7 +141,10 @@ type Check struct {
 	FromQueue bool
 	// PassedBefore is whether the same check has passed on this same commit.
 	PassedBefore bool
-	FinishedAt   time.Time
+	// RunBusy is whether other jobs of its workflow run are still under way.
+	// GitHub repeats nothing before they are done.
+	RunBusy    bool
+	FinishedAt time.Time
 }
 
 // DeployState is what is known about the deploy to dev after the merge.
@@ -210,6 +218,11 @@ type DiffFile struct {
 	Path    string
 	OldPath string // when renamed
 	Status  string // git's letter: A, M, D, R
+	// Binary is whether git shows no lines for it, so nothing here was read.
+	Binary bool
+	// Mode is the file's new git mode when the change sets or changes it to
+	// anything but a plain file: 100755, 120000 (a link), 160000 (a submodule).
+	Mode    string
 	Added   []string
 	Removed []string
 }
