@@ -24,12 +24,16 @@ import (
 // docs/agent-surfaces.md is the register of what is checked and what to do when
 // this fails, including the downstream surfaces this test cannot see.
 
-// surfaceFiles returns every agent-facing markdown file, relative to repoRoot.
+// surfaceFiles returns every agent-facing markdown file, relative to repoRoot,
+// and the prompt of an unattended run's agents.
 func surfaceFiles(t *testing.T, repoRoot string) []string {
 	t.Helper()
 
 	var files []string
-	for _, rel := range []string{"CLAUDE.md", "internal/cmd/CLAUDE.md", "docs/agent-surfaces.md"} {
+	for _, rel := range []string{
+		"CLAUDE.md", "internal/cmd/CLAUDE.md", "docs/agent-surfaces.md",
+		"internal/runner/prompt/agent.tmpl",
+	} {
 		if _, err := os.Stat(filepath.Join(repoRoot, rel)); err == nil {
 			files = append(files, rel)
 		}
