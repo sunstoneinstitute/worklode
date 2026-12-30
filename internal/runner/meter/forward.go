@@ -168,7 +168,9 @@ func (m *Meter) countCall(r *http.Request, a *account, body []byte) (*providerEr
 	defer cancel()
 	resp, err := m.send(ctx, r, "/v1/messages/count_tokens", body)
 	if err != nil {
-		a.answered(r.Context().Err() != nil)
+		if r.Context().Err() == nil { // the agent is still there, so it is not that
+			a.answered(false)
+		}
 		return nil, m.clean(err)
 	}
 	defer resp.Body.Close()

@@ -74,7 +74,7 @@ func parseRequest(body []byte) (*request, error) {
 	}
 	for _, key := range v.keys {
 		if !slices.Contains(allowedFields, key) {
-			return nil, refuse("the request field %q", key)
+			return nil, refuse("the request field %q", clip(key))
 		}
 	}
 	r := &request{body: v, model: v.get("model").str()}
@@ -147,7 +147,7 @@ func (r *request) readPriceFields() error {
 	cm := r.body.get("context_management")
 	for i, key := range cm.keys {
 		if key != "edits" {
-			return refuse("the context_management field %q", key)
+			return refuse("the context_management field %q", clip(key))
 		}
 		for _, edit := range cm.vals[i].vals {
 			// These two take text away. The third edit, compaction, makes a

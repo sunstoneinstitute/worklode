@@ -79,7 +79,7 @@ func (p *parser) value(depth int) (value, error) {
 			if v.kind == '{' {
 				key := value{kind: '"', raw: p.string()}.str()
 				if seen[key] {
-					return value{}, fmt.Errorf("%w: the key %q appears twice in one object", errJSON, key)
+					return value{}, fmt.Errorf("%w: the key %q appears twice in one object", errJSON, clip(key))
 				}
 				seen[key] = true
 				v.keys = append(v.keys, key)

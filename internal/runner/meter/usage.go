@@ -57,7 +57,7 @@ func readUsage(raw json.RawMessage) report {
 	}
 	word := func(name string, raw json.RawMessage, known ...string) string {
 		var s *string
-		if json.Unmarshal(raw, &s) != nil || s != nil && !slices.Contains(known, *s) {
+		if json.Unmarshal(raw, &s) != nil || s != nil && *s != "" && !slices.Contains(known, *s) {
 			mark("the usage field %s = %s", name, clip(string(raw)))
 			return ""
 		}
