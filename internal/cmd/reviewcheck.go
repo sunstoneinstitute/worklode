@@ -80,8 +80,8 @@ checkout. Exits non-zero when it asks for changes.`,
 
 // addReviewerFlags binds what `review check` and `review serve` share.
 func addReviewerFlags(cmd *cobra.Command, o *reviewer.Options) {
-	cmd.Flags().StringVar(&o.Model, "model", "", "the reviewer's model (default the one its benchmark used)")
-	cmd.Flags().StringVar(&o.Effort, "effort", "", "the reviewer's reasoning effort (default the one its benchmark used)")
+	cmd.Flags().StringVar(&o.Model, "model", "", "the model that reads the change (default the one its benchmark used)")
+	cmd.Flags().StringVar(&o.Effort, "effort", "", "the reasoning effort it reads with (default the one its benchmark used)")
 	cmd.Flags().DurationVar(&o.Timeout, "agent-timeout", 0, "how long one review may take (default 25m)")
 }
 
@@ -89,10 +89,10 @@ func printReport(w io.Writer, r *reviewer.Report) {
 	fmt.Fprintf(w, "%s\n\n%s\n", r.Verdict, r.Summary)
 	for _, f := range r.Findings {
 		kind := "note"
-		if f.Blocks() {
-			kind = "blocks"
+		if f.Stops {
+			kind = "must change"
 		}
-		fmt.Fprintf(w, "\n%s:%d  %s (%s, %.0f%% sure)\n%s\nFailure: %s\n", f.File, f.Line, f.Title, kind, f.Confidence*100, f.Detail, f.Failure)
+		fmt.Fprintf(w, "\n%s:%d  %s (%s, weight %.2f)\n%s\nFailure: %s\nWeighed: %s\n", f.File, f.Line, f.Title, kind, f.Weight, f.Detail, f.Failure, f.Why)
 	}
 	for _, n := range r.NeedsPerson {
 		fmt.Fprintf(w, "\nA person should decide too: %s\n", n)

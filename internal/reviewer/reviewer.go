@@ -35,6 +35,13 @@ type Finding struct {
 	// Confidence is the chance, 0 to 1, that the fault is real and comes from
 	// this change.
 	Confidence float64 `json:"confidence"`
+	// Weight is the chance, 0 to 1, that the project would later repair this
+	// fault if the change merged with it, by an agent that did not find it. It
+	// decides the verdict. Why is what settled it.
+	Weight float64 `json:"weight"`
+	Why    string  `json:"why"`
+	// Stops marks a finding that must be settled before the change may merge.
+	Stops bool `json:"stops"`
 }
 
 // Report is the outcome of one review.
@@ -76,7 +83,8 @@ type Change struct {
 // Related is a sibling pull request of a change.
 type Related struct{ Repo, Title, Diff string }
 
-// Options choose how the agent runs. The zero value is what ships.
+// Options choose how the agents run. The zero value is what ships. Model and
+// Effort are the reader's; the weigher's are fixed.
 type Options struct {
 	Model  string
 	Effort string
@@ -89,8 +97,6 @@ const (
 	defaultModel   = "sonnet"
 	defaultEffort  = "high"
 	defaultTimeout = 25 * time.Minute
-	// blockAt is the confidence from which a blocker stops the change.
-	blockAt = 0.6
 	// maxInlineDiff is the largest diff given in the prompt. The agent reads
 	// the rest from the file.
 	maxInlineDiff = 300_000
@@ -109,7 +115,8 @@ var schema string
 // ErrEmptyChange is a change with nothing to review.
 var ErrEmptyChange = errors.New("the change has no reviewable content")
 
-// Review runs the agent over c and decides the verdict.
+// Review has one agent read c and a second weigh what it found, and decides
+// the verdict.
 func Review(ctx context.Context, c Change, o Options) (*Report, error) {
 	if strings.TrimSpace(c.Diff) == "" {
 		return nil, ErrEmptyChange
@@ -134,38 +141,20 @@ func Review(ctx context.Context, c Change, o Options) (*Report, error) {
 	if err := json.Unmarshal(ans.output, &r); err != nil {
 		return nil, fmt.Errorf("decode the reviewer's answer: %w", err)
 	}
-	r.Model, r.CostUSD, r.Seconds = o.Model, ans.cost, time.Since(start).Seconds()
+	cost, err := weigh(ctx, c, r.Findings, o)
+	if err != nil {
+		return nil, err
+	}
+	r.Model, r.CostUSD, r.Seconds = o.Model+" + "+weighModel, ans.cost+cost, time.Since(start).Seconds()
 	r.Resolved = slices.DeleteFunc(r.Resolved, func(id int64) bool {
 		return !slices.ContainsFunc(c.Earlier, func(e Earlier) bool { return e.ID == id })
 	})
-	r.Verdict = verdict(r.Findings)
-	if len(r.Resolved) < len(c.Earlier) {
+	r.Verdict = "approved"
+	if len(r.Resolved) < len(c.Earlier) || slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Stops }) {
 		r.Verdict = "changes_requested"
 	}
-	slices.SortStableFunc(r.Findings, func(a, b Finding) int {
-		return cmp.Or(-cmp.Compare(b2i(blocks(a)), b2i(blocks(b))), -cmp.Compare(a.Confidence, b.Confidence))
-	})
+	slices.SortStableFunc(r.Findings, func(a, b Finding) int { return -cmp.Compare(a.Weight, b.Weight) })
 	return &r, nil
-}
-
-func b2i(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-// blocks reports whether f alone stops the change.
-func blocks(f Finding) bool { return f.Severity == "blocker" && f.Confidence >= blockAt }
-
-// Blocks reports whether f alone stops the change.
-func (f Finding) Blocks() bool { return blocks(f) }
-
-func verdict(fs []Finding) string {
-	if slices.ContainsFunc(fs, blocks) {
-		return "changes_requested"
-	}
-	return "approved"
 }
 
 // prompt is the change as the agent reads it. Everything in it was written by
