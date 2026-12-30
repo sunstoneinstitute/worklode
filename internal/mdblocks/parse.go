@@ -169,6 +169,7 @@ func parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
 func blocks(src []byte, n ast.Node) []model.EditorBlock {
 	var out []model.EditorBlock
 	inItem := n != nil && within(n, ast.KindListItem)
+	next := 0 // the number after the numbered list above
 	for ; n != nil; n = n.NextSibling() {
 		l, ok := n.(*ast.List)
 		if !ok {
@@ -177,6 +178,7 @@ func blocks(src []byte, n ast.Node) []model.EditorBlock {
 				b = dedent(src, b)
 			}
 			out = append(out, b)
+			next = 0
 			continue
 		}
 		var items []model.EditorBlock
@@ -193,6 +195,14 @@ func blocks(src []byte, n ast.Node) []model.EditorBlock {
 			r := span(src, l)
 			r.Start = lineStart(src, r.Start)
 			items = []model.EditorBlock{source(src, r)}
+		}
+		// The editor counts on from the list above, unless a block is between.
+		if l.IsOrdered() && next > 0 && l.Start != next && items[0].Type == "numberedListItem" && out[len(out)-1].Type == "numberedListItem" {
+			at := items[0].Range.Start
+			out = append(out, model.EditorBlock{Type: "paragraph", Range: model.ByteRange{Start: at, End: at}})
+		}
+		if next = 0; l.IsOrdered() {
+			next = l.Start + l.ChildCount()
 		}
 		out = append(out, items...)
 	}
@@ -283,8 +293,9 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 		b := model.EditorBlock{Type: "callout", Range: r, Children: blocks(src, n.FirstChild()), Props: props(struct {
 			Kind string `json:"kind"`
 		}{n.Name})}
-		// The first paragraph is the callout's own line, where a person types it.
-		if len(b.Children) > 0 && b.Children[0].Type == "paragraph" {
+		// The first paragraph is the callout's own line, where a person types it,
+		// unless a blank line stands for that.
+		if len(b.Children) > 0 && b.Children[0].Type == "paragraph" && !blankAfter(src[r.Start:b.Children[0].Range.Start]) {
 			b.Content, b.Children = b.Children[0].Content, b.Children[1:]
 		}
 		return b
@@ -640,6 +651,12 @@ func lineEnd(src []byte, i int) int {
 		return i + j
 	}
 	return len(src)
+}
+
+// blankAfter reports whether a blank line follows the first line of s.
+func blankAfter(s []byte) bool {
+	_, rest, _ := bytes.Cut(s, []byte("\n"))
+	return bytes.Contains(rest, []byte("\n"))
 }
 
 func isKind(n ast.Node, kind ast.NodeKind) bool { return n != nil && n.Kind() == kind }

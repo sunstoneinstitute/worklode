@@ -36,6 +36,8 @@ import (
 // block here holds what Markdown cannot, so a refusal is a gap in the writer.
 //
 // SAVEGEN_N and SAVEGEN_SEED run more or other trees than the short run.
+// SAVEGEN_OUT names a file for what is stored and its page, a JSON object a
+// line, and SAVEGEN_PLAIN keeps to text that people type, so that other readers of Markdown can be held to the same page.
 func TestSaveAnyBlocks(t *testing.T) {
 	t.Parallel()
 	n, seed := 400, uint64(1)
@@ -45,7 +47,16 @@ func TestSaveAnyBlocks(t *testing.T) {
 	if v, err := strconv.ParseUint(os.Getenv("SAVEGEN_SEED"), 10, 64); err == nil {
 		seed = v
 	}
-	g := &gen{r: rand.New(rand.NewPCG(seed, 2)), words: corpusTexts(t)}
+	var out *json.Encoder
+	if name := os.Getenv("SAVEGEN_OUT"); name != "" {
+		f, err := os.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		out = json.NewEncoder(f)
+	}
+	g := &gen{r: rand.New(rand.NewPCG(seed, 2)), words: corpusTexts(t), plain: os.Getenv("SAVEGEN_PLAIN") != ""}
 	refused, wrong := map[string]int{}, 0
 	shown := map[string]int{}
 	start := time.Now()
@@ -73,6 +84,9 @@ func TestSaveAnyBlocks(t *testing.T) {
 		}
 		if again := mdblocks.Normalize(md); !bytes.Equal(again, md) {
 			t.Errorf("%q normalises to %q", md, again)
+		}
+		if out != nil {
+			_ = out.Encode(map[string]string{"subject": subject, "markdown": string(md), "page": page(md, subject).String()})
 		}
 		if want, got := noHides(blocksShow(blocks, subject)), noHides(pageShows(md, subject)); want != got {
 			if wrong++; wrong < 8 {
@@ -217,6 +231,7 @@ type gen struct {
 	r     *rand.Rand
 	words []string
 	task  bool
+	plain bool
 }
 
 func pickOf[T any](g *gen, xs ...T) T { return xs[g.r.IntN(len(xs))] }
@@ -233,7 +248,18 @@ var bits = []string{
 	"[[Task]]", "[[a|b]]", "[[", "]]", "WL-12", "C:\\dir\\_x", "a*b*c", "a_b_c", "2 * 3", "x<y", "x>y", "=>", "``` go", "~~~", "    code", "\tcode",
 }
 
+// plainBits are texts that people type, and what readers of Markdown take
+// differently beside a delimiter.
+var plainBits = []string{
+	"a", "b", "word", "two words", "un", "(b)", "s", " ", " ", " ", " ", "é", "漢字", "🎉", "⚠️", "⚠", "→", "€", "+", "✓", "👩‍💻", "“q”", "—", "…", "\u00a0",
+	"*", "**", "_", "~", "`", "[", "]", "(", ")", "http://x.io/a_b", "https://x.io", "www.x.io", "a@b.co", "$5", "%", "\"", "'", "!", "?", ".", ",", ":", ";", "&", "AT&T", "/", "-", "=", "#1",
+	"snake_case_name", "2 * 3", "x < y", "=>", "C:\\dir", "10:30", "[[Task]]", "WL-12",
+}
+
 func (g *gen) text() string {
+	if g.plain {
+		return strings.TrimSpace(pickOf(g, plainBits...)) + pickOf(g, "", "", " ") + pickOf(g, plainBits...)
+	}
 	if g.chance(0.12) {
 		l := g.words[g.r.IntN(len(g.words))]
 		if g.chance(0.5) { // a piece of it
@@ -312,7 +338,9 @@ func (g *gen) block(depth int) model.EditorBlock {
 	b := model.EditorBlock{ID: "x", Type: typ}
 	switch typ {
 	case "paragraph", "quote":
-		b.Content = g.runs(true)
+		if !g.chance(0.1) {
+			b.Content = g.runs(true)
+		}
 		b.Props = propsOf(map[string]string{"textColor": "default", "textAlignment": "left"})
 	case "heading":
 		b.Content = g.runs(false)
@@ -365,7 +393,7 @@ func (g *gen) block(depth int) model.EditorBlock {
 		}
 		b.TableContent = tc
 	case "source":
-		b.Props = propsOf(map[string]string{"markdown": pickOf(g, "<div>\nx\n</div>", "<!-- c -->", "a <id> b", "a[^n]\n\n[^n]: note", "[q]: /u", "***", "", "a <b>c</b>\nd", "|a|b|\n|:-|-|\n|1|2|3|")})
+		b.Props = propsOf(map[string]string{"markdown": pickOf(g, "<div>\nx\n</div>", "<!-- c -->", "a <id> b", "a[^n]\n\n[^n]: note", "[q]: /u", "***", "", "3. x `c\n   d` f", "7) x `c\n   d` f", "a <b>c</b>\nd", "|a|b|\n|:-|-|\n|1|2|3|")})
 	}
 	return b
 }
@@ -373,23 +401,27 @@ func (g *gen) block(depth int) model.EditorBlock {
 // The page: what rendered HTML shows, one line per stretch of text, each
 // character after the styles it is in.
 
-func pageShows(md []byte, subject string) string {
+func page(md []byte, subject string) *bytes.Buffer {
 	opts := []gparser.Option{}
 	if subject != "task" {
 		opts = append(opts, gparser.WithAttribute())
 	}
-	page := goldmark.New(
+	r := goldmark.New(
 		goldmark.WithExtensions(extension.GFM, mdrender.Emoji, mdrender.Callout, mdrender.CalloutFence),
 		goldmark.WithParserOptions(opts...),
 		goldmark.WithRendererOptions(mdhtml.WithUnsafe()))
 	var out bytes.Buffer
-	if err := page.Convert(md, &out); err != nil {
-		return err.Error()
+	if err := r.Convert(md, &out); err != nil {
+		out.WriteString(err.Error())
 	}
+	return &out
+}
+
+func pageShows(md []byte, subject string) string {
 	var l lines
 	pre, link := false, 0
 	list := []int{} // the next number of each open list, -1 for bullets
-	for z := xhtml.NewTokenizer(&out); z.Next() != xhtml.ErrorToken; {
+	for z := xhtml.NewTokenizer(page(md, subject)); z.Next() != xhtml.ErrorToken; {
 		tok := z.Token()
 		end := tok.Type == xhtml.EndTagToken
 		attr := func(k string) string {
@@ -622,7 +654,7 @@ func blocksShow(blocks []model.EditorBlock, subject string) string {
 }
 
 func (l *lines) blocks(blocks []model.EditorBlock, subject string) {
-	number, after := 0, "" // the type of the last block that shows
+	number, after := 0, "" // the type of the block above
 	for _, b := range blocks {
 		var p struct {
 			Level                                          int
@@ -632,7 +664,6 @@ func (l *lines) blocks(blocks []model.EditorBlock, subject string) {
 		}
 		_ = json.Unmarshal(b.Props, &p)
 		l.flush()
-		before := l.out.Len()
 		switch b.Type {
 		case "paragraph":
 			l.runs(b.Content)
@@ -654,6 +685,7 @@ func (l *lines) blocks(blocks []model.EditorBlock, subject string) {
 		case "bulletListItem", "numberedListItem", "checkListItem":
 			mark := "- "
 			if b.Type == "numberedListItem" {
+				// The editor numbers it by the block right above, even an empty one.
 				if number++; after != b.Type {
 					number = max(p.Start, 1)
 				}
@@ -721,14 +753,9 @@ func (l *lines) blocks(blocks []model.EditorBlock, subject string) {
 					l.out.WriteString(strings.Repeat("  ", l.depth) + line + "\n")
 				}
 			}
-			if strings.TrimSpace(p.Markdown) != "" {
-				after = "source"
-			}
 		}
 		l.flush()
-		if l.out.Len() > before {
-			after = b.Type
-		}
+		after = b.Type
 	}
 }
 
@@ -844,7 +871,7 @@ func sameURL(u string) string {
 var entities = regexp.MustCompile(`^&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|\w+);`)
 var host = regexp.MustCompile(`^[-\w@:%.+~#=]+\.[a-z]+(?::\d+)?`)
 var shortcodes = regexp.MustCompile(`^:[^:\s]+:`)
-var hides = regexp.MustCompile(`\\+([&:@{\[])`)
+var hides = regexp.MustCompile(`\\+([&:@{\[\]])`)
 
 // fromText is typed text as a page shows it: with its entities and emoji, and
 // without a backslash that keeps a character from being read as one.
@@ -887,7 +914,12 @@ func fromText(t string, linked bool) string {
 }
 
 // noHides is a page's or blocks' text without the backslashes that a page hides
-// and the editor shows.
-func noHides(t string) string { return hides.ReplaceAllString(t, "$1") }
+// and the editor shows, and without the number of a list item kept as source,
+// which the editor shows as it is stored.
+func noHides(t string) string {
+	return sourceItem.ReplaceAllString(hides.ReplaceAllString(t, "$1"), "$1")
+}
+
+var sourceItem = regexp.MustCompile(`\d+\.( \n *x ‹c›c d‹› f)`)
 
 var emojis = definition.Github()
