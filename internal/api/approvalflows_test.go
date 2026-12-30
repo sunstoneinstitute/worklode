@@ -269,8 +269,8 @@ func TestApplyFlowStampsSnapshotAndBackfills(t *testing.T) {
 	}
 	var out model.ApplyApprovalFlowResponse
 	decodeInto(t, rr, &out)
-	if out.Materialized != 3 || out.Project.ApprovalFlowName != "story" || out.Project.ApprovalFlowRev != "1" {
-		t.Errorf("materialized=%d flow=%q rev=%q, want 3 / story / 1",
+	if out.Materialized != 3 || out.Project.ApprovalFlowName != "story" || out.Project.ApprovalFlowRev != "2" {
+		t.Errorf("materialized=%d flow=%q rev=%q, want 3 / story / 2",
 			out.Materialized, out.Project.ApprovalFlowName, out.Project.ApprovalFlowRev)
 	}
 

@@ -526,12 +526,33 @@ var routeGuards = map[string]routeGuard{
 	"DELETE /api/v1/ideas/{id}":       guardedAny(permIdeaWrite),
 	"PATCH /api/v1/ideas/{id}/intake": guardedAny(permIdeaWrite),
 	// Idea findings (WL-REQ-1800) and sources (WL-REQ-1798); the store's visibility predicate decides.
-	"GET /api/v1/ideas/{id}/litmus-tests":               guardedAny(permIdeaRead),
-	"POST /api/v1/ideas/{id}/litmus-tests":              guardedAny(permIdeaWrite),
-	"GET /api/v1/ideas/{id}/pre-research":               guardedAny(permIdeaRead),
-	"PUT /api/v1/ideas/{id}/pre-research":               guardedAny(permIdeaWrite),
-	"GET /api/v1/ideas/{id}/sources":                    guardedAny(permIdeaRead),
-	"POST /api/v1/ideas/{id}/sources":                   guardedAny(permIdeaWrite),
+	"GET /api/v1/ideas/{id}/litmus-tests":  guardedAny(permIdeaRead),
+	"POST /api/v1/ideas/{id}/litmus-tests": guardedAny(permIdeaWrite),
+	"GET /api/v1/ideas/{id}/pre-research":  guardedAny(permIdeaRead),
+	"PUT /api/v1/ideas/{id}/pre-research":  guardedAny(permIdeaWrite),
+	"GET /api/v1/ideas/{id}/sources":       guardedAny(permIdeaRead),
+	"POST /api/v1/ideas/{id}/sources":      guardedAny(permIdeaWrite),
+	// From a shared idea to a project (WL-REQ-1609). guarded, not guardedAny:
+	// a task-scoped token decides nothing here. Who may take each act is the
+	// store's.
+	"GET /api/v1/intake":                 guarded(permIdeaRead),
+	"GET /api/v1/intake/{id}":            guarded(permIdeaRead),
+	"POST /api/v1/intake/{id}/selection": guarded(permIdeaWrite),
+	"POST /api/v1/intake/{id}/gate1":     guarded(permIdeaWrite),
+	"POST /api/v1/intake/{id}/gate2":     guarded(permIdeaWrite),
+	"PUT /api/v1/intake/{id}/proposal":   guarded(permIdeaWrite),
+	"POST /api/v1/intake/{id}/close":     guarded(permIdeaWrite),
+	// Versions put up for sign-off, and the gate CI and the CMS read
+	// (WL-REQ-1608).
+	"GET /api/v1/deliverables/{id}/versions":     guarded(permDeliverableRead),
+	"POST /api/v1/deliverables/{id}/versions":    guarded(permDeliverableWrite),
+	"GET /api/v1/deliverables/{id}/publish-gate": guarded(permDeliverableRead),
+	"POST /api/v1/approvals/{id}/note":           guarded(permApprovalNote),
+	// The stage and the two acts of its lead (WL-REQ-1602); the store checks
+	// who the lead is.
+	"GET /api/v1/projects/{id}/stage":                   guarded(permProjectRead),
+	"POST /api/v1/projects/{id}/stage":                  guarded(permProjectWrite),
+	"POST /api/v1/projects/{id}/close":                  guarded(permProjectWrite),
 	"POST /api/v1/projects/{id}/participants":           guarded(permCrewWrite),
 	"DELETE /api/v1/projects/{id}/participants/{actor}": guarded(permCrewWrite),
 	// Lead handoff (WL-REQ-1605): request and cancel only. Accept and

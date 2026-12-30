@@ -116,6 +116,9 @@ export interface paths {
             parameters: {
                 query?: {
                     state?: string;
+                    project?: string;
+                    entity_kind?: string;
+                    entity_id?: string;
                 };
                 header?: never;
                 path?: never;
@@ -215,6 +218,57 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": components["schemas"]["DecideApprovalInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Approval"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approvals/{id}/note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say what an upstream change means for this deliverable */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ApprovalNoteInput"];
                 };
             };
             responses: {
@@ -610,6 +664,55 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/deliverables/{id}/publish-gate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ask whether a version may be published */
+        get: {
+            parameters: {
+                query?: {
+                    version?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublishGate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deliverables/{id}/report": {
         parameters: {
             query?: never;
@@ -642,6 +745,88 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Deliverable"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deliverables/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a deliverable's versions, newest first */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliverableVersionListResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Submit a new version for sign-off */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SubmitVersionInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliverableVersion"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -3351,6 +3536,349 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List shared ideas with their place in the pipeline */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeListResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intake/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one idea's dossier by its intake task */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intake/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close an idea that Editorial Evaluation sent back */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["CloseIntakeInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intake/{id}/gate1": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Gate 1: accept and authorize pre-research, or not yet */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["Gate1Input"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intake/{id}/gate2": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Gate 2: accept, narrow, park or stop */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["Gate2Input"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intake/{id}/proposal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the proposed project while the sign-offs are open */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["LaunchProposal"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intake/{id}/selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Selection on an adopted idea */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jump": {
         parameters: {
             query?: never;
@@ -4073,6 +4601,57 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ApplyApprovalFlowResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close the project and its Crew (the project lead only) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["CloseProjectInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectStage"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -5086,6 +5665,88 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read where an investigation stands and what its lead may do next */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectStage"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Enter a stage (the project lead only) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["EnterStageInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectStage"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/projects/{id}/summary": {
@@ -9934,6 +10595,9 @@ export interface components {
         ApprovalListResponse: {
             approvals?: components["schemas"]["AwaitingApproval"][] | null;
         };
+        ApprovalNoteInput: {
+            note?: string;
+        };
         ArrangeRuleInput: {
             after?: string;
             rule?: string;
@@ -10126,6 +10790,12 @@ export interface components {
             lease?: components["schemas"]["Lease"];
             stale_plan?: string;
         };
+        CloseIntakeInput: {
+            reason?: string;
+        };
+        CloseProjectInput: {
+            notes?: string;
+        };
         CockpitDecision: {
             accountable?: string;
             actions?: components["schemas"]["DecisionAction"][] | null;
@@ -10154,6 +10824,7 @@ export interface components {
             ranking_focus?: string[] | null;
             repositories?: components["schemas"]["Repository"][] | null;
             secondary_concerns?: components["schemas"]["SecondaryConcern"][] | null;
+            stage?: components["schemas"]["StageView"];
             work?: components["schemas"]["CockpitWork"];
         };
         CockpitWork: {
@@ -10339,6 +11010,7 @@ export interface components {
         };
         DecideApprovalInput: {
             note?: string;
+            revision?: string;
             verdict?: string;
         };
         Decision: {
@@ -10410,9 +11082,11 @@ export interface components {
             reported_at?: null | string;
             reported_provenance?: string;
             reported_state?: string;
+            reported_version?: string;
             /** Format: date-time */
             updated_at?: string;
             url?: string;
+            version?: string;
         };
         DeliverableDetail: {
             artifact?: string;
@@ -10432,12 +11106,29 @@ export interface components {
             reported_at?: null | string;
             reported_provenance?: string;
             reported_state?: string;
+            reported_version?: string;
             /** Format: date-time */
             updated_at?: string;
             url?: string;
+            version?: string;
         };
         DeliverableListResponse: {
             deliverables?: components["schemas"]["Deliverable"][] | null;
+        };
+        DeliverableVersion: {
+            built_on?: components["schemas"]["VersionRef"][] | null;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            deliverable?: string;
+            n?: number;
+            note?: string;
+            ref?: string;
+            revision?: string;
+            url?: string;
+        };
+        DeliverableVersionListResponse: {
+            versions?: components["schemas"]["DeliverableVersion"][] | null;
         };
         DeployWarning: {
             environment?: string;
@@ -10706,6 +11397,13 @@ export interface components {
             title?: string;
             version?: number;
         };
+        DossierFact: {
+            actor?: string;
+            /** Format: date-time */
+            at?: string;
+            revision?: string;
+            type?: string;
+        };
         Drift: {
             acknowledged?: components["schemas"]["Deviation"][];
             stale_intent?: components["schemas"]["DriftEdge"][] | null;
@@ -10769,6 +11467,10 @@ export interface components {
             output_tokens?: null | number;
             session_id?: string;
             usage?: components["schemas"]["SessionUsageBucket"][] | null;
+        };
+        EnterStageInput: {
+            notes?: string;
+            stage?: string;
         };
         EntityEdge: {
             /** Format: date-time */
@@ -10905,6 +11607,15 @@ export interface components {
             doc?: string;
             reason?: string;
         };
+        Gate1Input: {
+            notes?: string;
+            value?: string;
+        };
+        Gate2Input: {
+            notes?: string;
+            picked?: string;
+            proposal?: components["schemas"]["LaunchProposal"];
+        };
         GovernInput: {
             pin?: boolean;
             rule?: string;
@@ -10960,6 +11671,7 @@ export interface components {
             id?: string;
             intake?: components["schemas"]["IdeaIntake"];
             litmus_test_id?: string;
+            proposal?: components["schemas"]["LaunchProposal"];
             shared?: string;
             status?: string;
             story_type?: string;
@@ -11017,6 +11729,23 @@ export interface components {
         InstructionsResponse: {
             instructions?: components["schemas"]["Instruction"][] | null;
         };
+        IntakeCandidate: {
+            approvals?: components["schemas"]["Approval"][] | null;
+            facts?: components["schemas"]["DossierFact"][] | null;
+            gate1?: components["schemas"]["Decision"];
+            gate2?: components["schemas"]["Decision"];
+            gates?: components["schemas"]["Decision"][] | null;
+            idea?: components["schemas"]["Idea"];
+            phase?: string;
+            promoted_to?: string;
+            revision?: string;
+            round?: number;
+            step?: string;
+            task?: components["schemas"]["Task"];
+        };
+        IntakeListResponse: {
+            candidates?: components["schemas"]["IntakeCandidate"][] | null;
+        };
         JumpEntry: {
             fill?: string;
             ref?: string;
@@ -11028,6 +11757,14 @@ export interface components {
         };
         LadderEventResult: {
             recorded?: boolean;
+        };
+        LaunchProposal: {
+            crew?: components["schemas"]["ProposedMember"][];
+            key?: string;
+            lead?: string;
+            name?: string;
+            publication_due?: string;
+            review_due?: string;
         };
         LeadHandoff: {
             editor_authorized_by?: string;
@@ -11095,6 +11832,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: string;
+            due_on?: string;
             id?: string;
             position?: number;
             progress?: components["schemas"]["MilestoneProgress"];
@@ -11114,6 +11852,7 @@ export interface components {
             created_at?: string;
             created_by?: string;
             deliverables?: components["schemas"]["Deliverable"][] | null;
+            due_on?: string;
             field_access?: components["schemas"]["FieldAccess"];
             id?: string;
             inline_refs_in?: components["schemas"]["InlineRef"][] | null;
@@ -11379,6 +12118,25 @@ export interface components {
         ProjectSettingsInput: {
             [key: string]: unknown;
         };
+        ProjectStage: {
+            carryover?: string[] | null;
+            close_blocked?: string;
+            /** Format: date-time */
+            closed_at?: null | string;
+            closed_by?: string;
+            deliverables?: components["schemas"]["PublishGate"][] | null;
+            history?: components["schemas"]["StageDecision"][] | null;
+            lead?: string;
+            needs_reason?: boolean;
+            next?: string;
+            next_blocked?: string;
+            project?: string;
+            published?: boolean;
+            recommend_closure?: boolean;
+            seeded_by?: string;
+            stage?: string;
+            unfinished?: string[] | null;
+        };
         ProjectSummary: {
             awaiting_review?: components["schemas"]["SummaryItem"][] | null;
             past_due?: components["schemas"]["SummaryItem"][] | null;
@@ -11397,6 +12155,20 @@ export interface components {
         };
         ProjectionFailureListResponse: {
             failures?: components["schemas"]["ProjectionFailure"][] | null;
+        };
+        ProposedMember: {
+            actor?: string;
+            role?: string;
+        };
+        PublishGate: {
+            allowed?: boolean;
+            deliverable?: string;
+            impact?: components["schemas"]["Approval"][] | null;
+            name?: string;
+            published?: boolean;
+            reasons?: string[] | null;
+            sign_offs?: components["schemas"]["Approval"][] | null;
+            version?: string;
         };
         PutPreResearchInput: {
             date?: string;
@@ -11572,6 +12344,7 @@ export interface components {
         ReportDeliverableInput: {
             note?: string;
             state?: string;
+            version?: string;
         };
         Repository: {
             done_state?: string;
@@ -11977,6 +12750,23 @@ export interface components {
             status?: string;
             title?: string;
         };
+        StageDecision: {
+            /** Format: date-time */
+            decided_at?: string;
+            reason?: string;
+            stage?: string;
+        };
+        StageView: {
+            carryover?: string[] | null;
+            history?: components["schemas"]["StageDecision"][] | null;
+            recommend_closure?: boolean;
+            stage?: string;
+        };
+        SubmitVersionInput: {
+            note?: string;
+            ref?: string;
+            url?: string;
+        };
         SummaryItem: {
             due?: string;
             id?: string;
@@ -12259,6 +13049,11 @@ export interface components {
             if_body_sha256?: string;
             if_version?: number;
             lock_session?: string;
+        };
+        VersionRef: {
+            deliverable?: string;
+            name?: string;
+            revision?: string;
         };
         WebhookAck: {
             status?: string;

@@ -44,6 +44,10 @@ type Deliverable struct {
 	// (WL-REQ-118), "" when nothing has reported. A reader that shows the state
 	// without this is letting a claim pass for a verified fact.
 	ReportedProvenance string `json:"reported_provenance"`
+	// Version is the newest version submitted for sign-off ("v3"), "" when
+	// none was. ReportedVersion is the version the newest report names.
+	Version         string `json:"version"`
+	ReportedVersion string `json:"reported_version"`
 }
 
 // DeliverableListResponse is the response body of GET
@@ -74,6 +78,8 @@ type ReportDeliverableInput struct {
 	State string `json:"state"`
 	// Note is what the reporter wants on the record, "" for none.
 	Note string `json:"note"`
+	// Version is the version that is live, omitted for the newest.
+	Version string `json:"version,omitempty"`
 }
 
 // EditDeliverableInput is the request body for PATCH /api/v1/deliverables/{id}.

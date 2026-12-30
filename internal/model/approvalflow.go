@@ -11,14 +11,35 @@ type ApprovalFlow struct {
 	// SelfReview names the entity kinds whose author may decide their own
 	// approval (WL-REQ-124).
 	SelfReview []string `json:"self_review,omitempty"`
+	// Milestones is what a project promoted under this flow starts with
+	// (WL-REQ-1603), in order.
+	Milestones []FlowMilestone `json:"milestones,omitempty"`
+}
+
+// FlowMilestone is one milestone a promoted project starts with.
+type FlowMilestone struct {
+	Title        string            `json:"title"`
+	Deliverables []FlowDeliverable `json:"deliverables"`
+}
+
+// FlowDeliverable is one deliverable a promoted project starts with.
+type FlowDeliverable struct {
+	Name string `json:"name"`
+	// Stage is the first stage in which a version may be submitted.
+	Stage string `json:"stage"`
+	// BuiltOn names the deliverables this one builds on. Each needs a
+	// version first, and a new version of one asks whether this one's
+	// approvals still hold.
+	BuiltOn []string `json:"built_on,omitempty"`
 }
 
 // ApprovalRequirement is one review lane a flow demands.
 type ApprovalRequirement struct {
-	Lane       string `json:"lane"`             // unique within the flow
-	EntityKind string `json:"entity_kind"`      // doc | deliverable | task
-	Target     string `json:"target,omitempty"` // exact entity name, case-insensitive; empty = every entity of the kind
-	Role       string `json:"role"`             // Keycloak group that may decide
+	Lane       string `json:"lane"`               // unique within the flow
+	EntityKind string `json:"entity_kind"`        // doc | deliverable | task
+	Target     string `json:"target,omitempty"`   // exact entity name, case-insensitive; empty = every entity of the kind
+	Role       string `json:"role"`               // Keycloak group that may decide
+	Revision   string `json:"revision,omitempty"` // "commit" when a version must be a full commit hash
 }
 
 // ApprovalFlowSnapshot is what projects.approval_flow stores: the flow the

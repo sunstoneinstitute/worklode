@@ -98,6 +98,11 @@ var ApprovalStates = []string{"awaiting", "changes_requested", "approved", "reje
 type ApprovalListParams struct {
 	// State is one of ApprovalStates; omitted for awaiting.
 	State string `query:"state,omitempty"`
+	// Project, EntityKind and EntityID narrow the list to one project or one
+	// entity.
+	Project    string `query:"project,omitempty"`
+	EntityKind string `query:"entity_kind,omitempty"`
+	EntityID   string `query:"entity_id,omitempty"`
 }
 
 // ApprovalListResponse is the response body of GET /api/v1/approvals.
@@ -136,9 +141,22 @@ type SetDocReviewersInput struct {
 }
 
 // DecideApprovalInput is the body of POST /api/v1/approvals/{id}/decide
-// (WL-REQ-1608). Verdict is approve, request_changes or reject. Note is
-// optional and is recorded on the decision's event.
+// (WL-REQ-1608). Verdict is approve, request_changes or reject. Note says
+// why; it is required for any verdict but approve on an editorial or
+// deliverable sign-off.
 type DecideApprovalInput struct {
 	Verdict string `json:"verdict"`
 	Note    string `json:"note,omitempty"`
+	// Revision is the exact version the approver saw: the row's
+	// subject_revision as they read it. Required on an editorial or
+	// deliverable sign-off, and refused with 409 when the entity has moved
+	// on since.
+	Revision string `json:"revision,omitempty"`
+}
+
+// DecideApprovalResponse is the decided row. PromotedTo is the project the
+// decision created, "" when it created none.
+type DecideApprovalResponse struct {
+	Approval
+	PromotedTo string `json:"promoted_to,omitempty"`
 }

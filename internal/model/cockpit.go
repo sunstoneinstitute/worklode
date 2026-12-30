@@ -120,6 +120,7 @@ type CockpitProjection struct {
 	CanonicalURL      string             `json:"canonical_url"`
 	Project           CockpitProject     `json:"project"`
 	Mode              CockpitMode        `json:"mode"`
+	Stage             *StageView         `json:"stage"` // null for a project that did not come from an idea
 	PinnedFocus       *Focus             `json:"pinned_focus"`
 	RankingFocus      []string           `json:"ranking_focus"`
 	NextDecision      *CockpitDecision   `json:"next_decision"`
