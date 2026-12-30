@@ -1,7 +1,7 @@
 import { type FormEvent, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { asSentence } from "./words"
+import { asSentence } from "@/lib/sentence"
 
 /**
  * A few words that go with an act: why changes are needed, what a change

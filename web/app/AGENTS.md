@@ -202,7 +202,9 @@ writing markup of your own:
   acts on them.
 - `two-step-button.tsx`: `TwoStepButton`, for every write that is not a form
   (WL-REQ-1337). It asks in place, shows the server's refusal beside the button,
-  and draws a write the viewer may not make disabled with its reason.
+  and draws a write the viewer may not make disabled with its reason: hover
+  text for a mouse, a line under it for touch and the keyboard. Where the page
+  already prints that reason, pass its element's id as `reasonId`.
 
 A page that shows a body reads it with `?as=blocks&reading=true` and gives the
 blocks to `src/editor/BodyView.tsx`. The server then links every reference and

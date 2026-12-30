@@ -38,8 +38,12 @@ describe("/reviews", () => {
     await renderApp("/reviews")
     const [report, dataset] = await rows("Assigned to someone else")
     expect(report).toHaveTextContent("Waiting for anyone in editors")
-    expect(report).toHaveTextContent("Deciding this approval needs a role you do not hold.")
-    for (const button of within(report).getAllByRole("button")) expect(button).toBeDisabled()
+    // Once, for all of its buttons
+    expect(within(report).getAllByText("Deciding this approval needs a role you do not hold.")).toHaveLength(1)
+    for (const button of within(report).getAllByRole("button")) {
+      expect(button).toHaveAttribute("aria-disabled", "true")
+      expect(button).toHaveAccessibleDescription("Deciding this approval needs a role you do not hold.")
+    }
     // Nothing to decide on yet, so there are no buttons at all
     expect(dataset).toHaveTextContent("No version has been chosen for review yet.")
     expect(within(dataset).queryByRole("button")).toBeNull()

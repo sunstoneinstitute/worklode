@@ -94,7 +94,7 @@ describe("Morning Brief (WL-REQ-1768)", () => {
     await waitFor(() => expect(screen.queryByText("3 routine updates")).not.toBeInTheDocument())
     expect(screen.queryByText(/^Task done/)).not.toBeInTheDocument()
     expect(screen.getByText(/^Assigned to you: WL-102/)).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Reviewed through now (Nothing has happened since your last review)" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Reviewed through now", description: "Nothing has happened since your last review." })).toHaveAttribute("aria-disabled", "true")
     server.events.removeAllListeners()
   })
 

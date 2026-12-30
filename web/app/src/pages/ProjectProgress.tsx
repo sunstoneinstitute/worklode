@@ -210,7 +210,7 @@ function SectionBar({ bar }: { bar: ProgressSlice[] }) {
 
 /** The draft rally with Confirm and Discard, at the bottom of the window in a space that is always there (WL-REQ-1337) */
 function RallyFooter({ draft, acts }: { draft?: RallyBand; acts: ReturnType<typeof useProgressActs> }) {
-  const reserved = "h-28 sm:h-14"
+  const reserved = "min-h-28 sm:min-h-14"
   if (!draft) return <div aria-hidden="true" className={reserved} />
   const offers: Record<string, { label: string; confirm: string; send: () => Promise<unknown> }> = {
     confirm: { label: "Confirm Rally", confirm: "Publish this rally", send: acts.confirm },

@@ -1,7 +1,7 @@
 import { useId } from "react"
 import { useParams } from "@tanstack/react-router"
 import { type Decision, useProjectDecisions } from "@/api/decisions"
-import { asSentence } from "@/components/approval/words"
+import { asSentence } from "@/lib/sentence"
 import { DecisionRow } from "@/components/decision/DecisionRow"
 import { AppLink, RefLink } from "@/components/view/app-link"
 import { KeepFocus } from "@/components/view/keep-focus"
