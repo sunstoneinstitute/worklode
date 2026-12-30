@@ -12,16 +12,22 @@ import { createAppRouter } from "@/router"
 import spaRoutes from "@/routes.json"
 import { connect } from "./bridge.js"
 import { cockpit } from "./cockpit.js"
+import { ask, el, leave } from "./dialog.js"
 import { guide } from "./guide.js"
 import "./page.css"
 
 const { personas, version, worker: starting, failed } = window.TRYPAGE // loader.js
 const $ = (id) => document.getElementById(id)
 
-/** Storage that a sandboxed page may not have; the app keeps drafts in it. */
+/**
+ * Storage that a sandboxed page may not have; the app keeps drafts in it.
+ * Answers whether it is the browser's own, which outlives a reload.
+ */
 function ensureStorage(name) {
   try {
-    window[name].getItem("x")
+    window[name].setItem("trypage.probe", "")
+    window[name].removeItem("trypage.probe")
+    return true
   } catch {
     const store = {}
     const method = (value) => ({ value, enumerable: false })
@@ -32,6 +38,7 @@ function ensureStorage(name) {
       clear: method(() => Object.keys(store).forEach((key) => delete store[key])),
     })
     Object.defineProperty(window, name, { value: store, configurable: true })
+    return false
   }
 }
 
@@ -41,7 +48,7 @@ const ORIGIN = location.origin
 const onApp = new RegExp(`^(?:${spaRoutes.map((r) => r.replace(/\$\w+/g, "[^/]+")).join("|")})/?$`)
 
 async function main() {
-  ensureStorage("localStorage")
+  const keeps = ensureStorage("localStorage")
   ensureStorage("sessionStorage")
   const worker = await starting
   const newPort = () => {
@@ -111,24 +118,18 @@ async function main() {
     show(false)
     history.push(`/${$("bar-path").value.replace(/^\/+/, "")}`)
   }
-  $("bar-reset").onclick = () => location.reload()
-
-  // The app follows its own links; the rest are plain ones that a browser
-  // would load as a new document
-  document.addEventListener("click", (event) => {
-    const link = event.target.closest?.("a[href]")
-    if (!link || event.defaultPrevented || event.button) return
-    const href = link.getAttribute("href")
-    if (href.startsWith("#") || bridge.serverPath(href) === null) return
-    event.preventDefault()
-    history.push(href)
-  })
+  bridge.followLinks({ inside: (path) => history.push(path), outside: leave })
 
   // The guide opens first, and again from the bar
   function show(open) {
+    if (open !== $("guide").hidden) return
+    const inBar = $("bar").contains(document.activeElement)
     $("guide").hidden = !open
+    // It covers the app, which no key may then reach
+    for (const id of ["root", "cockpit"]) $(id).inert = open
     $("bar-guide").setAttribute("aria-expanded", String(open))
     if (open) $("guide").focus({ preventScroll: true })
+    else if (!inBar) $("bar-guide").focus()
   }
   async function start({ as, to, idea }) {
     show(false)
@@ -141,14 +142,31 @@ async function main() {
     }
     history.push(to)
   }
-  guide($("guide"), {
+  const sheet = guide($("guide"), {
     personas,
     version,
+    keeps,
     start: (what) => void start(what).catch((err) => failed(String(err))),
     close: () => show(false),
   })
   $("bar-guide").onclick = () => show($("guide").hidden)
-  document.addEventListener("keydown", (event) => event.key === "Escape" && !$("guide").hidden && show(false))
+  document.addEventListener("keydown", (event) => event.key === "Escape" && !event.target.closest?.("dialog") && show(false))
+
+  function startOver() {
+    if (!sheet.wouldLose()) return location.reload()
+    ask("Start over without your answers?", [el("p", { textContent: "They are lost when the page starts over. Copy them first." })], [
+      {
+        say: "Back to my answers",
+        act() {
+          $("load").hidden = true // after a failure it covers the page
+          show(true)
+          sheet.toCopy()
+        },
+      },
+      { say: "Start over", act: () => location.reload() },
+    ])
+  }
+  $("bar-reset").onclick = $("load-again").onclick = startOver
 
   mount()
   show(true)

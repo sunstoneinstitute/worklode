@@ -222,6 +222,53 @@ body {
   margin-top: 1.5rem;
   font-size: 0.875rem;
 }
+.ask {
+  width: min(30rem, calc(100vw - 2rem));
+  margin: auto;
+  padding: 1.5rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--color-background, #fff);
+  color: var(--color-foreground, #071426);
+  font: 16px/1.5 "DM Sans Variable", system-ui, sans-serif;
+}
+.ask::backdrop {
+  background: #0b1f4bb3;
+}
+.ask h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.ask input {
+  width: 100%;
+  height: 2.75rem;
+  margin-top: 0.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: 0.5rem;
+  background: var(--color-surface, #fff);
+  font-size: 16px;
+}
+.ask .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+.ask button {
+  min-height: 2.75rem;
+  padding: 0.5rem 1.25rem;
+  border: 1px solid var(--color-primary, #2050cd);
+  border-radius: 0.75rem;
+  background: var(--color-surface, #fff);
+  cursor: pointer;
+}
+.ask :is(button, input):focus-visible {
+  outline: 3px solid #4cb8f0;
+  outline-offset: 2px;
+}
 @media (max-width: 900px) {
   #guide .stages > li {
     grid-template-columns: minmax(0, 1fr);

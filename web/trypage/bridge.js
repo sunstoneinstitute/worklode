@@ -31,6 +31,7 @@ export function connect(arriving, at) {
   /** The server path a URL means, or null when it is not this server's. */
   function serverPath(url) {
     const u = new URL(url, at.origin + at.path())
+    if (!/^https?:$/.test(u.protocol)) return null
     return u.origin === at.origin || u.origin === location.origin ? u.pathname + u.search : null
   }
 
@@ -248,9 +249,51 @@ export function connect(arriving, at) {
     })
   }
 
+  /**
+   * Follows every link of this window, so that none loads another document
+   * in its place and loses what was done here: inside(path) opens a path of
+   * this server, outside(url) anything else.
+   */
+  function followLinks({ inside, outside }) {
+    const follow = (url) => {
+      const path = serverPath(url)
+      if (path === null) outside(new URL(url, at.origin + at.path()).href)
+      else inside(path + new URL(url, at.origin).hash)
+    }
+    const linkOf = (event) => {
+      const link = event.target.closest?.("a, area")
+      const href = link?.getAttribute("href") ?? link?.getAttribute("xlink:href") // a diagram's links
+      if (!href || href.startsWith("#") || link.isContentEditable || !URL.canParse(href, at.origin + at.path())) return null
+      return href
+    }
+    // A link elsewhere is caught before anything can stop its click
+    addEventListener(
+      "click",
+      (event) => {
+        const href = linkOf(event)
+        if (!href || serverPath(href) !== null) return
+        event.preventDefault()
+        follow(href)
+      },
+      true,
+    )
+    // The app follows its own links; the rest come here
+    addEventListener("click", (event) => {
+      const href = event.defaultPrevented ? null : linkOf(event)
+      if (!href) return
+      event.preventDefault()
+      follow(href)
+    })
+    globalThis.open = (url) => {
+      if (url) follow(url)
+      return null
+    }
+  }
+
   return {
     fetch: pageFetch,
     serverPath,
+    followLinks,
     login: (username) =>
       new Promise((resolve, reject) =>
         send({ type: "login", username }, ({ why }) => (why ? reject(new Error(why)) : resolve())),

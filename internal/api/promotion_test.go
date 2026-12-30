@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -224,8 +223,8 @@ func TestRefusedPromotionLeavesNothing(t *testing.T) {
 	}
 }
 
-// TestSignOffFromTheReviewsPage decides through the cockpit's form, which
-// binds the decision to the version the page showed and promotes too.
+// TestSignOffFromTheReviewsPage decides from signed-in browsers, as the web
+// app does: bound to the version the page showed, and promoting too.
 func TestSignOffFromTheReviewsPage(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
@@ -245,32 +244,27 @@ func TestSignOffFromTheReviewsPage(t *testing.T) {
 	it.atGate2(it.ok(i.Task, "sam", "POST", "/api/v1/tasks/"+i.Task+"/assign", nil))
 	c := it.ok(i.Task, "sam", "POST", "/api/v1/intake/"+i.Task+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")})
 
-	form := func(who, group, lane string, fields url.Values) *httptest.ResponseRecorder {
+	decide := func(who, group, lane string, in model.DecideApprovalInput) *httptest.ResponseRecorder {
 		session := sessionFor(t, h, iss, map[string]any{"preferred_username": who, "name": who, "groups": []string{"user", group}})
-		req := httptest.NewRequest("POST", fmt.Sprintf("/approvals/%d/decide", it.signOff(c, lane).ID), strings.NewReader(fields.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
-		rr := httptest.NewRecorder()
-		h.ServeHTTP(rr, req)
-		return rr
+		return sessionAPI(t, h, session, "POST", decidePath(it.signOff(c, lane).ID), in)
 	}
-	for want, fields := range map[int]url.Values{
-		http.StatusConflict:            {"decision": {"approve"}, "revision": {"ev1"}},
-		http.StatusUnprocessableEntity: {"decision": {"reject"}, "revision": {c.Revision}},
+	for want, in := range map[int]model.DecideApprovalInput{
+		http.StatusConflict:            {Verdict: "approve", Revision: "ev1"},
+		http.StatusUnprocessableEntity: {Verdict: "reject", Revision: c.Revision},
 	} {
-		if rr := form("edda", "editors", "editor", fields); rr.Code != want {
-			t.Errorf("form %v = %d %s, want %d", fields, rr.Code, rr.Body, want)
+		if rr := decide("edda", "editors", "editor", in); rr.Code != want {
+			t.Errorf("%+v = %d %s, want %d", in, rr.Code, rr.Body, want)
 		}
 	}
-	approve := url.Values{"decision": {"approve"}, "revision": {c.Revision}}
-	if rr := form("edda", "editors", "editor", approve); rr.Code != http.StatusSeeOther {
+	approve := model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}
+	if rr := decide("edda", "editors", "editor", approve); rr.Code != http.StatusOK {
 		t.Fatalf("editor = %d %s", rr.Code, rr.Body)
 	}
-	if rr := form("sig", "science-leads", "science-lead", approve); rr.Code != http.StatusSeeOther {
+	if rr := decide("sig", "science-leads", "science-lead", approve); rr.Code != http.StatusOK {
 		t.Fatalf("science lead = %d %s", rr.Code, rr.Body)
 	}
 	if c = it.get(i.Task); c.PromotedTo != "rivers" {
-		t.Fatalf("after both forms: %+v", c)
+		t.Fatalf("after both sign-offs: %+v", c)
 	}
 }
 

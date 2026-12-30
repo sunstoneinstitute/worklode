@@ -113,6 +113,7 @@ var fromBrowser = map[string]bool{
 	"POST /api/v1/projects/{id}/progress/plan":          true,
 	"POST /api/v1/projects/{id}/progress/rally/add":     true,
 	"POST /api/v1/projects/{id}/progress/rally/confirm": true,
+	"POST /api/v1/projects/{id}/tasks/publish":          true,
 }
 
 // furnished is an investigation that holds one of everything.
