@@ -40,13 +40,8 @@ func InviteParticipant(tx *sql.Tx, now time.Time, projectID, displayName, email,
 		return 0, fmt.Errorf("unknown role %q; valid roles: %s: %w",
 			role, strings.Join(ParticipantRoles(), ", "), ErrInvalidInput)
 	}
-	var one int
-	err := tx.QueryRow(`SELECT 1 FROM projects WHERE id = $1`, projectID).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("project %s: %w", projectID, ErrNotFound)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("check project %s: %w", projectID, err)
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return 0, err
 	}
 	var by sql.NullString
 	if invitedBy != "" {
@@ -56,7 +51,7 @@ func InviteParticipant(tx *sql.Tx, now time.Time, projectID, displayName, email,
 		by = sql.NullString{String: invitedBy, Valid: true}
 	}
 	var id int64
-	err = tx.QueryRow(
+	err := tx.QueryRow(
 		`INSERT INTO crew_invitations (project_id, display_name, email, role, invited_at, invited_by)
 		 VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6) RETURNING id`,
 		projectID, displayName, email, role, now, by).Scan(&id)

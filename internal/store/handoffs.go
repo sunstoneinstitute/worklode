@@ -62,8 +62,21 @@ func (s *Store) PendingLeadHandoff(ctx context.Context, projectID string) (*Lead
 }
 
 // lockPendingHandoff reads a ceremony under a row lock and refuses one that
-// is no longer pending.
+// is no longer pending. The project row is locked first, so moving the lead
+// and an act only the lead may take cannot pass each other, and a closed
+// project refuses every step.
 func lockPendingHandoff(tx *sql.Tx, handoffID int64) (*LeadHandoff, error) {
+	var projectID string
+	err := tx.QueryRow(`SELECT project_id FROM crew_lead_handoffs WHERE id = $1`, handoffID).Scan(&projectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("lead handoff %d: %w", handoffID, ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read lead handoff %d: %w", handoffID, err)
+	}
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return nil, err
+	}
 	h, err := scanLeadHandoff(tx.QueryRow(
 		`SELECT `+leadHandoffColumns+` FROM crew_lead_handoffs WHERE id = $1 FOR UPDATE`, handoffID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -95,16 +108,11 @@ func logHandoff(tx *sql.Tx, h *LeadHandoff, eventID int64, op, by string, extra 
 // other than the lead, and only one ceremony per project may be pending.
 // An empty by stores NULL, the AddParticipant convention.
 func RequestLeadHandoff(tx *sql.Tx, now time.Time, projectID, toActor, by string, eventID int64) (int64, error) {
-	var one int
-	err := tx.QueryRow(`SELECT 1 FROM projects WHERE id = $1`, projectID).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("project %s: %w", projectID, ErrNotFound)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("check project %s: %w", projectID, err)
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return 0, err
 	}
 	var from string
-	err = tx.QueryRow(`SELECT actor_id FROM project_participants
+	err := tx.QueryRow(`SELECT actor_id FROM project_participants
 	                    WHERE project_id = $1 AND is_lead FOR UPDATE`, projectID).Scan(&from)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("project %s has no lead to hand off; add one as lead instead: %w", projectID, ErrInvalidInput)
@@ -327,13 +335,10 @@ func cancelLeadHandoff(tx *sql.Tx, now time.Time, h *LeadHandoff, by string, eve
 // cancels any pending lead-handoff ceremony and records the crew as closed
 // in the change log. It deletes nothing: the participant rows, linked
 // invitations, and events are the preserved roster, role history, and
-// derived contributions. The caller is the project-close transaction
-// (WL-PLAN-101), which also owns refusing new crew mutations on a closed
-// project; this function is written to be callable from that transaction
-// and idempotent when nothing is pending. The refusal needs WL-PLAN-101's
-// project-state fact and gates before the crew functions are called, so
-// they need no change for it. The close row is written once per project;
-// a repeat call finds it and writes nothing.
+// derived contributions. The caller is CloseProject, whose transaction holds
+// the project row; from then on every other function here refuses the project
+// through requireOpenProject. The close row is written once per project; a
+// repeat call finds it and writes nothing.
 func CloseCrew(tx *sql.Tx, now time.Time, projectID, by string, eventID int64) error {
 	h, err := scanLeadHandoff(tx.QueryRow(
 		`SELECT `+leadHandoffColumns+` FROM crew_lead_handoffs
