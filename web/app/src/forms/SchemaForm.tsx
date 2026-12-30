@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { type BodyConflict, type LockKind, submitForm } from "@/api/mutations"
 import { HttpError, useMe } from "@/api/queries"
+import { markStale } from "@/api/query-client"
 import { Button } from "@/components/ui/button"
 import { UnsavedChangesDialog } from "@/components/ui/unsaved-changes-dialog"
 import { ConflictPane } from "@/editor/ConflictPane"
@@ -165,6 +166,7 @@ export function SchemaForm({
         setSaved(true)
       }
       guard.release()
+      void markStale(queryClient)
       if (invalidates) await queryClient.invalidateQueries({ queryKey: invalidates })
       return "saved"
     } catch (error) {

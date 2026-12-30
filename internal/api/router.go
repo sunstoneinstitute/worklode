@@ -474,6 +474,10 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/projects/{id}/milestones":   guarded(permMilestoneWrite),
 	"GET /api/v1/milestones/{id}":             guarded(permMilestoneRead),
 	"DELETE /api/v1/milestones/{id}":          guarded(permMilestoneWrite),
+
+	// Shows a form's Markdown before it is saved, so it takes what a form takes.
+	"POST /api/v1/projects/{id}/preview": guarded(permWebWrite),
+
 	// entity_edges (WL-REQ-122): typed references between entities of
 	// different kinds. Any crew member may declare a dependency, matching
 	// deliverable creation.

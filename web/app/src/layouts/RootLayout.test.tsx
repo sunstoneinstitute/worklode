@@ -6,6 +6,26 @@ import { renderApp } from "@/test/render"
 const menuOpen = () => document.documentElement.classList.contains("mobile-menu-open")
 const menu = () => within(document.querySelector<HTMLElement>("[data-mobile-menu]")!)
 
+describe("skip link", () => {
+  it("is the first stop, and moves past the header to the page", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderApp("/projects")
+    await user.tab()
+    const skip = screen.getByRole("link", { name: "Skip to content" })
+    expect(skip).toHaveFocus()
+    expect(skip).toHaveAttribute("href", "#main-content")
+    await user.keyboard("{Enter}")
+    expect(screen.getByRole("main")).toHaveFocus()
+    expect(screen.getByRole("main")).toHaveAttribute("id", "main-content")
+    expect(router.state.location.hash).toBe("")
+  })
+})
+
+it("names the tab of a page that is not there", async () => {
+  await renderApp("/nope")
+  expect(document.title).toBe("Page not found · Worklode")
+})
+
 describe("mobile menu", () => {
   afterEach(() => document.documentElement.classList.remove("mobile-menu-open"))
 

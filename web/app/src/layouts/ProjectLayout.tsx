@@ -3,6 +3,7 @@ import { Outlet, useParams } from "@tanstack/react-router"
 import { HttpError, useProject } from "@/api/queries"
 import { ProjectToolbar } from "@/components/ProjectToolbar"
 import { LoadError } from "@/components/ui/load-state"
+import { Main } from "@/components/view/main"
 import { NotFound } from "@/pages/NotFound"
 
 /**
@@ -23,9 +24,9 @@ export function ProjectLayout() {
   if (project.isError) {
     return (
       <div className="min-h-screen bg-background pt-13 lg:pt-19">
-        <main className="p-5 lg:p-page">
+        <Main className="p-5 lg:p-page">
           <LoadError message="Couldn't load this project." onRetry={() => void project.refetch()} />
-        </main>
+        </Main>
       </div>
     )
   }

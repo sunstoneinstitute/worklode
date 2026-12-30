@@ -19,7 +19,7 @@ export function ApprovalRow({ approval, inProject = false, onDecided }: { approv
       </p>
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 wrap-anywhere text-text-primary/75">
         <span>
-          {kindName(approval.entity_kind)} <span className="font-mono">{approval.entity_id}</span>
+          {kindName(approval.entity_kind)} <span className="font-mono">{approval.entity_ref}</span>
         </span>
         {approval.project && !inProject ? <AppLink href={`/projects/${approval.project}`}>{approval.project_name || approval.project}</AppLink> : null}
         {approval.task ? <AppLink href={`/tasks/${approval.task}`}>{approval.task}</AppLink> : null}
@@ -44,7 +44,7 @@ export function ApprovalRow({ approval, inProject = false, onDecided }: { approv
 
 /** The entity's title, linked to where it is read: GitHub for a pull request, a page of its own otherwise */
 export function EntityLink({ approval, children }: { approval: Approval; children?: ReactNode }) {
-  const name = children ?? (approval.title || approval.entity_id)
+  const name = children ?? (approval.title || approval.entity_ref)
   if (!approval.url) return <span className="font-medium wrap-anywhere">{name}</span>
   return (
     <AppLink href={approval.url} rel="noreferrer" className="font-medium wrap-anywhere">
