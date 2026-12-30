@@ -350,7 +350,7 @@ func TestListInlineRefs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	in, err := s.ListInlineRefs(ctx, "task", "P1-7", "in")
+	in, err := s.ListInlineRefs(ctx, "", "task", "P1-7", "in")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,15 +358,15 @@ func TestListInlineRefs(t *testing.T) {
 		in[0].ToRef != "P1-7" || in[0].ToTitle != "T" || !slices.Equal(in[0].Lines, []int{3}) {
 		t.Errorf("in = %+v", in)
 	}
-	out, err := s.ListInlineRefs(ctx, "doc", doc, "out")
+	out, err := s.ListInlineRefs(ctx, "", "doc", doc, "out")
 	if err != nil || len(out) != 1 || out[0].ToKind != "task" {
 		t.Errorf("out = %+v, %v", out, err)
 	}
-	none, err := s.ListInlineRefs(ctx, "task", "P1-7", "out")
+	none, err := s.ListInlineRefs(ctx, "", "task", "P1-7", "out")
 	if err != nil || none == nil || len(none) != 0 {
 		t.Errorf("none = %#v, %v", none, err)
 	}
-	if _, err := s.ListInlineRefs(ctx, "task", "P1-7", "sideways"); !errors.Is(err, ErrInvalidInput) {
+	if _, err := s.ListInlineRefs(ctx, "", "task", "P1-7", "sideways"); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("bad dir: %v", err)
 	}
 }
