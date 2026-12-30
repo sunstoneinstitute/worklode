@@ -131,16 +131,17 @@ func (s *seat) boot() error {
 	}
 	cfg := runner.Config{
 		RunID: n.run, StateDir: s.dir, Repository: repoName,
-		Server:   n.server(s.proc),
-		GitHub:   githubPort{n.w.hub, s.proc},
-		Repo:     repoPort{git, n.w.hub, s.proc},
-		Launcher: launcherPort{s.machine, s.proc},
-		Meter:    meterPort{s.machine, s.proc},
-		Now:      n.w.Now,
-		Sleep:    func(context.Context, time.Duration) error { return errors.New("the simulator makes the passes") },
-		Decide:   run.Decide,
-		Remember: run.Remember,
-		Review:   run.ReviewReason,
+		Server:        n.server(s.proc),
+		GitHub:        githubPort{n.w.hub, s.proc},
+		Repo:          repoPort{git, n.w.hub, s.proc},
+		Launcher:      launcherPort{s.machine, s.proc},
+		Meter:         meterPort{s.machine, s.proc},
+		Now:           n.w.Now,
+		Sleep:         func(context.Context, time.Duration) error { return errors.New("the simulator makes the passes") },
+		PolicyVersion: run.PolicyVersion,
+		Decide:        run.Decide,
+		Remember:      run.Remember,
+		Review:        run.ReviewReason,
 		PRText: func(a model.RunAttempt, r runner.Result) (title, body string) {
 			return run.PRText(run.PRInput{Task: a.Task, TaskTitle: string(a.TaskTitle), Title: r.Title, Body: r.Body, Note: r.Note})
 		},
@@ -224,7 +225,7 @@ func (n *night) play() error {
 			s.pass()
 			acted = acted || s.proc.acted
 		}
-		if !w.now.Before(limit) || !w.now.Before(w.end) && n.ended() {
+		if !w.now.Before(limit) || !w.now.Before(w.end) && n.ended() || n.proven() {
 			return nil
 		}
 		if time.Since(began) > slowest {
@@ -247,6 +248,14 @@ func (n *night) play() error {
 			n.b.sweep()
 		}
 	}
+}
+
+// proven is whether a mutant has broken its rule. Its night ends there: two
+// runners without a fence pay for one agent after another until the morning.
+func (n *night) proven() bool {
+	return slices.ContainsFunc(Mutants, func(m Lack) bool {
+		return m.Name == n.mutant && slices.ContainsFunc(n.w.found, func(f Finding) bool { return f.Rule == m.Rule })
+	})
 }
 
 func maxTime(a, b time.Time) time.Time {
