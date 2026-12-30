@@ -97,6 +97,15 @@ var remoteChecks = map[string]func(cmd *cobra.Command, args []string) error{
 		}
 		return nil
 	},
+	// A run spends money and its start is a person's own act (WL-REQ-1346), so
+	// an agent that holds the person's token through the MCP server only gets
+	// to look.
+	"run start": func(cmd *cobra.Command, _ []string) error {
+		if ok, _ := cmd.Flags().GetBool("preview"); !ok {
+			return refused("run start", "a person starts a run at a terminal; pass --preview to see what it would do")
+		}
+		return nil
+	},
 	"doc lint": func(_ *cobra.Command, args []string) error {
 		if len(args) == 1 && args[0] != "-" {
 			return invalid(`lode doc lint cannot read a file on the caller's machine: pass "-" and the text as stdin`)

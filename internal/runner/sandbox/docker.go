@@ -35,8 +35,9 @@ type Docker struct {
 	cfg DockerConfig
 
 	mu       sync.Mutex
-	info     *daemon             // nil until it is known
-	measured map[int64]time.Time // when an agent's disk use was last measured
+	info     *daemon            // nil until it is known
+	watching map[int64]*watched // the running agents, for their disk
+	looking  bool               // whether look runs
 }
 
 // DockerConfig is what a Docker launcher needs to know about its host.
@@ -65,8 +66,6 @@ const (
 	startPatience = 2 * time.Minute
 	// exportPatience is how long one export may take.
 	exportPatience = 15 * time.Minute
-	// measureEvery spaces out the disk measurements of one sandbox.
-	measureEvery = 2 * time.Minute
 )
 
 // NewDocker returns a launcher for the daemon the docker command talks to.
@@ -81,7 +80,7 @@ func NewDocker(cfg DockerConfig) (*Docker, error) {
 		cfg.Command = "docker"
 	}
 	cfg.Limits = cfg.Limits.withDefaults()
-	return &Docker{cfg: cfg, measured: map[int64]time.Time{}}, nil
+	return &Docker{cfg: cfg, watching: map[int64]*watched{}}, nil
 }
 
 var _ runner.Launcher = (*Docker)(nil)
@@ -101,6 +100,7 @@ type daemon struct {
 	PidsLimit       bool
 	CPUQuota        bool `json:"CpuCfsQuota"`
 	NCPU            int
+	DockerRootDir   string // where the volumes are
 	SecurityOptions []string
 }
 
@@ -253,6 +253,9 @@ func (d *Docker) Start(ctx context.Context, spec runner.Spec) error {
 	if err != nil {
 		return err
 	}
+	if err := d.roomFor(info, spec.Workspace); err != nil {
+		return err
+	}
 	base, err := baseCommit(spec)
 	if err != nil {
 		return err
@@ -274,6 +277,7 @@ func (d *Docker) Start(ctx context.Context, spec runner.Spec) error {
 		err = d.feed(ctx, id, in)
 	}
 	if err == nil {
+		d.watch(spec.Agent.ID, id, spec.Workspace)
 		return nil
 	}
 	// Whatever got started has no complete input and does nothing.
@@ -345,12 +349,20 @@ func (d *Docker) takeBack(ctx context.Context, workspace string) error {
 // namespace of a rootless daemon, the only place where that is allowed. chown
 // follows no links, and nothing of the workspace runs.
 func (d *Docker) chown(ctx context.Context, workspace, owner string) error {
-	_, err := d.docker(ctx, "run", "--rm", "--log-driver", "none", "--pull", "never", "--label", LabelRole+"="+roleOwner,
-		"--network", "none", "--read-only", "--security-opt", "no-new-privileges",
-		"--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_READ_SEARCH", "--user", "0:0",
+	_, err := d.docker(ctx, append(helperArgs(roleOwner, 0),
+		"--cap-add", "CHOWN", "--cap-add", "DAC_READ_SEARCH",
 		"--mount", "type=bind,src="+workspace+",dst="+workspacePath,
-		"--entrypoint", "chown", d.cfg.Image, "--recursive", "--no-dereference", owner, workspacePath)
+		"--entrypoint", "chown", d.cfg.Image, "--recursive", "--no-dereference", owner, workspacePath)...)
 	return err
+}
+
+// helperArgs begin a container that does something for the launcher as root,
+// with no power until the caller adds some. agentID is 0 when it is for no
+// sandbox in particular.
+func helperArgs(role string, agentID int64) []string {
+	return []string{"run", "--rm", "--log-driver", "none", "--pull", "never",
+		"--label", LabelRole + "=" + role, "--label", LabelAgent + "=" + strconv.FormatInt(agentID, 10),
+		"--network", "none", "--read-only", "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--user", "0:0"}
 }
 
 // feed starts a created container, hands it its input and lets go of it once
@@ -445,8 +457,8 @@ func (d *Docker) labelled(ctx context.Context, role, label string, id int64) ([]
 	return strings.Fields(string(out)), err
 }
 
-// List implements runner.Launcher. It also ends a sandbox that has filled more
-// disk than its limit.
+// List implements runner.Launcher. It also begins to look after the disk of a
+// sandbox that an earlier runner started.
 func (d *Docker) List(ctx context.Context, runID int64) ([]runner.Status, error) {
 	ids, err := d.labelled(ctx, RoleAgent, LabelRun, runID)
 	if err != nil {
@@ -456,21 +468,23 @@ func (d *Docker) List(ctx context.Context, runID int64) ([]runner.Status, error)
 	if err != nil {
 		return nil, err
 	}
+	if len(found) > 0 {
+		if _, err := d.daemon(ctx); err != nil {
+			return nil, err
+		}
+	}
 	var list []runner.Status
 	for _, c := range found {
 		id, err := strconv.ParseInt(c.Config.Labels[LabelAgent], 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("container %s has no agent id", c.ID)
 		}
-		if c.State.Running && d.overDisk(ctx, id, c.ID) {
-			if err := d.Kill(ctx, id); err != nil {
-				return nil, err
-			}
-			if c, err = d.find(ctx, id); err != nil {
-				return nil, err
-			}
-		}
 		workspace := c.Config.Labels[labelWorkspace]
+		if c.State.Running {
+			d.watch(id, c.ID, workspace)
+		} else {
+			d.unwatch(id)
+		}
 		s := runner.Status{
 			AgentID:   id,
 			Alive:     c.State.Running,
@@ -488,35 +502,6 @@ func (d *Docker) List(ctx context.Context, runID int64) ([]runner.Status, error)
 	return list, nil
 }
 
-// overDisk measures what a sandbox has written, from inside it. A sandbox that
-// cannot be measured, because it is out of processes for example, is left for
-// the next time.
-func (d *Docker) overDisk(ctx context.Context, agentID int64, id string) bool {
-	d.mu.Lock()
-	due := time.Since(d.measured[agentID]) > measureEvery
-	if due {
-		d.measured[agentID] = time.Now()
-	}
-	d.mu.Unlock()
-	if !due {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	// Files vanish while du runs, which it reports as a failure. The total on
-	// its last line is good all the same.
-	out, _ := d.docker(ctx, "exec", id, "du", "--summarize", "--total", "--block-size=1", workspacePath, scratchPath)
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	total, rest, _ := strings.Cut(lines[len(lines)-1], "\t")
-	used, err := strconv.ParseInt(total, 10, 64)
-	if err != nil || rest != "total" || used <= d.cfg.Limits.DiskBytes {
-		return false
-	}
-	slog.Warn("ending a sandbox that is over its disk limit",
-		"agent", agentID, "used_bytes", used, "limit_bytes", d.cfg.Limits.DiskBytes)
-	return true
-}
-
 // Kill implements runner.Launcher. The daemon reports a container as stopped
 // only when the kernel has ended everything in its process namespace.
 func (d *Docker) Kill(ctx context.Context, agentID int64) error {
@@ -529,6 +514,7 @@ func (d *Docker) Kill(ctx context.Context, agentID int64) error {
 			return err
 		}
 		if !c.State.Running && c.State.Status != "removing" {
+			d.unwatch(agentID)
 			return nil
 		}
 		if _, err := d.docker(ctx, "kill", c.ID); err != nil && !isMissing(err) && !strings.Contains(err.Error(), "is not running") {
@@ -574,6 +560,8 @@ func (d *Docker) Export(ctx context.Context, agentID int64, w io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(ctx, exportPatience)
 	defer cancel()
+	ctx, stop := d.whileRoom(ctx, info)
+	defer stop()
 	cmd := exec.CommandContext(ctx, d.cfg.Command, args...) //nolint:gosec // the operator's docker command
 	cmd.Stdin = bytes.NewReader(script)
 	cmd.Stdout = w
@@ -584,7 +572,7 @@ func (d *Docker) Export(ctx context.Context, agentID int64, w io.Writer) error {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
 		return errors.Join(fmt.Errorf("export agent %d: %w: %s", agentID, err, oneLine(stderr.Bytes())),
-			d.endExports(cleanup, agentID))
+			context.Cause(ctx), d.endHelpers(cleanup, RoleExport, agentID))
 	}
 	return nil
 }
@@ -602,7 +590,8 @@ func (d *Docker) Remove(ctx context.Context, agentID int64) error {
 	if c.State.Running {
 		return fmt.Errorf("agent %d is still running", agentID)
 	}
-	if err := d.endExports(ctx, agentID); err != nil {
+	d.unwatch(agentID)
+	if err := errors.Join(d.endHelpers(ctx, RoleExport, agentID), d.endHelpers(ctx, roleMeasure, agentID)); err != nil {
 		return err
 	}
 	workspace := c.Config.Labels[labelWorkspace]
@@ -612,15 +601,12 @@ func (d *Docker) Remove(ctx context.Context, agentID int64) error {
 	if err := removeWorkspace(workspace); err != nil {
 		return fmt.Errorf("remove the workspace of agent %d: %w", agentID, err)
 	}
-	d.mu.Lock()
-	delete(d.measured, agentID)
-	d.mu.Unlock()
 	return d.discard(ctx, c.ID)
 }
 
-// endExports removes the exporters of an agent that nobody waits for any more.
-func (d *Docker) endExports(ctx context.Context, agentID int64) error {
-	ids, err := d.labelled(ctx, RoleExport, LabelAgent, agentID)
+// endHelpers removes containers for an agent that nobody waits for any more.
+func (d *Docker) endHelpers(ctx context.Context, role string, agentID int64) error {
+	ids, err := d.labelled(ctx, role, LabelAgent, agentID)
 	if err != nil {
 		return err
 	}

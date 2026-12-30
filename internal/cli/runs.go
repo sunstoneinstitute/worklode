@@ -106,9 +106,11 @@ func USD(micros int64) string {
 }
 
 // runWaits names the changes a run never merges itself (WL-REQ-1325).
-const runWaits = "releases to production, migrations and other changes to stored data, sign-in, tokens, " +
+// The part from "dependencies" on is the runner's own caution (internal/run/review.go).
+const runWaits = "releases to production, migrations and any code that reads or writes stored data, sign-in, tokens, " +
 	"secrets and permissions, deploy, CI and release settings, a removed or renamed command, route or " +
-	"API field, and whatever the agent itself doubts"
+	"API field, dependencies, a removed or weakened test, what agents are told, code that starts programs, " +
+	"files that cannot be read as text, and whatever the agent itself doubts"
 
 // previewLines is how many tasks a preview names before it counts the rest.
 const previewLines = 10
@@ -120,7 +122,7 @@ func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person st
 	fmt.Fprintf(w, "This run works on its own until %s.\n\n", LocalTime(l.ExpiresAt))
 	merges := "no: every change waits for you as an open pull request"
 	if l.MayMerge {
-		merges = "yes, a change that passes its checks and needs no review"
+		merges = "yes, a change that passes its checks and needs no review; whatever the repository deploys on a merge is deployed then"
 	}
 	tasks := "any ready task that needs no person"
 	if len(l.Tasks) > 0 {

@@ -171,6 +171,7 @@ func TestRunRemoteRefusesAndRejects(t *testing.T) {
 		{[]string{"review", "add", "WL-1"}, cli.RemoteRefused},
 		{[]string{"review", "comment", "1", "--anchor", "r:a.go:additions:1", "--intent", "note", "--body", "b"}, cli.RemoteRefused},
 		{[]string{"event", "tail", "--follow"}, cli.RemoteRefused},
+		{[]string{"run", "start", "--budget", "40", "--for", "8h", "--yes"}, cli.RemoteRefused},
 		{[]string{"doc", "add", "--kind", "spec", "--slug", "s", "--file", "spec.md"}, cli.RemoteInvalid},
 		{[]string{"task", "add", "--title", "t", "--body-file", "/etc/passwd"}, cli.RemoteInvalid},
 		{[]string{"rule", "supersede", "--map", "map.txt"}, cli.RemoteInvalid},

@@ -75,7 +75,7 @@ tell an adjective from a verb or a view from an action.
   These are permanent API, not compatibility aliases. Adding a fourth requires
   amending WL-REQ-305.
 
-The resulting top-level, twenty-eight commands and four shortcuts:
+The resulting top-level, twenty-eight commands and three shortcuts:
 
 | Class | Commands |
 |---|---|
@@ -83,7 +83,7 @@ The resulting top-level, twenty-eight commands and four shortcuts:
 | Workflow (L8) | `work` |
 | Cross-entity readers (L7) | `show`, `search`, `diff` |
 | Machine (L2) | `doctor`, `install`, `uninstall`, `login`, `logout` |
-| Shortcuts (L9) | `board`, `next`, `overview`, `status` |
+| Shortcuts (L9) | `board`, `next`, `status` |
 
 `lode work` holds `next`, `resume`, `submit`, `block`, `status`, `listen`.
 

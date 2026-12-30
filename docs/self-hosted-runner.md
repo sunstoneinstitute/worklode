@@ -380,6 +380,13 @@ what they can reach. For the machine this matters:
 - **One agent gets 8 CPUs, 16 GiB of memory, 4096 processes and 40 GiB of disk**
   unless the flags `--sandbox-cpus`, `--sandbox-memory-gib`, `--sandbox-pids`
   and `--sandbox-disk-gib` say otherwise.
+- **The machine keeps 100 GiB of disk free** (`--sandbox-disk-free-gib`). Docker
+  has no disk quota on ext4, so the runner looks every second and ends every
+  agent when less is free, whoever filled the disk. An agent starts only while
+  there is room for all it may write on top, 140 GiB in all. Keep it above the
+  memory of all agents together plus some seconds of writing at full speed: that
+  is what they can still write between two looks. While no runner runs, nobody
+  looks.
 - **The Worklode server needs a name other than `localhost`**, and no IP
   address, also when it runs on this machine. Agents reach it through the
   runner's meter, by that name.
