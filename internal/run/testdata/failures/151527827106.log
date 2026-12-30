@@ -1,0 +1,48 @@
+2026-12-14T09:20:31.8072803Z env:
+2026-12-14T09:20:31.8073262Z   GOTOOLCHAIN: local
+2026-12-14T09:20:31.8073638Z ##[endgroup]
+2026-12-14T09:20:31.9799079Z ##[group]Run go vet ./...
+2026-12-14T09:20:31.9799799Z [36;1mgo vet ./...[0m
+2026-12-14T09:20:31.9831446Z shell: /usr/bin/bash -e {0}
+2026-12-14T09:20:31.9832225Z env:
+2026-12-14T09:20:31.9832782Z   GOTOOLCHAIN: local
+2026-12-14T09:20:31.9833398Z ##[endgroup]
+2026-12-14T09:20:32.1419874Z go: downloading golang.org/x/sync v0.25.0
+2026-12-14T09:20:32.1450492Z go: downloading github.com/a-h/templ v0.3.1118
+2026-12-14T09:20:32.1483102Z go: downloading golang.org/x/sys v0.50.0
+2026-12-14T09:20:32.1550192Z go: downloading golang.org/x/net v0.62.0
+2026-12-14T09:20:33.8114028Z # github.com/sunstoneinstitute/worklode/internal/ui
+2026-12-14T09:20:33.8163972Z ##[error]internal/ui/agentsessions_templ.go:148:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.8178483Z ##[error]internal/ui/approvals_templ.go:194:51: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.8181529Z ##[error]internal/ui/approvals_templ.go:251:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.8184476Z ##[error]internal/ui/approvals_templ.go:296:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.8187165Z ##[error]internal/ui/approvals_templ.go:442:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.8190122Z ##[error]internal/ui/approvals_templ.go:460:54: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:33.8192994Z ##[error]internal/ui/approvals_templ.go:523:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.8195653Z ##[error]internal/ui/approvals_templ.go:536:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:33.8198671Z ##[error]internal/ui/approvals_templ.go:549:52: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:33.8201460Z ##[error]internal/ui/approvals_templ.go:683:54: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:33.8203726Z ##[error]internal/ui/approvals_templ.go:683:54: too many errors
+2026-12-14T09:20:33.9149764Z # github.com/sunstoneinstitute/worklode/internal/ui
+2026-12-14T09:20:33.9151121Z # [github.com/sunstoneinstitute/worklode/internal/ui]
+2026-12-14T09:20:33.9154159Z ##[error]vet: internal/ui/agentsessions_templ.go:148:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:40.9691203Z ##[error]Process completed with exit code 1.
+2026-12-14T09:20:40.9873089Z Post job cleanup.
+2026-12-14T09:20:41.0691321Z [command]/usr/bin/git version
+2026-12-14T09:20:41.0729611Z git version 2.47.3
+2026-12-14T09:20:41.0753360Z Copying '/home/ghrunner/.gitconfig' to '/home/ghrunner/runners/default-1/_work/_temp/9438af8e-9567-4f18-8566-cc0ea271d984/.gitconfig'
+2026-12-14T09:20:41.0760594Z Temporarily overriding HOME='/home/ghrunner/runners/default-1/_work/_temp/9438af8e-9567-4f18-8566-cc0ea271d984' before making global git config changes
+2026-12-14T09:20:41.0761958Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-14T09:20:41.0763583Z [command]/usr/bin/git config --global --add safe.directory /home/ghrunner/runners/default-1/_work/worklode/worklode
+2026-12-14T09:20:41.0800591Z Removing SSH command configuration
+2026-12-14T09:20:41.0804775Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-14T09:20:41.0850863Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-14T09:20:41.1146136Z Removing HTTP extra header
+2026-12-14T09:20:41.1156988Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-14T09:20:41.1207392Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-14T09:20:41.1481947Z Removing includeIf entries pointing to credentials config files
+2026-12-14T09:20:41.1487561Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-14T09:20:41.1513801Z includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git.path
+2026-12-14T09:20:41.1514410Z includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git/worktrees/*.path
+2026-12-14T09:20:41.1514928Z includeif.gitdir:/github/workspace/.git.path
+2026-12-14T09:20:41.1515289Z includeif.gitdir:/github/workspace/.git/worktrees/*.path

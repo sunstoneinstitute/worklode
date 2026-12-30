@@ -1,0 +1,105 @@
+2026-12-23T23:52:19.3640075Z   TEST_SPARQL_URL: http://127.0.0.1:33412
+2026-12-23T23:52:19.3641214Z ##[endgroup]
+2026-12-23T23:52:19.3742980Z go build -trimpath -o bin/lode ./cmd/lode
+2026-12-23T23:52:21.1250822Z ##[group]Run make test
+2026-12-23T23:52:21.1251129Z [36;1mmake test[0m
+2026-12-23T23:52:21.1274288Z shell: /usr/bin/bash -e {0}
+2026-12-23T23:52:21.1274689Z env:
+2026-12-23T23:52:21.1274985Z   GOTOOLCHAIN: local
+2026-12-23T23:52:21.1275327Z   TEST_SPARQL_URL: http://127.0.0.1:33412
+2026-12-23T23:52:21.1276258Z   TEST_POSTGRES_DSN: ***localhost:15432/postgres?sslmode=disable
+2026-12-23T23:52:21.1276606Z   TESTCOUNT: 
+2026-12-23T23:52:21.1276822Z ##[endgroup]
+2026-12-23T23:52:21.1360203Z go test -trimpath -race  ./...
+2026-12-23T23:52:21.7206325Z # github.com/sunstoneinstitute/worklode/internal/ui
+2026-12-23T23:52:21.7236771Z ##[error]internal/ui/agentsessions_templ.go:148:52: undefined: templ.JoinURLErrs
+2026-12-23T23:52:21.7247196Z ##[error]internal/ui/approvals_templ.go:194:51: undefined: templ.JoinURLErrs
+2026-12-23T23:52:21.7249066Z ##[error]internal/ui/approvals_templ.go:251:53: undefined: templ.JoinURLErrs
+2026-12-23T23:52:21.7250787Z ##[error]internal/ui/approvals_templ.go:296:53: undefined: templ.JoinURLErrs
+2026-12-23T23:52:21.7252808Z ##[error]internal/ui/approvals_templ.go:442:53: undefined: templ.JoinURLErrs
+2026-12-23T23:52:21.7254497Z ##[error]internal/ui/approvals_templ.go:460:54: undefined: templ.ResolveAttributeValue
+2026-12-23T23:52:21.7256191Z ##[error]internal/ui/approvals_templ.go:523:52: undefined: templ.JoinURLErrs
+2026-12-23T23:52:21.7257770Z ##[error]internal/ui/approvals_templ.go:536:52: undefined: templ.JoinURLErrs
+2026-12-23T23:52:21.7259579Z ##[error]internal/ui/approvals_templ.go:549:52: undefined: templ.ResolveAttributeValue
+2026-12-23T23:52:21.7261368Z ##[error]internal/ui/approvals_templ.go:683:54: undefined: templ.ResolveAttributeValue
+2026-12-23T23:52:21.7262981Z ##[error]internal/ui/approvals_templ.go:683:54: too many errors
+2026-12-23T23:52:23.2025459Z ok  	github.com/sunstoneinstitute/worklode	1.151s
+2026-12-23T23:52:26.4591085Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode	1.287s
+2026-12-23T23:52:26.4592046Z ?   	github.com/sunstoneinstitute/worklode/cmd/lode-gate-check	[no test files]
+2026-12-23T23:52:26.4592932Z ?   	github.com/sunstoneinstitute/worklode/cmd/lode-hook	[no test files]
+2026-12-23T23:52:29.9146365Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-migrate	1.165s
+2026-12-23T23:52:29.9149644Z FAIL	github.com/sunstoneinstitute/worklode/cmd/lode-server [build failed]
+2026-12-23T23:52:29.9150497Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-statusline	1.029s
+2026-12-23T23:52:29.9151306Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-watch	(cached)
+2026-12-23T23:52:29.9152148Z FAIL	github.com/sunstoneinstitute/worklode/internal/api [build failed]
+2026-12-23T23:52:32.1883590Z ok  	github.com/sunstoneinstitute/worklode/internal/archive	2.815s
+2026-12-23T23:52:32.1884988Z ok  	github.com/sunstoneinstitute/worklode/internal/blobref	(cached)
+2026-12-23T23:52:32.1886139Z ok  	github.com/sunstoneinstitute/worklode/internal/blobstore	(cached)
+2026-12-23T23:52:32.1887280Z ?   	github.com/sunstoneinstitute/worklode/internal/buildinfo	[no test files]
+2026-12-23T23:52:32.1888250Z FAIL	github.com/sunstoneinstitute/worklode/internal/cli [build failed]
+2026-12-23T23:52:32.1889188Z FAIL	github.com/sunstoneinstitute/worklode/internal/cmd [build failed]
+2026-12-23T23:52:32.1890314Z ok  	github.com/sunstoneinstitute/worklode/internal/corpusindex	(cached)
+2026-12-23T23:52:32.1891429Z ok  	github.com/sunstoneinstitute/worklode/internal/derive	(cached)
+2026-12-23T23:52:32.1892257Z ok  	github.com/sunstoneinstitute/worklode/internal/designdoc	1.333s
+2026-12-23T23:52:32.1893177Z ok  	github.com/sunstoneinstitute/worklode/internal/disttest	1.648s
+2026-12-23T23:52:32.1894069Z ok  	github.com/sunstoneinstitute/worklode/internal/embed	(cached)
+2026-12-23T23:52:35.3957885Z ok  	github.com/sunstoneinstitute/worklode/internal/eventbus	6.023s
+2026-12-23T23:52:35.3958707Z ok  	github.com/sunstoneinstitute/worklode/internal/ffmpeg	(cached)
+2026-12-23T23:52:35.3959403Z ok  	github.com/sunstoneinstitute/worklode/internal/gate	(cached)
+2026-12-23T23:52:35.3960441Z ok  	github.com/sunstoneinstitute/worklode/internal/gitexec	2.532s
+2026-12-23T23:52:35.3961151Z ok  	github.com/sunstoneinstitute/worklode/internal/githooks	(cached)
+2026-12-23T23:52:35.3961868Z ok  	github.com/sunstoneinstitute/worklode/internal/githubauth	2.842s
+2026-12-23T23:52:35.3962621Z ok  	github.com/sunstoneinstitute/worklode/internal/graphproj	1.110s
+2026-12-23T23:52:35.3963466Z ?   	github.com/sunstoneinstitute/worklode/internal/graphproj/graphtest	[no test files]
+2026-12-23T23:52:35.3964315Z ok  	github.com/sunstoneinstitute/worklode/internal/graphserver	(cached)
+2026-12-23T23:52:35.3965049Z ok  	github.com/sunstoneinstitute/worklode/internal/harness	(cached)
+2026-12-23T23:52:35.3965745Z ok  	github.com/sunstoneinstitute/worklode/internal/hookcmd	(cached)
+2026-12-23T23:52:35.3966497Z FAIL	github.com/sunstoneinstitute/worklode/internal/hookrun [build failed]
+2026-12-23T23:52:35.3967281Z FAIL	github.com/sunstoneinstitute/worklode/internal/hooks [build failed]
+2026-12-23T23:52:35.3968016Z ok  	github.com/sunstoneinstitute/worklode/internal/indexer	1.864s
+2026-12-23T23:52:35.3968727Z ok  	github.com/sunstoneinstitute/worklode/internal/inlineref	(cached)
+2026-12-23T23:52:35.3969477Z ok  	github.com/sunstoneinstitute/worklode/internal/kg/implements	1.052s
+2026-12-23T23:52:35.3970188Z ok  	github.com/sunstoneinstitute/worklode/internal/kg/iri	2.373s
+2026-12-23T23:52:35.3970891Z ok  	github.com/sunstoneinstitute/worklode/internal/kg/manifest	(cached)
+2026-12-23T23:52:35.3971637Z FAIL	github.com/sunstoneinstitute/worklode/internal/mcp [build failed]
+2026-12-23T23:52:35.6289074Z ok  	github.com/sunstoneinstitute/worklode/internal/mdblocks	6.242s
+2026-12-23T23:52:48.6411584Z ok  	github.com/sunstoneinstitute/worklode/internal/mdfence	(cached)
+2026-12-23T23:52:48.6412394Z ok  	github.com/sunstoneinstitute/worklode/internal/mdrender	19.270s
+2026-12-23T23:52:48.6412998Z ok  	github.com/sunstoneinstitute/worklode/internal/migrateapp	1.853s
+2026-12-23T23:52:48.6413483Z ok  	github.com/sunstoneinstitute/worklode/internal/model	2.070s
+2026-12-23T23:52:48.6413909Z ok  	github.com/sunstoneinstitute/worklode/internal/ns	(cached)
+2026-12-23T23:52:48.6414338Z ok  	github.com/sunstoneinstitute/worklode/internal/oidc	(cached)
+2026-12-23T23:52:48.6414848Z ?   	github.com/sunstoneinstitute/worklode/internal/oidc/oidctest	[no test files]
+2026-12-23T23:52:48.6415415Z ok  	github.com/sunstoneinstitute/worklode/internal/otlp	1.367s
+2026-12-23T23:52:48.6415836Z ok  	github.com/sunstoneinstitute/worklode/internal/overview	1.291s
+2026-12-23T23:52:48.6416445Z ok  	github.com/sunstoneinstitute/worklode/internal/probe	(cached)
+2026-12-23T23:52:48.6417100Z ok  	github.com/sunstoneinstitute/worklode/internal/progress	(cached)
+2026-12-23T23:52:48.6417538Z ok  	github.com/sunstoneinstitute/worklode/internal/projector	9.814s
+2026-12-23T23:52:48.6419687Z ok  	github.com/sunstoneinstitute/worklode/internal/review	1.030s
+2026-12-23T23:52:48.6420139Z ok  	github.com/sunstoneinstitute/worklode/internal/review/critjson	(cached)
+2026-12-23T23:52:48.6420598Z ok  	github.com/sunstoneinstitute/worklode/internal/secrets	(cached)
+2026-12-23T23:52:48.6421058Z FAIL	github.com/sunstoneinstitute/worklode/internal/serverapp [build failed]
+2026-12-23T23:52:48.6421530Z ok  	github.com/sunstoneinstitute/worklode/internal/skillhash	(cached)
+2026-12-23T23:52:48.6421975Z ok  	github.com/sunstoneinstitute/worklode/internal/skillstore	1.244s
+2026-12-23T23:52:48.6422414Z ok  	github.com/sunstoneinstitute/worklode/internal/skillsync	3.729s
+2026-12-23T23:52:48.6422870Z ?   	github.com/sunstoneinstitute/worklode/internal/staleness	[no test files]
+2026-12-23T23:52:48.6423446Z ok  	github.com/sunstoneinstitute/worklode/internal/statusline	1.363s
+2026-12-23T23:52:48.6423914Z FAIL	github.com/sunstoneinstitute/worklode/internal/store [build failed]
+2026-12-23T23:52:48.6424373Z ok  	github.com/sunstoneinstitute/worklode/internal/storederive	2.820s
+2026-12-23T23:52:48.6424803Z ok  	github.com/sunstoneinstitute/worklode/internal/summary	1.145s
+2026-12-23T23:52:48.6425240Z ok  	github.com/sunstoneinstitute/worklode/internal/tokencrypt	(cached)
+2026-12-23T23:52:48.6425697Z ok  	github.com/sunstoneinstitute/worklode/internal/typesafe	(cached)
+2026-12-23T23:52:48.6426226Z FAIL	github.com/sunstoneinstitute/worklode/internal/ui [build failed]
+2026-12-23T23:52:48.6426651Z ok  	github.com/sunstoneinstitute/worklode/internal/watcher	1.138s
+2026-12-23T23:52:48.6427077Z ok  	github.com/sunstoneinstitute/worklode/internal/webapp	(cached)
+2026-12-23T23:52:48.6427644Z ok  	github.com/sunstoneinstitute/worklode/internal/worktree	(cached)
+2026-12-23T23:52:48.6428139Z FAIL
+2026-12-23T23:52:48.7048315Z make: *** [Makefile:36: test] Error 1
+2026-12-23T23:52:48.7056049Z ##[error]Process completed with exit code 2.
+2026-12-23T23:52:48.7126152Z ##[group]Run docker rm -f "oxigraph-ci-51467457197-1" || true
+2026-12-23T23:52:48.7126600Z [36;1mdocker rm -f "oxigraph-ci-51467457197-1" || true[0m
+2026-12-23T23:52:48.7147531Z shell: /usr/bin/bash -e {0}
+2026-12-23T23:52:48.7147809Z env:
+2026-12-23T23:52:48.7148016Z   GOTOOLCHAIN: local
+2026-12-23T23:52:48.7148301Z   TEST_SPARQL_URL: http://127.0.0.1:33412
+2026-12-23T23:52:48.7148620Z ##[endgroup]

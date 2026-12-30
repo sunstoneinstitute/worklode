@@ -1,0 +1,99 @@
+2026-12-09T15:40:37.7207440Z ok  	github.com/sunstoneinstitute/worklode/internal/watcher	1.144s
+2026-12-09T15:40:37.7208516Z ok  	github.com/sunstoneinstitute/worklode/internal/webapp	(cached)
+2026-12-09T15:40:37.7209603Z ok  	github.com/sunstoneinstitute/worklode/internal/worktree	1.800s
+2026-12-09T15:40:37.7982955Z ##[group]Run make test-e2e
+2026-12-09T15:40:37.7983318Z [36;1mmake test-e2e[0m
+2026-12-09T15:40:37.8003355Z shell: /usr/bin/bash -e {0}
+2026-12-09T15:40:37.8003614Z env:
+2026-12-09T15:40:37.8003823Z   GOTOOLCHAIN: local
+2026-12-09T15:40:37.8004088Z   TEST_SPARQL_URL: http://127.0.0.1:33217
+2026-12-09T15:40:37.8004714Z   TEST_POSTGRES_DSN: ***localhost:15432/postgres?sslmode=disable
+2026-12-09T15:40:37.8005060Z   TESTCOUNT: 
+2026-12-09T15:40:37.8005270Z ##[endgroup]
+2026-12-09T15:40:37.8168644Z go test -trimpath -race  -tags e2e ./e2e/
+2026-12-09T15:40:57.6575872Z 2026/12/09 16:40:40 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-09T15:40:57.6579305Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/projects status=201 duration=4.923351ms
+2026-12-09T15:40:57.6581825Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/projects/story/approval-flow status=200 duration=4.676015ms
+2026-12-09T15:40:57.6584360Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/projects/story/deliverables status=201 duration=6.114173ms
+2026-12-09T15:40:57.6586543Z 2026/12/09 16:40:42 INFO http request method=GET path=/reviews status=200 duration=5.200248ms
+2026-12-09T15:40:57.6588470Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/tasks status=201 duration=7.378742ms
+2026-12-09T15:40:57.6591315Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/approvals status=201 duration=1.91645ms
+2026-12-09T15:40:57.6593168Z 2026/12/09 16:40:42 INFO http request method=GET path=/reviews status=200 duration=2.98712ms
+2026-12-09T15:40:57.6594391Z 2026/12/09 16:40:42 INFO http request method=POST path=/approvals/3/decide status=403 duration=40.14µs
+2026-12-09T15:40:57.6595213Z 2026/12/09 16:40:42 INFO http request method=GET path=/reviews status=200 duration=2.406137ms
+2026-12-09T15:40:57.6596383Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/projects/story/approval-flow status=200 duration=2.617113ms
+2026-12-09T15:40:57.6597296Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/approvals status=200 duration=1.34021ms
+2026-12-09T15:40:57.6598542Z 2026/12/09 16:40:42 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-09T15:40:57.6599755Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/projects status=201 duration=2.692691ms
+2026-12-09T15:40:57.6600651Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/projects/gov/repos status=201 duration=2.020969ms
+2026-12-09T15:40:57.6601659Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/actors status=201 duration=792.853µs
+2026-12-09T15:40:57.6602517Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/actors/agent-a/tokens status=201 duration=1.09986ms
+2026-12-09T15:40:57.6603339Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/tasks status=201 duration=6.332227ms
+2026-12-09T15:40:57.6604183Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/tasks/GOV-1/claim status=200 duration=7.971117ms
+2026-12-09T15:40:57.6604987Z 2026/12/09 16:40:42 INFO http request method=POST path=/hooks/github status=200 duration=6.059654ms
+2026-12-09T15:40:57.6605725Z 2026/12/09 16:40:42 INFO http request method=GET path=/reviews status=200 duration=2.482977ms
+2026-12-09T15:40:57.6606597Z 2026/12/09 16:40:42 INFO http request method=POST path=/approvals/1/decide status=403 duration=39.367µs
+2026-12-09T15:40:57.6607348Z 2026/12/09 16:40:42 INFO http request method=GET path=/reviews status=200 duration=2.04773ms
+2026-12-09T15:40:57.6608077Z 2026/12/09 16:40:42 INFO http request method=POST path=/hooks/github status=200 duration=5.559272ms
+2026-12-09T15:40:57.6608803Z 2026/12/09 16:40:42 INFO http request method=GET path=/reviews status=200 duration=1.693589ms
+2026-12-09T15:40:57.6610166Z 2026/12/09 16:40:42 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-09T15:40:57.6611300Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/projects status=201 duration=2.556411ms
+2026-12-09T15:40:57.6612068Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/actors status=201 duration=1.026163ms
+2026-12-09T15:40:57.6612908Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/actors/reporter/tokens status=201 duration=1.241785ms
+2026-12-09T15:40:57.6613721Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/blobs status=200 duration=1.636024ms
+2026-12-09T15:40:57.6614579Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/blobs status=200 duration=614.263µs
+2026-12-09T15:40:57.6615434Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/blobs status=200 duration=688.156µs
+2026-12-09T15:40:57.6616296Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/blobs status=200 duration=611.767µs
+2026-12-09T15:40:57.6617027Z 2026/12/09 16:40:42 INFO http request method=POST path=/api/v1/tasks status=201 duration=8.14135ms
+2026-12-09T15:40:57.6617825Z 2026/12/09 16:40:42 INFO http request method=GET path=/api/v1/tasks/BLOB-1/blobs status=200 duration=2.402483ms
+2026-12-09T15:40:57.6637422Z 2026/12/09 16:40:42 INFO http request method=GET path=/api/v1/tasks/BLOB-1/blobs status=200 duration=1.720853ms
+2026-12-09T15:40:57.6690311Z 2026/12/09 16:40:42 INFO http request method=GET path=/assets/app.css status=200 duration=10.131692ms
+2026-12-09T15:40:57.6745892Z 2026/12/09 16:40:43 INFO http request method=POST path=/api/v1/actors/deleter/tokens status=201 duration=1.174419ms
+2026-12-09T15:40:57.6796646Z 2026/12/09 16:40:44 INFO http request method=GET path=/api/v1/events status=200 duration=982.002µs
+2026-12-09T15:40:57.6884805Z 2026/12/09 16:40:45 INFO http request method=PUT path=/api/v1/docs/1/revision status=200 duration=4.263847ms
+2026-12-09T15:40:57.6934645Z 2026/12/09 16:40:46 INFO http request method=DELETE path=/api/v1/tasks/DUPE-2/edges status=204 duration=1.685065ms
+2026-12-09T15:40:57.6986772Z 2026/12/09 16:40:47 INFO http request method=POST path=/api/v1/tasks/HUM-1/state status=200 duration=4.338783ms
+2026-12-09T15:40:57.7037016Z 2026/12/09 16:40:48 INFO http request method=GET path=/api/v1/events status=200 duration=1.570642ms
+2026-12-09T15:40:57.7086345Z 2026/12/09 16:40:51 INFO http request method=POST path=/oauth/consent status=302 duration=159.538µs
+2026-12-09T15:40:57.7134794Z 2026/12/09 16:40:52 INFO http request method=POST path=/api/v1/tasks status=201 duration=16.308918ms
+2026-12-09T15:40:57.7184878Z 2026/12/09 16:40:53 INFO http request method=POST path=/api/v1/projects/a/milestones status=201 duration=3.657807ms
+2026-12-09T15:40:57.7191359Z 2026/12/09 16:40:53 INFO http request method=POST path=/api/v1/refs/rename status=200 duration=47.150241ms
+2026-12-09T15:40:57.7192174Z 2026/12/09 16:40:53 INFO http request method=GET path=/api/v1/rules/RN-REQ-1 status=200 duration=13.698041ms
+2026-12-09T15:40:57.7192990Z 2026/12/09 16:40:53 INFO http request method=GET path=/api/v1/tasks/RN-1 status=200 duration=22.532675ms
+2026-12-09T15:40:57.7193611Z --- FAIL: TestTaskRenameEndToEnd (0.26s)
+2026-12-09T15:40:57.7195151Z     rename_test.go:69: output = "{\"result\":{\"renames\":[{\"kind\":\"task\",\"from\":\"RN-1\",\"to\":\"RN-40\"}],\"rewrites\":[{\"where\":\"RN-REQ-1\",\"field\":\"body\",\"citations\":1}]},\"files\":[{\"path\":\"notes.md\",\"citations\":1}]}\n"
+2026-12-09T15:40:57.7196489Z 2026/12/09 16:40:53 INFO http request method=POST path=/api/v1/projects status=201 duration=5.177208ms
+2026-12-09T15:40:57.7197277Z 2026/12/09 16:40:53 INFO http request method=POST path=/api/v1/actors status=201 duration=2.975411ms
+2026-12-09T15:40:57.7198095Z 2026/12/09 16:40:53 INFO http request method=POST path=/api/v1/actors/kim/tokens status=201 duration=3.479855ms
+2026-12-09T15:40:57.7198902Z 2026/12/09 16:40:53 INFO http request method=POST path=/api/v1/actors status=201 duration=1.888206ms
+2026-12-09T15:40:57.7199723Z 2026/12/09 16:40:53 INFO http request method=POST path=/api/v1/actors/agent/tokens status=201 duration=1.850592ms
+2026-12-09T15:40:57.7200537Z 2026/12/09 16:40:53 INFO http request method=POST path=/api/v1/tasks status=201 duration=17.631248ms
+2026-12-09T15:40:57.7201344Z 2026/12/09 16:40:53 INFO http request method=POST path=/api/v1/tasks/CH-1/claim status=200 duration=17.703218ms
+2026-12-09T15:40:57.7202154Z 2026/12/09 16:40:54 INFO http request method=POST path=/api/v1/reviews status=201 duration=44.030185ms
+2026-12-09T15:40:57.7202941Z 2026/12/09 16:40:54 INFO http request method=GET path=/api/v1/tasks/CH-1 status=200 duration=42.328724ms
+2026-12-09T15:40:57.7203828Z 2026/12/09 16:40:54 INFO http request method=POST path=/api/v1/reviews/1/threads status=201 duration=15.617059ms
+2026-12-09T15:40:57.7204683Z 2026/12/09 16:40:54 INFO http request method=POST path=/api/v1/reviews/1/rounds status=403 duration=7.976467ms
+2026-12-09T15:40:57.7205510Z 2026/12/09 16:40:54 INFO http request method=POST path=/api/v1/reviews/1/rounds status=201 duration=22.030254ms
+2026-12-09T15:40:57.7235191Z 2026/12/09 16:40:54 INFO http request method=GET path=/api/v1/events status=200 duration=1.00574ms
+2026-12-09T15:40:57.7284485Z 2026/12/09 16:40:56 INFO http request method=POST path=/home/reviewed status=403 duration=138.359µs
+2026-12-09T15:40:57.7334166Z 2026/12/09 16:40:57 INFO http request method=GET path=/api/v1/ideas status=200 duration=943.536µs
+2026-12-09T15:40:57.7358434Z 2026/12/09 16:40:57 INFO http request method=POST path=/api/v1/docs/1/reviewers status=200 duration=11.551443ms
+2026-12-09T15:40:57.7359242Z 2026/12/09 16:40:57 INFO http request method=POST path=/api/v1/docs/1/submit status=200 duration=7.137867ms
+2026-12-09T15:40:57.7360026Z 2026/12/09 16:40:57 INFO http request method=POST path=/api/v1/reviews status=201 duration=22.545385ms
+2026-12-09T15:40:57.7360829Z 2026/12/09 16:40:57 INFO http request method=POST path=/api/v1/reviews/1/rounds status=201 duration=9.267313ms
+2026-12-09T15:40:57.7361709Z 2026/12/09 16:40:57 INFO http request method=GET path=/auth/login status=302 duration=219.362µs
+2026-12-09T15:40:57.7362444Z 2026/12/09 16:40:57 INFO http request method=GET path=/auth/callback status=302 duration=5.387875ms
+2026-12-09T15:40:57.7363344Z 2026/12/09 16:40:57 INFO http request method=GET path=/projects/web/reviews/1 status=200 duration=684.244µs
+2026-12-09T15:40:57.7364217Z 2026/12/09 16:40:57 INFO http request method=GET path=/api/v1/reviews/1 status=200 duration=2.180964ms
+2026-12-09T15:40:57.7364755Z FAIL
+2026-12-09T15:40:57.7365152Z FAIL	github.com/sunstoneinstitute/worklode/e2e	17.476s
+2026-12-09T15:40:57.7365568Z FAIL
+2026-12-09T15:40:57.7365913Z make: *** [Makefile:46: test-e2e] Error 1
+2026-12-09T15:40:57.7379706Z ##[error]Process completed with exit code 2.
+2026-12-09T15:40:57.7449268Z ##[group]Run docker rm -f "oxigraph-ci-48338879696-1" || true
+2026-12-09T15:40:57.7449890Z [36;1mdocker rm -f "oxigraph-ci-48338879696-1" || true[0m
+2026-12-09T15:40:57.7475494Z shell: /usr/bin/bash -e {0}
+2026-12-09T15:40:57.7476015Z env:
+2026-12-09T15:40:57.7476310Z   GOTOOLCHAIN: local
+2026-12-09T15:40:57.7476692Z   TEST_SPARQL_URL: http://127.0.0.1:33217
+2026-12-09T15:40:57.7477074Z ##[endgroup]

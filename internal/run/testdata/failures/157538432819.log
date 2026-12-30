@@ -1,0 +1,48 @@
+2026-12-22T09:48:14.3730824Z env:
+2026-12-22T09:48:14.3731710Z   GOTOOLCHAIN: local
+2026-12-22T09:48:14.3732688Z ##[endgroup]
+2026-12-22T09:48:14.6306327Z ##[group]Run set -euo pipefail
+2026-12-22T09:48:14.6306800Z [36;1mset -euo pipefail[0m
+2026-12-22T09:48:14.6307325Z [36;1mgh pr view "$PR_NUMBER" --json body --jq .body > "$RUNNER_TEMP/pr-body.md"[0m
+2026-12-22T09:48:14.6308079Z [36;1mbin/lode-gate-check --base "$BASE" --head "$HEAD" --body-file "$RUNNER_TEMP/pr-body.md"[0m
+2026-12-22T09:48:14.6328712Z shell: /usr/bin/bash -e {0}
+2026-12-22T09:48:14.6329092Z env:
+2026-12-22T09:48:14.6329422Z   GOTOOLCHAIN: local
+2026-12-22T09:48:14.6332038Z   GH_TOKEN: ***
+2026-12-22T09:48:14.6332378Z   PR_NUMBER: 1171
+2026-12-22T09:48:14.6332755Z   BASE: b5137333cb23c38c1077a80d9dafd51ab8cd7fff
+2026-12-22T09:48:14.6333221Z   HEAD: 1854af7e41bd1b71326b58554eb6e2cd917ce395
+2026-12-22T09:48:14.6333648Z ##[endgroup]
+2026-12-22T09:48:15.4492530Z gate: cite rules by ref, never by spec section (WL-REQ-1791):
+2026-12-22T09:48:15.4493782Z   pull request body: "WL-SPEC-76 §" cites a spec section; cite the rule ref, read it with `lode show <doc>#sec-N`
+2026-12-22T09:48:15.4510861Z ##[error]Process completed with exit code 1.
+2026-12-22T09:48:15.4687243Z Post job cleanup.
+2026-12-22T09:48:15.5559234Z [command]/usr/bin/git version
+2026-12-22T09:48:15.5594212Z git version 2.47.3
+2026-12-22T09:48:15.5618461Z Copying '/home/ghrunner/.gitconfig' to '/home/ghrunner/runners/default-1/_work/_temp/96a649b4-4a5b-4f33-a8c8-61c903c9dac7/.gitconfig'
+2026-12-22T09:48:15.5625705Z Temporarily overriding HOME='/home/ghrunner/runners/default-1/_work/_temp/96a649b4-4a5b-4f33-a8c8-61c903c9dac7' before making global git config changes
+2026-12-22T09:48:15.5626981Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-22T09:48:15.5629271Z [command]/usr/bin/git config --global --add safe.directory /home/ghrunner/runners/default-1/_work/worklode/worklode
+2026-12-22T09:48:15.5668705Z Removing SSH command configuration
+2026-12-22T09:48:15.5672850Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-22T09:48:15.5705714Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-22T09:48:15.5951607Z Removing HTTP extra header
+2026-12-22T09:48:15.5956637Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-22T09:48:15.5993612Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-22T09:48:15.6261019Z Removing includeIf entries pointing to credentials config files
+2026-12-22T09:48:15.6265042Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-22T09:48:15.6293347Z includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git.path
+2026-12-22T09:48:15.6294512Z includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git/worktrees/*.path
+2026-12-22T09:48:15.6295150Z includeif.gitdir:/github/workspace/.git.path
+2026-12-22T09:48:15.6295673Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-22T09:48:15.6299859Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git.path
+2026-12-22T09:48:15.6324680Z /home/ghrunner/runners/default-1/_work/_temp/git-credentials-b2e3daed-1991-4fa7-98ba-6824f4fd98c2.config
+2026-12-22T09:48:15.6331804Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git.path \/home\/ghrunner\/runners\/default\-1\/_work\/_temp\/git\-credentials\-b2e3daed\-1991\-4fa7\-98ba\-6824f4fd98c2\.config
+2026-12-22T09:48:15.6367868Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git/worktrees/*.path
+2026-12-22T09:48:15.6392245Z /home/ghrunner/runners/default-1/_work/_temp/git-credentials-b2e3daed-1991-4fa7-98ba-6824f4fd98c2.config
+2026-12-22T09:48:15.6399954Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git/worktrees/*.path \/home\/ghrunner\/runners\/default\-1\/_work\/_temp\/git\-credentials\-b2e3daed\-1991\-4fa7\-98ba\-6824f4fd98c2\.config
+2026-12-22T09:48:15.6431870Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-22T09:48:15.6458056Z /github/runner_temp/git-credentials-b2e3daed-1991-4fa7-98ba-6824f4fd98c2.config
+2026-12-22T09:48:15.6463308Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-b2e3daed\-1991\-4fa7\-98ba\-6824f4fd98c2\.config
+2026-12-22T09:48:15.6496266Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-22T09:48:15.6520088Z /github/runner_temp/git-credentials-b2e3daed-1991-4fa7-98ba-6824f4fd98c2.config
