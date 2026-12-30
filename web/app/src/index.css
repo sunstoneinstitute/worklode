@@ -475,6 +475,13 @@ body[data-scroll-locked] {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
 }
+.bn-container .bn-image img {
+  max-width: 100%;
+}
+.bn-container .bn-image figcaption {
+  font-size: var(--text-sm);
+  color: var(--muted-foreground);
+}
 .bn-container .bn-callout {
   display: flex;
   flex-direction: column;

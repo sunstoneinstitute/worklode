@@ -48,7 +48,7 @@ func TestParseConstructs(t *testing.T) {
 		{"check done", "- [x] done\n", "checkListItem", "- [x] done", `{"checked":true}`},
 		{"table", "| a | b |\n|---|---|\n| 1 | 2 |\n", "table", "| a | b |\n|---|---|\n| 1 | 2 |", ""},
 		{"fenced code", "```go\nx := 1\n```\n", "codeBlock", "```go\nx := 1\n```", `{"language":"go"}`},
-		{"fenced empty", "```\n```\n", "codeBlock", "```\n```", ""},
+		{"fenced empty", "```\n```\n", "codeBlock", "```\n```", `{"language":""}`},
 		{"tilde fence", "~~~~py\na\n~~~~\n", "codeBlock", "~~~~py\na\n~~~~", `{"language":"py"}`},
 		{"mermaid", "```{mermaid}\ngraph TD\n```\n", "codeBlock", "```{mermaid}\ngraph TD\n```", `{"language":"mermaid"}`},
 		{"quote", "> quoted\n", "quote", "> quoted", ""},
@@ -77,7 +77,8 @@ func TestParseConstructs(t *testing.T) {
 		{"link of a break in a table with text", "| a |\n|---|\n| A [<br/>](y) b |\n", "source", "| a |\n|---|\n| A [<br/>](y) b |", ""},
 		{"styled link of breaks in a table", "| a |\n|---|\n| **[<br>*<br>*](y)** |\n", "source", "| a |\n|---|\n| **[<br>*<br>*](y)** |", ""},
 		{"link of text and a hard break", "A [x\\\ny](u) b\n", "paragraph", "A [x\\\ny](u) b", ""},
-		{"link of an emoji and a hard break", ":tada: [:tada:\\\n](u) b\n", "paragraph", ":tada: [:tada:\\\n](u) b", ""},
+		// The writer puts the break after the link, where the editor cannot tell it from this.
+		{"link of an emoji and a hard break", ":tada: [:tada:\\\n](u) b\n", "source", ":tada: [:tada:\\\n](u) b", ""},
 		{"link of text and a break in a table", "| a |\n|---|\n| [x<br>`y`](u) |\n", "table", "| a |\n|---|\n| [x<br>`y`](u) |", ""},
 	}
 	for _, c := range cases {
@@ -185,14 +186,15 @@ func TestParseTableContent(t *testing.T) {
 func TestCalloutFence(t *testing.T) {
 	md := []byte("::: {.callout-warning}\nCareful.\n:::\n")
 	blocks, _ := mdblocks.Parse(md, mdblocks.Subject("doc"))
-	if blocks[0].Type != "callout" || string(blocks[0].Props) != `{"kind":"warning"}` || len(blocks[0].Children) != 1 {
+	if blocks[0].Type != "callout" || string(blocks[0].Props) != `{"kind":"warning"}` || len(blocks[0].Children) != 0 {
 		t.Fatalf("got %+v", blocks[0])
 	}
 	if got := string(md[blocks[0].Range.Start:blocks[0].Range.End]); got != strings.TrimSuffix(string(md), "\n") {
 		t.Fatalf("range %q", got)
 	}
-	if blocks[0].Children[0].Type != "paragraph" {
-		t.Fatalf("child %+v", blocks[0].Children[0])
+	// Its first paragraph is the callout's own line.
+	if c := blocks[0].Content; len(c) != 1 || c[0].Text != "Careful." || c[0].Offset != len("::: {.callout-warning}\n") {
+		t.Fatalf("content %+v", c)
 	}
 }
 
@@ -212,7 +214,7 @@ func TestHeadingAnchor(t *testing.T) {
 	}
 }
 
-// TestQuartoInline checks inline content reaches callout children and an
+// TestQuartoInline checks inline content reaches a callout and an
 // anchored heading, without the `{#id}` attribute.
 func TestQuartoInline(t *testing.T) {
 	md := []byte("## A **bold** title {#purpose}\n\n::: {.callout-note}\nSee *this*.\n:::\n")
@@ -221,7 +223,7 @@ func TestQuartoInline(t *testing.T) {
 	if len(h) != 3 || !h[1].Styles["bold"] || h[1].Text != "bold" || strings.Contains(h[2].Text, "{") {
 		t.Fatalf("heading content %+v", h)
 	}
-	c := blocks[1].Children[0].Content
+	c := blocks[1].Content
 	if len(c) < 2 || !c[1].Styles["italic"] || c[1].Text != "this" || string(md[c[1].Offset:c[1].Offset+4]) != "this" {
 		t.Fatalf("callout content %+v", c)
 	}

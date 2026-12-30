@@ -376,6 +376,8 @@ var routeGuards = map[string]routeGuard{
 	"PUT /api/v1/locks/{kind}/{id}":         guarded(permDocWrite),
 	"DELETE /api/v1/locks/{kind}/{id}":      guarded(permDocWrite),
 	"POST /api/v1/locks/{kind}/{id}/unlock": guarded(permDocWrite),
+	// The editor's report on a save's result, from whoever can take its lock.
+	"POST /api/v1/editor-checks":            guarded(permDocWrite),
 	"PUT /api/v1/docs/{id}/body":            guardedAny(permDocWrite),
 	"POST /api/v1/docs/{id}/patch":          guardedAny(permDocWrite),
 	"PUT /api/v1/docs/{id}/edges":           guarded(permDocImport),

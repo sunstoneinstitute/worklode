@@ -575,6 +575,9 @@ type server struct {
 	// refRenames counts `lode <kind> rename` requests (WL-REQ-1945), by
 	// kind and outcome; a dry run is not counted.
 	refRenames *prometheus.CounterVec
+	// editorSaves counts blocks writes by kind and outcome (editorSaveOutcomes),
+	// and editorChecks the editor's comparisons after them (bodyblocks.go).
+	editorSaves, editorChecks *prometheus.CounterVec
 
 	// approvalDecisions counts decisions submitted to the web and API decide
 	// routes, by decision and outcome; see observeApprovalDecision. The session refusal in front of the route is
@@ -1057,6 +1060,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("PUT /api/v1/locks/{kind}/{id}", s.checkInLock)
 	r.api("DELETE /api/v1/locks/{kind}/{id}", s.releaseLock)
 	r.api("POST /api/v1/locks/{kind}/{id}/unlock", s.unlockBody)
+	r.api("POST /api/v1/editor-checks", s.addEditorCheck)
 	r.api("POST /api/v1/projects/{id}/rules/supersede", s.supersedeRules)
 	r.api("POST /api/v1/projects/{id}/refs/derive", s.deriveRefs)
 	r.api("POST /api/v1/refs/rename", s.renameRef)

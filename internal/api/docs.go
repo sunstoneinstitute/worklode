@@ -744,6 +744,15 @@ func (s *server) updateDocBody(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var p model.BodyParams
+	if err := readQuery(r, &p); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wantBlocks, ok := asBlocks(w, p)
+	if !ok {
+		return
+	}
 	var req model.UpdateDocBodyInput
 	if err := readJSON(w, r, &req); err != nil {
 		writeBodyErr(w, err)
@@ -756,13 +765,14 @@ func (s *server) updateDocBody(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	if req.Blocks != nil {
+	fromBlocks := req.Blocks != nil
+	if fromBlocks {
 		// A spec's text changes through its rules (WL-REQ-1300).
 		if existing.Kind == "spec" {
 			writeErr(w, http.StatusUnprocessableEntity, "a spec's body takes no blocks: edit its rules (WL-REQ-1300)")
 			return
 		}
-		if req.Body, ok = blocksMarkdown(w, req.Body != "", req.Blocks); !ok {
+		if req.Body, ok = s.blocksMarkdown(w, "doc", req.Body != "", req.Blocks); !ok {
 			return
 		}
 		req.Blocks = nil
@@ -790,9 +800,16 @@ func (s *server) updateDocBody(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	doc := s.withProjectKey(r.Context(), *updated)
-	doc.Warnings = warnings
-	writeJSON(w, http.StatusOK, doc)
+	if fromBlocks {
+		s.countEditorSave("doc", "stored")
+	}
+	saved := model.SavedDoc{Doc: s.withProjectKey(r.Context(), *updated)}
+	saved.Warnings = warnings
+	if saved.BlocksBody, err = savedBlocks("doc", wantBlocks, updated.Body); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
 }
 
 // patchDoc handles POST /api/v1/docs/{id}/patch: WL-REQ-171's in-place
@@ -1372,7 +1389,8 @@ var docRouteDocs = map[string]routeDoc{
 	"PUT /api/v1/docs/{id}/body": {
 		summary:   "Replace a document's body, as Markdown or (not on a spec) as editor blocks",
 		request:   model.UpdateDocBodyInput{},
-		responses: map[int]any{http.StatusOK: model.Doc{}, http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusConflict: bodySaveConflict},
+		responses: map[int]any{http.StatusOK: model.SavedDoc{}, http.StatusUnprocessableEntity: model.BodyRefusal{}, http.StatusConflict: bodySaveConflict},
+		params:    model.BodyParams{},
 	},
 	"POST /api/v1/docs/{id}/patch": {
 		summary:   "Amend an accepted document in place",

@@ -38,6 +38,31 @@ type InlineContent struct {
 	Offset  int             `json:"offset"`
 }
 
+// UnmarshalJSON reads a run. A style with a value, such as a text colour, is
+// kept as set, so a write can refuse it by name (BlockRefusal).
+func (c *InlineContent) UnmarshalJSON(data []byte) error {
+	type plain InlineContent
+	var raw struct {
+		plain
+		Styles map[string]json.RawMessage `json:"styles"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*c = InlineContent(raw.plain)
+	for style, v := range raw.Styles {
+		switch string(v) {
+		case "false", "null", `""`, `"default"`:
+		default:
+			if c.Styles == nil {
+				c.Styles = map[string]bool{}
+			}
+			c.Styles[style] = true
+		}
+	}
+	return nil
+}
+
 // TableContent is BlockNote 0.56's tableContent. HeaderRows and HeaderCols are
 // optional there. A column width is null when unset.
 type TableContent struct {
@@ -98,8 +123,72 @@ type BlocksBody struct {
 	BodySHA256 string        `json:"body_sha256,omitempty"`
 }
 
+// BlockRefusal is why a blocks write was refused, and the block it is about.
+// A write is stored only when its Markdown reads back as the blocks sent
+// (WL-REQ-1867).
+type BlockRefusal struct {
+	// Reason is one of RefusalReasons.
+	Reason string `json:"reason"`
+	// Path leads to the block: its index among the blocks sent, then its index
+	// among its parent's children, and so on. Empty for the whole body.
+	Path      []int  `json:"path"`
+	BlockID   string `json:"block_id,omitempty"` // the block's id, when it was sent with one
+	BlockType string `json:"block_type,omitempty"`
+	// Message says it to the person who wrote the block.
+	Message string `json:"message"`
+	// Excerpt is the start of the block's text.
+	Excerpt string `json:"excerpt,omitempty"`
+}
+
+func (r *BlockRefusal) Error() string { return r.Message }
+
+// RefusalReasons is every BlockRefusal.Reason.
+var RefusalReasons = []string{
+	"unknown_block", "nested", "too_deep", "style", "format", "table", "heading_break",
+	"anchor", "code_language", "character", "source", "changed",
+}
+
+// BodyRefusal is the 422 of a refused blocks write: nothing was stored. Its
+// error is what ErrorResponse holds, for a client that knows no more. Refused
+// is absent when the write was refused for another reason.
+type BodyRefusal struct {
+	Error   string        `json:"error"`
+	Refused *BlockRefusal `json:"refused,omitempty"`
+}
+
+// EditorCheckInput is the body of POST /api/v1/editor-checks: whether the blocks
+// a save stored show what the editor showed. It holds no text of the body.
+type EditorCheckInput struct {
+	Kind   string `json:"kind"`   // doc | rule | task
+	Result string `json:"result"` // same | different
+	// BlockType is the type of the first block that differs.
+	BlockType string `json:"block_type,omitempty"`
+}
+
+// SavedDoc, SavedRule and SavedTask answer a write that may hold a body. With
+// ?as=blocks, the body as stored comes as blocks too, for the editor to compare
+// with what it shows.
+type (
+	SavedDoc struct {
+		Doc
+		BlocksBody
+	}
+	SavedRule struct {
+		Rule
+		BlocksBody
+	}
+	SavedTask struct {
+		Task
+		BlocksBody
+	}
+)
+
+// EditorBlockTypes is every block type a body may hold (WL-REQ-1871).
+func EditorBlockTypes() []string { return slices.Clone(editorBlockTypes) }
+
 // BodyParams is the query of GET /api/v1/docs/{id}, /rules/{id} and
-// /tasks/{id}. As is "blocks" or empty.
+// /tasks/{id}, and of the writes of their bodies: with As, "blocks" or empty,
+// the answer holds the stored body as blocks.
 type BodyParams struct {
 	As string `query:"as"`
 }

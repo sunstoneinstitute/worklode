@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yuin/goldmark/ast"
+	east "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -28,14 +31,61 @@ func Normalize(md []byte) []byte {
 // items, children indented to their list item's text. Run text is literal:
 // where it would read as markup, it is written with backslash escapes
 // (escape.go).
+//
+// It writes any blocks. What Markdown cannot hold, such as text under a
+// paragraph, is not in what it writes: a person's blocks go through Save.
 func Write(blocks []model.EditorBlock) ([]byte, error) {
+	return newWriter(false, blocks).write(blocks)
+}
+
+// writer writes the blocks of one body.
+type writer struct {
+	strings.Builder
+	attrs  bool              // the body's headings have attributes (Subject)
+	labels map[string]string // the link and footnote definitions in its source blocks, by label
+}
+
+func newWriter(attrs bool, body []model.EditorBlock) *writer {
+	w := &writer{attrs: attrs, labels: map[string]string{}}
+	w.define(body)
+	return w
+}
+
+// define adds the definitions in bs to w's labels: text that names one would
+// read as its link.
+func (w *writer) define(bs []model.EditorBlock) {
+	for _, b := range bs {
+		w.define(b.Children)
+		if b.Type != "source" {
+			continue
+		}
+		md := sourceOf(b)
+		if !strings.Contains(md, "]:") {
+			continue
+		}
+		doc := parser.Parse(text.NewReader([]byte(md)))
+		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+			switch n := n.(type) {
+			case *ast.LinkReferenceDefinition:
+				if entering {
+					w.labels[label(string(n.Label))] = "[" + string(n.Label) + "]: x"
+				}
+			case *east.Footnote:
+				w.labels[label("^"+string(n.Ref))] = "[^" + string(n.Ref) + "]: x"
+			}
+			return ast.WalkContinue, nil
+		})
+	}
+}
+
+func (w *writer) write(blocks []model.EditorBlock) ([]byte, error) {
 	for _, b := range blocks {
 		if err := b.Validate(); err != nil {
 			return nil, err
 		}
 	}
-	var w strings.Builder
-	writeBlocks(&w, blocks, "")
+	w.Reset()
+	w.writeBlocks(blocks, "", false, false)
 	if w.Len() == 0 {
 		return nil, nil
 	}
@@ -43,83 +93,109 @@ func Write(blocks []model.EditorBlock) ([]byte, error) {
 	return []byte(w.String()), nil
 }
 
+func sourceOf(b model.EditorBlock) string {
+	var p struct{ Markdown string }
+	_ = json.Unmarshal(b.Props, &p)
+	return p.Markdown
+}
+
 func isItem(b model.EditorBlock) bool {
 	return b.Type == "bulletListItem" || b.Type == "numberedListItem" || b.Type == "checkListItem"
 }
 
 // writeBlocks writes blocks with every line after the first prefixed by
-// indent. The first line's indentation is the caller's.
-func writeBlocks(w *strings.Builder, blocks []model.EditorBlock, indent string) {
+// indent. The first line's indentation is the caller's. callout says they are
+// in a callout, and under that they follow the text of their list item.
+func (w *writer) writeBlocks(blocks []model.EditorBlock, indent string, callout, under bool) {
+	blocks = w.visible(blocks)
 	number := 0
 	for i, b := range blocks {
 		if i > 0 {
-			w.WriteString(sep(blocks[i-1], b, indent))
+			under = isParagraph(blocks[i-1])
+			w.WriteString(w.sep(blocks[i-1], b, indent))
 			w.WriteString(indent)
 		}
 		if b.Type == "numberedListItem" {
-			var p struct{ Start int }
+			var p struct{ Start *int }
 			_ = json.Unmarshal(b.Props, &p)
 			switch {
-			case p.Start != 0:
-				number = p.Start
-			case i == 0 || blocks[i-1].Type != "numberedListItem":
-				number = 1
+			case i > 0 && blocks[i-1].Type == "numberedListItem":
+				number++ // the editor counts on too, whatever start says
+			case p.Start != nil && *p.Start > 0:
+				number = *p.Start
 			default:
-				number++
+				number = 1
 			}
 		}
-		writeBlock(w, b, indent, number)
+		w.writeBlock(b, indent, number, callout, under)
 	}
 }
 
-func sep(prev, next model.EditorBlock, indent string) string {
+// visible is bs without the blocks Markdown has no text for: empty paragraphs
+// and blank source.
+func (w *writer) visible(bs []model.EditorBlock) []model.EditorBlock {
+	return slices.DeleteFunc(slices.Clone(bs), func(b model.EditorBlock) bool {
+		return b.Type == "paragraph" && len(glyphs(b.Content)) == 0 || b.Type == "source" && strings.TrimSpace(sourceOf(b)) == ""
+	})
+}
+
+// isParagraph reports whether b is stored as a paragraph, or ends in one: a
+// line that opens with a colon after it would define it.
+func isParagraph(b model.EditorBlock) bool {
+	if b.Type != "source" {
+		return b.Type == "paragraph" || b.Type == "image"
+	}
+	md := []byte(sourceOf(b))
+	last := parser.Parse(text.NewReader(md)).LastChild()
+	return last != nil && (last.Kind() == ast.KindParagraph || last.Kind() == east.KindDefinitionList)
+}
+
+func (w *writer) sep(prev, next model.EditorBlock, indent string) string {
 	if isItem(prev) && isItem(next) {
 		return "\n"
 	}
 	// Goldmark ends every open list at a blank line after an empty item, so
 	// inside a list the next block follows that item directly. Indented code
 	// would then be the empty item's own.
-	if indent != "" && endsEmpty(prev) && !indentedCode(next) {
+	if indent != "" && w.endsEmpty(prev) && !indentedCode(next) {
 		return "\n"
 	}
 	return "\n\n"
 }
 
 // endsEmpty reports whether b's last line is a list marker alone.
-func endsEmpty(b model.EditorBlock) bool {
+func (w *writer) endsEmpty(b model.EditorBlock) bool {
 	if !isItem(b) {
 		return false
 	}
-	if n := len(b.Children); n > 0 {
-		return endsEmpty(b.Children[n-1])
+	if kids := w.visible(b.Children); len(kids) > 0 {
+		return w.endsEmpty(kids[len(kids)-1])
 	}
-	return b.Type != "checkListItem" && strings.TrimSpace(writeText(b.Content, "- ")) == ""
+	return b.Type != "checkListItem" && strings.TrimSpace(w.writeText(b.Content, line{lead: "- "})) == ""
 }
 
 func indentedCode(b model.EditorBlock) bool {
-	var p struct{ Markdown string }
-	_ = json.Unmarshal(b.Props, &p)
-	return b.Type == "source" && strings.HasPrefix(p.Markdown, " ")
+	return b.Type == "source" && strings.HasPrefix(sourceOf(b), " ")
 }
 
-func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number int) {
+func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, callout, under bool) {
 	switch b.Type {
 	case "paragraph":
-		w.WriteString(breaks(writeText(b.Content, ""), indent))
+		w.WriteString(breaks(w.writeText(b.Content, line{callout: callout, under: under}), indent))
 	case "heading":
 		var p struct {
 			Level  int
 			Anchor string
 		}
 		_ = json.Unmarshal(b.Props, &p)
-		line := strings.Repeat("#", max(p.Level, 1))
-		if t := writeText(b.Content, "# "); t != "" {
-			line += " " + t
+		head := strings.Repeat("#", max(p.Level, 1))
+		if t := w.writeText(b.Content, line{lead: "# "}); t != "" {
+			head += " " + t
 		}
 		if p.Anchor != "" {
-			line += " {#" + p.Anchor + "}"
+			head += " {#" + p.Anchor + "}"
 		}
-		w.WriteString(line)
+		w.WriteString(head)
 	case "bulletListItem", "numberedListItem", "checkListItem":
 		marker := "- "
 		if b.Type == "numberedListItem" {
@@ -129,7 +205,7 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 		if b.Type == "checkListItem" {
 			lead = "- [ ] "
 		}
-		text := writeText(b.Content, lead)
+		text := w.writeText(b.Content, line{lead: lead, callout: callout})
 		if b.Type == "checkListItem" {
 			var p struct{ Checked bool }
 			_ = json.Unmarshal(b.Props, &p)
@@ -140,15 +216,15 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 			text = box + text
 		}
 		w.WriteString(breaks(strings.TrimRight(marker+text, " "), indent+strings.Repeat(" ", len(marker))))
-		if len(b.Children) > 0 {
+		if len(w.visible(b.Children)) > 0 {
 			child := indent + strings.Repeat(" ", len(marker))
-			var kids strings.Builder
-			writeBlocks(&kids, b.Children, child)
+			kids := &writer{attrs: w.attrs, labels: w.labels}
+			kids.writeBlocks(b.Children, child, callout, len(b.Content) > 0)
 			switch {
 			case text != "" && notUnderText.MatchString(kids.String()):
 				w.WriteString("\n\n" + child)
 			case text != "":
-				w.WriteString(sep(b, b.Children[0], "") + child)
+				w.WriteString(w.sep(b, w.visible(b.Children)[0], "") + child)
 			// A blank line after a bare marker ends the item, so the first
 			// child opens on the marker's line, or on the next one when it
 			// starts with a space, or with a dash after a "- " marker: "- ---"
@@ -164,52 +240,53 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 	case "codeBlock":
 		var p struct{ Language string }
 		_ = json.Unmarshal(b.Props, &p)
-		var body strings.Builder
-		for _, r := range b.Content {
-			body.WriteString(r.Text)
-		}
-		code := body.String()
+		code := plainText(b.Content)
 		fence := strings.Repeat("`", max(3, longestRun(code, '`')+1))
 		lang := p.Language
 		if lang == "mermaid" {
 			lang = "{mermaid}"
 		}
 		w.WriteString(fence + lang + "\n")
+		// The last line's newline is the fence's, but code of blank lines alone
+		// is written as it is: "" is no line.
+		if strings.Trim(code, "\n") != "" {
+			code += "\n"
+		}
 		for _, line := range strings.SplitAfter(code, "\n") {
-			if line == "" {
-				continue
-			}
-			if line != "\n" {
+			if line != "\n" && line != "" {
 				w.WriteString(indent)
 			}
 			w.WriteString(line)
 		}
-		if code != "" && !strings.HasSuffix(code, "\n") {
-			w.WriteByte('\n')
-		}
 		w.WriteString(indent + fence)
 	case "quote":
-		w.WriteString(breaks(strings.TrimRight("> "+writeText(b.Content, "> "), " "), indent+"> "))
+		w.WriteString(breaks(strings.TrimRight("> "+w.writeText(b.Content, line{lead: "> "}), " "), indent+"> "))
 	case "callout":
 		var p struct{ Kind string }
 		_ = json.Unmarshal(b.Props, &p)
+		if p.Kind == "" {
+			p.Kind = "note" // the editor's default
+		}
 		w.WriteString("::: {.callout-" + p.Kind + "}\n")
-		if len(b.Children) > 0 {
+		// The callout's own line is its first paragraph.
+		kids := b.Children
+		if len(b.Content) > 0 {
+			kids = append([]model.EditorBlock{{Type: "paragraph", Content: b.Content}}, kids...)
+		}
+		if len(w.visible(kids)) > 0 {
 			w.WriteString(indent)
-			writeBlocks(w, b.Children, indent)
+			w.writeBlocks(kids, indent, true, false)
 			w.WriteString("\n")
 		}
 		w.WriteString(indent + ":::")
 	case "image":
 		var p struct{ Caption, URL string }
 		_ = json.Unmarshal(b.Props, &p)
-		w.WriteString("![" + writeCaption(p.Caption) + "](" + dest(p.URL) + ")")
+		w.WriteString("![" + writeCaption(p.Caption) + "](" + dest(p.URL, false) + ")")
 	case "table":
-		writeTable(w, b.TableContent, indent)
+		w.writeTable(b.TableContent, indent)
 	case "source":
-		var p struct{ Markdown string }
-		_ = json.Unmarshal(b.Props, &p)
-		for i, line := range strings.Split(p.Markdown, "\n") {
+		for i, line := range strings.Split(sourceOf(b), "\n") {
 			if i > 0 {
 				w.WriteByte('\n')
 				if line != "" {
@@ -226,7 +303,7 @@ func writeBlock(w *strings.Builder, b model.EditorBlock, indent string, number i
 // or a number but 1 continues it.
 var notUnderText = regexp.MustCompile(`\A(?:(?:-|\d+\.)(?:\n|\z)|(?:[2-9]|\d{2,})\. )`)
 
-func writeTable(w *strings.Builder, tc *model.TableContent, indent string) {
+func (w *writer) writeTable(tc *model.TableContent, indent string) {
 	if tc == nil {
 		return
 	}
@@ -236,7 +313,7 @@ func writeTable(w *strings.Builder, tc *model.TableContent, indent string) {
 		}
 		cells := make([]string, len(row.Cells))
 		for j, c := range row.Cells {
-			cells[j] = writeCell(c.Content)
+			cells[j] = w.writeCell(c.Content)
 		}
 		w.WriteString(strings.ReplaceAll("| "+strings.Join(cells, " | ")+" |", "  |", " |"))
 		if i == 0 {
@@ -246,8 +323,6 @@ func writeTable(w *strings.Builder, tc *model.TableContent, indent string) {
 }
 
 var styleOrder = []string{"bold", "italic", "strike"}
-
-var delim = map[string]string{"bold": "**", "italic": "*", "strike": "~~"}
 
 // breaks writes each hard line break in line as a backslash before the
 // newline (WL-1423), the next line prefixed by indent. A break at the end has
@@ -259,85 +334,6 @@ func breaks(line, indent string) string {
 		lines[i+1] = strings.TrimLeft(lines[i+1], " \t") // Markdown drops it
 	}
 	return strings.Join(lines, "\\\n"+indent)
-}
-
-// writeInline writes runs on one line, except a hard line break, which stays
-// "\n" outside a code span and a table cell, where it is "<br>". Emphasis delimiters nest: a style
-// that runs on longer is opened first, so it closes last. In a table cell an unescaped
-// pipe is escaped: the table parser drops the backslash inside a code span.
-// lineStart says runs open a line, and inLink that they are a link's text.
-func writeInline(runs []model.InlineContent, s spelling, cell, lineStart, inLink bool) string {
-	runs = mergeText(runs)
-	var b strings.Builder
-	var open []string
-	keep := make([]map[int]bool, len(runs))
-	if s.esc {
-		keep = markBrackets(runs, inLink)
-	}
-	closeTo := func(styles map[string]bool) {
-		for len(open) > 0 && !keepAll(open, styles) {
-			b.WriteString(delim[open[len(open)-1]])
-			open = open[:len(open)-1]
-		}
-	}
-	// around is the styles of link i that open or stay open outside it. A
-	// delimiter between a link and a word would not read as one.
-	around := func(i int) map[string]bool {
-		styles := map[string]bool{}
-		if !s.around {
-			return styles
-		}
-		for style := range shared(runs[i]) {
-			next := i+1 < len(runs) && shared(runs[i+1])[style]
-			if slices.Contains(open, style) {
-				styles[style] = next || i+1 == len(runs) || runs[i+1].Type == "link" || !isWord(runs[i+1].Text[0])
-			} else {
-				styles[style] = next && (b.Len() == 0 || !isWord(b.String()[b.Len()-1]))
-			}
-		}
-		return styles
-	}
-	for i, r := range runs {
-		styles := r.Styles
-		if r.Type == "link" {
-			styles = around(i)
-		}
-		closeTo(styles)
-		var add []string
-		for _, s := range styleOrder {
-			if styles[s] && !slices.Contains(open, s) {
-				add = append(add, s)
-			}
-		}
-		slices.SortStableFunc(add, func(x, y string) int { return lasts(runs[i:], y) - lasts(runs[i:], x) })
-		for _, s := range add {
-			b.WriteString(delim[s])
-			open = append(open, s)
-		}
-		if r.Type == "link" {
-			b.WriteString(writeLink(r, open, s, cell))
-			continue
-		}
-		text := r.Text
-		if r.Styles["code"] {
-			text = strings.ReplaceAll(text, "\n", " ")
-		}
-		if s.esc && !r.Styles["code"] {
-			text = escapeText(text, lineStart && i == 0, keep[i])
-		}
-		switch {
-		case cell && r.Styles["code"]:
-			text = strings.ReplaceAll(text, "|", `\|`) // a backslash before it is the code's own
-		case cell:
-			text = strings.ReplaceAll(escapePipes(text), "\n", "<br>")
-		}
-		if r.Styles["code"] {
-			text = codeSpan(text)
-		}
-		b.WriteString(text)
-	}
-	closeTo(nil)
-	return b.String()
 }
 
 // escapePipes escapes each pipe an odd run of backslashes does not already.
@@ -398,32 +394,39 @@ func lasts(runs []model.InlineContent, s string) int {
 }
 
 // writeLink writes l in a line where the styles in open are open.
-func writeLink(l model.InlineContent, open []string, s spelling, cell bool) string {
-	content := slices.Clone(l.Content)
-	for i, r := range content {
-		content[i].Styles = maps.Clone(r.Styles)
+func writeLink(r model.InlineContent, open []string, s spelling, l line) string {
+	content := slices.Clone(r.Content)
+	for i, c := range content {
+		content[i].Styles = maps.Clone(c.Styles)
 		for _, style := range open {
 			delete(content[i].Styles, style)
 		}
 	}
-	text := writeInline(content, spelling{esc: s.esc}, cell, false, true)
+	content = bareSpaces(content, false)
+	s.around, s.colon = false, false
+	text := writeInline(content, s, line{cell: l.cell, link: true})
 	if len(content) == 1 && len(content[0].Styles) == 0 {
 		// Only a URL with a scheme or an email address is an autolink: <a.md> is not.
 		t := content[0].Text
-		if t == l.Href && util.FindURLIndex([]byte(t)) == len(t) ||
-			(t == l.Href || "mailto:"+t == l.Href) && util.FindEmailIndex([]byte(t)) == len(t) {
+		if t == r.Href && util.FindURLIndex([]byte(t)) == len(t) ||
+			(t == r.Href || "mailto:"+t == r.Href) && util.FindEmailIndex([]byte(t)) == len(t) {
 			return "<" + t + ">"
 		}
 	}
-	href := dest(l.Href)
-	if cell {
-		href = escapePipes(href)
-	}
-	return "[" + text + "](" + href + ")"
+	return "[" + text + "](" + dest(r.Href, l.cell) + ")"
 }
 
-func dest(u string) string {
-	if strings.ContainsAny(u, " ()<>") {
+// dest is u as a link's destination. A character that would end it, or end a
+// table cell, is percent-encoded, which names the same target.
+func dest(u string, cell bool) string {
+	u = strings.NewReplacer("<", "%3C", ">", "%3E", "\n", "%0A", "\r", "%0D").Replace(u)
+	if n := len(u) - len(strings.TrimRight(u, `\`)); n%2 == 1 {
+		u = u[:len(u)-1] + "%5C" // it would escape the bracket
+	}
+	if cell && escapePipes(u) != u {
+		u = strings.ReplaceAll(u, "|", "%7C")
+	}
+	if strings.ContainsAny(u, " ()\t") {
 		return "<" + u + ">"
 	}
 	return u

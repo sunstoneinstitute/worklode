@@ -565,10 +565,13 @@
     },
     {
       "type": "codeBlock",
+      "props": {
+        "language": ""
+      },
       "content": [
         {
           "type": "text",
-          "text": "WL-SPEC-\u003cn\u003e   accepted   3/9 need planning   sec-2.4(plan-draft) sec-4(unplanned) sec-6(deferred:\u003cowner\u003e)\n",
+          "text": "WL-SPEC-\u003cn\u003e   accepted   3/9 need planning   sec-2.4(plan-draft) sec-4(unplanned) sec-6(deferred:\u003cowner\u003e)",
           "offset": 1950
         }
       ],

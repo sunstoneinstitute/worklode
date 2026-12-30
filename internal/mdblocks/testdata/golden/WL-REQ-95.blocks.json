@@ -2,10 +2,13 @@
   "blocks": [
     {
       "type": "codeBlock",
+      "props": {
+        "language": ""
+      },
       "content": [
         {
           "type": "text",
-          "text": "Claim(ctx, taskID, actorID, worktree, ttl) (*Lease, error)\n",
+          "text": "Claim(ctx, taskID, actorID, worktree, ttl) (*Lease, error)",
           "offset": 4
         }
       ],

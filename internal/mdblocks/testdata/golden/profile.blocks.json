@@ -268,7 +268,7 @@
       "content": [
         {
           "type": "text",
-          "text": "x := 1\n",
+          "text": "x := 1",
           "offset": 380
         }
       ],
@@ -290,7 +290,7 @@
         },
         {
           "type": "text",
-          "text": "  A --\u003e B\n",
+          "text": "  A --\u003e B",
           "offset": 414
         }
       ],
@@ -318,20 +318,11 @@
       "props": {
         "kind": "warning"
       },
-      "children": [
+      "content": [
         {
-          "type": "paragraph",
-          "content": [
-            {
-              "type": "text",
-              "text": "Careful.",
-              "offset": 467
-            }
-          ],
-          "range": {
-            "start": 467,
-            "end": 475
-          }
+          "type": "text",
+          "text": "Careful.",
+          "offset": 467
         }
       ],
       "range": {

@@ -214,6 +214,7 @@ function BodyEditPage({
           </section>
         ) : (
         <BodyEditor
+          anchors
           key={base.key}
           blocks={base.blocks as Blocks}
           readOnly={!editable}

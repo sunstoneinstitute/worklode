@@ -1,20 +1,7 @@
 import { useEffect, useRef } from "react"
 import { type BlockNoteEditorOptions, BlockNoteSchema, markdownToHTML } from "@blocknote/core"
-import { SideMenuExtension } from "@blocknote/core/extensions"
-import {
-  BlockColorsItem,
-  DragHandleMenu,
-  RemoveBlockItem,
-  SideMenu,
-  SideMenuController,
-  TableColumnHeaderItem,
-  TableRowHeaderItem,
-  createReactBlockSpec,
-  useBlockNoteEditor,
-  useCreateBlockNote,
-  useDictionary,
-  useExtensionState,
-} from "@blocknote/react"
+import { FilePanelExtension } from "@blocknote/core/extensions"
+import { createReactBlockSpec, useCreateBlockNote } from "@blocknote/react"
 import { BlockNoteView } from "@blocknote/shadcn"
 import "@blocknote/shadcn/style.css"
 import { Badge } from "@/components/ui/badge"
@@ -23,17 +10,20 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useHtmlDark } from "@/hooks/use-dark-mode"
-import { schema, styleSpecs } from "./schema"
+import { BodyMenus, useMenuKeys } from "./menus"
+import { blockSpecs, keyboard, styleSpecs } from "./schema"
+import { bodyRules } from "./storable-extension"
 import { type BodyComments, threadHighlights, useThreadMarks } from "./threads"
 
-const { heading, source, callout } = schema.blockSpecs
+const { heading, source, callout, image } = blockSpecs
 
 // schema.ts's block set, with React renderers for its three custom specs
 export const bodySchema = BlockNoteSchema.create({
   blockSpecs: {
-    ...schema.blockSpecs,
+    ...blockSpecs,
     heading: createReactBlockSpec(heading.config, {
       parse: heading.implementation.parse,
+      experimental_keyboard: keyboard.heading,
       render: ({ block, contentRef }) => {
         const Tag = `h${block.props.level}` as "h1"
         return (
@@ -60,7 +50,23 @@ export const bodySchema = BlockNoteSchema.create({
         />
       ),
     })(),
+    image: createReactBlockSpec(image.config, {
+      parse: image.implementation.parse,
+      toExternalHTML: ({ block }) => <img src={block.props.url} alt={block.props.caption} />,
+      render: ({ block, editor }) =>
+        block.props.url ? (
+          <figure className="bn-image">
+            <img src={block.props.url} alt={block.props.caption} draggable={false} />
+            {block.props.caption && <figcaption>{block.props.caption}</figcaption>}
+          </figure>
+        ) : (
+          <EditorButton variant="outline" onClick={() => editor.getExtension(FilePanelExtension)?.showMenu(block.id)}>
+            Add image
+          </EditorButton>
+        ),
+    })(),
     callout: createReactBlockSpec(callout.config, {
+      experimental_keyboard: keyboard.callout,
       render: ({ block, contentRef }) => (
         <div className="bn-callout">
           <Badge variant="secondary" contentEditable={false}>
@@ -96,38 +102,6 @@ const SHADCN_COMPONENTS = {
   Tabs: { Tabs, TabsContent, TabsList, TabsTrigger },
 }
 
-// A heading's `{#id}`, edited in its drag-handle menu
-function AnchorField() {
-  const editor = useBlockNoteEditor(bodySchema)
-  const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block })
-  if (block?.type !== "heading") return null
-  return (
-    // The menu's typeahead would swallow the keys
-    <div className="bn-anchor-field" onKeyDown={(e) => e.stopPropagation()}>
-      <Label htmlFor={`anchor-${block.id}`}>Anchor</Label>
-      <Input
-        id={`anchor-${block.id}`}
-        key={block.id}
-        defaultValue={block.props.anchor}
-        onChange={(e) => editor.updateBlock(block.id, { props: { anchor: e.target.value } })}
-      />
-    </div>
-  )
-}
-
-function BodyDragHandleMenu() {
-  const dict = useDictionary()
-  return (
-    <DragHandleMenu>
-      <RemoveBlockItem>{dict.drag_handle.delete_menuitem}</RemoveBlockItem>
-      <BlockColorsItem>{dict.drag_handle.colors_menuitem}</BlockColorsItem>
-      <TableRowHeaderItem>{dict.drag_handle.header_row_menuitem}</TableRowHeaderItem>
-      <TableColumnHeaderItem>{dict.drag_handle.header_column_menuitem}</TableColumnHeaderItem>
-      <AnchorField />
-    </DragHandleMenu>
-  )
-}
-
 // A `<` that opens a tag, comment or declaration, not `<https://…>`,
 // `<a@b.c>` or a link's `(<destination>)`
 const TAG_OPEN = /(?<!\]\()<(?=[a-z/!?])(?![a-z][a-z0-9+.-]+:|[^\s<>@]+@[^\s<>]+>)/gi
@@ -154,18 +128,25 @@ const pasteHandler: NonNullable<BlockNoteEditorOptions<any, any, any>["pasteHand
   return defaultPasteHandler()
 }
 
+// Any address may be a link, also one BlockNote does not know the scheme of,
+// but not one that runs a script
+const isValidLink = (href: string) => !/^[^a-z]*(?:javascript|vbscript|data):/i.test(href)
+
 // One editor for editing and reading. It reads `blocks` once, when made:
-// to show other blocks, remount it (a new key).
-export function useBodyEditor(blocks: Blocks) {
+// to show other blocks, remount it (a new key). `anchors`: as BodyEditor's.
+export function useBodyEditor(blocks: Blocks, anchors: boolean) {
   return useCreateBlockNote({
     schema: bodySchema,
     pasteHandler,
+    // Slots for what Markdown can't store (see schema.ts)
+    disableExtensions: ["blockTextColor", "blockBackgroundColor", "textAlignment"],
+    links: { isValidLink },
     // A paste is already converted. These rules read its text as Markdown again,
     // in code too: `__init__` would become a bold `init`.
     _tiptapOptions: { enablePasteRules: false },
     initialContent: blocks.length ? blocks : undefined,
     domAttributes: { editor: { "aria-label": "Body" } },
-    extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights] })],
+    extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights] }), bodyRules({ anchors })],
   })
 }
 
@@ -179,12 +160,15 @@ interface BodyEditorProps {
   onEditor?: (editor: BodyEditorInstance | null) => void
   /** Thread highlights and the selection a thread starts from; none on a task body (WL-REQ-1317) */
   comments?: BodyComments
+  /** Whether a heading can have an anchor, `## Title {#id}`: in a document or rule body, not in a task's */
+  anchors?: boolean
 }
 
 /** A document body in BlockNote. Reports blocks on edits that change them, never on open. */
-export function BodyEditor({ blocks, onChange, readOnly = false, onEditor, comments }: BodyEditorProps) {
+export function BodyEditor({ blocks, onChange, readOnly = false, onEditor, comments, anchors = false }: BodyEditorProps) {
   const isDark = useHtmlDark()
-  const editor = useBodyEditor(blocks)
+  const editor = useBodyEditor(blocks, anchors)
+  const onKeyDownCapture = useMenuKeys(editor)
   useEffect(() => {
     onEditor?.(editor)
     return () => onEditor?.(null)
@@ -192,7 +176,9 @@ export function BodyEditor({ blocks, onChange, readOnly = false, onEditor, comme
   const onSelectionChange = useThreadMarks(editor, comments)
   // BlockNote reports transactions that leave the document as it was
   const last = useRef<string>(undefined)
-  last.current ??= JSON.stringify(editor.document)
+  useEffect(() => {
+    last.current = JSON.stringify(editor.document)
+  }, [editor])
   const report = () => {
     const json = JSON.stringify(editor.document)
     if (json === last.current) return
@@ -206,11 +192,15 @@ export function BodyEditor({ blocks, onChange, readOnly = false, onEditor, comme
       editable={!readOnly}
       theme={isDark ? "dark" : "light"}
       sideMenu={false}
+      slashMenu={false}
+      emojiPicker={false}
+      formattingToolbar={false}
       shadCNComponents={SHADCN_COMPONENTS as never}
       onChange={report}
       onSelectionChange={onSelectionChange}
+      onKeyDownCapture={onKeyDownCapture}
     >
-      <SideMenuController sideMenu={(props) => <SideMenu {...props} dragHandleMenu={BodyDragHandleMenu} />} />
+      <BodyMenus anchors={anchors} />
     </BlockNoteView>
   )
 }

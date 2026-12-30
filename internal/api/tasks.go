@@ -631,13 +631,23 @@ func taskGuardedFields(req model.EditTaskInput, planDoc int64) map[string]string
 // see patchStateFrom for the three transitions PATCH may perform.
 func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	var p model.BodyParams
+	if err := readQuery(r, &p); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wantBlocks, ok := asBlocks(w, p)
+	if !ok {
+		return
+	}
 	var req model.EditTaskInput
 	if err := readJSON(w, r, &req); err != nil {
 		writeBodyErr(w, err)
 		return
 	}
-	if req.Blocks != nil {
-		md, ok := blocksMarkdown(w, req.Body != nil, req.Blocks)
+	fromBlocks := req.Blocks != nil
+	if fromBlocks {
+		md, ok := s.blocksMarkdown(w, "task", req.Body != nil, req.Blocks)
 		if !ok {
 			return
 		}
@@ -805,12 +815,20 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 		s.mapSaveErr(w, r, err)
 		return
 	}
+	if fromBlocks {
+		s.countEditorSave("task", "stored")
+	}
 	t, err := s.st.GetTask(r.Context(), id)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, t)
+	saved := model.SavedTask{Task: *t}
+	if saved.BlocksBody, err = savedBlocks("task", wantBlocks, t.Body); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
 }
 
 // resolveEdge validates an edge request against the {id} path task and
@@ -1172,7 +1190,8 @@ var taskRouteDocs = map[string]routeDoc{
 	"PATCH /api/v1/tasks/{id}": {
 		summary:   "Update a task's fields; due is YYYY-MM-DD, and \"\" clears it; the body is Markdown or editor blocks",
 		request:   model.EditTaskInput{},
-		responses: map[int]any{http.StatusOK: model.Task{}, http.StatusForbidden: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusConflict: bodySaveConflict},
+		responses: map[int]any{http.StatusOK: model.SavedTask{}, http.StatusForbidden: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.BodyRefusal{}, http.StatusConflict: bodySaveConflict},
+		params:    model.BodyParams{},
 	},
 	"PUT /api/v1/tasks/{id}/skills": {
 		summary:   "Set a task's pinned skills",

@@ -115,6 +115,20 @@ type Option func(*config)
 
 type config struct{ subject string }
 
+// attrs reports whether headings have attributes.
+func (c config) attrs() bool { return c.subject == "doc" || c.subject == "rule" }
+
+func configOf(opts []Option) config {
+	var c config
+	for _, o := range opts {
+		o(&c)
+	}
+	return c
+}
+
+// withAttrs is the attribute of a document whose headings have attributes.
+const withAttrs = "attrs"
+
 // Subject names the body's subject: "doc", "rule" or "task". Heading
 // attributes are read in document and rule bodies only; elsewhere, and when
 // no subject is given, `{#id}` stays heading text.
@@ -125,18 +139,18 @@ var errLimits = errors.New("mdblocks: body over the parser's limits")
 
 // parse returns md's top-level blocks, before Parse checks what a save keeps.
 func parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
-	var c config
-	for _, o := range opts {
-		o(&c)
-	}
+	attrs := configOf(opts).attrs()
 	p := parser
-	if c.subject == "doc" || c.subject == "rule" {
+	if attrs {
 		p = attrParser
 	}
 	pc := gparser.NewContext()
 	doc := p.Parse(text.NewReader(md), gparser.WithContext(pc))
 	if _, ok := mdrender.Work(pc); !ok {
 		return nil, errLimits
+	}
+	if attrs {
+		doc.SetAttributeString(withAttrs, true)
 	}
 	return blocks(md, doc.FirstChild()), nil
 }
@@ -256,9 +270,14 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 			Anchor string `json:"anchor,omitempty"`
 		}{n.Level, string(anchor)})}
 	case *mdrender.CalloutNode:
-		return model.EditorBlock{Type: "callout", Range: r, Children: blocks(src, n.FirstChild()), Props: props(struct {
+		b := model.EditorBlock{Type: "callout", Range: r, Children: blocks(src, n.FirstChild()), Props: props(struct {
 			Kind string `json:"kind"`
 		}{n.Name})}
+		// The first paragraph is the callout's own line, where a person types it.
+		if len(b.Children) > 0 && b.Children[0].Type == "paragraph" {
+			b.Content, b.Children = b.Children[0].Content, b.Children[1:]
+		}
+		return b
 	case *ast.FencedCodeBlock:
 		// A code block holds a language only.
 		if n.Info != nil && !bytes.Equal(bytes.TrimSpace(n.Info.Segment.Value(src)), n.Language(src)) {
@@ -270,18 +289,29 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 		if word == "{.mermaid}" || lang != word && strings.ContainsAny(lang, "{}") {
 			break
 		}
-		b := model.EditorBlock{Type: "codeBlock", Range: r}
-		if lang != "" {
-			b.Props = props(struct {
-				Language string `json:"language"`
-			}{lang})
-		}
+		// The editor takes a block with no language for its default, "text".
+		b := model.EditorBlock{Type: "codeBlock", Range: r, Props: props(struct {
+			Language string `json:"language"`
+		}{lang})}
+		text := false
 		for i := 0; i < n.Lines().Len(); i++ {
 			s := n.Lines().At(i)
-			b.Content = append(b.Content, model.InlineContent{Type: "text", Text: string(s.Value(src)), Offset: s.Start})
+			t := string(s.Value(src))
+			text = text || t != "\n"
+			b.Content = append(b.Content, model.InlineContent{Type: "text", Text: t, Offset: s.Start})
+		}
+		// The newline before the closing fence is the fence's.
+		if last := len(b.Content) - 1; text {
+			b.Content[last].Text = strings.TrimSuffix(b.Content[last].Text, "\n")
+			if b.Content[last].Text == "" {
+				b.Content = b.Content[:last]
+			}
 		}
 		return b
 	case *ast.Blockquote:
+		if !n.HasChildren() {
+			return model.EditorBlock{Type: "quote", Range: r}
+		}
 		// A quote block holds inline content only, so a quote of anything but
 		// one paragraph is source.
 		p, ok := n.FirstChild().(*ast.Paragraph)
@@ -451,7 +481,7 @@ func within(n ast.Node, kind ast.NodeKind) bool {
 // storable reports whether the writer can spell a link or image to d: it writes no
 // title, and d must read back as itself.
 func storable(d, title []byte) bool {
-	md := []byte("[x](" + dest(string(d)) + ")")
+	md := []byte("[x](" + dest(string(d), false) + ")")
 	l, ok := parser.Parse(text.NewReader(md)).FirstChild().FirstChild().(*ast.Link)
 	return ok && len(title) == 0 && bytes.Equal(l.Destination, d)
 }

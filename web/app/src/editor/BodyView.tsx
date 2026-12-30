@@ -15,7 +15,7 @@ import { type BodyComments, useThreadMarks } from "./threads"
 export function BodyView({ blocks, comments }: { blocks: Blocks; comments?: BodyComments }) {
   const isDark = useHtmlDark()
   const { projectId } = useParams({ strict: false })
-  const editor = useBodyEditor(projectId ? (linkTerms(blocks as never, projectId) as Blocks) : blocks)
+  const editor = useBodyEditor(projectId ? (linkTerms(blocks as never, projectId) as Blocks) : blocks, true)
   // Thread ranges map through the runs shown, so the source is linked too
   const shown = useMemo(
     () => (comments && projectId ? { ...comments, source: linkTerms(comments.source, projectId) } : comments),
