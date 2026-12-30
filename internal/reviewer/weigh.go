@@ -62,6 +62,9 @@ func weigh(ctx context.Context, c Change, fs []Finding, o Options) (risk, cost f
 		if w.Finding < 0 || w.Finding >= len(fs) {
 			continue
 		}
+		if !(w.Fix >= 0 && w.Fix <= 1) {
+			return 0, ans.cost, fmt.Errorf("weigh the findings: %v is no chance", w.Fix)
+		}
 		fs[w.Finding].Weight, fs[w.Finding].Why, weighed[w.Finding] = w.Fix, w.Why, true
 	}
 	fine := 1.0 // the chance that no finding is ever repaired
@@ -69,7 +72,7 @@ func weigh(ctx context.Context, c Change, fs []Finding, o Options) (risk, cost f
 		if !weighed[i] {
 			return 0, ans.cost, fmt.Errorf("weigh the findings: no weight for %q", f.Title)
 		}
-		fine *= 1 - min(1, max(0, f.Weight))
+		fine *= 1 - f.Weight
 	}
 	for i := range fs {
 		fs[i].Stops = 1-fine >= stopAt && fs[i].Weight >= fixAt

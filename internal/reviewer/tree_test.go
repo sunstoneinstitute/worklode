@@ -76,6 +76,9 @@ func TestTreeTools(t *testing.T) {
 	if got := callTreeTool(root, "read_file", []byte(`{"path":"long.txt"}`)); len(got) > maxLineBytes+50 || !strings.Contains(got, "[line cut]") {
 		t.Errorf("a long line came back whole: %d bytes", len(got))
 	}
+	if got := callTreeTool(root, "read_file", []byte(`{"path":"long.txt","limit":1}`)); !strings.Contains(got, strings.Repeat("x", 5000)) {
+		t.Errorf("a long line read alone is cut to %d bytes", len(got))
+	}
 	if got := callTreeTool(root, "search", []byte(`{"pattern":"hit"}`)); strings.Count(got, "many.txt") != maxMatches || !strings.Contains(got, "[more matches") {
 		t.Errorf("a search with 500 matches gave %d", strings.Count(got, "many.txt"))
 	}

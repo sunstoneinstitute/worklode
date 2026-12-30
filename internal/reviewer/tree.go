@@ -34,7 +34,7 @@ type tool struct {
 }
 
 var treeTools = []tool{
-	{"read_file", "Read a text file, with line numbers.", json.RawMessage(`{"type":"object","properties":{` +
+	{"read_file", "Read a text file, with line numbers. Long lines are cut; read one line alone, with limit 1, to see it whole.", json.RawMessage(`{"type":"object","properties":{` +
 		`"path":{"type":"string","description":"from the repository root"},` +
 		`"offset":{"type":"integer","description":"first line, from 1"},` +
 		`"limit":{"type":"integer","description":"how many lines, at most 2000"}},"required":["path"]}`)},
@@ -79,10 +79,10 @@ func cleanPath(p string) string {
 	return strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(p, "./")), "/")
 }
 
-func shownLine(s string) string {
+func shownLine(s string, most int) string {
 	s = strings.TrimRight(s, "\r\n")
-	if len(s) > maxLineBytes {
-		s = strings.ToValidUTF8(s[:maxLineBytes], "") + " [line cut]"
+	if len(s) > most {
+		s = strings.ToValidUTF8(s[:most], "") + " [line cut]"
 	}
 	return s
 }
@@ -101,6 +101,10 @@ func readLines(root *os.Root, name string, offset, limit int) (string, error) {
 	offset = max(offset, 1)
 	if limit <= 0 || limit > maxReadLines {
 		limit = maxReadLines
+	}
+	most := maxLineBytes
+	if limit == 1 {
+		most = maxToolBytes
 	}
 	var b strings.Builder
 	r := bufio.NewReader(f)
@@ -122,7 +126,7 @@ func readLines(root *os.Root, name string, offset, limit int) (string, error) {
 			fmt.Fprintf(&b, "[more from line %d]\n", n)
 			return b.String(), nil
 		}
-		fmt.Fprintf(&b, "%d\t%s\n", n, shownLine(line))
+		fmt.Fprintf(&b, "%d\t%s\n", n, shownLine(line, most))
 	}
 }
 
@@ -256,7 +260,7 @@ func searchTree(root *os.Root, pattern, dir, glob string, around int) (string, e
 			}
 			shown = min(len(lines), max(shown, i+around+1))
 			for j := from; j < shown; j++ {
-				fmt.Fprintf(&b, "%s:%d:%s\n", name, j+1, shownLine(lines[j]))
+				fmt.Fprintf(&b, "%s:%d:%s\n", name, j+1, shownLine(lines[j], maxLineBytes))
 			}
 		}
 		return nil

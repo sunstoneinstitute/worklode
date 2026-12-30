@@ -115,7 +115,10 @@ func runAPI(ctx context.Context, m apiModel, o Options, dir, system, prompt, sch
 		if err != nil {
 			return ans, fmt.Errorf("write the request: %w", err)
 		}
-		got, err := m.post(ctx, body)
+		got, lost, err := m.post(ctx, body)
+		// An answer lost on the way is billed. Its request counts in full, at the
+		// three bytes or so that a token has.
+		ans.cost += float64(lost) * m.cost(usage{input: len(body) / 3})
 		if err != nil {
 			return ans, err
 		}
@@ -147,20 +150,27 @@ func runAPI(ctx context.Context, m apiModel, o Options, dir, system, prompt, sch
 	}
 }
 
+// errLost is an answer the vendor gave, and bills, that did not arrive whole.
+var errLost = errors.New("the answer was cut off")
+
 // post sends one request, again when the vendor is busy or the connection fails.
-func (m apiModel) post(ctx context.Context, body []byte) ([]byte, error) {
+// lost is how many answers did not arrive.
+func (m apiModel) post(ctx context.Context, body []byte) (got []byte, lost int, err error) {
 	failed := 0
 	for try := 0; ; try++ {
 		got, wait, err := m.postOnce(ctx, body)
+		if errors.Is(err, errLost) {
+			lost++
+		}
 		if !errors.Is(err, errBusy) {
 			failed++
 		}
 		if err == nil || wait < 0 || failed >= maxAPITries {
-			return got, err
+			return got, lost, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("the reviewer agent did not finish: %w: %w", ctx.Err(), err)
+			return nil, lost, fmt.Errorf("the reviewer agent did not finish: %w: %w", ctx.Err(), err)
 		case <-time.After(max(wait, apiRetryWait(try))):
 		}
 	}
@@ -185,22 +195,33 @@ func (m apiModel) postOnce(ctx context.Context, body []byte) (got []byte, wait t
 	defer res.Body.Close()
 	got, err = io.ReadAll(io.LimitReader(res.Body, maxAPIBody))
 	if err != nil {
-		return nil, 0, fmt.Errorf("ask the reviewer's model: %w", err)
+		return nil, 0, fmt.Errorf("ask the reviewer's model: %w: %w", errLost, err)
 	}
 	if res.StatusCode == http.StatusOK {
 		return got, 0, nil
 	}
-	wait = -1
-	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= http.StatusInternalServerError {
-		s, _ := strconv.Atoi(res.Header.Get("Retry-After"))
-		wait = min(time.Duration(max(s, 0))*time.Second, 2*time.Minute)
-	}
 	err = fmt.Errorf("ask the reviewer's model: status %d: %s", res.StatusCode, tail(string(got)))
+	switch {
+	case res.StatusCode >= http.StatusInternalServerError:
+		return nil, retryAfter(res.Header), err
 	// An account without credit answers 429 too, and waiting does not help it.
-	if res.StatusCode == http.StatusTooManyRequests && !bytes.Contains(got, []byte("insufficient_quota")) {
-		err = fmt.Errorf("%w: %w", errBusy, err)
+	case res.StatusCode == http.StatusTooManyRequests && !bytes.Contains(got, []byte("insufficient_quota")):
+		return nil, retryAfter(res.Header), fmt.Errorf("%w: %w", errBusy, err)
 	}
-	return nil, wait, err
+	return nil, -1, err
+}
+
+// retryAfter is how long the vendor asks to wait, in seconds or until a date. The
+// review's own time limit ends a wait that is too long.
+func retryAfter(h http.Header) time.Duration {
+	v := h.Get("Retry-After")
+	if s, err := strconv.Atoi(v); err == nil {
+		return max(0, time.Duration(s)*time.Second)
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(0, time.Until(t))
+	}
+	return 0
 }
 
 // responses speaks OpenAI's Responses API, without storing anything there.
@@ -370,6 +391,8 @@ type schemaNode struct {
 	Items      *schemaNode           `json:"items"`
 	Required   []string              `json:"required"`
 	Enum       []string              `json:"enum"`
+	Minimum    *float64              `json:"minimum"`
+	Maximum    *float64              `json:"maximum"`
 }
 
 func (s schemaNode) check(at string, raw json.RawMessage) error {
@@ -388,6 +411,13 @@ func (s schemaNode) check(at string, raw json.RawMessage) error {
 		for _, k := range s.Required {
 			if _, ok := v[k]; !ok {
 				return fmt.Errorf("%s is missing", at+"."+k)
+			}
+		}
+		// The answer is decoded into a struct, which takes any spelling of a name.
+		// A second "Findings" would replace the findings checked here.
+		for k := range v {
+			if _, ok := s.Properties[k]; !ok {
+				return fmt.Errorf("%s is not a field of the answer", at+"."+k)
 			}
 		}
 		for k, sub := range s.Properties {
@@ -422,7 +452,13 @@ func (s schemaNode) check(at string, raw json.RawMessage) error {
 	case "integer":
 		return wrong(new(int64))
 	case "number":
-		return wrong(new(float64))
+		var v float64
+		if err := wrong(&v); err != nil {
+			return err
+		}
+		if s.Minimum != nil && v < *s.Minimum || s.Maximum != nil && v > *s.Maximum {
+			return fmt.Errorf("%s must be from %v to %v", at, *s.Minimum, *s.Maximum)
+		}
 	case "boolean":
 		return wrong(new(bool))
 	}
