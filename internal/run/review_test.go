@@ -23,6 +23,9 @@ func with(f DiffFile, status, old string) DiffFile {
 	return f
 }
 
+// reference is a generated file where agents are told things.
+const reference = "plugins/claude/lode/skills/worklode/references/commands.md"
+
 func TestReviewReason(t *testing.T) {
 	code := file("internal/store/orders.go", "-	return 3", "+	return 4")
 	tests := []struct {
@@ -44,7 +47,19 @@ func TestReviewReason(t *testing.T) {
 		{"a renamed file without a change", []DiffFile{with(file("internal/store/b.go"), "R", "internal/store/a.go")}, ""},
 		{"a comment about truncating", []DiffFile{file("internal/cli/table.go", "+// truncate long names")}, ""},
 
+		{"a new command, and the reference made from it", []DiffFile{code, file(reference, "+- `shop order list` — List orders", "-  Flags: --all", "+  Flags: --all, --since")}, ""},
+		{"a command's words in the reference", []DiffFile{code, file(reference, "-- `shop order add` — Add an order", "+- `shop order add` — Add one order")}, ""},
+
 		// Where it is.
+		{"the reference loses a command", []DiffFile{code, file(reference, "-- `shop order add` — Add an order", "+- `shop order new` — Add an order")}, "command shop order add"},
+		{"the reference loses a flag", []DiffFile{code, file(reference, "-  Flags: --all, --since", "+  Flags: --since")}, "flag --all"},
+		{"the reference loses a flag that another command keeps", []DiffFile{code, file(reference, "-  Flags: --all", "-  Flags: --all, --since", "+  Flags: --all, --since")}, "flag --all"},
+		{"the reference and a skill", []DiffFile{file(reference, "+x"), file("plugins/claude/lode/skills/worklode/SKILL.md", "+x")}, "agents"},
+		{"the reference and another one", []DiffFile{file(reference, "+x"), file("plugins/claude/lode/skills/worklode/references/webhooks.md", "+x")}, "agents"},
+		{"the reference is deleted", []DiffFile{with(file(reference, "-x"), "D", "")}, "agents"},
+		{"the reference is moved", []DiffFile{with(file("docs/commands.md", "+x"), "R", reference)}, "agents"},
+		{"the reference, and git hides how", []DiffFile{file(reference)}, "agents"},
+		{"generated sign-in code", []DiffFile{file("internal/ui/login_templ.go", "+x")}, "sign-in"},
 		{"nothing", nil, "no files"},
 		{"a migration", []DiffFile{code, file("deploy/base/migrations/0150_x.up.sql", "+ALTER TABLE x ADD y int;")}, "migration"},
 		{"a migration in another repository", []DiffFile{file("db/migrate/20260101_x.rb", "+x")}, "migration"},
