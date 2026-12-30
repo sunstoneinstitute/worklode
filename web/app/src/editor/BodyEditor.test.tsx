@@ -100,3 +100,19 @@ test.each([
   expect(texts).toEqual(want)
   vi.unstubAllGlobals()
 })
+
+// Globbed, as in contract.test.ts
+const [emptyLink] = Object.values(
+  import.meta.glob<{ blocks: Blocks }>("../../../../internal/mdblocks/testdata/golden/empty-link.blocks.json", { eager: true, import: "default" }),
+)
+
+test("a body with a link with no text renders, and an edit beside it keeps the link (WL-REQ-1867)", async () => {
+  const onChange = vi.fn()
+  let editor: BodyEditorInstance | null = null
+  const blocks = [...emptyLink.blocks, ...paragraph("end")] as Blocks
+  await renderWithRouter(<BodyEditor blocks={blocks} onChange={onChange} onEditor={(e) => (editor ??= e)} />)
+  act(() => {
+    editor!.updateBlock(editor!.document.at(-1)!, { content: "edited" })
+  })
+  expect(JSON.stringify(onChange.mock.lastCall![0]).match(/\[\]\(http:\/\/x\)/g)).toHaveLength(2)
+})
