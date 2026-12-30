@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react"
 
 const PREFIX = "worklode:v1:draft:"
 const WRITE_DELAY_MS = 500
+// How long someone who never stops typing can be without a draft
+const MAX_DELAY_MS = 2000
 
 /** Deletes every form draft. Called on any 401, so drafts never outlive their session (WL-REQ-1813). */
 export function clearDrafts() {
@@ -91,7 +93,7 @@ function openDraft<T extends Values>(key: string, initial: T, base?: string, loc
 /**
  * A form's unsent copy in localStorage (WL-REQ-1813, WL-REQ-1891): opens with
  * the draft unless the record was saved since, which keeps it as `older`,
- * writes changes 500 ms after typing stops, and deletes it on `clear` (a
+ * writes changes 500 ms after typing stops and every 2 s while it goes on, and deletes it on `clear` (a
  * successful submit) and `discard`. A field in `locked` is not restored.
  * `disabled` keeps no draft at all.
  */
@@ -118,6 +120,8 @@ export function useDraft<T extends Values>({
   const [restored, setRestored] = useState(start.values !== null)
   const [older, setOlder] = useState<Older | null>(start.older)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // When the oldest change that is not written yet was made
+  const waiting = useRef<number>(undefined)
   const unchanged = !differs(values, initial)
   const stored = (next?: T): Stored => ({
     ...(next ? { values: next, base, saved_at: new Date().toISOString() } : {}),
@@ -126,10 +130,13 @@ export function useDraft<T extends Values>({
 
   useEffect(() => {
     if (disabled) return
+    waiting.current ??= Date.now()
+    const left = waiting.current + MAX_DELAY_MS - Date.now()
     timer.current = setTimeout(() => {
+      waiting.current = undefined
       // Values back at the start are no draft
       writeStored(key, stored(unchanged ? undefined : values))
-    }, WRITE_DELAY_MS)
+    }, Math.max(0, Math.min(WRITE_DELAY_MS, left)))
     return () => clearTimeout(timer.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `stored` reads what these name
   }, [key, values, unchanged, older, base, disabled])

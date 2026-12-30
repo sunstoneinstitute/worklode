@@ -1,11 +1,12 @@
 import { type FormEvent, type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { type BodyConflict, type LockKind, submitForm } from "@/api/mutations"
+import { type BodyConflict, type LockKind, type SaveProblem, submitForm } from "@/api/mutations"
 import { HttpError, useMe } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { UnsavedChangesDialog } from "@/components/ui/unsaved-changes-dialog"
 import { ConflictPane } from "@/editor/ConflictPane"
+import { SaveNote } from "@/editor/SaveNote"
 import { useBodyLock } from "@/editor/use-body-lock"
 import { useDraft } from "@/hooks/use-draft"
 import { useLeaveGuard } from "@/hooks/use-leave-guard"
@@ -69,12 +70,13 @@ export function SchemaForm({
   const locked = (record?.field_access ?? {}) as Record<string, string>
   const [initial, setInitial] = useState(() => startingValues(config, record))
   const allLocked = record !== undefined && visibleFields(layout, initial).every((field) => field in locked)
+  const [base, setBase] = useState(record?.updated_at as string | undefined)
   const draft = useDraft({
     actor,
     form: config.id,
     recordId,
     initial,
-    base: record?.updated_at as string | undefined,
+    base,
     locked,
     disabled: allLocked,
   })
@@ -85,6 +87,8 @@ export function SchemaForm({
   const dirty = draft.changed && !saved
   // Set while a save is in flight: state would lag behind a quick second Ctrl+S
   const inFlight = useRef(false)
+  // Counts edits, so a save can tell whether something was typed while it ran
+  const edits = useRef(0)
 
   const [showErrors, setShowErrors] = useState(false)
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({})
@@ -109,6 +113,7 @@ export function SchemaForm({
   const held = lock.status === "held"
   const [sha, setSha] = useState(String(record?.body_sha256 ?? ""))
   const [conflict, setConflict] = useState<BodyConflict | null>(null)
+  const [problem, setProblem] = useState<SaveProblem>()
   const lost = lock.status === "lost"
   useEffect(() => {
     if (lost && dirty) draft.flush(values)
@@ -127,7 +132,7 @@ export function SchemaForm({
 
   const setField = (field: string, value: unknown) => {
     settled.current = false
-    inFlight.current = false
+    edits.current++
     setSaved(false)
     draft.setValues((current) => ({ ...current, [field]: value }))
     setServerErrors((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== field && !key.startsWith(`${field}/`))))
@@ -143,22 +148,37 @@ export function SchemaForm({
   }
 
   async function save(against = sha): Promise<Outcome> {
-    if (inFlight.current) return "stay"
+    if (inFlight.current || settled.current) return "stay"
     setShowErrors(true)
     setFormError(undefined)
     if (Object.keys(validate(schema, body)).length > 0) return "stay"
     inFlight.current = true
     setSaving(true)
+    setProblem(undefined)
+    const edit = edits.current
     try {
       const checks = held && bodyField && bodyField in body ? { if_body_sha256: against, lock_session: lock.session } : {}
-      const result = await submitForm(mode!.submit.method, fill(mode!.submit.url), { ...body, ...checks })
+      const result = await submitForm(mode!.submit.method, fill(mode!.submit.url), { ...body, ...checks }, lockKind)
       if (!result.ok) {
         if ("conflict" in result) setConflict(result.conflict)
+        else if ("refused" in result) setProblem({ kind: "refused", block: result.refused })
         else if (held) lock.lose({ reason: "held", by: "", lock: result.lock })
         return "stay"
       }
       setServerErrors({})
       setConflict(null)
+      setProblem(result.problem)
+      if (result.problem || edits.current !== edit) {
+        // What was typed while the save ran is not in it, and what was stored
+        // differently is not either: both stay unsaved on top of the new record
+        const { updated_at, body_sha256 } = result.record ?? {}
+        if (updated_at) setBase(updated_at)
+        if (body_sha256) setSha(body_sha256)
+        const kept = result.problem ? Object.fromEntries(Object.entries(values).filter(([field]) => field !== bodyField)) : values
+        setInitial((current) => ({ ...current, ...kept }))
+        if (!result.problem) toast.success("Saved, except for what you typed while it was saving.")
+        return "stay"
+      }
       if (!heldBack) {
         draft.clear()
         settled.current = true
@@ -174,7 +194,7 @@ export function SchemaForm({
       }
       return { error: error instanceof Error ? error.message : "unknown error" }
     } finally {
-      if (!settled.current) inFlight.current = false
+      inFlight.current = false
       setSaving(false)
     }
   }
@@ -214,6 +234,7 @@ export function SchemaForm({
     const start = { ...initial, ...theirs }
     const next = { ...values, ...theirs }
     setSha(conflict.body_sha256 ?? "")
+    setProblem(undefined)
     setInitial(start)
     draft.setValues(next)
     if (!valuesDiffer(next, start)) draft.clear()
@@ -294,6 +315,7 @@ export function SchemaForm({
           </p>
         ) : null}
         {bodyField && recordId && lockKind ? <BodyLockNotes kind={lockKind} id={recordId} lock={lock} /> : null}
+        {problem ? <SaveNote problem={problem} /> : null}
         {formError ? (
           <p role="alert" className="text-sm text-destructive">
             {formError}

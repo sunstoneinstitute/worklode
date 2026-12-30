@@ -173,8 +173,9 @@ export const handlers = [
     const input = (await request.json()) as components["schemas"]["EditTaskInput"]
     const refused = await refuseBodySave("task", task.id ?? "", task.body ?? "", input)
     if (refused) return refused
-    if (input.blocks) {
-      task.body = blocksMarkdown(input.blocks)
+    const { blocks } = input
+    if (blocks) {
+      task.body = blocksMarkdown(blocks)
       delete input.blocks
     }
     delete input.if_body_sha256
@@ -186,7 +187,7 @@ export const handlers = [
     for (const [key, value] of Object.entries(input)) {
       if (value !== null && value !== undefined && key in task) Object.assign(task, { [key]: value })
     }
-    return HttpResponse.json(task)
+    return HttpResponse.json({ ...task, ...(await storedBlocks(request, task.body ?? "", blocks)) })
   }),
 
   http.delete("/api/v1/tasks/:id", async ({ params }) => {
@@ -261,9 +262,11 @@ export const handlers = [
     const refused = await refuseBodySave("doc", String(doc.id), doc.body ?? "", input)
     if (refused) return refused
     doc.body = input.blocks ? blocksMarkdown(input.blocks) : (input.body ?? "")
-    const body: Ok<"/api/v1/docs/{id}/body", "put"> = doc
+    const body: Ok<"/api/v1/docs/{id}/body", "put"> = { ...doc, ...(await storedBlocks(request, doc.body, input.blocks)) }
     return HttpResponse.json(body)
   }),
+
+  http.post("/api/v1/editor-checks", () => new HttpResponse(null, { status: 204 })),
 
   // Threads (WL-REQ-1323). Opening checks the anchor's quote against the stored bytes, as the server does.
   // Reviews are read-only here: the review, its list and its guide (WL-REQ-1775)
@@ -362,7 +365,7 @@ export const handlers = [
     // A draft is rewritten in place; the mock keeps every rule a draft
     rule.heading = input.heading ?? rule.heading
     rule.body = input.blocks ? blocksMarkdown(input.blocks) : (input.body ?? "")
-    const body: Ok<"/api/v1/rules/{id}", "put"> = rule
+    const body: Ok<"/api/v1/rules/{id}", "put"> = { ...rule, ...(await storedBlocks(request, rule.body, input.blocks)) }
     return HttpResponse.json(body)
   }),
 
@@ -657,6 +660,13 @@ async function asBlocks(request: Request, body: string): Promise<{ blocks?: Edit
     blocks.push({ type: "paragraph", range: { start: at, end }, content: [{ type: "text", text, styles: {}, offset: at }] })
   }
   return { blocks, body_sha256: await sha256Hex(body) }
+}
+
+// A save's answer. The mock stores less than it is sent (its bodies read back
+// as paragraphs), so it answers with the blocks it got.
+async function storedBlocks(request: Request, body: string, sent?: EditorBlock[] | null) {
+  const read = await asBlocks(request, body)
+  return sent && read.blocks ? { ...read, blocks: sent } : read
 }
 
 // A run in its WL-REQ-1871 spelling

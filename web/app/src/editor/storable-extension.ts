@@ -1,5 +1,6 @@
 import { type BlockNoteEditor, createExtension } from "@blocknote/core"
-import type { Transaction } from "prosemirror-state"
+import { Selection, type Transaction } from "prosemirror-state"
+import { insert } from "./paste"
 import { checkAll, holdsBlocks, storable } from "./storable"
 
 type AnyEditor = BlockNoteEditor<any, any, any>
@@ -27,7 +28,19 @@ export const bodyRules = createExtension(({ editor, options }: { editor: AnyEdit
       return !canNest(editor)
     },
   },
-  mount() {
+  mount({ dom, signal }) {
+    // What is dropped from outside goes the way of a paste
+    const onDrop = (event: DragEvent) => {
+      const view = editor.prosemirrorView
+      if (!view?.editable || view.dragging || !event.dataTransfer) return
+      event.preventDefault()
+      event.stopPropagation()
+      const at = view.posAtCoords({ left: event.clientX, top: event.clientY })
+      if (at) view.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(at.pos))))
+      insert(editor, event.dataTransfer)
+      view.focus()
+    }
+    dom.addEventListener("drop", onDrop, { capture: true, signal })
     // A draft kept by an older version may hold what this one refuses
     editor.prosemirrorView?.dispatch(checkAll(editor.prosemirrorState))
     // BlockNote links any word with a known domain ending when a space follows

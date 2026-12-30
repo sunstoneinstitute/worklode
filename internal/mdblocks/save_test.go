@@ -85,8 +85,8 @@ func TestSaveRefusals(t *testing.T) {
 	para := block("paragraph", "", run("some text"))
 	table := func(headerRows, headerCols int, props string) model.EditorBlock {
 		b := model.EditorBlock{Type: "table"}
-		b.TableContent = &model.TableContent{Type: "tableContent", HeaderRows: &headerRows, HeaderCols: &headerCols,
-			Rows: []model.TableRow{{Cells: []model.TableCell{{Type: "tableCell", Props: json.RawMessage(props), Content: []model.InlineContent{run("x")}}}}}}
+		row := model.TableRow{Cells: []model.TableCell{{Type: "tableCell", Props: json.RawMessage(props), Content: []model.InlineContent{run("x")}}}}
+		b.TableContent = &model.TableContent{Type: "tableContent", HeaderRows: &headerRows, HeaderCols: &headerCols, Rows: []model.TableRow{row, row}}
 		return b
 	}
 	source := func(md string) model.EditorBlock {
@@ -137,6 +137,38 @@ func TestSaveRefusals(t *testing.T) {
 				t.Errorf("long excerpt %q", refused.Excerpt)
 			}
 		})
+	}
+}
+
+// TestSaveOneHeaderRow: the editor counts a header column in a table that is a
+// header row alone.
+func TestSaveOneHeaderRow(t *testing.T) {
+	one := 1
+	for cells, want := range map[int]string{1: "| |\n|---|\n", 2: "| | |\n|---|---|\n"} {
+		table := model.EditorBlock{Type: "table", TableContent: &model.TableContent{Type: "tableContent", HeaderRows: &one, HeaderCols: &one,
+			Rows: []model.TableRow{{Cells: make([]model.TableCell, cells)}}}}
+		if got, err := mdblocks.Save("rule", []model.EditorBlock{table}); err != nil || string(got) != want {
+			t.Errorf("%d cells: got %q, %v, want %q", cells, got, err, want)
+		}
+	}
+}
+
+// TestSaveTrimsLines: spaces and tabs at the ends of a line are not text, in
+// any block and however many they are.
+func TestSaveTrimsLines(t *testing.T) {
+	for typ, want := range map[string]string{
+		"paragraph": "x y\\\nz\n", "quote": "> x y\\\n> z\n", "callout": "::: {.callout-note}\nx y\\\nz\n:::\n",
+		"bulletListItem": "- x y\\\n  z\n", "numberedListItem": "1. x y\\\n   z\n", "checkListItem": "- [ ] x y\\\n  z\n",
+	} {
+		for _, space := range []string{" ", "    ", "\t", " \t \t "} {
+			got, err := mdblocks.Save("rule", []model.EditorBlock{block(typ, "", run(space), run(space+"x y"+space+"\n"+space+"z"+space))})
+			if err != nil || string(got) != want {
+				t.Errorf("%s, %q: got %q, %v, want %q", typ, space, got, err, want)
+			}
+		}
+	}
+	if got, err := mdblocks.Save("rule", []model.EditorBlock{block("heading", `{"level":2}`, run("\t    x  "))}); err != nil || string(got) != "## x\n" {
+		t.Errorf("heading: got %q, %v", got, err)
 	}
 }
 

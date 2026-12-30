@@ -126,7 +126,89 @@ test("a lost lock keeps the unsaved blocks read-only until retaken", async () =>
   await waitFor(() => expect(rule().body).toBe("mine v1 text\n"))
   server.events.removeAllListeners()
   expect(sent.at(-1)?.if_body_sha256).toBe(await sha("v1 text\n"))
-  expect(draftKey()).toBeUndefined()
+  await waitFor(() => expect(draftKey()).toBeUndefined())
+})
+
+test("text typed while a save runs stays unsaved, in the editor and in the draft, and saves next", async () => {
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  server.use(
+    http.put("/api/v1/rules/:id", async () => {
+      await held
+      return undefined // the stock handler answers
+    }),
+  )
+  await renderApp("/projects/web/rule/7/edit")
+  await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))
+  await typeAndSave("one ")
+  await userEvent.type(await body(), "two ")
+  answer()
+  await waitFor(() => expect(rule().body).toBe("one v1 text\n"))
+  const save = await screen.findByRole("button", { name: "Save" })
+  await waitFor(() => expect(save).toBeEnabled())
+  const draft = JSON.parse(localStorage.getItem(draftKey()!)!).values
+  expect(draft.blocks).toContain("two one v1 text")
+  expect(draft.sha).toBe(await sha("one v1 text\n"))
+  await userEvent.click(save)
+  await waitFor(() => expect(rule().body).toBe("two one v1 text\n"))
+  await waitFor(() => expect(draftKey()).toBeUndefined())
+})
+
+test("edits are kept in the browser while they are made", async () => {
+  await renderApp("/projects/web/rule/7/edit")
+  await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))
+  await userEvent.type(await body(), "kept ")
+  await waitFor(() => expect(localStorage.getItem(draftKey()!)).toContain("kept v1 text"), { timeout: 3000 })
+})
+
+test("a refused save says why, keeps the text and the draft, and goes to the block", async () => {
+  server.use(
+    http.put("/api/v1/rules/:id", async ({ request }) => {
+      const { blocks } = (await request.json()) as { blocks: { id: string }[] }
+      const refused = { reason: "changed", path: [0], block_id: blocks[0].id, block_type: "paragraph", message: "It can't be stored.", excerpt: "bad v1" }
+      const answer: components["schemas"]["BodyRefusal"] = { error: "The save was refused", refused }
+      return HttpResponse.json(answer, { status: 422 })
+    }),
+  )
+  await renderApp("/projects/web/rule/7/edit")
+  await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))
+  await typeAndSave("bad ")
+  const note = await screen.findByRole("alert")
+  expect(note).toHaveTextContent("Not saved. It can't be stored. Your text is still here. It starts with “bad v1”.")
+  expect(await body()).toHaveTextContent("bad v1 text")
+  expect(localStorage.getItem(draftKey()!)).toContain("bad v1 text")
+  await userEvent.click(within(note).getByRole("button", { name: "Go to it" }))
+  expect(getSelection()?.anchorNode?.parentElement?.closest("[data-id]")).toHaveTextContent("bad v1 text")
+})
+
+test.each([
+  ["the same", {}, { kind: "rule", result: "same" }],
+  ["different", { blocks: [{ type: "paragraph", content: [{ type: "text", text: "less", styles: {} }] }] }, { kind: "rule", result: "different", block_type: "paragraph" }],
+])("a save compares the stored text with what is shown and reports it: %s", async (_name, stored, report) => {
+  const reports: unknown[] = []
+  server.use(
+    http.put("/api/v1/rules/:id", async ({ request }) => {
+      const { blocks } = (await request.json()) as { blocks: components["schemas"]["EditorBlock"][] }
+      return HttpResponse.json({ body: "x\n", body_sha256: "next", blocks, ...stored })
+    }),
+    http.post("/api/v1/editor-checks", async ({ request }) => {
+      reports.push(await request.json())
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  await renderApp("/projects/web/rule/7/edit")
+  await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))
+  await typeAndSave("more ")
+  await waitFor(() => expect(reports).toEqual([report]))
+  if (report.result === "same") {
+    await waitFor(() => expect(draftKey()).toBeUndefined())
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  } else {
+    expect(await screen.findByRole("alert")).toHaveTextContent("what was stored reads differently")
+    expect(await body()).toHaveTextContent("more v1 text")
+    expect(localStorage.getItem(draftKey()!)).toContain("more v1 text")
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
+  }
 })
 
 test("an existing draft opens before the server's blocks, and Discard draft goes back to them", async () => {
@@ -192,6 +274,42 @@ describe("the task form (WL-REQ-1892)", () => {
     expect(browser.assign).toHaveBeenCalledWith("/projects/web/feature/9")
     expect(sent[0]).toMatchObject({ if_body_sha256: await sha("task text\n"), lock_session: expect.any(String) })
     expect(sent[0]).not.toHaveProperty("kind")
+  })
+
+  test("text typed while a save runs stays unsaved on the page, and the next save has it", async () => {
+    let answer = () => {}
+    const held = new Promise<void>((resolve) => (answer = resolve))
+    server.use(
+      http.patch("/api/v1/tasks/:id", async () => {
+        await held
+        return undefined // the stock handler answers
+      }),
+    )
+    await renderApp("/projects/web/feature/9/edit")
+    await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))
+    await userEvent.type(await body(), "one ")
+    await userEvent.keyboard("{Control>}s{/Control}")
+    await userEvent.type(await body(), "two")
+    answer()
+    await waitFor(() => expect(task().body).toBe("one task text\n"))
+    const save = await screen.findByRole("button", { name: "Save" })
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(browser.assign).not.toHaveBeenCalled()
+    expect(await body()).toHaveTextContent("one task texttwo")
+    await userEvent.click(save)
+    await waitFor(() => expect(task().body).toBe("one task texttwo\n"))
+    await waitFor(() => expect(browser.assign).toHaveBeenCalled())
+  })
+
+  test("a refused body is said by the form, and stays", async () => {
+    const refused = { reason: "changed", path: [], message: "It can't be stored." }
+    server.use(http.patch("/api/v1/tasks/:id", () => HttpResponse.json({ error: "refused", refused }, { status: 422 })))
+    await renderApp("/projects/web/feature/9/edit")
+    await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))
+    await userEvent.type(await body(), "bad ")
+    await userEvent.keyboard("{Control>}s{/Control}")
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved. It can't be stored. Your text is still here.")
+    expect(await body()).toHaveTextContent("bad task text")
   })
 
   test("a title-only save carries no body and no lock session", async () => {

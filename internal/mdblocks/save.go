@@ -68,7 +68,18 @@ func expected(blocks []model.EditorBlock, attrs bool, path []int) []shown {
 func withSource(want []shown, attrs bool) []shown {
 	var out []shown
 	for _, s := range want {
-		if s.kind != "source" {
+		var md []byte
+		switch {
+		case s.kind == "source":
+			md = []byte(sourceOf(*s.at.block))
+		case strings.HasSuffix(s.kind, "ListItem") && len(s.text) == 0 && len(s.kids) > 0 && s.kids[0].kind == "source":
+			// Markdown has the source on the item's own line, so they are one.
+			item := *s.at.block
+			if s.num > 0 {
+				item.Props = startProp(s.num)
+			}
+			md, _ = newWriter(attrs, []model.EditorBlock{item}).write([]model.EditorBlock{item})
+		default:
 			s.kids = withSource(s.kids, attrs)
 			out = append(out, s)
 			continue
@@ -77,7 +88,7 @@ func withSource(want []shown, attrs bool) []shown {
 		if attrs {
 			opts = append(opts, Subject("doc"))
 		}
-		read, err := Parse(Normalize([]byte(sourceOf(*s.at.block))), opts...)
+		read, err := Parse(Normalize(md), opts...)
 		if err != nil {
 			out = append(out, s)
 			continue
@@ -311,7 +322,8 @@ func storableTable(tc *model.TableContent, at *place, texts *[]string) error {
 	if tc.HeaderRows != nil && *tc.HeaderRows > 1 {
 		return refusal("table", at, "Markdown can't hold a table with more than one header row.")
 	}
-	if tc.HeaderCols != nil && *tc.HeaderCols > 0 {
+	// The editor says a table of one row, all header, has a header column too.
+	if tc.HeaderCols != nil && *tc.HeaderCols > 0 && len(tc.Rows) > 1 {
 		return refusal("table", at, "Markdown can't hold a table with a header column.")
 	}
 	for _, r := range tc.Rows {

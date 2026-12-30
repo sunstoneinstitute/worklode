@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react"
-import { type BlockNoteEditorOptions, BlockNoteSchema, markdownToHTML } from "@blocknote/core"
+import { BlockNoteSchema } from "@blocknote/core"
 import { FilePanelExtension } from "@blocknote/core/extensions"
 import { createReactBlockSpec, useCreateBlockNote } from "@blocknote/react"
 import { BlockNoteView } from "@blocknote/shadcn"
@@ -11,7 +11,9 @@ import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useHtmlDark } from "@/hooks/use-dark-mode"
 import { BodyMenus, useMenuKeys } from "./menus"
+import { isValidLink, pasteHandler } from "./paste"
 import { blockSpecs, keyboard, styleSpecs } from "./schema"
+import { finishText } from "./storable"
 import { bodyRules } from "./storable-extension"
 import { type BodyComments, threadHighlights, useThreadMarks } from "./threads"
 
@@ -25,7 +27,8 @@ export const bodySchema = BlockNoteSchema.create({
       parse: heading.implementation.parse,
       experimental_keyboard: keyboard.heading,
       render: ({ block, contentRef }) => {
-        const Tag = `h${block.props.level}` as "h1"
+        // While a paste replaces a heading, this can see the block that took its place
+        const Tag = `h${block.props.level ?? 1}` as "h1"
         return (
           <div className="bn-heading">
             <Tag ref={contentRef} />
@@ -102,36 +105,6 @@ const SHADCN_COMPONENTS = {
   Tabs: { Tabs, TabsContent, TabsList, TabsTrigger },
 }
 
-// A `<` that opens a tag, comment or declaration, not `<https://…>`,
-// `<a@b.c>` or a link's `(<destination>)`
-const TAG_OPEN = /(?<!\]\()<(?=[a-z/!?])(?![a-z][a-z0-9+.-]+:|[^\s<>@]+@[^\s<>]+>)/gi
-// A private-use character, which no Markdown rule reads
-const LT = "\uE000"
-
-/** BlockNote's Markdown to HTML, with raw tags kept as text */
-const markdownToSafeHTML = (md: string) => markdownToHTML(md.replace(TAG_OPEN, LT)).replaceAll(LT, "&lt;")
-
-// BlockNote pastes text by way of HTML and leaves its tags raw, so a pasted
-// `<ref>` vanishes and a `<title>` takes the rest of the text with it.
-const pasteHandler: NonNullable<BlockNoteEditorOptions<any, any, any>["pasteHandler"]> = ({ event, editor, defaultPasteHandler }) => {
-  const vscode = event.clipboardData?.getData("vscode-editor-data")
-  const mode = vscode && JSON.parse(vscode).mode
-  if (mode && editor.getTextCursorPosition().block.type !== "codeBlock") {
-    const code = document.createElement("code")
-    code.className = `language-${mode}`
-    code.textContent = event.clipboardData!.getData("text/plain").replace(/\r\n?/g, "\n")
-    editor.pasteHTML(`<pre>${code.outerHTML}</pre>`, true)
-    return true
-  }
-  // The default handler decides what is Markdown, then calls this
-  editor.pasteMarkdown = (md) => editor.pasteHTML(markdownToSafeHTML(md))
-  return defaultPasteHandler()
-}
-
-// Any address may be a link, also one BlockNote does not know the scheme of,
-// but not one that runs a script
-const isValidLink = (href: string) => !/^[^a-z]*(?:javascript|vbscript|data):/i.test(href)
-
 // One editor for editing and reading. It reads `blocks` once, when made:
 // to show other blocks, remount it (a new key). `anchors`: as BodyEditor's.
 export function useBodyEditor(blocks: Blocks, anchors: boolean) {
@@ -168,7 +141,12 @@ interface BodyEditorProps {
 export function BodyEditor({ blocks, onChange, readOnly = false, onEditor, comments, anchors = false }: BodyEditorProps) {
   const isDark = useHtmlDark()
   const editor = useBodyEditor(blocks, anchors)
-  const onKeyDownCapture = useMenuKeys(editor)
+  const onMenuKey = useMenuKeys(editor)
+  const onKeyDownCapture = (event: React.KeyboardEvent) => {
+    // Before Ctrl/Cmd+S can save: the text saved is the text shown
+    if (event.key === "Control" || event.key === "Meta") editor.prosemirrorView?.dispatch(finishText(editor.prosemirrorState))
+    onMenuKey(event)
+  }
   useEffect(() => {
     onEditor?.(editor)
     return () => onEditor?.(null)

@@ -40,6 +40,9 @@ type Meta = "check" | "leave"
 /** A transaction that has a document made storable though it changes nothing itself */
 export const checkAll = (state: EditorState) => state.tr.setMeta(key, "check" satisfies Meta).setMeta("addToHistory", false)
 
+/** A transaction that has text converted which waits for the cursor to leave its block */
+export const finishText = (state: EditorState) => state.tr.setMeta(key, "leave" satisfies Meta)
+
 /** `anchors`: whether a heading's `{#id}` is read, as it is in a document or rule body and not in a task's */
 export function storable({ anchors }: { anchors: boolean }) {
   // An input method owns the text node it writes in until it is done, so
@@ -75,7 +78,7 @@ export function storable({ anchors }: { anchors: boolean }) {
           }, 50)
         },
         blur() {
-          if (!composing && key.getState(view.state)?.written.length) view.dispatch(view.state.tr.setMeta(key, "leave" satisfies Meta))
+          if (!composing && key.getState(view.state)?.written.length) view.dispatch(finishText(view.state))
         },
       }
       const { dom } = view
