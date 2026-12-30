@@ -10,7 +10,7 @@ old webhook is always safe.
 
 | Event / action | Records | Task-state effect |
 |---|---|---|
-| `pull_request` `opened` / `ready_for_review` | the PR row, correlated to a task by branch name | If the correlated task is `in_progress`, moves it to `in_review`. Any other task state (`ready`, `merged`, …) is left alone — a correlation must never fail delivery. |
+| `pull_request` `opened` / `ready_for_review` | the PR row, correlated to a task by branch name | If the correlated task is `in_progress`, moves it to `in_review`, unless its workflow has no such step. Any other task state (`ready`, `merged`, …) is left alone — a correlation must never fail delivery. |
 | `pull_request` `review_requested` | — | Reopens an approval row for the newly requested reviewer. |
 | `pull_request_review` `approved` / `changes_requested` / `commented` | the review | Resolves (closes) the open approval this review decides. |
 | `pull_request` `closed`, `merged: true` | the head SHA and merge-commit SHA as `task_commits` | **No state change yet.** The task advances only once one of these SHAs actually appears on the default branch via a `push` event — see below. The lease is deliberately left untouched (a merge doesn't free the worktree). |
@@ -40,6 +40,9 @@ support, never backslides, and never touches `draft`, `completed` or
    evidence: some repos stop at `merged`, some go straight to `released`.
 3. A Flux `Kustomization` reconciliation for the environment covering that
    commit → `deployed_dev`, then (separately) `deployed_prod`.
+4. The task's workflow has the last word on steps 2 and 3: a step it leaves out
+   is skipped, so a workflow without `deployed_dev` goes `merged` →
+   `deployed_prod` directly (`lode project workflow <project>` lists its steps).
 
 ## Flux (HMAC-signed notification receiver)
 

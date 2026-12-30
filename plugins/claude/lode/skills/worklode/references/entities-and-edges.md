@@ -40,7 +40,32 @@ Every pre-merged state can also go to `abandoned`; `merged`/`deployed_dev`/
 `deployed_prod`/`released`/`completed`/`abandoned` can all be sent back to `ready` by
 `reopen` (which requires a fresh claim — the old lease does not resurrect).
 
-**Who drives which arrow:**
+**A project's workflow narrows the diagram.** It is drawn for the built-in
+workflow, which every project runs until it chooses its own. A project's own
+workflow always has `draft`, `ready`, `in_progress`, `merged`, `completed` and
+`abandoned`, with every arrow that leads into one of those six. It chooses only
+the entries into the other four, from this list:
+
+| State | Entries a workflow may allow |
+|---|---|
+| `in_review` | `in_progress → in_review` |
+| `deployed_dev` | `merged → deployed_dev` |
+| `deployed_prod` | `merged → deployed_prod`, `deployed_dev → deployed_prod` |
+| `released` | `merged → released`, `deployed_dev → released` |
+
+`ready → in_review` belongs to the built-in workflow alone. A move the workflow
+leaves out is refused, and the message names the workflow. A task already in a
+state its workflow drops stays there and leaves by the usual arrows.
+
+- `lode project workflow <project>` shows a project's workflows and automations.
+- `lode project set workflow <project> --file <json> --dry-run` checks a new
+  version, and without `--dry-run` puts it in force; `--help` shows complete
+  files. Every change opens a review task in the project.
+- `lode task add --workflow <name>` or `lode task edit <id> --workflow <name>`
+  puts one task under another of its project's workflows; `--workflow ""` goes
+  back to the default.
+
+**Who drives which arrow,** where the workflow has it:
 
 | Transition | Driven by |
 |---|---|
@@ -48,7 +73,7 @@ Every pre-merged state can also go to `abandoned`; `merged`/`deployed_dev`/
 | `ready → in_progress` | You: `lode task claim` / `lode work next` |
 | `in_progress → ready` | You: `lode task stop` / `lode task release` |
 | `in_progress → in_review` | **Webhook.** A GitHub `pull_request` `opened`/`ready_for_review` event on an `in_progress` task. You: `lode review add <task>` (opens a change review), or `lode task submit` / `lode work submit` (no review). |
-| `ready → in_review` | You: `lode review add <task> --allow-ready` |
+| `ready → in_review` | You: `lode review add <task> --allow-ready`, in the built-in workflow only |
 | `in_review → in_progress` | You: `lode task rework` (changes requested). Also a review round with an open `change_request` thread or a `changes_requested` verdict; the assignee is kept, with no lease. |
 | `→ merged` | **Webhook.** `pull_request` `closed` with `merged: true` records the merge SHA; a later `push` event to the repo's default branch is what actually calls `ResolveDelivery`, forward-only, in commit-arrival order — not the merge event itself. |
 | `→ merged` by hand | You: `lode task set state merged`, for landed work no webhook reports. It closes the task, then checks what the task declares and warns on stderr; no finding stops the close (WL-REQ-135). Run it in a clone that holds the task's branch, so it can find the merge and record it. |

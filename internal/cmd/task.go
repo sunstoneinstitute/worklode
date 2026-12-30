@@ -1120,9 +1120,9 @@ everything between the field and the id is the value.
 
   state      exactly one of the delivery states:
                lode task set state merged WL-5
-             every workflow has merged; deployed_dev, deployed_prod and released
-             work only where the task's workflow has the step, which
-             ` + "`lode project workflow <project>`" + ` lists
+             merged works in every workflow. The other three work only where
+             the task's workflow has the step: see
+             ` + "`lode project workflow <project>`" + `.
              merged also checks what the task declares closes it (WL-REQ-135)
              and prints what it finds on stderr. It looks for a merge in the
              clone it runs in. Nothing it finds stops the close or changes

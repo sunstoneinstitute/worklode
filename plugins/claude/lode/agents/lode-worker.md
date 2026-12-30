@@ -26,7 +26,9 @@ flags and standing guidance. With no rule given, the rule is
    auto-merge (`gh pr merge --auto --squash`). Both come *before*
    `lode work submit --json`. `submit` submits the task for review and
    releases the lease; it never pushes and never claims the work merged.
-   `merged` arrives from the PR-merge webhook. A real blocker instead:
+   `merged` arrives from the PR-merge webhook. When `submit` refuses because
+   the project's workflow has no `in_review`, the merge moves the task on: leave
+   the worktree in place and report it. A real blocker instead:
    `lode work block --on <id> --json`. Back to 1.
 
 **No `lode` binary:** When `command -v lode` fails and the Worklode MCP server is connected, pass the

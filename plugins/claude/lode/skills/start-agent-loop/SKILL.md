@@ -76,7 +76,9 @@ reshapes the rest.
    you open it: `lode review add <id> --reason "<why>"`, and the PR is not
    armed for auto-merge (WL-REQ-1779). Otherwise arm it (`gh pr merge --auto
    --squash`). Then `lode work submit --json`, or `lode work
-   block --on <id> --json` when the report names a real blocker. Neither
+   block --on <id> --json` when the report names a real blocker. When `submit`
+   refuses because the project's workflow has no `in_review`, the merge moves the
+   task on: leave its worktree in place and go back to 1. Neither
    command removes the worktree itself (`lode work` only ever creates
    one) — from the main repo, run `git worktree remove <worktree>` (add
    `--force` only if it refuses over untracked build artifacts, never over

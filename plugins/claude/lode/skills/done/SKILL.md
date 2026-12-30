@@ -41,6 +41,12 @@ Finally run `lode work submit --json`, which submits the task for review
 (`in_review`) and releases the lease. Report the result and surface the
 printed worktree-cleanup instruction to the user.
 
+A project whose workflow has no `in_review` refuses both `lode review add` and
+`lode work submit`, and says so. The task then stays `in_progress` until the
+merge moves it on, and you still hold its lease: leave the worktree in place and
+report that. If the change needs a human reviewer, request the review on the PR
+and do not arm auto-merge.
+
 Work that has landed and will never have a PR closes with `lode task set state
 merged <id>` in place of `lode work submit`. Run it from the clone that holds
 the task's branch. It ends the lease and closes the task whatever its check
