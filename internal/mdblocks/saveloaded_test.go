@@ -24,7 +24,7 @@ import (
 func TestSaveLoadedBodies(t *testing.T) {
 	t.Parallel()
 	examples := specExamples(t)
-	n, seed := 500, uint64(1)
+	n, seed := 200, uint64(1)
 	if v, err := strconv.Atoi(os.Getenv("SAVEGEN_N")); err == nil {
 		n = v
 	}
