@@ -33,6 +33,7 @@ import { NewIdea } from "@/pages/NewIdea"
 import { NotFound } from "@/pages/NotFound"
 import { ProjectActivity } from "@/pages/ProjectActivity"
 import { ProjectCrew } from "@/pages/ProjectCrew"
+import { ProjectDecisions } from "@/pages/ProjectDecisions"
 import { ProjectDeleted } from "@/pages/ProjectDeleted"
 import { ProjectDeliverables } from "@/pages/ProjectDeliverables"
 import { ProjectDocuments } from "@/pages/ProjectDocuments"
@@ -319,6 +320,12 @@ const editRuleRoute = createRoute({
   component: EditRule,
 })
 
+const projectDecisionsRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "decisions",
+  component: ProjectDecisions,
+})
+
 const projectReviewsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "reviews",
@@ -367,6 +374,7 @@ export const routeTree = rootRoute.addChildren([
     ...documentRoutes,
     editBodyRoute,
     editRuleRoute,
+    projectDecisionsRoute,
     projectReviewsRoute,
     reviewRoute,
   ]),

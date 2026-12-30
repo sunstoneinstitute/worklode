@@ -184,9 +184,6 @@
   .grid {
     display: grid;
   }
-  .hidden {
-    display: none;
-  }
   .inline {
     display: inline;
   }
@@ -869,34 +866,6 @@ nav.local a .cnt {
   display: flex;
   flex-direction: column;
   gap: 16px;
-}
-.canvas.narrow {
-  max-width: 560px;
-  margin: 56px auto;
-  padding: 0 20px;
-}
-.copyrow {
-  display: flex;
-  gap: 10px;
-  align-items: stretch;
-  margin: 16px 0;
-}
-.copyrow .btn {
-  width: auto;
-  padding: 9px 18px;
-  flex: 0 0 auto;
-}
-.code-block {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  overflow-wrap: anywhere;
-  background: var(--surface-2);
-  border: 1px solid var(--line-2);
-  border-radius: 9px;
-  padding: 10px 12px;
-  user-select: all;
 }
 .mode-name {
   font-size: 0.90625rem;
@@ -1986,58 +1955,6 @@ form.def select,form.def button {
       opacity: 1;
     }
   }
-}
-.act {
-  border: 1px solid var(--control-line);
-  background: var(--surface);
-  color: var(--ink);
-  border-radius: 7px;
-  padding: 3px 9px;
-  font-size: 0.90625rem;
-  font-weight: 600;
-  position: relative;
-}
-.act:hover:not(:disabled) {
-  background: var(--surface-2);
-}
-.act:disabled {
-  opacity: .55;
-  cursor: default;
-}
-.act .confirm-box {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  font-weight: 500;
-  padding: 4px 6px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-.act .confirm-box button {
-  border: 1px solid var(--control-line);
-  background: var(--surface);
-  color: var(--ink);
-  border-radius: 6px;
-  padding: 2px 8px;
-  font-size: 0.90625rem;
-  font-weight: 600;
-}
-.act .confirm-box .confirm {
-  background: var(--accent);
-  border-color: var(--accent-line);
-  color: var(--accent-ink);
-}
-.act-err {
-  color: var(--danger);
-  font-size: 0.90625rem;
 }
 details.card > summary.hd {
   cursor: pointer;

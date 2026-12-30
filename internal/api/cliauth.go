@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
 // cliCodeTTL bounds how long a one-time code is valid between the browser
@@ -119,7 +118,7 @@ func (s *server) cliIntentFrom(r *http.Request) (cliIntent, bool) {
 func (s *server) finishLogin(w http.ResponseWriter, r *http.Request, actorID string, st oauthState) {
 	if st.Nonce != "" {
 		if mi, ok := s.mcpIntentFrom(r); ok && mi.Nonce == st.Nonce {
-			s.finishLoginMCP(w, r, actorID, mi)
+			s.finishLoginMCP(w, actorID, mi)
 			return
 		}
 		if ci, ok := s.cliIntentFrom(r); ok && ci.Nonce == st.Nonce {
@@ -145,7 +144,7 @@ func (s *server) finishLoginCLI(w http.ResponseWriter, r *http.Request, actorID 
 	// Manual mode (WL-REQ-58) has no loopback to redirect to: show the code
 	// so the user can carry it to the terminal themselves.
 	if ci.Mode == cliModeManual {
-		s.renderCLICode(w, r, actorID, code)
+		renderCLICode(w, actorID, code)
 		return
 	}
 	// Build the loopback URL with net/url so an eventual path or query in
@@ -167,26 +166,6 @@ func (s *server) finishLoginWeb(w http.ResponseWriter, r *http.Request, actorID,
 		signSession(s.cfg.SessionSecret, actorID, s.now().Add(sessionLifetime)), sessionLifetime)
 	clearAuthCookie(w, oauthCookieName)
 	http.Redirect(w, r, safeNext(next), http.StatusFound)
-}
-
-// renderCLICode shows the one-time code for the user to copy back into their
-// terminal, ending a manual-mode login (WL-REQ-58). Only the code reaches the page:
-// the 30-day token it redeems for is minted later, at /auth/cli/token, and
-// never leaves the CLI process.
-func (s *server) renderCLICode(w http.ResponseWriter, r *http.Request, actorID, code string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// A page holding a live credential must not be cached, and least of all on
-	// the shared or borrowed machine manual mode exists to serve.
-	w.Header().Set("Cache-Control", "no-store")
-	view := ui.CLICodeView{
-		Title:     "worklode: finish signing in",
-		ActorID:   actorID,
-		Code:      code,
-		ExpiresIn: humanizeDuration(cliCodeTTL),
-	}
-	if err := ui.CLICode(view).Render(r.Context(), w); err != nil {
-		s.log.Error("render cli code page", "err", err)
-	}
 }
 
 // humanizeDuration renders a whole-minute or whole-second duration for prose.

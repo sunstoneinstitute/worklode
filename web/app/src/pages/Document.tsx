@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useParams, useRouterState, useSearch } from "@tanstack/react-router"
-import { type DocAddress, type DocPage, useAcceptCandidate, useAcceptDoc, useDocPage } from "@/api/docs"
+import { type DocAddress, type DocPage, useAcceptCandidate, useAcceptDoc, useDocPage, usePublishTasks } from "@/api/docs"
 import { DocApprovals } from "@/components/document/DocApprovals"
 import { DocChanges } from "@/components/document/DocChanges"
 import { SectionList, Text } from "@/components/document/SectionList"
@@ -139,24 +139,30 @@ function Candidate({ page }: { page: DocPage }) {
 
 function Review({ page }: { page: DocPage }) {
   const accept = useAcceptDoc(page.id ?? 0)
+  const publish = usePublishTasks(page.project ?? "", page.id ?? 0)
   const reviewers = page.reviewers ?? []
   const approvals = page.approvals ?? []
+  const drafts = `${page.publish?.tasks} draft ${page.publish?.tasks === 1 ? "task" : "tasks"}`
   return (
     <Section
       title="Review"
       actions={
-        page.accept ? (
-          <TwoStepButton confirm={`Accept ${page.ref}`} disabledReason={page.accept.reason} onConfirm={() => accept.mutateAsync()}>
-            Accept
-          </TwoStepButton>
+        page.accept || page.publish ? (
+          <div className="flex flex-wrap items-center gap-2.5">
+            {page.accept ? (
+              <TwoStepButton confirm={`Accept ${page.ref}`} disabledReason={page.accept.reason} onConfirm={() => accept.mutateAsync()}>
+                Accept
+              </TwoStepButton>
+            ) : null}
+            {page.publish ? (
+              <TwoStepButton confirm={`Publish ${drafts} of ${page.ref}`} disabledReason={page.publish.reason} onConfirm={() => publish.mutateAsync()}>
+                Publish {drafts}
+              </TwoStepButton>
+            ) : null}
+          </div>
         ) : undefined
       }
     >
-      {page.publish ? (
-        <p>
-          {page.publish.tasks} draft {page.publish.tasks === 1 ? "task is" : "tasks are"} not published yet.
-        </p>
-      ) : null}
       {reviewers.length === 0 ? (
         <Empty>No reviewers assigned.{approvals.length === 0 ? " No approvals open." : null}</Empty>
       ) : (

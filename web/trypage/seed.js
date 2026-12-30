@@ -123,6 +123,8 @@ export async function seed({ as, personas }) {
   await submit(heatProject, "Dataset / data product", david, { ref: "2026-summer", note: "Street temperatures and tree cover for ten cities." })
   await submit(heatProject, "Reproducible analysis", david, { ref: commit("4e1f"), note: "First full run." }, [[ben, "analysis/peer"]])
   await submit(heatProject, "Methodology", david, { ref: "draft 1", note: "How the streets were picked and compared." })
+  // The analysis Ben approved used the first dataset: David or Lena says what the second one means for it, then Ben answers
+  await submit(heatProject, "Dataset / data product", david, { ref: "2026-summer-2", note: "Oslo had two broken sensors. Their readings are out." })
   for (const title of ["Collect summer temperature readings for ten cities", "Match readings with tree cover maps", "Write the first draft of the report"]) {
     await lena.may("POST", "/api/v1/tasks", { project: heatProject, title, kind: "chore", priority: "medium" })
   }
