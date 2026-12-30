@@ -172,6 +172,9 @@ func httptestServer(t *testing.T, h http.Handler) string {
 
 const sandboxModel = "stand-in-model"
 
+// sandboxLimits ask for less room than the defaults, which are for a server.
+var sandboxLimits = sandbox.Limits{DiskBytes: 4 << 30, FreeBytes: 1 << 30}
+
 // sandboxEnd waits for an agent to end.
 func sandboxEnd(t *testing.T, launcher runner.Launcher, id int64, log func() string) runner.Status {
 	t.Helper()
@@ -272,7 +275,7 @@ func buildInto(t *testing.T, dir string, names ...string) {
 func sandboxLauncher(t *testing.T, m *meter.Meter) runner.Launcher {
 	t.Helper()
 	if image := os.Getenv("TEST_WORKER_IMAGE"); image != "" {
-		l, err := sandbox.NewDocker(sandbox.DockerConfig{Image: image, Sockets: m.SocketDir})
+		l, err := sandbox.NewDocker(sandbox.DockerConfig{Image: image, Sockets: m.SocketDir, Limits: sandboxLimits})
 		if err != nil {
 			t.Fatal(err)
 		}

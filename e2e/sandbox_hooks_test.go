@@ -280,7 +280,7 @@ func (f *hookBed) run(t *testing.T, image, command string) hookRun {
 	if err != nil {
 		t.Fatal(err)
 	}
-	launcher, err := sandbox.NewDocker(sandbox.DockerConfig{Image: image, Sockets: f.meter.SocketDir})
+	launcher, err := sandbox.NewDocker(sandbox.DockerConfig{Image: image, Sockets: f.meter.SocketDir, Limits: sandboxLimits})
 	if err != nil {
 		t.Fatal(err)
 	}

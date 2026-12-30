@@ -300,7 +300,7 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 		Env:       r.cfg.Env(token, meterKey),
 	})
 	if err != nil {
-		return true, err
+		return !errors.Is(err, ErrNoRoom), err
 	}
 	r.say(s.Task, fmt.Sprintf("started an agent (%s).", l.Purpose))
 	return false, r.st.updateLaunch(agent.ID, func(l *launch) { l.Started = true })

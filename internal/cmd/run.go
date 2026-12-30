@@ -40,7 +40,7 @@ func newRunStartCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:         "start",
-		Annotations: remote(),
+		Annotations: remote(), // only with --preview: remoteChecks
 		Short:       "Start an unattended run, after showing what it may do and asking you",
 		Long: `Start an unattended run, after showing what it may do and asking you.
 

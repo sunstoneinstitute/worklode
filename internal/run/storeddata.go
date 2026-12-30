@@ -38,7 +38,7 @@ var storeWrites = patterns(
 // storeReads are the signs that a line only reads it.
 var storeReads = patterns(
 	`\.(QueryRow|QueryContext|QueryRowContext|Queryx|QueryRowx|NamedQuery|StructScan)\(|\.(Query|Scan)\(([^)]|$)`,
-	`(?i)\b(db|tx|gdb|session|cursor|knex|repo|repository|prisma\.\w+|objects)\.(select|get|find|first|last|take|where|query|count|pluck|raw|joins|preload|scalars?|fetch|filter|exclude|all|values|aggregate|annotate|\$?queryraw|execute)\w*\(`,
+	`(?i)\b(db|tx|gdb|session|cursor|knex|repo|repository|prisma\.\w+|objects)\.(select|get|find|first|last|take|where|query|count|pluck|raw|joins|preload|scalars?|fetch|filter|exclude|all|values|aggregate|annotate|\$?queryraw)\w*\(`,
 	`\b(q|qtx|queries)\.(Get|List|Find|Count|Search|Load)\w*\(ctx\b`,
 	`(?i)\b(rdb|redis\w*|kv|bucket|bkt|badger|bolt|etcd)\.(get|mget|hget|exists|keys|scan|foreach|[lz]range|smembers)\w*\(`,
 	`\.(GetObject|HeadObject|ListObjects(V2)?|GetItem|BatchGetItem)\(`,
@@ -47,23 +47,20 @@ var storeReads = patterns(
 )
 
 // storeParts are signs that fit both: pieces of an SQL statement, since a
-// condition also says which rows an UPDATE changes, and a call that is given
-// the transaction or the database to work with.
+// condition also says which rows an UPDATE changes, a call that is given the
+// transaction or the database to work with, and one that runs any statement.
 var storeParts = patterns(
 	`(?i)\bselect\b.*\bfrom\s+[\w(]`,
 	`\b(SELECT|FROM|JOIN|LATERAL|HAVING|LIMIT|OFFSET|UNION|DISTINCT|WHERE|AND|OR|EXISTS|CASE|WHEN|THEN|COALESCE|NULLIF)\b`,
 	`\b(ORDER|GROUP|PARTITION) BY\b|\bWITH (RECURSIVE )?\w+ AS\b|\bIS (NOT )?NULL\b|\bNOT IN\b|\bON \w+\.\w+\s*=`,
 	`[=<>(,]\s*\$\d+\b|\bANY\s*\(\$\d+|::(text|int|bigint|jsonb?|uuid|timestamptz|vector)\b`,
 	`\w\((ctx,\s*|context\.\w+\(\),\s*)?(tx|dbtx|db)\s*[,)]`,
+	`(?i)\b(db|tx|session|cursor|cur|conn|connection|engine)\.execute\(`,
 )
 
-var (
-	// reComment is a line that is only a comment, in most languages and in SQL.
-	reComment = regexp.MustCompile(`^\s*(//|#|--|/\*|\*/|\*\s|\*$|<!--)`)
-	// reSelect is a whole statement that starts with SELECT, with the pieces
-	// of code put into it.
-	reSelect = regexp.MustCompile("`\\s*SELECT\\b[^`]*`(?:\\s*\\+[^`\\n]*\\+\\s*`[^`]*`)*|\"\\s*SELECT\\b[^\"\\n]*\"")
-)
+// reSelect is a whole statement that starts with SELECT, with the pieces of code
+// put into it.
+var reSelect = regexp.MustCompile("`\\s*SELECT\\b[^`]*`(?:\\s*\\+[^`\\n]*\\+\\s*`[^`]*`)*|\"\\s*SELECT\\b[^\"\\n]*\"")
 
 func patterns(ps ...string) []*regexp.Regexp {
 	out := make([]*regexp.Regexp, len(ps))
@@ -94,11 +91,11 @@ func anyMatch(res []*regexp.Regexp, s string) bool {
 func (p Policy) storedData(d Diff) string {
 	var write, part, read string // the first file with each
 	for _, f := range d.Files {
-		if p.isTest(f.Path) || document(f.Path) || matchAny(p.Generated, f.Path) {
+		if p.isTest(f.Path) || document(f.Path) || p.generated(f, d) {
 			continue
 		}
 		for _, side := range [][]string{f.Added, f.Removed} {
-			code := slices.DeleteFunc(slices.Clone(side), reComment.MatchString)
+			code := codeLines(f.Path, side)
 			rest := reSelect.ReplaceAllStringFunc(strings.Join(code, "\n"), func(s string) string {
 				if anyMatch(storeWrites, s) {
 					return s // it locks rows, or changes them on the way

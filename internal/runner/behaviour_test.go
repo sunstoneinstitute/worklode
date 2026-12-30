@@ -545,6 +545,35 @@ func TestWorkThatCannotBeTakenOut(t *testing.T) {
 	}
 }
 
+// fullHost is a launcher whose host has no disk left for a while.
+type fullHost struct {
+	runner.Launcher
+	room func() bool
+}
+
+func (l fullHost) Start(ctx context.Context, spec runner.Spec) error {
+	if !l.room() {
+		return fmt.Errorf("%w: 3 GiB are", runner.ErrNoRoom)
+	}
+	return l.Launcher.Start(ctx, spec)
+}
+
+// TestFullHostHoldsUpAStart waits, longer than a start that fails by itself
+// may, and blames nobody.
+func TestFullHostHoldsUpAStart(t *testing.T) {
+	n := one(t, nil, good)
+	until := n.clock.Now().Add(15 * time.Minute)
+	n.cfg.Launcher = fullHost{n.boxes, func() bool { return n.clock.Now().After(until) }}
+	n.minutes(14)
+	if !n.said("not enough disk is free") || n.alive() {
+		t.Errorf("it came to\n%s", n.story())
+	}
+	n.play()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Restarts != 0 {
+		t.Errorf("it came to\n%s", n.story())
+	}
+}
+
 // TestGitHubAwayAtTheEnd stops a run while GitHub cannot take its work.
 func TestGitHubAwayAtTheEnd(t *testing.T) {
 	n := one(t, nil, nil)

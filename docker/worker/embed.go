@@ -10,8 +10,7 @@ package worker
 
 import "embed"
 
-// Files holds worker.sh, forward.py, result.py, services.sh, export.sh and the
-// stand-in agent, standin.py.
+// Files holds every script here, the stand-in agent standin.py included.
 //
 //go:embed *.sh *.py
 var Files embed.FS
