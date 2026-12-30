@@ -284,8 +284,8 @@ type DecomposeInput struct {
 	Into []string `json:"into"`
 }
 
-// TaskPublishInput is the body POST /projects/{id}/tasks/publish takes: the
-// cockpit's Publish button, `lode task publish` (draft -> ready) from a page.
+// TaskPublishInput is the body POST /api/v1/projects/{id}/tasks/publish takes:
+// the Publish button, `lode task publish` (draft -> ready) from a page.
 // It names one task, or a plan whose draft tasks are all published. The
 // acting actor is the session's (WL-REQ-1338 rule 6).
 type TaskPublishInput struct {
@@ -293,8 +293,8 @@ type TaskPublishInput struct {
 	Plan int64  `json:"plan,omitempty"`
 }
 
-// TaskPublishResponse is the reply to POST /projects/{id}/tasks/publish: the
-// tasks moved to ready. The page applies none of it; it reloads.
+// TaskPublishResponse is the reply to POST /api/v1/projects/{id}/tasks/publish:
+// the tasks moved to ready.
 type TaskPublishResponse struct {
 	Published []string `json:"published"`
 }

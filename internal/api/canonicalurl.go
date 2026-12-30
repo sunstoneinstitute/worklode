@@ -25,7 +25,7 @@ import (
 // here: its literal routes win over the {kind} wildcard.
 var docKinds = []string{"spec", "plan"}
 
-// taskCanonicalURL is a task's canonical cockpit URL (S20). It is "" when
+// taskCanonicalURL is a task's canonical URL (S20). It is "" when
 // the id is not <projectKey>-<n>, so the caller keeps serving the page at
 // /tasks/{id}.
 func taskCanonicalURL(t *model.Task, projectKey string) string {
@@ -180,4 +180,96 @@ func (s *server) projectFromPath(w http.ResponseWriter, r *http.Request, proj st
 	target := strings.Replace(r.URL.Path, "/projects/"+proj+"/", "/projects/"+p.ID+"/", 1)
 	http.Redirect(w, r, withQuery(target, r), http.StatusFound)
 	return p, true
+}
+
+// docAddress handles GET /docs/{ref}. A numbered document's shorthand redirects
+// to its canonical URL (S20), with ?v=<n> going to the version path. A
+// numeric database id is the page of a document with no number: a tombstone,
+// or a row predating WL-REQ-122's backfill.
+func (s *server) docAddress(w http.ResponseWriter, r *http.Request) {
+	ref := strings.TrimSpace(r.PathValue("id"))
+	if ref == "" {
+		webErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	var d model.Doc
+	if id, err := strconv.ParseInt(ref, 10, 64); err == nil {
+		if d, err = s.docByAddress(r.Context(), model.DocPageParams{ID: id}); err != nil || id <= 0 {
+			webErr(w, http.StatusNotFound, "not found")
+			return
+		}
+	} else {
+		if d, err = s.resolveDocRefWeb(r.Context(), ref, ""); err != nil {
+			webErr(w, http.StatusNotFound, "not found")
+			return
+		}
+		p, err := s.st.GetProject(r.Context(), d.Project)
+		if err != nil || d.Number != 0 && ref != docWebRef(d, p.Key) {
+			webErr(w, http.StatusNotFound, "not found")
+			return
+		}
+	}
+	q := r.URL.Query()
+	v := strings.TrimSpace(q.Get("v"))
+	q.Del("v")
+	switch {
+	case d.Number != 0 && d.Tombstone == nil:
+		u := model.DocCanonicalURL(d)
+		if v != "" {
+			u += "/" + v
+		}
+		if len(q) > 0 {
+			u += "?" + q.Encode()
+		}
+		http.Redirect(w, r, u, http.StatusFound)
+	case v != "":
+		http.Redirect(w, r, fmt.Sprintf("/docs/versions/%d/%s", d.ID, url.PathEscape(v)), http.StatusFound)
+	case ref != strconv.FormatInt(d.ID, 10):
+		http.Redirect(w, r, withQuery(model.DocPageURL(d.ID), r), http.StatusFound)
+	default:
+		s.spaShell(w, r)
+	}
+}
+
+// docVersionAddress handles GET /docs/versions/{id}/{n}: one version of a
+// document, current or superseded (WL-REQ-164), addressed by the document's
+// numeric id like its JSON API sibling. A numbered document redirects to its
+// canonical version path (S20).
+func (s *server) docVersionAddress(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		webErr(w, http.StatusBadRequest, "doc id must be a positive integer")
+		return
+	}
+	version, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || version <= 0 || version > math.MaxInt32 {
+		webErr(w, http.StatusBadRequest, "version must be a positive integer")
+		return
+	}
+	d, err := s.st.GetDoc(r.Context(), id)
+	if err != nil {
+		s.webStoreErr(w, err)
+		return
+	}
+	if d.Number != 0 && d.Tombstone == nil {
+		http.Redirect(w, r, fmt.Sprintf("%s/%d", model.DocCanonicalURL(*d), version), http.StatusFound)
+		return
+	}
+	s.docVersionShell(w, r, d.ID, version)
+}
+
+// docVersionShell answers a version page's address: the app, or 404 when the
+// document has no such version.
+func (s *server) docVersionShell(w http.ResponseWriter, r *http.Request, id int64, version int) {
+	if _, err := s.st.GetDocVersion(r.Context(), id, version); err != nil {
+		s.webStoreErr(w, err)
+		return
+	}
+	s.spaShell(w, r)
+}
+
+// docWebRef is a document's own reference, <KEY>-<KIND>-<n>, which every kind
+// carries (WL-REQ-122).
+func docWebRef(d model.Doc, projectKey string) string {
+	return projectKey + "-" + strings.ToUpper(d.Kind) + "-" + strconv.Itoa(d.Number)
 }

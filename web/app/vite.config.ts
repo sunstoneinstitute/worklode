@@ -35,16 +35,14 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: '../../internal/webapp/dist',
       emptyOutDir: true,
-      // The cockpit owns /assets/ on the legacy host; the SPA's files are /static/
+      // The server serves these files at /static/ (WL-REQ-1304)
       assetsDir: 'static',
       // No data: URIs: the server's CSP allows fonts and images from 'self' only
       assetsInlineLimit: 0,
     },
     server: {
-      // The jump box lives outside this package, with the templ cockpit's assets
-      fs: { allow: ['.', '../../internal/ui/assets'] },
       // With the mock API off, every path except Vite's own and the SPA's routes
-      // goes to the Go server, so links into the templ cockpit work too
+      // goes to the Go server, which signs people in and redirects old addresses
       proxy: mocksOff
         ? {
             '/': {

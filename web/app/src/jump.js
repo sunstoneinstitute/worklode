@@ -1,6 +1,6 @@
 // jump.js: the jump box (WL-REQ-1246). Cmd+K (Ctrl+K off Apple) opens it, and
-// Enter goes to /<ref>. The templ shell loads this file and the SPA bundles it,
-// so it depends on neither. jump.css styles it.
+// Enter goes to /<ref>. It draws its own dialog, outside React, so it opens over
+// any page or modal. jump.css styles it.
 (() => {
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
   // A whole reference: <KEY>-<n> or <KEY>-<INFIX>-<n>
