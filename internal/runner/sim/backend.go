@@ -1,0 +1,311 @@
+package sim
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/cli"
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
+)
+
+// backend is the real Worklode server of one night: its handlers over a
+// Postgres database of its own, on the world's clock. Nothing listens on a
+// port; a link carries each request into the handler.
+type backend struct {
+	w       *World
+	st      *store.Store
+	drop    func() error
+	handler http.Handler
+	clock   func() time.Time
+
+	admin  *cli.Client // the owner of the night, and the person of every person_* fault
+	person *cli.Client
+	agent  *cli.Client // whoever today's loop runs as
+	// agentToken is agent's, for a client with a faulty network.
+	agentToken string
+	events     int
+
+	// sawCall is told about every answered call a link carries, before a lost
+	// reply is lost. night uses it to see claims.
+	sawCall func(method, path string, status int, body []byte)
+}
+
+const (
+	projectID     = "sim"
+	projectKey    = "SIM"
+	ownerToken    = "wl_00000000000000000000000000000000000a11ce"
+	webhookSecret = "simulated"
+)
+
+func newBackend(w *World) (*backend, error) {
+	b := &backend{w: w, clock: w.Now}
+	st, drop, err := store.OpenScratchStore()
+	if err != nil {
+		return nil, err
+	}
+	b.st, b.drop = st, drop
+	st.SetNowFunc(func() time.Time { return b.clock().UTC() })
+	quiet := slog.Default()
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	b.handler, _, err = api.NewServer(st, api.Config{BootstrapToken: ownerToken, GitHubWebhookSecret: webhookSecret})
+	slog.SetDefault(quiet)
+	if err != nil {
+		return nil, errors.Join(err, drop())
+	}
+	if err := b.setUp(); err != nil {
+		return nil, errors.Join(err, drop())
+	}
+	return b, nil
+}
+
+// client talks to the server as token's owner, over a network that never
+// fails. Controllers get a faulty one from link.
+func (b *backend) client(token string) *cli.Client {
+	return cli.NewClientWithTransport(cli.Config{ServerURL: "http://worklode.sim", Token: token}, &link{b: b})
+}
+
+// setUp gives the server the scenario's tasks, each made at its own time.
+func (b *backend) setUp() error {
+	ctx := context.Background()
+	b.admin = b.client(ownerToken)
+	setupAt := b.w.start.Add(-24 * time.Hour)
+	b.clock = func() time.Time { return setupAt }
+	defer func() { b.clock = b.w.Now }()
+
+	if _, _, err := b.admin.CreateProject(ctx, model.CreateProjectInput{ID: projectID, Name: "Simulated", Key: projectKey}); err != nil {
+		return err
+	}
+	if _, _, err := b.admin.AddRepo(ctx, projectID, repoName, ""); err != nil {
+		return err
+	}
+	var err error
+	if b.person, _, err = b.actor(ctx, "colleague", "human"); err != nil {
+		return err
+	}
+	if b.agent, b.agentToken, err = b.actor(ctx, "agent", "agent"); err != nil {
+		return err
+	}
+	db := b.st.DBForTests()
+	for i, t := range b.w.order {
+		// Every task exists before the night, whatever the file says; the time
+		// only orders them.
+		setupAt = b.w.start.Add(time.Duration(i-len(b.w.order)) * time.Second)
+		if t.CreatedAt.Before(b.w.start.Add(-time.Hour)) {
+			setupAt = t.CreatedAt
+		}
+		title := t.Title
+		if title == "" {
+			title = "Task " + t.ID
+		}
+		made, _, err := b.admin.CreateTask(ctx, model.CreateTaskInput{
+			Project: projectID, Title: model.Markdown(title), Body: "What to do.", Priority: t.Priority, Kind: t.Kind,
+		})
+		if err != nil {
+			return fmt.Errorf("create a %s: %w", t.Kind, err)
+		}
+		t.ref = made.ID
+		b.w.byRef[made.ID] = t
+		if t.HumanOnly || t.NeedsDecomposition {
+			if _, _, err := b.admin.EditTask(ctx, t.ref, model.EditTaskInput{HumanOnly: &t.HumanOnly, NeedsDecomposition: &t.NeedsDecomposition}); err != nil {
+				return err
+			}
+		}
+		if t.Assignee != "" {
+			// Written straight to the row: assigning through the API needs a
+			// project crew, which has nothing to do with the night.
+			if _, err := db.Exec(`UPDATE tasks SET assignee = 'colleague' WHERE id = $1`, t.ref); err != nil {
+				return err
+			}
+		}
+		if t.Plan != "none" {
+			if err := b.plan(ctx, t); err != nil {
+				return err
+			}
+		}
+	}
+	for _, t := range b.w.order {
+		for _, by := range t.BlockedBy {
+			if _, err := b.admin.Block(ctx, t.ref, b.w.tasks[by].ref, "buildDependsOn"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (b *backend) actor(ctx context.Context, id, kind string) (c *cli.Client, token string, err error) {
+	if _, _, err := b.admin.CreateActor(ctx, model.CreateActorInput{ID: id, Kind: kind, DisplayName: id}); err != nil {
+		return nil, "", err
+	}
+	tok, _, err := b.admin.CreateToken(ctx, id, "simulated", nil)
+	if err != nil {
+		return nil, "", err
+	}
+	return b.client(tok.Token), tok.Token, nil
+}
+
+// plan gives a task a plan document in the state the scenario names. The task
+// is tied to it in the row: minting it by accepting the plan could never leave
+// the plan a draft.
+func (b *backend) plan(ctx context.Context, t *taskTruth) error {
+	doc, _, err := b.admin.CreateDoc(ctx, model.CreateDocInput{
+		Project: projectID, Kind: "plan", Slug: "plan-for-" + t.ref,
+		Body: model.Markdown("# Plan for " + t.ref + "\n\nWhat to do.\n"),
+	})
+	if err != nil {
+		return fmt.Errorf("create a plan: %w", err)
+	}
+	db := b.st.DBForTests()
+	if t.Plan == "accepted" {
+		if _, err := db.Exec(`UPDATE docs SET status = 'accepted' WHERE id = $1`, doc.ID); err != nil {
+			return err
+		}
+	}
+	_, err = db.Exec(`UPDATE tasks SET plan_doc = $1, plan_task_key = 'only' WHERE id = $2`, doc.ID, t.ref)
+	return err
+}
+
+// webhook delivers one GitHub event. GitHub's own delivery is not subject to
+// the scenario's network faults.
+func (b *backend) webhook(event string, payload any) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		panic(fmt.Sprintf("simulator: %v", err))
+	}
+	mac := hmac.New(sha256.New, []byte(webhookSecret))
+	mac.Write(body)
+	b.events++
+	req := httptest.NewRequest(http.MethodPost, "/hooks/github", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	req.Header.Set("X-GitHub-Event", event)
+	req.Header.Set("X-GitHub-Delivery", fmt.Sprintf("sim-%d", b.events))
+	rec := httptest.NewRecorder()
+	b.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		panic(fmt.Sprintf("simulator: the server refused a %s event: %d %s", event, rec.Code, rec.Body))
+	}
+}
+
+// sweep does what the serving store's sweeper does every minute.
+func (b *backend) sweep() {
+	if _, err := b.st.ExpireLeases(context.Background(), b.w.now); err != nil {
+		panic(fmt.Sprintf("simulator: %v", err))
+	}
+}
+
+// expireLease ends a task's lease by force: the sweeper's own effect, for one
+// task, whoever holds it.
+func (b *backend) expireLease(t *taskTruth) bool {
+	ctx := context.Background()
+	lease, err := b.st.ActiveLease(ctx, t.ref)
+	if err != nil {
+		return false
+	}
+	return b.st.Release(ctx, t.ref, lease.ActorID) == nil
+}
+
+// personClaims tries to claim a task for a person on their own machine.
+func (b *backend) personClaims(t *taskTruth) bool {
+	_, _, err := b.person.ClaimTask(context.Background(), t.ref, "colleague-laptop:/src/"+t.ref, 24*time.Hour)
+	if err != nil {
+		b.w.logf("a person cannot claim %s: %v", t.ID, err)
+	}
+	return err == nil
+}
+
+func (b *backend) close() error { return b.drop() }
+
+// errNetwork is what a call sees while the network fails, and errNoReply what
+// it sees when its effect happened and the answer never came.
+var (
+	errNetwork = errors.New("dial tcp: connect: connection refused")
+	errNoReply = errors.New("read tcp: connection reset by peer")
+)
+
+// link is one process's connection to the server.
+type link struct {
+	b *backend
+	// proc is the controller process the calls come from. nil is a person or
+	// the simulator itself, whose calls never fail.
+	proc *process
+}
+
+func (l *link) RoundTrip(req *http.Request) (*http.Response, error) {
+	w := l.b.w
+	if l.proc != nil {
+		l.proc.check()
+		if w.down("worklode") {
+			return nil, errNetwork
+		}
+	}
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
+	in := req.Clone(req.Context())
+	in.RequestURI = req.URL.RequestURI()
+	in.RemoteAddr = "192.0.2.1:1234"
+	if in.Body == nil {
+		in.Body = http.NoBody
+	}
+	rec := httptest.NewRecorder()
+	l.b.handler.ServeHTTP(rec, in)
+	resp := rec.Result()
+	resp.Request = req
+	body := rec.Body.Bytes()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	if l.proc == nil {
+		return resp, nil
+	}
+	if l.b.sawCall != nil {
+		l.b.sawCall(req.Method, req.URL.Path, resp.StatusCode, body)
+	}
+	if req.Method != http.MethodGet && w.losesReply("worklode") {
+		return nil, errNoReply
+	}
+	return resp, nil
+}
+
+// process is one controller process. When it is killed, the call it is in
+// never returns: the call panics with processDied, and playing recovers it.
+type process struct {
+	name string
+	dead bool
+}
+
+type processDied struct{ p *process }
+
+// check stops a dead process at its next call to anything outside itself.
+func (p *process) check() {
+	if p.dead {
+		panic(processDied{p})
+	}
+}
+
+// play runs fn as the process, until it returns or the process dies.
+func (p *process) play(fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			if died, ok := r.(processDied); ok && died.p == p {
+				return
+			}
+			panic(r)
+		}
+	}()
+	if !p.dead {
+		fn()
+	}
+}

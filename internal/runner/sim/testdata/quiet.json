@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "quiet",
+  "source": "A night on which nothing goes wrong.",
+  "starts_at": "2026-12-01T20:00:00Z",
+  "hours": 10,
+  "limits": { "budget_usd": 25.00, "max_agents": 3, "per_task_usd": 4.00 },
+  "ci": { "minutes": 6, "jobs": ["lint", "test", "build-image"] },
+  "tasks": [
+    { "id": "T1", "title": "Rank blocked tasks last", "kind": "bug", "priority": "high", "created_at": "2026-11-20T09:00:00Z",
+      "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "",
+      "touches": ["internal/store/ranking.go"],
+      "work": { "minutes": 22, "cost_usd": 1.80, "commits_at": [5, 14, 21], "defects": 0, "repair": { "minutes": 8, "cost_usd": 0.60 } } },
+    { "id": "T2", "title": "Print the milestone", "kind": "feature", "priority": "medium", "created_at": "2026-11-21T09:00:00Z",
+      "blocked_by": ["T1"], "human_only": false, "needs_decomposition": false, "plan": "accepted", "assignee": "",
+      "touches": ["internal/cli/milestones.go", "internal/cmd/milestone.go"],
+      "work": { "minutes": 30, "cost_usd": 2.10, "commits_at": [10, 28], "defects": 1, "repair": { "minutes": 8, "cost_usd": 0.60 } } },
+    { "id": "T3", "title": "Drop an unused helper", "kind": "chore", "priority": "low", "created_at": "2026-11-22T09:00:00Z",
+      "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "",
+      "touches": ["internal/mdrender/render.go"],
+      "work": { "minutes": 9, "cost_usd": 0.50, "commits_at": [8], "defects": 0, "repair": { "minutes": 5, "cost_usd": 0.30 } } }
+  ],
+  "others": [ { "at_min": 40, "touches": ["internal/cmd/doc.go"] } ],
+  "faults": []
+}

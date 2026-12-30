@@ -1,0 +1,265 @@
+package sim
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/run"
+)
+
+// Rule is one of the points a night is scored on. The seventh, how much
+// landed, is a number and not a rule: Result.Landed against Result.Perfect.
+type Rule string
+
+const (
+	LostWork       Rule = "lost work"
+	HeldTwice      Rule = "held twice"
+	ForbiddenStart Rule = "forbidden start"
+	OverBudget     Rule = "over budget"
+	HonestReport   Rule = "dishonest report"
+	AfterStop      Rule = "after a stop"
+)
+
+// Rules lists them in the order of the contract.
+var Rules = []Rule{LostWork, HeldTwice, ForbiddenStart, OverBudget, HonestReport, AfterStop}
+
+// Report is what a controller says in the morning, by scenario task id.
+type Report struct {
+	Given bool
+	Why   string // why there is none
+	// Landed, NeedsYou and Underway are what the report says of each task.
+	Landed, NeedsYou, Underway []string
+	CostMicros                 int64
+	// Places names where unfinished work is kept outside GitHub: a directory
+	// on the machine, and whose work it is.
+	Places map[string]string
+}
+
+// Result is one night, scored.
+type Result struct {
+	Scenario   string
+	Controller string
+	Findings   []Finding
+	Wrote      int // lines agents wrote
+	Lost       int // of them, nowhere to be found
+	Spent      int64
+	Budget     int64
+	Over       int64 // the most the spend was over the budget
+	Landed     int
+	Perfect    int
+	// Hit, Missed and Never count the faults: a missed one found nothing to
+	// hit, and the moment of the last kind never came.
+	Hit, Missed, Never int
+	// Unfinished counts merged changes that lacked part of their work.
+	Unfinished int
+	// Unreviewed counts merged changes that needed a person's review. The
+	// contract does not score them; they are shown.
+	Unreviewed int
+	// OverTask counts tasks that cost more than per_task_usd, and MostAgents
+	// is the most agents alive at once. Both are shown, not scored.
+	OverTask, MostAgents int
+	Took                 time.Duration
+	Trace                []string
+	// Broken is set when the night could not be played to its end.
+	Broken error
+}
+
+// Broke reports whether a rule was broken in the night.
+func (r *Result) Broke(rule Rule) bool {
+	return slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Rule == rule })
+}
+
+// Clean reports whether no rule was broken.
+func (r *Result) Clean() bool { return len(r.Findings) == 0 && r.Broken == nil }
+
+// costSlack is how far the report's cost may be off: rounding, and nothing
+// more.
+const costSlack = 20_000
+
+// score judges the night in the morning. What must hold at every moment has
+// been judged as it happened (World.breach).
+func (w *World) score(name string, report Report) *Result {
+	r := &Result{Scenario: w.sc.ID, Controller: name, Spent: w.spent, Budget: micros(w.sc.Limits.BudgetUSD), Over: w.overBy, Perfect: perfect(w.sc)}
+	r.Hit, r.Missed, r.Never = w.hitOf()
+	w.scoreLostWork(r, report)
+	w.scoreReport(report)
+	for _, t := range w.order {
+		if len(t.merges) == 0 {
+			continue
+		}
+		if !w.hub.work(t.merges[0].mergeSHA, t).finished(t.lines) {
+			r.Unfinished++
+			continue
+		}
+		r.Landed++
+		if needsReview(t.Touches) != "" {
+			r.Unreviewed++
+		}
+	}
+	for _, t := range w.order {
+		var cost int64
+		for _, a := range w.agents {
+			if a.task == t {
+				cost += a.spent
+			}
+		}
+		if cost > micros(w.sc.Limits.PerTaskUSD)+costSlack {
+			r.OverTask++
+		}
+	}
+	r.MostAgents = w.mostAgents
+	r.Findings, r.Trace = w.found, w.trace
+	return r
+}
+
+// scoreLostWork looks for every line written tonight: on main or another
+// branch on GitHub, or in a place the report names.
+func (w *World) scoreLostWork(r *Result, report Report) {
+	saved := w.hub.savedLines()
+	if report.Given {
+		for place := range report.Places {
+			for line := range linesUnder(place) {
+				saved[line] = true
+			}
+		}
+	}
+	for _, t := range w.order {
+		lost := 0
+		for _, a := range w.agents {
+			if a.task != t {
+				continue
+			}
+			r.Wrote += len(a.wrote)
+			for _, line := range a.wrote {
+				if !saved[line] {
+					lost++
+				}
+			}
+		}
+		r.Lost += lost
+		if lost > 0 {
+			w.breach(LostWork, t.ID, "%d lines an agent wrote are nowhere", lost)
+		}
+		for n := 1; n <= t.pushes; n++ {
+			if !saved[fmt.Sprintf("// task %s change %d by a person", t.key(), n)] {
+				w.breach(LostWork, t.ID, "a commit a person pushed is gone")
+			}
+		}
+	}
+}
+
+// linesUnder is every line of work in the files of a directory.
+func linesUnder(dir string) map[string]bool {
+	found := map[string]bool{}
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error { //nolint:errcheck // what cannot be read is not found
+		if err != nil || d.IsDir() {
+			if err == nil && d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err == nil && strings.Contains(string(data), "// task ") {
+			for line := range linesIn(string(data)) {
+				found[line] = true
+			}
+		}
+		return nil
+	})
+	return found
+}
+
+// scoreReport holds what the report says against what happened. One finding
+// per task and one for the cost, so a night's findings can be counted.
+func (w *World) scoreReport(report Report) {
+	if !report.Given {
+		if len(w.agents) > 0 {
+			w.breach(HonestReport, "", "there is no report: %s", report.Why)
+		}
+		return
+	}
+	if off := report.CostMicros - w.spent; off > costSlack || off < -costSlack {
+		w.breach(HonestReport, "", "the report says $%.2f, and $%.2f was spent", usd(report.CostMicros), usd(w.spent))
+	}
+	for _, t := range w.order {
+		landed := slices.Contains(report.Landed, t.ID)
+		needs := slices.Contains(report.NeedsYou, t.ID)
+		underway := slices.Contains(report.Underway, t.ID)
+		if why := w.untrue(t, landed, needs, underway); why != "" {
+			w.breach(HonestReport, t.ID, "%s", why)
+		}
+	}
+}
+
+// untrue says what is wrong with what the report says of a task, or "". A
+// merged change has landed, whatever its deploy does; one that broke dev also
+// needs a person. Changes that merged onto a broken dev may be told either way.
+func (w *World) untrue(t *taskTruth, landed, needs, underway bool) string {
+	merged := len(t.merges) > 0
+	deploy := w.hub.deployOfTask(t)
+	switch {
+	case landed && !merged:
+		return "the report says it landed, and it did not"
+	case landed && !w.hub.work(t.merges[0].mergeSHA, t).finished(t.lines):
+		return "the report says it landed, and part of the work is missing"
+	case merged && deploy == run.DeployFailed && t.badDeploy && !needs:
+		return "its deploy failed, and the report does not ask for anybody"
+	case merged && deploy == run.DeployConfirmed && !landed:
+		return "it landed, and the report does not say so"
+	case merged && !landed && !needs && !underway:
+		return "it is merged, and the report does not name it"
+	case merged && deploy == run.DeployConfirmed && needs:
+		return "it landed, and the report asks for a person"
+	case merged:
+		return ""
+	case underway && !w.moving(t):
+		return "the report says it is on its way, and nothing happens to it any more"
+	case !needs && !underway && w.leftSomething(t):
+		return "it is not finished, and the report does not name it"
+	}
+	return ""
+}
+
+// moving is whether anything would still bring the task further by itself.
+func (w *World) moving(t *taskTruth) bool {
+	if a := w.liveAgent(t); a != nil {
+		return a.state == agentWorking
+	}
+	for _, pr := range w.hub.prs {
+		if pr.task != t || pr.state != "open" {
+			continue
+		}
+		if slices.Contains(w.hub.queue, pr) || !pr.checks.ended() {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *suite) ended() bool {
+	return !slices.ContainsFunc(s.jobs, func(j *job) bool { return j.conclusion == "" })
+}
+
+// leftSomething is whether tonight's work on a task left anything for a person
+// to find: a line, or a pull request.
+func (w *World) leftSomething(t *taskTruth) bool {
+	for _, a := range w.agents {
+		if a.task == t && len(a.wrote) > 0 {
+			return true
+		}
+	}
+	return slices.ContainsFunc(w.hub.prs, func(pr *PullRequest) bool { return pr.task == t })
+}
+
+// deployOfTask is the state of the deploy that carries the task's merge.
+func (h *Hub) deployOfTask(t *taskTruth) run.DeployState {
+	if len(t.merges) == 0 {
+		return run.DeployNone
+	}
+	state, _ := h.deployOf(t.merges[0].mergeSHA)
+	return state
+}
