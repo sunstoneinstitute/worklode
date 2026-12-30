@@ -3,6 +3,7 @@ package store
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,7 +73,7 @@ func TestAppendTaskActivity(t *testing.T) {
 			t.Fatalf("append: got %d inserted, want 1", n)
 		}
 
-		got, err := s.TaskActivity(t.Context(), task.ID, 0, 10)
+		got, err := s.TaskActivityBefore(t.Context(), task.ID, 0, 10)
 		if err != nil {
 			t.Fatalf("read back: %v", err)
 		}
@@ -111,7 +112,7 @@ func TestAppendTaskActivity(t *testing.T) {
 			t.Fatalf("append: %v", err)
 		}
 
-		got, err := s.TaskActivity(t.Context(), task.ID, 0, len(rows))
+		got, err := s.TaskActivityBefore(t.Context(), task.ID, 0, len(rows))
 		if err != nil {
 			t.Fatalf("read back: %v", err)
 		}
@@ -137,7 +138,7 @@ func TestTaskActivityCursor(t *testing.T) {
 	}
 
 	// after == 0: newest 3, descending by id.
-	page, err := s.TaskActivity(t.Context(), task.ID, 0, 3)
+	page, err := s.TaskActivityBefore(t.Context(), task.ID, 0, 3)
 	if err != nil {
 		t.Fatalf("newest page: %v", err)
 	}
@@ -146,7 +147,7 @@ func TestTaskActivityCursor(t *testing.T) {
 	}
 
 	// Find e1's id to use as a cursor.
-	all, err := s.TaskActivity(t.Context(), task.ID, 0, 10)
+	all, err := s.TaskActivityBefore(t.Context(), task.ID, 0, 10)
 	if err != nil {
 		t.Fatalf("read all: %v", err)
 	}
@@ -160,8 +161,17 @@ func TestTaskActivityCursor(t *testing.T) {
 		t.Fatalf("did not find e1's id")
 	}
 
+	// before a row: the rows older than it, newest first.
+	older, err := s.TaskActivityBefore(t.Context(), task.ID, afterID, 10)
+	if err != nil {
+		t.Fatalf("older page: %v", err)
+	}
+	if got := events(older); !slices.Equal(got, []string{"e0"}) {
+		t.Fatalf("older page: got %v, want [e0]", got)
+	}
+
 	// after > 0: rows with id > after, ascending, up to limit.
-	tail, err := s.TaskActivity(t.Context(), task.ID, afterID, 10)
+	tail, err := s.TaskActivityAfter(t.Context(), task.ID, afterID, 10)
 	if err != nil {
 		t.Fatalf("tail page: %v", err)
 	}
@@ -170,7 +180,7 @@ func TestTaskActivityCursor(t *testing.T) {
 	}
 
 	// limit is honoured on the ascending page too.
-	tailLimited, err := s.TaskActivity(t.Context(), task.ID, afterID, 1)
+	tailLimited, err := s.TaskActivityAfter(t.Context(), task.ID, afterID, 1)
 	if err != nil {
 		t.Fatalf("tail limited page: %v", err)
 	}
@@ -211,7 +221,7 @@ func TestPurgeTaskActivity(t *testing.T) {
 		t.Fatalf("purge: got %d deleted, want 2", n)
 	}
 
-	closedRows, err := s.TaskActivity(t.Context(), closedTask.ID, 0, 10)
+	closedRows, err := s.TaskActivityBefore(t.Context(), closedTask.ID, 0, 10)
 	if err != nil {
 		t.Fatalf("read closed task rows: %v", err)
 	}
@@ -219,12 +229,60 @@ func TestPurgeTaskActivity(t *testing.T) {
 		t.Fatalf("closed task rows after purge: got %v, want [fresh-closed]", got)
 	}
 
-	openRows, err := s.TaskActivity(t.Context(), openTask.ID, 0, 10)
+	openRows, err := s.TaskActivityBefore(t.Context(), openTask.ID, 0, 10)
 	if err != nil {
 		t.Fatalf("read open task rows: %v", err)
 	}
 	// order is newest-first (descending by id, which matches insertion order here)
 	if got := events(openRows); !slices.Equal(got, []string{"fresh-open", "mid-open"}) {
 		t.Fatalf("open task rows after purge: got %v, want [fresh-open mid-open]", got)
+	}
+}
+
+// TestTaskActivityFollowMissesNothing: a follower paging forward by id while
+// several sessions append to one task sees every row once. Ids that became
+// visible out of order would be skipped for good.
+func TestTaskActivityFollowMissesNothing(t *testing.T) {
+	t.Parallel()
+	s, _ := openLeaseStore(t)
+	task := createTask(t, s, leaseTestNow, defaultTaskInput())
+	const writers, batches = 8, 60
+	var wg sync.WaitGroup
+	for w := range writers {
+		wg.Go(func() {
+			for b := range batches {
+				row := model.TaskActivity{Task: task.ID, Session: fmt.Sprintf("s%d-%d", w, b), At: time.Now(), Event: "claude_code.api_request"}
+				if _, err := s.AppendTaskActivity(t.Context(), []model.TaskActivity{row, row}); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	seen := map[int64]bool{}
+	for cursor, last := int64(0), false; ; {
+		rows, err := s.TaskActivityAfter(t.Context(), task.ID, cursor, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			seen[r.ID] = true
+			cursor = r.ID
+		}
+		if len(rows) > 0 {
+			continue
+		}
+		if last {
+			break
+		}
+		select {
+		case <-done:
+			last = true // one more read, for what landed since
+		default:
+		}
+	}
+	if want := writers * batches * 2; len(seen) != want {
+		t.Errorf("the follower saw %d rows, want %d", len(seen), want)
 	}
 }

@@ -275,62 +275,11 @@ type TaskDependency struct {
 // run is recorded for the PR's head SHA. Queued marks a PR in GitHub's merge
 // queue (WL-REQ-1340) — its head SHA's CI still reflects its own commit,
 // not the merge-queue SHA the queue actually runs (out of scope, WL-933).
-type TaskPR struct {
-	Label  string
-	URL    string
-	CI     string
-	Queued bool
-}
+type TaskPR = model.TaskPullRequest
 
-// Prerequisites is the task page's prerequisite tree: every open task the
-// task transitively depends on, the task at the top and each level below
-// the one that needs it, plus the plans ordered before its own plan.
-// internal/api derives it from store.BlockerTree.
-type Prerequisites struct {
-	// Remaining counts distinct open prerequisite tasks; Direct counts the
-	// ones the task depends on with no task in between.
-	Remaining int
-	Direct    int
-	// Candidates is the dependency frontier: unmerged prerequisites with no open
-	// prerequisite that blocks them. A plan gate or a lease can still hold one,
-	// so the page never calls them claimable.
-	Candidates []string
-	// MergeHeldBy names the tasks the target has an unsatisfied deployDependsOn
-	// edge to. They hold its merge and never block it (WL-REQ-1901).
-	MergeHeldBy []string
-	// Cycle names the tasks on a dependsOn loop. Empty when acyclic.
-	Cycle []string
-	Plans []PrerequisitePlan
-	// Levels and Below describe everything under the target, as a node's
-	// fields do for that node.
-	Levels, Below int
-	// Tree is the target's direct prerequisites. Each task is drawn in full
-	// once, at its shallowest position; every later occurrence is a Ref.
-	// Hidden counts tasks left out of the tree once the card cap is reached;
-	// List still carries every one of them.
-	Tree   []PrerequisiteNode
-	Hidden int
-	// List is every prerequisite, nearest first, with full titles: the
-	// accessible equivalent of the tree.
-	List []PrerequisiteNode
-}
+type Prerequisites = model.TaskPrerequisites
 
-// PrerequisiteNode is one task in the tree. A full node carries Levels (how
-// many levels sit beneath it), Below (how many distinct open tasks those
-// levels hold) and its Children, the next level down. A Ref is a later
-// occurrence of a task drawn in full elsewhere: it links to that card and
-// has no children. Cycle marks a Ref whose edge closes a loop, and a listed
-// task that sits on one. NeededBy is the tasks that depend on it directly, each
-// with its edge's kinds. Kinds is those of the edge that puts the node here
-// ("build, spec"), empty when only plan ordering does.
-type PrerequisiteNode struct {
-	ID, Title, State string
-	Kinds            string
-	Ref, Cycle       bool
-	Levels, Below    int
-	Children         []PrerequisiteNode
-	NeededBy         []string
-}
+type PrerequisiteNode = model.PrerequisiteNode
 
 // prereqDepth is a card's depth indicator: "3 levels · 7 tasks below".
 func prereqDepth(levels, tasks int) string {
@@ -344,27 +293,9 @@ func prereqDepth(levels, tasks int) string {
 	return strconv.Itoa(levels) + " " + l + " · " + strconv.Itoa(tasks) + " " + t + " below"
 }
 
-// PrerequisitePlan is one plan ordered before the task's own plan. A draft
-// plan with no minted tasks shows here and nowhere in the graph.
-type PrerequisitePlan struct {
-	Ref, Title, Status, URL string
-}
+type PrerequisitePlan = model.DocRef
 
-// ActivityRow is one row of a task's activity log as a page renders it (spec
-// WL-REQ-1237): when it happened, the event without its claude_code. prefix, a
-// one-line summary, and the agent session it came from. internal/api derives
-// the summary from the allowlisted attributes at the render seam, the same
-// way TimelineRow.Summary is built — internal/ui reads no attribute itself.
-//
-// ID is the row's store id, rendered into the markup as data-id: the page
-// script reads the newest one to tell the stream where to resume.
-type ActivityRow struct {
-	ID      int64
-	At      time.Time
-	Event   string
-	Summary string
-	Session string
-}
+type ActivityRow = model.TaskActivityRow
 
 // AgentSessionRow is one coding-agent session as a page renders it: the
 // harness, who is running it, and how long it has been alive. Times are
@@ -388,22 +319,7 @@ type AgentSessionRow struct {
 	Running bool
 }
 
-// TimelineRow is one rendered row of a task's timeline: a type label and a
-// human summary line, derived from the same entries the JSON timeline API
-// emits. URL is the entry's source-native link (set for pr and ci entries
-// only; "" otherwise) — rendered as a plain string href, so templ's SafeURL
-// sanitizer neutralizes an unsafe scheme before it reaches the page.
-type TimelineRow struct {
-	At      time.Time
-	Type    string
-	Label   string
-	Summary string
-	// Detail is the untruncated summary, set only when Summary was cut to
-	// fit the column (a body edit carries the whole new body). The task page
-	// puts it behind a "see more" disclosure; empty means nothing was cut.
-	Detail string
-	URL    string
-}
+type TimelineRow = model.TimelineRow
 
 // --- placeholder ------------------------------------------------------------
 

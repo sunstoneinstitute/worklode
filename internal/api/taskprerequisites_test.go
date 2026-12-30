@@ -49,7 +49,7 @@ func flatten(nodes []ui.PrerequisiteNode, full map[string]ui.PrerequisiteNode, r
 }
 
 func TestPrerequisitesView(t *testing.T) {
-	v := prerequisitesView(prereqFixture())
+	v := taskPrerequisites(prereqFixture())
 	if v.Remaining != 5 || v.Direct != 2 {
 		t.Errorf("remaining, direct = %d, %d; want 5, 2", v.Remaining, v.Direct)
 	}
@@ -110,7 +110,7 @@ func TestPrerequisitesView(t *testing.T) {
 // TestPrerequisitesViewMergedCandidate: a merged prerequisite that still holds
 // the merge is listed, and is not offered as work to start.
 func TestPrerequisitesViewMergedCandidate(t *testing.T) {
-	v := prerequisitesView(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
+	v := taskPrerequisites(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
 		{ID: "WL-2", State: "merged", Via: "WL-1", Depth: 1, Kind: "deployDependsOn"},
 		{ID: "WL-3", State: "deployed_dev", Via: "WL-1", Depth: 1, Kind: "deployDependsOn"},
 		{ID: "WL-4", State: "ready", Via: "WL-1", Depth: 1, Kind: "deployDependsOn"},
@@ -124,7 +124,7 @@ func TestPrerequisitesViewMergedCandidate(t *testing.T) {
 // edge that puts the task there, both when two edges join the pair, and none
 // for a task held by plan ordering.
 func TestPrerequisitesViewKinds(t *testing.T) {
-	v := prerequisitesView(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
+	v := taskPrerequisites(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
 		{ID: "WL-2", Via: "WL-1", Depth: 1, Kind: "buildDependsOn"},
 		{ID: "WL-2", Via: "WL-1", Depth: 1, Kind: "specDependsOn"},
 		{ID: "WL-3", Via: "WL-1", Depth: 1},
@@ -148,10 +148,10 @@ func TestPrerequisitesViewKinds(t *testing.T) {
 }
 
 func TestPrerequisitesViewEmpty(t *testing.T) {
-	if v := prerequisitesView(model.BlockerTree{Root: "WL-1"}); v != nil {
+	if v := taskPrerequisites(model.BlockerTree{Root: "WL-1"}); v != nil {
 		t.Errorf("no blockers: got %+v, want nil", v)
 	}
-	v := prerequisitesView(model.BlockerTree{Root: "WL-1", BlockingPlans: []model.DocRef{{ID: 1, Slug: "p"}}})
+	v := taskPrerequisites(model.BlockerTree{Root: "WL-1", BlockingPlans: []model.DocRef{{ID: 1, Slug: "p"}}})
 	if v == nil || len(v.Plans) != 1 || len(v.Tree) != 0 {
 		t.Errorf("plan only: got %+v, want one plan card and no tree", v)
 	}
@@ -160,7 +160,7 @@ func TestPrerequisitesViewEmpty(t *testing.T) {
 // A task that depends back on the target shows the target as a cycle
 // reference and does not count it as a prerequisite.
 func TestPrerequisitesViewCycleThroughTarget(t *testing.T) {
-	v := prerequisitesView(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
+	v := taskPrerequisites(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
 		{ID: "WL-2", Via: "WL-1", Depth: 1},
 		{ID: "WL-1", Via: "WL-2", Depth: 2, Cycle: true},
 	}})
@@ -177,7 +177,7 @@ func TestPrerequisitesViewCapsTheTree(t *testing.T) {
 	for i := range prereqMaxCards + 5 {
 		tree.Blockers = append(tree.Blockers, model.BlockerNode{ID: fmt.Sprintf("WL-%d", i+2), Via: "WL-1", Depth: 1})
 	}
-	v := prerequisitesView(tree)
+	v := taskPrerequisites(tree)
 	if v.Hidden != 5 || len(v.Tree) != prereqMaxCards || len(v.List) != prereqMaxCards+5 {
 		t.Errorf("hidden, tree, list = %d, %d, %d", v.Hidden, len(v.Tree), len(v.List))
 	}
@@ -189,7 +189,7 @@ func TestPrerequisitesViewCapsTheTree(t *testing.T) {
 func TestTaskPageRendersPrerequisites(t *testing.T) {
 	view := ui.TaskView{
 		Task:          model.Task{ID: "WL-1", Title: "Root task"},
-		Prerequisites: prerequisitesView(prereqFixture()),
+		Prerequisites: taskPrerequisites(prereqFixture()),
 	}
 	var buf bytes.Buffer
 	if err := ui.Task(view).Render(context.Background(), &buf); err != nil {

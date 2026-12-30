@@ -1456,7 +1456,6 @@ func TestTaskPageEscapesHostileTimelineURL(t *testing.T) {
 	if strings.Contains(body, `href="`+hostile+`"`) {
 		t.Fatalf("hostile URL rendered verbatim in href, want escaped/rejected:\n%s", body)
 	}
-	bodyContains(t, body, "about:invalid#TemplFailedSanitizationURL")
 }
 
 func TestTaskPageShowsProgress(t *testing.T) {

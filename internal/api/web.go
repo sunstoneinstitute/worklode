@@ -15,13 +15,13 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -601,29 +601,15 @@ func (s *server) renderTaskPage(w http.ResponseWriter, r *http.Request, id strin
 	// up to one CI state from the runs recorded on its head SHA — merged and
 	// closed PRs stay in the timeline (assembleTimeline/prEntries) rather
 	// than the header.
-	prs, err := s.st.PRsForTask(ctx, id)
+	prs, err := s.taskPullRequests(ctx, id)
 	if err != nil {
 		s.webStoreErr(w, err)
 		return
 	}
-	var openPRs []store.PullRequest
-	for _, pr := range prs {
-		if pr.State == "open" {
-			openPRs = append(openPRs, pr)
-		}
-	}
-	shas := make([]store.RepoSHA, 0, len(openPRs))
-	for _, pr := range openPRs {
-		shas = append(shas, store.RepoSHA{Repo: pr.Repo, SHA: pr.HeadSHA})
-	}
-	ci, err := s.st.CIRunsForSHAs(ctx, shas)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
+	prs = slices.DeleteFunc(prs, func(pr model.TaskPullRequest) bool { return pr.State != "open" })
 
 	view := taskView(s.mdcache, s.projectKeys(ctx, t.Project), t, project, blocked, entries, out, in)
-	view.PRs = taskPRRows(openPRs, ci)
+	view.PRs = prs
 	if view.GovernedBy, err = s.st.GovernedBy(ctx, id); err != nil {
 		s.webStoreErr(w, err)
 		return
@@ -667,7 +653,7 @@ func (s *server) renderTaskPage(w http.ResponseWriter, r *http.Request, id strin
 	// The Activity card's first page (WL-REQ-1237). A fixed limit, the same
 	// one the stream polls with, so nothing a request supplies reaches the
 	// store as a limit.
-	activity, err := s.st.TaskActivity(ctx, id, 0, activityPageSize)
+	activity, err := s.st.TaskActivityBefore(ctx, id, 0, activityPageSize)
 	if err != nil {
 		s.webStoreErr(w, err)
 		return
@@ -681,7 +667,7 @@ func (s *server) renderTaskPage(w http.ResponseWriter, r *http.Request, id strin
 		s.webStoreErr(w, err)
 		return
 	}
-	view.Prerequisites = prerequisitesView(tree)
+	view.Prerequisites = taskPrerequisites(tree)
 	if view.DeployWarnings, err = s.st.DeployWarnings(ctx, id); err != nil {
 		s.webStoreErr(w, err)
 		return
@@ -938,102 +924,4 @@ func (s *server) renderDocVersion(w http.ResponseWriter, r *http.Request, d mode
 	d = s.withProjectKey(r.Context(), d)
 	view := docVersionView(s.mdcache, mdrender.NewProjectKeys(keys).For(keyByID[d.Project]), d, v)
 	s.renderWeb(w, r, http.StatusOK, "doc version page", ui.DocVersion(view))
-}
-
-// summarizeEntry renders one timeline entry as a human-readable row: a type
-// label plus a one-line summary. Which fields of the entry are populated
-// follows from its Type — see model.TimelineEntry.
-func summarizeEntry(e model.TimelineEntry) ui.TimelineRow {
-	row := ui.TimelineRow{At: e.At, Type: e.Type}
-	switch e.Type {
-	case "state":
-		row.Label = "State change"
-		row.Summary = summarizeStateChange(e.Change)
-	case "pr":
-		row.Label = "Pull request"
-		row.Summary = fmt.Sprintf("%s#%d %q %s", e.Repo, e.Number, e.Title, e.State)
-		row.URL = e.URL
-	case "ci":
-		row.Label = "CI run"
-		summary := fmt.Sprintf("%s: %s", e.Workflow, e.Status)
-		if e.Conclusion != nil && *e.Conclusion != "" {
-			summary += " (" + *e.Conclusion + ")"
-		}
-		row.Summary = summary
-		row.URL = e.URL
-	case "review":
-		row.Label = "Review"
-		row.Summary = fmt.Sprintf("%s: %s", e.Reviewer, e.State)
-	case "artifact":
-		row.Label = "Artifact"
-		row.Summary = fmt.Sprintf("%s %s %s built", e.Kind, e.Name, e.Version)
-	case "landed":
-		row.Label = "Landed"
-		row.Summary = fmt.Sprintf("%s %s on main", e.Repo, shortSHA(e.SHA))
-	case "deployed":
-		row.Label = "Delivered"
-		row.Summary = fmt.Sprintf("%s confirmed in %s", e.Repo, e.Environment)
-	case "released":
-		row.Label = "Released"
-		row.Summary = fmt.Sprintf("%s %s", e.Repo, e.Tag)
-	default:
-		row.Label = e.Type
-	}
-	// A body edit's "old -> new" runs to the whole task body, which is no
-	// summary at all. Any over-long summary is cut to fit the column and
-	// carries the full text in Detail, behind "see more".
-	if r := []rune(row.Summary); len(r) > timelineSummaryMax {
-		row.Detail = row.Summary
-		row.Summary = string(r[:timelineSummaryMax]) + "\u2026"
-	}
-	return row
-}
-
-// timelineSummaryMax is how much of a timeline summary stays in the table
-// cell before the rest moves behind "see more".
-const timelineSummaryMax = 120
-
-// stateChange is the state_log "change" payload store.LogChange writes: a
-// stored row, not an HTTP body, which is why it is declared here rather than
-// in internal/model (WL-RULE-1349). Field "edge" (store.AddEdge / RemoveEdge)
-// uses Op/Type/From/To instead of Old/New — see summarizeStateChange.
-type stateChange struct {
-	Field string `json:"field"`
-	Old   string `json:"old"`
-	New   string `json:"new"`
-	Op    string `json:"op"`
-	Type  string `json:"type"`
-	From  string `json:"from"`
-	To    string `json:"to"`
-}
-
-// summarizeStateChange decodes a state-log "change" payload into a one-line
-// summary. Two shapes: a plain field update (store.LogChange callers like
-// Transition/UpdateTaskFields: {"field", "old", "new"}, "old" omitted for a
-// create), and an edge change (store.AddEdge/RemoveEdge:
-// {"field":"edge","op","type","from","to"}).
-func summarizeStateChange(raw json.RawMessage) string {
-	var change stateChange
-	if err := json.Unmarshal(raw, &change); err != nil {
-		return ""
-	}
-	if change.Field == "edge" {
-		verb := "added"
-		if change.Op == "remove" {
-			verb = "removed"
-		}
-		return fmt.Sprintf("edge %s: %s %s %s", verb, change.From, change.Type, change.To)
-	}
-	if change.Old == "" {
-		return fmt.Sprintf("%s set to %s", change.Field, change.New)
-	}
-	return fmt.Sprintf("%s: %s -> %s", change.Field, change.Old, change.New)
-}
-
-// shortSHA abbreviates a commit sha for display.
-func shortSHA(sha string) string {
-	if len(sha) > 8 {
-		return sha[:8]
-	}
-	return sha
 }
