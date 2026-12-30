@@ -100,6 +100,8 @@ const (
 		WHERE task_id = ANY($1) AND "group" IN ('gate1', 'gate2') ORDER BY position, id`
 	intakeApprovalsQuery = `SELECT ` + approvalColumns + ` FROM approvals
 		WHERE entity_kind = 'task' AND entity_id = ANY($1) AND lane LIKE 'editorial/%' ORDER BY id DESC`
+	intakeAdoptersQuery = `SELECT DISTINCT entity_id, change ->> 'new' FROM state_log
+		WHERE entity_kind = 'task' AND entity_id = ANY($1) AND change ->> 'field' = 'assignee' AND change ->> 'new' <> ''`
 	intakeFactsQuery = `SELECT e.payload ->> 'task', e.id, e.type, COALESCE(e.payload ->> 'actor', ''), e.received_at,
 			CASE WHEN e.type = 'intake.closed' THEN COALESCE(e.payload ->> 'reason', '') ELSE '' END
 		FROM events e WHERE e.payload ->> 'task' = ANY($1) AND ` + dossierFact + ` ORDER BY e.id`
@@ -174,8 +176,19 @@ func loadIntake(ctx context.Context, q rowQueryer, taskIDs ...string) ([]*intake
 	if err != nil {
 		return nil, err
 	}
+	if rows, err = q.QueryContext(ctx, intakeAdoptersQuery, ids); err != nil {
+		return nil, fmt.Errorf("read adopters: %w", err)
+	}
+	adopters, err := groupRows(rows, "read adopters", func(r rowScanner) (task, actor string, err error) {
+		err = r.Scan(&task, &actor)
+		return task, actor, err
+	})
+	if err != nil {
+		return nil, err
+	}
 	for _, c := range out {
 		id := c.Idea.Task
+		c.Adopters = adopters[id]
 		if t := tasks[id]; len(t) == 1 {
 			c.Task = t[0]
 		}

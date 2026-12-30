@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -131,6 +132,33 @@ func TestWhoSignsOffAnIdea(t *testing.T) {
 	it.decided(c, "both", "editor", "approve", "")
 	path = fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID)
 	it.refused(id, "both", "POST", path, approve, 403, "The two have to come from two people")
+	if out := it.decided(c, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
+		t.Fatalf("promoted to %q", out.PromotedTo)
+	}
+}
+
+// TestFormerAdopterIsNoJudge: whoever once adopted an idea cannot sign it off,
+// also when they handed it on before they did anything with it.
+func TestFormerAdopterIsNoJudge(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.pitch()
+	id := c.Task.ID
+	it.ok(id, "both", "POST", "/api/v1/tasks/"+id+"/assign", nil)
+	it.ok(id, "both", "POST", "/api/v1/tasks/"+id+"/unassign", nil)
+	c = it.ok(id, "both", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "sam"})
+	for lane, who := range map[string]string{"editor": "edda", "science-lead": "sig"} {
+		if got := signers(c)[lane]; !slices.Equal(got, []string{who}) {
+			t.Errorf("who can sign as %s = %v, want %s alone", lane, got, who)
+		}
+	}
+	c = it.atGate2(c)
+	c = it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")})
+	for _, lane := range []string{"editor", "science-lead"} {
+		it.refused(id, "both", "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, lane).ID),
+			model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}, 403, "You adopted this idea before")
+	}
+	it.decided(c, "edda", "editor", "approve", "")
 	if out := it.decided(c, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
 		t.Fatalf("promoted to %q", out.PromotedTo)
 	}
