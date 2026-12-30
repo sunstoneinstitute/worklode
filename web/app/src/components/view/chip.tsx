@@ -57,3 +57,20 @@ const STATE_TONE: Record<string, Tone> = {
 export function StateChip({ state }: { state: string }) {
   return <Chip tone={STATE_TONE[state] ?? "neutral"}>{state.replaceAll("_", " ")}</Chip>
 }
+
+// How a fact is known (WL-REQ-329)
+const EVIDENCE_LABEL: Record<string, string> = {
+  declared: "Declared",
+  user_reported: "User-reported",
+  observed: "Observed",
+  recommended: "Recommended",
+}
+
+export function evidenceLabel(category: string) {
+  return EVIDENCE_LABEL[category] ?? category
+}
+
+/** The evidence behind a status, beside it: the category, with what it rests on as hover text */
+export function EvidenceChip({ category, summary }: { category: string; summary?: string }) {
+  return <Chip title={summary}>{evidenceLabel(category)}</Chip>
+}
