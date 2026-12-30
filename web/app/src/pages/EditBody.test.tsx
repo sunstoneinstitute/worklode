@@ -271,7 +271,7 @@ describe("the task form (WL-REQ-1892)", () => {
     await typeAndSave(" more")
     await waitFor(() => expect(task().body).toBe(" moretask text\n"))
     expect(task().title).toBe("Ninth task!")
-    expect(browser.assign).toHaveBeenCalledWith("/projects/web/feature/9")
+    await waitFor(() => expect(browser.assign).toHaveBeenCalledWith("/projects/web/feature/9"))
     expect(sent[0]).toMatchObject({ if_body_sha256: await sha("task text\n"), lock_session: expect.any(String) })
     expect(sent[0]).not.toHaveProperty("kind")
   })
@@ -299,6 +299,31 @@ describe("the task form (WL-REQ-1892)", () => {
     await userEvent.click(save)
     await waitFor(() => expect(task().body).toBe("one task texttwo\n"))
     await waitFor(() => expect(browser.assign).toHaveBeenCalled())
+  })
+
+  test("a save that ends after the form was left takes nobody away", async () => {
+    let answer = () => {}
+    const held = new Promise<void>((resolve) => (answer = resolve))
+    server.use(
+      http.patch("/api/v1/tasks/:id", async () => {
+        await held
+        return undefined // the stock handler answers
+      }),
+    )
+    const checked = new Promise<void>((resolve) =>
+      server.events.on("response:mocked", ({ request }) => {
+        if (request.url.includes("/editor-checks")) resolve()
+      }),
+    )
+    const { unmount } = await renderApp("/projects/web/feature/9/edit")
+    await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))
+    await typeAndSave("one ")
+    unmount()
+    answer()
+    await checked
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(task().body).toBe("one task text\n")
+    expect(browser.assign).not.toHaveBeenCalled()
   })
 
   test("a refused body is said by the form, and stays", async () => {

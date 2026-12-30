@@ -338,6 +338,8 @@ interface Change {
   to: number
   /** "\n" is a line break */
   text: string
+  /** Given: the text stays, and gets a link to this */
+  href?: string
 }
 
 /** `typing`: the writer may still close a code span */
@@ -362,9 +364,10 @@ function convertText(tr: Transaction, ranges: Range[], typing: boolean) {
   changes.sort((a, b) => b.pos - a.pos)
   const { schema } = tr.doc.type
   for (const { pos, block, changes: list } of changes) {
-    for (const { from, to, text } of list.sort((a, b) => b.from - a.from)) {
+    for (const { from, to, text, href } of list.sort((a, b) => b.from - a.from)) {
       const { marks } = block.nodeAt(from)!
-      if (!text) tr.delete(pos + from, pos + to)
+      if (href) tr.addMark(pos + from, pos + to, schema.marks.link.create({ href }))
+      else if (!text) tr.delete(pos + from, pos + to)
       else if (text === "\n" && !block.type.spec.code) tr.replaceWith(pos + from, pos + to, schema.nodes.hardBreak.create())
       else tr.replaceWith(pos + from, pos + to, schema.text(text, marks))
     }
@@ -378,7 +381,8 @@ const LINE_ENDS = /\r\n|[\r\v\f\u2028\u2029]/g
 const CONTROLS = /[\0-\x08\x0e-\x1f\x7f]/g
 const ENTITY = /&(?:#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|[A-Za-z][A-Za-z0-9]*);/g
 const SHORTCODE = /:(?=([A-Za-z0-9_+-]+):)/g
-const URL_BEFORE = /(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S*$/i
+// The bare URLs that the parser links (goldmark's Linkify)
+const URL = /(?<=^|[\s*_~(])(?:(?:https?|ftp):\/\/|www\.)[-\w@:%.+~#=]{1,256}\.[a-z]+(?::\d+)?(?:[/#?][-\w@:%+.~#$!?&/=();,'">^{}[\]`]*)?/g
 
 function textChanges(block: Node, typing: boolean): Change[] {
   const text = blockText(block)
@@ -391,7 +395,15 @@ function textChanges(block: Node, typing: boolean): Change[] {
   for (const m of text.matchAll(CONTROLS)) changes.push({ from: m.index, to: m.index + 1, text: "" })
   const read = (from: number, raw: string, value: string | undefined) => {
     const to = from + raw.length
-    if (value === undefined || escaped(text, from) || !sameMarks(block, from, to) || URL_BEFORE.test(text.slice(0, from))) return
+    if (value === undefined || escaped(text, from) || !sameMarks(block, from, to)) return
+    const { marks } = block.nodeAt(from)!
+    const url = urlAt(block, text, from, to)
+    if (url) {
+      // The characters belong to the address, and in a link they stay as they are
+      const linked = marks.some((m) => m.type.name === "link")
+      if (!typing && !linked && !changes.some((c) => c.from === url.from)) changes.push(url)
+      return
+    }
     if (typing && codeOpen(block, text, from)) return
     changes.push({ from, to, text: value })
   }
@@ -404,6 +416,23 @@ function textChanges(block: Node, typing: boolean): Change[] {
     read(m.index, `:${m[1]}:`, emoji[m[1]])
   }
   return changes
+}
+
+/** The bare URL that holds `from` to `to`, as a link to itself. A URL ends with its formatting. */
+function urlAt(block: Node, text: string, from: number, to: number): Change | undefined {
+  const { node, offset } = block.childAfter(from)
+  const run = text.slice(offset, offset + node!.nodeSize)
+  for (const m of run.matchAll(URL)) {
+    const start = offset + m.index
+    if (start > from || from >= start + m[0].length) continue
+    // Directly after code or a link it is plain text
+    const before = start === offset && offset > 0 ? block.nodeAt(offset - 1)!.marks : []
+    if (before.some((mark) => mark.type.name === "code" || mark.type.name === "link")) return
+    const end = Math.max(to, start + m[0].replace(/[).,:;!?'"*_~\]]+$/, "").length)
+    const address = text.slice(start, end)
+    return { from: start, to: end, text: address, href: address.startsWith("www.") ? `http://${address}` : address }
+  }
+  return undefined
 }
 
 /** Whether a "`" before `at` waits for its pair */

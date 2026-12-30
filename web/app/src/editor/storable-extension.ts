@@ -12,6 +12,31 @@ export function canNest(editor: AnyEditor) {
   return !!parent && holdsBlocks(parent.type)
 }
 
+const inCode = (editor: AnyEditor) => !!editor.prosemirrorState.selection.$from.parent.type.spec.code
+
+/**
+ * Moves the cursor from a table cell to another, to the end of its text.
+ * BlockNote selects that text, and the next key typed would replace it.
+ * False outside a table.
+ */
+function toCell(editor: AnyEditor, where: "next" | "previous" | "below") {
+  const { selection, tr } = editor.prosemirrorState
+  const { $from } = selection
+  if ($from.parent.type.name !== "tableParagraph") return false
+  const depth = $from.depth - 3
+  const table = $from.node(depth)
+  const width = table.child(0).childCount
+  const index = $from.index(depth) * width + $from.index(depth + 1) + { next: 1, previous: -1, below: width }[where]
+  if (index < 0 || index >= table.childCount * width) return true
+  let pos = $from.start(depth)
+  const row = Math.floor(index / width)
+  for (let i = 0; i < row; i++) pos += table.child(i).nodeSize
+  for (let i = 0; i <= index % width; i++) pos += table.child(row).child(i).nodeSize
+  // `pos` is after the cell's last token but for the row's own start
+  editor.prosemirrorView?.dispatch(tr.setSelection(Selection.near(tr.doc.resolve(pos - 1), -1)).scrollIntoView())
+  return true
+}
+
 // What the parser itself reads as a link: `README.md` and `node.js` are names
 const LINKED = /^(?:https?|ftp):\/\/|^www\.|@/i
 
@@ -20,13 +45,12 @@ export const bodyRules = createExtension(({ editor, options }: { editor: AnyEdit
   key: "bodyRules",
   prosemirrorPlugins: [storable(options)],
   keyboardShortcuts: {
-    // Tab does nothing on a block that can't be nested. It moves between
-    // table cells and indents code, and Escape then Tab leaves the editor.
-    Tab: () => {
-      const { parent } = editor.prosemirrorState.selection.$from
-      if (parent.type.spec.code || parent.type.isInGroup("tableContent")) return false
-      return !canNest(editor)
-    },
+    // Tab does nothing on a block that can't be nested, nor Shift+Tab on one
+    // that isn't: neither may take the writer out of the editor in mid-text.
+    // They indent code. Escape leaves the editor.
+    Tab: () => toCell(editor, "next") || (!inCode(editor) && !canNest(editor)),
+    "Shift-Tab": () => toCell(editor, "previous") || (!inCode(editor) && !editor.canUnnestBlock()),
+    Enter: () => toCell(editor, "below"),
   },
   mount({ dom, signal }) {
     // What is dropped from outside goes the way of a paste

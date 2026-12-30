@@ -93,8 +93,9 @@ function openDraft<T extends Values>(key: string, initial: T, base?: string, loc
 /**
  * A form's unsent copy in localStorage (WL-REQ-1813, WL-REQ-1891): opens with
  * the draft unless the record was saved since, which keeps it as `older`,
- * writes changes 500 ms after typing stops and every 2 s while it goes on, and deletes it on `clear` (a
- * successful submit) and `discard`. A field in `locked` is not restored.
+ * writes changes 500 ms after typing stops, every 2 s while it goes on and
+ * when the page goes, and deletes it on `clear` (a successful submit) and
+ * `discard`. A field in `locked` is not restored.
  * `disabled` keeps no draft at all.
  */
 export function useDraft<T extends Values>({
@@ -132,14 +133,26 @@ export function useDraft<T extends Values>({
     if (disabled) return
     waiting.current ??= Date.now()
     const left = waiting.current + MAX_DELAY_MS - Date.now()
-    timer.current = setTimeout(() => {
+    const write = () => {
+      if (waiting.current === undefined) return
       waiting.current = undefined
       // Values back at the start are no draft
       writeStored(key, stored(unchanged ? undefined : values))
-    }, Math.max(0, Math.min(WRITE_DELAY_MS, left)))
-    return () => clearTimeout(timer.current)
+    }
+    timer.current = setTimeout(write, Math.max(0, Math.min(WRITE_DELAY_MS, left)))
+    window.addEventListener("pagehide", write)
+    return () => {
+      clearTimeout(timer.current)
+      window.removeEventListener("pagehide", write)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `stored` reads what these name
   }, [key, values, unchanged, older, base, disabled])
+
+  // What waits to be written is out of date
+  const cancel = () => {
+    clearTimeout(timer.current)
+    waiting.current = undefined
+  }
 
   return {
     values,
@@ -153,26 +166,26 @@ export function useDraft<T extends Values>({
     /** A draft from before a newer save, offered until it is discarded */
     older,
     discardOlder: () => {
-      clearTimeout(timer.current)
+      cancel()
       setOlder(null)
       writeStored(key, unchanged ? {} : { values, base, saved_at: new Date().toISOString() })
     },
     /** Delete the draft and go back to the starting values */
     discard: () => {
-      clearTimeout(timer.current)
+      cancel()
       writeStored(key, stored())
       setRestored(false)
       setValues(initial)
     },
     /** Write these values now, without the typing delay (a lost lock, a closing page) */
     flush: (next: T) => {
-      clearTimeout(timer.current)
+      cancel()
       writeStored(key, stored(next))
       setValues(next)
     },
     /** Delete the draft, keeping the values (after a successful submit) */
     clear: () => {
-      clearTimeout(timer.current)
+      cancel()
       writeStored(key, stored())
     },
   }

@@ -242,12 +242,38 @@ literal and stays visible in the editor. `useBodyLock`
 (`src/editor/use-body-lock.ts`) takes the lock, checks in, and reports a lost
 lock, which `LockedDialog.tsx` explains (WL-REQ-1868). Saves send
 `if_body_sha256` and `lock_session`; a 409 carries the stored text as
-`body` and `blocks`. The routes are `/projects/$projectId/$kind/$n/edit`
+`body` and `blocks`, and a 200 the next `body_sha256`. The routes are `/projects/$projectId/$kind/$n/edit`
 (documents, and tasks through their form) and `/projects/$projectId/rule/$n/edit` (rules). The
 MSW mocks keep lock state in `db.locks` (`src/mocks/db.ts`), served by the lock
 handlers in `src/mocks/handlers.ts`.
 
 The review page (`src/pages/Review.tsx`) has no form: it reads the review and, when the latest round is focused, the focused guide, and lists threads with `ThreadItem readOnly`. The project Documents page lists open reviews (`ProjectReviews`).
+
+The editor makes only what Markdown can store (WL-REQ-1868), and loses nothing a
+person types or pastes:
+
+- `schema.ts` has the blocks and styles that Markdown has, with only the props
+  it stores. A new prop or style needs a spelling in `internal/mdblocks` first.
+- `storable.ts` is a ProseMirror plugin that looks at every transaction and
+  fixes what the schema can't rule out: children under a block that holds none
+  move out after it, a heading is one line, a table has one header row and
+  plain cells. It also turns entities, `:shortcodes:` and a heading's `{#id}`
+  into what they stand for where the writer sees it. It waits while an input
+  method composes. Put a new rule there, not in a menu or a handler.
+- `input-rules.ts` replaces BlockNote's typing shortcuts, which dropped
+  characters. `menus.tsx` replaces its menus: Enter is a line break unless the
+  writer chose an item.
+- `paste.ts` handles pastes and drops, and `html-blocks.ts` reads their HTML.
+  What would go in is compared with the clipboard first; when text would be
+  lost it goes in as plain text.
+- `compare.ts` compares the blocks sent with the ones the save answers
+  (`?as=blocks`). `saveBody` and `submitForm` report the result to
+  `POST /api/v1/editor-checks`. `SaveNote.tsx` shows a difference or a refused
+  block (422, `BodyRefusal`) next to Save.
+- Text typed while a save runs stays unsaved. `useDraft` writes unsaved work at
+  least every two seconds.
+
+`src/test/editor.tsx` mounts the editor for a test, and types and pastes in it.
 
 A document or rule body shows its threads (WL-REQ-1317): `src/editor/threads.ts`
 paints each open thread's byte range as a ProseMirror decoration, never a mark,
