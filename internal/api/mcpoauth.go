@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
 // consentTTL bounds a pending consent and an authorization code: 5 minutes,
@@ -198,12 +197,12 @@ func (s *server) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 	clientID, redirect, state, resource := q.Get("client_id"), q.Get("redirect_uri"), q.Get("state"), q.Get("resource")
 	if _, ok := mcpClients[clientID]; !ok {
 		s.mcpMetrics.OAuthRequest("authorize", "invalid_client")
-		webErr(w, http.StatusBadRequest, "unknown client_id")
+		webErr(w, http.StatusBadRequest, "the app that sent you here is not one Worklode knows (client_id)")
 		return
 	}
 	if _, ok := clientRedirect(clientID, redirect); !ok {
 		s.mcpMetrics.OAuthRequest("authorize", "invalid_request")
-		webErr(w, http.StatusBadRequest, "redirect_uri is not registered for this client")
+		webErr(w, http.StatusBadRequest, "the app that sent you here asked for an address it has not registered (redirect_uri)")
 		return
 	}
 	var oauthErr string
@@ -241,7 +240,7 @@ func (s *server) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 // finishLoginMCP ends the Keycloak login of an MCP authorize: it sets the
 // browser session that POST /oauth/consent requires, records a pending
 // consent and shows the consent page. No code is minted here (WL-RULE-1837).
-func (s *server) finishLoginMCP(w http.ResponseWriter, r *http.Request, actorID string, mi mcpIntent) {
+func (s *server) finishLoginMCP(w http.ResponseWriter, actorID string, mi mcpIntent) {
 	clearAuthCookie(w, mcpCookieName)
 	clearAuthCookie(w, oauthCookieName)
 	id, err := s.consents.put(pendingConsent{intent: mi, actor: actorID})
@@ -255,12 +254,7 @@ func (s *server) finishLoginMCP(w http.ResponseWriter, r *http.Request, actorID 
 	setAuthCookie(w, consentCookieName, consentPath, id, consentTTL)
 	s.mcpMetrics.OAuthRequest("callback", "ok")
 	dest, _ := clientRedirect(mi.ClientID, mi.RedirectURI)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	view := ui.ConsentView{Title: "worklode: connect", ActorID: actorID, Destination: dest, ConsentID: id, Action: consentPath}
-	if err := ui.Consent(view).Render(r.Context(), w); err != nil {
-		s.log.Error("render consent page", "err", err)
-	}
+	renderConsent(w, actorID, dest, id)
 }
 
 const (
@@ -278,7 +272,7 @@ func (s *server) oauthConsent(w http.ResponseWriter, r *http.Request) {
 		webErr(w, code, msg)
 	}
 	if !s.sameOriginForm(r) {
-		refuse(http.StatusForbidden, "cross-site form submission refused")
+		refuse(http.StatusForbidden, "this form was sent from another site")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxWebForm)
@@ -288,18 +282,18 @@ func (s *server) oauthConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	sc, err := r.Cookie(sessionCookieName)
 	if err != nil {
-		refuse(http.StatusForbidden, "connecting requires a signed-in browser session")
+		refuse(http.StatusForbidden, "you are signed out; reconnect from the app")
 		return
 	}
 	actor, ok := verifySession(s.cfg.SessionSecret, sc.Value, s.now())
 	if !ok {
-		refuse(http.StatusForbidden, "connecting requires a signed-in browser session")
+		refuse(http.StatusForbidden, "you are signed out; reconnect from the app")
 		return
 	}
 	id := r.PostFormValue("consent_id")
 	cc, err := r.Cookie(consentCookieName)
 	if err != nil || id == "" || subtle.ConstantTimeCompare([]byte(cc.Value), []byte(id)) != 1 {
-		refuse(http.StatusForbidden, "consent does not match this browser")
+		refuse(http.StatusForbidden, "this request was started in another browser; reconnect from the app")
 		return
 	}
 	p, ok := s.consents.take(id)
@@ -351,7 +345,7 @@ func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := mcpClients[f.Get("client_id")]; !ok {
-		fail(http.StatusBadRequest, "invalid_client", "unknown client_id")
+		fail(http.StatusBadRequest, "invalid_client", "the app that sent you here is not one Worklode knows (client_id)")
 		return
 	}
 	if res := f.Get("resource"); res != "" && !s.isResource(res) {

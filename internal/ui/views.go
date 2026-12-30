@@ -191,22 +191,6 @@ func pluralSuffix(n int) string {
 	return ""
 }
 
-// --- CLI login (WL-REQ-58) ----------------------------------------------
-
-// CLICodeView is the manual-`lode login` page: the one-time code the user
-// carries back to their terminal. It holds no project data and no session —
-// the page is rendered mid-login, before either exists — and deliberately
-// never carries the wl_ token itself, only the short-lived code that redeems
-// for one.
-type CLICodeView struct {
-	Title   string
-	ActorID string
-	Code    string
-	// ExpiresIn is pre-formatted for prose ("5 minutes"), like every other
-	// human-facing duration ui renders.
-	ExpiresIn string
-}
-
 // --- page acts (WL-REQ-1337) -----------------------------------------------
 
 // ProgressAction is one WL-REQ-1337 action button: the absolute path act.js
@@ -219,14 +203,4 @@ type ProgressAction struct {
 	Label   string
 	Confirm string
 	Reason  string
-}
-
-// ConsentView is the MCP consent page (WL-REQ-1838): who is signing in, where
-// the token goes, and the pending consent's id that Allow or Deny posts back.
-type ConsentView struct {
-	Title       string
-	ActorID     string
-	Destination string
-	ConsentID   string
-	Action      string
 }
