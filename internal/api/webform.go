@@ -541,27 +541,8 @@ func (s *server) beginJSONPost(w http.ResponseWriter, r *http.Request, route str
 		return refuse(http.StatusUnsupportedMediaType, "the body must be application/json")
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxJSONPost)
-	raw, err := io.ReadAll(r.Body)
-	if err != nil {
-		return refuse(http.StatusUnprocessableEntity, "the body could not be read")
-	}
-	// Read once into raw fields before decoding into dst, so a body naming
-	// an actor is refused by the rule it breaks rather than as an unknown
-	// field. Rule 6: the acting actor is the session's, never the body's.
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return refuse(http.StatusUnprocessableEntity, "the body is not a JSON object")
-	}
-	if _, named := fields["actor"]; named {
-		return refuse(http.StatusUnprocessableEntity, "the actor is the session")
-	}
-	if dst != nil {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(dst); err != nil {
-			return refuse(http.StatusUnprocessableEntity, "the body could not be read: "+err.Error())
-		}
+	if msg := readActBody(w, r, dst); msg != "" {
+		return refuse(http.StatusUnprocessableEntity, msg)
 	}
 
 	project, err := s.projectHeader(r.Context(), r.PathValue("id"))
@@ -571,4 +552,36 @@ func (s *server) beginJSONPost(w http.ResponseWriter, r *http.Request, route str
 		return Subject{}, ui.CockpitProject{}, false
 	}
 	return subjectFrom(r), project, true
+}
+
+// readActBody reads the JSON object an act posts into dst, which may be nil
+// for a route that takes no fields and so may be sent no body. It returns what
+// is wrong with the body, or "".
+func readActBody(w http.ResponseWriter, r *http.Request, dst any) string {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONPost)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return "the body could not be read"
+	}
+	if dst == nil && len(raw) == 0 {
+		return ""
+	}
+	// Read once into raw fields before decoding into dst, so a body naming
+	// an actor is refused by the rule it breaks rather than as an unknown
+	// field. Rule 6: the acting actor is the session's, never the body's.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return "the body is not a JSON object"
+	}
+	if _, named := fields["actor"]; named {
+		return "the actor is the session"
+	}
+	if dst != nil {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(dst); err != nil {
+			return "the body could not be read: " + err.Error()
+		}
+	}
+	return ""
 }

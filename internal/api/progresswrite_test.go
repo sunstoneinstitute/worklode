@@ -1,8 +1,9 @@
-// progresswrite_test.go exercises beginJSONPost, the Progress page's write
-// gate (WL-REQ-1338), rule by rule. It is a white-box test because the
-// gate is a helper, not a route: the routes that call it arrive with WL-734,
-// and a probe route cannot be registered from the black-box harness —
-// routeGuards refuses to boot on a pattern it does not name.
+// progresswrite_test.go exercises the two gates a page script's write goes
+// through, rule by rule (WL-REQ-1338): beginJSONPost on the cockpit's own
+// routes, and beginProgressWrite behind apiGuard on the Progress page's
+// /api/v1 ones. It is a white-box test because each gate is a helper, and a
+// probe route cannot be registered from the black-box harness — routeGuards
+// refuses to boot on a pattern it does not name.
 package api
 
 import (
@@ -279,6 +280,53 @@ func TestBeginJSONPostCountsRefusals(t *testing.T) {
 	}
 }
 
+// TestBeginProgressWrite: what is left to check once apiGuard has admitted
+// the request. A body the act cannot read is a 422 and counted as refused,
+// an unknown project is a 404, and every reply forbids framing. Origin,
+// header, content type and session are apiGuard's, held over HTTP by
+// TestProgressWritesNeedABrowserSession.
+func TestBeginProgressWrite(t *testing.T) {
+	t.Parallel()
+	s := newProbeServer(t)
+	refused := 0
+	for _, tc := range []struct {
+		name, project, body string
+		want                int
+		msg                 string
+	}{
+		{"a conforming body", "p", `{"doc":"WL-PLAN-1"}`, 0, ""},
+		{"a body over the cap", "p", `{"doc":"` + strings.Repeat("x", maxJSONPost) + `"}`, http.StatusUnprocessableEntity, ""},
+		{"an undecodable body", "p", `{"doc":`, http.StatusUnprocessableEntity, "not a JSON object"},
+		{"an unknown field", "p", `{"nope":1}`, http.StatusUnprocessableEntity, "nope"},
+		{"a body naming its own actor", "p", `{"doc":"x","actor":"github:99"}`, http.StatusUnprocessableEntity, "the actor is the session"},
+		{"a body naming an empty actor", "p", `{"doc":"x","actor":""}`, http.StatusUnprocessableEntity, "the actor is the session"},
+		{"an unknown project", "nosuch", `{"doc":"x"}`, http.StatusNotFound, "not found"},
+	} {
+		req := goodPost(tc.body)
+		req.SetPathValue("id", tc.project)
+		req = withSubject(req, Subject{ActorID: probeActor, Via: authSession})
+		rr := httptest.NewRecorder()
+		var dst probeBody
+		sub, project, ok := s.beginProgressWrite(rr, req, "accept", &dst)
+		if csp := rr.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") {
+			t.Errorf("%s: Content-Security-Policy = %q; want frame-ancestors 'none'", tc.name, csp)
+		}
+		if tc.want == 0 {
+			if !ok || sub.ActorID != probeActor || project != "p" || dst.Doc != "WL-PLAN-1" {
+				t.Errorf("%s: ok = %v, actor = %q, project = %q, body = %+v", tc.name, ok, sub.ActorID, project, dst)
+			}
+			continue
+		}
+		refused++
+		if ok || rr.Code != tc.want || !strings.Contains(rr.Body.String(), tc.msg) {
+			t.Errorf("%s: ok = %v, status = %d, body = %s; want %d naming %q", tc.name, ok, rr.Code, rr.Body, tc.want, tc.msg)
+		}
+	}
+	if got := testutil.ToFloat64(s.progressWrites.WithLabelValues("accept", "refused")); got != float64(refused) {
+		t.Errorf("progressWrites{accept,refused} = %v, want %d", got, refused)
+	}
+}
+
 // --- the accept route (WL-REQ-1337) --------------------------------------
 
 // probeAcceptPlan is a draft plan with one declaration, so accepting it mints
@@ -343,7 +391,7 @@ func newAcceptServer(t *testing.T) (*server, *model.Doc) {
 
 const otherActor = "github:2"
 
-// acceptPost runs one POST /projects/p/progress/accept as actor.
+// acceptPost runs one POST /api/v1/projects/p/progress/accept as actor.
 func acceptPost(t *testing.T, s *server, actor string, doc int64) *httptest.ResponseRecorder {
 	t.Helper()
 	req := goodPost(`{"doc":` + strconv.FormatInt(doc, 10) + `}`)
@@ -488,7 +536,7 @@ func newPlanServer(t *testing.T) (*server, *model.Doc) {
 	return s, spec
 }
 
-// planPost runs one POST /projects/p/progress/plan as actor.
+// planPost runs one POST /api/v1/projects/p/progress/plan as actor.
 func planPost(t *testing.T, s *server, actor string, doc int64) *httptest.ResponseRecorder {
 	t.Helper()
 	req := goodPost(`{"doc":` + strconv.FormatInt(doc, 10) + `}`)
@@ -693,7 +741,7 @@ func newRallyServer(t *testing.T) (*server, *model.Doc, *model.Doc) {
 	return s, spec, planB
 }
 
-// rallyPost runs one POST /projects/p/progress/rally/<act> as actor.
+// rallyPost runs one POST /api/v1/projects/p/progress/rally/<act> as actor.
 func rallyPost(t *testing.T, s *server, h http.HandlerFunc, actor, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := goodPost(body)

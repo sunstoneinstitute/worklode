@@ -330,26 +330,6 @@ func TestSubjectFromActorGroups(t *testing.T) {
 	}
 }
 
-// TestHasReviewSurface: WL-SPEC-84's POST /api/v1/reviews is in the table, so
-// the Progress page's Review button is enabled (WL-REQ-1337).
-func TestHasReviewSurface(t *testing.T) {
-	t.Parallel()
-	if !hasReviewSurfaceIn(routeGuards) {
-		t.Error("hasReviewSurfaceIn(routeGuards) = false; want true now POST /api/v1/reviews is registered")
-	}
-}
-
-// TestHasReviewSurfaceOnceRegistered: the day WL-SPEC-84 adds a route under
-// POST /api/v1/reviews, this flips to true with no change to the predicate —
-// only the table needs to grow.
-func TestHasReviewSurfaceOnceRegistered(t *testing.T) {
-	t.Parallel()
-	guards := map[string]routeGuard{"POST /api/v1/reviews/_x": guarded(permWebRead)}
-	if !hasReviewSurfaceIn(guards) {
-		t.Error("hasReviewSurfaceIn = false with a POST /api/v1/reviews/_x entry; want true")
-	}
-}
-
 // TestOpenReviewNeedsTaskWrite: the route guard takes doc.write, so opening a
 // review over a task is decided in the handler. Every real role holds both
 // permissions today, so only a subject built here can lack task.write.

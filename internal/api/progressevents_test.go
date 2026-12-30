@@ -61,7 +61,7 @@ func openProgressEvents(t *testing.T, ctx context.Context, h http.Handler, proje
 	if await == "" {
 		await = "event: progress"
 	}
-	req := httptest.NewRequest(http.MethodGet, "/projects/"+project+"/progress/events?after=0", nil).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/"+project+"/progress/events?after=0", nil).WithContext(ctx)
 	rec := &progressEventsRecorder{ResponseRecorder: httptest.NewRecorder(), cancel: cancel, await: await}
 	h.ServeHTTP(rec, req)
 	return rec

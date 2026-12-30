@@ -1,7 +1,7 @@
-// progressmerge_test.go exercises POST /projects/{id}/progress/merge
+// progressmerge_test.go exercises POST /api/v1/projects/{id}/progress/merge
 // (WL-REQ-1337) against an httptest GitHub, white-box like the other
-// Progress writes: a web route takes its actor from a session, and these
-// tests configure no login provider.
+// Progress writes: the route takes its actor from a session, and these tests
+// configure no login provider.
 package api
 
 import (
@@ -131,7 +131,7 @@ func newMergeServer(t *testing.T, auth *githubauth.AppAuth, queue bool) (*server
 	return s, taskID
 }
 
-// mergePost runs one POST /projects/p/progress/merge as probeActor.
+// mergePost runs one POST /api/v1/projects/p/progress/merge as probeActor.
 func mergePost(t *testing.T, s *server, task string) *httptest.ResponseRecorder {
 	t.Helper()
 	body, err := json.Marshal(model.ProgressMergeInput{
@@ -361,6 +361,40 @@ func TestProgressMergeAsksTheReviewGate(t *testing.T) {
 	}
 	if rr := mergePost(t, s, task); rr.Code != http.StatusOK || !strings.Contains(f.mergeBody, `"sha":"abc123"`) {
 		t.Errorf("approved: %d %s with merge body %s, want the merge pinned to the approved head", rr.Code, rr.Body.String(), f.mergeBody)
+	}
+}
+
+// TestProgressMergeOffer: a reader who can merge gets the backbone's own
+// reason or none, a server with no GitHub App says so over any other reason,
+// and a reader who is not signed in is asked to be (WL-REQ-1337). A token
+// reads the backbone's reason alone.
+func TestProgressMergeOffer(t *testing.T) {
+	s := newProbeServer(t)
+	offer := func(sub Subject, reason string) string {
+		p := model.ProjectProgress{Groups: []model.ProgressGroup{{Specs: []model.ProgressSpec{{Plans: []model.ProgressPlan{{
+			Tasks: []model.ProgressTask{{ID: "WL-1"}, {ID: "WL-2", Merge: &model.ProgressMerge{Number: 7, Reason: reason}}},
+		}}}}}}}
+		s.offerProgressActs(&p, sub)
+		return p.Groups[0].Specs[0].Plans[0].Tasks[1].Merge.Reason
+	}
+	alice := Subject{ActorID: "alice", Via: authSession}
+
+	if got := offer(alice, "checks have not passed"); got != "no GitHub App is configured" {
+		t.Errorf("without an App the reason is %q", got)
+	}
+	s.appAuth = &githubauth.AppAuth{}
+	for _, tc := range []struct {
+		sub          Subject
+		reason, want string
+	}{
+		{alice, "", ""},
+		{alice, "already queued for merge", "already queued for merge"},
+		{Subject{Via: authOpen}, "", "sign in to merge"},
+		{Subject{Via: authOpen}, "checks have not passed", "checks have not passed"},
+	} {
+		if got := offer(tc.sub, tc.reason); got != tc.want {
+			t.Errorf("%+v with %q: the reason is %q; want %q", tc.sub, tc.reason, got, tc.want)
+		}
 	}
 }
 

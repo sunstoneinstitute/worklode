@@ -108,8 +108,8 @@ func (s *server) blobOrigin() string {
 //     /assets/copy.js, task.templ /
 //     docs.templ's /assets/mermaid.min.js, /assets/mermaid-init.js and
 //     /assets/rule-notice.js,
-//     task.templ's /assets/activity.js, progress.templ's
-//     /assets/progress.js and /assets/act.js, and graph.templ's
+//     task.templ's /assets/activity.js, act.templ's
+//     /assets/act.js, and graph.templ's
 //     /assets/d3.min.js and /assets/graph.js. No page has an inline script.
 //   - style-src 'self': /assets/app.css, and nothing else. No page carries a
 //     style attribute or a <style> element, and layout.templ's htmx-config
@@ -152,7 +152,7 @@ func (s *server) contentSecurityPolicy(styleHashes ...string) string {
 
 // setWebHeaders sets the two headers every web response carries: the content
 // type and the Content-Security-Policy. It is a function of its own because
-// the Progress page's JSON write replies need the policy too (WL-REQ-1338) —
+// a page script's JSON write replies need the policy too (WL-REQ-1338) —
 // a reply that arrived without frame-ancestors 'none' is a bug — and they
 // overwrite the content type with application/json on the way out.
 func (s *server) setWebHeaders(w http.ResponseWriter) {
