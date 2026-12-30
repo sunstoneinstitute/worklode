@@ -84,6 +84,7 @@ func (calloutHTML) RegisterFuncs(r renderer.NodeRendererFuncRegisterer) {
 // TestListAndCalloutCombinations puts every pair of lines under each opening
 // line. No body may panic, and a save is stable and renders the same.
 func TestListAndCalloutCombinations(t *testing.T) {
+	t.Parallel()
 	md2html := goldmark.New(
 		goldmark.WithExtensions(extension.GFM, mdrender.Emoji, mdrender.CalloutFence),
 		goldmark.WithRendererOptions(html.WithUnsafe(), renderer.WithNodeRenderers(util.Prioritized(calloutHTML{}, 1))))
@@ -102,10 +103,9 @@ func TestListAndCalloutCombinations(t *testing.T) {
 			lines = append(lines, indent+s)
 		}
 	}
-	// Saved in a form that renders otherwise, so these are only parsed.
-	parseOnly := []string{"<pre>", "\t<pre>", "|---|", "\t|---|", "===", "\t==="}
+	lines = append(lines, "<pre>", "\t<pre>", "|---|", "\t|---|", "===", "\t===")
 
-	check := func(md string, compare bool) {
+	check := func(md string) {
 		defer func() {
 			if r := recover(); r != nil {
 				t.Errorf("%q: %v", md, r)
@@ -113,9 +113,6 @@ func TestListAndCalloutCombinations(t *testing.T) {
 		}()
 		saved := mdblocks.Normalize([]byte(md))
 		again := mdblocks.Normalize(saved)
-		if !compare {
-			return
-		}
 		if !bytes.Equal(again, saved) {
 			t.Errorf("%q: second save %q, want %q", md, again, saved)
 		}
@@ -126,11 +123,7 @@ func TestListAndCalloutCombinations(t *testing.T) {
 	for _, o := range openers {
 		for _, a := range lines {
 			for _, b := range lines {
-				check(o+"\n"+a+"\n"+b, true)
-			}
-			for _, b := range parseOnly {
-				check(o+"\n"+a+"\n"+b, false)
-				check(o+"\n"+b+"\n"+a, false)
+				check(o + "\n" + a + "\n" + b)
 			}
 		}
 	}

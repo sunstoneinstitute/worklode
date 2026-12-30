@@ -16,11 +16,7 @@ import (
 // Normalize is Write(Parse(md)), the stored form of a body (WL-REQ-1867).
 // It returns md unchanged when md's blocks cannot be written.
 func Normalize(md []byte) []byte {
-	blocks, err := Parse(md)
-	if err != nil {
-		return md
-	}
-	out, err := Write(blocks)
+	_, out, err := guard(md)
 	if err != nil {
 		return md
 	}
@@ -336,7 +332,10 @@ func writeInline(runs []model.InlineContent, cell, esc, lineStart, inLink bool) 
 		if esc && !r.Styles["code"] {
 			text = escapeText(text, lineStart && i == 0, keep[i])
 		}
-		if cell {
+		switch {
+		case cell && r.Styles["code"]:
+			text = strings.ReplaceAll(text, "|", `\|`) // a backslash before it is the code's own
+		case cell:
 			text = strings.ReplaceAll(escapePipes(text), "\n", "<br>")
 		}
 		if r.Styles["code"] {
