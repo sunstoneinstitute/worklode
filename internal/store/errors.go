@@ -164,3 +164,15 @@ func requireOneAffected(res sql.Result, what string, notFound error) error {
 	}
 	return nil
 }
+
+// ErrStaleRevision refuses a decision on a version the entity has moved past
+// (WL-REQ-124): the decider saw something other than what is up for sign-off.
+var ErrStaleRevision = errors.New("this version is out of date")
+
+// ErrProcess refuses an act the process does not allow where the entity
+// stands now (WL-REQ-1609, WL-REQ-1602). Wrap it with what is missing, in
+// words a journalist can act on.
+var ErrProcess = errors.New("not allowed at this step")
+
+// ErrProjectClosed refuses a write on a closed project.
+var ErrProjectClosed = errors.New("this project is closed")

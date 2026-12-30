@@ -562,6 +562,16 @@ type DecideInput struct {
 	// cockpit session or a `lode login` token, never a task-scoped one.
 	HumanSession bool
 	Now          time.Time
+	// Revision is the subject_revision the decider saw; Note is their reason.
+	// Both are required where governedSubject says so.
+	Revision string
+	Note     string
+	// EventID is the event recording this decision. A promotion hangs its
+	// writes on it.
+	EventID int64
+	// Flows is the instance's loaded flow set; a promotion snapshots the one
+	// that matches the new project's labels.
+	Flows []model.ApprovalFlow
 }
 
 // DecideApproval records a decision on an open approval, composing the pure
@@ -593,6 +603,10 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 		return nil, fmt.Errorf("%w: a decision needs a deciding actor", ErrInvalidInput)
 	}
 
+	governed, err := lockApprovalSubject(tx, in.ApprovalID)
+	if err != nil {
+		return nil, err
+	}
 	a, err := scanApproval(tx.QueryRow(
 		`SELECT `+approvalColumns+` FROM approvals WHERE id = $1 FOR UPDATE`,
 		in.ApprovalID))
@@ -607,6 +621,11 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	}
 	if a.SubjectRevision == "" {
 		return nil, ErrNoRevision
+	}
+	if governed != "" {
+		if err := checkGovernedDecision(tx, governed, a, in); err != nil {
+			return nil, err
+		}
 	}
 	if !QualifiedForRole(a.RequiredRole, in.Groups) {
 		return nil, ErrNotQualified

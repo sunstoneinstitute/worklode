@@ -253,19 +253,28 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var decided *model.Approval
+	var out model.DecideApprovalResponse
 	err = s.recordEvent(ctx, "cli", "approval.decided", map[string]any{
 		"approval_id": id, "decision": verdict, "actor": sub.ActorID, "note": req.Note,
-	}, func(tx *sql.Tx, _ int64) error {
-		var err error
-		decided, err = store.DecideApproval(tx, store.DecideInput{
+	}, func(tx *sql.Tx, eventID int64) error {
+		in := store.DecideInput{
 			ApprovalID:   id,
 			Decision:     verdict,
 			ActorID:      sub.ActorID,
 			Groups:       sub.Groups,
 			HumanSession: sub.humanSession(),
 			Now:          s.st.Now(),
-		})
+			Revision:     req.Revision,
+			Note:         req.Note,
+			EventID:      eventID,
+			Flows:        s.flows,
+		}
+		decided, err := store.DecideApproval(tx, in)
+		if err != nil {
+			return err
+		}
+		out.Approval = *decided
+		out.PromotedTo, err = store.AfterGovernedDecision(tx, decided, in)
 		return err
 	})
 	s.observeApprovalDecision(verdict, approvalDecisionOutcome(err))
@@ -273,7 +282,7 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		s.approvalDecideAPIErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, decided)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // groupsStaleFor reports whether approval id is role-gated and actorID's
@@ -303,6 +312,8 @@ func (s *server) approvalDecideAPIErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusConflict, "this approval has already been decided")
 	case errors.Is(err, store.ErrNoRevision):
 		writeErr(w, http.StatusUnprocessableEntity, "nothing has been designated for review yet")
+	case errors.Is(err, store.ErrStaleRevision):
+		writeErr(w, http.StatusConflict, "this changed since you opened it: read the current version, then decide")
 	case errors.Is(err, store.ErrSelfApproval):
 		writeErr(w, http.StatusForbidden, "you authored this change, so you cannot decide it")
 	case errors.Is(err, store.ErrNotQualified):
@@ -334,7 +345,7 @@ var approvalRouteDocs = map[string]routeDoc{
 	"POST /api/v1/approvals/{id}/decide": {
 		summary:   "Decide an approval: approve, request changes or reject",
 		request:   model.DecideApprovalInput{},
-		responses: map[int]any{http.StatusOK: model.Approval{}},
+		responses: map[int]any{http.StatusOK: model.DecideApprovalResponse{}},
 	},
 	"POST /api/v1/docs/{id}/reviewers": {
 		summary:   "Add or remove a document's reviewers, or replace the set",

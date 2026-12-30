@@ -51,13 +51,19 @@ func TestLoadApprovalFlowsShipsTheStoryDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	story := flowByName(t, flows, "story")
-	if story.Rev != "1" || story.Match["kind"] != "sunstone-story" {
+	if story.Rev != "2" || story.Match["kind"] != "sunstone-story" {
 		t.Errorf("story = rev %q match %v", story.Rev, story.Match)
 	}
-	if len(story.Requirements) != 6 {
-		t.Fatalf("story has %d lanes, want 6", len(story.Requirements))
+	if len(story.Requirements) != 12 {
+		t.Fatalf("story has %d lanes, want 12", len(story.Requirements))
 	}
 	want := map[string][2]string{
+		"editorial/editor":          {"editors", "dossier"},
+		"editorial/science-lead":    {"science-leads", "dossier"},
+		"story/editor":              {"editors", "Story + social"},
+		"story/expert":              {"domain-experts", "Story + social"},
+		"story/data-scientist":      {"data-scientists", "Story + social"},
+		"story/publisher":           {"publishers", "Story + social"},
 		"analysis/peer":             {"analysis-reviewers", "Reproducible analysis"},
 		"methodology/science-lead":  {"science-leads", "Methodology"},
 		"methodology/domain-expert": {"domain-experts", "Methodology"},
@@ -74,8 +80,12 @@ func TestLoadApprovalFlowsShipsTheStoryDefault(t *testing.T) {
 		if r.Role != w[0] || r.Target != w[1] {
 			t.Errorf("lane %s = role %q target %q, want %q / %q", r.Lane, r.Role, r.Target, w[0], w[1])
 		}
-		if r.EntityKind != "deliverable" {
-			t.Errorf("lane %s entity_kind = %q, want deliverable", r.Lane, r.EntityKind)
+		kind := "deliverable"
+		if strings.HasPrefix(r.Lane, "editorial/") {
+			kind = "task"
+		}
+		if r.EntityKind != kind {
+			t.Errorf("lane %s entity_kind = %q, want %s", r.Lane, r.EntityKind, kind)
 		}
 		delete(want, r.Lane)
 	}

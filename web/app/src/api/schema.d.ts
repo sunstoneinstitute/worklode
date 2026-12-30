@@ -227,7 +227,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Approval"];
+                        "application/json": components["schemas"]["DecideApprovalResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -11012,6 +11012,27 @@ export interface components {
             note?: string;
             revision?: string;
             verdict?: string;
+        };
+        DecideApprovalResponse: {
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: null | string;
+            entity_id?: string;
+            entity_kind?: string;
+            exception_authorized_by?: null | string;
+            /** Format: int64 */
+            id?: number;
+            lane?: string;
+            note?: null | string;
+            promoted_to?: string;
+            required_actor?: null | string;
+            required_role?: null | string;
+            /** Format: date-time */
+            resolved_at?: null | string;
+            resolving_actor?: null | string;
+            review_kind?: string;
+            state?: string;
+            subject_revision?: string;
         };
         Decision: {
             answer?: components["schemas"]["DecisionAnswer"];
