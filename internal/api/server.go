@@ -40,6 +40,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/hooks"
 	"github.com/sunstoneinstitute/worklode/internal/indexer"
 	"github.com/sunstoneinstitute/worklode/internal/inlineref"
+	"github.com/sunstoneinstitute/worklode/internal/llm"
 	"github.com/sunstoneinstitute/worklode/internal/mcp"
 	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -208,6 +209,15 @@ type Config struct {
 	TypeSafeAPIKey string `env:"LODE_TYPESAFE_API_KEY"`
 	TypeSafeModel  string `env:"LODE_TYPESAFE_MODEL"`
 	TypeSafeURL    string `env:"LODE_TYPESAFE_URL"`
+
+	// The model workflow automations put their prompt conditions to
+	// (WL-REQ-1624): a full OpenAI-compatible chat-completions URL, a bearer
+	// key, a model name and the per-call timeout (LODE_AUTOMATION_LLM_TIMEOUT,
+	// 0 means llm.DefaultTimeout). Without a URL no prompt automation matches.
+	AutomationLLMURL     string `env:"LODE_AUTOMATION_LLM_URL"`
+	AutomationLLMKey     string `env:"LODE_AUTOMATION_LLM_KEY"`
+	AutomationLLMModel   string `env:"LODE_AUTOMATION_LLM_MODEL"`
+	AutomationLLMTimeout time.Duration
 
 	// Blob storage (WL-SPEC-78). Off unless BlobEndpoint and BlobBucket are
 	// both set: uploads then return 501 and every other surface behaves
@@ -399,6 +409,8 @@ type server struct {
 	// typesafe and typesafeModel serve the jev classifier (WL-REQ-1857).
 	typesafe      *typesafe.Client
 	typesafeModel string
+	// automationLLM answers prompt automations; never nil (WL-REQ-1624).
+	automationLLM *llm.Client
 	// chunkBudget is the chunk sizing derived from EmbeddingContextTokens
 	// (WL-REQ-257), passed to the indexer.
 	chunkBudget      corpusindex.Budget
@@ -1413,6 +1425,9 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 	// A hung Jev call fails its node instead of the whole derive request.
 	s.typesafe = &typesafe.Client{BaseURL: cfg.TypeSafeURL, APIKey: cfg.TypeSafeAPIKey, HTTP: &http.Client{Timeout: 20 * time.Second}, Metrics: typesafe.NewMetrics(reg)}
 	s.typesafeModel = cmp.Or(cfg.TypeSafeModel, inlineref.JevModel)
+	if s.automationLLM, err = newAutomationLLM(cfg, reg); err != nil {
+		return nil, nil, err
+	}
 	skillSources, err := skillsync.ParseSources(cfg.SkillSources)
 	if err != nil {
 		return nil, nil, fmt.Errorf("LODE_SKILL_SOURCES: %w", err)

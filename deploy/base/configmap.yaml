@@ -70,3 +70,10 @@ data:
   # WL-REQ-267). Empty means forwarding is off. LODE_OTLP_UPSTREAM_TOKEN is a secret,
   # wired from the per-environment overlay instead of here.
   LODE_OTLP_UPSTREAM: ""
+  # The model prompt automations ask, a full chat-completions URL (WL-REQ-1624).
+  # Empty means none: a prompt automation then never matches, and automations
+  # without a prompt run as usual. LODE_AUTOMATION_LLM_KEY is a secret, wired
+  # from the per-environment overlay instead of here.
+  LODE_AUTOMATION_LLM_URL: ""
+  LODE_AUTOMATION_LLM_MODEL: ""
+  LODE_AUTOMATION_LLM_TIMEOUT: "20s"
