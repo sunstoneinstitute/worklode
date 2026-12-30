@@ -32,6 +32,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/archive"
 	"github.com/sunstoneinstitute/worklode/internal/blobstore"
+	"github.com/sunstoneinstitute/worklode/internal/clickhouse"
 	"github.com/sunstoneinstitute/worklode/internal/corpusindex"
 	"github.com/sunstoneinstitute/worklode/internal/embed"
 	"github.com/sunstoneinstitute/worklode/internal/eventbus"
@@ -155,6 +156,13 @@ type Config struct {
 	// the process.
 	OTLPUpstream      string `env:"LODE_OTLP_UPSTREAM"`
 	OTLPUpstreamToken string `env:"LODE_OTLP_UPSTREAM_TOKEN"`
+
+	// ClickHouseDSN (LODE_CLICKHOUSE_DSN) names the read-only ClickHouse that
+	// holds agent telemetry, as http[s]://user:password@host[:port][/database]
+	// (WL-REQ-1234, WL-REQ-279). Empty turns off what reads it: a task page
+	// has no Activity card and no new usage is recorded. A value that does not
+	// parse fails the boot; a server that does not answer does not.
+	ClickHouseDSN string `env:"LODE_CLICKHOUSE_DSN"`
 
 	// SkillSources configures org skill source repos, comma-separated
 	// "owner/repo@ref:glob" entries. LODE_SKILL_SOURCES. Requires the GitHub
@@ -396,6 +404,10 @@ type server struct {
 	// once more instead of silently dropping it (see runSkillSync).
 	embedder      embed.Provider
 	queryEmbedder embed.Provider
+	// clickhouse is nil when LODE_CLICKHOUSE_DSN is empty. A reader takes its
+	// own named client from it: s.clickhouse.Reader(name, s.clickhouseMetrics).
+	clickhouse        *clickhouse.Client
+	clickhouseMetrics *clickhouse.Metrics
 	// typesafe and typesafeModel serve the jev classifier (WL-REQ-1857).
 	typesafe      *typesafe.Client
 	typesafeModel string
@@ -1400,6 +1412,10 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 			}
 		}
 	}
+	if s.clickhouse, err = clickhouse.Open(cfg.ClickHouseDSN); err != nil {
+		return nil, nil, err
+	}
+	s.clickhouseMetrics = clickhouse.NewMetrics(reg)
 	// A hung Jev call fails its node instead of the whole derive request.
 	s.typesafe = &typesafe.Client{BaseURL: cfg.TypeSafeURL, APIKey: cfg.TypeSafeAPIKey, HTTP: &http.Client{Timeout: 20 * time.Second}, Metrics: typesafe.NewMetrics(reg)}
 	s.typesafeModel = cmp.Or(cfg.TypeSafeModel, inlineref.JevModel)

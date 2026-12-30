@@ -39,6 +39,8 @@ type Client struct {
 	password string
 	database string
 	http     *http.Client
+	reader   string
+	metrics  *Metrics
 }
 
 // Open parses dsn, the value of LODE_CLICKHOUSE_DSN, and returns a client for
@@ -89,6 +91,17 @@ func Open(dsn string) (*Client, error) {
 	return c, nil
 }
 
+// Reader returns a client over the same ClickHouse that counts its queries in m
+// under reader, a fixed name such as "activity". A nil client stays nil.
+func (c *Client) Reader(reader string, m *Metrics) *Client {
+	if c == nil {
+		return nil
+	}
+	named := *c
+	named.reader, named.metrics = reader, m
+	return &named
+}
+
 // Configured reports whether there is a ClickHouse to read.
 func (c *Client) Configured() bool { return c != nil }
 
@@ -106,6 +119,23 @@ func (c *Client) Query(ctx context.Context, query string, params Params, each fu
 	if c == nil {
 		return fmt.Errorf("no ClickHouse is configured: %w", ErrUnavailable)
 	}
+	start := time.Now()
+	err := c.query(ctx, query, params, each)
+	outcome := "ok"
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		outcome = "canceled"
+	case errors.Is(err, ErrUnavailable):
+		outcome = "error"
+	default:
+		outcome = "rejected"
+	}
+	c.metrics.observe(c.reader, outcome, time.Since(start))
+	return err
+}
+
+func (c *Client) query(ctx context.Context, query string, params Params, each func(Row) error) error {
 	args := url.Values{"database": {c.database}}
 	for name, v := range params {
 		s, err := bind(v)

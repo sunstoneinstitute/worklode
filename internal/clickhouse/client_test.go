@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/sunstoneinstitute/worklode/internal/clickhouse"
 	"github.com/sunstoneinstitute/worklode/internal/clickhouse/clickhousetest"
 )
@@ -129,5 +132,45 @@ func TestQueryAsReadOnlyUser(t *testing.T) {
 	}
 	if err := c.Query(t.Context(), "INSERT INTO otel_logs (Body) SELECT 'x'", nil, func(clickhouse.Row) error { return nil }); err == nil {
 		t.Fatal("the read-only user wrote")
+	}
+}
+
+func TestReaderCountsQueries(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("param_fail") != "" {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("[1]\n"))
+	}))
+	defer srv.Close()
+	c, err := clickhouse.Open(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := prometheus.NewRegistry()
+	usage := c.Reader("usage", clickhouse.NewMetrics(reg))
+	accept := func(clickhouse.Row) error { return nil }
+	_ = usage.Query(t.Context(), "SELECT 1", nil, accept)
+	_ = usage.Query(t.Context(), "SELECT 1", clickhouse.Params{"fail": 1}, accept)
+	_ = usage.Query(t.Context(), "SELECT 1", nil, func(clickhouse.Row) error { return errors.New("no") })
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	_ = usage.Query(gone, "SELECT 1", nil, accept)
+	_ = c.Query(t.Context(), "SELECT 1", nil, accept) // unnamed: counted nowhere
+
+	const want = `
+# HELP worklode_clickhouse_queries_total ClickHouse queries by reader and outcome: ok, error (ClickHouse did not answer), canceled (the caller went away) or rejected (the caller refused a row).
+# TYPE worklode_clickhouse_queries_total counter
+worklode_clickhouse_queries_total{outcome="canceled",reader="usage"} 1
+worklode_clickhouse_queries_total{outcome="error",reader="usage"} 1
+worklode_clickhouse_queries_total{outcome="ok",reader="usage"} 1
+worklode_clickhouse_queries_total{outcome="rejected",reader="usage"} 1
+`
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(want), "worklode_clickhouse_queries_total"); err != nil {
+		t.Error(err)
+	}
+	if (*clickhouse.Client)(nil).Reader("usage", nil).Configured() {
+		t.Error("a named reader of no ClickHouse is configured")
 	}
 }
