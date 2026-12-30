@@ -13,6 +13,7 @@ import { LoadError } from "@/components/ui/load-state"
 import { ProjectLayout } from "@/layouts/ProjectLayout"
 import { RootLayout } from "@/layouts/RootLayout"
 import { isDocumentTab } from "@/lib/content-types"
+import { Deliveries } from "@/pages/Deliveries"
 import { Documents } from "@/pages/Documents"
 import { Drift } from "@/pages/Drift"
 import { EditBody } from "@/pages/EditBody"
@@ -101,6 +102,13 @@ const documentsRoute = createRoute({
   validateSearch: coerceSearch,
 })
 
+const deliveriesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "deliveries",
+  component: Deliveries,
+  validateSearch: coerceSearch,
+})
+
 const driftRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "drift",
@@ -184,6 +192,7 @@ export const routeTree = rootRoute.addChildren([
   newIdeaRoute,
   editIdeaRoute,
   ideaIntakeRoute,
+  deliveriesRoute,
   documentsRoute,
   driftRoute,
   projectRoute.addChildren([

@@ -172,7 +172,7 @@ func TestGlobalDestinations(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
 
-	for _, path := range []string{"/", "/intake", "/reviews", "/deliveries"} {
+	for _, path := range []string{"/", "/intake", "/reviews"} {
 		t.Run(path, func(t *testing.T) {
 			rr := doReq(t, h, "GET", path, "", nil)
 			if rr.Code != http.StatusOK {
@@ -216,7 +216,6 @@ func TestGlobalPlaceholdersAreHonest(t *testing.T) {
 		want string
 	}{
 		{"/intake", "WL-REQ-342"},
-		{"/deliveries", "WL-RULE-112"},
 	} {
 		t.Run(tt.path, func(t *testing.T) {
 			rr := doReq(t, h, "GET", tt.path, "", nil)
@@ -453,7 +452,7 @@ func TestEveryPageRendersTheShell(t *testing.T) {
 		hasCurrent bool
 	}{
 		{"/", global, false}, {"/intake", global, true},
-		{"/reviews", global, false}, {"/deliveries", global, false},
+		{"/reviews", global, false},
 		{"/projects/proj/milestones", project, true},
 		{"/projects/proj/reviews", project, true}, {"/projects/proj/decisions", project, true},
 		{"/projects/proj/deliverables", project, true},
