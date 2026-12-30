@@ -290,6 +290,32 @@ exit it prints the rounds that landed, or how to re-run the import from the
 desk's `finish.json`. `lode doctor`'s `crit` row warns when crit is missing or
 not at the tag in `internal/review/critjson/PIN`.
 
+### The reviewer agent
+
+`lode review check` and `lode review serve` run the independent reviewer agent
+of WL-1839, in `internal/reviewer`. Two Claude Code agents look at a change: the
+first reports faults, the second gives each fault the chance that the project
+would repair it later. A chance of 0.5 or more stops the change, and then every
+finding of 0.25 or more must be settled. Both agents get file-reading tools
+only, over a copy of the repository as of the change, with no history.
+
+`lode review check [--base <ref>] [--head <ref>] [--json]` reviews a local range
+and prints the verdict. It needs no server and posts nothing. `--json` prints
+`{"verdict", "summary", "findings": [{"file", "line", "deleted", "title",
+"detail", "failure", "severity", "confidence", "weight", "why", "stops"}],
+"needs_person", "resolved", "model", "cost_usd", "seconds"}`.
+
+`lode review serve [--once] [--jobs <n>] [--monthly-limit <usd>]` answers the
+change reviews that wait for the signed-in actor, which must be the project's
+`review_agent`. It fetches each pull request with this machine's git
+credentials and submits one round with `client = agent`: the heads it read, a
+thread for each finding, its own earlier threads that are now settled, and the
+reasons a person must approve too. When the change moved meanwhile, it reads
+the change again. A review that fails posts nothing and is tried again after a
+wait that grows to 30 minutes. `--monthly-limit` stops it from starting reviews
+once the month's have cost that much. The sum is in `spent.json` in the cache
+directory. `deploy/reviewer/` runs it next to the server.
+
 ## Editing a body in the SPA
 
 The SPA edits a body at two routes (WL-REQ-1868): `/projects/$projectId/$kind/$n/edit`

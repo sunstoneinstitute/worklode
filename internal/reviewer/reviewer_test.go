@@ -138,9 +138,12 @@ func TestAgentIsConfined(t *testing.T) {
 	t.Setenv("LODE_TOKEN", "secret-lode")
 	t.Setenv("ANTHROPIC_API_KEY", "own-key")
 	bin, dir := fakeAgent(t, `{"summary":"s","findings":[{"file":"x","line":1,"title":"t","detail":"d","failure":"f"}],"needs_person":[]}`, 0.1)
-	tree := t.TempDir()
-	if _, err := Review(t.Context(), Change{Title: "T", Body: "B", Diff: "diff --git a/x b/x\n+line", Tree: tree}, Options{Bin: bin}); err != nil {
+	tree, spent := t.TempDir(), 0.0
+	if _, err := Review(t.Context(), Change{Title: "T", Body: "B", Diff: "diff --git a/x b/x\n+line", Tree: tree}, Options{Bin: bin, Spent: func(usd float64) { spent += usd }}); err != nil {
 		t.Fatal(err)
+	}
+	if spent != 0.5 {
+		t.Errorf("spent $%v, want both agents counted", spent)
 	}
 	for _, stage := range []string{"read", "weigh"} {
 		args := read(t, dir, stage+".args")
@@ -181,8 +184,17 @@ func TestReviewErrors(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho not signed in >&2\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Review(t.Context(), Change{Diff: "x", Tree: t.TempDir()}, Options{Bin: bin}); err == nil || !strings.Contains(err.Error(), "not signed in") {
+	var spent []float64
+	o := Options{Bin: bin, Spent: func(usd float64) { spent = append(spent, usd) }}
+	if _, err := Review(t.Context(), Change{Diff: "x", Tree: t.TempDir()}, o); err == nil || !strings.Contains(err.Error(), "not signed in") {
 		t.Errorf("a failing agent = %v, want its own words", err)
+	}
+	o.Bin = filepath.Join(t.TempDir(), "absent")
+	if _, err := Review(t.Context(), Change{Diff: "x", Tree: t.TempDir()}, o); err == nil {
+		t.Error("a missing agent should be an error")
+	}
+	if !slices.Equal(spent, []float64{unknownCost, 0}) {
+		t.Errorf("spent %v, want a guess for the agent that died and nothing for the one that never ran", spent)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

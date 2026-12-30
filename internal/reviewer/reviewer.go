@@ -91,6 +91,8 @@ type Options struct {
 	// Bin is the Claude Code binary, default "claude" on PATH.
 	Bin     string
 	Timeout time.Duration
+	// Spent is told what each agent cost in dollars, also when it failed.
+	Spent func(usd float64)
 }
 
 const (

@@ -36,7 +36,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-server ./cmd/lode-server && \
     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-migrate ./cmd/lode-migrate && \
-    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-watch ./cmd/lode-watch
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-watch ./cmd/lode-watch && \
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode ./cmd/lode
 
 # ffmpeg extracts the first frame of an uploaded video as its poster image
 # (WL-REQ-230), so an embedded <video> is a picture of the bug rather than a
@@ -50,6 +51,18 @@ FROM mwader/static-ffmpeg:9.1 AS ffmpeg
 FROM gcr.io/distroless/static-debian12:nonroot AS watcher
 COPY --from=build /lode-watch /lode-watch
 ENTRYPOINT ["/lode-watch"]
+
+# The independent reviewer agent (deploy/reviewer). Claude Code needs Node, and
+# lode fetches the changes with git. The version is pinned: an update can change
+# what the reviewer catches, so it gets a pull request.
+FROM node:26-bookworm-slim AS reviewer
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git && \
+    rm -rf /var/lib/apt/lists/* && \
+    npm install -g @anthropic-ai/claude-code@2.1.358
+COPY --from=build /lode /usr/local/bin/lode
+ENV DISABLE_AUTOUPDATER=1
+USER 65532:65532
+ENTRYPOINT ["lode", "review", "serve"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS server
 COPY --from=build /lode-server /lode-server

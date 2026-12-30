@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,7 +95,7 @@ func (h hub) pull(repo string, number int64, text string) model.ReviewPull {
 func newTestServer(t *testing.T, api reviewAPI, h hub, review func(context.Context, reviewer.Change) (*reviewer.Report, error)) (*reviewServer, *strings.Builder) {
 	var log strings.Builder
 	return &reviewServer{api: api, out: &log, cache: t.TempDir(), cloneURL: h.dir + "/{repo}.git", jobs: 1, review: review,
-		failed: map[int64]retry{}, now: time.Now}, &log
+		afford: func() error { return nil }, failed: map[int64]retry{}, now: time.Now}, &log
 }
 
 func blocker(line int, deleted bool) reviewer.Finding {
@@ -208,5 +209,67 @@ func TestReviewServeNeverApprovesOnFailure(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Errorf("calls = %d after the wait, want 2", calls)
+	}
+}
+
+// TestReviewServeStopsAtTheLimit: past the month's limit no review starts, the
+// reason is logged once, and the next month starts from zero.
+func TestReviewServeStopsAtTheLimit(t *testing.T) {
+	t.Parallel()
+	h := hub{t, t.TempDir()}
+	f := &fakeReviews{review: model.Review{ID: 5, Pulls: []model.ReviewPull{h.pull("acme/one", 1, "v1\n")}}}
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "spent.json")
+	open := func() *reviewBudget {
+		return &reviewBudget{path: path, limit: 3, now: func() time.Time { return now }}
+	}
+	b := open()
+	s, log := newTestServer(t, f, h, func(context.Context, reviewer.Change) (*reviewer.Report, error) {
+		b.add(1.5)
+		return &reviewer.Report{Verdict: "approved"}, nil
+	})
+	s.now, s.afford = b.now, b.check
+	for i, want := range []int{1, 2, 2, 2, 3} {
+		if i == 3 {
+			b = open() // a restart
+			s.afford = b.check
+		}
+		if i == 4 {
+			now = now.AddDate(0, 0, 1)
+		}
+		if err := s.pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.rounds) != want {
+			t.Fatalf("pass %d: %d rounds, want %d; log:\n%s", i, len(f.rounds), want, log)
+		}
+	}
+	if n := strings.Count(log.String(), "limit is $3.00"); n != 1 {
+		t.Errorf("the reason was logged %d times, want once:\n%s", n, log)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b.check() == nil {
+		t.Error("an unreadable sum should stop the reviews")
+	}
+}
+
+func TestCapReasons(t *testing.T) {
+	t.Parallel()
+	var many []string
+	for i := range 25 {
+		many = append(many, fmt.Sprintf("reason %d", i))
+	}
+	many[0] = strings.Repeat("é", 200)
+	got := capReasons(many)
+	if len(got) != 20 || got[19] != "6 more reasons" || got[18] != "reason 18" {
+		t.Errorf("%d reasons, last two %q", len(got), got[len(got)-2:])
+	}
+	if want := strings.Repeat("é", 148) + "..."; got[0] != want {
+		t.Errorf("long reason = %d bytes, want %d whole characters", len(got[0]), 148)
+	}
+	if capReasons(nil) != nil {
+		t.Error("no reasons should stay none")
 	}
 }
