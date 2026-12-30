@@ -138,6 +138,7 @@ route fails the type check. The pages are `/projects`, `/tasks`,
 a task's page at `/projects/$projectId/<its kind>/$n` and `/tasks/$taskId` (WL-REQ-1755; `src/lib/task-kinds.ts` lists the kinds), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit` and `/ideas/$ideaId/intake`; anything else
 `/projects/$projectId/tasks`, `/projects/$projectId/reviews`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents) and `/drift` (WL-REQ-1362); anything else
 `/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/projects/$projectId/spec/$n` and `/plan/$n` with a page per version at `/$ver` (WL-REQ-1757), `/docs/$id` and `/docs/versions/$id/$n` for a document with no number, `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents), `/deliveries` (every project's deliverables, `GET /api/v1/deliverables`; no bar destination, `/projects` links it) and `/drift` (WL-REQ-1362); anything else
+`/projects/$projectId/tasks`, `/projects/$projectId/decisions`, `/projects/$projectId/reviews`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents) and `/drift` (WL-REQ-1362); anything else
 renders `NotFound`. `src/routes.json` lists the same paths for the Go
 server (WL-REQ-1305), and `src/router.test.tsx` fails when the tree and
 the file disagree. Add a page to both, and to `spaRoutes` in
@@ -195,6 +196,10 @@ writing markup of your own:
   own box when the window is narrow.
 - `filters.tsx`: `FilterSelect` and `SearchBox`, for a list's filters in the URL.
 - `time.tsx`: `Time`, the one way a page writes a time or an age.
+- `short-body.tsx`: `ShortBody`, for a Markdown field that is nearly always one
+  line, such as a question. Load its blocks for reading.
+- `keep-focus.tsx`: `KeepFocus`, around lists whose rows leave when the viewer
+  acts on them.
 - `two-step-button.tsx`: `TwoStepButton`, for every write that is not a form
   (WL-REQ-1337). It asks in place, shows the server's refusal beside the button,
   and draws a write the viewer may not make disabled with its reason.

@@ -201,41 +201,6 @@ func (s *server) globalPlaceholder(destination, heading, message string) http.Ha
 	}
 }
 
-// projectSections allow-lists the project-local destinations that are not
-// implemented yet, one honest-unavailable message per key naming the owning
-// spec section. Unknown keys 404 (see projectSectionPage).
-// Deliverables is absent: it is a built destination now (see webform.go's
-// deliverablesPage), routed ahead of this wildcard. Crew, Documents, Activity
-// and Reviews are absent because the SPA serves them (WL-REQ-1802, WL-REQ-1805).
-var projectSections = map[string]struct{ Title, Message string }{
-	"decisions": {"Decisions", "Research decisions arrive with specs 025 and 029."},
-}
-
-// projectSectionPage handles GET /projects/{id}/{section}: an honest
-// placeholder for a not-yet-implemented project-local destination. It loads
-// the project cockpit first (so an unknown project 404s) and renders the
-// project header/navigation, naming the missing capability. It has no form, button,
-// count, or fake record — see the global constraints in the plan.
-func (s *server) projectSectionPage(w http.ResponseWriter, r *http.Request) {
-	section := r.PathValue("section")
-	sec, ok := projectSections[section]
-	if !ok {
-		webErr(w, http.StatusNotFound, "not found")
-		return
-	}
-
-	cockpit, err := s.assembleProjectCockpit(r.Context(), r.PathValue("id"))
-	s.observeCockpitProjection("web", err)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-
-	view := placeholderProjectView(cockpit, sec.Title, sec.Message, section)
-	view.Project.HasSpecs = s.hasSpecs(r.Context(), cockpit.Project.ID)
-	s.renderWeb(w, r, http.StatusOK, "project section page", ui.Placeholder(view))
-}
-
 // projectKeys reads the live project-key set that mdrender's autolinker needs
 // to tell a bare task id (WL-129) from an acronym that happens to share its
 // shape (UTF-8, SHA-256) — see internal/mdrender/autolink.go for why the
