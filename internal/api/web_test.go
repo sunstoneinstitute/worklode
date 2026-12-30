@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -171,7 +170,7 @@ func TestGlobalDestinations(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
 
-	for _, path := range []string{"/intake", "/reviews"} {
+	for _, path := range []string{"/intake"} {
 		t.Run(path, func(t *testing.T) {
 			rr := doReq(t, h, "GET", path, "", nil)
 			if rr.Code != http.StatusOK {
@@ -231,87 +230,6 @@ func TestGlobalPlaceholdersAreHonest(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestReviewsPageListsAwaitingApprovals checks the Reviews destination is
-// the real awaiting-approvals queue (WL-REQ-124), not a placeholder: a
-// seeded PR-kind approval shows its title and entity id. The page marks no
-// current destination — Reviews left the global list in WL-REQ-331.
-func TestReviewsPageListsAwaitingApprovals(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	seedAwaitingPRApproval(t, st, "acme/site#7", "Fix the widget")
-
-	rr := doReq(t, h, "GET", "/reviews", "", nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("reviews page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	bodyContains(t, body, "Fix the widget", "acme/site#7")
-	assertNoAriaCurrent(t, body)
-}
-
-// TestReviewsPageRendersNonPRLanes: the queue is one page over every
-// governed kind (WL-REQ-124). A deliverable row names its lane, and a lane
-// with no designated revision is not offered a decide form — the store
-// refuses that decide, and the page does not offer an act that can only 422.
-func TestReviewsPageRendersNonPRLanes(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	seedAwaitingDeliverableLane(t, st, "Methodology", "methodology/science-lead")
-
-	body := doReq(t, h, "GET", "/reviews", "", nil).Body.String()
-	bodyContains(t, body, "Methodology", "methodology/science-lead",
-		"No revision designated for review yet.", ">deliverable<")
-	if strings.Contains(body, `value="approve"`) {
-		t.Error("undesignated row must not offer a decide form")
-	}
-	assertNoAriaCurrent(t, body)
-}
-
-// TestReviewsPageDeliverableWithRevisionDecides: the same row, once a
-// revision is designated, is decidable and addresses the deliverables page
-// of its project (the deliverable declares no URL of its own).
-func TestReviewsPageDeliverableWithRevisionDecides(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	seeded := seedDeliverableApproval(t, st, "Casualty dataset",
-		"methodology/science-lead", "3")
-
-	body := doReq(t, h, "GET", "/reviews", "", nil).Body.String()
-	bodyContains(t, body, `value="approve"`,
-		fmt.Sprintf("/approvals/%d/decide", seeded.ID),
-		`href="/projects/`+seeded.ProjectID+`/deliverables"`, "version 3")
-	if strings.Contains(body, "No revision designated for review yet.") {
-		t.Error("a revision-bound row must keep its decide form")
-	}
-}
-
-// TestReviewsPageDocRowLinksItsPage: a doc-kind row links to the cockpit
-// page for that document, not out to GitHub.
-func TestReviewsPageDocRowLinksItsPage(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	createProject(t, st, "proj")
-	doc := seedDoc(t, st, store.DocInput{
-		Project: "proj", Kind: "spec", Number: 29, Slug: "029-reviews",
-		Body: docSpecBody, CreatedBy: "alice",
-	})
-	seedAwaitingApprovalRow(t, st, "doc", store.DocEntityID(doc.ID), "1", "alice")
-
-	body := doReq(t, h, "GET", "/reviews", "", nil).Body.String()
-	bodyContains(t, body, `href="/projects/proj/spec/29"`,
-		string(doc.Title), ">doc<")
-}
-
-// TestReviewsPageEmptyIsHonest checks an empty queue states that honestly
-// rather than showing a fabricated record.
-func TestReviewsPageEmptyIsHonest(t *testing.T) {
-	t.Parallel()
-	_, h, _ := newTestServer(t)
-
-	body := doReq(t, h, "GET", "/reviews", "", nil).Body.String()
-	bodyContains(t, body, "No approvals are waiting.")
 }
 
 // TestShellReferencesHTMX asserts the shell references the self-hosted,
@@ -450,9 +368,8 @@ func TestEveryPageRendersTheShell(t *testing.T) {
 		hasCurrent bool
 	}{
 		{"/intake", global, true},
-		{"/reviews", global, false},
 		{"/projects/proj/milestones", project, true},
-		{"/projects/proj/reviews", project, true}, {"/projects/proj/decisions", project, true},
+		{"/projects/proj/decisions", project, true},
 		{"/projects/proj/deliverables", project, true},
 		{"/projects/proj/deliverables/new", project, true},
 	}
@@ -495,10 +412,9 @@ func TestProjectSections(t *testing.T) {
 	st, h, _ := newTestServer(t)
 	createProject(t, st, "proj")
 
-	// Deliverables, Crew, Documents and Activity are absent on purpose: they
-	// have their own pages (webform_test.go; the SPA serves the other three).
+	// Deliverables, Crew, Documents, Activity and Reviews are absent on purpose:
+	// they have their own pages (webform_test.go; the SPA serves the other four).
 	sections := map[string]string{
-		"reviews":   "WL-REQ-124",
 		"decisions": "specs 025 and 029",
 	}
 	for section, want := range sections {
@@ -525,7 +441,7 @@ func TestProjectSections(t *testing.T) {
 		t.Fatalf("unknown section status = %d, want 404; body %s", rr.Code, rr.Body.String())
 	}
 
-	rr = doReq(t, h, "GET", "/projects/nosuch/reviews", "", nil)
+	rr = doReq(t, h, "GET", "/projects/nosuch/decisions", "", nil)
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("unknown project section status = %d, want 404; body %s", rr.Code, rr.Body.String())
 	}

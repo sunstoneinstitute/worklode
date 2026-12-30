@@ -95,6 +95,8 @@ var routeGuards = map[string]routeGuard{
 	"GET /ideas/new":                      guarded(permWebRead),
 	"GET /ideas/{ideaId}/edit":            guarded(permWebRead),
 	"GET /ideas/{ideaId}/intake":          guarded(permWebRead),
+	"GET /reviews":                        guarded(permWebRead),
+	"GET /approvals/{approvalId}":         guarded(permWebRead),
 	"GET /projects":                       guarded(permWebRead),
 	"GET /projects/{projectId}/tasks":     guarded(permWebRead),
 	"GET /tasks":                          guarded(permWebRead),
@@ -103,6 +105,7 @@ var routeGuards = map[string]routeGuard{
 	"GET /projects/{projectId}/documents": guarded(permWebRead),
 	"GET /projects/{projectId}":           guarded(permWebRead),
 	"GET /projects/{projectId}/deleted":   guarded(permWebRead),
+	"GET /projects/{projectId}/reviews":   guarded(permWebRead),
 	// The rule body editor; the document and task one is served through
 	// "GET /projects/{proj}/{kind}/{n}/{ver}" (spaViaCanonical).
 	"GET /projects/{projectId}/rule/{n}/edit":      guarded(permWebRead),
@@ -123,8 +126,6 @@ var routeGuards = map[string]routeGuard{
 	"POST /deliverables/{id}/report": guarded(permWebWrite),
 	"POST /preview":                  guarded(permWebWrite),
 	"GET /projects/{id}/{section}":   guarded(permWebRead),
-	"GET /reviews":                   guarded(permWebRead),
-	"GET /approvals/{id}":            guarded(permWebRead),
 	"GET /deliveries":                guarded(permWebRead),
 	"GET /knowledge":                 guarded(permWebRead),
 	"GET /tasks/{id}":                guarded(permWebRead),
@@ -160,9 +161,6 @@ var routeGuards = map[string]routeGuard{
 	// filing a task through a form, and the route is additionally gated by
 	// requireSession — see authz.go.
 	"POST /approvals/{id}/decide": guarded(permApprovalDecide),
-	// The impact note (WL-REQ-124): authoring what an upstream change means for
-	// your own entity, which is not the decision that follows it.
-	"POST /approvals/{id}/note": guarded(permApprovalNote),
 
 	// --- unauthenticated by design ------------------------------------------
 	"GET /assets/": open("stylesheet and fonts; no project data, and a " +

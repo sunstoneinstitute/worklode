@@ -8,7 +8,6 @@ package api
 
 import (
 	"cmp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,60 +18,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
-
-// approvalsView maps the awaiting-approvals queue (WL-REQ-124) into the
-// Reviews page's view type; now is the reference point FmtAge renders each
-// row's age against. ID carries through because each row renders the decide
-// form that posts to /approvals/{id}/decide (WL-REQ-124).
-//
-// Rows split into three groups, in this order, each keeping the store's
-// oldest-first order (WL-1003):
-//
-//  1. Waiting on the viewer: required_actor is actorID, required_role is one
-//     of groups (the Home badge's match, store.ApprovalsAwaiting), or the
-//     viewer authored it under a flow that allows self-review of its kind
-//     (selfReview, from store.SelfReviewableApprovals).
-//  2. Assigned to nobody: neither required_actor nor required_role is set.
-//  3. Assigned to someone else. These stay listed: the store does not limit
-//     a decision to required_actor, and hiding them would hide work again.
-//
-// The revision is formatted here, not in internal/ui, which takes
-// pre-formatted rows. Every kind but a PR shows its revision: an approval is
-// granted against one version and the reviewer needs to see which, where a
-// PR's own page already shows the head its link resolves to.
-//
-// Decidable follows the store's own rule: an approval naming no revision
-// cannot be decided, so the row must not offer the form.
-func approvalsView(rows []store.AwaitingApproval, now time.Time,
-	actorID string, groups []string, selfReview map[int64]bool) ui.ApprovalsView {
-	var mine, nobody, others []store.AwaitingApproval
-	for _, a := range rows {
-		switch {
-		case actorID != "" && a.RequiredActor != nil && *a.RequiredActor == actorID,
-			a.RequiredRole != nil && slices.Contains(groups, *a.RequiredRole),
-			selfReview[a.ID]:
-			mine = append(mine, a)
-		case a.RequiredActor == nil && a.RequiredRole == nil:
-			nobody = append(nobody, a)
-		default:
-			others = append(others, a)
-		}
-	}
-	v := ui.ApprovalsView{Page: ui.PageProps{Title: "worklode: reviews"}}
-	for _, g := range []struct {
-		heading string
-		rows    []store.AwaitingApproval
-	}{
-		{"Waiting on you", mine},
-		{"Assigned to nobody", nobody},
-		{"Assigned to someone else", others},
-	} {
-		if len(g.rows) > 0 {
-			v.Groups = append(v.Groups, ui.ApprovalGroup{Heading: g.heading, Rows: approvalRows(g.rows, now)})
-		}
-	}
-	return v
-}
 
 // approvalRows maps queue rows for whichever page renders them: the Reviews
 // queue, or one document's own review panel.
@@ -101,99 +46,6 @@ func approvalRows(rows []store.AwaitingApproval, now time.Time) []ui.ApprovalRow
 		out = append(out, row)
 	}
 	return out
-}
-
-// approvalDetailView maps one approval plus its context into the detail
-// page's view (WL-REQ-344): the entity it governs (title/url, resolved through
-// EntityTitleURL — the exact join the Reviews queue uses, so the two pages
-// cannot disagree about what an entity is called or where it opens), its
-// full decision history (ListApprovalsForEntityCtx, newest first, this row
-// included), and the governed references its own designation recorded
-// (GovernedRefsForCtx). names resolves a resolving or authorizing actor id
-// to a display name; an id absent from names (or nil on the row) renders as
-// "" — honest empty, never a fabricated name.
-//
-// The compare link is offered only for a 'pr' row with a decided
-// predecessor: the nearest older history row (this row's revision aside)
-// whose state is 'approved' or 'rejected' — the same "decided" test
-// DesignateRevision's own hasDecided check uses.
-// policy is the project's self-review policy (store.SelfReviewPolicy): the
-// flow name@rev the page names beside a self-reviewed decision.
-func approvalDetailView(a *store.Approval, title, url string,
-	history []store.Approval, governed []store.GovernedRef,
-	names map[string]string, policy selfReviewPolicy) ui.ApprovalDetailView {
-	v := ui.ApprovalDetailView{
-		Page:      ui.PageProps{Title: "worklode: " + a.EntityKind + " " + a.EntityID},
-		ID:        a.ID,
-		Kind:      a.EntityKind,
-		EntityID:  a.EntityID,
-		Title:     title,
-		URL:       url,
-		Revision:  a.SubjectRevision,
-		State:     a.State,
-		CreatedAt: a.CreatedAt,
-		DecidedAt: a.ResolvedAt,
-	}
-	if a.ResolvingActor != nil {
-		v.DecidedBy = names[*a.ResolvingActor]
-	}
-	if a.Note != nil {
-		v.Note = string(*a.Note)
-	}
-	v.ImpactOpen = a.ReviewKind == "impact" &&
-		(a.State == "awaiting" || a.State == "changes_requested")
-	if a.ExceptionAuthorizedBy != nil {
-		v.ExceptionAuthorizedBy = names[*a.ExceptionAuthorizedBy]
-		if policy.flowName != "" {
-			v.ExceptionFlow = policy.flowName + "@" + policy.flowRev
-		}
-	}
-
-	v.History = make([]ui.ApprovalHistoryRow, 0, len(history))
-	var predecessor *store.Approval
-	seenCurrent := false
-	for i := range history {
-		h := &history[i]
-		row := ui.ApprovalHistoryRow{
-			ID: h.ID, Revision: h.SubjectRevision, State: h.State,
-			DecidedAt: h.ResolvedAt, Current: h.ID == a.ID,
-		}
-		if h.ResolvingActor != nil {
-			row.DecidedBy = names[*h.ResolvingActor]
-		}
-		v.History = append(v.History, row)
-
-		if h.ID == a.ID {
-			seenCurrent = true
-			continue
-		}
-		if seenCurrent && predecessor == nil && (h.State == "approved" || h.State == "rejected") {
-			predecessor = h
-		}
-	}
-	if a.EntityKind == "pr" && predecessor != nil {
-		v.CompareURL = prCompareURL(url, predecessor.SubjectRevision, a.SubjectRevision)
-	}
-
-	v.Governed = make([]ui.GovernedRefRow, 0, len(governed))
-	for _, g := range governed {
-		v.Governed = append(v.Governed, ui.GovernedRefRow{Kind: g.Kind, ID: g.ID, Revision: g.Revision})
-	}
-	return v
-}
-
-// prCompareURL builds the GitHub diff-from-previous jump-out link for a
-// 'pr'-kind approval with a decided predecessor (WL-REQ-124, WL-REQ-344): the
-// compare view between the two head SHAs, derived from the stored PR URL
-// (".../pull/<n>" -> ".../compare/<prev>...<current>"). "" when either
-// revision is empty or prURL does not look like a GitHub PR URL — an honest
-// empty rather than a broken link.
-func prCompareURL(prURL, prev, current string) string {
-	i := strings.Index(prURL, "/pull/")
-	if i < 0 || prev == "" || current == "" {
-		return ""
-	}
-	return prURL[:i] + "/compare/" + prev + "..." + current
 }
 
 // placeholderGlobalView builds the honest placeholder for a global

@@ -194,94 +194,6 @@ func (s *server) webStoreErr(w http.ResponseWriter, err error) {
 	webErr(w, http.StatusInternalServerError, "internal error")
 }
 
-// reviewsPage handles GET /reviews: the awaiting-approvals queue
-// (WL-REQ-344), the signed-in actor's rows first (see approvalsView). Every row
-// renders a decide form posting to the act route (WL-REQ-124).
-func (s *server) reviewsPage(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.st.ListAwaitingApprovals(r.Context())
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	sub := subjectFrom(r)
-	selfReview, err := s.st.SelfReviewableApprovals(r.Context(), sub.ActorID)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	s.renderWeb(w, r, http.StatusOK, "reviews page", ui.Approvals(
-		approvalsView(rows, s.st.Now(), sub.ActorID, sub.Groups, selfReview)))
-}
-
-// approvalPage handles GET /approvals/{id} (WL-REQ-344): one approval with
-// everything an actor needs to trust or revisit it — the entity it governs,
-// its full decision history, and the review-graph references its own
-// designation recorded, plus which flow the project is stamped with. 404 on an id
-// nothing names.
-func (s *server) approvalPage(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		webErr(w, http.StatusNotFound, "not found")
-		return
-	}
-	a, err := s.st.GetApproval(r.Context(), id)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	title, url, err := s.st.EntityTitleURL(r.Context(), a.ID)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	history, err := s.st.ListApprovalsForEntityCtx(r.Context(), a.EntityKind, a.EntityID)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	governed, err := s.st.GovernedRefsForCtx(r.Context(), a.EntityKind, a.EntityID, a.SubjectRevision)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-
-	ids := make([]string, 0, len(history)+2)
-	if a.ResolvingActor != nil {
-		ids = append(ids, *a.ResolvingActor)
-	}
-	if a.ExceptionAuthorizedBy != nil {
-		ids = append(ids, *a.ExceptionAuthorizedBy)
-	}
-	for _, h := range history {
-		if h.ResolvingActor != nil {
-			ids = append(ids, *h.ResolvingActor)
-		}
-	}
-	names, err := s.st.ActorDisplayNames(r.Context(), ids)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	var policy selfReviewPolicy
-	policy.flowName, policy.flowRev, _, err =
-		s.st.SelfReviewPolicy(r.Context(), a.EntityKind, a.EntityID)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-
-	s.renderWeb(w, r, http.StatusOK, "approval detail page",
-		ui.ApprovalDetail(approvalDetailView(a, title, url, history, governed, names, policy)))
-}
-
-// selfReviewPolicy carries store.SelfReviewPolicy's flow stamp from the
-// handler to approvalDetailView. Transport-internal: nothing here crosses the
-// HTTP boundary (WL-RULE-1349).
-type selfReviewPolicy struct {
-	flowName string
-	flowRev  string
-}
-
 // globalPlaceholder returns a handler for a global destination with no
 // implemented capability yet (Intake, Deliveries). The rendered page is
 // honest: heading and owning-spec message only, no form, button, count, or
@@ -297,10 +209,9 @@ func (s *server) globalPlaceholder(destination, heading, message string) http.Ha
 // implemented yet, one honest-unavailable message per key naming the owning
 // spec section. Unknown keys 404 (see projectSectionPage).
 // Deliverables is absent: it is a built destination now (see webform.go's
-// deliverablesPage), routed ahead of this wildcard. Crew, Documents and
-// Activity are absent because the SPA serves them (WL-REQ-1802, WL-REQ-1805).
+// deliverablesPage), routed ahead of this wildcard. Crew, Documents, Activity
+// and Reviews are absent because the SPA serves them (WL-REQ-1802, WL-REQ-1805).
 var projectSections = map[string]struct{ Title, Message string }{
-	"reviews":   {"Reviews", "Governed approval reviews arrive with WL-REQ-124."},
 	"decisions": {"Decisions", "Research decisions arrive with specs 025 and 029."},
 }
 

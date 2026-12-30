@@ -593,9 +593,9 @@ func assertWebPages(t *testing.T, baseURL, taskID string) {
 		}
 	}
 
-	code, body := getPage(t, baseURL+"/reviews")
+	code, body := getPage(t, baseURL+"/intake")
 	if code != http.StatusOK {
-		t.Fatalf("GET /reviews: status = %d, want 200", code)
+		t.Fatalf("GET /intake: status = %d, want 200", code)
 	}
 	for _, want := range []string{
 		`<main id="main-content"`, `href="/assets/app.css?v=`, // shared shell

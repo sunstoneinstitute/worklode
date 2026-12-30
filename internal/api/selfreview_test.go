@@ -2,15 +2,13 @@ package api_test
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"net/http"
-	"strings"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // TestSoloOwnerDecidesOwnSpec is WL-944: the owner of a solo project wrote a
@@ -39,7 +37,11 @@ func TestSoloOwnerDecidesOwnSpec(t *testing.T) {
 		"preferred_username": "dana", "name": "Dana", "groups": []string{"user"},
 	})
 
-	if rr := decideForm(t, h, session, id, "approve", nil); rr.Code != http.StatusForbidden {
+	decide := func() *httptest.ResponseRecorder {
+		return sessionAPI(t, h, session, "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", id),
+			model.DecideApprovalInput{Verdict: "approve"})
+	}
+	if rr := decide(); rr.Code != http.StatusForbidden {
 		t.Fatalf("self-decide without a flow = %d, want 403; body %s", rr.Code, rr.Body.String())
 	}
 	assertUntouched(t, st, id)
@@ -48,8 +50,8 @@ func TestSoloOwnerDecidesOwnSpec(t *testing.T) {
 		model.ApplyApprovalFlowInput{Name: "solo"}); rr.Code != http.StatusOK {
 		t.Fatalf("apply solo flow = %d, body %s", rr.Code, rr.Body.String())
 	}
-	if rr := decideForm(t, h, session, id, "approve", nil); rr.Code != http.StatusSeeOther {
-		t.Fatalf("self-decide under solo = %d, want 303; body %s", rr.Code, rr.Body.String())
+	if rr := decide(); rr.Code != http.StatusOK {
+		t.Fatalf("self-decide under solo = %d, want 200; body %s", rr.Code, rr.Body.String())
 	}
 	a, err := st.GetApproval(ctx, id)
 	if err != nil {
@@ -62,43 +64,7 @@ func TestSoloOwnerDecidesOwnSpec(t *testing.T) {
 		t.Errorf("exception_authorized_by = %v, want dana", a.ExceptionAuthorizedBy)
 	}
 
-	body := withSession(t, h, "GET", fmt.Sprintf("/approvals/%d", id), session, "").Body.String()
-	for _, want := range []string{"Self-review permitted by flow", "solo@1", "Self-reviewed by:"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("detail page missing %q", want)
-		}
-	}
-}
-
-// TestApprovalDetailRendersSelfReviewFacts: WL-REQ-344 asks for both facts beside
-// a self-reviewed decision — which flow permitted it, and who reviewed.
-func TestApprovalDetailRendersSelfReviewFacts(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	seeded := seedPRApproval(t, st, prApprovalSeed{
-		EntityID: "acme/site#73", Title: "the change", Author: "ada",
-	})
-	seedActor(t, st, "ada", "human", "Ada Lovelace", false)
-
-	seedEvent(t, st, "self-review-facts", func(tx *sql.Tx, _ int64) error {
-		if err := store.SetProjectApprovalFlow(tx, seeded.ProjectID,
-			model.ApprovalFlowSnapshot{
-				Flow: model.ApprovalFlow{Name: "sunstone-story", Rev: "3"},
-			}); err != nil {
-			return err
-		}
-		_, err := tx.Exec(
-			`UPDATE approvals SET exception_authorized_by = 'ada' WHERE id = $1`, seeded.ID)
-		return err
-	})
-
-	body := getOK(t, h, fmt.Sprintf("/approvals/%d", seeded.ID))
-	for _, want := range []string{
-		"Self-review permitted by flow", "sunstone-story@3",
-		"Self-reviewed by:", "Ada Lovelace",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("detail page missing %q", want)
-		}
+	if d := approvalPage(t, h, session, id); d.FlowName != "solo" || d.FlowRev != "1" || d.ExceptionAuthorizedByName != "Dana" {
+		t.Errorf("page = flow %s@%s, self-reviewed by %q; want solo@1 and Dana", d.FlowName, d.FlowRev, d.ExceptionAuthorizedByName)
 	}
 }

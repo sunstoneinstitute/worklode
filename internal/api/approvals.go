@@ -319,10 +319,11 @@ func noteAct(sub Subject, a *model.Approval) model.ApprovalAct {
 }
 
 // approvalCompareURL is GitHub's compare view from the last decided revision
-// of a pull request to d's own. "" for any other kind, when nothing older was
-// decided, and when the PR's address or either revision is unknown.
+// of a pull request to d's own. "" for any other kind, for an impact review
+// (its pull request did not change), when nothing older was decided, and when
+// the PR's address or either revision is unknown.
 func approvalCompareURL(d *model.ApprovalDetail) string {
-	if d.EntityKind != "pr" {
+	if d.EntityKind != "pr" || d.ReviewKind == "impact" {
 		return ""
 	}
 	older := false
@@ -336,6 +337,18 @@ func approvalCompareURL(d *model.ApprovalDetail) string {
 		}
 	}
 	return ""
+}
+
+// prCompareURL builds GitHub's compare view between two head commits of one
+// pull request, from its stored address (".../pull/<n>" ->
+// ".../compare/<prev>...<current>"). "" when either revision is empty or
+// prURL does not look like a GitHub pull request's.
+func prCompareURL(prURL, prev, current string) string {
+	i := strings.Index(prURL, "/pull/")
+	if i < 0 || prev == "" || current == "" {
+		return ""
+	}
+	return prURL[:i] + "/compare/" + prev + "..." + current
 }
 
 // noteApprovalAPI handles POST /api/v1/approvals/{id}/note: the dependent
@@ -387,7 +400,7 @@ const errGroupsStale = "your group membership was last synced more than 24 hours
 	"log in again (lode login, or reconnect the MCP connector) to decide this approval"
 
 // decideApprovalAPI handles POST /api/v1/approvals/{id}/decide (WL-REQ-1608):
-// the same store.DecideApproval the cockpit form calls, with the subject's
+// store.DecideApproval with the subject's
 // actor as the decider. A task-scoped token never reaches it (routeGuards).
 // A token subject deciding a role-gated row must have had its groups synced
 // within groupsFreshFor; a session subject is fresh by construction.
@@ -414,6 +427,11 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sub := subjectFrom(r)
+	if sub.ActorID == "" {
+		s.observeApprovalDecision(verdict, "invalid")
+		writeErr(w, http.StatusForbidden, errSignInToAct)
+		return
+	}
 	if sub.Via == authToken {
 		stale, err := s.groupsStaleFor(ctx, id, sub.ActorID)
 		if err != nil {
