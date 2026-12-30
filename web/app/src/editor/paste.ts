@@ -6,6 +6,7 @@ import type { EditorView } from "prosemirror-view"
 import { toast } from "sonner"
 import { clearSelected, crossesCells } from "./cells"
 import { codeLanguage, flatten, htmlToBlocks, type Reading } from "./html-blocks"
+import { lineBelowBlock } from "./typing"
 
 // Pastes and drops. All text on the clipboard ends up in the body, in order
 // and in blocks that Markdown can store. BlockNote's own reading of a paste
@@ -40,6 +41,7 @@ export function insert(editor: AnyEditor, data: DataTransfer) {
   const text = cleaned(data.getData("text/plain"))
   const html = data.getData("text/html")
   const own = data.getData("blocknote/html")
+  lineBelowBlock(editor.prosemirrorView!)
   if (crossesCells(editor.prosemirrorState)) editor.prosemirrorView!.dispatch(clearSelected(editor.prosemirrorState))
   const state = editor.prosemirrorState
   const { $from, $to } = state.selection
