@@ -459,8 +459,10 @@ func CheckThreadResolver(tx *sql.Tx, threadID int64, by Reviewer) error {
 	if c.Mode != review.GateEnforce {
 		return nil
 	}
-	if c.Task == "" && len(c.Open) > 0 {
-		c.Task = c.Open[0].Task // it got one after the review opened
+	if c.Task == "" { // the pull request can have got one since, and be closed
+		if c.Task, err = PRTaskID(tx, r.PRRepo, r.PRNumber); err != nil {
+			return err
+		}
 	}
 	if by.Person {
 		b, err := changeBars(ctx, tx, c, by.Actor)

@@ -271,6 +271,9 @@ func TestGateRejectionFollowsPull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.db.Exec(`UPDATE review_rounds SET submitted_at = submitted_at - interval '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
 	putPR(t, s, "", other, closed)
 	wantWork(t, s, "it closed", "close")
 
@@ -324,6 +327,91 @@ func TestGateTaskReviewReopened(t *testing.T) {
 	wantWork(t, s, "more work on the task", "open")
 	if list := openReviews(t, s); len(list) != 1 || list[0].ID == id || list[0].Gate.State != "missing" {
 		t.Errorf("more work on the task: %+v, want a new review", list)
+	}
+}
+
+// TestGateRequestWithoutVerdict: a change request a person wrote without a verdict
+// holds the pull request it is about after the task was abandoned and taken up
+// again, in the review it was in or in a new one, and no later pull request.
+func TestGateRequestWithoutVerdict(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	id, task, h := gateReview(t, s)
+	opened := func(at time.Time) func(*PullRequest) { return func(pr *PullRequest) { pr.OpenedAt = at } }
+	if _, err := s.db.Exec(`UPDATE github_pull_requests SET opened_at = $1`, taskTestNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openThread(t, s, id, changeRequest("a"), "b"); err != nil { // the short name of o/a
+		t.Fatal(err)
+	}
+	state := func(to string) {
+		t.Helper()
+		if _, err := s.db.Exec(`UPDATE tasks SET state = $2 WHERE id = $1`, task, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	abandon := func() {
+		t.Helper()
+		putPR(t, s, task, h, closed)
+		state("abandoned")
+		wantWork(t, s, "abandoned", "close")
+		state("in_progress")
+	}
+
+	abandon()
+	putPR(t, s, task, prHead(gateRepo, 2, headB), opened(taskTestNow.Add(time.Hour)))
+	wantWork(t, s, "another pull request of the task", "open")
+	if list := openReviews(t, s); len(list) != 1 || list[0].ID == id || list[0].Gate.State != "missing" {
+		t.Fatalf("another pull request of the task: %+v, want a new review that waits", list)
+	}
+	putPR(t, s, task, prHead(gateRepo, 2, headB), closed)
+	abandon()
+
+	putPR(t, s, task, h)
+	wantWork(t, s, "open again", "open")
+	if list := openReviews(t, s); len(list) != 1 || list[0].ID != id || list[0].Gate.State != "rejected" {
+		t.Fatalf("open again: %+v, want review %d rejected", list, id)
+	}
+
+	// The author is faster than Worklode and opens a review of their own.
+	abandon()
+	putPR(t, s, task, h)
+	r, err := openChangeReview(t, s, model.OpenReviewInput{Task: task, BaseRef: headA, Reason: "again"}, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := castRound(t, s, r.ID, verdict("approved", h), theBot()); err != nil {
+		t.Fatal(err)
+	}
+	wantGate(t, s, r.ID, "in a review of the author's", "rejected", fmt.Sprintf("1 change request is open, see review %d", id))
+}
+
+// TestThreadResolverOnClosedPull: a person who holds the task's lease does not
+// settle a change request on their pull request while that is closed, also when the
+// review began before Worklode knew the task.
+func TestThreadResolverOnClosedPull(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	_, task, _ := gateReview(t, s)
+	other := prHead(gateRepo2, 5, headC)
+	putPR(t, s, "", other)
+	wantWork(t, s, "a pull request with no task", "open")
+	i := slices.IndexFunc(openReviews(t, s), func(r model.Review) bool { return r.PRRepo == gateRepo2 })
+	th, err := openThread(t, s, openReviews(t, s)[i].ID, changeRequest(gateRepo2), "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putPR(t, s, task, other)
+	if _, err := s.db.Exec(`UPDATE leases SET actor_id = 'a' WHERE task_id = $1`, task); err != nil {
+		t.Fatal(err)
+	}
+	if err := mayResolve(t, s, th.ID, person("a")); !errors.Is(err, ErrForbidden) {
+		t.Errorf("while it is open: err = %v, want ErrForbidden", err)
+	}
+	putPR(t, s, task, other, closed)
+	if err := mayResolve(t, s, th.ID, person("a")); !errors.Is(err, ErrForbidden) {
+		t.Errorf("while it is closed: err = %v, want ErrForbidden", err)
+	}
+	if err := mayResolve(t, s, th.ID, person("b")); err != nil {
+		t.Errorf("who asked: %v", err)
 	}
 }
 

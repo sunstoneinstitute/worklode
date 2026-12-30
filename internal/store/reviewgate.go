@@ -238,6 +238,12 @@ func roundHeads(alias string) string {
 	                  WHERE h.review_id = ` + alias + `.review_id AND h.round = ` + alias + `.round), '[]')`
 }
 
+// threadOnTaskPull matches thread t of review r with the pull requests pr of the
+// review's task it can be about: those in its repository that were there when it was
+// written. An anchor names the repository with or without the owner.
+const threadOnTaskPull = `pr.task_id = r.task_id AND t.repo IN (pr.repo, split_part(pr.repo, '/', 2))
+	AND coalesce(pr.opened_at, '-infinity') <= t.created_at`
+
 // loadVerdicts fills in the verdicts and the open change requests of each
 // change's review. A pull request can have a review of its own from before
 // Worklode knew its task; what that asks for still holds the change. What a person
@@ -302,16 +308,19 @@ func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) er
 	}); err != nil {
 		return err
 	}
-	// An anchor names its repository with or without the owner.
 	rows, err = db.QueryContext(ctx,
 		`SELECT t.review_id,
 		        CASE WHEN r.state <> 'closed' OR a.kind = 'human' THEN coalesce(r.pr_repo || '#' || r.pr_number, '') ELSE '' END,
 		        CASE WHEN a.kind = 'human' THEN ARRAY(
-		          SELECT DISTINCT h.repo || '#' || h.pr_number FROM review_round_heads h
-		           WHERE h.review_id = r.id AND t.repo IN (h.repo, split_part(h.repo, '/', 2))) ELSE '{}' END::text
+		          SELECT h.repo || '#' || h.pr_number FROM review_round_heads h
+		           WHERE h.review_id = r.id AND t.repo IN (h.repo, split_part(h.repo, '/', 2))
+		          UNION
+		          SELECT pr.repo || '#' || pr.number FROM github_pull_requests pr WHERE `+threadOnTaskPull+`) ELSE '{}' END::text
 		   FROM review_threads t JOIN reviews r ON r.id = t.review_id AND r.subject = 'change' JOIN actors a ON a.id = t.author_id
 		  WHERE t.status = 'open' AND t.intent = 'change_request'
-		    AND (r.id = ANY($1) OR r.pr_repo || '#' || r.pr_number = ANY($2) OR EXISTS (
+		    AND (r.id = ANY($1) OR r.pr_repo || '#' || r.pr_number = ANY($2)
+		         OR r.task_id IN (SELECT pr.task_id FROM github_pull_requests pr WHERE pr.repo || '#' || pr.number = ANY($2))
+		         OR EXISTS (
 		          SELECT 1 FROM review_round_heads h WHERE h.review_id = r.id AND h.repo || '#' || h.pr_number = ANY($2)))
 		  ORDER BY t.review_id, t.id`, ids, keys)
 	if err != nil {
@@ -657,7 +666,7 @@ func OpenGateReview(tx *sql.Tx, now time.Time, c *GateChange, eventID int64) err
 	ts := now.UTC().Truncate(time.Second)
 	var id int64
 	// A task goes on to other changes. Its last review was of this one when it has
-	// a verdict on a pull request that is open.
+	// a verdict on a pull request that is open, or asks for changes to one.
 	err := tx.QueryRow(
 		`UPDATE reviews SET state = 'open', closed_at = NULL WHERE id = (
 		   SELECT r.id FROM reviews r
@@ -665,7 +674,10 @@ func OpenGateReview(tx *sql.Tx, now time.Time, c *GateChange, eventID int64) err
 		      AND ((r.pr_repo = $2 AND r.pr_number = $3) OR (r.task_id = $1 AND EXISTS (
 		             SELECT 1 FROM review_round_heads h
 		               JOIN github_pull_requests pr ON pr.repo = h.repo AND pr.number = h.pr_number
-		              WHERE h.review_id = r.id AND pr.task_id = $1 AND pr.state = 'open')))
+		              WHERE h.review_id = r.id AND pr.task_id = $1 AND pr.state = 'open'
+		             UNION ALL
+		             SELECT 1 FROM review_threads t JOIN github_pull_requests pr ON `+threadOnTaskPull+`
+		              WHERE t.review_id = r.id AND t.status = 'open' AND t.intent = 'change_request' AND pr.state = 'open')))
 		    ORDER BY r.id DESC LIMIT 1)
 		 RETURNING id`, nullText(c.Task), nullText(c.PR.Repo), nullID(c.PR.Number)).Scan(&id)
 	switch {
