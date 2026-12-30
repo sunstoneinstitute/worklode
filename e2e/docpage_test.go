@@ -2,7 +2,7 @@
 
 // docpage_test.go drives a document's page over public surfaces only: its
 // address is the SPA shell with real redirects and 404s in front, and the
-// session reads and accepts over /api/v1 as the page does
+// session reads, accepts and publishes over /api/v1 as the page does
 // (WL-REQ-1757).
 package e2e
 
@@ -110,7 +110,7 @@ func TestWebAppDocumentPage(t *testing.T) {
 		t.Errorf("/docs/WEB-SPEC-1 leads to %q, want %q", loc, page.Path)
 	}
 
-	// Its owner accepts the plan, and a draft task added to it can be published.
+	// Its owner accepts the plan, then publishes a draft task added to it.
 	read("plan")
 	if page.Accept == nil || !page.Accept.Allowed || page.Publish != nil {
 		t.Fatalf("draft plan: accept %+v, publish %+v; want its owner to accept first", page.Accept, page.Publish)
@@ -126,5 +126,14 @@ func TestWebAppDocumentPage(t *testing.T) {
 	}
 	if task := page.Text.Sections[1].Task; task == "" || task == draft.ID {
 		t.Errorf("the plan's own task shows as %q, want the one accepting minted", task)
+	}
+	call(http.MethodPost, "/api/v1/projects/web/tasks/publish", `{"plan":`+plan+`}`, http.StatusOK, nil)
+	read("plan")
+	if page.Publish != nil {
+		t.Errorf("published plan still offers %+v", page.Publish)
+	}
+	call(http.MethodGet, "/api/v1/tasks/"+draft.ID, "", http.StatusOK, &draft)
+	if draft.State != "ready" {
+		t.Errorf("task %s is %s after publishing, want ready", draft.ID, draft.State)
 	}
 }

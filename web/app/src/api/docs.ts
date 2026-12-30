@@ -88,3 +88,11 @@ export function useAcceptCandidate(id: number) {
     if (error) throw failure(error, response)
   })
 }
+
+/** Publishes every draft task of a plan, as `lode task publish` does */
+export function usePublishTasks(project: string, plan: number) {
+  return useDocWrite<void>(async () => {
+    const { error, response } = await api.POST("/api/v1/projects/{id}/tasks/publish", { params: { path: { id: project } }, body: { plan } })
+    if (error) throw failure(error, response)
+  })
+}

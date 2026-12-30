@@ -1,41 +1,26 @@
-// webform.go holds what the cockpit's remaining server-rendered writes share:
-// the same-origin guard, the form reader, the page renderer, the approval
-// acts, and the gate for page-script and web-app writes.
-//
-// A form write goes through the same store code the JSON API uses, under the
-// event source "web", and answers with a redirect so a reload never writes
-// twice. It accepts only same-origin submissions (see sameOriginForm). The
-// session cookie is already SameSite=Lax; the header check is the second lock,
-// and the one that still holds in a deployment with no login provider, where
-// there is no cookie to withhold.
-//
-// The decide route carries requireSession on top of its permission, because
-// WL-REQ-124 makes deciding an approval a web-session act rather than
-// something a long-lived bearer token can do.
+// webform.go holds the page renderer, the same-origin guard a form
+// submission goes through (sameOriginForm), and the gate for the web app's
+// writes (sessionWriteAllowed).
 package api
 
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/a-h/templ"
 
-	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
-// maxWebForm caps a web form submission at 256 KiB — generous for a task body
-// typed by a person, small enough that an unauthenticated open deployment
-// cannot be made to buffer megabytes per request.
+// maxWebForm caps a web form submission at 256 KiB, small enough that an
+// unauthenticated open deployment cannot be made to buffer megabytes per
+// request.
 const maxWebForm = 256 << 10
 
 // sameOriginForm reports whether a state-changing form submission came from
@@ -91,18 +76,6 @@ func (s *server) projectHeader(ctx context.Context, id string) (ui.CockpitProjec
 	}, nil
 }
 
-// parseWebForm caps and parses a form body. A body over the cap or a
-// malformed encoding is a 400 — there is no form to re-render values into
-// when the values could not be read.
-func parseWebForm(w http.ResponseWriter, r *http.Request) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxWebForm)
-	if err := r.ParseForm(); err != nil {
-		webErr(w, http.StatusBadRequest, "could not read the submitted form")
-		return false
-	}
-	return true
-}
-
 // renderWeb writes one rendered page with the given status. Form pages use it
 // for the 422 re-render; the plain GET pages go through it too, so the
 // content type and the Content-Security-Policy are set in one place — every
@@ -138,113 +111,19 @@ func (s *server) renderWeb(w http.ResponseWriter, r *http.Request, status int, p
 
 // --- approvals (WL-REQ-124) ----------------------------------------------
 
-// decideApproval handles POST /approvals/{id}/decide, the cockpit's one
-// decision act. It is registered behind requireSession, so the subject here
-// was authenticated by a live session cookie. Token subjects decide through
-// decideApprovalAPI (WL-REQ-1608).
-//
-// The decision itself belongs to the store: DecideApproval checks the row is
-// open, that the decider holds the group required_role names, and that they
-// did not author the change under review. This handler reads the form, maps
-// the outcome, and 303s back to the queue so a reload never decides twice.
-func (s *server) decideApproval(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	if !s.sameOriginForm(r) {
-		s.observeApprovalDecision(decisionInvalid, decisionInvalid)
-		webErr(w, http.StatusForbidden, "cross-origin form submissions are not accepted")
-		return
-	}
-	if !parseWebForm(w, r) {
-		s.observeApprovalDecision(decisionInvalid, decisionInvalid)
-		return
-	}
-	decision := r.PostFormValue("decision")
-	if _, ok := store.DecisionState(decision); !ok {
-		s.observeApprovalDecision(decisionInvalid, decisionInvalid)
-		webErr(w, http.StatusUnprocessableEntity,
-			"choose a decision of approve, request changes, or reject")
-		return
-	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		s.observeApprovalDecision(decision, "not_found")
-		webErr(w, http.StatusNotFound, "not found")
-		return
-	}
-
-	sub := subjectFrom(r)
-	err = s.recordEvent(ctx, "web", "approval.decided", map[string]any{
-		"approval_id": id, "decision": decision, "actor": sub.ActorID, "note": r.PostFormValue("note"),
-	}, func(tx *sql.Tx, _ int64) error {
-		_, err := store.DecideApproval(tx, store.DecideInput{
-			ApprovalID:   id,
-			Decision:     decision,
-			ActorID:      sub.ActorID,
-			Groups:       sub.Groups,
-			HumanSession: sub.humanSession(),
-			Note:         r.PostFormValue("note"),
-			Now:          s.st.Now(),
-		})
-		return err
-	})
-	s.observeApprovalDecision(decision, approvalDecisionOutcome(err))
-	if err != nil {
-		s.approvalActErr(w, err)
-		return
-	}
-	http.Redirect(w, r, decideReturn(r.PostFormValue("return")), http.StatusSeeOther)
-}
-
-// decideReturn is where a decided approval lands: the queue, or the page the
-// form came from when it named one. The form field is attacker-controlled, so
-// only a same-site absolute path is honoured — anything carrying a scheme, a
-// host, or a second leading slash is an open redirect and falls back to the
-// queue.
-func decideReturn(want string) string {
-	if want == "" || !strings.HasPrefix(want, "/") || strings.HasPrefix(want, "//") {
-		return "/reviews"
-	}
-	u, err := url.Parse(want)
-	if err != nil || u.Scheme != "" || u.Host != "" {
-		return "/reviews"
-	}
-	return want
-}
-
-// approvalActErr turns a refused act on an approval — a decision or an impact
-// note — into the page the person sees. Each refusal names the rule that
-// refused, since every one of them is something they can act on: wait for
-// someone else, ask for the role, look at what the row already says, or
-// designate a revision to review.
-func (s *server) approvalActErr(w http.ResponseWriter, err error) {
-	if status, msg := approvalRefusal(err); status != 0 {
-		webErr(w, status, msg)
-		return
-	}
-	if errors.Is(err, store.ErrInvalidInput) {
-		webErr(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	s.webStoreErr(w, err)
-}
-
 // --- page-script writes (WL-REQ-1338) -----------------------------------
 
 // maxJSONPost caps a page-script write body at 64 KiB. These bodies name
 // documents and plans; nothing legitimate approaches the cap.
 const maxJSONPost = 64 << 10
 
-// pageHeaderName and pageHeaderValue are the custom header the cockpit's page
-// script sends on every write. An HTML form cannot set it, and a cross-origin script that tries
-// triggers a preflight this server never answers, so it is a lock
-// independent of the session cookie and of the origin check.
-//
-// sessionPageHeaderValue is the same header's value for a non-bearer /api/v1
-// write (WL-REQ-1770), kept distinct from the cockpit's value so retiring
-// one does not silently accept the other.
+// pageHeaderName and sessionPageHeaderValue are the custom header the web app
+// sends on every write (WL-REQ-1770). An HTML form cannot set it, and a
+// cross-origin script that tries triggers a preflight this server never
+// answers, so it is a lock independent of the session cookie and of the origin
+// check.
 const (
 	pageHeaderName         = "X-Requested-With"
-	pageHeaderValue        = "lode-cockpit"
 	sessionPageHeaderValue = "lode-web"
 )
 
@@ -263,10 +142,6 @@ func (s *server) sameOriginFetch(r *http.Request) bool {
 // state-changing /api/v1 request (WL-REQ-1770): same origin, the page
 // header, and — when the request carries a body — a JSON content type. It
 // writes the refusal itself and returns false; the caller then returns.
-//
-// beginJSONPost will call this too once the cockpit's own page header is
-// retired; until then it keeps its own checks and its "lode-cockpit" value
-// unchanged.
 func (s *server) sessionWriteAllowed(w http.ResponseWriter, r *http.Request) bool {
 	if !s.sameOriginFetch(r) {
 		s.observeAPISessionRequest("refused_origin")
@@ -287,55 +162,6 @@ func (s *server) sessionWriteAllowed(w http.ResponseWriter, r *http.Request) boo
 		}
 	}
 	return true
-}
-
-// beginJSONPost is the write gate for page-script requests (WL-REQ-1338): POST,
-// strictly same-origin, the page's custom header, a JSON body, and the
-// session's actor. It answers the refusal itself and returns ok false; the
-// caller then returns. body is decoded into dst, which may be nil for a
-// route that takes no fields.
-//
-// Every reply it writes, refusals included, carries the page's
-// Content-Security-Policy and is JSON, never HTML (WL-REQ-1338 rule 4), so a
-// navigation can never render one as a page. route is the metric label, not
-// a path.
-func (s *server) beginJSONPost(w http.ResponseWriter, r *http.Request, route string, dst any) (Subject, ui.CockpitProject, bool) {
-	s.setWebHeaders(w)
-	refuse := func(code int, msg string) (Subject, ui.CockpitProject, bool) {
-		s.observeProgressWrite(route, "refused")
-		writeErr(w, code, msg)
-		return Subject{}, ui.CockpitProject{}, false
-	}
-
-	// Rule 1: no write on GET. SameSite=Lax still sends the cookie on a
-	// top-level GET, so a mutating GET would be forgeable by a plain link.
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		return refuse(http.StatusMethodNotAllowed, "this route accepts POST only")
-	}
-	if !s.sameOriginFetch(r) {
-		return refuse(http.StatusForbidden, "cross-site request refused")
-	}
-	if r.Header.Get(pageHeaderName) != pageHeaderValue {
-		return refuse(http.StatusForbidden, "missing page header")
-	}
-	// application/json is a non-simple content type, which forces the same
-	// preflight for a cross-origin caller.
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		return refuse(http.StatusUnsupportedMediaType, "the body must be application/json")
-	}
-
-	if msg := readActBody(w, r, dst); msg != "" {
-		return refuse(http.StatusUnprocessableEntity, msg)
-	}
-
-	project, err := s.projectHeader(r.Context(), r.PathValue("id"))
-	if err != nil {
-		s.observeProgressWrite(route, "refused")
-		s.mapStoreErr(w, err)
-		return Subject{}, ui.CockpitProject{}, false
-	}
-	return subjectFrom(r), project, true
 }
 
 // readActBody reads the JSON object an act posts into dst, which may be nil
