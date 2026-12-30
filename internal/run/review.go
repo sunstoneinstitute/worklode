@@ -17,12 +17,19 @@ type Policy struct {
 	// Tests are the files that check the rest. A change may add to them, and
 	// may not take away from them without a person.
 	Tests []string
+	// Storage is the code that keeps data. All of it counts as deciding how
+	// stored data is read or written, since a changed value or a call to the
+	// store's own functions does not show that by itself.
+	Storage []string
 	// Generated files may change without being readable, because a check
 	// compares them with their source. An entry without a wildcard also wins
 	// over Paths while the file is only edited: it names one file, and a
 	// person looks at its source. List a file that way only when a required
 	// check compares all of it.
 	Generated []string
+	// ReadsMayMerge lets a change to how stored data is read merge without a
+	// person. A change to how it is written never does.
+	ReadsMayMerge bool
 }
 
 // PathRule sends a change to a person because of where it is.
@@ -80,6 +87,7 @@ func DefaultPolicy() Policy {
 		Tests: []string{
 			"**/*_test.*", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/conftest.py", "**/tests/**", "**/test/**", "**/__tests__/**",
 			"**/testdata/**", "**/fixtures/**", "**/__snapshots__/**", "**/golden/**", "e2e/**"},
+		Storage: []string{"**/store/**", "**/storage/**", "**/db/**", "**/database/**", "**/persistence/**"},
 		Generated: []string{
 			"**/*_templ.go", "**/schema.d.ts", "internal/ui/assets/app.css",
 			// TestCommandReference compares it with the commands themselves.
@@ -123,7 +131,7 @@ func (p Policy) ReviewReason(d Diff) string {
 			}
 		}
 	}
-	for _, rule := range []func(Diff) string{p.lostTest, p.lostInterface, p.riskyLine, p.unreadable} {
+	for _, rule := range []func(Diff) string{p.lostTest, p.lostInterface, p.riskyLine, p.storedData, p.unreadable} {
 		if why := rule(d); why != "" {
 			return oneLine(why)
 		}

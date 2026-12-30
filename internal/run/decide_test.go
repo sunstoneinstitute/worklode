@@ -78,14 +78,14 @@ func says(o model.AgentOutcome, note string) edit {
 func pushed(f *Facts, a *Attempt) {
 	ran(model.AgentBuild, model.AgentDone, 60)(f, a)
 	a.State, a.HeadSHA, a.PRNumber = model.AttemptWaiting, "aaa", 7
-	a.Change = Change{SHA: "aaa", Pushed: true, Diff: diffOf("internal/store/orders.go")}
+	a.Change = Change{SHA: "aaa", Pushed: true, Diff: diffOf("internal/orders/orders.go")}
 	a.PR = &PullRequest{Number: 7, HeadSHA: "aaa", Open: true, ChecksDone: true, UpdatedAt: ago(50), Checks: []Check{
 		{Name: "lint", RunID: 70, Attempt: 1, Conclusion: "success", FinishedAt: ago(4)},
 		{Name: "test", RunID: 70, Attempt: 1, Conclusion: "success", FinishedAt: ago(3)}}}
 }
 
 const (
-	ownLog = "--- FAIL: TestTotals (0.01s)\n    orders_test.go:40: total = 3, want 4\nFAIL\tgithub.com/acme/shop/internal/store\t2.0s\n"
+	ownLog = "--- FAIL: TestTotals (0.01s)\n    orders_test.go:40: total = 3, want 4\nFAIL\tgithub.com/acme/shop/internal/orders\t2.0s\n"
 	oddLog = "--- FAIL: TestOdd (0.01s)\n    odd_test.go:4: odd\nFAIL\tgithub.com/acme/shop/internal/odd\t2.0s\n"
 	netLog = "go: x@v1: Get \"https://proxy.golang.org/x\": dial tcp: lookup proxy.golang.org: i/o timeout\n"
 )
@@ -97,7 +97,7 @@ func red(log string, n int, minutes float64) edit {
 		if a.PR == nil {
 			pushed(f, a)
 		}
-		a.Change.Diff = diffOf("internal/store/orders.go", "internal/store/orders_test.go")
+		a.Change.Diff = diffOf("internal/orders/orders.go", "internal/orders/orders_test.go")
 		a.PR.Checks[1] = Check{Name: "test", JobID: 9, RunID: 70, Attempt: n, Conclusion: "failure", Log: log, FinishedAt: ago(minutes)}
 	}
 }
@@ -379,14 +379,14 @@ func TestDecide(t *testing.T) {
 		{"thrown out for a check", []edit{thrownOut(2, queueCheck(oddLog, 1.5))}, "state waiting, state merging, merge"},
 		{"thrown out for the network", []edit{thrownOut(2, queueCheck(netLog, 0.5))}, ""},
 		{"thrown out for the network a minute ago", []edit{thrownOut(2, queueCheck(netLog, 1))}, "state waiting, state merging, merge"},
-		{"thrown out for a file it touches, behind main", []edit{thrownOut(2, queueCheck(ownLog, 1.5)), behind, set(func(a *Attempt) { a.Change.Diff = diffOf("internal/store/orders_test.go") })}, "rebase, state waiting"},
-		{"thrown out for a file it touches", []edit{thrownOut(2, queueCheck(ownLog, 1.5)), set(func(a *Attempt) { a.Change.Diff = diffOf("internal/store/orders_test.go") })}, "state working, launch repair"},
+		{"thrown out for a file it touches, behind main", []edit{thrownOut(2, queueCheck(ownLog, 1.5)), behind, set(func(a *Attempt) { a.Change.Diff = diffOf("internal/orders/orders_test.go") })}, "rebase, state waiting"},
+		{"thrown out for a file it touches", []edit{thrownOut(2, queueCheck(ownLog, 1.5)), set(func(a *Attempt) { a.Change.Diff = diffOf("internal/orders/orders_test.go") })}, "state working, launch repair"},
 		{"thrown out without a word, behind main", []edit{thrownOut(2), behind}, "rebase, state waiting"},
 		{"thrown out without a word", []edit{thrownOut(4)}, ""},
 		{"thrown out without a word 5 minutes ago", []edit{thrownOut(5)}, "state waiting, state merging, merge"},
 		{"thrown out over an old failure", []edit{thrownOut(2, queueCheck(ownLog, 30)), behind}, "rebase, state waiting"},
 		{"thrown out for a check, the time is up", []edit{thrownOut(2, queueCheck(oddLog, 1.5)), expired(5)}, "park stopped"},
-		{"thrown out for a file it touches, the time is up", []edit{thrownOut(2, queueCheck(ownLog, 1.5)), behind, expired(5), set(func(a *Attempt) { a.Change.Diff = diffOf("internal/store/orders_test.go") })}, "park stopped"},
+		{"thrown out for a file it touches, the time is up", []edit{thrownOut(2, queueCheck(ownLog, 1.5)), behind, expired(5), set(func(a *Attempt) { a.Change.Diff = diffOf("internal/orders/orders_test.go") })}, "park stopped"},
 		{"thrown out without a word, the time is up", []edit{thrownOut(2), behind, expired(5)}, "park stopped"},
 		{"thrown out when the run stops", []edit{thrownOut(2, queueCheck(oddLog, 1.5)), stopped}, "park stopped"},
 		{"queued again a moment ago when the run stops", []edit{thrownOut(0.5, queueCheck(oddLog, 5)), stopped}, "unqueue, state waiting"},

@@ -27,16 +27,16 @@ func with(f DiffFile, status, old string) DiffFile {
 const reference = "plugins/claude/lode/skills/worklode/references/commands.md"
 
 func TestReviewReason(t *testing.T) {
-	code := file("internal/store/orders.go", "-	return 3", "+	return 4")
+	code := file("internal/orders/orders.go", "-	return 3", "+	return 4")
 	tests := []struct {
 		name  string
 		files []DiffFile
 		want  string // part of the reason; empty when the run may merge
 	}{
 		// May merge.
-		{"code and its test", []DiffFile{code, file("internal/store/orders_test.go", "+func TestTotals(t *testing.T) {", "+	t.Fatal(1)", "+}")}, ""},
+		{"code and its test", []DiffFile{code, file("internal/orders/orders_test.go", "+func TestTotals(t *testing.T) {", "+	t.Fatal(1)", "+}")}, ""},
 		{"documentation", []DiffFile{file("docs/orders.md", "-Old words.", "+New words, about `DROP TABLE` and passwords.")}, ""},
-		{"a new test file with a build tag", []DiffFile{with(file("internal/store/new_test.go", "+//go:build linux", "+func TestNew(t *testing.T) {}"), "A", "")}, ""},
+		{"a new test file with a build tag", []DiffFile{with(file("internal/orders/new_test.go", "+//go:build linux", "+func TestNew(t *testing.T) {}"), "A", "")}, ""},
 		{"a new wire field", []DiffFile{file("internal/model/order.go", "+	Total int `json:\"total\"`")}, ""},
 		{"a wire field that only moved in its file", []DiffFile{file("internal/model/order.go", "-	Total int `json:\"total\"`", "+	Total int `json:\"total,omitempty\"`")}, ""},
 		{"a new command and flag", []DiffFile{file("internal/cmd/order.go", "+		Use: \"order\",", "+	c.Flags().StringVar(&x, \"since\", \"\", \"\")")}, ""},
@@ -44,7 +44,7 @@ func TestReviewReason(t *testing.T) {
 		{"a test that moved to another file", []DiffFile{file("a/a_test.go", "-func TestA(t *testing.T) {", "-	t.Fatal(1)", "+	t.Fatal(2)"), file("a/b_test.go", "+func TestA(t *testing.T) {")}, ""},
 		{"a picture", []DiffFile{file("docs/orders.png")}, ""},
 		{"generated code that git hides", []DiffFile{file("internal/ui/order.templ", "+<p>"), file("internal/ui/order_templ.go")}, ""},
-		{"a renamed file without a change", []DiffFile{with(file("internal/store/b.go"), "R", "internal/store/a.go")}, ""},
+		{"a renamed file without a change", []DiffFile{with(file("internal/orders/b.go"), "R", "internal/orders/a.go")}, ""},
 		{"a comment about truncating", []DiffFile{file("internal/cli/table.go", "+// truncate long names")}, ""},
 
 		{"a new command, and the reference made from it", []DiffFile{code, file(reference, "+- `shop order list` — List orders", "-  Flags: --all", "+  Flags: --all, --since")}, ""},
@@ -106,10 +106,13 @@ func TestReviewReason(t *testing.T) {
 		{"a wire field that another file keeps", []DiffFile{file("internal/model/order.go", "-	ID int `json:\"id\"`"), file("internal/model/item.go", "+	ID int `json:\"id\"`")}, "wire field id"},
 		{"a header with a token", []DiffFile{file("internal/api/send.go", "+	r.Header.Set(\"Authorization\", v)")}, "credentials"},
 		{"TLS without a check", []DiffFile{file("internal/api/send.go", "+	c := &tls.Config{InsecureSkipVerify: true}")}, "credentials"},
-		{"SQL that empties a table", []DiffFile{file("internal/store/orders.go", "+	_, err := db.Exec(`DELETE FROM orders`)")}, "stored data"},
-		{"SQL that drops a column", []DiffFile{file("internal/store/orders.go", "+	q := \"alter table orders drop column total\"")}, "stored data"},
-		{"a binary file", []DiffFile{file("internal/store/data.bin")}, "cannot be read"},
-		{"a deleted file nobody read", []DiffFile{with(file("internal/store/data.bin"), "D", "")}, "not known"},
+		{"code that stores data, without a sign of it", []DiffFile{file("internal/store/orders.go", "-	return 3", "+	return 4")}, "stored data is read or written"},
+		{"only a comment in code that stores data", []DiffFile{file("internal/store/orders.go", "-	// Three.", "+	// Four.")}, ""},
+		{"a test of code that stores data", []DiffFile{file("internal/store/orders_test.go", "+	t.Fatal(1)")}, ""},
+		{"SQL that empties a table", []DiffFile{file("internal/orders/orders.go", "+	_, err := db.Exec(`DELETE FROM orders`)")}, "stored data"},
+		{"SQL that drops a column", []DiffFile{file("internal/orders/orders.go", "+	q := \"alter table orders drop column total\"")}, "stored data"},
+		{"a binary file", []DiffFile{file("internal/orders/data.bin")}, "cannot be read"},
+		{"a deleted file nobody read", []DiffFile{with(file("internal/orders/data.bin"), "D", "")}, "not known"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -161,7 +164,7 @@ func TestGlob(t *testing.T) {
 }
 
 func FuzzReviewReason(f *testing.F) {
-	f.Add("internal/store/a.go", "", "M", "x := `json:\"a\"`", "Use: \"a\"")
+	f.Add("internal/orders/a.go", "", "M", "x := `json:\"a\"`", "Use: \"a\"")
 	f.Add("a_test.go", "b.go", "R", "func TestA(t *testing.T) {", "t.Skip()")
 	f.Add("\xff\n", "**/", "", "TRUNCATE x", "Aliases: []string{,}")
 	f.Fuzz(func(t *testing.T, path, old, status, added, removed string) {
