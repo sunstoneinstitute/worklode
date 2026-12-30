@@ -73,3 +73,31 @@ func TestCalloutFenceIndentedClose(t *testing.T) {
 		}
 	}
 }
+
+// TestCalloutFenceInOpenCode: a `:::` line is the text of a code fence that is
+// closed further on, and otherwise closes the callout, as in Quarto.
+func TestCalloutFenceInOpenCode(t *testing.T) {
+	const open, end = "::: {.callout-tip}\n", ":::\n\nafter\n"
+	for _, tc := range []struct{ name, md, code string }{
+		{"closed", open + "```\n:::\n```\n" + end, ":::\n"},
+		{"tildes", open + "~~~\n:::\n```\n~~~  \n" + end, ":::\n```\n"},
+		{"longer end", open + "```\n:::\n`````\n" + end, ":::\n"},
+		{"indented", "  " + open + "  ```\n  :::\n   ```\n  " + end, ":::\n"},
+		{"in two callouts", ":::: {.callout-note}\n" + open + "```\n::::\n:::\n```\n:::\n:" + end, "::::\n:::\n"},
+		{"in a list", "- " + open + "  ```\n  :::\n\n  ```\n  " + end, ":::\n\n"},
+		{"in a quote", "> " + open + "> ```\n> :::\n>\n> ```\n> " + end, ":::\n\n"},
+		{"not closed", open + "```\na\n" + end, "a\n"},
+		{"not closed, code after it", open + "```\na\n" + end + "\n```go\nb\n```go\n", "a\n"},
+		{"indented too far to close", open + "```\na\n:::\n\nafter\n\n    ```\n", "a\n"},
+		{"list ends first", "- " + open + "  ```\n  a\n  :::\n\nafter\n\n  ```\n", "a\n"},
+		{"code in a list in the callout", open + "- ```\n  a\n" + end, "a\n"},
+	} {
+		got := renderTaskRaw(t, tc.md)
+		_, rest, _ := strings.Cut(got, "<code>")
+		code, _, _ := strings.Cut(rest, "</code>")
+		inside, _, _ := strings.Cut(got, "<p>after</p>")
+		if code != tc.code || !strings.Contains(got, "<p>after</p>") || strings.Count(inside, "<aside") != strings.Count(inside, "</aside>") {
+			t.Errorf("%s: %q rendered as %q", tc.name, tc.md, got)
+		}
+	}
+}

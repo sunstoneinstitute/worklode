@@ -265,6 +265,10 @@ func TestCalloutFenceAfterIndent(t *testing.T) {
 func TestCalloutFenceInCode(t *testing.T) {
 	const open, end = "::: {.callout-note}\n", ":::\n\nafter\n"
 	for body, want := range map[string]string{
+		"```\n:::\n```\n":                                "",
+		"```go\na\n:::\n\n::::\nb\n```\n":                "",
+		"````\n:::\n```\n````\n":                         "",
+		"~~~\n:::\n~~~\n":                                "```\n:::\n```\n",
 		"```\n  :::\n```\n":                              "",
 		"- a\n\n  ```\n  :::\n  ```\n- b\n":              "",
 		"- a\n\n  ~~~\n  :::\n  ~~~\n- b\n":              "- a\n\n  ```\n  :::\n  ```\n- b\n",
@@ -273,7 +277,7 @@ func TestCalloutFenceInCode(t *testing.T) {
 		"- <b>x</b>\n\n  ```\n  :::\n  ```\n":            "",
 		"-   a\n\n    ```\n    :::\n    ```\n":           "- a\n\n  ```\n  :::\n  ```\n",
 		"<!--\n  :::\n-->\n":                             "",
-		"  ```\n  x\n  :::\n\n    y\n  ```\n\n![a](b)\n": " ```\n x\n :::\n\n   y\n ```\n\n![a](b)\n",
+		"  ```\n  x\n  :::\n\n    y\n  ```\n\n![a](b)\n": "```\nx\n:::\n\n  y\n```\n\n![a](b)\n",
 	} {
 		if want == "" {
 			want = body
