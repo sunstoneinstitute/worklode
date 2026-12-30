@@ -51,6 +51,17 @@ type ProjectWorkflowsResponse struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
+// ProjectWorkflowsSet is the payload of a project.workflows_set event
+// (WL-REQ-151): the whole object as written and as it was before, and the names
+// of the workflows that differ.
+type ProjectWorkflowsSet struct {
+	Project   string           `json:"project"`
+	Actor     string           `json:"actor"`
+	Workflows ProjectWorkflows `json:"workflows"`
+	Previous  ProjectWorkflows `json:"previous"`
+	Changed   []string         `json:"changed"`
+}
+
 // Automation is a project's standing instruction for when to take one of its
 // workflow's legal transitions (WL-REQ-155).
 type Automation struct {
