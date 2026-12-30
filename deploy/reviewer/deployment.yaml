@@ -7,7 +7,9 @@
 #
 # The worklode-reviewer Secret, which the operator creates, holds:
 #   token              the wl_... token of the review_agent actor
-#   anthropic-api-key  what Claude Code signs in with
+#   anthropic-api-key, openai-api-key, gemini-api-key
+#                      the key of each vendor whose model reviews; the others
+#                      may be left out
 #   git-credentials    optional, for private repositories: one line
 #                      https://x-access-token:<token>@github.com with a token
 #                      that can only read repository contents
@@ -75,6 +77,19 @@ spec:
                 secretKeyRef:
                   name: worklode-reviewer
                   key: anthropic-api-key
+                  optional: true
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: worklode-reviewer
+                  key: openai-api-key
+                  optional: true
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: worklode-reviewer
+                  key: gemini-api-key
+                  optional: true
             - name: HOME
               value: /tmp
             - name: GIT_CONFIG_COUNT

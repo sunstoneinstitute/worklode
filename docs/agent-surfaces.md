@@ -320,12 +320,20 @@ not at the tag in `internal/review/critjson/PIN`.
 ### The reviewer agent
 
 `lode review check` and `lode review serve` run the independent reviewer agent
-of WL-1839, in `internal/reviewer`. Two Claude Code agents look at a change: the
+of WL-1839, in `internal/reviewer`. Two agents look at a change: the
 first reports faults, the second gives each fault the chance that the project
 would repair it later. When the chance that at least one of them is repaired is
 0.85 or more, the change is stopped, and every finding of 0.25 or more must be
 settled. Both agents get file-reading tools
 only, over a copy of the repository as of the change, with no history.
+
+`--model` and `--weigher` name the models of the first and the second agent. A
+Claude model runs through Claude Code, which must be installed and signed in. The
+models listed in `apiModels` (`internal/reviewer/api.go`) are asked over their
+vendor's API instead, with the key in `OPENAI_API_KEY` or `GEMINI_API_KEY`. That
+table also holds their prices, which only feed `cost_usd` and `--monthly-limit`:
+correct them when a vendor changes them, and add a model there with a benchmark
+result.
 
 `lode review check [--base <ref>] [--head <ref>] [--json]` reviews a local range
 and prints the verdict. It needs no server and posts nothing. `--json` prints
