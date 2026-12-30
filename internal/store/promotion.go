@@ -183,6 +183,7 @@ func promoteIdea(tx *sql.Tx, c *intakeState, in DecideInput) (string, error) {
 // createFlowMilestones creates the milestones the flow lists and their
 // deliverables, owned by the flow rather than by whoever approved last. The
 // first milestone is due at the internal review and the last at publication.
+// Each deliverable declares a label, so CI and the CMS can report on it by name.
 func createFlowMilestones(tx *sql.Tx, now time.Time, projectID string, flow model.ApprovalFlow, p *model.LaunchProposal) error {
 	for i, fm := range flow.Milestones {
 		m, err := CreateMilestone(tx, now, projectID, fm.Title, i+1, FlowActorID)
@@ -203,7 +204,7 @@ func createFlowMilestones(tx *sql.Tx, now time.Time, projectID string, flow mode
 		}
 		for _, d := range fm.Deliverables {
 			if _, err := CreateDeliverable(tx, now, DeliverableInput{
-				ProjectID: projectID, Name: d.Name, MilestoneID: m.ID, CreatedBy: FlowActorID,
+				ProjectID: projectID, Name: d.Name, MilestoneID: m.ID, CreatedBy: FlowActorID, Label: true,
 			}); err != nil {
 				return err
 			}
