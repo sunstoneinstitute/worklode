@@ -22,21 +22,6 @@ func bodyContains(t *testing.T, body string, want ...string) {
 	}
 }
 
-// assertOrder checks every string in want appears in body, in that order
-// (each search starts after the previous match).
-func assertOrder(t *testing.T, body string, want ...string) {
-	t.Helper()
-	pos := 0
-	for _, w := range want {
-		idx := strings.Index(body[pos:], w)
-		if idx < 0 {
-			t.Errorf("body missing %q after position %d, in expected order %v", w, pos, want)
-			return
-		}
-		pos += idx + len(w)
-	}
-}
-
 func TestAssetsServedWithoutAuth(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
