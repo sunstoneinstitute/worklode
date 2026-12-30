@@ -71,6 +71,12 @@ export function sentBack(c: Candidate) {
   return c.approvals?.find((a) => a.state === "rejected" || a.state === "changes_requested")
 }
 
+/** me holds the role that sent the dossier back, so the next move is theirs too */
+export function sentItBack(c: Candidate, me: WhoAmI) {
+  const back = sentBack(c)
+  return !!back && me.kind !== "agent" && (back.resolving_actor === me.id || !!me.groups?.includes(back.required_role ?? ""))
+}
+
 export interface Waiting {
   /** One line: what the idea waits for and on whom */
   text: string

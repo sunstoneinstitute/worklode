@@ -308,8 +308,14 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 	}
 	st.Unfinished = append(st.Unfinished, st.openTasks...)
 	for _, g := range f.gates {
-		if st.Stage != "" && f.FlowStages[strings.ToLower(g.Name)] == st.Stage && !g.Allowed {
+		at := f.FlowStages[strings.ToLower(g.Name)]
+		if st.Stage == "" || at == "" || g.Allowed {
+			continue
+		}
+		if at == st.Stage {
 			st.Unfinished = append(st.Unfinished, g.Name+" is not finished")
+		} else if slices.Index(model.Stages, at) < slices.Index(model.Stages, st.Stage) {
+			st.Carryover = append(st.Carryover, g.Deliverable)
 		}
 	}
 	st.NeedsReason = len(st.Unfinished) > 0

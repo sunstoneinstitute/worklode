@@ -297,19 +297,27 @@ func TestStageRefusals(t *testing.T) {
 		t.Errorf("a task made in Report counts as carried over")
 	}
 
+	// A deliverable the stage before left unfinished is carried over too.
+	v.enter(lena, "story", "The buddy is ill until March.")
+	at = v.stage()
+	i := slices.IndexFunc(at.Deliverables, func(g model.PublishGate) bool { return g.Name == pieceReport })
+	if left := at.Deliverables[i].Deliverable; at.Carryover[len(at.Carryover)-1] != left {
+		t.Errorf("carried over into Story = %v, want %s last", at.Carryover, left)
+	}
+
 	// Going back needs a reason and works from any later stage.
 	v.refused(http.StatusUnprocessableEntity, "POST", "/stage", lena, enter("research", ""), "goes back to Research")
 	at = v.enter(lena, "research", "The dataset has a hole.")
-	if len(at.History) != 3 || at.Next != "report" {
+	if len(at.History) != 4 || at.Next != "report" {
 		t.Fatalf("back in Research = %+v", at)
 	}
-	if n := countEvents(t, v.st, "project.stage_entered"); n != 3 {
-		t.Errorf("stage events = %d, want 3: a refusal wrote one", n)
+	if n := countEvents(t, v.st, "project.stage_entered"); n != 4 {
+		t.Errorf("stage events = %d, want 4: a refusal wrote one", n)
 	}
 	// Each entry is one closed decision task that says who decided and why.
 	rr := doReq(t, v.h, "GET", "/api/v1/tasks?project=proj&kind=decision", v.alice, nil)
-	if n := strings.Count(rr.Body.String(), `"state":"merged"`); n != 3 {
-		t.Errorf("closed decision tasks = %d, want 3: %s", n, rr.Body.String())
+	if n := strings.Count(rr.Body.String(), `"state":"merged"`); n != 4 {
+		t.Errorf("closed decision tasks = %d, want 4: %s", n, rr.Body.String())
 	}
 }
 

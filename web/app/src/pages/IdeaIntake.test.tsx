@@ -345,7 +345,9 @@ describe("Editorial Evaluation", () => {
     await waitFor(() => expect(editor.getByLabelText("Note")).toHaveFocus())
     await user.type(editor.getByLabelText("Note"), "Oslo has the same story.")
     await user.click(editor.getByRole("button", { name: "Send back to Selection" }))
-    await next("Ingerid Solheim adds the litmus test result")
+    const theirs = await next("Ingerid Solheim adds the litmus test result")
+    // The next move is theirs too: whoever sent it back can also end it
+    expect(theirs.getByText("End this idea instead")).toBeInTheDocument()
 
     actAs("ingerid")
     await act(() => queryClient.invalidateQueries())

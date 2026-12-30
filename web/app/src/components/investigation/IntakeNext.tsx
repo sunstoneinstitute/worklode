@@ -13,7 +13,7 @@ import {
 import { useMe, useProject, useProjects } from "@/api/queries"
 import { linkClass } from "@/components/view/app-link"
 import { TwoStepButton } from "@/components/view/two-step-button"
-import { type Candidate, EDITORIAL_LANES, adopterOf, decisionNote, sentBack, signersOf, waitingFor } from "@/lib/intake"
+import { type Candidate, EDITORIAL_LANES, adopterOf, decisionNote, sentBack, sentItBack, signersOf, waitingFor } from "@/lib/intake"
 import { type LaunchProposal, type PlanErrors, checkPlan, list, oneOfRole, roleLabel, suggestKey, today } from "@/lib/investigation"
 import { DossierSignOffs, Quote } from "./DossierSignOffs"
 import { LaunchFields } from "./LaunchFields"
@@ -51,7 +51,7 @@ export function IntakeNext({ candidate, onDone, ref }: ActProps & { ref?: Ref<Ne
       {mine ? form : <p className="text-text-primary/75">Only {name(adopter)}, who adopted this idea, can do this.</p>}
       <WhoCanSign candidate={candidate} />
       <HandOver {...props} />
-      {mine && sentBack(candidate) ? <EndIdea {...props} /> : null}
+      {(mine && sentBack(candidate)) || sentItBack(candidate, me) ? <EndIdea {...props} /> : null}
     </NextStep>
   )
 
@@ -386,7 +386,7 @@ function SentBack({ candidate }: { candidate: Candidate }) {
   )
 }
 
-/** After Editorial Evaluation said no, the adopter can end the idea instead of trying again */
+/** After Editorial Evaluation said no, the adopter or the role that said it can end the idea instead of trying again */
 function EndIdea({ candidate, onDone }: ActProps) {
   const close = useCloseIdea(taskOf(candidate))
   const [reason, setReason] = useState("")

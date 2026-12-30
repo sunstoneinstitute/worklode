@@ -620,6 +620,11 @@ func joinIntakeCrew(tx *sql.Tx, now time.Time, taskID, actor, by string) error {
 	if err := tx.QueryRow(`SELECT project_id FROM tasks WHERE id = $1`, taskID).Scan(&project); err != nil {
 		return fmt.Errorf("find the project of task %s: %w", taskID, err)
 	}
+	// The project row first: two ideas adopted by one person at one moment
+	// would both find them missing from the Crew.
+	if err := requireOpenProject(tx, project); err != nil {
+		return err
+	}
 	if on, err := isCrewMember(tx, project, actor); err != nil || on {
 		return err
 	}
@@ -696,6 +701,21 @@ func isHuman(tx *sql.Tx, actorID string) (bool, error) {
 // candidate as it then stands. act runs under the task's lock.
 func (s *Store) intakeAct(ctx context.Context, caller, taskID, typ string, fields map[string]any,
 	act func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error) (*model.IntakeCandidate, error) {
+	return s.intakeActAs(ctx, caller, taskID, typ, fields, nil,
+		func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error {
+			if err := c.requireAdopter(caller); err != nil {
+				return err
+			}
+			return act(tx, now, eventID, c)
+		})
+}
+
+// intakeActAs is intakeAct for the acts that are not the adopter's alone: act
+// decides who may. before, when set, runs ahead of the task's lock, for what
+// has to lock the project first.
+func (s *Store) intakeActAs(ctx context.Context, caller, taskID, typ string, fields map[string]any,
+	before func(tx *sql.Tx, now time.Time) error,
+	act func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error) (*model.IntakeCandidate, error) {
 	ext, err := randomExternalID()
 	if err != nil {
 		return nil, err
@@ -710,14 +730,16 @@ func (s *Store) intakeAct(ctx context.Context, caller, taskID, typ string, field
 	}
 	now := s.Now().UTC().Truncate(time.Second)
 	_, _, err = s.RecordEvent(ctx, "cli", ext, typ, payload, func(tx *sql.Tx, eventID int64) error {
+		if before != nil {
+			if err := before(tx, now); err != nil {
+				return err
+			}
+		}
 		c, err := lockIntake(tx, taskID)
 		if err != nil {
 			return err
 		}
 		if err := c.requireOpen(); err != nil {
-			return err
-		}
-		if err := c.requireAdopter(caller); err != nil {
 			return err
 		}
 		return act(tx, now, eventID, c)
@@ -728,15 +750,47 @@ func (s *Store) intakeAct(ctx context.Context, caller, taskID, typ string, field
 	return s.GetIntake(ctx, taskID)
 }
 
-// StartSelection opens Selection on an adopted idea by posing Gate 1.
+// StartSelection opens Selection by posing Gate 1. The adopter starts it. On a
+// person's own pitch that nobody has adopted, whoever starts Selection adopts
+// it by doing so; only an AI's pitch needs a named person first (WL-REQ-125).
 func (s *Store) StartSelection(ctx context.Context, caller, taskID string) (*model.IntakeCandidate, error) {
-	return s.intakeAct(ctx, caller, taskID, eventSelectionStarted, nil,
-		func(tx *sql.Tx, _ time.Time, _ int64, c *intakeState) error {
+	var adopts bool
+	return s.intakeActAs(ctx, caller, taskID, eventSelectionStarted, nil,
+		func(tx *sql.Tx, now time.Time) (err error) {
+			if adopts, err = startAdopts(tx, taskID, caller); err != nil || !adopts {
+				return err
+			}
+			return joinIntakeCrew(tx, now, taskID, caller, caller)
+		},
+		func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error {
+			if c.Task.Assignee == "" && adopts {
+				if err := setAssignee(tx, now, c, caller, eventID); err != nil {
+					return err
+				}
+				c.Task.Assignee = caller
+			}
+			if err := c.requireAdopter(caller); err != nil {
+				return err
+			}
 			if len(c.Gates) > 0 {
 				return intakeRefusal(ErrProcess, "Selection has already started on this idea.")
 			}
 			return poseGate(tx, c, intakeGate1)
 		})
+}
+
+// startAdopts reports whether starting Selection makes caller the adopter: a
+// person starts it, on a pitch a person wrote and nobody has adopted.
+func startAdopts(tx *sql.Tx, taskID, caller string) (bool, error) {
+	var yes bool
+	err := tx.QueryRow(`SELECT EXISTS (
+			SELECT 1 FROM ideas i JOIN tasks t ON t.id = i.task JOIN actors w ON w.id = i.author JOIN actors c ON c.id = $2
+			 WHERE i.task = $1 AND COALESCE(t.assignee, '') = '' AND w.kind = 'human' AND c.kind = 'human')`,
+		taskID, caller).Scan(&yes)
+	if err != nil {
+		return false, fmt.Errorf("read who adopted %s: %w", taskID, err)
+	}
+	return yes, nil
 }
 
 // poseGate asks the next question of a group. The first row is keyed by the
@@ -855,14 +909,22 @@ func endIntakeTask(tx *sql.Tx, now time.Time, c *intakeState, to string, eventID
 	return applyTransition(tx, now, c.Task.ID, c.Task.State, c.Task.State, to, eventID)
 }
 
-// CloseIntake ends an idea that Editorial Evaluation sent back, with the
-// adopter's reason.
+// CloseIntake ends an idea that Editorial Evaluation sent back, with a reason.
+// The next move belongs to the role that sent it back (WL-REQ-1609), so whoever
+// holds that role may close it, and so may the adopter.
 func (s *Store) CloseIntake(ctx context.Context, caller, taskID, reason string) (*model.IntakeCandidate, error) {
 	if reason = strings.TrimSpace(reason); reason == "" {
 		return nil, &FieldError{Field: "reason", Msg: "Say why you are closing this idea."}
 	}
-	return s.intakeAct(ctx, caller, taskID, eventIntakeClosed, map[string]any{"reason": reason},
+	return s.intakeActAs(ctx, caller, taskID, eventIntakeClosed, map[string]any{"reason": reason}, nil,
 		func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error {
+			if yes, err := c.sentBackBy(tx, caller); err != nil {
+				return err
+			} else if !yes {
+				if err := c.requireAdopter(caller); err != nil {
+					return err
+				}
+			}
 			if c.Round == 1 {
 				return intakeRefusal(ErrProcess, "Only an idea that the Editor or the Science Lead sent back can be closed here. To stop this one, record stop at Gate 2.")
 			}
@@ -871,6 +933,34 @@ func (s *Store) CloseIntake(ctx context.Context, caller, taskID, reason string) 
 			}
 			return endIntakeTask(tx, now, c, "abandoned", eventID)
 		})
+}
+
+// sentBackBy reports whether caller holds a role that sent this idea back to
+// Selection the last time.
+func (c *intakeState) sentBackBy(tx *sql.Tx, caller string) (bool, error) {
+	var last *model.Approval
+	for i, a := range c.Approvals {
+		if (a.State == "rejected" || a.State == "changes_requested") && a.ResolvedAt != nil &&
+			(last == nil || a.ResolvedAt.After(*last.ResolvedAt)) {
+			last = &c.Approvals[i]
+		}
+	}
+	if last == nil || last.RequiredRole == nil {
+		return false, nil
+	}
+	if last.ResolvingActor != nil && *last.ResolvingActor == caller {
+		return true, nil
+	}
+	var holds bool
+	err := tx.QueryRow(`SELECT COALESCE(groups @> to_jsonb($2::text), false) FROM actors WHERE id = $1`,
+		caller, *last.RequiredRole).Scan(&holds)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the login groups of %s: %w", caller, err)
+	}
+	return holds, nil
 }
 
 // --- the proposed project -----------------------------------------------

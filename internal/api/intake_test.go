@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
@@ -356,8 +357,8 @@ func TestSelectionRefusals(t *testing.T) {
 	id, idea, intake := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID, "/api/v1/intake/"+c.Task.ID
 	yes := map[string]any{"value": "yes"}
 
-	// Nobody has adopted it.
-	it.refused(id, "sam", "POST", intake+"/selection", nil, 409, "Nobody has adopted this idea yet")
+	// Nobody has adopted it, and an agent cannot by starting.
+	it.refused(id, "bot", "POST", intake+"/selection", nil, 409, "Nobody has adopted this idea yet")
 	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "bot"}, 422, "not a person")
 	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "nobody"}, 422, "not a person")
 	it.refused(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-02"}, 409, "Pre-research starts when Gate 1")
@@ -582,6 +583,73 @@ func TestAdoptingJoinsTheIntakeCrew(t *testing.T) {
 	it.ok(c.Task.ID, "edda", "POST", "/api/v1/tasks/"+c.Task.ID+"/assign", nil)
 	if !onCrew() {
 		t.Error("edda adopted an idea and is not on the intake Crew")
+	}
+}
+
+// TestStartingSelectionAdopts: a person's own pitch needs no adoption first
+// (WL-REQ-125), so whoever starts Selection has taken it on. An AI's does.
+func TestStartingSelectionAdopts(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.pitch()
+	c = it.ok(c.Task.ID, "ada", "POST", "/api/v1/intake/"+c.Task.ID+"/selection", nil)
+	it.at(c, model.IntakeSelection, model.StepLitmus)
+	if c.Task.Assignee != "ada" {
+		t.Errorf("adopter = %q, want ada", c.Task.Assignee)
+	}
+
+	i := decodeIdea(t, it.do("bot", "POST", "/api/v1/ideas",
+		map[string]any{"title": "Lakes", "body": "Which ones shrink?", "type": "general"}), http.StatusCreated)
+	i = decodeIdea(t, it.do("bot", "POST", "/api/v1/ideas/"+i.ID+"/share", nil), http.StatusOK)
+	it.refused(i.Task, "ada", "POST", "/api/v1/intake/"+i.Task+"/selection", nil, 409, "Nobody has adopted this idea yet")
+	it.ok(i.Task, "ada", "POST", "/api/v1/tasks/"+i.Task+"/assign", nil)
+	it.ok(i.Task, "ada", "POST", "/api/v1/intake/"+i.Task+"/selection", nil)
+}
+
+// TestAdoptingSeveralAtOnce: one person takes on ideas at the same moment, and
+// none of them trips over the Crew row another one adds.
+func TestAdoptingSeveralAtOnce(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	ids := make([]string, 8)
+	for i := range ids {
+		ids[i] = it.pitch().Task.ID
+	}
+	codes := make([]*httptest.ResponseRecorder, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Go(func() {
+			path := "/api/v1/tasks/" + id + "/assign"
+			if i%2 == 1 {
+				path = "/api/v1/intake/" + id + "/selection"
+			}
+			codes[i] = it.do("edda", "POST", path, nil)
+		})
+	}
+	wg.Wait()
+	for i, rr := range codes {
+		if rr.Code/100 != 2 || it.get(ids[i]).Task.Assignee != "edda" {
+			t.Errorf("idea %d = %d %s", i, rr.Code, rr.Body)
+		}
+	}
+}
+
+// TestRejectingRoleMayClose: the next move belongs to the role that sent the
+// idea back (WL-REQ-1609), beside the adopter.
+func TestRejectingRoleMayClose(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	closing, why := "/api/v1/intake/"+c.Task.ID+"/close", map[string]any{"reason": "No data."}
+	it.refused(c.Task.ID, "edda", "POST", closing, why, 403, "adopted this idea")
+	it.decided(c, "edda", "editor", "reject", "Too wide.")
+	it.refused(c.Task.ID, "sig", "POST", closing, why, 403, "adopted this idea")
+	it.refused(c.Task.ID, "rob", "POST", closing, why, 403, "adopted this idea")
+	it.refused(c.Task.ID, "edda", "POST", closing, map[string]any{"reason": " "}, 422, "Say why")
+	c = it.ok(c.Task.ID, "edda", "POST", closing, why)
+	it.at(c, model.IntakeKilled, model.StepDone)
+	if c.Ended == nil || c.Ended.By != "edda" {
+		t.Errorf("ended = %+v", c.Ended)
 	}
 }
 

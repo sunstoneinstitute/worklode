@@ -351,9 +351,9 @@ function Story({ stage }: { stage: ProjectStage }) {
         )}
         {carried.length ? (
           <p className="flex flex-wrap gap-x-2">
-            Tasks still open from an earlier stage:
-            {carried.map((task) => (
-              <RefLink key={task} refId={task} />
+            Still open from an earlier stage:
+            {carried.map((ref) => (
+              <RefLink key={ref} refId={ref} />
             ))}
           </p>
         ) : null}
