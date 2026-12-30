@@ -1,0 +1,32 @@
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: worklode-postgres
+  namespace: worklode
+spec:
+  bootstrap:
+    initdb: null
+    recovery:
+      source: archive
+      database: worklode
+      owner: worklode
+      # Leave out to recover everything that was archived. To go back to a
+      # moment before a mistake, name it, in UTC:
+      # recoveryTarget:
+      #   targetTime: "2027-01-31 09:15:00+00"
+  externalClusters:
+    - name: archive
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: worklode-postgres
+          serverName: worklode-postgres  # the archive to restore from
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: worklode-postgres
+        # A new archive: the plugin refuses to write into one that has files.
+        # On the next restore, read from r1 above and write r2 here.
+        serverName: worklode-postgres-r1

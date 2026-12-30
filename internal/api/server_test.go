@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -408,6 +410,39 @@ func TestMetricsEndpointDomainFamilies(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("metrics body missing %s", want)
+		}
+	}
+}
+
+// TestRestoreCheckIsServedOnlyWhereBackupsAreOn covers the admin listener's
+// view of the nightly restore check, and its absence without a result
+// directory.
+func TestRestoreCheckIsServedOnlyWhereBackupsAreOn(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "last.json"), []byte(`{"ok":true,"tables":83}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		dir  string
+		code int
+		seen bool
+	}{{dir, http.StatusOK, true}, {"", http.StatusNotFound, false}} {
+		reg := prometheus.NewRegistry()
+		main, admin, err := api.NewServer(newTestStore(t), api.Config{Metrics: reg, RestoreCheckDir: tc.dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rr := doReq(t, admin, "GET", "/restore-check", "", nil)
+		if rr.Code != tc.code || strings.Contains(rr.Body.String(), `"tables":83`) != tc.seen {
+			t.Errorf("dir %q: GET /restore-check = %d %s", tc.dir, rr.Code, rr.Body)
+		}
+		body := doReq(t, admin, "GET", "/metrics", "", nil).Body.String()
+		if strings.Contains(body, "worklode_restore_check_last_run_ok 1") != tc.seen {
+			t.Errorf("dir %q: restore-check metrics present = %v, want %v", tc.dir, !tc.seen, tc.seen)
+		}
+		if rr := doReq(t, main, "GET", "/restore-check", "", nil); strings.Contains(rr.Body.String(), `"tables"`) {
+			t.Errorf("dir %q: the public listener serves the restore check", tc.dir)
 		}
 	}
 }

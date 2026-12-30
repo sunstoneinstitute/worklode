@@ -24,6 +24,9 @@ OFF = "# components:\n#   - ../../components/postgres-backup-{}\n"
 ON = "components:\n  - ../../components/postgres-backup-{}\n"
 
 
+RESTORE = "  - ../../components/postgres-restore\n"
+
+
 def build(path):
     return subprocess.run(
         ["kustomize", "build", str(path)], check=True, stdout=subprocess.PIPE, text=True
@@ -116,6 +119,14 @@ def check_on(text, enabled):
     yield from need("ValidatingAdmissionPolicyBinding", "worklode-restore-check", "- Deny")
 
 
+def check_restore(cluster):
+    if "initdb:" in cluster or "    recovery:\n" not in cluster:
+        yield "the cluster is not bootstrapped by recovery"
+    servers = re.findall(r"serverName: (\S+)", cluster)
+    if len(servers) != 2 or servers[0] == servers[1]:
+        yield f"the restored cluster must read one archive and write another, not {servers}"
+
+
 def problems(root):
     for env in OVERLAYS:
         path = root / "deploy/overlays" / env / "kustomization.yaml"
@@ -130,6 +141,12 @@ def problems(root):
             (copy / "kustomization.yaml").write_text(turned_on(text, env))
             for p in check_on(build(copy), enabled):
                 yield f"{env} (on): {p}"
+            if RESTORE not in text:
+                (copy / "kustomization.yaml").write_text(
+                    turned_on(text, env).replace(ON.format(env), ON.format(env) + RESTORE)
+                )
+            for p in check_restore(documents(build(copy)).get(("Cluster", LIVE), "")):
+                yield f"{env} (restored): {p}"
 
 
 def main():

@@ -54,6 +54,10 @@ class CheckTest(unittest.TestCase):
                   "spec:\n  backup:\n    barmanObjectStore:\n      destinationPath: s3://x\n")
         self.assertFinds("in-tree barmanObjectStore")
 
+    def test_a_restored_cluster_writes_a_new_archive(self):
+        self.edit(C + "postgres-restore/cluster-patch.yaml", "serverName: worklode-postgres-r1", "serverName: worklode-postgres")
+        self.assertFinds("must read one archive and write another")
+
     def test_backup_parts_leaking_into_an_off_overlay_are_found(self):
         overlay = self.root / "deploy/overlays/hzdev"
         shutil.copy(self.root / C / "postgres-backup-hzdev/objectstore.yaml", overlay)

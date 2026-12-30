@@ -1,0 +1,29 @@
+---
+# Not part of the component. Apply it by hand to restore the backup next to
+# the live cluster and look at it. It archives nowhere and changes nothing.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: worklode-postgres-trial
+  namespace: worklode
+  annotations:
+    backup.sunstone.institute/exempt: "short-lived restore, see docs/backups.md"
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.10-202607271318-system-bookworm
+  storage:
+    size: 10Gi
+  bootstrap:
+    recovery:
+      source: archive
+      database: worklode
+      owner: worklode
+      # recoveryTarget:
+      #   targetTime: "2027-01-31 09:15:00+00"
+  externalClusters:
+    - name: archive
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: worklode-postgres
+          serverName: worklode-postgres

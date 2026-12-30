@@ -1,0 +1,12 @@
+---
+# Rebuilds worklode-postgres from its backup after a loss. List it after the
+# postgres-backup component, only while following "Restore for real" in
+# docs/backups.md, and leave it listed afterwards: it records which archive the
+# running cluster came from and which one it writes.
+#
+# It changes nothing on a cluster that already exists: Postgres is bootstrapped
+# only once, so the old Cluster has to be gone first.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - path: cluster-patch.yaml

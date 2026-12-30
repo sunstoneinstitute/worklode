@@ -535,8 +535,11 @@ graph-backed reads answer 503.
 
 ## Backups
 
-Backups are owned by CNPG (CloudNativePG) in-cluster; the compose stack has
-no backup mechanism of its own.
+On Kubernetes, CNPG (CloudNativePG) archives the database continuously, takes a
+daily base backup, and a nightly job restores it and compares it with the live
+database. This is off until an operator has supplied and proved a credential.
+[docs/backups.md](docs/backups.md) says how to turn it on, read the result, and
+restore after a loss. The compose stack has no backup mechanism of its own.
 
 ## Org skills
 
