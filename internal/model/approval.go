@@ -67,6 +67,10 @@ type Approval struct {
 	CreatedAt             time.Time  `json:"created_at"`
 	CreatedBy             *string    `json:"created_by,omitempty"`
 	ResolvedAt            *time.Time `json:"resolved_at,omitempty"`
+	// DecisionNote is why the decider decided so (WL-REQ-1847), apart from the
+	// impact note above. A later decision on the row replaces it; the
+	// approval.decided event keeps each one.
+	DecisionNote *string `json:"decision_note,omitempty"`
 }
 
 // AwaitingApproval is one row of the awaiting queue: the approval plus what a
@@ -203,8 +207,8 @@ type SetDocReviewersInput struct {
 }
 
 // DecideApprovalInput is the body of POST /api/v1/approvals/{id}/decide
-// (WL-REQ-1608). Verdict is approve, request_changes or reject. Note is
-// optional and is recorded on the decision's event.
+// (WL-REQ-1608). Verdict is approve, request_changes or reject. Note says why:
+// required to request changes or reject, optional to approve (WL-REQ-1847).
 type DecideApprovalInput struct {
 	Verdict string `json:"verdict"`
 	Note    string `json:"note,omitempty"`

@@ -445,6 +445,7 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 			ActorID:      sub.ActorID,
 			Groups:       sub.Groups,
 			HumanSession: sub.humanSession(),
+			Note:         req.Note,
 			Now:          s.st.Now(),
 		})
 		return err
@@ -488,6 +489,8 @@ func approvalRefusal(err error) (status int, msg string) {
 		return http.StatusConflict, "this approval has already been decided"
 	case errors.Is(err, store.ErrNoRevision):
 		return http.StatusUnprocessableEntity, "nothing has been designated for review yet"
+	case errors.Is(err, store.ErrNoDecisionNote):
+		return http.StatusUnprocessableEntity, "say why in a note: the author needs it to know what to do next"
 	case errors.Is(err, store.ErrSelfApproval):
 		return http.StatusForbidden, "you authored this change, so you cannot decide it"
 	case errors.Is(err, store.ErrNotQualified):
@@ -540,7 +543,7 @@ var approvalRouteDocs = map[string]routeDoc{
 	"POST /api/v1/approvals/{id}/decide": {
 		summary:   "Decide an approval: approve, request changes or reject",
 		request:   model.DecideApprovalInput{},
-		responses: map[int]any{http.StatusOK: model.Approval{}},
+		responses: map[int]any{http.StatusOK: model.Approval{}, http.StatusConflict: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},
 	"POST /api/v1/docs/{id}/reviewers": {
 		summary:   "Add or remove a document's reviewers, or replace the set",

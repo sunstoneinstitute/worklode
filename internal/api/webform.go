@@ -358,7 +358,7 @@ func (s *server) decideApproval(w http.ResponseWriter, r *http.Request) {
 
 	sub := subjectFrom(r)
 	err = s.recordEvent(ctx, "web", "approval.decided", map[string]any{
-		"approval_id": id, "decision": decision, "actor": sub.ActorID,
+		"approval_id": id, "decision": decision, "actor": sub.ActorID, "note": r.PostFormValue("note"),
 	}, func(tx *sql.Tx, _ int64) error {
 		_, err := store.DecideApproval(tx, store.DecideInput{
 			ApprovalID:   id,
@@ -366,6 +366,7 @@ func (s *server) decideApproval(w http.ResponseWriter, r *http.Request) {
 			ActorID:      sub.ActorID,
 			Groups:       sub.Groups,
 			HumanSession: sub.humanSession(),
+			Note:         r.PostFormValue("note"),
 			Now:          s.st.Now(),
 		})
 		return err

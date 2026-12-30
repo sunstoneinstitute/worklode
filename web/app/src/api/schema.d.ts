@@ -286,6 +286,24 @@ export interface paths {
                         "application/json": components["schemas"]["Approval"];
                     };
                 };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Any non-2xx answer */
                 default: {
                     headers: {
@@ -10043,6 +10061,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: null | string;
+            decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;
@@ -10072,6 +10091,7 @@ export interface components {
             created_by?: null | string;
             created_by_name?: string;
             decide?: components["schemas"]["ApprovalAct"];
+            decision_note?: null | string;
             decision_source?: string;
             entity_id?: string;
             entity_kind?: string;
@@ -10107,6 +10127,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: null | string;
+            decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;
@@ -10159,6 +10180,7 @@ export interface components {
             created_at?: string;
             created_by?: null | string;
             decide?: components["schemas"]["ApprovalAct"];
+            decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;

@@ -76,6 +76,33 @@ func TestDecideApprovalAPIVerdicts(t *testing.T) {
 	assertUntouched(t, st, seeded.ID)
 }
 
+// TestDecideApprovalAPINote (WL-REQ-1847): sending the work back without
+// saying why is refused, and the note comes back with the row.
+func TestDecideApprovalAPINote(t *testing.T) {
+	t.Parallel()
+	st, h, _ := newTestServer(t)
+	token := humanToken(t, st, "dana", "danah", []string{"user"})
+	seeded := seedAwaitingPRApproval(t, st, "acme/api#1", "Say why")
+	path := fmt.Sprintf("/api/v1/approvals/%d/decide", seeded.ID)
+
+	for _, verdict := range []string{"request_changes", "reject"} {
+		rr := doReq(t, h, "POST", path, token, model.DecideApprovalInput{Verdict: verdict, Note: "  "})
+		if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "say why") {
+			t.Fatalf("%s with no note = %d %s, want 422 asking why", verdict, rr.Code, rr.Body.String())
+		}
+	}
+	assertUntouched(t, st, seeded.ID)
+
+	if rr := doReq(t, h, "POST", path, token, model.DecideApprovalInput{Verdict: "request_changes", Note: "cite it"}); rr.Code != http.StatusOK {
+		t.Fatalf("request_changes = %d %s", rr.Code, rr.Body.String())
+	}
+	var list model.ApprovalListResponse
+	decodeInto(t, doReq(t, h, "GET", "/api/v1/approvals?state=changes_requested", token, nil), &list)
+	if len(list.Approvals) != 1 || list.Approvals[0].DecisionNote == nil || *list.Approvals[0].DecisionNote != "cite it" {
+		t.Errorf("listed = %+v, want one row with its note", list.Approvals)
+	}
+}
+
 // holdLease gives actorID a live lease on taskID; release ends it.
 func holdLease(t *testing.T, st *store.Store, taskID, actorID string) (release func()) {
 	t.Helper()

@@ -477,17 +477,16 @@ func checkActorExists(tx *sql.Tx, id string) error {
 }
 
 // approvalColumns is the SELECT list scanApproval expects, in order.
-// review_kind, note and exception_authorized_by are migration 0075's columns.
 const approvalColumns = `id, entity_kind, entity_id, subject_revision, lane,
 	required_role, required_actor, resolving_actor, state, review_kind, note,
-	exception_authorized_by, created_at, created_by, resolved_at`
+	exception_authorized_by, created_at, created_by, resolved_at, decision_note`
 
 func scanApproval(row rowScanner) (*Approval, error) {
 	var a Approval
 	err := row.Scan(&a.ID, &a.EntityKind, &a.EntityID, &a.SubjectRevision,
 		&a.Lane, &a.RequiredRole, &a.RequiredActor, &a.ResolvingActor, &a.State,
 		&a.ReviewKind, &a.Note, &a.ExceptionAuthorizedBy,
-		&a.CreatedAt, &a.CreatedBy, &a.ResolvedAt)
+		&a.CreatedAt, &a.CreatedBy, &a.ResolvedAt, &a.DecisionNote)
 	if err != nil {
 		return nil, err
 	}
@@ -533,16 +532,25 @@ func OpenApprovalsForEntity(tx *sql.Tx, entityKind, entityID string) ([]Approval
 		byValue(scanApproval))
 }
 
-// ResolveApproval stamps state, resolving_actor, resolved_at. Shared by the
-// review ingest and the web act, so the two resolution paths cannot drift.
-// There is no state guard here: callers reach the row through
-// OpenApprovalForLane (or their own open-state check) first.
+// ResolveApproval stamps state, resolving_actor and resolved_at for a verdict
+// given outside Worklode, as the pull request review ingest does. It carries
+// no decision note and drops the one an earlier decision left. There is no
+// state guard here: callers reach the row through OpenApprovalForLane (or
+// their own open-state check) first.
 func ResolveApproval(tx *sql.Tx, id int64, state string,
 	resolvingActor *string, at time.Time) error {
+	return resolveApproval(tx, id, state, resolvingActor, nil, at)
+}
+
+// resolveApproval is the one write of a decision's columns, shared by
+// ResolveApproval and DecideApproval so the two paths cannot drift.
+func resolveApproval(tx *sql.Tx, id int64, state string,
+	resolvingActor, note *string, at time.Time) error {
 	_, err := tx.Exec(
-		`UPDATE approvals SET state = $1, resolving_actor = $2, resolved_at = $3
-		 WHERE id = $4`,
-		state, resolvingActor, at.UTC(), id)
+		`UPDATE approvals SET state = $1, resolving_actor = $2, resolved_at = $3,
+		   decision_note = $4
+		 WHERE id = $5`,
+		state, resolvingActor, at.UTC(), note, id)
 	if err != nil {
 		return fmt.Errorf("resolve approval %d: %w", id, err)
 	}
@@ -561,8 +569,15 @@ type DecideInput struct {
 	// HumanSession is true when a human decides on their own credential: a
 	// cockpit session or a `lode login` token, never a task-scoped one.
 	HumanSession bool
-	Now          time.Time
+	// Note says why. A decision that sends the work back or refuses it must
+	// carry one (WL-REQ-1847).
+	Note string
+	Now  time.Time
 }
+
+// ErrNoDecisionNote refuses a request for changes or a rejection that does not
+// say why (WL-REQ-1847).
+var ErrNoDecisionNote = fmt.Errorf("%w: a request for changes and a rejection each need a note saying why", ErrInvalidInput)
 
 // DecideApproval records a decision on an open approval: CheckDecision over
 // the row and its DecisionFacts, then ResolveApproval. A decision the rules
@@ -599,6 +614,13 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	if err != nil {
 		return nil, err
 	}
+	var note *string
+	if n := strings.TrimSpace(in.Note); n != "" {
+		note = &n
+	}
+	if note == nil && state != "approved" {
+		return nil, ErrNoDecisionNote
+	}
 	if selfReview {
 		if _, err := tx.Exec(
 			`UPDATE approvals SET exception_authorized_by = $2 WHERE id = $1`,
@@ -608,7 +630,7 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 		a.ExceptionAuthorizedBy = &in.ActorID
 	}
 
-	if err := ResolveApproval(tx, a.ID, state, &in.ActorID, in.Now); err != nil {
+	if err := resolveApproval(tx, a.ID, state, &in.ActorID, note, in.Now); err != nil {
 		return nil, err
 	}
 	if err := clearPatchedOnFullApproval(tx, a, state); err != nil {
@@ -623,6 +645,7 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	a.ResolvingActor = &in.ActorID
 	resolvedAt := in.Now.UTC()
 	a.ResolvedAt = &resolvedAt
+	a.DecisionNote = note
 	return a, nil
 }
 
@@ -650,7 +673,7 @@ func reopenDependentReview(tx *sql.Tx, now time.Time, impact *Approval) error {
 	}
 	if _, err := tx.Exec(
 		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL,
-		   resolved_at = NULL
+		   resolved_at = NULL, decision_note = NULL
 		 WHERE id = $1`, approved.ID); err != nil {
 		return fmt.Errorf("reopen review %d after an impact decision: %w", approved.ID, err)
 	}
@@ -807,12 +830,13 @@ func SelfReviewAllowed(tx *sql.Tx, kind, entityID string) (bool, error) {
 }
 
 // ReopenApproval flips changes_requested back to awaiting (WL-REQ-124's
-// re-request edge), clearing resolving_actor and resolved_at. No-op on any
+// re-request edge), clearing resolving_actor, resolved_at and the decision's
+// note. No-op on any
 // other state, including approved.
 func ReopenApproval(tx *sql.Tx, id int64) error {
 	_, err := tx.Exec(
 		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL,
-		   resolved_at = NULL
+		   resolved_at = NULL, decision_note = NULL
 		 WHERE id = $1 AND state = 'changes_requested'`,
 		id)
 	if err != nil {
@@ -939,7 +963,7 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 	err := row.Scan(&aa.ID, &aa.EntityKind, &aa.EntityID, &aa.SubjectRevision,
 		&aa.Lane, &aa.RequiredRole, &aa.RequiredActor, &aa.ResolvingActor,
 		&aa.State, &aa.ReviewKind, &aa.Note, &aa.ExceptionAuthorizedBy,
-		&aa.CreatedAt, &aa.CreatedBy, &aa.ResolvedAt,
+		&aa.CreatedAt, &aa.CreatedBy, &aa.ResolvedAt, &aa.DecisionNote,
 		&title, &url, &author, &taskID, &projectID, &projectName, &actorName)
 	if err != nil {
 		return nil, err
