@@ -1,8 +1,11 @@
 package mcp_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -92,5 +95,27 @@ func TestTaskTools(t *testing.T) {
 	}
 	if res = call(t, cs, "task_set_state", map[string]any{"project": h, "id": id, "state": "ready"}); res.IsError || text(res, 0) != id+" is now ready." {
 		t.Fatalf("reopen = %+v", res.Content)
+	}
+}
+
+// TestToolTextWithNUL: the tools write through the API, which says what is
+// wrong with the text; `lode` arguments go the same way.
+func TestToolTextWithNUL(t *testing.T) {
+	f := newFixture(t)
+	cs := f.connect(t, f.alice, oldProtocol, nil)
+	project := handleOf(t, call(t, cs, "project_use", map[string]any{"project": "WL", "confirmed": true}))
+	for name, res := range map[string]*sdk.CallToolResult{
+		"task_add": call(t, cs, "task_add", map[string]any{"project": project, "title": "a\x00b", "kind": "feature"}),
+		"show":     call(t, cs, "show", map[string]any{"project": project, "ref": "WL-1\x00"}),
+		"lode":     lode(t, cs, project, "", "task", "add", "--title", "a\x00b", "--kind", "feature"),
+	} {
+		raw, err := json.Marshal(res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s: %s", name, raw)
+		if !res.IsError || strings.Contains(string(raw), "internal error") {
+			t.Errorf("%s with a NUL = %s", name, raw)
+		}
 	}
 }

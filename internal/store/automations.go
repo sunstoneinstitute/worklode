@@ -171,7 +171,7 @@ func MoveByAutomation(tx *sql.Tx, now time.Time, trigger Event, a model.Automati
 		return fmt.Errorf("automation %s of project %s: %w", a.Name, project, ErrAutomationChanged)
 	}
 
-	if from == "ready" && to == "in_progress" {
+	if to == "in_progress" {
 		if err := checkAutomationStart(tx, taskID, kind, assignee); err != nil {
 			return err
 		}
@@ -224,11 +224,11 @@ func checkAutomationMove(tx *sql.Tx, taskID, from, to string) error {
 	return nil
 }
 
-// checkAutomationStart refuses starting a task that nobody would be working on.
-// In progress, a task is held by a lease or by its assignee, and an automation
-// takes no lease: without an assignee neither claim, stop nor the lease sweeper
-// could ever take the task out of the state again. The rest is what Claim
-// refuses.
+// checkAutomationStart refuses putting a task in progress that nobody is working
+// on. In progress, a task is held by a lease or by its assignee, and an
+// automation takes no lease: with neither, claim, stop and the lease sweeper all
+// leave the task alone for good. A task that comes back from review has the
+// lease it went there with. The rest is what Claim refuses.
 func checkAutomationStart(tx *sql.Tx, taskID, kind, assignee string) error {
 	policy, err := taskKindPolicy(kind)
 	if err != nil {
@@ -238,7 +238,13 @@ func checkAutomationStart(tx *sql.Tx, taskID, kind, assignee string) error {
 		return fmt.Errorf("task %s is a %s, so no automation starts it: %w", taskID, kind, ErrBadTransition)
 	}
 	if assignee == "" {
-		return fmt.Errorf("task %s has no assignee, so no automation starts it: %w", taskID, ErrBadTransition)
+		leased, err := hasActiveLease(tx, taskID)
+		if err != nil {
+			return err
+		}
+		if !leased {
+			return fmt.Errorf("task %s has no assignee and nobody has claimed it, so no automation starts it: %w", taskID, ErrBadTransition)
+		}
 	}
 	blocked, err := IsBlocked(tx, taskID)
 	if err != nil {

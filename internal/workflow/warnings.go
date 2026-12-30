@@ -28,11 +28,10 @@ func Warnings(pw *model.ProjectWorkflows, repos []model.RepoMapping, open []mode
 	}
 	out := repoWarnings(*pw, repos)
 	out = append(out, taskWarnings(*pw, repos, open)...)
-	for _, a := range pw.Automations {
-		if a.On.To == "ready" && slices.Contains(Targets(a), "in_progress") {
-			out = append(out, fmt.Sprintf(
-				"automation %q starts a task only when somebody is assigned to it: a ready task with no assignee stays ready",
-				a.Name))
+	for i, a := range pw.Automations {
+		if j := slices.IndexFunc(pw.Automations[:i], func(b model.Automation) bool { return shadows(b, a) }); j >= 0 {
+			out = append(out, shadowed(pw.Automations[j], a))
+			continue
 		}
 		governing := governingAny(*pw, a)
 		for _, to := range Targets(a) {
@@ -42,10 +41,51 @@ func Warnings(pw *model.ProjectWorkflows, repos []model.RepoMapping, open []mode
 				out = append(out, fmt.Sprintf(
 					"automation %q can never move a task %s -> %s: no workflow it applies to lets a task enter %s and then make that move",
 					a.Name, a.On.To, to, trigger(a.On)))
+				continue
+			}
+			switch {
+			case to == "in_progress" && a.On.To == "ready":
+				out = append(out, fmt.Sprintf(
+					"automation %q starts a task only when somebody is assigned to it: a ready task with no assignee stays ready",
+					a.Name))
+			case to == "in_progress":
+				out = append(out, fmt.Sprintf(
+					"automation %q moves a task to in_progress only when somebody is working on it: one that has no assignee and is not claimed stays %s",
+					a.Name, a.On.To))
 			}
 		}
 	}
 	return out
+}
+
+// shadows reports whether first, which stands above a, ends every pass that a
+// could act in. An automation without a prompt ends each pass it matches in,
+// also when the workflow then refuses its move (WL-REQ-156). With a prompt the
+// model may say no, and the pass goes on.
+func shadows(first, a model.Automation) bool {
+	wider := func(of, than []string) bool {
+		return len(of) == 0 || len(than) > 0 && !slices.ContainsFunc(than, func(v string) bool { return !slices.Contains(of, v) })
+	}
+	var of, than model.AutomationWhen
+	if first.When != nil {
+		of = *first.When
+	}
+	if a.When != nil {
+		than = *a.When
+	}
+	return first.Prompt == "" && len(Targets(first)) == 1 &&
+		first.On.To == a.On.To &&
+		(first.On.From == "" || first.On.From == a.On.From) &&
+		(first.On.Actor == "" || first.On.Actor == a.On.Actor) &&
+		wider(of.Kind, than.Kind) && wider(of.Workflow, than.Workflow)
+}
+
+func shadowed(first, a model.Automation) string {
+	taken := "every task it could act on"
+	if first.On.Actor == "" && (first.When == nil || len(first.When.Kind)+len(first.When.Workflow) == 0) {
+		taken = "every task that enters " + trigger(first.On)
+	}
+	return fmt.Sprintf("%q never acts: %q above it already takes %s", a.Name, first.Name, taken)
 }
 
 // repoWarnings looks at the default workflow, which is what most tasks follow.

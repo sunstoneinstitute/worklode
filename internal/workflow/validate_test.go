@@ -84,7 +84,6 @@ func TestValidateRefusesWorkflows(t *testing.T) {
 	} {
 		refuses(t, "default "+name, one(DefaultName, w), "reserved for the built-in")
 	}
-	refuses(t, "NUL", one("w", model.Workflow{States: core(), Description: "a\x00"}), w, "NUL character")
 	refuses(t, "no default", model.ProjectWorkflows{}, "default is required")
 	refuses(t, "unknown default", model.ProjectWorkflows{Default: "gone"}, `default "gone" names no workflow`)
 }
@@ -147,8 +146,6 @@ func TestValidateRefusesAutomations(t *testing.T) {
 		"one, no prompt":     {func(a *model.Automation) { a.Then = choose("released") }, "needs a prompt"},
 		"blank prompt":       {func(a *model.Automation) { a.Prompt = " \n" }, "prompt is blank"},
 		"long prompt":        {func(a *model.Automation) { a.Prompt = strings.Repeat("é", maxPromptRunes+1) }, "over 2000 characters"},
-		"NUL prompt":         {func(a *model.Automation) { a.Prompt = "a\x00" }, "NUL character"},
-		"NUL actor":          {func(a *model.Automation) { a.On.Actor = "a\x00" }, "NUL character"},
 		"empty choice":       {func(a *model.Automation) { a.Prompt, a.Then = "?", model.AutomationThen{Choose: []string{}} }, "lists 0 states"},
 		"six choices":        {func(a *model.Automation) { a.Prompt, a.Then = "?", choose("a", "b", "c", "d", "e", "f") }, "lists 6 states"},
 		"repeated choice":    {func(a *model.Automation) { a.Prompt, a.Then = "?", choose("ready", "ready") }, "lists ready twice"},

@@ -1971,6 +1971,8 @@ func TestTaskTextWithNUL(t *testing.T) {
 		{"PATCH", "/api/v1/tasks/WL-1", "body", "a\x00b"},
 		{"PATCH", "/api/v1/tasks/WL-1", "workflow", "a\x00b"},
 		{"PATCH", "/api/v1/tasks/WL-1", "deliverables", []string{"manual", "a\x00b"}},
+		{"POST", "/api/v1/tasks/WL-1/complete", "message", "a\x00b"},
+		{"POST", "/api/v1/projects/proj/deliverables", "name", "a\x00b"},
 	} {
 		body := map[string]any{tc.field: tc.value}
 		if tc.method == "POST" {

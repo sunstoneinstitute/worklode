@@ -32,7 +32,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -120,6 +119,10 @@ func parseWebForm(w http.ResponseWriter, r *http.Request) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxWebForm)
 	if err := r.ParseForm(); err != nil {
 		webErr(w, http.StatusBadRequest, "could not read the submitted form")
+		return false
+	}
+	if why := unstorableValue(r.PostForm); why != "" {
+		webErr(w, http.StatusUnprocessableEntity, why)
 		return false
 	}
 	return true
@@ -554,8 +557,11 @@ func (s *server) beginJSONPost(w http.ResponseWriter, r *http.Request, route str
 		return refuse(http.StatusUnsupportedMediaType, "the body must be application/json")
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxJSONPost)
-	raw, err := io.ReadAll(r.Body)
+	raw, err := readBody(w, r, maxJSONPost)
+	var nul *nulError
+	if errors.As(err, &nul) {
+		return refuse(http.StatusUnprocessableEntity, err.Error())
+	}
 	if err != nil {
 		return refuse(http.StatusUnprocessableEntity, "the body could not be read")
 	}

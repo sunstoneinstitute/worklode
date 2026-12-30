@@ -160,6 +160,18 @@ func TestTaskTokenCannotChooseWorkflow(t *testing.T) {
 	if task, err := st.GetTask(t.Context(), id); err != nil || task.Workflow != "" || task.Title != "T" {
 		t.Errorf("task after the refusals = %+v, %v", task, err)
 	}
+	// Nor for a task it files, which it may otherwise do.
+	file := map[string]any{"project": "proj", "title": "Follow-up", "priority": "high", "kind": "bug", "workflow": "default"}
+	if rr := doReq(t, h, "POST", "/api/v1/tasks", scoped, file); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "cannot change the workflow") {
+		t.Errorf("a new task with a workflow, by the task's token = %d %s, want 403", rr.Code, rr.Body.String())
+	}
+	if rr := doReq(t, h, "POST", "/api/v1/tasks", token, file); rr.Code != http.StatusCreated {
+		t.Errorf("a new task with a workflow, by an ordinary token = %d %s", rr.Code, rr.Body.String())
+	}
+	delete(file, "workflow")
+	if rr := doReq(t, h, "POST", "/api/v1/tasks", scoped, file); rr.Code != http.StatusCreated {
+		t.Errorf("a new task by the task's token = %d %s", rr.Code, rr.Body.String())
+	}
 	if rr := doReq(t, h, "PATCH", "/api/v1/tasks/"+id, scoped, map[string]any{"title": "Better"}); rr.Code != http.StatusOK {
 		t.Errorf("title by the task's token = %d %s", rr.Code, rr.Body.String())
 	}

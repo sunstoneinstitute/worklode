@@ -32,7 +32,8 @@ func TestWarnings(t *testing.T) {
 		want []string // one substring per warning, in order
 	}{
 		"nothing chosen":          {nil, nil},
-		"built-in default":        {pw(DefaultName, release, prod), nil},
+		"built-in default":        {pw(DefaultName, release), nil},
+		"another built-in step":   {pw(DefaultName, prod), nil},
 		"done_state not a state":  {pw("bare"), []string{"acme/app is done at deployed_prod"}},
 		"edge some workflow has":  {pw("bare", release), []string{"acme/app"}},
 		"edge no workflow has":    {pw("bare", prod), []string{"acme/app", `"prod" can never move a task merged -> deployed_prod`}},
@@ -128,8 +129,70 @@ func TestWarnsOfStartingUnassigned(t *testing.T) {
 	start := model.Automation{Name: "go", On: model.AutomationTrigger{To: "ready"}, Then: model.AutomationThen{To: "in_progress"}}
 	rework := model.Automation{Name: "rework", On: model.AutomationTrigger{To: "in_review"}, Then: model.AutomationThen{To: "in_progress"}}
 	got := Warnings(&model.ProjectWorkflows{Default: DefaultName, Automations: []model.Automation{start, rework}}, nil, nil)
-	if len(got) != 1 || !strings.Contains(got[0], `"go" starts a task only when somebody is assigned`) {
-		t.Errorf("warnings = %q, want one about go", got)
+	if len(got) != 2 || !strings.Contains(got[0], `"go" starts a task only when somebody is assigned`) ||
+		!strings.Contains(got[1], `"rework" moves a task to in_progress only when somebody is working on it`) || !strings.Contains(got[1], "stays in_review") {
+		t.Errorf("warnings = %q, want one each about go and rework", got)
+	}
+}
+
+// TestWarnsOfShadowed: an automation is said never to act exactly when one
+// above it ends every pass it could act in.
+func TestWarnsOfShadowed(t *testing.T) {
+	t.Parallel()
+	auto := func(name, from, actor string, when *model.AutomationWhen) model.Automation {
+		return model.Automation{Name: name, On: model.AutomationTrigger{To: "merged", From: from, Actor: actor}, When: when, Then: model.AutomationThen{To: "completed"}}
+	}
+	kinds := func(k ...string) *model.AutomationWhen { return &model.AutomationWhen{Kind: k} }
+	flows := func(w ...string) *model.AutomationWhen { return &model.AutomationWhen{Workflow: w} }
+	all := auto("all", "", "", nil)
+	asks := all
+	asks.Prompt = "Is it done?"
+	asked := auto("later", "", "", nil)
+	asked.Prompt = "Is it done?"
+	picks := asks
+	picks.Then = model.AutomationThen{Choose: []string{"completed", "ready"}}
+	refused := all
+	refused.Then.To = "deployed_dev" // not a state of the workflow w
+	elsewhere := all
+	elsewhere.On.To = "in_review"
+
+	for name, tc := range map[string]struct {
+		above, below model.Automation
+		want         string // "" for no such warning
+	}{
+		"same trigger":          {all, auto("later", "", "", nil), "every task that enters merged"},
+		"filtered below":        {all, auto("later", "in_review", "ada", kinds("bug")), "every task that enters merged"},
+		"asks below":            {all, asked, "every task that enters merged"},
+		"same source state":     {auto("all", "in_review", "", nil), auto("later", "in_review", "", nil), "every task that enters merged from in_review"},
+		"wider kinds above":     {auto("all", "", "", kinds("bug", "chore")), auto("later", "", "", kinds("bug")), "every task it could act on"},
+		"same workflow":         {auto("all", "", "", flows("w")), auto("later", "", "", flows("w")), "every task it could act on"},
+		"same actor":            {auto("all", "", "ada", nil), auto("later", "", "ada", nil), "every task it could act on"},
+		"refused still ends it": {refused, auto("later", "", "", nil), "every task that enters merged"},
+		"asks above":            {asks, auto("later", "", "", nil), ""},
+		"picks above":           {picks, auto("later", "", "", nil), ""},
+		"other trigger":         {elsewhere, auto("later", "", "", nil), ""},
+		"narrower source above": {auto("all", "in_review", "", nil), auto("later", "", "", nil), ""},
+		"other source above":    {auto("all", "in_review", "", nil), auto("later", "in_progress", "", nil), ""},
+		"narrower actor above":  {auto("all", "", "ada", nil), auto("later", "", "", nil), ""},
+		"narrower kind above":   {auto("all", "", "", kinds("bug")), auto("later", "", "", nil), ""},
+		"overlapping kinds":     {auto("all", "", "", kinds("bug")), auto("later", "", "", kinds("bug", "chore")), ""},
+		"kind against workflow": {auto("all", "", "", kinds("bug")), auto("later", "", "", flows("w")), ""},
+		"narrower flow above":   {auto("all", "", "", flows("w")), auto("later", "", "", nil), ""},
+	} {
+		got := Warnings(&model.ProjectWorkflows{Default: "w", Workflows: map[string]model.Workflow{"w": {States: core()}},
+			Automations: []model.Automation{tc.above, tc.below}}, nil, nil)
+		i := slices.IndexFunc(got, func(w string) bool { return strings.Contains(w, "never acts") })
+		switch {
+		case tc.want == "" && i >= 0:
+			t.Errorf("%s: %q", name, got[i])
+		case tc.want != "" && (i < 0 || got[i] != `"later" never acts: "all" above it already takes `+tc.want):
+			t.Errorf("%s: warnings = %q, want one about %s", name, got, tc.want)
+		}
+	}
+	// The order is what counts, and one warning is enough.
+	got := Warnings(&model.ProjectWorkflows{Default: DefaultName, Automations: []model.Automation{auto("later", "", "", kinds("bug")), all}}, nil, nil)
+	if strings.Contains(strings.Join(got, " "), "never acts") {
+		t.Errorf("the narrower first: %q", got)
 	}
 }
 

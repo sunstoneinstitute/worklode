@@ -89,14 +89,6 @@ func checkName(name string) error {
 	return nil
 }
 
-// checkText refuses the one character a jsonb column cannot hold.
-func checkText(field, s string) error {
-	if strings.ContainsRune(s, 0) {
-		return fmt.Errorf("the %s holds a NUL character", field)
-	}
-	return nil
-}
-
 func validateWorkflow(name string, w model.Workflow) error {
 	if err := checkName(name); err != nil {
 		return err
@@ -106,9 +98,6 @@ func validateWorkflow(name string, w model.Workflow) error {
 			return nil
 		}
 		return fmt.Errorf("the name is reserved for the built-in workflow")
-	}
-	if err := checkText("description", w.Description); err != nil {
-		return err
 	}
 	seen := map[string]bool{}
 	for _, s := range w.States {
@@ -172,12 +161,6 @@ func validateAutomation(pw model.ProjectWorkflows, a model.Automation) error {
 				return fmt.Errorf("when.workflow %s names no workflow of this project", Quote(w))
 			}
 		}
-	}
-	if err := checkText("on.actor", a.On.Actor); err != nil {
-		return err
-	}
-	if err := checkText("prompt", a.Prompt); err != nil {
-		return err
 	}
 	if utf8.RuneCountInString(a.Prompt) > maxPromptRunes {
 		return fmt.Errorf("the prompt is over %d characters", maxPromptRunes)

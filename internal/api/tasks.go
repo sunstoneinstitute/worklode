@@ -1,15 +1,11 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,39 +28,6 @@ const (
 	invalidPriorityMsg = "invalid priority: must be critical, high, medium, or low"
 	invalidConcernMsg  = "invalid concern: must be completeness, performance, usability, or security"
 )
-
-// refuseNUL answers 422 when a field of req, a request body that is a JSON
-// object, holds a NUL character, and reports whether it did. JSON can carry one
-// and neither a text nor a jsonb column can hold it.
-func refuseNUL(w http.ResponseWriter, req any) bool {
-	raw, err := json.Marshal(req)
-	if err != nil || !bytes.Contains(raw, []byte(`\u0000`)) {
-		return false
-	}
-	var fields map[string]any
-	if json.Unmarshal(raw, &fields) != nil {
-		return false
-	}
-	for _, name := range slices.Sorted(maps.Keys(fields)) {
-		if holdsNUL(fields[name]) {
-			writeErr(w, http.StatusUnprocessableEntity, name+" holds a NUL character (\\u0000), which cannot be stored; remove it")
-			return true
-		}
-	}
-	return false
-}
-
-func holdsNUL(v any) bool {
-	switch v := v.(type) {
-	case string:
-		return strings.ContainsRune(v, 0)
-	case []any:
-		return slices.ContainsFunc(v, holdsNUL)
-	case map[string]any:
-		return slices.ContainsFunc(slices.Collect(maps.Values(v)), holdsNUL)
-	}
-	return false
-}
 
 // validSecretNames rejects the request early with a clean message; the store
 // re-checks (defense in depth for non-HTTP callers).
@@ -105,6 +68,23 @@ var legacyEdgeTypes = map[string]string{
 	"child_of": "childOf", "follow_up_to": "followUpTo", "duplicate_of": "duplicateOf",
 }
 
+// refuseWorkflowChoice answers 403 to a token scoped to one task, and reports
+// whether it did. The workflow says which steps a task has to take, review
+// among them, so the agent working on a task does not get to choose it, nor
+// that of a task it files.
+func (s *server) refuseWorkflowChoice(w http.ResponseWriter, r *http.Request) bool {
+	sub := subjectFrom(r)
+	if sub.TaskID == "" {
+		return false
+	}
+	d := Decision{Reason: "task_scope"}
+	s.observeAuthz(permTaskWrite, d)
+	s.logDenial(r, sub, permTaskWrite, d)
+	writeErr(w, http.StatusForbidden, "token is scoped to task "+sub.TaskID+
+		" and cannot change the workflow the task follows; ask a person to change it")
+	return true
+}
+
 // createTask handles POST /api/v1/tasks.
 func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 	var req model.CreateTaskInput
@@ -112,7 +92,7 @@ func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	if refuseNUL(w, req) {
+	if req.Workflow != "" && s.refuseWorkflowChoice(w, r) {
 		return
 	}
 	req.Parent = strings.TrimSpace(req.Parent)
@@ -690,9 +670,6 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Body, req.Blocks = &md, nil
 	}
-	if refuseNUL(w, req) {
-		return
-	}
 	if req.Title == nil && req.Body == nil && req.Priority == nil && req.Concern == nil &&
 		req.NeedsDecomposition == nil && req.HumanOnly == nil && req.State == nil &&
 		req.Secrets == nil && req.Artifacts == nil && req.Kind == nil && req.Milestone == nil &&
@@ -700,14 +677,7 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "no fields to update")
 		return
 	}
-	// The workflow says which steps the task has to take, review among them, so
-	// the agent working on the task does not get to choose it.
-	if sub := subjectFrom(r); req.Workflow != nil && sub.TaskID != "" {
-		d := Decision{Reason: "task_scope"}
-		s.observeAuthz(permTaskWrite, d)
-		s.logDenial(r, sub, permTaskWrite, d)
-		writeErr(w, http.StatusForbidden, "token is scoped to task "+sub.TaskID+
-			" and cannot change the workflow the task follows; ask a person to change it")
+	if req.Workflow != nil && s.refuseWorkflowChoice(w, r) {
 		return
 	}
 	if req.Due != nil {
