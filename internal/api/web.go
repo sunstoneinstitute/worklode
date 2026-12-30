@@ -209,10 +209,9 @@ func (s *server) globalPlaceholder(destination, heading, message string) http.Ha
 // implemented yet, one honest-unavailable message per key naming the owning
 // spec section. Unknown keys 404 (see projectSectionPage).
 // Deliverables is absent: it is a built destination now (see webform.go's
-// deliverablesPage), routed ahead of this wildcard. Crew, Documents and
-// Activity are absent because the SPA serves them (WL-REQ-1802, WL-REQ-1805).
+// deliverablesPage), routed ahead of this wildcard. Crew, Documents, Activity
+// and Reviews are absent because the SPA serves them (WL-REQ-1802, WL-REQ-1805).
 var projectSections = map[string]struct{ Title, Message string }{
-	"reviews":   {"Reviews", "Governed approval reviews arrive with WL-REQ-124."},
 	"decisions": {"Decisions", "Research decisions arrive with specs 025 and 029."},
 }
 

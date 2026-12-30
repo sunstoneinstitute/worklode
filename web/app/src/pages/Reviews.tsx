@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react"
 import { type Approval, useApprovals } from "@/api/approvals"
 import { ApprovalRow } from "@/components/approval/ApprovalRow"
+import { ApprovalRows } from "@/components/approval/ApprovalRows"
 import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 
@@ -25,30 +25,23 @@ export function Reviews() {
 }
 
 function Queue({ rows }: { rows: Approval[] }) {
-  const queue = useRef<HTMLDivElement>(null)
-  // A decided row leaves the page with the focus in it: the queue takes it over
-  const [decided, setDecided] = useState<number>()
-  const refocusedFor = useRef<number>(undefined)
-  useEffect(() => {
-    if (decided === refocusedFor.current || rows.some((row) => row.id === decided)) return
-    refocusedFor.current = decided
-    queue.current?.focus()
-  }, [rows, decided])
   return (
-    <div ref={queue} tabIndex={-1} className="flex min-w-0 flex-col gap-8 outline-none">
-      {GROUPS.map(({ title, holds }) => {
-        const group = rows.filter(holds)
-        if (group.length === 0) return null
-        return (
-          <Section key={title} title={title} count={group.length}>
-            <RowList label={title}>
-              {group.map((row) => (
-                <ApprovalRow key={row.id} approval={row} onDecided={() => setDecided(row.id)} />
-              ))}
-            </RowList>
-          </Section>
-        )
-      })}
-    </div>
+    <ApprovalRows rows={rows}>
+      {(onDecided) =>
+        GROUPS.map(({ title, holds }) => {
+          const group = rows.filter(holds)
+          if (group.length === 0) return null
+          return (
+            <Section key={title} title={title} count={group.length}>
+              <RowList label={title}>
+                {group.map((row) => (
+                  <ApprovalRow key={row.id} approval={row} onDecided={() => onDecided(row.id)} />
+                ))}
+              </RowList>
+            </Section>
+          )
+        })
+      }
+    </ApprovalRows>
   )
 }

@@ -369,7 +369,7 @@ func TestEveryPageRendersTheShell(t *testing.T) {
 	}{
 		{"/intake", global, true},
 		{"/projects/proj/milestones", project, true},
-		{"/projects/proj/reviews", project, true}, {"/projects/proj/decisions", project, true},
+		{"/projects/proj/decisions", project, true},
 		{"/projects/proj/deliverables", project, true},
 		{"/projects/proj/deliverables/new", project, true},
 		{"/projects/proj/chore/1", project, false},
@@ -413,10 +413,9 @@ func TestProjectSections(t *testing.T) {
 	st, h, _ := newTestServer(t)
 	createProject(t, st, "proj")
 
-	// Deliverables, Crew, Documents and Activity are absent on purpose: they
-	// have their own pages (webform_test.go; the SPA serves the other three).
+	// Deliverables, Crew, Documents, Activity and Reviews are absent on purpose:
+	// they have their own pages (webform_test.go; the SPA serves the other four).
 	sections := map[string]string{
-		"reviews":   "WL-REQ-124",
 		"decisions": "specs 025 and 029",
 	}
 	for section, want := range sections {
@@ -443,7 +442,7 @@ func TestProjectSections(t *testing.T) {
 		t.Fatalf("unknown section status = %d, want 404; body %s", rr.Code, rr.Body.String())
 	}
 
-	rr = doReq(t, h, "GET", "/projects/nosuch/reviews", "", nil)
+	rr = doReq(t, h, "GET", "/projects/nosuch/decisions", "", nil)
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("unknown project section status = %d, want 404; body %s", rr.Code, rr.Body.String())
 	}

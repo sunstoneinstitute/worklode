@@ -3,6 +3,8 @@ import { HttpError, useReview, useReviewGuide } from "@/api/queries"
 import type { Review as ReviewData, ReviewGuide } from "@/api/queries"
 import { ThreadItem } from "@/editor/CommentPanel"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
+import { AppLink } from "@/components/view/app-link"
+import { usePageTitle } from "@/hooks/use-page-title"
 import { NotFound } from "@/pages/NotFound"
 
 /**
@@ -21,6 +23,7 @@ export function Review() {
 }
 
 function ReviewBody({ review, id }: { review: ReviewData; id: string }) {
+  usePageTitle(`Review ${review.id}: ${review.subject_title ?? ""}`)
   const rounds = review.rounds ?? []
   const threads = review.threads ?? []
   const focused = rounds.at(-1)?.focused ?? false
@@ -28,9 +31,17 @@ function ReviewBody({ review, id }: { review: ReviewData; id: string }) {
   return (
     <main className="flex flex-col gap-6 p-5 pt-8 text-sm lg:p-page">
       <header className="flex flex-col gap-1">
-        <h1 className="text-22 font-medium">Review {review.id}: {review.task || `${review.subject} ${review.doc || review.rule || ""}`}</h1>
-        <p>
-          {review.state}, opened by {review.opened_by} {review.opened_at?.slice(0, 10)}. Reviewers: {(review.reviewers ?? []).join(", ") || "none"}.
+        <h1 className="text-22 font-medium wrap-anywhere">
+          Review {review.id}: {review.subject_title || review.task || `${review.subject} ${review.doc || review.rule || ""}`}
+        </h1>
+        <p className="wrap-anywhere">
+          {review.subject_ref ? (
+            <>
+              Of <AppLink href={review.subject_url ?? ""}>{review.subject_ref}</AppLink>,{" "}
+            </>
+          ) : null}
+          {(review.state ?? "").replaceAll("_", " ")}, opened by {review.opened_by_name || review.opened_by} {review.opened_at?.slice(0, 10)}. Reviewers:{" "}
+          {(review.reviewer_names ?? review.reviewers ?? []).join(", ") || "none"}.
         </p>
         {review.reason ? <p>{review.reason}</p> : null}
       </header>
@@ -40,7 +51,7 @@ function ReviewBody({ review, id }: { review: ReviewData; id: string }) {
         <ul className="flex flex-col gap-1">
           {rounds.map((r) => (
             <li key={r.round}>
-              Round {r.round}: {r.verdict} by {r.actor}{r.focused ? " (focused)" : ""}
+              Round {r.round}: {(r.verdict ?? "").replaceAll("_", " ")} by {r.actor}{r.focused ? " (focused)" : ""}
               {r.overall_note ? `. ${r.overall_note}` : ""}
             </li>
           ))}

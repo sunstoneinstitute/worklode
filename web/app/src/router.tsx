@@ -33,6 +33,7 @@ import { ProjectDeleted } from "@/pages/ProjectDeleted"
 import { ProjectDocuments } from "@/pages/ProjectDocuments"
 import { ProjectOverview } from "@/pages/ProjectOverview"
 import { ProjectProgress } from "@/pages/ProjectProgress"
+import { ProjectReviews } from "@/pages/ProjectReviews"
 import { ProjectTasks } from "@/pages/ProjectTasks"
 import { Review } from "@/pages/Review"
 import { Reviews } from "@/pages/Reviews"
@@ -253,6 +254,12 @@ const editRuleRoute = createRoute({
   component: EditRule,
 })
 
+const projectReviewsRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "reviews",
+  component: ProjectReviews,
+})
+
 const reviewRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "reviews/$reviewId",
@@ -288,6 +295,7 @@ export const routeTree = rootRoute.addChildren([
     ...taskPageRoutes,
     editBodyRoute,
     editRuleRoute,
+    projectReviewsRoute,
     reviewRoute,
   ]),
 ])

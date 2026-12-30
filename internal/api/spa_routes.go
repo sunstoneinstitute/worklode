@@ -32,6 +32,7 @@ var spaRoutes = []string{
 	"/projects/$projectId/progress",
 	"/projects/$projectId/rally/$n",
 	"/projects/$projectId/review/$n",
+	"/projects/$projectId/reviews",
 	"/projects/$projectId/reviews/$reviewId",
 	"/projects/$projectId/rule/$n",
 	"/projects/$projectId/rule/$n/$ver",

@@ -105,6 +105,7 @@ var routeGuards = map[string]routeGuard{
 	"GET /projects/{projectId}/documents": guarded(permWebRead),
 	"GET /projects/{projectId}":           guarded(permWebRead),
 	"GET /projects/{projectId}/deleted":   guarded(permWebRead),
+	"GET /projects/{projectId}/reviews":   guarded(permWebRead),
 	// The rule body editor; the document and task one is served through
 	// "GET /projects/{proj}/{kind}/{n}/{ver}" (spaViaCanonical).
 	"GET /projects/{projectId}/rule/{n}/edit":      guarded(permWebRead),

@@ -104,8 +104,8 @@ function seed() {
   const threads: ReviewThread[] = []
   // Reviews (WL-REQ-1322): an open review of a p1 spec and one of a p2 spec, and guides by review id
   const reviews: Review[] = [
-    { id: 1, subject: "doc", doc: 1, state: "open", base_ref: "1", round: 0, opened_by: "ada", opened_at: new Date(Date.now() - 3 * 86_400_000).toISOString(), reviewers: ["stig"], rounds: [], threads: [] },
-    { id: 2, subject: "doc", doc: 4, state: "open", base_ref: "1", round: 0, opened_by: "bob", opened_at: new Date().toISOString(), reviewers: ["ada"], rounds: [], threads: [] },
+    { id: 1, subject: "doc", doc: 1, project: "p1", subject_ref: "WL-SPEC-3", subject_title: "Launch plan", subject_url: "/projects/p1/spec/3", state: "open", base_ref: "1", round: 0, opened_by: "ada", opened_by_name: "Ada Lovelace", opened_at: new Date(Date.now() - 3 * 86_400_000).toISOString(), reviewers: ["stig"], reviewer_names: ["Stig Bakken"], rounds: [], threads: [] },
+    { id: 2, subject: "doc", doc: 4, project: "p2", subject_ref: "DP-SPEC-1", subject_title: "Glacier schema", subject_url: "/projects/p2/spec/1", state: "open", base_ref: "1", round: 0, opened_by: "bob", opened_by_name: "Bob", opened_at: new Date().toISOString(), reviewers: ["ada"], reviewer_names: ["Ada Lovelace"], rounds: [], threads: [] },
   ]
   const guides: Record<number, ReviewGuide> = {}
   return { reviews, guides, threads, me, projects, crew, participants, leadHandoffs, tasks, summaries, docs, rules, documents, ideas, litmusTests, preResearch, intakeConfigured, locks }
