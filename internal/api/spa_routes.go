@@ -27,6 +27,7 @@ var spaRoutes = []string{
 	"/projects/$projectId/rule/$n/$ver",
 	"/projects/$projectId/rule/$n/edit",
 	"/projects/$projectId/tasks",
+	"/projects/$projectId/term/$slug",
 	"/tasks",
 }
 
@@ -44,6 +45,7 @@ var spaViaCanonical = map[string]bool{
 	"/projects/$projectId/$kind/$n/edit": true,
 	"/projects/$projectId/rule/$n":       true,
 	"/projects/$projectId/rule/$n/$ver":  true,
+	"/projects/$projectId/term/$slug":    true,
 }
 
 // muxPattern turns a TanStack route ("/projects/$id") into its ServeMux path

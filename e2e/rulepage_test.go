@@ -3,7 +3,7 @@
 // rulepage_test.go drives a rule's page over public surfaces only: its
 // address is the SPA shell with a real 404 and the ref redirect in front, and
 // the session reads and accepts the rule over /api/v1 as the page does
-// (WL-REQ-1756).
+// (WL-REQ-1756). A definition's term page works the same way.
 package e2e
 
 import (
@@ -115,5 +115,15 @@ func TestWebAppRulePage(t *testing.T) {
 	call(http.MethodGet, "/api/v1/rules/WEB-REQ-1", "", http.StatusOK, &rule)
 	if rule.Status != "accepted" || rule.Accept != nil || rule.LastAcceptedVersion != 2 {
 		t.Errorf("after accepting: %s, accept %+v, last accepted version %d", rule.Status, rule.Accept, rule.LastAcceptedVersion)
+	}
+
+	// A definition is also its term's page, and an unknown term is a real 404 (WL-REQ-1368).
+	call(http.MethodPost, "/api/v1/rules", `{"project":"web","kind":"definition","heading":"Sample jar","body":"A jar, see WEB-REQ-1."}`, http.StatusCreated, nil)
+	call(http.MethodGet, "/projects/web/term/sample-jar", "", http.StatusOK, nil)
+	call(http.MethodGet, "/projects/web/term/no-such-term", "", http.StatusNotFound, nil)
+	var term model.TermDetail
+	call(http.MethodGet, "/api/v1/projects/web/terms/sample-jar?as=blocks&reading=true", "", http.StatusOK, &term)
+	if term.Rule.Ref != "WEB-RULE-2" || term.Instance || len(term.Blocks) != 1 {
+		t.Errorf("term = %+v, want the definition's own text", term)
 	}
 }
