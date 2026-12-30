@@ -167,8 +167,30 @@ func TestSaveTrimsLines(t *testing.T) {
 			}
 		}
 	}
+	// Indented text, as pasted, after another block.
+	pasted := []model.EditorBlock{block("paragraph", "", run("a")), block("paragraph", "", run("    if x {\n        y")), block("paragraph", "", run("    }"))}
+	if got, err := mdblocks.Save("task", pasted); err != nil || string(got) != "a\n\nif x {\\\ny\n\n}\n" {
+		t.Errorf("pasted: got %q, %v", got, err)
+	}
 	if got, err := mdblocks.Save("rule", []model.EditorBlock{block("heading", `{"level":2}`, run("\t    x  "))}); err != nil || string(got) != "## x\n" {
 		t.Errorf("heading: got %q, %v", got, err)
+	}
+}
+
+// TestSaveFootnote: a footnote's note makes source of the text with its mark,
+// so neither reads the same without the other. That is no reason to refuse.
+func TestSaveFootnote(t *testing.T) {
+	const md = "A note.[^1]\n\nMore.\n\n[^1]: The note.\n"
+	blocks, err := mdblocks.Parse([]byte(md), mdblocks.Subject("rule"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := mdblocks.Save("rule", blocks); err != nil || string(got) != md {
+		t.Errorf("opened: got %q, %v", got, err)
+	}
+	blocks[1].Content = []model.InlineContent{run("Less.")}
+	if got, err := mdblocks.Save("rule", blocks); err != nil || string(got) != strings.Replace(md, "More", "Less", 1) {
+		t.Errorf("edited: got %q, %v", got, err)
 	}
 }
 

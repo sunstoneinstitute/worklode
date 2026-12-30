@@ -32,6 +32,7 @@ type shown struct {
 	rows [][][]glyph
 	kids []shown
 	at   *place
+	read bool // from the Markdown of a source block
 }
 
 // place is where a block is in the blocks a person edited.
@@ -117,7 +118,7 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 			s.text = nil
 		case "image":
 			s.prop = hrefShown(p.URL)
-			s.text = glyphs([]model.InlineContent{{Type: "text", Text: p.Caption}})
+			s.text = linkGlyphs(p.Caption)
 		case "table":
 			s.rows = showRows(b.TableContent)
 		case "source":
@@ -185,15 +186,19 @@ func showRows(tc *model.TableContent) [][][]glyph {
 func glyphs(runs []model.InlineContent) []glyph {
 	var out []glyph
 	links := 0
-	var add func(runs []model.InlineContent, href string, link int)
-	add = func(runs []model.InlineContent, href string, link int) {
+	var add func(runs []model.InlineContent, href string, link int, url bool)
+	add = func(runs []model.InlineContent, href string, link int, url bool) {
 		for i := 0; i < len(runs); {
 			r := runs[i]
 			i++
 			if r.Type == "link" {
 				links++
 				from := len(out)
-				add(r.Content, hrefShown(r.Href), links)
+				target := hrefShown(r.Href)
+				if target == "" {
+					target = "\x00" // it is a link still
+				}
+				add(r.Content, target, links, isURL(r))
 				if len(out) == from {
 					continue // no one sees a link with no text
 				}
@@ -213,7 +218,7 @@ func glyphs(runs []model.InlineContent) []glyph {
 			}
 			text := joined.String()
 			if !g.code {
-				text = readText(text)
+				text = readMarks(text, true, link > 0 && !url)
 			}
 			for _, c := range text {
 				g.r = c
@@ -223,7 +228,7 @@ func glyphs(runs []model.InlineContent) []glyph {
 			}
 		}
 	}
-	add(runs, "", 0)
+	add(runs, "", 0, false)
 	return settle(trim(out))
 }
 
@@ -254,21 +259,32 @@ var entity = regexp.MustCompile(`\A&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z
 
 var emojis = definition.Github()
 
-// readText is t with the entities and emoji shortcodes in it as their characters.
-func readText(t string) string {
+// urlText matches a URL as goldmark's linkify extension does.
+var urlText = regexp.MustCompile(`(?:^|[\s*_~(])(?:(?:https?|ftp)://|www\.)[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-z]+(?::\d+)?(?:[/#?][-a-zA-Z0-9@:%_+.~#$!?&/=();,'">^{}\[\]` + "`" + `]*)?`)
+
+// readEmoji is t with its emoji shortcodes as emoji.
+func readEmoji(t string, link bool) string { return readMarks(t, false, link) }
+
+// readMarks is t with its emoji shortcodes and, with entities, its entities as
+// their characters. A URL holds no shortcode, but for one in a link's text or a
+// caption, which is not itself a link.
+func readMarks(t string, entities, link bool) string {
 	if !strings.ContainsAny(t, "&:") {
 		return t
 	}
-	return readMarks(t, true)
-}
-
-// readEmoji is t with its emoji shortcodes as emoji.
-func readEmoji(t string) string { return readMarks(t, false) }
-
-func readMarks(t string, entities bool) string {
 	var b strings.Builder
+	var urls [][]int
+	if !link {
+		urls = urlText.FindAllStringIndex(t, -1)
+	}
 	for i := 0; i < len(t); i++ {
+		for len(urls) > 0 && i >= urls[0][1] {
+			urls = urls[1:]
+		}
 		c := t[i]
+		if c == ':' && len(urls) > 0 && i >= urls[0][0] {
+			c = 0 // a URL's own
+		}
 		if i > 0 && t[i-1] == '\\' {
 			c = 0 // the backslash keeps it from being read
 		}
@@ -326,6 +342,15 @@ func trim(gs []glyph) []glyph {
 		out = out[:len(out)-1]
 	}
 	return out
+}
+
+// linkGlyphs is the glyphs of plain text in a link or a caption.
+func linkGlyphs(t string) []glyph {
+	var out []glyph
+	for _, c := range readMarks(t, true, true) {
+		out = append(out, glyph{r: c})
+	}
+	return trim(out)
 }
 
 // settle takes from whitespace what cannot be seen on it: bold and italic, a
