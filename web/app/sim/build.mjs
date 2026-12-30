@@ -15,7 +15,7 @@ export async function bundle(checkout, entry, outDir, { browser }) {
   const app = path.join(checkout, "web/app")
   await build({
     configFile: false,
-    root: browser ? here : app,
+    root: app, // where Tailwind looks for class names
     logLevel: "error",
     mode: "production",
     define: { "process.env.NODE_ENV": '"production"' },
@@ -28,9 +28,15 @@ export async function bundle(checkout, entry, outDir, { browser }) {
       minify: false,
       assetsInlineLimit: 0,
       ssr: browser ? undefined : path.join(here, entry),
-      rolldownOptions: browser ? { input: path.join(here, entry) } : undefined,
+      rolldownOptions: browser ? { input: path.join(here, entry), output: { entryFileNames: "page.js", assetFileNames: "[name][extname]" } } : undefined,
     },
   })
+  if (!browser) return
+  const styles = readdirSync(outDir).filter((f) => f.endsWith(".css"))
+  writeFileSync(
+    path.join(outDir, "page.html"),
+    `<!doctype html><html lang="en"><head><meta charset="UTF-8"><title>Body editor simulator</title>${styles.map((f) => `<link rel="stylesheet" href="/${f}">`).join("")}</head><body><div id="root"></div><script type="module" src="/page.js"></script></body></html>`,
+  )
 }
 
 /** This directory's own imports resolve in the checkout, so the bundle holds each package once */
@@ -63,13 +69,25 @@ export function buildServer(checkout, out) {
   return save
 }
 
-/** Starts bodysave; resolves to its URL and a stop function */
-export async function startServer(bin, args = [], env = {}) {
+/** Leaves no process behind when a run is stopped */
+export function endWithUs(child) {
+  process.once("exit", () => child.kill())
+}
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(1))
+
+// Text under a paragraph, which Markdown cannot hold: only a checked save refuses it
+const UNSTORABLE = [{ type: "paragraph", content: [{ type: "text", text: "above" }], children: [{ type: "paragraph", content: [{ type: "text", text: "nested" }] }] }]
+
+/** Starts bodysave and proves it saves the way `checked` says; resolves to its URL and a stop function */
+export async function startServer(bin, checked, args = [], env = {}) {
   const child = spawn(bin, args, { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, ...env } })
   const url = await new Promise((resolve, reject) => {
     child.stdout.once("data", (d) => resolve(String(d).trim()))
     child.once("exit", (code) => reject(new Error(`bodysave exited with ${code}`)))
   })
+  endWithUs(child)
+  const probe = await fetch(`${url}/save`, { method: "POST", body: JSON.stringify({ blocks: UNSTORABLE, subject: "rule" }) })
+  if ((probe.status === 422) !== checked) throw new Error(`the server save should be ${checked ? "checked" : "unchecked"}, and answered ${probe.status} to a nested paragraph`)
   return { url, stop: () => child.kill() }
 }
 

@@ -4,8 +4,8 @@ import type { Node as PMNode } from "prosemirror-model"
 // two of them differ. Nothing here comes from the Go converter it judges.
 //
 // Left out, because they are not text: empty paragraphs, spaces and tabs at
-// the ends of a line, line breaks at the end of a block, column widths, and
-// the style of a space.
+// the ends of a line, line breaks at the end of a block, column widths, the
+// style of a space, and the link of an address to itself.
 
 /** A line of text as [character, its marks] pairs, runs joined */
 type Run = [text: string, marks: string]
@@ -35,6 +35,24 @@ function marksOf(node: PMNode): string {
 
 const lineText = (line: Run[]) => line.map((r) => r[0]).join("")
 
+const LINK = /link\((.*?)\)(?= |$)/
+
+/** An address that links to itself reads the same with and without the link */
+function withoutOwnLinks(line: Run[]): Run[] {
+  const out: Run[] = []
+  for (let i = 0; i < line.length; ) {
+    const href = LINK.exec(line[i][1])?.[1]
+    let end = i + 1
+    while (href !== undefined && end < line.length && LINK.exec(line[end][1])?.[1] === href) end++
+    const run = line.slice(i, end)
+    const text = lineText(run)
+    const own = href !== undefined && [text, `http://${text}`, `mailto:${text}`].includes(href)
+    out.push(...run.map(([t, m]): Run => [t, own ? m.replace(LINK, "").trim().replace(/ {2,}/g, " ") : m]))
+    i = end
+  }
+  return out
+}
+
 function trimLine(line: Run[]): Run[] {
   const text = lineText(line)
   const start = text.length - text.replace(/^[ \t]+/, "").length
@@ -52,12 +70,18 @@ function trimLine(line: Run[]): Run[] {
 function lines(textblock: PMNode, exact: boolean): Run[][] {
   const out: Run[][] = [[]]
   textblock.forEach((node) => {
-    if (node.isText) out.at(-1)!.push([node.text!, marksOf(node)])
+    if (node.isText && exact) out.at(-1)!.push([node.text!, marksOf(node)])
+    else if (node.isText) {
+      // A block that was code keeps its newlines, which show as line breaks
+      const [first, ...rest] = node.text!.split("\n")
+      out.at(-1)!.push([first, marksOf(node)])
+      for (const text of rest) out.push([[text, marksOf(node)]])
+    }
     else if (node.type.name === "hardBreak") out.push([])
     else out.at(-1)!.push([`<${node.type.name}>`, ""])
   })
   if (exact) return out
-  const trimmed = out.map(trimLine)
+  const trimmed = out.map((line) => trimLine(withoutOwnLinks(line)))
   while (trimmed.length && !trimmed.at(-1)!.length) trimmed.pop()
   return trimmed
 }

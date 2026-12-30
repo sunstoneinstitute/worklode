@@ -1,7 +1,7 @@
 import { type Node as PMNode } from "prosemirror-model"
 import { TextSelection } from "prosemirror-state"
 import type { Blocks, BodyEditorInstance } from "@/editor/BodyEditor"
-import { type Outcome, mount, saveAndReopen, server } from "./harness"
+import { type Outcome, mount, check, server } from "./harness"
 import { type Random, random } from "./random"
 
 // The four measurements of baseline.mjs, in jsdom. Each edit goes in the way
@@ -161,6 +161,8 @@ export interface Row {
   wrong: number
   refused: number
   crashed: number
+  /** The edits left the page as it was, as Tab does where nothing may nest */
+  unchanged: number
   /** Text right, but a style, link, break or block differs */
   other: Record<string, number>
   examples: string[]
@@ -182,13 +184,15 @@ export async function measure(base: string, docs: { name: string; md: string; su
   }
   const rows: Row[] = []
   for (const [m, { name, earlier, run }] of MEASURES.entries()) {
-    const row: Row = { name, earlier, sessions: 0, wrong: 0, refused: 0, crashed: 0, other: {}, examples: [] }
+    const row: Row = { name, earlier, sessions: 0, wrong: 0, refused: 0, crashed: 0, unchanged: 0, other: {}, examples: [] }
     for (const doc of opened) {
       h.open(doc.blocks)
+      const opened = h.editor.prosemirrorState.doc
       let outcome: Outcome
       try {
         if (!run(h.editor, random(seed + hash(doc.name) + m * 104729))) continue
-        outcome = await saveAndReopen(h, api, doc.subject)
+        if (h.editor.prosemirrorState.doc.eq(opened)) row.unchanged++
+        outcome = await check(h, api, doc.subject)
       } catch (e) {
         row.crashed++
         row.sessions++

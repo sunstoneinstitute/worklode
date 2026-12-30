@@ -1,13 +1,12 @@
 // Command bodysave is the server half of the body editor's simulator
 // (web/app/sim). It loads and saves a body as lode-server does, without a
-// database: GET ?as=blocks is mdblocks.Parse, and a blocks write is
-// blocksMarkdown (internal/api) followed by the store's normalisation. It is a
+// database: GET ?as=blocks is mdblocks.Parse, and a blocks write is save
+// (save_checked.go, or save.go for a checkout without mdblocks.Save). It is a
 // test tool: run by the simulator's scripts and never shipped.
 package main
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -97,18 +96,6 @@ func main() {
 	fmt.Printf("http://%s\n", ln.Addr()) // the script reads the port from this line
 	log.Fatal(http.Serve(ln, mux))       //nolint:gosec // local, for the length of a run
 }
-
-// checkBlocks is what internal/api's blocksMarkdown checks before it writes.
-func checkBlocks(blocks []model.EditorBlock) error {
-	for _, b := range blocks {
-		if err := b.Validate(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-var errTooLarge = errors.New("the blocks' Markdown is too large")
 
 // bodies lists the Markdown files of dirs, sorted.
 func bodies(dirs string) ([]string, error) {

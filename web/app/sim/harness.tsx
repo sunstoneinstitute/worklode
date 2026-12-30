@@ -1,4 +1,6 @@
 import { blockToNode } from "@blocknote/core"
+import { SuggestionMenu } from "@blocknote/core/extensions"
+import type { Node as PMNode } from "prosemirror-model"
 import { EditorState, Selection } from "prosemirror-state"
 import { useState } from "react"
 import { createRoot } from "react-dom/client"
@@ -13,6 +15,8 @@ export interface Harness {
   editor: BodyEditorInstance
   /** Shows other blocks as a freshly opened page would, without mounting again */
   open: (blocks: Blocks) => void
+  /** The document an editor opened on these blocks starts with; throws where the app's does */
+  docOf: (blocks: Blocks) => PMNode
   /** The blocks a save sends: what BodyEditor last reported */
   current: () => Blocks
 }
@@ -42,15 +46,23 @@ export async function mount(root: HTMLElement): Promise<Harness> {
     createRoot(root).render(<Page />)
   })
   while (editor.headless) await new Promise((r) => setTimeout(r, 5))
+  // As BlockNoteEditor's constructor reads `initialContent`
+  const docOf = (blocks: Blocks) => {
+    const { schema } = editor.prosemirrorState
+    const nodes = (blocks.length ? blocks : EMPTY).map((b) => blockToNode(b as never, schema, editor.schema.styleSchema))
+    const doc = schema.node("doc", null, schema.node("blockGroup", null, nodes))
+    doc.check()
+    return doc
+  }
   return {
     editor,
+    docOf,
     open(blocks) {
       const view = editor.prosemirrorView!
-      const { schema, plugins } = view.state
-      const nodes = (blocks.length ? blocks : EMPTY).map((b) => blockToNode(b as never, schema, editor.schema.styleSchema))
-      const doc = schema.node("doc", null, schema.node("blockGroup", null, nodes))
-      doc.check()
-      view.updateState(EditorState.create({ doc, plugins, selection: Selection.atStart(doc) }))
+      const doc = docOf(blocks)
+      // The menu's own closeMenu does nothing while the caret is in a code block
+      editor.getExtension(SuggestionMenu)?.store.setState(undefined)
+      view.updateState(EditorState.create({ doc, plugins: view.state.plugins, selection: Selection.atStart(doc) }))
       current = blocks
     },
     current: () => current,
@@ -84,23 +96,27 @@ export interface Outcome {
   before: Shown[]
   after?: Shown[]
   md?: string
+  blocks?: Blocks
 }
 
-/** Saves what the editor holds, opens what was stored, and compares the two screens */
-export async function saveAndReopen(h: Harness, api: ReturnType<typeof server>, subject: string): Promise<Outcome> {
+/** Saves what the editor holds, opens what was stored, and compares the two screens. Leaves the editor as it is. */
+export async function check(h: Harness, api: ReturnType<typeof server>, subject: string): Promise<Outcome> {
   const before = shown(h.editor.prosemirrorState.doc)
   const sent = h.current()
   const saved = await api.save(sent, subject)
   if (!saved.ok) return { refused: saved.reason, before }
-  h.open(saved.blocks)
-  const after = shown(h.editor.prosemirrorState.doc)
+  let after: Shown[]
+  try {
+    after = shown(h.docOf(saved.blocks))
+  } catch (e) {
+    return { before, md: saved.md, wrong: { kind: "will not open again", before: "", after: (e as Error).message } }
+  }
   let wrong = difference(before, after)
   if (wrong && before.some((b) => b.type === "source")) {
     // A source block says what its Markdown reads as, so a save may turn one into the blocks it spells
-    h.open(await readSources(sent, api, subject))
-    wrong = difference(shown(h.editor.prosemirrorState.doc), after)
+    wrong = difference(shown(h.docOf(await readSources(sent, api, subject))), after)
   }
-  return { before, after, md: saved.md, wrong: wrong ?? undefined }
+  return { before, after, md: saved.md, blocks: saved.blocks, wrong: wrong ?? undefined }
 }
 
 async function readSources(blocks: Blocks, api: ReturnType<typeof server>, subject: string): Promise<Blocks> {
