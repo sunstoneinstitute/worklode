@@ -24,6 +24,8 @@ and the rules for adding and retiring skills.
 | `worklode` orientation skill's command catalog | `plugins/claude/lode/skills/worklode/references/commands.md` | `lode` users, on demand | yes — `go test ./internal/cmd -run TestCommandReference -update-command-ref` |
 | Org onboarding | `sunstoneinstitute/claude-plugins` → `plugins/sunstone-dev/skills/worklode-onboarding/SKILL.md` | any Sunstone repo adopting Worklode | no — **and out of this tree** |
 | Agent host scripts | `.github/agent-host/supervisor.sh`, `.github/agent-host/poke.sh` | the unattended sessions on hel01 | no |
+| Prompt of an unattended run | `internal/runner/prompt/agent.tmpl` | the agents of an unattended run, in their sandboxes | no |
+| Sandbox entry point | `docker/worker/worker.sh`, `docker/worker/standin.py` | the same agents, and the stand-in for them in tests | no |
 
 Three of these need care beyond ordinary editing.
 
@@ -133,6 +135,17 @@ agent host silently — the session still starts, it just has nothing to do.
 with the skill (`--project`, `--kind`, `--strict-focus`); a flag that leaves one
 side has to leave the other. `TestAgentSurfaces` sees the `lode` invocations in
 both, but not the skill path, so that one is on you.
+
+**An unattended run's agent is told what to do in two places.** The prompt
+names `lode` commands, and `TestAgentSurfaces` reads it. `worker.sh` runs them
+before the agent starts, and reads their output:
+
+- `lode install --no-agent --no-statusline`
+- `lode work next <id> --json`, of which it needs `worktree`
+
+`standin.py` also runs `lode task brief <id> --json`. No test reads the scripts
+as text. `TestSandboxWorksATask` in `e2e/` runs them with the real `lode`, so
+`make test-e2e` fails when one of these commands changes.
 
 **The onboarding skill lives in another repository.** It walks a repo through
 `lode login`, `lode project`, `.worklode/config.toml` and `lode install`, so it

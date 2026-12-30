@@ -343,6 +343,31 @@ threshold); a systemd-tmpfiles aging rule on `/tmp` (host-wide blast radius
 for a runner-specific problem — worth revisiting if a non-runner source turns
 out to be the one refilling it).
 
+## Sandboxes of unattended runs
+
+The agents of an unattended run (WL-SPEC-86) work in containers on this machine,
+beside CI's. `internal/runner/sandbox` starts them, and its package comment says
+what they can reach. For the machine this matters:
+
+- **The daemon is the one `DOCKER_HOST` names.** A rootless daemon of a dedicated
+  user keeps the runner out of the `docker` group, which is root on hel01 by
+  another name. The runner then has to be that user. It needs cgroup v2 with
+  the memory and pids controllers, which systemd delegates by default. Without
+  them the runner starts no agent. For a CPU limit as well, add
+  `Delegate=cpu cpuset io memory pids` to `user@.service`.
+- **Its containers carry labels, `worklode.role` first of all**, and it touches no
+  others. `docker ps --all --filter label=worklode.role` lists them.
+- **One agent gets 8 CPUs, 16 GiB of memory, 4096 processes and 40 GiB of disk**
+  unless the flags `--sandbox-cpus`, `--sandbox-memory-gib`, `--sandbox-pids`
+  and `--sandbox-disk-gib` say otherwise.
+- **`scripts/worker-image.sh` builds the image** and prints its name, a digest
+  over everything in it. The same checkout builds it once. Old ones stay until
+  `docker image prune --all --filter label=worklode.image` removes those that no
+  container uses.
+
+The docker tests of that package run in the `test` job, on the runner's own
+daemon and with the same labels.
+
 ## The agent host (`gha-agent-host`)
 
 hel01 also hosts the long-lived Claude Code worker sessions. They are not a CI
