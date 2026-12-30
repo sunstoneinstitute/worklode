@@ -57,8 +57,8 @@ on. Without these types Flux cannot apply the overlay at all.
 ## Turn backups on
 
 Do this once per cluster. On a database that already holds data (hzdev today),
-follow the order exactly. On a first installation, do the same steps with the
-two differences named at the end of this section.
+follow the order exactly. On a first installation, use the shorter list under
+"On a first installation".
 
 ### 1. Supply the credential
 
@@ -145,9 +145,17 @@ It ends with `"ok": true`. From here on it runs every night.
 
 ### On a first installation
 
-There is no data at risk and no restart. Fill in the values, do the preflight as
-soon as the namespace and the operator exist, and merge the overlay with backups
-already on. Then take the first base backup and run the first check as above.
+This is the case for hzprod if no Worklode database runs there yet. There is no
+data at risk and no restart, so backups can be on from the first day:
+
+1. Fill in the `OWNER-CHOICE` values, and create the namespace
+   (`kubectl create namespace worklode`).
+2. Do the preflight. It matters here too: with a credential that does not work,
+   the new database fills its volume in the same way.
+3. Uncomment the two overlay lines before Flux installs Worklode.
+4. Take the first base backup and run the first check as above.
+
+If a database does turn out to run there already, follow the full order above.
 
 ## Read the nightly result
 
