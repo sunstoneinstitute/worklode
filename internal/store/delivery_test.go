@@ -409,20 +409,6 @@ func TestConfirmedFrontierFrom(t *testing.T) {
 
 func ptrTo[T any](v T) *T { return &v }
 
-func TestNormalizeEnvironment(t *testing.T) {
-	t.Parallel()
-	cases := map[string]string{
-		"dev": "dev", "test": "dev", "development": "dev", "staging": "dev",
-		"prod": "prod", "production": "prod", "Production": "prod",
-		"copilot": "", "github-pages": "", "pypi": "", "dev-apply": "",
-	}
-	for in, want := range cases {
-		if got := NormalizeEnvironment(in); got != want {
-			t.Errorf("NormalizeEnvironment(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // taskStateForTest reads a task's state directly.
 func taskStateForTest(t *testing.T, tx *sql.Tx, id string) string {
 	t.Helper()

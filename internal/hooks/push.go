@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -103,7 +104,7 @@ func (a *applier) applyPush(tx *sql.Tx, eventID int64, repo, defaultBranch strin
 	}
 
 	if env, ok := strings.CutPrefix(branch, "last-deploy/"); ok {
-		if store.NormalizeEnvironment(env) == "" {
+		if model.NormalizeEnvironment(env) == "" {
 			return nil
 		}
 		for _, c := range p.Commits {

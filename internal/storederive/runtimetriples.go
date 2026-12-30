@@ -70,7 +70,7 @@ func ArtifactTriples(a store.Artifact, known CommitKnown) []graphproj.Triple {
 }
 
 // EnvironmentTriples projects the fixed instance set {dev, prod} — static,
-// matching wl:EnvironmentShape's closure and store.NormalizeEnvironment.
+// matching wl:EnvironmentShape's closure and model.NormalizeEnvironment.
 func EnvironmentTriples() []graphproj.Triple {
 	var ts []graphproj.Triple
 	for _, name := range []string{"dev", "prod"} {

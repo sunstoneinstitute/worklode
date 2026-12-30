@@ -22,7 +22,7 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
-	"github.com/sunstoneinstitute/worklode/internal/store"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // AppAuth signs GitHub App JWTs and mints installation tokens.
@@ -210,7 +210,7 @@ func (a *AppAuth) DiscoverDoneState(ctx context.Context, repo string) (string, e
 		return "", fmt.Errorf("list environments for %s: status %d", repo, code)
 	}
 	for _, e := range envs.Environments {
-		if store.NormalizeEnvironment(e.Name) == "prod" {
+		if model.NormalizeEnvironment(e.Name) == "prod" {
 			return "deployed_prod", nil
 		}
 	}
