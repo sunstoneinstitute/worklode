@@ -92,7 +92,8 @@ func (f *LifecycleFacts) View() *model.StageView {
 	}
 	v := DeriveStage(f.horizon, f.Decisions, f.Work)
 	// A recommendation the lead could not act on is no recommendation.
-	v.RecommendClosure = v.RecommendClosure && v.Stage == "distribution" && f.ClosedAt.IsZero()
+	v.RecommendClosure = v.RecommendClosure && v.Stage == "distribution" && f.ClosedAt.IsZero() &&
+		!slices.ContainsFunc(f.gates, func(g model.PublishGate) bool { return len(g.Impact) > 0 })
 	return &v
 }
 

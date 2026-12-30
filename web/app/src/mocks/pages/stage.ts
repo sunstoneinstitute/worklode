@@ -136,6 +136,7 @@ export const handlers = [
       if (row.inv.closed) throw new Refusal(409, "this project is closed: only tasks that were still open can be finished or dropped")
       const input = (await request.json()) as Schemas["ApprovalNoteInput"]
       if (!input.note?.trim()) throw new Refusal(422, "write what the change means first")
+      if (input.revision && input.revision !== row.approval.subject_revision) throw new Refusal(409, "this changed since you opened it: read what changed now, then write the note")
       row.approval.note = input.note
       const body: Ok<"/api/v1/approvals/{id}/note", "post"> = row.approval
       return HttpResponse.json(body)

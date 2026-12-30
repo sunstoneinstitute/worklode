@@ -138,7 +138,7 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
       </>
     )
   } else if (stage.close_blocked) {
-    title = "Publish everything, then close the project"
+    title = stage.published ? "Answer what is still open, then close the project" : "Publish everything, then close the project"
     body = <p>{stage.close_blocked}</p>
   } else {
     title = leads ? "Everything is published: close the project" : `Everything is published: ${lead ? name(lead) : "the lead"} can close the project`

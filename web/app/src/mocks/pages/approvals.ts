@@ -48,7 +48,7 @@ function seed(): Detail[] {
     }),
     row(5, {
       entity_kind: "pr", entity_id: "acme/site#8", title: "Read the new column", url: "https://github.com/acme/site/pull/8", task: "WL-2", review_kind: "impact",
-      subject_revision: `${sha}+acme/pipeline#12@068c7fc0`, reviewed_revision: sha, waiting_on: "nobody",
+      subject_revision: `${sha}+acme/pipeline#12@068c7fc0`, reviewed_revision: sha, waiting_on: "you",
       upstream: { kind: "pr", id: "acme/pipeline#12", revision: "068c7fc0", title: "Rename the column", url: "https://github.com/acme/pipeline/pull/12" },
       note: "The column is ignored here.\nLook at the header.", write_note: { allowed: true },
     }),
@@ -121,8 +121,9 @@ export const handlers = [
   http.post("/api/v1/approvals/:id/note", async ({ params, request }) => {
     const found = find(params.id)
     if (!found) return
-    const { note } = (await request.json()) as components["schemas"]["ApprovalNoteInput"]
+    const { note, revision } = (await request.json()) as components["schemas"]["ApprovalNoteInput"]
     if (!note?.trim()) return refuse("an impact note needs text", 422)
+    if (revision && revision !== found.subject_revision) return refuse("this changed since you opened it: read what changed now, then write the note", 409)
     found.note = note
     const body: Ok<"/api/v1/approvals/{id}/note", "post"> = found
     return HttpResponse.json(body)

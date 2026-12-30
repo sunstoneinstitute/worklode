@@ -179,6 +179,15 @@ export interface paths {
                         "application/json": components["schemas"]["Approval"];
                     };
                 };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Any non-2xx answer */
                 default: {
                     headers: {
@@ -5140,6 +5149,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ApplyApprovalFlowResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */

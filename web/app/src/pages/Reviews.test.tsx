@@ -13,8 +13,8 @@ async function rows(group: string) {
 describe("/reviews", () => {
   it("lists what waits in three groups, oldest first, with what each is about", async () => {
     await renderApp("/reviews")
-    const [plan, own] = await rows("Waiting on you")
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Waiting on you2", "Assigned to nobody2", "Assigned to someone else2"])
+    const [plan, impact, own] = await rows("Waiting on you")
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Waiting on you3", "Assigned to nobody1", "Assigned to someone else2"])
     expect(document.title).toContain("Reviews")
 
     expect(within(plan).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
@@ -27,7 +27,7 @@ describe("/reviews", () => {
     expect(own).toHaveTextContent("This is your own work. Your decision is recorded as a self-review.")
 
     // A pull request is reviewed on GitHub, and is the one kind that names a task
-    const [pr, impact] = await rows("Assigned to nobody")
+    const [pr] = await rows("Assigned to nobody")
     expect(within(pr).getByRole("link", { name: "Let the legend wrap" })).toHaveAttribute("href", "https://github.com/acme/site/pull/7")
     expect(within(pr).getByRole("link", { name: "WL-1" })).toHaveAttribute("href", "/tasks/WL-1")
     expect(pr).not.toHaveTextContent("Version")

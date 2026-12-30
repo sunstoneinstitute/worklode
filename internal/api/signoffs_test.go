@@ -673,7 +673,7 @@ func TestOpenQuestionKeepsAProjectOpen(t *testing.T) {
 		e.refused(code, "POST", "/api/v1/projects/heat/close", e.crew, model.CloseProjectInput{Notes: "done"}, says...)
 	}
 	shut(http.StatusConflict, first)
-	if at := stage(); !strings.HasPrefix(at.CloseBlocked, first) || !strings.HasSuffix(at.CloseBlocked, " answers it.") {
+	if at := stage(); at.RecommendClosure || !strings.HasPrefix(at.CloseBlocked, first) || !strings.HasSuffix(at.CloseBlocked, " answers it.") {
 		t.Errorf("close_blocked = %q", at.CloseBlocked)
 	}
 	q := e.impact(story, "awaiting")[0]
@@ -781,6 +781,12 @@ func TestEmittersOwnVersionNumber(t *testing.T) {
 	e := newSignoffEnv(t)
 	e.enter("research")
 	e.submit(dataset, "d1")
+	// A clock with whole seconds, as Worklode's own prober has, says when it was
+	// to the second: v1 was there.
+	e.webhookAt(dataset, "published", "v1", e.st.Now().Truncate(time.Second))
+	if d := e.deliverable(dataset); d.ReportedVersion != "v1" || !e.gate(dataset, "").Published {
+		t.Errorf("a report of v1 in whole seconds = %+v", d)
+	}
 	for i, report := range []func(own string){
 		func(own string) { e.webhook(dataset, "published", own) },
 		func(own string) { e.probeAt(dataset, "published", own, e.st.Now()) },

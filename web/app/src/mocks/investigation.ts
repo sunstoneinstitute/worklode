@@ -184,6 +184,8 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
   if (asked && !version) throw new Refusal(404, "not found")
   const revision = version?.revision ?? ""
   const signOffs = d.approvals.filter((a) => !isImpact(a) && a.subject_revision === revision)
+  // The sign-offs somebody added beside the flow's, while they are not given
+  const byHand = signOffs.filter((a) => a.state !== "approved" && !d.lanes.some((l) => l.lane === a.lane))
   const impact = d.approvals.filter((a) => isImpact(a) && a.state === "awaiting")
   const reasons: string[] = []
   if (inv.closed) reasons.push("This project is closed.")
@@ -195,12 +197,13 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
       if (state === "changes_requested") reasons.push(`Changes were asked for by the ${l.role.replaceAll("-", " ")} (${l.lane}).`)
       else if (state !== "approved") reasons.push(`Waiting for the ${l.role.replaceAll("-", " ")} to sign off (${l.lane}).`)
     }
+    for (const a of byHand) reasons.push(`Waiting for ${a.required_role ? `the ${a.required_role.replaceAll("-", " ")}` : "somebody"} to sign off (${a.lane || "added by hand"}).`)
     for (const a of impact) {
       const upstream = a.subject_revision?.split("+")[1]?.split("@") ?? []
       reasons.push(`It is built on ${inv.deliverables.find((x) => x.id === upstream[0])?.name}, which has a new version (${upstream[1]}). Someone who signed off ${revision} has to say whether that still holds.`)
     }
   }
-  const signedOff = d.lanes.every((l) => signOffs.find((a) => a.lane === l.lane)?.state === "approved")
+  const signedOff = !byHand.length && d.lanes.every((l) => signOffs.find((a) => a.lane === l.lane)?.state === "approved")
   const published = !!version && version === newest && d.live?.version === revision && signedOff
   if (version && version === newest && d.live?.version === revision && !signedOff) reasons.push(`${revision} is already live without every sign-off, so it does not count as published.`)
   const allowed = reasons.length === 0
@@ -233,6 +236,14 @@ export function projectStage(inv: Investigation): Schemas["ProjectStage"] {
     ...openTasks(inv.project).map((t) => `Task ${t.id} is still open: ${t.title}`),
     ...inv.deliverables.filter((d) => d.stage === stage && !gate(inv, d).allowed).map((d) => `${d.name} is not finished`),
   ]
+  // Nobody can answer in a closed project
+  const questions = deliverables.flatMap((g) =>
+    (g.impact ?? []).map((a) => {
+      const [id, revision] = a.subject_revision?.split("+")[1]?.split("@") ?? []
+      return `${g.name} has an open question: do its sign-offs still hold now that ${inv.deliverables.find((x) => x.id === id)?.name} has a new version (${revision})?`
+    }),
+  )
+  if (next === "distribution") unfinished.push(...questions)
   const everythingLive = `Everything has to be published first. Still missing: ${notLive.join(", ")}.`
   return {
     project: inv.project,
@@ -241,14 +252,14 @@ export function projectStage(inv: Investigation): Schemas["ProjectStage"] {
     stage,
     history: inv.history,
     carryover: [],
-    recommend_closure: stage === "distribution" && published && !inv.closed,
+    recommend_closure: stage === "distribution" && published && !inv.closed && !questions.length,
     deliverables,
     published,
     next,
     next_blocked: next === "distribution" && !published ? everythingLive : "",
     needs_reason: stage !== "" && unfinished.length > 0,
     unfinished: stage === "" ? [] : unfinished,
-    close_blocked: inv.closed ? "The project is already closed." : stage !== "distribution" ? "A project closes from External Distribution." : published ? "" : everythingLive,
+    close_blocked: inv.closed ? "The project is already closed." : stage !== "distribution" ? "A project closes from External Distribution." : !published ? everythingLive : questions.join(" "),
     closed_at: inv.closed?.at ?? null,
     closed_by: inv.closed?.by ?? "",
   }

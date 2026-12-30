@@ -173,7 +173,7 @@ function Acts({ detail }: { detail: ApprovalDetail }) {
 }
 
 function ImpactNote({ detail }: { detail: ApprovalDetail }) {
-  const note = useNoteApproval(String(detail.id))
+  const note = useNoteApproval(String(detail.id), detail.subject_revision)
   const refused = detail.write_note?.allowed === false ? detail.write_note.reason : undefined
   return (
     <Section title="Impact note" className="items-start">

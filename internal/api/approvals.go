@@ -635,8 +635,9 @@ var approvalRouteDocs = map[string]routeDoc{
 		request: model.RequireApprovalInput{},
 		// 200 when the requirement already existed, 201 on a fresh insert.
 		responses: map[int]any{
-			http.StatusOK:      model.Approval{},
-			http.StatusCreated: model.Approval{},
+			http.StatusOK:                  model.Approval{},
+			http.StatusCreated:             model.Approval{},
+			http.StatusUnprocessableEntity: model.ErrorResponse{},
 		},
 	},
 	"POST /api/v1/approvals/{id}/decide": {

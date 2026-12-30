@@ -178,11 +178,13 @@ func namedRevisionSQL(deliverableID, raw, at string) string {
 // A person's report was resolved when it was filed; an emitter's own version
 // string is resolved on read and shown as it came when nothing matches. An
 // emitter dates its own report, but it cannot have known more than Worklode did
-// when the report came in.
+// when the report came in. A clock with whole seconds means any moment of that
+// second.
 var reportedRevisionSQL = `CASE
 	WHEN e.provenance = 'user_reported' AND e.detail->>'revision' <> '' THEN e.detail->>'revision'
 	ELSE COALESCE(` + namedRevisionSQL("e.entity_id", "e.version",
-	`LEAST(e.occurred_at, (SELECT ev.received_at FROM events ev WHERE ev.id = e.event_id))`) + `, e.version) END`
+	`LEAST(e.occurred_at + CASE WHEN e.occurred_at = date_trunc('second', e.occurred_at)
+	                            THEN interval '999999 microseconds' ELSE interval '0' END, (SELECT ev.received_at FROM events ev WHERE ev.id = e.event_id))`) + `, e.version) END`
 
 // PublishGates answers the publish gate for the current version of every
 // deliverable of a project, in the flow's order; deliverables the flow does
