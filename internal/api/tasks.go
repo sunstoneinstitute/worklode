@@ -69,6 +69,39 @@ var legacyEdgeTypes = map[string]string{
 	"child_of": "childOf", "follow_up_to": "followUpTo", "duplicate_of": "duplicateOf",
 }
 
+// mayFile holds what an agent of an unattended run files to a draft follow-up
+// of its own task (WL-SPEC-86). The agent may have been misled, and a ready
+// task is handed to ordinary agents too, so its words wait until a person has
+// read and published them. It writes the refusal; only the draft is set
+// without a word. Everybody else files what they like.
+func (s *server) mayFile(w http.ResponseWriter, r *http.Request, req *model.CreateTaskInput) bool {
+	held, ok := s.heldByRun(w, r)
+	if !ok || !held {
+		return ok
+	}
+	own, err := s.st.GetTask(r.Context(), subjectFrom(r).TaskID)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return false
+	}
+	var why string
+	switch {
+	case req.Project != own.Project:
+		why = "so its agent may file tasks in project " + own.Project + " only"
+	case req.FollowUpTo != own.ID:
+		why = "so its agent may file a task only as a follow-up of " + own.ID + " (follow_up_to)"
+	case req.Parent != "":
+		why = "so its agent may not file a task under a parent: that would change what the parent is"
+	case len(req.Secrets) > 0:
+		why = "so its agent may not file a task that asks for secrets; name them in the body, for a person to add"
+	default:
+		req.Draft = true
+		return true
+	}
+	s.refuseInRun(w, r, permTaskWrite, why)
+	return false
+}
+
 // createTask handles POST /api/v1/tasks.
 func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 	var req model.CreateTaskInput
@@ -78,8 +111,7 @@ func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Parent = strings.TrimSpace(req.Parent)
 	req.FollowUpTo = strings.TrimSpace(req.FollowUpTo)
-	// A child changes what its parent is: work done in its subtasks.
-	if req.Parent != "" && !s.notInRun(w, r, permTaskWrite) {
+	if !s.mayFile(w, r, &req) {
 		return
 	}
 	if strings.TrimSpace(string(req.Title)) == "" {
@@ -1162,9 +1194,9 @@ func (s *server) publishTasksFromPage(w http.ResponseWriter, r *http.Request) {
 // taskRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var taskRouteDocs = map[string]routeDoc{
 	"POST /api/v1/tasks": {
-		summary:   "Create a task; due, when set, is YYYY-MM-DD",
+		summary:   "Create a task; due, when set, is YYYY-MM-DD. An agent of an unattended run files only drafts, as follow-ups of its own task",
 		request:   model.CreateTaskInput{},
-		responses: map[int]any{http.StatusCreated: model.Task{}},
+		responses: map[int]any{http.StatusCreated: model.Task{}, http.StatusForbidden: model.ErrorResponse{}},
 	},
 	// listTasks also answers tree=true with model.TaskTreeResponse (via
 	// listTaskTree) and detail=true with model.TaskListDetailResponse; this

@@ -7880,7 +7880,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create a task; due, when set, is YYYY-MM-DD */
+        /** Create a task; due, when set, is YYYY-MM-DD. An agent of an unattended run files only drafts, as follow-ups of its own task */
         post: {
             parameters: {
                 query?: never;
@@ -7901,6 +7901,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Task"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
