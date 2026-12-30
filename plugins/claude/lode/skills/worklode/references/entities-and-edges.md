@@ -61,6 +61,9 @@ state its workflow drops stays there and leaves by the usual arrows.
 - `lode project set workflow <project> --file <json> --dry-run` checks a new
   version, and without `--dry-run` puts it in force; `--help` shows complete
   files. Every change opens a review task in the project.
+- `lode project workflow <project> --before <event> --json` prints the version
+  before a change, to write back when the change is undone. The review task gives
+  the event number.
 - `lode task add --workflow <name>` or `lode task edit <id> --workflow <name>`
   puts one task under another of its project's workflows; `--workflow ""` goes
   back to the default.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -706,9 +707,25 @@ func TestDocWatchReviewsWorkflowChange(t *testing.T) {
 	}
 	// A redelivered event mints nothing more, even once its review is closed.
 	f.handle(t, first)
-	f.handle(t, set("two"))
+	second := set("two")
+	f.handle(t, second)
 	if n := len(reviews()); n != 1 {
 		t.Fatalf("%d reviews while the first is open, want 1", n)
+	}
+	// The open review's timeline says who made the further change and what it
+	// was, and does not list the replay as one.
+	_, entries, err := f.srv.assembleTimeline(t.Context(), got[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notes []string
+	for _, e := range entries {
+		if s := summarizeEntry(e).Summary; s != "state set to ready" {
+			notes = append(notes, s)
+		}
+	}
+	if want := []string{fmt.Sprintf(`alice changed the workflow again: changed workflow "dataset" (event %d)`, second.ID)}; !slices.Equal(notes, want) {
+		t.Errorf("the review's timeline notes %q, want %q", notes, want)
 	}
 	f.wantActions(t, rule, "suppressed", 2)
 

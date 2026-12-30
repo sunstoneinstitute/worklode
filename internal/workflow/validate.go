@@ -13,12 +13,13 @@ import (
 )
 
 const (
+	maxNameRunes   = 40
 	maxAutomations = 50
 	maxPromptRunes = 2000
 	maxChoices     = 5
 )
 
-var nameRE = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+var nameRE = regexp.MustCompile(fmt.Sprintf(`^[a-z0-9-]{1,%d}$`, maxNameRunes))
 
 // Validate checks a project's workflows and automations against WL-REQ-149 and
 // WL-REQ-1620. The error names the workflow or automation and what is wrong
@@ -32,22 +33,22 @@ var nameRE = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 func Validate(pw model.ProjectWorkflows) error {
 	for _, name := range slices.Sorted(maps.Keys(pw.Workflows)) {
 		if err := validateWorkflow(name, pw.Workflows[name]); err != nil {
-			return fmt.Errorf("workflow %q: %w", name, err)
+			return fmt.Errorf("workflow %s: %w", Quote(name), err)
 		}
 	}
 	if pw.Default == "" {
 		return fmt.Errorf("default is required; write %q to keep the built-in workflow", DefaultName)
 	}
 	if !namesWorkflow(pw, pw.Default) {
-		return fmt.Errorf("default %q names no workflow of this project", pw.Default)
+		return fmt.Errorf("default %s names no workflow of this project", Quote(pw.Default))
 	}
 	if len(pw.Automations) > maxAutomations {
 		return fmt.Errorf("%d automations, at most %d are allowed", len(pw.Automations), maxAutomations)
 	}
 	seen := map[string]bool{}
-	for _, a := range pw.Automations {
+	for i, a := range pw.Automations {
 		if err := validateAutomation(pw, a); err != nil {
-			return fmt.Errorf("automation %q: %w", a.Name, err)
+			return fmt.Errorf("automation %s: %w", automationLabel(i, a.Name), err)
 		}
 		if seen[a.Name] {
 			return fmt.Errorf("automation %q: the name is used twice", a.Name)
@@ -81,17 +82,9 @@ func WithoutBuiltin(pw model.ProjectWorkflows) model.ProjectWorkflows {
 	return pw
 }
 
-// StillNamedError refuses a write that drops a workflow the open tasks in tasks
-// name, each written "WL-1 (dataset)" (WL-REQ-149). The store and a dry run of
-// the CLI share it, so both say the same.
-func StillNamedError(tasks []string) error {
-	return fmt.Errorf("open tasks still name a workflow this removes: %s; keep it, or give each task another with `lode task edit <id> --workflow <name>` (\"\" for the project's default)",
-		strings.Join(tasks, ", "))
-}
-
 func checkName(name string) error {
 	if !nameRE.MatchString(name) {
-		return fmt.Errorf("a name is 1 to 40 characters of a-z, 0-9 and -")
+		return fmt.Errorf("a name is 1 to %d characters of a-z, 0-9 and -", maxNameRunes)
 	}
 	return nil
 }
@@ -120,7 +113,7 @@ func validateWorkflow(name string, w model.Workflow) error {
 	seen := map[string]bool{}
 	for _, s := range w.States {
 		if !IsState(s) {
-			return fmt.Errorf("%q is not a task state (one of %s)", s, strings.Join(model.TaskStates, ", "))
+			return fmt.Errorf("%s is not a task state (one of %s)", Quote(s), strings.Join(model.TaskStates, ", "))
 		}
 		if seen[s] {
 			return fmt.Errorf("state %s is listed twice", s)
@@ -133,6 +126,11 @@ func validateWorkflow(name string, w model.Workflow) error {
 		}
 	}
 	for _, e := range w.Transitions {
+		for _, s := range e {
+			if !IsState(s) {
+				return fmt.Errorf("a transition names %s, which is not a task state (one of %s)", Quote(s), strings.Join(model.TaskStates, ", "))
+			}
+		}
 		switch {
 		case CoreEdge(e[0], e[1]):
 			return fmt.Errorf("transition %s -> %s holds in every workflow and is not listed", e[0], e[1])
@@ -160,18 +158,18 @@ func validateAutomation(pw model.ProjectWorkflows, a model.Automation) error {
 	}
 	for _, s := range []string{a.On.To, a.On.From} {
 		if s != "" && !IsState(s) {
-			return fmt.Errorf("%q is not a task state", s)
+			return fmt.Errorf("%s is not a task state", Quote(s))
 		}
 	}
 	if a.When != nil {
 		for _, k := range a.When.Kind {
 			if !slices.Contains(ns.TaskKinds, k) {
-				return fmt.Errorf("%q is not a task kind", k)
+				return fmt.Errorf("%s is not a task kind", Quote(k))
 			}
 		}
 		for _, w := range a.When.Workflow {
 			if !namesWorkflow(pw, w) {
-				return fmt.Errorf("when.workflow %q names no workflow of this project", w)
+				return fmt.Errorf("when.workflow %s names no workflow of this project", Quote(w))
 			}
 		}
 	}
@@ -204,7 +202,7 @@ func validateAutomation(pw model.ProjectWorkflows, a model.Automation) error {
 	for i, to := range targets {
 		switch {
 		case !IsState(to):
-			return fmt.Errorf("%q is not a task state", to)
+			return fmt.Errorf("%s is not a task state", Quote(to))
 		case slices.Contains(targets[:i], to):
 			return fmt.Errorf("then.choose lists %s twice", to)
 		case !CoreEdge(a.On.To, to) && !EntryEdge(a.On.To, to):

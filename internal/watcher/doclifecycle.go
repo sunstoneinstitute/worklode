@@ -88,6 +88,9 @@ type Input struct {
 	// write changed and who made it (WL-REQ-1617). Empty for every other event.
 	WorkflowChange workflow.Diff
 	Actor          string
+	// OpenReviewChange is the event of the workflow change OpenReviewTask was
+	// minted for.
+	OpenReviewChange int64
 }
 
 // Action is one consequence for the executor to perform.
@@ -95,6 +98,7 @@ type Action struct {
 	Rule       string // the rule name, which is also the metric label
 	Suppressed bool   // guard hit: perform no mint
 	NoteTask   string // when suppressed on accept: note the absorbed event here
+	Note       string // what the note says to a reader of the timeline, if anything
 	// MintApproval discriminates the one consequence that is not a task
 	// mint: materialize the document's awaiting approvals row (WL-REQ-344).
 	// The mint parameters below stay empty on such an action.

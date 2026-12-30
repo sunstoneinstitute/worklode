@@ -614,7 +614,12 @@ func newProjectSetDefaultDeliverablesCmd() *cobra.Command {
 		Annotations:       remote(),
 		ValidArgsFunction: projectSetDefaultDeliverablesArgs,
 		Short:             "Replace what closes a project's tasks by default: merge, manual, or deliverable ids (no refs clears it)",
-		Args:              cobra.MinimumNArgs(1),
+		Long: "Replace what closes a project's tasks by default: merge, manual, or deliverable\n" +
+			"ids (no refs clears it). It applies to every task of the project that says\n" +
+			"nothing of its own.\n\n" +
+			"This needs an administrator. For one task, anyone who may edit it can run\n" +
+			"`lode task edit <task> --deliverable <ref>`.",
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {

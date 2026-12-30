@@ -51,6 +51,22 @@ type ProjectWorkflowsResponse struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
+// ProjectWorkflowsParams are the query parameters of
+// GET /api/v1/projects/{id}/workflows.
+type ProjectWorkflowsParams struct {
+	// Before is the event of a workflow change: answer with what was in force
+	// before it. 0 is what is in force now.
+	Before int64 `query:"before,omitempty"`
+}
+
+// SetProjectWorkflowsParams are the query parameters of
+// PUT /api/v1/projects/{id}/workflows.
+type SetProjectWorkflowsParams struct {
+	// DryRun answers what the write would, a refusal included, and writes
+	// nothing.
+	DryRun bool `query:"dry_run,omitempty"`
+}
+
 // ProjectWorkflowsSet is the payload of a project.workflows_set event
 // (WL-REQ-151): the whole object as written and as it was before, and the names
 // of the workflows that differ.

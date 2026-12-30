@@ -92,8 +92,10 @@ The `working-under-worklode` and `done` skills read the two brief fields.
 **A project's workflow (WL-REQ-151).** `lode project workflow <id> [--json]`
 prints a project's workflows and automations. `lode project set workflow <id>
 --file <json>` (`-` for stdin) replaces them, and the `--json` of the read is a
-file it takes unchanged. `--dry-run` checks the file with the server's rules
-(`internal/workflow`), prints what would change and the warnings, and writes
+file it takes unchanged. With `--before <event>` the read shows what was in force
+before the change that event records, which is how a change is undone. The review
+task a change opens spells out both commands (`internal/watcher/workflows.go`).
+`--dry-run` has the server check the file (`PUT ...?dry_run=true`), prints what would change and the warnings, and writes
 nothing; with `--json` it prints `project`, `dry_run`, `changes`,
 `default_from`, `default_to`, the `workflows_*` and `automations_*` lists
 `added`, `removed` and `changed`, `automations_reordered` and `warnings`. `lode

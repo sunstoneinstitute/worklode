@@ -2,12 +2,10 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -21,7 +19,8 @@ import (
 // read-only view of a project's workflows and automations. A view never writes
 // (L6); the paired write is `lode project set workflow`.
 func newProjectWorkflowCmd() *cobra.Command {
-	return &cobra.Command{
+	var before int64
+	cmd := &cobra.Command{
 		Use:               "workflow <id>",
 		Annotations:       remote(),
 		ValidArgsFunction: projectKeyAt(0),
@@ -33,14 +32,19 @@ func newProjectWorkflowCmd() *cobra.Command {
 			"With --json the output is a file `lode project set workflow` accepts as it is, so\n" +
 			"a change starts from what is in force:\n\n" +
 			"  lode project workflow <id> --json > workflows.json\n" +
-			"  lode project set workflow <id> --file workflows.json --dry-run",
+			"  lode project set workflow <id> --file workflows.json --dry-run\n\n" +
+			"--before shows what was in force before a change. Writing that back undoes the\n" +
+			"change and every later one. The review task a change opens gives its event\n" +
+			"number, and so does `lode event tail --type project.workflows_set`:\n\n" +
+			"  lode project workflow <id> --before <event> --json > before.json\n" +
+			"  lode project set workflow <id> --file before.json",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
 			}
-			resp, raw, err := c.GetProjectWorkflows(cmd.Context(), args[0])
+			resp, raw, err := c.ProjectWorkflowsBefore(cmd.Context(), args[0], before)
 			if err != nil {
 				return err
 			}
@@ -52,6 +56,8 @@ func newProjectWorkflowCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().Int64Var(&before, "before", 0, "show what was in force before the change this event records")
+	return cmd
 }
 
 // newProjectSetWorkflowCmd is `lode project set workflow <id> --file <json>`
@@ -177,6 +183,12 @@ in the project. Start from what is in force:
   lode project set workflow <id> --file workflows.json --dry-run
   lode project set workflow <id> --file workflows.json
 
+To undo a change, write back the version before it. The review task names the
+change's event and has both commands. They work back to having chosen nothing:
+
+  lode project workflow <id> --before <event> --json > before.json
+  lode project set workflow <id> --file before.json
+
 A task whose state the new workflow leaves out stays where it is and can still
 take every step that holds in all workflows. A workflow that an open task names
 cannot be removed: give the task another with
@@ -219,6 +231,10 @@ FILE
     prompt       a condition in prose that a model judges (optional, required
                  with "choose"). It never matches on a server with no model
 
+Only a move of a task to another state sets off an automation. An approval or a
+review verdict by itself sets off none. Neither does a move an automation made,
+so automations cannot form a chain.
+
 EXAMPLE: a research project, whose tasks end in review unless they make a
 dataset (` + "`lode task edit <id> --workflow dataset`" + `)
 
@@ -234,22 +250,13 @@ func indent(s string) string {
 }
 
 // parseWorkflows reads and checks a workflow file. It takes what
-// `lode project workflow --json` prints, warnings included, and refuses an
-// unknown key: a misspelt "transitions" would otherwise allow every step.
+// `lode project workflow --json` prints, warnings included.
 func parseWorkflows(text string) (model.ProjectWorkflows, error) {
-	var in model.ProjectWorkflowsResponse
-	dec := json.NewDecoder(strings.NewReader(text))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		if errors.Is(err, io.EOF) {
-			return model.ProjectWorkflows{}, errors.New("the file is empty")
-		}
+	pw, err := workflow.Decode([]byte(text))
+	if err != nil {
 		return model.ProjectWorkflows{}, fmt.Errorf("not a workflow file: %w", err)
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return model.ProjectWorkflows{}, errors.New("not a workflow file: text follows the JSON object")
-	}
-	return in.ProjectWorkflows, workflow.Validate(in.ProjectWorkflows)
+	return pw, workflow.Validate(pw)
 }
 
 // workflowChange is what a dry run found, and its --json form. It never
@@ -270,67 +277,30 @@ type workflowChange struct {
 	Warnings             []string `json:"warnings"`
 }
 
-// previewWorkflows compares pw, already valid, with what the project runs. It
-// answers the way the write would: a workflow that an open task names cannot
-// go, and the warnings are the ones the server would return.
+// previewWorkflows has the server check pw as the write would, refusals and
+// warnings included, and compares the answer with what the project runs.
 func previewWorkflows(ctx context.Context, c *cli.Client, project string, pw model.ProjectWorkflows) (workflowChange, error) {
-	resp, _, err := c.GetProjectWorkflows(ctx, project)
+	from, _, err := c.GetProjectWorkflows(ctx, project)
 	if err != nil {
 		return workflowChange{}, err
 	}
-	from := workflow.WithoutBuiltin(resp.ProjectWorkflows)
-	// Through JSON as the store does, where an empty list is an absent one.
-	raw, err := json.Marshal(workflow.WithoutBuiltin(pw))
+	to, _, err := c.CheckProjectWorkflows(ctx, project, pw)
 	if err != nil {
 		return workflowChange{}, err
 	}
-	var to model.ProjectWorkflows
-	if err := json.Unmarshal(raw, &to); err != nil {
-		return workflowChange{}, err
-	}
-
-	d := workflow.Compare(from, to)
-	out := workflowChange{
+	d := workflow.Compare(workflow.WithoutBuiltin(from.ProjectWorkflows), workflow.WithoutBuiltin(to.ProjectWorkflows))
+	return workflowChange{
 		Project: project, DryRun: true, Changes: !d.Empty(),
 		DefaultFrom: d.OldDefault, DefaultTo: d.NewDefault,
-		WorkflowsAdded: []string{}, WorkflowsRemoved: []string{}, WorkflowsChanged: []string{},
+		WorkflowsAdded:       orEmpty(d.WorkflowsAdded),
+		WorkflowsRemoved:     orEmpty(d.WorkflowsRemoved),
+		WorkflowsChanged:     orEmpty(d.WorkflowsRedefined),
 		AutomationsAdded:     orEmpty(d.AutomationsAdded),
 		AutomationsRemoved:   orEmpty(d.AutomationsRemoved),
 		AutomationsChanged:   orEmpty(d.AutomationsChanged),
 		AutomationsReordered: d.AutomationsReordered,
-	}
-	for _, name := range d.Workflows {
-		_, before := from.Workflows[name]
-		_, after := to.Workflows[name]
-		switch {
-		case !before:
-			out.WorkflowsAdded = append(out.WorkflowsAdded, name)
-		case !after:
-			out.WorkflowsRemoved = append(out.WorkflowsRemoved, name)
-		default:
-			out.WorkflowsChanged = append(out.WorkflowsChanged, name)
-		}
-	}
-	tasks, _, err := c.ListTasks(ctx, model.TaskListParams{Project: project})
-	if err != nil {
-		return workflowChange{}, err
-	}
-	open := slices.DeleteFunc(tasks.Tasks, func(t model.Task) bool { return t.Closed })
-	var named []string
-	for _, t := range open {
-		if slices.Contains(out.WorkflowsRemoved, t.Workflow) {
-			named = append(named, fmt.Sprintf("%s (%s)", t.ID, t.Workflow))
-		}
-	}
-	if len(named) > 0 {
-		return workflowChange{}, workflow.StillNamedError(named)
-	}
-	p, err := c.GetProject(ctx, project)
-	if err != nil {
-		return workflowChange{}, err
-	}
-	out.Warnings = orEmpty(workflow.Warnings(&to, p.Repos, open))
-	return out, nil
+		Warnings:             orEmpty(to.Warnings),
+	}, nil
 }
 
 func (c workflowChange) render(w io.Writer) {

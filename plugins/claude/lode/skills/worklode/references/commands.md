@@ -190,6 +190,7 @@ Flags: --server
 - `lode project show` — Show a project's repos, focus, and token cost
   Flags: --days, --project
 - `lode project workflow` — Show a project's workflows: the task states and steps it uses, and its automations
+  Flags: --before
 
 ## `lode review` — Reviews of documents and of task changes: anchored threads, verdicts, author rounds
 

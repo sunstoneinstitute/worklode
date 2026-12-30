@@ -45,13 +45,31 @@ func TestWorkflowsRender(t *testing.T) {
   steps:  in_progress -> in_review, in_review -> merged
 tooling
   states: draft, ready, in_progress, completed, abandoned
-  steps:  -
+  steps:  only the ones every workflow has
 
 automations, first match wins:
   1. hand-in: when a task enters in_progress, move it to in_review
   2. judge: when a task enters in_review from in_progress by ada, kind task or bug, workflow dataset, move it to merged or completed if a model agrees: "The checklist is done."
 
 warning: something looks wrong
+`,
+		},
+		{
+			// A terminal acts on these and shows none of them.
+			"hostile text",
+			model.ProjectWorkflowsResponse{ProjectWorkflows: model.ProjectWorkflows{
+				Default: "w",
+				Workflows: map[string]model.Workflow{"w": {
+					Description: "Donn\u00e9es \"ok\"\x1b[2J\n\u202egnp", States: []string{"ready"}}},
+				Automations: []model.Automation{{
+					Name: "a", On: model.AutomationTrigger{To: "merged", Actor: "a\x1bda"}, Then: model.AutomationThen{To: "released"}}},
+			}},
+			`w (the project's default): Données "ok"\x1b[2J\n\u202egnp
+  states: ready
+  steps:  only the ones every workflow has
+
+automations, first match wins:
+  1. a: when a task enters merged by a\x1bda, move it to released
 `,
 		},
 		{

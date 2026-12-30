@@ -2,7 +2,9 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -129,6 +131,8 @@ func TestPutProjectWorkflowsRefusals(t *testing.T) {
 		says string
 	}{
 		{"unknown default", unknownDefault, http.StatusUnprocessableEntity, "nope"},
+		{"wrong shape", json.RawMessage(`{"default":"default","automations":[{"on":"merged"}]}`), http.StatusBadRequest, `automation 1: \"on\" must look like {\"to\": \"merged\"}`},
+		{"unknown filter", json.RawMessage(`{"default":"default","automations":[{"name":"u","when":{"priority":"high"}}]}`), http.StatusBadRequest, `it can filter by \"kind\" and \"workflow\"`},
 		{"edge that is not a pair", json.RawMessage(`{"default":"w","workflows":{"w":{"states":[],"transitions":[["merged"]]}}}`), http.StatusBadRequest, "pair of states"},
 		{"unknown field", json.RawMessage(`{"default":"default","workflows":{},"defaults":"x"}`), http.StatusBadRequest, "defaults"},
 	} {
@@ -138,6 +142,15 @@ func TestPutProjectWorkflowsRefusals(t *testing.T) {
 			}
 		})
 	}
+	for _, tail := range []string{` {"default":"default","workflows":{}}`, " trailing"} {
+		req := httptest.NewRequest("PUT", workflowsPath, strings.NewReader(`{"default":"default","automations":[{"name":"a","on":{"to":"merged"},"then":{"to":"released"}}]}`+tail))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "text follows the JSON object") {
+			t.Errorf("an object followed by %q = %d %s, want 400", tail, rr.Code, rr.Body.String())
+		}
+	}
 	if stored, err := st.ProjectWorkflows(t.Context(), "proj"); err != nil || stored != nil {
 		t.Errorf("stored = %+v, %v after refused writes; want none", stored, err)
 	}
@@ -145,6 +158,89 @@ func TestPutProjectWorkflowsRefusals(t *testing.T) {
 		if rr := doReq(t, h, method, "/api/v1/projects/nope/workflows", token, datasetWorkflows()); rr.Code != http.StatusNotFound {
 			t.Errorf("%s on an unknown project = %d, want 404", method, rr.Code)
 		}
+	}
+}
+
+// TestProjectWorkflowsBefore: the version before a change reads back and undoes
+// it when written, down to a project that chose nothing.
+func TestProjectWorkflowsBefore(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	createProject(t, st, "other")
+	event := func() int64 {
+		t.Helper()
+		var id int64
+		if err := st.DBForTests().QueryRow(`SELECT max(id) FROM events WHERE type = $1`, store.TypeProjectWorkflowsSet).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	before := func(id int64) string { return fmt.Sprintf("%s?before=%d", workflowsPath, id) }
+	_, nothing := decodeWorkflows(t, h, "GET", token, nil, http.StatusOK)
+	_, first := decodeWorkflows(t, h, "PUT", token, datasetWorkflows(), http.StatusOK)
+	one := event()
+	next := datasetWorkflows()
+	next.Automations = nil
+	decodeWorkflows(t, h, "PUT", token, next, http.StatusOK)
+	two := event()
+
+	for id, want := range map[int64]string{one: nothing, two: first} {
+		if rr := doReq(t, h, "GET", before(id), token, nil); rr.Code != http.StatusOK || rr.Body.String() != want {
+			t.Errorf("before event %d = %d %s, want %s", id, rr.Code, rr.Body.String(), want)
+		}
+	}
+	decodeWorkflows(t, h, "PUT", token, json.RawMessage(doReq(t, h, "GET", before(one), token, nil).Body.String()), http.StatusOK)
+	if stored, err := st.ProjectWorkflows(t.Context(), "proj"); err != nil || stored != nil {
+		t.Errorf("after undoing the first change the project stores %+v, %v; want nothing", stored, err)
+	}
+
+	for path, want := range map[string]int{
+		before(999_999): http.StatusUnprocessableEntity,
+		fmt.Sprintf("/api/v1/projects/other/workflows?before=%d", one): http.StatusUnprocessableEntity,
+		"/api/v1/projects/nope/workflows?before=1":                     http.StatusNotFound,
+		workflowsPath + "?before=x":                                    http.StatusBadRequest,
+	} {
+		if rr := doReq(t, h, "GET", path, token, nil); rr.Code != want {
+			t.Errorf("GET %s = %d %s, want %d", path, rr.Code, rr.Body.String(), want)
+		}
+	}
+}
+
+// TestProjectWorkflowsWarnings: a write and a dry run both say when an
+// automation cannot act on this server, and the dry run writes nothing.
+func TestProjectWorkflowsWarnings(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	seedActor(t, st, "ada", "human", "Ada", false)
+	to := func(name, actor string) model.Automation {
+		return model.Automation{Name: name, On: model.AutomationTrigger{To: "merged", Actor: actor}, Then: model.AutomationThen{To: "released"}}
+	}
+	asks := to("asks", "")
+	asks.Prompt = "It is finished."
+	pw := model.ProjectWorkflows{Default: "default", Automations: []model.Automation{
+		asks, to("known", "ada"), to("webhook", "github"), to("typo", "bne"), to("chain", "automations")}}
+	put := func(path string) []string {
+		t.Helper()
+		rr := doReq(t, h, "PUT", path, token, pw)
+		var resp model.ProjectWorkflowsResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); rr.Code != http.StatusOK || err != nil {
+			t.Fatalf("PUT %s = %d %s", path, rr.Code, rr.Body.String())
+		}
+		return resp.Warnings
+	}
+	dry := put(workflowsPath + "?dry_run=true")
+	if len(dry) != 3 || !strings.Contains(dry[0], `"asks" has a prompt, and this server has no model`) ||
+		!strings.Contains(dry[1], `"typo" acts only on moves by "bne", and nobody here has that actor id`) ||
+		!strings.Contains(dry[2], `"chain" waits for moves that automations make`) {
+		t.Errorf("warnings = %q, want one each about asks, typo and chain", dry)
+	}
+	if stored, err := st.ProjectWorkflows(t.Context(), "proj"); err != nil || stored != nil {
+		t.Errorf("the dry run stored %+v, %v", stored, err)
+	}
+	if wet := put(workflowsPath); !reflect.DeepEqual(wet, dry) {
+		t.Errorf("the write warns %q, the dry run warned %q", wet, dry)
 	}
 }
 

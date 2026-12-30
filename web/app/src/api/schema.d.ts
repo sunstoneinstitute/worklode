@@ -5192,7 +5192,9 @@ export interface paths {
         /** Show a project's workflows and automations, or the built-in workflow when it chose none */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    before?: number;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -5224,7 +5226,9 @@ export interface paths {
         /** Replace a project's workflows and automations; the change is in force at once and moves no task */
         put: {
             parameters: {
-                query?: never;
+                query?: {
+                    dry_run?: boolean;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -12371,6 +12375,7 @@ export interface components {
             status?: string;
             tag?: string;
             title?: string;
+            triggered_by?: string;
             type?: string;
             url?: string;
             version?: string;

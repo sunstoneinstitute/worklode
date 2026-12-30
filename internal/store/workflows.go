@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -17,23 +18,22 @@ import (
 const TypeProjectWorkflowsSet = "project.workflows_set"
 
 // OpenWorkflowReview returns the id of the open task reviewing a workflow change
-// of the project, or "" (WL-REQ-1617). The task's own provenance says so: it was
-// minted for a project.workflows_set event, which retention keeps as long as the
-// task refers to it.
-func (s *Store) OpenWorkflowReview(ctx context.Context, projectID string) (string, error) {
-	var id string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT t.id FROM tasks t JOIN events e ON e.id = t.informed_by
+// of the project, or "" (WL-REQ-1617), and the event of the change it was minted
+// for. The task's own provenance says so: that event is a project.workflows_set,
+// which retention keeps as long as the task refers to it.
+func (s *Store) OpenWorkflowReview(ctx context.Context, projectID string) (id string, change int64, err error) {
+	err = s.db.QueryRowContext(ctx,
+		`SELECT t.id, e.id FROM tasks t JOIN events e ON e.id = t.informed_by
 		  WHERE t.project_id = $1 AND t.kind = 'review' AND e.type = $2
 		    AND t.deleted_at IS NULL AND NOT `+taskClosed("t")+`
-		  ORDER BY t.created_at, t.id LIMIT 1`, projectID, TypeProjectWorkflowsSet).Scan(&id)
+		  ORDER BY t.created_at, t.id LIMIT 1`, projectID, TypeProjectWorkflowsSet).Scan(&id, &change)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", 0, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("open workflow review of project %s: %w", projectID, err)
+		return "", 0, fmt.Errorf("open workflow review of project %s: %w", projectID, err)
 	}
-	return id, nil
+	return id, change, nil
 }
 
 // WorkflowTasks lists the open tasks of the project that workflow.Warnings can
@@ -112,10 +112,47 @@ func (s *Store) GetProjectWorkflows(ctx context.Context, projectID string) (mode
 	if err != nil {
 		return model.ProjectWorkflows{}, err
 	}
-	if pw == nil {
-		return impliedWorkflows(), nil
+	return spelledOut(pw), nil
+}
+
+// ProjectWorkflowsBefore is what GetProjectWorkflows answered before the change
+// recorded as event eventID, for undoing it (WL-REQ-1617).
+func (s *Store) ProjectWorkflowsBefore(ctx context.Context, projectID string, eventID int64) (model.ProjectWorkflows, error) {
+	if _, err := s.ProjectWorkflows(ctx, projectID); err != nil {
+		return model.ProjectWorkflows{}, err
 	}
-	return *pw, nil
+	var raw []byte
+	err := s.db.QueryRowContext(ctx,
+		`SELECT payload->'previous' FROM events WHERE id = $1 AND type = $2 AND payload->>'project' = $3`,
+		eventID, TypeProjectWorkflowsSet, projectID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.ProjectWorkflows{}, fmt.Errorf(
+			"event %d is no change of the workflows of project %s; the review task of a change names its event: %w",
+			eventID, projectID, ErrInvalidInput)
+	}
+	if err != nil {
+		return model.ProjectWorkflows{}, fmt.Errorf("workflows of project %s before event %d: %w", projectID, eventID, err)
+	}
+	pw, err := decodeWorkflows(projectID, raw)
+	if err != nil {
+		return model.ProjectWorkflows{}, err
+	}
+	return spelledOut(pw), nil
+}
+
+// spelledOut is the answer to a read of pw: the built-in workflow when it
+// chooses nothing.
+func spelledOut(pw *model.ProjectWorkflows) model.ProjectWorkflows {
+	if pw == nil || choosesNothing(*pw) {
+		return impliedWorkflows()
+	}
+	return *pw
+}
+
+// choosesNothing reports whether pw, without the restated built-in workflow,
+// says what a project that chose nothing gets anyway.
+func choosesNothing(pw model.ProjectWorkflows) bool {
+	return pw.Default == workflow.DefaultName && len(pw.Workflows) == 0 && len(pw.Automations) == 0
 }
 
 func impliedWorkflows() model.ProjectWorkflows {
@@ -155,20 +192,10 @@ func lockProjectWorkflows(tx *sql.Tx, projectID, lock string) (*model.ProjectWor
 // the actor, and the names of the workflows that differ, for the review rule
 // of WL-REQ-1617.
 func (s *Store) SetProjectWorkflows(ctx context.Context, projectID string, pw model.ProjectWorkflows, actorID string) (model.ProjectWorkflows, error) {
-	if err := workflow.Validate(pw); err != nil {
-		return model.ProjectWorkflows{}, fmt.Errorf("%w: %w", err, ErrInvalidInput)
-	}
-	raw, err := json.Marshal(workflow.WithoutBuiltin(pw))
-	if err != nil {
-		return model.ProjectWorkflows{}, fmt.Errorf("marshal workflows of project %s: %w", projectID, err)
-	}
-	// Continue with what a read will decode, where an empty list is absent, so
-	// writing the same object twice compares as no change.
-	next, err := decodeWorkflows(projectID, raw)
+	pw, raw, err := storedWorkflows(projectID, pw)
 	if err != nil {
 		return model.ProjectWorkflows{}, err
 	}
-	pw = *next
 	extID, err := randomExternalID()
 	if err != nil {
 		return model.ProjectWorkflows{}, err
@@ -179,7 +206,7 @@ func (s *Store) SetProjectWorkflows(ctx context.Context, projectID string, pw mo
 		return model.ProjectWorkflows{}, err
 	}
 	var column any
-	if pw.Default != workflow.DefaultName || len(pw.Workflows) > 0 || len(pw.Automations) > 0 {
+	if !choosesNothing(pw) {
 		column = string(raw)
 	}
 	_, _, err = s.RecordEvent(ctx, "cli", extID, TypeProjectWorkflowsSet, payload,
@@ -208,10 +235,47 @@ func (s *Store) SetProjectWorkflows(ctx context.Context, projectID string, pw mo
 	if err != nil {
 		return model.ProjectWorkflows{}, err
 	}
-	if column == nil {
-		return impliedWorkflows(), nil
+	return spelledOut(&pw), nil
+}
+
+// CheckProjectWorkflows answers what SetProjectWorkflows would, a refusal
+// included, and writes nothing.
+func (s *Store) CheckProjectWorkflows(ctx context.Context, projectID string, pw model.ProjectWorkflows) (model.ProjectWorkflows, error) {
+	pw, _, err := storedWorkflows(projectID, pw)
+	if err != nil {
+		return model.ProjectWorkflows{}, err
 	}
-	return pw, nil
+	current, err := s.GetProjectWorkflows(ctx, projectID)
+	if err != nil {
+		return model.ProjectWorkflows{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return model.ProjectWorkflows{}, fmt.Errorf("check workflows of project %s: %w", projectID, err)
+	}
+	defer tx.Rollback()
+	if err := checkRemovedWorkflows(tx, projectID, workflow.WithoutBuiltin(current), pw); err != nil {
+		return model.ProjectWorkflows{}, err
+	}
+	return spelledOut(&pw), nil
+}
+
+// storedWorkflows validates pw and returns the form that is stored, with its
+// JSON. That form is what a read will decode, where an empty list is absent, so
+// writing the same object twice compares as no change.
+func storedWorkflows(projectID string, pw model.ProjectWorkflows) (model.ProjectWorkflows, []byte, error) {
+	if err := workflow.Validate(pw); err != nil {
+		return model.ProjectWorkflows{}, nil, fmt.Errorf("%w: %w", err, ErrInvalidInput)
+	}
+	raw, err := json.Marshal(workflow.WithoutBuiltin(pw))
+	if err != nil {
+		return model.ProjectWorkflows{}, nil, fmt.Errorf("marshal workflows of project %s: %w", projectID, err)
+	}
+	next, err := decodeWorkflows(projectID, raw)
+	if err != nil {
+		return model.ProjectWorkflows{}, nil, err
+	}
+	return *next, raw, nil
 }
 
 // checkRemovedWorkflows refuses dropping a workflow an open task names, naming
@@ -241,7 +305,8 @@ func checkRemovedWorkflows(tx *sql.Tx, projectID string, from, to model.ProjectW
 		return err
 	}
 	if len(tasks) > 0 {
-		return fmt.Errorf("%w: %w", workflow.StillNamedError(tasks), ErrInvalidInput)
+		return fmt.Errorf("open tasks still name a workflow this removes: %s; keep it, or give each task another with `lode task edit <id> --workflow <name>` (\"\" for the project's default): %w",
+			strings.Join(tasks, ", "), ErrInvalidInput)
 	}
 	return nil
 }
@@ -261,8 +326,8 @@ func checkTaskWorkflow(tx *sql.Tx, projectID, name string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("project %s has no workflow %q; `lode project workflow %s` lists the ones it has: %w",
-		projectID, name, projectID, ErrInvalidInput)
+	return fmt.Errorf("project %s has no workflow %s; `lode project workflow %s` lists the ones it has: %w",
+		projectID, workflow.Quote(name), projectID, ErrInvalidInput)
 }
 
 // SetTaskWorkflow sets the task's own workflow (WL-REQ-147); "" clears it, so

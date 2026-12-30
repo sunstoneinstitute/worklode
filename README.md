@@ -94,7 +94,7 @@ steps lead into them. `lode project workflow <project>` shows what is in force,
 and `lode project set workflow <project> --file <json>` replaces it, after a
 `--dry-run` if you want to see what would change. A project that chooses nothing
 has every state and every step. `lode project set workflow --help` explains the
-file and shows two complete ones.
+file, shows two complete ones, and gives the two commands that undo a change.
 
 Managing projects, actors, and tokens requires an admin actor; the
 bootstrap actor is admin, and `lode actor add --admin` creates more.
@@ -591,7 +591,9 @@ enters a given state, for example from `merged` to `released`. The server runs
 them in its `workflow-automations` event subscriber. For each state change the
 first automation that matches fires, and none acts on a change made before it
 was written. Every firing is a `wl:AutomationFired` event, so
-`lode event tail --type wl:AutomationFired` lists them. A project that chose no
+`lode event tail --type wl:AutomationFired` lists them, each with the task, the
+move and the automation. The task's timeline also says what set the automation
+off. A project that chose no
 workflow is not affected.
 
 An automation with a prompt asks a model whether its condition holds. That

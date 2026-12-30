@@ -136,13 +136,13 @@ func (s *server) handleWorkflowsSet(ctx context.Context, ev store.Event) (eventb
 	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
 		return eventbus.OutcomeApplied, fmt.Errorf("doc-lifecycle: event %d payload: %w", ev.ID, err)
 	}
-	open, err := s.st.OpenWorkflowReview(ctx, payload.Project)
+	open, reviewed, err := s.st.OpenWorkflowReview(ctx, payload.Project)
 	if err != nil {
 		return eventbus.OutcomeApplied, fmt.Errorf("doc-lifecycle: event %d: %w", ev.ID, err)
 	}
 	return s.performDocActions(ctx, ev, nil, watcher.Input{
 		EventID: ev.ID, EventType: ev.Type, Project: payload.Project, Actor: payload.Actor,
-		OpenReviewTask: open, WorkflowChange: workflow.Compare(payload.Previous, payload.Workflows),
+		OpenReviewTask: open, OpenReviewChange: reviewed, WorkflowChange: workflow.Compare(payload.Previous, payload.Workflows),
 	})
 }
 
@@ -199,8 +199,11 @@ func (s *server) performDocAction(ctx context.Context, ev store.Event, doc *mode
 		_, _, err = s.st.RecordEvent(ctx, watcherEventSource,
 			"doc-lifecycle:note:"+strconv.FormatInt(ev.ID, 10), "task.updated", payload,
 			func(tx *sql.Tx, eventID int64) error {
-				return store.LogChange(tx, "task", act.NoteTask, eventID,
-					map[string]any{"absorbed_event": ev.ID, "type": ev.Type})
+				change := map[string]any{"absorbed_event": ev.ID, "type": ev.Type}
+				if act.Note != "" {
+					change["field"], change["new"] = workflow.ChangeField, act.Note
+				}
+				return store.LogChange(tx, "task", act.NoteTask, eventID, change)
 			})
 		if err != nil {
 			return fmt.Errorf("doc-lifecycle: note absorbed event %d on %s: %w", ev.ID, act.NoteTask, err)

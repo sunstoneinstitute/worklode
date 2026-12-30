@@ -19,7 +19,13 @@ func evaluateWorkflowsSet(in Input) []Action {
 		return nil
 	}
 	if in.OpenReviewTask != "" {
-		return []Action{{Rule: ruleReviewOnWorkflowChange, Suppressed: true, NoteTask: in.OpenReviewTask}}
+		act := Action{Rule: ruleReviewOnWorkflowChange, Suppressed: true}
+		// A replay of the change the task was minted for is no further change.
+		if in.EventID > in.OpenReviewChange {
+			act.NoteTask = in.OpenReviewTask
+			act.Note = fmt.Sprintf("%s changed the workflow again: %s (event %d)", changeActor(in), in.WorkflowChange, in.EventID)
+		}
+		return []Action{act}
 	}
 	return []Action{{
 		Rule:     ruleReviewOnWorkflowChange,
@@ -29,12 +35,15 @@ func evaluateWorkflowsSet(in Input) []Action {
 	}}
 }
 
+func changeActor(in Input) string {
+	if in.Actor == "" {
+		return "Somebody"
+	}
+	return in.Actor
+}
+
 func workflowChangeBody(in Input) string {
 	d := in.WorkflowChange
-	actor := in.Actor
-	if actor == "" {
-		actor = "Somebody"
-	}
 	workflows := "none"
 	if len(d.Workflows) > 0 {
 		workflows = strings.Join(d.Workflows, ", ")
@@ -44,20 +53,22 @@ func workflowChangeBody(in Input) string {
 		lines = append(lines, fmt.Sprintf("- Default workflow: %s, was %s", d.NewDefault, d.OldDefault))
 	}
 	lines = append(lines, "- Automations: "+automationChange(d))
-	return fmt.Sprintf(`%s changed the workflows of project %s. The change is already in force.
+	return fmt.Sprintf(`%[1]s changed the workflows of project %[2]s. The change is already in force.
 
-%s
+%[3]s
 
 Check that these are the steps and automations the project wants.
-%s shows what is in force. Event %d holds the
-version before this change under %s; write it back with
-%s to undo the change.
+`+"`lode project workflow %[2]s`"+` shows what is in force.
 
-A further change made while this task is open is noted on its timeline and
-gets no task of its own, so review the version in force.`,
-		actor, in.Project, strings.Join(lines, "\n"),
-		"`lode project workflow "+in.Project+"`", in.EventID, "`previous`",
-		"`lode project set workflow "+in.Project+" --file <json>`")
+To undo this change and every later one, write back the version before it:
+
+    lode project workflow %[2]s --before %[4]d --json > before.json
+    lode project set workflow %[2]s --file before.json
+
+A further change made while this task is open gets no task of its own, so review
+the version in force. This task's timeline names each one with its event number.
+To undo only from that change on, put its number in place of %[4]d.`,
+		changeActor(in), in.Project, strings.Join(lines, "\n"), in.EventID)
 }
 
 // automationChange lists the automations a change added, removed, changed and

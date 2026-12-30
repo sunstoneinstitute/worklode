@@ -134,6 +134,63 @@ func TestProjectWorkflowRoundTrip(t *testing.T) {
 	check("with a warning")
 }
 
+// TestWorkflowUndo: the two commands the help and the review task give take a
+// project back to the version before a change, down to having chosen nothing.
+func TestWorkflowUndo(t *testing.T) {
+	st, _, lode := workflowProject(t)
+	lode(helpExamples(t)[0], "project", "set", "workflow", "proj", "--file", "-")
+	first := lode("", "project", "workflow", "proj", "--json")
+	lode(helpExamples(t)[1], "project", "set", "workflow", "proj", "--file", "-")
+	var events []string
+	rows, err := st.DBForTests().Query(`SELECT id::text FROM events WHERE type = $1 ORDER BY id`, store.TypeProjectWorkflowsSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, id)
+	}
+	undo := func(event string) {
+		before := lode("", "project", "workflow", "proj", "--before", event, "--json")
+		lode(before, "project", "set", "workflow", "proj", "--file", "-")
+	}
+	if out := lode("", "project", "workflow", "proj", "--before", events[0]); !strings.HasPrefix(out, "default (the project's default, built in)") {
+		t.Errorf("before the first change the project reads as\n%s", out)
+	}
+	undo(events[1])
+	if got := lode("", "project", "workflow", "proj", "--json"); got != first {
+		t.Errorf("after undoing the second change: %s, want %s", got, first)
+	}
+	undo(events[0])
+	if pw, err := st.ProjectWorkflows(t.Context(), "proj"); err != nil || pw != nil {
+		t.Errorf("after undoing the first change the project stores %+v, %v; want nothing", pw, err)
+	}
+}
+
+// TestWorkflowHelpSaysWhatSurprises: what an automation does not react to, how
+// to undo a change, and who may set the default deliverables.
+func TestWorkflowHelpSaysWhatSurprises(t *testing.T) {
+	for _, tc := range []struct {
+		help string
+		want []string
+	}{
+		{newProjectSetWorkflowCmd().Long, []string{
+			"automations cannot form a chain", "review verdict by itself sets off none", "--before <event> --json > before.json"}},
+		{newProjectWorkflowCmd().Long, []string{"--before <event> --json > before.json", "--file before.json"}},
+		{newProjectSetDefaultDeliverablesCmd().Long, []string{"needs an administrator", "lode task edit <task> --deliverable <ref>"}},
+	} {
+		for _, want := range tc.want {
+			if !strings.Contains(tc.help, want) {
+				t.Errorf("the help does not say %q:\n%s", want, tc.help)
+			}
+		}
+	}
+}
+
 // TestSetWorkflowDryRun: a dry run says what the write would change, with the
 // server's own warnings and refusals, and writes nothing.
 func TestSetWorkflowDryRun(t *testing.T) {
@@ -223,9 +280,10 @@ func createWorkflowTask(t *testing.T, lode func(string, ...string) string, name 
 func TestSetWorkflowRefusesFile(t *testing.T) {
 	t.Setenv("LODE_SERVER", "http://127.0.0.1:1")
 	for name, tc := range map[string]struct{ file, want string }{
-		"empty":            {"", "the file is empty"},
+		"empty":            {"", "not a workflow file: it is empty"},
 		"not json":         {"states: []", "not a workflow file"},
 		"two objects":      {`{"default": "default", "workflows": {}} {}`, "text follows"},
+		"wrong shape":      {`{"default": "default", "automations": [{"on": "merged"}]}`, `automation 1: "on" must look like {"to": "merged"}`},
 		"misspelt key":     {`{"default": "a", "workflows": {"a": {"states": [` + coreJSON + `], "transition": []}}}`, `"transition"`},
 		"state missing":    {`{"default": "a", "workflows": {"a": {"states": ["draft", "ready"]}}}`, `workflow "a": state in_progress is missing`},
 		"illegal step":     {`{"default": "a", "workflows": {"a": {"states": [` + coreJSON + `, "in_review"], "transitions": [["ready", "in_review"]]}}}`, `workflow "a": transition ready -> in_review`},
