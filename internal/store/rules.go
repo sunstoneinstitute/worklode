@@ -164,7 +164,7 @@ func syncRules(tx *sql.Tx, docID int64, doc *designdoc.Document, priorTable stri
 		var version int
 		switch {
 		case m == nil:
-			id, version, err = insertRule(tx, project, sec.Title, sec.Body)
+			id, version, err = insertRule(tx, project, sec.Title, sec.Body, eventID)
 			minted = true
 		case m.heading != sec.Title || !sameRuleBody(m.body, sec.Body):
 			id, version, err = reviseRule(tx, m.id, sec.Title, sec.Body, eventID)
@@ -372,7 +372,7 @@ const ruleSeqKind = refkind.RULE
 // insertRule mints a rule at version 1 with the project's next RULE number.
 // The upsert is the same counter CreateDoc uses for document numbers, held
 // under the row lock for the rest of the transaction.
-func insertRule(tx *sql.Tx, project, heading, body string) (int64, int, error) {
+func insertRule(tx *sql.Tx, project, heading, body string, eventID int64) (int64, int, error) {
 	var number int64
 	if err := tx.QueryRow(
 		`INSERT INTO project_entity_seq (project_id, kind, next) VALUES ($1, $2, 2)
@@ -391,7 +391,22 @@ func insertRule(tx *sql.Tx, project, heading, body string) (int64, int, error) {
 		id, heading, body); err != nil {
 		return 0, 0, fmt.Errorf("insert rule %d v1: %w", id, err)
 	}
-	return id, 1, nil
+	return id, 1, addRuleAuthor(tx, id, 1, eventID)
+}
+
+// addRuleAuthor adds the actor of event eventID to the authors of a rule's
+// draft version (WL-REQ-1924). It runs with every write to a draft's text. An
+// event that names no actor adds nobody.
+func addRuleAuthor(tx *sql.Tx, id int64, version int, eventID int64) error {
+	if _, err := tx.Exec(
+		`UPDATE rule_versions v SET authors = v.authors || (e.payload->>'actor')
+		   FROM events e
+		  WHERE v.rule_id = $1 AND v.version = $2 AND e.id = $3
+		    AND e.payload->>'actor' <> '' AND e.payload->>'actor' <> ALL (v.authors)`,
+		id, version, eventID); err != nil {
+		return fmt.Errorf("add author of rule %d v%d: %w", id, version, err)
+	}
+	return nil
 }
 
 // reviseRule records changed text on a rule (S10, S35). While the
@@ -414,6 +429,9 @@ func reviseRule(tx *sql.Tx, id int64, heading, body string, eventID int64) (int6
 			id, version, heading, body); err != nil {
 			return 0, 0, fmt.Errorf("rewrite rule %d v%d: %w", id, version, err)
 		}
+		if err := addRuleAuthor(tx, id, version, eventID); err != nil {
+			return 0, 0, err
+		}
 		if err := relocateRuleThreads(tx, id, version, version, old, body, eventID); err != nil {
 			return 0, 0, err
 		}
@@ -427,7 +445,7 @@ func reviseRule(tx *sql.Tx, id int64, heading, body string, eventID int64) (int6
 	if err != nil {
 		return 0, 0, err
 	}
-	return id, version, nil
+	return id, version, addRuleAuthor(tx, id, version, eventID)
 }
 
 // publishDocSections marks a document's sections published and its arranged
@@ -706,7 +724,7 @@ func (s *Store) ruleArrangements(ctx context.Context, ids []int64) (map[int64][]
 // ListRuleVersions is a rule's version history, newest first.
 func (s *Store) ListRuleVersions(ctx context.Context, projectKey string, number int64) ([]model.RuleVersion, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT cv.version, cv.heading, cv.created_at, cv.accepted
+		`SELECT cv.version, cv.heading, cv.created_at, cv.accepted, cv.authors
 		   FROM rule_versions cv
 		   JOIN rules c ON c.id = cv.rule_id
 		   JOIN projects p ON p.id = c.project_id
@@ -719,8 +737,12 @@ func (s *Store) ListRuleVersions(ctx context.Context, projectKey string, number 
 	out := []model.RuleVersion{}
 	for rows.Next() {
 		var v model.RuleVersion
-		if err := rows.Scan(&v.Version, &v.Heading, &v.CreatedAt, &v.Accepted); err != nil {
+		var authors string
+		if err := rows.Scan(&v.Version, &v.Heading, &v.CreatedAt, &v.Accepted, &authors); err != nil {
 			return nil, fmt.Errorf("scan version of rule %s: %w", designdoc.FormatRuleRef(projectKey, number, ""), err)
+		}
+		if v.Authors, err = scanTextArray(authors); err != nil {
+			return nil, err
 		}
 		out = append(out, v)
 	}
