@@ -175,6 +175,66 @@ func (s *Service) DriftReport(ctx context.Context, acknowledged bool) (*model.Dr
 	return d, nil
 }
 
+// Board composes the Drift page's four reads (WL-REQ-1362). A graph that is
+// not configured or does not answer costs the board its graph half only; the
+// second result is that failure, for the caller to log and count (ErrNoGraph
+// when there is no graph). The last result is a backbone failure, which leaves
+// no board at all.
+func (s *Service) Board(ctx context.Context) (b *model.DriftBoard, graphErr, err error) {
+	b = &model.DriftBoard{
+		Graph:      model.DriftGraphOK,
+		Violations: []model.DriftEdge{}, StaleIntent: []model.DriftEdge{}, Gaps: []model.Gap{},
+	}
+	drift, graphErr := s.DriftReport(ctx, false)
+	var gaps []model.Gap
+	if graphErr == nil {
+		gaps, graphErr = s.GapReport(ctx)
+	}
+	backbone := s
+	if graphErr != nil {
+		// The dependency graph reads the knowledge graph too (taskDAG), so a
+		// failing one is left out of it rather than failing it.
+		backbone = &Service{Store: s.Store}
+	}
+	err = backbone.boardTasks(ctx, b)
+	if err != nil && backbone.Graph != nil {
+		if e := (&Service{Store: s.Store}).boardTasks(ctx, b); e == nil {
+			graphErr, err = err, nil
+		}
+	}
+	if err != nil {
+		return nil, graphErr, err
+	}
+	switch {
+	case errors.Is(graphErr, ErrNoGraph):
+		b.Graph = model.DriftGraphNotConfigured
+	case graphErr != nil:
+		b.Graph = model.DriftGraphUnavailable
+	default:
+		b.Violations = append(b.Violations, drift.Violations...)
+		b.StaleIntent = append(b.StaleIntent, drift.StaleIntent...)
+		b.Gaps = append(b.Gaps, gaps...)
+	}
+	return b, graphErr, nil
+}
+
+// boardTasks fills the board's backbone half.
+func (s *Service) boardTasks(ctx context.Context, b *model.DriftBoard) error {
+	frontier, err := s.Frontier(ctx, "")
+	if err != nil {
+		return err
+	}
+	cp, err := s.CriticalPath(ctx)
+	if err != nil {
+		return err
+	}
+	b.Frontier, b.CriticalPath = frontier, *cp
+	if b.CriticalPath.Tasks == nil {
+		b.CriticalPath.Tasks = []model.FrontierTask{}
+	}
+	return nil
+}
+
 // GapReport runs 4.2.
 func (s *Service) GapReport(ctx context.Context) ([]model.Gap, error) {
 	if s.Graph == nil {

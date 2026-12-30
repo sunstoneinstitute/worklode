@@ -128,7 +128,7 @@ any future page:
 (browser history), and `<Link to="...">` is typed, so a link to a missing
 route fails the type check. The pages are `/projects`, `/tasks`,
 `/projects/$projectId` (the Overview), `/projects/$projectId/crew`, `/projects/$projectId/documents`,
-`/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit` and `/ideas/$ideaId/intake`; anything else
+`/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents) and `/drift` (WL-REQ-1362); anything else
 renders `NotFound`. `src/routes.json` lists the same paths for the Go
 server (WL-REQ-1305), and `src/router.test.tsx` fails when the tree and
 the file disagree. Add a page to both, and to `spaRoutes` in
@@ -168,6 +168,9 @@ writing markup of your own:
   the app when `routes.json` has the path and is a plain link otherwise.
   `RefLink` links a bare ref.
 - `chip.tsx`: `StateChip` for any stored state word, `Chip` for other labels.
+- `scroll-table.tsx`: `ScrollTable`, a read-only table that scrolls inside its
+  own box when the window is narrow.
+- `filters.tsx`: `FilterSelect` and `SearchBox`, for a list's filters in the URL.
 - `time.tsx`: `Time`, the one way a page writes a time or an age.
 - `two-step-button.tsx`: `TwoStepButton`, for every write that is not a form
   (WL-REQ-1337). It asks in place, shows the server's refusal beside the button,
