@@ -52,16 +52,31 @@ func agentEnv(environ []string) []string {
 	return out
 }
 
+// unknownCost is what an agent that died without naming its cost counts as, in
+// dollars. It is above what one usually takes, so that one that keeps dying
+// still reaches a spending limit.
+const unknownCost = 2
+
 // runAgent runs one agent turn in dir and returns its structured answer.
-func runAgent(ctx context.Context, o Options, dir, system, prompt, schema string) (answer, error) {
+func runAgent(ctx context.Context, o Options, dir, system, prompt, schema string) (ans answer, err error) {
+	ans.cost = unknownCost
+	defer func() {
+		if o.Spent != nil {
+			o.Spent(ans.cost)
+		}
+	}()
 	cmd := exec.CommandContext(ctx, o.Bin, agentArgs(o, system, schema)...)
 	cmd.Dir, cmd.Env = dir, agentEnv(os.Environ())
 	cmd.Stdin = strings.NewReader(prompt)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	runErr := cmd.Run()
+	if cmd.Process == nil {
+		ans.cost = 0
+		return ans, fmt.Errorf("start the reviewer agent: %w", runErr)
+	}
 	if err := ctx.Err(); err != nil {
-		return answer{}, fmt.Errorf("the reviewer agent did not finish: %w", err)
+		return ans, fmt.Errorf("the reviewer agent did not finish: %w", err)
 	}
 	var res struct {
 		IsError bool            `json:"is_error"`
@@ -70,7 +85,7 @@ func runAgent(ctx context.Context, o Options, dir, system, prompt, schema string
 		Cost    float64         `json:"total_cost_usd"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
-		return answer{}, fmt.Errorf("the reviewer agent gave no answer: %w: %s", errors.Join(runErr, err), tail(errOut.String()+out.String()))
+		return ans, fmt.Errorf("the reviewer agent gave no answer: %w: %s", errors.Join(runErr, err), tail(errOut.String()+out.String()))
 	}
 	if res.IsError || runErr != nil || len(res.Output) == 0 || string(res.Output) == "null" {
 		return answer{cost: res.Cost}, fmt.Errorf("the reviewer agent failed: %s", tail(res.Result+errOut.String()))

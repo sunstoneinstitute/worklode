@@ -211,7 +211,7 @@ Flags: --server
   Flags: --mine, --open
 - `lode review resolve` — Resolve a thread
 - `lode review serve` — Run the independent reviewer agent on the change reviews that wait for it
-  Flags: --agent-timeout, --cache, --clone-url, --effort, --jobs, --model, --once
+  Flags: --agent-timeout, --cache, --clone-url, --effort, --jobs, --model, --monthly-limit, --once
 - `lode review set` — Set one field of a review, e.g. `lode review set verdict changes_requested 12`
   Flags: --file, --focused, --overview
 - `lode review show` — Show a review: reviewers and their verdicts, threads, rounds

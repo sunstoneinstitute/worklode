@@ -60,6 +60,10 @@ jobs:
               echo "${{ steps.image.outputs.path }}-watch:${{ steps.image.outputs.tag }}"
               echo "${{ steps.image.outputs.path }}-watch:latest"
               echo "EOF"
+              echo "reviewer-list<<EOF"
+              echo "${{ steps.image.outputs.path }}-reviewer:${{ steps.image.outputs.tag }}"
+              echo "${{ steps.image.outputs.path }}-reviewer:latest"
+              echo "EOF"
             } >> "$GITHUB_OUTPUT"
           else
             {
@@ -68,6 +72,9 @@ jobs:
               echo "EOF"
               echo "watcher-list<<EOF"
               echo "worklode-watch:ci"
+              echo "EOF"
+              echo "reviewer-list<<EOF"
+              echo "worklode-reviewer:ci"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
           fi
@@ -142,3 +149,12 @@ jobs:
           cache-from: ${{ !contains(inputs.runs-on, 'gha-buildcache') && 'type=gha,scope=docker-watcher' || '' }}
           cache-to: ${{ (inputs.push && !contains(inputs.runs-on, 'gha-buildcache')) && 'type=gha,mode=max,scope=docker-watcher' || '' }}
 
+      - name: Build and push reviewer Docker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: reviewer
+          push: ${{ inputs.push }}
+          tags: ${{ steps.tags.outputs.reviewer-list }}
+          cache-from: ${{ !contains(inputs.runs-on, 'gha-buildcache') && 'type=gha,scope=docker-reviewer' || '' }}
+          cache-to: ${{ (inputs.push && !contains(inputs.runs-on, 'gha-buildcache')) && 'type=gha,mode=max,scope=docker-reviewer' || '' }}

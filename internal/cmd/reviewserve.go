@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -27,6 +28,10 @@ const (
 	reviewRetryMax = 30 * time.Minute
 	// maxMoved is how often one pass starts over because the change moved.
 	maxMoved = 3
+	// maxReasons and maxReasonLen (in bytes) are the server's limits on
+	// needs_person.
+	maxReasons   = 20
+	maxReasonLen = 300
 )
 
 // newReviewServeCmd is `lode review serve`: the reviewer agent answering the
@@ -35,6 +40,7 @@ func newReviewServeCmd() *cobra.Command {
 	var o reviewer.Options
 	var once bool
 	var jobs int
+	var limit float64
 	var cloneURL, cache string
 	cmd := &cobra.Command{
 		Use:         "serve [--once] [--jobs <n>]",
@@ -48,7 +54,11 @@ the code.
 Each pull request is fetched into a local cache with this machine's git
 credentials, exported without history, and read by the agent, which can neither
 run commands nor see anything else on this machine. The verdict is submitted for
-exactly the commits that were read.`,
+exactly the commits that were read. A review that fails gives no verdict, never an
+approval, and is tried again later.
+
+With --monthly-limit it starts no review once this month's reviews have cost that
+much. Those changes keep waiting, and a person can decide them.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := newAPIClient(cmd)
@@ -62,10 +72,15 @@ exactly the commits that were read.`,
 				}
 				cache = filepath.Join(d, "worklode", "review")
 			}
+			if err := os.MkdirAll(cache, 0o700); err != nil {
+				return err
+			}
+			budget := &reviewBudget{path: filepath.Join(cache, "spent.json"), limit: limit, now: time.Now}
+			o.Spent = budget.add
 			s := &reviewServer{api: c, out: cmd.OutOrStdout(), cache: cache, cloneURL: cloneURL, jobs: max(1, jobs),
 				review: func(ctx context.Context, ch reviewer.Change) (*reviewer.Report, error) {
 					return reviewer.Review(ctx, ch, o)
-				}, failed: map[int64]retry{}, now: time.Now}
+				}, afford: budget.check, failed: map[int64]retry{}, now: time.Now}
 			if once {
 				return s.pass(cmd.Context())
 			}
@@ -83,6 +98,7 @@ exactly the commits that were read.`,
 	}
 	cmd.Flags().BoolVar(&once, "once", false, "answer what waits now, then exit")
 	cmd.Flags().IntVar(&jobs, "jobs", 2, "how many reviews to run at a time")
+	cmd.Flags().Float64Var(&limit, "monthly-limit", 0, "dollars the reviews may cost per calendar month (0 for no limit)")
 	cmd.Flags().StringVar(&cloneURL, "clone-url", "https://github.com/{repo}.git", "where to fetch a repository from")
 	cmd.Flags().StringVar(&cache, "cache", "", "directory for the fetched repositories (default in the user cache)")
 	addReviewerFlags(cmd, &o)
@@ -108,10 +124,12 @@ type reviewServer struct {
 	cloneURL string
 	jobs     int
 	review   func(context.Context, reviewer.Change) (*reviewer.Report, error)
+	afford   func() error // an error while no review may start
 	now      func() time.Time
 
 	mu     sync.Mutex // guards failed, out and the cache's repositories
 	failed map[int64]retry
+	broke  string // why no review may start, as last logged
 }
 
 func (s *reviewServer) logf(format string, a ...any) {
@@ -139,6 +157,9 @@ func (s *reviewServer) pass(ctx context.Context) error {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
+			if !s.mayStart() {
+				return
+			}
 			err := s.answer(ctx, r.ID)
 			s.mu.Lock()
 			if err == nil {
@@ -155,6 +176,23 @@ func (s *reviewServer) pass(ctx context.Context) error {
 	}
 	wg.Wait()
 	return nil
+}
+
+// mayStart reports whether there is money for a review, and logs the reason
+// once when there is not.
+func (s *reviewServer) mayStart() bool {
+	why := ""
+	if err := s.afford(); err != nil {
+		why = err.Error()
+	}
+	s.mu.Lock()
+	say := why != "" && why != s.broke
+	s.broke = why
+	s.mu.Unlock()
+	if say {
+		s.logf("%s", why)
+	}
+	return why == ""
 }
 
 // answer reviews one change and submits the verdict, starting over when the
@@ -245,8 +283,28 @@ func (s *reviewServer) round(ctx context.Context, rev model.Review) (model.Revie
 			in.Threads = append(in.Threads, t)
 		}
 	}
+	in.NeedsPerson = capReasons(in.NeedsPerson)
 	in.OverallNote = strings.Join(notes, "\n\n")
 	return in, nil
+}
+
+// capReasons fits the reasons for a person's approval into what the server
+// accepts. It shortens and folds, and never drops the need for a person.
+func capReasons(rs []string) []string {
+	for i, r := range rs {
+		if len(r) > maxReasonLen {
+			cut := maxReasonLen - len("...")
+			for !utf8.RuneStart(r[cut]) {
+				cut--
+			}
+			rs[i] = r[:cut] + "..."
+		}
+	}
+	if len(rs) > maxReasons {
+		more := len(rs) - maxReasons + 1
+		rs = append(rs[:maxReasons-1], fmt.Sprintf("%d more reasons", more))
+	}
+	return rs
 }
 
 // ownFindings are the open change requests the reviewer itself left in repo.

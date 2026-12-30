@@ -1,0 +1,122 @@
+# The independent reviewer agent: `lode review serve` next to the server. No
+# overlay includes it, so it runs only where an operator applies it.
+#
+# It has its own Worklode actor, the project's review_agent, so that no agent
+# that writes code can sign its reviews (WL-RULE-1321). Its key must not reach a
+# host where such agents run.
+#
+# The worklode-reviewer Secret, which the operator creates, holds:
+#   token              the wl_... token of the review_agent actor
+#   anthropic-api-key  what Claude Code signs in with
+#   git-credentials    optional, for private repositories: one line
+#                      https://x-access-token:<token>@github.com with a token
+#                      that can only read repository contents
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: worklode-reviewer
+  namespace: worklode
+  labels:
+    app: worklode-reviewer
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worklode-reviewer
+  namespace: worklode
+  labels:
+    app: worklode-reviewer
+spec:
+  # One: a second would review every change twice.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: worklode-reviewer
+  template:
+    metadata:
+      labels:
+        app: worklode-reviewer
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+      imagePullSecrets:
+        - name: ghcr-pull-secret
+      containers:
+        - name: reviewer
+          image: ghcr.io/sunstoneinstitute/worklode-reviewer:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--cache"
+            - "/var/lib/reviewer"
+            - "--monthly-limit"
+            - "400"
+          env:
+            - name: LODE_SERVER
+              value: "http://worklode.worklode.svc:80"
+            - name: LODE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: worklode-reviewer
+                  key: token
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: worklode-reviewer
+                  key: anthropic-api-key
+            - name: HOME
+              value: /tmp
+            - name: GIT_CONFIG_COUNT
+              value: "1"
+            - name: GIT_CONFIG_KEY_0
+              value: credential.helper
+            - name: GIT_CONFIG_VALUE_0
+              value: store --file=/etc/reviewer/git-credentials
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            # The fetched repositories, and spent.json, which the monthly limit
+            # is checked against.
+            - name: cache
+              mountPath: /var/lib/reviewer
+            - name: tmp
+              mountPath: /tmp
+            - name: git-credentials
+              mountPath: /etc/reviewer
+              readOnly: true
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "2Gi"
+              cpu: "2"
+      volumes:
+        - name: cache
+          persistentVolumeClaim:
+            claimName: worklode-reviewer
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: git-credentials
+          secret:
+            secretName: worklode-reviewer
+            optional: true
+            items:
+              - key: git-credentials
+                path: git-credentials
