@@ -44,6 +44,7 @@ type seat struct {
 	runner  *runner.Runner
 	playing bool // a pass is under way
 	over    bool // it left by itself
+	coming  bool // it died, and is started again later
 }
 
 const (
@@ -283,13 +284,14 @@ func (n *night) quiet() bool {
 	return err == nil && !slices.ContainsFunc(r.Attempts, func(a model.RunAttempt) bool { return a.EndedAt == nil })
 }
 
-// ended is whether the run is over and every runner that lives has left.
+// ended is whether the run is over and every runner has left that lives or
+// comes back.
 func (n *night) ended() bool {
 	r, err := n.b.person.Run(context.Background(), n.run)
 	if err != nil || r.State != model.RunEnded {
 		return false
 	}
-	return !slices.ContainsFunc(n.seats, func(s *seat) bool { return !s.over && !s.proc.dead && s.runner != nil })
+	return !slices.ContainsFunc(n.seats, func(s *seat) bool { return s.coming || !s.over && !s.proc.dead && s.runner != nil })
 }
 
 func (n *night) close() {
@@ -340,7 +342,9 @@ func (n *night) kill(down time.Duration, agentsToo bool) {
 	if !s.playing {
 		s.bury()
 	}
+	s.coming = true
 	n.w.after(down, func() {
+		s.coming = false
 		if err := s.boot(); err != nil {
 			panic(fmt.Sprintf("%s does not start again: %v", s.proc.name, err))
 		}
