@@ -222,12 +222,15 @@ func (a *account) leave(c *call) {
 }
 
 // settle replaces a call's bound by what it cost. The journal comes first: if
-// it cannot be written, the bound stays held here as it does there.
-func (a *account) settle(c *call, cost pico) {
+// it cannot be written, the bound stays held here as it does there. outcome is
+// for the metrics.
+func (a *account) settle(c *call, cost pico, outcome string) {
 	defer a.inFlight.Done()
 	if err := a.m.write(entry{Kind: kindSettle, Agent: a.agent, Call: c.id, Cost: cost}); err != nil {
+		a.m.cfg.Metrics.call(callUnseen, c.bound)
 		return
 	}
+	a.m.cfg.Metrics.call(outcome, cost)
 	a.mu.Lock()
 	a.settled = a.settled.plus(cost)
 	a.held -= c.bound

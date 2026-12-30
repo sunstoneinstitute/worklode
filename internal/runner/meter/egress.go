@@ -115,38 +115,39 @@ const unrecognizedName = "\x15\x03\x01\x00\x02\x02\x70"
 // that browsers send. And the far end can ask for a second hello, which the
 // meter does not read.
 func (m *Meter) connect(w http.ResponseWriter, r *http.Request, a *account) {
-	no := func(status int, why string) {
+	no := func(status int, reason, why string) {
+		m.cfg.Metrics.refused(reason)
 		m.log.Warn("the meter refused a tunnel", "agent", a.agent, "host", clip(r.Host), "why", why)
 		http.Error(w, why, status)
 	}
 	name, port, err := net.SplitHostPort(r.Host)
 	if err != nil || port != "443" {
-		no(http.StatusForbidden, "The sandbox may use port 443 only.")
+		no(http.StatusForbidden, refusedHost, "The sandbox may use port 443 only.")
 		return
 	}
 	host, err := hostName(name)
 	if err != nil {
-		no(http.StatusForbidden, "The sandbox may reach hosts by name only.")
+		no(http.StatusForbidden, refusedHost, "The sandbox may reach hosts by name only.")
 		return
 	}
 	a.mu.Lock()
 	allowed := a.hosts[host]
 	a.mu.Unlock()
 	if !allowed || m.isProvider(host) {
-		no(http.StatusForbidden, "The sandbox may not reach "+host+". A project allows a host with a line in .worklode/egress.txt.")
+		no(http.StatusForbidden, refusedHost, "The sandbox may not reach "+host+". A project allows a host with a line in .worklode/egress.txt.")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
 	out, err := m.dialHost(ctx, host)
 	if err != nil {
-		no(http.StatusBadGateway, "The host cannot be reached: "+m.clean(err).Error())
+		no(http.StatusBadGateway, refusedUnreachable, "The host cannot be reached: "+m.clean(err).Error())
 		return
 	}
 	defer out.Close()
 	in, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
-		no(http.StatusInternalServerError, "The connection cannot become a tunnel.")
+		no(http.StatusInternalServerError, refusedOther, "The connection cannot become a tunnel.")
 		return
 	}
 	defer in.Close()
@@ -161,6 +162,7 @@ func (m *Meter) connect(w http.ResponseWriter, r *http.Request, a *account) {
 	hello, err := checkHello(buffered.Reader, host)
 	if err != nil {
 		if errors.As(err, new(refused)) {
+			m.cfg.Metrics.refused(refusedHello)
 			m.log.Warn("the meter refused a tunnel", "agent", a.agent, "host", host, "why", err)
 			_, _ = io.WriteString(in, unrecognizedName)
 		}
@@ -391,6 +393,7 @@ func (p PlainServer) check() error {
 func (m *Meter) plain(w http.ResponseWriter, r *http.Request, a *account) {
 	p := m.cfg.Plain
 	if p.Host == "" || r.URL.Scheme != "http" || !strings.EqualFold(r.URL.Host, p.Host) {
+		m.cfg.Metrics.refused(refusedHost)
 		m.log.Warn("the meter refused plain HTTP", "agent", a.agent, "host", clip(r.URL.Host))
 		http.Error(w, "The sandbox may use https only.", http.StatusForbidden)
 		return

@@ -41,11 +41,14 @@ const (
 
 // refused is a request that the meter does not forward because it cannot tell
 // what it would cost.
-type refused struct{ what string }
+type refused struct {
+	what    string
+	noPrice bool // it is the model, and not the request
+}
 
 func (r refused) Error() string { return "the meter does not allow " + r.what }
 
-func refuse(format string, args ...any) error { return refused{fmt.Sprintf(format, args...)} }
+func refuse(format string, args ...any) error { return refused{what: fmt.Sprintf(format, args...)} }
 
 // allowedFields are the members of a request whose cost the meter knows. The
 // provider adds features as new members, and some of them cost money of their

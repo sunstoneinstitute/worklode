@@ -79,6 +79,8 @@ type Config struct {
 	Proxy func(*http.Request) (*url.URL, error)
 	// Log is optional.
 	Log *slog.Logger
+	// Metrics is optional.
+	Metrics *Metrics
 }
 
 // PlainServer is a Worklode server that speaks plain HTTP, in development.
@@ -197,6 +199,7 @@ func New(cfg Config) (*Meter, error) {
 		}
 		m.tcp = m.serve(ln, nil)
 	}
+	cfg.Metrics.watch(m)
 	return m, nil
 }
 
