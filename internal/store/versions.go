@@ -147,8 +147,8 @@ func moveSpecsToAcceptedRules(tx *sql.Tx, ruleIDs []int64, except int64, change 
 // the next version (the caller re-derives the rest, WL-REQ-1852), moves the
 // rule to the next version, and inserts that version's text marked with
 // change. An edit makes the version an unaccepted draft; a normalization keeps
-// the rule's status and the replaced version's accepted flag (WL-REQ-1855,
-// WL-REQ-1909). It returns the new version.
+// the rule's status and the replaced version's accepted flag and authors
+// (WL-REQ-1855, WL-REQ-1909, WL-REQ-1924). It returns the new version.
 func bumpRuleVersion(tx *sql.Tx, ruleID int64, heading, body, change string, eventID int64) (int, error) {
 	var old string
 	if err := tx.QueryRow(
@@ -181,8 +181,8 @@ func bumpRuleVersion(tx *sql.Tx, ruleID int64, heading, body, change string, eve
 		return 0, fmt.Errorf("bump rule %d: %w", ruleID, err)
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO rule_versions (rule_id, version, heading, body, change, accepted)
-		 SELECT $1, $2, $3, $4, $5, $5 = 'normalize' AND v.accepted
+		`INSERT INTO rule_versions (rule_id, version, heading, body, change, accepted, authors)
+		 SELECT $1, $2, $3, $4, $5, $5 = 'normalize' AND v.accepted, CASE WHEN $5 = 'normalize' THEN v.authors ELSE '{}' END
 		   FROM rule_versions v WHERE v.rule_id = $1 AND v.version = $2 - 1`,
 		ruleID, version, heading, body, change); err != nil {
 		return 0, fmt.Errorf("insert rule %d v%d: %w", ruleID, version, err)
