@@ -16,15 +16,10 @@ import (
 )
 
 // pollClientEvents polls ListEvents(f) until it returns at least want
-// events, or fails the test — the same cluster-wide-commit-horizon
-// accommodation as pollEvents in internal/api/events_test.go and
-// pollListEvents in internal/store/events_test.go: a concurrent transaction
-// in another package's test binary sharing this Postgres instance (e.g.
-// internal/store's TestListEventsHonoursCommitHorizon, which deliberately
-// holds one open) can hold pg_snapshot_xmin back regardless of what this
-// test itself committed. Once a query has observed an id the horizon can
-// only advance, so callers only need this for the first read against a
-// freshly recorded id.
+// events, or fails the test: a read can trail a write while a transaction
+// holding a lower event id is open. Once a query has observed an id the
+// horizon can only advance, so callers only need this for the first read
+// against a freshly recorded id.
 func pollClientEvents(t *testing.T, ctx context.Context, c *cli.Client, f model.EventListParams, want int) []model.Event {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -38,7 +33,7 @@ func pollClientEvents(t *testing.T, ctx context.Context, c *cli.Client, f model.
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("ListEvents: got %d events after polling, want %d "+
-				"(commit horizon held back by a concurrent transaction elsewhere on the instance?)",
+				"(commit horizon held back by an open transaction?)",
 				len(resp.Events), want)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -145,7 +140,7 @@ func TestClientStreamEvents(t *testing.T) {
 		}
 		ids = append(ids, id)
 	}
-	// The commit horizon is cluster-wide; wait until all three are readable
+	// The commit horizon can trail a write; wait until all three are readable
 	// before asserting on which of them a resume replays.
 	pollClientEvents(t, ctx, c, model.EventListParams{Type: "cli.stream"}, 3)
 

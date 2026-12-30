@@ -1099,7 +1099,7 @@ func TestDocRevisionDiscard(t *testing.T) {
 
 	// Two discards happened, and each recorded its own event: the type string
 	// is the handler's, so nothing else in the suite would catch a typo in it.
-	// Polled, not read once — the commit horizon is cluster-wide.
+	// Polled, not read once — the commit horizon can trail a write.
 	pollEvents(t, h, token, "?type=doc.revision_discarded", 2)
 }
 

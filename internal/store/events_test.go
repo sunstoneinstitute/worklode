@@ -19,12 +19,9 @@ func openTestStore(t *testing.T) *Store {
 // pollReadEventBatch retries ReadEventBatch(name, limit), accumulating
 // results across calls (each resumes from the offset the previous one
 // advanced to), until it has at least want events or the timeout elapses.
-// The commit horizon (pg_snapshot_xmin) is cluster-wide, not per-test
-// database: a concurrent transaction in another test binary sharing this
-// Postgres instance can hold a single read back to zero events even after
-// the events under test have committed. Polling absorbs that operational
-// hazard without weakening the assertion — a genuinely broken horizon
-// predicate (e.g. a bare id > last_seen) delivers the wrong events or the
+// The commit horizon stands still while a transaction holding a lower event id
+// is open. Polling absorbs that without weakening the assertion — a genuinely
+// broken horizon (e.g. a bare id > last_seen) delivers the wrong events or the
 // wrong order, not merely late ones, so it still fails here.
 func pollReadEventBatch(t *testing.T, ctx context.Context, s *Store, name string, limit, want int) []Event {
 	t.Helper()
@@ -41,7 +38,7 @@ func pollReadEventBatch(t *testing.T, ctx context.Context, s *Store, name string
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("ReadEventBatch(%s): got %d events after polling, want %d "+
-				"(commit horizon held back by a concurrent transaction elsewhere on the instance?)",
+				"(commit horizon held back by an open transaction?)",
 				name, len(all), want)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -302,8 +299,7 @@ func TestReadEventBatchHonoursCommitHorizon(t *testing.T) {
 	insert := func(tx *sql.Tx, ext string) {
 		t.Helper()
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO events (source, external_id, type, payload, received_at)
-			 VALUES ('system', $1, 'test.event', '{}', now())`, ext); err != nil {
+			insertTestEvent, ext); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -668,8 +664,8 @@ func TestResetEventReadRedeliversUnacked(t *testing.T) {
 	}
 }
 
-// EventSubscriberLags reports, per subscriber, how far the horizon tail runs
-// ahead of what that subscriber has acked (WL-RULE-179). The horizon term is
+// EventSubscriberLags reports, per subscriber, how far the log's newest event
+// runs ahead of what that subscriber has acked (WL-RULE-179). The newest event is
 // shared, so an unconsumed subscriber lags by the whole log while a caught-up
 // one lags by nothing.
 func TestEventSubscriberLags(t *testing.T) {
@@ -691,8 +687,6 @@ func TestEventSubscriberLags(t *testing.T) {
 		ids = append(ids, id)
 	}
 
-	// Poll: the horizon is cluster-wide, so the tail reaches the last id only
-	// once every concurrent transaction on the instance has drained.
 	lagsFor := func() map[string]int64 {
 		lags, err := s.EventSubscriberLags(ctx)
 		if err != nil {
@@ -711,7 +705,7 @@ func TestEventSubscriberLags(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("lags = %v, want 3 for both (horizon held back by a concurrent transaction?)", got)
+			t.Fatalf("lags = %v, want 3 for both", got)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -737,7 +731,7 @@ func TestEventSubscriberLags(t *testing.T) {
 
 // EventLogHorizonID reports the position the log has actually reached, which
 // is what makes a held-back horizon visible. It is 0 on an empty log, and
-// polls up to the last recorded id for the cluster-wide reason above.
+// polls up to the last recorded id.
 func TestEventLogHorizonID(t *testing.T) {
 	t.Parallel()
 	s := openTestStore(t)
@@ -767,15 +761,14 @@ func TestEventLogHorizonID(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("EventLogHorizonID = %d after polling, want %d "+
-				"(commit horizon held back by a concurrent transaction elsewhere on the instance?)", got, last)
+				"(commit horizon held back by an open transaction?)", got, last)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 }
 
 // pollListEvents retries ListEvents(f) until it has at least want events or
-// the timeout elapses, for the same cluster-wide-horizon reason as
-// pollReadEventBatch above.
+// the timeout elapses, for the same reason as pollReadEventBatch above.
 func pollListEvents(t *testing.T, ctx context.Context, s *Store, f EventFilter, want int) []Event {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -789,7 +782,7 @@ func pollListEvents(t *testing.T, ctx context.Context, s *Store, f EventFilter, 
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("ListEvents: got %d events after polling, want %d "+
-				"(commit horizon held back by a concurrent transaction elsewhere on the instance?)",
+				"(commit horizon held back by an open transaction?)",
 				len(got), want)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -808,8 +801,7 @@ func TestListEventsHonoursCommitHorizon(t *testing.T) {
 	insert := func(tx *sql.Tx, ext string) {
 		t.Helper()
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO events (source, external_id, type, payload, received_at)
-			 VALUES ('system', $1, 'test.event', '{}', now())`, ext); err != nil {
+			insertTestEvent, ext); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -986,7 +978,7 @@ func TestEventSubscriberStatusesReportsHolder(t *testing.T) {
 }
 
 // TestEventSubscriberStatusesReportsLag asserts the exact value of the
-// status join's lag column — GREATEST(horizon_max_id -
+// status join's lag column — GREATEST(newest committed id -
 // last_acked_offset, 0) — through none-acked, partially-acked, and
 // fully-acked, so a wrong GREATEST bound or a sign error in the subtraction
 // would fail here rather than pass silently behind an unchecked field.
@@ -1022,11 +1014,7 @@ func TestEventSubscriberStatusesReportsLag(t *testing.T) {
 
 	// AckEvents requires last_acked_offset <= last_read_offset (the CHECK
 	// constraint), so last_read_offset must be advanced past ids[1] and
-	// ids[2] before acking them — pollReadEventBatch does that and, being
-	// itself horizon-bounded, also waits out the same cluster-wide commit
-	// horizon hazard lag's own max-id subquery is subject to (a concurrent
-	// transaction elsewhere on this Postgres instance can hold
-	// pg_snapshot_xmin back regardless of what this test committed).
+	// ids[2] before acking them — pollReadEventBatch does that.
 	if got := pollReadEventBatch(t, ctx, s, "lag-sub", 3, 3); len(got) != 3 {
 		t.Fatalf("read got %d events, want 3", len(got))
 	}

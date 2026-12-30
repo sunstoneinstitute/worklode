@@ -394,6 +394,7 @@ func TestMetricsEndpointDomainFamilies(t *testing.T) {
 		"worklode_skill_sync_runs_total",
 		"worklode_skill_sync_duration_seconds",
 		"worklode_event_log_horizon_id",
+		"worklode_event_log_head_id",
 		"worklode_deletes_total",
 		"worklode_review_rounds_total",
 		"worklode_review_open_threads",

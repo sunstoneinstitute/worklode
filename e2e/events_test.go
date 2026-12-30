@@ -18,11 +18,9 @@ import (
 
 // pollEventListE2E polls GET /api/v1/events (via the CLI client) until it
 // returns at least want events, or fails the test. The commit horizon
-// (pg_snapshot_xmin) is cluster-wide, not per-database (see
-// internal/store/events_test.go's pollListEvents): a concurrent transaction
-// in another package's test binary sharing this Postgres instance can hold a
-// read back to fewer events than were actually committed, so "nothing yet"
-// must never be read as success.
+// (store.EventLogPosition) stands still while a transaction of the server
+// under test that holds a lower event id is open, so a read can hold fewer
+// events than were committed, and "nothing yet" must never be read as success.
 func pollEventListE2E(t *testing.T, ctx context.Context, c *cli.Client, f model.EventListParams, want int) []model.Event {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -36,7 +34,7 @@ func pollEventListE2E(t *testing.T, ctx context.Context, c *cli.Client, f model.
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("ListEvents: got %d events after polling, want %d "+
-				"(commit horizon held back by a concurrent transaction elsewhere on the instance?)",
+				"(commit horizon held back by an open transaction?)",
 				len(resp.Events), want)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -44,34 +42,13 @@ func pollEventListE2E(t *testing.T, ctx context.Context, c *cli.Client, f model.
 }
 
 // waitForSubscriber waits until the named subscriber has acknowledged every
-// event committed before the call, and returns its status. Lag cannot tell: it
-// counts only events below the commit horizon, so it is 0 for an event that
-// was committed a moment ago and that nobody has read yet. A task created here
-// marks the place in the log instead. Its event has a higher id and a later
-// transaction than all of them, so whoever has acknowledged it has seen them.
-func waitForSubscriber(t *testing.T, ctx context.Context, c *cli.Client, name, project string) model.EventSubscriberStatus {
+// event committed before the call, and returns its status. Lag 0 says exactly
+// that: it is measured from the newest committed event, and nothing can appear
+// below an acknowledged one (WL-REQ-106).
+func waitForSubscriber(t *testing.T, ctx context.Context, c *cli.Client, name string) model.EventSubscriberStatus {
 	t.Helper()
-	marker, _, err := c.CreateTask(ctx, model.CreateTaskInput{Project: project, Title: "Marker", Priority: "low", Kind: "chore"})
-	if err != nil {
-		t.Fatalf("create marker task: %v", err)
-	}
-	var at int64
 	var last model.EventSubscriberStatus
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if at == 0 {
-			created, _, err := c.ListEvents(ctx, model.EventListParams{Type: "task.created", Latest: true})
-			if err != nil {
-				t.Fatalf("ListEvents: %v", err)
-			}
-			for _, ev := range created.Events {
-				if eventPayload(t, ev)["task"] == marker.ID {
-					at = ev.ID
-				}
-			}
-			if at == 0 {
-				continue
-			}
-		}
 		resp, _, err := c.EventSubscribers(ctx)
 		if err != nil {
 			t.Fatalf("EventSubscribers: %v", err)
@@ -81,11 +58,11 @@ func waitForSubscriber(t *testing.T, ctx context.Context, c *cli.Client, name, p
 				last = sub
 			}
 		}
-		if last.LastAckedOffset >= at {
+		if last.Name != "" && last.Lag == 0 {
 			return last
 		}
 	}
-	t.Fatalf("subscriber %s did not reach event %d (0 = never seen): %+v", name, at, last)
+	t.Fatalf("subscriber %s did not catch up: %+v", name, last)
 	return last
 }
 

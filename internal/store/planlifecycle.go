@@ -179,8 +179,7 @@ func (s *Store) SettleFinishedPlans(ctx context.Context) (executed int, err erro
 			}
 			var eventID int64
 			err = tx.QueryRowContext(ctx,
-				`INSERT INTO events (source, external_id, type, payload, received_at)
-				 VALUES ($1, $2, 'doc.executed', $3, $4)
+				insertEvent+`$1, $2, 'doc.executed', $3, $4)
 				 ON CONFLICT (source, external_id) DO NOTHING
 				 RETURNING id`,
 				staleEventSource, "doc.executed:"+c.slug+":"+strconv.Itoa(c.version), payload, s.nowFn().UTC(),

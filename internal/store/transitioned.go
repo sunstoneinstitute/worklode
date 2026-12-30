@@ -24,7 +24,7 @@ func recordTaskTransitioned(tx *sql.Tx, now time.Time, taskID, from, to string, 
 	var id, logID int64
 	var c transitionCause
 	err := tx.QueryRow(
-		`SELECT nextval(pg_get_serial_sequence('events', 'id')),
+		`SELECT `+nextEventID+`,
 		        currval(pg_get_serial_sequence('state_log', 'id')),
 		        `+txActor+`, e.source,
 		        coalesce(e.payload->>'actor', ''),

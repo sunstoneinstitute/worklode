@@ -19,10 +19,8 @@ import (
 
 // Loop tests run on 10–20 ms intervals so a whole test is well under a
 // second in the good case, and poll to a bounded deadline for anything that
-// depends on the commit horizon: pg_snapshot_xmin is cluster-wide, not
-// per-test-database, so a concurrent transaction anywhere on this Postgres
-// instance can hold a read back to zero events after the events under test
-// have committed. Polling absorbs that without weakening the assertions —
+// depends on the commit horizon, which stands still while a transaction
+// holding a lower event id is open. Polling absorbs that without weakening the assertions —
 // a loop that delivers out of order, skips, or acks too far still fails.
 const (
 	testPoll      = 10 * time.Millisecond
@@ -85,7 +83,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s "+
-				"(commit horizon held back by a concurrent transaction elsewhere on the instance?)", what)
+				"(commit horizon held back by an open transaction?)", what)
 		}
 		time.Sleep(testPoll)
 	}

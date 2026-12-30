@@ -14,13 +14,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/kg/iri"
 )
 
-// eventHorizon is the commit-horizon predicate every cursor read of events
-// carries (WL-RULE-179): a row is only readable once no transaction older
-// than its writer can still commit, so an id can never appear behind a
-// position a subscriber has already passed. One const, not one literal per
-// query — the whole ordered-log guarantee is this line.
-const eventHorizon = "txid < pg_snapshot_xmin(pg_current_snapshot())"
-
 // Event is one ingested fact: a webhook delivery, a watcher observation, a
 // CLI action, or an internal system event. Events are the append-only log
 // that everything else in the store is derived from.
@@ -97,8 +90,7 @@ func (s *Store) RecordEvent(
 		// With DO NOTHING, RETURNING yields no row on conflict, so
 		// sql.ErrNoRows means the event was already recorded.
 		scanErr := tx.QueryRowContext(ctx,
-			`INSERT INTO events (source, external_id, type, payload, received_at)
-			 VALUES ($1, $2, $3, $4, $5)
+			insertEvent+`$1, $2, $3, $4, $5)
 			 ON CONFLICT (source, external_id) DO NOTHING
 			 RETURNING id, `+setTxActor+`$6, true)`,
 			source, externalID, typ, payload, receivedAt, actorFromContext(ctx),
@@ -173,8 +165,7 @@ func (s *Store) RecordEventThenApply(
 	txErr := s.Tx(ctx, func(tx *sql.Tx) error {
 		receivedAt := s.nowFn().UTC()
 		scanErr := tx.QueryRowContext(ctx,
-			`INSERT INTO events (source, external_id, type, payload, received_at)
-			 VALUES ($1, $2, $3, $4, $5)
+			insertEvent+`$1, $2, $3, $4, $5)
 			 ON CONFLICT (source, external_id) DO NOTHING
 			 RETURNING id`,
 			source, externalID, typ, payload, receivedAt,
@@ -241,7 +232,7 @@ func (s *Store) RecordEventWithID(
 
 		var reservedID int64
 		if err := tx.QueryRowContext(ctx,
-			`SELECT nextval(pg_get_serial_sequence('events', 'id'))`,
+			`SELECT `+nextEventID,
 		).Scan(&reservedID); err != nil {
 			return fmt.Errorf("reserve event id: %w", err)
 		}
@@ -377,10 +368,10 @@ func recordedEventID(ctx context.Context, tx *sql.Tx, source, externalID string)
 // GetEvent looks up one event by id. Returns ErrNotFound if it does not
 // exist.
 //
-// It reads by primary key and is deliberately not eventHorizon-bounded — it
-// is not a cursor read, and a caller that already has an id (from
+// It reads by primary key and is deliberately not bounded by the commit
+// horizon: it is not a cursor read, and a caller that already has an id (from
 // RecordEvent/RecordEventWithID/Emit) would otherwise have to wait out the
-// commit horizon to read its own write back. Do not add the predicate here.
+// horizon to read its own write back. Do not add the bound here.
 func (s *Store) GetEvent(ctx context.Context, id int64) (Event, error) {
 	e, err := scanEvent(s.db.QueryRowContext(ctx,
 		`SELECT `+eventColumns+` FROM events WHERE id = $1`, id))
@@ -429,9 +420,19 @@ func (s *Store) ResetEventRead(ctx context.Context, name string) error {
 }
 
 // ReadEventBatch returns up to limit events after the subscriber's
-// last_read_offset that are below the commit horizon, in id order, and
-// advances last_read_offset to the last id returned — one transaction.
+// last_read_offset up to the commit horizon, in id order, and advances
+// last_read_offset to the last id returned — one transaction. While the
+// horizon is not known (ErrEventLogHeld) there is nothing to deliver yet.
 func (s *Store) ReadEventBatch(ctx context.Context, name string, limit int) ([]Event, error) {
+	// Before the transaction, so the wait holds neither its row lock nor its
+	// connection. The horizon only moves up, so it still holds inside.
+	horizon, err := s.EventLogHorizonID(ctx)
+	if errors.Is(err, ErrEventLogHeld) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	var events []Event
 	txErr := s.Tx(ctx, func(tx *sql.Tx) error {
 		var lastRead int64
@@ -448,11 +449,10 @@ func (s *Store) ReadEventBatch(ctx context.Context, name string, limit int) ([]E
 		rows, err := tx.QueryContext(ctx,
 			`SELECT `+eventColumns+`
 			   FROM events
-			  WHERE id > $1
-			    AND `+eventHorizon+`
+			  WHERE id > $1 AND id <= $2
 			  ORDER BY id
-			  LIMIT $2`,
-			lastRead, limit,
+			  LIMIT $3`,
+			lastRead, horizon, limit,
 		)
 		if err != nil {
 			return fmt.Errorf("read events for %s: %w", name, err)
@@ -560,10 +560,15 @@ const MaxEventListLimit = 200
 // ListEvents returns matching events in id order (newest last, WL-REQ-182;
 // newest first when f.Latest),
 // horizon-bounded like every subscriber read so the tail never shows an id
-// that later reads would order before.
+// that later reads would order before. ErrEventLogHeld means the horizon is
+// not known, which an empty page would hide.
 func (s *Store) ListEvents(ctx context.Context, f EventFilter) ([]Event, error) {
-	where := eventHorizon
+	horizon, err := s.EventLogHorizonID(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list events: %w", err)
+	}
 	var args sqlArgs
+	where := "id <= " + args.next(horizon)
 	if f.Type != "" {
 		where += " AND type = " + args.next(f.Type)
 	}
@@ -605,8 +610,8 @@ func (s *Store) ListEvents(ctx context.Context, f EventFilter) ([]Event, error) 
 
 // EventSubscriberStatus is the lode event subscribers row (WL-REQ-182): the
 // durable offsets plus two derived, point-in-time facts — how far the
-// subscriber trails the commit horizon, and which Postgres backend (if any)
-// currently holds its advisory lock.
+// subscriber trails the newest committed event (see SubscriberLag), and which
+// Postgres backend (if any) currently holds its advisory lock.
 type EventSubscriberStatus struct {
 	EventSubscriber
 	Lag       int64
@@ -627,9 +632,7 @@ func (s *Store) EventSubscriberStatuses(ctx context.Context) ([]EventSubscriberS
 		       GREATEST(h.max_id - s.last_acked_offset, 0) AS lag,
 		       COALESCE(l.pid, 0) AS holder_pid
 		  FROM event_subscribers s
-		 CROSS JOIN (SELECT COALESCE(MAX(id), 0) AS max_id
-		               FROM events
-		              WHERE `+eventHorizon+`) h
+		 CROSS JOIN (SELECT COALESCE(MAX(id), 0) AS max_id FROM events) h
 		  LEFT JOIN LATERAL (
 		       SELECT pid FROM pg_locks
 		        WHERE locktype = 'advisory' AND granted AND objsubid = 1
@@ -777,41 +780,24 @@ func LogChange(tx *sql.Tx, entityKind, entityID string, eventID int64, change an
 	return nil
 }
 
-// EventLogHorizonID returns the highest event id below the commit horizon —
-// the position every cursor read of the log can currently reach. It stops
-// advancing while any long-running transaction anywhere on the instance holds
-// pg_snapshot_xmin back, which is this design's characteristic failure and is
-// otherwise indistinguishable from a quiet log.
-//
-// It is the max-id half of EventSubscriberLags' query, without subtracting an
-// offset: a backward index scan that stops at the first row below the horizon.
-func (s *Store) EventLogHorizonID(ctx context.Context) (int64, error) {
-	var id int64
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(id), 0) FROM events WHERE `+eventHorizon).Scan(&id); err != nil {
-		return 0, fmt.Errorf("event log horizon id: %w", err)
-	}
-	return id, nil
-}
-
-// SubscriberLag is how far one subscriber trails the log: the highest event
-// id below the commit horizon minus what it has acked (WL-RULE-179).
+// SubscriberLag is how far one subscriber trails the log: the newest committed
+// event id minus what it has acked (WL-REQ-106). It counts events that are
+// committed but still wait at the commit horizon, so 0 means caught up: every
+// event committed so far is handled. Nothing can appear below an acked id.
 type SubscriberLag struct {
 	Name string
 	Lag  int64
 }
 
 // EventSubscriberLags returns the lag of every subscriber, by name. The
-// horizon tail is shared by all of them, which is what makes the gauge read
-// two pathologies at once: a stuck subscriber lags alone, a long transaction
-// holding the horizon back (WL-RULE-179) lags every subscriber together.
+// newest event is shared by all of them, which is what makes the gauge read
+// two pathologies at once: a stuck subscriber lags alone, an open transaction
+// holding the horizon back lags every subscriber together.
 func (s *Store) EventSubscriberLags(ctx context.Context) ([]SubscriberLag, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT s.name, GREATEST(h.max_id - s.last_acked_offset, 0)
 		   FROM event_subscribers s,
-		        (SELECT COALESCE(MAX(id), 0) AS max_id
-		           FROM events
-		          WHERE `+eventHorizon+`) h
+		        (SELECT COALESCE(MAX(id), 0) AS max_id FROM events) h
 		  ORDER BY s.name`)
 	if err != nil {
 		return nil, fmt.Errorf("event subscriber lags: %w", err)

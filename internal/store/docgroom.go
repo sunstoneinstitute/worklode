@@ -73,8 +73,7 @@ func MarkPlansStale(tx *sql.Tx, now time.Time, planIDs []int64, cause, specRef s
 		}
 		var staleEvent int64
 		err = tx.QueryRow(
-			`INSERT INTO events (source, external_id, type, payload, received_at)
-			 VALUES ($1, $2, 'doc.stale', $3, $4)
+			insertEvent+`$1, $2, 'doc.stale', $3, $4)
 			 ON CONFLICT (source, external_id) DO NOTHING
 			 RETURNING id`,
 			staleEventSource, StaleExternalID(d.slug, d.version), payload, now.UTC(),

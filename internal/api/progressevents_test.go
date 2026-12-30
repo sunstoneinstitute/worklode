@@ -20,9 +20,8 @@ import (
 // progressEventsRecorder wraps httptest.NewRecorder and cancels the request's
 // context once the awaited text has been written — not on the first write of
 // any kind. ListEvents is commit-horizon bounded (see
-// internal/store/events.go), and that horizon is cluster-wide: a concurrent
-// test elsewhere on the same Postgres instance can hold it back past the
-// stream's heartbeat interval, so the just-recorded event can still be
+// internal/store/eventlog.go), and a write open at that moment can hold that
+// horizon back past the stream's heartbeat interval, so the just-recorded event can still be
 // invisible on the first few polls. The handler correctly emits a heartbeat
 // comment while it waits — normal SSE keep-alive, harmless to any consumer —
 // so cancelling on "the first write" raced the heartbeat.
@@ -148,7 +147,7 @@ func TestProgressEventsHandler(t *testing.T) {
 
 	// Bounded, not indefinite: a real handler regression must fail the test,
 	// not hang it. 20s matches store.AwaitCommitHorizon's own deadline for
-	// the same cluster-wide-horizon wait, since a slow horizon is the one
+	// the same kind of wait, since a slow horizon is the one
 	// legitimate reason this takes a while (see progressEventsRecorder).
 	frameCtx, cancelFrame := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancelFrame()

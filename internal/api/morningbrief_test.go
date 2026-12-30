@@ -564,7 +564,7 @@ func pollBriefEventsSince(t *testing.T, ctx context.Context, s *server, sub Subj
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("briefEventsSince: got %d events after polling, want %d "+
-				"(commit horizon held back by a concurrent transaction elsewhere on the instance?)",
+				"(commit horizon held back by an open transaction?)",
 				len(events), want)
 		}
 		time.Sleep(20 * time.Millisecond)

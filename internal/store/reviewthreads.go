@@ -483,7 +483,7 @@ func recordReviewEvent(tx *sql.Tx, at time.Time, typ, subject, actorID string, i
 		return err
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO events (source, external_id, type, payload, received_at) VALUES ('cli', $1, $2, $3, $4)`,
+		insertEvent+`'cli', $1, $2, $3, $4)`,
 		typ+":"+subject+":"+strconv.FormatInt(informedBy, 10), typ, b, at.UTC()); err != nil {
 		return fmt.Errorf("record %s for %s: %w", typ, subject, err)
 	}

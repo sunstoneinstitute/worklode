@@ -157,7 +157,7 @@ func TestProgressOverAMintedPlan(t *testing.T) {
 
 	// 2b. The live stream (WL-743), opened after the fact with ?after=0,
 	// replays that transition as a frame naming this spec. ListEvents is
-	// bounded by a cluster-wide commit horizon, so a just-recorded event can
+	// bounded by the commit horizon, so a just-recorded event can
 	// stay invisible for several polls; the stream correctly emits
 	// heartbeats while it waits, so frames are read in a loop rather than
 	// trusting the first line, bounded by a timeout matching

@@ -169,7 +169,12 @@ func newEventSubscribersCmd() *cobra.Command {
 		Use:         "subscribers",
 		Annotations: remote(),
 		Short:       "Show subscriber offsets, lag, and lock holder",
-		Args:        cobra.NoArgs,
+		Long: "Show each event subscriber's offsets, its lag, and the database connection\n" +
+			"that holds its lock.\n\n" +
+			"LAG is the newest committed event id minus the acked offset. 0 means the\n" +
+			"subscriber has handled every event committed so far. It is a distance between\n" +
+			"log positions, not a count of events.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newAPIClient(cmd)
 			if err != nil {

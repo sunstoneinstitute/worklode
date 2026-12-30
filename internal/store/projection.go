@@ -93,12 +93,11 @@ func (s *Store) ClearProjectionFailure(ctx context.Context, projectID string) er
 	return nil
 }
 
-// stateLogHorizon is eventHorizon (internal/store/events.go) qualified with
-// DirtyProjects' alias for state_log: one predicate, two logs, because both
-// have the same problem — an id assigned at INSERT time says nothing about
-// commit order. Written as a concatenation so the horizon expression itself
-// still exists exactly once.
-const stateLogHorizon = "sl." + eventHorizon
+// stateLogHorizon holds for a state_log row whose transaction, and every
+// transaction with a lower id, has ended. It is right for a watermark that
+// counts transactions, as DirtyProjects' does, and only for that: an ordering
+// by row id needs the position in eventlog.go instead (WL-REQ-106).
+const stateLogHorizon = "sl.txid < pg_snapshot_xmin(pg_current_snapshot())"
 
 // DirtyProjects returns the distinct project ids whose tasks or docs have
 // state_log activity after the given watermark, in first-touched order, and
@@ -120,14 +119,12 @@ const stateLogHorizon = "sl." + eventHorizon
 //   - Dirtiness is read from every *visible* row above the watermark, so a
 //     project is re-rendered as soon as its change is committed.
 //   - The watermark only advances through transactions below the commit
-//     horizon (WL-RULE-179's rule for the event log, same predicate). A
-//     transaction still above it stays above the watermark, so the row it
-//     commits late — however low its id — is scanned on a later run.
+//     horizon. A transaction still above it stays above the watermark, so the
+//     row it commits late — however low its id — is scanned on a later run.
 //
 // Tying the watermark to the horizon but not the rendering is what keeps a
 // long-running transaction anywhere on the instance (the horizon's
-// characteristic hazard, visible as worklode_event_horizon_id) from stalling
-// projection: while it runs, dirty projects still project, they just project
+// characteristic hazard) from stalling projection: while it runs, dirty projects still project, they just project
 // again once the horizon passes them. Re-rendering a project costs nothing
 // twice — the graph is replaced whole and deterministically, so the second
 // PUT is byte-identical — which is what lets the two bounds differ at all.

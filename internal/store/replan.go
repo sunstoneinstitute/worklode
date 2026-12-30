@@ -209,8 +209,7 @@ func (s *Store) mintReplanTask(ctx context.Context, o ReplanOpts, plan stalePlan
 		}
 		var eventID int64
 		if err := tx.QueryRowContext(ctx,
-			`INSERT INTO events (source, external_id, type, payload, received_at)
-			 VALUES ('cli', $1, 'task.created', $2, $3) RETURNING id`,
+			insertEvent+`'cli', $1, 'task.created', $2, $3) RETURNING id`,
 			extID, payload, s.nowFn().UTC(),
 		).Scan(&eventID); err != nil {
 			return fmt.Errorf("record replan mint event for plan %d: %w", plan.ID, err)

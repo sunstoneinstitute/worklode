@@ -228,8 +228,7 @@ func applySupersede(tx *sql.Tx, now time.Time, actor string, eventID int64, line
 				return err
 			}
 			if _, err := tx.Exec(
-				`INSERT INTO events (source, external_id, type, payload, received_at)
-				 VALUES ('cli', $1, 'task.governance_superseded', $2, $3)`,
+				insertEvent+`'cli', $1, 'task.governance_superseded', $2, $3)`,
 				extID, payload, now.UTC()); err != nil {
 				return fmt.Errorf("record governance superseded for task %s: %w", task, err)
 			}

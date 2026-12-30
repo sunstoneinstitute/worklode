@@ -1884,6 +1884,8 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 		errors.Is(err, store.ErrReviewOpen),
 		errors.Is(err, store.ErrReviewerLocked):
 		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, store.ErrEventLogHeld):
+		writeErr(w, http.StatusServiceUnavailable, store.ErrEventLogHeld.Error())
 	default:
 		s.log.Error("internal error", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal error")

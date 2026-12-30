@@ -66,7 +66,7 @@ func (m *Metrics) batch(subscriber string, seconds float64) {
 // count. Alert on it rising, not on its absolute value.
 var subscriberLagDesc = prometheus.NewDesc(
 	"worklode_event_subscriber_lag",
-	"Log positions between the commit horizon and a subscriber's acked offset, at scrape time (positions, not an event count).",
+	"Log positions between the newest committed event and a subscriber's acked offset, at scrape time (positions, not an event count). 0 means every committed event is handled; events waiting at the commit horizon count.",
 	[]string{"subscriber"}, nil)
 
 // lagCollector reads per-subscriber lag at scrape time. On query failure it

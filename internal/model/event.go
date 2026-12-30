@@ -103,12 +103,15 @@ type EventBusClose struct {
 // EventSubscriberStatus is the wire form of one event_subscribers row plus
 // its derived lag and lock holder (WL-REQ-182).
 type EventSubscriberStatus struct {
-	Name            string    `json:"name"`
-	LastReadOffset  int64     `json:"last_read_offset"`
-	LastAckedOffset int64     `json:"last_acked_offset"`
-	Lag             int64     `json:"lag"`
-	HolderPID       int64     `json:"holder_pid"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	Name            string `json:"name"`
+	LastReadOffset  int64  `json:"last_read_offset"`
+	LastAckedOffset int64  `json:"last_acked_offset"`
+	// Lag is the newest committed event id minus LastAckedOffset. 0 means the
+	// subscriber has handled every event committed so far; an event that waits
+	// for an older open transaction counts (WL-REQ-106).
+	Lag       int64     `json:"lag"`
+	HolderPID int64     `json:"holder_pid"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // EventSubscriberListResponse is the response body of GET

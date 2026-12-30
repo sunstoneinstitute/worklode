@@ -194,6 +194,10 @@ func (s *server) webStoreErr(w http.ResponseWriter, err error) {
 		webErr(w, http.StatusNotFound, "not found")
 		return
 	}
+	if errors.Is(err, store.ErrEventLogHeld) {
+		webErr(w, http.StatusServiceUnavailable, store.ErrEventLogHeld.Error())
+		return
+	}
 	s.log.Error("internal error", "err", err)
 	webErr(w, http.StatusInternalServerError, "internal error")
 }

@@ -414,7 +414,7 @@ func TestEscalationLadder(t *testing.T) {
 			patched.Patch.UnexecutedCoveringPlans, planTwo.ID)
 	}
 
-	waitForSubscriber(t, ctx, admin, docLifecycleSubscriberName, "ladder")
+	waitForSubscriber(t, ctx, admin, docLifecycleSubscriberName)
 	staleDoc, _, err := admin.GetDoc(ctx, planTwo.ID)
 	if err != nil {
 		t.Fatalf("get plan two: %v", err)

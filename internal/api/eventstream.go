@@ -356,6 +356,9 @@ func (s *server) runFanout() {
 		var attrs []model.EventAttribution
 		if err == nil {
 			events, err = s.readLog(ctx, store.EventFilter{After: cursor, Limit: streamPageSize})
+			if errors.Is(err, store.ErrEventLogHeld) {
+				events, err = nil, nil // nothing to send until the next poll
+			}
 		}
 		if err == nil && len(events) > 0 {
 			attrs, err = s.st.AttributeEvents(ctx, events)

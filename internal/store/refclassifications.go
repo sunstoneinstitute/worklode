@@ -76,8 +76,7 @@ func classificationEvent(tx *sql.Tx, c model.RefClassification, typ, externalID 
 	}
 	var id int64
 	if err := tx.QueryRow(
-		`INSERT INTO events (source, external_id, type, payload, received_at)
-		 VALUES ('cli', $1, $2, $3, $4) RETURNING id`,
+		insertEvent+`'cli', $1, $2, $3, $4) RETURNING id`,
 		externalID, typ, b, at.UTC()).Scan(&id); err != nil {
 		return 0, fmt.Errorf("record %s event: %w", typ, err)
 	}

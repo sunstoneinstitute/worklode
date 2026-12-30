@@ -15,11 +15,10 @@ import (
 )
 
 // pollEvents polls GET /api/v1/events{query} until it returns at least want
-// events, or fails the test. The commit horizon (pg_snapshot_xmin) is
-// cluster-wide, not per-test-database (internal/store/events_test.go's
-// pollReadEventBatch documents this at length): a concurrent transaction in
-// another package's test binary sharing this Postgres instance can hold a
-// single read back to fewer events than were actually committed. Once a
+// events, or fails the test. The commit horizon
+// (store.EventLogPosition) stands still while a transaction holding a lower
+// event id is open, a background loop's included, so a single read can hold
+// fewer events than were actually committed. Once a
 // query has observed an id, later queries always see it too — the horizon
 // only advances — so only the first read against a freshly seeded id needs
 // to poll.
@@ -37,7 +36,7 @@ func pollEvents(t *testing.T, h http.Handler, token, query string, want int) []a
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("GET /api/v1/events%s: got %d events after polling, want %d "+
-				"(commit horizon held back by a concurrent transaction elsewhere on the instance?)",
+				"(commit horizon held back by an open transaction?)",
 				query, len(events), want)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -46,7 +45,7 @@ func pollEvents(t *testing.T, h http.Handler, token, query string, want int) []a
 
 // storeEventsOfType polls the store for the recorded events of one type, newest
 // last, until at least want of them are readable. ListEvents is bounded by
-// the cluster-wide commit horizon (see pollEvents above), so a freshly
+// the commit horizon (see pollEvents above), so a freshly
 // committed event can take a moment to become visible.
 func storeEventsOfType(t *testing.T, st *store.Store, typ string, want int) []store.Event {
 	t.Helper()
@@ -61,7 +60,7 @@ func storeEventsOfType(t *testing.T, st *store.Store, typ string, want int) []st
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("%s events = %d after polling, want %d "+
-				"(commit horizon held back by a concurrent transaction elsewhere on the instance?)",
+				"(commit horizon held back by an open transaction?)",
 				typ, len(events), want)
 		}
 		time.Sleep(20 * time.Millisecond)

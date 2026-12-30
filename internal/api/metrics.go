@@ -355,7 +355,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// because this is where it gets registered: eventbus.NewMetrics, which
 	// owns the per-subscriber lag gauge, has no caller yet.
 	if s.st != nil {
-		reg.MustRegister(&eventHorizonCollector{horizonID: s.st.EventLogHorizonID})
+		reg.MustRegister(&eventHorizonCollector{position: s.st.EventLogPosition})
 		reg.MustRegister(&dbStatsCollector{stats: s.st.Stats})
 	}
 	// githubCalls counts the GitHub API calls worklode makes itself: the
@@ -671,14 +671,21 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 }
 
 // A follow that has gone quiet reads identically whether the log is quiet or
-// the commit horizon is stuck behind a long-running transaction: the stream
-// keeps heartbeating either way (WL-RULE-179). This gauge is the difference —
-// flat while events are still being recorded means the horizon is held back,
-// and pg_stat_activity is the next place to look.
-var eventLogHorizonDesc = prometheus.NewDesc(
-	"worklode_event_log_horizon_id",
-	"Highest event id below the commit horizon (pg_snapshot_xmin) at scrape time. A log position, not a count.",
-	nil, nil)
+// the commit horizon is stuck behind an open transaction that holds an event
+// id: the stream keeps heartbeating either way. These two gauges are the
+// difference (WL-REQ-106). Equal, every committed event can be read; a horizon
+// that stays below the head is held back, and the transaction is the one with a
+// lock on events_id_seq in pg_locks.
+var (
+	eventLogHorizonDesc = prometheus.NewDesc(
+		"worklode_event_log_horizon_id",
+		"Event id that log readers can read up to at scrape time: no event at or below it can still appear. A log position, not a count. Absent while an open transaction holds an unknown id.",
+		nil, nil)
+	eventLogHeadDesc = prometheus.NewDesc(
+		"worklode_event_log_head_id",
+		"Id of the newest committed event at scrape time. Above worklode_event_log_horizon_id, committed events wait for an open transaction that holds a lower id.",
+		nil, nil)
+)
 
 // The pool is capped at 16 connections (store.Open) and shared by every
 // request, including a Progress page follow that holds no connection between
@@ -723,26 +730,33 @@ func (c *dbStatsCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(dbWaitDurationDesc, prometheus.CounterValue, st.WaitDuration.Seconds())
 }
 
-// eventHorizonCollector reads the horizon at scrape time, in the same mould as
+// eventHorizonCollector reads the log's position at scrape time, in the same mould as
 // eventbus's lag collector: a bounded timeout, and an invalid metric on
 // failure so a scrape error surfaces instead of a stale zero.
 type eventHorizonCollector struct {
-	horizonID func(context.Context) (int64, error)
+	position func(context.Context) (store.EventLogPosition, error)
 }
 
 func (c *eventHorizonCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- eventLogHorizonDesc
+	ch <- eventLogHeadDesc
 }
 
 func (c *eventHorizonCollector) Collect(ch chan<- prometheus.Metric) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	id, err := c.horizonID(ctx)
-	if err != nil {
+	p, err := c.position(ctx)
+	// A held log is a state to show, not a failed read: failing would take the
+	// whole scrape with it.
+	held := errors.Is(err, store.ErrEventLogHeld)
+	if err != nil && !held {
 		ch <- prometheus.NewInvalidMetric(eventLogHorizonDesc, err)
 		return
 	}
-	ch <- prometheus.MustNewConstMetric(eventLogHorizonDesc, prometheus.GaugeValue, float64(id))
+	ch <- prometheus.MustNewConstMetric(eventLogHeadDesc, prometheus.GaugeValue, float64(p.Head))
+	if !held {
+		ch <- prometheus.MustNewConstMetric(eventLogHorizonDesc, prometheus.GaugeValue, float64(p.Settled))
+	}
 }
 
 // observeSkillSync records one sync pass, called from both syncOnce

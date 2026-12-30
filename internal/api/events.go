@@ -277,7 +277,7 @@ func (s *server) seekEventSubscriber(w http.ResponseWriter, r *http.Request) {
 var eventRouteDocs = map[string]routeDoc{
 	"GET /api/v1/events": {
 		summary:   "List recorded events",
-		responses: map[int]any{http.StatusOK: model.EventListResponse{}},
+		responses: map[int]any{http.StatusOK: model.EventListResponse{}, http.StatusServiceUnavailable: model.ErrorResponse{}},
 		params:    model.EventListParams{},
 	},
 	"GET /api/v1/event-subscribers": {

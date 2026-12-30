@@ -499,20 +499,39 @@ func TestEventHorizonCollector(t *testing.T) {
 	t.Parallel()
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(&eventHorizonCollector{
-		horizonID: func(context.Context) (int64, error) { return 4711, nil },
+		position: func(context.Context) (store.EventLogPosition, error) {
+			return store.EventLogPosition{Settled: 4711, Head: 4715}, nil
+		},
 	})
 
-	const want = `# HELP worklode_event_log_horizon_id Highest event id below the commit horizon (pg_snapshot_xmin) at scrape time. A log position, not a count.
+	const wantHead = `# HELP worklode_event_log_head_id Id of the newest committed event at scrape time. Above worklode_event_log_horizon_id, committed events wait for an open transaction that holds a lower id.
+# TYPE worklode_event_log_head_id gauge
+worklode_event_log_head_id 4715
+`
+	const wantHorizon = `# HELP worklode_event_log_horizon_id Event id that log readers can read up to at scrape time: no event at or below it can still appear. A log position, not a count. Absent while an open transaction holds an unknown id.
 # TYPE worklode_event_log_horizon_id gauge
 worklode_event_log_horizon_id 4711
 `
-	if err := testutil.GatherAndCompare(reg, strings.NewReader(want), "worklode_event_log_horizon_id"); err != nil {
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(wantHead+wantHorizon)); err != nil {
 		t.Fatalf("gather: %v", err)
+	}
+
+	// A held log still reports its head, and leaves the horizon out.
+	held := prometheus.NewRegistry()
+	held.MustRegister(&eventHorizonCollector{
+		position: func(context.Context) (store.EventLogPosition, error) {
+			return store.EventLogPosition{Head: 4715}, store.ErrEventLogHeld
+		},
+	})
+	if err := testutil.GatherAndCompare(held, strings.NewReader(wantHead)); err != nil {
+		t.Fatalf("gather while held: %v", err)
 	}
 
 	failing := prometheus.NewRegistry()
 	failing.MustRegister(&eventHorizonCollector{
-		horizonID: func(context.Context) (int64, error) { return 0, errors.New("horizon boom") },
+		position: func(context.Context) (store.EventLogPosition, error) {
+			return store.EventLogPosition{}, errors.New("horizon boom")
+		},
 	})
 	if _, err := failing.Gather(); err == nil {
 		t.Fatal("a failed horizon read gathered cleanly, want the scrape to error rather than report a stale zero")

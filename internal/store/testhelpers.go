@@ -572,16 +572,16 @@ func AwaitCommitHorizon(t *testing.T, s *Store) {
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		got, err := s.EventLogHorizonID(ctx)
-		if err != nil {
-			t.Fatalf("event log horizon: %v", err)
+		var passed bool
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT txid < pg_snapshot_xmin(pg_current_snapshot()) FROM events WHERE id = $1`, marker).Scan(&passed); err != nil {
+			t.Fatalf("read commit-horizon marker: %v", err)
 		}
-		if got >= marker {
+		if passed {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("commit horizon still at %d after polling, want >= %d "+
-				"(a long transaction elsewhere on the instance is holding it back)", got, marker)
+			t.Fatal("a transaction elsewhere on the instance is holding the commit horizon back")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

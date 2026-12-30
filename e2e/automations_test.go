@@ -73,7 +73,7 @@ func newAutomationStack(t *testing.T, llmURL string) (*cli.Client, string) {
 // happened before the call, which is what makes "nothing happened" a finding.
 func automationsCaughtUp(t *testing.T, c *cli.Client) {
 	t.Helper()
-	waitForSubscriber(t, t.Context(), c, automationsSubscriberName, "demo")
+	waitForSubscriber(t, t.Context(), c, automationsSubscriberName)
 }
 
 func waitForTaskState(t *testing.T, c *cli.Client, id, want string) {

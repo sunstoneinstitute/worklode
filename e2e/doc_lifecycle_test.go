@@ -308,7 +308,7 @@ func TestDocLifecycleWatcher(t *testing.T) {
 		t.Fatalf("%s events = %d, want 1 (the resubmit is absorbed by the deterministic external id)",
 			eventbus.TypeDocumentSubmitted, len(submits))
 	}
-	waitForSubscriber(t, ctx, admin, docLifecycleSubscriberName, "doclife")
+	waitForSubscriber(t, ctx, admin, docLifecycleSubscriberName)
 	if tasks := tasksAboutDoc(t, ctx, owner, doc.ID, ""); len(tasks) != 1 || tasks[0].ID != review.ID {
 		t.Fatalf("tasks about doc %d after the second submit = %s, want only %s",
 			doc.ID, describeTasks(tasks), review.ID)
@@ -433,7 +433,7 @@ func TestDocLifecycleWatcher(t *testing.T) {
 
 	// 6. The operator surface: the loop is holding its advisory lock in this
 	// process and has consumed the whole log.
-	status := waitForSubscriber(t, ctx, admin, docLifecycleSubscriberName, "doclife")
+	status := waitForSubscriber(t, ctx, admin, docLifecycleSubscriberName)
 	if status.HolderPID == 0 {
 		t.Fatalf("doc-lifecycle holder_pid = 0, want the pid of the session holding the advisory lock (%+v)", status)
 	}

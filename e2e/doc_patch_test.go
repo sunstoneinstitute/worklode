@@ -424,9 +424,7 @@ func TestDocPatch(t *testing.T) {
 		t.Fatalf("submit doc: %v", err)
 	}
 	// The submit itself opens one unlaned row on the version (029 §7.3),
-	// asynchronously — poll for the row itself, then decide it here. Lag 0
-	// is not enough: it counts only events below the commit horizon, which
-	// the submit's event may not have crossed yet. The accept in step 2
+	// asynchronously — poll for the row itself, then decide it here. The accept in step 2
 	// refuses while any row on the version is open, and the reviewer lanes
 	// below are what this test is about.
 	var submitRows []model.AwaitingApproval

@@ -448,7 +448,7 @@ func TestEventStreamResumesExactly(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		ids = append(ids, recordStreamEvent(t, f.st, fmt.Sprintf("sr-%d", i), "stream.resume", nil))
 	}
-	// The commit horizon is cluster-wide, so wait until all three are
+	// The commit horizon can trail a write, so wait until all three are
 	// readable before asserting on what a resume shows.
 	pollEvents(t, f.h, f.adminToken, "?type=stream.resume", 3)
 

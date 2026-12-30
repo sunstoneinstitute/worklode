@@ -235,8 +235,8 @@ func TestDocumentReview(t *testing.T) {
 	}
 
 	// 7. The event log (WL-REQ-1780).
-	// The commit horizon is cluster-wide, so a read right after a write may
-	// miss it; poll until the expected number is visible.
+	// The commit horizon can trail a write while another is open, so a read
+	// right after it may miss it; poll until the expected number is visible.
 	count := func(typ string, want int) []model.Event {
 		t.Helper()
 		return pollEventListE2E(t, ctx, admin, model.EventListParams{Type: typ}, want)
