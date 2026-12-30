@@ -81,7 +81,6 @@ const ASKS = [
   { id: "website", ask: "Who adds the check to the website’s publish button?", why: "It is in another repository. It has to ask Worklode one question before it publishes." },
   { id: "key", ask: "Who creates the access key for putting data live?", why: "The new check needs a secret named WORKLODE_API_TOKEN. Until it exists, every production release is refused." },
   { id: "intake", ask: "Which Worklode project should receive shared ideas?", why: "Suggestion: a new one named Idea intake." },
-  { id: "pull-requests", ask: "How should we open pull requests?", why: "Suggestion: four or five small ones that build on each other, once the hidden tests pass. None is open now." },
 ]
 
 const KEY = "trypage.answers"
