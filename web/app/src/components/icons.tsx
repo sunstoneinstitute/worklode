@@ -56,3 +56,10 @@ export const AddIcon = (props: Omit<IconProps, "name">) => <Icon name="add" {...
 export const ImportantIcon = (props: Omit<IconProps, "name">) => <Icon name="error" {...props} />
 export const PendingIcon = (props: Omit<IconProps, "name">) => <Icon name="pending" {...props} />
 export const GroupIcon = (props: Omit<IconProps, "name">) => <Icon name="group" {...props} />
+export const FlagIcon = (props: Omit<IconProps, "name">) => <Icon name="flag" {...props} />
+export const TrendingUpIcon = (props: Omit<IconProps, "name">) => <Icon name="trending-up" {...props} />
+export const InventoryIcon = (props: Omit<IconProps, "name">) => <Icon name="inventory" {...props} />
+export const RateReviewIcon = (props: Omit<IconProps, "name">) => <Icon name="rate-review" {...props} />
+export const GavelIcon = (props: Omit<IconProps, "name">) => <Icon name="gavel" {...props} />
+export const MoreIcon = (props: Omit<IconProps, "name">) => <Icon name="more-horiz" {...props} />
+export const TimelineIcon = (props: Omit<IconProps, "name">) => <Icon name="timeline" {...props} />

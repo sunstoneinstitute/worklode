@@ -174,7 +174,7 @@ export type LeadHandoff = NonNullable<Ok<"/api/v1/projects/{id}/participants", "
 /** What GET /api/v1/projects/{id} answers, or undefined for an unknown id */
 export function projectDetail(id: string): Ok<"/api/v1/projects/{id}", "get"> | undefined {
   const project = db.projects.find((p) => p.id === id)
-  return project && { ...project, focus: [], labels: {}, settings: {} }
+  return project && { ...project, focus: [], labels: {}, settings: {}, has_specs: db.docs.some((d) => d.project === id && d.kind === "spec") }
 }
 
 export const db = seed()
