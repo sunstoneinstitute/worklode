@@ -862,10 +862,18 @@ func (h *Hub) work(sha string, t *taskTruth) workFound {
 var workLine = regexp.MustCompile(`^// task .* by (agent \d+|a person)$`)
 
 // savedLines is every line of work on any branch, main included.
-func (h *Hub) savedLines() map[string]bool {
-	args := []string{"grep", "-hE", "^// task .* by (agent [0-9]+|a person)$"}
-	args = append(args, sortedValues(h.branches())...)
-	out, _ := h.git(h.bare, "github", args...)
+func (h *Hub) savedLines() map[string]bool { return h.linesOf(h.bare, "refs/heads") }
+
+// linesOf is every line of work under some refs of a bare repository.
+func (h *Hub) linesOf(repo, under string) map[string]bool {
+	refs, err := h.git(repo, "github", "for-each-ref", "--format=%(objectname)", under)
+	if err != nil || refs == "" {
+		return nil
+	}
+	shas := strings.Fields(refs)
+	slices.Sort(shas)
+	args := append([]string{"grep", "-hE", "^// task .* by (agent [0-9]+|a person)$"}, slices.Compact(shas)...)
+	out, _ := h.git(repo, "github", args...) // finding nothing is an error to git grep
 	return linesIn(out)
 }
 
@@ -877,17 +885,6 @@ func linesIn(text string) map[string]bool {
 		}
 	}
 	return found
-}
-
-func sortedValues(m map[string]string) []string {
-	var out []string
-	for _, v := range m {
-		if !slices.Contains(out, v) {
-			out = append(out, v)
-		}
-	}
-	slices.Sort(out)
-	return out
 }
 
 // reachable makes the remote answer, or not.

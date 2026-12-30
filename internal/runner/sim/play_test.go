@@ -55,6 +55,7 @@ func TestNights(t *testing.T) {
 	needsPostgres(t)
 	for id, lands := range map[string]int{
 		"kill-agent-uncommitted": 2,
+		"expire-lease":           3,
 		"kill-controller":        4,
 		"lost-reply-worklode":    4,
 	} {

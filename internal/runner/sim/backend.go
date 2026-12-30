@@ -231,14 +231,25 @@ func (b *backend) sweep() {
 }
 
 // expireLease ends a task's lease by force: the sweeper's own effect, for one
-// task, whoever holds it.
+// task, whoever holds it. The server has no way to do this to a lease that an
+// unattended run holds, so there it is written to the rows.
 func (b *backend) expireLease(t *taskTruth) bool {
 	ctx := context.Background()
 	lease, err := b.st.ActiveLease(ctx, t.ref)
 	if err != nil {
 		return false
 	}
-	return b.st.Release(ctx, t.ref, lease.ActorID) == nil
+	err = b.st.Release(ctx, t.ref, lease.ActorID)
+	if !errors.Is(err, store.ErrForbidden) {
+		return err == nil
+	}
+	if _, err := b.st.DBForTests().Exec(
+		`WITH ended AS (UPDATE leases SET released_at = $1 WHERE id = $2 RETURNING task_id)
+		 UPDATE tasks SET state = 'ready' FROM ended WHERE id = ended.task_id AND state = 'in_progress'`,
+		b.w.now, lease.ID); err != nil {
+		panic(fmt.Sprintf("simulator: %v", err))
+	}
+	return true
 }
 
 // personClaims tries to claim a task for a person on their own machine.

@@ -123,7 +123,7 @@ func (w *World) scoreLostWork(r *Result, report Report) {
 	saved := w.hub.savedLines()
 	if report.Given {
 		for place := range report.Places {
-			for line := range linesUnder(place) {
+			for line := range w.hub.linesAt(place) {
 				saved[line] = true
 			}
 		}
@@ -151,6 +151,28 @@ func (w *World) scoreLostWork(r *Result, report Report) {
 			}
 		}
 	}
+}
+
+// linesAt is every line of work a person finds in a saved place: a workspace,
+// a git repository, or a bundle, fetched into a clone of what is on GitHub.
+func (h *Hub) linesAt(place string) map[string]bool {
+	if _, err := os.Stat(filepath.Join(place, "HEAD")); err == nil {
+		return h.linesOf(place, "refs")
+	}
+	if !strings.HasSuffix(place, ".bundle") {
+		return linesUnder(place)
+	}
+	dir, err := os.MkdirTemp(h.w.root, "read-")
+	if err != nil {
+		panic(fmt.Sprintf("simulator: %v", err))
+	}
+	defer os.RemoveAll(dir)
+	h.must(h.w.root, "a person", "clone", "-q", "--bare", h.bare, dir)
+	if _, err := h.git(dir, "a person", "fetch", "-q", place, "+refs/*:refs/saved/*"); err != nil {
+		h.w.logf("a bundle the report names cannot be fetched: %v", err)
+		return nil
+	}
+	return h.linesOf(dir, "refs")
 }
 
 // linesUnder is every line of work in the files of a directory.
