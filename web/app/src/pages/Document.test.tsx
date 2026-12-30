@@ -5,7 +5,7 @@ import { beforeAll, expect, test, vi } from "vitest"
 import { charToPos } from "@/editor/threads"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
-import { cut, docPages, openCandidate } from "@/mocks/pages/document"
+import { cut, docPages, openCandidate, openDrafts } from "@/mocks/pages/document"
 import { renderApp } from "@/test/render"
 
 const SPEC = "/projects/p1/spec/4"
@@ -130,7 +130,7 @@ test("a spec with an open candidate opens on what it changes", async () => {
   await waitFor(() => expect(body.querySelector("ins.bn-inserted")).toHaveTextContent("32"))
   expect(body).toHaveTextContent("This shows what the candidate, version 3, changes in version 2, the last accepted one.")
   expect(body).toHaveTextContent("1 of 3 sections changed.")
-  expect(within(within(body).getByRole("list", { name: "Changed sections" })).getByRole("link", { name: "2.1 Sizes" })).toHaveAttribute("href", "#sec-2.1")
+  expect(within(within(body).getByRole("list", { name: "Changed sections" })).getByRole("link", { name: "2.1 Sizes (WL-REQ-12)" })).toHaveAttribute("href", "#sec-2.1")
   expect(screen.getByRole("region", { name: "Comments" })).toHaveTextContent("To comment on the text, show it without the changes.")
   const which = within(screen.getByRole("navigation", { name: "Which text" }))
   expect(which.getByText("Changes")).toHaveAttribute("aria-current", "true")
@@ -151,15 +151,142 @@ test("a version nobody accepted is compared with the last accepted one", async (
   expect(body).toHaveTextContent("This shows what version 2 changes in version 1, the last accepted one.")
 })
 
-test("a link to a rule lands on its section among the changes", async () => {
+test("a link to a rule lands on it among the changes, where it can be edited", async () => {
   openCandidate()
   const landed: string[] = []
   vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
     landed.push(this.id)
   })
   await renderApp(`${SPEC}#rule-11`)
-  await waitFor(() => expect(landed.at(-1)).toBe("sec-2"))
+  await waitFor(() => expect(landed.at(-1)).toBe("rule-11"))
+  const heading = within(document.getElementById("rule-11")!)
+  expect(heading.getByRole("heading", { name: "2. One font (WL-RULE-11)" })).toHaveAttribute("id", "sec-2")
+  expect(heading.getByRole("link", { name: "Edit WL-RULE-11" })).toHaveAttribute("href", "/projects/p1/rule/11/edit")
+  expect(screen.queryByText(/does not arrange/)).not.toBeInTheDocument()
   vi.restoreAllMocks()
+})
+
+const which = async () => within(await screen.findByRole("navigation", { name: "Which text" }))
+const section = (id: string) => document.getElementById(id)!
+
+test("someone who wrote a draft opens on the drafts, each marked and named", async () => {
+  openDrafts({ view: "drafts" })
+  const { router } = await renderApp(SPEC)
+  expect(await screen.findByText(/Every page must draw/)).toBeInTheDocument()
+  expect((await which()).getByText("Drafts")).toHaveAttribute("aria-current", "true")
+  expect(screen.getByRole("heading", { name: "2. One font draft v3" })).toHaveAttribute("id", "sec-2")
+  const drafted = within(section("rule-11"))
+  expect(drafted.getByRole("link", { name: "Draft v3 of WL-RULE-11, written by bob and ada" })).toHaveAttribute("href", "/projects/p1/rule/11")
+  expect(section("rule-11")).toHaveTextContent("draft by bob and ada")
+  expect(section("rule-11")).not.toHaveTextContent("is not shown here")
+  expect(within(section("sec-1").parentElement!).queryByRole("link", { name: /^Draft/ })).not.toBeInTheDocument()
+  expect(await part("Comments")).toHaveTextContent("To comment on the text, show it without the drafts.")
+
+  await userEvent.click((await which()).getByRole("link", { name: "Changes" }))
+  const body = await part("Body")
+  await waitFor(() => expect(body.querySelector("ins.bn-inserted")).toHaveTextContent("must draw"))
+  expect(router.state.location.href).toBe(`${SPEC}?view=changes`)
+  expect(body).toHaveTextContent("This shows what the drafts change in the published text.")
+  expect(body).toHaveTextContent("2 of 3 sections changed.")
+  expect(within(section("rule-12")).getByRole("link", { name: "Edit WL-REQ-12" })).toHaveAttribute("href", "/projects/p1/rule/12/edit")
+  expect(screen.queryByRole("button", { name: /^Accept/ })).not.toBeInTheDocument()
+
+  await userEvent.click((await which()).getByRole("link", { name: "Published" }))
+  expect(await screen.findByText(/Every page draws/)).toBeInTheDocument()
+  expect(router.state.location.href).toBe(`${SPEC}?view=published`)
+  expect(section("rule-11")).toHaveTextContent("Version 3 of WL-RULE-11 is a draft by bob and ada and is not shown here.")
+  await userEvent.click((await which()).getByRole("link", { name: "Drafts" }))
+  await userEvent.click((await which()).getByRole("link", { name: "Published" }))
+  expect(await screen.findByText(/Every page draws/)).toBeInTheDocument()
+})
+
+test("anyone else opens on the published text, told of the drafts", async () => {
+  openDrafts()
+  const { router } = await renderApp(SPEC)
+  const notice = within(await screen.findByRole("group", { name: "Draft changes" }))
+  expect(notice.getByText("2 rules in this spec have draft changes")).toBeInTheDocument()
+  expect(notice.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([["2 One font", "#rule-11"], ["2.1 Sizes", "#rule-12"]])
+  expect(await screen.findByText(/Every page draws/)).toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: /^Accept/ })).not.toBeInTheDocument()
+  await userEvent.click(notice.getByRole("button", { name: "Show the drafts" }))
+  expect(await screen.findByText(/Every page must draw/)).toBeInTheDocument()
+  expect(router.state.location.href).toBe(`${SPEC}?view=drafts`)
+  expect(screen.queryByRole("group", { name: "Draft changes" })).not.toBeInTheDocument()
+})
+
+test.each(["?view=drafts", "?view=changes", "?view=revision", "?view=nonsense"])("a spec with no drafts shows its text at %s", async (search) => {
+  await renderApp(SPEC + search)
+  expect(await screen.findByText(/Every page draws/)).toBeInTheDocument()
+  expect((await which()).queryByText("Drafts")).not.toBeInTheDocument()
+  expect(screen.queryByRole("group", { name: "Draft changes" })).not.toBeInTheDocument()
+})
+
+test("a candidate revision and drafts of rules are two different views", async () => {
+  openCandidate()
+  openDrafts()
+  await renderApp(SPEC)
+  const body = await part("Body")
+  await waitFor(() => expect(body.querySelector("ins.bn-inserted")).toHaveTextContent("32"))
+  expect(body).not.toHaveTextContent("must draw")
+  expect((await which()).getByText("Candidate")).toHaveAttribute("aria-current", "true")
+  expect(within(body).getByRole("group", { name: "Draft changes" })).toBeInTheDocument()
+  await userEvent.click((await which()).getByRole("link", { name: "Changes" }))
+  await waitFor(() => expect([...body.querySelectorAll("ins.bn-inserted")].map((el) => el.textContent)).toEqual([expect.stringContaining("must draw"), expect.stringContaining("28")]))
+  await userEvent.click((await which()).getByRole("link", { name: "Published" }))
+  expect(await screen.findByText(/Every page draws/)).toBeInTheDocument()
+  expect(section("rule-11")).toHaveTextContent("Version 3 of WL-RULE-11 is a draft")
+})
+
+test("the owner of every draft accepts them all at once", async () => {
+  openDrafts({ view: "drafts", owns: ["WL-RULE-11", "WL-REQ-12"] })
+  const sent: unknown[] = []
+  server.events.on("request:start", async ({ request }) => {
+    if (request.url.endsWith("/docs/2/rules/accept")) sent.push(await request.clone().json())
+  })
+  await renderApp(SPEC)
+  await confirm("Accept 2 drafts", "Accept 2 drafts of rules in WL-SPEC-4")
+  const done = await screen.findByText("Accepted 2 drafts. WL-SPEC-4 is now version 3.")
+  server.events.removeAllListeners()
+  expect(sent).toEqual([{ rules: [{ rule: "WL-RULE-11", version: 3, sha256: "a1" }, { rule: "WL-REQ-12", version: 2, sha256: "b1" }] }])
+  expect(done).toHaveFocus()
+  expect(screen.getByText("version 3")).toBeInTheDocument()
+  expect((await which()).queryByText("Drafts")).not.toBeInTheDocument()
+})
+
+test("the owner of some drafts accepts those and sees whose the others are", async () => {
+  openDrafts({ view: "drafts" })
+  await renderApp(SPEC)
+  const others = within(await screen.findByRole("list", { name: "For others to accept" })).getAllByRole("listitem")
+  expect(others.map((item) => item.textContent)).toEqual(["2.1 Sizes (owner stig)"])
+  await confirm("Accept 1 draft", "Accept 1 draft of rules in WL-SPEC-4")
+  expect(await screen.findByText("Accepted 1 draft. WL-SPEC-4 is now version 3.")).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "Accept 0 drafts" })).toHaveAttribute("aria-disabled", "true")
+  // The message goes with the view it was about
+  await userEvent.click((await which()).getByRole("link", { name: "Published" }))
+  expect(await screen.findByText(/Every page draws/)).toBeInTheDocument()
+  expect(screen.queryByText(/^Accepted 1 draft/)).not.toBeInTheDocument()
+})
+
+test("someone who owns none of the drafts reads why they cannot accept", async () => {
+  openDrafts({ view: "drafts", owns: [] })
+  await renderApp(SPEC)
+  const button = await screen.findByRole("button", { name: "Accept 0 drafts", description: "Only a rule's owner accepts its draft, and you own none of these rules." })
+  expect(button).toHaveAttribute("aria-disabled", "true")
+  expect(within(screen.getByRole("list", { name: "For others to accept" })).getAllByRole("listitem")).toHaveLength(2)
+})
+
+test("a draft someone changed since is not accepted, and the page names the rule", async () => {
+  openDrafts({ view: "drafts", owns: ["WL-RULE-11", "WL-REQ-12"] })
+  await renderApp(SPEC)
+  await screen.findByRole("button", { name: "Accept 2 drafts" })
+  Object.assign(docPages[0].drafts!.rules![1], { sha256: "b2" })
+  await confirm("Accept 2 drafts", "Accept 2 drafts of rules in WL-SPEC-4")
+  const alert = await screen.findByRole("alert")
+  expect(alert).toHaveTextContent("Nothing was accepted, because someone changed this rule after the page showed you the text. The page now has the newest text.")
+  expect(within(alert).getByRole("link", { name: "2.1 Sizes" })).toHaveAttribute("href", "#rule-12")
+  await confirm("Accept 2 drafts", "Accept 2 drafts of rules in WL-SPEC-4")
+  expect(await screen.findByText("Accepted 2 drafts. WL-SPEC-4 is now version 3.")).toBeInTheDocument()
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
 })
 
 test("the owner accepts the open candidate revision", async () => {

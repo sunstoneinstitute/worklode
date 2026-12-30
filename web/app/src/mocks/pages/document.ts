@@ -6,6 +6,8 @@ import type { Ok } from "../typed"
 type DocPage = Ok<"/api/v1/docs/page", "get">
 type DocVersionPage = Ok<"/api/v1/docs/page/version", "get">
 type Block = components["schemas"]["EditorBlock"]
+type Draft = components["schemas"]["DocDraft"]
+type AcceptInput = components["schemas"]["AcceptDocRulesInput"]
 
 const DAY = 86_400_000
 const at = (day: number) => new Date(Date.UTC(2026, 9, 1, 9) + day * DAY).toISOString()
@@ -154,11 +156,49 @@ export function openCandidate() {
   })
 }
 
+const DRAFTS: Draft[] = [
+  { rule: "WL-RULE-11", path: "/projects/p1/rule/11", anchor: "sec-2", number: "2", heading: "One font", version: 3, sha256: "a1", authors: ["bob", "ada"], owner: "ada", mine: true },
+  { rule: "WL-REQ-12", path: "/projects/p1/rule/12", anchor: "sec-2.1", number: "2.1", heading: "Sizes", version: 2, sha256: "b1", authors: ["stig"], owner: "stig", mine: false },
+]
+/** What the drafts say in place of the spec's words */
+const DRAFT_WORDS: [string, string][] = [
+  ["Every page draws", "Every page must draw"],
+  ["16 and 24", "16 and 28"],
+]
+const drafted = (text: string) => DRAFT_WORDS.reduce((all, [old, now]) => all.replace(old, now), text)
+let opensOn: DocPage["view"]
+
+/** Gives two rules of the spec a newer draft. `view` is what its page opens on for the viewer, `owns` the rules they may accept. */
+export function openDrafts({ view, owns = ["WL-RULE-11"] }: { view?: DocPage["view"]; owns?: string[] } = {}) {
+  opensOn = view
+  docPages[0].drafts = {
+    rules: DRAFTS.map((draft) => ({ ...draft, mine: owns.includes(draft.rule!) })),
+    accept: owns.length ? { allowed: true } : { allowed: false, reason: "only a rule's owner accepts its draft, and you own none of these rules" },
+  }
+  for (const section of docPages[0].text?.sections ?? []) {
+    const draft = DRAFTS.find(({ rule }) => rule === section.rule?.ref)
+    if (draft) Object.assign(section.rule!, { draft: draft.version, authors: draft.authors })
+  }
+}
+
+/** The page as the server shows it in a view: the one asked for, or the one it opens on */
+function inView(page: DocPage, asked: string | null): DocPage {
+  const known = asked === "revision" ? page.compare : asked === "drafts" || asked === "changes" ? page.drafts : undefined
+  const view = asked ? (known ? asked : "published") : ((page.drafts ? opensOn : undefined) ?? (page.compare ? "revision" : "published"))
+  if (view !== "drafts") return { ...page, view }
+  const sections = page.text?.sections?.map((section) => {
+    if (!page.drafts?.rules?.some(({ rule }) => rule === section.rule?.ref)) return section
+    return { ...section, rule: { ...section.rule, status: "draft", shows_draft: true }, blocks: JSON.parse(drafted(JSON.stringify(section.blocks))) as Block[] }
+  })
+  return { ...page, view, text: { ...page.text, sections } }
+}
+
 /** The documents with a full page; every other one in `db.docs` gets a bare one */
 export let docPages = seed()
 
 export function reset() {
   docPages = seed()
+  opensOn = undefined
 }
 
 function find(url: URL): DocPage | undefined {
@@ -170,8 +210,9 @@ function find(url: URL): DocPage | undefined {
   return doc && { ...doc, version: 1, created_by: "ada", created_at: doc.updated_at, path, text: { folded: true }, relations: {} }
 }
 
-/** A whole body's headings and paragraphs, as a comparison reads them */
-function whole(body: string): Block[] {
+/** A whole body's headings and paragraphs, as a comparison reads them: a rule's heading ends with its ref */
+function whole(page: DocPage, body = page.body ?? ""): Block[] {
+  const refs = Object.fromEntries((page.contents ?? []).map((s) => [s.anchor, s.rule]))
   return body
     .split("\n\n")
     .map((part) => part.trim())
@@ -179,7 +220,7 @@ function whole(body: string): Block[] {
     .map((part) => {
       const heading = /^(#+) (.*?)(?: \{#(\S+)\})?$/.exec(part)
       if (!heading) return paragraph(part)
-      return { type: "heading", props: { level: heading[1].length, anchor: heading[3] ?? "" }, content: [{ type: "text", text: heading[2], offset: 0 }] }
+      return { type: "heading", props: { level: heading[1].length, anchor: heading[3] ?? "" }, content: [{ type: "text", text: heading[2] + (refs[heading[3]] ? ` (${refs[heading[3]]})` : ""), offset: 0 }] }
     })
 }
 
@@ -192,9 +233,9 @@ export const handlers = [
     const url = new URL(request.url)
     const page = find(url)
     if (!page) return notFound()
-    if (url.searchParams.get("body") !== "source") return HttpResponse.json<DocPage>(page)
+    if (url.searchParams.get("body") !== "source") return HttpResponse.json<DocPage>(inView(page, url.searchParams.get("view")))
     const sections = page.text?.sections?.map((s) => ({ ...s, amendments: undefined, pending: undefined, task: undefined }))
-    return HttpResponse.json<DocPage>({ ...page, text: { ...page.text, folded: false, sections } })
+    return HttpResponse.json<DocPage>({ ...page, view: "published", text: { ...page.text, folded: false, sections } })
   }),
   http.get("/api/v1/docs/page/version", ({ request }) => {
     const url = new URL(request.url)
@@ -210,15 +251,17 @@ export const handlers = [
     })
   }),
   http.get("/api/v1/docs/:id", ({ params, request }) => {
-    const body = docPages.find((p) => p.id === Number(params.id))?.body
-    if (body === undefined || new URL(request.url).searchParams.get("body") !== "candidate") return undefined
-    return HttpResponse.json({ blocks: whole(body.replace("16 and 24", "16 and 32")), body_sha256: "candidate" })
+    const page = docPages.find((p) => p.id === Number(params.id))
+    if (page?.body === undefined) return undefined
+    const which = new URL(request.url).searchParams.get("body")
+    const body = which === "candidate" ? page.body.replace("16 and 24", "16 and 32") : which === "drafts" ? drafted(page.body) : page.body
+    return HttpResponse.json({ blocks: whole(page, body), body_sha256: which ?? "published" })
   }),
   http.get("/api/v1/docs/:id/versions/:n", ({ params }) => {
     const page = docPages.find((p) => p.id === Number(params.id))
     if (!page?.versions?.some((v) => v.version === Number(params.n))) return notFound()
     const body = page.body ?? ""
-    return HttpResponse.json({ blocks: whole(Number(params.n) === page.version ? body : body.replace("Two sizes", "Three sizes")), body_sha256: `v${params.n}` })
+    return HttpResponse.json({ blocks: whole(page, Number(params.n) === page.version ? body : body.replace("Two sizes", "Three sizes")), body_sha256: `v${params.n}` })
   }),
   http.post("/api/v1/docs/:id/accept", ({ params }) => {
     const page = docPages.find((p) => p.id === Number(params.id))
@@ -231,6 +274,18 @@ export const handlers = [
     if (!page) return notFound()
     Object.assign(page, { version: 3, candidate: undefined, compare: undefined })
     return ok()
+  }),
+  http.post("/api/v1/docs/:id/rules/accept", async ({ params, request }) => {
+    const page = docPages.find((p) => p.id === Number(params.id))
+    if (!page?.drafts) return notFound()
+    const sent = ((await request.json()) as AcceptInput).rules ?? []
+    const drafts = page.drafts.rules ?? []
+    const changed = sent.filter((s) => !drafts.some((d) => d.rule === s.rule && d.version === s.version && d.sha256 === s.sha256)).map((s) => s.rule!)
+    if (changed.length > 0) return HttpResponse.json({ error: "nothing was accepted", rules: changed }, { status: 409 })
+    const left = drafts.filter((d) => !sent.some((s) => s.rule === d.rule))
+    page.version! += 1
+    page.drafts = left.length ? { rules: left, accept: { allowed: false, reason: "you own none of these rules" } } : undefined
+    return HttpResponse.json({ rules: sent.map((s) => s.rule!), specs: [{ ref: page.ref!, version: page.version! }] })
   }),
   http.post("/api/v1/projects/:id/tasks/publish", async ({ request }) => {
     const { plan } = (await request.clone().json()) as { plan?: number }

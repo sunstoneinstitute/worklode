@@ -1,34 +1,34 @@
 import { type ReactNode, useEffect, useRef, useState } from "react"
-import { useRouterState } from "@tanstack/react-router"
-import { useDocBlocks } from "@/api/docs"
+import { type DocTextName, useDocBlocks } from "@/api/docs"
 import { useLanding } from "@/components/document/use-landing"
 import { BodyChanges } from "@/components/view/BodyChanges"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import type { Blocks } from "@/editor/BodyEditor"
+import type { ComparedRule } from "@/editor/body-diff"
 
 /**
  * What changed between two texts of a document, as one text (WL-REQ-1926).
- * `ruleAnchors` says at which section a rule stands, for a link to `#rule-<n>`:
- * the compared text carries the sections' anchors only.
+ * `rules` are the ones it shows, for a link to `#rule-<n>` and to edit them.
  */
-export function DocChanges({ id, from, to, ruleAnchors }: { id: number; from: number; to: number | "candidate"; ruleAnchors?: Record<string, string> }) {
+export function DocChanges({ id, from, to, rules }: { id: number; from: DocTextName; to: DocTextName; rules?: ComparedRule[] }) {
   const before = useDocBlocks(id, from)
   const after = useDocBlocks(id, to)
   if (after.isError) return <LoadError message="Couldn't load the changes." onRetry={() => void after.refetch()} />
   if (before.isPending || after.isPending) return <LoadingBlock label="Loading" className="h-80" />
   return (
-    <Landing ruleAnchors={ruleAnchors}>
+    <Landing>
       <BodyChanges
         key={`${before.data?.sha}:${after.data.sha}`}
         before={(before.data?.blocks as Blocks | undefined) ?? null}
         after={after.data.blocks as Blocks}
+        rules={rules}
       />
     </Landing>
   )
 }
 
 /** Scrolls to the place the address names once the comparison is on screen */
-function Landing({ ruleAnchors, children }: { ruleAnchors?: Record<string, string>; children: ReactNode }) {
+function Landing({ children }: { children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   const [drawn, setDrawn] = useState(false)
   useEffect(() => {
@@ -41,7 +41,6 @@ function Landing({ ruleAnchors, children }: { ruleAnchors?: Record<string, strin
     look()
     return () => watch.disconnect()
   }, [drawn])
-  const hash = useRouterState({ select: (state) => state.location.hash })
-  useLanding(drawn, ruleAnchors?.[hash])
+  useLanding(drawn)
   return <div ref={box}>{children}</div>
 }
