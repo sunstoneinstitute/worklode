@@ -34,6 +34,35 @@ type GatePull struct {
 	Agent     string
 	UpdatedAt time.Time
 	QueuedAt  *time.Time
+	// tried is the last try to land it at this head and base branch, and
+	// unqueued whether a merge queue entry of this head has ended.
+	tried    struct{ op, outcome, message string }
+	unqueued bool
+}
+
+// landing says why the approved pull request p has not merged yet, or "" when
+// nothing was tried or nothing stands in its way.
+func (p GatePull) landing() string {
+	t := p.tried
+	switch {
+	case t.outcome == "" || t.outcome == "cancelled":
+		return ""
+	case p.QueuedAt != nil:
+		return "It is in the merge queue"
+	case t.outcome == "error":
+		return "Worklode could not ask GitHub to merge it, and tries again"
+	case t.outcome == "refused":
+		return cmp.Or(strings.Join(strings.Fields(t.message), " "), "GitHub refused to merge it")
+	case t.outcome == "requested":
+		return "Worklode asked GitHub to merge it"
+	case t.op == "auto_merge":
+		return "GitHub merges it when its checks pass"
+	case t.op == "enqueue" && p.unqueued:
+		return "It left the merge queue without merging"
+	case t.op == "enqueue":
+		return "Worklode put it in the merge queue"
+	}
+	return "" // it has merged, and GitHub's delivery is on its way
 }
 
 func (p GatePull) key() prKey { return prKey{p.Repo, p.Number} }
@@ -97,7 +126,10 @@ func (c *GateChange) Gated() bool { return c.Mode != review.GateOff }
 
 const gatePullColumns = `pr.repo, pr.number, coalesce(pr.head_sha, ''), coalesce(pr.base_ref, ''), coalesce(pr.title, ''),
 	coalesce(pr.url, ''), coalesce(pr.author, ''), pr.draft, coalesce(pr.task_id, ''),
-	coalesce(p.settings->>'review_gate', 'off'), coalesce(p.settings->>'review_agent', ''), pr.updated_at, pr.queued_at`
+	coalesce(p.settings->>'review_gate', 'off'), coalesce(p.settings->>'review_agent', ''), pr.updated_at, pr.queued_at,
+	coalesce(l.op, ''), coalesce(l.outcome, ''), coalesce(l.message, ''),
+	EXISTS (SELECT 1 FROM github_merge_groups e WHERE e.repo = pr.repo AND e.pr_number = pr.number
+	           AND e.pr_head_sha = pr.head_sha AND e.ended_at IS NOT NULL)`
 
 // gatePulls reads the open pull requests matching where, in the repositories a
 // project has. A repository no project has any more sends no deliveries, so its
@@ -107,6 +139,8 @@ func gatePulls(ctx context.Context, db rowsQueryer, where string, args ...any) (
 		`SELECT `+gatePullColumns+`
 		   FROM github_pull_requests pr
 		   JOIN project_repos m ON m.repo = pr.repo JOIN projects p ON p.id = m.project_id
+		   LEFT JOIN review_landings l ON l.repo = pr.repo AND l.pr_number = pr.number
+		        AND l.head_sha = pr.head_sha AND l.base_ref = pr.base_ref
 		  WHERE pr.state = 'open' AND (`+where+`) ORDER BY pr.repo, pr.number`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read open pull requests: %w", err)
@@ -115,7 +149,7 @@ func gatePulls(ctx context.Context, db rowsQueryer, where string, args ...any) (
 		var p GatePull
 		var updated, queued sql.NullTime
 		err := r.Scan(&p.Repo, &p.Number, &p.HeadSHA, &p.BaseRef, &p.Title, &p.URL, &p.Author, &p.Draft, &p.Task,
-			&p.Mode, &p.Agent, &updated, &queued)
+			&p.Mode, &p.Agent, &updated, &queued, &p.tried.op, &p.tried.outcome, &p.tried.message, &p.unqueued)
 		p.UpdatedAt = updated.Time.UTC()
 		if queued.Valid {
 			t := queued.Time.UTC()
@@ -279,6 +313,9 @@ func fillGates(ctx context.Context, db rowsQueryer, reviews []*model.Review) (ma
 		r.Gate = &g
 		r.Pulls = nil
 		for _, p := range c.Open {
+			if g.State == "approved" && p.Mode == review.GateEnforce && !p.Draft {
+				p.Landing = p.landing()
+			}
 			r.Pulls = append(r.Pulls, p.ReviewPull)
 		}
 	}

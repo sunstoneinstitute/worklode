@@ -173,4 +173,15 @@ func TestReviewGateRoutes(t *testing.T) {
 		}
 	}
 	want("POST", "/rounds", kim, round("approved", "web", shaA), http.StatusCreated, `"approved"`)
+
+	// Why it has not merged is in the review and in the list.
+	next := time.Now().Add(time.Hour)
+	if err := st.SettleLanding(t.Context(), store.GateLanding{Repo: "acme/a", Number: 1, HeadSHA: shaA, BaseRef: "main"},
+		"merge", "refused", "It has merge conflicts", &next); err != nil {
+		t.Fatal(err)
+	}
+	want("GET", "", kim, nil, http.StatusOK, `"landing":"It has merge conflicts"`)
+	if rr := doReq(t, h, "GET", "/api/v1/reviews?open=true", kim, nil); strings.Count(rr.Body.String(), `"landing":`) != 1 {
+		t.Errorf("list = %d %s, want one landing", rr.Code, rr.Body.String())
+	}
 }

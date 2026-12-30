@@ -11770,6 +11770,7 @@ export interface components {
             base_ref?: string;
             draft?: boolean;
             head_sha?: string;
+            landing?: string;
             /** Format: int64 */
             number?: number;
             repo?: string;

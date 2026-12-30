@@ -216,6 +216,11 @@ func ReviewRender(w io.Writer, r model.Review) {
 	if r.ClosedAt != nil {
 		fmt.Fprintf(w, "  closed %s\n", LocalTime(*r.ClosedAt))
 	}
+	for _, p := range r.Pulls {
+		if p.Landing != "" {
+			fmt.Fprintf(w, "  %s#%d has not merged yet: %s\n", p.Repo, p.Number, p.Landing)
+		}
+	}
 	fmt.Fprintln(w, "\nreviewers:")
 	verdicts := ReviewVerdicts(r)
 	for _, a := range r.Reviewers {

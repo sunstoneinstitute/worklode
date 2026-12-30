@@ -289,6 +289,23 @@ func TestReviewGate(t *testing.T) {
 		t.FailNow() // the rest builds on this
 	}
 
+	t.Run("approved, with merge conflicts", func(t *testing.T) {
+		p := e.pr(repoOne, "", func(p *hubPR) { p.ci, p.conflicts = true, true })
+		e.decide("bot", e.review(p), "approved")
+		waitFor(t, "a reason", func() bool { return e.review(p).Pulls[0].Landing == "It has merge conflicts" },
+			func() any { return e.review(p).Pulls })
+		if got := hub.landings(p); len(got) > 0 {
+			t.Errorf("landings with conflicts = %v", got)
+		}
+		hub.change(p, "synchronize", func() { p.sha, p.conflicts = e.sha(), false })
+		r := e.review(p)
+		if r.Pulls[0].Landing != "" {
+			t.Errorf("landing after the push = %q, want none", r.Pulls[0].Landing)
+		}
+		e.decide("bot", r, "approved")
+		hub.wantMerged(t, p)
+	})
+
 	t.Run("through the merge queue", func(t *testing.T) {
 		p := e.pr(repoQueue, "", func(p *hubPR) { p.ci = true })
 		e.decide("bot", e.review(p), "approved")

@@ -471,3 +471,116 @@ func TestGateLandings(t *testing.T) {
 	}
 	want("the task was abandoned", 0, 0)
 }
+
+// TestPullLanding: an approved pull request says why it has not merged, in the list
+// and in the review, and only while that is about the commit it is at. A new commit
+// starts with no failures.
+func TestPullLanding(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	now := taskTestNow
+	s.SetNowFunc(func() time.Time { return now })
+	id, task, h := gateReview(t, s)
+	says := func(when, want string) {
+		t.Helper()
+		r, err := s.GetReview(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := openReviews(t, s)
+		if len(r.Pulls) != 1 || len(list) != 1 || len(list[0].Pulls) != 1 {
+			t.Fatalf("%s: review %+v, list %+v", when, r, list)
+		}
+		if r.Pulls[0].Landing != want || list[0].Pulls[0].Landing != want {
+			t.Errorf("%s: review says %q and the list %q, want %q", when, r.Pulls[0].Landing, list[0].Pulls[0].Landing, want)
+		}
+	}
+	approve := func() GateLanding {
+		t.Helper()
+		if _, err := castRound(t, s, id, verdict("approved", h), theBot()); err != nil {
+			t.Fatal(err)
+		}
+		dueStatuses(t, s)
+		if err := s.RecordMergeStatus(t.Context(), MergeStatus{Repo: h.Repo, SHA: h.HeadSHA}); err != nil {
+			t.Fatal(err)
+		}
+		land, _, err := s.DueGateLandings(t.Context())
+		if err != nil || len(land) != 1 || land[0].HeadSHA != h.HeadSHA {
+			t.Fatalf("landings = %+v, %v, want one at %s", land, err, h.HeadSHA)
+		}
+		return land[0]
+	}
+	l := approve()
+	says("not tried yet", "")
+	settle := func(op, outcome, message string) {
+		t.Helper()
+		next := now.Add(time.Hour)
+		if err := s.SettleLanding(t.Context(), l, op, outcome, message, &next); err != nil {
+			t.Fatal(err)
+		}
+		l.Failures++
+	}
+	for _, tc := range []struct{ op, outcome, message, want string }{
+		{"merge", "refused", "It has merge conflicts", "It has merge conflicts"},
+		{"merge", "refused", "Repository rule violations found\n\nci is expected.", "Repository rule violations found ci is expected."},
+		{"merge", "refused", "", "GitHub refused to merge it"},
+		{"merge", "error", "Get \"https://api\": EOF", "Worklode could not ask GitHub to merge it, and tries again"},
+		{"merge", "requested", "", "Worklode asked GitHub to merge it"},
+		{"merge", "ok", "", ""},
+		{"auto_merge", "ok", "", "GitHub merges it when its checks pass"},
+		{"auto_merge", "cancelled", "", ""},
+		{"enqueue", "ok", "", "Worklode put it in the merge queue"},
+	} {
+		settle(tc.op, tc.outcome, tc.message)
+		says(tc.op+" "+tc.outcome, tc.want)
+	}
+	queue := func(ended bool) {
+		t.Helper()
+		if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+			if err := RecordMergeGroup(tx, MergeGroup{Repo: h.Repo, HeadSHA: strings.Repeat("1", 40), BaseSHA: gateMain, PRNumber: h.Number}, now, ended); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`UPDATE github_pull_requests SET queued_at = CASE WHEN $1 THEN NULL ELSE now() END`, ended)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queue(false)
+	says("queued", "It is in the merge queue")
+	queue(true)
+	says("dropped from the queue", "It left the merge queue without merging")
+
+	settle("merge", "refused", "It has merge conflicts")
+	setGate(t, s, "advisory")
+	says("advisory", "")
+	setGate(t, s, "enforce")
+	for when, move := range map[string]func(*PullRequest){
+		"a draft":             func(pr *PullRequest) { pr.Draft = true },
+		"another base branch": func(pr *PullRequest) { pr.BaseRef = "release" },
+	} {
+		putPR(t, s, task, h, move)
+		says(when, "")
+		putPR(t, s, task, h)
+		says("not "+when, "It has merge conflicts")
+	}
+	if _, err := castRound(t, s, id, verdict("changes_requested", h), theBot()); err != nil {
+		t.Fatal(err)
+	}
+	says("rejected", "")
+	if _, err := castRound(t, s, id, verdict("approved", h), theBot()); err != nil {
+		t.Fatal(err)
+	}
+	dueStatuses(t, s)
+	if land, _, err := s.DueGateLandings(t.Context()); err != nil || len(land) != 0 {
+		t.Errorf("the old commit is tried again before its time: %+v, %v", land, err)
+	}
+
+	// The push that solves the conflicts is landed as soon as it is approved.
+	h.HeadSHA = headB
+	putPR(t, s, task, h)
+	says("pushed", "")
+	if l = approve(); l.Failures != 0 || l.Op != "merge" {
+		t.Errorf("landing of the new commit = %+v, want no failures", l)
+	}
+	says("the new commit is approved", "")
+}

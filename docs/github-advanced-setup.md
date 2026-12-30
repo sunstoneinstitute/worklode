@@ -221,6 +221,10 @@ otherwise. While other required checks are still running it turns on auto-merge,
 but only where the ruleset requires `worklode/review`. Auto-merge stays on after a
 push, and only a required status stops the new commits.
 
+A pull request that is approved and does not merge says why in `lode review
+show`, for example that it has merge conflicts. Worklode tries again after a push
+or within 10 minutes.
+
 ### App permissions
 
 The gate needs these repository permissions of the GitHub App. An organization

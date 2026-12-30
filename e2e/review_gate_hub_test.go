@@ -42,6 +42,7 @@ type hubPR struct {
 	ref, sha, base string
 	draft          bool
 	ci             bool // the check ci has passed
+	conflicts      bool
 	armed          bool
 	merged, closed bool
 	files          []string
@@ -86,6 +87,8 @@ func (h *gateHub) state(p *hubPR) string {
 	switch {
 	case p.draft:
 		return "draft"
+	case p.conflicts:
+		return "dirty"
 	case p.ci && last == "success":
 		return "clean"
 	}

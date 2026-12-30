@@ -389,6 +389,28 @@ func TestReviewStatusHolds(t *testing.T) {
 	}
 }
 
+// TestReviewLandingAfterConflicts: a pull request that could not merge for a long
+// time is merged in the pass after the push that solves it is approved.
+func TestReviewLandingAfterConflicts(t *testing.T) {
+	e := newGateLoopEnv(t)
+	e.open(1, gateSHA("a"))
+	e.pass("before a verdict", "a pending")
+	e.decide(1, "approved")
+	e.prs[1].mergeable = "dirty"
+	e.pass("conflicts", "a success")
+	for range 8 {
+		e.now = e.now.Add(reviewLandingMaxDelay)
+		e.pass("still conflicts")
+	}
+	if got := e.counted("worklode_review_landings_total", "merge", "waiting"); got != 9 {
+		t.Errorf("worklode_review_landings_total{merge,waiting} = %v, want 9", got)
+	}
+	e.open(1, gateSHA("b"))
+	e.pass("a push", "b pending")
+	e.decide(1, "approved")
+	e.pass("approved", "b success", "PUT merge")
+}
+
 // TestReviewLanding: an approved pull request is merged at the approved head alone,
 // tried again when GitHub refuses or does not answer, and taken back.
 func TestReviewLanding(t *testing.T) {
@@ -402,6 +424,9 @@ func TestReviewLanding(t *testing.T) {
 	}
 	ready(gateSHA("a"), "dirty")
 	e.pass("conflicts", "a success")
+	if got := e.review(1).Pulls[0].Landing; got != "It has merge conflicts" {
+		t.Errorf("landing = %q, want the conflicts", got)
+	}
 	e.prs[1].mergeable = "clean"
 	e.pass("not looked at again at once")
 	e.now = e.now.Add(reviewGateEvery)
@@ -451,12 +476,8 @@ func TestReviewLanding(t *testing.T) {
 			t.Errorf("worklode_review_landings_total%v = %v, want %v", op, got, want)
 		}
 	}
-	events, err := e.s.st.ListEvents(t.Context(), store.EventFilter{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	n := map[string]int{}
-	for _, ev := range events {
+	for _, ev := range mergeEventsWithin(t, e.s, 10) {
 		n[ev.Type]++
 	}
 	if n["pr.merge_requested"] != 4 || n["pr.merge_result"] != 4 || n["pr.merge_cancelled"] != 2 {
