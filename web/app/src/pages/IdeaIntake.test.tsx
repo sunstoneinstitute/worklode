@@ -573,6 +573,7 @@ describe("Editorial Evaluation", () => {
     await release()
     expect(await screen.findByText("It no longer fits.")).toBeInTheDocument()
     await user.click(await screen.findByRole("button", { name: "I have read the changes" }))
+    expect(screen.getByText(/Any change to the pitch, the findings/)).toHaveFocus()
     expect(editor.getByRole("button", { name: "Approve this version" })).toBeEnabled()
   })
 

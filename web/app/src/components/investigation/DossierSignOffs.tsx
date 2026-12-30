@@ -1,3 +1,4 @@
+import { useRef } from "react"
 import { perform, useDecideDossier } from "@/api/intake"
 import { useIdeaSources, useLitmusTests, useMe, usePreResearch } from "@/api/queries"
 import { Button } from "@/components/ui/button"
@@ -64,6 +65,7 @@ export function DossierSignOffs({ candidate, onDecided }: { candidate: Candidate
     const newer = factsSince(candidate, since)
     return newer.length > 0 && newer.every((f) => f.actor === me.id)
   })
+  const about = useRef<HTMLParagraphElement>(null)
   const onScreen = useOnScreen(candidate)
   const wait = {
     yes: changed ? "Read the changes above first, then decide." : "",
@@ -72,7 +74,7 @@ export function DossierSignOffs({ candidate, onDecided }: { candidate: Candidate
   }[onScreen]
   return (
     <div className="flex flex-col gap-4">
-      <p>
+      <p ref={about} tabIndex={-1} className="outline-none">
         You are looking at <DossierVersion at={revisionAt(candidate, version)} id={version} />. Any change to the pitch, the findings, the sources or the project plan makes a
         new version, and approvals already given stop counting.
       </p>
@@ -83,7 +85,15 @@ export function DossierSignOffs({ candidate, onDecided }: { candidate: Candidate
           </p>
           <FactList facts={factsSince(candidate, seen)} />
           {onScreen === "yes" ? (
-            <Button type="button" variant="outline" className="px-4" onClick={markSeen}>
+            <Button
+              type="button"
+              variant="outline"
+              className="px-4"
+              onClick={() => {
+                markSeen()
+                about.current?.focus()
+              }}
+            >
               I have read the changes
             </Button>
           ) : null}

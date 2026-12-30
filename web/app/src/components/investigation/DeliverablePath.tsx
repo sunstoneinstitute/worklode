@@ -101,7 +101,15 @@ export function DeliverablePath({
       {seen.changed && current ? (
         <div role="alert" className="flex flex-col items-start gap-2.5 rounded-card border border-divider-line/40 bg-secondary p-4">
           <p className="font-medium">{version} came in while you had this open. Read it before you sign it off.</p>
-          <Button type="button" variant="outline" className="px-4" onClick={seen.markSeen}>
+          <Button
+            type="button"
+            variant="outline"
+            className="px-4"
+            onClick={() => {
+              seen.markSeen()
+              settle()
+            }}
+          >
             I have read {versionLabel(gate.version)}
           </Button>
         </div>
@@ -321,6 +329,7 @@ function ImpactQuestion({
   const me = useMe()
   const name = useNames()
   const decide = useDecideVersion()
+  const heading = useRef<HTMLHeadingElement>(null)
   const upstream = upstreamOf(question)
   const upstreamName = gates.find((g) => g.deliverable === upstream?.deliverable)?.name ?? "Something it is built on"
   const change = gate.changes?.find((c) => c.approval === question.id)
@@ -339,11 +348,21 @@ function ImpactQuestion({
   const waiting = list(approvers.map(name)) || "someone who approved it"
   return (
     <section aria-label={`Question about ${upstreamName}`} className="flex min-w-0 flex-col gap-3 rounded-card border border-divider-line/40 bg-secondary p-4">
-      <h4 className="font-medium">{title}</h4>
+      <h4 ref={heading} tabIndex={-1} className="font-medium outline-none">
+        {title}
+      </h4>
       {mayAnswer && seen.changed && loaded ? (
         <div role="alert" className="flex flex-col items-start gap-2.5">
           <p className="font-medium">{newer} came in while you had this open. Read what changed before you answer.</p>
-          <Button type="button" variant="outline" className="px-4" onClick={seen.markSeen}>
+          <Button
+            type="button"
+            variant="outline"
+            className="px-4"
+            onClick={() => {
+              seen.markSeen()
+              heading.current?.focus()
+            }}
+          >
             I have read what changed
           </Button>
         </div>

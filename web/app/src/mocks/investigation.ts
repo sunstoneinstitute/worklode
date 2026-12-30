@@ -287,7 +287,7 @@ export function projectStage(inv: Investigation): Schemas["ProjectStage"] {
     lead: leadOf(inv.project),
     stage,
     history: inv.history,
-    carryover: stage === "" || inv.closed ? [] : before.map((d) => d.id),
+    carryover: stage === "" || inv.closed ? [] : [...(inv.history.length > 1 ? openTasks(inv.project) : []), ...before].map((x) => x.id ?? ""),
     recommend_closure: stage === "distribution" && published && !inv.closed,
     deliverables,
     published,

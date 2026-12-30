@@ -225,6 +225,8 @@ describe("the stage", () => {
     const open_ = within(step.getByRole("list", { name: "Still open from an earlier stage:" }))
     expect(open_.getAllByRole("listitem").map((i) => i.textContent)).toEqual(["Reproducible analysis", "Methodology", "Scientific report"])
     expect(open_.getByRole("link", { name: "Methodology" })).toHaveAttribute("href", "#deliverable-PFAS-DEL-3")
+    // Its open tasks are named once, under what is not finished yet
+    expect(open_.queryByText(/^PFAS-\d+$/)).not.toBeInTheDocument()
   })
 
   it("says what blocks External Distribution", async () => {
@@ -412,6 +414,7 @@ describe("signing off a version", () => {
     expect(report.queryByRole("button", { name: "I have read version 2" })).not.toBeInTheDocument()
     await release()
     await user.click(await report.findByRole("button", { name: "I have read version 2" }))
+    await waitFor(() => expect(report.getByRole("heading", { level: 3 })).toHaveFocus())
     expect(report.getByRole("link", { name: /Open it/ })).toHaveAttribute("href", "https://docs.example.org/pfas-report-2")
     expect(report.getByRole("button", { name: "Approve version 2" })).toBeEnabled()
     expect(within(report.getByRole("form", { name: /Domain Expert/ })).getByRole("textbox")).toHaveValue("Read all of it.")
@@ -550,6 +553,7 @@ describe("a change to what a deliverable is built on", () => {
     expect(await question.findByRole("alert")).toHaveTextContent("Version 3 of the reproducible analysis came in while you had this open. Read what changed before you answer.")
     expect(question.getByRole("button", { name: "Yes, it still holds" })).toBeDisabled()
     await user.click(question.getByRole("button", { name: "I have read what changed" }))
+    expect(question.getByRole("heading", { level: 4 })).toHaveFocus()
     expect(question.getByRole("link", { name: /Open the change/ })).toHaveAttribute("href", expect.stringContaining(HASH))
     const sent = sentTo("POST", /\/approvals\/\d+\/decide$/)
     await user.click(question.getByRole("button", { name: "Yes, it still holds" }))

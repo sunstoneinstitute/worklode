@@ -201,7 +201,9 @@ function Unfinished({ items }: { items: string[] }) {
 /** Deliverables and tasks that an earlier stage left unfinished */
 function CarriedOver({ stage }: { stage: ProjectStage }) {
   const id = useId()
-  const carried = stage.carryover ?? []
+  // An open task is named above already, with its title
+  const named = (ref: string) => stage.unfinished?.some((u) => u.split(/[\s:]/).includes(ref))
+  const carried = (stage.carryover ?? []).filter((ref) => !named(ref))
   if (!carried.length) return null
   return (
     <div className="flex flex-col gap-1.5">
