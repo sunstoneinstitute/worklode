@@ -45,6 +45,7 @@ func TestRunsCode(t *testing.T) {
 		{"a module by a name put together", file("a/x.ts", "+  await import(name)"), loads},
 		{"a module from elsewhere", file("a/x.ts", "+  await import(\"https://example.com/x.js\")"), loads},
 		{"a script on a page", file("a/x.templ", "+	<script src={ u }></script>"), loads},
+		{"a script on a page, after what looks like a comment", file("a/x.templ", "+	// <script src=\"https://example.com/x.js\">"), loads},
 		{"after a comment", file("a/x.go", "+	/**/ exec.Command(p)"), starts},
 
 		{"a page of its own, loaded late", file("a/x.tsx", "+const Page = lazy(() => import('./Page'))"), ""},

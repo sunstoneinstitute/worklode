@@ -104,11 +104,16 @@ func isPython(name string) bool {
 var (
 	// reLeading is a comment that ends on its line, with code perhaps after it.
 	reLeading = regexp.MustCompile(`^\s*(/\*.*?\*/|<!--.*?-->)`)
+	// reTextEnds are the signs that a line may stand in a text, and that code
+	// or a tag begins in it.
+	reTextEnds = regexp.MustCompile("[{<`]|\"\"\"|'''")
+	// Some languages go on with code after these.
 	reNewline = regexp.MustCompile("[\r\u2028\u2029]")
 )
 
-// isComment is whether a line is certainly nothing but a comment. A line in the
-// middle of a longer comment does not show that, so it counts as code.
+// isComment is whether a line is nothing but a comment, as far as the line alone
+// can show it. One in the middle of a longer comment does not, and neither does
+// one that may stand in a text and end it; those count as code.
 func isComment(name, l string) bool {
 	slashes, hash, dashes, tags := false, false, false, false
 	switch strings.ToLower(path.Ext(name)) {
@@ -127,8 +132,8 @@ func isComment(name, l string) bool {
 	case ".sql", ".lua":
 		dashes = true
 	}
-	if reNewline.MatchString(strings.TrimRight(l, "\r")) {
-		return false // some languages go on with code there
+	if reNewline.MatchString(strings.TrimRight(l, "\r")) || reTextEnds.MatchString(strings.ReplaceAll(l, "<!--", "")) {
+		return false
 	}
 	for {
 		m := reLeading.FindString(l)
