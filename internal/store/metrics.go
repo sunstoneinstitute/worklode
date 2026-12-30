@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 
 	"github.com/sunstoneinstitute/worklode/internal/mdblocks"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // Option configures Open.
@@ -70,10 +71,12 @@ type storeMetrics struct {
 	bodyLocksHeld          *prometheus.GaugeVec
 	bodyLockEvents         *prometheus.CounterVec
 	bodySaveConflicts      *prometheus.CounterVec
+	runs                   *runMetrics
 }
 
 func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 	m := &storeMetrics{
+		runs: newRunMetrics(reg),
 		claims: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_claims_total",
 			Help: "Claim attempts by op and outcome. claim-next's internal claim attempts also count under op=claim.",
@@ -803,4 +806,91 @@ func (s *Store) BodySaveConflict(kind, reason string) {
 		return
 	}
 	s.metrics.bodySaveConflicts.WithLabelValues(kind, reason).Inc()
+}
+
+// runMetrics counts what happens in unattended runs (WL-SPEC-86).
+type runMetrics struct {
+	ops           *prometheus.CounterVec
+	attemptsEnded *prometheus.CounterVec
+	agentsEnded   *prometheus.CounterVec
+	spentMicros   prometheus.Counter
+	overspends    prometheus.Counter
+}
+
+func newRunMetrics(reg prometheus.Registerer) *runMetrics {
+	m := &runMetrics{
+		ops: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_run_operations_total",
+			Help: "Unattended-run writes by op (start|takeover|beat|next|agent|report|attempt|end|sweep) and outcome (ok|none|refused|error). none is an answer that started nothing.",
+		}, []string{"op", "outcome"}),
+		attemptsEnded: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_run_attempts_ended_total",
+			Help: "Tasks an unattended run has finished with, by result: landed, or the reason it was parked.",
+		}, []string{"result"}),
+		agentsEnded: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_run_agents_ended_total",
+			Help: "Agent launches ended, by purpose (build|resume|repair|rebase) and outcome (done|blocked|crashed|hung|budget|killed).",
+		}, []string{"purpose", "outcome"}),
+		spentMicros: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "worklode_run_spent_micros_total",
+			Help: "Money settled on unattended runs, in millionths of a USD.",
+		}),
+		overspends: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "worklode_run_overspends_total",
+			Help: "Agent launches that reported more than their reservation. Anything above zero means the runner's meter is wrong.",
+		}),
+	}
+	reg.MustRegister(m.ops, m.attemptsEnded, m.agentsEnded, m.spentMicros, m.overspends)
+	return m
+}
+
+// runOutcome separates a refusal by the rules of a run from a failure.
+func runOutcome(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	for _, refusal := range []error{ErrRunExists, ErrNotRunner, ErrRunConflict, ErrOverReservation,
+		ErrLeased, ErrForbidden, ErrInvalidInput, ErrNotFound} {
+		if errors.Is(err, refusal) {
+			return "refused"
+		}
+	}
+	return "error"
+}
+
+func (m *storeMetrics) runOp(op string, err error) {
+	if m != nil {
+		m.runs.ops.WithLabelValues(op, runOutcome(err)).Inc()
+	}
+}
+
+// runStart counts an ask for a paid agent: outcome says whether one started
+// when err is nil.
+func (m *storeMetrics) runStart(op, outcome string, err error) {
+	if m == nil {
+		return
+	}
+	if err != nil {
+		outcome = runOutcome(err)
+	}
+	m.runs.ops.WithLabelValues(op, outcome).Inc()
+}
+
+func (m *storeMetrics) runAttemptEnded(result string) {
+	if m != nil {
+		m.runs.attemptsEnded.WithLabelValues(result).Inc()
+	}
+}
+
+func (m *storeMetrics) runAgentEnded(purpose model.AgentPurpose, outcome model.AgentOutcome, spent int64) {
+	if m != nil {
+		m.runs.agentsEnded.WithLabelValues(string(purpose), string(outcome)).Inc()
+		m.runs.spentMicros.Add(float64(spent))
+	}
+}
+
+func (m *storeMetrics) runOverspend() {
+	if m != nil {
+		m.runs.overspends.Inc()
+	}
 }
