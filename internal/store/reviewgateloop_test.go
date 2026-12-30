@@ -1,0 +1,466 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+const gateMain = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+
+// gateTx runs f in a transaction with an event to name.
+func gateTx(t *testing.T, s *Store, f func(tx *sql.Tx, eventID int64) error) error {
+	t.Helper()
+	_, _, err := s.RecordEvent(t.Context(), "system", nextExt(t), "review.test", nil, f)
+	return err
+}
+
+// gateReviews does the work the reviews of gated changes need and names it.
+func gateReviews(t *testing.T, s *Store) string {
+	t.Helper()
+	work, err := s.GateReviewWork(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var did []string
+	for _, w := range work {
+		if err := gateTx(t, s, func(tx *sql.Tx, eventID int64) error {
+			switch {
+			case w.Open != nil:
+				did = append(did, "open")
+				return OpenGateReview(tx, taskTestNow, w.Open, eventID)
+			case w.Refresh != nil:
+				did = append(did, "refresh")
+				return RefreshGateReview(tx, w.Refresh.Review.ID)
+			case w.Adopt != nil:
+				did = append(did, "adopt")
+				return AdoptGateReview(tx, taskTestNow, w.Adopt.ID, eventID)
+			}
+			did = append(did, "close")
+			return CloseReview(tx, taskTestNow, w.Close.ID, "finished", eventID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return strings.Join(did, " ")
+}
+
+func openReviews(t *testing.T, s *Store) []model.Review {
+	t.Helper()
+	list, err := s.ListReviews(t.Context(), model.ReviewListParams{Open: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func wantWork(t *testing.T, s *Store, when, want string) {
+	t.Helper()
+	if got := gateReviews(t, s); got != want {
+		t.Errorf("%s: did %q, want %q", when, got, want)
+	}
+	if got := gateReviews(t, s); got != "" {
+		t.Errorf("%s: did %q again", when, got)
+	}
+}
+
+// TestGateReviewWork: each open change has one open review at its newest commit
+// from the first delivery to the merge (WL-REQ-1777).
+func TestGateReviewWork(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	h := prHead(gateRepo, 1, headA)
+	putPR(t, s, "", h, func(pr *PullRequest) { pr.HeadSHA = "" })
+	wantWork(t, s, "a pull request with no known head", "")
+	putPR(t, s, "", h)
+	wantWork(t, s, "a pull request with no task", "open")
+	r := openReviews(t, s)[0]
+	if r.PRRepo != h.Repo || r.PRNumber != h.Number || r.OpenedBy != GateActorID || r.BaseRef != headA || len(r.Reviewers) != 0 {
+		t.Fatalf("review = %+v", r)
+	}
+	if err := gateTx(t, s, func(tx *sql.Tx, id int64) error {
+		return OpenGateReview(tx, taskTestNow, &GateChange{PR: h, Open: []GatePull{{ReviewPull: model.ReviewPull{ReviewHead: h}}}}, id)
+	}); !errors.Is(err, ErrReviewOpen) {
+		t.Errorf("a second review of it: err = %v, want ErrReviewOpen", err)
+	}
+
+	// A push moves it, and a verdict on the old commit no longer shows.
+	if _, err := castRound(t, s, r.ID, verdict("changes_requested", h), theBot()); err != nil {
+		t.Fatal(err)
+	}
+	h.HeadSHA = headB
+	putPR(t, s, "", h)
+	wantWork(t, s, "a push", "refresh")
+	if r = openReviews(t, s)[0]; r.BaseRef != headB || r.State != "open" {
+		t.Errorf("after the push: at %s, %s", r.BaseRef, r.State)
+	}
+
+	// The pull request turns out to belong to a task: its review goes along.
+	task := gateTask(t, s)
+	putPR(t, s, task, h)
+	wantWork(t, s, "it got a task", "adopt")
+	if list := openReviews(t, s); len(list) != 1 || list[0].ID != r.ID || list[0].Task != task || list[0].PRRepo != "" {
+		t.Errorf("after it got a task: %+v", list)
+	}
+
+	// The author opens the review of the task, which takes this one over.
+	got, err := openChangeReview(t, s, model.OpenReviewInput{Task: task, BaseRef: headB, Reason: "why"}, "x")
+	if err != nil || got.ID != r.ID || got.OpenedBy != "x" || len(got.Reviewers) == 0 || got.Reason != "why" {
+		t.Errorf("the author opens it: %+v, %v", got, err)
+	}
+	if _, err := openChangeReview(t, s, model.OpenReviewInput{Task: task, BaseRef: headB}, "x"); !errors.Is(err, ErrReviewOpen) {
+		t.Errorf("the author opens it twice: err = %v, want ErrReviewOpen", err)
+	}
+
+	putPR(t, s, task, h, func(pr *PullRequest) { pr.State = "merged" })
+	if _, err := s.db.Exec(`UPDATE tasks SET state = 'merged' WHERE id = $1`, task); err != nil {
+		t.Fatal(err)
+	}
+	wantWork(t, s, "merged", "close")
+	if list := openReviews(t, s); len(list) != 0 {
+		t.Errorf("open after the merge: %+v", list)
+	}
+}
+
+// TestGateReviewLeftBehind: a review of a pull request whose task has a review of its
+// own closes, but not while a change request in it is open.
+func TestGateReviewLeftBehind(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	id, task, h := gateReview(t, s)
+	other := prHead(gateRepo2, 5, headC)
+	putPR(t, s, "", other)
+	wantWork(t, s, "another pull request", "open")
+	i := slices.IndexFunc(openReviews(t, s), func(r model.Review) bool { return r.PRRepo == gateRepo2 })
+	side := openReviews(t, s)[i].ID
+	in := verdict("changes_requested", other)
+	in.Threads = []model.OpenThreadInput{{Anchor: changeAnchor("p.go", 1), Intent: "change_request", Body: "no"}}
+	in.Threads[0].Anchor.Repo = gateRepo2
+	r, err := castRound(t, s, side, in, theBot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	putPR(t, s, task, other)
+	wantWork(t, s, "it joined the task", "refresh") // the task's review is held now
+	if _, err := castRound(t, s, id, verdict("approved", h, other), theBot()); err != nil {
+		t.Fatal(err)
+	}
+	if got := gateState(t, s, id); got != "rejected" {
+		t.Errorf("with a change request open in the other review: %s, want rejected", got)
+	}
+	if _, err := s.db.Exec(`UPDATE review_threads SET status = 'resolved' WHERE id = $1`, r.Threads[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := gateReviews(t, s); !strings.HasPrefix(got, "adopt") {
+		t.Errorf("after it was resolved: did %q, want it adopted", got)
+	}
+	if list := openReviews(t, s); len(list) != 1 || list[0].ID != id || gateState(t, s, id) != "approved" {
+		t.Errorf("reviews left = %+v", list)
+	}
+}
+
+// TestOpenReviewsStayListed: a change review stays in the open list whatever was
+// decided, until it closes (WL-REQ-1324).
+func TestOpenReviewsStayListed(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	id, task, h := gateReview(t, s)
+	listed := func(when, state string) {
+		t.Helper()
+		if list := openReviews(t, s); len(list) != 1 || list[0].ID != id || list[0].State != state {
+			t.Errorf("%s: listed %+v, want review %d %s", when, list, id, state)
+		}
+	}
+	listed("new", "open")
+	if _, err := castRound(t, s, id, verdict("changes_requested", h), theBot()); err != nil {
+		t.Fatal(err)
+	}
+	listed("rejected", "changes_requested")
+	if _, err := castRound(t, s, id, verdict("approved", h), person("a")); err != nil {
+		t.Fatal(err)
+	}
+	listed("approved", "approved")
+	putPR(t, s, task, h, func(pr *PullRequest) { pr.State = "closed" })
+	if _, err := s.db.Exec(`UPDATE tasks SET state = 'merged' WHERE id = $1`, task); err != nil {
+		t.Fatal(err)
+	}
+	gateReviews(t, s)
+	if list := openReviews(t, s); len(list) != 0 {
+		t.Errorf("listed after it closed: %+v", list)
+	}
+}
+
+// dueStatuses shows the due statuses as "repo@sha state: description", posted.
+func dueStatuses(t *testing.T, s *Store) []string {
+	t.Helper()
+	due, _, err := s.DueGateStatuses(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, g := range due {
+		out = append(out, fmt.Sprintf("%s@%.1s %s: %s", g.Repo, g.SHA, g.State, g.Description))
+		if err := s.RecordGateStatus(t.Context(), g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+func wantDue(t *testing.T, s *Store, when string, want ...string) {
+	t.Helper()
+	if got := dueStatuses(t, s); !slices.Equal(got, want) {
+		t.Errorf("%s: due\n  %q, want\n  %q", when, got, want)
+	}
+	if got := dueStatuses(t, s); len(got) != 0 {
+		t.Errorf("%s: due again %q", when, got)
+	}
+}
+
+// TestDueGateStatuses: every head of an open pull request has one status, the worst
+// of what the pull requests at it say, until the gate lets go of it.
+func TestDueGateStatuses(t *testing.T) {
+	s := reviewGateFixture(t, "off")
+	h := prHead(gateRepo, 1, headA)
+	putPR(t, s, "", h)
+	wantDue(t, s, "gate off")
+	setGate(t, s, "enforce")
+	gateReviews(t, s)
+	id := openReviews(t, s)[0].ID
+	wantDue(t, s, "gate on", "o/a@a pending: Waits for a review by bot")
+	if _, err := castRound(t, s, id, verdict("approved", h), theBot()); err != nil {
+		t.Fatal(err)
+	}
+	due, counts, err := s.DueGateStatuses(t.Context())
+	if err != nil || len(due) != 1 || due[0].Shown != "pending" || !slices.Equal(due[0].Stands, []model.ReviewHead{h}) || counts["approved"] != 1 {
+		t.Fatalf("approved: due = %+v, counts = %v, %v", due, counts, err)
+	}
+	wantDue(t, s, "approved", "o/a@a success: Approved by bot")
+
+	// Another pull request at the same commit takes the success away.
+	twin := prHead(gateRepo, 2, headA)
+	twin.BaseRef = "release"
+	putPR(t, s, "", twin)
+	wantDue(t, s, "a second pull request at the commit", "o/a@a pending: Waits for a review by bot")
+	putPR(t, s, "", twin, func(pr *PullRequest) { pr.State = "closed" })
+	wantDue(t, s, "it closed", "o/a@a success: Approved by bot")
+
+	// What GitHub shows is unknown while a post is on its way.
+	if err := s.ForgetGateStatus(t.Context(), GateStatus{Repo: gateRepo, SHA: headA}); err != nil {
+		t.Fatal(err)
+	}
+	wantDue(t, s, "a lost answer", "o/a@a success: Approved by bot")
+
+	setGate(t, s, "advisory")
+	wantDue(t, s, "advisory", "o/a@a success: Advisory: Approved by bot")
+	h.HeadSHA = headB
+	putPR(t, s, "", h)
+	wantDue(t, s, "advisory after a push", "o/a@b success: Advisory: Changed since its last review")
+	setGate(t, s, "enforce")
+	wantDue(t, s, "enforced again", "o/a@b pending: Changed since its last review")
+
+	// Turned off, it lets go of what is held, also when nobody knows what GitHub shows,
+	// and of a pull request that opens again later.
+	putPR(t, s, "", prHead(gateRepo, 3, headC))
+	wantDue(t, s, "one more", "o/a@c pending: Waits for a review by bot")
+	if err := s.ForgetGateStatus(t.Context(), GateStatus{Repo: gateRepo, SHA: headB}); err != nil {
+		t.Fatal(err)
+	}
+	putPR(t, s, "", prHead(gateRepo, 3, headC), func(pr *PullRequest) { pr.State = "closed" })
+	setGate(t, s, "off")
+	wantDue(t, s, "gate off again", "o/a@b success: Review not required")
+	putPR(t, s, "", prHead(gateRepo, 3, headC))
+	wantDue(t, s, "reopened with the gate off", "o/a@c success: Review not required")
+}
+
+func queueEntryAt(t *testing.T, s *Store, head, base string, pr int64) {
+	t.Helper()
+	if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+		return RecordMergeGroup(tx, MergeGroup{Repo: gateRepo, HeadSHA: head, BaseSHA: base, PRNumber: pr}, taskTestNow, false)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDueQueueStatuses: a merge queue entry is as good as the worst pull request it
+// would merge, and rests on GitHub where nothing stored says what it starts from.
+func TestDueQueueStatuses(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := AppendMainCommit(tx, gateRepo, gateMain, taskTestNow)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	one, two := prHead(gateRepo, 1, headA), prHead(gateRepo, 2, headB)
+	putPR(t, s, "", one)
+	putPR(t, s, "", two)
+	gateReviews(t, s)
+	for _, r := range openReviews(t, s) {
+		if r.PRNumber == 2 {
+			if _, err := castRound(t, s, r.ID, verdict("approved", two), theBot()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	first, second, lone, stray := strings.Repeat("1", 40), strings.Repeat("2", 40), strings.Repeat("3", 40), strings.Repeat("4", 40)
+	queueEntryAt(t, s, first, gateMain, 1)
+	queueEntryAt(t, s, second, first, 2)
+	queueEntryAt(t, s, lone, strings.Repeat("9", 40), 2)
+	queueEntryAt(t, s, stray, gateMain, 77)
+	due, _, err := s.DueGateStatuses(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(sha string) GateStatus {
+		t.Helper()
+		i := slices.IndexFunc(due, func(g GateStatus) bool { return g.SHA == sha })
+		if i < 0 {
+			t.Fatalf("nothing due at %s", sha)
+		}
+		return due[i]
+	}
+	if g := at(first); g.State != "pending" || g.Description != "o/a#1: Waits for a review by bot" {
+		t.Errorf("the entry of an unreviewed pull request = %+v", g)
+	}
+	if g := at(second); g.State != "pending" || !strings.HasPrefix(g.Description, "Behind a pull request that may not merge. o/a#1") {
+		t.Errorf("the entry behind it = %+v", g)
+	}
+	if g := at(lone); g.State != "success" || g.On != strings.Repeat("9", 40) || !slices.Equal(g.Stands, []model.ReviewHead{two}) {
+		t.Errorf("an entry on an unknown commit = %+v, want it to rest on GitHub", g)
+	}
+	if g := at(stray); g.State != "failure" {
+		t.Errorf("the entry of an unknown pull request = %+v", g)
+	}
+
+	// The commit an entry was built from decides, not the head of today.
+	two.HeadSHA = headC
+	putPR(t, s, "", two)
+	if due, _, err = s.DueGateStatuses(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if g := at(lone); g.State != "failure" || !strings.Contains(g.Description, "other commits") {
+		t.Errorf("an entry of an older head = %+v", g)
+	}
+}
+
+// TestGateLandings: an approved pull request is landed once its statuses are out,
+// tried again when that is due, and taken back when the approval goes.
+func TestGateLandings(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	now := taskTestNow
+	s.SetNowFunc(func() time.Time { return now })
+	id, task, h := gateReview(t, s)
+	want := func(when string, land, undo int) (l GateLanding) {
+		t.Helper()
+		gotLand, gotUndo, err := s.DueGateLandings(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(gotLand) != land || len(gotUndo) != undo {
+			t.Errorf("%s: land %+v, undo %+v, want %d and %d", when, gotLand, gotUndo, land, undo)
+		}
+		if len(gotLand) > 0 {
+			return gotLand[0]
+		}
+		if len(gotUndo) > 0 {
+			return gotUndo[0]
+		}
+		return GateLanding{}
+	}
+	request := func(l GateLanding, op string) error {
+		return s.Tx(t.Context(), func(tx *sql.Tx) error { return RequestLanding(tx, now, l, op) })
+	}
+	want("no verdict", 0, 0)
+	if _, err := castRound(t, s, id, verdict("approved", h), theBot()); err != nil {
+		t.Fatal(err)
+	}
+	want("no status posted", 0, 0)
+	dueStatuses(t, s)
+	want("no deploy order status posted", 0, 0)
+	held := MergeStatus{Repo: gateRepo, SHA: headA, WaitsFor: "HD-9"}
+	if err := s.RecordMergeStatus(t.Context(), held); err != nil {
+		t.Fatal(err)
+	}
+	want("held by the deploy order", 0, 0)
+	held.WaitsFor = ""
+	if err := s.RecordMergeStatus(t.Context(), held); err != nil {
+		t.Fatal(err)
+	}
+	l := want("ready", 1, 0)
+	if l.Task != task || l.HeadSHA != headA || l.BaseRef != "main" || l.Failures != 0 {
+		t.Errorf("landing = %+v", l)
+	}
+	if err := request(l, "auto_merge"); err != nil {
+		t.Fatal(err)
+	}
+	want("asked for", 0, 0)
+	now = now.Add(landingUnknownFor)
+	if l = want("the answer was lost", 1, 0); l.Op != "auto_merge" || l.Failures != 1 {
+		t.Errorf("landing after a lost answer = %+v", l)
+	}
+	next := now.Add(time.Minute)
+	if err := s.SettleLanding(t.Context(), l, "auto_merge", "refused", "no", &next); err != nil {
+		t.Fatal(err)
+	}
+	want("refused", 0, 0)
+	now = next
+	l = want("time for another try", 1, 0)
+	if err := s.SettleLanding(t.Context(), l, "auto_merge", "ok", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	want("landed as far as Worklode can", 0, 0)
+
+	// A rejection takes it back, and an approval lands it again.
+	if _, err := castRound(t, s, id, verdict("changes_requested", h), person("a")); err != nil {
+		t.Fatal(err)
+	}
+	u := want("rejected", 0, 1)
+	if err := request(l, "merge"); !errors.Is(err, ErrNotApproved) {
+		t.Errorf("a landing after the rejection: err = %v, want ErrNotApproved", err)
+	}
+	if err := s.SettleLanding(t.Context(), u, u.Op, "cancelled", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	want("taken back", 0, 0)
+	if ok, err := s.StillApproved(t.Context(), []model.ReviewHead{h}); ok || err != nil {
+		t.Errorf("still approved after the rejection: %v, %v", ok, err)
+	}
+	if _, err := castRound(t, s, id, verdict("approved", h), person("a")); err != nil {
+		t.Fatal(err)
+	}
+	dueStatuses(t, s)
+	l = want("approved again", 1, 0)
+	if ok, err := s.StillApproved(t.Context(), []model.ReviewHead{h}); !ok || err != nil {
+		t.Errorf("still approved = %v, %v", ok, err)
+	}
+
+	// Everything a landing names must still hold at the last look.
+	for name, move := range map[string]func(*PullRequest){
+		"a push":             func(pr *PullRequest) { pr.HeadSHA = headB },
+		"another base":       func(pr *PullRequest) { pr.BaseRef = "release" },
+		"a draft":            func(pr *PullRequest) { pr.Draft = true },
+		"closed by somebody": func(pr *PullRequest) { pr.State = "closed" },
+	} {
+		putPR(t, s, task, h, move)
+		if err := request(l, "merge"); !errors.Is(err, ErrNotApproved) {
+			t.Errorf("%s: err = %v, want ErrNotApproved", name, err)
+		}
+		want(name, 0, 0)
+		putPR(t, s, task, h)
+	}
+	setGate(t, s, "advisory")
+	want("advisory", 0, 0)
+	if err := request(l, "merge"); !errors.Is(err, ErrNotApproved) {
+		t.Errorf("advisory: err = %v, want ErrNotApproved", err)
+	}
+	setGate(t, s, "enforce")
+	want("enforced again", 1, 0)
+	if _, err := s.db.Exec(`UPDATE tasks SET state = 'abandoned' WHERE id = $1`, task); err != nil {
+		t.Fatal(err)
+	}
+	want("the task was abandoned", 0, 0)
+}
