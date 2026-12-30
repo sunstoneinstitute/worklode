@@ -48,9 +48,6 @@ export const queryKeys = {
     list: ["projects"] as const,
     detail: (id: string) => ["projects", "detail", id] as const,
     crew: (id: string) => ["projects", "crew", id] as const,
-    // Under the roster's key, so whatever refetches the roster refetches these
-    contributors: (id: string) => ["projects", "crew", id, "contributors"] as const,
-    crewHistory: (id: string) => ["projects", "crew", id, "history"] as const,
     summary: (id: string) => ["projects", "summary", id] as const,
   },
   tasks: {
@@ -169,39 +166,6 @@ export function useLeadHandoff(id: string) {
     queryKey: projectCrewKey(id),
     queryFn: () => fetchProjectCrew(id),
     select: (data) => data.lead_handoff,
-  })
-}
-
-/** People invited to a project who have not joined its Crew yet (WL-REQ-1605) */
-export function useCrewInvitations(id: string) {
-  return useQuery({
-    queryKey: projectCrewKey(id),
-    queryFn: () => fetchProjectCrew(id),
-    select: (data) => (data.invitations ?? []).filter((i) => !i.linked_actor),
-  })
-}
-
-/** Everyone ever given a task in a project, most tasks first (WL-REQ-764) */
-export function useContributors(id: string) {
-  return useQuery({
-    queryKey: queryKeys.projects.contributors(id),
-    queryFn: async () => {
-      const { data, error, response } = await api.GET("/api/v1/projects/{id}/contributors", { params: { path: { id } } })
-      if (error) throw failure(error, response)
-      return data.contributors ?? []
-    },
-  })
-}
-
-/** Every change to a project's Crew told in a sentence, newest first (WL-REQ-1605) */
-export function useCrewHistory(id: string) {
-  return useQuery({
-    queryKey: queryKeys.projects.crewHistory(id),
-    queryFn: async () => {
-      const { data, error, response } = await api.GET("/api/v1/projects/{id}/crew-history", { params: { path: { id } } })
-      if (error) throw failure(error, response)
-      return data.history ?? []
-    },
   })
 }
 

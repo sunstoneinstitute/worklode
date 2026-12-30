@@ -7,15 +7,6 @@ import type { Ok } from "./typed"
 // Visible loading states in development; instant in tests
 const LATENCY_MS = import.meta.env.MODE === "test" ? 0 : 150
 
-/** Moves the lead once the new lead and the old one, or both who stand in for them, have agreed (WL-REQ-1605) */
-function settleHandoff(projectId: string, handoff: LeadHandoff): LeadHandoff {
-  const outgoing = handoff.outgoing_accepted_at || (handoff.editor_authorized_by && handoff.science_lead_authorized_by)
-  if (!handoff.incoming_accepted_at || !outgoing) return handoff
-  for (const member of db.participants[projectId] ?? []) member.lead = member.actor === handoff.to
-  delete db.leadHandoffs[projectId]
-  return { ...handoff, state: "completed" }
-}
-
 export const handlers = [
   http.get("/api/v1/whoami", async () => {
     await delay(LATENCY_MS)
@@ -61,34 +52,6 @@ export const handlers = [
     const body: Ok<"/api/v1/projects/{id}/participants", "get"> = {
       participants: members,
       lead_handoff: db.leadHandoffs[String(params.id)],
-      invitations: db.invitations[String(params.id)],
-    }
-    return HttpResponse.json(body)
-  }),
-
-  http.get("/api/v1/projects/:id/contributors", async ({ params }) => {
-    await delay(LATENCY_MS)
-    const tasks = db.tasks.filter((t) => t.project === params.id && t.assignee)
-    const body: Ok<"/api/v1/projects/{id}/contributors", "get"> = {
-      contributors: [...new Set(tasks.map((t) => t.assignee ?? ""))].map((actor) => ({
-        actor,
-        display_name: db.crew.find((c) => c.actor === actor)?.display_name ?? "",
-        tasks: tasks.filter((t) => t.assignee === actor).length,
-      })),
-    }
-    return HttpResponse.json(body)
-  }),
-
-  http.get("/api/v1/projects/:id/crew-history", async ({ params }) => {
-    await delay(LATENCY_MS)
-    const members = db.participants[String(params.id)] ?? []
-    const body: Ok<"/api/v1/projects/{id}/crew-history", "get"> = {
-      history: members.map((m, i) => ({
-        event: members.length - i,
-        at: "2026-10-20T09:00:00Z",
-        text: `Stig Bakken added ${m.display_name} (${m.roles?.join(", ")})${m.lead ? " as the lead" : ""}`,
-        by: "stig",
-      })),
     }
     return HttpResponse.json(body)
   }),
@@ -121,17 +84,9 @@ export const handlers = [
     await delay(LATENCY_MS)
     const id = String(params.id)
     const lead = db.participants[id]?.find((m) => m.lead)
-    if (!lead) {
-      return HttpResponse.json(
-        { error: "this project has no lead to hand off; add someone to the Crew as lead instead" },
-        { status: 422 },
-      )
-    }
+    if (!lead) return HttpResponse.json({ error: "project has no lead to hand off: invalid input" }, { status: 422 })
     if (db.leadHandoffs[id]) {
-      return HttpResponse.json(
-        { error: "a handoff of the lead is already under way; finish or cancel it first" },
-        { status: 422 },
-      )
+      return HttpResponse.json({ error: `project ${id} already has a pending lead handoff: invalid input` }, { status: 422 })
     }
     const input = (await request.json()) as components["schemas"]["RequestLeadHandoffInput"]
     const handoff: LeadHandoff = {
@@ -150,41 +105,9 @@ export const handlers = [
   http.delete("/api/v1/projects/:id/lead-handoff", async ({ params }) => {
     await delay(LATENCY_MS)
     const id = String(params.id)
-    if (!db.leadHandoffs[id]) return HttpResponse.json({ error: "not found" }, { status: 404 })
+    if (!db.leadHandoffs[id]) return HttpResponse.json({ error: "no pending lead handoff: not found" }, { status: 404 })
     delete db.leadHandoffs[id]
     return new HttpResponse(null, { status: 204 })
-  }),
-
-  http.post("/api/v1/projects/:id/lead-handoff/accept", async ({ params }) => {
-    await delay(LATENCY_MS)
-    const handoff = db.leadHandoffs[String(params.id)]
-    if (!handoff) return HttpResponse.json({ error: "not found" }, { status: 404 })
-    const now = new Date().toISOString()
-    if (db.me.id === handoff.from && !handoff.outgoing_accepted_at) handoff.outgoing_accepted_at = now
-    else if (db.me.id === handoff.to && !handoff.incoming_accepted_at) handoff.incoming_accepted_at = now
-    else {
-      return HttpResponse.json(
-        { error: `only ${handoff.from}, who leads now, and ${handoff.to}, who would lead next, can accept this handoff` },
-        { status: 422 },
-      )
-    }
-    return HttpResponse.json(settleHandoff(String(params.id), handoff))
-  }),
-
-  http.post("/api/v1/projects/:id/lead-handoff/authorize", async ({ params }) => {
-    await delay(LATENCY_MS)
-    const handoff = db.leadHandoffs[String(params.id)]
-    if (!handoff) return HttpResponse.json({ error: "not found" }, { status: 404 })
-    const roles = db.participants[String(params.id)]?.find((m) => m.actor === db.me.id)?.roles ?? []
-    if (roles.includes("editor") && !handoff.editor_authorized_by) handoff.editor_authorized_by = db.me.id
-    else if (roles.includes("science-lead") && !handoff.science_lead_authorized_by) handoff.science_lead_authorized_by = db.me.id
-    else {
-      return HttpResponse.json(
-        { error: "only an editor and a science lead on this project's Crew can stand in for the current lead" },
-        { status: 422 },
-      )
-    }
-    return HttpResponse.json(settleHandoff(String(params.id), handoff))
   }),
 
   http.delete("/api/v1/projects/:id/participants/:actor", async ({ params }) => {
@@ -194,7 +117,7 @@ export const handlers = [
     if (!members || i < 0) return HttpResponse.json({ error: "not found" }, { status: 404 })
     if (members[i].lead) {
       return HttpResponse.json(
-        { error: `${params.actor} leads this project; hand the lead off first, then remove them` },
+        { error: "project lead cannot be removed; hand the lead off first (lode project crew transfer): invalid input" },
         { status: 422 },
       )
     }

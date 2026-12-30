@@ -44,7 +44,7 @@ export function useRemoveCrewMember(projectId: string) {
 
 /**
  * Requests a handoff of the project's lead (WL-REQ-1605), then refetches the
- * roster. The lead moves once both leads have accepted: useHandoffStep.
+ * roster. Accepting and authorizing have no API route: they are web-session acts.
  */
 export function useRequestLeadHandoff(projectId: string) {
   const queryClient = useQueryClient()
@@ -58,29 +58,6 @@ export function useRequestLeadHandoff(projectId: string) {
       return data
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: projectCrewKey(projectId) }),
-  })
-}
-
-/**
- * One person's consent to the pending lead handoff: "accept" by the lead who
- * leaves or the one who comes, "authorize" by an editor or a science lead
- * standing in for a lead who cannot. The server takes these from a signed-in
- * browser only. The last one moves the lead, so everything about projects is
- * refetched.
- */
-export function useHandoffStep(projectId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (step: "accept" | "authorize") => {
-      const init = { params: { path: { id: projectId } } }
-      const { data, error, response } =
-        step === "accept"
-          ? await api.POST("/api/v1/projects/{id}/lead-handoff/accept", init)
-          : await api.POST("/api/v1/projects/{id}/lead-handoff/authorize", init)
-      if (error) throw failure(error, response)
-      return data
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.projects.all }),
   })
 }
 

@@ -1,21 +1,7 @@
 import { type FormEvent, useState } from "react"
 import { useParams } from "@tanstack/react-router"
-import {
-  useAddCrewMember,
-  useCancelLeadHandoff,
-  useHandoffStep,
-  useRemoveCrewMember,
-  useRequestLeadHandoff,
-} from "@/api/mutations"
-import {
-  useContributors,
-  useCrew,
-  useCrewHistory,
-  useCrewInvitations,
-  useLeadHandoff,
-  useMe,
-  useProjectCrew,
-} from "@/api/queries"
+import { useAddCrewMember, useCancelLeadHandoff, useRemoveCrewMember, useRequestLeadHandoff } from "@/api/mutations"
+import { useCrew, useLeadHandoff, useProjectCrew } from "@/api/queries"
 import { TrashIcon } from "@/components/icons"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -100,9 +86,6 @@ export function ProjectCrew() {
           toolbarActions={<AddCrewMember projectId={projectId} members={rows.map((r) => r.actor)} />}
         />
         {rows.length === 0 && <p className="p-5 text-sm text-text-primary">No Crew yet</p>}
-        <InvitedPeople projectId={projectId} />
-        <Contributors projectId={projectId} />
-        <CrewHistory projectId={projectId} />
       </>
     )
   }
@@ -171,14 +154,11 @@ function nameOf(rows: Row[], actor: string) {
 
 /**
  * The pending lead-handoff ceremony (WL-REQ-1605): from → to, the steps
- * already recorded, whoever is still missing, and the step the signed-in
- * person can take. Consent is taken here and nowhere else: the server refuses
- * a token.
+ * already recorded, and Cancel. Accepting and authorizing are web-session
+ * acts with no API route, so this page cannot record them.
  */
 function PendingHandoff({ projectId, handoff, rows }: { projectId: string; handoff: Handoff; rows: Row[] }) {
-  const me = useMe().id
   const cancel = useCancelLeadHandoff(projectId)
-  const step = useHandoffStep(projectId)
   const from = nameOf(rows, handoff.from ?? "")
   const to = nameOf(rows, handoff.to ?? "")
   const done = [
@@ -187,114 +167,22 @@ function PendingHandoff({ projectId, handoff, rows }: { projectId: string; hando
     handoff.editor_authorized_by && `Editor ${handoff.editor_authorized_by} authorized`,
     handoff.science_lead_authorized_by && `Science lead ${handoff.science_lead_authorized_by} authorized`,
   ].filter(Boolean)
-  const missing = [!handoff.outgoing_accepted_at && from, !handoff.incoming_accepted_at && to].filter(Boolean)
-  const mayAccept =
-    (me === handoff.from && !handoff.outgoing_accepted_at) || (me === handoff.to && !handoff.incoming_accepted_at)
-  const roles = rows.find((r) => r.actor === me)?.roles.split(", ") ?? []
-  const mayStandIn =
-    !handoff.outgoing_accepted_at &&
-    me !== handoff.from &&
-    me !== handoff.to &&
-    me !== handoff.editor_authorized_by &&
-    me !== handoff.science_lead_authorized_by &&
-    ((roles.includes("editor") && !handoff.editor_authorized_by) ||
-      (roles.includes("science-lead") && !handoff.science_lead_authorized_by))
-  const error = step.error ?? cancel.error
   return (
     <section aria-label="Pending lead handoff" className="mb-5 rounded-card bg-surface p-5 text-sm text-text-primary">
       <p className="font-medium">
         Lead handoff pending: {from} → {to}
       </p>
       <p className="mt-1.5">{done.length ? done.join(", ") : "No acceptances recorded yet"}</p>
-      <p className="mt-1.5">
-        The lead moves once {missing.join(" and ")} {missing.length === 1 ? "accepts" : "accept"} here.
-        {!handoff.outgoing_accepted_at &&
-          ` If ${from} cannot, an editor and a science lead on this Crew can stand in together.`}
-      </p>
-      <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-        {mayAccept && (
-          <Button size="sm" disabled={step.isPending} onClick={() => step.mutate("accept")}>
-            {me === handoff.from ? `Hand the lead to ${to}` : "Take over the lead"}
-          </Button>
-        )}
-        {mayStandIn && (
-          <Button size="sm" disabled={step.isPending} onClick={() => step.mutate("authorize")}>
-            Stand in for {from}
-          </Button>
-        )}
+      <div className="mt-2.5 flex items-center gap-2.5">
         <Button size="sm" variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
           Cancel handoff
         </Button>
-        {error && (
+        {cancel.isError && (
           <span role="alert" className="text-destructive">
-            {error.message}
+            {cancel.error.message}
           </span>
         )}
       </div>
-    </section>
-  )
-}
-
-/** People who will join the Crew once they can sign in; they own no work and decide nothing until then */
-function InvitedPeople({ projectId }: { projectId: string }) {
-  const invited = useCrewInvitations(projectId).data ?? []
-  if (invited.length === 0) return null
-  return (
-    <section aria-label="Invited" className="mt-5 rounded-card bg-surface p-5 text-sm text-text-primary">
-      <h2 className="font-medium">Invited, not on the Crew yet</h2>
-      <ul className="mt-1.5">
-        {invited.map((i) => (
-          <li key={i.id}>
-            {i.display_name} ({i.role})
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-}
-
-/** Everyone who was ever given a task here: derived from the task history, never edited */
-function Contributors({ projectId }: { projectId: string }) {
-  const contributors = useContributors(projectId)
-  if (contributors.isPending) return null
-  return (
-    <section aria-label="Contributors" className="mt-5 rounded-card bg-surface p-5 text-sm text-text-primary">
-      <h2 className="font-medium">Contributors</h2>
-      {contributors.isError ? (
-        <LoadError message="Couldn't load the contributors." onRetry={() => void contributors.refetch()} />
-      ) : contributors.data.length === 0 ? (
-        <p className="mt-1.5">Nobody has been given a task yet</p>
-      ) : (
-        <ul className="mt-1.5">
-          {contributors.data.map((c) => (
-            <li key={c.actor}>
-              {c.display_name || c.actor}, {c.tasks} {c.tasks === 1 ? "task" : "tasks"}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-}
-
-/** Who joined, left, was invited and led, newest first; the server writes the sentences */
-function CrewHistory({ projectId }: { projectId: string }) {
-  const history = useCrewHistory(projectId)
-  if (history.isPending) return null
-  return (
-    <section aria-label="Crew history" className="mt-5 rounded-card bg-surface p-5 text-sm text-text-primary">
-      <h2 className="font-medium">Crew history</h2>
-      {history.isError ? (
-        <LoadError message="Couldn't load the Crew's history." onRetry={() => void history.refetch()} />
-      ) : (
-        <ul className="mt-1.5">
-          {history.data.map((h, i) => (
-            <li key={i}>
-              {h.at?.slice(0, 10)} {h.text}
-            </li>
-          ))}
-        </ul>
-      )}
     </section>
   )
 }

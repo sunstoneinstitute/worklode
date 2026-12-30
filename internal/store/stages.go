@@ -252,7 +252,6 @@ type stageStanding struct {
 	hasStages  bool
 	openTasks  []string // the open tasks, as sentences
 	leadName   string
-	deputy     string
 	deputyName string
 }
 
@@ -272,7 +271,7 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 		   LEFT JOIN project_participants d ON d.project_id = p.id AND d.is_deputy
 		   LEFT JOIN actors da ON da.id = d.actor_id
 		  WHERE p.id = $1`, projectID).
-		Scan(&st.Lead, &st.leadName, &st.deputy, &st.deputyName); err != nil {
+		Scan(&st.Lead, &st.leadName, &st.Deputy, &st.deputyName); err != nil {
 		return nil, fmt.Errorf("stage of project %s: %w", projectID, err)
 	}
 	st.StageView = model.StageView{History: []model.StageDecision{}, Carryover: []string{}}
@@ -326,32 +325,37 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 	return st, nil
 }
 
-// requireStageLead refuses anyone but the project's lead, or its deputy while
-// it has no lead (WL-REQ-1602). act completes "can ...".
+// requireStageLead refuses anyone but the project's lead and its deputy, who
+// has full lead authority whenever the lead does not act (WL-REQ-1605). act
+// completes "can ...". Either way the act is recorded as the actor's own.
 func (st *stageStanding) requireStageLead(actor, act string) error {
-	switch {
-	case st.Lead != "" && st.Lead != actor:
-		return plainly(ErrForbidden, "only the project lead, %s, can %s", st.leadName, act)
-	case st.Lead != "":
+	if actor != "" && (actor == st.Lead || actor == st.Deputy) {
 		return nil
-	case st.deputy == "":
-		return plainly(ErrForbidden, "this project has no lead: add one on the Crew page first")
-	case st.deputy != actor:
-		return plainly(ErrForbidden, "this project has no lead, so only its deputy, %s, can %s", st.deputyName, act)
 	}
-	return nil
+	who := ""
+	switch {
+	case st.Lead == "" && st.Deputy == "":
+		return plainly(ErrForbidden, "this project has no lead: add one on the Crew page first")
+	case st.Lead == "":
+		who = "this project has no lead, and its deputy is " + st.deputyName
+	case st.Deputy == "":
+		who = "the lead is " + st.leadName
+	default:
+		who = "the lead is " + st.leadName + " and the deputy is " + st.deputyName
+	}
+	return plainly(ErrForbidden, "only the project lead or their deputy can %s; %s", act, who)
 }
 
-// EnterStage is the lead's act of moving a project to a stage: the next one,
-// or back to an earlier one. The entry is a decision-kind task that poses
-// "Enter <stage>?" and holds the lead's answer, made and closed in this
+// EnterStage moves a project to a stage, as its lead or their deputy: the next
+// one, or back to an earlier one. The entry is a decision-kind task that poses
+// "Enter <stage>?" and holds the actor's answer, made and closed in this
 // transaction. Callers reach it through RecordEvent with event type
 // "project.stage_entered".
 //
 // Errors: ErrNotFound for an unknown project; ErrProjectClosed; ErrProcess
 // when the project has no stages, is already in the stage, or cannot reach it
-// from here; ErrForbidden for anyone but the lead; ErrInvalidInput for an
-// unknown stage or a missing reason.
+// from here; ErrForbidden for anyone but the lead and the deputy;
+// ErrInvalidInput for an unknown stage or a missing reason.
 func EnterStage(tx *sql.Tx, now time.Time, projectID string, in model.EnterStageInput, actor string, eventID int64) (*model.ProjectStage, error) {
 	ctx := context.Background()
 	// The project row is the lock two stage acts, a handoff and a close all
@@ -409,7 +413,7 @@ func EnterStage(tx *sql.Tx, now time.Time, projectID string, in model.EnterStage
 }
 
 // recordStageDecision writes the act down: one closed decision-kind task with
-// the question and the lead's answer.
+// the question and the actor's answer.
 func recordStageDecision(tx *sql.Tx, now time.Time, projectID, stage, notes, actor string, eventID int64) (string, error) {
 	t, err := CreateTask(tx, now, TaskInput{
 		ProjectID: projectID, Title: "Enter " + StageName(stage) + "?",
@@ -464,7 +468,7 @@ func refuseStageWrite(tx *sql.Tx, taskID, key string) error {
 		return err
 	}
 	if f.HasStages() {
-		return plainly(ErrProcess, "only the project lead moves the project to another stage, on the project's page: a question on a task cannot do it")
+		return plainly(ErrProcess, "only the project lead or their deputy moves the project to another stage, on the project's page: a question on a task cannot do it")
 	}
 	return nil
 }

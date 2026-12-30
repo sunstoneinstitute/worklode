@@ -4683,7 +4683,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Close the project and its Crew (the project lead only) */
+        /** Close the project and its Crew (the project lead or their deputy) */
         post: {
             parameters: {
                 query?: never;
@@ -6065,7 +6065,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read where an investigation stands and what its lead may do next */
+        /** Read where an investigation stands and what its lead or deputy may do next */
         get: {
             parameters: {
                 query?: never;
@@ -6098,7 +6098,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Enter a stage (the project lead only) */
+        /** Enter a stage (the project lead or their deputy) */
         post: {
             parameters: {
                 query?: never;
@@ -12581,6 +12581,7 @@ export interface components {
             closed_at?: null | string;
             closed_by?: string;
             deliverables?: components["schemas"]["PublishGate"][] | null;
+            deputy?: string;
             history?: components["schemas"]["StageDecision"][] | null;
             lead?: string;
             needs_reason?: boolean;
