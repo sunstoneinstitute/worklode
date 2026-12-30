@@ -42,12 +42,13 @@ func Write(blocks []model.EditorBlock) ([]byte, error) {
 type writer struct {
 	strings.Builder
 	attrs  bool              // the body's headings have attributes (Subject)
+	tried  *int              // the length of all spellings tried
 	exact  bool              // a URL that is not a link stays plain text
 	labels map[string]string // the link and footnote definitions in its source blocks, by label
 }
 
 func newWriter(attrs bool, body []model.EditorBlock) *writer {
-	w := &writer{attrs: attrs, labels: map[string]string{}}
+	w := &writer{attrs: attrs, tried: new(int), labels: map[string]string{}}
 	w.define(body)
 	return w
 }
@@ -226,7 +227,7 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, in w
 		w.WriteString(breaks(strings.TrimRight(marker+text, " "), indent+strings.Repeat(" ", len(marker))))
 		if len(w.visible(b.Children)) > 0 {
 			child := indent + strings.Repeat(" ", len(marker))
-			kids := &writer{attrs: w.attrs, exact: w.exact, labels: w.labels}
+			kids := &writer{attrs: w.attrs, tried: w.tried, exact: w.exact, labels: w.labels}
 			kids.writeBlocks(b.Children, child, where{item: true, callout: in.callout, under: len(b.Content) > 0 || b.Type == "checkListItem"})
 			switch {
 			case text != "" && notUnderText.MatchString(kids.String()):

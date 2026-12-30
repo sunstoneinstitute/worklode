@@ -31,8 +31,10 @@ func (w *writer) writeText(runs []model.InlineContent, l line) string {
 	case "- [ ] ":
 		indent = "  "
 	}
+	anchor := "" // the one that the text ends with
 	if l.lead == "# " && w.attrs {
 		runs = spaceAnchor(runs)
+		anchor, _ = typedAnchor(runs, glyphs(runs))
 	}
 	l.open = true
 	typ := map[string]string{"": "paragraph", "# ": "heading", "- ": "bulletListItem", "- [ ] ": "checkListItem", "> ": "quote"}[l.lead]
@@ -63,8 +65,8 @@ func (w *writer) writeText(runs []model.InlineContent, l line) string {
 				return nil, false
 			}
 		}
-		content, _, ok := read(w, md)
-		return content, ok
+		content, isAnchor, ok := read(w, md)
+		return content, ok && isAnchor == (anchor != "")
 	})
 }
 
@@ -93,7 +95,7 @@ func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]m
 	must := l.item && checkbox.MatchString(plainLines(runs))
 	colon := l.callout && colonFence.MatchString(plainLines(runs)) || l.under && defLine.MatchString(plainLines(runs))
 	fallback, tried := "", map[string]bool{}
-	for _, s := range spellings(runs, l, w.attrs) {
+	for _, s := range spellings(runs, l, w.attrs, *w.tried > maxTried) {
 		if colon && !s.colon || must && !s.esc {
 			continue
 		}
@@ -105,6 +107,7 @@ func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]m
 			continue
 		}
 		tried[text] = true
+		*w.tried += len(text)
 		if got, ok := read(text); ok && likeText(want, glyphs(got)) && (links(got) <= links(runs) || !w.exact && w.settled(text, got, l)) {
 			return text
 		}
@@ -176,16 +179,18 @@ func links(runs []model.InlineContent) int {
 // is stored so that it still reads the same: storing it spells out the link.
 func (w *writer) settled(text string, got []model.InlineContent, l line) bool {
 	b := model.EditorBlock{Type: "paragraph", Content: got}
-	if l.cell {
+	switch {
+	case l.cell:
 		b = model.EditorBlock{Type: "table", TableContent: &model.TableContent{Rows: []model.TableRow{{Cells: []model.TableCell{{Content: got}}}}}}
-	}
-	md := &writer{attrs: w.attrs, exact: true, labels: w.labels}
-	md.writeBlock(b, "", 1, where{})
-	if l.cell {
 		text = "| " + text + " |\n|---|"
-	} else {
+	case l.lead == "# ":
+		b.Type = "heading"
+		text = l.lead + text
+	default:
 		text = breaks(text, "")
 	}
+	md := &writer{attrs: w.attrs, tried: w.tried, exact: true, labels: w.labels}
+	md.writeBlock(b, "", 1, where{})
 	return meaning([]byte(text), gparser.NewContext()) == meaning([]byte(md.String()), gparser.NewContext())
 }
 

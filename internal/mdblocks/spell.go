@@ -30,8 +30,9 @@ type spelling struct {
 	brace  bool // braces are numeric entities: no heading attributes
 }
 
-// spellings is every spelling worth trying on runs, plainest first.
-func spellings(runs []model.InlineContent, l line, attrs bool) []spelling {
+// spellings is every spelling worth trying on runs, plainest first, or with few
+// only some.
+func spellings(runs []model.InlineContent, l line, attrs, few bool) []spelling {
 	link, styled := false, false
 	for _, r := range runs {
 		link = link || r.Type == "link" && len(shared(r)) > 0
@@ -70,15 +71,24 @@ func spellings(runs []model.InlineContent, l line, attrs bool) []spelling {
 			out = append(out, s)
 		}
 	}
-	if len(t) > longText {
+	if few || len(t) > longText {
 		// Each spelling is a parse, so a long text gets the plainest ones, then
-		// those that spell out all they can.
+		// those that spell out all they can, and a very long one only a few.
 		last := out[len(out)-1]
 		kept := out[:4:4]
 		for _, s := range out[4:] {
 			if s.letter && s.colon == last.colon && s.brace == last.brace {
 				kept = append(kept, s)
 			}
+		}
+		if few || len(t) > 8*longText {
+			few := []spelling{kept[0], kept[2]}
+			for _, s := range kept[4:] {
+				if s.esc && (s.split || !styled) {
+					few = append(few, s)
+				}
+			}
+			return few
 		}
 		return kept
 	}
@@ -87,6 +97,10 @@ func spellings(runs []model.InlineContent, l line, attrs bool) []spelling {
 
 // longText is how long a text is to get few spellings.
 const longText = 4 << 10
+
+// maxTried is how much Markdown a body's texts may try before the rest get few
+// spellings.
+const maxTried = 512 << 10
 
 // linkURLs makes each URL in runs that goldmark would take for a link one, up
 // to the last character that belongs to it.
@@ -224,6 +238,8 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 		for style := range shared(runs[i]) {
 			next := i+1 < len(runs) && shared(runs[i+1])[style]
 			switch {
+			case s.auto && isURL(runs[i]):
+				styles[style] = true
 			case s.letter:
 				styles[style] = next || slices.Contains(open, style)
 			case slices.Contains(open, style):
@@ -497,8 +513,8 @@ func tidy(runs []model.InlineContent) []model.InlineContent {
 
 // isURL reports whether link r is only its own URL.
 func isURL(r model.InlineContent) bool {
-	t := plainText(r.Content)
-	return t != "" && (r.Href == t || r.Href == "http://"+t || r.Href == "mailto:"+t)
+	t, href := hrefShown(plainText(r.Content)), hrefShown(r.Href)
+	return t != "" && (href == t || href == "http://"+t || href == "mailto:"+t)
 }
 
 // splitCode ends each code span at a line break, and has the emoji of a

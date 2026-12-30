@@ -202,7 +202,7 @@ func glyphs(runs []model.InlineContent) []glyph {
 				if len(out) == from {
 					continue // no one sees a link with no text
 				}
-				t := textOf(out[from:])
+				t := hrefShown(textOf(out[from:]))
 				if h := out[from].href; h == t || h == "mailto:"+t || h == "http://"+t {
 					for j := range out[from:] {
 						out[from+j].self = true

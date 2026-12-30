@@ -251,7 +251,9 @@ func meaning(md []byte, pc gparser.Context) string {
 				}
 			}
 			if now != shown && strings.TrimSpace(t.Data) != "" {
-				out = append(out, style+now+style...)
+				text := strings.TrimLeft(t.Data, " ") // no one sees where on a space a style starts
+				out = append(out, t.Data[:len(t.Data)-len(text)]+style+now+style...)
+				t.Data = text
 				shown = now
 			}
 			out = append(out, t.Data...)
