@@ -1,4 +1,6 @@
 [
+  "/docs",
+  "/drift",
   "/ideas",
   "/ideas/$ideaId/edit",
   "/ideas/$ideaId/intake",

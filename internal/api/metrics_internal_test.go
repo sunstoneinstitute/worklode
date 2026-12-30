@@ -805,7 +805,7 @@ func TestObserveOverviewRead(t *testing.T) {
 			t.Errorf("worklode_overview_reads_total has a %s/no_graph series; that read is backbone-authoritative and cannot return ErrNoGraph", read)
 		}
 	}
-	for _, read := range []string{readDrift, readGaps} {
+	for _, read := range []string{readDrift, readGaps, readBoard} {
 		if !slices.Contains(labels, read+"/"+overviewNoGraph) {
 			t.Errorf("worklode_overview_reads_total is missing %s/no_graph; a graph-less instance must read as a flat count, not as no-data", read)
 		}

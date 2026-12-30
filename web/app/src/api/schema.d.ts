@@ -2628,6 +2628,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/drift/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the Drift page: the ready frontier, the critical path, and the graph's violations, stale intent and gaps */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DriftBoard"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/event-subscribers": {
         parameters: {
             query?: never;
@@ -10057,6 +10102,7 @@ export interface components {
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
             updated_at?: string;
+            url?: string;
             version?: number;
             warnings?: string[];
         };
@@ -10784,6 +10830,7 @@ export interface components {
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
             updated_at?: string;
+            url?: string;
             version?: number;
             warnings?: string[];
         };
@@ -10831,6 +10878,7 @@ export interface components {
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
             updated_at?: string;
+            url?: string;
             version?: number;
             warnings?: string[];
         };
@@ -10880,6 +10928,7 @@ export interface components {
             bare_rules?: components["schemas"]["BareRule"][];
             docs?: components["schemas"]["Doc"][] | null;
             planning_gaps?: components["schemas"]["DocPlanningGap"][];
+            statuses?: string[];
         };
         DocNote: {
             anchor?: string;
@@ -11006,6 +11055,14 @@ export interface components {
         };
         Drift: {
             acknowledged?: components["schemas"]["Deviation"][];
+            stale_intent?: components["schemas"]["DriftEdge"][] | null;
+            violations?: components["schemas"]["DriftEdge"][] | null;
+        };
+        DriftBoard: {
+            critical_path?: components["schemas"]["CriticalPath"];
+            frontier?: components["schemas"]["FrontierTask"][] | null;
+            gaps?: components["schemas"]["Gap"][] | null;
+            graph?: string;
             stale_intent?: components["schemas"]["DriftEdge"][] | null;
             violations?: components["schemas"]["DriftEdge"][] | null;
         };
