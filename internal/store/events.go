@@ -514,6 +514,11 @@ type EventFilter struct {
 	// Both serve the newest-page read (WL-REQ-1921).
 	Before int64
 	Latest bool
+	// Families keeps the events whose type starts with one of these words, up
+	// to its first dot; NotTypes drops whole types. Both serve the project
+	// Activity page.
+	Families []string
+	NotTypes []string
 }
 
 // MaxEventListLimit is both the default and the cap for ListEvents: a
@@ -545,6 +550,12 @@ func (s *Store) ListEvents(ctx context.Context, f EventFilter) ([]Event, error) 
 	}
 	if f.Before != 0 {
 		where += " AND id < " + args.next(f.Before)
+	}
+	if len(f.Families) > 0 {
+		where += " AND split_part(type, '.', 1) = ANY(" + args.next(f.Families) + ")"
+	}
+	if len(f.NotTypes) > 0 {
+		where += " AND type <> ALL(" + args.next(f.NotTypes) + ")"
 	}
 	order := "id"
 	if f.Latest {

@@ -22,6 +22,7 @@ import { IdeaIntake } from "@/pages/IdeaIntake"
 import { Ideas } from "@/pages/Ideas"
 import { NewIdea } from "@/pages/NewIdea"
 import { NotFound } from "@/pages/NotFound"
+import { ProjectActivity } from "@/pages/ProjectActivity"
 import { ProjectCrew } from "@/pages/ProjectCrew"
 import { ProjectDeleted } from "@/pages/ProjectDeleted"
 import { ProjectDocuments } from "@/pages/ProjectDocuments"
@@ -131,6 +132,13 @@ const projectDeletedRoute = createRoute({
   component: ProjectDeleted,
 })
 
+const projectActivityRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "activity",
+  component: ProjectActivity,
+  validateSearch: coerceSearch,
+})
+
 const projectDocumentsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "documents",
@@ -180,6 +188,7 @@ export const routeTree = rootRoute.addChildren([
   driftRoute,
   projectRoute.addChildren([
     projectOverviewRoute,
+    projectActivityRoute,
     projectCrewRoute,
     projectDeletedRoute,
     projectDocumentsRoute,
