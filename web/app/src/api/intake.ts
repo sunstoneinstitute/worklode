@@ -1,0 +1,140 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { api } from "./client"
+import { HttpError, failure, queryKeys } from "./queries"
+import type { components } from "./schema"
+
+// Intake (WL-REQ-1609): a shared idea's way through Selection and Editorial
+// Evaluation. `task` is the idea's intake task, which names the candidate.
+
+type Schemas = components["schemas"]
+type Decide = Schemas["DecideApprovalInput"]
+
+// Under "ideas", so an edited pitch refreshes the dossier that shows it
+export const intakeKeys = {
+  all: [...queryKeys.ideas.all, "intake"] as const,
+  detail: (task: string) => [...queryKeys.ideas.all, "intake", task] as const,
+}
+
+/** Every shared idea with its place in the pipeline */
+export function useIntake() {
+  return useQuery({
+    queryKey: intakeKeys.all,
+    queryFn: async () => {
+      const { data, error, response } = await api.GET("/api/v1/intake")
+      if (error) throw failure(error, response)
+      return data.candidates ?? []
+    },
+  })
+}
+
+/** One idea's dossier. `task` is empty while the idea is private: then nothing is asked. */
+export function useCandidate(task: string) {
+  return useQuery({
+    queryKey: intakeKeys.detail(task),
+    enabled: task !== "",
+    // Someone else may be changing what this person is about to decide on
+    staleTime: 0,
+    queryFn: async () => {
+      const { data, error, response } = await api.GET("/api/v1/intake/{id}", { params: { path: { id: task } } })
+      if (error) throw failure(error, response)
+      return data
+    },
+  })
+}
+
+/**
+ * A write that resolves, or fails, only after the pages it changes have been
+ * read again: a refusal then shows beside what the server now says.
+ */
+export function useAct<V, R>(write: (vars: V) => Promise<R>, refresh: readonly (readonly unknown[])[]) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: write,
+    onSettled: () => Promise.all(refresh.map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+  })
+}
+
+const REFRESH = [queryKeys.ideas.all, queryKeys.projects.all, queryKeys.tasks.all]
+
+/** Gives the idea to a person: adopting it, or handing it over */
+export function useAdopt() {
+  return useAct(async ({ task, assignee }: { task: string; assignee: string }) => {
+    const { data, error, response } = await api.POST("/api/v1/tasks/{id}/assign", { params: { path: { id: task } }, body: { assignee } })
+    if (error) throw failure(error, response)
+    return data
+  }, REFRESH)
+}
+
+export function useStartSelection(task: string) {
+  return useAct(async () => {
+    const { data, error, response } = await api.POST("/api/v1/intake/{id}/selection", { params: { path: { id: task } } })
+    if (error) throw failure(error, response)
+    return data
+  }, REFRESH)
+}
+
+export function useAddLitmusTest(ideaId: string) {
+  return useAct(async (body: Schemas["CreateLitmusTestInput"]) => {
+    const { data, error, response } = await api.POST("/api/v1/ideas/{id}/litmus-tests", { params: { path: { id: ideaId } }, body })
+    if (error) throw failure(error, response)
+    return data
+  }, REFRESH)
+}
+
+export function useAnswerGate1(task: string) {
+  return useAct(async (body: Schemas["Gate1Input"]) => {
+    const { data, error, response } = await api.POST("/api/v1/intake/{id}/gate1", { params: { path: { id: task } }, body })
+    if (error) throw failure(error, response)
+    return data
+  }, REFRESH)
+}
+
+/** Replaces the idea's pre-research with this list */
+export function useSavePreResearch(ideaId: string) {
+  return useAct(async (body: Schemas["PutPreResearchInput"]) => {
+    const { data, error, response } = await api.PUT("/api/v1/ideas/{id}/pre-research", { params: { path: { id: ideaId } }, body })
+    if (error) throw failure(error, response)
+    return data
+  }, REFRESH)
+}
+
+export function useAnswerGate2(task: string) {
+  return useAct(async (body: Schemas["Gate2Input"]) => {
+    const { data, error, response } = await api.POST("/api/v1/intake/{id}/gate2", { params: { path: { id: task } }, body })
+    if (error) throw failure(error, response)
+    return data
+  }, REFRESH)
+}
+
+export function useChangeProposal(task: string) {
+  return useAct(async (body: Schemas["LaunchProposal"]) => {
+    const { data, error, response } = await api.PUT("/api/v1/intake/{id}/proposal", { params: { path: { id: task } }, body })
+    if (error) throw failure(error, response)
+    return data
+  }, REFRESH)
+}
+
+/** Ends an idea that Editorial Evaluation sent back */
+export function useCloseIdea(task: string) {
+  return useAct(async (reason: string) => {
+    const { data, error, response } = await api.POST("/api/v1/intake/{id}/close", { params: { path: { id: task } }, body: { reason } })
+    if (error) throw failure(error, response)
+    return data
+  }, REFRESH)
+}
+
+/** Sends one decision. `revision` is the version that was on screen. */
+export async function decideApproval({ id, ...body }: Decide & { id: number }) {
+  const { data, error, response } = await api.POST("/api/v1/approvals/{id}/decide", { params: { path: { id: String(id) } }, body })
+  if (error) throw failure(error, response)
+  return data
+}
+
+export function useDecideDossier() {
+  return useAct(decideApproval, REFRESH)
+}
+
+/** The refusal's messages by field, for a form whose fields are named like the server's */
+export function serverErrors(error: Error | null): Record<string, string> {
+  return (error instanceof HttpError && error.fields) || {}
+}

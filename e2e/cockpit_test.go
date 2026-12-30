@@ -288,9 +288,10 @@ func TestProjectCockpitPublicSurface(t *testing.T) {
 	// --- Step 4: honest destinations and embedded assets ---------------------
 
 	// Only the unbuilt destinations belong here. /reviews left this map when
-	// the approvals queue was built; approvals_test.go asserts it instead.
+	// the approvals queue was built (approvals_test.go asserts it instead) and
+	// /intake when the SPA took it.
 	honestDestinations := map[string]string{
-		"/intake": "WL-REQ-342",
+		"/deliveries": "WL-RULE-112",
 	}
 	for path, wantSpec := range honestDestinations {
 		code, body := getPage(t, srv.URL+path)

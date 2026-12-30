@@ -1,14 +1,51 @@
-import { DashboardIcon, DescriptionIcon, GroupIcon, SettingsIcon, TasksIcon } from "@/components/icons"
+import {
+  DashboardIcon,
+  DescriptionIcon,
+  FlagIcon,
+  GavelIcon,
+  GroupIcon,
+  InventoryIcon,
+  RateReviewIcon,
+  TasksIcon,
+  TimelineIcon,
+  TrashIcon,
+  TrendingUpIcon,
+} from "@/components/icons"
 
-// Same nav items and icons for the desktop ProjectToolbar and the mobile
-// menu's project card. `spa: false` links are plain `<a href>`s that the
-// templ cockpit serves until the page is ported (WL-REQ-1801); porting a
-// page flips its flag and names its typed route in `to`.
+/**
+ * A project's destinations (WL-REQ-332), for the desktop ProjectToolbar and
+ * the mobile menu. The toolbar shows the `bar` items and puts the rest under
+ * More. A path the SPA does not own yet is a full page load (AppLink).
+ */
 export const PROJECT_NAV_ITEMS = [
-  { label: "Overview", Icon: DashboardIcon, path: "", spa: true, to: "/projects/$projectId" },
-  { label: "Tasks", Icon: TasksIcon, path: "/tasks", spa: true, to: "/projects/$projectId/tasks" },
-  { label: "Documents", Icon: DescriptionIcon, path: "/documents", spa: true, to: "/projects/$projectId/documents" },
-  { label: "Crew", Icon: GroupIcon, path: "/crew", spa: true, to: "/projects/$projectId/crew" },
+  { label: "Overview", Icon: DashboardIcon, path: "", bar: true },
+  { label: "Tasks", Icon: TasksIcon, path: "/tasks", bar: true },
+  // Only a project with a spec has a Progress page
+  { label: "Progress", Icon: TrendingUpIcon, path: "/progress", bar: true, needsSpecs: true },
+  { label: "Documents", Icon: DescriptionIcon, path: "/documents", bar: true },
+  { label: "Milestones", Icon: FlagIcon, path: "/milestones", bar: true },
+  { label: "Crew", Icon: GroupIcon, path: "/crew", bar: true },
+  { label: "Deliverables", Icon: InventoryIcon, path: "/deliverables" },
+  { label: "Reviews", Icon: RateReviewIcon, path: "/reviews" },
+  { label: "Decisions", Icon: GavelIcon, path: "/decisions" },
+  { label: "Activity", Icon: TimelineIcon, path: "/activity" },
+  { label: "Deleted", Icon: TrashIcon, path: "/deleted" },
+] as const satisfies readonly { label: string; Icon: typeof DashboardIcon; path: string; bar?: boolean; needsSpecs?: boolean }[]
+
+export function projectNavItems(hasSpecs: boolean) {
+  return PROJECT_NAV_ITEMS.filter((item) => hasSpecs || !("needsSpecs" in item))
+}
+
+/** The global destinations (WL-REQ-331), in bar order */
+export const GLOBAL_NAV_ITEMS = [
+  { label: "Ideas", path: "/ideas" },
+  { label: "Intake", path: "/intake" },
+  { label: "Projects", path: "/projects" },
+  { label: "Tasks", path: "/tasks" },
+  { label: "Knowledge", path: "/docs" },
 ] as const
 
-export const PROJECT_NAV_SETTINGS = { label: "Settings", Icon: SettingsIcon } as const
+/** Whether `path` is the destination the current page belongs to. Only exact pages mark: a task's own page is no destination. */
+export function isCurrent(pathname: string, path: string) {
+  return pathname.replace(/(.)\/$/, "$1") === path
+}

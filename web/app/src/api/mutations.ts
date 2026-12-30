@@ -44,7 +44,7 @@ export function useRemoveCrewMember(projectId: string) {
 
 /**
  * Requests a handoff of the project's lead (WL-REQ-1605), then refetches the
- * roster. The lead moves once both leads have accepted: useHandoffStep.
+ * roster. Accepting it and standing in for the lead are in crew.ts.
  */
 export function useRequestLeadHandoff(projectId: string) {
   const queryClient = useQueryClient()
@@ -58,29 +58,6 @@ export function useRequestLeadHandoff(projectId: string) {
       return data
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: projectCrewKey(projectId) }),
-  })
-}
-
-/**
- * One person's consent to the pending lead handoff: "accept" by the lead who
- * leaves or the one who comes, "authorize" by an editor or a science lead
- * standing in for a lead who cannot. The server takes these from a signed-in
- * browser only. The last one moves the lead, so everything about projects is
- * refetched.
- */
-export function useHandoffStep(projectId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (step: "accept" | "authorize") => {
-      const init = { params: { path: { id: projectId } } }
-      const { data, error, response } =
-        step === "accept"
-          ? await api.POST("/api/v1/projects/{id}/lead-handoff/accept", init)
-          : await api.POST("/api/v1/projects/{id}/lead-handoff/authorize", init)
-      if (error) throw failure(error, response)
-      return data
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.projects.all }),
   })
 }
 
@@ -154,7 +131,8 @@ const DOCUMENTS: ListResource = {
   rootKey: queryKeys.documents.all,
   listKey: queryKeys.documents.all,
   noun: "document",
-  alsoInvalidate: [["projects", "summary"]],
+  // An idea's source is part of its dossier
+  alsoInvalidate: [["projects", "summary"], ["ideas", "intake"]],
 }
 
 export function useCreateProjectDocument(projectId: string) {
@@ -261,20 +239,6 @@ export function useShareIdea() {
     onError: (error) =>
       toast.error(error instanceof HttpError && error.status === 409 ? error.message : "Couldn't share the idea"),
     onSettled: () => queryClient.invalidateQueries({ queryKey: IDEAS.rootKey }),
-  })
-}
-
-/**
- * Records a shared idea's intake fields, shown at once and rolled back if
- * the server refuses. The route replaces both fields, so `intake` is whole.
- */
-export function useSaveIntake() {
-  return useUpdateInList<Idea>(IDEAS, async (id, { intake }) => {
-    const { error, response } = await api.PATCH("/api/v1/ideas/{id}/intake", {
-      params: { path: { id } },
-      body: { pre_research_authorized: intake?.pre_research_authorized ?? false, decision: intake?.decision ?? "" },
-    })
-    if (error) throw failure(error, response)
   })
 }
 

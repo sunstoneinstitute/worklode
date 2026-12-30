@@ -1,0 +1,148 @@
+import { useDecideDossier } from "@/api/intake"
+import { useMe } from "@/api/queries"
+import { Button } from "@/components/ui/button"
+import { Chip } from "@/components/view/chip"
+import { useSeenVersion } from "@/hooks/use-seen-version"
+import {
+  type Candidate,
+  type DossierFact,
+  EDITORIAL_LANES,
+  currentApproval,
+  decisionNote,
+  factsSince,
+  openSignOff,
+  outdatedApproval,
+  revisionAt,
+  signOffBlock,
+} from "@/lib/intake"
+import { factLabel, roleLabel } from "@/lib/investigation"
+import { DecisionForm } from "./DecisionForm"
+import { DossierVersion, Moment } from "./Moment"
+import { useNames, useWho } from "./people"
+
+/** What changed on the dossier, who did it and when */
+export function FactList({ facts }: { facts: DossierFact[] }) {
+  const who = useWho()
+  return (
+    <ul className="flex list-disc flex-col gap-1 pl-5">
+      {facts.map((f) => (
+        <li key={f.revision}>
+          {factLabel(f.type ?? "")}{" "}
+          <span className="text-text-primary/75">
+            by {who(f.actor ?? "")}, <Moment value={f.at} />
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Someone's own words, as they wrote them */
+export function Quote({ children }: { children: string }) {
+  return <blockquote className="border-l-2 border-divider-line/50 pl-3 whitespace-pre-line wrap-anywhere">{children}</blockquote>
+}
+
+/**
+ * The two sign-offs of Editorial Evaluation, side by side (WL-REQ-1609). Each
+ * covers one exact version of the dossier: an approval of an earlier one stays
+ * visible as outdated, with what changed since.
+ */
+export function DossierSignOffs({ candidate, onDecided }: { candidate: Candidate; onDecided: () => void }) {
+  const me = useMe()
+  const version = candidate.revision ?? ""
+  const { seen, changed, markSeen } = useSeenVersion(version, (since) => {
+    const newer = factsSince(candidate, since)
+    return newer.length > 0 && newer.every((f) => f.actor === me.id)
+  })
+  return (
+    <div className="flex flex-col gap-4">
+      <p>
+        You are looking at <DossierVersion at={revisionAt(candidate, version)} id={version} />. Any change to the pitch, the findings, the sources or the project plan makes a
+        new version, and approvals already given stop counting.
+      </p>
+      {changed ? (
+        <div role="alert" className="flex flex-col items-start gap-2.5 rounded-card border border-divider-line/40 bg-secondary p-4">
+          <p className="font-medium">The dossier changed while you had it open. Read the changes before you decide.</p>
+          <FactList facts={factsSince(candidate, seen)} />
+          <Button type="button" variant="outline" className="px-4" onClick={markSeen}>
+            I have read the changes
+          </Button>
+        </div>
+      ) : null}
+      <div className="grid gap-4 md:grid-cols-2">
+        {EDITORIAL_LANES.map((l) => (
+          <SignOff key={l.lane} candidate={candidate} lane={l.lane} role={l.role} paused={changed} onDecided={onDecided} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function SignOff({
+  candidate,
+  lane,
+  role,
+  paused,
+  onDecided,
+}: {
+  candidate: Candidate
+  lane: string
+  role: string
+  /** The reader has not read the newest changes yet */
+  paused: boolean
+  onDecided: () => void
+}) {
+  const me = useMe()
+  const name = useNames()
+  const decide = useDecideDossier()
+  const approved = currentApproval(candidate, lane)
+  const outdated = approved ? undefined : outdatedApproval(candidate, lane)
+  const open = openSignOff(candidate, lane)
+  const block = open ? signOffBlock(candidate, open, me) : ""
+  const label = roleLabel(role)
+
+  return (
+    <section aria-label={`${label} sign-off`} className="flex min-w-0 flex-col gap-3 rounded-card border border-divider-line/40 p-4 md:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-base font-medium">{label}</h3>
+        {approved ? <Chip tone="good">Approved</Chip> : outdated ? <Chip tone="bad">Approval outdated</Chip> : <Chip tone="info">Waiting</Chip>}
+      </div>
+      {approved ? (
+        <>
+          <p>
+            {name(approved.resolving_actor ?? "")} approved this version, <Moment value={approved.resolved_at} />.
+          </p>
+          {decisionNote(approved) ? <Quote>{decisionNote(approved)}</Quote> : null}
+        </>
+      ) : null}
+      {outdated ? (
+        <div className="flex flex-col gap-2 rounded-card bg-secondary p-3">
+          <p>
+            {name(outdated.resolving_actor ?? "")} approved <DossierVersion at={revisionAt(candidate, outdated.subject_revision)} id={outdated.subject_revision ?? ""} />.
+            It has changed since, so this approval no longer counts:
+          </p>
+          <FactList facts={factsSince(candidate, outdated.subject_revision ?? "")} />
+        </div>
+      ) : null}
+      {!open ? null : block ? (
+        <p className="text-text-primary/75">{block}</p>
+      ) : (
+        <DecisionForm
+          label={`${label} decision`}
+          approve="Approve this version"
+          refuse="Send back to Selection"
+          refuseHint="Needed when you send it back: it then goes through Selection again, with a new litmus test."
+          pending={decide.isPending}
+          paused={paused ? "Read the changes above first, then decide." : ""}
+          error={decide.error}
+          onDecide={(verdict, note) =>
+            decide.mutate(
+              { id: open.id ?? 0, verdict: verdict === "approve" ? "approve" : "reject", note, revision: candidate.revision },
+              { onSuccess: onDecided },
+            )
+          }
+        />
+      )}
+    </section>
+  )
+}

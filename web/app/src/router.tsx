@@ -18,6 +18,7 @@ import { EditIdea } from "@/pages/EditIdea"
 import { EditRule } from "@/pages/EditRule"
 import { IdeaIntake } from "@/pages/IdeaIntake"
 import { Ideas } from "@/pages/Ideas"
+import { Intake } from "@/pages/Intake"
 import { NewIdea } from "@/pages/NewIdea"
 import { NotFound } from "@/pages/NotFound"
 import { ProjectCrew } from "@/pages/ProjectCrew"
@@ -90,6 +91,12 @@ const ideaIntakeRoute = createRoute({
   component: IdeaIntake,
 })
 
+const intakeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "intake",
+  component: Intake,
+})
+
 // Pages under a project hang off this route as they are ported
 const projectRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -154,6 +161,7 @@ export const routeTree = rootRoute.addChildren([
   newIdeaRoute,
   editIdeaRoute,
   ideaIntakeRoute,
+  intakeRoute,
   projectRoute.addChildren([
     projectOverviewRoute,
     projectCrewRoute,

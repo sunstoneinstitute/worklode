@@ -1,0 +1,385 @@
+import type { components } from "@/api/schema"
+import { type Idea, db, idea } from "./db"
+import { type Approval, Refusal, createInvestigation, newApproval, nextId } from "./investigation"
+import { me, nameOf } from "./people"
+
+// Shared ideas on their way to a project: the rules of Selection and Editorial
+// Evaluation (WL-REQ-1609), simplified from the server's. The refusals are the
+// same; the storage is not.
+
+type Schemas = components["schemas"]
+type Decision = Schemas["Decision"]
+type LaunchProposal = Schemas["LaunchProposal"]
+
+export interface Candidate {
+  task: Schemas["Task"]
+  idea: string
+  stage: "idea" | "selection" | "editorial" | "promoted" | "killed"
+  round: number
+  /** Which round the newest litmus test and pre-research belong to */
+  litmusRound: number
+  researchRound: number
+  gates: Decision[]
+  /** Oldest first; the API answers newest first */
+  approvals: Approval[]
+  facts: Schemas["DossierFact"][]
+  promotedTo?: string
+}
+
+export const candidates = new Map<string, Candidate>()
+
+const LANES = [
+  { lane: "editorial/editor", role: "editors" },
+  { lane: "editorial/science-lead", role: "science-leads" },
+]
+
+const GATE1_QUESTION = "Is this idea relevant to Sunstone, and is it worth a few days of pre-research?"
+const GATE2_QUESTION = "Did pre-research find a signal that justifies a full project?"
+
+let lastTask = 98
+let lastEvent = 400
+
+const isOpen = (a: Approval) => a.state === "awaiting"
+
+export function revisionOf(c: Candidate) {
+  return c.facts.at(-1)?.revision ?? ""
+}
+
+function openGate(c: Candidate, group: string) {
+  return c.gates.find((g) => g.group === group && !g.decided_at)
+}
+
+export function stepOf(c: Candidate) {
+  if (c.stage === "promoted" || c.stage === "killed") return "done"
+  if (c.stage === "editorial") return "sign_off"
+  if (c.stage === "idea") return c.task.assignee ? "start_selection" : "adopt"
+  if (openGate(c, "gate2")) return c.researchRound === c.round ? "gate2" : "pre_research"
+  return c.litmusRound === c.round ? "gate1" : "litmus"
+}
+
+export function toCandidate(c: Candidate): Schemas["IntakeCandidate"] {
+  const last = (group: string) => c.gates.filter((g) => g.group === group).at(-1)
+  return {
+    task: c.task,
+    idea: db.ideas.find((i) => i.id === c.idea),
+    phase: c.stage,
+    step: stepOf(c),
+    round: c.round,
+    gate1: last("gate1"),
+    gate2: last("gate2"),
+    gates: c.gates,
+    approvals: [...c.approvals].reverse(),
+    revision: revisionOf(c),
+    facts: c.facts,
+    promoted_to: c.promotedTo,
+  }
+}
+
+function pose(c: Candidate, group: "gate1" | "gate2") {
+  const n = c.gates.filter((g) => g.group === group).length + 1
+  c.gates.push({
+    id: nextId(),
+    task: c.task.id,
+    group,
+    key: n === 1 ? group : `${group}-${n}`,
+    question: group === "gate1" ? GATE1_QUESTION : GATE2_QUESTION,
+    decided_at: null,
+  })
+}
+
+/** Records a fact; while Editorial Evaluation looks at the dossier, that moves its version */
+export function recordFact(c: Candidate, type: string, actor = me(), at = new Date().toISOString()) {
+  c.facts.push({ revision: `ev${(lastEvent += 3)}`, type, actor, at })
+  if (c.stage !== "editorial") return
+  const revision = revisionOf(c)
+  for (const l of LANES) {
+    const rows = c.approvals.filter((a) => a.lane === l.lane)
+    const open = rows.find(isOpen)
+    if (open) open.subject_revision = revision
+    else c.approvals.push(laneRow(c, l))
+  }
+}
+
+function laneRow(c: Candidate, l: (typeof LANES)[number]) {
+  return newApproval({ entity_kind: "task", entity_id: c.task.id, lane: l.lane, required_role: l.role, subject_revision: revisionOf(c) })
+}
+
+/** The candidate of a shared idea; `share` and the seeds make them, a test's own idea gets one on first use */
+export function candidateOfIdea(id: string): Candidate | undefined {
+  const known = [...candidates.values()].find((c) => c.idea === id)
+  if (known) return known
+  const shared = db.ideas.find((i) => i.id === id && i.shared)
+  return shared && share(shared)
+}
+
+export function share(i: Idea): Candidate {
+  Object.assign(i, { shared: i.shared || "2026-10-18", status: "intake", task: i.task || `WL-${++lastTask}` })
+  const c: Candidate = {
+    task: { id: i.task, project: "p1", title: i.title, state: "ready", assignee: "", kind: "task", priority: "medium" },
+    idea: i.id ?? "",
+    stage: "idea",
+    round: 1,
+    litmusRound: 0,
+    researchRound: 0,
+    gates: [],
+    approvals: [],
+    facts: [],
+  }
+  recordFact(c, "idea.shared", i.author)
+  candidates.set(c.task.id ?? "", c)
+  return c
+}
+
+export function mustBeWritable(c: Candidate) {
+  if (c.stage === "promoted") throw new Refusal(409, "this idea has become a project: its dossier can no longer change")
+  if (c.stage === "killed") throw new Refusal(409, "this idea was stopped: its dossier can no longer change")
+}
+
+function mustAdopt(c: Candidate) {
+  mustBeWritable(c)
+  if (!c.task.assignee) throw new Refusal(409, "nobody has adopted this idea yet: adopt it first")
+  if (c.task.assignee !== me()) throw new Refusal(403, `only ${nameOf(c.task.assignee)}, who adopted this idea, can do this`)
+}
+
+export function assign(c: Candidate, assignee: string) {
+  mustBeWritable(c)
+  if (c.task.assignee === assignee) return
+  if (c.task.assignee && c.task.assignee !== me() && !db.me.admin) {
+    throw new Refusal(403, `${c.task.assignee} adopted this idea. Only ${c.task.assignee} or an administrator can hand it to somebody else.`)
+  }
+  c.task.assignee = assignee
+  recordFact(c, "task.assigned")
+}
+
+export function startSelection(c: Candidate) {
+  mustAdopt(c)
+  if (c.stage !== "idea") throw new Refusal(409, "Selection has already started")
+  c.stage = "selection"
+  c.task.state = "in_progress"
+  pose(c, "gate1")
+}
+
+export function recordLitmus(c: Candidate, input: Schemas["CreateLitmusTestInput"]) {
+  mustBeWritable(c)
+  if (c.stage === "idea") throw new Refusal(409, "Selection has not started yet: the person who adopts the idea starts it")
+  if (!input.summary?.trim()) throw new Refusal(422, "say what the litmus test found")
+  const tests = (db.litmusTests[c.idea] ??= [])
+  const test = { recommendations: [], ...input, summary: input.summary, id: String(tests.length + 1) }
+  tests.unshift(test)
+  c.litmusRound = c.round
+  recordFact(c, "idea.finding_recorded")
+  return test
+}
+
+export function answerGate1(c: Candidate, input: Schemas["Gate1Input"]) {
+  mustAdopt(c)
+  const row = openGate(c, "gate1")
+  if (!row || c.stage !== "selection") throw new Refusal(409, "Gate 1 is not open")
+  if (!["yes", "no", "unsure"].includes(input.value ?? "")) throw new Refusal(422, "answer yes, no or unsure")
+  if (input.value === "yes" && c.litmusRound !== c.round) throw new Refusal(409, "Record a litmus test for this round before you answer yes at Gate 1.")
+  Object.assign(row, { answer: { value: input.value, notes: input.notes ?? "" }, decided_by: me(), decided_at: new Date().toISOString() })
+  pose(c, input.value === "yes" ? "gate2" : "gate1")
+}
+
+export function recordResearch(c: Candidate, findings: string[]) {
+  mustBeWritable(c)
+  if (c.stage !== "editorial" && !openGate(c, "gate2")) {
+    throw new Refusal(409, "pre-research opens when Gate 1 is answered yes")
+  }
+  if (!findings.some((f) => f.trim())) throw new Refusal(422, "write down at least one finding")
+  db.preResearch[c.idea] = findings
+  c.researchRound = c.round
+  recordFact(c, "idea.finding_recorded")
+}
+
+/** The refusals the launch form shows beside its fields */
+export function checkProposal(p: LaunchProposal | undefined) {
+  if (!p) throw new Refusal(422, "say what the project will be: its key, name, lead and dates")
+  if (!/^[A-Z][A-Z0-9]{1,9}$/.test(p.key ?? "")) throw new Refusal(422, "the project key is 2 to 10 capital letters and digits, starting with a letter")
+  if (!p.name?.trim()) throw new Refusal(422, "give the project a name")
+  if (!p.lead) throw new Refusal(422, "pick who leads the project")
+  if (!p.review_due || !p.publication_due) throw new Refusal(422, "set a date for the internal review and for publication")
+  if (p.publication_due < p.review_due) throw new Refusal(422, "publication cannot come before the internal review")
+}
+
+export function answerGate2(c: Candidate, input: Schemas["Gate2Input"]) {
+  mustAdopt(c)
+  const row = openGate(c, "gate2")
+  if (!row) throw new Refusal(409, "Gate 2 is not open")
+  if (c.researchRound !== c.round) throw new Refusal(409, "record what pre-research found first")
+  const picked = input.picked ?? ""
+  if (!["accept", "narrow", "park", "stop"].includes(picked)) throw new Refusal(422, "pick accept, narrow, park or stop")
+  if (picked === "accept" || picked === "narrow") checkProposal(input.proposal)
+  if (picked === "narrow" && !input.notes?.trim()) throw new Refusal(422, "write the narrower question the project will answer")
+  Object.assign(row, { answer: { picked: [picked], notes: input.notes ?? "" }, decided_by: me(), decided_at: new Date().toISOString() })
+  const found = db.ideas.find((i) => i.id === c.idea)!
+  if (picked === "park") pose(c, "gate2")
+  else if (picked === "stop") kill(c)
+  else {
+    found.proposal = input.proposal
+    recordFact(c, "intake.gate_answered")
+    c.stage = "editorial"
+    for (const l of LANES) c.approvals.push(laneRow(c, l))
+  }
+}
+
+export function changeProposal(c: Candidate, proposal: LaunchProposal) {
+  mustAdopt(c)
+  if (c.stage !== "editorial") throw new Refusal(409, "the project plan is set at Gate 2")
+  checkProposal(proposal)
+  db.ideas.find((i) => i.id === c.idea)!.proposal = proposal
+  recordFact(c, "intake.proposal_changed")
+}
+
+function kill(c: Candidate) {
+  c.stage = "killed"
+  c.task.state = "abandoned"
+}
+
+export function closeCandidate(c: Candidate, reason: string) {
+  mustAdopt(c)
+  if (c.stage !== "selection" || c.round < 2) throw new Refusal(409, "only an idea that Editorial Evaluation sent back can be ended here: use Stop at Gate 2")
+  if (!reason.trim()) throw new Refusal(422, "say why the idea ends here")
+  kill(c)
+}
+
+/** Records one editorial decision; the second approval creates the project and returns its id */
+export function decideEditorial(c: Candidate, a: Approval, input: Schemas["DecideApprovalInput"]): string | undefined {
+  mustBeWritable(c)
+  if (!isOpen(a)) throw new Refusal(409, "this approval has already been decided")
+  if (!input.revision) throw new Refusal(422, "say which version you are deciding on")
+  if (input.revision !== a.subject_revision) throw new Refusal(409, "this changed since you opened it: read the current version, then decide")
+  const author = db.ideas.find((i) => i.id === c.idea)?.author
+  if (me() === author) throw new Refusal(403, "you wrote this idea, so someone else has to decide it")
+  if (me() === c.task.assignee) throw new Refusal(403, "you adopted this idea, so someone else has to decide it")
+  if (c.gates.some((g) => g.decided_by === me())) throw new Refusal(403, "You recorded a gate on this idea, so somebody else has to sign it off.")
+  if (!(db.me.groups ?? []).includes(a.required_role ?? "")) throw new Refusal(403, "deciding this approval needs a role you do not hold")
+  const current = c.approvals.filter((x) => x.subject_revision === revisionOf(c))
+  if (current.some((x) => x.lane !== a.lane && x.resolving_actor === me())) {
+    throw new Refusal(403, "you already decided the other sign-off: two different people have to decide")
+  }
+  if (input.verdict !== "approve" && !input.note?.trim()) throw new Refusal(422, "say why")
+
+  if (input.verdict !== "approve") {
+    resolve(a, input.verdict === "reject" ? "rejected" : "changes_requested", input.note)
+    c.approvals = c.approvals.filter((x) => !isOpen(x))
+    c.stage = "selection"
+    c.round += 1
+    pose(c, "gate1")
+    return undefined
+  }
+  const both = current.some((x) => x.lane !== a.lane && x.state === "approved")
+  if (both) {
+    const proposal = db.ideas.find((i) => i.id === c.idea)?.proposal
+    if (db.projects.some((p) => p.key === proposal?.key)) {
+      throw new Refusal(409, `the project key ${proposal?.key} is already taken: ${nameOf(c.task.assignee ?? "")} can change it in the project plan`)
+    }
+  }
+  resolve(a, "approved", input.note)
+  if (!both) return undefined
+  c.promotedTo = promote(c)
+  c.stage = "promoted"
+  c.task.state = "completed"
+  return c.promotedTo
+}
+
+function resolve(a: Approval, state: string, note?: string) {
+  Object.assign(a, { state, resolving_actor: me(), resolved_at: new Date().toISOString(), decision_note: note || null })
+}
+
+function promote(c: Candidate): string {
+  const proposal = db.ideas.find((i) => i.id === c.idea)!.proposal!
+  const id = proposal.key!.toLowerCase()
+  db.projects.push({ id, key: proposal.key, name: proposal.name, horizon: "bounded", repos: [], approval_flow_name: "story", approval_flow_rev: "2" })
+  const members = (proposal.crew ?? []).filter((m) => m.actor !== proposal.lead)
+  const leadRole = proposal.crew?.find((m) => m.actor === proposal.lead)?.role ?? "member"
+  db.participants[id] = [
+    { actor: proposal.lead, display_name: nameOf(proposal.lead!), roles: [leadRole], lead: true },
+    ...members.map((m) => ({ actor: m.actor, display_name: nameOf(m.actor!), roles: [m.role ?? "member"], lead: false })),
+  ]
+  db.summaries[id] = { past_due: [], awaiting_review: [], workloads: [] }
+  createInvestigation(id, proposal.key!, c.task.id!)
+  return id
+}
+
+/** Puts one seeded idea in the pipeline */
+function seed(fields: Parameters<typeof idea>[0], assignee = "", facts: [type: string, actor: string, at: string][] = []): Candidate {
+  let i = db.ideas.find((x) => x.id === fields.id)
+  if (!i) db.ideas.push((i = idea(fields)))
+  const c = share(i)
+  c.task.assignee = assignee
+  c.facts = []
+  for (const [type, actor, at] of [["idea.shared", i.author ?? "", `${i.shared}T08:00:00Z`] as const, ...facts]) recordFact(c, type, actor, at)
+  return c
+}
+
+const answered = (value: string, by: string, at: string, notes = "") => ({
+  answer: value === "yes" ? { value, notes } : { picked: [value], notes },
+  decided_by: by,
+  decided_at: at,
+})
+
+/** Ideas at every step, so `pnpm dev` shows each state without walking to it */
+export function seedCandidates() {
+  candidates.clear()
+  lastTask = 98
+  lastEvent = 400
+  const story = { type: "story-pitch", story_type: "data-story" }
+
+  // Gate 2 waits for the signed-in person
+  const stations = seed({ id: "idea_000000000002", author: "ada" }, "actor-1", [
+    ["task.assigned", "actor-1", "2026-10-09T09:20:00Z"],
+    ["idea.finding_recorded", "actor-1", "2026-10-09T13:00:00Z"],
+    ["idea.finding_recorded", "actor-1", "2026-10-12T10:00:00Z"],
+    ["idea.finding_recorded", "actor-1", "2026-10-15T16:30:00Z"],
+  ])
+  Object.assign(stations, { stage: "selection", litmusRound: 1, researchRound: 1 })
+  pose(stations, "gate1")
+  Object.assign(stations.gates[0], answered("yes", "actor-1", "2026-10-12T10:30:00Z", "Start with the Alps."))
+  pose(stations, "gate2")
+
+  // Nobody has adopted this one
+  seed({
+    id: "idea_000000000004", author: "tomas", title: "Which school buildings have mould?", ...story, submitted: "2026-10-14", shared: "2026-10-14", task: "WL-5",
+    body: "Parents in four towns say the same thing: the classrooms smell of mould and nobody can show them a report.\n\nThe municipalities inspect every school building. If the reports are public, we can show which buildings wait for repairs, and for how long.",
+  })
+
+  // Editorial Evaluation, with one approval that a later change left behind
+  const rent = seed({
+    id: "idea_000000000005", author: "tomas", title: "Who can still afford to rent in Tromsø?", ...story, submitted: "2026-10-01", shared: "2026-10-01", task: "WL-6",
+    body: "Rents rose faster in Tromsø than in Oslo. Who moves out, and where do they go?",
+    proposal: {
+      key: "RENT", name: "Who can still afford to rent in Tromsø?", lead: "ingerid",
+      crew: [{ actor: "ingerid", role: "data-scientist" }, { actor: "tomas", role: "reporter" }, { actor: "jonas", role: "domain-expert" }],
+      review_due: "2026-12-11", publication_due: "2027-01-22",
+    },
+  }, "ingerid", [
+    ["task.assigned", "ingerid", "2026-10-02T07:30:00Z"],
+    ["idea.finding_recorded", "ingerid", "2026-10-05T09:00:00Z"],
+    ["idea.finding_recorded", "ingerid", "2026-10-13T14:00:00Z"],
+    ["intake.gate_answered", "ingerid", "2026-10-14T08:10:00Z"],
+  ])
+  db.litmusTests.idea_000000000005 = [{ id: "1", date: "2026-10-05", summary: "Relevant to everyone who rents, and nobody has joined the rent data with the moving data yet.", recommendations: ["Keep it to one city."] }]
+  db.preResearch.idea_000000000005 = ["Statistics Norway publishes rents by city and flat size every year.", "The population register has moves between municipalities, by age."]
+  Object.assign(rent, { stage: "editorial", litmusRound: 1, researchRound: 1 })
+  pose(rent, "gate1")
+  Object.assign(rent.gates[0], answered("yes", "ingerid", "2026-10-05T09:30:00Z"))
+  pose(rent, "gate2")
+  Object.assign(rent.gates[1], answered("accept", "ingerid", "2026-10-14T08:10:00Z"))
+  for (const l of LANES) rent.approvals.push(laneRow(rent, l))
+  Object.assign(rent.approvals[1], { state: "approved", resolving_actor: "anaya", resolved_at: "2026-10-15T12:05:00Z" })
+  recordFact(rent, "idea.updated", "tomas", "2026-10-16T09:45:00Z")
+
+  // The example project's idea, and one that was stopped
+  const pfas = seed({ id: "idea_000000000006", author: "tomas", title: "Forever chemicals in Norwegian tap water", ...story, submitted: "2026-09-10", shared: "2026-09-10", task: "IN-104", body: "PFAS turns up in tap water. Which waterworks are over the new limit?" }, "ingerid")
+  Object.assign(pfas, { stage: "promoted", promotedTo: "pfas" })
+  pfas.task.state = "completed"
+  const bikes = seed({ id: "idea_000000000007", author: "liv", title: "Do city bikes replace car trips?", submitted: "2026-09-12", shared: "2026-09-12", task: "WL-7", body: "Three cities publish their trips." }, "liv")
+  Object.assign(bikes, { stage: "killed", litmusRound: 1, researchRound: 1 })
+  bikes.task.state = "abandoned"
+  pose(bikes, "gate1")
+  Object.assign(bikes.gates[0], answered("yes", "liv", "2026-09-15T10:00:00Z"))
+  pose(bikes, "gate2")
+  Object.assign(bikes.gates[1], answered("stop", "liv", "2026-09-22T10:00:00Z", "The trip data has no way to tell which trips replaced a car."))
+}
+

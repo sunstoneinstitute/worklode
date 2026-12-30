@@ -519,7 +519,7 @@ type selfReviewPolicy struct {
 }
 
 // globalPlaceholder returns a handler for a global destination with no
-// implemented capability yet (Intake, Deliveries). The rendered page is
+// implemented capability yet (Deliveries). The rendered page is
 // honest: heading and owning-spec message only, no form, button, count, or
 // fabricated record.
 func (s *server) globalPlaceholder(destination, heading, message string) http.HandlerFunc {

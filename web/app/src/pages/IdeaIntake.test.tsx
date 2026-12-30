@@ -1,156 +1,421 @@
-import { screen, waitFor, within } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
+import { act, screen, waitFor, within } from "@testing-library/react"
+import userEvent, { type UserEvent } from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { afterEach, describe, expect, it } from "vitest"
+import { candidates, recordFact } from "@/mocks/candidates"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
+import { actAs } from "@/mocks/people"
 import { renderApp } from "@/test/render"
 
 const MINE = "idea_000000000001" // private, by the signed-in actor
-const SHARED = "idea_000000000002" // shared, by ada
+const GATE2 = "idea_000000000002" // by ada, adopted by the signed-in actor, at Gate 2
+const NEW = "idea_000000000004" // by tomas, nobody has adopted it
+const EDITORIAL = "idea_000000000005" // by tomas, adopted by ingerid, two sign-offs open
+const RENT = "WL-6" // its intake task
 
 afterEach(() => {
   server.events.removeAllListeners()
   localStorage.clear()
 })
 
-function steps() {
-  return within(screen.getByRole("list", { name: "Intake progress" }))
-    .getAllByRole("listitem")
-    .map((step) => step.textContent)
+const open = (id: string) => renderApp(`/ideas/${id}/intake`)
+
+/** The "What happens next" card once its title says `title` */
+async function next(title: string | RegExp) {
+  await waitFor(() => expect(within(screen.getByRole("region", { name: "What happens next" })).getByRole("heading", { level: 2 })).toHaveTextContent(title))
+  return within(screen.getByRole("region", { name: "What happens next" }))
 }
 
-function findingsRequests() {
-  const urls: string[] = []
+/** The bodies sent to one route */
+function sentTo(method: string, path: RegExp) {
+  const bodies: Promise<unknown>[] = []
   server.events.on("request:start", ({ request }) => {
-    if (/\/(litmus-tests|pre-research|sources)$/.test(new URL(request.url).pathname)) urls.push(request.url)
+    if (request.method === method && path.test(new URL(request.url).pathname)) bodies.push(request.clone().json())
   })
-  return urls
+  return () => Promise.all(bodies)
 }
 
-describe("/ideas/$ideaId/intake", () => {
-  it("shows a private idea's pitch and the Share panel only, and asks for no findings", async () => {
-    const urls = findingsRequests()
-    await renderApp(`/ideas/${MINE}/intake`)
-    expect(await screen.findByRole("heading", { name: "Glacier retreat explainer" })).toBeInTheDocument()
+async function pick(user: UserEvent, label: string | HTMLElement, option: string) {
+  await user.click(typeof label === "string" ? screen.getByLabelText(label) : label)
+  await user.click(screen.getByRole("option", { name: option }))
+}
+
+function currentStage() {
+  return within(screen.getByRole("list", { name: "Stages" })).getAllByRole("listitem").find((s) => s.getAttribute("aria-current") === "step")?.textContent
+}
+
+describe("a private idea", () => {
+  it("shows its pitch and Share only, and asks for nothing else", async () => {
+    const urls: string[] = []
+    server.events.on("request:start", ({ request }) => {
+      if (/\/(litmus-tests|pre-research|sources|intake\/.*)$/.test(new URL(request.url).pathname)) urls.push(request.url)
+    })
+    await open(MINE)
+    expect(await screen.findByRole("heading", { level: 1, name: "Glacier retreat explainer" })).toBeInTheDocument()
     expect(screen.getByRole("region", { name: "Pitch" })).toBeInTheDocument()
-    expect(within(screen.getByRole("region", { name: "Private idea" })).getByRole("button", { name: "Share" })).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Authorize AI pre-research" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("list", { name: "Intake progress" })).not.toBeInTheDocument()
+    expect((await next("Share this idea when it is ready")).getByRole("button", { name: "Share" })).toBeInTheDocument()
+    expect(screen.queryByRole("region", { name: "Litmus test" })).not.toBeInTheDocument()
     expect(urls).toEqual([])
   })
 
-  it("switches to the intake view once shared from the panel", async () => {
+  it("becomes an idea someone can adopt once shared", async () => {
     const user = userEvent.setup()
-    await renderApp(`/ideas/${MINE}/intake`)
+    await open(MINE)
     await user.click(await screen.findByRole("button", { name: "Share" }))
     const dialog = screen.getByRole("dialog")
     expect(dialog).toHaveTextContent("cannot be made private again")
     await user.click(within(dialog).getByRole("button", { name: "Yes" }))
-
-    expect(await screen.findByRole("list", { name: "Intake progress" })).toBeInTheDocument()
-    expect(screen.queryByRole("region", { name: "Private idea" })).not.toBeInTheDocument()
+    expect(await next("Someone has to adopt this idea")).toBeTruthy()
   })
+})
 
-  it("authorizes pre-research, and the second step is done once a pre-research row exists", async () => {
+describe("a shared idea before Selection", () => {
+  it("goes from adopting to Gate 1, Gate 2 and Editorial Evaluation without a reload", async () => {
     const user = userEvent.setup()
-    await renderApp(`/ideas/${SHARED}/intake`)
-    await screen.findByRole("list", { name: "Intake progress" })
-    await waitFor(() => expect(steps()).toEqual(["Litmus(done)", "AI Pre-Research(to do)", "Decision(to do)"]))
+    const proposals = sentTo("POST", /\/gate2$/)
+    await open(NEW)
+    let card = await next("Someone has to adopt this idea")
+    expect(currentStage()).toContain("Discovery")
+    await user.click(card.getByRole("button", { name: "Adopt this idea" }))
+    await user.click(card.getByRole("button", { name: "Confirm" }))
 
-    await user.click(screen.getByRole("button", { name: "Authorize AI pre-research" }))
-    await waitFor(() => expect(steps()).toEqual(["Litmus(done)", "AI Pre-Research(done)", "Decision(to do)"]))
-    expect(db.ideas.find((i) => i.id === SHARED)?.intake).toEqual({ pre_research_authorized: true, decision: "" })
-    expect(screen.getByRole("button", { name: "Accept" })).toBeInTheDocument()
-  })
+    card = await next("Start Selection")
+    await user.click(card.getByRole("button", { name: "Start Selection" }))
+    await user.click(card.getByRole("button", { name: "Confirm" }))
 
-  it("records Accept optimistically", async () => {
+    // The litmus test needs a summary before anything is sent
+    card = await next("Add the litmus test result")
+    expect(currentStage()).toContain("Selection")
+    await user.click(card.getByRole("button", { name: "Add the result" }))
+    expect(card.getByText("Write what the litmus test said.")).toBeInTheDocument()
+    await waitFor(() => expect(card.getByLabelText("What did the test say?")).toHaveFocus())
+    await user.type(card.getByLabelText("What did the test say?"), "It matters to every parent.")
+    await user.type(card.getByLabelText("Recommendations (optional)"), "- Start with four towns{enter}- Ask for the reports")
+    await user.click(card.getByRole("button", { name: "Add the result" }))
+
+    card = await next("Gate 1: is this idea worth a few days of pre-research?")
+    // The focus moves to the new state, so it is read out
+    await waitFor(() => expect(card.getByRole("heading", { level: 2 })).toHaveFocus())
+    const litmus = within(screen.getByRole("region", { name: "Litmus test" }))
+    expect(litmus.getByText("It matters to every parent.")).toBeInTheDocument()
+    expect(litmus.getByText("Start with four towns")).toBeInTheDocument()
+
+    await user.click(card.getByRole("button", { name: "Record the answer" }))
+    expect(card.getByText("Pick one of the answers.")).toBeInTheDocument()
+    await user.click(card.getByRole("radio", { name: /^Not sure yet/ }))
+    await user.click(card.getByRole("button", { name: "Record the answer" }))
+    expect(await card.findByText(/The last answer was “Not sure yet”/)).toBeInTheDocument()
+    await user.click(card.getByRole("radio", { name: /^Yes/ }))
+    await user.click(card.getByRole("button", { name: "Record the answer" }))
+
+    card = await next("Add what pre-research found")
+    await user.type(card.getByLabelText("What did you find?"), "Every town publishes its inspections.")
+    await user.click(card.getByRole("button", { name: "Add the findings" }))
+
+    card = await next("Gate 2: is this worth a full project?")
+    await user.click(card.getByRole("radio", { name: /^Yes, make it a project/ }))
+    // A suggested name and key, the adopter as lead, and nothing guessed about the dates
+    expect(card.getByLabelText("Project name")).toHaveValue("Which school buildings have mould?")
+    expect(card.getByLabelText("Project key")).toHaveValue("SCHOOL")
+    expect(card.getByLabelText("Lead")).toHaveTextContent("Sam Vik")
+    await user.click(card.getByRole("button", { name: "Send to Editorial Evaluation" }))
+    expect(card.getByText("Set the date of publication.")).toBeInTheDocument()
+    await user.type(card.getByLabelText("Internal review done by"), "2027-02-01")
+    await user.type(card.getByLabelText("Published by"), "2027-01-01")
+    expect(card.getByText("Publication cannot come before the internal review.")).toBeInTheDocument()
+    await user.clear(card.getByLabelText("Published by"))
+    await user.type(card.getByLabelText("Published by"), "2027-03-01")
+    await user.click(card.getByRole("button", { name: "Add a person" }))
+    const member = card.getByRole("group", { name: "Crew member 1" })
+    await pick(user, within(member).getByLabelText("Person"), "Tomas Lind")
+    await pick(user, within(member).getByLabelText("Role"), "Reporter")
+    await user.click(card.getByRole("button", { name: "Send to Editorial Evaluation" }))
+
+    expect(await next("An Editor and the Science Lead each decide")).toBeTruthy()
+    expect(currentStage()).toContain("Editorial Evaluation")
+    expect(await proposals()).toEqual([
+      {
+        picked: "accept",
+        notes: "",
+        proposal: {
+          key: "SCHOOL",
+          name: "Which school buildings have mould?",
+          lead: "actor-1",
+          crew: [{ actor: "tomas", role: "reporter" }],
+          review_due: "2027-02-01",
+          publication_due: "2027-03-01",
+        },
+      },
+    ])
+    expect(within(screen.getByRole("region", { name: "Project plan" })).getByText("Tomas Lind")).toBeInTheDocument()
+  }, 60_000)
+
+  it("tells an approver what adopting costs, and hands the idea to someone else", async () => {
     const user = userEvent.setup()
-    db.ideas.find((i) => i.id === SHARED)!.intake = { pre_research_authorized: true, decision: "" }
-    let release = () => {}
-    const held = new Promise<void>((resolve) => (release = resolve))
-    let sent: unknown
-    server.use(
-      http.patch("/api/v1/ideas/:id/intake", async ({ request }) => {
-        sent = await request.json()
-        await held
-        return HttpResponse.json(db.ideas.find((i) => i.id === SHARED))
-      }),
-    )
-    await renderApp(`/ideas/${SHARED}/intake`)
-    await user.click(await screen.findByRole("button", { name: "Accept" }))
-
-    // Before the server answers
-    expect(await screen.findByText("Decision recorded: Accepted")).toBeInTheDocument()
-    await waitFor(() => expect(sent).toEqual({ pre_research_authorized: true, decision: "accept" }))
-    release()
+    actAs("marit")
+    await open(NEW)
+    const card = await next("Someone has to adopt this idea")
+    expect(card.getByText(/not if you adopt it/)).toBeInTheDocument()
+    await user.click(card.getByText("Ask someone else to take it on"))
+    await user.click(card.getByRole("button", { name: "Give it to them" }))
+    expect(card.getByText("Pick who takes the idea on.")).toBeInTheDocument()
+    await pick(user, card.getByLabelText("Person"), "Liv Dahl")
+    await user.click(card.getByRole("button", { name: "Give it to them" }))
+    expect((await next("Liv Dahl starts Selection")).getByText("Only Liv Dahl, who adopted this idea, can do this.")).toBeInTheDocument()
   })
 
-  it("rolls the decision back when the server refuses it", async () => {
+  it("lets its author delete it, and nobody else", async () => {
     const user = userEvent.setup()
-    server.use(http.patch("/api/v1/ideas/:id/intake", () => HttpResponse.json({ error: "decision refused" }, { status: 400 })))
-    await renderApp(`/ideas/${SHARED}/intake`)
-    await user.click(await screen.findByRole("button", { name: "Park" }))
-
-    expect(await screen.findByText("decision refused")).toBeInTheDocument()
-    await waitFor(() => expect(steps()).toContain("Decision(to do)"))
-    expect(screen.queryByText("Decision recorded: Parked")).not.toBeInTheDocument()
+    actAs("tomas")
+    const { router } = await open(NEW)
+    await user.click(await screen.findByRole("button", { name: "Delete this idea" }))
+    await user.click(screen.getByRole("button", { name: "Confirm" }))
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ideas"))
+    expect(db.ideas.some((i) => i.id === NEW)).toBe(false)
   })
 
+  it("has no Delete for someone who neither wrote nor adopted it", async () => {
+    await open(NEW)
+    await next("Someone has to adopt this idea")
+    expect(screen.queryByRole("button", { name: "Delete this idea" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Edit pitch" })).not.toBeInTheDocument()
+  })
+})
+
+describe("Selection", () => {
+  it("tells someone who did not adopt the idea who acts, and offers them no act", async () => {
+    actAs("jonas")
+    await open(GATE2)
+    const card = await next("Sam Vik answers Gate 2: is this worth a full project?")
+    expect(card.getByText("Only Sam Vik, who adopted this idea, can do this.")).toBeInTheDocument()
+    expect(card.queryByRole("radio")).not.toBeInTheDocument()
+    expect(card.queryByText("Someone else should take it on")).not.toBeInTheDocument()
+  })
+
+  it("asks for the narrower question before it narrows", async () => {
+    const user = userEvent.setup()
+    const sent = sentTo("POST", /\/gate2$/)
+    await open(GATE2)
+    const card = await next(/^Gate 2/)
+    await user.click(card.getByRole("radio", { name: /narrower question/ }))
+    await user.type(card.getByLabelText("Internal review done by"), "2027-02-01")
+    await user.type(card.getByLabelText("Published by"), "2027-03-01")
+    await user.click(card.getByRole("button", { name: "Send to Editorial Evaluation" }))
+    expect(card.getByText("Write the question the project will answer.")).toBeInTheDocument()
+    expect(await sent()).toEqual([])
+    await user.type(card.getByLabelText("The narrower question"), "Which stations in the Alps closed?")
+    await user.click(card.getByRole("button", { name: "Send to Editorial Evaluation" }))
+    await next("An Editor and the Science Lead each decide")
+    expect(await sent()).toMatchObject([{ picked: "narrow", notes: "Which stations in the Alps closed?" }])
+  })
+
+  it("catches a project key that is taken before it is sent", async () => {
+    const user = userEvent.setup()
+    await open(GATE2)
+    const card = await next(/^Gate 2/)
+    await user.click(card.getByRole("radio", { name: /^Yes, make it a project/ }))
+    await user.clear(card.getByLabelText("Project key"))
+    await user.type(card.getByLabelText("Project key"), "wl")
+    await user.click(card.getByRole("button", { name: "Send to Editorial Evaluation" }))
+    expect(card.getByText("WL is already taken by another project. Pick another key.")).toBeInTheDocument()
+  })
+
+  it("parks an idea, which stays answerable, and stops one, which ends it", async () => {
+    const user = userEvent.setup()
+    await open(GATE2)
+    let card = await next(/^Gate 2/)
+    await user.click(card.getByRole("radio", { name: /^Not now/ }))
+    await user.click(card.getByRole("button", { name: "Record the answer" }))
+    expect(await screen.findByText("Sam Vik answered Gate 2: Not now")).toBeInTheDocument()
+
+    card = await next(/^Gate 2/)
+    await user.click(card.getByRole("radio", { name: /^No, stop here/ }))
+    await user.type(card.getByLabelText("Why (optional)"), "The registry already has a map.")
+    await user.click(card.getByRole("button", { name: "Stop this idea for good" }))
+    card = await next("Nothing: this idea was stopped")
+    expect(card.getByText("The registry already has a map.")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add source" })).not.toBeInTheDocument()
+  })
+
+  it("shows the server's refusal and records nothing", async () => {
+    const user = userEvent.setup()
+    server.use(http.post("/api/v1/intake/:id/gate2", () => HttpResponse.json({ error: "record what pre-research found first" }, { status: 409 })))
+    await open(GATE2)
+    const card = await next(/^Gate 2/)
+    await user.click(card.getByRole("radio", { name: /^Not now/ }))
+    await user.click(card.getByRole("button", { name: "Record the answer" }))
+    expect(await card.findByRole("alert")).toHaveTextContent("Record what pre-research found first. Nothing was recorded.")
+  })
+})
+
+describe("Editorial Evaluation", () => {
+  const signOff = (role: string) => within(screen.getByRole("region", { name: `${role} sign-off` }))
+
+  it("shows an outdated approval as outdated, with what changed since", async () => {
+    await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    const science = signOff("Science Lead")
+    expect(science.getByText("Approval outdated")).toBeInTheDocument()
+    expect(science.getByText(/Anaya Rao approved/)).toHaveTextContent(/the version of 14 October/)
+    expect(science.getByRole("listitem")).toHaveTextContent(/The pitch was edited by Tomas Lind/)
+    expect(signOff("Editor").getByText("Only an Editor can decide this.")).toBeInTheDocument()
+  })
+
+  it.each([
+    ["tomas", "You wrote this idea, so someone else has to decide it."],
+    ["ingerid", "You adopted this idea, so someone else has to decide it."],
+  ])("tells %s why they cannot decide", async (actor, why) => {
+    actAs(actor)
+    db.me.groups = ["editors", "science-leads"]
+    await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    expect(signOff("Editor").getByText(why)).toBeInTheDocument()
+    expect(signOff("Editor").queryByRole("button")).not.toBeInTheDocument()
+  })
+
+  it("tells someone who answered a gate before handing the idea over why they cannot decide", async () => {
+    candidates.get(RENT)!.gates[0].decided_by = "marit"
+    actAs("marit")
+    await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    expect(signOff("Editor").getByText("You answered a gate on this idea, so someone else has to decide it.")).toBeInTheDocument()
+  })
+
+  it("creates the project once both have approved the same version", async () => {
+    const user = userEvent.setup()
+    const sent = sentTo("POST", /\/decide$/)
+    const version = candidates.get(RENT)!.facts.at(-1)!.revision
+    actAs("marit")
+    db.me.groups = ["editors", "science-leads"]
+    const { queryClient } = await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    await user.click(signOff("Editor").getByRole("button", { name: "Approve this version" }))
+    expect(await signOff("Editor").findByText(/Marit Holt approved this version/)).toBeInTheDocument()
+    // One person cannot give both
+    expect(signOff("Science Lead").getByText("You gave the other approval. Two different people have to decide.")).toBeInTheDocument()
+
+    actAs("anaya")
+    await act(() => queryClient.invalidateQueries())
+    await user.click(await signOff("Science Lead").findByRole("button", { name: "Approve this version" }))
+    const card = await next("This idea is now a project")
+    expect(await card.findByRole("link", { name: "Open the project “Who can still afford to rent in Tromsø?”" })).toHaveAttribute("href", "/projects/rent")
+    expect(await sent()).toMatchObject([{ verdict: "approve", revision: version }, { verdict: "approve", revision: version }])
+    expect(screen.queryByRole("button", { name: "Add source" })).not.toBeInTheDocument()
+  })
+
+  it("needs a reason to send the idea back, and then shows it to the person who adopted it", async () => {
+    const user = userEvent.setup()
+    actAs("marit")
+    const { queryClient } = await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    const editor = signOff("Editor")
+    await user.click(editor.getByRole("button", { name: "Send back to Selection" }))
+    expect(editor.getByText("Write the reason first, so the others know what to change.")).toBeInTheDocument()
+    await waitFor(() => expect(editor.getByLabelText("Note")).toHaveFocus())
+    await user.type(editor.getByLabelText("Note"), "Oslo has the same story.")
+    await user.click(editor.getByRole("button", { name: "Send back to Selection" }))
+    await next("Ingerid Solheim adds the litmus test result")
+
+    actAs("ingerid")
+    await act(() => queryClient.invalidateQueries())
+    const card = await next("Add the litmus test result")
+    expect(card.getByText(/Marit Holt \(Editor\) sent this idea back/)).toBeInTheDocument()
+    expect(card.getByText("Oslo has the same story.")).toBeInTheDocument()
+
+    await user.click(card.getByText("End this idea instead"))
+    await user.click(card.getByRole("button", { name: "End this idea for good" }))
+    expect(card.getByText("Write why the idea ends here.")).toBeInTheDocument()
+    await user.type(card.getByLabelText("Why does it end here?"), "We agree.")
+    await user.click(card.getByRole("button", { name: "End this idea for good" }))
+    await next("Nothing: this idea was stopped")
+  })
+
+  it("records nothing on a version that changed meanwhile, shows the change, and waits until it is read", async () => {
+    const user = userEvent.setup()
+    actAs("marit")
+    const sent = sentTo("POST", /\/decide$/)
+    await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    const editor = signOff("Editor")
+    await user.type(editor.getByLabelText("Note"), "Strong pitch.")
+    recordFact(candidates.get(RENT)!, "document.registered", "ingerid", "2026-10-17T08:00:00Z")
+    await user.click(editor.getByRole("button", { name: "Approve this version" }))
+
+    expect(await screen.findByText("The dossier changed while you had it open. Read the changes before you decide.")).toBeInTheDocument()
+    expect(editor.getByRole("alert")).toHaveTextContent("Nothing was recorded.")
+    expect(screen.getAllByText(/A source was added/)[0]).toBeInTheDocument()
+    expect(editor.getByRole("button", { name: "Approve this version" })).toBeDisabled()
+    // What was typed stays
+    expect(editor.getByLabelText("Note")).toHaveValue("Strong pitch.")
+
+    await user.click(screen.getByRole("button", { name: "I have read the changes" }))
+    await user.click(editor.getByRole("button", { name: "Approve this version" }))
+    expect(await editor.findByText(/Marit Holt approved this version/)).toBeInTheDocument()
+    const [first, second] = (await sent()) as { revision: string }[]
+    expect(second.revision).toBe(candidates.get(RENT)!.facts.at(-1)!.revision)
+    expect(first.revision).not.toBe(second.revision)
+  })
+
+  it("lets the server refuse when it does not say which roles the reader has", async () => {
+    const user = userEvent.setup()
+    actAs("jonas")
+    delete db.me.groups
+    await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    await user.click(signOff("Editor").getByRole("button", { name: "Approve this version" }))
+    expect(await signOff("Editor").findByRole("alert")).toHaveTextContent("Deciding this approval needs a role you do not hold. Nothing was recorded.")
+  })
+
+  it("changes the project plan, which outdates the approvals", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    await user.click(screen.getByRole("button", { name: "Change the plan" }))
+    await user.clear(screen.getByLabelText("Project key"))
+    await user.type(screen.getByLabelText("Project key"), "TROMSO")
+    await user.click(screen.getByRole("button", { name: "Save the plan" }))
+    expect(await screen.findByText("(TROMSO)")).toBeInTheDocument()
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Science Lead sign-off" })).getByText(/project plan was changed/)).toBeInTheDocument())
+  })
+})
+
+describe("the dossier", () => {
   it("adds a source with the sources category", async () => {
     const user = userEvent.setup()
-    await renderApp(`/ideas/${SHARED}/intake`)
-    await user.click(await screen.findByRole("button", { name: "Sources" }))
-    expect(await screen.findByText("Station registry")).toBeInTheDocument()
-
-    await user.click(screen.getByRole("button", { name: "Add Source" }))
+    await open(GATE2)
+    await user.click(await screen.findByRole("button", { name: "Add source" }))
     expect(await screen.findByText("Untitled source")).toBeInTheDocument()
-    expect(db.documents.at(-1)).toMatchObject({ name: "Untitled source", idea: SHARED, category: "sources" })
+    expect(db.documents.at(-1)).toMatchObject({ category: "sources", idea: GATE2 })
   })
 
-  it("says so when the idea has no litmus test", async () => {
-    const user = userEvent.setup()
-    db.litmusTests = {}
-    await renderApp(`/ideas/${SHARED}/intake`)
-    await user.click(await screen.findByRole("button", { name: "Litmus" }))
-    expect(await screen.findByText("No litmus test yet.")).toBeInTheDocument()
+  it("shows the newest litmus test, and earlier ones folded away", async () => {
+    await open(GATE2)
+    const litmus = within(await screen.findByRole("region", { name: "Litmus test" }))
+    expect(await litmus.findByRole("article", { name: "Litmus test of 12 October" })).toHaveTextContent("Strong fit once narrowed to one region.")
+    expect(litmus.getByText("Too broad as pitched.").closest("details")).not.toHaveAttribute("open")
   })
 
-  it("shows the newest litmus test first", async () => {
+  it("edits the pitch in a side panel for its author", async () => {
     const user = userEvent.setup()
-    await renderApp(`/ideas/${SHARED}/intake`)
-    await user.click(await screen.findByRole("button", { name: "Litmus" }))
-    expect(await screen.findByText("Strong fit once narrowed to one region.")).toBeInTheDocument()
-    expect(screen.getByRole("combobox", { name: "Litmus test" })).toHaveTextContent("Latest (Oct 12, 2026)")
-  })
-
-  it("edits the pitch in a side panel for its author only", async () => {
-    const user = userEvent.setup()
-    await renderApp(`/ideas/${MINE}/intake`)
+    actAs("tomas")
+    await open(NEW)
     await user.click(await screen.findByRole("button", { name: "Edit pitch" }))
-    const panel = await screen.findByRole("dialog", { name: "Edit idea" })
-    const body = within(panel).getByLabelText("Idea")
-    await user.type(body, "A shorter pitch.")
-    await user.click(within(panel).getByRole("button", { name: "Save" }))
-
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
-    expect(await within(screen.getByRole("region", { name: "Pitch" })).findByText("A shorter pitch.")).toBeInTheDocument()
-  })
-
-  it("has no Edit pitch on another actor's idea", async () => {
-    await renderApp(`/ideas/${SHARED}/intake`)
-    await screen.findByRole("region", { name: "Pitch" })
-    expect(screen.queryByRole("button", { name: "Edit pitch" })).not.toBeInTheDocument()
+    const title = within(screen.getByRole("dialog")).getByLabelText("Title")
+    await user.clear(title)
+    await user.type(title, "Mould in schools")
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    expect(await screen.findByRole("heading", { level: 1, name: "Mould in schools" })).toBeInTheDocument()
   })
 
   it("renders Not Found for an idea the caller cannot see", async () => {
-    await renderApp("/ideas/idea_000000000003/intake")
-    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument()
+    await open("idea_000000000003")
+    expect(await screen.findByText(/not found/i)).toBeInTheDocument()
   })
 
   it("is where an idea's title links from the Ideas list", async () => {
     await renderApp("/ideas")
-    const link = await screen.findByRole("link", { name: "Map every weather station" })
-    expect(link).toHaveAttribute("href", `/ideas/${SHARED}/intake`)
+    expect(await screen.findByRole("link", { name: "Map every weather station" })).toHaveAttribute("href", `/ideas/${GATE2}/intake`)
   })
 })

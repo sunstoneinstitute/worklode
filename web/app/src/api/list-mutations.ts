@@ -81,11 +81,11 @@ export function useCreateInList<T, V>(resource: ListResource, create: (variables
   })
 }
 
-/** The server's own message when it refused the write (a 400), else a generic one */
-function saveMessage(error: Error, noun: string) {
-  return error instanceof HttpError && error.status === 400 && error.message
+/** The server's own message when it refused the write (a 400, or a 409 rule), else a generic one */
+function refusedMessage(error: Error, verb: "save" | "delete", noun: string) {
+  return error instanceof HttpError && (error.status === 400 || error.status === 409) && error.message
     ? error.message
-    : `Couldn't save the ${noun}`
+    : `Couldn't ${verb} the ${noun}`
 }
 
 /**
@@ -112,7 +112,7 @@ export function useUpdateInList<T extends WithId>(
     },
     onError: (error, _variables, context) => {
       if (context?.previous) patchCached(queryClient, resource, context.id, context.previous)
-      toast.error(saveMessage(error, resource.noun))
+      toast.error(refusedMessage(error, "save", resource.noun))
     },
     onSettled: () => refetchIfLast(queryClient, resource),
   })
@@ -135,13 +135,13 @@ export function useRemoveFromList<T extends WithId>(resource: ListResource, remo
     onSuccess: (_data, id) => {
       if (resource.detailKey) queryClient.removeQueries({ queryKey: resource.detailKey(id) })
     },
-    onError: (_error, _id, snapshot) => {
+    onError: (error, _id, snapshot) => {
       // Restoring the whole snapshot while another write is in flight would
       // undo that write too; the final refetch brings the row back instead
       if (isLastMutation(queryClient, resource)) {
         for (const [key, items] of snapshot ?? []) queryClient.setQueryData(key, items)
       }
-      toast.error(`Couldn't delete the ${resource.noun}`)
+      toast.error(refusedMessage(error, "delete", resource.noun))
     },
     onSettled: () => refetchIfLast(queryClient, resource),
   })

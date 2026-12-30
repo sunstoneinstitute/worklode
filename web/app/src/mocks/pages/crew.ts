@@ -1,0 +1,212 @@
+import { HttpResponse, http } from "msw"
+import type { CrewHistoryEntry, CrewInvitation } from "@/api/crew"
+import type { components } from "@/api/schema"
+import { db } from "../db"
+import { Refusal, investigations, nextId } from "../investigation"
+import { me, nameOf } from "../people"
+import { act } from "./stage"
+
+// A project's Crew (WL-REQ-1605): its roster, invitations, the steps of a
+// lead handoff, and its history, with the server's rules and words.
+
+type Schemas = components["schemas"]
+
+const invitations: Record<string, CrewInvitation[]> = {}
+const history: Record<string, CrewHistoryEntry[]> = {}
+
+function roster(id: unknown) {
+  const members = db.participants[String(id)]
+  if (!members) throw new Refusal(404, "not found")
+  return members
+}
+
+/** The roster of a project that can still change */
+function open(id: unknown) {
+  if (investigations.get(String(id))?.closed) throw new Refusal(409, "this project is closed: you can still read everything in it, but nothing changes any more")
+  return roster(id)
+}
+
+function record(project: string, text: string) {
+  history[project] = [{ event: nextId(), at: new Date().toISOString(), text, by: me() }, ...(history[project] ?? [])]
+}
+
+function join(project: string, actor: string, role: string, lead: boolean) {
+  const members = open(project)
+  const person = db.crew.find((c) => c.actor === actor)
+  if (!person) throw new Refusal(404, "not found")
+  if (lead && members.some((m) => m.lead)) throw new Refusal(422, "this project already has a lead; the lead moves with a handoff")
+  const found = members.find((m) => m.actor === actor)
+  if (found?.roles?.includes(role)) throw new Refusal(422, `${nameOf(actor)} already has the role ${role}`)
+  const member = found ?? { actor, display_name: person.display_name, roles: [], lead: false, added_at: new Date().toISOString() }
+  Object.assign(member, { roles: [...(member.roles ?? []), role], lead: member.lead || lead })
+  if (!found) members.push(member)
+  return member
+}
+
+/** The pending handoff, completed once the next lead and either the current one or two stand-ins agreed */
+function handoffStep(project: string, step: (h: Schemas["LeadHandoff"], roles: string[]) => void) {
+  const members = open(project)
+  const handoff = db.leadHandoffs[project]
+  if (!handoff) throw new Refusal(404, `project ${project} has no pending lead handoff: not found`)
+  step(handoff, members.find((m) => m.actor === me())?.roles ?? [])
+  if (handoff.incoming_accepted_at && (handoff.outgoing_accepted_at || (handoff.editor_authorized_by && handoff.science_lead_authorized_by))) {
+    handoff.state = "completed"
+    for (const m of members) m.lead = m.actor === handoff.to
+    delete db.leadHandoffs[project]
+    record(project, `${nameOf(handoff.to ?? "")} took over the lead from ${nameOf(handoff.from ?? "")}`)
+  }
+  return HttpResponse.json(handoff)
+}
+
+function invitation(project: string, id: unknown) {
+  open(project)
+  const found = invitations[project]?.find((i) => String(i.id) === id)
+  if (!found) throw new Refusal(404, `invitation ${id} of project ${project}: not found`)
+  if (found.linked_actor) throw new Refusal(422, `${found.display_name} has already joined the Crew as ${found.linked_actor}`)
+  return found
+}
+
+export const handlers = [
+  http.get("/api/v1/projects/:id/participants", ({ params }) => {
+    const project = String(params.id)
+    return act(() => HttpResponse.json({ participants: roster(project), lead_handoff: db.leadHandoffs[project], invitations: invitations[project] }))
+  }),
+
+  http.post("/api/v1/projects/:id/participants", ({ params, request }) => {
+    const project = String(params.id)
+    return act(async () => {
+      const input = (await request.json()) as Schemas["AddCrewMemberInput"]
+      const role = input.role || "member"
+      const member = join(project, input.actor ?? "", role, input.lead ?? false)
+      record(project, `${nameOf(me())} added ${nameOf(input.actor ?? "")} (${role})`)
+      return HttpResponse.json(member, { status: 201 })
+    })
+  }),
+
+  http.delete("/api/v1/projects/:id/participants/:actor", ({ params }) => {
+    const project = String(params.id)
+    return act(() => {
+      const members = open(project)
+      const at = members.findIndex((m) => m.actor === params.actor)
+      if (at < 0) throw new Refusal(404, "not found")
+      const name = nameOf(String(params.actor))
+      if (members[at].lead) throw new Refusal(422, `${name} leads this project; hand the lead off first, then remove them`)
+      const owned = db.tasks.filter((t) => t.project === project && t.assignee === params.actor && !["merged", "completed", "released", "abandoned"].includes(t.state ?? ""))
+      if (owned.length) {
+        throw new Refusal(422, `${name} still owns open work on this project; give it to somebody else or finish it first: ${owned.map((t) => `task ${t.id} (${t.title})`).join(", ")}`)
+      }
+      members.splice(at, 1)
+      record(project, `${nameOf(me())} removed ${name}`)
+      return new HttpResponse(null, { status: 204 })
+    })
+  }),
+
+  http.post("/api/v1/projects/:id/lead-handoff", ({ params, request }) => {
+    const project = String(params.id)
+    return act(async () => {
+      const members = open(project)
+      const from = members.find((m) => m.lead)?.actor
+      const { to = "" } = (await request.json()) as Schemas["RequestLeadHandoffInput"]
+      if (!from) throw new Refusal(422, "this project has no lead to hand off; add someone to the Crew as lead instead")
+      if (db.leadHandoffs[project]) throw new Refusal(422, "a handoff of the lead is already under way; finish or cancel it first")
+      if (!members.some((m) => m.actor === to)) throw new Refusal(422, `${to} is not on the Crew of this project; add them to the Crew first`)
+      const handoff: Schemas["LeadHandoff"] = { id: nextId(), project, from, to, state: "pending", requested_by: me(), requested_at: new Date().toISOString() }
+      db.leadHandoffs[project] = handoff
+      record(project, `${nameOf(me())} asked ${nameOf(to)} to take over the lead`)
+      return HttpResponse.json(handoff, { status: 201 })
+    })
+  }),
+
+  http.delete("/api/v1/projects/:id/lead-handoff", ({ params }) => {
+    const project = String(params.id)
+    return act(() => {
+      open(project)
+      const handoff = db.leadHandoffs[project]
+      if (!handoff) throw new Refusal(404, `project ${project} has no pending lead handoff: not found`)
+      if (![handoff.from, handoff.to, handoff.requested_by].includes(me())) {
+        throw new Refusal(422, `only ${handoff.from}, ${handoff.to} or the person who asked for this handoff can cancel it`)
+      }
+      delete db.leadHandoffs[project]
+      record(project, `${nameOf(me())} cancelled the handoff of the lead`)
+      return new HttpResponse(null, { status: 204 })
+    })
+  }),
+
+  http.post("/api/v1/projects/:id/lead-handoff/accept", ({ params }) =>
+    act(() =>
+      handoffStep(String(params.id), (h) => {
+        const at = me() === h.from ? "outgoing_accepted_at" : me() === h.to ? "incoming_accepted_at" : undefined
+        if (!at) throw new Refusal(422, `only ${h.from}, who leads now, and ${h.to}, who would lead next, can accept this handoff`)
+        if (h[at]) throw new Refusal(422, `${me()} already accepted this handoff`)
+        h[at] = new Date().toISOString()
+      }),
+    ),
+  ),
+
+  http.post("/api/v1/projects/:id/lead-handoff/authorize", ({ params }) =>
+    act(() =>
+      handoffStep(String(params.id), (h, roles) => {
+        if (me() === h.to) throw new Refusal(422, `${me()} would lead next, so somebody else has to stand in for the current lead`)
+        if ([h.editor_authorized_by, h.science_lead_authorized_by].includes(me())) {
+          throw new Refusal(422, `${me()} already stood in for the current lead; the second person has to be somebody else`)
+        }
+        if (roles.includes("editor") && !h.editor_authorized_by) h.editor_authorized_by = me()
+        else if (roles.includes("science-lead") && !h.science_lead_authorized_by) h.science_lead_authorized_by = me()
+        else if (!roles.includes("editor") && !roles.includes("science-lead")) {
+          throw new Refusal(422, "only an editor and a science lead on this project's Crew can stand in for the current lead")
+        } else throw new Refusal(422, "somebody with your role on this project already stood in for the current lead")
+      }),
+    ),
+  ),
+
+  http.post("/api/v1/projects/:id/invitations", ({ params, request }) => {
+    const project = String(params.id)
+    return act(async () => {
+      open(project)
+      const input = (await request.json()) as { display_name: string; email: string; role: string }
+      const name = input.display_name.trim()
+      if (!name) throw new Refusal(422, "say who is invited: a name is missing")
+      if (input.email && invitations[project]?.some((i) => i.email === input.email && !i.linked_actor)) {
+        throw new Refusal(422, `${input.email} is already invited to this project`)
+      }
+      const invited: CrewInvitation = { id: nextId(), display_name: name, email: input.email || undefined, role: input.role || "member", invited_at: new Date().toISOString(), invited_by: me() }
+      invitations[project] = [...(invitations[project] ?? []), invited]
+      record(project, `${nameOf(me())} invited ${name} (${invited.role})`)
+      return HttpResponse.json(invited, { status: 201 })
+    })
+  }),
+
+  http.post("/api/v1/projects/:id/invitations/:inv/link", ({ params, request }) => {
+    const project = String(params.id)
+    return act(async () => {
+      const found = invitation(project, params.inv)
+      const { actor } = (await request.json()) as { actor: string }
+      const member = join(project, actor, found.role, false)
+      Object.assign(found, { linked_actor: actor, linked_at: new Date().toISOString() })
+      record(project, `${found.display_name} signed in as ${nameOf(actor)} and joined (${found.role})`)
+      return HttpResponse.json(member)
+    })
+  }),
+
+  http.delete("/api/v1/projects/:id/invitations/:inv", ({ params }) => {
+    const project = String(params.id)
+    return act(() => {
+      const found = invitation(project, params.inv)
+      invitations[project] = invitations[project].filter((i) => i !== found)
+      record(project, `${nameOf(me())} withdrew the invitation of ${found.display_name}`)
+      return new HttpResponse(null, { status: 204 })
+    })
+  }),
+
+  http.get("/api/v1/projects/:id/crew-history", ({ params }) =>
+    act(() => {
+      roster(params.id)
+      return HttpResponse.json({ history: history[String(params.id)] ?? [] })
+    }),
+  ),
+]
+
+export function reset() {
+  for (const project of Object.keys(invitations)) delete invitations[project]
+  for (const project of Object.keys(history)) delete history[project]
+}

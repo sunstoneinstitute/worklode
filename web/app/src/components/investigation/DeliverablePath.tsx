@@ -1,0 +1,421 @@
+import { type ReactNode, useRef, useState } from "react"
+import { useDecideVersion, useDeliverableVersions, useExplainImpact, useReportPublished, useVersionGate } from "@/api/stage"
+import { useMe } from "@/api/queries"
+import { Button } from "@/components/ui/button"
+import { Chip, type Tone } from "@/components/view/chip"
+import { TwoStepButton } from "@/components/view/two-step-button"
+import { useSeenVersion } from "@/hooks/use-seen-version"
+import { type Approval, decisionNote } from "@/lib/intake"
+import { list, oneOfRole, roleLabel, sentence } from "@/lib/investigation"
+import { type DeliverableVersion, type PublishGate, approversOf, isOpen, mayDecide, otherReasons, upstreamOf, versionBlock, versionLabel } from "@/lib/signoffs"
+import { DecisionForm } from "./DecisionForm"
+import { Quote } from "./DossierSignOffs"
+import { LazyDetails } from "./LazyDetails"
+import { Moment } from "./Moment"
+import { More } from "./More"
+import { SubmitVersion } from "./SubmitVersion"
+import { WebLink } from "./WebLink"
+import { ActForm, TextArea } from "./fields"
+import { useNames, useWho } from "./people"
+
+/** What was reported about the deliverable: which version is live, since when */
+export interface Live {
+  version: string
+  at: string
+}
+
+/** How far the current version is, in one word or three */
+function standing(gate: PublishGate, live: Live | undefined): { tone: Tone; label: string } {
+  if (gate.published) return { tone: "good", label: "Published" }
+  if (live && gate.version && live.version === gate.version) return { tone: "bad", label: "Live without its sign-offs" }
+  if (!gate.version) return { tone: "neutral", label: "No version yet" }
+  if (gate.impact?.length) return { tone: "bad", label: "Approval in doubt" }
+  if (gate.allowed) return { tone: "info", label: "Ready to publish" }
+  if (gate.sign_offs?.some((a) => a.state === "changes_requested" || a.state === "rejected")) return { tone: "bad", label: "Changes asked for" }
+  return { tone: "warn", label: "Waiting for sign-off" }
+}
+
+/**
+ * One deliverable on the project's path: its current version, who signed it
+ * off or has to, whether it is live, and every act on it. A sign-off covers
+ * the version on screen and no other.
+ */
+export function DeliverablePath({
+  gate,
+  gates,
+  live,
+  onCrew,
+  closed,
+}: {
+  gate: PublishGate
+  /** Every deliverable of the project, to name what this one is built on */
+  gates: PublishGate[]
+  live: Live | undefined
+  onCrew: boolean
+  closed: boolean
+}) {
+  const id = gate.deliverable ?? ""
+  const name = gate.name ?? ""
+  const heading = useRef<HTMLHeadingElement>(null)
+  const submitting = useRef<HTMLDetailsElement>(null)
+  const versions = useDeliverableVersions(id)
+  const current = versions.data?.find((v) => v.revision === gate.version)
+  const me = useMe()
+  // Only someone about to decide has to be told that the version moved under them
+  const decides = !!current && mayDecide(gate, current.created_by ?? "", me) !== ""
+  const seen = useSeenVersion(gate.version ?? "", () => !!current && !decides)
+  const { tone, label } = standing(gate, live)
+  // After an act the card itself is read out, with its new state
+  const settle = () => requestAnimationFrame(() => heading.current?.focus())
+  // TODO(WL-REQ-1608): the gate does not say that a deliverable needs a commit; its analysis lanes do
+  const needsCommit = !!gate.sign_offs?.some((a) => a.lane?.startsWith("analysis/")) || /\banalysis\b/i.test(name)
+
+  return (
+    <li id={`deliverable-${id}`} className="flex min-w-0 scroll-mt-24 flex-col gap-4 rounded-card bg-surface p-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <h3 ref={heading} tabIndex={-1} className="text-base font-medium outline-none">
+          {name}
+        </h3>
+        <Chip tone={tone}>{label}</Chip>
+        {gate.published && gate.impact?.length ? <Chip tone="bad">Approval in doubt</Chip> : null}
+      </div>
+
+      {gate.version ? <CurrentVersion gate={gate} version={current} /> : <NothingYet gate={gate} />}
+
+      {versions.isError ? <p className="text-text-primary/75">Who submitted this version, and its link, could not be read. Reload the page to try again.</p> : null}
+
+      {/* Whose version it is decides whether it is news to the reader, so this waits for it */}
+      {seen.changed && (current || !versions.isFetching) ? (
+        <div role="alert" className="flex flex-col items-start gap-2.5 rounded-card border border-divider-line/40 bg-secondary p-4">
+          <p className="font-medium">{sentence(versionLabel(gate.version), "")} came in while you had this open. Read it before you sign it off.</p>
+          <Button type="button" variant="outline" className="px-4" onClick={seen.markSeen}>
+            I have read {versionLabel(gate.version)}
+          </Button>
+        </div>
+      ) : null}
+
+      {gate.version && !closed
+        ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} onCrew={onCrew} paused={seen.changed} onDone={settle} />)
+        : null}
+
+      {gate.version ? (
+        <SignOffs gate={gate} submitter={current?.created_by ?? ""} closed={closed} paused={seen.changed} onDone={settle} />
+      ) : null}
+
+      <PublishState gate={gate} live={live} closed={closed} onDone={settle} />
+
+      {onCrew && !closed ? (
+        <More ref={submitting} title={gate.version ? "Submit a new version" : "Submit the first version"}>
+          {gate.version && gate.sign_offs?.length ? <p className="pb-3">A new version needs every sign-off again. The ones given so far stay in the history.</p> : null}
+          <SubmitVersion
+            deliverable={id}
+            name={name}
+            needsCommit={needsCommit}
+            onDone={() => {
+              if (submitting.current) submitting.current.open = false
+              settle()
+            }}
+          />
+        </More>
+      ) : null}
+
+      {(versions.data?.length ?? 0) > 1 ? <Earlier deliverable={id} versions={versions.data!.filter((v) => v.revision !== gate.version)} /> : null}
+    </li>
+  )
+}
+
+function NothingYet({ gate }: { gate: PublishGate }) {
+  const roles = [...new Set((gate.sign_offs ?? []).map((a) => oneOfRole(a.required_role ?? "")))]
+  return <p className="text-text-primary/75">{roles.length ? `Once there is a version, it needs sign-off by ${list(roles)}.` : "Someone on the Crew submits the first version when the work gets here."}</p>
+}
+
+/** A version by its number, who and when, with its exact id for whoever has to quote it */
+function CurrentVersion({ gate, version }: { gate: PublishGate; version: DeliverableVersion | undefined }) {
+  const name = useNames()
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <p>
+        <span className="font-medium">{sentence(versionLabel(gate.version), "")}</span>
+        {version ? (
+          <>
+            {" "}
+            by {name(version.created_by ?? "")}, <Moment value={version.created_at} />
+            {version.url ? (
+              <>
+                {" · "}
+                <WebLink href={version.url}>Open it</WebLink>
+              </>
+            ) : null}
+          </>
+        ) : null}
+      </p>
+      {version?.note ? <p className="whitespace-pre-line">{version.note}</p> : null}
+      {version?.ref ? <ExactId id={version.ref} /> : null}
+    </div>
+  )
+}
+
+function ExactId({ id }: { id: string }) {
+  return (
+    <p className="text-13 text-text-primary/75">
+      Exact version: <span className="font-mono text-xs break-all">{id}</span>
+    </p>
+  )
+}
+
+/** Who has signed this version off, and the act for whoever still has to */
+function SignOffs({ gate, submitter, closed, paused, onDone }: { gate: PublishGate; submitter: string; closed: boolean; paused: boolean; onDone: () => void }) {
+  const rows = gate.sign_offs ?? []
+  if (rows.length === 0) return otherReasons(gate).length ? null : <p>No sign-off is required for this one.</p>
+  return (
+    <ul aria-label={`Sign-offs of ${gate.name}`} className="flex min-w-0 flex-col gap-3">
+      {rows.map((a) => (
+        <SignOff key={a.id} approval={a} gate={gate} submitter={submitter} closed={closed} paused={paused} onDone={onDone} />
+      ))}
+    </ul>
+  )
+}
+
+function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { approval: Approval; gate: PublishGate; submitter: string; closed: boolean; paused: boolean; onDone: () => void }) {
+  const me = useMe()
+  const name = useNames()
+  const decide = useDecideVersion()
+  const role = roleLabel(a.required_role ?? "") || "Reviewer"
+  const note = decisionNote(a)
+  const by = a.resolving_actor ? name(a.resolving_actor) : ""
+  const block = versionBlock(a, submitter, me, name)
+  const outcome: Record<string, ReactNode> = {
+    approved: `${by} approved it`,
+    changes_requested: `${by} asked for changes`,
+    rejected: `${by} turned it down. It needs a new version`,
+  }
+  const chip: Record<string, [Tone, string]> = { approved: ["good", "Approved"], changes_requested: ["bad", "Changes asked for"], rejected: ["bad", "Turned down"] }
+  const [tone, state] = chip[a.state ?? ""] ?? ["warn", "Waiting"]
+  const form = (
+    <DecisionForm
+      label={`${role} sign-off of ${gate.name}`}
+      approve={`Approve ${versionLabel(gate.version)}`}
+      refuse="Ask for changes"
+      refuseHint="Needed when you ask for changes: say what has to be different."
+      pending={decide.isPending}
+      paused={paused ? "Read the new version first, then decide." : ""}
+      error={decide.error}
+      onDecide={(verdict, text) =>
+        decide.mutate({ id: a.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note: text, revision: a.subject_revision }, { onSuccess: onDone })
+      }
+    />
+  )
+  return (
+    <li className="flex min-w-0 flex-col gap-2 border-l-2 border-divider-line/25 pl-4">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="font-medium">{role}</span>
+        <Chip tone={tone}>{state}</Chip>
+        <span>
+          {outcome[a.state ?? ""] ? (
+            <>
+              {outcome[a.state ?? ""]}, <Moment value={a.resolved_at} />
+            </>
+          ) : closed ? (
+            "Was not given"
+          ) : (
+            block || "Waiting for you"
+          )}
+        </span>
+      </p>
+      {note ? <Quote>{note}</Quote> : null}
+      {isOpen(a) && !block && !closed ? (
+        // Changes asked for keep the sign-off open: it can still be given on this version
+        a.state === "changes_requested" ? <More title="Decide again">{form}</More> : <div className="max-w-xl">{form}</div>
+      ) : null}
+    </li>
+  )
+}
+
+/**
+ * Something this deliverable is built on changed after people approved it.
+ * One of them says whether their approval still holds; anything else opens
+ * the sign-offs again.
+ */
+function ImpactQuestion({
+  question,
+  gate,
+  gates,
+  built,
+  onCrew,
+  paused,
+  onDone,
+}: {
+  question: Approval
+  gate: PublishGate
+  gates: PublishGate[]
+  built: DeliverableVersion | undefined
+  onCrew: boolean
+  paused: boolean
+  onDone: () => void
+}) {
+  const me = useMe()
+  const name = useNames()
+  const decide = useDecideVersion()
+  const upstream = upstreamOf(question)
+  const upstreamName = gates.find((g) => g.deliverable === upstream?.deliverable)?.name ?? "Something it is built on"
+  const change = useDeliverableVersions(upstream?.deliverable ?? "").data?.find((v) => v.revision === upstream?.revision)
+  const before = built?.built_on?.find((b) => b.deliverable === upstream?.deliverable)?.revision
+  const approvers = approversOf(gate)
+  const mine = approvers.includes(me.id ?? "")
+  const title = mine
+    ? `${upstreamName} changed after you approved this ${gate.name?.toLowerCase()}. Does your approval still hold?`
+    : `${upstreamName} changed after ${list(approvers.map(name)) || "someone"} approved this. Does ${approvers.length > 1 ? "their" : "the"} approval still hold?`
+  return (
+    <section aria-label={`Question about ${upstreamName}`} className="flex min-w-0 flex-col gap-3 rounded-card border border-divider-line/40 bg-secondary p-4">
+      <h4 className="font-medium">{title}</h4>
+      <div className="flex flex-col gap-1.5">
+        <p>
+          {upstreamName} is now at {versionLabel(upstream?.revision)}
+          {before ? `; this was built on ${versionLabel(before)}` : ""}.
+          {change ? (
+            <>
+              {" "}
+              {name(change.created_by ?? "")}, <Moment value={change.created_at} />
+              {change.url ? (
+                <>
+                  {" · "}
+                  <WebLink href={change.url}>Open the change</WebLink>
+                </>
+              ) : null}
+            </>
+          ) : null}
+        </p>
+        {change?.note ? <Quote>{change.note}</Quote> : null}
+        {question.note ? (
+          <>
+            <p className="font-medium">What it means here</p>
+            <Quote>{question.note}</Quote>
+          </>
+        ) : null}
+      </div>
+      {mine ? (
+        <DecisionForm
+          label={`Does the approval of ${gate.name} still hold?`}
+          approve="Yes, it still holds"
+          refuse="No, look at it again"
+          refuseHint="Needed when it does not hold: say what has to be checked. Every sign-off on this version then opens again."
+          pending={decide.isPending}
+          paused={paused ? "Read the new version first, then answer." : ""}
+          error={decide.error}
+          onDecide={(verdict, note) =>
+            decide.mutate({ id: question.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note, revision: question.subject_revision }, { onSuccess: onDone })
+          }
+        />
+      ) : (
+        <p>Waiting for {approvers.length ? list(approvers.map(name)) : "someone who approved it"} to answer.</p>
+      )}
+      {onCrew ? <ExplainImpact question={question} onDone={onDone} /> : null}
+    </section>
+  )
+}
+
+function ExplainImpact({ question, onDone }: { question: Approval; onDone: () => void }) {
+  const explain = useExplainImpact()
+  const [note, setNote] = useState(question.note ?? "")
+  const [checked, setChecked] = useState(false)
+  return (
+    <More title="Explain what the change means here">
+      <ActForm
+        label="What the change means here"
+        submit="Save the explanation"
+        pending={explain.isPending}
+        error={explain.error}
+        onSubmit={() => {
+          setChecked(true)
+          if (note.trim()) explain.mutate({ id: question.id ?? 0, note: note.trim() }, { onSuccess: onDone })
+        }}
+      >
+        <TextArea
+          label="Explanation"
+          hint="It helps whoever has to answer. For example: only one number in the table changes."
+          rows={2}
+          value={note}
+          onChange={setNote}
+          error={checked && !note.trim() ? "Write what the change means for this deliverable." : undefined}
+        />
+      </ActForm>
+    </More>
+  )
+}
+
+/** Whether the current version may go out, is out, or what is missing */
+function PublishState({ gate, live, closed, onDone }: { gate: PublishGate; live: Live | undefined; closed: boolean; onDone: () => void }) {
+  const report = useReportPublished(gate.deliverable ?? "")
+  const reasons = otherReasons(gate)
+  const older = live && gate.version && live.version && live.version !== gate.version
+  return (
+    <>
+      {gate.published && live ? (
+        <p>
+          Live since <Moment value={live.at} />.
+        </p>
+      ) : older ? (
+        <p>
+          {sentence(versionLabel(live.version), "")} is live, not this one. Publish {versionLabel(gate.version)} when it is ready.
+        </p>
+      ) : null}
+      {reasons.length && !closed ? (
+        <ul className="list-disc pl-5">
+          {reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      ) : null}
+      {gate.allowed && !gate.published && !closed ? (
+        <div className="flex flex-col items-start gap-2">
+          <p>This version may go out. Publish it where people find it, then say so here.</p>
+          <TwoStepButton confirm={`${sentence(versionLabel(gate.version), "")} of ${gate.name} is live now`} onConfirm={() => report.mutateAsync(gate.version ?? "").then(onDone)}>
+            Report as published
+          </TwoStepButton>
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+/** The versions before the current one, each with the sign-offs it had */
+function Earlier({ deliverable, versions }: { deliverable: string; versions: DeliverableVersion[] }) {
+  return (
+    <LazyDetails title="Earlier versions" count={versions.length}>
+      {() => (
+        <ol className="flex flex-col gap-4">
+          {versions.map((v) => (
+            <EarlierVersion key={v.revision} deliverable={deliverable} version={v} />
+          ))}
+        </ol>
+      )}
+    </LazyDetails>
+  )
+}
+
+function EarlierVersion({ deliverable, version }: { deliverable: string; version: DeliverableVersion }) {
+  const who = useWho()
+  const gate = useVersionGate(deliverable, version.revision ?? "")
+  const decided = (gate.data?.sign_offs ?? []).filter((a) => a.resolved_at)
+  return (
+    <li className="flex min-w-0 flex-col gap-1">
+      <p>
+        <span className="font-medium">{sentence(versionLabel(version.revision), "")}</span> by {who(version.created_by ?? "")}, <Moment value={version.created_at} />
+        {version.url ? (
+          <>
+            {" · "}
+            <WebLink href={version.url}>Open it</WebLink>
+          </>
+        ) : null}
+      </p>
+      {version.note ? <p className="whitespace-pre-line">{version.note}</p> : null}
+      {decided.map((a) => (
+        <p key={a.id} className="text-text-primary/75">
+          {roleLabel(a.required_role ?? "")}: {who(a.resolving_actor ?? "")} {a.state === "approved" ? "approved it" : a.state === "rejected" ? "turned it down" : "asked for changes"},{" "}
+          <Moment value={a.resolved_at} />. It covers this version only.
+        </p>
+      ))}
+      {version.ref ? <ExactId id={version.ref} /> : null}
+    </li>
+  )
+}
