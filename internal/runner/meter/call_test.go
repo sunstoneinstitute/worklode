@@ -478,6 +478,38 @@ func TestWaitingForMoneyEnds(t *testing.T) {
 	b.want(<-first, 200, "message")
 }
 
+// TestCountingFollowsTheRules sends to the token counter what the meter refuses
+// as a call. A count costs nothing, but the provider fetches what a request
+// points to all the same.
+func TestCountingFollowsTheRules(t *testing.T) {
+	b := newBed(t, nil, nil)
+	key := b.open(1, 1_000_000)
+	const count = "/v1/messages/count_tokens"
+	for name, body := range refusedRequests {
+		if got := b.post(1, key, count, body); got.status != 403 || !strings.Contains(got.body, `"permission_error"`) {
+			t.Errorf("%s: got %d %s", name, got.status, got.body)
+		}
+	}
+	for name, body := range unreadableRequests {
+		if got := b.post(1, key, count, body); got.status != 400 {
+			t.Errorf("%s: got %d %s", name, got.status, got.body)
+		}
+	}
+	// It takes a slot like a call, so nobody can send any number at once.
+	a := b.m.account(1)
+	for range cap(a.slots) {
+		a.slots <- struct{}{}
+	}
+	b.want(b.post(1, key, count, hello), 429, "rate_limit_error")
+	for range cap(a.slots) {
+		<-a.slots
+	}
+	if b.fake.counts != 0 {
+		t.Errorf("the provider got %d requests", b.fake.counts)
+	}
+	b.want(b.post(1, key, count, hello), 200, "")
+}
+
 // TestCountingTokens checks when the meter asks for a count, and what it does
 // with the answer.
 func TestCountingTokens(t *testing.T) {
