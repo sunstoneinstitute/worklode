@@ -553,16 +553,31 @@ func moveSignOffs(tx *sql.Tx, now time.Time, c *intakeState, from string) error 
 
 // AssignTaskAs is AssignTask on behalf of by. On an idea in intake assigning
 // is adopting: it takes a person, anyone may name the first one, and after
-// that only the adopter or an administrator hands the idea on. It reports
-// whether the task was an idea's; naming the person who already has it is
-// ErrNoChange.
+// that only the adopter or an administrator hands the idea on. Whoever takes an
+// idea on joins the Crew of the intake project with it, on record: a named
+// person is all the Sunstone Way asks for. It reports whether the task was an
+// idea's; naming the person who already has it is ErrNoChange.
 func AssignTaskAs(tx *sql.Tx, now time.Time, id, assignee, by string, admin bool, eventID int64) (adopted bool, err error) {
-	c, err := lockIntake(tx, id)
-	if errors.Is(err, ErrNotFound) {
+	if yes, err := isIntakeTask(tx, id); err != nil {
+		return false, err
+	} else if !yes {
 		return false, AssignTask(tx, now, id, assignee, eventID)
 	}
+	human, err := isHuman(tx, assignee)
 	if err != nil {
-		return false, err
+		return true, err
+	}
+	if !human {
+		return true, intakeRefusal(ErrInvalidInput, "%q is not a person in Worklode. A named person adopts an idea and takes it through Selection.", assignee)
+	}
+	// The project before the task, in the one lock order. A refusal below takes
+	// the new Crew row back with it.
+	if err := joinIntakeCrew(tx, now, id, assignee, by); err != nil {
+		return true, err
+	}
+	c, err := lockIntake(tx, id)
+	if err != nil {
+		return true, err
 	}
 	if err := c.requireOpen(); err != nil {
 		return true, err
@@ -573,21 +588,28 @@ func AssignTaskAs(tx *sql.Tx, now time.Time, id, assignee, by string, admin bool
 	if c.Task.Assignee == assignee {
 		return true, ErrNoChange
 	}
-	human, err := isHuman(tx, assignee)
-	if err != nil {
-		return true, err
-	}
-	if !human {
-		return true, intakeRefusal(ErrInvalidInput, "%q is not a person in Worklode. A named person adopts an idea and takes it through Selection.", assignee)
-	}
-	onCrew, err := isCrewMember(tx, c.Task.Project, assignee)
-	if err != nil {
-		return true, err
-	}
-	if !onCrew {
-		return true, intakeRefusal(ErrInvalidInput, "%s is not on the Crew of the %s project. Its lead has to add them before they can adopt an idea.", assignee, c.Task.Project)
-	}
 	return true, setAssignee(tx, now, c, assignee, eventID)
+}
+
+// joinIntakeCrew puts a person on the Crew of the project an idea's task is in,
+// unless they are on it.
+func joinIntakeCrew(tx *sql.Tx, now time.Time, taskID, actor, by string) error {
+	var project string
+	if err := tx.QueryRow(`SELECT project_id FROM tasks WHERE id = $1`, taskID).Scan(&project); err != nil {
+		return fmt.Errorf("find the project of task %s: %w", taskID, err)
+	}
+	if on, err := isCrewMember(tx, project, actor); err != nil || on {
+		return err
+	}
+	role := ParticipantRoles()[0]
+	eventID, err := InsertEventTx(tx, now, "cli", "crew.member_added", map[string]any{
+		"project": project, "actor": actor, "roles": []string{role},
+		"lead": false, "deputy": false, "by": by,
+	})
+	if err != nil {
+		return err
+	}
+	return AddParticipant(tx, now, project, actor, role, false, false, by, eventID)
 }
 
 // UnassignTaskAs is UnassignTask on behalf of by. An idea can be given back

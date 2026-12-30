@@ -360,7 +360,6 @@ func TestSelectionRefusals(t *testing.T) {
 	it.refused(id, "sam", "POST", intake+"/selection", nil, 409, "Nobody has adopted this idea yet")
 	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "bot"}, 422, "not a person")
 	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "nobody"}, 422, "not a person")
-	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "edda"}, 422, "not on the Crew")
 	it.refused(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-02"}, 409, "Pre-research starts when Gate 1")
 
 	it.ok(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", nil)
@@ -567,4 +566,21 @@ func asJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// TestAdoptingJoinsTheIntakeCrew: whoever takes an idea on needs nobody to add
+// them to the intake project first, and the Crew says they are there.
+func TestAdoptingJoinsTheIntakeCrew(t *testing.T) {
+	it := newIntakeTest(t)
+	c := it.pitch()
+	onCrew := func() bool {
+		return strings.Contains(it.do("sam", "GET", "/api/v1/projects/"+c.Task.Project+"/participants", nil).Body.String(), `"edda"`)
+	}
+	if onCrew() {
+		t.Fatal("edda is on the intake Crew before they adopt anything")
+	}
+	it.ok(c.Task.ID, "edda", "POST", "/api/v1/tasks/"+c.Task.ID+"/assign", nil)
+	if !onCrew() {
+		t.Error("edda adopted an idea and is not on the intake Crew")
+	}
 }

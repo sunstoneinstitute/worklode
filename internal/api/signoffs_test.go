@@ -1035,8 +1035,8 @@ func TestSignoffMetrics(t *testing.T) {
 	}
 }
 
-// race runs the calls at once and returns their status codes, sorted.
-func race(calls ...func() int) []int {
+// raceCodes runs the calls at once and returns their status codes, sorted.
+func raceCodes(calls ...func() int) []int {
 	codes := make([]int, len(calls))
 	start := make(chan struct{})
 	var wg sync.WaitGroup
@@ -1074,7 +1074,7 @@ func TestSignoffRaces(t *testing.T) {
 	for i := range signoffRaces {
 		// Double submit.
 		ref := model.SubmitVersionInput{Ref: commit(1000 + i)}
-		if got := race(e.post(e.versionsPath(analysis), e.crew, ref), e.post(e.versionsPath(analysis), e.crew, ref)); !slices.Equal(got, []int{201, 409}) {
+		if got := raceCodes(e.post(e.versionsPath(analysis), e.crew, ref), e.post(e.versionsPath(analysis), e.crew, ref)); !slices.Equal(got, []int{201, 409}) {
 			t.Fatalf("round %d: double submit = %v", i, got)
 		}
 
@@ -1082,7 +1082,7 @@ func TestSignoffRaces(t *testing.T) {
 		at := e.deliverable(analysis).Version
 		row := e.row(analysis, "analysis/peer", at)
 		var decided int
-		race(
+		raceCodes(
 			func() int {
 				decided = e.post(decidePath(row.ID), ana, model.DecideApprovalInput{Verdict: "approve", Revision: at})()
 				return decided
@@ -1112,7 +1112,7 @@ func TestSignoffRaces(t *testing.T) {
 		row = e.row(analysis, "analysis/peer", now)
 		approve := e.post(decidePath(row.ID), ana, model.DecideApprovalInput{Verdict: "approve", Revision: now})
 		reject := e.post(decidePath(row.ID), ana, model.DecideApprovalInput{Verdict: "reject", Revision: now, Note: "no"})
-		if got := race(approve, reject); !slices.Equal(got, []int{200, 409}) {
+		if got := raceCodes(approve, reject); !slices.Equal(got, []int{200, 409}) {
 			t.Fatalf("round %d: two decisions = %v", i, got)
 		}
 
@@ -1120,7 +1120,7 @@ func TestSignoffRaces(t *testing.T) {
 		m := e.submit(methodology, fmt.Sprintf("m%d", i+1)).Revision
 		lead, expert := e.row(methodology, "methodology/science-lead", m), e.row(methodology, "methodology/domain-expert", m)
 		in := model.DecideApprovalInput{Verdict: "approve", Revision: m}
-		if got := race(e.post(decidePath(lead.ID), e.person["science-leads"], in),
+		if got := raceCodes(e.post(decidePath(lead.ID), e.person["science-leads"], in),
 			e.post(decidePath(expert.ID), e.person["domain-experts"], in),
 			e.post(e.versionsPath(analysis), e.crew, model.SubmitVersionInput{Ref: commit(3000 + i)})); !slices.Equal(got, []int{200, 200, 201}) {
 			t.Fatalf("round %d: two last sign-offs and a submit = %v", i, got)
