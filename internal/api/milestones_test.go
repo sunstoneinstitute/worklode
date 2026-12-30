@@ -4,7 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"net/url"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -241,68 +242,56 @@ func TestGetMilestoneAPI(t *testing.T) {
 	}
 }
 
-// TestMilestonesPage covers the project-local Milestones destination (spec
-// WL-REQ-120, WL-REQ-335): an empty project renders the honest "No milestones
-// yet" state, a seeded project renders every milestone in position order with
-// its derived progress, and an unknown project 404s the way every other
-// project route does. Milestones are seeded through the real write path, so
-// what the page shows is what a create actually stores.
-func TestMilestonesPage(t *testing.T) {
+// TestMilestoneListWithChildren covers what the Milestones page reads
+// (WL-REQ-120, WL-REQ-122): ?children=true adds each milestone's tasks without
+// their bodies, its deliverables and the deliverables it references, in
+// position order. Without it the list stays as short as it was.
+func TestMilestoneListWithChildren(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
-
-	rr := doReq(t, h, "GET", "/projects/proj/milestones", "", nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	assertShell(t, body)
-	assertOneAriaCurrent(t, body)
-	bodyContains(t, body, "No milestones yet")
-
-	for _, title := range []string{"Internal review", "Publication"} {
-		if rr := doReq(t, h, "POST", "/api/v1/projects/proj/milestones", token,
-			model.CreateMilestoneInput{Title: model.Markdown(title)}); rr.Code != http.StatusCreated {
-			t.Fatalf("seed %q status = %d; body %s", title, rr.Code, rr.Body.String())
-		}
+	withChildren, deliverableID := seedMilestoneWithChildren(t, h, token)
+	if rr := doReq(t, h, "POST", "/api/v1/projects/proj/milestones", token,
+		model.CreateMilestoneInput{Title: "Publication"}); rr.Code != http.StatusCreated {
+		t.Fatalf("create milestone status = %d; body %s", rr.Code, rr.Body.String())
 	}
 
-	rr = doReq(t, h, "GET", "/projects/proj/milestones", "", nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("seeded status = %d, want 200; body %s", rr.Code, rr.Body.String())
+	const list = "/api/v1/projects/proj/milestones"
+	var plain, full model.MilestoneListResponse
+	decodeInto(t, doReq(t, h, "GET", list, token, nil), &plain)
+	if len(plain.Milestones) != 2 || plain.Milestones[0].Children != nil || plain.ReportStates != nil {
+		t.Fatalf("plain list = %+v, want two milestones and no children", plain)
 	}
-	body = rr.Body.String()
-	assertShell(t, body)
-	assertOneAriaCurrent(t, body)
-	main := mainContent(t, body)
-	if strings.Contains(main, "No milestones yet") {
-		t.Error("a seeded page still renders the whole-page empty state")
+	decodeInto(t, doReq(t, h, "GET", list+"?children=true", token, nil), &full)
+	first, second := full.Milestones[0], full.Milestones[1]
+	if first.ID != withChildren || first.Children == nil || second.Children == nil {
+		t.Fatalf("list = %+v, want children on both, %s first", full.Milestones, withChildren)
 	}
-	// Section order is the store's position order, not insertion luck.
-	assertOrder(t, main, "WL-MILE-1", "Internal review", "WL-MILE-2", "Publication")
-	// Nothing is attached yet, so both sections carry zero progress and say
-	// so rather than rendering an empty table.
-	if n := strings.Count(main, "0/0 tasks closed"); n != 2 {
-		t.Errorf("progress lines = %d, want 2:\n%s", n, main)
+	if len(first.Children.Tasks) != 1 || first.Children.Tasks[0].Body != "" {
+		t.Errorf("tasks = %+v, want one without its body", first.Children.Tasks)
 	}
-	if n := strings.Count(main, "Nothing is attached to this milestone yet."); n != 2 {
-		t.Errorf("childless milestone notes = %d, want 2:\n%s", n, main)
+	if len(first.Children.Deliverables) != 1 || first.Children.Deliverables[0].ID != deliverableID {
+		t.Errorf("deliverables = %+v, want %s", first.Children.Deliverables, deliverableID)
+	}
+	if c := second.Children; c.Tasks == nil || c.Deliverables == nil || c.References == nil || len(c.Tasks)+len(c.Deliverables)+len(c.References) != 0 {
+		t.Errorf("empty milestone's children = %+v, want three empty lists", c)
+	}
+	if !slices.Equal(full.ReportStates, model.ArtifactStates) {
+		t.Errorf("report_states = %v, want %v", full.ReportStates, model.ArtifactStates)
 	}
 
-	if rr := doReq(t, h, "GET", "/projects/nosuch/milestones", "", nil); rr.Code != http.StatusNotFound {
+	if rr := doReq(t, h, "GET", "/api/v1/projects/nosuch/milestones?children=true", token, nil); rr.Code != http.StatusNotFound {
 		t.Errorf("unknown project status = %d, want 404", rr.Code)
 	}
 }
 
-// TestMilestoneReferencesOnPage covers the References section and its add
-// form (WL-REQ-122): the empty state, a cross-project reference rendering with
-// the reported state of the deliverable it points at, a good submit writing
-// the edge through the "web" surface and 303ing back, and an unknown id
-// coming back as the page with the message and what was typed.
-func TestMilestoneReferencesOnPage(t *testing.T) {
+// TestMilestoneReferenceFromTheWebApp covers the Milestones page's add
+// (WL-REQ-122): a cross-project reference comes back with the state reported
+// about it, the event names the web, and a refusal is a sentence on "to", the
+// field the id was typed into.
+func TestMilestoneReferenceFromTheWebApp(t *testing.T) {
 	t.Parallel()
-	st, h, admin, token := newTestServerWithAdmin(t)
+	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
 	createProject(t, st, "cow")
 
@@ -332,60 +321,39 @@ func TestMilestoneReferencesOnPage(t *testing.T) {
 		return err
 	})
 
-	main := mainContent(t, doReq(t, h, "GET", "/projects/proj/milestones", "", nil).Body.String())
-	bodyContains(t, main, "No deliverable references.")
-
-	action := "/projects/proj/milestones/" + milestoneID + "/references"
-	rr = doForm(t, h, action, url.Values{"deliverable": {"  " + deliverableID + "  "}}, nil)
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("add status = %d, want 303; body %s", rr.Code, rr.Body.String())
+	add := func(to string) *httptest.ResponseRecorder {
+		return webAppPost(t, h, "/api/v1/references",
+			`{"from_kind":"milestone","from":"`+milestoneID+`","to_kind":"deliverable","to":"`+to+`","rel":"depends_on"}`)
 	}
-	if loc := rr.Header().Get("Location"); loc != "/projects/proj/milestones" {
-		t.Fatalf("Location = %q, want /projects/proj/milestones", loc)
+	// Typed with spaces around it, as a paste leaves them
+	if rr := add("  " + deliverableID + "  "); rr.Code != http.StatusCreated {
+		t.Fatalf("add status = %d, want 201; body %s", rr.Code, rr.Body.String())
 	}
-
-	page := doReq(t, h, "GET", "/projects/proj/milestones", "", nil)
-	if page.Code != http.StatusOK {
-		t.Fatalf("page status = %d, want 200", page.Code)
+	var list model.MilestoneListResponse
+	decodeInto(t, doReq(t, h, "GET", "/api/v1/projects/proj/milestones?children=true", token, nil), &list)
+	refs := list.Milestones[0].Children.References
+	if len(refs) != 1 || refs[0].ID != deliverableID || refs[0].Project != "cow" || refs[0].ReportedState != "published" {
+		t.Errorf("references = %+v, want %s of cow, published", refs, deliverableID)
 	}
-	main = mainContent(t, page.Body.String())
-	if strings.Contains(main, "No deliverable references.") {
-		t.Error("the References section still renders its empty state")
-	}
-	// The id, the name, the reported state, and the link into the origin
-	// project — the cross-project origin is what the id and the link make
-	// visible.
-	bodyContains(t, main, deliverableID, "Casualty datapackage", "Published",
-		`href="/projects/cow/deliverables"`)
-
-	events := storeEventsOfType(t, st, "reference.created", 1)
-	if len(events) != 1 {
-		t.Fatalf("reference.created events = %d, want 1", len(events))
-	}
-	if events[0].Source != "web" {
+	if events := storeEventsOfType(t, st, "reference.created", 1); events[0].Source != "web" {
 		t.Errorf("event source = %q, want web", events[0].Source)
 	}
 
-	// An unknown id comes back as the page, at 422, with the message and the
-	// id still in the field it was typed into.
-	rr = doForm(t, h, action, url.Values{"deliverable": {"COW-DEL-404"}}, nil)
-	if rr.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("unknown id status = %d, want 422; body %s", rr.Code, rr.Body.String())
+	for _, tt := range []struct {
+		to     string
+		status int
+		want   string
+	}{
+		{"COW-DEL-404", http.StatusNotFound, "No deliverable with that id. Check the id, or declare it first."},
+		{deliverableID, http.StatusConflict, "This milestone already references that deliverable."},
+		{"  ", http.StatusUnprocessableEntity, "A deliverable id is required."},
+	} {
+		rr := add(tt.to)
+		if rr.Code != tt.status || errorBody(t, rr).Fields["to"] != tt.want {
+			t.Errorf("add %q = %d %s, want %d with %q on to", tt.to, rr.Code, rr.Body.String(), tt.status, tt.want)
+		}
 	}
-	main = mainContent(t, rr.Body.String())
-	bodyContains(t, main, "No deliverable with that id.", `value="COW-DEL-404"`)
-
-	// A second add of the same edge is refused as a duplicate, not a 500.
-	rr = doForm(t, h, action, url.Values{"deliverable": {deliverableID}}, nil)
-	if rr.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("duplicate status = %d, want 422; body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, mainContent(t, rr.Body.String()), "already references that deliverable")
-
-	metrics := doReq(t, admin, "GET", "/metrics", "", nil).Body.String()
-	if !strings.Contains(metrics, `worklode_web_form_submissions_total{form="milestone_reference",outcome="created"} 1`) {
-		t.Errorf("metrics missing the milestone_reference form counter:\n%s", metrics)
-	}
+	storeEventsOfType(t, st, "reference.created", 1)
 }
 
 // TestDeleteMilestoneAPI covers DELETE /api/v1/milestones/{id}: a milestone

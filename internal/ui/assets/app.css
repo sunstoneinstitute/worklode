@@ -163,9 +163,6 @@
   .collapse {
     visibility: collapse;
   }
-  .visible {
-    visibility: visible;
-  }
   .relative {
     position: relative;
   }
