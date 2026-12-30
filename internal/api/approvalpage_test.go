@@ -323,7 +323,7 @@ func TestNoteApprovalAPI(t *testing.T) {
 	if rr := sessionAPI(t, h, session, "POST", fmt.Sprintf("/api/v1/approvals/%d/note", pr.ID), in); rr.Code != http.StatusUnprocessableEntity {
 		t.Errorf("note on an ordinary review = %d, want 422", rr.Code)
 	}
-	if d := approvalPage(t, h, session, id); d.Note != nil || !d.WriteNote.Allowed || !d.Decide.Allowed {
+	if d := approvalPage(t, h, session, id); d.Note != nil || !d.WriteNote.Allowed || d.Decide.Allowed {
 		t.Fatalf("before: note %v, write_note %+v, decide %+v", d.Note, d.WriteNote, d.Decide)
 	}
 

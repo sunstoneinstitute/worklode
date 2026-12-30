@@ -166,6 +166,14 @@ func (e *signoffEnv) impact(name, state string) []model.AwaitingApproval {
 	})
 }
 
+// explain writes the note on an impact question as the project's lead.
+func (e *signoffEnv) explain(id int64) {
+	e.t.Helper()
+	seedEvent(e.t, e.st, fmt.Sprintf("explain-%d-%d", id, e.st.Now().UnixNano()), func(tx *sql.Tx, _ int64) error {
+		return store.SetImpactNote(tx, id, "cora", "it reaches one table")
+	})
+}
+
 func decidePath(id int64) string { return fmt.Sprintf("/api/v1/approvals/%d/decide", id) }
 
 func (e *signoffEnv) approve(name, lane, revision string) {
@@ -572,6 +580,7 @@ func TestUpstreamChangeAsksOnlyDependents(t *testing.T) {
 
 	// The buddy says the report does not hold: its own three open again.
 	q = e.impact(report, "awaiting")
+	note(q[0].ID, "Table 2 needs the new cities.", http.StatusOK, "Table 2")
 	e.refused(http.StatusUnprocessableEntity, "POST", decidePath(q[0].ID), e.person["report-buddies"],
 		model.DecideApprovalInput{Verdict: "request_changes", Revision: q[0].SubjectRevision}, "say why")
 	e.want(http.StatusOK, "POST", decidePath(q[0].ID), e.person["report-buddies"],
@@ -972,11 +981,20 @@ func TestDecideVersionForm(t *testing.T) {
 	if len(q) != 1 {
 		t.Fatalf("questions = %+v", q)
 	}
+	confirm := url.Values{"decision": {"approve"}, "revision": {q[0].SubjectRevision}}
+	if rr := decide(q[0].ID, confirm); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "once cora has done that") {
+		t.Errorf("confirming before the note = %d %s", rr.Code, rr.Body.String())
+	}
+	page = withSession(t, h, "GET", fmt.Sprintf("/approvals/%d", q[0].ID), session, "").Body.String()
+	if strings.Contains(page, `value="approve"`) || !strings.Contains(page, "Nobody has written yet") {
+		t.Error("the impact page offers the decision before the note")
+	}
+	e.explain(q[0].ID)
 	page = withSession(t, h, "GET", fmt.Sprintf("/approvals/%d", q[0].ID), session, "").Body.String()
 	if !strings.Contains(page, `name="revision" value="`+q[0].SubjectRevision+`"`) {
 		t.Errorf("the impact page does not carry %q", q[0].SubjectRevision)
 	}
-	if rr := decide(q[0].ID, url.Values{"decision": {"approve"}, "revision": {q[0].SubjectRevision}}); rr.Code != http.StatusSeeOther {
+	if rr := decide(q[0].ID, confirm); rr.Code != http.StatusSeeOther {
 		t.Errorf("confirm = %d %s", rr.Code, rr.Body.String())
 	}
 	if g := e.gate(analysis, ""); !g.Allowed {

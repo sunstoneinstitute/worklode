@@ -57,8 +57,16 @@ type PublishGate struct {
 	SignOffs []Approval `json:"sign_offs"`
 	// Impact is every open question whether an approval still holds after
 	// something this deliverable was built on changed.
-	Impact    []Approval `json:"impact"`
-	Published bool       `json:"published"`
+	Impact    []ImpactQuestion `json:"impact"`
+	Published bool             `json:"published"`
+}
+
+// ImpactQuestion is one open impact review on a publish gate, with what the
+// caller may do about it: write its note, or decide it once it has one.
+type ImpactQuestion struct {
+	Approval
+	Decide    *ApprovalAct `json:"decide,omitempty"`
+	WriteNote *ApprovalAct `json:"write_note,omitempty"`
 }
 
 // PublishGateParams is the query string of GET

@@ -464,14 +464,13 @@ func (s *server) approvalPage(w http.ResponseWriter, r *http.Request) {
 	v := approvalDetailView(a, title, url, history, governed, names, policy)
 	if v.ImpactOpen {
 		row := model.AwaitingApproval{Approval: *a}
-		facts, err := s.addCallerFacts(r, []*model.AwaitingApproval{&row})
-		if err != nil {
+		if err := s.addCallerFacts(r, []*model.AwaitingApproval{&row}); err != nil {
 			s.webStoreErr(w, err)
 			return
 		}
 		if row.Decide.Reason != errSignInToAct {
 			v.DecideRefusal = row.Decide.Reason
-			v.NoteRefusal = noteAct(subjectFrom(r), a, facts[a.ID]).Reason
+			v.NoteRefusal = row.WriteNote.Reason
 		}
 	}
 	s.renderWeb(w, r, http.StatusOK, "approval detail page", ui.ApprovalDetail(v))

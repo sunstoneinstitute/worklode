@@ -789,7 +789,7 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 		                 WHERE h.entity_kind = a.entity_kind AND h.entity_id = a.entity_id
 		                   AND h.review_kind <> 'impact' AND h.state = 'approved'
 		                   AND h.resolving_actor = $1),
-		        `+governedColumns+`
+		        `+noteOwnersColumn+`, `+governedColumns+`
 		 FROM approvals a
 		 `+approvalEntityJoins+`
 		 LEFT JOIN projects p ON p.id = `+approvalProjectID+`
@@ -806,9 +806,10 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 	for rows.Next() {
 		var id int64
 		var f DecisionFacts
+		var owners []byte
 		var g governedScan
 		if err := rows.Scan(append([]any{&id, &f.Author, &f.Decider, &f.Plan, &f.FlowSelfReview,
-			&f.HoldsLease, &f.PriorApprover}, g.dest()...)...); err != nil {
+			&f.HoldsLease, &f.PriorApprover, &owners}, g.dest()...)...); err != nil {
 			return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
 		}
 		if g.dossierOf != "" {
@@ -818,6 +819,9 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 			return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
 		} else if v != nil {
 			f.governed = v
+		}
+		if f.note, err = noteRulesFor(actorID, owners, f.governed != nil); err != nil {
+			return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
 		}
 		out[id] = f
 	}
@@ -1665,43 +1669,6 @@ func impactFanOut(tx *sql.Tx, now time.Time,
 		opened += int(n)
 	}
 	return opened, nil
-}
-
-// SetImpactNote records the dependent owner's note on an open impact review
-// (WL-REQ-124): what the upstream change means for this entity, written before
-// a prior approver decides. ErrApprovalResolved once the row is decided,
-// ErrInvalidInput on an ordinary review row or an empty note.
-func SetImpactNote(tx *sql.Tx, id int64, note string) error {
-	if strings.TrimSpace(note) == "" {
-		return fmt.Errorf("%w: an impact note needs text", ErrInvalidInput)
-	}
-	if err := lockApprovalSubject(tx, id); err != nil {
-		return err
-	}
-	var state, reviewKind string
-	err := tx.QueryRow(
-		`SELECT state, review_kind FROM approvals WHERE id = $1 FOR UPDATE`,
-		id).Scan(&state, &reviewKind)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("load approval %d: %w", id, err)
-	}
-	if reviewKind != "impact" {
-		return fmt.Errorf("%w: approval %d is not an impact review", ErrInvalidInput, id)
-	}
-	if state != "awaiting" && state != "changes_requested" {
-		return ErrApprovalResolved
-	}
-	derive, err := refsBefore(tx, model.NodeKindApproval, strconv.FormatInt(id, 10))
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE approvals SET note = $1 WHERE id = $2`, note, id); err != nil {
-		return fmt.Errorf("set impact note on approval %d: %w", id, err)
-	}
-	return derive()
 }
 
 // GovernedRef is one revision-bound reference a designation recorded:

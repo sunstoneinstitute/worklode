@@ -98,6 +98,9 @@ type AwaitingApproval struct {
 	// Decide says whether the caller may decide the row now, by the same rules
 	// the decide route applies (WL-REQ-1766).
 	Decide *ApprovalAct `json:"decide,omitempty"`
+	// WriteNote says whether the caller may write the note on an impact
+	// review, by the rules the note route applies; nil on an ordinary review.
+	WriteNote *ApprovalAct `json:"write_note,omitempty"`
 }
 
 // ApprovalAct says whether the caller may take one act on an approval. Reason
@@ -133,9 +136,6 @@ type ApprovalDetail struct {
 	// CompareURL is GitHub's diff from the last decided revision of a pull
 	// request to this one, "" when nothing was decided before.
 	CompareURL string `json:"compare_url,omitempty"`
-	// WriteNote says whether the caller may write the impact note, nil on an
-	// ordinary review.
-	WriteNote *ApprovalAct `json:"write_note,omitempty"`
 	// History is every approval of the entity, newest first, this one
 	// included.
 	History  []ApprovalHistoryEntry `json:"history"`

@@ -118,7 +118,7 @@ templ impactActs(v ApprovalDetailView) {
 	} else {
 		<form method="post" action={ "/approvals/" + strconv.FormatInt(v.ID, 10) + "/note" } class="decide">
 			<label for="impact-note">What does the upstream change mean here?</label>
-			<textarea id="impact-note" name="note" rows="3"></textarea>
+			<textarea id="impact-note" name="note" rows="3">{ v.Note }</textarea>
 			<button type="submit" class="btn">Save note</button>
 		</form>
 	}

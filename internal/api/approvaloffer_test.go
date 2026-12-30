@@ -127,6 +127,8 @@ func TestVersionOfferMatchesDecide(t *testing.T) {
 	// and only while they hold the role they gave it in.
 	e.submit(analysis, commit(2))
 	question := e.impact(methodology, "awaiting")[0].ID
+	check(question, map[string]string{"sol": "once cora has done that", "noor": "once cora has done that", "jo": "only someone who approved"})
+	e.explain(question)
 	check(question, map[string]string{"sol": "", "noor": "", "jo": "only someone who approved", "dora": "only someone who approved"})
 	if err := st.UpsertHumanActor(t.Context(), "sol", "sol", false, "solh", "", []string{"user"}); err != nil {
 		t.Fatal(err)
