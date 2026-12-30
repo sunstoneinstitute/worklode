@@ -60,6 +60,25 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/ \
       ./cmd/lode ./cmd/lode-hook ./cmd/lode-statusline ./cmd/lode-eventbus
 
+# --- the agents' lifecycle hooks (WL-REQ-27, WL-REQ-1558) --------------------------
+#
+# `lode install` writes them for a project, and here there is none yet. So it
+# installs into an empty one, and what it wrote goes to where an agent finds it
+# whatever its project and its home are:
+#
+#   Claude Code  the settings of the whole machine. They are on the read-only
+#                root, and no setting of a project can switch them off.
+#   the others   a home that worker.sh copies to the sandbox's own. This image
+#                has none of these agents; one built on it may.
+FROM lode AS hooks
+RUN set -eux; \
+    git init --quiet /project; cd /project; \
+    PATH=/out:$PATH HOME=/hooks/home lode install --agent all --no-statusline; \
+    grep -q 'lode-hook session-start' .claude/settings.local.json; \
+    mkdir /hooks/claude; \
+    mv .claude/settings.local.json /hooks/claude/managed-settings.json; \
+    chmod -R a+rX /hooks
+
 # --- Node, pnpm and Claude Code ----------------------------------------------------
 FROM nodebuild AS node
 # Pinned: worker.sh passes flags that were checked against this version.
@@ -104,7 +123,11 @@ FROM base AS worker
 USER root
 COPY --from=node /usr/local/ /usr/local/
 COPY --from=precommit /out/ /usr/local/
-COPY --from=lode /out/ /usr/local/bin/
+COPY --from=lode /out/jq /out/lode /out/lode-statusline /out/lode-eventbus /usr/local/bin/
+COPY --from=lode /out/lode-hook /usr/local/lib/worklode/
+COPY --chmod=755 docker/worker/lode-hook.sh /usr/local/bin/lode-hook
+COPY --from=hooks /hooks/claude/ /etc/claude-code/
+COPY --from=hooks /hooks/home/ /usr/local/lib/worklode/home/
 # A file proxy with the modules go.sum names, so that building this repository
 # needs no network. What it lacks comes through the meter.
 COPY --from=lode /go/pkg/mod/cache/download /usr/local/share/go-modules
