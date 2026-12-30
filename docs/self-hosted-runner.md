@@ -49,10 +49,10 @@ above before adding another job here: the whole isolation model now rests on
 Registered as two repo-level runners (not org-level), `hel01` and `hel01-2`,
 both carrying labels `self-hosted, Linux, X64, hel01, gha-pgvector, docker,
 gha-buildcache`. `lint` targets `self-hosted` and `gha-buildcache`; `test`
-targets `gha-pgvector`, `gha-buildcache` and `docker`; `build-image` targets `docker`
+and `webapp` target `gha-pgvector`, `gha-buildcache` and `docker`; `build-image` targets `docker`
 and `gha-buildcache` — see the sections below for why each label exists
 rather than every job sharing `self-hosted`. Either runner can pick up any
-of the three jobs; GitHub schedules to whichever is idle.
+of the four jobs; GitHub schedules to whichever is idle.
 
 Installed as systemd services:
 
@@ -212,6 +212,17 @@ unreachable, and never falls back to `localhost:7878`.
 
 The always-on `gha-ci-oxigraph` container (port 17878) that trusted runs
 used before is no longer read by CI and can be removed from hel01.
+
+## Postgres and Docker for `webapp`
+
+The last step of `webapp` runs `e2e/browser_test.go`: the web app it just
+built, embedded in the real server and driven in Chromium. It needs the
+Postgres above, and a browser with its system libraries, which nothing installs
+on the runner. The step therefore runs the test binary in Playwright's own
+image, pinned by digest, on the host's network and with the checkout mounted
+read-only. The image is about 1 GB: the Docker daemon on hel01 keeps it, and an
+`ubuntu-26.04` run pulls it each time. To move to a newer Chromium, change the
+tag and the digest in `_webapp.yml`.
 
 ## Persistent build caches (`gha-buildcache`)
 
