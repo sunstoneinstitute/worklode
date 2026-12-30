@@ -6,6 +6,7 @@ import {
   closeInvestigation,
   decideVersion,
   enterStage,
+  explainImpact,
   findDeliverable,
   gate,
   investigations,
@@ -133,10 +134,7 @@ export const handlers = [
     const row = versionApproval(String(params.id))
     if (!row) return
     return act(async () => {
-      if (row.inv.closed) throw new Refusal(409, "this project is closed: only tasks that were still open can be finished or dropped")
-      const input = (await request.json()) as Schemas["ApprovalNoteInput"]
-      if (!input.note?.trim()) throw new Refusal(422, "write what the change means first")
-      row.approval.note = input.note
+      explainImpact(row.inv, row.deliverable, row.approval, ((await request.json()) as Schemas["ApprovalNoteInput"]).note ?? "")
       const body: Ok<"/api/v1/approvals/{id}/note", "post"> = row.approval
       return HttpResponse.json(body)
     })

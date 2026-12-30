@@ -7,6 +7,7 @@ export type PublishGate = components["schemas"]["PublishGate"]
 export type DeliverableVersion = components["schemas"]["DeliverableVersion"]
 export type ProjectStage = components["schemas"]["ProjectStage"]
 export type UpstreamChange = components["schemas"]["UpstreamChange"]
+export type ImpactQuestion = components["schemas"]["ImpactQuestion"]
 
 /** A project's own stages, in order */
 export const PROJECT_STAGES = ["research", "report", "story", "distribution"]
@@ -59,14 +60,16 @@ export function approversOf(gate: PublishGate) {
   return [...new Set((gate.sign_offs ?? []).filter((a) => a.state === "approved").map((a) => a.resolving_actor ?? ""))].filter(Boolean)
 }
 
-/** What the viewer may decide on one deliverable: whether their earlier approval holds, or a sign-off */
+/** What the viewer may decide on one deliverable: whether an earlier approval holds, or a sign-off */
 export function mayDecide(gate: PublishGate, submitter: string, me: WhoAmI): "question" | "sign-off" | "" {
-  if (gate.impact?.length && approversOf(gate).includes(me.id ?? "")) return "question"
+  if (gate.impact?.some((q) => q.decide?.allowed)) return "question"
   return gate.version && gate.sign_offs?.some((a) => isOpen(a) && versionBlock(a, submitter, me, (x) => x) === "") ? "sign-off" : ""
 }
 
 /** What waits for the viewer. Without their groups nobody can be told that a role waits for them. */
 export function waitsForMe(gate: PublishGate, submitter: string, me: WhoAmI) {
+  // Nobody can answer a question before its note is written
+  if (gate.impact?.some((q) => q.write_note?.allowed && !q.note)) return "note"
   const act = mayDecide(gate, submitter, me)
   return act === "sign-off" && !me.groups ? "" : act
 }

@@ -1,6 +1,7 @@
-import { type ReactNode, type Ref, useState } from "react"
+import { Fragment, type ReactNode, type Ref, useState } from "react"
 import { Link } from "@tanstack/react-router"
 import {
+  perform,
   useAddLitmusTest,
   useAdopt,
   useAnswerGate1,
@@ -10,7 +11,7 @@ import {
   useStartSelection,
   serverErrors,
 } from "@/api/intake"
-import { useMe, useProject, useProjects } from "@/api/queries"
+import { useCrew, useMe, usePreResearch, useProject, useProjects } from "@/api/queries"
 import { linkClass } from "@/components/view/app-link"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { type Candidate, EDITORIAL_LANES, adopterOf, decisionNote, sentBack, sentItBack, signersOf, waitingFor } from "@/lib/intake"
@@ -30,6 +31,8 @@ interface ActProps {
 
 const taskOf = (c: Candidate) => c.task?.id ?? ""
 const ideaOf = (c: Candidate) => c.idea?.id ?? ""
+/** The question that waits for an answer; each one asked is a new form, without the last answer in it */
+const openGate = (c: Candidate) => c.gates?.find((g) => !g.decided_at)?.id
 
 /**
  * What a shared idea waits for, who acts, and the act itself (WL-REQ-1609).
@@ -37,27 +40,41 @@ const ideaOf = (c: Candidate) => c.idea?.id ?? ""
  * else reads who that is.
  */
 export function IntakeNext({ candidate, onDone, ref }: ActProps & { ref?: Ref<NextStepHandle> }) {
+  const { title, mine, body } = useStep({ candidate, onDone })
+  // One heading for every step: it holds the focus after an act, while the step below it changes
+  return (
+    <NextStep ref={ref} mine={mine} title={title}>
+      <Fragment key={candidate.step}>{body}</Fragment>
+    </NextStep>
+  )
+}
+
+function useStep(props: ActProps): { title: string; mine?: boolean; body: ReactNode } {
+  const { candidate } = props
   const me = useMe()
   const name = useNames()
   const adopter = adopterOf(candidate)
   const mine = adopter !== "" && adopter === me.id
-  const props = { candidate, onDone }
 
   /** One step of Selection: the act for the adopter, and for others who does it */
-  const selection = (yours: string, theirs: string, explain: string, form: ReactNode) => (
-    <NextStep ref={ref} mine={mine} title={mine ? yours : `${name(adopter)} ${theirs}`}>
-      <SentBack candidate={candidate} />
-      <p>{explain}</p>
-      {mine ? form : <p className="text-text-primary/75">Only {name(adopter)}, who adopted this idea, can do this.</p>}
-      <WhoCanSign candidate={candidate} />
-      <HandOver {...props} />
-      {(mine && sentBack(candidate)) || sentItBack(candidate, me) ? <EndIdea {...props} /> : null}
-    </NextStep>
-  )
+  const selection = (yours: string, theirs: string, explain: string, form: ReactNode) => ({
+    mine,
+    title: mine ? yours : `${name(adopter)} ${theirs}`,
+    body: (
+      <>
+        <SentBack candidate={candidate} />
+        <p>{explain}</p>
+        {mine ? form : <p className="text-text-primary/75">Only {name(adopter)}, who adopted this idea, can do this.</p>}
+        <WhoCanSign candidate={candidate} />
+        <HandOver {...props} />
+        {(mine && sentBack(candidate)) || sentItBack(candidate, me) ? <EndIdea {...props} /> : null}
+      </>
+    ),
+  })
 
   switch (candidate.step) {
     case "adopt":
-      return <Adopt ref={ref} {...props} />
+      return { title: "Someone has to adopt this idea", body: <Adopt {...props} /> }
     case "start_selection":
       return selection(
         "Start Selection",
@@ -77,7 +94,12 @@ export function IntakeNext({ candidate, onDone, ref }: ActProps & { ref?: Ref<Ne
         "Gate 1: is this idea worth a few days of pre-research?",
         "answers Gate 1: is this idea worth a few days of pre-research?",
         "The litmus test result is below. The answer decides whether anyone spends time on it.",
-        <Gate1Form {...props} />,
+        <>
+          <Gate1Form key={openGate(candidate)} {...props} />
+          <More title="Add another litmus test">
+            <LitmusForm {...props} />
+          </More>
+        </>,
       )
     case "pre_research":
       return selection(
@@ -91,33 +113,49 @@ export function IntakeNext({ candidate, onDone, ref }: ActProps & { ref?: Ref<Ne
         "Gate 2: is this worth a full project?",
         "answers Gate 2: is this worth a full project?",
         "Pre-research is below. This is the last decision before an Editor and the Science Lead look at it.",
-        <Gate2Form {...props} />,
+        <>
+          <Gate2Form key={openGate(candidate)} {...props} />
+          <MorePreResearch {...props} />
+        </>,
       )
     case "sign_off":
-      return <SignOffStep ref={ref} {...props} />
+      return { mine: waitingFor(candidate, me, name).mine, title: "An Editor and the Science Lead each decide", body: <SignOffStep {...props} /> }
     default:
-      return <Finished ref={ref} candidate={candidate} />
+      return {
+        title: candidate.phase === "promoted" ? "This idea is now a project" : "Nothing: this idea was stopped",
+        body: <Finished candidate={candidate} />,
+      }
   }
 }
 
-function Adopt({ candidate, onDone, ref }: ActProps & { ref?: Ref<NextStepHandle> }) {
+function Adopt({ candidate, onDone }: ActProps) {
   const me = useMe()
   const adopt = useAdopt()
+  const start = useStartSelection(taskOf(candidate))
+  // Everyone on the roster is a person
+  const people = useCrew().data
+  const byPerson = people?.some((p) => p.actor === candidate.idea?.author)
   const approver = ["editors", "science-leads"].find((g) => me.groups?.includes(g))
   return (
-    <NextStep ref={ref} title="Someone has to adopt this idea">
+    <>
       <p>Whoever adopts it takes it through Selection: the litmus test, pre-research and the decision to make it a project. Without someone, nothing happens to it.</p>
       {approver ? (
         <p>You can sign this idea off as {oneOfRole(approver)} later, but not if you adopt it: two other people have to approve it.</p>
       ) : null}
       <WhoCanSign candidate={candidate} />
-      <div>
-        <TwoStepButton confirm="Adopt this idea and take it through Selection" onConfirm={() => adopt.mutateAsync({ task: taskOf(candidate), assignee: me.id ?? "" }).then(onDone)}>
+      {people && !byPerson ? <p>An agent wrote this pitch, so a person has to adopt it before Selection starts.</p> : null}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <TwoStepButton confirm="Adopt this idea and take it through Selection" onConfirm={() => perform(adopt, { task: taskOf(candidate), assignee: me.id ?? "" }, onDone)}>
           Adopt this idea
         </TwoStepButton>
+        {byPerson ? (
+          <TwoStepButton variant="outline" confirm="Adopt this idea and start Selection now" onConfirm={() => perform(start, undefined, onDone)}>
+            Start Selection
+          </TwoStepButton>
+        ) : null}
       </div>
       <HandOver candidate={candidate} onDone={onDone} />
-    </NextStep>
+    </>
   )
 }
 
@@ -169,7 +207,7 @@ function HandOver({ candidate, onDone }: ActProps) {
         error={adopt.error}
         onSubmit={() => {
           setMissing(!person)
-          if (person) adopt.mutate({ task: taskOf(candidate), assignee: person }, { onSuccess: onDone })
+          return person ? perform(adopt, { task: taskOf(candidate), assignee: person }, onDone) : undefined
         }}
       >
         <PersonField
@@ -196,7 +234,7 @@ function StartSelection({ candidate, onDone }: ActProps) {
   const start = useStartSelection(taskOf(candidate))
   return (
     <div>
-      <TwoStepButton confirm="Start Selection" onConfirm={() => start.mutateAsync(undefined).then(onDone)}>
+      <TwoStepButton confirm="Start Selection" onConfirm={() => perform(start, undefined, onDone)}>
         Start Selection
       </TwoStepButton>
     </div>
@@ -222,7 +260,7 @@ function LitmusForm({ candidate, onDone }: ActProps) {
       error={add.error}
       onSubmit={() => {
         setChecked(true)
-        if (summary.trim() && date) add.mutate({ date, summary: summary.trim(), recommendations: lines(recommendations) }, { onSuccess: onDone })
+        return summary.trim() && date ? perform(add, { date, summary: summary.trim(), recommendations: lines(recommendations) }, onDone) : undefined
       }}
     >
       <TextArea
@@ -258,7 +296,7 @@ function Gate1Form({ candidate, onDone }: ActProps) {
       error={answer.error}
       onSubmit={() => {
         setChecked(true)
-        if (value) answer.mutate({ value, notes: notes.trim() }, { onSuccess: onDone })
+        return value ? perform(answer, { value, notes: notes.trim() }, onDone) : undefined
       }}
     >
       {before?.answer?.value && before.answer.value !== "yes" ? (
@@ -273,25 +311,42 @@ function Gate1Form({ candidate, onDone }: ActProps) {
   )
 }
 
-function PreResearchForm({ candidate, onDone }: ActProps) {
+/** At Gate 2 there is a list already, and saving replaces it: the form starts from what is there */
+function MorePreResearch(props: ActProps) {
+  const found = usePreResearch(ideaOf(props.candidate), props.candidate.revision)
+  if (!found.data || found.isPlaceholderData) return null
+  return (
+    <More title="Add to the pre-research">
+      <PreResearchForm {...props} before={found.data.findings ?? []} />
+    </More>
+  )
+}
+
+function PreResearchForm({ candidate, onDone, before }: ActProps & { before?: string[] }) {
   const save = useSavePreResearch(ideaOf(candidate))
-  const [findings, setFindings] = useState("")
+  const [findings, setFindings] = useState(before?.join("\n") ?? "")
   const [checked, setChecked] = useState(false)
   const found = lines(findings)
   return (
     <ActForm
       label="Pre-research"
-      submit="Add the findings"
+      submit={before ? "Save the findings" : "Add the findings"}
       pending={save.isPending}
       error={save.error}
       onSubmit={() => {
         setChecked(true)
-        if (found.length) save.mutate({ date: today(), findings: found }, { onSuccess: onDone })
+        return found.length ? perform(save, { date: today(), findings: found }, onDone) : undefined
       }}
     >
       <TextArea
         label="What did you find?"
-        hint={(candidate.round ?? 1) > 1 ? "One finding on each line. This replaces the list from the last round." : "One finding on each line. Add links to data and reports under Sources below."}
+        hint={
+          before
+            ? "One finding on each line. Add new ones, or correct what is there."
+            : (candidate.round ?? 1) > 1
+              ? "One finding on each line. This replaces the list from the last round."
+              : "One finding on each line. Add links to data and reports under Sources below."
+        }
         rows={5}
         value={findings}
         onChange={setFindings}
@@ -337,7 +392,7 @@ function Gate2Form({ candidate, onDone }: ActProps) {
       onSubmit={() => {
         setChecked(true)
         if (!picked || notesMissing || (goes && Object.keys(checkPlan(plan, taken)).length)) return
-        answer.mutate({ picked, notes: notes.trim(), ...(goes ? { proposal: plan } : {}) }, { onSuccess: onDone })
+        return perform(answer, { picked, notes: notes.trim(), ...(goes ? { proposal: plan } : {}) }, onDone)
       }}
     >
       <Choices legend="Your answer" options={GATE2_CHOICES} value={picked} onChange={setPicked} error={checked && !picked ? "Pick one of the answers." : undefined} />
@@ -354,19 +409,17 @@ function Gate2Form({ candidate, onDone }: ActProps) {
   )
 }
 
-function SignOffStep({ candidate, onDone, ref }: ActProps & { ref?: Ref<NextStepHandle> }) {
-  const me = useMe()
-  const name = useNames()
+function SignOffStep({ candidate, onDone }: ActProps) {
   const plan = candidate.idea?.proposal
   return (
-    <NextStep ref={ref} mine={waitingFor(candidate, me, name).mine} title="An Editor and the Science Lead each decide">
+    <>
       <p>
         Both read this dossier as it stands now. When both approve the same version, the project {plan?.name ? `“${plan.name}”` : ""} starts at once, with its Crew, its dates and
         everything it has to deliver. If one sends it back, it goes through Selection again.
       </p>
       <DossierSignOffs candidate={candidate} onDecided={onDone} />
       <HandOver candidate={candidate} onDone={onDone} />
-    </NextStep>
+    </>
   )
 }
 
@@ -400,7 +453,7 @@ function EndIdea({ candidate, onDone }: ActProps) {
         error={close.error}
         onSubmit={() => {
           setChecked(true)
-          if (reason.trim()) close.mutate(reason.trim(), { onSuccess: onDone })
+          return reason.trim() ? perform(close, reason.trim(), onDone) : undefined
         }}
       >
         <TextArea
@@ -416,20 +469,20 @@ function EndIdea({ candidate, onDone }: ActProps) {
   )
 }
 
-function Finished({ candidate, ref }: { candidate: Candidate; ref?: Ref<NextStepHandle> }) {
+function Finished({ candidate }: { candidate: Candidate }) {
   const name = useNames()
   const { ended } = candidate
   const atGate2 = candidate.gates?.at(-1)?.answer?.picked?.[0] === "stop"
   if (candidate.phase === "promoted") {
     return (
-      <NextStep ref={ref} title="This idea is now a project">
+      <>
         <p>Both approvals came in and the project started. The dossier is kept as it was approved, and can no longer change.</p>
         <ProjectLink id={candidate.promoted_to ?? ""} />
-      </NextStep>
+      </>
     )
   }
   return (
-    <NextStep ref={ref} title="Nothing: this idea was stopped">
+    <>
       <p>
         {ended ? (
           <>
@@ -446,7 +499,7 @@ function Finished({ candidate, ref }: { candidate: Candidate; ref?: Ref<NextStep
         </Link>{" "}
         if the question comes up again.
       </p>
-    </NextStep>
+    </>
   )
 }
 

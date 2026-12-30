@@ -151,6 +151,50 @@ export function current(d: MockDeliverable) {
   return d.versions.at(-1)
 }
 
+/** What a deliverable is built on and has no version yet */
+function missingUnder(inv: Investigation, d: MockDeliverable) {
+  return d.builtOn.filter((name) => !current(byName(inv, name)))
+}
+
+function submitBlocked(d: MockDeliverable, missing: string[]) {
+  if (!missing.length) return ""
+  return `${d.name} is built on ${missing.join(" and ")}, ${missing.length > 1 ? "which have no version yet; submit those first" : "which has no version yet; submit that first"}`
+}
+
+/** The people who say what an upstream change means here: whoever submitted this version, and the lead */
+function noteWriters(inv: Investigation, d: MockDeliverable) {
+  return [...new Set([current(d)?.created_by ?? "", leadOf(inv.project)])].filter(Boolean)
+}
+
+/** Why the viewer may not write the note on an impact question, "" when they may */
+function noteRefusal(inv: Investigation, d: MockDeliverable) {
+  const writers = noteWriters(inv, d)
+  if (writers.includes(me())) return ""
+  return `Only ${writers.map(nameOf).join(" or ")} can write what this change means. That is for whoever submitted the current version, the project's lead and the deputy, while they are on the Crew.`
+}
+
+/** Why the viewer may not answer an impact question, "" when they may */
+function answerRefusal(inv: Investigation, d: MockDeliverable, a: Approval) {
+  const holds = d.approvals.some((x) => !isImpact(x) && x.state === "approved" && !!x.resolving_actor && (db.me.groups ?? []).includes(x.required_role ?? ""))
+  if (!holds) return "only someone who approved this entity can say whether that decision still holds"
+  if (!a.note?.trim()) return `Nobody has written yet what this change means. This can be decided once ${noteWriters(inv, d).map(nameOf).join(" or ")} has done that.`
+  return ""
+}
+
+function act(reason: string): Schemas["ApprovalAct"] {
+  return reason ? { allowed: false, reason } : { allowed: true }
+}
+
+/** Records what an upstream change means for the deliverable */
+export function explainImpact(inv: Investigation, d: MockDeliverable, a: Approval, note: string) {
+  mustBeOpen(inv)
+  if (!isOpen(a)) throw new Refusal(409, "this approval has already been decided")
+  const refused = noteRefusal(inv, d)
+  if (refused) throw new Refusal(403, refused)
+  if (!note.trim()) throw new Refusal(422, "an impact note needs text")
+  a.note = note
+}
+
 const isImpact = (a: Approval) => a.review_kind === "impact"
 const isOpen = (a: Approval) => a.state === "awaiting" || a.state === "changes_requested"
 
@@ -211,10 +255,11 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
     allowed,
     reasons,
     sign_offs: signOffs,
-    impact,
+    impact: impact.map((a) => ({ ...a, decide: act(answerRefusal(inv, d, a)), write_note: act(noteRefusal(inv, d)) })),
     published,
     stage: d.stage,
     needs_commit: d.lanes.some((l) => !!l.commit),
+    submit_blocked: submitBlocked(d, missingUnder(inv, d)),
     changes: changesUnder(inv, d, revision),
   }
 }
@@ -233,6 +278,8 @@ export function projectStage(inv: Investigation): Schemas["ProjectStage"] {
     ...openTasks(inv.project).map((t) => `Task ${t.id} is still open: ${t.title}`),
     ...inv.deliverables.filter((d) => d.stage === stage && !gate(inv, d).allowed).map((d) => `${d.name} is not finished`),
   ]
+  const before = inv.deliverables.filter((d) => STAGES.indexOf(d.stage) < STAGES.indexOf(stage) && !gate(inv, d).allowed)
+  const asked = deliverables.filter((g) => g.impact?.length).map((g) => g.name)
   const everythingLive = `Everything has to be published first. Still missing: ${notLive.join(", ")}.`
   return {
     project: inv.project,
@@ -240,7 +287,7 @@ export function projectStage(inv: Investigation): Schemas["ProjectStage"] {
     lead: leadOf(inv.project),
     stage,
     history: inv.history,
-    carryover: [],
+    carryover: stage === "" || inv.closed ? [] : before.map((d) => d.id),
     recommend_closure: stage === "distribution" && published && !inv.closed,
     deliverables,
     published,
@@ -248,7 +295,7 @@ export function projectStage(inv: Investigation): Schemas["ProjectStage"] {
     next_blocked: next === "distribution" && !published ? everythingLive : "",
     needs_reason: stage !== "" && unfinished.length > 0,
     unfinished: stage === "" ? [] : unfinished,
-    close_blocked: inv.closed ? "The project is already closed." : stage !== "distribution" ? "A project closes from External Distribution." : published ? "" : everythingLive,
+    close_blocked: inv.closed ? "The project is already closed." : stage !== "distribution" ? "A project closes from External Distribution." : !published ? everythingLive : asked.length ? `Someone who approved ${asked.join(" and ")} still has to say whether that approval holds.` : "",
     closed_at: inv.closed?.at ?? null,
     closed_by: inv.closed?.by ?? "",
   }
@@ -300,8 +347,8 @@ export function submitVersion(inv: Investigation, d: MockDeliverable, input: Sch
   if (STAGES.indexOf(stageOf(inv)) < STAGES.indexOf(d.stage)) {
     throw new Refusal(409, `${d.name} takes versions once the project is in the ${STAGE_WORDS[d.stage]} stage; the project lead starts it`)
   }
-  const missing = d.builtOn.filter((name) => !current(byName(inv, name)))
-  if (missing.length) throw new Refusal(409, `${d.name} is built on ${missing.join(" and ")}, which has no version yet; submit that first`)
+  const blocked = submitBlocked(d, missingUnder(inv, d))
+  if (blocked) throw new Refusal(409, blocked)
   if (d.lanes.some((l) => l.commit) && !/^[0-9a-f]{40}$/.test(ref)) {
     throw new Refusal(422, "give the full commit hash, 40 characters; branch names and short hashes can change meaning")
   }
@@ -351,10 +398,9 @@ export function decideVersion(inv: Investigation, d: MockDeliverable, a: Approva
   if (input.revision !== a.subject_revision) throw new Refusal(409, "this changed since you opened it: read the current version, then decide")
   if (input.verdict !== "approve" && !input.note?.trim()) throw new Refusal(422, "say why")
   if (isImpact(a)) {
-    const prior = d.approvals.some((x) => !isImpact(x) && x.state === "approved" && x.resolving_actor === me())
-    const holds = d.approvals.some((x) => x.resolving_actor === me() && (db.me.groups ?? []).includes(x.required_role ?? ""))
     if (a.state !== "awaiting") throw new Refusal(409, "this approval has already been decided")
-    if (!prior || !holds) throw new Refusal(403, "only someone who approved this entity can say whether that decision still holds")
+    const refused = answerRefusal(inv, d, a)
+    if (refused) throw new Refusal(refused.startsWith("only someone") ? 403 : 409, refused)
   } else {
     if (!a.required_role || !(db.me.groups ?? []).includes(a.required_role)) {
       throw new Refusal(403, "deciding this approval needs a role you do not hold")
@@ -401,7 +447,7 @@ export function listedDeliverable(inv: Investigation, d: MockDeliverable): Schem
   }
 }
 
-/** The investigation `pnpm dev` opens with: in Report, with one approval in doubt */
+/** The investigation `pnpm dev` opens with: in Report, with one approval in doubt and nobody's word yet on what the change means */
 export function seedInvestigations() {
   investigations.clear()
   const inv = createInvestigation("pfas", "PFAS", "IN-104")

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type UseMutationResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
 import { HttpError, failure, queryKeys } from "./queries"
 import type { components } from "./schema"
@@ -54,6 +54,23 @@ export function useAct<V, R>(write: (vars: V) => Promise<R>, refresh: readonly (
   })
 }
 
+/**
+ * Takes an act, then runs `done`, which moves the focus to the new state, once
+ * the page shows that state. The act often takes its own form off the page, and
+ * mutate's onSuccess does not run after that. When a refusal does so (somebody
+ * else was faster), `done` runs too, or the focus would be nowhere.
+ */
+export async function perform<R, V>(act: UseMutationResult<R, Error, V>, vars: V, done: () => void) {
+  const from = document.activeElement
+  try {
+    await act.mutateAsync(vars)
+  } catch (error) {
+    requestAnimationFrame(() => from && !from.isConnected && done())
+    throw error
+  }
+  requestAnimationFrame(done)
+}
+
 const REFRESH = [queryKeys.ideas.all, queryKeys.projects.all, queryKeys.tasks.all]
 
 /** Gives the idea to a person: adopting it, or handing it over */
@@ -96,6 +113,18 @@ export function useSavePreResearch(ideaId: string) {
     if (error) throw failure(error, response)
     return data
   }, REFRESH)
+}
+
+/** Adds a source to a shared idea, which makes a new version of its dossier; the server sets its category */
+export function useAddIdeaSource(ideaId: string) {
+  return useAct(
+    async (body: Schemas["CreateProjectDocumentInput"]) => {
+      const { data, error, response } = await api.POST("/api/v1/ideas/{id}/sources", { params: { path: { id: ideaId } }, body })
+      if (error) throw failure(error, response)
+      return data
+    },
+    [...REFRESH, queryKeys.documents.all],
+  )
 }
 
 export function useAnswerGate2(task: string) {

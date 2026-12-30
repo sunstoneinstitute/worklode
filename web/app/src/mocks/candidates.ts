@@ -64,7 +64,8 @@ export function toCandidate(c: Candidate): Schemas["IntakeCandidate"] {
   return {
     task: c.task,
     idea: db.ideas.find((i) => i.id === c.idea),
-    phase: c.stage,
+    // Adopting an idea takes it into Selection; Gate 1 opens when somebody starts it
+    phase: c.stage === "idea" && c.task.assignee ? "selection" : c.stage,
     step: stepOf(c),
     round: c.round,
     gate1: last("gate1"),
@@ -167,7 +168,10 @@ export function assign(c: Candidate, assignee: string) {
   recordFact(c, "task.assigned")
 }
 
+/** Whoever starts Selection on a person's pitch takes it on; an agent's pitch has to be adopted first */
 export function startSelection(c: Candidate) {
+  const author = db.ideas.find((i) => i.id === c.idea)?.author
+  if (!c.task.assignee && db.crew.some((p) => p.actor === author)) assign(c, me())
   mustAdopt(c)
   if (c.stage !== "idea") throw new Refusal(409, "Selection has already started")
   c.stage = "selection"
@@ -253,8 +257,11 @@ function kill(c: Candidate, reason: string) {
   c.task.state = "abandoned"
 }
 
+/** The adopter ends an idea that was sent back, and so may whoever holds the role that sent it back */
 export function closeCandidate(c: Candidate, reason: string) {
-  mustAdopt(c)
+  const back = c.approvals.findLast((a) => a.state === "rejected")
+  if (!back || !(db.me.groups ?? []).includes(back.required_role ?? "")) mustAdopt(c)
+  mustBeWritable(c)
   if (c.stage !== "selection" || c.round < 2) throw new Refusal(409, "only an idea that Editorial Evaluation sent back can be ended here: use Stop at Gate 2")
   if (!reason.trim()) throw new Refusal(422, "say why the idea ends here")
   kill(c, reason)

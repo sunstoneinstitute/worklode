@@ -1,7 +1,7 @@
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Link, useNavigate, useParams } from "@tanstack/react-router"
-import { useCandidate, useChangeProposal, serverErrors } from "@/api/intake"
-import { useCreateIdeaSource, useDeleteDocument, useDeleteIdea, useShareIdea, useUpdateDocument } from "@/api/mutations"
+import { perform, serverErrors, useAddIdeaSource, useCandidate, useChangeProposal } from "@/api/intake"
+import { useDeleteDocument, useDeleteIdea, useShareIdea, useUpdateDocument } from "@/api/mutations"
 import { useIdea, useIdeaSources, useLitmusTests, useMe, usePreResearch, useProjects } from "@/api/queries"
 import type { Idea, ProjectDocument } from "@/api/types"
 import { SOURCE_COLUMNS } from "@/components/DocumentList"
@@ -14,7 +14,7 @@ import { Moment } from "@/components/investigation/Moment"
 import { NextStep, type NextStepHandle } from "@/components/investigation/NextStep"
 import { StagePath } from "@/components/investigation/StagePath"
 import { WebLink, WithLinks } from "@/components/investigation/WebLink"
-import { ActForm } from "@/components/investigation/fields"
+import { ActForm, TextField } from "@/components/investigation/fields"
 import { useNames } from "@/components/investigation/people"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -65,14 +65,20 @@ function Dossier({ idea }: { idea: Idea }) {
   const next = useRef<NextStepHandle>(null)
   const mine = idea.author === me
   const c = candidate.data
+  // Read together with the version people sign off, so the two always agree
+  const shown = c?.idea ?? idea
+  // Undefined until it is known: the findings and sources wait for it
+  const version = c?.revision ?? (candidate.isError ? "" : undefined)
+  const adopted = !!c && adopterOf(c) === me
+  const signing = c?.phase === "editorial"
   const phase = PHASES[c?.phase ?? ""]
   const finished = c?.step === "done"
-  const storyType = STORY_TYPE_OPTIONS.find((option) => option.value === idea.story_type)
+  const storyType = STORY_TYPE_OPTIONS.find((option) => option.value === shown.story_type)
 
   return (
     <Page
-      title={idea.title || "Untitled idea"}
-      tabTitle={idea.title}
+      title={shown.title || "Untitled idea"}
+      tabTitle={shown.title}
       chips={
         <>
           {shared ? phase ? <Chip tone={c?.phase === "promoted" ? "good" : "neutral"}>{phase.label}</Chip> : null : <Chip tone="info">Private</Chip>}
@@ -101,17 +107,18 @@ function Dossier({ idea }: { idea: Idea }) {
         <PrivateIdea idea={idea} />
       )}
 
-      <Pitch idea={idea} canEdit={mine && !finished} />
+      <Pitch idea={shown} canEdit={mine && !finished} signing={signing} />
       {shared ? (
         <>
-          {idea.proposal ? <Plan idea={idea} candidate={c} /> : null}
-          <LitmusTests ideaId={idea.id ?? ""} candidate={c} />
-          <PreResearch ideaId={idea.id ?? ""} candidate={c} />
-          <Sources ideaId={idea.id ?? ""} readOnly={finished} />
+          {shown.proposal ? <Plan idea={shown} candidate={c} /> : null}
+          <LitmusTests ideaId={idea.id ?? ""} version={version} candidate={c} />
+          <PreResearch ideaId={idea.id ?? ""} version={version} candidate={c} />
+          <Sources idea={shown} version={version} adopter={c ? adopterOf(c) : ""} canChange={!!c && !finished && (mine || adopted)} finished={finished} signing={signing} />
           {c ? <History candidate={c} /> : null}
         </>
       ) : null}
-      {c && c.phase === "idea" && (mine || adopterOf(c) === me) ? <DeleteIdea idea={idea} /> : null}
+      {/* The step, not the phase: adopting an idea takes it into Selection, which starts later */}
+      {["adopt", "start_selection"].includes(c?.step ?? "") && (mine || adopted) ? <DeleteIdea idea={idea} /> : null}
     </Page>
   )
 }
@@ -133,8 +140,11 @@ function PrivateIdea({ idea }: { idea: Idea }) {
   )
 }
 
+/** What any change to the dossier does while the two sign-offs are open */
+const ASKED_AGAIN = "An Editor and the Science Lead are deciding on this idea. A change makes a new version, and both approvals are asked for again."
+
 /** The pitch in full; its author edits it in a side panel */
-function Pitch({ idea, canEdit }: { idea: Idea; canEdit: boolean }) {
+function Pitch({ idea, canEdit, signing }: { idea: Idea; canEdit: boolean; signing: boolean }) {
   const [editing, setEditing] = useState(false)
   const form = useRef<IdeaFormHandle>(null)
   return (
@@ -161,7 +171,12 @@ function Pitch({ idea, canEdit }: { idea: Idea; canEdit: boolean }) {
           <IdeaForm
             ref={form}
             idea={idea}
-            heading={(text) => <SidePanelTitle>{text}</SidePanelTitle>}
+            heading={(text) => (
+              <>
+                <SidePanelTitle>{text}</SidePanelTitle>
+                {signing ? <p className="text-sm">{ASKED_AGAIN}</p> : null}
+              </>
+            )}
             onDone={() => setEditing(false)}
             onClose={() => setEditing(false)}
           />
@@ -210,7 +225,7 @@ function PlanForm({ task, proposal, onClose }: { task: string; proposal: LaunchP
       error={change.error}
       onSubmit={() => {
         setChecked(true)
-        if (Object.keys(checkPlan(plan, taken)).length === 0) change.mutate(plan, { onSuccess: onClose })
+        return Object.keys(checkPlan(plan, taken)).length === 0 ? perform(change, plan, onClose) : undefined
       }}
       extra={
         <Button type="button" variant="outline" className="px-4" onClick={onClose}>
@@ -225,8 +240,8 @@ function PlanForm({ task, proposal, onClose }: { task: string; proposal: LaunchP
 }
 
 /** The newest litmus test in full; older ones folded away */
-function LitmusTests({ ideaId, candidate }: { ideaId: string; candidate: Candidate | undefined }) {
-  const tests = useLitmusTests(ideaId, true)
+function LitmusTests({ ideaId, version, candidate }: { ideaId: string; version: string | undefined; candidate: Candidate | undefined }) {
+  const tests = useLitmusTests(ideaId, version)
   return (
     <Section title="Litmus test">
       <QueryPart query={tests} noun="the litmus tests">
@@ -280,8 +295,8 @@ function LitmusTest({ test, earlier }: { test: NonNullable<ReturnType<typeof use
   )
 }
 
-function PreResearch({ ideaId, candidate }: { ideaId: string; candidate: Candidate | undefined }) {
-  const research = usePreResearch(ideaId, true)
+function PreResearch({ ideaId, version, candidate }: { ideaId: string; version: string | undefined; candidate: Candidate | undefined }) {
+  const research = usePreResearch(ideaId, version)
   return (
     <Section title="Pre-research">
       <QueryPart query={research} noun="the pre-research">
@@ -311,16 +326,28 @@ function getSourceId(source: ProjectDocument) {
   return source.id ?? ""
 }
 
-/** The idea's sources: the Documents page's Sources columns and actions, or a plain list once the dossier is closed */
-function Sources({ ideaId, readOnly }: { ideaId: string; readOnly: boolean }) {
-  const sources = useIdeaSources(ideaId)
-  const createSource = useCreateIdeaSource(ideaId)
+interface SourcesProps {
+  idea: Idea
+  version: string | undefined
+  adopter: string
+  canChange: boolean
+  finished: boolean
+  signing: boolean
+}
+
+/** The idea's sources: the Documents page's Sources columns and actions for whoever wrote or adopted it, a plain list for everyone else and once the dossier is closed */
+function Sources({ idea, version, adopter, canChange, finished, signing }: SourcesProps) {
+  const name = useNames()
+  const sources = useIdeaSources(idea.id ?? "", version)
   const updateMutate = useUpdateDocument().mutate
   const deleteMutate = useDeleteDocument().mutate
   const onUpdateRow = useCallback((id: string, patch: Partial<ProjectDocument>) => updateMutate({ id, patch }), [updateMutate])
   const onRemoveRow = useCallback((id: string) => deleteMutate(id), [deleteMutate])
+  const [adding, setAdding] = useState(false)
+  const add = useRef<HTMLButtonElement>(null)
 
-  if (readOnly) {
+  if (!canChange) {
+    const author = name(idea.author ?? "")
     return (
       <Section title="Sources">
         <QueryPart query={sources} noun="the sources">
@@ -335,18 +362,29 @@ function Sources({ ideaId, readOnly }: { ideaId: string; readOnly: boolean }) {
                 ))}
               </ul>
             ) : (
-              <Empty>No sources were added.</Empty>
+              <Empty>{finished ? "No sources were added." : "No sources yet."}</Empty>
             )
           }
         </QueryPart>
+        {finished ? null : (
+          <p className="text-text-primary/75">
+            {adopter && adopter !== idea.author ? `Only ${author}, who wrote the idea, and ${name(adopter)}, who adopted it, can change the sources.` : `Only ${author}, who wrote the idea, can change the sources.`}
+          </p>
+        )}
       </Section>
     )
   }
 
+  function close() {
+    setAdding(false)
+    requestAnimationFrame(() => add.current?.focus())
+  }
   return (
     <QueryPart query={sources} noun="the sources">
       {(rows) => (
         <section aria-label="Sources" className="flex min-w-0 flex-col gap-3">
+          {signing ? <p>{ASKED_AGAIN}</p> : null}
+          {adding ? <AddSource ideaId={idea.id ?? ""} signing={signing} onClose={close} /> : null}
           <DataTable
             stackOnPhones
             columns={SOURCE_COLUMNS}
@@ -356,21 +394,64 @@ function Sources({ ideaId, readOnly }: { ideaId: string; readOnly: boolean }) {
             onRemoveRow={onRemoveRow}
             title="Sources"
             toolbarActions={
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={createSource.isPending}
-                onClick={() => createSource.mutate({ name: "Untitled source", type: "document", status: "draft" })}
-                className={OUTLINED_BUTTON}
-              >
-                Add source
-              </Button>
+              adding ? null : (
+                <Button ref={add} variant="outline" size="sm" onClick={() => setAdding(true)} className={OUTLINED_BUTTON}>
+                  Add source
+                </Button>
+              )
             }
           />
           {rows.length ? null : <Empty>No sources yet. Add the reports, datasets and people the idea builds on.</Empty>}
         </section>
       )}
     </QueryPart>
+  )
+}
+
+/** A new source is part of the dossier from the moment it is there, so there is none before it says what it is */
+function AddSource({ ideaId, signing, onClose }: { ideaId: string; signing: boolean; onClose: () => void }) {
+  const add = useAddIdeaSource(ideaId)
+  const [title, setTitle] = useState("")
+  const [url, setUrl] = useState("")
+  const [checked, setChecked] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => box.current?.querySelector("input")?.focus(), [])
+  const empty = !title.trim() && !url.trim()
+  const badUrl = !!url.trim() && !/^https?:\/\/\S+$/.test(url.trim())
+  const send = () => perform(add, { name: title.trim() || url.trim(), url: url.trim(), type: "document", status: "draft" }, onClose)
+  return (
+    <div ref={box} className="max-w-xl rounded-card bg-surface p-5">
+      <ActForm
+        label="Add a source"
+        submit="Add the source"
+        pending={add.isPending}
+        // The two-step button shows its own refusal
+        error={signing ? null : add.error}
+        onSubmit={() => {
+          setChecked(true)
+          return empty || badUrl || signing ? undefined : send()
+        }}
+        act={
+          signing ? (
+            <TwoStepButton
+              confirm="Add this source and ask for both approvals again"
+              disabledReason={empty ? "write a title or paste a link first" : badUrl ? "the link has to start with https://" : undefined}
+              onConfirm={send}
+            >
+              Add the source
+            </TwoStepButton>
+          ) : undefined
+        }
+        extra={
+          <Button type="button" variant="outline" className="px-4" onClick={onClose}>
+            Cancel
+          </Button>
+        }
+      >
+        <TextField label="Title" hint="A report, a dataset or a person. A title or a link is enough." value={title} onChange={setTitle} error={checked && empty ? "Write a title, or paste a link below." : undefined} />
+        <TextField label="Link" type="url" value={url} onChange={setUrl} error={badUrl && (checked || signing) ? "Paste the whole address, starting with https://" : undefined} />
+      </ActForm>
+    </div>
   )
 }
 

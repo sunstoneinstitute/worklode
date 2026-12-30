@@ -127,7 +127,15 @@ export const handlers = [
   // An edit or a source is a fact on the dossier. The shared handler still
   // does the write, after this one has said whether it may.
   http.patch("/api/v1/ideas/:id", ({ params }) => factOn(candidateOfIdea(String(params.id)), "idea.updated", params.id)),
-  http.post("/api/v1/ideas/:id/sources", ({ params }) => factOn(candidateOfIdea(String(params.id)), "document.registered")),
+  http.post("/api/v1/ideas/:id/sources", async ({ params, request }) => {
+    const c = candidateOfIdea(String(params.id))
+    if (!c) return
+    const input = (await request.clone().json()) as Schemas["CreateProjectDocumentInput"]
+    const author = db.ideas.find((i) => i.id === c.idea)?.author
+    if (![author, c.task.assignee].includes(me())) return HttpResponse.json({ error: "Only the author of this idea or the person who adopted it can add sources." }, { status: 403 })
+    if (!input.name?.trim() && !input.url?.trim()) return HttpResponse.json({ error: "give the source a title or a link" }, { status: 422 })
+    return factOn(c, "document.registered")
+  }),
   http.patch("/api/v1/documents/:id", ({ params }) => factOn(candidateOfSource(params.id), "document.updated")),
   http.delete("/api/v1/documents/:id", ({ params }) => factOn(candidateOfSource(params.id), "document.removed")),
 

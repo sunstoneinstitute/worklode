@@ -1,5 +1,5 @@
-import { useDecideDossier } from "@/api/intake"
-import { useMe } from "@/api/queries"
+import { perform, useDecideDossier } from "@/api/intake"
+import { useIdeaSources, useLitmusTests, useMe, usePreResearch } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { Chip } from "@/components/view/chip"
 import { useSeenVersion } from "@/hooks/use-seen-version"
@@ -44,6 +44,14 @@ export function Quote({ children }: { children: string }) {
   return <blockquote className="border-l-2 border-divider-line/50 pl-3 whitespace-pre-line wrap-anywhere">{children}</blockquote>
 }
 
+/** Whether everything an approver reads is on screen, in the version they would sign off. The pitch and the plan come with the version itself. */
+function useOnScreen({ idea, revision }: Candidate) {
+  const id = idea?.id ?? ""
+  const parts = [useLitmusTests(id, revision), usePreResearch(id, revision), useIdeaSources(id, revision)]
+  if (parts.some((p) => p.isError && p.data === undefined)) return "failed"
+  return parts.every((p) => p.data !== undefined && !p.isPlaceholderData) ? "yes" : "loading"
+}
+
 /**
  * The two sign-offs of Editorial Evaluation, side by side (WL-REQ-1609). Each
  * covers one exact version of the dossier: an approval of an earlier one stays
@@ -56,6 +64,12 @@ export function DossierSignOffs({ candidate, onDecided }: { candidate: Candidate
     const newer = factsSince(candidate, since)
     return newer.length > 0 && newer.every((f) => f.actor === me.id)
   })
+  const onScreen = useOnScreen(candidate)
+  const wait = {
+    yes: changed ? "Read the changes above first, then decide." : "",
+    loading: "The dossier is loading. You can decide once all of it is on screen.",
+    failed: "A part of the dossier could not be read. Reload the page, then decide.",
+  }[onScreen]
   return (
     <div className="flex flex-col gap-4">
       <p>
@@ -64,16 +78,20 @@ export function DossierSignOffs({ candidate, onDecided }: { candidate: Candidate
       </p>
       {changed ? (
         <div role="alert" className="flex flex-col items-start gap-2.5 rounded-card border border-divider-line/40 bg-secondary p-4">
-          <p className="font-medium">The dossier changed while you had it open. Read the changes before you decide.</p>
+          <p className="font-medium">
+            The dossier changed while you had it open. {onScreen === "loading" ? "The new version is loading." : "Read the changes before you decide."}
+          </p>
           <FactList facts={factsSince(candidate, seen)} />
-          <Button type="button" variant="outline" className="px-4" onClick={markSeen}>
-            I have read the changes
-          </Button>
+          {onScreen === "yes" ? (
+            <Button type="button" variant="outline" className="px-4" onClick={markSeen}>
+              I have read the changes
+            </Button>
+          ) : null}
         </div>
       ) : null}
       <div className="grid gap-4 md:grid-cols-2">
         {EDITORIAL_LANES.map((l) => (
-          <SignOff key={l.lane} candidate={candidate} lane={l.lane} role={l.role} paused={changed} onDecided={onDecided} />
+          <SignOff key={l.lane} candidate={candidate} lane={l.lane} role={l.role} paused={wait} onDecided={onDecided} />
         ))}
       </div>
     </div>
@@ -90,8 +108,8 @@ function SignOff({
   candidate: Candidate
   lane: string
   role: string
-  /** The reader has not read the newest changes yet */
-  paused: boolean
+  /** Why deciding has to wait: what it would cover is not on screen, or not read yet */
+  paused: string
   onDecided: () => void
 }) {
   const me = useMe()
@@ -139,14 +157,9 @@ function SignOff({
           refuse="Send back to Selection"
           refuseHint="Needed when you send it back: it then goes through Selection again, with a new litmus test."
           pending={decide.isPending}
-          paused={paused ? "Read the changes above first, then decide." : ""}
+          paused={paused}
           error={decide.error}
-          onDecide={(verdict, note) =>
-            decide.mutate(
-              { id: open.id ?? 0, verdict: verdict === "approve" ? "approve" : "reject", note, revision: candidate.revision },
-              { onSuccess: onDecided },
-            )
-          }
+          onDecide={(verdict, note) => perform(decide, { id: open.id ?? 0, verdict: verdict === "approve" ? "approve" : "reject", note, revision: candidate.revision }, onDecided)}
         />
       )}
     </section>

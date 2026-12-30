@@ -1,6 +1,6 @@
 import { useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { ActForm, TextArea } from "./fields"
+import { ActForm, TextArea, sent } from "./fields"
 
 /**
  * One sign-off: approve what is on screen, or refuse it with a reason. The
@@ -27,7 +27,8 @@ export function DecisionForm({
   /** Why deciding has to wait; the note typed so far stays */
   paused?: string
   error: Error | null
-  onDecide: (verdict: "approve" | "refuse", note: string) => void
+  /** Sends the decision; returns the act's promise */
+  onDecide: (verdict: "approve" | "refuse", note: string) => unknown
 }) {
   const [note, setNote] = useState("")
   const [missing, setMissing] = useState(false)
@@ -42,19 +43,21 @@ export function DecisionForm({
       error={error}
       onSubmit={() => {
         setMissing(false)
-        onDecide("approve", note.trim())
+        return onDecide("approve", note.trim())
       }}
       extra={
         <Button
           type="button"
           variant="outline"
-          disabled={pending || paused !== ""}
-          className="px-4"
+          disabled={paused !== ""}
+          aria-disabled={pending || undefined}
+          className="px-4 aria-disabled:opacity-50"
           onClick={() => {
+            if (pending) return
             const empty = !note.trim()
             setMissing(empty)
             if (empty) form.current?.focusProblem()
-            else onDecide("refuse", note.trim())
+            else void sent(onDecide("refuse", note.trim()))
           }}
         >
           {refuse}
