@@ -18,7 +18,7 @@ import (
 // PolicyVersion names this set of rules. It is recorded on every run
 // (WL-REQ-1343); change it whenever Decide, Classify or ReviewReason changes
 // behaviour.
-const PolicyVersion = "2"
+const PolicyVersion = "3"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
@@ -60,9 +60,12 @@ const (
 
 // Outage is one check failure and the tasks whose checks were repeated for it.
 type Outage struct {
-	Since     time.Time
+	Since     time.Time // the first repeat
 	LastRetry time.Time
-	Tasks     []string
+	// Asked is when the repeat that GitHub does not show yet was first asked
+	// for.
+	Asked time.Time
+	Tasks []string
 }
 
 // Attempt is one open attempt with what the outside world says about it.

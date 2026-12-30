@@ -116,6 +116,33 @@ func queueCheck(log string, minutes float64) Check {
 	return Check{Name: "test", RunID: 71, Attempt: 1, Conclusion: "failure", FromQueue: true, Log: log, FinishedAt: ago(minutes)}
 }
 
+// broke is a launch that ended for lack of money, with what it had and spent.
+func broke(reserved, spent int64) edit {
+	return func(f *Facts, a *Attempt) {
+		ran(model.AgentBuild, model.AgentBroke, 1)(f, a)
+		g := &a.Agents[len(a.Agents)-1]
+		g.ReservedMicros, g.SpentMicros = reserved, spent
+	}
+}
+
+// preparing is a launch whose workspace is not ready yet.
+func preparing(minutes float64) edit {
+	return func(f *Facts, a *Attempt) {
+		running(model.AgentBuild, minutes)(f, a)
+		a.Sandbox.Agent.StartedAt = ago(minutes)
+		a.Agents[len(a.Agents)-1].StartedAt = ago(minutes)
+		a.Sandbox.Alive, a.Sandbox.ProgressAt, a.Sandbox.Preparing = false, time.Time{}, true
+	}
+}
+
+// asked remembers that WL-1's test check was repeated for a failure.
+func asked(log string, since, last float64, tasks ...string) edit {
+	return forRun(func(f *Facts) {
+		f.Outages[Signature(Check{Name: "test", Conclusion: "failure", Log: log})] =
+			Outage{Since: ago(since), LastRetry: ago(last), Tasks: append([]string{"WL-1"}, tasks...)}
+	})
+}
+
 func set(fn func(a *Attempt)) edit     { return func(_ *Facts, a *Attempt) { fn(a) } }
 func forRun(fn func(f *Facts)) edit    { return func(f *Facts, _ *Attempt) { fn(f) } }
 func down(s Service) edit              { return forRun(func(f *Facts) { f.Down[s] = true }) }
@@ -139,6 +166,20 @@ func closed(f *Facts, _ *Attempt) {
 func paused(f *Facts, _ *Attempt) { f.Run.State = model.RunPaused }
 func queued(_ *Facts, a *Attempt) { a.State, a.PR.Queued = model.AttemptMerging, true }
 func behind(_ *Facts, a *Attempt) { a.PR.Behind = true }
+
+// greenAt sets when the two checks of a pushed change passed, minutes ago.
+func greenAt(lint, test float64) edit {
+	return func(_ *Facts, a *Attempt) {
+		a.PR.Checks[0].FinishedAt, a.PR.Checks[1].FinishedAt = ago(lint), ago(test)
+	}
+}
+func busyRun(_ *Facts, a *Attempt) { a.PR.Checks[1].RunBusy = true }
+func takenOut(_ *Facts, a *Attempt) {
+	a.State, a.PR.Dequeued, a.PR.TakenOut = model.AttemptMerging, true, true
+}
+func lost(_ *Facts, a *Attempt) {
+	a.Change.Lost = "a file of 80 MiB; the rest is in /srv/runs/1.bundle"
+}
 func merged(_ *Facts, a *Attempt) {
 	a.State, a.PR.Merged, a.PR.Open, a.Deploy = model.AttemptMerged, true, false, DeployPending
 }
@@ -213,6 +254,11 @@ func TestDecide(t *testing.T) {
 		{"the same, and GitHub is down", []edit{pushed, running("repair", 1), down(ServiceGitHub), set(func(a *Attempt) { a.State, a.PR.HeadSHA = "working", "fff" })}, ""},
 		{"Worklode is down", []edit{running("build", 40), down(ServiceWorklode)}, ""},
 		{"Worklode is down after a stop", []edit{running("build", 1), down(ServiceWorklode), stopped}, "kill killed"},
+		{"its workspace is being made ready", []edit{preparing(70)}, ""},
+		{"its workspace is being made ready, and GitHub is down", []edit{preparing(70), down(ServiceGitHub)}, ""},
+		{"its workspace is being made ready, seen as alive", []edit{preparing(70), set(func(a *Attempt) { a.Sandbox.Alive = true })}, ""},
+		{"its workspace is being made ready, and the run was stopped", []edit{preparing(70), stopped}, "settle killed"},
+		{"its workspace is being made ready, and a person took the task", []edit{preparing(70), set(func(a *Attempt) { a.Taken = true })}, "settle killed"},
 
 		// After a launch.
 		{"its work is not saved", []edit{ran("build", "crashed", 1), set(func(a *Attempt) { a.Change.Unsaved = true })}, "settle crashed"},
@@ -225,17 +271,26 @@ func TestDecide(t *testing.T) {
 		{"its agent was lost six times", []edit{ran("build", "killed", 60), ran("resume", "killed", 50), ran("resume", "killed", 40), ran("resume", "killed", 30), ran("resume", "killed", 20), ran("resume", "killed", 9)}, "park outage"},
 		{"the server refuses another launch", []edit{ran("build", "killed", 11), set(func(a *Attempt) { a.Restarts = 2 })}, "park outage"},
 		{"the server refuses another launch after a crash", []edit{ran("build", "killed", 60), ran("resume", "killed", 40), ran("resume", "crashed", 11), set(func(a *Attempt) { a.Restarts = 2 })}, "park outage"},
+		{"GitHub came back after a crash and no restart is left", []edit{ran("build", "killed", 60), ran("resume", "crashed", 11), back(ServiceGitHub, 1), set(func(a *Attempt) { a.Restarts = 2 })}, "launch resume"},
 		{"the server may refuse another launch after a crash", []edit{ran("build", "killed", 60), ran("resume", "killed", 40), ran("resume", "crashed", 1), set(func(a *Attempt) { a.Restarts = 2 })}, "launch resume"},
 		{"its reservation ran out, and the task has money", []edit{ran("build", "budget", 1)}, "launch resume"},
 		{"the task has no money", []edit{ran("build", "budget", 1), set(func(a *Attempt) { a.SpentMicros = 3_800_000 })}, "park task-budget"},
 		{"the task has just enough money", []edit{ran("build", "budget", 1), set(func(a *Attempt) { a.SpentMicros = 3 * usd })}, "launch resume"},
+		{"its first call did not fit into what the task has left", []edit{broke(1_200_000, 0), set(func(a *Attempt) { a.SpentMicros = 2_800_000 })}, "park task-budget"},
+		{"its second call did not fit either", []edit{broke(1_400_000, 150_000), set(func(a *Attempt) { a.SpentMicros = 2_750_000 })}, "park task-budget"},
+		{"it worked, and then a call did not fit", []edit{broke(3*usd, 1_500_000), set(func(a *Attempt) { a.SpentMicros = 2_500_000 })}, "launch resume"},
+		{"its first call did not fit into what the run had left", []edit{broke(1_200_000, 0), forRun(func(f *Facts) { f.Run.SpentMicros = 48_800_000 })}, "park budget"},
+		{"the same, and other agents may leave money over", []edit{broke(1_200_000, 0), forRun(func(f *Facts) { f.Run.SpentMicros, f.Run.ReservedMicros = 44_800_000, 4*usd })}, ""},
+		{"the same, and the run has more money now", []edit{broke(1_200_000, 0), forRun(func(f *Facts) { f.Run.SpentMicros = 45 * usd })}, "launch resume"},
+		{"it ran out of money for the fourth time", []edit{broke(1_200_000, 1_100_000), broke(1_200_000, 1_100_000), broke(1_200_000, 1_100_000), broke(1_200_000, 1_100_000), forRun(func(f *Facts) { f.Run.Limits.TaskMicros = 20 * usd })}, "park budget"},
 		{"the run has no money left after a meter failed", []edit{ran("build", "crashed", 1), forRun(func(f *Facts) { f.Run.SpentMicros, f.Run.OverspentMicros = 48*usd, 1*usd+1 })}, "park budget"},
 		{"the run has no money", []edit{ran("build", "crashed", 1), forRun(func(f *Facts) { f.Run.SpentMicros = 49_800_000 })}, "park budget"},
 		{"the run has no money until another agent ends", []edit{ran("build", "crashed", 1), forRun(func(f *Facts) { f.Run.SpentMicros, f.Run.ReservedMicros = 46*usd, 4*usd })}, ""},
 		{"it is blocked, and the runner restarted", []edit{ran("build", "blocked", 1)}, "park blocked"},
 		{"paused after a crash", []edit{ran("build", "crashed", 1), paused}, ""},
 		{"no model after a crash", []edit{ran("build", "crashed", 1), down(ServiceModel)}, ""},
-		{"no GitHub after a crash", []edit{ran("build", "crashed", 1), down(ServiceGitHub)}, "launch resume"},
+		{"no GitHub after a crash", []edit{ran("build", "crashed", 1), down(ServiceGitHub)}, ""},
+		{"no GitHub and no agent yet", []edit{down(ServiceGitHub)}, ""},
 		{"no GitHub after a crash with a pull request", []edit{pushed, ran("repair", "crashed", 1), down(ServiceGitHub)}, ""},
 		{"no Worklode after a crash", []edit{ran("build", "crashed", 1), down(ServiceWorklode)}, ""},
 		{"stopped after a crash", []edit{ran("build", "crashed", 1), stopped}, "park stopped"},
@@ -248,6 +303,12 @@ func TestDecide(t *testing.T) {
 		{"it finished, and the run was stopped", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.Change.SHA = "aaa" }), stopped}, "park stopped"},
 		{"it finished a repair", []edit{pushed, set(func(a *Attempt) { a.Change.SHA, a.Change.Pushed = "bbb", false })}, "publish"},
 		{"it cannot be published", []edit{ran("build", "done", 91), set(func(a *Attempt) { a.Change.SHA, a.UpdatedAt = "aaa", ago(91) })}, "park outage"},
+		{"it finished, and part of its work is lost", []edit{ran("build", "done", 1), lost, set(func(a *Attempt) { a.Change.SHA = "aaa" })}, "park crashed"},
+		{"it finished, and all of its work is lost", []edit{ran("build", "done", 1), lost}, "park crashed"},
+		{"its agent died, and part of its work is lost", []edit{ran("build", "crashed", 1), lost, set(func(a *Attempt) { a.Change.SHA = "aaa" })}, "park crashed"},
+		{"it is green, and part of the repair is lost", []edit{pushed, lost}, "park crashed"},
+		{"it is queued, and part of its work is lost", []edit{pushed, queued, lost}, "unqueue"},
+		{"a person merged it, and part of its work is lost", []edit{pushed, lost, merged, set(func(a *Attempt) { a.State = "waiting" })}, "state merged"},
 		{"an old closed pull request on the branch is not its own", []edit{ran("build", "done", 1), set(func(a *Attempt) {
 			a.Change.SHA = "aaa"
 			a.PR = &PullRequest{Number: 3, HeadSHA: "old", UpdatedAt: ago(9999)}
@@ -264,6 +325,16 @@ func TestDecide(t *testing.T) {
 		{"GitHub cannot find it", []edit{pushed, set(func(a *Attempt) { a.PR = nil })}, ""},
 		{"GitHub is down", []edit{pushed, down(ServiceGitHub)}, ""},
 		{"GitHub is down and it looks closed", []edit{pushed, down(ServiceGitHub), set(func(a *Attempt) { a.PR.Open = false })}, ""},
+		{"GitHub is down when the run stops", []edit{pushed, down(ServiceGitHub), stopped}, "park stopped"},
+		{"GitHub is down when the time is up", []edit{pushed, down(ServiceGitHub), expired(59)}, ""},
+		{"GitHub is down an hour after the time was up", []edit{pushed, down(ServiceGitHub), expired(60)}, "park stopped"},
+		{"it is queued and GitHub is down an hour after the time was up", []edit{pushed, queued, down(ServiceGitHub), expired(60)}, "park stopped"},
+		{"it is not published and GitHub is down an hour after the time was up", []edit{ran("build", "done", 5), set(func(a *Attempt) { a.Change.SHA = "aaa" }), down(ServiceGitHub), expired(60)}, "park stopped"},
+		{"it merged and GitHub is down an hour after the time was up", []edit{pushed, merged, down(ServiceGitHub), expired(60)}, ""},
+		{"a person took it, and GitHub is down after a stop", []edit{pushed, down(ServiceGitHub), stopped, set(func(a *Attempt) { a.Taken = true })}, "park taken"},
+		{"a person took it out of the queue", []edit{pushed, takenOut}, "park taken"},
+		{"a person took it out of the queue before the time was up", []edit{pushed, takenOut, expired(5)}, "park taken"},
+		{"a person took it out of the queue and put it back", []edit{pushed, takenOut, queued}, ""},
 		{"it is queued", []edit{pushed, queued}, ""},
 		{"it is queued by somebody", []edit{pushed, queued, set(func(a *Attempt) { a.State = "waiting" })}, "state merging"},
 		{"it is queued for 90 minutes", []edit{pushed, queued, set(func(a *Attempt) { a.UpdatedAt = ago(90) })}, "unqueue, park outage"},
@@ -274,6 +345,8 @@ func TestDecide(t *testing.T) {
 		{"it is queued when the run is paused", []edit{pushed, queued, paused}, "unqueue, state waiting"},
 		{"it is queued when the time is up", []edit{pushed, queued, expired(59)}, ""},
 		{"it is queued an hour after the time was up", []edit{pushed, queued, expired(60)}, "unqueue, state waiting"},
+		{"the queue does not let it go for ten minutes", []edit{pushed, queued, expired(70)}, "park stopped"},
+		{"a person took it, and the queue does not let it go for ten minutes", []edit{pushed, queued, expired(70), set(func(a *Attempt) { a.Taken = true })}, "park taken"},
 		{"it is queued by somebody when the time is up", []edit{pushed, queued, expired(1), set(func(a *Attempt) { a.State = "waiting" })}, ""},
 		{"it is queued, the time is up, and a person stops the run", []edit{pushed, queued, expired(20), stopped}, "unqueue, state waiting"},
 		{"it is queued, the time is up, and the server closed the run", []edit{pushed, queued, expired(20), closed}, ""},
@@ -341,6 +414,15 @@ func TestDecide(t *testing.T) {
 		{"red there, paused", []edit{red(ownLog, 1, 1), paused}, ""},
 		{"red elsewhere", []edit{red(oddLog, 1, 1)}, "rerun"},
 		{"red elsewhere, paused", []edit{red(oddLog, 1, 1), paused}, "rerun"},
+		{"red elsewhere, and its run goes on", []edit{red(oddLog, 1, 45), busyRun}, ""},
+		{"red elsewhere, and its run has gone on for hours", []edit{red(oddLog, 1, 200), busyRun, set(func(a *Attempt) { a.UpdatedAt = ago(210) })}, ""},
+		{"red elsewhere, and its run went on for hours", []edit{red(oddLog, 1, 200), set(func(a *Attempt) { a.UpdatedAt = ago(210) })}, "rerun"},
+		{"red elsewhere, asked for after its run went on for hours", []edit{red(oddLog, 1, 200), asked(oddLog, 3, 3)}, "rerun"},
+		{"red there, and its run goes on", []edit{red(ownLog, 1, 1), busyRun}, "state working, launch repair"},
+		{"red there, the agent changed nothing for it, and its run goes on", []edit{red(ownLog, 1, 30), ran("repair", "done", 10), busyRun}, ""},
+		{"no network, and its run goes on", []edit{red(netLog, 1, 100), busyRun}, ""},
+		{"no network, and its run went on for hours", []edit{red(netLog, 1, 100)}, "rerun"},
+		{"no network again after its run went on for hours", []edit{red(netLog, 2, 5), asked(netLog, 10, 10)}, "rerun"},
 		{"red elsewhere again", []edit{red(oddLog, 2, 1)}, "state working, launch repair"},
 		{"red elsewhere again, behind main", []edit{red(oddLog, 2, 1), behind}, "rebase"},
 		{"red elsewhere again on the new base", []edit{red(oddLog, 1, 1), behind, forRun(func(f *Facts) {
@@ -394,7 +476,9 @@ func TestDecide(t *testing.T) {
 		{"thrown out, paused, and the time is up", []edit{thrownOut(2, queueCheck(oddLog, 1.5)), paused, expired(1)}, "park stopped"},
 		{"asked to merge, paused, and the time is up", []edit{pushed, paused, expired(1), set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(2) })}, "unqueue, state waiting"},
 		{"thrown out five times", []edit{thrownOut(2, queueCheck(oddLog, 1.5)), set(func(a *Attempt) { a.PR.Dequeues = 5 })}, "park checks"},
-		{"thrown out five times for the network", []edit{thrownOut(2, queueCheck(netLog, 1.5)), set(func(a *Attempt) { a.PR.Dequeues = 5 })}, "park outage"},
+		{"thrown out five times for the network", []edit{thrownOut(2, queueCheck(netLog, 1.5)), set(func(a *Attempt) { a.PR.Dequeues = 5 })}, ""},
+		{"thrown out five times for the network, 15 minutes ago", []edit{thrownOut(16, queueCheck(netLog, 15)), greenAt(30, 30), set(func(a *Attempt) { a.PR.Dequeues = 5 })}, "state waiting, state merging, merge"},
+		{"thrown out for the network for 90 minutes", []edit{thrownOut(16, queueCheck(netLog, 15)), greenAt(30, 30), asked(netLog, 90, 30), set(func(a *Attempt) { a.PR.Dequeues = 5 })}, "park outage"},
 
 		// On main.
 		{"the deploy runs", []edit{pushed, merged}, ""},
@@ -404,6 +488,8 @@ func TestDecide(t *testing.T) {
 		{"the deploy takes 30 minutes", []edit{pushed, merged, set(func(a *Attempt) { a.UpdatedAt = ago(30) })}, "park deploy"},
 		{"the deploy takes 30 minutes, 10 of them without GitHub", []edit{pushed, merged, back(ServiceGitHub, 20), set(func(a *Attempt) { a.UpdatedAt = ago(30) })}, ""},
 		{"the deploy takes 30 minutes and GitHub is down", []edit{pushed, merged, down(ServiceGitHub), set(func(a *Attempt) { a.UpdatedAt = ago(30) })}, ""},
+
+		{"the deploy takes 30 minutes, GitHub is down and the run was stopped", []edit{pushed, merged, stopped, down(ServiceGitHub), set(func(a *Attempt) { a.UpdatedAt = ago(30) })}, "park deploy"},
 
 		// Final attempts.
 		{"it landed", []edit{running("build", 99), set(func(a *Attempt) { a.State = model.AttemptLanded }), forRun(func(f *Facts) { f.LastNext = model.NoAttemptCapacity })}, ""},
@@ -463,6 +549,27 @@ func TestDecideTogether(t *testing.T) {
 	shared := func(o Outage) edit {
 		return forRun(func(f *Facts) { f.Outages[Signature(Check{Name: "test", Conclusion: "failure", Log: oddLog})] = o })
 	}
+	const hubLog = "Error: request to https://api.github.com/x failed: connect ETIMEDOUT 140.82.112.5:443\n"
+	lostNet := func(since, last float64) edit { return asked(netLog, since, last) }
+	// waits is a change whose checks have not started for some minutes.
+	waits := func(minutes float64) edit {
+		return func(f *Facts, a *Attempt) {
+			pushed(f, a)
+			a.PR.Checks, a.PR.ChecksDone, a.UpdatedAt = nil, false, ago(minutes)
+		}
+	}
+	landed := func(minutes float64) edit {
+		return forRun(func(f *Facts) {
+			f.Run.Attempts = []model.RunAttempt{{ID: 9, State: model.AttemptLanded, MergeSHA: "m", EndedAt: ptr(ago(minutes)), UpdatedAt: ago(minutes)}}
+		})
+	}
+	refusedMerge := func(minutes float64) edit {
+		return func(f *Facts, a *Attempt) {
+			pushed(f, a)
+			a.State, a.UpdatedAt = model.AttemptMerging, ago(1)
+			f.Outages["merge of "+a.Task] = Outage{Since: ago(minutes), LastRetry: ago(1), Tasks: []string{a.Task}}
+		}
+	}
 	for _, tt := range []struct {
 		name  string
 		facts []edit
@@ -486,8 +593,31 @@ func TestDecideTogether(t *testing.T) {
 			shared(Outage{Since: ago(20), LastRetry: ago(12), Tasks: []string{"WL-1"}})}, ""},
 		{"the check passes again for the first", []edit{pushed, other(2, red(oddLog, 1, 20)), shared(Outage{Since: ago(20), LastRetry: ago(12), Tasks: []string{"WL-1"}})},
 			"1 state merging, 1 merge, 2 rerun"},
-		{"both give up after 90 minutes", []edit{red(oddLog, 3, 1), other(2, red(oddLog, 1, 30)), shared(Outage{Since: ago(90), LastRetry: ago(2), Tasks: []string{"WL-1"}})},
-			"1 park outage, 2 park outage"},
+		{"both wait for as long as it takes", []edit{red(oddLog, 3, 1), other(2, red(oddLog, 1, 30)), shared(Outage{Since: ago(200), LastRetry: ago(9), Tasks: []string{"WL-1"}})}, ""},
+		{"and one of them tries again", []edit{red(oddLog, 9, 10), other(2, red(oddLog, 1, 30)), shared(Outage{Since: ago(200), LastRetry: ago(15), Tasks: []string{"WL-1"}})}, "1 rerun"},
+		{"both are parked when the time is up", []edit{expired(1), red(oddLog, 9, 10), other(2, red(oddLog, 1, 30)), shared(Outage{Since: ago(200), LastRetry: ago(15), Tasks: []string{"WL-1"}})},
+			"1 park stopped, 2 park stopped"},
+		{"it failed again before the other passed", []edit{red(oddLog, 9, 5), other(2, pushed), shared(Outage{Since: ago(200), LastRetry: ago(12), Tasks: []string{"WL-1", "WL-2"}})},
+			"2 state merging, 2 merge, 1 rerun"},
+		{"it failed again after the other passed", []edit{red(oddLog, 9, 1), other(2, pushed), shared(Outage{Since: ago(200), LastRetry: ago(12), Tasks: []string{"WL-1", "WL-2"}})},
+			"2 state merging, 2 merge, 1 state working, 1 launch repair"},
+		{"no network for one of two", []edit{red(netLog, 5, 1), other(2, pushed), lostNet(90, 15)}, "2 state merging, 2 merge, 1 state working, 1 launch repair"},
+		{"no network for 200 minutes, and another cannot reach something else", []edit{red(netLog, 9, 1), other(2, red(hubLog, 1, 0.5)), lostNet(200, 15)}, ""},
+		{"no network until the other passed", []edit{red(netLog, 9, 5), other(2, pushed), lostNet(200, 15)}, "2 state merging, 2 merge, 1 rerun"},
+		{"the first that may be repeated tries for all", []edit{red(oddLog, 1, 40), busyRun, other(2, red(oddLog, 1, 11))}, "2 rerun"},
+		{"checks do not start for anybody", []edit{waits(200), other(2, waits(100)), other(3, waits(5))}, ""},
+		{"checks do not start for anybody, and the time is up", []edit{waits(200), expired(61), other(2, waits(100))}, "1 park stopped, 2 park stopped"},
+		{"checks do not start for one of them", []edit{waits(90), other(2, waits(5)), other(3, pushed, greenAt(75, 50)), other(4, pushed, greenAt(25, 3))},
+			"1 park outage, 3 state merging, 3 merge, 4 state merging, 4 merge"},
+		{"checks do not start for one of them just after an outage", []edit{waits(200), other(2, waits(190)), other(3, pushed)}, "3 state merging, 3 merge"},
+		{"checks do not start for one of them, and another landed 50 minutes ago", []edit{waits(200), landed(50)}, ""},
+		{"checks do not start for one of them, and another landed an hour ago", []edit{waits(200), landed(60)}, "1 park outage"},
+		{"nobody gets out of the queue", []edit{pushed, queued, set(func(a *Attempt) { a.UpdatedAt = ago(100); a.PR.Checks = nil }), other(2, pushed, queued, set(func(a *Attempt) { a.UpdatedAt = ago(95); a.PR.Checks = nil }))}, ""},
+		{"GitHub takes nobody's merge", []edit{refusedMerge(100), other(2, refusedMerge(95))},
+			"1 state waiting, 1 state merging, 1 merge, 2 state waiting, 2 state merging, 2 merge"},
+		{"GitHub takes one's merge and not the other's for 30 minutes", []edit{refusedMerge(100), other(2, pushed), forRun(func(f *Facts) {
+			f.Outages["merge of WL-3"] = Outage{Since: ago(90), LastRetry: ago(30), Tasks: []string{"WL-3"}}
+		})}, "1 park review, 2 state merging, 2 merge"},
 		{"the one that touches the file repairs it", []edit{red(oddLog, 1, 12), set(func(a *Attempt) { a.Change.Diff = diffOf("internal/odd/odd.go", "internal/odd/odd_test.go") }), other(2, red(oddLog, 1, 11))},
 			"2 rerun, 1 state working, 1 launch repair"},
 	} {
@@ -549,7 +679,7 @@ func TestDecideNext(t *testing.T) {
 		{"no model", []edit{last("", 0), down(ServiceModel)}, ""},
 		{"no Worklode", []edit{last("", 0), down(ServiceWorklode)}, ""},
 		{"no Worklode at the end", []edit{expired(0), down(ServiceWorklode)}, ""},
-		{"no GitHub", []edit{last("", 0), down(ServiceGitHub)}, "next"},
+		{"no GitHub", []edit{last("", 0), down(ServiceGitHub)}, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := facts(tt.facts...)
@@ -561,6 +691,71 @@ func TestDecideNext(t *testing.T) {
 	}
 }
 
+// What a person cannot find out from the reason is in the note.
+func TestParkNotes(t *testing.T) {
+	for _, tt := range []struct {
+		facts []edit
+		want  string
+	}{
+		{[]edit{pushed, lost}, "the rest is in /srv/runs/1.bundle"},
+		{[]edit{pushed, queued, expired(70)}, "it may still merge"},
+		{[]edit{pushed, down(ServiceGitHub), stopped}, "what became of its pull request is not known"},
+		{[]edit{pushed, takenOut}, "somebody took pull request #7 out of the merge queue"},
+		{[]edit{broke(1_200_000, 0), set(func(a *Attempt) { a.SpentMicros = 2_800_000 })}, "the $1.20 left"},
+	} {
+		got := Decide(facts(tt.facts...))
+		if len(got) != 1 || got[0].Kind != ActPark || !strings.Contains(got[0].Note, tt.want) {
+			t.Errorf("%+v, want a note with %q", got, tt.want)
+		}
+	}
+}
+
+// A mistake in the rules stays with the attempt it happens on.
+func TestDecideKeepsAPanicToItsAttempt(t *testing.T) {
+	broken := func(Attempt) []Action { panic("no such thing") }
+	for _, tt := range []struct {
+		name  string
+		facts []edit
+		want  string
+	}{
+		{"no agent", []edit{pushed}, "park outage"},
+		{"an agent works", []edit{running("build", 1)}, ""},
+		{"an agent works, and the run was stopped", []edit{running("build", 1), stopped}, "kill killed"},
+	} {
+		p := newPass(facts(tt.facts...))
+		if got := shorts(p.guarded(p.open[0], broken)); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// A repeat that never runs is given up 30 minutes after it was first asked
+// for, however often it was asked for and however old the failure is.
+func TestRepeatThatNeverRuns(t *testing.T) {
+	f := facts(red(oddLog, 1, 200), busyRun)
+	f.LastNextAt = night.Add(24 * time.Hour)
+	at := func(minutes int) string {
+		f.Now = night.Add(time.Duration(minutes) * time.Minute)
+		acts := Decide(f)
+		f.Outages = Remember(f, acts)
+		return shorts(acts)
+	}
+	for m := range 100 {
+		if got := at(m); got != "" {
+			t.Fatalf("minute %d, and its run goes on: %s", m, got)
+		}
+	}
+	f.Attempts[0].PR.Checks[1].RunBusy = false
+	for m := 100; m < 130; m++ {
+		if got, want := at(m), map[bool]string{true: "rerun"}[m%2 == 0]; got != want {
+			t.Fatalf("minute %d: %q, want %q", m, got, want)
+		}
+	}
+	if got := at(130); got != "park outage" {
+		t.Errorf("after 30 minutes: %q", got)
+	}
+}
+
 func TestRemember(t *testing.T) {
 	f := facts(red(oddLog, 1, 5))
 	sig := Signature(f.Attempts[0].PR.Checks[1])
@@ -569,7 +764,7 @@ func TestRemember(t *testing.T) {
 		t.Fatalf("Decide = %+v", acts)
 	}
 	mem := Remember(f, acts)
-	if o := mem[sig]; !o.Since.Equal(ago(5)) || !o.LastRetry.Equal(night) || !slices.Equal(o.Tasks, []string{"WL-1"}) {
+	if o := mem[sig]; !o.Since.Equal(night) || !o.Asked.Equal(night) || !o.LastRetry.Equal(night) || !slices.Equal(o.Tasks, []string{"WL-1"}) {
 		t.Fatalf("remembered %+v", mem)
 	}
 
