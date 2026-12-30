@@ -95,6 +95,9 @@ func (s *server) setDocReviewers(w http.ResponseWriter, r *http.Request) {
 // the 'worklode' system actor: a human filed this policy, and only
 // rule-created rows belong to worklode (store.FlowActorID).
 //
+// A lane the process itself requires is refused (store.AdhocApprovalRevision):
+// filing one by hand would stand in for the sign-off it demands.
+//
 // Re-filing is safe: migration 0064's key is (kind, id, revision, lane), so a
 // second call on the same key returns the existing row with 200 rather than a
 // conflict, and only an actual insert counts on
@@ -131,13 +134,10 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		"actor":       actor,
 	}, func(tx *sql.Tx, _ int64) error {
 		// The same call answers "does it exist" (ErrNotFound -> 404) and
-		// "what revision does an unqualified requirement bind to".
-		revision, err := store.DefaultSubjectRevision(tx, req.EntityKind, req.EntityID)
+		// "what revision does the requirement bind to".
+		revision, err := store.AdhocApprovalRevision(tx, req.EntityKind, req.EntityID, req.Lane, req.Revision)
 		if err != nil {
 			return err
-		}
-		if req.Revision != "" {
-			revision = req.Revision
 		}
 		inserted, err = store.InsertAwaitingApproval(tx, now, req.EntityKind,
 			req.EntityID, revision, req.Lane,
@@ -171,7 +171,8 @@ func textPtr(s string) *string {
 
 // listApprovals handles GET /api/v1/approvals: the approvals in one state,
 // by default the awaiting queue (WL-REQ-124), the same rows the cockpit's
-// /reviews page renders. Read-only. Excludes an open row whose PR has since
+// /reviews page renders; state=all is every state. project, entity_kind and
+// entity_id narrow it. Read-only. Excludes an open row whose PR has since
 // closed (WL-663): tasks carry no review requirement by default
 // (WL-REQ-124), so a closed, unreviewed PR is not an outstanding
 // requirement, just an ingest artifact nobody can act on any more.
@@ -187,12 +188,17 @@ func (s *server) listApprovals(w http.ResponseWriter, r *http.Request) {
 	if params.State == "" {
 		params.State = "awaiting"
 	}
-	if !slices.Contains(model.ApprovalStates, params.State) {
+	if params.State != model.ApprovalStateAll && !slices.Contains(model.ApprovalStates, params.State) {
 		writeErr(w, http.StatusUnprocessableEntity,
-			"state must be one of "+strings.Join(model.ApprovalStates, ", "))
+			"state must be one of "+strings.Join(model.ApprovalStates, ", ")+" or "+model.ApprovalStateAll)
 		return
 	}
-	rows, err := s.st.ListApprovals(r.Context(), params.State)
+	if params.EntityKind != "" && !slices.Contains(model.ApprovalEntityKinds, params.EntityKind) {
+		writeErr(w, http.StatusUnprocessableEntity,
+			"entity_kind must be one of "+strings.Join(model.ApprovalEntityKinds, ", "))
+		return
+	}
+	rows, err := s.st.ListApprovals(r.Context(), params)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -253,19 +259,32 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var out model.DecideApprovalResponse
-	err = s.recordEvent(ctx, "cli", "approval.decided", map[string]any{
-		"approval_id": id, "decision": verdict, "actor": sub.ActorID, "note": req.Note,
+	out, err := s.recordDecision(ctx, "cli", sub, id, verdict, req.Revision, req.Note)
+	if err != nil {
+		s.approvalDecideAPIErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// recordDecision is the write both decide surfaces share: one event, the
+// decision, and what the decision sets in motion, in one transaction. source
+// names the surface. It counts the attempt on
+// worklode_approval_decisions_total.
+func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
+	id int64, decision, revision, note string) (out model.DecideApprovalResponse, err error) {
+	err = s.recordEvent(ctx, source, "approval.decided", map[string]any{
+		"approval_id": id, "decision": decision, "actor": sub.ActorID, "note": note, "revision": revision,
 	}, func(tx *sql.Tx, eventID int64) error {
 		in := store.DecideInput{
 			ApprovalID:   id,
-			Decision:     verdict,
+			Decision:     decision,
 			ActorID:      sub.ActorID,
 			Groups:       sub.Groups,
 			HumanSession: sub.humanSession(),
 			Now:          s.st.Now(),
-			Revision:     req.Revision,
-			Note:         req.Note,
+			Revision:     revision,
+			Note:         note,
 			EventID:      eventID,
 			Flows:        s.flows,
 		}
@@ -277,23 +296,23 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		out.PromotedTo, err = store.AfterGovernedDecision(tx, decided, in)
 		return err
 	})
-	s.observeApprovalDecision(verdict, approvalDecisionOutcome(err))
-	if err != nil {
-		s.approvalDecideAPIErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
+	s.observeApprovalDecision(decision, approvalDecisionOutcome(err))
+	return out, err
 }
 
 // groupsStaleFor reports whether approval id is role-gated and actorID's
 // groups were synced longer than groupsFreshFor ago, or never. A row that
-// names an actor or no role needs no group check (WL-REQ-1608).
+// names an actor or no role needs no group check (WL-REQ-1608), except a
+// deliverable's impact question: answering it needs the role behind the
+// approval at stake.
 func (s *server) groupsStaleFor(ctx context.Context, id int64, actorID string) (bool, error) {
 	a, err := s.st.GetApproval(ctx, id)
 	if err != nil {
 		return false, err
 	}
-	if a.RequiredRole == nil || *a.RequiredRole == "" {
+	roleGated := a.RequiredRole != nil && *a.RequiredRole != "" ||
+		a.EntityKind == "deliverable" && a.ReviewKind == "impact"
+	if !roleGated {
 		return false, nil
 	}
 	actor, err := s.st.GetActor(ctx, actorID)
@@ -304,6 +323,10 @@ func (s *server) groupsStaleFor(ctx context.Context, id int64, actorID string) (
 		s.st.Now().Sub(*actor.GroupsSyncedAt) > groupsFreshFor, nil
 }
 
+// errVersionMoved answers a decision on a version that is no longer the one
+// up for sign-off.
+const errVersionMoved = "this changed since you opened it: read the current version, then decide"
+
 // approvalDecideAPIErr is approvalActErr for the JSON API: the same refusals,
 // as JSON errors.
 func (s *server) approvalDecideAPIErr(w http.ResponseWriter, err error) {
@@ -313,7 +336,7 @@ func (s *server) approvalDecideAPIErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrNoRevision):
 		writeErr(w, http.StatusUnprocessableEntity, "nothing has been designated for review yet")
 	case errors.Is(err, store.ErrStaleRevision):
-		writeErr(w, http.StatusConflict, "this changed since you opened it: read the current version, then decide")
+		writeErr(w, http.StatusConflict, errVersionMoved)
 	case errors.Is(err, store.ErrSelfApproval):
 		writeErr(w, http.StatusForbidden, "you authored this change, so you cannot decide it")
 	case errors.Is(err, store.ErrNotQualified):
@@ -329,7 +352,7 @@ func (s *server) approvalDecideAPIErr(w http.ResponseWriter, err error) {
 // approvalRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var approvalRouteDocs = map[string]routeDoc{
 	"GET /api/v1/approvals": {
-		summary:   "List the approvals in one state, by default the awaiting queue",
+		summary:   "List approvals by state, project and entity, by default the awaiting queue",
 		params:    model.ApprovalListParams{},
 		responses: map[int]any{http.StatusOK: model.ApprovalListResponse{}},
 	},

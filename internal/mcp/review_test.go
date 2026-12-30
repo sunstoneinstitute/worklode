@@ -123,6 +123,47 @@ func TestReviewTools(t *testing.T) {
 	}
 }
 
+// TestApprovalDecideRevision: a verdict binds the revision the user was
+// shown (WL-REQ-1608), whether the client passes it or answers a form.
+func TestApprovalDecideRevision(t *testing.T) {
+	f := newFixture(t)
+	bob := f.connect(t, f.bob, oldProtocol, nil)
+	task, _, err := f.client(f.alice).CreateTask(t.Context(), model.CreateTaskInput{Project: "worklode", Title: "Approve me", Kind: "chore", Priority: "low"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := f.client(f.alice).RequireApproval(t.Context(), model.RequireApprovalInput{EntityKind: "task", EntityID: task.ID, Actor: "bob", Revision: "r1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moveTo := func(revision string) {
+		t.Helper()
+		if _, err := f.st.DBForTests().Exec(`UPDATE approvals SET subject_revision = $2 WHERE id = $1`, a.ID, revision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d := detail(t, call(t, bob, "approval_decide", map[string]any{"id": a.ID})); d["revision"] != "r1" {
+		t.Fatalf("shown revision = %v", d["revision"])
+	}
+	moveTo("r2")
+	args := map[string]any{"id": a.ID, "verdict": "approve", "revision": "r1", "confirmed": true}
+	if res := call(t, bob, "approval_decide", args); !res.IsError || !strings.Contains(text(res, 0), "changed since") {
+		t.Fatalf("a verdict on r1 with r2 waiting = %+v", res.Content)
+	}
+	// The row moves while the form is open.
+	c := f.connect(t, f.bob, newProtocol, func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+		moveTo("r3")
+		return &sdk.ElicitResult{Action: "accept", Content: map[string]any{"verdict": "approve"}}, nil
+	})
+	if res := call(t, c, "approval_decide", map[string]any{"id": a.ID}); !res.IsError || !strings.Contains(text(res, 0), "changed since") {
+		t.Fatalf("a form answered on r2 with r3 waiting = %+v", res.Content)
+	}
+	args["revision"] = "r3"
+	if res := call(t, bob, "approval_decide", args); res.IsError || text(res, 0) != "Recorded approved on approval "+strconv.FormatInt(a.ID, 10)+"." {
+		t.Fatalf("a verdict on r3 = %+v", res.Content)
+	}
+}
+
 // WL-1227: approval_add on a task binds a revision, so the row can be decided.
 func TestTaskApprovalDecides(t *testing.T) {
 	f := newFixture(t)

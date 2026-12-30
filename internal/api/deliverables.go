@@ -210,14 +210,16 @@ func (s *server) createDeliverable(w http.ResponseWriter, r *http.Request) {
 // the source naming the surface the person typed into. It counts the attempt
 // on worklode_deliverable_reports_total itself, so neither caller can forget
 // to, and returns the store's error for the caller to map to its own protocol.
-func (s *server) reportDeliverableState(ctx context.Context, source, id, state, actor, note string) error {
+// version is the version the report is about, "" for the newest.
+func (s *server) reportDeliverableState(ctx context.Context, source, id, state, version, actor, note string) error {
 	err := s.recordEvent(ctx, source, "deliverable.reported", map[string]string{
 		"deliverable": id,
 		"state":       state,
+		"version":     version,
 		"actor":       actor,
 		"note":        note,
 	}, func(tx *sql.Tx, eventID int64) error {
-		return store.ReportDeliverableState(tx, eventID, s.st.Now(), id, state, source, actor, note)
+		return store.ReportDeliverableState(tx, eventID, s.st.Now(), id, state, version, source, actor, note)
 	})
 	s.observeDeliverableReport(source, deliverableReportOutcome(err))
 	return err
@@ -238,7 +240,9 @@ func validReportState(state string) (bool, string) {
 // filing the state they see (WL-RULE-121). It writes evidence, never a column on
 // the deliverable, and the evidence is user_reported — so the read projection
 // keeps saying that a person claimed this rather than that anything observed
-// it.
+// it. Where the project's review flow governs the deliverable, published and
+// updated are refused with 409 and what is missing until the publish gate
+// allows that version (WL-REQ-1608).
 func (s *server) reportDeliverable(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req model.ReportDeliverableInput
@@ -252,7 +256,7 @@ func (s *server) reportDeliverable(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
-	if err := s.reportDeliverableState(r.Context(), "cli", id, req.State,
+	if err := s.reportDeliverableState(r.Context(), "cli", id, req.State, strings.TrimSpace(req.Version),
 		actorIDFrom(r), strings.TrimSpace(req.Note)); err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -323,7 +327,7 @@ var deliverableRouteDocs = map[string]routeDoc{
 	"POST /api/v1/deliverables/{id}/report": {
 		summary:   "Report a deliverable's observed state",
 		request:   model.ReportDeliverableInput{},
-		responses: map[int]any{http.StatusOK: model.Deliverable{}},
+		responses: map[int]any{http.StatusOK: model.Deliverable{}, http.StatusConflict: model.ErrorResponse{}},
 	},
 	"GET /api/v1/deliverables/{id}": {
 		summary:   "Get a deliverable, with the inline references it makes and receives",

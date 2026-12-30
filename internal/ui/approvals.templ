@@ -82,6 +82,7 @@ templ approvalRow(row ApprovalRow) {
 				if row.ReturnURL != "" {
 					<input type="hidden" name="return" value={ row.ReturnURL }/>
 				}
+				@decisionBasis(row.ID, row.Revision)
 				<button type="submit" name="decision" value="approve" class="btn primary">Approve</button>
 				<button type="submit" name="decision" value="request_changes" class="btn">Request changes</button>
 				<button type="submit" name="decision" value="reject" class="btn ghost">Reject</button>
@@ -92,13 +93,22 @@ templ approvalRow(row ApprovalRow) {
 	</li>
 }
 
+// decisionBasis carries what a decision rests on: the revision this page
+// rendered, so deciding on a version that has since moved is refused, and the
+// decider's reason.
+templ decisionBasis(id int64, revision string) {
+	<input type="hidden" name="revision" value={ revision }/>
+	<label for={ "decision-note-" + strconv.FormatInt(id, 10) }>Reason</label>
+	<input type="text" id={ "decision-note-" + strconv.FormatInt(id, 10) } name="note"/>
+}
+
 // impactActs renders the two acts an open impact review offers (WL-REQ-344):
 // the dependent owner writes down what the upstream change means for their
 // entity, and a prior approver then says whether their own approval still
 // holds. The buttons post the ordinary decide values — the question they
 // answer is the impact one, so they are labelled for it rather than for the
 // generic approve/request-changes pair.
-templ impactActs(id int64) {
+templ impactActs(id int64, revision string) {
 	<form method="post" action={ "/approvals/" + strconv.FormatInt(id, 10) + "/note" } class="decide">
 		<label for="impact-note">What does the upstream change mean here?</label>
 		<textarea id="impact-note" name="note" rows="3"></textarea>
@@ -106,6 +116,7 @@ templ impactActs(id int64) {
 	</form>
 	<form method="post" action={ "/approvals/" + strconv.FormatInt(id, 10) + "/decide" } class="decide">
 		<input type="hidden" name="return" value={ "/approvals/" + strconv.FormatInt(id, 10) }/>
+		@decisionBasis(id, revision)
 		<button type="submit" name="decision" value="approve" class="btn primary">Confirm decision holds</button>
 		<button type="submit" name="decision" value="request_changes" class="btn">Reopen</button>
 	</form>
@@ -177,7 +188,7 @@ templ ApprovalDetail(v ApprovalDetailView) {
 					<p><strong>Self-reviewed by:</strong> { v.ExceptionAuthorizedBy }</p>
 				}
 				if v.ImpactOpen {
-					@impactActs(v.ID)
+					@impactActs(v.ID, v.Revision)
 				}
 			</section>
 

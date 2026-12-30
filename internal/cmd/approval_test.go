@@ -33,13 +33,20 @@ func TestApprovalDecide(t *testing.T) {
 		}); err != nil {
 		t.Fatalf("seed approval: %v", err)
 	}
+	if _, err := runLode(t, "approval", "decide", strconv.FormatInt(id, 10), "--verdict", "approve", "--revision", "r0"); err == nil ||
+		!strings.Contains(err.Error(), "changed since you opened it") {
+		t.Errorf("deciding an older revision: err = %v, want the refusal", err)
+	}
 	out, err := runLode(t, "approval", "decide", strconv.FormatInt(id, 10),
-		"--verdict", "request_changes", "--note", "needs tests")
+		"--verdict", "request_changes", "--revision", "r1", "--note", "needs tests")
 	if err != nil {
 		t.Fatalf("approval decide: %v\noutput: %s", err, out)
 	}
 	if !strings.Contains(out, "changes_requested") || !strings.Contains(out, "alice") {
 		t.Errorf("approval decide output = %q, want changes_requested by alice", out)
+	}
+	if !strings.Contains(out, "needs tests") {
+		t.Errorf("approval decide output = %q, want the reason", out)
 	}
 
 	task := addTask(t, "--project", "proj", "--title", "My own work")

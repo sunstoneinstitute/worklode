@@ -982,3 +982,42 @@ func TestBriefRenderReviewSection(t *testing.T) {
 		}
 	}
 }
+
+// TestApprovalDecisionRender: a decision shows its reason, and the project it
+// created only when it created one.
+func TestApprovalDecisionRender(t *testing.T) {
+	t.Parallel()
+	why := "Define wet-bulb."
+	d := model.DecideApprovalResponse{Approval: model.Approval{ID: 7, EntityKind: "task", EntityID: "ED-4", State: "approved", DecisionNote: &why}}
+	var b bytes.Buffer
+	ApprovalDecisionRender(&b, d)
+	if out := b.String(); !strings.Contains(out, "Define wet-bulb.") || strings.Contains(out, "created project") {
+		t.Errorf("a decision that created nothing = %q", out)
+	}
+	b.Reset()
+	d.PromotedTo = "heat-deaths"
+	ApprovalDecisionRender(&b, d)
+	if !strings.HasSuffix(b.String(), "created project heat-deaths\n") {
+		t.Errorf("a decision that created a project = %q", b.String())
+	}
+}
+
+// TestDeliverableRenderVersions: the current version is shown, and the live
+// one beside it when it is another.
+func TestDeliverableRenderVersions(t *testing.T) {
+	t.Parallel()
+	render := func(version, reported string) string {
+		var b bytes.Buffer
+		DeliverableRender(&b, model.DeliverableDetail{Deliverable: model.Deliverable{ID: "WL-DEL-1", Version: version, ReportedVersion: reported}})
+		return b.String()
+	}
+	if out := render("", ""); strings.Contains(out, "version:") || strings.Contains(out, "reported:") {
+		t.Errorf("no versions = %q", out)
+	}
+	if out := render("v3", "v3"); !strings.Contains(out, "version:   v3") || strings.Contains(out, "reported:") {
+		t.Errorf("the current version live = %q", out)
+	}
+	if out := render("v3", "v2"); !strings.Contains(out, "version:   v3") || !strings.Contains(out, "reported:  v2") {
+		t.Errorf("an older version live = %q", out)
+	}
+}

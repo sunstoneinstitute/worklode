@@ -24,9 +24,9 @@ const (
 // deliverable, then approvals — so a decision and a new fact cannot pass each
 // other.
 func lockApprovalSubject(tx *sql.Tx, approvalID int64) (string, error) {
-	var kind, id, lane, review string
-	err := tx.QueryRow(`SELECT entity_kind, entity_id, lane, review_kind FROM approvals WHERE id = $1`,
-		approvalID).Scan(&kind, &id, &lane, &review)
+	var kind, id, lane string
+	err := tx.QueryRow(`SELECT entity_kind, entity_id, lane FROM approvals WHERE id = $1`,
+		approvalID).Scan(&kind, &id, &lane)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -36,8 +36,12 @@ func lockApprovalSubject(tx *sql.Tx, approvalID int64) (string, error) {
 	switch {
 	case kind == "task" && strings.HasPrefix(lane, "editorial/"):
 		return governedDossier, lockRow(tx, "tasks", id)
-	case kind == "deliverable" && lane != "":
-		return governedDeliverable, lockRow(tx, "deliverables", id)
+	case kind == "deliverable":
+		d, err := lockFlowDeliverable(tx, id)
+		if errors.Is(err, ErrNotFound) || err == nil && d == nil {
+			return "", nil
+		}
+		return governedDeliverable, err
 	}
 	return "", nil
 }
@@ -73,9 +77,6 @@ func checkGovernedDecision(tx *sql.Tx, governed string, a *Approval, in DecideIn
 
 // checkDossierDecision is intake's half of checkGovernedDecision.
 func checkDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) error { return nil }
-
-// checkVersionDecision is a deliverable version's half of it.
-func checkVersionDecision(tx *sql.Tx, a *Approval, in DecideInput) error { return nil }
 
 // AfterGovernedDecision applies what a recorded decision sets in motion and
 // returns the id of the project it created, "" when it created none. Both
