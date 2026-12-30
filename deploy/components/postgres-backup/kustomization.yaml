@@ -1,0 +1,21 @@
+---
+# Continuous WAL archiving, a daily base backup and a nightly restore check
+# for worklode-postgres. An overlay turns it on through its own component
+# (postgres-backup-hzdev, postgres-backup-hzprod), which adds the ObjectStore
+# and its credential.
+#
+# DO NOT TURN IT ON BEFORE THE CREDENTIAL WORKS. Postgres keeps every WAL file
+# it cannot archive, on the same volume as the data, until the volume is full
+# and the database stops. docs/backups.md has the preflight.
+#
+# Needs CloudNativePG operator 1.30 or later and its Barman Cloud plugin. The
+# in-tree `backup.barmanObjectStore` field is not used: operator 1.32 removes it.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - scheduled-backup.yaml
+  - restore-check.yaml
+  - restore-check-rbac.yaml
+patches:
+  - path: cluster-patch.yaml
+  - path: deployment-patch.yaml

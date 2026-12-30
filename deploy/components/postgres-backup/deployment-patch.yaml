@@ -1,0 +1,25 @@
+---
+# lode-server reports the restore check's recorded results: the
+# worklode_restore_check_* metrics and GET /restore-check on the admin port.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worklode
+  namespace: worklode
+spec:
+  template:
+    spec:
+      containers:
+        - name: worklode
+          env:
+            - name: LODE_RESTORE_CHECK_DIR
+              value: /var/run/worklode/restore-check
+          volumeMounts:
+            - name: restore-check
+              mountPath: /var/run/worklode/restore-check
+              readOnly: true
+      volumes:
+        - name: restore-check
+          configMap:
+            name: worklode-restore-check
+            optional: true

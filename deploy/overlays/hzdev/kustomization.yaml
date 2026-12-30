@@ -6,10 +6,12 @@ resources:
   - ../../base
   - externalsecret-worklode-secrets.yaml
   - httproutes.yaml
-  - externalsecret-cnpg-backup-key.yaml
-  - postgres-backup.yaml
+# Database backups and the nightly restore check. OFF: turned on without a
+# working credential, WAL piles up on the database volume until Postgres
+# stops. Do the preflight in docs/backups.md, then uncomment both lines.
+# components:
+#   - ../../components/postgres-backup-hzdev
 patches:
-  - path: postgres-cluster-patch.yaml
   - patch: |-
       apiVersion: v1
       kind: Namespace

@@ -1,0 +1,163 @@
+---
+# The role the check reads the live database with. It can read every table and
+# write none, and it has no password: the operator issues and renews a client
+# certificate in the Secret worklode-restore-check-client-cert.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: worklode-restore-check
+  namespace: worklode
+spec:
+  cluster:
+    name: worklode-postgres
+  name: worklode_restore_check
+  login: true
+  inRoles:
+    - pg_read_all_data
+  clientCertificate:
+    enabled: true
+  databaseRoleReclaimPolicy: delete
+---
+# The results. The CronJob owns the data, so none is declared here; Flux
+# leaves keys alone that it did not write.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: worklode-restore-check
+  namespace: worklode
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+---
+# Restores the newest backup and the WAL after it into a temporary cluster,
+# compares it with the live database, records the result, deletes the cluster.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: worklode-restore-check
+  namespace: worklode
+spec:
+  schedule: "45 4 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  # No ttlSecondsAfterFinished: a failed Job stays visible to monitoring.
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 7200
+      template:
+        metadata:
+          labels:
+            app: worklode-restore-check
+        spec:
+          restartPolicy: Never
+          serviceAccountName: worklode-restore-check
+          # Time to delete the temporary cluster after a SIGTERM.
+          terminationGracePeriodSeconds: 300
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+          imagePullSecrets:
+            - name: ghcr-pull-secret
+          containers:
+            - name: restore-check
+              image: ghcr.io/sunstoneinstitute/worklode:latest
+              command: ["/lode-migrate", "--restore-check", "worklode-postgres"]
+              env:
+                - name: LODE_DSN
+                  value: >-
+                    host=worklode-postgres-rw dbname=worklode user=worklode_restore_check
+                    sslmode=verify-full sslrootcert=/tls/ca/ca.crt
+                    sslcert=/tls/client/tls.crt sslkey=/tls/client/tls.key
+                # Makes this Job the owner of the temporary cluster.
+                - name: JOB_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/job-name']
+                - name: JOB_UID
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/controller-uid']
+              volumeMounts:
+                - name: ca
+                  mountPath: /tls/ca
+                  readOnly: true
+                - name: client
+                  mountPath: /tls/client
+                  readOnly: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  memory: "64Mi"
+                  cpu: "50m"
+                limits:
+                  memory: "256Mi"
+                  cpu: "500m"
+          volumes:
+            - name: ca
+              secret:
+                secretName: worklode-postgres-ca
+                defaultMode: 0440
+                items:  # the certificate only; the Secret also holds the CA's key
+                  - key: ca.crt
+                    path: ca.crt
+            - name: client
+              secret:
+                secretName: worklode-restore-check-client-cert
+                defaultMode: 0440
+---
+# Deletes a temporary cluster whose run was killed before it could do so.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: worklode-restore-check-cleanup
+  namespace: worklode
+spec:
+  schedule: "45 7 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app: worklode-restore-check
+        spec:
+          restartPolicy: Never
+          serviceAccountName: worklode-restore-check
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+          imagePullSecrets:
+            - name: ghcr-pull-secret
+          containers:
+            - name: cleanup
+              image: ghcr.io/sunstoneinstitute/worklode:latest
+              command: ["/lode-migrate", "--restore-check-cleanup", "worklode-postgres"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  memory: "32Mi"
+                  cpu: "10m"
+                limits:
+                  memory: "128Mi"
+                  cpu: "200m"

@@ -1,0 +1,18 @@
+---
+# WAL is archived continuously; this is the daily base backup it replays onto.
+# The restore check (restore-check.yaml) starts 90 minutes later. There is no
+# `immediate: true`: it fires before the restarted pod has the plugin and only
+# leaves a failed Backup, so the runbook takes the first one by hand.
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: worklode-postgres-daily
+  namespace: worklode
+spec:
+  schedule: "0 15 3 * * *"  # six fields, seconds first; UTC
+  backupOwnerReference: self
+  cluster:
+    name: worklode-postgres
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

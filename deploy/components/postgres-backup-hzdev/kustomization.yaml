@@ -1,0 +1,10 @@
+---
+# hzdev's backup store. Read docs/backups.md before listing this component in
+# deploy/overlays/hzdev/kustomization.yaml.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+components:
+  - ../postgres-backup
+resources:
+  - externalsecret.yaml
+  - objectstore.yaml

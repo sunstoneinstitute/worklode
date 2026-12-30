@@ -1,0 +1,22 @@
+---
+# Adding or removing the plugin restarts the single Postgres instance once.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: worklode-postgres
+  namespace: worklode
+spec:
+  # On a restart Postgres first refuses new connections and waits this long for
+  # the open ones to end. lode-server keeps a pool open, so the default of 180
+  # seconds is three minutes of outage for nothing.
+  smartShutdownTimeout: 10
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: worklode-postgres
+        serverName: worklode-postgres
+  postgresql:
+    pg_hba:
+      # The restore check logs in with a client certificate, over TLS only.
+      - hostssl worklode worklode_restore_check all cert

@@ -280,6 +280,12 @@ jobs:
         with:
           overlay-base: deploy/overlays
           environments: hzdev hzprod
+      # The overlays ship with database backups commented out, so the step
+      # above never sees them on. kustomize is on PATH from that action.
+      - name: backup manifests, off and on
+        run: |
+          python3 scripts/check-backup-overlays.py
+          python3 scripts/check_backup_overlays_test.py
 
   # Validates every plugin folder under plugins/claude/ and runs the tests of
   # each one that has them (WL-REQ-1933), so a plugin added later is checked

@@ -1,0 +1,25 @@
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: worklode-postgres
+  namespace: worklode
+spec:
+  # Base backups older than this go, with the WAL only they need.
+  retentionPolicy: "30d"
+  configuration:
+    # A bucket no development credential can write to or delete from.
+    destinationPath: s3://OWNER-CHOICE-bucket/hzprod/worklode-postgres
+    endpointURL: https://OWNER-CHOICE-endpoint
+    s3Credentials:
+      accessKeyId:
+        name: cnpg-backup-s3-key
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: cnpg-backup-s3-key
+        key: ACCESS_SECRET_KEY
+    # gzip also carries a checksum, so a damaged file fails to restore.
+    data:
+      compression: gzip
+    wal:
+      compression: gzip

@@ -6,6 +6,12 @@ resources:
   - ../../base
   - externalsecret-worklode-secrets.yaml
   - mcp-public-ingress.yaml
+# Database backups and the nightly restore check. OFF: turned on without a
+# working credential, WAL piles up on the database volume until Postgres
+# stops. Fill in the owner's choices and do the preflight in docs/backups.md,
+# then uncomment both lines.
+# components:
+#   - ../../components/postgres-backup-hzprod
 patches:
   - patch: |-
       apiVersion: v1

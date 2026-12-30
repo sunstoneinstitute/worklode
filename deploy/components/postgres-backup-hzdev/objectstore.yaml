@@ -1,0 +1,20 @@
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: worklode-postgres
+  namespace: worklode
+spec:
+  # Base backups older than this go, with the WAL only they need.
+  retentionPolicy: "30d"
+  configuration:
+    destinationPath: gs://sunstone-dev-backups/hzdev/worklode-postgres
+    googleCredentials:
+      applicationCredentials:
+        name: cnpg-backup-gcs-key
+        key: gcs-key.json
+    # gzip also carries a checksum, so a damaged file fails to restore.
+    data:
+      compression: gzip
+    wal:
+      compression: gzip

@@ -1,0 +1,35 @@
+---
+# Not part of the component. Apply it by hand before turning backups on: a
+# throwaway 1Gi cluster that archives through the same ObjectStore and
+# credential, under its own name. If it can archive and back up, so can the
+# live cluster (docs/backups.md, "Prove the credential first").
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: worklode-backup-preflight
+  namespace: worklode
+  annotations:
+    backup.sunstone.institute/exempt: "throwaway cluster that proves the backup credential"
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.10-202607271318-system-bookworm
+  storage:
+    size: 1Gi
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: worklode-postgres
+        serverName: worklode-backup-preflight
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  name: worklode-backup-preflight
+  namespace: worklode
+spec:
+  cluster:
+    name: worklode-backup-preflight
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

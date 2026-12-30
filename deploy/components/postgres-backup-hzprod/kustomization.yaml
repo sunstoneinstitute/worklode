@@ -1,0 +1,12 @@
+---
+# hzprod's backup store. Every value marked OWNER-CHOICE is for the owner to
+# decide; CI refuses an overlay that turns this on while one is left. Read
+# docs/backups.md before listing this component in
+# deploy/overlays/hzprod/kustomization.yaml.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+components:
+  - ../postgres-backup
+resources:
+  - externalsecret.yaml
+  - objectstore.yaml
