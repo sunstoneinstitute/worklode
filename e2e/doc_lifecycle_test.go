@@ -115,27 +115,6 @@ func describeSubscriber(t *testing.T, ctx context.Context, c *cli.Client) string
 	return fmt.Sprintf("no %q row (subscribers: %+v)", docLifecycleSubscriberName, resp.Subscribers)
 }
 
-// pollDocLifecycleCaughtUp polls until the doc-lifecycle subscriber's lag is
-// 0 — it has acked every event below the commit horizon — and returns that
-// status. Lag is a moving target (the watcher's own action events extend the
-// log it consumes), so this is the only honest way to read "the loop has
-// nothing left to do"; asserting lag == 0 once would be a coin flip.
-func pollDocLifecycleCaughtUp(t *testing.T, ctx context.Context, c *cli.Client, why string) model.EventSubscriberStatus {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		st := docLifecycleStatus(t, ctx, c)
-		if st.Lag == 0 {
-			return st
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: doc-lifecycle lag = %d after 10s (read=%d acked=%d holder_pid=%d), want 0",
-				why, st.Lag, st.LastReadOffset, st.LastAckedOffset, st.HolderPID)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
 // eventByID fetches one event through GET /api/v1/events using the exclusive
 // id cursor — there is no by-id route, and a one-row window on the cursor is
 // the public surface that answers the same question. The watcher that writes
@@ -318,11 +297,9 @@ func TestDocLifecycleWatcher(t *testing.T) {
 	//   b) The loop then had a full pass at the log and still minted nothing.
 	//      A second task listing that returns immediately would prove nothing
 	//      (the loop may simply not have run yet), so the wait is on the
-	//      subscriber's own lag reaching 0: lag is horizon-max-id minus acked,
-	//      so lag == 0 after the resubmit means the subscriber has read and
-	//      acked every event visible at that point — there is no unprocessed
-	//      event left that could still mint a second task. Only then is the
-	//      count re-read.
+	//      subscriber acknowledging an event recorded after the resubmit: no
+	//      event that could still mint a second task is left unprocessed. Only
+	//      then is the count re-read.
 	if _, _, err := submitter.SubmitDoc(ctx, doc.ID); err != nil {
 		t.Fatalf("second submit: %v", err)
 	}
@@ -331,7 +308,7 @@ func TestDocLifecycleWatcher(t *testing.T) {
 		t.Fatalf("%s events = %d, want 1 (the resubmit is absorbed by the deterministic external id)",
 			eventbus.TypeDocumentSubmitted, len(submits))
 	}
-	pollDocLifecycleCaughtUp(t, ctx, admin, "after the second submit")
+	waitForSubscriber(t, ctx, admin, docLifecycleSubscriberName, "doclife")
 	if tasks := tasksAboutDoc(t, ctx, owner, doc.ID, ""); len(tasks) != 1 || tasks[0].ID != review.ID {
 		t.Fatalf("tasks about doc %d after the second submit = %s, want only %s",
 			doc.ID, describeTasks(tasks), review.ID)
@@ -456,7 +433,7 @@ func TestDocLifecycleWatcher(t *testing.T) {
 
 	// 6. The operator surface: the loop is holding its advisory lock in this
 	// process and has consumed the whole log.
-	status := pollDocLifecycleCaughtUp(t, ctx, admin, "at the end of the run")
+	status := waitForSubscriber(t, ctx, admin, docLifecycleSubscriberName, "doclife")
 	if status.HolderPID == 0 {
 		t.Fatalf("doc-lifecycle holder_pid = 0, want the pid of the session holding the advisory lock (%+v)", status)
 	}

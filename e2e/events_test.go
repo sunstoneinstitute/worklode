@@ -43,6 +43,52 @@ func pollEventListE2E(t *testing.T, ctx context.Context, c *cli.Client, f model.
 	}
 }
 
+// waitForSubscriber waits until the named subscriber has acknowledged every
+// event committed before the call, and returns its status. Lag cannot tell: it
+// counts only events below the commit horizon, so it is 0 for an event that
+// was committed a moment ago and that nobody has read yet. A task created here
+// marks the place in the log instead. Its event has a higher id and a later
+// transaction than all of them, so whoever has acknowledged it has seen them.
+func waitForSubscriber(t *testing.T, ctx context.Context, c *cli.Client, name, project string) model.EventSubscriberStatus {
+	t.Helper()
+	marker, _, err := c.CreateTask(ctx, model.CreateTaskInput{Project: project, Title: "Marker", Priority: "low", Kind: "chore"})
+	if err != nil {
+		t.Fatalf("create marker task: %v", err)
+	}
+	var at int64
+	var last model.EventSubscriberStatus
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if at == 0 {
+			created, _, err := c.ListEvents(ctx, model.EventListParams{Type: "task.created", Latest: true})
+			if err != nil {
+				t.Fatalf("ListEvents: %v", err)
+			}
+			for _, ev := range created.Events {
+				if eventPayload(t, ev)["task"] == marker.ID {
+					at = ev.ID
+				}
+			}
+			if at == 0 {
+				continue
+			}
+		}
+		resp, _, err := c.EventSubscribers(ctx)
+		if err != nil {
+			t.Fatalf("EventSubscribers: %v", err)
+		}
+		for _, sub := range resp.Subscribers {
+			if sub.Name == name {
+				last = sub
+			}
+		}
+		if last.LastAckedOffset >= at {
+			return last
+		}
+	}
+	t.Fatalf("subscriber %s did not reach event %d (0 = never seen): %+v", name, at, last)
+	return last
+}
+
 // intPtr is the *int equivalent of milestones_test.go's strPtr, for
 // EventListParams.Limit.
 func intPtr(n int) *int { return &n }
