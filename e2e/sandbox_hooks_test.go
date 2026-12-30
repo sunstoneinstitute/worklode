@@ -241,12 +241,12 @@ func (f *hookBed) answer(w http.ResponseWriter, r *http.Request) {
 	command := f.command
 	f.mu.Unlock()
 	if bytes.Contains(body, []byte(`"tool_result"`)) {
-		sayAnswer(w, `{"type":"text","text":""}`, `{"type":"text_delta","text":"Done."}`, "end_turn")
+		sayAnswer(w, sandboxModel, `{"type":"text","text":""}`, `{"type":"text_delta","text":"Done."}`, "end_turn")
 		return
 	}
 	input, _ := json.Marshal(map[string]string{"command": command, "description": "Do the work"})
 	delta, _ := json.Marshal(map[string]string{"type": "input_json_delta", "partial_json": string(input)})
-	sayAnswer(w, `{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}`, string(delta), "tool_use")
+	sayAnswer(w, sandboxModel, `{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}`, string(delta), "tool_use")
 }
 
 // run sends one agent of image to run command and report done, and checks that

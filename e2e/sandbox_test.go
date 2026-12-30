@@ -77,7 +77,7 @@ func TestSandboxWorksATask(t *testing.T) {
 
 	id := time.Now().UnixMicro() // the names of containers are shared by everybody
 	m := sandboxMeter(t, srv, func(w http.ResponseWriter, _ *http.Request) {
-		sayAnswer(w, `{"type":"text","text":""}`, `{"type":"text_delta","text":"hi"}`, "end_turn")
+		sayAnswer(w, sandboxModel, `{"type":"text","text":""}`, `{"type":"text_delta","text":"hi"}`, "end_turn")
 	})
 	key, err := m.Open(id, 1_000_000)
 	if err != nil {
@@ -190,10 +190,10 @@ func sandboxEnd(t *testing.T, launcher runner.Launcher, id int64, log func() str
 }
 
 // sayAnswer streams an answer of one block, for 300 tokens in and 50 out.
-func sayAnswer(w http.ResponseWriter, block, delta, stop string) {
+func sayAnswer(w http.ResponseWriter, model, block, delta, stop string) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	for _, e := range []string{
-		`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"` + sandboxModel + `","content":[],"stop_reason":null,"usage":{"input_tokens":300,"output_tokens":1}}}`,
+		`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"` + model + `","content":[],"stop_reason":null,"usage":{"input_tokens":300,"output_tokens":1}}}`,
 		`{"type":"content_block_start","index":0,"content_block":` + block + `}`,
 		`{"type":"content_block_delta","index":0,"delta":` + delta + `}`,
 		`{"type":"content_block_stop","index":0}`,
@@ -242,6 +242,33 @@ func sandboxMeter(t *testing.T, target string, answer http.HandlerFunc) *meter.M
 	return m
 }
 
+// modelProvider says one word to everything, for 300 tokens in and 50 out.
+func modelProvider(t *testing.T) string {
+	t.Helper()
+	return httptestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "provider-key" && r.Header.Get("Authorization") != "Bearer provider-key" {
+			t.Errorf("the provider was called with %v", r.Header)
+		}
+		var asked struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&asked); err != nil {
+			t.Errorf("the provider was sent no JSON: %v", err)
+		}
+		sayAnswer(w, asked.Model, `{"type":"text","text":""}`, `{"type":"text_delta","text":"hi"}`, "end_turn")
+	}))
+}
+
+// buildInto builds commands of this module into dir.
+func buildInto(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(dir, name), "./cmd/"+name)
+		build.Dir = ".."
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", name, err, out)
+		}
+	}
+}
+
 func sandboxLauncher(t *testing.T, m *meter.Meter) runner.Launcher {
 	t.Helper()
 	if image := os.Getenv("TEST_WORKER_IMAGE"); image != "" {
@@ -252,13 +279,7 @@ func sandboxLauncher(t *testing.T, m *meter.Meter) runner.Launcher {
 		return l
 	}
 	bin := t.TempDir()
-	for _, name := range []string{"lode", "lode-hook"} {
-		build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(bin, name), "./cmd/"+name)
-		build.Dir = ".."
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", name, err, out)
-		}
-	}
+	buildInto(t, bin, "lode", "lode-hook")
 	if err := sandbox.StandIn(bin); err != nil {
 		t.Fatal(err)
 	}

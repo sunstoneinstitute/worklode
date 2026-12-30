@@ -63,8 +63,9 @@ func passed(conclusion string) bool {
 var actionsRun = regexp.MustCompile(`/actions/runs/(\d+)`)
 
 // checks returns the checks that count on a commit, and whether they are all
-// done: the required ones, or every one there is when none is required. Logs
-// are filled for the failed ones.
+// done: the required ones, or every one there is when none is required. With a
+// required check that failed come the failed jobs of the same workflow run.
+// Logs are filled for all that failed.
 func (g *GitHubREST) checks(ctx context.Context, sha string, required []requiredCheck) ([]run.Check, bool, error) {
 	all, err := g.checkRuns(ctx, sha)
 	if err != nil {
@@ -82,7 +83,7 @@ func (g *GitHubREST) checks(ctx context.Context, sha string, required []required
 		for _, c := range all {
 			out = append(out, c.Check)
 		}
-		if done, err = g.suitesDone(ctx, sha, len(all)); err != nil {
+		if done, err = g.suitesDone(ctx, sha); err != nil {
 			return nil, false, err
 		}
 	}
@@ -98,6 +99,18 @@ func (g *GitHubREST) checks(ctx context.Context, sha string, required []required
 		}
 		if !reported {
 			out = append(out, run.Check{Name: want.Context})
+		}
+	}
+	// A required check is often a job that only sums up the others. What went
+	// wrong is in the logs of those.
+	for _, sum := range out {
+		if sum.RunID == 0 || sum.Conclusion == "" || passed(sum.Conclusion) {
+			continue
+		}
+		for _, c := range all {
+			if c.RunID == sum.RunID && c.Conclusion != "" && !passed(c.Conclusion) && !slices.Contains(out, c.Check) {
+				out = append(out, c.Check)
+			}
 		}
 	}
 	for i := range out {
@@ -200,8 +213,9 @@ func (g *GitHubREST) statuses(ctx context.Context, sha string) ([]found, error) 
 
 // suitesDone says whether anything on the commit is still to come, where no
 // rule names what must. A job that waits for another one is not in the list
-// of check runs yet, only its suite is.
-func (g *GitHubREST) suitesDone(ctx context.Context, sha string, reported int) (bool, error) {
+// of check runs yet, only its suite is. A commit without any suite is done
+// too: the rules wait a while for a first check, and then ask a person.
+func (g *GitHubREST) suitesDone(ctx context.Context, sha string) (bool, error) {
 	type suites struct {
 		Suites []struct {
 			Status string `json:"status"`
@@ -211,27 +225,17 @@ func (g *GitHubREST) suitesDone(ctx context.Context, sha string, reported int) (
 			} `json:"app"`
 		} `json:"check_suites"`
 	}
-	done, any := true, false
+	done := true
 	err := pages(ctx, g, g.path+"/commits/"+sha+"/check-suites?per_page=100", func(page suites) {
 		for _, s := range page.Suites {
 			// Some apps open a suite on every commit and never report in it.
 			if s.Runs == 0 && s.App.Slug != actionsApp {
 				continue
 			}
-			any = true
 			done = done && s.Status == "completed"
 		}
 	})
-	if err != nil || any || reported > 0 {
-		return done, err
-	}
-	// Nothing at all. That is an answer only where there is no workflow that
-	// could still start: an outage must not look like a pass.
-	var workflows struct {
-		Total int `json:"total_count"`
-	}
-	err = g.get(ctx, g.path+"/actions/workflows?per_page=1", &workflows)
-	return workflows.Total == 0, err
+	return done, err
 }
 
 // DefaultBranchFailures returns the checks that fail on the newest commit of
