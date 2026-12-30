@@ -15,7 +15,8 @@ import "strings"
 //
 // A family absent here touches nothing this page shows: crew, project,
 // milestone, approval, approval_flow, deliverable, runtime, catalog, inbox,
-// merge, secrets_materialized, and the GitHub issues, pull_request_review,
+// merge, secrets_materialized, wl:TaskTransitioned (the event that caused the
+// transition already refreshes the page), and the GitHub issues, pull_request_review,
 // release and registry_package deliveries.
 var touchKinds = map[string]string{
 	// internal/api: lifecycle, assign, tasks, hierarchy, checklist,

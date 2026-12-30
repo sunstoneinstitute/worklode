@@ -197,6 +197,20 @@ wl:DocumentAccepted a owl:Class ;
     rdfs:comment """A document moved draft → accepted (WL-SPEC-77). Carries the status transition as
         wl:fromStatus / wl:toStatus.""" .
 
+wl:TaskTransitioned a owl:Class ;
+    skos:definition "task transition" ;
+    rdfs:subClassOf wl:Event ;
+    wl:layer wlc:execution ;
+    rdfs:comment """A task moved from one state to another, whatever caused it (WL-REQ-154). Carries
+        the move as wl:fromState / wl:toState and the causing event as prov:wasInformedBy.""" .
+
+wl:AutomationFired a owl:Class ;
+    skos:definition "automation firing" ;
+    rdfs:subClassOf wl:Event ;
+    wl:layer wlc:execution ;
+    rdfs:comment """A project's automation moved a task (WL-REQ-1625). Carries wl:automationName, the
+        move as wl:fromState / wl:toState and the triggering wl:TaskTransitioned as
+        prov:wasInformedBy.""" .
 
 wl:ReferenceClassified a owl:Class ;
     skos:definition "reference classification" ;
@@ -1006,6 +1020,27 @@ wl:toStatus a owl:ObjectProperty, owl:FunctionalProperty ;
     wl:layer wlc:execution ;
     rdfs:domain wl:DocumentAccepted ; rdfs:range skos:Concept ;
     rdfs:comment "Status after the transition (a wlc: editorial status)." .
+
+wl:fromState a owl:DatatypeProperty, owl:FunctionalProperty ;
+    skos:definition "moved from state" ;
+    wl:layer wlc:execution ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( wl:TaskTransitioned wl:AutomationFired ) ] ;
+    rdfs:range xsd:string ;
+    rdfs:comment "Task state before the move, one of wl:taskState's values (WL-REQ-154)." .
+
+wl:toState a owl:DatatypeProperty, owl:FunctionalProperty ;
+    skos:definition "moved to state" ;
+    wl:layer wlc:execution ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( wl:TaskTransitioned wl:AutomationFired ) ] ;
+    rdfs:range xsd:string ;
+    rdfs:comment "Task state after the move, one of wl:taskState's values (WL-REQ-154)." .
+
+wl:automationName a owl:DatatypeProperty, owl:FunctionalProperty ;
+    skos:definition "automation name" ;
+    wl:layer wlc:execution ;
+    rdfs:domain wl:AutomationFired ;
+    rdfs:range xsd:string ;
+    rdfs:comment "Name of the project automation that fired (WL-REQ-1625)." .
 
 
 # ---------------------------------------------------------------------------

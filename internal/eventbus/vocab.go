@@ -9,6 +9,9 @@ const (
 	TypeDocumentSubmitted = "wl:DocumentSubmitted"
 	TypeDocumentAccepted  = "wl:DocumentAccepted"
 
+	TypeTaskTransitioned = "wl:TaskTransitioned"
+	TypeAutomationFired  = "wl:AutomationFired"
+
 	TypeReferenceClassified    = "wl:ReferenceClassified"
 	TypeClassificationRepaired = "wl:ClassificationRepaired"
 
@@ -33,6 +36,11 @@ var baseProperties = []string{
 var payloadProperties = map[string][]string{
 	TypeDocumentSubmitted: {},
 	TypeDocumentAccepted:  {"wl:fromStatus", "wl:toStatus"},
+	// Written by internal/store inside the transition's own transaction, since
+	// the store cannot import this package. Its payload also carries "task",
+	// the key every task event names its task under (WL-REQ-108).
+	TypeTaskTransitioned: {"wl:fromState", "wl:toState", "prov:wasInformedBy"},
+	TypeAutomationFired:  {"wl:automationName", "wl:fromState", "wl:toState", "prov:wasInformedBy"},
 	// The payload of these two is a ref_classifications row, not a DomainEvent.
 	TypeReferenceClassified:    {},
 	TypeClassificationRepaired: {},

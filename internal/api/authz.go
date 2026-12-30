@@ -711,7 +711,9 @@ type subjectKey struct{}
 // withSubject returns r carrying sub. Called only by the authentication
 // middlewares.
 func withSubject(r *http.Request, sub Subject) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), subjectKey{}, sub))
+	// The store names the same actor on the transitions this request causes.
+	ctx := store.WithActor(r.Context(), sub.ActorID)
+	return r.WithContext(context.WithValue(ctx, subjectKey{}, sub))
 }
 
 // subjectFrom returns the request's subject, or the zero (unauthenticated)

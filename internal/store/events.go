@@ -46,6 +46,31 @@ func scanEvent(row rowScanner) (Event, error) {
 	return e, nil
 }
 
+type actorCtxKey struct{}
+
+// WithActor returns ctx naming who acts: the authenticated subject of a
+// request, or a background loop's service actor. RecordEvent and
+// RecordEventWithID make it readable to everything their transaction does, so
+// a wl:TaskTransitioned event names the actor (WL-REQ-154) even when the event
+// that caused the move carries none in its payload, as task.done does not.
+func WithActor(ctx context.Context, actorID string) context.Context {
+	return context.WithValue(ctx, actorCtxKey{}, actorID)
+}
+
+func actorFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(actorCtxKey{}).(string)
+	return id
+}
+
+// The acting actor travels as a transaction-local setting, which Postgres
+// drops with the transaction. Setting it in the event insert's RETURNING list
+// costs no extra round trip. txActor reads it: once any transaction has set it
+// an unset one reads as an empty string, before that as NULL.
+const (
+	setTxActor = `set_config('worklode.actor', `
+	txActor    = `coalesce(current_setting('worklode.actor', true), '')`
+)
+
 // RecordEvent records one event and, on first sight of it, applies its
 // effect via apply — all inside a single transaction. (source, externalID)
 // identifies the event: if it has already been recorded, RecordEvent
@@ -73,9 +98,9 @@ func (s *Store) RecordEvent(
 			`INSERT INTO events (source, external_id, type, payload, received_at)
 			 VALUES ($1, $2, $3, $4, $5)
 			 ON CONFLICT (source, external_id) DO NOTHING
-			 RETURNING id`,
-			source, externalID, typ, payload, receivedAt,
-		).Scan(&id)
+			 RETURNING id, `+setTxActor+`$6, true)`,
+			source, externalID, typ, payload, receivedAt, actorFromContext(ctx),
+		).Scan(&id, new(sql.NullString))
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			// Already recorded: look up the existing id and skip apply.
 			existing, lookupErr := recordedEventID(ctx, tx, source, externalID)
@@ -233,9 +258,9 @@ func (s *Store) RecordEventWithID(
 			 OVERRIDING SYSTEM VALUE
 			 VALUES ($1, $2, $3, $4, $5, $6)
 			 ON CONFLICT (source, external_id) DO NOTHING
-			 RETURNING id`,
-			reservedID, source, externalID, typ, payload, receivedAt,
-		).Scan(&id)
+			 RETURNING id, `+setTxActor+`$7, true)`,
+			reservedID, source, externalID, typ, payload, receivedAt, actorFromContext(ctx),
+		).Scan(&id, new(sql.NullString))
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			existing, lookupErr := recordedEventID(ctx, tx, source, externalID)
 			if lookupErr != nil {
@@ -514,6 +539,9 @@ type EventFilter struct {
 	// Both serve the newest-page read (WL-REQ-1921).
 	Before int64
 	Latest bool
+	// NotType leaves out one event type, for a reader the type says nothing
+	// to and whose page or cap it must not use up.
+	NotType string
 }
 
 // MaxEventListLimit is both the default and the cap for ListEvents: a
@@ -536,6 +564,9 @@ func (s *Store) ListEvents(ctx context.Context, f EventFilter) ([]Event, error) 
 	var args sqlArgs
 	if f.Type != "" {
 		where += " AND type = " + args.next(f.Type)
+	}
+	if f.NotType != "" {
+		where += " AND type <> " + args.next(f.NotType)
 	}
 	if !f.Since.IsZero() {
 		where += " AND received_at >= " + args.next(f.Since.UTC())
