@@ -1,7 +1,6 @@
 package designdoc
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -299,21 +298,4 @@ func (f *Frontmatter) render() string {
 	}
 	enc.Close()
 	return "---\n" + b.String() + "---\n"
-}
-
-// jsonBytes re-encodes the frontmatter's inner YAML as JSON, so the backbone
-// can store it without a second parser. YAML scalar timestamps
-// (e.g. "issued: 2026-01-01") are normalized to RFC3339
-// ("2026-01-01T00:00:00Z") in the process — the value is preserved, only its
-// lexical form changes.
-func (f *Frontmatter) jsonBytes() (json.RawMessage, error) {
-	var m map[string]any
-	if err := yaml.Unmarshal([]byte(f.inner), &m); err != nil {
-		return nil, fmt.Errorf("frontmatter: %w", err)
-	}
-	b, err := json.Marshal(m)
-	if err != nil {
-		return nil, fmt.Errorf("frontmatter: %w", err)
-	}
-	return b, nil
 }

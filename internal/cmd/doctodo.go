@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/url"
-	"path"
 	"regexp"
 	"strings"
 
@@ -16,6 +14,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/refkind"
 )
 
 func newDocTodoCmd() *cobra.Command {
@@ -124,6 +123,9 @@ func runDocTodo(cmd *cobra.Command, ref string, deps bool) error {
 	for _, d := range resp.Docs {
 		if d.Project == target.Project {
 			corpus = append(corpus, d)
+			// GET /docs/resolve answers without a project key, and the walk
+			// finds the target by a ref built from it.
+			target.ProjectKey = d.ProjectKey
 		}
 	}
 	docs, err := docTodoCorpus(cmd.Context(), c, corpus)
@@ -135,92 +137,34 @@ func runDocTodo(cmd *cobra.Command, ref string, deps bool) error {
 	if err != nil {
 		return err
 	}
-	// The key the walk resolves shorthand `covers:` targets with is the
-	// target document's own, not this checkout's: a checkout whose
-	// .worklode/config.toml omits project_key used to fail every shorthand in
-	// the corpus at once, reporting every covered section as unplanned
-	// (WL-756). cfg.ProjectKey remains the fallback for a row that predates
-	// the API stamping one.
-	projectKey := target.ProjectKey
-	if projectKey == "" {
-		projectKey = cfg.ProjectKey
-	}
-	items, diag, err := designdoc.Todo(docs, designdoc.CorpusPath(target.Kind, target.Slug),
-		designdoc.TodoOptions{Deps: deps, Tasks: tasks, ProjectKey: projectKey})
+	items, diag, err := designdoc.Todo(docs, target.FormatRef(), designdoc.TodoOptions{Deps: deps, Tasks: tasks})
 	if err != nil {
 		return err
 	}
 	if jsonOut(cmd) {
-		return writeDocTodoJSON(cmd, newDocTodoRefs(corpus, ""), items, diag)
+		return writeDocTodoJSON(cmd, items, diag)
 	}
-	refs := newDocTodoRefs(corpus, docTodoLinkBase(cmd, cfg))
-	refs.target = refs.ref(designdoc.CorpusPath(target.Kind, target.Slug))
-	writeDocTodoTable(cmd.OutOrStdout(), refs, items, diag)
+	links := docTodoLinks(docTodoLinkBase(cmd, cfg))
+	writeDocTodoTable(cmd.OutOrStdout(), links, target.FormatRef(), items, diag)
 	return nil
 }
 
-// docTodoRefs turns the corpus paths the walk keys on into the references a
-// reader acts on. The walk still keys on `docs/specs/<slug>.md`, because
-// that is the form the corpus writes its covers and requires edges in, but
-// documents live in the backbone, so no such file exists
-// (WL-624). What gets printed is the WL-SPEC-62 shorthand `lode show` takes.
-//
-// server, when set, is the cockpit base URL every reference is linked to.
-type docTodoRefs struct {
-	byPath map[string]string
-	server string
-	target string // the reference the run was asked about, for the empty-list line
-}
+// docTodoLinks is the cockpit base URL the table links every document ref to,
+// "" when it prints them bare.
+type docTodoLinks string
 
-// corpusMD matches a corpus path or bare filename inside a produced line: a
+// docTodoRef matches a document ref inside a printed line: the plan column, a
 // blocked item's "requires ...", a diagnostic's "X requires Y".
-var corpusMD = regexp.MustCompile(`[A-Za-z0-9._/-]*[A-Za-z0-9._-]\.md`)
+var docTodoRef = regexp.MustCompile(`\b` + refkind.KeyPattern + `-(?:` + refkind.Alternation(refkind.Doc) + `)-[0-9]+\b`)
 
-// newDocTodoRefs indexes the corpus by both forms the walk names a document
-// in: the full path its edges carry, and the bare filename its diagnostics
-// print.
-func newDocTodoRefs(docs []model.Doc, server string) *docTodoRefs {
-	r := &docTodoRefs{byPath: make(map[string]string, 2*len(docs)), server: server}
-	for _, d := range docs {
-		// A document with no number predates WL-REQ-122's backfill, and
-		// cli.DocRef renders it as its bare kind, which resolves nothing.
-		// Its slug is still a reference `lode show` takes.
-		ref := d.Slug
-		if d.Number != 0 {
-			ref = cli.DocRef(d)
-		}
-		p := designdoc.CorpusPath(d.Kind, d.Slug)
-		r.byPath[p], r.byPath[path.Base(p)] = ref, ref
+// link hyperlinks every document ref in s to its cockpit page.
+func (base docTodoLinks) link(s string) string {
+	if base == "" {
+		return s
 	}
-	return r
-}
-
-// ref renders one corpus path as its reference, linked when the terminal
-// renders links. A path no document claims degrades to its slug: the file
-// does not exist either way, and the slug is what a reader would try next.
-func (r *docTodoRefs) ref(p string) string {
-	if p == "" {
-		return ""
-	}
-	ref, ok := r.byPath[p]
-	if !ok {
-		ref, ok = r.byPath[path.Base(p)]
-	}
-	if !ok {
-		// Nothing to link to: the document is not in the corpus, so a
-		// cockpit URL built from its slug would only 404.
-		return strings.TrimSuffix(path.Base(p), ".md")
-	}
-	if r.server == "" {
-		return ref
-	}
-	return cli.Hyperlink(r.server+"/"+url.PathEscape(ref), ref)
-}
-
-// rewrite replaces every corpus path inside a produced line with its
-// reference, so one rule covers the plan column and the reasons alike.
-func (r *docTodoRefs) rewrite(s string) string {
-	return corpusMD.ReplaceAllStringFunc(s, r.ref)
+	return docTodoRef.ReplaceAllStringFunc(s, func(ref string) string {
+		return cli.Hyperlink(string(base)+"/"+ref, ref)
+	})
 }
 
 // docTodoLinkBase is the cockpit base URL references link to, or "" when the
@@ -246,12 +190,6 @@ const docTodoCorpusConcurrency = 8
 // never from the body's header (WL-913): the backbone is the authority for
 // all three, and a body may carry no header at all (WL-724, WL-914).
 func docTodoCorpus(ctx context.Context, c *cli.Client, docs []model.Doc) ([]designdoc.CorpusDoc, error) {
-	pathBySlug := make(map[string]string, len(docs))
-	pathByRef := make(map[string]string, len(docs))
-	for _, d := range docs {
-		pathBySlug[d.Slug] = designdoc.CorpusPath(d.Kind, d.Slug)
-		pathByRef[d.FormatRef()] = pathBySlug[d.Slug]
-	}
 	out := make([]designdoc.CorpusDoc, len(docs))
 	g, ctx := errgroup.WithContext(ctx)
 	g.SetLimit(docTodoCorpusConcurrency)
@@ -261,12 +199,10 @@ func docTodoCorpus(ctx context.Context, c *cli.Client, docs []model.Doc) ([]desi
 			if err != nil {
 				return fmt.Errorf("read document %s: %w", cli.DocRef(d), err)
 			}
-			p := pathBySlug[d.Slug]
 			out[i] = designdoc.CorpusDoc{
-				Filename: path.Base(p), Path: p, Kind: d.Kind, Number: d.Number,
-				Status: detail.Doc.Status, Title: string(detail.Doc.Title),
+				Ref: d.FormatRef(), Kind: d.Kind, Status: detail.Doc.Status, Title: string(detail.Doc.Title),
 				Sections: docTodoSectionMetas(detail.Sections),
-				Edges:    docTodoEdgeMetas(detail.Edges, pathByRef),
+				Edges:    docTodoEdgeMetas(detail.Edges),
 			}
 			return nil
 		})
@@ -293,28 +229,23 @@ func docTodoSectionMetas(secs []model.DocSection) []designdoc.SectionMeta {
 }
 
 // docTodoEdgeMetas maps a document's stored covers, defers and requires
-// edges to designdoc.EdgeMeta, the shape corpus.go's edgeMetas builds from a
-// header. The far end becomes its corpus path when the edge resolved to a
-// document, else its verbatim reference (ToExternal, "NO-SPEC" included)
-// split at its fragment. A defers owner is a ref when it resolved;
-// pathByRef turns a ref of this corpus into its path.
-func docTodoEdgeMetas(edges []model.DocEdge, pathByRef map[string]string) []designdoc.EdgeMeta {
+// edges to designdoc.EdgeMeta. The far end is its ref when the edge resolved
+// to a document, else its verbatim reference (ToExternal, "NO-SPEC" included)
+// split at its fragment. A covers edge to a rule no spec arranges has
+// neither, and keeps an empty target.
+func docTodoEdgeMetas(edges []model.DocEdge) []designdoc.EdgeMeta {
 	var out []designdoc.EdgeMeta
 	for _, e := range edges {
 		if e.Type != "covers" && e.Type != "defers" && e.Type != "requires" {
 			continue
 		}
-		target, anchor := designdoc.CorpusPath(e.ToKind, e.ToSlug), e.ToAnchor
+		target, anchor := e.ToRef(), e.ToAnchor
 		if e.ToExternal != "" {
 			target, anchor = designdoc.SplitFragment(e.ToExternal)
 		}
-		owner := e.Owner
-		if p, ok := pathByRef[owner]; ok {
-			owner = p
-		}
 		out = append(out, designdoc.EdgeMeta{
 			SrcAnchor: e.FromAnchor, Rel: e.Type,
-			Target: target, TargetAnchor: anchor, Owner: owner,
+			Target: target, TargetAnchor: anchor, Owner: e.Owner,
 		})
 	}
 	return out
@@ -338,37 +269,36 @@ func docTodoPlanTasks(cmd *cobra.Command, c *cli.Client, cfg cli.Config, docs []
 	if err != nil {
 		return nil, err
 	}
-	planPath := make(map[int64]string, len(docs))
+	refByID := make(map[int64]string, len(docs))
 	for _, d := range docs {
-		planPath[d.ID] = designdoc.CorpusPath(d.Kind, d.Slug)
+		refByID[d.ID] = d.FormatRef()
 	}
 	byPlan := make(map[string][]designdoc.ExecutionTask)
 	for _, t := range resp.Tasks {
-		p, ok := planPath[t.PlanDoc]
+		plan, ok := refByID[t.PlanDoc]
 		if !ok {
 			continue
 		}
-		byPlan[p] = append(byPlan[p], designdoc.ExecutionTask{
+		byPlan[plan] = append(byPlan[plan], designdoc.ExecutionTask{
 			ID: t.ID, State: t.State, Closed: t.Closed,
 		})
 	}
 	return func(plan string) []designdoc.ExecutionTask { return byPlan[plan] }, nil
 }
 
-func writeDocTodoJSON(cmd *cobra.Command, refs *docTodoRefs, items []designdoc.TodoItem, diag designdoc.Diagnostics) error {
+func writeDocTodoJSON(cmd *cobra.Command, items []designdoc.TodoItem, diag designdoc.Diagnostics) error {
 	res := docTodoResult{
 		Items: make([]docTodoItem, 0, len(items)),
 		Diagnostics: docTodoDiagnostics{
-			Unfollowed: refsAll(refs, orEmpty(diag.Unfollowed)),
-			Cycles:     refsAll(refs, orEmpty(diag.Cycles)),
-			Notes:      refsAll(refs, orEmpty(diag.Notes)),
+			Unfollowed: orEmpty(diag.Unfollowed),
+			Cycles:     orEmpty(diag.Cycles),
+			Notes:      orEmpty(diag.Notes),
 		},
 	}
 	for _, it := range items {
 		res.Items = append(res.Items, docTodoItem{
-			Type: it.Type, Doc: refs.ref(it.Doc), Anchor: it.Anchor, Anchors: it.Anchors,
-			Heading: it.Heading, Plan: refs.ref(it.Plan), Tasks: it.Tasks,
-			Detail: refs.rewrite(it.Detail),
+			Type: it.Type, Doc: it.Doc, Anchor: it.Anchor, Anchors: it.Anchors,
+			Heading: it.Heading, Plan: it.Plan, Tasks: it.Tasks, Detail: it.Detail,
 		})
 	}
 	b, err := json.Marshal(res)
@@ -377,15 +307,6 @@ func writeDocTodoJSON(cmd *cobra.Command, refs *docTodoRefs, items []designdoc.T
 	}
 	printRaw(cmd, b)
 	return nil
-}
-
-// refsAll rewrites a diagnostics block's lines through refs.
-func refsAll(refs *docTodoRefs, lines []string) []string {
-	out := make([]string, len(lines))
-	for i, l := range lines {
-		out[i] = refs.rewrite(l)
-	}
-	return out
 }
 
 // orEmpty keeps a diagnostics key an empty array rather than null, so a
@@ -461,18 +382,18 @@ const docTodoContinuedNote = "(continued) marks a document the queue returns to:
 // and gathering each document's items together would destroy it.
 //
 // Column widths are measured per run, not over the whole list: one document
-// with a long plan filename would otherwise pad every planless row in every
+// with a long plan ref would otherwise pad every planless row in every
 // other document out to its width, which on this corpus is most of them.
-func writeDocTodoTable(w io.Writer, refs *docTodoRefs, items []designdoc.TodoItem, diag designdoc.Diagnostics) {
+func writeDocTodoTable(w io.Writer, links docTodoLinks, target string, items []designdoc.TodoItem, diag designdoc.Diagnostics) {
 	if len(items) == 0 {
-		fmt.Fprintf(w, "nothing outstanding: every section of %s is planned and executed\n", refs.target)
-		writeDocTodoFooter(w, refs, diag)
+		fmt.Fprintf(w, "nothing outstanding: every section of %s is planned and executed\n", links.link(target))
+		writeDocTodoFooter(w, links, diag)
 		return
 	}
 
 	rows := make([]docTodoRow, 0, len(items))
 	for _, it := range items {
-		rows = append(rows, docTodoRowFor(refs, it))
+		rows = append(rows, docTodoRowFor(links, it))
 	}
 	seen := map[string]bool{}
 	continued := false
@@ -500,7 +421,7 @@ func writeDocTodoTable(w io.Writer, refs *docTodoRefs, items []designdoc.TodoIte
 		fmt.Fprintln(w, docTodoContinuedNote)
 	}
 	fmt.Fprintf(w, "\n%s\n", docTodoLegend)
-	writeDocTodoFooter(w, refs, diag)
+	writeDocTodoFooter(w, links, diag)
 }
 
 // docTodoRowFor flattens one item into its cells, and decides which of the
@@ -508,17 +429,17 @@ func writeDocTodoTable(w io.Writer, refs *docTodoRefs, items []designdoc.TodoIte
 //
 //   - plan-draft: the section's Heading. The item's own reason says only that
 //     the plan or document is a draft, which the type column already said.
-//   - blocked: nothing on the first line. Its reason names a second
-//     sixty-character plan filename, which no arrangement fits beside the
-//     first, so it goes on a continuation line instead of running off the edge.
+//   - blocked: nothing on the first line. Its reason names every plan it
+//     waits on, so it goes on a continuation line instead of running off the
+//     edge.
 //   - everything else: the reason, which carries the task id or the section
 //     count that nothing else on the row does.
-func docTodoRowFor(refs *docTodoRefs, it designdoc.TodoItem) docTodoRow {
+func docTodoRowFor(links docTodoLinks, it designdoc.TodoItem) docTodoRow {
 	r := docTodoRow{
-		doc: refs.ref(it.Doc), typ: it.Type, sections: docTodoSections(it),
-		plan: refs.ref(it.Plan),
+		doc: links.link(it.Doc), typ: it.Type, sections: docTodoSections(it),
+		plan: links.link(it.Plan),
 	}
-	detail := refs.rewrite(it.Detail)
+	detail := links.link(it.Detail)
 	switch {
 	case it.Type == designdoc.TodoPlanDraft && it.Heading != "":
 		r.detail = ellipsize(it.Heading, maxHeadingCell)
@@ -550,7 +471,7 @@ func writeDocTodoRun(w io.Writer, rows []docTodoRow) {
 		case r.plan == "":
 			// Nothing to align against: a row with no plan puts its detail
 			// straight after the section column rather than across the width
-			// of the run's longest plan filename.
+			// of the run's longest plan ref.
 			line += "  " + r.detail
 		case r.reason != "":
 			// The reason takes the next line, so the plan ends this one and
@@ -595,7 +516,7 @@ func ellipsize(s string, width int) string {
 
 // writeDocTodoFooter prints the diagnostics: one labelled block per non-empty
 // category, its count in the label so a long list reads at a glance.
-func writeDocTodoFooter(w io.Writer, refs *docTodoRefs, diag designdoc.Diagnostics) {
+func writeDocTodoFooter(w io.Writer, links docTodoLinks, diag designdoc.Diagnostics) {
 	blocks := []struct {
 		label string
 		lines []string
@@ -610,7 +531,7 @@ func writeDocTodoFooter(w io.Writer, refs *docTodoRefs, diag designdoc.Diagnosti
 		}
 		fmt.Fprintf(w, "\n%s (%d):\n", b.label, len(b.lines))
 		for _, l := range b.lines {
-			fmt.Fprintf(w, "  %s\n", refs.rewrite(l))
+			fmt.Fprintf(w, "  %s\n", links.link(l))
 		}
 	}
 }

@@ -2,8 +2,6 @@ package designdoc
 
 import (
 	"fmt"
-	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -20,11 +18,11 @@ import (
 // document's title on the other two.
 type TodoItem struct {
 	Type    string   // unplanned | plan-draft | unexecuted | blocked
-	Doc     string   // repo-relative spec path the item belongs to
+	Doc     string   // ref of the spec the item belongs to
 	Anchor  string   // "sec-9.2"; empty on a document-level item
 	Anchors []string // the sections a collapsed unplanned item names, in document order
 	Heading string   // section heading on a plan-level item, document title otherwise
-	Plan    string   // repo-relative plan path; empty for unplanned
+	Plan    string   // the plan's ref; empty for unplanned
 	Tasks   []string // the plan's still-open minted tasks; empty when it minted none
 	Detail  string   // one line naming why
 }
@@ -57,31 +55,24 @@ type ExecutionTask struct {
 }
 
 // TodoOptions configures one walk. Tasks is the injected plan → minted-tasks
-// lookup, keyed by the plan's canonical repo-relative path: a plan's tasks
-// are the rows carrying its `plan_doc` (WL-REQ-172), which only the backbone
-// holds. A nil Tasks is the offline case — the planning half still answers
+// lookup, keyed by the plan's ref: a plan's tasks are the rows carrying its
+// `plan_doc` (WL-REQ-172), which only the backbone holds. A nil Tasks is the offline case — the planning half still answers
 // and every plan's execution state reads as unknown.
-// ProjectKey is the current repo's project key ("WL"), for resolving a
-// covers/defers/requires entry written as a <KEY>-<TYPE>-<n>
-// shorthand (WL-409) — "" declines every shorthand rather than guessing one,
-// which is every offline caller's answer and every caller predating this.
 type TodoOptions struct {
-	Deps       bool
-	Tasks      func(planPath string) []ExecutionTask
-	ProjectKey string
+	Deps  bool
+	Tasks func(planRef string) []ExecutionTask
 }
 
-// Todo walks specPath's current sections, the plans covering them, and those
+// Todo walks one spec's current sections, the plans covering them, and those
 // plans' execution tasks, and returns one ordered work list (WL-REQ-186).
 //
-// specPath is any path reference — bare filename, repo-relative with or
-// without a leading "/", or an absolute CorpusDoc.Path; a "#sec-N" fragment
-// is ignored, since the walk is always whole-document. NO-SPEC is an error
+// ref names the spec ("WL-SPEC-77"); a "#sec-N" fragment is ignored, since
+// the walk is always whole-document. NO-SPEC is an error
 // rather than an empty run: an empty list means the spec is finished, and
 // nothing else may print one.
-func Todo(docs []CorpusDoc, specPath string, opts TodoOptions) ([]TodoItem, Diagnostics, error) {
+func Todo(docs []CorpusDoc, ref string, opts TodoOptions) ([]TodoItem, Diagnostics, error) {
 	w := newTodoWalk(docs, opts)
-	start, err := w.resolve(specPath)
+	start, err := w.resolve(ref)
 	if err != nil {
 		return nil, Diagnostics{}, err
 	}
@@ -104,7 +95,7 @@ func Todo(docs []CorpusDoc, specPath string, opts TodoOptions) ([]TodoItem, Diag
 
 // rankedItem is one item with its sort key: topological rank over plan
 // requires first, then the order documents were walked in, then the spec's
-// own section document order, then plan path (WL-REQ-186).
+// own section document order (WL-REQ-186).
 type rankedItem struct {
 	item     TodoItem
 	rank     int
@@ -122,51 +113,35 @@ const (
 )
 
 type todoWalk struct {
-	opts                 TodoOptions
-	specDir, planDir     string
-	specCanon, planCanon string
-	byPath               map[string]CorpusDoc // canonical repo-relative path -> doc
-	ix                   *PlanIndex
-	visited              map[string]bool
-	docOrder             map[string]int
-	decidedPlan          map[string]bool // a plan owes at most one item, whatever it covers
-	rankCache            map[string]int
-	items                []rankedItem
-	diag                 Diagnostics
+	opts        TodoOptions
+	byRef       map[string]CorpusDoc
+	ix          *PlanIndex
+	visited     map[string]bool
+	docOrder    map[string]int
+	decidedPlan map[string]bool // a plan owes at most one item, whatever it covers
+	rankCache   map[string]int
+	items       []rankedItem
+	diag        Diagnostics
 }
 
 func newTodoWalk(docs []CorpusDoc, opts TodoOptions) *todoWalk {
-	specDir, planDir := corpusDirs(docs)
 	w := &todoWalk{
 		opts:        opts,
-		specDir:     specDir,
-		planDir:     planDir,
-		byPath:      make(map[string]CorpusDoc, len(docs)),
-		ix:          NewPlanIndex(docs, opts.ProjectKey),
+		byRef:       make(map[string]CorpusDoc, len(docs)),
+		ix:          NewPlanIndex(docs),
 		visited:     make(map[string]bool),
 		docOrder:    make(map[string]int),
 		decidedPlan: make(map[string]bool),
 		rankCache:   make(map[string]int),
 	}
-	w.specCanon, w.planCanon = w.ix.specCanon, w.ix.planCanon
 	for _, d := range docs {
-		canon := w.canon(d)
-		w.byPath[canon] = d
+		w.byRef[d.Ref] = d
 	}
 	return w
 }
 
-// canon is d's path in the canonical corpus-relative form every lookup here
-// is keyed by, whichever form the corpus was loaded in.
-func (w *todoWalk) canon(d CorpusDoc) string {
-	if d.Kind == "plan" {
-		return resolveDoc(d.Path, w.planCanon, w.planDir)
-	}
-	return resolveDoc(d.Path, w.specCanon, w.specDir)
-}
-
-// resolve canonicalises the ref the caller named and checks it addresses a
-// spec or ADR this corpus holds.
+// resolve checks that the ref the caller named addresses a spec this corpus
+// holds, and returns it without its fragment.
 func (w *todoWalk) resolve(ref string) (string, error) {
 	base, _ := SplitFragment(strings.TrimSpace(ref))
 	if base == "" {
@@ -175,15 +150,14 @@ func (w *todoWalk) resolve(ref string) (string, error) {
 	if base == "NO-SPEC" {
 		return "", NoSpecError(ref)
 	}
-	canon := resolveDoc(base, w.specCanon, w.specDir)
-	d, ok := w.byPath[canon]
+	d, ok := w.byRef[base]
 	if !ok {
 		return "", fmt.Errorf("%s: no such document in this corpus", ref)
 	}
 	if d.Kind == "plan" {
-		return "", fmt.Errorf("%s is a plan; this walk starts from a spec or ADR", ref)
+		return "", fmt.Errorf("%s is a plan; this walk starts from a spec", ref)
 	}
-	return canon, nil
+	return base, nil
 }
 
 // walk visits start and, under Deps, everything it transitively requires.
@@ -200,13 +174,13 @@ func (w *todoWalk) walk(start string) {
 		for _, req := range w.requires(cur) {
 			if !w.opts.Deps {
 				w.diag.Unfollowed = appendUnique(w.diag.Unfollowed,
-					fmt.Sprintf("%s requires %s", path.Base(cur), path.Base(req)))
+					fmt.Sprintf("%s requires %s", cur, req))
 				continue
 			}
-			if d, ok := w.byPath[req]; !ok || d.Kind == "plan" {
+			if d, ok := w.byRef[req]; !ok || d.Kind == "plan" {
 				w.diag.Unfollowed = appendUnique(w.diag.Unfollowed,
 					fmt.Sprintf("%s requires %s, which is not a spec in this corpus",
-						path.Base(cur), path.Base(req)))
+						cur, req))
 				continue
 			}
 			if w.visited[req] {
@@ -221,16 +195,15 @@ func (w *todoWalk) walk(start string) {
 	}
 }
 
-// requires returns docPath's outgoing requires targets, canonicalised, in
-// the order its Edges list them.
-func (w *todoWalk) requires(docPath string) []string {
-	home := path.Dir(docPath)
+// requires returns a document's outgoing requires targets, in the order its
+// Edges list them.
+func (w *todoWalk) requires(ref string) []string {
 	var out []string
-	for _, e := range w.byPath[docPath].Edges {
+	for _, e := range w.byRef[ref].Edges {
 		if e.Rel != "requires" || e.Target == "" || e.Target == "NO-SPEC" {
 			continue
 		}
-		out = append(out, w.ix.normalizeRef(e.Target, home))
+		out = append(out, e.Target)
 	}
 	return out
 }
@@ -251,11 +224,7 @@ func (w *todoWalk) cycleThrough(from, to string) string {
 		}
 	}
 	rotated := append(append([]string{}, nodes[smallest:]...), nodes[:smallest]...)
-	names := make([]string, 0, len(rotated)+1)
-	for _, n := range rotated {
-		names = append(names, path.Base(n))
-	}
-	return strings.Join(append(names, names[0]), " -> ")
+	return strings.Join(append(rotated, rotated[0]), " -> ")
 }
 
 // requiresPath returns the shortest requires path from `from` to `to`
@@ -287,8 +256,8 @@ func (w *todoWalk) requiresPath(from, to string) []string {
 
 // emitDoc contributes one document's items: the acceptance decision a draft
 // owes, and one pass over its current sections.
-func (w *todoWalk) emitDoc(docPath string) {
-	d := w.byPath[docPath]
+func (w *todoWalk) emitDoc(docRef string) {
+	d := w.byRef[docRef]
 	if d.Status == "draft" {
 		// WL-REQ-186: the acceptance item leads the list, it does not replace
 		// it. WL-REQ-193's "a draft spec is not yet owed planning" is the right
@@ -298,16 +267,16 @@ func (w *todoWalk) emitDoc(docPath string) {
 		// the header says. posAcceptance ranks it ahead of them.
 		w.add(rankedItem{
 			item: TodoItem{
-				Type: TodoPlanDraft, Doc: docPath, Heading: d.Title,
+				Type: TodoPlanDraft, Doc: docRef, Heading: d.Title,
 				Detail: "document is draft: acceptance is the first act (WL-REQ-191)",
 			},
-			docOrder: w.docOrder[docPath], position: posAcceptance,
+			docOrder: w.docOrder[docRef], position: posAcceptance,
 		})
 	}
 	if d.Status == "superseded" {
 		w.diag.Notes = append(w.diag.Notes,
 			fmt.Sprintf("%s is superseded: none of its sections still state the design",
-				path.Base(docPath)))
+				docRef))
 		return
 	}
 	var unplanned []string
@@ -316,11 +285,11 @@ func (w *todoWalk) emitDoc(docPath string) {
 		if sec.Kind != "" && !RuleKindCovered(sec.Kind) {
 			continue
 		}
-		if w.emitSection(docPath, sec) {
+		if w.emitSection(docRef, sec) {
 			unplanned = append(unplanned, sec.Anchor)
 		}
 	}
-	w.emitGap(docPath, d.Title, TodoUnplanned, unplanned, posUnplanned)
+	w.emitGap(docRef, d.Title, TodoUnplanned, unplanned, posUnplanned)
 }
 
 // emitGap records a document's whole planning gap of one type as a single
@@ -328,16 +297,16 @@ func (w *todoWalk) emitDoc(docPath string) {
 // sections, exactly as executing a plan is one act however many sections it
 // covers (WL-REQ-186) — emitting one item per section buried the executable
 // tail of this corpus's own answers under fifty-odd section names.
-func (w *todoWalk) emitGap(docPath, title, typ string, anchors []string, position int) {
+func (w *todoWalk) emitGap(docRef, title, typ string, anchors []string, position int) {
 	if len(anchors) == 0 {
 		return
 	}
 	w.add(rankedItem{
 		item: TodoItem{
-			Type: typ, Doc: docPath, Anchors: anchors, Heading: title,
+			Type: typ, Doc: docRef, Anchors: anchors, Heading: title,
 			Detail: gapDetail(typ, len(anchors)),
 		},
-		docOrder: w.docOrder[docPath], position: position,
+		docOrder: w.docOrder[docRef], position: position,
 	})
 }
 
@@ -354,10 +323,10 @@ func gapDetail(typ string, n int) string {
 
 // emitSection emits one section's plan-level items and reports whether the
 // section is unplanned, which emitDoc collapses into one item per document.
-func (w *todoWalk) emitSection(docPath string, sec SectionMeta) bool {
+func (w *todoWalk) emitSection(docRef string, sec SectionMeta) bool {
 	// No item type here names a deferred section, so a deferred section
 	// yields no item.
-	outcome, covering, _ := w.ix.Section(docPath, sec.Anchor)
+	outcome, covering, _ := w.ix.Section(docRef, sec.Anchor)
 
 	// Every accepted covering plan is descended into, whatever the section's
 	// outcome: the unexecuted and blocked rows key on the plan's status. A
@@ -369,14 +338,14 @@ func (w *todoWalk) emitSection(docPath string, sec SectionMeta) bool {
 			// of whether the plan owes an item, and of whether a closure
 			// lookup is available — so it is noted before any of those are
 			// decided.
-			w.notePlanCycles(plan.Path)
+			w.notePlanCycles(plan.Ref)
 		}
 		switch plan.Status {
 		case "draft":
-			w.emitPlan(docPath, sec, plan, TodoPlanDraft,
+			w.emitPlan(docRef, sec, plan, TodoPlanDraft,
 				"plan is draft: accepting it is a human act (WL-REQ-1659)")
 		case "accepted":
-			w.emitAcceptedPlan(docPath, sec, plan)
+			w.emitAcceptedPlan(docRef, sec, plan)
 		}
 		// A superseded or executed plan is done: the work it covered is done.
 	}
@@ -386,13 +355,13 @@ func (w *todoWalk) emitSection(docPath string, sec SectionMeta) bool {
 // emitAcceptedPlan decides what an accepted covering plan still owes:
 // nothing when every task it minted is closed, `blocked` when a plan it
 // requires is not itself discharged, `unexecuted` otherwise.
-func (w *todoWalk) emitAcceptedPlan(docPath string, sec SectionMeta, plan CoveringPlan) {
-	if w.decidedPlan[plan.Path] {
+func (w *todoWalk) emitAcceptedPlan(docRef string, sec SectionMeta, plan CoveringPlan) {
+	if w.decidedPlan[plan.Ref] {
 		return
 	}
-	tasks := w.tasksOf(plan.Path)
+	tasks := w.tasksOf(plan.Ref)
 	if w.executed(tasks) {
-		w.decidedPlan[plan.Path] = true
+		w.decidedPlan[plan.Ref] = true
 		return
 	}
 	// Offline, `blocked` is not emitted at all (WL-REQ-186): it is a statement
@@ -401,13 +370,13 @@ func (w *todoWalk) emitAcceptedPlan(docPath string, sec SectionMeta, plan Coveri
 	// the caller's connectivity, so the same corpus would describe the same
 	// work differently from a laptop on a train.
 	if w.opts.Tasks != nil {
-		if blockers := w.blockers(plan.Path); len(blockers) > 0 {
-			w.emitPlan(docPath, sec, plan, TodoBlocked,
+		if blockers := w.blockers(plan.Ref); len(blockers) > 0 {
+			w.emitPlan(docRef, sec, plan, TodoBlocked,
 				"requires "+strings.Join(blockers, ", ")+", not discharged")
 			return
 		}
 	}
-	w.emitPlan(docPath, sec, plan, TodoUnexecuted, w.executionDetail(tasks))
+	w.emitPlan(docRef, sec, plan, TodoUnexecuted, w.executionDetail(tasks))
 }
 
 // executionDetail says why an accepted plan still owes work, in the terms
@@ -469,18 +438,18 @@ func plural(n int, noun string) string {
 // this spec the plan covers. Every item in WL-REQ-186 is typed by the act that
 // discharges it, and accepting or executing a plan is one act — so a plan
 // covering six sections owes one item, not six identical rows.
-func (w *todoWalk) emitPlan(docPath string, sec SectionMeta, plan CoveringPlan, typ, detail string) {
-	if w.decidedPlan[plan.Path] {
+func (w *todoWalk) emitPlan(docRef string, sec SectionMeta, plan CoveringPlan, typ, detail string) {
+	if w.decidedPlan[plan.Ref] {
 		return
 	}
-	w.decidedPlan[plan.Path] = true
+	w.decidedPlan[plan.Ref] = true
 	w.add(rankedItem{
 		item: TodoItem{
-			Type: typ, Doc: docPath, Anchor: sec.Anchor, Heading: sec.Heading,
-			Plan: plan.Path, Tasks: openTaskIDs(w.tasksOf(plan.Path)), Detail: detail,
+			Type: typ, Doc: docRef, Anchor: sec.Anchor, Heading: sec.Heading,
+			Plan: plan.Ref, Tasks: openTaskIDs(w.tasksOf(plan.Ref)), Detail: detail,
 		},
-		rank:     w.planRank(plan.Path),
-		docOrder: w.docOrder[docPath],
+		rank:     w.planRank(plan.Ref),
+		docOrder: w.docOrder[docRef],
 		position: sec.Position,
 	})
 }
@@ -492,11 +461,11 @@ func (w *todoWalk) add(it rankedItem) {
 // tasksOf is the set of tasks the plan's acceptance minted (WL-REQ-172), read
 // from the injected lookup. Offline there is no set to read, which is never
 // evidence that the plan minted none.
-func (w *todoWalk) tasksOf(planPath string) []ExecutionTask {
+func (w *todoWalk) tasksOf(planRef string) []ExecutionTask {
 	if w.opts.Tasks == nil {
 		return nil
 	}
-	return w.opts.Tasks(planPath)
+	return w.opts.Tasks(planRef)
 }
 
 // executed reports whether a plan's minted tasks leave no work: at least one
@@ -526,13 +495,13 @@ func openTaskIDs(tasks []ExecutionTask) []string {
 	return out
 }
 
-// blockers lists the plans planPath requires that are not themselves
-// discharged, by canonical repo-relative path. Non-plan requires targets are
-// another spec's business, not this plan's blocker.
-func (w *todoWalk) blockers(planPath string) []string {
+// blockers lists the plans planRef requires that are not themselves
+// discharged, by ref. Non-plan requires targets are another spec's business,
+// not this plan's blocker.
+func (w *todoWalk) blockers(planRef string) []string {
 	var out []string
-	for _, req := range w.requires(planPath) {
-		d, ok := w.byPath[req]
+	for _, req := range w.requires(planRef) {
+		d, ok := w.byRef[req]
 		if !ok || d.Kind != "plan" || w.planDischarged(req) {
 			continue
 		}
@@ -541,16 +510,16 @@ func (w *todoWalk) blockers(planPath string) []string {
 	return out
 }
 
-// notePlanCycles records any requires cycle planPath sits on. A plan cycle
+// notePlanCycles records any requires cycle planRef sits on. A plan cycle
 // makes each member block the other forever, and silent mutual blocking is
 // indistinguishable from real ordering — the same reasoning that puts a
 // spec-level cycle in the footer (WL-REQ-186).
-func (w *todoWalk) notePlanCycles(planPath string) {
-	for _, req := range w.requires(planPath) {
-		if d, ok := w.byPath[req]; !ok || d.Kind != "plan" {
+func (w *todoWalk) notePlanCycles(planRef string) {
+	for _, req := range w.requires(planRef) {
+		if d, ok := w.byRef[req]; !ok || d.Kind != "plan" {
 			continue
 		}
-		if cycle := w.cycleThrough(req, planPath); cycle != "" {
+		if cycle := w.cycleThrough(req, planRef); cycle != "" {
 			w.diag.Cycles = appendUnique(w.diag.Cycles, cycle)
 		}
 	}
@@ -559,8 +528,8 @@ func (w *todoWalk) notePlanCycles(planPath string) {
 // planDischarged reports whether a required plan is done: superseded or executed,
 // or accepted with a closed execution task. A plan outside the corpus cannot
 // be judged and is not treated as a blocker.
-func (w *todoWalk) planDischarged(planPath string) bool {
-	d, ok := w.byPath[planPath]
+func (w *todoWalk) planDischarged(planRef string) bool {
+	d, ok := w.byRef[planRef]
 	if !ok {
 		return true
 	}
@@ -568,7 +537,7 @@ func (w *todoWalk) planDischarged(planPath string) bool {
 	case "superseded", "executed":
 		return true
 	case "accepted":
-		return w.executed(w.tasksOf(planPath))
+		return w.executed(w.tasksOf(planRef))
 	}
 	return false
 }
@@ -579,40 +548,41 @@ func (w *todoWalk) planDischarged(planPath string) bool {
 // WL-REQ-186 says the graph may contain them and reports one rather than
 // failing. A reader who meets one is better served by an order than by a
 // hang.
-func (w *todoWalk) planRank(planPath string) int {
-	return w.rankOf(planPath, map[string]bool{})
+func (w *todoWalk) planRank(planRef string) int {
+	return w.rankOf(planRef, map[string]bool{})
 }
 
 // rankOf memoizes the depth. Ranks within a cycle depend on which member the
 // recursion entered from, so they are arbitrary — but the entry point is
 // fixed by the walk, so they are the same arbitrary ranks every run, which is
 // what the ordering guarantee needs.
-func (w *todoWalk) rankOf(planPath string, onStack map[string]bool) int {
-	if r, ok := w.rankCache[planPath]; ok {
+func (w *todoWalk) rankOf(planRef string, onStack map[string]bool) int {
+	if r, ok := w.rankCache[planRef]; ok {
 		return r
 	}
-	if onStack[planPath] {
+	if onStack[planRef] {
 		return 0
 	}
-	onStack[planPath] = true
-	defer delete(onStack, planPath)
+	onStack[planRef] = true
+	defer delete(onStack, planRef)
 
 	rank := 0
-	for _, req := range w.requires(planPath) {
-		if d, ok := w.byPath[req]; !ok || d.Kind != "plan" {
+	for _, req := range w.requires(planRef) {
+		if d, ok := w.byRef[req]; !ok || d.Kind != "plan" {
 			continue
 		}
 		if r := w.rankOf(req, onStack) + 1; r > rank {
 			rank = r
 		}
 	}
-	w.rankCache[planPath] = rank
+	w.rankCache[planRef] = rank
 	return rank
 }
 
 // ordered sorts the collected items into the execution queue WL-REQ-186
 // specifies: topologically over plan requires, ties broken by document walk
-// order, then the spec's own section order, then plan path.
+// order, then the spec's own section order. The sort is stable, so plans on
+// one section keep the order the corpus lists them in.
 func (w *todoWalk) ordered() []TodoItem {
 	sort.SliceStable(w.items, func(i, j int) bool {
 		a, b := w.items[i], w.items[j]
@@ -621,12 +591,8 @@ func (w *todoWalk) ordered() []TodoItem {
 			return a.rank < b.rank
 		case a.docOrder != b.docOrder:
 			return a.docOrder < b.docOrder
-		case a.position != b.position:
-			return a.position < b.position
-		case a.item.Plan != b.item.Plan:
-			return a.item.Plan < b.item.Plan
 		default:
-			return a.item.Type < b.item.Type
+			return a.position < b.position
 		}
 	})
 	if len(w.items) == 0 {
@@ -637,26 +603,6 @@ func (w *todoWalk) ordered() []TodoItem {
 		out[i] = it.item
 	}
 	return out
-}
-
-// corpusDirs reports the spec-corpus and plan-corpus directories exactly as
-// docs were loaded — absolute when the caller reached LoadSyncCorpus through
-// FindCorpus, repo-relative otherwise. "" when no document of that kind was
-// loaded.
-func corpusDirs(docs []CorpusDoc) (specDir, planDir string) {
-	for _, d := range docs {
-		switch d.Kind {
-		case "plan":
-			if planDir == "" {
-				planDir = filepath.Dir(d.Path)
-			}
-		case "spec", "adr":
-			if specDir == "" {
-				specDir = filepath.Dir(d.Path)
-			}
-		}
-	}
-	return specDir, planDir
 }
 
 // appendUnique appends s unless xs already holds it.

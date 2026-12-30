@@ -3,36 +3,26 @@ package designdoc_test
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path"
 	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 )
 
-// buildTodoCorpus writes specFiles and planFiles under a temp repo root and
-// loads them with the real loader, so Todo is exercised against the
-// CorpusDocs it will actually see. Both directories are relative, making
-// CorpusDoc.Path repo-relative — the same shape buildIndex uses.
-func buildTodoCorpus(t *testing.T, specFiles, planFiles map[string]string) []designdoc.CorpusDoc {
-	t.Helper()
-	t.Chdir(t.TempDir())
-	const specDir, planDir = "docs/specs", "docs/plans"
-	for dir, files := range map[string]map[string]string{specDir: specFiles, planDir: planFiles} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		for name, content := range files {
-			writeDoc(t, dir, name, content)
-		}
+// spec builds one spec whose sections are anchored sec-1, sec-2, … and headed
+// First, Second, ….
+func spec(ref, status string, sections int, edges ...designdoc.EdgeMeta) designdoc.CorpusDoc {
+	d := designdoc.CorpusDoc{Ref: ref, Kind: "spec", Status: status, Title: ref + " title", Edges: edges}
+	for i, heading := range []string{"First", "Second"}[:sections] {
+		d.Sections = append(d.Sections, designdoc.SectionMeta{
+			Anchor: fmt.Sprintf("sec-%d", i+1), Heading: heading, Depth: 2, Position: i,
+		})
 	}
-	docs, err := designdoc.LoadSyncCorpus(specDir, planDir)
-	if err != nil {
-		t.Fatalf("LoadSyncCorpus: %v", err)
-	}
-	return docs
+	return d
 }
+
+// corpus is the documents one walk reads, in the order it is handed them.
+func corpus(docs ...designdoc.CorpusDoc) []designdoc.CorpusDoc { return docs }
 
 // renderItems reduces items to one comparable line each: everything but the
 // Detail prose, which tests assert on separately when it matters.
@@ -56,34 +46,17 @@ func checkItems(t *testing.T, got []designdoc.TodoItem, want []string) {
 	}
 }
 
-// twoSectionSpec is an accepted spec with two anchored sections, the fixture
-// most section-level cases need.
-const twoSectionSpec = `---
-status: accepted
-issued: 2026-01-01
----
-# Spec 001 — Example
-
-## 1. First {#sec-1}
-
-Body.
-
-## 2. Second {#sec-2}
-
-Body.
-`
-
-const todoSpecRef = "docs/specs/001-example.md"
+const todoSpecRef = "WL-SPEC-1"
 
 // taskSet is a fixture's whole tracker: the tasks each plan's acceptance
-// minted, keyed by the plan filename the fixtures write ("a.md"). A plan the
-// map does not name minted none, which is a real state and not a gap.
+// minted, keyed by the plan's ref. A plan the map does not name minted none,
+// which is a real state and not a gap.
 type taskSet = map[string][]designdoc.ExecutionTask
 
 // planTasks is the lookup Todo takes. A non-nil one is the online case,
 // whatever it answers; TodoOptions{} alone is offline.
 func planTasks(byPlan taskSet) func(string) []designdoc.ExecutionTask {
-	return func(planPath string) []designdoc.ExecutionTask { return byPlan[path.Base(planPath)] }
+	return func(planRef string) []designdoc.ExecutionTask { return byPlan[planRef] }
 }
 
 // open, draft and closed build one plan's minted tasks: claimable work,
@@ -101,7 +74,7 @@ func mint(state string, isClosed bool, ids []string) []designdoc.ExecutionTask {
 }
 
 func TestTodoUnplannedSectionsCollapse(t *testing.T) {
-	docs := buildTodoCorpus(t, map[string]string{"001-example.md": twoSectionSpec}, nil)
+	docs := corpus(spec(todoSpecRef, "accepted", 2))
 	items, diag, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
@@ -114,7 +87,7 @@ func TestTodoUnplannedSectionsCollapse(t *testing.T) {
 	}
 	// Heading is the document's title on a collapsed item, and the section's
 	// on a plan-level one (asserted in TestTodoUnexecuted).
-	if items[0].Heading != "Spec 001 — Example" {
+	if items[0].Heading != "WL-SPEC-1 title" {
 		t.Errorf("Heading = %q, want the document title", items[0].Heading)
 	}
 	if len(diag.Unfollowed) != 0 || len(diag.Cycles) != 0 {
@@ -125,7 +98,7 @@ func TestTodoUnplannedSectionsCollapse(t *testing.T) {
 // A section whose rule is not a requirement is owed no plan and yields no
 // item (WL-REQ-191).
 func TestTodoSkipsNonRequirements(t *testing.T) {
-	docs := buildTodoCorpus(t, map[string]string{"001-example.md": twoSectionSpec}, nil)
+	docs := corpus(spec(todoSpecRef, "accepted", 2))
 	docs[0].Sections[1].Kind = "invariant"
 	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
 	if err != nil {
@@ -141,17 +114,9 @@ func TestTodoSkipsNonRequirements(t *testing.T) {
 // NewPlanIndex, this section read as `unplanned` and produced a (wrong)
 // unplanned item; it must not now silently produce a mis-typed one either.
 func TestTodoDeferredEmitsNothing(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ndefers:\n" +
-				"  - spec: " + todoSpecRef + "#sec-1\n" +
-				"    to: docs/specs/006-knowledge-graph.md\n" +
-				"  - spec: " + todoSpecRef + "#sec-2\n" +
-				"    to: docs/specs/006-knowledge-graph.md\n" +
-				"---\n# A\n\nBody.\n",
-		})
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": open("WL-1")})})
+	docs := corpus(spec(todoSpecRef, "accepted", 2), plan("WL-PLAN-1", "accepted",
+		defers(todoSpecRef+"#sec-1", "WL-SPEC-6"), defers(todoSpecRef+"#sec-2", "WL-SPEC-6")))
+	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": open("WL-1")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
@@ -161,16 +126,8 @@ func TestTodoDeferredEmitsNothing(t *testing.T) {
 // A *draft* plan's `defers` claim binds nothing yet: the section is still
 // unplanned.
 func TestTodoDraftDefersIsStillUnplanned(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: draft\ndefers:\n" +
-				"  - spec: " + todoSpecRef + "#sec-1\n" +
-				"    to: docs/specs/006-knowledge-graph.md\n" +
-				"  - spec: " + todoSpecRef + "#sec-2\n" +
-				"    to: docs/specs/006-knowledge-graph.md\n" +
-				"---\n# A\n\nBody.\n",
-		})
+	docs := corpus(spec(todoSpecRef, "accepted", 2), plan("WL-PLAN-1", "draft",
+		defers(todoSpecRef+"#sec-1", "WL-SPEC-6"), defers(todoSpecRef+"#sec-2", "WL-SPEC-6")))
 	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
@@ -179,13 +136,7 @@ func TestTodoDraftDefersIsStillUnplanned(t *testing.T) {
 }
 
 func TestTodoPlanDraftReplacesTheSectionGap(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: draft\ncovers:\n" +
-				"  - " + todoSpecRef + "#sec-1\n" +
-				"---\n# A\n\nBody.\n",
-		})
+	docs := corpus(spec(todoSpecRef, "accepted", 2), plan("WL-PLAN-1", "draft", covers(todoSpecRef+"#sec-1")))
 	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
@@ -194,61 +145,49 @@ func TestTodoPlanDraftReplacesTheSectionGap(t *testing.T) {
 	// blocks writing a plan (WL-REQ-186).
 	checkItems(t, items, []string{
 		"unplanned " + todoSpecRef + "#sec-2 plan= tasks=",
-		"plan-draft " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=",
+		"plan-draft " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=",
 	})
 }
 
 func TestTodoUnexecuted(t *testing.T) {
-	plans := map[string]string{
-		"a.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-1\n---\n# A\n\nBody.\n",
-		"b.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-2\n---\n# B\n\nBody.\n",
-	}
-	docs := buildTodoCorpus(t, map[string]string{"001-example.md": twoSectionSpec}, plans)
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"b.md": open("WL-2")})})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1")),
+		plan("WL-PLAN-2", "accepted", covers(todoSpecRef+"#sec-2")))
+	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-2": open("WL-2")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
 	checkItems(t, items, []string{
-		"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=",
-		"unexecuted " + todoSpecRef + "#sec-2 plan=docs/plans/b.md tasks=WL-2",
+		"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=",
+		"unexecuted " + todoSpecRef + "#sec-2 plan=WL-PLAN-2 tasks=WL-2",
 	})
 	if items[0].Heading != "First" {
 		t.Errorf("Heading = %q, want the section heading on a plan-level item", items[0].Heading)
 	}
 
 	// Closing WL-2 discharges b entirely; a still names no task.
-	items, _, err = designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"b.md": closed("WL-2")})})
+	items, _, err = designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-2": closed("WL-2")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
-	checkItems(t, items, []string{"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks="})
+	checkItems(t, items, []string{"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks="})
 }
 
 // One accepted plan covering several sections owes one execution item, not
 // one per section: executing it is a single act.
 func TestTodoUnexecutedIsPerPlan(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers:\n" +
-				"  - " + todoSpecRef + "#sec-1\n  - " + todoSpecRef + "#sec-2\n" +
-				"---\n# A\n\nBody.\n",
-		})
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": open("WL-1")})})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1"), covers(todoSpecRef+"#sec-2")))
+	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": open("WL-1")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
-	checkItems(t, items, []string{"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=WL-1"})
+	checkItems(t, items, []string{"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=WL-1"})
 }
 
 func TestTodoSupersededPlanEmitsNothing(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: superseded\ncovers:\n" +
-				"  - " + todoSpecRef + "#sec-1\n  - " + todoSpecRef + "#sec-2\n" +
-				"---\n# A\n\nBody.\n",
-		})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "superseded", covers(todoSpecRef+"#sec-1"), covers(todoSpecRef+"#sec-2")))
 	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
@@ -257,40 +196,35 @@ func TestTodoSupersededPlanEmitsNothing(t *testing.T) {
 }
 
 func TestTodoBlockedByUndischargedRequirement(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-1\n" +
-				"requires:\n  - b.md\n---\n# A\n\nBody.\n",
-			"b.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-2\n---\n# B\n\nBody.\n",
-		})
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": open("WL-1"), "b.md": open("WL-2")})})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1"), requires("WL-PLAN-2")),
+		plan("WL-PLAN-2", "accepted", covers(todoSpecRef+"#sec-2")))
+	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": open("WL-1"), "WL-PLAN-2": open("WL-2")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
 	// b ranks before a: a requires it, and topological order beats the
 	// spec's own section order.
 	checkItems(t, items, []string{
-		"unexecuted " + todoSpecRef + "#sec-2 plan=docs/plans/b.md tasks=WL-2",
-		"blocked " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=WL-1",
+		"unexecuted " + todoSpecRef + "#sec-2 plan=WL-PLAN-2 tasks=WL-2",
+		"blocked " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=WL-1",
 	})
-	if !strings.Contains(items[1].Detail, "docs/plans/b.md") {
+	if !strings.Contains(items[1].Detail, "WL-PLAN-2") {
 		t.Errorf("blocked Detail = %q, want it to name the blocking plan", items[1].Detail)
 	}
 
 	// Closing b's task discharges it, so a is merely unexecuted.
-	items, _, err = designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": open("WL-1"), "b.md": closed("WL-2")})})
+	items, _, err = designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": open("WL-1"), "WL-PLAN-2": closed("WL-2")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
-	checkItems(t, items, []string{"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=WL-1"})
+	checkItems(t, items, []string{"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=WL-1"})
 }
 
 // A draft spec leads with the acceptance decision and still reports its
 // sections: the item ranks first, it does not replace the walk (WL-REQ-186).
 func TestTodoDraftSpecLeadsWithAcceptanceItem(t *testing.T) {
-	draft := strings.Replace(twoSectionSpec, "status: accepted", "status: draft", 1)
-	docs := buildTodoCorpus(t, map[string]string{"001-example.md": draft}, nil)
+	docs := corpus(spec(todoSpecRef, "draft", 2))
 	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
@@ -304,49 +238,25 @@ func TestTodoDraftSpecLeadsWithAcceptanceItem(t *testing.T) {
 // The acceptance item leads its document's collapsed planning gap, which in
 // turn leads its plan items — the three document-level ranks in order.
 func TestTodoDraftSpecAcceptanceItemIsFirst(t *testing.T) {
-	draft := strings.Replace(twoSectionSpec, "status: accepted", "status: draft", 1)
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": draft},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-1\n---\n# A\n\nBody.\n",
-		})
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": open("WL-1")})})
+	docs := corpus(spec(todoSpecRef, "draft", 2), plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1")))
+	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": open("WL-1")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
 	checkItems(t, items, []string{
 		"plan-draft " + todoSpecRef + "# plan= tasks=",
 		"unplanned " + todoSpecRef + "#sec-2 plan= tasks=",
-		"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=WL-1",
+		"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=WL-1",
 	})
 	if items[0].Anchor != "" || len(items[0].Anchors) != 0 {
 		t.Errorf("leading item addresses %q/%v, want the document itself", items[0].Anchor, items[0].Anchors)
 	}
 }
 
-// The retired `replaces` and `isReplacedBy` keys a stored body may still
-// carry drop nothing: the parser ignores them (WL-REQ-168).
-func TestTodoRetiredReplacesKeysDropNothing(t *testing.T) {
-	spec := strings.Replace(twoSectionSpec, "issued: 2026-01-01",
-		"issued: 2026-01-01\nisReplacedBy:\n  \"#sec-2\":\n    - 002-replacer.md#sec-1", 1)
-	docs := buildTodoCorpus(t, map[string]string{
-		"001-example.md": spec,
-		"002-replacer.md": "---\nstatus: accepted\nissued: 2026-01-01\nreplaces:\n  \".\":\n    - " +
-			todoSpecRef + "\n---\n# Spec 002 — Replacer\n\n## 1. Instead {#sec-1}\n\nBody.\n",
-	}, nil)
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
-	if err != nil {
-		t.Fatalf("Todo: %v", err)
-	}
-	checkItems(t, items, []string{"unplanned " + todoSpecRef + "#sec-1,sec-2 plan= tasks="})
-}
-
 // A superseded document contributes no sections at all, and says so rather
 // than reporting an unexplained empty list.
 func TestTodoSupersededSpec(t *testing.T) {
-	docs := buildTodoCorpus(t, map[string]string{
-		"001-example.md": strings.Replace(twoSectionSpec, "status: accepted", "status: superseded", 1),
-	}, nil)
+	docs := corpus(spec(todoSpecRef, "superseded", 2))
 	items, diag, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
@@ -357,38 +267,17 @@ func TestTodoSupersededSpec(t *testing.T) {
 	}
 }
 
-const requiresSpecA = `---
-status: accepted
-issued: 2026-01-01
-requires:
-- 002-bee.md
-- 003-missing.md
----
-# Spec 001 — Example
-
-## 1. First {#sec-1}
-
-Body.
-`
-
-const requiresSpecB = `---
-status: accepted
-issued: 2026-01-01
-requires:
-- 001-example.md
----
-# Spec 002 — Bee
-
-## 1. Beefirst {#sec-1}
-
-Body.
-`
+// requiringPair is two specs that require each other, the first of them also
+// requiring a spec the corpus does not hold.
+func requiringPair() []designdoc.CorpusDoc {
+	return corpus(
+		spec(todoSpecRef, "accepted", 1, requires("WL-SPEC-2"), requires("WL-SPEC-3")),
+		spec("WL-SPEC-2", "accepted", 1, requires(todoSpecRef)),
+	)
+}
 
 func TestTodoWithoutDepsListsUnfollowed(t *testing.T) {
-	docs := buildTodoCorpus(t, map[string]string{
-		"001-example.md": requiresSpecA,
-		"002-bee.md":     requiresSpecB,
-	}, nil)
+	docs := requiringPair()
 	items, diag, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
@@ -397,8 +286,8 @@ func TestTodoWithoutDepsListsUnfollowed(t *testing.T) {
 	// Every outgoing edge, not just the first: the narrower answer must
 	// never be mistaken for the whole one.
 	want := []string{
-		"001-example.md requires 002-bee.md",
-		"001-example.md requires 003-missing.md",
+		"WL-SPEC-1 requires WL-SPEC-2",
+		"WL-SPEC-1 requires WL-SPEC-3",
 	}
 	if strings.Join(diag.Unfollowed, "|") != strings.Join(want, "|") {
 		t.Errorf("Unfollowed = %v, want %v", diag.Unfollowed, want)
@@ -407,10 +296,7 @@ func TestTodoWithoutDepsListsUnfollowed(t *testing.T) {
 
 // 025 and 026 require each other; the flag must survive exactly that pair.
 func TestTodoDepsToleratesCycles(t *testing.T) {
-	docs := buildTodoCorpus(t, map[string]string{
-		"001-example.md": requiresSpecA,
-		"002-bee.md":     requiresSpecB,
-	}, nil)
+	docs := requiringPair()
 	items, diag, err := designdoc.Todo(docs, todoSpecRef,
 		designdoc.TodoOptions{Deps: true, Tasks: planTasks(nil)})
 	if err != nil {
@@ -418,10 +304,10 @@ func TestTodoDepsToleratesCycles(t *testing.T) {
 	}
 	checkItems(t, items, []string{
 		"unplanned " + todoSpecRef + "#sec-1 plan= tasks=",
-		"unplanned docs/specs/002-bee.md#sec-1 plan= tasks=",
+		"unplanned WL-SPEC-2#sec-1 plan= tasks=",
 	})
-	if len(diag.Cycles) != 1 || !strings.Contains(diag.Cycles[0], "001-example.md") {
-		t.Errorf("Cycles = %v, want the 001/002 cycle recorded", diag.Cycles)
+	if len(diag.Cycles) != 1 || diag.Cycles[0] != "WL-SPEC-1 -> WL-SPEC-2 -> WL-SPEC-1" {
+		t.Errorf("Cycles = %v, want the spec cycle recorded", diag.Cycles)
 	}
 	// A requires target that is not a spec here is unfollowed even under
 	// --deps, with the reason.
@@ -434,19 +320,13 @@ func TestTodoDepsToleratesCycles(t *testing.T) {
 // not prove determinism on its own — that comes from the implementation
 // ranging over no map — but it is what would break first if it started to.
 func TestTodoOutputIsStableAcrossRuns(t *testing.T) {
-	specs := map[string]string{
-		"001-example.md": requiresSpecA,
-		"002-bee.md":     requiresSpecB,
-	}
-	plans := map[string]string{}
+	var plans []designdoc.CorpusDoc
 	minted := taskSet{}
-	for _, name := range []string{"a", "b", "c", "d", "e"} {
-		plans[name+".md"] = "---\nstatus: accepted\ncovers:\n" +
-			"  - " + todoSpecRef + "#sec-1\n" +
-			"---\n# Plan " + name + "\n\nBody.\n"
-		minted[name+".md"] = open("WL-" + name)
+	for _, ref := range []string{"WL-PLAN-1", "WL-PLAN-2", "WL-PLAN-3", "WL-PLAN-4", "WL-PLAN-5"} {
+		plans = append(plans, plan(ref, "accepted", covers(todoSpecRef+"#sec-1")))
+		minted[ref] = open("task of " + ref)
 	}
-	docs := buildTodoCorpus(t, specs, plans)
+	docs := append(requiringPair(), plans...)
 	opts := designdoc.TodoOptions{Deps: true, Tasks: planTasks(minted)}
 	first, firstDiag, err := designdoc.Todo(docs, todoSpecRef, opts)
 	if err != nil {
@@ -469,19 +349,15 @@ func TestTodoOutputIsStableAcrossRuns(t *testing.T) {
 // Without a task lookup the planning half still answers; the execution level
 // degrades to "unknown" and the footer says so.
 func TestTodoOffline(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers:\n" +
-				"  - " + todoSpecRef + "#sec-1\n  - " + todoSpecRef + "#sec-2\n---\n# A\n\nBody.\n",
-		})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1"), covers(todoSpecRef+"#sec-2")))
 	items, diag, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
 	// Offline the plan's tasks cannot be read at all, so none are named and
 	// the item says exactly that rather than "no task".
-	checkItems(t, items, []string{"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks="})
+	checkItems(t, items, []string{"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks="})
 	if len(diag.Notes) == 0 {
 		t.Error("Notes is empty, want the offline degradation noted")
 	}
@@ -496,21 +372,18 @@ func TestTodoOffline(t *testing.T) {
 // tell "publish these" from "nobody ever planned this into tasks", which is
 // the confusion that had whole minted plan series re-implemented.
 func TestTodoDraftTasksAreMintedNotMissing(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-1\n---\n# A\n\nBody.\n",
-			"b.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-2\n---\n# B\n\nBody.\n",
-		})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1")),
+		plan("WL-PLAN-2", "accepted", covers(todoSpecRef+"#sec-2")))
 	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{
-		Tasks: planTasks(taskSet{"a.md": draft("WL-1", "WL-2")}),
+		Tasks: planTasks(taskSet{"WL-PLAN-1": draft("WL-1", "WL-2")}),
 	})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
 	checkItems(t, items, []string{
-		"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=WL-1,WL-2",
-		"unexecuted " + todoSpecRef + "#sec-2 plan=docs/plans/b.md tasks=",
+		"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=WL-1,WL-2",
+		"unexecuted " + todoSpecRef + "#sec-2 plan=WL-PLAN-2 tasks=",
 	})
 	if items[0].Detail != "2 tasks minted, still draft: WL-1, WL-2" {
 		t.Errorf("minted-draft Detail = %q", items[0].Detail)
@@ -523,21 +396,17 @@ func TestTodoDraftTasksAreMintedNotMissing(t *testing.T) {
 // A plan's open tasks are named, its closed ones are not, and a long set is
 // counted rather than listed whole.
 func TestTodoNamesOpenTasks(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers:\n" +
-				"  - " + todoSpecRef + "#sec-1\n  - " + todoSpecRef + "#sec-2\n---\n# A\n\nBody.\n",
-		})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1"), covers(todoSpecRef+"#sec-2")))
 	minted := append(closed("WL-1"), open("WL-2", "WL-3", "WL-4", "WL-5")...)
 	minted = append(minted, draft("WL-6")...)
 	items, _, err := designdoc.Todo(docs, todoSpecRef,
-		designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": minted})})
+		designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": minted})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
 	checkItems(t, items, []string{
-		"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=WL-2,WL-3,WL-4,WL-5,WL-6",
+		"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=WL-2,WL-3,WL-4,WL-5,WL-6",
 	})
 	if items[0].Detail != "5 tasks open: WL-2, WL-3, WL-4, +2 more (1 draft)" {
 		t.Errorf("Detail = %q", items[0].Detail)
@@ -545,50 +414,43 @@ func TestTodoNamesOpenTasks(t *testing.T) {
 }
 
 func TestTodoRefErrors(t *testing.T) {
-	docs := buildTodoCorpus(t, map[string]string{"001-example.md": twoSectionSpec}, nil)
-	for _, ref := range []string{"docs/specs/404-missing.md", "", "docs/plans/nope.md"} {
-		if _, _, err := designdoc.Todo(docs, ref, designdoc.TodoOptions{}); err == nil {
-			t.Errorf("Todo(%q) succeeded, want an error", ref)
+	docs := corpus(spec(todoSpecRef, "accepted", 2), plan("WL-PLAN-1", "accepted"))
+	for ref, want := range map[string]string{
+		"":            "no document reference given",
+		"WL-SPEC-404": "WL-SPEC-404: no such document in this corpus",
+		// The walk keys on refs alone: the path a document once had names nothing.
+		"docs/specs/001-example.md": "docs/specs/001-example.md: no such document in this corpus",
+		"WL-PLAN-1":                 "WL-PLAN-1 is a plan; this walk starts from a spec",
+	} {
+		if _, _, err := designdoc.Todo(docs, ref, designdoc.TodoOptions{}); err == nil || err.Error() != want {
+			t.Errorf("Todo(%q) err = %v, want %q", ref, err, want)
 		}
 	}
-	// Task 4 dispatches on the sentinel, so the wrap must survive.
+	// Callers dispatch on the sentinel, so the wrap must survive.
 	_, _, err := designdoc.Todo(docs, "NO-SPEC", designdoc.TodoOptions{})
 	if !errors.Is(err, designdoc.ErrNoSpec) {
 		t.Errorf("Todo(\"NO-SPEC\") err = %v, want ErrNoSpec", err)
 	}
 }
 
-// Any §4 reference form addresses the same document.
-func TestTodoRefForms(t *testing.T) {
-	docs := buildTodoCorpus(t, map[string]string{"001-example.md": twoSectionSpec}, nil)
-	for _, ref := range []string{
-		"001-example.md",
-		"docs/specs/001-example.md",
-		"/docs/specs/001-example.md",
-		"docs/specs/001-example.md#sec-1",
-	} {
-		items, _, err := designdoc.Todo(docs, ref, designdoc.TodoOptions{Tasks: planTasks(nil)})
-		if err != nil {
-			t.Fatalf("Todo(%q): %v", ref, err)
-		}
-		if len(items) != 1 || len(items[0].Anchors) != 2 {
-			t.Errorf("Todo(%q) = %v, want one collapsed item over both sections", ref, renderItems(items))
-		}
+// A fragment does not narrow the walk: it is always whole-document.
+func TestTodoIgnoresRefFragment(t *testing.T) {
+	docs := corpus(spec(todoSpecRef, "accepted", 2))
+	items, _, err := designdoc.Todo(docs, todoSpecRef+"#sec-1", designdoc.TodoOptions{Tasks: planTasks(nil)})
+	if err != nil {
+		t.Fatalf("Todo: %v", err)
 	}
+	checkItems(t, items, []string{"unplanned " + todoSpecRef + "#sec-1,sec-2 plan= tasks="})
 }
 
 // Offline never emits `blocked`: it is a statement about another plan's task
 // state, which is exactly what is unavailable (WL-REQ-186). An item's type must
 // not depend on the caller's connectivity.
 func TestTodoOfflineNeverBlocked(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-1\n" +
-				"requires:\n  - b.md\n---\n# A\n\nBody.\n",
-			"b.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-2\n---\n# B\n\nBody.\n",
-		})
-	online, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": open("WL-1"), "b.md": open("WL-2")})})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1"), requires("WL-PLAN-2")),
+		plan("WL-PLAN-2", "accepted", covers(todoSpecRef+"#sec-2")))
+	online, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": open("WL-1"), "WL-PLAN-2": open("WL-2")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
@@ -602,8 +464,8 @@ func TestTodoOfflineNeverBlocked(t *testing.T) {
 	// Offline names no task on either item — the tasks are the backbone's —
 	// but both plans still report as unexecuted rather than as blocked.
 	checkItems(t, items, []string{
-		"unexecuted " + todoSpecRef + "#sec-2 plan=docs/plans/b.md tasks=",
-		"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=",
+		"unexecuted " + todoSpecRef + "#sec-2 plan=WL-PLAN-2 tasks=",
+		"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=",
 	})
 	if len(diag.Notes) == 0 {
 		t.Error("Notes is empty, want the degradation named")
@@ -614,15 +476,10 @@ func TestTodoOfflineNeverBlocked(t *testing.T) {
 // hang, and the loop belongs in the footer: silent mutual blocking is
 // indistinguishable from real ordering.
 func TestTodoPlanRequiresCycle(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-1\n" +
-				"requires:\n  - b.md\n---\n# A\n\nBody.\n",
-			"b.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-2\n" +
-				"requires:\n  - a.md\n---\n# B\n\nBody.\n",
-		})
-	items, diag, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": open("WL-1"), "b.md": open("WL-2")})})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1"), requires("WL-PLAN-2")),
+		plan("WL-PLAN-2", "accepted", covers(todoSpecRef+"#sec-2"), requires("WL-PLAN-1")))
+	items, diag, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": open("WL-1"), "WL-PLAN-2": open("WL-2")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
@@ -630,10 +487,10 @@ func TestTodoPlanRequiresCycle(t *testing.T) {
 	// from ranks the cycle makes arbitrary — but the walk fixes the entry
 	// point, so it is the same order every run.
 	checkItems(t, items, []string{
-		"blocked " + todoSpecRef + "#sec-2 plan=docs/plans/b.md tasks=WL-2",
-		"blocked " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=WL-1",
+		"blocked " + todoSpecRef + "#sec-2 plan=WL-PLAN-2 tasks=WL-2",
+		"blocked " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=WL-1",
 	})
-	if len(diag.Cycles) != 1 || !strings.Contains(diag.Cycles[0], "a.md -> b.md -> a.md") {
+	if len(diag.Cycles) != 1 || !strings.Contains(diag.Cycles[0], "WL-PLAN-1 -> WL-PLAN-2 -> WL-PLAN-1") {
 		t.Errorf("Cycles = %v, want the a/b plan cycle recorded once", diag.Cycles)
 	}
 }
@@ -641,82 +498,50 @@ func TestTodoPlanRequiresCycle(t *testing.T) {
 // A superseded requirement is executed, so it blocks nothing — the whole point
 // of reading `superseded` as discharging (WL-REQ-186).
 func TestTodoSupersededRequirementDoesNotBlock(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-1\n" +
-				"requires:\n  - b.md\n---\n# A\n\nBody.\n",
-			"b.md": "---\nstatus: superseded\ncovers: " + todoSpecRef + "#sec-2\n---\n# B\n\nBody.\n",
-		})
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": open("WL-1")})})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1"), requires("WL-PLAN-2")),
+		plan("WL-PLAN-2", "superseded", covers(todoSpecRef+"#sec-2")))
+	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": open("WL-1")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
 	checkItems(t, items, []string{
-		"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=WL-1",
+		"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=WL-1",
 	})
 }
 
 // A executed requirement is done, so it blocks nothing.
 func TestTodoSpentRequirementDoesNotBlock(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-1\n" +
-				"requires:\n  - b.md\n---\n# A\n\nBody.\n",
-			"b.md": "---\nstatus: executed\ncovers: " + todoSpecRef + "#sec-2\n---\n# B\n\nBody.\n",
-		})
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": open("WL-1")})})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1"), requires("WL-PLAN-2")),
+		plan("WL-PLAN-2", "executed", covers(todoSpecRef+"#sec-2")))
+	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": open("WL-1")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
 	checkItems(t, items, []string{
-		"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=WL-1",
+		"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=WL-1",
 	})
 }
 
 // A requirement this corpus does not hold cannot be judged, and an unjudgeable
 // requirement is not a blocker.
 func TestTodoRequirementOutsideCorpusDoesNotBlock(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers:\n" +
-				"  - " + todoSpecRef + "#sec-1\n  - " + todoSpecRef + "#sec-2\n" +
-				"requires:\n  - elsewhere.md\n---\n# A\n\nBody.\n",
-		})
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": open("WL-1")})})
+	docs := corpus(spec(todoSpecRef, "accepted", 2), plan("WL-PLAN-1", "accepted",
+		covers(todoSpecRef+"#sec-1"), covers(todoSpecRef+"#sec-2"), requires("WL-PLAN-404")))
+	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": open("WL-1")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
 	checkItems(t, items, []string{
-		"unexecuted " + todoSpecRef + "#sec-1 plan=docs/plans/a.md tasks=WL-1",
+		"unexecuted " + todoSpecRef + "#sec-1 plan=WL-PLAN-1 tasks=WL-1",
 	})
-}
-
-// An amended section still states the design, so it is kept — by omission
-// today, which is exactly why it needs a test.
-func TestTodoAmendedSectionIsKept(t *testing.T) {
-	docs := buildTodoCorpus(t, map[string]string{
-		"001-example.md": twoSectionSpec,
-		"002-amender.md": "---\nstatus: accepted\nissued: 2026-01-01\namends:\n  \"#sec-1\":\n    - " +
-			todoSpecRef + "#sec-2\n---\n# Spec 002 — Amender\n\n## 1. More {#sec-1}\n\nBody.\n",
-	}, nil)
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
-	if err != nil {
-		t.Fatalf("Todo: %v", err)
-	}
-	checkItems(t, items, []string{"unplanned " + todoSpecRef + "#sec-1,sec-2 plan= tasks="})
 }
 
 // A spec requiring a plan is not a document this walk descends into, with or
 // without --deps.
 func TestTodoDepsSkipsPlanRequires(t *testing.T) {
-	spec := strings.Replace(twoSectionSpec, "issued: 2026-01-01",
-		"issued: 2026-01-01\nrequires:\n- docs/plans/a.md", 1)
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": spec},
-		map[string]string{"a.md": "---\nstatus: accepted\ncovers: NO-SPEC\n---\n# A\n\nBody.\n"})
+	docs := corpus(spec(todoSpecRef, "accepted", 2, requires("WL-PLAN-1")), plan("WL-PLAN-1", "accepted", covers("NO-SPEC")))
 	_, diag, err := designdoc.Todo(docs, todoSpecRef,
 		designdoc.TodoOptions{Deps: true, Tasks: planTasks(nil)})
 	if err != nil {
@@ -730,14 +555,9 @@ func TestTodoDepsSkipsPlanRequires(t *testing.T) {
 // A plan cycle is a corpus fact, so it is reported with no closure lookup
 // too — the detection must sit above the online-only blocked decision.
 func TestTodoPlanRequiresCycleOffline(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-1\n" +
-				"requires:\n  - b.md\n---\n# A\n\nBody.\n",
-			"b.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-2\n" +
-				"requires:\n  - a.md\n---\n# B\n\nBody.\n",
-		})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1"), requires("WL-PLAN-2")),
+		plan("WL-PLAN-2", "accepted", covers(todoSpecRef+"#sec-2"), requires("WL-PLAN-1")))
 	items, diag, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
@@ -748,21 +568,16 @@ func TestTodoPlanRequiresCycleOffline(t *testing.T) {
 			break
 		}
 	}
-	if len(diag.Cycles) != 1 || !strings.Contains(diag.Cycles[0], "a.md -> b.md -> a.md") {
+	if len(diag.Cycles) != 1 || !strings.Contains(diag.Cycles[0], "WL-PLAN-1 -> WL-PLAN-2 -> WL-PLAN-1") {
 		t.Errorf("Cycles = %v, want the plan cycle recorded offline", diag.Cycles)
 	}
 }
 
 // A draft plan in a requires cycle is still a cycle worth naming.
 func TestTodoDraftPlanRequiresCycle(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: draft\ncovers: " + todoSpecRef + "#sec-1\n" +
-				"requires:\n  - b.md\n---\n# A\n\nBody.\n",
-			"b.md": "---\nstatus: draft\ncovers: " + todoSpecRef + "#sec-2\n" +
-				"requires:\n  - a.md\n---\n# B\n\nBody.\n",
-		})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "draft", covers(todoSpecRef+"#sec-1"), requires("WL-PLAN-2")),
+		plan("WL-PLAN-2", "draft", covers(todoSpecRef+"#sec-2"), requires("WL-PLAN-1")))
 	items, diag, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
@@ -770,7 +585,7 @@ func TestTodoDraftPlanRequiresCycle(t *testing.T) {
 	if len(items) != 2 {
 		t.Errorf("items = %v, want one plan-draft item each", renderItems(items))
 	}
-	if len(diag.Cycles) != 1 || !strings.Contains(diag.Cycles[0], "a.md -> b.md -> a.md") {
+	if len(diag.Cycles) != 1 || !strings.Contains(diag.Cycles[0], "WL-PLAN-1 -> WL-PLAN-2 -> WL-PLAN-1") {
 		t.Errorf("Cycles = %v, want the draft plan cycle recorded", diag.Cycles)
 	}
 }
@@ -778,12 +593,8 @@ func TestTodoDraftPlanRequiresCycle(t *testing.T) {
 // The collapsed gap's Detail reads correctly at one section: the CLI prints
 // it verbatim.
 func TestTodoUnplannedDetail(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers: " + todoSpecRef + "#sec-1\n---\n# A\n\nBody.\n",
-		})
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": closed("WL-1")})})
+	docs := corpus(spec(todoSpecRef, "accepted", 2), plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1")))
+	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": closed("WL-1")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
@@ -796,32 +607,21 @@ func TestTodoUnplannedDetail(t *testing.T) {
 // A draft plan beside an accepted, executed one leaves the section
 // plan-draft (WL-REQ-187): the pending act is accepting it.
 func TestTodoDraftBesideExecutedPlan(t *testing.T) {
-	docs := buildTodoCorpus(t,
-		map[string]string{"001-example.md": twoSectionSpec},
-		map[string]string{
-			"a.md": "---\nstatus: accepted\ncovers:\n" +
-				"  - " + todoSpecRef + "#sec-1\n" +
-				"  - " + todoSpecRef + "#sec-2\n" +
-				"---\n# A\n\nBody.\n",
-			"b.md": "---\nstatus: draft\ncovers: " + todoSpecRef + "#sec-1\n---\n# B\n\nBody.\n",
-		})
-	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"a.md": closed("WL-1")})})
+	docs := corpus(spec(todoSpecRef, "accepted", 2),
+		plan("WL-PLAN-1", "accepted", covers(todoSpecRef+"#sec-1"), covers(todoSpecRef+"#sec-2")),
+		plan("WL-PLAN-2", "draft", covers(todoSpecRef+"#sec-1")))
+	items, _, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(taskSet{"WL-PLAN-1": closed("WL-1")})})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
 	}
 	checkItems(t, items, []string{
-		"plan-draft " + todoSpecRef + "#sec-1 plan=docs/plans/b.md tasks=",
+		"plan-draft " + todoSpecRef + "#sec-1 plan=WL-PLAN-2 tasks=",
 	})
 }
 
 // One requires target written twice is one unfollowed edge, not two.
 func TestTodoUnfollowedIsDeduplicated(t *testing.T) {
-	spec := strings.Replace(twoSectionSpec, "issued: 2026-01-01",
-		"issued: 2026-01-01\nrequires:\n- 002-bee.md\n- docs/specs/002-bee.md", 1)
-	docs := buildTodoCorpus(t, map[string]string{
-		"001-example.md": spec,
-		"002-bee.md":     requiresSpecB,
-	}, nil)
+	docs := corpus(spec(todoSpecRef, "accepted", 2, requires("WL-SPEC-2"), requires("WL-SPEC-2")), spec("WL-SPEC-2", "accepted", 1))
 	_, diag, err := designdoc.Todo(docs, todoSpecRef, designdoc.TodoOptions{Tasks: planTasks(nil)})
 	if err != nil {
 		t.Fatalf("Todo: %v", err)
