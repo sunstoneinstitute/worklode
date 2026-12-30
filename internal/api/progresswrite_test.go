@@ -1,8 +1,6 @@
-// progresswrite_test.go exercises beginProgressWrite, the gate a Progress page
-// write goes through behind apiGuard (WL-REQ-1338), and the acts themselves.
-// It is a white-box test because the gate is a helper, and a probe route
-// cannot be registered from the black-box harness: routeGuards refuses to boot
-// on a pattern it does not name.
+// progresswrite_test.go exercises the Progress page's writes white-box: what
+// beginProgressWrite still checks once apiGuard has admitted a request
+// (WL-REQ-1338), and each act with an actor named directly.
 package api
 
 import (
@@ -67,7 +65,7 @@ func TestBeginProgressWrite(t *testing.T) {
 		msg                 string
 	}{
 		{"a conforming body", "p", `{"doc":"WL-PLAN-1"}`, 0, ""},
-		{"a body over the cap", "p", `{"doc":"` + strings.Repeat("x", maxJSONPost) + `"}`, http.StatusUnprocessableEntity, ""},
+		{"a body over the cap", "p", `{"doc":"` + strings.Repeat("x", maxActBody) + `"}`, http.StatusUnprocessableEntity, ""},
 		{"an undecodable body", "p", `{"doc":`, http.StatusUnprocessableEntity, "not a JSON object"},
 		{"an unknown field", "p", `{"nope":1}`, http.StatusUnprocessableEntity, "nope"},
 		{"a body naming its own actor", "p", `{"doc":"x","actor":"github:99"}`, http.StatusUnprocessableEntity, "the actor is the session"},

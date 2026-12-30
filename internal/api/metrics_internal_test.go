@@ -143,29 +143,22 @@ func TestObserveCockpitProjectionRegistersMetric(t *testing.T) {
 	}
 }
 
-// TestObserveCockpitProjection covers the three outcomes across both
-// surfaces, with no id label present anywhere.
+// TestObserveCockpitProjection covers the three outcomes, with no id label
+// present anywhere.
 func TestObserveCockpitProjection(t *testing.T) {
 	t.Parallel()
 	reg := prometheus.NewRegistry()
 	s := &server{}
 	s.initMetrics(reg)
 
-	s.observeCockpitProjection("api", nil)
-	s.observeCockpitProjection("web", nil)
-	s.observeCockpitProjection("api", store.ErrNotFound)
-	s.observeCockpitProjection("web", errors.New("boom"))
+	s.observeCockpitProjection(nil)
+	s.observeCockpitProjection(nil)
+	s.observeCockpitProjection(store.ErrNotFound)
+	s.observeCockpitProjection(errors.New("boom"))
 
-	for _, tc := range []struct {
-		surface, outcome string
-		want             float64
-	}{
-		{"api", "ok", 1}, {"web", "ok", 1},
-		{"api", "not_found", 1}, {"web", "not_found", 0},
-		{"api", "error", 0}, {"web", "error", 1},
-	} {
-		if got := testutil.ToFloat64(s.cockpitProjections.WithLabelValues(tc.surface, tc.outcome)); got != tc.want {
-			t.Fatalf("cockpitProjections{surface=%s,outcome=%s} = %v, want %v", tc.surface, tc.outcome, got, tc.want)
+	for outcome, want := range map[string]float64{"ok": 2, "not_found": 1, "error": 1} {
+		if got := testutil.ToFloat64(s.cockpitProjections.WithLabelValues("api", outcome)); got != want {
+			t.Errorf("cockpitProjections{surface=api,outcome=%s} = %v, want %v", outcome, got, want)
 		}
 	}
 }
@@ -176,7 +169,7 @@ func TestObserveCockpitProjection(t *testing.T) {
 func TestObserveCockpitProjectionNilSafe(t *testing.T) {
 	t.Parallel()
 	s := &server{}
-	s.observeCockpitProjection("api", nil)
+	s.observeCockpitProjection(nil)
 }
 
 // TestObserveCockpitRootCauses covers the nil-safe recorder WL-840 added.
@@ -218,29 +211,26 @@ func TestObserveCockpitRootCausesNilSafe(t *testing.T) {
 	s.observeCockpitRootCauses(42)
 }
 
-// TestObserveNavigation covers one successful route (home), one missing
-// project section (project_section/not_found), and one asset response
-// (asset/ok) — the three cases the plan calls out — plus registration and
-// bounded labels with no project or task id anywhere.
+// TestObserveNavigation covers a sign-in step and a document address that
+// names nothing, plus registration and bounded labels with no project or task
+// id anywhere.
 func TestObserveNavigation(t *testing.T) {
 	t.Parallel()
 	reg := prometheus.NewRegistry()
 	s := &server{}
 	s.initMetrics(reg)
 
-	s.observeNavigation("home", "ok")
-	s.observeNavigation("project_section", "not_found")
-	s.observeNavigation("asset", "ok")
+	s.observeNavigation("auth", "ok")
+	s.observeNavigation("knowledge", "not_found")
 
 	for _, tc := range []struct {
 		destination, outcome string
 		want                 float64
 	}{
-		{"home", "ok", 1},
-		{"project_section", "not_found", 1},
-		{"asset", "ok", 1},
-		{"home", "not_found", 0},
-		{"projects", "ok", 0},
+		{"auth", "ok", 1},
+		{"knowledge", "not_found", 1},
+		{"auth", "not_found", 0},
+		{"knowledge", "ok", 0},
 	} {
 		if got := testutil.ToFloat64(s.navigations.WithLabelValues(tc.destination, tc.outcome)); got != tc.want {
 			t.Fatalf("navigations{destination=%s,outcome=%s} = %v, want %v", tc.destination, tc.outcome, got, tc.want)
@@ -268,7 +258,7 @@ func TestObserveNavigation(t *testing.T) {
 func TestObserveNavigationNilSafe(t *testing.T) {
 	t.Parallel()
 	s := &server{}
-	s.observeNavigation("home", "ok")
+	s.observeNavigation("auth", "ok")
 }
 
 func TestObserveSPANilSafe(t *testing.T) {

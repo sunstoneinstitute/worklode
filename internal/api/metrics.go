@@ -71,7 +71,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}, []string{"action", "outcome"})
 	s.cockpitProjections = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_cockpit_projection_requests_total",
-		Help: "Project cockpit projection assembly attempts, by surface (api, web) and outcome (ok, not_found, error).",
+		Help: "Project cockpit projection assembly attempts, by surface (api) and outcome (ok, not_found, error).",
 	}, []string{"surface", "outcome"})
 	s.cockpitRootCauseCalls = prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name: "worklode_cockpit_rootcauses_calls",
@@ -82,7 +82,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	})
 	s.navigations = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_web_navigation_requests_total",
-		Help: "Web UI navigation requests, by destination and outcome (ok, not_found, error).",
+		Help: "Requests for a sign-in step (auth) or a document, rule or term address (knowledge), by destination and outcome (ok, not_found, rejected, error). worklode_web_spa_requests_total counts every page.",
 	}, []string{"destination", "outcome"})
 	s.homeRenders = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_web_home_renders_total",
@@ -164,10 +164,10 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}, []string{"outcome"})
 	s.progressWrites = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_progress_writes_total",
-		Help: "Cockpit writes issued by a page script through the WL-REQ-1338 gate (the Progress page, and the document and task pages' Accept and Publish), by route (" +
+		Help: "Writes of the web app's Progress page (WL-REQ-1338) and its Publish button on a task or a plan, by route (" +
 			strings.Join(progressWriteRoutes, ", ") + ") and outcome (" +
 			strings.Join(progressWriteOutcomes, ", ") +
-			"). \"refused\" is the act declined before anything changed — a wrong origin, a missing page header, a body naming its own actor, an actor without standing — and \"conflict\" is the backbone refusing the document's state, so steady refused traffic on a route people use means a stale page, not an attack. Labels are bounded: the project, the document and the actor are deliberately not among them.",
+			"). \"refused\" is the act declined before anything changed — a body naming its own actor, an actor without standing — and \"conflict\" is the backbone refusing the document's state, so steady refused traffic on a route people use means a stale page, not an attack. Labels are bounded: the project, the document and the actor are deliberately not among them.",
 	}, []string{"route", "outcome"})
 	s.progressFragmentRenders = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_progress_fragment_renders_total",
@@ -464,10 +464,8 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	} {
 		s.localMerges.WithLabelValues(result)
 	}
-	for _, surface := range []string{"api", "web"} {
-		for _, outcome := range []string{"ok", "not_found", "error"} {
-			s.cockpitProjections.WithLabelValues(surface, outcome)
-		}
+	for _, outcome := range []string{"ok", "not_found", "error"} {
+		s.cockpitProjections.WithLabelValues("api", outcome)
 	}
 	// Every declared permission, so a permission that is never exercised
 	// reads as a flat zero rather than as no-data — the difference between
@@ -776,8 +774,8 @@ func (s *server) observeSkillSync(sum skillsync.Summary, err error, d time.Durat
 }
 
 // initNavMetrics pre-initialises the navigation series for every destination
-// the registered routes wrap (see navWrap), so a page that has not been
-// visited yet reports zero rather than being absent from the scrape. Called
+// the registered routes wrap (see navWrap), so one nobody has
+// asked for yet reports zero rather than being absent from the scrape. Called
 // from NewServer once registerRoutes has returned — not from inside it, where
 // a route registered below the call would silently lose its zero-series.
 // Nil-safe like the observers, for tests that build a *server directly.
@@ -958,14 +956,13 @@ func cockpitOutcome(err error) string {
 }
 
 // observeCockpitProjection records one attempted cockpit projection assembly,
-// called exactly once per attempt from both the JSON API handler
-// (surface="api") and the web project page (surface="web").
+// called once per attempt by the JSON API handler, the only surface left.
 // Nil-safe: tests build a *server directly without initMetrics.
-func (s *server) observeCockpitProjection(surface string, err error) {
+func (s *server) observeCockpitProjection(err error) {
 	if s.cockpitProjections == nil {
 		return
 	}
-	s.cockpitProjections.WithLabelValues(surface, cockpitOutcome(err)).Inc()
+	s.cockpitProjections.WithLabelValues("api", cockpitOutcome(err)).Inc()
 }
 
 // observeCockpitRootCauses records one project cockpit assembly's rootCauses
@@ -978,9 +975,8 @@ func (s *server) observeCockpitRootCauses(calls int) {
 	s.cockpitRootCauseCalls.Observe(float64(calls))
 }
 
-// observeNavigation records one web UI page request, by destination (see
-// navWrap in web.go) and outcome ("ok", "not_found", "error", classified by
-// navOutcome from the response status).
+// observeNavigation records one request navWrap counts, by destination and
+// outcome (navOutcome, from the response status).
 // Nil-safe: tests build a *server directly without initMetrics.
 func (s *server) observeNavigation(destination, outcome string) {
 	if s.navigations == nil {
@@ -1217,7 +1213,9 @@ var (
 	progressWriteOutcomes = []string{"ok", "refused", "conflict", "error"}
 )
 
-// observeProgressWrite records one Progress page write, called once per POST.
+// observeProgressWrite records one Progress page write, called once per POST:
+// by beginProgressWrite when it answers the request itself, by the handler
+// otherwise.
 // Nil-safe: tests build a *server directly without initMetrics.
 func (s *server) observeProgressWrite(route, outcome string) {
 	if s.progressWrites == nil {

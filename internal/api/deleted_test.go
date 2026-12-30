@@ -153,3 +153,14 @@ func TestRestoreDocWhoseNumberIsTaken(t *testing.T) {
 		t.Errorf("error = %q", got)
 	}
 }
+
+// bodyContains fails the test unless every want string appears in body,
+// reporting all misses at once.
+func bodyContains(t *testing.T, body string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(body, w) {
+			t.Errorf("body missing %q\n--- body ---\n%s", w, body)
+		}
+	}
+}
