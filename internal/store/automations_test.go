@@ -126,8 +126,16 @@ func TestMoveByAutomationRefused(t *testing.T) {
 		"parent completed":     {"in_progress", "completed", "has children", parent},
 		"parent stopped":       {"in_progress", "ready", "has children", parent},
 		"nobody to work on it": {"ready", "in_progress", "has no assignee", func(*testing.T, *Store, string) {}},
-		"decision started":     {"ready", "in_progress", "is a decision", ofKind("decision")},
-		"rally started":        {"ready", "in_progress", "is a rally", ofKind("rally")},
+		"nobody left on it":    {"in_review", "in_progress", "nobody has claimed it", func(*testing.T, *Store, string) {}},
+		"rework of a decision": {"in_review", "in_progress", "is a decision", ofKind("decision")},
+		"rework of a blocked task": {"in_review", "in_progress", "is blocked", func(t *testing.T, s *Store, id string) {
+			setAssignee(t, s, id)
+			if err := addEdge(t, s, id, createTask(t, s, taskTestNow, defaultTaskInput()).ID, "buildDependsOn"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"decision started": {"ready", "in_progress", "is a decision", ofKind("decision")},
+		"rally started":    {"ready", "in_progress", "is a rally", ofKind("rally")},
 		"blocked task started": {"ready", "in_progress", "is blocked", func(t *testing.T, s *Store, id string) {
 			setAssignee(t, s, id)
 			if err := addEdge(t, s, id, createTask(t, s, taskTestNow, defaultTaskInput()).ID, "buildDependsOn"); err != nil {
@@ -198,6 +206,36 @@ func TestMoveByAutomationStartsAnAssignedTask(t *testing.T) {
 	})
 	if err != nil || stateOf(t, s, task.ID) != "ready" {
 		t.Errorf("stop = %v, task is %s", err, stateOf(t, s, task.ID))
+	}
+}
+
+// TestMoveByAutomationReturnsHeldWork: a task goes back from review to whoever
+// has it, by claim or as its assignee, and the claim holds on.
+func TestMoveByAutomationReturnsHeldWork(t *testing.T) {
+	t.Parallel()
+	for _, held := range []string{"claim", "assignee"} {
+		t.Run(held, func(t *testing.T) {
+			t.Parallel()
+			s := openTaskStore(t)
+			task := createTask(t, s, taskTestNow, defaultTaskInput())
+			if held == "claim" {
+				if _, err := s.Claim(t.Context(), task.ID, "stig", "host:/wt", 0); err != nil {
+					t.Fatal(err)
+				}
+				if err := transition(t, s, taskTestNow, task.ID, "in_progress", "in_review"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				walkTo(t, s, task.ID, "in_review")
+				setAssignee(t, s, task.ID)
+			}
+			if err := moveByAutomation(t, s, latestTransitioned(t, s, task.ID), task.ID, "in_review", "in_progress"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.ActiveLease(t.Context(), task.ID); (err == nil) != (held == "claim") {
+				t.Errorf("active lease: %v", err)
+			}
+		})
 	}
 }
 
