@@ -57,13 +57,9 @@ var storeParts = patterns(
 	`\w\((ctx,\s*|context\.\w+\(\),\s*)?(tx|dbtx|db)\s*[,)]`,
 )
 
-var (
-	// reComment is a line that is only a comment, in most languages and in SQL.
-	reComment = regexp.MustCompile(`^\s*(//|#|--|/\*|\*/|\*\s|\*$|<!--)`)
-	// reSelect is a whole statement that starts with SELECT, with the pieces
-	// of code put into it.
-	reSelect = regexp.MustCompile("`\\s*SELECT\\b[^`]*`(?:\\s*\\+[^`\\n]*\\+\\s*`[^`]*`)*|\"\\s*SELECT\\b[^\"\\n]*\"")
-)
+// reSelect is a whole statement that starts with SELECT, with the pieces of code
+// put into it.
+var reSelect = regexp.MustCompile("`\\s*SELECT\\b[^`]*`(?:\\s*\\+[^`\\n]*\\+\\s*`[^`]*`)*|\"\\s*SELECT\\b[^\"\\n]*\"")
 
 func patterns(ps ...string) []*regexp.Regexp {
 	out := make([]*regexp.Regexp, len(ps))
@@ -94,11 +90,11 @@ func anyMatch(res []*regexp.Regexp, s string) bool {
 func (p Policy) storedData(d Diff) string {
 	var write, part, read string // the first file with each
 	for _, f := range d.Files {
-		if p.isTest(f.Path) || document(f.Path) || matchAny(p.Generated, f.Path) {
+		if p.isTest(f.Path) || document(f.Path) || p.generated(f, d) {
 			continue
 		}
 		for _, side := range [][]string{f.Added, f.Removed} {
-			code := slices.DeleteFunc(slices.Clone(side), reComment.MatchString)
+			code := codeLines(f.Path, side)
 			rest := reSelect.ReplaceAllStringFunc(strings.Join(code, "\n"), func(s string) string {
 				if anyMatch(storeWrites, s) {
 					return s // it locks rows, or changes them on the way
