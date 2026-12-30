@@ -74,6 +74,9 @@ func Run(ctx context.Context, opts Options) error {
 	reg.MustRegister(collectors.NewGoCollector())
 	reg.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	storeOpts := []store.Option{store.WithMetrics(reg)}
+	if os.Getenv("LODE_RESTORE_CHECK_DIR") != "" { // api.Config.RestoreCheckDir: backups are on
+		storeOpts = append(storeOpts, store.WithWALArchiveMetrics(reg))
+	}
 	if opts.GlossaryProject != "" {
 		storeOpts = append(storeOpts, store.WithGlossaryProject(opts.GlossaryProject))
 	}

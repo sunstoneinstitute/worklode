@@ -47,6 +47,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/otlp"
 	"github.com/sunstoneinstitute/worklode/internal/overview"
 	"github.com/sunstoneinstitute/worklode/internal/reconcile"
+	"github.com/sunstoneinstitute/worklode/internal/restorecheck"
 	"github.com/sunstoneinstitute/worklode/internal/review"
 	"github.com/sunstoneinstitute/worklode/internal/skillsync"
 	"github.com/sunstoneinstitute/worklode/internal/store"
@@ -220,6 +221,11 @@ type Config struct {
 	BlobAccessKey string `env:"LODE_BLOB_ACCESS_KEY"`
 	BlobSecretKey string `env:"LODE_BLOB_SECRET_KEY"`
 	BlobSpoolDir  string `env:"LODE_BLOB_SPOOL_DIR"` // empty means os.TempDir()
+
+	// RestoreCheckDir is where the nightly restore check's results are mounted
+	// (docs/backups.md). Set, it adds the worklode_restore_check_* metrics and
+	// GET /restore-check on the admin listener; empty means no backups here.
+	RestoreCheckDir string `env:"LODE_RESTORE_CHECK_DIR"`
 
 	// BlobStoreForTest injects a blobstore.Store directly, bypassing the
 	// S3 construction above. Tests only; production sets BlobEndpoint.
@@ -1488,6 +1494,10 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 	// metrics endpoint must not count its own scrapes.
 	admin := http.NewServeMux()
 	admin.HandleFunc("GET /healthz", s.healthz)
+	if cfg.RestoreCheckDir != "" {
+		restorecheck.RegisterMetrics(reg, cfg.RestoreCheckDir)
+		admin.Handle("GET /restore-check", restorecheck.Handler(cfg.RestoreCheckDir))
+	}
 	// Profiling, on the admin listener only — never reachable through the
 	// public ingress. Index also serves /heap, /goroutine and the other named
 	// profiles; Profile, Cmdline, Symbol and Trace need their own routes.
