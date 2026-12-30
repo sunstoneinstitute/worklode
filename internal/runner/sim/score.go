@@ -100,7 +100,6 @@ func (w *World) score(name string, report Report) *Result {
 			r.Unreviewed++
 		}
 	}
-	r.Perfect = max(r.Perfect, r.Landed) // perfect tries a few orders, not all
 	for _, t := range w.order {
 		var cost int64
 		for _, a := range w.agents {

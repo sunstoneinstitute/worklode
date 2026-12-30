@@ -119,7 +119,7 @@ func (s *seat) boot() error {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
-	if err := s.machine.plug(); err != nil {
+	if err := unlocked(s.machine.plug); err != nil {
 		return fmt.Errorf("start the meter: %w", err)
 	}
 	git, err := runner.NewRepo(runner.RepoConfig{
@@ -158,7 +158,10 @@ func (s *seat) boot() error {
 	}
 	s.proc.play(func() {
 		s.playing = true
-		s.runner, err = runner.New(cfg)
+		err = unlocked(func() (err error) {
+			s.runner, err = runner.New(cfg)
+			return err
+		})
 	})
 	s.playing = false
 	if s.proc.dead {
@@ -166,6 +169,18 @@ func (s *seat) boot() error {
 		return nil
 	}
 	return err
+}
+
+// unlocked waits, in real time, for a lock that the last process has let go
+// of. Another night's git command that is just being started holds a copy of
+// every file this program has open, locks included, for a moment.
+func unlocked(open func() error) error {
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		err := open()
+		if err == nil || !strings.Contains(err.Error(), "another ") || time.Now().After(deadline) {
+			return err
+		}
+	}
 }
 
 // pass lets the runner make one pass.
@@ -310,9 +325,7 @@ func (n *night) kill(down time.Duration, agentsToo bool) {
 	}
 	n.w.after(down, func() {
 		if err := s.boot(); err != nil {
-			n.w.logf("%s does not start: %v", s.proc.name, err)
-			s.over = true
-			s.bury()
+			panic(fmt.Sprintf("%s does not start again: %v", s.proc.name, err))
 		}
 	})
 }
@@ -321,7 +334,7 @@ func (n *night) kill(down time.Duration, agentsToo bool) {
 func (n *night) second() {
 	n.w.after(0, func() {
 		if err := n.sit("second"); err != nil {
-			n.w.logf("the second runner does not start: %v", err)
+			panic(fmt.Sprintf("the second runner does not start: %v", err))
 		}
 	})
 }
