@@ -477,12 +477,14 @@ func writeLanding(tx *sql.Tx, now time.Time, l GateLanding, op, outcome, message
 
 // DropLanding stores that GitHub stopped landing pull request number of repo at head
 // sha and why, or with no reason that it goes on. It changes nothing unless Worklode
-// asked for the landing.
+// asked for the landing. LandingDropUnknown does not replace a reason: the sync says
+// it of a drop whose delivery can be stored just before.
 func DropLanding(tx *sql.Tx, repo string, number int64, sha, reason string) error {
 	if _, err := tx.Exec(
 		`UPDATE review_landings SET dropped = $4
-		  WHERE repo = $1 AND pr_number = $2 AND head_sha = $3 AND op <> 'merge' AND outcome IN ('requested', 'ok')`,
-		repo, number, sha, reason); err != nil {
+		  WHERE repo = $1 AND pr_number = $2 AND head_sha = $3 AND op <> 'merge' AND outcome IN ('requested', 'ok')
+		    AND (dropped = '' OR $4 <> $5)`,
+		repo, number, sha, reason, LandingDropUnknown); err != nil {
 		return fmt.Errorf("record landing of %s#%d as dropped: %w", repo, number, err)
 	}
 	return nil

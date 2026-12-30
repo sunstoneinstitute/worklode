@@ -509,7 +509,7 @@ func landingDropped(action, reason string) (dropped string, says bool) {
 	case "auto_merge_enabled", "enqueued":
 		return "", true
 	case "dequeued":
-		return cmp.Or(reason, "UNKNOWN_REMOVAL_REASON"), reason != "MERGE" && reason != "ALREADY_MERGED"
+		return cmp.Or(reason, store.LandingDropUnknown), reason != "MERGE" && reason != "ALREADY_MERGED"
 	}
 	return "", false
 }

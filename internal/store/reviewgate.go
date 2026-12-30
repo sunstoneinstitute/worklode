@@ -67,6 +67,10 @@ func (p GatePull) landing() string {
 // other reasons are GitHub's own, for taking a pull request out of the merge queue.
 const LandingDisarmed = "auto_merge_disabled"
 
+// LandingDropUnknown is GitHub's reason when it has none, and the one of a drop that
+// only the sync saw.
+const LandingDropUnknown = "UNKNOWN_REMOVAL_REASON"
+
 // landingDropped says for a person why GitHub no longer lands a pull request.
 // Worklode does not ask again for the same commit.
 func landingDropped(reason string) string {
