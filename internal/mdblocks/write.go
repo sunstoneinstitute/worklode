@@ -189,11 +189,14 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, in w
 		}
 		_ = json.Unmarshal(b.Props, &p)
 		head := strings.Repeat("#", max(p.Level, 1))
-		if t := w.writeText(b.Content, line{lead: "# ", where: in}); t != "" {
-			head += " " + t
-		}
+		text := b.Content
 		if p.Anchor != "" {
-			head += " {#" + p.Anchor + "}"
+			text = splitCode(text, false)
+			trimLines(text)
+			text = append(text, model.InlineContent{Type: "text", Text: " {#" + p.Anchor + "}"})
+		}
+		if t := w.writeText(text, line{lead: "# ", where: in}); t != "" {
+			head += " " + t
 		}
 		w.WriteString(head)
 	case "bulletListItem", "numberedListItem", "checkListItem":
@@ -223,7 +226,7 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, in w
 		if len(w.visible(b.Children)) > 0 {
 			child := indent + strings.Repeat(" ", len(marker))
 			kids := &writer{attrs: w.attrs, labels: w.labels}
-			kids.writeBlocks(b.Children, child, where{item: true, callout: in.callout, under: len(b.Content) > 0})
+			kids.writeBlocks(b.Children, child, where{item: true, callout: in.callout, under: len(b.Content) > 0 || b.Type == "checkListItem"})
 			switch {
 			case text != "" && notUnderText.MatchString(kids.String()):
 				w.WriteString("\n\n" + child)

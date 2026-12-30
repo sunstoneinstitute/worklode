@@ -43,92 +43,100 @@ func Save(subject string, blocks []model.EditorBlock) ([]byte, error) {
 	if len(md) > MaxSaved {
 		return nil, ErrTooLong
 	}
+	// Storing a body normalises it, so it must be what that gives back. Spelling
+	// out a URL as a link can take a step or two more.
 	stored := Normalize(md)
-	if !bytes.Equal(stored, md) && !bytes.Equal(Normalize(stored), stored) {
+	for n := 0; n < 3 && !bytes.Equal(stored, md); n++ {
+		md, stored = stored, Normalize(stored)
+	}
+	if !bytes.Equal(stored, md) {
 		return nil, refusal("changed", nil, "This text can't be stored so that it stays as it is.")
 	}
 	back, err := Parse(stored, Subject(subject))
 	if err != nil {
 		return nil, err
 	}
-	bad := firstDifference(expected(blocks, attrs, []int{}), show(back, attrs, nil))
+	bad := firstDifference(show(blocks, attrs, []int{}), show(back, attrs, nil), attrs)
 	if bad == nil {
 		return stored, nil
 	}
 	return nil, blame(subject, blocks, bad)
 }
 
-// expected is blocks as they should show once stored. A source block shows
-// what its Markdown reads as on its own.
-func expected(blocks []model.EditorBlock, attrs bool, path []int) []shown {
-	want := show(blocks, attrs, path)
-	return withSource(want, attrs)
-}
-
-func withSource(want []shown, attrs bool) []shown {
-	var out []shown
-	for _, s := range want {
-		var md []byte
-		switch {
-		case s.kind == "source":
-			md = []byte(sourceOf(*s.at.block))
-		case strings.HasSuffix(s.kind, "ListItem") && len(s.text) == 0 && len(s.kids) > 0 && s.kids[0].kind == "source":
-			// Markdown has the source on the item's own line, so they are one.
-			item := *s.at.block
-			if s.num > 0 {
-				item.Props = startProp(s.num)
-			}
-			md, _ = newWriter(attrs, []model.EditorBlock{item}).write([]model.EditorBlock{item})
-		default:
-			s.kids = withSource(s.kids, attrs)
-			out = append(out, s)
-			continue
-		}
-		opts := []Option{}
-		if attrs {
-			opts = append(opts, Subject("doc"))
-		}
-		read, err := Parse(Normalize(md), opts...)
-		if err != nil {
-			out = append(out, s)
-			continue
-		}
-		for _, r := range show(read, attrs, nil) {
-			r.at = s.at
-			out = append(out, r)
-		}
+// asRead is a block with Markdown source as what that Markdown reads as on its
+// own, and whether s is such a block. A person who edits source may make it a
+// native block.
+func (s shown) asRead(attrs bool) ([]shown, bool) {
+	if s.at == nil || s.read {
+		return nil, false
 	}
-	return out
+	var md []byte
+	switch {
+	case s.kind == "source":
+		md = []byte(sourceOf(*s.at.block))
+	case strings.HasSuffix(s.kind, "ListItem") && len(s.text) == 0 && len(s.kids) > 0 && s.kids[0].kind == "source":
+		// Markdown has the source on the item's own line, so they are one.
+		item := *s.at.block
+		if s.num > 0 {
+			item.Props = startProp(s.num)
+		}
+		md, _ = newWriter(attrs, []model.EditorBlock{item}).write([]model.EditorBlock{item})
+	default:
+		return nil, false
+	}
+	opts := []Option{}
+	if attrs {
+		opts = append(opts, Subject("doc"))
+	}
+	blocks, err := Parse(Normalize(md), opts...)
+	if err != nil {
+		return nil, false
+	}
+	out := show(blocks, attrs, nil)
+	for i := range out {
+		out[i].at, out[i].read = s.at, true
+	}
+	return out, true
 }
 
 // firstDifference is the place of the first block of want that got does not
 // show, or nil when they show the same. A place with no block is the end of a
-// body that got adds to.
-func firstDifference(want, got []shown) *place {
-	for i, w := range want {
-		if i == len(got) {
-			return w.at
-		}
-		g := got[i]
-		same := w.kind == g.kind && w.prop == g.prop && w.num == g.num && likeText(w.text, g.text) &&
-			slices.EqualFunc(w.rows, g.rows, func(a, b [][]glyph) bool { return slices.EqualFunc(a, b, likeText) })
-		if !same {
-			return w.at
-		}
-		if at := firstDifference(w.kids, g.kids); at != nil {
-			if at.block == nil {
-				return w.at
+// body that got adds to. A block of source may show as the same source, or as
+// what it reads as on its own: a footnote's note makes source of the text with
+// its mark, and that is no change.
+func firstDifference(want, got []shown, attrs bool) *place {
+	var last *place
+	for len(want) > 0 {
+		w := want[0]
+		last = w.at
+		at := w.at
+		if len(got) > 0 && w.same(got[0]) {
+			if at = firstDifference(w.kids, got[0].kids, attrs); at == nil {
+				want, got = want[1:], got[1:]
+				continue
+			} else if at.block == nil {
+				at = w.at
 			}
+		}
+		read, ok := w.asRead(attrs)
+		if !ok {
 			return at
 		}
+		want = append(read, want[1:]...)
 	}
-	if len(got) <= len(want) {
+	switch {
+	case len(got) == 0:
 		return nil
-	}
-	if len(want) > 0 && want[len(want)-1].at != nil {
-		return want[len(want)-1].at
+	case last != nil:
+		return last
 	}
 	return &place{}
+}
+
+// same reports whether s and t show the same, but for the blocks in them.
+func (s shown) same(t shown) bool {
+	return s.kind == t.kind && s.prop == t.prop && s.num == t.num && likeText(s.text, t.text) &&
+		slices.EqualFunc(s.rows, t.rows, func(a, b [][]glyph) bool { return slices.EqualFunc(a, b, likeText) })
 }
 
 // blame is the refusal of blocks whose stored form differs first at at. A
@@ -276,7 +284,7 @@ func storableBlock(b *model.EditorBlock, at *place, attrs bool) error {
 		}
 	case "codeBlock":
 		md, _ := Write([]model.EditorBlock{{Type: "codeBlock", Props: b.Props}})
-		if back, err := parse(md); err != nil || len(back) != 1 || firstDifference(show([]model.EditorBlock{{Type: "codeBlock", Props: b.Props}}, attrs, []int{}), show(back, attrs, nil)) != nil {
+		if back, err := parse(md); err != nil || len(back) != 1 || firstDifference(show([]model.EditorBlock{{Type: "codeBlock", Props: b.Props}}, attrs, []int{}), show(back, attrs, nil), attrs) != nil {
 			return refusal("code_language", at, fmt.Sprintf("Markdown can't hold %q as the name of a code language.", p.Language))
 		}
 	case "table":
