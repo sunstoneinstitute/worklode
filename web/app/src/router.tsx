@@ -13,6 +13,7 @@ import { LoadError } from "@/components/ui/load-state"
 import { ProjectLayout } from "@/layouts/ProjectLayout"
 import { RootLayout } from "@/layouts/RootLayout"
 import { isDocumentTab } from "@/lib/content-types"
+import { Approval } from "@/pages/Approval"
 import { Deliveries } from "@/pages/Deliveries"
 import { Documents } from "@/pages/Documents"
 import { Drift } from "@/pages/Drift"
@@ -34,6 +35,7 @@ import { ProjectOverview } from "@/pages/ProjectOverview"
 import { ProjectProgress } from "@/pages/ProjectProgress"
 import { ProjectTasks } from "@/pages/ProjectTasks"
 import { Review } from "@/pages/Review"
+import { Reviews } from "@/pages/Reviews"
 import { Rule } from "@/pages/Rule"
 import { Projects } from "@/pages/Projects"
 import { Task, TaskById } from "@/pages/Task"
@@ -138,6 +140,18 @@ const driftRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "drift",
   component: Drift,
+})
+
+const reviewsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "reviews",
+  component: Reviews,
+})
+
+const approvalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "approvals/$approvalId",
+  component: Approval,
 })
 
 // Pages under a project hang off this route as they are ported
@@ -258,6 +272,8 @@ export const routeTree = rootRoute.addChildren([
   deliveriesRoute,
   documentsRoute,
   driftRoute,
+  reviewsRoute,
+  approvalRoute,
   projectRoute.addChildren([
     projectOverviewRoute,
     projectActivityRoute,

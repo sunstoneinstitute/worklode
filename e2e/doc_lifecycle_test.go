@@ -357,8 +357,8 @@ func TestDocLifecycleWatcher(t *testing.T) {
 			doc.ID, describeLanes(awaiting))
 	}
 	session := webSession(t, srv.URL, iss, "reviewer")
-	if code, body := decideAs(t, srv.URL, session, awaiting[0].ID, "approve"); code != http.StatusSeeOther {
-		t.Fatalf("approving the submit's row %d: status = %d, want 303; body %s",
+	if code, body := decideAs(t, srv.URL, session, awaiting[0].ID, "approve"); code != http.StatusOK {
+		t.Fatalf("approving the submit's row %d: status = %d, want 200; body %s",
 			awaiting[0].ID, code, body)
 	}
 	accept, _, err := owner.AcceptDoc(ctx, doc.ID)

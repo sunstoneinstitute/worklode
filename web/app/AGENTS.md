@@ -127,6 +127,8 @@ any future page:
 `src/router.tsx` declares every route in code. URLs are real paths
 (browser history), and `<Link to="...">` is typed, so a link to a missing
 route fails the type check. The pages are `/` (Home), `/inbox`, `/projects`, `/tasks`,
+route fails the type check. The pages are `/projects`, `/tasks`,
+`/reviews` (WL-REQ-1765), `/approvals/$approvalId` (WL-REQ-1766),
 `/projects/$projectId` (the Overview), `/projects/$projectId/crew`, `/projects/$projectId/documents`,
 `/projects/$projectId/activity` (`GET /api/v1/projects/{id}/activity`, whose sentences the server writes),
 `/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents), `/deliveries` (every project's deliverables, `GET /api/v1/deliverables`; no bar destination, `/projects` links it) and `/drift` (WL-REQ-1362); anything else
@@ -222,6 +224,9 @@ A page that shows what changed between two versions uses
 `src/editor/body-diff.ts` makes the comparison and loads as its own chunk. It
 pairs blocks by the words they share and compares a pair word by word, a table by
 its rows and columns.
+`src/components/approval/` holds the parts every page with approvals shares:
+`ApprovalRow`, and `ApprovalDecision` for the decision itself. The server says in
+each row's `decide` whether the viewer may take it and why not.
 
 One page's own hooks go in `src/api/<feature>.ts` and its mocks in
 `src/mocks/pages/<feature>.ts`, which `src/mocks/all.ts` picks up by itself: it

@@ -8,6 +8,7 @@ import "strings"
 // each one to the SPA shell; the templ cockpit serves every other path.
 var spaRoutes = []string{
 	"/",
+	"/approvals/$approvalId",
 	"/deliveries",
 	"/docs",
 	"/drift",
@@ -39,6 +40,7 @@ var spaRoutes = []string{
 	"/projects/$projectId/task/$n",
 	"/projects/$projectId/tasks",
 	"/projects/$projectId/term/$slug",
+	"/reviews",
 	"/tasks",
 	"/tasks/$taskId",
 }

@@ -1,5 +1,6 @@
 [
   "/",
+  "/approvals/$approvalId",
   "/deliveries",
   "/docs",
   "/drift",
@@ -33,4 +34,6 @@
   "/projects/$projectId/term/$slug",
   "/tasks",
   "/tasks/$taskId"
+  "/reviews",
+  "/tasks"
 ]
