@@ -1,0 +1,178 @@
+// Package runner drives an unattended run (WL-SPEC-86) from outside the
+// server (WL-REQ-31). Each pass gathers the facts, asks internal/run what to
+// do, and carries it out. The server owns the record and enforces the limits;
+// the runner holds the credentials an agent must never see, and is the only
+// thing that pushes, opens pull requests or merges.
+//
+// Everything outside the process sits behind an interface in this file, and
+// time comes from Config.Now, so a whole night can be simulated.
+package runner
+
+import (
+	"context"
+	"io"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/run"
+)
+
+// Server is the part of the Worklode API the runner uses. *cli.Client is one.
+type Server interface {
+	Run(ctx context.Context, id int64) (model.Run, error)
+	RunnerBeat(ctx context.Context, runID int64, in model.RunnerInput) (model.Run, error)
+	NextAttempt(ctx context.Context, runID int64, in model.NextAttemptInput) (model.NextAttemptResponse, error)
+	StartAgent(ctx context.Context, runID, attemptID int64, in model.StartAgentInput) (model.StartAgentResponse, error)
+	ReportAgent(ctx context.Context, runID, agentID int64, in model.ReportAgentInput) (model.RunAgent, error)
+	UpdateAttempt(ctx context.Context, runID, attemptID int64, in model.UpdateAttemptInput) (model.RunAttempt, error)
+	EndRun(ctx context.Context, runID int64, in model.EndRunInput) (model.Run, error)
+}
+
+// GitHub is what the runner asks of GitHub's REST API for one repository.
+// Every write is safe to repeat: it checks what is already true first.
+type GitHub interface {
+	// PullRequest returns the pull request for branch, newest first, or nil.
+	// Check logs are filled for failed required checks only.
+	PullRequest(ctx context.Context, branch string) (*run.PullRequest, error)
+	// OpenPullRequest opens it, or updates the title and body of the open one.
+	OpenPullRequest(ctx context.Context, branch, title, body string) (*run.PullRequest, error)
+	// RerunFailed repeats the failed jobs of a workflow run.
+	RerunFailed(ctx context.Context, runID int64) error
+	// Merge queues or merges the pull request if its head is still headSHA.
+	// It returns ErrHeadMoved when it is not.
+	Merge(ctx context.Context, number int64, headSHA string) error
+	// Unqueue takes it out of the merge queue; not queued is no error.
+	Unqueue(ctx context.Context, number int64) error
+	// Deploy returns the state of the deploy to dev that contains sha.
+	Deploy(ctx context.Context, sha string) (run.DeployState, error)
+	// DefaultBranchHead returns the newest commit on the default branch.
+	DefaultBranchHead(ctx context.Context) (string, error)
+}
+
+// Repo is the runner's own bare copy of a repository. An agent never touches
+// it, and nothing in an agent's workspace is trusted: work comes out of a
+// sandbox as a git bundle, and goes in as a fresh clone.
+type Repo interface {
+	// Prepare fills an empty directory with a clone on branch, starting from
+	// the branch's saved work when there is any, else from the default branch.
+	// The clone has no credentials and no remote that accepts a push.
+	Prepare(ctx context.Context, dir, branch string) error
+	// Save takes the commits and the uncommitted snapshot from a bundle an
+	// exporter wrote. It never drops work: when branch has moved elsewhere,
+	// both sides are kept. It returns the branch's new head.
+	Save(ctx context.Context, branch, bundle string) (Saved, error)
+	// Push sends branch to GitHub, only if the remote is where the runner last
+	// left it. It returns ErrHeadMoved when somebody else pushed.
+	Push(ctx context.Context, branch string) (sha string, err error)
+	// PushSaved keeps unfinished work on GitHub under another name, and
+	// returns that name for the report.
+	PushSaved(ctx context.Context, branch string) (name string, err error)
+	// Rebase moves branch onto the default branch. It returns ErrConflict and
+	// changes nothing when that needs a person or an agent.
+	Rebase(ctx context.Context, branch string) (sha string, err error)
+	// Diff is the change branch makes, for run.ReviewReason and the pull
+	// request.
+	Diff(ctx context.Context, branch string) (run.Diff, error)
+}
+
+// Saved is what Repo.Save found.
+type Saved struct {
+	SHA      string // newest commit of the agent's branch
+	Snapshot string // commit holding the uncommitted files; empty when clean
+	Changed  bool   // whether the branch differs from the default branch
+}
+
+// Launcher starts sandboxes. A sandbox outlives the runner process, and is
+// found again by its agent id.
+type Launcher interface {
+	// Start launches spec.Agent's sandbox. When one with that id exists
+	// already, it does nothing.
+	Start(ctx context.Context, spec Spec) error
+	// List returns every sandbox of a run, dead ones included until Remove.
+	List(ctx context.Context, runID int64) ([]Status, error)
+	// Kill ends the sandbox and returns once nothing of it still runs.
+	Kill(ctx context.Context, agentID int64) error
+	// Export writes a git bundle of everything in the workspace to w: the
+	// task branch, and a snapshot commit of uncommitted and untracked files.
+	// It runs inside a sandbox of its own, so the workspace's git config and
+	// hooks never run outside one. It works on a live or a dead sandbox.
+	Export(ctx context.Context, agentID int64, w io.Writer) error
+	// Remove deletes a dead sandbox and its workspace.
+	Remove(ctx context.Context, agentID int64) error
+}
+
+// Spec is one agent launch.
+type Spec struct {
+	RunID     int64
+	AttemptID int64
+	Agent     model.RunAgent
+	Task      string
+	Branch    string
+	Workspace string // host directory with the clone
+	Prompt    string
+	// Env is everything the sandbox is given: its task token, where the
+	// server and the model are, and nothing else that is secret.
+	Env map[string]string
+}
+
+// Status is what a launcher knows about one sandbox.
+type Status struct {
+	AgentID   int64
+	Alive     bool
+	StartedAt time.Time
+	EndedAt   time.Time
+	ExitCode  int
+	// Result is the file the agent's wrapper writes last; nil when it died
+	// before that.
+	Result *Result
+	// ActiveAt is when the workspace or the agent's log last changed.
+	ActiveAt time.Time
+}
+
+// Result is what an agent launch says about itself, as JSON in
+// .worklode-result in the workspace's git directory.
+type Result struct {
+	Outcome model.AgentOutcome `json:"outcome"` // done or blocked
+	Title   string             `json:"title"`   // the pull request's title
+	Body    string             `json:"body"`    // the pull request's body
+	Note    string             `json:"note"`    // what a person needs to know
+}
+
+// Meter stands between the agents and the model provider. It holds the
+// provider's credential; an agent gets a key that works for its own launch
+// only. It refuses a call whose worst case does not fit in what is left of
+// the launch's reservation, so the reservation is never passed.
+type Meter interface {
+	// Open allows agentID to spend up to reserved, and returns its key. Asked
+	// again for the same agent, it returns the same key and forgets nothing.
+	Open(agentID int64, reservedMicros int64) (key string, err error)
+	// Usage returns what the launch has spent, with every unfinished call
+	// counted at its worst case.
+	Usage(agentID int64) Usage
+	// Close stops the key and returns the final spend. Nothing can be spent
+	// on it afterwards.
+	Close(agentID int64) (Usage, error)
+	// Pause makes every key refuse calls until Resume. The runner pauses it
+	// when it has not reached the server for so long that another runner may
+	// have taken over.
+	Pause()
+	Resume()
+}
+
+// Usage is one launch's money.
+type Usage struct {
+	SpentMicros int64
+	LastCallAt  time.Time
+	OutOfMoney  bool // a call was refused because it did not fit
+	Down        bool // the provider has not answered lately
+}
+
+// ErrHeadMoved means somebody else changed the branch.
+var ErrHeadMoved = errorString("the branch has moved")
+
+// ErrConflict means a rebase stopped on a conflict.
+var ErrConflict = errorString("the change conflicts with the default branch")
+
+type errorString string
+
+func (e errorString) Error() string { return string(e) }

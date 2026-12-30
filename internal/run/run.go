@@ -1,0 +1,192 @@
+// Package run holds the rules of an unattended run (WL-SPEC-86): given what
+// is known about a run and its tasks, Decide returns what to do next, and
+// Classify says whether a failed check is the change's fault. It does no I/O,
+// so every rule is testable as a table. internal/runner gathers the facts and
+// carries the actions out, the split internal/watcher and
+// internal/api/docwatch.go already use.
+package run
+
+import (
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// PolicyVersion names this set of rules. It is recorded on every run
+// (WL-REQ-1343); change it whenever Decide or Classify changes behaviour.
+const PolicyVersion = "1"
+
+// Facts is everything Decide may consult.
+type Facts struct {
+	Now      time.Time
+	Run      model.Run
+	Attempts []Attempt
+	// Down lists the services the runner cannot reach now.
+	Down map[Service]bool
+	// Outages are check failures known to be the infrastructure's fault, by
+	// signature, shared across tasks. The runner carries them between passes.
+	Outages map[string]Outage
+	// LastNext is the server's last answer when no task was handed out, and
+	// when; empty after a success.
+	LastNext   model.NoAttemptReason
+	LastNextAt time.Time
+}
+
+// Service is something the runner depends on.
+type Service string
+
+const (
+	ServiceGitHub   Service = "github"
+	ServiceWorklode Service = "worklode"
+	ServiceModel    Service = "model"
+)
+
+// Outage is a check failure that hit more than one task.
+type Outage struct {
+	Since     time.Time
+	LastRetry time.Time
+	Tasks     []string
+}
+
+// Attempt is one open attempt with what the outside world says about it.
+type Attempt struct {
+	model.RunAttempt
+	Sandbox Sandbox
+	Change  Change
+	PR      *PullRequest
+	Deploy  DeployState
+}
+
+// Sandbox is the state of the attempt's open agent launch.
+type Sandbox struct {
+	// Agent is the open launch, nil when none is open.
+	Agent *model.RunAgent
+	// Alive is whether anything of the sandbox still runs.
+	Alive bool
+	// Result is what the agent said when it finished; empty when it died.
+	Result model.AgentOutcome
+	Note   string // the agent's own words, for blocked
+	// ProgressAt is the last time the agent called the model or its work
+	// changed.
+	ProgressAt time.Time
+	// OutOfMoney is set when the meter refused a call for lack of money.
+	OutOfMoney bool
+}
+
+// Change is the work the runner has saved from the attempt's sandbox.
+type Change struct {
+	SHA      string // newest finished commit saved; empty when there is none
+	Unsaved  bool   // the sandbox may hold work newer than the last save
+	Pushed   bool   // SHA is what the runner last pushed
+	Review   string // why the change needs a person's review (WL-REQ-1325); empty when it does not
+	Conflict bool   // it no longer rebases onto main without help
+}
+
+// PullRequest is the attempt's pull request on GitHub.
+type PullRequest struct {
+	Number      int64
+	HeadSHA     string
+	Open        bool
+	Merged      bool
+	MergeSHA    string
+	Queued      bool
+	Dequeued    bool // it left the merge queue without merging since it was last queued
+	Conflicting bool // GitHub says it does not merge cleanly
+	Behind      bool // its base is older than the default branch
+	Checks      []Check
+	// ChecksDone is whether every required check on HeadSHA has a conclusion.
+	ChecksDone bool
+	// ReviewOpen is whether a review holds the merge (WL-REQ-1779).
+	ReviewOpen bool
+	UpdatedAt  time.Time
+}
+
+// Check is one required check's latest run on the pull request's head, or on
+// the merge queue's commit when FromQueue is set.
+type Check struct {
+	Name       string
+	JobID      int64
+	RunID      int64
+	Attempt    int    // 1 for the first run of this commit
+	Conclusion string // GitHub's word: success, failure, cancelled, timed_out, ...; empty while it runs
+	Log        string // the end of the failed job's log
+	FromQueue  bool
+	// PassedBefore is whether the same check has passed on this same commit.
+	PassedBefore bool
+	FinishedAt   time.Time
+}
+
+// DeployState is what is known about the deploy to dev after the merge.
+type DeployState string
+
+const (
+	DeployNone      DeployState = ""          // not merged yet
+	DeployPending   DeployState = "pending"   // merged, not confirmed
+	DeployConfirmed DeployState = "confirmed" // running on dev, or the project does not deploy
+	DeployFailed    DeployState = "failed"
+)
+
+// ActionKind is one thing the runner can do.
+type ActionKind string
+
+const (
+	// ActNext asks the server for another task and starts its agent.
+	ActNext ActionKind = "next"
+	// ActLaunch pays for and starts another agent on the attempt.
+	ActLaunch ActionKind = "launch"
+	// ActKill kills the attempt's sandbox. The runner then saves the work and
+	// settles the launch with Outcome.
+	ActKill ActionKind = "kill"
+	// ActSettle records that a dead sandbox's launch is over, after saving its
+	// work, with Outcome.
+	ActSettle ActionKind = "settle"
+	// ActPublish pushes the saved change and opens its pull request, or
+	// updates the one there is.
+	ActPublish ActionKind = "publish"
+	// ActRebase moves the change onto the default branch and pushes it. When
+	// it conflicts, the next facts say so in Change.Conflict.
+	ActRebase ActionKind = "rebase"
+	// ActRerun repeats the failed jobs of Check on the same commit.
+	ActRerun ActionKind = "rerun"
+	// ActMerge queues the pull request, or merges it where there is no queue,
+	// only if its head is still HeadSHA.
+	ActMerge ActionKind = "merge"
+	// ActUnqueue takes the pull request out of the merge queue.
+	ActUnqueue ActionKind = "unqueue"
+	// ActState moves the attempt to State.
+	ActState ActionKind = "state"
+	// ActPark ends the attempt for this run and leaves it to a person.
+	ActPark ActionKind = "park"
+	// ActEnd ends the run. It comes last, when nothing is left open.
+	ActEnd ActionKind = "end"
+)
+
+// Action is one consequence for the runner to carry out. Every action is safe
+// to repeat: the runner checks what is already true before it acts.
+type Action struct {
+	Kind      ActionKind
+	AttemptID int64
+	Purpose   model.AgentPurpose // launch
+	Outcome   model.AgentOutcome // kill, settle
+	State     model.AttemptState // state
+	Park      model.ParkReason   // park
+	End       model.RunEndReason // end
+	Check     *Check             // rerun, and launch for a repair
+	HeadSHA   string             // merge
+	Outage    string             // rerun: the outage signature this failure belongs to
+	Note      string             // one plain sentence for the event log and the report
+}
+
+// Diff is a change against the default branch.
+type Diff struct {
+	Files []DiffFile
+}
+
+// DiffFile is one file of a Diff.
+type DiffFile struct {
+	Path    string
+	OldPath string // when renamed
+	Status  string // git's letter: A, M, D, R
+	Added   []string
+	Removed []string
+}

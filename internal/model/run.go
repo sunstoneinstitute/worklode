@@ -1,0 +1,309 @@
+package model
+
+import "time"
+
+// This file is the wire shape of an unattended run (WL-SPEC-86): one stretch
+// of time, usually a night, in which Worklode's own agents work ready tasks
+// inside limits a person set. The server keeps the record and enforces the
+// limits. A runner outside the server starts the agents (WL-REQ-31).
+//
+// Money is in whole micro-units of USD, like ModelPrice.
+
+// RunState is where a run is.
+type RunState string
+
+const (
+	RunActive RunState = "active" // may start agents and merge, within its limits
+	RunPaused RunState = "paused" // starts nothing new and merges nothing; running agents go on
+	RunEnded  RunState = "ended"  // final; EndReason says why
+)
+
+// RunEndReason is why a run ended.
+type RunEndReason string
+
+const (
+	RunEndStopped RunEndReason = "stopped" // a person stopped it
+	RunEndBudget  RunEndReason = "budget"  // what is left cannot pay for another agent
+	RunEndExpired RunEndReason = "expired" // its time is up
+	RunEndIdle    RunEndReason = "idle"    // nothing is ready and nothing is under way
+)
+
+// RunLimits are the bounds a person sets before a run starts (WL-REQ-1346).
+// The server enforces every one of them; a runner cannot widen them.
+type RunLimits struct {
+	Projects []string `json:"projects"`
+	// Kinds an agent may take. Empty means bug, chore and feature.
+	Kinds []string `json:"kinds"`
+	// Tasks narrows the run to these refs. Empty means every eligible task.
+	Tasks        []string  `json:"tasks,omitempty"`
+	MaxAgents    int       `json:"max_agents"`
+	BudgetMicros int64     `json:"budget_micros"`
+	TaskMicros   int64     `json:"task_micros"` // the most one task may cost, repairs included
+	ExpiresAt    time.Time `json:"expires_at"`
+	MaxRestarts  int       `json:"max_restarts"` // after a crash or a hang, per task
+	MaxRepairs   int       `json:"max_repairs"`  // after real check failures, per task
+	// MayMerge lets the run merge a change that needs no review (WL-REQ-1325).
+	// When false, every change stops as an open pull request.
+	MayMerge bool `json:"may_merge"`
+}
+
+// Run is one unattended run.
+type Run struct {
+	ID     int64     `json:"id"`
+	State  RunState  `json:"state"`
+	Limits RunLimits `json:"limits"`
+	// AuthorizedBy is the person whose decision every automatic action in the
+	// run rests on (WL-REQ-1343). PolicyVersion is the version of the runner's
+	// rules they authorized.
+	AuthorizedBy  string       `json:"authorized_by"`
+	PolicyVersion string       `json:"policy_version"`
+	CreatedAt     time.Time    `json:"created_at"`
+	EndedAt       *time.Time   `json:"ended_at,omitempty"`
+	EndReason     RunEndReason `json:"end_reason,omitempty"`
+	EndNote       string       `json:"end_note,omitempty"`
+	// SpentMicros is settled money. ReservedMicros is held for agents that are
+	// running, at the most each may still spend. Their sum never passes
+	// Limits.BudgetMicros.
+	SpentMicros    int64 `json:"spent_micros"`
+	ReservedMicros int64 `json:"reserved_micros"`
+	// Runner is the process driving the run, Epoch its fencing number: a call
+	// with an older epoch is refused, so a second runner cannot act.
+	Runner       string     `json:"runner,omitempty"`
+	Epoch        int64      `json:"epoch"`
+	RunnerSeenAt *time.Time `json:"runner_seen_at,omitempty"`
+
+	Attempts []RunAttempt `json:"attempts,omitempty"`
+}
+
+// AttemptState is where one task is in a run.
+type AttemptState string
+
+const (
+	AttemptWorking AttemptState = "working" // an agent is building or repairing it, or is about to
+	AttemptWaiting AttemptState = "waiting" // its pull request waits for checks
+	AttemptMerging AttemptState = "merging" // it is in the merge queue, or being merged
+	AttemptMerged  AttemptState = "merged"  // on the default branch; the deploy to dev is not confirmed
+	AttemptLanded  AttemptState = "landed"  // final: merged, and deployed to dev where the project deploys
+	AttemptParked  AttemptState = "parked"  // final for this run: a person must act; ParkReason says on what
+)
+
+// ParkReason is why the run left a task to a person.
+type ParkReason string
+
+const (
+	ParkReview     ParkReason = "review"      // the change is done and needs a person's review
+	ParkMergeOff   ParkReason = "merge-off"   // the change is done and the run may not merge
+	ParkChecks     ParkReason = "checks"      // real check failures remain after the last repair
+	ParkConflict   ParkReason = "conflict"    // it conflicts with main and could not be rebased
+	ParkCrashed    ParkReason = "crashed"     // the agent died or hung too often
+	ParkTaskBudget ParkReason = "task-budget" // it used all the money one task may cost
+	ParkBudget     ParkReason = "budget"      // the run's money ran out before it was done
+	ParkBlocked    ParkReason = "blocked"     // the agent says it cannot go on; Note says why
+	ParkClosed     ParkReason = "closed"      // a person closed its pull request
+	ParkTaken      ParkReason = "taken"       // a person took the task or pushed to its branch
+	ParkDeploy     ParkReason = "deploy"      // it merged, and the deploy to dev failed
+	ParkStopped    ParkReason = "stopped"     // the run ended while it was under way
+	ParkNoChange   ParkReason = "no-change"   // the agent finished and changed nothing
+	ParkOutage     ParkReason = "outage"      // a service or the checks stayed broken
+)
+
+// RunAttempt is one task in one run. A run has at most one per task, and a
+// task has at most one open attempt across all runs.
+type RunAttempt struct {
+	ID         int64        `json:"id"`
+	RunID      int64        `json:"run_id"`
+	Task       string       `json:"task"`
+	TaskTitle  Markdown     `json:"task_title"`
+	State      AttemptState `json:"state"`
+	ParkReason ParkReason   `json:"park_reason,omitempty"`
+	Note       string       `json:"note,omitempty"`
+	Repo       string       `json:"repo"`
+	Branch     string       `json:"branch"`
+	Worktree   string       `json:"worktree"` // the lease's holder
+	// HeadSHA is the commit the runner last pushed. A different head on
+	// GitHub means somebody else pushed.
+	HeadSHA  string `json:"head_sha,omitempty"`
+	PRNumber int64  `json:"pr_number,omitempty"`
+	MergeSHA string `json:"merge_sha,omitempty"`
+	// SavedAt names where unmerged work is kept, for the report.
+	SavedAt     string     `json:"saved_at,omitempty"`
+	Restarts    int        `json:"restarts"`
+	Repairs     int        `json:"repairs"`
+	Reruns      int        `json:"reruns"` // check runs repeated for flaky or infrastructure failures
+	SpentMicros int64      `json:"spent_micros"`
+	StartedAt   time.Time  `json:"started_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	EndedAt     *time.Time `json:"ended_at,omitempty"`
+
+	Agents []RunAgent `json:"agents,omitempty"`
+}
+
+// AgentPurpose is what one agent launch is for.
+type AgentPurpose string
+
+const (
+	AgentBuild  AgentPurpose = "build"
+	AgentResume AgentPurpose = "resume" // go on after a crash, from the saved work
+	AgentRepair AgentPurpose = "repair" // fix a real check failure
+	AgentRebase AgentPurpose = "rebase" // resolve a conflict with main
+)
+
+// AgentOutcome is how one agent launch ended.
+type AgentOutcome string
+
+const (
+	AgentDone    AgentOutcome = "done"    // it says the change is finished
+	AgentBlocked AgentOutcome = "blocked" // it says it cannot go on
+	AgentCrashed AgentOutcome = "crashed" // its process or sandbox died
+	AgentHung    AgentOutcome = "hung"    // no sign of progress; it was killed
+	AgentBroke   AgentOutcome = "budget"  // its money ran out
+	AgentKilled  AgentOutcome = "killed"  // the run ended or was stopped
+)
+
+// RunAgent is one launch of one agent in one sandbox. ReservedMicros is the
+// most it may spend; the server took it from the run's budget before the
+// launch. While EndedAt is nil the whole reservation counts against the
+// budget, whatever has been reported so far.
+type RunAgent struct {
+	ID             int64        `json:"id"`
+	AttemptID      int64        `json:"attempt_id"`
+	Purpose        AgentPurpose `json:"purpose"`
+	Outcome        AgentOutcome `json:"outcome,omitempty"`
+	ReservedMicros int64        `json:"reserved_micros"`
+	SpentMicros    int64        `json:"spent_micros"`
+	StartedAt      time.Time    `json:"started_at"`
+	EndedAt        *time.Time   `json:"ended_at,omitempty"`
+}
+
+// StartRunInput is the body of POST /api/v1/runs. Only a person may send it.
+type StartRunInput struct {
+	Limits        RunLimits `json:"limits"`
+	PolicyVersion string    `json:"policy_version"`
+}
+
+// RunPreview is GET /api/v1/runs/preview: what a run with these limits would
+// start with, before anyone starts it (WL-REQ-1346).
+type RunPreview struct {
+	Eligible []Task `json:"eligible"`
+	// Left says why each ready task that is not eligible was left out.
+	Left []RunLeftOut `json:"left"`
+}
+
+// RunLeftOut is a ready task a run may not take, and why.
+type RunLeftOut struct {
+	Task   string `json:"task"`
+	Reason string `json:"reason"`
+}
+
+// EndRunInput is the body of POST /api/v1/runs/{id}/stop. A person sends it
+// with no epoch and no reason; the runner sends both.
+type EndRunInput struct {
+	Epoch  int64        `json:"epoch,omitempty"`
+	Reason RunEndReason `json:"reason,omitempty"`
+	Note   string       `json:"note,omitempty"`
+}
+
+// RunnerInput is the body of POST /api/v1/runs/{id}/runner. Epoch 0 asks to
+// take the run over, which succeeds when no runner has been seen for a while
+// or Runner is the same as before. Any other epoch is a heartbeat: it renews
+// the lease of every open attempt.
+type RunnerInput struct {
+	Runner string `json:"runner"`
+	Epoch  int64  `json:"epoch"`
+}
+
+// NextAttemptInput is the body of POST /api/v1/runs/{id}/attempts. RequestID
+// makes a retry after a lost reply return the first answer.
+type NextAttemptInput struct {
+	Epoch     int64  `json:"epoch"`
+	RequestID string `json:"request_id"`
+}
+
+// NoAttemptReason is why no task was handed out.
+type NoAttemptReason string
+
+const (
+	NoAttemptNotActive NoAttemptReason = "not-active"
+	NoAttemptCapacity  NoAttemptReason = "capacity"
+	NoAttemptBudget    NoAttemptReason = "budget"
+	NoAttemptExpired   NoAttemptReason = "expired"
+	NoAttemptNoneReady NoAttemptReason = "none-ready"
+)
+
+// NextAttemptResponse carries a claimed task with its first agent paid for,
+// or the reason there is none. TaskToken is the only Worklode credential the
+// agent may be given, and it is bound to this task (WL-REQ-1559).
+type NextAttemptResponse struct {
+	Attempt   *RunAttempt     `json:"attempt,omitempty"`
+	Agent     *RunAgent       `json:"agent,omitempty"`
+	TaskToken string          `json:"task_token,omitempty"`
+	Reason    NoAttemptReason `json:"reason,omitempty"`
+}
+
+// StartAgentInput is the body of POST /api/v1/runs/{id}/attempts/{attempt}/agents:
+// pay for one more launch on a task the run already holds. It is refused when
+// the run is not active, the money or time is gone, an agent is still open on
+// the attempt, or somebody else holds the task.
+type StartAgentInput struct {
+	Epoch     int64        `json:"epoch"`
+	RequestID string       `json:"request_id"`
+	Purpose   AgentPurpose `json:"purpose"`
+}
+
+// StartAgentResponse is a paid launch, or the reason there is none.
+type StartAgentResponse struct {
+	Agent     *RunAgent       `json:"agent,omitempty"`
+	TaskToken string          `json:"task_token,omitempty"`
+	Reason    NoAttemptReason `json:"reason,omitempty"`
+}
+
+// ReportAgentInput is the body of PATCH /api/v1/runs/{id}/agents/{agent}.
+// SpentMicros is the launch's running total and never goes down. Outcome ends
+// the launch, settles its reservation to SpentMicros, and needs the agent to
+// be dead already.
+type ReportAgentInput struct {
+	Epoch       int64        `json:"epoch"`
+	SpentMicros int64        `json:"spent_micros"`
+	Outcome     AgentOutcome `json:"outcome,omitempty"`
+}
+
+// UpdateAttemptInput is the body of PATCH /api/v1/runs/{id}/attempts/{attempt}.
+// A nil field stays as it is. State landed or parked ends the attempt and
+// closes its lease.
+type UpdateAttemptInput struct {
+	Epoch      int64         `json:"epoch"`
+	State      *AttemptState `json:"state,omitempty"`
+	ParkReason *ParkReason   `json:"park_reason,omitempty"`
+	Note       *string       `json:"note,omitempty"`
+	HeadSHA    *string       `json:"head_sha,omitempty"`
+	PRNumber   *int64        `json:"pr_number,omitempty"`
+	MergeSHA   *string       `json:"merge_sha,omitempty"`
+	SavedAt    *string       `json:"saved_at,omitempty"`
+	Reruns     *int          `json:"reruns,omitempty"`
+}
+
+// RunReport is GET /api/v1/runs/{id}/report: the morning report. It is
+// computed from the run's rows and the tasks' delivery state, never stored.
+type RunReport struct {
+	Run Run `json:"run"` // without Attempts
+	// NeedsYou comes first in every rendering (WL-REQ-1768).
+	NeedsYou []RunReportItem `json:"needs_you"`
+	Landed   []RunReportItem `json:"landed"`
+	// Underway is empty once the run has ended.
+	Underway []RunReportItem `json:"underway"`
+	// LeftOver counts eligible tasks the run did not get to.
+	LeftOver int `json:"left_over"`
+}
+
+// RunReportItem is one task in the report.
+type RunReportItem struct {
+	Task        string       `json:"task"`
+	Title       Markdown     `json:"title"`
+	State       AttemptState `json:"state"`
+	Reason      ParkReason   `json:"reason,omitempty"`
+	Note        string       `json:"note,omitempty"`
+	PRNumber    int64        `json:"pr_number,omitempty"`
+	Repo        string       `json:"repo,omitempty"`
+	SavedAt     string       `json:"saved_at,omitempty"`
+	SpentMicros int64        `json:"spent_micros"`
+}
