@@ -588,7 +588,7 @@ func TestReviewLandingTakenBack(t *testing.T) {
 		}
 	}
 	var messages []string
-	for _, ev := range mergeEventsWithin(t, e.s, 11) {
+	for _, ev := range mergeEventsWithin(t, e.s, 12) {
 		var p struct{ Message string }
 		if ev.Type == "pr.merge_cancelled" && json.Unmarshal(ev.Payload, &p) == nil {
 			messages = append(messages, p.Message)
