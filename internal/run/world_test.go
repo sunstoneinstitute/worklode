@@ -32,7 +32,8 @@ type world struct {
 	// closes is whether the server closes the run itself when its time is up,
 	// and then refuses merges.
 	closes   bool
-	alike    int // the queue fails tasks this far apart the same way
+	counts   bool // it counts every resume as a restart
+	alike    int  // the queue fails tasks this far apart the same way
 	agents   int64
 	main     int  // commits on the default branch
 	broken   bool // the default branch fails everybody's checks
@@ -83,6 +84,7 @@ func newWorld(t *testing.T, seed uint64, quiet bool) *world {
 		ExpiresAt: w.now.Add(time.Duration(3+w.rng.IntN(5)) * time.Hour), MaxRestarts: w.rng.IntN(4), MaxRepairs: w.rng.IntN(4),
 		MayMerge: w.rng.IntN(5) > 0}}
 	w.closes = w.rng.IntN(2) == 0
+	w.counts = w.rng.IntN(2) == 0
 	w.alike = 3
 	w.calm = w.now.Add(time.Duration(1+w.rng.IntN(4)) * time.Hour)
 	if quiet {
@@ -183,11 +185,13 @@ func (w *world) turn(d time.Duration) {
 		w.say("no network: %v", w.noNet)
 	}
 	if w.run.State != model.RunEnded && !w.quiet {
+		// A person's word matters most while the merge queue works.
+		queued := slices.ContainsFunc(w.attempts, (*job).queued)
 		switch {
-		case w.chance(3000):
+		case w.chance(3000) || queued && w.chance(60):
 			w.run.State, w.run.EndReason, w.stopAt = model.RunEnded, model.RunEndStopped, w.now
 			w.say("a person stops the run")
-		case w.chance(900):
+		case w.chance(900) || queued && w.chance(30):
 			w.run.State = map[model.RunState]model.RunState{model.RunActive: model.RunPaused, model.RunPaused: model.RunActive}[w.run.State]
 			w.say("a person sets the run %s", w.run.State)
 		}
@@ -395,7 +399,7 @@ func (a Attempt) launch2() *model.RunAgent {
 func (w *world) startAgent(j *job, why model.AgentPurpose) {
 	l := w.run.Limits
 	reserve := min(l.BudgetMicros-w.run.SpentMicros-w.run.ReservedMicros, l.TaskMicros-j.SpentMicros)
-	if reserve < followUpMicros {
+	if reserve < 1_000_000 {
 		w.failf("%s: a launch without money (%d)", j.Task, reserve)
 	}
 	w.agents++
@@ -490,6 +494,13 @@ func (w *world) do(f Facts, act Action) bool {
 			if act.Check == nil || act.Check.Log == "" {
 				w.failf("%s: a repair without a check", j.Task)
 			}
+		}
+		if act.Purpose == model.AgentResume {
+			if w.counts && j.Restarts >= l.MaxRestarts {
+				w.say("     refused")
+				return false
+			}
+			j.Restarts++
 		}
 		w.startAgent(j, act.Purpose)
 	case ActPublish:
@@ -607,6 +618,15 @@ func (w *world) next() {
 	w.startAgent(j, model.AgentBuild)
 }
 
+func (j *job) queued() bool { return j.open() && j.PR != nil && j.PR.Queued }
+
+// quietQueue is whether the merge queue must be empty after a pass: the run
+// is paused, stopped or an hour past its time, and everything answers.
+func (w *world) quietQueue() bool {
+	halted := w.run.State == model.RunPaused || !w.stopAt.IsZero() || !w.now.Before(w.run.Limits.ExpiresAt.Add(time.Hour))
+	return halted && !w.down[ServiceGitHub] && !w.down[ServiceWorklode]
+}
+
 func (w *world) settled() bool {
 	return w.run.State == model.RunEnded && !slices.ContainsFunc(w.attempts, (*job).open)
 }
@@ -636,6 +656,9 @@ func (w *world) night() {
 			}
 		}
 		w.outages = Remember(f, done)
+		if i := slices.IndexFunc(w.attempts, (*job).queued); i >= 0 && len(lost) == 0 && w.quietQueue() {
+			w.failf("%s: left in the merge queue of a halted run", w.attempts[i].Task)
+		}
 
 		// What was carried out is not asked for again.
 		if !w.now.Before(w.calm) && len(lost) == 0 && len(done) > 0 {
