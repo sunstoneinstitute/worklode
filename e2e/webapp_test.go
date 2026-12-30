@@ -84,7 +84,7 @@ func TestWebAppOneHost(t *testing.T) {
 
 	// 1. Signed out, the SPA path and a templ page both send the browser to
 	// the one login.
-	for _, path := range []string{"/projects", "/reviews"} {
+	for _, path := range []string{"/projects", "/intake"} {
 		resp, body := do(http.MethodGet, path, "", nil)
 		wantStatus(resp, body, http.StatusFound)
 		if loc := resp.Header.Get("Location"); !strings.HasPrefix(loc, "/auth/login") {
@@ -118,8 +118,9 @@ func TestWebAppOneHost(t *testing.T) {
 		t.Error("/projects/web/crew rendered the templ cockpit, want the SPA shell")
 	}
 
-	// 2c. Both task pages are the SPA shell (WL-REQ-1803).
-	for _, path := range []string{"/tasks", "/projects/web/tasks"} {
+	// 2c. Both task pages are the SPA shell (WL-REQ-1803), and so are the
+	// Reviews queue and an approval (WL-REQ-1765, WL-REQ-1766).
+	for _, path := range []string{"/tasks", "/projects/web/tasks", "/reviews", "/approvals/1"} {
 		resp, body = do(http.MethodGet, path, "", cookie)
 		wantStatus(resp, body, http.StatusOK)
 		if strings.Contains(body, `<nav aria-label="Primary"`) {
@@ -157,11 +158,11 @@ func TestWebAppOneHost(t *testing.T) {
 	})
 	wantStatus(resp, body, http.StatusUnprocessableEntity)
 
-	// 3. /reviews is still the templ cockpit, on the same session.
-	resp, body = do(http.MethodGet, "/reviews", "", cookie)
+	// 3. /intake is still the templ cockpit, on the same session.
+	resp, body = do(http.MethodGet, "/intake", "", cookie)
 	wantStatus(resp, body, http.StatusOK)
 	if !strings.Contains(body, `<nav aria-label="Primary"`) {
-		t.Errorf("/reviews is not the templ cockpit: %.200s", body)
+		t.Errorf("/intake is not the templ cockpit: %.200s", body)
 	}
 
 	// 4. /api/v1: a session read, then a session write without and with the

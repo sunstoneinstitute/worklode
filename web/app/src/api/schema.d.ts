@@ -6709,6 +6709,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    project?: string;
                     subject?: string;
                     reviewer?: string;
                     state?: string;
@@ -11394,10 +11395,12 @@ export interface components {
             resolving_actor?: null | string;
             resolving_actor_name?: string;
             review_kind?: string;
+            reviewed_revision?: string;
             state?: string;
             subject_revision?: string;
             task?: string;
             title?: string;
+            upstream?: components["schemas"]["GovernedReference"];
             url?: string;
             waiting_on?: string;
             write_note?: components["schemas"]["ApprovalAct"];
@@ -12468,6 +12471,8 @@ export interface components {
             id?: string;
             kind?: string;
             revision?: string;
+            title?: string;
+            url?: string;
         };
         GraphCover: {
             /** Format: int64 */
@@ -13330,11 +13335,14 @@ export interface components {
             /** Format: date-time */
             opened_at?: string;
             opened_by?: string;
+            opened_by_name?: string;
             /** Format: int64 */
             pr_number?: number;
             pr_repo?: string;
+            project?: string;
             pulls?: components["schemas"]["ReviewPull"][];
             reason?: string;
+            reviewer_names?: string[];
             reviewers?: string[] | null;
             round?: number;
             rounds?: components["schemas"]["ReviewRound"][];
@@ -13342,6 +13350,9 @@ export interface components {
             rule?: number;
             state?: string;
             subject?: string;
+            subject_ref?: string;
+            subject_title?: string;
+            subject_url?: string;
             task?: string;
             threads?: components["schemas"]["ReviewThread"][];
         };

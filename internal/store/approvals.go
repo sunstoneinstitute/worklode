@@ -783,52 +783,6 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 	return out, nil
 }
 
-// projectForApproval returns the project owning what an approval governs; ""
-// when nothing correlates (a PR with no task, a kind with no project column).
-// A 'pr' reaches its project through the task its PR is correlated to; every
-// other kind carries project_id on its own row.
-func projectForApproval(tx *sql.Tx, kind, entityID string) (string, error) {
-	var query string
-	switch kind {
-	case "pr":
-		query = `SELECT coalesce(t.project_id, '') FROM github_pull_requests p
-		           JOIN tasks t ON t.id = p.task_id
-		          WHERE p.repo || '#' || p.number = $1`
-	case "doc":
-		query = `SELECT coalesce(project_id, '') FROM docs WHERE 'doc:' || id = $1`
-	case "deliverable":
-		query = `SELECT coalesce(project_id, '') FROM deliverables WHERE id = $1`
-	case "task":
-		query = `SELECT coalesce(project_id, '') FROM tasks WHERE id = $1`
-	default:
-		return "", nil
-	}
-	var projectID string
-	err := tx.QueryRow(query, entityID).Scan(&projectID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("project for %s %s: %w", kind, entityID, err)
-	}
-	return projectID, nil
-}
-
-// SelfReviewAllowed reports whether the project's stamped flow lets the
-// author of an entity of this kind decide their own approval (WL-REQ-1606).
-// False when the entity has no project or the project no flow.
-func SelfReviewAllowed(tx *sql.Tx, kind, entityID string) (bool, error) {
-	projectID, err := projectForApproval(tx, kind, entityID)
-	if err != nil || projectID == "" {
-		return false, err
-	}
-	snap, err := ProjectApprovalFlow(tx, projectID)
-	if err != nil || snap == nil {
-		return false, err
-	}
-	return slices.Contains(snap.Flow.SelfReview, kind), nil
-}
-
 // ReopenApproval flips changes_requested back to awaiting (WL-REQ-124's
 // re-request edge), clearing resolving_actor, resolved_at and the decision's
 // note. No-op on any
@@ -1059,47 +1013,6 @@ func (s *Store) ApprovalsAwaiting(ctx context.Context,
 	})
 }
 
-// SelfReviewableApprovals returns the ids of the awaiting approvals actorID
-// may decide as the author: they created the entity (a PR's author login is
-// matched against their GitHub login), and the project's flow lists the
-// entity's kind under self_review. This is the self-review half of
-// DecideApproval's rule (SelfReviewAllowed), read for the whole queue at
-// once. A plan's author-may-approve rule is not included. Empty actorID
-// matches nothing.
-func (s *Store) SelfReviewableApprovals(ctx context.Context, actorID string) (map[int64]bool, error) {
-	out := map[int64]bool{}
-	if actorID == "" {
-		return out, nil
-	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT a.id
-		 FROM approvals a
-		 `+approvalEntityJoins+`
-		 JOIN projects p ON p.id = `+approvalProjectID+`
-		 LEFT JOIN actors me ON me.id = $1
-		 WHERE a.state = 'awaiting'
-		   AND `+approvalPROpen+`
-		   AND coalesce(p.approval_flow->'flow'->'self_review', '[]'::jsonb) ? a.entity_kind
-		   AND (coalesce(d.created_by, del.created_by, tk.created_by) = $1
-		        OR (pr.author <> '' AND lower(pr.author) = lower(me.github_username)))`,
-		actorID)
-	if err != nil {
-		return nil, fmt.Errorf("self-reviewable approvals for %s: %w", actorID, err)
-	}
-	ids, err := collectRows(rows, "self-reviewable approvals", func(r rowScanner) (int64, error) {
-		var id int64
-		err := r.Scan(&id)
-		return id, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		out[id] = true
-	}
-	return out, nil
-}
-
 // InboxReview is one open pr-kind approval as the cross-project inbox
 // consumes it (WL-REQ-347).
 type InboxReview struct {
@@ -1323,20 +1236,46 @@ func (s *Store) ListApprovalsForEntityCtx(ctx context.Context, entityKind, entit
 		byValue(scanApproval))
 }
 
-// GovernedRefsForCtx is GovernedRefsFor for the detail page, which reads
-// outside the caller's own transaction.
-func (s *Store) GovernedRefsForCtx(ctx context.Context, kind, id, revision string) ([]GovernedRef, error) {
+// governedReferences is what one entity revision recorded as its references,
+// each with the title and address of the entity it names.
+func (s *Store) governedReferences(ctx context.Context, kind, id, revision string) ([]model.GovernedReference, error) {
 	from := RevisionRef(id, revision)
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT to_kind, split_part(to_id, '@', 1), split_part(to_id, '@', 2)
-		 FROM entity_edges
-		 WHERE from_kind = $1 AND from_id = $2 AND rel = 'references_revision'
-		 ORDER BY to_kind, to_id`,
+		`SELECT a.entity_kind, a.entity_id, a.revision,
+		        coalesce(`+approvalEntityTitle+`, ''), coalesce(`+approvalEntityURL+`, '')
+		   FROM (SELECT to_kind AS entity_kind, split_part(to_id, '@', 1) AS entity_id,
+		                split_part(to_id, '@', 2) AS revision
+		           FROM entity_edges
+		          WHERE from_kind = $1 AND from_id = $2 AND rel = 'references_revision') a
+		   `+approvalEntityJoins+`
+		  ORDER BY a.entity_kind, a.entity_id, a.revision`,
 		kind, from)
 	if err != nil {
 		return nil, fmt.Errorf("governed references from %s %s: %w", kind, from, err)
 	}
-	return collectRows(rows, fmt.Sprintf("governed references from %s %s", kind, from), scanGovernedRef)
+	refs, err := collectRows(rows, fmt.Sprintf("governed references from %s %s", kind, from),
+		func(r rowScanner) (model.GovernedReference, error) {
+			var g model.GovernedReference
+			err := r.Scan(&g.Kind, &g.ID, &g.Revision, &g.Title, &g.URL)
+			return g, err
+		})
+	if refs == nil {
+		refs = []model.GovernedReference{}
+	}
+	return refs, err
+}
+
+// splitImpactRevision is ImpactRevision's inverse. A revision that is not a
+// pair comes back whole with no upstream.
+func splitImpactRevision(s string) (dependentRevision, upstreamID, upstreamRevision string) {
+	dependentRevision, upstream, ok := strings.Cut(s, "+")
+	if !ok {
+		return s, "", ""
+	}
+	if i := strings.LastIndex(upstream, "@"); i >= 0 {
+		return dependentRevision, upstream[:i], upstream[i+1:]
+	}
+	return dependentRevision, upstream, ""
 }
 
 // GetApprovalDetail loads one approval with everything a person needs to
@@ -1382,13 +1321,21 @@ func (s *Store) GetApprovalDetail(ctx context.Context, id int64) (*model.Approva
 	for _, h := range history {
 		d.History = append(d.History, model.ApprovalHistoryEntry{Approval: h, ResolvingActorName: name(h.ResolvingActor)})
 	}
-	refs, err := s.GovernedRefsForCtx(ctx, row.EntityKind, row.EntityID, row.SubjectRevision)
-	if err != nil {
+	revision := row.SubjectRevision
+	if row.ReviewKind == "impact" {
+		var upstreamID, upstreamRevision string
+		revision, upstreamID, upstreamRevision = splitImpactRevision(row.SubjectRevision)
+		d.ReviewedRevision = revision
+		// The pair names no kind: the matching reference below does.
+		d.Upstream = &model.GovernedReference{ID: upstreamID, Revision: upstreamRevision}
+	}
+	if d.Governed, err = s.governedReferences(ctx, row.EntityKind, row.EntityID, revision); err != nil {
 		return nil, err
 	}
-	d.Governed = make([]model.GovernedReference, 0, len(refs))
-	for _, g := range refs {
-		d.Governed = append(d.Governed, model.GovernedReference(g))
+	for _, g := range d.Governed {
+		if d.Upstream != nil && g.ID == d.Upstream.ID {
+			d.Upstream.Kind, d.Upstream.Title, d.Upstream.URL = g.Kind, g.Title, g.URL
+		}
 	}
 	if row.Project != "" {
 		if err := s.db.QueryRowContext(ctx,
@@ -1429,30 +1376,6 @@ func (s *Store) decisionSource(ctx context.Context, a *Approval) (string, error)
 		return "", fmt.Errorf("decision source of approval %d: %w", a.ID, err)
 	}
 	return source, nil
-}
-
-// EntityTitleURL resolves the title and URL for one approval's governed
-// entity, through the exact join and columns ListAwaitingApprovals's queue
-// uses (approvalEntityJoins, approvalEntityTitle, approvalEntityURL) — so
-// the detail page cannot name an entity, or link it, differently than the
-// queue row a reviewer reached it from. Both come back "" when no join
-// correlates (an entity kind with no row yet): an honest empty, not a
-// fabricated identity.
-func (s *Store) EntityTitleURL(ctx context.Context, approvalID int64) (title, url string, err error) {
-	var t, u sql.NullString
-	err = s.db.QueryRowContext(ctx,
-		`SELECT `+approvalEntityTitle+`, `+approvalEntityURL+`
-		 FROM approvals a
-		 `+approvalEntityJoins+`
-		 WHERE a.id = $1`,
-		approvalID).Scan(&t, &u)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", ErrNotFound
-	}
-	if err != nil {
-		return "", "", fmt.Errorf("entity title/url for approval %d: %w", approvalID, err)
-	}
-	return t.String, u.String, nil
 }
 
 // designationScope narrows DesignateRevision's queries to the no-lane,

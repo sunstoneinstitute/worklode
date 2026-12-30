@@ -399,22 +399,3 @@ func TestApprovalDecisionMetric(t *testing.T) {
 		}
 	}
 }
-
-// TestReviewsPageRendersDecideForm checks the queue row carries the control
-// the route serves: a plain POST form of native submit buttons, pointed at
-// this row's id, keyboard-operable with no JavaScript (WL-REQ-335).
-func TestReviewsPageRendersDecideForm(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	seeded := seedAwaitingPRApproval(t, st, "acme/site#31", "Decide me")
-
-	body := doReq(t, h, "GET", "/reviews", "", nil).Body.String()
-	bodyContains(t, body,
-		fmt.Sprintf(`<form method="post" action="/approvals/%d/decide"`, seeded.ID),
-		`<button type="submit" name="decision" value="approve"`,
-		`<button type="submit" name="decision" value="request_changes"`,
-		`<button type="submit" name="decision" value="reject"`)
-	if strings.Contains(body, "hx-") || strings.Contains(body, "onclick") {
-		t.Error("the decide form depends on script rather than a plain POST")
-	}
-}

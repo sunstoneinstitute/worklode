@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -237,10 +238,104 @@ func TestListReviews(t *testing.T) {
 		"reviewer": {model.ReviewListParams{Reviewer: "b"}, []int64{r2.ID}},
 		"state":    {model.ReviewListParams{State: "open"}, []int64{r1.ID}},
 		"open":     {model.ReviewListParams{Open: true}, []int64{r1.ID}},
+		"project":  {model.ReviewListParams{Project: "horndb"}, []int64{r1.ID, r2.ID}},
+		"another":  {model.ReviewListParams{Project: "nope"}, nil},
+		"both":     {model.ReviewListParams{Project: "horndb", Open: true}, []int64{r1.ID}},
 	} {
 		if got := ids(tc.p); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: ids = %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// TestReviewNamesItsSubject: a review of each kind says which project its
+// subject is in, what people call it, where it is read, and who is on it.
+func TestReviewNamesItsSubject(t *testing.T) {
+	s := reviewFixture(t)
+	doc := docForApproval(t, s, "named", 7)
+	assignDocReviewers(t, s, doc.ID, []string{"a", "b"})
+	ofDoc, err := openReview(t, s, doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := createTask(t, s, taskTestNow, TaskInput{
+		ProjectID: "horndb", Title: "the change", Body: "b", Priority: "medium", Kind: "feature", CreatedBy: "stig",
+	})
+	rule := addRule(t, s, "horndb", "requirement", "the rule", "It holds.")
+	var ofTask, ofRule int64
+	// OpenReview refuses a rule and a task nobody reviews; the page still lists both.
+	for _, q := range []struct {
+		id   *int64
+		sql  string
+		what any
+	}{
+		{&ofTask, `INSERT INTO reviews (task_id, subject, base_ref, opened_by, opened_at) VALUES ($1, 'change', 'sha', 'stig', $2) RETURNING id`, task.ID},
+		{&ofRule, `INSERT INTO reviews (rule_id, subject, base_ref, opened_by, opened_at) VALUES ($1, 'rule', '1', 'stig', $2) RETURNING id`, rule.ID},
+	} {
+		if err := s.db.QueryRow(q.sql, q.what, taskTestNow).Scan(q.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ListReviews(t.Context(), model.ReviewListParams{Project: "horndb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[int64]model.Review{}
+	for _, r := range got {
+		byID[r.ID] = r
+	}
+	for id, want := range map[int64][3]string{
+		ofDoc.ID: {"HDB-SPEC-7", string(doc.Title), "/projects/horndb/spec/7"},
+		ofTask:   {task.ID, "the change", "/tasks/" + task.ID},
+		ofRule:   {rule.Ref, "the rule", fmt.Sprintf("/projects/horndb/rule/%d", rule.Number)},
+	} {
+		r := byID[id]
+		if r.Project != "horndb" || [3]string{r.SubjectRef, r.SubjectTitle, r.SubjectURL} != want {
+			t.Errorf("review of %s: %q %q %q in %q", want[0], r.SubjectRef, r.SubjectTitle, r.SubjectURL, r.Project)
+		}
+	}
+	if r := byID[ofDoc.ID]; !slices.Equal(r.Reviewers, []string{"a", "b"}) || len(r.ReviewerNames) != 2 || r.OpenedByName == "" {
+		t.Errorf("people = %v, %v, opened by %q", r.Reviewers, r.ReviewerNames, r.OpenedByName)
+	}
+	if r := byID[ofTask]; r.Reviewers == nil || len(r.Reviewers) != 0 {
+		t.Errorf("reviewers = %#v, want an empty list", r.Reviewers)
+	}
+	one, err := s.GetReview(t.Context(), ofRule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one.SubjectRef != rule.Ref || one.SubjectTitle != "the rule" {
+		t.Errorf("GetReview names %q %q", one.SubjectRef, one.SubjectTitle)
+	}
+}
+
+// TestReviewNamesAPullRequest: a review of a pull request with no task is in the
+// project of its repository and named after the pull request.
+func TestReviewNamesAPullRequest(t *testing.T) {
+	s := reviewGateFixture(t, "advisory")
+	putPR(t, s, "", prHead(gateRepo, 7, headA))
+	var id int64
+	if err := s.db.QueryRow(
+		`INSERT INTO reviews (pr_repo, pr_number, subject, base_ref, opened_by, opened_at)
+		 VALUES ($1, 7, 'change', $2, $3, $4) RETURNING id`, gateRepo, headA, GateActorID, taskTestNow).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListReviews(t.Context(), model.ReviewListParams{Project: "horndb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != id {
+		t.Fatalf("reviews of the project = %+v, want review %d", got, id)
+	}
+	r := got[0]
+	if r.Project != "horndb" || r.SubjectRef != gateRepo+"#7" || r.SubjectTitle != "t" || r.SubjectURL != "https://github.com/"+gateRepo+"/pull/1" {
+		t.Errorf("named %q %q %q in %q", r.SubjectRef, r.SubjectTitle, r.SubjectURL, r.Project)
+	}
+	if r.Gate == nil || len(r.Pulls) != 1 {
+		t.Errorf("gate %v and pulls %v, want both", r.Gate, r.Pulls)
+	}
+	if got, err := s.ListReviews(t.Context(), model.ReviewListParams{Project: "other"}); err != nil || len(got) != 0 {
+		t.Errorf("reviews of another project = %v, %v", got, err)
 	}
 }
 

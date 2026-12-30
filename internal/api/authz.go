@@ -267,7 +267,7 @@ const (
 	permApprovalRequire Permission = "approval.require"
 
 	// permApprovalNote covers the dependent owner's note on an open impact
-	// review (WL-REQ-124): POST /approvals/{id}/note. Separate from
+	// review (WL-REQ-124): POST /api/v1/approvals/{id}/note. Separate from
 	// permApprovalDecide because writing down what an upstream change means
 	// for your own entity is authoring, not deciding — the decision that
 	// follows is still the prior approver's. Like the decide route it is
