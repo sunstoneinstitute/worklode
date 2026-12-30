@@ -505,21 +505,19 @@ type server struct {
 	// see web.go's navWrap and metrics.go's observeNavigation.
 	navigations *prometheus.CounterVec
 
-	// homeRenders counts Home page renders, by mode (actor, open, empty);
-	// see web.go's homePage and metrics.go's observeHomeRender. navWrap
-	// already counts the "home" destination by outcome — this one says which
-	// Home the viewer got.
+	// homeRenders counts Home reads (GET /api/v1/home), by mode (actor, open,
+	// empty): which Home the viewer got. See home.go's getHome and
+	// metrics.go's observeHomeRender.
 	homeRenders *prometheus.CounterVec
 
 	// spaRequests counts requests the SPA handler answered on the public host
 	// (WL-REQ-1304), by outcome; see spaOutcomes.
 	spaRequests *prometheus.CounterVec
 
-	// inboxRenders counts cross-project inbox page renders (GET /inbox,
-	// WL-REQ-347), by outcome (empty, rendered); see inbox.go's inboxPage and
-	// metrics.go's observeInboxRender. navWrap already counts the "inbox"
-	// destination by outcome — this one says whether the viewer had anything
-	// waiting on them.
+	// inboxRenders counts cross-project inbox reads (GET /api/v1/inbox,
+	// WL-REQ-347), by outcome (empty, rendered): whether the viewer had
+	// anything waiting on them. See inbox.go's getInbox and metrics.go's
+	// observeInboxRender.
 	inboxRenders *prometheus.CounterVec
 
 	// formSubmissions counts the web UI's form POSTs, by form (deliverable,
@@ -827,10 +825,8 @@ func (s *server) registerCockpit(r *router) {
 	// global destinations (WL-REQ-331) and the project-local
 	// destinations below each record one
 	// worklode_web_navigation_requests_total observation via navWrap; the
-	// routes Home, Reviews and Deliveries kept after leaving that list record
+	// routes Reviews and Deliveries kept after leaving that list record
 	// theirs the same way.
-	r.web("GET /{$}", s.navWrap("home", s.homePage))
-	r.web("POST /home/reviewed", s.navWrap("brief_review", s.requireSession(permWebWrite, s.reviewedThroughNow)))
 	r.web("GET /intake", s.navWrap("intake", s.globalPlaceholder("intake", "Intake",
 		"Intake capture and the Discovery-to-Editorial-Evaluation pipeline arrive with WL-REQ-342 and WL-REQ-125.")))
 	// The literal-segment patterns win over the {section} wildcard below for
@@ -850,7 +846,6 @@ func (s *server) registerCockpit(r *router) {
 	// navigated page.
 	r.web("POST /preview", s.previewMarkdown)
 	r.web("GET /projects/{id}/{section}", s.navWrap("project_section", s.projectSectionPage))
-	r.web("GET /inbox", s.navWrap("inbox", s.inboxPage))
 	r.web("GET /reviews", s.navWrap("reviews", s.reviewsPage))
 	r.web("GET /approvals/{id}", s.navWrap("reviews", s.approvalPage))
 	// Knowledge is the document index at /docs, which the SPA serves
@@ -1157,6 +1152,10 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/projects/{id}/documents", s.createProjectDocument)
 	r.api("PATCH /api/v1/documents/{id}", s.patchProjectDocument)
 	r.api("DELETE /api/v1/documents/{id}", s.deleteProjectDocument)
+	r.api("GET /api/v1/home", s.getHome)
+	r.api("POST /api/v1/home/reviewed", s.reviewedThroughNow)
+	r.api("GET /api/v1/inbox", s.getInbox)
+	r.api("GET /api/v1/inbox/indicator", s.getInboxIndicator)
 	r.api("GET /api/v1/ideas", s.listIdeas)
 	r.api("POST /api/v1/ideas", s.createIdea)
 	r.api("GET /api/v1/ideas/{id}", s.getIdea)

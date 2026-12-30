@@ -1,8 +1,9 @@
 package api_test
 
 // inboxdot_test.go covers WL-REQ-333's inbox indicator: renderWeb computes
-// HasInboxItems once per request and every page's top bar reads the result.
-// The other half — the icon markup and the dot's context plumbing — is
+// HasInboxItems once per request and every templ page's top bar reads the
+// result, and the web app's header reads GET /api/v1/inbox/indicator. The
+// other half — the icon markup and the dot's context plumbing — is
 // covered in internal/ui/layout_test.go; these tests drive the real HTTP
 // surface so the wiring between webform.go and the store is proven too.
 
@@ -12,6 +13,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -68,6 +70,9 @@ func TestInboxDotOnReviewsPage(t *testing.T) {
 	if body := rr.Body.String(); !strings.Contains(body, `class="dot dot-alert"`) {
 		t.Errorf("/reviews: no inbox dot for an actor with one review awaiting\n%s", body)
 	}
+	if !inboxHasItems(t, h, session) {
+		t.Error("indicator = false for an actor with one review awaiting")
+	}
 
 	decidePath := "/approvals/" + strconv.FormatInt(approvalID, 10) + "/decide"
 	decideRR := withSession(t, h, "POST", decidePath, session, "decision=approve")
@@ -78,6 +83,9 @@ func TestInboxDotOnReviewsPage(t *testing.T) {
 	rr2 := withSession(t, h, "GET", "/reviews", session, "")
 	if body := rr2.Body.String(); strings.Contains(body, "dot-alert") {
 		t.Errorf("/reviews: inbox dot still shown after the review was decided\n%s", body)
+	}
+	if inboxHasItems(t, h, session) {
+		t.Error("indicator = true after the review was decided")
 	}
 }
 
@@ -98,11 +106,11 @@ func TestInboxDotAbsentSignedOut(t *testing.T) {
 }
 
 // TestHasInboxItemsCalledOnce is a structural guard for WL-REQ-333's
-// once-per-request rule: renderWeb (webform.go) is the only place in
-// internal/api that calls store.Store.HasInboxItems. A second call site
-// would mean either a duplicate query per page or a page computing the flag
-// itself instead of reading it off the context renderWeb already set, both
-// of which this test catches without needing to instrument the store.
+// once-per-request rule: renderWeb (webform.go) for the templ pages and
+// getInboxIndicator (inbox.go) for the web app are the only places in
+// internal/api that call store.Store.HasInboxItems, once each. Another call
+// site would mean either a duplicate query per page or a page computing the
+// flag itself.
 func TestHasInboxItemsCalledOnce(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -112,7 +120,7 @@ func TestHasInboxItemsCalledOnce(t *testing.T) {
 		t.Fatal("no source files found; the glob is wrong, not the package")
 	}
 	fset := token.NewFileSet()
-	calls := 0
+	calls := map[string]int{}
 	for _, path := range files {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
@@ -128,16 +136,12 @@ func TestHasInboxItemsCalledOnce(t *testing.T) {
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
 			if ok && sel.Sel.Name == "HasInboxItems" {
-				calls++
-				if filepath.Base(path) != "webform.go" {
-					t.Errorf("%s:%d calls HasInboxItems; renderWeb (webform.go) must be the only call site (056 §4)",
-						filepath.Base(path), fset.Position(call.Pos()).Line)
-				}
+				calls[filepath.Base(path)]++
 			}
 			return true
 		})
 	}
-	if calls != 1 {
-		t.Errorf("HasInboxItems called from %d call sites in internal/api, want 1 (renderWeb)", calls)
+	if want := map[string]int{"webform.go": 1, "inbox.go": 1}; !maps.Equal(calls, want) {
+		t.Errorf("HasInboxItems call sites = %v, want %v", calls, want)
 	}
 }
