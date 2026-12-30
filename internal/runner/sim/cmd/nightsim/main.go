@@ -4,6 +4,7 @@
 //
 //	go run -trimpath ./internal/runner/sim/cmd/nightsim internal/runner/sim/testdata
 //	go run -trimpath ./internal/runner/sim/cmd/nightsim -random 200 -seed 7
+//	go run -trimpath ./internal/runner/sim/cmd/nightsim -random 200 -hard
 //	go run -trimpath ./internal/runner/sim/cmd/nightsim -totals-only <directory>
 //
 // It needs the Postgres the store tests use (TEST_POSTGRES_DSN).
@@ -29,6 +30,7 @@ type options struct {
 	trace      bool
 	mutant     string
 	random     int
+	hard       bool
 	seed       int64
 	write      string
 	parallel   int
@@ -42,6 +44,7 @@ func main() {
 	flag.BoolVar(&o.trace, "trace", false, "print everything that happens in every night")
 	flag.StringVar(&o.mutant, "mutant", "", "take one safeguard out of the new controller; -mutant list names them")
 	flag.IntVar(&o.random, "random", 0, "play this many random scenarios as well")
+	flag.BoolVar(&o.hard, "hard", false, "make the random scenarios hard ones: many tasks, slow checks, faults together")
 	flag.Int64Var(&o.seed, "seed", 1, "the first random scenario's seed")
 	flag.StringVar(&o.write, "write", "", "write the random scenarios to this directory and play nothing")
 	flag.IntVar(&o.parallel, "parallel", max(1, runtime.NumCPU()/2), "how many nights to play at once")
@@ -129,6 +132,10 @@ func run(out io.Writer, o options, paths []string) error {
 		}
 	}
 	for i := range o.random {
+		if o.hard {
+			scenarios = append(scenarios, sim.Hard(o.seed+int64(i)))
+			continue
+		}
 		scenarios = append(scenarios, sim.Random(o.seed+int64(i)))
 	}
 	if o.write != "" {
@@ -159,5 +166,9 @@ func run(out io.Writer, o options, paths []string) error {
 	}
 	wg.Wait()
 	sim.PrintTotals(out, totals...)
+	if !o.totalsOnly {
+		fmt.Fprintln(out)
+		sim.PrintLosses(out, totals...)
+	}
 	return nil
 }

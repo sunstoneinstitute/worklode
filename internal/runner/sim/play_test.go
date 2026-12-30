@@ -114,6 +114,7 @@ func TestMutants(t *testing.T) {
 		NoEligibility: "not-for-agents",
 		NoStop:        "stop-with-queue",
 		Lies:          "stop-with-queue",
+		NoReview:      "needs-review",
 	}
 	red := map[Rule]bool{}
 	for _, m := range Mutants {

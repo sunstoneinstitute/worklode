@@ -29,6 +29,8 @@ type night struct {
 	// attempts are the ones whose claim the world has been told about.
 	attempts map[int64]bool
 	branches map[*taskTruth]string
+	waits    waitLog
+	lostTo   map[int64]string // by attempt, why it ended without landing
 }
 
 // seat is one runner and the machine it works on. Its process may die and be
@@ -60,7 +62,7 @@ const (
 // PlayNight plays a scenario with the new controller.
 func PlayNight(sc *Scenario, opt Options) *Result {
 	return play(sc, opt, "new", func(w *World, b *backend) (Report, error) {
-		n := &night{w: w, b: b, mutant: opt.Mutant, attempts: map[int64]bool{}, branches: map[*taskTruth]string{}}
+		n := &night{w: w, b: b, mutant: opt.Mutant, attempts: map[int64]bool{}, branches: map[*taskTruth]string{}, waits: waitLog{}, lostTo: map[int64]string{}}
 		w.ctl = n
 		b.sawCall = n.sawCall
 		defer n.close()
@@ -158,6 +160,9 @@ func (s *seat) boot() error {
 		},
 		Log: func(line string) { n.w.logf("%s: %s", s.proc.name, line) },
 	}
+	if n.mutant == NoReview {
+		cfg.Review = func(run.Diff) string { return "" }
+	}
 	s.proc.play(func() {
 		s.playing = true
 		err = unlocked(func() (err error) {
@@ -243,7 +248,9 @@ func (n *night) play() error {
 			// What happens on its own happens on the minute.
 			next = w.now.Truncate(passEvery).Add(passEvery)
 		}
+		passed, since := n.watch(), w.now
 		w.Advance(minTime(next, limit))
+		passed(w.now.Sub(since))
 		if w.now.Sub(swept) >= time.Minute {
 			swept = w.now
 			n.b.sweep()

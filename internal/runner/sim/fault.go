@@ -96,7 +96,9 @@ func (w *World) strike(f *firing) bool {
 		return w.ctl.expireLease(t)
 	case RedCheck:
 		if *p.Cause == "infra" {
-			w.hub.infra[*p.Job] = infraLoss{until: w.now.Add(minutes(*p.Minutes)), log: value(p.Log, "")}
+			if until := w.now.Add(minutes(*p.Minutes)); until.After(w.hub.infra[*p.Job].until) {
+				w.hub.infra[*p.Job] = infraLoss{until: until, log: value(p.Log, "")}
+			}
 			return true
 		}
 		t.red = append(t.red, redCheck{job: *p.Job, log: value(p.Log, ""), real: *p.Cause == "real"})

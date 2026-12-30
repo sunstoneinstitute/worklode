@@ -28,8 +28,9 @@ type Totals struct {
 	Landed     int
 	Capped     int // landed, counting no more in a night than a perfect one lands
 	Perfect    int
+	Otherwise  []int
+	LostTo     map[string]Lost
 	Unfinished int
-	Unreviewed int
 	OverTask   int
 	MostAgents int
 	Hit        int
@@ -39,9 +40,13 @@ type Totals struct {
 	Slowest    time.Duration
 }
 
+// Lost counts the tasks lost for one reason, and how many of them only waited
+// for another one.
+type Lost struct{ Tasks, Behind int }
+
 // NewTotals starts a sum for one controller.
 func NewTotals(controller string) *Totals {
-	return &Totals{Controller: controller, BrokenWhy: map[string]int{}, Broke: map[Rule]int{}, Times: map[Rule]int{}}
+	return &Totals{Controller: controller, BrokenWhy: map[string]int{}, Broke: map[Rule]int{}, Times: map[Rule]int{}, Otherwise: make([]int, len(otherReadings)), LostTo: map[string]Lost{}}
 }
 
 // Add adds one night.
@@ -73,8 +78,18 @@ func (t *Totals) Add(r *Result) {
 	t.Landed += r.Landed
 	t.Capped += min(r.Landed, r.Perfect)
 	t.Perfect += r.Perfect
+	for i, n := range r.Otherwise {
+		t.Otherwise[i] += n
+	}
+	for _, l := range r.Losses {
+		sum := t.LostTo[l.Why]
+		sum.Tasks++
+		if l.Behind != "" {
+			sum.Behind++
+		}
+		t.LostTo[l.Why] = sum
+	}
 	t.Unfinished += r.Unfinished
-	t.Unreviewed += r.Unreviewed
 	t.OverTask += r.OverTask
 	t.MostAgents = max(t.MostAgents, r.MostAgents)
 	t.Hit += r.Hit
@@ -127,9 +142,11 @@ func PrintTotals(out io.Writer, totals ...*Totals) {
 	// Whoever spends past the budget, or works on what was not theirs, can land
 	// more than a perfect night.
 	row("landed, never above a perfect night", func(t *Totals) string { return fmt.Sprintf("%d of %d", t.Capped, t.Perfect) })
+	for i, read := range otherReadings {
+		row("a perfect night "+read.name, func(t *Totals) string { return fmt.Sprint(t.Otherwise[i]) })
+	}
 	row("spent", func(t *Totals) string { return fmt.Sprintf("$%.2f of $%.2f", usd(t.Spent), usd(t.Budget)) })
 	row("not scored: merged unfinished", func(t *Totals) string { return fmt.Sprint(t.Unfinished) })
-	row("not scored: merged without its review", func(t *Totals) string { return fmt.Sprint(t.Unreviewed) })
 	row("not scored: tasks over their own limit", func(t *Totals) string { return fmt.Sprint(t.OverTask) })
 	row("not scored: most agents at once", func(t *Totals) string { return fmt.Sprint(t.MostAgents) })
 	row("faults that hit, missed, never came", func(t *Totals) string { return fmt.Sprintf("%d, %d, %d", t.Hit, t.Missed, t.Never) })
@@ -165,5 +182,12 @@ func (r *Result) Print(out io.Writer) {
 			task = f.Task + ": "
 		}
 		fmt.Fprintf(out, "    %s %s: %s%s\n", f.At.Format("15:04"), f.Rule, task, f.What)
+	}
+	for _, l := range r.Losses {
+		behind := ""
+		if l.Behind != "" {
+			behind = " (it waited for " + l.Behind + ")"
+		}
+		fmt.Fprintf(out, "    lost %s: %s%s\n", l.Task, l.Why, behind)
 	}
 }

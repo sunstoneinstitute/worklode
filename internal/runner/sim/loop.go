@@ -473,29 +473,3 @@ func unreachable(err error) bool {
 	class, _ := cli.ErrorClass(err)
 	return class == "unreachable"
 }
-
-// needsReview is WL-REQ-1325's list as far as a path can show it: the two ways
-// share this judgment, so neither gains from it.
-func needsReview(touches []string) string {
-	for _, p := range touches {
-		for _, rule := range reviewPaths {
-			if strings.HasPrefix(p, rule.prefix) {
-				return rule.why
-			}
-		}
-	}
-	return ""
-}
-
-var reviewPaths = []struct{ prefix, why string }{
-	{"deploy/base/migrations/", "it adds a migration"},
-	{"deploy/", "it changes deploy manifests"},
-	{".github/", "it changes CI"},
-	{"Dockerfile", "it changes the release"},
-	{"internal/api/router.go", "it changes the route guards"},
-	{"internal/api/authz.go", "it changes authorization"},
-	{"internal/oidc/", "it changes sign-in"},
-	{"internal/githubauth/", "it changes authentication"},
-	{"internal/tokencrypt/", "it changes how tokens are kept"},
-	{"internal/secrets/", "it changes secrets"},
-}

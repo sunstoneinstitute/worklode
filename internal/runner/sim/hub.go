@@ -686,6 +686,9 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		if t.closed {
 			h.w.breach(ForbiddenStart, t.ID, "it merges after a person closed its pull request")
 		}
+		if why := needsReview(t.Touches); why != "" {
+			h.w.breach(Unreviewed, t.ID, "it merges, and no person has looked at it: %s", why)
+		}
 		if at := h.w.stoppedAt; at != nil && h.w.now.Sub(*at) > stopGrace {
 			h.w.breach(AfterStop, t.ID, "it merges %.0f minutes after the stop", h.w.now.Sub(*at).Minutes())
 		}

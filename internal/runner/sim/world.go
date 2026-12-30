@@ -72,6 +72,8 @@ type controller interface {
 	committed(a *Agent)
 	// agentStopped tells the controller's side that an agent process ended.
 	agentStopped(a *Agent)
+	// lost says why a task did not land, after the night.
+	lost(t *taskTruth) string
 }
 
 // taskTruth is what the world knows about one task.
