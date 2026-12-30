@@ -362,7 +362,7 @@ func TestAutomationRedelivery(t *testing.T) {
 	if got := e.pass(t, ev); got != "skipped" {
 		t.Errorf("second delivery = %s, want skipped", got)
 	}
-	again := e.move(t, id, "ready", "merged")
+	e.move(t, id, "ready", "merged")
 	if got := e.pass(t, ev); got != "skipped" {
 		t.Errorf("with the task merged again = %s, want skipped", got)
 	}
@@ -372,9 +372,9 @@ func TestAutomationRedelivery(t *testing.T) {
 	}
 	e.wantState(t, id, "merged")
 	e.wantFired(t, "release")
-	// The second merge has an event of its own.
-	if got := e.pass(t, again); got != "fired" {
-		t.Errorf("the second merge = %s, want fired", got)
+	// A merge after the change has an event of its own.
+	if got := e.pass(t, e.move(t, id, "ready", "merged")); got != "fired" {
+		t.Errorf("the third merge = %s, want fired", got)
 	}
 	e.wantFired(t, "release", "reopen")
 }
@@ -503,6 +503,43 @@ func TestAutomationsAreNotRetroactive(t *testing.T) {
 		t.Errorf("a transition after the automation = %s, want fired", got)
 	}
 	e.wantState(t, id, "released")
+}
+
+// TestAutomationChangeDoesNotPromoteTheNext: the first automation that matched
+// when the task moved was changed before its pass. The one below it was never
+// meant for this task, so nothing happens.
+func TestAutomationChangeDoesNotPromoteTheNext(t *testing.T) {
+	t.Parallel()
+	release, fallback := rule("release", "merged", "released"), rule("fallback", "merged", "ready")
+	narrowed := release
+	narrowed.When = &model.AutomationWhen{Kind: []string{"feature"}}
+	off := release
+	off.When = &model.AutomationWhen{Kind: []string{"bug"}}
+	for name, tc := range map[string]struct {
+		now   []model.Automation
+		want  string
+		state string
+	}{
+		"narrowed, still matching": {[]model.Automation{narrowed, fallback}, "stale", "merged"},
+		"narrowed past the task":   {[]model.Automation{off, fallback}, "stale", "merged"},
+		"removed":                  {[]model.Automation{fallback}, "stale", "merged"},
+		"moved down":               {[]model.Automation{fallback, release}, "stale", "merged"},
+		"the next one edited":      {[]model.Automation{release, rule("fallback", "merged", "deployed_dev")}, "fired", "released"},
+		"the next one removed":     {[]model.Automation{release}, "fired", "released"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEngine(t)
+			e.set(t, release, fallback)
+			id := e.task(t, "")
+			ev := e.move(t, id, "merged")
+			e.set(t, tc.now...)
+			if got := e.pass(t, ev); got != tc.want {
+				t.Errorf("pass = %s, want %s", got, tc.want)
+			}
+			e.wantState(t, id, tc.state)
+		})
+	}
 }
 
 // TestAutomationsLeaveOtherProjectsAlone: a project that chose no workflows
@@ -868,8 +905,8 @@ func TestAutomationSurvivesDeadlocks(t *testing.T) {
 }
 
 // TestAutomationReplay: the whole log delivered again fires nothing, although
-// the firing's id does not match any more after a rename and the task is back
-// in the state the old events name.
+// another automation would answer the old events now and the task is back in
+// the state they name.
 func TestAutomationReplay(t *testing.T) {
 	t.Parallel()
 	e := newEngine(t)
@@ -881,15 +918,19 @@ func TestAutomationReplay(t *testing.T) {
 			}
 		}
 	}
-	// The second is the first under another name, so that taking the first
-	// away leaves a renamed automation that was there all along.
-	e.set(t, rule("release", "merged", "released"), rule("release-renamed", "merged", "released"))
+	// Once the task's kind has changed the second answers the same event, under
+	// a name that has no firing on record.
+	features := rule("release", "merged", "released")
+	features.When = &model.AutomationWhen{Kind: []string{"feature"}}
+	e.set(t, features, rule("release-any", "merged", "released"))
 	id := e.task(t, "")
 	e.pass(t, e.move(t, id, "merged"))
 	e.wantFired(t, "release")
 	replay(e.events(t, eventbus.TypeTaskTransitioned))
 
-	e.set(t, rule("release-renamed", "merged", "released"))
+	if _, err := e.st.DBForTests().Exec(`UPDATE tasks SET kind = 'bug' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
 	old := e.events(t, eventbus.TypeTaskTransitioned)
 	replay(old)
 	latest := e.move(t, id, "ready", "merged")
@@ -903,5 +944,5 @@ func TestAutomationReplay(t *testing.T) {
 	}
 	replay(e.events(t, eventbus.TypeTaskTransitioned))
 	e.wantState(t, id, "released")
-	e.wantFired(t, "release", "release-renamed")
+	e.wantFired(t, "release", "release-any")
 }

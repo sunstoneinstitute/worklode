@@ -590,9 +590,10 @@ A project can choose its own workflow and automations with
 enters a given state, for example from `merged` to `released`. The server runs
 them in its `workflow-automations` event subscriber. For each state change the
 first automation that matches fires, and none acts on a change made before it
-was written. Every firing is a `wl:AutomationFired` event, so
-`lode event tail --type wl:AutomationFired` lists them. A project that chose no
-workflow is not affected.
+was written. If an automation is edited, removed or moved while a change waits
+to be handled, neither it nor any below it acts on that change. Every firing is
+a `wl:AutomationFired` event, so `lode event tail --type wl:AutomationFired`
+lists them. A project that chose no workflow is not affected.
 
 An automation with a prompt asks a model whether its condition holds. That
 needs an OpenAI-compatible chat-completions endpoint:
@@ -605,7 +606,9 @@ needs an OpenAI-compatible chat-completions endpoint:
 | `LODE_AUTOMATION_LLM_TIMEOUT` | How long one call may take (default `20s`). |
 
 `worklode_automation_passes_total` counts what became of each state change, and
-`worklode_automation_llm_calls_total` what became of each question.
+`worklode_automation_llm_calls_total` what became of each question. When the
+endpoint does not answer, automations with a prompt do not match for the next
+minute, counted as `cooldown`; the others run as usual.
 
 ## Worklode plugin (Claude Code)
 

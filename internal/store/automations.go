@@ -21,39 +21,41 @@ import (
 // automation reacts to (WL-REQ-156 calls that stale).
 var ErrTaskMoved = errors.New("the task has moved since the event")
 
-// ErrAutomationChanged means the automation was removed or edited after the
-// pass read it, for example while the model was asked.
-var ErrAutomationChanged = errors.New("the automation is not in force any more")
+// ErrAutomationChanged means the automation, or one before it in the list, was
+// removed, edited or moved after the transition it reacts to, for example while
+// the model was asked.
+var ErrAutomationChanged = errors.New("the automations have changed since the event")
 
 // AutomationFacts reads what one pass evaluates (WL-REQ-156 step 2): the
 // automations of the task's project that apply to the transition eventID
 // recorded, and the task's facts. The list is empty when there is nothing to
 // evaluate: the task is deleted, gone or renamed, or its project has no
-// automation that applies. A project that chose no workflows costs the one
-// read that finds that out.
-func (s *Store) AutomationFacts(ctx context.Context, taskID string, eventID int64) ([]model.Automation, automations.Facts, error) {
-	f := automations.Facts{ID: taskID}
+// automation that applies. changed says the list was cut short at an automation
+// that is not as it was at the transition (unchangedSince). A project that
+// chose no workflows costs the one read that finds that out.
+func (s *Store) AutomationFacts(ctx context.Context, taskID string, eventID int64) (list []model.Automation, changed bool, f automations.Facts, err error) {
+	f.ID = taskID
 	var project, override string
 	var raw []byte
-	err := s.db.QueryRowContext(ctx,
+	err = s.db.QueryRowContext(ctx,
 		`SELECT p.id, p.workflows, t.title, t.kind, t.state, t.body, coalesce(t.workflow, '')
 		   FROM tasks t JOIN projects p ON p.id = t.project_id
 		  WHERE t.id = $1 AND t.deleted_at IS NULL AND p.workflows ? 'automations'`,
 		taskID).Scan(&project, &raw, &f.Title, &f.Kind, &f.State, &f.Body, &override)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, f, nil
+		return nil, false, f, nil
 	}
 	if err != nil {
-		return nil, f, fmt.Errorf("automations for task %s: %w", taskID, err)
+		return nil, false, f, fmt.Errorf("automations for task %s: %w", taskID, err)
 	}
 	pw, err := decodeWorkflows(project, raw)
 	if err != nil {
-		return nil, f, err
+		return nil, false, f, err
 	}
 	f.Workflow = workflow.Resolve(pw, override).Name
-	list, err := s.automationsInForce(ctx, project, pw.Automations, eventID)
+	list, changed, err = automationsInForce(ctx, s.db, project, pw.Automations, eventID)
 	if err != nil || len(list) == 0 {
-		return nil, f, err
+		return nil, changed, f, err
 	}
 
 	rows, err := s.db.QueryContext(ctx,
@@ -61,41 +63,55 @@ func (s *Store) AutomationFacts(ctx context.Context, taskID string, eventID int6
 		  WHERE entity_kind = 'task' AND entity_id = $1 AND change->>'field' = 'state'
 		  ORDER BY at DESC, id DESC LIMIT $2`, taskID, automations.MaxLogEntries)
 	if err != nil {
-		return nil, f, fmt.Errorf("latest state changes of task %s: %w", taskID, err)
+		return nil, false, f, fmt.Errorf("latest state changes of task %s: %w", taskID, err)
 	}
 	f.StateLog, err = collectRows(rows, "latest state changes of task "+taskID, func(r rowScanner) (automations.LogEntry, error) {
 		var e automations.LogEntry
 		err := r.Scan(&e.From, &e.To, &e.At)
 		return e, err
 	})
-	return list, f, err
+	return list, changed, f, err
 }
 
-// automationsInForce drops the automations that were not yet written when
-// event eventID was recorded. A new subscriber replays the whole log
-// (WL-REQ-107) and a stalled one catches up on it, so without this an
-// automation written today would act on every task that has rested in its
-// trigger state since before. The first write after the event carries the
-// object it replaced, which is the one the event happened under.
-func (s *Store) automationsInForce(ctx context.Context, project string, list []model.Automation, eventID int64) ([]model.Automation, error) {
+// automationsInForce reads which of the project's automations, now, may answer
+// event eventID. A new subscriber replays the whole log (WL-REQ-107) and a
+// stalled one catches up on it, so without this an automation written today
+// would act on every task that has rested in its trigger state since before.
+// The first write after the event carries the object it replaced, which is the
+// one the event happened under.
+func automationsInForce(ctx context.Context, db queryer, project string, now []model.Automation, eventID int64) (list []model.Automation, changed bool, err error) {
 	var raw []byte
-	err := s.db.QueryRowContext(ctx,
+	err = db.QueryRowContext(ctx,
 		`SELECT payload->'previous' FROM events
 		  WHERE id > $1 AND type = $2 AND payload->>'project' = $3
 		  ORDER BY id LIMIT 1`, eventID, TypeProjectWorkflowsSet, project).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return list, nil
+		return now, false, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("automations of project %s at event %d: %w", project, eventID, err)
+		return nil, false, fmt.Errorf("automations of project %s at event %d: %w", project, eventID, err)
 	}
 	var then model.ProjectWorkflows
 	if err := json.Unmarshal(raw, &then); err != nil {
-		return nil, fmt.Errorf("automations of project %s at event %d: %w", project, eventID, err)
+		return nil, false, fmt.Errorf("automations of project %s at event %d: %w", project, eventID, err)
 	}
-	return slices.DeleteFunc(slices.Clone(list), func(a model.Automation) bool {
-		return !hasAutomation(then.Automations, a)
-	}), nil
+	list, changed = unchangedSince(then.Automations, now)
+	return list, changed, nil
+}
+
+// unchangedSince lists the automations of then up to the first that now has
+// not got in the same place, not counting the ones written since. It stops
+// there, and says so, because the order is a priority: with an automation
+// edited, removed or moved, the next one down would act in its stead, which
+// nobody asked for.
+func unchangedSince(then, now []model.Automation) (list []model.Automation, changed bool) {
+	kept := slices.DeleteFunc(slices.Clone(now), func(a model.Automation) bool { return !hasAutomation(then, a) })
+	for i, a := range then {
+		if i == len(kept) || !reflect.DeepEqual(a, kept[i]) {
+			return then[:i], true
+		}
+	}
+	return then, false
 }
 
 func hasAutomation(list []model.Automation, a model.Automation) bool {
@@ -108,8 +124,8 @@ func hasAutomation(list []model.Automation, a model.Automation) bool {
 //
 // The task is judged as it is now, under its row lock. ErrTaskMoved says it
 // left the state trigger put it in, even if it has come back since: that
-// return has an event of its own. ErrAutomationChanged says the project no
-// longer has a as the pass read it. ErrNotFound says the task is deleted or
+// return has an event of its own. ErrAutomationChanged says a is not in force
+// for trigger any more. ErrNotFound says the task is deleted or
 // renamed. ErrBadTransition covers every refusal: the guard's, and those that
 // a person making the same move meets outside the guard.
 func MoveByAutomation(tx *sql.Tx, now time.Time, trigger Event, a model.Automation, taskID, from, to string, eventID int64) error {
@@ -144,7 +160,14 @@ func MoveByAutomation(tx *sql.Tx, now time.Time, trigger Event, a model.Automati
 	if err != nil {
 		return err
 	}
-	if pw == nil || !hasAutomation(pw.Automations, a) {
+	if pw == nil {
+		pw = &model.ProjectWorkflows{}
+	}
+	inForce, _, err := automationsInForce(context.Background(), tx, project, pw.Automations, trigger.ID)
+	if err != nil {
+		return err
+	}
+	if !hasAutomation(inForce, a) {
 		return fmt.Errorf("automation %s of project %s: %w", a.Name, project, ErrAutomationChanged)
 	}
 
