@@ -1000,6 +1000,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("DELETE /api/v1/docs/{id}/edges", s.unlinkDocEdge)
 	r.api("POST /api/v1/docs/{id}/rules", s.arrangeRule)
 	r.api("DELETE /api/v1/docs/{id}/rules/{rule}", s.unarrangeRule)
+	r.api("POST /api/v1/docs/{id}/rules/accept", s.acceptDocRules)
 	r.api("PATCH /api/v1/docs/{id}", s.setDocColumns)
 	r.api("POST /api/v1/docs/{id}/submit", s.submitDoc)
 	r.api("POST /api/v1/docs/{id}/accept", s.acceptDoc)

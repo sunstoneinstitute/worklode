@@ -7,7 +7,8 @@ import "time"
 // reader parses Markdown or decides who may act.
 
 // DocPage is GET /api/v1/docs/page: a document as its page shows it. Body is
-// the stored text, which comment anchors count into.
+// the stored text, which comment anchors count into. Text is the drafts view's
+// when View is that, and the published one otherwise.
 type DocPage struct {
 	Doc
 	// Path is the page's address, EditPath its body editor, "" for a document
@@ -17,9 +18,15 @@ type DocPage struct {
 	// Candidate is the open candidate revision (WL-REQ-219), nil when there
 	// is none.
 	Candidate *DocCandidate `json:"candidate,omitempty"`
-	// Compare is set when the text has changes nobody has accepted, which the
-	// page then opens on (WL-REQ-1926).
+	// Compare is set when the text has changes nobody has accepted
+	// (WL-REQ-1926).
 	Compare *DocCompare `json:"compare,omitempty"`
+	// View is what the page shows, one of DocViews: the one asked for, or the
+	// one it opens on.
+	View string `json:"view"`
+	// Drafts is set on a spec that arranges a rule with a draft its text does
+	// not show (WL-REQ-1924).
+	Drafts *DocDrafts `json:"drafts,omitempty"`
 	// Accept is set on a draft document, Publish on a plan with draft tasks.
 	Accept  *DocAct     `json:"accept,omitempty"`
 	Publish *DocPublish `json:"publish,omitempty"`
@@ -35,6 +42,12 @@ type DocPage struct {
 	// read.
 	Versions []DocVersionSummary `json:"versions,omitempty"`
 }
+
+// DocViews is what a document's page can show (WL-REQ-1924, WL-REQ-1926):
+// published is the text as it stands, drafts the text with its rules' drafts in
+// place, changes the difference between those two, and revision the difference
+// Compare names. DocPageParams.View asks for one.
+var DocViews = []string{"published", "drafts", "changes", "revision"}
 
 // DocVersionPage is GET /api/v1/docs/page/version: one version of a document.
 // Doc is the document as it is now, without its text.
@@ -124,9 +137,12 @@ type DocTextRule struct {
 	// Status is the state of the version shown, not of a newer draft. It, Kind
 	// and EditPath are "" on a version page, which shows the past.
 	Status string `json:"status,omitempty"`
-	// Draft is the rule's newer draft version, which the section does not
-	// show, 0 when there is none (WL-REQ-1298).
-	Draft int `json:"draft,omitempty"`
+	// Draft is the rule's newer draft version, 0 when there is none
+	// (WL-REQ-1298), and Authors who wrote it. ShowsDraft says the section shows
+	// that draft; otherwise it shows the version before it.
+	Draft      int      `json:"draft,omitempty"`
+	ShowsDraft bool     `json:"shows_draft,omitempty"`
+	Authors    []string `json:"authors,omitempty"`
 }
 
 // DocTextAmender names an amending rule and where it is arranged:
@@ -178,4 +194,7 @@ type DocPageParams struct {
 	Version int `query:"version,omitempty"`
 	// Body is "source" for the stored text with nothing folded in.
 	Body string `query:"body,omitempty"`
+	// View is one of DocViews, "" for the one the page opens on. Read by the
+	// document's own page alone.
+	View string `query:"view,omitempty"`
 }

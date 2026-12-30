@@ -241,18 +241,30 @@ its rule, its amendments and what is still a draft, and who may accept it.
 each in a `BodyView` of its own, so a spec of 60 rules stays quick to open.
 `use-landing.ts` scrolls to the address's section while they arrive.
 
+While rules of a spec have drafts, the page has three views, `?view=published`,
+`drafts` and `changes` (WL-REQ-1924), and `revision` for an open candidate. The
+server picks the one that opens and builds its text: `page.view` says which it
+is, `page.drafts` lists the drafts and whether the reader may accept some.
+`SpecDrafts.tsx` holds the notice and the accept (WL-REQ-1925), which sends each
+draft's version and hash as read; a 409 names the rules that changed since. The
+page is not read again when its window gets the focus, so the text a reader
+accepts is the text they read. Comments count into the stored text, so the views
+with other text take none.
+
 A page that shows what changed between two versions uses
 `src/components/view/BodyChanges.tsx` (WL-REQ-1912):
 
 - `<BodyChanges before={blocks} after={blocks} />` shows one read-only body with
   added text green and underlined, and removed text red and struck through. Load
   both sides with `?as=blocks&reading=true`, from the rule or document, from
-  `/versions/{n}`, or from `/docs/{id}?body=candidate` for an open candidate.
+  `/versions/{n}`, or from `/docs/{id}` with `?body=candidate` for an open
+  candidate or `?body=drafts` for a spec with its rules' drafts in place.
   Pass `before={null}` when the old text failed to load: the new text then shows
   with a notice, as it does when the comparison throws. It reads its props once,
   so give it a `key` that names both versions.
   A body with two or more headings starts with how many sections changed, a link
-  to each, and a button that hides the rest.
+  to each, and a button that hides the rest. `rules` gives each rule's heading
+  its `rule-<n>` id and a link to edit it.
 - `<TextChange before={text} after={text} />` does the same for a heading or a
   title. Give `Page` a `tabTitle` beside it.
 - `<ChangesSwitch from={n} to={n} newer="Draft" />` switches between the changes
