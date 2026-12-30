@@ -1,6 +1,7 @@
 package run
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ type PRInput struct {
 	Title     string
 	Body      string
 	Note      string // what a person needs to know; empty when there is nothing
+	Run       int64  // the unattended run it comes from; 0 when there is none
 }
 
 const (
@@ -33,6 +35,10 @@ const (
 // agent's text only a well-formed Spec: line gets there, because the spec gate
 // asks the change's author for it (WL-REQ-7). Every other trailer, a mention of
 // a person, a keyword that closes an issue and hidden text are taken out.
+//
+// The last line names the run. CI reads it to tell a change that no person has
+// read yet, so it is never cut, and an agent's own line of that name is one of
+// the trailers that are taken out.
 func PRText(in PRInput) (title, body string) {
 	task := reTaskRef.FindString(in.Task)
 	title = prTitle(in.Title, task)
@@ -60,10 +66,39 @@ func PRText(in PRInput) (title, body string) {
 	if task != "" {
 		trailers = append(trailers, "Worklode-Task: "+task)
 	}
+	if in.Run != 0 {
+		trailers = append(trailers, fmt.Sprintf("Worklode-Run: %d", in.Run))
+	}
 	if len(trailers) > 0 {
 		parts = append(parts, strings.Join(trailers, "\n"))
 	}
 	return title, strings.Join(parts, "\n\n")
+}
+
+// CommitText returns an agent's commit message with nothing in it that acts,
+// cleaned like the text of a pull request. It ends with a paragraph of the
+// agent's own well-formed Spec: lines and of trailers. Cleaning it twice
+// changes nothing.
+func CommitText(msg string, trailers []string) string {
+	prose, specs := splitSpecs(msg)
+	short := cut(prose, maxBody)
+	var out []string
+	for _, l := range strings.Split(short, "\n") {
+		if l = strings.TrimRight(inert(l), " \t"); !acts(l) {
+			out = append(out, l)
+		}
+	}
+	text := strings.TrimSpace(reBlanks.ReplaceAllString(strings.Join(out, "\n"), "\n\n"))
+	switch {
+	case text == "":
+		text = "Work in progress"
+	case len(short) < len(prose):
+		text += cutMarker
+	}
+	if last := append(specs, trailers...); len(last) > 0 {
+		text += "\n\n" + strings.Join(last, "\n")
+	}
+	return text + "\n"
 }
 
 var (

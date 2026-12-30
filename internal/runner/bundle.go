@@ -24,6 +24,15 @@ const (
 	maxRefs    = 300
 	maxCommits = 5000
 	maxHeader  = 1 << 20
+	maxCommit  = 1 << 20 // bytes of one commit's own text
+	// maxFiles is how many files one commit may have beyond those of the
+	// default branch, and how many all of them may change together. A bundle of
+	// a kilobyte can name a billion, by putting the same folder everywhere.
+	maxFiles = 200_000
+	maxNames = 64 << 20 // bytes of their names
+	// All the changed files together may have this many times MaxFile, so that
+	// somebody can still read the change.
+	maxFilesFull = 4
 )
 
 // bundleHead is what a git bundle says before its pack.
@@ -89,6 +98,9 @@ func (g *GitRepo) Save(ctx context.Context, branch, bundle string) (Saved, error
 		return Saved{}, err
 	}
 	refuse := func(err error) (Saved, error) {
+		if ctx.Err() != nil {
+			return Saved{}, ctx.Err() // git was cut off, which says nothing about the work
+		}
 		return Saved{}, &RefusedError{What: "take the work of " + branch + " over", Err: err}
 	}
 
@@ -140,9 +152,6 @@ func (g *GitRepo) Save(ctx context.Context, branch, bundle string) (Saved, error
 	pack := q
 	pack.input = f
 	if _, err := g.git(ctx, pack, "index-pack", "--stdin", "--fix-thin", "--strict", fmt.Sprintf("--max-input-size=%d", g.cfg.MaxBundle)); err != nil {
-		if ctx.Err() != nil {
-			return Saved{}, err
-		}
 		return refuse(fmt.Errorf("git refuses what the bundle holds: %w", err))
 	}
 	for _, sha := range tips {
@@ -165,7 +174,7 @@ func (g *GitRepo) Save(ctx context.Context, branch, bundle string) (Saved, error
 		}
 		return Saved{}, err
 	}
-	sha, err := g.normalize(ctx, q, branch, tip, have)
+	became, err := g.normalize(ctx, q, branch, tips, have)
 	if err != nil {
 		return Saved{}, err
 	}
@@ -181,7 +190,11 @@ func (g *GitRepo) Save(ctx context.Context, branch, bundle string) (Saved, error
 			others, snapshot = append(others, snapshot), ""
 		}
 	}
-	return g.take(ctx, q, branch, sha, snapshot, others, main)
+	now := func(sha string) string { return orElse(became[sha], sha) }
+	for i := range others {
+		others[i] = now(others[i])
+	}
+	return g.take(ctx, q, branch, now(tip), now(snapshot), others, main)
 }
 
 // quarantine makes a repository that can read the bare copy's objects and
@@ -209,45 +222,122 @@ func (g *GitRepo) quarantine(ctx context.Context) (opt, func(), error) {
 	return q, remove, nil
 }
 
+// parts splits what git writes at its zero bytes, and stops git when there are
+// too many or they are too long.
+type parts struct {
+	each  func(string)
+	count int // how many more there may be
+	bytes int // how many more bytes
+	rest  []byte
+	over  bool
+}
+
+func (p *parts) Write(b []byte) (int, error) {
+	n := len(b)
+	for {
+		i := bytes.IndexByte(b, 0)
+		if p.bytes -= len(b[:max(i, 0)]); i < 0 {
+			p.bytes -= len(b)
+		}
+		if p.count <= 0 || p.bytes < 0 {
+			p.over = true
+			return 0, errors.New("it is too much")
+		}
+		if i < 0 {
+			p.rest = append(p.rest, b...)
+			return n, nil
+		}
+		if p.count--; p.each != nil {
+			p.each(string(append(p.rest, b[:i]...)))
+		}
+		p.rest, b = p.rest[:0], b[i+1:]
+	}
+}
+
+// parts runs git and hands each part of what it writes to each. It reports
+// over when git wrote more parts than count, or more bytes than size.
+func (g *GitRepo) parts(ctx context.Context, o opt, count, size int, each func(string), args ...string) (left int, over bool, err error) {
+	p := &parts{each: each, count: count, bytes: size}
+	err = g.stream(ctx, o, p, args...)
+	if p.over && ctx.Err() == nil {
+		return 0, true, nil
+	}
+	return p.count, false, err
+}
+
 // inspect looks at every file the new commits add or change, and refuses
 // what must not get into a branch the runner pushes.
 func (g *GitRepo) inspect(ctx context.Context, q opt, tips, have []string, main string) error {
+	no := func(format string, args ...any) error {
+		return &RefusedError{What: "inspect", Err: fmt.Errorf(format, args...)}
+	}
 	list := q
 	list.stdin = strings.Join(tips, "\n") + "\n^" + strings.Join(have, "\n^") + "\n"
-	commits, err := g.git(ctx, list, "rev-list", "--stdin", fmt.Sprintf("--max-count=%d", maxCommits+1))
+	out, err := g.git(ctx, list, "rev-list", "--stdin", "--no-commit-header", "--format=%H %T", fmt.Sprintf("--max-count=%d", maxCommits+1))
 	if err != nil {
 		return err
 	}
-	if strings.Count(commits, "\n") > maxCommits {
-		return &RefusedError{What: "inspect", Err: fmt.Errorf("it holds more than %d commits", maxCommits)}
+	if strings.Count(out, "\n") > maxCommits {
+		return no("it holds more than %d commits", maxCommits)
 	}
-	if commits == "" {
+	if out == "" {
 		return nil
 	}
-	tree := q
-	tree.stdin = commits
-	raw, err := g.git(ctx, tree, "diff-tree", "--stdin", "--root", "-r", "-m", "-z", "--raw", "--no-abbrev", "--no-renames", "--no-commit-id")
-	if err != nil {
+	var commits strings.Builder
+	var trees []string
+	for l := range strings.Lines(out) {
+		sha, tree, _ := strings.Cut(strings.TrimSpace(l), " ")
+		commits.WriteString(sha + "\n")
+		trees = append(trees, tree)
+	}
+	all := q
+	all.stdin = commits.String()
+	if out, err = g.git(ctx, all, "cat-file", "--batch-check=%(objectsize) %(objectname)"); err != nil {
 		return err
 	}
+	for l := range strings.Lines(out) {
+		size, sha, _ := strings.Cut(strings.TrimSpace(l), " ")
+		if n, err := strconv.ParseInt(size, 10, 64); err != nil || n > maxCommit {
+			return no("the commit %s has %s bytes of text, and %d are allowed", short(sha), size, maxCommit)
+		}
+	}
+	// Git holds the difference of two commits in memory, so each is counted
+	// before they are compared.
+	left, over, err := g.parts(ctx, q, 1<<30, 1<<30, nil, "ls-tree", "-r", "-z", "--name-only", main)
+	if err != nil || over {
+		return errors.Join(err, errors.New("the files of the default branch cannot be counted"))
+	}
+	allowed := 1<<30 - left + maxFiles
+	slices.Sort(trees)
+	for _, tree := range slices.Compact(trees) {
+		if _, over, err := g.parts(ctx, q, allowed, allowed*400, nil, "ls-tree", "-r", "-z", "--name-only", tree); err != nil {
+			return err
+		} else if over {
+			return no("a commit has more than %d files", allowed)
+		}
+	}
+
 	seen := map[string]bool{}
 	var blobs, targets []string
 	links := map[string][]string{} // blob: where a link to its content stands
-	fields := strings.Split(raw, "\x00")
-	for i := 0; i+1 < len(fields); {
-		meta := strings.Fields(strings.TrimPrefix(fields[i], ":"))
-		if len(meta) != 5 || !strings.HasPrefix(fields[i], ":") {
-			i++ // a commit's name
-			continue
+	var meta []string              // of the file whose name comes next
+	var bad error
+	file := func(part string) {
+		if meta == nil {
+			if m := strings.Fields(strings.TrimPrefix(part, ":")); len(m) == 5 && strings.HasPrefix(part, ":") {
+				meta = m
+			} // else it is a commit's name
+			return
 		}
-		name, mode, blob := fields[i+1], meta[1], meta[3]
-		i += 2
-		if mode == "000000" || seen[mode+blob+name] {
-			continue
+		name, mode, blob := part, meta[1], meta[3]
+		meta = nil
+		if bad != nil || mode == "000000" || seen[mode+blob+name] {
+			return
 		}
 		seen[mode+blob+name] = true
 		if why := badPath(name); why != "" {
-			return &RefusedError{What: "inspect", Err: fmt.Errorf("the file %q %s", name, why)}
+			bad = no("the file %q %s", name, why)
+			return
 		}
 		switch mode {
 		case "120000":
@@ -257,11 +347,21 @@ func (g *GitRepo) inspect(ctx context.Context, q opt, tips, have []string, main 
 			links[blob] = append(links[blob], name)
 		case "160000":
 			if !g.onMain(ctx, q, main, name, blob) {
-				return &RefusedError{What: "inspect", Err: fmt.Errorf("%q adds or moves a submodule", name)}
+				bad = no("%q adds or moves a submodule", name)
 			}
 		default:
 			blobs = append(blobs, blob+" "+name)
 		}
+	}
+	_, over, err = g.parts(ctx, all, 3*maxFiles, maxNames, file,
+		"diff-tree", "--stdin", "--root", "-r", "-m", "-z", "--raw", "--no-abbrev", "--no-renames", "--no-commit-id")
+	switch {
+	case bad != nil:
+		return bad
+	case err != nil:
+		return err
+	case over:
+		return no("its commits change more than %d files", maxFiles)
 	}
 	if len(blobs) > 0 {
 		sizes := q
@@ -270,10 +370,15 @@ func (g *GitRepo) inspect(ctx context.Context, q opt, tips, have []string, main 
 		if err != nil {
 			return err
 		}
+		var sum int64
 		for l := range strings.Lines(out) {
 			size, name, _ := strings.Cut(strings.TrimSuffix(l, "\n"), " ")
-			if n, err := strconv.ParseInt(size, 10, 64); err == nil && n > g.cfg.MaxFile {
-				return &RefusedError{What: "inspect", Err: fmt.Errorf("the file %q has %d MiB, and %d are allowed", name, n>>20, g.cfg.MaxFile>>20)}
+			n, err := strconv.ParseInt(size, 10, 64)
+			if err == nil && n > g.cfg.MaxFile {
+				return no("the file %q has %d MiB, and %d are allowed", name, n>>20, g.cfg.MaxFile>>20)
+			}
+			if sum += n; sum > maxFilesFull*g.cfg.MaxFile {
+				return no("the files its commits change have more than %d MiB together", maxFilesFull*g.cfg.MaxFile>>20)
 			}
 		}
 	}
@@ -284,7 +389,7 @@ func (g *GitRepo) inspect(ctx context.Context, q opt, tips, have []string, main 
 		}
 		for _, name := range links[blob] {
 			if leaves(name, target) && !g.onMain(ctx, q, main, name, blob) {
-				return &RefusedError{What: "inspect", Err: fmt.Errorf("the link %q leads out of the repository, to %q", name, target)}
+				return no("the link %q leads out of the repository, to %q", name, target)
 			}
 		}
 	}
@@ -325,26 +430,28 @@ func leaves(name, target string) bool {
 	return at == ".." || strings.HasPrefix(at, "../") || badPath(at) != "" && at != "."
 }
 
-// normalize gives the new commits of a branch the author and the trailers the
-// repository uses for agents, and returns the new tip. The same commits always
-// become the same commits, so saving twice changes nothing.
-func (g *GitRepo) normalize(ctx context.Context, q opt, branch, tip string, have []string) (string, error) {
+// normalize gives every new commit of a bundle the author and the message the
+// repository uses for agents, and says what each became. The same commits
+// always become the same commits, so saving twice changes nothing.
+func (g *GitRepo) normalize(ctx context.Context, q opt, branch string, tips, have []string) (map[string]string, error) {
 	g.mu.Lock()
 	trailers := g.trailers[branch]
 	g.mu.Unlock()
-	out, err := g.git(ctx, q, append([]string{"rev-list", "--topo-order", "--reverse", tip, "--not"}, have...)...)
+	list := q
+	list.stdin = strings.Join(tips, "\n") + "\n^" + strings.Join(have, "\n^") + "\n"
+	out, err := g.git(ctx, list, "rev-list", "--stdin", "--topo-order", "--reverse")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	became := map[string]string{}
 	for _, sha := range strings.Fields(out) {
 		raw, err := g.git(ctx, q, "cat-file", "commit", sha)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		next, err := g.rewrite(ctx, q, raw, became, trailers)
+		next, err := g.rewrite(raw, became, trailers)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if next == raw {
 			continue
@@ -352,19 +459,16 @@ func (g *GitRepo) normalize(ctx context.Context, q opt, branch, tip string, have
 		w := q
 		w.stdin = next
 		if became[sha], err = g.line(ctx, w, "hash-object", "-t", "commit", "-w", "--stdin"); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
-	if to := became[tip]; to != "" {
-		return to, nil
-	}
-	return tip, nil
+	return became, nil
 }
 
-// rewrite returns a commit object with the agents' author, its new parents
-// and the trailers it lacks. It keeps the dates and drops a signature, which
-// would no longer hold.
-func (g *GitRepo) rewrite(ctx context.Context, q opt, raw string, became map[string]string, trailers []string) (string, error) {
+// rewrite returns a commit object with the agents' author, its new parents,
+// and a message that does nothing but end with the trailers. It keeps the
+// dates and drops a signature, which would no longer hold.
+func (g *GitRepo) rewrite(raw string, became map[string]string, trailers []string) (string, error) {
 	head, msg, _ := strings.Cut(raw, "\n\n")
 	who := g.cfg.AuthorName + " <" + g.cfg.AuthorEmail + ">"
 	var lines []string
@@ -377,10 +481,9 @@ func (g *GitRepo) rewrite(ctx context.Context, q opt, raw string, became map[str
 			continue
 		}
 		key, val, _ := strings.Cut(l, " ")
-		skipping = key == "gpgsig" || key == "gpgsig-sha256"
+		skipping = key != "tree" && key != "parent" && key != "author" && key != "committer"
 		switch key {
-		case "gpgsig", "gpgsig-sha256":
-			continue
+		case "tree":
 		case "parent":
 			if to := became[val]; to != "" {
 				l = "parent " + to
@@ -391,28 +494,12 @@ func (g *GitRepo) rewrite(ctx context.Context, q opt, raw string, became map[str
 				return "", fmt.Errorf("a commit has the %s line %q", key, val)
 			}
 			l = key + " " + who + val[i+1:]
+		default:
+			continue // a signature, an encoding, or something an agent made up
 		}
 		lines = append(lines, l)
 	}
-	missing := slices.DeleteFunc(slices.Clone(trailers), func(t string) bool {
-		return slices.Contains(strings.Split(msg, "\n"), t)
-	})
-	if len(missing) > 0 {
-		w := q
-		w.stdin = msg
-		if strings.TrimSpace(msg) == "" {
-			w.stdin = "Work in progress\n"
-		}
-		args := []string{"interpret-trailers", "--if-exists=addIfDifferent"}
-		for _, t := range missing {
-			args = append(args, "--trailer", t)
-		}
-		var err error
-		if msg, err = g.git(ctx, w, args...); err != nil {
-			return "", err
-		}
-	}
-	return strings.Join(lines, "\n") + "\n\n" + msg, nil
+	return strings.Join(lines, "\n") + "\n\n" + run.CommitText(msg, trailers), nil
 }
 
 // take copies the checked commits over and moves the task's refs to them.
@@ -537,13 +624,16 @@ func (g *GitRepo) Diff(ctx context.Context, branch string) (run.Diff, error) {
 func parseDiff(raw, patch string) (run.Diff, error) {
 	var d run.Diff
 	fields := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
-	var parts []int // how many patches each file has
+	var each []int // how many patches each file has
 	for i := 0; i < len(fields) && fields[i] != ""; {
 		meta := strings.Fields(fields[i])
 		if len(meta) != 5 || i+1 >= len(fields) {
 			return d, errors.New("git wrote a diff nobody here can read")
 		}
 		f := run.DiffFile{Status: meta[4][:1], Path: fields[i+1]}
+		if was, is := strings.TrimPrefix(meta[0], ":"), meta[1]; is != was && is != "100644" && is != "000000" {
+			f.Mode = is
+		}
 		n := 1
 		i += 2
 		switch f.Status {
@@ -560,7 +650,7 @@ func parseDiff(raw, patch string) (run.Diff, error) {
 			f.Status, n = "M", 2 // taken away as one kind of file, added as another
 		}
 		d.Files = append(d.Files, f)
-		parts = append(parts, n)
+		each = append(each, n)
 	}
 	file, left, inHunk := -1, 0, false
 	for l := range bytes.Lines([]byte(patch)) {
@@ -571,11 +661,13 @@ func parseDiff(raw, patch string) (run.Diff, error) {
 				if file++; file >= len(d.Files) {
 					return d, errors.New("git wrote a diff nobody here can read")
 				}
-				left = parts[file]
+				left = each[file]
 			}
 			inHunk = false
 		case strings.HasPrefix(text, "@@ "):
 			inHunk = true
+		case !inHunk && file >= 0 && strings.HasPrefix(text, "Binary files "):
+			d.Files[file].Binary = true
 		case !inHunk || file < 0:
 		case strings.HasPrefix(text, "+"):
 			d.Files[file].Added = append(d.Files[file].Added, text[1:])

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -161,6 +162,14 @@ type opt struct {
 // git runs one command under settings of its own: no user or system config,
 // no hooks, no credential helper, no programs a repository could name.
 func (g *GitRepo) git(ctx context.Context, o opt, args ...string) (string, error) {
+	var out bytes.Buffer
+	err := g.stream(ctx, o, &out, args...)
+	return out.String(), err
+}
+
+// stream is git for output that may not fit in memory. When out returns an
+// error, git is stopped.
+func (g *GitRepo) stream(ctx context.Context, o opt, out io.Writer, args ...string) error {
 	dir := o.dir
 	if dir == "" {
 		dir = g.cfg.Dir
@@ -169,6 +178,8 @@ func (g *GitRepo) git(ctx context.Context, o opt, args ...string) (string, error
 		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.attributesFile=/dev/null",
 		"-c", "core.excludesFile=/dev/null", "-c", "core.quotePath=false", "-c", "core.symlinks=true",
 		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.file.allow=always",
+		// A file too large to be taken over is read piece by piece until then.
+		"-c", fmt.Sprintf("core.bigFileThreshold=%d", g.cfg.MaxFile+1),
 		"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "commit.gpgSign=false", "-c", "submodule.recurse=false",
 	}, args...)...)
 	var env []string
@@ -191,8 +202,8 @@ func (g *GitRepo) git(ctx context.Context, o opt, args ...string) (string, error
 	} else if o.stdin != "" {
 		cmd.Stdin = strings.NewReader(o.stdin)
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = out, &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
@@ -201,12 +212,12 @@ func (g *GitRepo) git(ctx context.Context, o opt, args ...string) (string, error
 		if len(msg) > 2000 {
 			msg = "... " + msg[len(msg)-2000:]
 		}
-		return stdout.String(), &gitexec.Error{Args: args, Stderr: msg, Err: err}
+		return &gitexec.Error{Args: args, Stderr: msg, Err: err}
 	}
 	if g.ran != nil {
 		g.ran()
 	}
-	return stdout.String(), nil
+	return nil
 }
 
 // line is git with the output's surrounding space removed.
@@ -358,7 +369,11 @@ func (g *GitRepo) fetchMain(ctx context.Context) error {
 
 // check refuses a branch the runner must never write.
 func (g *GitRepo) check(ctx context.Context, branch string) error {
-	if _, err := g.git(ctx, opt{}, "check-ref-format", "refs/heads/"+branch); err != nil || strings.HasPrefix(branch, "-") {
+	_, err := g.git(ctx, opt{}, "check-ref-format", "refs/heads/"+branch)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil || strings.HasPrefix(branch, "-") {
 		return &RefusedError{What: fmt.Sprintf("use the branch %q", branch), Err: errors.New("it is no branch name")}
 	}
 	if branch == g.mainName() || strings.HasPrefix(branch, SavedPrefix) {
@@ -440,6 +455,51 @@ func (g *GitRepo) isAncestor(ctx context.Context, a, b string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// Begin readies branch for a new attempt at its task. See Beginner.
+//
+// What an earlier attempt left here counts only while GitHub still shows what
+// the runner pushed last. A person who deleted the branch wants a new start,
+// and one who pushed to it wants the next agent to go on from there.
+func (g *GitRepo) Begin(ctx context.Context, branch string) error {
+	if _, err := g.main(ctx, fetchEvery); err != nil {
+		return err
+	}
+	if err := g.check(ctx, branch); err != nil {
+		return err
+	}
+	head, err := g.resolve(ctx, workRef(branch))
+	if err != nil || head == "" {
+		return err
+	}
+	pushed, err := g.resolve(ctx, pushedRef(branch))
+	if err != nil {
+		return err
+	}
+	pushing, err := g.resolve(ctx, pushingRef(branch))
+	if err != nil {
+		return err
+	}
+	heads, err := g.remote(ctx, branch)
+	if err != nil {
+		return err
+	}
+	if there := heads[branch]; there == pushed || (there != "" && there == pushing) {
+		return nil
+	}
+	out, err := g.git(ctx, opt{}, "for-each-ref", "--format=%(refname) %(objectname)",
+		workRef(branch), snapshotRef(branch), pushedRef(branch), pushingRef(branch), otherRefs(branch))
+	if err != nil {
+		return err
+	}
+	tx := map[string]bool{}
+	for l := range strings.Lines(out) {
+		ref, sha, _ := strings.Cut(strings.TrimSpace(l), " ")
+		tx["update "+keptRefs(branch)+short(sha)+" "+sha] = true
+		tx["delete "+ref] = true
+	}
+	return g.refs(ctx, slices.Sorted(maps.Keys(tx))...)
 }
 
 // Prepare fills dir with a full clone on branch. See Repo.

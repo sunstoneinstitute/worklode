@@ -108,6 +108,14 @@ type Saved struct {
 	Other    int    // commits kept beside the branch, from OtherRefs or a rebase it was in
 }
 
+// Beginner is implemented by a Repo that may still hold work of an earlier
+// attempt at a task. The runner calls it before it prepares the first workspace
+// of a new one. The Repo then drops its copy when the branch on GitHub is gone,
+// or is not where the runner left it.
+type Beginner interface {
+	Begin(ctx context.Context, branch string) error
+}
+
 // Trailers is implemented by a Repo that ends every commit an agent made with
 // lines the agent need not know about. The runner sets them before it saves.
 type Trailers interface {

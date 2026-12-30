@@ -271,7 +271,14 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 		if err := os.Mkdir(fresh, 0o700); err != nil {
 			return true, fmt.Errorf("make the workspace: %w", err)
 		}
-		if err := r.cfg.Repo.Prepare(sctx, fresh, s.Branch); err != nil {
+		err := error(nil)
+		if b, ok := r.cfg.Repo.(Beginner); ok && l.First {
+			err = b.Begin(sctx, s.Branch)
+		}
+		if err == nil {
+			err = r.cfg.Repo.Prepare(sctx, fresh, s.Branch)
+		}
+		if err != nil {
 			// The commits come from GitHub. While it is away nobody can tell
 			// whether this workspace would have come about.
 			away := ctx.Err() == nil && r.githubAway(ctx, err)
