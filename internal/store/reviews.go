@@ -17,6 +17,37 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
+// ReviewStanding is what decides whether a review can open on a document:
+// OpenReview refuses one with no reviewers, or with a review still open.
+type ReviewStanding struct {
+	Reviewers int
+	Open      int64 // the open review's id, 0 when there is none
+}
+
+// ReviewStandings returns the standing of each of docs, by document id.
+func (s *Store) ReviewStandings(ctx context.Context, docs []int64) (map[int64]ReviewStanding, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT d.id,
+       (SELECT count(*) FROM doc_reviewers v WHERE v.doc_id = d.id),
+       coalesce((SELECT max(r.id) FROM reviews r WHERE r.doc_id = d.id AND r.state = 'open'), 0)
+  FROM docs d
+ WHERE d.id = ANY($1)`, docs)
+	if err != nil {
+		return nil, fmt.Errorf("review standings: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]ReviewStanding{}
+	for rows.Next() {
+		var doc int64
+		var standing ReviewStanding
+		if err := rows.Scan(&doc, &standing.Reviewers, &standing.Open); err != nil {
+			return nil, fmt.Errorf("scan review standing: %w", err)
+		}
+		out[doc] = standing
+	}
+	return out, rows.Err()
+}
+
 // OpenReview opens a review over a document (WL-REQ-1324). The roster is the
 // document's doc_reviewers; each reviewer gets an awaiting approvals lane at
 // the current version and one review task about the document (WL-REQ-1778).

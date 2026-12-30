@@ -506,7 +506,7 @@ func approvalRefusal(err error) (status int, msg string) {
 	case errors.Is(err, store.ErrApprovalResolved):
 		return http.StatusConflict, "this approval has already been decided"
 	case errors.Is(err, store.ErrNoRevision):
-		return http.StatusUnprocessableEntity, "nothing has been designated for review yet"
+		return http.StatusUnprocessableEntity, "no version has been chosen for review yet"
 	case errors.Is(err, store.ErrNoDecisionNote):
 		return http.StatusUnprocessableEntity, "say why in a note: the author needs it to know what to do next"
 	case errors.Is(err, store.ErrSelfApproval):
@@ -515,7 +515,7 @@ func approvalRefusal(err error) (status int, msg string) {
 		return http.StatusForbidden, "deciding this approval needs a role you do not hold"
 	case errors.Is(err, store.ErrNotPriorApprover):
 		return http.StatusForbidden,
-			"only someone who approved this entity can say whether that decision still holds"
+			"only someone who approved this before can say whether that decision still holds"
 	}
 	return 0, ""
 }

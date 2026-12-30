@@ -13361,6 +13361,7 @@ export interface components {
         };
         ProgressOffer: {
             act?: string;
+            link?: components["schemas"]["SentencePart"];
             reason?: string;
         };
         ProgressPR: {

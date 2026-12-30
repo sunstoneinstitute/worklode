@@ -19,13 +19,13 @@ describe("/approvals/$approvalId", () => {
     expect(within(decision).queryByRole("button")).toBeNull()
 
     const [first, second] = within(await section("Decision history")).getAllByRole("listitem")
-    expect(first).toHaveTextContent("1changes requested")
+    expect(first).toHaveTextContent("Version 1changes requested")
     expect(first).toHaveTextContent("Decided by Stig Bakken")
     expect(first).toHaveTextContent("Two icons mean the same thing.")
     expect(within(first).getByRole("link")).toHaveAttribute("href", "/approvals/8")
     expect(within(first).getByRole("link")).not.toHaveAttribute("aria-current")
     expect(within(second).getByRole("link")).toHaveAttribute("aria-current", "page")
-    expect(await section("Governed references")).toHaveTextContent("None recorded.")
+    expect(await section("What it builds on")).toHaveTextContent("No specs, plans or rules are recorded for it.")
   })
 
   it("says why changes were requested, and why the viewer cannot decide it again", async () => {
@@ -43,7 +43,7 @@ describe("/approvals/$approvalId", () => {
     expect(within(decision).queryByRole("button")).toBeNull()
     expect(screen.getByRole("link", { name: "Read the pull request on GitHub" })).toHaveAttribute("href", "https://github.com/acme/site/pull/7")
     expect(screen.getByRole("link", { name: "Compare with the version decided before" })).toHaveAttribute("href", expect.stringContaining("/compare/aaa111..."))
-    const [known, gone] = within(await section("Governed references")).getAllByRole("listitem")
+    const [known, gone] = within(await section("What it builds on")).getAllByRole("listitem")
     expect(known).toHaveTextContent("document Launch plan WL-SPEC-3 at version 3")
     expect(within(known).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
     expect(gone).toHaveTextContent("pull request acme/gone#1 at version abc")
