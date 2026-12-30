@@ -254,8 +254,14 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 		if n.Info != nil && !bytes.Equal(bytes.TrimSpace(n.Info.Segment.Value(src)), n.Language(src)) {
 			break
 		}
+		// Without its braces, `{.mermaid}` would be a diagram, and `{a}{b}` broken.
+		word := string(n.Language(src))
+		lang := codeLang(word)
+		if word == "{.mermaid}" || lang != word && strings.ContainsAny(lang, "{}") {
+			break
+		}
 		b := model.EditorBlock{Type: "codeBlock", Range: r}
-		if lang := codeLang(string(n.Language(src))); lang != "" {
+		if lang != "" {
 			b.Props = props(struct {
 				Language string `json:"language"`
 			}{lang})

@@ -31,8 +31,8 @@ func writeText(runs []model.InlineContent, lead string) string {
 // link's styles opened outside its brackets where the runs beside it share them.
 type spelling struct{ esc, around bool }
 
-// pick returns the first spelling that reads says reads back as runs. The
-// ones before {esc: true} are tried first, since that is the default.
+// pick returns the first spelling that reads back as runs, by reads, or with
+// escapes alone when none does.
 func pick(runs []model.InlineContent, reads func(spelling) bool) spelling {
 	around := slices.ContainsFunc(runs, func(r model.InlineContent) bool { return r.Type == "link" && len(shared(r)) > 0 })
 	switch {
@@ -117,7 +117,7 @@ func flatten(runs []model.InlineContent) []styledRune {
 }
 
 // mergeText joins adjacent text runs of the same styles, so escapeText sees
-// the characters on both sides of each one.
+// the characters on both sides of each one, and drops the empty ones.
 func mergeText(runs []model.InlineContent) []model.InlineContent {
 	var out []model.InlineContent
 	for i := 0; i < len(runs); {
@@ -130,7 +130,9 @@ func mergeText(runs []model.InlineContent) []model.InlineContent {
 		} else {
 			i++
 		}
-		out = append(out, r)
+		if r.Type != "text" || r.Text != "" {
+			out = append(out, r)
+		}
 	}
 	return out
 }

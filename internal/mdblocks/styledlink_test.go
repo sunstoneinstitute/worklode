@@ -60,6 +60,7 @@ func TestStyledRunAroundLink(t *testing.T) {
 			"x[**a**](u)**c** **[b](u) e** d"},
 		{"text to escape", []model.InlineContent{styled("*x* "), linked(styled("a", S)), styled(" c", S), styled(" d")}, `\*x\* **[a](u) c** d`},
 		{"second style inside", []model.InlineContent{linked(styled("a", S, "code")), styled(" c", S), styled(" d")}, "**[`a`](u) c** d"},
+		{"empty run after the link", []model.InlineContent{styled("c ", S), linked(styled("a", S)), styled("")}, "**c [a](u)**"},
 		{"part of the link", []model.InlineContent{linked(styled("a", S), styled(" b")), styled(" d")}, "[**a** b](u) d"},
 	} {
 		for style, delim := range map[string]string{"bold": "**", "italic": "*", "strike": "~~"} {
