@@ -71,7 +71,7 @@ async function worker() {
 /** A refusal without the words and numbers of one body */
 const reasonOf = (refused) => refused.replace(/"(?:[^"\\]|\\.)*"/g, "“…”").replace(/\d+/g, "N")
 
-const failure = (r) => ({ seed: r.seed, kinds: [...new Set(r.problems.map((p) => p.kind))], actions: r.actions, first: { ...r.problems[0], after: r.problems[0].after.slice(0, 400), before: r.problems[0].before.slice(0, 200) } })
+const failure = (r) => ({ seed: r.seed, kinds: [...new Set(r.problems.map((p) => p.kind))], actions: r.actions, said: r.said, first: { ...r.problems[0], after: r.problems[0].after.slice(0, 400), before: r.problems[0].before.slice(0, 200) } })
 const bad = (r) => r.problems.length > 0
 
 /** The fewest actions and blocks that still go wrong the same way */
@@ -204,7 +204,9 @@ async function report(lines, runs) {
   const once = lines.flatMap((l) => l.once)
   if (once.length) console.log(`${once.length} more went wrong once, and not when run again alone in a new page: ${once.slice(0, 20).map((f) => `${f.seed} ${f.kinds.join("/")}`).join(", ")}`)
   console.log(`actions: ${total((l) => l.actions).map(([k, n]) => `${k} ${n}`).join(", ")}`)
-  console.log(`could not be done: ${total((l) => l.missed).map(([k, n]) => `${k} ${n}`).join(", ") || "none"}`)
+  const why = {}
+  for (const [k, n] of total((l) => l.missed)) (why[k.split(": ")[1]] ??= []).push(`${k.split(": ")[0]} ${n}`)
+  for (const [reason, kinds] of Object.entries(why)) console.log(`not done, ${reason}: ${kinds.join(", ")}`)
   for (const [reason, n] of refused) console.log(`refused ${n}: ${reason} (seed ${lines.find((l) => l.refused[reason]).refused[reason].seeds[0][0]})`)
 
   // Shrink the shortest of each kind, and name a group after the actions it needs

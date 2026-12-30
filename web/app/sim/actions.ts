@@ -119,7 +119,8 @@ async function* clear(c: Context, pos: number): AsyncGenerator<Input[], [number,
     for (const x of [at[0], at[0] + 2]) if (c.view.dom.contains(document.elementFromPoint(x, at[1]))) return [x, at[1]] as [number, number]
     return null
   }
-  for (const input of [null, { move: pointAt(c, pos) }, { key: "Escape" }]) {
+  // The arrow drops a selection, whose toolbar can lie over the text
+  for (const input of [null, { move: pointAt(c, pos) }, { key: "ArrowRight" }, { key: "Escape" }]) {
     if (input) yield [input]
     const at = free()
     if (at) return at
@@ -157,16 +158,16 @@ const where = (c: Context) => {
   return `focus is in ${el === c.view.dom ? "the editor" : `${el?.tagName} ${el?.getAttribute("aria-label") ?? el?.className ?? ""}`}, ${empty ? "caret" : "selection"} in ${$from.parent.type.name} ${show($from.parent.textContent)} at ${$from.parentOffset}`
 }
 
-/** Runs input that adds `text`'s letters and nothing else, in place of what is selected */
-async function* adds(c: Context, text: string, input: Input[]): Step {
+/** `rules`: how many ruled lines are in it, which a table cell shows as `---`. Runs input that adds `text`'s letters and nothing else, in place of what is selected */
+async function* adds(c: Context, text: string, input: Input[], rules = 0): Step {
   // The editor turns these into what they stand for, where the person sees it
   if (/&#?\w+;|:\w+:|\{#/.test(text)) return yield input
   const want = lettersIn(c) - letters(selected(c)) + letters(text)
   yield input
-  const got = lettersIn(c)
-  if (got !== want) {
+  const isAll = () => [want, want + 3 * rules].includes(lettersIn(c))
+  if (!isAll()) {
     await new Promise((resolve) => setTimeout(resolve, 20))
-    if (lettersIn(c) !== want) throw new Swallowed(`${show(text)} went in, and the page holds ${lettersIn(c) - want} characters more than it should; ${where(c)}`)
+    if (!isAll()) throw new Swallowed(`${show(text)} went in, and the page holds ${lettersIn(c)} characters where ${want} were expected; ${where(c)}`)
   }
 }
 
@@ -462,8 +463,9 @@ export const ACTIONS: Record<string, (c: Context) => Step> = {
     c.say(`paste HTML ${JSON.stringify(source)}`)
     fillClipboard({ "text/html": source, "text/plain": textOf(source) })
     // A picture arrives with its description
-    const alts = [...new DOMParser().parseFromString(source, "text/html").images].map((img) => img.alt).join(" ")
-    yield* adds(c, `${textOf(source)} ${alts}`, [{ key: "v", mods: CTRL }])
+    const page = new DOMParser().parseFromString(source, "text/html")
+    const alts = [...page.images].map((img) => img.alt).join(" ")
+    yield* adds(c, `${textOf(source)} ${alts}`, [{ key: "v", mods: CTRL }], page.querySelectorAll("hr").length)
   },
   async *"paste text"(c) {
     yield* caret(c, spot(c))

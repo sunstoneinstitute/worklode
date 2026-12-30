@@ -36,6 +36,7 @@ export interface Result {
   said: string[][]
   problems: Problem[]
   refused?: string
+  /** Actions that could not be done, and why */
   missed: string[]
   markdown?: string
 }
@@ -187,7 +188,7 @@ async function* session(spec: Spec, settings: Settings): AsyncGenerator<Input[],
       result.said.push(said)
     } catch (e) {
       if (e instanceof Missed) {
-        result.missed.push(kind)
+        result.missed.push(`${kind}: ${e.message}`)
         if (!said.length) continue
         said.push(`(${e.message})`)
       } else if (e instanceof Swallowed) result.problems.push({ kind: "swallowed", before: said.at(-1) ?? "", after: e.message })
