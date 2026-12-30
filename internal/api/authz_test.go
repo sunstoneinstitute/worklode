@@ -155,10 +155,9 @@ func TestWebGuardAllowsLoggedInUser(t *testing.T) {
 		t.Fatalf("deliverable form with session = %d, want 200", rr.Code)
 	}
 
-	form := url.Values{"name": {"Signed in"}, "label": {"on"}}
-	rr := withSession(t, h, "POST", "/projects/proj/deliverables", session, form.Encode())
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("form submit with session = %d, want 303; body %s", rr.Code, rr.Body.String())
+	rr := webAppPost(t, h, "/api/v1/projects/proj/deliverables", `{"name":"Signed in","label":true}`, session)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("form submit with session = %d, want 201; body %s", rr.Code, rr.Body.String())
 	}
 	items, err := st.ListDeliverables(ctx, "proj")
 	if err != nil || len(items) != 1 {
@@ -235,17 +234,16 @@ func TestOpenDeploymentRequiresOptIn(t *testing.T) {
 	}
 }
 
-// TestOpenDeploymentRefusesWrites: the creation forms sit behind the same
-// guard, so a closed instance must not accept an unattributable write either.
+// TestOpenDeploymentRefusesWrites: the web app's writes sit behind the same
+// policy, so a closed instance must not accept an unattributable write either.
 func TestOpenDeploymentRefusesWrites(t *testing.T) {
 	t.Parallel()
 	st, h, _ := newTestServerWithConfig(t, api.Config{})
 	createProject(t, st, "proj")
 
-	form := url.Values{"name": {"Anonymous"}, "label": {"on"}}
-	rr := withSession(t, h, "POST", "/projects/proj/deliverables", "", form.Encode())
-	if rr.Code != http.StatusServiceUnavailable {
-		t.Fatalf("form submit with no provider and no opt-in = %d, want 503", rr.Code)
+	rr := webAppPost(t, h, "/api/v1/projects/proj/deliverables", `{"name":"Anonymous","label":true}`)
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("form submit with no provider and no opt-in = %d, want 401", rr.Code)
 	}
 	if items, _ := st.ListDeliverables(context.Background(), "proj"); len(items) != 0 {
 		t.Fatal("a deliverable was created by an anonymous caller on a closed instance")
@@ -263,10 +261,9 @@ func TestOpenDeploymentOptedIn(t *testing.T) {
 	if rr := doReq(t, h, "GET", "/projects/proj", "", nil); rr.Code != http.StatusOK {
 		t.Fatalf("cockpit on an opted-in open deployment = %d, want 200", rr.Code)
 	}
-	form := url.Values{"name": {"Anonymous"}, "label": {"on"}}
-	rr := withSession(t, h, "POST", "/projects/proj/deliverables", "", form.Encode())
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("form submit = %d, want 303; body %s", rr.Code, rr.Body.String())
+	rr := webAppPost(t, h, "/api/v1/projects/proj/deliverables", `{"name":"Anonymous","label":true}`)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("form submit = %d, want 201; body %s", rr.Code, rr.Body.String())
 	}
 	items, err := st.ListDeliverables(context.Background(), "proj")
 	if err != nil || len(items) != 1 {

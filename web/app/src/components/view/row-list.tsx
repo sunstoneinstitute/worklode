@@ -24,7 +24,7 @@ export function Row({ id, marked, side, children }: { id?: string; marked?: bool
       )}
     >
       <div className="flex min-w-0 flex-col gap-1">{children}</div>
-      {side ? <div className="flex min-w-0 flex-col items-start gap-1.5 sm:max-w-1/2 sm:shrink-0 sm:items-end sm:text-right">{side}</div> : null}
+      {side ? <div className="flex min-w-0 flex-col items-start gap-1.5 sm:max-w-1/2 sm:shrink-0 sm:items-end sm:text-right sm:[&>span]:justify-end">{side}</div> : null}
     </li>
   )
 }

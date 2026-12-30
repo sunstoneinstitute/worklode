@@ -25,12 +25,15 @@ import { Home } from "@/pages/Home"
 import { IdeaIntake } from "@/pages/IdeaIntake"
 import { Ideas } from "@/pages/Ideas"
 import { Inbox } from "@/pages/Inbox"
+import { NewDeliverable } from "@/pages/NewDeliverable"
 import { NewIdea } from "@/pages/NewIdea"
 import { NotFound } from "@/pages/NotFound"
 import { ProjectActivity } from "@/pages/ProjectActivity"
 import { ProjectCrew } from "@/pages/ProjectCrew"
 import { ProjectDeleted } from "@/pages/ProjectDeleted"
+import { ProjectDeliverables } from "@/pages/ProjectDeliverables"
 import { ProjectDocuments } from "@/pages/ProjectDocuments"
+import { ProjectMilestones } from "@/pages/ProjectMilestones"
 import { ProjectOverview } from "@/pages/ProjectOverview"
 import { ProjectProgress } from "@/pages/ProjectProgress"
 import { ProjectReviews } from "@/pages/ProjectReviews"
@@ -187,6 +190,24 @@ const projectActivityRoute = createRoute({
   validateSearch: coerceSearch,
 })
 
+const projectDeliverablesRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "deliverables",
+  component: ProjectDeliverables,
+})
+
+const newDeliverableRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "deliverables/new",
+  component: NewDeliverable,
+})
+
+const projectMilestonesRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "milestones",
+  component: ProjectMilestones,
+})
+
 const projectDocumentsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "documents",
@@ -286,6 +307,9 @@ export const routeTree = rootRoute.addChildren([
     projectActivityRoute,
     projectCrewRoute,
     projectDeletedRoute,
+    projectDeliverablesRoute,
+    newDeliverableRoute,
+    projectMilestonesRoute,
     projectDocumentsRoute,
     projectProgressRoute,
     projectTasksRoute,

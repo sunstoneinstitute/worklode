@@ -123,13 +123,20 @@ var (
 
 // FieldError is an ErrInvalidInput that names the one request field at
 // fault by its wire name, so a handler can answer 422 with
-// model.ErrorResponse.Fields (WL-REQ-1811).
+// model.ErrorResponse.Fields (WL-REQ-1811). Err, when set, is the sentinel it
+// is instead: ErrNotFound for a field naming a row that does not exist.
 type FieldError struct {
 	Field, Msg string
+	Err        error
 }
 
 func (e *FieldError) Error() string { return e.Field + ": " + e.Msg }
-func (e *FieldError) Unwrap() error { return ErrInvalidInput }
+func (e *FieldError) Unwrap() error {
+	if e.Err != nil {
+		return e.Err
+	}
+	return ErrInvalidInput
+}
 
 // pgViolation reports whether err is a Postgres error with the given
 // SQLSTATE, optionally narrowed to one named constraint (an empty constraint

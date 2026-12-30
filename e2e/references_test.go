@@ -5,8 +5,7 @@
 // with no number draws one from its project's counter, an explicit number
 // pushes that counter past itself, and a typed reference may cross a project
 // boundary — created over the JSON API, read back from the far (deliverable)
-// end, and rendered in the milestone's References section on the owning
-// project's Milestones page.
+// end, and listed with the milestone, where the Milestones page reads it.
 package e2e
 
 import (
@@ -15,7 +14,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
@@ -139,17 +137,21 @@ func TestAllocatedNumbersAndCrossProjectReferences(t *testing.T) {
 		t.Fatalf("reference from the deliverable end = %+v, want %s depends_on %s", got, mile.ID, del.ID)
 	}
 
-	// --- Part 3: the milestone's References section on A's page -------------
-	// Part 1 of 029 landed no milestone detail page; the row renders in the
-	// per-milestone section of the project's Milestones page.
+	// --- Part 3: the milestone lists it, for A's Milestones page -------------
 
-	code, page := getPage(t, srv.URL+"/projects/a/milestones")
+	code, body = getAuthed(t, srv.URL+"/api/v1/projects/a/milestones?children=true", bootstrapToken)
 	if code != http.StatusOK {
-		t.Fatalf("GET /projects/a/milestones: status = %d, want 200", code)
+		t.Fatalf("GET a's milestones: status = %d, want 200 (body %s)", code, body)
 	}
-	for _, want := range []string{"References", del.ID, del.Name} {
-		if !strings.Contains(page, want) {
-			t.Fatalf("milestones page missing %q:\n%s", want, page)
-		}
+	var milestones model.MilestoneListResponse
+	if err := json.Unmarshal([]byte(body), &milestones); err != nil {
+		t.Fatalf("decode milestones: %v (body %s)", err, body)
+	}
+	if len(milestones.Milestones) != 1 || milestones.Milestones[0].Children == nil {
+		t.Fatalf("a's milestones = %s, want one with its children", body)
+	}
+	refs := milestones.Milestones[0].Children.References
+	if len(refs) != 1 || refs[0].ID != del.ID || refs[0].Name != del.Name || refs[0].Project != "b" {
+		t.Fatalf("milestone references = %+v, want %s of project b", refs, del.ID)
 	}
 }

@@ -131,6 +131,7 @@ route fails the type check. The pages are `/projects`, `/tasks`,
 `/reviews` (WL-REQ-1765), `/approvals/$approvalId` (WL-REQ-1766),
 `/projects/$projectId` (the Overview), `/projects/$projectId/crew`, `/projects/$projectId/documents`,
 `/projects/$projectId/activity` (`GET /api/v1/projects/{id}/activity`, whose sentences the server writes),
+`/projects/$projectId/deleted`, `/projects/$projectId/deliverables`, `/projects/$projectId/deliverables/new`, `/projects/$projectId/milestones`,
 `/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents), `/deliveries` (every project's deliverables, `GET /api/v1/deliverables`; no bar destination, `/projects` links it) and `/drift` (WL-REQ-1362); anything else
 `/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775),
 `/projects/$projectId/rule/$n` and `/$ver` (WL-REQ-1756),
