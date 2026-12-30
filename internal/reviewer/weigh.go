@@ -12,8 +12,9 @@ import (
 // worth stopping a merge for, and the reader cannot tell which: its own
 // severity and confidence hardly separate the faults this repository later
 // repaired from the ones it left alone. So a second agent, which did not find
-// them, weighs each one against the code. On the tuning cases that halved the
-// false alarms at the same number of bugs caught.
+// them, weighs each one against the code, and the weights add up to one risk
+// for the change. On past changes that stopped about as many bugs as the
+// worker's own review with a third of the false alarms.
 
 //go:embed weigh.md
 var weighPrompt string
@@ -24,27 +25,27 @@ var weighSchema string
 const (
 	weighModel  = "opus"
 	weighEffort = "medium"
-	// stopAt is the weight from which one finding stops the change.
-	stopAt = 0.5
-	// fixAt is the weight from which a finding must be settled once the change
-	// is stopped anyway: the author has to push again, so the smaller faults
-	// cost little to repair in the same round.
+	// stopAt is the risk from which the change is stopped: the chance that the
+	// project would later repair at least one of the findings.
+	stopAt = 0.85
+	// fixAt is the weight from which a finding must be settled in a stopped
+	// change. A change with no such finding is not stopped.
 	fixAt = 0.25
 	// maxWeighDiff caps the diff of the files the findings name.
 	maxWeighDiff = 60_000
 )
 
-// weigh sets the Weight, Why and Stops of every finding in fs and returns what
-// it cost. A finding the agent leaves out is an error: silence must not
-// approve a change.
-func weigh(ctx context.Context, c Change, fs []Finding, o Options) (float64, error) {
+// weigh sets the Weight, Why and Stops of every finding in fs and returns the
+// risk of the change and what the agent cost. A finding the agent leaves out is
+// an error: silence must not approve a change.
+func weigh(ctx context.Context, c Change, fs []Finding, o Options) (risk, cost float64, err error) {
 	if len(fs) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 	o.Model, o.Effort = weighModel, weighEffort
 	ans, err := runAgent(ctx, o, c.Tree, weighPrompt, weighInput(c, fs), weighSchema)
 	if err != nil {
-		return ans.cost, fmt.Errorf("weigh the findings: %w", err)
+		return 0, ans.cost, fmt.Errorf("weigh the findings: %w", err)
 	}
 	var out struct {
 		Weights []struct {
@@ -54,7 +55,7 @@ func weigh(ctx context.Context, c Change, fs []Finding, o Options) (float64, err
 		} `json:"weights"`
 	}
 	if err := json.Unmarshal(ans.output, &out); err != nil {
-		return ans.cost, fmt.Errorf("decode the weights: %w", err)
+		return 0, ans.cost, fmt.Errorf("decode the weights: %w", err)
 	}
 	weighed := make([]bool, len(fs))
 	for _, w := range out.Weights {
@@ -63,17 +64,17 @@ func weigh(ctx context.Context, c Change, fs []Finding, o Options) (float64, err
 		}
 		fs[w.Finding].Weight, fs[w.Finding].Why, weighed[w.Finding] = w.Fix, w.Why, true
 	}
-	stop := false
+	fine := 1.0 // the chance that no finding is ever repaired
 	for i, f := range fs {
 		if !weighed[i] {
-			return ans.cost, fmt.Errorf("weigh the findings: no weight for %q", f.Title)
+			return 0, ans.cost, fmt.Errorf("weigh the findings: no weight for %q", f.Title)
 		}
-		stop = stop || f.Weight >= stopAt
+		fine *= 1 - min(1, max(0, f.Weight))
 	}
 	for i := range fs {
-		fs[i].Stops = stop && fs[i].Weight >= fixAt
+		fs[i].Stops = 1-fine >= stopAt && fs[i].Weight >= fixAt
 	}
-	return ans.cost, nil
+	return 1 - fine, ans.cost, nil
 }
 
 // weighInput is the change as the weigher reads it: the findings, and the diff

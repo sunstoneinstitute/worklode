@@ -52,9 +52,10 @@ func read(t *testing.T, parts ...string) string {
 	return string(b)
 }
 
-// TestReviewVerdict: the weigher decides, not the reader's own severity. One
-// heavy finding stops the change and takes the middling ones with it; an
-// earlier finding the reader does not clear stops it too.
+// TestReviewVerdict: the weigher decides, not the reader's own severity. The
+// findings stop the change by their combined weight, the smallest ones are left
+// out of what must be settled, and an earlier finding the reader does not clear
+// stops it too.
 func TestReviewVerdict(t *testing.T) {
 	t.Parallel()
 	found := func(titles ...string) string {
@@ -80,7 +81,9 @@ func TestReviewVerdict(t *testing.T) {
 	}{
 		{"clean", found(), nil, nil, "approved", nil, nil, 0.25},
 		{"all light", found("a", "b"), []float64{0.4, 0.49}, nil, "approved", nil, nil, 0.5},
-		{"one heavy", found("a", "b", "c"), []float64{0.1, 0.3, 0.5}, nil, "changes_requested", []string{"c", "b"}, nil, 0.5},
+		{"one heavy", found("a", "b", "c"), []float64{0.1, 0.3, 0.8}, nil, "changes_requested", []string{"c", "b"}, nil, 0.5},
+		{"several middling", found("a", "b", "c"), []float64{0.5, 0.5, 0.5}, nil, "changes_requested", []string{"a", "b", "c"}, nil, 0.5},
+		{"many small", found("a", "b", "c", "d", "e", "f", "g", "h", "i", "j"), slices.Repeat([]float64{0.2}, 10), nil, "approved", nil, nil, 0.5},
 		{"earlier gone", found(), nil, old, "approved", nil, []int64{7}, 0.25},
 		{"earlier still open", found(), nil, append(old, Earlier{ID: 8}), "changes_requested", nil, []int64{7}, 0.25},
 	} {
