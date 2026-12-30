@@ -289,7 +289,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// lasts as long as the page stays open.
 	s.progressStreamsActive = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "worklode_progress_streams_active",
-		Help: "Open Progress page follows (GET /projects/{id}/progress/events, WL-REQ-1339).",
+		Help: "Open Progress page follows (GET /api/v1/projects/{id}/progress/events, WL-REQ-1339).",
 	})
 	s.progressStreamFramesSent = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "worklode_progress_stream_frames_sent_total",

@@ -1,9 +1,9 @@
-// progress.go serves the project Progress page (WL-REQ-1336): one bulk
+// progress.go serves the project Progress page's data (WL-REQ-1334): one bulk
 // read of the project's corpus and task set (store.ProjectProgress), derived
-// into model.ProjectProgress by internal/progress, rendered by ui.Progress.
-// Nothing is stored and nothing is cached — every state on the page is
-// recomputed per request, so it can never disagree with the run board or
-// `lode doc todo` (WL-REQ-1334).
+// into model.ProjectProgress by internal/progress, plus the acts the reader
+// may take on it. Nothing is stored and nothing is cached: every state is
+// recomputed per request, so it can never disagree with `lode doc todo`. The
+// page itself is the SPA's (web/app/src/pages/ProjectProgress.tsx).
 package api
 
 import (
@@ -21,89 +21,102 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/progress"
 	"github.com/sunstoneinstitute/worklode/internal/store"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 	"github.com/sunstoneinstitute/worklode/internal/watcher"
 )
 
-// progressPage handles GET /projects/{id}/progress: the
-// project header first (so an unknown project 404s like every other project
-// route), then the one progress read.
-//
-// A project with no spec has no Progress page at all (WL-REQ-1334, amending WL-REQ-332):
-// the sidebar shows no entry and the route answers 404. The specs in the
-// reader's own input decide that, so the page and the sidebar cannot disagree
-// about whether the project has any.
-func (s *server) progressPage(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	project, err := s.projectHeader(ctx, r.PathValue("id"))
+// readProgress is the one read behind every progress answer: the derived
+// model for sub, narrowed to specs when it names any, with each document's
+// URL and the acts sub may take. The event cursor is read first, so a stream
+// followed from it repeats an event this answer already shows rather than
+// missing one.
+func (s *server) readProgress(ctx context.Context, projectID string, sub Subject, specs []int64) (model.ProjectProgress, error) {
+	cursor, err := s.st.EventLogHorizonID(ctx)
 	if err != nil {
-		s.webStoreErr(w, err)
-		return
+		return model.ProjectProgress{}, err
 	}
-
-	in, err := s.st.ProjectProgress(ctx, project.ID, actorIDFrom(r), nil)
+	in, err := s.st.ProjectProgress(ctx, projectID, sub.ActorID, specs)
 	if err != nil {
-		s.webStoreErr(w, err)
-		return
+		return model.ProjectProgress{}, err
 	}
-	if len(in.Specs) == 0 {
-		webErr(w, http.StatusNotFound, "not found")
-		return
-	}
-
 	p := progress.Derive(in)
-	s.renderWeb(w, r, http.StatusOK, "progress page", ui.Progress(ui.ProgressView{
-		Page:          ui.PageProps{Title: "worklode: " + project.Name + ": Progress"},
-		CanonicalURL:  "/projects/" + project.ID + "/progress",
-		Project:       project,
-		Viewer:        actorIDFrom(r),
-		P:             p,
-		Legend:        ui.ProgressLegend(p),
-		ReviewEnabled: s.hasReviewSurface(),
-		MergeEnabled:  s.appAuth != nil,
-	}))
+	p.EventCursor = cursor
+	for _, g := range p.Groups {
+		for i := range g.Specs {
+			spec := &g.Specs[i]
+			spec.URL = progressDocURL(projectID, "spec", spec.Doc, spec.Ref)
+			for j := range spec.Plans {
+				spec.Plans[j].URL = progressDocURL(projectID, "plan", spec.Plans[j].Doc, spec.Plans[j].Ref)
+			}
+		}
+	}
+	// The acts belong to a browser session (WL-REQ-1771), so a token's
+	// answer names none.
+	if sub.Via != authToken {
+		s.offerProgressActs(&p, sub)
+	}
+	return p, nil
 }
 
-// progressRowFragment handles GET /projects/{id}/progress/spec/{doc}: one
-// spec's row and detail block (WL-REQ-1787), from a ProjectProgress read narrowed
-// to that spec so a fragment does not read the whole project. The group and
-// next act still derive from that spec's own covering plans, exactly as the
-// full page computes them — only the read is smaller. 404 for a doc that is
-// not a live spec of this project.
-func (s *server) progressRowFragment(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	project, err := s.projectHeader(ctx, r.PathValue("id"))
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	docID, err := strconv.ParseInt(r.PathValue("doc"), 10, 64)
-	if err != nil || docID <= 0 {
-		webErr(w, http.StatusBadRequest, "doc id must be a positive integer")
-		return
-	}
+// progressDocURL is a document's page, from the ref the derivation carries.
+func progressDocURL(project, kind string, doc int64, ref string) string {
+	_, n, _ := model.SplitTaskID(ref) // <KEY>-<KIND>-<n> ends the way a task id does
+	return model.DocCanonicalURL(model.Doc{ID: doc, Project: project, Kind: kind, Number: n})
+}
 
-	in, err := s.st.ProjectProgress(ctx, project.ID, actorIDFrom(r), []int64{docID})
+// getProjectProgress handles GET /api/v1/projects/{id}/progress. The project
+// is read first so an unknown id 404s rather than answering with an empty
+// corpus. A project with no spec is not a 404 here: the page has nothing to
+// draw then and says so, but "this project has no specs" is a real answer to
+// an API question.
+func (s *server) getProjectProgress(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	projectID := r.PathValue("id")
+	if _, err := s.st.GetProject(ctx, projectID); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	p, err := s.readProgress(ctx, projectID, subjectFrom(r), nil)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+// getProgressSpec handles GET /api/v1/projects/{id}/progress/spec/{doc}: one
+// spec's row (WL-REQ-1787), from a read narrowed to that spec so a live
+// refresh does not read the whole project. The group and next act still
+// derive from that spec's own covering plans, exactly as the full answer
+// computes them. 404 for a doc that is not a live spec of this project.
+func (s *server) getProgressSpec(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	projectID := r.PathValue("id")
+	docID, ok := pathInt64(w, r, "doc")
+	if !ok {
+		return
+	}
+	if _, err := s.st.GetProject(ctx, projectID); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	p, err := s.readProgress(ctx, projectID, subjectFrom(r), []int64{docID})
 	if err != nil {
 		s.observeProgressFragmentRender("spec", "error")
-		s.webStoreErr(w, err)
+		s.mapStoreErr(w, err)
 		return
 	}
-	spec, ok := progressDerivedSpec(progress.Derive(in), docID)
+	spec, ok := progressDerivedSpec(p, docID)
 	if !ok {
 		s.observeProgressFragmentRender("spec", "not_found")
-		webErr(w, http.StatusNotFound, "not found")
+		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
 	s.observeProgressFragmentRender("spec", "ok")
-	s.renderWeb(w, r, http.StatusOK, "progress row fragment",
-		ui.ProgressRowFragment(spec, actorIDFrom(r), s.hasReviewSurface(), s.appAuth != nil))
+	writeJSON(w, http.StatusOK, spec)
 }
 
 // progressDerivedSpec finds one spec in a derived model.ProjectProgress by
-// its document id, or false when it holds none — the shape a
-// ProjectProgress(ctx, projectID, []int64{doc}) read always resolves to at
-// most one match for.
+// its document id, or false when it holds none.
 func progressDerivedSpec(p model.ProjectProgress, doc int64) (model.ProgressSpec, bool) {
 	for _, g := range p.Groups {
 		for _, spec := range g.Specs {
@@ -115,39 +128,108 @@ func progressDerivedSpec(p model.ProjectProgress, doc int64) (model.ProgressSpec
 	return model.ProgressSpec{}, false
 }
 
-// progressSummaryFragment handles GET /projects/{id}/progress/summary: the
-// rally band, the four group counts, the section bar and legend, and the
-// footer's content (WL-REQ-1787) — everything the page draws outside the spec
-// groups themselves. These facts are project-wide, not one spec's, so the
-// read is the same unfiltered ProjectProgress the full page runs; a project
-// with no spec 404s the same way the page does.
-func (s *server) progressSummaryFragment(w http.ResponseWriter, r *http.Request) {
+// getProgressSummary handles GET /api/v1/projects/{id}/progress/summary: the
+// rally band, the four group counts, the section bar and the draft rally
+// (WL-REQ-1787), everything the page draws outside the spec rows. These
+// facts are project-wide, so the read is the unfiltered one.
+func (s *server) getProgressSummary(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	project, err := s.projectHeader(ctx, r.PathValue("id"))
-	if err != nil {
-		s.webStoreErr(w, err)
+	projectID := r.PathValue("id")
+	if _, err := s.st.GetProject(ctx, projectID); err != nil {
+		s.mapStoreErr(w, err)
 		return
 	}
-
-	in, err := s.st.ProjectProgress(ctx, project.ID, actorIDFrom(r), nil)
+	p, err := s.readProgress(ctx, projectID, subjectFrom(r), nil)
 	if err != nil {
 		s.observeProgressFragmentRender("summary", "error")
-		s.webStoreErr(w, err)
+		s.mapStoreErr(w, err)
 		return
 	}
-	if len(in.Specs) == 0 {
-		s.observeProgressFragmentRender("summary", "not_found")
-		webErr(w, http.StatusNotFound, "not found")
-		return
-	}
-
-	p := progress.Derive(in)
 	s.observeProgressFragmentRender("summary", "ok")
-	s.renderWeb(w, r, http.StatusOK, "progress summary fragment", ui.ProgressSummaryFragment(ui.ProgressView{
-		Viewer: actorIDFrom(r),
-		P:      p,
-		Legend: ui.ProgressLegend(p),
-	}))
+	writeJSON(w, http.StatusOK, model.ProgressSummary{Rally: p.Rally, Draft: p.Draft, Counts: p.Counts, Bar: p.Bar})
+}
+
+// --- the acts a reader may take (WL-REQ-1783) ------------------------------
+
+// offerProgressActs puts on p every act the page offers sub, each with the
+// reason sub may not take it. The write routes hold the same gates; this only
+// lets the page say no before a click does.
+func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject) {
+	viewer := ""
+	if sub.Via == authSession {
+		viewer = sub.ActorID
+	}
+	// signedIn is an act any signed-in reader may take.
+	signedIn := func(act, to string) model.ProgressOffer {
+		o := model.ProgressOffer{Act: act}
+		if viewer == "" {
+			o.Reason = "sign in to " + to
+		}
+		return o
+	}
+	for _, g := range p.Groups {
+		for i := range g.Specs {
+			spec := &g.Specs[i]
+			spec.Acts = nil
+			// A draft spec is accepted from its row the way a draft plan is
+			// from its line; an accepted one has nothing to accept.
+			if spec.Status == "draft" {
+				spec.Acts = append(spec.Acts, offerAccept(spec.Ref, spec.Owner, viewer))
+			}
+			// An open planning task is drawn as a link instead: minting a
+			// second is not an act the page offers.
+			if spec.PlanningTask == "" && progressHasUnplanned(*spec) {
+				spec.Acts = append(spec.Acts, signedIn("plan", "mint a planning task"))
+			}
+			// A spec with nothing outstanding is a no-op the route answers
+			// with added 0, not an act to leave out.
+			spec.Acts = append(spec.Acts, signedIn("rally", "assemble a rally"), signedIn("review", "request a review"))
+			for j := range spec.Plans {
+				plan := &spec.Plans[j]
+				plan.Acts = nil
+				if plan.State == "draft" {
+					plan.Acts = append(plan.Acts, offerAccept(plan.Ref, plan.Owner, viewer))
+				}
+				plan.Acts = append(plan.Acts, signedIn("review", "request a review"))
+				for k := range plan.Tasks {
+					if m := plan.Tasks[k].Merge; m != nil {
+						switch {
+						case s.appAuth == nil:
+							m.Reason = "no GitHub App is configured"
+						case m.Reason == "" && viewer == "":
+							m.Reason = "sign in to merge"
+						}
+					}
+				}
+			}
+		}
+	}
+	if p.Draft != nil {
+		p.Draft.Acts = []model.ProgressOffer{
+			signedIn("confirm", "publish a rally"), signedIn("discard", "discard a rally"),
+		}
+	}
+}
+
+// offerAccept is Accept on one draft document. Only its owner may take it,
+// because that is the only actor store.AcceptDoc admits (WL-REQ-170).
+func offerAccept(ref, owner, viewer string) model.ProgressOffer {
+	o := model.ProgressOffer{Act: "accept"}
+	switch {
+	case viewer == "":
+		o.Reason = "sign in to accept"
+	case owner == "":
+		o.Reason = ref + " has no owner to accept it"
+	case owner != viewer:
+		o.Reason = ref + " is owned by " + owner
+	}
+	return o
+}
+
+// progressHasUnplanned reports a section no plan covers (WL-REQ-1335): what
+// Plan is offered on, and what its route checks before it mints.
+func progressHasUnplanned(spec model.ProgressSpec) bool {
+	return slices.ContainsFunc(spec.Sections, func(sec model.ProgressSection) bool { return sec.State == "unplanned" })
 }
 
 // hasSpecs is the sidebar's Progress-entry bit. It is read here rather than
@@ -162,27 +244,6 @@ func (s *server) hasSpecs(ctx context.Context, projectID string) bool {
 		return false
 	}
 	return has
-}
-
-// getProjectProgress handles GET /api/v1/projects/{id}/progress: the same
-// derived model.ProjectProgress the page renders, as JSON, so an agent reads
-// what a person sees (WL-REQ-1341). The project is read first so an unknown id
-// 404s rather than answering with an empty corpus. A project with no spec is
-// not a 404 here — the page hides itself because there is nothing to draw,
-// but "this project has no specs" is a real answer to an API question.
-func (s *server) getProjectProgress(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	projectID := r.PathValue("id")
-	if _, err := s.st.GetProject(ctx, projectID); err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-	in, err := s.st.ProjectProgress(ctx, projectID, actorIDFrom(r), nil)
-	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, progress.Derive(in))
 }
 
 // getSpecProgress handles GET /api/v1/docs/{id}/progress: one spec's progress
@@ -229,7 +290,29 @@ func mayReadTask(sub Subject, task string) bool {
 
 // --- writes (WL-REQ-1337) -------------------------------------------------
 
-// progressAccept handles POST /projects/{id}/progress/accept (WL-REQ-1783). It
+// beginProgressWrite opens every write of this page. apiGuard has already
+// refused a request that is not same-origin, lacks the page header, is not
+// JSON, or comes without a browser session (WL-REQ-1338 rules 2 to 4,
+// WL-REQ-1771). What is left is the body, at most 64 KiB and never naming an
+// actor, and the project. It answers a refusal itself and returns ok false.
+// route is the metric label, not a path.
+func (s *server) beginProgressWrite(w http.ResponseWriter, r *http.Request, route string, dst any) (Subject, string, bool) {
+	s.setWebHeaders(w) // frame-ancestors 'none' on a write's reply too
+	if msg := readActBody(w, r, dst); msg != "" {
+		s.observeProgressWrite(route, "refused")
+		writeErr(w, http.StatusUnprocessableEntity, msg)
+		return Subject{}, "", false
+	}
+	projectID := r.PathValue("id")
+	if _, err := s.st.GetProject(r.Context(), projectID); err != nil {
+		s.observeProgressWrite(route, "refused")
+		s.mapStoreErr(w, err)
+		return Subject{}, "", false
+	}
+	return subjectFrom(r), projectID, true
+}
+
+// progressAccept handles POST /api/v1/projects/{id}/progress/accept (WL-REQ-1783). It
 // performs exactly what POST /api/v1/docs/{id}/accept performs — the same
 // typed event, the same store.AcceptDoc — so the owner gate (WL-REQ-170) and, for
 // a plan, minting its tasks in the same transaction (WL-REQ-174) are the
@@ -244,7 +327,7 @@ func mayReadTask(sub Subject, task string) bool {
 // just read off the page.
 func (s *server) progressAccept(w http.ResponseWriter, r *http.Request) {
 	var body model.ProgressAcceptInput
-	sub, project, ok := s.beginJSONPost(w, r, "accept", &body)
+	sub, projectID, ok := s.beginProgressWrite(w, r, "accept", &body)
 	if !ok {
 		return
 	}
@@ -256,7 +339,7 @@ func (s *server) progressAccept(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	if doc.Project != project.ID {
+	if doc.Project != projectID {
 		s.observeProgressWrite("accept", "refused")
 		writeErr(w, http.StatusNotFound, "not found")
 		return
@@ -306,7 +389,7 @@ func progressWriteOutcome(err error) string {
 	return "error"
 }
 
-// progressPlan handles POST /projects/{id}/progress/plan (WL-REQ-1783): mint the
+// progressPlan handles POST /api/v1/projects/{id}/progress/plan (WL-REQ-1783): mint the
 // planning task for a spec, the same task WL-RULE-179 mints when the spec is
 // accepted. Title and guard come from internal/watcher, so a task minted
 // here and one minted on acceptance are the same thing.
@@ -318,7 +401,7 @@ func progressWriteOutcome(err error) string {
 // none with a 409.
 func (s *server) progressPlan(w http.ResponseWriter, r *http.Request) {
 	var body model.ProgressPlanInput
-	sub, project, ok := s.beginJSONPost(w, r, "plan", &body)
+	sub, projectID, ok := s.beginProgressWrite(w, r, "plan", &body)
 	if !ok {
 		return
 	}
@@ -333,7 +416,7 @@ func (s *server) progressPlan(w http.ResponseWriter, r *http.Request) {
 	// A document of another project, or one that is not a spec, is not found
 	// on this route: the planning task is about a spec of this project and
 	// nothing else.
-	if doc.Project != project.ID || doc.Kind != "spec" {
+	if doc.Project != projectID || doc.Kind != "spec" {
 		s.observeProgressWrite("plan", "refused")
 		writeErr(w, http.StatusNotFound, "not found")
 		return
@@ -351,7 +434,7 @@ func (s *server) progressPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	unplanned, err := s.specHasUnplannedSection(ctx, project.ID, doc.ID)
+	unplanned, err := s.specHasUnplannedSection(ctx, projectID, doc.ID)
 	if err != nil {
 		s.observeProgressWrite("plan", progressWriteOutcome(err))
 		s.mapStoreErr(w, err)
@@ -408,12 +491,7 @@ func (s *server) specHasUnplannedSection(ctx context.Context, projectID string, 
 	if err != nil || spec == nil {
 		return false, err
 	}
-	for _, sec := range spec.Sections {
-		if sec.State == "unplanned" {
-			return true, nil
-		}
-	}
-	return false, nil
+	return progressHasUnplanned(*spec), nil
 }
 
 // mintPlanningTask creates WL-RULE-179's planning task about doc inside tx —
@@ -440,7 +518,7 @@ func (s *server) mintPlanningTask(ctx context.Context, tx *sql.Tx, doc *model.Do
 
 // --- the rally act (WL-REQ-1337) -----------------------------------------
 
-// progressRallyAdd handles POST /projects/{id}/progress/rally/add: put the
+// progressRallyAdd handles POST /api/v1/projects/{id}/progress/rally/add: put the
 // work that drives one spec to completion into the project's draft rally,
 // minting what does not exist yet. Membership is progress.RallyMembers, a
 // pure rule over the same derivation the page rendered, so the button and the
@@ -453,7 +531,7 @@ func (s *server) mintPlanningTask(ctx context.Context, tx *sql.Tx, doc *model.Do
 // first minted and answers 200 with added 0 (WL-REQ-1338 rule 7).
 func (s *server) progressRallyAdd(w http.ResponseWriter, r *http.Request) {
 	var body model.ProgressRallyAddInput
-	sub, project, ok := s.beginJSONPost(w, r, "rally/add", &body)
+	sub, projectID, ok := s.beginProgressWrite(w, r, "rally/add", &body)
 	if !ok {
 		return
 	}
@@ -467,12 +545,12 @@ func (s *server) progressRallyAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	// A rally is assembled from a spec of this project. Anything else is not
 	// found here, whatever it is elsewhere.
-	if doc.Project != project.ID || doc.Kind != "spec" {
+	if doc.Project != projectID || doc.Kind != "spec" {
 		s.observeProgressWrite("rally/add", "refused")
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	spec, err := s.progressSpec(ctx, project.ID, doc.ID)
+	spec, err := s.progressSpec(ctx, projectID, doc.ID)
 	if err != nil {
 		s.observeProgressWrite("rally/add", progressWriteOutcome(err))
 		s.mapStoreErr(w, err)
@@ -508,7 +586,7 @@ func (s *server) progressRallyAdd(w http.ResponseWriter, r *http.Request) {
 		map[string]any{"doc": store.DocIRI(*doc), "route": "progress/rally/add"},
 		func(tx *sql.Tx, eventID int64) error {
 			now := s.st.Now()
-			rally, err := store.EnsureDraftRally(tx, now, project.ID, sub.ActorID, eventID)
+			rally, err := store.EnsureDraftRally(tx, now, projectID, sub.ActorID, eventID)
 			if err != nil {
 				return err
 			}
@@ -542,7 +620,7 @@ func (s *server) progressRallyAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	band, err := s.st.DraftRallyBand(ctx, project.ID)
+	band, err := s.st.DraftRallyBand(ctx, projectID)
 	if err != nil || band == nil {
 		s.observeProgressWrite("rally/add", "error")
 		s.mapStoreErr(w, err)
@@ -554,7 +632,7 @@ func (s *server) progressRallyAdd(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// progressRallyConfirm handles POST /projects/{id}/progress/rally/confirm:
+// progressRallyConfirm handles POST /api/v1/projects/{id}/progress/rally/confirm:
 // publish the draft rally, which is what WL-REQ-99 calls activation. The
 // backbone allows one active rally per project and migration 0069's partial
 // unique index is what enforces it, so a project that already has one is
@@ -564,7 +642,7 @@ func (s *server) progressRallyConfirm(w http.ResponseWriter, r *http.Request) {
 	s.progressRallyMove(w, r, "rally/confirm", "ready")
 }
 
-// progressRallyDiscard handles POST /projects/{id}/progress/rally/discard:
+// progressRallyDiscard handles POST /api/v1/projects/{id}/progress/rally/discard:
 // abandon the draft rally, which drops it from every reader and takes its
 // edges out of the footer's count.
 func (s *server) progressRallyDiscard(w http.ResponseWriter, r *http.Request) {
@@ -576,13 +654,13 @@ func (s *server) progressRallyDiscard(w http.ResponseWriter, r *http.Request) {
 // the footer is not drawn without one, so a request arriving here came from a
 // stale page.
 func (s *server) progressRallyMove(w http.ResponseWriter, r *http.Request, route, to string) {
-	_, project, ok := s.beginJSONPost(w, r, route, nil)
+	_, projectID, ok := s.beginProgressWrite(w, r, route, nil)
 	if !ok {
 		return
 	}
 	ctx := r.Context()
 
-	rally, err := s.st.DraftRally(ctx, project.ID)
+	rally, err := s.st.DraftRally(ctx, projectID)
 	if errors.Is(err, store.ErrNotFound) {
 		s.observeProgressWrite(route, "conflict")
 		writeErr(w, http.StatusConflict, "this project has no draft rally")
@@ -608,7 +686,7 @@ func (s *server) progressRallyMove(w http.ResponseWriter, r *http.Request, route
 	// Both are the page being stale, which is a 409, not a fault.
 	case errors.Is(err, store.ErrInvalidInput), errors.Is(err, store.ErrBadTransition):
 		s.observeProgressWrite(route, "conflict")
-		s.writeRallyConflict(ctx, w, project.ID, err)
+		s.writeRallyConflict(ctx, w, projectID, err)
 	default:
 		s.observeProgressWrite(route, progressWriteOutcome(err))
 		s.mapStoreErr(w, err)
@@ -633,24 +711,28 @@ func (s *server) writeRallyConflict(ctx context.Context, w http.ResponseWriter, 
 
 // --- the live stream (WL-REQ-1339) --------------------------------------
 
-// progressEvents handles GET /projects/{id}/progress/events: the project's
-// slice of the event log, followed live on the fan-out (WL-REQ-1919), so the
-// Progress page redraws on what changed rather than polling the whole
-// derivation. Cursor, heartbeats, Last-Event-ID and re-authentication are
-// the fan-out's, shared with streamEvents. Where this route differs: only
-// the events the subject may read (WL-RULE-1918) and attributed to this
-// route's project become frames — a project with nothing this page shows
-// still advances its cursor and sends nothing.
+// progressEvents handles GET /api/v1/projects/{id}/progress/events: the
+// project's slice of the event log, followed live on the fan-out
+// (WL-REQ-1919), so the Progress page redraws on what changed rather than
+// polling the whole derivation. Cursor, heartbeats, Last-Event-ID and
+// re-authentication are the fan-out's, shared with streamEvents. Where this
+// route differs: only the events the subject may read (WL-RULE-1918) and
+// attributed to this route's project become frames. A project with nothing
+// this page shows still advances its cursor and sends nothing.
 //
-// permWebRead, not permEventStream: this route is open to every cockpit
-// reader, which WL-REQ-1786 allows because a frame
-// carries nothing about a task, plan or spec that reader could not already
-// read off the page itself.
+// permWebRead, not permEventStream: every reader of the page may follow it,
+// which WL-REQ-1786 allows because a frame carries nothing about a task,
+// plan or spec that reader could not already read off the page itself.
 func (s *server) progressEvents(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	project, err := s.st.GetProject(ctx, r.PathValue("id"))
-	if err != nil {
-		s.webStoreErr(w, err)
+	projectID := r.PathValue("id")
+	if _, err := s.st.GetProject(ctx, projectID); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	var p model.ProgressEventsParams
+	if err := readQuery(r, &p); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -665,7 +747,7 @@ func (s *server) progressEvents(w http.ResponseWriter, r *http.Request) {
 
 	if cursor < 0 {
 		var err error
-		if cursor, err = s.streamHead(ctx, ""); err != nil {
+		if cursor, err = s.st.EventLogHorizonID(ctx); err != nil {
 			s.observeEventStreamClosed("progress", s.streamEnd(ctx, "find progress stream head", err))
 			return
 		}
@@ -694,7 +776,7 @@ func (s *server) progressEvents(w http.ResponseWriter, r *http.Request) {
 		if len(shown) == 0 {
 			return len(events), false, nil
 		}
-		frames, err := s.progressFrames(ctx, project.ID, shown, shownAttrs)
+		frames, err := s.progressFrames(ctx, projectID, shown, shownAttrs)
 		if err != nil {
 			return 0, false, fmt.Errorf("place progress frames: %w", err)
 		}
@@ -827,7 +909,19 @@ func writeProgressFrame(w io.Writer, f progressFrame) error {
 	return err
 }
 
-// progressRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
+// progressWriteDoc is the routeDoc every Progress write shares: what the page
+// sends and gets back, and the 409 the backbone refuses with.
+func progressWriteDoc(summary string, request, ok any) routeDoc {
+	return routeDoc{summary: summary, request: request, responses: map[int]any{
+		http.StatusOK:                  ok,
+		http.StatusNotFound:            model.ErrorResponse{},
+		http.StatusConflict:            model.ErrorResponse{},
+		http.StatusUnprocessableEntity: model.ErrorResponse{},
+	}}
+}
+
+// progressRouteDocs documents the routes this file and progressmerge.go serve;
+// see routeDoc in openapi.go.
 var progressRouteDocs = map[string]routeDoc{
 	"GET /api/v1/docs/{id}/progress": {
 		summary: "Get one spec's progress for the caller",
@@ -839,5 +933,54 @@ var progressRouteDocs = map[string]routeDoc{
 	"GET /api/v1/projects/{id}/progress": {
 		summary:   "Get a project's spec and plan progress",
 		responses: map[int]any{http.StatusOK: model.ProjectProgress{}},
+	},
+	"GET /api/v1/projects/{id}/progress/spec/{doc}": {
+		summary: "Get one spec's row of a project's progress",
+		responses: map[int]any{
+			http.StatusOK:       model.ProgressSpec{},
+			http.StatusNotFound: model.ErrorResponse{},
+		},
+	},
+	"GET /api/v1/projects/{id}/progress/summary": {
+		summary:   "Get a project's progress without its spec rows",
+		responses: map[int]any{http.StatusOK: model.ProgressSummary{}},
+	},
+	"GET /api/v1/projects/{id}/progress/events": {
+		summary:             "Follow a project's progress live over server-sent events",
+		responseContentType: "text/event-stream",
+		// Each frame's data: line is one ProgressEventFrame.
+		responses: map[int]any{http.StatusOK: model.ProgressEventFrame{}},
+		params:    model.ProgressEventsParams{},
+	},
+	"POST /api/v1/projects/{id}/progress/accept": progressWriteDoc(
+		"Accept a draft spec or plan as its owner", model.ProgressAcceptInput{}, model.ProgressAcceptResponse{}),
+	"POST /api/v1/projects/{id}/progress/plan": progressWriteDoc(
+		"Create the planning task for a spec with an unplanned section", model.ProgressPlanInput{}, model.ProgressPlanResponse{}),
+	"POST /api/v1/projects/{id}/progress/rally/add": progressWriteDoc(
+		"Add a spec's remaining work to the project's draft rally", model.ProgressRallyAddInput{}, model.ProgressRallyAddResponse{}),
+	"POST /api/v1/projects/{id}/progress/rally/confirm": {
+		summary: "Publish the project's draft rally",
+		responses: map[int]any{
+			http.StatusOK:       model.ProgressRallyResponse{},
+			http.StatusConflict: model.ProgressRallyConflict{},
+		},
+	},
+	"POST /api/v1/projects/{id}/progress/rally/discard": {
+		summary: "Discard the project's draft rally",
+		responses: map[int]any{
+			http.StatusOK:       model.ProgressRallyResponse{},
+			http.StatusConflict: model.ErrorResponse{},
+		},
+	},
+	"POST /api/v1/projects/{id}/progress/merge": {
+		summary: "Merge a task's pull request, or queue it for merge",
+		request: model.ProgressMergeInput{},
+		responses: map[int]any{
+			http.StatusOK:                 model.ProgressMergeResponse{},
+			http.StatusNotFound:           model.ErrorResponse{},
+			http.StatusConflict:           model.ErrorResponse{},
+			http.StatusBadGateway:         model.ErrorResponse{},
+			http.StatusServiceUnavailable: model.ErrorResponse{},
+		},
 	},
 }
