@@ -138,14 +138,15 @@ func TestTypedTermMark(t *testing.T) {
 }
 
 // TestLiteralMarkInLinkText: a literal mark in link text or an image caption
-// is written with every bracket escaped, since an unbalanced one ends the
-// link. A real mark there stays a mark.
+// is written with its bare brackets as entities, since an unbalanced one ends
+// the link and the editor shows the backslash of an escaped one. A real mark
+// there stays a mark.
 func TestLiteralMarkInLinkText(t *testing.T) {
 	for text, want := range map[string]string{
-		`the \[[Task]]`:            `the \[\[Task\]\]`,
-		`\[[Task]]`:                `\[\[Task\]\]`,
-		`[[Task]\]`:                `\[\[Task\]\]`,
-		`\[[Task|a]] [[Task]] *x*`: `\[\[Task|a\]\] [[Task]] \*x\*`,
+		`the \[[Task]]`:            `the \[&#091;Task&#093;&#093;`,
+		`\[[Task]]`:                `\[&#091;Task&#093;&#093;`,
+		`[[Task]\]`:                `&#091;&#091;Task&#093;\]`,
+		`\[[Task|a]] [[Task]] *x*`: `\[&#091;Task|a&#093;&#093; [[Task]] \*x\*`,
 	} {
 		for _, b := range []model.EditorBlock{
 			{Type: "paragraph", Content: []model.InlineContent{{Type: "link", Href: "http://z", Content: []model.InlineContent{{Type: "text", Text: text}}}}},

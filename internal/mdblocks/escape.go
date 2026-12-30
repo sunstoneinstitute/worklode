@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	gparser "github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/util"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
@@ -24,28 +25,43 @@ func (w *writer) writeText(runs []model.InlineContent, l line) string {
 		return ""
 	}
 	indent := strings.Repeat(" ", len(l.lead))
-	if l.lead == "> " {
+	switch l.lead {
+	case "> ":
 		indent = l.lead
+	case "- [ ] ":
+		indent = "  "
 	}
 	l.open = true
 	typ := map[string]string{"": "paragraph", "# ": "heading", "- ": "bulletListItem", "- [ ] ": "checkListItem", "> ": "quote"}[l.lead]
+	read := func(w *writer, md string) (content []model.InlineContent, anchor, ok bool) {
+		blocks := w.parse(md)
+		if len(blocks) == 0 && l.lead == "" {
+			return nil, false, true
+		}
+		if len(blocks) != 1 || blocks[0].Type != typ || len(blocks[0].Children) > 0 {
+			return nil, false, false
+		}
+		var p struct{ Anchor string }
+		if _ = json.Unmarshal(blocks[0].Props, &p); p.Anchor != "" {
+			return append(blocks[0].Content, model.InlineContent{Type: "text", Text: " {#" + p.Anchor + "}"}), true, true
+		}
+		return blocks[0].Content, false, true
+	}
 	return w.pick(runs, l, func(text string) ([]model.InlineContent, bool) {
 		md := l.lead + breaks(text, indent)
 		if text == "" {
 			md = strings.TrimRight(md, " ")
 		}
-		blocks := w.parse(md)
-		if len(blocks) == 0 && l.lead == "" {
-			return nil, true
+		// Normalize reads a body without its subject. An anchor must stay one, and
+		// the text before it the same, for whoever reads it.
+		if l.lead == "# " && !w.attrs && strings.HasSuffix(text, "}") && lastAnchor.MatchString(text) {
+			with := &writer{attrs: true, labels: w.labels}
+			if got, anchor, ok := read(with, md); !ok || !anchor || !likeText(glyphs(got), glyphs(tidy(runs))) {
+				return nil, false
+			}
 		}
-		if len(blocks) != 1 || blocks[0].Type != typ || len(blocks[0].Children) > 0 {
-			return nil, false
-		}
-		var p struct{ Anchor string }
-		if _ = json.Unmarshal(blocks[0].Props, &p); p.Anchor != "" {
-			return append(blocks[0].Content, model.InlineContent{Type: "text", Text: " {#" + p.Anchor + "}"}), true
-		}
-		return blocks[0].Content, true
+		content, _, ok := read(w, md)
+		return content, ok
 	})
 }
 
@@ -71,10 +87,11 @@ func (w *writer) writeCell(runs []model.InlineContent) string {
 func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]model.InlineContent, bool)) string {
 	runs = tidy(runs)
 	want := glyphs(runs)
-	must := l.callout && colonFence.MatchString(plainLines(runs)) || l.under && defLine.MatchString(plainLines(runs))
+	must := l.item && checkbox.MatchString(plainLines(runs))
+	colon := l.callout && colonFence.MatchString(plainLines(runs)) || l.under && defLine.MatchString(plainLines(runs))
 	fallback, tried := "", map[string]bool{}
-	for _, s := range spellings(runs, l) {
-		if must && !s.colon {
+	for _, s := range spellings(runs, l, w.attrs) {
+		if colon && !s.colon || must && !s.esc {
 			continue
 		}
 		text := writeInline(runs, s, l)
@@ -85,7 +102,7 @@ func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]m
 			continue
 		}
 		tried[text] = true
-		if got, ok := read(text); ok && likeText(want, glyphs(got)) {
+		if got, ok := read(text); ok && likeText(want, glyphs(got)) && (links(got) <= links(runs) || w.settled(text, got, l)) {
 			return text
 		}
 	}
@@ -93,6 +110,7 @@ func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]m
 }
 
 var (
+	checkbox   = regexp.MustCompile(`\A\[[ xX]\]`)             // it is one in any block of a list item
 	colonFence = regexp.MustCompile(`(?m)^[ \t]*:{3,}[ \t]*$`) // it ends a callout
 	defLine    = regexp.MustCompile(`\A[ \t]*:[ \t]`)          // of the paragraph above it
 )
@@ -140,9 +158,38 @@ var bracketed = regexp.MustCompile(`\[([^\[\]]+)\]`)
 
 func label(s string) string { return util.ToLinkReference([]byte(s)) }
 
+// links counts the links in runs.
+func links(runs []model.InlineContent) int {
+	n := 0
+	for _, r := range runs {
+		if r.Type == "link" {
+			n++
+		}
+	}
+	return n
+}
+
+// settled reports whether text, which reads as got with a link for a URL in it,
+// is stored so that it still reads the same: storing it spells out the link.
+func (w *writer) settled(text string, got []model.InlineContent, l line) bool {
+	b := model.EditorBlock{Type: "paragraph", Content: got}
+	if l.cell {
+		b = model.EditorBlock{Type: "table", TableContent: &model.TableContent{Rows: []model.TableRow{{Cells: []model.TableCell{{Content: got}}}}}}
+	}
+	md := &writer{attrs: w.attrs, labels: w.labels}
+	md.writeBlock(b, "", 1, where{})
+	if l.cell {
+		text = "| " + text + " |\n|---|"
+	} else {
+		text = breaks(text, "")
+	}
+	return meaning([]byte(text), gparser.NewContext()) == meaning([]byte(md.String()), gparser.NewContext())
+}
+
 func writeCaption(caption string) string {
 	want := glyphs([]model.InlineContent{{Type: "text", Text: caption}})
-	for _, s := range []spelling{{}, {esc: true}, {esc: true, url: true}} {
+	caption = readEmoji(caption) // a page has no text for a shortcode in an image
+	for _, s := range []spelling{{}, {esc: true}, {esc: true, url: true}, {esc: true, letter: true}} {
 		text := writeInline([]model.InlineContent{{Type: "text", Text: caption}}, s, line{link: true})
 		blocks, err := parse([]byte("![" + text + "](u)"))
 		if err != nil || len(blocks) != 1 || blocks[0].Type != "image" {
@@ -196,7 +243,7 @@ func readFromText(t string, i int, head bool) bool {
 	rest := t[i:]
 	switch t[i] {
 	case '&':
-		return entity.MatchString(rest)
+		return entityText(entity.FindString(rest)) != ""
 	case ':':
 		n := strings.IndexByte(rest[1:], ':')
 		if n <= 0 || n >= 64 {
@@ -205,12 +252,15 @@ func readFromText(t string, i int, head bool) bool {
 		_, ok := emojis.Get(rest[1 : 1+n])
 		return ok
 	case '@':
-		return i > 1 && isWord(t[i-2]) && len(rest) > 1 && isWord(rest[1])
+		return i > 1 && isWord(t[i-2]) && t[i-2] < 0x80 && len(rest) > 1 && isWord(rest[1])
 	case '{':
 		return head && lastBraces.MatchString(rest)
 	}
 	return false
 }
+
+// lastAnchor matches a heading's anchor in its Markdown.
+var lastAnchor = regexp.MustCompile(`\{#([A-Za-z][\w.:-]*)\}\z`)
 
 // lastBraces matches what may be a heading's attributes.
 var lastBraces = regexp.MustCompile(`\A\{[^{}]*\}\s*\z`)
@@ -272,8 +322,11 @@ func markBrackets(runs []model.InlineContent, balanced bool) []map[int]bool {
 // escapeText backslash-escapes the characters of t that can be markup where
 // they stand. lineStart says t opens a line of its block, and breaks that each
 // line after a line break in it is one too. The bytes in keep (markBrackets)
-// are written as they are.
-func escapeText(t string, lineStart, breaks, head bool, keep map[int]bool) string {
+// are written as they are. strict escapes a delimiter wherever it stands, and
+// spells a backslash before a line break as an entity: goldmark takes `\\\` at a
+// line's end for no break. The other bytes in marks are brackets that a
+// backslash would show.
+func escapeText(t string, lineStart, breaks, head, strict bool, keep, marks map[int]bool) string {
 	at := func(i int) byte { // 0 past either end
 		if i < 0 || i >= len(t) {
 			return 0
@@ -302,17 +355,27 @@ func escapeText(t string, lineStart, breaks, head bool, keep map[int]bool) strin
 		case '<':
 			esc = isWord(next) || next == '/' || next == '!' || next == '?'
 		case '*', '~':
-			esc = first || !space(prev) || !space(next)
+			esc = strict || first || !space(prev) || !space(next)
 		case '_':
-			esc = first || !(space(prev) && space(next)) && !(isWord(prev) && isWord(next))
+			esc = strict || first || !(space(prev) && space(next)) && !(isWord(prev) && isWord(next))
 		case '+', '-', '=', '>', '|':
 			esc = first
 		case '#':
-			esc = first || next == 0
+			esc = strict && prev != '{' || first || next == 0
 		case '!':
 			esc = next == 0
 		case '.', ')':
 			esc = digits > 0 && (next == 0 || space(next))
+		}
+		if c == '\\' && next == '\n' && breaks && strict {
+			b.WriteString(numeric(rune(c)))
+			digits = -1
+			continue
+		}
+		if marks[i] && !keep[i] {
+			b.WriteString(numeric(rune(c)))
+			digits = -1
+			continue
 		}
 		if esc && !keep[i] {
 			b.WriteByte('\\')

@@ -85,7 +85,7 @@ func (w *writer) write(blocks []model.EditorBlock) ([]byte, error) {
 		}
 	}
 	w.Reset()
-	w.writeBlocks(blocks, "", false, false)
+	w.writeBlocks(blocks, "", where{})
 	if w.Len() == 0 {
 		return nil, nil
 	}
@@ -104,14 +104,14 @@ func isItem(b model.EditorBlock) bool {
 }
 
 // writeBlocks writes blocks with every line after the first prefixed by
-// indent. The first line's indentation is the caller's. callout says they are
-// in a callout, and under that they follow the text of their list item.
-func (w *writer) writeBlocks(blocks []model.EditorBlock, indent string, callout, under bool) {
+// indent. The first line's indentation is the caller's. in says what they are
+// in, and what the first one follows.
+func (w *writer) writeBlocks(blocks []model.EditorBlock, indent string, in where) {
 	blocks = w.visible(blocks)
 	number := 0
 	for i, b := range blocks {
 		if i > 0 {
-			under = isParagraph(blocks[i-1])
+			in.under = isParagraph(blocks[i-1])
 			w.WriteString(w.sep(blocks[i-1], b, indent))
 			w.WriteString(indent)
 		}
@@ -127,7 +127,7 @@ func (w *writer) writeBlocks(blocks []model.EditorBlock, indent string, callout,
 				number = 1
 			}
 		}
-		w.writeBlock(b, indent, number, callout, under)
+		w.writeBlock(b, indent, number, in)
 	}
 }
 
@@ -178,10 +178,10 @@ func indentedCode(b model.EditorBlock) bool {
 	return b.Type == "source" && strings.HasPrefix(sourceOf(b), " ")
 }
 
-func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, callout, under bool) {
+func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, in where) {
 	switch b.Type {
 	case "paragraph":
-		w.WriteString(breaks(w.writeText(b.Content, line{callout: callout, under: under}), indent))
+		w.WriteString(breaks(w.writeText(b.Content, line{where: in}), indent))
 	case "heading":
 		var p struct {
 			Level  int
@@ -189,7 +189,7 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, call
 		}
 		_ = json.Unmarshal(b.Props, &p)
 		head := strings.Repeat("#", max(p.Level, 1))
-		if t := w.writeText(b.Content, line{lead: "# "}); t != "" {
+		if t := w.writeText(b.Content, line{lead: "# ", where: in}); t != "" {
 			head += " " + t
 		}
 		if p.Anchor != "" {
@@ -197,6 +197,10 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, call
 		}
 		w.WriteString(head)
 	case "bulletListItem", "numberedListItem", "checkListItem":
+		// A paragraph in an item with no text is the item's text.
+		if kids := w.visible(b.Children); b.Type != "checkListItem" && len(glyphs(b.Content)) == 0 && len(kids) > 0 && kids[0].Type == "paragraph" && len(w.visible(kids[0].Children)) == 0 {
+			b.Content, b.Children = kids[0].Content, kids[1:]
+		}
 		marker := "- "
 		if b.Type == "numberedListItem" {
 			marker = strconv.Itoa(number) + ". "
@@ -205,7 +209,7 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, call
 		if b.Type == "checkListItem" {
 			lead = "- [ ] "
 		}
-		text := w.writeText(b.Content, line{lead: lead, callout: callout})
+		text := w.writeText(b.Content, line{lead: lead, where: where{callout: in.callout}})
 		if b.Type == "checkListItem" {
 			var p struct{ Checked bool }
 			_ = json.Unmarshal(b.Props, &p)
@@ -219,7 +223,7 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, call
 		if len(w.visible(b.Children)) > 0 {
 			child := indent + strings.Repeat(" ", len(marker))
 			kids := &writer{attrs: w.attrs, labels: w.labels}
-			kids.writeBlocks(b.Children, child, callout, len(b.Content) > 0)
+			kids.writeBlocks(b.Children, child, where{item: true, callout: in.callout, under: len(b.Content) > 0})
 			switch {
 			case text != "" && notUnderText.MatchString(kids.String()):
 				w.WriteString("\n\n" + child)
@@ -275,7 +279,7 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, call
 		}
 		if len(w.visible(kids)) > 0 {
 			w.WriteString(indent)
-			w.writeBlocks(kids, indent, true, false)
+			w.writeBlocks(kids, indent, where{callout: true})
 			w.WriteString("\n")
 		}
 		w.WriteString(indent + ":::")
@@ -403,7 +407,7 @@ func writeLink(r model.InlineContent, open []string, s spelling, l line) string 
 		}
 	}
 	content = bareSpaces(content, false)
-	s.around, s.colon = false, false
+	s.around = false
 	text := writeInline(content, s, line{cell: l.cell, link: true})
 	if len(content) == 1 && len(content[0].Styles) == 0 {
 		// Only a URL with a scheme or an email address is an autolink: <a.md> is not.

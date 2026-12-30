@@ -42,7 +42,7 @@ type place struct {
 
 // glyph is one character as shown.
 type glyph struct {
-	r                          rune // 0 for a link with no text
+	r                          rune
 	bold, italic, strike, code bool
 	href                       string
 	self                       bool // the link is only its own URL
@@ -90,10 +90,10 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 				continue
 			}
 		case "heading":
-			s.prop = strings.Repeat("#", max(p.Level, 1))
-			if p.Anchor != "" {
-				s.text = trim(append(append(s.text, glyph{r: ' '}), glyphs([]model.InlineContent{{Type: "text", Text: "{#" + p.Anchor + "}"}})...))
+			if from != nil && attrs && p.Anchor == "" {
+				p.Anchor, s.text = typedAnchor(b.Content, s.text)
 			}
+			s.prop = strings.Repeat("#", max(p.Level, 1)) + p.Anchor
 		case "bulletListItem", "numberedListItem":
 			if len(s.text) == 0 && len(s.kids) > 0 && s.kids[0].kind == "paragraph" && len(s.kids[0].kids) == 0 {
 				s.text, s.kids = s.kids[0].text, s.kids[1:]
@@ -121,7 +121,9 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 		case "table":
 			s.rows = showRows(b.TableContent)
 		case "source":
-			s.prop = strings.TrimRight(p.Markdown, " \t\r\n")
+			if s.prop = strings.TrimRight(p.Markdown, " \t\r\n"); s.prop == "" {
+				continue
+			}
 		}
 		if b.Type == "numberedListItem" {
 			switch {
@@ -137,6 +139,20 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 		out = append(out, s)
 	}
 	return out
+}
+
+// typedAnchor is the anchor at the end of a heading's text, and the text before it.
+func typedAnchor(runs []model.InlineContent, text []glyph) (string, []glyph) {
+	n := len(runs)
+	for n > 0 && runs[n-1].Type == "text" && sameStyles(runs[n-1].Styles, nil) {
+		n--
+	}
+	tail := strings.TrimRight(plainText(runs[n:]), " \t")
+	m := lastAnchor.FindStringSubmatch(tail)
+	if m == nil || strings.HasSuffix(tail[:len(tail)-len(m[0])], `\`) {
+		return "", text
+	}
+	return m[1], trim(text[:len(text)-len(m[0])])
 }
 
 func pathOf(p *place) []int {
@@ -179,7 +195,7 @@ func glyphs(runs []model.InlineContent) []glyph {
 				from := len(out)
 				add(r.Content, hrefShown(r.Href), links)
 				if len(out) == from {
-					out = append(out, glyph{href: "\x00" + r.Href, link: links}) // "\x00": even with no URL it is a link
+					continue // no one sees a link with no text
 				}
 				t := textOf(out[from:])
 				if h := out[from].href; h == t || h == "mailto:"+t || h == "http://"+t {
@@ -223,9 +239,7 @@ func sameStyles(a, b map[string]bool) bool {
 func textOf(gs []glyph) string {
 	var b strings.Builder
 	for _, g := range gs {
-		if g.r != 0 {
-			b.WriteRune(g.r)
-		}
+		b.WriteRune(g.r)
 	}
 	return b.String()
 }
@@ -236,7 +250,7 @@ func hrefShown(u string) string {
 	return strings.NewReplacer("<", "%3C", ">", "%3E", "|", "%7C", `\`, "%5C", "\n", "%0A", "\r", "%0D", "\t", "%09").Replace(u)
 }
 
-var entity = regexp.MustCompile(`^&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]*);`)
+var entity = regexp.MustCompile(`\A&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]*);`)
 
 var emojis = definition.Github()
 
@@ -245,12 +259,23 @@ func readText(t string) string {
 	if !strings.ContainsAny(t, "&:") {
 		return t
 	}
+	return readMarks(t, true)
+}
+
+// readEmoji is t with its emoji shortcodes as emoji.
+func readEmoji(t string) string { return readMarks(t, false) }
+
+func readMarks(t string, entities bool) string {
 	var b strings.Builder
 	for i := 0; i < len(t); i++ {
-		switch t[i] {
+		c := t[i]
+		if i > 0 && t[i-1] == '\\' {
+			c = 0 // the backslash keeps it from being read
+		}
+		switch c {
 		case '&':
-			if m := entity.FindString(t[i:]); m != "" {
-				b.WriteString(html.UnescapeString(m))
+			if m := entity.FindString(t[i:]); entities && entityText(m) != "" {
+				b.WriteString(entityText(m))
 				i += len(m) - 1
 				continue
 			}
@@ -266,6 +291,14 @@ func readText(t string) string {
 		b.WriteByte(t[i])
 	}
 	return b.String()
+}
+
+// entityText is the text of an entity, or "" when it is not one.
+func entityText(m string) string {
+	if t := html.UnescapeString(m); m != "" && t != "" && t != m && (t == ";" || !strings.HasSuffix(t, ";")) {
+		return t
+	}
+	return ""
 }
 
 func isBlank(g glyph) bool { return !g.code && (g.r == ' ' || g.r == '\t') }
@@ -295,9 +328,10 @@ func trim(gs []glyph) []glyph {
 	return out
 }
 
-// settle takes from whitespace what cannot be seen on it: a link from a line
-// break at the link's edge, and a style unless it runs from the character
-// before, over all the whitespace, to the one after, with no link between.
+// settle takes from whitespace what cannot be seen on it: bold and italic, a
+// link from a line break at the link's edge, and strike unless it runs from the
+// character before, over all the whitespace, to the one after, with no link's
+// edge between.
 func settle(gs []glyph) []glyph {
 	for i, j := 0, 0; i < len(gs); i = j {
 		for j = i + 1; j < len(gs) && gs[j].link == gs[i].link; j++ {
@@ -312,24 +346,19 @@ func settle(gs []glyph) []glyph {
 			gs[k].href, gs[k].link, gs[k].self = "", 0, false
 		}
 	}
-	space := func(g glyph) bool { return !g.code && g.r != 0 && unicode.IsSpace(g.r) }
+	space := func(g glyph) bool { return !g.code && unicode.IsSpace(g.r) }
 	for i, j := 0, 0; i < len(gs); i = j {
 		j = i + 1
 		if !space(gs[i]) {
 			continue
 		}
-		s := gs[i]
+		strike := gs[i].strike
 		for ; j < len(gs) && space(gs[j]) && gs[j].link == gs[i].link; j++ {
-			s.bold, s.italic, s.strike = s.bold && gs[j].bold, s.italic && gs[j].italic, s.strike && gs[j].strike
+			strike = strike && gs[j].strike
 		}
-		if i == 0 || j == len(gs) || gs[i-1].link != gs[i].link || gs[j].link != gs[i].link {
-			s.bold, s.italic, s.strike = false, false, false
-		} else {
-			l, r := gs[i-1], gs[j]
-			s.bold, s.italic, s.strike = s.bold && l.bold && r.bold, s.italic && l.italic && r.italic, s.strike && l.strike && r.strike
-		}
+		strike = strike && i > 0 && j < len(gs) && gs[i-1].link == gs[i].link && gs[j].link == gs[i].link && gs[i-1].strike && gs[j].strike
 		for k := i; k < j; k++ {
-			gs[k].bold, gs[k].italic, gs[k].strike = s.bold, s.italic, s.strike
+			gs[k].bold, gs[k].italic, gs[k].strike = false, false, strike && gs[k].r != '\n'
 		}
 	}
 	return gs
