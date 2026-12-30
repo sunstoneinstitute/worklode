@@ -710,20 +710,17 @@ completes.
 
 ### Task activity log
 
-Claude Code exports its OTel log signal straight to
-`POST /otlp/v1/logs` (`OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json`), and
-records carrying a `worklode.task.id` resource attribute become that task's
-activity log. Only an allowlisted set of attributes is kept: tool names,
-durations, outcomes and sizes, never prompt, response or tool content. Rows
-are purged two hours after the task closes, seven days otherwise.
+A task page's Activity card shows how its agent sessions went: prompts,
+finished subagents, skills, compactions, rejected tool calls, permission mode
+changes and exhausted API retries. Worklode stores none of it. It reads the
+Claude Code log records from ClickHouse's `otel_logs` on request, and takes a
+record for a task when its session id is registered on one of the task's
+leases and its time falls inside that lease. Only a few named attributes are
+read, never prompt, response or tool content.
 
 | Setting | Meaning |
 |---|---|
-| `LODE_OTLP_UPSTREAM` | base URL of the cluster otel-gateway each batch is relayed to; empty disables forwarding |
-| `LODE_OTLP_UPSTREAM_TOKEN` | bearer token presented to that gateway |
-
-Both unset is the local development default: batches are stored and nothing
-leaves the process.
+| `LODE_CLICKHOUSE_DSN` | read-only ClickHouse user, `http[s]://user:password@host[:port][/database]`; empty omits the card |
 
 ### Token cost
 

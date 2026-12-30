@@ -1,691 +1,481 @@
 package api_test
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/clickhouse/clickhousetest"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// otlpLogsBody builds a one-resource OTLP/JSON log batch carrying two
-// records. An empty task leaves out worklode.task.id: the unattributed case
-// that is forwarded but never stored (WL-REQ-1234).
-func otlpLogsBody(task string) []byte {
-	res := `{"key":"service.name","value":{"stringValue":"claude-code"}},` +
-		`{"key":"session.id","value":{"stringValue":"sess-1"}}`
-	if task != "" {
-		res = `{"key":"worklode.task.id","value":{"stringValue":"` + task + `"}},` + res
-	}
-	return []byte(`{"resourceLogs":[{"resource":{"attributes":[` + res + `]},` +
-		`"scopeLogs":[{"logRecords":[` +
-		`{"timeUnixNano":"1700000000000000000","attributes":[` +
-		`{"key":"event.name","value":{"stringValue":"claude_code.tool_result"}},` +
-		`{"key":"tool_name","value":{"stringValue":"Bash"}},` +
-		`{"key":"success","value":{"boolValue":true}},` +
-		`{"key":"duration_ms","value":{"intValue":"1234"}}],` +
-		`"body":{"stringValue":"tool output that must never be stored"}},` +
-		`{"timeUnixNano":"1700000001000000000","attributes":[` +
-		`{"key":"event.name","value":{"stringValue":"claude_code.api_error"}},` +
-		`{"key":"status_code","value":{"intValue":"500"}}]}]}]}]}`)
+// activityFixture is a server over a test ClickHouse, with a clock the test
+// moves so that claims and releases land where it wants them. Between them it
+// reads base+1h, the "now" a held lease's window runs to.
+type activityFixture struct {
+	t     *testing.T
+	st    *store.Store
+	h     http.Handler
+	token string
+	ch    *clickhousetest.DB
+	base  time.Time // an hour ago
+	now   time.Time // the store's clock
 }
 
-// postOTLP posts raw bytes to the ingest route. doReq is no use here: the
-// route takes a body the test controls verbatim and a content type that is
-// part of what is under test.
-func postOTLP(t *testing.T, h http.Handler, token, contentType string, body []byte) *httptest.ResponseRecorder {
+func newActivityFixture(t *testing.T) *activityFixture {
 	t.Helper()
-	req := httptest.NewRequest("POST", "/otlp/v1/logs", bytes.NewReader(body))
-	req.Header.Set("Content-Type", contentType)
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	return rr
+	ch := clickhousetest.New(t)
+	st, h, token := newTestServerWithConfig(t, api.Config{WebOpen: true, ClickHouseDSN: ch.DSN()})
+	createProject(t, st, "proj")
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	f := &activityFixture{t: t, st: st, h: h, token: token, ch: ch, base: base, now: base}
+	st.SetNowFunc(func() time.Time { return f.now })
+	return f
 }
 
-// seedActivityTask creates a project and one task, returning its id.
-func seedActivityTask(t *testing.T, st *store.Store, h http.Handler, token, project string) string {
-	t.Helper()
-	createProject(t, st, project)
-	task := createTaskViaAPI(t, h, token, map[string]any{
-		"project": project, "title": "T", "priority": "high", "kind": "feature",
+func (f *activityFixture) task() string {
+	f.t.Helper()
+	task := createTaskViaAPI(f.t, f.h, f.token, map[string]any{
+		"project": "proj", "title": "T", "priority": "high", "kind": "feature",
 	})
 	return task["id"].(string)
 }
 
-// forwarded is one batch the upstream gateway received.
-type forwarded struct {
-	body        []byte
-	auth        string
-	contentType string
+// work claims task at minute and registers session on the lease.
+func (f *activityFixture) work(task, session string, minute int) {
+	f.t.Helper()
+	defer func() { f.now = f.base.Add(time.Hour) }()
+	f.now = f.base.Add(time.Duration(minute) * time.Minute)
+	if _, err := f.st.Claim(f.t.Context(), task, "alice", "host:/"+task, 24*time.Hour); err != nil {
+		f.t.Fatalf("claim: %v", err)
+	}
+	if _, err := f.st.TouchAgentSession(f.t.Context(), task, "alice", "claude-code", "2.0", session, nil); err != nil {
+		f.t.Fatalf("touch session: %v", err)
+	}
 }
 
-// newUpstream starts a stand-in otel-gateway and returns it with the channel
-// its handler publishes each received batch on.
-func newUpstream(t *testing.T) (*httptest.Server, chan forwarded) {
-	t.Helper()
-	got := make(chan forwarded, 4)
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		got <- forwarded{body: b, auth: r.Header.Get("Authorization"), contentType: r.Header.Get("Content-Type")}
-	}))
-	t.Cleanup(up.Close)
-	return up, got
+func (f *activityFixture) release(task string, minute int) {
+	f.t.Helper()
+	defer func() { f.now = f.base.Add(time.Hour) }()
+	f.now = f.base.Add(time.Duration(minute) * time.Minute)
+	if err := f.st.Release(f.t.Context(), task, "alice"); err != nil {
+		f.t.Fatalf("release: %v", err)
+	}
 }
 
-func TestIngestOTLPLogsStoresAttributedRecords(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	id := seedActivityTask(t, st, h, token, "proj")
+// log is a record of session at minute. kv are further log attributes.
+func (f *activityFixture) log(minute float64, session, event string, kv ...string) clickhousetest.Log {
+	attrs := map[string]string{"event.name": event, "session.id": session}
+	for i := 0; i+1 < len(kv); i += 2 {
+		attrs[kv[i]] = kv[i+1]
+	}
+	return clickhousetest.Log{At: f.base.Add(time.Duration(minute * float64(time.Minute))), Attrs: attrs}
+}
 
-	rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id))
+// prompt is a user_prompt row that name tells apart on the page.
+func (f *activityFixture) prompt(minute float64, session, name string) clickhousetest.Log {
+	return f.log(minute, session, "user_prompt", "command_name", name)
+}
+
+// page reads one page of the task's activity log.
+func (f *activityFixture) page(task, query string) model.TaskActivityResponse {
+	f.t.Helper()
+	rr := doReq(f.t, f.h, "GET", "/api/v1/tasks/"+task+"/activity"+query, f.token, nil)
 	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, body %s", rr.Code, rr.Body.String())
+		f.t.Fatalf("activity = %d, body %s", rr.Code, rr.Body.String())
 	}
-	if got := strings.TrimSpace(rr.Body.String()); got != "{}" {
-		t.Fatalf("body = %q, want {} (an empty ExportLogsServiceResponse)", got)
-	}
-	if ct := rr.Header().Get("Content-Type"); ct != "application/json" {
-		t.Fatalf("content type = %q, want application/json", ct)
-	}
+	var page model.TaskActivityResponse
+	decodeInto(f.t, rr, &page)
+	return page
+}
 
-	rows, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
-	if err != nil {
-		t.Fatalf("TaskActivity: %v", err)
+// shown says whether the task page shows the Activity card.
+func (f *activityFixture) shown(task string) bool {
+	f.t.Helper()
+	rr := doReq(f.t, f.h, "GET", "/api/v1/tasks/"+task+"/page", f.token, nil)
+	if rr.Code != http.StatusOK {
+		f.t.Fatalf("task page = %d, body %s", rr.Code, rr.Body.String())
 	}
-	if len(rows) != 2 {
-		t.Fatalf("stored %d rows, want 2", len(rows))
+	var page model.TaskPage
+	decodeInto(f.t, rr, &page)
+	return page.HasActivity
+}
+
+// rowSummaries are the rows' summaries, in their order.
+func rowSummaries(rows []model.TaskActivityRow) []string {
+	out := make([]string, len(rows))
+	for i, row := range rows {
+		out[i] = row.Summary
 	}
-	// Keyed by event so the assertions below read as what they check,
-	// rather than by a position in the batch.
-	byEvent := map[string]model.TaskActivity{}
-	for _, row := range rows {
-		byEvent[row.Event] = row
+	return out
+}
+
+// TestTaskActivityAttribution: a record belongs to a task by its session id and
+// the lease's claim and release (WL-REQ-1730).
+func TestTaskActivityAttribution(t *testing.T) {
+	t.Parallel()
+	f := newActivityFixture(t)
+	id := f.task()
+	f.work(id, "sess-1", 10)
+	f.release(id, 20)
+
+	onResource := f.prompt(12, "", "on-resource")
+	delete(onResource.Attrs, "session.id")
+	onResource.Resource = map[string]string{"session.id": "sess-1"}
+	onResource.Service = "codex"
+	f.ch.InsertLogs(
+		f.prompt(9.99, "sess-1", "before-claim"),
+		f.prompt(10, "sess-1", "at-claim"),
+		onResource,
+		f.prompt(19.99, "sess-1", "before-release"),
+		f.prompt(20, "sess-1", "at-release"),
+		f.prompt(15, "sess-other", "other-session"),
+	)
+
+	rows := f.page(id, "").Activity
+	if got, want := rowSummaries(rows), []string{"before-release", "on-resource", "at-claim"}; !slices.Equal(got, want) {
+		t.Fatalf("rows = %q, want %q", got, want)
 	}
-	if ae := byEvent["claude_code.api_error"]; ae.Attrs.StatusCode != 500 {
-		t.Fatalf("api_error row = %+v, want status_code 500", ae)
+	if r := rows[0]; r.Event != "user_prompt" || r.Session != "sess-1" || r.Agent != "claude-code" || r.Actor != "alice" ||
+		!r.At.Equal(f.base.Add(time.Duration(19.99*float64(time.Minute)))) {
+		t.Errorf("row = %+v", r)
 	}
-	tr := byEvent["claude_code.tool_result"]
-	if tr.Attrs.ToolName != "Bash" || tr.Attrs.DurationMS != 1234 {
-		t.Fatalf("tool_result row = %+v, want tool_name Bash and duration_ms 1234", tr)
+	if rows[1].Agent != "codex" {
+		t.Errorf("agent = %q, want codex", rows[1].Agent)
 	}
-	if tr.Attrs.Success == nil || !*tr.Attrs.Success {
-		t.Fatalf("success = %v, want true", tr.Attrs.Success)
-	}
-	if tr.Task != id || tr.Actor != "alice" || tr.Agent != "claude-code" || tr.Session != "sess-1" {
-		t.Fatalf("attribution = %+v, want task %s, actor alice, agent claude-code, session sess-1", tr, id)
+	if !f.shown(id) {
+		t.Errorf("the task page hides the activity of a finished task")
 	}
 }
 
-func TestIngestOTLPLogsForwardsRawBody(t *testing.T) {
+// TestTaskActivitySharedSession: a session on two tasks' leases at once gives
+// each record to the task whose session started last before it.
+func TestTaskActivitySharedSession(t *testing.T) {
 	t.Parallel()
-	up, got := newUpstream(t)
-	st, h, token := newTestServerWithConfig(t, api.Config{
-		WebOpen:           true,
-		OTLPUpstream:      up.URL,
-		OTLPUpstreamToken: "gw-token",
-		BackgroundCtx:     t.Context(),
-	})
-	id := seedActivityTask(t, st, h, token, "proj")
+	f := newActivityFixture(t)
+	a, b := f.task(), f.task()
+	f.work(a, "sess-1", 0)
+	f.work(b, "sess-1", 10)
+	f.release(b, 20)
+	f.ch.InsertLogs(
+		f.prompt(5, "sess-1", "first"),
+		f.prompt(15, "sess-1", "second"),
+		f.prompt(25, "sess-1", "third"),
+	)
 
-	body := otlpLogsBody(id)
-	if rr := postOTLP(t, h, token, "application/json", body); rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	select {
-	case f := <-got:
-		if !bytes.Equal(f.body, body) {
-			t.Fatalf("upstream body = %s, want the request body verbatim", f.body)
+	for task, want := range map[string][]string{a: {"third", "first"}, b: {"second"}} {
+		if got := rowSummaries(f.page(task, "").Activity); !slices.Equal(got, want) {
+			t.Errorf("%s shows %q, want %q", task, got, want)
 		}
-		if f.auth != "Bearer gw-token" {
-			t.Fatalf("upstream authorization = %q, want Bearer gw-token", f.auth)
-		}
-		if f.contentType != "application/json" {
-			t.Fatalf("upstream content type = %q, want application/json", f.contentType)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("upstream received nothing")
 	}
 }
 
-func TestIngestOTLPLogsUnattributedRecordsAreForwardedNotStored(t *testing.T) {
+// TestTaskActivityProjectsOnlyTheAllowlist: WL-REQ-1235's attributes reach the
+// list and the stream, nothing else does, only rejected tool calls show, and a
+// record exported twice shows once.
+func TestTaskActivityProjectsOnlyTheAllowlist(t *testing.T) {
 	t.Parallel()
-	up, got := newUpstream(t)
-	st, h, token := newTestServerWithConfig(t, api.Config{
-		WebOpen:           true,
-		OTLPUpstream:      up.URL,
-		OTLPUpstreamToken: "gw-token",
-		BackgroundCtx:     t.Context(),
-	})
-	id := seedActivityTask(t, st, h, token, "proj")
+	f := newActivityFixture(t)
+	id := f.task()
+	f.work(id, "sess-1", 0)
 
-	body := otlpLogsBody("")
-	if rr := postOTLP(t, h, token, "application/json", body); rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, body %s", rr.Code, rr.Body.String())
+	secret := []string{
+		"prompt", "SECRET-PROMPT", "user.email", "SECRET@example.org", "tool_input", "SECRET-TOOL",
+		"agent_type", "SECRET-WRONG-EVENT",
 	}
-	select {
-	case f := <-got:
-		if !bytes.Equal(f.body, body) {
-			t.Fatalf("upstream body = %s, want the request body verbatim", f.body)
+	prompt := f.log(1, "sess-1", "user_prompt", append([]string{"command_name", "lode:work", "event.sequence", "1"}, secret...)...)
+	prompt.Body = "SECRET-BODY"
+	prompt.Resource = map[string]string{"user.email": "SECRET@example.org"}
+	f.ch.InsertLogs(
+		prompt, prompt,
+		f.log(2, "sess-1", "subagent_completed", "agent_type", "Explore", "total_tool_uses", "7", "duration_ms", "1500", "total_tokens", "900"),
+		f.log(3, "sess-1", "skill_activated", "skill.name", "lode:writing-docs"),
+		f.log(4, "sess-1", "compaction", "trigger", "auto", "pre_tokens", "150000", "post_tokens", "20000"),
+		f.log(5, "sess-1", "tool_decision", "decision", "reject", "tool_name", "Bash", "source", "user_reject"),
+		f.log(5.5, "sess-1", "tool_decision", "decision", "accept", "tool_name", "ACCEPTED-TOOL"),
+		f.log(6, "sess-1", "permission_mode_changed", "from_mode", "default", "to_mode", "plan"),
+		f.log(7, "sess-1", "api_retries_exhausted", "status_code", "529", "total_attempts", "11"),
+		f.log(8, "sess-1", "api_request", "model", "UNLISTED-EVENT"),
+	)
+
+	list := doReq(t, f.h, "GET", "/api/v1/tasks/"+id+"/activity", f.token, nil).Body.String()
+	rec := f.stream(id, "?after=0", "", "api_retries_exhausted")
+	for name, body := range map[string]string{"list": list, "stream": rec.body()} {
+		for _, want := range []string{
+			"lode:work", "Explore 7 tool calls 1.5s 900 tokens", "lode:writing-docs",
+			"auto 150000 → 20000 tokens", "Bash rejected user_reject", "default → plan", "529 11 attempts",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s missing %q:\n%s", name, want, body)
+			}
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("upstream received nothing; an unattributed batch is still forwarded")
-	}
-
-	rows, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
-	if err != nil {
-		t.Fatalf("TaskActivity: %v", err)
-	}
-	if len(rows) != 0 {
-		t.Fatalf("stored %d rows, want 0 for a batch with no task id", len(rows))
+		for _, out := range []string{"SECRET", "ACCEPTED-TOOL", "UNLISTED-EVENT"} {
+			if strings.Contains(body, out) {
+				t.Errorf("%s holds %q:\n%s", name, out, body)
+			}
+		}
+		if n := strings.Count(body, `"event":"user_prompt"`); n != 1 {
+			t.Errorf("%s shows the record exported twice %d times", name, n)
+		}
 	}
 }
 
-func TestIngestOTLPLogsRefusesForeignTaskOnScopedToken(t *testing.T) {
+// TestTaskActivityPages: 200 rows at most, newest first, and next_before pages
+// back to the first without a gap or a repeat (WL-REQ-1237).
+func TestTaskActivityPages(t *testing.T) {
 	t.Parallel()
-	st := newTestStore(t)
-	token := seedActor(t, st, "alice", "human", "Alice", true)
-	h, admin, err := api.NewServer(st, api.Config{WebOpen: true})
-	if err != nil {
-		t.Fatalf("new server: %v", err)
+	f := newActivityFixture(t)
+	id := f.task()
+	f.work(id, "sess-1", 0)
+	var logs []clickhousetest.Log
+	want := make([]string, 405)
+	for i := range want {
+		// Two records of one nanosecond at the page's edge: the cursor has to
+		// tell them apart.
+		name := fmt.Sprintf("row-%03d", i)
+		logs = append(logs, f.prompt(float64(i/2+1)/10, "sess-1", name))
+		want[i] = name
 	}
-	mine := seedActivityTask(t, st, h, token, "proj")
-	other := createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Other", "priority": "high", "kind": "feature",
-	})["id"].(string)
+	f.ch.InsertLogs(logs...)
 
-	scoped := mintTaskToken(t, h, token, mine, nil).Token
-	rr := postOTLP(t, h, scoped, "application/json", otlpLogsBody(other))
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, body %s; want 403", rr.Code, rr.Body.String())
+	var got, ids []string
+	var sizes []int
+	for query := ""; ; {
+		page := f.page(id, query)
+		sizes = append(sizes, len(page.Activity))
+		got = append(got, rowSummaries(page.Activity)...)
+		for _, row := range page.Activity {
+			ids = append(ids, row.ID)
+		}
+		if page.NextBefore == "" {
+			break
+		}
+		query = "?before=" + page.NextBefore
 	}
-	rows, err := st.TaskActivityBefore(t.Context(), other, 0, 10)
-	if err != nil {
-		t.Fatalf("TaskActivity: %v", err)
+	if !slices.Equal(sizes, []int{200, 200, 5}) {
+		t.Errorf("pages hold %v rows, want 200, 200 and 5", sizes)
 	}
-	if len(rows) != 0 {
-		t.Fatalf("stored %d rows against the foreign task, want 0", len(rows))
+	// IDs compare as text in the order of the log.
+	if !slices.IsSortedFunc(ids, func(a, b string) int { return strings.Compare(b, a) }) {
+		t.Errorf("rows are not newest first: %q", ids)
 	}
-
-	// The task-scope refusal must reach the same authz observation points as
-	// requireTaskScope's identical refusal (WL-866), so it shows up in the
-	// authz metrics and denial log a security review reads, not only in
-	// worklode_otlp_ingest_total{outcome="forbidden"}.
-	scrape := doReq(t, admin, "GET", "/metrics", "", nil)
-	want := `worklode_authz_decisions_total{outcome="deny",permission="project.report"} 1`
-	if !strings.Contains(scrape.Body.String(), want) {
-		t.Errorf("metrics body missing %q", want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("the pages do not hold every row once: %q", got)
+	}
+	if page := f.page(id, "?limit=3"); len(page.Activity) != 3 || page.NextBefore != page.Activity[2].ID {
+		t.Errorf("limit=3 = %+v", page)
+	}
+	// A replay drains past one page.
+	rec := f.stream(id, "?after=0", "", "row-404")
+	if n := strings.Count(rec.body(), "event: activity"); n != 405 {
+		t.Errorf("replayed %d rows, want 405", n)
 	}
 }
 
-func TestIngestOTLPLogsAcceptsOwnTaskOnScopedToken(t *testing.T) {
+// TestTaskActivityCardAbsent: no card for a task with nothing to show, and none
+// at all without a ClickHouse (WL-REQ-1234, WL-REQ-1237).
+func TestTaskActivityCardAbsent(t *testing.T) {
 	t.Parallel()
+	f := newActivityFixture(t)
+	if f.shown(f.task()) {
+		t.Errorf("Activity card for a task no agent worked")
+	}
+	// A held task with a running session keeps the card with no rows yet.
+	held := f.task()
+	f.work(held, "sess-1", 0)
+	if page := f.page(held, ""); !f.shown(held) || page.Activity == nil || len(page.Activity) != 0 {
+		t.Errorf("running session: shown %v, page %+v; want the card with no rows", f.shown(held), page)
+	}
+
 	st, h, token := newTestServer(t)
-	id := seedActivityTask(t, st, h, token, "proj")
-
-	scoped := mintTaskToken(t, h, token, id, nil)
-	if rr := postOTLP(t, h, scoped.Token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, body %s", rr.Code, rr.Body.String())
+	createProject(t, st, "proj")
+	g := &activityFixture{t: t, st: st, h: h, token: token, base: time.Now().UTC()}
+	st.SetNowFunc(func() time.Time { return g.now })
+	id := g.task()
+	g.work(id, "sess-1", 0)
+	if page := g.page(id, ""); g.shown(id) || len(page.Activity) != 0 {
+		t.Errorf("no LODE_CLICKHOUSE_DSN: shown %v, page %+v; want neither", g.shown(id), page)
 	}
-	rows, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
-	if err != nil {
-		t.Fatalf("TaskActivity: %v", err)
-	}
-	if len(rows) != 2 {
-		t.Fatalf("stored %d rows, want 2", len(rows))
-	}
-	if rows[0].Actor != scoped.Actor {
-		t.Fatalf("actor = %q, want the token's actor %q", rows[0].Actor, scoped.Actor)
+	if rr := doReq(t, h, "GET", "/api/v1/tasks/"+id+"/activity/events", token, nil); rr.Code != http.StatusNoContent {
+		t.Errorf("stream with no ClickHouse = %d, want 204", rr.Code)
 	}
 }
 
-func TestIngestOTLPLogsRefusesProtobuf(t *testing.T) {
+// TestTaskActivityClickHouseDown: the card stays to say what failed, the rest
+// of the page is served, and the stream stays open (WL-REQ-1234, WL-REQ-1732).
+func TestTaskActivityClickHouseDown(t *testing.T) {
 	t.Parallel()
-	st, h, token := newTestServer(t)
-	id := seedActivityTask(t, st, h, token, "proj")
+	api.SetStreamPollInterval(t, 10*time.Millisecond)
+	api.SetStreamHeartbeatInterval(t, 30*time.Millisecond)
+	st, h, token := newTestServerWithConfig(t, api.Config{WebOpen: true, ClickHouseDSN: "http://u:p@127.0.0.1:1"})
+	createProject(t, st, "proj")
+	f := &activityFixture{t: t, st: st, h: h, token: token, base: time.Now().UTC()}
+	st.SetNowFunc(func() time.Time { return f.now })
+	id := f.task()
+	f.work(id, "sess-1", -1)
+	f.release(id, 1)
 
-	rr := postOTLP(t, h, token, "application/x-protobuf", otlpLogsBody(id))
-	if rr.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("status = %d, body %s; want 415", rr.Code, rr.Body.String())
+	if !f.shown(id) {
+		t.Errorf("the task page hides the card that says what failed")
 	}
-}
-
-func TestIngestOTLPLogsRefusesUndecodableBody(t *testing.T) {
-	t.Parallel()
-	up, got := newUpstream(t)
-	st, h, token := newTestServerWithConfig(t, api.Config{
-		WebOpen:           true,
-		OTLPUpstream:      up.URL,
-		OTLPUpstreamToken: "gw-token",
-		BackgroundCtx:     t.Context(),
-	})
-	id := seedActivityTask(t, st, h, token, "proj")
-
-	if rr := postOTLP(t, h, token, "application/json", []byte(`{"resourceLogs":`)); rr.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", rr.Code)
+	rr := doReq(t, h, "GET", "/api/v1/tasks/"+id+"/activity", token, nil)
+	if rr.Code != http.StatusBadGateway || !strings.Contains(rr.Body.String(), "activity could not be read from ClickHouse") {
+		t.Errorf("list = %d %s, want 502", rr.Code, rr.Body.String())
 	}
-	// A good batch after it: the first thing upstream sees is that batch,
-	// so the undecodable one was dropped rather than forwarded.
-	good := otlpLogsBody(id)
-	if rr := postOTLP(t, h, token, "application/json", good); rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	select {
-	case f := <-got:
-		if !bytes.Equal(f.body, good) {
-			t.Fatalf("upstream body = %s, want the decodable batch", f.body)
+	for _, query := range []string{"", "?after=0"} {
+		rec := f.stream(id, query, "", ":\n\n:\n\n")
+		if got := rec.body(); !strings.Contains(got, ":\n\n:\n\n") || strings.Contains(got, "event:") {
+			t.Errorf("stream %q over a dead ClickHouse: %q", query, got)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("upstream received nothing")
 	}
 }
 
-func TestIngestOTLPLogsRefusesOversizedBody(t *testing.T) {
+// TestTaskActivityStreamResumes: a reconnect from Last-Event-ID neither loses
+// nor repeats a record, including one that shares its timestamp with another
+// (WL-REQ-1732).
+func TestTaskActivityStreamResumes(t *testing.T) {
 	t.Parallel()
-	st, h, token := newTestServer(t)
-	id := seedActivityTask(t, st, h, token, "proj")
+	api.SetStreamPollInterval(t, 20*time.Millisecond)
+	f := newActivityFixture(t)
+	id := f.task()
+	f.work(id, "sess-1", 0)
+	f.ch.InsertLogs(f.prompt(1, "sess-1", "twin-a"), f.prompt(1, "sess-1", "twin-b"), f.prompt(2, "sess-1", "later"))
 
-	// A record attribute padded past the 4 MiB cap.
-	pad := strings.Repeat("x", 5<<20)
-	body := bytes.Replace(otlpLogsBody(id), []byte(`"Bash"`), []byte(`"`+pad+`"`), 1)
-	rr := postOTLP(t, h, token, "application/json", body)
-	if rr.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("status = %d, body %s; want 413", rr.Code, rr.Body.String())
+	all := f.stream(id, "?after=0", "", "later").body()
+	ids := regexp.MustCompile(`(?m)^id: (\S+)$`).FindAllStringSubmatch(all, -1)
+	if len(ids) != 3 || !strings.Contains(all, "event: activity\ndata: {\"id\":\""+ids[0][1]+`"`) {
+		t.Fatalf("want three rows with their ids:\n%s", all)
+	}
+	if strings.Index(all, "twin-a") > strings.Index(all, "later") {
+		t.Errorf("the stream is not oldest first:\n%s", all)
+	}
+	first, second := "twin-a", "twin-b"
+	if strings.Index(all, first) > strings.Index(all, second) {
+		first, second = second, first
+	}
+
+	// Last-Event-ID wins over ?after.
+	rest := f.stream(id, "?after=0", ids[0][1], "later").body()
+	if strings.Contains(rest, first) || !strings.Contains(rest, second) ||
+		strings.Count(rest, "event: activity") != 2 {
+		t.Errorf("resume after the first twin:\n%s", rest)
 	}
 }
 
-// --- the task page's Activity card and its stream (WL-REQ-1237) -------------
+// TestTaskActivityStreamStartsAtTheHead: with no cursor the follow sends only
+// what arrives after it opened.
+func TestTaskActivityStreamStartsAtTheHead(t *testing.T) {
+	t.Parallel()
+	api.SetStreamPollInterval(t, 20*time.Millisecond)
+	api.SetStreamHeartbeatInterval(t, 100*time.Millisecond)
+	f := newActivityFixture(t)
+	id := f.task()
+	f.work(id, "sess-1", 0)
+	f.ch.InsertLogs(f.prompt(1, "sess-1", "old-row"))
 
-// activityRecorder cancels the request's context once the stream body holds
-// the awaited text. A follow never ends on its own, so a synchronous
-// ServeHTTP needs the response itself to say when the test has what it asked
-// for — the same shape progressEventsRecorder uses, and for the same reason:
-// cancelling on "the first write of any kind" would race the heartbeat the
-// handler correctly sends while it has nothing to say.
-type activityRecorder struct {
-	*httptest.ResponseRecorder
-	cancel context.CancelFunc
-	await  string
-	done   bool
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	rec := &activityRecorder{ResponseRecorder: httptest.NewRecorder(), cancel: cancel, await: "new-row", idle: make(chan struct{})}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		f.h.ServeHTTP(rec, f.follow(ctx, id, ""))
+	}()
+	select {
+	case <-rec.idle:
+	case <-ctx.Done():
+		t.Fatal("stream never sent a heartbeat")
+	}
+	f.ch.InsertLogs(f.prompt(2, "sess-1", "new-row"))
+	<-served
+	if body := rec.body(); !strings.Contains(body, "new-row") || strings.Contains(body, "old-row") {
+		t.Errorf("stream with no cursor:\n%s", body)
+	}
 }
 
-func (w *activityRecorder) Write(p []byte) (int, error) {
-	n, err := w.ResponseRecorder.Write(p)
-	if !w.done && strings.Contains(w.Body.String(), w.await) {
-		w.done = true
-		w.cancel()
+func TestTaskActivityRefusals(t *testing.T) {
+	t.Parallel()
+	f := newActivityFixture(t)
+	id := f.task()
+	for path, want := range map[string]int{
+		// An unknown task answers 404 like every other task route.
+		"WL-NOPE/activity":               http.StatusNotFound,
+		"WL-NOPE/activity/events":        http.StatusNotFound,
+		id + "/activity/events?after=12": http.StatusUnprocessableEntity,
+		id + "/activity?before=12":       http.StatusUnprocessableEntity,
+		id + "/activity?limit=201":       http.StatusUnprocessableEntity,
+		id + "/activity?limit=-1":        http.StatusUnprocessableEntity,
+	} {
+		if rr := doReq(t, f.h, "GET", "/api/v1/tasks/"+path, f.token, nil); rr.Code != want {
+			t.Errorf("%s = %d, want %d", path, rr.Code, want)
+		}
 	}
-	return n, err
 }
 
-// openActivityStream follows one task's activity until await appears in the
-// body or ctx is done. lastEventID, when set, resumes through the header a
-// reconnecting EventSource sends; otherwise the follow starts at ?after=0,
-// which replays what the task already has.
-func openActivityStream(t *testing.T, ctx context.Context, h http.Handler, token, task, lastEventID, await string) *activityRecorder {
-	t.Helper()
-	ctx, cancel := context.WithCancel(ctx)
-	t.Cleanup(cancel)
-	url := "/api/v1/tasks/" + task + "/activity/events"
-	if lastEventID == "" {
-		url += "?after=0"
-	}
-	req := httptest.NewRequest(http.MethodGet, url, nil).WithContext(ctx)
-	req.Header.Set("Authorization", "Bearer "+token)
+// follow is the request that opens a task's activity stream.
+func (f *activityFixture) follow(ctx context.Context, task, query string) *http.Request {
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/"+task+"/activity/events"+query, nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	return req
+}
+
+// stream follows a task's activity until await appears or ten seconds pass.
+func (f *activityFixture) stream(task, query, lastEventID, await string) *activityRecorder {
+	f.t.Helper()
+	ctx, cancel := context.WithTimeout(f.t.Context(), 10*time.Second)
+	f.t.Cleanup(cancel)
+	req := f.follow(ctx, task, query)
 	if lastEventID != "" {
 		req.Header.Set("Last-Event-ID", lastEventID)
 	}
-	rec := &activityRecorder{ResponseRecorder: httptest.NewRecorder(), cancel: cancel, await: await}
-	h.ServeHTTP(rec, req)
+	rec := &activityRecorder{ResponseRecorder: httptest.NewRecorder(), cancel: cancel, await: await, idle: make(chan struct{})}
+	f.h.ServeHTTP(rec, req)
 	return rec
 }
 
-// TestTaskActivityStreamSendsRows covers the stream: each frame's id is the
-// row id a reconnecting client sends back, and its data is the row the list
-// answers with.
-func TestTaskActivityStreamSendsRows(t *testing.T) {
-	t.Parallel()
-	api.SetStreamPollInterval(t, 20*time.Millisecond)
-	api.SetStreamHeartbeatInterval(t, 50*time.Millisecond)
-	st, h, admin, token := newTestServerWithAdmin(t)
-	id := seedActivityTask(t, st, h, token, "proj")
-
-	if rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
-		t.Fatalf("ingest status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	rows, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
-	if err != nil {
-		t.Fatalf("TaskActivity: %v", err)
-	}
-	if len(rows) != 2 {
-		t.Fatalf("stored %d rows, want 2", len(rows))
-	}
-	newest, oldest := rows[0], rows[1] // newest first
-
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	rec := openActivityStream(t, ctx, h, token, id, "", fmt.Sprintf("id: %d", newest.ID))
-	body := rec.Body.String()
-
-	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
-		t.Fatalf("content type = %q, want text/event-stream", ct)
-	}
-	for _, want := range []string{
-		fmt.Sprintf("id: %d\nevent: activity\n", oldest.ID),
-		fmt.Sprintf("id: %d\nevent: activity\n", newest.ID),
-		fmt.Sprintf(`data: {"id":%d,"at":`, oldest.ID),
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("stream body missing %q:\n%s", want, body)
-		}
-	}
-	// Oldest first, so the last frame's id is always the cursor to resume from.
-	if strings.Index(body, fmt.Sprintf("id: %d", oldest.ID)) > strings.Index(body, fmt.Sprintf("id: %d", newest.ID)) {
-		t.Fatalf("stream sent the newer row first:\n%s", body)
-	}
-
-	want := fmt.Sprintf("worklode_activity_stream_frames_sent_total %d", strings.Count(body, "event: activity"))
-	metrics := doReq(t, admin, "GET", "/metrics", "", nil)
-	if !strings.Contains(metrics.Body.String(), want) {
-		t.Errorf("%q not found in /metrics:\n%s", want, metrics.Body.String())
-	}
-}
-
-// TestTaskActivityStreamResumesFromLastEventID is what makes an EventSource
-// reconnect lossless and duplicate-free: the row the client already has is
-// behind the cursor it sends back, and only what followed it is replayed.
-func TestTaskActivityStreamResumesFromLastEventID(t *testing.T) {
-	t.Parallel()
-	api.SetStreamPollInterval(t, 20*time.Millisecond)
-	api.SetStreamHeartbeatInterval(t, 50*time.Millisecond)
-	st, h, token := newTestServer(t)
-	id := seedActivityTask(t, st, h, token, "proj")
-
-	if rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
-		t.Fatalf("ingest status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	rows, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
-	if err != nil {
-		t.Fatalf("TaskActivity: %v", err)
-	}
-	newest, oldest := rows[0], rows[1]
-
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	rec := openActivityStream(t, ctx, h, token, id, strconv.FormatInt(oldest.ID, 10), fmt.Sprintf("id: %d", newest.ID))
-	body := rec.Body.String()
-
-	if strings.Contains(body, fmt.Sprintf("id: %d\n", oldest.ID)) {
-		t.Fatalf("stream replayed the row the client already had (id %d):\n%s", oldest.ID, body)
-	}
-}
-
-// TestTaskActivityList pages a task's log from its newest row back to its
-// first: the pages meet without a gap or a repeat, and the last one says so.
-func TestTaskActivityList(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	id := seedActivityTask(t, st, h, token, "proj")
-	for range 3 { // two rows a batch
-		if rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
-			t.Fatalf("ingest = %d, body %s", rr.Code, rr.Body.String())
-		}
-	}
-	var ids []int64
-	for before, pages := int64(0), 0; ; {
-		var page model.TaskActivityResponse
-		rr := doReq(t, h, "GET", fmt.Sprintf("/api/v1/tasks/%s/activity?limit=4&before=%d", id, before), token, nil)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("page = %d, body %s", rr.Code, rr.Body.String())
-		}
-		decodeInto(t, rr, &page)
-		for _, row := range page.Activity {
-			if strings.HasPrefix(row.Event, "claude_code.") || row.Session == "" || row.At.IsZero() {
-				t.Errorf("row = %+v; want a short event name, a session and a time", row)
-			}
-			ids = append(ids, row.ID)
-		}
-		if pages++; page.NextBefore == 0 {
-			if pages != 2 {
-				t.Errorf("six rows came in %d pages of four, want 2", pages)
-			}
-			break
-		}
-		before = page.NextBefore
-	}
-	if len(ids) != 6 || !slices.IsSortedFunc(ids, func(a, b int64) int { return cmp.Compare(b, a) }) || len(slices.Compact(slices.Clone(ids))) != 6 {
-		t.Errorf("ids = %v; want six, newest first, none twice", ids)
-	}
-	for _, q := range []string{"limit=201", "limit=-1", "before=-3"} {
-		if rr := doReq(t, h, "GET", "/api/v1/tasks/"+id+"/activity?"+q, token, nil); rr.Code != http.StatusUnprocessableEntity {
-			t.Errorf("%s = %d, want 422", q, rr.Code)
-		}
-	}
-}
-
-// TestTaskActivityStreamUnknownTaskIs404 keeps the stream from answering
-// "does this task exist" differently from every other task route.
-func TestTaskActivityStreamUnknownTaskIs404(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	seedActivityTask(t, st, h, token, "proj")
-
-	for _, path := range []string{"/api/v1/tasks/WL-NOPE/activity/events", "/api/v1/tasks/WL-NOPE/activity"} {
-		if rr := doReq(t, h, "GET", path, token, nil); rr.Code != http.StatusNotFound {
-			t.Errorf("%s = %d, want 404, body %s", path, rr.Code, rr.Body.String())
-		}
-	}
-}
-
-// TestIngestOTLPLogsCountsRowsForAnUnknownTask covers the rows the store's
-// WHERE EXISTS drops: a batch stamped with a task id worklode has never seen
-// still answers 200, stores nothing, and counts what it dropped, so a
-// mis-stamped exporter shows up in the metrics instead of vanishing.
-func TestIngestOTLPLogsCountsRowsForAnUnknownTask(t *testing.T) {
-	t.Parallel()
-	st, h, admin, token := newTestServerWithAdmin(t)
-	seedActivityTask(t, st, h, token, "proj")
-
-	rr := postOTLP(t, h, token, "application/json", otlpLogsBody("WL-NOPE"))
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200, body %s", rr.Code, rr.Body.String())
-	}
-	if got := strings.TrimSpace(rr.Body.String()); got != "{}" {
-		t.Errorf("body = %q, want {}", got)
-	}
-
-	rows, err := st.TaskActivityBefore(t.Context(), "WL-NOPE", 0, 10)
-	if err != nil {
-		t.Fatalf("TaskActivity: %v", err)
-	}
-	if len(rows) != 0 {
-		t.Fatalf("stored %d rows for an unknown task, want 0", len(rows))
-	}
-
-	want := `worklode_otlp_records_total{outcome="unknown_task"} 2`
-	metrics := doReq(t, admin, "GET", "/metrics", "", nil)
-	if !strings.Contains(metrics.Body.String(), want) {
-		t.Errorf("%q not found in /metrics:\n%s", want, metrics.Body.String())
-	}
-}
-
-// idleRecorder records an SSE stream a test drives from another goroutine.
-// Writes are locked so the test can read what has arrived so far, idle closes
-// on the handler's first heartbeat comment, and the stream is cancelled once
-// await appears.
-type idleRecorder struct {
+// activityRecorder records an SSE stream. It cancels the request once await
+// appears, so a handler that follows forever returns, and closes idle on the
+// first heartbeat. Writes are locked so a test can read from another goroutine.
+type activityRecorder struct {
 	*httptest.ResponseRecorder
 	mu     sync.Mutex
 	buf    strings.Builder
 	idle   chan struct{}
 	went   bool
+	done   bool
 	cancel context.CancelFunc
 	await  string
-	done   bool
 }
 
-func (w *idleRecorder) Write(p []byte) (int, error) {
+func (w *activityRecorder) Write(p []byte) (int, error) {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.buf.Write(p)
 	body := w.buf.String()
 	if !w.went && strings.Contains(body, ":\n\n") {
 		w.went = true
 		close(w.idle)
 	}
-	fire := !w.done && strings.Contains(body, w.await)
-	w.done = w.done || fire
-	w.mu.Unlock()
-	if fire {
+	// Frames end with a blank line, so the whole frame holding await is in.
+	if !w.done && strings.Contains(body, w.await) && strings.HasSuffix(body, "\n\n") {
+		w.done = true
 		w.cancel()
 	}
 	return w.ResponseRecorder.Write(p)
 }
 
-func (w *idleRecorder) body() string {
+func (w *activityRecorder) body() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.buf.String()
-}
-
-// TestTaskActivityStreamWithNoCursorStartsAtTheHead pins the bare follow:
-// no ?after and no Last-Event-ID means the follow starts at the newest stored row, so nothing
-// already on the page is sent twice, and a row written after the follow
-// opened still arrives.
-func TestTaskActivityStreamWithNoCursorStartsAtTheHead(t *testing.T) {
-	t.Parallel()
-	api.SetStreamPollInterval(t, 20*time.Millisecond)
-	api.SetStreamHeartbeatInterval(t, 50*time.Millisecond)
-	st, h, token := newTestServer(t)
-	id := seedActivityTask(t, st, h, token, "proj")
-
-	if rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
-		t.Fatalf("ingest status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	before, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
-	if err != nil {
-		t.Fatalf("TaskActivity: %v", err)
-	}
-	if len(before) != 2 {
-		t.Fatalf("stored %d rows, want 2", len(before))
-	}
-
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	streamCtx, endStream := context.WithCancel(ctx)
-	defer endStream()
-	rec := &idleRecorder{
-		ResponseRecorder: httptest.NewRecorder(),
-		idle:             make(chan struct{}),
-		cancel:           endStream,
-		await:            "event: activity",
-	}
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/"+id+"/activity/events", nil).WithContext(streamCtx)
-	req.Header.Set("Authorization", "Bearer "+token)
-	served := make(chan struct{})
-	go func() {
-		h.ServeHTTP(rec, req)
-		close(served)
-	}()
-
-	select {
-	case <-rec.idle:
-	case <-ctx.Done():
-		t.Fatal("stream never sent a heartbeat")
-	}
-	if body := rec.body(); strings.Contains(body, "event: activity") {
-		t.Fatalf("stream with no cursor replayed rows the page already rendered:\n%s", body)
-	}
-
-	if rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
-		t.Fatalf("second ingest status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	select {
-	case <-served:
-	case <-ctx.Done():
-		t.Fatalf("stream never delivered the row written after it opened:\n%s", rec.body())
-	}
-
-	body := rec.body()
-	if !strings.Contains(body, "event: activity") {
-		t.Fatalf("stream sent no activity frame:\n%s", body)
-	}
-	for _, a := range before {
-		if strings.Contains(body, fmt.Sprintf("id: %d\n", a.ID)) {
-			t.Errorf("stream sent row %d, which the page had already rendered:\n%s", a.ID, body)
-		}
-	}
-}
-
-// TestIngestOTLPLogsThrottlesPerActor drives one actor past its budget and
-// checks the four things the limit has to do (WL-863): let the batches under
-// the limit through, answer 429 with a Retry-After past it, count the
-// rejection, and leave a second actor's budget alone.
-func TestIngestOTLPLogsThrottlesPerActor(t *testing.T) {
-	t.Parallel()
-	st, h, admin, token := newTestServerWithAdmin(t)
-	id := seedActivityTask(t, st, h, token, "proj")
-	scoped := mintTaskToken(t, h, token, id, nil)
-
-	// An undecodable body spends a token and stops before the store, so
-	// draining the burst costs nothing but the decode. 400, not 429, is the
-	// evidence that each of these was under the limit.
-	var spent int
-	var throttled *httptest.ResponseRecorder
-	for range 200 {
-		rr := postOTLP(t, h, token, "application/json", []byte("{"))
-		if rr.Code == http.StatusTooManyRequests {
-			throttled = rr
-			break
-		}
-		if rr.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, body %s; want 400 under the limit", rr.Code, rr.Body.String())
-		}
-		spent++
-	}
-	if throttled == nil {
-		t.Fatalf("200 requests passed; the limit never bit")
-	}
-	if spent == 0 {
-		t.Fatalf("the first request was throttled; want a burst first")
-	}
-	if got := throttled.Header().Get("Retry-After"); got != "1" {
-		t.Errorf("Retry-After = %q, want %q", got, "1")
-	}
-
-	// The scoped token is a different actor (sandbox), so its bucket is
-	// untouched by the one that just ran dry.
-	if rr := postOTLP(t, h, scoped.Token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
-		t.Fatalf("second actor status = %d, body %s; want 200", rr.Code, rr.Body.String())
-	}
-
-	metrics := doReq(t, admin, "GET", "/metrics", "", nil)
-	body := metrics.Body.String()
-	// Three outcomes landed on the one counter: the drained burst
-	// (bad_request), the throttled request, and the second actor's request
-	// that went through (ok) — reading all three back is what proves the
-	// label, not just the count, is right.
-	if want := `worklode_otlp_ingest_total{outcome="throttled"} 1`; !strings.Contains(body, want) {
-		t.Errorf("%q not found in /metrics:\n%s", want, body)
-	}
-	if want := fmt.Sprintf(`worklode_otlp_ingest_total{outcome="bad_request"} %d`, spent); !strings.Contains(body, want) {
-		t.Errorf("%q not found in /metrics:\n%s", want, body)
-	}
-	if want := `worklode_otlp_ingest_total{outcome="ok"} 1`; !strings.Contains(body, want) {
-		t.Errorf("%q not found in /metrics:\n%s", want, body)
-	}
 }

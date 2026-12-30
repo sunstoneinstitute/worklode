@@ -101,11 +101,16 @@ function seed() {
   }
   const activity: Record<string, ActivityRow[]> = {
     "WL-1": [
-      { id: 12, at: "2026-10-20T09:30:00Z", event: "tool_result", summary: "Bash ok 1.2s", session: "0198f3a2-aaaa-bbbb-cccc-1234567890ab" },
-      { id: 11, at: "2026-10-20T09:29:00Z", event: "user_prompt", summary: "42 characters", session: "0198f3a2-aaaa-bbbb-cccc-1234567890ab" },
+      { id: activityId(12), at: "2026-10-20T09:30:00Z", event: "subagent_completed", summary: "Explore 7 tool calls 1.5s", session: "0198f3a2-aaaa-bbbb-cccc-1234567890ab", agent: "claude-code", actor: "stig" },
+      { id: activityId(11), at: "2026-10-20T09:29:00Z", event: "user_prompt", summary: "lode:work", session: "0198f3a2-aaaa-bbbb-cccc-1234567890ab", agent: "claude-code", actor: "stig" },
     ],
   }
   return { tasks, activity }
+}
+
+/** The id of an activity row, as the server writes one: a timestamp and a hash, each padded */
+export function activityId(n: number) {
+  return `${String(n).padStart(19, "0")}-${"7".padStart(20, "0")}`
 }
 
 /** What the task page's mocks answer from. Tests change it freely. */
@@ -128,9 +133,9 @@ export const handlers = [
 
   http.get("/api/v1/tasks/:id/activity", ({ params, request }) => {
     const query = new URL(request.url).searchParams
-    const before = Number(query.get("before")) || Infinity
+    const before = query.get("before")
     const limit = Number(query.get("limit")) || 200
-    const rows = (taskDb.activity[String(params.id)] ?? []).filter((r) => (r.id ?? 0) < before)
+    const rows = (taskDb.activity[String(params.id)] ?? []).filter((r) => !before || (r.id ?? "") < before)
     const activity = rows.slice(0, limit)
     const body: Ok<"/api/v1/tasks/{id}/activity", "get"> = { activity, next_before: rows.length > limit ? activity.at(-1)?.id : undefined }
     return HttpResponse.json(body)

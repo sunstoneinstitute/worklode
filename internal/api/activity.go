@@ -1,146 +1,232 @@
 package api
 
+// Task activity: the Claude Code log records of one task, read from
+// ClickHouse's otel_logs on request (WL-REQ-1234). Nothing is stored here.
+
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/sunstoneinstitute/worklode/internal/clickhouse"
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/otlp"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// maxOTLPBody caps an OTLP log batch at 4 MiB (WL-REQ-1234).
-const maxOTLPBody = 4 << 20
+// activityEvents is the events the card shows (WL-REQ-1234) and, for each, the
+// only attributes the query reads (WL-REQ-1235). Body, prompt text, tool
+// content and user.* are never selected.
+var activityEvents = []struct {
+	name  string // event.name, which carries no claude_code. prefix
+	attrs []string
+}{
+	{"user_prompt", []string{"command_name"}},
+	{"subagent_completed", []string{"agent_type", "total_tool_uses", "duration_ms", "total_tokens"}},
+	{"skill_activated", []string{"skill.name"}},
+	{"compaction", []string{"trigger", "pre_tokens", "post_tokens"}},
+	{"tool_decision", []string{"tool_name", "source"}},
+	{"permission_mode_changed", []string{"from_mode", "to_mode"}},
+	{"api_retries_exhausted", []string{"status_code", "total_attempts"}},
+}
 
-// ingestOTLPLogs handles POST /otlp/v1/logs: an OTLP/JSON
-// ExportLogsServiceRequest from a coding agent's log exporter (WL-REQ-1234).
-// Attributed records are stored as task activity, the raw body is queued for
-// the otel-gateway (WL-REQ-1236), and the answer is an empty
-// ExportLogsServiceResponse.
-//
-// The status codes are the exporter's retry contract: 400 on an undecodable
-// body means "do not resend", 500 on a store failure means "resend".
-func (s *server) ingestOTLPLogs(w http.ResponseWriter, r *http.Request) {
-	sub := subjectFrom(r)
-	// Per-actor budget, checked before the body is read so a throttled
-	// request costs nothing but the lookup (WL-863). The gateway's own
-	// throttle protects the gateway, not this table.
-	if !s.otlpLimit.Allow(otlpLimitKey(sub)) {
-		s.otlpMetrics.Ingest("throttled")
-		w.Header().Set("Retry-After", "1")
-		writeErr(w, http.StatusTooManyRequests, "too many OTLP log batches; retry in a second")
-		return
+const (
+	// activityPageSize is the most rows one read may carry: a page of the log,
+	// or one poll of a stream (WL-REQ-1237).
+	activityPageSize = 200
+	// activityRetention is how long ClickStack keeps a log record. A window
+	// that closed before it holds nothing, so it is not asked about.
+	activityRetention = 30 * 24 * time.Hour
+	// activityReadTimeout bounds one read of the log, and activityPeekTimeout
+	// the question whether there is any, which the whole task page waits for.
+	activityReadTimeout = 10 * time.Second
+	activityPeekTimeout = 2 * time.Second
+)
+
+// activityQuery selects the records of a set of session windows. The inner
+// SELECT reads only allowlisted keys, chosen per event. h identifies a record
+// together with its timestamp, so grouping on both shows a record exported
+// twice once.
+var activityQuery = func() string {
+	names, keys := make([]string, len(activityEvents)), make([]string, 0, 2*len(activityEvents))
+	for i, e := range activityEvents {
+		names[i] = "'" + e.name + "'"
+		keys = append(keys, "event = '"+e.name+"', ['"+strings.Join(e.attrs, "', '")+"']")
 	}
+	return `
+SELECT toUnixTimestamp64Nano(ts), toString(h), sid, service, event, attrs
+FROM (
+  SELECT Timestamp AS ts,
+         toUnixTimestamp64Nano(Timestamp) AS ns,
+         ServiceName AS service,
+         LogAttributes['event.name'] AS event,
+         if(LogAttributes['session.id'] != '', LogAttributes['session.id'], ResourceAttributes['session.id']) AS sid,
+         toJSONString(mapSort(mapFilter((k, v) -> has(multiIf(` + strings.Join(keys, ", ") + `, emptyArrayString()), k), LogAttributes))) AS attrs,
+         cityHash64(sid, service, event, attrs, LogAttributes['event.sequence']) AS h
+    FROM otel_logs
+   WHERE Timestamp >= fromUnixTimestamp64Nano({lo:Int64})
+     AND Timestamp <= fromUnixTimestamp64Nano({hi:Int64})
+     AND event IN (` + strings.Join(names, ", ") + `)
+     AND (event != 'tool_decision' OR LogAttributes['decision'] = 'reject')
+     AND arrayExists((s, f, t) -> s = sid AND ns >= toInt64(f) AND ns < toInt64(t),
+                     {sids:Array(String)}, {froms:Array(String)}, {tos:Array(String)})
+     AND (ns, h) > ({after_ns:Int64}, toUInt64({after_id:String}))
+     AND ({before_ns:Int64} = 0 OR (ns, h) < ({before_ns:Int64}, toUInt64({before_id:String})))
+)
+GROUP BY ts, h, sid, service, event, attrs`
+}()
 
-	contentType := r.Header.Get("Content-Type")
-	if !strings.HasPrefix(contentType, "application/json") {
-		s.otlpMetrics.Ingest("unsupported_media")
-		writeErr(w, http.StatusUnsupportedMediaType,
-			"OTLP logs must be application/json (OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json)")
-		return
+// activityCursor is a record's place in the log: its timestamp, then its
+// identity among records of that nanosecond (WL-REQ-1732). The zero cursor is
+// before every record.
+type activityCursor struct {
+	ns int64
+	id uint64
+}
+
+// String is the row id clients see. Both halves are padded to their longest,
+// so ids compare as text in the order of the log.
+func (c activityCursor) String() string {
+	return fmt.Sprintf("%019d-%020d", c.ns, c.id)
+}
+
+// parseActivityCursor reads String's form, or "" and "0" for the zero cursor.
+func parseActivityCursor(v string) (activityCursor, bool) {
+	if v == "" || v == "0" {
+		return activityCursor{}, true
 	}
+	ns, id, ok := strings.Cut(v, "-")
+	n, err1 := strconv.ParseInt(ns, 10, 64)
+	i, err2 := strconv.ParseUint(id, 10, 64)
+	return activityCursor{n, i}, ok && err1 == nil && err2 == nil && n >= 0
+}
 
-	// Read the whole body rather than decode from the stream: the forwarder
-	// needs the original bytes. io.ReadAll returns a buffer nothing else
-	// holds, so it can be handed to Enqueue without copying.
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxOTLPBody))
-	if err != nil {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) {
-			s.otlpMetrics.Ingest("too_large")
-			writeErr(w, http.StatusRequestEntityTooLarge, "request body too large")
-			return
+// activityRecord is one log record attributed to a task.
+type activityRecord struct {
+	cursor  activityCursor
+	session string
+	agent   string
+	actor   string
+	event   string
+	attrs   map[string]string
+}
+
+// activitySpan is the part of a log to read: the records after one cursor and
+// before another, each open when zero. Newest first, unless oldestFirst.
+type activitySpan struct {
+	after, before activityCursor
+	oldestFirst   bool
+}
+
+// readActivity returns up to limit records of the windows in the span.
+func (s *server) readActivity(ctx context.Context, windows []store.SessionWindow, span activitySpan, limit int) ([]activityRecord, error) {
+	now := s.now()
+	cutoff := now.Add(-activityRetention)
+	var sids, froms, tos []string
+	var lo, hi time.Time
+	for _, w := range windows {
+		from, to := w.From, w.To
+		if to.IsZero() {
+			to = now
 		}
-		s.otlpMetrics.Ingest("bad_request")
-		writeErr(w, http.StatusBadRequest, "read request body: "+err.Error())
-		return
-	}
-
-	records, err := otlp.DecodeLogs(body)
-	if err != nil {
-		s.otlpMetrics.Ingest("bad_request")
-		writeErr(w, http.StatusBadRequest, "invalid OTLP/JSON body: "+err.Error())
-		return
-	}
-
-	rows := make([]model.TaskActivity, 0, len(records))
-	unattributed := 0
-	for _, rec := range records {
-		if rec.Task == "" {
-			unattributed++
+		if from.Before(cutoff) {
+			from = cutoff
+		}
+		if !from.Before(to) {
 			continue
 		}
-		// A task-scoped token speaks for its own task only (WL-REQ-48). The
-		// whole batch is refused, since a mixed batch means the exporter is
-		// stamping records it has no claim on.
-		if sub.TaskID != "" && rec.Task != sub.TaskID {
-			s.otlpMetrics.Ingest("forbidden")
-			d := Decision{Reason: "task_scope"}
-			s.observeAuthz(permProjectReport, d)
-			s.logDenial(r, sub, permProjectReport, d)
-			writeErr(w, http.StatusForbidden, "token is scoped to task "+sub.TaskID)
-			return
+		sids = append(sids, w.Session)
+		froms = append(froms, strconv.FormatInt(from.UnixNano(), 10))
+		tos = append(tos, strconv.FormatInt(to.UnixNano(), 10))
+		if lo.IsZero() || from.Before(lo) {
+			lo = from
 		}
-		rows = append(rows, model.TaskActivity{
-			Task:    rec.Task,
-			Actor:   sub.ActorID,
-			Agent:   activityAgent(rec.Service),
-			Session: rec.Session,
-			At:      rec.At,
-			Event:   rec.Event,
-			Attrs:   rec.Attrs,
+		if to.After(hi) {
+			hi = to
+		}
+	}
+	if len(sids) == 0 {
+		return nil, nil
+	}
+	if at := time.Unix(0, span.after.ns); at.After(lo) {
+		lo = at
+	}
+	if at := time.Unix(0, span.before.ns); span.before.ns > 0 && at.Before(hi) {
+		hi = at
+	}
+
+	order := " ORDER BY ts DESC, h DESC"
+	if span.oldestFirst {
+		order = " ORDER BY ts, h"
+	}
+	var out []activityRecord
+	err := s.clickhouse.Reader("activity", s.clickhouseMetrics).Query(ctx,
+		activityQuery+order+" LIMIT "+strconv.Itoa(limit),
+		clickhouse.Params{
+			"lo": lo, "hi": hi, "sids": sids, "froms": froms, "tos": tos,
+			"after_ns": span.after.ns, "after_id": strconv.FormatUint(span.after.id, 10),
+			"before_ns": span.before.ns, "before_id": strconv.FormatUint(span.before.id, 10),
+		},
+		func(row clickhouse.Row) error {
+			var ns int64
+			var id, sid, service, event, attrs string
+			if err := row.Scan(&ns, &id, &sid, &service, &event, &attrs); err != nil {
+				return err
+			}
+			rec := activityRecord{session: sid, agent: activityAgent(service), event: event}
+			rec.cursor.ns = ns
+			var err error
+			if rec.cursor.id, err = strconv.ParseUint(id, 10, 64); err != nil {
+				return fmt.Errorf("activity record id %q: %w", id, err)
+			}
+			if err := json.Unmarshal([]byte(attrs), &rec.attrs); err != nil {
+				return fmt.Errorf("activity attributes: %w", err)
+			}
+			at := time.Unix(0, ns)
+			for _, w := range windows {
+				if w.Session == sid && !at.Before(w.From) && (w.To.IsZero() || at.Before(w.To)) {
+					rec.actor = w.Actor
+					break
+				}
+			}
+			out = append(out, rec)
+			return nil
 		})
-	}
+	return out, err
+}
 
-	stored, err := s.st.AppendTaskActivity(r.Context(), rows)
+// hasActivity says whether the task page shows the Activity card: when the task
+// has rows or a running session (WL-REQ-1237). With no ClickHouse there is
+// none. A ClickHouse that fails leaves the card to say so, and the rest of the
+// page alone (WL-REQ-1234); the error is the store's.
+func (s *server) hasActivity(ctx context.Context, taskID string, running bool) (bool, error) {
+	if !s.clickhouse.Configured() {
+		return false, nil
+	}
+	if running {
+		return true, nil
+	}
+	windows, err := s.st.TaskSessionWindows(ctx, taskID)
 	if err != nil {
-		s.otlpMetrics.Ingest("store_error")
-		s.mapStoreErr(w, err)
-		return
+		return false, err
 	}
-	s.otlpMetrics.Records("stored", stored)
-	s.otlpMetrics.Records("unattributed", unattributed)
-	// The store drops a row whose task id it has never seen. Counting the
-	// difference is how a mis-stamped exporter becomes visible.
-	s.otlpMetrics.Records("unknown_task", len(rows)-stored)
-
-	s.otlpForward.Enqueue(contentType, body)
-	s.otlpMetrics.Ingest("ok")
-	writeJSON(w, http.StatusOK, struct{}{})
-}
-
-// otlpLimitKey names the bucket a request counts against: the token's actor,
-// the same identity every stored row is attributed to. An open deployment
-// has no actor, so its callers share one bucket.
-func otlpLimitKey(sub Subject) string {
-	if sub.ActorID == "" {
-		return "anon"
+	qctx, cancel := context.WithTimeout(ctx, activityPeekTimeout)
+	defer cancel()
+	records, err := s.readActivity(qctx, windows, activitySpan{}, 1)
+	if err != nil {
+		s.log.Warn("task activity: read failed", "task", taskID, "err", err)
+		return true, nil
 	}
-	return sub.ActorID
+	return len(records) > 0, nil
 }
-
-// activityAgent maps an OTLP resource service.name onto WL-SPEC-80's agent
-// vocabulary (WL-REQ-1234). An absent name is the route's own default,
-// claude-code; a name worklode has no id for is recorded as other, so an
-// unfamiliar harness keeps its activity instead of losing the batch.
-func activityAgent(service string) string {
-	switch service {
-	case "", "claude", "claude-code":
-		return "claude-code"
-	default:
-		return model.NormalizeAgent(service)
-	}
-}
-
-// activityPageSize is the most activity rows one read may carry: a page of
-// the log, or one poll of a stream (WL-REQ-1237).
-const activityPageSize = 200
 
 // taskActivity handles GET /api/v1/tasks/{id}/activity: one page of a task's
 // activity log, newest first. next_before pages back to the log's start.
@@ -150,9 +236,10 @@ func (s *server) taskActivity(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	if p.Before < 0 || p.Limit < 0 || p.Limit > activityPageSize {
+	before, ok := parseActivityCursor(p.Before)
+	if !ok || p.Limit < 0 || p.Limit > activityPageSize {
 		writeErr(w, http.StatusUnprocessableEntity,
-			fmt.Sprintf("before must not be negative, and limit must be 1 to %d", activityPageSize))
+			fmt.Sprintf("before must be an activity row's id, and limit must be 1 to %d", activityPageSize))
 		return
 	}
 	limit := cmp.Or(p.Limit, activityPageSize)
@@ -161,26 +248,126 @@ func (s *server) taskActivity(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	// One row more than the page says whether another page follows.
-	rows, err := s.st.TaskActivityBefore(r.Context(), t.ID, p.Before, limit+1)
+	resp := model.TaskActivityResponse{Activity: []model.TaskActivityRow{}}
+	if !s.clickhouse.Configured() {
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	windows, err := s.st.TaskSessionWindows(r.Context(), t.ID)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
-	resp := model.TaskActivityResponse{Activity: activityRows(rows[:min(len(rows), limit)])}
-	if len(rows) > limit {
-		resp.NextBefore = rows[limit-1].ID
+	ctx, cancel := context.WithTimeout(r.Context(), activityReadTimeout)
+	defer cancel()
+	// One row more than the page says whether another page follows.
+	records, err := s.readActivity(ctx, windows, activitySpan{before: before}, limit+1)
+	if err != nil {
+		s.log.Warn("task activity: read failed", "task", t.ID, "err", err)
+		writeErr(w, http.StatusBadGateway, "activity could not be read from ClickHouse")
+		return
+	}
+	if len(records) > limit {
+		records = records[:limit]
+		resp.NextBefore = records[limit-1].cursor.String()
+	}
+	for _, rec := range records {
+		resp.Activity = append(resp.Activity, activityRow(rec))
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// activityAgent maps a resource service.name onto the agent values of
+// WL-REQ-288. An absent name is claude-code; an unknown one is other.
+func activityAgent(service string) string {
+	switch service {
+	case "", "claude", "claude-code":
+		return "claude-code"
+	default:
+		return model.NormalizeAgent(service)
+	}
+}
+
+// activityRow maps one record to the row a person reads. Everything a row shows
+// is derived here, so the page and the stream cannot word one event two ways.
+func activityRow(r activityRecord) model.TaskActivityRow {
+	return model.TaskActivityRow{
+		ID:      r.cursor.String(),
+		At:      time.Unix(0, r.cursor.ns).UTC(),
+		Event:   r.event,
+		Summary: activitySummary(r.event, r.attrs),
+		Session: r.session,
+		Agent:   r.agent,
+		Actor:   r.actor,
+	}
+}
+
+// activitySummary is the one line a row shows beside its event name, built
+// from the allowlisted attributes alone (WL-REQ-1237). An absent attribute
+// adds nothing rather than a zero.
+func activitySummary(event string, attrs map[string]string) string {
+	var parts []string
+	add := func(key, unit string) {
+		if v := attrs[key]; v != "" {
+			parts = append(parts, v+unit)
+		}
+	}
+	// arrow joins a before and an after value, or shows the one there is.
+	arrow := func(from, to, unit string) {
+		v := slices.DeleteFunc([]string{attrs[from], attrs[to]}, func(s string) bool { return s == "" })
+		if len(v) > 0 {
+			parts = append(parts, strings.Join(v, " → ")+unit)
+		}
+	}
+	switch event {
+	case "user_prompt":
+		add("command_name", "")
+	case "subagent_completed":
+		add("agent_type", "")
+		add("total_tool_uses", " tool calls")
+		if ms, err := strconv.ParseInt(attrs["duration_ms"], 10, 64); err == nil {
+			if d := activityDuration(ms); d != "" {
+				parts = append(parts, d)
+			}
+		}
+		add("total_tokens", " tokens")
+	case "skill_activated":
+		add("skill.name", "")
+	case "compaction":
+		add("trigger", "")
+		arrow("pre_tokens", "post_tokens", " tokens")
+	case "tool_decision":
+		add("tool_name", "")
+		parts = append(parts, "rejected")
+		add("source", "")
+	case "permission_mode_changed":
+		arrow("from_mode", "to_mode", "")
+	case "api_retries_exhausted":
+		add("status_code", "")
+		add("total_attempts", " attempts")
+	}
+	return strings.ToValidUTF8(strings.Join(parts, " "), string(utf8.RuneError))
+}
+
+// activityDuration writes a duration in whole milliseconds under a second and
+// in seconds, to one decimal, above it.
+func activityDuration(ms int64) string {
+	switch {
+	case ms <= 0:
+		return ""
+	case ms < 1000:
+		return strconv.FormatInt(ms, 10) + "ms"
+	default:
+		return strconv.FormatFloat(float64(ms)/1000, 'f', 1, 64) + "s"
+	}
+}
+
 // streamTaskActivity handles GET /api/v1/tasks/{id}/activity/events: one
-// task's activity log followed live, so the task page grows as the agent
-// works. Each message's id is the row's id and its data the row, the shape
-// the list answers with. A client that reads the list and then follows from
-// its newest id misses nothing, and a reconnecting browser sends the last id
-// it had. It polls, sends a heartbeat comment while idle, and ends when
-// either the client or the server's background context goes away. Every poll
+// task's activity followed live (WL-REQ-1732). Each message's id is the row's
+// id and its data the row, the shape the list answers with, so a client that
+// reads the list and then follows from its newest id misses nothing. It polls
+// ClickHouse, resumes from Last-Event-ID and sends heartbeats while idle. A
+// ClickHouse failure keeps the stream open and the polling going. Every poll
 // checks the subject again and ends the stream of one that may no longer read
 // it (WL-RULE-1918). An unknown task is a 404, not an endless empty stream.
 func (s *server) streamTaskActivity(w http.ResponseWriter, r *http.Request) {
@@ -194,63 +381,86 @@ func (s *server) streamTaskActivity(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	// -1 from beginEventStream means the client gave no cursor, which here
-	// starts the follow at the newest row.
-	ctx, rc, cursor, stop, ok := s.beginEventStream(w, r, "activity event stream", "activity id")
+	// Last-Event-ID wins: it is where this client actually stopped. With no
+	// cursor at all the follow starts at the newest record.
+	given := cmp.Or(r.Header.Get("Last-Event-ID"), p.After)
+	cursor, ok := parseActivityCursor(given)
 	if !ok {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid cursor: must be an activity row's id or 0")
+		return
+	}
+	atHead := given == ""
+	if !s.clickhouse.Configured() {
+		w.WriteHeader(http.StatusNoContent) // tells EventSource not to reconnect
 		return
 	}
 
+	ctx, rc, stop, ok := s.beginStream(w, r, "activity event stream")
+	if !ok {
+		return
+	}
 	s.observeActivityStreamOpen()
 	defer s.observeActivityStreamClose()
 	defer stop()
 
-	if cursor < 0 {
-		newest, err := s.st.TaskActivityBefore(ctx, t.ID, 0, 1)
-		if err != nil {
-			s.streamEnd(ctx, "find activity stream head", err)
-			return
-		}
-		cursor = 0
-		if len(newest) > 0 {
-			cursor = newest[0].ID
-		}
-	}
-
 	ticker := time.NewTicker(streamPoll())
 	defer ticker.Stop()
 	lastWrite := time.Now()
+	failing := false
 
 	for {
 		if _, err := s.reauthenticate(ctx, r); err != nil {
 			s.streamEnd(ctx, "re-authenticate", err)
 			return
 		}
-		rows, err := s.st.TaskActivityAfter(ctx, t.ID, cursor, activityPageSize)
+		// The windows are read on every poll: a claim or a new session adds one.
+		windows, err := s.st.TaskSessionWindows(ctx, t.ID)
 		if err != nil {
-			s.streamEnd(ctx, "list task activity", err)
+			s.streamEnd(ctx, "list session windows", err)
 			return
 		}
+		var records []activityRecord
+		if atHead {
+			records, err = s.readActivity(ctx, windows, activitySpan{}, 1)
+			if err == nil {
+				atHead = false
+				if len(records) > 0 {
+					cursor, records = records[0].cursor, nil
+				}
+			}
+		} else {
+			records, err = s.readActivity(ctx, windows, activitySpan{after: cursor, oldestFirst: true}, activityPageSize)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			if !failing {
+				s.log.Warn("activity event stream: read failed, still polling", "task", t.ID, "err", err)
+			}
+			records = nil // the next poll reads them again from the same cursor
+		}
+		failing = err != nil
+
 		switch {
-		case len(rows) > 0:
-			for _, a := range rows {
-				if err := writeActivityFrame(w, a); err != nil {
+		case len(records) > 0:
+			for _, rec := range records {
+				if err := writeActivityFrame(w, activityRow(rec)); err != nil {
 					if errors.Is(err, errEncodeEvent) {
-						s.log.Error("activity event stream: encoding a row failed", "activity", a.ID, "err", err)
+						s.log.Error("activity event stream: encoding a row failed", "cursor", rec.cursor, "err", err)
 					}
 					return
 				}
-				cursor = a.ID
+				cursor = rec.cursor
 			}
 			if err := rc.Flush(); err != nil {
 				return
 			}
-			s.observeActivityStreamFrames(len(rows))
+			s.observeActivityStreamFrames(len(records))
 			lastWrite = time.Now()
 		case time.Since(lastWrite) >= streamHeartbeat():
-			// An SSE comment, same as the other two streams': ignored by
-			// every client, and it keeps an idle but live follow from being
-			// dropped by a proxy.
+			// An SSE comment, ignored by clients: it keeps a proxy from
+			// dropping an idle follow.
 			if _, err := w.Write([]byte(":\n\n")); err != nil {
 				return
 			}
@@ -260,7 +470,7 @@ func (s *server) streamTaskActivity(w http.ResponseWriter, r *http.Request) {
 			lastWrite = time.Now()
 		}
 
-		if len(rows) == activityPageSize {
+		if len(records) == activityPageSize {
 			continue // behind: drain at query speed rather than one page a tick
 		}
 		select {
@@ -273,131 +483,26 @@ func (s *server) streamTaskActivity(w http.ResponseWriter, r *http.Request) {
 
 // writeActivityFrame writes one row as an SSE message. JSON escapes every line
 // break, so the row is always one data: line.
-func writeActivityFrame(w io.Writer, a model.TaskActivity) error {
-	data, err := json.Marshal(activityRow(a))
+func writeActivityFrame(w io.Writer, row model.TaskActivityRow) error {
+	data, err := json.Marshal(row)
 	if err != nil {
-		return fmt.Errorf("%w %d: %w", errEncodeEvent, a.ID, err)
+		return fmt.Errorf("%w %s: %w", errEncodeEvent, row.ID, err)
 	}
-	_, err = fmt.Fprintf(w, "id: %d\nevent: activity\ndata: %s\n\n", a.ID, data)
+	_, err = fmt.Fprintf(w, "id: %s\nevent: activity\ndata: %s\n\n", row.ID, data)
 	return err
-}
-
-// activityRows maps a task's activity log into rendered rows (WL-REQ-1237).
-// Everything a row shows is derived here, so the page and the stream cannot
-// word one event two ways.
-func activityRows(rows []model.TaskActivity) []model.TaskActivityRow {
-	out := make([]model.TaskActivityRow, 0, len(rows))
-	for _, a := range rows {
-		out = append(out, activityRow(a))
-	}
-	return out
-}
-
-// activityRow maps one row. The claude_code. prefix is stripped because the
-// card is already a coding agent's log and the prefix would be on every row.
-func activityRow(a model.TaskActivity) model.TaskActivityRow {
-	return model.TaskActivityRow{
-		ID:      a.ID,
-		At:      a.At,
-		Event:   strings.TrimPrefix(a.Event, "claude_code."),
-		Summary: activitySummary(a),
-		Session: a.Session,
-	}
-}
-
-// activitySummary is the one line a row shows beside its event name, built
-// from the allowlisted attributes alone (WL-REQ-1237). The event name is the
-// row's own cell, so no summary repeats it — except for a kind this switch
-// does not model, where naming the event is the only honest thing to say. An
-// attribute the exporter did not record contributes nothing rather than a
-// zero: "ok" is a fact, and an absent success is not "failed".
-func activitySummary(a model.TaskActivity) string {
-	at := a.Attrs
-	var parts []string
-	add := func(s string) {
-		if s != "" {
-			parts = append(parts, s)
-		}
-	}
-	switch a.Event {
-	case "claude_code.tool_result":
-		add(at.ToolName)
-		if at.Success != nil {
-			if *at.Success {
-				add("ok")
-			} else {
-				add("failed")
-			}
-		}
-		add(activityDuration(at.DurationMS))
-		if at.Success != nil && !*at.Success {
-			add(at.ErrorType)
-		}
-	case "claude_code.tool_decision":
-		add(at.ToolName)
-		add(at.DecisionType)
-		add(at.DecisionSource)
-	case "claude_code.api_request":
-		add(at.Model)
-		add(activityAttempt(at.Attempt))
-	case "claude_code.api_error":
-		if at.StatusCode > 0 {
-			add(strconv.FormatInt(at.StatusCode, 10))
-		}
-		add(at.Error)
-		add(activityAttempt(at.Attempt))
-	case "claude_code.user_prompt":
-		add(activityChars(at.PromptLength))
-		add(at.CommandName)
-	case "claude_code.assistant_response":
-		add(at.Model)
-		add(activityChars(at.ResponseLength))
-	default:
-		return a.Event
-	}
-	return strings.Join(parts, " ")
-}
-
-// activityDuration writes a tool call's duration at the precision a reader
-// scanning the card can use: whole milliseconds under a second, one decimal
-// of a second above it.
-func activityDuration(ms int64) string {
-	switch {
-	case ms <= 0:
-		return ""
-	case ms < 1000:
-		return strconv.FormatInt(ms, 10) + "ms"
-	default:
-		return strconv.FormatFloat(float64(ms)/1000, 'f', 1, 64) + "s"
-	}
-}
-
-// activityAttempt names a retry. The first attempt is the ordinary case and
-// saying so on every row would bury the retries worth noticing.
-func activityAttempt(n int64) string {
-	if n <= 1 {
-		return ""
-	}
-	return "attempt " + strconv.FormatInt(n, 10)
-}
-
-func activityChars(n int64) string {
-	if n <= 0 {
-		return ""
-	}
-	return strconv.FormatInt(n, 10) + " chars"
 }
 
 // activityRouteDocs documents this file's /api/v1 routes.
 var activityRouteDocs = map[string]routeDoc{
 	"GET /api/v1/tasks/{id}/activity": {
-		summary:   "List a task's agent activity, newest first",
-		responses: map[int]any{http.StatusOK: model.TaskActivityResponse{}},
-		params:    model.TaskActivityParams{},
+		summary: "List a task's agent activity, newest first",
+		responses: map[int]any{http.StatusOK: model.TaskActivityResponse{},
+			http.StatusBadGateway: model.ErrorResponse{}},
+		params: model.TaskActivityParams{},
 	},
 	"GET /api/v1/tasks/{id}/activity/events": {
 		summary:             "Follow a task's agent activity as server-sent events; each message's data is one row",
-		responses:           map[int]any{http.StatusOK: model.TaskActivityRow{}},
+		responses:           map[int]any{http.StatusOK: model.TaskActivityRow{}, http.StatusNoContent: nil},
 		params:              model.TaskActivityStreamParams{},
 		responseContentType: "text/event-stream",
 	},

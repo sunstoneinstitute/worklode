@@ -10385,7 +10385,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    before?: number;
+                    before?: string;
                     limit?: number;
                 };
                 header?: never;
@@ -10403,6 +10403,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["TaskActivityResponse"];
+                    };
+                };
+                /** @description Bad Gateway */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -10435,7 +10444,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    after?: number;
+                    after?: string;
                 };
                 header?: never;
                 path: {
@@ -10452,6 +10461,15 @@ export interface paths {
                     };
                     content: {
                         "text/event-stream": components["schemas"]["TaskActivityRow"];
+                    };
+                };
+                /** @description No Content */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": string;
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -16047,15 +16065,15 @@ export interface components {
         };
         TaskActivityResponse: {
             activity?: components["schemas"]["TaskActivityRow"][] | null;
-            /** Format: int64 */
-            next_before?: number;
+            next_before?: string;
         };
         TaskActivityRow: {
+            actor?: string;
+            agent?: string;
             /** Format: date-time */
             at?: string;
             event?: string;
-            /** Format: int64 */
-            id?: number;
+            id?: string;
             session?: string;
             summary?: string;
         };

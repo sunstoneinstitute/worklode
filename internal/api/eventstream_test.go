@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
-	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/clickhouse/clickhousetest"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -46,12 +46,17 @@ func newStreamTestServer(t *testing.T) streamFixture {
 // background context — the one serve.go cancels on SIGTERM.
 func newStreamTestServerWithBackground(t *testing.T, bg context.Context) streamFixture {
 	t.Helper()
+	return newStreamTestServerWithConfig(t, api.Config{BackgroundCtx: bg})
+}
+
+func newStreamTestServerWithConfig(t *testing.T, cfg api.Config) streamFixture {
+	t.Helper()
 	st := newTestStore(t)
 
 	adminToken := seedActor(t, st, "alice", "human", "Alice", true)
 	workerToken := seedActor(t, st, "worker", "agent", "Worker", false)
 
-	h, admin, err := api.NewServer(st, api.Config{BackgroundCtx: bg})
+	h, admin, err := api.NewServer(st, cfg)
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}
@@ -584,32 +589,27 @@ func TestEventStreamEndsOnRevokedToken(t *testing.T) {
 	t.Parallel()
 	api.SetStreamPollInterval(t, 20*time.Millisecond)
 	api.SetStreamHeartbeatInterval(t, 50*time.Millisecond)
-	streams := map[string]struct {
-		// open seeds what the stream needs and returns its path; record makes
-		// something the stream would send.
-		open   func(t *testing.T, f streamFixture) string
-		record func(t *testing.T, f streamFixture, path string)
-	}{
-		"event log": {
-			open: func(*testing.T, streamFixture) string { return "/api/v1/events/stream?type=stream.revoked" },
-			record: func(t *testing.T, f streamFixture, _ string) {
+	// Each starts a server with what its stream needs, and returns it with the
+	// stream's path and a func that makes something the stream would send.
+	streams := map[string]func(t *testing.T) (f streamFixture, path string, record func()){
+		"event log": func(t *testing.T) (streamFixture, string, func()) {
+			f := newStreamTestServer(t)
+			return f, "/api/v1/events/stream?type=stream.revoked", func() {
 				recordStreamEvent(t, f.st, "sr-1", "stream.revoked", []byte(`{}`))
-			},
+			}
 		},
-		"task activity": {
-			open: func(t *testing.T, f streamFixture) string {
-				return "/api/v1/tasks/" + seedActivityTask(t, f.st, f.h, f.adminToken, "proj") + "/activity/events"
-			},
-			record: func(t *testing.T, f streamFixture, path string) {
-				if n, err := f.st.AppendTaskActivity(t.Context(), []model.TaskActivity{{
-					Task: strings.Split(path, "/")[4], Actor: "alice", Agent: "claude-code", Session: "s", At: time.Now(), Event: "claude_code.user_prompt",
-				}}); err != nil || n != 1 {
-					t.Fatalf("record activity: %d rows, %v", n, err)
-				}
-			},
+		"task activity": func(t *testing.T) (streamFixture, string, func()) {
+			ch := clickhousetest.New(t)
+			f := newStreamTestServerWithConfig(t, api.Config{ClickHouseDSN: ch.DSN()})
+			createProject(t, f.st, "proj")
+			a := &activityFixture{t: t, st: f.st, h: f.h, token: f.adminToken, ch: ch, base: time.Now().UTC().Add(-time.Hour)}
+			f.st.SetNowFunc(func() time.Time { return a.now })
+			task := a.task()
+			a.work(task, "sess-1", 0)
+			return f, "/api/v1/tasks/" + task + "/activity/events", func() { ch.InsertLogs(a.prompt(1, "sess-1", "after")) }
 		},
 	}
-	for stream, sc := range streams {
+	for stream, start := range streams {
 		for name, revoke := range map[string]func(f streamFixture) error{
 			"revoked token": func(f streamFixture) error {
 				return f.st.RevokeToken(context.Background(), f.adminToken)
@@ -620,14 +620,13 @@ func TestEventStreamEndsOnRevokedToken(t *testing.T) {
 		} {
 			t.Run(stream+", "+name, func(t *testing.T) {
 				t.Parallel()
-				f := newStreamTestServer(t)
-				path := sc.open(t, f)
+				f, path, record := start(t)
 				s := openEventStreamAt(t, context.Background(), f, path, f.adminToken, "")
 				s.awaitLive(t)
 				if err := revoke(f); err != nil {
 					t.Fatal(err)
 				}
-				sc.record(t, f, path)
+				record()
 				s.awaitEnd(t)
 			})
 		}

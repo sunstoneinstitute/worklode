@@ -33,12 +33,11 @@ func (s *Store) StartLeaseSweeper(ctx context.Context) {
 // context.Canceled — so matching on the error alone would count shutdown as a
 // failed sweep.
 //
-// Each tick also runs the finished-plan settle (SettleFinishedPlans, planlifecycle.go)
-// and the WL-REQ-1235 task-activity purge (PurgeTaskActivity, activity.go), after
-// the lease sweep, on this same goroutine and ticker rather than a second
-// one each — they are independent operations the tick performs, not a
-// continuation of the lease sweep, so a lease-sweep failure does not skip
-// them.
+// Each tick also runs the finished-plan settle (SettleFinishedPlans,
+// planlifecycle.go), after the lease sweep, on this same goroutine and ticker
+// rather than a second one. It is an independent operation the tick performs,
+// not a continuation of the lease sweep, so a lease-sweep failure does not
+// skip it.
 func (s *Store) sweepLeases(ctx context.Context, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -68,18 +67,6 @@ func (s *Store) sweepLeases(ctx context.Context, every time.Duration) {
 				slog.Error("settle finished plans", "err", executeErr)
 			case executed > 0:
 				slog.Info("executed finished plans", "count", executed)
-			}
-
-			purged, purgeErr := s.PurgeTaskActivity(ctx, s.nowFn().UTC())
-			if purgeErr != nil && ctx.Err() != nil {
-				return
-			}
-			s.metrics.activityPurgeRun(purgeErr)
-			switch {
-			case purgeErr != nil:
-				slog.Error("purge task activity", "err", purgeErr)
-			case purged > 0:
-				slog.Info("purged task activity", "count", purged)
 			}
 		}
 	}

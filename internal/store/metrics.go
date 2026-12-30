@@ -43,7 +43,6 @@ type storeMetrics struct {
 	releases               *prometheus.CounterVec
 	expiries               prometheus.Counter
 	sweeperRuns            *prometheus.CounterVec
-	activityPurgeRuns      *prometheus.CounterVec
 	projectWorkReads       *prometheus.CounterVec
 	docOps                 *prometheus.CounterVec
 	docTasksMinted         prometheus.Counter
@@ -95,10 +94,6 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 			Name: "worklode_lease_sweeper_runs_total",
 			Help: "Lease sweeper runs by result.",
 		}, []string{"result"}),
-		activityPurgeRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "worklode_activity_purge_runs_total",
-			Help: "Task activity purge sweeper runs by outcome.",
-		}, []string{"outcome"}),
 		projectWorkReads: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_project_work_reads_total",
 			Help: "ListProjectWorkFacts reads by outcome.",
@@ -240,7 +235,7 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 			m.bodySaveConflicts.WithLabelValues(kind, r)
 		}
 	}
-	reg.MustRegister(m.claims, m.renewals, m.releases, m.expiries, m.sweeperRuns, m.activityPurgeRuns, m.projectWorkReads, m.docOps, m.docTasksMinted, m.skillAmbiguous, m.instructions, m.instructionsDelivered, m.decisions, m.searchRequests, m.searchSeconds, m.searchArmEmpties, m.rallyReads, m.escalations, m.gaps, m.fixes, m.ruleSupersedes, m.ruleClosureSize, m.ruleLints, m.ruleOps, m.termResolves, m.queries, m.querySeconds)
+	reg.MustRegister(m.claims, m.renewals, m.releases, m.expiries, m.sweeperRuns, m.projectWorkReads, m.docOps, m.docTasksMinted, m.skillAmbiguous, m.instructions, m.instructionsDelivered, m.decisions, m.searchRequests, m.searchSeconds, m.searchArmEmpties, m.rallyReads, m.escalations, m.gaps, m.fixes, m.ruleSupersedes, m.ruleClosureSize, m.ruleLints, m.ruleOps, m.termResolves, m.queries, m.querySeconds)
 	// Pre-initialise both arms: a lexical arm that has never gone empty and
 	// one nobody has searched with look identical otherwise, and the alert in
 	// WL-REQ-261 is about the first of those becoming the second.
@@ -250,8 +245,6 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 	// no-data, on a server whose sweeper has not ticked yet.
 	m.sweeperRuns.WithLabelValues("ok")
 	m.sweeperRuns.WithLabelValues("error")
-	m.activityPurgeRuns.WithLabelValues("ok")
-	m.activityPurgeRuns.WithLabelValues("error")
 	return m
 }
 
@@ -364,15 +357,6 @@ func (m *storeMetrics) sweeperRun(err error) {
 		return
 	}
 	m.sweeperRuns.WithLabelValues(outcome(err)).Inc()
-}
-
-// activityPurgeRun records one task-activity purge sweep tick by outcome.
-// Like sweeperRun, this is plain operational success/failure.
-func (m *storeMetrics) activityPurgeRun(err error) {
-	if m == nil {
-		return
-	}
-	m.activityPurgeRuns.WithLabelValues(outcome(err)).Inc()
 }
 
 // termEdges records the term edges one recompute added and removed.

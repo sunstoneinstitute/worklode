@@ -112,6 +112,14 @@ func (s *server) beginEventStream(w http.ResponseWriter, r *http.Request, name, 
 		cursor = n
 	}
 
+	ctx, rc, stop, ok = s.beginStream(w, r, name)
+	return ctx, rc, cursor, stop, ok
+}
+
+// beginStream sends the stream headers, probes that the writer can flush and
+// returns a context that ends on client hangup or server shutdown. A route
+// whose cursor is not an integer calls it directly, after parsing its own.
+func (s *server) beginStream(w http.ResponseWriter, r *http.Request, name string) (ctx context.Context, rc *http.ResponseController, stop func(), ok bool) {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")
@@ -135,7 +143,7 @@ func (s *server) beginEventStream(w http.ResponseWriter, r *http.Request, name, 
 		}
 		s.log.Error(name+": response writer cannot flush", "err", err)
 		writeErr(w, http.StatusInternalServerError, "streaming not supported")
-		return nil, nil, 0, nil, false
+		return nil, nil, nil, false
 	}
 
 	// The stream ends on shutdown as well as on client hangup. bgCtx is
@@ -144,7 +152,7 @@ func (s *server) beginEventStream(w http.ResponseWriter, r *http.Request, name, 
 	// rid of this one (see shutdownServers in internal/cmd/serve.go).
 	ctx, endStream := context.WithCancel(r.Context())
 	stopBgWatch := context.AfterFunc(s.bgCtx, endStream)
-	return ctx, rc, cursor, func() { stopBgWatch(); endStream() }, true
+	return ctx, rc, func() { stopBgWatch(); endStream() }, true
 }
 
 // streamEvents handles GET /api/v1/events/stream?type=&project=&task=&after=.

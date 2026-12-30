@@ -45,7 +45,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/oidc"
-	"github.com/sunstoneinstitute/worklode/internal/otlp"
 	"github.com/sunstoneinstitute/worklode/internal/overview"
 	"github.com/sunstoneinstitute/worklode/internal/reconcile"
 	"github.com/sunstoneinstitute/worklode/internal/review"
@@ -148,14 +147,6 @@ type Config struct {
 	// plan_tokens_hard setting overrides either bound (planBudgetFor).
 	PlanTokensSoft string `env:"LODE_PLAN_TOKENS_SOFT"`
 	PlanTokensHard string `env:"LODE_PLAN_TOKENS_HARD"`
-
-	// OTLPUpstream is the cluster otel-gateway base URL the ingest route
-	// relays each stored log batch to, and OTLPUpstreamToken the bearer it
-	// presents (WL-REQ-1236). Both empty disables forwarding, which is the
-	// local development default: batches are still stored, nothing leaves
-	// the process.
-	OTLPUpstream      string `env:"LODE_OTLP_UPSTREAM"`
-	OTLPUpstreamToken string `env:"LODE_OTLP_UPSTREAM_TOKEN"`
 
 	// ClickHouseDSN (LODE_CLICKHOUSE_DSN) names the read-only ClickHouse that
 	// holds agent telemetry, as http[s]://user:password@host[:port][/database]
@@ -373,16 +364,6 @@ type server struct {
 	// *hooks.Metrics method is nil-safe (internal/hooks/metrics.go), so
 	// callers don't need it non-nil.
 	hookMetrics *hooks.Metrics
-
-	// otlpMetrics and otlpForward serve POST /otlp/v1/logs (WL-REQ-1234,
-	// WL-REQ-267). Both are set in registerRoutes; otlpForward stays nil when no
-	// upstream is configured, which is what turns forwarding off — every
-	// *otlp.Forwarder and *otlp.Metrics method is nil-safe.
-	otlpMetrics *otlp.Metrics
-	otlpForward *otlp.Forwarder
-	// otlpLimit is the ingest route's per-actor budget (WL-863), also set
-	// in registerRoutes.
-	otlpLimit *otlp.Limiter
 
 	// pollMetrics is engine 2's instrument set (internal/reconcile), used by
 	// POST /api/v1/reconcile's poll call. Set in registerRoutes alongside
@@ -920,16 +901,6 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.publicFunc("GET /.well-known/lode-login", s.wellKnownLogin)
 	r.publicFunc("GET /auth/cli/login", s.cliLogin)
 	r.publicFunc("POST /auth/cli/token", s.cliToken)
-	// Agent telemetry ingest (WL-REQ-1234). Not under /api/v1: the path is
-	// the OTLP convention, so a stock exporter reaches it with
-	// OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=<server>/otlp/v1/logs. Bearer auth
-	// like the rest of the agent surface.
-	s.otlpMetrics = otlp.NewMetrics(reg)
-	s.otlpLimit = otlp.NewLimiter()
-	if up := strings.TrimSuffix(s.cfg.OTLPUpstream, "/"); up != "" {
-		s.otlpForward = otlp.NewForwarder(up, s.cfg.OTLPUpstreamToken, s.otlpMetrics)
-	}
-	r.api("POST /otlp/v1/logs", s.ingestOTLPLogs)
 
 	r.api("POST /api/v1/tasks", s.createTask)
 	r.api("GET /api/v1/tasks", s.listTasks)
@@ -1568,10 +1539,6 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 
 		// The body lock sweep (WL-REQ-1868), gated like the loops above.
 		go lockSweepLoop(cfg.BackgroundCtx, lockSweepEvery, s.sweepLocks)
-
-		// The OTLP forward loop ((WL-REQ-1236)). Gated like the loops above; with
-		// no upstream configured otlpForward is nil and Run returns at once.
-		go s.otlpForward.Run(cfg.BackgroundCtx)
 
 		s.watcherMetrics = watcher.NewMetrics(reg)
 		s.reconcilerMetrics = newReconcilerMetrics(reg)

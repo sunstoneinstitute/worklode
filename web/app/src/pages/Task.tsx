@@ -596,7 +596,7 @@ function money(amount = "") {
 /** The agent's activity, read and followed only while the section is open */
 function Activity({ task }: { task: TaskPage }) {
   const [open, setOpen] = useState(false)
-  if (!task.has_activity && !task.agent_sessions?.some((s) => !s.ended_at)) return null
+  if (!task.has_activity) return null
   return (
     <Disclosure title="Activity" onToggle={setOpen}>
       {open ? <ActivityLog id={task.id ?? ""} /> : null}
@@ -620,7 +620,7 @@ function ActivityLog({ id }: { id: string }) {
                   <span className="font-medium">{r.event}</span>
                   {r.summary && r.summary !== r.event ? <Summary text={r.summary} /> : null}
                   {r.session ? (
-                    <span className={quiet} title={r.session}>
+                    <span className={quiet} title={[r.session, r.agent, r.actor].filter(Boolean).join(" · ")}>
                       {r.session.slice(-8)}
                     </span>
                   ) : null}

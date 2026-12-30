@@ -37,7 +37,8 @@ type TaskPage struct {
 	// Cost is the task's accounted usage, its children's included. Omitted
 	// when no session has been recorded.
 	Cost *TaskCost `json:"cost,omitempty"`
-	// HasActivity says the task has activity rows to read (WL-REQ-1237).
+	// HasActivity says the page shows the Activity card (WL-REQ-1237): the task
+	// has rows to read or a running session, or ClickHouse could not say.
 	HasActivity bool `json:"has_activity"`
 }
 

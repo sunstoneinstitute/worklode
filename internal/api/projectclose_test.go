@@ -60,7 +60,6 @@ var staysOpen = map[string]string{
 	"POST /hooks/cms":                          "signed report",
 	"POST /api/v1/artifact-reports":            "the prober's report",
 	"POST /api/v1/projects/{id}/session-usage": "telemetry",
-	"POST /otlp/v1/logs":                       "telemetry",
 
 	// Nothing of the project changes.
 	"POST /api/v1/home/reviewed":            "a person's own reading mark",

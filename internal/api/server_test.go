@@ -401,10 +401,6 @@ func TestMetricsEndpointDomainFamilies(t *testing.T) {
 		"worklode_merge_status_posts_total",
 		"worklode_body_lock_events_total",
 		"worklode_body_save_conflicts_total",
-		// The one otlp instrument that carries no label: the three
-		// CounterVecs report nothing until a request gives them a label
-		// value, so this is what proves registration happened.
-		"worklode_otlp_forward_queue_dropped_total",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("metrics body missing %s", want)

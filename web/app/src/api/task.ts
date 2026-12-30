@@ -57,10 +57,10 @@ export function useTaskActivity(id: string) {
     // must not read it again
     queryKey: ["task-activity", id],
     staleTime: Infinity,
-    initialPageParam: 0,
+    initialPageParam: "",
     queryFn: async ({ pageParam }) => {
       const { data, error, response } = await api.GET("/api/v1/tasks/{id}/activity", {
-        params: { path: { id }, query: { before: pageParam, limit: ACTIVITY_PAGE } },
+        params: { path: { id }, query: { before: pageParam || undefined, limit: ACTIVITY_PAGE } },
       })
       if (error) throw failure(error, response)
       return data
@@ -69,7 +69,7 @@ export function useTaskActivity(id: string) {
   })
   const [live, setLive] = useState<ActivityRow[]>([])
   const [shown, setShown] = useState(ACTIVITY_PAGE)
-  const head = log.data ? (log.data.pages[0].activity?.[0]?.id ?? 0) : undefined
+  const head = log.data ? (log.data.pages[0].activity?.[0]?.id ?? "0") : undefined
 
   useEffect(() => {
     if (head === undefined) return
@@ -77,11 +77,12 @@ export function useTaskActivity(id: string) {
   }, [id, head])
 
   // The log can be read again while the stream runs, and then has rows that the
-  // stream brought. It has only its newest page again, so older live rows go after it.
+  // stream brought. It has only its newest page again, so older live rows go
+  // after it. Ids compare as text in the order of the log.
   const rows = useMemo(() => {
     const read = log.data?.pages.flatMap((page) => page.activity ?? []) ?? []
-    const byId = new Map([...live, ...read].map((row) => [row.id ?? 0, row]))
-    return [...byId.values()].sort((a, b) => (b.id ?? 0) - (a.id ?? 0))
+    const byId = new Map([...live, ...read].map((row) => [row.id ?? "", row]))
+    return [...byId.values()].sort((a, b) => ((a.id ?? "") < (b.id ?? "") ? 1 : -1))
   }, [live, log.data])
   return {
     log,
@@ -102,7 +103,7 @@ export function useTaskActivity(id: string) {
  * gives up when the server answers an error, as one does while restarting, so
  * then a new connection starts where the last one stopped.
  */
-function followActivity(id: string, cursor: number, onRows: (rows: ActivityRow[]) => void) {
+function followActivity(id: string, cursor: string, onRows: (rows: ActivityRow[]) => void) {
   let source: EventSource
   let retry: ReturnType<typeof setTimeout> | undefined
   let flush: ReturnType<typeof setTimeout> | undefined

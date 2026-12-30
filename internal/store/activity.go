@@ -3,147 +3,76 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"time"
-
-	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// AppendTaskActivity inserts rows in one statement, skipping any row whose
-// task id does not exist (a stale stamp on an already-deleted or unknown
-// task must not fail the whole batch, WL-REQ-1234). Returns the number of
-// rows actually inserted. An empty slice issues no query.
+// SessionWindow is a span of time in which an agent session's telemetry
+// belongs to one task (WL-REQ-1730).
+type SessionWindow struct {
+	Session string // agent_sessions.external_session_id
+	Agent   string
+	Actor   string    // the lease's actor
+	From    time.Time // inclusive
+	To      time.Time // exclusive; zero while the lease is held
+}
+
+// TaskSessionWindows returns the spans whose telemetry belongs to taskID: the
+// time between claim and release of each of its leases that a session is
+// registered on. A session can be on leases of several tasks at once. A moment
+// covered by more than one goes to the task whose agent session started most
+// recently at or before it, so windows of different tasks never overlap and a
+// record is counted once. Before any of them started, the earliest wins.
 //
-// WITH ORDINALITY plus ORDER BY is what makes the ids follow the batch
-// order. Readers page this table by id, so without it one export could show
-// a tool result ahead of the decision that produced it.
-//
-// The per-task lock makes a task's ids become visible in id order. Without
-// it, two batches for one task could commit in the opposite order to the ids
-// they drew, and a live stream that had already sent the higher ids would
-// skip the lower ones for good.
-func (s *Store) AppendTaskActivity(ctx context.Context, rows []model.TaskActivity) (int, error) {
-	if len(rows) == 0 {
-		return 0, nil
-	}
-	taskIDs := make([]string, len(rows))
-	actorIDs := make([]string, len(rows))
-	agents := make([]string, len(rows))
-	sessionIDs := make([]string, len(rows))
-	ats := make([]time.Time, len(rows))
-	events := make([]string, len(rows))
-	attrs := make([]string, len(rows))
-	for i, r := range rows {
-		taskIDs[i] = r.Task
-		actorIDs[i] = r.Actor
-		agents[i] = r.Agent
-		sessionIDs[i] = r.Session
-		ats[i] = r.At.UTC()
-		events[i] = r.Event
-		b, err := json.Marshal(r.Attrs)
-		if err != nil {
-			return 0, fmt.Errorf("marshal task activity attrs: %w", err)
-		}
-		attrs[i] = string(b)
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("append task activity: begin: %w", err)
-	}
-	defer tx.Rollback()
-	// Sorted, so two batches that share tasks cannot wait on each other.
-	if _, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended('task-activity:' || id, 0))
-		   FROM (SELECT DISTINCT id FROM unnest($1::text[]) AS t(id) ORDER BY id) AS batch`,
-		taskIDs); err != nil {
-		return 0, fmt.Errorf("append task activity: lock: %w", err)
-	}
-	res, err := tx.ExecContext(ctx,
-		`INSERT INTO task_activity (task_id, actor_id, agent, session_id, at, event, attrs)
-		 SELECT r.task_id, r.actor_id, r.agent, r.session_id, r.at, r.event, r.attrs
-		   FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[], $6::text[], $7::jsonb[])
-		        WITH ORDINALITY AS r(task_id, actor_id, agent, session_id, at, event, attrs, ord)
-		  WHERE EXISTS (SELECT 1 FROM tasks WHERE id = r.task_id)
-		  ORDER BY r.ord`,
-		taskIDs, actorIDs, agents, sessionIDs, ats, events, attrs,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("append task activity: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("append task activity: rows affected: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("append task activity: commit: %w", err)
-	}
-	return int(n), nil
-}
-
-// taskActivityColumns is the SELECT list scanTaskActivity expects, in order.
-const taskActivityColumns = `id, task_id, actor_id, agent, session_id, at, event, attrs`
-
-// TaskActivityBefore returns up to limit of a task's activity rows older than
-// the row before, newest first; before 0 starts at the newest row. It is how
-// a page of the log is read (WL-REQ-1237).
-func (s *Store) TaskActivityBefore(ctx context.Context, taskID string, before int64, limit int) ([]model.TaskActivity, error) {
-	return s.taskActivity(ctx, `($2 = 0 OR id < $2) ORDER BY id DESC`, taskID, before, limit)
-}
-
-// TaskActivityAfter returns up to limit of a task's activity rows newer than
-// the row after, oldest first: a live stream's next step, whose last row is
-// its new cursor.
-func (s *Store) TaskActivityAfter(ctx context.Context, taskID string, after int64, limit int) ([]model.TaskActivity, error) {
-	return s.taskActivity(ctx, `id > $2 ORDER BY id ASC`, taskID, after, limit)
-}
-
-func (s *Store) taskActivity(ctx context.Context, page, taskID string, cursor int64, limit int) ([]model.TaskActivity, error) {
+// The query cuts each session's timeline at every claim, start and release,
+// then picks one owner per piece.
+func (s *Store) TaskSessionWindows(ctx context.Context, taskID string) ([]SessionWindow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+taskActivityColumns+` FROM task_activity WHERE task_id = $1 AND `+page+` LIMIT $3`,
-		taskID, cursor, limit)
+		`WITH w AS (
+		   SELECT a.id, a.external_session_id AS sid, a.agent, a.started_at,
+		          l.task_id, l.actor_id, l.acquired_at,
+		          COALESCE(l.released_at, 'infinity') AS released_at
+		     FROM agent_sessions a
+		     JOIN leases l ON l.id = a.lease_id
+		    WHERE a.external_session_id IN (
+		          SELECT a2.external_session_id
+		            FROM agent_sessions a2
+		            JOIN leases l2 ON l2.id = a2.lease_id
+		           WHERE l2.task_id = $1)
+		 ), cuts AS (
+		   SELECT sid, acquired_at AS at FROM w
+		   UNION SELECT sid, released_at FROM w
+		   UNION SELECT sid, GREATEST(started_at, acquired_at) FROM w
+		 ), pieces AS (
+		   SELECT sid, at AS from_at, lead(at) OVER (PARTITION BY sid ORDER BY at) AS to_at FROM cuts
+		 )
+		 SELECT p.sid, o.agent, o.actor_id, p.from_at, NULLIF(p.to_at, 'infinity')
+		   FROM pieces p
+		  CROSS JOIN LATERAL (
+		        SELECT * FROM w
+		         WHERE w.sid = p.sid AND w.acquired_at <= p.from_at AND w.released_at >= p.to_at
+		         ORDER BY w.started_at <= p.from_at DESC,
+		                  CASE WHEN w.started_at <= p.from_at THEN w.started_at END DESC,
+		                  w.started_at, w.id DESC
+		         LIMIT 1) o
+		  WHERE o.task_id = $1
+		  ORDER BY p.from_at, p.sid`, taskID)
 	if err != nil {
-		return nil, fmt.Errorf("list task activity for %s: %w", taskID, err)
+		return nil, fmt.Errorf("list session windows of %s: %w", taskID, err)
 	}
-	return scanTaskActivity(rows)
-}
-
-func scanTaskActivity(rows *sql.Rows) ([]model.TaskActivity, error) {
 	defer rows.Close()
-	var out []model.TaskActivity
+	var out []SessionWindow
 	for rows.Next() {
-		var a model.TaskActivity
-		var attrsRaw []byte
-		if err := rows.Scan(&a.ID, &a.Task, &a.Actor, &a.Agent, &a.Session, &a.At, &a.Event, &attrsRaw); err != nil {
-			return nil, fmt.Errorf("scan task activity: %w", err)
+		var w SessionWindow
+		var to sql.NullTime
+		if err := rows.Scan(&w.Session, &w.Agent, &w.Actor, &w.From, &to); err != nil {
+			return nil, fmt.Errorf("scan session window: %w", err)
 		}
-		if len(attrsRaw) > 0 {
-			if err := json.Unmarshal(attrsRaw, &a.Attrs); err != nil {
-				return nil, fmt.Errorf("unmarshal task activity attrs: %w", err)
-			}
+		w.From = w.From.UTC()
+		if to.Valid {
+			w.To = to.Time.UTC()
 		}
-		out = append(out, a)
+		out = append(out, w)
 	}
 	return out, rows.Err()
-}
-
-// PurgeTaskActivity deletes rows past their retention window (WL-REQ-1235):
-// a closed task's rows older than 2 hours, or any task's rows older than 7
-// days regardless of state (assumption A1 — an open task should not
-// accumulate unbounded rows). Called on the lease sweeper's tick.
-func (s *Store) PurgeTaskActivity(ctx context.Context, now time.Time) (int64, error) {
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM task_activity a USING tasks t
-		  WHERE t.id = a.task_id
-		    AND ((`+taskClosed("t")+` AND a.at < $1::timestamptz - interval '2 hours')
-		         OR a.at < $1::timestamptz - interval '7 days')`,
-		now.UTC())
-	if err != nil {
-		return 0, fmt.Errorf("purge task activity: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("purge task activity: rows affected: %w", err)
-	}
-	return n, nil
 }

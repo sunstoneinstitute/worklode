@@ -106,11 +106,10 @@ func (s *server) taskPageData(ctx context.Context, sub Subject, id string, p mod
 	if page.Relations, err = s.taskRelations(ctx, detail, blocked); err != nil {
 		return nil, err
 	}
-	activity, err := s.st.TaskActivityBefore(ctx, t.ID, 0, 1)
-	if err != nil {
+	running := slices.ContainsFunc(page.AgentSessions, func(a model.AgentSession) bool { return a.EndedAt == nil })
+	if page.HasActivity, err = s.hasActivity(ctx, t.ID, running); err != nil {
 		return nil, err
 	}
-	page.HasActivity = len(activity) > 0
 
 	cost, err := s.st.TaskCost(ctx, t.ID, true, time.Time{}, time.Time{})
 	if err != nil {

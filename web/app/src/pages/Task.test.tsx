@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ActivityRow } from "@/api/task"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
-import { taskDb, taskPage } from "@/mocks/pages/task"
+import { activityId, taskDb, taskPage } from "@/mocks/pages/task"
 import { renderApp } from "@/test/render"
 
 /** jsdom has no EventSource. This one records each connection, for a test to feed. */
@@ -55,7 +55,7 @@ async function open(name: string) {
   return details
 }
 
-const row = (id: number): ActivityRow => ({ id, at: "2026-10-20T10:00:00Z", event: "tool_result", summary: `call ${id};`, session: "0198f3a2-aaaa-bbbb-cccc-1234567890ab" })
+const row = (n: number): ActivityRow => ({ id: activityId(n), at: "2026-10-20T10:00:00Z", event: "user_prompt", summary: `call ${n};`, session: "0198f3a2-aaaa-bbbb-cccc-1234567890ab" })
 const calls = (log: HTMLElement) => within(log).getAllByRole("listitem").map((li) => /(call \d+);/.exec(li.textContent!)?.[1])
 
 describe("the task page (WL-REQ-1755)", () => {
@@ -248,10 +248,10 @@ describe("Activity (WL-REQ-1237)", () => {
   it("follows the task from the newest row it read, each row once", async () => {
     await renderApp("/projects/p1/feature/1")
     const activity = await open("Activity")
-    expect(await within(activity).findByText("Bash ok 1.2s")).toBeInTheDocument()
+    expect(await within(activity).findByText("Explore 7 tool calls 1.5s")).toBeInTheDocument()
     await waitFor(() => expect(FakeEventSource.opened).toHaveLength(1))
     const [stream] = FakeEventSource.opened
-    expect(stream.url).toBe("/api/v1/tasks/WL-1/activity/events?after=12")
+    expect(stream.url).toBe(`/api/v1/tasks/WL-1/activity/events?after=${activityId(12)}`)
     act(() => [row(12), row(13), row(14), row(13)].forEach((r) => stream.send(r)))
     await within(activity).findByText("call 14;")
     expect(calls(activity).slice(0, 3)).toEqual(["call 14", "call 13", undefined])
@@ -283,6 +283,15 @@ describe("Activity (WL-REQ-1237)", () => {
     expect(calls(activity).slice(0, 204)).toEqual(Array.from({ length: 204 }, (_, i) => `call ${216 - i}`))
   })
 
+  it("says so when the log cannot be read, and keeps the rest of the page", async () => {
+    server.use(http.get("/api/v1/tasks/:id/activity", () => HttpResponse.json({ error: "activity could not be read from ClickHouse" }, { status: 502 })))
+    await renderApp("/projects/p1/feature/1")
+    const activity = await open("Activity")
+    expect(await within(activity).findByText("Couldn't load the activity.", undefined, { timeout: 5_000 })).toBeInTheDocument()
+    expect(FakeEventSource.opened).toHaveLength(0)
+    expect(screen.getByRole("heading", { level: 1, name: "WL-1: Draft launch copy" })).toBeInTheDocument()
+  })
+
   it("collapses a long summary", async () => {
     taskDb.tasks["WL-2"] = taskPage({ id: "WL-2", has_activity: true })
     taskDb.activity["WL-2"] = [{ ...row(1), summary: `529 ${"overloaded ".repeat(30)}` }]
@@ -300,7 +309,7 @@ describe("Activity (WL-REQ-1237)", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     FakeEventSource.opened[0].fail(FakeEventSource.CLOSED)
     vi.advanceTimersByTime(2_000)
-    expect(FakeEventSource.opened.map((s) => s.url)).toEqual(["/api/v1/tasks/WL-1/activity/events?after=12", "/api/v1/tasks/WL-1/activity/events?after=20"])
+    expect(FakeEventSource.opened.map((s) => s.url)).toEqual([12, 20].map((n) => `/api/v1/tasks/WL-1/activity/events?after=${activityId(n)}`))
   })
 
   it("starts at the log's beginning when it read no rows, and stops when closed", async () => {
