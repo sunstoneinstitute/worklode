@@ -158,8 +158,19 @@ func TestRunRenderAndTable(t *testing.T) {
 		"WL-2: It ran out of memory. Its work is in saved/2.")
 	got = renderRun(func(w io.Writer) { RunTable(w, []model.Run{r}) })
 	wantAll(t, got, "RUN", "ended: stopped", "$60.00", "ada")
-	got = renderRun(func(w io.Writer) { RunStoppedRender(w, r) })
-	wantAll(t, got, "2 tasks", "lode run report 12")
+	got = renderRun(func(w io.Writer) { RunStoppedRender(w, r, true) })
+	wantAll(t, got, "run 12 ended", "2 tasks", "lode run report 12")
+	if strings.Contains(got, "Nothing changed") {
+		t.Errorf("a stop that counted says nothing changed:\n%s", got)
+	}
+	got = renderRun(func(w io.Writer) { RunStoppedRender(w, r, false) })
+	wantAll(t, got, "Nothing changed: run 12 ended", "it was stopped", "2 tasks")
+	r.EndReason = model.RunEndExpired
+	for i := range r.Attempts {
+		r.Attempts[i].EndedAt = new(time.Now())
+	}
+	got = renderRun(func(w io.Writer) { RunStoppedRender(w, r, false) })
+	wantAll(t, got, "Nothing changed: run 12 ended", "its time was up", "None of its work is under way any more.")
 }
 
 // TestRunClientPaths pins the request each call of a runner makes.

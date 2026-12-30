@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -77,6 +78,10 @@ func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Parent = strings.TrimSpace(req.Parent)
 	req.FollowUpTo = strings.TrimSpace(req.FollowUpTo)
+	// A child changes what its parent is: work done in its subtasks.
+	if req.Parent != "" && !s.notInRun(w, r, permTaskWrite) {
+		return
+	}
 	if strings.TrimSpace(string(req.Title)) == "" {
 		writeErr(w, http.StatusUnprocessableEntity, "title is required")
 		return
@@ -626,6 +631,13 @@ func taskGuardedFields(req model.EditTaskInput, planDoc int64) map[string]string
 	return sent
 }
 
+// textOnly reports whether an edit touches nothing but the task's title and
+// body. Any field it does not know counts as something else.
+func textOnly(req model.EditTaskInput) bool {
+	req.Title, req.Body, req.Blocks, req.IfBodySHA256, req.LockSession = nil, nil, nil, "", ""
+	return reflect.ValueOf(req).IsZero()
+}
+
 // patchTask handles PATCH /api/v1/tasks/{id}: updates only the sent fields.
 // An optional "state" field requests a state transition in the same event;
 // see patchStateFrom for the three transitions PATCH may perform.
@@ -650,7 +662,7 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "no fields to update")
 		return
 	}
-	if req.State != nil && !s.notInRun(w, r, permTaskWrite) {
+	if !textOnly(req) && !s.notInRun(w, r, permTaskWrite) {
 		return
 	}
 	if req.Due != nil {

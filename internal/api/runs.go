@@ -218,7 +218,7 @@ var runRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.RunReport{}},
 	},
 	"POST /api/v1/runs/{id}/stop": {
-		summary:   "End a run, as a person at any time or as its runner with the epoch; no agent starts and nothing merges after it",
+		summary:   "End a run, as a person at any time or as its runner with the epoch; no agent starts and nothing merges after it. A person's stop also counts on a run that ended by itself and still holds a task",
 		request:   model.EndRunInput{},
 		responses: map[int]any{http.StatusOK: model.Run{}},
 	},

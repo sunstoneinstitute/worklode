@@ -227,7 +227,8 @@ type RunLeftOut struct {
 }
 
 // EndRunInput is the body of POST /api/v1/runs/{id}/stop. A person sends it
-// with no epoch and no reason; the runner sends both.
+// with no epoch and no reason; the runner sends both. A person's stop counts
+// as long as work of the run is open, also when the run has ended by itself.
 type EndRunInput struct {
 	Epoch  int64        `json:"epoch,omitempty"`
 	Reason RunEndReason `json:"reason,omitempty"`

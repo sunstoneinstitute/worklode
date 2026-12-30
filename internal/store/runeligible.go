@@ -17,10 +17,15 @@ import (
 // $1 is the run's projects, $2 its kinds, $3 the tasks the person named, and
 // $4 the run, 0 in a preview.
 //
-// Naming a task overrides one rule only: a task an earlier run left to a
-// person is not picked up again until a person says so. What an earlier run
-// left for lack of money, because it was stopped, or for an outage says
-// nothing about the task, so the next run goes on with it.
+// Naming a task overrides two rules, both of which wait for a person to say
+// so:
+//   - A task an earlier run left to a person is not picked up again. What an
+//     earlier run left for lack of money, because it was stopped, or for an
+//     outage says nothing about the task, so the next run goes on with it.
+//   - A task that a sandboxed agent filed is not picked up, or a misled agent
+//     could give itself work. A person accepts it once: by naming it for a
+//     run, this one or an earlier one, or by publishing it from draft. An
+//     agent can do neither (requireTaskScope in internal/api).
 var runRefusal = `CASE
 	WHEN t.deleted_at IS NOT NULL THEN 'deleted'
 	WHEN EXISTS (SELECT 1 FROM run_attempts ra WHERE ra.task_id = t.id AND ra.run_id = $4) THEN 'tried'
@@ -29,6 +34,11 @@ var runRefusal = `CASE
 	WHEN t.project_id <> ALL ($1::text[]) THEN 'project'
 	WHEN t.kind <> ALL ($2::text[]) OR t.kind IN ('` + strings.Join(neverRunKinds, `', '`) + `') THEN 'kind'
 	WHEN cardinality($3::text[]) > 0 AND t.id <> ALL ($3::text[]) THEN 'unnamed'
+	WHEN t.created_by = '` + SandboxActor + `' AND t.id <> ALL ($3::text[])
+	     AND NOT EXISTS (SELECT 1 FROM run_tasks rt WHERE rt.task_id = t.id)
+	     AND NOT EXISTS (SELECT 1 FROM state_log sl WHERE sl.entity_kind = 'task' AND sl.entity_id = t.id
+	                        AND sl.change->>'field' = 'state' AND sl.change->>'old' = 'draft'
+	                        AND sl.change->>'new' = 'ready') THEN 'agent-filed'
 	WHEN t.human_only THEN 'human-only'
 	WHEN t.needs_decomposition THEN 'needs-decomposition'
 	WHEN EXISTS (SELECT 1 FROM task_edges c JOIN tasks ct ON ct.id = c.from_task AND ct.deleted_at IS NULL
@@ -58,6 +68,7 @@ var runRefusals = map[string]string{
 	"project":             "its project is not part of the run",
 	"kind":                "the run does not take tasks of its kind",
 	"unnamed":             "it is not one of the named tasks",
+	"agent-filed":         "an agent filed it and no person has accepted it; name it to let a run take it",
 	"human-only":          "only a person may do it",
 	"needs-decomposition": "it must be split into smaller tasks first",
 	"children":            "the work is in its subtasks",

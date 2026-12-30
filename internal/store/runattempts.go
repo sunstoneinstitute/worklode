@@ -381,8 +381,10 @@ func (s *Store) repeatLaunch(ctx context.Context, runID, epoch, attemptID int64,
 	return &l, nil
 }
 
-// StartAgent pays for one more launch on a task the run holds. A resume counts
-// against the run's restarts, a repair against its repairs. The reservation is
+// StartAgent pays for one more launch on a task the run holds. A repair counts
+// against the run's repairs. A resume counts against its restarts when the
+// launch before it crashed or hung, and costs nothing after an outage, a stop
+// or empty money, which say nothing about the task. The reservation is
 // what the task or the run has left, whichever is less, and at least
 // minLaunchMicros.
 func (s *Store) StartAgent(ctx context.Context, runID, attemptID int64, in model.StartAgentInput) (out *model.StartAgentResponse, err error) {
@@ -391,20 +393,15 @@ func (s *Store) StartAgent(ctx context.Context, runID, attemptID int64, in model
 	if in.RequestID == "" {
 		return nil, &FieldError{"request_id", "is required"}
 	}
-	var counter string
 	switch in.Purpose {
-	case model.AgentResume:
-		counter = "restarts"
-	case model.AgentRepair:
-		counter = "repairs"
-	case model.AgentRebase:
+	case model.AgentResume, model.AgentRepair, model.AgentRebase:
 	default:
 		return nil, &FieldError{"purpose", fmt.Sprintf("must be resume, repair or rebase, not %q", in.Purpose)}
 	}
 	if err := s.expireRun(ctx, runID); err != nil {
 		return nil, err
 	}
-	l, err := s.startAgent(ctx, runID, attemptID, in, counter)
+	l, err := s.startAgent(ctx, runID, attemptID, in)
 	if errors.Is(err, errRepeated) {
 		l, err = s.repeatLaunch(ctx, runID, in.Epoch, attemptID, in.RequestID)
 	}
@@ -419,7 +416,7 @@ func (s *Store) StartAgent(ctx context.Context, runID, attemptID int64, in model
 	return &model.StartAgentResponse{Agent: &l.agent.RunAgent, TaskToken: l.token}, nil
 }
 
-func (s *Store) startAgent(ctx context.Context, runID, attemptID int64, in model.StartAgentInput, counter string) (*launch, error) {
+func (s *Store) startAgent(ctx context.Context, runID, attemptID int64, in model.StartAgentInput) (*launch, error) {
 	var l *launch
 	err := s.recordRunEvent(ctx, "cli", "run.agent_started", runID, nil, func(tx *sql.Tx, eventID int64) error {
 		run, err := lockRunFor(tx, runID, in.Epoch)
@@ -445,13 +442,17 @@ func (s *Store) startAgent(ctx context.Context, runID, attemptID int64, in model
 		if reason := runNoStart(run, s.nowFn()); reason != "" {
 			return &noAttempt{reason}
 		}
+		counter, err := launchCounter(tx, attemptID, in.Purpose)
+		if err != nil {
+			return err
+		}
 		switch {
 		case a.ended() || a.State == model.AttemptMerged:
 			return fmt.Errorf("the attempt on %s is %s: %w", a.Task, a.State, ErrRunConflict)
 		case !a.leaseOpen:
 			return fmt.Errorf("somebody took task %s: %w", a.Task, ErrLeased)
-		case in.Purpose == model.AgentResume && a.Restarts >= run.Limits.MaxRestarts,
-			in.Purpose == model.AgentRepair && a.Repairs >= run.Limits.MaxRepairs:
+		case counter == "restarts" && a.Restarts >= run.Limits.MaxRestarts,
+			counter == "repairs" && a.Repairs >= run.Limits.MaxRepairs:
 			return fmt.Errorf("task %s has used all the %s the run allows: %w", a.Task, counter, ErrRunConflict)
 		}
 		if g, err := openAgent(tx, attemptID); err != nil {
@@ -482,6 +483,29 @@ func (s *Store) startAgent(ctx context.Context, runID, attemptID int64, in model
 		return nil, err
 	}
 	return l, nil
+}
+
+// launchCounter is the column of run_attempts that a launch for purpose counts
+// in, or "" when it is free. The attempt is locked and none of its launches is
+// open, or the caller refuses the launch anyway.
+func launchCounter(tx *sql.Tx, attemptID int64, purpose model.AgentPurpose) (string, error) {
+	switch purpose {
+	case model.AgentRepair:
+		return "repairs", nil
+	case model.AgentResume:
+	default:
+		return "", nil
+	}
+	var last model.AgentOutcome
+	err := tx.QueryRow(`SELECT outcome FROM run_agents WHERE attempt_id = $1 AND ended_at IS NOT NULL
+	                     ORDER BY id DESC LIMIT 1`, attemptID).Scan(&last)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("last launch of attempt %d: %w", attemptID, err)
+	}
+	if last == model.AgentCrashed || last == model.AgentHung {
+		return "restarts", nil
+	}
+	return "", nil
 }
 
 // agentOutcomes are the ways a launch can end.

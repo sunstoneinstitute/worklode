@@ -271,19 +271,32 @@ func RunRender(w io.Writer, r model.Run) {
 	}
 }
 
-// RunStoppedRender confirms a stop, and says what is still to come.
-func RunStoppedRender(w io.Writer, r model.Run) {
-	open := 0
+// RunStoppedRender confirms a stop, and says what is still to come. A stop
+// that found nothing left to stop did not change the run, and says that.
+func RunStoppedRender(w io.Writer, r model.Run, changed bool) {
+	open := RunOpenTasks(r)
+	if !changed {
+		fmt.Fprint(w, "Nothing changed: ")
+	}
+	fmt.Fprintf(w, "run %d %s.\n", r.ID, runState(r))
+	if !changed && open == 0 {
+		fmt.Fprintln(w, "None of its work is under way any more.")
+	}
+	if open > 0 {
+		fmt.Fprintf(w, "Its runner now ends the agents and saves the work of %s; then see: lode run report %d\n",
+			count(open, "task"), r.ID)
+	}
+}
+
+// RunOpenTasks counts the tasks the run still holds. An ended run holds some
+// until its runner has put their work away.
+func RunOpenTasks(r model.Run) (open int) {
 	for _, a := range r.Attempts {
 		if a.EndedAt == nil {
 			open++
 		}
 	}
-	fmt.Fprintf(w, "run %d %s.\n", r.ID, runState(r))
-	if open > 0 {
-		fmt.Fprintf(w, "Its runner now ends the agents and saves the work of %s; then see: lode run report %d\n",
-			count(open, "task"), r.ID)
-	}
+	return open
 }
 
 // runState says in a few words where a run is.

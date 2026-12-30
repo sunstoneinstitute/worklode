@@ -188,8 +188,9 @@ func confirmRun(cmd *cobra.Command) error {
 }
 
 // runArg is the run a command is about: the one named, or else the current
-// project's newest one, or its newest live one.
-func runArg(ctx context.Context, c *cli.Client, cfg cli.Config, args []string, live bool) (int64, error) {
+// project's newest one. With stop it is the live one, or else the newest as
+// long as it holds a task: a person may stop that too.
+func runArg(ctx context.Context, c *cli.Client, cfg cli.Config, args []string, stop bool) (int64, error) {
 	if len(args) == 1 {
 		id, err := strconv.ParseInt(args[0], 10, 64)
 		if err != nil || id <= 0 {
@@ -201,17 +202,33 @@ func runArg(ctx context.Context, c *cli.Client, cfg cli.Config, args []string, l
 	if sc.Project == "" {
 		return 0, errors.New("name the run: no project could be worked out from here")
 	}
-	resp, _, err := c.ListRuns(ctx, model.RunListParams{Project: sc.Project, Live: live, Limit: 1})
+	if stop {
+		resp, _, err := c.ListRuns(ctx, model.RunListParams{Project: sc.Project, Live: true, Limit: 1})
+		if err != nil {
+			return 0, err
+		}
+		if len(resp.Runs) > 0 {
+			return resp.Runs[0].ID, nil
+		}
+	}
+	resp, _, err := c.ListRuns(ctx, model.RunListParams{Project: sc.Project, Limit: 1})
 	if err != nil {
 		return 0, err
 	}
 	if len(resp.Runs) == 0 {
-		if live {
-			return 0, fmt.Errorf("no run is under way for project %s", sc.Project)
-		}
 		return 0, fmt.Errorf("project %s has had no run", sc.Project)
 	}
-	return resp.Runs[0].ID, nil
+	id := resp.Runs[0].ID
+	if stop {
+		r, _, err := c.GetRun(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if cli.RunOpenTasks(r) == 0 {
+			return 0, fmt.Errorf("no run is under way for project %s; its last one, run %d, has ended and holds no task", sc.Project, id)
+		}
+	}
+	return id, nil
 }
 
 func newRunStopCmd() *cobra.Command {
@@ -220,7 +237,17 @@ func newRunStopCmd() *cobra.Command {
 		Use:         "stop [run]",
 		Annotations: remote(),
 		Short:       "Stop a run now: no agent starts and nothing merges after it (default: the current project's live run)",
-		Args:        cobra.MaximumNArgs(1),
+		Long: `Stop a run now. No agent starts and nothing merges after it. The run's runner
+ends the agents, takes queued pull requests out of the merge queue and saves
+the work of every open task.
+
+A run that ended by itself, because its time was up or its money was gone, may
+still hold tasks. A stop counts then too. When the run holds no task any more,
+the stop changes nothing and says so.
+
+Without an argument it is the current project's live run, or else its newest
+run while that still holds a task.`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, cfg, err := newAPIClientWithConfig(cmd)
 			if err != nil {
@@ -230,6 +257,9 @@ func newRunStopCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// Only the message needs what the run was like before, so failing
+			// to read it must not get in the way of the stop.
+			before, _, readErr := c.GetRun(cmd.Context(), id)
 			r, raw, err := c.StopRun(cmd.Context(), id, model.EndRunInput{Note: note})
 			if err != nil {
 				return err
@@ -238,7 +268,8 @@ func newRunStopCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			cli.RunStoppedRender(cmd.OutOrStdout(), r)
+			same := readErr == nil && before.EndedAt != nil && r.EndedAt != nil && before.EndedAt.Equal(*r.EndedAt)
+			cli.RunStoppedRender(cmd.OutOrStdout(), r, !same)
 			return nil
 		},
 	}
