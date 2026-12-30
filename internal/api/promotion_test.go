@@ -31,6 +31,10 @@ func TestNewFactAsksForSignOffAgain(t *testing.T) {
 	decodeBody(t, it.do("rob", "POST", idea+"/sources",
 		map[string]any{"name": "Dam list", "type": "link", "status": "draft"}), http.StatusCreated, &source)
 
+	var kept model.ProjectDocument
+	decodeBody(t, it.do("rob", "POST", idea+"/sources",
+		map[string]any{"name": "Dams", "url": "https://example.org/dams", "type": "link", "status": "draft"}), http.StatusCreated, &kept)
+
 	renamed := proposal("RIVERS")
 	renamed.Name = "Rivers and dams"
 	for _, fact := range []struct {
@@ -80,6 +84,9 @@ func TestNewFactAsksForSignOffAgain(t *testing.T) {
 		{"ada", "PATCH", idea, map[string]any{"body": "Who dams them now?"}},
 		{"rob", "PUT", "/api/v1/intake/" + id + "/proposal", renamed},
 		{"rob", "POST", "/api/v1/tasks/" + id + "/assign", nil},
+		{"rob", "PUT", idea + "/pre-research", map[string]any{"date": "2026-10-05"}},
+		{"rob", "PATCH", "/api/v1/documents/" + kept.ID, map[string]any{"name": " Dams ", "url": "https://example.org/dams "}},
+		{"rob", "PATCH", "/api/v1/documents/" + kept.ID, map[string]any{}},
 	} {
 		if after := it.ok(id, same.who, same.method, same.path, same.body); after.Revision != before.Revision {
 			t.Errorf("%s %s moved the dossier %s -> %s", same.method, same.path, before.Revision, after.Revision)
@@ -87,6 +94,78 @@ func TestNewFactAsksForSignOffAgain(t *testing.T) {
 	}
 	if out := it.decided(before, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
 		t.Fatalf("promoted to %q, want rivers", out.PromotedTo)
+	}
+}
+
+// TestSourcesUnderSignOff: a source or a finding asks for both sign-offs again,
+// so while they are open only those who carry the idea can write one.
+func TestSourcesUnderSignOff(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	it.tokens["otto"] = humanToken(t, it.st, "otto", "Otto", nil)
+	c := it.adopted()
+	id, idea := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID
+	source := map[string]any{"name": "Dam list", "type": "link", "status": "draft"}
+
+	// Until then anybody can help.
+	var d model.ProjectDocument
+	decodeBody(t, it.do("otto", "POST", idea+"/sources", source), http.StatusCreated, &d)
+	c = it.atGate2(it.get(id))
+	it.ok(id, "otto", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-10-03"})
+	c = it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")})
+	it.decided(c, "edda", "editor", "approve", "")
+
+	const says = "Only sam, who adopted it, its author ada and people on the Crew of its project"
+	document := "/api/v1/documents/" + d.ID
+	writes := []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", idea + "/sources", source},
+		{"PATCH", document, map[string]any{"status": "final"}},
+		{"PATCH", document, map[string]any{}},
+		{"POST", idea + "/litmus-tests", map[string]any{"date": "2026-10-06"}},
+		{"PUT", idea + "/pre-research", map[string]any{"date": "2026-10-06"}},
+		{"DELETE", document, nil},
+	}
+	for _, who := range []string{"otto", "edda", "bot"} {
+		for _, w := range writes {
+			it.refused(id, who, w.method, w.path, w.body, 403, says)
+		}
+	}
+	if rr := openReq(it.h, "POST", idea+"/sources", `{"name":"x","type":"link","status":"draft"}`); rr.Code != 403 || !strings.Contains(errorText(rr), says) {
+		t.Errorf("somebody without a login adds a source = %d: %s", rr.Code, rr.Body)
+	}
+	for i, who := range []string{"ada", "sam", "rob", "ada", "sam", "rob"} {
+		if w := writes[i]; it.do(who, w.method, w.path, w.body).Code/100 != 2 {
+			t.Errorf("%s: %s %s is refused", who, w.method, w.path)
+		}
+	}
+}
+
+// TestSourceNeedsATitleOrAnAddress: an empty row is no source.
+func TestSourceNeedsATitleOrAnAddress(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	id, sources := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID+"/sources"
+	row := func(name, url string) map[string]any {
+		return map[string]any{"name": name, "url": url, "type": "link", "status": "draft"}
+	}
+	const says, address = "Give this source a title or an address", "https://example.org/dams"
+	it.refused(id, "sam", "POST", sources, row("", ""), 400, says)
+	it.refused(id, "sam", "POST", sources, row(" ", "\t"), 400, says)
+	var d model.ProjectDocument
+	decodeBody(t, it.do("sam", "POST", sources, row("", " "+address)), http.StatusCreated, &d)
+	if d.Name != address || d.URL != address {
+		t.Errorf("a source with only an address = %q at %q, want the address as its title", d.Name, d.URL)
+	}
+	document := "/api/v1/documents/" + d.ID
+	it.refused(id, "sam", "PATCH", document, map[string]any{"name": "", "url": " "}, 400, says)
+	decodeBody(t, it.do("sam", "PATCH", document, map[string]any{"name": "Dam list", "url": ""}), http.StatusOK, &d)
+	it.refused(id, "sam", "PATCH", document, map[string]any{"name": " "}, 400, says)
+	if d.Name != "Dam list" || d.URL != "" {
+		t.Errorf("a source with only a title = %q at %q", d.Name, d.URL)
 	}
 }
 
