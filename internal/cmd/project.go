@@ -431,10 +431,11 @@ func newProjectRallyCmd() *cobra.Command {
 func newProjectSetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "set",
-		Short: "Set one field on a project: decision, flow, focus, focus-note, or settings",
+		Short: "Set one field on a project: decision, default-deliverables, flow, focus, focus-note, or settings",
 	}
 	cmd.AddCommand(newProjectSetFocusCmd(), newProjectSetFocusNoteCmd(),
-		newProjectSetDecisionCmd(), newProjectSetFlowCmd(), newProjectSetSettingsCmd())
+		newProjectSetDecisionCmd(), newProjectSetFlowCmd(), newProjectSetSettingsCmd(),
+		newProjectSetDefaultDeliverablesCmd())
 	return cmd
 }
 
@@ -601,6 +602,37 @@ func newProjectSetFocusCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&clear, "clear", false, "clear the project's focus")
 	return cmd
+}
+
+// newProjectSetDefaultDeliverablesCmd is `lode project set default-deliverables
+// <ref…> <id>`: replace what closes a task of the project that says nothing of
+// its own (WL-REQ-1615). The id is last because the refs are variadic, and
+// naming none clears the list, as `lode task set skills <id>` does.
+func newProjectSetDefaultDeliverablesCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "default-deliverables <ref…> <id>",
+		Annotations:       remote(),
+		ValidArgsFunction: projectSetDefaultDeliverablesArgs,
+		Short:             "Replace what closes a project's tasks by default: merge, manual, or deliverable ids (no refs clears it)",
+		Args:              cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newAPIClient(cmd)
+			if err != nil {
+				return err
+			}
+			last := len(args) - 1
+			p, raw, err := c.SetProjectDefaultDeliverables(cmd.Context(), args[last], args[:last])
+			if err != nil {
+				return err
+			}
+			if jsonOut(cmd) {
+				printRaw(cmd, raw)
+				return nil
+			}
+			cli.DefaultDeliverablesLine(cmd.OutOrStdout(), p.DefaultDeliverables)
+			return nil
+		},
+	}
 }
 
 // newProjectSetFocusNoteCmd is `lode project set focus-note <id>`: set or

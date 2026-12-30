@@ -137,6 +137,8 @@ func buildOpenAPI(guards map[string]routeGuard, docs map[string]routeDoc) ([]byt
 	// Every schema is an internal/model type; drop the package prefix
 	// swaggest adds so model.Task is #/components/schemas/Task.
 	r.DefaultOptions = append(r.DefaultOptions, jsonschema.StripDefinitionNamePrefix("Model"), tableContentOverride)
+	// On the wire it is a nullable list of strings, whatever its Go shape.
+	r.AddTypeMapping(model.DoneRefsEdit{}, []string(nil))
 	r.Spec.Info.Title = "Worklode API"
 	r.Spec.Info.Version = buildinfo.Version
 	r.Spec.SetHTTPBearerTokenSecurity(openAPISecurity, "wl_ + 40 hex",
