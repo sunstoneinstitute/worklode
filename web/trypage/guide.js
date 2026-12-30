@@ -193,7 +193,7 @@ export function guide(host, { personas, version, start, close }) {
 }
 
 const NOT_YET = [
-  "The hidden test sequences have not run through to the end on this version.",
+  "The hidden tests still find mistakes. In the last run, with 40% of them, 73,153 steps went right and 455 wrong. Most causes are fixed here. One is not: after a change, an approval can be confirmed before anyone explains what the change means.",
   "No real past project has been replayed, and no colleague has tried it.",
   "This is not in production. Nothing here is connected to your real Worklode.",
 ]
