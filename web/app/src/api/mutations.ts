@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api } from "./client"
 import { type ListResource, useCreateInList, useRemoveFromList, useUpdateInList } from "./list-mutations"
+import { firstDifference } from "@/editor/compare"
 import { type BodySubject, type BodyTarget, HttpError, failure, projectCrewKey, queryKeys } from "./queries"
 import type { components } from "./schema"
 import type { Idea, ProjectDocument, Task } from "./types"
@@ -306,39 +307,71 @@ export async function unlockBody(kind: LockKind, id: string) {
 
 export type BodyConflict = components["schemas"]["BodyConflict"]
 export type BodySave = { blocks: components["schemas"]["EditorBlock"][]; if_body_sha256: string; lock_session: string }
-export type BodySaveResult = { ok: true; body: string } | { ok: false; conflict: BodyConflict } | { ok: false; lock: BodyLock }
+type EditorBlock = components["schemas"]["EditorBlock"]
+export type BlockRefusal = components["schemas"]["BlockRefusal"]
+/** Why a body is not stored as the writer sees it: refused, or stored so that it reads differently from `block` on */
+export type SaveProblem = { kind: "refused" | "differs"; block: BlockRefusal }
+type Refused = { ok: false; conflict: BodyConflict } | { ok: false; lock: BodyLock } | { ok: false; refused: BlockRefusal }
+/** `problem`: what the check of the stored blocks against the ones sent found */
+export type BodySaveResult = { ok: true; sha: string; problem?: SaveProblem } | Refused
 
-/** Saves a body; a 409 is the newer stored text (BodyConflict) or the lock (BodyLock) */
+/** A blocks write's 409 or 422, or undefined for another refusal */
+function refusal(error: unknown, status: number): Refused | undefined {
+  if (!error || typeof error !== "object") return undefined
+  if (status === 409 && "body_sha256" in error) return { ok: false, conflict: error as BodyConflict }
+  if (status === 409 && "holder" in error) return { ok: false, lock: error as BodyLock }
+  const { refused } = error as components["schemas"]["BodyRefusal"]
+  if (status === 422 && refused) return { ok: false, refused }
+  return undefined
+}
+
+/** Compares the blocks a writer saw with the stored ones the answer carries, and reports the result */
+function checkStored(kind: LockKind, sent: EditorBlock[], stored: EditorBlock[]): SaveProblem | undefined {
+  const block = firstDifference(sent, stored)
+  // Counted by the server. A report that fails changes nothing for the writer.
+  api.POST("/api/v1/editor-checks", { body: { kind, result: block ? "different" : "same", block_type: block?.type } }).catch(() => {})
+  return block ? { kind: "differs", block: { block_id: (block as { id?: string }).id, block_type: block.type } } : undefined
+}
+
+/**
+ * Saves a body and checks what was stored. A 409 is the newer stored text
+ * (BodyConflict) or the lock (BodyLock), a 422 the block that Markdown can't hold.
+ */
 export async function saveBody(target: BodyTarget, subject: BodySubject, input: BodySave): Promise<BodySaveResult> {
+  const query = { as: "blocks" }
   const answer =
     target.kind === "rule"
-      ? await api.PUT("/api/v1/rules/{id}", { params: { path: { id: target.ref } }, body: { ...input, heading: subject.heading } })
-      : await api.PUT("/api/v1/docs/{id}/body", { params: { path: { id: subject.lockId } }, body: input })
+      ? await api.PUT("/api/v1/rules/{id}", { params: { path: { id: target.ref }, query }, body: { ...input, heading: subject.heading } })
+      : await api.PUT("/api/v1/docs/{id}/body", { params: { path: { id: subject.lockId }, query }, body: input })
   const { data, error, response } = answer
-  if (data) return { ok: true, body: data.body ?? "" }
-  if (response.status === 409) {
-    if (error && "body_sha256" in error) return { ok: false, conflict: error as BodyConflict }
-    return { ok: false, lock: error as BodyLock }
-  }
+  if (data) return { ok: true, sha: data.body_sha256 ?? "", problem: checkStored(target.kind, input.blocks, data.blocks ?? []) }
+  const refused = refusal(error, response.status)
+  if (refused) return refused
   throw failure(error as ErrorResponse, response)
 }
 
-export type FormSubmitResult = { ok: true } | { ok: false; conflict: BodyConflict } | { ok: false; lock: BodyLock }
-type RawSubmit = (url: string, init: { body: unknown }) => Promise<{ error?: unknown; response: Response }>
+export type FormSubmitResult = { ok: true; record?: FormRecord; problem?: SaveProblem } | Refused
+/** What a write route answers: the record as it now is */
+type FormRecord = { updated_at?: string; body_sha256?: string }
+type RawSubmit = (url: string, init: { body: unknown }) => Promise<{ data?: unknown; error?: unknown; response: Response }>
 
 /**
  * Submits a schema-built form to its write route (WL-REQ-1886). The body is
- * typed at the config (WL-REQ-1887), so this takes it as it is. A 409 is as
- * for saveBody; any other refusal throws.
+ * typed at the config (WL-REQ-1887), so this takes it as it is. A 409 and a
+ * block's 422 are as for saveBody; any other refusal throws. `bodyKind` names
+ * the subject of the `blocks` in the body, which are checked once stored.
  */
-export async function submitForm(method: "POST" | "PATCH" | "PUT", url: string, body: unknown): Promise<FormSubmitResult> {
+export async function submitForm(method: "POST" | "PATCH" | "PUT", url: string, body: unknown, bodyKind?: LockKind): Promise<FormSubmitResult> {
   const send = api[method] as unknown as RawSubmit
-  const { error, response } = await send(url, { body })
-  if (response.ok) return { ok: true }
-  if (response.status === 409) {
-    if (error && typeof error === "object" && "body_sha256" in error) return { ok: false, conflict: error as BodyConflict }
-    if (error && typeof error === "object" && "holder" in error) return { ok: false, lock: error as BodyLock }
+  const { blocks } = body as { blocks?: EditorBlock[] }
+  const checked = bodyKind && blocks
+  const { data, error, response } = await send(checked ? `${url}?as=blocks` : url, { body })
+  if (response.ok) {
+    const record = data as (FormRecord & { blocks?: EditorBlock[] }) | undefined
+    return { ok: true, record, problem: checked && record?.body_sha256 !== undefined ? checkStored(bodyKind, blocks, record.blocks ?? []) : undefined }
   }
+  const refused = refusal(error, response.status)
+  if (refused) return refused
   throw failure((error ?? {}) as ErrorResponse, response)
 }
 

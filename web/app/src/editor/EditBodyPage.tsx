@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
-import { type BodyConflict, saveBody } from "@/api/mutations"
+import { type BodyConflict, type SaveProblem, saveBody } from "@/api/mutations"
 import { type BodySubject, type BodyTarget, HttpError, type ReviewThread, browser, useBodySubject, useMe, useThreads } from "@/api/queries"
 import type { components } from "@/api/schema"
 import { Button } from "@/components/ui/button"
@@ -16,11 +16,14 @@ import { BodyView } from "./BodyView"
 import { CommentPanel } from "./CommentPanel"
 import { ConflictPane } from "./ConflictPane"
 import { LockedDialog } from "./LockedDialog"
-import { sha256Hex } from "./bytes"
+import { SaveNote } from "./SaveNote"
 import { type BodyComments, type SelectionAnchor, type ThreadRange } from "./threads"
 import { LOST_REASON, useBodyLock } from "./use-body-lock"
 
 type EditorBlock = components["schemas"]["EditorBlock"]
+
+// How long an edit may be in memory alone
+const KEEP_MS = 1000
 
 /** The blocks of a stored draft, or null when it holds none */
 function draftBlocks(raw: string): EditorBlock[] | null {
@@ -78,16 +81,43 @@ function BodyEditPage({
   // The blocks the editor was mounted with and the hash the next save is checked against
   const [base, setBase] = useState({ blocks: stored ?? loaded.blocks, sha: stored ? draft.values.sha : loaded.body_sha256, key: 0 })
   const current = useRef<EditorBlock[]>(stored ?? loaded.blocks)
+  // The hash of the text the current blocks were made from, as soon as a save has it
+  const sha = useRef(base.sha)
+  function rebase(next: { blocks: EditorBlock[]; sha: string }) {
+    current.current = next.blocks
+    sha.current = next.sha
+    setBase((b) => ({ ...next, key: b.key + 1 }))
+  }
   const [dirty, setDirty] = useState(stored !== null)
   const [offer, setOffer] = useState(stored !== null)
   const [saving, setSaving] = useState(false)
+  // Set while a save is in flight: state would lag behind a quick second Ctrl+S
+  const inFlight = useRef(false)
   const [conflict, setConflict] = useState<BodyConflict | null>(null)
+  const [problem, setProblem] = useState<SaveProblem>()
   const [dialog, setDialog] = useState(true)
   const [leaveError, setLeaveError] = useState<string>()
   const [editor, setEditor] = useState<BodyEditorInstance | null>(null)
   // A spec's text changes through its rules (WL-REQ-1300); the server refuses its blocks
   const spec = loaded.docKind === "spec"
-  const keepDraft = () => draft.flush({ blocks: JSON.stringify(current.current), sha: base.sha })
+  const keepTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const keepDraft = () => {
+    clearTimeout(keepTimer.current)
+    keepTimer.current = undefined
+    draft.flush({ blocks: JSON.stringify(current.current), sha: sha.current })
+  }
+  const dropDraft = () => {
+    clearTimeout(keepTimer.current)
+    keepTimer.current = undefined
+    draft.clear()
+  }
+  // Leaving drops the edits or has saved them
+  useEffect(() => () => clearTimeout(keepTimer.current), [])
+  // For the timer, which outlives the render it was set in
+  const keep = useRef(keepDraft)
+  useEffect(() => {
+    keep.current = keepDraft
+  })
   const lock = useBodyLock(target.kind, loaded.lockId, { dirty, onBeforeRelease: keepDraft })
   const lost = lock.status === "lost"
   useEffect(() => {
@@ -107,55 +137,64 @@ function BodyEditPage({
   const comments: BodyComments | undefined =
     base.blocks === loaded.blocks ? { source: loaded.blocks, body: loaded.body, highlights, onSelect: setPending } : undefined
 
-  async function save(against: string): Promise<boolean> {
-    if (lock.status !== "held" || saving) return false
+  /** Whether the text is stored as it is shown, with nothing typed since */
+  async function save(against?: string): Promise<boolean> {
+    if (lock.status !== "held" || inFlight.current) return false
+    inFlight.current = true
     setSaving(true)
+    setProblem(undefined)
+    const sent = current.current
     try {
-      const result = await saveBody(target, loaded, { blocks: current.current, if_body_sha256: against, lock_session: lock.session })
+      const result = await saveBody(target, loaded, { blocks: sent, if_body_sha256: against ?? sha.current, lock_session: lock.session })
       if (result.ok) {
-        const sha = await sha256Hex(result.body)
-        setBase((b) => ({ ...b, sha }))
-        setDirty(false)
+        sha.current = result.sha
         setConflict(null)
         setOffer(false)
-        draft.clear()
-        return true
+        setProblem(result.problem)
+        // What was typed while the save ran is not in it
+        const done = !result.problem && current.current === sent
+        setDirty(!done)
+        if (done) dropDraft()
+        else keepDraft()
+        return done
       }
       if ("conflict" in result) setConflict(result.conflict)
       else {
         setConflict(null)
-        lock.lose({ reason: "held", by: "", lock: result.lock })
+        if ("refused" in result) setProblem({ kind: "refused", block: result.refused })
+        else lock.lose({ reason: "held", by: "", lock: result.lock })
       }
     } catch (e) {
       toast.error(`Couldn't save: ${(e as Error).message}`)
     } finally {
+      inFlight.current = false
       setSaving(false)
     }
+    if (dirty) keepDraft()
     return false
   }
 
   function discardDraft() {
-    draft.clear()
-    current.current = loaded.blocks
-    setBase((b) => ({ blocks: loaded.blocks, sha: loaded.body_sha256, key: b.key + 1 }))
+    dropDraft()
+    rebase({ blocks: loaded.blocks, sha: loaded.body_sha256 })
     setDirty(false)
     setOffer(false)
   }
 
   function takeAgain() {
     // The editor comes back with the blocks kept at the loss, checked against the hash it loaded
-    setBase((b) => ({ ...b, blocks: current.current, key: b.key + 1 }))
+    rebase({ blocks: current.current, sha: sha.current })
     if (lock.status === "lost") lock.retry()
   }
 
   async function takeTheirs() {
     const fresh = await reload()
     if (!fresh) return
-    current.current = fresh.blocks
-    setBase((b) => ({ blocks: fresh.blocks, sha: fresh.body_sha256, key: b.key + 1 }))
+    rebase({ blocks: fresh.blocks, sha: fresh.body_sha256 })
     setDirty(false)
     setConflict(null)
-    draft.clear()
+    setProblem(undefined)
+    dropDraft()
   }
 
   return (
@@ -164,20 +203,21 @@ function BodyEditPage({
       onKeyDown={(e) => {
         if (e.key === "s" && (e.metaKey || e.ctrlKey)) {
           e.preventDefault()
-          void save(base.sha)
+          void save()
         }
       }}
     >
       <h1 className="text-2xl md:text-3xl">{loaded.title}</h1>
       <div className="flex items-center gap-4">
         <BodyToolbar editor={editor} disabled={!editable} />
-        <Button type="button" disabled={!editable || !dirty || saving} onClick={() => void save(base.sha)}>
+        <Button type="button" disabled={!editable || !dirty || saving} onClick={() => void save()}>
           {saving ? "Saving…" : "Save"}
         </Button>
         <Button type="button" variant="outline" onClick={guard.requestClose}>
           Close
         </Button>
       </div>
+      {problem && <SaveNote problem={problem} />}
       {spec && <p className="text-sm">A spec's text changes through its rules, so this is read-only.</p>}
       {lock.status === "locked" && !dialog && <p role="status">Read only: someone else is editing this.</p>}
       {lock.status === "lost" && (
@@ -223,6 +263,7 @@ function BodyEditPage({
           onChange={(blocks) => {
             current.current = blocks as unknown as EditorBlock[]
             setDirty(true)
+            keepTimer.current ??= setTimeout(() => keep.current(), KEEP_MS)
             if (lock.status === "held") lock.touch()
           }}
         />
@@ -252,9 +293,9 @@ function BodyEditPage({
         saving={saving}
         error={leaveError}
         onSave={() =>
-          void save(base.sha).then((ok) => {
+          void save().then((ok) => {
             if (ok) guard.proceed()
-            else setLeaveError("Couldn't save. Your changes are still in the editor.")
+            else setLeaveError("Couldn't save everything. Your text is still in the editor.")
           })
         }
         onDiscard={guard.proceed}

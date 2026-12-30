@@ -13,6 +13,7 @@ import { useHtmlDark } from "@/hooks/use-dark-mode"
 import { BodyMenus, useMenuKeys } from "./menus"
 import { isValidLink, pasteHandler } from "./paste"
 import { blockSpecs, keyboard, styleSpecs } from "./schema"
+import { finishText } from "./storable"
 import { bodyRules } from "./storable-extension"
 import { type BodyComments, threadHighlights, useThreadMarks } from "./threads"
 
@@ -140,7 +141,12 @@ interface BodyEditorProps {
 export function BodyEditor({ blocks, onChange, readOnly = false, onEditor, comments, anchors = false }: BodyEditorProps) {
   const isDark = useHtmlDark()
   const editor = useBodyEditor(blocks, anchors)
-  const onKeyDownCapture = useMenuKeys(editor)
+  const onMenuKey = useMenuKeys(editor)
+  const onKeyDownCapture = (event: React.KeyboardEvent) => {
+    // Before Ctrl/Cmd+S can save: the text saved is the text shown
+    if (event.key === "Control" || event.key === "Meta") editor.prosemirrorView?.dispatch(finishText(editor.prosemirrorState))
+    onMenuKey(event)
+  }
   useEffect(() => {
     onEditor?.(editor)
     return () => onEditor?.(null)

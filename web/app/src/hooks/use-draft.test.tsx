@@ -22,6 +22,17 @@ describe("useDraft", () => {
     expect(stored().saved_at).toEqual(expect.any(String))
   })
 
+  it("writes every 2 s while typing goes on", () => {
+    vi.useFakeTimers()
+    const { result } = open()
+    act(() => vi.advanceTimersByTime(500))
+    for (let i = 0; i < 12; i++) {
+      act(() => result.current.setValues((v) => ({ ...v, title: `${v.title}x` })))
+      act(() => vi.advanceTimersByTime(200))
+    }
+    expect(stored().values.title).toMatch(/^savedx{9,}$/)
+  })
+
   it("restores a draft whose base matches", () => {
     store({ values: { title: "mine", rows: [{ a: 1 }] }, base: "t1", saved_at: "x" })
     const { result } = open({ base: "t1" })
