@@ -84,6 +84,12 @@ const step = async (what, act) => {
 const shot = async (name) => flags.shots && tab.screenshot({ path: path.join(flags.shots, `${name}.png`) })
 if (flags.shots) fs.mkdirSync(flags.shots, { recursive: true })
 const page = tab.frameLocator("iframe").first()
+// The address field is hidden on a phone, so its form is submitted by script
+const open = (path) => () =>
+  page.locator("#bar-path").evaluate((input, value) => {
+    input.value = value
+    input.form.dispatchEvent(new Event("submit", { cancelable: true }))
+  }, path)
 const title = `Why is bread dearer in the north? ${Date.now() % 1000}`
 try {
   await step("page opens and the server answers", async () => {
@@ -99,10 +105,7 @@ try {
     await page.getByRole("button", { name: "Approve this version" }).waitFor()
   })
   await page.locator("#bar-who").selectOption({ label: "Nora Lind, journalist" })
-  await page.locator("#bar-path").evaluate((input) => {
-    input.value = "/ideas"
-    input.form.dispatchEvent(new Event("submit", { cancelable: true }))
-  })
+  await open("/ideas")()
   await shot("1-ideas")
   const list = page.locator("table")
   await page.getByRole("button", { name: "New idea" }).or(page.getByRole("link", { name: "New idea" })).first().click()
@@ -144,10 +147,6 @@ try {
     await page.getByRole("heading", { name: title }).waitFor()
   })
   await shot("4-editor")
-  const open = (path) => async () => {
-    await page.locator("#bar-path").fill(path)
-    await page.locator("#bar-path").press("Enter")
-  }
   const frame = page.frameLocator("#cockpit iframe")
   await step("one of the server's own pages opens", async () => {
     await open("/")()
