@@ -65,8 +65,8 @@ type LifecycleFacts struct {
 	// SeededBy is the intake task of the idea the project came from, "" when
 	// it did not come from one.
 	SeededBy string
-	// FlowStages maps a deliverable's name to the stage its review flow
-	// expects it in. Empty when the flow names no stages.
+	// FlowStages maps a deliverable's name, in lower case, to the stage its
+	// review flow expects it in. Empty when the flow names no stages.
 	FlowStages map[string]string
 	Decisions  []model.StageDecision // stages entered, oldest first
 	// ClosedAt is when the lead closed the project, zero while it is open.
@@ -96,19 +96,13 @@ func (f *LifecycleFacts) View() *model.StageView {
 	return &v
 }
 
-// lifecycleReader is the read surface *sql.DB and *sql.Tx share.
-type lifecycleReader interface {
-	queryer
-	rowQueryer
-}
-
 // ProjectLifecycleFacts loads the facts the cockpit's mode and stage derive
 // from. ErrNotFound when there is no such project.
 func (s *Store) ProjectLifecycleFacts(ctx context.Context, projectID string) (*LifecycleFacts, error) {
 	return lifecycleFacts(ctx, s.db, projectID)
 }
 
-func lifecycleFacts(ctx context.Context, q lifecycleReader, projectID string) (*LifecycleFacts, error) {
+func lifecycleFacts(ctx context.Context, q queryer, projectID string) (*LifecycleFacts, error) {
 	f, err := lifecycleIdentity(ctx, q, projectID)
 	if err != nil || !f.HasStages() {
 		return f, err
@@ -185,7 +179,7 @@ func lifecycleIdentity(ctx context.Context, q queryer, projectID string) (*Lifec
 	for _, m := range snap.Flow.Milestones {
 		for _, d := range m.Deliverables {
 			if d.Stage != "" {
-				f.FlowStages[d.Name] = d.Stage
+				f.FlowStages[strings.ToLower(d.Name)] = d.Stage
 			}
 		}
 	}
@@ -196,7 +190,7 @@ func lifecycleIdentity(ctx context.Context, q queryer, projectID string) (*Lifec
 // counts when the project's change log and an answered `stage` row on the
 // task made by the same event both record it. A `stage` row written any other
 // way has no such log row, and moving or deleting the task changes neither.
-func stageDecisions(ctx context.Context, q rowQueryer, projectID string) ([]model.StageDecision, error) {
+func stageDecisions(ctx context.Context, q queryer, projectID string) ([]model.StageDecision, error) {
 	what := "stages of project " + projectID
 	rows, err := q.QueryContext(ctx,
 		`SELECT d.answer -> 'picked' ->> 0, coalesce(d.answer ->> 'notes', ''), d.decided_at
@@ -219,8 +213,8 @@ func stageDecisions(ctx context.Context, q rowQueryer, projectID string) ([]mode
 
 // currentStage is the stage projectID is in, "" before Research. Call it with
 // the project row locked: a stage act takes the same lock.
-func currentStage(tx *sql.Tx, projectID string) (string, error) {
-	ds, err := stageDecisions(context.Background(), tx, projectID)
+func currentStage(q queryer, projectID string) (string, error) {
+	ds, err := stageDecisions(context.Background(), q, projectID)
 	if err != nil || len(ds) == 0 {
 		return "", err
 	}
@@ -262,7 +256,7 @@ type stageStanding struct {
 	deputyName string
 }
 
-func projectStage(ctx context.Context, q lifecycleReader, projectID string) (*stageStanding, error) {
+func projectStage(ctx context.Context, q queryer, projectID string) (*stageStanding, error) {
 	f, err := lifecycleFacts(ctx, q, projectID)
 	if err != nil {
 		return nil, err
@@ -312,7 +306,7 @@ func projectStage(ctx context.Context, q lifecycleReader, projectID string) (*st
 	}
 	st.Unfinished = append(st.Unfinished, st.openTasks...)
 	for _, g := range f.gates {
-		if st.Stage != "" && f.FlowStages[g.Name] == st.Stage && !g.Allowed {
+		if st.Stage != "" && f.FlowStages[strings.ToLower(g.Name)] == st.Stage && !g.Allowed {
 			st.Unfinished = append(st.Unfinished, g.Name+" is not finished")
 		}
 	}
@@ -558,7 +552,7 @@ func keepFlowDeliverable(tx *sql.Tx, deliverableID string) error {
 	if err != nil {
 		return err
 	}
-	if f.FlowStages[name] != "" {
+	if f.FlowStages[strings.ToLower(name)] != "" {
 		return plainly(ErrProcess, "%s is one of the pieces this project has to deliver, so it cannot be removed", name)
 	}
 	return nil

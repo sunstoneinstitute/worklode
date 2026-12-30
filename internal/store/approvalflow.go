@@ -50,9 +50,10 @@ func SetProjectApprovalFlow(tx *sql.Tx, projectID string, snap model.ApprovalFlo
 }
 
 // ProjectApprovalFlow loads the snapshot; nil when the project has none.
-func ProjectApprovalFlow(tx *sql.Tx, projectID string) (*model.ApprovalFlowSnapshot, error) {
+func ProjectApprovalFlow(q queryer, projectID string) (*model.ApprovalFlowSnapshot, error) {
 	var raw []byte
-	err := tx.QueryRow(`SELECT approval_flow FROM projects WHERE id = $1`, projectID).Scan(&raw)
+	err := q.QueryRowContext(context.Background(),
+		`SELECT approval_flow FROM projects WHERE id = $1`, projectID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

@@ -171,9 +171,10 @@ func parseMicros(amount string) (*big.Int, error) {
 // falls back to it rather than reading as unpriced.
 var datedModelSuffix = regexp.MustCompile(`-\d{8}$`)
 
-// queryer is the read surface shared by *sql.DB and *sql.Tx, so pricing can
-// be looked up inside the transaction that records the usage it prices.
+// queryer is the read surface shared by *sql.DB and *sql.Tx, so a read can
+// run alone or inside the transaction whose writes depend on it.
 type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
