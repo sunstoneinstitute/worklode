@@ -202,6 +202,7 @@ func (p *pass) failed(a Attempt, pr *PullRequest, bad []Check, ended time.Time) 
 	if i := slices.IndexFunc(js, func(j judged) bool { return j.Kind == VerdictReal }); i >= 0 {
 		j := js[i]
 		switch {
+		case p.late:
 		case !j.FinishedAt.IsZero() && j.FinishedAt.Before(ended):
 			// The last agent ended after this failure and pushed nothing for
 			// it. One more run shows whether it was right.
@@ -212,6 +213,9 @@ func (p *pass) failed(a Attempt, pr *PullRequest, bad []Check, ended time.Time) 
 			return p.rebase(a, "main has moved since: "+j.Reason, j.Signature)
 		}
 		return p.repair(a, j)
+	}
+	if p.late {
+		return park(a, model.ParkStopped, fmt.Sprintf("the run ended, and its check %s failed: %s", js[0].Name, js[0].Reason))
 	}
 
 	// Repeat what is due. One repeat covers every failed job of a workflow run.
@@ -352,10 +356,17 @@ func (p *pass) thrownOut(a Attempt, pr *PullRequest, doneAt time.Time) []Action 
 		return park(a, why, note)
 	}
 	if i := slices.IndexFunc(js, func(j judged) bool { return j.Kind == VerdictReal }); i >= 0 {
-		if pr.Behind && times < maxDequeues {
+		if pr.Behind && times < maxDequeues && !p.late {
 			return p.rebase(a, "it fails together with what is on main now: "+js[i].Reason, js[i].Signature)
 		}
 		return p.repair(a, js[i])
+	}
+	if p.late {
+		note := "the run ended, and the merge queue threw it out"
+		if len(js) > 0 {
+			note += ": " + js[0].Reason
+		}
+		return park(a, model.ParkStopped, note)
 	}
 	if len(js) == 0 {
 		if pr.Behind {
