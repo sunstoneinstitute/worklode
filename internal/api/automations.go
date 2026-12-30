@@ -30,8 +30,9 @@ const automationsSubscriber = "workflow-automations"
 const automationsActorID = "automations"
 
 // automationRetryWaits is how long a pass waits before each further try at a
-// store call that failed. After the last one the event is given up, so that no
-// event can hold up the log (WL-REQ-1621).
+// store call that failed for a transient reason, such as a deadlock. Trying
+// inside the pass saves asking the model again. After the last one the event
+// goes back to the subscriber loop, which redelivers it.
 var automationRetryWaits = []time.Duration{100 * time.Millisecond, time.Second}
 
 // newAutomationLLM builds the client prompt automations ask (WL-REQ-1624).
@@ -87,9 +88,10 @@ func (s *server) startAutomations(cfg Config, reg prometheus.Registerer, bus *ev
 }
 
 // handleAutomations gives each wl:TaskTransitioned event one pass
-// (WL-REQ-156). It returns an error only when ctx ended, which leaves the
-// event to the next holder: any other failure is logged and counted, and the
-// log moves on (WL-REQ-1621).
+// (WL-REQ-156). It returns an error when ctx ended or the database is in
+// trouble: the pass did not finish, so the event must come again. Any other
+// failure would only repeat, so it is logged and counted, and the log moves on
+// (WL-REQ-1621).
 func (s *server) handleAutomations(ctx context.Context, ev store.Event) (eventbus.Outcome, error) {
 	if ev.Type != eventbus.TypeTaskTransitioned {
 		return eventbus.OutcomeApplied, nil
@@ -97,6 +99,9 @@ func (s *server) handleAutomations(ctx context.Context, ev store.Event) (eventbu
 	outcome, err := s.automationPass(store.WithActor(ctx, automationsActorID), ev)
 	if ctx.Err() != nil && err != nil {
 		return eventbus.OutcomeApplied, ctx.Err()
+	}
+	if store.IsTransient(err) {
+		return eventbus.OutcomeApplied, fmt.Errorf("workflow-automations: event %d: %w", ev.ID, err)
 	}
 	if err != nil {
 		s.log.Error("workflow-automations: pass failed, event skipped", "event", ev.ID, "err", err)
@@ -220,12 +225,12 @@ func automationRefusal(err error) string {
 	return ""
 }
 
-// retryStore calls fn until it succeeds, the store refuses, ctx ends, or
-// automationRetryWaits runs out.
+// retryStore calls fn until it gives an answer that will not change by asking
+// again, ctx ends, or automationRetryWaits runs out.
 func retryStore(ctx context.Context, fn func() error) error {
 	for _, wait := range automationRetryWaits {
 		err := fn()
-		if err == nil || automationRefusal(err) != "" {
+		if !store.IsTransient(err) {
 			return err
 		}
 		select {

@@ -2,8 +2,13 @@ package store
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -164,6 +169,24 @@ func isUniqueViolationOn(err error, constraint string) bool {
 // violation (SQLSTATE 23514) on the named constraint.
 func isCheckViolationOn(err error, constraint string) bool {
 	return pgViolation(err, "23514", constraint)
+}
+
+// IsTransient reports whether err is the database's trouble and none of the
+// statement's: Postgres aborted the transaction (a deadlock, 40P01), ran short,
+// gave up on a lock or shut down, or the connection failed. The same call can
+// succeed later, so a consumer must keep its event.
+func IsTransient(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		// 57014, a cancelled statement, is left out: a statement that runs
+		// into its timeout does so again.
+		return pgErr.Code == "55P03" || slices.ContainsFunc([]string{"08", "40", "53", "57P"},
+			func(class string) bool { return strings.HasPrefix(pgErr.Code, class) })
+	}
+	var netErr net.Error
+	var connErr *pgconn.ConnectError
+	return errors.As(err, &netErr) || errors.As(err, &connErr) || pgconn.SafeToRetry(err) ||
+		errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // requireOneAffected turns a single-row write that matched nothing into

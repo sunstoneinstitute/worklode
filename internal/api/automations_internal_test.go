@@ -711,25 +711,93 @@ func TestAutomationFailuresDoNotWedge(t *testing.T) {
 	e.wantFired(t)
 }
 
-// TestRetryStore: a failure is tried again, a refusal is an answer.
-func TestRetryStore(t *testing.T) {
+// abortMoves makes Postgres abort the next n state changes as it does the loser
+// of a deadlock. A sequence counts them, since it survives the rollback.
+func (e *engine) abortMoves(t *testing.T, n int) {
+	t.Helper()
+	if _, err := e.st.DBForTests().Exec(fmt.Sprintf(`
+		CREATE SEQUENCE aborts;
+		CREATE FUNCTION abort_move() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF nextval('aborts') <= %d THEN
+				RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER abort_move BEFORE UPDATE OF state ON tasks FOR EACH ROW EXECUTE FUNCTION abort_move()`, n)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAutomationSurvivesDeadlocks: a transaction Postgres aborts is tried
+// again without asking the model twice, and an event whose tries run out goes
+// back to the loop. Neither loses the firing or records half of it.
+func TestAutomationSurvivesDeadlocks(t *testing.T) {
 	t.Parallel()
-	broken := errors.New("connection reset")
-	for name, tc := range map[string]struct {
-		errs []error
-		want error
-		runs int
-	}{
-		"works":          {[]error{nil}, nil, 1},
-		"recovers":       {[]error{broken, broken, nil}, nil, 3},
-		"stays broken":   {[]error{broken, broken, broken, nil}, broken, 3},
-		"the task moved": {[]error{store.ErrTaskMoved, nil}, store.ErrTaskMoved, 1},
-		"not allowed":    {[]error{store.ErrBadTransition, nil}, store.ErrBadTransition, 1},
-	} {
-		runs := 0
-		err := retryStore(t.Context(), func() error { runs++; return tc.errs[runs-1] })
-		if !errors.Is(err, tc.want) || runs != tc.runs {
-			t.Errorf("%s: err %v after %d runs, want %v after %d", name, err, runs, tc.want, tc.runs)
+	for aborts, redelivered := range map[int]bool{2: false, 5: true} {
+		t.Run(fmt.Sprint(aborts), func(t *testing.T) {
+			t.Parallel()
+			e := newEngine(t)
+			e.ask = says(`{"match": true}`)
+			e.set(t, promptRule("ask", "merged", "released"))
+			id := e.task(t, "")
+			ev := e.move(t, id, "merged")
+			e.abortMoves(t, aborts)
+			if redelivered {
+				if _, err := e.srv.handleAutomations(t.Context(), ev); !store.IsTransient(err) {
+					t.Fatalf("err = %v, want the deadlock, so that the event comes again", err)
+				}
+				if got := e.series(t, passSeries); len(got) != 0 {
+					t.Errorf("passes = %v, want none counted yet", got)
+				}
+				e.wantState(t, id, "merged")
+				e.wantFired(t)
+			}
+			asked := e.calls.Load()
+			if got := e.pass(t, ev); got != "fired" || e.calls.Load() != asked+1 {
+				t.Errorf("pass = %s after %d more questions, want fired after 1", got, e.calls.Load()-asked)
+			}
+			e.wantState(t, id, "released")
+			e.wantFired(t, "ask")
+		})
+	}
+}
+
+// TestAutomationReplay: the whole log delivered again fires nothing, although
+// the firing's id does not match any more after a rename and the task is back
+// in the state the old events name.
+func TestAutomationReplay(t *testing.T) {
+	t.Parallel()
+	e := newEngine(t)
+	replay := func(evs []store.Event) {
+		t.Helper()
+		for _, ev := range evs {
+			if got := e.pass(t, ev); got == "fired" || got == "error" {
+				t.Errorf("event %d again = %s", ev.ID, got)
+			}
 		}
 	}
+	// The second is the first under another name, so that taking the first
+	// away leaves a renamed automation that was there all along.
+	e.set(t, rule("release", "merged", "released"), rule("release-renamed", "merged", "released"))
+	id := e.task(t, "")
+	e.pass(t, e.move(t, id, "merged"))
+	e.wantFired(t, "release")
+	replay(e.events(t, eventbus.TypeTaskTransitioned))
+
+	e.set(t, rule("release-renamed", "merged", "released"))
+	old := e.events(t, eventbus.TypeTaskTransitioned)
+	replay(old)
+	latest := e.move(t, id, "ready", "merged")
+	replay(old)
+	e.wantState(t, id, "merged")
+	e.wantFired(t, "release")
+
+	// The return has an event of its own, which fires once.
+	if got := e.pass(t, latest); got != "fired" {
+		t.Errorf("the return = %s, want fired", got)
+	}
+	replay(e.events(t, eventbus.TypeTaskTransitioned))
+	e.wantState(t, id, "released")
+	e.wantFired(t, "release", "release-renamed")
 }
