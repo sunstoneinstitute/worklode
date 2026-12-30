@@ -45,7 +45,7 @@ func TestSaveKeepsMeaning(t *testing.T) {
 		{"alert", "> [!NOTE]\n> text\n", "", "source"},
 		{"list from 0", "0. a\n1. b\n", "", "source"},
 		{"list after a list", "1. a\n2. b\n\n1) c\n", "", "source"},
-		{"bold around a link", "**[a](b) c** d\n", "", "source"},
+		{"bold around a link", "**[a](b) c** d\n", "", "paragraph"},
 		{"bold link", "**[a](b)**\n", "[**a**](b)\n", "paragraph"},
 		{"styles nested the other way", "~~**a**~~\n", "**~~a~~**\n", "paragraph"},
 		{"reference link", "* [a][r]\n\n|b|\n|-:|\n| [c][r] |\n\n[r]: /u\n", "- [a](/u)\n\n|b|\n|-:|\n| [c][r] |\n\n[r]: /u\n", "bulletListItem source source"},

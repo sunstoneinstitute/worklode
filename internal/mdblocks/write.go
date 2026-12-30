@@ -263,17 +263,15 @@ func breaks(line, indent string) string {
 
 // writeInline writes runs on one line, except a hard line break, which stays
 // "\n" outside a code span and a table cell, where it is "<br>". Emphasis delimiters nest: a style
-// that runs on longer is opened first, so it closes last. Consecutive code
-// runs are one code span split at an escape. In a table cell an unescaped
+// that runs on longer is opened first, so it closes last. In a table cell an unescaped
 // pipe is escaped: the table parser drops the backslash inside a code span.
-// With esc, text is backslash-escaped; lineStart says runs open a line, and
-// inLink that they are a link's text.
-func writeInline(runs []model.InlineContent, cell, esc, lineStart, inLink bool) string {
+// lineStart says runs open a line, and inLink that they are a link's text.
+func writeInline(runs []model.InlineContent, s spelling, cell, lineStart, inLink bool) string {
 	runs = mergeText(runs)
 	var b strings.Builder
 	var open []string
 	keep := make([]map[int]bool, len(runs))
-	if esc {
+	if s.esc {
 		keep = markBrackets(runs, inLink)
 	}
 	closeTo := func(styles map[string]bool) {
@@ -282,17 +280,32 @@ func writeInline(runs []model.InlineContent, cell, esc, lineStart, inLink bool) 
 			open = open[:len(open)-1]
 		}
 	}
-	for i := 0; i < len(runs); i++ {
-		r := runs[i]
-		if r.Type == "link" {
-			closeTo(nil)
-			b.WriteString(writeLink(r, cell, esc))
-			continue
+	// around is the styles of link i that open or stay open outside it. A
+	// delimiter between a link and a word would not read as one.
+	around := func(i int) map[string]bool {
+		styles := map[string]bool{}
+		if !s.around {
+			return styles
 		}
-		closeTo(r.Styles)
+		for style := range shared(runs[i]) {
+			next := i+1 < len(runs) && shared(runs[i+1])[style]
+			if slices.Contains(open, style) {
+				styles[style] = next || i+1 == len(runs) || runs[i+1].Type == "link" || !isWord(runs[i+1].Text[0])
+			} else {
+				styles[style] = next && (b.Len() == 0 || !isWord(b.String()[b.Len()-1]))
+			}
+		}
+		return styles
+	}
+	for i, r := range runs {
+		styles := r.Styles
+		if r.Type == "link" {
+			styles = around(i)
+		}
+		closeTo(styles)
 		var add []string
 		for _, s := range styleOrder {
-			if r.Styles[s] && !slices.Contains(open, s) {
+			if styles[s] && !slices.Contains(open, s) {
 				add = append(add, s)
 			}
 		}
@@ -301,15 +314,15 @@ func writeInline(runs []model.InlineContent, cell, esc, lineStart, inLink bool) 
 			b.WriteString(delim[s])
 			open = append(open, s)
 		}
-		text := r.Text
-		for r.Styles["code"] && i+1 < len(runs) && runs[i+1].Type == "text" && maps.Equal(runs[i+1].Styles, r.Styles) {
-			i++
-			text += runs[i].Text
+		if r.Type == "link" {
+			b.WriteString(writeLink(r, open, s, cell))
+			continue
 		}
+		text := r.Text
 		if r.Styles["code"] {
 			text = strings.ReplaceAll(text, "\n", " ")
 		}
-		if esc && !r.Styles["code"] {
+		if s.esc && !r.Styles["code"] {
 			text = escapeText(text, lineStart && i == 0, keep[i])
 		}
 		switch {
@@ -354,11 +367,29 @@ func keepAll(open []string, keep map[string]bool) bool {
 	return true
 }
 
+// shared is the styles of all r's text, but not code, which goes inside a link.
+func shared(r model.InlineContent) map[string]bool {
+	if r.Type != "link" {
+		return r.Styles
+	}
+	styles := map[string]bool{}
+	for _, s := range styleOrder {
+		styles[s] = len(r.Content) > 0
+		for _, c := range r.Content {
+			styles[s] = styles[s] && c.Styles[s]
+		}
+		if !styles[s] {
+			delete(styles, s)
+		}
+	}
+	return styles
+}
+
 // lasts counts the leading runs carrying style s.
 func lasts(runs []model.InlineContent, s string) int {
 	n := 0
 	for _, r := range runs {
-		if r.Type == "link" || !r.Styles[s] {
+		if !shared(r)[s] {
 			break
 		}
 		n++
@@ -366,11 +397,19 @@ func lasts(runs []model.InlineContent, s string) int {
 	return n
 }
 
-func writeLink(l model.InlineContent, cell, esc bool) string {
-	text := writeInline(l.Content, cell, esc, false, true)
-	if len(l.Content) == 1 && len(l.Content[0].Styles) == 0 {
+// writeLink writes l in a line where the styles in open are open.
+func writeLink(l model.InlineContent, open []string, s spelling, cell bool) string {
+	content := slices.Clone(l.Content)
+	for i, r := range content {
+		content[i].Styles = maps.Clone(r.Styles)
+		for _, style := range open {
+			delete(content[i].Styles, style)
+		}
+	}
+	text := writeInline(content, spelling{esc: s.esc}, cell, false, true)
+	if len(content) == 1 && len(content[0].Styles) == 0 {
 		// Only a URL with a scheme or an email address is an autolink: <a.md> is not.
-		t := l.Content[0].Text
+		t := content[0].Text
 		if t == l.Href && util.FindURLIndex([]byte(t)) == len(t) ||
 			(t == l.Href || "mailto:"+t == l.Href) && util.FindEmailIndex([]byte(t)) == len(t) {
 			return "<" + t + ">"
