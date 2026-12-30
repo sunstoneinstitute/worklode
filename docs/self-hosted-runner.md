@@ -30,6 +30,15 @@ throwaway, and it holds this machine's SSH keys, kubeconfig, and other
 credentials outside the runner user's reach only because of the isolation
 below.
 
+**An unattended agent's change never gets `trusted` either (WL-1860).** The
+runner of unattended runs opens pull requests as its own GitHub App. Once the
+repository variable `AGENT_RUNS_APP_LOGIN` holds that App's login
+(`<app>[bot]`), `triage` sends its pull requests, and every merge-queue build
+that contains one, to hosted runners. That App must not hold GitHub's
+`workflows` permission: a pull request runs its own version of a workflow, so
+an agent that could change one could send itself back here. Code already on
+`main` is trusted, whoever wrote it.
+
 ## Isolation
 
 The runner runs as a dedicated **system user, `ghrunner`** — no `sudo`, no
