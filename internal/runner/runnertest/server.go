@@ -400,7 +400,7 @@ func (s *Server) UpdateAttempt(_ context.Context, _, attemptID int64, in model.U
 		if a.State != was.State {
 			switch {
 			case was.State == model.AttemptMerged && !final,
-				a.State == model.AttemptMerging && (s.noStart() != "" || !s.run.Limits.MayMerge),
+				a.State == model.AttemptMerging && (s.noStart() != "" || !s.run.Limits.MayMerge || a.LeaseLost),
 				final && openAgent(&a) != nil:
 				return a, errConflict
 			}

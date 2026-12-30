@@ -20,6 +20,12 @@ import (
 // behaviour.
 const PolicyVersion = "3"
 
+// policyDigest stands for what may merge without a person: the lists of
+// DefaultPolicy and the patterns beside them. It starts with the PolicyVersion
+// it was made for. TestPolicyDigest fails when they change and the version does
+// not, and says what to write here.
+const policyDigest = "3 9ddab4d4727e"
+
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
 type Facts struct {

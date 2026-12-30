@@ -13,7 +13,8 @@
 // takes three forms of request:
 //
 //   - POST /v1/messages and its token counter are calls to the model.
-//   - CONNECT host:443 is a tunnel to an allowed host.
+//   - CONNECT host:443 is a tunnel to an allowed host, for TLS that asks for the
+//     same host.
 //   - An absolute http:// address is allowed for one configured Worklode
 //     server, which has no TLS in development.
 package meter
@@ -78,6 +79,8 @@ type Config struct {
 	Proxy func(*http.Request) (*url.URL, error)
 	// Log is optional.
 	Log *slog.Logger
+	// Metrics is optional.
+	Metrics *Metrics
 }
 
 // PlainServer is a Worklode server that speaks plain HTTP, in development.
@@ -118,6 +121,7 @@ type Meter struct {
 	maxIdle    time.Duration // between two pieces of an answer
 	maxCall    time.Duration // for a whole answer
 	closeGrace time.Duration // for calls in flight when a launch ends
+	helloWait  time.Duration // for a tunnel's first TLS message, all of it
 	tunnelIdle time.Duration
 }
 
@@ -135,6 +139,7 @@ func New(cfg Config) (*Meter, error) {
 		maxIdle:    5 * time.Minute,
 		maxCall:    time.Hour,
 		closeGrace: 10 * time.Second,
+		helloWait:  30 * time.Second,
 		tunnelIdle: 10 * time.Minute,
 		dial:       (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -194,6 +199,7 @@ func New(cfg Config) (*Meter, error) {
 		}
 		m.tcp = m.serve(ln, nil)
 	}
+	cfg.Metrics.watch(m)
 	return m, nil
 }
 

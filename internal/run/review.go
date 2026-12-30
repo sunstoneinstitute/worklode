@@ -15,17 +15,21 @@ type Policy struct {
 	// Paths are checked in order, and the first match gives the reason.
 	Paths []PathRule
 	// Tests are the files that check the rest. A change may add to them, and
-	// may not take away from them without a person.
+	// may not take away from them without a person. The rules about stored data
+	// and sign-in leave them out, so list only names that the test program
+	// itself goes by, and no folder: other code may import a folder.
 	Tests []string
+	// TestData is what tests need besides. It is protected like Tests, and no
+	// rule leaves it out.
+	TestData []string
 	// Storage is the code that keeps data. All of it counts as deciding how
 	// stored data is read or written, since a changed value or a call to the
 	// store's own functions does not show that by itself.
 	Storage []string
-	// Generated files may change without being readable, because a check
-	// compares them with their source. An entry without a wildcard also wins
-	// over Paths while the file is only edited: it names one file, and a
-	// person looks at its source. List a file that way only when a required
-	// check compares all of it.
+	// Generated files may change without being readable, because a required
+	// check makes them again and compares. List exactly what it compares. An
+	// entry without a wildcard also wins over Paths while the file is only
+	// edited: it names one file, and a person looks at its source.
 	Generated []string
 	// ReadsMayMerge lets a change to how stored data is read merge without a
 	// person. A change to how it is written never does.
@@ -50,6 +54,11 @@ func DefaultPolicy() Policy {
 			{"the CI settings", []string{
 				".github/**", ".gitlab/**", ".gitlab-ci*", ".circleci/**", ".buildkite/**", "**/jenkinsfile*", "azure-pipelines*",
 				".pre-commit-config.y*ml", ".husky/**", "**/codeowners"}},
+			{"the review gate", []string{
+				"**/gate/**", "**/gate.*", "**/*gate-check*/**", "internal/review/rules.go", "internal/review/guide.go",
+				"internal/review/intent.go", "internal/watcher/**", "internal/api/docwatch.go", "internal/api/review*.go",
+				"internal/api/approval*", "internal/api/approvalflows/**", "internal/api/branchrules.go", "internal/api/merges.go",
+				"internal/api/mergestatus.go"}},
 			{"the deploy settings", []string{
 				"deploy/**", "deployment/**", "deployments/**", "**/k8s/**", "**/kubernetes/**", "**/helm/**", "charts/**",
 				"**/terraform/**", "**/*.tf", "**/*.tfvars", "infra/**", "infrastructure/**", "ansible/**", "clusters/**", "flux/**",
@@ -57,39 +66,69 @@ func DefaultPolicy() Policy {
 			{"how the image is built", []string{
 				"**/dockerfile*", "**/*.dockerfile", "**/containerfile*", "**/docker-compose*", "**/compose*.y*ml", "**/.dockerignore", "docker/**"}},
 			{"the build, release or check scripts", []string{
-				"**/makefile", "**/*.mk", "**/justfile", "**/taskfile.y*ml", "scripts/**", "script/**", "bin/**", "tools/**", "**/*release*", "**/.goreleaser*"}},
+				"**/makefile", "**/*.mk", "**/justfile", "**/taskfile.y*ml", "scripts/**", "script/**", "bin/**", "tools/**", "**/*release*", "**/.goreleaser*",
+				"**/*.sh", "**/*.bash", "**/*.zsh", "**/*.fish", "**/*.ps1", "**/*.bat", "**/*.cmd"}},
 			{"the settings of a check", []string{
 				"**/.golangci*", "**/.eslintrc*", "**/eslint.config.*", "**/biome.json*", "**/tsconfig*.json", "**/vite*.config.*",
 				"**/jest.config.*", "**/playwright.config.*", "**/pytest.ini", "**/tox.ini", "**/mypy.ini", "**/ruff.toml", "**/.coveragerc",
-				"**/gate/**", "**/githooks/**", "**/*exempt*", "**/*allowlist*", "**/*ignorelist*", "**/*baseline*"}},
+				"**/.oxlintrc*", "**/test/setup.*", "**/githooks/**", "**/*exempt*", "**/*allowlist*", "**/*ignorelist*", "**/*baseline*",
+				// Tests that hold the repository to its own rules, and carry their
+				// exceptions in themselves.
+				"filerule_test.go", "**/deps_test.go", "internal/disttest/**", "internal/model/*rule_test.go", "internal/api/queryrule_test.go",
+				"internal/cmd/completionrule_test.go", "internal/cmd/namerule_test.go", "internal/cmd/renderrule_test.go",
+				"internal/cmd/agentsurfaces_test.go", "internal/kg/iri/rule_test.go"}},
+			{"what developers' tools start by themselves", []string{
+				".vscode/**", ".idea/**", ".devcontainer/**", "**/.envrc", "**/mise.toml", "**/.mise.toml", ".air.toml"}},
 			{"the dependencies", dependencyGlobs},
+			{"native code, or code that was built elsewhere", []string{
+				// The Go tool takes the first two into a package by itself.
+				"**/*.syso", "**/*.s", "**/*.c", "**/*.h", "**/*.cc", "**/*.cpp", "**/*.cxx", "**/*.m", "**/*.swig*", "**/*.o", "**/*.a", "**/*.so",
+				"**/*.dylib", "**/*.dll", "**/*.exe", "**/*.node", "**/*.wasm", "**/*.jar", "**/*.min.js", "**/*.min.css", "**/dist/**", "**/node_modules/**"}},
 			{"what agents are told", []string{
 				"**/claude*.md", "**/agents*.md", "**/gemini.md", "**/skill.md", "**/skills/**", "**/.claude/**", "**/.claude-plugin/**",
 				"**/.agents/**", "**/.codex/**", "**/.cursor/**", "**/.cursorrules", "**/.mcp.json", "**/copilot-instructions.md",
-				"plugins/**", ".worklode/**", "model_selection.md"}},
+				"plugins/**", ".worklode/**", "model_selection.md",
+				// What Worklode itself sets up for an agent, runs in its hooks and
+				// hands to it.
+				"internal/harness/**", "internal/hookrun/**", "internal/hookcmd/**", "cmd/lode-hook/**", "internal/skillsync/**", "internal/skillstore/**",
+				"internal/cmd/install.go", "internal/api/instructions.go", "internal/cmd/instructions.go", "internal/cmd/sharedinstructions.go", "internal/cmd/taskinstruct.go"}},
 			{"the rules an unattended run follows", []string{
-				"internal/run/**", "internal/runner/**"}},
+				"internal/run/**", "internal/runner/**", "internal/cmd/run*.go", "internal/cli/runs.go", "internal/model/run*.go",
+				"internal/api/runs.go", "internal/api/tasks.go", "internal/worktree/**",
+				// The runner runs git with it, outside every sandbox.
+				"internal/gitexec/**"}},
 			{"which requests are allowed", []string{
-				"**/router.*", "**/routes.*", "**/routing.*", "**/middleware*", "**/middleware/**", "**/*guard*"}},
+				"**/router.*", "**/routes.*", "**/routing.*", "**/middleware*", "**/middleware/**", "**/*guard*",
+				"internal/api/server.go", "internal/api/webform.go", "internal/serverapp/**", "internal/hooks/**", "internal/mcp/client.go"}},
+			// Most names stand twice: for a file, and for a folder of files that do
+			// not say it themselves.
 			{"sign-in, permissions, tokens or secrets", []string{
-				"**/*oauth*", "**/*oidc*", "**/*saml*", "**/auth.*", "**/auth/**", "**/*auth.*", "**/*auth_*", "**/*auth-*", "**/auth-*", "**/auth_*",
-				"**/authn*", "**/authz*", "**/*authentic*", "**/*authoriz*", "**/*login*", "**/*signin*", "**/*sign-in*", "**/*logout*",
-				"**/*token*", "**/*token*/**", "**/*secret*", "**/*secret*/**", "**/*credential*", "**/*password*", "**/*passwd*",
-				"**/*crypt*", "**/*crypt*/**", "**/*keystore*", "**/*permission*", "**/*rbac*", "**/*session.*", "**/sessions.*", "**/*csrf*",
-				"**/.env*", "**/*.pem", "**/*.key"}},
+				"**/*oauth*", "**/*oauth*/**", "**/*oidc*", "**/*oidc*/**", "**/*saml*", "**/*saml*/**", "**/auth.*", "**/*auth.*", "**/*auth/**",
+				"**/*auth_*", "**/*auth-*", "**/auth-*", "**/auth_*", "**/authn*", "**/authn*/**", "**/authz*", "**/authz*/**",
+				"**/*authentic*", "**/*authentic*/**", "**/*authoriz*", "**/*authoriz*/**", "**/*login*", "**/*login*/**", "**/*logout*", "**/*logout*/**",
+				"**/*signin*", "**/*signin*/**", "**/*sign-in*", "**/*sign-in*/**", "**/*token*", "**/*token*/**", "**/*secret*", "**/*secret*/**",
+				"**/*credential*", "**/*credential*/**", "**/*password*", "**/*password*/**", "**/*passwd*", "**/*crypt*", "**/*crypt*/**",
+				"**/*keystore*", "**/*keystore*/**", "**/*permission*", "**/*permission*/**", "**/*rbac*", "**/*rbac*/**",
+				"**/*session.*", "**/sessions.*", "**/session/**", "**/sessions/**", "**/*csrf*", "**/*csrf*/**", "**/.env*", "**/*.pem", "**/*.key",
+				// It hands out tokens and settles what a project may do.
+				"internal/api/admin.go"}},
 			{"what the public sees as soon as it merges", []string{
 				"www/**", "ns/*.ttl"}},
 			{"the published interface", []string{
 				"**/*.proto", "**/*.graphql", "**/*.graphqls", "**/openapi*.json", "**/openapi*.y*ml", "**/swagger*"}},
-			{"how git treats files", []string{".gitattributes", ".gitmodules", ".lfsconfig"}},
+			{"how git treats files", []string{"**/.gitattributes", "**/.gitmodules", "**/.lfsconfig", "**/.gitignore"}},
 			{"the license", []string{"license*", "**/license", "**/license.*"}},
 		},
 		Tests: []string{
-			"**/*_test.*", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/conftest.py", "**/tests/**", "**/test/**", "**/__tests__/**",
-			"**/testdata/**", "**/fixtures/**", "**/__snapshots__/**", "**/golden/**", "e2e/**"},
+			"**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.test.js", "**/*.test.jsx", "**/*.test.mjs", "**/*.spec.ts", "**/*.spec.tsx",
+			"**/*.spec.js", "**/*.spec.jsx", "**/*.spec.mjs", "**/test_*.py", "**/*_test.py", "**/conftest.py"},
+		TestData: []string{
+			"**/*_test.*", "**/tests/**", "**/test/**", "**/__tests__/**", "**/testdata/**", "**/fixtures/**", "**/__snapshots__/**", "**/golden/**",
+			"e2e/**"},
 		Storage: []string{"**/store/**", "**/storage/**", "**/db/**", "**/database/**", "**/persistence/**"},
 		Generated: []string{
-			"**/*_templ.go", "**/schema.d.ts", "internal/ui/assets/app.css",
+			// scripts/check-generated.sh and scripts/check-openapi-client.sh.
+			"internal/api/*_templ.go", "internal/ui/*_templ.go", "internal/ui/assets/app.css", "web/app/src/api/schema.d.ts",
 			// TestCommandReference compares it with the commands themselves.
 			"plugins/claude/lode/skills/worklode/references/commands.md"},
 	}
@@ -131,7 +170,7 @@ func (p Policy) ReviewReason(d Diff) string {
 			}
 		}
 	}
-	for _, rule := range []func(Diff) string{p.lostTest, p.lostInterface, p.riskyLine, p.storedData, p.unreadable} {
+	for _, rule := range []func(Diff) string{p.lostTest, p.lostInterface, p.riskyLine, p.runsCode, p.storedData, p.unreadable} {
 		if why := rule(d); why != "" {
 			return oneLine(why)
 		}
@@ -145,7 +184,21 @@ func (p Policy) edited(f DiffFile) bool {
 	return slices.Contains(p.Generated, f.Path) && f.Status == "M" && f.OldPath == "" && len(f.Added)+len(f.Removed) > 0
 }
 
+// generated is whether a required check makes the file again and compares it.
+// Where each file has its own source, that must be in the change too: the
+// check does not notice a file without one.
+func (p Policy) generated(f DiffFile, d Diff) bool {
+	if !matchAny(p.Generated, f.Path) {
+		return false
+	}
+	name, ok := strings.CutSuffix(f.Path, "_templ.go")
+	return !ok || slices.ContainsFunc(d.Files, func(s DiffFile) bool { return s.Path == name+".templ" && (s.Status == "D") == (f.Status == "D") })
+}
+
 func (p Policy) isTest(name string) bool { return matchAny(p.Tests, name) }
+
+// protected is whether a file is part of the tests or of what they need.
+func (p Policy) protected(name string) bool { return p.isTest(name) || matchAny(p.TestData, name) }
 
 var (
 	reTestName = regexp.MustCompile("^\\s*(?:func (Test\\w+|Benchmark\\w+|Fuzz\\w+|Example\\w*)\\(|(?:it|test|describe)(?:\\.each\\(.*\\))?\\(\\s*([\"'`].+?[\"'`])\\s*,|(?:async )?def (test_\\w+)\\(|(?:async )?fn (test_\\w+)\\()")
@@ -165,7 +218,7 @@ func (p Policy) lostTest(d Diff) string {
 		}
 	}
 	for _, f := range d.Files {
-		wasTest := p.isTest(f.Path) || f.OldPath != "" && p.isTest(f.OldPath)
+		wasTest := p.protected(f.Path) || f.OldPath != "" && p.protected(f.OldPath)
 		for _, l := range f.Added {
 			if reSilence.MatchString(l) {
 				return fmt.Sprintf("It switches a check off for a line in %s.", f.Path)
@@ -177,7 +230,7 @@ func (p Policy) lostTest(d Diff) string {
 		if f.Status == "D" {
 			return fmt.Sprintf("It deletes the test file %s.", f.Path)
 		}
-		if f.OldPath != "" && !p.isTest(f.Path) {
+		if f.OldPath != "" && (!p.protected(f.Path) || p.isTest(f.OldPath) && !p.isTest(f.Path)) {
 			return fmt.Sprintf("It moves the test file %s where it no longer counts as a test.", f.OldPath)
 		}
 		asserts := 0
@@ -335,7 +388,7 @@ var (
 // known for them.
 func (p Policy) riskyLine(d Diff) string {
 	for _, f := range d.Files {
-		if p.isTest(f.Path) || document(f.Path) || matchAny(p.Generated, f.Path) {
+		if p.isTest(f.Path) || document(f.Path) || p.generated(f, d) {
 			continue
 		}
 		for _, l := range slices.Concat(f.Added, f.Removed) {
@@ -350,19 +403,31 @@ func (p Policy) riskyLine(d Diff) string {
 	return ""
 }
 
-// unreadable finds a change the rules above could not read.
+// unreadable finds a change the rules above could not read, or that lines do
+// not show.
 func (p Policy) unreadable(d Diff) string {
 	for _, f := range d.Files {
-		if len(f.Added)+len(f.Removed) > 0 || matchAny(p.Generated, f.Path) || picture(f.Path) {
+		switch f.Mode {
+		case "":
+		case "100755":
+			return fmt.Sprintf("It lets %s run as a program.", f.Path)
+		case "120000":
+			return fmt.Sprintf("It makes %s a link to another file.", f.Path)
+		case "160000":
+			return fmt.Sprintf("It puts another repository at %s.", f.Path)
+		default:
+			return fmt.Sprintf("It gives %s the file mode %s.", f.Path, f.Mode)
+		}
+		if p.generated(f, d) || picture(f.Path) || !f.Binary && len(f.Added)+len(f.Removed) > 0 {
 			continue
 		}
-		switch f.Status {
-		case "A", "R":
-			// An empty new file, or a move without a change.
-		case "D":
-			if !document(f.Path) {
+		switch {
+		case f.Status == "D":
+			if f.Binary || !document(f.Path) {
 				return fmt.Sprintf("It deletes %s, and what was in it is not known.", f.Path)
 			}
+		case !f.Binary && (f.Status == "A" || f.Status == "R"):
+			// An empty new file, or a move without a change.
 		default:
 			return fmt.Sprintf("It changes %s in a way that cannot be read as text.", f.Path)
 		}
@@ -378,9 +443,11 @@ func document(name string) bool {
 	return false
 }
 
+// picture is whether a file is a picture or a font, which nobody reads as lines.
+// An SVG is text.
 func picture(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".otf":
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".otf":
 		return true
 	}
 	return false

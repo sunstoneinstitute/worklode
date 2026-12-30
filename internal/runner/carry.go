@@ -180,7 +180,7 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) (err error)
 	if act.Kind == run.ActPublish || act.Kind == run.ActMerge {
 		if st := r.st.attempt(&s.RunAttempt); st.Lost != nil {
 			// What is saved is a part of the change, whatever its agent said.
-			return r.park(ctx, s, model.ParkReview, st.Lost.say())
+			return r.park(ctx, s, model.ParkUnsaved, st.Lost.say())
 		}
 	}
 	switch act.Kind {

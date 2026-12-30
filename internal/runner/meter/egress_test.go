@@ -29,6 +29,7 @@ type network struct {
 	dialed []string
 	lookup int
 	echo   net.Listener // where every connection ends up
+	heard  []byte       // what came in there, on all connections
 }
 
 func newNetwork(t *testing.T) *network {
@@ -37,6 +38,7 @@ func newNetwork(t *testing.T) *network {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
+	n := &network{echo: ln}
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -45,16 +47,28 @@ func newNetwork(t *testing.T) *network {
 			}
 			go func() { // answers when the other side is done
 				defer c.Close()
-				b, _ := io.ReadAll(c)
-				fmt.Fprintf(c, "you said %s", b)
+				var all []byte
+				buf := make([]byte, 4096)
+				for {
+					got, err := c.Read(buf)
+					all = append(all, buf[:got]...)
+					n.mu.Lock()
+					n.heard = append(n.heard, buf[:got]...)
+					n.mu.Unlock()
+					if err != nil {
+						break
+					}
+				}
+				fmt.Fprintf(c, "you said %s", all)
 			}()
 		}
 	}()
-	return &network{echo: ln, names: map[string][]string{
+	n.names = map[string][]string{
 		"git.example.com": {publicIP}, "proxy.golang.org": {publicIP}, "other.example.com": {publicIP},
 		"private.example.com": {"10.0.0.5"}, "mixed.example.com": {publicIP, "127.0.0.1"},
 		"api.provider.example": {publicIP}, "provider.example": {publicIP},
-	}}
+	}
+	return n
 }
 
 func (n *network) use(m *Meter) {
@@ -113,18 +127,19 @@ func TestTunnel(t *testing.T) {
 	b := newBed(t, hostsFor(map[int64][]string{1: {"Git.Example.com."}, 2: {"other.example.com"}}), n.use)
 	b.open(1, 0)
 	b.open(2, 0)
-	for _, early := range []string{"", "early, "} {
-		conn, r, resp := b.tunnel(1, "git.example.com:443", early)
+	all := tlsHello("git.example.com", nil) + "and more"
+	for _, early := range []int{0, 1, 100, len(all) - 3, len(all)} { // bytes sent ahead of the answer
+		conn, r, resp := b.tunnel(1, "git.example.com:443", all[:early])
 		if resp.StatusCode != 200 {
 			t.Fatalf("got %d", resp.StatusCode)
 		}
-		io.WriteString(conn, "hello")
+		io.WriteString(conn, all[early:])
 		conn.CloseWrite()
-		if got, err := io.ReadAll(r); err != nil || string(got) != "you said "+early+"hello" {
-			t.Errorf("got %q, %v", got, err)
+		if got, err := io.ReadAll(r); err != nil || string(got) != "you said "+all {
+			t.Errorf("%d bytes early: got %q, %v", early, got, err)
 		}
 	}
-	if !slices.Equal(n.dialed, []string{publicIP + ":443", publicIP + ":443"}) {
+	if !slices.Equal(n.dialed, slices.Repeat([]string{publicIP + ":443"}, 5)) {
 		t.Errorf("dialed %q", n.dialed)
 	}
 	for _, c := range []struct {
@@ -249,9 +264,10 @@ func TestRunnersProxy(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("got %d", resp.StatusCode)
 	}
-	io.WriteString(conn, "hello")
+	hello := tlsHello("git.example.com", nil)
+	io.WriteString(conn, hello)
 	conn.CloseWrite()
-	if got, _ := io.ReadAll(r); string(got) != "first, you said hello" {
+	if got, _ := io.ReadAll(r); string(got) != "first, you said "+hello {
 		t.Errorf("got %q", got)
 	}
 	for target, want := range map[string]int{"unresolved.example.com:443": 200, "private.example.com:443": 502, "other.example.com:443": 502, "evil.example.com:443": 403} {
@@ -325,17 +341,21 @@ func TestTunnelsEndWithTheLaunch(t *testing.T) {
 	b := newBed(t, hostsFor(map[int64][]string{1: {"git.example.com"}, 2: {"git.example.com"}}), n.use)
 	b.open(1, 0)
 	b.open(2, 0)
-	_, mine, _ := b.tunnel(1, "git.example.com:443", "")
-	theirs, others, _ := b.tunnel(2, "git.example.com:443", "")
+	hello := tlsHello("git.example.com", nil)
+	_, mine, _ := b.tunnel(1, "git.example.com:443", hello)
+	_, silent, _ := b.tunnel(1, "git.example.com:443", "") // the meter waits for a hello
+	theirs, others, _ := b.tunnel(2, "git.example.com:443", hello)
 	b.m.Pause() // a pause is for model calls
 	if _, err := b.m.Close(1); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := io.ReadAll(mine); len(got) != 0 {
-		t.Errorf("the tunnel went on: %q", got)
+	for _, r := range []io.Reader{mine, silent} {
+		if got, err := io.ReadAll(r); len(got) != 0 || err != nil {
+			t.Errorf("the tunnel went on: %q, %v", got, err)
+		}
 	}
 	theirs.CloseWrite()
-	if got, _ := io.ReadAll(others); string(got) != "you said " {
+	if got, _ := io.ReadAll(others); string(got) != "you said "+hello {
 		t.Errorf("the other launch's tunnel ended: %q", got)
 	}
 }
@@ -344,7 +364,7 @@ func TestIdleTunnelEnds(t *testing.T) {
 	n := newNetwork(t)
 	b := newBed(t, hostsFor(map[int64][]string{1: {"git.example.com"}}), func(m *Meter) { n.use(m); m.tunnelIdle = 50 * time.Millisecond })
 	b.open(1, 0)
-	_, r, _ := b.tunnel(1, "git.example.com:443", "")
+	_, r, _ := b.tunnel(1, "git.example.com:443", tlsHello("git.example.com", nil))
 	if _, err := r.ReadByte(); err != io.EOF {
 		t.Errorf("an idle tunnel: %v", err)
 	}

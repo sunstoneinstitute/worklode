@@ -37,6 +37,9 @@ func TestStoredData(t *testing.T) {
 		{"a helper that gets the transaction", file("a/x.go", "+	return store.CloseOrder(tx, now, id)"), unclear},
 		{"a helper that gets a context and the transaction", file("a/x.go", "+	return closeOrder(ctx, tx, id)"), unclear},
 
+		{"a statement that is not shown, in Python", file("a/x.py", "+    cursor.execute(q, (id,))"), unclear},
+		{"a select in Python", file("a/x.py", "+    db.execute(\"SELECT id FROM orders\")"), unclear},
+
 		// Other libraries and stores.
 		{"sqlc writes", file("a/x.go", "+	o, err := q.CreateOrder(ctx, arg)"), written},
 		{"sqlc reads", file("a/x.go", "+	o, err := q.GetOrder(ctx, id)"), read},
@@ -59,6 +62,21 @@ func TestStoredData(t *testing.T) {
 		// Neither.
 		{"a comment", file("a/x.go", "+	// INSERT INTO orders would be slower, WHERE it matters."), ""},
 		{"a comment in SQL", file("a/x.go", "+	  -- SELECT would lock here"), ""},
+		{"a comment between stars", file("a/x.go", "+	/* INSERT INTO orders */"), ""},
+		{"code after a comment", file("a/x.go", "+	/**/ tx.Exec(q)"), written},
+		{"code after two comments", file("a/x.go", "+	/* a */ /* b */ tx.Exec(q)"), written},
+		{"a pointer that is set", file("a/x.go", "+* p = db.Save(o)"), written},
+		{"a private field that is set", file("a/x.ts", "+  #x = localStorage.setItem(\"a\", b)"), written},
+		{"code after a count", file("a/x.ts", "+  --i; localStorage.setItem(\"a\", b)"), written},
+		{"code after a strange end of a line", file("a/x.ts", "+  // x\u2028localStorage.setItem(\"a\", b)"), written},
+		{"a tag after a comment", file("a/x.templ", "+	<!-- x --> { tx.Exec(q) }"), written},
+		{"code in a text that looks like a comment", file("a/x.tsx", "+  // {localStorage.setItem(\"a\", b)}"), written},
+		{"code after a string that looks like a comment", file("a/x.go", "+-- all` + save(tx.Exec(q)) + `"), written},
+		{"code after a string between stars", file("a/x.go", "+/* all` + save(tx.Exec(q)) + ` */"), written},
+		{"code after a string in Python", file("a/x.py", "+# all\"\"\" + str(db.execute(q))"), unclear},
+		{"a comment in Python", file("a/x.py", "+# INSERT INTO orders"), ""},
+		{"a folder for tests that code may import", file("a/fixtures/x.go", "+	`INSERT INTO orders VALUES (1)`"), written},
+		{"a helper named after tests", file("a/testhelpers.go", "+	`INSERT INTO orders VALUES (1)`"), written},
 		{"a test", file("a/x_test.go", "+	`INSERT INTO orders VALUES (1)`"), ""},
 		{"a document", file("docs/x.md", "+`SELECT * FROM orders`"), ""},
 		{"an import", file("a/x.ts", "+import { Select } from \"./select\""), ""},

@@ -485,6 +485,8 @@ func parkedAdvice(i model.RunReportItem) string {
 		why, do = "Somebody closed its pull request.", "Say in the task what should be different, or abandon it."
 	case model.ParkTaken:
 		why, do = "Somebody took it over from the run.", "What the agent did is in "+work+"."
+	case model.ParkUnsaved:
+		why, do = "Its agent's newest work could not be saved.", "Look at "+work+" and at the kept copy, then "+again+"."
 	case model.ParkCrashed:
 		why, do = "Its agent died or hung too often.", "Look at "+work+", then "+again+"."
 	case model.ParkNoChange:

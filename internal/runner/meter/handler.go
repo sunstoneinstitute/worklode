@@ -35,6 +35,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.m.countTokens(w, r, a)
 		}
 	default:
+		h.m.cfg.Metrics.refused(refusedPath)
 		fail(w, http.StatusNotFound, "not_found_error", "The meter passes on model calls and token counts only.", final)
 	}
 }
@@ -59,6 +60,7 @@ func (h *handler) modelCaller(w http.ResponseWriter, r *http.Request) *account {
 		ok = ok && a.matches(key)
 	}
 	if !ok {
+		h.m.cfg.Metrics.refused(refusedKey)
 		fail(w, http.StatusUnauthorized, "authentication_error", "The key is not this launch's key.", final)
 		return nil
 	}
@@ -81,6 +83,7 @@ func (h *handler) proxyCaller(w http.ResponseWriter, r *http.Request) *account {
 		a = h.m.byKey(key)
 	}
 	if a == nil || header != "" && !a.matches(key) {
+		h.m.cfg.Metrics.refused(refusedKey)
 		w.Header().Set("Proxy-Authenticate", `Basic realm="worklode meter"`)
 		http.Error(w, "The proxy password must be this launch's key.", http.StatusProxyAuthRequired)
 		return nil
@@ -89,6 +92,7 @@ func (h *handler) proxyCaller(w http.ResponseWriter, r *http.Request) *account {
 	closed := a.closed
 	a.mu.Unlock()
 	if closed {
+		h.m.cfg.Metrics.refused(refusedClosed)
 		http.Error(w, "The launch has ended.", http.StatusForbidden)
 		return nil
 	}
