@@ -55,6 +55,20 @@ func TestBrokenStreams(t *testing.T) {
 				if u := b.m.Usage(1); u.SpentMicros != want.micros() || u.Down == whole || u.Stopped != "" {
 					t.Errorf("Usage = %+v", u)
 				}
+				// What nobody saw the end of is no confirmed cost, now or after
+				// a restart.
+				sure := int64(0)
+				if whole {
+					sure = int64(real) / picoPerMicro
+				}
+				if u := b.m.Usage(1); u.ConfirmedMicros != sure {
+					t.Errorf("confirmed %d, want %d", u.ConfirmedMicros, sure)
+				}
+				b.m.crash()
+				b.start()
+				if u := b.m.Usage(1); u.ConfirmedMicros != sure || u.SpentMicros != want.micros() {
+					t.Errorf("after a restart Usage = %+v, want %d confirmed", u, sure)
+				}
 			})
 		}
 	}

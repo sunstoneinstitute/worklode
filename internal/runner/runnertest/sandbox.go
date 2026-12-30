@@ -96,7 +96,7 @@ func (m *Meter) Usage(agent int64) runner.Usage {
 	if a == nil {
 		return runner.Usage{Stopped: "no such agent"}
 	}
-	return runner.Usage{SpentMicros: a.spent, LastCallAt: a.last, OutOfMoney: a.short, Down: m.down, Stopped: a.stopped}
+	return runner.Usage{SpentMicros: a.spent, ConfirmedMicros: a.spent, LastCallAt: a.last, OutOfMoney: a.short, Down: m.down, Stopped: a.stopped}
 }
 
 // Close is for runner.Meter.
@@ -109,7 +109,7 @@ func (m *Meter) Close(agent int64) (u runner.Usage, err error) {
 			return errors.New("no such agent")
 		}
 		a.closed = true
-		u = runner.Usage{SpentMicros: a.spent, LastCallAt: a.last, OutOfMoney: a.short}
+		u = runner.Usage{SpentMicros: a.spent, ConfirmedMicros: a.spent, LastCallAt: a.last, OutOfMoney: a.short}
 		return nil
 	})
 	return u, err
@@ -143,20 +143,6 @@ func (m *Meter) spend(agent, total int64, at time.Time) bool {
 	}
 	a.spent, a.last = total, at
 	return true
-}
-
-// Open accounts, by agent.
-func (m *Meter) open() []int64 {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []int64
-	for id, a := range m.accounts {
-		if !a.closed {
-			out = append(out, id)
-		}
-	}
-	slices.Sort(out)
-	return out
 }
 
 // Script is what one agent does.
@@ -198,7 +184,6 @@ type box struct {
 	end       time.Time // of the script, or when it was killed
 	over      bool
 	killed    bool
-	spending  int64
 	exitCode  int
 	lastAlive time.Time
 }

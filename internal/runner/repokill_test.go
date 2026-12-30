@@ -54,6 +54,12 @@ func TestRepoKilledAnywhere(t *testing.T) {
 			return "", err
 		}},
 		{"PushSaved", saved, func(r *runner.GitRepo) (string, error) { return r.PushSaved(t.Context(), task) }},
+		{"DropSaved", func(r *runner.GitRepo) (string, error) {
+			if _, err := saved(r); err != nil {
+				return "", err
+			}
+			return r.PushSaved(t.Context(), task)
+		}, func(r *runner.GitRepo) (string, error) { return "", r.DropSaved(t.Context(), task) }},
 		{"Rebase", saved, func(r *runner.GitRepo) (string, error) {
 			_, err := r.Rebase(t.Context(), task)
 			return "", err

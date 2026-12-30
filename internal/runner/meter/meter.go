@@ -259,6 +259,9 @@ func (m *Meter) replay(entries []entry) error {
 			}
 			delete(a.calls, e.Call)
 			a.settled = a.settled.plus(e.Cost)
+			if e.Guess {
+				a.guessed = a.guessed.plus(e.Cost)
+			}
 		case kindShort:
 			a.short = true
 		case kindStop:
@@ -273,7 +276,7 @@ func (m *Meter) replay(entries []entry) error {
 	// end at the provider, so they cost their bounds.
 	for _, a := range m.accounts {
 		for id, c := range a.calls {
-			a.settled = a.settled.plus(c.bound)
+			a.settled, a.guessed = a.settled.plus(c.bound), a.guessed.plus(c.bound)
 			delete(a.calls, id)
 		}
 	}

@@ -80,12 +80,18 @@ func newView(cur model.Run, boxes []Status) *view {
 // working on keeps what the server says, and its actions are dropped.
 func (r *Runner) gather(ctx context.Context, w *view) {
 	modelDown, asked := false, false
+	broken := map[int64]error{}
 	for _, s := range w.attempts {
 		s.foreign = r.isForeign(s.Repo)
 		if s.Sandbox.Agent != nil {
-			u := r.sandboxFacts(w, s)
 			asked = true
-			modelDown = modelDown || u.Down
+			err := r.guarded(func() error {
+				modelDown = r.sandboxFacts(w, s).Down || modelDown
+				return nil
+			})
+			if err != nil {
+				broken[s.ID] = err
+			}
 		} else if st := r.st.attempt(&s.RunAttempt); st.Result != nil && lastAgent(s.RunAttempt) == st.Result.Agent {
 			// What the last agent said stays known after its launch is closed.
 			s.Sandbox.Result, s.Sandbox.Note = st.Result.Outcome, st.Result.Note
@@ -108,19 +114,22 @@ func (r *Runner) gather(ctx context.Context, w *view) {
 		}
 	}
 
-	githubFailed := false
-	for _, s := range w.attempts {
-		if r.isBusy(s.ID) {
-			s.unknown = "it is being worked on"
-			r.changeFacts(ctx, s, false)
-			continue
+	// Somebody else is asked for first in every pass, so that one slow answer
+	// does not hold up the same tasks each time.
+	var turn int
+	r.set(func() { turn = r.turn; r.turn++ })
+	for i := range w.attempts {
+		s := w.attempts[(i+turn)%len(w.attempts)]
+		err := broken[s.ID]
+		if err == nil {
+			err = r.guarded(func() error { r.attemptFacts(ctx, w, s); return nil })
 		}
-		r.keepAlive(ctx)
-		if s.box != nil && s.box.Alive && w.run.State != model.RunEnded && r.saveDue(s.RunAttempt, *s.box) {
-			r.do(ctx, s.ID, func(ctx context.Context) { r.saveLive(ctx, s.RunAttempt, *s.box) })
+		if err != nil {
+			r.cannotHandle(ctx, s, err)
+		} else {
+			r.quiet(s.Task + " look")
+			r.worked(fmt.Sprintf("%d look", s.ID))
 		}
-		r.pullRequestFacts(ctx, s, &githubFailed)
-		r.changeFacts(ctx, s, s.Sandbox.Agent == nil && !s.foreign)
 	}
 
 	// Nobody asked GitHub anything this pass. If it was failing, find out
@@ -136,6 +145,21 @@ func (r *Runner) gather(ctx context.Context, w *view) {
 		cancel()
 		r.note(run.ServiceGitHub, err == nil || refused(err))
 	}
+}
+
+// attemptFacts fills in what is known of one attempt outside its sandbox.
+func (r *Runner) attemptFacts(ctx context.Context, w *view, s *seen) {
+	if r.isBusy(s.ID) {
+		s.unknown = "it is being worked on"
+		r.changeFacts(ctx, s, false)
+		return
+	}
+	r.keepAlive(ctx)
+	if s.box != nil && s.box.Alive && w.run.State != model.RunEnded && r.saveDue(s.RunAttempt, *s.box) {
+		r.do(ctx, s.ID, func(ctx context.Context) { r.saveLive(ctx, s.RunAttempt, *s.box) })
+	}
+	r.pullRequestFacts(ctx, s)
+	r.changeFacts(ctx, s, s.Sandbox.Agent == nil && !s.foreign)
 }
 
 // isForeign reports whether a task is in a repository this runner cannot work.
@@ -185,42 +209,21 @@ func (r *Runner) sandboxFacts(w *view, s *seen) Usage {
 			s.Sandbox.Result, s.Sandbox.Note = s.box.Result.Outcome, orElse(s.box.Result.Note, s.Sandbox.Note)
 		}
 		s.Sandbox.ProgressAt = latest(agent.StartedAt, u.LastCallAt, s.box.ActiveAt)
-	case known && !l.Started && l.Failed < startTries:
-		s.starting = true
+	case known && !l.Started && !l.gaveUp(now):
+		s.starting, s.Sandbox.Preparing = true, true
 		s.Sandbox.Alive = true // not dead, at least: nothing was lost
 		s.Sandbox.ProgressAt = agent.StartedAt
 		if w.run.State == model.RunPaused {
 			s.Sandbox.ProgressAt = now // it may not start, which is nobody's fault
 		}
 	case !known && r.st.asking(&s.RunAttempt):
-		s.starting = true // the next pass asks for the answer again
+		s.starting, s.Sandbox.Preparing = true, true // the next pass asks for the answer again
 		s.Sandbox.Alive = true
 		s.Sandbox.ProgressAt = now
 	case known && l.Started:
 		s.Sandbox.ProgressAt = agent.StartedAt // it ran, and nothing of it is left
 	} // else it never ran here, which no progress at all says
-	if s.Sandbox.Alive && !s.starting {
-		r.reportSpend(agent.ID, u.SpentMicros)
-	}
 	return u
-}
-
-// reportSpend keeps the server's running total fresh for whoever looks. The
-// budget does not rest on it: the whole reservation is held until the end.
-func (r *Runner) reportSpend(agent, spent int64) {
-	now := r.cfg.Now()
-	var last reported
-	r.set(func() { last = r.reported[agent] })
-	if spent <= last.spent || now.Sub(last.at) < time.Minute {
-		return
-	}
-	ctx, cancel := r.step(context.Background())
-	defer cancel()
-	in := model.ReportAgentInput{Epoch: r.epochNow(), SpentMicros: spent}
-	if _, err := r.cfg.Server.ReportAgent(ctx, r.cfg.RunID, agent, in); err != nil {
-		return // the final report counts, and has its own care
-	}
-	r.set(func() { r.reported[agent] = reported{spent: spent, at: now} })
 }
 
 func orElse(a, b string) string {
@@ -243,11 +246,11 @@ func latest(ts ...time.Time) time.Time {
 // pullRequestFacts fills in the pull request and the deploy, asking GitHub
 // only when the last answer is old. While an agent works on it the answer may
 // be older: all that counts then is whether somebody closed or merged it.
-func (r *Runner) pullRequestFacts(ctx context.Context, s *seen, githubFailed *bool) {
+func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 	if s.State == model.AttemptMerged {
 		// Nothing about it can change any more.
 		s.PR = &run.PullRequest{Number: s.PRNumber, HeadSHA: s.HeadSHA, Merged: true, MergeSHA: s.MergeSHA, ChecksDone: true}
-		r.deployFacts(ctx, s, githubFailed)
+		r.deployFacts(ctx, s)
 		return
 	}
 	if s.HeadSHA == "" && s.PRNumber == 0 {
@@ -260,16 +263,12 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen, githubFailed *bo
 	if s.Sandbox.Agent != nil {
 		every = max(every, agentPollEvery)
 	}
-	if (p == nil || now.Sub(p.at) >= every) && !*githubFailed {
+	if (p == nil || now.Sub(p.at) >= every) && !r.skipGitHub() {
 		sctx, cancel := r.step(ctx)
 		pr, err := r.cfg.GitHub.PullRequest(sctx, s.Branch)
 		cancel()
-		r.note(run.ServiceGitHub, err == nil || refused(err))
-		if err != nil {
-			*githubFailed = true
-			r.sayErr("github", fmt.Errorf("read the pull request of %s: %w", s.Task, err))
-		} else {
-			r.quiet("github")
+		r.askedGitHub(ctx, "read the pull request of "+s.Task, err)
+		if err == nil {
 			p = &poll{pr: pr, at: now}
 			r.set(func() { r.polls[s.ID] = p })
 		}
@@ -288,7 +287,7 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen, githubFailed *bo
 	r.reconcile(ctx, s, &pr)
 	s.PR = &pr
 	if pr.Merged {
-		r.deployFacts(ctx, s, githubFailed)
+		r.deployFacts(ctx, s)
 	}
 }
 
@@ -320,7 +319,7 @@ func (r *Runner) reconcile(ctx context.Context, s *seen, pr *run.PullRequest) {
 		for i := range pr.Checks {
 			c := &pr.Checks[i]
 			switch {
-			case c.RunID != re.RunID:
+			case c.RunID != re.RunID, re.Check != "" && c.Name != re.Check:
 			case c.Conclusion == "" || c.Attempt > re.Attempt:
 				sent = true // it arrived, whether or not the runner lived to see the answer
 			case re.Sent && c.Conclusion != "success" && c.FinishedAt.Before(re.At) && now.Sub(re.At) < lagAfter:
@@ -337,14 +336,17 @@ func (r *Runner) reconcile(ctx context.Context, s *seen, pr *run.PullRequest) {
 	}
 
 	// A change that was pushed again, or that the runner took out itself, has
-	// not been thrown out of the queue.
-	if pr.Dequeued && (st.QueuedHead == "" || pr.HeadSHA != st.QueuedHead) {
-		pr.Dequeued = false
+	// not been thrown out of the queue. Nor has one that left it before this
+	// attempt began, or before the runner queued it last: GitHub may not show
+	// yet that it is back.
+	old := !pr.LeftQueueAt.IsZero() && !pr.LeftQueueAt.After(latest(s.StartedAt, st.LeftQueueAt))
+	if pr.Dequeued && (old || st.QueuedHead == "" || pr.HeadSHA != st.QueuedHead) {
+		pr.Dequeued, pr.TakenOut = false, false
 		pr.Checks = slices.DeleteFunc(pr.Checks, func(c run.Check) bool { return c.FromQueue })
 	}
 }
 
-func (r *Runner) deployFacts(ctx context.Context, s *seen, githubFailed *bool) {
+func (r *Runner) deployFacts(ctx context.Context, s *seen) {
 	s.Deploy = run.DeployPending
 	sha := s.MergeSHA
 	if sha == "" {
@@ -356,11 +358,8 @@ func (r *Runner) deployFacts(ctx context.Context, s *seen, githubFailed *bool) {
 	now := r.cfg.Now()
 	var d *deploy
 	r.set(func() { d = r.deploys[s.ID] })
-	if (d == nil || now.Sub(d.at) >= r.cfg.PollEvery) && !*githubFailed {
-		st, err := r.askDeploy(ctx, sha)
-		if err != nil {
-			*githubFailed = true
-		} else {
+	if (d == nil || now.Sub(d.at) >= r.cfg.PollEvery) && !r.skipGitHub() {
+		if st, err := r.askDeploy(ctx, sha); err == nil {
 			d = &deploy{state: st, at: now}
 			r.set(func() { r.deploys[s.ID] = d })
 		}
@@ -374,13 +373,23 @@ func (r *Runner) askDeploy(ctx context.Context, sha string) (run.DeployState, er
 	sctx, cancel := r.step(ctx)
 	defer cancel()
 	st, err := r.cfg.GitHub.Deploy(sctx, sha)
-	r.note(run.ServiceGitHub, err == nil || refused(err))
-	if err != nil {
-		r.sayErr("github", fmt.Errorf("read the deploy of %s: %w", short(sha), err))
-		return st, err
+	r.askedGitHub(ctx, "read the deploy of "+short(sha), err)
+	return st, err
+}
+
+// askedGitHub takes in how a question to GitHub went, and says so once when it
+// failed: under one name for all while GitHub is away.
+func (r *Runner) askedGitHub(ctx context.Context, what string, err error) {
+	away := r.githubAway(ctx, err)
+	switch {
+	case away:
+		r.sayErr("github", fmt.Errorf("%s: %w", what, err))
+	case err != nil:
+		r.sayErr(what, fmt.Errorf("%s: %w", what, err))
+	default:
+		r.quiet("github")
+		r.quiet(what)
 	}
-	r.quiet("github")
-	return st, nil
 }
 
 // changeFacts says what the runner has saved of the attempt's work. With look
@@ -393,6 +402,7 @@ func (r *Runner) changeFacts(ctx context.Context, s *seen, look bool) {
 			s.Change.Unsaved = false
 		}
 	}
+	s.Change.Lost = st.Lost.say()
 	if st.Save == nil || !st.Save.Changed {
 		return
 	}
@@ -442,16 +452,23 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Review, st.ReviewedSHA = why, sha })
 }
 
+// sentence puts one sentence after the other.
 func sentence(parts ...string) string {
-	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), " ")
+	parts = slices.DeleteFunc(parts, func(p string) bool { return p == "" })
+	for i := range max(0, len(parts)-1) {
+		if !strings.ContainsAny(parts[i][len(parts[i])-1:], ".!?:") {
+			parts[i] += "."
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // mainFacts says how the default branch is doing, for the rules that hold
 // every change of a repository: what fails on it, and whether a broken deploy
 // works again.
-func (r *Runner) mainFacts(ctx context.Context, w *view, f *run.Facts, githubFailed *bool) {
+func (r *Runner) mainFacts(ctx context.Context, w *view, f *run.Facts) {
 	now := r.cfg.Now()
-	due := func(at time.Time) bool { return !*githubFailed && now.Sub(at) >= mainEvery }
+	due := func(at time.Time) bool { return !r.skipGitHub() && now.Sub(at) >= mainEvery }
 
 	fixed, broken := map[string]bool{}, map[string]bool{}
 	for _, a := range w.run.Attempts {
@@ -461,10 +478,7 @@ func (r *Runner) mainFacts(ctx context.Context, w *view, f *run.Facts, githubFai
 		var d *deploy
 		r.set(func() { d = r.deploys[a.ID] })
 		if d == nil || (d.state != run.DeployConfirmed && due(d.at)) {
-			st, err := r.askDeploy(ctx, a.MergeSHA)
-			if err != nil {
-				*githubFailed = true
-			} else {
+			if st, err := r.askDeploy(ctx, a.MergeSHA); err == nil {
 				d = &deploy{state: st, at: now}
 				r.set(func() { r.deploys[a.ID] = d })
 			}
@@ -504,10 +518,8 @@ func (r *Runner) mainFacts(ctx context.Context, w *view, f *run.Facts, githubFai
 		sctx, cancel := r.step(ctx)
 		checks, err := gh.DefaultBranchFailures(sctx)
 		cancel()
-		r.note(run.ServiceGitHub, err == nil || refused(err))
-		if err != nil {
-			r.sayErr("github", fmt.Errorf("read the checks of the default branch: %w", err))
-		} else {
+		r.askedGitHub(ctx, "read the checks of the default branch", err)
+		if err == nil {
 			m = mainFailures{checks: checks, at: now}
 			r.set(func() { r.main = m })
 		}
@@ -525,8 +537,7 @@ func (r *Runner) facts(ctx context.Context, w *view) run.Facts {
 		MainChecks: map[string][]run.Check{}, DeployFixed: map[string]bool{},
 		Outages: map[string]run.Outage{},
 	}
-	failed := false
-	r.mainFacts(ctx, w, &f, &failed)
+	r.mainFacts(ctx, w, &f)
 	for _, s := range w.attempts {
 		f.Attempts = append(f.Attempts, s.Attempt)
 	}
@@ -540,7 +551,7 @@ func (r *Runner) facts(ctx context.Context, w *view) run.Facts {
 		f.LastNext, f.LastNextAt = r.lastNext, r.nextAt
 	})
 	r.st.read(func(st *state) { maps.Copy(f.Outages, st.Outages) })
-	if left := r.cfg.Remember(f, nil); len(left) != len(f.Outages) {
+	if left := r.remember(f, nil); len(left) != len(f.Outages) {
 		for sig := range f.Outages {
 			if _, ok := left[sig]; !ok {
 				r.say("", "The failure that several checks were repeated for is over.")
@@ -586,7 +597,7 @@ func (r *Runner) allowed(w *view, actions []run.Action) []run.Action {
 				continue
 			}
 			stops := act.Kind == run.ActKill || act.Kind == run.ActSettle || act.Kind == run.ActUnqueue ||
-				(act.Kind == run.ActPark && w.run.State == model.RunEnded)
+				(act.Kind == run.ActPark && (w.run.State == model.RunEnded || r.timeUp()))
 			if s.unknown != "" && !stops {
 				continue
 			}

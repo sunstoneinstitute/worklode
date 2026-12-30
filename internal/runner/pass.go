@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -35,9 +36,10 @@ const (
 	// person's to look at.
 	refusals     = 5
 	refusedAfter = 5 * time.Minute
-	// startTries is how often a sandbox may fail to start before its launch
-	// counts as crashed.
-	startTries = 5
+	// startTries is how often a sandbox may fail to start, over at least
+	// startPatience, before its launch counts as crashed.
+	startTries    = 5
+	startPatience = 10 * time.Minute
 	// modelRetry is how long after the last failure the model counts as back
 	// when no agent is running that would notice.
 	modelRetry = 5 * time.Minute
@@ -46,6 +48,12 @@ const (
 	// agentPollEvery is how old what is known of a pull request may get while
 	// an agent works on it.
 	agentPollEvery = 5 * time.Minute
+	// copyPatience is how long the copy of a running agent's work may take to
+	// get to GitHub. There is another one in a few minutes.
+	copyPatience = 2 * time.Minute
+	// fullFor is how long the disk counts as full after a sandbox last found no
+	// room on it.
+	fullFor = 5 * time.Minute
 )
 
 // Config is everything a Runner needs. Nothing in it is optional unless it
@@ -86,6 +94,9 @@ type Config struct {
 
 	// Log takes one plain line per thing that happened. Optional.
 	Log func(line string)
+	// Panicked is told of a panic in the runner's own code or its rules, before
+	// it is kept to the task it was about. Optional; a test panics again in it.
+	Panicked func(v any)
 
 	// Interval is the pause between passes, SaveEvery how old the copy of a
 	// live agent's work may get, and PollEvery how old what is known of a pull
@@ -109,9 +120,13 @@ type Runner struct {
 	st  *stateDir
 
 	started time.Time // when this process began
-	sem     chan struct{}
-	wake    chan struct{}
-	wg      sync.WaitGroup
+	// starts ends when nothing may be started or merged any more. What saves
+	// work, kills or settles goes on.
+	starts     context.Context
+	stopStarts context.CancelFunc
+	sem        chan struct{}
+	wake       chan struct{}
+	wg         sync.WaitGroup
 
 	mu       sync.Mutex // guards what follows
 	epoch    int64
@@ -129,14 +144,18 @@ type Runner struct {
 	deploys  map[int64]*deploy
 	diffs    map[int64]*diffOf
 	main     mainFailures
-	asked    run.Facts          // what the rules were last asked with
-	opened   map[int64]bool     // the agents this process's meter serves
-	reported map[int64]reported // by agent
+	asked    run.Facts      // what the rules were last asked with
+	opened   map[int64]bool // the agents this process's meter serves
 	troubles map[string]*trouble
 	busy     map[int64]context.CancelFunc
+	stale    []int64 // the attempts that were busy when this pass began to look
 	said     map[string]string
 	lastNext model.NoAttemptReason
 	nextAt   time.Time
+	neutral  neutral
+	turn     int       // whose pull request is asked for first
+	noRoom   bool      // whether the last sandbox to start found no room on the disk
+	fullAt   time.Time // and when that was
 }
 
 // poll is what GitHub last said about an attempt's pull request.
@@ -160,11 +179,6 @@ type diffOf struct {
 type mainFailures struct {
 	checks []run.Check
 	at     time.Time
-}
-
-type reported struct {
-	spent int64
-	at    time.Time
 }
 
 // trouble counts one thing going wrong again and again.
@@ -232,9 +246,10 @@ func New(cfg Config) (*Runner, error) {
 		health: map[run.Service]*health{
 			run.ServiceGitHub: {}, run.ServiceWorklode: {}, run.ServiceModel: {},
 		},
-		polls: map[int64]*poll{}, deploys: map[int64]*deploy{}, diffs: map[int64]*diffOf{}, reported: map[int64]reported{},
+		polls: map[int64]*poll{}, deploys: map[int64]*deploy{}, diffs: map[int64]*diffOf{},
 		troubles: map[string]*trouble{}, busy: map[int64]context.CancelFunc{}, said: map[string]string{}, opened: map[int64]bool{},
 	}
+	r.starts, r.stopStarts = context.WithCancel(context.Background())
 	if r.cfg.Sleep == nil {
 		r.cfg.Sleep = r.sleep
 	}
@@ -255,6 +270,7 @@ func setDefault(d *time.Duration, v time.Duration) {
 // Close lets go of the state directory. The sandboxes go on without the
 // runner; the next one on this directory finds them.
 func (r *Runner) Close() {
+	r.stopStarts()
 	r.wg.Wait()
 	r.st.close()
 }
@@ -345,9 +361,12 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return true, nil
 	}
 	r.reopenAll()
+	r.set(func() { r.stale = nil })
 	switch err := r.beat(ctx); {
 	case errors.Is(err, ErrFenced):
 		return false, r.leave(ctx)
+	case errors.Is(err, ErrOpenServer):
+		return false, err
 	case refused(err):
 		if cur := r.current(); cur.State == model.RunEnded && len(openAttempts(cur)) == 0 {
 			return true, nil
@@ -367,6 +386,8 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	r.quiet("beat")
 	r.resolve(ctx)
 
+	// What a job does from here on, the list and the run may show or not.
+	r.set(func() { r.stale = slices.Collect(maps.Keys(r.busy)) })
 	sctx, cancel := r.step(ctx)
 	boxes, err := r.cfg.Launcher.List(sctx, r.cfg.RunID)
 	cancel()
@@ -392,13 +413,13 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	w := newView(cur, boxes)
 	r.sweep(ctx, w)
 	if cur.State == model.RunEnded {
-		r.cancelJobs()
+		r.stopStarts()
 	}
 	if r.isHalting() {
 		return r.halt(ctx, w), nil
 	}
 	r.gather(ctx, w)
-	actions := r.allowed(w, r.cfg.Decide(r.facts(ctx, w)))
+	actions := r.allowed(w, r.decide(r.facts(ctx, w)))
 	r.carryOut(ctx, w, actions)
 	r.goOn(ctx, w)
 	if r.isFenced() {
@@ -433,7 +454,7 @@ func (r *Runner) drained(w *view) bool {
 // process has not done so yet.
 func (r *Runner) beat(ctx context.Context) error {
 	epoch := r.epochNow()
-	got, err := r.cfg.Server.RunnerBeat(ctx, r.cfg.RunID, model.RunnerInput{Runner: r.st.name, Epoch: epoch})
+	got, err := r.cfg.Server.RunnerBeat(ctx, r.cfg.RunID, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: r.confirmed()})
 	if err != nil {
 		return r.serverError(ctx, "report to the server", err)
 	}
@@ -453,6 +474,27 @@ func (r *Runner) beat(ctx context.Context) error {
 		r.say("", fmt.Sprintf("This runner (%s) drives run %d now.", r.st.name, r.cfg.RunID))
 	}
 	return nil
+}
+
+// confirmed is what the agents have spent for certain. Should this machine
+// never come back, it is all the server will ever know of their cost.
+func (r *Runner) confirmed() []model.AgentSpend {
+	var ids []int64
+	r.st.read(func(s *state) {
+		for id, l := range s.Launches {
+			if l.Metered {
+				ids = append(ids, id)
+			}
+		}
+	})
+	slices.Sort(ids)
+	var out []model.AgentSpend
+	for _, id := range ids {
+		if n := r.cfg.Meter.Usage(id).ConfirmedMicros; n > 0 {
+			out = append(out, model.AgentSpend{Agent: id, ConfirmedMicros: n})
+		}
+	}
+	return out
 }
 
 // keepAlive beats when the last beat is a while ago, between two tasks of a
@@ -591,15 +633,18 @@ func (r *Runner) alone(ctx context.Context) {
 				r.kill(ctx, box.AgentID)
 			}
 		}
+		r.cancelJobs() // what they were copying is saved again below
+		r.wg.Wait()
 	}
 	for _, box := range boxes {
 		a, l, ok := r.owner(box.AgentID)
-		if !ok || l.SavedDead || l.Keep {
+		if !ok || l.SavedDead || l.Keep || r.isBusy(a.ID) {
 			continue
 		}
 		if box.Alive && !cut {
 			r.reopen(box.AgentID, l)
-			r.saveLive(ctx, a, box)
+			// A copy that takes long must not put off the end of the agents.
+			r.do(ctx, a.ID, func(ctx context.Context) { r.saveLive(ctx, a, box) })
 			continue
 		}
 		if err := r.saveDead(ctx, a, box); err != nil {
@@ -618,11 +663,10 @@ func (r *Runner) stopMerges(ctx context.Context, boxes []Status) {
 	if len(w.attempts) == 0 {
 		return
 	}
-	failed := false
 	for _, s := range w.attempts {
-		r.pullRequestFacts(ctx, s, &failed)
+		r.pullRequestFacts(ctx, s)
 	}
-	for _, act := range r.cfg.Decide(r.facts(ctx, w)) {
+	for _, act := range r.decide(r.facts(ctx, w)) {
 		for _, s := range w.attempts {
 			if act.Kind == run.ActUnqueue && act.AttemptID == s.ID {
 				r.sayErr(s.Task+" unqueue", r.unqueue(ctx, s))
@@ -668,47 +712,100 @@ func (r *Runner) leave(ctx context.Context) error {
 			mine = append(mine, box)
 		}
 	}
-	for _, box := range mine {
-		if box.Alive {
-			r.kill(ctx, box.AgentID)
+	var bad unfinished
+	if err != nil {
+		bad.unlisted = true
+	}
+	for i := range mine {
+		if box := &mine[i]; box.Alive {
+			box.Alive = !r.kill(ctx, box.AgentID)
 		}
 	}
 	for _, box := range mine {
 		a, l, _ := r.owner(box.AgentID)
-		if !l.SavedDead && !l.Keep {
-			if err := r.saveDead(ctx, a, box); err != nil {
-				r.sayErr(fmt.Sprintf("save %d", box.AgentID), err)
-				continue
-			}
+		if box.Alive {
+			bad.alive = append(bad.alive, agentOf(box.AgentID, a.Task))
 		}
-		if place, err := r.keepElsewhere(ctx, &a); err != nil {
-			r.sayErr(fmt.Sprintf("keep %d", a.ID), err)
-		} else if place != "" {
-			r.say(a.Task, "its work is kept: "+place+".")
+		err := r.guarded(func() error {
+			if !l.SavedDead && !l.Keep {
+				if err := r.saveDead(ctx, a, box); err != nil {
+					return err
+				}
+			}
+			place, err := r.keepElsewhere(ctx, &a)
+			if err != nil {
+				r.sayErr(fmt.Sprintf("keep %d", a.ID), err)
+			} else if place != "" {
+				r.say(a.Task, "its work is kept: "+place+".")
+			}
+			return nil
+		})
+		if err != nil {
+			r.sayErr(fmt.Sprintf("save %d", box.AgentID), err)
+			bad.unsaved = append(bad.unsaved, agentOf(box.AgentID, a.Task))
 		}
 	}
-	return fmt.Errorf("%w: %s has taken run %d over. This runner's agents are dead and their work is saved", ErrFenced, by, r.cfg.RunID)
+	return fmt.Errorf("%w: %s has taken run %d over. %s", ErrFenced, by, r.cfg.RunID, bad.say("This runner's agents are dead and their work is saved."))
+}
+
+// unfinished is what a runner on its way out could not do for its agents.
+type unfinished struct {
+	unlisted       bool
+	alive, unsaved []string
+}
+
+func agentOf(agent int64, task string) string { return fmt.Sprintf("agent %d of %s", agent, task) }
+
+// say names what was not done, or says well when all of it was.
+func (u unfinished) say(well string) string {
+	var out []string
+	if u.unlisted {
+		out = append(out, "Its sandboxes could not be listed, so its agents may still run.")
+	}
+	if len(u.alive) > 0 {
+		out = append(out, "These could not be killed: "+strings.Join(u.alive, ", ")+". Each of them may still run and spend.")
+	}
+	if len(u.unsaved) > 0 {
+		out = append(out, "The newest work of these is not saved: "+strings.Join(u.unsaved, ", ")+". Their workspaces are still on this machine.")
+	}
+	if len(out) == 0 {
+		return well
+	}
+	return strings.Join(out, " ")
 }
 
 // halt saves and kills every agent, and settles their launches so that no
-// money stays held. It is done after one try: whoever asked for it is waiting.
+// money stays held. It is done after one try: whoever asked for it is waiting,
+// and is told what is left.
 func (r *Runner) halt(ctx context.Context, w *view) bool {
 	r.cancelJobs()
 	r.wg.Wait()
+	var bad unfinished
 	for _, s := range w.attempts {
 		if s.box != nil && s.box.Alive {
-			r.kill(ctx, s.box.AgentID)
+			s.box.Alive = !r.kill(ctx, s.box.AgentID)
 		}
 	}
 	for _, s := range w.attempts {
 		if s.Sandbox.Agent == nil {
 			continue
 		}
-		if err := r.settle(ctx, s, model.AgentKilled); err != nil {
+		agent, box := agentOf(s.Sandbox.Agent.ID, s.Task), s.box
+		if err := r.guarded(func() error { return r.settle(ctx, s, model.AgentKilled) }); err != nil {
 			r.sayErr(s.Task+" settle", err)
 		}
+		if box == nil {
+			continue
+		}
+		if box.Alive {
+			bad.alive = append(bad.alive, agent)
+		}
+		if l, ok := r.st.launch(box.AgentID); ok && !l.SavedDead {
+			bad.unsaved = append(bad.unsaved, agent)
+		}
 	}
-	r.say("", fmt.Sprintf("Every agent is dead and its work is saved. Run %d is not ended: a runner started again goes on with it.", r.cfg.RunID))
+	r.say("", bad.say("Every agent is dead and its work is saved.")+
+		fmt.Sprintf(" Run %d is not ended: a runner started again goes on with it.", r.cfg.RunID))
 	return true
 }
 
@@ -718,10 +815,15 @@ func (r *Runner) do(ctx context.Context, attempt int64, fn func(context.Context)
 	if r.isLeaving() {
 		return
 	}
+	kept := func(ctx context.Context) {
+		if err := r.guarded(func() error { fn(ctx); return nil }); err != nil {
+			r.sayErr(fmt.Sprintf("%d job", attempt), err)
+		}
+	}
 	if r.cfg.Parallel <= 1 {
 		r.keepAlive(ctx)
 		if !r.isFenced() {
-			fn(ctx)
+			kept(ctx)
 		}
 		return
 	}
@@ -744,13 +846,18 @@ func (r *Runner) do(ctx context.Context, attempt int64, fn func(context.Context)
 		r.sem <- struct{}{}
 		defer func() { <-r.sem }()
 		if jctx.Err() == nil && !r.isFenced() {
-			fn(jctx)
+			kept(jctx)
 		}
 	}()
 }
 
+// isBusy reports whether a job works on the attempt, or did when this pass
+// began to look: a sandbox that started since then would count as gone.
 func (r *Runner) isBusy(attempt int64) (busy bool) {
-	r.set(func() { _, busy = r.busy[attempt] })
+	r.set(func() {
+		_, busy = r.busy[attempt]
+		busy = busy || slices.Contains(r.stale, attempt)
+	})
 	return busy
 }
 
@@ -765,6 +872,14 @@ func (r *Runner) cancelJobs() {
 			cancel()
 		}
 	})
+}
+
+// starting is ctx for a step that starts or merges something: a stop cuts it
+// off. Whoever calls it calls the function it returns when the step is over.
+func (r *Runner) starting(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(r.starts, cancel)
+	return ctx, func() { stop(); cancel() }
 }
 
 // step bounds one call to something that may hang.

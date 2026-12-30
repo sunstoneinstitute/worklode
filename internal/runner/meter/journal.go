@@ -32,6 +32,8 @@ type entry struct {
 	// call, settle
 	Call int64 `json:"call,omitempty"`
 	Cost pico  `json:"cost_pico,omitempty"` // the bound of a call, the price of a settlement
+	// Guess is set on a settlement whose Cost is only the bound.
+	Guess bool `json:"guess,omitempty"`
 
 	// stop
 	Why string `json:"why,omitempty"`

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/mail"
 	"net/url"
 	"os"
@@ -57,6 +58,7 @@ type serveOptions struct {
 	stateDir     string
 	githubRepo   string
 	appID        string
+	userToken    bool
 	environment  string
 	sandbox      string
 	image        string
@@ -98,11 +100,17 @@ puts it.
   LODE_TOKEN                  lode-token       this machine's Worklode token; a login works too
   LODE_RUNNER_PROVIDER_KEY    provider-key     the model provider's key
   LODE_RUNNER_GITHUB_APP_KEY  github-app-key   the private key of the GitHub App named by --github-app
-  LODE_RUNNER_GITHUB_TOKEN    github-token     a GitHub token instead of an App
+  LODE_RUNNER_GITHUB_TOKEN    github-token     an App's own token (ghs_...) instead of its key
 
 It reads them once and takes them out of its environment, so no program that
 it starts has them. Files are safer: every program of the same user can read
 the environment that a process was started with.
+
+An agent reaches the model through the runner, the Worklode server and the
+common package registries, and nothing else. A project names more hosts in
+.worklode/egress.txt on its default branch, one on each line. The runner refuses
+a server that answers without a token: an agent could drop its own there and
+do more than its task allows.
 
 A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
@@ -131,6 +139,7 @@ need the model.`,
 	f.StringVar(&o.stateDir, "state-dir", "", "the runner's own directory (default $STATE_DIRECTORY, or ~/.local/state/worklode/runner)")
 	f.StringVar(&o.githubRepo, "github-repo", "", "the repository it works in, as owner/name (required)")
 	f.StringVar(&o.appID, "github-app", "", "the id of the GitHub App it acts as")
+	f.BoolVar(&o.userToken, "allow-user-token", false, "accept a GitHub token that belongs to a person; CI may then treat the agents' changes as that person's, and give them what it gives that person")
 	f.StringVar(&o.environment, "environment", "dev", "the GitHub environment a merge deploys to; empty when the repository does not deploy")
 	f.StringVar(&o.sandbox, "sandbox", "docker", "what an agent runs in: docker, or process, which isolates nothing, takes claude and lode from PATH, and is for tests")
 	f.StringVar(&o.image, "image", "", "the worker image for --sandbox docker, as scripts/worker-image.sh prints it")
@@ -263,6 +272,9 @@ func githubCredential(o serveOptions, creds map[string]string) (runner.Credentia
 	switch {
 	case token != "" && (key != "" || o.appID != ""):
 		return nil, errors.New("give a GitHub token or a GitHub App, not both")
+	case token != "" && !strings.HasPrefix(token, "ghs_") && !o.userToken:
+		return nil, fmt.Errorf("the GitHub token (%s) is not an App's, so GitHub takes the agents' changes for a person's: "+
+			"use a GitHub App, or allow it with --allow-user-token", credGitHubToken)
 	case token != "":
 		return runner.FixedToken(token), nil
 	case o.appID != "" && key != "":
@@ -328,7 +340,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	s.meter, err = meter.New(meter.Config{
 		Dir: meterDir, Sockets: filepath.Join(runDir, "sockets"),
 		ProviderURL: o.providerURL, ProviderKey: creds[credProviderKey], Prices: s.prices, Plain: plain,
-		Hosts: allowedHosts(repo, cfg.ServerURL, "https://github.com"),
+		Hosts: allowedHosts(repo, cfg.ServerURL),
 		Log:   slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
 	})
 	if err != nil {
@@ -341,7 +353,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	}
 	s.runner, err = runner.New(runner.Config{
 		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
-		Server: c, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
+		Server: &closedServer{Server: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
 		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText,
 		PolicyVersion: rules.PolicyVersion,
 		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check) (string, error) {
@@ -375,7 +387,7 @@ func newLauncher(o serveOptions, dir string, sockets func(agentID int64) string)
 }
 
 func prText(a model.RunAttempt, r runner.Result) (title, body string) {
-	return rules.PRText(rules.PRInput{Task: a.Task, TaskTitle: string(a.TaskTitle), Title: r.Title, Body: r.Body, Note: r.Note})
+	return rules.PRText(rules.PRInput{Run: a.RunID, Task: a.Task, TaskTitle: string(a.TaskTitle), Title: r.Title, Body: r.Body, Note: r.Note})
 }
 
 // close lets go of everything. The agents' sandboxes, if any are left, go on.
@@ -428,6 +440,46 @@ func agentEnv(o serveOptions, server string, author *mail.Address) func(taskToke
 		}
 		return env
 	}
+}
+
+// closedServer refuses to drive a run on a server that takes requests without a
+// token. It asks before the first beat, because until then nothing starts, and
+// a runner must be able to look after its agents while the server is away.
+type closedServer struct {
+	runner.Server
+	url    string
+	closed bool // it was asked, and wants a token
+}
+
+func (c *closedServer) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInput) (model.Run, error) {
+	if !c.closed {
+		if err := wantsToken(ctx, c.url); err != nil {
+			return model.Run{}, err
+		}
+		c.closed = true
+	}
+	return c.Server.RunnerBeat(ctx, runID, in)
+}
+
+// wantsToken returns runner.ErrOpenServer when the server lets anybody read.
+func wantsToken(ctx context.Context, server string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(server, "/")+"/api/v1/runs?limit=1", nil)
+	if err != nil {
+		return err
+	}
+	c := http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := c.Do(req)
+	if err != nil {
+		return fmt.Errorf("ask the server whether it wants a token: %w", err)
+	}
+	_ = resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
+		return nil
+	case resp.StatusCode < 300:
+		return runner.ErrOpenServer
+	}
+	return fmt.Errorf("ask the server whether it wants a token: it answered %s", resp.Status)
 }
 
 // agentServer is the Worklode server's address as an agent uses it. A server

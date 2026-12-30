@@ -71,6 +71,7 @@ func newNight(t testing.TB, limits model.RunLimits, script func(runner.Spec) run
 		Env: func(token, key string) map[string]string {
 			return map[string]string{"LODE_TOKEN": token, "ANTHROPIC_AUTH_TOKEN": key}
 		},
+		Panicked: func(v any) { panic(v) },
 		Log:      func(line string) { n.log = append(n.log, clock.Now().Format("15:04 ")+line) },
 		Interval: time.Minute,
 	}
@@ -197,8 +198,14 @@ func (n *night) outcome() []string {
 		out = append(out, "on main: "+s)
 	}
 	for _, s := range n.remote.Pushes() {
-		branch, _, _ := strings.Cut(s, " ")
-		out = append(out, "pushed "+branch)
+		// How often the work of a running agent was copied may differ. What is
+		// left of the copies may not.
+		if branch, _, _ := strings.Cut(s, " "); !strings.HasPrefix(branch, runner.SavedPrefix) {
+			out = append(out, "pushed "+branch)
+		}
+	}
+	for _, a := range n.server.Record().Attempts {
+		out = append(out, fmt.Sprintf("kept of %s: %v", a.Task, n.remote.Files(runner.SavedPrefix+a.Branch)))
 	}
 	for _, s := range n.boxes.Specs() {
 		out = append(out, fmt.Sprintf("started %s for %s: %q %v", s.Agent.Purpose, s.Task, s.Prompt, n.remote.Files(s.Branch)))

@@ -134,6 +134,9 @@ type PullRequest struct {
 	// ReviewOpen is whether a review holds the merge (WL-REQ-1779).
 	ReviewOpen bool
 	UpdatedAt  time.Time
+	// LeftQueueAt is when it last left the merge queue. The runner tells an old
+	// removal from a new one by it. The rules do not need it.
+	LeftQueueAt time.Time
 }
 
 // Check is one required check's latest run on the pull request's head, or on

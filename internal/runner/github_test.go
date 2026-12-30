@@ -164,10 +164,10 @@ func TestNoPullRequest(t *testing.T) {
 func TestChecks(t *testing.T) {
 	runs := "GET " + repoPath + "/commits/" + headSHA + "/check-runs"
 	for name, tc := range map[string]struct {
-		rules, runs, statuses, suites string
-		age                           time.Duration // of the pull request's last change; 0 is long ago
-		done                          bool
-		want                          string
+		rules, runs, statuses, suites, run string
+		age                                time.Duration // of the pull request's last change; 0 is long ago
+		done                               bool
+		want                               string
 	}{
 		"required, and the one that only sums up failed": {
 			rules: requires("checks"), runs: jobs(job(1, "checks", "failure", 5), job(2, "unit", "failure", 5), job(3, "lint", "success", 5),
@@ -177,6 +177,26 @@ func TestChecks(t *testing.T) {
 		"required and passed, another of its run failed": {
 			rules: requires("checks"), runs: jobs(job(1, "checks", "success", 5), job(2, "may fail", "failure", 5)),
 			done: true, want: "checks#1=success",
+		},
+		"required and skipped, because another of its run failed": {
+			rules: requires("gate"), runs: jobs(job(1, "gate", "skipped", 5), job(2, "unit", "failure", 5), job(3, "docs", "failure", 6)),
+			done: true, want: "gate#1=skipped unit#1=failure",
+		},
+		"required and skipped, and nothing failed": {
+			rules: requires("gate"), runs: jobs(job(1, "gate", "skipped", 5), job(2, "unit", "success", 5)),
+			done: true, want: "gate#1=skipped",
+		},
+		"required and failed, another of its run goes on": {
+			rules: requires("test"), runs: jobs(job(1, "test", "failure", 5), job(2, "slow", "", 5)),
+			done: true, want: "test#1=failure(busy)",
+		},
+		"required and failed, a job of its run is still to come": {
+			rules: requires("test"), runs: jobs(job(1, "test", "failure", 5)), run: `{"status":"in_progress","conclusion":null}`,
+			done: true, want: "test#1=failure(busy)",
+		},
+		"required and failed, its run is over": {
+			rules: requires("test"), runs: jobs(job(1, "test", "failure", 5)), run: `{"status":"completed","conclusion":"failure"}`,
+			done: true, want: "test#1=failure",
 		},
 		"required, one missing": {
 			rules: requires("test", "lint"), runs: jobs(job(1, "test", "success", 5), job(2, "docs", "failure", 5)),
@@ -227,6 +247,7 @@ func TestChecks(t *testing.T) {
 			set("/rules/branches/main", tc.rules)
 			set("/commits/"+headSHA+"/statuses", tc.statuses)
 			set("/commits/"+headSHA+"/check-suites", tc.suites)
+			set("/actions/runs/9005", tc.run)
 			h.now = h.now.Add(cmp.Or(tc.age, time.Hour)) // the pull request changed at h.now
 			if tc.runs != "" {
 				h.reply[runs] = tc.runs
@@ -237,6 +258,9 @@ func TestChecks(t *testing.T) {
 				s := fmt.Sprintf("%s#%d=%s", c.Name, c.Attempt, c.Conclusion)
 				if c.PassedBefore {
 					s += "+"
+				}
+				if c.RunBusy {
+					s += "(busy)"
 				}
 				got = append(got, s)
 			}
@@ -271,8 +295,10 @@ func TestFailedJobLog(t *testing.T) {
 		return false
 	}
 	g := h.client("")
-	if _, err := g.PullRequest(t.Context(), "b"); err == nil || strings.Contains(err.Error(), "secretsig") || strings.Contains(err.Error(), ghToken) {
-		t.Errorf("an unreadable log gives %v", err)
+	// A log nobody can read is no reason to know nothing about the change, and
+	// the next look tries again.
+	if pr, err := g.PullRequest(t.Context(), "b"); err != nil || pr.Checks[0].Log != "" || pr.Checks[0].Conclusion != "failure" || !pr.ChecksDone {
+		t.Errorf("with a log nobody can read: %+v, %v", pr, err)
 	}
 	h.extra = func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path == repoPath+"/actions/jobs/1/logs" {
@@ -304,24 +330,30 @@ func queueRules(h *hub) {
 }
 
 func TestMergeQueueFacts(t *testing.T) {
-	const added, out, byPerson = `{"event":"added_to_merge_queue","actor":{"login":"x"}}`,
+	const added, out, byPerson, byUs = `{"event":"added_to_merge_queue","actor":{"login":"x"}}`,
 		`{"event":"removed_from_merge_queue","actor":{"login":"github-merge-queue[bot]"}}`,
-		`{"event":"removed_from_merge_queue","actor":{"login":"ann"}}`
+		`{"event":"removed_from_merge_queue","created_at":"2026-12-01T22:30:00Z","actor":{"login":"ann"}}`,
+		`{"event":"removed_from_merge_queue","actor":{"login":"our-app[bot]"}}`
 	for name, tc := range map[string]struct {
 		events           string
 		queued, dequeued bool
 		times, fromQueue int
+		takenOut         bool
 	}{
-		"never queued":         {``, false, false, 0, 0},
-		"queued":               {added, true, false, 0, 0},
-		"thrown out":           {added + "," + out, false, true, 1, 1},
-		"thrown out and again": {added + "," + out + "," + added, true, false, 1, 0},
-		"taken out":            {added + "," + byPerson, false, true, 0, 1},
+		"never queued":         {``, false, false, 0, 0, false},
+		"queued":               {added, true, false, 0, 0, false},
+		"thrown out":           {added + "," + out, false, true, 1, 1, false},
+		"thrown out and again": {added + "," + out + "," + added, true, false, 1, 0, false},
+		"taken out":            {added + "," + byPerson, false, true, 0, 1, true},
+		"taken out, and again": {added + "," + byPerson + "," + added, true, false, 0, 0, false},
+		"taken out by us":      {added + "," + byUs, false, true, 0, 1, false},
+		"thrown out last":      {added + "," + byPerson + "," + added + "," + out, false, true, 1, 1, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHub(t)
 			queueRules(h)
 			h.reply["GET "+repoPath+"/issues/7/events"] = "[" + tc.events + "]"
+			h.reply["POST /graphql"] = `{"data":{"viewer":{"login":"our-app[bot]"}}}`
 			h.reply["GET "+repoPath+"/actions/runs"] = `{"workflow_runs":[
 				{"head_branch":"gh-readonly-queue/main/pr-77-aaa","head_sha":"7777"},
 				{"head_branch":"gh-readonly-queue/main/pr-7-bbb","head_sha":"3333"},
@@ -339,8 +371,11 @@ func TestMergeQueueFacts(t *testing.T) {
 					}
 				}
 			}
-			if pr.Queued != tc.queued || pr.Dequeued != tc.dequeued || pr.Dequeues != tc.times || n != tc.fromQueue || !pr.ChecksDone {
+			if pr.Queued != tc.queued || pr.Dequeued != tc.dequeued || pr.Dequeues != tc.times || pr.TakenOut != tc.takenOut || n != tc.fromQueue || !pr.ChecksDone {
 				t.Errorf("got %+v", pr)
+			}
+			if tc.takenOut && !pr.LeftQueueAt.Equal(time.Date(2026, 12, 1, 22, 30, 0, 0, time.UTC)) {
+				t.Errorf("it left the queue at %s", pr.LeftQueueAt)
 			}
 		})
 	}
@@ -540,17 +575,20 @@ func TestRerunFailed(t *testing.T) {
 	for name, tc := range map[string]struct{ state, want string }{
 		"failed":         {`{"status":"completed","conclusion":"failure"}`, "/rerun-failed-jobs"},
 		"never started":  {`{"status":"completed","conclusion":"startup_failure"}`, "/rerun"},
-		"runs already":   {`{"status":"in_progress","conclusion":null}`, ""},
+		"still runs":     {`{"status":"in_progress","conclusion":null}`, "busy"},
 		"passed already": {`{"status":"completed","conclusion":"success"}`, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHub(t)
 			h.reply["GET "+path] = tc.state
 			h.reply["POST "+path+"/rerun"], h.reply["POST "+path+"/rerun-failed-jobs"] = `{}`, `{}`
-			if err := h.client("").RerunFailed(t.Context(), 9005); err != nil {
+			err := h.client("").RerunFailed(t.Context(), 9005)
+			var got []string
+			if errors.Is(err, runner.ErrRunBusy) {
+				got = append(got, "busy")
+			} else if err != nil {
 				t.Fatal(err)
 			}
-			var got []string
 			for _, s := range h.seen {
 				if rest, ok := strings.CutPrefix(s, "POST "+path); ok {
 					got = append(got, rest)

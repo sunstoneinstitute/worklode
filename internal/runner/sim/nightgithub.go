@@ -210,6 +210,21 @@ func (p repoPort) PushSaved(ctx context.Context, branch string) (string, error) 
 	return p.push(ctx, branch, p.Repo.PushSaved)
 }
 
+func (p repoPort) DropSaved(ctx context.Context, branch string) error {
+	p.proc.check()
+	p.proc.acted = true
+	return p.Repo.DropSaved(ctx, branch)
+}
+
+// Begin passes on that a new attempt at a task starts.
+func (p repoPort) Begin(ctx context.Context, branch string) error {
+	p.proc.check()
+	if b, ok := p.Repo.(runner.Beginner); ok {
+		return b.Begin(ctx, branch)
+	}
+	return nil
+}
+
 // push pushes, and loses the answer when a lost reply is due: the hook ends
 // GitHub's side of the connection once the branch has moved.
 func (p repoPort) push(ctx context.Context, branch string, do func(context.Context, string) (string, error)) (string, error) {

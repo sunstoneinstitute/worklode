@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -26,6 +27,7 @@ const task = "WL-7-fix-the-thing"
 type origin struct {
 	t    *testing.T
 	url  string
+	bare string // the runner's own copy
 	repo *runner.GitRepo
 	n    int
 }
@@ -69,7 +71,8 @@ func newOrigin(t *testing.T) *origin {
 	o := &origin{t: t, url: filepath.Join(t.TempDir(), "origin.git")}
 	sh(t, "", "init", "--quiet", "--bare", "--initial-branch=main", o.url)
 	o.push("main", map[string]string{"README.md": "one\ntwo\nthree\n", "code/a.go": "package a\n"})
-	o.repo = o.open(filepath.Join(t.TempDir(), "bare.git"))
+	o.bare = filepath.Join(t.TempDir(), "bare.git")
+	o.repo = o.open(o.bare)
 	return o
 }
 
@@ -130,9 +133,7 @@ func export(t *testing.T, dir, base string) string {
 		sh(t, dir, "reset", "--quiet")
 		refs = append(refs, runner.SnapshotRef)
 	}
-	for _, ref := range strings.Fields(sh(t, dir, "for-each-ref", "--format=%(refname)", runner.OtherRefs)) {
-		refs = append(refs, ref)
-	}
+	refs = append(refs, strings.Fields(sh(t, dir, "for-each-ref", "--format=%(refname)", runner.OtherRefs))...)
 	return bundle(t, dir, append(refs, "--not", base+"^@")...)
 }
 
@@ -365,6 +366,9 @@ func TestSavedWorkReachesAnotherMachine(t *testing.T) {
 	}
 
 	// Another night saves other work under the same task. The first stays.
+	if err := o2.repo.Begin(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
 	write(t, ws, "b.txt", "a new start\n")
 	sh(t, ws, "commit", "--quiet", "--amend", "-am", "Add b differently")
 	os.Remove(filepath.Join(ws, "loose.txt"))
@@ -375,6 +379,109 @@ func TestSavedWorkReachesAnotherMachine(t *testing.T) {
 	}
 	if got := sh(t, o2.url, "show", "refs/heads/"+name+":loose.txt"); got != "not committed" {
 		t.Errorf("the first save lost its files: %q", got)
+	}
+}
+
+// TestOneCopyOfUnfinishedWork keeps copying the work of an agent that goes on
+// changing the same files, and has a second machine go on from the last copy.
+func TestOneCopyOfUnfinishedWork(t *testing.T) {
+	o := newOrigin(t)
+	ws, base := o.workspace(o.repo)
+	copyOf := func(r *runner.GitRepo, ws, base string) string {
+		t.Helper()
+		save(t, r, export(t, ws, base))
+		name, err := r.PushSaved(t.Context(), task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	var name string
+	for i := range 3 {
+		write(t, ws, "loose.txt", fmt.Sprintf("%d\n", i))
+		if i == 2 {
+			write(t, ws, "b.txt", "b\n")
+			commit(t, ws, "Add b")
+			write(t, ws, "loose.txt", "and more\n")
+		}
+		got := copyOf(o.repo, ws, base)
+		if name == "" {
+			name = got
+		}
+		if got != name {
+			t.Errorf("copy %d went to %s, not to %s", i, got, name)
+		}
+	}
+	if got := sh(t, o.url, "for-each-ref", "--format=%(refname:short)", "refs/heads/"); got != "main\n"+name {
+		t.Errorf("GitHub has\n%s", got)
+	}
+
+	// The branch is published, and an agent repairs it when the machine goes.
+	if _, err := o.repo.Push(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	write(t, ws, "b.txt", "repaired\n")
+	commit(t, ws, "Repair b")
+	write(t, ws, "loose.txt", "half\n")
+	copyOf(o.repo, ws, base)
+	elsewhere := o.open(o.bareDir(t))
+	next, _ := o.workspace(elsewhere)
+	if got := sh(t, next, "log", "-1", "--format=%s") + "/" + read(t, next, "loose.txt"); got != "Repair b/half\n" {
+		t.Errorf("elsewhere the next agent finds %q", got)
+	}
+	write(t, next, "c.txt", "c\n")
+	commit(t, next, "Add c")
+	s := save(t, elsewhere, export(t, next, base))
+	if sha, err := elsewhere.Push(t.Context(), task); err != nil || sha != s.SHA {
+		t.Errorf("elsewhere the push went to %s, %v", sha, err)
+	}
+
+	// Only the machine that made the copy takes it away.
+	if err := elsewhere.DropSaved(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	if sh(t, o.url, "for-each-ref", "refs/heads/"+name) == "" {
+		t.Error("a machine removed the copy of another one")
+	}
+	if err := o.repo.DropSaved(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	if got := sh(t, o.url, "for-each-ref", "refs/heads/"+name); got != "" {
+		t.Errorf("the copy is still there: %s", got)
+	}
+}
+
+// TestCopyAfterAKill has the runner die around the push of a copy.
+func TestCopyAfterAKill(t *testing.T) {
+	for _, arrived := range []bool{false, true} {
+		o := newOrigin(t)
+		dir := o.bareDir(t)
+		r := o.open(dir)
+		ws, base := o.workspace(r)
+		write(t, ws, "loose.txt", "1\n")
+		save(t, r, export(t, ws, base))
+		name, err := r.PushSaved(t.Context(), task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := sh(t, o.url, "rev-parse", "refs/heads/"+name)
+		write(t, ws, "loose.txt", "2\n")
+		save(t, r, export(t, ws, base))
+		if _, err := r.PushSaved(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+		second := sh(t, o.url, "rev-parse", "refs/heads/"+name)
+		sh(t, dir, "update-ref", "refs/worklode/copied/"+task, first)
+		sh(t, dir, "update-ref", "refs/worklode/copying/"+task, second)
+		if !arrived {
+			sh(t, o.url, "update-ref", "refs/heads/"+name, first)
+		}
+		r = o.open(dir)
+		write(t, ws, "loose.txt", "3\n")
+		save(t, r, export(t, ws, base))
+		if again, err := r.PushSaved(t.Context(), task); err != nil || again != name {
+			t.Errorf("arrived %t: the next copy went to %s, %v", arrived, again, err)
+		}
 	}
 }
 
@@ -487,6 +594,188 @@ func TestSaveRefusesHostileBundles(t *testing.T) {
 				t.Errorf("the good work is gone: %s, %v", sha, err)
 			}
 		})
+	}
+}
+
+// TestSaveRefusesTooManyFiles hands over a bundle of about a kilobyte whose
+// tree has a million files, because each folder in it is the same one.
+func TestSaveRefusesTooManyFiles(t *testing.T) {
+	o := newOrigin(t)
+	ws, base := o.workspace(o.repo)
+	tree := func(mode, kind, sha string) string {
+		var in strings.Builder
+		for i := range 100 {
+			fmt.Fprintf(&in, "%s %s %s\t%03d\n", mode, kind, sha, i)
+		}
+		cmd := exec.Command("git", "-C", ws, "mktree")
+		cmd.Stdin = strings.NewReader(in.String())
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	all := tree("040000", "tree", tree("040000", "tree", tree("100644", "blob", sh(t, ws, "rev-parse", "HEAD:README.md"))))
+	sh(t, ws, "update-ref", "refs/heads/"+task, sh(t, ws, "commit-tree", all, "-p", "HEAD", "-m", "x"))
+	path := bundle(t, ws, "refs/heads/"+task, "--not", base+"^@")
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := o.repo.Save(t.Context(), task, path)
+	runtime.ReadMemStats(&after)
+	if used := (after.TotalAlloc - before.TotalAlloc) >> 20; !isRefused(err) || !strings.Contains(err.Error(), "files") || used > 100 {
+		t.Errorf("got %v, and it took %d MiB", err, used)
+	}
+}
+
+// TestSaveRefusesTooMuchToRead has one large file in many places. Each of them
+// is small enough, and nobody can read them all.
+func TestSaveRefusesTooMuchToRead(t *testing.T) {
+	o := newOrigin(t)
+	r, err := runner.NewRepo(runner.RepoConfig{Dir: o.bareDir(t), URL: o.url, AuthorName: "Agent", AuthorEmail: "agent@example.com", MaxFile: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, base := o.workspace(r)
+	for i := range 10 {
+		write(t, ws, fmt.Sprintf("big%d", i), strings.Repeat("x", 1<<19))
+	}
+	commit(t, ws, "Big")
+	if _, err := r.Save(t.Context(), task, export(t, ws, base)); !isRefused(err) || !strings.Contains(err.Error(), "MiB") {
+		t.Errorf("got %v", err)
+	}
+	ws, base = o.workspace(r)
+	msg := filepath.Join(t.TempDir(), "msg")
+	write(t, filepath.Dir(msg), "msg", strings.Repeat("long ", 300_000))
+	sh(t, ws, "commit", "--quiet", "--allow-empty", "-F", msg)
+	if _, err := r.Save(t.Context(), task, export(t, ws, base)); !isRefused(err) || !strings.Contains(err.Error(), "commit") {
+		t.Errorf("a commit with a long message: %v", err)
+	}
+}
+
+// TestCutOffIsNoRefusal stops the repository's git commands one after another.
+// None of the work is refused for it.
+func TestCutOffIsNoRefusal(t *testing.T) {
+	o := newOrigin(t)
+	ws, base := o.workspace(o.repo)
+	write(t, ws, "b.txt", "b\n")
+	if err := os.Symlink("b.txt", filepath.Join(ws, "link")); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, ws, "Add b")
+	write(t, ws, "loose.txt", "loose\n")
+	path := export(t, ws, base)
+	for name, do := range map[string]func(context.Context, *runner.GitRepo) error{
+		"Save":      func(ctx context.Context, r *runner.GitRepo) error { _, err := r.Save(ctx, task, path); return err },
+		"Push":      func(ctx context.Context, r *runner.GitRepo) error { _, err := r.Push(ctx, task); return err },
+		"PushSaved": func(ctx context.Context, r *runner.GitRepo) error { _, err := r.PushSaved(ctx, task); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for k := 0; ; k++ {
+				r := o.open(o.bareDir(t))
+				if name != "Save" {
+					save(t, r, path)
+				} else if _, err := r.DefaultBranch(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				n := 0
+				stop := func() {
+					if n++; n == k {
+						cancel()
+					}
+				}
+				if k == 0 {
+					cancel()
+				}
+				r.OnGit(stop)
+				err := do(ctx, r)
+				cancel()
+				if err == nil {
+					if k < 3 {
+						t.Errorf("only %d places to stop at", k)
+					}
+					break
+				}
+				if isRefused(err) || !errors.Is(err, context.Canceled) {
+					t.Errorf("stopped behind command %d: %v", k, err)
+				}
+			}
+		})
+	}
+}
+
+// TestNewAttemptStartsFromGitHub names a task again whose branch somebody has
+// deleted, or moved. What is left of it here must not come back.
+func TestNewAttemptStartsFromGitHub(t *testing.T) {
+	publish := func(o *origin, r *runner.GitRepo, file string) string {
+		ws, base := o.workspace(r)
+		write(t, ws, file, "x\n")
+		commit(t, ws, "Add "+file)
+		write(t, ws, "loose.txt", "loose\n")
+		s := save(t, r, export(t, ws, base))
+		if _, err := r.Push(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+		return s.SHA
+	}
+	begin := func(o *origin) string {
+		t.Helper()
+		if err := o.repo.Begin(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+		ws, _ := o.workspace(o.repo)
+		return strings.Join(strings.Fields(sh(t, ws, "ls-files", "--cached", "--others")), " ")
+	}
+
+	o := newOrigin(t)
+	old := publish(o, o.repo, "rejected.txt")
+	if got := begin(o); !strings.Contains(got, "rejected.txt") || !strings.Contains(got, "loose.txt") {
+		t.Errorf("with the branch still there it starts with %s", got)
+	}
+	sh(t, o.url, "update-ref", "-d", "refs/heads/"+task)
+	if got := begin(o); strings.Contains(got, "rejected.txt") || strings.Contains(got, "loose.txt") {
+		t.Errorf("after the branch was deleted it starts with %s", got)
+	}
+	publish(o, o.repo, "second.txt") // and this one can be pushed
+	if got := sh(t, o.bare, "for-each-ref", "--format=%(objectname)", "refs/worklode/kept"); !strings.Contains(got, old) {
+		t.Errorf("the old work is not kept: %s", got)
+	}
+
+	o.push(task, map[string]string{"by a person.txt": "x\n"})
+	if got := begin(o); !strings.Contains(got, "by a person.txt") || !strings.Contains(got, "second.txt") || strings.Contains(got, "loose.txt") {
+		t.Errorf("after a person pushed it starts with %s", got)
+	}
+
+	// Work that never was on the branch is all there is of it.
+	o = newOrigin(t)
+	ws, base := o.workspace(o.repo)
+	write(t, ws, "mine.txt", "x\n")
+	commit(t, ws, "Add mine")
+	save(t, o.repo, export(t, ws, base))
+	if got := begin(o); !strings.Contains(got, "mine.txt") {
+		t.Errorf("work that was never pushed is gone: %s", got)
+	}
+}
+
+// TestCommitMessagesDoNotAct has an agent write what GitHub and Worklode would
+// act on, into every kind of commit that leaves its sandbox.
+func TestCommitMessagesDoNotAct(t *testing.T) {
+	const bad = "Do it\n\nCloses #1, says @someone.\n\nWorklode-Task: WL-99"
+	o := newOrigin(t)
+	ws, base := o.workspace(o.repo)
+	write(t, ws, "b.txt", "b\n")
+	commit(t, ws, bad)
+	sh(t, ws, "update-ref", runner.OtherRefs+"x", sh(t, ws, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", bad))
+	save(t, o.repo, export(t, ws, base))
+	if _, err := o.repo.Push(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.repo.PushSaved(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	got := sh(t, o.url, "log", "--all", "--not", "main", "--format=%B%n--")
+	if strings.Contains(got, "WL-99") || strings.Contains(got, "Closes #1") || strings.Contains(got, "@someone") || strings.Count(got, "Worklode-Task: WL-7") != 2 {
+		t.Errorf("on GitHub it says\n%s", got)
 	}
 }
 
@@ -635,8 +924,14 @@ func TestSaveKeepsBothSides(t *testing.T) {
 
 func TestDiffReadsEveryKindOfChange(t *testing.T) {
 	o := newOrigin(t)
-	o.push("main", map[string]string{"old name.go": strings.Repeat("a line that stays\n", 20), "gone.txt": "--- a/x\n+++ b/x\n", "run.sh": "x\n", "kind": "text\n"})
+	o.push("main", map[string]string{"old name.go": strings.Repeat("a line that stays\n", 20), "gone.txt": "--- a/x\n+++ b/x\n", "run.sh": "x\n", "kind": "text\n", "picture": "\x00a", "was run.sh": "x\n"})
 	ws, base := o.workspace(o.repo)
+	write(t, ws, "picture", "\x00b")
+	write(t, ws, "was run.sh", "y\n")
+	write(t, ws, "z/new.sh", "x\n")
+	if err := os.Chmod(filepath.Join(ws, "z/new.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	sh(t, ws, "mv", "old name.go", "nýtt navn.go")
 	os.Remove(filepath.Join(ws, "gone.txt"))
 	os.Remove(filepath.Join(ws, "kind"))
@@ -656,14 +951,24 @@ func TestDiffReadsEveryKindOfChange(t *testing.T) {
 	}
 	var got []string
 	for _, f := range d.Files {
-		got = append(got, fmt.Sprintf("%s %s<%s +%q -%q", f.Status, f.Path, f.OldPath, f.Added, f.Removed))
+		l := fmt.Sprintf("%s %s<%s +%q -%q", f.Status, f.Path, f.OldPath, f.Added, f.Removed)
+		if f.Binary {
+			l += " binary"
+		}
+		if f.Mode != "" {
+			l += " " + f.Mode
+		}
+		got = append(got, l)
 	}
 	want := []string{
 		`D gone.txt< +[] -["--- a/x" "+++ b/x"]`,
-		`M kind< +["run.sh"] -["text"]`,
+		`M kind< +["run.sh"] -["text"] 120000`,
 		`R nýtt navn.go<old name.go +[] -[]`,
-		`M run.sh< +[] -[]`,
-		`A z/bin< +[] -[]`,
+		`M picture< +[] -[] binary`,
+		`M run.sh< +[] -[] 100755`,
+		`M was run.sh< +["y"] -["x"]`,
+		`A z/bin< +[] -[] binary`,
+		`A z/new.sh< +["x"] -[] 100755`,
 		`A z/new.txt< +["diff --git a/x b/x" "@@ no hunk"] -[]`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

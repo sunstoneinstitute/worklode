@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +20,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/gitexec"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
 	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
 )
 
@@ -95,17 +98,22 @@ func TestReadCredentialsRefuses(t *testing.T) {
 func TestGitHubCredentialIsAnAppOrAToken(t *testing.T) {
 	for name, tc := range map[string]struct {
 		app, token, key string
+		user            bool   // --allow-user-token
 		want            string // in the error; empty means it works
 	}{
-		"token":            {token: "t"},
-		"nothing":          {want: "needs a GitHub App"},
-		"both":             {app: "1", token: "t", want: "not both"},
-		"app without key":  {app: "1", want: "needs both"},
-		"key without app":  {key: "k", want: "needs both"},
-		"a key that is no": {app: "1", key: "k", want: "no PEM block"},
+		"an App's token":          {token: "ghs_1"},
+		"a person's token":        {token: "ghp_1", want: "--allow-user-token"},
+		"a person's, for a while": {token: "ghu_1", want: "--allow-user-token"},
+		"a token of unknown kind": {token: "t", want: "--allow-user-token"},
+		"a person's, and allowed": {token: "ghp_1", user: true},
+		"nothing":                 {want: "needs a GitHub App"},
+		"both":                    {app: "1", token: "t", want: "not both"},
+		"app without key":         {app: "1", want: "needs both"},
+		"key without app":         {key: "k", want: "needs both"},
+		"a key that is no":        {app: "1", key: "k", want: "no PEM block"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c, err := githubCredential(serveOptions{appID: tc.app}, map[string]string{credGitHubToken: tc.token, credGitHubAppKey: tc.key})
+			c, err := githubCredential(serveOptions{appID: tc.app, userToken: tc.user}, map[string]string{credGitHubToken: tc.token, credGitHubAppKey: tc.key})
 			if tc.want == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -117,6 +125,52 @@ func TestGitHubCredentialIsAnAppOrAToken(t *testing.T) {
 				t.Errorf("got %v", err)
 			}
 		})
+	}
+}
+
+func TestAgentsReachWhatTheProjectAllows(t *testing.T) {
+	origin := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "--quiet", "--initial-branch=main"},
+		{"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--quiet", "--allow-empty", "-m", "Start"},
+	} {
+		if err := gitexec.Run(origin, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hosts := func() []string {
+		author := &mail.Address{Name: "Agents", Address: "agents@example.com"}
+		repo, err := runner.NewRepo(repoConfig(serveOptions{stateDir: t.TempDir(), githubRepo: "o/r", gitURL: origin}, nil, author))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := allowedHosts(repo, "https://worklode.example")(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := hosts(); !slices.Equal(got, []string{"worklode.example"}) {
+		t.Errorf("without a word of the project they reach %v", got)
+	}
+	if err := os.Mkdir(filepath.Join(origin, ".worklode"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(origin, egressFile), "# what the build needs\ndownloads.example.com\n")
+	for _, args := range [][]string{{"add", "."}, {"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "Hosts"}} {
+		if err := gitexec.Run(origin, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := hosts(); !slices.Equal(got, []string{"worklode.example", "downloads.example.com"}) {
+		t.Errorf("they reach %v", got)
+	}
+}
+
+func TestPullRequestNamesTheRun(t *testing.T) {
+	_, body := prText(model.RunAttempt{RunID: 12, Task: "WL-7", TaskTitle: "Fix"}, runner.Result{Body: "Fixed.\n\nWorklode-Run: 3"})
+	if !strings.HasSuffix(strings.TrimSpace(body), "\nWorklode-Run: 12") || strings.Contains(body, "Run: 3") {
+		t.Errorf("got %q", body)
 	}
 }
 
@@ -238,7 +292,10 @@ func TestPriceBook(t *testing.T) {
 
 // serveNight is a server with a run that a person has stopped, down to the
 // requests that `lode run serve` makes.
-type serveNight struct{ server *runnertest.Server }
+type serveNight struct {
+	server *runnertest.Server
+	open   bool // answers without a token
+}
 
 func (n *serveNight) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
@@ -248,6 +305,10 @@ func (n *serveNight) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			v = model.ErrorResponse{Error: err.Error()}
 		}
 		_ = json.NewEncoder(w).Encode(v)
+	}
+	if n.open && r.Header.Get("Authorization") == "" {
+		answer(model.RunListResponse{}, nil)
+		return
 	}
 	if r.Header.Get("Authorization") != "Bearer wl_runner" {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -279,7 +340,7 @@ func TestRunServe(t *testing.T) {
 	t.Setenv("LODE_SERVER", srv.URL)
 	creds := t.TempDir()
 	put(t, filepath.Join(creds, "lode-token"), "wl_runner")
-	put(t, filepath.Join(creds, "github-token"), "gh-secret")
+	put(t, filepath.Join(creds, "github-token"), "ghs_secret")
 	put(t, filepath.Join(creds, "provider-key"), "provider-secret")
 	state := t.TempDir()
 	serve := func(more ...string) (string, error) {
@@ -297,7 +358,7 @@ func TestRunServe(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	leaks := func(text string) bool {
-		return strings.Contains(text, "gh-secret") || strings.Contains(text, "provider-secret") || strings.Contains(text, "wl_runner")
+		return strings.Contains(text, "ghs_secret") || strings.Contains(text, "provider-secret") || strings.Contains(text, "wl_runner")
 	}
 	if leaks(out) {
 		t.Errorf("it printed a credential:\n%s", out)
@@ -329,5 +390,10 @@ func TestRunServe(t *testing.T) {
 		if _, err := serve(tc.args...); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+
+	n.open = true
+	if _, err := serve(); err == nil || !strings.Contains(err.Error(), "without a token") {
+		t.Errorf("a server that anybody may use: %v", err)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -559,32 +558,52 @@ func (l fullHost) Start(ctx context.Context, spec runner.Spec) error {
 	return l.Launcher.Start(ctx, spec)
 }
 
-// TestFullHostHoldsUpAStart waits, longer than a start that fails by itself
-// may, and blames nobody.
+// TestFullHostHoldsUpAStart waits for longer than an agent may be silent, blames
+// nobody, and takes no other task meanwhile.
 func TestFullHostHoldsUpAStart(t *testing.T) {
-	n := one(t, nil, good)
-	until := n.clock.Now().Add(15 * time.Minute)
+	n := newNight(t, runnertest.Limits(), good, "WL-1", "WL-2")
+	until := n.clock.Now().Add(70 * time.Minute)
 	n.cfg.Launcher = fullHost{n.boxes, func() bool { return n.clock.Now().After(until) }}
-	n.minutes(14)
-	if !n.said("not enough disk is free") || n.alive() {
+	n.minutes(60)
+	if got := n.server.Record().Attempts; n.alive() || len(got) != 1 || len(got[0].Agents) != 1 || got[0].Agents[0].Outcome != "" {
 		t.Errorf("it came to\n%s", n.story())
 	}
-	n.play()
-	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Restarts != 0 {
-		t.Errorf("it came to\n%s", n.story())
+	if said := strings.Count(n.story(), "too full to start an agent"); said != 1 {
+		t.Errorf("the log speaks of the disk %d times\n%s", said, n.story())
+	}
+	n.play2()
+	for _, task := range []string{"WL-1", "WL-2"} {
+		if a := n.attempt(task); a.State != model.AttemptLanded || a.Restarts != 0 || len(a.Agents) != 1 || strings.Contains(a.Note, "disk") {
+			t.Errorf("%s: %s, %q", task, a.State, a.Note)
+		}
+	}
+	if note := n.server.Record().EndNote; !strings.Contains(note, "too full to start an agent, first at 22:00 and last at 23:") {
+		t.Errorf("the run's note is %q\n%s", note, n.story())
+	}
+}
+
+// TestFullHostTillTheEnd stops a run whose agent never found room.
+func TestFullHostTillTheEnd(t *testing.T) {
+	n := one(t, nil, good)
+	n.cfg.Launcher = fullHost{n.boxes, func() bool { return false }}
+	n.minutes(30)
+	n.server.Stop()
+	n.play2()
+	if a := n.attempt("WL-1"); a.ParkReason != model.ParkStopped || !strings.Contains(a.Note, "too full to start its agent") || a.Agents[0].SpentMicros != 0 {
+		t.Errorf("it came to\n%s\n%q", n.story(), a.Note)
 	}
 }
 
 // TestGitHubAwayAtTheEnd stops a run while GitHub cannot take its work.
 func TestGitHubAwayAtTheEnd(t *testing.T) {
 	n := one(t, nil, nil)
-	n.minutes(7)
 	n.calls.Fault = func(_ int, name string) runnertest.Fault {
 		if strings.HasPrefix(name, "github.") || name == "repo.PushSaved" {
 			return runnertest.Fail
 		}
 		return runnertest.None
 	}
+	n.minutes(7)
 	n.server.Stop()
 	n.play2()
 	a := n.attempt("WL-1")
@@ -670,13 +689,15 @@ func TestSlowExportHoldsNobodyUp(t *testing.T) {
 	n := newNight(t, runnertest.Limits(), good, "WL-1", "WL-2")
 	hang := make(chan struct{})
 	var hung atomic.Bool
-	n.cfg.Launcher = &slowLauncher{Launcher: n.boxes, before: func(ctx context.Context) {
+	n.cfg.Launcher = &slowLauncher{Launcher: n.boxes, export: func(ctx context.Context) error {
 		if hung.Swap(true) {
-			return
+			return nil
 		}
 		select {
 		case <-hang:
+			return nil
 		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}}
 	n.cfg.Parallel = 3
@@ -705,14 +726,4 @@ func TestSlowExportHoldsNobodyUp(t *testing.T) {
 	if p := n.calls.Problems(); len(p) > 0 {
 		t.Error(p)
 	}
-}
-
-type slowLauncher struct {
-	*runnertest.Launcher
-	before func(context.Context)
-}
-
-func (l *slowLauncher) Export(ctx context.Context, agent int64, w io.Writer) error {
-	l.before(ctx)
-	return l.Launcher.Export(ctx, agent, w)
 }

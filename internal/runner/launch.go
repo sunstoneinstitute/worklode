@@ -83,6 +83,9 @@ func (r *Runner) launch(ctx context.Context, s *seen, purpose model.AgentPurpose
 	if err != nil {
 		return err
 	}
+	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
+		return err
+	}
 	agent, token, err := r.askAgent(ctx, &s.RunAttempt)
 	if err != nil || agent == nil {
 		return err
@@ -91,7 +94,7 @@ func (r *Runner) launch(ctx context.Context, s *seen, purpose model.AgentPurpose
 		r.say(s.Task, note)
 	}
 	r.say(s.Task, fmt.Sprintf("paid for another agent (%s), up to %s.", purpose, usd(agent.ReservedMicros)))
-	s.Sandbox = run.Sandbox{Agent: agent, Alive: true, ProgressAt: agent.StartedAt}
+	s.Sandbox = run.Sandbox{Agent: agent, Alive: true, Preparing: true, ProgressAt: agent.StartedAt}
 	r.start(ctx, s, token)
 	return nil
 }
@@ -104,7 +107,11 @@ func (r *Runner) askAgent(ctx context.Context, a *model.RunAttempt) (*model.RunA
 		Epoch: r.epochNow(), RequestID: req.ID, Purpose: req.Purpose,
 	})
 	if err != nil {
-		return nil, "", r.serverError(ctx, "pay for an agent", err)
+		err = r.attemptError(ctx, a.ID, "pay for an agent", err)
+		if errors.Is(err, errTaken) {
+			err = errors.Join(err, r.st.updateAttempt(a, func(st *attemptState) { st.Request = nil }))
+		}
+		return nil, "", err
 	}
 	err = r.st.update(func(s *state) {
 		s.forAttempt(a).Request = nil
@@ -202,15 +209,31 @@ func (r *Runner) start(ctx context.Context, s *seen, token string) {
 	if !ok || l.Started {
 		return
 	}
+	ctx, over := r.starting(ctx)
+	defer over()
 	key := s.Task + " start"
-	blame, err := r.bringUp(ctx, s, l, token)
+	var blame bool
+	err := r.guarded(func() (err error) {
+		blame = true
+		blame, err = r.bringUp(ctx, s, l, token)
+		return err
+	})
 	if err == nil {
 		r.quiet(key)
 		return
 	}
+	if errors.Is(err, ErrNoRoom) {
+		r.full(s, err)
+		return
+	}
 	r.sayErr(key, fmt.Errorf("%s: start its agent: %w", s.Task, err))
 	if blame && ctx.Err() == nil {
-		r.sayErr("state", r.st.updateLaunch(agent.ID, func(l *launch) { l.Failed++ }))
+		now := r.cfg.Now()
+		r.sayErr("state", r.st.updateLaunch(agent.ID, func(l *launch) {
+			if l.Failed++; l.Failed == 1 {
+				l.FailedAt = now
+			}
+		}))
 	}
 }
 
@@ -252,8 +275,18 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 		if err := os.Mkdir(fresh, 0o700); err != nil {
 			return true, fmt.Errorf("make the workspace: %w", err)
 		}
-		if err := r.cfg.Repo.Prepare(sctx, fresh, s.Branch); err != nil {
-			return refused(err), fmt.Errorf("fill the workspace: %w", err)
+		err := error(nil)
+		if b, ok := r.cfg.Repo.(Beginner); ok && l.First {
+			err = b.Begin(sctx, s.Branch)
+		}
+		if err == nil {
+			err = r.cfg.Repo.Prepare(sctx, fresh, s.Branch)
+		}
+		if err != nil {
+			// The commits come from GitHub. While it is away nobody can tell
+			// whether this workspace would have come about.
+			away := ctx.Err() == nil && r.githubAway(ctx, err)
+			return !away, fmt.Errorf("fill the workspace: %w", err)
 		}
 		if err := os.Rename(fresh, dir); err != nil {
 			return true, fmt.Errorf("put the workspace in place: %w", err)
@@ -268,7 +301,7 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 		return true, fmt.Errorf("open the meter: %w", err)
 	}
 	r.set(func() { r.opened[agent.ID] = true })
-	if ok, err := r.mayStart(ctx); err != nil || !ok {
+	if ok, err := r.mayStart(ctx, s.ID); err != nil || !ok {
 		return false, err
 	}
 	err = r.cfg.Launcher.Start(sctx, Spec{
@@ -278,10 +311,49 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 		Env:       r.cfg.Env(token, meterKey),
 	})
 	if err != nil {
-		return !errors.Is(err, ErrNoRoom), err
+		return true, err
 	}
+	r.room(s)
 	r.say(s.Task, fmt.Sprintf("started an agent (%s).", l.Purpose))
 	return false, r.st.updateLaunch(agent.ID, func(l *launch) { l.Started = true })
+}
+
+// full notes that the disk of this machine has no room for another sandbox. No
+// launch is to blame for that, and the paid ones wait for room.
+func (r *Runner) full(s *seen, err error) {
+	now := r.cfg.Now()
+	var again bool
+	r.set(func() { again, r.noRoom, r.fullAt = r.noRoom, true, now })
+	r.sayErr("state", r.st.update(func(all *state) {
+		if all.Full == nil {
+			all.Full = &span{From: now}
+		}
+		all.Full.To = now
+		all.forAttempt(&s.RunAttempt).NoRoom = true
+	}))
+	if !again {
+		r.say("", fmt.Sprintf("The disk of %s is too full to start an agent (%v). No new task is taken until there is room.", hostname(), err))
+	}
+}
+
+// room notes that a sandbox started.
+func (r *Runner) room(s *seen) {
+	var was bool
+	r.set(func() { was, r.noRoom = r.noRoom, false })
+	if was {
+		r.say("", "The disk has room for an agent again.")
+	}
+	if r.st.attempt(&s.RunAttempt).NoRoom {
+		r.sayErr("state", r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.NoRoom = false }))
+	}
+}
+
+// isFull is whether a new task would have to wait for room on the disk. When
+// nothing has asked for room in a while, the next task finds out.
+func (r *Runner) isFull() (full bool) {
+	now := r.cfg.Now()
+	r.set(func() { full = r.noRoom && now.Sub(r.fullAt) < fullFor })
+	return full
 }
 
 // reopen lets a live agent go on calling the model after the runner was
