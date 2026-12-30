@@ -142,6 +142,9 @@ type SetupEvidence struct {
 	// those tasks alone. Runs counts this setup's trials of them.
 	Tasks int `json:"tasks"`
 	Runs  int `json:"runs"`
+	// NeitherPassed is how many of Tasks neither setup ever passed. They show
+	// no difference between the two, so LowerBound leaves them out.
+	NeitherPassed int `json:"neither_passed"`
 	// Different is how many of Runs passed under other names.
 	Different int `json:"different"`
 	// The rates are shares from 0 to 1. A task run more than once counts once,

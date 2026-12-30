@@ -18,7 +18,7 @@ func TestSetupsRender(t *testing.T) {
 	cli.SetupsRender(&buf, model.SetupRecommendations{Project: "demo", Kinds: []model.SetupRecommendation{
 		{Kind: "bug", Status: model.SetupCheaper, Setup: &cheap, Baseline: base, Reason: "because it does",
 			Note: "something else passes more", RiskPoints: 2.5, Evidence: []model.SetupEvidence{
-				{Setup: cheap, Verdict: model.EvidencePasses, Tasks: 40, PassRate: 0.9, BaselinePassRate: 0.925,
+				{Setup: cheap, Verdict: model.EvidencePasses, Tasks: 40, NeitherPassed: 3, PassRate: 0.9, BaselinePassRate: 0.925,
 					LowerBound: -0.021, CostPerPass: "1.004000", BaselineCostPerPass: "4.000000", Currency: "USD", Saving: ptr(0.75)},
 				{Setup: base, Verdict: model.EvidenceNotComparable},
 			}},
@@ -32,9 +32,9 @@ func TestSetupsRender(t *testing.T) {
 		"bug    claude-code/model-cheap  -2.5 points (set)     because it does; something else passes more",
 		"chore  -                        -10 points (default)  no trials of chore tasks yet",
 		"",
-		"KIND  COMPARED                     SHARED TASKS  PASSED  BASELINE  AT WORST     COST/PASS  BASELINE  VERDICT",
-		"bug   claude-code/model-cheap      40            90%     92%       -2.1 points  1.00 USD   4.00 USD  passes",
-		"bug   claude-code/model-base/high  0             -       -         -            -          -         not comparable",
+		"KIND  COMPARED                     SHARED TASKS           PASSED  BASELINE  AT WORST     COST/PASS  BASELINE  VERDICT",
+		"bug   claude-code/model-cheap      40 (neither passed 3)  90%     92%       -2.1 points  1.00 USD   4.00 USD  passes",
+		"bug   claude-code/model-base/high  0                      -       -         -            -          -         not comparable",
 	}
 	if got := strings.TrimRight(buf.String(), "\n"); got != strings.Join(want, "\n") {
 		t.Errorf("got:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))

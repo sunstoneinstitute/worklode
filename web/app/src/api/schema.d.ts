@@ -16137,6 +16137,7 @@ export interface components {
             /** Format: double */
             lower_bound?: number;
             more_tasks?: null | number;
+            neither_passed?: number;
             /** Format: double */
             pass_rate?: number;
             runs?: number;

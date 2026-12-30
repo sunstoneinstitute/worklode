@@ -268,6 +268,43 @@ func TestRecommendZeroPasses(t *testing.T) {
 	}
 }
 
+// Tasks both setups fail add no certainty: failing alongside the baseline must
+// not qualify a cheap setup.
+func TestTasksNeitherPassedProveNothing(t *testing.T) {
+	// 40 shared tasks without one disagreement would settle it, but both passed
+	// only 10 of them.
+	hard := failing(10, 40)
+	rec := Recommend("bug", join(runsOf(baseSetup, 40, 4, hard), runsOf(cheapSetup, 40, 1, hard)), testPolicy)
+	e := rec.Evidence[0]
+	if rec.Status != model.SetupBaseline || e.Verdict != model.EvidenceUndecided {
+		t.Fatalf("recommended %v on 10 telling tasks: %s", rec.Setup, rec.Reason)
+	}
+	if e.Tasks != 40 || e.NeitherPassed != 30 || e.PassRate != 0.25 {
+		t.Errorf("evidence = %+v", e)
+	}
+	// The same ten alone say exactly as much.
+	alone := Recommend("bug", join(runsOf(baseSetup, 10, 4, allPass), runsOf(cheapSetup, 10, 1, allPass)), testPolicy).Evidence[0]
+	if e.LowerBound != alone.LowerBound {
+		t.Errorf("lower bound = %v, want %v as on the ten tasks alone", e.LowerBound, alone.LowerBound)
+	}
+	// 25 clean tasks settle it. A quarter of these are telling, so four times
+	// the 15 missing are needed.
+	if e.MoreTasks == nil || *e.MoreTasks != 60 {
+		t.Errorf("more tasks = %v, want 60", e.MoreTasks)
+	}
+	if !strings.Contains(rec.Reason, "40 shared tasks (neither passed 30)") {
+		t.Errorf("reason = %q", rec.Reason)
+	}
+	// What the failures cost still counts.
+	if e.CostPerPass != "4.000000" || e.BaselineCostPerPass != "16.000000" {
+		t.Errorf("cost per pass = %s against %s", e.CostPerPass, e.BaselineCostPerPass)
+	}
+	hard = failing(30, 40)
+	if rec = Recommend("bug", join(runsOf(baseSetup, 40, 4, hard), runsOf(cheapSetup, 40, 1, hard)), testPolicy); rec.Status != model.SetupCheaper {
+		t.Errorf("30 telling tasks did not settle it: %s", rec.Reason)
+	}
+}
+
 func TestRecommendMixedCurrency(t *testing.T) {
 	cheap := runsOf(cheapSetup, 100, 1, allPass)
 	for i := range cheap {

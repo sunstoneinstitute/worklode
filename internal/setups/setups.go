@@ -49,8 +49,9 @@ const maxProjected = 2000
 // Recommend picks the setup for one task kind. trials are that kind's alone.
 //
 // Another setup is compared with the baseline on the tasks both ran, so a
-// setup tried only on easy tasks gains nothing by it. It qualifies when it
-// costs less per passing task and lowerBound says it passes at most
+// setup tried only on easy tasks gains nothing by it. A task neither passed
+// says nothing about which is better, so it adds no certainty: a setup must
+// not qualify by failing alongside the baseline. It qualifies when it costs less per passing task and lowerBound says it passes at most
 // p.RiskPoints fewer percentage points. Of those that qualify, the one with
 // the lowest cost per passing task relative to the baseline's on the same
 // tasks wins; when every setup ran the same tasks, that is the lowest cost per
@@ -181,6 +182,9 @@ func compare(setup model.Setup, r, base results, margin float64) compared {
 			continue
 		}
 		c.Tasks++
+		if t.passed+b.passed == 0 {
+			c.NeitherPassed++
+		}
 		mine.add(t)
 		theirs.add(b)
 		rate += t.rate()
@@ -194,11 +198,16 @@ func compare(setup model.Setup, r, base results, margin float64) compared {
 	if c.Tasks == 0 {
 		return c
 	}
-	n := float64(c.Tasks)
+	all, n := float64(c.Tasks), float64(c.Tasks-c.NeitherPassed)
 	c.Runs, c.Different = mine.runs, mine.different
-	c.PassRate, c.BaselinePassRate = round4(rate/n), round4(baseRate/n)
-	c.LowerBound = round4(lowerBound(worse, better, n))
-	c.Better = score(worse, better, n, 0) >= z95
+	c.PassRate, c.BaselinePassRate = round4(rate/all), round4(baseRate/all)
+	stat := 0.0
+	c.LowerBound = -1
+	if n > 0 {
+		stat = score(worse, better, n, -margin)
+		c.LowerBound = round4(lowerBound(worse, better, n))
+		c.Better = score(worse, better, n, 0) >= z95
+	}
 
 	perPass, ok := mine.perPass()
 	basePerPass, baseOK := theirs.perPass()
@@ -227,7 +236,6 @@ func compare(setup model.Setup, r, base results, margin float64) compared {
 		}
 	}
 
-	stat := score(worse, better, n, -margin)
 	switch {
 	case !sameMoney:
 		c.Verdict = model.EvidenceNotComparable
@@ -239,11 +247,13 @@ func compare(setup model.Setup, r, base results, margin float64) compared {
 		c.Verdict = model.EvidenceFails
 	default:
 		c.Verdict = model.EvidenceUndecided
-		// A setup that passed nothing the baseline passed no more often is
-		// level with it, but no number of such tasks would recommend it.
-		if total, ok := settledAt(worse, better, n, margin); ok && (mine.passed > 0 || worse > 0) {
-			more := total - c.Tasks
-			c.MoreTasks = &more
+		// With no pass on either side, no number of such tasks settles it. The
+		// tasks to come are taken to be as often failed by both as these.
+		if n > 0 {
+			if total, ok := settledAt(worse, better, n, margin); ok {
+				more := int(math.Ceil((float64(total) - n) * all / n))
+				c.MoreTasks = &more
+			}
 		}
 	}
 	return c
@@ -268,7 +278,7 @@ func compareRank(a, b compared) int {
 
 func cheaperReason(e model.SetupEvidence) string {
 	s := fmt.Sprintf("passes %s against the baseline's %s on %s", percent(e.PassRate),
-		percent(e.BaselinePassRate), shared(e.Tasks))
+		percent(e.BaselinePassRate), sharedTasks(e))
 	if e.Saving == nil {
 		return s + ", where the baseline passed none"
 	}
@@ -331,12 +341,18 @@ func betterNote(evidence []model.SetupEvidence, chosen model.Setup) string {
 
 func comparison(e model.SetupEvidence) string {
 	return fmt.Sprintf("%s passed %s against %s on %s", e.Setup, percent(e.PassRate),
-		percent(e.BaselinePassRate), shared(e.Tasks))
+		percent(e.BaselinePassRate), sharedTasks(e))
 }
 
 func percent(share float64) string { return fmt.Sprintf("%.0f%%", share*100) }
 
-func shared(n int) string { return fmt.Sprintf("%d shared %s", n, plural(n, "task")) }
+func sharedTasks(e model.SetupEvidence) string {
+	s := fmt.Sprintf("%d shared %s", e.Tasks, plural(e.Tasks, "task"))
+	if e.NeitherPassed > 0 {
+		s += fmt.Sprintf(" (neither passed %d)", e.NeitherPassed)
+	}
+	return s
+}
 
 func plural(n int, word string) string {
 	if n == 1 {

@@ -114,7 +114,11 @@ func setupEvidenceTable(w io.Writer, recs model.SetupRecommendations) {
 				passed, base = sharePercent(e.PassRate), sharePercent(e.BaselinePassRate)
 				worst = fmt.Sprintf("%+.1f points", e.LowerBound*100)
 			}
-			t.add(r.Kind, e.Setup.String(), strconv.Itoa(e.Tasks), passed, base, worst,
+			tasks := strconv.Itoa(e.Tasks)
+			if e.NeitherPassed > 0 {
+				tasks += fmt.Sprintf(" (neither passed %d)", e.NeitherPassed)
+			}
+			t.add(r.Kind, e.Setup.String(), tasks, passed, base, worst,
 				moneyIn(e.CostPerPass, e.Currency), moneyIn(e.BaselineCostPerPass, e.Currency),
 				strings.ReplaceAll(e.Verdict, "_", " "))
 		}

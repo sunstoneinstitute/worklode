@@ -27,7 +27,8 @@ effort that trials show passes about as often as the project's baseline.
 A trial replays a finished task on one setup and is scored by the tests that
 shipped with it. A setup is compared with the baseline only on tasks both ran.
 AT WORST is the one-sided 95% lower bound of the difference in pass rate; a
-cheaper setup is recommended only when that is within LIMIT. With too few
+cheaper setup is recommended only when that is within LIMIT. Tasks neither
+setup passed show no difference, so AT WORST leaves them out. With too few
 shared tasks the baseline stays, and WHY says about how many more would settle
 it. A kind with no trials gets no recommendation.
 
