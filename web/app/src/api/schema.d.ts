@@ -4232,6 +4232,66 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/projects/{id}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a project's recorded events, newest first, each as a sentence */
+        get: {
+            parameters: {
+                query?: {
+                    kind?: string;
+                    before?: number;
+                    limit?: null | number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectActivityResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/approval-flow": {
         parameters: {
             query?: never;
@@ -11667,6 +11727,27 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        ProjectActivityEntry: {
+            actor?: string;
+            /** Format: date-time */
+            at?: string;
+            changes?: string[];
+            /** Format: int64 */
+            id?: number;
+            kind?: string;
+            note?: string;
+            sentence?: components["schemas"]["SentencePart"][] | null;
+        };
+        ProjectActivityKind: {
+            label?: string;
+            value?: string;
+        };
+        ProjectActivityResponse: {
+            entries?: components["schemas"]["ProjectActivityEntry"][] | null;
+            kinds?: components["schemas"]["ProjectActivityKind"][] | null;
+            /** Format: int64 */
+            next_before?: number;
+        };
         ProjectDetail: {
             approval_flow_name?: string;
             approval_flow_rev?: string;
@@ -12299,6 +12380,10 @@ export interface components {
         };
         SecretsMaterializedInput: {
             names?: string[] | null;
+        };
+        SentencePart: {
+            text?: string;
+            url?: string;
         };
         SessionUsageBucket: {
             /** Format: int64 */
