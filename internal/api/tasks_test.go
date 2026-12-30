@@ -1952,3 +1952,37 @@ func TestDeployDependsOnEdgeRoute(t *testing.T) {
 	edge("DELETE", "WL-2", "WL-1", "deployDependsOn", http.StatusNoContent)
 	edge("DELETE", "WL-2", "WL-1", "deployDependsOn", http.StatusNotFound)
 }
+
+// TestTaskTextWithNUL: no column holds a NUL, so a request with one is the
+// caller's mistake (422) and names the field.
+func TestTaskTextWithNUL(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "Work", "priority": "medium", "kind": "feature"})
+	for _, tc := range []struct {
+		method, path, field string
+		value               any
+	}{
+		{"POST", "/api/v1/tasks", "title", "a\x00b"},
+		{"POST", "/api/v1/tasks", "body", "a\x00b"},
+		{"POST", "/api/v1/tasks", "workflow", "a\x00b"},
+		{"PATCH", "/api/v1/tasks/WL-1", "title", "a\x00b"},
+		{"PATCH", "/api/v1/tasks/WL-1", "body", "a\x00b"},
+		{"PATCH", "/api/v1/tasks/WL-1", "workflow", "a\x00b"},
+		{"PATCH", "/api/v1/tasks/WL-1", "deliverables", []string{"manual", "a\x00b"}},
+	} {
+		body := map[string]any{tc.field: tc.value}
+		if tc.method == "POST" {
+			body = map[string]any{"project": "proj", "title": "New", "priority": "medium", "kind": "feature", tc.field: tc.value}
+		}
+		rr := doReq(t, h, tc.method, tc.path, token, body)
+		if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), tc.field+" holds a NUL character") {
+			t.Errorf("%s with a NUL in %s = %d %s", tc.method, tc.field, rr.Code, rr.Body.String())
+		}
+	}
+	// The six characters that spell one are ordinary text.
+	if rr := doReq(t, h, "PATCH", "/api/v1/tasks/WL-1", token, map[string]any{"body": `write \u0000`}); rr.Code != http.StatusOK {
+		t.Errorf("a body that writes \\u0000 out = %d %s", rr.Code, rr.Body.String())
+	}
+}

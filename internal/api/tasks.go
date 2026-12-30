@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +32,39 @@ const (
 	invalidPriorityMsg = "invalid priority: must be critical, high, medium, or low"
 	invalidConcernMsg  = "invalid concern: must be completeness, performance, usability, or security"
 )
+
+// refuseNUL answers 422 when a field of req, a request body that is a JSON
+// object, holds a NUL character, and reports whether it did. JSON can carry one
+// and neither a text nor a jsonb column can hold it.
+func refuseNUL(w http.ResponseWriter, req any) bool {
+	raw, err := json.Marshal(req)
+	if err != nil || !bytes.Contains(raw, []byte(`\u0000`)) {
+		return false
+	}
+	var fields map[string]any
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		if holdsNUL(fields[name]) {
+			writeErr(w, http.StatusUnprocessableEntity, name+" holds a NUL character (\\u0000), which cannot be stored; remove it")
+			return true
+		}
+	}
+	return false
+}
+
+func holdsNUL(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return strings.ContainsRune(v, 0)
+	case []any:
+		return slices.ContainsFunc(v, holdsNUL)
+	case map[string]any:
+		return slices.ContainsFunc(slices.Collect(maps.Values(v)), holdsNUL)
+	}
+	return false
+}
 
 // validSecretNames rejects the request early with a clean message; the store
 // re-checks (defense in depth for non-HTTP callers).
@@ -73,6 +110,9 @@ func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 	var req model.CreateTaskInput
 	if err := readJSON(w, r, &req); err != nil {
 		writeBodyErr(w, err)
+		return
+	}
+	if refuseNUL(w, req) {
 		return
 	}
 	req.Parent = strings.TrimSpace(req.Parent)
@@ -643,6 +683,9 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.Body, req.Blocks = &md, nil
+	}
+	if refuseNUL(w, req) {
+		return
 	}
 	if req.Title == nil && req.Body == nil && req.Priority == nil && req.Concern == nil &&
 		req.NeedsDecomposition == nil && req.HumanOnly == nil && req.State == nil &&
