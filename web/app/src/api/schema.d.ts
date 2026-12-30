@@ -3739,6 +3739,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/model-prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the model prices in force today and those filed for a later day */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModelPriceListResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/openapi.json": {
         parameters: {
             query?: never;
@@ -6904,6 +6949,540 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List unattended runs, newest first */
+        get: {
+            parameters: {
+                query?: {
+                    project?: string;
+                    live?: boolean;
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RunListResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Start an unattended run; only a signed-in person may */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["StartRunInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Run"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say which tasks a run would take, and why each other ready task is left out */
+        get: {
+            parameters: {
+                query?: {
+                    project?: string[];
+                    kind?: string[];
+                    task?: string[];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RunPreview"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get an unattended run with its attempts and agents */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Run"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{id}/agents/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Report what an agent has spent, and how it ended */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    agent: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ReportAgentInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RunAgent"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/runs/{id}/attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim the best eligible task for a run and reserve money for its first agent, or say why there is none */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["NextAttemptInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NextAttemptResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{id}/attempts/{attempt}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Record what a run's runner found or did about one task */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    attempt: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["UpdateAttemptInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RunAttempt"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/runs/{id}/attempts/{attempt}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reserve money for one more agent on a task the run holds */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    attempt: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["StartAgentInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StartAgentResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a run's report: what needs a person, what landed, what is left */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RunReport"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{id}/runner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take a run over as its runner, or report that the runner is alive, which renews the run's leases */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["RunnerInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Run"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a run, as a person at any time or as its runner with the epoch; no agent starts and nothing merges after it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["EndRunInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Run"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -10770,6 +11349,12 @@ export interface components {
             session_id?: string;
             usage?: components["schemas"]["SessionUsageBucket"][] | null;
         };
+        EndRunInput: {
+            /** Format: int64 */
+            epoch?: number;
+            note?: string;
+            reason?: string;
+        };
         EntityEdge: {
             /** Format: date-time */
             created_at?: string;
@@ -11134,6 +11719,37 @@ export interface components {
             deliverables_total?: number;
             tasks_closed?: number;
             tasks_total?: number;
+        };
+        ModelPrice: {
+            /** Format: int64 */
+            cache_read_micros?: number;
+            /** Format: int64 */
+            cache_write_1h_micros?: number;
+            /** Format: int64 */
+            cache_write_5m_micros?: number;
+            currency?: string;
+            /** Format: date-time */
+            effective_from?: string;
+            /** Format: int64 */
+            input_micros?: number;
+            model?: string;
+            /** Format: int64 */
+            output_micros?: number;
+            speed?: string;
+        };
+        ModelPriceListResponse: {
+            prices?: components["schemas"]["ModelPrice"][] | null;
+        };
+        NextAttemptInput: {
+            /** Format: int64 */
+            epoch?: number;
+            request_id?: string;
+        };
+        NextAttemptResponse: {
+            agent?: components["schemas"]["RunAgent"];
+            attempt?: components["schemas"]["RunAttempt"];
+            reason?: string;
+            task_token?: string;
         };
         OpenReviewInput: {
             allow_ready?: boolean;
@@ -11569,6 +12185,13 @@ export interface components {
             done_state?: string;
             repo?: string;
         };
+        ReportAgentInput: {
+            /** Format: int64 */
+            epoch?: number;
+            outcome?: string;
+            /** Format: int64 */
+            spent_micros?: number;
+        };
         ReportDeliverableInput: {
             note?: string;
             state?: string;
@@ -11862,6 +12485,131 @@ export interface components {
             heading?: string;
             version?: number;
         };
+        Run: {
+            attempts?: components["schemas"]["RunAttempt"][];
+            authorized_by?: string;
+            /** Format: date-time */
+            created_at?: string;
+            end_note?: string;
+            end_reason?: string;
+            /** Format: date-time */
+            ended_at?: null | string;
+            /** Format: int64 */
+            epoch?: number;
+            /** Format: int64 */
+            id?: number;
+            limits?: components["schemas"]["RunLimits"];
+            /** Format: int64 */
+            overspent_micros?: number;
+            policy_version?: string;
+            /** Format: int64 */
+            reserved_micros?: number;
+            runner?: string;
+            /** Format: date-time */
+            runner_seen_at?: null | string;
+            /** Format: int64 */
+            spent_micros?: number;
+            state?: string;
+        };
+        RunAgent: {
+            /** Format: int64 */
+            attempt_id?: number;
+            /** Format: date-time */
+            ended_at?: null | string;
+            /** Format: int64 */
+            id?: number;
+            outcome?: string;
+            purpose?: string;
+            /** Format: int64 */
+            reserved_micros?: number;
+            /** Format: int64 */
+            spent_micros?: number;
+            /** Format: date-time */
+            started_at?: string;
+        };
+        RunAttempt: {
+            agents?: components["schemas"]["RunAgent"][];
+            branch?: string;
+            /** Format: date-time */
+            ended_at?: null | string;
+            head_sha?: string;
+            /** Format: int64 */
+            id?: number;
+            lease_lost?: boolean;
+            merge_sha?: string;
+            note?: string;
+            park_reason?: string;
+            /** Format: int64 */
+            pr_number?: number;
+            repairs?: number;
+            repo?: string;
+            reruns?: number;
+            restarts?: number;
+            /** Format: int64 */
+            run_id?: number;
+            saved_at?: string;
+            /** Format: int64 */
+            spent_micros?: number;
+            /** Format: date-time */
+            started_at?: string;
+            state?: string;
+            task?: string;
+            task_title?: string;
+            /** Format: date-time */
+            updated_at?: string;
+            worktree?: string;
+        };
+        RunLeftOut: {
+            reason?: string;
+            task?: string;
+        };
+        RunLimits: {
+            /** Format: int64 */
+            budget_micros?: number;
+            /** Format: date-time */
+            expires_at?: string;
+            kinds?: string[] | null;
+            max_agents?: number;
+            max_repairs?: number;
+            max_restarts?: number;
+            may_merge?: boolean;
+            projects?: string[] | null;
+            /** Format: int64 */
+            task_micros?: number;
+            tasks?: string[];
+        };
+        RunListResponse: {
+            runs?: components["schemas"]["Run"][] | null;
+        };
+        RunPreview: {
+            eligible?: components["schemas"]["Task"][] | null;
+            left?: components["schemas"]["RunLeftOut"][] | null;
+        };
+        RunReport: {
+            landed?: components["schemas"]["RunReportItem"][] | null;
+            left_over?: number;
+            needs_you?: components["schemas"]["RunReportItem"][] | null;
+            run?: components["schemas"]["Run"];
+            underway?: components["schemas"]["RunReportItem"][] | null;
+        };
+        RunReportItem: {
+            note?: string;
+            /** Format: int64 */
+            pr_number?: number;
+            reason?: string;
+            repo?: string;
+            saved_at?: string;
+            /** Format: int64 */
+            spent_micros?: number;
+            state?: string;
+            task?: string;
+            title?: string;
+        };
+        RunnerInput: {
+            /** Format: int64 */
+            epoch?: number;
+            runner?: string;
+        };
         SearchHit: {
             anchor?: string;
             dense_rank?: number;
@@ -11976,6 +12724,21 @@ export interface components {
             sections?: components["schemas"]["ProgressSection"][] | null;
             status?: string;
             title?: string;
+        };
+        StartAgentInput: {
+            /** Format: int64 */
+            epoch?: number;
+            purpose?: string;
+            request_id?: string;
+        };
+        StartAgentResponse: {
+            agent?: components["schemas"]["RunAgent"];
+            reason?: string;
+            task_token?: string;
+        };
+        StartRunInput: {
+            limits?: components["schemas"]["RunLimits"];
+            policy_version?: string;
         };
         SummaryItem: {
             due?: string;
@@ -12252,6 +13015,18 @@ export interface components {
         };
         TransferDocOwnerInput: {
             owner?: string;
+        };
+        UpdateAttemptInput: {
+            /** Format: int64 */
+            epoch?: number;
+            head_sha?: null | string;
+            merge_sha?: null | string;
+            note?: null | string;
+            park_reason?: null | string;
+            pr_number?: null | number;
+            reruns?: null | number;
+            saved_at?: null | string;
+            state?: null | string;
         };
         UpdateDocBodyInput: {
             blocks?: components["schemas"]["EditorBlock"][];

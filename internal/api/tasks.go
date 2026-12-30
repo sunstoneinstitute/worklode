@@ -650,6 +650,9 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "no fields to update")
 		return
 	}
+	if req.State != nil && !s.notInRun(w, r, permTaskWrite) {
+		return
+	}
 	if req.Due != nil {
 		if err := store.ValidDue(*req.Due); err != nil {
 			writeErr(w, http.StatusBadRequest, "due must be YYYY-MM-DD")

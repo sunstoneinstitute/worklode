@@ -117,10 +117,19 @@ func (s *Store) Brief(ctx context.Context, taskID string, opts BriefOptions) (*B
 		}
 	}
 
+	// An unattended run may go on with the branch of an earlier one, whatever
+	// the title says now.
+	branch := BranchFor(t)
+	if hold, err := s.RunHoldOf(ctx, taskID); err == nil {
+		branch = hold.Branch
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+
 	return &Brief{
 		Task:          *t,
 		Body:          string(t.Body),
-		Branch:        BranchFor(t),
+		Branch:        branch,
 		OpenBlockers:  blockers,
 		BlockingPlans: plans,
 		MergeHeldBy:   held,

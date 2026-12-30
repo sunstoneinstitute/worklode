@@ -150,6 +150,16 @@ const (
 	// task scope, and the default is deny.
 	permTaskToken Permission = "task.token"
 
+	// Unattended runs (WL-SPEC-86). permRunStart lets a caller begin one,
+	// which the handler narrows to a signed-in person (WL-REQ-1346).
+	// permRunDrive covers the runner's calls and the stop.
+	permRunRead  Permission = "run.read"
+	permRunStart Permission = "run.start"
+	permRunDrive Permission = "run.drive"
+
+	// permPriceRead covers the rates model usage is priced at.
+	permPriceRead Permission = "price.read"
+
 	permSkillRead  Permission = "skill.read"
 	permSkillAdmin Permission = "skill.admin"
 
@@ -338,6 +348,11 @@ var grants = map[Permission][]Role{
 	// See the permission's comment: minting a task-scoped token narrows
 	// privilege, so it is every authenticated actor's.
 	permTaskToken: {RoleUser, RoleAdmin},
+
+	permRunRead:   {RoleUser, RoleAdmin},
+	permRunStart:  {RoleUser, RoleAdmin},
+	permRunDrive:  {RoleUser, RoleAdmin},
+	permPriceRead: {RoleUser, RoleAdmin},
 
 	permSkillRead:  {RoleUser, RoleAdmin},
 	permSkillAdmin: {RoleAdmin},
@@ -750,11 +765,15 @@ func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.Hand
 		}
 		switch g.taskScope {
 		case taskScopeAny:
-			next(w, r)
+			if !g.notInRun || s.notInRun(w, r, g.perm) {
+				next(w, r)
+			}
 			return
 		case taskScopeBound:
 			if r.PathValue("id") == sub.TaskID {
-				next(w, r)
+				if !g.notInRun || s.notInRun(w, r, g.perm) {
+					next(w, r)
+				}
 				return
 			}
 		}
@@ -763,6 +782,29 @@ func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.Hand
 		s.logDenial(r, sub, g.perm, d)
 		writeErr(w, http.StatusForbidden, "token is scoped to task "+sub.TaskID)
 	}
+}
+
+// notInRun reports whether the request may move its task: always, except for a
+// task-scoped token whose task an unattended run holds. It writes the refusal.
+func (s *server) notInRun(w http.ResponseWriter, r *http.Request, perm Permission) bool {
+	sub := subjectFrom(r)
+	if sub.TaskID == "" {
+		return true
+	}
+	_, err := s.st.RunHoldOf(r.Context(), sub.TaskID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return true
+	case err != nil:
+		s.mapStoreErr(w, err)
+		return false
+	}
+	d := Decision{Reason: "in_run"}
+	s.observeAuthz(perm, d)
+	s.logDenial(r, sub, perm, d)
+	writeErr(w, http.StatusForbidden, "an unattended run holds "+sub.TaskID+
+		" and submits, releases and finishes it itself; end your work and say how it went")
+	return false
 }
 
 // apiGuard is router.api's authentication and policy enforcement point.

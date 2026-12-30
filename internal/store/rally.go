@@ -118,8 +118,8 @@ func (s *Store) RallyMemberCount(ctx context.Context, rallyID string) (int, erro
 // rally has nothing to merge (deployHolds, WL-REQ-1901).
 // Recursion is UNION over one column, so a dependency cycle written before
 // AddEdge refused cycles stops at its repeat.
-func (s *Store) rallyMembers(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx, `
+func rallyMembers(ctx context.Context, q rowsQueryer) (map[string]bool, error) {
+	rows, err := q.QueryContext(ctx, `
 WITH RECURSIVE blockers(`+blockerColumns+`) AS (`+blockerRelation+`),
 members(id) AS (
     SELECT b.id FROM blockers b
