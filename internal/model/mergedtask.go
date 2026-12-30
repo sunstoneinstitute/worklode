@@ -4,8 +4,8 @@ import "time"
 
 // Telemetry says how much of a merged task's cost is known.
 const (
-	TelemetryComplete = "complete" // every reported token has a price
-	TelemetryPartial  = "partial"  // some tokens have no price, or another currency
+	TelemetryComplete = "complete" // every session that worked reported, and every token has a price
+	TelemetryPartial  = "partial"  // a session sent no usage, or tokens have no price or another currency
 	TelemetryNone     = "none"     // no usage was reported for the task
 )
 

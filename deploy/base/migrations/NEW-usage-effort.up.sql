@@ -12,6 +12,10 @@ ALTER TABLE project_overhead_usage DROP CONSTRAINT project_overhead_usage_pkey;
 ALTER TABLE project_overhead_usage ADD CONSTRAINT project_overhead_usage_pkey
     PRIMARY KEY (project_id, agent, external_session_id, usage_day, model, speed, effort);
 
+-- Telemetry names a session by its own id. Every read of activity or usage
+-- starts from there, and the unique key leads with the lease.
+CREATE INDEX agent_sessions_external_session_id_idx ON agent_sessions (external_session_id);
+
 -- One row: when the last completed read started. The next read starts from
 -- that day, so an outage leaves no gap.
 CREATE TABLE usage_sync (

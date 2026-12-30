@@ -3,6 +3,7 @@
 BEGIN;
 
 DROP TABLE usage_sync;
+DROP INDEX agent_sessions_external_session_id_idx;
 
 CREATE TEMP TABLE session_folded ON COMMIT DROP AS
 SELECT agent_session_id, usage_day, model, speed,

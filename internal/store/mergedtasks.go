@@ -162,6 +162,11 @@ func (s *Store) fillMergedCosts(ctx context.Context, ids []string, byID map[stri
 		return nil, "", err
 	}
 
+	silent, err := s.silentTasks(ctx, ids)
+	if err != nil {
+		return nil, "", err
+	}
+
 	billed := map[string]int{}
 	for _, us := range usages {
 		seen := map[string]bool{}
@@ -183,6 +188,9 @@ func (s *Store) fillMergedCosts(ctx context.Context, ids []string, byID map[stri
 	for task, us := range usages {
 		t := byID[task]
 		t.Telemetry = model.TelemetryComplete
+		if silent[task] {
+			t.Telemetry = model.TelemetryPartial
+		}
 		bySetup := map[model.Setup]*big.Int{}
 		unpriced := map[model.Setup]int64{}
 		var total *big.Int
@@ -212,6 +220,37 @@ func (s *Store) fillMergedCosts(ctx context.Context, ids []string, byID map[stri
 		}
 	}
 	return complete, currency, nil
+}
+
+// silentTasks returns the tasks one of whose sessions worked and yet sent no
+// usage, so the cost on file is not the whole cost. A session worked when it
+// was seen again a minute or more after it started. One whose usage billed
+// elsewhere, to another task it held or to overhead, did send it.
+func (s *Store) silentTasks(ctx context.Context, ids []string) (map[string]bool, error) {
+	what := "sessions without usage of merged tasks"
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT DISTINCT l.task_id
+		   FROM agent_sessions s
+		   JOIN leases l ON l.id = s.lease_id
+		  WHERE l.task_id = ANY($1) AND s.last_seen_at >= s.started_at + interval '1 minute'
+		    AND NOT EXISTS (
+		      SELECT 1 FROM agent_sessions o JOIN agent_session_usage u ON u.agent_session_id = o.id
+		       WHERE o.external_session_id = s.external_session_id)
+		    AND NOT EXISTS (
+		      SELECT 1 FROM project_overhead_usage p WHERE p.external_session_id = s.external_session_id)`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	tasks, err := collectRows(rows, what, func(r rowScanner) (string, error) {
+		var id string
+		err := r.Scan(&id)
+		return id, err
+	})
+	out := make(map[string]bool, len(tasks))
+	for _, id := range tasks {
+		out[id] = true
+	}
+	return out, err
 }
 
 // addMicros is a + b in a new value; a nil a is nothing yet.

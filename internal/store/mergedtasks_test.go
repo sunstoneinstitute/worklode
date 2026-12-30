@@ -239,6 +239,39 @@ func TestMergedTasksCost(t *testing.T) {
 
 // TestMergedTasksIntended: the latest stated setup wins over a recommendation
 // made since, the latest recommendation over an earlier one.
+// A task is only fully covered when every session that worked on it sent usage.
+func TestMergedTasksSilentSession(t *testing.T) {
+	f := newMergedFixture(t)
+	worked := func(session int64) {
+		f.exec(`UPDATE agent_sessions SET last_seen_at = started_at + interval '1 hour' WHERE id = $1`, session)
+	}
+	for _, id := range []string{"DEMO-1", "DEMO-2", "DEMO-3", "DEMO-4"} {
+		f.merged(id, "bug", mergedDay)
+		f.usage(f.session(id), "m1", "high", "2.00", "USD")
+	}
+	worked(f.session("DEMO-1")) // an hour of work, no usage
+	f.session("DEMO-2")         // opened and closed at once
+	// The same session held DEMO-3 and DEMO-4, and all it used billed to DEMO-4.
+	idle, busy := f.session("DEMO-3"), f.session("DEMO-4")
+	f.exec(`UPDATE agent_sessions SET external_session_id = 'both' WHERE id = ANY($1)`, []int64{idle, busy})
+	worked(idle)
+	worked(busy)
+	f.usage(busy, "m1", "high", "1.00", "USD")
+
+	got, byID := f.read(MergedTasksOpts{})
+	for id, want := range map[string]string{
+		"DEMO-1": model.TelemetryPartial, "DEMO-2": model.TelemetryComplete,
+		"DEMO-3": model.TelemetryComplete, "DEMO-4": model.TelemetryComplete,
+	} {
+		if byID[id].Telemetry != want {
+			t.Errorf("%s telemetry = %s, want %s", id, byID[id].Telemetry, want)
+		}
+	}
+	if all := got.Periods[0].Totals[0]; all.Covered != 3 || all.Cost != "7.000000" {
+		t.Errorf("totals = %d covered, cost %s; want 3 and 7.000000", all.Covered, all.Cost)
+	}
+}
+
 func TestMergedTasksIntended(t *testing.T) {
 	f := newMergedFixture(t)
 	claim := func(task, setupModel string, chosen bool) {
