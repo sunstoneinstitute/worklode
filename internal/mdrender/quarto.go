@@ -88,32 +88,48 @@ func inClosedCode(cn gast.Node, reader text.Reader, pc parser.Context) bool {
 	}
 	src := reader.Source()
 	_, seg := reader.PeekLine()
-	first := seg.Start // the line after the opening fence
-	if code.Lines().Len() > 0 {
-		first = code.Lines().At(0).Start
+	fences := pc.ComputeIfAbsent(codeFencesKey, func() any { return &codeFences{ends: map[fenceKey]fenceSearch{}} }).(*codeFences)
+	if fences.last != code {
+		first := seg.Start // the line after the opening fence
+		if code.Lines().Len() > 0 {
+			first = code.Lines().At(0).Start
+		}
+		open := bytes.TrimLeft(lineAt(src, lineStart(src, lineStart(src, first)-1)), " \t>")
+		fences.last, fences.char, fences.length = code, open[0], runLength(open, open[0])
 	}
-	open := bytes.TrimLeft(lineAt(src, lineStart(src, lineStart(src, first)-1)), " \t>")
-	fence := open[:len(open)-len(bytes.TrimLeft(open, string(open[:1])))]
 	// What the containers of cn take from each line.
 	prefix := src[lineStart(src, seg.Start):seg.Start]
-	return fenceEnd(src, seg.Start, prefix, fence, 3-seg.Padding, pc)
+	return fences.closes(src, seg.Start, prefix, 3-seg.Padding, workOf(pc))
 }
 
-// fenceEnds holds, by container prefix and fence, what fenceEnd last found, so
-// all its searches of a body together read each line about once.
-var fenceEnds = parser.NewContextKey()
+var codeFencesKey = parser.NewContextKey()
+
+// codeFences holds the opening fence of the last code block looked at, and by
+// container prefix and fence what closes last found, so all its searches of a
+// body together read each line about once.
+type codeFences struct {
+	last   *gast.FencedCodeBlock
+	char   byte
+	length int
+	ends   map[fenceKey]fenceSearch
+}
+
+type fenceKey struct {
+	prefix string
+	char   byte
+	length int
+}
 
 type fenceSearch struct {
 	closed bool
 	at     int // where the search ended
 }
 
-// fenceEnd reports whether a line after at closes a code fence, before a line
-// without prefix ends the container. The closing line has at most indent spaces.
-func fenceEnd(src []byte, at int, prefix, fence []byte, indent int, pc parser.Context) bool {
-	found := pc.ComputeIfAbsent(fenceEnds, func() any { return map[string]fenceSearch{} }).(map[string]fenceSearch)
-	key := string(prefix) + "\n" + string(fence)
-	if s := found[key]; s.at > at {
+// closes reports whether a line after at closes the last code fence, before a
+// line without prefix ends the container. The closing line has at most indent spaces.
+func (f *codeFences) closes(src []byte, at int, prefix []byte, indent int, w *work) bool {
+	key := fenceKey{string(prefix), f.char, f.length}
+	if s := f.ends[key]; s.at > at {
 		return s.closed
 	}
 	s := fenceSearch{at: len(src)}
@@ -125,14 +141,24 @@ func fenceEnd(src []byte, at int, prefix, fence []byte, indent int, pc parser.Co
 			break
 		}
 		text := bytes.TrimLeft(rest, " ")
-		if ok && len(rest)-len(text) <= indent && bytes.HasPrefix(text, fence) && util.IsBlank(bytes.TrimLeft(text, string(fence[:1]))) {
+		if n := runLength(text, f.char); ok && len(rest)-len(text) <= indent && n >= f.length && util.IsBlank(text[n:]) {
 			s = fenceSearch{closed: true, at: i}
 			break
 		}
 		i += len(line) + 1
 	}
-	found[key] = s
+	w.done += s.at - at
+	f.ends[key] = s
 	return s.closed
+}
+
+// runLength is how many c line starts with.
+func runLength(line []byte, c byte) int {
+	n := 0
+	for n < len(line) && line[n] == c {
+		n++
+	}
+	return n
 }
 
 func lineStart(src []byte, i int) int {
@@ -190,18 +216,24 @@ func (calloutFenceParser) CanAcceptIndentedLine() bool { return false }
 
 // braceMermaid turns a ```{mermaid} fence into the node mermaidExt renders.
 // mermaidExt's own transformer matches the bare `mermaid` info string only.
+// It also drops a language too long to look up, which leaves the code uncoloured.
 type braceMermaid struct{}
 
 func (braceMermaid) Transform(doc *gast.Document, reader text.Reader, _ parser.Context) {
 	var found []*gast.FencedCodeBlock
 	_ = gast.Walk(doc, func(n gast.Node, entering bool) (gast.WalkStatus, error) {
-		if cb, ok := n.(*gast.FencedCodeBlock); ok && entering && string(cb.Language(reader.Source())) == "{mermaid}" {
-			found = append(found, cb)
+		if cb, ok := n.(*gast.FencedCodeBlock); ok && entering {
+			if lang := cb.Language(reader.Source()); string(lang) == "{mermaid}" || len(lang) > maxLanguage {
+				found = append(found, cb)
+			}
 		}
 		return gast.WalkContinue, nil
 	})
 	for _, cb := range found {
-		b := new(mermaid.Block)
+		var b gast.Node = new(mermaid.Block)
+		if len(cb.Language(reader.Source())) > maxLanguage {
+			b = gast.NewFencedCodeBlock(nil)
+		}
 		b.SetLines(cb.Lines())
 		cb.Parent().ReplaceChild(cb.Parent(), cb, b)
 	}

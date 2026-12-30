@@ -71,7 +71,7 @@ func TestInlineSourceMap(t *testing.T) {
 	md := []byte("# A *b* `c`\n\n" +
 		"Some **bold _nested_** and ~~gone~~ text with [a **link**](http://x) and :tada: end\n" +
 		"second line `code` <http://y>  \nhard break\n\n" +
-		"- item *one* :rocket:\n- [x] done **two**\n\n" +
+		"- item *one* :rocket:\n- [x] done :tada: **two**\n\n" +
 		"> quoted [x](y) `z`\n\n" +
 		"| h *1* | h2 |\n|---|---|\n| **c** | :tada:x |\n")
 	blocks, err := mdblocks.Parse(md)
@@ -102,13 +102,14 @@ func TestInlineSourceMap(t *testing.T) {
 			}
 		}
 	}
-	emoji := 0
+	emoji, last := 0, 0
 	for _, r := range runs {
 		if r.Text == "🎉" || r.Text == "🚀" {
 			emoji++
-			if md[r.Offset] != ':' {
-				t.Errorf("emoji %q at %d: source %q", r.Text, r.Offset, md[r.Offset:])
+			if md[r.Offset] != ':' || r.Offset <= last {
+				t.Errorf("emoji %q at %d, after %d: source %q", r.Text, r.Offset, last, md[r.Offset:])
 			}
+			last = r.Offset
 			continue
 		}
 		for i := range len(r.Text) {
@@ -118,8 +119,8 @@ func TestInlineSourceMap(t *testing.T) {
 			}
 		}
 	}
-	if emoji != 3 {
-		t.Errorf("found %d emoji runs, want 3", emoji)
+	if emoji != 4 {
+		t.Errorf("found %d emoji runs, want 4", emoji)
 	}
 	if !strings.Contains(string(md), "  \nhard") {
 		t.Fatal("fixture lost its hard break")

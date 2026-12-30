@@ -61,6 +61,22 @@ func TestRuleWriteBlocks(t *testing.T) {
 	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "video") {
 		t.Errorf("video block: %d %s", rr.Code, rr.Body)
 	}
+	deep := sourceBlock
+	for range model.MaxBlockNesting + 1 {
+		deep = model.EditorBlock{Type: "callout", Children: []model.EditorBlock{deep}}
+	}
+	rr = doReq(t, h, http.MethodPut, "/api/v1/rules/WL-RULE-1", token, model.EditRuleInput{Heading: "R", Blocks: []model.EditorBlock{deep}})
+	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "nested") {
+		t.Errorf("deep nesting: %d %s", rr.Code, rr.Body)
+	}
+	long := model.EditorBlock{Type: "codeBlock", Content: []model.InlineContent{{Type: "text", Text: strings.Repeat("a\n", 50_000)}}}
+	for range model.MaxBlockNesting {
+		long = model.EditorBlock{Type: "bulletListItem", Children: []model.EditorBlock{long}}
+	}
+	rr = doReq(t, h, http.MethodPut, "/api/v1/rules/WL-RULE-1", token, model.EditRuleInput{Heading: "R", Blocks: []model.EditorBlock{long}})
+	if rr.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("blocks too long as Markdown: %d, want 413", rr.Code)
+	}
 	rr = doReq(t, h, http.MethodPut, "/api/v1/rules/WL-RULE-1", token, model.EditRuleInput{Heading: "R", Body: "y", Blocks: []model.EditorBlock{sourceBlock}})
 	if rr.Code != http.StatusUnprocessableEntity {
 		t.Errorf("body and blocks: %d, want 422", rr.Code)

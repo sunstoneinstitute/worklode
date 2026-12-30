@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yuin/goldmark/parser"
 )
 
 // TestDocRefAutolink covers WL-301: the three reference spellings link to
@@ -118,7 +120,7 @@ func TestTermMarksOnALongLine(t *testing.T) {
 	const marks = 40000 // more than DocBody's output cap lets through
 	var out strings.Builder
 	start := time.Now()
-	if err := mdDoc.Convert([]byte(strings.Repeat("[[a]] ", marks)), &out, withProjectKeys(ProjectKeys{}.For("WL"))); err != nil {
+	if err := mdDoc.Convert([]byte(strings.Repeat("[[a]] ", marks)), &out, parser.WithContext(withProjectKeys(ProjectKeys{}.For("WL")))); err != nil {
 		t.Fatal(err)
 	}
 	if n := strings.Count(out.String(), `/term/a"`); n != marks {

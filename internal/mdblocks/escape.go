@@ -19,22 +19,39 @@ import (
 // writeText is runs as the text of a block that opens with lead ("" for a
 // paragraph).
 func writeText(runs []model.InlineContent, lead string) string {
-	raw := writeInline(runs, false, false, true, false)
 	indent := strings.Repeat(" ", len(lead))
 	if lead == "> " {
 		indent = lead
 	}
-	if readsAs(lead+breaks(raw, indent), runs, lead) {
-		return raw
+	write := func(s spelling) string { return writeInline(runs, s, false, true, false) }
+	return write(pick(runs, func(s spelling) bool { return readsAs(lead+breaks(write(s), indent), runs, lead) }))
+}
+
+// spelling is how writeInline spells runs: with backslash escapes, and with a
+// link's styles opened outside its brackets where the runs beside it share them.
+type spelling struct{ esc, around bool }
+
+// pick returns the first spelling that reads back as runs, by reads, or with
+// escapes alone when none does.
+func pick(runs []model.InlineContent, reads func(spelling) bool) spelling {
+	around := slices.ContainsFunc(runs, func(r model.InlineContent) bool { return r.Type == "link" && len(shared(r)) > 0 })
+	switch {
+	case reads(spelling{}):
+		return spelling{}
+	case around && reads(spelling{around: true}):
+		return spelling{around: true}
+	case around && !reads(spelling{esc: true}) && reads(spelling{esc: true, around: true}):
+		return spelling{esc: true, around: true}
 	}
-	return writeInline(runs, false, true, true, false)
+	return spelling{esc: true}
 }
 
 // writeCell is runs as the text of a table cell, where no block can start.
 func writeCell(runs []model.InlineContent) string {
-	line := strings.ReplaceAll(writeInline(runs, false, false, false, false), "\n", " ")
 	want := append([]model.InlineContent{{Type: "text", Text: "x "}}, runs...)
-	return writeInline(runs, true, !readsAs("x "+line, want, ""), false, false)
+	return writeInline(runs, pick(runs, func(s spelling) bool {
+		return readsAs("x "+strings.ReplaceAll(writeInline(runs, s, false, false, false), "\n", " "), want, "")
+	}), true, false, false)
 }
 
 func writeCaption(caption string) string {
@@ -100,15 +117,22 @@ func flatten(runs []model.InlineContent) []styledRune {
 }
 
 // mergeText joins adjacent text runs of the same styles, so escapeText sees
-// the characters on both sides of each one.
+// the characters on both sides of each one, and drops the empty ones.
 func mergeText(runs []model.InlineContent) []model.InlineContent {
 	var out []model.InlineContent
-	for _, r := range runs {
-		if l := len(out) - 1; l >= 0 && r.Type == "text" && out[l].Type == "text" && maps.Equal(out[l].Styles, r.Styles) {
-			out[l].Text += r.Text
-			continue
+	for i := 0; i < len(runs); {
+		r, text := runs[i], strings.Builder{}
+		for ; i < len(runs) && r.Type == "text" && runs[i].Type == "text" && maps.Equal(runs[i].Styles, r.Styles); i++ {
+			text.WriteString(runs[i].Text)
 		}
-		out = append(out, r)
+		if r.Type == "text" {
+			r.Text = text.String()
+		} else {
+			i++
+		}
+		if r.Type != "text" || r.Text != "" {
+			out = append(out, r)
+		}
 	}
 	return out
 }

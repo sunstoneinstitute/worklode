@@ -266,3 +266,15 @@ func TestEmptyAltImagesNone(t *testing.T) {
 		t.Fatalf("EmptyAltImages = %v, want none", got)
 	}
 }
+
+// TestOverLimitBody: the page shows such a body as text, but its blobs are kept.
+func TestOverLimitBody(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	body := strings.Repeat("- ", 1000) + "a\n\n![x](/blob/" + hash + ")\n"
+	if got := blobref.Extract(body); !reflect.DeepEqual(got, []string{hash}) {
+		t.Errorf("Extract = %v", got)
+	}
+	if got, err := blobref.ReplaceDestination(body, map[string]string{"/x": "/y"}); err != nil || got != body {
+		t.Errorf("ReplaceDestination changed the body: %v", err)
+	}
+}
