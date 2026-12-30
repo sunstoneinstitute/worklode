@@ -307,6 +307,40 @@ func TestDone(t *testing.T) {
 	}
 }
 
+// TestLeaseLastsUntilManualClose: a task that declares merge keeps its lease
+// and worktree through review, and only the close ends it (WL-REQ-136).
+func TestLeaseLastsUntilManualClose(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	if err := st.AddRepo(context.Background(), "proj", "acme/widgets"); err != nil {
+		t.Fatal(err)
+	}
+	createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "Ship it", "priority": "high", "kind": "feature"})
+	do := func(path string, body any) {
+		t.Helper()
+		if rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/"+path, token, body); rr.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, body %s", path, rr.Code, rr.Body.String())
+		}
+	}
+	do("claim", map[string]any{"worktree": "host:/wt-1"})
+	refs, err := st.EffectiveDeclaration(context.Background(), "WL-1")
+	if err != nil || !slices.Equal(refs, []string{model.DoneMerge}) {
+		t.Fatalf("declaration = %v, %v; want merge", refs, err)
+	}
+
+	if rr := doReq(t, h, "PATCH", "/api/v1/tasks/WL-1", token, map[string]any{"state": "in_review"}); rr.Code != http.StatusOK {
+		t.Fatalf("submit status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	if l, err := st.ActiveLease(context.Background(), "WL-1"); err != nil || l.Worktree != "host:/wt-1" {
+		t.Fatalf("lease in review = %+v, %v; want the claimed worktree's", l, err)
+	}
+	do("state", map[string]any{"state": "merged"})
+	if _, err := st.ActiveLease(context.Background(), "WL-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("lease after the close: err = %v, want ErrNotFound", err)
+	}
+}
+
 // TestDoneWithoutReview covers the two direct-to-main jumps the state machine
 // allows. Not every task earns a review, and one that is not code at all — an
 // admin UI change, a CMS edit — has no webhook to report a delivery, so a
