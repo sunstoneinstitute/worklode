@@ -348,7 +348,8 @@ func TestCloseByDeclaration(t *testing.T) {
 		{"manual", []string{"--deliverable", "manual"}, ""},
 		{"nothing declared", []string{"--deliverable-none"}, ""},
 		{"deliverables", []string{"--deliverable", silent, "--deliverable", reported},
-			"warning: " + silent + " (Dataset) is unreported: nothing says it was produced\n" +
+			"warning: " + silent + " (Dataset) is unreported: nothing says it was produced. <task> is closed anyway. " +
+				"If it was produced, run `lode deliverable report " + silent + " published`; if not, run `lode task reopen <task>`.\n" +
 				reported + " (Report): published (user-reported)\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -358,8 +359,9 @@ func TestCloseByDeclaration(t *testing.T) {
 				t.Fatalf("edit: %v\n%s", err, out)
 			}
 			gitIn(t, f.root, "merge", "--no-ff", "-m", "merge", branch)
-			if _, stderr := setState(t, "merged", id); stderr != tc.want {
-				t.Errorf("stderr = %q, want %q", stderr, tc.want)
+			want := strings.ReplaceAll(tc.want, "<task>", id)
+			if _, stderr := setState(t, "merged", id); stderr != want {
+				t.Errorf("stderr = %q, want %q", stderr, want)
 			}
 			f.closed(id, "merged")
 			if got := f.commits(id); got != nil {

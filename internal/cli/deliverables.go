@@ -53,16 +53,19 @@ func DeliverableReportRender(w io.Writer, d model.Deliverable) {
 	fmt.Fprintf(w, "reported %s %s (user-reported)\n", d.ID, d.ReportedState)
 }
 
-// DoneDeliverableRender prints one line on a deliverable that closes a task: the
-// state last reported for it, or a warning when none is (WL-REQ-135). A state a
-// person filed is marked, since nothing checked it.
-func DoneDeliverableRender(w io.Writer, d model.BriefDeliverable) {
+// DoneDeliverableRender prints one line on a deliverable that closes task, which
+// is closed by now: the state last reported for it, or a warning when none is
+// (WL-REQ-135), with the commands that put it right. A state a person filed is
+// marked, since nothing checked it.
+func DoneDeliverableRender(w io.Writer, task string, d model.BriefDeliverable) {
 	name := strings.Join(strings.Fields(d.Name), " ") // a name may span lines
 	switch {
 	case d.Name == "":
 		fmt.Fprintf(w, "warning: the deliverable %s was deleted, so its state is unknown\n", d.Ref)
 	case d.ReportedState == "":
-		fmt.Fprintf(w, "warning: %s (%s) is unreported: nothing says it was produced\n", d.Ref, name)
+		fmt.Fprintf(w, "warning: %s (%s) is unreported: nothing says it was produced. %s is closed anyway. "+
+			"If it was produced, run `lode deliverable report %s published`; if not, run `lode task reopen %s`.\n",
+			d.Ref, name, task, d.Ref, task)
 	case d.ReportedProvenance == "user_reported":
 		fmt.Fprintf(w, "%s (%s): %s (user-reported)\n", d.Ref, name, d.ReportedState)
 	default:

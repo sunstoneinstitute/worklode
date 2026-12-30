@@ -41,7 +41,7 @@ func closeAsMerged(cmd *cobra.Command, c *cli.Client, id string) (model.Task, []
 				t, raw = afterMergeReport(cmd, c, t, raw)
 			}
 		default:
-			cli.DoneDeliverableRender(cmd.ErrOrStderr(), d)
+			cli.DoneDeliverableRender(cmd.ErrOrStderr(), id, d)
 		}
 	}
 	return t, raw, nil
