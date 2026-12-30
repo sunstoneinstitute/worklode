@@ -7,6 +7,7 @@ import { isAppPath } from "./app-paths"
 // `/WL-SPEC-3#sec-2`. That works from anywhere, but it is a full page load.
 const RULE = /^\/rules\/([A-Z][A-Z0-9]*)-[A-Z]+-(\d+)(#.*)?$/
 const DOC = /^\/([A-Z][A-Z0-9]*)-(SPEC|PLAN)-(\d+)(#.*)?$/
+const TASK = /^\/([A-Z][A-Z0-9]*-\d+)$/
 
 /**
  * The page `href` leads to, when the app draws it and knows the project from
@@ -16,6 +17,9 @@ const DOC = /^\/([A-Z][A-Z0-9]*)-(SPEC|PLAN)-(\d+)(#.*)?$/
  */
 export function appPath(href: string, queryClient: QueryClient): string | undefined {
   if (isAppPath(href)) return href
+  const task = TASK.exec(href)
+  // The app finds a task's project by itself
+  if (task) return `/tasks/${task[1]}`
   const rule = RULE.exec(href)
   const doc = rule ? null : DOC.exec(href)
   const key = (rule ?? doc)?.[1]

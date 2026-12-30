@@ -355,60 +355,6 @@ func openActivityStream(t *testing.T, ctx context.Context, h http.Handler, token
 	return rec
 }
 
-// TestTaskPageShowsActivityCard covers the read side of §4 end to end: a
-// batch ingested through the OTLP route reaches the task page as rows in the
-// Activity card, each carrying the summary internal/api derives from the
-// allowlisted attributes and the event name with its claude_code. prefix
-// stripped.
-func TestTaskPageShowsActivityCard(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	id := seedActivityTask(t, st, h, token, "proj")
-
-	if rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
-		t.Fatalf("ingest status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr := getCanonical(t, h, "/tasks/"+id)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	for _, want := range []string{
-		`id="activity"`,
-		`<ol class="activity">`,
-		`>tool_result<`,
-		`Bash ok 1.2s`,
-		`>api_error<`,
-		`sess-1`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("task page missing %q:\n%s", want, body)
-		}
-	}
-	// The event name is the row's own cell, so the summary never repeats it.
-	if strings.Contains(body, "claude_code.tool_result") {
-		t.Fatalf("task page shows the raw event name; the claude_code. prefix should be stripped:\n%s", body)
-	}
-}
-
-// TestTaskPageOmitsActivityCardWhenThereIsNothing pins the honest empty
-// state: no rows and no session means no card at all, rather than an empty
-// one implying the agent did nothing.
-func TestTaskPageOmitsActivityCardWhenThereIsNothing(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	id := seedActivityTask(t, st, h, token, "proj")
-
-	rr := getCanonical(t, h, "/tasks/"+id)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	if body := rr.Body.String(); strings.Contains(body, `id="activity"`) {
-		t.Fatalf("task page rendered an Activity card for a task with no rows and no session:\n%s", body)
-	}
-}
-
 // TestTaskActivityStreamSendsRows covers the stream: each frame's id is the
 // row id a reconnecting client sends back, and its data is the row the list
 // answers with.

@@ -58,7 +58,9 @@ func (s *server) taskPageData(ctx context.Context, sub Subject, id string, p mod
 		return nil, err
 	}
 	for i := range page.Generated {
-		page.Generated[i].URL = model.DocPageURL(page.Generated[i].ID)
+		if err := s.setDocURL(ctx, &page.Generated[i].DocRef); err != nil {
+			return nil, err
+		}
 	}
 
 	if t.Milestone != "" {
@@ -93,7 +95,13 @@ func (s *server) taskPageData(ctx context.Context, sub Subject, id string, p mod
 	if err != nil {
 		return nil, err
 	}
-	page.Prerequisites = taskPrerequisites(tree)
+	if page.Prerequisites = taskPrerequisites(tree); page.Prerequisites != nil {
+		for i := range page.Prerequisites.Plans {
+			if err := s.setDocURL(ctx, &page.Prerequisites.Plans[i]); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if page.Relations, err = s.taskRelations(ctx, detail, blocked); err != nil {
 		return nil, err
 	}
@@ -144,10 +152,27 @@ func (s *server) taskPageDoc(ctx context.Context, id int64) (*model.DocRef, erro
 		return nil, err
 	}
 	doc := s.withProjectKey(ctx, *d)
-	return &model.DocRef{
+	ref := &model.DocRef{
 		ID: doc.ID, Slug: doc.Slug, Ref: doc.Ref, Title: string(doc.Title), Status: doc.Status,
 		URL: model.DocCanonicalURL(doc),
-	}, nil
+	}
+	if doc.Tombstone != nil {
+		// A deleted document answers at its row's address alone.
+		ref.URL = model.DocPageURL(doc.ID)
+	}
+	return ref, nil
+}
+
+// setDocURL gives a document its own page as its link.
+func (s *server) setDocURL(ctx context.Context, ref *model.DocRef) error {
+	d, err := s.taskPageDoc(ctx, ref.ID)
+	if err != nil {
+		return err
+	}
+	if d != nil {
+		ref.URL = d.URL
+	}
+	return nil
 }
 
 // taskPullRequests lists a task's pull requests, open ones first and then by

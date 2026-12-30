@@ -196,31 +196,6 @@ func prCompareURL(prURL, prev, current string) string {
 	return prURL[:i] + "/compare/" + prev + "..." + current
 }
 
-// agentSessionRows maps a task's agent sessions into rendered rows. The times
-// are formatted here, not in internal/ui: ui takes pre-formatted rows and has
-// no clock, and FmtAge is the phrasing every relative age on the cockpit
-// already uses (ui.FmtAge).
-func agentSessionRows(sessions []model.AgentSession, now time.Time) []ui.AgentSessionRow {
-	out := make([]ui.AgentSessionRow, 0, len(sessions))
-	for _, a := range sessions {
-		out = append(out, agentSessionRow(a, now))
-	}
-	return out
-}
-
-// agentSessionRow maps one session. The opaque session id is deliberately not
-// carried: it addresses a row in the API and no page renders it, and a view
-// field nothing reads is how a page grows fields that quietly stop being true.
-func agentSessionRow(a model.AgentSession, now time.Time) ui.AgentSessionRow {
-	return ui.AgentSessionRow{
-		Agent:        a.Agent,
-		AgentVersion: a.AgentVersion,
-		Started:      ui.FmtAge(a.StartedAt, now),
-		LastSeen:     ui.FmtAge(a.LastSeenAt, now),
-		Running:      a.EndedAt == nil,
-	}
-}
-
 // placeholderGlobalView builds the honest placeholder for a global
 // destination (no project sidebar).
 func placeholderGlobalView(destination, heading, message string) ui.PlaceholderView {
@@ -313,7 +288,8 @@ func docView(md *mdrender.Cache, keys mdrender.ProjectKeys, d *model.DocDetail, 
 	return ui.DocView{
 		Page: ui.PageProps{Title: "worklode: " + cmp.Or(d.Ref, d.Slug), ActiveGlobal: "knowledge"},
 		Doc:  d.Doc,
-		// Rendered here rather than in ui for the reason taskView gives.
+		// Rendered here, not in ui: internal/ui is a stdlib + internal/model
+		// leaf and cannot import mdrender (WL-RULE-1349).
 		// DocBody rather than Body: a document's {#sec-N} headings are
 		// addressable anchors, and the Sections table links at them.
 		BodyHTML:        md.DocBody(keys, body),
@@ -543,69 +519,4 @@ func formOptionLabel(value string) string {
 // cockpitProject maps the project identity shown in the project sidebar.
 func cockpitProject(p model.CockpitProject) ui.CockpitProject {
 	return ui.CockpitProject{ID: p.ID, Name: p.Name, Key: p.Key}
-}
-
-// taskView maps one task, its edges and its timeline into the task page's
-// view. The edge loops classify by type rather than by direction, so an
-// outgoing childOf names the parent while an incoming one names a child. A pair
-// joined by two dependency kinds is listed once, with both.
-//
-// md may be nil, which renders every body afresh; see the mdcache field.
-func taskView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Task, project ui.CockpitProject, blocked bool, entries []model.TimelineEntry, out, in []store.Edge) ui.TaskView {
-	view := ui.TaskView{
-		Page:    ui.PageProps{Title: "worklode: " + t.ID},
-		Project: project,
-		Task:    *t,
-		// Sanitising happens here rather than in ui: internal/ui is a
-		// stdlib + internal/model leaf and cannot import mdrender's
-		// goldmark/bluemonday dependencies (WL-RULE-1349, CLAUDE.md).
-		BodyHTML: md.Body(keys, string(t.Body)),
-		Blocked:  blocked,
-		Timeline: timelineRows(entries),
-	}
-	for _, e := range out {
-		view.BlockedBy = addDependency(view.BlockedBy, e.ToTask, e.Type)
-		switch e.Type {
-		case "deployDependsOn":
-			view.DeploysAfter = append(view.DeploysAfter, e.ToTask)
-		case "childOf":
-			view.Parent = e.ToTask
-		case "followUpTo":
-			view.FollowUpTo = e.ToTask
-		case "duplicateOf":
-			view.DuplicateOf = e.ToTask
-		}
-	}
-	for _, e := range in {
-		view.Blocks = addDependency(view.Blocks, e.FromTask, e.Type)
-		switch e.Type {
-		case "deployDependsOn":
-			view.DeploysBefore = append(view.DeploysBefore, e.FromTask)
-		case "childOf":
-			view.Children = append(view.Children, e.FromTask)
-		case "followUpTo":
-			view.FollowUps = append(view.FollowUps, e.FromTask)
-		case "duplicateOf":
-			view.Duplicates = append(view.Duplicates, e.FromTask)
-		}
-	}
-	return view
-}
-
-// addDependency adds the blocking dependency edge of type typ joining the task
-// to id, merging the kinds of a pair joined twice. Any other edge type adds
-// nothing, deployDependsOn included: it blocks nothing (WL-REQ-1901).
-func addDependency(deps []ui.TaskDependency, id, typ string) []ui.TaskDependency {
-	kind := model.DependencyStage(typ)
-	if kind == "" || typ == "deployDependsOn" {
-		return deps
-	}
-	i := slices.IndexFunc(deps, func(d ui.TaskDependency) bool { return d.ID == id })
-	if i < 0 {
-		return append(deps, ui.TaskDependency{ID: id, Kinds: []string{kind}})
-	}
-	if !slices.Contains(deps[i].Kinds, kind) {
-		deps[i].Kinds = append(deps[i].Kinds, kind)
-	}
-	return deps
 }

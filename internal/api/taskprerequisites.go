@@ -109,7 +109,7 @@ func taskPrerequisites(tree model.BlockerTree) *model.TaskPrerequisites {
 	for _, p := range tree.BlockingPlans {
 		if !seenPlan[p.ID] {
 			seenPlan[p.ID] = true
-			p.Ref, p.URL = cmp.Or(p.Ref, p.Slug), model.DocPageURL(p.ID)
+			p.Ref = cmp.Or(p.Ref, p.Slug)
 			v.Plans = append(v.Plans, p)
 		}
 	}

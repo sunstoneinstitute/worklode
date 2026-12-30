@@ -89,18 +89,12 @@ func TestDocAndTaskPageActsJourney(t *testing.T) {
 	first := drafts[0]
 	taskBody := `{"task":"` + first + `"}`
 
-	// The task page's Publish, then a stale second click.
-	if body := pageAs(t, h, "/tasks/"+first, erin); !strings.Contains(body, `data-route="/projects/proj/tasks/publish"`) {
-		t.Fatalf("draft task page lacks Publish:\n%s", body)
-	}
+	// One task's Publish, then a stale second click.
 	if rr := jsonPost(t, h, "/projects/proj/tasks/publish", erin, taskBody); rr.Code != http.StatusOK {
 		t.Fatalf("publish = %d, body %s", rr.Code, rr.Body.String())
 	}
 	if rr := jsonPost(t, h, "/projects/proj/tasks/publish", erin, taskBody); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "not draft") {
 		t.Fatalf("second publish = %d, body %s; want 409 not draft", rr.Code, rr.Body.String())
-	}
-	if body := pageAs(t, h, "/tasks/"+first, erin); strings.Contains(body, `/tasks/publish"`) {
-		t.Fatalf("ready task page still offers Publish")
 	}
 
 	// The plan's bulk Publish takes the remaining draft, then has none left.

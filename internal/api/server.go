@@ -635,7 +635,7 @@ type server struct {
 	eventStreamEventsWithheld *prometheus.CounterVec
 
 	// activityStreamsActive and activityStreamFramesSent are the same pair
-	// for the task page's Activity follow (GET /tasks/{id}/activity/events,
+	// for the task page's Activity follow (GET /api/v1/tasks/{id}/activity/events,
 	// WL-REQ-1237).
 	activityStreamsActive    prometheus.Gauge
 	activityStreamFramesSent prometheus.Counter
@@ -859,7 +859,6 @@ func (s *server) registerCockpit(r *router) {
 	// canonical URL below and serve a page only for an entity that has none,
 	// so they are not navWrapped.
 	r.web("GET /tasks/{id}", s.taskPage)
-	r.web("GET /tasks/{id}/activity/events", s.taskActivityEvents)
 	r.web("GET /docs/{id}", s.docPage)
 	// /docs/versions/{id}/{n}, not /docs/{id}/versions/{n}: see routeGuards'
 	// comment on this route in router.go.

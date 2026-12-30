@@ -38,7 +38,7 @@ test("a link to a page of the app opens there, and any other is left to the brow
     type: "paragraph",
     content: [
       { type: "link", href: "/rules/WL-REQ-12", content: text("WL-REQ-12") },
-      { type: "link", href: "/tasks/WL-1", content: text("WL-1") },
+      { type: "link", href: "/WL-MILE-1", content: text("WL-MILE-1") },
     ],
   }])
   queryClient.setQueryData(queryKeys.projects.list, [{ id: "p1", key: "WL" }])
@@ -50,7 +50,7 @@ test("a link to a page of the app opens there, and any other is left to the brow
   fireEvent.click(rule)
   await waitFor(() => expect(router.state.location.pathname).toBe("/projects/p1/rule/12"))
   // fireEvent returns false when the click was prevented
-  expect(fireEvent.click(screen.getByRole("link", { name: "WL-1" }))).toBe(true)
+  expect(fireEvent.click(screen.getByRole("link", { name: "WL-MILE-1" }))).toBe(true)
 })
 
 test("a mermaid block is drawn, with the styles the page's policy would refuse", async () => {

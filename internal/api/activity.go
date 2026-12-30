@@ -1,9 +1,7 @@
 package api
 
 import (
-	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +13,6 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/otlp"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
 // maxOTLPBody caps an OTLP log batch at 4 MiB (WL-REQ-1234).
@@ -182,7 +179,9 @@ func (s *server) taskActivity(w http.ResponseWriter, r *http.Request) {
 // works. Each message's id is the row's id and its data the row, the shape
 // the list answers with. A client that reads the list and then follows from
 // its newest id misses nothing, and a reconnecting browser sends the last id
-// it had.
+// it had. It polls, sends a heartbeat comment while idle, and ends when
+// either the client or the server's background context goes away. An unknown
+// task is a 404, not an endless empty stream.
 func (s *server) streamTaskActivity(w http.ResponseWriter, r *http.Request) {
 	var p model.TaskActivityStreamParams
 	if err := readQuery(r, &p); err != nil {
@@ -194,33 +193,6 @@ func (s *server) streamTaskActivity(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	s.followActivity(w, r, t.ID, func(_ context.Context, w io.Writer, a model.TaskActivity) error {
-		data, err := json.Marshal(activityRow(a))
-		if err != nil {
-			return fmt.Errorf("%w %d: %w", errEncodeEvent, a.ID, err)
-		}
-		_, err = fmt.Fprintf(w, "id: %d\nevent: activity\ndata: %s\n\n", a.ID, data)
-		return err
-	})
-}
-
-// taskActivityEvents handles GET /tasks/{id}/activity/events, the same follow
-// for the cockpit's task page. The data of a frame is the server-rendered
-// row, so the page inserts markup it never built (WL-REQ-1732).
-func (s *server) taskActivityEvents(w http.ResponseWriter, r *http.Request) {
-	if _, err := s.st.GetTask(r.Context(), r.PathValue("id")); err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	s.followActivity(w, r, r.PathValue("id"), writeActivityFrame)
-}
-
-// followActivity is the loop of a task's live activity: cursor from ?after or
-// Last-Event-ID, a poll, heartbeat comments while idle, and an end when
-// either the client or the server's background context goes away. frame
-// writes one row. The caller has already answered 404 for an unknown task,
-// which would otherwise be an endless empty stream.
-func (s *server) followActivity(w http.ResponseWriter, r *http.Request, id string, frame func(context.Context, io.Writer, model.TaskActivity) error) {
 	// -1 from beginEventStream means the client gave no cursor, which here
 	// starts the follow at the newest row.
 	ctx, rc, cursor, stop, ok := s.beginEventStream(w, r, "activity event stream", "activity id")
@@ -233,7 +205,7 @@ func (s *server) followActivity(w http.ResponseWriter, r *http.Request, id strin
 	defer stop()
 
 	if cursor < 0 {
-		newest, err := s.st.TaskActivityBefore(ctx, id, 0, 1)
+		newest, err := s.st.TaskActivityBefore(ctx, t.ID, 0, 1)
 		if err != nil {
 			s.streamEnd(ctx, "find activity stream head", err)
 			return
@@ -249,7 +221,7 @@ func (s *server) followActivity(w http.ResponseWriter, r *http.Request, id strin
 	lastWrite := time.Now()
 
 	for {
-		rows, err := s.st.TaskActivityAfter(ctx, id, cursor, activityPageSize)
+		rows, err := s.st.TaskActivityAfter(ctx, t.ID, cursor, activityPageSize)
 		if err != nil {
 			s.streamEnd(ctx, "list task activity", err)
 			return
@@ -257,9 +229,9 @@ func (s *server) followActivity(w http.ResponseWriter, r *http.Request, id strin
 		switch {
 		case len(rows) > 0:
 			for _, a := range rows {
-				if err := frame(ctx, w, a); err != nil {
+				if err := writeActivityFrame(w, a); err != nil {
 					if errors.Is(err, errEncodeEvent) {
-						s.log.Error("activity event stream: rendering a row failed", "activity", a.ID, "err", err)
+						s.log.Error("activity event stream: encoding a row failed", "activity", a.ID, "err", err)
 					}
 					return
 				}
@@ -294,33 +266,14 @@ func (s *server) followActivity(w http.ResponseWriter, r *http.Request, id strin
 	}
 }
 
-// activityFrameLines normalises the three characters SSE reads as a line
-// terminator down to one, so the split below sees every break the browser's
-// parser would. An attribute the exporter chose (an error message, say) can
-// carry any of them, and an unsplit \r would end a data: line mid-value and
-// let the rest be read as a field of its own.
-var activityFrameLines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
-
-// writeActivityFrame writes one SSE message whose data is the rendered row.
-// SSE defines no multi-line data field, so each line of the markup becomes
-// its own data: line — every line, blank ones included, since an unprefixed
-// blank line would end the frame early — and the browser rejoins them with
-// newlines before the page inserts the row as HTML.
-func writeActivityFrame(ctx context.Context, w io.Writer, a model.TaskActivity) error {
-	var buf bytes.Buffer
-	if err := ui.ActivityRowFragment(activityRow(a)).Render(ctx, &buf); err != nil {
+// writeActivityFrame writes one row as an SSE message. JSON escapes every line
+// break, so the row is always one data: line.
+func writeActivityFrame(w io.Writer, a model.TaskActivity) error {
+	data, err := json.Marshal(activityRow(a))
+	if err != nil {
 		return fmt.Errorf("%w %d: %w", errEncodeEvent, a.ID, err)
 	}
-	if _, err := fmt.Fprintf(w, "id: %d\nevent: activity\n", a.ID); err != nil {
-		return err
-	}
-	body := strings.TrimRight(activityFrameLines.Replace(buf.String()), "\n")
-	for line := range strings.SplitSeq(body, "\n") {
-		if _, err := fmt.Fprintf(w, "data: %s\n", line); err != nil {
-			return err
-		}
-	}
-	_, err := io.WriteString(w, "\n")
+	_, err = fmt.Fprintf(w, "id: %d\nevent: activity\ndata: %s\n\n", a.ID, data)
 	return err
 }
 

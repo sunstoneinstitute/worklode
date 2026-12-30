@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
 
 // TestSPARoutesMatchRouter checks spaRoutes against the checked-in
@@ -31,6 +33,17 @@ func TestMuxPattern(t *testing.T) {
 	} {
 		if got := muxPattern(route); got != want {
 			t.Errorf("muxPattern(%q) = %q, want %q", route, got, want)
+		}
+	}
+}
+
+// TestSPARoutesNameEveryTaskKind: a task's page is under its kind, so a kind
+// the web app has no route for would open on the app's not-found page.
+func TestSPARoutesNameEveryTaskKind(t *testing.T) {
+	for _, kind := range append([]string{"task"}, ns.TaskKinds...) {
+		route := "/projects/$projectId/" + kind + "/$n"
+		if !slices.Contains(spaRoutes, route) || !spaViaCanonical[route] {
+			t.Errorf("%s is missing from spaRoutes or spaViaCanonical; add the kind to TASK_PATHS in web/app too", route)
 		}
 	}
 }

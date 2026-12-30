@@ -359,3 +359,68 @@ func TestPublishFromTheApp(t *testing.T) {
 		t.Errorf("state = %q, want ready", state)
 	}
 }
+
+// TestTaskPageLinksDocumentsAtTheirPage: a document a task wrote and a plan
+// that holds it link at the document's own address. /docs/<row id> is no
+// document's address.
+func TestTaskPageLinksDocumentsAtTheirPage(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "Write it", "priority": "medium", "kind": "design"})
+	spec := createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "spec", Slug: "written", Body: "# Written\n\n## 1. Scope {#sec-1}\n\nBody.\n", GeneratedByTask: "WL-1",
+	})
+	first := createDocViaAPI(t, h, token, model.CreateDocInput{Project: "proj", Kind: "plan", Slug: "first", Body: progressPlanBody})
+	createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "plan", Slug: "second",
+		Body: model.Markdown(strings.Replace(progressPlanBody, "status: draft\n", "status: draft\nblockedBy: "+first.Ref+"\n", 1)),
+	})
+	if rr := doReq(t, h, "PATCH", "/api/v1/tasks/WL-1", token, map[string]any{"plan": "second"}); rr.Code != http.StatusOK {
+		t.Fatalf("patch = %d, body %s", rr.Code, rr.Body.String())
+	}
+
+	page := taskPageOf(t, h, token, "WL-1")
+	if g := page.Generated; len(g) != 1 || g[0].URL != model.DocCanonicalURL(spec) {
+		t.Errorf("generated = %+v, want %s", g, model.DocCanonicalURL(spec))
+	}
+	if p := page.Prerequisites; p == nil || len(p.Plans) != 1 || p.Plans[0].URL != model.DocCanonicalURL(first) {
+		t.Errorf("prerequisites = %+v, want the plan at %s", p, model.DocCanonicalURL(first))
+	}
+}
+
+// TestTaskAddresses: every address that names a task ends at its one page,
+// whatever the project's id holds, and keeps the query on the way.
+func TestTaskAddresses(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	if err := st.CreateProject(t.Context(), "my proj", "My project", "WL"); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"bug", "feature"} {
+		createTaskViaAPI(t, h, token, map[string]any{"project": "my proj", "title": "A " + kind, "priority": "medium", "kind": kind})
+	}
+	if rr := doReq(t, h, "POST", "/api/v1/refs/rename", token, model.RefRenameInput{From: "WL-1", To: "WL-40", Kind: "task"}); rr.Code != http.StatusOK {
+		t.Fatalf("rename = %d, body %s", rr.Code, rr.Body.String())
+	}
+	const base = "/projects/my%20proj"
+	for path, want := range map[string]string{
+		base + "/bug/40": "", base + "/feature/2": "",
+		"/tasks/WL-40": base + "/bug/40", "/tasks/WL-1": base + "/bug/40", "/tasks/WL-1?x=a%26b": base + "/bug/40?x=a%26b",
+		base + "/bug/1": base + "/bug/40", base + "/task/2": base + "/feature/2", base + "/bug/002?x=1": base + "/feature/2?x=1",
+	} {
+		rr := doReq(t, h, http.MethodGet, path, "", nil)
+		if want == "" {
+			if rr.Code != http.StatusOK {
+				t.Errorf("%s = %d %q, want 200", path, rr.Code, rr.Header().Get("Location"))
+			}
+		} else if rr.Code != http.StatusFound || rr.Header().Get("Location") != want {
+			t.Errorf("%s = %d %q, want 302 %q", path, rr.Code, rr.Header().Get("Location"), want)
+		}
+	}
+	for _, path := range []string{base + "/bug/99", base + "/bug/0", base + "/bug/x", "/tasks/WL-99", "/tasks/nothing"} {
+		if rr := doReq(t, h, http.MethodGet, path, "", nil); rr.Code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", path, rr.Code)
+		}
+	}
+}

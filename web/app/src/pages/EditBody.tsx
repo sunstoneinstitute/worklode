@@ -2,13 +2,14 @@ import { useParams } from "@tanstack/react-router"
 import { useProject } from "@/api/queries"
 import { LoadingBlock } from "@/components/ui/load-state"
 import { EditBodyPage } from "@/editor/EditBodyPage"
+import { TASK_PATHS } from "@/lib/task-kinds"
 import { EditTask } from "@/pages/EditTask"
 import { NotFound } from "@/pages/NotFound"
 
 // What the cockpit's /projects/{proj}/{kind}/{n} resolves (internal/api/canonicalurl.go):
-// a document kind, else a task kind (ns.TaskKinds) or the kind-free "task"
+// a document kind, else a task's
 const DOC_KINDS = ["spec", "plan"]
-const TASK_KINDS = ["bug", "chore", "decision", "design", "feature", "rally", "review", "spike", "task"]
+const TASK_KINDS: readonly string[] = TASK_PATHS
 
 /** Edits a document's body, or a task, at /projects/$projectId/$kind/$n/edit (WL-RULE-1306) */
 export function EditBody() {

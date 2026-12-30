@@ -16,7 +16,7 @@ import "strconv"
 // would be a worse editor pretending to be the source of truth.
 //
 // The body arrives as v.BodyHTML, already rendered and sanitised by
-// internal/mdrender, the way the task page's body does. A spec is long-form
+// internal/mdrender. A spec is long-form
 // prose with headings, tables and code fences, none of which survive the <pre>
 // this used to be; the document flavour also keeps the {#sec-N} heading
 // anchors, which is what lets the Contents table link into it.

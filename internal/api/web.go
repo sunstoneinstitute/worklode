@@ -21,7 +21,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -105,10 +104,10 @@ func (s *server) blobOrigin() string {
 //
 //   - script-src 'self': layout.templ's /assets/theme.js, /assets/nav.js,
 //     /assets/ching.js and /assets/htmx.min.js, cliauth.templ's
-//     /assets/copy.js, task.templ /
+//     /assets/copy.js,
 //     docs.templ's /assets/mermaid.min.js, /assets/mermaid-init.js and
 //     /assets/rule-notice.js,
-//     task.templ's /assets/activity.js, act.templ's
+//     act.templ's
 //     /assets/act.js, and graph.templ's
 //     /assets/d3.min.js and /assets/graph.js. No page has an inline script.
 //   - style-src 'self': /assets/app.css, and nothing else. No page carries a
@@ -546,145 +545,6 @@ func (s *server) projectKeys(ctx context.Context, home string) mdrender.ProjectK
 		}
 	}
 	return mdrender.NewProjectKeys(keys).For(homeKey)
-}
-
-// taskPage handles GET /tasks/{id}: a redirect to the task's canonical URL
-// (S20), or the page itself for an id that has none (see taskCanonicalURL).
-func (s *server) taskPage(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	t, err := s.st.GetTask(r.Context(), id)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	if p, err := s.st.GetProject(r.Context(), t.Project); err == nil {
-		if u := taskCanonicalURL(t, p.Key); u != "" {
-			http.Redirect(w, r, withQuery(u, r), http.StatusFound)
-			return
-		}
-	}
-	s.renderTaskPage(w, r, id)
-}
-
-// renderTaskPage renders the task page: title, state, priority/kind, project,
-// body (rendered as sanitised markdown — see taskView), prerequisites,
-// attachments, lease holder (if any), edges, and the full timeline — built from the same
-// assembleTimeline used by GET /api/v1/tasks/{id}/timeline. It renders
-// through the project shell (WL-REQ-332), so an unknown owning project
-// 404s the same way projectHeader's other callers do — though that should
-// never happen for a task whose project id came from the store itself.
-func (s *server) renderTaskPage(w http.ResponseWriter, r *http.Request, id string) {
-	ctx := r.Context()
-
-	t, entries, err := s.assembleTimeline(ctx, id)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	project, err := s.projectHeader(ctx, t.Project)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	blocked, err := s.st.IsTaskBlocked(ctx, id)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	out, in, err := s.st.ListEdges(ctx, id)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-
-	// The header's PR chips (WL-933): only the task's open PRs, each rolled
-	// up to one CI state from the runs recorded on its head SHA — merged and
-	// closed PRs stay in the timeline (assembleTimeline/prEntries) rather
-	// than the header.
-	prs, err := s.taskPullRequests(ctx, id)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	prs = slices.DeleteFunc(prs, func(pr model.TaskPullRequest) bool { return pr.State != "open" })
-
-	view := taskView(s.mdcache, s.projectKeys(ctx, t.Project), t, project, blocked, entries, out, in)
-	view.PRs = prs
-	if view.GovernedBy, err = s.st.GovernedBy(ctx, id); err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	if t.InformedBy != 0 {
-		ev, err := s.st.GetEvent(ctx, t.InformedBy)
-		if err != nil {
-			s.webStoreErr(w, err)
-			return
-		}
-		view.InformedByType = ev.Type
-	}
-	if view.Generated, err = s.st.GeneratedDocs(ctx, id); err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	view.Viewer = actorIDFrom(r)
-	if lease, err := s.st.ActiveLease(ctx, id); err == nil {
-		l := toLeaseJSON(lease)
-		view.Holder = &l
-		// Sessions hang off the lease, not the task, so an unheld task has
-		// nowhere for one to be recorded — the same shape GET
-		// /api/v1/tasks/{id} returns (see taskDetail).
-		sessions, err := s.st.AgentSessionsForLease(ctx, lease.ID)
-		if err != nil {
-			s.webStoreErr(w, err)
-			return
-		}
-		// The lease holder is the session's actor by construction, and giving
-		// each row its own attribution is what lets the card be read on its
-		// own rather than only next to the "Held by" line above.
-		view.AgentSessions = agentSessionRows(sessions, s.now())
-		for i := range view.AgentSessions {
-			view.AgentSessions[i].ActorID = lease.ActorID
-		}
-	} else if !errors.Is(err, store.ErrNotFound) {
-		s.webStoreErr(w, err)
-		return
-	}
-
-	// The Activity card's first page (WL-REQ-1237). A fixed limit, the same
-	// one the stream polls with, so nothing a request supplies reaches the
-	// store as a limit.
-	activity, err := s.st.TaskActivityBefore(ctx, id, 0, activityPageSize)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	view.Activity = activityRows(activity)
-
-	// The prerequisite graph reads the same tree GET
-	// /api/v1/tasks/{id}/blockers serves (WL-877).
-	tree, err := s.st.BlockerTree(ctx, id)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	view.Prerequisites = taskPrerequisites(tree)
-	if view.DeployWarnings, err = s.st.DeployWarnings(ctx, id); err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-
-	// Leaves can never have children, so skip the query — the component
-	// only reads Progress inside the len(Children) > 0 branch anyway.
-	if len(view.Children) > 0 {
-		progress, err := s.st.ChildProgress(ctx, id)
-		if err != nil {
-			s.webStoreErr(w, err)
-			return
-		}
-		view.Progress = progress
-	}
-
-	s.renderWeb(w, r, http.StatusOK, "task page", ui.Task(view))
 }
 
 // docPage handles GET /docs/{ref}. A numbered document's shorthand redirects
