@@ -32,7 +32,7 @@ func newReviewCmd() *cobra.Command {
 		Short: "Reviews of documents and of task changes: anchored threads, verdicts, author rounds",
 	}
 	cmd.AddCommand(newReviewAddCmd(), newReviewListCmd(), newReviewShowCmd(), newReviewCommentCmd(),
-		newReviewResolveCmd(), newReviewGuideCmd(), newReviewApproveCmd(), newReviewSetCmd(), newReviewSubmitCmd(), newReviewWaitCmd(), newReviewImportCmd(), newReviewExecCmd())
+		newReviewResolveCmd(), newReviewGuideCmd(), newReviewApproveCmd(), newReviewSetCmd(), newReviewSubmitCmd(), newReviewWaitCmd(), newReviewImportCmd(), newReviewExecCmd(), newReviewCheckCmd(), newReviewServeCmd())
 	return cmd
 }
 
