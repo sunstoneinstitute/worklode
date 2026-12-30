@@ -356,6 +356,9 @@ func readActBody(w http.ResponseWriter, r *http.Request, dst any) string {
 		if err := dec.Decode(dst); err != nil {
 			return "the body could not be read: " + err.Error()
 		}
+		if err := storableText(dst, "json"); err != nil {
+			return err.Error()
+		}
 	}
 	return ""
 }

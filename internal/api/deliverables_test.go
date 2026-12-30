@@ -268,9 +268,8 @@ func deliverableApprovals(t *testing.T, st *store.Store) []deliverableApproval {
 
 // TestDeliverableCreationMaterializesFlowLanes: WL-REQ-124's "materialized as an
 // awaiting row when the entity is created". A stamped project's new
-// deliverable owes its flow's lanes immediately; a project with no snapshot
-// owes nothing; and two same-named deliverables owe a set each, because the
-// requirement is keyed on the entity id and not on the name that matched it.
+// deliverable owes its flow's lanes immediately, and a project with no
+// snapshot owes nothing.
 func TestDeliverableCreationMaterializesFlowLanes(t *testing.T) {
 	t.Parallel()
 	st, h, admin, token := newTestServerWithAdmin(t)
@@ -314,24 +313,6 @@ func TestDeliverableCreationMaterializesFlowLanes(t *testing.T) {
 	create("plain", "Methodology")
 	if rows := deliverableApprovals(t, st); len(rows) != 2 {
 		t.Fatalf("after two unmatched deliverables, %d rows: %+v", len(rows), rows)
-	}
-
-	// The same name again is a second entity, so it owes its own lanes.
-	second := create("story", "Methodology")
-	rows = deliverableApprovals(t, st)
-	if len(rows) != 4 {
-		t.Fatalf("after the second Methodology, %d rows, want 4: %+v", len(rows), rows)
-	}
-	ids := map[string]int{}
-	for _, r := range rows {
-		ids[r.entityID]++
-	}
-	if ids[first] != 2 || ids[second] != 2 {
-		t.Errorf("lanes per entity = %v, want 2 for %s and 2 for %s", ids, first, second)
-	}
-	metrics = doReq(t, admin, "GET", "/metrics", "", nil).Body.String()
-	if !strings.Contains(metrics, `worklode_approval_requirements_total{origin="flow"} 4`) {
-		t.Errorf("metrics missing four flow-materialized requirements:\n%s", metrics)
 	}
 }
 

@@ -959,6 +959,139 @@ func TestSignOffAddedByHand(t *testing.T) {
 	}
 }
 
+// field performs a request that must be refused for one named field, and
+// returns what is said about it.
+func (e *signoffEnv) field(method, path, token string, body any, name string) string {
+	e.t.Helper()
+	rr := doReq(e.t, e.h, method, path, token, body)
+	var out model.ErrorResponse
+	if rr.Code != http.StatusUnprocessableEntity {
+		e.t.Errorf("%s %s = %d, want 422 naming %s; body %s", method, path, rr.Code, name, rr.Body)
+		return ""
+	}
+	decodeInto(e.t, rr, &out)
+	if out.Fields[name] == "" {
+		e.t.Errorf("%s %s does not name %s: %+v", method, path, name, out)
+	}
+	return out.Fields[name]
+}
+
+// TestOnePieceOfEachName: the stages count the review flow's deliverables by
+// name and nobody can remove one, so a second would block the project for good.
+func TestOnePieceOfEachName(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	for _, name := range []string{methodology, "  METHODOLOGY "} {
+		if msg := e.field("POST", "/api/v1/projects/heat/deliverables", e.crew,
+			model.CreateDeliverableInput{Name: name}, "name"); !strings.Contains(msg, "already has its Methodology, "+e.id[methodology]) {
+			t.Errorf("%q: %q", name, msg)
+		}
+	}
+	// Any other name may come twice, and so may this one elsewhere.
+	createProject(t, e.st, "plain")
+	for _, path := range []string{"/api/v1/projects/heat/deliverables", "/api/v1/projects/plain/deliverables"} {
+		for range 2 {
+			e.want(http.StatusCreated, "POST", path, e.admin, model.CreateDeliverableInput{Name: "Interview notes"}, nil)
+		}
+	}
+	twins := make([]model.Deliverable, 2)
+	for i := range twins {
+		e.want(http.StatusCreated, "POST", "/api/v1/projects/plain/deliverables", e.admin,
+			model.CreateDeliverableInput{Name: "methodology"}, &twins[i])
+	}
+
+	// Neither do they come in from another project, or with the flow.
+	e.refused(http.StatusConflict, "POST", "/api/v1/refs/rename", e.admin,
+		model.RefRenameInput{From: twins[0].ID, Project: "HEAT"}, "already has its Methodology")
+	e.refused(http.StatusConflict, "POST", "/api/v1/projects/plain/approval-flow", e.admin,
+		model.ApplyApprovalFlowInput{Name: "story"}, twins[0].ID, twins[1].ID, "one Methodology")
+	createProject(t, e.st, "attic")
+	e.want(http.StatusOK, "POST", "/api/v1/refs/rename", e.admin, model.RefRenameInput{From: twins[0].ID, Project: "ATTIC"}, nil)
+	e.want(http.StatusOK, "POST", "/api/v1/projects/plain/approval-flow", e.admin, model.ApplyApprovalFlowInput{Name: "story"}, nil)
+
+	// Two at once: the project's lock lets one through.
+	var codes [2]int
+	var wg sync.WaitGroup
+	for i := range codes {
+		post := e.post("/api/v1/projects/plain/deliverables", e.admin, model.CreateDeliverableInput{Name: analysis})
+		wg.Go(func() { codes[i] = post() })
+	}
+	wg.Wait()
+	if slices.Sort(codes[:]); codes != [2]int{http.StatusCreated, http.StatusUnprocessableEntity} {
+		t.Errorf("two at once = %v", codes)
+	}
+}
+
+// TestUnknownReviewerIsNamed: a reviewer nobody knows, and a sign-off the flow
+// does not have, are refused where they were written.
+func TestUnknownReviewerIsNamed(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	seedActor(t, e.st, "bot", "agent", "Bot", false)
+	apply := func(lane, who string) string {
+		t.Helper()
+		return e.field("POST", "/api/v1/projects/heat/approval-flow", e.admin,
+			model.ApplyApprovalFlowInput{Name: "story", Reviewers: map[string]string{"analysis/peer": "ana", lane: who}}, "reviewers")
+	}
+	for _, c := range []struct{ lane, who, says string }{
+		{"methodology/domain-expert", "ghost", `nobody called "ghost"`},
+		{"methodology/domain-expert", "bot", "bot is an agent"},
+		{"methodology/domain-experts", "dora", `no sign-off "methodology/domain-experts"`},
+		{"methodology/domain-experts", "", `no sign-off "methodology/domain-experts"`},
+	} {
+		if msg := apply(c.lane, c.who); !strings.Contains(msg, c.says) {
+			t.Errorf("%s=%s: %q does not say %q", c.lane, c.who, msg, c.says)
+		}
+	}
+	if row := e.row(analysis, "analysis/peer", ""); row.RequiredActor != nil {
+		t.Errorf("a refused flow named a reviewer: %+v", row)
+	}
+
+	in := model.RequireApprovalInput{EntityKind: "deliverable", EntityID: e.id[analysis], Lane: "legal", Actor: "ghost"}
+	if msg := e.field("POST", "/api/v1/approvals", e.crew, in, "actor"); !strings.Contains(msg, `nobody called "ghost"`) {
+		t.Errorf("unknown actor: %q", msg)
+	}
+	in.Actor = "bot"
+	if msg := e.field("POST", "/api/v1/approvals", e.crew, in, "actor"); !strings.Contains(msg, "bot is an agent") {
+		t.Errorf("an agent: %q", msg)
+	}
+	in.Actor = "ana"
+	e.want(http.StatusCreated, "POST", "/api/v1/approvals", e.crew, in, nil)
+}
+
+// TestTextNobodyCanStore: Postgres has no NUL character, so a text holding one
+// is refused by the name of its field.
+func TestTextNobodyCanStore(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	e.enter("research")
+	const bad = "a\x00b"
+	for _, c := range []struct {
+		path  string
+		body  any
+		field string
+	}{
+		{e.versionsPath(dataset), model.SubmitVersionInput{Ref: bad}, "ref"},
+		{e.versionsPath(dataset), model.SubmitVersionInput{Ref: "d1", Note: bad}, "note"},
+		{"/api/v1/projects/heat/stage", model.EnterStageInput{Stage: "report", Notes: bad}, "notes"},
+		{"/api/v1/approvals", model.RequireApprovalInput{EntityKind: "deliverable", EntityID: e.id[dataset], Lane: bad}, "lane"},
+		{"/api/v1/projects/heat/approval-flow", model.ApplyApprovalFlowInput{Name: "story",
+			Reviewers: map[string]string{"analysis/peer": bad}}, "reviewers"},
+	} {
+		who := e.crew
+		if c.field == "reviewers" {
+			who = e.admin
+		}
+		if msg := e.field("POST", c.path, who, c.body, c.field); !strings.Contains(msg, "a character that cannot be stored") {
+			t.Errorf("%s: %q", c.field, msg)
+		}
+	}
+	for _, q := range []string{"%00", "a%00b", "%ff"} {
+		e.field("GET", "/api/v1/deliverables/"+e.id[dataset]+"/publish-gate?version="+q, e.crew, nil, "version")
+	}
+	e.submit(dataset, "d1")
+}
+
 // TestFlowTakesOverForgedLanes: rows filed before the flow was applied answer
 // nothing the flow asks, approved or not, at any revision they guessed.
 func TestFlowTakesOverForgedLanes(t *testing.T) {

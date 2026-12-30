@@ -143,7 +143,7 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		// The same call answers "does it exist" (ErrNotFound -> 404) and
 		// "what revision does the requirement bind to".
-		revision, err := store.AdhocApprovalRevision(tx, req.EntityKind, req.EntityID, req.Lane, req.Revision)
+		revision, err := store.AdhocApprovalRevision(tx, req.EntityKind, req.EntityID, req.Lane, req.Actor, req.Revision)
 		if err != nil {
 			return err
 		}
@@ -192,7 +192,7 @@ func textPtr(s string) *string {
 func (s *server) listApprovals(w http.ResponseWriter, r *http.Request) {
 	var params model.ApprovalListParams
 	if err := readQuery(r, &params); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if params.State == "" {

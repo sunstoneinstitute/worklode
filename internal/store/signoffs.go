@@ -72,6 +72,27 @@ func flowDeliverable(f model.ApprovalFlow, name string) (*model.FlowDeliverable,
 	return nil, i
 }
 
+// flowPieceNamed says which of the pieces a project's flow lays out is called
+// name, whatever its case, and which deliverable of the project already is that
+// piece; empty when there is none. The stages count each piece by its name and
+// nobody can remove one, so a second would block the project for good. The
+// caller holds the project's lock.
+func flowPieceNamed(tx *sql.Tx, projectID, name string) (piece, deliverable string, err error) {
+	snap, err := ProjectApprovalFlow(tx, projectID)
+	if err != nil || snap == nil {
+		return "", "", err
+	}
+	fd, _ := flowDeliverable(snap.Flow, name)
+	if fd == nil {
+		return "", "", nil
+	}
+	have, err := deliverablesNamed(tx, projectID, fd.Name)
+	if err != nil || len(have) == 0 {
+		return "", "", err
+	}
+	return fd.Name, have[0].id, nil
+}
+
 // flowSubject is one deliverable whose project's flow governs it, read under
 // the project's and the deliverable's locks.
 type flowSubject struct {
@@ -958,8 +979,9 @@ func versionAnEmitterMeant(tx *sql.Tx, deliverableID string, at time.Time) (stri
 // AdhocApprovalRevision is the revision an approval filed by hand binds to
 // (WL-REQ-124), and the refusal of one that would stand in for a sign-off the
 // process requires: an editorial lane on a task, a lane the flow demands of a
-// deliverable, or a version nobody can have seen.
-func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, asked string) (string, error) {
+// deliverable, a version nobody can have seen, or a reviewer who does not
+// exist or could never give it.
+func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, reviewer, asked string) (string, error) {
 	if entityKind == "task" && strings.HasPrefix(lane, "editorial/") {
 		return "", fmt.Errorf("%w: editorial sign-offs open when an idea passes Gate 2, never by hand", ErrProcess)
 	}
@@ -976,14 +998,20 @@ func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, asked string)
 			if asked != "" && asked != d.revision() {
 				return "", fmt.Errorf("%w: %s is not the current version of %s", ErrProcess, asked, d.name)
 			}
-			return d.revision(), nil
+			if reviewer != "" {
+				err = checkReviewer(tx, "actor", reviewer, true)
+			}
+			return d.revision(), err
 		}
 	}
 	revision, err := DefaultSubjectRevision(tx, entityKind, entityID)
 	if err != nil {
 		return "", err
 	}
-	return cmp.Or(asked, revision), nil
+	if reviewer != "" {
+		err = checkReviewer(tx, "actor", reviewer, false)
+	}
+	return cmp.Or(asked, revision), err
 }
 
 // ListDeliverableVersions returns a deliverable's versions, newest first,

@@ -223,7 +223,7 @@ var activityShowsChanges = map[string]bool{
 func (s *server) getProjectActivity(w http.ResponseWriter, r *http.Request) {
 	var p model.ProjectActivityParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	limit := projectActivityLimit

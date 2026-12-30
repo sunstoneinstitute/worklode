@@ -126,6 +126,9 @@ func (s *server) applyApprovalFlow(w http.ResponseWriter, r *http.Request) {
 		if err := store.CheckFlowChange(tx, projectID, flow.Name); err != nil {
 			return err
 		}
+		if err := store.CheckFlowFits(tx, projectID, snap); err != nil {
+			return err
+		}
 		if err := store.SetProjectApprovalFlow(tx, projectID, snap); err != nil {
 			return err
 		}

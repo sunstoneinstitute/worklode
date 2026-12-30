@@ -19,7 +19,7 @@ var deliveryStates = append([]string{model.DeliveryDeclared}, model.ArtifactStat
 func (s *server) listDeliveries(w http.ResponseWriter, r *http.Request) {
 	var p model.DeliveryListParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if p.State != "" && !slices.Contains(deliveryStates, p.State) {
