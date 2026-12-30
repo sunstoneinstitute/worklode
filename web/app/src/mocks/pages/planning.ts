@@ -1,6 +1,7 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
 import type { Deliverable, Milestone } from "@/api/planning"
+import { asBlocks } from "../handlers"
 import type { Ok } from "../typed"
 
 const REPORT_STATES = ["published", "updated", "deprecated", "removed", "failed"]
@@ -48,6 +49,12 @@ export function reset() {
 const PROJECTS = ["p1", "p2"]
 
 export const handlers = [
+  http.post("/api/v1/projects/:id/preview", async ({ request }) => {
+    const { body: text } = (await request.clone().json()) as components["schemas"]["PreviewBodyInput"]
+    const body: Ok<"/api/v1/projects/{id}/preview", "post"> = await asBlocks(new Request(`${request.url}?as=blocks`), text ?? "")
+    return HttpResponse.json(body)
+  }),
+
   http.get("/api/v1/projects/:id/deliverables", ({ params }) => {
     if (!PROJECTS.includes(String(params.id))) return HttpResponse.json({ error: "not found" }, { status: 404 })
     const body: Ok<"/api/v1/projects/{id}/deliverables", "get"> = {

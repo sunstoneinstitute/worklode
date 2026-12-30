@@ -19,7 +19,7 @@ import (
 // token is accepted and who it belongs to.
 func (s *server) whoami(w http.ResponseWriter, r *http.Request) {
 	sub := subjectFrom(r)
-	writeJSON(w, http.StatusOK, model.WhoAmI{ID: sub.ActorID, Kind: sub.Kind, Admin: sub.HasRole(RoleAdmin)})
+	writeJSON(w, http.StatusOK, model.WhoAmI{ID: sub.ActorID, Kind: sub.Kind, Name: sub.DisplayName, Admin: sub.HasRole(RoleAdmin)})
 }
 
 // parseSince resolves a --since value against now: an RFC 3339 timestamp is

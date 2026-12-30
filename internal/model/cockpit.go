@@ -79,11 +79,26 @@ type CockpitDecision struct {
 
 // SecondaryConcern is one non-primary concern surfaced on the cockpit — an
 // open blocker task or an unfinished plan ordered before the task's plan.
+// Evidence.Summary says in a sentence or two what state it is in and how long
+// it has held how many tasks; Holds names those tasks.
 type SecondaryConcern struct {
 	Kind     string          `json:"kind"`
 	Title    string          `json:"title"`
 	URL      string          `json:"url"`
 	Evidence EvidenceSummary `json:"evidence"`
+	Holds    []HeldTask      `json:"holds"`
+}
+
+// HeldTask is a task a SecondaryConcern keeps from starting, most urgent
+// first. WaitsFor names the tasks it waits for that wait for the concern in
+// turn; it is empty when the task waits for the concern itself and nothing
+// else on the way.
+type HeldTask struct {
+	ID       string   `json:"id"`
+	Title    string   `json:"title"`
+	URL      string   `json:"url"`
+	Priority string   `json:"priority"`
+	WaitsFor []string `json:"waits_for,omitempty"`
 }
 
 // Repository is one project-mapped repo and the evidence behind its declared

@@ -130,6 +130,9 @@ func TestGetApprovalDetail(t *testing.T) {
 	if d.Title != string(doc.Title) || d.URL != "/projects/horndb/spec/403" || d.Project != "horndb" {
 		t.Errorf("entity = %q %q in %q", d.Title, d.URL, d.Project)
 	}
+	if d.EntityRef != "HDB-SPEC-403" {
+		t.Errorf("entity_ref = %q, want the document's own number", d.EntityRef)
+	}
 	if d.ResolvingActorName == "" || d.ExceptionAuthorizedByName != d.ResolvingActorName {
 		t.Errorf("names = %q, %q, want the author twice", d.ResolvingActorName, d.ExceptionAuthorizedByName)
 	}
@@ -140,7 +143,7 @@ func TestGetApprovalDetail(t *testing.T) {
 		d.History[1].ResolvingActorName != d.ResolvingActorName {
 		t.Errorf("history = %+v, want %d then %d", d.History, second, first)
 	}
-	if len(d.Governed) != 1 || d.Governed[0] != (model.GovernedReference{Kind: "pr", ID: "acme/up#1", Revision: "up-a"}) {
+	if len(d.Governed) != 1 || d.Governed[0] != (model.GovernedReference{Kind: "pr", ID: "acme/up#1", Ref: "acme/up#1", Revision: "up-a"}) {
 		t.Errorf("governed = %+v", d.Governed)
 	}
 	if d.DecisionSource != "" {
@@ -242,7 +245,7 @@ func TestGetApprovalDetailImpact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	upstream := model.GovernedReference{Kind: "pr", ID: "acme/up#30", Revision: "up-b",
+	upstream := model.GovernedReference{Kind: "pr", ID: "acme/up#30", Ref: "acme/up#30", Revision: "up-b",
 		Title: "Rename the column", URL: "https://github.com/acme/up/pull/30"}
 	if d.ReviewedRevision != "dep-a" || d.Upstream == nil || *d.Upstream != upstream {
 		t.Errorf("reviewed %q, upstream %+v; want dep-a and %+v", d.ReviewedRevision, d.Upstream, upstream)

@@ -6,7 +6,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -22,7 +24,7 @@ func (s *server) morningBrief(ctx context.Context, sub Subject, in homeInputs, f
 	if err != nil {
 		return nil, err
 	}
-	events, through, truncated, err := s.briefEventsSince(ctx, sub, boundary)
+	events, attrs, through, truncated, err := s.briefEventsSince(ctx, sub, boundary)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +68,7 @@ func (s *server) morningBrief(ctx context.Context, sub Subject, in homeInputs, f
 		tasks[f.Task.ID] = f.Task
 	}
 
-	brief := assembleMorningBrief(morningBriefInputs{
+	inputs := morningBriefInputs{
 		Events:        events,
 		Truncated:     truncated,
 		Through:       through,
@@ -78,7 +80,11 @@ func (s *server) morningBrief(ctx context.Context, sub Subject, in homeInputs, f
 		Assigned:      assigned,
 		KeyToProject:  keyToProject,
 		RepoToProject: repoToProject,
-	})
+	}
+	if inputs.Entries, err = s.briefEntries(ctx, inputs, attrs); err != nil {
+		return nil, err
+	}
+	brief := assembleMorningBrief(inputs)
 
 	outcome := morningBriefRenderRendered
 	switch {
@@ -91,6 +97,42 @@ func (s *server) morningBrief(ctx context.Context, sub Subject, in homeInputs, f
 	return brief, nil
 }
 
+// briefEntries words the events the brief lists, by event id: who did what, and
+// to which task, person or deliverable. attrs matches in.Events.
+func (s *server) briefEntries(ctx context.Context, in morningBriefInputs, attrs []model.EventAttribution) (map[int64]model.ProjectActivityEntry, error) {
+	var events []store.Event
+	var listed []model.EventAttribution
+	var projects []string
+	for i, ev := range in.Events {
+		pid := in.projectOf(ev)
+		if morningBriefTierOf(ev.Type) == briefTierRoutine || !slices.Contains(in.Order, pid) {
+			continue
+		}
+		a := attrs[i]
+		if a.Kind == "" {
+			// An admin also reads events the store attributes to nothing, such as a
+			// deleted task's: it is still named by its id.
+			var payload struct{ Task string }
+			if _ = json.Unmarshal(ev.Payload, &payload); payload.Task != "" {
+				a = model.EventAttribution{Kind: model.EventEntityTask, ID: payload.Task, Project: pid}
+			}
+		}
+		events, listed, projects = append(events, ev), append(listed, a), append(projects, pid)
+	}
+	if len(events) == 0 {
+		return nil, nil
+	}
+	worded, err := s.activityEntries(ctx, projects, events, listed)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]model.ProjectActivityEntry, len(worded))
+	for _, e := range worded {
+		out[e.ID] = e
+	}
+	return out, nil
+}
+
 // morningBriefEventCap bounds one brief render.
 // ponytail: flat cap, oldest-first; an actor away long enough to accrue
 // more sees a truncation line and reviews forward in steps. Upgrade path:
@@ -101,21 +143,22 @@ const morningBriefEventCap = 2000
 // (WL-RULE-1918), in ascending id order, examining at most
 // morningBriefEventCap of them. through is the id of the last event examined,
 // after when none was, so reviewing the brief moves the boundary past the
-// events it withheld. truncated reports more events behind through.
-func (s *server) briefEventsSince(ctx context.Context, sub Subject, after int64) (events []store.Event, through int64, truncated bool, err error) {
-	events, _, through, err = s.visibleEventPage(ctx, sub, store.EventFilter{After: after}, morningBriefEventCap, morningBriefEventCap)
+// events it withheld. truncated reports more events behind through. attrs says
+// what each event is about.
+func (s *server) briefEventsSince(ctx context.Context, sub Subject, after int64) (events []store.Event, attrs []model.EventAttribution, through int64, truncated bool, err error) {
+	events, attrs, through, err = s.visibleEventPage(ctx, sub, store.EventFilter{After: after}, morningBriefEventCap, morningBriefEventCap)
 	if err != nil {
-		return nil, 0, false, err
+		return nil, nil, 0, false, err
 	}
 	if through == 0 {
-		return events, after, false, nil
+		return events, attrs, after, false, nil
 	}
 	// One row is enough to say whether anything sits behind through.
 	more, err := s.st.ListEvents(ctx, store.EventFilter{After: through, Limit: 1})
 	if err != nil {
-		return nil, 0, false, err
+		return nil, nil, 0, false, err
 	}
-	return events, through, len(more) > 0, nil
+	return events, attrs, through, len(more) > 0, nil
 }
 
 // morningBriefTier is WL-REQ-346's ordering, from the spec's own numbered list.
@@ -130,26 +173,27 @@ const (
 	briefTierRoutine morningBriefTier = 4 // routine successful work, collapsed
 )
 
-// briefEvents names the event types the brief lists one by one, each with its
-// tier and the words a person reads. Every other type is routine — the
-// default that keeps a new producer from paging a human by accident.
+// briefEvents names the event types the brief lists, each with its tier and
+// the words that count several of one kind in a project. What one event says is
+// activityLines' answer. Every other type is routine: the default that keeps a
+// new producer from paging a human by accident.
 var briefEvents = map[string]struct {
-	tier  morningBriefTier
-	label string
+	tier morningBriefTier
+	many string
 }{
-	"task.stopped":   {briefTierStopped, "Task stopped"},
-	"task.abandoned": {briefTierStopped, "Task abandoned"},
-	"lease.expired":  {briefTierStopped, "Lease expired"},
+	"task.stopped":   {briefTierStopped, "%d tasks stopped"},
+	"task.abandoned": {briefTierStopped, "%d tasks abandoned"},
+	"lease.expired":  {briefTierStopped, "%d claims ran out"},
 
-	"wl:DocumentSubmitted": {briefTierOutcome, "Document submitted for review"},
-	"wl:DocumentAccepted":  {briefTierOutcome, "Document accepted"},
-	"task.done":            {briefTierOutcome, "Task done"},
-	"task.reopened":        {briefTierOutcome, "Task reopened"},
-	"deliverable.created":  {briefTierOutcome, "Deliverable added"},
-	"approval.decided":     {briefTierOutcome, "Approval decided"},
-	"crew.member_added":    {briefTierOutcome, "Crew member added"},
-	"crew.member_removed":  {briefTierOutcome, "Crew member removed"},
-	"issue.promoted":       {briefTierOutcome, "Issue made into a task"},
+	"wl:DocumentSubmitted": {briefTierOutcome, "%d documents submitted for review"},
+	"wl:DocumentAccepted":  {briefTierOutcome, "%d documents accepted"},
+	"task.done":            {briefTierOutcome, "%d tasks done"},
+	"task.reopened":        {briefTierOutcome, "%d tasks reopened"},
+	"deliverable.created":  {briefTierOutcome, "%d deliverables declared"},
+	"approval.decided":     {briefTierOutcome, "%d approvals decided"},
+	"crew.member_added":    {briefTierOutcome, "%d added to the crew"},
+	"crew.member_removed":  {briefTierOutcome, "%d removed from the crew"},
+	"issue.promoted":       {briefTierOutcome, "%d GitHub issues made into tasks"},
 }
 
 // morningBriefTierOf classifies one event type.
@@ -206,9 +250,10 @@ type morningBriefInputs struct {
 	Through       int64
 	Boundary      int64 // the stored cursor (0 = never reviewed)
 	Order         []string
-	Projects      map[string]store.Project // by id, for Name, Key and FocusNote
-	Tasks         map[string]model.Task    // every live task by id, to name and link one
-	Awaiting      map[string]int           // ApprovalsAwaiting counts
+	Projects      map[string]store.Project             // by id, for Name, Key and FocusNote
+	Tasks         map[string]model.Task                // every live task by id, to link one
+	Entries       map[int64]model.ProjectActivityEntry // the listed events in words, by event id
+	Awaiting      map[string]int                       // ApprovalsAwaiting counts
 	Assigned      map[string][]store.OwnedWork
 	KeyToProject  map[string]string
 	RepoToProject map[string]string
@@ -218,8 +263,8 @@ type morningBriefInputs struct {
 // no tier-1 state anywhere and no events past the boundary — the section
 // then does not render. Groups appear in Order; a project with neither
 // tier-1 state nor attributed events gets no group. Within a group: tier 1
-// from Awaiting/Assigned, tiers 2 and 3 from events in id order, tier 4 as
-// a count. Cutoff is the highest event id examined, shown or withheld
+// from Awaiting/Assigned, tiers 2 and 3 from events, one line per kind in the
+// order each first happened, tier 4 as a count. Cutoff is the highest event id examined, shown or withheld
 // (Boundary when none was); CanReview is Cutoff > Boundary.
 func assembleMorningBrief(in morningBriefInputs) *model.MorningBrief {
 	hasState := false
@@ -257,7 +302,7 @@ func assembleMorningBrief(in morningBriefInputs) *model.MorningBrief {
 			proj := in.Projects[pid]
 			g = &model.MorningBriefGroup{
 				Project: pid, Name: proj.Name, FocusNote: proj.FocusNote,
-				NeedsYou: []model.MorningBriefItem{}, Outcomes: []model.MorningBriefItem{}, Stopped: []model.MorningBriefItem{},
+				NeedsYou: []model.MorningBriefItem{}, Outcomes: []model.MorningBriefKind{}, Stopped: []model.MorningBriefKind{},
 			}
 			groups[pid] = g
 		}
@@ -283,19 +328,34 @@ func assembleMorningBrief(in morningBriefInputs) *model.MorningBrief {
 		}
 	}
 
+	type kindKey struct{ project, eventType string }
+	var kinds []kindKey // in the order each first happened
+	entries := map[kindKey][]model.ProjectActivityEntry{}
 	for _, ev := range in.Events {
-		pid := morningBriefProject(ev, in.KeyToProject, in.RepoToProject)
+		pid := in.projectOf(ev)
 		if pid == "" || !inOrder[pid] {
 			continue
 		}
 		g := group(pid)
-		switch morningBriefTierOf(ev.Type) {
-		case briefTierOutcome:
-			g.Outcomes = append(g.Outcomes, in.eventItem(ev))
-		case briefTierStopped:
-			g.Stopped = append(g.Stopped, in.eventItem(ev))
-		default:
+		if morningBriefTierOf(ev.Type) == briefTierRoutine {
 			g.Routine++
+			continue
+		}
+		k := kindKey{pid, ev.Type}
+		if _, ok := entries[k]; !ok {
+			kinds = append(kinds, k)
+		}
+		entries[k] = append(entries[k], in.Entries[ev.ID])
+	}
+	for _, k := range kinds {
+		folded := model.MorningBriefKind{Entries: entries[k]}
+		if n := len(entries[k]); n > 1 {
+			folded.Label = fmt.Sprintf(briefEvents[k.eventType].many, n)
+		}
+		if g := group(k.project); morningBriefTierOf(k.eventType) == briefTierStopped {
+			g.Stopped = append(g.Stopped, folded)
+		} else {
+			g.Outcomes = append(g.Outcomes, folded)
 		}
 	}
 
@@ -330,24 +390,10 @@ func (in morningBriefInputs) taskHref(id string) string {
 	return taskHref(&t, in.Projects[t.Project].Key)
 }
 
-// eventItem is one event as a brief line: what happened, and the task it
-// happened to when the payload names one. approval.decided links to Reviews;
-// anything else has no page. Deliberately dumb — the acceptance bar is
-// legibility, not payload archaeology.
-func (in morningBriefInputs) eventItem(ev store.Event) model.MorningBriefItem {
-	it := model.MorningBriefItem{Text: briefEvents[ev.Type].label}
-	var payload map[string]any
-	if err := json.Unmarshal(ev.Payload, &payload); err == nil {
-		if id, ok := payload["task"].(string); ok && id != "" {
-			it.Text = strings.TrimSpace(it.Text + ": " + id + " " + string(in.Tasks[id].Title))
-			it.Href = in.taskHref(id)
-			return it
-		}
-	}
-	if ev.Type == "approval.decided" {
-		it.Href = "/reviews"
-	}
-	return it
+// projectOf attributes ev to one of the actor's projects, "" when it names
+// none.
+func (in morningBriefInputs) projectOf(ev store.Event) string {
+	return morningBriefProject(ev, in.KeyToProject, in.RepoToProject)
 }
 
 // reviewedThroughNow handles POST /api/v1/home/reviewed: it advances the

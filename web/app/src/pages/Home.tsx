@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { useHome, useReviewBrief } from "@/api/home"
 import type { components } from "@/api/schema"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { ActivitySentence } from "@/components/view/activity-sentence"
 import { AppLink } from "@/components/view/app-link"
 import { Chip } from "@/components/view/chip"
 import { Empty, Fact, Page, QueryPart, Section } from "@/components/view/page"
@@ -71,7 +72,7 @@ function MorningBrief({ brief, onReviewed }: { brief: Schemas["MorningBrief"]; o
         {groups.map((group) => (
           <BriefGroup key={group.project} group={group} />
         ))}
-        <div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <TwoStepButton
             variant="outline"
             confirm="Mark this brief as reviewed"
@@ -83,6 +84,7 @@ function MorningBrief({ brief, onReviewed }: { brief: Schemas["MorningBrief"]; o
           >
             Reviewed through now
           </TwoStepButton>
+          <p className="text-text-primary/75">Clears what happened until now. What needs you stays.</p>
         </div>
       </div>
     </Section>
@@ -99,31 +101,76 @@ function BriefGroup({ group }: { group: Schemas["MorningBriefGroup"] }) {
         </h3>
         {group.focus_note ? <span className="wrap-anywhere text-text-primary/75">{group.focus_note}</span> : null}
       </div>
-      <BriefItems label="Needs you" items={group.needs_you} strong />
-      <BriefItems label="Done and changed" items={group.outcomes} />
-      <BriefItems label="Stopped" items={group.stopped} />
+      {group.needs_you?.length ? (
+        <BriefTier label="Needs you">
+          {group.needs_you.map((item, index) => (
+            <li key={index} className="font-semibold wrap-anywhere">
+              {item.href ? <AppLink href={item.href}>{item.text}</AppLink> : item.text}
+            </li>
+          ))}
+        </BriefTier>
+      ) : null}
+      <Happened label="Done and changed" kinds={group.outcomes} />
+      <Happened label="Stopped" kinds={group.stopped} />
       {routine > 0 ? (
         <details>
           <summary className="cursor-pointer text-text-primary/75">{routine === 1 ? "1 routine update" : `${routine} routine updates`}</summary>
-          <p className="pt-1 text-text-primary/75">Routine changes are counted here, not listed. The count clears when you mark the brief as reviewed.</p>
+          <p className="pt-1 text-text-primary/75">
+            Routine changes are only counted here. The project&rsquo;s <AppLink href={`/projects/${group.project}/activity`}>Activity</AppLink>{" "}
+            page lists them. The count clears when you mark the brief as reviewed.
+          </p>
         </details>
       ) : null}
     </div>
   )
 }
 
-function BriefItems({ label, items, strong }: { label: string; items: Schemas["MorningBriefItem"][] | null | undefined; strong?: boolean }) {
-  if (!items?.length) return null
+function BriefTier({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <h4 className="text-13 text-text-primary/75">{label}</h4>
-      <ul className={strong ? "flex flex-col gap-1 font-semibold" : "flex flex-col gap-1"}>
-        {items.map((item, index) => (
-          <li key={index} className="wrap-anywhere">
-            {item.href ? <AppLink href={item.href}>{item.text}</AppLink> : item.text}
+      <ul className="flex min-w-0 flex-col gap-1">{children}</ul>
+    </div>
+  )
+}
+
+/** What happened, one line per kind: an event says itself, several of a kind are counted and open to say each */
+function Happened({ label, kinds }: { label: string; kinds: Schemas["MorningBriefKind"][] | null | undefined }) {
+  if (!kinds?.length) return null
+  return (
+    <BriefTier label={label}>
+      {kinds.map(({ label: many, entries }, index) => {
+        const lines = entries ?? []
+        return (
+          <li key={index} className="min-w-0">
+            {lines.length === 1 ? (
+              <BriefEvent entry={lines[0]} />
+            ) : (
+              <details>
+                <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">{many}</summary>
+                <ul className="flex min-w-0 flex-col gap-1 py-1 pl-4">
+                  {lines.map((entry) => (
+                    <li key={entry.id}>
+                      <BriefEvent entry={entry} />
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
           </li>
-        ))}
-      </ul>
+        )
+      })}
+    </BriefTier>
+  )
+}
+
+function BriefEvent({ entry }: { entry: Schemas["ProjectActivityEntry"] }) {
+  return (
+    <div className="flex min-w-0 flex-wrap gap-x-3">
+      <ActivitySentence entry={entry} />
+      <span className="text-text-primary/60">
+        <Time value={entry.at} age />
+      </span>
     </div>
   )
 }
