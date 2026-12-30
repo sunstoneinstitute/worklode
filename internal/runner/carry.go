@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -92,12 +93,15 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 		s, acts := byID[id], todo[id]
 		r.do(ctx, id, func(ctx context.Context) {
 			for _, act := range acts {
-				err := r.carry(ctx, s, act)
-				if errors.Is(err, ErrWorkflowChange) {
+				err := r.guarded(func() error { return r.carry(ctx, s, act) })
+				switch {
+				case errors.Is(err, ErrWorkflowChange):
 					r.sayErr(s.Task+" park", r.byHand(ctx, s))
 					return
-				}
-				if err != nil {
+				case errors.Is(err, errTaken), errors.Is(err, ErrRunBusy):
+					r.quiet(s.Task + " " + string(act.Kind))
+					return // the next pass sees what there is to do instead
+				case err != nil:
 					r.sayErr(s.Task+" "+string(act.Kind), fmt.Errorf("%s: %w", s.Task, err))
 					r.gaveUp(ctx, s, act, err)
 					return
@@ -145,17 +149,38 @@ func (r *Runner) gaveUp(ctx context.Context, s *seen, act run.Action, err error)
 }
 
 // carry does one action.
-func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) error {
+func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) (err error) {
 	if act.Outage != "" {
 		// Written first: a repeat the rules do not know of would count as the
 		// change failing twice.
 		f := r.lastFacts()
+		var before run.Outage
+		var had bool
 		err := r.st.update(func(all *state) {
+			before, had = all.Outages[act.Outage]
 			f.Outages = all.Outages
-			all.Outages = r.cfg.Remember(f, []run.Action{act})
+			all.Outages = r.remember(f, []run.Action{act})
 		})
 		if err != nil {
 			return err
+		}
+		defer func() {
+			if errors.Is(err, ErrRunBusy) {
+				// Nothing was repeated after all.
+				err = errors.Join(err, r.st.update(func(all *state) {
+					next := maps.Clone(all.Outages)
+					if delete(next, act.Outage); had {
+						next[act.Outage] = before
+					}
+					all.Outages = next
+				}))
+			}
+		}()
+	}
+	if act.Kind == run.ActPublish || act.Kind == run.ActMerge {
+		if st := r.st.attempt(&s.RunAttempt); st.Lost != nil {
+			// What is saved is a part of the change, whatever its agent said.
+			return r.park(ctx, s, model.ParkReview, st.Lost.say())
 		}
 	}
 	switch act.Kind {
@@ -195,7 +220,7 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) error {
 func (r *Runner) patch(ctx context.Context, s *seen, in model.UpdateAttemptInput) error {
 	in.Epoch = r.epochNow()
 	if _, err := r.cfg.Server.UpdateAttempt(ctx, r.cfg.RunID, s.ID, in); err != nil {
-		return r.serverError(ctx, "tell the server about "+s.Task, err)
+		return r.attemptError(ctx, s.ID, "tell the server about "+s.Task, err)
 	}
 	if in.State != nil {
 		s.State = *in.State
@@ -257,7 +282,7 @@ func (r *Runner) settle(ctx context.Context, s *seen, outcome model.AgentOutcome
 		// The sandbox is gone and nobody here removed it. Its workspace may
 		// still be on this machine, with minutes of work nobody has a copy of.
 		if files, err := os.ReadDir(r.st.workspace(agent.ID)); err == nil && len(files) > 0 {
-			if err := r.giveUpSaving(s.RunAttempt, Status{AgentID: agent.ID}, r.workspaceOf(agent.ID), true); err != nil {
+			if err := r.giveUpSaving(s.RunAttempt, Status{AgentID: agent.ID}, r.workspaceOf(agent.ID), true, errors.New("its sandbox is gone")); err != nil {
 				return err
 			}
 		}
@@ -387,7 +412,7 @@ func (r *Runner) sweep(ctx context.Context, w *view) {
 			left = append(left, box)
 			continue
 		}
-		if err := r.clear(ctx, o.attempt, o.open, box); err != nil {
+		if err := r.guarded(func() error { return r.clear(ctx, o.attempt, o.open, box) }); err != nil {
 			r.sayErr(fmt.Sprintf("left %d", box.AgentID), err)
 			left = append(left, box)
 			continue
@@ -471,6 +496,9 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 	if st.Save == nil || !st.Save.Changed {
 		return errors.New("there is no change to publish")
 	}
+	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
+		return err
+	}
 	sha, err := r.push(ctx, s, st.Save.SHA)
 	if errors.Is(err, ErrHeadMoved) {
 		// Nothing on GitHub may be overwritten. The rules see the foreign head
@@ -492,7 +520,7 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 	sctx, cancel := r.step(ctx)
 	pr, err := r.cfg.GitHub.OpenPullRequest(sctx, s.Branch, title, body)
 	cancel()
-	r.note(run.ServiceGitHub, err == nil || refused(err))
+	r.githubAway(ctx, err)
 	if err != nil {
 		return fmt.Errorf("open the pull request: %w", err)
 	}
@@ -526,7 +554,7 @@ func (r *Runner) push(ctx context.Context, s *seen, sha string) (string, error) 
 	case errors.Is(err, ErrHeadMoved):
 		return "", err
 	case err != nil:
-		r.note(run.ServiceGitHub, refused(err))
+		r.githubAway(ctx, err)
 		return "", fmt.Errorf("push %s: %w", s.Branch, err)
 	case got != sha:
 		return "", fmt.Errorf("pushed %s where %s was saved", short(got), short(sha))
@@ -550,6 +578,7 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 		return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Conflict = old })
 	}
 	if err != nil {
+		r.githubAway(ctx, err)
 		return fmt.Errorf("rebase %s: %w", s.Branch, err)
 	}
 	if sha != old {
@@ -570,6 +599,9 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 	s.Change.SHA = sha
 	if s.PRNumber == 0 {
 		return nil // publish follows
+	}
+	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
+		return err
 	}
 	if _, err := r.push(ctx, s, sha); err != nil {
 		if errors.Is(err, ErrHeadMoved) {
@@ -595,7 +627,7 @@ func (r *Runner) rerun(ctx context.Context, s *seen, act run.Action) error {
 	}
 	now := r.cfg.Now()
 	st := r.st.attempt(&s.RunAttempt)
-	re := rerun{RunID: c.RunID, Attempt: c.Attempt, Reruns: s.Reruns + 1, At: now}
+	re := rerun{RunID: c.RunID, Check: c.Name, Attempt: c.Attempt, Reruns: s.Reruns + 1, At: now}
 	if old := st.Rerun; old != nil && !old.Sent && old.RunID == re.RunID && old.Attempt == re.Attempt {
 		re.Reruns = max(old.Reruns, s.Reruns) // the same repeat, asked for again
 	}
@@ -606,7 +638,12 @@ func (r *Runner) rerun(ctx context.Context, s *seen, act run.Action) error {
 		sctx, cancel := r.step(ctx)
 		err := r.cfg.GitHub.RerunFailed(sctx, c.RunID)
 		cancel()
-		r.note(run.ServiceGitHub, err == nil || refused(err))
+		if errors.Is(err, ErrRunBusy) {
+			// Nothing was asked for, and the next look may say when it can be.
+			r.forget(s.ID)
+			return errors.Join(err, r.st.updateAttempt(&s.RunAttempt, func(now *attemptState) { now.Rerun = st.Rerun }))
+		}
+		r.githubAway(ctx, err)
 		if err != nil {
 			return fmt.Errorf("repeat %s: %w", c.Name, err)
 		}
@@ -636,7 +673,7 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	if s.PR == nil || head == "" {
 		return errors.New("there is no pull request to merge")
 	}
-	if ok, err := r.mayStart(ctx); err != nil || !ok {
+	if ok, err := r.mayStart(ctx, s.ID); err != nil || !ok {
 		return err
 	}
 	if cur := r.current(); !cur.Limits.MayMerge {
@@ -646,16 +683,19 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 		return err
 	}
 	r.forget(s.ID)
-	sctx, cancel := r.step(ctx)
+	mctx, over := r.starting(ctx)
+	sctx, cancel := r.step(mctx)
 	err := r.cfg.GitHub.Merge(sctx, s.PR.Number, head, r.current().Limits.ExpiresAt)
 	cancel()
+	over()
 	if errors.Is(err, ErrTooLate) {
 		return err
 	}
-	r.note(run.ServiceGitHub, err == nil || refused(err) || errors.Is(err, ErrHeadMoved))
 	if errors.Is(err, ErrHeadMoved) {
+		r.githubAway(ctx, nil)
 		return nil // the next look at GitHub shows whose head it is
 	}
+	r.githubAway(ctx, err)
 	if err != nil {
 		return fmt.Errorf("merge pull request #%d: %w", s.PR.Number, err)
 	}
@@ -673,15 +713,23 @@ func (r *Runner) timeUp() bool {
 }
 
 // mayStart reads the run once more, right before something that a stopped
-// run must not do.
-func (r *Runner) mayStart(ctx context.Context) (bool, error) {
-	cur, err := r.readRun(ctx)
-	if err != nil {
+// run must not do, nor one that has lost the task.
+func (r *Runner) mayStart(ctx context.Context, attempt int64) (bool, error) {
+	if ok, err := r.stillOurs(ctx, attempt); err != nil || !ok {
 		return false, err
 	}
 	var held bool
 	r.set(func() { held = r.halting || r.paused })
-	return cur.State == model.RunActive && !held, nil
+	return r.current().State == model.RunActive && !held, nil
+}
+
+// stillOurs reads the run once more and reports whether it holds the
+// attempt's task. When somebody took it, the next pass leaves it to them.
+func (r *Runner) stillOurs(ctx context.Context, attempt int64) (bool, error) {
+	if _, err := r.readRun(ctx); err != nil {
+		return false, err
+	}
+	return !r.leaseLost(attempt), nil
 }
 
 func (r *Runner) unqueue(ctx context.Context, s *seen) error {
@@ -700,7 +748,7 @@ func (r *Runner) unqueue(ctx context.Context, s *seen) error {
 	sctx, cancel := r.step(ctx)
 	defer cancel()
 	err := r.cfg.GitHub.Unqueue(sctx, number)
-	r.note(run.ServiceGitHub, err == nil || refused(err))
+	r.githubAway(ctx, err)
 	if err != nil {
 		return fmt.Errorf("take pull request #%d out of the merge queue: %w", number, err)
 	}
@@ -731,6 +779,11 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		}
 		if place != "" {
 			in.SavedAt = &place
+		}
+		if held := r.st.attempt(&s.RunAttempt).Held; len(held) > 0 {
+			note := "Work of an earlier agent is not in what landed. It is kept in " + strings.Join(held, " and ") + "."
+			in.Note = &note
+			r.say(s.Task, note)
 		}
 	}
 	if err := r.patch(ctx, s, in); err != nil {
@@ -780,6 +833,9 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 		if st := r.st.attempt(&s.RunAttempt); note == "" && reason == model.ParkBlocked && st.Result != nil {
 			note = st.Result.Note
 		}
+	}
+	if lost := r.st.attempt(&s.RunAttempt).Lost.say(); !strings.Contains(note, lost) {
+		note = sentence(note, lost)
 	}
 	parked := model.AttemptParked
 	in := model.UpdateAttemptInput{State: &parked, ParkReason: &reason, Note: &note}
@@ -835,6 +891,7 @@ func (r *Runner) keepElsewhere(ctx context.Context, a *model.RunAttempt) (string
 		place, err = r.pack(ctx, a)
 	}
 	if err != nil {
+		r.githubAway(ctx, err)
 		return "", fmt.Errorf("keep the work of %s: %w", a.Task, err)
 	}
 	st.Place, st.PlaceOf = place, of
@@ -887,13 +944,18 @@ func (r *Runner) end(ctx context.Context, act run.Action) {
 	r.say("", fmt.Sprintf("The run is over (%s)%s", act.End, orNote(act.Note)))
 }
 
-// saveDue says whether a live agent's work is worth copying now.
+// saveDue says whether a live agent's work is worth copying now. One copy
+// after another that goes wrong is tried less and less often.
 func (r *Runner) saveDue(a model.RunAttempt, box Status) bool {
 	last := box.StartedAt
 	if st := r.st.attempt(&a); st.Save != nil && st.Save.Agent == box.AgentID {
 		last = st.Save.At
 	}
-	return r.cfg.Now().Sub(last) >= r.cfg.SaveEvery && box.ActiveAt.After(last)
+	now := r.cfg.Now()
+	if l, _ := r.st.launch(box.AgentID); l.LiveTries > 0 && now.Sub(l.LiveAt) < r.cfg.SaveEvery<<min(l.LiveTries-1, 4) {
+		return false
+	}
+	return now.Sub(last) >= r.cfg.SaveEvery && box.ActiveAt.After(last)
 }
 
 // saveLive copies the work of a live agent, so that a lost machine costs a
@@ -903,11 +965,18 @@ func (r *Runner) saveLive(ctx context.Context, a model.RunAttempt, box Status) {
 		return
 	}
 	key := fmt.Sprintf("save %d", box.AgentID)
-	if err := r.save(ctx, a, box); err != nil {
-		r.sayErr(key, err)
-		return
+	now := r.cfg.Now()
+	err := r.st.updateLaunch(box.AgentID, func(l *launch) { l.LiveTries++; l.LiveAt = now })
+	if err == nil {
+		err = r.guarded(func() error { return r.save(ctx, a, box) })
 	}
-	r.quiet(key)
+	switch {
+	case err == nil:
+		r.quiet(key)
+	case ctx.Err() != nil:
+		err = r.st.updateLaunch(box.AgentID, func(l *launch) { l.LiveTries-- }) // it was cut off, and says nothing
+	}
+	r.sayErr(key, err)
 }
 
 // saveDead takes everything out of a dead sandbox, once. When that cannot be
@@ -917,45 +986,67 @@ func (r *Runner) saveDead(ctx context.Context, a model.RunAttempt, box Status) e
 	if l.SavedDead || l.Keep {
 		return nil
 	}
-	if !known {
-		// Found on this machine without a record: the state was lost.
-		if err := r.st.update(func(s *state) {
+	now := r.cfg.Now()
+	enough := func() bool { return l.Tries >= refusals && now.Sub(l.TriedAt) >= giveUpAfter/3 }
+	if enough() {
+		return r.giveUpSaving(a, box, r.workspaceOf(box.AgentID), true, fmt.Errorf("the runner stopped each of the %d times it tried", l.Tries))
+	}
+	// The try is counted before it is made. Should the bundle stop the runner,
+	// the next one does not begin to count again.
+	if l.Tries++; l.Tries == 1 {
+		l.TriedAt = now
+	}
+	if err := r.st.update(func(s *state) {
+		if !known {
+			// Found on this machine without a record: the state was lost.
 			s.forAttempt(&a)
 			s.Launches[box.AgentID] = &launch{Attempt: a.ID, Started: true, Metered: true}
-		}); err != nil {
-			return err
 		}
+		s.Launches[box.AgentID].Tries, s.Launches[box.AgentID].TriedAt = l.Tries, l.TriedAt
+	}); err != nil {
+		return err
 	}
 	key := fmt.Sprintf("save %d", box.AgentID)
-	err := r.save(ctx, a, box)
-	switch {
-	case err == nil:
+	err := r.guarded(func() error { return r.save(ctx, a, box) })
+	if err == nil {
 		r.quiet(key)
-		r.worked(key)
 		return nil
-	case refused(err):
+	}
+	if ctx.Err() != nil {
+		return errors.Join(err, r.st.updateLaunch(box.AgentID, func(l *launch) { l.Tries-- })) // it was cut off, and says nothing
+	}
+	if refused(err) {
 		// The bundle holds everything, and nobody should open it unawares.
 		held := strings.TrimSuffix(r.st.bundle(box.AgentID), ".bundle") + ".refused.bundle"
-		if rerr := os.Rename(r.st.bundle(box.AgentID), held); rerr != nil {
-			return errors.Join(err, rerr)
+		rerr := os.Rename(r.st.bundle(box.AgentID), held)
+		if rerr == nil {
+			r.sayErr(key, err)
+			return r.giveUpSaving(a, box, "the bundle "+held, false, err)
 		}
-		r.sayErr(key, err)
-		return r.giveUpSaving(a, box, "the bundle "+held, false)
-	case !r.failed(key, refusals, giveUpAfter/3):
+		err = errors.Join(err, rerr)
+	}
+	if !enough() {
 		return err
 	}
 	r.sayErr(key, err)
-	return r.giveUpSaving(a, box, r.workspaceOf(box.AgentID), true)
+	return r.giveUpSaving(a, box, r.workspaceOf(box.AgentID), true, err)
 }
 
 func (r *Runner) workspaceOf(agent int64) string {
 	return fmt.Sprintf("the workspace of agent %d (%s)", agent, r.st.workspace(agent))
 }
 
-func (r *Runner) giveUpSaving(a model.RunAttempt, box Status, place string, keep bool) error {
+// giveUpSaving leaves the last work of an agent where it is, for a person. What
+// was saved of it before is from then on known to be a part only.
+func (r *Runner) giveUpSaving(a model.RunAttempt, box Status, place string, keep bool, why error) error {
 	host, _ := os.Hostname()
 	place += " on " + host
-	r.say(a.Task, "the work of its last agent could not be taken out safely. It is kept in "+place+".")
+	var re *RefusedError
+	if errors.As(why, &re) {
+		why = re.Err
+	}
+	gone := &lost{Agent: box.AgentID, Why: strings.TrimSpace(why.Error()), Place: place}
+	r.say(a.Task, gone.say())
 	return r.st.update(func(s *state) {
 		st := s.forAttempt(&a)
 		if !slices.Contains(st.Held, place) {
@@ -964,6 +1055,7 @@ func (r *Runner) giveUpSaving(a model.RunAttempt, box Status, place string, keep
 		if l := s.Launches[box.AgentID]; l != nil {
 			l.SavedDead, l.Keep = true, keep
 		}
+		st.Lost = gone
 		st.Result = noteResult(st.Result, box)
 	})
 }
@@ -987,12 +1079,17 @@ func (r *Runner) save(ctx context.Context, a model.RunAttempt, box Status) error
 	err = r.st.update(func(s *state) {
 		st := s.forAttempt(&a)
 		st.Save = &save{Saved: saved, Agent: box.AgentID, At: at}
+		l := s.Launches[box.AgentID]
+		if l != nil {
+			l.LiveTries = 0
+		}
 		if box.Alive {
 			return
 		}
-		if l := s.Launches[box.AgentID]; l != nil {
+		if l != nil {
 			l.SavedDead = true
 		}
+		st.Lost = nil
 		st.Result = noteResult(st.Result, box)
 	})
 	if err != nil {

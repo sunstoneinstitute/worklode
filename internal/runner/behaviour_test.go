@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -641,13 +640,15 @@ func TestSlowExportHoldsNobodyUp(t *testing.T) {
 	n := newNight(t, runnertest.Limits(), good, "WL-1", "WL-2")
 	hang := make(chan struct{})
 	var hung atomic.Bool
-	n.cfg.Launcher = &slowLauncher{Launcher: n.boxes, before: func(ctx context.Context) {
+	n.cfg.Launcher = &slowLauncher{Launcher: n.boxes, export: func(ctx context.Context) error {
 		if hung.Swap(true) {
-			return
+			return nil
 		}
 		select {
 		case <-hang:
+			return nil
 		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}}
 	n.cfg.Parallel = 3
@@ -676,14 +677,4 @@ func TestSlowExportHoldsNobodyUp(t *testing.T) {
 	if p := n.calls.Problems(); len(p) > 0 {
 		t.Error(p)
 	}
-}
-
-type slowLauncher struct {
-	*runnertest.Launcher
-	before func(context.Context)
-}
-
-func (l *slowLauncher) Export(ctx context.Context, agent int64, w io.Writer) error {
-	l.before(ctx)
-	return l.Launcher.Export(ctx, agent, w)
 }

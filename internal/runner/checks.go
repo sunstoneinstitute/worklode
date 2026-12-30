@@ -64,8 +64,9 @@ var actionsRun = regexp.MustCompile(`/actions/runs/(\d+)`)
 
 // checks returns the checks that count on a commit, and whether they are all
 // done: the required ones, or every one there is when none is required. With a
-// required check that failed come the failed jobs of the same workflow run.
-// Logs are filled for all that failed.
+// required check that failed, or was skipped, come the failed jobs of the same
+// workflow run. Logs are filled for all that failed; one that nobody can read
+// stays empty.
 func (g *GitHubREST) checks(ctx context.Context, sha string, required []requiredCheck) ([]run.Check, bool, error) {
 	all, err := g.checkRuns(ctx, sha)
 	if err != nil {
@@ -102,9 +103,10 @@ func (g *GitHubREST) checks(ctx context.Context, sha string, required []required
 		}
 	}
 	// A required check is often a job that only sums up the others. What went
-	// wrong is in the logs of those.
+	// wrong is in the logs of those. One that was skipped may have been skipped
+	// because of them, and GitHub would let that pass.
 	for _, sum := range out {
-		if sum.RunID == 0 || sum.Conclusion == "" || passed(sum.Conclusion) {
+		if sum.RunID == 0 || sum.Conclusion == "" || (passed(sum.Conclusion) && sum.Conclusion != "skipped") {
 			continue
 		}
 		for _, c := range all {
@@ -113,18 +115,52 @@ func (g *GitHubREST) checks(ctx context.Context, sha string, required []required
 			}
 		}
 	}
+	busy := map[int64]bool{} // by workflow run
+	for _, c := range all {
+		if c.RunID != 0 && c.Conclusion == "" {
+			busy[c.RunID] = true
+		}
+	}
 	for i := range out {
 		c := &out[i]
 		if c.Conclusion == "" {
 			done = false
+			continue
 		}
-		if c.JobID != 0 && c.Conclusion != "" && !passed(c.Conclusion) {
-			if c.Log, err = g.jobLog(ctx, c.JobID); err != nil {
-				return nil, false, err
+		if passed(c.Conclusion) {
+			continue
+		}
+		if c.JobID != 0 {
+			c.Log, _ = g.jobLog(ctx, c.JobID) // without it the failure is still one
+		}
+		if c.RunID != 0 {
+			if _, known := busy[c.RunID]; !known {
+				busy[c.RunID] = g.runBusy(ctx, c.RunID)
 			}
+			c.RunBusy = busy[c.RunID]
 		}
 	}
-	return out, done, nil
+	return out, done, ctx.Err()
+}
+
+// workflowRun is one run of a workflow, as GitHub describes it.
+type workflowRun struct {
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+}
+
+func (g *GitHubREST) workflowRun(ctx context.Context, id int64) (workflowRun, error) {
+	var r workflowRun
+	err := g.get(ctx, fmt.Sprintf("%s/actions/runs/%d", g.path, id), &r)
+	return r, err
+}
+
+// runBusy reports whether a workflow run still goes on. A job that waits for
+// another one is in no list yet, so the jobs alone do not tell. Where GitHub
+// does not say, RerunFailed finds out.
+func (g *GitHubREST) runBusy(ctx context.Context, id int64) bool {
+	r, err := g.workflowRun(ctx, id)
+	return err == nil && r.Status != "" && r.Status != "completed"
 }
 
 // checkRuns returns the latest run of every check on a commit. The same name

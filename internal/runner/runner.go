@@ -41,7 +41,8 @@ type GitHub interface {
 	PullRequest(ctx context.Context, branch string) (*run.PullRequest, error)
 	// OpenPullRequest opens it, or updates the title and body of the open one.
 	OpenPullRequest(ctx context.Context, branch, title, body string) (*run.PullRequest, error)
-	// RerunFailed repeats the failed jobs of a workflow run.
+	// RerunFailed repeats the failed jobs of a workflow run. It returns
+	// ErrRunBusy while others of its jobs are still under way.
 	RerunFailed(ctx context.Context, runID int64) error
 	// Merge queues or merges the pull request if its head is still headSHA.
 	// It returns ErrHeadMoved when it is not. From until on it begins nothing

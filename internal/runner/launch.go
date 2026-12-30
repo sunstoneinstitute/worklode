@@ -83,6 +83,9 @@ func (r *Runner) launch(ctx context.Context, s *seen, purpose model.AgentPurpose
 	if err != nil {
 		return err
 	}
+	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
+		return err
+	}
 	agent, token, err := r.askAgent(ctx, &s.RunAttempt)
 	if err != nil || agent == nil {
 		return err
@@ -91,7 +94,7 @@ func (r *Runner) launch(ctx context.Context, s *seen, purpose model.AgentPurpose
 		r.say(s.Task, note)
 	}
 	r.say(s.Task, fmt.Sprintf("paid for another agent (%s), up to %s.", purpose, usd(agent.ReservedMicros)))
-	s.Sandbox = run.Sandbox{Agent: agent, Alive: true, ProgressAt: agent.StartedAt}
+	s.Sandbox = run.Sandbox{Agent: agent, Alive: true, Preparing: true, ProgressAt: agent.StartedAt}
 	r.start(ctx, s, token)
 	return nil
 }
@@ -104,7 +107,11 @@ func (r *Runner) askAgent(ctx context.Context, a *model.RunAttempt) (*model.RunA
 		Epoch: r.epochNow(), RequestID: req.ID, Purpose: req.Purpose,
 	})
 	if err != nil {
-		return nil, "", r.serverError(ctx, "pay for an agent", err)
+		err = r.attemptError(ctx, a.ID, "pay for an agent", err)
+		if errors.Is(err, errTaken) {
+			err = errors.Join(err, r.st.updateAttempt(a, func(st *attemptState) { st.Request = nil }))
+		}
+		return nil, "", err
 	}
 	err = r.st.update(func(s *state) {
 		s.forAttempt(a).Request = nil
@@ -202,15 +209,27 @@ func (r *Runner) start(ctx context.Context, s *seen, token string) {
 	if !ok || l.Started {
 		return
 	}
+	ctx, over := r.starting(ctx)
+	defer over()
 	key := s.Task + " start"
-	blame, err := r.bringUp(ctx, s, l, token)
+	var blame bool
+	err := r.guarded(func() (err error) {
+		blame = true
+		blame, err = r.bringUp(ctx, s, l, token)
+		return err
+	})
 	if err == nil {
 		r.quiet(key)
 		return
 	}
 	r.sayErr(key, fmt.Errorf("%s: start its agent: %w", s.Task, err))
 	if blame && ctx.Err() == nil {
-		r.sayErr("state", r.st.updateLaunch(agent.ID, func(l *launch) { l.Failed++ }))
+		now := r.cfg.Now()
+		r.sayErr("state", r.st.updateLaunch(agent.ID, func(l *launch) {
+			if l.Failed++; l.Failed == 1 {
+				l.FailedAt = now
+			}
+		}))
 	}
 }
 
@@ -253,7 +272,10 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 			return true, fmt.Errorf("make the workspace: %w", err)
 		}
 		if err := r.cfg.Repo.Prepare(sctx, fresh, s.Branch); err != nil {
-			return refused(err), fmt.Errorf("fill the workspace: %w", err)
+			// The commits come from GitHub. While it is away nobody can tell
+			// whether this workspace would have come about.
+			away := ctx.Err() == nil && r.githubAway(ctx, err)
+			return !away, fmt.Errorf("fill the workspace: %w", err)
 		}
 		if err := os.Rename(fresh, dir); err != nil {
 			return true, fmt.Errorf("put the workspace in place: %w", err)
@@ -268,7 +290,7 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 		return true, fmt.Errorf("open the meter: %w", err)
 	}
 	r.set(func() { r.opened[agent.ID] = true })
-	if ok, err := r.mayStart(ctx); err != nil || !ok {
+	if ok, err := r.mayStart(ctx, s.ID); err != nil || !ok {
 		return false, err
 	}
 	err = r.cfg.Launcher.Start(sctx, Spec{

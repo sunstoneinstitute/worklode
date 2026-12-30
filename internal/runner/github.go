@@ -51,6 +51,7 @@ type GitHubREST struct {
 	rules   *branchRules
 	repo    *repoFacts
 	logs    map[int64]string
+	login   string // who the token acts as, once it was asked for
 }
 
 type cached struct {
@@ -504,7 +505,7 @@ func (g *GitHubREST) changesAsked(ctx context.Context, number int64) (bool, erro
 }
 
 // queueBot is who takes a pull request out of the merge queue when its checks
-// fail there. Anybody else who does it means it.
+// fail there. Anybody else who does it means it, but for the runner itself.
 const queueBot = "github-merge-queue[bot]"
 
 func (g *GitHubREST) queueFacts(ctx context.Context, pr *run.PullRequest, base string, rules branchRules) error {
@@ -514,14 +515,15 @@ func (g *GitHubREST) queueFacts(ctx context.Context, pr *run.PullRequest, base s
 			Login string `json:"login"`
 		} `json:"actor"`
 	}
+	by := "" // who took it out last
 	err := pages(ctx, g, fmt.Sprintf("%s/issues/%d/events?per_page=100", g.path, pr.Number), func(page []event) {
 		for _, e := range page {
 			switch e.Event {
 			case "added_to_merge_queue":
 				pr.Queued, pr.Dequeued = true, false
 			case "removed_from_merge_queue":
-				pr.Queued, pr.Dequeued = false, true
-				if e.Actor.Login == queueBot {
+				pr.Queued, pr.Dequeued, by = false, true, e.Actor.Login
+				if by == queueBot {
 					pr.Dequeues++
 				}
 			}
@@ -529,6 +531,13 @@ func (g *GitHubREST) queueFacts(ctx context.Context, pr *run.PullRequest, base s
 	})
 	if err != nil || !pr.Dequeued {
 		return err
+	}
+	if by != queueBot {
+		us, err := g.whoami(ctx)
+		if err != nil {
+			return err
+		}
+		pr.TakenOut = by != us
 	}
 	// What failed did so on the queue's commit, which holds the changes ahead
 	// of this one too. Its branch is gone, its workflow runs are not.
@@ -561,6 +570,29 @@ func (g *GitHubREST) queueFacts(ctx context.Context, pr *run.PullRequest, base s
 	return nil
 }
 
+// whoami returns the login the runner's own writes show, or none when GitHub
+// does not tell.
+func (g *GitHubREST) whoami(ctx context.Context) (string, error) {
+	g.mu.Lock()
+	login := g.login
+	g.mu.Unlock()
+	if login != "" {
+		return login, nil
+	}
+	var out struct {
+		Viewer struct {
+			Login string `json:"login"`
+		} `json:"viewer"`
+	}
+	if err := g.graphQL(ctx, "ask who the runner is", `query{viewer{login}}`, nil, &out); err != nil && !refused(err) {
+		return "", err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.login = out.Viewer.Login
+	return g.login, nil
+}
+
 // OpenPullRequest opens the branch's pull request or updates it. See GitHub.
 func (g *GitHubREST) OpenPullRequest(ctx context.Context, branch, title, body string) (*run.PullRequest, error) {
 	p, err := g.newest(ctx, branch)
@@ -589,24 +621,22 @@ func (g *GitHubREST) OpenPullRequest(ctx context.Context, branch, title, body st
 
 // RerunFailed repeats the failed jobs of a workflow run. See GitHub.
 func (g *GitHubREST) RerunFailed(ctx context.Context, runID int64) error {
-	path := fmt.Sprintf("%s/actions/runs/%d", g.path, runID)
-	var r struct {
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-	}
-	if err := g.get(ctx, path, &r); err != nil {
+	r, err := g.workflowRun(ctx, runID)
+	switch {
+	case err != nil:
 		return err
-	}
-	if r.Status != "completed" || r.Conclusion == "success" {
-		return nil // it is running already, or somebody else repeated it
+	case r.Status != "completed":
+		return ErrRunBusy
+	case r.Conclusion == "success":
+		return nil // somebody else repeated it
 	}
 	what := "/rerun-failed-jobs"
 	if r.Conclusion == "startup_failure" {
 		what = "/rerun" // no job of it ever failed
 	}
-	err := g.call(ctx, http.MethodPost, path+what, nil, nil)
+	err = g.call(ctx, http.MethodPost, fmt.Sprintf("%s/actions/runs/%d%s", g.path, runID, what), nil, nil)
 	if err != nil && refused(err) && strings.Contains(err.Error(), "already running") {
-		return nil
+		return ErrRunBusy
 	}
 	return err
 }
@@ -675,7 +705,9 @@ func (g *GitHubREST) mergeMethod(ctx context.Context, rules branchRules) (string
 	return "", nil
 }
 
-func (g *GitHubREST) graphQL(ctx context.Context, query string, vars map[string]any) error {
+// graphQL sends a query, and reads its data into out unless that is nil. what
+// is the query in plain words, for an answer that refuses it.
+func (g *GitHubREST) graphQL(ctx context.Context, what, query string, vars map[string]any, out any) error {
 	target := g.cfg.BaseURL + "/graphql"
 	if base, ok := strings.CutSuffix(g.cfg.BaseURL, "/api/v3"); ok { // GitHub Enterprise Server
 		target = base + "/api/graphql"
@@ -684,24 +716,31 @@ func (g *GitHubREST) graphQL(ctx context.Context, query string, vars map[string]
 	if err != nil {
 		return err
 	}
-	var out struct {
+	var got struct {
+		Data   json.RawMessage `json:"data"`
 		Errors []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	if err := json.Unmarshal(body, &out); err != nil {
+	if err := json.Unmarshal(body, &got); err != nil {
 		return fmt.Errorf("GitHub: %w", err)
 	}
-	if len(out.Errors) > 0 {
-		return &RefusedError{What: "change the merge queue", Err: &githubauth.GitHubError{Status: http.StatusUnprocessableEntity, Message: out.Errors[0].Message}}
+	if len(got.Errors) > 0 {
+		return &RefusedError{What: what, Err: &githubauth.GitHubError{Status: http.StatusUnprocessableEntity, Message: got.Errors[0].Message}}
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(got.Data, out); err != nil {
+		return fmt.Errorf("GitHub: %w", err)
 	}
 	return nil
 }
 
 func (g *GitHubREST) enqueue(ctx context.Context, p pull, headSHA string) error {
-	err := g.graphQL(ctx,
+	err := g.graphQL(ctx, "put it in the merge queue",
 		`mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$head}){clientMutationId}}`,
-		map[string]any{"id": p.NodeID, "head": headSHA})
+		map[string]any{"id": p.NodeID, "head": headSHA}, nil)
 	if err == nil || !refused(err) {
 		return err
 	}
@@ -724,7 +763,7 @@ func (g *GitHubREST) Unqueue(ctx context.Context, number int64) error {
 	if err != nil || p.State != "open" {
 		return err
 	}
-	err = g.graphQL(ctx, `mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}`, map[string]any{"id": p.NodeID})
+	err = g.graphQL(ctx, "take it out of the merge queue", `mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}`, map[string]any{"id": p.NodeID}, nil)
 	if err != nil && refused(err) {
 		if msg := strings.ToLower(err.Error()); strings.Contains(msg, "not in") || strings.Contains(msg, "not queued") || strings.Contains(msg, "no longer") {
 			return nil
