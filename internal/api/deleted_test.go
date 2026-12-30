@@ -15,13 +15,17 @@ import (
 )
 
 // webAppPost sends a write the way the web app does: no bearer token, the
-// page's headers and a JSON body (WL-REQ-1770). An empty body sends none.
-func webAppPost(t *testing.T, h http.Handler, path, body string) *httptest.ResponseRecorder {
+// page's headers and a JSON body (WL-REQ-1770). An empty body sends none, and
+// without a session it acts as the open subject.
+func webAppPost(t *testing.T, h http.Handler, path, body string, session ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest("POST", path, strings.NewReader(body))
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("X-Requested-With", "lode-web")
 	req.Header.Set("Content-Type", "application/json")
+	for _, c := range session {
+		req.AddCookie(&http.Cookie{Name: "wl_session", Value: c})
+	}
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	return rr

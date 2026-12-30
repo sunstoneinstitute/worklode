@@ -102,11 +102,11 @@ const deliverableFrom = `FROM deliverables
 func CreateDeliverable(tx *sql.Tx, now time.Time, in DeliverableInput) (*model.Deliverable, error) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
-		return nil, fmt.Errorf("deliverable name is empty: %w", ErrInvalidInput)
+		return nil, &FieldError{Field: "name", Msg: "A name is required."}
 	}
 	artifact := strings.TrimSpace(in.Artifact)
 	if in.Label && artifact != "" {
-		return nil, fmt.Errorf("declare an artifact address or a label, not both: %w", ErrInvalidInput)
+		return nil, &FieldError{Field: "artifact", Msg: "Declare an artifact address or a label, not both."}
 	}
 	milestoneID := strings.TrimSpace(in.MilestoneID)
 
@@ -130,13 +130,13 @@ func CreateDeliverable(tx *sql.Tx, now time.Time, in DeliverableInput) (*model.D
 		if err := tx.QueryRow(`SELECT project_id FROM milestones WHERE id = $1`, milestoneID).
 			Scan(&milestoneProject); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return nil, fmt.Errorf("unknown milestone %s: %w", milestoneID, ErrInvalidInput)
+				return nil, &FieldError{Field: "milestone", Msg: fmt.Sprintf("There is no milestone %s.", milestoneID)}
 			}
 			return nil, fmt.Errorf("look up milestone %s: %w", milestoneID, err)
 		}
 		if milestoneProject != in.ProjectID {
-			return nil, fmt.Errorf("cross-project milestone %s (%s) for new deliverable in %s: %w",
-				milestoneID, milestoneProject, in.ProjectID, ErrInvalidInput)
+			return nil, &FieldError{Field: "milestone", Msg: fmt.Sprintf("Milestone %s is in project %s, not in %s.",
+				milestoneID, milestoneProject, in.ProjectID)}
 		}
 	}
 
@@ -154,7 +154,8 @@ func CreateDeliverable(tx *sql.Tx, now time.Time, in DeliverableInput) (*model.D
 			return nil, fmt.Errorf("check label %s: %w", label, err)
 		}
 		if exists {
-			return nil, fmt.Errorf("deliverable label %s already declared in project %s: %w", label, in.ProjectID, ErrInvalidInput)
+			// The label is minted from the name, so the name is what to change
+			return nil, &FieldError{Field: "name", Msg: fmt.Sprintf("This project already has a deliverable with the label %s. Choose another name.", label)}
 		}
 	}
 

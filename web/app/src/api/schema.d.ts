@@ -4935,7 +4935,9 @@ export interface paths {
         /** List a project's milestones */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    children?: boolean;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -11866,6 +11868,7 @@ export interface components {
         };
         DeliverableListResponse: {
             deliverables?: components["schemas"]["Deliverable"][] | null;
+            report_states?: string[] | null;
         };
         DeliverableReview: {
             approved?: number;
@@ -12615,6 +12618,7 @@ export interface components {
             task?: string;
         };
         Milestone: {
+            children?: components["schemas"]["MilestoneChildren"];
             /** Format: date-time */
             created_at?: string;
             created_by?: string;
@@ -12626,6 +12630,11 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
         };
+        MilestoneChildren: {
+            deliverables?: components["schemas"]["Deliverable"][] | null;
+            references?: components["schemas"]["Deliverable"][] | null;
+            tasks?: components["schemas"]["Task"][] | null;
+        };
         MilestoneDeletion: {
             deleted?: string[] | null;
             milestone?: components["schemas"]["Milestone"];
@@ -12633,6 +12642,7 @@ export interface components {
             tasks?: string[] | null;
         };
         MilestoneDetail: {
+            children?: components["schemas"]["MilestoneChildren"];
             /** Format: date-time */
             created_at?: string;
             created_by?: string;
@@ -12651,6 +12661,7 @@ export interface components {
         };
         MilestoneListResponse: {
             milestones?: components["schemas"]["Milestone"][] | null;
+            report_states?: string[];
         };
         MilestoneProgress: {
             deliverables_live?: number;

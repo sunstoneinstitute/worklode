@@ -368,10 +368,7 @@ func TestEveryPageRendersTheShell(t *testing.T) {
 		hasCurrent bool
 	}{
 		{"/intake", global, true},
-		{"/projects/proj/milestones", project, true},
 		{"/projects/proj/decisions", project, true},
-		{"/projects/proj/deliverables", project, true},
-		{"/projects/proj/deliverables/new", project, true},
 	}
 	for _, page := range pages {
 		t.Run(page.path, func(t *testing.T) {

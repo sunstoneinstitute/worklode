@@ -9,10 +9,9 @@ package e2e
 // prober calls it.
 //
 // The claim under test is that a deliverable stores no state of its own. Every
-// assertion below reads the state back off the project's Deliverables page,
-// because the page is where a person decides whether the project has shipped,
-// and the page is the surface that must never let a claim pass for a verified
-// fact.
+// assertion below reads the state back off the project's deliverable list, which
+// is what the Deliverables page shows: a person decides there whether the
+// project has shipped, so a claim must never pass for a verified fact.
 
 import (
 	"bytes"
@@ -38,11 +37,6 @@ const (
 	// the prober and the CMS both report about. Spelled once and compared byte
 	// for byte, the way the ingest compares it.
 	methodologyArtifact = "gs://sunstone-prod/cow/methodology.pdf"
-
-	// userReportedMark is the row's provenance marker as the page renders it.
-	// The page's closing paragraph explains the split in prose and uses the
-	// same words, so a bare substring search counts that too.
-	userReportedMark = `<div class="def muted">User-reported</div>`
 )
 
 func TestDeliverableState(t *testing.T) {
@@ -56,10 +50,6 @@ func TestDeliverableState(t *testing.T) {
 		CatalogWebhookSecret:  catalogSecret,
 		PipelineWebhookSecret: pipelineSecret,
 		CMSWebhookSecret:      cmsSecret,
-		// The Deliverables page is the surface under test and this instance
-		// has no login provider, so it is served unauthenticated the way the
-		// other page-reading e2e tests do it.
-		WebOpen: true,
 	})
 	if err != nil {
 		t.Fatalf("new server: %v", err)
@@ -98,12 +88,10 @@ func TestDeliverableState(t *testing.T) {
 		t.Fatalf("minted selector %q is not k=v", aLabel)
 	}
 
-	// Nothing has reported, so every row says Declared rather than dressing a
-	// declaration up as a status.
+	// Nothing has reported, so no row carries a state rather than dressing a
+	// declaration up as one.
 	for _, d := range []map[string]any{a, b, c} {
-		row := deliverableRow(t, srv.URL, id(t, d))
-		assertChip(t, row, id(t, d), "Declared")
-		assertNotUserReported(t, row, id(t, d))
+		assertReported(t, srv.URL, id(t, d), "", "")
 	}
 
 	// 1. Observed, by label. A build-time emitter names the selector, not the
@@ -115,9 +103,7 @@ func TestDeliverableState(t *testing.T) {
 	}); got != "ok" {
 		t.Fatalf("pipeline delivery acked %q, want ok", got)
 	}
-	rowA := deliverableRow(t, srv.URL, id(t, a))
-	assertChip(t, rowA, id(t, a), "Published")
-	assertNotUserReported(t, rowA, id(t, a))
+	assertReported(t, srv.URL, id(t, a), "published", "observed")
 
 	// 2. Observed, by the prober's bearer API. The dedupe key is the event's
 	// external id, so a replayed sweep files nothing twice.
@@ -131,20 +117,14 @@ func TestDeliverableState(t *testing.T) {
 	}); got != "duplicate" {
 		t.Fatalf("replayed artifact report acked %q, want duplicate", got)
 	}
-	rowB := deliverableRow(t, srv.URL, id(t, b))
-	assertChip(t, rowB, id(t, b), "Published")
-	assertNotUserReported(t, rowB, id(t, b))
+	assertReported(t, srv.URL, id(t, b), "published", "observed")
 
 	// 3. User-reported. C declares no address at all, so nothing will ever
-	// observe it — and the page says in words that a person claimed this.
+	// observe it — and the row says that a person claimed this.
 	postDeliverableReport(t, srv.URL, id(t, c), model.ReportDeliverableInput{
 		State: "published", Note: "checked the shared drive by hand",
 	})
-	rowC := deliverableRow(t, srv.URL, id(t, c))
-	assertChip(t, rowC, id(t, c), "Published")
-	if !strings.Contains(rowC, userReportedMark) {
-		t.Errorf("deliverable %s was reported by a person but its row does not say so:\n%s", id(t, c), rowC)
-	}
+	assertReported(t, srv.URL, id(t, c), "published", "user_reported")
 
 	// 4. The CMS ingest carries the person who published and the person who
 	// approved. Without them the publish fact is exactly the invisible
@@ -156,9 +136,7 @@ func TestDeliverableState(t *testing.T) {
 	if status, _ := postCMS(t, srv.URL, "e2e-cms-unsigned-off", body); status != http.StatusBadRequest {
 		t.Errorf("CMS delivery without published_by: status = %d, want 400", status)
 	}
-	if got := deliverableRow(t, srv.URL, id(t, b)); !strings.Contains(got, "Published") {
-		t.Errorf("the refused CMS delivery changed %s anyway:\n%s", id(t, b), got)
-	}
+	assertReported(t, srv.URL, id(t, b), "published", "observed")
 
 	body = mustJSON(t, map[string]any{
 		"artifact": methodologyArtifact, "state": "updated",
@@ -173,15 +151,11 @@ func TestDeliverableState(t *testing.T) {
 	}
 	// The evidence landed: the newest report about B's address is the CMS one,
 	// and it is still an observed fact rather than a person's claim.
-	rowB = deliverableRow(t, srv.URL, id(t, b))
-	assertChip(t, rowB, id(t, b), "Updated")
-	assertNotUserReported(t, rowB, id(t, b))
+	assertReported(t, srv.URL, id(t, b), "updated", "observed")
 
-	// The provenance split survives everything above: only C carries it.
-	_, page := getPage(t, srv.URL+"/projects/cow/deliverables")
-	if n := strings.Count(page, userReportedMark); n != 1 {
-		t.Errorf("Deliverables page says User-reported %d times, want 1 (deliverable %s only)", n, id(t, c))
-	}
+	// The provenance split survives everything above: only C is a claim.
+	assertReported(t, srv.URL, id(t, a), "published", "observed")
+	assertReported(t, srv.URL, id(t, c), "published", "user_reported")
 }
 
 // declareDeliverable declares one deliverable over the JSON API and returns the
@@ -226,50 +200,15 @@ func id(t *testing.T, d map[string]any) string {
 	return s
 }
 
-// deliverableRow fetches the project's Deliverables page and returns the one
-// row naming this deliverable. Slicing the row out is what makes an assertion
-// about a deliverable rather than about the page: three rows are on it, and
-// "the page contains Published" would pass for any of them.
-func deliverableRow(t *testing.T, baseURL, deliverableID string) string {
+// assertReported holds what the deliverable's row says was last reported about
+// it, and whether that is an observed fact or a person's claim.
+func assertReported(t *testing.T, baseURL, deliverableID, state, provenance string) {
 	t.Helper()
-	status, page := getPage(t, baseURL+"/projects/cow/deliverables")
-	if status != http.StatusOK {
-		t.Fatalf("GET the Deliverables page: status = %d", status)
-	}
-	// Each row carries its deliverable id as its anchor.
-	const rowOpen = `<div class="dodrow"`
-	start := strings.Index(page, rowOpen+` id="`+deliverableID+`"`)
-	if start < 0 {
-		t.Fatalf("deliverable %s has no row on the Deliverables page", deliverableID)
-	}
-	// The last row ends at the list, not at the next row — and what follows
-	// the list is a paragraph explaining the provenance split, which names
-	// every word these assertions look for.
-	end := len(page)
-	if i := strings.Index(page[start+len(rowOpen):], rowOpen); i >= 0 {
-		end = start + len(rowOpen) + i
-	}
-	if i := strings.Index(page[start:], "</section>"); i >= 0 && start+i < end {
-		end = start + i
-	}
-	return page[start:end]
-}
-
-// assertChip holds that a row's state chip reads exactly this. The chip is the
-// one word a reader takes the project's status from.
-func assertChip(t *testing.T, row, deliverableID, want string) {
-	t.Helper()
-	if !strings.Contains(row, ">"+want+"</span>") {
-		t.Errorf("deliverable %s: state chip is not %q:\n%s", deliverableID, want, row)
-	}
-}
-
-// assertNotUserReported holds the other half of the provenance split: an
-// observed fact must not be marked as a person's claim.
-func assertNotUserReported(t *testing.T, row, deliverableID string) {
-	t.Helper()
-	if strings.Contains(row, userReportedMark) {
-		t.Errorf("deliverable %s is marked User-reported but nothing was reported by a person:\n%s", deliverableID, row)
+	d := deliverableByID(t, baseURL, "cow", deliverableID)
+	gotState, _ := d["reported_state"].(string)
+	gotProvenance, _ := d["reported_provenance"].(string)
+	if gotState != state || gotProvenance != provenance {
+		t.Errorf("deliverable %s: reported %q (%q), want %q (%q)", deliverableID, gotState, gotProvenance, state, provenance)
 	}
 }
 

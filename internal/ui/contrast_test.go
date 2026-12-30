@@ -15,15 +15,12 @@ package ui
 // 24px (which is all of the cockpit's text) and 3:1 for a control boundary.
 
 import (
-	"context"
 	"io"
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/a-h/templ"
 )
 
 // builtCSS returns the stylesheet that actually ships, not the Tailwind
@@ -331,136 +328,5 @@ func TestControlsOutlineWithTheControlToken(t *testing.T) {
 		if !strings.Contains(flat, want) {
 			t.Errorf("a control's boundary no longer uses --control-line: %q (WCAG 1.4.11)", want)
 		}
-	}
-}
-
-// --- the creation form ----------------------------------------------------
-
-// formPages renders the creation form in both states — first render and
-// rejected submit — because the accessible behaviour of a rejected submit is
-// the half that had nothing holding it.
-func formPages(t *testing.T) map[string]string {
-	t.Helper()
-	proj := CockpitProject{ID: "p", Name: "Project", Key: "P"}
-	shell := func(errMsg string) FormShell {
-		return FormShell{Page: PageProps{Title: "t"}, Project: proj, Action: "/a", CancelURL: "/c", Error: errMsg}
-	}
-	comps := map[string]templ.Component{
-		"deliverable":       NewDeliverable(NewDeliverableView{Form: shell("")}),
-		"deliverable/error": NewDeliverable(NewDeliverableView{Form: shell("A name is required.")}),
-	}
-	out := make(map[string]string, len(comps))
-	for name, c := range comps {
-		var b strings.Builder
-		if err := c.Render(context.Background(), &b); err != nil {
-			t.Fatalf("render %s: %v", name, err)
-		}
-		out[name] = b.String()
-	}
-	return out
-}
-
-var (
-	controlRe = regexp.MustCompile(`<(input|select|textarea)\b[^>]*>`)
-	attrRe    = regexp.MustCompile(`\b([a-z-]+)="([^"]*)"`)
-)
-
-func attrs(tag string) map[string]string {
-	out := map[string]string{}
-	for _, m := range attrRe.FindAllStringSubmatch(tag, -1) {
-		out[m[1]] = m[2]
-	}
-	return out
-}
-
-// TestEveryFormControlIsLabelled holds WCAG 4.1.2 Name, Role, Value: a control
-// a screen reader reaches with no accessible name is an unnamed edit box. The
-// forms label every control with <label for>, so the check is that each
-// control's id is the target of exactly one such label.
-func TestEveryFormControlIsLabelled(t *testing.T) {
-	for name, body := range formPages(t) {
-		labelled := map[string]int{}
-		for _, m := range regexp.MustCompile(`<label for="([^"]+)"`).FindAllStringSubmatch(body, -1) {
-			labelled[m[1]]++
-		}
-		seen := 0
-		for _, tag := range controlRe.FindAllString(body, -1) {
-			a := attrs(tag)
-			if a["type"] == "hidden" || a["type"] == "submit" {
-				continue
-			}
-			seen++
-			switch {
-			case a["id"] == "":
-				t.Errorf("%s: a form control has no id, so no <label for> can name it: %s (WCAG 4.1.2)", name, tag)
-			case labelled[a["id"]] == 0:
-				t.Errorf("%s: control %q has no <label for=%q> (WCAG 4.1.2)", name, a["id"], a["id"])
-			case labelled[a["id"]] > 1:
-				t.Errorf("%s: control %q is named by %d labels (WCAG 4.1.2)", name, a["id"], labelled[a["id"]])
-			}
-		}
-		if seen < 3 {
-			t.Errorf("%s: found only %d controls; the fixture is not rendering the form", name, seen)
-		}
-	}
-}
-
-// TestFieldHintIsAssociatedWithItsField holds WCAG 1.3.1 Info and
-// Relationships. The deliverable URL field's note explains what the field is
-// for, but it sat beside the input as a plain <span>: a screen reader arriving
-// on the input announced the label and nothing else. aria-describedby is the
-// relationship that was only visual.
-func TestFieldHintIsAssociatedWithItsField(t *testing.T) {
-	for name, body := range formPages(t) {
-		for _, m := range regexp.MustCompile(`<span id="([^"]+)" class="hint"`).FindAllStringSubmatch(body, -1) {
-			if !strings.Contains(body, `aria-describedby="`+m[1]+`"`) {
-				t.Errorf("%s: the hint %q describes no field (WCAG 1.3.1)", name, m[1])
-			}
-		}
-		for _, m := range regexp.MustCompile(`aria-describedby="([^"]+)"`).FindAllStringSubmatch(body, -1) {
-			if !strings.Contains(body, `id="`+m[1]+`"`) {
-				t.Errorf("%s: aria-describedby points at %q, which nothing declares (WCAG 1.3.1)", name, m[1])
-			}
-		}
-		// A .hint that never gained an id would pass the first loop vacuously.
-		if strings.Contains(body, `class="hint"`) && !strings.Contains(body, `<span id="url-hint" class="hint"`) {
-			t.Errorf("%s: a .hint renders without an id, so it can describe nothing (WCAG 1.3.1)", name)
-		}
-	}
-}
-
-// TestRejectedSubmitAnnouncesItself holds what happens to a screen-reader user
-// who submits an invalid form. The message used to sit in an aria-live region,
-// which announces nothing here: a live region fires for a change to a document
-// already on screen, and a rejected submit is a whole new document, so the
-// user landed at the top of a reloaded page with no signal that anything had
-// been rejected. Moving focus to the message is what reaches them.
-func TestRejectedSubmitAnnouncesItself(t *testing.T) {
-	pages := formPages(t)
-	for name, body := range pages {
-		rejected := strings.HasSuffix(name, "/error")
-		if got := strings.Contains(body, `class="formerr"`); got != rejected {
-			t.Errorf("%s: .formerr rendered=%v, want %v", name, got, rejected)
-		}
-		if strings.Contains(body, "aria-live") {
-			t.Errorf("%s: the form carries an aria-live region, which announces nothing across a page load — move focus instead", name)
-		}
-		if !rejected {
-			continue
-		}
-		if !strings.Contains(body, `<p id="form-error" class="formerr" tabindex="-1" autofocus>`) {
-			t.Errorf("%s: the validation message must take focus on load, or the rejection is never announced", name)
-		}
-		// Two autofocus elements leave which one wins to the browser; the
-		// field's is conditional so the message's is the only one on a
-		// rejected submit.
-		if n := strings.Count(body, "autofocus"); n != 1 {
-			t.Errorf("%s: %d elements carry autofocus, want exactly 1 (the message)", name, n)
-		}
-	}
-	// The first field keeps its autofocus on a clean render — the message is
-	// only meant to take it away when there is a message.
-	if !strings.Contains(pages["deliverable"], `id="name"`) || !strings.Contains(pages["deliverable"], "autofocus") {
-		t.Error("deliverable: the name field should still autofocus on a first render")
 	}
 }

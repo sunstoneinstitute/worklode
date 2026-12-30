@@ -63,7 +63,7 @@ export function Section({
   return (
     <section aria-label={title} id={id} className={cn("flex min-w-0 flex-col gap-3", className)}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-medium">
+        <h2 className="min-w-0 text-lg font-medium wrap-anywhere">
           {title}
           {count === undefined ? null : <span className="ml-2 text-sm font-normal text-text-primary/60">{count}</span>}
         </h2>

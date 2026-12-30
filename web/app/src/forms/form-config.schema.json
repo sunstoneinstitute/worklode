@@ -77,7 +77,7 @@
           "additionalProperties": false,
           "properties": {
             "field": { "type": "string" },
-            "widget": { "enum": ["text", "textarea", "clearable", "select", "date", "person", "people", "richtext", "rows"] },
+            "widget": { "enum": ["text", "textarea", "clearable", "select", "date", "person", "people", "richtext", "rows", "checkbox"] },
             "placeholder": { "type": "string" },
             "hideLabel": { "type": "boolean" },
             "sendWhenChanged": { "type": "boolean" },

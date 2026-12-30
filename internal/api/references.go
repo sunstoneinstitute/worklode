@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
@@ -56,13 +57,13 @@ func (s *server) createReference(w http.ResponseWriter, r *http.Request) {
 	}
 	in := store.CreateEntityEdgeInput{
 		FromKind:  req.FromKind,
-		From:      req.From,
+		From:      strings.TrimSpace(req.From),
 		ToKind:    req.ToKind,
-		To:        req.To,
+		To:        strings.TrimSpace(req.To),
 		Rel:       req.Rel,
 		CreatedBy: actorIDFrom(r),
 	}
-	created, err := s.recordReference(r.Context(), "cli", in)
+	created, err := s.recordReference(r.Context(), writeSource(r), in)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
