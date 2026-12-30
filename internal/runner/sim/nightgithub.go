@@ -129,7 +129,7 @@ func (g githubPort) Merge(_ context.Context, number int64, head string, until ti
 		return nil
 	case pr.head != head:
 		return runner.ErrHeadMoved
-	case !until.IsZero() && !g.h.w.Now().Before(until):
+	case !until.IsZero() && !g.h.w.now.Before(until):
 		return runner.ErrTooLate
 	}
 	if err := g.h.enqueue(pr); err != nil {
