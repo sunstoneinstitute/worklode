@@ -1,0 +1,108 @@
+2026-12-25T17:56:51.1801341Z   TEST_SPARQL_URL: http://127.0.0.1:33494
+2026-12-25T17:56:51.1801809Z ##[endgroup]
+2026-12-25T17:56:51.1964265Z go build -trimpath -o bin/lode ./cmd/lode
+2026-12-25T17:56:52.5169892Z ##[group]Run make test
+2026-12-25T17:56:52.5170429Z [36;1mmake test[0m
+2026-12-25T17:56:52.5201375Z shell: /usr/bin/bash -e {0}
+2026-12-25T17:56:52.5201747Z env:
+2026-12-25T17:56:52.5202041Z   GOTOOLCHAIN: local
+2026-12-25T17:56:52.5202454Z   TEST_SPARQL_URL: http://127.0.0.1:33494
+2026-12-25T17:56:52.5203484Z   TEST_POSTGRES_DSN: ***localhost:15432/postgres?sslmode=disable
+2026-12-25T17:56:52.5204004Z   TESTCOUNT: -count=1
+2026-12-25T17:56:52.5204321Z ##[endgroup]
+2026-12-25T17:56:52.5393124Z go test -trimpath -race -count=1 ./...
+2026-12-25T17:56:55.0584492Z ok  	github.com/sunstoneinstitute/worklode	1.347s
+2026-12-25T17:56:56.1269677Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode	1.406s
+2026-12-25T17:56:56.1270569Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-eventbus	1.016s
+2026-12-25T17:56:56.1271503Z ?   	github.com/sunstoneinstitute/worklode/cmd/lode-gate-check	[no test files]
+2026-12-25T17:56:56.1272350Z ?   	github.com/sunstoneinstitute/worklode/cmd/lode-hook	[no test files]
+2026-12-25T17:56:56.1272903Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-migrate	1.208s
+2026-12-25T17:56:57.0063774Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-server	1.184s
+2026-12-25T17:56:57.0064682Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-statusline	1.019s
+2026-12-25T17:56:57.0065443Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-watch	1.011s
+2026-12-25T17:57:25.4829290Z ok  	github.com/sunstoneinstitute/worklode/internal/api	29.573s
+2026-12-25T17:57:25.4830139Z ok  	github.com/sunstoneinstitute/worklode/internal/archive	2.251s
+2026-12-25T17:57:25.4830680Z ok  	github.com/sunstoneinstitute/worklode/internal/blobref	1.040s
+2026-12-25T17:57:25.4831196Z ok  	github.com/sunstoneinstitute/worklode/internal/blobstore	1.027s
+2026-12-25T17:57:25.4831707Z ?   	github.com/sunstoneinstitute/worklode/internal/buildinfo	[no test files]
+2026-12-25T17:57:25.4832166Z ok  	github.com/sunstoneinstitute/worklode/internal/cli	9.715s
+2026-12-25T17:57:42.4407265Z --- FAIL: TestAgentSurfaces (0.10s)
+2026-12-25T17:57:42.4408573Z     agentsurfaces_test.go:351: agent-facing docs name CLI surface that no longer exists:
+2026-12-25T17:57:42.4409323Z         
+2026-12-25T17:57:42.4410475Z         plugins/claude/lode/skills/start-agent-loop/SKILL.md:36: "frontier" is not a subcommand of "lode task"
+2026-12-25T17:57:42.4411456Z         	lode task frontier --json
+2026-12-25T17:57:42.4412004Z         
+2026-12-25T17:57:42.4412908Z         Fix the docs, or add the invocation to internal/cmd/testdata/agent-surface-exempt.txt
+2026-12-25T17:57:42.4414259Z         with a comment saying why. See docs/agent-surfaces.md — and note that it lists
+2026-12-25T17:57:42.4415328Z         downstream surfaces this test cannot see, in particular worklode-onboarding in
+2026-12-25T17:57:42.4416134Z         sunstoneinstitute/claude-plugins.
+2026-12-25T17:57:42.4416876Z 2026/12/25 18:56:58 INFO http request method=POST path=/api/v1/projects status=201 duration=2.744622ms
+2026-12-25T17:57:42.4417883Z 2026/12/25 18:56:58 INFO http request method=POST path=/api/v1/approvals/1/decide status=200 duration=5.477544ms
+2026-12-25T17:57:42.4418886Z 2026/12/25 18:56:58 INFO http request method=POST path=/api/v1/tasks status=201 duration=15.515743ms
+2026-12-25T17:57:42.4419872Z 2026/12/25 18:56:58 INFO http request method=POST path=/api/v1/approvals status=201 duration=2.282227ms
+2026-12-25T17:57:42.4421517Z 2026/12/25 18:56:58 INFO http request method=POST path=/api/v1/approvals/2/decide status=403 duration=2.245065ms
+2026-12-25T17:57:42.4422508Z 2026/12/25 18:56:58 INFO http request method=POST path=/api/v1/projects status=201 duration=2.082952ms
+2026-12-25T17:57:42.4423429Z 2026/12/25 18:56:58 INFO http request method=POST path=/api/v1/tasks status=201 duration=11.395842ms
+2026-12-25T17:57:42.4424360Z 2026/12/25 18:56:58 INFO http request method=POST path=/api/v1/approvals status=201 duration=3.18849ms
+2026-12-25T17:57:42.4425751Z 2026/12/25 18:56:58 INFO http request method=POST path=/api/v1/docs status=201 duration=14.678075ms
+2026-12-25T17:57:42.4426676Z 2026/12/25 18:56:58 INFO http request method=GET path=/api/v1/docs/resolve status=200 duration=1.679249ms
+2026-12-25T17:57:42.4466272Z 2026/12/25 18:57:00 INFO http request method=DELETE path=/api/v1/docs/1 status=200 duration=4.391341ms
+2026-12-25T17:57:42.4519203Z 2026/12/25 18:57:03 INFO http request method=POST path=/api/v1/docs/1/revise status=200 duration=4.042041ms
+2026-12-25T17:57:42.4562061Z 2026/12/25 18:57:04 INFO http request method=POST path=/api/v1/docs status=201 duration=9.07087ms
+2026-12-25T17:57:42.4609414Z 2026/12/25 18:57:05 INFO http request method=GET path=/api/v1/docs/resolve status=200 duration=682.737µs
+2026-12-25T17:57:42.4662116Z 2026/12/25 18:57:06 INFO http request method=POST path=/api/v1/docs status=201 duration=7.155643ms
+2026-12-25T17:57:42.4706673Z 2026/12/25 18:57:07 INFO http request method=PUT path=/api/v1/docs/2/edges status=200 duration=12.382841ms
+2026-12-25T17:57:42.4744946Z 2026/12/25 18:57:08 INFO http request method=GET path=/api/v1/docs/resolve status=200 duration=1.70833ms
+2026-12-25T17:57:42.4780475Z 2026/12/25 18:57:09 INFO http request method=PUT path=/api/v1/docs/5/edges status=200 duration=9.371947ms
+2026-12-25T17:57:42.4816156Z 2026/12/25 18:57:18 INFO http request method=GET path=/api/v1/tasks/PROJ-1 status=200 duration=13.625438ms
+2026-12-25T17:57:42.4881674Z 2026/12/25 18:57:22 INFO http request method=POST path=/api/v1/projects status=201 duration=1.80685ms
+2026-12-25T17:57:42.4926078Z 2026/12/25 18:57:24 INFO http request method=POST path=/api/v1/tasks/PROJ-1/lease/worktree status=200 duration=1.892869ms
+2026-12-25T17:57:42.4971285Z 2026/12/25 18:57:26 INFO http request method=POST path=/api/v1/projects status=201 duration=1.991275ms
+2026-12-25T17:57:42.5015587Z 2026/12/25 18:57:27 INFO http request method=GET path=/api/v1/tasks/PROJ-1/brief status=200 duration=6.583736ms
+2026-12-25T17:57:42.5063924Z 2026/12/25 18:57:29 INFO http request method=POST path=/api/v1/projects/proj/participants status=404 duration=1.08762ms
+2026-12-25T17:57:42.5110695Z 2026/12/25 18:57:32 INFO http request method=GET path=/api/v1/reviews/1/events status=204 duration=1.002002289s
+2026-12-25T17:57:42.5159280Z 2026/12/25 18:57:33 INFO http request method=POST path=/api/v1/docs/1/reviewers status=200 duration=5.663229ms
+2026-12-25T17:57:42.5194811Z 2026/12/25 18:57:34 INFO http request method=GET path=/api/v1/tasks/PROJ-1/timeline status=200 duration=4.455098ms
+2026-12-25T17:57:42.5228891Z       --names string      comma-separated names to pack
+2026-12-25T17:57:42.5261016Z 2026/12/25 18:57:38 INFO http request method=GET path=/api/v1/tasks/PROJ-1 status=200 duration=12.435347ms
+2026-12-25T17:57:42.5301651Z 2026/12/25 18:57:39 INFO http request method=POST path=/api/v1/projects status=201 duration=1.754497ms
+2026-12-25T17:57:42.5344361Z 2026/12/25 18:57:40 INFO http request method=GET path=/api/v1/tasks/PROJ-1 status=200 duration=5.58276ms
+2026-12-25T17:57:42.5363546Z 2026/12/25 18:57:41 INFO http request method=POST path=/api/v1/tasks/PROJ-13/state status=200 duration=2.977641ms
+2026-12-25T17:57:42.5385724Z 2026/12/25 18:57:42 INFO http request method=POST path=/api/v1/projects status=201 duration=2.274041ms
+2026-12-25T17:57:42.5385983Z 2026/12/25 18:57:42 INFO http request method=POST path=/api/v1/tasks status=201 duration=9.727075ms
+2026-12-25T17:57:42.5386279Z 2026/12/25 18:57:42 INFO http request method=POST path=/api/v1/tasks/PROJ-1/tokens status=201 duration=3.829245ms
+2026-12-25T17:57:42.5386363Z FAIL
+2026-12-25T17:57:42.5386655Z FAIL	github.com/sunstoneinstitute/worklode/internal/cmd	46.531s
+2026-12-25T17:57:42.5386953Z ok  	github.com/sunstoneinstitute/worklode/internal/corpusindex	1.031s
+2026-12-25T17:57:42.5387147Z ok  	github.com/sunstoneinstitute/worklode/internal/derive	1.100s
+2026-12-25T17:57:42.5387336Z ok  	github.com/sunstoneinstitute/worklode/internal/designdoc	1.262s
+2026-12-25T17:57:42.5387544Z ok  	github.com/sunstoneinstitute/worklode/internal/disttest	1.565s
+2026-12-25T17:57:42.5387840Z ok  	github.com/sunstoneinstitute/worklode/internal/embed	1.058s
+2026-12-25T17:57:42.5388130Z ok  	github.com/sunstoneinstitute/worklode/internal/eventbus	3.811s
+2026-12-25T17:57:42.5388444Z ok  	github.com/sunstoneinstitute/worklode/internal/ffmpeg	1.026s
+2026-12-25T17:57:42.5388716Z ok  	github.com/sunstoneinstitute/worklode/internal/gate	1.042s
+2026-12-25T17:57:42.5389027Z ok  	github.com/sunstoneinstitute/worklode/internal/gitexec	2.027s
+2026-12-25T17:57:42.5389300Z ok  	github.com/sunstoneinstitute/worklode/internal/githooks	1.366s
+2026-12-25T17:57:42.5389542Z ok  	github.com/sunstoneinstitute/worklode/internal/githubauth	3.587s
+2026-12-25T17:57:42.5389833Z ok  	github.com/sunstoneinstitute/worklode/internal/graphproj	1.119s
+2026-12-25T17:57:42.5390192Z ?   	github.com/sunstoneinstitute/worklode/internal/graphproj/graphtest	[no test files]
+2026-12-25T17:57:42.5399996Z ok  	github.com/sunstoneinstitute/worklode/internal/statusline	1.254s
+2026-12-25T17:57:56.7999423Z ok  	github.com/sunstoneinstitute/worklode/internal/store	59.858s
+2026-12-25T17:57:56.7999959Z ok  	github.com/sunstoneinstitute/worklode/internal/storederive	1.982s
+2026-12-25T17:57:56.8000413Z ok  	github.com/sunstoneinstitute/worklode/internal/summary	1.168s
+2026-12-25T17:57:56.8000855Z ok  	github.com/sunstoneinstitute/worklode/internal/tokencrypt	1.011s
+2026-12-25T17:57:56.8001291Z ok  	github.com/sunstoneinstitute/worklode/internal/typesafe	1.032s
+2026-12-25T17:57:56.8001701Z ok  	github.com/sunstoneinstitute/worklode/internal/ui	1.173s
+2026-12-25T17:57:56.8002140Z ok  	github.com/sunstoneinstitute/worklode/internal/watcher	1.168s
+2026-12-25T17:57:56.8002569Z ok  	github.com/sunstoneinstitute/worklode/internal/webapp	1.014s
+2026-12-25T17:57:56.8002986Z ok  	github.com/sunstoneinstitute/worklode/internal/worktree	1.959s
+2026-12-25T17:57:56.8003307Z FAIL
+2026-12-25T17:57:56.8170316Z make: *** [Makefile:36: test] Error 1
+2026-12-25T17:57:56.8193054Z ##[error]Process completed with exit code 2.
+2026-12-25T17:57:56.8249556Z ##[group]Run docker rm -f "oxigraph-ci-51825372164-1" || true
+2026-12-25T17:57:56.8250097Z [36;1mdocker rm -f "oxigraph-ci-51825372164-1" || true[0m
+2026-12-25T17:57:56.8280376Z shell: /usr/bin/bash -e {0}
+2026-12-25T17:57:56.8280642Z env:
+2026-12-25T17:57:56.8280845Z   GOTOOLCHAIN: local
+2026-12-25T17:57:56.8281106Z   TEST_SPARQL_URL: http://127.0.0.1:33494
+2026-12-25T17:57:56.8281375Z ##[endgroup]

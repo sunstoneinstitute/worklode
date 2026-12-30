@@ -1,0 +1,87 @@
+2026-12-22T23:48:23.5002274Z ##[group]BuildKit version
+2026-12-22T23:48:23.5002626Z worklode-ci0: v0.32.2
+2026-12-22T23:48:23.5003201Z ##[endgroup]
+2026-12-22T23:48:24.5354020Z ##[group]Run docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+2026-12-22T23:48:24.5354994Z with:
+2026-12-22T23:48:24.5355407Z   context: .
+2026-12-22T23:48:24.5362247Z   target: server
+2026-12-22T23:48:24.5363014Z   push: false
+2026-12-22T23:48:24.5363439Z   tags: worklode:ci
+2026-12-22T23:48:24.5363887Z   load: false
+2026-12-22T23:48:24.5364286Z   no-cache: false
+2026-12-22T23:48:24.5364701Z   pull: false
+2026-12-22T23:48:24.5370505Z   github-token: ***
+2026-12-22T23:48:24.5370958Z env:
+2026-12-22T23:48:24.5371417Z   REGISTRY: ghcr.io/sunstoneinstitute
+2026-12-22T23:48:24.5371999Z   APP: worklode
+2026-12-22T23:48:24.5372427Z ##[endgroup]
+2026-12-22T23:48:25.0070607Z ##[group]GitHub Actions runtime token ACs
+2026-12-22T23:48:25.0080953Z refs/pull/1175/merge: read/write
+2026-12-22T23:48:25.0081641Z refs/heads/main: read
+2026-12-22T23:48:25.0082697Z ##[endgroup]
+2026-12-22T23:48:25.0083524Z ##[group]Docker info
+2026-12-22T23:48:25.0136559Z [command]/usr/bin/docker version
+2026-12-22T23:48:25.0505329Z Client: Docker Engine - Community
+2026-12-22T23:48:25.0509967Z  Version:           29.5.3
+2026-12-22T23:48:25.0510427Z  API version:       1.54
+2026-12-22T23:48:25.0510924Z  Go version:        go1.26.4
+2026-12-22T23:48:25.0511445Z  Git commit:        d1c06ef
+2026-12-22T23:48:25.0511981Z  Built:             Wed Jun  3 18:00:10 2026
+2026-12-22T23:48:25.0512735Z  OS/Arch:           linux/amd64
+2026-12-22T23:48:25.0513306Z  Context:           default
+2026-12-22T23:48:25.0516380Z 
+2026-12-22T23:48:25.0518574Z Server: Docker Engine - Community
+2026-12-22T23:48:25.0519262Z  Engine:
+2026-12-22T23:48:25.0520038Z   Version:          29.5.3
+2026-12-22T23:48:25.0520592Z   API version:      1.54 (minimum version 1.40)
+2026-12-22T23:48:25.0521220Z   Go version:       go1.26.4
+2026-12-22T23:48:25.0521785Z   Git commit:       285b471
+2026-12-22T23:48:25.0522344Z   Built:            Wed Jun  3 18:00:10 2026
+2026-12-22T23:48:25.0522919Z   OS/Arch:          linux/amd64
+2026-12-22T23:48:25.0523493Z   Experimental:     false
+2026-12-22T23:48:25.0524020Z  containerd:
+2026-12-22T23:48:25.0524472Z   Version:          v2.2.4
+2026-12-22T23:48:25.0525429Z   GitCommit:        193637f7ee8ae5f5aa5248f49e7baa3e6164966e
+2026-12-22T23:48:25.0526073Z  runc:
+2026-12-22T23:48:25.0526558Z   Version:          1.3.5
+2026-12-22T23:48:25.0527089Z   GitCommit:        v1.3.5-0-g488fc13e
+2026-12-22T23:48:25.0527689Z  docker-init:
+2026-12-22T23:48:25.1704854Z   apparmor
+2026-12-22T23:48:25.6189024Z           "filter": [
+2026-12-22T23:48:27.0196497Z #7 resolve docker.io/library/golang:1.27@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a done
+2026-12-22T23:48:27.3816922Z 
+2026-12-22T23:48:27.3817083Z #21 [web 7/7] RUN pnpm build
+2026-12-22T23:48:27.4299228Z #21 0.220 $ tsc -b && vite build
+2026-12-22T23:48:28.8445049Z #21 1.634 src/jump.test.ts(6,8): error TS2882: Cannot find module or type declarations for side-effect import of '../../../internal/ui/assets/jump.js'.
+2026-12-22T23:48:29.0318042Z #21 1.724 [ELIFECYCLE] Command failed with exit code 1.
+2026-12-22T23:48:29.0318840Z #21 ERROR: process "/bin/sh -c pnpm build" did not complete successfully: exit code: 1
+2026-12-22T23:48:29.0486697Z ------
+2026-12-22T23:48:29.0487219Z  > [web 7/7] RUN pnpm build:
+2026-12-22T23:48:29.0487656Z 0.220 $ tsc -b && vite build
+2026-12-22T23:48:29.0488579Z 1.634 src/jump.test.ts(6,8): error TS2882: Cannot find module or type declarations for side-effect import of '../../../internal/ui/assets/jump.js'.
+2026-12-22T23:48:29.0489595Z 1.724 [ELIFECYCLE] Command failed with exit code 1.
+2026-12-22T23:48:29.0490017Z ------
+2026-12-22T23:48:29.0491588Z WARNING: No output specified with docker-container driver. Build result will only remain in the build cache. To push result image into registry use --push or to load image into docker use --load
+2026-12-22T23:48:29.0505138Z Dockerfile:17
+2026-12-22T23:48:29.0508757Z --------------------
+2026-12-22T23:48:29.0509532Z   15 |         pnpm install --frozen-lockfile
+2026-12-22T23:48:29.0510149Z   16 |     COPY web/app/ ./
+2026-12-22T23:48:29.0510713Z   17 | >>> RUN pnpm build
+2026-12-22T23:48:29.0511785Z   18 |     
+2026-12-22T23:48:29.0512282Z   19 |     FROM golang:1.27 AS build
+2026-12-22T23:48:29.0512747Z --------------------
+2026-12-22T23:48:29.0513537Z ERROR: failed to build: failed to solve: process "/bin/sh -c pnpm build" did not complete successfully: exit code: 1
+2026-12-22T23:48:29.0622377Z ##[group]Reference
+2026-12-22T23:48:29.2225926Z sunstone-cms-ci/sunstone-cms-ci0/ohu3jd95q2z1swyr3bilxnp00
+2026-12-22T23:48:29.2227204Z ##[endgroup]
+2026-12-22T23:48:29.2227663Z ##[group]Check build summary support
+2026-12-22T23:48:29.2230909Z Build summary supported!
+2026-12-22T23:48:29.2231540Z ##[endgroup]
+2026-12-22T23:48:29.2253091Z ##[error]buildx failed with: failed to build: failed to solve: process "/bin/sh -c pnpm build" did not complete successfully: exit code: 1
+2026-12-22T23:48:29.4345190Z Post job cleanup.
+2026-12-22T23:48:29.6624143Z ##[group]Generating build summary
+2026-12-22T23:48:29.7318815Z exporting build record to /home/ghrunner/runners/default-1/_work/_temp/docker-actions-toolkit-fV3OJs/export
+2026-12-22T23:48:29.8944742Z [command]/usr/bin/docker buildx history export --builder sunstone-cms-ci --output /home/ghrunner/runners/default-1/_work/_temp/docker-actions-toolkit-fV3OJs/export/sunstoneinstitute~worklode~OHU3JD.dockerbuild ohu3jd95q2z1swyr3bilxnp00 --finalize
+2026-12-22T23:48:30.0489610Z Build record written to /home/ghrunner/runners/default-1/_work/_temp/docker-actions-toolkit-fV3OJs/export/sunstoneinstitute~worklode~OHU3JD.dockerbuild (19.64 KB)
+2026-12-22T23:48:30.0490739Z Uploading sunstoneinstitute~worklode~OHU3JD.dockerbuild as an artifact
+2026-12-22T23:48:30.0496051Z Artifact name is valid!

@@ -1,0 +1,70 @@
+2026-12-29T12:28:23.3278917Z   TEST_SPARQL_URL: http://127.0.0.1:33558
+2026-12-29T12:28:23.3281125Z ##[endgroup]
+2026-12-29T12:28:23.3456611Z go build -trimpath -o bin/lode ./cmd/lode
+2026-12-29T12:28:26.2055867Z ##[group]Run make test
+2026-12-29T12:28:26.2056174Z [36;1mmake test[0m
+2026-12-29T12:28:26.2075824Z shell: /usr/bin/bash -e {0}
+2026-12-29T12:28:26.2076123Z env:
+2026-12-29T12:28:26.2076359Z   GOTOOLCHAIN: local
+2026-12-29T12:28:26.2076662Z   TEST_SPARQL_URL: http://127.0.0.1:33558
+2026-12-29T12:28:26.2077440Z   TEST_POSTGRES_DSN: ***localhost:15432/postgres?sslmode=disable
+2026-12-29T12:28:26.2077783Z   TESTCOUNT: 
+2026-12-29T12:28:26.2077997Z ##[endgroup]
+2026-12-29T12:28:26.2165819Z go test -trimpath -race  ./...
+2026-12-29T12:28:27.6867473Z --- FAIL: TestNoOversizedGoFiles (0.21s)
+2026-12-29T12:28:27.6868684Z     filerule_test.go:103: file size ceiling:
+2026-12-29T12:28:27.6869499Z         	internal/cmd/task.go is 2001 lines, over the 2000 ceiling
+2026-12-29T12:28:27.6870363Z         
+2026-12-29T12:28:27.6871050Z         Split the file along the seam its declarations already show, into per-feature
+2026-12-29T12:28:27.6872136Z         files in the same package (CLAUDE.md, Conventions). Adding a grandfathered
+2026-12-29T12:28:27.6873014Z         entry is for a file that predates the rule, not for one you just grew.
+2026-12-29T12:28:27.6873517Z FAIL
+2026-12-29T12:28:27.6874391Z FAIL	github.com/sunstoneinstitute/worklode	0.229s
+2026-12-29T12:28:33.8002044Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode	1.279s
+2026-12-29T12:28:33.8002581Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-eventbus	1.013s
+2026-12-29T12:28:33.8003086Z ?   	github.com/sunstoneinstitute/worklode/cmd/lode-gate-check	[no test files]
+2026-12-29T12:28:36.4214109Z ?   	github.com/sunstoneinstitute/worklode/cmd/lode-hook	[no test files]
+2026-12-29T12:28:36.4215013Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-migrate	1.179s
+2026-12-29T12:28:40.8490423Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-server	1.150s
+2026-12-29T12:28:40.8491320Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-statusline	1.017s
+2026-12-29T12:28:40.8492161Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-watch	(cached)
+2026-12-29T12:29:18.6528079Z ok  	github.com/sunstoneinstitute/worklode/internal/api	30.213s
+2026-12-29T12:29:18.6528819Z ok  	github.com/sunstoneinstitute/worklode/internal/archive	2.119s
+2026-12-29T12:29:18.6530086Z ok  	github.com/sunstoneinstitute/worklode/internal/blobref	(cached)
+2026-12-29T12:29:18.6530810Z ok  	github.com/sunstoneinstitute/worklode/internal/blobstore	(cached)
+2026-12-29T12:29:18.6531303Z ?   	github.com/sunstoneinstitute/worklode/internal/buildinfo	[no test files]
+2026-12-29T12:29:18.6531922Z ok  	github.com/sunstoneinstitute/worklode/internal/cli	8.983s
+2026-12-29T12:29:35.6644315Z ok  	github.com/sunstoneinstitute/worklode/internal/cmd	47.023s
+2026-12-29T12:29:35.6645174Z ok  	github.com/sunstoneinstitute/worklode/internal/corpusindex	1.028s
+2026-12-29T12:29:35.6645835Z ok  	github.com/sunstoneinstitute/worklode/internal/derive	1.069s
+2026-12-29T12:29:35.6646458Z ok  	github.com/sunstoneinstitute/worklode/internal/designdoc	1.255s
+2026-12-29T12:29:35.6647281Z ok  	github.com/sunstoneinstitute/worklode/internal/disttest	1.518s
+2026-12-29T12:29:35.6648036Z ok  	github.com/sunstoneinstitute/worklode/internal/embed	(cached)
+2026-12-29T12:29:35.6648685Z ok  	github.com/sunstoneinstitute/worklode/internal/eventbus	3.175s
+2026-12-29T12:29:35.6649340Z ok  	github.com/sunstoneinstitute/worklode/internal/ffmpeg	(cached)
+2026-12-29T12:29:35.6649865Z ok  	github.com/sunstoneinstitute/worklode/internal/gate	1.032s
+2026-12-29T12:29:35.6650284Z ok  	github.com/sunstoneinstitute/worklode/internal/gitexec	1.876s
+2026-12-29T12:29:35.6650732Z ok  	github.com/sunstoneinstitute/worklode/internal/githooks	(cached)
+2026-12-29T12:29:35.6651185Z ok  	github.com/sunstoneinstitute/worklode/internal/githubauth	2.473s
+2026-12-29T12:29:35.6651634Z ok  	github.com/sunstoneinstitute/worklode/internal/graphproj	1.113s
+2026-12-29T12:29:35.6652154Z ?   	github.com/sunstoneinstitute/worklode/internal/graphproj/graphtest	[no test files]
+2026-12-29T12:29:35.6668883Z ok  	github.com/sunstoneinstitute/worklode/internal/statusline	1.268s
+2026-12-29T12:29:51.4740069Z ok  	github.com/sunstoneinstitute/worklode/internal/store	60.151s
+2026-12-29T12:29:51.4740744Z ok  	github.com/sunstoneinstitute/worklode/internal/storederive	1.792s
+2026-12-29T12:29:51.4741358Z ok  	github.com/sunstoneinstitute/worklode/internal/summary	1.153s
+2026-12-29T12:29:51.4741963Z ok  	github.com/sunstoneinstitute/worklode/internal/tokencrypt	(cached)
+2026-12-29T12:29:51.4742592Z ok  	github.com/sunstoneinstitute/worklode/internal/typesafe	(cached)
+2026-12-29T12:29:51.4743476Z ok  	github.com/sunstoneinstitute/worklode/internal/ui	1.147s
+2026-12-29T12:29:51.4744040Z ok  	github.com/sunstoneinstitute/worklode/internal/watcher	1.148s
+2026-12-29T12:29:51.4744606Z ok  	github.com/sunstoneinstitute/worklode/internal/webapp	(cached)
+2026-12-29T12:29:51.4745187Z ok  	github.com/sunstoneinstitute/worklode/internal/worktree	(cached)
+2026-12-29T12:29:51.4745624Z FAIL
+2026-12-29T12:29:51.5294844Z make: *** [Makefile:36: test] Error 1
+2026-12-29T12:29:51.5321718Z ##[error]Process completed with exit code 2.
+2026-12-29T12:29:51.5374741Z ##[group]Run docker rm -f "oxigraph-ci-52520562432-1" || true
+2026-12-29T12:29:51.5375176Z [36;1mdocker rm -f "oxigraph-ci-52520562432-1" || true[0m
+2026-12-29T12:29:51.5393984Z shell: /usr/bin/bash -e {0}
+2026-12-29T12:29:51.5394239Z env:
+2026-12-29T12:29:51.5394444Z   GOTOOLCHAIN: local
+2026-12-29T12:29:51.5394712Z   TEST_SPARQL_URL: http://127.0.0.1:33558
+2026-12-29T12:29:51.5394983Z ##[endgroup]

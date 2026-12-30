@@ -1,0 +1,105 @@
+2026-12-14T09:20:32.3528216Z ##[group]BuildKit version
+2026-12-14T09:20:32.3529483Z worklode-ci0: v0.32.2
+2026-12-14T09:20:32.3531414Z ##[endgroup]
+2026-12-14T09:20:32.3983124Z ##[group]Run docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+2026-12-14T09:20:32.3985160Z with:
+2026-12-14T09:20:32.3986202Z   context: .
+2026-12-14T09:20:32.3987285Z   target: server
+2026-12-14T09:20:32.3988392Z   push: false
+2026-12-14T09:20:32.3989507Z   tags: worklode:ci
+2026-12-14T09:20:32.3990635Z   load: false
+2026-12-14T09:20:32.3991713Z   no-cache: false
+2026-12-14T09:20:32.3992817Z   pull: false
+2026-12-14T09:20:32.4003404Z   github-token: ***
+2026-12-14T09:20:32.4004510Z env:
+2026-12-14T09:20:32.4005618Z   REGISTRY: ghcr.io/sunstoneinstitute
+2026-12-14T09:20:32.4006997Z   APP: worklode
+2026-12-14T09:20:32.4008070Z ##[endgroup]
+2026-12-14T09:20:32.7302096Z ##[group]GitHub Actions runtime token ACs
+2026-12-14T09:20:32.7345812Z refs/pull/1153/merge: read/write
+2026-12-14T09:20:32.7347324Z refs/heads/main: read
+2026-12-14T09:20:32.7349405Z ##[endgroup]
+2026-12-14T09:20:32.7351210Z ##[group]Docker info
+2026-12-14T09:20:32.7353348Z [command]/usr/bin/docker version
+2026-12-14T09:20:32.7640662Z Client: Docker Engine - Community
+2026-12-14T09:20:32.7642418Z  Version:           29.5.3
+2026-12-14T09:20:32.7643867Z  API version:       1.54
+2026-12-14T09:20:32.7645290Z  Go version:        go1.26.4
+2026-12-14T09:20:32.7646716Z  Git commit:        d1c06ef
+2026-12-14T09:20:32.7648301Z  Built:             Wed Jun  3 18:00:10 2026
+2026-12-14T09:20:32.7649950Z  OS/Arch:           linux/amd64
+2026-12-14T09:20:32.7651398Z  Context:           default
+2026-12-14T09:20:32.7652285Z 
+2026-12-14T09:20:32.7652967Z Server: Docker Engine - Community
+2026-12-14T09:20:32.7654636Z  Engine:
+2026-12-14T09:20:32.7655805Z   Version:          29.5.3
+2026-12-14T09:20:32.7657596Z   API version:      1.54 (minimum version 1.40)
+2026-12-14T09:20:32.7660141Z   Go version:       go1.26.4
+2026-12-14T09:20:32.7662150Z   Git commit:       285b471
+2026-12-14T09:20:32.7663878Z   Built:            Wed Jun  3 18:00:10 2026
+2026-12-14T09:20:32.7665960Z   OS/Arch:          linux/amd64
+2026-12-14T09:20:32.7667877Z   Experimental:     false
+2026-12-14T09:20:32.7669421Z  containerd:
+2026-12-14T09:20:32.7670625Z   Version:          v2.2.4
+2026-12-14T09:20:32.7672605Z   GitCommit:        193637f7ee8ae5f5aa5248f49e7baa3e6164966e
+2026-12-14T09:20:32.7674730Z  runc:
+2026-12-14T09:20:32.7676789Z   Version:          1.3.5
+2026-12-14T09:20:32.7678506Z   GitCommit:        v1.3.5-0-g488fc13e
+2026-12-14T09:20:32.7680280Z  docker-init:
+2026-12-14T09:20:32.8373491Z   apparmor
+2026-12-14T09:20:33.1376687Z           "filter": [
+2026-12-14T09:20:34.5501330Z #6 DONE 0.0s
+2026-12-14T09:20:35.9426301Z 
+2026-12-14T09:20:35.9428041Z #23 [build 7/7] RUN --mount=type=cache,target=/go/pkg/mod     --mount=type=cache,target=/root/.cache/go-build     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-server ./cmd/lode-server &&     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-migrate ./cmd/lode-migrate &&     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-watch ./cmd/lode-watch
+2026-12-14T09:20:36.3107118Z #23 0.519 # github.com/sunstoneinstitute/worklode/internal/ui
+2026-12-14T09:20:36.3107964Z #23 0.519 internal/ui/agentsessions_templ.go:148:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:36.3109155Z #23 0.519 internal/ui/approvals_templ.go:194:51: undefined: templ.JoinURLErrs
+2026-12-14T09:20:36.3109852Z #23 0.519 internal/ui/approvals_templ.go:251:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:36.3110478Z #23 0.519 internal/ui/approvals_templ.go:296:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:36.3111114Z #23 0.519 internal/ui/approvals_templ.go:442:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:36.3111787Z #23 0.519 internal/ui/approvals_templ.go:460:54: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:36.3112576Z #23 0.519 internal/ui/approvals_templ.go:523:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:36.3113574Z #23 0.519 internal/ui/approvals_templ.go:536:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:36.3114682Z #23 0.519 internal/ui/approvals_templ.go:549:52: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:36.3116021Z #23 0.519 internal/ui/approvals_templ.go:683:54: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:36.3116960Z #23 0.519 internal/ui/approvals_templ.go:683:54: too many errors
+2026-12-14T09:20:39.6782541Z #23 ERROR: process "/bin/sh -c CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w\" -o /lode-server ./cmd/lode-server &&     CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w\" -o /lode-migrate ./cmd/lode-migrate &&     CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w\" -o /lode-watch ./cmd/lode-watch" did not complete successfully: exit code: 1
+2026-12-14T09:20:39.6863628Z ------
+2026-12-14T09:20:39.6865715Z  > [build 7/7] RUN --mount=type=cache,target=/go/pkg/mod     --mount=type=cache,target=/root/.cache/go-build     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-server ./cmd/lode-server &&     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-migrate ./cmd/lode-migrate &&     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-watch ./cmd/lode-watch:
+2026-12-14T09:20:39.6868012Z 0.519 internal/ui/approvals_templ.go:194:51: undefined: templ.JoinURLErrs
+2026-12-14T09:20:39.6868822Z 0.519 internal/ui/approvals_templ.go:251:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:39.6869568Z 0.519 internal/ui/approvals_templ.go:296:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:39.6870287Z 0.519 internal/ui/approvals_templ.go:442:53: undefined: templ.JoinURLErrs
+2026-12-14T09:20:39.6871133Z 0.519 internal/ui/approvals_templ.go:460:54: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:39.6872406Z 0.519 internal/ui/approvals_templ.go:523:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:39.6873150Z 0.519 internal/ui/approvals_templ.go:536:52: undefined: templ.JoinURLErrs
+2026-12-14T09:20:39.6873941Z 0.519 internal/ui/approvals_templ.go:549:52: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:39.6874791Z 0.519 internal/ui/approvals_templ.go:683:54: undefined: templ.ResolveAttributeValue
+2026-12-14T09:20:39.6875516Z 0.519 internal/ui/approvals_templ.go:683:54: too many errors
+2026-12-14T09:20:39.6876369Z ------
+2026-12-14T09:20:39.6877501Z WARNING: No output specified with docker-container driver. Build result will only remain in the build cache. To push result image into registry use --push or to load image into docker use --load
+2026-12-14T09:20:39.6878755Z Dockerfile:33
+2026-12-14T09:20:39.6879072Z --------------------
+2026-12-14T09:20:39.6879628Z   32 |     COPY --from=web /src/internal/webapp/dist ./internal/webapp/dist
+2026-12-14T09:20:39.6880312Z   33 | >>> RUN --mount=type=cache,target=/go/pkg/mod \
+2026-12-14T09:20:39.6880907Z   34 | >>>     --mount=type=cache,target=/root/.cache/go-build \
+2026-12-14T09:20:39.6881702Z   35 | >>>     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-server ./cmd/lode-server && \
+2026-12-14T09:20:39.6882696Z   36 | >>>     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-migrate ./cmd/lode-migrate && \
+2026-12-14T09:20:39.6883645Z   37 | >>>     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /lode-watch ./cmd/lode-watch
+2026-12-14T09:20:39.6884283Z   38 |     
+2026-12-14T09:20:39.6884573Z --------------------
+2026-12-14T09:20:39.6887071Z ERROR: failed to build: failed to solve: process "/bin/sh -c CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w\" -o /lode-server ./cmd/lode-server &&     CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w\" -o /lode-migrate ./cmd/lode-migrate &&     CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w\" -o /lode-watch ./cmd/lode-watch" did not complete successfully: exit code: 1
+2026-12-14T09:20:39.6924190Z ##[group]Reference
+2026-12-14T09:20:39.8328725Z sunstone-cms-ci/sunstone-cms-ci0/ftpt5x7so9kqtuwiyujufym3o
+2026-12-14T09:20:39.8329579Z ##[endgroup]
+2026-12-14T09:20:39.8330054Z ##[group]Check build summary support
+2026-12-14T09:20:39.8331754Z Build summary supported!
+2026-12-14T09:20:39.8332187Z ##[endgroup]
+2026-12-14T09:20:39.8351057Z ##[error]buildx failed with: failed to build: failed to solve: process "/bin/sh -c CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w\" -o /lode-server ./cmd/lode-server &&     CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w\" -o /lode-migrate ./cmd/lode-migrate &&     CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w\" -o /lode-watch ./cmd/lode-watch" did not complete successfully: exit code: 1
+2026-12-14T09:20:39.8538324Z Post job cleanup.
+2026-12-14T09:20:40.0808476Z ##[group]Generating build summary
+2026-12-14T09:20:40.1505296Z exporting build record to /home/ghrunner/runners/default-4/_work/_temp/docker-actions-toolkit-93DOyx/export
+2026-12-14T09:20:40.3066993Z [command]/usr/bin/docker buildx history export --builder sunstone-cms-ci --output /home/ghrunner/runners/default-4/_work/_temp/docker-actions-toolkit-93DOyx/export/sunstoneinstitute~worklode~FTPT5X.dockerbuild ftpt5x7so9kqtuwiyujufym3o --finalize
+2026-12-14T09:20:40.4353565Z Build record written to /home/ghrunner/runners/default-4/_work/_temp/docker-actions-toolkit-93DOyx/export/sunstoneinstitute~worklode~FTPT5X.dockerbuild (19.86 KB)
+2026-12-14T09:20:40.4355172Z Uploading sunstoneinstitute~worklode~FTPT5X.dockerbuild as an artifact
+2026-12-14T09:20:40.4362256Z Artifact name is valid!

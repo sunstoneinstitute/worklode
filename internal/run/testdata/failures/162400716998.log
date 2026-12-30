@@ -1,0 +1,48 @@
+2026-12-29T09:49:40.7077963Z ok  	github.com/sunstoneinstitute/worklode/internal/watcher	1.173s
+2026-12-29T09:49:40.7078827Z ok  	github.com/sunstoneinstitute/worklode/internal/webapp	(cached)
+2026-12-29T09:49:40.7079708Z ok  	github.com/sunstoneinstitute/worklode/internal/worktree	(cached)
+2026-12-29T09:49:40.7517323Z ##[group]Run make test-e2e
+2026-12-29T09:49:40.7517617Z [36;1mmake test-e2e[0m
+2026-12-29T09:49:40.7536460Z shell: /usr/bin/bash -e {0}
+2026-12-29T09:49:40.7536710Z env:
+2026-12-29T09:49:40.7536918Z   GOTOOLCHAIN: local
+2026-12-29T09:49:40.7537182Z   TEST_SPARQL_URL: http://127.0.0.1:33551
+2026-12-29T09:49:40.7537820Z   TEST_POSTGRES_DSN: ***localhost:15432/postgres?sslmode=disable
+2026-12-29T09:49:40.7538160Z   TESTCOUNT: 
+2026-12-29T09:49:40.7538373Z ##[endgroup]
+2026-12-29T09:49:40.7661167Z go test -trimpath -race  -tags e2e ./e2e/
+2026-12-29T09:49:40.9585669Z # github.com/sunstoneinstitute/worklode/e2e [github.com/sunstoneinstitute/worklode/e2e.test]
+2026-12-29T09:49:40.9611182Z ##[error]e2e/next_test.go:59:16: undefined: cmd.Execute
+2026-12-29T09:49:40.9617033Z FAIL	github.com/sunstoneinstitute/worklode/e2e [build failed]
+2026-12-29T09:49:40.9617393Z FAIL
+2026-12-29T09:49:40.9738553Z make: *** [Makefile:46: test-e2e] Error 1
+2026-12-29T09:49:40.9750808Z ##[error]Process completed with exit code 2.
+2026-12-29T09:49:40.9807274Z ##[group]Run docker rm -f "oxigraph-ci-52494486157-1" || true
+2026-12-29T09:49:40.9807702Z [36;1mdocker rm -f "oxigraph-ci-52494486157-1" || true[0m
+2026-12-29T09:49:40.9826833Z shell: /usr/bin/bash -e {0}
+2026-12-29T09:49:40.9827092Z env:
+2026-12-29T09:49:40.9827335Z   GOTOOLCHAIN: local
+2026-12-29T09:49:40.9827610Z   TEST_SPARQL_URL: http://127.0.0.1:33551
+2026-12-29T09:49:40.9827935Z ##[endgroup]
+2026-12-29T09:49:41.5345579Z oxigraph-ci-52494486157-1
+2026-12-29T09:49:41.5502065Z Post job cleanup.
+2026-12-29T09:49:41.6337235Z [command]/usr/bin/git version
+2026-12-29T09:49:41.6379127Z git version 2.47.3
+2026-12-29T09:49:41.6403226Z Copying '/home/ghrunner/.gitconfig' to '/home/ghrunner/runners/default-1/_work/_temp/9c8e4644-b134-4a34-a5de-2022d7d31cb4/.gitconfig'
+2026-12-29T09:49:41.6411412Z Temporarily overriding HOME='/home/ghrunner/runners/default-1/_work/_temp/9c8e4644-b134-4a34-a5de-2022d7d31cb4' before making global git config changes
+2026-12-29T09:49:41.6412334Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-29T09:49:41.6414963Z [command]/usr/bin/git config --global --add safe.directory /home/ghrunner/runners/default-1/_work/worklode/worklode
+2026-12-29T09:49:41.6467031Z Removing SSH command configuration
+2026-12-29T09:49:41.6470343Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-29T09:49:41.6517646Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-29T09:49:41.6851440Z Removing HTTP extra header
+2026-12-29T09:49:41.6854488Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-29T09:49:41.6885306Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-29T09:49:41.7188855Z Removing includeIf entries pointing to credentials config files
+2026-12-29T09:49:41.7189727Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-29T09:49:41.7216948Z includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git.path
+2026-12-29T09:49:41.7218003Z includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git/worktrees/*.path
+2026-12-29T09:49:41.7218897Z includeif.gitdir:/github/workspace/.git.path
+2026-12-29T09:49:41.7219360Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-29T09:49:41.7222672Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/ghrunner/runners/default-1/_work/worklode/worklode/.git.path
+2026-12-29T09:49:41.7251397Z /home/ghrunner/runners/default-1/_work/_temp/git-credentials-b150cd18-c164-4085-8c1b-db433e810743.config
