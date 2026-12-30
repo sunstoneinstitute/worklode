@@ -68,11 +68,31 @@ var legacyEdgeTypes = map[string]string{
 	"child_of": "childOf", "follow_up_to": "followUpTo", "duplicate_of": "duplicateOf",
 }
 
+// refuseWorkflowChoice answers 403 to a token scoped to one task, and reports
+// whether it did. The workflow says which steps a task has to take, review
+// among them, so the agent working on a task does not get to choose it, nor
+// that of a task it files.
+func (s *server) refuseWorkflowChoice(w http.ResponseWriter, r *http.Request) bool {
+	sub := subjectFrom(r)
+	if sub.TaskID == "" {
+		return false
+	}
+	d := Decision{Reason: "task_scope"}
+	s.observeAuthz(permTaskWrite, d)
+	s.logDenial(r, sub, permTaskWrite, d)
+	writeErr(w, http.StatusForbidden, "token is scoped to task "+sub.TaskID+
+		" and cannot change the workflow the task follows; ask a person to change it")
+	return true
+}
+
 // createTask handles POST /api/v1/tasks.
 func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 	var req model.CreateTaskInput
 	if err := readJSON(w, r, &req); err != nil {
 		writeBodyErr(w, err)
+		return
+	}
+	if req.Workflow != "" && s.refuseWorkflowChoice(w, r) {
 		return
 	}
 	req.Parent = strings.TrimSpace(req.Parent)
@@ -657,14 +677,7 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "no fields to update")
 		return
 	}
-	// The workflow says which steps the task has to take, review among them, so
-	// the agent working on the task does not get to choose it.
-	if sub := subjectFrom(r); req.Workflow != nil && sub.TaskID != "" {
-		d := Decision{Reason: "task_scope"}
-		s.observeAuthz(permTaskWrite, d)
-		s.logDenial(r, sub, permTaskWrite, d)
-		writeErr(w, http.StatusForbidden, "token is scoped to task "+sub.TaskID+
-			" and cannot change the workflow the task follows; ask a person to change it")
+	if req.Workflow != nil && s.refuseWorkflowChoice(w, r) {
 		return
 	}
 	if req.Due != nil {
