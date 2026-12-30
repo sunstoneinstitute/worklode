@@ -4,8 +4,7 @@ import "strconv"
 
 // approvalRow renders one awaiting approval on the page of what it governs
 // (WL-REQ-1928), with its decide form. rel="noreferrer" on the entity link
-// matches the task page's own jump-out convention for an external source
-// link. Every line-two part is conditional: only a PR-kind row has a task,
+// is for an external source. Every line-two part is conditional: only a PR-kind row has a task,
 // and only a row answering a named lane (WL-REQ-344) has one to show.
 templ approvalRow(row ApprovalRow) {
 	<li>

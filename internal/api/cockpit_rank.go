@@ -292,8 +292,13 @@ func rootTitle(r *concernRoot) string {
 	return r.ref.title
 }
 
+// A numbered plan is linked by its reference: the page answers its row id only
+// while a document has no number.
 func rootURL(r *concernRoot) string {
 	if r.ref.isPlan {
+		if d := r.ref.doc; d.Ref != "" && d.Ref != d.Slug {
+			return "/docs/" + d.Ref
+		}
 		return model.DocPageURL(r.ref.doc.ID)
 	}
 	return "/tasks/" + r.ref.id
@@ -322,10 +327,15 @@ func rootHeader(r *concernRoot) string {
 		if r.fact.Lease != nil {
 			claimed = "claimed"
 		}
-		return fmt.Sprintf("%s (%s, %s)", r.ref.id, r.fact.Task.State, claimed)
+		return fmt.Sprintf("%s (%s, %s)", r.ref.id, stateWords(r.fact.Task.State), claimed)
 	default:
-		return fmt.Sprintf("%s (%s)", r.ref.id, r.ref.state)
+		return fmt.Sprintf("%s (%s)", r.ref.id, stateWords(r.ref.state))
 	}
+}
+
+// stateWords is a stored state as a sentence says it: "in review".
+func stateWords(state string) string {
+	return strings.ReplaceAll(state, "_", " ")
 }
 
 // rootChain renders the tree of tasks r transitively holds as an arrow

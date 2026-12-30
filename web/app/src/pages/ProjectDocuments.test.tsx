@@ -17,7 +17,9 @@ describe("/projects/$projectId/documents", () => {
     await renderApp("/projects/p1/documents")
     expect(screen.getByRole("tab", { name: "Specs" })).toHaveAttribute("aria-selected", "true")
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Specs", "Plans", "Rules", "Files & links"])
-    expect(await screen.findByRole("link", { name: "WL-SPEC-3" })).toHaveAttribute("href", "/WL-SPEC-3")
+    // The open-reviews panel links the spec too, so look in its row.
+    const row = await screen.findByRole("row", { name: /WL-SPEC-3/ })
+    expect(within(row).getByRole("link", { name: "WL-SPEC-3" })).toHaveAttribute("href", "/WL-SPEC-3")
     expect(screen.getByRole("link", { name: "WL-SPEC-4" })).toHaveAttribute("href", "/WL-SPEC-4")
     expect(screen.queryByText("WL-PLAN-5")).not.toBeInTheDocument()
     expect(screen.queryByText("DP-SPEC-1")).not.toBeInTheDocument()
