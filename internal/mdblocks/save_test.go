@@ -81,14 +81,34 @@ func TestSaveSpelling(t *testing.T) {
 		{"a block's mark after a break in a link", para(linkTo("u", run("a\n- b"))), "[a\\\n\\- b](u)\n"},
 		{"a colon after a break", para(run("a\n: b")), "a\\\n&#058; b\n"},
 		{"a bracket in a link with no address", para(linkTo("", run("[a"))), "[\\[a]()\n"},
+
+		// Readers of Markdown disagree on symbols beside a delimiter, on marks in
+		// styled text and on where a URL ends.
+		{"an emoji in bold between spaces", para(run("a "), run("🎉", "bold"), run(" b")), "a **🎉** b\n"},
+		{"an emoji in bold by a letter", para(run("a"), run("🎉", "bold"), run(" b")), "&#097;**🎉** b\n"},
+		{"bold by an emoji", para(run("🎉"), run("(b)", "bold"), run("🎉")), "&#0127881;**(b)**&#0127881;\n"},
+		{"a symbol in bold inside a word", para(run("a"), run("⚠", "bold"), run("b")), "&#097;**⚠**&#098;\n"},
+		{"italic after bold", para(run("un", "bold"), run("⚠", "italic")), "**u&#0110;***&#09888;*\n"},
+		{"marks that could pair", para(run("a* b*c")), "a\\* b\\*c\n"},
+		{"a mark in styled text", para(run("a_", "strike"), run(" b")), "~~a\\_~~ b\n"},
+		{"a mark between spaces in styled text", para(run("2 * 3", "bold")), "**2 \\* 3**\n"},
+		{"a URL before a style", para(run("http://a.co/b"), run("c", "bold")), "<http://a.co/b>**c**\n"},
+		{"no-break spaces at the ends", para(run("\u00a0a\u00a0")), "&#0160;a&#0160;\n"},
+
+		// An item is numbered by the block right above it.
+		{"numbered lists with an empty paragraph between", []model.EditorBlock{block("numberedListItem", "", run("a")), block("paragraph", ""), block("numberedListItem", "", run("b")), block("numberedListItem", "", run("c"))}, "1. a\n\n1) b\n2) c\n"},
+		{"numbered lists that count on over an empty paragraph", []model.EditorBlock{block("numberedListItem", "", run("a")), block("paragraph", ""), block("numberedListItem", `{"start":2}`, run("b"))}, "1. a\n2. b\n"},
+		{"three numbered lists", []model.EditorBlock{block("numberedListItem", "", run("a")), block("paragraph", ""), block("numberedListItem", `{"start":5}`, run("b")), block("paragraph", ""), block("numberedListItem", "", run("c"))}, "1. a\n\n5) b\n\n1. c\n"},
+		{"a numbered list split by a paragraph", []model.EditorBlock{block("numberedListItem", "", run("a")), block("paragraph", "", run("p")), block("numberedListItem", "", run("b"))}, "1. a\n\np\n\n1. b\n"},
+
 		{"a URL", para(run("see http://a.co/x_y_z, now")), "see <http://a.co/x_y_z>, now\n"},
 		{"a URL in bold by a letter", para(run("a"), run("http://a.co", "bold")), "a[**http://a.co**](http://a.co)\n"},
-		{"a URL and a link", para(run("http://a.co/"), linkTo("u", run("b"))), "&#0104;ttp://a.co/[b](u)\n"},
+		{"a URL and a link", para(run("http://a.co/"), linkTo("u", run("b"))), "<http://a.co/>[b](u)\n"},
 		{"a URL with a shortcode in it", para(run("http://a.co/b:key:c :key:")), "<http://a.co/b:key:c> 🔑\n"},
 		{"an address made with code", para(run("a"), run("@b.co", "code")), "&#097;`@b.co`\n"},
 		{"an entity after a backslash", para(run(`\&copy;`)), "\\&copy;\n"},
 		{"a blank line in an item's code", []model.EditorBlock{under(block("bulletListItem", "", run("a")), block("codeBlock", `{"language":""}`, run("b\n  \nc")))}, "- a\n\n  ```\n  b\n    \n  c\n  ```\n"},
-		{"an item with a wide space only", []model.EditorBlock{under(block("bulletListItem", "", run("a")), block("bulletListItem", "", run("\u3000")), block("paragraph", "", run("b")))}, "- a\n  - \u3000\n\n  b\n"},
+		{"an item with a wide space only", []model.EditorBlock{under(block("bulletListItem", "", run("a")), block("bulletListItem", "", run("\u3000")), block("paragraph", "", run("b")))}, "- a\n  - &#012288;\n\n  b\n"},
 		{"text that opens with a box in an item", []model.EditorBlock{under(block("bulletListItem", "", run("a")), block("paragraph", "", run("[x] b")))}, "- a\n\n  \\[x\\] b\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -230,14 +250,14 @@ func TestSaveFootnote(t *testing.T) {
 	}
 }
 
-// TestSaveItemAfterSource: a numbered item kept as source counts on from the
-// items before it, and so does the item after it.
+// TestSaveItemAfterSource: a numbered item kept as source keeps its place when an
+// item above goes, and the items after it keep the numbers the editor shows.
 func TestSaveItemAfterSource(t *testing.T) {
 	blocks, err := mdblocks.Parse([]byte("1. a\n2. b\n3. x `c\n   d` f\n4. g\n5. h\n"), mdblocks.Subject("rule"))
 	if err != nil || blocks[2].Type != "source" {
 		t.Fatalf("%+v, %v", blocks, err)
 	}
-	const want = "1. b\n\n3. x `c\n   d` f\n\n3. g\n4. h\n"
+	const want = "1. b\n\n3. x `c\n   d` f\n\n4) g\n5) h\n"
 	if got, err := mdblocks.Save("rule", blocks[1:]); err != nil || string(got) != want {
 		t.Errorf("got %q, %v, want %q", got, err, want)
 	}

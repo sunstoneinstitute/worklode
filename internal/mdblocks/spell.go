@@ -23,6 +23,8 @@ type spelling struct {
 	around bool // a link's styles open outside its brackets where the runs beside it share them
 	letter bool // whitespace stands outside delimiters, and a letter that keeps one from opening or closing is a numeric entity
 	under  bool // italic is _x_, which never joins with the ** of bold
+	bars   bool // bold is __x__
+	loose  bool // _ opens right after another delimiter has closed, which Pandoc does not read
 	url    bool // a URL in plain text starts with a numeric entity, so it cannot take in what follows it
 	auto   bool // a URL in plain text is written as a link, which ends where it does
 	colon  bool // a colon that opens a line is a numeric entity: no callout fence or definition
@@ -62,12 +64,29 @@ func spellings(runs []model.InlineContent, l line, attrs, few bool) []spelling {
 			s.split = true
 			out = append(out, s)
 		}
+		for _, s := range out[n:] {
+			if !s.under {
+				s.bars = true
+				out = append(out, s)
+			}
+		}
+		for _, s := range out[n:] {
+			if s.under {
+				s.loose = true
+				out = append(out, s)
+			}
+		}
 	}
 	n = len(out)
-	more(strings.ContainsAny(t, "@") || strings.Contains(t, "://") || strings.Contains(t, "www."), func(s *spelling) { s.url = true })
 	if strings.Contains(t, "://") || strings.Contains(t, "www.") {
 		for _, s := range out[:n:n] {
 			s.auto, s.around = true, true
+			out = append(out, s)
+		}
+	}
+	if strings.ContainsAny(t, "@") || strings.Contains(t, "://") || strings.Contains(t, "www.") {
+		for _, s := range out[:n:n] {
+			s.url = true
 			out = append(out, s)
 		}
 	}
@@ -84,7 +103,7 @@ func spellings(runs []model.InlineContent, l line, attrs, few bool) []spelling {
 		if few || len(t) > 8*longText {
 			few := []spelling{kept[0], kept[2]}
 			for _, s := range kept[4:] {
-				if s.esc && (s.split || !styled) {
+				if s.esc && (s.split || !styled) && !s.bars && !s.loose {
 					few = append(few, s)
 				}
 			}
@@ -192,10 +211,16 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 	if s.esc && s.letter && l.link {
 		marks = markBrackets(runs, false)
 	}
+	under := map[string]bool{} // the styles open as _ or __
 	delim := func(style string, kind pieceKind) {
 		d := map[string]string{"bold": "**", "italic": "*", "strike": "~~"}[style]
-		if s.under && style == "italic" {
-			d = "_"
+		if kind == opens {
+			// Pandoc opens no _ after another delimiter has closed.
+			under[style] = (s.under && style == "italic" || s.bars && style == "bold") &&
+				(s.loose || len(ps) == 0 || ps[len(ps)-1].kind != closes)
+		}
+		if under[style] {
+			d = strings.ReplaceAll(d, "*", "_")
 		}
 		ps = append(ps, piece{d, kind, style})
 	}
@@ -422,21 +447,27 @@ func letters(ps []piece, s spelling) {
 			if p.kind != opens && p.kind != closes {
 				continue
 			}
-			before, out := runeBefore(ps, i)
+			first, last := delimRun(ps, i)
+			before, out := runeBefore(ps, first)
 			// No ~~ opens or closes after another tilde, even an escaped one.
 			if p.style == "strike" && before == '~' && i > 0 && ps[i-1].kind == words && strings.HasSuffix(ps[i-1].text, `\~`) {
 				ps[i-1].text = strings.TrimSuffix(ps[i-1].text, `\~`) + numeric('~')
 				before = ';'
 			}
-			after, in := runeAfter(ps, i)
-			left := !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before))
-			right := !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after))
-			ok := left
-			if p.kind == closes {
-				ok, out = right, in
+			after, in := runeAfter(ps, last)
+			ok := true
+			for _, isPunct := range []func(rune) bool{isPunct, isPunctOnly, isPunctLow} {
+				left := !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before))
+				right := !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after))
+				switch under := strings.HasPrefix(strings.TrimSpace(p.text), "_"); {
+				case p.kind == opens:
+					ok = ok && left && (!under || !right || isPunct(before))
+				default:
+					ok = ok && right && (!under || !left || isPunct(after))
+				}
 			}
-			if strings.HasPrefix(strings.TrimSpace(p.text), "_") {
-				ok = p.kind == opens && left && (!right || isPunct(before)) || p.kind == closes && right && (!left || isPunct(after))
+			if p.kind == closes {
+				out = in
 			}
 			if ok || out < 0 {
 				continue
@@ -451,6 +482,21 @@ func letters(ps []piece, s spelling) {
 			changed = true
 		}
 	}
+}
+
+// delimRun is the first and last of the delimiters that make one run of the
+// same character with piece i.
+func delimRun(ps []piece, i int) (first, last int) {
+	mark := strings.TrimSpace(ps[i].text)[0]
+	in := func(j int) bool {
+		return j >= 0 && j < len(ps) && (ps[j].kind == opens || ps[j].kind == closes) && strings.Trim(ps[j].text, string(mark)) == ""
+	}
+	first, last = i, i
+	for ; in(i) && in(first-1); first-- {
+	}
+	for ; in(i) && in(last+1); last++ {
+	}
+	return first, last
 }
 
 // runeBefore is the character before piece i, a space at the start, and the
@@ -480,7 +526,7 @@ func runeAfter(ps []piece, i int) (rune, int) {
 }
 
 func letterOf(ps []piece, i int, r rune) int {
-	if ps[i].kind != words || isSpace(r) || isPunct(r) || r < ' ' || r >= 1e6 {
+	if ps[i].kind != words || isSpace(r) || isPunctOnly(r) || r < ' ' || r >= 1e6 {
 		return -1
 	}
 	return i
@@ -488,6 +534,40 @@ func letterOf(ps []piece, i int, r rune) int {
 
 func isPunct(r rune) bool { return util.IsPunctRune(r) }
 func isSpace(r rune) bool { return util.IsSpaceRune(r) }
+
+// isPunctOnly leaves out the symbols, such as emoji, that some readers of
+// Markdown take for letters beside a delimiter.
+func isPunctOnly(r rune) bool { return isPunct(r) && !isSymbol(r) }
+
+// isPunctLow leaves out those above the basic plane.
+func isPunctLow(r rune) bool { return isPunct(r) && (r <= 0xffff || !isSymbol(r)) }
+
+func isSymbol(r rune) bool {
+	return r >= utf8.RuneSelf && isPunct(r) && (r > 0xffff || unicode.IsSymbol(r))
+}
+
+// symbolBeside matches text with a symbol beside what may be a delimiter.
+var symbolBeside = regexp.MustCompile(`[*_~][^\x00-\x7f\pL]|[^\x00-\x7f\pL][*_~]`)
+
+// asLetters is t with a letter for each symbol, or only for those above the
+// basic plane, which JavaScript may see as two halves.
+func asLetters(t string, high bool) string {
+	return strings.Map(func(r rune) rune {
+		if !isSymbol(r) || high && r <= 0xffff {
+			return r
+		}
+		return '\u4e00'
+	}, t)
+}
+
+func runsAsLetters(runs []model.InlineContent, high bool) []model.InlineContent {
+	out := slices.Clone(runs)
+	for i := range out {
+		out[i].Text = asLetters(out[i].Text, high)
+		out[i].Content = runsAsLetters(out[i].Content, high)
+	}
+	return out
+}
 
 var brace = regexp.MustCompile(`\{`)
 

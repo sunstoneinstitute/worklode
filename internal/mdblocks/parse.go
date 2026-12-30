@@ -169,6 +169,7 @@ func parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
 func blocks(src []byte, n ast.Node) []model.EditorBlock {
 	var out []model.EditorBlock
 	inItem := n != nil && within(n, ast.KindListItem)
+	next := 0 // the number after the numbered list above
 	for ; n != nil; n = n.NextSibling() {
 		l, ok := n.(*ast.List)
 		if !ok {
@@ -177,6 +178,7 @@ func blocks(src []byte, n ast.Node) []model.EditorBlock {
 				b = dedent(src, b)
 			}
 			out = append(out, b)
+			next = 0
 			continue
 		}
 		var items []model.EditorBlock
@@ -193,6 +195,14 @@ func blocks(src []byte, n ast.Node) []model.EditorBlock {
 			r := span(src, l)
 			r.Start = lineStart(src, r.Start)
 			items = []model.EditorBlock{source(src, r)}
+		}
+		// The editor counts on from the list above, unless a block is between.
+		if l.IsOrdered() && next > 0 && l.Start != next && items[0].Type == "numberedListItem" && out[len(out)-1].Type == "numberedListItem" {
+			at := items[0].Range.Start
+			out = append(out, model.EditorBlock{Type: "paragraph", Range: model.ByteRange{Start: at, End: at}})
+		}
+		if next = 0; l.IsOrdered() {
+			next = l.Start + l.ChildCount()
 		}
 		out = append(out, items...)
 	}

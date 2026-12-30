@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	gparser "github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/util"
@@ -94,12 +96,14 @@ func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]m
 	want := glyphs(runs)
 	must := l.item && checkbox.MatchString(plainLines(runs))
 	colon := l.callout && colonFence.MatchString(plainLines(runs)) || l.under && defLine.MatchString(plainLines(runs))
+	marks, allMarks := looseMarks(runs)
+	url := urlAtMark(runs)
 	fallback, tried := "", map[string]bool{}
 	for _, s := range spellings(runs, l, w.attrs, *w.tried > maxTried) {
-		if colon && !s.colon || must && !s.esc {
+		if colon && !s.colon || (must || marks || allMarks) && !s.esc || allMarks && !s.letter || url && !s.url && !s.auto {
 			continue
 		}
-		text := writeInline(runs, s, l)
+		text := edgeSpaces(writeInline(runs, s, l))
 		if s.esc && fallback == "" {
 			fallback = text // what no spelling can hold is refused later
 		}
@@ -108,11 +112,102 @@ func (w *writer) pick(runs []model.InlineContent, l line, read func(string) ([]m
 		}
 		tried[text] = true
 		*w.tried += len(text)
-		if got, ok := read(text); ok && likeText(want, glyphs(got)) && (links(got) <= links(runs) || !w.exact && w.settled(text, got, l)) {
+		if got, ok := read(text); ok && likeText(want, glyphs(got)) && w.alike(runs, text, read) && (links(got) <= links(runs) || !w.exact && w.settled(text, got, l)) {
 			return text
 		}
 	}
 	return fallback
+}
+
+// edgeSpaces is text with a no-break or other wide space at either end as a
+// numeric entity: some readers of Markdown trim them.
+func edgeSpaces(text string) string {
+	wide := func(r rune) bool { return r >= 0xa0 && (unicode.IsSpace(r) || r == 0xfeff) }
+	if r, n := utf8.DecodeRuneInString(text); wide(r) {
+		text = numeric(r) + text[n:]
+	}
+	if r, n := utf8.DecodeLastRuneInString(text); wide(r) {
+		text = text[:len(text)-n] + numeric(r)
+	}
+	return text
+}
+
+// looseMarks reports whether runs have delimiters in their text that readers of
+// Markdown disagree on: esc when they could pair with each other or with those
+// of a style, all when they stand between spaces in a styled run.
+func looseMarks(runs []model.InlineContent) (esc, all bool) {
+	n, styled := [3]int{}, false // of * _ ~
+	var count func(rs []model.InlineContent)
+	count = func(rs []model.InlineContent) {
+		for _, r := range rs {
+			count(r.Content)
+			on := r.Styles["bold"] || r.Styles["italic"] || r.Styles["strike"]
+			styled = styled || on
+			if r.Type != "text" || r.Styles["code"] {
+				continue
+			}
+			for _, m := range markRun.FindAllStringIndex(r.Text, -1) {
+				at := func(i int) byte {
+					if i < 0 || i >= len(r.Text) {
+						return 0
+					}
+					return r.Text[i]
+				}
+				c, before, after := r.Text[m[0]], at(m[0]-1), at(m[1])
+				switch {
+				case blankByte(before) && blankByte(after):
+					all = all || on
+				case c != '_' || !isWord(before) || !isWord(after):
+					n[strings.IndexByte("*_~", c)]++
+				}
+			}
+		}
+	}
+	count(runs)
+	return slices.Max(n[:]) > 1 || styled && n != [3]int{}, all
+}
+
+// urlAtMark reports whether a URL in plain text ends where a style or a link
+// begins or ends, with more text right after it. Pandoc would take that in.
+func urlAtMark(runs []model.InlineContent) bool {
+	for i, r := range runs {
+		if urlAtMark(r.Content) {
+			return true
+		}
+		if i+1 == len(runs) || r.Styles["code"] || !urlEnd.MatchString(linkedText(runs[i:i+1])) {
+			continue
+		}
+		if next := linkedText(runs[i+1 : i+2]); next != "" && !blankByte(next[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+var urlEnd = regexp.MustCompile(`(?:://|www\.)\S+\z`)
+
+var markRun = regexp.MustCompile(`\*+|_+|~+`)
+
+func blankByte(c byte) bool { return c == ' ' || c == '\t' || c == '\n' }
+
+// alike reports whether text reads as runs for the readers too that take a
+// symbol beside a delimiter for a letter (CommonMark before 0.31, and those of
+// JavaScript for an emoji).
+func (w *writer) alike(runs []model.InlineContent, text string, read func(string) ([]model.InlineContent, bool)) bool {
+	if !symbolBeside.MatchString(text) {
+		return true
+	}
+	for _, high := range []bool{false, true} {
+		t := asLetters(text, high)
+		if t == text || high && t == asLetters(text, false) {
+			continue
+		}
+		*w.tried += len(t)
+		if got, ok := read(t); !ok || !likeText(glyphs(runsAsLetters(runs, high)), glyphs(runsAsLetters(got, high))) {
+			return false
+		}
+	}
+	return true
 }
 
 var (
@@ -190,7 +285,7 @@ func (w *writer) settled(text string, got []model.InlineContent, l line) bool {
 		text = breaks(text, "")
 	}
 	md := &writer{attrs: w.attrs, tried: w.tried, exact: true, labels: w.labels}
-	md.writeBlock(b, "", 1, where{})
+	md.writeBlock(b, "", numbers{}, where{})
 	return meaning([]byte(text), gparser.NewContext()) == meaning([]byte(md.String()), gparser.NewContext())
 }
 

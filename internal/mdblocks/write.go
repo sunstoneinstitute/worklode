@@ -109,36 +109,91 @@ func isItem(b model.EditorBlock) bool {
 // indent. The first line's indentation is the caller's. in says what they are
 // in, and what the first one follows.
 func (w *writer) writeBlocks(blocks []model.EditorBlock, indent string, in where) {
-	blocks = w.visible(blocks)
-	number := 0
-	for i, b := range blocks {
-		if i > 0 {
-			in.under = isParagraph(blocks[i-1])
-			w.WriteString(w.sep(blocks[i-1], b, indent))
+	var prev *model.EditorBlock
+	var list numbers
+	gap := false // a block that Markdown has no text for is before this one
+	for i := range blocks {
+		b := &blocks[i]
+		if !isVisible(*b) {
+			gap = true
+			continue
+		}
+		restarts := list.next(*b, gap)
+		if prev != nil {
+			in.under = isParagraph(*prev)
+			w.WriteString(w.sep(*prev, *b, indent, restarts))
 			w.WriteString(indent)
 		}
-		if b.Type == "numberedListItem" {
-			var p struct{ Start *int }
-			_ = json.Unmarshal(b.Props, &p)
-			switch {
-			case i > 0 && blocks[i-1].Type == "numberedListItem":
-				number++ // the editor counts on too, whatever start says
-			case p.Start != nil && *p.Start > 0:
-				number = *p.Start
-			default:
-				number = 1
-			}
-		}
-		w.writeBlock(b, indent, number, in)
+		w.writeBlock(*b, indent, list, in)
+		prev, gap = b, false
 	}
+}
+
+// numbers is where the numbered list that is open stands.
+type numbers struct {
+	open bool
+	item bool   // the last block is an item of it, and not source
+	last int    // its last number
+	mark string // what follows it, "." or ")"
+}
+
+// next takes in the next block that has text. The editor numbers an item one
+// up from the item above it, and by its start after any other block, even one
+// that Markdown has no text for. Where the open list would count on to another
+// number, the item starts a list with the other mark, and next is true.
+func (l *numbers) next(b model.EditorBlock, gap bool) bool {
+	if b.Type == "source" {
+		m := numberedSource.FindStringSubmatch(sourceOf(b))
+		if m == nil {
+			*l = numbers{}
+			return false
+		}
+		n, _ := strconv.Atoi(m[1])
+		if l.open && l.mark == m[2] {
+			n = l.last + 1
+		}
+		*l = numbers{open: true, last: n, mark: m[2]}
+		return false
+	}
+	if b.Type != "numberedListItem" {
+		*l = numbers{}
+		return false
+	}
+	start := startOf(b)
+	switch {
+	case !l.open:
+		*l = numbers{last: start, mark: "."}
+	case l.item && !gap || start == l.last+1:
+		l.last++
+	default:
+		l.last, l.mark = start, map[string]string{".": ")", ")": "."}[l.mark]
+		l.open, l.item = true, true
+		return true
+	}
+	l.open, l.item = true, true
+	return false
+}
+
+// numberedSource matches the source of a numbered item.
+var numberedSource = regexp.MustCompile(`\A(\d{1,9})([.)])(?:[ \t\r\n]|\z)`)
+
+// startOf is the number of an item that opens a list, as the editor shows it.
+func startOf(b model.EditorBlock) int {
+	var p struct{ Start *int }
+	if _ = json.Unmarshal(b.Props, &p); p.Start == nil || *p.Start <= 0 {
+		return 1
+	}
+	return *p.Start
 }
 
 // visible is bs without the blocks Markdown has no text for: empty paragraphs
 // and blank source.
 func (w *writer) visible(bs []model.EditorBlock) []model.EditorBlock {
-	return slices.DeleteFunc(slices.Clone(bs), func(b model.EditorBlock) bool {
-		return b.Type == "paragraph" && len(glyphs(b.Content)) == 0 || b.Type == "source" && strings.TrimSpace(sourceOf(b)) == ""
-	})
+	return slices.DeleteFunc(slices.Clone(bs), func(b model.EditorBlock) bool { return !isVisible(b) })
+}
+
+func isVisible(b model.EditorBlock) bool {
+	return (b.Type != "paragraph" || len(glyphs(b.Content)) > 0) && (b.Type != "source" || strings.TrimSpace(sourceOf(b)) != "")
 }
 
 // isParagraph reports whether b is stored as a paragraph, or ends in one: a
@@ -152,8 +207,8 @@ func isParagraph(b model.EditorBlock) bool {
 	return last != nil && (last.Kind() == ast.KindParagraph || last.Kind() == east.KindDefinitionList)
 }
 
-func (w *writer) sep(prev, next model.EditorBlock, indent string) string {
-	if isItem(prev) && isItem(next) {
+func (w *writer) sep(prev, next model.EditorBlock, indent string, restarts bool) string {
+	if isItem(prev) && isItem(next) && !restarts {
 		return "\n"
 	}
 	// Goldmark ends every open list at a blank line after an empty item, so
@@ -180,7 +235,7 @@ func indentedCode(b model.EditorBlock) bool {
 	return b.Type == "source" && strings.HasPrefix(sourceOf(b), " ")
 }
 
-func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, in where) {
+func (w *writer) writeBlock(b model.EditorBlock, indent string, list numbers, in where) {
 	switch b.Type {
 	case "paragraph":
 		w.WriteString(breaks(w.writeText(b.Content, line{where: in}), indent))
@@ -203,12 +258,12 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, in w
 		w.WriteString(head)
 	case "bulletListItem", "numberedListItem", "checkListItem":
 		// A paragraph in an item with no text is the item's text.
-		if kids := w.visible(b.Children); b.Type != "checkListItem" && len(glyphs(b.Content)) == 0 && len(kids) > 0 && kids[0].Type == "paragraph" && len(w.visible(kids[0].Children)) == 0 {
-			b.Content, b.Children = kids[0].Content, kids[1:]
+		if i := slices.IndexFunc(b.Children, isVisible); b.Type != "checkListItem" && len(glyphs(b.Content)) == 0 && i >= 0 && b.Children[i].Type == "paragraph" && len(w.visible(b.Children[i].Children)) == 0 {
+			b.Content, b.Children = b.Children[i].Content, b.Children[i+1:]
 		}
 		marker := "- "
 		if b.Type == "numberedListItem" {
-			marker = strconv.Itoa(number) + ". "
+			marker = strconv.Itoa(list.last) + list.mark + " "
 		}
 		lead := "- "
 		if b.Type == "checkListItem" {
@@ -233,7 +288,7 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, in w
 			case text != "" && notUnderText.MatchString(kids.String()):
 				w.WriteString("\n\n" + child)
 			case text != "":
-				w.WriteString(w.sep(b, w.visible(b.Children)[0], "") + child)
+				w.WriteString(w.sep(b, w.visible(b.Children)[0], "", false) + child)
 			// A blank line after a bare marker ends the item, so the first
 			// child opens on the marker's line, or on the next one when it
 			// starts with a space, or with a dash after a "- " marker: "- ---"
@@ -283,8 +338,8 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, in w
 		if len(glyphs(b.Content)) > 0 {
 			kids = append([]model.EditorBlock{{Type: "paragraph", Content: b.Content}}, kids...)
 		}
-		if kids := w.visible(kids); len(kids) > 0 {
-			if len(glyphs(b.Content)) == 0 && kids[0].Type == "paragraph" {
+		if visible := w.visible(kids); len(visible) > 0 {
+			if len(glyphs(b.Content)) == 0 && visible[0].Type == "paragraph" {
 				w.WriteString("\n") // the empty own line
 			}
 			w.WriteString(indent)

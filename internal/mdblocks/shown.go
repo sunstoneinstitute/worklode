@@ -66,6 +66,7 @@ func likeText(a, b []glyph) bool { return slices.EqualFunc(a, b, glyph.like) }
 func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 	var out []shown
 	num := 0
+	gap := true // no numbered item is right above, not even an empty paragraph is between
 	for i := range blocks {
 		b := &blocks[i]
 		s := shown{kind: b.Type}
@@ -87,6 +88,7 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 		switch b.Type {
 		case "paragraph":
 			if len(s.text) == 0 && len(s.kids) == 0 {
+				gap = true
 				continue
 			}
 		case "heading":
@@ -124,12 +126,13 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 			s.rows = showRows(b.TableContent)
 		case "source":
 			if s.prop = strings.TrimRight(p.Markdown, " \t\r\n"); s.prop == "" {
+				gap = true
 				continue
 			}
 		}
 		if b.Type == "numberedListItem" {
 			switch {
-			case len(out) > 0 && out[len(out)-1].kind == "numberedListItem":
+			case !gap:
 				num++
 			case p.Start != nil && *p.Start > 0:
 				num = *p.Start
@@ -138,6 +141,7 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 			}
 			s.num = num
 		}
+		gap = b.Type != "numberedListItem"
 		out = append(out, s)
 	}
 	return out
