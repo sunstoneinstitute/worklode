@@ -21,8 +21,9 @@ import (
 )
 
 // The change arm of `lode review` (WL-REQ-1775, WL-REQ-1326): reviews of a
-// task's change, whose threads anchor to lines of the branch. The server never
-// sees the repository, so the git reads happen here.
+// task's change, whose threads anchor to lines of the branch. The git reads use
+// the checkout, and fall back to the API, which reads the pull request's
+// repository on GitHub.
 
 // worktreeRoot is the git worktree root of the working directory. A run under
 // WithClient has none: the process's working directory is the server's.
@@ -102,10 +103,12 @@ func fileLines(text string) []string {
 	return strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 }
 
-// changeAnchor fills the anchor_text and blob_sha of a change anchor: text from
-// the working tree at that line, else from `git show <base_ref>:<path>`;
-// anchorText overrides for a reviewer with no checkout (WL-REQ-1317).
-func changeAnchor(ctx context.Context, a model.ReviewAnchor, baseRef, anchorText string) (model.ReviewAnchor, error) {
+// changeAnchor fills the anchor_text and blob_sha of an anchor on r's change:
+// text from the working tree at that line, else from `git show
+// <base_ref>:<path>`; anchorText overrides for a reviewer with no checkout
+// (WL-REQ-1317). The blob comes from the API when the checkout has no such commit.
+func changeAnchor(ctx context.Context, c *cli.Client, r model.Review, a model.ReviewAnchor, anchorText string) (model.ReviewAnchor, error) {
+	baseRef := r.BaseRef
 	root, rootErr := worktreeRoot(ctx)
 	if rootErr == nil {
 		a.BlobSHA, _ = gitexec.Text(root, "rev-parse", baseRef+":"+a.Path)
@@ -128,7 +131,11 @@ func changeAnchor(ctx context.Context, a model.ReviewAnchor, baseRef, anchorText
 		a.AnchorText = lines[a.Line-1]
 	}
 	if a.BlobSHA == "" {
-		return a, fmt.Errorf("cannot read the blob of %s at %s here: run from a checkout that has that commit", a.Path, baseRef)
+		b, _, err := c.GetReviewBlob(ctx, r.ID, a.Path)
+		if err != nil {
+			return a, fmt.Errorf("cannot read the blob of %s at %s: %w", a.Path, baseRef, err)
+		}
+		a.BlobSHA = b.SHA
 	}
 	return a, nil
 }
@@ -139,7 +146,7 @@ func commentOnChange(cmd *cobra.Command, c *cli.Client, r model.Review, anchor, 
 	if err != nil {
 		return err
 	}
-	if a, err = changeAnchor(cmd.Context(), a, r.BaseRef, anchorText); err != nil {
+	if a, err = changeAnchor(cmd.Context(), c, r, a, anchorText); err != nil {
 		return err
 	}
 	th, raw, err := c.OpenReviewThread(cmd.Context(), r.ID, model.OpenThreadInput{
@@ -241,10 +248,16 @@ func reviewDiff(ctx context.Context, r model.Review) (string, error) {
 	return "", fmt.Errorf("no merge base of %s with the default branch here", r.BaseRef)
 }
 
-// printReviewDiff prints the diff after the threads, or says where it is.
-func printReviewDiff(cmd *cobra.Command, r model.Review) {
+// printReviewDiff prints the diff after the threads, from the checkout or else
+// the API, or says where it is.
+func printReviewDiff(cmd *cobra.Command, c *cli.Client, r model.Review) {
 	w := cmd.OutOrStdout()
 	diff, err := reviewDiff(cmd.Context(), r)
+	if err != nil {
+		var d model.ReviewDiff
+		d, _, err = c.GetReviewDiff(cmd.Context(), r.ID)
+		diff = d.Diff
+	}
 	if err != nil {
 		fmt.Fprintf(w, "\ndiff: not available here (%v). In the worktree of %s run: git diff $(git merge-base origin/HEAD %s)..%s\n",
 			err, r.Task, r.BaseRef, r.BaseRef)
