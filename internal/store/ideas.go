@@ -72,6 +72,10 @@ var (
 // errAlreadyShared rolls back ShareIdea's event when there is nothing to do.
 var errAlreadyShared = errors.New("idea already shared")
 
+// errSharedMeanwhile refuses a write that read an idea as private and found it
+// shared once it had the row. Its intake task has to be locked first.
+var errSharedMeanwhile = intakeRefusal(ErrProcess, "This idea was shared at the same moment. Read it again, then try once more.")
+
 func scanIdea(row rowScanner) (*model.Idea, error) { return scanIdeaAnd(row) }
 
 // scanIdeaAnd reads ideaColumns and then whatever a query selects after them.
@@ -268,6 +272,9 @@ func (s *Store) PatchIdea(ctx context.Context, caller, id string, in model.Patch
 		if err != nil {
 			return err
 		}
+		if c == nil && i.Task != "" {
+			return errSharedMeanwhile
+		}
 		if c != nil {
 			if err := c.requireOpen(); err != nil {
 				return err
@@ -376,7 +383,7 @@ func (s *Store) DeleteIdea(ctx context.Context, caller, id, justification string
 		}
 		if c == nil {
 			if i.Task != "" {
-				return intakeRefusal(ErrProcess, "This idea was shared at the same moment. Read it again, then try once more.")
+				return errSharedMeanwhile
 			}
 			res, err := tx.ExecContext(ctx, ideaDeletePrivateQuery, caller, id)
 			if err != nil {
