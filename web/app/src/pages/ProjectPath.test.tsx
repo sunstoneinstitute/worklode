@@ -329,7 +329,7 @@ describe("a change to what a deliverable is built on", () => {
     await user.click(question.getByRole("button", { name: "No, look at it again" }))
     await waitFor(() => expect(methodology.queryByRole("region", { name: "Question about Reproducible analysis" })).not.toBeInTheDocument())
     expect(methodology.getByText("Jonas Berg had approved it. Waiting for a Domain Expert.")).toBeInTheDocument()
-    expect(methodology.getByText("You had approved it. Waiting for you")).toBeInTheDocument()
+    expect(methodology.getByText("You had approved it. Waiting for you.")).toBeInTheDocument()
     expect(methodology.getAllByText("Opened again")).toHaveLength(2)
     expect(methodology.getByRole("button", { name: "Approve version 1" })).toBeInTheDocument()
     // What changed, in which version, by whom, and who said that it matters
@@ -446,6 +446,20 @@ describe("submitting a version", () => {
     expect(report.getByText("New versions can come in once the project is back in Report.")).toBeInTheDocument()
     expect(report.queryByText("Submit a new version")).not.toBeInTheDocument()
     expect(await (await card("Reproducible analysis")).findByText("Submit a new version")).toBeInTheDocument()
+  })
+
+  it("names every field in its cards for a screen reader", async () => {
+    const user = userEvent.setup()
+    db.me.groups = ["domain-experts", "publishers", "editors", "science-leads"]
+    inStage("research", "report", "story")
+    actAs("ingerid")
+    const { container } = await open()
+    await card("Story + social")
+    for (const summary of container.querySelectorAll("summary")) await user.click(summary)
+    const fields = await screen.findAllByRole("textbox")
+    expect(container.querySelectorAll("textarea").length).toBeGreaterThan(4)
+    for (const field of fields) expect(field).toHaveAccessibleName()
+    for (const box of container.querySelectorAll("textarea")) expect(box.labels).toHaveLength(1)
   })
 
   it("asks for a commit where the process does, whatever the deliverable is called", async () => {

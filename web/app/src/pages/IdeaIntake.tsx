@@ -348,6 +348,7 @@ function Sources({ ideaId, readOnly }: { ideaId: string; readOnly: boolean }) {
       {(rows) => (
         <section aria-label="Sources" className="flex min-w-0 flex-col gap-3">
           <DataTable
+            stackOnPhones
             columns={SOURCE_COLUMNS}
             data={rows}
             getRowId={getSourceId}

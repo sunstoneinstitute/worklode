@@ -126,6 +126,15 @@ describe("sorting", () => {
     expect(rowNames()).toEqual(["Audit icons", "Write copy", "Ship export"])
   })
 
+  it("sorts from the keyboard, too", async () => {
+    const user = userEvent.setup()
+    renderTable()
+    within(screen.getByRole("columnheader", { name: /Task Name/ })).getByRole("button", { name: "Task Name" }).focus()
+    await user.keyboard("{Enter}")
+    expect(rowNames()).toEqual(["Audit icons", "Ship export", "Write copy"])
+    expect(screen.getByRole("columnheader", { name: /Task Name/ })).toHaveAttribute("aria-sort", "ascending")
+  })
+
   it("does not sort an actions column", async () => {
     const user = userEvent.setup()
     renderTable({
@@ -312,6 +321,16 @@ describe("controlled view state", () => {
     })
     expect(firstColumn()).toEqual(["Ship export"])
     expect(screen.getByRole("searchbox")).toHaveValue("Ship")
+  })
+})
+
+describe("stacked on phones", () => {
+  it("puts each value behind its column's name, and leaves the title and the actions without one", () => {
+    const actions: DataTableColumn<Task> = { key: "actions", label: "", type: "actions", actions: [{ id: "x", label: "Delete task", icon: "×", onSelect: vi.fn() }] }
+    renderTable({ stackOnPhones: true, columns: [...COLUMNS, actions] })
+    const row = screen.getByRole("row", { name: /Write copy/ })
+    expect(within(row).getAllByRole("cell").map((cell) => cell.dataset.label)).toEqual([undefined, "Assignee", "Due Date", "Status", undefined])
+    expect(screen.getByRole("columnheader", { name: "Actions" })).toBeInTheDocument()
   })
 })
 

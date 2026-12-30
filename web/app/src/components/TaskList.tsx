@@ -183,6 +183,7 @@ export function TaskList({
 
   return (
     <DataTable
+      stackOnPhones
       columns={columns}
       data={tasks.data}
       getRowId={getTaskId}

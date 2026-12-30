@@ -143,7 +143,7 @@ export function DateCell({
       <PopoverTrigger asChild>
         {/* The icon hints that the date can be changed; it brightens with the text */}
         <button type="button" className="group inline-flex cursor-pointer items-center gap-1.5 text-left whitespace-nowrap">
-          {formatIsoDate(value)}
+          {value ? formatIsoDate(value) : <span className="sr-only">Pick a date</span>}
           <CalendarIcon size={16} className="text-muted-foreground group-hover:text-highlight" />
         </button>
       </PopoverTrigger>
