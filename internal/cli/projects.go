@@ -255,8 +255,7 @@ func ProjectTable(w io.Writer, projects []model.Project) {
 func ProjectDetailRender(w io.Writer, d model.ProjectDetail, window string) {
 	fmt.Fprintf(w, "%s%s — %s\n", d.ID, KeySuffix(d.Key), d.Name)
 	FocusLine(w, d.Focus)
-	// Nil is a server that predates the field, which is not "(none)".
-	if d.DefaultDeliverables != nil {
+	if len(d.DefaultDeliverables) > 0 {
 		DefaultDeliverablesLine(w, d.DefaultDeliverables)
 	}
 	if len(d.Repos) > 0 {

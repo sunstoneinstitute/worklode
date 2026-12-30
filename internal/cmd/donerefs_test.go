@@ -81,6 +81,12 @@ func TestDoneDeclarationCommands(t *testing.T) {
 		t.Errorf("task show of an inheriting task names a declaration:\n%s", out)
 	}
 
+	if out := run("project", "show", "--project", "proj"); strings.Contains(out, "default deliverables") {
+		t.Errorf("project show of a project that declares nothing:\n%s", out)
+	}
+	if out := run("project", "set", "default-deliverables", "proj"); strings.TrimSpace(out) != "default deliverables: (none)" {
+		t.Errorf("project set default-deliverables without refs printed %q", out)
+	}
 	if out := run("project", "set", "default-deliverables", del.ID, "merge", "proj"); strings.TrimSpace(out) != "default deliverables: "+del.ID+", merge" {
 		t.Errorf("project set default-deliverables printed %q", out)
 	}
