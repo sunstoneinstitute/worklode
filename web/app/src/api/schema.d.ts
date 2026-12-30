@@ -10489,6 +10489,12 @@ export interface components {
             session_id?: string;
             usage?: components["schemas"]["SessionUsageBucket"][];
         };
+        AgentSpend: {
+            /** Format: int64 */
+            agent?: number;
+            /** Format: int64 */
+            confirmed_micros?: number;
+        };
         ApplyApprovalFlowInput: {
             name?: string;
             reviewers?: {
@@ -12200,6 +12206,7 @@ export interface components {
             outcome?: string;
             /** Format: int64 */
             spent_micros?: number;
+            spent_unknown?: boolean;
         };
         ReportDeliverableInput: {
             note?: string;
@@ -12508,6 +12515,7 @@ export interface components {
             /** Format: int64 */
             id?: number;
             limits?: components["schemas"]["RunLimits"];
+            open_attempts?: number;
             /** Format: int64 */
             overspent_micros?: number;
             policy_version?: string;
@@ -12519,10 +12527,14 @@ export interface components {
             /** Format: int64 */
             spent_micros?: number;
             state?: string;
+            /** Format: int64 */
+            unconfirmed_micros?: number;
         };
         RunAgent: {
             /** Format: int64 */
             attempt_id?: number;
+            /** Format: int64 */
+            confirmed_micros?: number;
             /** Format: date-time */
             ended_at?: null | string;
             /** Format: int64 */
@@ -12564,6 +12576,8 @@ export interface components {
             state?: string;
             task?: string;
             task_title?: string;
+            /** Format: int64 */
+            unconfirmed_micros?: number;
             /** Format: date-time */
             updated_at?: string;
             worktree?: string;
@@ -12613,8 +12627,11 @@ export interface components {
             state?: string;
             task?: string;
             title?: string;
+            /** Format: int64 */
+            unconfirmed_micros?: number;
         };
         RunnerInput: {
+            agents?: components["schemas"]["AgentSpend"][];
             /** Format: int64 */
             epoch?: number;
             runner?: string;
