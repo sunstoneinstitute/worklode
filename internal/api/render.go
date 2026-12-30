@@ -21,26 +21,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
-// driftView maps WL-SPEC-82's four read surfaces into the drift board's view.
-// drift and gaps are nil when no graph-server is configured; graphEnabled is
-// what tells the page the difference between "no findings" and "nothing
-// looked", so it is passed rather than inferred from the nil slices.
-func driftView(frontier []model.FrontierTask, cp *model.CriticalPath, drift *model.Drift, gaps []model.Gap, graphEnabled bool) ui.DriftView {
-	v := ui.DriftView{
-		Page:         ui.PageProps{Title: "worklode: drift", ActiveGlobal: "knowledge"},
-		Frontier:     frontier,
-		Gaps:         gaps,
-		GraphEnabled: graphEnabled,
-	}
-	if cp != nil {
-		v.CriticalPath = *cp
-	}
-	if drift != nil {
-		v.Drift = *drift
-	}
-	return v
-}
-
 // approvalsView maps the awaiting-approvals queue (WL-REQ-124) into the
 // Reviews page's view type; now is the reference point FmtAge renders each
 // row's age against. ID carries through because each row renders the decide
@@ -62,8 +42,9 @@ func driftView(frontier []model.FrontierTask, cp *model.CriticalPath, drift *mod
 // granted against one version and the reviewer needs to see which, where a
 // PR's own page already shows the head its link resolves to.
 //
-// Decidable follows the store's own rule: an approval naming no revision
-// cannot be decided, so the row must not offer the form.
+// Decidable follows the store's own rules (store.CheckDecision, through the
+// row's Decide): a row the store would refuse must not offer the form. A
+// reader nobody signed in keeps it, since submitting is what asks them to.
 func approvalsView(rows []store.AwaitingApproval, now time.Time,
 	actorID string, groups []string, selfReview map[int64]bool) ui.ApprovalsView {
 	var mine, nobody, others []store.AwaitingApproval
@@ -112,6 +93,9 @@ func approvalRows(rows []store.AwaitingApproval, now time.Time) []ui.ApprovalRow
 			ProjectName: a.ProjectName,
 			Age:         ui.FmtAge(a.CreatedAt, now),
 			Decidable:   a.SubjectRevision != "",
+		}
+		if row.Decidable && a.Decide != nil && !a.Decide.Allowed && a.Decide.Reason != errSignInToAct {
+			row.Decidable, row.Refusal = false, a.Decide.Reason
 		}
 		if a.EntityKind != "pr" {
 			row.Revision = a.SubjectRevision
@@ -359,16 +343,6 @@ func timelineRows(entries []model.TimelineEntry) []ui.TimelineRow {
 	return out
 }
 
-// placeholderGlobalView builds the honest placeholder for a global
-// destination (no project sidebar).
-func placeholderGlobalView(destination, heading, message string) ui.PlaceholderView {
-	return ui.PlaceholderView{
-		Page:    ui.PageProps{Title: "worklode: " + heading, ActiveGlobal: destination},
-		Heading: heading,
-		Message: message,
-	}
-}
-
 // placeholderProjectView builds the honest placeholder for a not-yet-built
 // project section, carrying the project identity and active section so the
 // page renders the same sidebar as the overview page.
@@ -436,27 +410,6 @@ func deliverablesView(project ui.CockpitProject, items []model.Deliverable, mile
 	// flat page.
 	if len(unattached) > 0 || len(v.Groups) == 0 {
 		v.Groups = append(v.Groups, ui.DeliverableGroup{Rows: unattached})
-	}
-	return v
-}
-
-// docsView maps the document corpus into the /docs index.
-func docsView(docs []model.Doc, projectKeys map[string]string) ui.DocsView {
-	v := ui.DocsView{
-		Page: ui.PageProps{Title: "worklode: documents", ActiveGlobal: "knowledge"},
-		Docs: make([]ui.DocRow, 0, len(docs)),
-	}
-	// Bodies are dropped for the same reason the JSON list drops them: the
-	// index renders none of the markdown, and carrying every document's
-	// source into the page would make it the heaviest response the cockpit
-	// serves.
-	for _, d := range withoutDocBodies(docs) {
-		ref := docRef(d)
-		if d.Number != 0 {
-			ref = docWebRef(d, projectKeys[d.Project])
-		}
-		url := model.DocCanonicalURL(d)
-		v.Docs = append(v.Docs, ui.DocRow{Doc: d, URL: url, Ref: ref})
 	}
 	return v
 }

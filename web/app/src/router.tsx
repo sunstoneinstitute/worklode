@@ -13,6 +13,9 @@ import { LoadError } from "@/components/ui/load-state"
 import { ProjectLayout } from "@/layouts/ProjectLayout"
 import { RootLayout } from "@/layouts/RootLayout"
 import { isDocumentTab } from "@/lib/content-types"
+import { Deliveries } from "@/pages/Deliveries"
+import { Documents } from "@/pages/Documents"
+import { Drift } from "@/pages/Drift"
 import { EditBody } from "@/pages/EditBody"
 import { EditIdea } from "@/pages/EditIdea"
 import { EditRule } from "@/pages/EditRule"
@@ -21,7 +24,9 @@ import { Ideas } from "@/pages/Ideas"
 import { Intake } from "@/pages/Intake"
 import { NewIdea } from "@/pages/NewIdea"
 import { NotFound } from "@/pages/NotFound"
+import { ProjectActivity } from "@/pages/ProjectActivity"
 import { ProjectCrew } from "@/pages/ProjectCrew"
+import { ProjectDeleted } from "@/pages/ProjectDeleted"
 import { ProjectDocuments } from "@/pages/ProjectDocuments"
 import { ProjectOverview } from "@/pages/ProjectOverview"
 import { ProjectTasks } from "@/pages/ProjectTasks"
@@ -97,6 +102,26 @@ const intakeRoute = createRoute({
   component: Intake,
 })
 
+const documentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "docs",
+  component: Documents,
+  validateSearch: coerceSearch,
+})
+
+const deliveriesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "deliveries",
+  component: Deliveries,
+  validateSearch: coerceSearch,
+})
+
+const driftRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "drift",
+  component: Drift,
+})
+
 // Pages under a project hang off this route as they are ported
 const projectRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -114,6 +139,19 @@ const projectCrewRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "crew",
   component: ProjectCrew,
+})
+
+const projectDeletedRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "deleted",
+  component: ProjectDeleted,
+})
+
+const projectActivityRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "activity",
+  component: ProjectActivity,
+  validateSearch: coerceSearch,
 })
 
 const projectDocumentsRoute = createRoute({
@@ -162,9 +200,14 @@ export const routeTree = rootRoute.addChildren([
   editIdeaRoute,
   ideaIntakeRoute,
   intakeRoute,
+  deliveriesRoute,
+  documentsRoute,
+  driftRoute,
   projectRoute.addChildren([
     projectOverviewRoute,
+    projectActivityRoute,
     projectCrewRoute,
+    projectDeletedRoute,
     projectDocumentsRoute,
     projectTasksRoute,
     editBodyRoute,

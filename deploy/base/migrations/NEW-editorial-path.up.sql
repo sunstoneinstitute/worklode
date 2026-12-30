@@ -23,10 +23,6 @@ CREATE TABLE deliverable_versions (
     PRIMARY KEY (deliverable_id, n)
 );
 
--- WL-REQ-1847: why the last decision on this row was made. note stays the
--- impact note.
-ALTER TABLE approvals ADD COLUMN decision_note text;
-
 -- WL-REQ-1872: a milestone carries its date. NULL on rows older than this.
 ALTER TABLE milestones ADD COLUMN due_on date;
 

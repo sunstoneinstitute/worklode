@@ -172,9 +172,7 @@ func TestGlobalDestinations(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
 
-	// Knowledge lands on /docs, the document corpus (WL-REQ-331's
-	// "documents and graph-backed expert views"); /knowledge redirects there.
-	for _, path := range []string{"/", "/reviews", "/deliveries", "/docs"} {
+	for _, path := range []string{"/", "/reviews"} {
 		t.Run(path, func(t *testing.T) {
 			rr := doReq(t, h, "GET", path, "", nil)
 			if rr.Code != http.StatusOK {
@@ -188,9 +186,8 @@ func TestGlobalDestinations(t *testing.T) {
 }
 
 // TestKnowledgeIsTheDocumentCorpus checks the Knowledge destination is the
-// document corpus rather than a placeholder: the primary nav links to /docs,
-// /docs marks Knowledge as the current page, and the spec's own spelling of
-// the URL still resolves.
+// document index rather than a placeholder: the primary nav links to /docs,
+// which the SPA serves, and the rule's own spelling of the URL still resolves.
 func TestKnowledgeIsTheDocumentCorpus(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
@@ -201,43 +198,9 @@ func TestKnowledgeIsTheDocumentCorpus(t *testing.T) {
 		t.Error("primary nav still links Knowledge at the placeholder URL")
 	}
 
-	docs := doReq(t, h, "GET", "/docs", "", nil).Body.String()
-	assertOneAriaCurrent(t, docs)
-	bodyContains(t, docs, `<a href="/docs" class="tab-secondary active" aria-current="page">`, `<span class="tab-label">Knowledge</span>`)
-
 	rr := doReq(t, h, "GET", "/knowledge", "", nil)
 	if rr.Code != http.StatusFound || rr.Header().Get("Location") != "/docs" {
 		t.Errorf("GET /knowledge = %d %q, want 302 to /docs", rr.Code, rr.Header().Get("Location"))
-	}
-}
-
-// TestGlobalPlaceholdersAreHonest checks the not-yet-implemented global
-// destinations name their owning spec and render no form, button, or fake
-// state implying the workflow exists.
-func TestGlobalPlaceholdersAreHonest(t *testing.T) {
-	t.Parallel()
-	_, h, _ := newTestServer(t)
-
-	for _, tt := range []struct {
-		path string
-		want string
-	}{
-		{"/deliveries", "WL-RULE-112"},
-	} {
-		t.Run(tt.path, func(t *testing.T) {
-			rr := doReq(t, h, "GET", tt.path, "", nil)
-			if rr.Code != http.StatusOK {
-				t.Fatalf("%s status = %d, want 200; body %s", tt.path, rr.Code, rr.Body.String())
-			}
-			body := rr.Body.String()
-			bodyContains(t, body, tt.want)
-			main := mainContent(t, body)
-			for _, forbidden := range []string{"<form", "<button"} {
-				if strings.Contains(main, forbidden) {
-					t.Fatalf("%s unexpectedly renders %q in its main content:\n%s", tt.path, forbidden, body)
-				}
-			}
-		})
 	}
 }
 
@@ -458,12 +421,9 @@ func TestEveryPageRendersTheShell(t *testing.T) {
 		navs       []string // every nav landmark's aria-label, in render order
 		hasCurrent bool
 	}{
-		{"/", global, false},
-		{"/reviews", global, false}, {"/deliveries", global, false},
-		{"/docs", global, true},
+		{"/", global, false}, {"/reviews", global, false},
 		{"/projects/proj/milestones", project, true},
 		{"/projects/proj/reviews", project, true}, {"/projects/proj/decisions", project, true},
-		{"/projects/proj/activity", project, true},
 		{"/projects/proj/deliverables", project, true},
 		{"/projects/proj/deliverables/new", project, true},
 		{"/projects/proj/chore/1", project, false},
@@ -507,12 +467,11 @@ func TestProjectSections(t *testing.T) {
 	st, h, _ := newTestServer(t)
 	createProject(t, st, "proj")
 
-	// Deliverables, Crew and Documents are absent on purpose: they have their
-	// own pages (webform_test.go; the SPA serves Crew and Documents).
+	// Deliverables, Crew, Documents and Activity are absent on purpose: they
+	// have their own pages (webform_test.go; the SPA serves the other three).
 	sections := map[string]string{
 		"reviews":   "WL-REQ-124",
 		"decisions": "specs 025 and 029",
-		"activity":  "ordered event view",
 	}
 	for section, want := range sections {
 		t.Run(section, func(t *testing.T) {
@@ -1681,27 +1640,6 @@ func TestTaskPageRendersEdgeChangeSummary(t *testing.T) {
 		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
 	}
 	bodyContains(t, rr.Body.String(), "edge removed: WL-2 buildDependsOn WL-1")
-}
-
-// TestDriftPageRendersWithoutGraph holds the drift board's two standing
-// properties on a deployment with no graph-server: the backbone-authoritative
-// half still renders (200), the graph-backed half says so honestly instead of
-// erroring, and the whole page stays read-only — WL-SPEC-82's read surface has
-// no act to offer, so it must render no mutation affordance at all.
-func TestDriftPageRendersWithoutGraph(t *testing.T) {
-	t.Parallel()
-	_, h, _ := newTestServer(t)
-	rec := doReq(t, h, http.MethodGet, "/drift", "", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /drift: %d %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), "knowledge graph not configured") {
-		t.Fatalf("page without graph must say so:\n%s", rec.Body.String())
-	}
-	// Read-only by construction: no form, no POST affordance.
-	if strings.Contains(rec.Body.String(), "<form") {
-		t.Fatal("drift page contains a mutation affordance")
-	}
 }
 
 // The task page shows the coding-agent sessions the backbone recorded against

@@ -59,11 +59,11 @@ function seed() {
   }
   // Backbone documents and rules (GET /api/v1/docs, /api/v1/rules)
   const docs: Doc[] = [
-    { id: 1, ref: "WL-SPEC-3", project: "p1", kind: "spec", title: "Launch plan", status: "draft", updated_at: "2026-10-01T09:00:00Z" },
-    { id: 2, ref: "WL-SPEC-4", project: "p1", kind: "spec", title: "Icon set", status: "accepted", updated_at: "2026-10-02T09:00:00Z" },
-    { id: 3, ref: "WL-PLAN-5", project: "p1", kind: "plan", title: "Launch rollout", status: "accepted", updated_at: "2026-10-03T09:00:00Z" },
-    { id: 6, ref: "WL-PLAN-6", project: "p1", kind: "plan", title: "Old rollout", status: "executed", updated_at: "2026-09-01T09:00:00Z" },
-    { id: 4, ref: "DP-SPEC-1", project: "p2", kind: "spec", title: "Glacier schema", status: "draft", updated_at: "2026-10-04T09:00:00Z" },
+    { id: 1, ref: "WL-SPEC-3", url: "/projects/p1/spec/3", version: 1, owner: "ada", project: "p1", kind: "spec", title: "Launch plan", status: "draft", updated_at: "2026-10-01T09:00:00Z" },
+    { id: 2, ref: "WL-SPEC-4", url: "/projects/p1/spec/4", version: 2, project: "p1", kind: "spec", title: "Icon set", status: "accepted", updated_at: "2026-10-02T09:00:00Z" },
+    { id: 3, ref: "WL-PLAN-5", url: "/projects/p1/plan/5", version: 1, project: "p1", kind: "plan", title: "Launch rollout", status: "accepted", updated_at: "2026-10-03T09:00:00Z" },
+    { id: 6, ref: "WL-PLAN-6", url: "/projects/p1/plan/6", version: 3, project: "p1", kind: "plan", title: "Old rollout", status: "executed", updated_at: "2026-09-01T09:00:00Z" },
+    { id: 4, ref: "DP-SPEC-1", url: "/projects/p2/spec/1", version: 1, project: "p2", kind: "spec", title: "Glacier schema", status: "draft", updated_at: "2026-10-04T09:00:00Z" },
   ]
   const rules: Rule[] = [
     { id: 10, ref: "WL-REQ-10", project: "p1", heading: "Launch copy is reviewed", kind: "requirement", status: "accepted" },

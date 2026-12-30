@@ -67,9 +67,3 @@ type PublishGateParams struct {
 	// Version is a revision ("v3") or the exact ref; omitted for the newest.
 	Version string `query:"version,omitempty"`
 }
-
-// ApprovalNoteInput is the body of POST /api/v1/approvals/{id}/note: what an
-// upstream change means for this deliverable.
-type ApprovalNoteInput struct {
-	Note Markdown `json:"note"`
-}

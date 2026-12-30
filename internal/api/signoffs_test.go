@@ -441,8 +441,8 @@ func TestDecideVersionRefusals(t *testing.T) {
 	e.refused(http.StatusForbidden, "POST", path, e.crew, verdict("approve", "v1", ""), "authored")
 	e.refused(http.StatusForbidden, "POST", path, e.person["journalists"], verdict("approve", "v1", ""), "role")
 	e.refused(http.StatusUnprocessableEntity, "POST", path, ana, verdict("approve", "", ""), "which version")
-	e.refused(http.StatusUnprocessableEntity, "POST", path, ana, verdict("reject", "v1", " "), "Say why")
-	e.refused(http.StatusUnprocessableEntity, "POST", path, ana, verdict("request_changes", "v1", ""), "Say why")
+	e.refused(http.StatusUnprocessableEntity, "POST", path, ana, verdict("reject", "v1", " "), "say why")
+	e.refused(http.StatusUnprocessableEntity, "POST", path, ana, verdict("request_changes", "v1", ""), "say why")
 
 	bot := seedActor(t, e.st, "bot", "agent", "Bot", false)
 	if _, err := e.st.DBForTests().Exec(
@@ -488,7 +488,7 @@ func TestNamedReviewerDecides(t *testing.T) {
 		t.Errorf("gate = %+v", g)
 	}
 	in := model.DecideApprovalInput{Verdict: "approve", Revision: "v1"}
-	e.refused(http.StatusForbidden, "POST", decidePath(a.ID), e.person["analysis-reviewers"], in, "role")
+	e.refused(http.StatusForbidden, "POST", decidePath(a.ID), e.person["analysis-reviewers"], in, "waits for the reviewer it names")
 	e.want(http.StatusOK, "POST", decidePath(a.ID), noor, in, nil)
 	if g := e.gate(analysis, ""); !g.Allowed {
 		t.Errorf("gate = %+v", g)
@@ -499,7 +499,8 @@ func TestNamedReviewerDecides(t *testing.T) {
 // directly on it whether its sign-offs hold, once, and touches nothing else.
 func TestUpstreamChangeAsksOnlyDependents(t *testing.T) {
 	t.Parallel()
-	e := newSignoffEnv(t)
+	st, h, iss := newOIDCServer(t, api.Config{})
+	e := newSignoffEnvOn(t, st, h, seedActor(t, st, "alice", "human", "Alice", true))
 	e.research()
 	e.enter("report")
 	e.submit(report, "r1")
@@ -545,16 +546,20 @@ func TestUpstreamChangeAsksOnlyDependents(t *testing.T) {
 
 	// The Crew says what it means; a prior approver of the methodology
 	// confirms. Nobody else may, and not on what they did not read.
-	note := fmt.Sprintf("/api/v1/approvals/%d/note", q[0].ID)
-	var noted model.Approval
-	e.want(http.StatusOK, "POST", note, e.crew, model.ApprovalNoteInput{Note: "Same estimator, more cities."}, &noted)
-	if noted.Note == nil || *noted.Note != "Same estimator, more cities." {
-		t.Errorf("noted = %+v", noted)
+	cora := sessionFor(t, h, iss, map[string]any{
+		"preferred_username": "cora", "name": "Cora", "groups": []string{"user"}, "githubUsername": "corah",
+	})
+	note := func(id int64, text string, code int, words string) {
+		t.Helper()
+		path := fmt.Sprintf("/api/v1/approvals/%d/note", id)
+		if rr := sessionAPI(t, h, cora, "POST", path, model.ApprovalNoteInput{Note: model.Markdown(text)}); rr.Code != code ||
+			!strings.Contains(rr.Body.String(), words) {
+			t.Errorf("note %q on %d = %d %s, want %d and %q", text, id, rr.Code, rr.Body, code, words)
+		}
 	}
-	e.refused(http.StatusUnprocessableEntity, "POST", note, e.crew, model.ApprovalNoteInput{Note: " "}, "needs text")
-	e.refused(http.StatusUnprocessableEntity, "POST",
-		fmt.Sprintf("/api/v1/approvals/%d/note", e.row(methodology, "methodology/science-lead", "v1").ID),
-		e.crew, model.ApprovalNoteInput{Note: "x"}, "not an impact review")
+	note(q[0].ID, "Same estimator, more cities.", http.StatusOK, "Same estimator, more cities.")
+	note(q[0].ID, " ", http.StatusUnprocessableEntity, "needs text")
+	note(e.row(methodology, "methodology/science-lead", "v1").ID, "x", http.StatusUnprocessableEntity, "not an impact review")
 	hold := model.DecideApprovalInput{Verdict: "approve", Revision: q[0].SubjectRevision}
 	e.refused(http.StatusForbidden, "POST", decidePath(q[0].ID), e.person["journalists"], hold, "still holds")
 	e.refused(http.StatusConflict, "POST", decidePath(q[0].ID), e.person["science-leads"],
@@ -563,12 +568,12 @@ func TestUpstreamChangeAsksOnlyDependents(t *testing.T) {
 	if g := e.gate(methodology, ""); !g.Allowed {
 		t.Errorf("gate of the methodology after confirming = %+v", g)
 	}
-	e.refused(http.StatusConflict, "POST", note, e.crew, model.ApprovalNoteInput{Note: "late"}, "already been decided")
+	note(q[0].ID, "late", http.StatusConflict, "already been decided")
 
 	// The buddy says the report does not hold: its own three open again.
 	q = e.impact(report, "awaiting")
 	e.refused(http.StatusUnprocessableEntity, "POST", decidePath(q[0].ID), e.person["report-buddies"],
-		model.DecideApprovalInput{Verdict: "request_changes", Revision: q[0].SubjectRevision}, "Say why")
+		model.DecideApprovalInput{Verdict: "request_changes", Revision: q[0].SubjectRevision}, "say why")
 	e.want(http.StatusOK, "POST", decidePath(q[0].ID), e.person["report-buddies"],
 		model.DecideApprovalInput{Verdict: "request_changes", Revision: q[0].SubjectRevision, Note: "Table 2 is wrong now."}, nil)
 	for _, lane := range []string{"report/buddy", "report/expert", "report/journalist"} {
@@ -940,7 +945,7 @@ func TestDecideVersionForm(t *testing.T) {
 		return withSession(t, h, "POST", fmt.Sprintf("/approvals/%d/decide", id), session, form.Encode())
 	}
 	form := url.Values{"decision": {"reject"}, "revision": {"v1"}}
-	if rr := decide(a.ID, form); rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "Say why") {
+	if rr := decide(a.ID, form); rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "say why") {
 		t.Errorf("a rejection without a reason = %d %s", rr.Code, rr.Body.String())
 	}
 	e.submit(analysis, commit(2))

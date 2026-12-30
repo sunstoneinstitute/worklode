@@ -91,7 +91,8 @@ const (
 			           WHERE g.rel = 'seeded_by' AND g.from_kind = 'project' AND g.to_kind = 'task' AND g.to_id = i.task
 			           ORDER BY g.created_at LIMIT 1), '')
 		FROM ideas i
-		WHERE i.task IS NOT NULL AND i.deleted_at IS NULL AND ($1 = '' OR i.task = $1)
+		WHERE i.task IS NOT NULL AND i.deleted_at IS NULL
+		  AND (coalesce(cardinality($1::text[]), 0) = 0 OR i.task = ANY($1))
 		ORDER BY i.shared_at DESC, i.id`
 	intakeTaskQuery  = `SELECT ` + taskColumns + ` FROM tasks WHERE id = ANY($1)`
 	intakeGatesQuery = `SELECT ` + decisionColumns + ` FROM decisions
@@ -102,11 +103,11 @@ const (
 		FROM events e WHERE e.payload ->> 'task' = ANY($1) AND ` + dossierFact + ` ORDER BY e.id`
 )
 
-// loadIntake reads one candidate, or all of them for an empty taskID, newest
-// shared first. A candidate whose task was deleted on its own is included:
+// loadIntake reads the candidates of the given intake tasks, or all of them
+// when none is given, newest shared first. A candidate whose task was deleted on its own is included:
 // callers decide what that means.
-func loadIntake(ctx context.Context, q rowQueryer, taskID string) ([]*intakeState, error) {
-	rows, err := q.QueryContext(ctx, intakeQuery, taskID)
+func loadIntake(ctx context.Context, q rowQueryer, taskIDs ...string) ([]*intakeState, error) {
+	rows, err := q.QueryContext(ctx, intakeQuery, taskIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list intake: %w", err)
 	}
@@ -330,7 +331,7 @@ func (c *intakeState) currentSignOffs() []model.Approval {
 // ListIntake returns every shared idea with its place in the pipeline, the
 // newest shared first.
 func (s *Store) ListIntake(ctx context.Context) ([]model.IntakeCandidate, error) {
-	return s.readIntake(ctx, "")
+	return s.readIntake(ctx)
 }
 
 // GetIntake returns one candidate by its intake task, ErrNotFound when the
@@ -351,13 +352,13 @@ func (s *Store) GetIntake(ctx context.Context, taskID string) (*model.IntakeCand
 
 // readIntake reads from one snapshot, so a revision and the sign-offs on it
 // always agree.
-func (s *Store) readIntake(ctx context.Context, taskID string) ([]model.IntakeCandidate, error) {
+func (s *Store) readIntake(ctx context.Context, taskIDs ...string) ([]model.IntakeCandidate, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	states, err := loadIntake(ctx, tx, taskID)
+	states, err := loadIntake(ctx, tx, taskIDs...)
 	if err != nil {
 		return nil, err
 	}

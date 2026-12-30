@@ -153,10 +153,6 @@ func (s *server) beginFormPost(w http.ResponseWriter, r *http.Request, form stri
 // (WL-REQ-231), so a page that skipped the policy would be the one that
 // needs it.
 //
-// It is also where the admin flag every page reads via ui.WithAdmin/isAdmin
-// is set, from the same Subject the route guards used — one read per request,
-// so no page recomputes roles.
-//
 // It is also the one place WL-REQ-333's inbox indicator is computed: when
 // the request names an actor, one HasInboxItems call decides the flag every
 // page's top bar reads via ui.WithInboxDot/inboxDot, before rendering. No
@@ -167,7 +163,6 @@ func (s *server) beginFormPost(w http.ResponseWriter, r *http.Request, form stri
 func (s *server) renderWeb(w http.ResponseWriter, r *http.Request, status int, page string, c templ.Component) {
 	ctx := r.Context()
 	sub := subjectFrom(r)
-	ctx = ui.WithAdmin(ctx, sub.HasRole(RoleAdmin))
 	if actorID := sub.ActorID; actorID != "" {
 		ctx = ui.WithActor(ctx, actorID, sub.DisplayName)
 		has, err := s.st.HasInboxItems(ctx, actorID)
@@ -408,7 +403,7 @@ func (s *server) noteApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.recordImpactNote(ctx, "web", id, actorIDFrom(r), r.PostFormValue("note")); err != nil {
+	if err := s.recordImpactNote(ctx, id, actorIDFrom(r), r.PostFormValue("note")); err != nil {
 		s.approvalActErr(w, err)
 		return
 	}
@@ -421,30 +416,15 @@ func (s *server) noteApproval(w http.ResponseWriter, r *http.Request) {
 // someone else, ask for the role, look at what the row already says, or
 // designate a revision to review.
 func (s *server) approvalActErr(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, store.ErrApprovalResolved):
-		webErr(w, http.StatusConflict, "this approval has already been decided")
-	case errors.Is(err, store.ErrNoRevision):
-		webErr(w, http.StatusUnprocessableEntity,
-			"nothing has been designated for review yet")
-	case errors.Is(err, store.ErrSelfApproval):
-		webErr(w, http.StatusForbidden, "you authored this change, so you cannot decide it")
-	case errors.Is(err, store.ErrNotQualified):
-		webErr(w, http.StatusForbidden, "deciding this approval needs a role you do not hold")
-	case errors.Is(err, store.ErrNotPriorApprover):
-		webErr(w, http.StatusForbidden,
-			"only someone who approved this entity can say whether that decision still holds")
-	case errors.Is(err, store.ErrStaleRevision):
-		webErr(w, http.StatusConflict, errVersionMoved)
-	case errors.Is(err, store.ErrForbidden):
-		webErr(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, store.ErrInvalidInput):
-		webErr(w, http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrKeyTaken), errors.Is(err, store.ErrProjectClosed):
-		webErr(w, http.StatusConflict, err.Error())
-	default:
-		s.webStoreErr(w, err)
+	if status, msg := approvalRefusal(err); status != 0 {
+		webErr(w, status, msg)
+		return
 	}
+	if errors.Is(err, store.ErrInvalidInput) {
+		webErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	s.webStoreErr(w, err)
 }
 
 // --- page-script writes (WL-REQ-1338) -----------------------------------

@@ -37,36 +37,6 @@ type PageProps struct {
 
 // --- board (Work) ------------------------------------------------------------
 
-// --- drift board (WL-REQ-1362) --------------------------------------------------
-
-// DriftView is the read-only drift board at /drift: four of the five
-// views, composed from internal/model directly because every field is a fact
-// the overview service already computed in the shape the page renders.
-//
-// Frontier and CriticalPath are backbone-authoritative and always render.
-// GraphEnabled reports whether a graph-server is configured; when it is not,
-// Drift and Gaps carry no data — not zero findings — so the page says the
-// graph is unconfigured rather than showing empty tables that would read as
-// "no drift".
-type DriftView struct {
-	Page         PageProps
-	Frontier     []model.FrontierTask
-	CriticalPath model.CriticalPath
-	Drift        model.Drift
-	Gaps         []model.Gap
-	GraphEnabled bool
-}
-
-// gapSubject names what a gap finding is about: the component with no
-// governing doc, or the repository holding an unmatched path (WL-REQ-1362
-// sets exactly one of the two).
-func gapSubject(g model.Gap) string {
-	if g.Component != "" {
-		return g.Component
-	}
-	return g.Repo
-}
-
 // --- run board ------------------------------------------------------
 
 // --- reviews (WL-REQ-344) -------------------------------------------------
@@ -100,8 +70,9 @@ type ApprovalGroup struct {
 // answers no named lane. Two lanes of one revision are two rows, and the lane
 // is what tells them apart on the page.
 //
-// Decidable is false for a row whose approval names no revision: the store
-// refuses that decide, so the page renders why instead of the form.
+// Decidable is false for a row the store would refuse to decide: its approval
+// names no revision, or this reader may not decide it and Refusal says why.
+// The page renders that instead of the form.
 type ApprovalRow struct {
 	ID                int64
 	Kind              string // the entity kind: "pr", "doc", "deliverable", "task"
@@ -114,6 +85,7 @@ type ApprovalRow struct {
 	RequiredActorName string
 	Age               string
 	Decidable         bool
+	Refusal           string
 	// ReturnURL is the page deciding this row should come back to, for a row
 	// rendered somewhere other than the Reviews queue. Empty on the queue
 	// itself, which is where the act redirects by default; it must be a path
@@ -170,6 +142,9 @@ type ApprovalDetailView struct {
 	// the page then offers the dependent owner's note and the prior
 	// approver's decision, both of which the store refuses on any other row.
 	ImpactOpen bool
+	// NoteRefusal and DecideRefusal say why this reader may not take each of
+	// those acts, "" when they may.
+	NoteRefusal, DecideRefusal string
 
 	// History is every decision recorded for this entity, newest first
 	// (ListApprovalsForEntity) — this row included, so a stale approval
@@ -666,76 +641,7 @@ func (m MilestoneSection) hasChildren() bool {
 	return len(m.Tasks) > 0 || len(m.Deliverables) > 0
 }
 
-// --- deleted -----------------------------------------------------------------
-
-// DeletedView is a project's tombstoned tasks and documents (WL-REQ-117),
-// the project-local Deleted destination. Every other cockpit page reads
-// through the same filtered store calls the CLI does, so a deleted row
-// disappears from all of them; this page is the one that shows them, and the
-// only surface besides the CLI and the JSON API where the justification a
-// delete carried can be read.
-//
-// Restoring is a per-row form, one action per entity kind: the two undeletes
-// are different capabilities (permTaskWrite and permDocWrite) and a single
-// route could carry only one of them.
-type DeletedView struct {
-	Page         PageProps
-	CanonicalURL string
-	Project      CockpitProject
-	Tasks        []model.Task
-	Docs         []DeletedDocRow
-
-	// RestoreTaskAction and RestoreDocAction are where a row's Restore
-	// button POSTs; the row is named in a hidden field. RestoreError is the
-	// one message a refused restore shows ("" otherwise).
-	RestoreTaskAction string
-	RestoreDocAction  string
-	RestoreError      string
-}
-
-// DeletedDocRow is one tombstoned document, with the corpus reference
-// pre-formatted the way the document index formats it ("spec 25"). Bodies are
-// dropped before the view is built, for the reason docsView states.
-type DeletedDocRow struct {
-	Doc model.Doc
-	URL string
-	Ref string
-}
-
-// tombstone reads the delete record off a task or document for rendering.
-// Every row on this page has one — the lists it comes from select on
-// `deleted_at IS NOT NULL` — but the field is a pointer on the wire, so the
-// nil case still needs an answer rather than a panic.
-func tombstone(t *model.Tombstone) model.Tombstone {
-	if t == nil {
-		return model.Tombstone{}
-	}
-	return *t
-}
-
 // --- documents ---------------------------------------------------------------
-
-// DocsView is the document corpus index (GET /docs): every spec, ADR and plan
-// the backbone holds (WL-REQ-164). Read-only — a document's body is an artifact
-// authored in a file and submitted through the API, not typed into a page.
-type DocsView struct {
-	Page PageProps
-	Docs []DocRow
-	// Status is the ?status= the global index was filtered by ("" for the
-	// default, which hides terminal documents), and Statuses the values its
-	// filter control offers.
-	Status   string
-	Statuses []string
-}
-
-// DocRow is one document in the index: the stored row, its page URL, and the
-// direct web reference pre-formatted for display ("WL-SPEC-25"; a plan carries
-// no shorthand and keeps its kind label).
-type DocRow struct {
-	Doc model.Doc
-	URL string
-	Ref string
-}
 
 // DocView is one document's page (GET /docs/{id}): the stored row, its
 // sections with their accept-time state, its edges in both directions, and

@@ -198,7 +198,7 @@ func TestImpactDecideReopenMintsReviewRow(t *testing.T) {
 	id := impactFixture(t, tx, "acme/up#11", "acme/dep#11", "stig")
 
 	if _, err := DecideApproval(tx, DecideInput{
-		ApprovalID: id, Decision: "request_changes", ActorID: "stig", Now: taskTestNow,
+		ApprovalID: id, Decision: "request_changes", ActorID: "stig", Note: "no longer holds", Now: taskTestNow,
 	}); err != nil {
 		t.Fatal(err)
 	}

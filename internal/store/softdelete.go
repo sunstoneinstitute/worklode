@@ -163,7 +163,7 @@ func UndeleteTask(tx *sql.Tx, now time.Time, id string, eventID int64) error {
 		return intakeRefusal(ErrProcess, "%s was deleted together with its idea, so it cannot be restored alone.", id)
 	}
 	if !deleted {
-		return fmt.Errorf("task %s is not deleted: %w", id, ErrInvalidInput)
+		return fmt.Errorf("task %s: %w", id, ErrNotDeleted)
 	}
 	if _, err := tx.Exec(
 		`UPDATE tasks SET deleted_at = NULL, deleted_by = NULL, delete_justification = NULL,
@@ -218,12 +218,17 @@ func UndeleteDoc(tx *sql.Tx, now time.Time, id int64, eventID int64) error {
 		return err
 	}
 	if !deleted {
-		return fmt.Errorf("doc %d is not deleted: %w", id, ErrInvalidInput)
+		return fmt.Errorf("doc %d: %w", id, ErrNotDeleted)
 	}
 	if _, err := tx.Exec(
 		`UPDATE docs SET deleted_at = NULL, deleted_by = NULL, delete_justification = NULL,
 		        updated_at = $1 WHERE id = $2`, now.UTC(), id,
 	); err != nil {
+		// A deleted document stops reserving its number and slug (WL-REQ-117),
+		// so a live one may hold either by now.
+		if isUniqueViolationOn(err, "docs_project_kind_number") || isUniqueViolationOn(err, "docs_project_slug") {
+			return fmt.Errorf("doc %d: a live document has its number or slug: %w", id, ErrDocExists)
+		}
 		return fmt.Errorf("undelete doc %d: %w", id, err)
 	}
 	return logDocChange(tx, id, eventID,

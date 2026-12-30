@@ -19,49 +19,39 @@ func IsEditorialSignOff(a *Approval) bool {
 	return a.EntityKind == "task" && strings.HasPrefix(a.Lane, editorialLane)
 }
 
-// checkDossierDecision refuses a decision on an idea's dossier by somebody
-// who may not judge it, or at a moment when there is nothing to judge. The
-// caller holds the lock on the intake task.
-func checkDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) error {
-	c, err := lockIntake(tx, a.EntityID)
-	if errors.Is(err, ErrNotFound) {
-		return nil // an ordinary task whose lane happens to be called editorial/
-	}
-	if err != nil {
-		return err
-	}
+// dossierRules are the rules on deciding a sign-off of one idea's dossier.
+type dossierRules struct {
+	*intakeState
+	human bool // the decider is a person
+}
+
+// mayDecide refuses a decision on an idea's dossier by somebody who may not
+// judge it, or at a moment when there is nothing to judge.
+func (c *dossierRules) mayDecide(a *Approval, actorID string, _ []string, _ bool) error {
 	if err := c.requireOpen(); err != nil {
 		return err
 	}
-	if c.Phase != model.IntakeEditorial {
-		return intakeRefusal(ErrProcess, "This idea is back in Selection. A new sign-off is asked for when it passes Gate 2 again.")
-	}
-	if a.SubjectRevision != c.Revision {
-		return ErrStaleRevision
-	}
-	if a.State != "awaiting" {
-		return ErrApprovalResolved
-	}
-
-	human, err := isHuman(tx, in.ActorID)
-	if err != nil {
-		return err
-	}
 	switch {
-	case !human:
+	case c.Phase != model.IntakeEditorial:
+		return intakeRefusal(ErrProcess, "This idea is back in Selection. A new sign-off is asked for when it passes Gate 2 again.")
+	case a.SubjectRevision != c.Revision:
+		return ErrStaleRevision
+	case a.State != "awaiting":
+		return ErrApprovalResolved
+	case !c.human:
 		return intakeRefusal(ErrForbidden, "Only a person can sign off an idea.")
-	case in.ActorID == c.Idea.Author:
+	case actorID == c.Idea.Author:
 		return intakeRefusal(ErrForbidden, "This is your own idea, so somebody else has to sign it off.")
-	case in.ActorID == c.Task.Assignee:
+	case actorID == c.Task.Assignee:
 		return intakeRefusal(ErrForbidden, "You took this idea through Selection, so somebody else has to sign it off.")
 	}
 	for _, g := range c.Gates {
-		if g.DecidedBy == in.ActorID {
+		if g.DecidedBy == actorID {
 			return intakeRefusal(ErrForbidden, "You recorded a gate on this idea, so somebody else has to sign it off.")
 		}
 	}
 	for _, other := range c.currentSignOffs() {
-		if other.ID != a.ID && other.State == "approved" && other.ResolvingActor != nil && *other.ResolvingActor == in.ActorID {
+		if other.ID != a.ID && other.State == "approved" && other.ResolvingActor != nil && *other.ResolvingActor == actorID {
 			return intakeRefusal(ErrForbidden, "You already gave the other sign-off on this idea. The two have to come from two people.")
 		}
 	}

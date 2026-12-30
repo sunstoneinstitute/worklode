@@ -1,4 +1,7 @@
 [
+  "/deliveries",
+  "/docs",
+  "/drift",
   "/ideas",
   "/ideas/$ideaId/edit",
   "/ideas/$ideaId/intake",
@@ -7,7 +10,9 @@
   "/projects",
   "/projects/$projectId",
   "/projects/$projectId/$kind/$n/edit",
+  "/projects/$projectId/activity",
   "/projects/$projectId/crew",
+  "/projects/$projectId/deleted",
   "/projects/$projectId/documents",
   "/projects/$projectId/reviews/$reviewId",
   "/projects/$projectId/rule/$n/edit",

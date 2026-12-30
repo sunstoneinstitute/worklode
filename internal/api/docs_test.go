@@ -631,12 +631,6 @@ func TestListDocsOmitsBodies(t *testing.T) {
 	if plain(string(detail.Body)) != noHeader(t, docSpecBody) {
 		t.Errorf("detail body = %q, want the whole source", detail.Body)
 	}
-
-	// The index page renders no markdown either.
-	page := doReq(t, h, "GET", "/docs", "", nil)
-	if strings.Contains(page.Body.String(), "Scope body.") {
-		t.Error("/docs carries markdown from a document body")
-	}
 }
 
 // TestGetDocDetail: the detail endpoint carries what a reader cannot

@@ -3,7 +3,6 @@
 package api
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -41,7 +40,7 @@ func (s *server) submitDeliverableVersion(w http.ResponseWriter, r *http.Request
 	if err == nil {
 		actor := actorIDFrom(r)
 		err = s.recordEvent(r.Context(), "cli", "deliverable.version_submitted", map[string]string{
-			"deliverable": d.ID, "project": d.Project, "ref": req.Ref, "url": req.URL,
+			"deliverable": d.ID, "name": d.Name, "project": d.Project, "ref": req.Ref, "url": req.URL,
 			"note": string(req.Note), "actor": actor,
 		}, func(tx *sql.Tx, eventID int64) (err error) {
 			v, err = store.SubmitVersion(tx, s.st.Now(), eventID, d.ID, actor, req)
@@ -87,45 +86,6 @@ func (s *server) getPublishGate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, gate)
-}
-
-// noteApprovalAPI handles POST /api/v1/approvals/{id}/note: what an upstream
-// change means for this deliverable, written before a prior approver says
-// whether their approval still holds (WL-REQ-124).
-func (s *server) noteApprovalAPI(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathInt64(w, r, "id")
-	if !ok {
-		s.observeApprovalAct("note", decisionInvalid)
-		return
-	}
-	var req model.ApprovalNoteInput
-	if err := readJSON(w, r, &req); err != nil {
-		s.observeApprovalAct("note", decisionInvalid)
-		writeBodyErr(w, err)
-		return
-	}
-	if err := s.recordImpactNote(r.Context(), "cli", id, actorIDFrom(r), string(req.Note)); err != nil {
-		s.approvalDecideAPIErr(w, err)
-		return
-	}
-	a, err := s.st.GetApproval(r.Context(), id)
-	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, a)
-}
-
-// recordImpactNote is the write both note surfaces share; source names the
-// surface. It counts the attempt on worklode_approval_acts_total.
-func (s *server) recordImpactNote(ctx context.Context, source string, id int64, actor, note string) error {
-	err := s.recordEvent(ctx, source, "approval.impact_noted", map[string]any{
-		"approval_id": id, "actor": actor, "note": note,
-	}, func(tx *sql.Tx, _ int64) error {
-		return store.SetImpactNote(tx, id, note)
-	})
-	s.observeApprovalAct("note", approvalActOutcome(err))
-	return err
 }
 
 // deliverableVersionOutcomes and publishGateOutcomes bound the outcome label
@@ -191,14 +151,5 @@ var signoffRouteDocs = map[string]routeDoc{
 		summary:   "Ask whether a version may be published",
 		params:    model.PublishGateParams{},
 		responses: map[int]any{http.StatusOK: model.PublishGate{}},
-	},
-	"POST /api/v1/approvals/{id}/note": {
-		summary: "Say what an upstream change means for this deliverable",
-		request: model.ApprovalNoteInput{},
-		responses: map[int]any{
-			http.StatusOK:                  model.Approval{},
-			http.StatusConflict:            model.ErrorResponse{},
-			http.StatusUnprocessableEntity: model.ErrorResponse{},
-		},
 	},
 }
