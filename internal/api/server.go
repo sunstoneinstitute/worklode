@@ -1126,6 +1126,19 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/tasks/{id}/secrets-materialized", s.secretsMaterialized)
 	r.api("POST /api/v1/merges", s.reportMerge)
 
+	r.api("GET /api/v1/runs", s.listRuns)
+	r.api("POST /api/v1/runs", s.startRun)
+	r.api("GET /api/v1/runs/preview", s.previewRun)
+	r.api("GET /api/v1/runs/{id}", s.getRun)
+	r.api("GET /api/v1/runs/{id}/report", s.runReport)
+	r.api("POST /api/v1/runs/{id}/stop", s.endRun)
+	r.api("POST /api/v1/runs/{id}/runner", s.runnerBeat)
+	r.api("POST /api/v1/runs/{id}/attempts", s.nextAttempt)
+	r.api("PATCH /api/v1/runs/{id}/attempts/{attempt}", s.updateAttempt)
+	r.api("POST /api/v1/runs/{id}/attempts/{attempt}/agents", s.startAgent)
+	r.api("PATCH /api/v1/runs/{id}/agents/{agent}", s.reportAgent)
+	r.api("GET /api/v1/model-prices", s.listModelPrices)
+
 	// Project, actor, and token management is admin-only (permProjectAdmin /
 	// permActorAdmin in routeGuards): any bearer token may otherwise mint
 	// further tokens, which is privilege escalation.
@@ -1810,7 +1823,8 @@ func readQuery(r *http.Request, v any) error {
 // ErrForbidden → 403, ErrBadTransition/ErrCycle/ErrInvalidInput → 422,
 // ErrLeased/ErrBlocked/ErrRepoTaken/ErrEdgeExists/ErrDocExists/
 // ErrRevisionExists/ErrReferenceExists/ErrActorExists/ErrProjectExists/
-// ErrReviewOpen/ErrReviewerLocked → 409,
+// ErrReviewOpen/ErrReviewerLocked → 409, and so are a run's refusals
+// (ErrRunExists/ErrNotRunner/ErrRunConflict/ErrOverReservation),
 // ErrUnknownBlob → 422, anything else → 500 with a generic body (the detail
 // is logged, not leaked).
 func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
@@ -1851,7 +1865,11 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 		errors.Is(err, store.ErrRuleCovered),
 		errors.Is(err, store.ErrNotShared),
 		errors.Is(err, store.ErrReviewOpen),
-		errors.Is(err, store.ErrReviewerLocked):
+		errors.Is(err, store.ErrReviewerLocked),
+		errors.Is(err, store.ErrRunExists),
+		errors.Is(err, store.ErrNotRunner),
+		errors.Is(err, store.ErrRunConflict),
+		errors.Is(err, store.ErrOverReservation):
 		writeErr(w, http.StatusConflict, err.Error())
 	default:
 		s.log.Error("internal error", "err", err)

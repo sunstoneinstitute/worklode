@@ -175,7 +175,7 @@ func TestRallyMembersTransitive(t *testing.T) {
 	}
 	walkTo(t, s, done.ID, "abandoned")
 
-	got, err := s.rallyMembers(t.Context())
+	got, err := rallyMembers(t.Context(), s.db)
 	if err != nil {
 		t.Fatalf("rallyMembers: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestRallyMembersIgnoreClosedRally(t *testing.T) {
 	}
 	walkTo(t, s, rally.ID, "abandoned")
 
-	got, err := s.rallyMembers(t.Context())
+	got, err := rallyMembers(t.Context(), s.db)
 	if err != nil {
 		t.Fatalf("rallyMembers: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestRallyMembersCycleTerminates(t *testing.T) {
 		insertEdgeRaw(t, s, e[1], e[0], "buildDependsOn")
 	}
 
-	got, err := s.rallyMembers(t.Context())
+	got, err := rallyMembers(t.Context(), s.db)
 	if err != nil {
 		t.Fatalf("rallyMembers: %v", err)
 	}
@@ -394,7 +394,7 @@ func TestDraftRallyContributesNoMembers(t *testing.T) {
 		t.Fatalf("addEdge: %v", err)
 	}
 
-	got, err := s.rallyMembers(t.Context())
+	got, err := rallyMembers(t.Context(), s.db)
 	if err != nil {
 		t.Fatalf("rallyMembers: %v", err)
 	}
@@ -405,7 +405,7 @@ func TestDraftRallyContributesNoMembers(t *testing.T) {
 	if err := transition(t, s, taskTestNow, rally.ID, "draft", "ready"); err != nil {
 		t.Fatalf("publish the rally: %v", err)
 	}
-	got, err = s.rallyMembers(t.Context())
+	got, err = rallyMembers(t.Context(), s.db)
 	if err != nil {
 		t.Fatalf("rallyMembers after publish: %v", err)
 	}

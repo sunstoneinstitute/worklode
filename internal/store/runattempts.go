@@ -1,0 +1,843 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// runAttempt is an attempt's row: the shape on the wire, and what only the
+// store needs to keep its money and its lease right.
+type runAttempt struct {
+	model.RunAttempt
+	leaseID   int64
+	leaseOpen bool
+	budget    int64
+	reserved  int64
+}
+
+// ended reports whether the attempt is over for this run.
+func (a *runAttempt) ended() bool { return a.EndedAt != nil }
+
+// attemptSelect reads attempts, aliased a, the way scanAttempt expects.
+const attemptSelect = `SELECT a.id, a.run_id, a.task_id, t.title, a.state, coalesce(a.park_reason, ''), a.note,
+	a.repo, a.branch, a.worktree, a.head_sha, a.pr_number, a.merge_sha, a.saved_at, a.restarts, a.repairs,
+	a.reruns, a.spent_micros, a.started_at, a.updated_at, a.ended_at,
+	a.lease_id, l.released_at IS NULL, a.budget_micros, a.reserved_micros
+	FROM run_attempts a JOIN tasks t ON t.id = a.task_id JOIN leases l ON l.id = a.lease_id `
+
+func scanAttempt(row rowScanner) (*runAttempt, error) {
+	var a runAttempt
+	var endedAt sql.NullTime
+	if err := row.Scan(&a.ID, &a.RunID, &a.Task, &a.TaskTitle, &a.State, &a.ParkReason, &a.Note,
+		&a.Repo, &a.Branch, &a.Worktree, &a.HeadSHA, &a.PRNumber, &a.MergeSHA, &a.SavedAt, &a.Restarts, &a.Repairs,
+		&a.Reruns, &a.SpentMicros, &a.StartedAt, &a.UpdatedAt, &endedAt,
+		&a.leaseID, &a.leaseOpen, &a.budget, &a.reserved); err != nil {
+		return nil, err
+	}
+	a.StartedAt, a.UpdatedAt, a.EndedAt = a.StartedAt.UTC(), a.UpdatedAt.UTC(), utcPtr(endedAt)
+	a.LeaseLost = !a.leaseOpen && !a.ended()
+	return &a, nil
+}
+
+// runAgent is an agent launch's row.
+type runAgent struct {
+	model.RunAgent
+	overspent int64
+	tokenHash string
+}
+
+// agentColumns is the SELECT list scanAgent expects, over launches aliased g.
+const (
+	agentColumns = `g.id, g.attempt_id, g.purpose, coalesce(g.outcome, ''), g.reserved_micros,
+	g.spent_micros, g.started_at, g.ended_at, g.overspent_micros, g.token_hash`
+	agentSelect = `SELECT ` + agentColumns + ` FROM run_agents g `
+)
+
+func scanAgent(row rowScanner) (*runAgent, error) {
+	var g runAgent
+	var endedAt sql.NullTime
+	if err := row.Scan(&g.ID, &g.AttemptID, &g.Purpose, &g.Outcome, &g.ReservedMicros,
+		&g.SpentMicros, &g.StartedAt, &endedAt, &g.overspent, &g.tokenHash); err != nil {
+		return nil, err
+	}
+	g.StartedAt, g.EndedAt = g.StartedAt.UTC(), utcPtr(endedAt)
+	return &g, nil
+}
+
+// runAttempts returns a run's attempts with their agents, oldest first.
+func (s *Store) runAttempts(ctx context.Context, runID int64) ([]model.RunAttempt, error) {
+	rows, err := s.db.QueryContext(ctx, attemptSelect+`WHERE a.run_id = $1 ORDER BY a.id`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("attempts of run %d: %w", runID, err)
+	}
+	attempts, err := collectRows(rows, "attempts of a run", byValue(scanAttempt))
+	if err != nil {
+		return nil, err
+	}
+	rows, err = s.db.QueryContext(ctx,
+		agentSelect+`JOIN run_attempts a ON a.id = g.attempt_id WHERE a.run_id = $1 ORDER BY g.id`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("agents of run %d: %w", runID, err)
+	}
+	agents, err := groupRows(rows, "agents of a run", func(r rowScanner) (int64, model.RunAgent, error) {
+		g, err := scanAgent(r)
+		if err != nil {
+			return 0, model.RunAgent{}, err
+		}
+		return g.AttemptID, g.RunAgent, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.RunAttempt, len(attempts))
+	for i, a := range attempts {
+		out[i] = a.RunAttempt
+		out[i].Agents = agents[a.ID]
+	}
+	return out, nil
+}
+
+// lockAttempt reads one attempt of a run under its row lock. The run is
+// locked already.
+func lockAttempt(tx *sql.Tx, runID, id int64) (*runAttempt, error) {
+	a, err := scanAttempt(tx.QueryRow(attemptSelect+`WHERE a.id = $1 AND a.run_id = $2 FOR UPDATE OF a`, id, runID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("attempt %d of run %d: %w", id, runID, ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock attempt %d: %w", id, err)
+	}
+	return a, nil
+}
+
+// openAgent returns the attempt's launch that has not ended, or nil.
+func openAgent(tx *sql.Tx, attemptID int64) (*runAgent, error) {
+	g, err := scanAgent(tx.QueryRow(agentSelect+`WHERE g.attempt_id = $1 AND g.ended_at IS NULL`, attemptID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open agent of attempt %d: %w", attemptID, err)
+	}
+	return g, nil
+}
+
+// noAttempt carries the reason nothing was started out of a transaction that
+// then rolls back. It is an answer, not a failure.
+type noAttempt struct{ reason model.NoAttemptReason }
+
+func (e *noAttempt) Error() string { return "nothing to start: " + string(e.reason) }
+
+// errRepeated means the request was carried out before.
+var errRepeated = errors.New("request already carried out")
+
+// launch is one paid agent with its credential.
+type launch struct {
+	attempt *runAttempt
+	agent   *runAgent
+	token   string
+}
+
+// NextAttempt hands the runner the best task the run may take, claimed and
+// with its first agent paid for, in one transaction. The reservation is all
+// the task may cost, or what the run has left when that is less.
+//
+// The same request id returns the same attempt. Its first token cannot be read
+// back, so a repeat gets a new one and the old one stops working. Once the run
+// may start nothing, a repeat gets the reason and no token.
+func (s *Store) NextAttempt(ctx context.Context, runID int64, in model.NextAttemptInput) (out *model.NextAttemptResponse, err error) {
+	outcome := "none"
+	defer func() { s.metrics.runStart("next", outcome, err) }()
+	if in.RequestID == "" {
+		return nil, &FieldError{"request_id", "is required"}
+	}
+	if err := s.expireRun(ctx, runID); err != nil {
+		return nil, err
+	}
+	l, err := s.startNext(ctx, runID, in)
+	if errors.Is(err, errRepeated) {
+		l, err = s.repeatLaunch(ctx, runID, in.Epoch, 0, in.RequestID)
+	}
+	var none *noAttempt
+	if errors.As(err, &none) {
+		return &model.NextAttemptResponse{Reason: none.reason}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	outcome = "ok"
+	return &model.NextAttemptResponse{Attempt: &l.attempt.RunAttempt, Agent: &l.agent.RunAgent, TaskToken: l.token}, nil
+}
+
+func (s *Store) startNext(ctx context.Context, runID int64, in model.NextAttemptInput) (*launch, error) {
+	var l *launch
+	err := s.recordRunEvent(ctx, "cli", "run.attempt_started", runID, nil, func(tx *sql.Tx, eventID int64) error {
+		run, err := lockRunFor(tx, runID, in.Epoch)
+		if err != nil {
+			return err
+		}
+		var repeated bool
+		if err := tx.QueryRow(
+			`SELECT EXISTS (SELECT 1 FROM run_attempts WHERE run_id = $1 AND request_id = $2)`, runID, in.RequestID,
+		).Scan(&repeated); err != nil {
+			return fmt.Errorf("look for request %s: %w", in.RequestID, err)
+		}
+		if repeated {
+			return errRepeated
+		}
+		now := s.nowFn().UTC().Truncate(time.Second)
+		if reason := runNoStart(run, s.nowFn()); reason != "" {
+			return &noAttempt{reason}
+		}
+		// An attempt at work without an open agent is about to need one, so
+		// it holds a place.
+		var busy int
+		if err := tx.QueryRow(
+			`SELECT count(*) FROM run_attempts a WHERE a.run_id = $1 AND a.ended_at IS NULL
+			    AND (a.state = 'working' OR EXISTS (SELECT 1 FROM run_agents g WHERE g.attempt_id = a.id AND g.ended_at IS NULL))`,
+			runID).Scan(&busy); err != nil {
+			return fmt.Errorf("count agents of run %d: %w", runID, err)
+		}
+		if busy >= run.Limits.MaxAgents {
+			return &noAttempt{model.NoAttemptCapacity}
+		}
+		left := runLeft(run)
+		if left <= 0 || 2*left < run.Limits.TaskMicros {
+			return &noAttempt{model.NoAttemptBudget}
+		}
+
+		ranked, err := eligibleForRun(ctx, tx, runID, run.Limits)
+		if err != nil {
+			return err
+		}
+		var task *model.Task
+		for _, c := range ranked {
+			// It may have changed since the ranking read it.
+			if task, err = lockForRun(ctx, tx, runID, run.Limits, c.ID); err != nil {
+				return err
+			}
+			if task != nil {
+				break
+			}
+		}
+		if task == nil {
+			return &noAttempt{model.NoAttemptNoneReady}
+		}
+		l, err = s.openAttempt(ctx, tx, now, run, task, in.RequestID, min(left, run.Limits.TaskMicros), eventID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+// openAttempt claims the locked task for the run and pays for its first agent.
+func (s *Store) openAttempt(ctx context.Context, tx *sql.Tx, now time.Time, run *model.Run, task *model.Task,
+	requestID string, reserve, eventID int64) (*launch, error) {
+	if err := ensureActor(ctx, tx, SandboxActor, "agent", sandboxActorName); err != nil {
+		return nil, err
+	}
+	worktree := fmt.Sprintf("run-%d/%s", run.ID, task.ID)
+	lease, err := claimTx(tx, now, task.ID, SandboxActor, worktree, DefaultLeaseTTL, eventID)
+	if err != nil {
+		return nil, err
+	}
+	var repo string
+	if err := tx.QueryRow(`SELECT repo FROM project_repos WHERE project_id = $1`, task.Project).Scan(&repo); err != nil {
+		return nil, fmt.Errorf("repository of task %s: %w", task.ID, err)
+	}
+	// Work an earlier run saved is on that run's branch. The title may have
+	// changed since, so the name is not worked out again.
+	branch := BranchFor(task)
+	var saved string
+	err = tx.QueryRow(`SELECT CASE WHEN state = 'parked' AND (head_sha <> '' OR saved_at <> '') THEN branch ELSE '' END
+	                     FROM run_attempts WHERE task_id = $1 ORDER BY id DESC LIMIT 1`, task.ID).Scan(&saved)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("earlier work on task %s: %w", task.ID, err)
+	}
+	if saved != "" {
+		branch = saved
+	}
+	var id int64
+	if err := tx.QueryRow(
+		`INSERT INTO run_attempts (run_id, task_id, request_id, lease_id, repo, branch, worktree, budget_micros,
+		                           started_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING id`,
+		run.ID, task.ID, requestID, lease.ID, repo, branch, worktree, run.Limits.TaskMicros, now).Scan(&id); err != nil {
+		return nil, fmt.Errorf("insert attempt on %s: %w", task.ID, err)
+	}
+	return s.openLaunch(ctx, tx, now, run.ID, id, requestID, model.AgentBuild, reserve, eventID)
+}
+
+// openLaunch reserves the money for one agent on the run and the attempt, and
+// gives it a token for its task. The two CHECK constraints refuse a
+// reservation that does not fit.
+func (s *Store) openLaunch(ctx context.Context, tx *sql.Tx, now time.Time, runID, attemptID int64, requestID string,
+	purpose model.AgentPurpose, reserve, eventID int64) (*launch, error) {
+	for table, id := range map[string]int64{"runs": runID, "run_attempts": attemptID} {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE `+table+` SET reserved_micros = reserved_micros + $2 WHERE id = $1`, id, reserve); err != nil {
+			return nil, fmt.Errorf("reserve %d on %s %d: %w", reserve, table, id, err)
+		}
+	}
+	a, err := lockAttempt(tx, runID, attemptID)
+	if err != nil {
+		return nil, err
+	}
+	token, err := mintRunToken(ctx, tx, now, a)
+	if err != nil {
+		return nil, err
+	}
+	g, err := scanAgent(tx.QueryRowContext(ctx,
+		`WITH g AS (INSERT INTO run_agents (attempt_id, request_id, purpose, reserved_micros, token_hash, started_at)
+		            VALUES ($1, $2, $3, $4, $5, $6) RETURNING *) SELECT `+agentColumns+` FROM g`,
+		attemptID, requestID, purpose, reserve, sha256Hex(token), now))
+	if err != nil {
+		if isUniqueViolationOn(err, "run_agents_one_open") {
+			return nil, fmt.Errorf("an agent is still open on %s: %w", a.Task, ErrRunConflict)
+		}
+		return nil, fmt.Errorf("insert agent on attempt %d: %w", attemptID, err)
+	}
+	if err := MergeEventPayload(tx, eventID, map[string]any{
+		"task": a.Task, "attempt": a.ID, "agent": g.ID, "purpose": purpose, "reserved_micros": reserve,
+	}); err != nil {
+		return nil, err
+	}
+	return &launch{attempt: a, agent: g, token: token}, nil
+}
+
+// mintRunToken makes the only Worklode credential an agent gets: it is bound
+// to the attempt's task and lives as long as the lease.
+func mintRunToken(ctx context.Context, tx *sql.Tx, now time.Time, a *runAttempt) (string, error) {
+	var expires time.Time
+	if err := tx.QueryRow(`SELECT expires_at FROM leases WHERE id = $1`, a.leaseID).Scan(&expires); err != nil {
+		return "", fmt.Errorf("lease of attempt %d: %w", a.ID, err)
+	}
+	return createTaskToken(ctx, tx, now, SandboxActor, a.Task, fmt.Sprintf("run %d, attempt %d", a.RunID, a.ID), expires)
+}
+
+func revokeToken(tx *sql.Tx, now time.Time, hash string) error {
+	if _, err := tx.Exec(`UPDATE tokens SET revoked_at = $2 WHERE token_hash = $1 AND revoked_at IS NULL`,
+		hash, now.UTC()); err != nil {
+		return fmt.Errorf("revoke run token: %w", err)
+	}
+	return nil
+}
+
+// repeatLaunch answers a request that was carried out before. attemptID is 0
+// when the request opened the attempt itself.
+func (s *Store) repeatLaunch(ctx context.Context, runID, epoch, attemptID int64, requestID string) (*launch, error) {
+	var l launch
+	err := s.recordRunEvent(ctx, "cli", "run.token_replaced", runID, nil, func(tx *sql.Tx, eventID int64) error {
+		run, err := lockRunFor(tx, runID, epoch)
+		if err != nil {
+			return err
+		}
+		if attemptID == 0 {
+			if err := tx.QueryRow(`SELECT id FROM run_attempts WHERE run_id = $1 AND request_id = $2`,
+				runID, requestID).Scan(&attemptID); err != nil {
+				return fmt.Errorf("attempt of request %s: %w", requestID, err)
+			}
+		}
+		if l.attempt, err = lockAttempt(tx, runID, attemptID); err != nil {
+			return err
+		}
+		l.agent, err = scanAgent(tx.QueryRow(agentSelect+`WHERE g.attempt_id = $1 AND g.request_id = $2`, attemptID, requestID))
+		if err != nil {
+			return fmt.Errorf("agent of request %s: %w", requestID, err)
+		}
+		if l.agent.EndedAt != nil {
+			return errRunUnchanged // over: the caller sees how it ended, and gets no token
+		}
+		now := s.nowFn().UTC().Truncate(time.Second)
+		if reason := runNoStart(run, s.nowFn()); reason != "" {
+			return &noAttempt{reason}
+		}
+		if !l.attempt.leaseOpen {
+			return fmt.Errorf("somebody took task %s: %w", l.attempt.Task, ErrLeased)
+		}
+		if err := revokeToken(tx, now, l.agent.tokenHash); err != nil {
+			return err
+		}
+		if l.token, err = mintRunToken(ctx, tx, now, l.attempt); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE run_agents SET token_hash = $2 WHERE id = $1`, l.agent.ID, sha256Hex(l.token)); err != nil {
+			return fmt.Errorf("replace token of agent %d: %w", l.agent.ID, err)
+		}
+		return MergeEventPayload(tx, eventID, map[string]any{"task": l.attempt.Task, "attempt": attemptID, "agent": l.agent.ID})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &l, nil
+}
+
+// StartAgent pays for one more launch on a task the run holds. A resume counts
+// against the run's restarts, a repair against its repairs. The reservation is
+// what the task or the run has left, whichever is less, and at least
+// minLaunchMicros.
+func (s *Store) StartAgent(ctx context.Context, runID, attemptID int64, in model.StartAgentInput) (out *model.StartAgentResponse, err error) {
+	outcome := "none"
+	defer func() { s.metrics.runStart("agent", outcome, err) }()
+	if in.RequestID == "" {
+		return nil, &FieldError{"request_id", "is required"}
+	}
+	var counter string
+	switch in.Purpose {
+	case model.AgentResume:
+		counter = "restarts"
+	case model.AgentRepair:
+		counter = "repairs"
+	case model.AgentRebase:
+	default:
+		return nil, &FieldError{"purpose", fmt.Sprintf("must be resume, repair or rebase, not %q", in.Purpose)}
+	}
+	if err := s.expireRun(ctx, runID); err != nil {
+		return nil, err
+	}
+	l, err := s.startAgent(ctx, runID, attemptID, in, counter)
+	if errors.Is(err, errRepeated) {
+		l, err = s.repeatLaunch(ctx, runID, in.Epoch, attemptID, in.RequestID)
+	}
+	var none *noAttempt
+	if errors.As(err, &none) {
+		return &model.StartAgentResponse{Reason: none.reason}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	outcome = "ok"
+	return &model.StartAgentResponse{Agent: &l.agent.RunAgent, TaskToken: l.token}, nil
+}
+
+func (s *Store) startAgent(ctx context.Context, runID, attemptID int64, in model.StartAgentInput, counter string) (*launch, error) {
+	var l *launch
+	err := s.recordRunEvent(ctx, "cli", "run.agent_started", runID, nil, func(tx *sql.Tx, eventID int64) error {
+		run, err := lockRunFor(tx, runID, in.Epoch)
+		if err != nil {
+			return err
+		}
+		a, err := lockAttempt(tx, runID, attemptID)
+		if err != nil {
+			return err
+		}
+		var repeated bool
+		var open int
+		if err := tx.QueryRow(
+			`SELECT EXISTS (SELECT 1 FROM run_agents WHERE attempt_id = $2 AND request_id = $3),
+			        (SELECT count(*) FROM run_agents g JOIN run_attempts a ON a.id = g.attempt_id
+			          WHERE a.run_id = $1 AND g.ended_at IS NULL)`,
+			runID, attemptID, in.RequestID).Scan(&repeated, &open); err != nil {
+			return fmt.Errorf("agents of run %d: %w", runID, err)
+		}
+		if repeated {
+			return errRepeated
+		}
+		if reason := runNoStart(run, s.nowFn()); reason != "" {
+			return &noAttempt{reason}
+		}
+		switch {
+		case a.ended() || a.State == model.AttemptMerged:
+			return fmt.Errorf("the attempt on %s is %s: %w", a.Task, a.State, ErrRunConflict)
+		case !a.leaseOpen:
+			return fmt.Errorf("somebody took task %s: %w", a.Task, ErrLeased)
+		case in.Purpose == model.AgentResume && a.Restarts >= run.Limits.MaxRestarts,
+			in.Purpose == model.AgentRepair && a.Repairs >= run.Limits.MaxRepairs:
+			return fmt.Errorf("task %s has used all the %s the run allows: %w", a.Task, counter, ErrRunConflict)
+		}
+		if g, err := openAgent(tx, attemptID); err != nil {
+			return err
+		} else if g != nil {
+			return fmt.Errorf("agent %d is still open on %s: %w", g.ID, a.Task, ErrRunConflict)
+		}
+		if open >= run.Limits.MaxAgents {
+			return &noAttempt{model.NoAttemptCapacity}
+		}
+		reserve := min(runLeft(run), a.budget-a.SpentMicros-a.reserved)
+		if reserve < minLaunchMicros {
+			return &noAttempt{model.NoAttemptBudget}
+		}
+		now := s.nowFn().UTC().Truncate(time.Second)
+		if counter != "" {
+			if _, err := tx.Exec(`UPDATE run_attempts SET `+counter+` = `+counter+` + 1 WHERE id = $1`, attemptID); err != nil {
+				return fmt.Errorf("count %s of attempt %d: %w", counter, attemptID, err)
+			}
+		}
+		if _, err := tx.Exec(`UPDATE run_attempts SET state = 'working', updated_at = $2 WHERE id = $1`, attemptID, now); err != nil {
+			return fmt.Errorf("attempt %d to working: %w", attemptID, err)
+		}
+		l, err = s.openLaunch(ctx, tx, now, runID, attemptID, in.RequestID, in.Purpose, reserve, eventID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+// agentOutcomes are the ways a launch can end.
+var agentOutcomes = []model.AgentOutcome{model.AgentDone, model.AgentBlocked, model.AgentCrashed,
+	model.AgentHung, model.AgentBroke, model.AgentKilled}
+
+// ReportAgent records what a launch has spent, and with an Outcome ends it:
+// the reservation is given back and the spend settled on the run and the
+// attempt in the same transaction. The spend is a running total, so a smaller
+// number than before is an old report and changes nothing. An ended launch is
+// returned as it is.
+//
+// The meter must keep an agent inside its reservation. Should it fail, the
+// books stay at the reservation, and the excess is kept apart, counts against
+// what the run has left, and is logged as an error. A report without an
+// outcome is then refused with ErrOverReservation, so the runner ends the
+// launch.
+func (s *Store) ReportAgent(ctx context.Context, runID, agentID int64, in model.ReportAgentInput) (out *model.RunAgent, err error) {
+	defer func() { s.metrics.runOp("report", err) }()
+	if in.SpentMicros < 0 {
+		return nil, &FieldError{"spent_micros", "must not be negative"}
+	}
+	if in.Outcome != "" && !slices.Contains(agentOutcomes, in.Outcome) {
+		return nil, &FieldError{"outcome", fmt.Sprintf("unknown outcome %q", in.Outcome)}
+	}
+	var g *runAgent
+	var task string
+	report := func(tx *sql.Tx, eventID int64) error {
+		if _, err := lockRunFor(tx, runID, in.Epoch); err != nil {
+			return err
+		}
+		a, err := attemptOfAgent(tx, runID, agentID)
+		if err != nil {
+			return err
+		}
+		task = a.Task
+		if g, err = scanAgent(tx.QueryRow(agentSelect+`WHERE g.id = $1`, agentID)); err != nil {
+			return fmt.Errorf("agent %d: %w", agentID, err)
+		}
+		if g.EndedAt != nil {
+			return errRunUnchanged
+		}
+		if err := chargeAgent(tx, a, g, in.SpentMicros); err != nil {
+			return err
+		}
+		if in.Outcome == "" {
+			return nil
+		}
+		return s.settleAgent(tx, s.nowFn(), a, g, in.Outcome, eventID)
+	}
+	if in.Outcome == "" {
+		err = s.Tx(ctx, func(tx *sql.Tx) error { return report(tx, 0) })
+		if errors.Is(err, errRunUnchanged) {
+			err = nil
+		}
+	} else {
+		err = s.recordRunEvent(ctx, "cli", "run.agent_ended", runID, nil, report)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if g.overspent > 0 {
+		if err := s.recordOverspend(ctx, runID, task, g); err != nil {
+			return nil, err
+		}
+		if g.EndedAt == nil {
+			return nil, fmt.Errorf("agent %d reported %d, %d more than its reservation: %w",
+				agentID, g.ReservedMicros+g.overspent, g.overspent, ErrOverReservation)
+		}
+	}
+	return &g.RunAgent, nil
+}
+
+func attemptOfAgent(tx *sql.Tx, runID, agentID int64) (*runAttempt, error) {
+	var attemptID int64
+	err := tx.QueryRow(`SELECT attempt_id FROM run_agents WHERE id = $1`, agentID).Scan(&attemptID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("agent %d of run %d: %w", agentID, runID, ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("attempt of agent %d: %w", agentID, err)
+	}
+	return lockAttempt(tx, runID, attemptID)
+}
+
+// chargeAgent raises an open launch's spend to spent, at most to its
+// reservation, and puts what is above on the run's overspend. g is updated.
+func chargeAgent(tx *sql.Tx, a *runAttempt, g *runAgent, spent int64) error {
+	within := max(g.SpentMicros, min(spent, g.ReservedMicros))
+	over := max(g.overspent, spent-g.ReservedMicros)
+	if within == g.SpentMicros && over == g.overspent {
+		return nil
+	}
+	if _, err := tx.Exec(`UPDATE run_agents SET spent_micros = $2, overspent_micros = $3 WHERE id = $1`,
+		g.ID, within, over); err != nil {
+		return fmt.Errorf("charge agent %d: %w", g.ID, err)
+	}
+	if over > g.overspent {
+		if _, err := tx.Exec(`UPDATE runs SET overspent_micros = overspent_micros + $2 WHERE id = $1`,
+			a.RunID, over-g.overspent); err != nil {
+			return fmt.Errorf("record overspend of run %d: %w", a.RunID, err)
+		}
+	}
+	g.SpentMicros, g.overspent = within, over
+	return nil
+}
+
+// settleAgent ends a launch: its spend becomes the run's and the attempt's,
+// the rest of its reservation is free again, and its token stops working. g
+// and a are updated.
+func (s *Store) settleAgent(tx *sql.Tx, now time.Time, a *runAttempt, g *runAgent, outcome model.AgentOutcome, eventID int64) error {
+	now = now.UTC().Truncate(time.Second)
+	if _, err := tx.Exec(`UPDATE run_agents SET outcome = $2, ended_at = $3 WHERE id = $1`, g.ID, outcome, now); err != nil {
+		return fmt.Errorf("end agent %d: %w", g.ID, err)
+	}
+	for table, id := range map[string]int64{"runs": a.RunID, "run_attempts": a.ID} {
+		if _, err := tx.Exec(
+			`UPDATE `+table+` SET reserved_micros = reserved_micros - $2, spent_micros = spent_micros + $3 WHERE id = $1`,
+			id, g.ReservedMicros, g.SpentMicros); err != nil {
+			return fmt.Errorf("settle agent %d on %s %d: %w", g.ID, table, id, err)
+		}
+	}
+	if err := revokeToken(tx, now, g.tokenHash); err != nil {
+		return err
+	}
+	g.Outcome, g.EndedAt = outcome, &now
+	a.reserved -= g.ReservedMicros
+	a.SpentMicros += g.SpentMicros
+	s.metrics.runAgentEnded(g.Purpose, outcome, g.SpentMicros)
+	return MergeEventPayload(tx, eventID, map[string]any{
+		"task": a.Task, "attempt": a.ID, "agent": g.ID, "outcome": outcome, "spent_micros": g.SpentMicros,
+	})
+}
+
+// recordOverspend makes an overspend impossible to miss: an error in the log,
+// a counter, and one event per launch, whatever number of reports show it.
+func (s *Store) recordOverspend(ctx context.Context, runID int64, task string, g *runAgent) error {
+	payload, err := EventPayload(map[string]any{
+		"run": runID, "task": task, "attempt": g.AttemptID, "agent": g.ID,
+		"reserved_micros": g.ReservedMicros, "overspent_micros": g.overspent,
+	})
+	if err != nil {
+		return err
+	}
+	_, first, err := s.RecordEvent(ctx, "system", fmt.Sprintf("run-overspent-%d", g.ID), "run.overspent", payload, nil)
+	if err != nil {
+		return err
+	}
+	if first {
+		s.metrics.runOverspend()
+		slog.Error("an agent spent more than was reserved for it: the runner's meter is wrong",
+			"run", runID, "task", task, "agent", g.ID,
+			"reserved_micros", g.ReservedMicros, "overspent_micros", g.overspent)
+	}
+	return nil
+}
+
+// attemptStates and parkReasons are the values the runner may set.
+var (
+	attemptStates = []model.AttemptState{model.AttemptWorking, model.AttemptWaiting, model.AttemptMerging,
+		model.AttemptMerged, model.AttemptLanded, model.AttemptParked}
+	parkReasons = []model.ParkReason{model.ParkReview, model.ParkMergeOff, model.ParkChecks, model.ParkConflict,
+		model.ParkCrashed, model.ParkTaskBudget, model.ParkBudget, model.ParkBlocked, model.ParkClosed,
+		model.ParkTaken, model.ParkDeploy, model.ParkStopped, model.ParkNoChange, model.ParkOutage}
+)
+
+// UpdateAttempt records what the runner found or did. A write that changes
+// nothing is accepted, so a repeat after a lost reply is safe.
+//
+// Going to merging is the runner's leave to merge: it is refused once the run
+// has ended or its time is up, and always when the run may not merge. So after
+// a stop, no merge can start. Landed and parked end the attempt and close its
+// lease, and need its last agent to be settled. After that only Note and
+// SavedAt can still change.
+func (s *Store) UpdateAttempt(ctx context.Context, runID, attemptID int64, in model.UpdateAttemptInput) (out *model.RunAttempt, err error) {
+	defer func() { s.metrics.runOp("attempt", err) }()
+	if in.State != nil && !slices.Contains(attemptStates, *in.State) {
+		return nil, &FieldError{"state", fmt.Sprintf("unknown state %q", *in.State)}
+	}
+	parks := in.State != nil && *in.State == model.AttemptParked
+	if parks != (in.ParkReason != nil) || parks && !slices.Contains(parkReasons, *in.ParkReason) {
+		return nil, &FieldError{"park_reason", "state parked needs a known reason, and no other state has one"}
+	}
+	if in.PRNumber != nil && *in.PRNumber < 0 {
+		return nil, &FieldError{"pr_number", "must not be negative"}
+	}
+	if in.Reruns != nil && *in.Reruns < 0 {
+		return nil, &FieldError{"reruns", "must not be negative"}
+	}
+	if err := s.expireRun(ctx, runID); err != nil {
+		return nil, err
+	}
+	typ := "run.attempt_changed"
+	if parks || in.State != nil && *in.State == model.AttemptLanded {
+		typ = "run.attempt_ended"
+	}
+	var a *runAttempt
+	err = s.recordRunEvent(ctx, "cli", typ, runID, nil, func(tx *sql.Tx, eventID int64) error {
+		run, err := lockRunFor(tx, runID, in.Epoch)
+		if err != nil {
+			return err
+		}
+		if a, err = lockAttempt(tx, runID, attemptID); err != nil {
+			return err
+		}
+		was := *a
+		apply(&a.State, in.State)
+		apply(&a.ParkReason, in.ParkReason)
+		apply(&a.Note, in.Note)
+		apply(&a.HeadSHA, in.HeadSHA)
+		apply(&a.PRNumber, in.PRNumber)
+		apply(&a.MergeSHA, in.MergeSHA)
+		apply(&a.SavedAt, in.SavedAt)
+		apply(&a.Reruns, in.Reruns)
+		if attemptFacts(a) == attemptFacts(&was) {
+			return errRunUnchanged
+		}
+		if err := checkAttemptChange(tx, run, &was, a, s.nowFn()); err != nil {
+			return err
+		}
+		return s.saveAttempt(tx, s.nowFn(), &was, a, eventID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &a.RunAttempt, nil
+}
+
+// apply sets dst to *v when the caller sent v.
+func apply[T any](dst *T, v *T) {
+	if v != nil {
+		*dst = *v
+	}
+}
+
+// facts are the columns UpdateAttempt may write, comparable as one value.
+type facts struct {
+	state                          model.AttemptState
+	reason                         model.ParkReason
+	note, head, merge, saved, repo string
+	pr                             int64
+	reruns                         int
+}
+
+func attemptFacts(a *runAttempt) facts {
+	return facts{state: a.State, reason: a.ParkReason, note: a.Note, head: a.HeadSHA, merge: a.MergeSHA,
+		saved: a.SavedAt, repo: a.Repo, pr: a.PRNumber, reruns: a.Reruns}
+}
+
+// checkAttemptChange refuses a change the attempt or its run does not allow.
+func checkAttemptChange(tx *sql.Tx, run *model.Run, was, a *runAttempt, now time.Time) error {
+	if was.ended() {
+		late := attemptFacts(was)
+		late.note, late.saved = a.Note, a.SavedAt
+		if attemptFacts(a) != late {
+			return fmt.Errorf("the attempt on %s has ended as %s: %w", a.Task, was.State, ErrRunConflict)
+		}
+		return nil
+	}
+	if a.State == was.State {
+		return nil
+	}
+	if was.State == model.AttemptMerged && a.State != model.AttemptLanded && a.State != model.AttemptParked {
+		return fmt.Errorf("task %s has merged and cannot go back to %s: %w", a.Task, a.State, ErrRunConflict)
+	}
+	if a.State == model.AttemptMerging {
+		if reason := runNoStart(run, now); reason != "" {
+			return fmt.Errorf("run %d may not merge any more (%s): %w", run.ID, reason, ErrRunConflict)
+		}
+		if !run.Limits.MayMerge {
+			return fmt.Errorf("run %d may not merge: %w", run.ID, ErrRunConflict)
+		}
+	}
+	if a.State == model.AttemptLanded || a.State == model.AttemptParked {
+		if g, err := openAgent(tx, a.ID); err != nil {
+			return err
+		} else if g != nil {
+			return fmt.Errorf("agent %d is still open on %s; report its end first: %w", g.ID, a.Task, ErrRunConflict)
+		}
+	}
+	return nil
+}
+
+// saveAttempt writes a's new facts, ends it when its state is final, and lets
+// the task follow. a is updated.
+func (s *Store) saveAttempt(tx *sql.Tx, now time.Time, was, a *runAttempt, eventID int64) error {
+	now = now.UTC().Truncate(time.Second)
+	ends := !was.ended() && (a.State == model.AttemptLanded || a.State == model.AttemptParked)
+	a.UpdatedAt = now
+	if ends {
+		a.EndedAt, a.LeaseLost = &now, false
+	}
+	if _, err := tx.Exec(
+		`UPDATE run_attempts SET state = $2, park_reason = $3, note = $4, head_sha = $5, pr_number = $6,
+		        merge_sha = $7, saved_at = $8, reruns = $9, updated_at = $10, ended_at = $11
+		  WHERE id = $1`,
+		a.ID, a.State, nullText(string(a.ParkReason)), a.Note, a.HeadSHA, a.PRNumber,
+		a.MergeSHA, a.SavedAt, a.Reruns, now, a.EndedAt); err != nil {
+		return fmt.Errorf("update attempt %d: %w", a.ID, err)
+	}
+	fields := map[string]any{"task": a.Task, "attempt": a.ID, "state": a.State}
+	if a.ParkReason != "" {
+		fields["reason"] = a.ParkReason
+	}
+	if a.Note != "" {
+		fields["note"] = a.Note
+	}
+	if err := MergeEventPayload(tx, eventID, fields); err != nil {
+		return err
+	}
+	if ends {
+		result := string(a.ParkReason)
+		if result == "" {
+			result = string(a.State)
+		}
+		s.metrics.runAttemptEnded(result)
+	}
+	if was.ended() {
+		return nil
+	}
+	return followAttempt(tx, now, a, eventID)
+}
+
+// followAttempt moves the task where its attempt is: to review once there is
+// a pull request, to merged once it has merged. GitHub's webhook moves it too;
+// whichever comes second finds nothing to do. When the attempt has ended it
+// closes the lease, which puts a task without a pull request back to ready.
+//
+// Once somebody has ended the lease, the task is theirs, and stays as they
+// left it.
+func followAttempt(tx *sql.Tx, now time.Time, a *runAttempt, eventID int64) error {
+	var state string
+	if err := tx.QueryRow(`SELECT state FROM tasks WHERE id = $1 FOR UPDATE`, a.Task).Scan(&state); err != nil {
+		return fmt.Errorf("lock task %s: %w", a.Task, err)
+	}
+	var held bool
+	if err := tx.QueryRow(`SELECT released_at IS NULL FROM leases WHERE id = $1 FOR UPDATE`, a.leaseID).Scan(&held); err != nil {
+		return fmt.Errorf("lock lease %d: %w", a.leaseID, err)
+	}
+	if !held {
+		return nil
+	}
+	container, err := hasChildren(tx, a.Task)
+	if err != nil {
+		return err
+	}
+	merged := a.State == model.AttemptMerged || a.State == model.AttemptLanded || a.MergeSHA != ""
+	switch {
+	case container: // its state follows its children (WL-REQ-90)
+	case merged && slices.Contains([]string{"ready", "in_progress", "in_review"}, state):
+		err = transitionKnown(tx, now, a.Task, state, state, "merged", eventID)
+	case !merged && a.PRNumber > 0 && state == "in_progress":
+		err = transitionKnown(tx, now, a.Task, state, state, "in_review", eventID)
+	}
+	if err != nil || !a.ended() {
+		return err
+	}
+	return closeLease(tx, now, a.leaseID, a.Task, eventID)
+}

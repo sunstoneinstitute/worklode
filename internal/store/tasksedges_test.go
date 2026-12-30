@@ -662,7 +662,7 @@ func TestRallyFollowsDeployEdges(t *testing.T) {
 	}
 	check := func(when string, want map[string]bool) {
 		t.Helper()
-		if got, err := s.rallyMembers(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
+		if got, err := rallyMembers(t.Context(), s.db); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: rallyMembers = %v, %v, want %v", when, got, err, want)
 		}
 	}
