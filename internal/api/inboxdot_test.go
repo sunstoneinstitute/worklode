@@ -1,11 +1,8 @@
 package api_test
 
-// inboxdot_test.go covers WL-REQ-333's inbox indicator: renderWeb computes
-// HasInboxItems once per request and every templ page's top bar reads the
-// result, and the web app's header reads GET /api/v1/inbox/indicator. The
-// other half — the icon markup and the dot's context plumbing — is
-// covered in internal/ui/layout_test.go; these tests drive the real HTTP
-// surface so the wiring between webform.go and the store is proven too.
+// inboxdot_test.go covers WL-REQ-333's inbox indicator: the web app's header
+// reads GET /api/v1/inbox/indicator, and these tests drive the real HTTP
+// surface so the wiring to the store is proven too.
 
 import (
 	"context"
@@ -25,11 +22,10 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// TestInboxDotOnAnyPage pins the indicator on a page that knows nothing
-// about inboxes: /intake shows the dot for a signed-in actor with one
-// review awaiting them directly (WL-REQ-347 bucket 1), and loses it once
-// that review is decided.
-func TestInboxDotOnAnyPage(t *testing.T) {
+// TestInboxDot pins the indicator for a signed-in actor with one review
+// awaiting them directly (WL-REQ-347 bucket 1): it shows, and goes once that
+// review is decided.
+func TestInboxDot(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
 
@@ -64,12 +60,8 @@ func TestInboxDotOnAnyPage(t *testing.T) {
 		t.Fatalf("seeded approval not found in the awaiting queue")
 	}
 
-	rr := withSession(t, h, "GET", "/intake", session, "")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("/intake status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	if body := rr.Body.String(); !strings.Contains(body, `class="dot dot-alert"`) {
-		t.Errorf("/intake: no inbox dot for an actor with one review awaiting\n%s", body)
+	if !inboxHasItems(t, h, session) {
+		t.Error("no inbox dot for an actor with one review awaiting")
 	}
 
 	decideRR := sessionAPI(t, h, session, "POST", "/api/v1/approvals/"+strconv.FormatInt(approvalID, 10)+"/decide",
@@ -78,34 +70,15 @@ func TestInboxDotOnAnyPage(t *testing.T) {
 		t.Fatalf("decide approval status = %d, body %s", decideRR.Code, decideRR.Body.String())
 	}
 
-	rr2 := withSession(t, h, "GET", "/intake", session, "")
-	if body := rr2.Body.String(); strings.Contains(body, "dot-alert") {
-		t.Errorf("/intake: inbox dot still shown after the review was decided\n%s", body)
-	}
-}
-
-// TestInboxDotAbsentSignedOut covers the open-deployment path (newTestServer,
-// WebOpen): the anonymous subject names no actor, so renderWeb never has an
-// actor id to ask HasInboxItems about, and the icon renders without a dot.
-func TestInboxDotAbsentSignedOut(t *testing.T) {
-	t.Parallel()
-	_, h, _ := newTestServer(t)
-
-	body := doReq(t, h, "GET", "/intake", "", nil).Body.String()
-	if !strings.Contains(body, `aria-label="Inbox"`) {
-		t.Errorf("/intake: missing the inbox icon\n%s", body)
-	}
-	if strings.Contains(body, "dot-alert") {
-		t.Errorf("/intake: signed-out request rendered an inbox dot\n%s", body)
+	if inboxHasItems(t, h, session) {
+		t.Error("inbox dot still shown after the review was decided")
 	}
 }
 
 // TestHasInboxItemsCalledOnce is a structural guard for WL-REQ-333's
-// once-per-request rule: renderWeb (webform.go) for the templ pages and
-// getInboxIndicator (inbox.go) for the web app are the only places in
-// internal/api that call store.Store.HasInboxItems, once each. Another call
-// site would mean either a duplicate query per page or a page computing the
-// flag itself.
+// once-per-request rule: getInboxIndicator (inbox.go) is the only place in
+// internal/api that calls store.Store.HasInboxItems. Another call site would
+// mean a route computing the flag itself.
 func TestHasInboxItemsCalledOnce(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -136,7 +109,7 @@ func TestHasInboxItemsCalledOnce(t *testing.T) {
 			return true
 		})
 	}
-	if want := map[string]int{"webform.go": 1, "inbox.go": 1}; !maps.Equal(calls, want) {
+	if want := map[string]int{"inbox.go": 1}; !maps.Equal(calls, want) {
 		t.Errorf("HasInboxItems call sites = %v, want %v", calls, want)
 	}
 }

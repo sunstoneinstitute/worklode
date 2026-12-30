@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -745,7 +744,7 @@ func TestOnlyTheCrewChangesThePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := buildInvestigation(t, st, h, nil, alice)
-	browser := sessionFor(t, h, iss, map[string]any{"preferred_username": "olga", "name": "Olga",
+	sessionFor(t, h, iss, map[string]any{"preferred_username": "olga", "name": "Olga",
 		"groups": []string{"user"}, "githubUsername": "olga"})
 	olga, err := st.CreateToken(t.Context(), "olga", "test token", nil)
 	if err != nil {
@@ -795,17 +794,6 @@ func TestOnlyTheCrewChangesThePlan(t *testing.T) {
 			if rr := send(who, act.method, act.path, act.body); rr.Code/100 != 2 {
 				t.Errorf("one who may: %s %s = %d: %s", act.method, act.path, rr.Code, rr.Body)
 			}
-		}
-	}
-
-	// The same rules hold in the cockpit.
-	headers := map[string]string{"Sec-Fetch-Site": "same-origin", "Cookie": "wl_session=" + browser}
-	for path, form := range map[string]url.Values{
-		"/projects/proj/deliverables":                         {"name": {"Olga's map"}},
-		"/deliverables/" + v.pieces[pieceDataset] + "/report": {"state": {"failed"}},
-	} {
-		if rr := doForm(t, h, path, form, headers); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "ask the project lead to add you") {
-			t.Errorf("olga posts the form %s = %d: %s", path, rr.Code, rr.Body)
 		}
 	}
 

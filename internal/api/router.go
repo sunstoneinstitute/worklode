@@ -106,6 +106,7 @@ var routeGuards = map[string]routeGuard{
 	"GET /projects/{projectId}/documents":        guarded(permWebRead),
 	"GET /projects/{projectId}":                  guarded(permWebRead),
 	"GET /projects/{projectId}/deleted":          guarded(permWebRead),
+	"GET /projects/{projectId}/decisions":        guarded(permWebRead),
 	"GET /projects/{projectId}/reviews":          guarded(permWebRead),
 	"GET /projects/{projectId}/deliverables":     guarded(permWebRead),
 	"GET /projects/{projectId}/deliverables/new": guarded(permWebWrite),
@@ -117,9 +118,7 @@ var routeGuards = map[string]routeGuard{
 	"GET /projects/{projectId}/progress":           guarded(permWebRead),
 	// The task and plan pages' Publish button: `lode task publish` (draft ->
 	// ready) from the cockpit, permTaskWrite like PATCH /api/v1/tasks/{id}.
-	"POST /projects/{id}/tasks/publish":        guarded(permTaskWrite),
 	"POST /api/v1/projects/{id}/tasks/publish": sessionOnly(permTaskWrite),
-	"GET /projects/{id}/{section}":             guarded(permWebRead),
 	"GET /deliveries":                          guarded(permWebRead),
 	"GET /knowledge":                           guarded(permWebRead),
 	"GET /tasks/{id}":                          guarded(permWebRead),
@@ -150,11 +149,6 @@ var routeGuards = map[string]routeGuard{
 	// route above, so it only answers what nothing else claims.
 	"GET /{ref}": guarded(permWebRead),
 	"GET /drift": guarded(permWebRead),
-	// The cockpit's one decision act (WL-REQ-124). permApprovalDecide rather
-	// than permWebWrite: deciding an approval is a different capability from
-	// filing a task through a form, and the route is additionally gated by
-	// requireSession — see authz.go.
-	"POST /approvals/{id}/decide": guarded(permApprovalDecide),
 
 	// --- unauthenticated by design ------------------------------------------
 	"GET /assets/": open("stylesheet and fonts; no project data, and a " +
@@ -470,6 +464,7 @@ var routeGuards = map[string]routeGuard{
 	"GET /api/v1/projects/{id}/rules/lint":              guardedAny(permDocRead),
 	// Which events a caller sees is decided per event (WL-RULE-1918).
 	"GET /api/v1/projects/{id}/activity":      guarded(permProjectRead),
+	"GET /api/v1/projects/{id}/decisions":     guarded(permTaskRead),
 	"GET /api/v1/projects/{id}/deliverables":  guarded(permDeliverableRead),
 	"POST /api/v1/projects/{id}/deliverables": guarded(permDeliverableWrite),
 	"PATCH /api/v1/deliverables/{id}":         guarded(permDeliverableWrite),

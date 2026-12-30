@@ -77,6 +77,7 @@ func TestGateSaysWhyApprovalsAreInQuestion(t *testing.T) {
 
 	// An answer that the approvals hold leaves nothing to explain.
 	q := e.impact(methodology, "awaiting")[0]
+	e.explain(q.ID)
 	e.want(http.StatusOK, "POST", decidePath(q.ID), e.person["science-leads"],
 		model.DecideApprovalInput{Verdict: "approve", Revision: q.SubjectRevision}, nil)
 	if g := e.gate(methodology, ""); len(g.Changes) != 0 {
@@ -84,6 +85,7 @@ func TestGateSaysWhyApprovalsAreInQuestion(t *testing.T) {
 	}
 
 	q = e.impact(report, "awaiting")[0]
+	e.explain(q.ID)
 	e.want(http.StatusOK, "POST", decidePath(q.ID), e.person["report-buddies"],
 		model.DecideApprovalInput{Verdict: "request_changes", Revision: q.SubjectRevision, Note: "Table 2 is wrong now."}, nil)
 	c := e.gate(report, "").Changes

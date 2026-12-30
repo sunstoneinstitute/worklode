@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -1200,51 +1199,52 @@ func TestRenameKeepsVersionReferences(t *testing.T) {
 	}
 }
 
-// TestDecideVersionForm drives the cockpit's decide form: it sends the
-// revision it rendered and the reason, so it is held to the same rules.
-func TestDecideVersionForm(t *testing.T) {
+// TestDecideVersionFromTheWebApp decides as the web app does, from a signed-in
+// browser: what the page reads names the revision and says who may decide, and
+// the decision is held to the same rules as one made with a token.
+func TestDecideVersionFromTheWebApp(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
 	e := newSignoffEnvOn(t, st, h, seedActor(t, st, "alice", "human", "Alice", true))
 	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
-	a := e.row(analysis, "analysis/peer", "v1")
+	id := e.row(analysis, "analysis/peer", "v1").ID
 	session := sessionFor(t, h, iss, map[string]any{
 		"preferred_username": "rana", "name": "Rana",
 		"groups": []string{"user", "analysis-reviewers"}, "githubUsername": "ranah",
 	})
-	page := withSession(t, h, "GET", "/reviews", session, "").Body.String()
-	for _, want := range []string{`name="revision" value="v1"`, `name="note"`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the reviews page has no %s", want)
-		}
-	}
-	decide := func(id int64, form url.Values) *httptest.ResponseRecorder {
+	decide := func(id int64, in model.DecideApprovalInput) *httptest.ResponseRecorder {
 		t.Helper()
-		return withSession(t, h, "POST", fmt.Sprintf("/approvals/%d/decide", id), session, form.Encode())
+		return sessionAPI(t, h, session, "POST", decidePath(id), in)
 	}
-	form := url.Values{"decision": {"reject"}, "revision": {"v1"}}
-	if rr := decide(a.ID, form); rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "say why") {
+	read := func(id int64) (d model.ApprovalDetail) {
+		t.Helper()
+		decodeInto(t, sessionAPI(t, h, session, "GET", fmt.Sprintf("/api/v1/approvals/%d", id), nil), &d)
+		return d
+	}
+	if d := read(id); d.SubjectRevision != "v1" || d.Decide == nil || !d.Decide.Allowed {
+		t.Errorf("the page reads revision %q, decide %+v", d.SubjectRevision, d.Decide)
+	}
+	if rr := decide(id, model.DecideApprovalInput{Verdict: "reject", Revision: "v1"}); rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "say why") {
 		t.Errorf("a rejection without a reason = %d %s", rr.Code, rr.Body.String())
 	}
 	e.submit(analysis, commit(2))
-	form.Set("note", "The model leaks.")
-	if rr := decide(a.ID, form); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "changed since you opened it") {
+	reject := model.DecideApprovalInput{Verdict: "reject", Revision: "v1", Note: "The model leaks."}
+	if rr := decide(id, reject); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "changed since you opened it") {
 		t.Errorf("a decision on the old version = %d %s", rr.Code, rr.Body.String())
 	}
-	form.Set("revision", "v2")
-	if rr := decide(a.ID, form); rr.Code != http.StatusSeeOther {
+	reject.Revision = "v2"
+	if rr := decide(id, reject); rr.Code != http.StatusOK {
 		t.Fatalf("decide = %d %s", rr.Code, rr.Body.String())
 	}
 	if a := e.row(analysis, "analysis/peer", "v2"); a.State != "rejected" || a.DecisionNote == nil || *a.DecisionNote != "The model leaks." {
-		t.Errorf("after the form: %+v", a)
+		t.Errorf("after the decision: %+v", a)
 	}
 
-	// An impact question's form carries the pair it asks about.
+	// An impact question names the pair it asks about, and waits for its note.
 	e.submit(analysis, commit(3))
-	a = e.row(analysis, "analysis/peer", "v3")
-	if rr := decide(a.ID, url.Values{"decision": {"approve"}, "revision": {"v3"}}); rr.Code != http.StatusSeeOther {
+	if rr := decide(e.row(analysis, "analysis/peer", "v3").ID, model.DecideApprovalInput{Verdict: "approve", Revision: "v3"}); rr.Code != http.StatusOK {
 		t.Fatalf("approve = %d %s", rr.Code, rr.Body.String())
 	}
 	e.submit(dataset, "d2")
@@ -1252,36 +1252,23 @@ func TestDecideVersionForm(t *testing.T) {
 	if len(q) != 1 {
 		t.Fatalf("questions = %+v", q)
 	}
-	confirm := url.Values{"decision": {"approve"}, "revision": {q[0].SubjectRevision}}
+	d := read(q[0].ID)
+	if d.SubjectRevision != q[0].SubjectRevision || d.Decide == nil || d.Decide.Allowed || !strings.Contains(d.Decide.Reason, "Nobody has written yet") {
+		t.Errorf("before the note the page reads revision %q, decide %+v", d.SubjectRevision, d.Decide)
+	}
+	confirm := model.DecideApprovalInput{Verdict: "approve", Revision: q[0].SubjectRevision}
 	if rr := decide(q[0].ID, confirm); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "once cora has done that") {
 		t.Errorf("confirming before the note = %d %s", rr.Code, rr.Body.String())
 	}
-	page = withSession(t, h, "GET", fmt.Sprintf("/approvals/%d", q[0].ID), session, "").Body.String()
-	if strings.Contains(page, `value="approve"`) || !strings.Contains(page, "Nobody has written yet") {
-		t.Error("the impact page offers the decision before the note")
-	}
 	e.explain(q[0].ID)
-	page = withSession(t, h, "GET", fmt.Sprintf("/approvals/%d", q[0].ID), session, "").Body.String()
-	if !strings.Contains(page, `name="revision" value="`+q[0].SubjectRevision+`"`) {
-		t.Errorf("the impact page does not carry %q", q[0].SubjectRevision)
+	if d := read(q[0].ID); !d.Decide.Allowed {
+		t.Errorf("after the note, decide %+v", d.Decide)
 	}
-	if rr := decide(q[0].ID, confirm); rr.Code != http.StatusSeeOther {
+	if rr := decide(q[0].ID, confirm); rr.Code != http.StatusOK {
 		t.Errorf("confirm = %d %s", rr.Code, rr.Body.String())
 	}
 	if g := e.gate(analysis, ""); !g.Allowed {
 		t.Errorf("gate = %+v", g)
-	}
-}
-
-// TestReportFormShowsWhatIsMissing: the cockpit's report form is held to the
-// publish gate and says what is missing.
-func TestReportFormShowsWhatIsMissing(t *testing.T) {
-	t.Parallel()
-	e := newSignoffEnv(t)
-	e.enter("research")
-	rr := doForm(t, e.h, "/deliverables/"+e.id[dataset]+"/report", url.Values{"state": {"published"}}, nil)
-	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "No version has been submitted") {
-		t.Errorf("report form = %d %s", rr.Code, rr.Body.String())
 	}
 }
 

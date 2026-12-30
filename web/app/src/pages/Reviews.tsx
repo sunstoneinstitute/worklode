@@ -1,6 +1,6 @@
 import { type Approval, useApprovals } from "@/api/approvals"
 import { ApprovalRow } from "@/components/approval/ApprovalRow"
-import { ApprovalRows } from "@/components/approval/ApprovalRows"
+import { KeepFocus } from "@/components/view/keep-focus"
 import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 
@@ -26,8 +26,8 @@ export function Reviews() {
 
 function Queue({ rows }: { rows: Approval[] }) {
   return (
-    <ApprovalRows rows={rows}>
-      {(onDecided) =>
+    <KeepFocus present={rows.map((row) => row.id)}>
+      {(leaving) =>
         GROUPS.map(({ title, holds }) => {
           const group = rows.filter(holds)
           if (group.length === 0) return null
@@ -35,13 +35,13 @@ function Queue({ rows }: { rows: Approval[] }) {
             <Section key={title} title={title} count={group.length}>
               <RowList label={title}>
                 {group.map((row) => (
-                  <ApprovalRow key={row.id} approval={row} onDecided={() => onDecided(row.id)} />
+                  <ApprovalRow key={row.id} approval={row} onDecided={() => leaving(row.id)} />
                 ))}
               </RowList>
             </Section>
           )
         })
       }
-    </ApprovalRows>
+    </KeepFocus>
   )
 }

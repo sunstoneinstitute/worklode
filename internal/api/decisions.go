@@ -4,7 +4,9 @@
 package api
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -29,6 +31,63 @@ func (s *server) listDecisions(w http.ResponseWriter, r *http.Request) {
 		rows = []model.Decision{}
 	}
 	writeJSON(w, http.StatusOK, rows)
+}
+
+// listProjectDecisions handles GET /api/v1/projects/{id}/decisions: every
+// question the project's tasks pose, open ones first, each with whether the
+// caller may answer it and why not.
+func (s *server) listProjectDecisions(w http.ResponseWriter, r *http.Request) {
+	project := r.PathValue("id")
+	sub := subjectFrom(r)
+	rows, err := s.st.ListProjectDecisions(r.Context(), project, sub.ActorID)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	keys := s.projectKeys(r.Context(), project)
+	out := make([]model.ProjectDecision, 0, len(rows))
+	for _, row := range rows {
+		d := row.ProjectDecision
+		if d.Decide != nil && !d.Decide.Allowed {
+			d.Decide.Reason = answerRefusal(row, sub)
+		}
+		for _, field := range []struct {
+			body   model.Markdown
+			blocks *[]model.EditorBlock
+		}{{d.Question, &d.QuestionBlocks}, {d.Context, &d.ContextBlocks}} {
+			if field.body == "" {
+				continue
+			}
+			bb, err := bodyBlocks("task", field.body)
+			if err != nil {
+				s.mapStoreErr(w, fmt.Errorf("read decision %s/%s: %w", d.Task, d.Key, err))
+				return
+			}
+			*field.blocks = s.mdcache.ReadingBlocks(keys, string(field.body), bb.Blocks, false)
+		}
+		out = append(out, d)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// answerRefusal is why sub may not answer row's question, for a person to read.
+func answerRefusal(row store.ProjectDecisionRow, sub Subject) string {
+	// Signing in changes nothing about a task that takes no answer
+	switch row.Bar {
+	case store.AnswerDraft:
+		return row.Task + " is still a draft"
+	case store.AnswerBlocked:
+		return row.Task + " waits for other work first"
+	case store.AnswerClosed:
+		return row.Task + " is closed"
+	}
+	switch {
+	case sub.ActorID == "":
+		return "sign in to answer"
+	case row.Bar == store.AnswerAssigned:
+		return row.Task + " is assigned to " + cmp.Or(row.DeciderName, row.Decider) + ", who decides"
+	}
+	return "only the project's crew can answer"
 }
 
 // getDecision handles GET /api/v1/tasks/{id}/decisions/{key}: one row in
@@ -109,6 +168,10 @@ func (s *server) mapDecisionErr(w http.ResponseWriter, err error) {
 
 // decisionRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var decisionRouteDocs = map[string]routeDoc{
+	"GET /api/v1/projects/{id}/decisions": {
+		summary:   "List the questions a project's tasks pose, open ones first, with whether the caller may answer",
+		responses: map[int]any{http.StatusOK: []model.ProjectDecision{}, http.StatusNotFound: model.ErrorResponse{}},
+	},
 	"GET /api/v1/tasks/{id}/decisions": {
 		summary:   "List the questions a task poses",
 		responses: map[int]any{http.StatusOK: []model.Decision{}},

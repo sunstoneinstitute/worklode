@@ -1,10 +1,12 @@
-import type { DocPage } from "@/api/docs"
+import type { Approval } from "@/api/approvals"
+import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
+import { subjectName, waitsFor } from "@/components/approval/words"
 import { AppLink } from "@/components/view/app-link"
 import { Fact } from "@/components/view/page"
 import { Time } from "@/components/view/time"
 
-/** A document's approvals that await a decision (WL-REQ-1928) */
-export function DocApprovals({ approvals }: { approvals: NonNullable<DocPage["approvals"]> }) {
+/** A document's approvals that await a decision, each decided where the document is read (WL-REQ-1928) */
+export function DocApprovals({ approvals }: { approvals: Approval[] }) {
   return (
     <ul aria-label="Approvals" className="flex flex-col gap-4">
       {approvals.map((approval) => (
@@ -13,7 +15,7 @@ export function DocApprovals({ approvals }: { approvals: NonNullable<DocPage["ap
             <AppLink href={`/approvals/${approval.id}`} className="font-medium">
               Approval {approval.id}
             </AppLink>{" "}
-            of {[approval.title, approval.subject_revision ? `version ${approval.subject_revision}` : ""].filter(Boolean).join(", ")}
+            of {subjectName(approval)}
           </p>
           <p className="flex flex-wrap gap-x-5 gap-y-1.5 text-text-primary/75">
             {approval.task ? (
@@ -22,18 +24,12 @@ export function DocApprovals({ approvals }: { approvals: NonNullable<DocPage["ap
               </Fact>
             ) : null}
             <Fact label="Lane">{approval.lane}</Fact>
-            <Fact label="Waiting for">{approval.required_actor_name}</Fact>
+            <Fact label="Waiting for">{waitsFor(approval)}</Fact>
             <Fact label="Asked">
               <Time value={approval.created_at} age />
             </Fact>
           </p>
-          {approval.subject_revision ? (
-            <p>
-              Decide it in the <AppLink href="/reviews">Reviews</AppLink> queue.
-            </p>
-          ) : (
-            <p className="text-text-primary/75">No version has been chosen for review yet.</p>
-          )}
+          <ApprovalDecision approval={approval} />
         </li>
       ))}
     </ul>
