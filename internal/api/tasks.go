@@ -1031,18 +1031,6 @@ func (s *server) setTaskReviewers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, model.TaskReviewers{Reviewers: reviewers})
 }
 
-// publishTasksFromPage handles POST /projects/{id}/tasks/publish: the plan
-// page's Publish button in the cockpit, through the page-script write gate
-// (WL-REQ-1338).
-func (s *server) publishTasksFromPage(w http.ResponseWriter, r *http.Request) {
-	var body model.TaskPublishInput
-	_, project, ok := s.beginJSONPost(w, r, "publish", &body)
-	if !ok {
-		return
-	}
-	s.publishTasks(w, r, project.ID, body)
-}
-
 // publishTasksInProject handles POST /api/v1/projects/{id}/tasks/publish: the
 // same act from the web app's task and plan pages. Session-only, because it
 // records the event a page's button does; a token publishes with

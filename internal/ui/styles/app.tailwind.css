@@ -652,25 +652,6 @@ form.def select,form.def button{min-height:24px}
 
 @media (prefers-reduced-motion:no-preference){.mode.active{animation:fade .25s ease}@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1}}}
 
-/* ---------- Page acts ---------- */
-/* An action button (WL-REQ-1337). It is one control in two states: the act, and the
- * confirmation the first click swaps in. The button keeps the width it had
- * as a button (act.js pins it) and the confirmation is laid over that
- * width, so neither step moves anything around it. A disabled one stays
- * visible: its reason is its title. */
-.act{border:1px solid var(--control-line);background:var(--surface);color:var(--ink);
-  border-radius:7px;padding:3px 9px;font-size:0.90625rem;font-weight:600;position:relative}
-.act:hover:not(:disabled){background:var(--surface-2)}
-.act:disabled{opacity:.55;cursor:default}
-.act .confirm-box{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:30;
-  display:flex;align-items:center;gap:6px;white-space:nowrap;font-weight:500;
-  padding:4px 6px;border-radius:8px;border:1px solid var(--line);
-  background:var(--surface);box-shadow:var(--shadow)}
-.act .confirm-box button{border:1px solid var(--control-line);background:var(--surface);
-  color:var(--ink);border-radius:6px;padding:2px 8px;font-size:0.90625rem;font-weight:600}
-.act .confirm-box .confirm{background:var(--accent);border-color:var(--accent-line);color:var(--accent-ink)}
-.act-err{color:var(--danger);font-size:0.90625rem}
-
 /* ---------- task page sections ---------- */
 /* Collapsed task sections (details.card): the summary is the card header. */
 details.card > summary.hd{cursor:pointer;list-style:none;border-bottom:0}
