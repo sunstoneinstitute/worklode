@@ -1,5 +1,5 @@
 // cockpit.go implements the project cockpit: GET /api/v1/projects/{id}/cockpit
-// and its assembler, which the project placeholder pages also use. The cockpit is a projection, never a stored workflow field —
+// and its assembler. The cockpit is a projection, never a stored workflow field —
 // selectMode is a pure function of declared facts, and assembleProjectCockpit
 // builds its output fresh from existing store readers on every call (WL-SPEC-82).
 // Work items, owner/delegate, evidence, blockers, repositories, and
@@ -507,7 +507,7 @@ func toCockpitRepositories(repos []model.RepoMapping) []model.Repository {
 // cockpit projection (see assembleProjectCockpit).
 func (s *server) projectCockpit(w http.ResponseWriter, r *http.Request) {
 	proj, err := s.assembleProjectCockpit(r.Context(), r.PathValue("id"))
-	s.observeCockpitProjection("api", err)
+	s.observeCockpitProjection(err)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return

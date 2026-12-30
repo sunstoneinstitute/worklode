@@ -424,3 +424,99 @@ func TestTaskAddresses(t *testing.T) {
 		}
 	}
 }
+
+// TestDeployDependency walks a deployDependsOn edge through the API and the task
+// page: the task stays ready and claimable, every dependency view says its
+// merge is held, and the edge can be removed (WL-REQ-1901).
+func TestDeployDependency(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	for _, title := range []string{"Uses the column", "Adds the column", "Third"} {
+		createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": title, "priority": "medium", "kind": "chore"})
+	}
+	to := func(id string) model.EdgeInput { return model.EdgeInput{To: &id, Type: "deployDependsOn"} }
+	for from, on := range map[string]string{"WL-1": "WL-2", "WL-2": "WL-3"} {
+		if rr := doReq(t, h, "POST", "/api/v1/tasks/"+from+"/edges", token, to(on)); rr.Code != 201 {
+			t.Fatalf("add edge: %d %s", rr.Code, rr.Body.String())
+		}
+	}
+
+	if got := decodeMap(t, doReq(t, h, "GET", "/api/v1/tasks/WL-1", token, nil)); got["blocked"] != false || got["state"] != "ready" {
+		t.Errorf("task = state %v blocked %v, want ready and not blocked", got["state"], got["blocked"])
+	}
+	var brief model.Brief
+	decodeInto(t, doReq(t, h, "GET", "/api/v1/tasks/WL-1/brief", token, nil), &brief)
+	if len(brief.OpenBlockers) != 0 || len(brief.MergeHeldBy) != 1 || brief.MergeHeldBy[0].ID != "WL-2" {
+		t.Errorf("brief = open_blockers %+v merge_held_by %+v, want only WL-2 holding the merge", brief.OpenBlockers, brief.MergeHeldBy)
+	}
+
+	page := taskPageOf(t, h, token, "WL-1")
+	if p := page.Prerequisites; p == nil || !slices.Equal(p.MergeHeldBy, []string{"WL-2"}) ||
+		!slices.Equal(p.Candidates, []string{"WL-2", "WL-3"}) || p.Tree[0].Kinds != "deploy: holds the merge" {
+		t.Errorf("prerequisites = %+v, want WL-2 holding the merge and both to start", p)
+	}
+	if page.DisplayState != "ready" || !slices.Equal(related(t, page, "deploys_after"), []string{"WL-2"}) {
+		t.Errorf("state %q, deploys after %v; want ready, WL-2: a deploy edge blocks nothing", page.DisplayState, related(t, page, "deploys_after"))
+	}
+	if got := related(t, taskPageOf(t, h, token, "WL-3"), "deploys_before"); !slices.Equal(got, []string{"WL-2"}) {
+		t.Errorf("WL-3 deploys before %v, want WL-2", got)
+	}
+
+	rr := doReq(t, h, "DELETE", "/api/v1/tasks/WL-1/edges", token, model.EdgeInput{To: to("WL-2").To, Type: "buildDependsOn"})
+	if want := "it has deployDependsOn (--stage deploy)"; rr.Code != 404 || !strings.Contains(rr.Body.String(), want) {
+		t.Errorf("unblock --stage build: %d %s, want 404 %q", rr.Code, rr.Body.String(), want)
+	}
+	if rr := doReq(t, h, "DELETE", "/api/v1/tasks/WL-1/edges", token, to("WL-2")); rr.Code != 204 {
+		t.Fatalf("remove edge: %d %s", rr.Code, rr.Body.String())
+	}
+	if p := taskPageOf(t, h, token, "WL-1").Prerequisites; p != nil {
+		t.Errorf("prerequisites = %+v after the edge is gone, want none", p)
+	}
+}
+
+// TestDeployWarningShown: the task page and the task detail say when a task was
+// deployed ahead of a prerequisite from another repo (WL-REQ-1901).
+func TestDeployWarningShown(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	for _, title := range []string{"Uses the record", "Adds the record"} {
+		createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": title, "priority": "medium", "kind": "chore"})
+	}
+	pre := "WL-2"
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/edges", token, model.EdgeInput{To: &pre, Type: "deployDependsOn"}); rr.Code != 201 {
+		t.Fatalf("add edge: %d %s", rr.Code, rr.Body.String())
+	}
+	var detail model.TaskDetail
+	decodeInto(t, doReq(t, h, "GET", "/api/v1/tasks/WL-1", token, nil), &detail)
+	if len(detail.DeployWarnings) != 0 {
+		t.Errorf("warnings = %+v before anything is deployed", detail.DeployWarnings)
+	}
+
+	if err := st.Tx(t.Context(), func(tx *sql.Tx) error {
+		now := st.Now()
+		for id, repo := range map[string]string{"WL-1": "acme/app", "WL-2": "acme/infra"} {
+			if _, err := store.AppendMainCommit(tx, repo, "sha", now); err != nil {
+				return err
+			}
+			if err := store.InsertTaskCommit(tx, store.TaskCommit{TaskID: id, Repo: repo, SHA: "sha", Source: "marker", SeenAt: now}); err != nil {
+				return err
+			}
+		}
+		main, err := store.MainIDForSHA(tx, "acme/app", "sha")
+		if err != nil {
+			return err
+		}
+		return store.BumpEnvDeployGH(tx, now, "acme/app", "prod", *main)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	decodeInto(t, doReq(t, h, "GET", "/api/v1/tasks/WL-1", token, nil), &detail)
+	if want := (model.DeployWarning{Environment: "prod", ID: "WL-2", Title: "Adds the record", State: "ready"}); len(detail.DeployWarnings) != 1 || detail.DeployWarnings[0] != want {
+		t.Errorf("warnings = %+v, want %+v", detail.DeployWarnings, want)
+	}
+	if got := taskPageOf(t, h, token, "WL-1").DeployWarnings; !slices.Equal(got, detail.DeployWarnings) {
+		t.Errorf("the page's warnings = %+v, want the detail's %+v", got, detail.DeployWarnings)
+	}
+}

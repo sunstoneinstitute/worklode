@@ -5,7 +5,7 @@ import "strings"
 // spaRoutes is every path pattern the SPA handles (WL-REQ-1305), in
 // TanStack Router's syntax. web/app/src/routes.json carries the same list;
 // TestSPARoutesMatchRouter fails when the two disagree. registerSPA routes
-// each one to the SPA shell; the templ cockpit serves every other path.
+// each one to the SPA shell; registerAddresses answers every other web address.
 var spaRoutes = []string{
 	"/",
 	"/approvals/$approvalId",

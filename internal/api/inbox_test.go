@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -213,5 +214,57 @@ func TestInboxSignedOut(t *testing.T) {
 		if rr := withSession(t, gated, "GET", path, "", ""); rr.Code != http.StatusUnauthorized {
 			t.Errorf("GET %s with no session = %d, want 401", path, rr.Code)
 		}
+	}
+}
+
+// TestInboxIndicatorClearsOnceDecided: the bell shows its dot for one review
+// awaiting the reader directly (WL-REQ-333), and loses it once they decide it.
+func TestInboxIndicatorClearsOnceDecided(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+
+	iss.TokenClaims = map[string]any{
+		"preferred_username": "grace", "name": "Grace", "aud": iss.ClientID,
+		"groups": []string{"user"},
+	}
+	session := webLogin(t, h, "grace")
+
+	// No pull_requests row is needed: HasInboxItems' bucket 1 and
+	// DecideApproval's self-approval check both degrade gracefully when the
+	// PR row behind entity_id is absent (approvals.entity_id is free text,
+	// no FK to pull_requests).
+	actor := "grace"
+	seedEvent(t, st, "inbox-dot-approval", func(tx *sql.Tx, _ int64) error {
+		_, err := store.InsertAwaitingApproval(tx, st.Now(), "pr",
+			store.PREntityID("acme/widgets", 3), "shainboxdot", "", nil, &actor, nil)
+		return err
+	})
+
+	rows, err := st.ListAwaitingApprovals(context.Background())
+	if err != nil {
+		t.Fatalf("list awaiting approvals: %v", err)
+	}
+	var approvalID int64
+	for _, row := range rows {
+		if row.EntityID == store.PREntityID("acme/widgets", 3) {
+			approvalID = row.ID
+		}
+	}
+	if approvalID == 0 {
+		t.Fatalf("seeded approval not found in the awaiting queue")
+	}
+
+	if !inboxHasItems(t, h, session) {
+		t.Error("indicator = false for an actor with one review awaiting, want true")
+	}
+
+	decideRR := sessionAPI(t, h, session, "POST", "/api/v1/approvals/"+strconv.FormatInt(approvalID, 10)+"/decide",
+		model.DecideApprovalInput{Verdict: "approve"})
+	if decideRR.Code != http.StatusOK {
+		t.Fatalf("decide approval status = %d, body %s", decideRR.Code, decideRR.Body.String())
+	}
+
+	if inboxHasItems(t, h, session) {
+		t.Error("indicator = true after the review was decided, want false")
 	}
 }
