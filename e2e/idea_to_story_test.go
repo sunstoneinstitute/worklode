@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -376,7 +377,7 @@ func (s *storyTest) unpublishable(project, name, why string) {
 		s.Errorf("publish gate of %s %s = %v %q, want no because of %q", name, g.Version, g.Allowed, g.Reasons, why)
 	}
 	for _, state := range []string{"published", "updated"} {
-		s.refused(http.StatusConflict, why, "paula", "POST", "/deliverables/"+g.Deliverable+"/report", model.ReportDeliverableInput{State: state})
+		s.refused(http.StatusConflict, why, "wanda", "POST", "/deliverables/"+g.Deliverable+"/report", model.ReportDeliverableInput{State: state})
 	}
 }
 
@@ -384,7 +385,7 @@ func (s *storyTest) unpublishable(project, name, why string) {
 func (s *storyTest) publish(project string, names ...string) {
 	s.Helper()
 	for _, name := range names {
-		s.ok("paula", "POST", s.path(project, name, "/report"), model.ReportDeliverableInput{State: "published"}, nil)
+		s.ok("wanda", "POST", s.path(project, name, "/report"), model.ReportDeliverableInput{State: "published"}, nil)
 		if g := s.gate(project, name); !g.Published {
 			s.Fatalf("%s %s is live and does not count as published: %v", name, g.Version, g.Reasons)
 		}
@@ -455,6 +456,7 @@ func (s *storyTest) walk() {
 
 	// The project, as the idea proposed it.
 	s.checkLaunch(i, project)
+	s.planIsTheCrews(project)
 	s.refused(http.StatusConflict, "cannot change any more", "wanda", "PATCH", idea, map[string]string{"title": "Another question"})
 
 	// Research. Nothing is put up for sign-off before the lead starts it.
@@ -577,6 +579,56 @@ func (s *storyTest) checkLaunch(i model.Idea, project string) {
 	}
 }
 
+// planIsTheCrews: somebody outside the Crew cannot change what the project
+// delivers, the Crew and an administrator can, and nobody takes away what came
+// with the sign-offs.
+func (s *storyTest) planIsTheCrews(project string) {
+	s.Helper()
+	const outsider, kept = "only somebody on this project's Crew can change what it delivers", "nobody can delete, rename or move it"
+	path, piece := "/projects/"+project, s.path(project, storyPiece, "")
+	pieceID := strings.TrimPrefix(piece, "/deliverables/")
+	var plan model.MilestoneListResponse
+	s.ok("otto", "GET", path+"/milestones", nil, &plan)
+	first := plan.Milestones[0].ID
+	detach := map[string]string{"milestone": ""}
+	add, declare := model.CreateMilestoneInput{Title: "Fieldwork"}, model.CreateDeliverableInput{Name: "Map of the gauges"}
+
+	for _, who := range []string{"lena", "admin"} {
+		s.refused(http.StatusConflict, kept, who, "PATCH", piece, detach)
+		s.refused(http.StatusConflict, kept, who, "DELETE", "/milestones/"+first+"?cascade=true", nil)
+		s.refused(http.StatusConflict, kept, who, "POST", "/refs/rename", model.RefRenameInput{From: pieceID, To: "HARB-DEL-90"})
+		s.refused(http.StatusConflict, kept, who, "POST", "/refs/rename", model.RefRenameInput{From: first, Project: "IDEA"})
+	}
+	for _, may := range []string{"wanda", "admin"} {
+		var m model.Milestone
+		var d model.Deliverable
+		s.ok(may, "POST", path+"/milestones", add, &m)
+		s.ok(may, "POST", path+"/deliverables", declare, &d)
+		// Paula signs the story off, and that does not put her on the Crew.
+		for _, who := range []string{"otto", "paula"} {
+			for _, try := range []struct {
+				method, path string
+				body         any
+			}{
+				{"POST", path + "/milestones", add},
+				{"POST", path + "/deliverables", declare},
+				{"PATCH", "/deliverables/" + d.ID, map[string]string{"milestone": m.ID}},
+				{"DELETE", "/milestones/" + m.ID, nil},
+				{"POST", "/refs/rename", model.RefRenameInput{From: d.ID, To: "HARB-DEL-90"}},
+				{"POST", "/deliverables/" + d.ID + "/report", model.ReportDeliverableInput{State: "failed"}},
+				{"POST", "/approvals", model.RequireApprovalInput{EntityKind: "deliverable", EntityID: pieceID, Lane: "legal", Role: "editors"}},
+			} {
+				s.refused(http.StatusForbidden, outsider, who, try.method, try.path, try.body)
+			}
+		}
+		s.ok(may, "PATCH", "/deliverables/"+d.ID, map[string]string{"milestone": m.ID}, nil)
+		if g := s.gate(project, declare.Name); g.Published {
+			s.Errorf("%s was declared a moment ago and counts as published", declare.Name)
+		}
+		s.ok(may, "DELETE", "/milestones/"+m.ID+"?cascade=true", nil, nil)
+	}
+}
+
 // approvals is every approval of a project, in every state.
 func (s *storyTest) approvals(project string) []model.AwaitingApproval {
 	s.Helper()
@@ -586,7 +638,8 @@ func (s *storyTest) approvals(project string) []model.AwaitingApproval {
 }
 
 // closes has lead close a published project in External Distribution, after
-// everybody else tried, and then has lead and the admin try to change it.
+// everybody else tried, and then has lead and the admin try to change it. Two
+// tasks are open at the close, and those two can still be ended.
 func (s *storyTest) closes(lead, project string) {
 	s.Helper()
 	path := "/projects/" + project
@@ -595,8 +648,23 @@ func (s *storyTest) closes(lead, project string) {
 			s.refused(http.StatusForbidden, "only the project lead", who, "POST", path+"/close", model.CloseProjectInput{})
 		}
 	}
+	task := func(title string) string {
+		var t model.Task
+		s.ok("wanda", "POST", "/tasks", map[string]any{"project": project, "title": title, "priority": "medium", "kind": "chore"}, &t)
+		return "/tasks/" + t.ID
+	}
+	finish, drop := task("Send the newsletter"), task("Book the radio slot")
+	var doc model.Doc
+	s.ok("wanda", "POST", "/docs", model.CreateDocInput{Project: project, Kind: "spec", Number: 1, Slug: "001-outreach", Body: outreachDoc}, &doc)
+	docPath := fmt.Sprintf("/docs/%d", doc.ID)
+	var talk model.ReviewThread
+	s.ok("david", "POST", docPath+"/threads", comment(doc), &talk)
+	var own model.Milestone
+	s.ok(lead, "POST", path+"/milestones", model.CreateMilestoneInput{Title: "Epilogue"}, &own)
+
+	s.refused(http.StatusUnprocessableEntity, "tasks are still open", lead, "POST", path+"/close", model.CloseProjectInput{})
 	var st model.ProjectStage
-	s.ok(lead, "POST", path+"/close", model.CloseProjectInput{}, &st)
+	s.ok(lead, "POST", path+"/close", model.CloseProjectInput{Notes: "Outreach sends it."}, &st)
 	if st.ClosedAt == nil || st.ClosedBy != lead || !st.Published || len(st.History) != len(model.Stages) {
 		s.Fatalf("closed project = %+v", st)
 	}
@@ -622,14 +690,58 @@ func (s *storyTest) closes(lead, project string) {
 		{"wanda", "POST", piece + "/versions", model.SubmitVersionInput{Ref: "draft 99"}},
 		{"paula", "POST", piece + "/report", model.ReportDeliverableInput{State: "removed"}},
 		{lead, "POST", "/approvals", model.RequireApprovalInput{EntityKind: "deliverable", EntityID: signed.EntityID, Lane: "legal", Role: "editors"}},
+
+		// Its tasks, documents, comments, refs and settings.
+		{lead, "POST", "/tasks", map[string]any{"project": project, "title": "One more", "priority": "low", "kind": "chore"}},
+		{lead, "PATCH", finish, map[string]string{"title": "Send two newsletters"}},
+		{lead, "POST", finish + "/assign", model.AssignInput{Assignee: "wanda"}},
+		{lead, "POST", finish + "/claim", model.ClaimInput{Worktree: "desk:/newsletter"}},
+		{"admin", "DELETE", drop, model.DeleteInput{Justification: "tidy"}},
+		{lead, "POST", "/docs", model.CreateDocInput{Project: project, Kind: "spec", Number: 2, Slug: "002-late", Body: outreachDoc}},
+		{"wanda", "PUT", docPath + "/body", model.UpdateDocBodyInput{Body: outreachDoc + "\nMore.\n"}},
+		{"wanda", "POST", docPath + "/submit", nil},
+		{"admin", "DELETE", docPath, model.DeleteInput{Justification: "tidy"}},
+		{"david", "POST", docPath + "/threads", comment(doc)},
+		{"wanda", "POST", fmt.Sprintf("/threads/%d/messages", talk.ID), model.ThreadReplyInput{Body: "Because."}},
+		{"wanda", "POST", fmt.Sprintf("/threads/%d/resolve", talk.ID), nil},
+		{lead, "DELETE", "/milestones/" + own.ID, nil},
+		{lead, "POST", "/refs/rename", model.RefRenameInput{From: own.ID, To: "HARB-MILE-90"}},
+		{"admin", "POST", "/refs/rename", model.RefRenameInput{From: strings.TrimPrefix(finish, "/tasks/"), Project: "IDEA"}},
+		{lead, "POST", path + "/documents", model.CreateProjectDocumentInput{Name: "Letter", Category: "sources", Type: "pdf", Status: "final", Source: "manual"}},
+		{"admin", "PATCH", path + "/settings", map[string]any{"plan_tokens_soft": 100}},
+		{"admin", "PATCH", path, map[string]any{"focus_note": "again"}},
+		{"admin", "POST", path + "/repos", model.AddRepoInput{Repo: "sunstone/harbour"}},
 	} {
-		s.refused(http.StatusConflict, "this project is closed", try.who, try.method, try.path, try.body)
+		s.refused(http.StatusConflict, "this project is closed: only tasks that were still open can be finished or dropped",
+			try.who, try.method, try.path, try.body)
 	}
 	s.refused(http.StatusConflict, "", "emil", "POST", decidePath(signed),
 		model.DecideApprovalInput{Verdict: "reject", Note: "second thoughts", Revision: signed.SubjectRevision})
 	if after := s.everything(project); after != before {
 		s.Errorf("the closed project changed\nfrom %s\nto   %s", before, after)
 	}
+
+	// The two tasks leave the desk of whoever has them, and stay ended.
+	s.ok("wanda", "POST", finish+"/complete", model.CompleteTaskInput{Message: "Sent."}, nil)
+	s.ok("wanda", "POST", drop+"/abandon", nil, nil)
+	for _, t := range []string{finish, drop} {
+		for _, act := range []string{"/complete", "/abandon", "/reopen"} {
+			s.refused(http.StatusConflict, "this project is closed", "admin", "POST", t+act, nil)
+		}
+	}
+	if st := s.stage(project); st.NeedsReason || st.ClosedBy != lead {
+		s.Errorf("closed project once its tasks have ended = %+v", st)
+	}
+}
+
+const outreachDoc = "---\nstatus: draft\n---\n# Outreach\n\n## 1. Who hears it {#sec-1}\n\nEvery harbour office.\n"
+
+// comment is a question about the outreach document.
+func comment(doc model.Doc) model.OpenThreadInput {
+	const quote = "Every harbour office"
+	i := strings.Index(string(doc.Body), quote)
+	return model.OpenThreadInput{Intent: "question", Body: "All of them?",
+		Anchor: model.ReviewAnchor{Doc: doc.ID, Version: doc.Version, ByteStart: i, ByteEnd: i + len(quote), Quote: quote}}
 }
 
 // everything is a project as people can read it.
@@ -637,7 +749,7 @@ func (s *storyTest) everything(project string) string {
 	s.Helper()
 	path := "/projects/" + project
 	paths := []string{path, path + "/stage", path + "/participants", path + "/milestones", path + "/deliverables",
-		path + "/crew-history", "/tasks?project=" + project, "/approvals?state=all&project=" + project}
+		path + "/crew-history", path + "/documents", "/docs?project=" + project, "/tasks?project=" + project, "/approvals?state=all&project=" + project}
 	for _, d := range s.stage(project).Deliverables {
 		paths = append(paths, "/deliverables/"+d.Deliverable+"/versions")
 	}
@@ -836,9 +948,8 @@ func (s *storyTest) reported(project, name, state, version string, published boo
 // their signed webhooks, before the people signed them off. What happened is
 // recorded, and nothing counts as published until they have.
 //
-// The project is set up by hand, because its deliverables have to declare
-// what they are recognized by, a label or an address, and those a promotion
-// creates declare neither.
+// The project is set up by hand, because the CMS recognizes a story by its
+// address, which a promotion does not know.
 func TestSignedReportIsNoSignOff(t *testing.T) {
 	const page = "https://sunstone.institute/stories/harbour-floods"
 	s := newStoryTest(t, bySession)
@@ -906,6 +1017,58 @@ func TestSignedReportIsNoSignOff(t *testing.T) {
 	s.unpublishable(p, storyPiece, "Waiting for")
 	s.refused(http.StatusConflict, "Everything has to be published first", "lena", "POST", path+"/stage",
 		model.EnterStageInput{Stage: "distribution", Notes: "it is online"})
+}
+
+// TestCIReportsOnAPromotedDeliverable: CI finds the deliverables a promotion
+// created by the label they declare. What it reports counts as published once
+// the version it is about has every sign-off. A report that names no version
+// counts for the current one when that is signed off, and never for one that
+// is not.
+func TestCIReportsOnAPromotedDeliverable(t *testing.T) {
+	s := newStoryTest(t, byToken)
+	p := s.launched("HARB")
+	ci := func(label, version string) {
+		t.Helper()
+		payload := map[string]any{"labels": map[string]string{"worklode.deliverable": "HARB/" + label},
+			"state": "published", "occurred_at": time.Now().UTC().Format(time.RFC3339Nano)}
+		if version != "" {
+			payload["version"] = version
+		}
+		s.deliver("ci", ciSecret, payload)
+	}
+	s.enter("lena", p, "research", "")
+	s.submit(p, dataset, "2026-10")
+
+	// With the version, before and after the sign-off.
+	const label = "reproducible-analysis"
+	s.submit(p, analysis, commitHash("a"))
+	ci(label, commitHash("a"))
+	s.reported(p, analysis, "published", "v1", false)
+	s.unpublishable(p, analysis, "v1 is already live without every sign-off")
+	s.signedOffLive(p, analysis)
+	s.reported(p, analysis, "published", "v1", true)
+	s.submit(p, analysis, commitHash("b"))
+	s.reported(p, analysis, "published", "v1", false)
+	s.signedOff(p, analysis)
+	ci(label, commitHash("b"))
+	s.reported(p, analysis, "published", "v2", true)
+
+	// Without it. What went live may be v2 or v3, so v3 does not count, and
+	// its sign-off changes nothing about that report.
+	s.submit(p, analysis, commitHash("c"))
+	ci(label, "")
+	s.reported(p, analysis, "published", "", false)
+	s.signedOff(p, analysis)
+	s.reported(p, analysis, "published", "", false)
+	ci(label, "")
+	s.reported(p, analysis, "published", "v3", true)
+
+	// The first version is the only one it can be about, and still waits for
+	// its sign-offs.
+	s.submit(p, methodology, "draft 1")
+	ci("methodology", "")
+	s.reported(p, methodology, "published", "v1", false)
+	s.unpublishable(p, methodology, "v1 is already live without every sign-off")
 }
 
 // signedOffLive is signedOff for a version that is live already.
