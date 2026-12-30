@@ -61,8 +61,15 @@ function spot(c: Context, want?: (n: PMNode) => boolean): Spot {
 }
 
 const show = (s: string) => JSON.stringify(s.length > 80 ? `${s.slice(0, 77)}…` : s)
-const letters = (s: string) => (s.match(/[\p{L}\p{N}]/gu) ?? []).length
-const lettersIn = (c: Context) => letters(c.view.state.doc.textContent)
+const letters = (s: string) => (s.match(/[^\s\u200b\ufeff]/gu) ?? []).length
+function lettersIn(c: Context) {
+  let sum = letters(c.view.state.doc.textContent)
+  // An image's description is shown under it
+  c.view.state.doc.descendants((n) => {
+    if (n.type.name === "image") sum += letters(n.attrs.caption)
+  })
+  return sum
+}
 // Selected table cells are a range each
 const selected = (c: Context) => c.view.state.selection.ranges.map(({ $from, $to }) => c.view.state.doc.textBetween($from.pos, $to.pos, "\n", "\n")).join("\n")
 
@@ -159,7 +166,7 @@ async function* adds(c: Context, text: string, input: Input[]): Step {
   const got = lettersIn(c)
   if (got !== want) {
     await new Promise((resolve) => setTimeout(resolve, 20))
-    if (lettersIn(c) !== want) throw new Swallowed(`${show(text)} went in, and the page holds ${lettersIn(c) - want} letters more than it should; ${where(c)}`)
+    if (lettersIn(c) !== want) throw new Swallowed(`${show(text)} went in, and the page holds ${lettersIn(c) - want} characters more than it should; ${where(c)}`)
   }
 }
 
@@ -220,6 +227,7 @@ function fillClipboard(data: Record<string, string>) {
 function textOf(source: string) {
   const el = document.body.appendChild(document.createElement("div"))
   el.append(...new DOMParser().parseFromString(source, "text/html").body.childNodes)
+  for (const details of el.querySelectorAll("details")) details.open = true
   const text = el.innerText
   el.remove()
   return text
@@ -451,7 +459,7 @@ export const ACTIONS: Record<string, (c: Context) => Step> = {
     const source = html(c.r)
     c.say(`paste HTML ${JSON.stringify(source)}`)
     fillClipboard({ "text/html": source, "text/plain": textOf(source) })
-    // A picture arrives as a link with its description
+    // A picture arrives with its description
     const alts = [...new DOMParser().parseFromString(source, "text/html").images].map((img) => img.alt).join(" ")
     yield* adds(c, `${textOf(source)} ${alts}`, [{ key: "v", mods: CTRL }])
   },

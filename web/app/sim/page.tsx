@@ -62,6 +62,8 @@ addEventListener("unhandledrejection", (e) => failed(String(e.reason?.message ??
 let clock = 1_750_000_000_000
 Date.now = () => clock
 addEventListener("keydown", () => (clock += 60), { capture: true })
+// Two clicks in one place are a double click only when they are meant as one
+addEventListener("mousedown", (e) => (clock += e.detail > 1 ? 100 : 600), { capture: true })
 
 let harness: Harness
 let task: boolean | undefined
@@ -221,6 +223,9 @@ const sim = {
     const { value } = await run!.next()
     return value as Reply
   },
+  /** Opens a body by hand, to try one thing in it: evaluate(`sim.open("a **b**")`) */
+  open: async (md: string) => harness.open(await api.load(md, "rule")),
+  text: () => harness.editor.prosemirrorState.doc.textContent,
   /** What is finished so far, for a driver that lost the page */
   results: () => finished,
 }

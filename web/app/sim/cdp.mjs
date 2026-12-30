@@ -98,7 +98,7 @@ export async function connect(executable, url) {
     let calls = []
     for (const step of input) {
       if (step.key) calls.push(...keyEvents(step.key, step.mods))
-      else if (step.type) for (const ch of step.type) calls.push(...keyEvents(ch))
+      else if (step.type) for (const ch of step.type) calls.push(...(ch.length > 1 ? [["Input.insertText", { text: ch }]] : keyEvents(ch))) // no key types an emoji
       else if (step.click) {
         const count = step.count ?? 1
         for (let i = 1; i <= count; i++) calls.push(mouse("mousePressed", step.click, { clickCount: i, modifiers: step.mods }), mouse("mouseReleased", step.click, { clickCount: i, modifiers: step.mods }))
@@ -133,6 +133,7 @@ export async function connect(executable, url) {
 
   return {
     evaluate,
+    perform,
     /** CPU seconds Chromium has used */
     cpu() {
       const stats = new Map()
