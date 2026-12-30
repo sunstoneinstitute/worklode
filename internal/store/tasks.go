@@ -405,6 +405,9 @@ func transitionKnown(tx *sql.Tx, now time.Time, taskID, current, from, to string
 		map[string]string{"field": "state", "old": from, "new": to}); err != nil {
 		return err
 	}
+	if err := recordTaskTransitioned(tx, now, taskID, from, to, eventID); err != nil {
+		return err
+	}
 	// A task reaches a landing state from in_review, in_progress or ready, so
 	// the close keys on to alone (WL-REQ-1324).
 	if to == "merged" || to == "abandoned" || to == "completed" {

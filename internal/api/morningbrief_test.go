@@ -419,6 +419,46 @@ func TestBriefEventsSince(t *testing.T) {
 	}
 }
 
+// TestBriefEventsSinceLeavesOutTransitions: a wl:TaskTransitioned event is
+// neither in the brief, where its cause already is, nor reason to call the
+// brief truncated.
+func TestBriefEventsSinceLeavesOutTransitions(t *testing.T) {
+	t.Parallel()
+	st := store.OpenTestStore(t)
+	ctx := context.Background()
+	s := &server{st: st}
+	var cause int64
+	for i, typ := range []string{"task.done", "wl:TaskTransitioned", "wl:TaskTransitioned"} {
+		id, _, err := st.RecordEvent(ctx, "system", fmt.Sprintf("%s-%d", t.Name(), i), typ, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			cause = id
+		}
+	}
+	// Wait until the whole log is below the commit horizon.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		all, err := st.ListEvents(ctx, store.EventFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) == 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d events below the horizon, want 3", len(all))
+		}
+	}
+	events, through, truncated, err := s.briefEventsSince(ctx, briefAdmin, 0)
+	if err != nil || len(events) != 1 || events[0].ID != cause || through != cause || truncated {
+		t.Fatalf("brief = %v through %d truncated %v, %v; want only event %d", events, through, truncated, err, cause)
+	}
+	if events, _, _, err := s.briefEventsSince(ctx, briefAdmin, cause); err != nil || len(events) != 0 {
+		t.Fatalf("brief after the cause = %v, %v; want nothing", events, err)
+	}
+}
+
 // TestBriefEventsSinceVisibility is the morning brief's check under event
 // log visibility (WL-RULE-1918): a user's brief leaves out another author's
 // private idea and keeps its own, while through still moves past the one it
