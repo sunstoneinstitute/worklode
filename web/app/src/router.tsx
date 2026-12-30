@@ -13,6 +13,8 @@ import { LoadError } from "@/components/ui/load-state"
 import { ProjectLayout } from "@/layouts/ProjectLayout"
 import { RootLayout } from "@/layouts/RootLayout"
 import { isDocumentTab } from "@/lib/content-types"
+import { Documents } from "@/pages/Documents"
+import { Drift } from "@/pages/Drift"
 import { EditBody } from "@/pages/EditBody"
 import { EditIdea } from "@/pages/EditIdea"
 import { EditRule } from "@/pages/EditRule"
@@ -91,6 +93,19 @@ const ideaIntakeRoute = createRoute({
   component: IdeaIntake,
 })
 
+const documentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "docs",
+  component: Documents,
+  validateSearch: coerceSearch,
+})
+
+const driftRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "drift",
+  component: Drift,
+})
+
 // Pages under a project hang off this route as they are ported
 const projectRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -161,6 +176,8 @@ export const routeTree = rootRoute.addChildren([
   newIdeaRoute,
   editIdeaRoute,
   ideaIntakeRoute,
+  documentsRoute,
+  driftRoute,
   projectRoute.addChildren([
     projectOverviewRoute,
     projectCrewRoute,

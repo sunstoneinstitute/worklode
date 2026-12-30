@@ -2,21 +2,25 @@ package api_test
 
 // docpage_test.go covers the read-only cockpit doc pages split out of
 // docs_test.go to stay under the file-size ceiling (CLAUDE.md, Conventions):
-// GET /docs, GET /docs/{ref}, and their version-history siblings.
+// GET /docs/{ref} and its version-history siblings.
 
 import (
 	"context"
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
 
-func TestDocsPage(t *testing.T) {
+// TestListDocsNamesEachPage: a list row carries its citable ref and the page to
+// link it at, and the list carries the statuses the /docs filter offers.
+func TestListDocsNamesEachPage(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
@@ -30,19 +34,31 @@ func TestDocsPage(t *testing.T) {
 		t.Fatal("plan created without a number; 029 §4 allocates one")
 	}
 
-	rr := doReq(t, h, "GET", "/docs", "", nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, body %s", rr.Code, rr.Body.String())
+	list := listDocs(t, h, token, "hide_terminal=true")
+	var got []string
+	for _, d := range list.Docs {
+		got = append(got, strings.Join([]string{d.Ref, d.URL, string(d.Title), d.Project, d.Status}, " | "))
 	}
-	body := rr.Body.String()
-	assertShell(t, body)
-	bodyContains(t, body,
-		`href="/projects/proj/spec/25">WL-SPEC-25</a>`,
-		`href="/projects/proj/spec/25">Documents in the backbone</a>`,
-		`href="/projects/proj/plan/1">Documents in the backbone, part 2</a>`,
-		"accepted",
-		"draft",
-	)
+	want := []string{
+		"WL-PLAN-1 | /projects/proj/plan/1 | Documents in the backbone, part 2 | proj | draft",
+		"WL-SPEC-25 | /projects/proj/spec/25 | Documents in the backbone | proj | accepted",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("docs = %q, want %q", got, want)
+	}
+	if !slices.Equal(list.Statuses, ns.DesignDocStatuses) {
+		t.Errorf("statuses = %q, want %q", list.Statuses, ns.DesignDocStatuses)
+	}
+
+	// A tombstone's slug and number may be reused, so it is linked by id.
+	if rr := doReq(t, h, "DELETE", docPath(plan.ID, ""), token,
+		model.DeleteInput{Justification: "x"}); rr.Code >= 300 {
+		t.Fatalf("delete status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	deleted := listDocs(t, h, token, "deleted=true").Docs
+	if len(deleted) != 1 || deleted[0].URL != model.DocPageURL(plan.ID) {
+		t.Errorf("deleted docs = %+v, want one at %s", deleted, model.DocPageURL(plan.ID))
+	}
 }
 
 func TestDocPage(t *testing.T) {

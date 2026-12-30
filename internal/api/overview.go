@@ -51,6 +51,24 @@ func (s *server) getDrift(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d)
 }
 
+// getDriftBoard handles GET /api/v1/drift/board, the Drift page's one read
+// (WL-REQ-1362). Unlike getDrift and getGaps it does not refuse without a
+// graph: half of what it answers is the backbone's, so the graph's state is a
+// field of the answer. The read is counted by the graph's outcome when the
+// backbone answered.
+func (s *server) getDriftBoard(w http.ResponseWriter, r *http.Request) {
+	b, graphErr, err := s.overview.Board(r.Context())
+	if err != nil {
+		s.failedOverviewRead(w, readBoard, err)
+		return
+	}
+	s.observeOverviewRead(readBoard, overviewOutcome(graphErr))
+	if graphErr != nil && !errors.Is(graphErr, overview.ErrNoGraph) {
+		s.log.Warn("drift board: knowledge graph did not answer", "err", graphErr)
+	}
+	writeJSON(w, http.StatusOK, b)
+}
+
 // getGaps handles GET /api/v1/gaps.
 func (s *server) getGaps(w http.ResponseWriter, r *http.Request) {
 	g, err := s.overview.GapReport(r.Context())
@@ -187,6 +205,10 @@ var overviewRouteDocs = map[string]routeDoc{
 		summary:   "List drift between the backbone and observed reality",
 		responses: map[int]any{http.StatusOK: model.Drift{}},
 		params:    model.DriftParams{},
+	},
+	"GET /api/v1/drift/board": {
+		summary:   "Get the Drift page: the ready frontier, the critical path, and the graph's violations, stale intent and gaps",
+		responses: map[int]any{http.StatusOK: model.DriftBoard{}},
 	},
 	"GET /api/v1/gaps": {
 		summary:   "List backbone gaps",

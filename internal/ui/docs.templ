@@ -2,9 +2,8 @@ package ui
 
 import "strconv"
 
-// docs.templ renders the backbone's document corpus (WL-REQ-164): the index
-// at /docs and one document at /docs/{id}. Both are read-only. Authoring is
-// not a page: a document's body is a markdown body,
+// docs.templ renders one document of the backbone's corpus (WL-REQ-164); the
+// SPA serves the index at /docs. It is read-only. Authoring is not a page: a document's body is a markdown body,
 // submitted whole through the API or `lode doc`, and a textarea in a browser
 // would be a worse editor pretending to be the source of truth.
 //
@@ -21,96 +20,6 @@ import "strconv"
 // form, and the anchored notes. The stored source is one link away and says
 // which of the two is on screen. What is deliberately absent is comment
 // threads and rounds: that is WL-SPEC-84, and a note is not a thread.
-
-// Docs renders the global corpus index.
-//
-// It carries the link to /drift because Knowledge is where the
-// graph-backed expert views live (layout.templ's primaryNav doc comment): the
-// drift board takes no nav destination of its own, so without this card it is
-// reachable only by typing the URL.
-//
-// That card is admin-only. The drift board reads as a finished feature to
-// anyone who finds it, and it is not one yet, so it stays out of the way of
-// everyone who is not looking for it. The gate is the card, not the route:
-// /drift and `lode graph drift` are unchanged, so nothing an operator or a
-// script already does breaks.
-templ Docs(v DocsView) {
-	@Page(v.Page) {
-		@globalShell() {
-			if isAdmin(ctx) {
-				<section class="card">
-					<div class="hd"><h3>Drift &amp; overview</h3></div>
-					<div class="bd">
-						<p><a href="/drift">Drift board</a></p>
-						<p class="muted small">Architectural violations, stale intent and coverage gaps from the knowledge graph, alongside the ready frontier and the critical path from the backbone.</p>
-					</div>
-				</section>
-			}
-			@docsTable(v)
-		}
-	}
-}
-
-// docsStatusFilter is the global index's ?status= control: one link per
-// status, plus the default (terminal documents hidden) and "all". The chosen
-// one is marked with the lead chip.
-templ docsStatusFilter(current string, statuses []string) {
-	<p class="small">Status: 
-		@docsStatusLink("current", "/docs", current == "")
-		for _, st := range statuses {
-			{ " " }
-			@docsStatusLink(st, "/docs?status="+st, current == st)
-		}
-		{ " " }
-		@docsStatusLink("all", "/docs?status=all", current == "all")
-	</p>
-}
-
-templ docsStatusLink(label, href string, chosen bool) {
-	if chosen {
-		<a class="chip lead" href={ href }>{ label }</a>
-	} else {
-		<a class="chip plain" href={ href }>{ label }</a>
-	}
-}
-
-// docsTable is the corpus listing.
-templ docsTable(v DocsView) {
-	<section class="card">
-		<div class="hd"><h3>Documents</h3></div>
-		<div class="bd">
-			if len(v.Statuses) > 0 {
-				@docsStatusFilter(v.Status, v.Statuses)
-			}
-			if len(v.Docs) == 0 && v.Status != "" {
-				<p class="muted">No documents with this status.</p>
-			} else if len(v.Docs) == 0 {
-				<p class="muted">No documents yet. Specs, ADRs and plans land here as they are authored.</p>
-			} else {
-				@tableWrap("Documents") {
-					<table>
-						<tr>
-							<th>Reference</th>
-							<th>Title</th>
-							<th>Project</th>
-							<th>Status</th>
-							<th>Version</th>
-						</tr>
-						for _, d := range v.Docs {
-							<tr>
-								<td><a href={ d.URL }>{ d.Ref }</a></td>
-								<td><a href={ d.URL }>{ d.Doc.Title }</a></td>
-								<td><a href={ "/projects/" + d.Doc.Project }>{ d.Doc.Project }</a></td>
-								<td><span class={ "chip " + docStatusChip(d.Doc.Status) }>{ d.Doc.Status }</span></td>
-								<td class="mono">{ d.Doc.Version }</td>
-							</tr>
-						}
-					</table>
-				}
-			}
-		</div>
-	</section>
-}
 
 templ Doc(v DocView) {
 	@Page(v.Page) {

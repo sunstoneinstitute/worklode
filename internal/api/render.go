@@ -21,26 +21,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
-// driftView maps WL-SPEC-82's four read surfaces into the drift board's view.
-// drift and gaps are nil when no graph-server is configured; graphEnabled is
-// what tells the page the difference between "no findings" and "nothing
-// looked", so it is passed rather than inferred from the nil slices.
-func driftView(frontier []model.FrontierTask, cp *model.CriticalPath, drift *model.Drift, gaps []model.Gap, graphEnabled bool) ui.DriftView {
-	v := ui.DriftView{
-		Page:         ui.PageProps{Title: "worklode: drift", ActiveGlobal: "knowledge"},
-		Frontier:     frontier,
-		Gaps:         gaps,
-		GraphEnabled: graphEnabled,
-	}
-	if cp != nil {
-		v.CriticalPath = *cp
-	}
-	if drift != nil {
-		v.Drift = *drift
-	}
-	return v
-}
-
 // approvalsView maps the awaiting-approvals queue (WL-REQ-124) into the
 // Reviews page's view type; now is the reference point FmtAge renders each
 // row's age against. ID carries through because each row renders the decide
@@ -436,27 +416,6 @@ func deliverablesView(project ui.CockpitProject, items []model.Deliverable, mile
 	// flat page.
 	if len(unattached) > 0 || len(v.Groups) == 0 {
 		v.Groups = append(v.Groups, ui.DeliverableGroup{Rows: unattached})
-	}
-	return v
-}
-
-// docsView maps the document corpus into the /docs index.
-func docsView(docs []model.Doc, projectKeys map[string]string) ui.DocsView {
-	v := ui.DocsView{
-		Page: ui.PageProps{Title: "worklode: documents", ActiveGlobal: "knowledge"},
-		Docs: make([]ui.DocRow, 0, len(docs)),
-	}
-	// Bodies are dropped for the same reason the JSON list drops them: the
-	// index renders none of the markdown, and carrying every document's
-	// source into the page would make it the heaviest response the cockpit
-	// serves.
-	for _, d := range withoutDocBodies(docs) {
-		ref := docRef(d)
-		if d.Number != 0 {
-			ref = docWebRef(d, projectKeys[d.Project])
-		}
-		url := model.DocCanonicalURL(d)
-		v.Docs = append(v.Docs, ui.DocRow{Doc: d, URL: url, Ref: ref})
 	}
 	return v
 }
