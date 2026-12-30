@@ -5,7 +5,7 @@ import { list, oneOfRole } from "./investigation"
 type Schemas = components["schemas"]
 export type Candidate = Schemas["IntakeCandidate"]
 /** decision_note, what the decider wrote, joins the schema with the sign-off routes; it shows when the server sends it */
-export type Approval = Schemas["Approval"] & { decision_note?: string | null }
+export type Approval = Schemas["Approval"]
 export type DossierFact = Schemas["DossierFact"]
 type Names = (actor: string) => string
 

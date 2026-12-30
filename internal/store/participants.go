@@ -483,6 +483,38 @@ func AddParticipant(tx *sql.Tx, now time.Time, projectID, actorID, role string, 
 	})
 }
 
+// RequireCrewAuthority refuses a Crew change on an investigation by somebody
+// who has no say in it (WL-REQ-1605): its Crew change its ordinary members, and
+// the lead or an administrator changes the deputy, who holds the lead's
+// authority. target is whose membership changes, "" for a person who cannot
+// sign in yet; deputy says the change makes them the deputy. Anyone may step
+// down themselves. Every other project keeps its open Crew.
+//
+// It takes the project's row lock, so a handoff cannot pass the check.
+func RequireCrewAuthority(tx *sql.Tx, projectID, target string, deputy bool, by string, admin bool) error {
+	f, err := lifecycleIdentity(context.Background(), tx, projectID)
+	if err != nil || !f.HasStages() || admin || by == "" {
+		return err
+	}
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return err
+	}
+	var member, lead, targetDeputy bool
+	if err := tx.QueryRow(
+		`SELECT coalesce(bool_or(actor_id = $2), false), coalesce(bool_or(actor_id = $2 AND is_lead), false),
+		        coalesce(bool_or(actor_id = $3 AND is_deputy), false)
+		   FROM project_participants WHERE project_id = $1`, projectID, by, target).Scan(&member, &lead, &targetDeputy); err != nil {
+		return fmt.Errorf("read the standing of %s in project %s: %w", by, projectID, err)
+	}
+	switch {
+	case !member:
+		return plainly(ErrForbidden, "only somebody on this project's Crew can change it; ask one of them to add you")
+	case (deputy || targetDeputy && target != by) && !lead:
+		return plainly(ErrForbidden, "the deputy can do everything the lead can, so only the project lead or an administrator chooses who that is")
+	}
+	return nil
+}
+
 // RemoveParticipant removes actorID from projectID's Crew — every role row
 // the member holds, in one act — inside the given ingest transaction.
 // Callers reach it through RecordEvent with event type

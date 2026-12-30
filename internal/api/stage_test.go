@@ -63,8 +63,9 @@ func buildInvestigation(t *testing.T, st *store.Store, h, admin http.Handler, al
 		if err := store.SetProjectMetadata(tx, "proj", map[string]string{"kind": "sunstone-story"}, "bounded"); err != nil {
 			return err
 		}
-		_, err := store.CreateEntityEdge(tx, st.Now(), store.CreateEntityEdgeInput{
-			FromKind: "project", From: "proj", ToKind: "task", To: "IN-1", Rel: "seeded_by"})
+		// Only a promotion may write this edge, so the store has no way to
+		_, err := tx.Exec(`INSERT INTO entity_edges (from_kind, from_id, to_kind, to_id, rel, created_at)
+			VALUES ('project', 'proj', 'task', 'IN-1', 'seeded_by', now())`)
 		return err
 	})
 	for id, lead := range map[string]bool{"lena": true, "dag": false, "mia": false} {
@@ -694,4 +695,27 @@ func TestProjectsWithoutStages(t *testing.T) {
 		!strings.Contains(body, "no intake lifecycle facts are present") {
 		t.Errorf("cockpit = %s", body)
 	}
+}
+
+// TestOnlyTheLeadChoosesTheDeputy: a deputy may do everything the lead may, so
+// nobody becomes one, or leaves the project without one, on their own say
+// (WL-REQ-1605).
+func TestOnlyTheLeadChoosesTheDeputy(t *testing.T) {
+	t.Parallel()
+	v := newInvestigation(t)
+	v.tokens["sam"] = humanToken(t, v.st, "sam", "sam", nil)
+	lena, dag, sam := v.tokens["lena"], v.tokens["dag"], v.tokens["sam"]
+	deputy := func(id string) map[string]any { return map[string]any{"actor": id, "role": "editor", "deputy": true} }
+
+	v.want(http.StatusForbidden, "POST", "/participants", sam, map[string]any{"actor": "sam"})
+	v.want(http.StatusForbidden, "POST", "/invitations", sam, map[string]any{"display_name": "A friend"})
+	v.want(http.StatusForbidden, "DELETE", "/participants/mia", sam, nil)
+	v.want(http.StatusForbidden, "POST", "/participants", dag, deputy("dag"))
+	v.want(http.StatusCreated, "POST", "/participants", dag, map[string]any{"actor": "sam"})
+	v.want(http.StatusForbidden, "POST", "/participants", sam, deputy("sam"))
+
+	v.want(http.StatusCreated, "POST", "/participants", lena, deputy("dag"))
+	v.want(http.StatusForbidden, "DELETE", "/participants/dag", sam, nil)
+	v.want(http.StatusOK, "POST", "/stage", dag, map[string]any{"stage": "research"})
+	v.want(http.StatusNoContent, "DELETE", "/participants/dag", dag, nil)
 }

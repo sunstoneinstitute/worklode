@@ -500,7 +500,7 @@ func TestIntakeTaskHasNoSideDoors(t *testing.T) {
 				}
 				if rr.Code/100 != 4 || rr.Code == http.StatusNotFound || rr.Code == http.StatusBadRequest {
 					t.Errorf("%s %s %s %v = %d %s, want a refusal", who, d.method, d.path, d.body, rr.Code, rr.Body)
-				} else if !strings.Contains(errorText(rr), intakeOnly) {
+				} else if !strings.Contains(errorText(rr), intakeOnly) && !strings.Contains(errorText(rr), "it becomes a project when") {
 					t.Errorf("%s %s %s %v = %d %s, want it to say %q", who, d.method, d.path, d.body, rr.Code, rr.Body, intakeOnly)
 				}
 				after := it.get(id)

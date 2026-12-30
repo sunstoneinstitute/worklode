@@ -8,7 +8,7 @@ import { me, nameOf } from "./people"
 
 type Schemas = components["schemas"]
 // decision_note is what the decider wrote; the schema gets it with the sign-off routes
-export type Approval = Schemas["Approval"] & { decision_note?: string | null }
+export type Approval = Schemas["Approval"]
 type Version = Schemas["DeliverableVersion"]
 type Gate = Schemas["PublishGate"]
 
