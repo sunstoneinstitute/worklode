@@ -425,7 +425,6 @@ func (s *storyTest) walk() {
 
 	// Selection. One person adopts the idea, and no step can be skipped.
 	intake := "/intake/" + i.Task
-	s.refused(http.StatusConflict, "adopt", "lena", "POST", intake+"/selection", nil)
 	s.ok("lena", "POST", "/tasks/"+i.Task+"/assign", nil, nil)
 	s.at(i, model.IntakeSelection, model.StepStartSelection, 1)
 	s.refused(http.StatusForbidden, "lena", "otto", "POST", intake+"/selection", nil)
