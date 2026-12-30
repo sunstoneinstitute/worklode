@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/yuin/goldmark/parser"
 )
 
 // renderTaskRaw runs the task pipeline's parser and HTML renderer without
@@ -17,7 +19,7 @@ import (
 func renderTaskRaw(t *testing.T, body string) string {
 	t.Helper()
 	var buf bytes.Buffer
-	if err := taskFlavour.md.Convert([]byte(body), &buf, withProjectKeys(ProjectKeys{})); err != nil {
+	if err := taskFlavour.md.Convert([]byte(body), &buf, parser.WithContext(withProjectKeys(ProjectKeys{}))); err != nil {
 		t.Fatalf("Convert: %v", err)
 	}
 	return buf.String()

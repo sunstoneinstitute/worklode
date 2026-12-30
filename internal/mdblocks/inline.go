@@ -3,6 +3,7 @@ package mdblocks
 import (
 	"bytes"
 	"maps"
+	"strings"
 
 	emast "github.com/yuin/goldmark-emoji/ast"
 	"github.com/yuin/goldmark/ast"
@@ -19,7 +20,10 @@ import (
 // first text run's. A hard line break is "\n" and a soft one is " ", both at
 // the newline byte (WL-1423). A table cell's <br> is a hard break at the tag.
 func inline(src []byte, n ast.Node) []model.InlineContent {
-	c := inlineConv{src: src}
+	c := inlineConv{src: src, end: max(n.Pos(), 0)}
+	if n.Type() == ast.TypeBlock && n.Lines().Len() > 0 {
+		c.end = n.Lines().At(0).Start
+	}
 	c.walk(n, nil)
 	return c.runs()
 }
@@ -28,6 +32,10 @@ type inlineConv struct {
 	src []byte
 	out []model.InlineContent
 	end int // source offset just past the last run, for finding a shortcode
+	// The last run's text, once a second piece is merged into it, and whether
+	// that run is the source's bytes (isSource).
+	last    strings.Builder
+	literal bool
 	// Offsets of the backslashes before a bracket, still in out: runs drops them.
 	brackets map[int]bool
 }
@@ -140,28 +148,35 @@ func (c *inlineConv) text(t string, at int, styles map[string]bool, emoji bool) 
 		return
 	}
 	c.end = at + len(t)
-	if l := len(c.out) - 1; !emoji && l >= 0 {
+	if l := len(c.out) - 1; !emoji && l >= 0 && c.literal {
 		p := &c.out[l]
-		if p.Type == "text" && !c.isEmoji(*p) && p.Offset+len(p.Text) == at && maps.Equal(p.Styles, styles) {
-			p.Text += t
+		if p.Type == "text" && p.Offset+len(p.Text) == at && maps.Equal(p.Styles, styles) {
+			if c.last.Len() == 0 {
+				c.last.WriteString(p.Text)
+			}
+			c.last.WriteString(t)
+			p.Text = c.last.String()
+			c.literal = c.isSource(t, at)
 			return
 		}
 	}
+	c.last.Reset()
+	c.literal = c.isSource(t, at)
 	c.out = append(c.out, model.InlineContent{Type: "text", Text: t, Styles: styles, Offset: at})
 }
 
-// isEmoji reports whether r is an emoji run: its text is not the source's
-// bytes, where a soft break's space stands for a newline.
-func (c *inlineConv) isEmoji(r model.InlineContent) bool {
-	if r.Offset+len(r.Text) > len(c.src) {
-		return true
+// isSource reports whether t is the source's bytes at at, where a soft break's
+// space stands for a newline. An emoji is not.
+func (c *inlineConv) isSource(t string, at int) bool {
+	if at+len(t) > len(c.src) {
+		return false
 	}
-	for i := range len(r.Text) {
-		if s := c.src[r.Offset+i]; s != r.Text[i] && (s != '\n' || r.Text[i] != ' ') {
-			return true
+	for i := range len(t) {
+		if s := c.src[at+i]; s != t[i] && (s != '\n' || t[i] != ' ') {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func (c *inlineConv) link(href string, pos int, fill func(*inlineConv)) {

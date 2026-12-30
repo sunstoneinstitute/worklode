@@ -191,6 +191,12 @@ func TestLongBodiesStayCheap(t *testing.T) {
 		"fences in code in a callout":    func(n int) string { return "::: {.callout-note}\n```\n" + numbered(n, "%d\n:::\n") + "```\n:::\n" },
 		"callouts with open code":        func(n int) string { return numbered(n, "::: {.callout-note}\n```go%d\n:::\n") },
 		"many bad blocks":                func(n int) string { return numbered(n, "|a%d|\n|-:|\n\n") },
+		"brackets":                       func(n int) string { return strings.Repeat("[", 4*n) + "\n" },
+		"brackets in a nested list":      func(n int) string { return "> - ::: {.callout-note}\n>   " + strings.Repeat("[", 4*n) + "\n" },
+		"brackets by an aligned table":   func(n int) string { return strings.Repeat("[", 4*n) + "\n\n|a|\n|-:|\n" },
+		"brackets in a cell":             func(n int) string { return "|a|\n|-:|\n|" + strings.Repeat("[", 4*n) + "|\n" },
+		"escapes":                        func(n int) string { return strings.Repeat("\\*", 4*n) + "\n" },
+		"soft breaks":                    func(n int) string { return strings.Repeat("text\n", 4*n) },
 	} {
 		if short, long := work(body(250)), work(body(2000)); long > 20*short {
 			t.Errorf("%s: %d bytes allocated for 250, %d for 2000, want about 8 times as many", name, short, long)
