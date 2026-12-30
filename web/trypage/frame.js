@@ -13,7 +13,10 @@ const bridge = connect(arriving, { origin: served.origin, path: () => served.pat
 bridge.install()
 
 const tell = (message) => parent.postMessage({ trypage: message }, "*")
-const go = (url) => tell({ go: bridge.serverPath(url) ?? url })
+function go(url) {
+  const path = bridge.serverPath(url)
+  tell(path === null ? { outside: String(url) } : { go: path + new URL(url, served.origin).hash })
+}
 
 // The server's scripts read `location`; cockpit.js points them here.
 globalThis.pageLocation = {
@@ -27,14 +30,7 @@ globalThis.pageLocation = {
   reload: () => tell({ reload: true }),
 }
 
-addEventListener("click", (event) => {
-  const link = event.target.closest?.("a[href]")
-  if (!link || event.defaultPrevented || event.button) return
-  const href = link.getAttribute("href")
-  if (href.startsWith("#") || bridge.serverPath(href) === null) return
-  event.preventDefault()
-  go(href)
-})
+bridge.followLinks({ inside: go, outside: (url) => tell({ outside: url }) })
 
 addEventListener("submit", (event) => {
   if (event.defaultPrevented) return

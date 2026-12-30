@@ -2,6 +2,7 @@
 // paths; for the rest the browser would load a new document, and a claude.ai
 // page has only one. So each is fetched from the server in the page and put,
 // with its stylesheets, scripts and pictures inlined, in a frame.
+import { leave } from "./dialog.js"
 import bridgeText from "./bridge.js?raw"
 import frameText from "./frame.js?raw"
 
@@ -110,7 +111,8 @@ export function cockpit({ host, origin, bridge, newPort, go, landed }) {
 
   addEventListener("message", ({ source, data }) => {
     if (!frame || source !== frame.contentWindow || !data?.trypage) return
-    const { go: target, reload, submit } = data.trypage
+    const { go: target, outside, reload, submit } = data.trypage
+    if (outside) return leave(outside)
     if (target) return go(target)
     if (reload) return void open(shown)
     if (!submit) return

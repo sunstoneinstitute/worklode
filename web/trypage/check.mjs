@@ -3,7 +3,7 @@
 // host it is for: a sandboxed frame, a strict content security policy, and
 // nothing but a static file server behind it.
 //
-//   node web/trypage/check.mjs <folder> [--port 22080] [--opaque] [--unsafe-eval] [--shots <folder>] [--serve]
+//   node web/trypage/check.mjs <folder> [--port 22080] [--opaque] [--phone] [--unsafe-eval] [--shots <folder>] [--serve]
 //
 // --opaque leaves allow-same-origin out of the sandbox; --serve only serves.
 // Playwright comes from the global npm folder (npm install -g playwright).
@@ -66,7 +66,10 @@ if (flags.serve) {
 
 const globalModules = execFileSync("npm", ["root", "-g"], { encoding: "utf8" }).trim()
 const { chromium, devices } = createRequire(path.join(globalModules, "x.js"))("playwright")
-const browser = await chromium.launch({ channel: "chrome", args: ["--enable-precise-memory-info"] })
+const args = ["--enable-precise-memory-info"]
+// Phone emulation gives a frame in a process of its own the wrong width
+if (flags.phone) args.push("--disable-features=IsolateSandboxedIframes")
+const browser = await chromium.launch({ channel: "chrome", args })
 const context = await browser.newContext(flags.phone ? devices["Pixel 7"] : { viewport: { width: 1280, height: 800 } })
 const tab = await context.newPage()
 const complaints = []
@@ -90,16 +93,54 @@ const open = (path) => () =>
     input.value = value
     input.form.dispatchEvent(new Event("submit", { cancelable: true }))
   }, path)
+const ready = async () => {
+  await page.locator("html[data-trypage=ready]").waitFor({ timeout: 120_000 })
+  await page.getByRole("heading", { name: "The seven stages" }).waitFor()
+}
 const title = `Why is bread dearer in the north? ${Date.now() % 1000}`
 try {
   await step("page opens and the server answers", async () => {
     await tab.goto(url)
     await page.locator("#load-bar").waitFor()
     await shot("0-loading")
-    await page.locator("html[data-trypage=ready]").waitFor({ timeout: 120_000 })
-    await page.getByRole("heading", { name: "The seven stages" }).waitFor()
+    await ready()
   })
   await shot("0-guide")
+  await step("no key reaches the app behind the guide", async () => {
+    for (const key of [...Array(40).fill("Tab"), ...Array(80).fill("Shift+Tab")]) {
+      await tab.keyboard.press(key)
+      const reached = await page.locator("html").evaluate(() => document.activeElement.closest("#root, #cockpit") && document.activeElement.outerHTML)
+      if (reached) throw new Error(`${key} reached ${reached.slice(0, 200)}`)
+    }
+    await page.locator("#guide").press("Escape")
+    await page.locator("#bar-guide:focus").waitFor()
+    await page.locator("#bar-guide").press("Enter")
+  })
+  const answer = page.getByLabel("Who is Science Lead?")
+  await step("an answer is kept, or the visitor is told it is not", async () => {
+    await answer.fill("Sofia")
+    if (flags.opaque) {
+      await page.getByText("Copy your answers before you reload or start over.").waitFor()
+      if (flags.phone) return // it has no Start over
+      await page.getByRole("button", { name: "Start over" }).click()
+      await shot("0-start-over")
+      await page.getByRole("dialog").getByRole("button", { name: "Back to my answers" }).click()
+    } else {
+      await page.getByText("Your answers stay in this browser until you copy them.").waitFor()
+      await tab.reload()
+      await ready()
+    }
+    if ((await answer.inputValue()) !== "Sofia") throw new Error("the answer is gone")
+  })
+  await step("the analysis has an impact question to explain", async () => {
+    await page.getByRole("button", { name: "Explain what the new dataset means for the analysis" }).click()
+    await page.getByText("Explain what the change means here").click()
+    await page.getByLabel("Explanation").fill("Two of 400 sensors are gone. No figure changes.")
+    await shot("0-impact")
+    await page.getByRole("button", { name: "Save the explanation" }).click()
+    await page.getByText("What it means here").waitFor()
+  })
+  await page.locator("#bar-guide").click()
   await step("the guide opens a step as the right person", async () => {
     await page.getByRole("button", { name: "Approve the clinics idea as Editor" }).click()
     await page.getByRole("button", { name: "Approve this version" }).waitFor()
@@ -138,10 +179,10 @@ try {
   await shot("4-editor")
   const frame = page.frameLocator("#cockpit iframe")
   await step("one of the server's own pages opens", async () => {
-    await open("/")()
-    await frame.locator("main").waitFor()
+    await open("/auth/callback?error=access_denied")()
+    await frame.getByText("You are not signed in").waitFor()
   })
-  await shot("5-cockpit-home")
+  await shot("5-cockpit")
   await step("a project page opens", async () => {
     await open("/projects/heat")()
     await page.getByText("Project Summary", { exact: true }).waitFor()

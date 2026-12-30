@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -151,8 +152,8 @@ func TestVersionOfferMatchesDecide(t *testing.T) {
 	}
 }
 
-// TestReviewsPageOffersWhatDecideAccepts: a signed-in reader of the cockpit's
-// queue gets the form only where they may decide, and the reason elsewhere.
+// TestReviewsPageOffersWhatDecideAccepts: a signed-in reader of the queue is
+// offered the decision only where they may take it, and the reason elsewhere.
 func TestReviewsPageOffersWhatDecideAccepts(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
@@ -160,18 +161,21 @@ func TestReviewsPageOffersWhatDecideAccepts(t *testing.T) {
 	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
-	form := `action="` + strings.TrimPrefix(decidePath(e.row(analysis, "analysis/peer", "v1").ID), "/api/v1") + `"`
-	for _, c := range []struct {
-		who, group string
-		allowed    bool
-	}{{"rana", "analysis-reviewers", true}, {"jon", "journalists", false}} {
+	id := e.row(analysis, "analysis/peer", "v1").ID
+	for _, c := range []struct{ who, group, reason string }{
+		{"rana", "analysis-reviewers", ""}, {"jon", "journalists", "deciding this approval needs a role you do not hold"},
+	} {
 		session := sessionFor(t, h, iss, map[string]any{
 			"preferred_username": c.who, "name": c.who, "groups": []string{"user", c.group}, "githubUsername": c.who + "h",
 		})
-		page := withSession(t, h, "GET", "/reviews", session, "").Body.String()
-		if strings.Contains(page, form) != c.allowed ||
-			strings.Contains(page, "deciding this approval needs a role you do not hold") == c.allowed {
-			t.Errorf("%s: the page offers the wrong thing, want allowed %v", c.who, c.allowed)
+		var list model.ApprovalListResponse
+		decodeInto(t, sessionAPI(t, h, session, "GET", "/api/v1/approvals", nil), &list)
+		i := slices.IndexFunc(list.Approvals, func(a model.AwaitingApproval) bool { return a.ID == id })
+		if i < 0 || list.Approvals[i].Decide == nil {
+			t.Fatalf("%s: the queue has no offer for %d: %+v", c.who, id, list.Approvals)
+		}
+		if got := *list.Approvals[i].Decide; got.Allowed != (c.reason == "") || !strings.Contains(got.Reason, c.reason) {
+			t.Errorf("%s: offered %+v, want reason %q", c.who, got, c.reason)
 		}
 	}
 }

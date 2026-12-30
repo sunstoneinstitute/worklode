@@ -201,7 +201,7 @@ func StartTask(tx *sql.Tx, now time.Time, id, actorID string, eventID int64) (st
 		return "", fmt.Errorf("task %s is %s: cannot start: %w", id, state, ErrInvalidInput)
 	}
 	if assignee != "" && assignee != actorID {
-		return "", fmt.Errorf("task %s: assigned to %s; unassign first: %w", id, actorName(tx, assignee), ErrInvalidInput)
+		return "", fmt.Errorf("task %s: assigned to %s; unassign first: %w", id, assignee, ErrInvalidInput)
 	}
 
 	blocked, err := IsBlocked(tx, id)

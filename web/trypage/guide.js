@@ -1,6 +1,7 @@
 // guide.js is the sheet over the app: what works at each stage, a place to
 // try it as the right person, and what the owner is asked for. Kept current
 // by hand; a claim here is one somebody checked.
+import { el } from "./dialog.js"
 
 /** go is where a try starts: the person, and the path or the idea's title. */
 const STAGES = [
@@ -27,9 +28,11 @@ const STAGES = [
   },
   {
     name: "Research",
-    does: "The Crew submits versions. Each sign-off covers one exact version, and a new version asks again.",
+    does: "The Crew submits versions. Each sign-off covers one exact version, and a new version asks again. In the heat project the dataset changed after the analysis was approved, so its author first explains what that means.",
     tries: [
       { as: "sofia", to: "/projects/heat", say: "Sign off the methodology" },
+      { as: "david", to: "/projects/heat", say: "Explain what the new dataset means for the analysis" },
+      { as: "ben", to: "/projects/heat", say: "Then say if the approval still holds" },
       { as: "david", to: "/projects/heat", say: "Submit a new version of the analysis" },
     ],
   },
@@ -84,29 +87,27 @@ const ASKS = [
 ]
 
 const KEY = "trypage.answers"
-const el = (tag, props = {}, ...children) => {
-  const node = Object.assign(document.createElement(tag), props)
-  node.append(...children)
-  return node
-}
-
-function answers() {
+function stored() {
   try {
     return JSON.parse(localStorage.getItem(KEY)) ?? {}
   } catch {
     return {}
   }
 }
-function save(all) {
+/** Reads what is stored first: another tab may have saved other answers. */
+function save(id, text) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(all))
+    localStorage.setItem(KEY, JSON.stringify({ ...stored(), [id]: text }))
   } catch {
     // The copy button still works
   }
 }
 
-/** Fills host. start(try) shows the app at that place, close() hides the sheet. */
-export function guide(host, { personas, version, start, close }) {
+/**
+ * Fills host. start(try) shows the app at that place, close() hides the sheet,
+ * and keeps says whether this browser keeps the answers after a reload.
+ */
+export function guide(host, { personas, version, keeps, start, close }) {
   const who = (username) => personas.find((p) => p.username === username)
   const stage = ({ name, does, missing, tries }) =>
     el(
@@ -133,10 +134,16 @@ export function guide(host, { personas, version, start, close }) {
       ),
     )
 
-  const saved = answers()
+  const fields = new Map()
+  const answer = (id) => fields.get(id).value.trim()
+  const showStored = () => {
+    const all = stored()
+    for (const [id, field] of fields) if (field.value !== (all[id] ?? "")) field.value = all[id] ?? ""
+  }
+  addEventListener("storage", (event) => event.key === KEY && showStored()) // another tab saved
   const ask = ({ id, ask, why, list }) => {
-    const field = el("textarea", { id: `answer-${id}`, rows: 2, value: saved[id] ?? "" })
-    field.oninput = () => save(Object.assign(saved, { [id]: field.value }))
+    const field = el("textarea", { id: `answer-${id}`, rows: 2, oninput: () => save(id, field.value) })
+    fields.set(id, field)
     return el(
       "li",
       {},
@@ -149,7 +156,7 @@ export function guide(host, { personas, version, start, close }) {
   const said = el("p", { className: "said", role: "status" })
   const copy = el("button", { type: "button", className: "primary", textContent: "Copy my answers" })
   copy.onclick = async () => {
-    const text = ASKS.map((a, i) => `${i + 1}. ${a.ask}\n${saved[a.id]?.trim() || "(no answer yet)"}`).join("\n\n")
+    const text = ASKS.map((a, i) => `${i + 1}. ${a.ask}\n${answer(a.id) || "(no answer yet)"}`).join("\n\n")
     try {
       await navigator.clipboard.writeText(text)
       said.textContent = "Copied. Paste them into the chat."
@@ -177,7 +184,10 @@ export function guide(host, { personas, version, start, close }) {
       el("h2", { textContent: "The seven stages" }),
       el("ol", { className: "stages" }, ...STAGES.map(stage)),
       el("h2", { textContent: "What we need from you" }),
-      el("p", { textContent: "Building goes on meanwhile. Your answers stay in this browser until you copy them." }),
+      el("p", {
+        id: "guide-keeps",
+        textContent: `Building goes on meanwhile. ${keeps ? "Your answers stay in this browser until you copy them." : "Copy your answers before you reload or start over."}`,
+      }),
       el("ol", { className: "asks" }, ...ASKS.map(ask)),
       copy,
       said,
@@ -190,10 +200,16 @@ export function guide(host, { personas, version, start, close }) {
       el("p", { className: "version", textContent: version }),
     ),
   )
+  showStored()
+  return {
+    /** Whether a reload would lose an answer */
+    wouldLose: () => !keeps && ASKS.some((a) => answer(a.id)),
+    toCopy: () => copy.focus(),
+  }
 }
 
 const NOT_YET = [
-  "The hidden tests still find mistakes. In the last run, with 40% of them, 73,153 steps went right and 455 wrong. Most causes are fixed here. One is not: after a change, an approval can be confirmed before anyone explains what the change means.",
+  "The hidden tests still find mistakes. In the last run, with 40% of them, 73,153 steps went right and 455 wrong. Most causes are fixed here.",
   "No real past project has been replayed, and no colleague has tried it.",
   "This is not in production. Nothing here is connected to your real Worklode.",
 ]
