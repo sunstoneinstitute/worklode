@@ -118,6 +118,29 @@ describe("submitting", () => {
     expect(onDone).not.toHaveBeenCalled()
   })
 
+  it("keeps what was typed while a create was sent as a draft, and makes no second record", async () => {
+    let answer = () => {}
+    const held = new Promise<void>((resolve) => (answer = resolve))
+    let posts = 0
+    server.use(
+      http.post("/api/v1/things", async () => {
+        posts++
+        await held
+        return HttpResponse.json({})
+      }),
+    )
+    const onDone = vi.fn()
+    await open(undefined, onDone)
+    await userEvent.type(screen.getByLabelText("Title"), "Ocean")
+    await userEvent.click(screen.getByRole("button", { name: "Create" }))
+    await waitFor(() => expect(posts).toBe(1))
+    await userEvent.type(screen.getByLabelText("Title"), " blue")
+    answer()
+    await waitFor(() => expect(onDone).toHaveBeenCalled())
+    expect(posts).toBe(1)
+    expect(JSON.stringify({ ...localStorage })).toContain("Ocean blue")
+  })
+
   it("sends one save for a repeated Ctrl+S", async () => {
     let saves = 0
     server.use(

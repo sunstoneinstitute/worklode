@@ -14,6 +14,7 @@ test.each<[string, EditorBlock[], EditorBlock[]]>([
   ["an address that is a link to itself", [p(t("see https://x.io/a"))], [p(t("see "), { type: "link", href: "https://x.io/a", content: [t("https://x.io/a")] })]],
   ["a callout's own line as its first paragraph", [block("callout", { kind: "note" }, [], [p(t("a")), p(t("b"))])], [block("callout", { kind: "note" }, [t("a")], [p(t("b"))])]],
   ["props that are not stored", [block("heading", { level: 2, isToggleable: false }, [t("a")])], [block("heading", { level: 2, anchor: "" }, [t("a")])]],
+  ["a source block and what its Markdown reads back as", [block("source", { markdown: "a\n\nb" }), p(t("c"))], [p(t("a")), p(t("b")), p(t("c"))]],
 ])("%s are the same", (_name, shown, stored) => {
   expect(firstDifference(shown, stored)).toBeNull()
 })
@@ -26,6 +27,7 @@ test.each<[string, EditorBlock[], EditorBlock[], string]>([
   ["an address", [p({ type: "link", href: "https://x.io/a", content: [t("a")] })], [p(t("a"))], "paragraph"],
   ["nesting", [block("bulletListItem", {}, [t("a")], [p(t("b"))])], [block("bulletListItem", {}, [t("a")]), p(t("b"))], "paragraph"],
   ["a heading's anchor", [block("heading", { level: 2, anchor: "a" }, [t("a")])], [block("heading", { level: 2, anchor: "" }, [t("a")])], "heading"],
+  ["what follows a source block", [block("source", { markdown: "a" }), p(t("c"))], [p(t("a")), p(t("d"))], "source"],
   ["a block that is gone", [p(t("a")), block("quote", {}, [t("b")])], [p(t("a"))], "quote"],
   ["a cell", [block("table", {}) , p(t("a"))].map((b, i) => (i ? b : ({ ...b, content: { rows: [{ cells: [[t("x")]] }] } } as never))), [block("table", {}), p(t("a"))].map((b, i) => (i ? b : ({ ...b, content: { rows: [{ cells: [{ content: [t("y")] }] }] } } as never))), "table"],
 ])("%s is a difference", (_name, shown, stored, type) => {
