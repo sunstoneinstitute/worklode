@@ -7880,7 +7880,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create a task; due, when set, is YYYY-MM-DD */
+        /** Create a task; due, when set, is YYYY-MM-DD. An agent of an unattended run files only drafts, as follow-ups of its own task */
         post: {
             parameters: {
                 query?: never;
@@ -7901,6 +7901,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Task"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -9440,7 +9449,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Move the caller's active lease to a new worktree */
+        /** Move the caller's active lease to a new worktree; a lease held by an unattended run is returned unchanged */
         post: {
             parameters: {
                 query?: never;
@@ -10479,6 +10488,12 @@ export interface components {
             agent_version?: string;
             session_id?: string;
             usage?: components["schemas"]["SessionUsageBucket"][];
+        };
+        AgentSpend: {
+            /** Format: int64 */
+            agent?: number;
+            /** Format: int64 */
+            confirmed_micros?: number;
         };
         ApplyApprovalFlowInput: {
             name?: string;
@@ -12191,6 +12206,7 @@ export interface components {
             outcome?: string;
             /** Format: int64 */
             spent_micros?: number;
+            spent_unknown?: boolean;
         };
         ReportDeliverableInput: {
             note?: string;
@@ -12499,6 +12515,7 @@ export interface components {
             /** Format: int64 */
             id?: number;
             limits?: components["schemas"]["RunLimits"];
+            open_attempts?: number;
             /** Format: int64 */
             overspent_micros?: number;
             policy_version?: string;
@@ -12510,10 +12527,14 @@ export interface components {
             /** Format: int64 */
             spent_micros?: number;
             state?: string;
+            /** Format: int64 */
+            unconfirmed_micros?: number;
         };
         RunAgent: {
             /** Format: int64 */
             attempt_id?: number;
+            /** Format: int64 */
+            confirmed_micros?: number;
             /** Format: date-time */
             ended_at?: null | string;
             /** Format: int64 */
@@ -12555,6 +12576,8 @@ export interface components {
             state?: string;
             task?: string;
             task_title?: string;
+            /** Format: int64 */
+            unconfirmed_micros?: number;
             /** Format: date-time */
             updated_at?: string;
             worktree?: string;
@@ -12604,8 +12627,11 @@ export interface components {
             state?: string;
             task?: string;
             title?: string;
+            /** Format: int64 */
+            unconfirmed_micros?: number;
         };
         RunnerInput: {
+            agents?: components["schemas"]["AgentSpend"][];
             /** Format: int64 */
             epoch?: number;
             runner?: string;

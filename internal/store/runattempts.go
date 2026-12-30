@@ -217,21 +217,27 @@ func (s *Store) startNext(ctx context.Context, runID int64, in model.NextAttempt
 		if err != nil {
 			return err
 		}
-		var task *model.Task
 		for _, c := range ranked {
 			// It may have changed since the ranking read it.
-			if task, err = lockForRun(ctx, tx, runID, run.Limits, c.ID); err != nil {
+			task, err := lockForRun(ctx, tx, runID, run.Limits, c.ID)
+			if err != nil {
 				return err
 			}
-			if task != nil {
-				break
+			if task == nil {
+				continue
 			}
+			err = inSavepoint(tx, "open_attempt", func() error {
+				l, err = s.openAttempt(ctx, tx, now, run, task, in.RequestID, min(left, run.Limits.TaskMicros), eventID)
+				return err
+			})
+			// One task that cannot be claimed must not stop the run.
+			if errors.Is(err, errNotClaimed) {
+				slog.Warn("an unattended run skips a task it cannot claim", "run", runID, "task", task.ID, "err", err)
+				continue
+			}
+			return err
 		}
-		if task == nil {
-			return &noAttempt{model.NoAttemptNoneReady}
-		}
-		l, err = s.openAttempt(ctx, tx, now, run, task, in.RequestID, min(left, run.Limits.TaskMicros), eventID)
-		return err
+		return &noAttempt{model.NoAttemptNoneReady}
 	})
 	if err != nil {
 		return nil, err
@@ -239,7 +245,28 @@ func (s *Store) startNext(ctx context.Context, runID int64, in model.NextAttempt
 	return l, nil
 }
 
+// errNotClaimed is a claim that was refused, whatever the reason.
+var errNotClaimed = errors.New("not claimed")
+
+// inSavepoint runs f, and undoes what it did in tx when it fails.
+func inSavepoint(tx *sql.Tx, name string, f func() error) error {
+	if _, err := tx.Exec(`SAVEPOINT ` + name); err != nil {
+		return fmt.Errorf("savepoint %s: %w", name, err)
+	}
+	if err := f(); err != nil {
+		if _, undo := tx.Exec(`ROLLBACK TO SAVEPOINT ` + name); undo != nil {
+			return errors.Join(err, fmt.Errorf("undo to %s: %w", name, undo))
+		}
+		return err
+	}
+	if _, err := tx.Exec(`RELEASE SAVEPOINT ` + name); err != nil {
+		return fmt.Errorf("release savepoint %s: %w", name, err)
+	}
+	return nil
+}
+
 // openAttempt claims the locked task for the run and pays for its first agent.
+// errNotClaimed means that the task cannot be claimed.
 func (s *Store) openAttempt(ctx context.Context, tx *sql.Tx, now time.Time, run *model.Run, task *model.Task,
 	requestID string, reserve, eventID int64) (*launch, error) {
 	if err := ensureActor(ctx, tx, SandboxActor, "agent", sandboxActorName); err != nil {
@@ -247,24 +274,28 @@ func (s *Store) openAttempt(ctx context.Context, tx *sql.Tx, now time.Time, run 
 	}
 	worktree := fmt.Sprintf("run-%d/%s", run.ID, task.ID)
 	lease, err := claimTx(tx, now, task.ID, SandboxActor, worktree, DefaultLeaseTTL, eventID)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrLeased), errors.Is(err, ErrBlocked), errors.Is(err, ErrBadTransition), errors.Is(err, ErrNotFound):
+		return nil, fmt.Errorf("%w: %w", errNotClaimed, err)
+	case err != nil:
 		return nil, err
 	}
 	var repo string
 	if err := tx.QueryRow(`SELECT repo FROM project_repos WHERE project_id = $1`, task.Project).Scan(&repo); err != nil {
 		return nil, fmt.Errorf("repository of task %s: %w", task.ID, err)
 	}
-	// Work an earlier run saved is on that run's branch. The title may have
-	// changed since, so the name is not worked out again.
+	// Work an earlier run saved is on that run's branch, also when a later run
+	// added nothing. The title may have changed since, so the name is not
+	// worked out again. Work before a merge is no longer waiting for anybody.
 	branch := BranchFor(task)
-	var saved string
-	err = tx.QueryRow(`SELECT CASE WHEN state = 'parked' AND (head_sha <> '' OR saved_at <> '') THEN branch ELSE '' END
-	                     FROM run_attempts WHERE task_id = $1 ORDER BY id DESC LIMIT 1`, task.ID).Scan(&saved)
+	err = tx.QueryRow(
+		`SELECT a.branch FROM run_attempts a
+		  WHERE a.task_id = $1 AND a.state = 'parked' AND (a.head_sha <> '' OR a.saved_at <> '')
+		    AND NOT EXISTS (SELECT 1 FROM run_attempts later
+		                     WHERE later.task_id = a.task_id AND later.id > a.id AND later.merge_sha <> '')
+		  ORDER BY a.id DESC LIMIT 1`, task.ID).Scan(&branch)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("earlier work on task %s: %w", task.ID, err)
-	}
-	if saved != "" {
-		branch = saved
 	}
 	var id int64
 	if err := tx.QueryRow(
@@ -364,10 +395,11 @@ func (s *Store) repeatLaunch(ctx context.Context, runID, epoch, attemptID int64,
 		if !l.attempt.leaseOpen {
 			return fmt.Errorf("somebody took task %s: %w", l.attempt.Task, ErrLeased)
 		}
-		if err := revokeToken(tx, now, l.agent.tokenHash); err != nil {
+		// The new token locks the task, so it comes first (see closeLease).
+		if l.token, err = mintRunToken(ctx, tx, now, l.attempt); err != nil {
 			return err
 		}
-		if l.token, err = mintRunToken(ctx, tx, now, l.attempt); err != nil {
+		if err := revokeToken(tx, now, l.agent.tokenHash); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE run_agents SET token_hash = $2 WHERE id = $1`, l.agent.ID, sha256Hex(l.token)); err != nil {
@@ -675,9 +707,10 @@ var (
 // UpdateAttempt records what the runner found or did. A write that changes
 // nothing is accepted, so a repeat after a lost reply is safe.
 //
-// Going to merging is the runner's leave to merge: it is refused once the run
-// has ended or its time is up, and always when the run may not merge. So after
-// a stop, no merge can start. Landed and parked end the attempt and close its
+// Asking for merging is the runner's leave to merge, and each time anew: it is
+// refused once the run has ended, its time is up or a person has ended the
+// lease, and always when the run may not merge. So after a stop, no merge can
+// start. Landed and parked end the attempt and close its
 // lease, and need its last agent to be settled. After that only Note and
 // SavedAt can still change.
 func (s *Store) UpdateAttempt(ctx context.Context, runID, attemptID int64, in model.UpdateAttemptInput) (out *model.RunAttempt, err error) {
@@ -720,10 +753,15 @@ func (s *Store) UpdateAttempt(ctx context.Context, runID, attemptID int64, in mo
 		apply(&a.MergeSHA, in.MergeSHA)
 		apply(&a.SavedAt, in.SavedAt)
 		apply(&a.Reruns, in.Reruns)
+		if in.State != nil && *in.State == model.AttemptMerging && !was.ended() {
+			if err := mayMerge(run, &was, s.nowFn()); err != nil {
+				return err
+			}
+		}
 		if attemptFacts(a) == attemptFacts(&was) {
 			return errRunUnchanged
 		}
-		if err := checkAttemptChange(tx, run, &was, a, s.nowFn()); err != nil {
+		if err := checkAttemptChange(tx, &was, a); err != nil {
 			return err
 		}
 		return s.saveAttempt(tx, s.nowFn(), &was, a, eventID)
@@ -755,8 +793,22 @@ func attemptFacts(a *runAttempt) facts {
 		saved: a.SavedAt, repo: a.Repo, pr: a.PRNumber, reruns: a.Reruns}
 }
 
-// checkAttemptChange refuses a change the attempt or its run does not allow.
-func checkAttemptChange(tx *sql.Tx, run *model.Run, was, a *runAttempt, now time.Time) error {
+// mayMerge refuses leave to merge the open attempt a.
+func mayMerge(run *model.Run, a *runAttempt, now time.Time) error {
+	if reason := runNoStart(run, now); reason != "" {
+		return fmt.Errorf("run %d may not merge any more (%s): %w", run.ID, reason, ErrRunConflict)
+	}
+	if !run.Limits.MayMerge {
+		return fmt.Errorf("run %d may not merge: %w", run.ID, ErrRunConflict)
+	}
+	if !a.leaseOpen {
+		return fmt.Errorf("somebody took task %s: %w", a.Task, ErrLeased)
+	}
+	return nil
+}
+
+// checkAttemptChange refuses a change the attempt does not allow.
+func checkAttemptChange(tx *sql.Tx, was, a *runAttempt) error {
 	if was.ended() {
 		late := attemptFacts(was)
 		late.note, late.saved = a.Note, a.SavedAt
@@ -770,14 +822,6 @@ func checkAttemptChange(tx *sql.Tx, run *model.Run, was, a *runAttempt, now time
 	}
 	if was.State == model.AttemptMerged && a.State != model.AttemptLanded && a.State != model.AttemptParked {
 		return fmt.Errorf("task %s has merged and cannot go back to %s: %w", a.Task, a.State, ErrRunConflict)
-	}
-	if a.State == model.AttemptMerging {
-		if reason := runNoStart(run, now); reason != "" {
-			return fmt.Errorf("run %d may not merge any more (%s): %w", run.ID, reason, ErrRunConflict)
-		}
-		if !run.Limits.MayMerge {
-			return fmt.Errorf("run %d may not merge: %w", run.ID, ErrRunConflict)
-		}
 	}
 	if a.State == model.AttemptLanded || a.State == model.AttemptParked {
 		if g, err := openAgent(tx, a.ID); err != nil {
@@ -837,16 +881,9 @@ func (s *Store) saveAttempt(tx *sql.Tx, now time.Time, was, a *runAttempt, event
 // Once somebody has ended the lease, the task is theirs, and stays as they
 // left it.
 func followAttempt(tx *sql.Tx, now time.Time, a *runAttempt, eventID int64) error {
-	var state string
-	if err := tx.QueryRow(`SELECT state FROM tasks WHERE id = $1 FOR UPDATE`, a.Task).Scan(&state); err != nil {
-		return fmt.Errorf("lock task %s: %w", a.Task, err)
-	}
-	var held bool
-	if err := tx.QueryRow(`SELECT released_at IS NULL FROM leases WHERE id = $1 FOR UPDATE`, a.leaseID).Scan(&held); err != nil {
-		return fmt.Errorf("lock lease %d: %w", a.leaseID, err)
-	}
-	if !held {
-		return nil
+	state, held, err := lockHeld(tx, a)
+	if err != nil || !held {
+		return err
 	}
 	container, err := hasChildren(tx, a.Task)
 	if err != nil {
@@ -864,4 +901,16 @@ func followAttempt(tx *sql.Tx, now time.Time, a *runAttempt, eventID int64) erro
 		return err
 	}
 	return closeLease(tx, now, a.leaseID, a.Task, eventID)
+}
+
+// lockHeld locks the attempt's task and then its lease (see closeLease), and
+// returns the task's state and whether the lease is still open.
+func lockHeld(tx *sql.Tx, a *runAttempt) (state string, held bool, err error) {
+	if err := tx.QueryRow(`SELECT state FROM tasks WHERE id = $1 FOR UPDATE`, a.Task).Scan(&state); err != nil {
+		return "", false, fmt.Errorf("lock task %s: %w", a.Task, err)
+	}
+	if err := tx.QueryRow(`SELECT released_at IS NULL FROM leases WHERE id = $1 FOR UPDATE`, a.leaseID).Scan(&held); err != nil {
+		return "", false, fmt.Errorf("lock lease %d: %w", a.leaseID, err)
+	}
+	return state, held, nil
 }

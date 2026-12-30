@@ -207,7 +207,7 @@ func TestAgentWritesInARunAreAnExplicitList(t *testing.T) {
 		"PATCH /api/v1/tasks/{id}", // title and body only, see textOnly
 		"POST /api/v1/blobs",
 		"POST /api/v1/skills/recommend", // a read with a body
-		"POST /api/v1/tasks",            // without a parent
+		"POST /api/v1/tasks",            // draft follow-ups only, see mayFile
 		"POST /api/v1/tasks/{id}/agent-session",
 		"POST /api/v1/tasks/{id}/agent-session/end",
 		"POST /api/v1/tasks/{id}/blobs",
