@@ -82,9 +82,16 @@ func (l *reviewGateLoop) land(ctx context.Context, d store.GateLanding) {
 		l.s.kickReviewGate()
 		return
 	}
-	if d.Op == "auto_merge" && pr.AutoMergeArmed() {
-		settle(d.Op, "ok", "") // asked for before, and the answer was lost
-		return
+	if d.Unsure {
+		// Until GitHub says that it did not do it, the row stays one to take back.
+		switch did, err := l.took(ctx, d, pr); {
+		case err != nil:
+			settle(d.Op, "error", githubMessage(err))
+			return
+		case did:
+			settle(d.Op, "ok", "")
+			return
+		}
 	}
 	op, method, wait, err := l.landingWay(ctx, d, pr)
 	if err != nil {
@@ -130,12 +137,36 @@ func (l *reviewGateLoop) land(ctx context.Context, d store.GateLanding) {
 		}
 		l.s.log.Warn("review gate: not landed", "repo", d.Repo, "number", d.Number, "op", op, "err", err)
 	}
+	if outcome == "refused" && op != "merge" {
+		// GraphQL has one kind of error for "already queued", for a failure half way
+		// and for a real refusal.
+		l.s.observeGitHubCall("review_pull")
+		did := false
+		if pr, err = rc.PR(ctx, d.Number); err == nil {
+			did, err = l.took(ctx, d, pr)
+		}
+		if err != nil {
+			outcome = "error"
+		} else if did {
+			outcome, message = "ok", ""
+		}
+	}
 	settle(op, outcome, message)
 	result := payload()
 	result["outcome"], result["message"] = outcome, message
 	if err := l.s.recordGateEvent(context.WithoutCancel(ctx), "pr.merge_result", d.Task, result, nil); err != nil {
 		l.logErr("record landing result", err, "repo", d.Repo, "number", d.Number)
 	}
+}
+
+// took asks GitHub whether pull request pr is armed, or in the merge queue at the head
+// d is for, whoever did it. A push leaves the queue, and auto-merge stays on.
+func (l *reviewGateLoop) took(ctx context.Context, d store.GateLanding, pr *githubauth.PRFacts) (bool, error) {
+	if armed := pr.State == "open" && pr.AutoMergeArmed(); armed || pr.State != "open" || pr.HeadSHA() != d.HeadSHA {
+		return armed, nil
+	}
+	l.s.observeGitHubCall("review_queue_entry")
+	return l.s.appAuth.InMergeQueue(ctx, d.Repo, pr.NodeID)
 }
 
 // landingWay decides how pr lands: into the merge queue where its branch has one,

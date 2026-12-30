@@ -175,6 +175,8 @@ func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
 		e.prs[1].armed = strings.Contains(string(body), e.prs[1].sha)
 	case what == "disablePullRequestAutoMerge":
 		e.prs[1].armed = false
+	case what == "enqueuePullRequest" && e.prs[1].queued:
+		reply = map[string]any{"errors": []any{map[string]any{"message": "Pull request is already queued"}}}
 	case what == "enqueuePullRequest":
 		e.prs[1].queued = strings.Contains(string(body), e.prs[1].sha)
 	case what == "dequeuePullRequest":
@@ -651,4 +653,70 @@ func TestReviewLandingStopped(t *testing.T) {
 	}
 	sync("its checks run", nothing, 0, "It is in the merge queue")
 	sync("dropped then", func(pr *gatePR) { pr.queued = false }, 1, "It left the merge queue without merging")
+}
+
+// TestReviewLandingUnsure: an enqueue whose answer was lost stays one to take back,
+// whatever the tries after it say, until GitHub says that it did not happen.
+func TestReviewLandingUnsure(t *testing.T) {
+	e := newGateLoopEnv(t)
+	e.queue = true
+	lost := func(sha string) {
+		t.Helper()
+		e.open(1, sha)
+		e.pass("before a verdict", sha[:1]+" pending")
+		e.decide(1, "approved")
+		e.fail["enqueuePullRequest"] = http.StatusOK
+		e.pass("queued without an answer", sha[:1]+" success", "enqueuePullRequest")
+		clear(e.fail)
+	}
+	takenBack := func(sha string) {
+		t.Helper()
+		e.decide(1, "changes_requested")
+		e.pass("rejected", sha[:1]+" failure", "dequeuePullRequest")
+		if e.prs[1].queued {
+			t.Errorf("%.1s is still in the queue", sha)
+		}
+	}
+
+	lost(gateSHA("a"))
+	e.now = e.now.Add(reviewLandingMaxDelay)
+	e.pass("asked whether it is queued")
+	if got := e.review(1).Pulls[0].Landing; got != "Worklode put it in the merge queue" {
+		t.Errorf("landing = %q", got)
+	}
+	takenBack(gateSHA("a"))
+
+	// GitHub does not say, and by then it could not be queued at all.
+	lost(gateSHA("b"))
+	e.prs[1].mergeable = "dirty"
+	e.fail["node"] = http.StatusUnprocessableEntity
+	e.now = e.now.Add(reviewLandingMaxDelay)
+	e.pass("GitHub does not say")
+	clear(e.fail)
+	takenBack(gateSHA("b"))
+
+	// It never happened, so it is asked for again.
+	lost(gateSHA("c"))
+	e.prs[1].queued = false
+	e.now = e.now.Add(reviewLandingMaxDelay)
+	e.pass("asked for again", "enqueuePullRequest")
+	takenBack(gateSHA("c"))
+
+	// Somebody else was first, so GitHub refuses, and it is queued all the same.
+	e.open(1, gateSHA("d"))
+	e.pass("before a verdict", "d pending")
+	e.decide(1, "approved")
+	e.prs[1].queued = true
+	e.pass("already queued", "d success", "enqueuePullRequest")
+	takenBack(gateSHA("d"))
+
+	// A real refusal leaves nothing to take back.
+	e.open(1, gateSHA("e"))
+	e.pass("before a verdict", "e pending")
+	e.decide(1, "approved")
+	e.fail["enqueuePullRequest"] = http.StatusUnprocessableEntity
+	e.pass("refused", "e success", "enqueuePullRequest")
+	clear(e.fail)
+	e.decide(1, "changes_requested")
+	e.pass("nothing to take back", "e failure")
 }

@@ -372,6 +372,8 @@ type GateLanding struct {
 	// did not work.
 	Op       string
 	Failures int
+	// Unsure is that GitHub may have done Op although Worklode never heard so.
+	Unsure bool
 }
 
 func (l GateLanding) key() prKey { return prKey{l.Repo, l.Number} }
@@ -393,7 +395,8 @@ func (s *Store) DueGateLandings(ctx context.Context) (land, undo []GateLanding, 
 		approved := func(l GateLanding) bool { return facts.approved(l.key(), l.HeadSHA, l.BaseRef) }
 		rows, err := db.QueryContext(ctx,
 			`SELECT pr.repo, pr.head_sha, coalesce(pr.base_ref, ''), pr.number, coalesce(pr.task_id, ''), coalesce(l.op, 'merge'),
-			        CASE WHEN l.outcome = 'cancelled' OR l.base_ref <> pr.base_ref THEN 0 ELSE coalesce(l.attempts, 0) END
+			        CASE WHEN l.outcome = 'cancelled' OR l.base_ref <> pr.base_ref THEN 0 ELSE coalesce(l.attempts, 0) END,
+			        coalesce(l.op <> 'merge' AND l.outcome IN ('requested', 'error'), false)
 			   FROM github_pull_requests pr
 			   JOIN review_statuses rs ON rs.repo = pr.repo AND rs.sha = pr.head_sha AND rs.state = 'success'
 			   JOIN merge_statuses ms ON ms.repo = pr.repo AND ms.sha = pr.head_sha AND ms.waits_for = ''
@@ -410,7 +413,7 @@ func (s *Store) DueGateLandings(ctx context.Context) (land, undo []GateLanding, 
 		}
 		land = slices.DeleteFunc(land, func(l GateLanding) bool { return !approved(l) })
 		rows, err = db.QueryContext(ctx,
-			`SELECT l.repo, l.head_sha, l.base_ref, l.pr_number, coalesce(pr.task_id, ''), l.op, l.attempts
+			`SELECT l.repo, l.head_sha, l.base_ref, l.pr_number, coalesce(pr.task_id, ''), l.op, l.attempts, l.outcome <> 'ok'
 			   FROM review_landings l JOIN github_pull_requests pr ON pr.repo = l.repo AND pr.number = l.pr_number
 			  WHERE pr.state = 'open' AND l.op <> 'merge' AND l.outcome IN ('requested', 'ok', 'error')
 			  ORDER BY l.repo, l.pr_number, l.requested_at`)
@@ -426,7 +429,7 @@ func (s *Store) DueGateLandings(ctx context.Context) (land, undo []GateLanding, 
 
 func scanGateLanding(r rowScanner) (GateLanding, error) {
 	var l GateLanding
-	return l, r.Scan(&l.Repo, &l.HeadSHA, &l.BaseRef, &l.Number, &l.Task, &l.Op, &l.Failures)
+	return l, r.Scan(&l.Repo, &l.HeadSHA, &l.BaseRef, &l.Number, &l.Task, &l.Op, &l.Failures, &l.Unsure)
 }
 
 // ErrNotApproved is returned when a landing's approval is gone.
