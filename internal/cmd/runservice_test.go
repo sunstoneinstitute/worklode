@@ -186,7 +186,7 @@ func (s *serving) drove() (ids []string) {
 	return ids
 }
 
-func serviceBed(t *testing.T) (n *serveRuns, creds string, start func(model string) *serving) {
+func serviceBed(t *testing.T) (n *serveRuns, creds, state string, start func(model string) *serving) {
 	clearCredentials(t)
 	t.Setenv("HOME", t.TempDir())
 	n = &serveRuns{t: t, clock: runnertest.NewClock(), runs: map[int64]*runnertest.Server{}, token: "wl_runner"}
@@ -199,8 +199,8 @@ func serviceBed(t *testing.T) (n *serveRuns, creds string, start func(model stri
 	creds = t.TempDir()
 	put(t, filepath.Join(creds, "lode-token"), "wl_runner")
 	put(t, filepath.Join(creds, "provider-key"), "provider-secret")
-	state := t.TempDir()
-	return n, creds, func(model string) *serving {
+	state = t.TempDir()
+	return n, creds, state, func(model string) *serving {
 		// One credential comes from the environment, which is empty after that.
 		t.Setenv(credGitHubToken, "ghs_secret")
 		s := &serving{t: t, sigs: make(chan os.Signal, 4), done: make(chan error, 1)}
@@ -217,7 +217,7 @@ func serviceBed(t *testing.T) (n *serveRuns, creds string, start func(model stri
 // TestRunServeWithoutARun drives what is meant for its repository, one after
 // another, and names once what it must refuse.
 func TestRunServeWithoutARun(t *testing.T) {
-	n, creds, start := serviceBed(t)
+	n, creds, _, start := serviceBed(t)
 	now := time.Now()
 	n.add(2, func(r *model.Run) { r.PolicyVersion = "0" })
 	n.add(3, func(r *model.Run) { r.Limits.Projects = []string{"there"} })
@@ -267,7 +267,7 @@ func TestRunServeWithoutARun(t *testing.T) {
 // TestRunServeAfterARestart goes on with its own run first, and not with an
 // older one.
 func TestRunServeAfterARestart(t *testing.T) {
-	n, _, start := serviceBed(t)
+	n, _, _, start := serviceBed(t)
 	n.set(func() { n.busy = true })
 	n.add(9, nil)
 	s := start("m")
@@ -286,9 +286,46 @@ func TestRunServeAfterARestart(t *testing.T) {
 	s.leave(os.Interrupt)
 }
 
+// TestRunServeAfterARestartWithoutTheServer takes up what the last runner left
+// open here before the server can say anything: its agents wait for a runner.
+func TestRunServeAfterARestartWithoutTheServer(t *testing.T) {
+	n, _, state, start := serviceBed(t)
+	n.set(func() { n.busy = true })
+	n.add(9, nil)
+	s := start("m")
+	s.until("run 9", func() bool { return len(s.drove()) == 1 })
+	s.leave(os.Interrupt)
+
+	file := filepath.Join(state, "runs", "9", "state.json")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept map[string]any
+	if err := json.Unmarshal(raw, &kept); err != nil {
+		t.Fatal(err)
+	}
+	kept["next"] = "a-request-without-an-answer"
+	if raw, err = json.Marshal(kept); err != nil {
+		t.Fatal(err)
+	}
+	put(t, file, string(raw))
+
+	n.add(1, nil)
+	n.set(func() { n.down, n.busy = true, false })
+	s = start("m")
+	s.until("runner", func() bool { return strings.Contains(s.story(), "Using the last ones") })
+	n.set(func() { n.down = false })
+	s.until("wait", func() bool { return strings.Contains(s.story(), "Waiting") })
+	if got := s.drove(); !slices.Equal(got, []string{"9", "1"}) || strings.Contains(s.story(), "skipped") {
+		t.Errorf("it drove %v\n%s", got, s.story())
+	}
+	s.leave(os.Interrupt)
+}
+
 // TestRunServeWithoutAPrice names each run once that it cannot drive, and stays.
 func TestRunServeWithoutAPrice(t *testing.T) {
-	n, _, start := serviceBed(t)
+	n, _, _, start := serviceBed(t)
 	n.add(1, nil)
 	n.add(2, nil)
 	s := start("other")
@@ -306,7 +343,7 @@ func TestRunServeWithoutAPrice(t *testing.T) {
 
 // TestRunServeWithoutARunRefuses says at once what no waiting will change.
 func TestRunServeWithoutARunRefuses(t *testing.T) {
-	_, creds, start := serviceBed(t)
+	_, creds, _, start := serviceBed(t)
 	if err := os.Remove(filepath.Join(creds, "provider-key")); err != nil {
 		t.Fatal(err)
 	}
