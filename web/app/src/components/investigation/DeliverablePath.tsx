@@ -11,6 +11,7 @@ import { list, oneOfRole, roleLabel, sentence, stageLabel } from "@/lib/investig
 import {
   type DeliverableVersion,
   type ImpactQuestion as Question,
+  type Live,
   type PublishGate,
   type UpstreamChange,
   approversOf,
@@ -18,6 +19,7 @@ import {
   mayDecide,
   openedAgain,
   otherReasons,
+  standing,
   upstreamOf,
   versionBlock,
   versionLabel,
@@ -31,23 +33,6 @@ import { SubmitVersion } from "./SubmitVersion"
 import { WebLink } from "./WebLink"
 import { ActForm, TextArea } from "./fields"
 import { useNames, useWho } from "./people"
-
-/** What was reported about the deliverable: which version is live, since when */
-export interface Live {
-  version: string
-  at: string
-}
-
-/** How far the current version is, in one word or three */
-function standing(gate: PublishGate, live: Live | undefined, opens: string): { tone: Tone; label: string } {
-  if (gate.published) return { tone: "good", label: "Published" }
-  if (live && gate.version && live.version === gate.version) return { tone: "bad", label: "Live without its sign-offs" }
-  if (!gate.version) return { tone: "neutral", label: opens ? `Opens in ${stageLabel(opens)}` : "No version yet" }
-  if (gate.impact?.length) return { tone: "bad", label: "Approval in doubt" }
-  if (gate.allowed) return { tone: "info", label: "Ready to publish" }
-  if (gate.sign_offs?.some((a) => a.state === "changes_requested" || a.state === "rejected")) return { tone: "bad", label: "Changes asked for" }
-  return { tone: "warn", label: "Waiting for sign-off" }
-}
 
 /**
  * One deliverable on the project's path: its current version, who signed it

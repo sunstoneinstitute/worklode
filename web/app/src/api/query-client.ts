@@ -17,7 +17,9 @@ export function createQueryClient({ test = false }: { test?: boolean } = {}) {
   return new QueryClient({
     defaultOptions: {
       queries: { retry: test ? false : retryRead, staleTime: 30_000 },
-      mutations: { retry: false },
+      // Sent even when the browser thinks it is offline: it then fails at once
+      // and says so, where a paused act would go out later, unannounced
+      mutations: { retry: false, networkMode: "always" },
     },
   })
 }

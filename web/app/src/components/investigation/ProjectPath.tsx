@@ -8,9 +8,10 @@ import { problemOf } from "@/components/view/act-problem"
 import { RefLink, linkClass } from "@/components/view/app-link"
 import { Disclosure, Empty, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { useHashTarget } from "@/hooks/use-hash-target"
 import { type WayStage, stageLabel } from "@/lib/investigation"
-import { PROJECT_STAGES, type ProjectStage, opensIn, waitsForMe } from "@/lib/signoffs"
-import { DeliverablePath, type Live } from "./DeliverablePath"
+import { PROJECT_STAGES, type ProjectStage, liveOf, opensIn, waitsForMe } from "@/lib/signoffs"
+import { DeliverablePath } from "./DeliverablePath"
 import { Quote } from "./DossierSignOffs"
 import { Moment } from "./Moment"
 import { More } from "./More"
@@ -48,10 +49,8 @@ function Standing({ projectId, stage }: { projectId: string; stage: ProjectStage
   const gates = stage.deliverables ?? []
   const closed = !!stage.closed_at
   const onCrew = !!crew.data?.some((m) => m.actor === me)
-  const live = (id: string | undefined): Live | undefined => {
-    const d = reported.data?.deliverables.find((x) => x.id === id)
-    return d && ["published", "updated"].includes(d.reported_state ?? "") ? { version: d.reported_version ?? "", at: d.reported_at ?? "" } : undefined
-  }
+  // The Deliverables page links to a card by its id
+  useHashTarget(reported.isFetched)
   return (
     <div className="flex min-w-0 flex-col gap-6 text-sm text-text-primary">
       <StageNext ref={next} projectId={projectId} stage={stage} onDone={() => next.current?.focus()} />
@@ -72,7 +71,7 @@ function Standing({ projectId, stage }: { projectId: string; stage: ProjectStage
                 key={gate.deliverable}
                 gate={gate}
                 gates={gates}
-                live={live(gate.deliverable)}
+                live={liveOf(reported.data?.deliverables.find((d) => d.id === gate.deliverable))}
                 opens={opensIn(gate, stage)}
                 onCrew={onCrew}
                 closed={closed}

@@ -17,6 +17,7 @@ import {
   submitVersion,
 } from "../investigation"
 import type { Ok } from "../typed"
+import { REPORT_STATES } from "./planning"
 
 // An investigation's stages, versions, sign-offs and publish state
 // (WL-REQ-1602, WL-REQ-1608). Every handler answers only for the example
@@ -79,7 +80,10 @@ export const handlers = [
     const inv = investigation(params.id)
     if (!inv) return
     await delay(LATENCY_MS)
-    const body: Ok<"/api/v1/projects/{id}/deliverables", "get"> = { deliverables: inv.deliverables.map((d) => listedDeliverable(inv, d)) }
+    const body: Ok<"/api/v1/projects/{id}/deliverables", "get"> = {
+      deliverables: inv.deliverables.map((d) => listedDeliverable(inv, d)),
+      report_states: REPORT_STATES,
+    }
     return HttpResponse.json(body)
   }),
 

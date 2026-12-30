@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import { toast } from "sonner"
 import { type Deliverable, useReportDeliverable } from "@/api/planning"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -18,7 +18,18 @@ export function DeliverableState({ state }: { state?: string }) {
  * reported about it. A person's report is marked, so that a claim never reads
  * as a checked fact (WL-RULE-121).
  */
-export function DeliverableRow({ deliverable: d, states, marked }: { deliverable: Deliverable; states: string[]; marked?: boolean }) {
+export function DeliverableRow({
+  deliverable: d,
+  states,
+  marked,
+  children,
+}: {
+  deliverable: Deliverable
+  states: string[]
+  marked?: boolean
+  /** What the project's review flow says about it, under its name */
+  children?: ReactNode
+}) {
   return (
     <Row
       id={d.id}
@@ -41,6 +52,7 @@ export function DeliverableRow({ deliverable: d, states, marked }: { deliverable
       }
     >
       <p className="font-medium wrap-anywhere">{d.name}</p>
+      {children}
       <p className="flex flex-wrap gap-x-3 gap-y-1 text-text-primary/75">
         <span className="font-mono text-xs leading-5">{d.id}</span>
       </p>

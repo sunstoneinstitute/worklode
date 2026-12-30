@@ -1,7 +1,8 @@
 import type { components } from "@/api/schema"
 import type { Project, WhoAmI } from "@/api/types"
+import type { Tone } from "@/components/view/chip"
 import type { Approval } from "./intake"
-import { oneOfRole, sentence } from "./investigation"
+import { oneOfRole, sentence, stageLabel } from "./investigation"
 
 export type PublishGate = components["schemas"]["PublishGate"]
 export type DeliverableVersion = components["schemas"]["DeliverableVersion"]
@@ -31,6 +32,27 @@ export function isOpen(a: Approval) {
 /** The stage that has to start before a deliverable takes versions; "" when it takes them now */
 export function opensIn(gate: PublishGate, stage: ProjectStage) {
   return PROJECT_STAGES.indexOf(gate.stage ?? "") > PROJECT_STAGES.indexOf(stage.stage ?? "") ? (gate.stage ?? "") : ""
+}
+
+/** What was reported about a deliverable that is live: which version, since when */
+export interface Live {
+  version: string
+  at: string
+}
+
+export function liveOf(d: components["schemas"]["Deliverable"] | undefined): Live | undefined {
+  return d && ["published", "updated"].includes(d.reported_state ?? "") ? { version: d.reported_version ?? "", at: d.reported_at ?? "" } : undefined
+}
+
+/** How far the current version is, in one word or three */
+export function standing(gate: PublishGate, live: Live | undefined, opens: string): { tone: Tone; label: string } {
+  if (gate.published) return { tone: "good", label: "Published" }
+  if (live && gate.version && live.version === gate.version) return { tone: "bad", label: "Live without its sign-offs" }
+  if (!gate.version) return { tone: "neutral", label: opens ? `Opens in ${stageLabel(opens)}` : "No version yet" }
+  if (gate.impact?.length) return { tone: "bad", label: "Approval in doubt" }
+  if (gate.allowed) return { tone: "info", label: "Ready to publish" }
+  if (gate.sign_offs?.some((a) => a.state === "changes_requested" || a.state === "rejected")) return { tone: "bad", label: "Changes asked for" }
+  return { tone: "warn", label: "Waiting for sign-off" }
 }
 
 /** What opened this sign-off again after it had been given, and who had given it */
@@ -88,7 +110,12 @@ export function otherReasons(gate: PublishGate) {
       if (gate.impact?.length && r.startsWith("It is built on ")) return false
       return !r.startsWith("No version has been submitted yet.") && r !== "This project is closed."
     })
-    .map((r) => sentence(r.replaceAll(/ \([a-z-]+\/[a-z-]+\)/g, "").replaceAll(/\bv(\d+)\b/g, "version $1")))
+    .map(plainReason)
+}
+
+/** A publish gate's reason without the names only the server uses: "Waiting for the editor to sign off." */
+export function plainReason(reason: string) {
+  return sentence(reason.replaceAll(/ \([a-z-]+\/[a-z-]+\)/g, "").replaceAll(/\bv(\d+)\b/g, "version $1"))
 }
 
 const FULL_HASH = /(?:^|[^0-9a-f])([0-9a-f]{40})(?:[^0-9a-f]|$)/i

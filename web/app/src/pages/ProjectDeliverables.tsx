@@ -1,11 +1,14 @@
 import { Link, useParams } from "@tanstack/react-router"
 import { type Deliverable, type Milestone, useDeliverables, useMilestones } from "@/api/planning"
 import { useProject } from "@/api/queries"
+import { useProjectStage } from "@/api/stage"
 import { DeliverableRow } from "@/components/DeliverableRow"
+import { DeliverableStanding } from "@/components/investigation/DeliverableStanding"
 import { Button } from "@/components/ui/button"
 import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 import { useHashTarget } from "@/hooks/use-hash-target"
+import { isInvestigation } from "@/lib/signoffs"
 
 const UNATTACHED = "No milestone"
 
@@ -24,6 +27,8 @@ export function ProjectDeliverables() {
   const project = useProject(projectId)
   const deliverables = useDeliverables(projectId)
   const milestones = useMilestones(projectId)
+  const investigation = isInvestigation(project.data)
+  const stage = useProjectStage(projectId, investigation)
   const target = useHashTarget(deliverables.isSuccess && milestones.isSuccess)
 
   return (
@@ -38,6 +43,7 @@ export function ProjectDeliverables() {
         </Button>
       }
     >
+      {investigation && stage.isError && !stage.data ? <p>The versions and sign-offs could not be read. Reload the page to see them.</p> : null}
       <QueryPart query={deliverables} noun="the deliverables">
         {({ deliverables: rows, reportStates }) =>
           rows.length === 0 ? (
@@ -53,7 +59,9 @@ export function ProjectDeliverables() {
                   const items = (
                     <RowList label={group.id ? `Deliverables of ${group.title}` : list.length > 1 ? `Deliverables with no milestone` : "Deliverables"}>
                       {group.rows.map((d) => (
-                        <DeliverableRow key={d.id} deliverable={d} states={reportStates} marked={d.id === target} />
+                        <DeliverableRow key={d.id} deliverable={d} states={reportStates} marked={d.id === target}>
+                          {stage.data ? <DeliverableStanding projectId={projectId} deliverable={d} stage={stage.data} /> : null}
+                        </DeliverableRow>
                       ))}
                     </RowList>
                   )

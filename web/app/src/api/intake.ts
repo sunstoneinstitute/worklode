@@ -44,13 +44,17 @@ export function useCandidate(task: string) {
 
 /**
  * A write that resolves, or fails, only after the pages it changes have been
- * read again: a refusal then shows beside what the server now says.
+ * read again: a refusal then shows beside what the server now says. Without an
+ * answer it shows at once, because reading again may take long to fail too.
  */
 export function useAct<V, R>(write: (vars: V) => Promise<R>, refresh: readonly (readonly unknown[])[]) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: write,
-    onSettled: () => Promise.all(refresh.map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+    onSettled: (_data, error) => {
+      const read = Promise.all(refresh.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+      if (!error || error instanceof HttpError) return read
+    },
   })
 }
 
