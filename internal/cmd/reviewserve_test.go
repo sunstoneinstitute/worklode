@@ -95,7 +95,7 @@ func (h hub) pull(repo string, number int64, text string) model.ReviewPull {
 func newTestServer(t *testing.T, api reviewAPI, h hub, review func(context.Context, reviewer.Change) (*reviewer.Report, error)) (*reviewServer, *strings.Builder) {
 	var log strings.Builder
 	return &reviewServer{api: api, out: &log, cache: t.TempDir(), cloneURL: h.dir + "/{repo}.git", jobs: 1, review: review,
-		afford: func() error { return nil }, failed: map[int64]retry{}, now: time.Now}, &log
+		afford: func() error { return nil }, failed: map[int64]retry{}, unsent: map[int64]model.ReviewRoundInput{}, now: time.Now}, &log
 }
 
 func blocker(line int, deleted bool) reviewer.Finding {
@@ -108,7 +108,7 @@ func blocker(line int, deleted bool) reviewer.Finding {
 func TestReviewServeTwoRepositories(t *testing.T) {
 	t.Parallel()
 	h := hub{t, t.TempDir()}
-	one, two := h.pull("acme/one", 1, "first\nadded\n"), h.pull("acme/two", 2, "first\n")
+	one, two := h.pull("acme/one", 1, "first\nadded\n"), h.pull("acme/two", 2, "first\n\nlast\n")
 	f := &fakeReviews{review: model.Review{ID: 5, Subject: "change", Pulls: []model.ReviewPull{one, two},
 		Rounds: []model.ReviewRound{{Actor: "reviewer", Client: "agent"}},
 		Threads: []model.ReviewThread{
@@ -124,7 +124,7 @@ func TestReviewServeTwoRepositories(t *testing.T) {
 				t.Errorf("acme/two got acme/one's findings: %v", c.Earlier)
 			}
 			return &reviewer.Report{Verdict: "changes_requested", Summary: "Two is broken.", NeedsPerson: []string{"removes a route"},
-				Findings: []reviewer.Finding{blocker(2, true), {File: "b.go", Line: 1, Title: "Missing"}}}, nil
+				Findings: []reviewer.Finding{blocker(2, true), {File: "b.go", Line: 1, Title: "Missing"}, {File: "a.go", Line: 2, Title: "Blank"}}}, nil
 		}
 		if len(c.Earlier) != 1 || c.Earlier[0].ID != 11 {
 			t.Errorf("earlier findings = %v, want only the reviewer's own", c.Earlier)
@@ -151,8 +151,8 @@ func TestReviewServeTwoRepositories(t *testing.T) {
 	if a.Side != "deletions" || a.AnchorText != "gone" || a.Repo != "acme/two" || len(a.BlobSHA) != 40 || in.Threads[0].Intent != "change_request" {
 		t.Errorf("anchor = %+v", a)
 	}
-	if !strings.Contains(in.OverallNote, "One is fine.") || !strings.Contains(in.OverallNote, "b.go:1") {
-		t.Errorf("a finding with no line should be in the note: %q", in.OverallNote)
+	if !strings.Contains(in.OverallNote, "One is fine.") || !strings.Contains(in.OverallNote, "b.go:1") || !strings.Contains(in.OverallNote, "a.go:2") {
+		t.Errorf("a finding with no line, or on a blank one, should be in the note: %q", in.OverallNote)
 	}
 }
 
@@ -252,6 +252,43 @@ func TestReviewServeStopsAtTheLimit(t *testing.T) {
 	}
 	if b.check() == nil {
 		t.Error("an unreadable sum should stop the reviews")
+	}
+}
+
+// TestReviewServeSendsAPaidVerdictAgain: when the server refuses a verdict, the
+// same one is sent again without a new review, less what was settled meanwhile,
+// until the change has other commits.
+func TestReviewServeSendsAPaidVerdictAgain(t *testing.T) {
+	t.Parallel()
+	h := hub{t, t.TempDir()}
+	f := &fakeReviews{errs: []error{&cli.ClientError{Status: 422}, &cli.ClientError{Status: 503}, &cli.ClientError{Status: 422}},
+		review: model.Review{ID: 5, Pulls: []model.ReviewPull{h.pull("acme/one", 1, "v1\n")}, Threads: []model.ReviewThread{{ID: 11, Status: "open"}, {ID: 12, Status: "open"}}}}
+	calls := 0
+	s, _ := newTestServer(t, f, h, func(context.Context, reviewer.Change) (*reviewer.Report, error) {
+		calls++
+		return &reviewer.Report{Verdict: "approved", Resolved: []int64{11, 12}}, nil
+	})
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	for i, want := range []struct{ calls, resolve int }{{1, 2}, {1, 1}, {1, 1}, {2, 1}} {
+		switch i {
+		case 1:
+			f.review.Threads[0].Status = "resolved"
+			s.afford = func() error { return errors.New("no money") } // sending costs nothing
+		case 3:
+			s.afford = func() error { return nil }
+			f.review.Pulls = []model.ReviewPull{h.pull("acme/one", 1, "v2\n")}
+		}
+		if err := s.pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.rounds) != i+1 || calls != want.calls || len(f.rounds[i].Resolve) != want.resolve || f.rounds[i].Heads[0] != f.review.Pulls[0].ReviewHead {
+			t.Fatalf("pass %d: %d reviews, rounds %+v; want %+v", i, calls, f.rounds, want)
+		}
+		now = now.Add(reviewResend)
+	}
+	if len(s.unsent) != 0 {
+		t.Error("a verdict the server took should be forgotten")
 	}
 }
 

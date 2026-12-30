@@ -26,6 +26,11 @@ const (
 	reviewPoll = 15 * time.Second
 	// reviewRetryMax is the longest wait before a failed review is tried again.
 	reviewRetryMax = 30 * time.Minute
+	// reviewResend is the longest wait before a verdict already paid for is
+	// sent again.
+	reviewResend = time.Minute
+	// reviewFetchTimeout bounds the fetch of one pull request.
+	reviewFetchTimeout = 5 * time.Minute
 	// maxMoved is how often one pass starts over because the change moved.
 	maxMoved = 3
 	// maxReasons and maxReasonLen (in bytes) are the server's limits on
@@ -44,7 +49,7 @@ func newReviewServeCmd() *cobra.Command {
 	var cloneURL, cache string
 	cmd := &cobra.Command{
 		Use:         "serve [--once] [--jobs <n>]",
-		Annotations: remote(),
+		Annotations: local(),
 		Short:       "Run the independent reviewer agent on the change reviews that wait for it",
 		Long: `Review every open change review that still needs a verdict from the signed-in
 actor, and keep doing so until stopped. Sign in as the project's review_agent:
@@ -80,7 +85,7 @@ much. Those changes keep waiting, and a person can decide them.`,
 			s := &reviewServer{api: c, out: cmd.OutOrStdout(), cache: cache, cloneURL: cloneURL, jobs: max(1, jobs),
 				review: func(ctx context.Context, ch reviewer.Change) (*reviewer.Report, error) {
 					return reviewer.Review(ctx, ch, o)
-				}, afford: budget.check, failed: map[int64]retry{}, now: time.Now}
+				}, afford: budget.check, failed: map[int64]retry{}, unsent: map[int64]model.ReviewRoundInput{}, now: time.Now}
 			if once {
 				return s.pass(cmd.Context())
 			}
@@ -101,6 +106,7 @@ much. Those changes keep waiting, and a person can decide them.`,
 	cmd.Flags().Float64Var(&limit, "monthly-limit", 0, "dollars the reviews may cost per calendar month (0 for no limit)")
 	cmd.Flags().StringVar(&cloneURL, "clone-url", "https://github.com/{repo}.git", "where to fetch a repository from")
 	cmd.Flags().StringVar(&cache, "cache", "", "directory for the fetched repositories (default in the user cache)")
+	pathFlag(cmd, "cache", false)
 	addReviewerFlags(cmd, &o)
 	return cmd
 }
@@ -127,8 +133,14 @@ type reviewServer struct {
 	afford   func() error // an error while no review may start
 	now      func() time.Time
 
-	mu     sync.Mutex // guards failed, out and the cache's repositories
+	fetch sync.Mutex // one git fetch at a time: two would race on a repository's lock files
+
+	mu     sync.Mutex // guards out and what follows
 	failed map[int64]retry
+	// unsent are the verdicts the server did not take, by review. Reading a
+	// change costs money and sending a verdict does not, so the same commits
+	// are not read twice.
+	unsent map[int64]model.ReviewRoundInput
 	broke  string // why no review may start, as last logged
 }
 
@@ -157,16 +169,16 @@ func (s *reviewServer) pass(ctx context.Context) error {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			if !s.mayStart() {
-				return
-			}
 			err := s.answer(ctx, r.ID)
 			s.mu.Lock()
 			if err == nil {
 				delete(s.failed, r.ID)
 			} else {
-				f := s.failed[r.ID]
-				s.failed[r.ID] = retry{f.n + 1, s.now().Add(min(time.Minute<<min(f.n, 10), reviewRetryMax))}
+				f, most := s.failed[r.ID], reviewRetryMax
+				if _, ok := s.unsent[r.ID]; ok {
+					most = reviewResend
+				}
+				s.failed[r.ID] = retry{f.n + 1, s.now().Add(min(time.Minute<<min(f.n, 10), most))}
 			}
 			s.mu.Unlock()
 			if err != nil {
@@ -206,10 +218,21 @@ func (s *reviewServer) answer(ctx context.Context, id int64) error {
 		if len(rev.Pulls) == 0 || rev.ClosedAt != nil {
 			return nil
 		}
-		in, err := s.round(ctx, rev)
-		if err != nil {
-			return err
+		s.mu.Lock()
+		in, ok := s.unsent[id]
+		s.mu.Unlock()
+		if ok = ok && sameHeads(in.Heads, rev.Pulls); !ok {
+			if !s.mayStart() {
+				return nil
+			}
+			if in, err = s.round(ctx, rev); err != nil {
+				return err
+			}
 		}
+		in.Resolve = slices.DeleteFunc(slices.Clone(in.Resolve), func(id int64) bool { return !stillOpen(rev, id) })
+		s.mu.Lock()
+		s.unsent[id] = in
+		s.mu.Unlock()
 		_, _, err = s.api.SubmitReviewRound(ctx, id, in)
 		if apiErr := (*cli.ClientError)(nil); errors.As(err, &apiErr) && apiErr.Status == 409 {
 			s.logf("review %d: the change moved, reading it again", id)
@@ -218,10 +241,22 @@ func (s *reviewServer) answer(ctx context.Context, id int64) error {
 		if err != nil {
 			return fmt.Errorf("submit the verdict: %w", err)
 		}
+		s.mu.Lock()
+		delete(s.unsent, id)
+		s.mu.Unlock()
 		s.logf("review %d: %s (%d findings)", id, in.Verdict, len(in.Threads))
 		return nil
 	}
 	return errors.New("the change keeps moving")
+}
+
+// sameHeads reports whether a verdict on heads covers exactly pulls.
+func sameHeads(heads []model.ReviewHead, pulls []model.ReviewPull) bool {
+	return slices.EqualFunc(heads, pulls, func(h model.ReviewHead, p model.ReviewPull) bool { return h == p.ReviewHead })
+}
+
+func stillOpen(rev model.Review, thread int64) bool {
+	return slices.ContainsFunc(rev.Threads, func(t model.ReviewThread) bool { return t.ID == thread && t.Status == "open" })
 }
 
 // loaded is one pull request ready for the agent.
@@ -334,9 +369,10 @@ func (s *reviewServer) load(ctx context.Context, p model.ReviewPull, dir string)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return l, err
 	}
-	// One fetch at a time: two would race on the repository's lock files.
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.fetch.Lock()
+	defer s.fetch.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, reviewFetchTimeout)
+	defer cancel()
 	if _, err := os.Stat(filepath.Join(l.repo, "HEAD")); err != nil {
 		if err := os.MkdirAll(l.repo, 0o700); err != nil {
 			return l, err
@@ -361,7 +397,8 @@ func (s *reviewServer) load(ctx context.Context, p model.ReviewPull, dir string)
 }
 
 // thread anchors a finding to its line, or reports false when the file has no
-// such line, as for a fault in something the change left out.
+// such line, as for a fault in something the change left out, or a blank one,
+// which the server takes no thread on.
 func (l loaded) thread(f reviewer.Finding) (model.OpenThreadInput, bool) {
 	a := model.ReviewAnchor{Repo: l.pull.Repo, Path: f.File, Side: "additions", Line: f.Line}
 	rev := l.pull.HeadSHA
@@ -379,7 +416,7 @@ func (l loaded) thread(f reviewer.Finding) (model.OpenThreadInput, bool) {
 	}
 	text, err := gitexec.Bytes(l.repo, "cat-file", "blob", blob)
 	lines := fileLines(string(text))
-	if err != nil || f.Line < 1 || f.Line > len(lines) {
+	if err != nil || f.Line < 1 || f.Line > len(lines) || strings.TrimSpace(lines[f.Line-1]) == "" {
 		return model.OpenThreadInput{}, false
 	}
 	a.BlobSHA, a.AnchorText = blob, lines[f.Line-1]

@@ -312,7 +312,8 @@ credentials and submits one round with `client = agent`: the heads it read, a
 thread for each finding, its own earlier threads that are now settled, and the
 reasons a person must approve too. When the change moved meanwhile, it reads
 the change again. A review that fails posts nothing and is tried again after a
-wait that grows to 30 minutes. `--monthly-limit` stops it from starting reviews
+wait that grows to 30 minutes. A verdict the server refuses is sent again
+without a new review, as long as the commits are the same. `--monthly-limit` stops it from starting reviews
 once the month's have cost that much. The sum is in `spent.json` in the cache
 directory. `deploy/reviewer/` runs it next to the server.
 

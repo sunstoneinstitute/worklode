@@ -75,6 +75,9 @@ type Change struct {
 	Diff        string
 	Tree        string
 	Earlier     []Earlier
+	// Unread are the files whose hunks Diff leaves out only because the change
+	// itself marks them as generated.
+	Unread []string
 	// Related are the change's pull requests in other repositories, which land
 	// with this one.
 	Related []Related
@@ -148,9 +151,13 @@ func Review(ctx context.Context, c Change, o Options) (*Report, error) {
 		return nil, err
 	}
 	r.Model, r.CostUSD, r.Seconds = o.Model+" + "+weighModel, ans.cost+cost, time.Since(start).Seconds()
-	r.Resolved = slices.DeleteFunc(r.Resolved, func(id int64) bool {
+	slices.Sort(r.Resolved)
+	r.Resolved = slices.DeleteFunc(slices.Compact(r.Resolved), func(id int64) bool {
 		return !slices.ContainsFunc(c.Earlier, func(e Earlier) bool { return e.ID == id })
 	})
+	for _, f := range c.Unread {
+		r.NeedsPerson = append(r.NeedsPerson, f+" now says a tool generates it, so the reviewer was not shown its content")
+	}
 	r.Verdict = "approved"
 	if len(r.Resolved) < len(c.Earlier) || slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Stops }) {
 		r.Verdict = "changes_requested"

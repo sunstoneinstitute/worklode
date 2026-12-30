@@ -24,7 +24,7 @@ func Load(ctx context.Context, repo, base, head, dir string) (Change, error) {
 	if err != nil {
 		return Change{}, err
 	}
-	diff, err := gitexec.Bytes(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "-U8", mergeBase, head)
+	diff, err := gitexec.Bytes(repo, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "-U8", mergeBase, head)
 	if err != nil {
 		return Change{}, err
 	}
@@ -38,7 +38,9 @@ func Load(ctx context.Context, repo, base, head, dir string) (Change, error) {
 	if err := export(ctx, repo, head, dir); err != nil {
 		return Change{}, err
 	}
-	return Change{Title: title, Body: strings.TrimSpace(body), Diff: Reviewable(string(diff)), Tree: dir}, nil
+	c := Change{Title: title, Body: strings.TrimSpace(body), Tree: dir}
+	c.Diff, c.Unread = reviewable(string(diff))
+	return c, nil
 }
 
 // export writes the files of commit head into dir, without git history. A
@@ -135,10 +137,12 @@ func dropEscapes(root *os.Root, links []string) error {
 	return nil
 }
 
-// Reviewable drops the files of a unified diff that no one wrote by hand
+// reviewable drops the files of a unified diff that no one wrote by hand
 // (lockfiles, generated output, vendored code, snapshots), leaving their
-// headers, so the agent still sees that they changed.
-func Reviewable(diff string) string {
+// headers, so the agent still sees that they changed. claimed are the ones
+// that count as generated only by a line the change adds: an author could hide
+// code from the reviewer that way.
+func reviewable(diff string) (out string, claimed []string) {
 	hunks := review.SplitDiff(diff)
 	var b strings.Builder
 	for _, sec := range fileDiffs(diff) {
@@ -146,11 +150,27 @@ func Reviewable(diff string) string {
 		if ok, rule := review.Mechanical(p, hunks[p]); ok && written[rule] {
 			head, _, _ := strings.Cut(sec, "\n@@")
 			fmt.Fprintf(&b, "%s\n[%s file, hunks left out]\n", strings.TrimRight(head, "\n"), rule)
+			if _, before := review.Mechanical(p, withoutAdded(hunks[p])); !written[before] {
+				claimed = append(claimed, p)
+			}
 			continue
 		}
 		b.WriteString(sec)
 	}
-	return b.String()
+	return b.String(), claimed
+}
+
+// withoutAdded are hunks with the lines the change adds taken out.
+func withoutAdded(hunks []string) []string {
+	out := make([]string, len(hunks))
+	for i, h := range hunks {
+		for l := range strings.Lines(h) {
+			if !strings.HasPrefix(l, "+") {
+				out[i] += l
+			}
+		}
+	}
+	return out
 }
 
 // written are the rules of review.Mechanical that mean a tool wrote the file.
