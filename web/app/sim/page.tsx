@@ -221,8 +221,6 @@ const sim = {
     const { value } = await run!.next()
     return value as Reply
   },
-  open: (blocks: Blocks) => harness.open(blocks),
-  toolbar: (on: boolean) => harness.toolbar(on),
   /** What is finished so far, for a driver that lost the page */
   results: () => finished,
 }

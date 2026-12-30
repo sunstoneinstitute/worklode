@@ -28,14 +28,12 @@ export interface Harness {
 /** `anchors`: whether a heading can have one, as in every body but a task's */
 export async function mount(place: HTMLElement, anchors = true): Promise<Harness> {
   let current: Blocks = []
-  let showToolbar: (on: boolean) => void
+  let render: (toolbar: boolean) => void = () => {}
   const root = createRoot(place)
   const editor = await new Promise<BodyEditorInstance>((resolve) => {
     // The layout of EditBodyPage's own bar and field
-    function Page() {
+    function Page({ toolbar }: { toolbar: boolean }) {
       const [mounted, setMounted] = useState<BodyEditorInstance | null>(null)
-      const [toolbar, setToolbar] = useState(true)
-      showToolbar = setToolbar
       return (
         <main className="flex flex-col gap-6 p-5">
           <div className="h-8">{toolbar && <BodyToolbar editor={mounted} disabled={false} />}</div>
@@ -53,7 +51,8 @@ export async function mount(place: HTMLElement, anchors = true): Promise<Harness
         </main>
       )
     }
-    root.render(<Page />)
+    render = (toolbar) => root.render(<Page toolbar={toolbar} />)
+    render(true)
   })
   while (editor.headless) await new Promise((r) => setTimeout(r, 5))
   // As BlockNoteEditor's constructor reads `initialContent`
@@ -75,7 +74,7 @@ export async function mount(place: HTMLElement, anchors = true): Promise<Harness
       view.updateState(EditorState.create({ doc, plugins: view.state.plugins, selection: Selection.atStart(doc) }))
       current = blocks
     },
-    toolbar: (on) => flushSync(() => showToolbar(on)),
+    toolbar: (on) => flushSync(() => render(on)),
     current: () => current,
     unmount: () => root.unmount(),
   }

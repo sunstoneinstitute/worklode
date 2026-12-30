@@ -37,7 +37,7 @@ export async function connect(executable, url) {
     [
       "--headless", "--no-sandbox", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--window-size=1300,900", "--disable-gpu", "--no-first-run",
       "--disable-background-networking", "--disable-extensions", "--disable-component-update", "--disable-sync", "--mute-audio", "--hide-scrollbars",
-      "--disable-features=Translate,PaintHolding", "--disable-renderer-backgrounding", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", ...(process.env.FLAGS ? process.env.FLAGS.split(" ") : []), "about:blank",
+      "--disable-features=Translate,PaintHolding", "--disable-renderer-backgrounding", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank",
     ],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
   )
@@ -47,8 +47,6 @@ export async function connect(executable, url) {
   let id = 0
   let session
   let intercepted
-  const traced = []
-  let traceDone
   let rest = ""
   child.stdio[4].setEncoding("utf8")
   child.stdio[4].on("data", (chunk) => {
@@ -61,8 +59,6 @@ export async function connect(executable, url) {
         pending.delete(message.id)
         if (message.error) wait.reject(new Error(`${wait.method}: ${message.error.message}`))
         else wait.resolve(message.result)
-      } else if (message.method === "Tracing.dataCollected") { for (const e of message.params.value) traced.push(e)
-      } else if (message.method === "Tracing.tracingComplete") { traceDone()
       } else if (message.method === "Input.dragIntercepted") {
         // One that comes when nobody waits any more must be ended, or the page takes no input after it
         if (intercepted) intercepted(message.params.data)
@@ -133,58 +129,10 @@ export async function connect(executable, url) {
   const { targetId } = targetInfos.find((t) => t.type === "page")
   session = (await send("Target.attachToTarget", { targetId, flatten: true }, undefined)).sessionId
   await all([["Page.enable"], ["Emulation.setFocusEmulationEnabled", { enabled: true }], ["Input.setInterceptDrags", { enabled: true }]])
-  if (process.env.DSF) await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 900, deviceScaleFactor: Number(process.env.DSF), mobile: false })
   await open()
 
-  if (process.env.PROFILE) { await send("Profiler.enable"); await send("Profiler.start") }
   return {
-    async profile() {
-      const { profile } = await send("Profiler.stop")
-      const byId = new Map(profile.nodes.map((n) => [n.id, n])), parent = new Map()
-      for (const n of profile.nodes) for (const c of n.children ?? []) parent.set(c, n.id)
-      const incl = {}, own = {}
-      profile.samples.forEach((s, i) => {
-        const t = profile.timeDeltas[i] / 1000, name = (id) => { const f = byId.get(id).callFrame; return `${f.functionName || "?"}:${f.lineNumber}` }
-        own[name(s)] = (own[name(s)] ?? 0) + t
-        const seen = new Set()
-        for (let id = s; id; id = parent.get(id)) { const k = name(id); if (!seen.has(k)) { seen.add(k); incl[k] = (incl[k] ?? 0) + t } }
-      })
-      const groups = [["sim: check", /^(check|finish|painted|shown|remounted)$/], ["sim: open", /^open$/], ["sim: action", /^(session|sessions|free|pointAt|middle|until|textOf)$/], ["floating ui", /^(computePosition.*|autoUpdate|update|detectOverflow|getClippingRect|frameLoop)$/], ["toolbar", /^BodyToolbar|^readState$|^selector$/], ["menus", /Menu|Toolbar|Popover|Handle/], ["json", /^report$/], ["react", /^performWorkOnRoot/], ["prosemirror view", /^updateStateInner$/], ["prosemirror apply", /^applyTransaction$|^applyInner$/], ["dom events", /^dispatchEvent|EventHandlers/]]
-      const by = {}
-      profile.samples.forEach((s, i) => {
-        const names = []
-        for (let id = s; id; id = parent.get(id)) names.push(byId.get(id).callFrame.functionName)
-        const g = names.some((n) => n === "(idle)") ? "idle" : (groups.find(([, re]) => names.some((n) => re.test(n)))?.[0] ?? (names[0] === "(program)" ? "(program)" : names[0] === "(garbage collector)" ? "gc" : `other: ${names.at(-2)}`))
-        by[g] = (by[g] ?? 0) + profile.timeDeltas[i] / 1000
-      })
-      const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${v.toFixed(0)} ${k}`).join("\n")
-      return `GROUPS\n${top(by, 25)}\nSELF\n${top(own, 30)}\nINCL\n${top(incl, 80)}`
-    },
-    async traceStart() { await send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { recordMode: "recordAsMuchAsPossible", includedCategories: ["toplevel", "devtools.timeline", "blink.user_timing", "cc", "viz", "__metadata", "disabled-by-default-devtools.timeline"] } }, undefined) },
-    async traceStop() {
-      const done = new Promise((r) => (traceDone = r)); await send("Tracing.end", {}, undefined); await done
-      const names = {}
-      for (const e of traced) if (e.name === "thread_name") names[e.pid + "/" + e.tid] = e.args.name
-      const threads = {}, by = {}, count = {}
-      const per = Map.groupBy(traced.filter((e) => e.ph === "X" && e.tdur !== undefined), (e) => e.pid + "/" + e.tid)
-      for (const [k, evs] of per) {
-        const n = names[k] ?? k
-        evs.sort((a, b) => a.tts - b.tts || b.tdur - a.tdur)
-        const stack = []
-        for (const e of evs) {
-          while (stack.length && stack.at(-1).tts + stack.at(-1).tdur <= e.tts) stack.pop()
-          if (stack.length) by[n + " " + stack.at(-1).name] -= e.tdur
-          else threads[n] = (threads[n] ?? 0) + e.tdur
-          by[n + " " + e.name] = (by[n + " " + e.name] ?? 0) + e.tdur
-          count[n + " " + e.name] = (count[n + " " + e.name] ?? 0) + 1
-          stack.push(e)
-        }
-      }
-      const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${(v / 1000).toFixed(0)} ${k} ${count[k] ?? ""}`).join("\n")
-      return `THREADS\n${top(threads, 12)}\nSELF\n${top(by, 40)}`
-    },
     evaluate,
-    perform,
     /** CPU seconds Chromium has used */
     cpu() {
       const stats = new Map()
@@ -194,7 +142,6 @@ export async function connect(executable, url) {
           stats.set(Number(pid), { parent: Number(f[1]), ticks: Number(f[11]) + Number(f[12]) })
         } catch { /* gone */ }
       }
-      if (process.env.PROFILE) for (const [pid, st] of stats) if (pid === child.pid || st.parent === child.pid || stats.get(st.parent)?.parent === child.pid) console.log(pid, st.ticks / 100, (readFileSync(`/proc/${pid}/cmdline`, "utf8").match(/--type=[^\0]*|utility-sub-type=[^\0]*/g) ?? ["browser"]).join(" ").slice(0, 50))
       const mine = (pid) => pid === child.pid || (stats.has(pid) && mine(stats.get(pid).parent))
       return [...stats].reduce((sum, [pid, s]) => sum + (mine(pid) ? s.ticks : 0), 0) / 100
     },
@@ -207,12 +154,8 @@ export async function connect(executable, url) {
         let reply = await Promise.race([evaluate(`sim.begin(${JSON.stringify(specs)}, ${JSON.stringify(settings)})`), late])
         while (reply.input) {
           alive = Date.now()
-          const t0 = performance.now()
           await Promise.race([perform(reply.input), late])
-          const t1 = performance.now()
-          const kind = "in " + reply.input.map((i) => Object.keys(i)[0]).join("+").slice(0, 30)
           reply = await Promise.race([evaluate("sim.next()"), late])
-          for (const [k, t] of [[kind, t1 - t0], [reply.input ? "next" : "last", performance.now() - t1]]) { const e = (globalThis.TIMES ??= {})[k] ??= [0, 0]; e[0]++; e[1] += t }
         }
         return reply
       } catch (e) {

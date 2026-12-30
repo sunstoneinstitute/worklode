@@ -60,7 +60,6 @@ async function worker() {
         results.push({ seed: left[0].seed, body: "", blockCount: 0, actions: [], said: [], missed: [], problems: [{ kind: `page broke: ${reply.broken}`, before: "", after: "" }] })
         left = left.slice(1)
       }
-      if (process.env.PROFILE && left.length) console.log("RELOAD", left[0].seed, String(reply.reload ?? reply.broken).slice(0, 90))
       if (left.length) await browser.reload()
     }
     return results
@@ -188,9 +187,6 @@ async function many() {
   )
   const seconds = (Date.now() - started) / 1000
   const cpu = runs.reduce((sum, run) => sum + run.browser.cpu(), 0) - before + process.cpuUsage(cpuBefore).user / 1e6
-  if (process.env.PROFILE) console.log(Object.entries(await runs[0].browser.evaluate("sim.T")).sort((a, b) => b[1][1] - a[1][1]).slice(0, 45).map(([k, [n, t]]) => `${k}: ${n} x ${(t / n).toFixed(1)} ms = ${t.toFixed(0)}`).join("\n"))
-  if (process.env.PROFILE) console.log(await runs[0].browser.profile())
-  if (globalThis.TIMES) console.log(Object.entries(TIMES).sort((a, b) => b[1][1] - a[1][1]).slice(0, 25).map(([k, [n, t]]) => `${k}: ${n} x ${(t / n).toFixed(1)} ms = ${t.toFixed(0)}`).join("\n"))
   await report([...done.values()], runs)
   if (sessions) console.log(`\n${sessions} sessions in ${seconds.toFixed(0)} s: ${(sessions / seconds).toFixed(1)} a second with ${opts.workers} workers, ${(sessions / cpu).toFixed(1)} for each second of a core`)
 }
