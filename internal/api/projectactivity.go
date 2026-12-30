@@ -142,7 +142,17 @@ var activityLines = map[string]activityLine{
 	"review.thread_opened":           {by: "commented on {it}", plain: "A comment was left on {it}"},
 	"approval_flow.applied":          {by: "", plain: "The approval flow {flow} was applied"},
 	"approval.awaiting_materialized": {plain: "{it} is waiting for approval"},
-	"approval.withdrawn":             {plain: "An approval of {it} is no longer asked for"},
+	"approval.required":              {by: "asked for a sign-off of {approval}", plain: "A sign-off of {approval} was asked for"},
+	"approval.impact_noted":          {by: "wrote what a change means for {approval}", plain: "Somebody wrote what a change means for {approval}"},
+	"approval.decided:approve":       {by: "approved {approval}"},
+	"approval.decided:request_changes": {by: "asked for changes to {approval}",
+		plain: "Changes to {approval} were asked for"},
+	"approval.decided:reject": {by: "turned down {approval}", plain: "{approval} was turned down"},
+	"approval.decided:holds": {by: "said that the sign-offs of {approval} still hold",
+		plain: "The sign-offs of {approval} still hold"},
+	"approval.decided:reopened": {by: "said that {approval} has to be signed off again",
+		plain: "{approval} has to be signed off again"},
+	"approval.withdrawn": {plain: "An approval of {it} is no longer asked for"},
 
 	"pull_request.opened":             {by: "opened {pr} for {it}"},
 	"pull_request.reopened":           {by: "reopened {pr} for {it}"},
@@ -194,6 +204,8 @@ var activityLines = map[string]activityLine{
 	"milestone.created":            {by: "added the milestone {milestone}", plain: "The milestone {milestone} was added"},
 	"milestone.deleted":            {by: "deleted the milestone {milestone}", plain: "The milestone {milestone} was deleted"},
 	"deliverable.created":          {by: "declared the deliverable {deliverable}", plain: "The deliverable {deliverable} was declared"},
+	"deliverable.reported": {by: "reported the deliverable {deliverable} as {state}",
+		plain: "The deliverable {deliverable} was reported as {state}"},
 	"deliverable.version_submitted": {by: "submitted a version of the deliverable {deliverable}",
 		plain: "A version of the deliverable {deliverable} was submitted"},
 	"idea.created":                 {by: "wrote the idea {it}", plain: "The idea {it} was written"},
@@ -512,6 +524,15 @@ func (a *activityEvent) variant() string {
 		}
 	case "idea.finding_recorded":
 		return a.str("kind")
+	case "approval.decided":
+		switch decision := a.str("decision"); {
+		case a.str("review_kind") != "impact":
+			return decision
+		case decision == "approve":
+			return "holds"
+		default:
+			return "reopened"
+		}
 	}
 	return ""
 }
@@ -665,6 +686,16 @@ func (a *activityEvent) fill(name string) []model.SentencePart {
 		return quoted(a.str("title"), "without a name", page+"/milestones#"+a.str("id"))
 	case "deliverable":
 		return quoted(a.str("name"), "without a name", page+"/deliverables")
+	case "approval":
+		switch a.str("entity_kind") {
+		case "deliverable":
+			return append(word("the deliverable ", ""), quoted(a.str("title"), "without a name", page+"/deliverables")...)
+		case "pr":
+			return word("pull request "+a.str("entity_id"), "")
+		}
+		return quoted(a.str("title"), "something", "")
+	case "state":
+		return word(a.str("state"), "changed")
 	case "repo":
 		return word(firstNonEmpty(a.str("repository", "full_name"), a.str("repo")), "its repository")
 	case "environment":

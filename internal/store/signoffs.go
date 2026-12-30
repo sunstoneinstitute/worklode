@@ -858,10 +858,16 @@ func (v *versionRules) mayDecide(a *Approval, actorID string, groups []string, h
 	case a.State != "awaiting":
 		return ErrApprovalResolved
 	}
-	if slices.ContainsFunc(v.approvedAs, func(role string) bool { return QualifiedForRole(&role, groups) }) {
+	if v.atStake(groups) {
 		return nil
 	}
 	return ErrNotPriorApprover
+}
+
+// atStake reports whether the decider signed the current version off in a role
+// they still hold.
+func (v *versionRules) atStake(groups []string) bool {
+	return slices.ContainsFunc(v.approvedAs, func(role string) bool { return QualifiedForRole(&role, groups) })
 }
 
 // reopenSignOffs is what a prior approver's "no, it does not hold" does: the

@@ -246,4 +246,8 @@ type DecideApprovalResponse struct {
 // (WL-REQ-124).
 type ApprovalNoteInput struct {
 	Note Markdown `json:"note"`
+	// Revision is the row's subject_revision as the writer read it. When it is
+	// given, the note is refused with 409 once the question is about a newer
+	// change.
+	Revision string `json:"revision,omitempty"`
 }

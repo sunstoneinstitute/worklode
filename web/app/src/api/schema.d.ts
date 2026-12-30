@@ -12454,6 +12454,7 @@ export interface components {
         };
         ApprovalNoteInput: {
             note?: string;
+            revision?: string;
         };
         ArrangeRuleInput: {
             after?: string;

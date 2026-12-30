@@ -134,7 +134,7 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		"role":        req.Role,
 		"required":    req.Actor,
 		"actor":       actor,
-	}, func(tx *sql.Tx, _ int64) error {
+	}, func(tx *sql.Tx, eventID int64) error {
 		if err := store.RefuseAdHocSignOff(tx, req.EntityKind, req.EntityID); err != nil {
 			return err
 		}
@@ -153,8 +153,10 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		created, err = store.ApprovalByKey(tx, req.EntityKind, req.EntityID, revision, req.Lane)
-		return err
+		if created, err = store.ApprovalByKey(tx, req.EntityKind, req.EntityID, revision, req.Lane); err != nil {
+			return err
+		}
+		return store.AttributeEventToApproval(tx, eventID, created.ID)
 	}); err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -289,8 +291,18 @@ func (s *server) addQueueFacts(r *http.Request, rows []model.AwaitingApproval) e
 // waitingOn is who an open approval waits on from sub's side (WL-REQ-1765):
 // "you" when it names them, names one of their groups, or is their own work
 // and the project's flow leaves the decision to its author; "nobody" when it
-// names neither a person nor a role; else "someone_else".
+// names neither a person nor a role; else "someone_else". An impact review
+// names nobody, but store.ImpactWaitsOn knows whose turn it is.
 func waitingOn(sub Subject, a *model.Approval, f store.DecisionFacts) string {
+	if a.ReviewKind == "impact" {
+		switch theirs, anybodys := store.ImpactWaitsOn(a, f, sub.Groups); {
+		case theirs && sub.ActorID != "":
+			return "you"
+		case anybodys:
+			return "nobody"
+		}
+		return "someone_else"
+	}
 	switch {
 	case sub.ActorID != "" && a.RequiredActor != nil && *a.RequiredActor == sub.ActorID,
 		a.RequiredRole != nil && slices.Contains(sub.Groups, *a.RequiredRole),
@@ -392,7 +404,25 @@ func (s *server) noteApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	if err := s.recordImpactNote(r.Context(), id, actorIDFrom(r), string(req.Note)); err != nil {
+	err = s.recordEvent(r.Context(), "web", "approval.impact_noted", map[string]any{
+		"approval_id": id, "actor": actorIDFrom(r), "note": req.Note, "revision": req.Revision,
+	}, func(tx *sql.Tx, eventID int64) error {
+		if err := store.SetImpactNote(tx, id, actorIDFrom(r), string(req.Note)); err != nil {
+			return err
+		}
+		if req.Revision != "" {
+			if err := store.CheckRevision(tx, id, req.Revision); err != nil {
+				return err
+			}
+		}
+		return store.AttributeEventToApproval(tx, eventID, id)
+	})
+	s.observeApprovalAct("note", approvalActOutcome(err))
+	switch {
+	case errors.Is(err, store.ErrStaleRevision):
+		writeErr(w, http.StatusConflict, "this changed since you opened it: read what changed now, then write the note")
+		return
+	case err != nil:
 		s.approvalActAPIErr(w, err)
 		return
 	}
@@ -402,18 +432,6 @@ func (s *server) noteApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, a)
-}
-
-// recordImpactNote is the write both note surfaces share. It counts the
-// attempt on worklode_approval_acts_total.
-func (s *server) recordImpactNote(ctx context.Context, id int64, actor, note string) error {
-	err := s.recordEvent(ctx, "web", "approval.impact_noted", map[string]any{
-		"approval_id": id, "actor": actor, "note": note,
-	}, func(tx *sql.Tx, _ int64) error {
-		return store.SetImpactNote(tx, id, actor, note)
-	})
-	s.observeApprovalAct("note", approvalActOutcome(err))
-	return err
 }
 
 // roleGated reports whether deciding a depends on the decider's groups: it
@@ -510,6 +528,9 @@ func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
 		}
 		decided, err := store.DecideApproval(tx, in)
 		if err != nil {
+			return err
+		}
+		if err := store.AttributeEventToApproval(tx, eventID, id); err != nil {
 			return err
 		}
 		out.Approval = *decided

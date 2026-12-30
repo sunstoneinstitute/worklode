@@ -224,7 +224,10 @@ func (s *server) reportDeliverableState(ctx context.Context, source, id, state, 
 		if err := requirePlanAuthority(tx, "deliverable", id, sub); err != nil {
 			return err
 		}
-		return store.ReportDeliverableState(tx, eventID, s.st.Now(), id, state, version, source, sub.ActorID, note)
+		if err := store.ReportDeliverableState(tx, eventID, s.st.Now(), id, state, version, source, sub.ActorID, note); err != nil {
+			return err
+		}
+		return store.AttributeEventToDeliverable(tx, eventID, id)
 	})
 	s.observeDeliverableReport(source, deliverableReportOutcome(err))
 	return err

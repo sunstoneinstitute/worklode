@@ -623,6 +623,73 @@ func sameRow(a, b model.AwaitingApproval) bool {
 	return a.ID == b.ID && a.State == b.State && a.SubjectRevision == b.SubjectRevision
 }
 
+// TestOpenQuestionKeepsAProjectOpen: nobody can answer in a closed project, so
+// it does not close while somebody still has to say whether a sign-off holds.
+// It can go on to External Distribution, with a reason.
+func TestOpenQuestionKeepsAProjectOpen(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	live := func(name, revision string) {
+		t.Helper()
+		e.signOff(name, revision)
+		e.publish(name, "")
+	}
+	e.enter("research")
+	e.submit(dataset, "d1")
+	live(dataset, "v1")
+	e.submit(analysis, commit(1))
+	live(analysis, "v1")
+	e.submit(methodology, "m1")
+	live(methodology, "v1")
+	e.enter("report")
+	e.submit(report, "r1")
+	live(report, "v1")
+	e.enter("story")
+	e.submit(story, "s1")
+	live(story, "v1")
+
+	// The report is signed off and live, and then changes under the story.
+	e.submit(report, "r2")
+	live(report, "v2")
+	const asks = "Story + social has an open question: do its sign-offs still hold now that Scientific report has a new version (v2)? "
+	first := asks + "First, cora writes what that changes, then "
+	stage := func() model.ProjectStage {
+		t.Helper()
+		var ps model.ProjectStage
+		e.want(http.StatusOK, "GET", "/api/v1/projects/heat/stage", e.crew, nil, &ps)
+		return ps
+	}
+	at := stage()
+	if !at.Published || at.NextBlocked != "" || !at.NeedsReason || len(at.Unfinished) != 1 || !strings.HasPrefix(at.Unfinished[0], first) {
+		t.Fatalf("before External Distribution = %+v", at)
+	}
+	go4it := model.EnterStageInput{Stage: "distribution"}
+	e.refused(http.StatusUnprocessableEntity, "POST", "/api/v1/projects/heat/stage", e.crew, go4it, "say why", asks)
+	go4it.Notes = "The newsletter goes out today."
+	e.want(http.StatusOK, "POST", "/api/v1/projects/heat/stage", e.crew, go4it, nil)
+
+	shut := func(code int, says ...string) {
+		t.Helper()
+		e.refused(code, "POST", "/api/v1/projects/heat/close", e.crew, model.CloseProjectInput{Notes: "done"}, says...)
+	}
+	shut(http.StatusConflict, first)
+	if at := stage(); !strings.HasPrefix(at.CloseBlocked, first) || !strings.HasSuffix(at.CloseBlocked, " answers it.") {
+		t.Errorf("close_blocked = %q", at.CloseBlocked)
+	}
+	q := e.impact(story, "awaiting")[0]
+	e.explain(q.ID)
+	shut(http.StatusConflict, asks)
+	if at := stage(); strings.Contains(at.CloseBlocked, "First") {
+		t.Errorf("after the note, close_blocked = %q", at.CloseBlocked)
+	}
+	e.want(http.StatusOK, "POST", decidePath(q.ID), e.person["publishers"],
+		model.DecideApprovalInput{Verdict: "approve", Revision: q.SubjectRevision}, nil)
+	if at := stage(); at.CloseBlocked != "" || at.NeedsReason {
+		t.Errorf("once it is answered = %+v", at)
+	}
+	shut(http.StatusOK)
+}
+
 // TestQuestionEndsWithItsVersion: a dependent's new version is built on the
 // new upstream, so the question about the old one goes.
 func TestQuestionEndsWithItsVersion(t *testing.T) {
@@ -1089,6 +1156,53 @@ func TestTextNobodyCanStore(t *testing.T) {
 		e.field("GET", "/api/v1/deliverables/"+e.id[dataset]+"/publish-gate?version="+q, e.crew, nil, "version")
 	}
 	e.submit(dataset, "d1")
+}
+
+// TestSignOffsOnTheActivityPage: who approved what, and who said that it is
+// live, is on the project's page for everybody who can read it.
+func TestSignOffsOnTheActivityPage(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	e.enter("research")
+	e.submit(dataset, "d1")
+	e.publish(dataset, "")
+	e.submit(analysis, commit(1))
+	e.submit(methodology, "m1")
+	a := e.row(methodology, "methodology/science-lead", "v1")
+	e.want(http.StatusOK, "POST", decidePath(a.ID), e.person["science-leads"],
+		model.DecideApprovalInput{Verdict: "request_changes", Revision: "v1", Note: "Say why these cities."}, nil)
+	e.signOff(methodology, "v1")
+	e.approve(methodology, "methodology/science-lead", "v1")
+	e.submit(analysis, commit(2))
+	q := e.impact(methodology, "awaiting")[0]
+	e.explain(q.ID)
+	e.want(http.StatusOK, "POST", decidePath(q.ID), e.person["domain-experts"],
+		model.DecideApprovalInput{Verdict: "approve", Revision: q.SubjectRevision}, nil)
+	e.want(http.StatusCreated, "POST", "/api/v1/approvals", e.crew,
+		model.RequireApprovalInput{EntityKind: "deliverable", EntityID: e.id[dataset], Lane: "legal", Role: "editors"}, nil)
+
+	want := []string{
+		"Cora asked for a sign-off of the deliverable “Dataset / data product”",
+		"Dora said that the sign-offs of the deliverable “Methodology” still hold",
+		"Sol approved the deliverable “Methodology”",
+		"Dora approved the deliverable “Methodology”",
+		"Sol asked for changes to the deliverable “Methodology”",
+		"Cora reported the deliverable “Dataset / data product” as published",
+	}
+	reader := humanToken(t, e.st, "mel", "melh", []string{"user"})
+	var got, all []string
+	for deadline := time.Now().Add(20 * time.Second); len(got) < len(want) && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		got, all = nil, nil
+		for _, entry := range projectActivity(t, e.h, reader, "heat", "").Entries {
+			all = append(all, sentence(entry))
+			if slices.Contains(want, sentence(entry)) {
+				got = append(got, sentence(entry))
+			}
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("entries:\n%s\nwant:\n%s", strings.Join(all, "\n"), strings.Join(want, "\n"))
+	}
 }
 
 // TestFlowTakesOverForgedLanes: rows filed before the flow was applied answer
