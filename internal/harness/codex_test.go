@@ -113,10 +113,8 @@ func TestCodexInstallUninstallRoundTrip(t *testing.T) {
 	if otel["log_user_prompt"] != false {
 		t.Fatalf("log_user_prompt = %v, want false", otel["log_user_prompt"])
 	}
-	exporter := otel["exporter"].(map[string]any)
-	grpc := exporter["otlp-grpc"].(map[string]any)
-	if grpc["endpoint"] != "http://127.0.0.1:4317" {
-		t.Fatalf("exporter endpoint = %v", grpc["endpoint"])
+	if exporter, ok := otel["exporter"]; ok {
+		t.Fatalf("install wrote an exporter: %v", exporter)
 	}
 
 	// Re-run converges: same bytes, both files.

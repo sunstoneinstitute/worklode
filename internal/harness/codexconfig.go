@@ -21,21 +21,22 @@ func codexConfigPath() (string, error) {
 	return filepath.Join(dir, "config.toml"), nil
 }
 
-// codexOTLPEndpoint is the local collector lode-server runs, the same
-// address Claude Code's telemetry env vars point at (internal/harness's
-// claudecode.go).
-const codexOTLPEndpoint = "http://127.0.0.1:4317"
+// legacyCodexExporter is the [otel].exporter value earlier installs wrote: a
+// collector on the developer's own machine, which no longer exists. Install
+// and uninstall both remove it while it still holds this value. The exporter
+// arrives through MDM-managed settings (WL-REQ-36).
+var legacyCodexExporter = map[string]any{
+	"otlp-grpc": map[string]any{"endpoint": "http://127.0.0.1:4317"},
+}
 
-// codexExporterValue is the exact value installCodexTelemetry writes under
-// [otel].exporter. uninstallCodexTelemetry only removes an exporter entry
-// that still equals this -- a value the user repointed elsewhere is theirs
-// to keep.
-func codexExporterValue() map[string]any {
-	return map[string]any{
-		"otlp-grpc": map[string]any{
-			"endpoint": codexOTLPEndpoint,
-		},
+// stripLegacyCodexExporter removes legacyCodexExporter from an [otel] table
+// and reports whether it was there. Any other exporter is the user's.
+func stripLegacyCodexExporter(otel map[string]any) bool {
+	if !reflect.DeepEqual(otel["exporter"], legacyCodexExporter) {
+		return false
 	}
+	delete(otel, "exporter")
+	return true
 }
 
 // readCodexConfigFile reads path as generic TOML. A missing file is an
@@ -98,12 +99,10 @@ func writeCodexConfigFile(path string, cfg map[string]any) error {
 	return nil
 }
 
-// installCodexTelemetry merges Worklode's OTel export settings into path's
-// [otel] table, preserving every unrelated top-level key and every unrelated
-// key already under [otel] (such as environment). Metrics and traces stay
-// off; only the log exporter Codex needs for completed-response token counts
-// is configured, and log_user_prompt is pinned false so no prompt content is
-// ever exported (WL-REQ-36).
+// installCodexTelemetry pins log_user_prompt to false in path's [otel] table,
+// so no prompt content is ever exported (WL-REQ-36), and removes the exporter
+// earlier installs wrote. Every unrelated top-level key and every unrelated
+// key under [otel], such as environment or the user's own exporter, stays.
 func installCodexTelemetry(path string) (string, error) {
 	cfg, err := readCodexConfigFile(path)
 	if err != nil {
@@ -114,7 +113,7 @@ func installCodexTelemetry(path string) (string, error) {
 		otel = map[string]any{}
 	}
 	otel["log_user_prompt"] = false
-	otel["exporter"] = codexExporterValue()
+	stripLegacyCodexExporter(otel)
 	cfg["otel"] = otel
 	if err := writeCodexConfigFile(path, cfg); err != nil {
 		return "", err
@@ -122,9 +121,9 @@ func installCodexTelemetry(path string) (string, error) {
 	return ActionInstalled, nil
 }
 
-// uninstallCodexTelemetry removes only the [otel] keys installCodexTelemetry
-// owns, and only where they still hold Worklode's own values: exporter when
-// it still equals codexExporterValue(), log_user_prompt when it is still
+// uninstallCodexTelemetry removes only the [otel] keys Worklode has written,
+// and only where they still hold its own values: exporter when it still
+// equals legacyCodexExporter, log_user_prompt when it is still
 // false -- Codex's own default, so removing it cannot enable prompt content.
 // A user-modified value is left in place. An [otel] table left empty by the
 // removal is dropped entirely. A missing file is a successful no-op.
@@ -140,11 +139,7 @@ func uninstallCodexTelemetry(path string) (string, error) {
 	if !ok {
 		return ActionNone, nil
 	}
-	changed := false
-	if exporter, ok := otel["exporter"]; ok && reflect.DeepEqual(exporter, codexExporterValue()) {
-		delete(otel, "exporter")
-		changed = true
-	}
+	changed := stripLegacyCodexExporter(otel)
 	if v, ok := otel["log_user_prompt"]; ok && v == false {
 		delete(otel, "log_user_prompt")
 		changed = true

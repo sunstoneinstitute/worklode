@@ -89,11 +89,12 @@ func (Codex) SkillTargets(repoDir, scope string) ([]SkillTarget, error) {
 func (Codex) Events() map[Event][]string { return eventsFor(codexBindings) }
 
 // InstallHooks merges Worklode's bindings into hooks.json, preserving every
-// foreign hook and top-level key it finds, and configures usage telemetry in
-// the user-level config.toml alongside it (WL-REQ-36). The two files are
-// separate because Codex reads them for different purposes -- hooks.json for
-// event handlers, config.toml for OTel export -- so the telemetry action is
-// folded into Notes rather than a second location on HookInstall.
+// foreign hook and top-level key it finds, and keeps prompt content out of
+// telemetry in the user-level config.toml alongside it (WL-REQ-36). The two
+// files are separate because Codex reads them for different purposes --
+// hooks.json for event handlers, config.toml for OTel export -- so the
+// telemetry action is folded into Notes rather than a second location on
+// HookInstall.
 func (c Codex) InstallHooks(repoDir, scope string) (HookInstall, error) {
 	path, err := codexHooksPath()
 	if err != nil {
@@ -116,7 +117,7 @@ func (c Codex) InstallHooks(repoDir, scope string) (HookInstall, error) {
 		Unbound: missingEvents(c),
 		Notes: []string{
 			codexTrustNote,
-			fmt.Sprintf("usage telemetry %s in %s", telemetryAction, configPath),
+			fmt.Sprintf("telemetry privacy setting %s in %s", telemetryAction, configPath),
 		},
 	}, nil
 }

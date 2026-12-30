@@ -42,40 +42,69 @@ func TestCodexTelemetryRoundTripPreservesForeignConfig(t *testing.T) {
 	}
 }
 
-// installCodexTelemetry must never enable metrics or traces, and the exact
-// exporter shape WL-REQ-36 requires must be present.
-func TestCodexTelemetryInstallWritesExporter(t *testing.T) {
+// The exporter arrives through managed settings (WL-REQ-36), so install writes
+// none, and removes the one earlier installs pointed at the developer's own
+// machine. An exporter the user chose stays.
+func TestCodexTelemetryInstallWritesNoExporter(t *testing.T) {
+	legacy := "[otel]\nexporter = { otlp-grpc = { endpoint = \"http://127.0.0.1:4317\" } }\n"
+	theirs := "[otel]\nexporter = { otlp-grpc = { endpoint = \"https://otel.example.com\" } }\n"
+	for _, tc := range []struct {
+		name, seed   string
+		wantEndpoint string
+	}{
+		{"no config", "", ""},
+		{"exporter of an earlier install", legacy, ""},
+		{"the user's exporter", theirs, "https://otel.example.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if tc.seed != "" {
+				if err := os.WriteFile(path, []byte(tc.seed), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			action, err := installCodexTelemetry(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if action != ActionInstalled {
+				t.Fatalf("action = %s, want %s", action, ActionInstalled)
+			}
+			otel := readCodexConfig(t, path)["otel"].(map[string]any)
+			if otel["log_user_prompt"] != false {
+				t.Errorf("log_user_prompt = %v, want false", otel["log_user_prompt"])
+			}
+			endpoint := ""
+			if exporter, ok := otel["exporter"].(map[string]any); ok {
+				endpoint, _ = exporter["otlp-grpc"].(map[string]any)["endpoint"].(string)
+			}
+			if endpoint != tc.wantEndpoint {
+				t.Errorf("exporter endpoint = %q, want %q", endpoint, tc.wantEndpoint)
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("stat: %v", err)
+			}
+			if info.Mode().Perm() != 0o600 {
+				t.Errorf("mode = %v, want 0600", info.Mode().Perm())
+			}
+		})
+	}
+}
+
+// Uninstall takes out an exporter an earlier install left, too.
+func TestCodexTelemetryUninstallRemovesLegacyExporter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	action, err := installCodexTelemetry(path)
-	if err != nil {
+	seed := "[otel]\nenvironment = \"dev\"\nexporter = { otlp-grpc = { endpoint = \"http://127.0.0.1:4317\" } }\n"
+	if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if action != ActionInstalled {
-		t.Fatalf("action = %s, want %s", action, ActionInstalled)
+	if action, err := uninstallCodexTelemetry(path); err != nil || action != ActionRemoved {
+		t.Fatalf("uninstall = %s, %v; want %s", action, err, ActionRemoved)
 	}
-	got := readCodexConfig(t, path)
-	otel := got["otel"].(map[string]any)
-	if _, ok := otel["metrics_exporter"]; ok {
-		t.Fatalf("metrics exporter enabled: %#v", otel)
-	}
-	if _, ok := otel["traces_exporter"]; ok {
-		t.Fatalf("traces exporter enabled: %#v", otel)
-	}
-	exporter, ok := otel["exporter"].(map[string]any)
-	if !ok {
-		t.Fatalf("exporter missing or wrong shape: %#v", otel)
-	}
-	grpc, ok := exporter["otlp-grpc"].(map[string]any)
-	if !ok || grpc["endpoint"] != "http://127.0.0.1:4317" {
-		t.Fatalf("exporter.otlp-grpc = %#v", exporter)
-	}
-
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
+	otel := readCodexConfig(t, path)["otel"].(map[string]any)
+	if _, ok := otel["exporter"]; ok || otel["environment"] != "dev" {
+		t.Fatalf("otel = %#v; want only the user's environment", otel)
 	}
 }
 
