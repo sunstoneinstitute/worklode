@@ -81,6 +81,14 @@ func WithoutBuiltin(pw model.ProjectWorkflows) model.ProjectWorkflows {
 	return pw
 }
 
+// StillNamedError refuses a write that drops a workflow the open tasks in tasks
+// name, each written "WL-1 (dataset)" (WL-REQ-149). The store and a dry run of
+// the CLI share it, so both say the same.
+func StillNamedError(tasks []string) error {
+	return fmt.Errorf("open tasks still name a workflow this removes: %s; keep it, or give each task another with `lode task edit <id> --workflow <name>` (\"\" for the project's default)",
+		strings.Join(tasks, ", "))
+}
+
 func checkName(name string) error {
 	if !nameRE.MatchString(name) {
 		return fmt.Errorf("a name is 1 to 40 characters of a-z, 0-9 and -")
