@@ -30,6 +30,9 @@ func Validate(pw model.ProjectWorkflows) error {
 			return fmt.Errorf("workflow %q: %w", name, err)
 		}
 	}
+	if pw.Default == "" {
+		return fmt.Errorf("default is required; write %q to keep the built-in workflow", DefaultName)
+	}
 	if !namesWorkflow(pw, pw.Default) {
 		return fmt.Errorf("default %q names no workflow of this project", pw.Default)
 	}
@@ -83,7 +86,6 @@ func validateWorkflow(name string, w model.Workflow) error {
 			return fmt.Errorf("state %s is missing; every workflow has %s", s, strings.Join(CoreStates, ", "))
 		}
 	}
-	listed := map[Edge]bool{}
 	for _, e := range w.Transitions {
 		switch {
 		case CoreEdge(e[0], e[1]):
@@ -92,10 +94,7 @@ func validateWorkflow(name string, w model.Workflow) error {
 			return fmt.Errorf("transition %s -> %s is not one a workflow may declare", e[0], e[1])
 		case !seen[e[0]] || !seen[e[1]]:
 			return fmt.Errorf("transition %s -> %s names a state the workflow does not list", e[0], e[1])
-		case listed[e]:
-			return fmt.Errorf("transition %s -> %s is listed twice", e[0], e[1])
 		}
-		listed[e] = true
 	}
 	entries := Entries(w)
 	for _, s := range w.States {
