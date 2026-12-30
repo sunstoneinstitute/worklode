@@ -94,6 +94,8 @@ func TestSaveSpelling(t *testing.T) {
 		{"a mark in styled text", para(run("a_", "strike"), run(" b")), "~~a\\_~~ b\n"},
 		{"a mark between spaces in styled text", para(run("2 * 3", "bold")), "**2 \\* 3**\n"},
 		{"a URL before a style", para(run("http://a.co/b"), run("c", "bold")), "<http://a.co/b>**c**\n"},
+		{"a shortcode in what is not a URL here", para(run("\\~http://a.co/:x:")), "\\\\\\~<http://a.co/:x>:\n"},
+		{"a no-break space after a backslash", para(run("\\\u00a0")), "\\\\&#0160;\n"},
 		{"no-break spaces at the ends", para(run("\u00a0a\u00a0")), "&#0160;a&#0160;\n"},
 
 		// An item is numbered by the block right above it.
@@ -107,6 +109,7 @@ func TestSaveSpelling(t *testing.T) {
 		{"a URL and a link", para(run("http://a.co/"), linkTo("u", run("b"))), "<http://a.co/>[b](u)\n"},
 		{"a URL with a shortcode in it", para(run("http://a.co/b:key:c :key:")), "<http://a.co/b:key:c> 🔑\n"},
 		{"an address made with code", para(run("a"), run("@b.co", "code")), "&#097;`@b.co`\n"},
+		{"an address made with two stretches of code", para(run("a", "bold"), run("1", "bold", "code"), run("@b.co", "code")), "**&#097;`1`**`@b.co`\n"},
 		{"an entity after a backslash", para(run(`\&copy;`)), "\\&copy;\n"},
 		{"a blank line in an item's code", []model.EditorBlock{under(block("bulletListItem", "", run("a")), block("codeBlock", `{"language":""}`, run("b\n  \nc")))}, "- a\n\n  ```\n  b\n    \n  c\n  ```\n"},
 		{"an item with a wide space only", []model.EditorBlock{under(block("bulletListItem", "", run("a")), block("bulletListItem", "", run("\u3000")), block("paragraph", "", run("b")))}, "- a\n  - &#012288;\n\n  b\n"},
@@ -187,7 +190,7 @@ func TestSaveHeadings(t *testing.T) {
 		anchor, text, want string
 	}{
 		{"a", "b", "## b {#a}\n"}, {"a", "b #", "## b \\# {#a}\n"}, {"a", "b{#c}", "## b{#c} {#a}\n"}, {"a", "b  ", "## b {#a}\n"}, {"a", "", "## {#a}\n"},
-		{"", "b {#c}", "## b {#c}\n"}, {"", "b{#c}", "## b {#c}\n"}, {"", `b \{#c}`, "## b \\{#c}\n"}, {"", "b {c}", "## b {c}\n"}, {"", "b {c=d}", "## b &#0123;c=d}\n"},
+		{"", "b {#c}", "## b {#c}\n"}, {"", "b{#c}", "## b {#c}\n"}, {"", `b \{#c}`, "## b \\{#c}\n"}, {"", "b {c}", "## b {c}\n"}, {"a", "b * 🎉", "## b * 🎉 {#a}\n"}, {"", "b {c=d}", "## b &#0123;c=d}\n"},
 	} {
 		props, _ := json.Marshal(map[string]any{"level": 2, "anchor": tc.anchor})
 		got, err := mdblocks.Save("doc", []model.EditorBlock{block("heading", string(props), run(tc.text))})
@@ -261,6 +264,17 @@ func TestSaveItemAfterSource(t *testing.T) {
 	const want = "1. b\n\n3. x `c\n   d` f\n\n4) g\n5) h\n"
 	if got, err := mdblocks.Save("rule", blocks[1:]); err != nil || string(got) != want {
 		t.Errorf("got %q, %v, want %q", got, err, want)
+	}
+}
+
+// TestSaveUnderSourceItem: what stands under an item whose own line is source is
+// kept with it as one source block, in a callout and in another item too.
+func TestSaveUnderSourceItem(t *testing.T) {
+	item := under(block("numberedListItem", ""), block("source", `{"markdown":"a <id> b"}`), block("bulletListItem", "", run(":::")))
+	for _, b := range []model.EditorBlock{item, under(block("callout", `{"kind":"note"}`), item), under(block("bulletListItem", ""), item)} {
+		if _, err := mdblocks.Save("task", []model.EditorBlock{b}); err != nil {
+			t.Error(err)
+		}
 	}
 }
 
