@@ -140,3 +140,30 @@ func TestTaskTokenMetric(t *testing.T) {
 		t.Fatal("worklode_task_tokens_total ok=1 not found in /metrics")
 	}
 }
+
+// TestTaskTokenCannotChooseWorkflow: the workflow says which steps the task has
+// to take, so the agent on the task cannot leave it. Everything else it may
+// edit, and anybody else may choose.
+func TestTaskTokenCannotChooseWorkflow(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	decodeWorkflows(t, h, "PUT", token, datasetWorkflows(), http.StatusOK)
+	id := createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "T", "priority": "high", "kind": "feature"})["id"].(string)
+	scoped := mintTaskToken(t, h, token, id, nil).Token
+	for _, name := range []string{"default", "dataset", ""} {
+		rr := doReq(t, h, "PATCH", "/api/v1/tasks/"+id, scoped, map[string]any{"workflow": name, "title": "Changed"})
+		if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "cannot change the workflow") {
+			t.Errorf("workflow %q by the task's token = %d %s, want 403", name, rr.Code, rr.Body.String())
+		}
+	}
+	if task, err := st.GetTask(t.Context(), id); err != nil || task.Workflow != "" || task.Title != "T" {
+		t.Errorf("task after the refusals = %+v, %v", task, err)
+	}
+	if rr := doReq(t, h, "PATCH", "/api/v1/tasks/"+id, scoped, map[string]any{"title": "Better"}); rr.Code != http.StatusOK {
+		t.Errorf("title by the task's token = %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq(t, h, "PATCH", "/api/v1/tasks/"+id, token, map[string]any{"workflow": "default"}); rr.Code != http.StatusOK {
+		t.Errorf("workflow by an ordinary token = %d %s", rr.Code, rr.Body.String())
+	}
+}

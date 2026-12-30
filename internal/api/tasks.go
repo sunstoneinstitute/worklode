@@ -651,6 +651,16 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "no fields to update")
 		return
 	}
+	// The workflow says which steps the task has to take, review among them, so
+	// the agent working on the task does not get to choose it.
+	if sub := subjectFrom(r); req.Workflow != nil && sub.TaskID != "" {
+		d := Decision{Reason: "task_scope"}
+		s.observeAuthz(permTaskWrite, d)
+		s.logDenial(r, sub, permTaskWrite, d)
+		writeErr(w, http.StatusForbidden, "token is scoped to task "+sub.TaskID+
+			" and cannot change the workflow the task follows; ask a person to change it")
+		return
+	}
 	if req.Due != nil {
 		if err := store.ValidDue(*req.Due); err != nil {
 			writeErr(w, http.StatusBadRequest, "due must be YYYY-MM-DD")
