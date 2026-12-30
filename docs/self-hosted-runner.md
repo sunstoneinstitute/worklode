@@ -372,8 +372,9 @@ what they can reach. For the machine this matters:
 - **The Worklode server needs a name other than `localhost`**, and no IP
   address, also when it runs on this machine. Agents reach it through the
   runner's meter, by that name.
-- **`scripts/worker-image.sh` builds the image** and prints its name, a digest
-  over everything in it. The same checkout builds it once. Old ones stay until
+- **`scripts/worker-image.sh` builds the image** from `.worklode/Dockerfile` and
+  prints its name, a digest over everything in it. The same checkout builds it
+  once. Old ones stay until
   `docker image prune --all --filter label=worklode.image` removes those that no
   container uses.
 

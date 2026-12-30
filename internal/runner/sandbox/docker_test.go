@@ -47,8 +47,9 @@ var buildTestImage = sync.OnceValues(func() (string, error) {
 	if out, err := exec.Command("docker", "version").CombinedOutput(); err != nil {
 		return "", fmt.Errorf("%w: %s", errNoDocker, oneLine(out))
 	}
-	root := filepath.Join("..", "..", "..", "docker", "worker")
-	dockerfile, err := os.ReadFile(filepath.Join(root, "Dockerfile"))
+	root := filepath.Join("..", "..", "..")
+	file := filepath.Join(root, ".worklode", "Dockerfile")
+	dockerfile, err := os.ReadFile(file)
 	if err != nil {
 		return "", err
 	}
@@ -84,7 +85,7 @@ var buildTestImage = sync.OnceValues(func() (string, error) {
 		}
 		return nil
 	}
-	if err := build("--target", "base", "--tag", base, "--file", filepath.Join(root, "Dockerfile"), filepath.Join(root, "..", "..")); err != nil {
+	if err := build("--target", "base", "--tag", base, "--file", file, root); err != nil {
 		return "", err
 	}
 	dir, err := os.MkdirTemp("", "worklode-test-image")

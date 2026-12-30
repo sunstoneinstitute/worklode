@@ -39,7 +39,7 @@ const sandboxServer = "worklode.test:8080"
 // the place of Claude Code, and a small server that of the provider.
 //
 // The sandbox is a plain process, so that this needs no image. With
-// TEST_WORKER_IMAGE naming a build of docker/worker/Dockerfile's `standin`
+// TEST_WORKER_IMAGE naming a build of .worklode/Dockerfile's `standin`
 // target, it is a container.
 func TestSandboxWorksATask(t *testing.T) {
 	ctx := context.Background()
