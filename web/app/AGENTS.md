@@ -202,7 +202,9 @@ writing markup of your own:
   acts on them.
 - `two-step-button.tsx`: `TwoStepButton`, for every write that is not a form
   (WL-REQ-1337). It asks in place, shows the server's refusal beside the button,
-  and draws a write the viewer may not make disabled with its reason.
+  and draws a write the viewer may not make disabled with its reason: hover
+  text for a mouse, a line under it for touch and the keyboard. Where the page
+  already prints that reason, pass its element's id as `reasonId`.
 
 A page that shows a body reads it with `?as=blocks&reading=true` and gives the
 blocks to `src/editor/BodyView.tsx`. The server then links every reference and
@@ -230,6 +232,8 @@ A page that shows what changed between two versions uses
   Pass `before={null}` when the old text failed to load: the new text then shows
   with a notice, as it does when the comparison throws. It reads its props once,
   so give it a `key` that names both versions.
+  A body with two or more headings starts with how many sections changed, a link
+  to each, and a button that hides the rest.
 - `<TextChange before={text} after={text} />` does the same for a heading or a
   title. Give `Page` a `tabTitle` beside it.
 - `<ChangesSwitch from={n} to={n} newer="Draft" />` switches between the changes
@@ -240,7 +244,9 @@ A page that shows what changed between two versions uses
 
 `src/editor/body-diff.ts` makes the comparison and loads as its own chunk. It
 pairs blocks by the words they share and compares a pair word by word, a table by
-its rows and columns.
+its rows and columns. It also cuts the result at its headings and says of each
+section whether it changed; one that only got a new number does not count.
+
 `src/components/approval/` holds the parts every page with approvals shares:
 `ApprovalRow`, and `ApprovalDecision` for the decision itself. The server says in
 each row's `decide` whether the viewer may take it and why not.

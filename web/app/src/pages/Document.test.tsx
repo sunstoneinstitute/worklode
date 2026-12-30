@@ -129,6 +129,8 @@ test("a spec with an open candidate opens on what it changes", async () => {
   const body = await part("Body")
   await waitFor(() => expect(body.querySelector("ins.bn-inserted")).toHaveTextContent("32"))
   expect(body).toHaveTextContent("This shows what the candidate, version 3, changes in version 2, the last accepted one.")
+  expect(body).toHaveTextContent("1 of 3 sections changed.")
+  expect(within(within(body).getByRole("list", { name: "Changed sections" })).getByRole("link", { name: "2.1 Sizes" })).toHaveAttribute("href", "#sec-2.1")
   expect(screen.getByRole("region", { name: "Comments" })).toHaveTextContent("To comment on the text, show it without the changes.")
   const which = within(screen.getByRole("navigation", { name: "Which text" }))
   expect(which.getByText("Changes")).toHaveAttribute("aria-current", "true")
@@ -181,7 +183,7 @@ test("the owner accepts a draft plan and publishes its draft tasks", async () =>
 test("an act the viewer may not make is disabled with the server's reason", async () => {
   docPages[1].accept = { allowed: false, reason: "only ada, who owns it, may accept" }
   await renderApp(PLAN)
-  expect(await screen.findByRole("button", { name: "Accept (only ada, who owns it, may accept)" })).toBeDisabled()
+  expect(await screen.findByRole("button", { name: "Accept", description: "Only ada, who owns it, may accept." })).toHaveAttribute("aria-disabled", "true")
 })
 
 test("a refusal shows the server's reason and changes nothing", async () => {
@@ -252,6 +254,16 @@ test("an open thread on a rule is marked where the document shows that rule", as
   await renderApp(SPEC)
   await waitFor(() => expect(document.querySelector(".bn-thread-mark")).toHaveTextContent("Every page"))
   expect(document.querySelectorAll(".bn-thread-mark")).toHaveLength(1)
+})
+
+test("a comment on a section names it and links to it", async () => {
+  const thread = (id: number, doc_anchor: string) => ({ id, anchor: { rule: 12, version: 1, doc_anchor }, intent: "note", status: "open", author: "ada", messages: [{ id, author: "ada", body: "a remark" }] })
+  server.use(http.get("/api/v1/docs/:id/threads", () => HttpResponse.json([thread(1, "sec-2.1"), thread(2, "sec-9")])))
+  await renderApp(SPEC)
+  const [known, gone] = await within(await part("Comments")).findAllByRole("listitem")
+  expect(within(known).getByRole("link", { name: "2.1 Sizes" })).toHaveAttribute("href", "#sec-2.1")
+  expect(known).not.toHaveTextContent("sec-2.1")
+  expect(gone).toHaveTextContent("Section sec-9")
 })
 
 test("a deleted document says who deleted it and why, and takes no comments", async () => {
