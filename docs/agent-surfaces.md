@@ -79,6 +79,16 @@ by the query the accept gate runs. The `writing-docs` skill, the
 `working-under-worklode` skill and the `worklode` skill's
 `references/specs-and-docs.md` name it.
 
+**What closes a task (WL-REQ-1615).** `lode task edit <id> --deliverable <ref>`
+(repeatable, replaces the list), `--deliverable-inherit` and
+`--deliverable-none` write a task's done declaration, and `lode project set
+default-deliverables <ref…> <id>` replaces the default its tasks inherit (no
+refs clears it). A ref is `merge`, `manual` or the id of a deliverable in the
+project. `lode task brief <id> --json` carries the result as
+`definition_of_done` (prose, null when nothing is declared) and `deliverables`
+(a list, never null). The task's own `deliverables` is null when it inherits.
+The `working-under-worklode` and `done` skills read the two brief fields.
+
 **`lode event tail` without `--follow` (WL-REQ-1921)** prints the newest
 `--limit` events (at most 200), oldest first, from `GET /api/v1/events?latest=true`.
 With `--after <id>` it pages forward from that id as before. `--json` carries

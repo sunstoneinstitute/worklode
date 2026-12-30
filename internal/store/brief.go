@@ -46,6 +46,10 @@ type Brief struct {
 	// StalePlan is the ref of the task's plan document when that plan is
 	// stale (WL-REQ-171), "" otherwise.
 	StalePlan string
+	// DefinitionOfDone and Deliverables are the task's resolved done
+	// declaration (WL-REQ-134), in prose and in structured form; briefDone.
+	DefinitionOfDone *string
+	Deliverables     []model.BriefDeliverable
 }
 
 // BriefOptions selects the optional work a brief does.
@@ -108,6 +112,11 @@ func (s *Store) Brief(ctx context.Context, taskID string, opts BriefOptions) (*B
 		return nil, err
 	}
 
+	definitionOfDone, deliverables, err := s.briefDone(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+
 	var pinned []Skill
 	var warnings []string
 	if opts.Skills && len(t.Skills) > 0 {
@@ -118,18 +127,20 @@ func (s *Store) Brief(ctx context.Context, taskID string, opts BriefOptions) (*B
 	}
 
 	return &Brief{
-		Task:          *t,
-		Body:          string(t.Body),
-		Branch:        BranchFor(t),
-		OpenBlockers:  blockers,
-		BlockingPlans: plans,
-		MergeHeldBy:   held,
-		Parent:        parent,
-		Lease:         lease,
-		PinnedSkills:  pinned,
-		SkillWarnings: warnings,
-		Blobs:         blobs,
-		StalePlan:     stalePlan,
+		Task:             *t,
+		Body:             string(t.Body),
+		Branch:           BranchFor(t),
+		OpenBlockers:     blockers,
+		BlockingPlans:    plans,
+		MergeHeldBy:      held,
+		Parent:           parent,
+		Lease:            lease,
+		PinnedSkills:     pinned,
+		SkillWarnings:    warnings,
+		Blobs:            blobs,
+		StalePlan:        stalePlan,
+		DefinitionOfDone: definitionOfDone,
+		Deliverables:     deliverables,
 	}, nil
 }
 

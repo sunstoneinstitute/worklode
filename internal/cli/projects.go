@@ -58,6 +58,17 @@ func (c *Client) SetProjectNextDecision(ctx context.Context, id, title, accounta
 	})
 }
 
+// SetProjectDefaultDeliverables calls PATCH /api/v1/projects/{id} to replace
+// the done declaration the project's tasks inherit (WL-REQ-1614) and returns
+// the updated project. No refs declares nothing; the list is always sent
+// non-nil, since the server reads null as "leave alone".
+func (c *Client) SetProjectDefaultDeliverables(ctx context.Context, id string, refs []string) (model.Project, []byte, error) {
+	if refs == nil {
+		refs = []string{}
+	}
+	return c.patchProject(ctx, id, model.PatchProjectInput{DefaultDeliverables: &refs})
+}
+
 // patchProject PATCHes in to /api/v1/projects/{id} and decodes the updated
 // project it returns, shared by the project-mutation client methods.
 func (c *Client) patchProject(ctx context.Context, id string, in model.PatchProjectInput) (model.Project, []byte, error) {
@@ -234,6 +245,10 @@ func ProjectTable(w io.Writer, projects []model.Project) {
 func ProjectDetailRender(w io.Writer, d model.ProjectDetail, window string) {
 	fmt.Fprintf(w, "%s%s — %s\n", d.ID, KeySuffix(d.Key), d.Name)
 	FocusLine(w, d.Focus)
+	// Nil is a server that predates the field, which is not "(none)".
+	if d.DefaultDeliverables != nil {
+		DefaultDeliverablesLine(w, d.DefaultDeliverables)
+	}
 	if len(d.Repos) > 0 {
 		fmt.Fprintln(w, "repos:")
 		tw := newTabwriter(w)
@@ -253,6 +268,20 @@ func FocusLine(w io.Writer, focus []string) {
 		return
 	}
 	fmt.Fprintf(w, "focus: %s\n", strings.Join(focus, ", "))
+}
+
+// DefaultDeliverablesLine writes the "default deliverables: merge" line: the
+// done declaration a project's tasks inherit (WL-REQ-132).
+func DefaultDeliverablesLine(w io.Writer, refs []string) {
+	fmt.Fprintf(w, "default deliverables: %s\n", doneRefs(refs))
+}
+
+// doneRefs renders a done declaration in one cell.
+func doneRefs(refs []string) string {
+	if len(refs) == 0 {
+		return "(none)"
+	}
+	return strings.Join(refs, ", ")
 }
 
 // ReconcileRender prints `lode task reconcile`: the run id, what the replay pass

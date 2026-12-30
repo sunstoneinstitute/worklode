@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sunstoneinstitute/worklode/internal/eventbus"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
@@ -20,11 +21,12 @@ const morningBriefEventCap = 2000
 
 // briefEventsSince reads the events after the boundary that sub may read
 // (WL-RULE-1918), in ascending id order, examining at most
-// morningBriefEventCap of them. through is the id of the last event examined,
+// morningBriefEventCap of them. It leaves out wl:TaskTransitioned events: the
+// event that caused the transition is already in the brief. through is the id of the last event examined,
 // after when none was, so reviewing the brief moves the boundary past the
 // events it withheld. truncated reports more events behind through.
 func (s *server) briefEventsSince(ctx context.Context, sub Subject, after int64) (events []store.Event, through int64, truncated bool, err error) {
-	events, _, through, err = s.visibleEventPage(ctx, sub, store.EventFilter{After: after}, morningBriefEventCap, morningBriefEventCap)
+	events, _, through, err = s.visibleEventPage(ctx, sub, store.EventFilter{After: after, NotType: eventbus.TypeTaskTransitioned}, morningBriefEventCap, morningBriefEventCap)
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -32,7 +34,7 @@ func (s *server) briefEventsSince(ctx context.Context, sub Subject, after int64)
 		return events, after, false, nil
 	}
 	// One row is enough to say whether anything sits behind through.
-	more, err := s.st.ListEvents(ctx, store.EventFilter{After: through, Limit: 1})
+	more, err := s.st.ListEvents(ctx, store.EventFilter{After: through, Limit: 1, NotType: eventbus.TypeTaskTransitioned})
 	if err != nil {
 		return nil, 0, false, err
 	}

@@ -405,6 +405,8 @@ func TestMetricsEndpointDomainFamilies(t *testing.T) {
 		// CounterVecs report nothing until a request gives them a label
 		// value, so this is what proves registration happened.
 		"worklode_otlp_forward_queue_dropped_total",
+		"worklode_automation_llm_calls_total",
+		"worklode_automation_llm_duration_seconds",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("metrics body missing %s", want)

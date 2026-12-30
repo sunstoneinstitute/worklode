@@ -66,7 +66,7 @@ func TestTaskBrief(t *testing.T) {
 		t.Fatalf("lease = %v, want worktree host:/wt-1", got["lease"])
 	}
 
-	for _, k := range []string{"governing_design", "affected_components", "definition_of_done"} {
+	for _, k := range []string{"governing_design", "affected_components"} {
 		if _, present := got[k]; present {
 			t.Fatalf("%s present in brief, want removed", k)
 		}

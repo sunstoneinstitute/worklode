@@ -422,7 +422,7 @@ func checkMove(tx *sql.Tx, n renameNode, moving bool) error {
 	if err != nil {
 		return fmt.Errorf("check move of %s: %w", n.ref, err)
 	}
-	return nil
+	return checkDoneRefsMove(tx, n)
 }
 
 // idColumns are the columns that name a task, milestone or deliverable by
@@ -485,6 +485,11 @@ func moveNode(tx *sql.Tx, now time.Time, n renameNode, project string, to parsed
 		if n.kind == "milestone" {
 			if _, err := tx.Exec(`UPDATE project_documents SET milestone = $2 WHERE milestone = $1`, n.id, id); err != nil {
 				return fmt.Errorf("move project documents of %s: %w", n.id, err)
+			}
+		}
+		if n.kind == "deliverable" {
+			if err := renameDoneRef(tx, n.id, id); err != nil {
+				return err
 			}
 		}
 	}

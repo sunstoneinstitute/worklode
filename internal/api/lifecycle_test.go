@@ -489,11 +489,12 @@ func TestAbandon(t *testing.T) {
 }
 
 // lastEventType returns the type of the most recently recorded event, for
-// asserting which event a lifecycle endpoint recorded.
+// asserting which event a lifecycle endpoint recorded. The wl:TaskTransitioned
+// events that event caused come after it and are left out.
 func lastEventType(t *testing.T, st *store.Store) string {
 	t.Helper()
 	var typ string
-	if err := st.DBForTests().QueryRow(`SELECT type FROM events ORDER BY id DESC LIMIT 1`).Scan(&typ); err != nil {
+	if err := st.DBForTests().QueryRow(`SELECT type FROM events WHERE type <> 'wl:TaskTransitioned' ORDER BY id DESC LIMIT 1`).Scan(&typ); err != nil {
 		t.Fatalf("last event type: %v", err)
 	}
 	return typ

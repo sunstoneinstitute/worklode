@@ -39,6 +39,8 @@ func TestFrameKind(t *testing.T) {
 		// alone is what the page gets, which still refreshes the summary.
 		{"task.edge_added", "task", "api/tasks.go addEdge"},
 		{"task.edge_removed", "task", "api/tasks.go removeEdge"},
+		// Its cause, in the same transaction, already refreshes the page.
+		{"wl:TaskTransitioned", "", "store/transitioned.go"},
 		// --- lease, session, decision, issue -----------------------------
 		{"lease.claimed", "task", "store/leases.go"},
 		{"lease.renewed", "task", "store/leases.go"},
@@ -92,6 +94,7 @@ func TestFrameKind(t *testing.T) {
 		{"crew.member_added", "", "api/crew.go"},
 		{"crew.member_removed", "", "api/crew.go"},
 		{"project.focus_set", "", "store/projects.go"},
+		{"project.default_deliverables_set", "", "store/donerefs.go"},
 		{"milestone.created", "", "api/milestones.go: id is the milestone"},
 		{"approval.required", "", "api/approvals.go"},
 		{"approval.decided", "", "api/webform.go"},

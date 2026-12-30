@@ -91,6 +91,9 @@ type Task struct {
 	// when it is attached to none. Always in the task's own project — the
 	// store refuses a cross-project attach.
 	Milestone string `json:"milestone,omitempty"`
+	// Deliverables is the task's own done declaration (WL-REQ-131): null when it
+	// inherits the project's default, [] when it declares nothing.
+	Deliverables []string `json:"deliverables"`
 	// Workflow is the task's own workflow, overriding its project's default, ""
 	// when the default governs it (WL-REQ-147).
 	Workflow string `json:"workflow,omitempty"`
@@ -238,6 +241,8 @@ type EditTaskInput struct {
 	// plan in the task's own project. There is no detach — once set, a
 	// task's plan_doc does not change.
 	Plan *string `json:"plan,omitempty"`
+	// Deliverables, when set, replaces the task's done declaration (WL-REQ-1614).
+	Deliverables DoneRefsEdit `json:"deliverables,omitzero"`
 	// Workflow, when non-nil, sets which of the project's workflows governs the
 	// task, "default" being the built-in one; "" goes back to the project's
 	// default (WL-REQ-147).

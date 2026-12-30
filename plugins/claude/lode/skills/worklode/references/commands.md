@@ -174,9 +174,10 @@ Flags: --server
 - `lode project repo remove` — Unmap a repo from its project
 - `lode project resolve` — Show which project this directory scopes to, and why
   Flags: --refresh
-- `lode project set` — Set one field on a project: decision, flow, focus, focus-note, or settings
+- `lode project set` — Set one field on a project: decision, default-deliverables, flow, focus, focus-note, or settings
 - `lode project set decision` — Set or clear a project's next-decision card (cockpit card)
   Flags: --accountable, --clear, --rests-on, --title
+- `lode project set default-deliverables` — Replace what closes a project's tasks by default: merge, manual, or deliverable ids (no refs clears it)
 - `lode project set flow` — Apply an approval flow to a project, backfilling what it demands
   Flags: --name, --reviewer
 - `lode project set focus` — Set or clear a project's ranking focus (ordered list of concerns)
@@ -306,8 +307,8 @@ Flags: --closure, --deliverable, --inline, --kind, --milestone, --pager, --plan,
 - `lode task detach` — Remove an attached blob from a task
 - `lode task duplicate` — Mark a task as a duplicate of the canonical task for the same request
   Flags: --of
-- `lode task edit` — Edit a task's title, body, concern, priority, milestone, plan link, needs-decomposition or human-only flag, or declare an artifact it is verified by
-  Flags: --artifact, --body, --body-file, --concern, --human-only, --kind, --milestone, --needs-decomposition, --no-upload, --plan, --priority, --secrets, --title
+- `lode task edit` — Edit a task's title, body, concern, priority, milestone, plan link, needs-decomposition or human-only flag, declare what closes it, or declare an artifact it is verified by
+  Flags: --artifact, --body, --body-file, --concern, --deliverable, --deliverable-inherit, --deliverable-none, --human-only, --kind, --milestone, --needs-decomposition, --no-upload, --plan, --priority, --secrets, --title
 - `lode task escalate` — Report that the plan or spec does not cover this case, and hand the fix upward
   Flags: --doc, --reason, --section, --to
 - `lode task fix` — Log the start or finish of a design fix
