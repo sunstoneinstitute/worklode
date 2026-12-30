@@ -576,6 +576,30 @@ With `LODE_EMBEDDING_URL` unset, both still work on the lexical arm alone:
 search answers `provider: "none"` with real results, and recommendations fall
 back to pins plus lexical matches.
 
+## Workflow automations (optional)
+
+A project can choose its own workflow and automations with
+`PUT /api/v1/projects/{id}/workflows`. An automation moves a task when the task
+enters a given state, for example from `merged` to `released`. The server runs
+them in its `workflow-automations` event subscriber. For each state change the
+first automation that matches fires, and none acts on a change made before it
+was written. Every firing is a `wl:AutomationFired` event, so
+`lode event tail --type wl:AutomationFired` lists them. A project that chose no
+workflow is not affected.
+
+An automation with a prompt asks a model whether its condition holds. That
+needs an OpenAI-compatible chat-completions endpoint:
+
+| Variable | What it is |
+|---|---|
+| `LODE_AUTOMATION_LLM_URL` | Full URL of the endpoint. Unset, automations with a prompt never match and the others run as usual. |
+| `LODE_AUTOMATION_LLM_MODEL` | Model name the endpoint answers to. Required with the URL. |
+| `LODE_AUTOMATION_LLM_KEY` | Bearer token, if the endpoint requires one. |
+| `LODE_AUTOMATION_LLM_TIMEOUT` | How long one call may take (default `20s`). |
+
+`worklode_automation_passes_total` counts what became of each state change, and
+`worklode_automation_llm_calls_total` what became of each question.
+
 ## Worklode plugin (Claude Code)
 
 Installing the `lode` CLI is covered in Quickstart above; this section covers

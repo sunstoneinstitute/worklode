@@ -278,7 +278,11 @@ fused by reciprocal rank behind `GET /api/v1/search` and `lode search`,
 WL-REQ-259), and `internal/eventbus`
 (offset-tracked subscribers over the events log, read via `lode event tail
 --follow` and by the project Progress page's live stream, WL-REQ-1339).
-Its one subscriber, `doc-lifecycle`, mints the review and planning
+Its `workflow-automations` subscriber runs projects' automations on
+`wl:TaskTransitioned` events (WL-REQ-158): `internal/automations` is the pure
+evaluation, `internal/api/automations.go` the executor and
+`store.MoveByAutomation` the move.
+Its `doc-lifecycle` subscriber mints the review and planning
 tasks a document's lifecycle calls for (WL-REQ-109) — triggered by
 submitting a document (`lode doc submit`) or accepting a spec, and minting
 the task is not doing the review or the planning it asks for (WL-REQ-170): the
