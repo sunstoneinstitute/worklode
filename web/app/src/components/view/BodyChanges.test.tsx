@@ -1,4 +1,5 @@
-import { screen } from "@testing-library/react"
+import { screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { afterEach, expect, test, vi } from "vitest"
 import type { Blocks } from "@/editor/BodyEditor"
 import { renderWithRouter } from "@/test/render"
@@ -24,6 +25,30 @@ test("a term mark compares as the text it shows, linked", async () => {
   expect(body).toHaveTextContent("See the blank glass jar")
   expect([...body.querySelectorAll("ins, del")].map((el) => el.textContent.trim())).toEqual(["glass"])
   expect(screen.getByRole("link", { name: "blank" })).toHaveAttribute("href", "/projects/p1/term/blank-sample")
+})
+
+test("a text with sections starts with the list of those that changed, and can show them alone", async () => {
+  const text = (...bodies: string[]) => blocks(...bodies.flatMap((body, i) => [{ type: "heading", props: { level: 2, anchor: `sec-${i + 1}` }, content: [{ type: "text", text: `${i + 1}. Part`, styles: {} }] }, p(body)]))
+  await renderWithRouter(<BodyChanges before={text("One", "Two", "Three")} after={text("One", "Two and a half", "Three")} />)
+  expect(await screen.findByText("1 of 3 sections changed")).toBeInTheDocument()
+  const list = within(screen.getByRole("list", { name: "Changed sections" }))
+  expect(list.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([["2. Part", "#sec-2"]])
+  const body = document.querySelector(".bn-changes")!
+  await userEvent.click(screen.getByRole("button", { name: "Show only the changed sections" }))
+  expect(body).toHaveClass("bn-only-changed")
+  await userEvent.click(screen.getByRole("button", { name: "Show the whole text" }))
+  expect(body).not.toHaveClass("bn-only-changed")
+})
+
+test("many changed sections are listed a few at a time", async () => {
+  const text = (body: string) => blocks(...Array.from({ length: 12 }, (_, i) => [{ type: "heading", props: { level: 2, anchor: `sec-${i}` }, content: [{ type: "text", text: `Part ${i}`, styles: {} }] }, p(body)]).flat())
+  await renderWithRouter(<BodyChanges before={text("Dry at 60")} after={text("Dry at 40")} />)
+  const list = within(await screen.findByRole("list", { name: "Changed sections" }))
+  expect(list.getAllByRole("link")).toHaveLength(8)
+  // Every section changed, so there is nothing to hide
+  expect(screen.queryByRole("button", { name: /only the changed/ })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole("button", { name: "List all 12" }))
+  expect(list.getAllByRole("link")).toHaveLength(12)
 })
 
 test("says so when nothing a reader sees has changed", async () => {

@@ -232,6 +232,8 @@ A page that shows what changed between two versions uses
   Pass `before={null}` when the old text failed to load: the new text then shows
   with a notice, as it does when the comparison throws. It reads its props once,
   so give it a `key` that names both versions.
+  A body with two or more headings starts with how many sections changed, a link
+  to each, and a button that hides the rest.
 - `<TextChange before={text} after={text} />` does the same for a heading or a
   title. Give `Page` a `tabTitle` beside it.
 - `<ChangesSwitch from={n} to={n} newer="Draft" />` switches between the changes
@@ -242,7 +244,9 @@ A page that shows what changed between two versions uses
 
 `src/editor/body-diff.ts` makes the comparison and loads as its own chunk. It
 pairs blocks by the words they share and compares a pair word by word, a table by
-its rows and columns.
+its rows and columns. It also cuts the result at its headings and says of each
+section whether it changed; one that only got a new number does not count.
+
 `src/components/approval/` holds the parts every page with approvals shares:
 `ApprovalRow`, and `ApprovalDecision` for the decision itself. The server says in
 each row's `decide` whether the viewer may take it and why not.

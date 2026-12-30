@@ -345,11 +345,95 @@ function mergeTable(before: Node, after: Node): Node {
   return after.copy(Fragment.fromArray(merged))
 }
 
+// ---- Sections ----
+
+/** A heading of a changed body with the text up to the next heading. `id` is the heading's on the page. */
+export type SectionChange = {
+  id: string
+  heading: string
+  /** "number": nothing but the heading's own number, because a section before it came or went */
+  change?: "added" | "removed" | "changed" | "number"
+}
+type Stretch = Omit<SectionChange, "id"> & { from: number; to: number }
+
+const headingOf = (block: Node) => {
+  const content = block.firstChild!
+  return content.type.name === "heading" && content.attrs.level > 1 ? content : undefined
+}
+const hasMark = (node: Node) => node.marks.some((m) => m.type.name.startsWith("bn-"))
+function isChanged(block: Node) {
+  let changed = hasMark(block)
+  block.descendants((node) => void (changed ||= hasMark(node)))
+  return changed
+}
+/** A heading as one side has it: without what the other side alone says */
+function sideOf(heading: Node, other: Kind) {
+  let text = ""
+  heading.descendants((node) => void (node.isText && !node.marks.some((m) => m.type.name === other) && (text += node.text)))
+  return text.trim()
+}
+const withoutNumber = (heading: string) => heading.replace(/^\d+(\.\d+)*\.?\s+/, "")
+
+/** Cuts compared blocks at their headings. What stands above the first one is a stretch with no heading. */
+function stretches(blocks: Node[]): Stretch[] {
+  const out: Stretch[] = []
+  blocks.forEach((block, i) => {
+    if (!i || headingOf(block)) out.push({ from: i, to: i, heading: "" })
+    out[out.length - 1].to = i + 1
+  })
+  // A heading worded anew stands as a removed and an added one over the same text
+  for (let i = 1; i < out.length; i++) {
+    const [old, now] = [out[i - 1], out[i]]
+    const text = blocks.slice(now.from + 1, now.to)
+    if (old.to - old.from > 1 || !headingOf(blocks[old.from]) || wholeKind(blocks[old.from]) !== DELETED) continue
+    if (wholeKind(blocks[now.from]) !== INSERTED || !text.some((block) => wholeKind(block) !== INSERTED)) continue
+    out.splice(i - 1, 2, { from: old.from, to: now.to, heading: "" })
+  }
+  return out.map((stretch) => {
+    const own = blocks.slice(stretch.from, stretch.to)
+    const headings = own.flatMap((block) => headingOf(block) ?? [])
+    const heading = headings.at(-1)
+    const kinds = new Set(own.map(wholeKind))
+    const number = () =>
+      heading && !hasMark(heading) && !own.slice(1).some(isChanged) && withoutNumber(sideOf(heading, INSERTED)) === withoutNumber(sideOf(heading, DELETED))
+    return {
+      ...stretch,
+      heading: heading ? sideOf(heading, wholeKind(own[0]) === DELETED && headings.length === 1 ? INSERTED : DELETED) : "",
+      change: !own.some(isChanged)
+        ? undefined
+        : heading && kinds.size === 1 && kinds.has(INSERTED)
+          ? "added"
+          : heading && kinds.size === 1 && kinds.has(DELETED)
+            ? "removed"
+            : number()
+              ? "number"
+              : "changed",
+    }
+  })
+}
+
+/** Gives each heading an id of its own: a removed section may have had the anchor another one has now */
+function withIds(blocks: Node[]): Node[] {
+  const taken = new Set(blocks.flatMap((block) => (wholeKind(block) !== DELETED && headingOf(block)?.attrs.anchor) || []))
+  return blocks.map((block, i) => {
+    const heading = headingOf(block)
+    if (!heading || (heading.attrs.anchor && wholeKind(block) !== DELETED)) return block
+    const anchor = heading.attrs.anchor && !taken.has(heading.attrs.anchor) ? heading.attrs.anchor : `heading-${i}`
+    return block.copy(block.content.replaceChild(0, heading.type.create({ ...heading.attrs, anchor }, heading.content, heading.marks)))
+  })
+}
+
 // ---- Numbering ----
 
-/** Numbers list items as each version numbers them, where BlockNote would count removed ones in */
-function numbers(doc: Node): DecorationSet {
+/**
+ * Numbers list items as each version numbers them, where BlockNote would count
+ * removed ones in, and names the blocks of the sections that did not change.
+ */
+function decorate(doc: Node): DecorationSet {
   const out: Decoration[] = []
+  const blocks = children(doc.firstChild)
+  const same = new Set(stretches(blocks).flatMap(({ from, to, change }) => (change && change !== "number" ? [] : Array.from({ length: to - from }, (_, i) => from + i))))
+  doc.firstChild?.forEach((block, offset, i) => void (same.has(i) && out.push(Decoration.node(1 + offset, 1 + offset + block.nodeSize, { class: "bn-unchanged" }))))
   doc.descendants((group, groupPos) => {
     if (group.type.name !== "blockGroup") return !group.isTextblock
     let old = 0
@@ -369,9 +453,9 @@ function numbers(doc: Node): DecorationSet {
   return DecorationSet.create(doc, out)
 }
 
-const numberPlugin: Plugin<DecorationSet> = new Plugin<DecorationSet>({
-  state: { init: (_, state) => numbers(state.doc), apply: (tr, set) => (tr.docChanged ? numbers(tr.doc) : set) },
-  props: { decorations: (state) => numberPlugin.getState(state) },
+const decorations: Plugin<DecorationSet> = new Plugin<DecorationSet>({
+  state: { init: (_, state) => decorate(state.doc), apply: (tr, set) => (tr.docChanged ? decorate(tr.doc) : set) },
+  props: { decorations: (state) => decorations.getState(state) },
 })
 
 // ---- The editor ----
@@ -379,21 +463,23 @@ const numberPlugin: Plugin<DecorationSet> = new Plugin<DecorationSet>({
 const extension = () => ({
   key: "bodyChanges",
   tiptapExtensions: [changeMark(INSERTED, "ins"), changeMark(DELETED, "del"), changeMark(CHANGED, "span")],
-  prosemirrorPlugins: [numberPlugin],
+  prosemirrorPlugins: [decorations],
 })
 
 /**
  * A read-only editor showing what turned `before` into `after`. `same` is
- * whether a reader would see no difference.
+ * whether a reader would see no difference. `sections` is every heading below
+ * the title in order, after a first one with no id for the text above them.
  */
-export function createChangesEditor(before: Blocks, after: Blocks): { editor: ViewEditor; same: boolean } {
+export function createChangesEditor(before: Blocks, after: Blocks): { editor: ViewEditor; same: boolean; sections: SectionChange[] } {
   const editor = BlockNoteEditor.create({ ...viewOptions, extensions: [extension] })
   const schema: Schema = editor.pmSchema
   const nodes = (blocks: Blocks) => blocks.map((block) => blockToNode(block as never, schema))
-  const merged = mergeBlocks(nodes(before), nodes(after), editor)
-  let same = true
-  for (const block of merged) block.descendants((node) => void (same &&= !node.marks.some((m) => m.type.name.startsWith("bn-"))))
-  same &&= !merged.some(wholeKind)
+  const merged = withIds(mergeBlocks(nodes(before), nodes(after), editor))
   if (merged.length) editor.transact((tr) => tr.replaceWith(0, tr.doc.content.size, schema.nodes.blockGroup.create(null, merged)))
-  return { editor: editor as unknown as ViewEditor, same }
+  const sections = stretches(merged).map(({ to, from, heading, change }) => {
+    const id: string = merged.slice(from, to).flatMap((block) => headingOf(block)?.attrs.anchor ?? []).at(-1) ?? ""
+    return { id, heading, change }
+  })
+  return { editor: editor as unknown as ViewEditor, same: !sections.some((section) => section.change), sections }
 }

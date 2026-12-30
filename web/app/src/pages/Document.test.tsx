@@ -129,6 +129,8 @@ test("a spec with an open candidate opens on what it changes", async () => {
   const body = await part("Body")
   await waitFor(() => expect(body.querySelector("ins.bn-inserted")).toHaveTextContent("32"))
   expect(body).toHaveTextContent("This shows what the candidate, version 3, changes in version 2, the last accepted one.")
+  expect(body).toHaveTextContent("1 of 3 sections changed.")
+  expect(within(within(body).getByRole("list", { name: "Changed sections" })).getByRole("link", { name: "2.1 Sizes" })).toHaveAttribute("href", "#sec-2.1")
   expect(screen.getByRole("region", { name: "Comments" })).toHaveTextContent("To comment on the text, show it without the changes.")
   const which = within(screen.getByRole("navigation", { name: "Which text" }))
   expect(which.getByText("Changes")).toHaveAttribute("aria-current", "true")

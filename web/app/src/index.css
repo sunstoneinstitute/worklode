@@ -725,6 +725,9 @@ body[data-scroll-locked] {
 .bn-changes .bn-block-group > :is(ins, del):not(:first-child):not(:has(> .bn-block-outer > .bn-block > [data-content-type$="ListItem"])) {
   margin-top: calc(var(--spacing) * 2);
 }
+.bn-only-changed .bn-unchanged {
+  display: none;
+}
 /* BlockNote would count removed items into the numbering (body-diff.ts) */
 .bn-changes.bn-container .bn-block-content[data-number]::before {
   content: attr(data-number) ".";
