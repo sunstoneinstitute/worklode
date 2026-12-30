@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -37,18 +36,18 @@ func (v *investigation) shut() {
 // among its probes, so a new route must answer the question.
 var staysOpen = map[string]string{
 	// A task that was still open can be finished or dropped.
-	"POST /api/v1/tasks/{id}/complete":             "finishes a task",
-	"POST /api/v1/tasks/{id}/abandon":              "drops a task",
-	"POST /api/v1/tasks/{id}/release":              "lets go of a claim",
-	"POST /api/v1/tasks/{id}/renew":                "keeps a claim until the task is finished",
-	"POST /api/v1/tasks/{id}/lease/worktree":       "keeps a claim until the task is finished",
-	"POST /api/v1/tasks/{id}/agent-session":        "the record of an agent's session",
-	"POST /api/v1/tasks/{id}/agent-session/end":    "the record of an agent's session",
-	"POST /api/v1/tasks/{id}/secrets-materialized": "the record of an agent's session",
-	"POST /api/v1/instructions/claim":              "delivers what was already said",
-	"POST /api/v1/merges":                          "a merged pull request finishes its task",
-	"POST /projects/{id}/progress/merge":           "a merged pull request finishes its task",
-	"POST /projects/{id}/progress/rally/discard":   "drops the draft rally, which is a task",
+	"POST /api/v1/tasks/{id}/complete":                  "finishes a task",
+	"POST /api/v1/tasks/{id}/abandon":                   "drops a task",
+	"POST /api/v1/tasks/{id}/release":                   "lets go of a claim",
+	"POST /api/v1/tasks/{id}/renew":                     "keeps a claim until the task is finished",
+	"POST /api/v1/tasks/{id}/lease/worktree":            "keeps a claim until the task is finished",
+	"POST /api/v1/tasks/{id}/agent-session":             "the record of an agent's session",
+	"POST /api/v1/tasks/{id}/agent-session/end":         "the record of an agent's session",
+	"POST /api/v1/tasks/{id}/secrets-materialized":      "the record of an agent's session",
+	"POST /api/v1/instructions/claim":                   "delivers what was already said",
+	"POST /api/v1/merges":                               "a merged pull request finishes its task",
+	"POST /api/v1/projects/{id}/progress/merge":         "a merged pull request finishes its task",
+	"POST /api/v1/projects/{id}/progress/rally/discard": "drops the draft rally, which is a task",
 
 	// Reports of what happened elsewhere.
 	"POST /hooks/github":                       "signed report",
@@ -62,8 +61,7 @@ var staysOpen = map[string]string{
 	"POST /otlp/v1/logs":                       "telemetry",
 
 	// Nothing of the project changes.
-	"POST /home/reviewed":                   "a person's own reading mark",
-	"POST /preview":                         "renders text",
+	"POST /api/v1/home/reviewed":            "a person's own reading mark",
 	"POST /mcp":                             "calls the routes below",
 	"POST /auth/oidc/token":                 "sign-in",
 	"POST /auth/cli/token":                  "sign-in",
@@ -111,6 +109,10 @@ var fromBrowser = map[string]bool{
 	"POST /api/v1/approvals/{id}/note":                  true,
 	"POST /api/v1/projects/{id}/lead-handoff/accept":    true,
 	"POST /api/v1/projects/{id}/lead-handoff/authorize": true,
+	"POST /api/v1/projects/{id}/progress/accept":        true,
+	"POST /api/v1/projects/{id}/progress/plan":          true,
+	"POST /api/v1/projects/{id}/progress/rally/add":     true,
+	"POST /api/v1/projects/{id}/progress/rally/confirm": true,
 }
 
 // furnished is an investigation that holds one of everything.
@@ -217,7 +219,7 @@ func furnish(t *testing.T) *furnished {
 	f.approval = asked.Approvals[0].ID
 	f.tokens["peer"] = humanToken(t, st, "peer", "peer", []string{"user", "peer"})
 	f.send(http.StatusCreated, "POST", "/api/v1/tasks/"+f.open+"/edges", model.EdgeInput{To: &f.other, Type: "blocks"}, nil)
-	if rr := jsonPost(t, h, "/projects/proj/progress/rally/add", f.session, fmt.Sprintf(`{"doc":%d}`, f.spec.ID)); rr.Code != http.StatusOK {
+	if rr := jsonPost(t, h, "/api/v1/projects/proj/progress/rally/add", f.session, fmt.Sprintf(`{"doc":%d}`, f.spec.ID)); rr.Code != http.StatusOK {
 		t.Fatalf("add to the rally = %d: %s", rr.Code, rr.Body.String())
 	}
 	return f
@@ -365,20 +367,11 @@ func (f *furnished) probes() map[string][]probe {
 		"POST /api/v1/projects/{id}/lead-handoff/authorize": {{"/api/v1/projects/proj/lead-handoff/authorize", nil}},
 		"DELETE /api/v1/projects/{id}/lead-handoff":         {{"/api/v1/projects/proj/lead-handoff", nil}},
 
-		// The cockpit's pages: forms, and the page script's JSON.
-		"POST /projects/{id}/progress/accept":             {{"/projects/proj/progress/accept", model.ProgressAcceptInput{Doc: f.second.ID}}},
-		"POST /projects/{id}/progress/plan":               {{"/projects/proj/progress/plan", model.ProgressPlanInput{Doc: f.second.ID}}},
-		"POST /projects/{id}/progress/rally/add":          {{"/projects/proj/progress/rally/add", model.ProgressRallyAddInput{Doc: f.spec.ID}}},
-		"POST /projects/{id}/progress/rally/confirm":      {{"/projects/proj/progress/rally/confirm", map[string]any{}}},
-		"POST /projects/{id}/tasks/publish":               {{"/projects/proj/tasks/publish", map[string]any{"task": f.draft}}},
-		"POST /projects/{id}/milestones/{mid}/references": {{"/projects/proj/milestones/" + f.milestone + "/references", url.Values{"deliverable": {f.deliverable}}}},
-		"POST /projects/{id}/deliverables":                {{"/projects/proj/deliverables", url.Values{"name": {"Late piece"}}}},
-		"POST /deliverables/{id}/report":                  {{"/deliverables/" + f.deliverable + "/report", url.Values{"state": {"published"}}}},
-		"POST /projects/{id}/deleted/tasks/restore":       {{"/projects/proj/deleted/tasks/restore", url.Values{"task": {f.done}}}},
-		"POST /projects/{id}/deleted/docs/restore":        {{"/projects/proj/deleted/docs/restore", url.Values{"doc": {fmt.Sprint(f.spec.ID)}}}},
-		"POST /projects/{id}/rule/{n}/accept":             {{"/projects/proj/rule/1/accept", map[string]any{}}},
-		"POST /approvals/{id}/decide":                     {{fmt.Sprintf("/approvals/%d/decide", f.approval), url.Values{"decision": {"approve"}, "revision": {"v1"}}}},
-		"POST /approvals/{id}/note":                       {{fmt.Sprintf("/approvals/%d/note", f.approval), url.Values{"note": {"Still fine."}}}},
+		"POST /api/v1/projects/{id}/tasks/publish":          {{"/api/v1/projects/proj/tasks/publish", map[string]any{"task": f.draft}}},
+		"POST /api/v1/projects/{id}/progress/accept":        {{"/api/v1/projects/proj/progress/accept", model.ProgressAcceptInput{Doc: f.second.ID}}},
+		"POST /api/v1/projects/{id}/progress/plan":          {{"/api/v1/projects/proj/progress/plan", model.ProgressPlanInput{Doc: f.second.ID}}},
+		"POST /api/v1/projects/{id}/progress/rally/add":     {{"/api/v1/projects/proj/progress/rally/add", model.ProgressRallyAddInput{Doc: f.spec.ID}}},
+		"POST /api/v1/projects/{id}/progress/rally/confirm": {{"/api/v1/projects/proj/progress/rally/confirm", map[string]any{}}},
 	}
 }
 
@@ -390,17 +383,11 @@ func (f *furnished) try(route string, p probe) *httptest.ResponseRecorder {
 	if fromBrowser[route] {
 		return f.click(method, p.path, p.body)
 	}
-	if strings.HasPrefix(p.path, "/api/") {
-		who := f.alice
-		if strings.HasSuffix(route, "/decide") && strings.Contains(route, "approvals") {
-			who = f.tokens["peer"] // whose sign-off it is
-		}
-		return doReq(f.t, f.h, method, p.path, who, p.body)
+	who := f.alice
+	if strings.HasSuffix(route, "/decide") && strings.Contains(route, "approvals") {
+		who = f.tokens["peer"] // whose sign-off it is
 	}
-	if form, ok := p.body.(url.Values); ok {
-		return doForm(f.t, f.h, p.path, form, map[string]string{"Sec-Fetch-Site": "same-origin", "Cookie": "wl_session=" + f.session})
-	}
-	return jsonPost(f.t, f.h, p.path, f.session, f.json(p.body))
+	return doReq(f.t, f.h, method, p.path, who, p.body)
 }
 
 func (f *furnished) json(body any) string {

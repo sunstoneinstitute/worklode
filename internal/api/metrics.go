@@ -1140,7 +1140,7 @@ func (s *server) observeApprovalAct(act, outcome string) {
 }
 
 // approvalActOutcome classifies a SetImpactNote error for the outcome label,
-// mirroring approvalActErr's status mapping.
+// mirroring approvalActAPIErr's status mapping.
 func approvalActOutcome(err error) string {
 	switch {
 	case err == nil:
@@ -1174,7 +1174,7 @@ func (s *server) observeApprovalDecision(decision, outcome string) {
 }
 
 // approvalDecisionOutcome classifies a DecideApproval error for the outcome
-// label, mirroring approvalActErr's status mapping. "refused_process" is a
+// label, mirroring approvalActAPIErr's status mapping. "refused_process" is a
 // decision the process does not take now, a closed project included.
 func approvalDecisionOutcome(err error) string {
 	switch {
@@ -1257,9 +1257,7 @@ var (
 	progressWriteOutcomes = []string{"ok", "refused", "conflict", "error"}
 )
 
-// observeProgressWrite records one Progress page write, called once per POST:
-// by beginJSONPost when the gate answers the request itself, by the handler
-// otherwise.
+// observeProgressWrite records one Progress page write, called once per POST.
 // Nil-safe: tests build a *server directly without initMetrics.
 func (s *server) observeProgressWrite(route, outcome string) {
 	if s.progressWrites == nil {
