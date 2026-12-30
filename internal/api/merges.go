@@ -2,6 +2,7 @@ package api
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"regexp"
 	"strings"
@@ -40,14 +41,9 @@ func (s *server) reportMerge(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	repo, err := repourl.Normalize(req.Repo)
+	repo, sha, err := parseMerge(req.Repo, req.SHA)
 	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	sha := strings.ToLower(strings.TrimSpace(req.SHA))
-	if !shaPattern.MatchString(sha) {
-		writeErr(w, http.StatusUnprocessableEntity, "sha must be a hex git object id")
 		return
 	}
 	if len(req.Tasks) == 0 {
@@ -78,6 +74,19 @@ func (s *server) reportMerge(w http.ResponseWriter, r *http.Request) {
 		results = append(results, model.MergeResult{Task: o.TaskID, Result: o.Result})
 	}
 	writeJSON(w, http.StatusOK, model.MergeReport{Repo: repo, SHA: sha, Results: results})
+}
+
+// parseMerge returns the stored form of a reported repo and commit.
+func parseMerge(rawRepo, rawSHA string) (repo, sha string, err error) {
+	repo, err = repourl.Normalize(rawRepo)
+	if err != nil {
+		return "", "", err
+	}
+	sha = strings.ToLower(strings.TrimSpace(rawSHA))
+	if !shaPattern.MatchString(sha) {
+		return "", "", errors.New("sha must be a hex git object id")
+	}
+	return repo, sha, nil
 }
 
 // mergesRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.

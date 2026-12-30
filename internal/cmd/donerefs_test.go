@@ -6,6 +6,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -124,9 +127,12 @@ type doneFixture struct {
 	root string
 }
 
-func newDoneFixture(t *testing.T) *doneFixture {
+func newDoneFixture(t *testing.T) *doneFixture { return doneFixtureOn(t, nil) }
+
+// doneFixtureOn is newDoneFixture with the server's handler wrapped.
+func doneFixtureOn(t *testing.T, wrap func(http.Handler) http.Handler) *doneFixture {
 	t.Helper()
-	st, c := testServer(t, api.Config{}, nil)
+	st, c := testServer(t, api.Config{}, wrap)
 	ctx := context.Background()
 	if err := st.CreateProject(ctx, "proj", "Proj", "PROJ"); err != nil {
 		t.Fatal(err)
@@ -274,6 +280,77 @@ func TestCloseShowsStateAfterMergeReport(t *testing.T) {
 	f.closed(id, "deployed_dev")
 }
 
+// The close ends a token scoped to its task (WL-REQ-48), so the merge has to go
+// with it.
+func TestCloseWithTaskTokenRecordsMerge(t *testing.T) {
+	f := newDoneFixture(t)
+	id, branch := f.claim("Land it")
+	gitIn(t, f.root, "merge", "--no-ff", "-m", "merge", branch)
+	tok, _, err := f.c.MintTaskToken(context.Background(), id, model.TaskTokenInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LODE_TOKEN", tok.Token)
+	stdout, stderr := setState(t, "merged", id, "--json")
+	var got model.SetTaskStateResult
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatal(err)
+	}
+	if stderr != "" || got.ID != id || got.Merge == nil || got.Merge.Result != "advanced" {
+		t.Errorf("close printed %s, stderr %q", stdout, stderr)
+	}
+	f.closed(id, "merged")
+	want := []string{"local_merge org/widgets " + gitIn(t, f.root, "rev-parse", "main")}
+	if got := f.commits(id); !reflect.DeepEqual(got, want) {
+		t.Errorf("task_commits = %v, want %v", got, want)
+	}
+}
+
+// A server from before the merge field refuses it. The close then goes without,
+// and the merge is reported after it, which a task token no longer can.
+func TestCloseOnServerWithoutMergeField(t *testing.T) {
+	refused := 0
+	f := doneFixtureOn(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/state") {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				if strings.Contains(string(body), `"merge":`) {
+					refused++
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"error": "invalid JSON body: json: unknown field \"merge\""}`)
+					return
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	id, branch := f.claim("Land it")
+	gitIn(t, f.root, "merge", "--no-ff", "-m", "merge", branch)
+	if _, stderr := setState(t, "merged", id); stderr != "" {
+		t.Errorf("stderr = %q, want none", stderr)
+	}
+	f.closed(id, "merged")
+	if got := f.commits(id); len(got) != 1 || refused != 1 {
+		t.Errorf("task_commits = %v after %d refusals, want the merge reported on its own", got, refused)
+	}
+
+	id, branch = f.claim("Land it with a task token")
+	gitIn(t, f.root, "merge", "--no-ff", "-m", "merge", branch)
+	tok, _, err := f.c.MintTaskToken(context.Background(), id, model.TaskTokenInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LODE_TOKEN", tok.Token)
+	if _, stderr := setState(t, "merged", id); !strings.Contains(stderr, "is on main, but the merge was not recorded on "+id+": server error (401)") {
+		t.Errorf("stderr = %q, want it to say the merge was not recorded", stderr)
+	}
+	f.closed(id, "merged")
+}
+
 func TestCloseWarnsWithoutMerge(t *testing.T) {
 	f := newDoneFixture(t)
 
@@ -322,6 +399,18 @@ func TestCloseWarnsWithoutMerge(t *testing.T) {
 		t.Errorf("stderr = %q, want it to say the merge was not recorded", stderr)
 	}
 	f.closed(id, "merged")
+
+	// Landed in a fork of the project's repo.
+	id, branch = f.claim("Fork")
+	gitIn(t, f.root, "merge", "--no-ff", "-m", "merge", branch)
+	addOrigin(t, f.root, "git@github.com:fork/widgets.git")
+	if _, stderr := setState(t, "merged", id); !strings.Contains(stderr, "not recorded on "+id+": its project does not map fork/widgets") {
+		t.Errorf("stderr = %q, want it to name the unmapped repo", stderr)
+	}
+	f.closed(id, "merged")
+	if got := f.commits(id); got != nil {
+		t.Errorf("a fork's merge was recorded: %v", got)
+	}
 }
 
 func TestCloseByDeclaration(t *testing.T) {

@@ -365,8 +365,7 @@ func newTaskAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&followUpTo, "follow-up-to", "",
 		"record that this task was spun out of the work on that task")
 	cmd.Flags().StringArrayVar(&governedBy, "governed-by", nil, "rule that governs the task, e.g. WL-REQ-12 (repeatable)")
-	cmd.Flags().StringVar(&workflowName, "workflow", "",
-		"which of the project's workflows governs the task (default: the project's default; see lode project workflow)")
+	taskAddWorkflowFlag(cmd, &workflowName)
 	cmd.Flags().StringSliceVar(&secretNames, "secrets", nil,
 		"org-catalog secret names this task needs, comma-separated (see `lode secret catalog`)")
 	cmd.MarkFlagRequired("title")
@@ -649,8 +648,7 @@ func newTaskEditCmd() *cobra.Command {
 	var title, body, bodyFile, concern, priority, kindFlag, milestone, plan, workflowName string
 	var needsDecomposition, humanOnly, noUpload bool
 	var secretNames, artifacts []string
-	var deliverables []string
-	var deliverableInherit, deliverableNone bool
+	var deliverables deliverableFlags
 	cmd := &cobra.Command{
 		Use:               "edit <id>",
 		Annotations:       remote(),
@@ -709,14 +707,7 @@ func newTaskEditCmd() *cobra.Command {
 			if cmd.Flags().Changed("workflow") {
 				in.Workflow = &workflowName
 			}
-			switch {
-			case cmd.Flags().Changed("deliverable"):
-				in.Deliverables = model.DoneRefsEdit{Set: true, Refs: deliverables}
-			case deliverableInherit:
-				in.Deliverables = model.DoneRefsEdit{Set: true}
-			case deliverableNone:
-				in.Deliverables = model.DoneRefsEdit{Set: true, Refs: []string{}}
-			}
+			in.Deliverables = deliverables.edit(cmd)
 			if in.Title == nil && in.Body == nil && in.Concern == nil && in.Priority == nil && in.NeedsDecomposition == nil && in.HumanOnly == nil && in.Secrets == nil && in.Artifacts == nil && in.Kind == nil && in.Milestone == nil && in.Plan == nil && in.Workflow == nil && !in.Deliverables.Set {
 				return fmt.Errorf("nothing to edit: set --title, --body, --body-file, --concern, --priority, --kind, --needs-decomposition, --human-only, --secrets, --artifact, --milestone, --plan, --workflow, --deliverable, --deliverable-inherit, or --deliverable-none")
 			}
@@ -768,16 +759,8 @@ func newTaskEditCmd() *cobra.Command {
 		"attach the task to a milestone in its own project (WL-REQ-120), or none to detach")
 	cmd.Flags().StringVar(&plan, "plan", "",
 		"link the task to the plan document it executed (ref such as WL-PLAN-7, id, or slug); refused if it already carries a different plan, no detach")
-	cmd.Flags().StringVar(&workflowName, "workflow", "",
-		"which of the project's workflows governs the task (see lode project workflow), or \"\" for the project's default; moves no task")
-	cmd.Flags().StringArrayVar(&deliverables, "deliverable", nil,
-		"declare what closes the task: merge, manual, or a deliverable id in its project (repeat the flag for each; replaces the whole list)")
-	cmd.Flags().BoolVar(&deliverableInherit, "deliverable-inherit", false,
-		"drop the task's own list, so its project's default deliverables apply again")
-	cmd.Flags().BoolVar(&deliverableNone, "deliverable-none", false,
-		"declare that nothing in particular closes the task: its body is the contract, and the project's default does not apply")
-	completeFlagValues(cmd, "deliverable", []string{model.DoneMerge, model.DoneManual})
-	cmd.MarkFlagsMutuallyExclusive("deliverable", "deliverable-inherit", "deliverable-none")
+	taskEditWorkflowFlag(cmd, &workflowName)
+	deliverables.add(cmd)
 	return cmd
 }
 
@@ -1088,7 +1071,7 @@ func newTaskStopCmd() *cobra.Command {
 
 func newTaskSubmitCmd() *cobra.Command {
 	return newTaskTransitionCmd("submit <id>", "Move your in-progress task to review, where its workflow has in_review.",
-		false, submitTask)
+		false, (*cli.Client).SubmitTask)
 }
 
 // taskSetFields are the fields `lode task set` writes. The switch below
@@ -1108,8 +1091,7 @@ var taskSetFields = []string{"state", "skills", "reviewers", "checklist"}
 // The field and a state value are checked here, before any client call, so a
 // typo names the valid values instead of costing a round trip. Whether the
 // named state is legal from where the task currently stands is not checked
-// here at all: that is the server's call, and its refusal comes back with what
-// to do about it when the task's workflow is what refused it.
+// here at all: that is the server's call.
 func newTaskSetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         "set <field> <value…> <id>",
@@ -1227,7 +1209,7 @@ everything between the field and the id is the value.
 				t, raw, err = c.SetTaskState(cmd.Context(), id, values[0])
 			}
 			if err != nil {
-				return explainUndeclaredStep(cmd.Context(), c, id, values[0], err)
+				return err
 			}
 			// The work on this task is over, so drop the current worktree's
 			// stamp exactly as the transition commands with clearBinding do.

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // Local-merge outcomes, one per reported task. They are the label values of
@@ -54,6 +56,10 @@ func RecordLocalMerge(tx *sql.Tx, now time.Time, repo, sha string, taskIDs []str
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
 
+	if err := LockTaskLines(tx, ids...); err != nil {
+		return nil, err
+	}
+
 	out := make([]LocalMergeOutcome, 0, len(ids))
 	var movedIDs []string
 	for _, taskID := range ids {
@@ -92,4 +98,44 @@ func RecordLocalMerge(tx *sql.Tx, now time.Time, repo, sha string, taskIDs []str
 		}
 	}
 	return out, nil
+}
+
+// CloseAsMerged closes taskID by hand on a merge its caller found
+// (WL-REQ-135): it records the merge, then moves the task to merged unless the
+// merge already carried it there or further. A close ManualTransition refuses
+// is refused here too, and the caller's rollback takes the merge with it.
+//
+// The merge must be in a repo the task's project maps. One that is not, such as
+// a fork's, closes the task and records nothing, and mapped is false.
+func CloseAsMerged(tx *sql.Tx, now time.Time, taskID, repo, sha string, eventID int64) (result string, mapped bool, err error) {
+	if err := tx.QueryRow(
+		`SELECT EXISTS (SELECT 1 FROM tasks t JOIN project_repos r ON r.project_id = t.project_id
+		                 WHERE t.id = $1 AND r.repo = $2)`, taskID, repo).Scan(&mapped); err != nil {
+		return "", false, fmt.Errorf("repo %s of task %s: %w", repo, taskID, err)
+	}
+	// Read without a lock: RecordLocalMerge takes the commit's row before the
+	// task's, and every reporter has to take them in that order.
+	from, err := TaskState(tx, taskID)
+	if err != nil {
+		return "", false, err
+	}
+	if !mapped || !slices.Contains([]string{"ready", "in_progress", "in_review"}, from) {
+		return "", mapped, ManualTransition(tx, now, taskID, "merged", eventID)
+	}
+	out, err := RecordLocalMerge(tx, now, repo, sha, []string{taskID}, eventID)
+	if err != nil {
+		return "", true, err
+	}
+	at, err := TaskState(tx, taskID)
+	if err != nil {
+		return "", true, err
+	}
+	if model.DeliveryRanks[at] == 0 {
+		// The merge moved nothing: the task has children, or lost its state to a
+		// concurrent writer. ManualTransition says which.
+		if err := ManualTransition(tx, now, taskID, "merged", eventID); err != nil {
+			return "", true, err
+		}
+	}
+	return out[0].Result, true, nil
 }

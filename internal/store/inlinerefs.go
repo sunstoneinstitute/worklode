@@ -669,7 +669,7 @@ func NormalizeNode(tx *sql.Tx, now time.Time, project string, kind model.NodeKin
 
 func normalizeTask(tx *sql.Tx, now time.Time, n *normalizer, id string, b *strings.Builder) error {
 	var title, body string
-	err := tx.QueryRow(`SELECT title, coalesce(body, '') FROM tasks WHERE id = $1 AND project_id = $2 FOR UPDATE`,
+	err := tx.QueryRow(`SELECT title, coalesce(body, '') FROM tasks WHERE id = $1 AND project_id = $2 FOR NO KEY UPDATE`,
 		id, n.project).Scan(&title, &body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("task %s in %s: %w", id, n.project, ErrNotFound)

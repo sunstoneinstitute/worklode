@@ -82,12 +82,15 @@ func ValidDoneRefs(tx *sql.Tx, projectID string, refs []string) error {
 
 // defaultToMerge gives projectID the default of a project with a repo when it
 // has just mapped its first one (WL-REQ-132). Only the default a project is
-// created with changes; one that names anything else was chosen.
+// created with changes: one that names anything else, or that
+// SetProjectDefaultDeliverables wrote, was chosen.
 func defaultToMerge(tx *sql.Tx, projectID string) error {
 	if _, err := tx.Exec(
 		`UPDATE projects SET default_deliverables = $2
 		  WHERE id = $1 AND default_deliverables = $3
-		    AND (SELECT count(*) FROM project_repos WHERE project_id = $1) = 1`,
+		    AND (SELECT count(*) FROM project_repos WHERE project_id = $1) = 1
+		    AND NOT EXISTS (SELECT 1 FROM events
+		                     WHERE type = 'project.default_deliverables_set' AND payload->>'project' = $1)`,
 		projectID, []string{model.DoneMerge}, []string{model.DoneManual}); err != nil {
 		return fmt.Errorf("default project %s to merge: %w", projectID, err)
 	}

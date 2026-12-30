@@ -2,10 +2,17 @@ package api_test
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"maps"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -155,5 +162,126 @@ func TestReportMergeRequiresAuth(t *testing.T) {
 	})
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("unauthenticated status = %d, want 403", rr.Code)
+	}
+}
+
+// closeOnMerge closes a task on a merge, as `lode task set state merged` does
+// from a clone that holds one.
+func closeOnMerge(t *testing.T, h http.Handler, token, id, repo, sha string) *httptest.ResponseRecorder {
+	t.Helper()
+	return doReq(t, h, "POST", "/api/v1/tasks/"+id+"/state", token,
+		model.SetTaskStateInput{State: "merged", Merge: &model.LandedMerge{Repo: repo, SHA: sha}})
+}
+
+// TestCloseRecordsItsMerge: the merge goes in with the close, in one event and
+// ahead of it, so a close that revokes the caller's own token still leaves the
+// commit a later deploy finds the task by (WL-REQ-135, WL-REQ-48).
+func TestCloseRecordsItsMerge(t *testing.T) {
+	t.Parallel()
+	st, h, admin, token := newTestServerWithAdmin(t)
+	createProject(t, st, "proj")
+	seedMergeRepo(t, st, "proj", "acme/app")
+	createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "Landed", "priority": "high", "kind": "feature"})
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/claim", token, map[string]any{"worktree": "host:/wt-1"}); rr.Code != http.StatusOK {
+		t.Fatalf("claim = %d, %s", rr.Code, rr.Body.String())
+	}
+	scoped := mintTaskToken(t, h, token, "WL-1", nil).Token
+
+	rr := closeOnMerge(t, h, scoped, "WL-1", "git@github.com:acme/app.git", "ABC1234")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("close = %d, %s", rr.Code, rr.Body.String())
+	}
+	var got model.SetTaskStateResult
+	decodeInto(t, rr, &got)
+	if got.ID != "WL-1" || got.State != "merged" || !reflect.DeepEqual(got.Merge, &model.MergeResult{Task: "WL-1", Result: "advanced"}) {
+		t.Errorf("close answered %s %s, merge %+v", got.ID, got.State, got.Merge)
+	}
+	if _, err := st.ActiveLease(t.Context(), "WL-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("lease after the close: %v, want none", err)
+	}
+	if rr := doReq(t, h, "GET", "/api/v1/tasks/WL-1", scoped, nil); rr.Code != http.StatusUnauthorized {
+		t.Errorf("the task token still works after the close: %d", rr.Code)
+	}
+	if n := queryString(t, st, `SELECT count(*)::text FROM events WHERE type = 'task.done'
+		AND payload->'merge' = '{"repo": "acme/app", "sha": "abc1234"}' AND id = (SELECT max(event_id) FROM state_log WHERE entity_id = 'WL-1' AND change->>'new' = 'merged')`); n != "1" {
+		t.Errorf("%s task.done events carry the merge and the move, want 1", n)
+	}
+	mrr := doReq(t, admin, "GET", "/metrics", "", nil)
+	if want := `worklode_local_merge_reports_total{result="advanced"} 1`; !strings.Contains(mrr.Body.String(), want) {
+		t.Errorf("/metrics misses %s", want)
+	}
+
+	if _, _, err := st.RecordEvent(t.Context(), "github", "deploy-1", "deployment_status", nil, func(tx *sql.Tx, eventID int64) error {
+		mainID, err := store.AppendMainCommit(tx, "acme/app", "def5678", st.Now())
+		if err != nil {
+			return err
+		}
+		if err := store.BumpEnvDeployGH(tx, st.Now(), "acme/app", "dev", mainID); err != nil {
+			return err
+		}
+		_, err = store.ResolveDelivery(tx, st.Now(), "WL-1", "acme/app", eventID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := queryString(t, st, `SELECT state FROM tasks WHERE id = 'WL-1'`); got != "deployed_dev" {
+		t.Errorf("a later deploy left the task %s, want deployed_dev", got)
+	}
+}
+
+// TestRefusedCloseRecordsNoMerge: a close that is refused leaves no commit, no
+// event and no count behind, and says what a close without a merge is told.
+func TestRefusedCloseRecordsNoMerge(t *testing.T) {
+	t.Parallel()
+	st, h, admin, token := newTestServerWithAdmin(t)
+	createProject(t, st, "proj")
+	seedMergeRepo(t, st, "proj", "acme/app")
+	add := func(fields map[string]any) string {
+		t.Helper()
+		body := map[string]any{"project": "proj", "title": "T", "priority": "high", "kind": "feature"}
+		maps.Copy(body, fields)
+		return createTaskViaAPI(t, h, token, body)["id"].(string)
+	}
+	ready, draft, parent, abandoned := add(nil), add(map[string]any{"draft": true}), add(nil), add(nil)
+	add(map[string]any{"parent": parent})
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/"+abandoned+"/abandon", token, nil); rr.Code != http.StatusOK {
+		t.Fatalf("abandon = %d, %s", rr.Code, rr.Body.String())
+	}
+	const facts = `SELECT (SELECT count(*) FROM events) || ' ' || (SELECT count(*) FROM main_commits) || ' ' ||
+		(SELECT count(*) FROM task_commits) || ' ' || (SELECT count(*) FROM state_log)`
+	before := queryString(t, st, facts)
+
+	for _, id := range []string{draft, parent, abandoned, "WL-404"} {
+		plain := doReq(t, h, "POST", "/api/v1/tasks/"+id+"/state", token, map[string]any{"state": "merged"})
+		rr := closeOnMerge(t, h, token, id, "acme/app", "abc1234")
+		if rr.Code < 400 || rr.Code != plain.Code || rr.Body.String() != plain.Body.String() {
+			t.Errorf("close %s = %d %s, want the refusal of a plain close: %d %s", id, rr.Code, rr.Body.String(), plain.Code, plain.Body.String())
+		}
+	}
+	for name, body := range map[string]model.SetTaskStateInput{
+		"not a repo":    {State: "merged", Merge: &model.LandedMerge{Repo: "nope", SHA: "abc1234"}},
+		"not a commit":  {State: "merged", Merge: &model.LandedMerge{Repo: "acme/app", SHA: "main"}},
+		"another state": {State: "deployed_dev", Merge: &model.LandedMerge{Repo: "acme/app", SHA: "abc1234"}},
+	} {
+		if rr := doReq(t, h, "POST", "/api/v1/tasks/"+ready+"/state", token, body); rr.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s = %d, %s; want 422", name, rr.Code, rr.Body.String())
+		}
+	}
+	if after := queryString(t, st, facts); after != before {
+		t.Errorf("events, main_commits, task_commits, state_log = %s, were %s", after, before)
+	}
+	if rr := doReq(t, admin, "GET", "/metrics", "", nil); strings.Contains(rr.Body.String(), `worklode_local_merge_reports_total{result="advanced"} 1`) {
+		t.Error("a refused close was counted as a merge report")
+	}
+
+	// A repo the project does not map closes the task and records no merge.
+	rr := closeOnMerge(t, h, token, ready, "fork/app", "abc1234")
+	var got model.SetTaskStateResult
+	decodeInto(t, rr, &got)
+	if rr.Code != http.StatusOK || got.State != "merged" || got.Merge == nil || got.Merge.Result != model.MergeUnmappedRepo {
+		t.Errorf("close on a fork's merge = %d, %s", rr.Code, rr.Body.String())
+	}
+	if n := queryString(t, st, `SELECT ((SELECT count(*) FROM main_commits) + (SELECT count(*) FROM task_commits))::text`); n != "0" {
+		t.Errorf("%s commits of an unmapped repo recorded", n)
 	}
 }

@@ -1146,7 +1146,7 @@ func TestSubmitWithoutReviewStep(t *testing.T) {
 		if err == nil {
 			t.Fatalf("lode %s succeeded, want a refusal", strings.Join(args, " "))
 		}
-		for _, want := range []string{`workflow "dataset"`, "open its pull request", "lode task complete " + task.ID} {
+		for _, want := range []string{`workflow "dataset"`, "Open the task's pull request", "lode task complete " + task.ID} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("lode %s: %q does not say %q", strings.Join(args, " "), err, want)
 			}

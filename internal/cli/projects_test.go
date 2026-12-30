@@ -38,7 +38,7 @@ func TestClientProjectsAndRepos(t *testing.T) {
 		t.Fatalf("ListProjects result = %+v", list.Projects)
 	}
 
-	if _, err := c.SetRepoDoneState(ctx, "acme/widgets", "released"); err != nil {
+	if _, _, err := c.SetRepoDoneState(ctx, "acme/widgets", "released"); err != nil {
 		t.Fatalf("SetRepoDoneState: %v", err)
 	}
 	list, _, err = c.ListProjects(ctx)
@@ -53,7 +53,7 @@ func TestClientProjectsAndRepos(t *testing.T) {
 	// never sent — one case per disjunct of the guard.
 	for _, repo := range []string{"widgets", "acme/", "/widgets", ""} {
 		t.Run("reject "+repo, func(t *testing.T) {
-			_, err := c.SetRepoDoneState(ctx, repo, "released")
+			_, _, err := c.SetRepoDoneState(ctx, repo, "released")
 			if err == nil {
 				t.Fatalf("SetRepoDoneState(%q): want error, got nil", repo)
 			}

@@ -375,7 +375,8 @@ func TestMetricsEndpointDomainFamilies(t *testing.T) {
 	t.Parallel()
 	reg := prometheus.NewRegistry()
 	st := store.OpenTestStore(t, store.WithMetrics(reg))
-	main, admin, err := api.NewServer(st, api.Config{Metrics: reg})
+	// BackgroundCtx starts the loops, whose own families register with them.
+	main, admin, err := api.NewServer(st, api.Config{Metrics: reg, BackgroundCtx: t.Context()})
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}
@@ -401,10 +402,13 @@ func TestMetricsEndpointDomainFamilies(t *testing.T) {
 		"worklode_merge_status_posts_total",
 		"worklode_body_lock_events_total",
 		"worklode_body_save_conflicts_total",
+		"worklode_store_transaction_aborts_total",
 		// The one otlp instrument that carries no label: the three
 		// CounterVecs report nothing until a request gives them a label
 		// value, so this is what proves registration happened.
 		"worklode_otlp_forward_queue_dropped_total",
+		"worklode_workflow_writes_total",
+		"worklode_automation_passes_total",
 		"worklode_automation_llm_calls_total",
 		"worklode_automation_llm_duration_seconds",
 	} {

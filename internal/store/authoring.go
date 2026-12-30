@@ -49,7 +49,7 @@ func CloseAuthoringTask(tx *sql.Tx, now time.Time, docID, eventID int64) error {
 		`SELECT t.id, t.state FROM docs d JOIN tasks t ON t.id = d.generated_by_task
 		  WHERE d.id = $1 AND t.kind = 'design' AND t.deleted_at IS NULL
 		    AND t.state IN ('ready', 'in_progress', 'in_review')
-		  FOR UPDATE OF t`, docID).Scan(&taskID, &state)
+		  FOR NO KEY UPDATE OF t`, docID).Scan(&taskID, &state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

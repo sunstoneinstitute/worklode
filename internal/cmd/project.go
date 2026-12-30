@@ -314,7 +314,7 @@ func newProjectRepoEditCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			raw, err := c.SetRepoDoneState(cmd.Context(), args[0], doneState)
+			res, raw, err := c.SetRepoDoneState(cmd.Context(), args[0], doneState)
 			if err != nil {
 				return err
 			}
@@ -322,7 +322,11 @@ func newProjectRepoEditCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s done-state: %s\n", args[0], doneState)
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "%s done-state: %s\n", args[0], doneState)
+			for _, warning := range res.Warnings {
+				fmt.Fprintf(out, "warning: %s\n", warning)
+			}
 			return nil
 		},
 	}

@@ -122,6 +122,14 @@ type SetRepoDoneStateInput struct {
 	DoneState string `json:"done_state"`
 }
 
+// SetRepoDoneStateResult is the response of that endpoint when it has something
+// to say, with status 200. Without a warning it answers 204 and no body.
+type SetRepoDoneStateResult struct {
+	Repo      string   `json:"repo"`
+	DoneState string   `json:"done_state"`
+	Warnings  []string `json:"warnings,omitempty"`
+}
+
 // AddRepoResult is the response from AddRepo. Warnings are non-fatal setup
 // problems — the mapping was created regardless.
 type AddRepoResult struct {

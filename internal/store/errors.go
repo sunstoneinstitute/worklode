@@ -122,14 +122,27 @@ var (
 // UndeclaredTransitionError refuses an edge that some workflow declares and the
 // one governing the task does not (WL-REQ-146). It wraps ErrBadTransition; a
 // caller that tolerates a project having no such step tells it apart from a
-// wrong from-state with errors.As.
+// wrong from-state with errors.As. Its text ends in what to do instead, since
+// the refusal alone leaves a worker that finished with no way to say so.
 type UndeclaredTransitionError struct {
-	Task, From, To, Workflow string
+	Task, From, To, Workflow, Project string
+	// OnceStarted is set when the workflow has the step from in_progress, so a
+	// ready task only has to be claimed first.
+	OnceStarted bool
 }
 
 func (e *UndeclaredTransitionError) Error() string {
-	return fmt.Sprintf("task %s: %s -> %s is not declared by workflow %q: %v",
-		e.Task, e.From, e.To, e.Workflow, ErrBadTransition)
+	advice := fmt.Sprintf("`lode project workflow %s` lists the steps it has, and `lode task edit %s --workflow <name>` puts the task under another",
+		e.Project, e.Task)
+	switch {
+	case e.From == "ready" && e.OnceStarted:
+		advice = fmt.Sprintf("Claim %s or start it with `lode task start %s`, then try again", e.Task, e.Task)
+	case e.From == "in_progress" && e.To == "in_review":
+		advice = fmt.Sprintf("Open the task's pull request, whose merge moves it on, or close work that is not code with `lode task complete %s`. Otherwise, %s",
+			e.Task, advice)
+	}
+	return fmt.Sprintf("task %s: workflow %q has no step %s -> %s: %v. %s",
+		e.Task, e.Workflow, e.From, e.To, ErrBadTransition, advice)
 }
 
 func (e *UndeclaredTransitionError) Unwrap() error { return ErrBadTransition }
@@ -169,6 +182,19 @@ func isUniqueViolationOn(err error, constraint string) bool {
 // violation (SQLSTATE 23514) on the named constraint.
 func isCheckViolationOn(err error, constraint string) bool {
 	return pgViolation(err, "23514", constraint)
+}
+
+// abortCause names why Postgres aborted a transaction that would succeed run
+// again: "deadlock" (SQLSTATE 40P01), "serialization" (40001), or "" when err is
+// anything else.
+func abortCause(err error) string {
+	switch {
+	case pgViolation(err, "40P01", ""):
+		return "deadlock"
+	case pgViolation(err, "40001", ""):
+		return "serialization"
+	}
+	return ""
 }
 
 // IsTransient reports whether err is the database's trouble and none of the

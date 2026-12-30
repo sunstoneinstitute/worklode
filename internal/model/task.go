@@ -136,6 +136,18 @@ type CompleteTaskInput struct {
 // the delivery state to move the task into.
 type SetTaskStateInput struct {
 	State string `json:"state"`
+	// Merge is a merge of the task's branch the caller found in its clone, for
+	// state merged only. It is recorded and the task closed in one step
+	// (WL-REQ-135).
+	Merge *LandedMerge `json:"merge,omitempty"`
+}
+
+// SetTaskStateResult is the response of that endpoint. Merge says what became
+// of the merge the request named: a MergeResult of a merge report, or
+// MergeUnmappedRepo. It is absent when the request named none.
+type SetTaskStateResult struct {
+	Task
+	Merge *MergeResult `json:"merge,omitempty"`
 }
 
 // SettableTaskStates are the states that endpoint accepts (WL-REQ-306) — the

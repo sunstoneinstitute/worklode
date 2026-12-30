@@ -18,6 +18,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/refkind"
 	"github.com/sunstoneinstitute/worklode/internal/repourl"
 	"github.com/sunstoneinstitute/worklode/internal/store"
+	"github.com/sunstoneinstitute/worklode/internal/workflow"
 )
 
 // validActorKinds is the actors.kind CHECK constraint, mirrored in Go so
@@ -402,9 +403,27 @@ func (s *server) addRepo(w http.ResponseWriter, r *http.Request) {
 		}()
 		wg.Wait()
 	}
+	warnings = append(warnings, s.doneStateWarnings(r.Context(), id, req.Repo, doneState)...)
 	writeJSON(w, http.StatusCreated, model.AddRepoResult{
 		ProjectID: id, Repo: req.Repo, DoneState: doneState, Warnings: warnings,
 	})
+}
+
+// doneStateWarnings says when the project's default workflow cannot bring work
+// to the done state repo was just given (WL-REQ-152). A project that chose no
+// workflow has none. The write already happened, so a failed read is logged.
+func (s *server) doneStateWarnings(ctx context.Context, project, repo, doneState string) []string {
+	pw, err := s.st.ProjectWorkflows(ctx, project)
+	if err != nil {
+		s.log.Error("read workflows for a repo's done state", "project", project, "repo", repo, "err", err)
+		return nil
+	}
+	if pw == nil {
+		return nil
+	}
+	// Without the automations: their warnings are not about this repo.
+	return workflow.Warnings(&model.ProjectWorkflows{Default: pw.Default, Workflows: pw.Workflows},
+		[]model.RepoMapping{{Repo: repo, DoneState: doneState}}, nil)
 }
 
 // subscriptionWarnings names the events the webhook handler routes that this
@@ -466,7 +485,8 @@ func (s *server) discoverDoneState(ctx context.Context, repo string) string {
 const doneStateErrMsg = "invalid done_state: must be merged, deployed_prod, or released"
 
 // patchRepo handles PATCH /api/v1/repos/{owner}/{name}: currently only
-// done_state is settable.
+// done_state is settable. It answers 204, as it did before there was anything to
+// warn about, and 200 with a body only when there is.
 func (s *server) patchRepo(w http.ResponseWriter, r *http.Request) {
 	repo := r.PathValue("owner") + "/" + r.PathValue("name")
 	var req model.SetRepoDoneStateInput
@@ -484,7 +504,17 @@ func (s *server) patchRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.observeRepoMapping("edit", "ok")
-	w.WriteHeader(http.StatusNoContent)
+	var warnings []string
+	if p, err := s.st.ProjectForRepo(r.Context(), repo); err != nil {
+		s.log.Error("find the project of an edited repo", "repo", repo, "err", err)
+	} else {
+		warnings = s.doneStateWarnings(r.Context(), p.ID, repo, req.DoneState)
+	}
+	if len(warnings) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, model.SetRepoDoneStateResult{Repo: repo, DoneState: req.DoneState, Warnings: warnings})
 }
 
 // removeRepo handles DELETE /api/v1/repos/{owner}/{name}: unmap the repo from
@@ -653,7 +683,7 @@ var adminRouteDocs = map[string]routeDoc{
 	"PATCH /api/v1/repos/{owner}/{name}": {
 		summary:   "Set a mapped repo's done state",
 		request:   model.SetRepoDoneStateInput{},
-		responses: map[int]any{http.StatusNoContent: nil},
+		responses: map[int]any{http.StatusNoContent: nil, http.StatusOK: model.SetRepoDoneStateResult{}},
 	},
 	"DELETE /api/v1/repos/{owner}/{name}": {
 		summary:   "Unmap a repo from its project",

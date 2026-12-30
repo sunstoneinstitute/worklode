@@ -75,7 +75,7 @@ func (s *Store) SettledReviewTasks(ctx context.Context) ([]string, error) {
 // new work since SettledReviewTasks is ErrBadTransition.
 func CompleteSettledReview(tx *sql.Tx, now time.Time, taskID string, cause, eventID int64) error {
 	var state string
-	err := tx.QueryRow(`SELECT t.state FROM tasks t WHERE t.id = $1 AND `+settledReview+` FOR UPDATE OF t`,
+	err := tx.QueryRow(`SELECT t.state FROM tasks t WHERE t.id = $1 AND `+settledReview+` FOR NO KEY UPDATE OF t`,
 		taskID).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("review task %s is no longer open and settled: %w", taskID, ErrBadTransition)

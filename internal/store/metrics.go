@@ -70,6 +70,7 @@ type storeMetrics struct {
 	bodyLocksHeld          *prometheus.GaugeVec
 	bodyLockEvents         *prometheus.CounterVec
 	bodySaveConflicts      *prometheus.CounterVec
+	txAborts               *prometheus.CounterVec
 }
 
 func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
@@ -214,6 +215,16 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 			Name: "worklode_body_save_conflicts_total",
 			Help: "Refused body saves by kind (doc|rule|task) and reason (moved|lock) (WL-REQ-1868).",
 		}, []string{"kind", "reason"}),
+		txAborts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_store_transaction_aborts_total",
+			Help: "Transactions Postgres aborted by cause (deadlock|serialization) and outcome: retried ran again, gave_up returned the error.",
+		}, []string{"cause", "outcome"}),
+	}
+	reg.MustRegister(m.txAborts)
+	for _, cause := range []string{"deadlock", "serialization"} {
+		for _, o := range []string{"retried", "gave_up"} {
+			m.txAborts.WithLabelValues(cause, o)
+		}
 	}
 	reg.MustRegister(m.ruleTermEdges, m.derivedDependencyEdges)
 	for _, typ := range []string{"buildDependsOn", "deployDependsOn"} {
@@ -794,6 +805,14 @@ func (m *storeMetrics) lockEvent(kind, event string, n int) {
 		return
 	}
 	m.bodyLockEvents.WithLabelValues(kind, event).Add(float64(n))
+}
+
+// txAbort records one transaction Postgres aborted.
+func (m *storeMetrics) txAbort(cause, outcome string) {
+	if m == nil {
+		return
+	}
+	m.txAborts.WithLabelValues(cause, outcome).Inc()
 }
 
 // BodySaveConflict counts one refused body save (reason moved|lock). The save

@@ -399,7 +399,7 @@ func lockedBody(tx *sql.Tx, kind, subjectID string) (string, error) {
 		return body, nil
 	case "task":
 		var body sql.NullString
-		err := tx.QueryRow(`SELECT body FROM tasks WHERE id = $1 FOR UPDATE`, subjectID).Scan(&body)
+		err := tx.QueryRow(`SELECT body FROM tasks WHERE id = $1 FOR NO KEY UPDATE`, subjectID).Scan(&body)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrNotFound
 		}

@@ -105,7 +105,9 @@ func TestUndeclaredTransitionNamesTheWorkflow(t *testing.T) {
 	walkTo(t, s, task.ID, "in_progress")
 
 	err := transition(t, s, taskTestNow, task.ID, "in_progress", "in_review")
-	want := "task " + task.ID + `: in_progress -> in_review is not declared by workflow "bare": invalid state transition`
+	want := "task " + task.ID + `: workflow "bare" has no step in_progress -> in_review: invalid state transition. ` +
+		"Open the task's pull request, whose merge moves it on, or close work that is not code with `lode task complete " + task.ID + "`. " +
+		"Otherwise, `lode project workflow horndb` lists the steps it has, and `lode task edit " + task.ID + " --workflow <name>` puts the task under another"
 	var undeclared *UndeclaredTransitionError
 	if err == nil || err.Error() != want || !errors.As(err, &undeclared) || !errors.Is(err, ErrBadTransition) {
 		t.Errorf("undeclared entry: %v, want %q", err, want)

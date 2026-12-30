@@ -141,6 +141,7 @@ func TestStoreMetricsNilSafe(t *testing.T) {
 	m.termEdges(1, 1)
 	m.gap("recorded")
 	m.fix("started", "recorded")
+	m.txAbort("deadlock", "retried")
 }
 
 // TestEscalationMetrics drives the three outcomes of EscalateTask —

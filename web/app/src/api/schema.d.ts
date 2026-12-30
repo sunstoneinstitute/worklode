@@ -5581,6 +5581,15 @@ export interface paths {
                 };
             };
             responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SetRepoDoneStateResult"];
+                    };
+                };
                 /** @description No Content */
                 204: {
                     headers: {
@@ -9370,7 +9379,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Task"];
+                        "application/json": components["schemas"]["SetTaskStateResult"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -11149,6 +11158,10 @@ export interface components {
         LadderEventResult: {
             recorded?: boolean;
         };
+        LandedMerge: {
+            repo?: string;
+            sha?: string;
+        };
         LeadHandoff: {
             editor_authorized_by?: string;
             from?: string;
@@ -12066,6 +12079,11 @@ export interface components {
         SetRepoDoneStateInput: {
             done_state?: string;
         };
+        SetRepoDoneStateResult: {
+            done_state?: string;
+            repo?: string;
+            warnings?: string[];
+        };
         SetSkillsInput: {
             skills?: string[] | null;
         };
@@ -12073,7 +12091,43 @@ export interface components {
             reviewers?: string[] | null;
         };
         SetTaskStateInput: {
+            merge?: components["schemas"]["LandedMerge"];
             state?: string;
+        };
+        SetTaskStateResult: {
+            about_anchor?: string;
+            /** Format: int64 */
+            about_doc?: number;
+            assignee?: string;
+            body?: string;
+            branch?: string;
+            closed?: boolean;
+            concern?: string;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            deliverables?: string[] | null;
+            due?: string;
+            human_only?: boolean;
+            id?: string;
+            /** Format: int64 */
+            informed_by?: number;
+            kind?: string;
+            merge?: components["schemas"]["MergeResult"];
+            milestone?: string;
+            needs_decomposition?: boolean;
+            /** Format: int64 */
+            plan_doc?: number;
+            priority?: string;
+            project?: string;
+            secrets?: string[] | null;
+            skills?: string[] | null;
+            state?: string;
+            title?: string;
+            tombstone?: components["schemas"]["Tombstone"];
+            /** Format: date-time */
+            updated_at?: string;
+            workflow?: string;
         };
         Skill: {
             deleted?: boolean;
