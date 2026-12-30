@@ -1,0 +1,128 @@
+// main.jsx is the page once loader.js has started the worker: it mounts the
+// app, answers its requests from the server in the worker (bridge.js), and
+// lets the visitor choose who they are.
+import { StrictMode } from "react"
+import { createRoot } from "react-dom/client"
+import { QueryClientProvider } from "@tanstack/react-query"
+import { RouterProvider, createMemoryHistory } from "@tanstack/react-router"
+import "@/index.css"
+import { browser } from "@/api/queries"
+import { createQueryClient } from "@/api/query-client"
+import { createAppRouter } from "@/router"
+import spaRoutes from "@/routes.json"
+import { connect } from "./bridge.js"
+import { cockpit } from "./cockpit.js"
+import "./page.css"
+
+const { personas, worker: starting, failed } = window.TRYPAGE // loader.js
+const $ = (id) => document.getElementById(id)
+
+/** Storage that a sandboxed page may not have; the app keeps drafts in it. */
+function ensureStorage(name) {
+  try {
+    window[name].getItem("x")
+  } catch {
+    const store = {}
+    const method = (value) => ({ value, enumerable: false })
+    Object.defineProperties(store, {
+      getItem: method((key) => (Object.hasOwn(store, key) ? store[key] : null)),
+      setItem: method((key, value) => void (store[key] = String(value))),
+      removeItem: method((key) => void delete store[key]),
+      clear: method(() => Object.keys(store).forEach((key) => delete store[key])),
+    })
+    Object.defineProperty(window, name, { value: store, configurable: true })
+  }
+}
+
+// --- the page --------------------------------------------------------------
+
+const ORIGIN = location.origin
+const onApp = new RegExp(`^(?:${spaRoutes.map((r) => r.replace(/\$\w+/g, "[^/]+")).join("|")})/?$`)
+
+async function main() {
+  ensureStorage("localStorage")
+  ensureStorage("sessionStorage")
+  const worker = await starting
+  const newPort = () => {
+    const { port1, port2 } = new MessageChannel()
+    worker.postMessage({ type: "port", port: port1 }, [port1])
+    return port2
+  }
+
+  const history = createMemoryHistory({ initialEntries: ["/ideas"] })
+  const bridge = connect(Promise.resolve(newPort()), { origin: ORIGIN, path: () => history.location.pathname })
+  bridge.install()
+
+  const pages = cockpit({
+    host: $("cockpit"),
+    origin: ORIGIN,
+    bridge,
+    newPort,
+    go: (path) => history.push(path),
+    landed(path) {
+      here = path
+      history.replace(path)
+      return onApp.test(path.split(/[?#]/)[0])
+    },
+  })
+
+  let here = "/ideas"
+  function moved({ location: { pathname, href } }) {
+    $("bar-path").value = href
+    $("bar-back").disabled = !history.canGoBack()
+    if (onApp.test(pathname)) pages.close()
+    else if (href !== here || $("cockpit").hidden) void pages.open(href).catch((err) => failed(String(err)))
+    here = href
+  }
+  history.subscribe(moved)
+
+  let root
+  function mount() {
+    root?.unmount()
+    root = createRoot($("root"))
+    const queryClient = createQueryClient()
+    root.render(
+      <StrictMode>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={createAppRouter({ history, queryClient })} />
+        </QueryClientProvider>
+      </StrictMode>,
+    )
+    $("cockpit").hidden = true
+    moved({ location: history.location })
+  }
+
+  async function become(username) {
+    await bridge.login(username)
+    mount()
+  }
+  // The app sends a visitor whose session ended to the login page
+  browser.assign = () => void become($("bar-who").value)
+
+  $("bar-who").replaceChildren(...personas.map((p) => new Option(`${p.name}, ${p.role.toLowerCase()}`, p.username)))
+  $("bar-who").onchange = (event) => void become(event.target.value)
+  $("bar-back").onclick = () => history.back()
+  $("bar-go").onsubmit = (event) => {
+    event.preventDefault()
+    history.push(`/${$("bar-path").value.replace(/^\/+/, "")}`)
+  }
+  $("bar-reset").onclick = () => location.reload()
+
+  // The app follows its own links; the rest are plain ones that a browser
+  // would load as a new document
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest?.("a[href]")
+    if (!link || event.defaultPrevented || event.button) return
+    const href = link.getAttribute("href")
+    if (href.startsWith("#") || bridge.serverPath(href) === null) return
+    event.preventDefault()
+    history.push(href)
+  })
+
+  mount()
+  $("bar").hidden = false
+  $("load").hidden = true
+  document.documentElement.dataset.trypage = "ready"
+}
+
+main().catch((err) => failed(String(err?.message ?? err)))
