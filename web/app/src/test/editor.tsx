@@ -48,7 +48,7 @@ export async function renderBody(blocks: Blocks, props: Partial<React.ComponentP
   const view = () => editor!.prosemirrorView!
 
   function press(key: string, modifiers: { shiftKey?: boolean; ctrlKey?: boolean } = {}) {
-    const code = { Enter: 13, Tab: 9, Backspace: 8 }[key] ?? key.toUpperCase().charCodeAt(0)
+    const code = { Enter: 13, Tab: 9, Backspace: 8, Delete: 46 }[key] ?? key.toUpperCase().charCodeAt(0)
     act(() => void fireEvent.keyDown(view().dom, { key, keyCode: code, ...modifiers }))
   }
   function type(text: string) {

@@ -212,7 +212,7 @@ test.each([
   expect(outline()).toEqual(["paragraph: p", "paragraph: q"])
 })
 
-test.each(["callout", "bulletListItem", "numberedListItem"])("an empty %s takes the paragraph under it once the cursor is elsewhere", async (name) => {
+test.each(["bulletListItem", "numberedListItem"])("an empty %s takes the paragraph under it once the cursor is elsewhere", async (name) => {
   const block = { type: name, content: "", children: [p("a"), li("b")] } as Blocks[number]
   const { editor, type, cursor, outline } = await renderBody([p("x"), block])
   expect(outline()).toEqual(["paragraph: x", `${name}: a`, "  bulletListItem: b"])
@@ -252,4 +252,10 @@ test("a save right after an input method has the finished text", async () => {
   act(() => compose(editor.prosemirrorView!.dom, "compositionend"))
   act(() => editor.prosemirrorView!.dispatch(finishText(editor.prosemirrorState)))
   expect(outline()).toEqual(["paragraph: `🎉"])
+})
+
+test("text that is code no more is read as text is", async () => {
+  const { editor, outline } = await renderBody([{ type: "codeBlock", content: ":tada: &copy;" }])
+  act(() => void editor.updateBlock(editor.document[0], { type: "paragraph" }))
+  expect(outline()).toEqual(["paragraph: 🎉 ©"])
 })

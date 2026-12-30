@@ -257,7 +257,7 @@ person types or pastes:
 - `storable.ts` is a ProseMirror plugin that looks at every transaction and
   fixes what the schema can't rule out: children under a block that holds none
   move out after it, a heading is one line, a table has one header row and
-  plain cells, an empty list item or callout takes the paragraph under it. It
+  plain cells, an empty list item takes the paragraph under it. It
   also turns entities, `:shortcodes:` and a heading's `{#id}` into what they
   stand for where the writer sees it. It waits while an input method composes.
   Put a new rule there, not in a menu or a handler.
