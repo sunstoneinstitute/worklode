@@ -62,6 +62,9 @@ func weigh(ctx context.Context, c Change, fs []Finding, o Options) (risk, cost f
 		if w.Finding < 0 || w.Finding >= len(fs) {
 			continue
 		}
+		if weighed[w.Finding] {
+			return 0, ans.cost, fmt.Errorf("weigh the findings: two weights for %q", fs[w.Finding].Title)
+		}
 		if !(w.Fix >= 0 && w.Fix <= 1) {
 			return 0, ans.cost, fmt.Errorf("weigh the findings: %v is no chance", w.Fix)
 		}
