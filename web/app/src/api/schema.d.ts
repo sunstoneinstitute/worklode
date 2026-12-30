@@ -3073,7 +3073,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        /** Delete a private idea, or tombstone a shared one and its task */
+        /** Delete a private idea, or a shared one before Selection (its author or adopter) */
         delete: {
             parameters: {
                 query?: never;
@@ -3122,57 +3122,6 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": components["schemas"]["PatchIdeaInput"];
-                };
-            };
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Idea"];
-                    };
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        trace?: never;
-    };
-    "/api/v1/ideas/{id}/intake": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Set a shared idea's intake fields */
-        patch: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["PatchIdeaIntakeInput"];
                 };
             };
             responses: {
@@ -11928,10 +11877,6 @@ export interface components {
             story_type?: null | string;
             title?: null | string;
             type?: null | string;
-        };
-        PatchIdeaIntakeInput: {
-            decision?: string;
-            pre_research_authorized?: boolean;
         };
         PatchProjectDocumentInput: {
             category?: null | string;

@@ -1,6 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { http, HttpResponse } from "msw"
 import { afterEach, describe, expect, it } from "vitest"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
@@ -35,7 +34,6 @@ describe("/ideas/$ideaId/intake", () => {
     expect(await screen.findByRole("heading", { name: "Glacier retreat explainer" })).toBeInTheDocument()
     expect(screen.getByRole("region", { name: "Pitch" })).toBeInTheDocument()
     expect(within(screen.getByRole("region", { name: "Private idea" })).getByRole("button", { name: "Share" })).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Authorize AI pre-research" })).not.toBeInTheDocument()
     expect(screen.queryByRole("list", { name: "Intake progress" })).not.toBeInTheDocument()
     expect(urls).toEqual([])
   })
@@ -52,49 +50,17 @@ describe("/ideas/$ideaId/intake", () => {
     expect(screen.queryByRole("region", { name: "Private idea" })).not.toBeInTheDocument()
   })
 
-  it("authorizes pre-research, and the second step is done once a pre-research row exists", async () => {
-    const user = userEvent.setup()
+  it("keeps pre-research to do until Gate 1 authorizes it", async () => {
     await renderApp(`/ideas/${SHARED}/intake`)
     await screen.findByRole("list", { name: "Intake progress" })
     await waitFor(() => expect(steps()).toEqual(["Litmus(done)", "AI Pre-Research(to do)", "Decision(to do)"]))
-
-    await user.click(screen.getByRole("button", { name: "Authorize AI pre-research" }))
-    await waitFor(() => expect(steps()).toEqual(["Litmus(done)", "AI Pre-Research(done)", "Decision(to do)"]))
-    expect(db.ideas.find((i) => i.id === SHARED)?.intake).toEqual({ pre_research_authorized: true, decision: "" })
-    expect(screen.getByRole("button", { name: "Accept" })).toBeInTheDocument()
   })
 
-  it("records Accept optimistically", async () => {
-    const user = userEvent.setup()
-    db.ideas.find((i) => i.id === SHARED)!.intake = { pre_research_authorized: true, decision: "" }
-    let release = () => {}
-    const held = new Promise<void>((resolve) => (release = resolve))
-    let sent: unknown
-    server.use(
-      http.patch("/api/v1/ideas/:id/intake", async ({ request }) => {
-        sent = await request.json()
-        await held
-        return HttpResponse.json(db.ideas.find((i) => i.id === SHARED))
-      }),
-    )
+  it("shows a recorded decision", async () => {
+    db.ideas.find((i) => i.id === SHARED)!.intake = { pre_research_authorized: true, decision: "accept" }
     await renderApp(`/ideas/${SHARED}/intake`)
-    await user.click(await screen.findByRole("button", { name: "Accept" }))
-
-    // Before the server answers
     expect(await screen.findByText("Decision recorded: Accepted")).toBeInTheDocument()
-    await waitFor(() => expect(sent).toEqual({ pre_research_authorized: true, decision: "accept" }))
-    release()
-  })
-
-  it("rolls the decision back when the server refuses it", async () => {
-    const user = userEvent.setup()
-    server.use(http.patch("/api/v1/ideas/:id/intake", () => HttpResponse.json({ error: "decision refused" }, { status: 400 })))
-    await renderApp(`/ideas/${SHARED}/intake`)
-    await user.click(await screen.findByRole("button", { name: "Park" }))
-
-    expect(await screen.findByText("decision refused")).toBeInTheDocument()
-    await waitFor(() => expect(steps()).toContain("Decision(to do)"))
-    expect(screen.queryByText("Decision recorded: Parked")).not.toBeInTheDocument()
+    await waitFor(() => expect(steps()).toEqual(["Litmus(done)", "AI Pre-Research(done)", "Decision(done)"]))
   })
 
   it("adds a source with the sources category", async () => {

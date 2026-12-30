@@ -1,13 +1,12 @@
 import { useCallback, useRef, useState } from "react"
 import { useParams } from "@tanstack/react-router"
 import { format, parseISO } from "date-fns"
-import { useCreateIdeaSource, useDeleteDocument, useSaveIntake, useShareIdea, useUpdateDocument } from "@/api/mutations"
+import { useCreateIdeaSource, useDeleteDocument, useShareIdea, useUpdateDocument } from "@/api/mutations"
 import { HttpError, useCrew, useIdea, useIdeaSources, useLitmusTests, useMe, usePreResearch } from "@/api/queries"
 import type { Idea, ProjectDocument } from "@/api/types"
 import { SOURCE_COLUMNS } from "@/components/DocumentList"
 import { IdeaForm, type IdeaFormHandle } from "@/components/IdeaForm"
 import { SHARE_IDEA_CONFIRM } from "@/components/IdeaList"
-import { TaskHighlight } from "@/components/TaskHighlight"
 import { CheckIcon, PencilIcon } from "@/components/icons"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -27,12 +26,6 @@ type LitmusTest = NonNullable<ReturnType<typeof useLitmusTests>["data"]>[number]
 
 const GRADIENT = "bg-gradient-to-br from-gradient-start to-gradient-end"
 
-// Same filled button style as ConfirmDialog's Yes
-const FILLED_BUTTON =
-  "h-8 whitespace-nowrap cursor-pointer rounded-full border border-button-bg bg-button-bg px-4 text-sm text-button-text transition-colors hover:border-primary hover:bg-primary dark:hover:border-highlight dark:hover:bg-highlight dark:hover:text-text-dark"
-// The quieter choices: outlined, filling with the outline's color on hover
-const QUIET_BUTTON =
-  "h-8 whitespace-nowrap cursor-pointer rounded-full border border-text-primary px-4 text-sm transition-colors hover:bg-text-primary hover:text-background dark:hover:border-highlight dark:hover:bg-highlight dark:hover:text-text-dark"
 const OUTLINED_BUTTON =
   "rounded-full border border-text-primary bg-transparent px-4 text-text-primary hover:bg-text-primary hover:text-background dark:hover:border-highlight dark:hover:bg-highlight dark:hover:text-text-dark"
 
@@ -41,44 +34,6 @@ const DECISION_LABELS: Record<string, string> = {
   narrow: "Narrowed",
   park: "Parked",
   stop: "Stopped",
-}
-
-/**
- * The decision buttons (WL-REQ-1807): "Authorize AI pre-research", then
- * "Accept", each with Narrow, Park and Stop as quieter alternatives. They
- * record the decision and nothing else.
- */
-function IntakeActions({ intake, onChange }: { intake: Intake; onChange: (next: Intake) => void }) {
-  const decide = (decision: string) => onChange({ ...intake, decision })
-  return (
-    <>
-      {intake.pre_research_authorized ? (
-        <button type="button" className={FILLED_BUTTON} onClick={() => decide("accept")}>
-          Accept
-        </button>
-      ) : (
-        <button type="button" className={FILLED_BUTTON} onClick={() => onChange({ ...intake, pre_research_authorized: true })}>
-          Authorize AI pre-research
-        </button>
-      )}
-      <span className="flex flex-wrap gap-2.5">
-        <button type="button" className={QUIET_BUTTON} onClick={() => decide("narrow")}>
-          Narrow
-        </button>
-        <button type="button" className={QUIET_BUTTON} onClick={() => decide("park")}>
-          Park
-        </button>
-        {/* Dark text on the soft red: red text on this card is under 3:1 */}
-        <button
-          type="button"
-          className="h-8 cursor-pointer rounded-full bg-destructive/20 px-4 text-sm transition-colors hover:bg-destructive hover:text-text-dark"
-          onClick={() => decide("stop")}
-        >
-          Stop
-        </button>
-      </span>
-    </>
-  )
 }
 
 /** Where intake stands, from `intake` and which findings exist (WL-PLAN-157 D2) */
@@ -307,8 +262,8 @@ type Section = (typeof SECTIONS)[number]["value"]
 /**
  * One idea's Intake page (WL-REQ-1807). A private idea shows its pitch and
  * the Share panel only, and none of the findings routes is called. A shared
- * one adds the intake summary, the decision buttons, and its litmus tests,
- * pre-research and sources.
+ * one adds the intake summary, its litmus tests, pre-research and sources. The
+ * gates are recorded through /api/v1/intake (WL-REQ-1610).
  */
 export function IdeaIntake() {
   const { ideaId } = useParams({ from: "/ideas/$ideaId/intake" })
@@ -318,7 +273,6 @@ export function IdeaIntake() {
   const litmus = useLitmusTests(ideaId, shared)
   const research = usePreResearch(ideaId, shared)
   const crew = useCrew()
-  const saveIntake = useSaveIntake()
   const [section, setSection] = useState<Section>("pitch")
   const [editingPitch, setEditingPitch] = useState(false)
   const pitchFormRef = useRef<IdeaFormHandle>(null)
@@ -352,27 +306,8 @@ export function IdeaIntake() {
   // AI Pre-Research only once it is authorized
   const sections = SECTIONS.filter((option) => option.value !== "pre-research" || intake.pre_research_authorized)
 
-  // The summary band, then the decision (while one is waiting): the
-  // gradient sidebar on desktop, a band under the title on mobile
-  const sidebar = (
-    <>
-      <IntakeSummary {...summary} />
-      {intake.decision ? null : (
-        <div className="px-5 py-panel 2xl:px-panel 2xl:pr-page">
-          <TaskHighlight
-            title="You have a decision to make on this pitch"
-            detail={
-              intake.pre_research_authorized
-                ? "Your acceptance is needed to start the project."
-                : "Your decision is required to authorize pre-research for this idea."
-            }
-          >
-            <IntakeActions intake={intake} onChange={(next) => saveIntake.mutate({ id: ideaId, patch: { intake: next } })} />
-          </TaskHighlight>
-        </div>
-      )}
-    </>
-  )
+  // The gradient sidebar on desktop, a band under the title on mobile
+  const sidebar = <IntakeSummary {...summary} />
 
   return (
     <div className="min-h-screen bg-background pt-13 lg:flex lg:flex-col lg:pt-19">
