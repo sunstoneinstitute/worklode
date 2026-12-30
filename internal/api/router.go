@@ -107,6 +107,7 @@ var routeGuards = map[string]routeGuard{
 	"GET /projects/{projectId}/crew":      guarded(permWebRead),
 	"GET /projects/{projectId}/documents": guarded(permWebRead),
 	"GET /projects/{projectId}":           guarded(permWebRead),
+	"GET /projects/{projectId}/deleted":   guarded(permWebRead),
 	// The rule body editor; the document and task one is served through
 	// "GET /projects/{proj}/{kind}/{n}/{ver}" (spaViaCanonical).
 	"GET /projects/{projectId}/rule/{n}/edit":      guarded(permWebRead),
@@ -151,22 +152,14 @@ var routeGuards = map[string]routeGuard{
 	// deliverable ids are globally unique, and the handler reads the project
 	// off the deliverable for the redirect.
 	"POST /deliverables/{id}/report": guarded(permWebWrite),
-	// The cockpit's tombstone review (WL-REQ-117) and its two Restore buttons.
-	// Reading the page is an ordinary web read; restoring carries the
-	// permission the JSON API's undelete carries — permTaskWrite for a task,
-	// permDocWrite for a document (WL-REQ-117) — rather than permWebWrite, which
-	// is why they are two routes and not one.
-	"GET /projects/{id}/deleted":                guarded(permWebRead),
-	"POST /projects/{id}/deleted/tasks/restore": guarded(permTaskWrite),
-	"POST /projects/{id}/deleted/docs/restore":  guarded(permDocWrite),
-	"POST /preview":                             guarded(permWebWrite),
-	"GET /projects/{id}/{section}":              guarded(permWebRead),
-	"GET /inbox":                                guarded(permWebRead),
-	"GET /reviews":                              guarded(permWebRead),
-	"GET /approvals/{id}":                       guarded(permWebRead),
-	"GET /deliveries":                           guarded(permWebRead),
-	"GET /knowledge":                            guarded(permWebRead),
-	"GET /tasks/{id}":                           guarded(permWebRead),
+	"POST /preview":                  guarded(permWebWrite),
+	"GET /projects/{id}/{section}":   guarded(permWebRead),
+	"GET /inbox":                     guarded(permWebRead),
+	"GET /reviews":                   guarded(permWebRead),
+	"GET /approvals/{id}":            guarded(permWebRead),
+	"GET /deliveries":                guarded(permWebRead),
+	"GET /knowledge":                 guarded(permWebRead),
+	"GET /tasks/{id}":                guarded(permWebRead),
 	// The task page's Activity follow (WL-REQ-1237): permWebRead like the
 	// page it belongs to — a frame is the same row the page already renders.
 	"GET /tasks/{id}/activity/events": guarded(permWebRead),
