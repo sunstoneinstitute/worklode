@@ -11373,6 +11373,7 @@ export interface components {
             actor?: string;
             /** Format: date-time */
             added_at?: string;
+            deputy?: boolean;
             display_name?: string;
             lead?: boolean;
             roles?: string[] | null;
@@ -11797,6 +11798,7 @@ export interface components {
             actor?: string;
             /** Format: date-time */
             at?: string;
+            reason?: string;
             revision?: string;
             type?: string;
         };
@@ -11854,6 +11856,11 @@ export interface components {
             props?: unknown;
             range?: components["schemas"]["ByteRange"];
             type?: string;
+        };
+        EditorialSigners: {
+            lane?: string;
+            people?: components["schemas"]["Person"][] | null;
+            role?: string;
         };
         EndAgentSessionInput: {
             agent?: string;
@@ -12127,6 +12134,7 @@ export interface components {
         };
         IntakeCandidate: {
             approvals?: components["schemas"]["Approval"][] | null;
+            ended?: components["schemas"]["IntakeEnd"];
             facts?: components["schemas"]["DossierFact"][] | null;
             gate1?: components["schemas"]["Decision"];
             gate2?: components["schemas"]["Decision"];
@@ -12136,8 +12144,15 @@ export interface components {
             promoted_to?: string;
             revision?: string;
             round?: number;
+            signers?: components["schemas"]["EditorialSigners"][] | null;
             step?: string;
             task?: components["schemas"]["Task"];
+        };
+        IntakeEnd: {
+            /** Format: date-time */
+            at?: string;
+            by?: string;
+            reason?: string;
         };
         IntakeListResponse: {
             candidates?: components["schemas"]["IntakeCandidate"][] | null;
@@ -12202,6 +12217,7 @@ export interface components {
             date?: string;
             id?: string;
             recommendations?: string[] | null;
+            round?: number;
             summary?: string;
         };
         LitmusTestListResponse: {
@@ -12333,6 +12349,10 @@ export interface components {
             focus_note?: null | string;
             focus_pinned_by?: null | string;
         };
+        Person: {
+            actor?: string;
+            display_name?: string;
+        };
         PinnedSkill: {
             content?: string;
             description?: string;
@@ -12347,7 +12367,9 @@ export interface components {
             run_id?: string;
         };
         PreResearch: {
+            date?: string;
             findings?: string[] | null;
+            round?: number;
         };
         ProbeTargetsResponse: {
             artifacts?: string[] | null;
@@ -12565,12 +12587,15 @@ export interface components {
         };
         PublishGate: {
             allowed?: boolean;
+            changes?: components["schemas"]["UpstreamChange"][] | null;
             deliverable?: string;
             impact?: components["schemas"]["Approval"][] | null;
             name?: string;
+            needs_commit?: boolean;
             published?: boolean;
             reasons?: string[] | null;
             sign_offs?: components["schemas"]["Approval"][] | null;
+            stage?: string;
             version?: string;
         };
         PutPreResearchInput: {
@@ -12713,6 +12738,11 @@ export interface components {
         };
         RenewInput: {
             ttl_seconds?: number;
+        };
+        ReopenedSignOff: {
+            /** Format: int64 */
+            approval?: number;
+            approved_by?: string;
         };
         ReplaceDocEdgesInput: {
             edges?: components["schemas"]["DocEdgeInput"][] | null;
@@ -13452,6 +13482,22 @@ export interface components {
             if_body_sha256?: string;
             if_version?: number;
             lock_session?: string;
+        };
+        UpstreamChange: {
+            answer?: string;
+            /** Format: date-time */
+            answered_at?: null | string;
+            answered_by?: string;
+            /** Format: int64 */
+            approval?: number;
+            deliverable?: string;
+            name?: string;
+            note?: null | string;
+            reopened?: components["schemas"]["ReopenedSignOff"][] | null;
+            revision?: string;
+            /** Format: date-time */
+            submitted_at?: string;
+            submitted_by?: string;
         };
         VersionRef: {
             deliverable?: string;

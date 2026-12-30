@@ -2,12 +2,12 @@ import { type ReactNode, type Ref, useRef, useState } from "react"
 import { Link } from "@tanstack/react-router"
 import { useCandidate } from "@/api/intake"
 import { useCloseProject, useDeliverables, useEnterStage, useProjectStage, useSubmitters } from "@/api/stage"
-import { useMe, useProject, useProjectCrew } from "@/api/queries"
+import { useMe, useProjectCrew } from "@/api/queries"
 import { RefLink, linkClass } from "@/components/view/app-link"
 import { Disclosure, Empty, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { type WayStage, stageLabel } from "@/lib/investigation"
-import { type ProjectStage, isInvestigation, waitsForMe } from "@/lib/signoffs"
+import { PROJECT_STAGES, type ProjectStage, opensIn, waitsForMe } from "@/lib/signoffs"
 import { DeliverablePath, type Live } from "./DeliverablePath"
 import { Quote } from "./DossierSignOffs"
 import { Moment } from "./Moment"
@@ -17,20 +17,18 @@ import { StagePath } from "./StagePath"
 import { ActForm, SelectField, TextArea } from "./fields"
 import { useNames } from "./people"
 
-const PROJECT_STAGES = ["research", "report", "story", "distribution"]
-
-/**
- * An investigation's way to publication, on its Overview (WL-REQ-1602): the
- * stage it is in, what the lead confirms next, and each deliverable with its
- * versions and sign-offs. An engineering project has none of it and this
- * renders nothing.
- */
-export function ProjectPath({ projectId }: { projectId: string }) {
-  const project = useProject(projectId)
-  return isInvestigation(project.data) ? <Path projectId={projectId} /> : null
+/** Which of the seven stages an investigation is in, on top of its Overview */
+export function ProjectStages({ projectId }: { projectId: string }) {
+  const stage = useProjectStage(projectId).data
+  return stage ? <StagePath current={(stage.stage || "editorial") as WayStage} finished={!!stage.closed_at || !stage.stage} /> : null
 }
 
-function Path({ projectId }: { projectId: string }) {
+/**
+ * An investigation's way to publication, on its Overview (WL-REQ-1602): what
+ * the lead confirms next, and each deliverable with its versions and
+ * sign-offs. An engineering project has none of it.
+ */
+export function ProjectPath({ projectId }: { projectId: string }) {
   const stage = useProjectStage(projectId)
   return (
     <QueryPart query={stage} noun="where this project stands">
@@ -53,8 +51,7 @@ function Standing({ projectId, stage }: { projectId: string; stage: ProjectStage
     return d && ["published", "updated"].includes(d.reported_state ?? "") ? { version: d.reported_version ?? "", at: d.reported_at ?? "" } : undefined
   }
   return (
-    <div className="flex min-w-0 flex-col gap-6 text-sm text-text-primary max-lg:pt-5">
-      <StagePath current={(stage.stage || "editorial") as WayStage} finished={closed || !stage.stage} />
+    <div className="flex min-w-0 flex-col gap-6 text-sm text-text-primary">
       <StageNext ref={next} projectId={projectId} stage={stage} onDone={() => next.current?.focus()} />
       <Section title="What the project delivers" count={gates.length}>
         {crew.data && !onCrew && !closed && gates.length ? (
@@ -74,6 +71,7 @@ function Standing({ projectId, stage }: { projectId: string; stage: ProjectStage
                 gate={gate}
                 gates={gates}
                 live={live(gate.deliverable)}
+                opens={opensIn(gate, stage)}
                 onCrew={onCrew}
                 closed={closed}
               />

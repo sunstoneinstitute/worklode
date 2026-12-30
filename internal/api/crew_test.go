@@ -154,7 +154,7 @@ func TestAddCrewMemberAPIRefusals(t *testing.T) {
 		{"unknown project", "/api/v1/projects/nosuch/participants",
 			map[string]any{"actor": "ada"}, http.StatusNotFound, "not found"},
 		{"duplicate role", "/api/v1/projects/proj/participants",
-			map[string]any{"actor": "ada", "role": "editor"}, http.StatusUnprocessableEntity, "already holds role"},
+			map[string]any{"actor": "ada", "role": "editor"}, http.StatusUnprocessableEntity, "already holds the role editor"},
 		{"second lead", "/api/v1/projects/proj/participants",
 			map[string]any{"actor": "bob", "role": "domain-expert", "lead": true}, http.StatusUnprocessableEntity, "already has a lead"},
 		{"blank role", "/api/v1/projects/proj/participants",
@@ -520,5 +520,35 @@ func TestLeadHandoffAPI(t *testing.T) {
 	}
 	if rr := doReq(t, h, "DELETE", "/api/v1/projects/proj/lead-handoff", token, nil); rr.Code != http.StatusNotFound {
 		t.Fatalf("cancel with nothing pending: status %d, want 404; body %s", rr.Code, rr.Body.String())
+	}
+}
+
+// TestCrewRefusalsNamePeople: a refusal on the Crew page calls people what
+// they are called there, and the roster says who the deputy is.
+func TestCrewRefusalsNamePeople(t *testing.T) {
+	t.Parallel()
+	c := newCrewAPI(t)
+	for id, name := range map[string]string{"ada": "Ada Lind", "bob": "Bob Moe", "eva": "Eva Roy"} {
+		if err := c.st.UpsertHumanActor(t.Context(), id, name, false, "", "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const no = http.StatusUnprocessableEntity
+	c.want(no, "POST", "proj/participants", map[string]any{"actor": "bob", "role": "reporter"}, "Bob Moe already holds the role reporter")
+	c.want(no, "POST", "proj/participants", map[string]any{"actor": "ada", "role": "reporter", "deputy": true}, "Ada Lind cannot be both the lead and the deputy")
+	c.want(no, "DELETE", "proj/participants/ada", nil, "Ada Lind leads this project")
+	c.want(no, "POST", "proj/lead-handoff", map[string]any{"to": "ada"}, "Ada Lind already leads this project")
+	c.want(no, "POST", "proj/lead-handoff", map[string]any{"to": "eva"}, "Eva Roy is not on the Crew")
+
+	task := seedCrewTask(t, c.h, c.token, "proj", "bob", "Read the tide tables")
+	c.want(no, "DELETE", "proj/participants/bob", nil, "Bob Moe still owns open work")
+	rr := doReq(t, c.h, "POST", "/api/v1/tasks/"+task+"/assign", c.token, map[string]any{"assignee": "eva"})
+	wantErr(t, rr, no, "Eva Roy is not on this project's Crew: add them to the Crew first")
+
+	c.want(http.StatusCreated, "POST", "proj/participants", map[string]any{"actor": "eva", "role": "engineer", "deputy": true}, `"deputy":true`)
+	for _, m := range c.roster().Participants {
+		if m.Deputy != (m.Actor == "eva") {
+			t.Errorf("%s: deputy = %v", m.Actor, m.Deputy)
+		}
 	}
 }

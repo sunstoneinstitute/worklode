@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react"
 import { useAcceptHandoff, useAuthorizeHandoff } from "@/api/crew"
 import { useCancelLeadHandoff, useRequestLeadHandoff } from "@/api/mutations"
-import { useMe } from "@/api/queries"
+import { useMe, useProject } from "@/api/queries"
 import type { components } from "@/api/schema"
 import { Moment } from "@/components/investigation/Moment"
 import { More } from "@/components/investigation/More"
@@ -9,6 +9,7 @@ import { ActForm, Refused, SelectField } from "@/components/investigation/fields
 import { useNames } from "@/components/investigation/people"
 import { Chip } from "@/components/view/chip"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { isInvestigation } from "@/lib/signoffs"
 
 type Handoff = components["schemas"]["LeadHandoff"]
 type Member = components["schemas"]["CrewMember"]
@@ -56,7 +57,8 @@ export function AskForHandoff({ projectId, crew, lead }: { projectId: string; cr
  * answer, an Editor and a Science Lead of the Crew stand in for them.
  */
 export function PendingHandoff({ projectId, handoff, crew }: { projectId: string; handoff: Handoff; crew: Member[] }) {
-  const me = useMe().id ?? ""
+  const { id: me = "", groups } = useMe()
+  const staged = isInvestigation(useProject(projectId).data)
   const name = useNames()
   const accept = useAcceptHandoff(projectId)
   const authorize = useAuthorizeHandoff(projectId)
@@ -66,11 +68,13 @@ export function PendingHandoff({ projectId, handoff, crew }: { projectId: string
   const editor = handoff.editor_authorized_by
   const science = handoff.science_lead_authorized_by
   const roles = crew.find((m) => m.actor === me)?.roles ?? []
+  // On an investigation a Crew role is not enough: the login has to carry it too
+  const speaksAs = (role: string, group: string) => roles.includes(role) && (!staged || !groups || groups.includes(group))
   // Two different people, never the next lead; the current one simply agrees
   const standsIn =
     !handoff.outgoing_accepted_at &&
     ![from, to, editor, science].includes(me) &&
-    ((roles.includes("editor") && !editor) || (roles.includes("science-lead") && !science))
+    ((speaksAs("editor", "editors") && !editor) || (speaksAs("science-lead", "science-leads") && !science))
   const takes = me === to && !handoff.incoming_accepted_at
   const handsOver = me === from && !handoff.outgoing_accepted_at
   // A refused act says so itself, unless the refresh after it took its button away

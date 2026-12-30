@@ -120,7 +120,7 @@ export const handlers = [
     return act(async () => {
       const findings = ((await request.json()) as Schemas["PutPreResearchInput"]).findings ?? []
       recordResearch(c, findings)
-      return HttpResponse.json({ findings })
+      return HttpResponse.json(db.preResearch[c.idea])
     })
   }),
 

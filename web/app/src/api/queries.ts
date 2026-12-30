@@ -104,6 +104,7 @@ export function useProjects() {
 export function useProject(id: string) {
   return useQuery({
     queryKey: queryKeys.projects.detail(id),
+    enabled: id !== "",
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/v1/projects/{id}", { params: { path: { id } } })
       if (error) throw failure(error, response)
@@ -281,7 +282,7 @@ export function useLitmusTests(id: string, enabled = true) {
   })
 }
 
-/** A shared idea's latest pre-research findings; empty when there is none */
+/** A shared idea's latest pre-research, with its date and round; no findings when there is none */
 export function usePreResearch(id: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.ideas.preResearch(id),
@@ -289,7 +290,7 @@ export function usePreResearch(id: string, enabled = true) {
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/v1/ideas/{id}/pre-research", { params: { path: { id } } })
       if (error) throw failure(error, response)
-      return data.findings ?? []
+      return data
     },
   })
 }

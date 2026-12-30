@@ -26,6 +26,7 @@ describe("/intake", () => {
     const editorial = await group("In Editorial Evaluation")
     expect(editorial.getByText("Waiting for an Editor and the Science Lead to approve it")).toBeInTheDocument()
     expect(row("Forever chemicals in Norwegian tap water").getByRole("link", { name: "Open the project" })).toHaveAttribute("href", "/projects/pfas")
+    expect(row("Do city bikes replace car trips?").getByText("It was stopped: The trip data has no way to tell which trips replaced a car.")).toBeInTheDocument()
     expect(screen.queryByText("Bob's secret")).not.toBeInTheDocument()
   })
 

@@ -92,9 +92,9 @@ export function sentence(message: string, end = ".") {
   return start + text.slice(1) + (/[.!?:]$/.test(text) ? "" : end)
 }
 
-/** "Ada, Bob and Eve" */
-export function list(names: string[]) {
-  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+/** "Ada, Bob and Eve", or with another last word: "Ada, Bob or Eve" */
+export function list(names: string[], last = "and") {
+  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} ${last} ${names.at(-1)}`
 }
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]

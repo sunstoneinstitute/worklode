@@ -993,5 +993,9 @@ func (s *Store) PublishGate(ctx context.Context, deliverableID, version string) 
 		return nil, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback()
-	return PublishGateFor(tx, deliverableID, version)
+	g, err := PublishGateFor(tx, deliverableID, version)
+	if err != nil {
+		return nil, err
+	}
+	return g, explainGate(tx, g)
 }

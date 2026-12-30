@@ -1,0 +1,102 @@
+// signoffreasons.go adds to a publish gate what a person needs beside its
+// yes or no (WL-REQ-1608): the stage in which the deliverable takes versions,
+// whether a version is a commit, and what put approvals of it in question.
+
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// explainGates fills in Stage, NeedsCommit and Changes of publish gates that
+// belong to one project.
+func explainGates(q queryer, projectID string, gates []model.PublishGate) error {
+	for i := range gates {
+		gates[i].Changes = []model.UpstreamChange{}
+	}
+	snap, err := ProjectApprovalFlow(q, projectID)
+	if err != nil || snap == nil {
+		return err
+	}
+	changes, err := upstreamChanges(q, projectID)
+	if err != nil {
+		return err
+	}
+	for i := range gates {
+		g := &gates[i]
+		if fd, _ := flowDeliverable(snap.Flow, g.Name); fd != nil {
+			g.Stage = fd.Stage
+		}
+		g.NeedsCommit = slices.ContainsFunc(RequirementsForEntity(snap.Flow, "deliverable", g.Name),
+			func(l model.ApprovalRequirement) bool { return l.Revision == revisionIsCommit })
+		g.Changes = append(g.Changes, changes[g.Deliverable+"@"+g.Version]...)
+	}
+	return nil
+}
+
+// explainGate is explainGates for one deliverable's gate.
+func explainGate(q queryer, g *model.PublishGate) error {
+	var projectID string
+	if err := q.QueryRowContext(context.Background(), `SELECT project_id FROM deliverables WHERE id = $1`,
+		g.Deliverable).Scan(&projectID); err != nil {
+		return fmt.Errorf("look up deliverable %s: %w", g.Deliverable, err)
+	}
+	gates := []model.PublishGate{*g}
+	if err := explainGates(q, projectID, gates); err != nil {
+		return err
+	}
+	*g = gates[0]
+	return nil
+}
+
+// upstreamChanges reads every change that put approvals of a project's
+// deliverables in question and was not waved through, by "<deliverable>@v<n>",
+// oldest first: the version of the thing they are built on, and, where a prior
+// approver said that the approvals no longer hold, who said so, why, and which
+// sign-offs that opened again.
+func upstreamChanges(q queryer, projectID string) (map[string][]model.UpstreamChange, error) {
+	what := "upstream changes of project " + projectID
+	rows, err := q.QueryContext(context.Background(),
+		`SELECT a.entity_id || '@' || split_part(a.subject_revision, '+', 1), a.id,
+		        u.id, u.name, 'v' || v.n, v.note, coalesce(v.created_by, ''), v.created_at,
+		        coalesce(a.resolving_actor, ''), a.resolved_at, coalesce(a.decision_note, ''),
+		        coalesce((SELECT jsonb_agg(jsonb_build_object('approval', l.change -> 'approval',
+		                                                     'approved_by', coalesce(l.change ->> 'was_decided_by', '')) ORDER BY l.id)
+		           FROM events e JOIN state_log l ON l.event_id = e.id
+		          WHERE e.type = 'approval.decided' AND e.payload ->> 'approval_id' = a.id::text
+		            AND l.entity_kind = a.entity_kind AND l.entity_id = a.entity_id
+		            AND l.change ->> 'field' = 'approval' AND l.change ->> 'old' = 'approved'
+		            AND l.change ->> 'new' = 'awaiting'), '[]')
+		   FROM approvals a
+		   JOIN deliverables d ON d.id = a.entity_id
+		   JOIN deliverables u ON u.id = split_part(split_part(a.subject_revision, '+', 2), '@', 1)
+		   JOIN deliverable_versions v ON v.deliverable_id = u.id AND 'v' || v.n = split_part(a.subject_revision, '@', 2)
+		  WHERE a.entity_kind = 'deliverable' AND a.review_kind = 'impact' AND a.state <> 'approved'
+		    AND d.project_id = $1
+		  ORDER BY a.resolved_at NULLS LAST, a.id`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	return groupRows(rows, what, func(r rowScanner) (string, model.UpstreamChange, error) {
+		var c model.UpstreamChange
+		var version string
+		var answered sql.NullTime
+		var reopened []byte
+		if err := r.Scan(&version, &c.Approval, &c.Deliverable, &c.Name, &c.Revision, &c.Note, &c.SubmittedBy, &c.SubmittedAt,
+			&c.AnsweredBy, &answered, &c.Answer, &reopened); err != nil {
+			return "", c, err
+		}
+		c.SubmittedAt = c.SubmittedAt.UTC()
+		if answered.Valid {
+			at := answered.Time.UTC()
+			c.AnsweredAt = &at
+		}
+		return version, c, json.Unmarshal(reopened, &c.Reopened)
+	})
+}

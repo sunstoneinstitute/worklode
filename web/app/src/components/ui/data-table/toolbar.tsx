@@ -59,7 +59,7 @@ export function DataTableToolbar<T>({
 
   return (
     <div className="flex w-full flex-col gap-3">
-      <div className="flex w-full items-center gap-4">
+      <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-3">
         <div className="flex flex-1 items-center gap-5">
           {title ? (
             <div className="flex items-center gap-2.5">

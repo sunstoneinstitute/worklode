@@ -27,14 +27,23 @@ func (s *server) writeIntakeErr(w http.ResponseWriter, err error) {
 
 // writeCandidate answers an act of Selection with the candidate as it now
 // stands, counting it under action.
-func (s *server) writeCandidate(w http.ResponseWriter, c *model.IntakeCandidate, err error, action string) {
+func (s *server) writeCandidate(w http.ResponseWriter, r *http.Request, c *model.IntakeCandidate, err error, action string) {
 	if err != nil {
 		s.writeIntakeErr(w, err)
 		return
 	}
 	s.observeIntake(action)
-	if c.Phase == model.IntakeKilled {
+	if c.Phase == model.IntakeKilled && action != intakeKilled {
 		s.observeIntake(intakeKilled)
+	}
+	s.answerCandidate(w, r, c)
+}
+
+// answerCandidate writes one candidate with the people who can sign it off.
+func (s *server) answerCandidate(w http.ResponseWriter, r *http.Request, c *model.IntakeCandidate) {
+	if err := s.st.AddEditorialSigners(r.Context(), s.flows, c); err != nil {
+		s.writeIntakeErr(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, c)
 }
@@ -43,6 +52,14 @@ func (s *server) writeCandidate(w http.ResponseWriter, c *model.IntakeCandidate,
 func (s *server) listIntake(w http.ResponseWriter, r *http.Request) {
 	candidates, err := s.st.ListIntake(r.Context())
 	if err != nil {
+		s.writeIntakeErr(w, err)
+		return
+	}
+	each := make([]*model.IntakeCandidate, len(candidates))
+	for i := range candidates {
+		each[i] = &candidates[i]
+	}
+	if err := s.st.AddEditorialSigners(r.Context(), s.flows, each...); err != nil {
 		s.writeIntakeErr(w, err)
 		return
 	}
@@ -56,13 +73,13 @@ func (s *server) getIntake(w http.ResponseWriter, r *http.Request) {
 		s.writeIntakeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, c)
+	s.answerCandidate(w, r, c)
 }
 
 // startSelection handles POST /api/v1/intake/{id}/selection. No body.
 func (s *server) startSelection(w http.ResponseWriter, r *http.Request) {
 	c, err := s.st.StartSelection(r.Context(), actorIDFrom(r), r.PathValue("id"))
-	s.writeCandidate(w, c, err, intakeSelectionStarted)
+	s.writeCandidate(w, r, c, err, intakeSelectionStarted)
 }
 
 // recordGate1 handles POST /api/v1/intake/{id}/gate1.
@@ -73,7 +90,7 @@ func (s *server) recordGate1(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := s.st.RecordGate1(r.Context(), actorIDFrom(r), r.PathValue("id"), in)
-	s.writeCandidate(w, c, err, intakeGate1Recorded)
+	s.writeCandidate(w, r, c, err, intakeGate1Recorded)
 }
 
 // recordGate2 handles POST /api/v1/intake/{id}/gate2.
@@ -84,7 +101,7 @@ func (s *server) recordGate2(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := s.st.RecordGate2(r.Context(), actorIDFrom(r), r.PathValue("id"), in, s.flows)
-	s.writeCandidate(w, c, err, intakeGate2Recorded)
+	s.writeCandidate(w, r, c, err, intakeGate2Recorded)
 }
 
 // putLaunchProposal handles PUT /api/v1/intake/{id}/proposal.
@@ -95,7 +112,7 @@ func (s *server) putLaunchProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := s.st.PutProposal(r.Context(), actorIDFrom(r), r.PathValue("id"), in)
-	s.writeCandidate(w, c, err, intakeProposalChanged)
+	s.writeCandidate(w, r, c, err, intakeProposalChanged)
 }
 
 // closeIntake handles POST /api/v1/intake/{id}/close.
@@ -106,12 +123,7 @@ func (s *server) closeIntake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := s.st.CloseIntake(r.Context(), actorIDFrom(r), r.PathValue("id"), in.Reason)
-	if err != nil {
-		s.writeIntakeErr(w, err)
-		return
-	}
-	s.observeIntake(intakeKilled)
-	writeJSON(w, http.StatusOK, c)
+	s.writeCandidate(w, r, c, err, intakeKilled)
 }
 
 // intakeActions bounds worklode_intake_flow_total's one label, in the order an

@@ -80,7 +80,8 @@ func intakeRefusal(kind error, format string, args ...any) error {
 // intakeState is one candidate with what its place is read from.
 type intakeState struct {
 	model.IntakeCandidate
-	litmus, preResearch bool // recorded in this round
+	litmus, preResearch bool   // recorded in this round
+	adopter             string // the adopter's name, for a refusal; "" without one
 }
 
 const (
@@ -98,7 +99,8 @@ const (
 		WHERE task_id = ANY($1) AND "group" IN ('gate1', 'gate2') ORDER BY position, id`
 	intakeApprovalsQuery = `SELECT ` + approvalColumns + ` FROM approvals
 		WHERE entity_kind = 'task' AND entity_id = ANY($1) AND lane LIKE 'editorial/%' ORDER BY id DESC`
-	intakeFactsQuery = `SELECT e.payload ->> 'task', e.id, e.type, COALESCE(e.payload ->> 'actor', ''), e.received_at
+	intakeFactsQuery = `SELECT e.payload ->> 'task', e.id, e.type, COALESCE(e.payload ->> 'actor', ''), e.received_at,
+			CASE WHEN e.type = 'intake.closed' THEN COALESCE(e.payload ->> 'reason', '') ELSE '' END
 		FROM events e WHERE e.payload ->> 'task' = ANY($1) AND ` + dossierFact + ` ORDER BY e.id`
 )
 
@@ -164,7 +166,7 @@ func loadIntake(ctx context.Context, q rowQueryer, taskID string) ([]*intakeStat
 		var task string
 		var id int64
 		var f model.DossierFact
-		err := r.Scan(&task, &id, &f.Type, &f.Actor, &f.At)
+		err := r.Scan(&task, &id, &f.Type, &f.Actor, &f.At, &f.Reason)
 		f.Revision, f.At = dossierRevision(id), f.At.UTC()
 		return task, f, err
 	})
@@ -210,6 +212,22 @@ func (c *intakeState) derive() {
 			cmp.Compare(a.Lane, b.Lane))
 	})
 	c.Phase, c.Step = c.place()
+	c.Ended = c.ending()
+}
+
+// ending is who stopped or closed a killed idea and why, nil for any other.
+func (c *intakeState) ending() *model.IntakeEnd {
+	if c.Phase != model.IntakeKilled {
+		return nil
+	}
+	if n := len(c.Facts); n > 0 && c.Facts[n-1].Type == eventIntakeClosed {
+		f := c.Facts[n-1]
+		return &model.IntakeEnd{By: f.Actor, At: f.At, Reason: f.Reason}
+	}
+	if g := c.Gate2; g != nil && g.Answer != nil && g.DecidedAt != nil && slices.Contains(g.Answer.Picked, "stop") {
+		return &model.IntakeEnd{By: g.DecidedBy, At: *g.DecidedAt, Reason: g.Answer.Notes}
+	}
+	return nil
 }
 
 // openGate is the one unanswered gate row, nil outside Selection.
@@ -292,7 +310,7 @@ func (c *intakeState) requireAdopter(caller string) error {
 	case caller:
 		return nil
 	default:
-		return intakeRefusal(ErrForbidden, "%s adopted this idea, so only %s can do this.", c.Task.Assignee, c.Task.Assignee)
+		return intakeRefusal(ErrForbidden, "%s adopted this idea, so only %s can do this.", c.adopter, c.adopter)
 	}
 }
 
@@ -315,7 +333,7 @@ func (c *intakeState) requireGate(group string) (*model.Decision, error) {
 }
 
 // currentSignOffs are the editorial rows on the dossier as it stands.
-func (c *intakeState) currentSignOffs() []model.Approval {
+func currentSignOffs(c *model.IntakeCandidate) []model.Approval {
 	var out []model.Approval
 	for _, a := range c.Approvals {
 		if a.SubjectRevision == c.Revision {
@@ -385,7 +403,11 @@ func lockIntake(tx *sql.Tx, taskID string) (*intakeState, error) {
 	if taskID == "" || len(out) == 0 {
 		return nil, fmt.Errorf("intake task %s: %w", taskID, ErrNotFound)
 	}
-	return out[0], nil
+	c := out[0]
+	if c.Task.Assignee != "" {
+		c.adopter = actorName(tx, c.Task.Assignee)
+	}
+	return c, nil
 }
 
 // lockIntakeOf is lockIntake by idea, nil for an idea its author has not
@@ -568,7 +590,7 @@ func AssignTaskAs(tx *sql.Tx, now time.Time, id, assignee, by string, admin bool
 		return true, err
 	}
 	if !human {
-		return true, intakeRefusal(ErrInvalidInput, "%q is not a person in Worklode. A named person adopts an idea and takes it through Selection.", assignee)
+		return true, intakeRefusal(ErrInvalidInput, "%q is not a person in Worklode. A named person adopts an idea and takes it through Selection.", actorName(tx, assignee))
 	}
 	// The project before the task, in the one lock order. A refusal below takes
 	// the new Crew row back with it.
@@ -641,7 +663,7 @@ func UnassignTaskAs(tx *sql.Tx, now time.Time, id, by string, admin bool, eventI
 // asked before an idea is adopted for the first time.
 func (c *intakeState) requireHandover(by string, admin bool) error {
 	if a := c.Task.Assignee; a != "" && a != by && !admin {
-		return intakeRefusal(ErrForbidden, "%s adopted this idea. Only %s or an administrator can hand it to somebody else.", a, a)
+		return intakeRefusal(ErrForbidden, "%s adopted this idea. Only %s or an administrator can hand it to somebody else.", c.adopter, c.adopter)
 	}
 	return nil
 }
@@ -814,15 +836,7 @@ func (s *Store) RecordGate2(ctx context.Context, caller, taskID string, in model
 // openEditorialSignOffs asks every editorial lane of the story flow for its sign-off
 // on one revision.
 func openEditorialSignOffs(tx *sql.Tx, now time.Time, c *intakeState, flows []model.ApprovalFlow, revision string) error {
-	flow := MatchFlow(flows, storyLabels)
-	var lanes []model.ApprovalRequirement
-	if flow != nil {
-		for _, r := range RequirementsForEntity(*flow, "task", dossierTarget) {
-			if strings.HasPrefix(r.Lane, editorialLane) {
-				lanes = append(lanes, r)
-			}
-		}
-	}
+	lanes := editorialLanes(flows)
 	if len(lanes) == 0 {
 		return intakeRefusal(ErrProcess, "This Worklode has no approval flow that names an Editor and a Science Lead for stories. An administrator has to add one first.")
 	}
@@ -944,7 +958,7 @@ func checkProposal(tx *sql.Tx, p *model.LaunchProposal) error {
 			return err
 		}
 		if seen[*m] {
-			return &FieldError{Field: "crew", Msg: fmt.Sprintf("%s is named twice as %s.", m.Actor, m.Role)}
+			return &FieldError{Field: "crew", Msg: fmt.Sprintf("%s is named twice as %s.", actorName(tx, m.Actor), m.Role)}
 		}
 		seen[*m] = true
 	}
@@ -970,7 +984,7 @@ func requirePerson(tx *sql.Tx, field, id string) error {
 		return err
 	}
 	if !human {
-		return &FieldError{Field: field, Msg: fmt.Sprintf("%q is not a person in Worklode. Name somebody who has logged in.", id)}
+		return &FieldError{Field: field, Msg: fmt.Sprintf("%q is not a person in Worklode. Name somebody who has logged in.", actorName(tx, id))}
 	}
 	return nil
 }

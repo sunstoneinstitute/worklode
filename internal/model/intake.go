@@ -47,6 +47,34 @@ type IntakeCandidate struct {
 	// Facts are what the dossier is made of, oldest first.
 	Facts      []DossierFact `json:"facts"`
 	PromotedTo string        `json:"promoted_to,omitempty"` // project id
+	// Signers is, for each editorial sign-off that is still to be given, who
+	// can give it. Empty once the idea has ended.
+	Signers []EditorialSigners `json:"signers"`
+	// Ended is who stopped or closed a killed idea, and why.
+	Ended *IntakeEnd `json:"ended,omitempty"`
+}
+
+// EditorialSigners is who can give one editorial sign-off as things stand:
+// their login holds the role, and they neither wrote the idea, nor took it
+// through Selection, nor gave the other sign-off.
+type EditorialSigners struct {
+	Lane   string   `json:"lane"`
+	Role   string   `json:"role"` // the login group the sign-off asks for
+	People []Person `json:"people"`
+}
+
+// Person is one actor by name.
+type Person struct {
+	Actor       string `json:"actor"`
+	DisplayName string `json:"display_name"`
+}
+
+// IntakeEnd is the act that ended an idea without a project: a stop at Gate 2
+// or a close after it was sent back. Reason is "" when nobody wrote one.
+type IntakeEnd struct {
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
 }
 
 // DossierFact is one recorded fact on an intake task. Revision is the
@@ -56,6 +84,7 @@ type DossierFact struct {
 	Type     string    `json:"type"` // the event type, e.g. idea.updated
 	Actor    string    `json:"actor"`
 	At       time.Time `json:"at"`
+	Reason   string    `json:"reason,omitempty"` // why, for the act that closed the idea
 }
 
 // IntakeListResponse is the response body of GET /api/v1/intake.

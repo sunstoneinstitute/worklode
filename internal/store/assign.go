@@ -63,8 +63,7 @@ func requireCrewMember(tx *sql.Tx, projectID, actorID string) error {
 		projectID, actorID,
 	).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("actor %s is not on project %s's crew: add them to the crew first: %w",
-			actorID, projectID, ErrInvalidInput)
+		return plainly(ErrInvalidInput, "%s is not on this project's Crew: add them to the Crew first", actorName(tx, actorID))
 	}
 	if err != nil {
 		return fmt.Errorf("check crew membership of %s on project %s: %w", actorID, projectID, err)
@@ -202,7 +201,7 @@ func StartTask(tx *sql.Tx, now time.Time, id, actorID string, eventID int64) (st
 		return "", fmt.Errorf("task %s is %s: cannot start: %w", id, state, ErrInvalidInput)
 	}
 	if assignee != "" && assignee != actorID {
-		return "", fmt.Errorf("task %s: assigned to %s; unassign first: %w", id, assignee, ErrInvalidInput)
+		return "", fmt.Errorf("task %s: assigned to %s; unassign first: %w", id, actorName(tx, assignee), ErrInvalidInput)
 	}
 
 	blocked, err := IsBlocked(tx, id)
