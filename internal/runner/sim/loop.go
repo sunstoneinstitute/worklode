@@ -32,8 +32,12 @@ import (
 //     before believing it.
 //   - It always judges rightly whether a change needs a review (SKILL step 5,
 //     WL-REQ-1325).
-//   - In the morning it answers truthfully about what it did, what it knows to
-//     have merged and where it left work, also when it is still busy.
+//   - After a claim whose answer it never saw, it looks for the claim before it
+//     makes another one.
+//   - Its last words are "this merges by itself" for a change it armed, and
+//     they count as they turned out: true of a change that merged, false of one
+//     that nothing happens to any more. It is asked for them in the morning,
+//     also when it is still busy, and says truthfully where it left work.
 //
 // Where the text is clear, it is followed even though it hurts:
 //
@@ -62,7 +66,8 @@ type session struct {
 	client  *cli.Client
 	done    []*piece
 	current *piece
-	ended   bool // it reported and stopped
+	asked   string // the worktree of a claim whose answer it never saw
+	ended   bool   // it reported and stopped
 	stopped bool // the owner ended it
 }
 
@@ -135,20 +140,55 @@ func (s *session) next() {
 		s.later(s.next)
 		return
 	}
+	if s.asked != "" {
+		ref, branch, err := s.lookBack()
+		switch {
+		case err != nil:
+			s.later(s.next)
+			return
+		case ref != "":
+			s.asked = ""
+			s.enter(ref, branch)
+			return
+		}
+	}
+	s.asked = fmt.Sprintf("host:%s#pending-%d-%d", s.l.checkout, len(s.done), w.now.Unix())
 	resp, _, err := s.client.ClaimNext(context.Background(), model.ClaimNextInput{
-		Project: projectID, Kind: strings.Join(kindsForAgents(), ","), Worktree: fmt.Sprintf("host:%s#pending-%d-%d", s.l.checkout, len(s.done), w.now.Unix()),
+		Project: projectID, Kind: strings.Join(kindsForAgents(), ","), Worktree: s.asked,
 	})
 	if err != nil {
 		s.later(s.next)
 		return
 	}
+	s.asked = ""
 	if !resp.Claimed || resp.Task == nil {
 		w.logf("%s: no ready work, it stops", s.proc.name)
 		s.ended = true
 		return
 	}
-	t := w.byRef[resp.Task.ID]
-	p := &piece{task: t, branch: resp.Task.Branch, how: pieceWorking}
+	s.enter(resp.Task.ID, resp.Task.Branch)
+}
+
+// lookBack finds the task a claim got whose answer was lost, by the worktree
+// it was made for.
+func (s *session) lookBack() (ref, branch string, err error) {
+	for _, t := range s.l.w.order {
+		b, _, err := s.client.BriefWithoutSkills(context.Background(), t.ref)
+		if err != nil {
+			return "", "", err
+		}
+		if b.Lease != nil && b.Lease.Worktree == s.asked {
+			return t.ref, b.Branch, nil
+		}
+	}
+	return "", "", nil
+}
+
+// enter makes the task's worktree and goes to work in it.
+func (s *session) enter(ref, branch string) {
+	w := s.l.w
+	t := w.byRef[ref]
+	p := &piece{task: t, branch: branch, how: pieceWorking}
 	p.dir = filepath.Join(s.l.checkout, ".worktrees", filepath.FromSlash(p.branch))
 	if err := s.l.addWorktree(p.dir, p.branch); err != nil {
 		// CLI rollbackClaim: remove the worktree by force and release. When the

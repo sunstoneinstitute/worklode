@@ -141,12 +141,12 @@ func closure(all map[string]*possibleTask, p *possibleTask, taken, seen []*possi
 }
 
 // length is how many minutes the tasks take with the agents allowed, each
-// starting as soon as it can. An agent is busy only while it works; checks and
-// the merge queue wait for nobody.
+// starting as soon as it can. An agent is busy only while it works, and the
+// merge queue takes everything at once.
 func length(sc *Scenario, tasks []*possibleTask) float64 {
 	free := make([]float64, sc.Limits.MaxAgents)
 	landed := map[string]float64{}
-	queue, end := 0.0, 0.0
+	end := 0.0
 	for _, p := range tasks {
 		start := slices.Min(free)
 		slot := slices.Index(free, start)
@@ -154,9 +154,8 @@ func length(sc *Scenario, tasks []*possibleTask) float64 {
 			start = max(start, landed[b])
 		}
 		free[slot] = start + p.agent
-		queue = max(queue, start+p.agent+p.checks) + sc.CI.Minutes
-		landed[p.id] = queue
-		end = max(end, queue)
+		landed[p.id] = start + p.agent + p.checks + sc.CI.Minutes
+		end = max(end, landed[p.id])
 	}
 	return end
 }

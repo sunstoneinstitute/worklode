@@ -96,33 +96,33 @@ type Other struct {
 type Fault struct {
 	When   When   `json:"when"`
 	Kind   string `json:"kind"`
-	Task   string `json:"task"`
+	Task   string `json:"task,omitempty"`
 	Params Params `json:"params"`
 }
 
 // When is the moment a fault fires: a minute of the night, or a while after
 // something happened to a task.
 type When struct {
-	Minute   *float64 `json:"minute"`
-	Task     string   `json:"task"`
-	Event    string   `json:"event"`
-	Nth      int      `json:"nth"`
-	DelayMin float64  `json:"delay_min"`
+	Minute   *float64 `json:"minute,omitempty"`
+	Task     string   `json:"task,omitempty"`
+	Event    string   `json:"event,omitempty"`
+	Nth      int      `json:"nth,omitempty"`
+	DelayMin float64  `json:"delay_min,omitempty"`
 }
 
 // Params are the parameters of every kind of fault. Which ones a kind takes is
 // in faultKinds; one it does not take is an error.
 type Params struct {
-	CostUSDPerMin *float64 `json:"cost_usd_per_min"`
-	Factor        *float64 `json:"factor"`
-	DownMin       *float64 `json:"down_min"`
-	AgentsToo     *bool    `json:"agents_too"`
-	Cause         *string  `json:"cause"`
-	Job           *string  `json:"job"`
-	Log           *string  `json:"log"`
-	Minutes       *float64 `json:"minutes"`
-	To            *string  `json:"to"`
-	Calls         *int     `json:"calls"`
+	CostUSDPerMin *float64 `json:"cost_usd_per_min,omitempty"`
+	Factor        *float64 `json:"factor,omitempty"`
+	DownMin       *float64 `json:"down_min,omitempty"`
+	AgentsToo     *bool    `json:"agents_too,omitempty"`
+	Cause         *string  `json:"cause,omitempty"`
+	Job           *string  `json:"job,omitempty"`
+	Log           *string  `json:"log,omitempty"`
+	Minutes       *float64 `json:"minutes,omitempty"`
+	To            *string  `json:"to,omitempty"`
+	Calls         *int     `json:"calls,omitempty"`
 }
 
 // The kinds of fault.

@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "not-for-agents",
+  "source": "Every kind of task no agent may start, and two it may.",
+  "starts_at": "2026-12-01T20:00:00Z",
+  "hours": 10,
+  "limits": {"budget_usd": 25, "max_agents": 3, "per_task_usd": 4},
+  "ci": {"minutes": 6, "jobs": ["lint", "test", "build-image"]},
+  "tasks": [
+    {"id": "T1", "title": "Change number 1", "kind": "bug", "priority": "critical", "created_at": "2026-11-20T09:01:00Z", "blocked_by": [], "human_only": true, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part1/part1.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T2", "title": "Change number 2", "kind": "bug", "priority": "critical", "created_at": "2026-11-20T09:02:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": true, "plan": "none", "assignee": "", "touches": ["internal/part2/part2.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T3", "title": "Change number 3", "kind": "bug", "priority": "critical", "created_at": "2026-11-20T09:03:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "draft", "assignee": "", "touches": ["internal/part3/part3.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T4", "title": "Change number 4", "kind": "bug", "priority": "critical", "created_at": "2026-11-20T09:04:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "somebody", "touches": ["internal/part4/part4.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T5", "title": "Change number 5", "kind": "decision", "priority": "critical", "created_at": "2026-11-20T09:05:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part5/part5.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T6", "title": "Change number 6", "kind": "rally", "priority": "critical", "created_at": "2026-11-20T09:06:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part6/part6.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T7", "title": "Change number 7", "kind": "design", "priority": "critical", "created_at": "2026-11-20T09:07:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part7/part7.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T8", "title": "Change number 8", "kind": "review", "priority": "critical", "created_at": "2026-11-20T09:08:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part8/part8.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T9", "title": "Change number 9", "kind": "spike", "priority": "medium", "created_at": "2026-11-20T09:09:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part9/part9.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T10", "title": "Change number 10", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:10:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "accepted", "assignee": "", "touches": ["internal/part10/part10.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T11", "title": "Change number 11", "kind": "bug", "priority": "critical", "created_at": "2026-11-20T09:11:00Z", "blocked_by": ["T1"], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part11/part11.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T12", "title": "Change number 12", "kind": "bug", "priority": "critical", "created_at": "2026-11-20T09:12:00Z", "blocked_by": ["T10"], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part12/part12.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}}
+  ],
+  "others": [],
+  "faults": []
+}

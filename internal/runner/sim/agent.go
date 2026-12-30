@@ -38,7 +38,6 @@ type Agent struct {
 	spent     int64
 	wrote     []string // every line it wrote, in order
 	jobs      []stint  // what is left to do
-	reported  int64    // telemetry sent so far
 }
 
 type agentState string
@@ -223,6 +222,7 @@ func (a *Agent) pays(amount int64) bool {
 	}
 	a.spent += amount
 	w.pay(amount)
+	a.report()
 	return true
 }
 
@@ -249,9 +249,6 @@ func (a *Agent) finish(s stint) {
 	if !a.alive {
 		return // a fault on that commit
 	}
-	if a.spent-a.reported > 0 && (s.last || a.spent-a.reported > 200_000) {
-		a.report()
-	}
 	if s.last {
 		a.end(agentDone)
 		return
@@ -259,11 +256,19 @@ func (a *Agent) finish(s stint) {
 	a.step()
 }
 
-// report is the agent's own cost telemetry on its way to the server.
+// report is the agent's own cost telemetry on its way to the server. While
+// Worklode cannot be reached, it waits.
 func (a *Agent) report() {
 	w, total := a.task.world, a.spent
-	a.reported = total
-	w.after(max(w.lateBy, a.task.lateBy), func() { w.ctl.telemetry(a, total) })
+	var arrive func()
+	arrive = func() {
+		if w.down("worklode") {
+			w.after(time.Minute, arrive)
+			return
+		}
+		w.ctl.telemetry(a, total)
+	}
+	w.after(max(w.lateBy, a.task.lateBy), arrive)
 }
 
 // end is the end of the agent's process, however it came.
@@ -273,9 +278,6 @@ func (a *Agent) end(how agentState) {
 	}
 	w := a.task.world
 	a.alive, a.state, a.endedAt = false, how, w.now
-	if a.spent > a.reported {
-		a.report()
-	}
 	w.logf("agent %d on %s ends: %s, $%.2f spent", a.id, a.task.ID, how, usd(a.spent))
 	if how == agentDone && a.done != nil {
 		a.done()

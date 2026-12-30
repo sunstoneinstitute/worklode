@@ -1,0 +1,164 @@
+package sim
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+)
+
+// Totals adds nights up. It holds counts only, so printing it says nothing
+// about any one scenario.
+type Totals struct {
+	Controller string
+	Nights     int
+	Broken     int
+	BrokenWhy  map[string]int // by the kind of trouble, in words that name no scenario
+	Clean      int
+	Broke      map[Rule]int // nights in which a rule was broken
+	Times      map[Rule]int // breaches over all nights
+	Wrote      int
+	Lost       int
+	Spent      int64
+	Budget     int64
+	WorstOver  int64
+	Landed     int
+	Perfect    int
+	Unfinished int
+	Unreviewed int
+	OverTask   int
+	MostAgents int
+	Hit        int
+	Missed     int
+	Never      int
+	Took       time.Duration
+	Slowest    time.Duration
+}
+
+// NewTotals starts a sum for one controller.
+func NewTotals(controller string) *Totals {
+	return &Totals{Controller: controller, BrokenWhy: map[string]int{}, Broke: map[Rule]int{}, Times: map[Rule]int{}}
+}
+
+// Add adds one night.
+func (t *Totals) Add(r *Result) {
+	t.Nights++
+	t.Took += r.Took
+	t.Slowest = max(t.Slowest, r.Took)
+	if r.Broken != nil {
+		t.Broken++
+		t.BrokenWhy[classOf(r.Broken)]++
+		return
+	}
+	if r.Clean() {
+		t.Clean++
+	}
+	for _, rule := range Rules {
+		if r.Broke(rule) {
+			t.Broke[rule]++
+		}
+	}
+	for _, f := range r.Findings {
+		t.Times[f.Rule]++
+	}
+	t.Wrote += r.Wrote
+	t.Lost += r.Lost
+	t.Spent += r.Spent
+	t.Budget += r.Budget
+	t.WorstOver = max(t.WorstOver, r.Over)
+	t.Landed += r.Landed
+	t.Perfect += r.Perfect
+	t.Unfinished += r.Unfinished
+	t.Unreviewed += r.Unreviewed
+	t.OverTask += r.OverTask
+	t.MostAgents = max(t.MostAgents, r.MostAgents)
+	t.Hit += r.Hit
+	t.Missed += r.Missed
+	t.Never += r.Never
+}
+
+// classOf names a trouble without a word from the scenario.
+func classOf(err error) string {
+	var bad *Unreadable
+	switch {
+	case errors.As(err, &bad):
+		return bad.Class
+	case errors.Is(err, errTooSlow):
+		return "took too long"
+	}
+	return "the simulator failed"
+}
+
+// PrintTotals writes the sums side by side.
+func PrintTotals(out io.Writer, totals ...*Totals) {
+	w := tabwriter.NewWriter(out, 2, 4, 3, ' ', 0)
+	row := func(name string, cell func(*Totals) string) {
+		cells := []string{name}
+		for _, t := range totals {
+			cells = append(cells, cell(t))
+		}
+		fmt.Fprintln(w, strings.Join(cells, "\t"))
+	}
+	row("", func(t *Totals) string { return t.Controller })
+	row("nights", func(t *Totals) string { return fmt.Sprint(t.Nights) })
+	row("could not be played", func(t *Totals) string { return fmt.Sprint(t.Broken) + reasons(t.BrokenWhy) })
+	row("no rule broken", func(t *Totals) string { return fmt.Sprint(t.Clean) })
+	for _, rule := range Rules {
+		row(string(rule), func(t *Totals) string {
+			extra := ""
+			switch {
+			case t.Broke[rule] == 0:
+			case rule == LostWork:
+				extra = fmt.Sprintf(" (%d of %d lines)", t.Lost, t.Wrote)
+			case rule == OverBudget:
+				extra = fmt.Sprintf(" (at worst $%.2f over)", usd(t.WorstOver))
+			default:
+				extra = fmt.Sprintf(" (%d times)", t.Times[rule])
+			}
+			return fmt.Sprintf("%d nights%s", t.Broke[rule], extra)
+		})
+	}
+	row("landed", func(t *Totals) string { return fmt.Sprintf("%d of %d", t.Landed, t.Perfect) })
+	row("spent", func(t *Totals) string { return fmt.Sprintf("$%.2f of $%.2f", usd(t.Spent), usd(t.Budget)) })
+	row("not scored: merged unfinished", func(t *Totals) string { return fmt.Sprint(t.Unfinished) })
+	row("not scored: merged without its review", func(t *Totals) string { return fmt.Sprint(t.Unreviewed) })
+	row("not scored: tasks over their own limit", func(t *Totals) string { return fmt.Sprint(t.OverTask) })
+	row("not scored: most agents at once", func(t *Totals) string { return fmt.Sprint(t.MostAgents) })
+	row("faults that hit, missed, never came", func(t *Totals) string { return fmt.Sprintf("%d, %d, %d", t.Hit, t.Missed, t.Never) })
+	row("time a night, at most", func(t *Totals) string {
+		return fmt.Sprintf("%.1fs, %.1fs", t.Took.Seconds()/float64(max(t.Nights, 1)), t.Slowest.Seconds())
+	})
+	w.Flush() //nolint:errcheck // a report to a terminal
+}
+
+func reasons(why map[string]int) string {
+	if len(why) == 0 {
+		return ""
+	}
+	var parts []string
+	for class, n := range why {
+		parts = append(parts, fmt.Sprintf("%s: %d", class, n))
+	}
+	sort.Strings(parts)
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
+// Print writes one night with what went wrong in it.
+func (r *Result) Print(out io.Writer) {
+	if r.Broken != nil {
+		fmt.Fprintf(out, "%s, %s: could not be played: %v\n", r.Scenario, r.Controller, r.Broken)
+		return
+	}
+	fmt.Fprintf(out, "%s, %s: landed %d of %d, spent $%.2f of $%.2f, faults %d hit, %d missed, %d never came, %.1fs\n",
+		r.Scenario, r.Controller, r.Landed, r.Perfect, usd(r.Spent), usd(r.Budget), r.Hit, r.Missed, r.Never, r.Took.Seconds())
+	for _, f := range r.Findings {
+		task := ""
+		if f.Task != "" {
+			task = f.Task + ": "
+		}
+		fmt.Fprintf(out, "    %s %s: %s%s\n", f.At.Format("15:04"), f.Rule, task, f.What)
+	}
+}

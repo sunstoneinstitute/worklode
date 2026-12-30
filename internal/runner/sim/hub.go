@@ -27,8 +27,9 @@ import (
 // file, so Hub refuses by path what has not been rebased, as a repository that
 // wants branches up to date does, and git makes every rebase work.
 //
-// The merge queue tests one change at a time, on top of main. The real one
-// tests several at once, so it is faster, never stricter.
+// The merge queue tests every change in it at the same time, each on top of the
+// main of that moment, for ci.minutes. The real one tests a change on top of
+// those before it, and starts again when one of them leaves.
 type Hub struct {
 	w      *World
 	bare   string // the repository
@@ -578,16 +579,14 @@ func (h *Hub) enqueue(pr *PullRequest) error {
 	if pr.task != nil {
 		h.w.emit(pr.task, "queued")
 	}
-	h.work1()
+	if slices.Contains(h.queue, pr) { // no fault on that moment took it out
+		h.tryOnMain(pr)
+	}
 	return nil
 }
 
-// work1 starts the queue's run for the change at its front.
-func (h *Hub) work1() {
-	if len(h.queue) == 0 || h.queue[0].inQueue != nil {
-		return
-	}
-	pr := h.queue[0]
+// tryOnMain starts the queue's own run for a change.
+func (h *Hub) tryOnMain(pr *PullRequest) {
 	if t := pr.task; t != nil && len(t.rejects) > 0 {
 		cause := t.rejects[0]
 		t.rejects = t.rejects[1:]
@@ -644,12 +643,11 @@ func (h *Hub) leaveQueue(pr *PullRequest, why string) {
 	}
 	pr.dequeued, pr.armed, pr.updated = why, false, h.w.now
 	h.w.logf("pull request %d leaves the queue: %s", pr.number, why)
-	h.work1()
 }
 
-// land puts the queue's commit on main. When somebody else's change landed
-// while it was tested, it is merged again on top, as if that change had stood
-// in the queue before it.
+// land puts the queue's commit on main. When another change landed while it was
+// tested, it is merged again on top, as if that change had stood in the queue
+// before it.
 func (h *Hub) land(pr *PullRequest, s *suite) {
 	sha := s.sha
 	if parent := h.must(h.bare, "github", "rev-parse", sha+"^"); parent != h.heads[mainBranch] {
@@ -679,7 +677,6 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		}
 		h.w.emit(t, "merged")
 	}
-	h.work1()
 }
 
 // advanceMain moves main and starts the deploy to dev of what is new.

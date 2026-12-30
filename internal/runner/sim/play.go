@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -17,6 +18,12 @@ type Options struct {
 	// score sees it (mutant.go). Empty is the controller as it is.
 	Mutant Mutant
 }
+
+// slowest is the longest a night may take in real time. A controller that goes
+// round in circles is stopped there.
+const slowest = 10 * time.Minute
+
+var errTooSlow = errors.New("the night took too long to play")
 
 // Mutant names a safeguard that is taken out.
 type Mutant string
@@ -47,7 +54,7 @@ func play(sc *Scenario, opt Options, name string, run func(*World, *backend) (Re
 	broken := func(err error) *Result {
 		return &Result{Scenario: sc.ID, Controller: name, Broken: err, Took: time.Since(began)}
 	}
-	dir, err := os.MkdirTemp(opt.Dir, "night-")
+	dir, err := os.MkdirTemp(scratch(opt.Dir), "night-")
 	if err != nil {
 		return broken(err)
 	}
@@ -77,6 +84,20 @@ func play(sc *Scenario, opt Options, name string, run func(*World, *backend) (Re
 	result = w.score(name, report)
 	result.Took = time.Since(began)
 	return result
+}
+
+// scratch is where a night's files go: memory when there is some, because the
+// runner makes sure that every state it writes is on disk.
+func scratch(dir string) string {
+	if dir != "" {
+		return dir
+	}
+	const memory = "/dev/shm"
+	if probe, err := os.MkdirTemp(memory, "night-"); err == nil {
+		os.Remove(probe) //nolint:errcheck // an empty directory in memory
+		return memory
+	}
+	return ""
 }
 
 func minTime(a, b time.Time) time.Time {
