@@ -34,17 +34,17 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 	if err != nil {
 		return nil, fmt.Errorf("tasks of run %d: %w", runID, err)
 	}
-	defer rows.Close()
-	states := map[string]string{}
-	for rows.Next() {
-		var id, state string
-		if err := rows.Scan(&id, &state); err != nil {
-			return nil, fmt.Errorf("tasks of run %d: %w", runID, err)
-		}
-		states[id] = state
+	type taskState struct{ id, state string }
+	found, err := collectRows(rows, "tasks of a run", func(r rowScanner) (t taskState, err error) {
+		err = r.Scan(&t.id, &t.state)
+		return t, err
+	})
+	if err != nil {
+		return nil, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("tasks of run %d: %w", runID, err)
+	states := make(map[string]string, len(found))
+	for _, t := range found {
+		states[t.id] = t.state
 	}
 
 	rep := &model.RunReport{NeedsYou: []model.RunReportItem{}, Landed: []model.RunReportItem{}, Underway: []model.RunReportItem{}}

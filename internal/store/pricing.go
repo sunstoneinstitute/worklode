@@ -270,3 +270,26 @@ func (s *Store) UpsertModelPrice(ctx context.Context, p ModelPrice) error {
 	}
 	return nil
 }
+
+// ModelPricesFrom returns every rate in force on day or later, one row per
+// model, speed and first day. The later ones are there for work that goes on
+// past the day they start.
+func (s *Store) ModelPricesFrom(ctx context.Context, day time.Time) ([]ModelPrice, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT model, speed, effective_from, currency, input_micros, cache_write_5m_micros,
+		        cache_write_1h_micros, cache_read_micros, output_micros
+		   FROM model_prices p
+		  WHERE NOT EXISTS (SELECT 1 FROM model_prices n
+		                     WHERE n.model = p.model AND n.speed = p.speed
+		                       AND n.effective_from > p.effective_from AND n.effective_from <= $1::date)
+		  ORDER BY model, speed, effective_from`, day.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("model prices: %w", err)
+	}
+	return collectRows(rows, "model prices", func(r rowScanner) (ModelPrice, error) {
+		var p ModelPrice
+		err := r.Scan(&p.Model, &p.Speed, &p.EffectiveFrom, &p.Currency, &p.InputMicros, &p.CacheWrite5mMicros,
+			&p.CacheWrite1hMicros, &p.CacheReadMicros, &p.OutputMicros)
+		return p, err
+	})
+}

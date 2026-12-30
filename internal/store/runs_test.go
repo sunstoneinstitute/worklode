@@ -1033,7 +1033,11 @@ func TestMergeNeedsLeave(t *testing.T) {
 		"allowed":     {may: true, do: func(*runFixture, *model.Run) {}, ok: true},
 		"may not":     {may: false, do: func(*runFixture, *model.Run) {}},
 		"time is up":  {may: true, do: func(f *runFixture, r *model.Run) { *f.now = r.Limits.ExpiresAt }},
-		"was stopped": {may: true, do: func(f *runFixture, r *model.Run) { f.s.EndRun(f.Context(), r.ID, "stig", model.EndRunInput{}) }},
+		"was stopped": {may: true, do: func(f *runFixture, r *model.Run) {
+			if _, err := f.s.EndRun(f.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+				f.Error(err)
+			}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

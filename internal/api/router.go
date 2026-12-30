@@ -39,6 +39,10 @@ type routeGuard struct {
 	// session refuses a bearer token and the open subject: only a live web
 	// session reaches the route (WL-REQ-1771).
 	session bool
+	// notInRun refuses a task-scoped token while an unattended run holds its
+	// task: the run decides when that task is submitted, released or finished,
+	// not the agent working on it (WL-SPEC-86).
+	notInRun bool
 }
 
 type taskScope int
@@ -63,6 +67,12 @@ func guardedBound(perm Permission) routeGuard {
 // reads, follow-up filing, document authoring.
 func guardedAny(perm Permission) routeGuard {
 	return routeGuard{perm: perm, taskScope: taskScopeAny}
+}
+
+// guardedBoundNotInRun is guardedBound for a route that ends or moves the
+// task: see routeGuard.notInRun.
+func guardedBoundNotInRun(perm Permission) routeGuard {
+	return routeGuard{perm: perm, taskScope: taskScopeBound, notInRun: true}
 }
 
 // sessionOnly is guarded plus the session-only flag (WL-REQ-1771): the route
@@ -269,14 +279,14 @@ var routeGuards = map[string]routeGuard{
 	"DELETE /api/v1/tasks/{id}/edges":        guardedBound(permTaskWrite),
 	"POST /api/v1/tasks/{id}/governed-by":    guardedBound(permTaskWrite),
 	"DELETE /api/v1/tasks/{id}/governed-by":  guardedBound(permTaskWrite),
-	"POST /api/v1/tasks/{id}/decompose":      guardedBound(permTaskWrite),
-	"POST /api/v1/tasks/{id}/state":          guardedBound(permTaskWrite),
-	"POST /api/v1/tasks/{id}/abandon":        guardedBound(permTaskWrite),
-	"POST /api/v1/tasks/{id}/complete":       guardedBound(permTaskWrite),
+	"POST /api/v1/tasks/{id}/decompose":      guardedBoundNotInRun(permTaskWrite),
+	"POST /api/v1/tasks/{id}/state":          guardedBoundNotInRun(permTaskWrite),
+	"POST /api/v1/tasks/{id}/abandon":        guardedBoundNotInRun(permTaskWrite),
+	"POST /api/v1/tasks/{id}/complete":       guardedBoundNotInRun(permTaskWrite),
 	// The escalation ladder (WL-REQ-171). A task write like release and block,
 	// which is what it is made of: the executor gives the task back and files
 	// the design work that has to land first.
-	"POST /api/v1/tasks/{id}/escalate": guardedBound(permTaskWrite),
+	"POST /api/v1/tasks/{id}/escalate": guardedBoundNotInRun(permTaskWrite),
 	// The ladder's non-escalating rungs (WL-RULE-179): a gap logged without
 	// stopping, and the fixer's start/finish. Task writes like escalate, but
 	// event-only — no lease, no edge, no task state.
@@ -294,9 +304,9 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/work/replan":                  guarded(permTaskClaim),
 	"POST /api/v1/tasks/{id}/claim":             guardedBound(permTaskClaim),
 	"POST /api/v1/tasks/{id}/renew":             guardedBound(permTaskClaim),
-	"POST /api/v1/tasks/{id}/release":           guardedBound(permTaskClaim),
-	"POST /api/v1/tasks/{id}/start":             guardedBound(permTaskClaim),
-	"POST /api/v1/tasks/{id}/stop":              guardedBound(permTaskClaim),
+	"POST /api/v1/tasks/{id}/release":           guardedBoundNotInRun(permTaskClaim),
+	"POST /api/v1/tasks/{id}/start":             guardedBoundNotInRun(permTaskClaim),
+	"POST /api/v1/tasks/{id}/stop":              guardedBoundNotInRun(permTaskClaim),
 	"POST /api/v1/tasks/{id}/lease/worktree":    guardedBound(permTaskClaim),
 	"POST /api/v1/tasks/{id}/agent-session":     guardedBound(permTaskClaim),
 	"POST /api/v1/tasks/{id}/agent-session/end": guardedBound(permTaskClaim),
@@ -482,7 +492,24 @@ var routeGuards = map[string]routeGuard{
 	// Reporting a merge advances tasks, so it needs the same permission the
 	// state/abandon endpoints do. The webhook reporter carries no actor and is
 	// authenticated by HMAC instead; this one is a person's CLI token.
-	"POST /api/v1/merges": guardedAny(permTaskWrite),
+	"POST /api/v1/merges": {perm: permTaskWrite, taskScope: taskScopeAny, notInRun: true},
+
+	// --- unattended runs (WL-SPEC-86) ----------------------------------------
+	// A task-scoped token reaches none of them: an agent may not see or change
+	// the run it is part of. Starting needs a person, and so does a stop
+	// without the runner's epoch; the handlers check that.
+	"GET /api/v1/runs":                                 guarded(permRunRead),
+	"POST /api/v1/runs":                                guarded(permRunStart),
+	"GET /api/v1/runs/preview":                         guarded(permRunRead),
+	"GET /api/v1/runs/{id}":                            guarded(permRunRead),
+	"GET /api/v1/runs/{id}/report":                     guarded(permRunRead),
+	"POST /api/v1/runs/{id}/stop":                      guarded(permRunDrive),
+	"POST /api/v1/runs/{id}/runner":                    guarded(permRunDrive),
+	"POST /api/v1/runs/{id}/attempts":                  guarded(permRunDrive),
+	"PATCH /api/v1/runs/{id}/attempts/{attempt}":       guarded(permRunDrive),
+	"POST /api/v1/runs/{id}/attempts/{attempt}/agents": guarded(permRunDrive),
+	"PATCH /api/v1/runs/{id}/agents/{agent}":           guarded(permRunDrive),
+	"GET /api/v1/model-prices":                         guarded(permPriceRead),
 
 	// --- projects, actors, tokens -------------------------------------------
 	"GET /api/v1/crew":                        guarded(permProjectRead),
