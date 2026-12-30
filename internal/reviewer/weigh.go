@@ -42,7 +42,7 @@ func weigh(ctx context.Context, c Change, fs []Finding, o Options) (risk, cost f
 	if len(fs) == 0 {
 		return 0, 0, nil
 	}
-	o.Model, o.Effort = weighModel, weighEffort
+	o.Model, o.Effort = o.Weigher, o.WeighEffort
 	ans, err := runAgent(ctx, o, c.Tree, weighPrompt, weighInput(c, fs), weighSchema)
 	if err != nil {
 		return 0, ans.cost, fmt.Errorf("weigh the findings: %w", err)

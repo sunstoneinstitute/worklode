@@ -90,10 +90,13 @@ type Change struct {
 type Related struct{ Repo, Title, Diff string }
 
 // Options choose how the agents run. The zero value is what ships. Model and
-// Effort are the reader's; the weigher's are fixed.
+// Effort are the reader's, Weigher and WeighEffort the weigher's. A model is one
+// of apiModels, or else a name Claude Code knows.
 type Options struct {
-	Model  string
-	Effort string
+	Model       string
+	Effort      string
+	Weigher     string
+	WeighEffort string
 	// Bin is the Claude Code binary, default "claude" on PATH.
 	Bin     string
 	Timeout time.Duration
@@ -130,6 +133,7 @@ func Review(ctx context.Context, c Change, o Options) (*Report, error) {
 		return nil, ErrEmptyChange
 	}
 	o.Model, o.Effort = cmp.Or(o.Model, defaultModel), cmp.Or(o.Effort, defaultEffort)
+	o.Weigher, o.WeighEffort = cmp.Or(o.Weigher, weighModel), cmp.Or(o.WeighEffort, weighEffort)
 	o.Bin, o.Timeout = cmp.Or(o.Bin, "claude"), cmp.Or(o.Timeout, defaultTimeout)
 	f := filepath.Join(c.Tree, filepath.FromSlash(diffFile))
 	if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
@@ -154,7 +158,7 @@ func Review(ctx context.Context, c Change, o Options) (*Report, error) {
 		return nil, err
 	}
 	r.Risk = risk
-	r.Model, r.CostUSD, r.Seconds = o.Model+" + "+weighModel, ans.cost+cost, time.Since(start).Seconds()
+	r.Model, r.CostUSD, r.Seconds = o.Model+" + "+o.Weigher, ans.cost+cost, time.Since(start).Seconds()
 	slices.Sort(r.Resolved)
 	r.Resolved = slices.DeleteFunc(slices.Compact(r.Resolved), func(id int64) bool {
 		return !slices.ContainsFunc(c.Earlier, func(e Earlier) bool { return e.ID == id })
