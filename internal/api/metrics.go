@@ -355,9 +355,9 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		reg.MustRegister(&dbStatsCollector{stats: s.st.Stats})
 	}
 	// githubCalls counts the GitHub API calls worklode makes itself: the
-	// branch-rules refresh and the merge status on their own schedule, and the calls a Progress page
-	// merge act makes. op is a fixed set of call sites (branch_rules,
-	// pr_node_id, enqueue_pr, merge_method, merge_pr, commit_status), never a repo or a
+	// branch-rules refresh and the merge status on their own schedule, the calls a Progress page
+	// merge act makes, and the reads of a change review. op is a fixed set of call sites (branch_rules,
+	// pr_node_id, enqueue_pr, merge_method, merge_pr, commit_status, review_diff, review_blob), never a repo or a
 	// URL, so the cardinality is bounded by the code.
 	s.githubCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_github_calls_total",
