@@ -3,6 +3,11 @@
 -- through the code can pass them.
 BEGIN;
 
+-- Whether the holder ended the lease itself. False after an expiry, and when
+-- the lease was closed for it: its work may then still be on its machine. NULL
+-- while the lease is open, and for leases that ended before this column.
+ALTER TABLE leases ADD COLUMN released_by_holder boolean;
+
 CREATE TABLE runs (
     id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     state            text NOT NULL DEFAULT 'active'

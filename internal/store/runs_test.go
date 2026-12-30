@@ -232,9 +232,10 @@ func TestOneRunPerProject(t *testing.T) {
 	if err := f.s.CreateProject(t.Context(), "other", "Other", "OTH"); err != nil {
 		t.Fatal(err)
 	}
-	both := f.limits()
-	both.Projects = []string{"horndb", "other"}
-	in := model.StartRunInput{Limits: both, PolicyVersion: "1"}
+	if err := f.s.AddRepo(t.Context(), "other", "sunstone/other"); err != nil {
+		t.Fatal(err)
+	}
+	in := model.StartRunInput{Limits: f.limits(), PolicyVersion: "1"}
 
 	var wg sync.WaitGroup
 	errs := make([]error, 10)
@@ -254,9 +255,10 @@ func TestOneRunPerProject(t *testing.T) {
 		t.Fatalf("%d of 10 starts succeeded, want 1", wins)
 	}
 
-	runs, err := f.s.ListRuns(t.Context(), model.RunListParams{Project: "other", Live: true})
+	f.start(func(l *model.RunLimits) { l.Projects = []string{"other"} }) // another project is free
+	runs, err := f.s.ListRuns(t.Context(), model.RunListParams{Project: "horndb", Live: true})
 	if err != nil || len(runs) != 1 {
-		t.Fatalf("live runs of other = %v, %v, want one", runs, err)
+		t.Fatalf("live runs of horndb = %v, %v, want one", runs, err)
 	}
 	if _, err := f.s.EndRun(t.Context(), runs[0].ID, "stig", model.EndRunInput{}); err != nil {
 		t.Fatal(err)
@@ -264,8 +266,52 @@ func TestOneRunPerProject(t *testing.T) {
 	if _, err := f.s.StartRun(t.Context(), "stig", in); err != nil {
 		t.Errorf("start after the first ended: %v", err)
 	}
-	if runs, _ = f.s.ListRuns(t.Context(), model.RunListParams{}); len(runs) != 2 || runs[0].State != model.RunActive {
-		t.Errorf("ListRuns = %+v, want two, newest first", runs)
+	if runs, _ = f.s.ListRuns(t.Context(), model.RunListParams{}); len(runs) != 3 || runs[0].State != model.RunActive || runs[2].State != model.RunEnded {
+		t.Errorf("ListRuns = %+v, want three, newest first", runs)
+	}
+}
+
+// TestStartRunNeedsOneRepository: one runner serves one repository, so the
+// projects of a run have to share it. The refusal says what each one has.
+func TestStartRunNeedsOneRepository(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	for _, p := range []string{"bare", "far"} {
+		if err := f.s.CreateProject(t.Context(), p, p, strings.ToUpper(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.s.AddRepo(t.Context(), "far", "sunstone/far"); err != nil {
+		t.Fatal(err)
+	}
+	start := func(projects ...string) string {
+		t.Helper()
+		l := f.limits()
+		l.Projects = projects
+		_, err := f.s.StartRun(t.Context(), "stig", model.StartRunInput{Limits: l, PolicyVersion: "1"})
+		var fe *FieldError
+		if !errors.As(err, &fe) || fe.Field != "projects" {
+			t.Fatalf("start with %v: %v, want a refusal of projects", projects, err)
+		}
+		return err.Error()
+	}
+	for _, tc := range []struct{ projects, want []string }{
+		{[]string{"horndb", "far"}, []string{"horndb has sunstone/horndb", "far has sunstone/far"}},
+		{[]string{"horndb", "bare"}, []string{"horndb has sunstone/horndb", "bare has none"}},
+		{[]string{"bare"}, []string{"bare has none"}},
+	} {
+		msg := start(tc.projects...)
+		for _, w := range tc.want {
+			if !strings.Contains(msg, w) {
+				t.Errorf("start with %v: %q does not say %q", tc.projects, msg, w)
+			}
+		}
+	}
+	if err := f.s.AddRepo(t.Context(), "horndb", "sunstone/second"); err != nil {
+		t.Fatal(err)
+	}
+	if msg := start("horndb"); !strings.Contains(msg, "horndb has sunstone/horndb and sunstone/second") {
+		t.Errorf("start with two repositories: %q", msg)
 	}
 }
 
@@ -285,6 +331,7 @@ func TestRunEligibility(t *testing.T) {
 			}
 			f.exec(`UPDATE tasks SET created_by = $2 WHERE id = $1`, id, SandboxActor)
 		},
+		"secrets":             func(id string) { f.exec(`UPDATE tasks SET secrets = '["NPM_TOKEN"]' WHERE id = $1`, id) },
 		"needs-decomposition": func(id string) { f.exec(`UPDATE tasks SET needs_decomposition = true WHERE id = $1`, id) },
 		"assigned":            func(id string) { f.exec(`UPDATE tasks SET assignee = 'stig' WHERE id = $1`, id) },
 		"kind":                func(id string) { f.exec(`UPDATE tasks SET kind = 'spike' WHERE id = $1`, id) },
@@ -353,7 +400,7 @@ func TestRunEligibility(t *testing.T) {
 		t.Errorf("second task = %+v, want none-ready", a)
 	}
 
-	// Naming a task does not make it eligible, and says why it is not.
+	// Naming a task does not make it eligible here, and says why it is not.
 	l := f.limits()
 	l.Tasks = []string{ok.ID, other.ID}
 	if p, err = f.s.PreviewRun(t.Context(), l); err != nil {
@@ -427,6 +474,107 @@ func TestRunLeavesWhatAnAgentFiled(t *testing.T) {
 	stop(f.start(func(l *model.RunLimits) { l.Tasks = []string{named} }))
 	if n := f.mustNext(f.start(nil)); n.Attempt.Task != named {
 		t.Errorf("task after it was named = %s, want %s", n.Attempt.Task, named)
+	}
+}
+
+// TestRunLeavesUnsavedWork: a lease that expired, or that somebody ended by
+// force, may leave work on its holder's machine. A run takes such a task only
+// once a person has said so. claim-next hands it out as before.
+func TestRunLeavesUnsavedWork(t *testing.T) {
+	t.Parallel()
+	claim := func(f *runFixture, id string) {
+		f.Helper()
+		if _, err := f.s.Claim(f.Context(), id, "stig", "home:/"+id, 0); err != nil {
+			f.Fatal(err)
+		}
+	}
+	release := func(f *runFixture, id string) {
+		f.Helper()
+		claim(f, id)
+		if err := f.s.Release(f.Context(), id, "stig"); err != nil {
+			f.Fatal(err)
+		}
+	}
+	expire := func(f *runFixture, id string) {
+		f.Helper()
+		claim(f, id)
+		*f.now = f.now.Add(DefaultLeaseTTL + time.Minute)
+		if n, err := f.s.ExpireLeases(f.Context(), *f.now); err != nil || n != 1 {
+			f.Fatalf("expired %d leases, %v", n, err)
+		}
+	}
+	name := func(f *runFixture, id string) {
+		f.Helper()
+		r := f.start(func(l *model.RunLimits) { l.Tasks = []string{id} })
+		if _, err := f.s.EndRun(f.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+			f.Fatal(err)
+		}
+	}
+	for what, tc := range map[string]struct {
+		do func(f *runFixture, id string)
+		ok bool
+	}{
+		"released": {ok: true, do: release},
+		"expired":  {do: expire},
+		"abandoned while it was held": {do: func(f *runFixture, id string) {
+			claim(f, id)
+			f.finish(id, "in_progress", "abandoned")
+			if err := transition(f.T, f.s, *f.now, id, "abandoned", "ready"); err != nil {
+				f.Fatal(err)
+			}
+		}},
+		"expired, then claimed and released": {ok: true, do: func(f *runFixture, id string) { expire(f, id); release(f, id) }},
+		"released, then expired":             {do: func(f *runFixture, id string) { release(f, id); expire(f, id) }},
+		"expired, then named":                {ok: true, do: func(f *runFixture, id string) { expire(f, id); name(f, id) }},
+		"named, then expired":                {do: func(f *runFixture, id string) { name(f, id); expire(f, id) }},
+		// The server did not write down how a lease ended until it knew runs.
+		"expired long ago": {do: func(f *runFixture, id string) {
+			expire(f, id)
+			f.exec(`UPDATE leases SET released_by_holder = NULL`)
+		}},
+		"released long ago": {ok: true, do: func(f *runFixture, id string) {
+			release(f, id)
+			f.exec(`UPDATE leases SET released_by_holder = NULL`)
+		}},
+		"held by a run that was stopped": {ok: true, do: func(f *runFixture, id string) {
+			r := f.start(nil)
+			n := f.mustNext(r)
+			f.settle(r, n.Agent.ID, usd, model.AgentKilled)
+			f.park(r, n.Attempt.ID, model.ParkStopped)
+			if _, err := f.s.EndRun(f.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+				f.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			id := f.task().ID
+			tc.do(f, id)
+			mustState(t, f.s, id, "ready")
+			p, err := f.s.PreviewRun(t.Context(), f.limits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.ok != (len(p.Eligible) == 1) || !tc.ok && p.Left[0].Reason != runRefusals["unsaved"] {
+				t.Errorf("preview = %+v, want eligible = %v", p, tc.ok)
+			}
+			if n, err := f.s.ClaimNext(t.Context(), ClaimNextOpts{ProjectID: "horndb", ActorID: "stig", Worktree: "w", DryRun: true}); err != nil ||
+				n.Task == nil || n.Task.ID != id {
+				t.Errorf("claim-next = %+v, %v, want %s", n, err, id)
+			}
+			// The claim follows the preview, and naming the task is enough.
+			r := f.start(nil)
+			if n := f.next(r); (n.Attempt != nil) != tc.ok {
+				t.Errorf("next = %+v, want an attempt = %v", n, tc.ok)
+			}
+			if _, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.ok {
+				f.mustNext(f.start(func(l *model.RunLimits) { l.Tasks = []string{id} }))
+			}
+		})
 	}
 }
 
@@ -508,6 +656,11 @@ func TestNextAttemptOpensEverything(t *testing.T) {
 	actor, bound, err := f.s.Authenticate(t.Context(), n.TaskToken)
 	if err != nil || actor.ID != SandboxActor || actor.Admin || actor.Kind != "agent" || bound != task.ID {
 		t.Errorf("token authenticates as %+v bound to %q, %v", actor, bound, err)
+	}
+	var about string
+	if err := f.s.db.QueryRow(`SELECT description FROM tokens WHERE task_id = $1`, task.ID).Scan(&about); err != nil ||
+		about != fmt.Sprintf("run %d, attempt %d, started by stig", r.ID, a.ID) {
+		t.Errorf("the token is described as %q, %v", about, err)
 	}
 	got := f.run(r.ID)
 	if got.ReservedMicros != 10*usd || got.SpentMicros != 0 || len(got.Attempts) != 1 || len(got.Attempts[0].Agents) != 1 {

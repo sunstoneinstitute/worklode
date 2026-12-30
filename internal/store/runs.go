@@ -314,6 +314,39 @@ func checkRunLimits(l *model.RunLimits, now time.Time) error {
 	return nil
 }
 
+// oneRepository checks that each of the projects has one repository, and all
+// the same one, because a runner serves one. The refusal says what each has.
+func (s *Store) oneRepository(ctx context.Context, projects []string) error {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT p, coalesce(string_agg(r.repo, ' and ' ORDER BY r.repo), 'none'), count(r.repo) = 1
+		   FROM unnest($1::text[]) p LEFT JOIN project_repos r ON r.project_id = p
+		  GROUP BY p ORDER BY p`, projects)
+	if err != nil {
+		return fmt.Errorf("repositories of the run: %w", err)
+	}
+	type owned struct {
+		project, repos string
+		one            bool
+	}
+	all, err := collectRows(rows, "repositories of the run", func(r rowScanner) (owned, error) {
+		var o owned
+		err := r.Scan(&o.project, &o.repos, &o.one)
+		return o, err
+	})
+	if err != nil {
+		return err
+	}
+	shared, has := true, make([]string, len(all))
+	for i, o := range all {
+		shared = shared && o.one && o.repos == all[0].repos
+		has[i] = o.project + " has " + o.repos
+	}
+	if !shared {
+		return &FieldError{"projects", "a run works in one repository, and " + strings.Join(has, ", ")}
+	}
+	return nil
+}
+
 // StartRun starts an unattended run on the word of actorID, who must be a
 // person: every automatic action in the run rests on their decision
 // (WL-REQ-1343). A project has at most one run that has not ended, so a
@@ -331,6 +364,9 @@ func (s *Store) StartRun(ctx context.Context, actorID string, in model.StartRunI
 	policy := strings.TrimSpace(in.PolicyVersion)
 	if policy == "" {
 		return nil, &FieldError{"policy_version", "the version of the runner's rules is required"}
+	}
+	if err := s.oneRepository(ctx, l.Projects); err != nil {
+		return nil, err
 	}
 
 	fields := runEventProjects(l.Projects)

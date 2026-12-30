@@ -545,17 +545,17 @@ func TestTaskTokenOutsideARunFiles(t *testing.T) {
 	id := f.task("By hand")
 	f.must(http.StatusOK, "PATCH", "/api/v1/tasks/"+id, f.person, map[string]any{"human_only": true}, nil)
 	token := mintTaskToken(t, f.h, f.person, id, nil).Token
-	file := func(project string) (got model.Task) {
+	file := func(project string, secrets ...string) (got model.Task) {
 		t.Helper()
 		f.must(http.StatusCreated, "POST", "/api/v1/tasks", token, map[string]any{"project": project, "title": "More",
-			"priority": "low", "kind": "feature", "secrets": []string{"DEPLOY_KEY"}}, &got)
+			"priority": "low", "kind": "feature", "secrets": secrets}, &got)
 		if got.State != "ready" {
 			t.Errorf("filed = %+v, want it ready", got)
 		}
 		return got
 	}
 	file("elsewhere")
-	ready := file("proj").ID
+	ready, secret := file("proj").ID, file("proj", "DEPLOY_KEY").ID
 
 	var p model.RunPreview
 	f.must(http.StatusOK, "GET", "/api/v1/runs/preview?project=proj", f.person, nil, &p)
@@ -567,6 +567,11 @@ func TestTaskTokenOutsideARunFiles(t *testing.T) {
 	f.must(http.StatusOK, "GET", "/api/v1/runs/preview?project=proj&task="+ready, f.person, nil, &p)
 	if len(p.Eligible) != 1 || p.Eligible[0].ID != ready {
 		t.Errorf("preview with %s named = %+v", ready, p)
+	}
+	// Naming it does not get an agent the secret it needs.
+	f.must(http.StatusOK, "GET", "/api/v1/runs/preview?project=proj&task="+secret, f.person, nil, &p)
+	if len(p.Eligible) != 0 || len(p.Left) != 1 || !strings.Contains(p.Left[0].Reason, "needs a secret") {
+		t.Errorf("preview with %s named = %+v, want it left out for its secret", secret, p)
 	}
 }
 

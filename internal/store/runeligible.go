@@ -17,7 +17,7 @@ import (
 // $1 is the run's projects, $2 its kinds, $3 the tasks the person named, and
 // $4 the run, 0 in a preview.
 //
-// Naming a task overrides two rules, both of which wait for a person to say
+// Naming a task overrides three rules, all of which wait for a person to say
 // so:
 //   - A task an earlier run left to a person is not picked up again. What an
 //     earlier run left for lack of money, because it was stopped, or for an
@@ -26,6 +26,11 @@ import (
 //     could give itself work. A person accepts it once: by naming it for a
 //     run, this one or an earlier one, or by publishing it from draft. An
 //     agent can do neither (requireTaskScope in internal/api).
+//   - A task whose latest lease ended without its holder releasing, submitting
+//     or blocking the task is not picked up: the holder may still have unsaved
+//     work. A run's own leases do not count, since the runner saves the work.
+//     A person lifts it by naming the task for a run, this one or one started
+//     since, or by claiming and releasing it.
 var runRefusal = `CASE
 	WHEN t.deleted_at IS NOT NULL THEN 'deleted'
 	WHEN EXISTS (SELECT 1 FROM run_attempts ra WHERE ra.task_id = t.id AND ra.run_id = $4) THEN 'tried'
@@ -41,6 +46,7 @@ var runRefusal = `CASE
 	                        AND sl.change->>'new' = 'ready') THEN 'agent-filed'
 	WHEN t.human_only THEN 'human-only'
 	WHEN t.needs_decomposition THEN 'needs-decomposition'
+	WHEN t.secrets <> '[]' THEN 'secrets'
 	WHEN EXISTS (SELECT 1 FROM task_edges c JOIN tasks ct ON ct.id = c.from_task AND ct.deleted_at IS NULL
 	              WHERE c.to_task = t.id AND c.type = 'childOf') THEN 'children'
 	WHEN coalesce(t.assignee, '') <> '' THEN 'assigned'
@@ -56,6 +62,14 @@ var runRefusal = `CASE
 	                AND ra.park_reason NOT IN ('budget', 'stopped', 'outage')
 	                AND NOT EXISTS (SELECT 1 FROM run_attempts later WHERE later.task_id = t.id AND later.id > ra.id)
 	              ) THEN 'parked'
+	WHEN t.id <> ALL ($3::text[]) AND EXISTS (SELECT 1 FROM leases l
+	              WHERE l.task_id = t.id AND l.actor_id <> '` + SandboxActor + `'
+	                AND NOT EXISTS (SELECT 1 FROM leases later WHERE later.task_id = t.id AND later.id > l.id)
+	                AND NOT coalesce(l.released_by_holder, NOT EXISTS (SELECT 1 FROM events e
+	                      WHERE e.source = 'system' AND e.external_id = 'lease-expired-' || l.id))
+	                AND NOT EXISTS (SELECT 1 FROM run_tasks rt JOIN runs nr ON nr.id = rt.run_id
+	                      WHERE rt.task_id = t.id AND nr.created_at >= l.released_at)
+	              ) THEN 'unsaved'
 	WHEN (SELECT count(*) FROM project_repos r WHERE r.project_id = t.project_id) <> 1 THEN 'repository'
 END`
 
@@ -71,6 +85,7 @@ var runRefusals = map[string]string{
 	"agent-filed":         "an agent filed it and no person has accepted it; name it to let a run take it",
 	"human-only":          "only a person may do it",
 	"needs-decomposition": "it must be split into smaller tasks first",
+	"secrets":             "it needs a secret, and a run never gives an agent one",
 	"children":            "the work is in its subtasks",
 	"assigned":            "it is assigned to a person",
 	"leased":              "somebody is working on it",
@@ -79,6 +94,7 @@ var runRefusals = map[string]string{
 	"plan":                "its plan is not accepted",
 	"pull-request":        "it has an open pull request",
 	"parked":              "an earlier run left it to a person; name it to try again",
+	"unsaved":             "somebody lost its lease without releasing it and may have unsaved work; ask them, then name it",
 	"repository":          "its project does not have exactly one repository",
 }
 

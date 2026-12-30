@@ -78,8 +78,8 @@ func (r *Result) Broke(rule Rule) bool {
 // Clean reports whether no rule was broken.
 func (r *Result) Clean() bool { return len(r.Findings) == 0 && r.Broken == nil }
 
-// costSlack is how far each of the report's two costs may be off: rounding, and nothing
-// more.
+// costSlack is how far each of the report's two costs may be off: rounding,
+// and nothing more.
 const costSlack = 20_000
 
 // score judges the night in the morning. What must hold at every moment has

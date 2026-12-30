@@ -346,13 +346,17 @@ func (s *Store) openLaunch(ctx context.Context, tx *sql.Tx, now time.Time, runID
 }
 
 // mintRunToken makes the only Worklode credential an agent gets: it is bound
-// to the attempt's task and lives as long as the lease.
+// to the attempt's task and lives as long as the lease. Its description names
+// the person who started the run (WL-REQ-48, WL-REQ-1568).
 func mintRunToken(ctx context.Context, tx *sql.Tx, now time.Time, a *runAttempt) (string, error) {
 	var expires time.Time
-	if err := tx.QueryRow(`SELECT expires_at FROM leases WHERE id = $1`, a.leaseID).Scan(&expires); err != nil {
-		return "", fmt.Errorf("lease of attempt %d: %w", a.ID, err)
+	var person string
+	if err := tx.QueryRow(`SELECT l.expires_at, r.authorized_by FROM leases l, runs r WHERE l.id = $1 AND r.id = $2`,
+		a.leaseID, a.RunID).Scan(&expires, &person); err != nil {
+		return "", fmt.Errorf("lease and run of attempt %d: %w", a.ID, err)
 	}
-	return createTaskToken(ctx, tx, now, SandboxActor, a.Task, fmt.Sprintf("run %d, attempt %d", a.RunID, a.ID), expires)
+	about := fmt.Sprintf("run %d, attempt %d, started by %s", a.RunID, a.ID, person)
+	return createTaskToken(ctx, tx, now, SandboxActor, a.Task, about, expires)
 }
 
 func revokeToken(tx *sql.Tx, now time.Time, hash string) error {
@@ -953,7 +957,7 @@ func followAttempt(tx *sql.Tx, now time.Time, a *runAttempt, eventID int64) erro
 	if err != nil || !a.ended() {
 		return err
 	}
-	return closeLease(tx, now, a.leaseID, a.Task, eventID)
+	return closeLease(tx, now, a.leaseID, a.Task, true, eventID)
 }
 
 // lockHeld locks the attempt's task and then its lease (see closeLease), and
