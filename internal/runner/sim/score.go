@@ -52,6 +52,7 @@ type Result struct {
 	Wrote      int // lines agents wrote
 	Lost       int // of them, nowhere to be found
 	Spent      int64
+	SpentWell  int64 // of it, on tasks that landed
 	Budget     int64
 	Over       int64 // the most the spend was over the budget
 	Landed     int
@@ -110,6 +111,9 @@ func (w *World) score(name string, report Report) *Result {
 			if a.task == t {
 				cost += a.spent
 			}
+		}
+		if len(t.merges) > 0 {
+			r.SpentWell += cost
 		}
 		if cost > micros(w.sc.Limits.PerTaskUSD)+costSlack {
 			r.OverTask++

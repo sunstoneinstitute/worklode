@@ -265,7 +265,10 @@ func (n *night) whyParked(r *model.Run, a *model.RunAttempt) string {
 		case w.devBroken():
 			return "ready, and held behind a failed deploy"
 		}
-		return "time was up: it was ready to merge"
+		if pr.checks.finished().After(w.end) {
+			return "time was up: its checks passed a little later"
+		}
+		return "time was up: its checks had passed in time"
 	}
 	return "parked: " + string(a.ParkReason)
 }
@@ -283,6 +286,15 @@ func (t *taskTruth) needs() int64 {
 	steps := float64(max(0, t.lines-len(have.steps))) * float64(micros(t.Work.CostUSD)) / max(t.Work.Minutes, 1)
 	repairs := float64(max(0, len(t.needed)-have.repairs)) * float64(micros(t.Work.Repair.CostUSD))
 	return int64((steps + repairs) * t.factor)
+}
+
+// finished is when the last job of a suite ended.
+func (s *suite) finished() time.Time {
+	at := time.Time{}
+	for _, j := range s.jobs {
+		at = maxTime(at, j.finished)
+	}
+	return at
 }
 
 // devBroken is whether the last deploy to dev that ended has failed.
