@@ -62,11 +62,11 @@ func newNight(t testing.TB, limits model.RunLimits, script func(runner.Spec) run
 		PRText: func(a model.RunAttempt, r runner.Result) (string, string) {
 			return r.Title + " (" + a.Task + ")", r.Body
 		},
-		Prompt: func(p model.AgentPurpose, _ model.RunAttempt, c *run.Check) string {
+		Prompt: func(p model.AgentPurpose, _ model.RunAttempt, c *run.Check) (string, error) {
 			if c != nil {
-				return string(p) + ": " + c.Log
+				return string(p) + ": " + c.Log, nil
 			}
-			return string(p)
+			return string(p), nil
 		},
 		Env: func(token, key string) map[string]string {
 			return map[string]string{"LODE_TOKEN": token, "ANTHROPIC_AUTH_TOKEN": key}

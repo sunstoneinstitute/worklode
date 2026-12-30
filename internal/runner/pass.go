@@ -73,7 +73,7 @@ type Config struct {
 	Review   func(run.Diff) string
 	PRText   func(a model.RunAttempt, r Result) (title, body string)
 	// Prompt is what an agent is told to do.
-	Prompt func(p model.AgentPurpose, a model.RunAttempt, check *run.Check) string
+	Prompt func(p model.AgentPurpose, a model.RunAttempt, check *run.Check) (string, error)
 	// Env is Spec.Env for a launch with this task token and meter key.
 	Env func(taskToken, meterKey string) map[string]string
 

@@ -605,6 +605,35 @@ func (g *GitRepo) push(ctx context.Context, sha, branch, expected string) error 
 	return err
 }
 
+// File returns a file of the default branch. ok is false when there is none by
+// that path. What a task's branch says about it does not count.
+func (g *GitRepo) File(ctx context.Context, path string) (text string, ok bool, err error) {
+	main, err := g.main(ctx, fetchEvery)
+	if err != nil {
+		return "", false, err
+	}
+	entry, err := g.git(ctx, opt{}, "ls-tree", "-z", "--full-tree", main, "--", path)
+	if err != nil || entry == "" {
+		return "", false, err
+	}
+	mode, rest, _ := strings.Cut(entry, " ")
+	kind, rest, _ := strings.Cut(rest, " ")
+	sha, name, _ := strings.Cut(strings.TrimSuffix(rest, "\x00"), "\t")
+	if kind != "blob" || mode == "120000" || name != path {
+		return "", false, fmt.Errorf("%s on the default branch is not a plain file", path)
+	}
+	text, err = g.git(ctx, opt{}, "cat-file", "blob", sha)
+	return text, err == nil, err
+}
+
+// DefaultBranch is the name of the repository's default branch.
+func (g *GitRepo) DefaultBranch(ctx context.Context) (string, error) {
+	if _, err := g.main(ctx, anyAge); err != nil {
+		return "", err
+	}
+	return g.mainName(), nil
+}
+
 // touchesWorkflows reports whether anything between the default branch and sha
 // changes a workflow: the change as a whole, or any commit in it.
 func (g *GitRepo) touchesWorkflows(ctx context.Context, sha string) (bool, error) {

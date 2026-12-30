@@ -1,0 +1,646 @@
+package cmd
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/mail"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/sunstoneinstitute/worklode/internal/cli"
+	"github.com/sunstoneinstitute/worklode/internal/githubauth"
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/rates"
+	runrules "github.com/sunstoneinstitute/worklode/internal/run"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
+	"github.com/sunstoneinstitute/worklode/internal/runner/meter"
+)
+
+// serveParts is what `lode run serve` is put together from besides what this
+// file builds itself. A nil one means that this build cannot drive a run.
+type serveParts struct {
+	// The rules, from internal/run.
+	Decide   func(runrules.Facts) []runrules.Action
+	Remember func(runrules.Facts, []runrules.Action) map[string]runrules.Outage
+	Review   func(runrules.Diff) string
+	PRText   func(model.RunAttempt, runner.Result) (title, body string)
+	// Prompt is what an agent is told, from internal/runner/prompt.
+	// defaultBranch is named as the workspace names it, like origin/main.
+	Prompt func(p model.AgentPurpose, a model.RunAttempt, defaultBranch string, check *runrules.Check) (string, error)
+	// Launcher starts the sandboxes, from internal/runner/sandbox.
+	Launcher func(sandboxOptions) (runner.Launcher, error)
+}
+
+// sandboxOptions is what a launcher needs to know.
+type sandboxOptions struct {
+	Kind  string // docker, or process for tests
+	Image string
+	Dir   string // for a launcher's own records of this run
+	// Sockets names the directory that holds the meter's socket for one agent.
+	Sockets func(agentID int64) string
+}
+
+var runServeParts serveParts
+
+// The credentials of a runner. Each comes from the variable, from the file
+// that the variable with _FILE after it names, or from the file of this name
+// in the credentials directory, which is how systemd hands them over.
+const (
+	credWorklode     = "LODE_TOKEN"
+	credGitHubToken  = "LODE_RUNNER_GITHUB_TOKEN"
+	credGitHubAppKey = "LODE_RUNNER_GITHUB_APP_KEY"
+	credProviderKey  = "LODE_RUNNER_PROVIDER_KEY"
+	credDirectory    = "CREDENTIALS_DIRECTORY"
+)
+
+var credentialFiles = map[string]string{
+	credWorklode:     "lode-token",
+	credGitHubToken:  "github-token",
+	credGitHubAppKey: "github-app-key",
+	credProviderKey:  "provider-key",
+}
+
+type serveOptions struct {
+	runID        int64
+	stateDir     string
+	githubRepo   string
+	appID        string
+	environment  string
+	sandbox      string
+	image        string
+	model        string
+	effort       string
+	outputTokens int
+	author       string
+	providerURL  string
+	credentials  string
+	parallel     int
+	stop         stopOptions
+
+	// Tests replace these.
+	gitURL, githubURL string
+}
+
+// stopOptions says how the runner goes when it is asked to by a service
+// manager.
+type stopOptions struct {
+	within      time.Duration // from the signal to the end of the process
+	leaveAgents bool
+}
+
+func newRunServeCmd() *cobra.Command {
+	o := serveOptions{githubURL: "https://api.github.com"}
+	cmd := &cobra.Command{
+		Use:         "serve <run>",
+		Annotations: local(),
+		Short:       "Drive a run from this machine: start its agents, push their work, merge what passes",
+		Long: `Drive a run from this machine: start its agents, push their work, merge what passes.
+
+The runner holds the credentials that no agent may see. Each one comes from
+one of three places: a variable, a file that the same variable with _FILE after
+it names, or a file in $CREDENTIALS_DIRECTORY, where systemd's LoadCredential
+puts it.
+
+  LODE_TOKEN                  lode-token       this machine's Worklode token; a login works too
+  LODE_RUNNER_PROVIDER_KEY    provider-key     the model provider's key
+  LODE_RUNNER_GITHUB_APP_KEY  github-app-key   the private key of the GitHub App named by --github-app
+  LODE_RUNNER_GITHUB_TOKEN    github-token     a GitHub token instead of an App
+
+It reads them once and takes them out of its environment, so no program that
+it starts has them. Files are safer: every program of the same user can read
+the environment that a process was started with.
+
+One runner drives a run. It keeps a small state directory, and a runner that is
+started again on the same directory goes on where the last one stopped.
+
+An interrupt starts nothing new and leaves once the running agents are done. A
+second one saves their work and kills them. SIGTERM is the first and then, in
+time for --stop-timeout, the second. With --leave-agents it leaves the agents
+running instead, for a restart: they wait for the next runner whenever they
+need the model.`,
+		Example: `  lode run serve 12 --github-repo acme/shop --github-app 123456 --model <model> \
+    --image <worker image> --author "Acme agents <agents@acme.example>"`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var err error
+			if o.runID, err = strconv.ParseInt(args[0], 10, 64); err != nil || o.runID <= 0 {
+				return fmt.Errorf("a run is named by its number, not %q; see `lode run list`", args[0])
+			}
+			return runServe(cmd, o, runServeParts)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.stateDir, "state-dir", "", "the runner's own directory (default $STATE_DIRECTORY, or ~/.local/state/worklode/runner)")
+	f.StringVar(&o.githubRepo, "github-repo", "", "the repository it works in, as owner/name (required)")
+	f.StringVar(&o.appID, "github-app", "", "the id of the GitHub App it acts as")
+	f.StringVar(&o.environment, "environment", "dev", "the GitHub environment a merge deploys to; empty when the repository does not deploy")
+	f.StringVar(&o.sandbox, "sandbox", "docker", "what an agent runs in: docker, or process, which isolates nothing and is for tests")
+	f.StringVar(&o.image, "image", "", "the worker image for --sandbox docker")
+	f.StringVar(&o.model, "model", "", "the model the agents use (required)")
+	f.StringVar(&o.effort, "effort", "", "the agents' reasoning effort (default: the model's own)")
+	f.IntVar(&o.outputTokens, "max-output-tokens", 32_000, "the longest answer an agent may ask the model for; each call holds back the money for it")
+	f.StringVar(&o.author, "author", "", `who the agents' commits are by, as "Name <address>" (required)`)
+	f.StringVar(&o.providerURL, "provider-url", "https://api.anthropic.com", "the model provider's address")
+	f.StringVar(&o.credentials, "credentials-dir", "", "directory with the credential files (default $CREDENTIALS_DIRECTORY)")
+	f.IntVar(&o.parallel, "parallel", 4, "how many tasks it works on at the same time, so that a slow one holds nobody up")
+	f.DurationVar(&o.stop.within, "stop-timeout", 10*time.Minute, "how long it may take to leave after SIGTERM; a service manager must wait longer than this")
+	f.BoolVar(&o.stop.leaveAgents, "leave-agents", false, "leave the agents running after SIGTERM, for the next runner on this directory")
+	for _, name := range []string{"github-repo", "model", "author"} {
+		_ = cmd.MarkFlagRequired(name) // only fails for a flag that does not exist
+	}
+	return cmd
+}
+
+func runServe(cmd *cobra.Command, o serveOptions, parts serveParts) error {
+	if parts.Decide == nil || parts.Remember == nil || parts.Review == nil || parts.PRText == nil || parts.Prompt == nil || parts.Launcher == nil {
+		return errors.New("this build of lode cannot drive a run: its rules or its sandboxes are missing")
+	}
+	if o.stop.within <= 0 {
+		return errors.New("--stop-timeout must be a positive time, like 10m")
+	}
+	creds, err := readCredentials(cmp.Or(o.credentials, os.Getenv(credDirectory)))
+	if err != nil {
+		return err
+	}
+	c, cfg, err := newAPIClientWithConfig(cmd)
+	if err != nil {
+		return err
+	}
+	dropCredentials()
+
+	ctx, cancel := context.WithCancel(cmd.Context())
+	defer cancel()
+	say := lines(cmd.OutOrStdout())
+	s, err := newServed(ctx, o, parts, creds, c, cfg, say)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	go s.prices.keep(ctx, time.Hour)
+
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+	return drive(ctx, s.runner, sigs, o.stop, say)
+}
+
+// lines returns a function that prints one line for a thing that happened.
+// The runner's jobs call it at the same time.
+func lines(out io.Writer) func(string) {
+	var mu sync.Mutex
+	return func(line string) {
+		mu.Lock()
+		defer mu.Unlock()
+		fmt.Fprintln(out, cli.LocalTime(time.Now()), strings.ReplaceAll(line, "\n", " "))
+	}
+}
+
+// readCredentials takes the credentials from dir and the environment. The
+// Worklode token goes into the variable that the client's configuration reads.
+func readCredentials(dir string) (map[string]string, error) {
+	got := map[string]string{}
+	for name, file := range credentialFiles {
+		value, from := os.Getenv(name), ""
+		if value != "" {
+			from = name
+		}
+		read := func(path, what string) error {
+			b, err := os.ReadFile(path) //nolint:gosec // the operator names it
+			if err != nil {
+				return fmt.Errorf("read the credential %s: %w", what, err)
+			}
+			if from != "" {
+				return fmt.Errorf("%s and %s both give the same credential; keep one", from, what)
+			}
+			if value = strings.TrimSpace(string(b)); value == "" {
+				return fmt.Errorf("the credential in %s is empty", path)
+			}
+			from = what
+			return nil
+		}
+		if path := os.Getenv(name + "_FILE"); path != "" {
+			if err := read(path, name+"_FILE"); err != nil {
+				return nil, err
+			}
+		}
+		if dir != "" {
+			path := filepath.Join(dir, file)
+			if _, err := os.Stat(path); err == nil {
+				if err := read(path, path); err != nil {
+					return nil, err
+				}
+			}
+		}
+		got[name] = value
+	}
+	if got[credWorklode] != "" {
+		if err := os.Setenv(credWorklode, got[credWorklode]); err != nil {
+			return nil, err
+		}
+	}
+	return got, nil
+}
+
+// dropCredentials takes everything that may hold a credential out of the
+// environment that git, docker and a sandbox inherit.
+func dropCredentials() {
+	names := []string{credDirectory, "GITHUB_TOKEN", "GH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
+	for name := range credentialFiles {
+		names = append(names, name, name+"_FILE")
+	}
+	for _, name := range names {
+		_ = os.Unsetenv(name) // only fails for a name that is not one
+	}
+}
+
+// githubCredential returns what the runner acts on GitHub with.
+func githubCredential(o serveOptions, creds map[string]string) (runner.Credential, error) {
+	token, key := creds[credGitHubToken], creds[credGitHubAppKey]
+	switch {
+	case token != "" && (key != "" || o.appID != ""):
+		return nil, errors.New("give a GitHub token or a GitHub App, not both")
+	case token != "":
+		return runner.FixedToken(token), nil
+	case o.appID != "" && key != "":
+		parsed, err := githubauth.ParseAppPrivateKey([]byte(key))
+		if err != nil {
+			return nil, err
+		}
+		app := &githubauth.AppAuth{AppID: o.appID, Key: parsed, BaseURL: o.githubURL}
+		return runner.AppToken(app, o.githubRepo, time.Now), nil
+	case o.appID != "" || key != "":
+		return nil, fmt.Errorf("a GitHub App needs both --github-app and its private key (%s)", credGitHubAppKey)
+	}
+	return nil, fmt.Errorf("the runner needs a GitHub App (--github-app and %s) or a token (%s)", credGitHubAppKey, credGitHubToken)
+}
+
+// served is a runner with everything it runs on.
+type served struct {
+	runner *runner.Runner
+	meter  *meter.Meter
+	prices *priceBook
+	say    func(string)
+}
+
+func newServed(ctx context.Context, o serveOptions, parts serveParts, creds map[string]string, c *cli.Client, cfg cli.Config, say func(string)) (*served, error) {
+	author, err := mail.ParseAddress(o.author)
+	if err != nil || author.Name == "" {
+		return nil, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
+	}
+	if creds[credProviderKey] == "" {
+		return nil, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
+	}
+	github, err := githubCredential(o, creds)
+	if err != nil {
+		return nil, err
+	}
+	if o.stateDir, err = stateDir(o.stateDir); err != nil {
+		return nil, err
+	}
+	runDir := filepath.Join(o.stateDir, "runs", strconv.FormatInt(o.runID, 10))
+	meterDir := filepath.Join(runDir, "meter")
+	if err := os.MkdirAll(meterDir, 0o700); err != nil {
+		return nil, fmt.Errorf("make the state directory: %w", err)
+	}
+
+	s := &served{say: say, prices: &priceBook{ask: c.ModelPrices, file: filepath.Join(o.stateDir, "prices.json"), say: say}}
+	if err := s.prices.start(ctx, o.model); err != nil {
+		return nil, err
+	}
+	gh, err := runner.NewGitHub(runner.GitHubConfig{
+		Repository: o.githubRepo, Token: github, BaseURL: o.githubURL, Environment: o.environment,
+	})
+	if err != nil {
+		return nil, err
+	}
+	repo, err := runner.NewRepo(repoConfig(o, github, author))
+	if err != nil {
+		return nil, err
+	}
+	agentServer, plain, err := agentServer(cfg.ServerURL)
+	if err != nil {
+		return nil, err
+	}
+	s.meter, err = meter.New(meter.Config{
+		Dir: meterDir, Sockets: filepath.Join(runDir, "sockets"),
+		ProviderURL: o.providerURL, ProviderKey: creds[credProviderKey], Prices: s.prices, Plain: plain,
+		Hosts: allowedHosts(repo, cfg.ServerURL, "https://github.com"),
+		Log:   slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
+	})
+	if err != nil {
+		return nil, err
+	}
+	launcher, err := parts.Launcher(sandboxOptions{Kind: o.sandbox, Image: o.image, Dir: filepath.Join(runDir, "sandboxes"), Sockets: s.meter.SocketDir})
+	if err != nil {
+		s.close()
+		return nil, err
+	}
+	s.runner, err = runner.New(runner.Config{
+		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
+		Server: c, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
+		Decide: parts.Decide, Remember: parts.Remember, Review: parts.Review, PRText: parts.PRText,
+		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *runrules.Check) (string, error) {
+			main, err := repo.DefaultBranch(ctx)
+			if err != nil {
+				return "", err
+			}
+			return parts.Prompt(p, a, "origin/"+main, check)
+		},
+		Env: agentEnv(o, agentServer, author),
+		Log: say, Parallel: o.parallel,
+	})
+	if err != nil {
+		s.close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// close lets go of everything. The agents' sandboxes, if any are left, go on.
+func (s *served) close() {
+	if s.runner != nil {
+		s.runner.Close()
+	}
+	if err := s.meter.Shutdown(); err != nil {
+		s.say("Trouble: close the meter: " + err.Error())
+	}
+}
+
+func repoConfig(o serveOptions, github runner.Credential, author *mail.Address) runner.RepoConfig {
+	rc := runner.RepoConfig{
+		Dir: filepath.Join(o.stateDir, "repos", strings.ReplaceAll(strings.ToLower(o.githubRepo), "/", "+")+".git"),
+		URL: "https://github.com/" + o.githubRepo + ".git", Token: github,
+		AuthorName: author.Name, AuthorEmail: author.Address,
+	}
+	if o.gitURL != "" {
+		rc.URL, rc.Token = o.gitURL, nil
+	}
+	return rc
+}
+
+// stateDir says where the runner keeps its state.
+func stateDir(flag string) (string, error) {
+	dir := cmp.Or(flag, os.Getenv("STATE_DIRECTORY"))
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("name the state directory with --state-dir: %w", err)
+		}
+		dir = filepath.Join(home, ".local", "state", "worklode", "runner")
+	}
+	return filepath.Abs(dir)
+}
+
+// agentEnv is everything a sandbox gets. Its key for the model works at the
+// meter only.
+func agentEnv(o serveOptions, server string, author *mail.Address) func(taskToken, meterKey string) map[string]string {
+	return func(taskToken, meterKey string) map[string]string {
+		env := map[string]string{
+			"LODE_SERVER": server, "LODE_TOKEN": taskToken,
+			"ANTHROPIC_AUTH_TOKEN": meterKey, "ANTHROPIC_MODEL": o.model,
+			"CLAUDE_CODE_MAX_OUTPUT_TOKENS": strconv.Itoa(o.outputTokens),
+			"GIT_AUTHOR_NAME":               author.Name, "GIT_AUTHOR_EMAIL": author.Address,
+		}
+		if o.effort != "" {
+			env["CLAUDE_CODE_EFFORT_LEVEL"] = o.effort
+		}
+		return env
+	}
+}
+
+// agentServer is the Worklode server's address as an agent uses it. A server
+// without TLS, in development, is reached through the meter by a name, because
+// programs do not send localhost or an address through a proxy.
+func agentServer(server string) (string, meter.PlainServer, error) {
+	u, err := url.Parse(server)
+	if err != nil || u.Host == "" {
+		return "", meter.PlainServer{}, fmt.Errorf("the server's address %q is not a URL", server)
+	}
+	if u.Scheme != "http" {
+		return server, meter.PlainServer{}, nil
+	}
+	addr := net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), "80"))
+	host := u.Hostname()
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || net.ParseIP(host) != nil {
+		host = "worklode.internal"
+	}
+	u.Host = net.JoinHostPort(host, cmp.Or(u.Port(), "80"))
+	return u.String(), meter.PlainServer{Host: u.Host, Addr: addr}, nil
+}
+
+// egressFile lists the hosts a project lets its agents reach (WL-REQ-29).
+const egressFile = ".worklode/egress.txt"
+
+// allowedHosts is what an agent may reach besides the package registries: the
+// hosts of these addresses, and what the project's default branch says.
+func allowedHosts(repo *runner.GitRepo, urls ...string) func(int64) ([]string, error) {
+	var own []string
+	for _, raw := range urls {
+		if u, err := url.Parse(raw); err == nil && u.Scheme == "https" {
+			own = append(own, u.Hostname())
+		}
+	}
+	return func(int64) ([]string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		text, ok, err := repo.File(ctx, egressFile)
+		if err != nil || !ok {
+			return own, err
+		}
+		more, err := meter.ParseEgress(text)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", egressFile, err)
+		}
+		return append(own[:len(own):len(own)], more...), nil
+	}
+}
+
+// priceBook is the server's model prices, read again now and then. The last
+// ones are kept on disk: a runner that starts while the server is away must
+// still be able to look after the agents it finds.
+type priceBook struct {
+	ask  func(context.Context) ([]model.ModelPrice, error)
+	file string
+	say  func(string)
+
+	mu   sync.Mutex
+	list meter.PriceList
+}
+
+// Price is for meter.Prices.
+func (b *priceBook) Price(name, speed string, day time.Time) (meter.Price, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.list.Price(name, speed, day)
+}
+
+// start reads the prices, and refuses a model that has none.
+func (b *priceBook) start(ctx context.Context, name string) error {
+	if err := b.read(ctx); err != nil {
+		var kept []model.ModelPrice
+		raw, ferr := os.ReadFile(b.file)
+		if ferr == nil {
+			ferr = json.Unmarshal(raw, &kept)
+		}
+		if ferr != nil {
+			return fmt.Errorf("read the model prices: %w", err)
+		}
+		b.set(kept)
+		b.say("Trouble: read the model prices: " + err.Error() + ". Using the last ones.")
+	}
+	if _, ok := b.Price(name, rates.Standard, time.Now()); !ok {
+		return fmt.Errorf("the server has no price for the model %s, so nobody could tell what an agent spends", name)
+	}
+	return nil
+}
+
+func (b *priceBook) read(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	prices, err := b.ask(ctx)
+	if err != nil {
+		return err
+	}
+	if len(prices) == 0 {
+		return errors.New("the server has none")
+	}
+	b.set(prices)
+	raw, err := json.Marshal(prices)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(b.file+".new", raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(b.file+".new", b.file)
+}
+
+func (b *priceBook) set(prices []model.ModelPrice) {
+	var list meter.PriceList
+	for _, p := range prices {
+		if p.Currency != "USD" {
+			continue // the budget is in USD
+		}
+		list = append(list, meter.Price{Model: p.Model, Speed: p.Speed, From: p.EffectiveFrom, Rates: rates.Rates{
+			Input: p.InputMicros, CacheWrite5m: p.CacheWrite5mMicros, CacheWrite1h: p.CacheWrite1hMicros,
+			CacheRead: p.CacheReadMicros, Output: p.OutputMicros,
+		}})
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.list = list
+}
+
+// keep reads the prices again and again until ctx ends.
+func (b *priceBook) keep(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := b.read(ctx); err != nil && ctx.Err() == nil {
+				b.say("Trouble: read the model prices: " + err.Error() + ". Using the last ones.")
+			}
+		}
+	}
+}
+
+// driven is what drive does to a runner. *runner.Runner is one.
+type driven interface {
+	Run(context.Context) error
+	WindDown()
+	Halt()
+	Leave()
+}
+
+// drive runs r until it is done, and turns signals into a way to leave.
+func drive(ctx context.Context, r driven, sigs <-chan os.Signal, stop stopOptions, say func(string)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+
+	var halt, cut, gone <-chan time.Time // each set once
+	asked := 0
+	for {
+		select {
+		case err := <-done:
+			if err != nil && ctx.Err() != nil && errors.Is(err, context.Canceled) {
+				return errors.New("the runner was cut off; a runner started again on the same state directory goes on from here")
+			}
+			return err
+		case sig := <-sigs:
+			if sig == syscall.SIGTERM {
+				if cut != nil {
+					continue
+				}
+				cut = time.After(stop.within)
+				if stop.leaveAgents {
+					say("Leaving. The agents go on running.")
+					r.Leave()
+					continue
+				}
+				// Saving the work of every agent takes a while.
+				halt = time.After(stop.within - min(stop.within/2, 3*time.Minute))
+				if asked > 0 {
+					continue
+				}
+			}
+			switch asked++; asked {
+			case 1:
+				say("Winding down: nothing new starts. Interrupt again to save the agents' work and kill them.")
+				r.WindDown()
+			case 2:
+				say("Saving the agents' work and killing them.")
+				r.Halt()
+			default:
+				say("Leaving at once.")
+				cancel()
+				gone = time.After(10 * time.Second)
+			}
+		case <-halt:
+			halt = nil
+			say("The time to leave is nearly up. Saving the agents' work and killing them.")
+			r.Halt()
+		case <-cut:
+			cut = nil
+			cancel()
+			gone = time.After(10 * time.Second)
+		case <-gone:
+			return errors.New("the runner did not stop in time; a runner started again on the same state directory goes on from here")
+		}
+	}
+}
+
+// sayWriter turns a program's log into lines of the runner's own.
+type sayWriter func(string)
+
+func (w sayWriter) Write(p []byte) (int, error) {
+	w(strings.TrimSpace(string(p)))
+	return len(p), nil
+}
+
+// noTime leaves the time out of a log line that gets one from say.
+func noTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
+}

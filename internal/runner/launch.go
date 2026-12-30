@@ -239,6 +239,10 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 		}
 	}
 
+	prompt, err := r.cfg.Prompt(l.Purpose, s.RunAttempt, l.Check)
+	if err != nil {
+		return true, fmt.Errorf("write its prompt: %w", err)
+	}
 	dir := r.st.workspace(agent.ID)
 	if _, err := os.Stat(dir); err != nil {
 		fresh := dir + ".new" // renamed once it is whole
@@ -270,7 +274,7 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 	err = r.cfg.Launcher.Start(sctx, Spec{
 		RunID: r.cfg.RunID, AttemptID: s.ID, Agent: *agent, Task: s.Task, Branch: s.Branch,
 		Workspace: dir,
-		Prompt:    r.cfg.Prompt(l.Purpose, s.RunAttempt, l.Check),
+		Prompt:    prompt,
 		Env:       r.cfg.Env(token, meterKey),
 	})
 	if err != nil {
