@@ -44,10 +44,7 @@ func (t *classTokens) add(o classTokens) {
 
 func (t classTokens) total() int64 { return t.input + t.output + t.cacheRead + t.cacheWrite }
 
-const (
-	agentClaude  = "claude-code"
-	unknownModel = "unknown"
-)
+const unknownModel = "unknown"
 
 // inDay bounds a query to the UTC day {from} to {to}.
 const inDay = "at >= fromUnixTimestamp64Nano({from:Int64}) AND at < fromUnixTimestamp64Nano({to:Int64})"
@@ -106,7 +103,7 @@ func readRecords(ctx context.Context, ch *clickhouse.Client, d time.Time) (recor
 		if r.speed != "" {
 			r.speed = store.NormalizeSpeed(r.speed)
 		}
-		r.agent, r.model = agentOf(service), cmp.Or(r.model, unknownModel)
+		r.agent, r.model = model.AgentOfService(service), cmp.Or(r.model, unknownModel)
 		out.bySession[session] = append(out.bySession[session], r)
 		return nil
 	})
@@ -164,13 +161,4 @@ func readRequests(ctx context.Context, ch *clickhouse.Client, d time.Time) (map[
 		return nil, fmt.Errorf("read API requests of %s: %w", d.Format(time.DateOnly), err)
 	}
 	return out, nil
-}
-
-// agentOf turns a point's service name into an agent id. An operator can have
-// changed Claude Code's, so an unknown one is Claude Code too.
-func agentOf(service string) string {
-	if service != "" && model.AgentKnown(service) {
-		return service
-	}
-	return agentClaude
 }

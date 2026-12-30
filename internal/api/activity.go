@@ -146,7 +146,7 @@ func (s *server) readActivity(ctx context.Context, windows []store.SessionWindow
 			if err := row.Scan(&ns, &id, &sid, &service, &event, &attrs); err != nil {
 				return err
 			}
-			rec := activityRecord{session: sid, agent: activityAgent(service), event: event}
+			rec := activityRecord{session: sid, agent: model.AgentOfService(service), event: event}
 			rec.cursor.ns = ns
 			var err error
 			if rec.cursor.id, err = strconv.ParseUint(id, 10, 64); err != nil {
@@ -240,17 +240,6 @@ func (s *server) taskActivity(w http.ResponseWriter, r *http.Request) {
 		resp.Activity = append(resp.Activity, activityRow(rec))
 	}
 	writeJSON(w, http.StatusOK, resp)
-}
-
-// activityAgent maps a resource service.name onto the agent values of
-// WL-REQ-288. An absent name is claude-code; an unknown one is other.
-func activityAgent(service string) string {
-	switch service {
-	case "", "claude", "claude-code":
-		return "claude-code"
-	default:
-		return model.NormalizeAgent(service)
-	}
 }
 
 // activityRow maps one record to the row a person reads. Everything a row shows

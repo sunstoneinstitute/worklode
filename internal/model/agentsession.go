@@ -40,6 +40,16 @@ func NormalizeAgent(agent string) string {
 	return AgentOther
 }
 
+// AgentOfService maps the service.name an agent's telemetry carries onto
+// KnownAgents (WL-REQ-1730). An operator can have changed Claude Code's, so an
+// unknown one is Claude Code too.
+func AgentOfService(service string) string {
+	if AgentKnown(service) {
+		return service
+	}
+	return "claude-code"
+}
+
 // AgentSession is the wire form of an agent session on a task's lease.
 // LeaseID identifies the lease this session is recorded against, not a
 // leaked surrogate key: (lease_id, agent, session_id) is the session's

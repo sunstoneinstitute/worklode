@@ -35,3 +35,14 @@ func TestNormalizeAgentIsIdempotent(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentOfService(t *testing.T) {
+	for service, want := range map[string]string{
+		"claude-code": "claude-code", "": "claude-code", "claude-code-desktop": "claude-code",
+		"my-claude": "claude-code", "codex": "codex", "opencode": "opencode",
+	} {
+		if got := model.AgentOfService(service); got != want {
+			t.Errorf("AgentOfService(%q) = %q, want %q", service, got, want)
+		}
+	}
+}

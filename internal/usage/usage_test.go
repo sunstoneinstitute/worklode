@@ -674,15 +674,3 @@ func TestShareAddsUp(t *testing.T) {
 		}
 	}
 }
-
-func TestAgentOf(t *testing.T) {
-	t.Parallel()
-	for service, want := range map[string]string{
-		"claude-code": "claude-code", "": "claude-code", "my-claude": "claude-code",
-		"opencode": "opencode",
-	} {
-		if got := agentOf(service); got != want {
-			t.Errorf("agentOf(%q) = %q, want %q", service, got, want)
-		}
-	}
-}
