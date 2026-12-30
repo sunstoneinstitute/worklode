@@ -1119,6 +1119,52 @@ func TestSubmitSubmitsForReviewAndReleasesLease(t *testing.T) {
 	}
 }
 
+// TestSubmitWithoutReviewStep: in a project whose workflow has no in_review
+// (WL-REQ-150) submitting changes nothing and says what to do instead.
+func TestSubmitWithoutReviewStep(t *testing.T) {
+	_, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	task := createTestTask(t, c, "Finish this")
+	if _, _, err := c.SetProjectWorkflows(t.Context(), "proj", model.ProjectWorkflows{
+		Default: "dataset",
+		Workflows: map[string]model.Workflow{"dataset": {
+			States: []string{"draft", "ready", "in_progress", "merged", "completed", "abandoned"},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	root := initGitRepo(t)
+	t.Chdir(root)
+	if _, err := runLode(t, "work", "next", task.ID, "--json"); err != nil {
+		t.Fatalf("lode work next: %v", err)
+	}
+	t.Chdir(filepath.Join(root, worktree.DefaultBase, task.ID+"-finish-this"))
+
+	for _, args := range [][]string{{"work", "submit"}, {"task", "submit", task.ID}} {
+		_, err := runLode(t, args...)
+		if err == nil {
+			t.Fatalf("lode %s succeeded, want a refusal", strings.Join(args, " "))
+		}
+		for _, want := range []string{`workflow "dataset"`, "open its pull request", "lode task complete " + task.ID} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("lode %s: %q does not say %q", strings.Join(args, " "), err, want)
+			}
+		}
+	}
+	detail, _, err := c.GetTask(t.Context(), task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.State != "in_progress" || detail.Lease == nil {
+		t.Fatalf("after the refusal: state %s, lease %v; want in_progress with its lease", detail.State, detail.Lease)
+	}
+
+	if out, err := runLode(t, "task", "complete", task.ID); err != nil {
+		t.Fatalf("the advice does not work: %v\n%s", err, out)
+	}
+}
+
 // TestSubmitOnAlreadySubmittedTask: a worker that ran `lode task submit` before
 // `lode work submit` still gets its lease released instead of a transition error.
 func TestSubmitOnAlreadySubmittedTask(t *testing.T) {

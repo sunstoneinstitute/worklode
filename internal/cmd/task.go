@@ -1062,7 +1062,7 @@ func newTaskStopCmd() *cobra.Command {
 
 func newTaskSubmitCmd() *cobra.Command {
 	return newTaskTransitionCmd("submit <id>", "Move your in-progress task to review.",
-		false, (*cli.Client).SubmitTask)
+		false, submitTask)
 }
 
 // taskSetFields are the fields `lode task set` writes. The switch below

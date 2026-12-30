@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"testing"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // deployBranchSHA is the commit on last-deploy/dev in push_last_deploy.json.
@@ -149,5 +151,34 @@ func TestDeliveryEndToEnd(t *testing.T) {
 	// and the expiry sweep do.
 	if _, err := e.st.ActiveLease(ctx, taskID); err != nil {
 		t.Fatalf("active lease after the full delivery chain: err = %v, want it still open", err)
+	}
+}
+
+// TestPROpenedWithoutReviewStep: in a workflow with no in_review an opened pull
+// request leaves its task in_progress, the delivery succeeds, and the merge
+// moves the task on (WL-REQ-150).
+func TestPROpenedWithoutReviewStep(t *testing.T) {
+	e := newEnv(t)
+	taskID := e.seedTask(t)
+	if _, err := e.st.SetProjectWorkflows(t.Context(), "demo", model.ProjectWorkflows{
+		Default: "direct",
+		Workflows: map[string]model.Workflow{"direct": {
+			States: []string{"draft", "ready", "in_progress", "merged", "completed", "abandoned"},
+		}},
+	}, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	e.claimTask(t, taskID)
+
+	deliverOK(t, e, "pull_request", "d-1", "pull_request_opened.json")
+	if st := e.taskState(t, taskID); st != "in_progress" {
+		t.Fatalf("state after the PR opened = %s, want in_progress", st)
+	}
+	if n := e.approvalCount(t); n != 1 {
+		t.Errorf("approvals after the PR opened = %d, want the row the PR always gets", n)
+	}
+	deliverPushOK(t, e, "d-2", "push_main_merge.json")
+	if st := e.taskState(t, taskID); st != "merged" {
+		t.Fatalf("state after the merge = %s, want merged", st)
 	}
 }

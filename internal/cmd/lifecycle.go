@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/harness"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/secrets"
+	"github.com/sunstoneinstitute/worklode/internal/workflow"
 	"github.com/sunstoneinstitute/worklode/internal/worktree"
 )
 
@@ -635,7 +638,7 @@ func newSubmitCmd() *cobra.Command {
 // should still get its lease released rather than a transition error. Any
 // other refusal is the server's to report, unchanged.
 func submitForReview(ctx context.Context, c *cli.Client, taskID string) (model.Task, []byte, error) {
-	t, raw, err := c.SubmitTask(ctx, taskID)
+	t, raw, err := submitTask(c, ctx, taskID)
 	if err == nil {
 		return t, raw, nil
 	}
@@ -648,6 +651,31 @@ func submitForReview(ctx context.Context, c *cli.Client, taskID string) (model.T
 		return model.Task{}, nil, err
 	}
 	return detail.Task, raw, nil
+}
+
+// submitTask is Client.SubmitTask that says what to do instead when the task's
+// workflow has no review step (WL-REQ-150): the refusal alone leaves a worker
+// that finished with no way to say so.
+func submitTask(c *cli.Client, ctx context.Context, taskID string) (model.Task, []byte, error) {
+	t, raw, err := c.SubmitTask(ctx, taskID)
+	var refused *cli.ClientError
+	if !errors.As(err, &refused) || refused.Status != http.StatusUnprocessableEntity {
+		return t, raw, err
+	}
+	detail, _, getErr := c.GetTask(ctx, taskID)
+	if getErr != nil || detail.State != "in_progress" {
+		return t, raw, err
+	}
+	pw, _, getErr := c.GetProjectWorkflows(ctx, detail.Project)
+	if getErr != nil {
+		return t, raw, err
+	}
+	g := workflow.Resolve(&pw.ProjectWorkflows, detail.Workflow)
+	if g.Declares("in_progress", "in_review") {
+		return t, raw, err
+	}
+	return t, raw, fmt.Errorf("workflow %q takes no task from in_progress to in_review, so %s was not submitted: open its pull request, whose merge moves the task on, or close work that is not code with `lode task complete %s`: %w",
+		g.Name, taskID, taskID, err)
 }
 
 // newBlockCmd builds `lode work block --on <blocker-id>`.
