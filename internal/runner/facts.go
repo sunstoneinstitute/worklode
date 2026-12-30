@@ -223,28 +223,7 @@ func (r *Runner) sandboxFacts(w *view, s *seen) Usage {
 	case known && l.Started:
 		s.Sandbox.ProgressAt = agent.StartedAt // it ran, and nothing of it is left
 	} // else it never ran here, which no progress at all says
-	if s.Sandbox.Alive && !s.starting {
-		r.reportSpend(agent.ID, u.SpentMicros)
-	}
 	return u
-}
-
-// reportSpend keeps the server's running total fresh for whoever looks. The
-// budget does not rest on it: the whole reservation is held until the end.
-func (r *Runner) reportSpend(agent, spent int64) {
-	now := r.cfg.Now()
-	var last reported
-	r.set(func() { last = r.reported[agent] })
-	if spent <= last.spent || now.Sub(last.at) < time.Minute {
-		return
-	}
-	ctx, cancel := r.step(context.Background())
-	defer cancel()
-	in := model.ReportAgentInput{Epoch: r.epochNow(), SpentMicros: spent}
-	if _, err := r.cfg.Server.ReportAgent(ctx, r.cfg.RunID, agent, in); err != nil {
-		return // the final report counts, and has its own care
-	}
-	r.set(func() { r.reported[agent] = reported{spent: spent, at: now} })
 }
 
 func orElse(a, b string) string {

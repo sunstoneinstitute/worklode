@@ -305,15 +305,15 @@ type forwarding struct {
 	left    bool // the agent does not read any more
 }
 
-func (f *forwarding) settle(cost pico) {
+func (f *forwarding) settle(cost pico, guess bool) {
 	if !f.settled {
 		f.settled = true
-		f.a.settle(f.c, cost)
+		f.a.settle(f.c, cost, guess)
 	}
 }
 
 // settleWorst is for a call whose end was not seen.
-func (f *forwarding) settleWorst() { f.settle(f.c.bound) }
+func (f *forwarding) settleWorst() { f.settle(f.c.bound, true) }
 
 // settleReport settles by the provider's own account of the call. When that
 // has something in it that the meter does not know, or comes to more than the
@@ -327,12 +327,12 @@ func (f *forwarding) settleReport(r report, model string) {
 	case cost > f.c.bound:
 		f.a.stop(fmt.Sprintf("a call cost %d micros, and the meter had worked out at most %d", cost.micros(), f.c.bound.micros()))
 	}
-	f.settle(cost)
+	f.settle(cost, unknown != "")
 }
 
 func (f *forwarding) run(r *http.Request, body []byte) {
 	if r.Context().Err() != nil {
-		f.settle(0) // the agent left before anything was sent
+		f.settle(0, false) // the agent left before anything was sent
 		return
 	}
 	var connected atomic.Bool
@@ -342,7 +342,7 @@ func (f *forwarding) run(r *http.Request, body []byte) {
 	f.idle.Reset(f.m.maxIdle)
 	if err != nil {
 		if !connected.Load() {
-			f.settle(0) // the provider never heard of it
+			f.settle(0, false) // the provider never heard of it
 		}
 		f.settleWorst()
 		f.lost("the provider did not answer", err)
@@ -391,7 +391,7 @@ func (f *forwarding) runError(resp *http.Response) {
 	status := resp.StatusCode
 	timeout := status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout || shape.Error.Type == "timeout_error"
 	if own && status >= 400 && !timeout {
-		f.settle(0)
+		f.settle(0, false)
 	} else {
 		f.settleWorst()
 	}

@@ -96,7 +96,7 @@ func (m *Meter) Usage(agent int64) runner.Usage {
 	if a == nil {
 		return runner.Usage{Stopped: "no such agent"}
 	}
-	return runner.Usage{SpentMicros: a.spent, LastCallAt: a.last, OutOfMoney: a.short, Down: m.down, Stopped: a.stopped}
+	return runner.Usage{SpentMicros: a.spent, ConfirmedMicros: a.spent, LastCallAt: a.last, OutOfMoney: a.short, Down: m.down, Stopped: a.stopped}
 }
 
 // Close is for runner.Meter.
@@ -109,7 +109,7 @@ func (m *Meter) Close(agent int64) (u runner.Usage, err error) {
 			return errors.New("no such agent")
 		}
 		a.closed = true
-		u = runner.Usage{SpentMicros: a.spent, LastCallAt: a.last, OutOfMoney: a.short}
+		u = runner.Usage{SpentMicros: a.spent, ConfirmedMicros: a.spent, LastCallAt: a.last, OutOfMoney: a.short}
 		return nil
 	})
 	return u, err

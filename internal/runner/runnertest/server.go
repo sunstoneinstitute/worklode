@@ -160,6 +160,12 @@ func (s *Server) RunnerBeat(_ context.Context, id int64, in model.RunnerInput) (
 			s.run.Epoch++
 		}
 		s.run.RunnerSeenAt = &now
+		for _, c := range in.Agents {
+			if _, g := s.agent(c.Agent); g != nil && g.EndedAt == nil {
+				g.ConfirmedMicros = max(g.ConfirmedMicros, min(c.ConfirmedMicros, g.ReservedMicros))
+				g.SpentMicros = max(g.SpentMicros, g.ConfirmedMicros)
+			}
+		}
 		return s.run, s.known(id)
 	})
 }
@@ -344,6 +350,13 @@ func (s *Server) ReportAgent(_ context.Context, _, agentID int64, in model.Repor
 		if in.Outcome != "" {
 			now := s.Clock.Now()
 			g.Outcome, g.EndedAt = in.Outcome, &now
+			if in.SpentUnknown {
+				g.ConfirmedMicros, g.SpentMicros = g.SpentMicros, g.ReservedMicros
+			} else {
+				g.ConfirmedMicros = g.SpentMicros
+			}
+			a.UnconfirmedMicros += g.SpentMicros - g.ConfirmedMicros
+			s.run.UnconfirmedMicros += g.SpentMicros - g.ConfirmedMicros
 			s.run.ReservedMicros -= g.ReservedMicros
 			s.run.SpentMicros += g.SpentMicros
 			a.SpentMicros += g.SpentMicros

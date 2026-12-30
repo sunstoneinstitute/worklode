@@ -140,6 +140,8 @@ func workRef(b string) string     { return "refs/worklode/work/" + esc(b) }
 func snapshotRef(b string) string { return "refs/worklode/snapshot/" + esc(b) }
 func pushedRef(b string) string   { return "refs/worklode/pushed/" + esc(b) }
 func pushingRef(b string) string  { return "refs/worklode/pushing/" + esc(b) }
+func copiedRef(b string) string   { return "refs/worklode/copied/" + esc(b) }
+func copyingRef(b string) string  { return "refs/worklode/copying/" + esc(b) }
 func otherRefs(b string) string   { return "refs/worklode/other/" + esc(b) + "/" }
 func keptRefs(b string) string    { return "refs/worklode/kept/" + esc(b) + "/" }
 
@@ -402,7 +404,7 @@ func (g *GitRepo) remote(ctx context.Context, patterns ...string) (map[string]st
 
 // work returns the task's newest commit here. A runner that starts on an
 // empty directory takes over what an earlier one left on GitHub: the branch,
-// or the work it saved under another name.
+// or the work it saved under another name when that goes on from the branch.
 func (g *GitRepo) work(ctx context.Context, branch string) (string, error) {
 	sha, err := g.resolve(ctx, workRef(branch))
 	if err != nil || sha != "" {
@@ -412,27 +414,38 @@ func (g *GitRepo) work(ctx context.Context, branch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	from := branch
-	if heads[from] == "" {
-		from = SavedPrefix + branch
-	}
-	if heads[from] == "" {
+	there, sha := heads[branch], heads[SavedPrefix+branch]
+	if there == "" && sha == "" {
 		return "", nil
 	}
-	incoming := "refs/worklode/incoming/" + esc(branch)
-	if _, err := g.remoteGit(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL, "+refs/heads/"+from+":"+incoming); err != nil {
+	fetch := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL}
+	var tx []string
+	for i, name := range []string{branch, SavedPrefix + branch} {
+		if heads[name] != "" {
+			incoming := fmt.Sprintf("refs/worklode/incoming/%d/%s", i, esc(branch))
+			fetch = append(fetch, "+refs/heads/"+name+":"+incoming)
+			tx = append(tx, "delete "+incoming)
+		}
+	}
+	if _, err := g.remoteGit(ctx, fetch...); err != nil {
 		return "", err
 	}
-	if sha, err = g.resolve(ctx, incoming); err != nil {
-		return "", err
+	if sha == "" {
+		sha = there
+	} else if there != "" {
+		if newer, err := g.isAncestor(ctx, there, sha); err != nil {
+			return "", err
+		} else if !newer {
+			sha = there
+		}
 	}
 	if merged, err := g.isAncestor(ctx, sha, g.mainRef()); err != nil || merged {
 		return "", err // it landed long ago
 	}
-	tx := []string{"delete " + incoming}
-	if from == branch {
-		tx = append(tx, "update "+pushedRef(branch)+" "+sha)
-	} else if msg, err := g.line(ctx, opt{}, "log", "-1", "--format=%s", sha); err == nil && msg == snapshotSubject {
+	if there != "" {
+		tx = append(tx, "update "+pushedRef(branch)+" "+there)
+	}
+	if msg, err := g.line(ctx, opt{}, "log", "-1", "--format=%s", sha); err == nil && msg == snapshotSubject {
 		// The top of saved work is files nobody had committed.
 		tx = append(tx, "update "+snapshotRef(branch)+" "+sha)
 		if sha, err = g.resolve(ctx, sha+"^"); err != nil {
@@ -467,6 +480,10 @@ func (g *GitRepo) Begin(ctx context.Context, branch string) error {
 		return err
 	}
 	if err := g.check(ctx, branch); err != nil {
+		return err
+	}
+	// Somebody may have been told of the copy the last attempt left on GitHub.
+	if err := g.refs(ctx, "delete "+copiedRef(branch), "delete "+copyingRef(branch)); err != nil {
 		return err
 	}
 	head, err := g.resolve(ctx, workRef(branch))
@@ -628,7 +645,7 @@ func (g *GitRepo) Push(ctx context.Context, branch string) (string, error) {
 		if there != pushed && (there == "" || there != pushing) {
 			return "", ErrHeadMoved
 		}
-		if err := g.refs(ctx, "update "+pushingRef(branch)+" "+sha); err != nil {
+		if err := g.refs(ctx, moving(pushedRef(branch), there, pushingRef(branch), sha)...); err != nil {
 			return "", err
 		}
 		if err := g.push(ctx, sha, branch, there); err != nil {
@@ -636,6 +653,16 @@ func (g *GitRepo) Push(ctx context.Context, branch string) (string, error) {
 		}
 	}
 	return sha, g.refs(ctx, "update "+pushedRef(branch)+" "+sha, "delete "+pushingRef(branch))
+}
+
+// moving writes down, before a push, what is on GitHub now and what will be.
+// Whichever of the two is there later, it is known for the runner's own.
+func moving(now, there, next, sha string) []string {
+	tx := []string{"update " + next + " " + sha}
+	if there != "" {
+		tx = append(tx, "update "+now+" "+there)
+	}
+	return tx
 }
 
 // push sets one branch on GitHub from the commit expected there to sha.
@@ -842,8 +869,12 @@ func (g *GitRepo) PushSaved(ctx context.Context, branch string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	// An earlier night's report may name what is there, so it is only ever
-	// added to.
+	copied, err := g.copies(ctx, branch)
+	if err != nil {
+		return "", err
+	}
+	// This attempt's own copy is replaced by a newer one. An earlier night's
+	// report may name any other, so that is only ever added to.
 	for n := 1; ; n++ {
 		name := SavedPrefix + branch
 		if n > 1 {
@@ -853,19 +884,69 @@ func (g *GitRepo) PushSaved(ctx context.Context, branch string) (string, error) 
 		if there == sha {
 			return name, nil
 		}
-		if there != "" {
+		if there != "" && !copied[there] {
 			if known, _ := g.resolve(ctx, there); known == "" {
 				continue
 			}
-			if older, err := g.isAncestor(ctx, there, sha); err != nil || !older {
-				if err != nil {
-					return "", err
-				}
+			if older, err := g.isAncestor(ctx, there, sha); err != nil {
+				return "", err
+			} else if !older {
 				continue
 			}
+			return name, g.push(ctx, sha, name, there)
 		}
-		return name, g.push(ctx, sha, name, there)
+		if err := g.refs(ctx, moving(copiedRef(branch), there, copyingRef(branch), sha)...); err != nil {
+			return "", err
+		}
+		if err := g.push(ctx, sha, name, there); err != nil {
+			return "", err
+		}
+		return name, g.refs(ctx, "update "+copiedRef(branch)+" "+sha, "delete "+copyingRef(branch))
 	}
+}
+
+// copies returns the commits this attempt has put under another name. The last
+// one may not have arrived.
+func (g *GitRepo) copies(ctx context.Context, branch string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, ref := range []string{copiedRef(branch), copyingRef(branch)} {
+		sha, err := g.resolve(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		if sha != "" {
+			out[sha] = true
+		}
+	}
+	return out, nil
+}
+
+// DropSaved removes this attempt's copy from GitHub. See Repo.
+func (g *GitRepo) DropSaved(ctx context.Context, branch string) error {
+	if _, err := g.main(ctx, anyAge); err != nil {
+		return err
+	}
+	if err := g.check(ctx, branch); err != nil {
+		return err
+	}
+	copied, err := g.copies(ctx, branch)
+	if err != nil || len(copied) == 0 {
+		return err
+	}
+	heads, err := g.remote(ctx, SavedPrefix+branch, SavedPrefix+branch+"-[0-9]*")
+	if err != nil {
+		return err
+	}
+	for name, sha := range heads {
+		if !copied[sha] {
+			continue
+		}
+		ref := "refs/heads/" + name
+		if _, err := g.remoteGit(ctx, "push", "--porcelain", "--no-verify", "--force-with-lease="+ref+":"+sha, g.cfg.URL, ":"+ref); err != nil {
+			return err
+		}
+	}
+	return g.refs(ctx, "delete "+copiedRef(branch), "delete "+copyingRef(branch))
 }
 
 // gathered returns one commit from which everything kept of the task can be

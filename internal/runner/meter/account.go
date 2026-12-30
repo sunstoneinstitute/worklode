@@ -38,6 +38,7 @@ type account struct {
 	changed  chan struct{} // closed and replaced whenever a waiting call should look again
 	reserved pico
 	settled  pico
+	guessed  pico // the part of settled that is only a bound
 	held     pico
 	calls    map[int64]*call
 	lastCall int64
@@ -209,14 +210,18 @@ func (a *account) leave(c *call) {
 }
 
 // settle replaces a call's bound by what it cost. The journal comes first: if
-// it cannot be written, the bound stays held here as it does there.
-func (a *account) settle(c *call, cost pico) {
+// it cannot be written, the bound stays held here as it does there. guess is
+// set when nobody saw what the call cost, and cost is the most it can be.
+func (a *account) settle(c *call, cost pico, guess bool) {
 	defer a.inFlight.Done()
-	if err := a.m.write(entry{Kind: kindSettle, Agent: a.agent, Call: c.id, Cost: cost}); err != nil {
+	if err := a.m.write(entry{Kind: kindSettle, Agent: a.agent, Call: c.id, Cost: cost, Guess: guess}); err != nil {
 		return
 	}
 	a.mu.Lock()
 	a.settled = a.settled.plus(cost)
+	if guess {
+		a.guessed = a.guessed.plus(cost)
+	}
 	a.held -= c.bound
 	delete(a.calls, c.id)
 	a.wake()
@@ -249,11 +254,12 @@ func (a *account) usage() runner.Usage {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	u := runner.Usage{
-		SpentMicros: a.settled.plus(a.held).micros(),
-		LastCallAt:  a.lastAt,
-		OutOfMoney:  a.short,
-		Down:        a.down,
-		Stopped:     a.stopped,
+		SpentMicros:     a.settled.plus(a.held).micros(),
+		ConfirmedMicros: int64(a.settled-a.guessed) / picoPerMicro,
+		LastCallAt:      a.lastAt,
+		OutOfMoney:      a.short,
+		Down:            a.down,
+		Stopped:         a.stopped,
 	}
 	if err := a.m.journal.failed(); err != nil && u.Stopped == "" {
 		u.Stopped = errJournal.Error()

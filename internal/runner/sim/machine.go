@@ -209,7 +209,7 @@ func (p meterPort) Close(agent int64) (runner.Usage, error) {
 func (p meterPort) onWorldTime(agent int64, u runner.Usage) runner.Usage {
 	u.LastCallAt = p.m.seenCall[agent]
 	if b := p.m.boxes[agent]; p.m.mutant == NoReservation && b != nil {
-		u.SpentMicros, u.OutOfMoney = 0, false
+		u.SpentMicros, u.ConfirmedMicros, u.OutOfMoney = 0, 0, false
 		if !b.agent.alive {
 			u.SpentMicros = b.agent.spent // the bill comes when it is over
 		}

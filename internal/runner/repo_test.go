@@ -368,6 +368,9 @@ func TestSavedWorkReachesAnotherMachine(t *testing.T) {
 	}
 
 	// Another night saves other work under the same task. The first stays.
+	if err := o2.repo.Begin(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
 	write(t, ws, "b.txt", "a new start\n")
 	sh(t, ws, "commit", "--quiet", "--amend", "-am", "Add b differently")
 	os.Remove(filepath.Join(ws, "loose.txt"))
@@ -378,6 +381,109 @@ func TestSavedWorkReachesAnotherMachine(t *testing.T) {
 	}
 	if got := sh(t, o2.url, "show", "refs/heads/"+name+":loose.txt"); got != "not committed" {
 		t.Errorf("the first save lost its files: %q", got)
+	}
+}
+
+// TestOneCopyOfUnfinishedWork keeps copying the work of an agent that goes on
+// changing the same files, and has a second machine go on from the last copy.
+func TestOneCopyOfUnfinishedWork(t *testing.T) {
+	o := newOrigin(t)
+	ws, base := o.workspace(o.repo)
+	copyOf := func(r *runner.GitRepo, ws, base string) string {
+		t.Helper()
+		save(t, r, export(t, ws, base))
+		name, err := r.PushSaved(t.Context(), task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	var name string
+	for i := range 3 {
+		write(t, ws, "loose.txt", fmt.Sprintf("%d\n", i))
+		if i == 2 {
+			write(t, ws, "b.txt", "b\n")
+			commit(t, ws, "Add b")
+			write(t, ws, "loose.txt", "and more\n")
+		}
+		got := copyOf(o.repo, ws, base)
+		if name == "" {
+			name = got
+		}
+		if got != name {
+			t.Errorf("copy %d went to %s, not to %s", i, got, name)
+		}
+	}
+	if got := sh(t, o.url, "for-each-ref", "--format=%(refname:short)", "refs/heads/"); got != "main\n"+name {
+		t.Errorf("GitHub has\n%s", got)
+	}
+
+	// The branch is published, and an agent repairs it when the machine goes.
+	if _, err := o.repo.Push(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	write(t, ws, "b.txt", "repaired\n")
+	commit(t, ws, "Repair b")
+	write(t, ws, "loose.txt", "half\n")
+	copyOf(o.repo, ws, base)
+	elsewhere := o.open(o.bareDir(t))
+	next, _ := o.workspace(elsewhere)
+	if got := sh(t, next, "log", "-1", "--format=%s") + "/" + read(t, next, "loose.txt"); got != "Repair b/half\n" {
+		t.Errorf("elsewhere the next agent finds %q", got)
+	}
+	write(t, next, "c.txt", "c\n")
+	commit(t, next, "Add c")
+	s := save(t, elsewhere, export(t, next, base))
+	if sha, err := elsewhere.Push(t.Context(), task); err != nil || sha != s.SHA {
+		t.Errorf("elsewhere the push went to %s, %v", sha, err)
+	}
+
+	// Only the machine that made the copy takes it away.
+	if err := elsewhere.DropSaved(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	if sh(t, o.url, "for-each-ref", "refs/heads/"+name) == "" {
+		t.Error("a machine removed the copy of another one")
+	}
+	if err := o.repo.DropSaved(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	if got := sh(t, o.url, "for-each-ref", "refs/heads/"+name); got != "" {
+		t.Errorf("the copy is still there: %s", got)
+	}
+}
+
+// TestCopyAfterAKill has the runner die around the push of a copy.
+func TestCopyAfterAKill(t *testing.T) {
+	for _, arrived := range []bool{false, true} {
+		o := newOrigin(t)
+		dir := o.bareDir(t)
+		r := o.open(dir)
+		ws, base := o.workspace(r)
+		write(t, ws, "loose.txt", "1\n")
+		save(t, r, export(t, ws, base))
+		name, err := r.PushSaved(t.Context(), task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := sh(t, o.url, "rev-parse", "refs/heads/"+name)
+		write(t, ws, "loose.txt", "2\n")
+		save(t, r, export(t, ws, base))
+		if _, err := r.PushSaved(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+		second := sh(t, o.url, "rev-parse", "refs/heads/"+name)
+		sh(t, dir, "update-ref", "refs/worklode/copied/"+task, first)
+		sh(t, dir, "update-ref", "refs/worklode/copying/"+task, second)
+		if !arrived {
+			sh(t, o.url, "update-ref", "refs/heads/"+name, first)
+		}
+		r = o.open(dir)
+		write(t, ws, "loose.txt", "3\n")
+		save(t, r, export(t, ws, base))
+		if again, err := r.PushSaved(t.Context(), task); err != nil || again != name {
+			t.Errorf("arrived %t: the next copy went to %s, %v", arrived, again, err)
+		}
 	}
 }
 

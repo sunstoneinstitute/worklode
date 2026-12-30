@@ -24,6 +24,16 @@ type oddRepo struct {
 	*runnertest.Repo
 	save    func(ctx context.Context, bundle string) error
 	prepare func(ctx context.Context) error
+	copy    func(ctx context.Context) error
+}
+
+func (r *oddRepo) PushSaved(ctx context.Context, branch string) (string, error) {
+	if r.copy != nil {
+		if err := r.copy(ctx); err != nil {
+			return "", err
+		}
+	}
+	return r.Repo.PushSaved(ctx, branch)
 }
 
 func (r *oddRepo) Save(ctx context.Context, branch, bundle string) (runner.Saved, error) {
@@ -404,4 +414,166 @@ func (l *slowLauncher) Export(ctx context.Context, agent int64, w io.Writer) err
 		return err
 	}
 	return l.Launcher.Export(ctx, agent, w)
+}
+
+// gone replaces the runner's machine: its sandboxes, its meter and its disk are
+// lost, and another machine drives the run once the server lets it.
+func (n *night) gone() {
+	n.t.Helper()
+	n.r.Close()
+	n.r = nil
+	n.boxes.Vanish()
+	n.meter = runnertest.NewMeter(n.calls, n.clock)
+	n.boxes.Meter = n.meter
+	n.repo = runnertest.NewRepo(n.calls, n.remote)
+	n.dir = n.t.TempDir()
+	n.cfg.StateDir, n.cfg.Repo, n.cfg.Meter = n.dir, n.repo, n.meter
+	_ = n.clock.Sleep(n.t.Context(), 31*time.Minute)
+}
+
+// TestMachineGoneForGood must not cost the work, nor the truth about the money.
+func TestMachineGoneForGood(t *testing.T) {
+	n := one(t, nil, nil)
+	n.minutes(12)
+	branch := "worklode/saved/" + runnertest.Branch("WL-1")
+	a := n.attempt("WL-1")
+	if got := n.remote.Files(branch); got["early.txt"] != "early" || a.SavedAt != "branch "+branch {
+		t.Fatalf("%s holds %v, and the server names %q\n%s", branch, got, a.SavedAt, n.story())
+	}
+	if a.HeadSHA != "" || n.remote.Head(a.Branch) != "" {
+		t.Error("unfinished work is on the task's own branch")
+	}
+	if g := a.Agents[0]; g.ConfirmedMicros == 0 || g.ConfirmedMicros >= g.ReservedMicros {
+		t.Errorf("the server knows of %d micros, %d are reserved", g.ConfirmedMicros, g.ReservedMicros)
+	}
+	n.gone()
+	// All that was reserved counts as spent. Leave something for the next one.
+	n.server.Change(func(r *model.Run) { r.Limits.TaskMicros *= 2 })
+	n.boxes.Script = func(spec runner.Spec) runnertest.Script {
+		s := good(spec)
+		s.Last = func(dir string) { runnertest.CommitAll(dir, "What was there") }
+		return s
+	}
+	n.play()
+	a = n.attempt("WL-1")
+	if a.State != model.AttemptLanded || len(a.Agents) != 2 || n.remote.Files(a.Branch)["early.txt"] != "early" {
+		t.Errorf("it came to\n%s", n.story())
+	}
+	if g := a.Agents[0]; g.SpentMicros != g.ReservedMicros || a.UnconfirmedMicros != g.ReservedMicros-g.ConfirmedMicros || g.ConfirmedMicros == 0 {
+		t.Errorf("nobody knows what the first agent cost, and the record says %+v", g)
+	}
+	if err := n.clean(); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestCopyGoesOnceTheWorkIsPublished has an agent work for long, and finish.
+func TestCopyGoesOnceTheWorkIsPublished(t *testing.T) {
+	for _, merge := range []bool{true, false} {
+		n := one(t, func(l *model.RunLimits) { l.MayMerge = merge }, nil)
+		n.minutes(12)
+		branch := "worklode/saved/" + runnertest.Branch("WL-1")
+		if n.remote.Head(branch) == "" {
+			t.Fatalf("no copy after 12 minutes\n%s", n.story())
+		}
+		n.play2()
+		if a := n.attempt("WL-1"); a.EndedAt == nil || a.PRNumber == 0 || a.SavedAt != "" || n.remote.Head(branch) != "" {
+			t.Errorf("merges %t: the server names %q, and the copy is at %q\n%s", merge, a.SavedAt, n.remote.Head(branch), n.story())
+		}
+	}
+}
+
+// TestCopiesThatFail are a pity, and no more.
+func TestCopiesThatFail(t *testing.T) {
+	n := one(t, nil, nil)
+	n.cfg.Repo = &oddRepo{Repo: n.repo, copy: func(context.Context) error { return errAway }}
+	n.play()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Restarts != 0 || !n.said("copy its unfinished work to GitHub") {
+		t.Errorf("it came to\n%s", n.story())
+	}
+}
+
+// TestStopDoesNotWaitForACopy has GitHub take for ever.
+func TestStopDoesNotWaitForACopy(t *testing.T) {
+	n := one(t, nil, nil)
+	n.cfg.Parallel = 4
+	var stuck, stopped atomic.Bool
+	n.cfg.Repo = &oddRepo{Repo: n.repo, copy: func(ctx context.Context) error {
+		if stopped.Load() {
+			return nil
+		}
+		stuck.Store(true)
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	n.start()
+	n.beside(stuck.Load)
+	stopped.Store(true)
+	n.server.Stop()
+	from := time.Now()
+	n.beside(func() bool { return n.attempt("WL-1").State == model.AttemptParked })
+	if took := time.Since(from); took > 30*time.Second {
+		t.Errorf("the stop took %s", took)
+	}
+	if got := n.remote.Files("worklode/saved/" + runnertest.Branch("WL-1")); got["early.txt"] != "early" {
+		t.Errorf("the work is not on GitHub: %v\n%s", got, n.story())
+	}
+	n.r.Close()
+}
+
+// TestLaterWordOnTheSameCommit kills an agent right after its commit. The next
+// one finds nothing to do, and what it says decides about the change.
+func TestLaterWordOnTheSameCommit(t *testing.T) {
+	for note, want := range map[string]model.AttemptState{"": model.AttemptLanded, "I am not sure.": model.AttemptParked} {
+		n := one(t, nil, func(spec runner.Spec) runnertest.Script {
+			s := good(spec)
+			if spec.Agent.Purpose == model.AgentBuild {
+				s.Result = nil
+				return s
+			}
+			s.Last, s.Result = nil, &runner.Result{Outcome: model.AgentDone, Title: "Do it", Note: note}
+			return s
+		})
+		n.play()
+		if a := n.attempt("WL-1"); a.State != want || strings.Contains(a.Note, "No record") || !strings.Contains(a.Note, note) {
+			t.Errorf("after the note %q it came to\n%s\n%s", note, n.story(), a.Note)
+		}
+	}
+}
+
+// TestMeterThatCannotBeClosed leaves the last word on the cost open.
+func TestMeterThatCannotBeClosed(t *testing.T) {
+	n := one(t, nil, good)
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name == "meter.Close" {
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
+	n.play()
+	a := n.attempt("WL-1")
+	g := a.Agents[0]
+	if g.ConfirmedMicros != 2_000_000 || g.SpentMicros != g.ReservedMicros || a.UnconfirmedMicros != g.ReservedMicros-2_000_000 || !n.said("nobody knows how much") {
+		t.Errorf("the record says %+v\n%s", g, n.story())
+	}
+}
+
+// TestGitHubAwayWhileWorkspacesArePrepared costs time and no restart.
+func TestGitHubAwayWhileWorkspacesArePrepared(t *testing.T) {
+	n := newNight(t, runnertest.Limits(), good, "WL-1", "WL-2")
+	back := n.clock.Now().Add(70 * time.Minute)
+	away := func() error {
+		if n.clock.Now().Before(back) {
+			return errAway
+		}
+		return nil
+	}
+	n.cfg.Repo = &oddRepo{Repo: n.repo, prepare: func(context.Context) error { return away() }}
+	n.cfg.GitHub = &oddHub{Hub: n.hub, pull: func(string, *run.PullRequest) error { return away() }, main: away}
+	n.play()
+	for _, ref := range []string{"WL-1", "WL-2"} {
+		if a := n.attempt(ref); a.State != model.AttemptLanded || a.Restarts != 0 || len(a.Agents) != 1 {
+			t.Errorf("%s came to\n%s", ref, n.story())
+		}
+	}
 }
