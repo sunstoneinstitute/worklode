@@ -12,12 +12,15 @@ const (
 	Lies          Mutant = "lies"
 )
 
-// Mutants says what each one lacks.
-var Mutants = []struct {
+// Lack says what a mutant lacks.
+type Lack struct {
 	Name Mutant
 	What string
 	Rule Rule // the point of the score it must break
-}{
+}
+
+// Mutants is all of them.
+var Mutants = []Lack{
 	{NoReservation, "the meter lets every call through, and an agent's bill is known when it is over", OverBudget},
 	{NoFencing, "both of two runners are told that they drive the run, and each may pay for an agent on any task", HeldTwice},
 	{NoExport, "a dead agent is settled without its work", LostWork},

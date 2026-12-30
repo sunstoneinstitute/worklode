@@ -125,6 +125,62 @@ func TestSessionStartSkillsHappyPath(t *testing.T) {
 	}
 }
 
+// TestSessionStartSkillsLinkBehindSymlink covers a project whose .agents/skills
+// is a committed link to a directory of its own, as in this repository. The
+// skill's link lands in that directory, where ".agents/" excludes nothing.
+func TestSessionStartSkillsLinkBehindSymlink(t *testing.T) {
+	root := initGitRepo(t)
+	for _, dir := range []string{".agents", filepath.Join(".claude", "skills", "own")} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".claude", "skills", "own", "SKILL.md"), []byte("# Own\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../.claude/skills", filepath.Join(root, ".agents", "skills")); err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	git(root, "add", ".")
+	git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "skills")
+	wtDir := setupFakeWorktree(t, root, "PROJ-7", "linked")
+
+	archive, hash := buildSkillArchive(t, "# TDD\n")
+	back := newSkillsBackbone(t, model.Brief{
+		Task:   model.Task{ID: "PROJ-7", Title: "Linked", State: "in_progress", Priority: "high"},
+		Skills: model.SkillRecommendation{Pinned: []model.PinnedSkill{{Name: "tdd", Description: "d", Hash: hash, Content: "# TDD\n"}}},
+	})
+	back.setArchive("tdd", hash, archive)
+
+	for _, session := range []string{"s-linked-1", "s-linked-2"} {
+		runSessionStart(t, wtDir, session)
+		if _, err := os.Stat(filepath.Join(wtDir, ".claude", "skills", "tdd", "SKILL.md")); err != nil {
+			t.Fatalf("the skill is not linked: %v", err)
+		}
+		if out := git(wtDir, "status", "--porcelain"); out != "" {
+			t.Fatalf("the link shows as untracked: %s", out)
+		}
+	}
+	// A skill the project adds itself still shows.
+	if err := os.MkdirAll(filepath.Join(wtDir, ".claude", "skills", "new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtDir, ".claude", "skills", "new", "SKILL.md"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := git(wtDir, "status", "--porcelain"); !strings.Contains(out, ".claude/skills/new/") {
+		t.Fatalf("a skill of the project's own is hidden: %q", out)
+	}
+}
+
 // TestSessionStartSkillsWorktreeLinkPreservesForeignFile covers the
 // ownership discipline linkWorktreeSkill must not skip (WL-REQ-280 row
 // 4): a plain file sitting at .agents/skills/<name> before session-start —

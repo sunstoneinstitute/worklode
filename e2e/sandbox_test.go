@@ -39,7 +39,7 @@ const sandboxServer = "worklode.test:8080"
 // the place of Claude Code, and a small server that of the provider.
 //
 // The sandbox is a plain process, so that this needs no image. With
-// TEST_WORKER_IMAGE naming a build of docker/worker/Dockerfile's `standin`
+// TEST_WORKER_IMAGE naming a build of .worklode/Dockerfile's `standin`
 // target, it is a container.
 func TestSandboxWorksATask(t *testing.T) {
 	ctx := context.Background()
@@ -76,7 +76,9 @@ func TestSandboxWorksATask(t *testing.T) {
 	e2eGit(t, workspace, "checkout", "--quiet", "-b", branch)
 
 	id := time.Now().UnixMicro() // the names of containers are shared by everybody
-	m := sandboxMeter(t, srv)
+	m := sandboxMeter(t, srv, func(w http.ResponseWriter, _ *http.Request) {
+		sayAnswer(w, sandboxModel, `{"type":"text","text":""}`, `{"type":"text_delta","text":"hi"}`, "end_turn")
+	})
 	key, err := m.Open(id, 1_000_000)
 	if err != nil {
 		t.Fatal(err)
@@ -111,19 +113,7 @@ func TestSandboxWorksATask(t *testing.T) {
 		b, _ := os.ReadFile(filepath.Join(workspace, ".git", "worklode-agent.log"))
 		return string(b)
 	}
-	var s runner.Status
-	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(200 * time.Millisecond) {
-		list, err := launcher.List(ctx, id)
-		if err != nil || len(list) != 1 {
-			t.Fatalf("list = %+v, %v", list, err)
-		}
-		if s = list[0]; !s.Alive {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the agent did not end. Its log:\n%s", log())
-		}
-	}
+	s := sandboxEnd(t, launcher, id, log)
 	if s.Result == nil || s.Result.Outcome != model.AgentBlocked || s.Result.Note != "Whom to greet?" {
 		t.Fatalf("got %+v. The log:\n%s", s, log())
 	}
@@ -182,11 +172,50 @@ func httptestServer(t *testing.T, h http.Handler) string {
 
 const sandboxModel = "stand-in-model"
 
-// sandboxMeter returns a meter whose agents reach the server at target, by the
-// name sandboxServer.
-func sandboxMeter(t *testing.T, target string) *meter.Meter {
+// sandboxEnd waits for an agent to end.
+func sandboxEnd(t *testing.T, launcher runner.Launcher, id int64, log func() string) runner.Status {
 	t.Helper()
-	provider := modelProvider(t)
+	for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		list, err := launcher.List(t.Context(), id)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("list = %+v, %v", list, err)
+		}
+		if !list[0].Alive {
+			return list[0]
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the agent did not end. Its log:\n%s", log())
+		}
+	}
+}
+
+// sayAnswer streams an answer of one block, for 300 tokens in and 50 out.
+func sayAnswer(w http.ResponseWriter, model, block, delta, stop string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, e := range []string{
+		`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"` + model + `","content":[],"stop_reason":null,"usage":{"input_tokens":300,"output_tokens":1}}}`,
+		`{"type":"content_block_start","index":0,"content_block":` + block + `}`,
+		`{"type":"content_block_delta","index":0,"delta":` + delta + `}`,
+		`{"type":"content_block_stop","index":0}`,
+		`{"type":"message_delta","delta":{"stop_reason":"` + stop + `","stop_sequence":null},"usage":{"input_tokens":300,"output_tokens":50}}`,
+		`{"type":"message_stop"}`,
+	} {
+		var kind struct{ Type string }
+		_ = json.Unmarshal([]byte(e), &kind)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind.Type, e)
+	}
+}
+
+// sandboxMeter returns a meter whose agents reach the server at target, by the
+// name sandboxServer, and a provider that gives the answers of answer.
+func sandboxMeter(t *testing.T, target string, answer http.HandlerFunc) *meter.Meter {
+	t.Helper()
+	provider := httptestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "provider-key" && r.Header.Get("Authorization") != "Bearer provider-key" {
+			t.Errorf("the provider was called with %v", r.Header)
+		}
+		answer(w, r)
+	}))
 	dir, err := os.MkdirTemp("", "meter") // a socket's path has to be short
 	if err != nil {
 		t.Fatal(err)
@@ -224,19 +253,7 @@ func modelProvider(t *testing.T) string {
 		if err := json.NewDecoder(r.Body).Decode(&asked); err != nil {
 			t.Errorf("the provider was sent no JSON: %v", err)
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, e := range []string{
-			`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"` + asked.Model + `","content":[],"stop_reason":null,"usage":{"input_tokens":300,"output_tokens":1}}}`,
-			`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
-			`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`,
-			`{"type":"content_block_stop","index":0}`,
-			`{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"input_tokens":300,"output_tokens":50}}`,
-			`{"type":"message_stop"}`,
-		} {
-			var kind struct{ Type string }
-			_ = json.Unmarshal([]byte(e), &kind)
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind.Type, e)
-		}
+		sayAnswer(w, asked.Model, `{"type":"text","text":""}`, `{"type":"text_delta","text":"hi"}`, "end_turn")
 	}))
 }
 

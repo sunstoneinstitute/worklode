@@ -22,7 +22,7 @@ type Options struct {
 
 // slowest is the longest a night may take in real time. A controller that goes
 // round in circles is stopped there.
-const slowest = 10 * time.Minute
+const slowest = 5 * time.Minute
 
 var errTooSlow = errors.New("the night took too long to play")
 

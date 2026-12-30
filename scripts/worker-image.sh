@@ -4,8 +4,9 @@
 #
 #   scripts/worker-image.sh [--print] [--target standin] [-- <docker build options>]
 #
-# The tag is a digest over everything that goes into the image (WL-REQ-28), the
-# digests of the images it starts from included. So a name always means the same
+# The tag is a digest over everything that goes into the image (WL-REQ-28):
+# .worklode/Dockerfile, which holds the digests of the images it starts from, the
+# files that pin versions, and the sources. So a name always means the same
 # contents, and an image is built once. `--print` only says the name.
 # `--target standin` is the image with a stand-in for the agent.
 #
@@ -33,9 +34,9 @@ done
 case $target in worker | standin) ;; *) echo "worker-image: no target $target" >&2 && exit 2 ;; esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-# What the Dockerfile copies. Files that git ignores would make two checkouts of
+# What the Dockerfile copies, and the pins WL-REQ-28 names. Files that git ignores would make two checkouts of
 # one commit differ, so the build gets exactly the files counted here.
-inputs=(.dockerignore cmd docker go.mod go.sum internal web/app/package.json)
+inputs=(.dockerignore .worklode/Dockerfile cmd docker go.mod go.sum internal scripts/tailwind.sha256 web/app/package.json)
 files() { git ls-files -z --cached --others --exclude-standard -- "${inputs[@]}" | sort -zu | while IFS= read -r -d '' f; do
   [ ! -e "$f" ] || printf '%s\0' "$f"
 done; }
@@ -44,7 +45,7 @@ image=worklode-$target:${digest:0:16}
 
 if [ -z "$print" ] && ! docker image inspect "$image" >/dev/null 2>&1; then
   files | tar --create --null --files-from=- |
-    docker build --file docker/worker/Dockerfile --target "$target" --tag "$image" \
+    docker build --file .worklode/Dockerfile --target "$target" --tag "$image" \
       --label "worklode.image=$target" "$@" - >&2
 fi
 echo "$image"

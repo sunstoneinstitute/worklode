@@ -83,7 +83,8 @@ func anyMatch(res []*regexp.Regexp, s string) bool {
 //
 // It reads changed lines and nothing around them. So it cannot see:
 //   - a change to a value before it is stored, or after it is read;
-//   - a call to the program's own function that stores or reads something;
+//   - a call to the program's own function that stores or reads something,
+//     unless the changed file itself is under Policy.Storage;
 //   - a line of a statement without a word it knows, such as a list of
 //     columns, or a condition in small letters;
 //   - a library or a file format it does not know.
@@ -105,6 +106,9 @@ func (p Policy) storedData(d Diff) string {
 				read = cmp.Or(read, f.Path)
 				return ""
 			})
+			if part == "" && strings.TrimSpace(strings.Join(code, "")) != "" && matchAny(p.Storage, f.Path) {
+				part = f.Path
+			}
 			for _, l := range strings.Split(rest, "\n") {
 				switch {
 				case write == "" && anyMatch(storeWrites, l):

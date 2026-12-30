@@ -17,6 +17,10 @@ type Policy struct {
 	// Tests are the files that check the rest. A change may add to them, and
 	// may not take away from them without a person.
 	Tests []string
+	// Storage is the code that keeps data. All of it counts as deciding how
+	// stored data is read or written, since a changed value or a call to the
+	// store's own functions does not show that by itself.
+	Storage []string
 	// Generated files may change without being readable, because a check
 	// compares them with their source. An entry without a wildcard also wins
 	// over Paths while the file is only edited: it names one file, and a
@@ -83,6 +87,7 @@ func DefaultPolicy() Policy {
 		Tests: []string{
 			"**/*_test.*", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/conftest.py", "**/tests/**", "**/test/**", "**/__tests__/**",
 			"**/testdata/**", "**/fixtures/**", "**/__snapshots__/**", "**/golden/**", "e2e/**"},
+		Storage: []string{"**/store/**", "**/storage/**", "**/db/**", "**/database/**", "**/persistence/**"},
 		Generated: []string{
 			"**/*_templ.go", "**/schema.d.ts", "internal/ui/assets/app.css",
 			// TestCommandReference compares it with the commands themselves.
