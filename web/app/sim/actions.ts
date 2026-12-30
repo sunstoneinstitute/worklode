@@ -171,7 +171,9 @@ async function* adds(c: Context, text: string, input: Input[], rules = 0): Step 
   for (let i = 1; i <= text.length; i++) if (/&#?\w+;|:[\w+-]+:|\{#/.test(before + text.slice(0, i) + after)) return yield input
   const want = lettersIn(c) - letters(selected(c)) + letters(text)
   yield input
-  const isAll = () => [want, want + 3 * rules].includes(lettersIn(c))
+  // Text after a pair of marks that lay there unread, as `__init__`, can turn it into a style, without the marks
+  const pair = /(?<![\p{L}\p{N}])(\*\*|\*|__|_|~~|`)(?!\s)[^*_~`]+\1$/u.exec(before)?.[1].length ?? 0
+  const isAll = () => [want, want + 3 * rules, want - 2 * pair].includes(lettersIn(c))
   if (!isAll()) {
     await new Promise((resolve) => setTimeout(resolve, 20))
     if (!isAll()) throw new Swallowed(`${show(text)} went in, and the page holds ${lettersIn(c)} characters where ${want} were expected; ${where(c)}`)

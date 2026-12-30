@@ -80,7 +80,7 @@ const UNSTORABLE = [{ type: "paragraph", content: [{ type: "text", text: "above"
 
 /** Starts bodysave and proves it saves the way `checked` says; resolves to its URL and a stop function */
 export async function startServer(bin, checked, args = [], env = {}) {
-  const child = spawn(bin, args, { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, ...env } })
+  const child = spawn(bin, args, { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, ...env } })
   const url = await new Promise((resolve, reject) => {
     child.stdout.once("data", (d) => resolve(String(d).trim()))
     child.once("exit", (code) => reject(new Error(`bodysave exited with ${code}`)))

@@ -136,6 +136,8 @@ process.exit(0)
 
 async function many() {
   const done = new Map()
+  // A kill can leave the last line half written
+  if (existsSync(progress)) appendFileSync(progress, "\n")
   if (existsSync(progress)) for (const line of readFileSync(progress, "utf8").split("\n")) if (line) try { const b = JSON.parse(line); done.set(b.from, b) } catch { /* cut off by a kill */ }
   const batches = []
   for (let from = opts.from; from < opts.from + opts.sessions; from += opts.batch) if (!done.has(from)) batches.push(from)

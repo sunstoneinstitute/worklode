@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -35,6 +36,11 @@ func main() {
 	static := flag.String("static", "", "directory of the built page")
 	docs := flag.String("docs", "", "comma-separated directories of Markdown bodies")
 	flag.Parse()
+	// The simulator holds the other end of stdin: when it goes, however it goes, so does this
+	go func() {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}()
 
 	names, err := bodies(*docs)
 	if err != nil {
