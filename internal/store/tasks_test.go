@@ -14,6 +14,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/ns"
+	"github.com/sunstoneinstitute/worklode/internal/workflow"
 )
 
 // extSeq feeds unique external ids so every RecordEvent call in the tests is
@@ -1100,8 +1101,8 @@ func TestPriorityCheckConstraintMatchesModel(t *testing.T) {
 
 // TestStateCheckConstraintMatchesModel pins model.TaskStates to both of its
 // authorities: the tasks.state CHECK constraint (migration 0005), which is
-// what Postgres will actually accept, and legalTransitions, which is what the
-// store will actually move a task through. A state added to one and not the
+// what Postgres will actually accept, and the built-in workflow, which is what
+// the store will actually move a task through. A state added to one and not the
 // others leaves `lode task --status` offering or omitting it wrongly, so all
 // three are held together here.
 func TestStateCheckConstraintMatchesModel(t *testing.T) {
@@ -1115,8 +1116,16 @@ func TestStateCheckConstraintMatchesModel(t *testing.T) {
 			"the CHECK constraint and model.TaskStates disagree; a migration "+
 			"must move with the Go copy\nconstraint: %s", got, want, def)
 	}
-	if machine := allStates(); !slices.Equal(machine, want) {
-		t.Errorf("legalTransitions covers %v, want %v — the state machine and "+
+	var machine []string
+	for _, st := range want {
+		if slices.ContainsFunc(want, func(o string) bool {
+			return workflow.Builtin().Legal(st, o) || workflow.Builtin().Legal(o, st)
+		}) {
+			machine = append(machine, st)
+		}
+	}
+	if !slices.Equal(machine, want) {
+		t.Errorf("the built-in workflow covers %v, want %v — the state machine and "+
 			"model.TaskStates disagree", machine, want)
 	}
 }

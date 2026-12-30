@@ -451,7 +451,8 @@ func moveNode(tx *sql.Tx, now time.Time, n renameNode, project string, to parsed
 	switch n.kind {
 	case "task":
 		_, err = tx.Exec(`UPDATE tasks SET id = $2, project_id = $3, updated_at = $4,
-		  milestone_id = CASE WHEN project_id = $3 THEN milestone_id END WHERE id = $1`, n.id, to.String(), project, ts)
+		  milestone_id = CASE WHEN project_id = $3 THEN milestone_id END,
+		  workflow = CASE WHEN project_id = $3 THEN workflow END WHERE id = $1`, n.id, to.String(), project, ts)
 	case "milestone":
 		_, err = tx.Exec(`UPDATE milestones SET id = $2, project_id = $3, updated_at = $4 WHERE id = $1`, n.id, to.String(), project, ts)
 	case "deliverable":

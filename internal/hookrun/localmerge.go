@@ -25,6 +25,10 @@ import (
 // overriding a lease it cannot see. ready has no active worker to override,
 // and in_review already means the task's own worker called it done —
 // exactly the floor this handler needs before trusting local ancestry.
+//
+// The list is a prefilter over the whole vocabulary; the server decides against
+// the task's workflow (WL-REQ-150). In a project whose workflow has no
+// in_review, a started task stays in_progress and only the push webhook lands it.
 var mergeCandidateStates = []string{"ready", "in_review"}
 
 // maxMergeCandidates bounds how many branches one event probes, and so how

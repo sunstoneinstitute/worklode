@@ -307,7 +307,7 @@ func TestDone(t *testing.T) {
 	}
 }
 
-// TestDoneWithoutReview covers the two direct-to-main jumps legalTransitions
+// TestDoneWithoutReview covers the two direct-to-main jumps the state machine
 // allows. Not every task earns a review, and one that is not code at all — an
 // admin UI change, a CMS edit — has no webhook to report a delivery, so a
 // manual done is its only close.
@@ -345,7 +345,7 @@ func TestDoneWithoutReview(t *testing.T) {
 }
 
 // TestDoneBadStates: with the from-state read at transition time,
-// legalTransitions is the whole gate. A draft has not been published, and a
+// the guard in store.Transition is the whole gate. A draft has not been published, and a
 // task already closed has nowhere left to go.
 func TestDoneBadStates(t *testing.T) {
 	t.Parallel()

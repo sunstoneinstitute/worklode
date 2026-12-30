@@ -24,6 +24,11 @@ var nameRE = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 // WL-REQ-1620. The error names the workflow or automation and what is wrong
 // with it. What needs the database (open tasks naming a removed workflow) is
 // the store's.
+//
+// An entry named default is refused as a redefinition (WL-REQ-145) unless it is
+// the built-in workflow word for word: that is what a read answers for a
+// project that chose nothing (WL-REQ-151), and writing a read back has to work.
+// WithoutBuiltin then drops it.
 func Validate(pw model.ProjectWorkflows) error {
 	for _, name := range slices.Sorted(maps.Keys(pw.Workflows)) {
 		if err := validateWorkflow(name, pw.Workflows[name]); err != nil {
@@ -57,9 +62,36 @@ func namesWorkflow(pw model.ProjectWorkflows, name string) bool {
 	return ok || name == DefaultName
 }
 
+// isBuiltin reports whether w is BuiltinWorkflow, its states in any order.
+func isBuiltin(w model.Workflow) bool {
+	return w.Description == "" && w.Transitions == nil &&
+		slices.Equal(slices.Sorted(slices.Values(w.States)), slices.Sorted(slices.Values(model.TaskStates)))
+}
+
+// WithoutBuiltin returns a valid pw without its restated built-in workflow, the
+// form that is stored.
+func WithoutBuiltin(pw model.ProjectWorkflows) model.ProjectWorkflows {
+	named := make(map[string]model.Workflow, len(pw.Workflows))
+	for name, w := range pw.Workflows {
+		if name != DefaultName {
+			named[name] = w
+		}
+	}
+	pw.Workflows = named
+	return pw
+}
+
 func checkName(name string) error {
 	if !nameRE.MatchString(name) {
 		return fmt.Errorf("a name is 1 to 40 characters of a-z, 0-9 and -")
+	}
+	return nil
+}
+
+// checkText refuses the one character a jsonb column cannot hold.
+func checkText(field, s string) error {
+	if strings.ContainsRune(s, 0) {
+		return fmt.Errorf("the %s holds a NUL character", field)
 	}
 	return nil
 }
@@ -69,7 +101,13 @@ func validateWorkflow(name string, w model.Workflow) error {
 		return err
 	}
 	if name == DefaultName {
+		if isBuiltin(w) {
+			return nil
+		}
 		return fmt.Errorf("the name is reserved for the built-in workflow")
+	}
+	if err := checkText("description", w.Description); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, s := range w.States {
@@ -128,6 +166,12 @@ func validateAutomation(pw model.ProjectWorkflows, a model.Automation) error {
 				return fmt.Errorf("when.workflow %q names no workflow of this project", w)
 			}
 		}
+	}
+	if err := checkText("on.actor", a.On.Actor); err != nil {
+		return err
+	}
+	if err := checkText("prompt", a.Prompt); err != nil {
+		return err
 	}
 	if utf8.RuneCountInString(a.Prompt) > maxPromptRunes {
 		return fmt.Errorf("the prompt is over %d characters", maxPromptRunes)

@@ -30,7 +30,9 @@ func RepoDoneState(tx *sql.Tx, repo string) (string, error) {
 
 // TasksBelowFrontier returns ids of tasks whose landed main commit in repo
 // is at or below frontier and whose state can still advance. Used by
-// frontier-moving handlers to find affected tasks.
+// frontier-moving handlers to find affected tasks. The states are a prefilter
+// over the whole vocabulary; ResolveDelivery decides against the task's
+// workflow (WL-REQ-150).
 func TasksBelowFrontier(tx *sql.Tx, repo string, frontier int64) ([]string, error) {
 	rows, err := tx.Query(
 		`SELECT DISTINCT tc.task_id FROM task_commits tc
@@ -61,7 +63,9 @@ func TasksBelowFrontier(tx *sql.Tx, repo string, frontier int64) ([]string, erro
 // repo follows merged → deployed_dev → released and ignores prod deploys:
 // deployed_prod → released is not a legal transition, so advancing on a prod
 // deploy would strand the task one hop short of its done_state forever.
-// Every other repo follows merged → deployed_dev → deployed_prod. The
+// Every other repo follows merged → deployed_dev → deployed_prod. Either way
+// only the steps the task's workflow declares are taken (WL-REQ-150), so one
+// without deployed_dev goes merged → deployed_prod directly. The
 // asymmetry is deliberate: a done_state of "merged" still advances past
 // merged when deploy facts exist, because "merged" is also the default for
 // repos discovery has not profiled yet — real deploy signals outrank it.
@@ -128,43 +132,46 @@ func ResolveDelivery(tx *sql.Tx, now time.Time, taskID, repo string, eventID int
 		return frontier != nil && *frontier >= *landed
 	}
 
-	if state == "merged" {
+	// The tail is the one part of delivery that depends on the project's
+	// choice of states (WL-REQ-150): a step the governing workflow does not
+	// declare is skipped, whatever the frontier says.
+	g, err := GoverningWorkflow(tx, taskID)
+	if err != nil {
+		return moved, err
+	}
+	doneState, err := RepoDoneState(tx, repo)
+	if err != nil {
+		return moved, err
+	}
+	final := "deployed_prod"
+	var frontier *int64
+	if doneState == "released" {
+		final = "released"
+		frontier, err = ReleaseFrontier(tx, repo)
+	} else {
+		frontier, err = ConfirmedFrontier(tx, repo, "prod")
+	}
+	if err != nil {
+		return moved, err
+	}
+
+	if state == "merged" && g.Declares(state, "deployed_dev") {
 		dev, err := ConfirmedFrontier(tx, repo, "dev")
 		if err != nil {
 			return moved, err
 		}
-		if covered(dev) {
-			if err := transitionKnown(tx, now, taskID, state, "merged", "deployed_dev", eventID); err != nil {
+		// A workflow may declare the final state from merged alone; stopping at
+		// dev on the way would then keep the task from reaching it.
+		direct := covered(frontier) && g.Declares(state, final) && !g.Declares("deployed_dev", final)
+		if covered(dev) && !direct {
+			if err := transitionKnown(tx, now, taskID, state, state, "deployed_dev", eventID); err != nil {
 				return moved, err
 			}
 			state, moved = "deployed_dev", true
 		}
 	}
-
-	doneState, err := RepoDoneState(tx, repo)
-	if err != nil {
-		return moved, err
-	}
-	if doneState == "released" {
-		rel, err := ReleaseFrontier(tx, repo)
-		if err != nil {
-			return moved, err
-		}
-		if covered(rel) {
-			if err := transitionKnown(tx, now, taskID, state, state, "released", eventID); err != nil {
-				return moved, err
-			}
-			moved = true
-		}
-		return moved, nil
-	}
-
-	prod, err := ConfirmedFrontier(tx, repo, "prod")
-	if err != nil {
-		return moved, err
-	}
-	if covered(prod) {
-		if err := transitionKnown(tx, now, taskID, state, state, "deployed_prod", eventID); err != nil {
+	if covered(frontier) && g.Declares(state, final) {
+		if err := transitionKnown(tx, now, taskID, state, state, final, eventID); err != nil {
 			return moved, err
 		}
 		moved = true

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/workflow"
 )
 
 func TestTransitionLegal(t *testing.T) {
@@ -209,19 +210,19 @@ func TestDeliveryRanksMatchSettableTaskStates(t *testing.T) {
 	}
 }
 
-// TestDeliveryRanksMatchLegalTransitions pins the reason the two terminals
+// TestDeliveryRanksMatchBuiltinWorkflow pins the reason the two terminals
 // share a rank: a state ranked *below* another it cannot legally transition to
 // is a wedge — taskClosed would hold a task short of some repo's done_state
 // with no move left to make. Every ranked state must therefore be able to
 // reach any strictly higher-ranked one.
-func TestDeliveryRanksMatchLegalTransitions(t *testing.T) {
+func TestDeliveryRanksMatchBuiltinWorkflow(t *testing.T) {
 	t.Parallel()
 	for from, fromRank := range deliveryRanks {
 		for to, toRank := range deliveryRanks {
 			if toRank <= fromRank {
 				continue
 			}
-			if !legalTransitions[[2]string{from, to}] {
+			if !workflow.Builtin().Legal(from, to) {
 				t.Errorf("%s ranks %d, below %s at %d, but %s -> %s is not a legal transition: "+
 					"a task at %s in a repo gating on %s could never close",
 					from, fromRank, to, toRank, from, to, from, to)
@@ -231,7 +232,7 @@ func TestDeliveryRanksMatchLegalTransitions(t *testing.T) {
 }
 
 // TestTaskStateShapeMatchesStateMachine pins ns/shapes.ttl's wl:taskState
-// sh:in list to the states legalTransitions can reach. The shape is
+// sh:in list to the states the task machine can reach. The shape is
 // hand-written Turtle with no generator behind it — the state machine is Go,
 // not an enum in ns/concept.ttl — so this test is what keeps the duplicate
 // honest. docs/follow-ups.md flagged exactly this drift.
@@ -256,7 +257,7 @@ func TestTaskStateShapeMatchesStateMachine(t *testing.T) {
 
 	if want := allStates(); !slices.Equal(inShape, want) {
 		t.Errorf("wl:taskState sh:in = %v, want %v\n"+
-			"ns/shapes.ttl and legalTransitions disagree; widen both together",
+			"ns/shapes.ttl and model.TaskStates disagree; widen both together",
 			inShape, want)
 	}
 }

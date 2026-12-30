@@ -159,6 +159,7 @@ func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 				Skills:    req.Skills,
 				Secrets:   req.Secrets,
 				Due:       req.Due,
+				Workflow:  req.Workflow,
 			}, eventID)
 			if err != nil {
 				return err
@@ -646,7 +647,7 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 	if req.Title == nil && req.Body == nil && req.Priority == nil && req.Concern == nil &&
 		req.NeedsDecomposition == nil && req.HumanOnly == nil && req.State == nil &&
 		req.Secrets == nil && req.Artifacts == nil && req.Kind == nil && req.Milestone == nil &&
-		req.Plan == nil && req.Due == nil && !req.Deliverables.Set {
+		req.Plan == nil && req.Due == nil && !req.Deliverables.Set && req.Workflow == nil {
 		writeErr(w, http.StatusUnprocessableEntity, "no fields to update")
 		return
 	}
@@ -737,6 +738,12 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 
 	err := s.recordTaskEvent(r.Context(), "cli", "task.updated", id, req,
 		func(tx *sql.Tx, eventID int64) error {
+			// First, because it locks the project ahead of the task.
+			if req.Workflow != nil {
+				if err := store.SetTaskWorkflow(tx, s.st.Now(), id, *req.Workflow); err != nil {
+					return err
+				}
+			}
 			if err := store.CheckBodySave(tx, "task", id, req.LockSession, req.IfBodySHA256); err != nil {
 				return err
 			}
@@ -758,6 +765,7 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 			for field, val := range map[string]*string{
 				"title": (*string)(req.Title), "body": (*string)(req.Body), "priority": req.Priority, "concern": req.Concern,
 				"kind": req.Kind, "milestone": req.Milestone, "due": req.Due,
+				"workflow": req.Workflow,
 			} {
 				if val == nil {
 					continue

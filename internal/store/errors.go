@@ -114,6 +114,21 @@ var (
 	ErrRefTaken = errors.New("ref already taken")
 )
 
+// UndeclaredTransitionError refuses an edge that some workflow declares and the
+// one governing the task does not (WL-REQ-146). It wraps ErrBadTransition; a
+// caller that tolerates a project having no such step tells it apart from a
+// wrong from-state with errors.As.
+type UndeclaredTransitionError struct {
+	Task, From, To, Workflow string
+}
+
+func (e *UndeclaredTransitionError) Error() string {
+	return fmt.Sprintf("task %s: %s -> %s is not declared by workflow %q: %v",
+		e.Task, e.From, e.To, e.Workflow, ErrBadTransition)
+}
+
+func (e *UndeclaredTransitionError) Unwrap() error { return ErrBadTransition }
+
 // FieldError is an ErrInvalidInput that names the one request field at
 // fault by its wire name, so a handler can answer 422 with
 // model.ErrorResponse.Fields (WL-REQ-1811).

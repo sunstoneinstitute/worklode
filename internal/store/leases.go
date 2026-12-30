@@ -464,14 +464,16 @@ func closeLease(tx *sql.Tx, now time.Time, leaseID int64, taskID string, eventID
 	if err := revokeTaskTokens(tx, now, taskID); err != nil {
 		return err
 	}
-	var state string
-	if err := tx.QueryRow(`SELECT state FROM tasks WHERE id = $1`, taskID).Scan(&state); err != nil {
-		return fmt.Errorf("get task %s state: %w", taskID, err)
+	state, err := TaskState(tx, taskID)
+	if err != nil || state != "in_progress" {
+		return err
 	}
-	if state == "in_progress" {
-		return Transition(tx, now, taskID, "in_progress", "ready", eventID)
+	// Re-read under the lock: a task that moved on since keeps its new state,
+	// and the lease still closes.
+	if state, err = LockTaskState(tx, taskID); err != nil || state != "in_progress" {
+		return err
 	}
-	return nil
+	return transitionKnown(tx, now, taskID, state, "in_progress", "ready", eventID)
 }
 
 // CloseActiveLease sets released_at on the active lease on taskID, no matter

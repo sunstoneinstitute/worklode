@@ -408,11 +408,18 @@ func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action strin
 		// task state (ready, merged, ...) is left alone — a correlation must
 		// never fail the delivery.
 		taskState, err := store.TaskState(tx, taskID)
+		if err == nil && taskState == "in_progress" {
+			taskState, err = store.LockTaskState(tx, taskID)
+		}
 		if err != nil {
 			return err
 		}
 		if taskState == "in_progress" {
-			if err := store.Transition(tx, now, taskID, "in_progress", "in_review", eventID); err != nil {
+			err := store.Transition(tx, now, taskID, "in_progress", "in_review", eventID)
+			// A project whose workflow has no in_review keeps the task where it
+			// is (WL-REQ-150). Every other refusal still fails the delivery.
+			var undeclared *store.UndeclaredTransitionError
+			if err != nil && !errors.As(err, &undeclared) {
 				return err
 			}
 		}

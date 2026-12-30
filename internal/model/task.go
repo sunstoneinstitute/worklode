@@ -13,8 +13,8 @@ var TaskPriorities = []string{"critical", "high", "medium", "low"}
 // TaskStates is the tasks.state CHECK constraint's value set, in the
 // lifecycle order the state machine walks. Same deal as TaskPriorities:
 // internal/store's TestStateCheckConstraintMatchesModel pins it to the
-// constraint and to legalTransitions, so a state added in a migration or in
-// the machine cannot leave this list behind.
+// constraint and to the built-in workflow, so a state added in a migration or
+// in the machine cannot leave this list behind.
 var TaskStates = []string{
 	"draft", "ready", "in_progress", "in_review",
 	"merged", "completed", "deployed_dev", "deployed_prod", "released", "abandoned",
@@ -94,6 +94,9 @@ type Task struct {
 	// Deliverables is the task's own done declaration (WL-REQ-131): null when it
 	// inherits the project's default, [] when it declares nothing.
 	Deliverables []string `json:"deliverables"`
+	// Workflow is the task's own workflow, overriding its project's default, ""
+	// when the default governs it (WL-REQ-147).
+	Workflow string `json:"workflow,omitempty"`
 	// Closed reports whether the task has no work left for anyone to own, by
 	// the per-repo predicate of WL-REQ-87: server-derived and read-only. A
 	// client cannot compute this itself (the predicate reads other repos'
@@ -171,6 +174,9 @@ type CreateTaskInput struct {
 	// Due is YYYY-MM-DD, or "" for no due date (WL-REQ-1796).
 	Due    string   `json:"due,omitempty"`
 	Skills []string `json:"skills,omitempty"`
+	// Workflow names one of the project's workflows to govern this task, or
+	// "default" for the built-in one; "" takes the project's default (WL-REQ-147).
+	Workflow string `json:"workflow,omitempty"`
 	// Parent, when set, files the new task under this parent in the same
 	// request instead of a separate edge call.
 	Parent string `json:"parent,omitempty"`
@@ -237,6 +243,10 @@ type EditTaskInput struct {
 	Plan *string `json:"plan,omitempty"`
 	// Deliverables, when set, replaces the task's done declaration (WL-REQ-1614).
 	Deliverables DoneRefsEdit `json:"deliverables,omitzero"`
+	// Workflow, when non-nil, sets which of the project's workflows governs the
+	// task, "default" being the built-in one; "" goes back to the project's
+	// default (WL-REQ-147).
+	Workflow *string `json:"workflow,omitempty"`
 }
 
 // EdgeInput is the request body for adding or removing a task edge

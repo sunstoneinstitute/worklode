@@ -16,6 +16,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/secrets"
 
 	"github.com/sunstoneinstitute/worklode/internal/ns"
+	"github.com/sunstoneinstitute/worklode/internal/workflow"
 )
 
 // TaskInput carries the fields for creating a new task. Draft creates the
@@ -35,6 +36,9 @@ type TaskInput struct {
 	Skills    []string
 	// Due is YYYY-MM-DD, or "" for none (WL-REQ-1796).
 	Due string
+	// Workflow is the task's own workflow, one of its project's, or "" for the
+	// project default (WL-REQ-147).
+	Workflow string
 	// PlanDoc is the plan document this task was minted from (0 = none).
 	// Written only by AcceptDoc's plan branch (WL-REQ-172) — no other caller
 	// sets it.
@@ -119,56 +123,11 @@ type Edge struct {
 	Source   string
 }
 
-// legalTransitions is the complete task state machine: draft → ready →
-// in_progress → in_review → merged → deployed_dev → deployed_prod, with
-// released as the terminal for release-based repos, backward moves
-// in_progress → ready and in_review → in_progress, direct-to-main jumps
-// ready|in_progress → merged, and abandoned reachable from every
-// pre-merged state. completed (work done with no pull request, WL-REQ-1884)
-// is reachable from ready, in_progress and in_review, and sits outside the
-// delivery axis. Terminal-ish states are not strictly terminal: reopen
-// returns to ready (a fresh claim is then required).
-var legalTransitions = map[[2]string]bool{
-	{"draft", "ready"}:                true,
-	{"ready", "in_progress"}:          true,
-	{"ready", "in_review"}:            true,
-	{"in_progress", "in_review"}:      true,
-	{"in_progress", "ready"}:          true,
-	{"in_review", "in_progress"}:      true,
-	{"ready", "merged"}:               true,
-	{"in_progress", "merged"}:         true,
-	{"in_review", "merged"}:           true,
-	{"merged", "deployed_dev"}:        true,
-	{"merged", "deployed_prod"}:       true,
-	{"merged", "released"}:            true,
-	{"deployed_dev", "deployed_prod"}: true,
-	{"deployed_dev", "released"}:      true,
-	{"draft", "abandoned"}:            true,
-	{"ready", "abandoned"}:            true,
-	{"in_progress", "abandoned"}:      true,
-	{"in_review", "abandoned"}:        true,
-	{"merged", "ready"}:               true,
-	{"deployed_dev", "ready"}:         true,
-	{"deployed_prod", "ready"}:        true,
-	{"released", "ready"}:             true,
-	{"abandoned", "ready"}:            true,
-	{"ready", "completed"}:            true,
-	{"in_progress", "completed"}:      true,
-	{"in_review", "completed"}:        true,
-	{"completed", "ready"}:            true,
-}
-
-// allStates returns every state the task machine can occupy, sorted. It is
-// derived from legalTransitions rather than listed, so it cannot fall behind
-// the machine; TestTaskStateShapeMatchesStateMachine pins ns/shapes.ttl's
-// wl:taskState sh:in list against it.
+// allStates returns every state the task machine can occupy, sorted.
+// TestTaskStateShapeMatchesStateMachine pins ns/shapes.ttl's wl:taskState
+// sh:in list against it.
 func allStates() []string {
-	seen := make(map[string]bool, 16)
-	for pair := range legalTransitions {
-		seen[pair[0]] = true
-		seen[pair[1]] = true
-	}
-	return slices.Sorted(maps.Keys(seen))
+	return slices.Sorted(slices.Values(model.TaskStates))
 }
 
 // validTaskKinds mirrors the tasks.kind CHECK constraint (via ns.TaskKinds,
@@ -176,21 +135,28 @@ func allStates() []string {
 // Postgres would refuse with a raw constraint error (WL-101).
 var validTaskKinds = ns.Set(ns.TaskKinds)
 
-// containerForbiddenStates are the delivery states a task with children can
-// never occupy. They are earned by observed deploy facts about a specific
-// commit (WL-REQ-113) and a container has no commit of its own. Checked on
-// both ends of a transition so `lode task set state merged` on a parent
-// reports the roll-up rule instead of a from-state mismatch.
-var containerForbiddenStates = map[string]bool{
-	"in_review": true, "deployed_dev": true, "deployed_prod": true, "released": true,
-}
+// containerForbiddenStates are the states a task with children can never
+// occupy: every non-core state (WL-REQ-1616). They are earned by observed
+// facts about a specific commit (WL-REQ-113) and a container has no commit of
+// its own. Checked on both ends of a transition so `lode task set state
+// merged` on a parent reports the roll-up rule instead of a from-state
+// mismatch.
+var containerForbiddenStates = func() map[string]bool {
+	m := map[string]bool{}
+	for _, st := range model.TaskStates {
+		if !workflow.IsCoreState(st) {
+			m[st] = true
+		}
+	}
+	return m
+}()
 
 // ManualTransition moves taskID to target from its current state for a manual
 // caller. A task with children cannot be set to merged or completed by hand:
 // the roll-up earns those states from its children (WL-REQ-90). The roll-up
 // itself goes through Transition, which stays open to them.
 func ManualTransition(tx *sql.Tx, now time.Time, taskID, target string, eventID int64) error {
-	cur, err := TaskState(tx, taskID)
+	cur, err := LockTaskState(tx, taskID)
 	if err != nil {
 		return err
 	}
@@ -258,6 +224,9 @@ func CreateTask(tx *sql.Tx, now time.Time, in TaskInput, eventID int64) (*model.
 		return nil, fmt.Errorf("allocate task id: %w", err)
 	}
 	id := fmt.Sprintf("%s-%d", key, n)
+	if err := checkTaskWorkflow(tx, in.ProjectID, in.Workflow); err != nil {
+		return nil, err
+	}
 
 	state := "ready"
 	if in.Draft {
@@ -286,12 +255,12 @@ func CreateTask(tx *sql.Tx, now time.Time, in TaskInput, eventID int64) (*model.
 		secretNames = []string{}
 	}
 	_, err = tx.Exec(
-		`INSERT INTO tasks (id, project_id, title, body, priority, kind, state, concern, created_by, created_at, updated_at, skills, secrets, plan_doc, plan_task_key, about_doc, about_anchor, due, informed_by, about_rule, about_rule_version)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15, $16, $17, $18, $19, $20, $21)`,
+		`INSERT INTO tasks (id, project_id, title, body, priority, kind, state, concern, created_by, created_at, updated_at, skills, secrets, plan_doc, plan_task_key, about_doc, about_anchor, due, informed_by, about_rule, about_rule_version, workflow)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
 		id, in.ProjectID, in.Title, in.Body, in.Priority, in.Kind, state, concern, createdBy, ts, ts,
 		string(skillsJSON), string(secretsVal), nullID(in.PlanDoc), nullText(in.PlanTaskKey), nullID(in.AboutDoc),
 		nullText(in.AboutAnchor), dueArg(in.Due), nullID(in.InformedBy),
-		nullID(in.AboutRule), nullID(int64(in.AboutRuleVersion)),
+		nullID(in.AboutRule), nullID(int64(in.AboutRuleVersion)), nullText(in.Workflow),
 	)
 	if err != nil {
 		if mapped := rallyUniqueConflict(err, id); mapped != err {
@@ -325,21 +294,24 @@ func CreateTask(tx *sql.Tx, now time.Time, in TaskInput, eventID int64) (*model.
 		AboutAnchor: in.AboutAnchor,
 		Due:         in.Due,
 		InformedBy:  in.InformedBy,
+		Workflow:    in.Workflow,
 	}
 	created.Branch = BranchFor(created)
 	return created, nil
 }
 
 // Transition moves a task from one state to another inside the given
-// transaction. The move must be in legalTransitions and the task's current
-// state must equal from (otherwise ErrBadTransition; unknown task is
-// ErrNotFound). A task with children is additionally barred from every
+// transaction. The move must be legal in the workflow governing the task
+// (WL-REQ-146) and the task's current state must equal from (otherwise
+// ErrBadTransition; unknown task is ErrNotFound). An edge some workflow
+// declares and this one does not is an *UndeclaredTransitionError, which wraps
+// ErrBadTransition. A task with children is additionally barred from every
 // delivery state (see containerForbiddenStates), since its state is driven
 // entirely by its children. It bumps updated_at and appends a state_log row attributed to
 // eventID. A task with a parent rolls that parent up in the same transaction
 // (see resolveParent).
 func Transition(tx *sql.Tx, now time.Time, taskID, from, to string, eventID int64) error {
-	if !legalTransitions[[2]string{from, to}] {
+	if !workflow.Known(from, to) {
 		return fmt.Errorf("task %s: %s -> %s: %w", taskID, from, to, ErrBadTransition)
 	}
 	var current string
@@ -362,8 +334,12 @@ func Transition(tx *sql.Tx, now time.Time, taskID, from, to string, eventID int6
 // The from/current split is kept rather than collapsed: from is what the
 // caller believes and current is what the row says, and the mismatch between
 // them is the ErrBadTransition this function reports.
+//
+// The UPDATE names from as well as the id, so the check and the write are one
+// step (WL-REQ-146): a caller whose read was unlocked and lost a race gets
+// ErrBadTransition instead of jumping the task out of a state it never left.
 func transitionKnown(tx *sql.Tx, now time.Time, taskID, current, from, to string, eventID int64) error {
-	if !legalTransitions[[2]string{from, to}] {
+	if !workflow.Known(from, to) {
 		return fmt.Errorf("task %s: %s -> %s: %w", taskID, from, to, ErrBadTransition)
 	}
 	// Only a move touching a forbidden state pays for the children lookup.
@@ -380,6 +356,17 @@ func transitionKnown(tx *sql.Tx, now time.Time, taskID, current, from, to string
 	if current != from {
 		return fmt.Errorf("task %s is in state %s, not %s: %w", taskID, current, from, ErrBadTransition)
 	}
+	// Core edges hold in every workflow, so only an entry into an optional
+	// state pays for resolving which one governs.
+	if !workflow.CoreEdge(from, to) {
+		g, err := GoverningWorkflow(tx, taskID)
+		if err != nil {
+			return err
+		}
+		if !g.Declares(from, to) {
+			return &UndeclaredTransitionError{Task: taskID, From: from, To: to, Workflow: g.Name}
+		}
+	}
 	if to == "in_review" {
 		if err := checkAuthoringReviewable(tx, taskID); err != nil {
 			return err
@@ -391,15 +378,26 @@ func transitionKnown(tx *sql.Tx, now time.Time, taskID, current, from, to string
 		}
 	}
 
-	_, err := tx.Exec(
-		`UPDATE tasks SET state = $1, updated_at = $2 WHERE id = $3`,
-		to, now.UTC(), taskID,
+	res, err := tx.Exec(
+		`UPDATE tasks SET state = $1, updated_at = $2 WHERE id = $3 AND state = $4`,
+		to, now.UTC(), taskID, from,
 	)
 	if err != nil {
 		if mapped := rallyUniqueConflict(err, taskID); mapped != err {
 			return mapped
 		}
 		return fmt.Errorf("update task %s state: %w", taskID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("update task %s state: %w", taskID, err)
+	}
+	if n == 0 {
+		moved, err := TaskState(tx, taskID)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("task %s is in state %s, not %s: %w", taskID, moved, from, ErrBadTransition)
 	}
 	if err := LogChange(tx, "task", taskID, eventID,
 		map[string]string{"field": "state", "old": from, "new": to}); err != nil {
@@ -458,11 +456,23 @@ func checkNoPullRequests(tx *sql.Tx, taskID string) error {
 }
 
 // TaskState returns the current state of a task inside the given transaction
-// (ErrNotFound if the task does not exist). Use it when the from-state of a
-// Transition must be read atomically with the transition itself.
+// (ErrNotFound if the task does not exist). It takes no lock; a caller about to
+// move the task on what it reads uses LockTaskState.
 func TaskState(tx *sql.Tx, taskID string) (string, error) {
+	return readTaskState(tx, taskID, "")
+}
+
+// LockTaskState is TaskState holding the row until the transaction ends, with
+// the lock the state UPDATE takes, so a move chosen from the answer cannot lose
+// a race to another mover. Call it only when a move is due, to leave the rows
+// a transaction locks, and their order, as they were.
+func LockTaskState(tx *sql.Tx, taskID string) (string, error) {
+	return readTaskState(tx, taskID, " FOR NO KEY UPDATE")
+}
+
+func readTaskState(tx *sql.Tx, taskID, lock string) (string, error) {
 	var state string
-	err := tx.QueryRow(`SELECT state FROM tasks WHERE id = $1`, taskID).Scan(&state)
+	err := tx.QueryRow(`SELECT state FROM tasks WHERE id = $1`+lock, taskID).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("task %s: %w", taskID, ErrNotFound)
 	}
@@ -759,10 +769,10 @@ func UpdateTaskFields(tx *sql.Tx, now time.Time, id string, title, body *model.M
 // 0027 and 0028), scanned into sql.NullInt64. The three tombstone columns
 // (migration 0034) are all-null or all-set together, human_only (migration
 // 0060), milestone_id (migration 0062) and about_anchor (migration 0078) and due (migration 0108) and
-// informed_by and deliverables are
+// informed_by, deliverables and workflow are
 // last for the same append-only reason.
 // prefixedTaskColumns below requires each entry to be comma-free.
-const taskColumns = `id, project_id, title, body, priority, kind, state, concern, assignee, needs_decomposition, created_by, created_at, updated_at, skills::text, secrets::text, plan_doc, about_doc, deleted_at, deleted_by, delete_justification, human_only, milestone_id, about_anchor, due::text, informed_by, deliverables`
+const taskColumns = `id, project_id, title, body, priority, kind, state, concern, assignee, needs_decomposition, created_by, created_at, updated_at, skills::text, secrets::text, plan_doc, about_doc, deleted_at, deleted_by, delete_justification, human_only, milestone_id, about_anchor, due::text, informed_by, deliverables, workflow`
 
 // taskColumnsT is taskColumns under the `t` alias, for the queries that join
 // tasks against another table.
@@ -784,11 +794,11 @@ func scanTask(row rowScanner) (*model.Task, error) {
 	var deletedAt sql.NullTime
 	var deletedBy, justification sql.NullString
 	var milestone, aboutAnchor, due sql.NullString
-	var deliverables sql.NullString
+	var deliverables, wf sql.NullString
 	if err := row.Scan(&t.ID, &t.Project, &t.Title, &body, &t.Priority, &t.Kind,
 		&t.State, &concern, &assignee, &t.NeedsDecomposition, &createdBy, &t.CreatedAt, &t.UpdatedAt, &skillsJSON, &secretsCol, &planDoc, &aboutDoc,
 		&deletedAt, &deletedBy, &justification, &t.HumanOnly, &milestone, &aboutAnchor, &due, &informedBy,
-		&deliverables); err != nil {
+		&deliverables, &wf); err != nil {
 		return nil, err
 	}
 	t.Tombstone = tombstoneFrom(deletedAt, deletedBy, justification)
@@ -797,6 +807,7 @@ func scanTask(row rowScanner) (*model.Task, error) {
 	t.AboutAnchor = aboutAnchor.String
 	t.InformedBy = informedBy.Int64
 	t.Due = due.String
+	t.Workflow = wf.String
 	t.Body = model.Markdown(body.String)
 	t.Concern = concern.String
 	t.Assignee = assignee.String

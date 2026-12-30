@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/workflow"
 )
 
 // childState is one direct child as the roll-up sees it: its state, and
@@ -107,10 +109,24 @@ func ResolveHierarchy(tx *sql.Tx, now time.Time, parentID string, eventID int64)
 		return nil
 	}
 
+	// A move is due. Two children moving at once both get here, so take the
+	// parent's lock and decide again on what the other one committed: losing
+	// that race must not fail this child's own transition.
+	if state, err = LockTaskState(tx, parentID); err != nil {
+		return err
+	}
+	if children, err = childStates(tx, parentID); err != nil {
+		return err
+	}
+	if target = containerTarget(children); target == "" || target == state || state == "draft" {
+		return nil
+	}
+
 	// No legal path to target: leave the parent where it is rather than fail
-	// the child's transition that triggered this.
-	if !legalTransitions[[2]string{state, target}] {
-		if !legalTransitions[[2]string{state, "ready"}] {
+	// the child's transition that triggered this. Core edges only, because a
+	// parent never consults a workflow (WL-REQ-1616).
+	if !workflow.CoreEdge(state, target) {
+		if !workflow.CoreEdge(state, "ready") {
 			return nil
 		}
 		if err := Transition(tx, now, parentID, state, "ready", eventID); err != nil {
@@ -120,7 +136,7 @@ func ResolveHierarchy(tx *sql.Tx, now time.Time, parentID string, eventID int64)
 		// Unreachable today (ready reaches every target containerTarget produces);
 		// kept so a new target state fails closed rather than driving an
 		// illegal transition.
-		if !legalTransitions[[2]string{state, target}] {
+		if !workflow.CoreEdge(state, target) {
 			return nil
 		}
 	}

@@ -88,7 +88,8 @@ type PollCandidate struct {
 // PollCandidates returns tasks whose delivery state can still advance
 // (the same advanceable set TasksBelowFrontier uses) paired with each repo
 // they have recorded activity in — a PR or a task commit; a task with
-// neither has nothing to poll. repo/task/since bound the set (WL-SPEC-80);
+// neither has nothing to poll. The state list is a prefilter over the whole
+// vocabulary, and the task's workflow decides later (WL-REQ-150). repo/task/since bound the set (WL-SPEC-80);
 // since compares tasks.updated_at against the server clock. A tombstoned task
 // is never polled (WL-REQ-117) — its delivery state has nowhere to go.
 //

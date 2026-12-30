@@ -262,11 +262,11 @@ func (s *server) finishTaskWith(w http.ResponseWriter, r *http.Request, eventTyp
 
 // transitionTo builds the finishTask transition that reads the task's current
 // state inside the transaction — so a concurrent change cannot be raced — and
-// moves it to target. legalTransitions inside store.Transition stays the gate
-// on which from-states are allowed.
+// moves it to target. The guard inside store.Transition stays the gate on which
+// from-states are allowed.
 func transitionTo(target string) func(tx *sql.Tx, now time.Time, taskID string, eventID int64) error {
 	return func(tx *sql.Tx, now time.Time, taskID string, eventID int64) error {
-		cur, err := store.TaskState(tx, taskID)
+		cur, err := store.LockTaskState(tx, taskID)
 		if err != nil {
 			return err
 		}
@@ -295,7 +295,7 @@ func setStateEventType(state string) string {
 // same transaction. The from-state is read inside the transaction so a
 // concurrent change cannot be raced, exactly as abandonTask does.
 //
-// It does not hardcode a from-state. store.legalTransitions is the whole
+// It does not hardcode a from-state. The guard in store.Transition is the whole
 // gate, and it is deliberately not widened here: these four states are
 // normally supplied by ingestion (the PR-merge webhook, the Flux frontier
 // resolver), and this endpoint is the manual route for work no webhook can
@@ -367,7 +367,7 @@ func (s *server) completeTask(w http.ResponseWriter, r *http.Request) {
 // one). The from-state is read inside the transaction so a concurrent
 // change cannot be raced. Reopen always lands on ready, never
 // in_progress, so re-entry always goes through a fresh claim; "ready" is
-// deliberately not read off legalTransitions here, since ready is also the
+// deliberately not read off the state machine here, since ready is also the
 // target of unrelated transitions (draft's publish, in_progress's
 // release/expiry) that must not be reachable through this endpoint.
 //
@@ -378,7 +378,7 @@ func (s *server) completeTask(w http.ResponseWriter, r *http.Request) {
 func (s *server) reopenTask(w http.ResponseWriter, r *http.Request) {
 	s.finishTask(w, r, "task.reopened",
 		func(tx *sql.Tx, now time.Time, taskID string, eventID int64) error {
-			cur, err := store.TaskState(tx, taskID)
+			cur, err := store.LockTaskState(tx, taskID)
 			if err != nil {
 				return err
 			}
