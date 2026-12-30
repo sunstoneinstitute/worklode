@@ -126,23 +126,31 @@ any future page:
 
 `src/router.tsx` declares every route in code. URLs are real paths
 (browser history), and `<Link to="...">` is typed, so a link to a missing
-route fails the type check. The pages are `/` (Home), `/inbox`, `/projects`, `/tasks`,
-route fails the type check. The pages are `/projects`, `/tasks`,
-`/reviews` (WL-REQ-1765), `/approvals/$approvalId` (WL-REQ-1766),
-`/projects/$projectId` (the Overview), `/projects/$projectId/crew`, `/projects/$projectId/documents`,
-`/projects/$projectId/activity` (`GET /api/v1/projects/{id}/activity`, whose sentences the server writes),
-`/projects/$projectId/deleted`, `/projects/$projectId/deliverables`, `/projects/$projectId/deliverables/new`, `/projects/$projectId/milestones`,
-`/projects/$projectId/tasks`, `/projects/$projectId/decisions`, `/projects/$projectId/reviews`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775),
-`/projects/$projectId/rule/$n` and `/$ver` (WL-REQ-1756),
-`/projects/$projectId/spec/$n` and `/plan/$n` with a page per version at `/$ver` (WL-REQ-1757), `/docs/$id` and `/docs/versions/$id/$n` for a document with no number,
-a task's page at `/projects/$projectId/<its kind>/$n` and `/tasks/$taskId` (WL-REQ-1755; `src/lib/task-kinds.ts` lists the kinds),
-`/intake`, `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents), `/deliveries` (every project's deliverables, `GET /api/v1/deliverables`; no bar destination, `/projects` links it) and `/drift` (WL-REQ-1362); anything else
-renders `NotFound`. `src/routes.json` lists the same paths for the Go
-server (WL-REQ-1305), and `src/router.test.tsx` fails when the tree and
-the file disagree. Add a page to both, and to `spaRoutes` in
-`internal/api/spa_routes.go`, which routes it to the SPA shell on the same
-host as the templ cockpit (WL-REQ-1303). Porting a page deletes the templ
-route it replaces in the same change.
+route fails the type check. Any other path renders `NotFound`.
+`src/routes.json` lists the same paths for the Go server (WL-REQ-1305), and
+`src/router.test.tsx` fails when the tree and the file disagree. Add a page to
+both, and to `spaRoutes` in `internal/api/spa_routes.go`, which serves it the
+SPA shell (WL-REQ-1303). What the paths do not say:
+
+- `/projects/$projectId` is the Overview, and `/projects/$projectId/progress`
+  the Progress page (WL-REQ-1339).
+- `/intake` lists the shared ideas and `/ideas/$ideaId/intake` takes one to a
+  project. A project that came from an idea shows its stage and sign-offs on its
+  Overview.
+- `/docs` holds every project's documents and `/deliveries` every project's
+  deliverables (`GET /api/v1/deliverables`; no bar destination, `/projects`
+  links it).
+- `/reviews` is the queue of WL-REQ-1765, `/approvals/$approvalId` one approval
+  (WL-REQ-1766), `/projects/$projectId/reviews/$reviewId` a review, read-only
+  (WL-REQ-1775), and `/drift` the architecture drift (WL-REQ-1362).
+- `/projects/$projectId/activity` reads `GET /api/v1/projects/{id}/activity`,
+  whose sentences the server writes.
+- A rule is at `/projects/$projectId/rule/$n`, and a spec or plan at `/spec/$n`
+  or `/plan/$n`, each with a page per version at `/$ver` (WL-REQ-1756,
+  WL-REQ-1757). A document with no number is at `/docs/$id` and
+  `/docs/versions/$id/$n`.
+- A task is at `/projects/$projectId/<its kind>/$n` and at `/tasks/$taskId`
+  (WL-REQ-1755; `src/lib/task-kinds.ts` lists the kinds).
 
 A rule, document, task or term has one canonical address
 (`/projects/$projectId/rule/$n` and `/$ver`, WL-REQ-1756;
@@ -155,12 +163,11 @@ and then calls `spaShell`. Such a path is in `spaRoutes` and also in
 page renders. A 401 sends the browser to `/auth/login?next=<this page>`;
 any other failure shows `RootError` with Retry.
 
-`RootLayout` also imports the jump box (Cmd+K, WL-REQ-1246), which the SPA
-shares with the templ cockpit. Its script and stylesheet live in
-`internal/ui/assets/` (`jump.js`, `jump.css`), and `src/jump.test.ts` tests
-it. The box ignores a prevented event. BlockNote prevents Cmd+K (insert link)
-only while its floating toolbar shows over selected text, so there the link
-form opens; with only a caret the jump box does.
+`RootLayout` also imports the jump box (Cmd+K, WL-REQ-1246): `src/jump.js` and
+`src/jump.css`, which `src/jump.test.ts` tests. The box ignores a prevented
+event. BlockNote prevents Cmd+K (insert link) only while its floating toolbar
+shows over selected text, so there the link form opens; with only a caret the
+jump box does.
 
 Navigation lists live in `src/lib/project-nav.ts`: `GLOBAL_NAV_ITEMS` for the
 header and `PROJECT_NAV_ITEMS` for a project's toolbar (WL-REQ-331,
@@ -178,18 +185,22 @@ writing markup of your own:
   and tab title), `Section`, `Disclosure` (a native `<details>`), `Fact`,
   `Empty`, and `QueryPage` / `QueryPart` for the loading, not-found and failed
   states of a query.
+- `main.tsx`: `Main`, the page's `<main>` for a page that does not use `Page`.
+  Never write a bare `<main>`: "Skip to content" in `RootLayout` goes to this one.
 - `app-link.tsx`: `AppLink` takes a path the server names. It navigates inside
   the app when `routes.json` has the path and is a plain link otherwise.
   `/rules/<ref>` and `/<ref>` navigate inside too once the ref's page is in
   `routes.json` and its project is loaded (`src/lib/ref-path.ts`), so keep
-  handing it those. `RefLink` links a bare ref.
-  the app when `routes.json` has the path and is a plain link otherwise. It is
-  marked `aria-current` only when the caller passes it: a navigation entry does,
-  a mention of the open page does not (WL-REQ-331).
+  handing it those. It is marked `aria-current` only when the caller passes it:
+  a navigation entry does, a mention of the open page does not (WL-REQ-331).
   `RefLink` links a bare ref.
 - `chip.tsx`: `StateChip` for any stored state word, `EvidenceChip` for how a
   state is known, `Chip` for other labels.
 - `fact-card.tsx`: `FactCard`, one fact on its own card under a quiet heading.
+- `short-list.tsx`: `ShortList`, a list on a card that shows five rows and opens
+  the rest.
+- `activity-sentence.tsx`: `ActivitySentence`, one recorded event in the server's
+  words. The Activity page and the Morning Brief share it.
 - `scroll-table.tsx`: `ScrollTable`, a read-only table that scrolls inside its
   own box when the window is narrow.
 - `filters.tsx`: `FilterSelect` and `SearchBox`, for a list's filters in the URL.
@@ -200,7 +211,18 @@ writing markup of your own:
   acts on them.
 - `two-step-button.tsx`: `TwoStepButton`, for every write that is not a form
   (WL-REQ-1337). It asks in place, shows the server's refusal beside the button,
-  and draws a write the viewer may not make disabled with its reason.
+  and draws a write the viewer may not make disabled with its reason: hover
+  text for a mouse, a line under it for touch and the keyboard. Where the page
+  already prints that reason, pass its element's id as `reasonId`.
+
+A write marks everything read so far as old (`markStale` in
+`src/api/query-client.ts`), so any page reads its data again when it next shows.
+`useMutation` does this by itself; a write sent any other way calls `markStale`.
+A write that changes the page it is on also invalidates that page's own query.
+
+Show a missing fact as missing. A panel with no data is left out or says so in
+one line ("None."), and a page never makes up a count, a state or a record that
+the server did not send.
 
 A page that shows a body reads it with `?as=blocks&reading=true` and gives the
 blocks to `src/editor/BodyView.tsx`. The server then links every reference and
@@ -211,6 +233,11 @@ address. `diagrams.ts` draws mermaid blocks. `useBodyComments`
 (`src/editor/use-body-comments.tsx`) gives a body its highlighted threads and
 its comment panel. `src/pages/Rule.tsx` uses all of it.
 
+A body that takes comments is a Tab stop with a frame, and `BodyKeys.tsx` gives
+it a caret: the arrow keys move it, Shift selects, Enter goes to the comment
+form. Bodies inside an element with `ONE_STOP` share one stop, and the caret goes
+from each to the next. Any other `BodyView` is no stop: only its links are.
+
 A document's page reads one answer, `GET /api/v1/docs/page` (`DocPage` in
 `internal/model/docpage.go`): the text cut at its headings, each section with
 its rule, its amendments and what is still a draft, and who may accept it.
@@ -218,16 +245,30 @@ its rule, its amendments and what is still a draft, and who may accept it.
 each in a `BodyView` of its own, so a spec of 60 rules stays quick to open.
 `use-landing.ts` scrolls to the address's section while they arrive.
 
+While rules of a spec have drafts, the page has three views, `?view=published`,
+`drafts` and `changes` (WL-REQ-1924), and `revision` for an open candidate. The
+server picks the one that opens and builds its text: `page.view` says which it
+is, `page.drafts` lists the drafts and whether the reader may accept some.
+`SpecDrafts.tsx` holds the notice and the accept (WL-REQ-1925), which sends each
+draft's version and hash as read; a 409 names the rules that changed since. The
+page is not read again when its window gets the focus, so the text a reader
+accepts is the text they read. Comments count into the stored text, so the views
+with other text take none.
+
 A page that shows what changed between two versions uses
 `src/components/view/BodyChanges.tsx` (WL-REQ-1912):
 
 - `<BodyChanges before={blocks} after={blocks} />` shows one read-only body with
   added text green and underlined, and removed text red and struck through. Load
   both sides with `?as=blocks&reading=true`, from the rule or document, from
-  `/versions/{n}`, or from `/docs/{id}?body=candidate` for an open candidate.
+  `/versions/{n}`, or from `/docs/{id}` with `?body=candidate` for an open
+  candidate or `?body=drafts` for a spec with its rules' drafts in place.
   Pass `before={null}` when the old text failed to load: the new text then shows
   with a notice, as it does when the comparison throws. It reads its props once,
   so give it a `key` that names both versions.
+  A body with two or more headings starts with how many sections changed, a link
+  to each, and a button that hides the rest. `rules` gives each rule's heading
+  its `rule-<n>` id and a link to edit it.
 - `<TextChange before={text} after={text} />` does the same for a heading or a
   title. Give `Page` a `tabTitle` beside it.
 - `<ChangesSwitch from={n} to={n} newer="Draft" />` switches between the changes
@@ -238,7 +279,9 @@ A page that shows what changed between two versions uses
 
 `src/editor/body-diff.ts` makes the comparison and loads as its own chunk. It
 pairs blocks by the words they share and compares a pair word by word, a table by
-its rows and columns.
+its rows and columns. It also cuts the result at its headings and says of each
+section whether it changed; one that only got a new number does not count.
+
 `src/components/approval/` holds the parts every page with approvals shares:
 `ApprovalRow`, and `ApprovalDecision` for the decision itself. The server says in
 each row's `decide` whether the viewer may take it and why not.
@@ -443,6 +486,10 @@ responsive visibility classes on the sticky element itself.
 `onUnhandledRequest: "error"` and resets `db.ts` after each test.
 `src/test/render.tsx` has `renderApp(path)` (the real router at a URL) and
 `renderWithRouter(ui)` (one component in a throwaway router).
+
+`make test-browser`, from the repo root, builds the app into the Go server and
+drives both in a real browser (`e2e/browser_test.go`). CI's `webapp` job runs it
+after the build.
 
 ## Known gaps / follow-ups
 

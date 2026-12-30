@@ -1,7 +1,7 @@
 package api_test
 
 // docs_test.go covers the document surface of WL-SPEC-77: the /api/v1/docs
-// endpoints and the two read-only cockpit pages. The lifecycle rules
+// endpoints. The lifecycle rules
 // themselves are the store's (internal/store/docs_test.go); what is checked
 // here is that each rule reaches the caller as the right status code and a
 // message naming what to fix.

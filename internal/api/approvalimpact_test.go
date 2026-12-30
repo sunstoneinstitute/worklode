@@ -174,6 +174,9 @@ func TestImpactNoteComesFirst(t *testing.T) {
 			t.Errorf("deciding, for %s: the gate says %+v, the stage %+v, the approval %+v",
 				who, g.Impact[0].Decide, stage.Impact[0].Decide, page.Decide)
 		}
+		if turn := map[bool]string{true: "you", false: "someone_else"}[reason == ""]; page.Note == nil && (page.WaitingOn != turn || queue[q.ID].WaitingOn != turn) {
+			t.Errorf("before the note it waits on %q for %s, in the queue on %q; want %q", page.WaitingOn, who, queue[q.ID].WaitingOn, turn)
+		}
 		want := http.StatusForbidden
 		if reason == "" {
 			reason, want = "needs text", http.StatusUnprocessableEntity
@@ -221,9 +224,31 @@ func TestImpactNoteComesFirst(t *testing.T) {
 	if g := e.gate(methodology, ""); g.Impact[0].Note == nil || *g.Impact[0].Note != "Two more cities." || strings.Contains(g.Reasons[0], "First,") {
 		t.Errorf("gate after the note = %+v", g)
 	}
+	// Then it is the turn of whoever signed the methodology off.
+	for who, turn := range map[string]string{"sol": "you", "dora": "you", "cora": "someone_else", "dep": "someone_else", "mel": "someone_else"} {
+		if page := approvalPage(t, h, session[who], q.ID); page.WaitingOn != turn {
+			t.Errorf("after the note it waits on %q for %s, want %q", page.WaitingOn, who, turn)
+		}
+	}
 
-	// The note was about that version of the analysis; the next needs its own.
+	// The note was about that version of the analysis; the next needs its own,
+	// and no note about the one before lands on it.
 	e.submit(analysis, commit(3))
+	seen := q.SubjectRevision
+	q = e.impact(methodology, "awaiting")[0]
+	late := model.ApprovalNoteInput{Note: "Two cities.", Revision: seen}
+	path := fmt.Sprintf("/api/v1/approvals/%d/note", q.ID)
+	if rr := sessionAPI(t, h, session["cora"], "POST", path, late); rr.Code != http.StatusConflict || !strings.Contains(errorText(rr), "changed since you opened it") {
+		t.Errorf("a note on the version before = %d %s", rr.Code, rr.Body)
+	}
+	if page := approvalPage(t, h, session["cora"], q.ID); page.Note != nil || page.WaitingOn != "you" {
+		t.Errorf("after a late note = %+v", page.AwaitingApproval)
+	}
+	late.Revision = q.SubjectRevision
+	if rr := sessionAPI(t, h, session["cora"], "POST", path, late); rr.Code != http.StatusOK {
+		t.Errorf("a note on the version they read = %d %s", rr.Code, rr.Body)
+	}
+	e.submit(analysis, commit(4))
 	q = e.impact(methodology, "awaiting")[0]
 	if rr := decide("sol", "approve"); rr.Code != http.StatusConflict || !strings.Contains(errorText(rr), "once Cora or Dep has done that") {
 		t.Errorf("deciding on the next version without a note = %d %s", rr.Code, rr.Body)

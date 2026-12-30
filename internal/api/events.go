@@ -81,7 +81,7 @@ const eventScanFactor = 10
 func (s *server) listEvents(w http.ResponseWriter, r *http.Request) {
 	var p model.EventListParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if p.Latest && p.After != 0 {

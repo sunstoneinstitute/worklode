@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Link, useNavigate, useParams } from "@tanstack/react-router"
 import { perform, serverErrors, useAddIdeaSource, useCandidate, useChangeProposal } from "@/api/intake"
 import { useDeleteDocument, useDeleteIdea, useShareIdea, useUpdateDocument } from "@/api/mutations"
-import { useIdea, useIdeaSources, useLitmusTests, useMe, usePreResearch, useProjects } from "@/api/queries"
+import { HttpError, useIdea, useIdeaSources, useLitmusTests, useMe, usePreResearch, useProjects } from "@/api/queries"
 import type { Idea, ProjectDocument } from "@/api/types"
 import { SOURCE_COLUMNS } from "@/components/DocumentList"
 import { IdeaForm, type IdeaFormHandle } from "@/components/IdeaForm"
@@ -425,7 +425,11 @@ function AddSource({ ideaId, signing, onClose }: { ideaId: string; signing: bool
   useEffect(() => box.current?.querySelector("input")?.focus(), [])
   const empty = !title.trim() && !url.trim()
   const badUrl = !!url.trim() && !/^https?:\/\/\S+$/.test(url.trim())
-  const send = () => perform(add, { name: title.trim() || url.trim(), url: url.trim(), type: "document", status: "draft" }, onClose)
+  // Both are sent as typed: the server names a source without a title by its address,
+  // and a refusal leaves the form as it is
+  const send = () => add.mutateAsync({ name: title.trim(), url: url.trim(), type: "document", status: "draft" }).then(onClose)
+  // What the server says about the words themselves goes with the field
+  const refusal = add.error instanceof HttpError && add.error.status === 422 ? add.error.message : undefined
   return (
     <div ref={box} className="max-w-xl rounded-card bg-surface p-5">
       <ActForm
@@ -433,7 +437,7 @@ function AddSource({ ideaId, signing, onClose }: { ideaId: string; signing: bool
         submit="Add the source"
         pending={add.isPending}
         // The two-step button shows its own refusal
-        error={signing ? null : add.error}
+        error={signing || refusal ? null : add.error}
         onSubmit={() => {
           setChecked(true)
           return empty || badUrl || signing ? undefined : send()
@@ -442,8 +446,12 @@ function AddSource({ ideaId, signing, onClose }: { ideaId: string; signing: bool
           signing ? (
             <TwoStepButton
               confirm="Add this source and ask for both approvals again"
-              disabledReason={empty ? "write a title or paste a link first" : badUrl ? "the link has to start with https://" : undefined}
-              onConfirm={send}
+              disabledReason={empty ? "give this source a title or an address" : badUrl ? "the link has to start with https://" : undefined}
+              onConfirm={() =>
+                send().catch((error: unknown) => {
+                  if (!(error instanceof HttpError && error.status === 422)) throw error
+                })
+              }
             >
               Add the source
             </TwoStepButton>
@@ -455,7 +463,7 @@ function AddSource({ ideaId, signing, onClose }: { ideaId: string; signing: bool
           </Button>
         }
       >
-        <TextField label="Title" hint="A report, a dataset or a person. A title or a link is enough." value={title} onChange={setTitle} error={checked && empty ? "Write a title, or paste a link below." : undefined} />
+        <TextField label="Title" hint="A report, a dataset or a person. A title or a link is enough." value={title} onChange={setTitle} error={checked && empty ? "Give this source a title or an address." : refusal} />
         <TextField label="Link" type="url" value={url} onChange={setUrl} error={badUrl && (checked || signing) ? "Paste the whole address, starting with https://" : undefined} />
       </ActForm>
     </div>

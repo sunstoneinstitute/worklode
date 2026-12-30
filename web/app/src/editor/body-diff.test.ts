@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "vitest"
 import type { Blocks } from "./BodyEditor"
-import { createChangesEditor, shared } from "./body-diff"
+import { type ComparedRule, createChangesEditor, shared } from "./body-diff"
 
 type Block = Record<string, unknown>
 const run = (text: string, styles = {}) => ({ type: "text", text, styles })
@@ -18,8 +18,8 @@ const table = (...rows: string[][]): Block => ({
 const mounted: (() => void)[] = []
 afterEach(() => mounted.splice(0).forEach((stop) => stop()))
 
-function show(before: Block[], after: Block[]) {
-  const { editor, same } = createChangesEditor(before as Blocks, after as Blocks)
+function show(before: Block[], after: Block[], rules?: ComparedRule[]) {
+  const { editor, same, sections } = createChangesEditor(before as Blocks, after as Blocks, rules)
   const host = document.createElement("div")
   document.body.append(host)
   editor.mount(host)
@@ -27,7 +27,7 @@ function show(before: Block[], after: Block[]) {
     editor.unmount()
     host.remove()
   })
-  return { root: editor.domElement!, same }
+  return { root: editor.domElement!, same, sections }
 }
 
 /** The text of a changed body: [-removed-], {+added+}, ~restyled~, a line per block */
@@ -191,6 +191,50 @@ test("the same body has no marks, and an emptied one is all removed", () => {
   expect(diff([p("Gone")], [])).toEqual(["- Gone"])
   expect(diff([], [p("New")])).toEqual(["+ New"])
   expect(show([], []).same).toBe(true)
+})
+
+const h = (text: string, anchor = "", level = 2) => block("heading", text, { level, anchor })
+const changes = (before: Block[], after: Block[]) => show(before, after).sections.map(({ id, heading, change }) => [id, heading, change ?? "same"].join("|"))
+
+test("says of each section whether it changed, and only its number moved", () => {
+  const title = h("Sampling", "", 1)
+  const before = [title, p("Why we sample."), h("1. Scope", "sec-1"), p("The river."), h("2. Blanks", "sec-2"), p("One per day."), h("2.1 Jars", "sec-2.1", 3), p("Glass."), h("3. Notes", "sec-3"), p("None.")]
+  const after = [title, p("Why we sample."), h("1. Scope", "sec-1"), p("The river."), h("2. Weather", "sec-2"), p("Every hour."), h("3. Blanks", "sec-3"), p("Two per day."), h("3.1 Jars", "sec-3.1", 3), p("Glass.")]
+  expect(changes(before, after)).toEqual([
+    "||same",
+    "sec-1|1. Scope|same",
+    "sec-2|2. Weather|added",
+    "sec-3|3. Blanks|changed",
+    "sec-3.1|3.1 Jars|number",
+    // Another section has its anchor now
+    "heading-10|3. Notes|removed",
+  ])
+  const { root } = show(before, after)
+  expect(root.querySelectorAll("#sec-3")).toHaveLength(1)
+  const kept = [...root.querySelectorAll(".bn-block-outer")].filter((el) => !el.matches(".bn-unchanged")).map((el) => el.textContent)
+  expect(kept).toEqual(["2. Weather", "Every hour.", "23. Blanks", "OneTwo per day.", "3. Notes", "None."])
+})
+
+test("a section with a new heading over the same text is one that changed", () => {
+  expect(changes([h("Blanks"), p("One per day.")], [h("Empty jars"), p("One per day.")])).toEqual(["heading-1|Empty jars|changed"])
+  expect(changes([h("Blanks"), p("One per day.")], [h("Weather"), p("Hourly wind speed")])).toEqual(["heading-0|Blanks|removed", "heading-2|Weather|added"])
+})
+
+test("each rule's heading has the rule's id and a link to edit it, wherever the change put it", () => {
+  const rules = [1, 2, 3, 12].map((n) => ({ ref: `WL-REQ-${n}`, id: `rule-${n}`, edit: `/rule/${n}/edit` }))
+  const { root } = show(
+    [h("1. Scope (WL-REQ-1)", "sec-1"), p("The river."), h("2. Jars (WL-REQ-2)", "sec-2"), p("Glass."), h("3. Notes (WL-REQ-3)", "sec-3"), p("None."), h("4. Maps", "sec-4")],
+    [h("1. Weather", "sec-1"), p("Every hour."), h("2. Scope (WL-REQ-1)", "sec-2"), p("The river."), h("3. Glass jars (WL-REQ-2)", "sec-3"), p("Glass."), h("4. Maps", "sec-4")],
+    rules,
+  )
+  const at = [...root.querySelectorAll('[id^="rule-"]')].map((el) => [el.id, el.querySelector("h2")!.id, el.querySelector("a")?.getAttribute("href")])
+  expect(at).toEqual([
+    ["rule-1", "sec-2", "/rule/1/edit"],
+    ["rule-2", "sec-3", "/rule/2/edit"],
+    // Removed, so there is nothing to edit here
+    ["rule-3", expect.stringMatching(/^heading-/), undefined],
+  ])
+  expect(root.querySelector("#rule-1 a")).toHaveAccessibleName("Edit WL-REQ-1")
 })
 
 test("two long, unrelated texts finish", () => {

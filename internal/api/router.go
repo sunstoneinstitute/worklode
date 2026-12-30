@@ -117,10 +117,11 @@ var routeGuards = map[string]routeGuard{
 	"GET /projects/{projectId}/reviews/{reviewId}": guarded(permWebRead),
 	"GET /projects/{projectId}/progress":           guarded(permWebRead),
 	// The task and plan pages' Publish button: `lode task publish` (draft ->
-	// ready) from the cockpit, permTaskWrite like PATCH /api/v1/tasks/{id}.
+	// ready), permTaskWrite like PATCH /api/v1/tasks/{id}.
 	"POST /api/v1/projects/{id}/tasks/publish": sessionOnly(permTaskWrite),
 	"GET /deliveries":                          guarded(permWebRead),
 	"GET /knowledge":                           guarded(permWebRead),
+	"GET /projects/{id}/{section}":             guarded(permWebRead),
 	"GET /tasks/{id}":                          guarded(permWebRead),
 	"GET /docs":                                guarded(permWebRead),
 	"GET /docs/{id}":                           guarded(permWebRead),
@@ -151,8 +152,6 @@ var routeGuards = map[string]routeGuard{
 	"GET /drift": guarded(permWebRead),
 
 	// --- unauthenticated by design ------------------------------------------
-	"GET /assets/": open("stylesheet and fonts; no project data, and a " +
-		"stylesheet request has no session to attach a login redirect to"),
 	"GET /static/":                open("the SPA's content-hashed build output; no project data"),
 	"GET /auth/login":             open("starts the login flow"),
 	"GET /auth/callback":          open("finishes the login flow"),
@@ -171,7 +170,7 @@ var routeGuards = map[string]routeGuard{
 
 	// --- MCP (WL-SPEC-88) ------------------------------------------------------
 	// Streamable HTTP is POST. GET has a row so it reaches the stateless
-	// handler's 405 rather than the cockpit's GET /{ref}; a bare "/mcp"
+	// handler's 405 rather than GET /{ref}; a bare "/mcp"
 	// pattern conflicts with that route. permProjectRead is held by every
 	// authenticated actor; each tool's own API call is guarded by its
 	// route's row (WL-RULE-1823).
@@ -332,6 +331,7 @@ var routeGuards = map[string]routeGuard{
 	"DELETE /api/v1/docs/{id}/edges":        guardedAny(permDocWrite),
 	"POST /api/v1/docs/{id}/rules":          guardedAny(permDocWrite),
 	"DELETE /api/v1/docs/{id}/rules/{rule}": guardedAny(permDocWrite),
+	"POST /api/v1/docs/{id}/rules/accept":   guarded(permDocWrite),
 	"PATCH /api/v1/docs/{id}":               guardedAny(permDocWrite),
 	"POST /api/v1/docs/{id}/submit":         guardedAny(permDocWrite),
 	"POST /api/v1/docs/{id}/accept":         guarded(permDocWrite),
@@ -475,6 +475,10 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/projects/{id}/milestones":   guarded(permMilestoneWrite),
 	"GET /api/v1/milestones/{id}":             guarded(permMilestoneRead),
 	"DELETE /api/v1/milestones/{id}":          guarded(permMilestoneWrite),
+
+	// Shows a form's Markdown before it is saved, so it takes what a form takes.
+	"POST /api/v1/projects/{id}/preview": guarded(permWebWrite),
+
 	// entity_edges (WL-REQ-122): typed references between entities of
 	// different kinds. Any crew member may declare a dependency, matching
 	// deliverable creation.
@@ -676,7 +680,7 @@ func (r *router) web(pattern string, h http.HandlerFunc) {
 // navigates to — today, WL-SPEC-78's /blob/{hash}. It is neither api nor web
 // because both audiences fetch it directly: an agent with a bearer token, and
 // a browser loading an <img> on a task page with its session cookie. Routing
-// it through api would 401 every image in the cockpit; routing it through web
+// it through api would 401 every image on a page; routing it through web
 // would 401 every agent. eitherGuard accepts both and applies the same
 // policy, and answers a refusal in JSON rather than by redirecting a
 // subresource fetch into a login page.
@@ -720,4 +724,34 @@ func (r *router) checkComplete() error {
 			len(unused), strings.Join(unused, ", "))
 	}
 	return nil
+}
+
+// navOutcome classifies a response status for the
+// worklode_web_navigation_requests_total outcome label.
+func navOutcome(status int) string {
+	switch {
+	case status == http.StatusNotFound:
+		return "not_found"
+	case status >= 500:
+		return "error"
+	case status >= 400:
+		return "rejected"
+	default:
+		return "ok"
+	}
+}
+
+// navWrap counts next's answers in worklode_web_navigation_requests_total under
+// destination. It also collects the destination, so initNavMetrics can start
+// each series the registered routes can emit at zero.
+//
+// Registration-time only: the append is unsynchronised, and registerRoutes runs
+// once per NewServer, before any request is served.
+func (s *server) navWrap(destination string, next http.HandlerFunc) http.HandlerFunc {
+	s.navDestinations = append(s.navDestinations, destination)
+	return func(w http.ResponseWriter, r *http.Request) {
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		next(sw, r)
+		s.observeNavigation(destination, navOutcome(sw.status))
+	}
 }

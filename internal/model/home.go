@@ -50,12 +50,23 @@ type MorningBriefGroup struct {
 	Name      string             `json:"name"`
 	FocusNote string             `json:"focus_note"`
 	NeedsYou  []MorningBriefItem `json:"needs_you"` // decisions and exceptions, from open state
-	Outcomes  []MorningBriefItem `json:"outcomes"`
-	Stopped   []MorningBriefItem `json:"stopped"`
+	Outcomes  []MorningBriefKind `json:"outcomes"`
+	Stopped   []MorningBriefKind `json:"stopped"`
 	Routine   int                `json:"routine"` // routine work, a count only
 }
 
-// MorningBriefItem is one line of the brief. Href "" is a line with no page.
+// MorningBriefKind is everything of one kind that happened in the project
+// since the boundary, one line on the page however often it repeated. Entries,
+// never empty and oldest first, say who did what in the words the project's
+// Activity page uses. Label counts them ("9 added to the crew"); a single entry
+// needs none.
+type MorningBriefKind struct {
+	Label   string                 `json:"label,omitempty"`
+	Entries []ProjectActivityEntry `json:"entries"`
+}
+
+// MorningBriefItem is one thing that needs the person. Href "" is a line with
+// no page.
 type MorningBriefItem struct {
 	Text string `json:"text"`
 	Href string `json:"href"`

@@ -520,12 +520,12 @@ func assertTimeline(t *testing.T, ctx context.Context, agent *cli.Client, taskID
 // and the inbox are the SPA shell over /api/v1 reads: Home lists every project
 // and claims no relationship and no Morning Brief (WL-REQ-346), the act that
 // would move a brief's boundary is refused, and the inbox is empty
-// (WL-REQ-347). The task page loads.
+// (WL-REQ-347). The Deliveries and task pages load.
 func assertWebPages(t *testing.T, baseURL, taskID string) {
 	t.Helper()
 	for _, path := range []string{"/", "/inbox"} {
 		code, body := getPage(t, baseURL+path)
-		if code != http.StatusOK || strings.Contains(body, `<nav aria-label="Primary"`) {
+		if code != http.StatusOK || !isAppShell(body) {
 			t.Fatalf("GET %s = %d, want the SPA shell:\n%s", path, code, body)
 		}
 	}

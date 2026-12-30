@@ -152,7 +152,8 @@ export function DeliverablePath({
 }
 
 function NothingYet({ gate, opens }: { gate: PublishGate; opens: string }) {
-  const roles = [...new Set((gate.sign_offs ?? []).map((a) => oneOfRole(a.required_role ?? "")))]
+  const name = useNames()
+  const roles = [...new Set((gate.sign_offs ?? []).map((a) => (a.required_role ? oneOfRole(a.required_role) : a.required_actor ? name(a.required_actor) : "one more person")))]
   return (
     <p className="text-text-primary/75">
       {opens ? `The first version can come in once the project is in ${stageLabel(opens)}.` : roles.length ? null : "Someone on the Crew submits the first version."}{" "}
@@ -359,9 +360,9 @@ function ImpactQuestion({
       <h4 ref={heading} tabIndex={-1} className="font-medium outline-none">
         {title}
       </h4>
-      {mayAnswer && seen.changed && loaded ? (
+      {(mayAnswer || mayExplain) && seen.changed && loaded ? (
         <div role="alert" className="flex flex-col items-start gap-2.5">
-          <p className="font-medium">{newer} came in while you had this open. Read what changed before you answer.</p>
+          <p className="font-medium">{newer} came in while you had this open. Read what changed before you {mayAnswer ? "answer" : "explain it"}.</p>
           <Button
             type="button"
             variant="outline"
@@ -385,7 +386,7 @@ function ImpactQuestion({
         ) : null}
       </div>
       {question.note ? null : mayExplain ? (
-        <ExplainImpact question={question} onDone={onDone} />
+        <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
       ) : mine ? null : (
         <p>{sentence(question.write_note?.reason ?? "")}</p>
       )}
@@ -411,14 +412,15 @@ function ImpactQuestion({
       )}
       {question.note && mayExplain ? (
         <More title="Change the explanation">
-          <ExplainImpact question={question} onDone={onDone} />
+          <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
         </More>
       ) : null}
     </section>
   )
 }
 
-function ExplainImpact({ question, onDone }: { question: Question; onDone: () => void }) {
+/** `revision` is the change its writer has read; the server refuses a note about an older one */
+function ExplainImpact({ question, revision, onDone }: { question: Question; revision: string; onDone: () => void }) {
   const explain = useExplainImpact()
   const [note, setNote] = useState(question.note ?? "")
   const [checked, setChecked] = useState(false)
@@ -430,7 +432,7 @@ function ExplainImpact({ question, onDone }: { question: Question; onDone: () =>
       error={explain.error}
       onSubmit={() => {
         setChecked(true)
-        return note.trim() ? perform(explain, { id: question.id ?? 0, note: note.trim() }, onDone) : undefined
+        return note.trim() ? perform(explain, { id: question.id ?? 0, note: note.trim(), revision }, onDone) : undefined
       }}
     >
       <TextArea

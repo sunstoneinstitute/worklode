@@ -62,14 +62,14 @@ export function useAct<V, R>(write: (vars: V) => Promise<R>, refresh: readonly (
  * Takes an act, then runs `done`, which moves the focus to the new state, once
  * the page shows that state. The act often takes its own form off the page, and
  * mutate's onSuccess does not run after that. When a refusal does so (somebody
- * else was faster), `done` runs too, or the focus would be nowhere.
+ * else was faster) and leaves the focus nowhere, `done` runs too.
  */
 export async function perform<R, V>(act: UseMutationResult<R, Error, V>, vars: V, done: () => void) {
   const from = document.activeElement
   try {
     await act.mutateAsync(vars)
   } catch (error) {
-    requestAnimationFrame(() => from && !from.isConnected && done())
+    requestAnimationFrame(() => from && !from.isConnected && document.activeElement === document.body && done())
     throw error
   }
   requestAnimationFrame(done)

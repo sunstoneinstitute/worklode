@@ -17,6 +17,7 @@ package api
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,7 +58,7 @@ func directBlockers(f store.ProjectWorkFact) []blockerRef {
 // concernRoot is one actionable root cause and everything det-v1 scores it
 // on: the ready-and-blocked tasks it transitively holds (keyed by id — a
 // task can be held by more than one root when its own blocked-by chain
-// forks) and, for evidence rendering, the direct parent -> children edges
+// forks) and, to say who waits for whom, the direct parent -> children edges
 // among them. fact is the root's own ProjectWorkFact when it is a task this
 // project's facts cover; it stays nil for a cross-project blocker det-v1
 // cannot see past, or for a plan root (which has no task to look up).
@@ -96,6 +97,7 @@ func rankSecondaryConcerns(facts []store.ProjectWorkFact, now time.Time) ([]mode
 				Category: string(evidenceDeclared),
 				Summary:  rootEvidence(s.root, s.fanOut, s.oldestAt, now),
 			},
+			Holds: heldTasks(s.root),
 		})
 	}
 	return out, calls
@@ -304,94 +306,70 @@ func rootURL(r *concernRoot) string {
 	return "/tasks/" + r.ref.id
 }
 
-// rootEvidence templates det-v1's evidence sentence from the computation
-// (§5/§6), e.g. "WL-66 (ready, unclaimed) has held 4 tasks for 7 days — WL-22
-// (high) -> WL-23, WL-49 -> WL-50." — never AI-produced, so its category
-// stays declared (WL-SPEC-82 reserves recommended for that).
+// rootEvidence templates det-v1's evidence from the computation, e.g. "WL-66
+// is ready and not claimed. It has held up 4 tasks for 7 days.". It is never
+// AI-produced, so its category stays declared (WL-REQ-329 reserves recommended
+// for that). Which tasks those are is heldTasks' answer.
 func rootEvidence(r *concernRoot, fanOut int, oldestAt, now time.Time) string {
-	return fmt.Sprintf("%s has held %s for %s — %s.",
-		rootHeader(r), pluralCount(fanOut, "task"), humanAge(now.Sub(oldestAt)), rootChain(r))
+	return fmt.Sprintf("%s It has held up %s for %s.",
+		rootHeader(r), pluralCount(fanOut, "task"), humanAge(now.Sub(oldestAt)))
 }
 
-// rootHeader is the evidence sentence's lead clause naming the root: a plan
-// root names its status, a task root this project's facts cover names its
-// state and whether an active lease claims it, and a task root outside those
-// facts (cross-project) falls back to the state named on the blocker
-// reference itself.
+// rootHeader is the evidence's first sentence, naming the root: a plan root
+// names its status, a task root this project's facts cover names its state and
+// whether an active lease claims it, and a task root outside those facts
+// (cross-project) falls back to the state named on the blocker reference
+// itself.
 func rootHeader(r *concernRoot) string {
 	switch {
 	case r.ref.isPlan:
-		return fmt.Sprintf("%s plan %s (%s)", r.ref.title, cmp.Or(r.ref.doc.Ref, r.ref.doc.Slug), r.ref.state)
+		return fmt.Sprintf("The plan %s is %s.", cmp.Or(r.ref.doc.Ref, r.ref.doc.Slug), stateWords(r.ref.state))
 	case r.fact != nil:
-		claimed := "unclaimed"
+		claimed := "not claimed"
 		if r.fact.Lease != nil {
 			claimed = "claimed"
 		}
-		return fmt.Sprintf("%s (%s, %s)", r.ref.id, stateWords(r.fact.Task.State), claimed)
+		return fmt.Sprintf("%s is %s and %s.", r.ref.id, stateWords(r.fact.Task.State), claimed)
 	default:
-		return fmt.Sprintf("%s (%s)", r.ref.id, stateWords(r.ref.state))
+		return fmt.Sprintf("%s is %s.", r.ref.id, stateWords(r.ref.state))
 	}
 }
 
-// stateWords is a stored state as a sentence says it: "in review".
+// stateWords is a stored state as a sentence says it: "in review", "a draft".
 func stateWords(state string) string {
+	if state == "draft" {
+		return "a draft"
+	}
 	return strings.ReplaceAll(state, "_", " ")
 }
 
-// rootChain renders the tree of tasks r transitively holds as an arrow
-// diagram, e.g. "WL-22 (high) -> WL-23, WL-49 -> WL-50": the root's direct
-// children carry their priority (the "within a root, by the directly-blocked
-// task's priority" tiebreak also orders them here); deeper descendants don't
-// repeat it. A held task whose own edge into the tree was never recorded —
-// only possible for a task blocked but not itself ready, since only
-// ready-and-blocked tasks contribute edges — still counts toward fanOut but
-// is silently absent from this diagram rather than breaking it.
-func rootChain(r *concernRoot) string {
-	visited := map[string]bool{r.ref.id: true}
-	var parts []string
-	for _, c := range sortedChildren(r.children[r.ref.id]) {
-		parts = append(parts, chainNode(c, true, r.children, visited))
-	}
-	return strings.Join(parts, ", ")
-}
-
-// sortedChildren orders held tasks by det-v1's within-root tiebreak — best
-// priority first — with task id as the final, total tiebreak so equal
-// priorities still sort deterministically.
-func sortedChildren(items []store.ProjectWorkFact) []store.ProjectWorkFact {
-	out := slices.Clone(items)
-	slices.SortFunc(out, func(a, b store.ProjectWorkFact) int {
-		if c := cmp.Compare(priorityRank(a.Task.Priority), priorityRank(b.Task.Priority)); c != 0 {
-			return c
+// heldTasks lists the tasks r transitively holds, most urgent first, each with
+// the tasks it waits for on the way to r. A task held up by r itself carries
+// none, so the list still says who waits for whom.
+func heldTasks(r *concernRoot) []model.HeldTask {
+	waitsFor := map[string][]string{}
+	for parent, children := range r.children {
+		if parent == r.ref.id {
+			continue
 		}
-		return cmp.Compare(a.Task.ID, b.Task.ID)
+		for _, c := range children {
+			if !slices.Contains(waitsFor[c.Task.ID], parent) {
+				waitsFor[c.Task.ID] = append(waitsFor[c.Task.ID], parent)
+			}
+		}
+	}
+	held := slices.SortedFunc(maps.Values(r.held), func(a, b store.ProjectWorkFact) int {
+		return cmp.Or(cmp.Compare(priorityRank(a.Task.Priority), priorityRank(b.Task.Priority)), cmp.Compare(a.Task.ID, b.Task.ID))
 	})
+	out := make([]model.HeldTask, 0, len(held))
+	for _, h := range held {
+		on := waitsFor[h.Task.ID]
+		slices.Sort(on)
+		out = append(out, model.HeldTask{
+			ID: h.Task.ID, Title: string(h.Task.Title), URL: "/tasks/" + h.Task.ID, Priority: h.Task.Priority, WaitsFor: on,
+		})
+	}
 	return out
-}
-
-// chainNode renders one node of rootChain's tree: its id, its priority when
-// it is a root's direct child, and (recursively) an arrow to whatever it in
-// turn holds. visited guards a cycle in the held-graph itself — impossible
-// for well-formed data (held tasks are ready, not their own ancestor), kept
-// only so a malformed one can never hang the render.
-func chainNode(h store.ProjectWorkFact, direct bool, children map[string][]store.ProjectWorkFact, visited map[string]bool) string {
-	s := h.Task.ID
-	if direct {
-		s += fmt.Sprintf(" (%s)", h.Task.Priority)
-	}
-	if visited[h.Task.ID] {
-		return s
-	}
-	visited[h.Task.ID] = true
-	kids := sortedChildren(children[h.Task.ID])
-	if len(kids) == 0 {
-		return s
-	}
-	parts := make([]string, 0, len(kids))
-	for _, k := range kids {
-		parts = append(parts, chainNode(k, false, children, visited))
-	}
-	return s + " -> " + strings.Join(parts, ", ")
 }
 
 // priorityRank maps a task priority to its sort weight, lower (more urgent)

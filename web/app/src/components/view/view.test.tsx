@@ -100,7 +100,24 @@ describe("TwoStepButton (WL-REQ-1337)", () => {
   })
 
   it("stays visible with its reason when the viewer may not use it", () => {
-    render(<TwoStepButton confirm="Accept it" onConfirm={async () => {}} disabledReason="Only the owner accepts">Accept</TwoStepButton>)
-    expect(screen.getByRole("button", { name: "Accept (Only the owner accepts)" })).toBeDisabled()
+    render(<TwoStepButton confirm="Accept it" onConfirm={async () => {}} disabledReason="only the owner accepts">Accept</TwoStepButton>)
+    const button = screen.getByRole("button", { name: "Accept", description: "Only the owner accepts." })
+    expect(button).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getByTitle("only the owner accepts")).toContainElement(button)
+    button.focus()
+    expect(button).toHaveFocus()
+    fireEvent.click(button)
+    expect(screen.queryByRole("group")).not.toBeInTheDocument()
+  })
+
+  it("prints no reason of its own when the page already says it", () => {
+    render(
+      <>
+        <TwoStepButton confirm="Accept it" onConfirm={async () => {}} disabledReason="Only the owner accepts" reasonId="why">Accept</TwoStepButton>
+        <p id="why">You cannot accept it.</p>
+      </>,
+    )
+    expect(screen.getByRole("button", { name: "Accept" })).toHaveAccessibleDescription("You cannot accept it.")
+    expect(screen.queryByText(/owner accepts/)).not.toBeInTheDocument()
   })
 })

@@ -5,6 +5,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -74,23 +75,54 @@ func (n *noteRules) writers() string {
 	for i, p := range n.owners {
 		names[i] = p.Name
 	}
-	switch last := len(names) - 1; {
-	case last > 0:
-		return strings.Join(names[:last], ", ") + " or " + names[last]
-	case last == 0:
-		return names[0]
+	switch {
+	case len(names) > 0:
+		return anyOf(names)
 	case n.governed:
 		return "the project's lead or deputy"
 	}
 	return "somebody who knows this work"
 }
 
+// anyOf lists names as people say it: "Ada, Bob or Eve".
+func anyOf(names []string) string {
+	last := len(names) - 1
+	if last < 1 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:last], ", ") + " or " + names[last]
+}
+
+// owned reports whether the actor is one of the people the note is for.
+func (n *noteRules) owned() bool {
+	return n != nil && slices.ContainsFunc(n.owners, func(p noteOwner) bool { return p.Actor == n.actor })
+}
+
+// anybodys reports whether the note is left to anyone: no flow governs the
+// work, and it has neither a known author nor a lead.
+func (n *noteRules) anybodys() bool { return n == nil || len(n.owners) == 0 && !n.governed }
+
+// noted reports whether an impact review says what the change means.
+func noted(a *Approval) bool { return a.Note != nil && strings.TrimSpace(string(*a.Note)) != "" }
+
+// ImpactWaitsOn says whose turn an open impact review is, for the actor f was
+// read for: theirs, or anybody's. Before the note it is the turn of whoever may
+// write it, and then of whoever gave the approval that is in question.
+func ImpactWaitsOn(a *Approval, f DecisionFacts, groups []string) (theirs, anybodys bool) {
+	if !noted(a) {
+		return f.note.owned(), f.note.anybodys()
+	}
+	if v, ok := f.governed.(*versionRules); ok {
+		return v.atStake(groups), false
+	}
+	return f.PriorApprover, false
+}
+
 // mayWrite refuses the note to anyone but the owners. Work that no flow
 // governs and that has neither a known author nor a lead leaves it to anyone,
 // or its question could never be answered.
 func (n *noteRules) mayWrite() error {
-	if n == nil || slices.ContainsFunc(n.owners, func(p noteOwner) bool { return p.Actor == n.actor }) ||
-		len(n.owners) == 0 && !n.governed {
+	if n.owned() || n.anybodys() {
 		return nil
 	}
 	whose := "whoever wrote what is under review, the project's lead and the deputy"
@@ -102,7 +134,7 @@ func (n *noteRules) mayWrite() error {
 
 // required refuses a decision before somebody wrote what the change means.
 func (n *noteRules) required(a *Approval) error {
-	if a.Note != nil && strings.TrimSpace(string(*a.Note)) != "" {
+	if noted(a) {
 		return nil
 	}
 	return plainly(ErrProcess, "Nobody has written yet what this change means. This can be decided once %s has done that.", n.writers())
@@ -120,6 +152,76 @@ func CheckImpactNote(a *Approval, f DecisionFacts) error {
 		return ErrProjectClosed
 	}
 	return f.note.mayWrite()
+}
+
+// CheckRevision refuses an act on an approval that is about another revision
+// than the one the caller read. The caller holds the row's lock.
+func CheckRevision(tx *sql.Tx, id int64, revision string) error {
+	var current string
+	if err := tx.QueryRow(`SELECT subject_revision FROM approvals WHERE id = $1`, id).Scan(&current); err != nil {
+		return fmt.Errorf("revision of approval %d: %w", id, err)
+	}
+	if current != revision {
+		return ErrStaleRevision
+	}
+	return nil
+}
+
+// openQuestions words every impact question on the publish gates of one
+// project, each as a sentence without its full stop: what changed under which
+// deliverable, and who says whether its sign-offs still hold.
+func openQuestions(ctx context.Context, q queryer, gates []model.PublishGate) ([]string, error) {
+	var ids []int64
+	var who []string
+	called := map[string]string{}
+	for _, g := range gates {
+		called[g.Deliverable] = g.Name
+		for _, i := range g.Impact {
+			ids = append(ids, i.ID)
+		}
+		for _, a := range g.SignOffs {
+			if a.State == "approved" && a.ResolvingActor != nil {
+				who = append(who, *a.ResolvingActor)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	facts, err := decisionFacts(ctx, q, "", ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx, `SELECT id, coalesce(nullif(display_name, ''), id) FROM actors WHERE id = ANY($1)`, who)
+	if err != nil {
+		return nil, fmt.Errorf("who signed off: %w", err)
+	}
+	names, err := groupRows(rows, "who signed off", func(r rowScanner) (id, name string, err error) {
+		err = r.Scan(&id, &name)
+		return id, name, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, g := range gates {
+		var approvers []string
+		for _, a := range g.SignOffs {
+			if a.State == "approved" && a.ResolvingActor != nil && !slices.Contains(approvers, names[*a.ResolvingActor][0]) {
+				approvers = append(approvers, names[*a.ResolvingActor][0])
+			}
+		}
+		for _, i := range g.Impact {
+			_, upstream, revision := splitImpactRevision(i.SubjectRevision)
+			s := fmt.Sprintf("%s has an open question: do its sign-offs still hold now that %s has a new version (%s)? ",
+				g.Name, cmp.Or(called[upstream], upstream), revision)
+			if !noted(&i.Approval) {
+				s += "First, " + facts[i.ID].note.writers() + " writes what that changes, then "
+			}
+			out = append(out, s+anyOf(approvers)+" answers it")
+		}
+	}
+	return out, nil
 }
 
 // SetImpactNote records actorID's note on an open impact review: what the

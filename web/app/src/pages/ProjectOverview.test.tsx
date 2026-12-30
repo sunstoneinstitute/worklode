@@ -77,7 +77,7 @@ describe("/projects/$projectId", () => {
 
   it("leaves out the rally, focus, agents, decision and exception a project does not have", async () => {
     await renderApp("/projects/p2")
-    expect(await screen.findByRole("region", { name: "Automation boundary" })).toBeInTheDocument()
+    expect(await screen.findByRole("region", { name: "Agent limits and spend" })).toBeInTheDocument()
     for (const name of ["Rally", "Focus", "Agents", "Next decision", "Unblock first"]) {
       expect(screen.queryByRole("region", { name })).not.toBeInTheDocument()
     }

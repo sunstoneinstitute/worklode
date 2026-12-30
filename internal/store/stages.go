@@ -92,7 +92,8 @@ func (f *LifecycleFacts) View() *model.StageView {
 	}
 	v := DeriveStage(f.horizon, f.Decisions, f.Work)
 	// A recommendation the lead could not act on is no recommendation.
-	v.RecommendClosure = v.RecommendClosure && v.Stage == "distribution" && f.ClosedAt.IsZero()
+	v.RecommendClosure = v.RecommendClosure && v.Stage == "distribution" && f.ClosedAt.IsZero() &&
+		!slices.ContainsFunc(f.gates, func(g model.PublishGate) bool { return len(g.Impact) > 0 })
 	return &v
 }
 
@@ -303,6 +304,9 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 	if len(notLive) > 0 {
 		everythingLive = "Everything has to be published first. Still missing: " + strings.Join(notLive, ", ") + "."
 	}
+	if i := slices.Index(model.Stages, st.Stage); i+1 < len(model.Stages) {
+		st.Next = model.Stages[i+1]
+	}
 	for _, t := range f.Work.OpenTasks {
 		st.openTasks = append(st.openTasks, fmt.Sprintf("Task %s is still open: %s", t.ID, f.titles[t.ID]))
 	}
@@ -313,23 +317,33 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 			continue
 		}
 		if at == st.Stage {
-			st.Unfinished = append(st.Unfinished, g.Name+" is not finished")
+			// Live at the last step, it is finished but for a question: see below
+			if !(g.Published && st.Next == "distribution") {
+				st.Unfinished = append(st.Unfinished, g.Name+" is not finished")
+			}
 		} else if slices.Index(model.Stages, at) < slices.Index(model.Stages, st.Stage) {
 			st.Carryover = append(st.Carryover, g.Deliverable)
 		}
 	}
-	st.NeedsReason = len(st.Unfinished) > 0
-	if i := slices.Index(model.Stages, st.Stage); i+1 < len(model.Stages) {
-		st.Next = model.Stages[i+1]
-		if st.Next == "distribution" && !st.Published {
+	questions, err := openQuestions(ctx, q, f.gates)
+	if err != nil {
+		return nil, err
+	}
+	if st.Next == "distribution" {
+		st.Unfinished = append(st.Unfinished, questions...)
+		if !st.Published {
 			st.NextBlocked = everythingLive
 		}
 	}
+	st.NeedsReason = len(st.Unfinished) > 0
 	switch {
 	case st.Stage != "distribution":
 		st.CloseBlocked = "A project closes from External Distribution."
 	case !st.Published:
 		st.CloseBlocked = everythingLive
+	case len(questions) > 0:
+		// Nobody can answer in a closed project
+		st.CloseBlocked = strings.Join(questions, ". ") + "."
 	}
 	return st, nil
 }

@@ -207,7 +207,7 @@ func (s *server) getProject(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var params model.ProjectDetailParams
 	if err := readQuery(r, &params); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	from, err := parseDay("from", params.From)
@@ -250,7 +250,7 @@ func (s *server) getProject(w http.ResponseWriter, r *http.Request) {
 func (s *server) resolveProjectByRemote(w http.ResponseWriter, r *http.Request) {
 	var params model.ProjectResolveParams
 	if err := readQuery(r, &params); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	repo, err := repourl.Normalize(params.Remote)

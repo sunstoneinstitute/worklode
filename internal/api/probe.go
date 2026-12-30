@@ -60,7 +60,11 @@ func (s *server) createArtifactReport(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusUnprocessableEntity, "invalid occurred_at: must be RFC3339")
 			return
 		}
-		occurredAt = t
+		// Nothing can be reported before it happens. Dated ahead, a report would
+		// outrank every later one until that day comes.
+		if t.Before(occurredAt) {
+			occurredAt = t
+		}
 	}
 
 	payload, err := json.Marshal(req)

@@ -546,6 +546,7 @@ export const handlers = [
       url: "",
       participants: [],
       ...input,
+      name: input.name || input.url || "",
       category: "sources",
       id: `doc_${String(db.documents.length + 1).padStart(12, "0")}`,
       idea: id,

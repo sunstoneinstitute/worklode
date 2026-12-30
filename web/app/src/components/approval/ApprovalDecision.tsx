@@ -1,12 +1,13 @@
-import { useRef, useState } from "react"
+import { useId, useRef, useState } from "react"
 import { cn } from "cn"
 import { toast } from "sonner"
 import { type Approval, type Verdict, useDecideApproval } from "@/api/approvals"
 import { Button } from "@/components/ui/button"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useSeenVersion } from "@/hooks/use-seen-version"
+import { asSentence } from "@/lib/sentence"
 import { ReasonForm } from "./ReasonForm"
-import { asSentence, subjectName } from "./words"
+import { subjectName } from "./words"
 
 interface Act {
   verdict: Verdict
@@ -42,6 +43,7 @@ export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: App
   const [asking, setAsking] = useState<Act | null>(null)
   // Cancelling the form puts focus back on the button that opened it
   const [cancelled, setCancelled] = useState<Verdict>()
+  const reasonId = useId()
   const box = useRef<HTMLDivElement>(null)
   const { changed, markSeen } = useSeenVersion(approval.subject_revision ?? "")
 
@@ -55,7 +57,7 @@ export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: App
 
   const movedOn = changed && !refused ? (
     <div role="alert" className={cn("flex flex-col items-start gap-2 rounded-card bg-secondary p-3", atEnd && "text-balance sm:max-w-80 sm:items-end sm:text-right")}>
-      <p>A newer version came in while you had this open. Open it and read what changed before you decide.</p>
+      <p id={reasonId}>A newer version came in while you had this open. Open it and read what changed before you decide.</p>
       <Button
         type="button"
         variant="outline"
@@ -113,6 +115,7 @@ export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: App
               variant={act.ask ? "outline" : "default"}
               confirm={`${act.label === "Approve" ? "Approve" : "Confirm the decision on"} ${what}`}
               disabledReason={waits}
+              reasonId={reasonId}
               onConfirm={() => send(act)}
             >
               {act.label}
@@ -120,7 +123,11 @@ export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: App
           ),
         )}
       </div>
-      {refused ? <p className={note}>{refused}</p> : null}
+      {refused ? (
+        <p id={reasonId} className={note}>
+          {refused}
+        </p>
+      ) : null}
       {approval.decide?.self_review ? (
         <p className={note}>This is your own work. Your decision is recorded as a self-review.</p>
       ) : null}

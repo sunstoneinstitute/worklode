@@ -223,7 +223,7 @@ func (s *server) withProjectKey(ctx context.Context, d model.Doc) model.Doc {
 func (s *server) listDocs(w http.ResponseWriter, r *http.Request) {
 	var p model.DocListParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	sel, err := docSelectorFrom(p)
@@ -296,7 +296,7 @@ func (s *server) listDocs(w http.ResponseWriter, r *http.Request) {
 func (s *server) resolveDocRef(w http.ResponseWriter, r *http.Request) {
 	var p model.DocResolveParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	ref := strings.TrimSpace(p.Ref)
@@ -332,7 +332,7 @@ func (s *server) resolveDocRef(w http.ResponseWriter, r *http.Request) {
 func (s *server) lintDocs(w http.ResponseWriter, r *http.Request) {
 	var p model.DocLintParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	findings, err := s.st.LintDocs(r.Context(), p.Project)
@@ -380,7 +380,7 @@ func (s *server) resolveExternalCovers(w http.ResponseWriter, r *http.Request) {
 func (s *server) listCorpusSections(w http.ResponseWriter, r *http.Request) {
 	var p model.DocSectionsParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	rows, err := s.st.ListCorpusSections(r.Context(), p.Project, p.Number)
@@ -590,7 +590,7 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	var q model.DocBodyParams
 	if err := readQuery(r, &q); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	p := model.BodyParams{As: q.As, Reading: q.Reading}
@@ -598,8 +598,8 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if q.Body != "" && q.Body != "candidate" {
-		writeErr(w, http.StatusUnprocessableEntity, `body must be "candidate"`)
+	if q.Body != "" && q.Body != "candidate" && q.Body != "drafts" {
+		writeErr(w, http.StatusUnprocessableEntity, `body must be "candidate" or "drafts"`)
 		return
 	}
 	detail, err := s.docDetail(r, id)
@@ -613,6 +613,14 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		text, err := s.st.RevisionText(r.Context(), detail.Revision)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		detail.Body = model.Markdown(text)
+	}
+	if q.Body == "drafts" {
+		_, text, err := s.st.DocDrafts(r.Context(), id)
 		if err != nil {
 			s.mapStoreErr(w, err)
 			return
@@ -710,7 +718,7 @@ func (s *server) getDocVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.BodyParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	wantBlocks, ok := asBlocks(w, p)
@@ -754,7 +762,7 @@ func (s *server) listDocReferrers(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.DocReferrersParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if p.Anchor == "" {
@@ -1383,7 +1391,7 @@ var docRouteDocs = map[string]routeDoc{
 		params:    model.DocSectionsParams{},
 	},
 	"GET /api/v1/docs/{id}": {
-		summary:   "Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks, and ?body=candidate answers with the open candidate's text",
+		summary:   "Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks, ?body=candidate answers with the open candidate's text, and ?body=drafts with a spec's text with its rules' drafts in place",
 		responses: map[int]any{http.StatusOK: model.DocDetail{}},
 		params:    model.DocBodyParams{},
 	},

@@ -119,10 +119,10 @@ export function useDecideVersion() {
   return useAct(decideApproval, REFRESH)
 }
 
-/** What an upstream change means for the deliverable, for whoever has to answer the question */
+/** What an upstream change means for the deliverable, for whoever has to answer the question. `revision` is the change the writer read about. */
 export function useExplainImpact() {
-  return useAct(async ({ id, note }: { id: number; note: string }) => {
-    const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id: String(id) } }, body: { note } })
+  return useAct(async ({ id, ...body }: { id: number; note: string; revision?: string }) => {
+    const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id: String(id) } }, body })
     if (error) throw failure(error, response)
     return data
   }, REFRESH)

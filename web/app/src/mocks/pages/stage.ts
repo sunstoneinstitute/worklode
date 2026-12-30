@@ -138,7 +138,9 @@ export const handlers = [
     const row = versionApproval(String(params.id))
     if (!row) return
     return act(async () => {
-      explainImpact(row.inv, row.deliverable, row.approval, ((await request.json()) as Schemas["ApprovalNoteInput"]).note ?? "")
+      const input = (await request.json()) as Schemas["ApprovalNoteInput"]
+      if (input.revision && input.revision !== row.approval.subject_revision) throw new Refusal(409, "this changed since you opened it: read what changed now, then write the note")
+      explainImpact(row.inv, row.deliverable, row.approval, input.note ?? "")
       const body: Ok<"/api/v1/approvals/{id}/note", "post"> = row.approval
       return HttpResponse.json(body)
     })

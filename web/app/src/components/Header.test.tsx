@@ -6,9 +6,9 @@ import { renderApp } from "@/test/render"
 
 describe("current actor", () => {
   it("shows the avatar of the actor from whoami", async () => {
-    server.use(http.get("/api/v1/whoami", () => HttpResponse.json({ id: "marcus", kind: "human", admin: false })))
+    server.use(http.get("/api/v1/whoami", () => HttpResponse.json({ id: "marcus", kind: "human", name: "Marcus Bell", admin: false })))
     await renderApp("/projects")
-    expect(within(screen.getByRole("banner")).getByText("MA")).toBeInTheDocument()
+    expect(within(screen.getByRole("banner")).getByText("MB")).toBeInTheDocument()
   })
 })
 

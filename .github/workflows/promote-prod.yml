@@ -9,10 +9,12 @@ name: Promote to prod
 # branch and image ready for when that happens.
 #
 # Nothing is promoted before someone approved the commit on dev in Worklode
-# (WL-REQ-124). File that approval on the record named below, for example:
-#   lode approval add deliverable WL-DEL-3 --role <group> --revision <commit>
-# The job reads it with the prod environment's secret WORKLODE_API_TOKEN and
-# stops when the approval is missing or Worklode does not answer.
+# (WL-REQ-124). Ask for that approval on the record named below, for example:
+#   lode approval add deliverable WL-DEL-3 --lane prod --role publishers --revision <commit>
+# Each kind of record needs the role that the first step names for it, and
+# whoever asks for the approval cannot be the one who gives it. The job reads it
+# with the prod environment's secret WORKLODE_API_TOKEN and stops when the
+# approval is missing or Worklode does not answer.
 
 on:
   workflow_dispatch:
@@ -78,7 +80,20 @@ jobs:
             echo "::error::The image tag on dev is '${tag}', which is not one commit, so nobody can have approved it."
             exit 1
           fi
-          scripts/require-approval.sh "$APPROVAL_KIND" "$APPROVAL_ID" "$commit"
+          # The roles are the review flow's (internal/api/approvalflows). They
+          # stand here and are no input, so that whoever starts this workflow
+          # cannot choose who has to agree.
+          case "$APPROVAL_KIND" in
+            deliverable) role=publishers ;;
+            task) role=editors ;;
+            doc) role=science-leads ;;
+            pr) role=analysis-reviewers ;;
+            *)
+              echo "::error::No role is set for approving a ${APPROVAL_KIND}, so it cannot carry this approval."
+              exit 1
+              ;;
+          esac
+          scripts/require-approval.sh "$APPROVAL_KIND" "$APPROVAL_ID" "$commit" "$role"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
         env:
           APPROVAL_KIND: ${{ inputs.approval-kind }}
@@ -92,6 +107,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # promote-images reads the tag on dev itself. Ask again what runs there
+      # right before it does, while stopping still costs nothing.
+      - name: Check that dev still runs what was approved
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin +refs/heads/last-deploy/dev:refs/remotes/origin/last-deploy/dev
+          tag="$(git show origin/last-deploy/dev:deploy/overlays/hzdev/kustomization.yaml \
+            | sed -n 's/^ *newTag: *"\{0,1\}\([^" ]*\)"\{0,1\} *$/\1/p' | sort -u)"
+          if [ "$tag" != "$APPROVED_TAG" ]; then
+            echo "::error::Approved was ${APPROVED_TAG}, but dev moved on to ${tag}. Nothing was copied. Have ${tag} approved and run this again."
+            exit 1
+          fi
+        env:
+          APPROVED_TAG: ${{ steps.approval.outputs.tag }}
 
       - name: Promote image to hzprod
         id: promote
@@ -108,9 +138,8 @@ jobs:
           from-overlay-path: deploy/overlays/hzdev/kustomization.yaml
           overlay-path: deploy/overlays/hzprod/kustomization.yaml
 
-      # promote-images reads the tag on dev itself, so a deploy to dev in the
-      # seconds since the check would slip through. Stop before the release goes
-      # any further when that happened.
+      # A deploy to dev in the seconds since that check would still slip through.
+      # Stop before the release goes any further when that happened.
       - name: Check that the approved image was promoted
         run: |
           if [ "$FROM_TAG" != "$APPROVED_TAG" ]; then

@@ -1,0 +1,86 @@
+/* jump.css: the jump box (jump.js, WL-REQ-1246). */
+.jump {
+  box-sizing: border-box;
+  width: 40rem;
+  max-width: calc(100vw - 2rem);
+  max-height: 80vh;
+  margin: 10vh auto auto;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  /* The SPA's own modals turn pointer events off on <body> */
+  pointer-events: auto;
+}
+.jump::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+.jump input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.jump ul {
+  max-height: 60vh;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.jump li {
+  display: flex;
+  align-items: baseline;
+  column-gap: 0.75rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+/* Project entries have no state. A list of only those puts the names in a column. */
+.jump ul:not(:has(.jump-state:not(:empty))) {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 0.75rem;
+}
+.jump ul:not(:has(.jump-state:not(:empty))) li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.jump li:hover {
+  background: var(--muted);
+}
+.jump li[aria-selected="true"] {
+  border-color: var(--muted-foreground);
+  background: var(--muted);
+}
+.jump-ref {
+  flex: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.jump-state {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+.jump-state:empty {
+  display: none;
+}
+.jump-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.jump p {
+  margin: 0;
+  padding: 0.5rem 0.75rem 0.25rem;
+  color: var(--muted-foreground);
+}
+.jump p:empty {
+  padding: 0;
+}

@@ -32,7 +32,7 @@ func (s *server) listTerms(w http.ResponseWriter, r *http.Request) {
 func (s *server) getTerm(w http.ResponseWriter, r *http.Request) {
 	var p model.BodyParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	wantBlocks, ok := asBlocks(w, p)

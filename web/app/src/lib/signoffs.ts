@@ -96,6 +96,9 @@ export function waitsForMe(gate: PublishGate, submitter: string, me: WhoAmI) {
   return act === "sign-off" && !me.groups ? "" : act
 }
 
+/** The sign-off a reason is about, `analysis/peer`: every such reason closes its first sentence with it */
+const LANE = /^((?:Waiting for|Changes were asked for by|Turned down by) .*?) \((.+)\)\.( Submit a new version\.)?$/
+
 /**
  * What else keeps a version from being published. The card says the rest in
  * its own words: each sign-off, each question about an earlier approval, that
@@ -105,8 +108,8 @@ export function otherReasons(gate: PublishGate) {
   const lanes = (gate.sign_offs ?? []).map((a) => a.lane ?? "")
   return (gate.reasons ?? [])
     .filter((r) => {
-      const lane = /\(([a-z-]+\/[a-z-]+)\)/.exec(r)?.[1]
-      if (lane) return !lanes.includes(lane)
+      const lane = LANE.exec(r)?.[2]
+      if (lane) return !lanes.includes(lane === "added by hand" ? "" : lane)
       if (gate.impact?.length && r.startsWith("It is built on ")) return false
       return !r.startsWith("No version has been submitted yet.") && r !== "This project is closed."
     })
@@ -115,7 +118,7 @@ export function otherReasons(gate: PublishGate) {
 
 /** A publish gate's reason without the names only the server uses: "Waiting for the editor to sign off." */
 export function plainReason(reason: string) {
-  return sentence(reason.replaceAll(/ \([a-z-]+\/[a-z-]+\)/g, "").replaceAll(/\bv(\d+)\b/g, "version $1"))
+  return sentence(reason.replace(LANE, "$1.$3").replaceAll(/\bv(\d+)\b/g, "version $1"))
 }
 
 const FULL_HASH = /(?:^|[^0-9a-f])([0-9a-f]{40})(?:[^0-9a-f]|$)/i

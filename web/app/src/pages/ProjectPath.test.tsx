@@ -279,18 +279,6 @@ describe("closing", () => {
     expect(screen.queryByText(/Submit a new version|Go back|Report as published/)).not.toBeInTheDocument()
   })
 
-  it("waits for an open question about an approval, though everything is live", async () => {
-    signEverythingOff()
-    publishEverything()
-    project.deliverables[METHODOLOGY].approvals.push({ id: 9900, entity_kind: "deliverable", entity_id: "PFAS-DEL-3", lane: "", review_kind: "impact", state: "awaiting", subject_revision: "v1+PFAS-DEL-2@v2" })
-    inStage("research", "report", "story", "distribution")
-    actAs("ingerid")
-    await open()
-    const step = await next("Answer what is still open, then close the project")
-    expect(step.getByText("Someone who approved Methodology still has to say whether that approval holds.")).toBeInTheDocument()
-    expect(step.queryByRole("button", { name: /Close/ })).not.toBeInTheDocument()
-  })
-
   it("leaves the tasks to read, done ones too, and offers no new one", async () => {
     signEverythingOff()
     publishEverything()
@@ -318,6 +306,23 @@ describe("closing", () => {
     await open()
     await twoSteps(user, await next("Everything is published: close the project"), "Close the project")
     await next("Nothing: this project is closed")
+  })
+
+  it("does not offer to close while a question about a sign-off is open", async () => {
+    signEverythingOff()
+    publishEverything()
+    db.tasks = db.tasks.filter((t) => t.project !== "pfas")
+    inStage("research", "report", "story", "distribution")
+    const [analysis, methodology] = [project.deliverables[ANALYSIS], project.deliverables[METHODOLOGY]]
+    methodology.approvals.push({
+      id: 9901, entity_kind: "deliverable", entity_id: methodology.id, review_kind: "impact", state: "awaiting", lane: "",
+      subject_revision: `${methodology.versions.at(-1)!.revision}+${analysis.id}@v9`, created_at: "2026-12-04T10:00:00Z",
+    })
+    actAs("ingerid")
+    await open()
+    const step = await next("Answer what is still open, then close the project")
+    expect(step.getByText(/^Methodology has an open question: do its sign-offs still hold now that Reproducible analysis has a new version/)).toBeInTheDocument()
+    expect(step.queryByRole("button", { name: "Close the project" })).not.toBeInTheDocument()
   })
 })
 
@@ -371,6 +376,20 @@ describe("signing off a version", () => {
     actAs("jonas")
     await open()
     expect(await (await card("Scientific report")).findByText("Waiting for Anaya Rao.")).toBeInTheDocument()
+  })
+
+  it("shows a sign-off that somebody added by hand like the others, once", async () => {
+    const report = project.deliverables[REPORT]
+    const revision = report.versions.at(-1)!.revision
+    const added = { id: 9901, entity_kind: "deliverable", entity_id: report.id, review_kind: "review", state: "awaiting", subject_revision: revision, created_by: "ingerid", created_at: "2026-12-01T10:00:00Z" }
+    report.approvals.push({ ...added, lane: "legal", required_role: "publishers" }, { ...added, id: 9902, lane: "" })
+    actAs("jonas")
+    await open()
+    const shown = await card("Scientific report")
+    const rows = await within(shown.getByRole("list", { name: "Sign-offs of Scientific report" })).findAllByRole("listitem")
+    expect(rows.map((r) => r.textContent)).toContainEqual(expect.stringMatching(/^PublisherWaitingWaiting for a Publisher\./))
+    expect(rows.at(-1)).toHaveTextContent(/^ReviewerWaiting/)
+    expect(shown.queryByText(/legal|added by hand|to sign off/)).not.toBeInTheDocument()
   })
 
   it("holds a decision when a newer version came in, until the reader has read it", async () => {

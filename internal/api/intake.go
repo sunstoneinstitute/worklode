@@ -163,8 +163,6 @@ func (s *server) observeEditorialDecision(a *model.Approval, promotedTo string) 
 	}
 }
 
-func notBuilt(w http.ResponseWriter) { writeErr(w, http.StatusNotImplemented, "not built yet") }
-
 // intakeRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var intakeRouteDocs = map[string]routeDoc{
 	"GET /api/v1/intake": {

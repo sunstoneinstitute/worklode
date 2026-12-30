@@ -13,12 +13,12 @@ async function rows(group: string) {
 describe("/reviews", () => {
   it("lists what waits in three groups, oldest first, with what each is about", async () => {
     await renderApp("/reviews")
-    const [plan, own] = await rows("Waiting on you")
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Waiting on you2", "Assigned to nobody2", "Assigned to someone else2"])
+    const [plan, impact, own] = await rows("Waiting on you")
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Waiting on you3", "Assigned to nobody1", "Assigned to someone else2"])
     expect(document.title).toContain("Reviews")
 
     expect(within(plan).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
-    expect(plan).toHaveTextContent("document doc:1")
+    expect(plan).toHaveTextContent("document WL-SPEC-3")
     expect(plan).toHaveTextContent("Version 1")
     expect(plan).toHaveTextContent("Lane actor-1")
     expect(plan).toHaveTextContent("Waiting for Mona Reviewer")
@@ -27,7 +27,7 @@ describe("/reviews", () => {
     expect(own).toHaveTextContent("This is your own work. Your decision is recorded as a self-review.")
 
     // A pull request is reviewed on GitHub, and is the one kind that names a task
-    const [pr, impact] = await rows("Assigned to nobody")
+    const [pr] = await rows("Assigned to nobody")
     expect(within(pr).getByRole("link", { name: "Let the legend wrap" })).toHaveAttribute("href", "https://github.com/acme/site/pull/7")
     expect(within(pr).getByRole("link", { name: "WL-1" })).toHaveAttribute("href", "/tasks/WL-1")
     expect(pr).not.toHaveTextContent("Version")
@@ -38,8 +38,12 @@ describe("/reviews", () => {
     await renderApp("/reviews")
     const [report, dataset] = await rows("Assigned to someone else")
     expect(report).toHaveTextContent("Waiting for an Editor")
-    expect(report).toHaveTextContent("Deciding this approval needs a role you do not hold.")
-    for (const button of within(report).getAllByRole("button")) expect(button).toBeDisabled()
+    // Once, for all of its buttons
+    expect(within(report).getAllByText("Deciding this approval needs a role you do not hold.")).toHaveLength(1)
+    for (const button of within(report).getAllByRole("button")) {
+      expect(button).toHaveAttribute("aria-disabled", "true")
+      expect(button).toHaveAccessibleDescription("Deciding this approval needs a role you do not hold.")
+    }
     // Nothing to decide on yet, so there are no buttons at all
     expect(dataset).toHaveTextContent("No version has been chosen for review yet.")
     expect(within(dataset).queryByRole("button")).toBeNull()
@@ -121,7 +125,8 @@ describe("/reviews", () => {
     await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
     expect(await within(plan).findByRole("alert")).toHaveTextContent("A newer version came in while you had this open. Open it and read what changed before you decide.")
     expect(within(plan).queryByRole("button", { name: "Confirm" })).toBeNull()
-    expect(within(plan).getByRole("button", { name: /^Approve/ })).toBeDisabled()
+    expect(within(plan).getByRole("button", { name: /^Approve/ })).toHaveAccessibleDescription(/^A newer version came in/)
+    expect(within(plan).getByRole("button", { name: /^Approve/ })).toHaveAttribute("aria-disabled", "true")
 
     const sent: unknown[] = []
     server.events.on("request:start", ({ request }) => {

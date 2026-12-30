@@ -80,6 +80,18 @@ describe("a private idea", () => {
 })
 
 describe("a shared idea before Selection", () => {
+  it("keeps the focus on a button whose confirmed act was refused", async () => {
+    const user = userEvent.setup()
+    server.use(http.post("/api/v1/tasks/:id/assign", () => HttpResponse.json({ error: "somebody else adopted this idea" }, { status: 409 })))
+    await open(NEW)
+    const card = await next("Someone has to adopt this idea")
+    await user.click(card.getByRole("button", { name: "Adopt this idea" }))
+    await user.click(card.getByRole("button", { name: "Confirm" }))
+    expect(await card.findByRole("alert")).toHaveTextContent("somebody else adopted this idea")
+    await act(() => new Promise(requestAnimationFrame))
+    expect(card.getByRole("button", { name: "Adopt this idea" })).toHaveFocus()
+  })
+
   it("goes from adopting to Gate 1, Gate 2 and Editorial Evaluation without a reload", async () => {
     const user = userEvent.setup()
     const proposals = sentTo("POST", /\/gate2$/)
@@ -621,7 +633,7 @@ describe("the dossier", () => {
     const form = within(screen.getByRole("form", { name: "Add a source" }))
     expect(form.getByLabelText("Title")).toHaveFocus()
     await user.click(form.getByRole("button", { name: "Add the source" }))
-    expect(form.getByLabelText("Title")).toHaveAccessibleDescription(/Write a title, or paste a link below/)
+    expect(form.getByLabelText("Title")).toHaveAccessibleDescription(/Give this source a title or an address\./)
     await user.type(form.getByLabelText("Link"), "nve.no")
     await user.click(form.getByRole("button", { name: "Add the source" }))
     expect(form.getByLabelText("Link")).toHaveAccessibleDescription(/Paste the whole address, starting with https/)
@@ -645,13 +657,34 @@ describe("the dossier", () => {
     await open(EDITORIAL)
     await user.click(await screen.findByRole("button", { name: "Add source" }))
     const form = within(screen.getByRole("form", { name: "Add a source" }))
-    expect(form.getByRole("button", { name: /^Add the source/ })).toBeDisabled()
+    expect(form.getByRole("button", { name: /^Add the source/ })).toHaveAttribute("aria-disabled", "true")
     await user.type(form.getByLabelText("Link"), "https://ssb.no/rents")
     await user.click(form.getByRole("button", { name: "Add the source" }))
     expect(form.getByText("Add this source and ask for both approvals again?")).toBeInTheDocument()
     expect(await sent()).toEqual([])
     await user.click(form.getByRole("button", { name: "Confirm" }))
     expect(await screen.findByRole("link", { name: "https://ssb.no/rents" })).toBeInTheDocument()
+    // As typed: the server gives it its address for a title
+    expect(await sent()).toMatchObject([{ name: "", url: "https://ssb.no/rents" }])
+  })
+
+  it.each([
+    ["while nobody is deciding", GATE2, "actor-1"],
+    ["while the sign-offs are open", EDITORIAL, "ingerid"],
+  ])("shows what the server says about a source beside its title, once, %s", async (_, idea, actor) => {
+    const user = userEvent.setup()
+    actAs(actor)
+    server.use(http.post("/api/v1/ideas/:id/sources", () => HttpResponse.json({ error: "Give this source a title or an address." }, { status: 422 })))
+    await open(idea)
+    await user.click(await screen.findByRole("button", { name: "Add source" }))
+    const form = within(screen.getByRole("form", { name: "Add a source" }))
+    await user.type(form.getByLabelText("Title"), "Register")
+    await user.click(form.getByRole("button", { name: "Add the source" }))
+    if (idea === EDITORIAL) await user.click(form.getByRole("button", { name: "Confirm" }))
+    await waitFor(() => expect(form.getByLabelText("Title")).toHaveAccessibleDescription(/Give this source a title or an address\./))
+    expect(form.getAllByText(/Give this source a title/)).toHaveLength(1)
+    expect(form.getByLabelText("Title")).toHaveValue("Register")
+    expect(document.activeElement).not.toBe(document.body)
   })
 
   it("leaves the sources to whoever wrote or adopted the idea", async () => {
