@@ -165,6 +165,9 @@ type Usage struct {
 	LastCallAt  time.Time
 	OutOfMoney  bool // a call was refused because it did not fit
 	Down        bool // the provider has not answered lately
+	// Stopped says why the meter refuses every further call of this launch: it
+	// saw a cost that it could not count. Empty as long as all is well.
+	Stopped string
 }
 
 // ErrHeadMoved means somebody else changed the branch.

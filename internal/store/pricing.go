@@ -6,54 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"regexp"
 	"strings"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/rates"
 )
 
-// TokenCounts is one turn's tokens split by how they are billed. A vendor
-// prices these classes at rates that differ by up to 20x, so a total is not a
-// substitute for the breakdown:
-//
-//   - Input is the uncached remainder of the prompt only — NOT the prompt
-//     size. The full prompt is Input + CacheWrite5m + CacheWrite1h + CacheRead.
-//   - CacheWrite5m / CacheWrite1h are prompt prefix written to cache, billed
-//     above base input (1.25x and 2x by current vendor convention) and split
-//     because the two TTLs cost differently.
-//   - CacheRead is prefix served from cache at a fraction of base input
-//     (0.1x). It dominates volume in a long agentic session, so dropping it
-//     loses most of the input bill and counting it as plain input overstates
-//     that bill tenfold.
-//   - Output is never cached. Last turn's output re-enters the next turn's
-//     prompt and is cached there, so its tail is billed as CacheRead.
-type TokenCounts struct {
-	Input        int64
-	CacheWrite5m int64
-	CacheWrite1h int64
-	CacheRead    int64
-	Output       int64
-}
-
-// Total is every billed token, for coverage reporting. It is not a quantity
-// anything can be priced from.
-func (t TokenCounts) Total() int64 {
-	return t.Input + t.CacheWrite5m + t.CacheWrite1h + t.CacheRead + t.Output
-}
-
-// Add accumulates other into t.
-func (t *TokenCounts) Add(other TokenCounts) {
-	t.Input += other.Input
-	t.CacheWrite5m += other.CacheWrite5m
-	t.CacheWrite1h += other.CacheWrite1h
-	t.CacheRead += other.CacheRead
-	t.Output += other.Output
-}
+// TokenCounts is one turn's tokens split by how they are billed; see
+// rates.Tokens for what each class means.
+type TokenCounts = rates.Tokens
 
 // SpeedStandard and SpeedFast are the billing SKUs a model can run under.
 // Fast mode is priced separately, not derived from standard.
 const (
-	SpeedStandard = "standard"
-	SpeedFast     = "fast"
+	SpeedStandard = rates.Standard
+	SpeedFast     = rates.Fast
 )
 
 // NormalizeSpeed maps an absent or unrecognized speed to the standard SKU.
@@ -79,32 +46,17 @@ type ModelPrice struct {
 	OutputMicros       int64
 }
 
-// perMillion is the divisor implied by rates being quoted per million tokens.
-var perMillion = big.NewInt(1_000_000)
-
 // Cost prices t at p, returning a decimal string with exactly six fractional
 // digits — the precision of the numeric(12,6)/numeric(14,6) columns it lands
-// in, and of a micro-unit of currency.
-//
-// The five products are summed before the single divide, so the result is
-// rounded once (half up) rather than once per class.
+// in, and of a micro-unit of currency. The amount is rounded once, half up.
 func (p ModelPrice) Cost(t TokenCounts) string {
-	num := new(big.Int)
-	scratch := new(big.Int)
-	add := func(tokens, micros int64) {
-		num.Add(num, scratch.Mul(big.NewInt(tokens), big.NewInt(micros)))
-	}
-	add(t.Input, p.InputMicros)
-	add(t.CacheWrite5m, p.CacheWrite5mMicros)
-	add(t.CacheWrite1h, p.CacheWrite1hMicros)
-	add(t.CacheRead, p.CacheReadMicros)
-	add(t.Output, p.OutputMicros)
-
-	// Round half up to whole micro-units, then render. Tokens and rates are
-	// both non-negative by CHECK constraint, so no negative-half case exists.
-	num.Add(num, big.NewInt(500_000))
-	num.Quo(num, perMillion)
-	return formatMicros(num)
+	return formatMicros(rates.Rates{
+		Input:        p.InputMicros,
+		CacheWrite5m: p.CacheWrite5mMicros,
+		CacheWrite1h: p.CacheWrite1hMicros,
+		CacheRead:    p.CacheReadMicros,
+		Output:       p.OutputMicros,
+	}.Micros(t))
 }
 
 // formatMicros renders a whole number of micro-units as a decimal string with
@@ -166,11 +118,6 @@ func parseMicros(amount string) (*big.Int, error) {
 	return n, nil
 }
 
-// datedModelSuffix matches the -YYYYMMDD snapshot suffix a vendor appends to
-// a pinned model id. Prices are filed against the alias, so a snapshot id
-// falls back to it rather than reading as unpriced.
-var datedModelSuffix = regexp.MustCompile(`-\d{8}$`)
-
 // queryer is the read surface shared by *sql.DB and *sql.Tx, so pricing can
 // be looked up inside the transaction that records the usage it prices.
 type queryer interface {
@@ -186,11 +133,7 @@ func modelPriceFor(ctx context.Context, q queryer, model, speed string, day time
 		return nil, nil
 	}
 	speed = NormalizeSpeed(speed)
-	candidates := []string{model}
-	if alias := datedModelSuffix.ReplaceAllString(model, ""); alias != model {
-		candidates = append(candidates, alias)
-	}
-	for _, candidate := range candidates {
+	for _, candidate := range rates.Names(model) {
 		p, err := lookupModelPrice(ctx, q, candidate, speed, day)
 		if err != nil {
 			return nil, err
