@@ -278,9 +278,10 @@ the files `lode install` manages — git hooks in `internal/githooks`, agent
 settings in `internal/harness` — neither of which `internal/cmd` reimplements,
 worktree-bound leases (`internal/worktree`,
 `internal/hookrun`), agent-session tracking — the hooks own session lifecycle
-only; token usage arrives from Edge Agent telemetry as a replacement session
-total on `POST /api/v1/projects/{id}/session-usage`, and `store/pricing` prices
-it from effective-dated rows in `model_prices`, never hardcoded rates.
+only; `internal/usage` reads token usage from ClickHouse on a background loop
+and replaces each session's stored usage by UTC day (WL-REQ-279), and
+`store/pricing` prices it from effective-dated rows in `model_prices`, never
+hardcoded rates.
 Also the org skill registry with pgvector
 embeddings (`internal/skillsync`, `skillstore`), the corpus index over
 documents, tasks and skills (`internal/corpusindex` chunks a subject on its

@@ -123,3 +123,5 @@ configMapGenerator:
       - migrations/0151_editorial-path.down.sql
       - migrations/NEW-drop-task-activity.up.sql
       - migrations/NEW-drop-task-activity.down.sql
+      - migrations/NEW-usage-effort.up.sql
+      - migrations/NEW-usage-effort.down.sql

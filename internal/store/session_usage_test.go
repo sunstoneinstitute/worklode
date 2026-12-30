@@ -4,10 +4,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
-
-	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // Rates the arithmetic in this file is hand-computed against, from the
@@ -28,29 +27,31 @@ var (
 func usageSession(t *testing.T, s *Store, worktree, sessionID string) *Lease {
 	t.Helper()
 	lease := leaseForTest(t, s, worktree)
-	if _, err := s.TouchAgentSession(t.Context(), lease.TaskID, "stig", "claude-code", "", sessionID, nil); err != nil {
+	if _, err := s.TouchAgentSession(t.Context(), lease.TaskID, "stig", "claude-code", "", sessionID); err != nil {
 		t.Fatalf("touch %s: %v", sessionID, err)
 	}
 	return lease
 }
 
-// reportUsage ends the session with the given buckets.
-func reportUsage(t *testing.T, s *Store, lease *Lease, sessionID string, buckets []SessionUsageBucket) {
+// replaceUsage stores what one session used on the days around usageDay1.
+func replaceUsage(t *testing.T, s *Store, sessionID string, tasks map[int64][]SessionUsageBucket, overhead []SessionUsageBucket) int {
 	t.Helper()
-	if err := s.EndAgentSession(t.Context(), lease.TaskID, "stig", "claude-code", sessionID,
-		SessionUsage{Buckets: buckets}); err != nil {
-		t.Fatalf("end %s: %v", sessionID, err)
+	u := SessionUsage{SessionID: sessionID, Agent: "claude-code", Tasks: tasks, Overhead: map[string][]SessionUsageBucket{"horndb": overhead}}
+	for d := -40; d <= 40; d++ {
+		u.Days = append(u.Days, usageDay1.AddDate(0, 0, d))
 	}
+	n, err := s.ReplaceSessionUsage(t.Context(), u)
+	if err != nil {
+		t.Fatalf("replace usage of %s: %v", sessionID, err)
+	}
+	return n
 }
 
-// reopen heartbeats the session so it can be ended again — EndAgentSession
-// only matches rows with ended_at IS NULL.
-func reopen(t *testing.T, s *Store, lease *Lease, sessionID string, now *time.Time) {
+// reportUsage stores buckets as everything the session used, on its lease.
+func reportUsage(t *testing.T, s *Store, lease *Lease, sessionID string, buckets []SessionUsageBucket) {
 	t.Helper()
-	*now = now.Add(time.Minute)
-	if _, err := s.TouchAgentSession(t.Context(), lease.TaskID, "stig", "claude-code", "", sessionID, nil); err != nil {
-		t.Fatalf("reopen %s: %v", sessionID, err)
-	}
+	replaceUsage(t, s, sessionID, map[int64][]SessionUsageBucket{
+		sessionRowID(t, s, lease.ID, "claude-code", sessionID): buckets}, nil)
 }
 
 type usageRow struct {
@@ -165,9 +166,9 @@ func projectOverheadRollupRows(t *testing.T, s *Store, projectID string) []rollu
 	return out
 }
 
-// TestEndAgentSessionRecordsPricedUsage walks one bucket all the way through:
+// TestReplaceSessionUsagePricesEveryClass walks one bucket all the way through:
 // stored detail, session roll-up, project rollup, and ProjectCost.
-func TestEndAgentSessionRecordsPricedUsage(t *testing.T) {
+func TestReplaceSessionUsagePricesEveryClass(t *testing.T) {
 	t.Parallel()
 	s, _ := openLeaseStore(t)
 	ctx := t.Context()
@@ -225,19 +226,17 @@ func TestEndAgentSessionRecordsPricedUsage(t *testing.T) {
 	}
 }
 
-// TestEndAgentSessionReplacesUsage is the load-bearing one: the source
-// transcript is cumulative, so a second report carries absolute totals. Adding
-// them would inflate every long session by its own history.
-func TestEndAgentSessionReplacesUsage(t *testing.T) {
+// A second read of the same day carries the day's whole usage. Adding it to the
+// first would inflate every session that is still running.
+func TestReplaceSessionUsageReplaces(t *testing.T) {
 	t.Parallel()
-	s, now := openLeaseStore(t)
+	s, _ := openLeaseStore(t)
 	ctx := t.Context()
 	lease := usageSession(t, s, "host:/.worktrees/one", "sess-1")
 
 	reportUsage(t, s, lease, "sess-1", []SessionUsageBucket{
 		{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 1000, Output: 1000}},
 	})
-	reopen(t, s, lease, "sess-1", now)
 	reportUsage(t, s, lease, "sess-1", []SessionUsageBucket{
 		{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 3000, Output: 2000}},
 	})
@@ -261,59 +260,6 @@ func TestEndAgentSessionReplacesUsage(t *testing.T) {
 		Day: "2026-07-19", Currency: "USD",
 		Tokens: TokenCounts{Input: 3000, Output: 2000}, Cost: "0.026000",
 	}})
-}
-
-// TestTouchAgentSessionRecordsUsage covers the crash path: a session that
-// never ends cleanly reports its spend on the heartbeat or nowhere. The
-// heartbeat carries a running total, so a later one must replace the earlier
-// one exactly as a clean end does — and the project rollup must follow.
-func TestTouchAgentSessionRecordsUsage(t *testing.T) {
-	t.Parallel()
-	s, now := openLeaseStore(t)
-	ctx := t.Context()
-	lease := usageSession(t, s, "host:/.worktrees/one", "sess-1")
-
-	touchUsage := func(buckets []SessionUsageBucket) *model.AgentSession {
-		t.Helper()
-		*now = now.Add(time.Minute)
-		sess, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", buckets)
-		if err != nil {
-			t.Fatalf("touch with usage: %v", err)
-		}
-		return sess
-	}
-
-	sess := touchUsage([]SessionUsageBucket{
-		{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 1000, Output: 1000}},
-	})
-	// 1000*2.00 + 1000*10.00 per MTok = 12,000 micro-USD.
-	if sess.CostAmount == nil || *sess.CostAmount != "0.012000" {
-		t.Fatalf("session cost after first heartbeat: got %s, want 0.012000", nullable(sess.CostAmount))
-	}
-
-	sess = touchUsage([]SessionUsageBucket{
-		{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 3000, Output: 2000}},
-	})
-	// 3000*2.00 + 2000*10.00 = 26,000 micro-USD; accumulating would give 38,000.
-	if sess.CostAmount == nil || *sess.CostAmount != "0.026000" {
-		t.Fatalf("session cost after second heartbeat: got %s, want 0.026000", nullable(sess.CostAmount))
-	}
-
-	assertUsageRows(t, sessionUsageRows(t, s, lease, "sess-1"), []usageRow{{
-		Day: "2026-07-19", Model: "claude-sonnet-5", Speed: "standard",
-		Tokens: TokenCounts{Input: 3000, Output: 2000}, Cost: "0.026000", Currency: "USD",
-	}})
-	assertRollupRows(t, projectRollupRows(t, s, "horndb"), []rollupRow{{
-		Day: "2026-07-19", Currency: "USD",
-		Tokens: TokenCounts{Input: 3000, Output: 2000}, Cost: "0.026000",
-	}})
-
-	// A heartbeat that reports nothing (no transcript, or none of its turns
-	// billed here) leaves the recorded usage alone rather than clearing it.
-	sess = touchUsage(nil)
-	if sess.CostAmount == nil || *sess.CostAmount != "0.026000" {
-		t.Fatalf("session cost after a usage-less heartbeat: got %s, want 0.026000", nullable(sess.CostAmount))
-	}
 }
 
 // A caller may report the same (day, model, speed) twice. The row must be
@@ -496,118 +442,6 @@ func TestProjectDailyCostAggregatesSessions(t *testing.T) {
 	}})
 }
 
-// A nil Buckets means "no breakdown reported"; an empty non-nil one means
-// "this session billed nothing", and must clear what was recorded.
-func TestEndAgentSessionNilBucketsKeepsUsageEmptyClearsIt(t *testing.T) {
-	t.Parallel()
-	s, now := openLeaseStore(t)
-	ctx := t.Context()
-	lease := usageSession(t, s, "host:/.worktrees/one", "sess-1")
-
-	reportUsage(t, s, lease, "sess-1", []SessionUsageBucket{
-		{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Output: 1000}},
-	})
-
-	reopen(t, s, lease, "sess-1", now)
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1",
-		SessionUsage{}); err != nil {
-		t.Fatalf("end with nil buckets: %v", err)
-	}
-	assertUsageRows(t, sessionUsageRows(t, s, lease, "sess-1"), []usageRow{{
-		Day: "2026-07-19", Model: "claude-sonnet-5", Speed: "standard",
-		Tokens: TokenCounts{Output: 1000}, Cost: "0.010000", Currency: "USD",
-	}})
-	assertRollupRows(t, projectRollupRows(t, s, "horndb"), []rollupRow{{
-		Day: "2026-07-19", Currency: "USD", Tokens: TokenCounts{Output: 1000}, Cost: "0.010000",
-	}})
-
-	reopen(t, s, lease, "sess-1", now)
-	reportUsage(t, s, lease, "sess-1", []SessionUsageBucket{})
-
-	if rows := sessionUsageRows(t, s, lease, "sess-1"); len(rows) != 0 {
-		t.Fatalf("usage rows after clearing: got %+v, want none", rows)
-	}
-	// The rollup is recomputed from the (now absent) usage rows, so the day
-	// drops out entirely rather than lingering at its old amount.
-	if rows := projectRollupRows(t, s, "horndb"); len(rows) != 0 {
-		t.Fatalf("rollup rows after clearing: got %+v, want none", rows)
-	}
-	sess, err := s.AgentSession(ctx, lease.ID, "claude-code", "sess-1")
-	if err != nil {
-		t.Fatalf("read session: %v", err)
-	}
-	if sess.InputTokens == nil || *sess.InputTokens != 0 ||
-		sess.OutputTokens == nil || *sess.OutputTokens != 0 {
-		t.Fatalf("session tokens after clearing: got in=%s out=%s, want 0 and 0",
-			nullable(sess.InputTokens), nullable(sess.OutputTokens))
-	}
-	if sess.CostAmount != nil {
-		t.Fatalf("session cost_amount after clearing: got %v, want nil", *sess.CostAmount)
-	}
-}
-
-func TestSessionUsageRejectsInvalidBuckets(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name   string
-		bucket SessionUsageBucket
-	}{
-		{"no model", SessionUsageBucket{Day: usageDay1, Tokens: TokenCounts{Output: 1}}},
-		{"no day", SessionUsageBucket{Model: "claude-sonnet-5", Tokens: TokenCounts{Output: 1}}},
-		{"negative output", SessionUsageBucket{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Output: -1}}},
-		{"negative cache read", SessionUsageBucket{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{CacheRead: -5, Output: 10}}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			s, _ := openLeaseStore(t)
-			ctx := t.Context()
-			lease := usageSession(t, s, "host:/.worktrees/one", "sess-1")
-
-			err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1",
-				SessionUsage{Buckets: []SessionUsageBucket{tt.bucket}})
-			if !errors.Is(err, ErrInvalidInput) {
-				t.Fatalf("got %v, want ErrInvalidInput", err)
-			}
-
-			// The whole transaction rolls back, so the session is still open
-			// and nothing was recorded.
-			sess, err := s.AgentSession(ctx, lease.ID, "claude-code", "sess-1")
-			if err != nil {
-				t.Fatalf("read session: %v", err)
-			}
-			if sess.EndedAt != nil {
-				t.Fatalf("session ended despite a rejected bucket: %v", *sess.EndedAt)
-			}
-			if rows := sessionUsageRows(t, s, lease, "sess-1"); len(rows) != 0 {
-				t.Fatalf("usage rows after a rejected bucket: got %+v, want none", rows)
-			}
-		})
-	}
-}
-
-// Reporting usage is lease-holder-only, the same probe-resistant policy as the
-// rest of the agent-session API.
-func TestEndAgentSessionUsageRejectsNonHolder(t *testing.T) {
-	t.Parallel()
-	s, _ := openLeaseStore(t)
-	ctx := t.Context()
-	lease := usageSession(t, s, "host:/.worktrees/one", "sess-1")
-	if err := s.CreateActor(ctx, "mallory", "agent", "Mallory", false); err != nil {
-		t.Fatalf("create actor: %v", err)
-	}
-
-	err := s.EndAgentSession(ctx, lease.TaskID, "mallory", "claude-code", "sess-1",
-		SessionUsage{Buckets: []SessionUsageBucket{
-			{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Output: 1000}},
-		}})
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("non-holder: got %v, want ErrNotFound", err)
-	}
-	if rows := sessionUsageRows(t, s, lease, "sess-1"); len(rows) != 0 {
-		t.Fatalf("usage rows after a non-holder report: got %+v, want none", rows)
-	}
-}
-
 // nullable renders a nullable column for a failure message, so a mismatch
 // reads as a value or "NULL" rather than as a pointer address.
 func nullable[T any](p *T) string {
@@ -686,7 +520,7 @@ func TestTaskCostFoldsSameDaySessions(t *testing.T) {
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
 
 	for _, sid := range []string{"sess-1", "sess-2"} {
-		if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", sid, nil); err != nil {
+		if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", sid); err != nil {
 			t.Fatalf("touch %s: %v", sid, err)
 		}
 	}
@@ -935,65 +769,6 @@ func TestTaskCostsForTasks(t *testing.T) {
 
 // --- Project overhead usage -------------------------------------------
 
-// The load-bearing case: overhead usage is a cumulative transcript total, so
-// a second report must replace the first, never accumulate on top of it.
-func TestReportProjectSessionUsageReplacesNotAccumulates(t *testing.T) {
-	t.Parallel()
-	s, _ := openLeaseStore(t)
-	ctx := t.Context()
-
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-1", map[string][]SessionUsageBucket{"": {
-		{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100, Output: 10}},
-	}}); err != nil {
-		t.Fatalf("first report: %v", err)
-	}
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-1", map[string][]SessionUsageBucket{"": {
-		{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 5, Output: 1}},
-	}}); err != nil {
-		t.Fatalf("second report: %v", err)
-	}
-
-	report, err := s.ProjectCost(ctx, "horndb", time.Time{}, time.Time{})
-	if err != nil {
-		t.Fatalf("ProjectCost: %v", err)
-	}
-	if len(report.Days) != 1 {
-		t.Fatalf("got %d days, want 1: %+v", len(report.Days), report.Days)
-	}
-	if got := report.Days[0].OverheadTokens.Input; got != 5 {
-		t.Errorf("overhead input tokens = %d, want 5 (replaced, not accumulated)", got)
-	}
-	if got := report.Days[0].Tokens.Input; got != 5 {
-		t.Errorf("combined input tokens = %d, want 5 (task-attributed side is zero)", got)
-	}
-}
-
-func TestReportProjectSessionUsageUnknownProject(t *testing.T) {
-	t.Parallel()
-	s := openTaskStore(t)
-	err := s.ReportProjectSessionUsage(t.Context(), "no-such-project", "claude-code", "sess-1",
-		map[string][]SessionUsageBucket{"": {{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 1}}}})
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("err = %v, want ErrNotFound", err)
-	}
-}
-
-// An unknown agent or an empty external session id are rejected before any
-// project lookup or write, per WL-REQ-38.
-func TestReportProjectSessionUsageRejectsInvalidInput(t *testing.T) {
-	t.Parallel()
-	s := openTaskStore(t)
-	ctx := t.Context()
-	buckets := []SessionUsageBucket{{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 1}}}
-
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "not-a-real-agent", "sess-1", map[string][]SessionUsageBucket{"": buckets}); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("unknown agent: got %v, want ErrInvalidInput", err)
-	}
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "", map[string][]SessionUsageBucket{"": buckets}); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("empty external session id: got %v, want ErrInvalidInput", err)
-	}
-}
-
 func TestProjectCostCombinesTaskAndOverheadOnSameDay(t *testing.T) {
 	t.Parallel()
 	s, _ := openLeaseStore(t)
@@ -1003,10 +778,7 @@ func TestProjectCostCombinesTaskAndOverheadOnSameDay(t *testing.T) {
 	reportUsage(t, s, lease, "sess-task", []SessionUsageBucket{
 		{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100, Output: 10}},
 	})
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-overhead",
-		map[string][]SessionUsageBucket{"": {{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 50, Output: 5}}}}); err != nil {
-		t.Fatalf("overhead usage: %v", err)
-	}
+	replaceUsage(t, s, "sess-overhead", nil, []SessionUsageBucket{{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 50, Output: 5}}})
 
 	report, err := s.ProjectCost(ctx, "horndb", time.Time{}, time.Time{})
 	if err != nil {
@@ -1033,10 +805,7 @@ func TestProjectCostDayWithOverheadOnlyNoTaskUsage(t *testing.T) {
 	s := openTaskStore(t)
 	ctx := t.Context()
 
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-overhead",
-		map[string][]SessionUsageBucket{"": {{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100, Output: 10}}}}); err != nil {
-		t.Fatalf("overhead usage: %v", err)
-	}
+	replaceUsage(t, s, "sess-overhead", nil, []SessionUsageBucket{{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100, Output: 10}}})
 
 	report, err := s.ProjectCost(ctx, "horndb", time.Time{}, time.Time{})
 	if err != nil {
@@ -1101,48 +870,6 @@ func TestProjectCostOverheadCostIsSixDigitsWithNoOverheadUsage(t *testing.T) {
 	}
 }
 
-// A re-report that no longer covers a previously-reported day must clear
-// that day's rollup row entirely -- the distinct failure mode from a
-// same-day shrink: DELETE ... RETURNING usage_day must surface the dropped
-// day so the rollup is rebuilt to nothing for it, not left stale. Task 7's
-// hook path re-reports transcripts that can shrink to cover fewer days.
-func TestReportProjectSessionUsageDropsRollupForDayNoLongerReported(t *testing.T) {
-	t.Parallel()
-	s, _ := openLeaseStore(t)
-	ctx := t.Context()
-
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-1", map[string][]SessionUsageBucket{"": {
-		{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100, Output: 10}},
-		{Day: usageDay2, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 200, Output: 20}},
-	}}); err != nil {
-		t.Fatalf("first report: %v", err)
-	}
-	if got := projectOverheadRollupRows(t, s, "horndb"); len(got) != 2 {
-		t.Fatalf("got %d overhead rollup rows after first report, want 2: %+v", len(got), got)
-	}
-
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-1", map[string][]SessionUsageBucket{"": {
-		{Day: usageDay2, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 200, Output: 20}},
-	}}); err != nil {
-		t.Fatalf("second (shrinking) report: %v", err)
-	}
-
-	rollup := projectOverheadRollupRows(t, s, "horndb")
-	if len(rollup) != 1 || rollup[0].Day != "2026-07-20" {
-		t.Fatalf("overhead rollup after re-report: got %+v, want only day 2026-07-20", rollup)
-	}
-
-	report, err := s.ProjectCost(ctx, "horndb", time.Time{}, time.Time{})
-	if err != nil {
-		t.Fatalf("ProjectCost: %v", err)
-	}
-	for _, d := range report.Days {
-		if d.Day.Format(time.DateOnly) == "2026-07-19" && d.OverheadTokens.Total() != 0 {
-			t.Fatalf("day 2026-07-19 still reports overhead after being dropped from the re-report: %+v", d)
-		}
-	}
-}
-
 // TaskCost has no overhead concept: a project that also has overhead
 // recorded must not leak into a task's report, which must carry the zero
 // overhead shape rather than an empty string.
@@ -1155,10 +882,7 @@ func TestTaskCostUnaffectedByProjectOverhead(t *testing.T) {
 	reportUsage(t, s, lease, "sess-task", []SessionUsageBucket{
 		{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100, Output: 10}},
 	})
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-overhead",
-		map[string][]SessionUsageBucket{"": {{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 999, Output: 999}}}}); err != nil {
-		t.Fatalf("overhead usage: %v", err)
-	}
+	replaceUsage(t, s, "sess-overhead", nil, []SessionUsageBucket{{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 999, Output: 999}}})
 
 	tc, err := s.TaskCost(ctx, lease.TaskID, false, time.Time{}, time.Time{})
 	if err != nil {
@@ -1224,136 +948,212 @@ func TestTaskCostMultipleCurrencies(t *testing.T) {
 	}
 }
 
-// A session's tokens must be counted once, whichever bucket they land in.
-// The client re-reports a running transcript total on every heartbeat, and
-// the destination can change between two of them: usage billed to a task
-// while its lease was held comes back as overhead once the lease is gone.
-// Both sides then hold the same tokens, and ProjectCost sums the two.
-func TestProjectCostDoesNotDoubleCountUsageMovedToOverhead(t *testing.T) {
+// sessionUsage is a SessionUsage of the claude-code session sess-1 over days.
+func sessionUsage(days ...time.Time) SessionUsage {
+	return SessionUsage{SessionID: "sess-1", Agent: "claude-code", Days: days}
+}
+
+func mustReplace(t *testing.T, s *Store, u SessionUsage) int {
+	t.Helper()
+	n, err := s.ReplaceSessionUsage(t.Context(), u)
+	if err != nil {
+		t.Fatalf("ReplaceSessionUsage: %v", err)
+	}
+	return n
+}
+
+// A day outside Days keeps its rows, and the session's own totals cover every
+// day, replaced or not. That is what stops a source with a retention window
+// from shrinking history (WL-REQ-279).
+func TestReplaceSessionUsageKeepsOtherDays(t *testing.T) {
 	t.Parallel()
 	s, _ := openLeaseStore(t)
-	ctx := t.Context()
 	lease := usageSession(t, s, "host:/.worktrees/one", "sess-1")
+	rowID := sessionRowID(t, s, lease.ID, "claude-code", "sess-1")
+	bucket := func(day time.Time, output int64) []SessionUsageBucket {
+		return []SessionUsageBucket{{Day: day, Model: "claude-sonnet-5", Effort: "high", Tokens: TokenCounts{Output: output}}}
+	}
 
-	reportUsage(t, s, lease, "sess-1", []SessionUsageBucket{
-		{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100, Output: 10}},
+	u := sessionUsage(usageDay1)
+	u.Tasks = map[int64][]SessionUsageBucket{rowID: bucket(usageDay1, 1000)}
+	u.Overhead = map[string][]SessionUsageBucket{"horndb": bucket(usageDay1, 10)}
+	mustReplace(t, s, u)
+	u = sessionUsage(usageDay2)
+	u.Tasks = map[int64][]SessionUsageBucket{rowID: bucket(usageDay2, 2000)}
+	if n := mustReplace(t, s, u); n != 1 {
+		t.Errorf("wrote %d rows, want 1", n)
+	}
+	if n := mustReplace(t, s, u); n != 0 {
+		t.Errorf("wrote %d rows for unchanged usage, want 0", n)
+	}
+
+	assertRollupRows(t, projectRollupRows(t, s, "horndb"), []rollupRow{
+		{Day: "2026-07-19", Currency: "USD", Tokens: TokenCounts{Output: 1000}, Cost: "0.010000"},
+		{Day: "2026-07-20", Currency: "USD", Tokens: TokenCounts{Output: 2000}, Cost: "0.020000"},
 	})
-	// The next heartbeat, same session and same cumulative transcript, finds
-	// no lease to bill to and reports the identical tokens as overhead.
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-1",
-		map[string][]SessionUsageBucket{
-			"": {{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100, Output: 10}}},
-		}); err != nil {
-		t.Fatalf("session usage: %v", err)
-	}
-
-	report, err := s.ProjectCost(ctx, "horndb", time.Time{}, time.Time{})
+	assertRollupRows(t, projectOverheadRollupRows(t, s, "horndb"), []rollupRow{
+		{Day: "2026-07-19", Currency: "USD", Tokens: TokenCounts{Output: 10}, Cost: "0.000100"},
+	})
+	sess, err := s.AgentSession(t.Context(), lease.ID, "claude-code", "sess-1")
 	if err != nil {
-		t.Fatalf("ProjectCost: %v", err)
+		t.Fatal(err)
 	}
-	if len(report.Days) != 1 {
-		t.Fatalf("got %d days, want 1: %+v", len(report.Days), report.Days)
-	}
-	if got := report.Days[0].Tokens.Input; got != 100 {
-		t.Errorf("combined input = %d, want 100 — the same session's tokens counted once, not once per bucket", got)
+	if nullable(sess.OutputTokens) != "3000" || nullable(sess.CostAmount) != "0.030000" {
+		t.Errorf("session totals: %s output tokens, cost %s; want 3000 and 0.030000", nullable(sess.OutputTokens), nullable(sess.CostAmount))
 	}
 }
 
-// The healthy split and the duplicate are numerically identical within one
-// session, so the whole-session replace has to keep the split intact while
-// removing the duplicate: a task's own turns bill to its agent session, the
-// remainder bills to overhead, and the total is what the transcript held.
-func TestReportProjectSessionUsageSplitsWithoutDuplicating(t *testing.T) {
+// Usage that moves between a task and overhead leaves nothing behind, in
+// either direction, and neither does usage that moves between two leases.
+func TestReplaceSessionUsageMovesWithoutACopy(t *testing.T) {
 	t.Parallel()
 	s, _ := openLeaseStore(t)
-	ctx := t.Context()
-	lease := usageSession(t, s, "host:/.worktrees/one", "sess-1")
-	taskID := lease.TaskID
+	first := usageSession(t, s, "host:/.worktrees/one", "sess-1")
+	second := usageSession(t, s, "host:/.worktrees/two", "sess-1")
+	buckets := []SessionUsageBucket{{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100}}}
+	firstRow, secondRow := sessionRowID(t, s, first.ID, "claude-code", "sess-1"), sessionRowID(t, s, second.ID, "claude-code", "sess-1")
 
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-1",
-		map[string][]SessionUsageBucket{
-			taskID: {{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100, Output: 10}}},
-			"":     {{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 50, Output: 5}}},
-		}); err != nil {
-		t.Fatalf("session usage: %v", err)
-	}
-
-	report, err := s.ProjectCost(ctx, "horndb", time.Time{}, time.Time{})
-	if err != nil {
-		t.Fatalf("ProjectCost: %v", err)
-	}
-	if len(report.Days) != 1 {
-		t.Fatalf("got %d days, want 1: %+v", len(report.Days), report.Days)
-	}
-	d := report.Days[0]
-	if d.Tokens.Input != 150 {
-		t.Errorf("combined input = %d, want 150 (100 task + 50 overhead)", d.Tokens.Input)
-	}
-	if d.OverheadTokens.Input != 50 {
-		t.Errorf("overhead input = %d, want 50 — only the unattributed remainder", d.OverheadTokens.Input)
+	for _, step := range []struct {
+		name                          string
+		tasks                         map[int64][]SessionUsageBucket
+		overhead                      []SessionUsageBucket
+		first, second, overheadTokens int64
+	}{
+		{name: "overhead", overhead: buckets, overheadTokens: 100},
+		{name: "first task", tasks: map[int64][]SessionUsageBucket{firstRow: buckets}, first: 100},
+		{name: "second task", tasks: map[int64][]SessionUsageBucket{secondRow: buckets}, second: 100},
+		{name: "overhead again", overhead: buckets, overheadTokens: 100},
+	} {
+		replaceUsage(t, s, "sess-1", step.tasks, step.overhead)
+		report, err := s.ProjectCost(t.Context(), "horndb", time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Totals) != 1 || report.Totals[0].Tokens.Input != 100 || report.Totals[0].OverheadTokens.Input != step.overheadTokens {
+			t.Errorf("%s: project totals %+v, want 100 tokens, %d of them overhead", step.name, report.Totals, step.overheadTokens)
+		}
+		for lease, want := range map[*Lease]int64{first: step.first, second: step.second} {
+			sess, err := s.AgentSession(t.Context(), lease.ID, "claude-code", "sess-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := sess.InputTokens; (got == nil && want != 0) || (got != nil && *got != want) {
+				t.Errorf("%s: lease %d holds %s input tokens, want %d", step.name, lease.ID, nullable(got), want)
+			}
+		}
 	}
 }
 
-// Reclassification in the other direction: tokens reported as overhead, then
-// re-reported against the task once its session is reachable again. The
-// overhead row must be released as the task row takes them, or the day
-// doubles just as it did the other way round.
-func TestReportProjectSessionUsageMovesOverheadBackToATask(t *testing.T) {
+func TestReplaceSessionUsageRejectsInvalidInput(t *testing.T) {
 	t.Parallel()
 	s, _ := openLeaseStore(t)
-	ctx := t.Context()
 	lease := usageSession(t, s, "host:/.worktrees/one", "sess-1")
-	taskID := lease.TaskID
-	buckets := []SessionUsageBucket{{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100, Output: 10}}}
-
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-1",
-		map[string][]SessionUsageBucket{"": buckets}); err != nil {
-		t.Fatalf("first report: %v", err)
-	}
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-1",
-		map[string][]SessionUsageBucket{taskID: buckets}); err != nil {
-		t.Fatalf("second report: %v", err)
-	}
-
-	report, err := s.ProjectCost(ctx, "horndb", time.Time{}, time.Time{})
-	if err != nil {
-		t.Fatalf("ProjectCost: %v", err)
-	}
-	if len(report.Days) != 1 {
-		t.Fatalf("got %d days, want 1: %+v", len(report.Days), report.Days)
-	}
-	d := report.Days[0]
-	if d.Tokens.Input != 100 {
-		t.Errorf("combined input = %d, want 100", d.Tokens.Input)
-	}
-	if d.OverheadTokens.Input != 0 {
-		t.Errorf("overhead input = %d, want 0 — the task took these tokens back", d.OverheadTokens.Input)
+	other := usageSession(t, s, "host:/.worktrees/two", "sess-2")
+	rowID := sessionRowID(t, s, lease.ID, "claude-code", "sess-1")
+	good := SessionUsageBucket{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Output: 1}}
+	for name, tc := range map[string]struct {
+		change func(*SessionUsage)
+		want   error
+	}{
+		"unknown agent":         {func(u *SessionUsage) { u.Agent = "not-an-agent" }, ErrInvalidInput},
+		"no session id":         {func(u *SessionUsage) { u.SessionID = "" }, ErrInvalidInput},
+		"no model":              {func(u *SessionUsage) { u.Tasks[rowID][0].Model = "" }, ErrInvalidInput},
+		"no day":                {func(u *SessionUsage) { u.Tasks[rowID][0].Day = time.Time{} }, ErrInvalidInput},
+		"day not replaced":      {func(u *SessionUsage) { u.Tasks[rowID][0].Day = usageDay2 }, ErrInvalidInput},
+		"negative tokens":       {func(u *SessionUsage) { u.Tasks[rowID][0].Tokens.CacheRead = -1 }, ErrInvalidInput},
+		"another session's row": {func(u *SessionUsage) { u.Tasks[sessionRowID(t, s, other.ID, "claude-code", "sess-2")] = nil }, ErrNotFound},
+	} {
+		u := sessionUsage(usageDay1)
+		u.Tasks = map[int64][]SessionUsageBucket{rowID: {good}}
+		tc.change(&u)
+		if _, err := s.ReplaceSessionUsage(t.Context(), u); !errors.Is(err, tc.want) {
+			t.Errorf("%s: got %v, want %v", name, err, tc.want)
+		}
+		if rows := sessionUsageRows(t, s, lease, "sess-1"); len(rows) != 0 {
+			t.Errorf("%s: stored %+v", name, rows)
+		}
 	}
 }
 
-// A task named in the classification that this actor never opened a session
-// for cannot be billed, but the tokens were still spent: they land in
-// overhead rather than being dropped (WL-REQ-38).
-func TestReportProjectSessionUsageUnreachableTaskBillsToOverhead(t *testing.T) {
+// Opus 5.5's list price, in every token class: 4 input, 20 output, 0.20 cache
+// read, 5 for a five-minute and 8 for a one-hour cache write per million.
+func TestOpus55PricePerClass(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	if err := s.UpsertModelPrice(t.Context(), ModelPrice{Model: "claude-opus-5-5", EffectiveFrom: usageDay1,
+		InputMicros: 4_000_000, OutputMicros: 20_000_000, CacheReadMicros: 200_000,
+		CacheWrite5mMicros: 5_000_000, CacheWrite1hMicros: 8_000_000}); err != nil {
+		t.Fatal(err)
+	}
+	for want, tokens := range map[string]TokenCounts{
+		"4.000000":  {Input: 1e6},
+		"20.000000": {Output: 1e6},
+		"0.200000":  {CacheRead: 1e6},
+		"5.000000":  {CacheWrite5m: 1e6},
+		"8.000000":  {CacheWrite1h: 1e6},
+		"37.200000": {Input: 1e6, Output: 1e6, CacheRead: 1e6, CacheWrite5m: 1e6, CacheWrite1h: 1e6},
+	} {
+		replaceUsage(t, s, "sess-1", nil, []SessionUsageBucket{{Day: usageDay1, Model: "claude-opus-5-5", Tokens: tokens}})
+		report, err := s.ProjectCost(t.Context(), "horndb", time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Totals) != 1 || report.Totals[0].Cost != want {
+			t.Errorf("%+v costs %+v, want %s", tokens, report.Totals, want)
+		}
+	}
+}
+
+func TestTaskCostSplitsModelsAndEfforts(t *testing.T) {
+	t.Parallel()
+	s, _ := openLeaseStore(t)
+	lease := usageSession(t, s, "host:/.worktrees/one", "sess-1")
+	reportUsage(t, s, lease, "sess-1", []SessionUsageBucket{
+		{Day: usageDay1, Model: "claude-sonnet-5", Effort: "low", Tokens: TokenCounts{Output: 1000}},
+		{Day: usageDay1, Model: "claude-sonnet-5", Effort: "high", Tokens: TokenCounts{Output: 2000}},
+		{Day: usageDay2, Model: "claude-sonnet-5", Effort: "high", Tokens: TokenCounts{Output: 3000}},
+		{Day: usageDay2, Model: "vendor-model", Tokens: TokenCounts{Output: 7}},
+	})
+	tc, err := s.TaskCost(t.Context(), lease.TaskID, false, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ModelCost{
+		{Model: "claude-sonnet-5", Effort: "high", Speed: "standard", Currency: "USD", Tokens: TokenCounts{Output: 5000}, Cost: "0.050000"},
+		{Model: "claude-sonnet-5", Effort: "low", Speed: "standard", Currency: "USD", Tokens: TokenCounts{Output: 1000}, Cost: "0.010000"},
+		{Model: "vendor-model", Speed: "standard", Currency: "USD", Tokens: TokenCounts{Output: 7}, Cost: "0.000000", UnpricedTokens: 7},
+	}
+	if !slices.Equal(tc.Models, want) {
+		t.Errorf("models:\n got %+v\nwant %+v", tc.Models, want)
+	}
+}
+
+func TestUsageSyncState(t *testing.T) {
 	t.Parallel()
 	s := openTaskStore(t)
 	ctx := t.Context()
-
-	if err := s.ReportProjectSessionUsage(ctx, "horndb", "claude-code", "sess-1",
-		map[string][]SessionUsageBucket{
-			"HORN-999": {{Day: usageDay1, Model: "claude-sonnet-5", Tokens: TokenCounts{Input: 100, Output: 10}}},
-		}); err != nil {
-		t.Fatalf("session usage: %v", err)
+	if at, err := s.LastUsageSync(ctx); err != nil || !at.IsZero() {
+		t.Fatalf("before the first read: %v, %v", at, err)
 	}
-
-	report, err := s.ProjectCost(ctx, "horndb", time.Time{}, time.Time{})
-	if err != nil {
-		t.Fatalf("ProjectCost: %v", err)
+	for _, want := range []time.Time{usageDay1, usageDay2} {
+		if err := s.RecordUsageSync(ctx, want); err != nil {
+			t.Fatal(err)
+		}
+		if at, err := s.LastUsageSync(ctx); err != nil || !at.Equal(want) {
+			t.Fatalf("LastUsageSync = %v, %v; want %v", at, err, want)
+		}
 	}
-	if len(report.Days) != 1 {
-		t.Fatalf("got %d days, want 1: %+v", len(report.Days), report.Days)
+	unlock, ok, err := s.LockUsageSync(ctx)
+	if err != nil || !ok {
+		t.Fatalf("first lock: %v, %v", ok, err)
 	}
-	if got := report.Days[0].OverheadTokens.Input; got != 100 {
-		t.Errorf("overhead input = %d, want 100 — an unreachable task's tokens are not dropped", got)
+	if _, ok, err := s.LockUsageSync(ctx); err != nil || ok {
+		t.Fatalf("second lock: %v, %v; want it refused", ok, err)
+	}
+	unlock()
+	if unlock, ok, err := s.LockUsageSync(ctx); err != nil || !ok {
+		t.Fatalf("lock after unlock: %v, %v", ok, err)
+	} else {
+		unlock()
 	}
 }

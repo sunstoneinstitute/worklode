@@ -131,7 +131,7 @@ func TestTouchAgentSessionStartsThenHeartbeats(t *testing.T) {
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
 
-	sess, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "2.0.1", "sess-1", nil)
+	sess, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "2.0.1", "sess-1")
 	if err != nil {
 		t.Fatalf("first touch: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestTouchAgentSessionStartsThenHeartbeats(t *testing.T) {
 	// A second touch is a heartbeat: same row, later last_seen_at, unchanged
 	// started_at.
 	*now = now.Add(5 * time.Minute)
-	again, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "2.0.1", "sess-1", nil)
+	again, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "2.0.1", "sess-1")
 	if err != nil {
 		t.Fatalf("second touch: %v", err)
 	}
@@ -194,17 +194,17 @@ func TestTouchAgentSessionRejectsNonHolderAndBadAgent(t *testing.T) {
 	if err := s.CreateActor(ctx, "mallory", "agent", "Mallory", false); err != nil {
 		t.Fatalf("create actor: %v", err)
 	}
-	_, err := s.TouchAgentSession(ctx, lease.TaskID, "mallory", "claude-code", "", "sess-x", nil)
+	_, err := s.TouchAgentSession(ctx, lease.TaskID, "mallory", "claude-code", "", "sess-x")
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("non-holder: got %v, want ErrNotFound", err)
 	}
 
-	_, err = s.TouchAgentSession(ctx, lease.TaskID, "stig", "not-a-tool", "", "sess-1", nil)
+	_, err = s.TouchAgentSession(ctx, lease.TaskID, "stig", "not-a-tool", "", "sess-1")
 	if !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("bad agent: got %v, want ErrInvalidInput", err)
 	}
 
-	_, err = s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "", nil)
+	_, err = s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "")
 	if !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("empty session id: got %v, want ErrInvalidInput", err)
 	}
@@ -216,7 +216,7 @@ func TestTouchAgentSessionEmptyVersionIsNull(t *testing.T) {
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
 
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch: %v", err)
 	}
 
@@ -253,14 +253,14 @@ func TestAgentSessionsForLease(t *testing.T) {
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
 	other := leaseForTest(t, s, "host:/.worktrees/two")
 
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch sess-1: %v", err)
 	}
 	*now = now.Add(time.Minute)
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "codex", "", "sess-2", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "codex", "", "sess-2"); err != nil {
 		t.Fatalf("touch sess-2: %v", err)
 	}
-	if _, err := s.TouchAgentSession(ctx, other.TaskID, "stig", "claude-code", "", "sess-3", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, other.TaskID, "stig", "claude-code", "", "sess-3"); err != nil {
 		t.Fatalf("touch sess-3 on other lease: %v", err)
 	}
 
@@ -286,100 +286,29 @@ func TestAgentSessionsForLease(t *testing.T) {
 	}
 }
 
-func TestEndAgentSessionStampsEndedAtAndUsage(t *testing.T) {
+func TestEndAgentSessionStampsEndedAt(t *testing.T) {
 	t.Parallel()
 	s, now := openLeaseStore(t)
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
 
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch: %v", err)
+	}
+	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown session: got %v, want ErrNotFound", err)
 	}
 
 	*now = now.Add(time.Hour)
-	in, out := int64(1200), int64(340)
-	amount := "1.234500"
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1",
-		SessionUsage{InputTokens: &in, OutputTokens: &out, CostAmount: &amount}); err != nil {
+	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1"); err != nil {
 		t.Fatalf("end: %v", err)
 	}
-
 	sess, err := s.AgentSession(ctx, lease.ID, "claude-code", "sess-1")
 	if err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	if sess.EndedAt == nil {
-		t.Fatal("ended_at was not stamped")
-	}
-	if sess.InputTokens == nil || *sess.InputTokens != in {
-		t.Fatalf("input_tokens: got %v, want %d", sess.InputTokens, in)
-	}
-	if sess.OutputTokens == nil || *sess.OutputTokens != out {
-		t.Fatalf("output_tokens: got %v, want %d", sess.OutputTokens, out)
-	}
-	// An amount reported without a currency lands as USD: the column DEFAULT
-	// does not fire on the UPDATE path.
-	if sess.CostCurrency != "USD" {
-		t.Fatalf("cost_currency: got %q, want %q", sess.CostCurrency, "USD")
-	}
-	if sess.CostAmount == nil || *sess.CostAmount != amount {
-		t.Fatalf("cost_amount: got %v, want %s", sess.CostAmount, amount)
-	}
-}
-
-func TestEndAgentSessionCurrencyAndUnknownSession(t *testing.T) {
-	t.Parallel()
-	s, _ := openLeaseStore(t)
-	ctx := t.Context()
-	lease := leaseForTest(t, s, "host:/.worktrees/one")
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
-		t.Fatalf("touch: %v", err)
-	}
-
-	amount := "2.500000"
-	err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1",
-		SessionUsage{CostAmount: &amount, CostCurrency: "dollars"})
-	if !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("bad currency: got %v, want ErrInvalidInput", err)
-	}
-
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1",
-		SessionUsage{CostAmount: &amount, CostCurrency: "EUR"}); err != nil {
-		t.Fatalf("EUR cost: %v", err)
-	}
-	sess, err := s.AgentSession(ctx, lease.ID, "claude-code", "sess-1")
-	if err != nil {
-		t.Fatalf("read back: %v", err)
-	}
-	if sess.CostCurrency != "EUR" {
-		t.Fatalf("cost_currency: got %q, want EUR", sess.CostCurrency)
-	}
-
-	err = s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "nope", SessionUsage{})
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("unknown session: got %v, want ErrNotFound", err)
-	}
-}
-
-func TestEndAgentSessionRejectsMalformedCostAmount(t *testing.T) {
-	t.Parallel()
-	s, _ := openLeaseStore(t)
-	ctx := t.Context()
-	lease := leaseForTest(t, s, "host:/.worktrees/one")
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
-		t.Fatalf("touch: %v", err)
-	}
-
-	garbage := "abc"
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1",
-		SessionUsage{CostAmount: &garbage}); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("garbage amount: got %v, want ErrInvalidInput", err)
-	}
-
-	overPrecision := "9999999999999"
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1",
-		SessionUsage{CostAmount: &overPrecision}); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("over-precision amount: got %v, want ErrInvalidInput", err)
+	if sess.EndedAt == nil || !sess.EndedAt.Equal(*now) {
+		t.Fatalf("ended_at = %v, want %v", sess.EndedAt, *now)
 	}
 }
 
@@ -388,69 +317,41 @@ func TestEndAgentSessionRepeatCloseWithoutReopenIsNotFound(t *testing.T) {
 	s, _ := openLeaseStore(t)
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch: %v", err)
 	}
 
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1", SessionUsage{}); err != nil {
+	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1"); err != nil {
 		t.Fatalf("first end: %v", err)
 	}
 
-	err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1", SessionUsage{})
+	err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1")
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("repeat close without reopen: got %v, want ErrNotFound", err)
 	}
 }
 
-func TestEndAgentSessionCurrencyOnlyLeavesCostAmountNil(t *testing.T) {
-	t.Parallel()
-	s, _ := openLeaseStore(t)
-	ctx := t.Context()
-	lease := leaseForTest(t, s, "host:/.worktrees/one")
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
-		t.Fatalf("touch: %v", err)
-	}
-
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1",
-		SessionUsage{CostCurrency: "EUR"}); err != nil {
-		t.Fatalf("currency-only end: %v", err)
-	}
-
-	sess, err := s.AgentSession(ctx, lease.ID, "claude-code", "sess-1")
-	if err != nil {
-		t.Fatalf("read back: %v", err)
-	}
-	if sess.CostAmount != nil {
-		t.Fatalf("cost_amount: got %v, want nil (no amount was reported)", *sess.CostAmount)
-	}
-}
-
-func TestEndAgentSessionAfterReopenStoresSecondClose(t *testing.T) {
+func TestEndAgentSessionAfterReopen(t *testing.T) {
 	t.Parallel()
 	s, now := openLeaseStore(t)
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch: %v", err)
 	}
 
 	*now = now.Add(time.Hour)
-	firstIn := int64(100)
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1",
-		SessionUsage{InputTokens: &firstIn}); err != nil {
+	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1"); err != nil {
 		t.Fatalf("first end: %v", err)
 	}
 
 	*now = now.Add(time.Hour)
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("reopen touch: %v", err)
 	}
 
 	*now = now.Add(time.Hour)
-	secondIn := int64(500)
-	amount := "3.000000"
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1",
-		SessionUsage{InputTokens: &secondIn, CostAmount: &amount}); err != nil {
+	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1"); err != nil {
 		t.Fatalf("second end: %v", err)
 	}
 
@@ -458,14 +359,8 @@ func TestEndAgentSessionAfterReopenStoresSecondClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	if sess.EndedAt == nil {
-		t.Fatal("ended_at was not stamped on second close")
-	}
-	if sess.InputTokens == nil || *sess.InputTokens != secondIn {
-		t.Fatalf("input_tokens after second close: got %v, want %d", sess.InputTokens, secondIn)
-	}
-	if sess.CostAmount == nil || *sess.CostAmount != amount {
-		t.Fatalf("cost_amount after second close: got %v, want %s", sess.CostAmount, amount)
+	if sess.EndedAt == nil || !sess.EndedAt.Equal(*now) {
+		t.Fatalf("ended_at after second close = %v, want %v", sess.EndedAt, *now)
 	}
 
 	var endedEvents int
@@ -485,19 +380,19 @@ func TestTouchAgentSessionReopensClosedSession(t *testing.T) {
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
 
-	sess, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil)
+	sess, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1")
 	if err != nil {
 		t.Fatalf("first touch: %v", err)
 	}
 	rowID := sessionRowID(t, s, lease.ID, "claude-code", "sess-1")
 
 	*now = now.Add(time.Hour)
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1", SessionUsage{}); err != nil {
+	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1"); err != nil {
 		t.Fatalf("end: %v", err)
 	}
 
 	*now = now.Add(time.Hour)
-	reopened, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil)
+	reopened, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1")
 	if err != nil {
 		t.Fatalf("touch after end: %v", err)
 	}
@@ -542,7 +437,7 @@ func TestReleaseClosesOpenAgentSessions(t *testing.T) {
 	s, _ := openLeaseStore(t)
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch: %v", err)
 	}
 	if got := openSessions(t, s, lease.ID); got != 1 {
@@ -562,7 +457,7 @@ func TestExpiryClosesOpenAgentSessions(t *testing.T) {
 	s, now := openLeaseStore(t)
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch: %v", err)
 	}
 	if got := openSessions(t, s, lease.ID); got != 1 {
@@ -587,7 +482,7 @@ func TestCloseActiveLeaseClosesOpenAgentSessions(t *testing.T) {
 	s, _ := openLeaseStore(t)
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch: %v", err)
 	}
 	if got := openSessions(t, s, lease.ID); got != 1 {
@@ -614,10 +509,10 @@ func TestLeaseCloseKeepsOriginalEndedAt(t *testing.T) {
 	s, now := openLeaseStore(t)
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch: %v", err)
 	}
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1", SessionUsage{}); err != nil {
+	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1"); err != nil {
 		t.Fatalf("end: %v", err)
 	}
 	ended, err := s.AgentSession(ctx, lease.ID, "claude-code", "sess-1")
@@ -649,10 +544,10 @@ func TestLeaseCloseLeavesOtherLeaseSessionsOpen(t *testing.T) {
 	ctx := t.Context()
 	leaseA := leaseForTest(t, s, "host:/.worktrees/one")
 	leaseB := leaseForTest(t, s, "host:/.worktrees/two")
-	if _, err := s.TouchAgentSession(ctx, leaseA.TaskID, "stig", "claude-code", "", "sess-a", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, leaseA.TaskID, "stig", "claude-code", "", "sess-a"); err != nil {
 		t.Fatalf("touch A: %v", err)
 	}
-	if _, err := s.TouchAgentSession(ctx, leaseB.TaskID, "stig", "claude-code", "", "sess-b", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, leaseB.TaskID, "stig", "claude-code", "", "sess-b"); err != nil {
 		t.Fatalf("touch B: %v", err)
 	}
 
@@ -682,7 +577,7 @@ func TestTouchAgentSessionAfterReleaseIsNotFoundAndCreatesNoRow(t *testing.T) {
 		t.Fatalf("release: %v", err)
 	}
 
-	_, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil)
+	_, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1")
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("touch after release: got %v, want ErrNotFound", err)
 	}
@@ -715,7 +610,7 @@ func TestTouchAgentSessionInsertRaceWithLeaseClose(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_, _ = s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil)
+			_, _ = s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1")
 		}()
 		go func() {
 			defer wg.Done()
@@ -739,7 +634,7 @@ func TestAgentSessionAcceptsCopilot(t *testing.T) {
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
 
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "copilot", "", "sess-copilot", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "copilot", "", "sess-copilot"); err != nil {
 		t.Fatalf("touch as copilot: %v", err)
 	}
 }
@@ -751,11 +646,11 @@ func TestOpenAgentSessionsForProject(t *testing.T) {
 	one := leaseForTest(t, s, "host:/.worktrees/one")
 	two := leaseForTest(t, s, "host:/.worktrees/two")
 
-	if _, err := s.TouchAgentSession(ctx, one.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, one.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch sess-1: %v", err)
 	}
 	*now = now.Add(time.Minute)
-	if _, err := s.TouchAgentSession(ctx, two.TaskID, "stig", "codex", "", "sess-2", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, two.TaskID, "stig", "codex", "", "sess-2"); err != nil {
 		t.Fatalf("touch sess-2: %v", err)
 	}
 
@@ -795,10 +690,10 @@ func TestOpenAgentSessionsForProjectExcludesEndedSessions(t *testing.T) {
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
 
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch: %v", err)
 	}
-	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1", SessionUsage{}); err != nil {
+	if err := s.EndAgentSession(ctx, lease.TaskID, "stig", "claude-code", "sess-1"); err != nil {
 		t.Fatalf("end: %v", err)
 	}
 
@@ -820,7 +715,7 @@ func TestOpenAgentSessionsForProjectExcludesReleasedLeases(t *testing.T) {
 	ctx := t.Context()
 	lease := leaseForTest(t, s, "host:/.worktrees/one")
 
-	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1", nil); err != nil {
+	if _, err := s.TouchAgentSession(ctx, lease.TaskID, "stig", "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch: %v", err)
 	}
 	// Expire the lease rather than releasing it: expiry is the path that does

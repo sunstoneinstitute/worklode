@@ -7493,55 +7493,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{id}/session-usage": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Record one agent session's usage across a project */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["ProjectSessionUsageInput"];
-                };
-            };
-            responses: {
-                /** @description No Content */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{id}/settings": {
         parameters: {
             query?: never;
@@ -12895,7 +12846,6 @@ export interface components {
             agent?: string;
             agent_version?: string;
             session_id?: string;
-            usage?: components["schemas"]["SessionUsageBucket"][];
         };
         AnswerDecisionInput: {
             freetext?: string;
@@ -14235,12 +14185,7 @@ export interface components {
         };
         EndAgentSessionInput: {
             agent?: string;
-            cost_amount?: null | string;
-            cost_currency?: string;
-            input_tokens?: null | number;
-            output_tokens?: null | number;
             session_id?: string;
-            usage?: components["schemas"]["SessionUsageBucket"][] | null;
         };
         EnterStageInput: {
             notes?: string;
@@ -14807,6 +14752,25 @@ export interface components {
             tasks_closed?: number;
             tasks_total?: number;
         };
+        ModelCost: {
+            /** Format: int64 */
+            cache_read_tokens?: number;
+            /** Format: int64 */
+            cache_write_1h_tokens?: number;
+            /** Format: int64 */
+            cache_write_5m_tokens?: number;
+            cost_amount?: string;
+            currency?: string;
+            effort?: string;
+            /** Format: int64 */
+            input_tokens?: number;
+            model?: string;
+            /** Format: int64 */
+            output_tokens?: number;
+            speed?: string;
+            /** Format: int64 */
+            unpriced_tokens?: number;
+        };
         MorningBrief: {
             can_review?: boolean;
             /** Format: int64 */
@@ -15227,13 +15191,6 @@ export interface components {
             groups?: components["schemas"]["ProgressGroup"][] | null;
             project?: string;
             rally?: components["schemas"]["RallyBand"];
-        };
-        ProjectSessionUsageInput: {
-            agent?: string;
-            by_task?: {
-                [key: string]: components["schemas"]["SessionUsageBucket"][];
-            } | null;
-            external_session_id?: string;
         };
         ProjectSettingsInput: {
             [key: string]: unknown;
@@ -15896,21 +15853,6 @@ export interface components {
             text?: string;
             url?: string;
         };
-        SessionUsageBucket: {
-            /** Format: int64 */
-            cache_read_tokens?: number;
-            /** Format: int64 */
-            cache_write_1h_tokens?: number;
-            /** Format: int64 */
-            cache_write_5m_tokens?: number;
-            day?: string;
-            /** Format: int64 */
-            input_tokens?: number;
-            model?: string;
-            /** Format: int64 */
-            output_tokens?: number;
-            speed?: string;
-        };
         SetChecklistItemInput: {
             checked?: boolean;
             ordinal?: null | number;
@@ -16093,6 +16035,7 @@ export interface components {
         TaskCost: {
             cost?: components["schemas"]["CostReport"];
             includes_children?: boolean;
+            models?: components["schemas"]["ModelCost"][] | null;
             sessions?: number;
             task?: string;
         };

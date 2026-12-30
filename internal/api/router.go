@@ -555,11 +555,8 @@ var routeGuards = map[string]routeGuard{
 	"DELETE /api/v1/projects/{id}/lead-handoff":         guarded(permCrewWrite),
 	"POST /api/v1/projects/{id}/lead-handoff/accept":    sessionOnly(permCrewWrite),
 	"POST /api/v1/projects/{id}/lead-handoff/authorize": sessionOnly(permCrewWrite),
-	// Reporting overhead usage (WL-REQ-40) is not a claim on any one task,
-	// so every authenticated role may report it — see permProjectReport.
-	"POST /api/v1/projects/{id}/session-usage": guarded(permProjectReport),
-	"POST /api/v1/projects":                    guarded(permProjectAdmin),
-	"PATCH /api/v1/projects/{id}":              guarded(permProjectAdmin),
+	"POST /api/v1/projects":                             guarded(permProjectAdmin),
+	"PATCH /api/v1/projects/{id}":                       guarded(permProjectAdmin),
 	// Settings writes get the same guard as focus (the PATCH above): a
 	// project setting like plan_tokens_hard changes what every caller's
 	// plan writes are refused against, not just the one making the change.

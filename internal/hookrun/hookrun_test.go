@@ -650,25 +650,6 @@ func addWorktreeAt(t *testing.T, root, base, taskID, slug string) string {
 	return dir
 }
 
-// writeTranscript writes a JSONL transcript and returns its path.
-func writeTranscript(t *testing.T, lines ...string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "transcript.jsonl")
-	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatalf("write transcript: %v", err)
-	}
-	return path
-}
-
-// transcriptLine builds one assistant entry with the given identity and usage.
-func transcriptLine(cwd, msgID, model string, in, write5m, write1h, read, out int64) string {
-	return fmt.Sprintf(`{"type":"assistant","cwd":%q,"timestamp":"2026-07-31T10:00:00Z",`+
-		`"message":{"id":%q,"model":%q,"usage":{"input_tokens":%d,`+
-		`"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":%d,`+
-		`"cache_creation":{"ephemeral_5m_input_tokens":%d,"ephemeral_1h_input_tokens":%d}}}}`,
-		cwd, msgID, model, in, write5m+write1h, read, out, write5m, write1h)
-}
-
 // TestCompactBriefNamesBlockerOnce: a brief has a blocker entry per edge, and
 // the injected line names each task once.
 func TestCompactBriefNamesBlockerOnce(t *testing.T) {

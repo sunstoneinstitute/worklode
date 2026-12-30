@@ -78,15 +78,6 @@ func (c *Client) ProjectDetail(ctx context.Context, id string, from, to time.Tim
 	return doJSON[model.ProjectDetail](ctx, c, http.MethodGet, withParams("/api/v1/projects/"+url.PathEscape(id), p), nil, "project detail")
 }
 
-// ReportProjectSessionUsage calls POST /api/v1/projects/{id}/session-usage:
-// report one session's complete usage across the project, every task it
-// billed plus the remainder, replaced together (WL-REQ-40).
-func (c *Client) ReportProjectSessionUsage(ctx context.Context, projectID string, in model.ProjectSessionUsageInput) error {
-	_, err := c.do(ctx, http.MethodPost,
-		"/api/v1/projects/"+url.PathEscape(projectID)+"/session-usage", in)
-	return err
-}
-
 // GetProject returns one project by id, or a *ClientError with Status 404 if
 // no such project exists. There is no single-project GET endpoint, so this
 // filters the project list.

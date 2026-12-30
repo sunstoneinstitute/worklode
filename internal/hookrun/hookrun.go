@@ -82,9 +82,8 @@ const heartbeatDebounce = time.Minute
 // Code sends cwd/session_id/hook_event_name/tool_input; a git pre-commit hook
 // sends no stdin at all, so every field is optional.
 //
-// A harness also sends transcript_path, and Worklode deliberately does not
-// read it: token accounting is Edge Agent telemetry's, not this hook's (see
-// reportSession).
+// A harness also sends transcript_path. Worklode does not read it: the server
+// takes token usage from ClickHouse (WL-REQ-279).
 type Payload struct {
 	Cwd           string          `json:"cwd"`
 	SessionID     string          `json:"session_id"`
@@ -402,10 +401,8 @@ func (o Options) agentName() string {
 // heartbeat time. Like every hookrun backbone call it is bounded and
 // downgrades failure to a warning.
 //
-// Lifecycle only. This hook once also parsed the agent's transcript and
-// posted the session's running token total; Edge Agent telemetry is the live
-// source of those numbers now, and it reports replacement totals to the same
-// backbone endpoint.
+// Lifecycle only. The server reads token usage from ClickHouse and bills it to
+// the tasks whose leases this registers the session on (WL-REQ-1730).
 //
 // A touch can come back with EndedAt set: the lease closed between this
 // call's ActiveLease check and its write, so the store left the session
@@ -427,7 +424,7 @@ func reportSession(ctx context.Context, opts Options, c *cli.Client, taskID, roo
 		return
 	}
 	sctx, cancel := context.WithTimeout(ctx, backboneTimeout)
-	sess, _, err := c.TouchAgentSession(sctx, taskID, opts.agentName(), "", sessionID, nil)
+	sess, _, err := c.TouchAgentSession(sctx, taskID, opts.agentName(), "", sessionID)
 	cancel()
 	if err != nil {
 		warn(opts, "report agent session on %s: %v", taskID, err)

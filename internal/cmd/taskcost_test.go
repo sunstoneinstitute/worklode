@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 func TestTaskCostCmd(t *testing.T) {
-	_, c := lifecycleTestServer(t)
+	st, c := lifecycleTestServer(t)
 	setupProject(t, c)
 	task := createTestTask(t, c, "Cost me")
 	ctx := context.Background()
@@ -18,16 +20,19 @@ func TestTaskCostCmd(t *testing.T) {
 	if _, _, err := c.ClaimTask(ctx, task.ID, "host:/wt-1", 0); err != nil {
 		t.Fatalf("claim: %v", err)
 	}
-	if _, _, err := c.TouchAgentSession(ctx, task.ID, "claude-code", "", "sess-1", nil); err != nil {
+	if _, _, err := c.TouchAgentSession(ctx, task.ID, "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("touch agent session: %v", err)
 	}
-	usage := []model.SessionUsageBucket{{
-		Day: "2026-07-31", Model: "claude-sonnet-5", InputTokens: 1_000_000, OutputTokens: 100_000,
-	}}
-	if err := c.EndAgentSession(ctx, task.ID, model.EndAgentSessionInput{
-		Agent: "claude-code", SessionID: "sess-1", Usage: usage,
+	windows, err := st.SessionWindows(ctx, []string{"sess-1"})
+	if err != nil {
+		t.Fatalf("SessionWindows: %v", err)
+	}
+	day := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
+	if _, err := st.ReplaceSessionUsage(ctx, store.SessionUsage{SessionID: "sess-1", Agent: "claude-code", Days: []time.Time{day},
+		Tasks: map[int64][]store.SessionUsageBucket{windows["sess-1"][0].RowID: {{
+			Day: day, Model: "claude-sonnet-5", Tokens: store.TokenCounts{Input: 1_000_000, Output: 100_000}}}},
 	}); err != nil {
-		t.Fatalf("end agent session: %v", err)
+		t.Fatalf("ReplaceSessionUsage: %v", err)
 	}
 
 	// --json is the raw server response.
@@ -55,7 +60,9 @@ func TestTaskCostCmd(t *testing.T) {
 	want := task.ID + "\n" +
 		"sessions with recorded usage: 1\n" +
 		"\ncost, all time: 3.00 USD\n" +
-		"  2026-07-31  3.00  in 1.0M  cache-w 0  cache-r 0  out 100.0k\n"
+		"  2026-07-31  3.00  in 1.0M  cache-w 0  cache-r 0  out 100.0k\n" +
+		"\nby model and effort:\n" +
+		"  claude-sonnet-5  -  3.00 USD  in 1.0M  cache-w 0  cache-r 0  out 100.0k\n"
 	if out != want {
 		t.Fatalf("task cost output:\n%s\nwant:\n%s", out, want)
 	}

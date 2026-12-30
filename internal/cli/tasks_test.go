@@ -425,7 +425,7 @@ func TestClientBriefAndRebindWorktree(t *testing.T) {
 // session, and priced usage report: --days/--children reach the server as
 // from/to/children, and the returned report matches what was billed.
 func TestClientTaskCost(t *testing.T) {
-	_, c, _ := newTestServer(t)
+	st, c, _ := newTestServer(t)
 	ctx := context.Background()
 	if _, _, err := c.CreateProject(ctx, model.CreateProjectInput{ID: "proj", Name: "Project", Key: "WL"}); err != nil {
 		t.Fatalf("CreateProject: %v", err)
@@ -437,18 +437,21 @@ func TestClientTaskCost(t *testing.T) {
 	if _, _, err := c.ClaimTask(ctx, task.ID, "host:/wt-1", 0); err != nil {
 		t.Fatalf("ClaimTask: %v", err)
 	}
-	if _, _, err := c.TouchAgentSession(ctx, task.ID, "claude-code", "", "sess-1", nil); err != nil {
+	if _, _, err := c.TouchAgentSession(ctx, task.ID, "claude-code", "", "sess-1"); err != nil {
 		t.Fatalf("TouchAgentSession: %v", err)
 	}
 	// Priced by migration 0008's seeded rate for claude-sonnet-5 (standard,
 	// $2/$10 per MTok before 2026-09-01): 1e6 input + 1e5 output = $3.000000.
-	usage := []model.SessionUsageBucket{{
-		Day: "2026-07-31", Model: "claude-sonnet-5", InputTokens: 1_000_000, OutputTokens: 100_000,
-	}}
-	if err := c.EndAgentSession(ctx, task.ID, model.EndAgentSessionInput{
-		Agent: "claude-code", SessionID: "sess-1", Usage: usage,
+	windows, err := st.SessionWindows(ctx, []string{"sess-1"})
+	if err != nil {
+		t.Fatalf("SessionWindows: %v", err)
+	}
+	day := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
+	if _, err := st.ReplaceSessionUsage(ctx, store.SessionUsage{SessionID: "sess-1", Agent: "claude-code", Days: []time.Time{day},
+		Tasks: map[int64][]store.SessionUsageBucket{windows["sess-1"][0].RowID: {{
+			Day: day, Model: "claude-sonnet-5", Tokens: store.TokenCounts{Input: 1_000_000, Output: 100_000}}}},
 	}); err != nil {
-		t.Fatalf("EndAgentSession: %v", err)
+		t.Fatalf("ReplaceSessionUsage: %v", err)
 	}
 
 	// Unbounded window: the usage day is inside it.
@@ -668,7 +671,7 @@ func TestClientAgentSession(t *testing.T) {
 		t.Fatalf("ClaimTask: %v", err)
 	}
 
-	sess, _, err := c.TouchAgentSession(ctx, task.ID, "claude-code", "2.0.1", "sess-1", nil)
+	sess, _, err := c.TouchAgentSession(ctx, task.ID, "claude-code", "2.0.1", "sess-1")
 	if err != nil {
 		t.Fatalf("TouchAgentSession: %v", err)
 	}

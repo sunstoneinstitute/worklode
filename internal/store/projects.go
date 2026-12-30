@@ -484,6 +484,27 @@ func (s *Store) MappedRepos(ctx context.Context) ([]string, error) {
 	})
 }
 
+// ProjectsByRepo returns the project id of every mapped repo.
+func (s *Store) ProjectsByRepo(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT repo, project_id FROM project_repos`)
+	if err != nil {
+		return nil, fmt.Errorf("list projects by repo: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var repo, projectID string
+		if err := rows.Scan(&repo, &projectID); err != nil {
+			return nil, fmt.Errorf("list projects by repo: %w", err)
+		}
+		out[repo] = projectID
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list projects by repo: %w", err)
+	}
+	return out, nil
+}
+
 // ListReposForProjects is the bulk form of ListRepos: the repos mapped to
 // every project in one query, keyed by project id. A list endpoint reporting
 // repos by calling ListRepos per row would issue one query per project.

@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -73,5 +74,28 @@ func TestTaskSessionWindows(t *testing.T) {
 	}
 	if got := spans(task()); got != nil {
 		t.Errorf("a task with no lease = %q", got)
+	}
+
+	// By session, the same spans with no task named, in order and each with
+	// the registration that owns it.
+	byTask := map[string][]SessionWindow{}
+	for _, taskID := range []string{a, b} {
+		ws, err := s.TaskSessionWindows(t.Context(), taskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range ws {
+			byTask[w.Session] = append(byTask[w.Session], w)
+		}
+	}
+	for _, ws := range byTask {
+		slices.SortFunc(ws, func(a, b SessionWindow) int { return a.From.Compare(b.From) })
+	}
+	bySession, err := s.SessionWindows(t.Context(), []string{"s1", "s2", "unknown"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.EqualFunc(bySession, byTask, slices.Equal) || len(bySession["s1"]) != 5 {
+		t.Errorf("SessionWindows = %+v, want what the tasks have: %+v", bySession, byTask)
 	}
 }

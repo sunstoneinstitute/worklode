@@ -138,7 +138,8 @@ last checked against; bump the stamp whenever you touch it.
 `lode-hook <event>` and `lode-statusline`. The old subcommand spellings were
 removed with the WL-319 shim cleanup; `lode install` still recognises them in
 existing settings files so upgrades replace pre-split bindings. For Claude
-Code, install sets `OTEL_METRICS_INCLUDE_REPOSITORY=true` (WL-REQ-36). The OTel
+Code, install sets `OTEL_METRICS_INCLUDE_REPOSITORY=true` (WL-REQ-36), which is
+how usage outside a lease finds its project. The OTel
 exporters, endpoints and headers come from MDM-managed settings; install
 removes the exporter variables, `worklode.*` resource attributes and
 `otelHeadersHelper` that earlier installs wrote.

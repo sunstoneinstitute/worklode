@@ -53,6 +53,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/storederive"
 	"github.com/sunstoneinstitute/worklode/internal/tokencrypt"
 	"github.com/sunstoneinstitute/worklode/internal/typesafe"
+	"github.com/sunstoneinstitute/worklode/internal/usage"
 	"github.com/sunstoneinstitute/worklode/internal/watcher"
 )
 
@@ -1148,7 +1149,6 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/projects/{id}/crew-history", s.listCrewHistory)
 	r.api("PATCH /api/v1/projects/{id}", s.patchProject)
 	r.api("PATCH /api/v1/projects/{id}/settings", s.patchProjectSettings)
-	r.api("POST /api/v1/projects/{id}/session-usage", s.reportProjectSessionUsage)
 	r.api("POST /api/v1/projects/{id}/repos", s.addRepo)
 	r.api("POST /api/v1/projects/{id}/approval-flow", s.applyApprovalFlow)
 	r.api("PATCH /api/v1/repos/{owner}/{name}", s.patchRepo)
@@ -1535,6 +1535,15 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 			s.reviewGateKick = make(chan struct{}, 1)
 			go newReviewGateLoop(s, cmp.Or(cfg.EventPoll, reviewGateEvery)).run(cfg.BackgroundCtx)
 			go lockSweepLoop(cfg.BackgroundCtx, cmp.Or(cfg.EventPoll, reviewSyncEvery), s.syncGatedRepos)
+		}
+
+		// The token usage read (WL-REQ-279). With no ClickHouse there is
+		// nothing to read, so usage stays unreported.
+		if s.clickhouse.Configured() {
+			go (&usage.Syncer{
+				Store: st, ClickHouse: s.clickhouse.Reader("usage", s.clickhouseMetrics),
+				Metrics: usage.NewMetrics(reg), Log: s.log,
+			}).Loop(cfg.BackgroundCtx, usage.Interval)
 		}
 
 		// The body lock sweep (WL-REQ-1868), gated like the loops above.

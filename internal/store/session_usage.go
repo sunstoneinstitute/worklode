@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"time"
 )
@@ -17,9 +19,12 @@ import (
 type SessionUsageBucket struct {
 	// Day is the UTC calendar day the tokens were billed on. Only the date
 	// part is significant.
-	Day    time.Time
-	Model  string
-	Speed  string
+	Day   time.Time
+	Model string
+	Speed string
+	// Effort is the reasoning effort the agent reported, "" when it named
+	// none. It does not change the price.
+	Effort string
 	Tokens TokenCounts
 }
 
@@ -71,10 +76,22 @@ type CostTotal struct {
 }
 
 // TaskCost is one task's usage and cost: the same per-day, per-currency
-// report a project gets, plus the number of agent sessions behind it.
+// report a project gets, plus the number of agent sessions behind it and
+// which models did the work.
 type TaskCost struct {
 	CostReport
 	Sessions int
+	Models   []ModelCost
+}
+
+// ModelCost is a task's usage on one model at one reasoning effort and speed,
+// in one currency. Effort is "" when the agent reported none.
+type ModelCost struct {
+	Model, Effort, Speed string
+	Currency             string
+	Tokens               TokenCounts
+	Cost                 string
+	UnpricedTokens       int64
 }
 
 // usageColumns is the token-class column list shared by the usage table and
@@ -82,151 +99,379 @@ type TaskCost struct {
 const usageColumns = `input_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
 	cache_read_tokens, output_tokens`
 
-// replaceSessionUsageTx writes buckets as the complete usage of one session,
-// pricing each against the rate in effect on its own day, and returns the
-// session-level rollup.
-//
-// Replacement, never accumulation: the source of these numbers is a
-// cumulative transcript, so a second report of the same session carries
-// absolute totals that must overwrite the first, not add to it. That also
-// makes reporting idempotent — the common case, since a session can be ended,
-// reopened by a later heartbeat, and ended again.
-//
-// The returned currency is empty when priced buckets disagree on one, in which
-// case the session-level amount is left unset: a single scalar cannot honestly
-// hold two currencies, and the per-currency detail is in the usage rows.
-func replaceSessionUsageTx(ctx context.Context, tx *sql.Tx, sessionID int64, buckets []SessionUsageBucket) (
-	totals TokenCounts, cost string, currency string, days []time.Time, err error) {
+// usageSums totals agent_session_usage rows, aliased u, in TokenCounts field
+// order, then cost, then the tokens no price covered. ::numeric(14,6) pins the
+// six-digit shape: without it an all-unpriced group's SUM renders as "0" and a
+// mixed-scale sum as e.g. "1.5".
+const usageSums = `SUM(u.input_tokens), SUM(u.cache_write_5m_tokens), SUM(u.cache_write_1h_tokens),
+	SUM(u.cache_read_tokens), SUM(u.output_tokens),
+	SUM(COALESCE(u.cost_amount, 0))::numeric(14,6)::text,
+	SUM(CASE WHEN u.cost_amount IS NULL
+	         THEN u.input_tokens + u.cache_write_5m_tokens + u.cache_write_1h_tokens +
+	              u.cache_read_tokens + u.output_tokens
+	         ELSE 0 END)`
 
-	daySet := map[time.Time]bool{}
-
-	rows, err := tx.QueryContext(ctx,
-		`DELETE FROM agent_session_usage WHERE agent_session_id = $1 RETURNING usage_day`, sessionID)
-	if err != nil {
-		return totals, "", "", nil, fmt.Errorf("clear usage for session %d: %w", sessionID, err)
-	}
-	for rows.Next() {
-		var day time.Time
-		if err := rows.Scan(&day); err != nil {
-			rows.Close()
-			return totals, "", "", nil, fmt.Errorf("scan cleared usage day: %w", err)
-		}
-		daySet[day.UTC()] = true
-	}
-	if err := rows.Err(); err != nil {
-		return totals, "", "", nil, fmt.Errorf("clear usage for session %d: %w", sessionID, err)
-	}
-	rows.Close()
-
-	// Merge before writing, so a caller that reports the same (day, model,
-	// speed) twice produces one row whose cost matches its tokens. Doing this
-	// with an ON CONFLICT sum instead would leave the stored amount priced for
-	// only the first half of the row.
-	merged, err := mergeUsageBuckets(buckets)
-	if err != nil {
-		return totals, "", "", nil, err
-	}
-
-	// Accumulated per currency so a session that mixes them is detected
-	// rather than silently added up.
-	byCurrency := map[string]*microAmount{}
-
-	// The rows are collected into parallel arrays and written by one INSERT:
-	// pricing is per bucket, but the write need not be, and this is the
-	// heartbeat path.
-	w := usageRowArrays{}
-	for _, b := range merged {
-		price, err := modelPriceFor(ctx, tx, b.Model, b.Speed, b.Day)
-		if err != nil {
-			return totals, "", "", nil, err
-		}
-		var amount *string // NULL when unpriced — deliberately not zero
-		rowCurrency := defaultCurrency
-		if price != nil {
-			a := price.Cost(b.Tokens)
-			amount = &a
-			rowCurrency = price.Currency
-			acc, ok := byCurrency[rowCurrency]
-			if !ok {
-				acc = &microAmount{}
-				byCurrency[rowCurrency] = acc
-			}
-			if err := acc.add(a); err != nil {
-				return totals, "", "", nil, err
-			}
-		}
-
-		w.add(b, amount, rowCurrency)
-		totals.Add(b.Tokens)
-		daySet[b.Day] = true
-	}
-
-	if len(w.days) > 0 {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO agent_session_usage
-			   (agent_session_id, usage_day, model, speed, `+usageColumns+`,
-			    cost_amount, cost_currency)
-			 SELECT $1::bigint, u.usage_day, u.model, u.speed,
-			        u.input_tokens, u.cache_write_5m_tokens, u.cache_write_1h_tokens,
-			        u.cache_read_tokens, u.output_tokens,
-			        u.cost_amount::numeric, u.cost_currency
-			   FROM unnest($2::date[], $3::text[], $4::text[], $5::bigint[], $6::bigint[],
-			               $7::bigint[], $8::bigint[], $9::bigint[], $10::text[], $11::text[])
-			        AS u(usage_day, model, speed, input_tokens, cache_write_5m_tokens,
-			             cache_write_1h_tokens, cache_read_tokens, output_tokens,
-			             cost_amount, cost_currency)`,
-			sessionID, w.days, w.models, w.speeds, w.input, w.cacheWrite5m, w.cacheWrite1h,
-			w.cacheRead, w.output, w.amounts, w.currencies,
-		); err != nil {
-			return totals, "", "", nil, fmt.Errorf("record usage for session %d: %w", sessionID, err)
-		}
-	}
-
-	if len(byCurrency) == 1 {
-		for c, acc := range byCurrency {
-			currency, cost = c, acc.String()
-		}
-	}
-
-	days = make([]time.Time, 0, len(daySet))
-	for d := range daySet {
-		days = append(days, d)
-	}
-	sort.Slice(days, func(i, j int) bool { return days[i].Before(days[j]) })
-	return totals, cost, currency, days, nil
+// SessionUsage is what one agent session used on some UTC days, split by where
+// it bills.
+type SessionUsage struct {
+	SessionID string
+	// Agent is recorded on the overhead rows. A task's rows hang off the
+	// session's registration, which carries its own.
+	Agent string
+	// Days are the days this replaces. Rows of other days stay as they are,
+	// so a source that forgets old days cannot shrink history.
+	Days []time.Time
+	// Tasks is keyed by SessionWindow.RowID.
+	Tasks map[int64][]SessionUsageBucket
+	// Overhead is usage with no task to bill to, keyed by project id.
+	Overhead map[string][]SessionUsageBucket
 }
 
-// usageRowArrays is one INSERT's worth of agent_session_usage rows, held
-// column-wise so the whole set binds as arrays. cost_amount is carried as a
-// decimal string (Cost's own output) and cast per element, so an unpriced
-// bucket stays NULL rather than becoming a zero amount.
+// ReplaceSessionUsage writes u as the complete usage of one session on u.Days,
+// pricing each bucket at the rate of its own day, and rebuilds the rollups of
+// every project it touches. It returns the number of rows written, which is 0
+// when the stored rows already say the same.
+//
+// All of a session's rows are replaced together, under every lease and in
+// every project (WL-REQ-40). Usage can move between two reads, for example
+// from overhead to a task once the session is registered, and a write per
+// destination would leave the old one holding its copy.
+//
+// Errors: ErrInvalidInput for an unknown agent, an empty session id or a
+// malformed bucket; ErrNotFound for a row id the session does not have.
+func (s *Store) ReplaceSessionUsage(ctx context.Context, u SessionUsage) (int, error) {
+	if !validAgent(u.Agent) {
+		return 0, fmt.Errorf("unknown agent %q: %w", u.Agent, ErrInvalidInput)
+	}
+	if u.SessionID == "" {
+		return 0, fmt.Errorf("session id is required: %w", ErrInvalidInput)
+	}
+	days := make([]time.Time, len(u.Days))
+	for i, d := range u.Days {
+		days[i] = d.UTC().Truncate(24 * time.Hour)
+	}
+
+	written := 0
+	err := s.Tx(ctx, func(tx *sql.Tx) error {
+		projects, err := sessionProjectsTx(ctx, tx, u.SessionID)
+		if err != nil {
+			return err
+		}
+		want, err := pricedUsageTx(ctx, tx, u, days, projects)
+		if err != nil {
+			return err
+		}
+		stored, err := storedUsageTx(ctx, tx, u.SessionID, days)
+		if err != nil {
+			return err
+		}
+		if maps.Equal(want, stored) {
+			return nil
+		}
+
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM agent_session_usage u USING agent_sessions s
+			  WHERE s.id = u.agent_session_id AND s.external_session_id = $1 AND u.usage_day = ANY($2::date[])`,
+			u.SessionID, days); err != nil {
+			return fmt.Errorf("clear usage of session %s: %w", u.SessionID, err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM project_overhead_usage WHERE external_session_id = $1 AND usage_day = ANY($2::date[])`,
+			u.SessionID, days); err != nil {
+			return fmt.Errorf("clear overhead usage of session %s: %w", u.SessionID, err)
+		}
+		if err := insertUsageTx(ctx, tx, u.SessionID, want); err != nil {
+			return err
+		}
+		written = len(want)
+
+		rowIDs := map[int64]bool{}
+		taskProjects, overheadProjects := map[string]bool{}, map[string]bool{}
+		for _, rows := range []map[usageRowKey]usageRowValue{stored, want} {
+			for k := range rows {
+				if k.rowID == 0 {
+					overheadProjects[k.projectID] = true
+					continue
+				}
+				rowIDs[k.rowID] = true
+				taskProjects[projects[k.rowID]] = true
+			}
+		}
+		if err := totalSessionsTx(ctx, tx, slices.Sorted(maps.Keys(rowIDs))); err != nil {
+			return err
+		}
+		for _, projectID := range slices.Sorted(maps.Keys(taskProjects)) {
+			if err := recomputeProjectDailyCostTx(ctx, tx, projectID, days); err != nil {
+				return err
+			}
+		}
+		for _, projectID := range slices.Sorted(maps.Keys(overheadProjects)) {
+			if err := recomputeProjectOverheadDailyCostTx(ctx, tx, projectID, days); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return written, nil
+}
+
+// usageRowKey is where one usage row is stored: under an agent_sessions row,
+// or under a project and agent when rowID is 0.
+type usageRowKey struct {
+	rowID            int64
+	projectID, agent string
+	usageKey
+}
+
+// usageRowValue is what the row holds. cost is "" for a model with no rate on
+// file. It is stored as NULL, never as zero.
+type usageRowValue struct {
+	tokens         TokenCounts
+	cost, currency string
+}
+
+// pricedUsageTx turns u into the rows to store, each priced at its day's rate.
+func pricedUsageTx(ctx context.Context, tx *sql.Tx, u SessionUsage, days []time.Time, projects map[int64]string) (map[usageRowKey]usageRowValue, error) {
+	rows := map[usageRowKey]usageRowValue{}
+	add := func(k usageRowKey, buckets []SessionUsageBucket) error {
+		merged, err := mergeUsageBuckets(buckets)
+		if err != nil {
+			return err
+		}
+		for _, b := range merged {
+			if !slices.ContainsFunc(days, b.Day.Equal) {
+				return fmt.Errorf("usage bucket on %s is outside the replaced days: %w", b.Day.Format(time.DateOnly), ErrInvalidInput)
+			}
+			price, err := modelPriceFor(ctx, tx, b.Model, b.Speed, b.Day)
+			if err != nil {
+				return err
+			}
+			v := usageRowValue{tokens: b.Tokens, currency: defaultCurrency}
+			if price != nil {
+				v.cost, v.currency = price.Cost(b.Tokens), price.Currency
+			}
+			k.usageKey = usageKey{day: b.Day, model: b.Model, speed: b.Speed, effort: b.Effort}
+			rows[k] = v
+		}
+		return nil
+	}
+	for rowID, buckets := range u.Tasks {
+		if _, ok := projects[rowID]; !ok {
+			return nil, fmt.Errorf("session %s has no registration %d: %w", u.SessionID, rowID, ErrNotFound)
+		}
+		if err := add(usageRowKey{rowID: rowID}, buckets); err != nil {
+			return nil, err
+		}
+	}
+	for projectID, buckets := range u.Overhead {
+		if err := add(usageRowKey{projectID: projectID, agent: u.Agent}, buckets); err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
+}
+
+// sessionProjectsTx maps each of a session's agent_sessions rows to the
+// project of its lease's task, and locks the rows. Released leases count:
+// their usage is still in the project's rollup.
+func sessionProjectsTx(ctx context.Context, tx *sql.Tx, sessionID string) (map[int64]string, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT s.id, t.project_id
+		   FROM agent_sessions s
+		   JOIN leases l ON l.id = s.lease_id
+		   JOIN tasks  t ON t.id = l.task_id
+		  WHERE s.external_session_id = $1
+		  ORDER BY s.id
+		    FOR UPDATE OF s`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("find registrations of session %s: %w", sessionID, err)
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var projectID string
+		if err := rows.Scan(&id, &projectID); err != nil {
+			return nil, fmt.Errorf("scan registration of session %s: %w", sessionID, err)
+		}
+		out[id] = projectID
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("find registrations of session %s: %w", sessionID, err)
+	}
+	return out, nil
+}
+
+// storedUsageTx reads a session's rows of days from both usage tables.
+func storedUsageTx(ctx context.Context, tx *sql.Tx, sessionID string, days []time.Time) (map[usageRowKey]usageRowValue, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT u.agent_session_id, '', '', u.usage_day, u.model, u.speed, u.effort, `+qualifyColumns(usageColumns, "u")+`,
+		        COALESCE(u.cost_amount::text, ''), u.cost_currency
+		   FROM agent_session_usage u JOIN agent_sessions s ON s.id = u.agent_session_id
+		  WHERE s.external_session_id = $1 AND u.usage_day = ANY($2::date[])
+		 UNION ALL
+		 SELECT 0, project_id, agent, usage_day, model, speed, effort, `+usageColumns+`,
+		        COALESCE(cost_amount::text, ''), cost_currency
+		   FROM project_overhead_usage
+		  WHERE external_session_id = $1 AND usage_day = ANY($2::date[])`, sessionID, days)
+	if err != nil {
+		return nil, fmt.Errorf("read usage of session %s: %w", sessionID, err)
+	}
+	defer rows.Close()
+	out := map[usageRowKey]usageRowValue{}
+	for rows.Next() {
+		var k usageRowKey
+		var v usageRowValue
+		if err := rows.Scan(&k.rowID, &k.projectID, &k.agent, &k.day, &k.model, &k.speed, &k.effort,
+			&v.tokens.Input, &v.tokens.CacheWrite5m, &v.tokens.CacheWrite1h, &v.tokens.CacheRead, &v.tokens.Output,
+			&v.cost, &v.currency); err != nil {
+			return nil, fmt.Errorf("scan usage of session %s: %w", sessionID, err)
+		}
+		k.day = k.day.UTC()
+		out[k] = v
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read usage of session %s: %w", sessionID, err)
+	}
+	return out, nil
+}
+
+// usageRowsFrom unnests the arrays of usageRowArrays.args, $1 to $14.
+const usageRowsFrom = ` FROM unnest($1::bigint[], $2::text[], $3::text[], $4::date[], $5::text[], $6::text[], $7::text[],
+		$8::bigint[], $9::bigint[], $10::bigint[], $11::bigint[], $12::bigint[], $13::text[], $14::text[])
+	 AS u(row_id, project_id, agent, usage_day, model, speed, effort, input_tokens, cache_write_5m_tokens,
+	      cache_write_1h_tokens, cache_read_tokens, output_tokens, cost_amount, cost_currency)`
+
+// insertUsageTx writes rows with one INSERT per table.
+func insertUsageTx(ctx context.Context, tx *sql.Tx, sessionID string, rows map[usageRowKey]usageRowValue) error {
+	var tasks, overhead usageRowArrays
+	for k, v := range rows {
+		if k.rowID == 0 {
+			overhead.add(k, v)
+		} else {
+			tasks.add(k, v)
+		}
+	}
+	const columns = `usage_day, model, speed, effort, ` + usageColumns + `, cost_amount, cost_currency`
+	const values = `u.usage_day, u.model, u.speed, u.effort, u.input_tokens, u.cache_write_5m_tokens,
+		u.cache_write_1h_tokens, u.cache_read_tokens, u.output_tokens, u.cost_amount::numeric, u.cost_currency`
+	if len(tasks.days) > 0 {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO agent_session_usage (agent_session_id, `+columns+`)
+			 SELECT u.row_id, `+values+usageRowsFrom, tasks.args()...); err != nil {
+			return fmt.Errorf("record usage of session %s: %w", sessionID, err)
+		}
+	}
+	if len(overhead.days) > 0 {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO project_overhead_usage (project_id, agent, external_session_id, `+columns+`)
+			 SELECT u.project_id, u.agent, $15::text, `+values+usageRowsFrom, append(overhead.args(), sessionID)...); err != nil {
+			return fmt.Errorf("record overhead usage of session %s: %w", sessionID, err)
+		}
+	}
+	return nil
+}
+
+// totalSessionsTx rolls the usage rows of each agent session up onto the
+// session's own row. input_tokens is every token put into a prompt, cached or
+// not: a headline volume, not a billing quantity. cost_amount stays NULL when
+// no row is priced, or when the priced rows disagree on a currency, because
+// one amount cannot carry two.
+func totalSessionsTx(ctx context.Context, tx *sql.Tx, rowIDs []int64) error {
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE agent_sessions s
+		    SET input_tokens  = t.input_tokens,
+		        output_tokens = t.output_tokens,
+		        cost_amount   = CASE WHEN t.currencies = 1 THEN t.cost_amount END,
+		        cost_currency = CASE WHEN t.currencies = 1 THEN t.cost_currency ELSE s.cost_currency END
+		   FROM (SELECT i.id,
+		                COALESCE(SUM(u.input_tokens + u.cache_write_5m_tokens + u.cache_write_1h_tokens + u.cache_read_tokens), 0) AS input_tokens,
+		                COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
+		                SUM(u.cost_amount) AS cost_amount,
+		                COUNT(DISTINCT u.cost_currency) FILTER (WHERE u.cost_amount IS NOT NULL) AS currencies,
+		                MIN(u.cost_currency) FILTER (WHERE u.cost_amount IS NOT NULL) AS cost_currency
+		           FROM unnest($1::bigint[]) AS i(id)
+		           LEFT JOIN agent_session_usage u ON u.agent_session_id = i.id
+		          GROUP BY i.id) t
+		  WHERE s.id = t.id`, rowIDs); err != nil {
+		return fmt.Errorf("total the usage of %d agent sessions: %w", len(rowIDs), err)
+	}
+	return nil
+}
+
+// usageRowArrays is one INSERT's worth of usage rows, held column-wise so the
+// whole set binds as arrays. An unpriced row's amount is nil, so it is stored
+// as NULL.
 type usageRowArrays struct {
+	rowIDs                            []int64
+	projects, agents                  []string
 	days                              []time.Time
-	models, speeds                    []string
+	models, speeds, efforts           []string
 	input, cacheWrite5m, cacheWrite1h []int64
 	cacheRead, output                 []int64
 	amounts                           []*string
 	currencies                        []string
 }
 
-func (w *usageRowArrays) add(b SessionUsageBucket, amount *string, currency string) {
-	w.days = append(w.days, b.Day)
-	w.models = append(w.models, b.Model)
-	w.speeds = append(w.speeds, b.Speed)
-	w.input = append(w.input, b.Tokens.Input)
-	w.cacheWrite5m = append(w.cacheWrite5m, b.Tokens.CacheWrite5m)
-	w.cacheWrite1h = append(w.cacheWrite1h, b.Tokens.CacheWrite1h)
-	w.cacheRead = append(w.cacheRead, b.Tokens.CacheRead)
-	w.output = append(w.output, b.Tokens.Output)
-	w.amounts = append(w.amounts, amount)
-	w.currencies = append(w.currencies, currency)
+func (w *usageRowArrays) add(k usageRowKey, v usageRowValue) {
+	w.rowIDs = append(w.rowIDs, k.rowID)
+	w.projects = append(w.projects, k.projectID)
+	w.agents = append(w.agents, k.agent)
+	w.days = append(w.days, k.day)
+	w.models = append(w.models, k.model)
+	w.speeds = append(w.speeds, k.speed)
+	w.efforts = append(w.efforts, k.effort)
+	w.input = append(w.input, v.tokens.Input)
+	w.cacheWrite5m = append(w.cacheWrite5m, v.tokens.CacheWrite5m)
+	w.cacheWrite1h = append(w.cacheWrite1h, v.tokens.CacheWrite1h)
+	w.cacheRead = append(w.cacheRead, v.tokens.CacheRead)
+	w.output = append(w.output, v.tokens.Output)
+	w.amounts = append(w.amounts, nullTextPtr(v.cost))
+	w.currencies = append(w.currencies, v.currency)
+}
+
+func (w *usageRowArrays) args() []any {
+	return []any{w.rowIDs, w.projects, w.agents, w.days, w.models, w.speeds, w.efforts,
+		w.input, w.cacheWrite5m, w.cacheWrite1h, w.cacheRead, w.output, w.amounts, w.currencies}
+}
+
+// LastUsageSync returns when the last completed usage read started, or the
+// zero time before the first one.
+func (s *Store) LastUsageSync(ctx context.Context) (time.Time, error) {
+	var at time.Time
+	err := s.db.QueryRowContext(ctx, `SELECT last_success_at FROM usage_sync`).Scan(&at)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, fmt.Errorf("read last usage sync: %w", err)
+	}
+	return at.UTC(), nil
+}
+
+// RecordUsageSync stores when a usage read that completed had started.
+func (s *Store) RecordUsageSync(ctx context.Context, startedAt time.Time) error {
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO usage_sync (last_success_at) VALUES ($1)
+		 ON CONFLICT (only_row) DO UPDATE SET last_success_at = EXCLUDED.last_success_at`, startedAt); err != nil {
+		return fmt.Errorf("record usage sync: %w", err)
+	}
+	return nil
+}
+
+// LockUsageSync lets one server at a time read usage. ok is false when another
+// holds the lock; otherwise the caller calls unlock. The lock is held on its
+// own connection for the whole read, as ExpireLeases does.
+func (s *Store) LockUsageSync(ctx context.Context) (unlock func(), ok bool, err error) {
+	return s.tryLock(ctx, "worklode-usage-sync")
 }
 
 // usageKey identifies one usage row within a session.
 type usageKey struct {
-	day   time.Time
-	model string
-	speed string
+	day    time.Time
+	model  string
+	speed  string
+	effort string
 }
 
 // mergeUsageBuckets normalizes each bucket's day and speed, drops the ones
@@ -250,9 +495,10 @@ func mergeUsageBuckets(buckets []SessionUsageBucket) ([]SessionUsageBucket, erro
 			return nil, fmt.Errorf("usage bucket for %s needs a day: %w", b.Model, ErrInvalidInput)
 		}
 		k := usageKey{
-			day:   b.Day.UTC().Truncate(24 * time.Hour),
-			model: b.Model,
-			speed: NormalizeSpeed(b.Speed),
+			day:    b.Day.UTC().Truncate(24 * time.Hour),
+			model:  b.Model,
+			speed:  NormalizeSpeed(b.Speed),
+			effort: b.Effort,
 		}
 		acc, ok := byKey[k]
 		if !ok {
@@ -270,115 +516,19 @@ func mergeUsageBuckets(buckets []SessionUsageBucket) ([]SessionUsageBucket, erro
 		if order[i].model != order[j].model {
 			return order[i].model < order[j].model
 		}
-		return order[i].speed < order[j].speed
+		if order[i].speed != order[j].speed {
+			return order[i].speed < order[j].speed
+		}
+		return order[i].effort < order[j].effort
 	})
 
 	out := make([]SessionUsageBucket, 0, len(order))
 	for _, k := range order {
 		out = append(out, SessionUsageBucket{
-			Day: k.day, Model: k.model, Speed: k.speed, Tokens: *byKey[k],
+			Day: k.day, Model: k.model, Speed: k.speed, Effort: k.effort, Tokens: *byKey[k],
 		})
 	}
 	return out, nil
-}
-
-// replaceProjectOverheadUsageTx writes buckets as the complete overhead
-// usage of one (project, agent, external session id), pricing each bucket
-// against the rate in effect on its own day. Mirrors
-// replaceSessionUsageTx's replace-not-accumulate contract and return shape,
-// keyed by project instead of by an agent_sessions row -- overhead usage has
-// no lease to hang an agent_sessions row off.
-func replaceProjectOverheadUsageTx(ctx context.Context, tx *sql.Tx, projectID, agent, externalSessionID string, buckets []SessionUsageBucket) (
-	totals TokenCounts, cost string, currency string, days []time.Time, err error) {
-
-	daySet := map[time.Time]bool{}
-
-	rows, err := tx.QueryContext(ctx,
-		`DELETE FROM project_overhead_usage
-		  WHERE project_id = $1 AND agent = $2 AND external_session_id = $3
-		 RETURNING usage_day`, projectID, agent, externalSessionID)
-	if err != nil {
-		return totals, "", "", nil, fmt.Errorf("clear overhead usage for %s/%s/%s: %w", projectID, agent, externalSessionID, err)
-	}
-	for rows.Next() {
-		var day time.Time
-		if err := rows.Scan(&day); err != nil {
-			rows.Close()
-			return totals, "", "", nil, fmt.Errorf("scan cleared overhead usage day: %w", err)
-		}
-		daySet[day.UTC()] = true
-	}
-	if err := rows.Err(); err != nil {
-		return totals, "", "", nil, fmt.Errorf("clear overhead usage for %s/%s/%s: %w", projectID, agent, externalSessionID, err)
-	}
-	rows.Close()
-
-	merged, err := mergeUsageBuckets(buckets)
-	if err != nil {
-		return totals, "", "", nil, err
-	}
-
-	byCurrency := map[string]*microAmount{}
-	w := usageRowArrays{}
-	for _, b := range merged {
-		price, err := modelPriceFor(ctx, tx, b.Model, b.Speed, b.Day)
-		if err != nil {
-			return totals, "", "", nil, err
-		}
-		var amount *string
-		rowCurrency := defaultCurrency
-		if price != nil {
-			a := price.Cost(b.Tokens)
-			amount = &a
-			rowCurrency = price.Currency
-			acc, ok := byCurrency[rowCurrency]
-			if !ok {
-				acc = &microAmount{}
-				byCurrency[rowCurrency] = acc
-			}
-			if err := acc.add(a); err != nil {
-				return totals, "", "", nil, err
-			}
-		}
-		w.add(b, amount, rowCurrency)
-		totals.Add(b.Tokens)
-		daySet[b.Day] = true
-	}
-
-	if len(w.days) > 0 {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO project_overhead_usage
-			   (project_id, agent, external_session_id, usage_day, model, speed, `+usageColumns+`,
-			    cost_amount, cost_currency)
-			 SELECT $1::text, $2::text, $3::text, u.usage_day, u.model, u.speed,
-			        u.input_tokens, u.cache_write_5m_tokens, u.cache_write_1h_tokens,
-			        u.cache_read_tokens, u.output_tokens,
-			        u.cost_amount::numeric, u.cost_currency
-			   FROM unnest($4::date[], $5::text[], $6::text[], $7::bigint[], $8::bigint[],
-			               $9::bigint[], $10::bigint[], $11::bigint[], $12::text[], $13::text[])
-			        AS u(usage_day, model, speed, input_tokens, cache_write_5m_tokens,
-			             cache_write_1h_tokens, cache_read_tokens, output_tokens,
-			             cost_amount, cost_currency)`,
-			projectID, agent, externalSessionID,
-			w.days, w.models, w.speeds, w.input, w.cacheWrite5m, w.cacheWrite1h,
-			w.cacheRead, w.output, w.amounts, w.currencies,
-		); err != nil {
-			return totals, "", "", nil, fmt.Errorf("record overhead usage for %s/%s/%s: %w", projectID, agent, externalSessionID, err)
-		}
-	}
-
-	if len(byCurrency) == 1 {
-		for c, acc := range byCurrency {
-			currency, cost = c, acc.String()
-		}
-	}
-
-	days = make([]time.Time, 0, len(daySet))
-	for d := range daySet {
-		days = append(days, d)
-	}
-	sort.Slice(days, func(i, j int) bool { return days[i].Before(days[j]) })
-	return totals, cost, currency, days, nil
 }
 
 // recomputeProjectOverheadDailyCostTx rebuilds project_daily_overhead_cost
@@ -417,141 +567,6 @@ func recomputeProjectOverheadDailyCostTx(ctx context.Context, tx *sql.Tx, projec
 	return nil
 }
 
-// ReportProjectSessionUsage records ONE session's COMPLETE usage across one
-// project: every task it billed, keyed by task id, plus the remainder under
-// the "" key -- turns with no task to bill to. It replaces the session's
-// entire footprint in the project, task rows and overhead rows together, in
-// one transaction.
-//
-// That whole-session scope is the point (WL-REQ-40). The client re-parses
-// its full transcript on every heartbeat and re-posts a running total, and a
-// turn's destination can change between two reports: a directory that
-// resolved to a task while its lease was held resolves to overhead once the
-// lease is gone. Replacing per destination -- one key per agent_sessions row,
-// another per project overhead row -- leaves the vacated side holding its
-// copy, because no single write spans both, and ProjectCost sums them. There
-// is no key here to leave behind: a session's tokens are written once per
-// report, wherever they now belong, so cross-bucket duplication has no
-// representation rather than being detected and corrected.
-//
-// A task whose agent_sessions row cannot be found -- this actor never opened
-// one, or the lease was swept -- bills to overhead rather than being dropped.
-// A task that HAD a row and is absent from byTask has its usage cleared, so a
-// reclassification away from it takes effect instead of stranding rows.
-//
-// ErrInvalidInput for an unknown agent or an empty external session id;
-// ErrNotFound for an unknown project.
-func (s *Store) ReportProjectSessionUsage(ctx context.Context, projectID, agent, externalSessionID string, byTask map[string][]SessionUsageBucket) error {
-	if !validAgent(agent) {
-		return fmt.Errorf("unknown agent %q: %w", agent, ErrInvalidInput)
-	}
-	if externalSessionID == "" {
-		return fmt.Errorf("external session id is required: %w", ErrInvalidInput)
-	}
-	if _, err := s.GetProject(ctx, projectID); err != nil {
-		return err
-	}
-
-	return s.Tx(ctx, func(tx *sql.Tx) error {
-		sessions, err := projectSessionRowsTx(ctx, tx, projectID, agent, externalSessionID)
-		if err != nil {
-			return err
-		}
-
-		overhead := append([]SessionUsageBucket(nil), byTask[""]...)
-		billed := map[string]bool{}
-
-		// Newest row per task wins; any older row for the same task is
-		// cleared, so a task never holds usage under two leases at once.
-		// applySessionUsageTx, not the bare replace, because the session
-		// row's own headline totals and the project rollup are part of what
-		// a usage write means.
-		for _, row := range sessions {
-			buckets := []SessionUsageBucket(nil)
-			if !billed[row.taskID] {
-				buckets = byTask[row.taskID]
-				billed[row.taskID] = true
-			}
-			if err := applySessionUsageTx(ctx, tx, row.sessionID, buckets); err != nil {
-				return err
-			}
-		}
-
-		// A task named in the classification with no agent_sessions row to
-		// write to still spent the tokens; overhead is where they land.
-		for taskID, buckets := range byTask {
-			if taskID == "" || billed[taskID] {
-				continue
-			}
-			overhead = append(overhead, buckets...)
-		}
-
-		_, _, _, overheadDays, err := replaceProjectOverheadUsageTx(ctx, tx, projectID, agent, externalSessionID, overhead)
-		if err != nil {
-			return err
-		}
-
-		if len(overheadDays) > 0 {
-			return recomputeProjectOverheadDailyCostTx(ctx, tx, projectID, overheadDays)
-		}
-		return nil
-	})
-}
-
-// projectSessionRow is one agent_sessions row this session opened somewhere in
-// the project, with the task its lease belongs to.
-type projectSessionRow struct {
-	sessionID int64
-	taskID    string
-}
-
-// projectSessionRowsTx finds every agent_sessions row one external session id
-// opened in a project, newest lease first. Released leases are included on
-// purpose: their usage rows are still counted by recomputeProjectDailyCostTx,
-// so a whole-session replace has to be able to reach and rewrite them.
-func projectSessionRowsTx(ctx context.Context, tx *sql.Tx, projectID, agent, externalSessionID string) ([]projectSessionRow, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT s.id, t.id
-		   FROM agent_sessions s
-		   JOIN leases l ON l.id = s.lease_id
-		   JOIN tasks  t ON t.id = l.task_id
-		  WHERE s.agent = $1 AND s.external_session_id = $2 AND t.project_id = $3
-		  ORDER BY s.started_at DESC, s.id DESC`,
-		agent, externalSessionID, projectID)
-	if err != nil {
-		return nil, fmt.Errorf("find agent sessions for %s/%s in %s: %w", agent, externalSessionID, projectID, err)
-	}
-	defer rows.Close()
-	var out []projectSessionRow
-	for rows.Next() {
-		var r projectSessionRow
-		if err := rows.Scan(&r.sessionID, &r.taskID); err != nil {
-			return nil, fmt.Errorf("scan agent session row: %w", err)
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("find agent sessions for %s/%s in %s: %w", agent, externalSessionID, projectID, err)
-	}
-	return out, nil
-}
-
-// projectForSessionTx resolves the project a session's work belongs to, up the
-// session -> lease -> task chain.
-func projectForSessionTx(ctx context.Context, tx *sql.Tx, sessionID int64) (string, error) {
-	var projectID string
-	err := tx.QueryRowContext(ctx,
-		`SELECT t.project_id
-		   FROM agent_sessions s
-		   JOIN leases l ON l.id = s.lease_id
-		   JOIN tasks  t ON t.id = l.task_id
-		  WHERE s.id = $1`, sessionID).Scan(&projectID)
-	if err != nil {
-		return "", fmt.Errorf("resolve project for agent session %d: %w", sessionID, err)
-	}
-	return projectID, nil
-}
-
 // recomputeProjectDailyCostTx rebuilds the rollup for one project on the given
 // days, from scratch. Recomputing rather than adjusting is what keeps the
 // rollup incapable of drifting away from the usage rows it summarizes: it can
@@ -560,9 +575,8 @@ func projectForSessionTx(ctx context.Context, tx *sql.Tx, sessionID int64) (stri
 // Deliberately not filtered on tasks.deleted_at: the tokens were spent, and
 // dropping a tombstoned task's usage would stop the rollup reconciling against
 // agent_session_usage.
-// Every affected day goes in one DELETE and one INSERT: this runs on every
-// heartbeat that carries usage, and a session spanning midnight or a backfill
-// replaying weeks would otherwise pay two round trips per day.
+//
+// Every affected day goes in one DELETE and one INSERT.
 func recomputeProjectDailyCostTx(ctx context.Context, tx *sql.Tx, projectID string, days []time.Time) error {
 	if len(days) == 0 {
 		return nil
@@ -691,20 +705,9 @@ func (s *Store) TaskCost(ctx context.Context, taskID string, includeChildren boo
 		    JOIN leases l ON l.id = s.lease_id
 		   WHERE ` + where
 
-	// ::numeric(14,6) pins the six-digit shape: without it an all-unpriced
-	// group's SUM renders as "0" and a mixed-scale sum as e.g. "1.5", instead
-	// of the shape cost_amount always carries on the wire.
 	rows, err := s.db.QueryContext(ctx,
 		scope+`
-		SELECT u.usage_day, u.cost_currency,
-		       SUM(u.input_tokens), SUM(u.cache_write_5m_tokens), SUM(u.cache_write_1h_tokens),
-		       SUM(u.cache_read_tokens), SUM(u.output_tokens),
-		       SUM(COALESCE(u.cost_amount, 0))::numeric(14,6)::text,
-		       SUM(CASE WHEN u.cost_amount IS NULL
-		                THEN u.input_tokens + u.cache_write_5m_tokens +
-		                     u.cache_write_1h_tokens + u.cache_read_tokens +
-		                     u.output_tokens
-		                ELSE 0 END)
+		SELECT u.usage_day, u.cost_currency, `+usageSums+`
 		  `+fromJoin+`
 		 GROUP BY u.usage_day, u.cost_currency
 		 ORDER BY u.usage_day, u.cost_currency`, args...)
@@ -723,7 +726,26 @@ func (s *Store) TaskCost(ctx context.Context, taskID string, includeChildren boo
 		return nil, fmt.Errorf("count sessions for task %s: %w", taskID, err)
 	}
 
-	return &TaskCost{CostReport: *report, Sessions: sessions}, nil
+	rows, err = s.db.QueryContext(ctx,
+		scope+`
+		SELECT u.model, u.effort, u.speed, u.cost_currency, `+usageSums+`
+		  `+fromJoin+`
+		 GROUP BY u.model, u.effort, u.speed, u.cost_currency
+		 ORDER BY SUM(COALESCE(u.cost_amount, 0)) DESC, u.model, u.effort, u.speed, u.cost_currency`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read models for task %s: %w", taskID, err)
+	}
+	models, err := collectRows(rows, "read models for task "+taskID, func(r rowScanner) (ModelCost, error) {
+		var m ModelCost
+		err := r.Scan(&m.Model, &m.Effort, &m.Speed, &m.Currency, &m.Tokens.Input, &m.Tokens.CacheWrite5m,
+			&m.Tokens.CacheWrite1h, &m.Tokens.CacheRead, &m.Tokens.Output, &m.Cost, &m.UnpricedTokens)
+		return m, err
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &TaskCost{CostReport: *report, Sessions: sessions, Models: models}, nil
 }
 
 // TaskCostsForTasks returns per-currency cost totals for each of the given

@@ -190,7 +190,7 @@ func TestGetProject(t *testing.T) {
 func TestGetProjectCostWindow(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
-	endSessionWithUsage(t, st, h, token, []map[string]any{sonnetUsagePrevDay, sonnetUsage})
+	recordUsage(t, st, h, token, claimedTask(t, st, h, token), sonnetUsagePrevDay, sonnetUsage)
 
 	for name, tc := range map[string]struct {
 		query string

@@ -172,30 +172,3 @@ func writeProjectConfig(t *testing.T, dir, project string) {
 		t.Fatalf("write repo config: %v", err)
 	}
 }
-
-// TestHeartbeatDoesNotReportUsage pins the cutover (WL-658): live token
-// accounting moved to Edge Agent telemetry, so a heartbeat is lifecycle only.
-// The same hook run proves both halves — the transcript the harness still
-// sends produces no /session-usage traffic, and the session row is still
-// touched.
-func TestHeartbeatDoesNotReportUsage(t *testing.T) {
-	_, client, rec := newRealServer(t)
-	root := initGitRepo(t)
-	writeProjectConfig(t, root, "proj")
-	_, wtDir, _ := setupLeasedWorktree(t, client, root, "lifecycle-only")
-	path := writeTranscript(t,
-		transcriptLine(wtDir, "msg-1", "claude-opus-5", 10, 0, 0, 0, 2),
-	)
-
-	beforeUsage := rec.count("/session-usage")
-	beforeLifecycle := rec.count("/agent-session")
-	runHookRaw(t, "heartbeat", map[string]any{
-		"cwd": wtDir, "session_id": "sess-1", "transcript_path": path,
-	})
-	if got := rec.count("/session-usage"); got != beforeUsage {
-		t.Fatalf("session-usage calls = %d, want %d", got, beforeUsage)
-	}
-	if got := rec.count("/agent-session"); got <= beforeLifecycle {
-		t.Fatal("heartbeat stopped touching the lifecycle session")
-	}
-}

@@ -11,6 +11,11 @@ type TokenCounts struct {
 	OutputTokens       int64 `json:"output_tokens"`
 }
 
+// Total is every token of the breakdown.
+func (t TokenCounts) Total() int64 {
+	return t.InputTokens + t.CacheWrite5mTokens + t.CacheWrite1hTokens + t.CacheReadTokens + t.OutputTokens
+}
+
 // CostOverhead is the portion of a CostDay/CostTotals' combined figures that
 // came from usage with no task to bill to (WL-SPEC-73): a main-checkout
 // orchestration session, or a worktree whose lease the reporting actor no
@@ -74,6 +79,21 @@ type TaskCost struct {
 	IncludesChildren bool       `json:"includes_children"`
 	Sessions         int        `json:"sessions"`
 	Cost             CostReport `json:"cost"`
+	// Models splits Cost by the model and reasoning effort that did the work,
+	// most expensive first.
+	Models []ModelCost `json:"models"`
+}
+
+// ModelCost is usage on one model at one reasoning effort and billing speed,
+// in one currency. Effort is "" when the agent reported none.
+type ModelCost struct {
+	Model    string `json:"model"`
+	Effort   string `json:"effort"`
+	Speed    string `json:"speed"` // "standard" or "fast"
+	Currency string `json:"currency"`
+	TokenCounts
+	CostAmount     string `json:"cost_amount"`
+	UnpricedTokens int64  `json:"unpriced_tokens"`
 }
 
 // TaskCostParams is the query string of GET /api/v1/tasks/{id}/cost?from=&to=&children=.

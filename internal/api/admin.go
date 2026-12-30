@@ -185,6 +185,19 @@ func toCostReportJSON(pc *store.CostReport) model.CostReport {
 	return out
 }
 
+func toModelCostsJSON(models []store.ModelCost) []model.ModelCost {
+	out := make([]model.ModelCost, 0, len(models))
+	for _, m := range models {
+		out = append(out, model.ModelCost{
+			Model: m.Model, Effort: m.Effort, Speed: m.Speed, Currency: m.Currency,
+			TokenCounts:    toTokenCountsJSON(m.Tokens),
+			CostAmount:     m.Cost,
+			UnpricedTokens: m.UnpricedTokens,
+		})
+	}
+	return out
+}
+
 // parseDay parses one optional YYYY-MM-DD value from a params struct, for
 // project detail (getProject) and task cost (getTaskCost). An empty value
 // yields the zero time, which ProjectCost reads as unbounded on that side.

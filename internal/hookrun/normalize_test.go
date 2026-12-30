@@ -12,8 +12,8 @@ func TestNormalizePayload(t *testing.T) {
 		raw     string
 		want    Payload
 	}{
-		// transcript_path is still on the wire and is deliberately ignored:
-		// live token accounting is Edge Agent telemetry's job (WL-658).
+		// transcript_path is still on the wire and is ignored on purpose: the
+		// server reads token usage from ClickHouse (WL-REQ-279).
 		{"claude-code: existing shape, byte-identical behaviour", "claude-code",
 			`{"cwd":"/w","session_id":"s1","transcript_path":"/t.jsonl"}`,
 			Payload{Cwd: "/w", SessionID: "s1"}},

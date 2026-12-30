@@ -724,15 +724,22 @@ read, never prompt, response or tool content.
 
 ### Token cost
 
-Token usage comes from Edge Agent telemetry, which watches the agent's own API
-traffic and reports each session's running total to
-`POST /api/v1/projects/{id}/session-usage`. The report is a replacement total,
-so re-delivering it does not double-count. The numbers are the vendor's own
-`usage` block rather than an estimate, and the server prices them from
-`model_prices`.
+Token usage comes from the agents' own OpenTelemetry export, which the platform
+stores in ClickHouse. The server reads it every five minutes with
+`LODE_CLICKHOUSE_DSN`: `claude_code.token.usage` for Claude Code, and the
+completed-response log records for Codex. Without a DSN nothing is read and no
+usage is recorded.
 
-`lode-hook` reports session lifecycle only — open, still alive, closed. It
-sends no usage.
+`lode-hook` sends no usage. It registers which session holds which lease, and
+that is how a token finds its task: a record bills to the task whose lease the
+session held at the record's time. Usage outside any lease is project overhead,
+billed to the project its repository is mapped to. Usage from an unmapped
+repository is not stored; `worklode_usage_window_tokens` counts it.
+
+Each read replaces whole UTC days, today and the two before it, so reading the
+same records twice does not double-count. After an outage it reaches back to the
+last read that succeeded, 29 days at most, because ClickHouse keeps 30. Older
+days stay as they were recorded.
 
 A prompt is not one number. It bills as four separate classes, at rates that
 span a factor of twenty:
@@ -753,7 +760,8 @@ figure is **$10.88**. Pricing every input token at the base rate gives $62.12;
 using only `input_tokens` and `output_tokens` gives $1.45.
 
 Usage is recorded per model, because one session mixes them (a main loop on
-one, subagents on another) at several-fold different rates.
+one, subagents on another) at several-fold different rates. It is also recorded
+per reasoning effort, and `lode task cost` lists both.
 
 Rates live in `model_prices` and are effective-dated, so a past session keeps
 pricing at the rate that applied when it ran. Correcting a rate or filing one

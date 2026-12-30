@@ -382,6 +382,7 @@ func (s *server) getTaskCost(w http.ResponseWriter, r *http.Request) {
 		IncludesChildren: p.Children,
 		Sessions:         tc.Sessions,
 		Cost:             toCostReportJSON(&tc.CostReport),
+		Models:           toModelCostsJSON(tc.Models),
 	})
 }
 

@@ -118,7 +118,7 @@ func TestAgentSessionStartedEventNamesTask(t *testing.T) {
 	lease := leaseForTest(t, s, "hel01:/wt/one")
 
 	if _, err := s.TouchAgentSession(t.Context(), lease.TaskID, "stig",
-		"claude-code", "2.0.0", "sess-1", nil); err != nil {
+		"claude-code", "2.0.0", "sess-1"); err != nil {
 		t.Fatalf("touch agent session: %v", err)
 	}
 	wantPayload(t, s, "agent_session.started", map[string]any{
@@ -132,11 +132,11 @@ func TestAgentSessionEndedEventNamesTask(t *testing.T) {
 	lease := leaseForTest(t, s, "hel01:/wt/one")
 
 	if _, err := s.TouchAgentSession(t.Context(), lease.TaskID, "stig",
-		"claude-code", "2.0.0", "sess-1", nil); err != nil {
+		"claude-code", "2.0.0", "sess-1"); err != nil {
 		t.Fatalf("touch agent session: %v", err)
 	}
 	if err := s.EndAgentSession(t.Context(), lease.TaskID, "stig",
-		"claude-code", "sess-1", SessionUsage{}); err != nil {
+		"claude-code", "sess-1"); err != nil {
 		t.Fatalf("end agent session: %v", err)
 	}
 	wantPayload(t, s, "agent_session.ended", map[string]any{

@@ -12,7 +12,8 @@ import (
 func TestGetTaskCost(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
-	id := endSessionWithUsage(t, st, h, token, []map[string]any{sonnetUsagePrevDay, sonnetUsage})
+	id := claimedTask(t, st, h, token)
+	recordUsage(t, st, h, token, id, sonnetUsagePrevDay, sonnetUsage)
 
 	rr := doReq(t, h, "GET", "/api/v1/tasks/"+id+"/cost", token, nil)
 	if rr.Code != http.StatusOK {
@@ -87,16 +88,7 @@ func TestGetTaskCostChildren(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("claim child: got %d, body %s", rr.Code, rr.Body.String())
 	}
-	rr = doReq(t, h, "POST", "/api/v1/tasks/"+childID+"/agent-session", token,
-		map[string]any{"agent": "claude-code", "session_id": "sess-1"})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("touch: got %d, body %s", rr.Code, rr.Body.String())
-	}
-	rr = doReq(t, h, "POST", "/api/v1/tasks/"+childID+"/agent-session/end", token,
-		map[string]any{"agent": "claude-code", "session_id": "sess-1", "usage": []map[string]any{sonnetUsage}})
-	if rr.Code != http.StatusNoContent {
-		t.Fatalf("end with usage: got %d, body %s", rr.Code, rr.Body.String())
-	}
+	recordUsage(t, st, h, token, childID, sonnetUsage)
 
 	rr = doReq(t, h, "GET", "/api/v1/tasks/"+parentID+"/cost", token, nil)
 	if rr.Code != http.StatusOK {

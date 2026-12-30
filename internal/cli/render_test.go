@@ -792,6 +792,22 @@ func TestTaskCostRenderNamesScope(t *testing.T) {
 	}
 }
 
+func TestTaskCostRenderListsModels(t *testing.T) {
+	var buf bytes.Buffer
+	TaskCostRender(&buf, model.TaskCost{Task: "WL-1", Sessions: 1, Models: []model.ModelCost{
+		{Model: "claude-opus-5-5", Effort: "high", Speed: "standard", Currency: "USD", CostAmount: "1.500000",
+			TokenCounts: model.TokenCounts{InputTokens: 10, CacheWrite5mTokens: 1000, CacheWrite1hTokens: 1000, CacheReadTokens: 20, OutputTokens: 30}},
+		{Model: "claude-opus-5-5", Speed: "fast", Currency: "USD", CostAmount: "0.000000", UnpricedTokens: 5,
+			TokenCounts: model.TokenCounts{OutputTokens: 5}},
+	}}, "all time")
+	want := "\nby model and effort:\n" +
+		"  claude-opus-5-5         high  1.50 USD  in 10  cache-w 2.0k  cache-r 20  out 30\n" +
+		"  claude-opus-5-5 (fast)  -     no price  in 0   cache-w 0     cache-r 0   out 5\n"
+	if out := buf.String(); !strings.HasSuffix(out, want) {
+		t.Fatalf("output:\n%s\nwant it to end:\n%s", out, want)
+	}
+}
+
 // --- PinnedSkillList --------------------------------------------------
 
 // A task with no pins says so: a bare blank line reads as a rendering bug.

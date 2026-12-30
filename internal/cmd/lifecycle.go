@@ -146,7 +146,7 @@ func linkClaudeSession(cmd *cobra.Command, c *cli.Client, taskID, root string) {
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: write session marker: %v\n", err)
 		}
 	}
-	if _, _, err := c.TouchAgentSession(cmd.Context(), taskID, "claude-code", "", sessionID, nil); err != nil {
+	if _, _, err := c.TouchAgentSession(cmd.Context(), taskID, "claude-code", "", sessionID); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: link session to %s: %v\n", taskID, err)
 	}
 }

@@ -58,7 +58,7 @@ func (f *activityFixture) work(task, session string, minute int) {
 	if _, err := f.st.Claim(f.t.Context(), task, "alice", "host:/"+task, 24*time.Hour); err != nil {
 		f.t.Fatalf("claim: %v", err)
 	}
-	if _, err := f.st.TouchAgentSession(f.t.Context(), task, "alice", "claude-code", "2.0", session, nil); err != nil {
+	if _, err := f.st.TouchAgentSession(f.t.Context(), task, "alice", "claude-code", "2.0", session); err != nil {
 		f.t.Fatalf("touch session: %v", err)
 	}
 }

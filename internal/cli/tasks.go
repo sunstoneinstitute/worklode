@@ -116,13 +116,8 @@ func (c *Client) RebindWorktree(ctx context.Context, id, worktree string) (model
 
 // TouchAgentSession calls POST /api/v1/tasks/{id}/agent-session: report that
 // this agent session is working id, or heartbeat an already-reported one.
-//
-// Usage is the session's spend so far; nil leaves whatever the server has
-// recorded alone. Reporting it on a heartbeat is what gets a crashed or
-// swept session's tokens onto the books at all, since only a clean end
-// reports them otherwise.
-func (c *Client) TouchAgentSession(ctx context.Context, id, agent, agentVersion, sessionID string, usage []model.SessionUsageBucket) (model.AgentSession, []byte, error) {
-	in := model.AgentSessionInput{Agent: agent, AgentVersion: agentVersion, SessionID: sessionID, Usage: usage}
+func (c *Client) TouchAgentSession(ctx context.Context, id, agent, agentVersion, sessionID string) (model.AgentSession, []byte, error) {
+	in := model.AgentSessionInput{Agent: agent, AgentVersion: agentVersion, SessionID: sessionID}
 	return doJSON[model.AgentSession](ctx, c, http.MethodPost, "/api/v1/tasks/"+url.PathEscape(id)+"/agent-session", in, "agent session")
 }
 
@@ -686,8 +681,9 @@ func TaskReviewersList(w io.Writer, reviewers []string) {
 }
 
 // TaskCostRender prints `lode task cost`: which task and scope, how many agent
-// sessions billed usage, then the cost blocks CostRender renders. window is the
-// human label for the requested period ("last 7 days", "all time").
+// sessions billed usage, then the cost blocks CostRender renders and what each
+// model and effort cost. window is the human label for the requested period
+// ("last 7 days", "all time").
 func TaskCostRender(w io.Writer, tc model.TaskCost, window string) {
 	if tc.IncludesChildren {
 		fmt.Fprintf(w, "%s (including child tasks)\n", tc.Task)
@@ -696,6 +692,28 @@ func TaskCostRender(w io.Writer, tc model.TaskCost, window string) {
 	}
 	fmt.Fprintf(w, "sessions with recorded usage: %d\n", tc.Sessions)
 	CostRender(w, tc.Cost, window)
+	if len(tc.Models) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nby model and effort:")
+	tw := newTabwriter(w)
+	for _, m := range tc.Models {
+		amount := Money(m.CostAmount) + " " + m.Currency
+		if m.UnpricedTokens > 0 && m.UnpricedTokens == m.Total() {
+			amount = "no price"
+		}
+		name := m.Model
+		if m.Speed == "fast" {
+			name += " (fast)"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\tin %s\tcache-w %s\tcache-r %s\tout %s\n",
+			name, dash(m.Effort), amount,
+			HumanTokens(m.InputTokens),
+			HumanTokens(m.CacheWrite5mTokens+m.CacheWrite1hTokens),
+			HumanTokens(m.CacheReadTokens),
+			HumanTokens(m.OutputTokens))
+	}
+	tw.Flush()
 }
 
 // TreeRender prints each parent with its progress, then its children indented
