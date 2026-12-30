@@ -57,7 +57,8 @@ const deliverableColumns = `id, project_id, name, description, url, created_by, 
 // reported fact, so the row itself has nothing to say about it.
 const deliverableSelect = deliverableColumns + `,
 	COALESCE(decl.selector, ''), COALESCE(decl.artifact_uri, ''),
-	COALESCE(ev.state, ''), COALESCE(ev.provenance, ''), ev.occurred_at`
+	COALESCE(ev.state, ''), COALESCE(ev.provenance, ''), ev.occurred_at,
+	COALESCE(ver.newest, ''), COALESCE(ev.revision, '')`
 
 // deliverableFrom pairs the table with the declared address and the latest
 // evidence filed against that same address. The two LATERALs are chained on
@@ -76,18 +77,27 @@ const deliverableSelect = deliverableColumns + `,
 // about it (WL-RULE-121): ReportDeliverableState files against the empty address
 // in that case. For a deliverable that does declare one the COALESCE is the
 // identity, so the address it reports on is unchanged.
-const deliverableFrom = `FROM deliverables
+//
+// ev.revision is the submitted version that report names (reportedRevisionSQL),
+// ver.newest the version now up for sign-off.
+var deliverableFrom = `FROM deliverables
 	LEFT JOIN LATERAL (
 	    SELECT ad.selector, ad.artifact_uri FROM artifact_declarations ad
 	     WHERE ad.entity_kind = 'deliverable' AND ad.entity_id = deliverables.id
 	     ORDER BY ad.id LIMIT 1
 	) decl ON true
 	LEFT JOIN LATERAL (
-	    SELECT e.state, e.provenance, e.occurred_at FROM artifact_evidence e
+	    SELECT e.state, e.provenance, e.occurred_at,
+	           ` + reportedRevisionSQL + ` AS revision
+	      FROM artifact_evidence e
 	     WHERE e.entity_kind = 'deliverable' AND e.entity_id = deliverables.id
 	       AND e.artifact_uri = COALESCE(decl.artifact_uri, '')
 	     ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1
-	) ev ON true`
+	) ev ON true
+	LEFT JOIN LATERAL (
+	    SELECT 'v' || max(dv.n) AS newest FROM deliverable_versions dv
+	     WHERE dv.deliverable_id = deliverables.id
+	) ver ON true`
 
 // CreateDeliverable allocates the next <KEY>-DEL-<n> id from the project's
 // DEL counter and inserts the deliverable inside the given transaction. Like
@@ -223,7 +233,8 @@ func scanDeliverable(row rowScanner) (*model.Deliverable, error) {
 	var reportedAt sql.NullTime
 	if err := row.Scan(&d.ID, &d.Project, &d.Name, &d.Description, &d.URL,
 		&createdBy, &d.CreatedAt, &d.UpdatedAt, &milestone,
-		&selector, &key, &d.ReportedState, &d.ReportedProvenance, &reportedAt); err != nil {
+		&selector, &key, &d.ReportedState, &d.ReportedProvenance, &reportedAt,
+		&d.Version, &d.ReportedVersion); err != nil {
 		return nil, err
 	}
 	d.CreatedBy = createdBy.String
