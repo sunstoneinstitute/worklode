@@ -7,7 +7,10 @@
 package run
 
 import (
+	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -126,8 +129,10 @@ type Check struct {
 	RunID      int64
 	Attempt    int    // 1 for the first run of this commit
 	Conclusion string // GitHub's word: success, failure, cancelled, timed_out, ...; empty while it runs
-	Log        string // the end of the failed job's log
-	FromQueue  bool
+	// Log is the failed job's log, up to its last megabyte. A shorter end is
+	// not enough: Go prints a failing test far above the output of the others.
+	Log       string
+	FromQueue bool
 	// PassedBefore is whether the same check has passed on this same commit.
 	PassedBefore bool
 	FinishedAt   time.Time
@@ -206,4 +211,29 @@ type DiffFile struct {
 	Status  string // git's letter: A, M, D, R
 	Added   []string
 	Removed []string
+}
+
+var reSpace = regexp.MustCompile(`\s+`)
+
+// oneLine makes text safe to show on one line.
+func oneLine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?"))
+	return cut(strings.TrimSpace(reSpace.ReplaceAllString(s, " ")), 300)
+}
+
+// cut shortens s to at most n bytes without splitting a character.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	n = max(n, 0)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
