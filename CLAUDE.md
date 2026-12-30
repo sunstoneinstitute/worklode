@@ -68,9 +68,9 @@ commands.
 Claude Code loads path-scoped rules from `.claude/rules/`. Codex uses nested
 `AGENTS.md` files carrying the same instructions. Before working in a subtree,
 read its applicable nested `AGENTS.md` files, including when starting from the
-repo root. The scopes are `deploy/base` (migrations), `internal/ui` (cockpit),
-`internal/api` (`render.go` only), `internal/store` (write errors), and
-`internal/cmd` (CLI conventions). `www/AGENTS.md` covers site copy.
+repo root. The scopes are `deploy/base` (migrations), `internal/store` (write
+errors), `internal/cmd` (CLI conventions), and `web/app` (the web app).
+`www/AGENTS.md` covers site copy.
 
 When editing `AGENTS.md`, `CLAUDE.md`, or `.claude/rules/**`, read
 `.claude/rules/instruction-sync.md` and update every corresponding surface
@@ -120,6 +120,7 @@ make bin/lode-server   # one executable, by name: bin/<any of the eight>
 make install    # build and install the four end-user binaries to /usr/local/bin
 make test       # go test -trimpath -race -count=1 ./...
 make test-e2e   # e2e suite (build tag required, TEST_POSTGRES_DSN reachable)
+make test-browser # build the web app and drive it in a real Chrome against the server
 make test-scripts # the tests scripts/ keeps for its own tooling; CI's lint job runs this
 make vet        # go vet ./...
 ```
@@ -140,7 +141,6 @@ go test -trimpath ./internal/store -run TestClaim   # single test
 lode doc lint <file>                 # lint a draft's anchors before posting it
 lode doc lint                        # report the corpus's dangling references
 ./scripts/nsgen.py                  # regenerate internal/ns/gen.go from ns/concept.ttl
-./scripts/gen-emoji.py              # regenerate internal/ui/assets/emoji.json (editor completion)
 ```
 
 Store tests need a reachable Postgres with **pgvector**
@@ -164,12 +164,12 @@ change.
 
 Request flow: `internal/cmd` (cobra commands, both server and client sides) →
 `internal/cli` (HTTP client, project scoping, rendering) → `internal/api`
-(HTTP server: `/api/v1` bearer-token API, a session-gated, read-mostly project
-cockpit, `/metrics`, OIDC login) → `internal/store` (all Postgres access via
-pgx; domain logic like task state machine, ranking, atomic `claim` live here).
-The cockpit's web pages render with `templ` components in `internal/ui`, which
-depends on nothing beyond stdlib, `internal/model`, and the templ runtime —
-`internal/api` imports `internal/ui`, never the reverse.
+(HTTP server: the `/api/v1` API, the session-gated web app, `/metrics`, OIDC
+login) → `internal/store` (all Postgres access via pgx; domain logic like task
+state machine, ranking, atomic `claim` live here). Every web page is the React
+app in `web/app`, which reads and writes through `/api/v1`. Only the login code,
+consent and error pages are HTML from Go templates
+(`internal/api/loginpages.go`).
 
 **`internal/cmd` decides, `internal/cli` renders.** The seam is "does it know
 what cobra is", and it holds in both directions. `internal/cli` never imports
@@ -191,11 +191,11 @@ not the rule; this paragraph is.
 **One model, not one per package (WL-RULE-1349).** Every shape that crosses the
 HTTP boundary — entities, response projections, request bodies — is declared
 once in `internal/model` (stdlib imports only). `internal/store` scans into
-it, `internal/api` serializes it, `internal/cli` decodes it, `internal/ui`
-embeds it. Field names are wire names (`Project`, not `ProjectID`). Only three
-kinds of type stay package-local: `internal/ui` view types, `internal/store`
-scan plumbing, and `internal/api` transport internals (`Subject`, sessions,
-route guards). Anything else needs an amendment to WL-RULE-1349, not a new struct.
+it, `internal/api` serializes it, `internal/cli` decodes it, and the web app's
+types are generated from it. Field names are wire names (`Project`, not
+`ProjectID`). Only two kinds of type stay package-local: `internal/store` scan
+plumbing, and `internal/api` transport internals (`Subject`, sessions, route
+guards). Anything else needs an amendment to WL-RULE-1349, not a new struct.
 `internal/model/modelrule_test.go` enforces this and names what it rejects;
 `deps_test.go` keeps the package a stdlib-only leaf. Read the failure message
 before working around either.
@@ -208,11 +208,11 @@ endpoint cannot ship unguarded. `internal/api/authz.go` holds the policy: a
 per-request `Subject`, a `grants` table of permission → roles, and a
 default-deny `Decide`. There is no RBAC model yet — the two roles are the
 `user`/`admin` Keycloak already syncs (WL-REQ-49) — so add real roles by editing
-that table, never by adding a check inside a handler. A page-script write such
-as the Progress page's goes through one more gate on top of that table's
-permission check: `internal/api/webform.go`'s `beginJSONPost` (WL-REQ-1338),
-which enforces same-origin, the page's `X-Requested-With` header, a
-JSON body, and an actor taken from the session rather than the request.
+that table, never by adding a check inside a handler. A write on the session
+cookie goes through one more gate on top of that table's permission check:
+`internal/api/sessionwrite.go`'s `sessionWriteAllowed` (WL-REQ-1770), which
+enforces same-origin, the web app's `X-Requested-With` header and a JSON body.
+The actor is the session's, never one the request names (WL-REQ-1338).
 Every `/api/v1` row also has a `routeDoc` (request body, success and
 distinct-error responses, query parameters) in the `internal/api` file
 that serves the route, one `<stem>RouteDocs` map per file, merged into
@@ -227,11 +227,12 @@ descriptor without a route; `make openapi` writes the document to
 sides share one declaration and `queryrule_test.go` fails a handler that
 reads the query string any other way.
 
-**One host, two surfaces.** `lode-server` serves the React SPA and the templ
-cockpit from one host, `LODE_PUBLIC_URL` (WL-REQ-1303). `registerSPA`
-registers each `spaRoutes` path to the SPA shell and its build output at
-`/static/`; every other cockpit path keeps its templ route, and porting a
-page deletes the templ route it replaces. One login session covers both
+**The web app.** `lode-server` serves the React SPA on `LODE_PUBLIC_URL`, the
+host the API is on (WL-REQ-1303). `registerSPA` registers each `spaRoutes` path
+to the SPA shell and its build output at `/static/`. `registerAddresses`
+registers the canonical addresses, which serve the shell, redirect or answer
+404 (WL-RULE-1306), and the ones the web interface once had, which
+`oldaddresses_test.go` lists. One login session covers the pages and the API
 (WL-REQ-1308). The SPA's source is `web/app/` (read its `AGENTS.md`). `make
 web` builds it into `internal/webapp/dist`, which the binary embeds, and
 `make web-clean` puts the committed placeholder back.
@@ -246,7 +247,8 @@ OpenAPI document: `make web-gen` regenerates
 `web/app/src/api/schema.d.ts`, which is never edited by hand, and CI fails
 when it drifts (`scripts/check-openapi-client.sh`, WL-REQ-1309). The MSW
 mocks are typed from it, so a mock shaped unlike the Go type fails
-`pnpm typecheck`. `e2e/webapp_test.go` drives both surfaces end to end.
+`pnpm typecheck`. `e2e/webapp_test.go` drives the pages and the API over HTTP,
+and `e2e/browser_test.go` drives the built app in a real browser.
 
 **One MCP endpoint.** `internal/mcp` serves `/mcp` (WL-REQ-1822) on the same
 host. Its tools call the API mux in-process with the caller's own token, so
@@ -288,8 +290,8 @@ caller passes a `BackgroundCtx`. The project Progress page (WL-SPEC-85) says how
 much of each spec exists and what moves it next: `internal/progress` is the
 pure derivation — plan state, section state, spec grouping, next act — from
 one `store.ProjectProgress` read, recomputed per request and never stored, and
-`internal/api/progress.go`, `internal/ui/progress.templ` and `lode doc
-progress` are the three readers of it.
+`internal/api/progress.go`, `web/app/src/pages/ProjectProgress.tsx` and `lode
+doc progress` are the three readers of it.
 
 The backbone (this repo, Postgres) owns execution facts and design-document
 artifacts; derived architecture facts and the queryable view of both belong to
