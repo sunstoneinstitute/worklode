@@ -17,6 +17,18 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/workflow"
 )
 
+// taskAddWorkflowFlag declares `lode task add --workflow` (WL-REQ-147).
+func taskAddWorkflowFlag(cmd *cobra.Command, name *string) {
+	cmd.Flags().StringVar(name, "workflow", "",
+		"which of the project's workflows governs the task (default: the project's default; see lode project workflow)")
+}
+
+// taskEditWorkflowFlag declares `lode task edit --workflow` (WL-REQ-147).
+func taskEditWorkflowFlag(cmd *cobra.Command, name *string) {
+	cmd.Flags().StringVar(name, "workflow", "",
+		"which of the project's workflows governs the task (see lode project workflow), or \"\" for the project's default; moves no task")
+}
+
 // newProjectWorkflowCmd is `lode project workflow <id>` (WL-REQ-151): the
 // read-only view of a project's workflows and automations. A view never writes
 // (L6); the paired write is `lode project set workflow`.

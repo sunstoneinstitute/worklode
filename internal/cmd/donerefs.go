@@ -14,6 +14,37 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/worktree"
 )
 
+// deliverableFlags are the three ways `lode task edit` writes a task's done
+// declaration (WL-REQ-1615).
+type deliverableFlags struct {
+	refs          []string
+	inherit, none bool
+}
+
+func (f *deliverableFlags) add(cmd *cobra.Command) {
+	cmd.Flags().StringArrayVar(&f.refs, "deliverable", nil,
+		"declare what closes the task: merge, manual, or a deliverable id in its project (repeat the flag for each; replaces the whole list)")
+	cmd.Flags().BoolVar(&f.inherit, "deliverable-inherit", false,
+		"drop the task's own list, so its project's default deliverables apply again")
+	cmd.Flags().BoolVar(&f.none, "deliverable-none", false,
+		"declare that nothing in particular closes the task: its body is the contract, and the project's default does not apply")
+	completeFlagValues(cmd, "deliverable", []string{model.DoneMerge, model.DoneManual})
+	cmd.MarkFlagsMutuallyExclusive("deliverable", "deliverable-inherit", "deliverable-none")
+}
+
+// edit is the change the flags ask for, not Set when none was given.
+func (f *deliverableFlags) edit(cmd *cobra.Command) model.DoneRefsEdit {
+	switch {
+	case cmd.Flags().Changed("deliverable"):
+		return model.DoneRefsEdit{Set: true, Refs: f.refs}
+	case f.inherit:
+		return model.DoneRefsEdit{Set: true}
+	case f.none:
+		return model.DoneRefsEdit{Set: true, Refs: []string{}}
+	}
+	return model.DoneRefsEdit{}
+}
+
 // closeAsMerged is `lode task set state merged <id>`: the manual close, then
 // the done check (WL-REQ-135), which says on stderr what this machine knows
 // about each thing the task declares. The check never fails the command.
