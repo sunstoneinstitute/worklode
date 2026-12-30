@@ -11556,8 +11556,21 @@ export interface components {
             lease?: components["schemas"]["Lease"];
             stale_plan?: string;
         };
+        CockpitAgentSession: {
+            actor?: components["schemas"]["ActorSummary"];
+            agent?: string;
+            agent_version?: string;
+            /** Format: date-time */
+            last_seen_at?: string;
+            /** Format: date-time */
+            started_at?: string;
+            task?: string;
+            task_title?: string;
+            task_url?: string;
+        };
         CockpitDecision: {
             accountable?: string;
+            accountable_actor?: components["schemas"]["ActorSummary"];
             actions?: components["schemas"]["DecisionAction"][] | null;
             contrary_evidence?: components["schemas"]["EvidenceReference"][] | null;
             evidence?: components["schemas"]["EvidenceReference"][] | null;
@@ -11575,16 +11588,31 @@ export interface components {
             name?: string;
         };
         CockpitProjection: {
+            agent_sessions?: components["schemas"]["CockpitAgentSession"][] | null;
             canonical_url?: string;
             cost?: components["schemas"]["CostReport"];
             mode?: components["schemas"]["CockpitMode"];
             next_decision?: components["schemas"]["CockpitDecision"];
             pinned_focus?: components["schemas"]["Focus"];
             project?: components["schemas"]["CockpitProject"];
+            rally?: components["schemas"]["CockpitRally"];
             ranking_focus?: string[] | null;
             repositories?: components["schemas"]["Repository"][] | null;
             secondary_concerns?: components["schemas"]["SecondaryConcern"][] | null;
             work?: components["schemas"]["CockpitWork"];
+        };
+        CockpitRally: {
+            done?: number;
+            id?: string;
+            open?: components["schemas"]["CockpitRallyMember"][] | null;
+            title?: string;
+            total?: number;
+            url?: string;
+        };
+        CockpitRallyMember: {
+            id?: string;
+            title?: string;
+            url?: string;
         };
         CockpitWork: {
             blocked?: components["schemas"]["CockpitWorkItem"][] | null;

@@ -63,9 +63,13 @@ type EvidenceReference struct {
 // CockpitDecision is the project's curated "Next decision" card (migration
 // 0013). Named apart from the WL-REQ-176 Decision (a task's posed
 // question) — the two are unrelated concepts that happened to share a name.
+//
+// Accountable is the value as it was set, an actor id or a plain name;
+// AccountableActor is the same person as a page names them.
 type CockpitDecision struct {
 	Title            string              `json:"title"`
 	Accountable      string              `json:"accountable"`
+	AccountableActor *ActorSummary       `json:"accountable_actor,omitempty"`
 	Subject          string              `json:"subject"`
 	Readiness        string              `json:"readiness"`
 	Actions          []DecisionAction    `json:"actions"`
@@ -113,18 +117,52 @@ type CockpitWork struct {
 	Blocked    []CockpitWorkItem `json:"blocked"`
 }
 
+// CockpitRally is the project's active rally (WL-REQ-99): what it is for, and
+// how far its direct members are. Done of Total counts those members; Open
+// lists the ones still to finish.
+type CockpitRally struct {
+	ID    string               `json:"id"`
+	Title string               `json:"title"`
+	URL   string               `json:"url"`
+	Done  int                  `json:"done"`
+	Total int                  `json:"total"`
+	Open  []CockpitRallyMember `json:"open"`
+}
+
+// CockpitRallyMember is one task the active rally still waits for.
+type CockpitRallyMember struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+// CockpitAgentSession is one coding-agent session running on a task of the
+// project right now, with the task it works on and the actor who runs it.
+type CockpitAgentSession struct {
+	Task         string        `json:"task"`
+	TaskTitle    string        `json:"task_title"`
+	TaskURL      string        `json:"task_url"`
+	Actor        *ActorSummary `json:"actor"`
+	Agent        string        `json:"agent"` // one of KnownAgents
+	AgentVersion string        `json:"agent_version,omitempty"`
+	StartedAt    time.Time     `json:"started_at"`
+	LastSeenAt   time.Time     `json:"last_seen_at"`
+}
+
 // CockpitProjection is the wire form of GET /api/v1/projects/{id}/cockpit
 // (WL-SPEC-82): a projection built fresh from declared facts on every call,
 // never a stored workflow field.
 type CockpitProjection struct {
-	CanonicalURL      string             `json:"canonical_url"`
-	Project           CockpitProject     `json:"project"`
-	Mode              CockpitMode        `json:"mode"`
-	PinnedFocus       *Focus             `json:"pinned_focus"`
-	RankingFocus      []string           `json:"ranking_focus"`
-	NextDecision      *CockpitDecision   `json:"next_decision"`
-	Work              CockpitWork        `json:"work"`
-	SecondaryConcerns []SecondaryConcern `json:"secondary_concerns"`
-	Repositories      []Repository       `json:"repositories"`
-	Cost              CostReport         `json:"cost"`
+	CanonicalURL      string                `json:"canonical_url"`
+	Project           CockpitProject        `json:"project"`
+	Mode              CockpitMode           `json:"mode"`
+	Rally             *CockpitRally         `json:"rally"` // nil when no rally is active
+	PinnedFocus       *Focus                `json:"pinned_focus"`
+	RankingFocus      []string              `json:"ranking_focus"`
+	NextDecision      *CockpitDecision      `json:"next_decision"`
+	Work              CockpitWork           `json:"work"`
+	AgentSessions     []CockpitAgentSession `json:"agent_sessions"` // most recently seen first
+	SecondaryConcerns []SecondaryConcern    `json:"secondary_concerns"`
+	Repositories      []Repository          `json:"repositories"`
+	Cost              CostReport            `json:"cost"`
 }

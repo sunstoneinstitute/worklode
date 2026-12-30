@@ -452,10 +452,8 @@ func (s *Store) AgentSession(ctx context.Context, leaseID int64, agent, sessionI
 // lease is on. The task fields are what make a session legible on a project
 // page — a bare session names only a lease id, which no reader can place.
 //
-// Deliberately package-local rather than an internal/model type: it crosses
-// no HTTP boundary (the cockpit projection's JSON shape is contracted by spec
-// 032 and unchanged by this), so WL-RULE-1349 does not reach it. internal/api
-// converts it to a ui view type at the render seam.
+// Scan plumbing, so package-local (WL-RULE-1349): internal/api maps it to
+// model.CockpitAgentSession, which is what crosses the wire.
 type ProjectAgentSession struct {
 	model.AgentSession
 	TaskID    string
