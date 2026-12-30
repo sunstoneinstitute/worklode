@@ -73,7 +73,7 @@ const maxAggregateLog = 100_000
 //
 // In order, the first that holds:
 //
-//	it only reports another job          undecided, without a signature
+//	it only reports another job          undecided, then real, without a signature
 //	the default branch has it too        shared
 //	infrastructure, others have it       shared
 //	infrastructure, third repeat failed
@@ -91,7 +91,11 @@ func Classify(check Check, change Diff, seen Seen) Verdict {
 		return Verdict{}
 	}
 	if aggregates(check.Log) {
-		return Verdict{Kind: VerdictUndecided, Reason: check.Name + " only reports that another job failed"}
+		v := Verdict{Kind: VerdictUndecided, Reason: oneLine(check.Name + " only reports that another job failed")}
+		if check.Attempt > 1 && !seen.New {
+			v.Kind = VerdictReal
+		}
+		return v
 	}
 	r := read(check)
 	v := Verdict{Signature: r.signature}
