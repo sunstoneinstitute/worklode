@@ -149,7 +149,7 @@ func EventTable(w io.Writer, events []model.Event) {
 	tw := newTabwriter(w)
 	fmt.Fprintln(tw, "ID\tRECEIVED\tSOURCE\tTYPE\tEXTERNAL_ID")
 	for _, e := range events {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", e.ID, LocalTime(e.ReceivedAt), e.Source, e.Type, e.ExternalID)
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", e.ID, LocalTime(e.ReceivedAt), e.Source, e.Type, eventIdentity(e))
 	}
 	tw.Flush()
 }
@@ -167,7 +167,21 @@ func EventStreamHeader(w io.Writer) {
 
 // EventStreamRow prints one streamed event in EventTable's column order.
 func EventStreamRow(w io.Writer, e model.Event) {
-	fmt.Fprintf(w, eventStreamRowFmt, e.ID, LocalTime(e.ReceivedAt), e.Source, e.Type, e.ExternalID)
+	fmt.Fprintf(w, eventStreamRowFmt, e.ID, LocalTime(e.ReceivedAt), e.Source, e.Type, eventIdentity(e))
+}
+
+// eventIdentity is the event's external id. An automation's has its name and
+// not what it did, so the task and the move follow.
+func eventIdentity(e model.Event) string {
+	var p struct {
+		Task string `json:"task"`
+		From string `json:"wl:fromState"`
+		To   string `json:"wl:toState"`
+	}
+	if e.Type != "wl:AutomationFired" || json.Unmarshal(e.Payload, &p) != nil {
+		return e.ExternalID
+	}
+	return fmt.Sprintf("%s (%s: %s -> %s)", e.ExternalID, p.Task, p.From, p.To)
 }
 
 // EventSubscriberTable prints one row per subscriber: name, offsets, lag,

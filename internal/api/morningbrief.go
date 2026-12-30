@@ -69,6 +69,35 @@ func morningBriefTierOf(eventType string) morningBriefTier {
 	}
 }
 
+// morningBriefEventType is ev.Type, or for a move an automation made the type a
+// person's same move is recorded as, so that both land in the same tier.
+func morningBriefEventType(ev store.Event) string {
+	if ev.Type != eventbus.TypeAutomationFired {
+		return ev.Type
+	}
+	move := automatedMoveOf(ev.Payload)
+	switch {
+	case move.To == "merged":
+		return "task.done"
+	case move.To == "ready" && reopenableStates[move.From]:
+		return "task.reopened"
+	}
+	return "task." + move.To
+}
+
+// automatedMove is the part of a wl:AutomationFired payload a reader is told.
+type automatedMove struct {
+	Automation string `json:"wl:automationName"`
+	From       string `json:"wl:fromState"`
+	To         string `json:"wl:toState"`
+}
+
+func automatedMoveOf(payload []byte) automatedMove {
+	var m automatedMove
+	_ = json.Unmarshal(payload, &m)
+	return m
+}
+
 // morningBriefProject attributes one event to a project: payload "project",
 // else the "<KEY>-" prefix of payload "task" via keyToProject, else the
 // payload's repository.full_name via repoToProject. "" means unattributed —
@@ -190,7 +219,7 @@ func assembleMorningBrief(in morningBriefInputs) *ui.MorningBriefView {
 			continue
 		}
 		g := group(pid)
-		switch morningBriefTierOf(ev.Type) {
+		switch morningBriefTierOf(morningBriefEventType(ev)) {
 		case briefTierOutcome:
 			text, href := morningBriefItemText(ev)
 			g.Outcomes = append(g.Outcomes, ui.MorningBriefItem{Text: text, Href: href})
@@ -240,7 +269,11 @@ func morningBriefItemText(ev store.Event) (text, href string) {
 	var payload map[string]any
 	if err := json.Unmarshal(ev.Payload, &payload); err == nil {
 		if taskID, ok := payload["task"].(string); ok && taskID != "" {
-			return ev.Type + ": " + taskID, "/tasks/" + taskID
+			text := morningBriefEventType(ev) + ": " + taskID
+			if ev.Type == eventbus.TypeAutomationFired {
+				text += fmt.Sprintf(" (by the automation %q)", automatedMoveOf(ev.Payload).Automation)
+			}
+			return text, "/tasks/" + taskID
 		}
 	}
 	if ev.Type == "approval.decided" {

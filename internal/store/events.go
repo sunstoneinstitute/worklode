@@ -724,21 +724,26 @@ type StateLogEntry struct {
 	Change  string
 	EventID int64
 	At      time.Time
+	// Automation names the workflow automation that made a state change
+	// (WL-REQ-1625), "" for any other change.
+	Automation string
 }
 
 // StateLogForEntity returns the state_log entries for one entity, oldest
 // first (ties broken by insertion order).
 func (s *Store) StateLogForEntity(ctx context.Context, entityKind, entityID string) ([]StateLogEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, change, event_id, at FROM state_log
-		 WHERE entity_kind = $1 AND entity_id = $2 ORDER BY at, id`,
+		`SELECT l.id, l.change, l.event_id, l.at, coalesce(e.payload->>'wl:automationName', '')
+		   FROM state_log l
+		   LEFT JOIN events e ON e.id = l.event_id AND e.type = 'wl:AutomationFired' AND l.change->>'field' = 'state'
+		  WHERE l.entity_kind = $1 AND l.entity_id = $2 ORDER BY l.at, l.id`,
 		entityKind, entityID)
 	if err != nil {
 		return nil, fmt.Errorf("state log for %s %s: %w", entityKind, entityID, err)
 	}
 	return collectRows(rows, fmt.Sprintf("state log for %s %s", entityKind, entityID), func(r rowScanner) (StateLogEntry, error) {
 		var e StateLogEntry
-		err := r.Scan(&e.ID, &e.Change, &e.EventID, &e.At)
+		err := r.Scan(&e.ID, &e.Change, &e.EventID, &e.At, &e.Automation)
 		e.At = e.At.UTC()
 		return e, err
 	})

@@ -43,6 +43,36 @@ func TestMorningBriefTierOf(t *testing.T) {
 	}
 }
 
+// TestMorningBriefAutomatedMove: a move an automation made is told like a
+// person's, with the automation's name.
+func TestMorningBriefAutomatedMove(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		tier     morningBriefTier
+		text     string
+	}{
+		{"in_progress", "abandoned", briefTierStopped, "task.abandoned: WL-1"},
+		{"in_review", "merged", briefTierOutcome, "task.done: WL-1"},
+		{"merged", "ready", briefTierOutcome, "task.reopened: WL-1"},
+		{"in_progress", "ready", briefTierRoutine, "task.ready: WL-1"},
+		{"merged", "released", briefTierRoutine, "task.released: WL-1"},
+	} {
+		ev := store.Event{ID: 1, Type: "wl:AutomationFired", Payload: fmt.Appendf(nil,
+			`{"task": "WL-1", "wl:automationName": "tidy", "wl:fromState": %q, "wl:toState": %q}`, tc.from, tc.to)}
+		view := assembleMorningBrief(morningBriefInputs{
+			Events: []store.Event{ev}, Through: 1, Order: []string{"p"}, KeyToProject: map[string]string{"WL": "p"}})
+		g := view.Groups[0]
+		text, href := morningBriefItemText(ev)
+		if text != tc.text+` (by the automation "tidy")` || href != "/tasks/WL-1" {
+			t.Errorf("%s -> %s reads %q, %q", tc.from, tc.to, text, href)
+		}
+		got := map[morningBriefTier]int{briefTierStopped: len(g.Stopped), briefTierOutcome: len(g.Outcomes), briefTierRoutine: g.Routine}
+		if got[tc.tier] != 1 {
+			t.Errorf("%s -> %s is in tiers %v, want %v", tc.from, tc.to, got, tc.tier)
+		}
+	}
+}
+
 func TestMorningBriefProject(t *testing.T) {
 	keyToProject := map[string]string{"WL": "worklode"}
 	repoToProject := map[string]string{"sunstoneinstitute/worklode": "worklode"}

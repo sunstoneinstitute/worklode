@@ -422,7 +422,14 @@ func TestEventTable(t *testing.T) {
 		{ID: 1, Source: "github", ExternalID: "d1", Type: "push", ReceivedAt: at},
 		{ID: 2, Source: "cli", ExternalID: "c1", Type: "docs.synced", ReceivedAt: at.Add(time.Minute)},
 	})
+	fired := model.Event{ID: 3, Source: "watcher", ExternalID: "automations:2:release", Type: "wl:AutomationFired",
+		Payload: []byte(`{"task": "WL-7", "wl:fromState": "merged", "wl:toState": "released"}`), ReceivedAt: at}
+	EventTable(&buf, []model.Event{fired})
+	EventStreamRow(&buf, fired)
 	out := buf.String()
+	if strings.Count(out, "automations:2:release (WL-7: merged -> released)") != 2 {
+		t.Errorf("a firing does not say what it did:\n%s", out)
+	}
 	for _, want := range []string{"ID", "RECEIVED", "SOURCE", "TYPE", "EXTERNAL_ID",
 		"1", "github", "push", "d1", "2", "cli", "docs.synced", "c1"} {
 		if !strings.Contains(out, want) {
@@ -541,6 +548,10 @@ func TestTimelineSummaryEdgeChange(t *testing.T) {
 	added := model.TimelineEntry{
 		Type:   "state",
 		Change: []byte(`{"field":"edge","op":"add","type":"dependsOn","from":"WL-2","to":"WL-1"}`),
+	}
+	if got, want := timelineSummary(model.TimelineEntry{Type: "state", Automation: "release",
+		Change: []byte(`{"field":"state","old":"merged","new":"released"}`)}), `state: merged -> released (by the automation "release")`; got != want {
+		t.Errorf("timelineSummary(automated move) = %q, want %q", got, want)
 	}
 	if got, want := timelineSummary(added), "edge added: WL-2 dependsOn WL-1"; got != want {
 		t.Fatalf("timelineSummary(add) = %q, want %q", got, want)

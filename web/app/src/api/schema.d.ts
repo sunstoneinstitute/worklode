@@ -12350,6 +12350,7 @@ export interface components {
         TimelineEntry: {
             /** Format: date-time */
             at?: string;
+            automation?: string;
             change?: unknown;
             /** Format: date-time */
             completed_at?: null | string;

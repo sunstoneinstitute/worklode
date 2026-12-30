@@ -1018,6 +1018,9 @@ func summarizeEntry(e model.TimelineEntry) ui.TimelineRow {
 	case "state":
 		row.Label = "State change"
 		row.Summary = summarizeStateChange(e.Change)
+		if e.Automation != "" {
+			row.Summary += fmt.Sprintf(" (by the automation %q)", e.Automation)
+		}
 	case "pr":
 		row.Label = "Pull request"
 		row.Summary = fmt.Sprintf("%s#%d %q %s", e.Repo, e.Number, e.Title, e.State)
