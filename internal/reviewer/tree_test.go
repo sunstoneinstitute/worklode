@@ -18,6 +18,7 @@ func TestTreeTools(t *testing.T) {
 		"tree/web/src/b.tsx":  "one\ntwo needle\nthree\nfour needle\n",
 		"tree/web/c.ts":       "needle\n",
 		"tree/bin":            "needle\x00",
+		"tree/wide.js":        strings.Repeat("y", maxToolBytes+5000) + "\n",
 		"tree/long.txt":       strings.Repeat("x", 5000) + "\n",
 		"tree/big/many.txt":   strings.Repeat("hit\n", 500),
 		"tree/dir/.hidden.go": "needle\n",
@@ -78,6 +79,9 @@ func TestTreeTools(t *testing.T) {
 	}
 	if got := callTreeTool(root, "read_file", []byte(`{"path":"long.txt","limit":1}`)); !strings.Contains(got, strings.Repeat("x", 5000)) {
 		t.Errorf("a long line read alone is cut to %d bytes", len(got))
+	}
+	if got := callTreeTool(root, "read_file", []byte(`{"path":"wide.js","limit":1}`)); !strings.Contains(got, strings.Repeat("y", maxToolBytes-100)) || !strings.Contains(got, "[line cut]") {
+		t.Errorf("a line longer than one answer shows %d bytes", len(got))
 	}
 	if got := callTreeTool(root, "search", []byte(`{"pattern":"hit"}`)); strings.Count(got, "many.txt") != maxMatches || !strings.Contains(got, "[more matches") {
 		t.Errorf("a search with 500 matches gave %d", strings.Count(got, "many.txt"))

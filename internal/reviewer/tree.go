@@ -104,7 +104,7 @@ func readLines(root *os.Root, name string, offset, limit int) (string, error) {
 	}
 	most := maxLineBytes
 	if limit == 1 {
-		most = maxToolBytes
+		most = maxToolBytes - 100 // room for the number and the note
 	}
 	var b strings.Builder
 	r := bufio.NewReader(f)

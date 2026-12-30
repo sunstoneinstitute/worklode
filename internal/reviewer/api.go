@@ -37,10 +37,6 @@ type apiModel struct {
 var apiModels = map[string]apiModel{
 	"gpt-6.2-sol": {url: "https://api.openai.com/v1/responses", keyEnv: "OPENAI_API_KEY", wire: newResponses,
 		input: 2, cached: 0.1, cacheWrite: 2.5, output: 10, longFrom: 272_000, longInput: 2, longOutput: 1.5},
-	"gpt-6.3-astra": {url: "https://api.openai.com/v1/responses", keyEnv: "OPENAI_API_KEY", wire: newResponses,
-		input: 8, cached: 0.4, cacheWrite: 10, output: 40, longFrom: 272_000, longInput: 2, longOutput: 1.5},
-	"gemini-4-carbon": {url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", keyEnv: "GEMINI_API_KEY", wire: newChat,
-		input: 4, cached: 0.2, cacheWrite: 4, output: 20},
 	"gemini-4-neon": {url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", keyEnv: "GEMINI_API_KEY", wire: newChat,
 		input: 3, cached: 0.15, cacheWrite: 3, output: 15},
 }
@@ -201,10 +197,10 @@ func (m apiModel) postOnce(ctx context.Context, body []byte) (got []byte, wait t
 	}
 	defer res.Body.Close()
 	got, err = io.ReadAll(io.LimitReader(res.Body, maxAPIBody))
-	if err != nil {
-		return nil, 0, fmt.Errorf("ask the reviewer's model: %w: %w", errLost, err)
-	}
 	if res.StatusCode == http.StatusOK {
+		if err != nil {
+			return nil, 0, fmt.Errorf("ask the reviewer's model: %w: %w", errLost, err)
+		}
 		return got, 0, nil
 	}
 	err = fmt.Errorf("ask the reviewer's model: status %d: %s", res.StatusCode, tail(string(got)))
@@ -402,6 +398,24 @@ type schemaNode struct {
 	Maximum    *float64              `json:"maximum"`
 }
 
+// countFields is how many fields the object raw has, equal names included.
+func countFields(raw json.RawMessage) (n int, err error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := d.Token(); err != nil {
+		return 0, err
+	}
+	for ; d.More(); n++ {
+		var value json.RawMessage
+		if _, err := d.Token(); err != nil {
+			return 0, err
+		}
+		if err := d.Decode(&value); err != nil {
+			return 0, err
+		}
+	}
+	return n, nil
+}
+
 func (s schemaNode) check(at string, raw json.RawMessage) error {
 	wrong := func(v any) error {
 		if err := json.Unmarshal(raw, v); err != nil || string(bytes.TrimSpace(raw)) == "null" {
@@ -420,8 +434,11 @@ func (s schemaNode) check(at string, raw json.RawMessage) error {
 				return fmt.Errorf("%s is missing", at+"."+k)
 			}
 		}
-		// The answer is decoded into a struct, which takes any spelling of a name.
-		// A second "Findings" would replace the findings checked here.
+		// The answer is decoded into a struct, which takes any spelling of a name and
+		// the last of two equal ones. A second "findings" would replace the findings.
+		if n, err := countFields(raw); err != nil || n != len(v) {
+			return fmt.Errorf("%s gives a field twice", cmp.Or(at, "it"))
+		}
 		for k := range v {
 			if _, ok := s.Properties[k]; !ok {
 				return fmt.Errorf("%s is not a field of the answer", at+"."+k)

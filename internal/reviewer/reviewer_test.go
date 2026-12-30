@@ -114,6 +114,18 @@ func TestReviewVerdict(t *testing.T) {
 			}
 		})
 	}
+	// The later weight would silently replace the first and let the change through.
+	t.Run("two weights for one finding", func(t *testing.T) {
+		t.Parallel()
+		bin, dir := fakeAgent(t, found("a"), 0.95)
+		answer := strings.Replace(read(t, dir, "weigh.answer"), `"weights":[`, `"weights":[{"finding":0,"why":"because","real":1,"fix":0.05},`, 1)
+		if err := os.WriteFile(filepath.Join(dir, "weigh.answer"), []byte(answer), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if r, err := Review(t.Context(), Change{Diff: "diff --git a/a.go b/a.go\n", Tree: t.TempDir()}, Options{Model: "sonnet", Bin: bin}); err == nil || !strings.Contains(err.Error(), "two weights") {
+			t.Errorf("verdict %q, error %v", r.Verdict, err)
+		}
+	})
 }
 
 // TestWeighInput: the weigher reads the diff of the files the findings name,

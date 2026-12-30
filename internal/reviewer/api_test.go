@@ -238,6 +238,7 @@ func TestSchemaCheck(t *testing.T) {
 		`{"summary":"S","needs_person":[],"findings":[` + fmt.Sprintf(finding, "blocker") + `]}`:                                  "",
 		`{"summary":"S","needs_person":[],"findings":[` + fmt.Sprintf(finding, "major") + `]}`:                                    ".findings[0].severity must be one of",
 		`{"summary":"S","needs_person":[],"findings":[],"Findings":[]}`:                                                           ".Findings is not a field",
+		`{"summary":"S","needs_person":[],"findings":[{}],"findings":[]}`:                                                         "gives a field twice",
 		`{"summary":"S","needs_person":[],"findings":[` + strings.Replace(fmt.Sprintf(finding, "blocker"), "0.5", "50", 1) + `]}`: ".findings[0].confidence must be from 0 to 1",
 		`{"summary":"S","needs_person":[],"findings":[{}]}`:                                                                       ".findings[0].file is missing",
 		`{"summary":"S","needs_person":[],"findings":"none"}`:                                                                     ".findings must be of type array",
