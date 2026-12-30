@@ -41,6 +41,10 @@ type Config struct {
 	CleanupTimeout time.Duration
 	MaxBackupAge   time.Duration
 	Poll           time.Duration
+
+	// archived is waitArchived; tests replace it, since archive_mode cannot be
+	// turned on for one database.
+	archived func(ctx context.Context, dsn, segment string, timeout time.Duration) (time.Time, error)
 }
 
 func (c Config) withDefaults() Config {
@@ -57,6 +61,9 @@ func (c Config) withDefaults() Config {
 	def(&c.Poll, 2*time.Second)
 	if c.ResultConfigMap == "" {
 		c.ResultConfigMap = "worklode-restore-check"
+	}
+	if c.archived == nil {
+		c.archived = waitArchived
 	}
 	return c
 }
@@ -148,7 +155,7 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 	}
 	logf("live database read: %d tables, %d rows, %d bytes", res.Tables, res.Rows, res.DatabaseBytes)
 
-	archived, err := waitArchived(ctx, cfg.DSN, m.segment, cfg.ArchiveTimeout)
+	archived, err := cfg.archived(ctx, cfg.DSN, m.segment, cfg.ArchiveTimeout)
 	if err != nil {
 		return err
 	}
