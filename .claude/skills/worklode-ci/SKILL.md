@@ -78,3 +78,9 @@ the Go build.
 webhooks, web pages) — never direct store writes. Keep it that way; it exists
 to prove the real user path works. Run it with `make test-e2e` (build tag
 required, `TEST_POSTGRES_DSN` reachable).
+
+`e2e/browser_test.go` drives the built web app in a real browser. It skips in
+the `test` job, which has no web build, and runs in the `webapp` job right after
+`pnpm build`, inside a pinned Playwright image that brings Chromium. There
+`LODE_E2E_BROWSER` turns a missing browser or build into a failure, so CI never
+skips it. Run it locally with `make test-browser`.

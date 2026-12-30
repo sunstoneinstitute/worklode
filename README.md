@@ -9,7 +9,7 @@ binary, `lode`, backed by a PostgreSQL database, with an append-only event log
 giving full provenance for every state change. Work arrives from two
 sources — a GitHub App (issues, PRs, reviews, CI, releases) and a Flux
 notification-controller webhook (deployments) — and is read back through the
-`lode` CLI or a read-only web UI. The design lives in the backbone itself: `docs/specs.md`
+`lode` CLI or the web app. The design lives in the backbone itself: `docs/specs.md`
 maps it, and `lode show WL-SPEC-75` is the execution backbone the
 rest builds on.
 
@@ -172,7 +172,7 @@ The CLI merges the repo config over `~/.config/worklode/config.toml`. It may
 set `server` and `current_project`, but not `token` — repo configs tend to be
 committed, and the token belongs in the OS keychain (or `LODE_TOKEN`).
 
-The read-only web UI is at http://localhost:8080/.
+The web app is at http://localhost:8080/.
 
 ## Network exposure
 
@@ -809,7 +809,7 @@ uses it when it answers on `LODE_EMBEDDINGS_PORT` (default 8081).
 server.
 
 Open http://localhost:5173. Vite serves the SPA's routes from source and
-proxies every other path (the API and the templ cockpit) to the server.
+proxies every other path (the API and the login) to the server.
 
 Migrations live under `deploy/base/migrations/` and use
 [golang-migrate](https://github.com/golang-migrate/migrate). They are no
