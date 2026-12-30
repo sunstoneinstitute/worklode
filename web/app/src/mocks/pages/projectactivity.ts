@@ -27,7 +27,7 @@ const entries: Page["entries"] = [
     at: at(72),
     kind: "code",
     sentence: [{ text: "WL-2 Ship the site", url: "/projects/p1/feature/2" }, { text: " landed on the main branch of o/site" }],
-    changes: ["State: in review → merged"],
+    changes: ["State changed from in review to merged"],
   },
   {
     id: 7,

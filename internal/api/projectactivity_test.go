@@ -89,7 +89,7 @@ func TestProjectActivity(t *testing.T) {
 	if got.NextBefore != 0 {
 		t.Errorf("next_before = %d on the last page, want none", got.NextBefore)
 	}
-	if c := got.Entries[0].Changes; !slices.Equal(c, []string{"Priority: low"}) {
+	if c := got.Entries[0].Changes; !slices.Equal(c, []string{"Priority set to low"}) {
 		t.Errorf("changes = %q, want the new priority", c)
 	}
 	if url := got.Entries[0].Sentence[0].URL; url != "/projects/proj1/feature/1" {

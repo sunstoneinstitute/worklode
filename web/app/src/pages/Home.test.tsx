@@ -63,17 +63,33 @@ describe("Morning Brief (WL-REQ-1768)", () => {
     const brief = await screen.findByRole("region", { name: "Morning Brief" })
     expect(within(brief).getByRole("link", { name: "Worklode" })).toHaveAttribute("href", "/projects/p1")
     expect(within(brief).getByText("Ship the migration first")).toBeInTheDocument()
-    expect(within(brief).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    const order = [
       "2 approvals awaiting you",
       "Assigned to you: WL-102 Choose the retention window",
-      "Task done: WL-90 Ship the exporter",
-      "Crew member added",
-      "Lease expired: WL-91 Backfill the index",
-    ])
+      "Ada Lovelace marked WL-90 Ship the exporter done",
+      "2 added to the crew",
+      "The claim on WL-91 Backfill the index ran out",
+    ]
+    const lines = within(brief).getAllByRole("listitem").filter((li) => !li.closest("details")).map((li) => li.textContent)
+    expect(lines).toHaveLength(order.length)
+    lines.forEach((line, i) => expect(line).toMatch(new RegExp(`^${order[i]}`)))
     expect(within(brief).getByRole("link", { name: "2 approvals awaiting you" })).toHaveAttribute("href", "/reviews")
-    // An event with no page is text, not a dead link
-    expect(within(brief).queryByRole("link", { name: "Crew member added" })).not.toBeInTheDocument()
+    expect(within(brief).getByRole("link", { name: "WL-90 Ship the exporter" })).toHaveAttribute("href", "/projects/p1/feature/90")
     expect(within(brief).getByText("3 routine updates")).toBeInTheDocument()
+    expect(within(brief).getByRole("link", { name: "Activity" })).toHaveAttribute("href", "/projects/p1/activity")
+  })
+
+  it("counts events of one kind in one line that opens to say who and what", async () => {
+    await renderApp("/")
+    const many = await screen.findByText("2 added to the crew")
+    const fold = many.closest("details")!
+    expect(fold.open).toBe(false)
+    fireEvent.click(many)
+    expect(fold.open).toBe(true)
+    expect(within(fold).getAllByRole("listitem").map((li) => li.querySelector("p")?.textContent)).toEqual([
+      "Stig Bakken added Grace Hopper to the crew as engineer",
+      "Stig Bakken added Alan Turing to the crew as editor",
+    ])
   })
 
   it("moves the boundary to the cutoff shown, then keeps only what still needs the person", async () => {
@@ -92,7 +108,7 @@ describe("Morning Brief (WL-REQ-1768)", () => {
     expect(answer).toHaveFocus()
     expect(sent).toEqual({ cutoff: 412 })
     await waitFor(() => expect(screen.queryByText("3 routine updates")).not.toBeInTheDocument())
-    expect(screen.queryByText(/^Task done/)).not.toBeInTheDocument()
+    expect(screen.queryByText("2 added to the crew")).not.toBeInTheDocument()
     expect(screen.getByText(/^Assigned to you: WL-102/)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Reviewed through now", description: "Nothing has happened since your last review." })).toHaveAttribute("aria-disabled", "true")
     server.events.removeAllListeners()

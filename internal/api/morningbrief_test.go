@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -363,17 +364,24 @@ func TestAssembleMorningBrief(t *testing.T) {
 	}
 }
 
-// TestMorningBriefItems pins what a line says and where it leads: the event in
-// words, the task by id, title and canonical URL, and an assigned review at
-// its pull request.
+// TestMorningBriefItems pins what a line that needs the person says and where
+// it leads, and that what happened folds into one line per kind, in the order
+// each kind first happened, with an entry for every event.
 func TestMorningBriefItems(t *testing.T) {
+	entries := map[int64]model.ProjectActivityEntry{}
+	for id := int64(1); id <= 6; id++ {
+		entries[id] = model.ProjectActivityEntry{ID: id, Sentence: []model.SentencePart{{Text: fmt.Sprintf("Event %d", id)}}}
+	}
 	got := assembleMorningBrief(morningBriefInputs{
 		Events: []store.Event{
-			{ID: 1, Type: "task.done", Payload: []byte(`{"task":"WL-1"}`)},
-			{ID: 2, Type: "task.done", Payload: []byte(`{"task":"WL-404"}`)},
-			{ID: 3, Type: "approval.decided", Payload: []byte(`{"project":"proj1"}`)},
-			{ID: 4, Type: "crew.member_added", Payload: []byte(`{"project":"proj1"}`)},
+			{ID: 1, Type: "crew.member_added", Payload: []byte(`{"project":"proj1"}`)},
+			{ID: 2, Type: "task.done", Payload: []byte(`{"task":"WL-1"}`)},
+			{ID: 3, Type: "crew.member_added", Payload: []byte(`{"project":"proj1"}`)},
+			{ID: 4, Type: "task.stopped", Payload: []byte(`{"task":"WL-1"}`)},
+			{ID: 5, Type: "crew.member_added", Payload: []byte(`{"project":"proj1"}`)},
+			{ID: 6, Type: "task.stopped", Payload: []byte(`{"task":"WL-1"}`)},
 		},
+		Entries:      entries,
 		Order:        []string{"proj1"},
 		Projects:     map[string]store.Project{"proj1": {ID: "proj1", Name: "Proj One", Key: "WL"}},
 		Tasks:        map[string]model.Task{"WL-1": {ID: "WL-1", Project: "proj1", Kind: "feature", Title: "Ship it"}},
@@ -395,14 +403,18 @@ func TestMorningBriefItems(t *testing.T) {
 	if !slices.Equal(got.Groups[0].NeedsYou, wantNeeds) {
 		t.Errorf("NeedsYou = %+v, want %+v", got.Groups[0].NeedsYou, wantNeeds)
 	}
-	wantOutcomes := []model.MorningBriefItem{
-		{Text: "Task done: WL-1 Ship it", Href: "/projects/proj1/feature/1"},
-		{Text: "Task done: WL-404", Href: "/tasks/WL-404"},
-		{Text: "Approval decided", Href: "/reviews"},
-		{Text: "Crew member added"},
+	kind := func(label string, ids ...int64) model.MorningBriefKind {
+		k := model.MorningBriefKind{Label: label}
+		for _, id := range ids {
+			k.Entries = append(k.Entries, entries[id])
+		}
+		return k
 	}
-	if !slices.Equal(got.Groups[0].Outcomes, wantOutcomes) {
-		t.Errorf("Outcomes = %+v, want %+v", got.Groups[0].Outcomes, wantOutcomes)
+	if want := []model.MorningBriefKind{kind("3 added to the crew", 1, 3, 5), kind("", 2)}; !reflect.DeepEqual(got.Groups[0].Outcomes, want) {
+		t.Errorf("Outcomes = %+v, want %+v", got.Groups[0].Outcomes, want)
+	}
+	if want := []model.MorningBriefKind{kind("2 tasks stopped", 4, 6)}; !reflect.DeepEqual(got.Groups[0].Stopped, want) {
+		t.Errorf("Stopped = %+v, want %+v", got.Groups[0].Stopped, want)
 	}
 }
 
@@ -447,7 +459,7 @@ func TestBriefEventsSince(t *testing.T) {
 	// already known visible from the poll above, so this read needs no
 	// further polling.
 	mid := events[100].ID
-	tail, through, truncated, err := s.briefEventsSince(ctx, briefAdmin, mid)
+	tail, _, through, truncated, err := s.briefEventsSince(ctx, briefAdmin, mid)
 	if err != nil {
 		t.Fatalf("briefEventsSince(after=%d): %v", mid, err)
 	}
@@ -495,7 +507,7 @@ func TestBriefEventsSinceVisibility(t *testing.T) {
 	// Wait until the admin read reaches bob's event: the commit horizon is
 	// then past every event this test recorded.
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		all, _, _, err := s.briefEventsSince(ctx, briefAdmin, own-1)
+		all, _, _, _, err := s.briefEventsSince(ctx, briefAdmin, own-1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -506,7 +518,7 @@ func TestBriefEventsSinceVisibility(t *testing.T) {
 			t.Fatalf("admin brief never reached event %d: %v", other, all)
 		}
 	}
-	events, through, _, err := s.briefEventsSince(ctx, Subject{ActorID: "ann", Roles: []Role{RoleUser}, Via: authSession}, own-1)
+	events, _, through, _, err := s.briefEventsSince(ctx, Subject{ActorID: "ann", Roles: []Role{RoleUser}, Via: authSession}, own-1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +540,7 @@ func pollBriefEventsSince(t *testing.T, ctx context.Context, s *server, sub Subj
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var err error
-		events, _, truncated, err = s.briefEventsSince(ctx, sub, after)
+		events, _, _, truncated, err = s.briefEventsSince(ctx, sub, after)
 		if err != nil {
 			t.Fatalf("briefEventsSince: %v", err)
 		}

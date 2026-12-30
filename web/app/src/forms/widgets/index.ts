@@ -3,6 +3,7 @@ import type { FieldItem, FieldSchema } from "../types"
 import { CheckboxWidget } from "./checkbox"
 import { ClearableWidget } from "./clearable"
 import { DateWidget } from "./date"
+import { MarkdownWidget } from "./markdown"
 import { PeopleWidget } from "./people"
 import { PersonWidget } from "./person"
 import { RichTextWidget } from "./richtext"
@@ -16,6 +17,7 @@ import type { WidgetProps } from "./types"
 const WIDGETS: Record<string, ComponentType<WidgetProps>> = {
   text: TextWidget,
   textarea: TextareaWidget,
+  markdown: MarkdownWidget,
   clearable: ClearableWidget,
   select: SelectWidget,
   date: DateWidget,
