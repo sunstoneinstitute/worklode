@@ -196,215 +196,6 @@ type InboxItem struct {
 	Detail string
 }
 
-// --- task -------------------------------------------------------------------
-
-// TaskView is one task's detail page. Task/Holder/Progress embed
-// internal/model types directly; the edge lists are task ids.
-type TaskView struct {
-	Page PageProps
-	// Project is the task's owning project identity — id, name, key — the
-	// same lookup projectHeader makes for every other project-scoped page.
-	// The task page renders through projectShell with it (WL-REQ-332), so
-	// it carries the project sidebar like every other project destination.
-	Project CockpitProject
-	Task    model.Task
-	// BodyHTML is Task.Body rendered from markdown and sanitised by
-	// internal/mdrender, which internal/api calls: ui may not import it (it
-	// imports goldmark and bluemonday, and ui is a stdlib+model leaf). It is
-	// the only value any component emits unescaped, and it is safe only
-	// because mdrender's allowlist already stripped every element, attribute
-	// and URL scheme not on it — never assign anything else here.
-	BodyHTML template.HTML
-	// Viewer is the session's actor, empty for an anonymous viewer; the
-	// Publish button is disabled without one.
-	Viewer    string
-	Blocked   bool
-	Holder    *model.Lease
-	Blocks    []TaskDependency
-	BlockedBy []TaskDependency
-	// DeploysAfter and DeploysBefore are the far ends of the task's
-	// deployDependsOn edges, which block neither task (WL-REQ-1901).
-	DeploysAfter  []string
-	DeploysBefore []string
-	// DeployWarnings names the tasks this one was deployed ahead of, against
-	// those edges (WL-REQ-1901).
-	DeployWarnings []model.DeployWarning
-	Parent         string
-	Children       []string
-	FollowUpTo     string
-	FollowUps      []string
-	DuplicateOf    string
-	Duplicates     []string
-	// GovernedBy is the task's governing rules, listed in the Edges card.
-	GovernedBy []model.TaskGovernance
-	// InformedByType is the type of the event Task.InformedBy names, listed
-	// in the Edges card beside its id (WL-REQ-109).
-	InformedByType string
-	Progress       model.TaskProgress
-	Timeline       []TimelineRow
-	// AgentSessions is the coding-agent sessions recorded against the task's
-	// active lease, oldest first. Empty when nothing holds the task — a lease
-	// is what a session is recorded against, so there is nowhere for one to
-	// hang otherwise.
-	AgentSessions []AgentSessionRow
-	// Activity is the task's activity log, newest first, at most the page's
-	// own limit (WL-REQ-1237). The live stream prepends to the same list.
-	Activity []ActivityRow
-	// Prerequisites is the open work still holding the task (WL-877). Nil
-	// when nothing holds it, and the page then omits the section.
-	Prerequisites *Prerequisites
-	// PRs is the task's open pull requests (WL-933), in repo/number order —
-	// merged and closed PRs stay in Timeline only. internal/api rolls each
-	// one's CI up from its head SHA's runs (prCIState, runboard.go).
-	PRs []TaskPR
-	// Generated is the documents the task wrote and their review tasks
-	// (WL-927). Empty omits the card.
-	Generated []model.TaskGeneratedDoc
-}
-
-// TaskDependency is one task on the other end of a dependency edge, with the
-// kinds of the blocking edges joining the pair: "build", "spec" or both (WL-REQ-1901).
-type TaskDependency struct {
-	ID    string
-	Kinds []string
-}
-
-// TaskPR is one open pull request linked from the task page header. Label is
-// "#<number>", prefixed with the PR's repo name when the task has open PRs
-// in more than one repo. CI is "running", "failed", "passed", or "" when no
-// run is recorded for the PR's head SHA. Queued marks a PR in GitHub's merge
-// queue (WL-REQ-1340) — its head SHA's CI still reflects its own commit,
-// not the merge-queue SHA the queue actually runs (out of scope, WL-933).
-type TaskPR struct {
-	Label  string
-	URL    string
-	CI     string
-	Queued bool
-}
-
-// Prerequisites is the task page's prerequisite tree: every open task the
-// task transitively depends on, the task at the top and each level below
-// the one that needs it, plus the plans ordered before its own plan.
-// internal/api derives it from store.BlockerTree.
-type Prerequisites struct {
-	// Remaining counts distinct open prerequisite tasks; Direct counts the
-	// ones the task depends on with no task in between.
-	Remaining int
-	Direct    int
-	// Candidates is the dependency frontier: unmerged prerequisites with no open
-	// prerequisite that blocks them. A plan gate or a lease can still hold one,
-	// so the page never calls them claimable.
-	Candidates []string
-	// MergeHeldBy names the tasks the target has an unsatisfied deployDependsOn
-	// edge to. They hold its merge and never block it (WL-REQ-1901).
-	MergeHeldBy []string
-	// Cycle names the tasks on a dependsOn loop. Empty when acyclic.
-	Cycle []string
-	Plans []PrerequisitePlan
-	// Levels and Below describe everything under the target, as a node's
-	// fields do for that node.
-	Levels, Below int
-	// Tree is the target's direct prerequisites. Each task is drawn in full
-	// once, at its shallowest position; every later occurrence is a Ref.
-	// Hidden counts tasks left out of the tree once the card cap is reached;
-	// List still carries every one of them.
-	Tree   []PrerequisiteNode
-	Hidden int
-	// List is every prerequisite, nearest first, with full titles: the
-	// accessible equivalent of the tree.
-	List []PrerequisiteNode
-}
-
-// PrerequisiteNode is one task in the tree. A full node carries Levels (how
-// many levels sit beneath it), Below (how many distinct open tasks those
-// levels hold) and its Children, the next level down. A Ref is a later
-// occurrence of a task drawn in full elsewhere: it links to that card and
-// has no children. Cycle marks a Ref whose edge closes a loop, and a listed
-// task that sits on one. NeededBy is the tasks that depend on it directly, each
-// with its edge's kinds. Kinds is those of the edge that puts the node here
-// ("build, spec"), empty when only plan ordering does.
-type PrerequisiteNode struct {
-	ID, Title, State string
-	Kinds            string
-	Ref, Cycle       bool
-	Levels, Below    int
-	Children         []PrerequisiteNode
-	NeededBy         []string
-}
-
-// prereqDepth is a card's depth indicator: "3 levels · 7 tasks below".
-func prereqDepth(levels, tasks int) string {
-	l, t := "levels", "tasks"
-	if levels == 1 {
-		l = "level"
-	}
-	if tasks == 1 {
-		t = "task"
-	}
-	return strconv.Itoa(levels) + " " + l + " · " + strconv.Itoa(tasks) + " " + t + " below"
-}
-
-// PrerequisitePlan is one plan ordered before the task's own plan. A draft
-// plan with no minted tasks shows here and nowhere in the graph.
-type PrerequisitePlan struct {
-	Ref, Title, Status, URL string
-}
-
-// ActivityRow is one row of a task's activity log as a page renders it (spec
-// WL-REQ-1237): when it happened, the event without its claude_code. prefix, a
-// one-line summary, and the agent session it came from. internal/api derives
-// the summary from the allowlisted attributes at the render seam, the same
-// way TimelineRow.Summary is built — internal/ui reads no attribute itself.
-//
-// ID is the row's store id, rendered into the markup as data-id: the page
-// script reads the newest one to tell the stream where to resume.
-type ActivityRow struct {
-	ID      int64
-	At      time.Time
-	Event   string
-	Summary string
-	Session string
-}
-
-// AgentSessionRow is one coding-agent session as a page renders it: the
-// harness, who is running it, and how long it has been alive. Times are
-// pre-formatted relative strings because "last seen 3m ago" is the question a
-// reader is actually asking, and internal/ui has no clock of its own to
-// answer it with — internal/api formats them at the render seam.
-//
-// Task and TaskTitle are set only on the project page, where a session has to
-// name the work it is on; on a task page they would repeat the heading.
-type AgentSessionRow struct {
-	Agent        string
-	AgentVersion string
-	ActorID      string
-	Task         string
-	TaskTitle    string
-	TaskURL      string
-	Started      string
-	LastSeen     string
-	// Running is false once the session has ended. A task page shows both,
-	// since a finished session is still part of that task's story.
-	Running bool
-}
-
-// TimelineRow is one rendered row of a task's timeline: a type label and a
-// human summary line, derived from the same entries the JSON timeline API
-// emits. URL is the entry's source-native link (set for pr and ci entries
-// only; "" otherwise) — rendered as a plain string href, so templ's SafeURL
-// sanitizer neutralizes an unsafe scheme before it reaches the page.
-type TimelineRow struct {
-	At      time.Time
-	Type    string
-	Label   string
-	Summary string
-	// Detail is the untruncated summary, set only when Summary was cut to
-	// fit the column (a body edit carries the whole new body). The task page
-	// puts it behind a "see more" disclosure; empty means nothing was cut.
-	Detail string
-	URL    string
-}
-
 // --- placeholder ------------------------------------------------------------
 
 // PlaceholderView is an honest "not built yet" page for a global or
@@ -644,8 +435,11 @@ type DocView struct {
 	Page PageProps
 	Doc  model.Doc
 	// BodyHTML is Doc.Body rendered from markdown and sanitised by
-	// internal/mdrender, filled in by internal/api for the reason TaskView's
-	// field gives. The document flavour keeps a {#sec-N} heading anchor, so
+	// internal/mdrender, which internal/api calls: ui may not import it (it
+	// imports goldmark and bluemonday, and ui is a stdlib+model leaf). It is
+	// emitted unescaped, which is safe only because mdrender's allowlist
+	// already stripped every element, attribute and URL scheme not on it —
+	// never assign anything else here. The document flavour keeps a heading's anchor, so
 	// the Sections table below can link into the body; nothing else about the
 	// allowlist differs. The same "never assign anything else here" rule
 	// applies.
@@ -716,25 +510,6 @@ func docEditURL(d model.Doc) string {
 		return ""
 	}
 	return model.DocCanonicalURL(d) + "/edit"
-}
-
-// taskEditURL is the SPA body editor of a task (WL-REQ-1868), "" when the
-// task id is not <projectKey>-<n> and so has no canonical URL.
-func taskEditURL(v TaskView) string {
-	key, n, ok := model.SplitTaskID(v.Task.ID)
-	if !ok || key != v.Project.Key {
-		return ""
-	}
-	return "/projects/" + v.Task.Project + "/" + v.Task.Kind + "/" + strconv.Itoa(n) + "/edit"
-}
-
-// taskActions is the task page's Publish button, drawn on a draft task.
-func taskActions(v TaskView) []ProgressAction {
-	if v.Task.State != "draft" {
-		return nil
-	}
-	return []ProgressAction{publishAction(v.Task.Project,
-		`{"task":`+strconv.Quote(v.Task.ID)+`}`, "Publish", "Publish "+v.Task.ID, v.Viewer)}
 }
 
 // publishAction is `lode task publish` as a two-step button. Any signed-in
@@ -882,16 +657,6 @@ type NewDeliverableView struct {
 }
 
 // --- presentation helpers ---------------------------------------------------
-
-// shortSession abbreviates an agent session id to its last 8 characters, the
-// part that tells two sessions apart. The full id stays on the element as a
-// title, so nothing is lost.
-func shortSession(id string) string {
-	if len(id) <= 8 {
-		return id
-	}
-	return id[len(id)-8:]
-}
 
 // stateChip returns the .chip variant class for a task state.
 func stateChip(state string) string {

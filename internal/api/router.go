@@ -115,6 +115,7 @@ var routeGuards = map[string]routeGuard{
 	// The task and plan pages' Publish button: `lode task publish` (draft ->
 	// ready) from the cockpit, permTaskWrite like PATCH /api/v1/tasks/{id}.
 	"POST /projects/{id}/tasks/publish":               guarded(permTaskWrite),
+	"POST /api/v1/projects/{id}/tasks/publish":        sessionOnly(permTaskWrite),
 	"GET /projects/{id}/milestones":                   guarded(permWebRead),
 	"POST /projects/{id}/milestones/{mid}/references": guarded(permWebWrite),
 	"GET /projects/{id}/deliverables":                 guarded(permWebRead),
@@ -132,11 +133,8 @@ var routeGuards = map[string]routeGuard{
 	"GET /deliveries":                guarded(permWebRead),
 	"GET /knowledge":                 guarded(permWebRead),
 	"GET /tasks/{id}":                guarded(permWebRead),
-	// The task page's Activity follow (WL-REQ-1237): permWebRead like the
-	// page it belongs to — a frame is the same row the page already renders.
-	"GET /tasks/{id}/activity/events": guarded(permWebRead),
-	"GET /docs":                       guarded(permWebRead),
-	"GET /docs/{id}":                  guarded(permWebRead),
+	"GET /docs":                      guarded(permWebRead),
+	"GET /docs/{id}":                 guarded(permWebRead),
 	// Shaped /docs/versions/{id}/{n} rather than /docs/{id}/versions/{n}: the
 	// latter is ambiguous with "GET /docs/ref/{ref...}" below when {id}
 	// matches the literal "ref" — net/http's ServeMux refuses to register two
@@ -211,14 +209,17 @@ var routeGuards = map[string]routeGuard{
 	"POST /oauth/token": open("an MCP client redeeming a single-use authorization code with its PKCE verifier"),
 
 	// --- tasks ---------------------------------------------------------------
-	"POST /api/v1/tasks":              guardedAny(permTaskWrite),
-	"GET /api/v1/tasks":               guardedAny(permTaskRead),
-	"GET /api/v1/tasks/{id}":          guardedBound(permTaskRead),
-	"GET /api/v1/tasks/{id}/brief":    guardedBound(permTaskRead),
-	"GET /api/v1/blockers":            guarded(permTaskRead),
-	"GET /api/v1/tasks/{id}/blockers": guardedBound(permTaskRead),
-	"GET /api/v1/tasks/{id}/cost":     guardedBound(permTaskRead),
-	"GET /api/v1/tasks/{id}/timeline": guardedBound(permTaskRead),
+	"POST /api/v1/tasks":                     guardedAny(permTaskWrite),
+	"GET /api/v1/tasks":                      guardedAny(permTaskRead),
+	"GET /api/v1/tasks/{id}":                 guardedBound(permTaskRead),
+	"GET /api/v1/tasks/{id}/page":            guardedBound(permTaskRead),
+	"GET /api/v1/tasks/{id}/brief":           guardedBound(permTaskRead),
+	"GET /api/v1/blockers":                   guarded(permTaskRead),
+	"GET /api/v1/tasks/{id}/blockers":        guardedBound(permTaskRead),
+	"GET /api/v1/tasks/{id}/cost":            guardedBound(permTaskRead),
+	"GET /api/v1/tasks/{id}/timeline":        guardedBound(permTaskRead),
+	"GET /api/v1/tasks/{id}/activity":        guardedBound(permTaskRead),
+	"GET /api/v1/tasks/{id}/activity/events": guardedBound(permTaskRead),
 	// A task's blob references (WL-REQ-228). Listing is a task read; both
 	// halves of the reference graph are task writes.
 	"GET /api/v1/tasks/{id}/blobs":           guardedBound(permTaskRead),

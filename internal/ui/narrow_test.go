@@ -44,53 +44,6 @@ func pages(t *testing.T) map[string]string {
 	// to survive, and the identifier is the half a browser cannot break.
 	tokenTitle := "Reconcile " + token + " against the source extract"
 	comps := map[string]templ.Component{
-		"task": Task(TaskView{
-			Page:    PageProps{Title: "WL-234"},
-			Project: proj,
-			Task: model.Task{
-				ID: "WL-234", Project: "worklode", Title: model.Markdown(longTitle), Priority: "low", Kind: "chore",
-				State: "in_progress", Concern: "usability", CreatedBy: "stig", Assignee: "stig@sunstoneinstitute.ai",
-				CreatedAt: now, UpdatedAt: now, Branch: "WL-234-make-the-narrow-width-reflow-check-runna",
-			},
-			// The stored body is markdown rendered elsewhere; what matters here is
-			// that it carries an unbreakable token and a <pre> nobody can re-wrap.
-			BodyHTML: template.HTML(`<p>The audit measured ` + token + ` and reported:</p>` +
-				`<pre><code>go test -trimpath -tags narrowcheck -run TestNarrowWidthAudit ./internal/ui/</code></pre>`),
-			Blocked:   true,
-			Holder:    &model.Lease{TaskID: "WL-234", ActorID: "claude-worker-01", Worktree: "hel01:/home/stig/git/worklode/.worktrees/WL-234-make-the-narrow-width-reflow-check-runna", ExpiresAt: now},
-			Blocks:    []TaskDependency{{ID: "WL-235", Kinds: []string{"build"}}, {ID: "WL-236", Kinds: []string{"build", "spec"}}},
-			BlockedBy: []TaskDependency{{ID: "WL-140", Kinds: []string{"build", "spec"}}},
-			// The list is what a narrow screen reads once the drawing is hidden.
-			Prerequisites: &Prerequisites{
-				Remaining: 2, Direct: 1, Candidates: []string{"WL-141"}, Levels: 2, Below: 2,
-				Plans: []PrerequisitePlan{{Ref: token, Title: longTitle, Status: "draft", URL: "/docs/7"}},
-				Tree: []PrerequisiteNode{{
-					ID: "WL-140", Title: longTitle, State: "ready", Kinds: "build, spec", Levels: 1, Below: 1,
-					Children: []PrerequisiteNode{{ID: "WL-141", Title: longTitle, State: "ready"}},
-				}},
-				List: []PrerequisiteNode{
-					{ID: "WL-140", Title: longTitle, State: "ready", NeededBy: []string{"WL-234 (build, spec)"}},
-					{ID: "WL-141", Title: longTitle, State: "ready", NeededBy: []string{"WL-140"}},
-				},
-			},
-			Children: []string{"WL-237"},
-			Progress: model.TaskProgress{Closed: 1, Total: 3},
-			Timeline: []TimelineRow{
-				{At: now, Type: "pr", Label: "Pull request", Summary: "#242 Make the narrow-width reflow check runnable — merged by stig", URL: "https://github.com/sunstoneinstitute/worklode/pull/242"},
-				{At: now, Type: "ci", Label: "Check", Summary: "pr-checks / test (pull_request) succeeded in 4m12s", URL: "https://github.com/sunstoneinstitute/worklode/actions/runs/1234567890"},
-				{At: now, Type: "lease", Label: "Lease", Summary: "claimed by claude-worker-01 in .worktrees/WL-234-make-the-narrow-width-reflow-check-runna"},
-			},
-			AgentSessions: []AgentSessionRow{
-				{Agent: "claude-code", AgentVersion: "2.1.231", ActorID: "claude-worker-01", Started: "3h ago", LastSeen: "2m ago", Running: true},
-				{Agent: "codex", AgentVersion: "0.52.0-alpha.20260814", ActorID: "stig@sunstoneinstitute.ai", Started: "2d ago", LastSeen: "1d ago"},
-			},
-			Activity: []ActivityRow{
-				{ID: 4821, At: now, Event: "tool_result", Session: "0f2c1b9e-77a4-4f10-9b3d-5c8e21af6b04",
-					Summary: "Bash failed 12.4s command_timeout ./scripts/narrow-check.sh --browser chromium --widths 320,375,640,768"},
-				{ID: 4820, At: now, Event: "api_error", Session: "0f2c1b9e-77a4-4f10-9b3d-5c8e21af6b04",
-					Summary: "529 overloaded_error: upstream connect error or disconnect/reset before headers attempt 3"},
-			},
-		}),
 		"doc": Doc(DocView{
 			Page: PageProps{Title: "Project cockpit"},
 			Doc:  model.Doc{ID: 32, Project: "worklode", Kind: "spec", Number: 32, Slug: "032-project-cockpit", Title: "Project cockpit", Status: "draft", CreatedBy: "stig", CreatedAt: now, UpdatedAt: now},

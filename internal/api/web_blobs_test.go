@@ -21,69 +21,6 @@ func getPage(t *testing.T, h http.Handler, path string) *httptest.ResponseRecord
 	return rec
 }
 
-// TestTaskPageRendersMarkdown asserts the page renders a task body as
-// markdown rather than dumping it in a <pre>, that an embedded blob becomes a
-// real image, that a hostile body is neutered on the way, and that the page
-// carries the Content-Security-Policy that backs all of it up (WL-REQ-231).
-func TestTaskPageRendersMarkdown(t *testing.T) {
-	t.Parallel()
-	st, h, token, _ := newTestServerBlobs(t)
-	createProject(t, st, "proj")
-
-	hash := uploadedHash(t, h, token, pngBytes)
-	created := createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "shot", "priority": "medium", "kind": "bug",
-		"body": "## Repro\n\n![shot](/blob/" + hash + ")\n\n" +
-			"<script>alert(1)</script>\n\n" +
-			"![offsite](https://evil.example/p.png)\n",
-	})
-	id, _ := created["id"].(string)
-	if id == "" {
-		t.Fatalf("created task has no id: %v", created)
-	}
-
-	page := getPage(t, h, "/tasks/"+id)
-	body := page.Body.String()
-
-	if !strings.Contains(body, `<img src="/blob/`+hash+`"`) {
-		t.Errorf("image not rendered:\n%s", body)
-	}
-	if !strings.Contains(body, "<h2") {
-		t.Errorf("markdown not rendered as HTML:\n%s", body)
-	}
-	if strings.Contains(body, "<script>alert(1)</script>") || strings.Contains(body, "alert(1)") {
-		t.Errorf("script survived:\n%s", body)
-	}
-	if strings.Contains(body, "evil.example") {
-		t.Errorf("remote image source survived:\n%s", body)
-	}
-
-	// Every directive is load-bearing: without img-src/media-src the blob
-	// redirect's origin is refused, and without object-src/base-uri a body
-	// that slipped past the sanitiser would have somewhere to go.
-	csp := page.Header().Get("Content-Security-Policy")
-	for _, want := range []string{
-		"default-src 'self'",
-		"img-src 'self'",
-		"media-src 'self'",
-		"script-src 'self'",
-		"style-src 'self'",
-		"font-src 'self'",
-		"object-src 'none'",
-		"base-uri 'none'",
-		"frame-ancestors 'none'",
-		"form-action 'self'",
-	} {
-		if !strings.Contains(csp, want) {
-			t.Errorf("CSP missing %q: %q", want, csp)
-		}
-	}
-	// An unconfigured blob endpoint must not leave a dangling source list.
-	if strings.Contains(csp, "'self' ;") || strings.Contains(csp, "'self';;") {
-		t.Errorf("CSP has an empty source: %q", csp)
-	}
-}
-
 // TestTaskPageCSPNamesTheBlobOrigin: GET /blob/{hash} redirects to presigned
 // object storage, and a redirect target is matched against the source list by
 // origin, so an embedded image loads only if the CSP names that origin.

@@ -1,15 +1,11 @@
 package api
 
 import (
-	"bytes"
-	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
 // prereqFixture is WL-1's blocker tree as store.BlockerTree returns it: WL-2
@@ -37,7 +33,7 @@ func prereqFixture() model.BlockerTree {
 }
 
 // flatten walks the tree depth-first, counting full cards and references.
-func flatten(nodes []ui.PrerequisiteNode, full map[string]ui.PrerequisiteNode, refs *[]ui.PrerequisiteNode) {
+func flatten(nodes []model.PrerequisiteNode, full map[string]model.PrerequisiteNode, refs *[]model.PrerequisiteNode) {
 	for _, n := range nodes {
 		if n.Ref {
 			*refs = append(*refs, n)
@@ -49,7 +45,7 @@ func flatten(nodes []ui.PrerequisiteNode, full map[string]ui.PrerequisiteNode, r
 }
 
 func TestPrerequisitesView(t *testing.T) {
-	v := prerequisitesView(prereqFixture())
+	v := taskPrerequisites(prereqFixture())
 	if v.Remaining != 5 || v.Direct != 2 {
 		t.Errorf("remaining, direct = %d, %d; want 5, 2", v.Remaining, v.Direct)
 	}
@@ -62,16 +58,16 @@ func TestPrerequisitesView(t *testing.T) {
 	if !slices.Equal(v.Cycle, []string{"WL-4", "WL-5"}) {
 		t.Errorf("cycle = %v; want [WL-4 WL-5]", v.Cycle)
 	}
-	if len(v.Plans) != 1 || v.Plans[0].URL != "/docs/7" {
-		t.Errorf("plans = %+v; want one, linked /docs/7", v.Plans)
+	if len(v.Plans) != 1 || v.Plans[0].Ref != "draft-plan" {
+		t.Errorf("plans = %+v; want one, named by its slug", v.Plans)
 	}
 
 	// The default view is the target's direct prerequisites.
 	if len(v.Tree) != 2 || v.Tree[0].ID != "WL-2" || v.Tree[1].ID != "WL-3" {
 		t.Fatalf("top level = %+v; want WL-2, WL-3", v.Tree)
 	}
-	full := map[string]ui.PrerequisiteNode{}
-	var refs []ui.PrerequisiteNode
+	full := map[string]model.PrerequisiteNode{}
+	var refs []model.PrerequisiteNode
 	flatten(v.Tree, full, &refs)
 	if len(full) != 5 {
 		t.Errorf("full cards = %d; want each of the 5 tasks once", len(full))
@@ -110,7 +106,7 @@ func TestPrerequisitesView(t *testing.T) {
 // TestPrerequisitesViewMergedCandidate: a merged prerequisite that still holds
 // the merge is listed, and is not offered as work to start.
 func TestPrerequisitesViewMergedCandidate(t *testing.T) {
-	v := prerequisitesView(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
+	v := taskPrerequisites(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
 		{ID: "WL-2", State: "merged", Via: "WL-1", Depth: 1, Kind: "deployDependsOn"},
 		{ID: "WL-3", State: "deployed_dev", Via: "WL-1", Depth: 1, Kind: "deployDependsOn"},
 		{ID: "WL-4", State: "ready", Via: "WL-1", Depth: 1, Kind: "deployDependsOn"},
@@ -124,7 +120,7 @@ func TestPrerequisitesViewMergedCandidate(t *testing.T) {
 // edge that puts the task there, both when two edges join the pair, and none
 // for a task held by plan ordering.
 func TestPrerequisitesViewKinds(t *testing.T) {
-	v := prerequisitesView(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
+	v := taskPrerequisites(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
 		{ID: "WL-2", Via: "WL-1", Depth: 1, Kind: "buildDependsOn"},
 		{ID: "WL-2", Via: "WL-1", Depth: 1, Kind: "specDependsOn"},
 		{ID: "WL-3", Via: "WL-1", Depth: 1},
@@ -148,10 +144,10 @@ func TestPrerequisitesViewKinds(t *testing.T) {
 }
 
 func TestPrerequisitesViewEmpty(t *testing.T) {
-	if v := prerequisitesView(model.BlockerTree{Root: "WL-1"}); v != nil {
+	if v := taskPrerequisites(model.BlockerTree{Root: "WL-1"}); v != nil {
 		t.Errorf("no blockers: got %+v, want nil", v)
 	}
-	v := prerequisitesView(model.BlockerTree{Root: "WL-1", BlockingPlans: []model.DocRef{{ID: 1, Slug: "p"}}})
+	v := taskPrerequisites(model.BlockerTree{Root: "WL-1", BlockingPlans: []model.DocRef{{ID: 1, Slug: "p"}}})
 	if v == nil || len(v.Plans) != 1 || len(v.Tree) != 0 {
 		t.Errorf("plan only: got %+v, want one plan card and no tree", v)
 	}
@@ -160,7 +156,7 @@ func TestPrerequisitesViewEmpty(t *testing.T) {
 // A task that depends back on the target shows the target as a cycle
 // reference and does not count it as a prerequisite.
 func TestPrerequisitesViewCycleThroughTarget(t *testing.T) {
-	v := prerequisitesView(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
+	v := taskPrerequisites(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
 		{ID: "WL-2", Via: "WL-1", Depth: 1},
 		{ID: "WL-1", Via: "WL-2", Depth: 2, Cycle: true},
 	}})
@@ -177,55 +173,8 @@ func TestPrerequisitesViewCapsTheTree(t *testing.T) {
 	for i := range prereqMaxCards + 5 {
 		tree.Blockers = append(tree.Blockers, model.BlockerNode{ID: fmt.Sprintf("WL-%d", i+2), Via: "WL-1", Depth: 1})
 	}
-	v := prerequisitesView(tree)
+	v := taskPrerequisites(tree)
 	if v.Hidden != 5 || len(v.Tree) != prereqMaxCards || len(v.List) != prereqMaxCards+5 {
 		t.Errorf("hidden, tree, list = %d, %d, %d", v.Hidden, len(v.Tree), len(v.List))
-	}
-}
-
-// TestTaskPageRendersPrerequisites renders the fixture through the task page:
-// top-down, one full card per task, references linking to it, every level
-// below the first collapsed, the cycle named, and no SVG.
-func TestTaskPageRendersPrerequisites(t *testing.T) {
-	view := ui.TaskView{
-		Task:          model.Task{ID: "WL-1", Title: "Root task"},
-		Prerequisites: prerequisitesView(prereqFixture()),
-	}
-	var buf bytes.Buffer
-	if err := ui.Task(view).Render(context.Background(), &buf); err != nil {
-		t.Fatal(err)
-	}
-	body := buf.String()
-	for _, id := range []string{"WL-1", "WL-2", "WL-3", "WL-4", "WL-5", "WL-6"} {
-		if n := strings.Count(body, `id="pq-`+id+`"`); n != 1 {
-			t.Errorf("%s has %d full cards; want 1", id, n)
-		}
-	}
-	if n := strings.Count(body, `href="#pq-WL-4"`); n != 2 {
-		t.Errorf("references to WL-4 = %d; want 2", n)
-	}
-	if strings.Contains(body, `id="pq-WL-2" open`) || strings.Contains(body, "pq-arrow") {
-		t.Errorf("tree renders expanded or as SVG")
-	}
-	for _, want := range []string{
-		`<details class="card" id="prerequisites"`,
-		`<details class="pq-node" id="pq-WL-2">`,
-		"Prerequisites (5)",
-		"3 levels · 3 tasks below",
-		"4 levels · 5 tasks below",
-		"Cycle: the prerequisites loop back through WL-4, WL-5",
-		`<span class="chip crit">cycle</span>`,
-		"Candidates to start next:",
-		"draft-plan",
-		`class="pq-list"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("page lacks %q", want)
-		}
-	}
-	for _, bad := range []string{"nothing blocks", "Nothing blocks", "claimable"} {
-		if strings.Contains(body, bad) {
-			t.Errorf("page says %q", bad)
-		}
 	}
 }

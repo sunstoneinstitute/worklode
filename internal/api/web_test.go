@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -457,7 +458,6 @@ func TestEveryPageRendersTheShell(t *testing.T) {
 		{"/projects/proj/reviews", project, true}, {"/projects/proj/decisions", project, true},
 		{"/projects/proj/deliverables", project, true},
 		{"/projects/proj/deliverables/new", project, true},
-		{"/projects/proj/chore/1", project, false},
 	}
 	for _, page := range pages {
 		t.Run(page.path, func(t *testing.T) {
@@ -1232,314 +1232,6 @@ func TestMorningBriefJourney(t *testing.T) {
 	bodyContains(t, reviewed, "Assigned to you: "+mine)
 }
 
-func TestTaskPage(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Add feature", "body": "do the thing", "priority": "high", "kind": "feature",
-	})
-	rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/claim", token, map[string]any{"worktree": "host:/wt-1"})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("claim status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	const (
-		repo     = "org/app"
-		mergeSHA = "mergesha1"
-	)
-	seedEvent(t, st, "pr-open", func(tx *sql.Tx, _ int64) error {
-		_, _, err := store.UpsertPR(tx, store.PullRequest{
-			Repo: repo, Number: 7, Title: "Add feature", State: "open",
-			HeadRef: "WL-1-add-feature", HeadSHA: "headsha1",
-			URL: "https://github.com/org/app/pull/7", OpenedAt: st.Now(),
-		}, "")
-		return err
-	})
-	seedEvent(t, st, "pr-merge", func(tx *sql.Tx, _ int64) error {
-		merged := st.Now()
-		ms := mergeSHA
-		_, _, err := store.UpsertPR(tx, store.PullRequest{
-			Repo: repo, Number: 7, Title: "Add feature", State: "merged",
-			HeadRef: "WL-1-add-feature", HeadSHA: "headsha1", MergeSHA: &ms,
-			URL: "https://github.com/org/app/pull/7", OpenedAt: st.Now(), MergedAt: &merged,
-		}, "")
-		return err
-	})
-	seedEvent(t, st, "artifact", func(tx *sql.Tx, _ int64) error {
-		_, err := store.CreateArtifact(tx, store.Artifact{
-			Kind: "docker_image", Name: "reg/app", Version: "1.2.3",
-			Repo: repo, SourceSHA: mergeSHA, BuiltAt: st.Now(),
-		})
-		return err
-	})
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	bodyContains(t, body,
-		"WL-1", "Add feature", // id + title
-		"in_progress",                // state
-		"alice",                      // lease holder
-		"do the thing",               // body
-		"State change",               // timeline: state entry label
-		"Pull request",               // timeline: pr entry label
-		"org/app#7",                  // pr entry summary
-		"Artifact",                   // timeline: artifact entry label
-		"docker_image reg/app 1.2.3", // artifact entry summary
-	)
-	assertShell(t, body)
-	// The task page carries the project sidebar (WL-REQ-332): both nav
-	// landmarks render, the project's name links to its Overview, and — since
-	// the task page is not itself one of the sidebar's destinations —
-	// neither nav marks a current page.
-	bodyContains(t, body, `<nav aria-label="Primary"`, `<nav aria-label="Project"`)
-	bodyContains(t, body, `<h2 class="proj-name">proj</h2>`, `<a href="/projects/proj"`, `>Overview<`)
-	assertNoAriaCurrent(t, body)
-	// WL-1 is leased but has no assignee: the "Assigned to" paragraph must
-	// not render for it.
-	if strings.Contains(body, "Assigned to") {
-		t.Fatalf("unassigned task page unexpectedly shows an assignee:\n%s", body)
-	}
-
-	// A second, human-started task: assigned to and started by "erin"
-	// without a lease. Holder must stay empty (no "Held by") while Assignee
-	// renders — the Holder/Assignee distinction this feature exists to show.
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Human task", "priority": "medium", "kind": "feature",
-	})
-	if err := st.CreateActor(context.Background(), "erin", "human", "Erin", false); err != nil {
-		t.Fatalf("create actor erin: %v", err)
-	}
-	erinToken, err := st.CreateToken(context.Background(), "erin", "test token", nil)
-	if err != nil {
-		t.Fatalf("create token for erin: %v", err)
-	}
-	store.SeedCrewForTests(t, st, "proj", "erin")
-	rr = doReq(t, h, "POST", "/api/v1/tasks/WL-2/start", erinToken, nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("start WL-2 status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	rr = getCanonical(t, h, "/tasks/WL-2")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body = rr.Body.String()
-	bodyContains(t, body, "Assigned to erin")
-	if strings.Contains(body, "Held by") {
-		t.Fatalf("human-started task page unexpectedly shows a lease holder:\n%s", body)
-	}
-	// The auto-assign wrote {"field":"assignee","old":"","new":"erin"}, which
-	// summarizeStateChange renders as a "set to" line.
-	bodyContains(t, body, "assignee set to erin")
-
-	// Reassigning records the previous assignee, so the timeline renders the
-	// old -> new form instead.
-	if err := st.CreateActor(context.Background(), "frank", "human", "Frank", false); err != nil {
-		t.Fatalf("create actor frank: %v", err)
-	}
-	store.SeedCrewForTests(t, st, "proj", "frank")
-	rr = doReq(t, h, "POST", "/api/v1/tasks/WL-2/assign", token, map[string]any{"assignee": "frank"})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("reassign WL-2 status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	rr = getCanonical(t, h, "/tasks/WL-2")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "assignee: erin -&gt; frank")
-
-	rr = getCanonical(t, h, "/tasks/WL-99")
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("unknown task page status = %d, want 404; body %s", rr.Code, rr.Body.String())
-	}
-}
-
-// TestTaskPageTimelineTypeIsAnAccessibleIcon asserts the Timeline "Type"
-// column (WL-298) renders each row's type as an icon, not the old plain-text
-// label, while keeping that label reachable two ways: the native title
-// tooltip for desktop hover, and an aria-label — on an element carrying
-// role="img" so assistive tech announces the label instead of trying to
-// describe the SVG — for touch and screen readers, since a title attribute
-// alone is not reliably exposed on touch.
-func TestTaskPageTimelineTypeIsAnAccessibleIcon(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Add feature", "body": "do the thing", "priority": "high", "kind": "feature",
-	})
-
-	rr := getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-
-	// The task's own creation writes a "state" timeline entry, so a fresh
-	// task's page already carries one icon to check without seeding a PR,
-	// CI run, or other fact.
-	bodyContains(t, body,
-		`class="ticon" role="img" title="State change" aria-label="State change"`,
-		`<svg`, `aria-hidden="true"`,
-	)
-	// The old plain-text cell rendered the label as element content; the
-	// icon cell must not also render it there, only in the two attributes
-	// above — otherwise the type column is back to spending the horizontal
-	// space this task exists to save.
-	if strings.Contains(body, "<td>State change</td>") {
-		t.Errorf("timeline type cell still renders the old plain-text label:\n%s", body)
-	}
-}
-
-// TestTaskPageRendersSourceLink asserts a task with a linked PR/CI fact
-// renders a source-native "Open source" link to that fact's own URL, marked
-// rel="noreferrer" — the timeline evidence Task 4 preserves.
-func TestTaskPageRendersSourceLink(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Linked", "priority": "medium", "kind": "feature",
-	})
-	const url = "https://github.com/org/app/pull/9"
-	seedEvent(t, st, "pr-good", func(tx *sql.Tx, _ int64) error {
-		_, _, err := store.UpsertPR(tx, store.PullRequest{
-			Repo: "org/app", Number: 9, Title: "Linked", State: "open",
-			HeadRef: "WL-1-linked", HeadSHA: "sha-good",
-			URL: url, OpenedAt: st.Now(),
-		}, "")
-		return err
-	})
-
-	rr := getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), `href="`+url+`" rel="noreferrer"`, "Open source")
-}
-
-// TestTaskPageEscapesHostileTimelineURL asserts a source URL with an unsafe
-// scheme (e.g. javascript:) never reaches the rendered href verbatim:
-// templ's own href sanitizer (github.com/a-h/templ's SafeURL, applied
-// automatically to every <a href=...> expression by the generated code —
-// see internal/ui/task.templ) neutralizes it into "about:invalid#TemplFailedSanitizationURL",
-// since ui.TimelineRow.URL is rendered as a plain string. This is templ's
-// equivalent safety net to html/template's contextual autoescaping (which
-// used to substitute the different placeholder "#ZgotmplZ" for the same
-// class of hostile URL) — same guarantee (never rendered verbatim), a
-// different library's placeholder token.
-func TestTaskPageEscapesHostileTimelineURL(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Hostile link", "priority": "medium", "kind": "feature",
-	})
-	const hostile = "javascript:alert(document.cookie)"
-	seedEvent(t, st, "pr-hostile", func(tx *sql.Tx, _ int64) error {
-		_, _, err := store.UpsertPR(tx, store.PullRequest{
-			Repo: "org/app", Number: 1, Title: "Hostile", State: "open",
-			HeadRef: "WL-1-hostile", HeadSHA: "sha-hostile",
-			URL: hostile, OpenedAt: st.Now(),
-		}, "")
-		return err
-	})
-
-	rr := getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	if strings.Contains(body, `href="`+hostile+`"`) {
-		t.Fatalf("hostile URL rendered verbatim in href, want escaped/rejected:\n%s", body)
-	}
-	bodyContains(t, body, "about:invalid#TemplFailedSanitizationURL")
-}
-
-func TestTaskPageShowsProgress(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	container := createContainer(t, h, token, "proj", "Container")
-	var childIDs []string
-	for _, title := range []string{"A", "B"} {
-		child := createTaskViaAPI(t, h, token, map[string]any{
-			"project": "proj", "title": title, "priority": "medium", "kind": "feature",
-			"parent": container,
-		})
-		childIDs = append(childIDs, child["id"].(string))
-	}
-
-	rr := getCanonical(t, h, "/tasks/"+container)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "(0/2 closed)", `href="/tasks/`+childIDs[0]+`"`)
-}
-
-// TestTaskPageShowsFollowUps checks both directions of the provenance edge
-// render on the task page: the origin lists its follow-ups, the follow-up
-// names its origin.
-func TestTaskPageShowsFollowUps(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Origin", "priority": "medium", "kind": "feature",
-	})
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Loose end", "priority": "medium", "kind": "chore",
-		"follow_up_to": "WL-1",
-	})
-
-	rr := getCanonical(t, h, "/tasks/WL-2")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("follow-up page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "Follow-up to", `/tasks/WL-1`)
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("origin page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "Follow-ups", `/tasks/WL-2`)
-}
-
-// TestTaskPageShowsDuplicates checks both directions of the duplicate edge
-// render on the task page: the canonical task lists its duplicates, the
-// duplicate names its canonical task.
-func TestTaskPageShowsDuplicates(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Canonical", "priority": "medium", "kind": "bug",
-	})
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Filed twice", "priority": "medium", "kind": "bug",
-	})
-	rr := doReq(t, h, "POST", "/api/v1/tasks/WL-2/edges", token,
-		map[string]any{"to": "WL-1", "type": "duplicateOf"})
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("add edge status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = getCanonical(t, h, "/tasks/WL-2")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("duplicate page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "Duplicate of", `/tasks/WL-1`)
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("canonical page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "Duplicates", `/tasks/WL-2`)
-}
-
 // TestDeployDependency walks a deployDependsOn edge through the API and the task
 // page: the task stays ready and claimable, every dependency view says its
 // merge is held, and the edge can be removed (WL-REQ-1901).
@@ -1566,13 +1258,17 @@ func TestDeployDependency(t *testing.T) {
 		t.Errorf("brief = open_blockers %+v merge_held_by %+v, want only WL-2 holding the merge", brief.OpenBlockers, brief.MergeHeldBy)
 	}
 
-	page := getCanonical(t, h, "/tasks/WL-1").Body.String()
-	bodyContains(t, page, "Merge held by:", "deploy: holds the merge", "Deploys after",
-		"Candidates to start next:", `<a href="/tasks/WL-2">WL-2</a>,  <a href="/tasks/WL-3">WL-3</a>`)
-	if strings.Contains(page, ">blocked</span>") {
-		t.Error("the page calls a task blocked that only a deploy edge holds")
+	page := taskPageOf(t, h, token, "WL-1")
+	if p := page.Prerequisites; p == nil || !slices.Equal(p.MergeHeldBy, []string{"WL-2"}) ||
+		!slices.Equal(p.Candidates, []string{"WL-2", "WL-3"}) || p.Tree[0].Kinds != "deploy: holds the merge" {
+		t.Errorf("prerequisites = %+v, want WL-2 holding the merge and both to start", p)
 	}
-	bodyContains(t, getCanonical(t, h, "/tasks/WL-3").Body.String(), "Deploys before")
+	if page.DisplayState != "ready" || !slices.Equal(related(t, page, "deploys_after"), []string{"WL-2"}) {
+		t.Errorf("state %q, deploys after %v; want ready, WL-2: a deploy edge blocks nothing", page.DisplayState, related(t, page, "deploys_after"))
+	}
+	if got := related(t, taskPageOf(t, h, token, "WL-3"), "deploys_before"); !slices.Equal(got, []string{"WL-2"}) {
+		t.Errorf("WL-3 deploys before %v, want WL-2", got)
+	}
 
 	rr := doReq(t, h, "DELETE", "/api/v1/tasks/WL-1/edges", token, model.EdgeInput{To: to("WL-2").To, Type: "buildDependsOn"})
 	if want := "it has deployDependsOn (--stage deploy)"; rr.Code != 404 || !strings.Contains(rr.Body.String(), want) {
@@ -1581,8 +1277,8 @@ func TestDeployDependency(t *testing.T) {
 	if rr := doReq(t, h, "DELETE", "/api/v1/tasks/WL-1/edges", token, to("WL-2")); rr.Code != 204 {
 		t.Fatalf("remove edge: %d %s", rr.Code, rr.Body.String())
 	}
-	if page := getCanonical(t, h, "/tasks/WL-1").Body.String(); strings.Contains(page, "Merge held by") {
-		t.Error("the page still says the merge is held after the edge is gone")
+	if p := taskPageOf(t, h, token, "WL-1").Prerequisites; p != nil {
+		t.Errorf("prerequisites = %+v after the edge is gone, want none", p)
 	}
 }
 
@@ -1601,7 +1297,7 @@ func TestDeployWarningShown(t *testing.T) {
 	}
 	var detail model.TaskDetail
 	decodeInto(t, doReq(t, h, "GET", "/api/v1/tasks/WL-1", token, nil), &detail)
-	if len(detail.DeployWarnings) != 0 || strings.Contains(getCanonical(t, h, "/tasks/WL-1").Body.String(), "before <a") {
+	if len(detail.DeployWarnings) != 0 {
 		t.Errorf("warnings = %+v before anything is deployed", detail.DeployWarnings)
 	}
 
@@ -1627,126 +1323,7 @@ func TestDeployWarningShown(t *testing.T) {
 	if want := (model.DeployWarning{Environment: "prod", ID: "WL-2", Title: "Adds the record", State: "ready"}); len(detail.DeployWarnings) != 1 || detail.DeployWarnings[0] != want {
 		t.Errorf("warnings = %+v, want %+v", detail.DeployWarnings, want)
 	}
-	bodyContains(t, getCanonical(t, h, "/tasks/WL-1").Body.String(), "deploy order", `On prod before <a href="/tasks/WL-2">WL-2</a>`)
-}
-
-// TestTaskPageRendersEdgeChangeSummary pins summarizeStateChange's "edge"
-// case: store.AddEdge/RemoveEdge log {"field":"edge","op",...}, not the
-// {"field","old","new"} shape every other state_log row uses, so a naive
-// decode used to render a blank "edge set to " line. Both the add and the
-// remove must render a non-blank, non-generic summary naming both endpoints.
-func TestTaskPageRendersEdgeChangeSummary(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Blocker", "priority": "medium", "kind": "feature",
-	})
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Blocked", "priority": "medium", "kind": "feature",
-	})
-
-	rr := doReq(t, h, "POST", "/api/v1/tasks/WL-2/edges", token, map[string]any{"to": "WL-1", "type": "dependsOn"})
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("add edge status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	if strings.Contains(body, "edge set to") {
-		t.Fatalf("task page renders the blank field/old/new fallback for an edge change:\n%s", body)
-	}
-	bodyContains(t, body, "edge added: WL-2 buildDependsOn WL-1")
-
-	rr = doReq(t, h, "DELETE", "/api/v1/tasks/WL-2/edges", token, map[string]any{"to": "WL-1", "type": "dependsOn"})
-	if rr.Code != http.StatusNoContent {
-		t.Fatalf("remove edge status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "edge removed: WL-2 buildDependsOn WL-1")
-}
-
-// The task page shows the coding-agent sessions the backbone recorded against
-// the task's lease — what is actually working on it, not just who holds it.
-func TestTaskPageShowsAgentSessions(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Add feature", "body": "do the thing", "priority": "high", "kind": "feature",
-	})
-	rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/claim", token, map[string]any{"worktree": "host:/wt-1"})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("claim status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	rr = doReq(t, h, "POST", "/api/v1/tasks/WL-1/agent-session", token, map[string]any{
-		"agent": "claude-code", "agent_version": "2.1.231", "session_id": "sess-1",
-	})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("agent-session status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	// The actor comes off the lease: a session row that cannot say who is
-	// running it renders a blank avatar.
-	bodyContains(t, rr.Body.String(), "Agent sessions", "Claude Code", "2.1.231", "running", "alice")
-}
-
-// An unheld task has no lease, and a session is recorded against a lease, so
-// there is nowhere for one to hang — the card must not appear at all rather
-// than appear empty.
-func TestTaskPageOmitsAgentSessionsWhenUnheld(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Add feature", "body": "do the thing", "priority": "high", "kind": "feature",
-	})
-
-	rr := getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	if strings.Contains(rr.Body.String(), "Agent sessions") {
-		t.Errorf("unheld task rendered an Agent sessions card:\n%s", rr.Body.String())
-	}
-}
-
-// TestTaskPageTruncatesLongTimelineSummary pins summarizeEntry's cut: a body
-// edit logs the whole new body as its "old -> new" change, which used to fill
-// the timeline's Summary column outright. The cell keeps a lead-in, and the
-// full text moves behind the "see more" disclosure.
-func TestTaskPageTruncatesLongTimelineSummary(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Long body", "priority": "medium", "kind": "feature",
-	})
-
-	body := "tail-marker " + strings.Repeat("filler words that go on and on ", 20)
-	rr := doReq(t, h, "PATCH", "/api/v1/tasks/WL-1", token, map[string]any{"body": body})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("patch body status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	page := rr.Body.String()
-	bodyContains(t, page, "see more", "body set to tail-marker")
-	if !strings.Contains(page, "…") {
-		t.Fatalf("long timeline summary was not truncated:\n%s", page)
+	if got := taskPageOf(t, h, token, "WL-1").DeployWarnings; !slices.Equal(got, detail.DeployWarnings) {
+		t.Errorf("the page's warnings = %+v, want the detail's %+v", got, detail.DeployWarnings)
 	}
 }

@@ -50,7 +50,7 @@ type routeDoc struct {
 // whose handlers serve them. mergeRouteDocs panics on a pattern two maps both
 // claim.
 var routeDocs = mergeRouteDocs(
-	adminRouteDocs, agentsessionRouteDocs, approvalRouteDocs,
+	activityRouteDocs, adminRouteDocs, agentsessionRouteDocs, approvalRouteDocs,
 	approvalflowRouteDocs, assignRouteDocs, blobRouteDocs, blobgcRouteDocs,
 	branchrulesRouteDocs, briefRouteDocs, checklistRouteDocs, cockpitRouteDocs, crewRouteDocs,
 	decisionRouteDocs, deliverableRouteDocs, deliveryRouteDocs, docRouteDocs, escalateRouteDocs,
@@ -62,7 +62,7 @@ var routeDocs = mergeRouteDocs(
 	reconcileRouteDocs, referenceRouteDocs, reviewRouteDocs, reviewchangeRouteDocs, replanRouteDocs, ruleRouteDocs,
 	ruleedgeRouteDocs, rulesupersedeRouteDocs,
 	searchRouteDocs, secretRouteDocs, skillRouteDocs, softdeleteRouteDocs,
-	taskRouteDocs, termRouteDocs, taskblockerRouteDocs, tasktokenRouteDocs,
+	taskRouteDocs, taskPageRouteDocs, termRouteDocs, taskblockerRouteDocs, tasktokenRouteDocs,
 	timelineRouteDocs, summaryRouteDocs, projectDocumentRouteDocs, projectActivityRouteDocs,
 	ideaRouteDocs,
 	ideaFindingRouteDocs, inlinerefsRouteDocs, renameRouteDocs, bodylocksRouteDocs,

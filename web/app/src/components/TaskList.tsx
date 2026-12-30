@@ -1,4 +1,5 @@
-import { type FormEvent, useCallback, useMemo, useState } from "react"
+import { type FormEvent, type ReactNode, useCallback, useMemo, useState } from "react"
+import { Link } from "@tanstack/react-router"
 import { useCreateTask, useDeleteTask, useUpdateTask } from "@/api/mutations"
 import { useCrew, useProjects, useTasks } from "@/api/queries"
 import type { Project, Task } from "@/api/types"
@@ -36,9 +37,13 @@ const PRIORITY_OPTIONS = [
   { value: "low", label: "Low" },
 ]
 
-/** The root shortcut /<id>, which redirects to the task's canonical URL (WL-RULE-1306) */
-function taskHref(task: Task) {
-  return `/${task.id}`
+/** The task's page by its id, which moves to its canonical URL (WL-RULE-1306) */
+function TaskPageLink({ task, children }: { task: Task; children: ReactNode }) {
+  return (
+    <Link to="/tasks/$taskId" params={{ taskId: task.id ?? "" }} className="underline-offset-2 transition-colors hover:text-highlight hover:underline">
+      {children}
+    </Link>
+  )
 }
 
 // key is the Task field ("id"), so sort and the text filter act on the ref
@@ -47,11 +52,7 @@ const REF_COLUMN: DataTableColumn<Task> = {
   label: "Ref",
   type: "text",
   width: "w-30",
-  render: (task) => (
-    <a href={taskHref(task)} className="underline-offset-2 transition-colors hover:text-highlight hover:underline">
-      {task.id}
-    </a>
-  ),
+  render: (task) => <TaskPageLink task={task}>{task.id}</TaskPageLink>,
 }
 
 const TITLE_COLUMN: DataTableColumn<Task> = {
@@ -60,12 +61,7 @@ const TITLE_COLUMN: DataTableColumn<Task> = {
   type: "text",
   width: "w-70",
   filterable: false,
-  // A plain link: the templ cockpit serves the task page until it is ported
-  render: (task) => (
-    <a href={taskHref(task)} className="underline-offset-2 transition-colors hover:text-highlight hover:underline">
-      {task.title}
-    </a>
-  ),
+  render: (task) => <TaskPageLink task={task}>{task.title}</TaskPageLink>,
 }
 
 // Only on /tasks, where tasks from every project mix
