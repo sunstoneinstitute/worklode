@@ -119,7 +119,12 @@ type RunAttempt struct {
 	Note       string       `json:"note,omitempty"`
 	Repo       string       `json:"repo"`
 	Branch     string       `json:"branch"`
-	Worktree   string       `json:"worktree"` // the lease's holder
+	// Worktree is the holder name the run claimed the lease under. The agent
+	// may bind the lease to another one, so nothing is looked up by it.
+	Worktree string `json:"worktree"`
+	// LeaseLost is set on an open attempt whose lease somebody ended: a person
+	// took the task, so the runner saves the work and parks it as taken.
+	LeaseLost bool `json:"lease_lost,omitempty"`
 	// HeadSHA is the commit the runner last pushed. A different head on
 	// GitHub means somebody else pushed.
 	HeadSHA  string `json:"head_sha,omitempty"`
