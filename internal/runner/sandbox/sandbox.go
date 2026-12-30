@@ -99,7 +99,7 @@ var ErrUnknown = errors.New("no such sandbox")
 // means a mistake in the runner cannot hand an agent the runner's own
 // credentials.
 var allowedEnv = map[string]bool{
-	"LODE_SERVER":          true, // never localhost: programs send that to no proxy
+	"LODE_SERVER":          true, // by a name other than localhost, see throughProxy
 	"LODE_TOKEN":           true, // the token of this task
 	"ANTHROPIC_AUTH_TOKEN": true, // the meter's key for this launch
 	// The output limit of one call. The meter holds its price until the call
@@ -139,18 +139,21 @@ func publicEnv(spec runner.Spec) map[string]string {
 	}
 }
 
-// throughProxy refuses a server address that programs in a sandbox would look
-// for in the sandbox itself, because they send no such address to a proxy.
+// throughProxy refuses a server address that does not get through the meter.
+// Programs in a sandbox look for localhost in the sandbox itself, and the meter
+// takes names only, no IP addresses.
 func throughProxy(server string) error {
 	u, err := url.Parse(server)
 	if err != nil {
 		return fmt.Errorf("LODE_SERVER: %w", err)
 	}
 	host := u.Hostname()
-	ip, _ := netip.ParseAddr(host)
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") || ip.IsLoopback() {
-		return fmt.Errorf("LODE_SERVER is %s, which is the sandbox itself in there; "+
-			"give a server on this host another name, and that name to the meter (meter.PlainServer)", server)
+	if host == "" {
+		return fmt.Errorf("LODE_SERVER is %q, which names no host", server)
+	}
+	if _, err := netip.ParseAddr(host); err == nil || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return fmt.Errorf("LODE_SERVER is %s, which a sandbox cannot reach; "+
+			"give the server a name other than localhost, and that name to the meter (meter.PlainServer)", server)
 	}
 	return nil
 }

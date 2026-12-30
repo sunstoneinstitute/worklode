@@ -550,9 +550,10 @@ func TestDaemon(t *testing.T) {
 	}
 }
 
-func TestServerIsNotLocalhost(t *testing.T) {
+func TestServerHasAName(t *testing.T) {
 	for server, ok := range map[string]bool{
-		"https://worklode.example.com": true, "http://worklode.host:8080": true, "http://10.0.0.7:8080": true,
+		"https://worklode.example.com": true, "http://worklode.host:8080": true,
+		"http://10.0.0.7:8080": false, "": false,
 		"http://localhost:8080": false, "http://a.localhost": false, "http://127.0.0.1:8080": false, "http://[::1]:8080": false,
 	} {
 		if err := throughProxy(server); (err == nil) != ok {
