@@ -341,10 +341,18 @@ function ImpactQuestion({
   const mine = approvers.includes(me.id ?? "")
   const mayAnswer = !!question.decide?.allowed
   const mayExplain = !!question.write_note?.allowed
+  // A newer version takes the explanation away, and with it the right to answer:
+  // an answer being written stays, and waits for the next explanation
+  const [answering, setAnswering] = useState(mayAnswer)
+  if (mayAnswer && !answering) setAnswering(true)
   const title = mine
     ? `${upstreamName} changed after you approved this ${gate.name?.toLowerCase()}. Does your approval still hold?`
     : `${upstreamName} changed after ${list(approvers.map(name)) || "someone"} approved this. Does ${approvers.length > 1 ? "their" : "the"} approval still hold?`
   const newer = `${sentence(versionLabel(upstream?.revision), "")} of the ${upstreamName.toLowerCase()}`
+  let wait = ""
+  if (!mayAnswer) wait = sentence(question.decide?.reason ?? "")
+  else if (!loaded) wait = `${newer} is loading. You can answer once it is on screen.`
+  else if (seen.changed) wait = "Read what changed first, then answer."
   const waiting = list(approvers.map(name)) || "someone who approved it"
   return (
     <section aria-label={`Question about ${upstreamName}`} className="flex min-w-0 flex-col gap-3 rounded-card border border-divider-line/40 bg-secondary p-4">
@@ -381,14 +389,14 @@ function ImpactQuestion({
       ) : mine ? null : (
         <p>{sentence(question.write_note?.reason ?? "")}</p>
       )}
-      {mayAnswer ? (
+      {answering ? (
         <DecisionForm
           label={`Does the approval of ${gate.name} still hold?`}
           approve="Yes, it still holds"
           refuse="No, look at it again"
           refuseHint="Needed when it does not hold: say what has to be checked. Every sign-off on this version then opens again."
           pending={decide.isPending}
-          paused={paused || (loaded ? (seen.changed ? "Read what changed first, then answer." : "") : `${newer} is loading. You can answer once it is on screen.`)}
+          paused={paused || wait}
           error={decide.error}
           onDecide={(verdict, note) => perform(decide, { id: question.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note, revision: question.subject_revision }, onDone)}
         />

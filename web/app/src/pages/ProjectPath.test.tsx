@@ -535,6 +535,29 @@ describe("a change to what a deliverable is built on", () => {
     expect(question.queryByRole("textbox")).not.toBeInTheDocument()
   })
 
+  it("keeps an answer that came too late, and says that it was not recorded", async () => {
+    const user = userEvent.setup()
+    explained()
+    actAs("jonas")
+    const { queryClient } = await open()
+    const methodology = await card("Methodology")
+    const question = within(methodology.getByRole("region", { name: "Question about Reproducible analysis" }))
+    await user.type(question.getByRole("textbox", { name: "Note" }), "Fine by me.")
+    // A newer version takes the explanation away, unseen
+    submitAs("ingerid", ANALYSIS, HASH, "Leaves out two counties.", `https://github.com/sunstoneinstitute/pfas-no-analysis/commit/${HASH}`)
+    await user.click(question.getByRole("button", { name: "Yes, it still holds" }))
+    expect(await question.findByRole("alert")).toHaveTextContent(/Nothing was recorded\.$/)
+    expect(await question.findByText(/^Nobody has written yet what this change means/)).toBeInTheDocument()
+    expect(question.getByRole("button", { name: "Yes, it still holds" })).toBeDisabled()
+    expect(question.getByRole("textbox", { name: "Note" })).toHaveValue("Fine by me.")
+
+    explained("Table 2 loses two rows.")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    await user.click(await question.findByRole("button", { name: "I have read what changed" }))
+    await user.click(question.getByRole("button", { name: "Yes, it still holds" }))
+    expect(await methodology.findByText("Ready to publish")).toBeInTheDocument()
+  })
+
   it("holds an answer when the question moved on to a newer version, until the reader has read it", async () => {
     const user = userEvent.setup()
     explained()
