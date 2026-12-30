@@ -174,7 +174,7 @@ func TestGlobalDestinations(t *testing.T) {
 
 	// Knowledge lands on /docs, the document corpus (WL-REQ-331's
 	// "documents and graph-backed expert views"); /knowledge redirects there.
-	for _, path := range []string{"/", "/intake", "/reviews", "/deliveries", "/docs"} {
+	for _, path := range []string{"/", "/reviews", "/deliveries", "/docs"} {
 		t.Run(path, func(t *testing.T) {
 			rr := doReq(t, h, "GET", path, "", nil)
 			if rr.Code != http.StatusOK {
@@ -222,7 +222,6 @@ func TestGlobalPlaceholdersAreHonest(t *testing.T) {
 		path string
 		want string
 	}{
-		{"/intake", "WL-REQ-342"},
 		{"/deliveries", "WL-RULE-112"},
 	} {
 		t.Run(tt.path, func(t *testing.T) {
@@ -459,7 +458,7 @@ func TestEveryPageRendersTheShell(t *testing.T) {
 		navs       []string // every nav landmark's aria-label, in render order
 		hasCurrent bool
 	}{
-		{"/", global, false}, {"/intake", global, true},
+		{"/", global, false},
 		{"/reviews", global, false}, {"/deliveries", global, false},
 		{"/docs", global, true},
 		{"/projects/proj/milestones", project, true},

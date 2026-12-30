@@ -13082,6 +13082,7 @@ export interface components {
         };
         WhoAmI: {
             admin?: boolean;
+            groups?: string[] | null;
             id?: string;
             kind?: string;
         };
