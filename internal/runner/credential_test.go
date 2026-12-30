@@ -101,7 +101,7 @@ func TestEveryUseAsksForTheCredential(t *testing.T) {
 func TestNoFileHoldsTheCredential(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "bare.git")
 	r, err := runner.NewRepo(runner.RepoConfig{
-		Dir: dir, URL: "https://example.invalid/o/r", Token: runner.FixedToken("ghs_thetoken"), AuthorName: "a", AuthorEmail: "a@example.com",
+		Dir: dir, URL: "https://127.0.0.1:1/o/r", Token: runner.FixedToken("ghs_thetoken"), AuthorName: "a", AuthorEmail: "a@example.com",
 	})
 	if err != nil {
 		t.Fatal(err)
