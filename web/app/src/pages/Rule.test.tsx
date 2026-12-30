@@ -12,7 +12,7 @@ const heading = (name: string) => screen.findByRole("heading", { level: 1, name 
 const part = (name: string) => screen.findByRole("region", { name })
 
 test("a draft rule shows its facts, text and links", async () => {
-  await renderApp(RULE)
+  await renderApp(`${RULE}?view=draft`)
   await heading("WL-RULE-11: One icon font")
   const header = within(screen.getByRole("heading", { level: 1 }).closest("header")!)
   for (const chip of ["draft", "invariant", "version 2", "owner actor-1", "design"]) expect(header.getByText(chip)).toBeInTheDocument()
@@ -30,8 +30,64 @@ test("a draft rule shows its facts, text and links", async () => {
   expect(out).toHaveTextContent("refines WL-REQ-10 Launch copy is reviewed manual")
   expect(back).toHaveTextContent("WL-REQ-13 Copy needs two reviews supersedes this derived")
   const versions = within(await part("Versions")).getAllByRole("row")
-  expect(versions[1]).toHaveTextContent("2One icon font2026-10-05 10:30")
+  expect(versions[1]).toHaveTextContent("2One icon font2026-10-05 10:30no")
+  expect(versions[2]).toHaveTextContent("1One icon set2026-09-01 09:00yes")
   expect(within(versions[2]).getByRole("link", { name: "One icon set" })).toHaveAttribute("href", `${RULE}/1`)
+})
+
+const marks = (within: Element) => [...within.querySelectorAll("ins, del")].map((el) => `${el.tagName} ${el.textContent}`)
+
+test("a draft of an accepted rule opens on its changes, and Draft shows its text alone", async () => {
+  const { router } = await renderApp(RULE)
+  const text = await part("Text")
+  await within(text).findByLabelText("Body")
+  expect(marks(text)).toEqual(["DEL set", "INS font", "INS A page never loads an icon as an image."])
+  expect(marks(screen.getByRole("heading", { level: 1 }))).toEqual(["DEL One icon set", "INS One icon font"])
+  expect(document.title).toBe("WL-RULE-11: One icon font · Worklode")
+  expect(text).toHaveTextContent("Draft v2 against accepted v1")
+  const show = within(within(text).getByRole("group", { name: "Show" }))
+  expect(show.getByRole("button", { name: "Changes" })).toHaveAttribute("aria-pressed", "true")
+
+  await userEvent.click(show.getByRole("button", { name: "Draft" }))
+  await heading("WL-RULE-11: One icon font")
+  expect(router.state.location.searchStr).toBe("?view=draft")
+  expect(within(text).getByLabelText("Body")).toHaveTextContent("Every icon comes from one font.")
+  expect(marks(text)).toEqual([])
+  await userEvent.click(show.getByRole("button", { name: "Changes" }))
+  await waitFor(() => expect(marks(text)).toHaveLength(3))
+  expect(router.state.location.searchStr).toBe("")
+})
+
+test("a first draft and an accepted rule have nothing to compare", async () => {
+  rulePages.older[11] = []
+  const { router } = await renderApp(RULE)
+  expect(within(await part("Text")).getByLabelText("Body")).toHaveTextContent("Every icon comes from one font.")
+  expect(screen.queryByRole("group", { name: "Show" })).not.toBeInTheDocument()
+  await router.navigate({ to: "/projects/p1/rule/10" as never })
+  await heading("WL-REQ-10: Launch copy is reviewed")
+  expect(screen.queryByRole("group", { name: "Show" })).not.toBeInTheDocument()
+})
+
+test("any two versions compare, the older one first", async () => {
+  rulePages.details[11].version = 3
+  rulePages.older[11].unshift({ version: 2, heading: "One icon set", body: "Every icon comes from one shared set.\n", created_at: "2026-09-02T09:00:00Z", accepted: false })
+  const { router } = await renderApp(`${RULE}/1`)
+  await userEvent.click(within(await part("Versions")).getByRole("link", { name: "1 to 2: what changed" }))
+  await waitFor(() => expect(router.state.location.href).toBe(`${RULE}/2?view=1`))
+  const text = await part("Text")
+  await waitFor(() => expect(marks(text)).toEqual(["INS shared "]))
+  expect(text).toHaveTextContent("This shows what changed from version 1 to version 2.")
+  await userEvent.click(within(text).getByRole("link", { name: "Show version 2 alone" }))
+  await waitFor(() => expect(marks(text)).toEqual([]))
+  expect(router.state.location.href).toBe(`${RULE}/2`)
+})
+
+test("a comparison that cannot be made shows the new text and says so", async () => {
+  await renderApp(`${RULE}?view=9`)
+  const text = await part("Text")
+  expect(await within(text).findByText("The changes could not be shown. This is the new text.")).toBeInTheDocument()
+  expect(within(text).getByLabelText("Body")).toHaveTextContent("Every icon comes from one font.")
+  expect(marks(text)).toEqual([])
 })
 
 test("a superseded plan is listed apart from the ones that cover the rule", async () => {

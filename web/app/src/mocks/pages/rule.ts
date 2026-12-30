@@ -9,13 +9,13 @@ import type { Ok } from "../typed"
 const LATENCY_MS = import.meta.env.MODE === "test" ? 0 : 150
 
 type Detail = Ok<"/api/v1/rules/{id}", "get">
-type Version = { version: number; heading: string; body: string; created_at: string }
+type Version = { version: number; heading: string; body: string; created_at: string; accepted: boolean }
 
 function seed() {
   return {
     /** Versions before the newest one, by rule id, newest first */
     older: {
-      11: [{ version: 1, heading: "One icon set", body: "Every icon comes from one set.\n", created_at: "2026-09-01T09:00:00Z" }],
+      11: [{ version: 1, heading: "One icon set", body: "Every icon comes from one set.\n", created_at: "2026-09-01T09:00:00Z", accepted: true }],
     } as Record<number, Version[]>,
     /** What the detail answers beside the rule, by rule id */
     details: {
@@ -47,7 +47,9 @@ function detail(ref: string): Detail | undefined {
   const rule = ruleByRef(ref)
   if (!rule) return undefined
   const more = rulePages.details[rule.id ?? 0]
+  const older = rulePages.older[rule.id ?? 0] ?? []
   const full: Detail = { version: 1, body: "", owner: "", tags: [], arranged_in: [], covered_by: [], governed_tasks: [], edges: [], ...more, ...rule }
+  full.last_accepted_version = full.status === "draft" ? older.find((v) => v.accepted)?.version : full.version
   if (full.status !== "draft") return full
   const substantive = (full.version ?? 1) > 1
   const accept: Detail["accept"] = !db.me.id
@@ -58,6 +60,7 @@ function detail(ref: string): Detail | undefined {
   return { ...full, accept }
 }
 
+const isAccepted = (rule: Detail) => rule.last_accepted_version === rule.version
 const notFound = () => HttpResponse.json({ error: "rule not found" }, { status: 404 })
 
 export const handlers = [
@@ -73,8 +76,8 @@ export const handlers = [
     await delay(LATENCY_MS)
     const rule = detail(String(params.id))
     if (!rule) return notFound()
-    const newest = { version: rule.version, heading: rule.heading, created_at: rule.created_at }
-    const older = (rulePages.older[rule.id ?? 0] ?? []).map(({ version, heading, created_at }) => ({ version, heading, created_at }))
+    const newest = { version: rule.version, heading: rule.heading, created_at: rule.created_at, accepted: isAccepted(rule) }
+    const older = (rulePages.older[rule.id ?? 0] ?? []).map(({ version, heading, created_at, accepted }) => ({ version, heading, created_at, accepted }))
     const body: Ok<"/api/v1/rules/{id}/versions", "get"> = [newest, ...older]
     return HttpResponse.json(body)
   }),
@@ -84,10 +87,10 @@ export const handlers = [
     const rule = detail(String(params.id))
     if (!rule) return notFound()
     const n = Number(params.n)
-    const named = n === rule.version ? rule : (rulePages.older[rule.id ?? 0] ?? []).find((v) => v.version === n)
+    const named = n === rule.version ? { ...rule, accepted: isAccepted(rule) } : (rulePages.older[rule.id ?? 0] ?? []).find((v) => v.version === n)
     if (!named) return HttpResponse.json({ error: "rule version not found" }, { status: 404 })
     const body: Ok<"/api/v1/rules/{id}/versions/{n}", "get"> = {
-      ...rule, version: n, heading: named.heading, body: named.body, ...(await asBlocks(request, named.body ?? "")),
+      ...rule, version: n, heading: named.heading, body: named.body, accepted: named.accepted, ...(await asBlocks(request, named.body ?? "")),
     }
     return HttpResponse.json(body)
   }),

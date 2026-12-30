@@ -79,3 +79,12 @@ export const viewSchema = BlockNoteSchema.create({
   blockSpecs: { ...schema.blockSpecs, heading: viewHeading(), source: viewSource(), callout: viewCallout(), codeBlock: viewCodeBlock },
   styleSpecs,
 })
+
+/** What every read-only body editor is made with */
+export const viewOptions = {
+  schema: viewSchema,
+  trailingBlock: false,
+  // A link on a page opens in place, unlike one being edited
+  links: { HTMLAttributes: { target: null, rel: "nofollow" } },
+  domAttributes: { editor: { "aria-label": "Body", role: "document" } },
+}

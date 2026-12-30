@@ -136,6 +136,9 @@
     --badge-fill-opacity: 80%;
     --badge-text-hue: 0%; /* 0% = plain text-base */
     --badge-text-base: var(--color-text-dark);
+    /* Text that a newer version added or removed, at 5:1 or more on its tint */
+    --added: color-mix(in srgb, var(--color-accent-success) 60%, var(--color-text-primary));
+    --removed: color-mix(in srgb, var(--color-accent-warn) 60%, var(--color-text-primary));
 
     --background: var(--color-background);
     --foreground: var(--color-text-primary);
@@ -527,14 +530,14 @@ body[data-scroll-locked] {
   text-decoration: none;
 }
 /* A callout's text is its first line and the blocks nested under it: one box */
-.bn-view .bn-block:has(> [data-content-type="callout"]) {
+.bn-view .bn-block:has(> [data-content-type="callout"], > .bn-changed > [data-content-type="callout"]) {
   max-width: 75ch;
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   border-inline-start: medium solid var(--color-highlight);
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
   background: var(--muted);
 }
-.bn-view .bn-block:has(> [data-callout-kind="warning"], > [data-callout-kind="caution"], > * > [data-callout-kind="warning"], > * > [data-callout-kind="caution"]) {
+.bn-view .bn-block:has(> :not(.bn-block-group) :is([data-callout-kind="warning"], [data-callout-kind="caution"])) {
   border-color: var(--color-accent-warn);
 }
 .bn-view.bn-container .bn-callout {
@@ -542,7 +545,7 @@ body[data-scroll-locked] {
   border: 0;
   background: none;
 }
-.bn-view .bn-block:has(> [data-content-type="callout"]) > .bn-block-group {
+.bn-view .bn-block:has(> [data-content-type="callout"], > .bn-changed > [data-content-type="callout"]) > .bn-block-group {
   margin-inline-start: 0;
 }
 .bn-view .bn-callout-kind {
@@ -654,6 +657,82 @@ body[data-scroll-locked] {
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   border-inline-start: medium solid var(--color-highlight);
   background: var(--muted);
+}
+/* What changed between two versions of a text (components/view/BodyChanges.tsx).
+   The second selectors outweigh BlockNote's own colours for <ins> and <del>. */
+:is(.bn-inserted, .bn-changes.bn-root .bn-inserted) {
+  color: var(--added);
+  background: color-mix(in srgb, var(--added) 12%, transparent);
+  text-decoration: underline;
+}
+:is(.bn-deleted, .bn-changes.bn-root .bn-deleted) {
+  color: var(--removed);
+  background: color-mix(in srgb, var(--removed) 12%, transparent);
+  text-decoration: line-through;
+}
+.bn-changed {
+  text-decoration: underline dotted;
+}
+/* A block that was added, removed or given other properties as a whole */
+:is(.bn-inserted-block, .bn-deleted-block, .bn-changed-block) {
+  display: block;
+  width: 100%;
+}
+.bn-changed-block {
+  text-decoration: none;
+}
+.bn-changes.bn-root :is(.bn-inserted-block, .bn-deleted-block) .bn-block-content,
+.bn-changes.bn-root :is(.bn-inserted-block, .bn-deleted-block) .bn-block-content :is(pre, blockquote) {
+  color: inherit;
+  background: none;
+}
+.bn-changes .bn-inserted-block :is(.bn-inline-content, .bn-html) {
+  text-decoration: underline;
+}
+.bn-changes .bn-deleted-block :is(.bn-inline-content, .bn-html) {
+  text-decoration: line-through;
+}
+.bn-changes :is(.bn-inserted-block, .bn-deleted-block) :is(img, svg, video) {
+  opacity: 0.6;
+}
+.bn-changes .bn-block-group > :is(ins, del):not(:first-child):not(:has(> .bn-block-outer > .bn-block > [data-content-type$="ListItem"])) {
+  margin-top: calc(var(--spacing) * 2);
+}
+/* BlockNote would count removed items into the numbering (body-diff.ts) */
+.bn-changes.bn-container .bn-block-content[data-number]::before {
+  content: attr(data-number) ".";
+}
+/* Few screen readers name an inserted or deleted passage, so the text says it */
+:is(.bn-inserted, .bn-deleted, .bn-changed)::before,
+:is(.bn-inserted, .bn-deleted)::after {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.bn-inserted::before {
+  content: " [added: ";
+}
+.bn-deleted::before {
+  content: " [removed: ";
+}
+:is(.bn-inserted, .bn-deleted)::after {
+  content: "] ";
+}
+.bn-changed::before {
+  content: " [" attr(data-note) "] ";
+}
+.bn-changed-block::before {
+  content: attr(data-note);
+  position: static;
+  display: block;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
 }
 .bn-container .bn-heading {
   display: flex;

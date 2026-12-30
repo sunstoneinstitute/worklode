@@ -88,7 +88,8 @@ async function draw(mermaid: Mermaid, target: HTMLElement, code: string) {
  * only when there is one. Call it again when the theme changes.
  */
 export function drawDiagrams(root: ParentNode): () => void {
-  const targets = [...root.querySelectorAll<HTMLElement>(".bn-diagram")].map((el) => ({
+  // A diagram whose words changed (body-diff.ts) stays as its code, where the changes show
+  const targets = [...root.querySelectorAll<HTMLElement>(".bn-diagram:not(:has(ins, del))")].map((el) => ({
     target: el.querySelector<HTMLElement>(".bn-drawing")!,
     code: el.querySelector("code")?.textContent ?? "",
   }))

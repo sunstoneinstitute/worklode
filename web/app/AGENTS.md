@@ -194,6 +194,28 @@ address. `diagrams.ts` draws mermaid blocks. `useBodyComments`
 (`src/editor/use-body-comments.tsx`) gives a body its highlighted threads and
 its comment panel. `src/pages/Rule.tsx` uses all of it.
 
+A page that shows what changed between two versions uses
+`src/components/view/BodyChanges.tsx` (WL-REQ-1912):
+
+- `<BodyChanges before={blocks} after={blocks} />` shows one read-only body with
+  added text green and underlined, and removed text red and struck through. Load
+  both sides with `?as=blocks&reading=true`, from the rule or document, from
+  `/versions/{n}`, or from `/docs/{id}?body=candidate` for an open candidate.
+  Pass `before={null}` when the old text failed to load: the new text then shows
+  with a notice, as it does when the comparison throws. It reads its props once,
+  so give it a `key` that names both versions.
+- `<TextChange before={text} after={text} />` does the same for a heading or a
+  title. Give `Page` a `tabTitle` beside it.
+- `<ChangesSwitch from={n} to={n} newer="Draft" />` switches between the changes
+  and `?view=draft`, the newer text alone. Draw it when the newest version is
+  not accepted and `last_accepted_version` is set. The page reads `view` itself.
+  A route with `validateSearch: coerceSearch` would rewrite `?view=1`, so leave
+  that off.
+
+`src/editor/body-diff.ts` makes the comparison and loads as its own chunk. It
+pairs blocks by the words they share and compares a pair word by word, a table by
+its rows and columns.
+
 One page's own hooks go in `src/api/<feature>.ts` and its mocks in
 `src/mocks/pages/<feature>.ts`, which `src/mocks/all.ts` picks up by itself: it
 exports `handlers` and, when it keeps state, `reset`.

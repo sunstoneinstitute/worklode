@@ -1,32 +1,21 @@
 import { type MouseEvent, useEffect, useMemo } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useParams, useRouter } from "@tanstack/react-router"
+import type { BlockNoteEditor } from "@blocknote/core"
 import { useCreateBlockNote } from "@blocknote/react"
 import { BlockNoteView } from "@blocknote/shadcn"
 import "@blocknote/shadcn/style.css"
+import { cn } from "cn"
 import { useHtmlDark } from "@/hooks/use-dark-mode"
 import { appPath, isPlainClick } from "@/lib/ref-path"
 import type { Blocks } from "./BodyEditor"
 import { drawDiagrams } from "./diagrams"
 import { linkTerms } from "./term-marks"
 import { type BodyComments, threadHighlights, useThreadMarks } from "./threads"
-import { viewSchema } from "./view-schema"
-
-/** An editor that shows blocks and takes no edits. It reads `blocks` once, when made. */
-export function useViewEditor(blocks: Blocks) {
-  return useCreateBlockNote({
-    schema: viewSchema,
-    initialContent: blocks.length ? (blocks as never) : undefined,
-    trailingBlock: false,
-    // A link on a page opens in place, unlike one being edited
-    links: { HTMLAttributes: { target: null, rel: "nofollow" } },
-    domAttributes: { editor: { "aria-label": "Body", role: "document" } },
-    extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights] })],
-  })
-}
+import { type viewSchema, viewOptions } from "./view-schema"
 
 /** Follows a link in a body inside the app when the app draws its target */
-export function useBodyLinks() {
+function useBodyLinks() {
   const router = useRouter()
   const queryClient = useQueryClient()
   return (event: MouseEvent) => {
@@ -47,16 +36,34 @@ export function useBodyLinks() {
  * `anchors` writes each heading's anchor beside it, for comparing an edit.
  */
 export function BodyView({ blocks, comments, anchors = false }: { blocks: Blocks; comments?: BodyComments; anchors?: boolean }) {
-  const isDark = useHtmlDark()
-  const router = useRouter()
   const { projectId } = useParams({ strict: false })
-  const editor = useViewEditor(projectId ? (linkTerms(blocks as never, projectId) as Blocks) : blocks)
+  const linked = useLinkedTerms(blocks)
+  const editor = useCreateBlockNote({
+    ...viewOptions,
+    initialContent: linked.length ? (linked as never) : undefined,
+    extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights] })],
+  })
   // Thread ranges map through the runs shown, so the source is linked too
   const shown = useMemo(
     () => (comments && projectId ? { ...comments, source: linkTerms(comments.source, projectId) } : comments),
     [comments, projectId],
   )
   const onSelectionChange = useThreadMarks(editor, shown)
+  return <BodyCanvas editor={editor} className={anchors ? "bn-anchors" : undefined} onSelectionChange={onSelectionChange} />
+}
+
+/** Blocks with their term marks as links to the project's term pages, under a project's route */
+export function useLinkedTerms(blocks: Blocks): Blocks {
+  const { projectId } = useParams({ strict: false })
+  return useMemo(() => (projectId ? (linkTerms(blocks as never, projectId) as Blocks) : blocks), [blocks, projectId])
+}
+
+export type ViewEditor = BlockNoteEditor<typeof viewSchema.blockSchema, typeof viewSchema.inlineContentSchema, typeof viewSchema.styleSchema>
+
+/** A read-only editor on the page, with its diagrams drawn and its links followed in the app */
+export function BodyCanvas({ editor, className, onSelectionChange }: { editor: ViewEditor; className?: string; onSelectionChange?: () => void }) {
+  const isDark = useHtmlDark()
+  const router = useRouter()
   const onClick = useBodyLinks()
   useEffect(() => {
     let clear = () => {}
@@ -82,7 +89,7 @@ export function BodyView({ blocks, comments, anchors = false }: { blocks: Blocks
   }, [editor, router])
   return (
     <BlockNoteView
-      className={anchors ? "bn-view bn-anchors" : "bn-view"}
+      className={cn("bn-view", className)}
       editor={editor}
       editable={false}
       theme={isDark ? "dark" : "light"}
