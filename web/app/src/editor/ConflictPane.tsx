@@ -26,7 +26,7 @@ export function ConflictPane({
           Take theirs
         </Button>
       </div>
-      <BodyView key={conflict.body_sha256} blocks={(conflict.blocks ?? []) as Blocks} />
+      <BodyView key={conflict.body_sha256} blocks={(conflict.blocks ?? []) as Blocks} anchors />
     </section>
   )
 }

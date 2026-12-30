@@ -14,6 +14,8 @@
   "/projects/$projectId/deleted",
   "/projects/$projectId/documents",
   "/projects/$projectId/reviews/$reviewId",
+  "/projects/$projectId/rule/$n",
+  "/projects/$projectId/rule/$n/$ver",
   "/projects/$projectId/rule/$n/edit",
   "/projects/$projectId/tasks",
   "/tasks"

@@ -604,7 +604,7 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	// A spec serves its assembled body, the text GET returns as body.
 	if wantBlocks {
-		if detail.BlocksBody, err = bodyBlocks("doc", detail.Body); err != nil {
+		if detail.BlocksBody, err = s.readingBlocks(r.Context(), p, "doc", detail.Body, detail.Project, arrangedAnchors(detail.Sections)); err != nil {
 			s.mapStoreErr(w, err)
 			return
 		}

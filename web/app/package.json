@@ -32,6 +32,7 @@
     "cn": "^0.3.0",
     "date-fns": "^4.4.0",
     "lucide-react": "^1.46.0",
+    "mermaid": "11.17.2",
     "openapi-fetch": "^0.17.0",
     "prosemirror-state": "1.4.4",
     "prosemirror-view": "1.42.8",

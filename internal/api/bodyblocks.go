@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -37,6 +38,18 @@ func bodyBlocks(subject string, body model.Markdown) (model.BlocksBody, error) {
 	}
 	sum := sha256.Sum256([]byte(body))
 	return model.BlocksBody{Blocks: blocks, BodySHA256: hex.EncodeToString(sum[:])}, nil
+}
+
+// readingBlocks is bodyBlocks for a page that only shows the body: with
+// ?reading=true its references are links, by the rules the body's HTML is
+// linked with. project is the id of the project the body belongs to.
+func (s *server) readingBlocks(ctx context.Context, p model.BodyParams, subject string, body model.Markdown, project string, inPage map[string]string) (model.BlocksBody, error) {
+	bb, err := bodyBlocks(subject, body)
+	if err != nil || !p.Reading {
+		return bb, err
+	}
+	bb.Blocks = s.mdcache.ReadingBlocks(s.projectKeys(ctx, project).InPage(inPage), string(body), bb.Blocks, subject == "doc")
+	return bb, nil
 }
 
 // blocksMarkdown converts a blocks write to the Markdown the write path

@@ -794,31 +794,6 @@ func prCIState(runs []store.CIRun) string {
 	return "passed"
 }
 
-// ruleView maps one rule into its cockpit page (S20). projectID is the
-// rule's owning project's id, off which CanonicalURL is built.
-func ruleView(md *mdrender.Cache, keys mdrender.ProjectKeys, c *model.Rule, versions []model.RuleVersion, projectID string) ui.RuleView {
-	v := ui.RuleView{
-		Page:         ui.PageProps{Title: "worklode: " + c.Ref, ActiveGlobal: "knowledge"},
-		Rule:         *c,
-		BodyHTML:     md.Body(keys, string(c.Body)),
-		Versions:     versions,
-		CanonicalURL: fmt.Sprintf("/projects/%s/rule/%d", projectID, c.Number),
-		// versions is newest first, so its head is the rule's live
-		// version; an empty history is a read that failed, and the page
-		// then makes no claim about which version this is.
-		Current: len(versions) == 0 || c.Version == versions[0].Version,
-	}
-	for _, a := range c.ArrangedIn {
-		v.Arranged = append(v.Arranged, ui.RuleArrangementRow{
-			DocRef: a.DocRef,
-			Anchor: a.Anchor,
-			Depth:  a.Depth,
-			Href:   "/" + a.DocRef + "#" + a.Anchor,
-		})
-	}
-	return v
-}
-
 // termView maps a resolved term to its page. The rule link uses the rule's
 // own project, which is the glossary project for an instance term.
 func termView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Term, projectID string) ui.TermView {

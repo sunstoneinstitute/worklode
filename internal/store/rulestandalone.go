@@ -67,6 +67,25 @@ func (s *Store) AddRule(ctx context.Context, in model.AddRuleInput, actor string
 	return s.GetRule(ctx, key, number)
 }
 
+// ruleOwnerSQL is the owner who accepts rule r. A rule with no owner of its
+// own is owned by the owner of the lowest-id spec arranging it, resolved here
+// and never stored. NULL when that has none either.
+const ruleOwnerSQL = `coalesce(r.owner, (
+	SELECT d.owner FROM doc_rules dr JOIN docs d ON d.id = dr.doc_id
+	 WHERE dr.rule_id = r.id AND d.kind = 'spec' AND d.owner IS NOT NULL
+	 ORDER BY d.id LIMIT 1))`
+
+// RuleAcceptOwner is the actor AcceptRule accepts rule id from, "" when no
+// one owns it.
+func (s *Store) RuleAcceptOwner(ctx context.Context, id int64) (string, error) {
+	var owner sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT `+ruleOwnerSQL+` FROM rules r WHERE r.id = $1`, id).Scan(&owner)
+	if err != nil {
+		return "", fmt.Errorf("read owner of rule %d: %w", id, err)
+	}
+	return owner.String, nil
+}
+
 // AcceptRule accepts a rule's newest draft version (WL-REQ-1296).
 // Acceptance is the owner's act. A rule with no owner of its own is owned by
 // the owner of the lowest-id spec arranging it. No owner at all, or another
@@ -102,14 +121,8 @@ func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64,
 		var status, project string
 		var owner sql.NullString
 		var version int
-		// A rule with no owner of its own is owned by the owner of the
-		// lowest-id spec arranging it, resolved here and never stored.
 		if err := tx.QueryRow(`
-			SELECT r.status, coalesce(r.owner, (
-			         SELECT d.owner FROM doc_rules dr JOIN docs d ON d.id = dr.doc_id
-			          WHERE dr.rule_id = r.id AND d.kind = 'spec' AND d.owner IS NOT NULL
-			          ORDER BY d.id LIMIT 1)),
-			       r.version, r.project_id
+			SELECT r.status, `+ruleOwnerSQL+`, r.version, r.project_id
 			  FROM rules r WHERE r.id = $1 FOR NO KEY UPDATE OF r`, id).
 			Scan(&status, &owner, &version, &project); err != nil {
 			return fmt.Errorf("read rule %s: %w", ref, err)
