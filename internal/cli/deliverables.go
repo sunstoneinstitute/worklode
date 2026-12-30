@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -50,6 +51,23 @@ func (c *Client) ReportDeliverable(ctx context.Context, id string, in model.Repo
 // state now on the deliverable is a person's claim, not an observed fact.
 func DeliverableReportRender(w io.Writer, d model.Deliverable) {
 	fmt.Fprintf(w, "reported %s %s (user-reported)\n", d.ID, d.ReportedState)
+}
+
+// DoneDeliverableRender prints one line on a deliverable that closes a task: the
+// state last reported for it, or a warning when none is (WL-REQ-135). A state a
+// person filed is marked, since nothing checked it.
+func DoneDeliverableRender(w io.Writer, d model.BriefDeliverable) {
+	name := strings.Join(strings.Fields(d.Name), " ") // a name may span lines
+	switch {
+	case d.Name == "":
+		fmt.Fprintf(w, "warning: the deliverable %s was deleted, so its state is unknown\n", d.Ref)
+	case d.ReportedState == "":
+		fmt.Fprintf(w, "warning: %s (%s) is unreported: nothing says it was produced\n", d.Ref, name)
+	case d.ReportedProvenance == "user_reported":
+		fmt.Fprintf(w, "%s (%s): %s (user-reported)\n", d.Ref, name, d.ReportedState)
+	default:
+		fmt.Fprintf(w, "%s (%s): %s\n", d.Ref, name, d.ReportedState)
+	}
 }
 
 // DeliverableTable prints deliverables with their reported state, artifact

@@ -1123,6 +1123,10 @@ everything between the field and the id is the value.
              every workflow has merged; deployed_dev, deployed_prod and released
              work only where the task's workflow has the step, which
              ` + "`lode project workflow <project>`" + ` lists
+             merged also checks what the task declares closes it (WL-REQ-135)
+             and prints what it finds on stderr. It looks for a merge in the
+             clone it runs in. Nothing it finds stops the close or changes
+             the exit code.
   skills     any number of skill names, replacing whatever was pinned:
                lode task set skills tdd debugging WL-5
              naming none clears the task's pinned skills:
@@ -1215,7 +1219,13 @@ everything between the field and the id is the value.
 				cli.ChecklistRender(cmd.OutOrStdout(), []model.ChecklistItem{item})
 				return nil
 			}
-			t, raw, err := c.SetTaskState(cmd.Context(), id, values[0])
+			var t model.Task
+			var raw []byte
+			if values[0] == "merged" {
+				t, raw, err = closeAsMerged(cmd, c, id)
+			} else {
+				t, raw, err = c.SetTaskState(cmd.Context(), id, values[0])
+			}
 			if err != nil {
 				return explainUndeclaredStep(cmd.Context(), c, id, values[0], err)
 			}
