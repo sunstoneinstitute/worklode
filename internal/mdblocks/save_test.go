@@ -65,6 +65,7 @@ func TestSaveSpelling(t *testing.T) {
 		{"spaces in code", para(run(" a ", "code")), "`  a  `\n"},
 		{"adjacent links", para(linkTo("u", run("a")), linkTo("v", run("b"))), "[a](u)[b](v)\n"},
 		{"callout's own line", []model.EditorBlock{under(block("callout", `{"kind":"tip"}`, run("a")), block("paragraph", "", run("b")))}, "::: {.callout-tip}\na\n\nb\n:::\n"},
+		{"callout's empty own line", []model.EditorBlock{under(block("callout", `{"kind":"tip"}`), block("paragraph", "", run("b")))}, "::: {.callout-tip}\n\nb\n:::\n"},
 		{"empty callout", []model.EditorBlock{block("callout", `{"kind":"tip"}`)}, "::: {.callout-tip}\n:::\n"},
 		{"code ends in a blank line", []model.EditorBlock{block("codeBlock", `{"language":"go"}`, run("a\n"))}, "```go\na\n\n```\n"},
 		{"empty code", []model.EditorBlock{block("codeBlock", `{"language":""}`)}, "```\n```\n"},
@@ -226,6 +227,19 @@ func TestSaveFootnote(t *testing.T) {
 	blocks[1].Content = []model.InlineContent{run("Less.")}
 	if got, err := mdblocks.Save("rule", blocks); err != nil || string(got) != strings.Replace(md, "More", "Less", 1) {
 		t.Errorf("edited: got %q, %v", got, err)
+	}
+}
+
+// TestSaveItemAfterSource: a numbered item kept as source counts on from the
+// items before it, and so does the item after it.
+func TestSaveItemAfterSource(t *testing.T) {
+	blocks, err := mdblocks.Parse([]byte("1. a\n2. b\n3. x `c\n   d` f\n4. g\n5. h\n"), mdblocks.Subject("rule"))
+	if err != nil || blocks[2].Type != "source" {
+		t.Fatalf("%+v, %v", blocks, err)
+	}
+	const want = "1. b\n\n3. x `c\n   d` f\n\n3. g\n4. h\n"
+	if got, err := mdblocks.Save("rule", blocks[1:]); err != nil || string(got) != want {
+		t.Errorf("got %q, %v, want %q", got, err, want)
 	}
 }
 

@@ -284,7 +284,11 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 			open = append(open, style)
 		}
 		if r.Type == "link" {
-			ps = append(ps, piece{text: writeLink(r, open, s, l)})
+			text := writeLink(r, open, s, l)
+			if l.open && i == 0 && strings.Contains(text, "]:") {
+				text = strings.TrimSuffix(text, ")") + " )" // else it can define a label
+			}
+			ps = append(ps, piece{text: text})
 			continue
 		}
 		text := r.Text

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -106,12 +107,24 @@ func (s shown) asRead(attrs bool) ([]shown, bool) {
 // its mark, and that is no change.
 func firstDifference(want, got []shown, attrs bool) *place {
 	var last *place
+	var before shown // the block before
+	shift := 0
 	for len(want) > 0 {
 		w := want[0]
+		// An item after the source of a numbered item is in one list with it, so
+		// it is numbered by its place there.
+		switch {
+		case w.kind != "numberedListItem" || len(got) == 0:
+			shift = 0
+		case before.kind == "source" && numbered.MatchString(before.prop):
+			shift = got[0].num - w.num
+		}
+		w.num += shift
 		last = w.at
 		at := w.at
 		if len(got) > 0 && w.same(got[0]) {
 			if at = firstDifference(w.kids, got[0].kids, attrs); at == nil {
+				before = w
 				want, got = want[1:], got[1:]
 				continue
 			} else if at.block == nil {
@@ -132,6 +145,9 @@ func firstDifference(want, got []shown, attrs bool) *place {
 	}
 	return &place{}
 }
+
+// numbered matches the source of a numbered item.
+var numbered = regexp.MustCompile(`\A\d+[.)]\s`)
 
 // same reports whether s and t show the same, but for the blocks in them.
 func (s shown) same(t shown) bool {

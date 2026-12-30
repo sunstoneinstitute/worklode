@@ -283,8 +283,9 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 		b := model.EditorBlock{Type: "callout", Range: r, Children: blocks(src, n.FirstChild()), Props: props(struct {
 			Kind string `json:"kind"`
 		}{n.Name})}
-		// The first paragraph is the callout's own line, where a person types it.
-		if len(b.Children) > 0 && b.Children[0].Type == "paragraph" {
+		// The first paragraph is the callout's own line, where a person types it,
+		// unless a blank line stands for that.
+		if len(b.Children) > 0 && b.Children[0].Type == "paragraph" && !blankAfter(src[r.Start:b.Children[0].Range.Start]) {
 			b.Content, b.Children = b.Children[0].Content, b.Children[1:]
 		}
 		return b
@@ -640,6 +641,12 @@ func lineEnd(src []byte, i int) int {
 		return i + j
 	}
 	return len(src)
+}
+
+// blankAfter reports whether a blank line follows the first line of s.
+func blankAfter(s []byte) bool {
+	_, rest, _ := bytes.Cut(s, []byte("\n"))
+	return bytes.Contains(rest, []byte("\n"))
 }
 
 func isKind(n ast.Node, kind ast.NodeKind) bool { return n != nil && n.Kind() == kind }

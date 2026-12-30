@@ -22,8 +22,7 @@ import (
 // ends of a block's text and beside a line break; line breaks at its end; a
 // style on whitespace at the edge of a styled stretch; an entity or an emoji
 // shortcode in place of its character; a heading's `{#id}` in place of its
-// anchor. A callout's or a list item's own line and its first paragraph are
-// one place in Markdown.
+// anchor. An empty list item's first paragraph is its own text in Markdown.
 type shown struct {
 	kind string
 	prop string // the type's own property, such as a heading's level
@@ -114,6 +113,8 @@ func show(blocks []model.EditorBlock, attrs bool, from []int) []shown {
 			}
 			if len(s.text) > 0 {
 				s.kids = append([]shown{own}, s.kids...)
+			} else if len(s.kids) > 0 && s.kids[0].kind == "paragraph" {
+				s.prop += ", own line empty"
 			}
 			s.text = nil
 		case "image":

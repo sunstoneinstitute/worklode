@@ -277,12 +277,16 @@ func (w *writer) writeBlock(b model.EditorBlock, indent string, number int, in w
 			p.Kind = "note" // the editor's default
 		}
 		w.WriteString("::: {.callout-" + p.Kind + "}\n")
-		// The callout's own line is its first paragraph.
+		// The callout's own line is its first paragraph, or a blank line when it is
+		// empty and a paragraph follows.
 		kids := b.Children
-		if len(b.Content) > 0 {
+		if len(glyphs(b.Content)) > 0 {
 			kids = append([]model.EditorBlock{{Type: "paragraph", Content: b.Content}}, kids...)
 		}
-		if len(w.visible(kids)) > 0 {
+		if kids := w.visible(kids); len(kids) > 0 {
+			if len(glyphs(b.Content)) == 0 && kids[0].Type == "paragraph" {
+				w.WriteString("\n") // the empty own line
+			}
 			w.WriteString(indent)
 			w.writeBlocks(kids, indent, where{callout: true})
 			w.WriteString("\n")
@@ -432,7 +436,7 @@ func dest(u string, cell bool) string {
 func codeSpan(t string) string {
 	fence := strings.Repeat("`", longestRun(t, '`')+1)
 	if strings.HasPrefix(t, "`") || strings.HasSuffix(t, "`") ||
-		(strings.HasPrefix(t, " ") && strings.HasSuffix(t, " ") && strings.Trim(t, " ") != "") {
+		(strings.HasPrefix(t, " ") && strings.HasSuffix(t, " ") && strings.Trim(t, " \t") != "") {
 		t = " " + t + " "
 	}
 	return fence + t + fence

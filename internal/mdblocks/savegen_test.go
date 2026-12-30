@@ -844,7 +844,7 @@ func sameURL(u string) string {
 var entities = regexp.MustCompile(`^&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|\w+);`)
 var host = regexp.MustCompile(`^[-\w@:%.+~#=]+\.[a-z]+(?::\d+)?`)
 var shortcodes = regexp.MustCompile(`^:[^:\s]+:`)
-var hides = regexp.MustCompile(`\\+([&:@{\[])`)
+var hides = regexp.MustCompile(`\\+([&:@{\[\]])`)
 
 // fromText is typed text as a page shows it: with its entities and emoji, and
 // without a backslash that keeps a character from being read as one.
