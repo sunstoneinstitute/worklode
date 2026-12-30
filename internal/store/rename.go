@@ -393,6 +393,8 @@ func checkMove(tx *sql.Tx, n renameNode, moving bool) error {
 	var n1 int
 	var err error
 	switch n.kind {
+	case "task":
+		return RefuseStageTask(tx, n.id)
 	case "rule":
 		err = tx.QueryRow(`SELECT count(*) FROM doc_rules WHERE rule_id = $1::bigint`, n.id).Scan(&n1)
 		if err == nil && n1 > 0 {
@@ -414,6 +416,9 @@ func checkMove(tx *sql.Tx, n renameNode, moving bool) error {
 			return fmt.Errorf("%s still holds %d tasks or deliverables; detach them before moving it: %w", n.ref, n1, ErrInvalidInput)
 		}
 	case "deliverable":
+		if err := keepFlowDeliverable(tx, n.id); err != nil {
+			return err
+		}
 		err = tx.QueryRow(`SELECT count(*) FROM deliverables WHERE id = $1 AND milestone_id IS NOT NULL`, n.id).Scan(&n1)
 		if err == nil && n1 > 0 {
 			return fmt.Errorf("%s is in a milestone; detach it before moving it: %w", n.ref, ErrInvalidInput)

@@ -542,6 +542,11 @@ type server struct {
 	// a metric.
 	crewChanges *prometheus.CounterVec
 
+	// stageTransitions and projectCloses count the project lead's two acts,
+	// by outcome; see stage.go.
+	stageTransitions *outcomeCounter
+	projectCloses    *outcomeCounter
+
 	// milestoneChanges counts milestone changes, by action (create, delete,
 	// delete_cascade, task_attach, deliverable_attach) and outcome; see milestones.go and
 	// observeMilestoneChange. The project, milestone and actor ids are

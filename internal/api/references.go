@@ -30,6 +30,9 @@ func (s *server) recordReference(ctx context.Context, source string, in store.Cr
 		"rel":        in.Rel,
 		"created_by": in.CreatedBy,
 	}, func(tx *sql.Tx, _ int64) error {
+		if err := store.CheckDeclaredSeed(tx, in); err != nil {
+			return err
+		}
 		e, err := store.CreateEntityEdge(tx, now, in)
 		if err != nil {
 			return err

@@ -49,6 +49,9 @@ func CreateMilestone(tx *sql.Tx, now time.Time, projectID, title string, positio
 		return nil, fmt.Errorf("milestone position is negative: %w", ErrInvalidInput)
 	}
 
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return nil, err
+	}
 	var key string
 	if err := tx.QueryRow(`SELECT key FROM projects WHERE id = $1`, projectID).Scan(&key); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -370,6 +373,17 @@ func DeleteMilestone(tx *sql.Tx, id string, cascade bool) (*model.MilestoneDelet
 	// opened the transaction against the caller's context already.
 	ctx := context.Background()
 
+	// The project row is locked before the milestone, the order every writer
+	// of a project's plan takes. A closed project keeps its plan as it was.
+	var projectID string
+	err := tx.QueryRowContext(ctx, `SELECT project_id FROM milestones WHERE id = $1`, id).Scan(&projectID)
+	if err == nil {
+		err = requireOpenProject(tx, projectID)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
 	m, err := scanMilestone(tx.QueryRowContext(ctx,
 		`SELECT `+milestoneColumns+` FROM milestones WHERE id = $1 FOR UPDATE`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -416,6 +430,9 @@ func DeleteMilestone(tx *sql.Tx, id string, cascade bool) (*model.MilestoneDelet
 	// Detached first, so each delete works on a row that no longer names the
 	// milestone and the FK has nothing left to null.
 	for _, d := range deliverables {
+		if err := keepFlowDeliverable(tx, d); err != nil {
+			return nil, err
+		}
 		if err := DeleteDeliverable(tx, d); err != nil {
 			return nil, err
 		}
