@@ -133,3 +133,31 @@ test("{#id} at the end of a heading becomes its anchor in a document, and stays 
   expect(task.outline()).toEqual([`heading: ${typed}`])
   expect(task.editor.document[0].props).toMatchObject({ anchor: "" })
 })
+
+test("Tab, Shift+Tab and Enter move between cells without selecting the text there", async () => {
+  const { editor, press, type, cursor, outline } = await renderBody([
+    { type: "table", content: { type: "tableContent", headerRows: 1, rows: [{ cells: ["a", "b"] }, { cells: ["c", "d"] }] } },
+  ])
+  cursor(0)
+  press("Tab")
+  expect(editor.prosemirrorState.selection.empty).toBe(true)
+  type("1")
+  press("Enter")
+  type("2")
+  press("Tab", { shiftKey: true })
+  type("3")
+  expect(outline()).toEqual(["table: a | b1 / c3 | d2"])
+})
+
+test("Tab and Shift+Tab that change nothing keep the cursor in the editor", async () => {
+  const { editor, press, type, cursor, outline } = await renderBody([p("a")])
+  cursor(0)
+  for (const shiftKey of [false, true]) {
+    const event = new KeyboardEvent("keydown", { key: "Tab", keyCode: 9, shiftKey, bubbles: true, cancelable: true })
+    editor.prosemirrorView!.dom.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+  }
+  press("Tab")
+  type("b")
+  expect(outline()).toEqual(["paragraph: ab"])
+})

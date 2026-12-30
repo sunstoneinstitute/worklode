@@ -93,10 +93,12 @@ function lines(blocks: EditorBlock[], depth = 0): Line[] {
         children = [...(first.children ?? []), ...rest]
       }
     }
-    const text = block.type === "codeBlock" ? (content as Inline[] | undefined)?.map((r) => r.text ?? "").join("") : Array.isArray(content) ? inline(content) : cells(content ?? {})
+    // The server leaves out the content of a block that has none
+    const runs = Array.isArray(content) ? content : []
+    const text = block.type === "codeBlock" ? runs.map((r) => r.text ?? "").join("") : content && !Array.isArray(content) ? cells(content) : inline(runs)
     if (block.type === "paragraph" && !text && !children.length) continue
     const start = block.type === "numberedListItem" && previous !== block.type ? props.start || 1 : ""
-    out.push({ block, key: JSON.stringify([depth, block.type, PROPS[block.type ?? ""]?.(props) ?? [start], text ?? ""]) })
+    out.push({ block, key: JSON.stringify([depth, block.type, PROPS[block.type ?? ""]?.(props) ?? [start], text]) })
     out.push(...lines(children, depth + 1))
     previous = block.type ?? ""
   }
@@ -107,8 +109,15 @@ function lines(blocks: EditorBlock[], depth = 0): Line[] {
 export function firstDifference(shown: EditorBlock[], stored: EditorBlock[]): EditorBlock | null {
   const a = lines(shown)
   const b = lines(stored)
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if (a[i]?.key !== b[i]?.key) return (a[i] ?? b[i]).block
+  let at = 0
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].key === b[at]?.key) at++
+    // A source block is stored as written, and reads back as the blocks its Markdown makes
+    else if (a[i].block.type === "source") {
+      const next = i + 1 < a.length ? b.findIndex((line, j) => j >= at && line.key === a[i + 1].key) : b.length
+      if (next < 0) return a[i].block
+      at = next
+    } else return a[i].block
   }
-  return null
+  return b[at]?.block ?? null
 }
