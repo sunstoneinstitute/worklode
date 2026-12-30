@@ -819,13 +819,9 @@ func (s *server) registerCockpit(r *router) {
 	// theirs the same way.
 	r.web("GET /intake", s.navWrap("intake", s.globalPlaceholder("intake", "Intake",
 		"Intake capture and the Discovery-to-Editorial-Evaluation pipeline arrive with WL-REQ-342 and WL-REQ-125.")))
-	// The literal-segment patterns win over the {section} wildcard below for
-	// the destinations that are built; everything else still lands on the
-	// honest placeholder.
 	// Not navWrapped: the page script fetches it and reads JSON back, so it
 	// is never a navigated page (WL-REQ-1338 rule 4).
 	r.web("POST /projects/{id}/tasks/publish", s.publishTasksFromPage)
-	r.web("GET /projects/{id}/{section}", s.navWrap("project_section", s.projectSectionPage))
 	// Knowledge is the document index at /docs, which the SPA serves
 	// (WL-REQ-331). /knowledge stays as a redirect so the rule's own spelling
 	// of the URL resolves; it renders no page, so it records no navigation.
@@ -960,6 +956,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/tasks/{id}/agent-session", s.touchAgentSession)
 	r.api("POST /api/v1/tasks/{id}/agent-session/end", s.endAgentSession)
 	r.api("POST /api/v1/tasks/{id}/instructions", s.enqueueInstruction)
+	r.api("GET /api/v1/projects/{id}/decisions", s.listProjectDecisions)
 	r.api("GET /api/v1/tasks/{id}/decisions", s.listDecisions)
 	r.api("GET /api/v1/tasks/{id}/decisions/{key}", s.getDecision)
 	r.api("POST /api/v1/tasks/{id}/decisions", s.poseDecision)
