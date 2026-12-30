@@ -58,7 +58,7 @@ describe("the change review page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "WL-61 Bind a verdict to the commits it read" })).toBeInTheDocument()
     const verdict = within(screen.getByRole("region", { name: "Verdict" }))
     expect(verdict.getByText("Changes requested")).toBeInTheDocument()
-    expect(verdict.getByText(/requested 2 changes on these commits/)).toHaveTextContent("It cannot merge until it is approved.")
+    expect(verdict.getByText(/2 change requests are open/)).toHaveTextContent("2 change requests are open. It cannot merge until it is approved.")
     expect(verdict.getByText(/It adds a migration/)).toBeInTheDocument()
     expect(verdict.getByRole("link", { name: /worklode#1251/ })).toHaveAttribute("href", "https://github.com/sunstoneinstitute/worklode/pull/1251")
     expect(verdict.getByRole("link", { name: /worklode-design#88\s*draft/ })).toHaveAttribute("href", "https://github.com/sunstoneinstitute/worklode-design/pull/88")
@@ -69,7 +69,10 @@ describe("the change review page", () => {
     expect(screen.getByRole("heading", { level: 1, name: "worklode#1249 Hold a verdict's commits in their own table" })).toBeInTheDocument()
     expect(screen.getByText("Needs a person")).toBeInTheDocument()
     expect(screen.getByText(/The verdict blocks nothing/)).toBeInTheDocument()
+    // The summary repeats the reasons; the page lists them once
     expect(screen.getByText("Why a person must approve it too:")).toBeInTheDocument()
+    expect(screen.getByText(/^Approved by worklode-reviewer\. A person must approve too\.$/)).toBeInTheDocument()
+    expect(screen.getAllByText(/It adds a migration/)).toHaveLength(1)
   })
 
   it.each(["documents", "reviews"])("is listed on the project's %s page, by its pull request when it has no task", async (page) => {
@@ -88,6 +91,7 @@ describe("the change review page", () => {
     expect(findings().getByText("2 must change, 1 question, 2 notes")).toBeInTheDocument()
     expect(cards.map((c) => !!c.closest("details"))).toEqual([false, false, false, false, false, true, true])
     expect(within(cards[0]).getByText("Ada Lovelace")).toBeInTheDocument()
+    expect(within(cards[1]).getByText("Two people who disagree get a random answer").tagName).toBe("STRONG")
   })
 
   it("goes from a finding to its line, opening the file", async () => {
@@ -206,6 +210,7 @@ describe("the verdict", () => {
     const dialog = await sheet()
     expect(dialog.getByText("This settles 2 open requests for a change:")).toBeInTheDocument()
     expect(dialog.getByText("internal/review/gate.go:35")).toBeInTheDocument()
+    expect(dialog.getByText("The error from ResolveThread is dropped")).toBeInTheDocument()
     expect(dialog.getByText("1 question is still open.")).toBeInTheDocument()
     expect(dialog.getByText(/worklode#1251 at commit/)).toHaveTextContent("d6521ef")
     await user.type(dialog.getByLabelText("Note (optional)"), "Fine by me")
@@ -315,9 +320,10 @@ describe("what cannot be shown", () => {
   })
 
   it("has nothing to approve without a pull request", async () => {
-    Object.assign(change(), { pulls: [], threads: [], rounds: [], gate: { mode: "enforce", state: "missing", summary: "Nobody has read it." } })
+    Object.assign(change(), { pulls: [], threads: [], rounds: [], gate: { mode: "enforce", state: "missing", summary: "No open pull request" } })
     await renderApp("/projects/p1/reviews/3")
     expect(await screen.findByText(/This change has no open pull request/)).toBeInTheDocument()
+    expect(screen.queryByText(/^No open pull request/)).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument()
   })
 
@@ -325,6 +331,7 @@ describe("what cannot be shown", () => {
     Object.assign(change(), { state: "closed", closed_at: "2026-12-01T10:00:00Z" })
     await renderApp("/projects/p1/reviews/3")
     expect(await screen.findByText(/This review is closed/)).toBeInTheDocument()
+    expect(screen.queryByText(/Why a person must approve/)).not.toBeInTheDocument()
     expect(await screen.findByText(CHECK_HEADS)).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /^(Approve|Request changes|Reply|Resolve)$/ })).not.toBeInTheDocument()
   })

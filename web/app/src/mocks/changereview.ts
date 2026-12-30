@@ -48,19 +48,19 @@ export function changeReviews(): Review[] {
       id: 3, subject: "change", task: "WL-61", project: "p1", subject_ref: "WL-61", subject_title: "Bind a verdict to the commits it read", subject_url: "/tasks/WL-61", state: "changes_requested", base_ref: SERVER.head_sha, round: 2, opened_by: "worklode", opened_at: ago(26), reviewers: [reviewer, "stig"],
       pulls: [SERVER, DESIGN],
       gate: {
-        mode: "enforce", state: "rejected", summary: "worklode-reviewer requested 2 changes on these commits.",
-        needs_person: ["It adds a migration: deploy/base/migrations/0142_review-heads.up.sql", "It changes the gate itself: internal/review/gate.go"],
+        // As the server says it: no reasons for a person until it waits for one
+        mode: "enforce", state: "rejected", summary: "2 change requests are open",
       },
       rounds: [
         { review: 3, round: 1, actor: reviewer, client: "agent", base_ref: "1111111", verdict: "changes_requested", overall_note: "The heads are compared after the round is written, so a stale verdict is stored.", submitted_at: ago(20), heads: [{ ...head(SERVER), head_sha: "1111111111111111111111111111111111111111" }] },
-        { review: 3, round: 2, actor: reviewer, client: "agent", base_ref: SERVER.head_sha, verdict: "changes_requested", submitted_at: ago(2), heads: [head(SERVER), head(DESIGN)], overall_note: "The comparison now runs first, which settles my earlier request. Two problems are left: `ResolveThread` fails in silence, and two people who disagree get a random answer." },
+        { review: 3, round: 2, actor: reviewer, client: "agent", base_ref: SERVER.head_sha, verdict: "changes_requested", submitted_at: ago(2), needs_person: ["It adds a migration: deploy/base/migrations/0142_review-heads.up.sql", "It changes the gate itself: internal/review/gate.go"], heads: [head(SERVER), head(DESIGN)], overall_note: "The comparison now runs first, which settles my earlier request. Two problems are left: `ResolveThread` fails in silence, and two people who disagree get a random answer." },
       ],
       threads: [
         thread(31, "note", 2, { path: "deploy/base/migrations/0142_review-heads.down.sql", line: 1, anchor_text: "DROP TABLE review_round_heads;" }, [reviewer, "The file has no newline at its end. The other migrations have one."]),
         thread(32, "change_request", 2, { path: "internal/store/reviewrounds.go", line: 66, anchor_text: '\t\tResolveThread(tx, now, id, actorID, "resolved", eventID)' },
-          [reviewer, "The error is dropped. A thread of another review, or one that is already settled, is skipped in silence, and the approval below then counts.\n\n```go\nif _, err := ResolveThread(tx, now, id, actorID, \"resolved\", eventID); err != nil {\n\treturn nil, err\n}\n```"],
+          [reviewer, "**The error from `ResolveThread` is dropped**\n\nA thread of another review, or one that is already settled, is skipped in silence, and the approval below then counts.\n\n```go\nif _, err := ResolveThread(tx, now, id, actorID, \"resolved\", eventID); err != nil {\n\treturn nil, err\n}\n```"],
           ["ada", "Right. I will also check that the thread belongs to this review."]),
-        thread(33, "change_request", 2, { path: "internal/review/gate.go", line: 35, anchor_text: "\tfor actor, r := range counting {" }, [reviewer, "Go walks a map in random order. When one person approves and another requests changes, the gate answers `approved` or `rejected` by chance. Look for a rejection first, then for an approval."]),
+        thread(33, "change_request", 2, { path: "internal/review/gate.go", line: 35, anchor_text: "\tfor actor, r := range counting {" }, [reviewer, "**Two people who disagree get a random answer**\n\nGo walks a map in random order. Look for a rejection first, then for an approval.\n\nWhat goes wrong: one person approves and another requests changes, and the gate answers `approved` or `rejected` by chance."]),
         thread(34, "question", 1, { path: "deploy/base/migrations/0142_review-heads.up.sql", line: 10, anchor_text: "    FOREIGN KEY (review_id, round) REFERENCES review_rounds (review_id, round) ON DELETE CASCADE" }, ["stig", "Do we ever delete a round? If not, is the cascade needed?"]),
         thread(35, "note", 2, { path: "internal/store/reviewrounds.go", line: 212, anchor_text: "func checkNotSelfApproval(tx *sql.Tx, taskID, actorID string) error {" }, [reviewer, "This check still runs before the heads are compared, so a lease holder learns nothing about a stale page. That is fine."]),
         { ...thread(36, "change_request", 20, { path: "internal/store/reviewrounds.go", line: 60, anchor_text: '\tif rev.Subject == "change" {' }, [reviewer, "Compare the heads before anything is written."]), status: "resolved", resolved_by: reviewer, resolved_at: ago(2) },
@@ -70,8 +70,8 @@ export function changeReviews(): Review[] {
     {
       id: 4, subject: "change", pr_repo: LONE.repo, pr_number: LONE.number, project: "p1", subject_ref: `${LONE.repo}#${LONE.number}`, subject_title: LONE.title, subject_url: LONE.url, state: "open", base_ref: LONE.head_sha, round: 1, opened_by: "worklode", opened_at: ago(5), reviewers: [reviewer],
       pulls: [LONE],
-      gate: { mode: "advisory", state: "needs_person", summary: "worklode-reviewer approved these commits. A person must approve them too.", needs_person: ["It adds a migration: deploy/base/migrations/0142_review-heads.up.sql"] },
-      rounds: [{ review: 4, round: 1, actor: reviewer, client: "agent", base_ref: LONE.head_sha, verdict: "approved", overall_note: "The table is new and nothing reads it yet.", submitted_at: ago(4), heads: [head(LONE)], needs_person: ["It adds a migration"] }],
+      gate: { mode: "advisory", state: "needs_person", summary: "Approved by worklode-reviewer. A person must approve too: It adds a migration: deploy/base/migrations/0142_review-heads.up.sql", needs_person: ["It adds a migration: deploy/base/migrations/0142_review-heads.up.sql"] },
+      rounds: [{ review: 4, round: 1, actor: reviewer, client: "agent", base_ref: LONE.head_sha, verdict: "approved", overall_note: "The table is new and nothing reads it yet.", submitted_at: ago(4), heads: [head(LONE)], needs_person: ["It adds a migration: deploy/base/migrations/0142_review-heads.up.sql"] }],
       threads: [],
     },
   ]

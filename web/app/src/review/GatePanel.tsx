@@ -34,9 +34,11 @@ export function GatePanel({ review, pulls, nameOf }: { review: Review; pulls: Re
   const closed = review.state === "closed"
   const verdicts = (review.rounds ?? []).filter((r) => r.verdict).reverse()
   const [latest, ...earlier] = verdicts
-  const reasons = gate?.needs_person?.length ? (
+  // The gate names them only while it waits for a person; before that they are in the reviewers' verdicts
+  const needs = gate?.needs_person?.length ? gate.needs_person : [...new Set((review.rounds ?? []).filter((r) => covers(r.heads, pulls)).flatMap((r) => r.needs_person ?? []))]
+  const reasons = needs.length && pulls.length && !closed && gate?.state !== "approved" ? (
     <ul className="ml-5 list-disc">
-      {gate.needs_person.map((reason) => (
+      {needs.map((reason) => (
         <li key={reason} className="[overflow-wrap:anywhere]">
           {reason}
         </li>
@@ -58,9 +60,9 @@ export function GatePanel({ review, pulls, nameOf }: { review: Review; pulls: Re
       ) : closed ? null : (
         <p className="text-base font-medium">{review.state === "approved" ? "Approved" : review.state === "changes_requested" ? "Changes requested" : "No verdict yet"}</p>
       )}
-      {gate ? (
+      {gate && pulls.length ? (
         <p className="[overflow-wrap:anywhere]">
-          {gate.summary} {closed ? null : <span className="text-muted-foreground">{consequence(gate.mode, gate.state === "approved")}</span>}
+          {sentence(needs.length ? gate.summary?.replace(`: ${needs.join(", ")}`, "") : gate.summary)} {closed ? null : <span className="text-muted-foreground">{consequence(gate.mode, gate.state === "approved")}</span>}
         </p>
       ) : null}
       {/* What a person is needed for matters most while that is what it waits for */}
@@ -107,6 +109,9 @@ export function GatePanel({ review, pulls, nameOf }: { review: Review; pulls: Re
     </section>
   )
 }
+
+/** The server's summary is a phrase with no full stop */
+const sentence = (text = "") => (/[^.!?]$/.test(text) ? `${text}.` : text)
 
 function Verdict({ round, pulls, nameOf }: { round: ReviewRound; pulls: ReviewPull[]; nameOf: (actor: string | undefined) => string }) {
   const outdated = pulls.length > 0 && !covers(round.heads, pulls)

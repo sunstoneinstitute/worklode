@@ -235,7 +235,7 @@ function OpenRequest({ thread }: { thread: ReviewThread }) {
       <span className="block font-mono text-xs [overflow-wrap:anywhere]">
         {thread.anchor?.path}:{thread.anchor?.line}
       </span>
-      <span className="line-clamp-2">{thread.messages?.[0]?.body?.split("\n\n")[0].replaceAll("`", "")}</span>
+      <span className="line-clamp-2">{thread.messages?.[0]?.body?.split("\n\n")[0].replace(/`|\*\*/g, "")}</span>
     </li>
   )
 }

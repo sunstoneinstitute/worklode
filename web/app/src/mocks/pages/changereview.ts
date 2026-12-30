@@ -91,7 +91,7 @@ export const handlers = [
     review.rounds = [...(review.rounds ?? []), { review: review.id, round: review.round, actor: db.me.id, client: input.client, base_ref: review.base_ref, verdict: input.verdict, overall_note: input.overall_note, submitted_at: now, heads: input.heads }]
     review.state = input.verdict
     const approved = input.verdict === "approved"
-    review.gate = { mode: review.gate?.mode, state: approved ? "approved" : "rejected", summary: `${db.me.id} ${approved ? "approved" : "requested changes on"} these commits.` }
+    review.gate = { mode: review.gate?.mode, state: approved ? "approved" : "rejected", summary: approved ? `Approved by ${db.me.id}` : `${db.me.id} asks for changes` }
     return HttpResponse.json(review, { status: 201 })
   }),
 ]
