@@ -360,6 +360,8 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	switch err := r.beat(ctx); {
 	case errors.Is(err, ErrFenced):
 		return false, r.leave(ctx)
+	case errors.Is(err, ErrOpenServer):
+		return false, err
 	case refused(err):
 		if cur := r.current(); cur.State == model.RunEnded && len(openAttempts(cur)) == 0 {
 			return true, nil

@@ -236,6 +236,10 @@ var ErrWorkflowChange = errorString("the change touches .github/workflows")
 // to do but exit.
 var ErrFenced = errorString("another runner drives this run")
 
+// ErrOpenServer means the server takes requests without a token. An agent could
+// drop the token of its task there and be allowed more, so no run is driven.
+var ErrOpenServer = errorString("the server answers without a token (LODE_WEB_OPEN), and an agent could then do more than its task allows")
+
 // RefusedError is an answer that repeating the call will not change: the other
 // side understood it and said no. Anything else is worth another try.
 type RefusedError struct {
