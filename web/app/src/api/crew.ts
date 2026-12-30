@@ -34,6 +34,18 @@ export function useCrewHistory(project: string) {
   })
 }
 
+/** Everyone who was ever given a task in the project, most tasks first (WL-REQ-764) */
+export function useContributors(project: string) {
+  return useQuery({
+    queryKey: [...projectCrewKey(project), "contributors"],
+    queryFn: async () => {
+      const { data, error, response } = await api.GET("/api/v1/projects/{id}/contributors", { params: { path: { id: project } } })
+      if (error) throw failure(error, response)
+      return data?.contributors ?? []
+    },
+  })
+}
+
 /** The viewer, who leads now or would lead next, agrees to the pending handoff */
 export function useAcceptHandoff(project: string) {
   return useAct(async () => {

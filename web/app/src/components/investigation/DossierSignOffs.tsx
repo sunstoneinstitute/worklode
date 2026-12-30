@@ -14,8 +14,9 @@ import {
   outdatedApproval,
   revisionAt,
   signOffBlock,
+  signersOf,
 } from "@/lib/intake"
-import { factLabel, roleLabel } from "@/lib/investigation"
+import { factLabel, list, roleLabel } from "@/lib/investigation"
 import { DecisionForm } from "./DecisionForm"
 import { DossierVersion, Moment } from "./Moment"
 import { useNames, useWho } from "./people"
@@ -31,6 +32,7 @@ export function FactList({ facts }: { facts: DossierFact[] }) {
           <span className="text-text-primary/75">
             by {who(f.actor ?? "")}, <Moment value={f.at} />
           </span>
+          {f.reason ? <Quote>{f.reason}</Quote> : null}
         </li>
       ))}
     </ul>
@@ -100,6 +102,7 @@ function SignOff({
   const open = openSignOff(candidate, lane)
   const block = open ? signOffBlock(candidate, open, me) : ""
   const label = roleLabel(role)
+  const signers = list(signersOf(candidate, lane), "or")
 
   return (
     <section aria-label={`${label} sign-off`} className="flex min-w-0 flex-col gap-3 rounded-card border border-divider-line/40 p-4 md:p-5">
@@ -125,7 +128,10 @@ function SignOff({
         </div>
       ) : null}
       {!open ? null : block ? (
-        <p className="text-text-primary/75">{block}</p>
+        <>
+          <p className="text-text-primary/75">{block}</p>
+          <p>{signers ? `${signers} can decide it.` : `As it stands, nobody can. Ask an administrator to give someone else the ${label} role.`}</p>
+        </>
       ) : (
         <DecisionForm
           label={`${label} decision`}

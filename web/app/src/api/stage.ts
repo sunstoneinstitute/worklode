@@ -1,8 +1,9 @@
 import { queryOptions, useQueries, useQuery } from "@tanstack/react-query"
 import { api } from "./client"
 import { decideApproval, useAct } from "./intake"
-import { failure, queryKeys } from "./queries"
+import { failure, queryKeys, useProject } from "./queries"
 import type { components } from "./schema"
+import { isInvestigation } from "@/lib/signoffs"
 
 // An investigation's stages, and its deliverables' versions, sign-offs and
 // publish state (WL-REQ-1602, WL-REQ-1608).
@@ -29,6 +30,12 @@ export function useProjectStage(project: string, enabled = true) {
       return data
     },
   })
+}
+
+/** A closed project changes no more: nothing on it is offered that would be refused. False until it is known. */
+export function useProjectClosed(project: string) {
+  const staged = isInvestigation(useProject(project).data)
+  return !!useProjectStage(project, staged).data?.closed_at
 }
 
 /** A project's deliverables with what was reported about them */

@@ -30,15 +30,28 @@ function record(project: string, text: string) {
   history[project] = [{ event: nextId(), at: new Date().toISOString(), text, by: me() }, ...(history[project] ?? [])]
 }
 
-function join(project: string, actor: string, role: string, lead: boolean) {
+/** An investigation's Crew is changed by the people on it, and its deputy chosen by its lead */
+function mustBeInCharge(project: string, deputy = false) {
+  const members = open(project)
+  if (!investigations.has(project) || db.me.admin) return
+  if (!members.some((m) => m.actor === me())) throw new Refusal(403, "only somebody on this project's Crew can change it; ask one of them to add you")
+  if (deputy && !members.some((m) => m.lead && m.actor === me())) {
+    throw new Refusal(403, "the deputy can do everything the lead can, so only the project lead or an administrator chooses who that is")
+  }
+}
+
+function join(project: string, actor: string, role: string, lead: boolean, deputy = false) {
+  mustBeInCharge(project, deputy)
   const members = open(project)
   const person = db.crew.find((c) => c.actor === actor)
   if (!person) throw new Refusal(404, "not found")
   if (lead && members.some((m) => m.lead)) throw new Refusal(422, "this project already has a lead; the lead moves with a handoff")
   const found = members.find((m) => m.actor === actor)
-  if (found?.roles?.includes(role)) throw new Refusal(422, `${nameOf(actor)} already has the role ${role}`)
-  const member = found ?? { actor, display_name: person.display_name, roles: [], lead: false, added_at: new Date().toISOString() }
-  Object.assign(member, { roles: [...(member.roles ?? []), role], lead: member.lead || lead })
+  if (found?.roles?.includes(role)) throw new Refusal(422, `${nameOf(actor)} already holds the role ${role} on this project`)
+  if (deputy && found?.lead) throw new Refusal(422, `${nameOf(actor)} cannot be both the lead and the deputy`)
+  const member = found ?? { actor, display_name: person.display_name, roles: [], lead: false, deputy: false, added_at: new Date().toISOString() }
+  // The roster lists the deputy's authority among their roles too
+  Object.assign(member, { roles: [...(member.roles ?? []), role, ...(deputy ? ["acting-lead"] : [])], lead: member.lead || lead, deputy: member.deputy || deputy })
   if (!found) members.push(member)
   return member
 }
@@ -62,7 +75,7 @@ function invitation(project: string, id: unknown) {
   open(project)
   const found = invitations[project]?.find((i) => String(i.id) === id)
   if (!found) throw new Refusal(404, `invitation ${id} of project ${project}: not found`)
-  if (found.linked_actor) throw new Refusal(422, `${found.display_name} has already joined the Crew as ${found.linked_actor}`)
+  if (found.linked_actor) throw new Refusal(422, `${found.display_name} has already joined the Crew as ${nameOf(found.linked_actor)}`)
   return found
 }
 
@@ -77,7 +90,7 @@ export const handlers = [
     return act(async () => {
       const input = (await request.json()) as Schemas["AddCrewMemberInput"]
       const role = input.role || "member"
-      const member = join(project, input.actor ?? "", role, input.lead ?? false)
+      const member = join(project, input.actor ?? "", role, input.lead ?? false, input.deputy ?? false)
       record(project, `${nameOf(me())} added ${nameOf(input.actor ?? "")} (${role})`)
       return HttpResponse.json(member, { status: 201 })
     })
@@ -87,6 +100,7 @@ export const handlers = [
     const project = String(params.id)
     return act(() => {
       const members = open(project)
+      mustBeInCharge(project, !!members.find((m) => m.actor === params.actor)?.deputy && params.actor !== me())
       const at = members.findIndex((m) => m.actor === params.actor)
       if (at < 0) throw new Refusal(404, "not found")
       const name = nameOf(String(params.actor))
@@ -109,7 +123,7 @@ export const handlers = [
       const { to = "" } = (await request.json()) as Schemas["RequestLeadHandoffInput"]
       if (!from) throw new Refusal(422, "this project has no lead to hand off; add someone to the Crew as lead instead")
       if (db.leadHandoffs[project]) throw new Refusal(422, "a handoff of the lead is already under way; finish or cancel it first")
-      if (!members.some((m) => m.actor === to)) throw new Refusal(422, `${to} is not on the Crew of this project; add them to the Crew first`)
+      if (!members.some((m) => m.actor === to)) throw new Refusal(422, `${nameOf(to)} is not on the Crew of this project; add them to the Crew first`)
       const handoff: Schemas["LeadHandoff"] = { id: nextId(), project, from, to, state: "pending", requested_by: me(), requested_at: new Date().toISOString() }
       db.leadHandoffs[project] = handoff
       record(project, `${nameOf(me())} asked ${nameOf(to)} to take over the lead`)
@@ -124,7 +138,7 @@ export const handlers = [
       const handoff = db.leadHandoffs[project]
       if (!handoff) throw new Refusal(404, `project ${project} has no pending lead handoff: not found`)
       if (![handoff.from, handoff.to, handoff.requested_by].includes(me())) {
-        throw new Refusal(422, `only ${handoff.from}, ${handoff.to} or the person who asked for this handoff can cancel it`)
+        throw new Refusal(422, `only ${nameOf(handoff.from ?? "")}, ${nameOf(handoff.to ?? "")} or the person who asked for this handoff can cancel it`)
       }
       delete db.leadHandoffs[project]
       record(project, `${nameOf(me())} cancelled the handoff of the lead`)
@@ -136,8 +150,8 @@ export const handlers = [
     act(() =>
       handoffStep(String(params.id), (h) => {
         const at = me() === h.from ? "outgoing_accepted_at" : me() === h.to ? "incoming_accepted_at" : undefined
-        if (!at) throw new Refusal(422, `only ${h.from}, who leads now, and ${h.to}, who would lead next, can accept this handoff`)
-        if (h[at]) throw new Refusal(422, `${me()} already accepted this handoff`)
+        if (!at) throw new Refusal(422, `only ${nameOf(h.from ?? "")}, who leads now, and ${nameOf(h.to ?? "")}, who would lead next, can accept this handoff`)
+        if (h[at]) throw new Refusal(422, "you already accepted this handoff")
         h[at] = new Date().toISOString()
       }),
     ),
@@ -146,9 +160,9 @@ export const handlers = [
   http.post("/api/v1/projects/:id/lead-handoff/authorize", ({ params }) =>
     act(() =>
       handoffStep(String(params.id), (h, roles) => {
-        if (me() === h.to) throw new Refusal(422, `${me()} would lead next, so somebody else has to stand in for the current lead`)
+        if (me() === h.to) throw new Refusal(422, "you would lead next, so somebody else has to stand in for the current lead")
         if ([h.editor_authorized_by, h.science_lead_authorized_by].includes(me())) {
-          throw new Refusal(422, `${me()} already stood in for the current lead; the second person has to be somebody else`)
+          throw new Refusal(422, "you already stood in for the current lead; the second person has to be somebody else")
         }
         if (roles.includes("editor") && !h.editor_authorized_by) h.editor_authorized_by = me()
         else if (roles.includes("science-lead") && !h.science_lead_authorized_by) h.science_lead_authorized_by = me()
@@ -162,7 +176,7 @@ export const handlers = [
   http.post("/api/v1/projects/:id/invitations", ({ params, request }) => {
     const project = String(params.id)
     return act(async () => {
-      open(project)
+      mustBeInCharge(project)
       const input = (await request.json()) as { display_name: string; email: string; role: string }
       const name = input.display_name.trim()
       if (!name) throw new Refusal(422, "say who is invited: a name is missing")
@@ -191,12 +205,23 @@ export const handlers = [
   http.delete("/api/v1/projects/:id/invitations/:inv", ({ params }) => {
     const project = String(params.id)
     return act(() => {
+      mustBeInCharge(project)
       const found = invitation(project, params.inv)
       invitations[project] = invitations[project].filter((i) => i !== found)
       record(project, `${nameOf(me())} withdrew the invitation of ${found.display_name}`)
       return new HttpResponse(null, { status: 204 })
     })
   }),
+
+  // The example keeps no assignment history, so it knows who has tasks now
+  http.get("/api/v1/projects/:id/contributors", ({ params }) =>
+    act(() => {
+      roster(params.id)
+      const tasks = new Map<string, number>()
+      for (const t of db.tasks) if (t.project === params.id && t.assignee) tasks.set(t.assignee, (tasks.get(t.assignee) ?? 0) + 1)
+      return HttpResponse.json({ contributors: [...tasks].map(([actor, n]) => ({ actor, display_name: nameOf(actor), tasks: n })) })
+    }),
+  ),
 
   http.get("/api/v1/projects/:id/crew-history", ({ params }) =>
     act(() => {

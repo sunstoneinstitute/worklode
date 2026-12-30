@@ -25,7 +25,7 @@ import { Chip } from "@/components/view/chip"
 import { Disclosure, Empty, Fact, Page, QueryPage, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { STORY_TYPE_OPTIONS } from "@/lib/content-types"
-import { type Candidate, adopterOf, decisionNote } from "@/lib/intake"
+import { type Candidate, adopterOf, decisionNote, isEarlierRound } from "@/lib/intake"
 import { type LaunchProposal, type WayStage, checkPlan, formatDay, roleLabel } from "@/lib/investigation"
 
 // Same outlined style as the tables' toolbar buttons
@@ -105,8 +105,8 @@ function Dossier({ idea }: { idea: Idea }) {
       {shared ? (
         <>
           {idea.proposal ? <Plan idea={idea} candidate={c} /> : null}
-          <LitmusTests ideaId={idea.id ?? ""} />
-          <PreResearch ideaId={idea.id ?? ""} />
+          <LitmusTests ideaId={idea.id ?? ""} candidate={c} />
+          <PreResearch ideaId={idea.id ?? ""} candidate={c} />
           <Sources ideaId={idea.id ?? ""} readOnly={finished} />
           {c ? <History candidate={c} /> : null}
         </>
@@ -225,7 +225,7 @@ function PlanForm({ task, proposal, onClose }: { task: string; proposal: LaunchP
 }
 
 /** The newest litmus test in full; older ones folded away */
-function LitmusTests({ ideaId }: { ideaId: string }) {
+function LitmusTests({ ideaId, candidate }: { ideaId: string; candidate: Candidate | undefined }) {
   const tests = useLitmusTests(ideaId, true)
   return (
     <Section title="Litmus test">
@@ -233,11 +233,11 @@ function LitmusTests({ ideaId }: { ideaId: string }) {
         {([newest, ...older]) =>
           newest ? (
             <>
-              <LitmusTest test={newest} />
+              <LitmusTest test={newest} earlier={isEarlierRound(newest.round, candidate)} />
               {older.length ? (
                 <Disclosure title="Earlier litmus tests" count={older.length}>
                   {older.map((test) => (
-                    <LitmusTest key={test.id} test={test} />
+                    <LitmusTest key={test.id} test={test} earlier={isEarlierRound(test.round, candidate)} />
                   ))}
                 </Disclosure>
               ) : null}
@@ -251,10 +251,20 @@ function LitmusTests({ ideaId }: { ideaId: string }) {
   )
 }
 
-function LitmusTest({ test }: { test: NonNullable<ReturnType<typeof useLitmusTests>["data"]>[number] }) {
+/** When something was found, and that it belongs to a round Editorial Evaluation sent back */
+function Found({ on, earlier }: { on: string | undefined; earlier: boolean }) {
+  return (
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-13 text-text-primary/75">
+      {on ? formatDay(on) : "No date"}
+      {earlier ? <Chip>From an earlier round</Chip> : null}
+    </p>
+  )
+}
+
+function LitmusTest({ test, earlier }: { test: NonNullable<ReturnType<typeof useLitmusTests>["data"]>[number]; earlier: boolean }) {
   return (
     <article aria-label={test.date ? `Litmus test of ${formatDay(test.date)}` : "Litmus test"} className="flex flex-col gap-3 rounded-card bg-surface p-5">
-      <p className="text-13 text-text-primary/75">{test.date ? formatDay(test.date) : "No date"}</p>
+      <Found on={test.date} earlier={earlier} />
       <p className="text-base whitespace-pre-line wrap-anywhere">{test.summary || "No summary."}</p>
       {test.recommendations?.length ? (
         <>
@@ -270,20 +280,23 @@ function LitmusTest({ test }: { test: NonNullable<ReturnType<typeof useLitmusTes
   )
 }
 
-function PreResearch({ ideaId }: { ideaId: string }) {
+function PreResearch({ ideaId, candidate }: { ideaId: string; candidate: Candidate | undefined }) {
   const research = usePreResearch(ideaId, true)
   return (
     <Section title="Pre-research">
       <QueryPart query={research} noun="the pre-research">
-        {(findings) =>
-          findings.length ? (
-            <ul className="list-disc space-y-2 rounded-card bg-surface p-5 pl-10 text-base wrap-anywhere">
-              {findings.map((finding) => (
-                <li key={finding}>
-                  <WithLinks>{finding}</WithLinks>
-                </li>
-              ))}
-            </ul>
+        {({ findings, date, round }) =>
+          findings?.length ? (
+            <div className="flex flex-col gap-3 rounded-card bg-surface p-5">
+              <Found on={date} earlier={isEarlierRound(round, candidate)} />
+              <ul className="list-disc space-y-2 pl-5 text-base wrap-anywhere">
+                {findings.map((finding) => (
+                  <li key={finding}>
+                    <WithLinks>{finding}</WithLinks>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ) : (
             <Empty>No pre-research yet. It opens when Gate 1 is answered yes.</Empty>
           )
@@ -399,6 +412,10 @@ function History({ candidate }: { candidate: Candidate }) {
         text: `${name(a.resolving_actor ?? "")} (${roleLabel(a.required_role ?? "")}) ${APPROVAL_STATES[a.state ?? ""]}`,
         note: decisionNote(a),
       })),
+    // Stop at Gate 2 is an answer above; ending an idea later is its own decision
+    ...(candidate.ended && candidate.gates?.at(-1)?.answer?.picked?.[0] !== "stop"
+      ? [{ key: "ended", at: candidate.ended.at ?? "", text: `${name(candidate.ended.by ?? "")} ended the idea`, note: candidate.ended.reason ?? "" }]
+      : []),
   ].sort((a, b) => b.at.localeCompare(a.at))
   const facts = [...(candidate.facts ?? [])].reverse()
 

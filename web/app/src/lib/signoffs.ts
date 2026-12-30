@@ -1,11 +1,15 @@
 import type { components } from "@/api/schema"
 import type { Project, WhoAmI } from "@/api/types"
 import type { Approval } from "./intake"
-import { oneOfRole } from "./investigation"
+import { oneOfRole, sentence } from "./investigation"
 
 export type PublishGate = components["schemas"]["PublishGate"]
 export type DeliverableVersion = components["schemas"]["DeliverableVersion"]
 export type ProjectStage = components["schemas"]["ProjectStage"]
+export type UpstreamChange = components["schemas"]["UpstreamChange"]
+
+/** A project's own stages, in order */
+export const PROJECT_STAGES = ["research", "report", "story", "distribution"]
 
 /** An engineering project has no stages and no sign-off path; a story does (WL-REQ-1602) */
 export function isInvestigation(project: Project | undefined) {
@@ -21,6 +25,18 @@ export function versionLabel(revision: string | undefined) {
 /** Still waiting for a final decision */
 export function isOpen(a: Approval) {
   return a.state === "awaiting" || a.state === "changes_requested"
+}
+
+/** The stage that has to start before a deliverable takes versions; "" when it takes them now */
+export function opensIn(gate: PublishGate, stage: ProjectStage) {
+  return PROJECT_STAGES.indexOf(gate.stage ?? "") > PROJECT_STAGES.indexOf(stage.stage ?? "") ? (gate.stage ?? "") : ""
+}
+
+/** What opened this sign-off again after it had been given, and who had given it */
+export function openedAgain(gate: PublishGate, a: Approval) {
+  if (a.state !== "awaiting") return undefined
+  const change = gate.changes?.findLast((c) => c.reopened?.some((r) => r.approval === a.id))
+  return change && { change, approvedBy: change.reopened?.find((r) => r.approval === a.id)?.approved_by ?? "" }
 }
 
 /** An impact question names what it is about: `v1+PFAS-DEL-2@v2` is version 1, built on PFAS-DEL-2, now at version 2 */
@@ -69,7 +85,7 @@ export function otherReasons(gate: PublishGate) {
       if (gate.impact?.length && r.startsWith("It is built on ")) return false
       return !r.startsWith("No version has been submitted yet.") && r !== "This project is closed."
     })
-    .map((r) => r.replaceAll(/ \([a-z-]+\/[a-z-]+\)/g, "").replaceAll(/\bv(\d+)\b/g, "version $1"))
+    .map((r) => sentence(r.replaceAll(/ \([a-z-]+\/[a-z-]+\)/g, "").replaceAll(/\bv(\d+)\b/g, "version $1")))
 }
 
 const FULL_HASH = /(?:^|[^0-9a-f])([0-9a-f]{40})(?:[^0-9a-f]|$)/i

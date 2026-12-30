@@ -6,8 +6,20 @@ import { Chip, type Tone } from "@/components/view/chip"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useSeenVersion } from "@/hooks/use-seen-version"
 import { type Approval, decisionNote } from "@/lib/intake"
-import { list, oneOfRole, roleLabel, sentence } from "@/lib/investigation"
-import { type DeliverableVersion, type PublishGate, approversOf, isOpen, mayDecide, otherReasons, upstreamOf, versionBlock, versionLabel } from "@/lib/signoffs"
+import { list, oneOfRole, roleLabel, sentence, stageLabel } from "@/lib/investigation"
+import {
+  type DeliverableVersion,
+  type PublishGate,
+  type UpstreamChange,
+  approversOf,
+  isOpen,
+  mayDecide,
+  openedAgain,
+  otherReasons,
+  upstreamOf,
+  versionBlock,
+  versionLabel,
+} from "@/lib/signoffs"
 import { DecisionForm } from "./DecisionForm"
 import { Quote } from "./DossierSignOffs"
 import { LazyDetails } from "./LazyDetails"
@@ -25,10 +37,10 @@ export interface Live {
 }
 
 /** How far the current version is, in one word or three */
-function standing(gate: PublishGate, live: Live | undefined): { tone: Tone; label: string } {
+function standing(gate: PublishGate, live: Live | undefined, opens: string): { tone: Tone; label: string } {
   if (gate.published) return { tone: "good", label: "Published" }
   if (live && gate.version && live.version === gate.version) return { tone: "bad", label: "Live without its sign-offs" }
-  if (!gate.version) return { tone: "neutral", label: "No version yet" }
+  if (!gate.version) return { tone: "neutral", label: opens ? `Opens in ${stageLabel(opens)}` : "No version yet" }
   if (gate.impact?.length) return { tone: "bad", label: "Approval in doubt" }
   if (gate.allowed) return { tone: "info", label: "Ready to publish" }
   if (gate.sign_offs?.some((a) => a.state === "changes_requested" || a.state === "rejected")) return { tone: "bad", label: "Changes asked for" }
@@ -44,6 +56,7 @@ export function DeliverablePath({
   gate,
   gates,
   live,
+  opens,
   onCrew,
   closed,
 }: {
@@ -51,6 +64,8 @@ export function DeliverablePath({
   /** Every deliverable of the project, to name what this one is built on */
   gates: PublishGate[]
   live: Live | undefined
+  /** The stage that has to start before it takes versions; "" when it takes them now */
+  opens: string
   onCrew: boolean
   closed: boolean
 }) {
@@ -64,11 +79,9 @@ export function DeliverablePath({
   // Only someone about to decide has to be told that the version moved under them
   const decides = !!current && mayDecide(gate, current.created_by ?? "", me) !== ""
   const seen = useSeenVersion(gate.version ?? "", () => !!current && !decides)
-  const { tone, label } = standing(gate, live)
+  const { tone, label } = standing(gate, live, opens)
   // After an act the card itself is read out, with its new state
   const settle = () => requestAnimationFrame(() => heading.current?.focus())
-  // TODO(WL-REQ-1608): the gate does not say that a deliverable needs a commit; its analysis lanes do
-  const needsCommit = !!gate.sign_offs?.some((a) => a.lane?.startsWith("analysis/")) || /\banalysis\b/i.test(name)
 
   return (
     <li id={`deliverable-${id}`} className="flex min-w-0 scroll-mt-24 flex-col gap-4 rounded-card bg-surface p-5">
@@ -80,7 +93,7 @@ export function DeliverablePath({
         {gate.published && gate.impact?.length ? <Chip tone="bad">Approval in doubt</Chip> : null}
       </div>
 
-      {gate.version ? <CurrentVersion gate={gate} version={current} /> : <NothingYet gate={gate} />}
+      {gate.version ? <CurrentVersion gate={gate} version={current} /> : <NothingYet gate={gate} opens={opens} />}
 
       {versions.isError ? <p className="text-text-primary/75">Who submitted this version, and its link, could not be read. Reload the page to try again.</p> : null}
 
@@ -98,19 +111,23 @@ export function DeliverablePath({
         ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} onCrew={onCrew} paused={seen.changed} onDone={settle} />)
         : null}
 
+      {gate.version && !closed ? <OpenedAgain gate={gate} /> : null}
+
       {gate.version ? (
         <SignOffs gate={gate} submitter={current?.created_by ?? ""} closed={closed} paused={seen.changed} onDone={settle} />
       ) : null}
 
       <PublishState gate={gate} live={live} closed={closed} onDone={settle} />
 
-      {onCrew && !closed ? (
+      {gate.version && opens && !closed ? <p className="text-text-primary/75">New versions can come in once the project is back in {stageLabel(opens)}.</p> : null}
+
+      {onCrew && !closed && !opens ? (
         <More ref={submitting} title={gate.version ? "Submit a new version" : "Submit the first version"}>
           {gate.version && gate.sign_offs?.length ? <p className="pb-3">A new version needs every sign-off again. The ones given so far stay in the history.</p> : null}
           <SubmitVersion
             deliverable={id}
             name={name}
-            needsCommit={needsCommit}
+            needsCommit={!!gate.needs_commit}
             onDone={() => {
               if (submitting.current) submitting.current.open = false
               settle()
@@ -124,9 +141,14 @@ export function DeliverablePath({
   )
 }
 
-function NothingYet({ gate }: { gate: PublishGate }) {
+function NothingYet({ gate, opens }: { gate: PublishGate; opens: string }) {
   const roles = [...new Set((gate.sign_offs ?? []).map((a) => oneOfRole(a.required_role ?? "")))]
-  return <p className="text-text-primary/75">{roles.length ? `Once there is a version, it needs sign-off by ${list(roles)}.` : "Someone on the Crew submits the first version when the work gets here."}</p>
+  return (
+    <p className="text-text-primary/75">
+      {opens ? `The first version can come in once the project is in ${stageLabel(opens)}.` : roles.length ? null : "Someone on the Crew submits the first version."}{" "}
+      {roles.length ? `${opens ? "It then" : "Once there is a version, it"} needs sign-off by ${list(roles)}.` : null}
+    </p>
+  )
 }
 
 /** A version by its number, who and when, with its exact id for whoever has to quote it */
@@ -179,7 +201,9 @@ function SignOffs({ gate, submitter, closed, paused, onDone }: { gate: PublishGa
 function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { approval: Approval; gate: PublishGate; submitter: string; closed: boolean; paused: boolean; onDone: () => void }) {
   const me = useMe()
   const name = useNames()
+  const who = useWho()
   const decide = useDecideVersion()
+  const again = closed ? undefined : openedAgain(gate, a)
   const role = roleLabel(a.required_role ?? "") || "Reviewer"
   const note = decisionNote(a)
   const by = a.resolving_actor ? name(a.resolving_actor) : ""
@@ -190,7 +214,7 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
     rejected: `${by} turned it down. It needs a new version`,
   }
   const chip: Record<string, [Tone, string]> = { approved: ["good", "Approved"], changes_requested: ["bad", "Changes asked for"], rejected: ["bad", "Turned down"] }
-  const [tone, state] = chip[a.state ?? ""] ?? ["warn", "Waiting"]
+  const [tone, state] = chip[a.state ?? ""] ?? ["warn", again ? "Opened again" : "Waiting"]
   const form = (
     <DecisionForm
       label={`${role} sign-off of ${gate.name}`}
@@ -218,7 +242,7 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
           ) : closed ? (
             "Was not given"
           ) : (
-            block || "Waiting for you"
+            `${again?.approvedBy ? `${sentence(who(again.approvedBy), "")} had approved it. ` : ""}${block || "Waiting for you"}`
           )}
         </span>
       </p>
@@ -228,6 +252,44 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
         a.state === "changes_requested" ? <More title="Decide again">{form}</More> : <div className="max-w-xl">{form}</div>
       ) : null}
     </li>
+  )
+}
+
+/** Why sign-offs that were given are asked for again: what changed, in which version, by whom, and who said that it matters */
+function OpenedAgain({ gate }: { gate: PublishGate }) {
+  const who = useWho()
+  const changes = [...new Set((gate.sign_offs ?? []).map((a) => openedAgain(gate, a)?.change))].filter((c) => c !== undefined)
+  return changes.map((c) => (
+    <section key={c.approval} aria-label={`Why sign-offs of ${gate.name} opened again`} className="flex min-w-0 flex-col gap-1.5 rounded-card bg-secondary p-4">
+      <h4 className="font-medium">Opened again because the {c.name?.toLowerCase()} changed</h4>
+      <WhatChanged change={c} />
+      <p className="pt-1.5">
+        {sentence(who(c.answered_by ?? ""), "")} looked at the change and said that the approvals no longer hold, <Moment value={c.answered_at} />.
+      </p>
+      {c.answer ? <Quote>{c.answer}</Quote> : null}
+    </section>
+  ))
+}
+
+/** The version of something this deliverable is built on that put approvals in question */
+function WhatChanged({ change: c, before }: { change: UpstreamChange; before?: string }) {
+  const who = useWho()
+  // The gate names the version; its link comes with the version itself
+  const url = useDeliverableVersions(c.deliverable ?? "").data?.find((v) => v.revision === c.revision)?.url
+  return (
+    <>
+      <p>
+        {sentence(who(c.submitted_by ?? ""), "")} submitted {versionLabel(c.revision)} of the {c.name?.toLowerCase()}, <Moment value={c.submitted_at} />
+        {before ? `; this was built on ${versionLabel(before)}` : ""}.
+        {url ? (
+          <>
+            {" "}
+            <WebLink href={url}>Open the change</WebLink>
+          </>
+        ) : null}
+      </p>
+      {c.note ? <Quote>{c.note}</Quote> : null}
+    </>
   )
 }
 
@@ -258,7 +320,7 @@ function ImpactQuestion({
   const decide = useDecideVersion()
   const upstream = upstreamOf(question)
   const upstreamName = gates.find((g) => g.deliverable === upstream?.deliverable)?.name ?? "Something it is built on"
-  const change = useDeliverableVersions(upstream?.deliverable ?? "").data?.find((v) => v.revision === upstream?.revision)
+  const change = gate.changes?.find((c) => c.approval === question.id)
   const before = built?.built_on?.find((b) => b.deliverable === upstream?.deliverable)?.revision
   const approvers = approversOf(gate)
   const mine = approvers.includes(me.id ?? "")
@@ -269,23 +331,7 @@ function ImpactQuestion({
     <section aria-label={`Question about ${upstreamName}`} className="flex min-w-0 flex-col gap-3 rounded-card border border-divider-line/40 bg-secondary p-4">
       <h4 className="font-medium">{title}</h4>
       <div className="flex flex-col gap-1.5">
-        <p>
-          {upstreamName} is now at {versionLabel(upstream?.revision)}
-          {before ? `; this was built on ${versionLabel(before)}` : ""}.
-          {change ? (
-            <>
-              {" "}
-              {name(change.created_by ?? "")}, <Moment value={change.created_at} />
-              {change.url ? (
-                <>
-                  {" · "}
-                  <WebLink href={change.url}>Open the change</WebLink>
-                </>
-              ) : null}
-            </>
-          ) : null}
-        </p>
-        {change?.note ? <Quote>{change.note}</Quote> : null}
+        {change ? <WhatChanged change={change} before={before} /> : <p>{upstreamName} is now at {versionLabel(upstream?.revision)}.</p>}
         {question.note ? (
           <>
             <p className="font-medium">What it means here</p>

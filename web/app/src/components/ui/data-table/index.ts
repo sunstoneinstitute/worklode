@@ -1,5 +1,5 @@
 export { DataTable } from "./data-table"
-export { badgeStyle, formatIsoDate, userHandle } from "./cells"
+export { ReadOnlyBadge, badgeStyle, formatIsoDate, userHandle } from "./cells"
 export type {
   ColumnType,
   DataTableColumn,

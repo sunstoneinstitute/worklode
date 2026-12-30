@@ -199,7 +199,7 @@ export function DataTable<T>({
                         // scrolls horizontally on mobile — desktop has no
                         // horizontal scroll to begin with, so it's inert there.
                         headerIndex === 0
-                          ? "sticky left-0 z-10 bg-background lg:static lg:bg-transparent"
+                          ? "sticky left-0 z-10 bg-background max-lg:max-w-45 lg:static lg:bg-transparent"
                           : "",
                       ]
                         .filter(Boolean)
@@ -250,7 +250,9 @@ export function DataTable<T>({
                     className={[
                       "px-4 py-3.5 text-sm text-text-primary",
                       cellIndex === 0
-                        ? "sticky left-0 z-10 bg-background lg:static lg:bg-transparent"
+                        ? // On a phone a long value wraps: pinned at its full
+                          // length it would cover the columns beside it
+                          "sticky left-0 z-10 bg-background max-lg:max-w-45 max-lg:whitespace-normal lg:static lg:bg-transparent"
                         : "",
                     ]
                       .filter(Boolean)
