@@ -184,6 +184,19 @@ func isCheckViolationOn(err error, constraint string) bool {
 	return pgViolation(err, "23514", constraint)
 }
 
+// abortCause names why Postgres aborted a transaction that would succeed run
+// again: "deadlock" (SQLSTATE 40P01), "serialization" (40001), or "" when err is
+// anything else.
+func abortCause(err error) string {
+	switch {
+	case pgViolation(err, "40P01", ""):
+		return "deadlock"
+	case pgViolation(err, "40001", ""):
+		return "serialization"
+	}
+	return ""
+}
+
 // IsTransient reports whether err is the database's trouble and none of the
 // statement's: Postgres aborted the transaction (a deadlock, 40P01), ran short,
 // gave up on a lock or shut down, or the connection failed. The same call can

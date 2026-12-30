@@ -35,12 +35,16 @@ func tombstoneFrom(deletedAt sql.NullTime, deletedBy, justification sql.NullStri
 }
 
 // lockTaskTombstone reads a task's tombstone flag and state under a row lock,
-// so two deletes of one task serialise rather than racing. A missing task is
+// so two deletes of one task serialise rather than racing. The task's ancestors
+// are locked with it, because its caller rolls them up. A missing task is
 // ErrNotFound.
 func lockTaskTombstone(tx *sql.Tx, id string) (deleted bool, state string, err error) {
+	if err := LockTaskLines(tx, id); err != nil {
+		return false, "", err
+	}
 	var deletedAt sql.NullTime
 	err = tx.QueryRow(
-		`SELECT deleted_at, state FROM tasks WHERE id = $1 FOR UPDATE`, id).Scan(&deletedAt, &state)
+		`SELECT deleted_at, state FROM tasks WHERE id = $1`, id).Scan(&deletedAt, &state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, "", fmt.Errorf("task %s: %w", id, ErrNotFound)
 	}
@@ -109,7 +113,7 @@ func DeleteTask(tx *sql.Tx, now time.Time, id, actorID, justification string, ev
 	// closeLease makes, and it must precede the roll-up below so the parent
 	// resolves against the state the child actually ends on.
 	if state == "in_progress" {
-		// state came from lockTaskTombstone's FOR UPDATE read; nothing since
+		// state came from lockTaskTombstone's locked read; nothing since
 		// has moved it, so the transition needs no re-read.
 		if err := transitionKnown(tx, now, id, state, "in_progress", "ready", eventID); err != nil {
 			return err

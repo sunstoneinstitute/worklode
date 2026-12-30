@@ -255,9 +255,12 @@ func checkTaskWorkflow(tx *sql.Tx, projectID, name string) error {
 }
 
 // SetTaskWorkflow sets the task's own workflow (WL-REQ-147); "" clears it, so
-// the project's default governs the task again. It takes the project's row
-// before the task's: call it ahead of any other write of the task.
+// the project's default governs the task again. It locks the task before the
+// project, the order a rename and a decomposition take them in.
 func SetTaskWorkflow(tx *sql.Tx, now time.Time, taskID, name string) error {
+	if err := LockTaskLines(tx, taskID); err != nil {
+		return err
+	}
 	var project string
 	err := tx.QueryRow(`SELECT project_id FROM tasks WHERE id = $1`, taskID).Scan(&project)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -269,14 +272,10 @@ func SetTaskWorkflow(tx *sql.Tx, now time.Time, taskID, name string) error {
 	if err := checkTaskWorkflow(tx, project, name); err != nil {
 		return err
 	}
-	// The project is matched again because a rename may have moved the task
-	// since, to a project the name was never checked against.
-	res, err := tx.Exec(
-		`UPDATE tasks SET workflow = $1, updated_at = $2 WHERE id = $3 AND project_id = $4`,
-		nullText(name), now.UTC(), taskID, project)
-	if err != nil {
+	if _, err := tx.Exec(
+		`UPDATE tasks SET workflow = $1, updated_at = $2 WHERE id = $3`,
+		nullText(name), now.UTC(), taskID); err != nil {
 		return fmt.Errorf("set workflow of task %s: %w", taskID, err)
 	}
-	return requireOneAffected(res, "set workflow of task "+taskID,
-		fmt.Errorf("task %s: %w", taskID, ErrNotFound))
+	return nil
 }

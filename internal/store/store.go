@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"path/filepath"
 	"time"
 
@@ -153,10 +154,46 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
+// maxTxAttempts bounds how often Tx runs one transaction Postgres keeps
+// aborting. A deadlock's victim leaves the other transaction free to finish, so
+// a second attempt almost always succeeds.
+const maxTxAttempts = 5
+
 // Tx runs fn inside a transaction, committing on nil and rolling back on error
-// or panic.
+// or panic. Isolation is READ COMMITTED, named rather than left to the server's
+// default: code that takes a row lock and then reads relies on that read
+// seeing what the lock's previous holder committed.
+//
+// A transaction Postgres aborts to break a deadlock (40P01) or for a
+// serialization failure (40001) did nothing wrong and left nothing behind, so
+// it runs again, up to maxTxAttempts in all. fn must therefore be safe to run
+// more than once: whatever it hands to its caller it sets afresh on every run,
+// never appends to or counts up, and it touches nothing outside the database.
 func (s *Store) Tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	for attempt := 1; ; attempt++ {
+		err := s.txOnce(ctx, fn)
+		cause := abortCause(err)
+		if cause == "" {
+			return err
+		}
+		if attempt == maxTxAttempts {
+			s.metrics.txAbort(cause, "gave_up")
+			return err
+		}
+		// Random, so two transactions that aborted each other do not meet again.
+		select {
+		case <-ctx.Done():
+			s.metrics.txAbort(cause, "gave_up")
+			return err
+		case <-time.After(rand.N(time.Duration(attempt) * 20 * time.Millisecond)):
+		}
+		s.metrics.txAbort(cause, "retried")
+	}
+}
+
+// txOnce is one attempt of Tx.
+func (s *Store) txOnce(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
