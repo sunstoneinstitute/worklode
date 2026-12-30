@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -28,7 +29,7 @@ func (a *applier) applyDeploymentStatus(tx *sql.Tx, eventID int64, repo string, 
 	if p.DeploymentStatus.State != "success" {
 		return nil
 	}
-	env := store.NormalizeEnvironment(p.Deployment.Environment)
+	env := model.NormalizeEnvironment(p.Deployment.Environment)
 	if env == "" {
 		return nil
 	}

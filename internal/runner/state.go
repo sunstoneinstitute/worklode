@@ -1,0 +1,371 @@
+package runner
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/run"
+)
+
+// stateDir holds what the runner alone knows: which requests it has sent and
+// not seen answered, what it saved from which sandbox, and which heads it
+// pushed. Losing it costs time and money, never the run: everything the server
+// knows is read from the server.
+//
+//	lock                      held while a runner uses the directory
+//	runner                    this directory's name on the server
+//	runs/<run>/state.json     the state below, replaced in one step
+//	runs/<run>/work/<agent>/  a launch's workspace
+//	runs/<run>/bundles/       work on its way out of a sandbox
+//	runs/<run>/kept/          work that could not go to GitHub, for a person
+type stateDir struct {
+	root  string // Config.StateDir
+	dir   string // runs/<run>
+	name  string
+	lock  *os.File
+	mu    sync.Mutex
+	state state
+	// wrote runs after every write, for tests that stop the runner there.
+	wrote func()
+}
+
+// state is the content of state.json.
+type state struct {
+	// ReachedAt is when the server last answered. A runner that starts after a
+	// long outage must know that another one may have taken over.
+	ReachedAt time.Time `json:"reached_at"`
+	// Epoch is the number under which this directory last took the run over.
+	// Others is set when somebody else may have driven the run before or in
+	// between: then there may be agents nobody here started.
+	Epoch  int64 `json:"epoch,omitempty"`
+	Others bool  `json:"others,omitempty"`
+	// Next is the id of a request for a task whose answer has not been stored.
+	Next     string                  `json:"next,omitempty"`
+	Launches map[int64]*launch       `json:"launches,omitempty"` // by agent
+	Attempts map[int64]*attemptState `json:"attempts,omitempty"`
+	// Outages is what the rules remember of failures that were repeated.
+	Outages map[string]run.Outage `json:"outages,omitempty"`
+}
+
+// launch is an agent the server has paid for, until its sandbox is removed.
+type launch struct {
+	Request  string             `json:"request"`
+	First    bool               `json:"first,omitempty"` // paid for by NextAttempt
+	Attempt  int64              `json:"attempt"`
+	Purpose  model.AgentPurpose `json:"purpose"`
+	Check    *run.Check         `json:"check,omitempty"`
+	Reserved int64              `json:"reserved,omitempty"`
+	Metered  bool               `json:"metered,omitempty"` // the meter may know it
+	Started  bool               `json:"started,omitempty"` // its sandbox exists or did
+	Failed   int                `json:"failed,omitempty"`  // how often starting it failed
+	// Final is the spend the meter gave when it was closed.
+	Final *int64 `json:"final,omitempty"`
+	// SavedDead is set once the work of the dead sandbox is kept, so nothing
+	// is left to take out of it.
+	SavedDead bool `json:"saved_dead,omitempty"`
+	// Keep is set when the work could not be taken out: the sandbox and its
+	// workspace are then never removed.
+	Keep bool `json:"keep,omitempty"`
+}
+
+// attemptState is what the runner knows about one attempt.
+type attemptState struct {
+	Task    string         `json:"task"`
+	Branch  string         `json:"branch"`
+	Request *launchRequest `json:"request,omitempty"`
+	Save    *save          `json:"save,omitempty"`
+	Result  *result        `json:"result,omitempty"`
+	// Heads are the commits the runner pushed, oldest first. The last one may
+	// not have arrived: it is written before the push.
+	Heads    []string  `json:"heads,omitempty"`
+	PushedAt time.Time `json:"pushed_at"`
+	// Conflict is the commit that did not rebase without help.
+	Conflict string `json:"conflict,omitempty"`
+	// QueuedHead is the commit the runner last asked GitHub to merge.
+	QueuedHead string `json:"queued_head,omitempty"`
+	Rerun      *rerun `json:"rerun,omitempty"`
+	// Review is why ReviewedSHA needs a person's review.
+	Review      string `json:"review,omitempty"`
+	ReviewedSHA string `json:"reviewed_sha,omitempty"`
+	// Stopped is what the meter said when it cut off the last agent.
+	Stopped *stopped `json:"stopped,omitempty"`
+	// Place is where work that is not on the pull request is kept, and PlaceOf
+	// names the save it holds. Held are files on this machine with work that
+	// could not be taken in.
+	Place   string   `json:"place,omitempty"`
+	PlaceOf string   `json:"place_of,omitempty"`
+	Held    []string `json:"held,omitempty"`
+}
+
+// launchRequest is a call to StartAgent whose answer has not been stored.
+type launchRequest struct {
+	ID      string             `json:"id"`
+	Purpose model.AgentPurpose `json:"purpose"`
+	Check   *run.Check         `json:"check,omitempty"`
+}
+
+// save is the last work taken out of a sandbox.
+type save struct {
+	Saved
+	Agent int64     `json:"agent"`
+	At    time.Time `json:"at"` // when the export began
+}
+
+// key names what a save holds.
+func (s *save) key() string { return fmt.Sprintf("%s+%s+%d", s.SHA, s.Snapshot, s.Other) }
+
+// places names everything of the attempt that is kept off its pull request.
+func (st *attemptState) places() string {
+	all := st.Held
+	if st.Place != "" {
+		all = append([]string{st.Place}, all...)
+	}
+	return strings.Join(all, " and ")
+}
+
+// result is what the attempt's agents said, for the pull request.
+type result struct {
+	Agent   int64              `json:"agent"`
+	Outcome model.AgentOutcome `json:"outcome"`
+	Title   string             `json:"title"`
+	Body    string             `json:"body"`
+	Note    string             `json:"note"`
+	// Doubts are the notes of every agent that finished. A later agent does
+	// not settle an earlier one's doubt.
+	Doubts []string `json:"doubts,omitempty"`
+}
+
+type stopped struct {
+	Agent int64  `json:"agent"`
+	Note  string `json:"note"`
+}
+
+// rerun is the last repeat of a check the runner asked for.
+type rerun struct {
+	RunID   int64     `json:"run_id"`
+	Attempt int       `json:"attempt"` // the attempt that failed
+	Reruns  int       `json:"reruns"`  // what the server's count must become
+	At      time.Time `json:"at"`
+	// Sent is set once GitHub has answered. Before that, only GitHub knows
+	// whether the repeat was asked for.
+	Sent bool `json:"sent,omitempty"`
+}
+
+// openStateDir takes the directory for runID. It fails when another process
+// has it.
+func openStateDir(root string, runID int64) (*stateDir, error) {
+	d := &stateDir{root: root, dir: filepath.Join(root, "runs", strconv.FormatInt(runID, 10))}
+	for _, sub := range []string{"work", "bundles", "kept"} {
+		if err := os.MkdirAll(filepath.Join(d.dir, sub), 0o700); err != nil {
+			return nil, fmt.Errorf("make the state directory: %w", err)
+		}
+	}
+	lock, err := lockFile(filepath.Join(root, "lock"))
+	if err != nil {
+		return nil, err
+	}
+	d.lock = lock
+	if err := d.load(); err != nil {
+		d.close()
+		return nil, err
+	}
+	return d, nil
+}
+
+func (d *stateDir) load() error {
+	namePath := filepath.Join(d.root, "runner")
+	name, err := os.ReadFile(namePath) //nolint:gosec // a fixed name in the runner's own directory
+	switch {
+	case err == nil && len(name) > 0:
+		d.name = string(name)
+	case err == nil || errors.Is(err, fs.ErrNotExist):
+		host, _ := os.Hostname()
+		if host == "" {
+			host = "runner"
+		}
+		d.name = host + "-" + newID()[:8]
+		if err := writeFile(namePath, []byte(d.name)); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("read the runner's name: %w", err)
+	}
+
+	raw, err := os.ReadFile(d.path())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read the state: %w", err)
+	}
+	if err == nil {
+		if err := json.Unmarshal(raw, &d.state); err != nil {
+			// A lost state is survivable, a runner that will not start is a
+			// lost night. Keep the file for whoever looks into it.
+			d.state = state{}
+			if err := os.Rename(d.path(), d.path()+".broken"); err != nil {
+				return fmt.Errorf("put a broken state file aside: %w", err)
+			}
+		}
+	}
+	if d.state.Launches == nil {
+		d.state.Launches = map[int64]*launch{}
+	}
+	if d.state.Attempts == nil {
+		d.state.Attempts = map[int64]*attemptState{}
+	}
+	if d.state.Outages == nil {
+		d.state.Outages = map[string]run.Outage{}
+	}
+	return nil
+}
+
+func (d *stateDir) path() string { return filepath.Join(d.dir, "state.json") }
+
+func (d *stateDir) workspace(agent int64) string {
+	return filepath.Join(d.dir, "work", strconv.FormatInt(agent, 10))
+}
+
+func (d *stateDir) bundle(agent int64) string {
+	return filepath.Join(d.dir, "bundles", strconv.FormatInt(agent, 10)+".bundle")
+}
+
+// tidy removes the files of a launch that is over. The workspace is the
+// launcher's to remove; this is for one whose sandbox never started.
+func (d *stateDir) tidy(agent int64) {
+	_ = os.RemoveAll(d.workspace(agent))
+	_ = os.RemoveAll(d.workspace(agent) + ".new")
+	_ = os.Remove(d.bundle(agent))
+}
+
+// asking reports whether the open launch of an attempt may be the answer to a
+// request that did not arrive here yet.
+func (d *stateDir) asking(a *model.RunAttempt) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	st := d.state.Attempts[a.ID]
+	return st != nil && st.Request != nil || st == nil && d.state.Next != "" && len(a.Agents) == 1
+}
+
+// update changes the state and returns once the change is on disk. Nothing
+// may be done on the strength of a change that did not get there.
+func (d *stateDir) update(fn func(*state)) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	fn(&d.state)
+	raw, err := json.MarshalIndent(&d.state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode the state: %w", err)
+	}
+	if err := writeFile(d.path(), raw); err != nil {
+		return err
+	}
+	if d.wrote != nil {
+		d.wrote()
+	}
+	return nil
+}
+
+// updateAttempt changes one attempt's state, creating it when there is none.
+func (d *stateDir) updateAttempt(a *model.RunAttempt, fn func(*attemptState)) error {
+	return d.update(func(s *state) { fn(s.forAttempt(a)) })
+}
+
+func (d *stateDir) updateLaunch(agent int64, fn func(*launch)) error {
+	return d.update(func(s *state) {
+		if l := s.Launches[agent]; l != nil {
+			fn(l)
+		}
+	})
+}
+
+func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
+	st := s.Attempts[a.ID]
+	if st == nil {
+		st = &attemptState{Task: a.Task, Branch: a.Branch}
+		// The directory is new and the attempt is not: another runner drove it
+		// before. What that one pushed is all there is to go on.
+		if a.HeadSHA != "" {
+			st.Heads = []string{a.HeadSHA}
+			st.Save = &save{Saved: Saved{SHA: a.HeadSHA, Changed: true}}
+		}
+		if a.State == model.AttemptMerging {
+			st.QueuedHead = a.HeadSHA
+		}
+		s.Attempts[a.ID] = st
+	}
+	return st
+}
+
+// attempt returns a copy of one attempt's state. What its pointers lead to is
+// never changed in place: a change replaces it.
+func (d *stateDir) attempt(a *model.RunAttempt) attemptState {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if st := d.state.Attempts[a.ID]; st != nil {
+		return *st
+	}
+	fresh := state{Attempts: map[int64]*attemptState{}}
+	return *fresh.forAttempt(a)
+}
+
+func (d *stateDir) launch(agent int64) (launch, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if l := d.state.Launches[agent]; l != nil {
+		return *l, true
+	}
+	return launch{}, false
+}
+
+// read runs fn on the state, which must not change it.
+func (d *stateDir) read(fn func(*state)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	fn(&d.state)
+}
+
+func (d *stateDir) close() {
+	if d.lock != nil {
+		_ = d.lock.Close() // the lock goes with the file
+		d.lock = nil
+	}
+}
+
+// fsync is a variable for tests that write the state thousands of times.
+var fsync = (*os.File).Sync
+
+// writeFile replaces path in one step: whoever reads it, after a crash too,
+// finds the old content or the new.
+func writeFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // gone already after the rename
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = fsync(tmp)
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if d, err := os.Open(dir); err == nil { //nolint:gosec // the runner's own directory
+		_ = fsync(d) // makes the rename itself last; best effort on odd filesystems
+		_ = d.Close()
+	}
+	return nil
+}

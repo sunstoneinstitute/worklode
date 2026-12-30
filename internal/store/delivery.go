@@ -11,7 +11,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -184,20 +183,6 @@ func LandedMainID(tx *sql.Tx, taskID, repo string) (*int64, error) {
 		return nil, fmt.Errorf("landed main id for %s: %w", taskID, err)
 	}
 	return nullableID(id), nil
-}
-
-// NormalizeEnvironment maps a GitHub environment name to the delivery stage
-// it represents: "dev", "prod", or "" for environments the lifecycle
-// ignores (copilot, github-pages, pypi, *-apply, ...).
-func NormalizeEnvironment(name string) string {
-	switch strings.ToLower(name) {
-	case "dev", "test", "development", "staging":
-		return "dev"
-	case "prod", "production":
-		return "prod"
-	default:
-		return ""
-	}
 }
 
 func bumpEnvDeploy(tx *sql.Tx, now time.Time, repo, env, column string, mainID int64, fluxSeen bool) error {

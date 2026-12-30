@@ -15,11 +15,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// defaultTaskTokenActor is the agent actor a minted token acts as when the
-// caller names none. Auto-provisioned (kind agent, never admin) so the first
-// mint on a fresh instance needs no setup.
-const defaultTaskTokenActor = "sandbox"
-
 // maxTaskTokenTTL bounds a requested TTL: a task-scoped token outliving any
 // plausible lease is an actor-scoped token wearing a costume.
 const maxTaskTokenTTL = 24 * time.Hour
@@ -50,8 +45,10 @@ func (s *server) mintTaskToken(w http.ResponseWriter, r *http.Request) {
 
 	actor := req.Actor
 	if actor == "" {
-		actor = defaultTaskTokenActor
-		if err := s.st.EnsureActor(r.Context(), actor, "agent", "Sandbox worker"); err != nil {
+		// Provisioned here so the first mint on a fresh instance needs no
+		// setup.
+		actor = store.SandboxActor
+		if err := s.st.EnsureSandboxActor(r.Context()); err != nil {
 			s.observeTaskToken("error")
 			s.mapStoreErr(w, err)
 			return

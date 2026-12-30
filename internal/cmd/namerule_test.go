@@ -15,7 +15,7 @@ var (
 		"actor": true, "approval": true, "blob": true, "channel": true,
 		"decision": true, "deliverable": true, "doc": true, "event": true,
 		"gate": true, "graph": true,
-		"milestone": true, "project": true, "review": true, "rule": true, "secret": true,
+		"milestone": true, "project": true, "review": true, "rule": true, "run": true, "secret": true,
 		"skill": true, "task": true, "token": true,
 	}
 	l2Machine = map[string]bool{ // L2: acts on this machine or this checkout
@@ -95,6 +95,7 @@ var nounViews = map[string]bool{
 	"lode project focus":      true,
 	"lode project rally":      true,
 	"lode project repo":       true,
+	"lode run report":         true,
 	"lode secret catalog":     true,
 	"lode secret status":      true,
 	"lode task blockers":      true,

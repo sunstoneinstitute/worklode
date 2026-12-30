@@ -49,7 +49,7 @@ func newRootCmd() *cobra.Command {
 		newDecisionCmd(), newDeliverableCmd(), newDiffCmd(), newDocCmd(),
 		newDoctorCmd(), newEventCmd(), newGateCmd(), newGraphCmd(),
 		newInstallCmd(), newLoginCmd(), newLogoutCmd(), newMilestoneCmd(),
-		newProjectCmd(), newReviewCmd(), newRuleCmd(), newSearchCmd(),
+		newProjectCmd(), newReviewCmd(), newRuleCmd(), newRunCmd(), newSearchCmd(),
 		newSecretCmd(), newShowCmd(), newSkillCmd(), newTaskCmd(),
 		newTokenCmd(), newUninstallCmd(), newWorkCmd(),
 	)

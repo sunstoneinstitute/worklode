@@ -10,6 +10,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 
@@ -62,11 +63,17 @@ type Repo interface {
 	// both sides are kept. It returns the branch's new head.
 	Save(ctx context.Context, branch, bundle string) (Saved, error)
 	// Push sends branch to GitHub, only if the remote is where the runner last
-	// left it. It returns ErrHeadMoved when somebody else pushed.
+	// left it. It returns ErrHeadMoved when somebody else pushed, and
+	// ErrWorkflowChange when no machine may push it.
 	Push(ctx context.Context, branch string) (sha string, err error)
 	// PushSaved keeps unfinished work on GitHub under another name, and
-	// returns that name for the report.
+	// returns that name for the report. Like Push, it refuses work with a
+	// change of a workflow in it.
 	PushSaved(ctx context.Context, branch string) (name string, err error)
+	// Pack writes everything kept of branch to base+".bundle", for git fetch,
+	// and to base+".patch", for reading: work that must not reach GitHub, or
+	// cannot. It replaces both files whole.
+	Pack(ctx context.Context, branch, base string) error
 	// Rebase moves branch onto the default branch. It returns ErrConflict and
 	// changes nothing when that needs a person or an agent.
 	Rebase(ctx context.Context, branch string) (sha string, err error)
@@ -75,11 +82,36 @@ type Repo interface {
 	Diff(ctx context.Context, branch string) (run.Diff, error)
 }
 
+// The refs a sandbox's bundle may carry beside refs/heads/<branch>. Any other
+// ref in it is ignored.
+const (
+	// SnapshotRef is the snapshot of uncommitted and untracked files. Its
+	// first parent is the commit the workspace was on. It is left out when the
+	// workspace is clean.
+	SnapshotRef = "refs/worklode/snapshot"
+	// OtherRefs is the prefix of commits the agent made off its branch. They
+	// are work too, and are kept with it.
+	OtherRefs = "refs/worklode/other/"
+)
+
 // Saved is what Repo.Save found.
 type Saved struct {
 	SHA      string // newest commit of the agent's branch
 	Snapshot string // commit holding the uncommitted files; empty when clean
 	Changed  bool   // whether the branch differs from the default branch
+	Other    int    // commits kept beside the branch, from OtherRefs or a rebase it was in
+}
+
+// Trailers is implemented by a Repo that ends every commit an agent made with
+// lines the agent need not know about. The runner sets them before it saves.
+type Trailers interface {
+	SetTrailers(branch string, lines []string)
+}
+
+// MainChecks is implemented by a GitHub that can say which checks fail on the
+// newest commit of the default branch.
+type MainChecks interface {
+	DefaultBranchFailures(ctx context.Context) ([]run.Check, error)
 }
 
 // Launcher starts sandboxes. A sandbox outlives the runner process, and is
@@ -111,7 +143,8 @@ type Spec struct {
 	Workspace string // host directory with the clone
 	Prompt    string
 	// Env is everything the sandbox is given: its task token, where the
-	// server and the model are, and nothing else that is secret.
+	// server is, its key for the meter, and nothing else that is secret. A
+	// launcher refuses a name it does not know.
 	Env map[string]string
 }
 
@@ -165,6 +198,9 @@ type Usage struct {
 	LastCallAt  time.Time
 	OutOfMoney  bool // a call was refused because it did not fit
 	Down        bool // the provider has not answered lately
+	// Stopped says why the meter refuses every further call of this launch: it
+	// saw a cost that it could not count. Empty as long as all is well.
+	Stopped string
 }
 
 // ErrHeadMoved means somebody else changed the branch.
@@ -172,6 +208,31 @@ var ErrHeadMoved = errorString("the branch has moved")
 
 // ErrConflict means a rebase stopped on a conflict.
 var ErrConflict = errorString("the change conflicts with the default branch")
+
+// ErrWorkflowChange means the branch changes something under
+// .github/workflows. GitHub runs a branch's own version of its workflows, so
+// a push would run an agent's code on the CI machines before anybody has read
+// it. Such work goes to a person as files.
+var ErrWorkflowChange = errorString("the change touches .github/workflows")
+
+// ErrFenced means another runner drives the run. The caller has nothing left
+// to do but exit.
+var ErrFenced = errorString("another runner drives this run")
+
+// RefusedError is an answer that repeating the call will not change: the other
+// side understood it and said no. Anything else is worth another try.
+type RefusedError struct {
+	What string // what was asked, in plain words
+	Err  error
+}
+
+func (e *RefusedError) Error() string { return e.What + ": " + e.Err.Error() }
+func (e *RefusedError) Unwrap() error { return e.Err }
+
+func refused(err error) bool {
+	var re *RefusedError
+	return errors.As(err, &re)
+}
 
 type errorString string
 

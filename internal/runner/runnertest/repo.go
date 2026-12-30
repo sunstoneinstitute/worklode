@@ -1,0 +1,410 @@
+package runnertest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/sunstoneinstitute/worklode/internal/run"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
+)
+
+// Commit is a commit of the pretend git: a message and the files it writes.
+type Commit struct {
+	Msg   string            `json:"msg"`
+	Files map[string]string `json:"files"`
+}
+
+// Work is a branch: commits on top of the default branch as it was, and files
+// nobody has committed.
+type Work struct {
+	Base    int               `json:"base"` // how many commits the default branch had
+	Commits []Commit          `json:"commits"`
+	Loose   map[string]string `json:"loose,omitempty"`
+}
+
+func hash(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:20])
+}
+
+func (w Work) sha() string { return hash([]any{w.Base, w.Commits}) }
+
+func (w Work) files() map[string]string {
+	out := map[string]string{}
+	for _, c := range w.Commits {
+		maps.Copy(out, c.Files)
+	}
+	return out
+}
+
+const workFile = "work.json"
+
+func readWork(dir string) (Work, error) {
+	var w Work
+	b, err := os.ReadFile(filepath.Join(dir, workFile)) //nolint:gosec // a test's own directory
+	if err != nil {
+		return w, err
+	}
+	return w, json.Unmarshal(b, &w)
+}
+
+func edit(dir string, fn func(*Work)) {
+	w, err := readWork(dir)
+	if err != nil {
+		panic(err)
+	}
+	fn(&w)
+	b, err := json.Marshal(w)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, workFile), b, 0o600)
+	}
+	if err != nil {
+		panic(err)
+	}
+}
+
+// Write is an agent changing a file in its workspace without committing it.
+func Write(dir, name, text string) {
+	edit(dir, func(w *Work) {
+		if w.Loose == nil {
+			w.Loose = map[string]string{}
+		}
+		w.Loose[name] = text
+	})
+}
+
+// CommitAll is an agent committing everything it has written.
+func CommitAll(dir, msg string) {
+	edit(dir, func(w *Work) {
+		w.Commits = append(w.Commits, Commit{Msg: msg, Files: w.Loose})
+		w.Loose = nil
+	})
+}
+
+// Move is an agent putting its change on top of the newest default branch.
+func Move(dir string, remote *Remote) {
+	edit(dir, func(w *Work) { w.Base = remote.length() })
+}
+
+func bundle(dir string, w io.Writer) error {
+	b, err := os.ReadFile(filepath.Join(dir, workFile)) //nolint:gosec // a test's own directory
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(b)
+	return err
+}
+
+// Origin is the repository on GitHub, as Hub needs it.
+type Origin interface {
+	Head(branch string) string // empty when there is no such branch
+	Main() string
+	Behind(sha string) bool
+	Conflicts(sha string) bool
+	// Merge puts the change that ends in sha on the default branch, and
+	// returns its commit there.
+	Merge(sha, title string) string
+}
+
+// Remote is an Origin for the pretend git.
+type Remote struct {
+	mu       sync.Mutex
+	main     []Commit
+	branches map[string]Work
+	known    map[string]Work
+	pushes   []string
+}
+
+var _ Origin = (*Remote)(nil)
+
+// NewRemote returns a repository with one commit.
+func NewRemote() *Remote {
+	return &Remote{main: []Commit{{Msg: "Start"}}, branches: map[string]Work{}, known: map[string]Work{}}
+}
+
+// Land puts somebody else's commit on the default branch.
+func (r *Remote) Land(c Commit) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.main = append(r.main, c)
+}
+
+// PushAs is somebody else pushing to a branch.
+func (r *Remote) PushAs(branch string, c Commit) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w := clone(r.branches[branch])
+	w.Commits = append(w.Commits, c)
+	r.put(branch, w)
+}
+
+func (r *Remote) put(branch string, w Work) {
+	r.branches[branch], r.known[w.sha()] = w, w
+	r.pushes = append(r.pushes, branch+" "+w.sha())
+}
+
+// Pushes returns every change of a branch, as "branch commit".
+func (r *Remote) Pushes() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.pushes)
+}
+
+// Files returns what a branch holds on top of the default branch.
+func (r *Remote) Files(branch string) map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.branches[branch].files()
+}
+
+// Titles returns the commits on the default branch.
+func (r *Remote) Titles() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, c := range r.main {
+		out = append(out, c.Msg)
+	}
+	return out
+}
+
+func (r *Remote) length() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.main)
+}
+
+// Head is for Origin.
+func (r *Remote) Head(branch string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if w, ok := r.branches[branch]; ok {
+		return w.sha()
+	}
+	return ""
+}
+
+// Main is for Origin.
+func (r *Remote) Main() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return hash(r.main)
+}
+
+// Behind is for Origin.
+func (r *Remote) Behind(sha string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.known[sha].Base < len(r.main)
+}
+
+// Conflicts is for Origin.
+func (r *Remote) Conflicts(sha string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.conflicts(r.known[sha])
+}
+
+func (r *Remote) conflicts(w Work) bool {
+	mine := w.files()
+	for _, c := range r.main[w.Base:] {
+		for name, text := range c.Files {
+			if got, ok := mine[name]; ok && got != text {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Merge is for Origin.
+func (r *Remote) Merge(sha, title string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.main = append(r.main, Commit{Msg: title, Files: r.known[sha].files()})
+	return hash(r.main)
+}
+
+// Repo is a runner.Repo for the pretend git. It keeps everything in memory, as
+// a disk would keep it, so it can be given to the next runner.
+type Repo struct {
+	*Calls
+	Remote *Remote
+
+	mu     sync.Mutex
+	work   map[string]Work
+	pushed map[string]string
+	kept   []string
+}
+
+var _ runner.Repo = (*Repo)(nil)
+
+// NewRepo returns an empty repository of the runner's own.
+func NewRepo(calls *Calls, remote *Remote) *Repo {
+	return &Repo{Calls: calls, Remote: remote, work: map[string]Work{}, pushed: map[string]string{}}
+}
+
+func (r *Repo) do(name string, fn func() error) error {
+	return r.Do(name, func() error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return fn()
+	})
+}
+
+// Prepare is for runner.Repo.
+func (r *Repo) Prepare(_ context.Context, dir, branch string) error {
+	return r.do("repo.Prepare", func() error {
+		w, ok := r.work[branch]
+		if !ok {
+			w = Work{Base: r.Remote.length()}
+		}
+		b, err := json.Marshal(w)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dir, workFile), b, 0o600)
+	})
+}
+
+func (r *Repo) saved(branch string) runner.Saved {
+	w := r.work[branch]
+	s := runner.Saved{SHA: w.sha(), Changed: len(w.Commits) > 0}
+	if len(w.Loose) > 0 {
+		s.Snapshot = hash(w)
+	}
+	return s
+}
+
+// Save is for runner.Repo.
+func (r *Repo) Save(_ context.Context, branch, bundle string) (s runner.Saved, err error) {
+	err = r.do("repo.Save", func() error {
+		b, err := os.ReadFile(bundle) //nolint:gosec // a test's own directory
+		if err != nil {
+			return err
+		}
+		var w Work
+		if err := json.Unmarshal(b, &w); err != nil {
+			return &runner.RefusedError{What: "read the bundle", Err: err}
+		}
+		r.work[branch] = w
+		s = r.saved(branch)
+		return nil
+	})
+	return s, err
+}
+
+func workflows(w Work) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Keys(w.files())), func(n string) bool { return strings.HasPrefix(n, ".github/workflows/") })
+}
+
+// Push is for runner.Repo.
+func (r *Repo) Push(_ context.Context, branch string) (sha string, err error) {
+	err = r.do("repo.Push", func() error {
+		w := r.work[branch]
+		there := r.Remote.Head(branch)
+		switch {
+		case workflows(w):
+			return runner.ErrWorkflowChange
+		case there == w.sha():
+		case there != r.pushed[branch]:
+			return runner.ErrHeadMoved
+		default:
+			r.Remote.mu.Lock()
+			r.Remote.put(branch, Work{Base: w.Base, Commits: w.Commits})
+			r.Remote.mu.Unlock()
+		}
+		sha = w.sha()
+		r.pushed[branch] = sha
+		return nil
+	})
+	return sha, err
+}
+
+// PushSaved is for runner.Repo.
+func (r *Repo) PushSaved(_ context.Context, branch string) (name string, err error) {
+	err = r.do("repo.PushSaved", func() error {
+		w := clone(r.work[branch])
+		if len(w.Loose) > 0 {
+			w.Commits = append(w.Commits, Commit{Msg: "Uncommitted work", Files: w.Loose})
+			w.Loose = nil
+		}
+		if workflows(w) {
+			return runner.ErrWorkflowChange
+		}
+		name = runner.SavedPrefix + branch
+		if r.Remote.Head(name) != w.sha() {
+			r.Remote.mu.Lock()
+			r.Remote.put(name, w)
+			r.Remote.mu.Unlock()
+		}
+		return nil
+	})
+	return name, err
+}
+
+// Pack is for runner.Repo.
+func (r *Repo) Pack(_ context.Context, branch, base string) error {
+	return r.do("repo.Pack", func() error {
+		b, err := json.Marshal(r.work[branch])
+		if err != nil {
+			return err
+		}
+		for _, end := range []string{".bundle", ".patch"} {
+			if err := os.WriteFile(base+end, b, 0o600); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Rebase is for runner.Repo.
+func (r *Repo) Rebase(_ context.Context, branch string) (sha string, err error) {
+	err = r.do("repo.Rebase", func() error {
+		w := r.work[branch]
+		r.Remote.mu.Lock()
+		defer r.Remote.mu.Unlock()
+		if r.Remote.conflicts(w) {
+			return runner.ErrConflict
+		}
+		w.Base = len(r.Remote.main)
+		r.work[branch] = w
+		sha = w.sha()
+		return nil
+	})
+	return sha, err
+}
+
+// Diff is for runner.Repo.
+func (r *Repo) Diff(_ context.Context, branch string) (d run.Diff, err error) {
+	err = r.do("repo.Diff", func() error {
+		w, ok := r.work[branch]
+		if !ok {
+			return errors.New("nothing was saved")
+		}
+		files := w.files()
+		for _, name := range slices.Sorted(maps.Keys(files)) {
+			d.Files = append(d.Files, run.DiffFile{Path: name, Status: "M", Added: strings.Split(files[name], "\n")})
+		}
+		return nil
+	})
+	return d, err
+}
+
+func (w Work) String() string { return fmt.Sprintf("%d+%v+%v", w.Base, w.Commits, w.Loose) }

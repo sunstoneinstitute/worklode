@@ -72,6 +72,12 @@ PR number and blocker, and the count per reason, from `GET
 `references/specs-and-docs.md` name it. Without a spec it prints the whole
 project, as before.
 
+**`lode run start`, `stop`, `show`, `list` and `report` (WL-SPEC-86)** are a
+person's commands: the server refuses a start or a stop by an agent. `lode run
+start` needs `--budget` and `--for`, and without a terminal it needs `--yes`. No
+skill names them yet, on purpose: an agent that works in a run must not learn to
+drive one.
+
 **`lode rule referrers <ref> [--json]` (WL-REQ-1974)** lists what points to a
 rule, one entry per edge, from `GET /api/v1/rules/{id}/referrers`. `substantive`
 marks the entries that make a new version of the rule substantive (WL-REQ-1665),

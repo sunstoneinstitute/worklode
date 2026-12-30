@@ -61,6 +61,21 @@ func (s *server) claimTask(w http.ResponseWriter, r *http.Request) {
 	}
 	actorID := actorIDFrom(r)
 
+	// An agent of an unattended run starts like any worker, by claiming its
+	// task. The run has claimed it already, so the agent gets that lease. Only
+	// the token bound to this task does; to everyone else the task is taken.
+	if subjectFrom(r).TaskID == id {
+		hold, err := s.st.RunHoldOf(r.Context(), id)
+		if err == nil {
+			s.writeClaim(w, r, &hold.Lease, hold.Branch)
+			return
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			s.mapStoreErr(w, err)
+			return
+		}
+	}
+
 	lease, err := s.st.Claim(r.Context(), id, actorID, req.Worktree,
 		time.Duration(req.TTLSeconds)*time.Second)
 	if errors.Is(err, store.ErrLeased) {
@@ -85,10 +100,19 @@ func (s *server) claimTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	t, err := s.st.GetTask(r.Context(), id)
+	s.writeClaim(w, r, lease, "")
+}
+
+// writeClaim answers a claim with the lease the caller holds now. An empty
+// branch means the one the task's title gives.
+func (s *server) writeClaim(w http.ResponseWriter, r *http.Request, lease *store.Lease, branch string) {
+	t, err := s.st.GetTask(r.Context(), lease.TaskID)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
+	}
+	if branch == "" {
+		branch = store.BranchFor(t)
 	}
 	// WL-REQ-171's claim-time flag: the plan this task was minted from may have
 	// gone stale under it. Reported, never refused — deciding what survives
@@ -100,7 +124,7 @@ func (s *server) claimTask(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, model.ClaimResponse{
 		Lease:     toLeaseJSON(lease),
-		Branch:    store.BranchFor(t),
+		Branch:    branch,
 		StalePlan: stalePlan,
 	})
 }
