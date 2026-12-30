@@ -658,7 +658,7 @@ func (r *router) guardFor(pattern string) routeGuard {
 // bearer token.
 func (r *router) api(pattern string, h http.HandlerFunc) {
 	g := r.guardFor(pattern)
-	r.mux.Handle(pattern, r.srv.apiGuard(g, h))
+	r.mux.Handle(pattern, storableURL(writeErr, r.srv.apiGuard(g, h)))
 }
 
 // bearerAPI is api for a route that only a bearer token may call: a request
@@ -680,7 +680,7 @@ func (r *router) bearerAPI(pattern string, h http.HandlerFunc) {
 // (or the open-deployment subject) and applies the same policy.
 func (r *router) web(pattern string, h http.HandlerFunc) {
 	g := r.guardFor(pattern)
-	r.mux.HandleFunc(pattern, r.srv.webGuard(g.perm, h))
+	r.mux.HandleFunc(pattern, storableURL(webErr, r.srv.webGuard(g.perm, h)))
 }
 
 // asset registers an asset route behind eitherGuard. An asset route is one
@@ -694,7 +694,7 @@ func (r *router) web(pattern string, h http.HandlerFunc) {
 // subresource fetch into a login page.
 func (r *router) asset(pattern string, h http.HandlerFunc) {
 	g := r.guardFor(pattern)
-	r.mux.HandleFunc(pattern, r.srv.eitherGuard(g.perm, r.srv.requireTaskScope(g, h)))
+	r.mux.HandleFunc(pattern, storableURL(writeErr, r.srv.eitherGuard(g.perm, r.srv.requireTaskScope(g, h))))
 }
 
 // public registers a route that carries no worklode identity. It still goes

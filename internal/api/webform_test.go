@@ -401,3 +401,29 @@ func TestDeliverablesAPI(t *testing.T) {
 		t.Errorf("unauthenticated list status = %d, want 401", rr.Code)
 	}
 }
+
+// TestFormWithNUL: text no column can hold is the sender's error on a form and
+// on a page's JSON write as it is on the API, and nothing is written.
+func TestFormWithNUL(t *testing.T) {
+	t.Parallel()
+	st, h, _ := newTestServer(t)
+	createProject(t, st, "proj")
+	same := map[string]string{"Origin": "http://example.com"}
+	rr := doForm(t, h, "/projects/proj/deliverables", url.Values{"name": {"a\x00b"}}, same)
+	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "name holds a NUL character") {
+		t.Errorf("a deliverable's name = %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doForm(t, h, "/projects/proj/deleted/tasks/restore", url.Values{"task": {"WL-1\x00"}}, same)
+	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "task holds a NUL character") {
+		t.Errorf("a task to restore = %d %s", rr.Code, rr.Body.String())
+	}
+	req := httptest.NewRequest("POST", "/projects/proj/progress/merge", strings.NewReader(`{"task": "WL-1\u0000"}`))
+	for k, v := range map[string]string{"Sec-Fetch-Site": "same-origin", "X-Requested-With": "lode-cockpit", "Content-Type": "application/json"} {
+		req.Header.Set(k, v)
+	}
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "task holds a NUL character") {
+		t.Errorf("a page's JSON write = %d %s", rr.Code, rr.Body.String())
+	}
+}

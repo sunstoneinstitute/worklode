@@ -4,6 +4,7 @@
 package api
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -1786,8 +1787,11 @@ const maxAPIBody = 1 << 20
 // capping the body at maxAPIBody. Write its error with writeBodyErr so an
 // over-limit body maps to 413.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, maxAPIBody)
-	dec := json.NewDecoder(r.Body)
+	raw, err := readBody(w, r, maxAPIBody)
+	if err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return fmt.Errorf("invalid JSON body: %w", err)
@@ -1796,11 +1800,16 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) error {
 }
 
 // writeBodyErr writes the response for a readJSON error: 413 for an
-// over-limit body, 400 for anything else.
+// over-limit body, 422 for one with a NUL character, 400 for anything else.
 func writeBodyErr(w http.ResponseWriter, err error) {
 	var mbe *http.MaxBytesError
 	if errors.As(err, &mbe) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
+	var nul *nulError
+	if errors.As(err, &nul) {
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	writeErr(w, http.StatusBadRequest, err.Error())

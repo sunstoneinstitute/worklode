@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -66,7 +65,7 @@ func (s *server) putProjectWorkflows(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAPIBody))
+	body, err := readBody(w, r, maxAPIBody)
 	var req model.ProjectWorkflows
 	if err == nil {
 		if req, err = workflow.Decode(body); err != nil {
