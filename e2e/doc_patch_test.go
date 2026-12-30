@@ -147,6 +147,16 @@ func cookieNamed(t *testing.T, resp *http.Response, name, who string) string {
 	return ""
 }
 
+// loginAs makes username the person the next login signs in.
+func loginAs(iss *oidctest.Issuer, username string) {
+	iss.TokenClaims = map[string]any{
+		"preferred_username": username,
+		"name":               username,
+		"aud":                iss.ClientID,
+		"groups":             []string{"user"},
+	}
+}
+
 // webSession logs username in through the whole Keycloak round trip on the
 // real wire — /auth/login, the signed state cookie, /auth/callback — and
 // returns their wl_session cookie, provisioning the human actor as a side
@@ -159,12 +169,7 @@ func cookieNamed(t *testing.T, resp *http.Response, name, who string) string {
 // an httptest server speaks.
 func webSession(t *testing.T, base string, iss *oidctest.Issuer, username string) string {
 	t.Helper()
-	iss.TokenClaims = map[string]any{
-		"preferred_username": username,
-		"name":               username,
-		"aud":                iss.ClientID,
-		"groups":             []string{"user"},
-	}
+	loginAs(iss, username)
 	login, err := noRedirect.Get(base + "/auth/login?next=/")
 	if err != nil {
 		t.Fatalf("GET /auth/login as %s: %v", username, err)
@@ -229,7 +234,7 @@ func decideAs(t *testing.T, base, session string, approvalID int64, verdict stri
 	return resp.StatusCode, string(body)
 }
 
-// getPageAs fetches a session-gated cockpit page. With an issuer configured
+// getPageAs fetches a session-gated page. With an issuer configured
 // every page is behind webGuard, so getPage's anonymous fetch only ever sees
 // the login redirect.
 func getPageAs(t *testing.T, target, session string) (int, string) {
@@ -453,7 +458,7 @@ func TestDocPatch(t *testing.T) {
 
 	// 2. The gate: accepting a document its reviewers still owe a decision on
 	// is refused, naming both of them. Each reviewer then decides their own
-	// lane through the cockpit's one decision route, and the accept lands.
+	// lane through the web app's decision route, and the accept lands.
 	clientErr(t, func() error { _, _, err := author.AcceptDoc(ctx, doc.ID); return err }(),
 		"accept before either reviewer approved", reviewers[0], reviewers[1])
 
