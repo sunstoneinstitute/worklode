@@ -263,3 +263,23 @@ func good(spec runner.Spec) runnertest.Script {
 		},
 	}
 }
+
+// TestRunnerKeepsToTheAuthorizedRules drives no run that a person authorized
+// under other rules, and still winds one down that has ended.
+func TestRunnerKeepsToTheAuthorizedRules(t *testing.T) {
+	n := newNight(t, runnertest.Limits(), nil, "WL-1")
+	n.cfg.PolicyVersion = "2"
+	n.server.Change(func(r *model.Run) { r.PolicyVersion = "1" })
+	n.start()
+	if _, _, err := n.pass(); err == nil || !strings.Contains(err.Error(), `authorized under version "1"`) {
+		t.Fatalf("pass under other rules: %v", err)
+	}
+	if got := n.server.Record(); len(got.Attempts) != 0 {
+		t.Errorf("it took %+v", got.Attempts)
+	}
+	n.server.Stop()
+	if done, _, err := n.pass(); err != nil || !done {
+		t.Errorf("winding down: %t, %v", done, err)
+	}
+	n.r.Close()
+}

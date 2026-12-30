@@ -75,6 +75,10 @@ type Config struct {
 	Remember func(run.Facts, []run.Action) map[string]run.Outage
 	Review   func(run.Diff) string
 	PRText   func(a model.RunAttempt, r Result) (title, body string)
+	// PolicyVersion names those rules (run.PolicyVersion). A person authorized
+	// a run under one version (WL-REQ-1343), so the runner drives no run under
+	// another, except to wind down one that has ended. Empty asks for none.
+	PolicyVersion string
 	// Prompt is what an agent is told to do.
 	Prompt func(p model.AgentPurpose, a model.RunAttempt, check *run.Check) (string, error)
 	// Env is Spec.Env for a launch with this task token and meter key.
@@ -378,6 +382,11 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		}
 		r.sayErr("beat", err)
 		return false, nil
+	}
+	if r.cfg.PolicyVersion != "" && cur.PolicyVersion != r.cfg.PolicyVersion && cur.State != model.RunEnded {
+		return false, fmt.Errorf("run %d was authorized under version %q of the rules, and this runner has version %q: "+
+			"stop it with lode run stop %d and start this runner again to save its work, or start a runner with the older version",
+			r.cfg.RunID, cur.PolicyVersion, r.cfg.PolicyVersion, r.cfg.RunID)
 	}
 
 	w := newView(cur, boxes)

@@ -343,6 +343,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
 		Server: c, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
 		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText,
+		PolicyVersion: rules.PolicyVersion,
 		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check) (string, error) {
 			main, err := repo.DefaultBranch(ctx)
 			if err != nil {
