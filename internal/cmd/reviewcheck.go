@@ -24,8 +24,9 @@ func newReviewCheckCmd() *cobra.Command {
 	var base, head string
 	var o reviewer.Options
 	cmd := &cobra.Command{
-		Use:   "check [--base <commit>] [--head <commit>]",
-		Short: "Review a local change with the independent reviewer agent",
+		Use:         "check [--base <commit>] [--head <commit>]",
+		Annotations: local(),
+		Short:       "Review a local change with the independent reviewer agent",
 		Long: `Review the commits between the merge base of --base and --head with the
 independent reviewer agent, and print its verdict and findings. Uncommitted
 work is not reviewed.
