@@ -1,12 +1,13 @@
-import { type ReactNode, useEffect, useState } from "react"
-import { useNavigate, useSearch } from "@tanstack/react-router"
+import { type ReactNode, useEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
+import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { LoadingBlock } from "@/components/ui/load-state"
 import { linkClass } from "@/components/view/app-link"
 import { BodyCanvas, BodyView, type ViewEditor, useLinkedTerms } from "@/editor/BodyView"
 import type { Blocks } from "@/editor/BodyEditor"
-import type { SectionChange } from "@/editor/body-diff"
+import type { ComparedRule, SectionChange } from "@/editor/body-diff"
 
 type Changes = { editor: ViewEditor; same: boolean; sections: SectionChange[] } | "failed"
 
@@ -15,21 +16,35 @@ type Changes = { editor: ViewEditor; same: boolean; sections: SectionChange[] } 
  * and underlined, removed text red and struck through (WL-REQ-1912). Load both
  * with `?as=blocks&reading=true`. A text with several headings starts with the
  * list of those whose section changed. `before` is null when the old text could
- * not be loaded: the new text then shows alone and says so. Reads its props
+ * not be loaded: the new text then shows alone and says so. `rules` gives each
+ * rule's heading its place in the page and a link to edit it. Reads its props
  * once: remount it (a new key) to compare other versions.
  */
-export function BodyChanges({ before, after }: { before: Blocks | null; after: Blocks }) {
+export function BodyChanges({ before, after, rules }: { before: Blocks | null; after: Blocks; rules?: ComparedRule[] }) {
   const linkedBefore = useLinkedTerms(before ?? NONE)
   const linkedAfter = useLinkedTerms(after)
   const [changes, setChanges] = useState<Changes | undefined>(before ? undefined : "failed")
   const [only, setOnly] = useState(false)
+  // A link to a section that is hidden shows the whole text again
+  const hash = useRouterState({ select: (state) => state.location.hash })
+  const seen = useRef(hash)
+  useEffect(() => {
+    if (hash === seen.current) return
+    seen.current = hash
+    const target = document.getElementById(hash)
+    if (!target?.closest(".bn-unchanged")) return
+    requestAnimationFrame(() => {
+      flushSync(() => setOnly(false))
+      target.scrollIntoView()
+    })
+  }, [hash])
   useEffect(() => {
     if (changes) return
     let live = true
     // The comparison is a chunk of its own, and runs once that has loaded
     import("@/editor/body-diff")
       .then(({ createChangesEditor }) => {
-        if (live) setChanges(createChangesEditor(linkedBefore, linkedAfter))
+        if (live) setChanges(createChangesEditor(linkedBefore, linkedAfter, rules))
       })
       .catch((error: unknown) => {
         console.error("comparing two versions failed", error)
@@ -38,7 +53,7 @@ export function BodyChanges({ before, after }: { before: Blocks | null; after: B
     return () => {
       live = false
     }
-  }, [changes, linkedBefore, linkedAfter])
+  }, [changes, linkedBefore, linkedAfter, rules])
 
   if (!changes) return <LoadingBlock label="Comparing the versions" className="h-40" />
   if (changes === "failed")

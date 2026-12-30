@@ -1,9 +1,11 @@
 import { type ReactNode, memo, useEffect, useMemo, useState } from "react"
 import type { DocText, DocTextAmendment, DocTextSection } from "@/api/docs"
 import { InlineText } from "@/components/document/InlineText"
+import { ruleAnchor } from "@/components/document/use-doc-address"
 import { useLanding } from "@/components/document/use-landing"
 import { AppLink, RefLink } from "@/components/view/app-link"
-import { StateChip } from "@/components/view/chip"
+import { Chip, StateChip } from "@/components/view/chip"
+import { listed } from "@/lib/sentence"
 import type { Blocks } from "@/editor/BodyEditor"
 import { ONE_STOP } from "@/editor/BodyKeys"
 import { BodyView } from "@/editor/BodyView"
@@ -62,8 +64,9 @@ const SectionView = memo(function SectionView({
   const heading = useMemo(() => linkTerms([{ type: "paragraph", content: section.heading ?? [] } as Block], project)[0].content, [section.heading, project])
   const { rule } = section
   return (
-    // The rule's own fragment (WL-REQ-1809) beside the section's
-    <div id={rule?.ref ? `rule-${rule.ref.slice(rule.ref.lastIndexOf("-") + 1)}` : undefined} className="flex min-w-0 scroll-mt-(--fragment-offset) flex-col gap-2">
+    // The rule's own fragment beside the section's
+    <div id={rule?.ref ? ruleAnchor(rule.ref) : undefined} className="relative flex min-w-0 scroll-mt-(--fragment-offset) flex-col gap-2">
+      {rule?.shows_draft ? <DraftBar rule={rule} /> : null}
       <Heading id={section.anchor || undefined} className={`max-w-[60ch] scroll-mt-(--fragment-offset) leading-snug font-medium wrap-anywhere ${HEADING_SIZE[level] ?? "text-base"}`}>
         <InlineText runs={(heading as DocTextSection["heading"]) ?? []} />
         {section.task ? (
@@ -75,17 +78,23 @@ const SectionView = memo(function SectionView({
             {")"}
           </>
         ) : null}
+        {rule?.shows_draft ? (
+          <>
+            {" "}
+            <Chip tone="info">draft v{rule.draft}</Chip>
+          </>
+        ) : null}
       </Heading>
       {rule ? <RuleLine rule={rule} /> : null}
       {ready ? (
         <>
           {section.blocks?.length ? <Text blocks={section.blocks} label={`Text of ${plainText(section.heading)}`} project={project} comments={comments} /> : null}
-          {rule?.draft ? (
+          {rule?.draft && !rule.shows_draft ? (
             <Aside>
               <AppLink href={rule.path ?? ""}>
                 Version {rule.draft} of {rule.ref} is a draft
-              </AppLink>{" "}
-              and is not shown here.
+              </AppLink>
+              {rule.authors?.length ? ` by ${listed(rule.authors)}` : null} and is not shown here.
             </Aside>
           ) : null}
           {(section.pending ?? []).map((amender) => (
@@ -102,13 +111,37 @@ const SectionView = memo(function SectionView({
   )
 })
 
+type Rule = NonNullable<DocTextSection["rule"]>
+
+/** The mark in the margin beside a section that shows a draft. It names the draft and who wrote it, and leads to the rule's page (WL-REQ-1924). */
+function DraftBar({ rule }: { rule: Rule }) {
+  const name = `Draft v${rule.draft} of ${rule.ref}${rule.authors?.length ? `, written by ${listed(rule.authors)}` : ""}`
+  return (
+    <AppLink href={rule.path ?? ""} aria-label={name} className="group absolute inset-y-0 -left-4 z-10 w-3 no-underline outline-none">
+      <span className="absolute inset-y-0 left-1 w-1 rounded-full bg-highlight group-hover:left-0.5 group-hover:w-2 group-focus-visible:left-0.5 group-focus-visible:w-2 group-focus-visible:ring-2 group-focus-visible:ring-ring" />
+      <span
+        aria-hidden="true"
+        className="sticky top-(--fragment-offset) ml-4 hidden w-max max-w-72 -translate-y-full rounded-lg bg-popover px-3 py-2 text-13 text-popover-foreground shadow-md ring-1 ring-border group-hover:block group-focus-visible:block"
+      >
+        {name}
+      </span>
+    </AppLink>
+  )
+}
+
 /** The rule a section shows, in one line under its heading */
-function RuleLine({ rule }: { rule: NonNullable<DocTextSection["rule"]> }) {
+function RuleLine({ rule }: { rule: Rule }) {
   return (
     <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-13 text-text-primary/75">
       <RefLink refId={rule.ref ?? ""} href={rule.path} />
       {rule.kind ? <span>{rule.kind}</span> : null}
-      {rule.status === "accepted" ? <span>accepted</span> : rule.status ? <StateChip state={rule.status} /> : null}
+      {rule.shows_draft ? (
+        rule.authors?.length ? <span>draft by {listed(rule.authors)}</span> : null
+      ) : rule.status === "accepted" ? (
+        <span>accepted</span>
+      ) : rule.status ? (
+        <StateChip state={rule.status} />
+      ) : null}
       {rule.edit_path ? (
         <AppLink href={rule.edit_path} aria-label={`Edit ${rule.ref}`}>
           Edit

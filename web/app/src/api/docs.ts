@@ -11,18 +11,26 @@ export type DocVersionPage = components["schemas"]["DocVersionPage"]
 export type DocText = components["schemas"]["DocText"]
 export type DocTextSection = components["schemas"]["DocTextSection"]
 export type DocTextAmendment = components["schemas"]["DocTextAmendment"]
+export type DocDraft = components["schemas"]["DocDraft"]
+export type DocView = "published" | "drafts" | "changes" | "revision"
+/** What a document's page shows: its text in one view, the one it opens on when undefined, or the stored source */
+export type DocShown = DocView | "source" | undefined
 
 /** A document by its address, or by id when it has none: it was deleted, or never got a number */
 export type DocAddress = { project: string; kind: "spec" | "plan"; number: number } | { id: number }
 
-/** A document as its page shows it. `source` asks for the stored text, with no amendment folded in. */
-export function useDocPage(address: DocAddress, source: boolean) {
+/** A document as its page shows it */
+export function useDocPage(address: DocAddress, shown: DocShown) {
   return useQuery({
-    queryKey: ["docs", "page", address, source],
+    queryKey: ["docs", "page", address, shown ?? ""],
+    // A reader accepts the drafts they have read, so the text does not change
+    // under them. A write reads it again, and so does opening the page.
+    refetchOnWindowFocus: false,
     // The text on screen stays until the other one is here
-    placeholderData: (shown, query) => (JSON.stringify(query?.queryKey[2]) === JSON.stringify(address) ? shown : undefined),
+    placeholderData: (old, query) => (JSON.stringify(query?.queryKey[2]) === JSON.stringify(address) ? old : undefined),
     queryFn: async () => {
-      const { data, error, response } = await api.GET("/api/v1/docs/page", { params: { query: { ...address, body: source ? "source" : undefined } } })
+      const text = shown === "source" ? { body: shown } : { view: shown }
+      const { data, error, response } = await api.GET("/api/v1/docs/page", { params: { query: { ...address, ...text } } })
       if (error) throw failure(error, response)
       return data
     },
@@ -41,20 +49,20 @@ export function useDocVersionPage(address: DocAddress, version: number) {
   })
 }
 
-/**
- * One whole text of a document as blocks, to compare with another: a version
- * by its number, or the open candidate revision (WL-REQ-1911).
- */
-export function useDocBlocks(id: number, which: number | "candidate") {
+/** A version by its number, the text as it stands, that with its rules' drafts in place, or the open candidate revision */
+export type DocTextName = number | "published" | "drafts" | "candidate"
+
+/** One whole text of a document as blocks, to compare with another (WL-REQ-1911, WL-REQ-1924) */
+export function useDocBlocks(id: number, which: DocTextName) {
   return useQuery({
     queryKey: ["docs", "blocks", id, which],
     queryFn: async () => {
       const query = { as: "blocks", reading: true }
       const path = { id: String(id) }
       const { data, error, response } =
-        which === "candidate"
-          ? await api.GET("/api/v1/docs/{id}", { params: { path, query: { ...query, body: "candidate" } } })
-          : await api.GET("/api/v1/docs/{id}/versions/{n}", { params: { path: { ...path, n: String(which) }, query } })
+        typeof which === "number"
+          ? await api.GET("/api/v1/docs/{id}/versions/{n}", { params: { path: { ...path, n: String(which) }, query } })
+          : await api.GET("/api/v1/docs/{id}", { params: { path, query: { ...query, body: which === "published" ? undefined : which } } })
       if (error) throw failure(error, response)
       return { blocks: data.blocks ?? [], sha: data.body_sha256 }
     },
@@ -63,7 +71,7 @@ export function useDocBlocks(id: number, which: number | "candidate") {
 
 // A document's state shows on the task, project and rule pages too: accepting
 // a plan creates its tasks, and accepting a spec accepts its rules.
-function useDocWrite<V>(mutationFn: (value: V) => Promise<unknown>) {
+function useDocWrite<V, R = void>(mutationFn: (value: V) => Promise<R>) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn,
@@ -86,6 +94,20 @@ export function useAcceptCandidate(id: number) {
   return useDocWrite<void>(async () => {
     const { error, response } = await api.POST("/api/v1/docs/{id}/revision/accept", { params: { path: { id: String(id) } } })
     if (error) throw failure(error, response)
+  })
+}
+
+/** The drafts that landed, or the rules whose newest text is not the one sent: then nothing did */
+export type AcceptedDrafts = { count: number; specs: components["schemas"]["DocVersionRef"][] } | { changed: string[] }
+
+/** Accepts drafts of rules a spec arranges, all or none, each as the page showed it (WL-REQ-1925) */
+export function useAcceptDrafts(id: number) {
+  return useDocWrite<DocDraft[], AcceptedDrafts>(async (drafts) => {
+    const rules = drafts.map(({ rule, version, sha256 }) => ({ rule, version, sha256 }))
+    const { data, error, response } = await api.POST("/api/v1/docs/{id}/rules/accept", { params: { path: { id: String(id) } }, body: { rules } })
+    if (data) return { count: data.rules?.length ?? 0, specs: data.specs ?? [] }
+    if (response.status === 409 && error && "rules" in error && error.rules) return { changed: error.rules }
+    throw failure(error, response)
   })
 }
 

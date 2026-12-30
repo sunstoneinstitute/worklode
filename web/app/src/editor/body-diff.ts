@@ -423,17 +423,60 @@ function withIds(blocks: Node[]): Node[] {
   })
 }
 
+// ---- Rules ----
+
+/** A rule in a compared text: `/<ref>#…` links reach it by `id`, and `edit` is where its text is changed */
+export type ComparedRule = { ref: string; id: string; edit?: string }
+
+/** The rule of each heading that names one, by the heading's place. A rule removed here and added there is at the new place. */
+function ruleHeadings(blocks: Node[], rules: ComparedRule[]) {
+  const out = new Map<number, ComparedRule & { removed: boolean }>()
+  if (!rules.length) return out
+  const taken = new Set<string>()
+  const removed = (i: number) => wholeKind(blocks[i]) === DELETED
+  for (const old of [false, true]) {
+    blocks.forEach((block, i) => {
+      const heading = headingOf(block)
+      if (!heading || removed(i) !== old) return
+      const text = sideOf(heading, old ? INSERTED : DELETED)
+      const rule = rules.find(({ ref }) => text.endsWith(`(${ref})`))
+      if (!rule || taken.has(rule.id)) return
+      taken.add(rule.id)
+      out.set(i, { ...rule, removed: old })
+    })
+  }
+  return out
+}
+
+function editLink({ ref, edit }: ComparedRule) {
+  const link = document.createElement("a")
+  link.href = edit!
+  link.className = "bn-edit-rule"
+  link.contentEditable = "false"
+  link.textContent = "Edit"
+  link.ariaLabel = `Edit ${ref}`
+  return link
+}
+
 // ---- Numbering ----
 
 /**
  * Numbers list items as each version numbers them, where BlockNote would count
- * removed ones in, and names the blocks of the sections that did not change.
+ * removed ones in, names the blocks of the sections that did not change, and
+ * gives a rule's heading its id and its Edit link.
  */
-function decorate(doc: Node): DecorationSet {
+function decorate(doc: Node, rules: ComparedRule[]): DecorationSet {
   const out: Decoration[] = []
   const blocks = children(doc.firstChild)
+  const headings = ruleHeadings(blocks, rules)
   const same = new Set(stretches(blocks).flatMap(({ from, to, change }) => (change && change !== "number" ? [] : Array.from({ length: to - from }, (_, i) => from + i))))
-  doc.firstChild?.forEach((block, offset, i) => void (same.has(i) && out.push(Decoration.node(1 + offset, 1 + offset + block.nodeSize, { class: "bn-unchanged" }))))
+  doc.firstChild?.forEach((block, offset, i) => {
+    const from = 1 + offset
+    const rule = headings.get(i)
+    if (same.has(i) || rule) out.push(Decoration.node(from, from + block.nodeSize, { class: same.has(i) ? "bn-unchanged" : undefined, id: rule?.id }))
+    // Under the heading, where the page's plain text has it
+    if (rule?.edit && !rule.removed) out.push(Decoration.widget(from + 1 + block.firstChild!.nodeSize, () => editLink(rule), { key: rule.id, side: -1 }))
+  })
   doc.descendants((group, groupPos) => {
     if (group.type.name !== "blockGroup") return !group.isTextblock
     let old = 0
@@ -453,26 +496,30 @@ function decorate(doc: Node): DecorationSet {
   return DecorationSet.create(doc, out)
 }
 
-const decorations: Plugin<DecorationSet> = new Plugin<DecorationSet>({
-  state: { init: (_, state) => decorate(state.doc), apply: (tr, set) => (tr.docChanged ? decorate(tr.doc) : set) },
-  props: { decorations: (state) => decorations.getState(state) },
-})
+function decorations(rules: ComparedRule[]) {
+  const plugin: Plugin<DecorationSet> = new Plugin<DecorationSet>({
+    state: { init: (_, state) => decorate(state.doc, rules), apply: (tr, set) => (tr.docChanged ? decorate(tr.doc, rules) : set) },
+    props: { decorations: (state) => plugin.getState(state) },
+  })
+  return plugin
+}
 
 // ---- The editor ----
 
-const extension = () => ({
+const extension = (rules: ComparedRule[]) => () => ({
   key: "bodyChanges",
   tiptapExtensions: [changeMark(INSERTED, "ins"), changeMark(DELETED, "del"), changeMark(CHANGED, "span")],
-  prosemirrorPlugins: [decorations],
+  prosemirrorPlugins: [decorations(rules)],
 })
 
 /**
  * A read-only editor showing what turned `before` into `after`. `same` is
  * whether a reader would see no difference. `sections` is every heading below
  * the title in order, after a first one with no id for the text above them.
+ * `rules` are the ones the text shows, each found by the ref in its heading.
  */
-export function createChangesEditor(before: Blocks, after: Blocks): { editor: ViewEditor; same: boolean; sections: SectionChange[] } {
-  const editor = BlockNoteEditor.create({ ...viewOptions, extensions: [extension] })
+export function createChangesEditor(before: Blocks, after: Blocks, rules: ComparedRule[] = []): { editor: ViewEditor; same: boolean; sections: SectionChange[] } {
+  const editor = BlockNoteEditor.create({ ...viewOptions, extensions: [extension(rules)] })
   const schema: Schema = editor.pmSchema
   const nodes = (blocks: Blocks) => blocks.map((block) => blockToNode(block as never, schema))
   const merged = withIds(mergeBlocks(nodes(before), nodes(after), editor))

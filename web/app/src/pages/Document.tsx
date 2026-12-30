@@ -1,10 +1,11 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
-import { Link, useParams, useRouterState, useSearch } from "@tanstack/react-router"
-import { type DocAddress, type DocPage, useAcceptCandidate, useAcceptDoc, useDocPage, usePublishTasks } from "@/api/docs"
+import { Link, useNavigate, useParams, useRouterState, useSearch } from "@tanstack/react-router"
+import { type AcceptedDrafts, type DocAddress, type DocPage, type DocShown, useAcceptCandidate, useAcceptDoc, useDocPage, usePublishTasks } from "@/api/docs"
 import { DocApprovals } from "@/components/document/DocApprovals"
 import { DocChanges } from "@/components/document/DocChanges"
 import { SectionList, Text } from "@/components/document/SectionList"
-import { NUMBER, useDocAddress, versionsPath } from "@/components/document/use-doc-address"
+import { AcceptDrafts, DraftsNotice, DraftsOutcome } from "@/components/document/SpecDrafts"
+import { NUMBER, ruleAnchor, useDocAddress, versionsPath } from "@/components/document/use-doc-address"
 import { hashElement } from "@/components/document/use-landing"
 import { useThreads } from "@/api/queries"
 import { AppLink, linkClass } from "@/components/view/app-link"
@@ -36,9 +37,13 @@ export function DocumentById() {
   )
 }
 
+const VIEWS = ["published", "drafts", "changes", "revision"] as const
+
 function DocumentAt({ address }: { address: DocAddress }) {
-  const source = (useSearch({ strict: false }) as { body?: string }).body === "source"
-  const query = useDocPage(address, source)
+  const { body, view } = useSearch({ strict: false }) as { body?: unknown; view?: unknown }
+  // ?body=text is what a link to the published text said before the views
+  const shown: DocShown = body === "source" ? body : body === "text" ? "published" : VIEWS.find((known) => known === view)
+  const query = useDocPage(address, shown)
   return (
     <QueryPage query={query} noun="the document">
       {(page) => <DocumentPage page={page} />}
@@ -221,13 +226,15 @@ const NO_BLOCKS: Block[] = []
 function Body({ page }: { page: DocPage }) {
   const text = page.text ?? {}
   const subject = { kind: "doc" as const, id: page.id ?? 0, ref: page.ref ?? "", openOn: page.id }
-  const compare = useSearch({ strict: false, select: (search: { body?: string }) => (search.body ? undefined : page.compare) })
+  const { view, drafts } = page
+  const compare = view === "revision" ? page.compare : undefined
+  const comparing = compare !== undefined || view === "changes"
   const headings = useMemo(() => Object.fromEntries((page.contents ?? []).map((s) => [s.anchor, sectionName(s)])), [page.contents])
   const { comments, panel } = useBodyComments(subject, {
     blocks: NO_BLOCKS,
     body: page.body ?? "",
     version: page.version ?? 0,
-    comparing: compare !== undefined,
+    comparing: view === "drafts" ? view : comparing,
     sections: headings,
   })
   const threads = useThreads(subject).data
@@ -248,24 +255,47 @@ function Body({ page }: { page: DocPage }) {
     [comments, threads, page],
   )
   const live = !page.tombstone
-  const ruleAnchors = useMemo(
-    () => Object.fromEntries((page.contents ?? []).flatMap((s) => (s.rule ? [[`rule-${s.rule.slice(s.rule.lastIndexOf("-") + 1)}`, s.anchor ?? ""]] : []))),
-    [page.contents],
-  )
+  const rules = useMemo(() => (page.text?.sections ?? []).flatMap(({ rule }) => (rule?.ref ? [{ ref: rule.ref, id: ruleAnchor(rule.ref), edit: rule.edit_path }] : [])), [page.text])
+  const navigate = useNavigate()
+  const top = useRef<HTMLDivElement>(null)
+  // It stands until the reader asks for another view
+  const asked = useSearch({ strict: false, select: (search: { view?: unknown; body?: unknown }) => `${search.view}/${search.body}` })
+  const [outcome, setOutcome] = useState<{ came: AcceptedDrafts; to: string }>()
   return (
     <div className="grid min-w-0 gap-x-10 gap-y-8 lg:grid-cols-4">
-      <Section title="Body" className="lg:col-span-3" actions={<BodyMode page={page} changes={compare !== undefined} />}>
-        {compare ? (
+      <Section title="Body" className="lg:col-span-3" actions={<BodyMode page={page} />}>
+        {drafts || outcome ? (
+          <div ref={top} tabIndex={-1} className="flex flex-col gap-3 outline-none empty:hidden">
+            {outcome?.to === asked ? <DraftsOutcome outcome={outcome.came} page={page} /> : null}
+            {drafts && view === "drafts" ? <AcceptDrafts page={page} onDone={(came) => setOutcome({ came, to: asked })} /> : null}
+            {drafts?.rules && !isSource(page) && (view === "published" || compare) ? (
+              <DraftsNotice
+                drafts={drafts.rules}
+                onShow={() => {
+                  // The button goes with the notice, so the reader stays at this place
+                  top.current?.focus({ preventScroll: true })
+                  void navigate({ to: ".", search: { view: "drafts" } as never, resetScroll: false })
+                }}
+              />
+            ) : null}
+          </div>
+        ) : null}
+        {view === "changes" ? (
+          <>
+            <p role="status">This shows what the drafts change in the published text.</p>
+            <DocChanges key={view} id={page.id ?? 0} from="published" to="drafts" rules={rules} />
+          </>
+        ) : compare ? (
           <>
             <p role="status">
               This shows what {compare.candidate ? `the candidate, version ${compare.to},` : `version ${compare.to}`} changes in version {compare.from}, the last accepted one.
             </p>
-            <DocChanges id={page.id ?? 0} from={compare.from ?? 0} to={compare.candidate ? "candidate" : (compare.to ?? 0)} ruleAnchors={ruleAnchors} />
+            <DocChanges id={page.id ?? 0} from={compare.from ?? 0} to={compare.candidate ? "candidate" : (compare.to ?? 0)} rules={rules} />
           </>
         ) : (
           <>
             {text.fold_failed ? <p role="status">The amendments could not be read, so this is the stored text without them.</p> : null}
-            <SectionList text={text} project={page.project ?? ""} comments={live ? watched : undefined} />
+            <SectionList text={text} project={page.project ?? ""} comments={live && view !== "drafts" ? watched : undefined} />
           </>
         )}
       </Section>
@@ -274,7 +304,7 @@ function Body({ page }: { page: DocPage }) {
           {panel}
         </div>
       ) : null}
-      {selected && !compare ? (
+      {selected && !comparing && view !== "drafts" ? (
         <Button
           type="button"
           className="fixed right-5 bottom-5 z-10 lg:hidden"
@@ -291,10 +321,13 @@ function Body({ page }: { page: DocPage }) {
   )
 }
 
+const isSource = (page: DocPage) => !page.text?.folded && !page.text?.fold_failed
+
 /** Which text is on screen, and the way to the others */
-function BodyMode({ page, changes }: { page: DocPage; changes: boolean }) {
-  const source = !page.text?.folded && !page.text?.fold_failed
-  const mode = (label: string, on: boolean, search: { body?: "text" | "source" }) =>
+function BodyMode({ page }: { page: DocPage }) {
+  const { view, compare } = page
+  const source = isSource(page)
+  const mode = (label: string, on: boolean, search: { body?: "text" | "source"; view?: DocShown }) =>
     on ? (
       <span aria-current="true" className="font-medium">
         {label}
@@ -306,9 +339,20 @@ function BodyMode({ page, changes }: { page: DocPage; changes: boolean }) {
     )
   return (
     <nav aria-label="Which text" className="flex flex-wrap gap-x-4 gap-y-1 text-13">
-      {page.compare ? mode("Changes", changes, {}) : null}
-      {mode("With amendments", !changes && !source, page.compare ? { body: "text" } : {})}
-      {mode("Stored source", !changes && source, { body: "source" })}
+      {page.drafts ? (
+        <>
+          {mode("Published", view === "published" && !source, { view: "published" })}
+          {mode("Drafts", view === "drafts", { view: "drafts" })}
+          {mode("Changes", view === "changes", { view: "changes" })}
+          {compare ? mode(compare.candidate ? "Candidate" : `Version ${compare.to}`, view === "revision", { view: "revision" }) : null}
+        </>
+      ) : (
+        <>
+          {compare ? mode("Changes", view === "revision", {}) : null}
+          {mode("With amendments", view === "published" && !source, compare ? { body: "text" } : {})}
+        </>
+      )}
+      {mode("Stored source", view === "published" && source, { body: "source" })}
     </nav>
   )
 }

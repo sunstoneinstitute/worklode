@@ -543,7 +543,7 @@ body[data-scroll-locked] {
   pointer-events: none;
 }
 .bn-view.bn-container .bn-editor :is(h1, h2, h3, h4, h5, h6) {
-  scroll-margin-top: calc(var(--spacing) * 24);
+  scroll-margin-top: var(--fragment-offset);
   font-weight: 500;
   line-height: 1.3;
 }
@@ -738,6 +738,14 @@ body[data-scroll-locked] {
 }
 .bn-changes .bn-block-group > :is(ins, del):not(:first-child):not(:has(> .bn-block-outer > .bn-block > [data-content-type$="ListItem"])) {
   margin-top: calc(var(--spacing) * 2);
+}
+.bn-changes .bn-block-outer[id] {
+  scroll-margin-top: var(--fragment-offset);
+}
+/* Under a rule's heading (body-diff.ts), as the page's plain text has it */
+.bn-changes.bn-container .bn-edit-rule {
+  align-self: flex-start;
+  font-size: var(--text-13);
 }
 .bn-only-changed .bn-unchanged {
   display: none;
