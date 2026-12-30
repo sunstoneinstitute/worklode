@@ -581,6 +581,7 @@ var routeGuards = map[string]routeGuard{
 	// One permission for all three reads: they are one screen's worth of the
 	// same picture.
 	"GET /api/v1/drift":         guarded(permOverviewRead),
+	"GET /api/v1/drift/board":   guarded(permOverviewRead),
 	"GET /api/v1/gaps":          guarded(permOverviewRead),
 	"GET /api/v1/critical-path": guarded(permOverviewRead),
 	// The one write on this surface, and admin-only; see permDeriveRun.

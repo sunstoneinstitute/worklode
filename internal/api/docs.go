@@ -194,10 +194,16 @@ func (s *server) projectKeyByID(ctx context.Context) map[string]string {
 	return keys
 }
 
-// withProjectKeys stamps each document's ProjectKey and, from it, Ref — the
-// formatted id (model.Doc.FormatRef) a client cites. Every handler whose
+// withProjectKeys stamps each document's URL, ProjectKey and, from the key, Ref —
+// the formatted id (model.Doc.FormatRef) a client cites. Every handler whose
 // response a client renders as a document ref runs its docs through this.
 func (s *server) withProjectKeys(ctx context.Context, docs []model.Doc) []model.Doc {
+	for i := range docs {
+		docs[i].URL = model.DocCanonicalURL(docs[i])
+		if docs[i].Tombstone != nil {
+			docs[i].URL = model.DocPageURL(docs[i].ID)
+		}
+	}
 	keys := s.projectKeyByID(ctx)
 	if len(keys) == 0 {
 		return docs
@@ -262,7 +268,9 @@ func (s *server) listDocs(w http.ResponseWriter, r *http.Request) {
 			s.mapStoreErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, model.DocListResponse{Docs: s.withProjectKeys(r.Context(), withoutDocBodies(docs))})
+		writeJSON(w, http.StatusOK, model.DocListResponse{
+			Docs: s.withProjectKeys(r.Context(), withoutDocBodies(docs)), Statuses: ns.DesignDocStatuses,
+		})
 	}
 }
 
@@ -403,30 +411,6 @@ func withoutDocBodies(docs []model.Doc) []model.Doc {
 		out[i] = d
 	}
 	return out
-}
-
-// docFilterFrom reads the four plain list filters off the query string. An
-// unknown value filters to nothing rather than erroring — the same way the
-// task list treats a state nobody uses. The cockpit's /docs page calls it
-// directly; the JSON API goes through docSelectorFrom, which adds WL-REQ-186's
-// derived selectors on top.
-//
-// status=all is not a status: it means "every status, terminal documents
-// included", which is what an absent status already means here. It exists so
-// `lode doc list --status all` and the cockpit's /docs?status=all can opt out
-// of the terminal-status hiding their own default asks for (12 S5).
-func docFilterFrom(r *http.Request) store.DocFilter {
-	q := r.URL.Query()
-	f := store.DocFilter{
-		Project: q.Get("project"),
-		Kind:    q.Get("kind"),
-		Status:  q.Get("status"),
-		Owner:   q.Get("owner"),
-	}
-	if f.Status == "all" {
-		f.Status = ""
-	}
-	return f
 }
 
 // addDocNote handles POST /api/v1/docs/{id}/notes: one anchored, non-blocking
