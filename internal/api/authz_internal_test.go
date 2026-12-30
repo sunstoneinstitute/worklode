@@ -198,6 +198,46 @@ func TestPublicRoutesAreAnExplicitList(t *testing.T) {
 	}
 }
 
+// TestAgentWritesInARunAreAnExplicitList is the same review gate for the
+// agents of an unattended run, which nobody watches: every write their token
+// can reach is on this list, and a new route is off it until someone adds it.
+func TestAgentWritesInARunAreAnExplicitList(t *testing.T) {
+	t.Parallel()
+	want := []string{
+		"PATCH /api/v1/tasks/{id}", // title and body only, see textOnly
+		"POST /api/v1/blobs",
+		"POST /api/v1/skills/recommend", // a read with a body
+		"POST /api/v1/tasks",            // without a parent
+		"POST /api/v1/tasks/{id}/agent-session",
+		"POST /api/v1/tasks/{id}/agent-session/end",
+		"POST /api/v1/tasks/{id}/blobs",
+		"POST /api/v1/tasks/{id}/checklist",
+		"POST /api/v1/tasks/{id}/claim",
+		"POST /api/v1/tasks/{id}/gap", // an event, no change to the document
+		"POST /api/v1/tasks/{id}/lease/worktree",
+		"POST /api/v1/tasks/{id}/renew",
+		"POST /api/v1/tasks/{id}/secrets-materialized",
+		"POST /otlp/v1/logs",
+	}
+	var got []string
+	for pattern, g := range routeGuards {
+		if !g.inRun {
+			continue
+		}
+		got = append(got, pattern)
+		if g.taskScope == taskScopeNone || strings.HasPrefix(pattern, "GET ") {
+			t.Errorf("%q is marked alsoInRun, which has no effect on it", pattern)
+		}
+		if strings.Contains(pattern, "/tasks/{id}") && g.taskScope != taskScopeBound {
+			t.Errorf("%q lets an agent write to other tasks than its own", pattern)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("the writes open to an unattended run's agents changed.\n got: %v\nwant: %v", got, want)
+	}
+}
+
 // TestNoWriteRouteIsPublic is a blunter cross-check on the same surface: a
 // route that mutates state must never be reachable without either an actor or
 // a signature. The signed webhooks and the two login-flow POSTs are the

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -334,7 +336,175 @@ func TestAgentCannotMoveItsTask(t *testing.T) {
 	own := f.task("By hand")
 	token := mintTaskToken(t, f.h, f.person, own, nil).Token
 	f.must(http.StatusOK, "POST", "/api/v1/tasks/"+own+"/claim", token, model.ClaimInput{Worktree: "box:/w"}, nil)
+	f.must(http.StatusOK, "PATCH", "/api/v1/tasks/"+own, token, map[string]any{"priority": "low"}, nil)
 	f.must(http.StatusOK, "PATCH", "/api/v1/tasks/"+own, token, map[string]any{"state": "in_review"}, nil)
+}
+
+// TestAgentChangesNothingButItsWork: the token of a run's agent cannot touch
+// another task, a document or a rule, nor say of its own task who may do it,
+// what kind it is or how urgent.
+func TestAgentChangesNothingButItsWork(t *testing.T) {
+	t.Parallel()
+	f := newRunAPI(t)
+	id := f.task("Fix the thing")
+	next := f.next(f.start())
+	other := f.task("Other")
+	own, others := "/api/v1/tasks/"+id, "/api/v1/tasks/"+other
+	task := func(id string) model.Task {
+		t.Helper()
+		got, err := f.st.GetTask(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *got
+	}
+	ownBefore, otherBefore := task(id), task(other)
+
+	type write struct {
+		method, path string
+		body         any
+	}
+	edge := map[string]any{"type": "dependsOn", "to": other}
+	refused := map[string][]write{
+		"scoped to task " + id: {
+			{"PATCH", others, map[string]any{"title": "x"}},
+			{"PATCH", others, map[string]any{"body": "x"}},
+			{"PATCH", others, map[string]any{"priority": "critical"}},
+			{"PATCH", others, map[string]any{"kind": "bug"}},
+			{"PATCH", others, map[string]any{"human_only": false}},
+			{"PATCH", others, map[string]any{"state": "in_review"}},
+			{"PUT", others + "/skills", map[string]any{"skills": []string{"x"}}},
+			{"POST", others + "/checklist", map[string]any{"ordinal": 0, "checked": true}},
+			{"POST", others + "/edges", map[string]any{"type": "dependsOn", "to": id}},
+			{"DELETE", others + "/edges", map[string]any{"type": "dependsOn", "to": id}},
+			{"POST", others + "/governed-by", map[string]any{"rule": "P-REQ-1"}},
+			{"POST", others + "/claim", model.ClaimInput{Worktree: "box:/w"}},
+			{"POST", others + "/blobs", map[string]any{"hash": "x"}},
+			{"POST", others + "/assign", map[string]any{"assignee": "alice"}},
+			{"DELETE", own, map[string]any{"justification": "x"}},
+			{"POST", own + "/tokens", nil},
+		},
+		"an unattended run holds " + id: {
+			{"PATCH", own, map[string]any{"human_only": false}},
+			{"PATCH", own, map[string]any{"kind": "bug"}},
+			{"PATCH", own, map[string]any{"priority": "critical"}},
+			{"PATCH", own, map[string]any{"concern": "security"}},
+			{"PATCH", own, map[string]any{"needs_decomposition": true}},
+			{"PATCH", own, map[string]any{"secrets": []string{"DEPLOY_KEY"}}},
+			{"PATCH", own, map[string]any{"due": "2030-01-01"}},
+			{"PATCH", own, map[string]any{"artifacts": []string{"dev:a/b"}}},
+			{"PATCH", own, map[string]any{"milestone": "m"}},
+			{"PATCH", own, map[string]any{"plan": "p"}},
+			{"PATCH", own, map[string]any{"body": "x", "priority": "critical"}},
+			{"PUT", own + "/skills", map[string]any{"skills": []string{"x"}}},
+			{"POST", own + "/reviewers", map[string]any{"reviewers": []string{"alice"}}},
+			{"POST", own + "/edges", edge},
+			{"POST", own + "/edges", map[string]any{"type": "blocks", "to": other}}, // a blocker of the other task
+			{"POST", own + "/edges", map[string]any{"type": "childOf", "from": other}},
+			{"DELETE", own + "/edges", edge},
+			{"POST", own + "/governed-by", map[string]any{"rule": "P-REQ-1"}},
+			{"DELETE", own + "/governed-by", map[string]any{"rule": "P-REQ-1"}},
+			{"POST", own + "/fix", map[string]any{"phase": "finished", "outcome": "resolved"}},
+			{"POST", "/api/v1/tasks", map[string]any{"project": "proj", "title": "x", "priority": "low", "kind": "bug", "parent": other}},
+			{"POST", "/api/v1/tasks", map[string]any{"project": "proj", "title": "x", "priority": "low", "kind": "bug", "parent": id}},
+
+			{"POST", "/api/v1/docs", map[string]any{"project": "proj", "kind": "plan", "title": "x"}},
+			{"PATCH", "/api/v1/docs/1", map[string]any{"title": "x"}},
+			{"PUT", "/api/v1/docs/1/body", map[string]any{"body": "x"}},
+			{"POST", "/api/v1/docs/1/patch", map[string]any{}},
+			{"POST", "/api/v1/docs/1/submit", nil},
+			{"POST", "/api/v1/docs/1/revise", nil},
+			{"POST", "/api/v1/docs/1/withdraw", nil},
+			{"POST", "/api/v1/docs/1/edges", map[string]any{}},
+			{"POST", "/api/v1/docs/1/rules", map[string]any{}},
+			{"DELETE", "/api/v1/docs/1/rules/1", nil},
+			{"PUT", "/api/v1/docs/1/revision", map[string]any{}},
+			{"POST", "/api/v1/docs/1/request-approval", nil},
+			{"POST", "/api/v1/docs/1/threads", map[string]any{}},
+			{"POST", "/api/v1/rules", map[string]any{"project": "proj", "kind": "requirement", "title": "x"}},
+			{"PUT", "/api/v1/rules/1", map[string]any{}},
+			{"PATCH", "/api/v1/rules/1", map[string]any{"title": "x"}},
+			{"POST", "/api/v1/rules/1/edges", map[string]any{}},
+			{"DELETE", "/api/v1/rules/1/edges", map[string]any{}},
+			{"POST", "/api/v1/projects/proj/rules/supersede", map[string]any{}},
+			{"POST", "/api/v1/projects/proj/refs/derive", map[string]any{}},
+			{"POST", "/api/v1/reviews", map[string]any{}},
+			{"POST", "/api/v1/ideas", map[string]any{"title": "x"}},
+		},
+	}
+	for why, writes := range refused {
+		for _, m := range writes {
+			rr := doReq(t, f.h, m.method, m.path, next.TaskToken, m.body)
+			if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), why) {
+				t.Errorf("%s %s %v = %d %s, want 403 saying %q", m.method, m.path, m.body, rr.Code, rr.Body, why)
+			}
+		}
+	}
+	if got := task(id); !reflect.DeepEqual(got, ownBefore) {
+		t.Errorf("own task = %+v, want it as before: %+v", got, ownBefore)
+	}
+	if got := task(other); !reflect.DeepEqual(got, otherBefore) {
+		t.Errorf("other task = %+v, want it as before: %+v", got, otherBefore)
+	}
+	for _, id := range []string{id, other} {
+		out, in, err := f.st.ListEdges(t.Context(), id)
+		if err != nil || len(out)+len(in) != 0 {
+			t.Errorf("edges of %s = %v %v, %v, want none", id, out, in, err)
+		}
+	}
+
+	// What its work needs still goes through.
+	f.must(http.StatusOK, "PATCH", own, next.TaskToken, map[string]any{"title": "Mend the thing", "body": "- [ ] one"}, nil)
+	f.must(http.StatusOK, "POST", own+"/checklist", next.TaskToken, map[string]any{"ordinal": 0, "checked": true}, nil)
+	f.must(http.StatusOK, "GET", "/api/v1/tasks?project=proj", next.TaskToken, nil, nil)
+	f.must(http.StatusOK, "GET", "/api/v1/docs?project=proj", next.TaskToken, nil, nil)
+}
+
+// TestRunLeavesWhatItsAgentFiled: an agent may file a follow-up, but no run
+// works on it before a person has named or published it.
+func TestRunLeavesWhatItsAgentFiled(t *testing.T) {
+	t.Parallel()
+	f := newRunAPI(t)
+	id := f.task("Fix the thing")
+	run := f.start()
+	next := f.next(run)
+	file := func(draft bool) string {
+		t.Helper()
+		var got model.Task
+		f.must(http.StatusCreated, "POST", "/api/v1/tasks", next.TaskToken, map[string]any{"project": "proj", "title": "More",
+			"priority": "critical", "kind": "feature", "follow_up_to": id, "draft": draft}, &got)
+		if got.CreatedBy != store.SandboxActor {
+			t.Fatalf("filed by %q, want %s", got.CreatedBy, store.SandboxActor)
+		}
+		return got.ID
+	}
+	ready, draft := file(false), file(true)
+
+	// The agent cannot accept its own work.
+	f.must(http.StatusForbidden, "PATCH", "/api/v1/tasks/"+draft, next.TaskToken, map[string]any{"state": "ready"}, nil)
+	if got := f.next(run); got.Reason != model.NoAttemptNoneReady {
+		t.Errorf("next = %+v, want none-ready", got)
+	}
+	preview := func(query string) (eligible []string, left []model.RunLeftOut) {
+		t.Helper()
+		var p model.RunPreview
+		f.must(http.StatusOK, "GET", "/api/v1/runs/preview?project=proj"+query, f.person, nil, &p)
+		for _, e := range p.Eligible {
+			eligible = append(eligible, e.ID)
+		}
+		return eligible, p.Left
+	}
+	ok, left := preview("")
+	if len(ok) != 0 || len(left) != 1 || left[0].Task != ready || !strings.Contains(left[0].Reason, "an agent filed it") {
+		t.Errorf("preview = %v, left out %+v, want %s left out because an agent filed it", ok, left, ready)
+	}
+	if ok, _ := preview("&task=" + ready); !slices.Equal(ok, []string{ready}) {
+		t.Errorf("preview with %s named = %v", ready, ok)
+	}
+	f.must(http.StatusOK, "PATCH", "/api/v1/tasks/"+draft, f.person, map[string]any{"state": "ready"}, nil)
+	if got := f.next(run); got.Attempt == nil || got.Attempt.Task != draft {
+		t.Errorf("next = %+v, want the published %s", got, draft)
+	}
 }
 
 func TestModelPrices(t *testing.T) {

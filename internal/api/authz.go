@@ -755,7 +755,8 @@ func actorIDFrom(r *http.Request) string {
 // ordinary subject passes untouched; a task-scoped one is refused unless
 // this route's guard names a task scope, and on an {id}-bound route unless
 // the path's task is the bound one. Default-deny by construction — a route
-// nobody marked is a route no task-scoped token reaches.
+// nobody marked is a route no task-scoped token reaches. While an unattended
+// run holds the task, a write needs a second mark, routeGuard.inRun.
 func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sub := subjectFrom(r)
@@ -763,19 +764,12 @@ func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.Hand
 			next(w, r)
 			return
 		}
-		switch g.taskScope {
-		case taskScopeAny:
-			if !g.notInRun || s.notInRun(w, r, g.perm) {
+		if g.taskScope == taskScopeAny || g.taskScope == taskScopeBound && r.PathValue("id") == sub.TaskID {
+			read := r.Method == http.MethodGet || r.Method == http.MethodHead
+			if read || g.inRun || s.notInRun(w, r, g.perm) {
 				next(w, r)
 			}
 			return
-		case taskScopeBound:
-			if r.PathValue("id") == sub.TaskID {
-				if !g.notInRun || s.notInRun(w, r, g.perm) {
-					next(w, r)
-				}
-				return
-			}
 		}
 		d := Decision{Reason: "task_scope"}
 		s.observeAuthz(g.perm, d)
@@ -784,8 +778,9 @@ func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.Hand
 	}
 }
 
-// notInRun reports whether the request may move its task: always, except for a
-// task-scoped token whose task an unattended run holds. It writes the refusal.
+// notInRun reports whether the request may write what the agents of an
+// unattended run may not: always, except for a task-scoped token whose task a
+// run holds. It writes the refusal.
 func (s *server) notInRun(w http.ResponseWriter, r *http.Request, perm Permission) bool {
 	sub := subjectFrom(r)
 	if sub.TaskID == "" {
@@ -803,7 +798,8 @@ func (s *server) notInRun(w http.ResponseWriter, r *http.Request, perm Permissio
 	s.observeAuthz(perm, d)
 	s.logDenial(r, sub, perm, d)
 	writeErr(w, http.StatusForbidden, "an unattended run holds "+sub.TaskID+
-		" and submits, releases and finishes it itself; end your work and say how it went")
+		", so its agent may only edit the title, body and checklist of that task and file new ones;"+
+		" the run submits and finishes the task, and what else is needed belongs in the agent's result")
 	return false
 }
 
