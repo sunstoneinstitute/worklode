@@ -512,8 +512,12 @@ func beatRun(tx *sql.Tx, now time.Time, runID int64) error {
 // Without one the caller is a person, who may stop any run at any time. After
 // it commits, no agent can start and no attempt can go on to merge. Open
 // attempts stay open until the runner has saved their work and parked them,
-// or until SweepRuns does. Ending an ended run changes nothing: the first
-// reason stands.
+// or until SweepRuns does.
+//
+// Ending an ended run changes nothing: the first reason stands. The exception
+// is a person's stop while attempts are still open. A run that ended by itself
+// may land what was already merging; a stopped one may not, so the stop
+// becomes the reason and the time, and its event names the earlier reason.
 func (s *Store) EndRun(ctx context.Context, runID int64, actorID string, in model.EndRunInput) (run *model.Run, err error) {
 	defer func() { s.metrics.runOp("end", err) }()
 	reason := in.Reason
@@ -522,6 +526,11 @@ func (s *Store) EndRun(ctx context.Context, runID int64, actorID string, in mode
 			return nil, &FieldError{"reason", "a person's stop gives no reason; the runner's sends its epoch"}
 		}
 		reason = model.RunEndStopped
+		// A run whose time ran out before the stop did expire, and the log
+		// says so.
+		if err := s.expireRun(ctx, runID); err != nil {
+			return nil, err
+		}
 	}
 	switch reason {
 	case model.RunEndStopped, model.RunEndBudget, model.RunEndExpired, model.RunEndIdle:
@@ -538,12 +547,35 @@ func (s *Store) EndRun(ctx context.Context, runID int64, actorID string, in mode
 			if err != nil {
 				return err
 			}
+			if in.Epoch == 0 && r.State == model.RunEnded {
+				if err := mayStopEnded(tx, r); err != nil {
+					return err
+				}
+				if err := MergeEventPayload(tx, eventID, map[string]any{"was": r.EndReason}); err != nil {
+					return err
+				}
+				r.State = model.RunActive
+			}
 			return endRun(tx, s.nowFn(), r, reason, strings.TrimSpace(in.Note), eventID)
 		})
 	if err != nil {
 		return nil, err
 	}
 	return s.GetRun(ctx, runID)
+}
+
+// mayStopEnded returns errRunUnchanged when a person's stop has nothing left to
+// stop on the ended run: it was stopped before, or no attempt is open.
+func mayStopEnded(tx *sql.Tx, r *model.Run) error {
+	var open bool
+	if err := tx.QueryRow(
+		`SELECT EXISTS (SELECT 1 FROM run_attempts WHERE run_id = $1 AND ended_at IS NULL)`, r.ID).Scan(&open); err != nil {
+		return fmt.Errorf("open attempts of run %d: %w", r.ID, err)
+	}
+	if !open || r.EndReason == model.RunEndStopped {
+		return errRunUnchanged
+	}
+	return nil
 }
 
 // endRun ends the locked run, or returns errRunUnchanged when it has ended.
