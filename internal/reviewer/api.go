@@ -37,6 +37,10 @@ type apiModel struct {
 var apiModels = map[string]apiModel{
 	"gpt-6.2-sol": {url: "https://api.openai.com/v1/responses", keyEnv: "OPENAI_API_KEY", wire: newResponses,
 		input: 2, cached: 0.1, cacheWrite: 2.5, output: 10, longFrom: 272_000, longInput: 2, longOutput: 1.5},
+	"gpt-6.3-astra": {url: "https://api.openai.com/v1/responses", keyEnv: "OPENAI_API_KEY", wire: newResponses,
+		input: 8, cached: 0.4, cacheWrite: 10, output: 40, longFrom: 272_000, longInput: 2, longOutput: 1.5},
+	"gemini-4-carbon": {url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", keyEnv: "GEMINI_API_KEY", wire: newChat,
+		input: 4, cached: 0.2, cacheWrite: 4, output: 20},
 	"gemini-4-neon": {url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", keyEnv: "GEMINI_API_KEY", wire: newChat,
 		input: 3, cached: 0.15, cacheWrite: 3, output: 15},
 }
@@ -104,6 +108,9 @@ func runAPI(ctx context.Context, m apiModel, o Options, dir, system, prompt, sch
 		return ans, fmt.Errorf("open the tree: %w", err)
 	}
 	defer root.Close()
+	if os.Getenv(m.keyEnv) == "" {
+		return ans, fmt.Errorf("%s needs its vendor's API key in %s; a Claude model, such as --model sonnet, runs through Claude Code instead", o.Model, m.keyEnv)
+	}
 	tools := append(treeTools[:len(treeTools):len(treeTools)],
 		tool{answerTool, "Give your final answer. Call it once, when you are done.", json.RawMessage(schema)})
 	w := m.wire(m)

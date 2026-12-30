@@ -105,7 +105,11 @@ type Options struct {
 }
 
 const (
-	defaultModel   = "sonnet"
+	// The reader is another vendor's model because Claude writes most of the
+	// code. On 72 past changes it named as many of the faults repaired later as
+	// Claude did, 27 of 36. Claude weighs, because it tells the faults worth
+	// repairing apart: this model calls nearly every fault serious.
+	defaultModel   = "gpt-6.2-sol"
 	defaultEffort  = "high"
 	defaultTimeout = 25 * time.Minute
 	// maxInlineDiff is the largest diff given in the prompt. The agent reads
