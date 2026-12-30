@@ -6,6 +6,7 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/dm-sans";
 @source "../node_modules/@blocknote/shadcn";
+@source not "../sim";
 
 @custom-variant dark (&:is(.dark *));
 
