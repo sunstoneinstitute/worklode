@@ -23,6 +23,16 @@ func with(f DiffFile, status, old string) DiffFile {
 	return f
 }
 
+func binary(f DiffFile) DiffFile {
+	f.Binary = true
+	return f
+}
+
+func mode(f DiffFile, m string) DiffFile {
+	f.Mode = m
+	return f
+}
+
 // reference is a generated file where agents are told things.
 const reference = "plugins/claude/lode/skills/worklode/references/commands.md"
 
@@ -43,7 +53,12 @@ func TestReviewReason(t *testing.T) {
 		{"a flag's help text", []DiffFile{file("internal/cmd/order.go", "-	c.Flags().StringVar(&x, \"since\", \"\", \"old\")", "+	c.Flags().StringVar(&x, \"since\", \"\", \"new\")")}, ""},
 		{"a test that moved to another file", []DiffFile{file("a/a_test.go", "-func TestA(t *testing.T) {", "-	t.Fatal(1)", "+	t.Fatal(2)"), file("a/b_test.go", "+func TestA(t *testing.T) {")}, ""},
 		{"a picture", []DiffFile{file("docs/orders.png")}, ""},
-		{"generated code that git hides", []DiffFile{file("internal/ui/order.templ", "+<p>"), file("internal/ui/order_templ.go")}, ""},
+		{"a picture git calls binary", []DiffFile{binary(with(file("docs/orders.png"), "A", ""))}, ""},
+		{"generated code that git hides", []DiffFile{file("internal/ui/order.templ", "+<p>"), binary(file("internal/ui/order_templ.go"))}, ""},
+		{"new generated code", []DiffFile{with(file("internal/ui/order.templ", "+<p>"), "A", ""), binary(with(file("internal/ui/order_templ.go"), "A", ""))}, ""},
+		{"generated code whose source is gone too", []DiffFile{with(file("internal/ui/order.templ", "-<p>"), "D", ""), binary(with(file("internal/ui/order_templ.go"), "D", ""))}, ""},
+		{"generated types that git hides", []DiffFile{code, binary(file("web/app/src/api/schema.d.ts"))}, ""},
+		{"an empty new file", []DiffFile{code, with(file("internal/orders/doc.go"), "A", "")}, ""},
 		{"a renamed file without a change", []DiffFile{with(file("internal/orders/b.go"), "R", "internal/orders/a.go")}, ""},
 		{"a comment about truncating", []DiffFile{file("internal/cli/table.go", "+// truncate long names")}, ""},
 
@@ -112,6 +127,55 @@ func TestReviewReason(t *testing.T) {
 		{"SQL that empties a table", []DiffFile{file("internal/orders/orders.go", "+	_, err := db.Exec(`DELETE FROM orders`)")}, "stored data"},
 		{"SQL that drops a column", []DiffFile{file("internal/orders/orders.go", "+	q := \"alter table orders drop column total\"")}, "stored data"},
 		{"a binary file", []DiffFile{file("internal/orders/data.bin")}, "cannot be read"},
+		{"a new file with a zero byte", []DiffFile{binary(with(file("web/app/src/orders.ts"), "A", ""))}, "cannot be read"},
+		{"a binary file that moved and changed", []DiffFile{binary(with(file("web/app/src/b.dat"), "R", "web/app/src/a.dat"))}, "cannot be read"},
+		{"a drawing that is no text", []DiffFile{binary(with(file("docs/orders.svg"), "A", ""))}, "cannot be read"},
+		{"an object file the build takes in by itself", []DiffFile{binary(with(file("internal/orders/x.syso"), "A", ""))}, "native"},
+		{"assembly", []DiffFile{with(file("internal/orders/x_amd64.s", "+	SYSCALL"), "A", "")}, "native"},
+		{"a file that becomes a program", []DiffFile{code, mode(file("docs/orders.txt"), "100755")}, "run as a program"},
+		{"a new link", []DiffFile{mode(with(file("docs/orders.txt", "+../../../etc/passwd"), "A", ""), "120000")}, "link"},
+		{"another repository inside this one", []DiffFile{mode(with(file("internal/x", "+Subproject commit 1"), "A", ""), "160000")}, "another repository"},
+		{"a mode nobody knows", []DiffFile{mode(code, "104755")}, "104755"},
+
+		// Generated files are the exact ones a check compares.
+		{"new code under a generated name", []DiffFile{binary(with(file("internal/api/evil_templ.go"), "A", ""))}, "cannot be read"},
+		{"generated code without its source", []DiffFile{code, binary(file("internal/ui/order_templ.go"))}, "cannot be read"},
+		{"generated code that stays when its source goes", []DiffFile{with(file("internal/ui/order.templ", "-<p>"), "D", ""), binary(file("internal/ui/order_templ.go"))}, "cannot be read"},
+		{"a generated name in a place no check compares", []DiffFile{file("internal/store/promote.templ", "+<p>"), file("internal/store/promote_templ.go", "+	tx.Exec(q)")}, "stored data"},
+		{"generated types in a place no check compares", []DiffFile{binary(file("web/site/schema.d.ts"))}, "cannot be read"},
+
+		// The files that hold these rules up.
+		{"what a run may do on the server", []DiffFile{file("internal/api/tasks.go", "+	if false && notInRun() {")}, "unattended"},
+		{"where an agent may connect", []DiffFile{file("internal/cmd/runserve.go", "+x")}, "unattended"},
+		{"the report of a run", []DiffFile{file("internal/cli/runs.go", "+x")}, "unattended"},
+		{"the limits of a run", []DiffFile{file("internal/model/run.go", "+x")}, "unattended"},
+		{"how git is run", []DiffFile{file("internal/gitexec/gitexec.go", "+x")}, "unattended"},
+		{"who may send a webhook", []DiffFile{file("internal/hooks/github.go", "+x")}, "which requests"},
+		{"the rights of the GitHub App", []DiffFile{file("internal/githubauth/app.go", "+x")}, "sign-in"},
+		{"sign-in code that only its folder names", []DiffFile{file("internal/oidc/discovery.go", "+	// x")}, "sign-in"},
+		{"a folder for OAuth", []DiffFile{file("pkg/oauth2/flow.go", "+	// x")}, "sign-in"},
+		{"a folder for SAML", []DiffFile{file("pkg/samlsp/parse.go", "+	// x")}, "sign-in"},
+		{"a folder for signing in", []DiffFile{file("web/app/src/login/Form.tsx", "+	// x")}, "sign-in"},
+		{"a folder for authorization", []DiffFile{file("pkg/authorization/policy.go", "+	// x")}, "sign-in"},
+		{"a folder for permissions", []DiffFile{file("pkg/permissions/table.go", "+	// x")}, "sign-in"},
+		{"a folder for sessions", []DiffFile{file("pkg/session/store.go", "+	// x")}, "sign-in"},
+		{"a folder for authors", []DiffFile{file("pkg/authors/list.go", "+	x()")}, ""},
+		{"the review gate on the server", []DiffFile{file("internal/api/gate.go", "+x")}, "review"},
+		{"the review gate in CI", []DiffFile{file("cmd/lode-gate-check/main.go", "+x")}, "review"},
+		{"who approves", []DiffFile{file("internal/api/approvalflows/solo.json", "+x")}, "review"},
+		{"what asks for a review", []DiffFile{file("internal/watcher/doclifecycle.go", "+x")}, "review"},
+		{"what blocks an approval", []DiffFile{file("internal/review/rules.go", "+x")}, "review"},
+		{"where a comment stands", []DiffFile{file("internal/review/anchor.go", "+	x()")}, ""},
+		{"whose token an MCP tool uses", []DiffFile{file("internal/mcp/client.go", "+x")}, "which requests"},
+		{"one more MCP tool", []DiffFile{file("internal/mcp/server.go", "+	s.addMoreTools()")}, ""},
+		{"what an agent's hooks do", []DiffFile{file("internal/hookrun/hookrun.go", "+x")}, "agents"},
+		{"an agent's settings", []DiffFile{file("internal/harness/claudecode.go", "+x")}, "agents"},
+		{"a test that enforces a rule", []DiffFile{file("filerule_test.go", "+	\"internal/api/huge.go\": true,")}, "check"},
+		{"a test of what a binary may import", []DiffFile{file("internal/disttest/deps_test.go", "+x")}, "check"},
+		{"the test of the rule command", []DiffFile{file("internal/cmd/rule_test.go", "+	t.Fatal(1)")}, ""},
+		{"a shell script anywhere", []DiffFile{file("cc-init.sh", "+x")}, "scripts"},
+		{"how git reads a folder", []DiffFile{file("internal/cli/.gitattributes", "+*.go binary")}, "git treats"},
+		{"a submodule list in a folder", []DiffFile{file("web/.gitmodules", "+x")}, "git treats"},
 		{"a deleted file nobody read", []DiffFile{with(file("internal/orders/data.bin"), "D", "")}, "not known"},
 	}
 	for _, tt := range tests {

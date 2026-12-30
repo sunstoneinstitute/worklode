@@ -21,8 +21,17 @@ type failure struct {
 	pkg  string // the Go package it is in, when the log says
 	// files are the files it names, as the log writes them.
 	files []string
-	// lines are what the log says about it, the message first.
+	// lines are what the log says about it, the message first. A named test
+	// may have none.
 	lines []string
+}
+
+// first is the failure's message, empty when the log gives none.
+func (f failure) first() string {
+	if len(f.lines) == 0 {
+		return ""
+	}
+	return f.lines[0]
 }
 
 type failureKind string
@@ -210,7 +219,7 @@ func goTestFailures(lines []string) []failure {
 			if m[1] == "FAIL" && len(fs) == firstOfPackage && !reSetup.MatchString(m[3]) {
 				// It failed without naming a test: TestMain, os.Exit, a killed
 				// process, or a log cut off above.
-				f := failure{kind: failTest, pkg: m[2]}
+				f := failure{kind: failTest, pkg: m[2], lines: []string{"it failed without saying why"}}
 				if last := lastLines(lines[:i]); len(last) > 0 {
 					f.lines = last[0].lines
 				}
