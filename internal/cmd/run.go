@@ -17,6 +17,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 	runrules "github.com/sunstoneinstitute/worklode/internal/run"
 )
 
@@ -130,7 +131,7 @@ one. Nothing happens until a runner drives the run.`,
 	f.DurationVar(&length, "for", 0, "how long it may run, e.g. 8h; at most 24h (required)")
 	f.StringVar(&taskBudget, "task-budget", "", "the most one task may cost, in USD (default 10, or the budget if that is less)")
 	f.StringSliceVar(&l.Projects, "project", nil, "project to work on (repeatable; default: the current repo's project)")
-	f.StringSliceVar(&l.Kinds, "kind", nil, "task kind it may take (repeatable; default: bug, chore and feature)")
+	f.StringSliceVar(&l.Kinds, "kind", []string{ns.TaskKindBug, ns.TaskKindChore, ns.TaskKindFeature}, "task kind it may take: bug, chore, feature, spike (repeatable)")
 	f.StringSliceVar(&l.Tasks, "task", nil, "only this task (repeatable); also lets it retry a task an earlier run left to you")
 	f.IntVar(&l.MaxAgents, "agents", 3, "how many agents may work at the same time, 1 to 20")
 	f.IntVar(&l.MaxRestarts, "restarts", 2, "restarts of a task's agent after it crashed or hung")

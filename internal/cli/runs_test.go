@@ -140,9 +140,9 @@ func TestRunPlanRender(t *testing.T) {
 		"1 restart after a crash and 2 repairs of failed checks", "lode run stop",
 		"no: every change waits for you", "migrations", "releases to production", "stig, who starts it",
 		"It can take 12 tasks now", "and 2 more\n", "leaves out 13 tasks", "only a person may do it: WL-90, WL-91, WL-92, WL-93, WL-94, WL-95 and 6 more")
-	l.MayMerge = true
+	l.MayMerge, l.Tasks = true, []string{"WL-7", "WL-8"}
 	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, model.RunPreview{}, "stig") })
-	wantAll(t, got, "yes, a change that passes its checks and needs no review", "no task it could take now")
+	wantAll(t, got, "only WL-7, WL-8", "yes, a change that passes its checks and needs no review", "no task it could take now")
 }
 
 func TestRunRenderAndTable(t *testing.T) {

@@ -122,9 +122,14 @@ func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person st
 	if l.MayMerge {
 		merges = "yes, a change that passes its checks and needs no review"
 	}
+	tasks := "any ready task that needs no person"
+	if len(l.Tasks) > 0 {
+		tasks = "only " + strings.Join(l.Tasks, ", ")
+	}
 	for _, f := range [][2]string{
 		{"projects", strings.Join(l.Projects, ", ")},
 		{"kinds", strings.Join(l.Kinds, ", ")},
+		{"tasks", tasks},
 		{"agents", fmt.Sprintf("%d at a time", l.MaxAgents)},
 		{"budget", fmt.Sprintf("%s in all, at most %s for one task", USD(l.BudgetMicros), USD(l.TaskMicros))},
 		{"retries", fmt.Sprintf("per task, %s after a crash and %s of failed checks; then the task waits for you",

@@ -76,7 +76,8 @@ func TestRunStartAsksFirst(t *testing.T) {
 		if started := len(*starts) == 1; started != wantStart || (err == nil) != wantStart {
 			t.Errorf("answer %q: started %v, %v, want %v", answer, started, err, wantStart)
 		}
-		if !strings.Contains(out, "$40.00 in all, at most $10.00") || !strings.Contains(out, "ada, who starts it") {
+		if !strings.Contains(out, "$40.00 in all, at most $10.00") || !strings.Contains(out, "ada, who starts it") ||
+			!strings.Contains(out, "bug, chore, feature") {
 			t.Errorf("the limits are not shown before asking:\n%s", out)
 		}
 	}
