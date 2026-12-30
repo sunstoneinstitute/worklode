@@ -260,7 +260,7 @@ func (g *GitHubREST) jobLog(ctx context.Context, job int64) (string, error) {
 	}
 	raw, err := g.readLog(ctx, job)
 	if err != nil {
-		return "", fmt.Errorf("GitHub: read the log of job %d: %s", job, strings.ReplaceAll(err.Error(), g.cfg.Token, "***"))
+		return "", fmt.Errorf("GitHub: read the log of job %d: %s", job, g.hide.clean(err.Error()))
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -274,6 +274,10 @@ func (g *GitHubREST) jobLog(ctx context.Context, job int64) (string, error) {
 func (g *GitHubREST) readLog(ctx context.Context, job int64) (string, error) {
 	// GitHub answers with a redirect to signed storage. The token stays here,
 	// and the signature out of every error.
+	token, err := g.token(ctx)
+	if err != nil {
+		return "", err
+	}
 	client := *g.cfg.HTTP
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	target := fmt.Sprintf("%s%s/actions/jobs/%d/logs", g.cfg.BaseURL, g.path, job)
@@ -283,7 +287,7 @@ func (g *GitHubREST) readLog(ctx context.Context, job int64) (string, error) {
 			return "", errors.New("GitHub sent an address nobody can read")
 		}
 		if hop == 0 {
-			req.Header.Set("Authorization", "Bearer "+g.cfg.Token)
+			req.Header.Set("Authorization", "Bearer "+token)
 		}
 		resp, err := client.Do(req)
 		if err != nil {

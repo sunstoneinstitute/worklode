@@ -27,9 +27,10 @@ const SavedPrefix = "worklode/saved/"
 type RepoConfig struct {
 	Dir string // where the bare copy lives; made when missing
 	URL string // the repository on GitHub; a path in tests and simulations
-	// Token is GitHub's, for an https URL. It reaches git in its environment
-	// only, and never a clone.
-	Token         string
+	// Token is GitHub's, for an https URL; nil sends none. It reaches git in
+	// its environment only: no config file, no URL, no argument and no clone
+	// ever holds it.
+	Token         Credential
 	DefaultBranch string // asked from the remote when empty
 	// AuthorName and AuthorEmail are who an agent's commits are by.
 	AuthorName  string
@@ -53,9 +54,8 @@ type RepoConfig struct {
 //	refs/worklode/other/b/<sha>     work the agent did beside its branch
 //	refs/worklode/kept/b/<sha>      heads and snapshots that newer ones replaced
 type GitRepo struct {
-	cfg     RepoConfig
-	auth    []string // git's environment for the remote
-	secrets []string
+	cfg  RepoConfig
+	hide redactor
 
 	fetching sync.Mutex // held while the default branch is fetched
 	mu       sync.Mutex // guards what follows
@@ -92,19 +92,29 @@ func NewRepo(cfg RepoConfig) (*GitRepo, error) {
 	if u, err := url.Parse(cfg.URL); err == nil && u.User != nil {
 		return nil, errors.New("the repository's URL may not hold a credential")
 	}
-	if cfg.Token != "" {
-		if !strings.HasPrefix(cfg.URL, "https://") {
-			return nil, errors.New("a token is only sent over https")
-		}
-		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + cfg.Token))
-		g.secrets = []string{cfg.Token, basic}
-		g.auth = []string{
-			"GIT_CONFIG_COUNT=1",
-			"GIT_CONFIG_KEY_0=http." + cfg.URL + ".extraHeader",
-			"GIT_CONFIG_VALUE_0=Authorization: Basic " + basic,
-		}
+	if cfg.Token != nil && !strings.HasPrefix(cfg.URL, "https://") {
+		return nil, errors.New("a token is only sent over https")
 	}
 	return g, nil
+}
+
+// remoteGit runs a git command that talks to GitHub, with the credential for
+// it. Nothing else is given one.
+func (g *GitRepo) remoteGit(ctx context.Context, args ...string) (string, error) {
+	if g.cfg.Token == nil {
+		return g.git(ctx, opt{}, args...)
+	}
+	token, err := g.cfg.Token(ctx)
+	if err != nil {
+		return "", errors.New("get the GitHub credential: " + g.hide.clean(err.Error()))
+	}
+	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+	g.hide.add(token, basic)
+	return g.git(ctx, opt{env: []string{
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=http." + g.cfg.URL + ".extraHeader",
+		"GIT_CONFIG_VALUE_0=Authorization: Basic " + basic,
+	}}, args...)
 }
 
 func short(sha string) string { return sha[:min(len(sha), 10)] }
@@ -184,12 +194,9 @@ func (g *GitRepo) git(ctx context.Context, o opt, args ...string) (string, error
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
-		msg := strings.TrimSpace(stderr.String())
+		msg := g.hide.clean(strings.TrimSpace(stderr.String()))
 		if len(msg) > 2000 {
 			msg = "... " + msg[len(msg)-2000:]
-		}
-		for _, secret := range g.secrets {
-			msg = strings.ReplaceAll(msg, secret, "***")
 		}
 		return stdout.String(), &gitexec.Error{Args: args, Stderr: msg, Err: err}
 	}
@@ -317,7 +324,7 @@ func (g *GitRepo) mainRef() string { return "refs/remotes/origin/" + g.mainName(
 func (g *GitRepo) fetchMain(ctx context.Context) error {
 	name := g.mainName()
 	if name == "" {
-		out, err := g.git(ctx, opt{env: g.auth}, "ls-remote", "--symref", g.cfg.URL, "HEAD")
+		out, err := g.remoteGit(ctx, "ls-remote", "--symref", g.cfg.URL, "HEAD")
 		if err != nil {
 			return err
 		}
@@ -331,7 +338,7 @@ func (g *GitRepo) fetchMain(ctx context.Context) error {
 		}
 	}
 	ref := "refs/remotes/origin/" + name
-	if _, err := g.git(ctx, opt{env: g.auth}, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL, "+refs/heads/"+name+":"+ref); err != nil {
+	if _, err := g.remoteGit(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL, "+refs/heads/"+name+":"+ref); err != nil {
 		return err
 	}
 	if _, err := g.git(ctx, opt{}, "symbolic-ref", "refs/remotes/origin/HEAD", ref); err != nil {
@@ -359,7 +366,7 @@ func (g *GitRepo) remote(ctx context.Context, patterns ...string) (map[string]st
 	for i, p := range patterns {
 		patterns[i] = "refs/heads/" + p
 	}
-	out, err := g.git(ctx, opt{env: g.auth}, append([]string{"ls-remote", g.cfg.URL}, patterns...)...)
+	out, err := g.remoteGit(ctx, append([]string{"ls-remote", g.cfg.URL}, patterns...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +399,7 @@ func (g *GitRepo) work(ctx context.Context, branch string) (string, error) {
 		return "", nil
 	}
 	incoming := "refs/worklode/incoming/" + esc(branch)
-	if _, err := g.git(ctx, opt{env: g.auth}, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL, "+refs/heads/"+from+":"+incoming); err != nil {
+	if _, err := g.remoteGit(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL, "+refs/heads/"+from+":"+incoming); err != nil {
 		return "", err
 	}
 	if sha, err = g.resolve(ctx, incoming); err != nil {
@@ -567,8 +574,13 @@ func (g *GitRepo) Push(ctx context.Context, branch string) (string, error) {
 
 // push sets one branch on GitHub from the commit expected there to sha.
 func (g *GitRepo) push(ctx context.Context, sha, branch, expected string) error {
+	if touched, err := g.touchesWorkflows(ctx, sha); err != nil {
+		return err
+	} else if touched {
+		return ErrWorkflowChange
+	}
 	ref := "refs/heads/" + branch
-	out, err := g.git(ctx, opt{env: g.auth}, "push", "--porcelain", "--no-verify", "--no-signed",
+	out, err := g.remoteGit(ctx, "push", "--porcelain", "--no-verify", "--no-signed",
 		"--force-with-lease="+ref+":"+expected, g.cfg.URL, sha+":"+ref)
 	if err == nil {
 		return nil
@@ -585,7 +597,129 @@ func (g *GitRepo) push(ctx context.Context, sha, branch, expected string) error 
 	}
 	if i := strings.Index(out, "[remote rejected]"); i >= 0 {
 		why, _, _ := strings.Cut(out[i:], "\n")
+		if strings.Contains(why, "refusing to allow") && strings.Contains(why, "workflow") {
+			return ErrWorkflowChange // GitHub's own rule for a credential like the runner's
+		}
 		return &RefusedError{What: "push " + branch, Err: fmt.Errorf("GitHub refused it: %s: %w", why, err)}
+	}
+	return err
+}
+
+// touchesWorkflows reports whether anything between the default branch and sha
+// changes a workflow: the change as a whole, or any commit in it.
+func (g *GitRepo) touchesWorkflows(ctx context.Context, sha string) (bool, error) {
+	main, err := g.mainHere(ctx)
+	if err != nil {
+		return false, err
+	}
+	base, err := g.base(ctx, main, sha)
+	if err != nil {
+		return false, err
+	}
+	whole, err := g.git(ctx, opt{}, "diff", "--name-only", "--no-renames", "-z", base, sha)
+	if err != nil {
+		return false, err
+	}
+	// Of a merge, only what differs from every side was made in it.
+	each, err := g.git(ctx, opt{}, "log", "--format=", "--name-only", "--no-renames", "-z", "--root", "--diff-merges=combined", sha, "--not", main)
+	if err != nil {
+		return false, err
+	}
+	for name := range strings.SplitSeq(whole+"\x00"+each, "\x00") {
+		// Whatever takes the folder's place counts too.
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == ".github" || name == ".github/workflows" || strings.HasPrefix(name, ".github/workflows/") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Pack writes the task's work to files. See Repo.
+func (g *GitRepo) Pack(ctx context.Context, branch, base string) error {
+	main, err := g.main(ctx, anyAge)
+	if err != nil {
+		return err
+	}
+	if err := g.check(ctx, branch); err != nil {
+		return err
+	}
+	sha, err := g.gathered(ctx, branch)
+	if err != nil {
+		return err
+	}
+	if sha == "" || sha == main {
+		return &RefusedError{What: "pack the work of " + branch, Err: errors.New("nothing was saved of it")}
+	}
+	from, err := g.base(ctx, main, sha)
+	if err != nil {
+		return err
+	}
+	dir, remove, err := g.temp("pack")
+	if err != nil {
+		return err
+	}
+	defer remove()
+	bundle, patch := filepath.Join(dir, "bundle"), filepath.Join(dir, "patch")
+	if _, err := g.git(ctx, opt{}, "diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--output="+patch, from, sha); err != nil {
+		return err
+	}
+	if err := g.addBeside(ctx, branch, sha, main, patch); err != nil {
+		return err
+	}
+	// The branch has its own name in the bundle, so that fetching it is plain.
+	ref := "refs/heads/" + branch
+	if err := g.refs(ctx, "update "+ref+" "+sha); err != nil {
+		return err
+	}
+	_, err = g.git(ctx, opt{}, "bundle", "create", "--quiet", bundle, ref, "--not", main)
+	if derr := g.refs(context.WithoutCancel(ctx), "delete "+ref); err == nil {
+		err = derr
+	}
+	if err != nil {
+		return err
+	}
+	for from, to := range map[string]string{bundle: base + ".bundle", patch: base + ".patch"} {
+		if err := os.Rename(from, to); err != nil {
+			return fmt.Errorf("keep the work of %s: %w", branch, err)
+		}
+	}
+	return nil
+}
+
+// addBeside puts the commits that are kept beside the branch at the end of a
+// patch, as remarks: whoever reads it must see everything the bundle holds,
+// and git apply must skip what is no part of the change.
+func (g *GitRepo) addBeside(ctx context.Context, branch, sha, main, patch string) error {
+	head, err := g.work(ctx, branch)
+	if err != nil || head == sha {
+		return err
+	}
+	parents, err := g.line(ctx, opt{}, "rev-parse", sha+"^@")
+	if err != nil {
+		return err
+	}
+	all := strings.Fields(parents)
+	if len(all) < 2 {
+		return nil
+	}
+	args := append([]string{"log", "--reverse", "--patch", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent"}, all[1:]...)
+	text, err := g.git(ctx, opt{}, append(args, "--not", all[0], main)...)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(patch, os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // the runner's own directory
+	if err != nil {
+		return err
+	}
+	var out strings.Builder
+	out.WriteString("\n# Kept beside the branch, and no part of the change above:\n")
+	for line := range strings.Lines(text) {
+		out.WriteString("# " + strings.TrimSuffix(line, "\n") + "\n")
+	}
+	_, err = f.WriteString(out.String())
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
 	return err
 }

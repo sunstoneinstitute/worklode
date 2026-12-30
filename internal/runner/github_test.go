@@ -101,7 +101,7 @@ func (h *hub) serve(w http.ResponseWriter, r *http.Request) {
 func (h *hub) client(env string) *runner.GitHubREST {
 	h.t.Helper()
 	g, err := runner.NewGitHub(runner.GitHubConfig{
-		Repository: "o/r", Token: ghToken, BaseURL: h.srv.URL, Environment: env, Now: func() time.Time { return h.now },
+		Repository: "o/r", Token: runner.FixedToken(ghToken), BaseURL: h.srv.URL, Environment: env, Now: func() time.Time { return h.now },
 	})
 	if err != nil {
 		h.t.Fatal(err)

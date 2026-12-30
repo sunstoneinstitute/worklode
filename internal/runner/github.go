@@ -22,7 +22,7 @@ import (
 // GitHubConfig is what a GitHubREST needs.
 type GitHubConfig struct {
 	Repository string // owner/name
-	Token      string
+	Token      Credential
 	BaseURL    string // defaults to https://api.github.com
 	// Environment is the GitHub environment of the deploy to dev. Empty means
 	// the repository does not deploy, so a merged change has landed.
@@ -40,6 +40,7 @@ type GitHubConfig struct {
 // asks nothing at all until the time GitHub named.
 type GitHubREST struct {
 	cfg   GitHubConfig
+	hide  redactor
 	owner string
 	path  string // /repos/owner/name
 
@@ -71,8 +72,8 @@ func NewGitHub(cfg GitHubConfig) (*GitHubREST, error) {
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
 		return nil, fmt.Errorf("the repository %q is not owner/name", cfg.Repository)
 	}
-	if cfg.Token == "" {
-		return nil, errors.New("a GitHub token is needed")
+	if cfg.Token == nil {
+		return nil, errors.New("a GitHub credential is needed")
 	}
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = "https://api.github.com"
@@ -90,6 +91,16 @@ func NewGitHub(cfg GitHubConfig) (*GitHubREST, error) {
 	}, nil
 }
 
+// token returns the credential for one request.
+func (g *GitHubREST) token(ctx context.Context) (string, error) {
+	token, err := g.cfg.Token(ctx)
+	if err != nil {
+		return "", fmt.Errorf("get the GitHub credential: %w", err)
+	}
+	g.hide.add(token)
+	return token, nil
+}
+
 // send makes one request below the base URL and returns the body of a 2xx.
 //
 // An error is a RefusedError when GitHub understood and said no. Everything
@@ -99,7 +110,7 @@ func (g *GitHubREST) send(ctx context.Context, method, target string, in any) (b
 	what := method + " " + strings.TrimPrefix(target, g.cfg.BaseURL)
 	what, _, _ = strings.Cut(what, "?")
 	fail := func(err error) error {
-		return errors.New("GitHub: " + strings.ReplaceAll(what+": "+err.Error(), g.cfg.Token, "***"))
+		return errors.New("GitHub: " + g.hide.clean(what+": "+err.Error()))
 	}
 	now := g.cfg.Now()
 	g.mu.Lock()
@@ -121,7 +132,11 @@ func (g *GitHubREST) send(ctx context.Context, method, target string, in any) (b
 	if err != nil {
 		return nil, "", fail(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+g.cfg.Token)
+	token, err := g.token(ctx)
+	if err != nil {
+		return nil, "", fail(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", "lode-runner")
@@ -178,7 +193,7 @@ func (g *GitHubREST) send(ctx context.Context, method, target string, in any) (b
 			msg.Message += ": " + e.Message
 		}
 	}
-	msg.Message = strings.ReplaceAll(msg.Message, g.cfg.Token, "***")
+	msg.Message = g.hide.clean(msg.Message)
 	if wait := g.tooMuch(resp, msg.Message, now); wait > 0 {
 		return nil, "", fail(fmt.Errorf("too many requests; waiting %s", wait.Round(time.Second)))
 	}

@@ -63,11 +63,17 @@ type Repo interface {
 	// both sides are kept. It returns the branch's new head.
 	Save(ctx context.Context, branch, bundle string) (Saved, error)
 	// Push sends branch to GitHub, only if the remote is where the runner last
-	// left it. It returns ErrHeadMoved when somebody else pushed.
+	// left it. It returns ErrHeadMoved when somebody else pushed, and
+	// ErrWorkflowChange when no machine may push it.
 	Push(ctx context.Context, branch string) (sha string, err error)
 	// PushSaved keeps unfinished work on GitHub under another name, and
-	// returns that name for the report.
+	// returns that name for the report. Like Push, it refuses work with a
+	// change of a workflow in it.
 	PushSaved(ctx context.Context, branch string) (name string, err error)
+	// Pack writes everything kept of branch to base+".bundle", for git fetch,
+	// and to base+".patch", for reading: work that must not reach GitHub, or
+	// cannot. It replaces both files whole.
+	Pack(ctx context.Context, branch, base string) error
 	// Rebase moves branch onto the default branch. It returns ErrConflict and
 	// changes nothing when that needs a person or an agent.
 	Rebase(ctx context.Context, branch string) (sha string, err error)
@@ -192,6 +198,9 @@ type Usage struct {
 	LastCallAt  time.Time
 	OutOfMoney  bool // a call was refused because it did not fit
 	Down        bool // the provider has not answered lately
+	// Stopped says why the meter refuses every further call of this launch: it
+	// saw a cost that it could not count. Empty as long as all is well.
+	Stopped string
 }
 
 // ErrHeadMoved means somebody else changed the branch.
@@ -199,6 +208,12 @@ var ErrHeadMoved = errorString("the branch has moved")
 
 // ErrConflict means a rebase stopped on a conflict.
 var ErrConflict = errorString("the change conflicts with the default branch")
+
+// ErrWorkflowChange means the branch changes something under
+// .github/workflows. GitHub runs a branch's own version of its workflows, so
+// a push would run an agent's code on the CI machines before anybody has read
+// it. Such work goes to a person as files.
+var ErrWorkflowChange = errorString("the change touches .github/workflows")
 
 // ErrFenced means another runner drives the run. The caller has nothing left
 // to do but exit.

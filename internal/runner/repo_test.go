@@ -532,7 +532,7 @@ func TestTheTokenStaysOutOfSight(t *testing.T) {
 	t.Setenv("GIT_CURL_VERBOSE", "1")
 	t.Setenv("no_proxy", "127.0.0.1")
 	r, err := runner.NewRepo(runner.RepoConfig{
-		Dir: t.TempDir(), URL: srv.URL + "/o/r", Token: token, AuthorName: "Agent", AuthorEmail: "agent@example.com",
+		Dir: t.TempDir(), URL: srv.URL + "/o/r", Token: runner.FixedToken(token), AuthorName: "Agent", AuthorEmail: "agent@example.com",
 	})
 	if err != nil {
 		t.Fatal(err)
