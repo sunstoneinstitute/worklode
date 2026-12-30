@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
 import { HttpError, failure, queryKeys } from "./queries"
+import { markStale } from "./query-client"
 import type { components } from "./schema"
 
 export type ProjectProgress = components["schemas"]["ProjectProgress"]
@@ -275,12 +276,15 @@ export function useProgressLive(project: string, ready: boolean) {
  * read again (WL-REQ-1337).
  */
 export function useProgressActs(project: string, refresh: (doc?: number) => void) {
+  const queryClient = useQueryClient()
   return useMemo(() => {
     const params = { path: { id: project } }
     async function sent<T>(call: Promise<{ data?: T; error?: object; response: Response }>, doc?: number) {
       const { data, error, response } = await call
       // A refusal means the page was out of date, so it is read again either way
       refresh(doc)
+      // The document, the task lists and the reviews show it too
+      void markStale(queryClient)
       if (error) throw failure(error, response)
       return data as T
     }
@@ -294,7 +298,7 @@ export function useProgressActs(project: string, refresh: (doc?: number) => void
       confirm: () => sent(api.POST("/api/v1/projects/{id}/progress/rally/confirm", { params })),
       discard: () => sent(api.POST("/api/v1/projects/{id}/progress/rally/discard", { params })),
     }
-  }, [project, refresh])
+  }, [project, refresh, queryClient])
 }
 
 export type ProgressActs = ReturnType<typeof useProgressActs>

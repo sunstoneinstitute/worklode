@@ -4,3 +4,22 @@ export function asWords(note: string) {
   const words = note.replaceAll(/[-_]/g, " ")
   return words[0].toUpperCase() + words.slice(1)
 }
+
+/** The stage a dependency is for, as the types name it: `specDependsOn` is for the design */
+const STAGES: Record<string, string> = { spec: "design", build: "build", deploy: "deployment" }
+
+/** The kind of a dependency between tasks: "spec" reads "for design" */
+export function stageWords(kind: string) {
+  return `for ${STAGES[kind] ?? kind}`
+}
+
+/**
+ * A link's type as a verb and what follows its object: `specDependsOn` is
+ * ["depends on", "for design"], so a sentence can put the object between them.
+ * Any other type is its own words: `conflictsWith` reads "conflicts with".
+ */
+export function linkWords(type = ""): [verb: string, tail: string] {
+  const stage = /^(\w+)DependsOn$/.exec(type)?.[1]
+  if (stage) return ["depends on", stageWords(stage)]
+  return [type.replaceAll(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`), ""]
+}
