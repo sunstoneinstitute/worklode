@@ -242,7 +242,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return errors.New("timed out")
 		}
-		return ctx.Err()
+		return errors.New("the run was stopped")
 	case <-time.After(d):
 		return nil
 	}

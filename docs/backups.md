@@ -191,7 +191,8 @@ writes going on meanwhile do not disturb it.
 It reads the live database through a role that can read everything and write
 nothing, and refuses to run with any other. Its Kubernetes account can create
 and delete one cluster only, `worklode-postgres-restore-check`, and an admission
-policy stops that copy from archiving. If a run is killed, a second job at 07:45
+policy stops that copy from archiving. A damaged backup shows as a failure
+after 45 minutes, because the operator retries for that long. If a run is killed, a second job at 07:45
 UTC removes the copy.
 
 Tables marked `UNLOGGED` are never in a backup, so one with rows in it fails the
@@ -203,7 +204,8 @@ check. That is intended.
 |---|---|
 | `object(s) differ` | treat the backups as broken. Look at `mismatches`, take a new base backup, run the check again |
 | `WAL segment … was not archived` | archiving is stuck, and the volume may be filling: [Archiving fails](#archiving-fails) |
-| `could not be recovered`, `did not come up` | the base backup or a WAL file is damaged or missing. Take a new base backup now, then run the check again |
+| `could not be recovered`, `did not come up` | the base backup or a WAL file is damaged or missing. Take a new base backup now, then run the check again. To see the reason, apply `deploy/components/postgres-restore/trial.yaml` and read the logs of its `full-recovery` pods; delete the trial afterwards |
+| `the run was stopped` | Kubernetes ended the job. Run it again |
 | `has no completed backup`, `the newest backup is … old` | look at `kubectl -n worklode get backup` for the reason |
 | `no moment without a write in flight` | the database was never quiet for an instant in ten minutes. Run it again at a calmer time |
 
