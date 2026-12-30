@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -798,14 +797,14 @@ func TestOnlyTheCrewChangesThePlan(t *testing.T) {
 		}
 	}
 
-	// The same rules hold in the cockpit.
-	headers := map[string]string{"Sec-Fetch-Site": "same-origin", "Cookie": "wl_session=" + browser}
-	for path, form := range map[string]url.Values{
-		"/projects/proj/deliverables":                         {"name": {"Olga's map"}},
-		"/deliverables/" + v.pieces[pieceDataset] + "/report": {"state": {"failed"}},
+	// The same rules hold in the web app, which signs its requests with the
+	// session of whoever is at the browser.
+	for path, body := range map[string]any{
+		"/projects/proj/deliverables":                         model.CreateDeliverableInput{Name: "Olga's map"},
+		"/deliverables/" + v.pieces[pieceDataset] + "/report": model.ReportDeliverableInput{State: "failed"},
 	} {
-		if rr := doForm(t, h, path, form, headers); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "ask the project lead to add you") {
-			t.Errorf("olga posts the form %s = %d: %s", path, rr.Code, rr.Body)
+		if rr := webReq(t, h, browser, "POST", "/api/v1"+path, body); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), says) {
+			t.Errorf("olga sends %s from the web app = %d: %s", path, rr.Code, rr.Body)
 		}
 	}
 
