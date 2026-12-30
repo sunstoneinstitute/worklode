@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"runtime"
 	"sync"
 
@@ -45,10 +46,39 @@ func main() {
 	flag.StringVar(&o.write, "write", "", "write the random scenarios to this directory and play nothing")
 	flag.IntVar(&o.parallel, "parallel", max(1, runtime.NumCPU()/2), "how many nights to play at once")
 	flag.Parse()
+	if o.totalsOnly && os.Getenv(muted) == "" {
+		os.Exit(runMuted())
+	}
 	if err := run(os.Stdout, o, flag.Args()); err != nil {
-		fmt.Fprintln(os.Stderr, "nightsim:", err)
+		out := os.Stderr
+		if o.totalsOnly {
+			out = os.Stdout // the only one that is shown; run's own errors name nothing then
+		}
+		fmt.Fprintln(out, "nightsim:", err)
 		os.Exit(1)
 	}
+}
+
+// muted marks the process that plays the nights of -totals-only.
+const muted = "NIGHTSIM_MUTED"
+
+// runMuted plays in a second process and shows what that one prints on
+// standard output, so that not even a crash can name a scenario. It returns
+// the exit status.
+func runMuted() int {
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "nightsim:", err)
+		return 1
+	}
+	cmd := exec.Command(self, os.Args[1:]...)
+	cmd.Env = append(os.Environ(), muted+"=1")
+	cmd.Stdout = os.Stdout
+	if cmd.Run() != nil {
+		fmt.Fprintln(os.Stderr, "nightsim: the nights were not all played")
+		return 1
+	}
+	return 0
 }
 
 func run(out io.Writer, o options, paths []string) error {

@@ -156,7 +156,7 @@ func (m *machine) call(b *box, amount int64) verdict {
 	if err != nil {
 		panic(fmt.Sprintf("simulator: %v", err))
 	}
-	req.Header.Set("X-Api-Key", b.spec.Env[envMeterKey])
+	req.Header.Set("Authorization", "Bearer "+b.spec.Env[envMeterKey])
 	socket := filepath.Join(m.meter.SocketDir(b.spec.Agent.ID), meter.SocketName)
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
@@ -179,7 +179,7 @@ func (m *machine) call(b *box, amount int64) verdict {
 }
 
 // envMeterKey is where the agent finds its key for the meter.
-const envMeterKey = "ANTHROPIC_API_KEY"
+const envMeterKey = "ANTHROPIC_AUTH_TOKEN"
 
 // meterPort is the meter as one runner process sees it, on the world's clock.
 type meterPort struct {

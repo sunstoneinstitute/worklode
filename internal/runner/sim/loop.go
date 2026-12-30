@@ -117,7 +117,7 @@ func (l *loop) sawCall(method, p string, status int, body []byte) {
 // open starts one session.
 func (l *loop) open() {
 	s := &session{l: l, proc: &process{name: fmt.Sprintf("session %d", len(l.sessions)+1)}}
-	s.client = cli.NewClientWithTransport(cli.Config{ServerURL: "http://worklode.sim", Token: l.b.agentToken}, &link{b: l.b, proc: s.proc})
+	s.client = cli.NewClientWithTransport(cli.Config{ServerURL: serverURL, Token: l.b.agentToken}, &link{b: l.b, proc: s.proc})
 	l.sessions = append(l.sessions, s)
 	s.soon(s.next)
 }

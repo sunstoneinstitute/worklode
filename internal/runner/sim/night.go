@@ -148,7 +148,11 @@ func (s *seat) boot() error {
 			return string(p) + " " + a.Task, nil
 		},
 		Env: func(taskToken, meterKey string) map[string]string {
-			return map[string]string{"LODE_TOKEN": taskToken, envMeterKey: meterKey}
+			return map[string]string{
+				"LODE_SERVER": serverURL, "LODE_TOKEN": taskToken,
+				envMeterKey: meterKey, "ANTHROPIC_MODEL": microModel, "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "32000",
+				"GIT_AUTHOR_NAME": "Worklode", "GIT_AUTHOR_EMAIL": "worklode@example.com",
+			}
 		},
 		Log: func(line string) { n.w.logf("%s: %s", s.proc.name, line) },
 	}

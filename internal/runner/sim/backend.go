@@ -52,6 +52,7 @@ const (
 	projectKey    = "SIM"
 	ownerToken    = "wl_00000000000000000000000000000000000a11ce"
 	webhookSecret = "simulated"
+	serverURL     = "http://worklode.sim"
 )
 
 func newBackend(w *World, mutant Mutant) (*backend, error) {
@@ -78,7 +79,7 @@ func newBackend(w *World, mutant Mutant) (*backend, error) {
 // client talks to the server as token's owner, over a network that never
 // fails. Controllers get a faulty one from link.
 func (b *backend) client(token string) *cli.Client {
-	return cli.NewClientWithTransport(cli.Config{ServerURL: "http://worklode.sim", Token: token}, &link{b: b})
+	return cli.NewClientWithTransport(cli.Config{ServerURL: serverURL, Token: token}, &link{b: b})
 }
 
 // setUp gives the server the scenario's tasks, each made at its own time.

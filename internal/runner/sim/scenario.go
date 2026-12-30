@@ -9,6 +9,23 @@
 // score (score.go) is read off the world, never off what a controller says,
 // except for the one point that asks whether the report was honest.
 //
+// Where a night here is kinder than a real one, a clean score proves less:
+//
+//   - The world stands where the runner's GitHub client and its launcher stand,
+//     so internal/runner/github.go, checks.go and internal/runner/sandbox are
+//     not played. TestExportIsTheScripts holds the export to the real script.
+//   - A call takes no time, and the runner does one thing after another
+//     (Config.Parallel 1), so nothing here finds a race.
+//   - A process dies at its next call to the outside, after the call's effect,
+//     and never in the middle of writing a file or of a git command.
+//   - A minute of an agent holds one and a half times what it costs at the
+//     meter. A real call holds the price of its longest possible answer.
+//   - An agent is always right about what it did, writes no line that conflicts
+//     after a rebase, and never has a doubt to report.
+//   - Every webhook arrives, at once. The merge queue tests each change on the
+//     main of that moment and starts nothing again when another one leaves.
+//   - A second controller sits on another machine with a disk of its own.
+//
 // Nothing here ships. cmd/nightsim is the command for people.
 package sim
 
