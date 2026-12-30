@@ -207,10 +207,13 @@ function fillClipboard(data: Record<string, string>) {
   removeEventListener("copy", fill, { capture: true })
 }
 
-const textOf = (source: string) => {
-  const doc = new DOMParser().parseFromString(source, "text/html")
-  for (const el of doc.querySelectorAll("style, script, title")) el.remove()
-  return doc.body.textContent
+/** The plain text a browser puts beside HTML on the clipboard */
+function textOf(source: string) {
+  const el = document.body.appendChild(document.createElement("div"))
+  el.append(...new DOMParser().parseFromString(source, "text/html").body.childNodes)
+  const text = el.innerText
+  el.remove()
+  return text
 }
 
 async function* menuItem(c: Context, names?: RegExp): Step {

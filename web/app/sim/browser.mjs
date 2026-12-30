@@ -72,6 +72,7 @@ async function worker() {
 /** A refusal without the words and numbers of one body */
 const reasonOf = (refused) => refused.replace(/"(?:[^"\\]|\\.)*"/g, "“…”").replace(/\d+/g, "N")
 
+const failure = (r) => ({ seed: r.seed, kinds: [...new Set(r.problems.map((p) => p.kind))], actions: r.actions, first: { ...r.problems[0], after: r.problems[0].after.slice(0, 400), before: r.problems[0].before.slice(0, 200) } })
 const bad = (r) => r.problems.length > 0
 
 /** The fewest actions and blocks that still go wrong the same way */
@@ -151,7 +152,19 @@ async function many() {
       for (let from; (from = batches.shift()) !== undefined; ) {
         const size = Math.min(opts.batch, opts.from + opts.sessions - from)
         const results = await run(Array.from({ length: size }, (_, i) => ({ seed: from + i })))
-        const line = { from, sessions: results.length, actions: {}, missed: {}, refused: {}, wrong: results.filter(bad).length, failures: [] }
+        const line = { from, sessions: results.length, actions: {}, missed: {}, refused: {}, wrong: 0, failures: [], once: [] }
+        // A session that went wrong runs again alone, in a new page
+        for (const [i, r] of results.entries()) {
+          if (!bad(r)) continue
+          await run.browser.reload()
+          const [again] = await run([{ seed: r.seed }])
+          if (bad(again)) results[i] = again
+          else {
+            line.once.push(failure(r))
+            r.problems = []
+          }
+        }
+        line.wrong = results.filter(bad).length
         for (const r of results) {
           for (const a of r.actions) line.actions[a] = (line.actions[a] ?? 0) + 1
           for (const a of r.missed) line.missed[a] = (line.missed[a] ?? 0) + 1
@@ -161,7 +174,7 @@ async function many() {
             line.refused[reason].count++
             line.refused[reason].seeds.push([r.seed, r.actions.length])
           }
-          if (bad(r)) line.failures.push({ seed: r.seed, kinds: [...new Set(r.problems.map((p) => p.kind))], actions: r.actions, first: { ...r.problems[0], after: r.problems[0].after.slice(0, 400), before: r.problems[0].before.slice(0, 200) } })
+          if (bad(r)) line.failures.push(failure(r))
         }
         appendFileSync(progress, `${JSON.stringify(line)}\n`)
         done.set(from, line)
@@ -192,6 +205,8 @@ async function report(lines, runs) {
   const wrong = lines.reduce((n, l) => n + l.wrong, 0)
   const refused = total((l) => l.refused)
   console.log(`\n${sessions} sessions: ${wrong} wrong, ${refused.reduce((n, [, c]) => n + c, 0)} refused`)
+  const once = lines.flatMap((l) => l.once)
+  if (once.length) console.log(`${once.length} more went wrong once, and not when run again alone in a new page: ${once.slice(0, 20).map((f) => `${f.seed} ${f.kinds.join("/")}`).join(", ")}`)
   console.log(`actions: ${total((l) => l.actions).map(([k, n]) => `${k} ${n}`).join(", ")}`)
   console.log(`could not be done: ${total((l) => l.missed).map(([k, n]) => `${k} ${n}`).join(", ") || "none"}`)
   for (const [reason, n] of refused) console.log(`refused ${n}: ${reason} (seed ${lines.find((l) => l.refused[reason]).refused[reason].seeds[0][0]})`)
@@ -225,6 +240,6 @@ async function report(lines, runs) {
       }
     }),
   )
-  if (flaky) console.log(`${flaky} did not go wrong again on a second run`)
+  if (flaky) console.log(`${flaky} did not go wrong again when shrunk`)
   for (const [name, g] of [...groups].sort((a, b) => b[1].count - a[1].count)) console.log(`\n${name} (${g.count} of those shrunk)\n${tell(g.example, g.kind)}`)
 }

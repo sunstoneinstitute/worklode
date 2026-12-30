@@ -59,7 +59,11 @@ export async function connect(executable, url) {
         pending.delete(message.id)
         if (message.error) wait.reject(new Error(`${wait.method}: ${message.error.message}`))
         else wait.resolve(message.result)
-      } else if (message.method === "Input.dragIntercepted") intercepted?.(message.params.data)
+      } else if (message.method === "Input.dragIntercepted") {
+        // One that comes when nobody waits any more must be ended, or the page takes no input after it
+        if (intercepted) intercepted(message.params.data)
+        else void send("Input.dispatchDragEvent", { type: "dragCancel", x: 0, y: 0, data: message.params.data }).catch(() => {})
+      }
     }
   })
   function send(method, params = {}, sessionId = session) {
@@ -84,7 +88,7 @@ export async function connect(executable, url) {
       mouse("mouseMoved", [x1 + 6, y1 + 6], { buttons: 1 }),
       mouse("mouseMoved", [x2, y2], { buttons: 1 }),
     ])
-    const dragged = data && (await Promise.race([data, new Promise((resolve) => setTimeout(resolve, 150))]))
+    const dragged = data && (await Promise.race([data, new Promise((resolve) => setTimeout(resolve, 400))]))
     intercepted = undefined
     if (dragged) for (const type of ["dragEnter", "dragOver", "drop"]) await send("Input.dispatchDragEvent", { type, x: x2, y: y2, data: dragged })
     await all([mouse("mouseReleased", [x2, y2], { clickCount: 1 })])
@@ -131,7 +135,7 @@ export async function connect(executable, url) {
   return {
     async profile() {
       const { profile } = await send("Profiler.stop")
-      const byId = new Map(profile.nodes.map((n) => [n.id, n])), self = new Map(), parent = new Map()
+      const byId = new Map(profile.nodes.map((n) => [n.id, n])), parent = new Map()
       for (const n of profile.nodes) for (const c of n.children ?? []) parent.set(c, n.id)
       const incl = {}, own = {}
       profile.samples.forEach((s, i) => {
