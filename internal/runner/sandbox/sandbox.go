@@ -22,6 +22,28 @@
 // three stay inside it whatever symlinks it holds. Git runs on it inside a
 // sandbox, in Export too.
 //
+// # The Docker daemon
+//
+// Docker takes the daemon from DOCKER_HOST, or from the current context, like
+// every docker command. It touches only what carries its own labels, so it can
+// share a daemon with others.
+//
+// Whoever may use a system daemon is root on its host. A rootless daemon of a
+// dedicated user takes that away, and a way out of a container then ends as
+// nobody in particular. The runner has to be that same user. Rootless Docker
+// enforces a limit only when the user's systemd has the cgroup controller for
+// it, which takes cgroup v2:
+//
+//   - memory and processes: delegated by default. Without them, or without
+//     systemd, Docker would drop the limits in silence. Start refuses then,
+//     because one agent could take the host down.
+//   - CPU: not delegated by default. Without it an agent may use every core,
+//     which is logged. `Delegate=cpu` for user@.service brings the limit back.
+//   - disk: no Docker daemon limits it here. List measures instead, see Limits.
+//
+// AppArmor does not work in a rootless daemon either. Seccomp does. A system
+// daemon with userns-remap is refused: nobody could give it a workspace.
+//
 // # A Kubernetes Job
 //
 // WL-REQ-1562 names a Job as the executor of dispatch. Everything specific to
@@ -54,7 +76,9 @@ package sandbox
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
+	"flag"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -152,13 +176,14 @@ func baseCommit(spec runner.Spec) (string, error) {
 const (
 	LabelRun       = "worklode.run"
 	LabelAgent     = "worklode.agent"
-	LabelRole      = "worklode.role" // RoleAgent or RoleExport
+	LabelRole      = "worklode.role"
 	labelWorkspace = "worklode.workspace"
 	labelBranch    = "worklode.branch"
 	labelBase      = "worklode.base"
 
 	RoleAgent  = "agent"
 	RoleExport = "export"
+	roleOwner  = "owner" // changes who owns a workspace, for a rootless daemon
 )
 
 // Where things are inside a sandbox. The paths of the workspace end up in the
@@ -169,7 +194,7 @@ const (
 	scratchPath   = "/scratch"
 	socketPath    = "/run/meter"
 	// SocketName is the file the meter listens on, in the directory
-	// Config.Sockets names.
+	// DockerConfig.Sockets names.
 	SocketName = "meter.sock"
 )
 
@@ -198,34 +223,62 @@ type Mount struct {
 	ReadOnly bool
 }
 
-// Limits bound what one sandbox may use. Zero values take the defaults.
+// Limits bound what one sandbox may use. A zero takes the default.
 type Limits struct {
-	MemoryBytes int64   // default 8 GiB, no swap
-	CPUs        float64 // default 4
-	PIDs        int64   // default 4096
-	// DiskBytes bounds the workspace and the scratch space together, default
-	// 20 GiB. Docker has no quota for either on most file systems, so List
-	// measures and kills, the way the kubelet evicts a pod. FileBytes, default
-	// 8 GiB, is the kernel's own limit on any single file.
+	CPUs        float64 // never more than the host has
+	MemoryBytes int64   // there is no swap on top of it
+	PIDs        int64
+	// DiskBytes bounds the workspace and the scratch space together. Docker
+	// has no quota for either on most file systems, so List measures and kills,
+	// the way the kubelet evicts a pod. FileBytes is the kernel's own limit on
+	// any single file.
 	DiskBytes int64
 	FileBytes int64
 }
 
+const gib = 1 << 30
+
+// DefaultLimits fit the host the first runs share with CI, 48 cores and 251 GB
+// (docs/self-hosted-runner.md): four agents leave it a third of the cores.
+var DefaultLimits = Limits{
+	CPUs:        8,
+	MemoryBytes: 16 * gib,
+	PIDs:        4096,
+	DiskBytes:   40 * gib,
+	FileBytes:   8 * gib,
+}
+
 func (l Limits) withDefaults() Limits {
-	const gib = 1 << 30
-	def := func(v *int64, d int64) {
-		if *v == 0 {
-			*v = d
-		}
-	}
-	def(&l.MemoryBytes, 8*gib)
-	def(&l.PIDs, 4096)
-	def(&l.DiskBytes, 20*gib)
-	def(&l.FileBytes, 8*gib)
-	if l.CPUs == 0 {
-		l.CPUs = 4
-	}
+	l.CPUs = cmp.Or(l.CPUs, DefaultLimits.CPUs)
+	l.MemoryBytes = cmp.Or(l.MemoryBytes, DefaultLimits.MemoryBytes)
+	l.PIDs = cmp.Or(l.PIDs, DefaultLimits.PIDs)
+	l.DiskBytes = cmp.Or(l.DiskBytes, DefaultLimits.DiskBytes)
+	l.FileBytes = cmp.Or(l.FileBytes, DefaultLimits.FileBytes)
 	return l
+}
+
+// AddFlags defines a flag for each limit an operator may want to change. A
+// cobra command takes them with Flags().AddGoFlagSet.
+func (l *Limits) AddFlags(fs *flag.FlagSet) {
+	*l = l.withDefaults()
+	fs.Float64Var(&l.CPUs, "sandbox-cpus", l.CPUs, "CPUs one agent may use")
+	fs.Int64Var(&l.PIDs, "sandbox-pids", l.PIDs, "processes and threads one agent may have")
+	fs.Var((*gibibytes)(&l.MemoryBytes), "sandbox-memory-gib", "memory one agent may use, in GiB")
+	fs.Var((*gibibytes)(&l.DiskBytes), "sandbox-disk-gib", "disk one agent may fill, in GiB")
+}
+
+// gibibytes is a number of bytes that is given in GiB on the command line.
+type gibibytes int64
+
+func (g *gibibytes) String() string { return strconv.FormatInt(int64(*g)/gib, 10) }
+
+func (g *gibibytes) Set(s string) error {
+	n, err := strconv.ParseInt(s, 10, 32)
+	if err != nil || n < 1 {
+		return errors.New("want a whole number of GiB")
+	}
+	*g = gibibytes(n * gib)
+	return nil
 }
 
 // agentName is the sandbox's name. Two launches of one agent collide on it,

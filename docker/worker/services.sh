@@ -9,8 +9,10 @@ set -euo pipefail
 data=$1/postgres
 cp -r /usr/share/worklode/postgres "$data"
 chmod 700 "$data"
-# It dies with the sandbox and nothing reads it again, so it never syncs.
+# It dies with the sandbox and nothing reads it again, so it never syncs. The
+# tests of many packages at once take more than the usual 100 connections.
 postgres -D "$data" -c listen_addresses=localhost -c unix_socket_directories=/tmp \
+  -c max_connections=400 \
   -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off \
   >"$1/postgres.log" 2>&1 &
 for _ in {1..100}; do

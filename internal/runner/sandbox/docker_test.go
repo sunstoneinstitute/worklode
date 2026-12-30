@@ -2,9 +2,13 @@ package sandbox
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -18,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/docker/worker"
 	"github.com/sunstoneinstitute/worklode/internal/runner"
 )
 
@@ -42,15 +47,44 @@ var buildTestImage = sync.OnceValues(func() (string, error) {
 	if out, err := exec.Command("docker", "version").CombinedOutput(); err != nil {
 		return "", fmt.Errorf("%w: %s", errNoDocker, oneLine(out))
 	}
-	const base, image = "worklode-sandbox-test-base", "worklode-sandbox-test"
+	root := filepath.Join("..", "..", "..", "docker", "worker")
+	dockerfile, err := os.ReadFile(filepath.Join(root, "Dockerfile"))
+	if err != nil {
+		return "", err
+	}
+	lode, err := os.ReadFile("testdata/lode")
+	if err != nil {
+		return "", err
+	}
+	// The tag says what is in it, so jobs that share a daemon share the image
+	// and never see one of another commit.
+	digest := sha256.New()
+	digest.Write(dockerfile)
+	digest.Write(lode)
+	err = fs.WalkDir(worker.Files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := worker.Files.ReadFile(name)
+		digest.Write(b)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	tag := fmt.Sprintf("%x", digest.Sum(nil))[:16]
+	base, image := "worklode-sandbox-test-base:"+tag, "worklode-sandbox-test:"+tag
+	if exec.Command("docker", "image", "inspect", image).Run() == nil {
+		return image, nil
+	}
 	build := func(args ...string) error {
-		if out, err := exec.Command("docker", append([]string{"build", "--quiet"}, args...)...).CombinedOutput(); err != nil {
+		args = append([]string{"build", "--quiet", "--label", "worklode.image=test"}, args...)
+		if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("build the test image: %w: %s", err, oneLine(out))
 		}
 		return nil
 	}
-	root := filepath.Join("..", "..", "..")
-	if err := build("--target", "base", "--tag", base, "--file", filepath.Join(root, "docker/worker/Dockerfile"), root); err != nil {
+	if err := build("--target", "base", "--tag", base, "--file", filepath.Join(root, "Dockerfile"), filepath.Join(root, "..", "..")); err != nil {
 		return "", err
 	}
 	dir, err := os.MkdirTemp("", "worklode-test-image")
@@ -58,10 +92,6 @@ var buildTestImage = sync.OnceValues(func() (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	lode, err := os.ReadFile("testdata/lode")
-	if err != nil {
-		return "", err
-	}
 	err = errors.Join(StandIn(dir),
 		os.WriteFile(filepath.Join(dir, "lode"), lode, 0o755),
 		os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM "+base+"\nCOPY claude lode /usr/local/bin/\n"), 0o644))
@@ -133,6 +163,16 @@ func TestDockerIsolation(t *testing.T) {
 	const canary = "a-credential-of-the-runner"
 	t.Setenv("GITHUB_TOKEN", canary)
 	t.Setenv("ANTHROPIC_API_KEY", canary)
+	// Nor must the proxies of its Docker configuration, which docker hands to
+	// every container it creates.
+	image := testImage(t)
+	config := t.TempDir()
+	write(t, filepath.Join(config, "config.json"), `{"proxies": {"default": {"httpProxy": "http://u:`+canary+`@proxy:1",
+		"httpsProxy": "http://u:`+canary+`@proxy:1", "allProxy": "http://u:`+canary+`@proxy:1", "noProxy": "`+canary+`"}}}`)
+	t.Setenv("DOCKER_CONFIG", config)
+	if out := dockerOutput(t, "run", "--rm", "--network", "none", "--entrypoint", "env", image); !strings.Contains(out, canary) {
+		t.Errorf("docker did not hand over its proxies, so this proves nothing:\n%s", out)
+	}
 
 	p, m, otherMeter := newProject(t), newMeter(t), newMeter(t)
 	l := newDocker(t, m, Limits{})
@@ -200,8 +240,13 @@ func TestDockerIsolation(t *testing.T) {
 	if out := output(t, ws, "/proc/net/route"); out != "" {
 		t.Errorf("routes:\n%s", out)
 	}
-	if out := strings.Fields(output(t, ws, "id -u; id -G")); slices.Contains(out, "0") || len(out) != 2 {
-		t.Errorf("uid and groups: %v", out)
+	info, err := l.daemon(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, gid := sandboxUser(info)
+	if out := output(t, ws, "id -u; id -G"); uid == 0 || out != fmt.Sprintf("%d\n%d", uid, gid) {
+		t.Errorf("uid and groups: %q", out)
 	}
 	if out := output(t, ws, "CapInh"); !strings.HasSuffix(out, "NoNewPrivs:\t1\nSeccomp:\t2") ||
 		strings.Count(out, "0000000000000000") != 5 {
@@ -210,7 +255,7 @@ func TestDockerIsolation(t *testing.T) {
 
 	// Two credentials, and no other name than the ones known here.
 	secrets := map[string]string{"LODE_TOKEN": testToken, "ANTHROPIC_API_KEY": testMeterKey}
-	known := strings.Fields(`ANTHROPIC_API_KEY ANTHROPIC_BASE_URL BASH_DEFAULT_TIMEOUT_MS BASH_MAX_TIMEOUT_MS
+	known := strings.Fields(`ALL_PROXY FTP_PROXY all_proxy ftp_proxy ANTHROPIC_API_KEY ANTHROPIC_BASE_URL BASH_DEFAULT_TIMEOUT_MS BASH_MAX_TIMEOUT_MS
 		CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL
 		CLAUDE_CODE_RETRY_WATCHDOG CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS CLAUDE_CODE_TMPDIR DISABLE_AUTOUPDATER
 		DISABLE_ERROR_REPORTING DISABLE_TELEMETRY DISABLE_UPDATES GOLANG_VERSION GOPATH GOTOOLCHAIN HOME HOSTNAME
@@ -392,18 +437,47 @@ func TestDockerRemovesEverything(t *testing.T) {
 	}
 }
 
+// A container that only has the name of a sandbox belongs to somebody else.
+func TestDockerLeavesOthersAlone(t *testing.T) {
+	image := testImage(t)
+	p, m := newProject(t), newMeter(t)
+	l := newDocker(t, m, Limits{})
+	id := nextID()
+	name := agentName(id)
+	foreign := strings.TrimSpace(dockerOutput(t, "run", "--detach", "--name", name, "--network", "none", "--entrypoint", "sleep", image, "600"))
+	t.Cleanup(func() { dockerOutput(t, "rm", "--force", "--volumes", foreign) })
+
+	ctx := t.Context()
+	if err := errors.Join(l.Kill(ctx, id), l.Remove(ctx, id)); err != nil {
+		t.Error(err)
+	}
+	if err := l.Export(ctx, id, io.Discard); !errors.Is(err, ErrUnknown) {
+		t.Errorf("Export: %v", err)
+	}
+	if err := l.Start(ctx, testSpec(id, p.workspace(t), steps(doneLine))); err == nil {
+		t.Error("Start took somebody else's container for its own")
+	}
+	if list, err := l.List(ctx, id); err != nil || len(list) != 0 {
+		t.Errorf("List = %v, %v", list, err)
+	}
+	if state := dockerOutput(t, "inspect", "--format", "{{.State.Status}}", foreign); state != "running\n" {
+		t.Errorf("somebody else's container is %s", state)
+	}
+}
+
 // --- without a daemon -------------------------------------------------------------
 
 func TestCreateArgs(t *testing.T) {
 	spec := testSpec(9, "/srv/ws", "x")
-	args, err := createArgs(agentSettings(spec, "worker:1", "/srv/meter/9", "abc", 1000, 1000, Limits{}.withDefaults()))
+	args, err := createArgs(agentSettings(spec, "worker:1", "/srv/meter/9", "abc", 1007, 1007, Limits{}.withDefaults()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	line := strings.Join(args, " ") + " "
 	for _, want := range []string{
 		"--network none ", "--cap-drop ALL ", "--security-opt no-new-privileges ", "--read-only ",
-		"--user 1000:1000 ", "--restart no ", "--pids-limit 4096 ", "--memory 8589934592 --memory-swap 8589934592 ",
+		"--user 1007:1007 ", "--restart no ", "--pids-limit 4096 ", "--memory 17179869184 --memory-swap 17179869184 ",
+		"--cpus 8 ", "--pull never ", "--env HTTPS_PROXY= --env https_proxy= ",
 		"--label worklode.run=9 ", "--label worklode.agent=9 ", "--hostname worklode-3 ",
 		"--mount type=bind,src=/srv/ws,dst=/workspace ", "--mount type=bind,src=/srv/meter/9,dst=/run/meter,readonly ",
 	} {
@@ -420,7 +494,7 @@ func TestCreateArgs(t *testing.T) {
 		t.Errorf("%d host paths, want 2", n)
 	}
 
-	args, err = createArgs(exportSettings(9, "x", "worker:1", "/srv/ws", "b", "abc", 1000, 1000))
+	args, err = createArgs(exportSettings(9, "x", "worker:1", "/srv/ws", "b", "abc", 1007, 1007))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,6 +509,86 @@ func TestCreateArgs(t *testing.T) {
 	} {
 		if _, err := createArgs(s); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestDaemon(t *testing.T) {
+	full := daemon{MemoryLimit: true, PidsLimit: true, CPUQuota: true, NCPU: 48}
+	rootless := full
+	rootless.SecurityOptions = []string{"name=seccomp,profile=builtin", "name=rootless", "name=cgroupns"}
+	remapped := full
+	remapped.SecurityOptions = []string{"name=userns"}
+	for name, c := range map[string]struct {
+		d  daemon
+		ok bool
+	}{
+		"system":                   {full, true},
+		"rootless":                 {rootless, true},
+		"without memory limits":    {daemon{PidsLimit: true}, false},
+		"without process limits":   {daemon{MemoryLimit: true}, false},
+		"with remapped user ids":   {remapped, false},
+		"without a limit on cores": {daemon{MemoryLimit: true, PidsLimit: true}, true},
+	} {
+		if err := c.d.check(); (err == nil) != c.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if uid, gid := sandboxUser(rootless); uid != workerUID || gid != 0 {
+		t.Errorf("rootless runs as %d:%d", uid, gid)
+	}
+	// Docker refuses more cores than there are, and any limit it cannot keep.
+	for _, c := range []struct {
+		d    daemon
+		want float64
+	}{{full, 8}, {daemon{NCPU: 4, CPUQuota: true}, 4}, {daemon{NCPU: 48}, 0}} {
+		if got := c.d.fit(DefaultLimits).CPUs; got != c.want {
+			t.Errorf("%+v: %v CPUs, want %v", c.d, got, c.want)
+		}
+	}
+	args, err := createArgs(Settings{UID: 1, Limits: Limits{PIDs: 1}})
+	if err != nil || slices.Contains(args, "--cpus") {
+		t.Errorf("a limit of no CPUs is asked for: %v, %v", args, err)
+	}
+}
+
+func TestImageIsNamedByContent(t *testing.T) {
+	for image, ok := range map[string]bool{
+		"worklode-worker:b6e07254fb886791":     true,
+		"localhost:5000/worklode-worker:1f":    true,
+		"worker@sha256:9e90ede802d84ae4c908ce": true,
+		"sha256:9e90ede802d84ae4c908ce":        true,
+		"worklode-worker":                      false,
+		"localhost:5000/worklode-worker":       false,
+		"worklode-worker:latest":               false,
+		"":                                     false,
+	} {
+		_, err := NewDocker(DockerConfig{Image: image, Sockets: func(int64) string { return "" }})
+		if (err == nil) != ok {
+			t.Errorf("%q: %v", image, err)
+		}
+	}
+}
+
+func TestLimitFlags(t *testing.T) {
+	var l Limits
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	l.AddFlags(fs)
+	if l != DefaultLimits {
+		t.Errorf("the defaults are %+v", l)
+	}
+	if err := fs.Parse([]string{"--sandbox-cpus", "2.5", "--sandbox-memory-gib", "6"}); err != nil {
+		t.Fatal(err)
+	}
+	want := DefaultLimits
+	want.CPUs, want.MemoryBytes = 2.5, 6<<30
+	if l != want {
+		t.Errorf("got %+v, want %+v", l, want)
+	}
+	for _, bad := range []string{"0", "-1", "8g", ""} {
+		if err := fs.Parse([]string{"--sandbox-disk-gib", bad}); err == nil {
+			t.Errorf("%q GiB is accepted", bad)
 		}
 	}
 }
