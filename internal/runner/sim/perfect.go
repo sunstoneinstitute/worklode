@@ -7,10 +7,10 @@ import (
 )
 
 // perfect is how many tasks a perfect night could have merged: no accidents,
-// no waiting, the best order, and the owner's limits kept. It counts what
-// people did and what the work really costs, because no controller can change
-// that: a task whose pull request a person closes does not land, a cost factor
-// holds, and a real failure needs its repair.
+// no waiting, the best order, and the owner's limits kept. It counts what no
+// controller can change: a pull request that a person closes, a cost factor
+// and a real failure, when they are sure to come before the merge. One that a
+// lucky order would have escaped does not count.
 //
 // Finding the very best order is a hard problem, so this tries a few good ones
 // and takes the best. It can be one or two too low on a night with many tasks
@@ -53,13 +53,16 @@ func possible(sc *Scenario) map[string]*possibleTask {
 			if f.Task != t.ID {
 				continue
 			}
+			sure := certain(&f, sc.CI.Minutes)
 			switch f.Kind {
 			case PRClosed:
-				theirs = true
+				theirs = theirs || sure
 			case CostFactor:
-				factor *= *f.Params.Factor
+				if sure && slices.Contains([]string{"claimed", "started"}, f.When.Event) {
+					factor *= *f.Params.Factor
+				}
 			case RedCheck:
-				if *f.Params.Cause == "real" {
+				if sure && *f.Params.Cause == "real" {
 					repairs++
 				}
 			}
@@ -80,6 +83,19 @@ func possible(sc *Scenario) map[string]*possibleTask {
 		}
 	}
 	return out
+}
+
+// certain reports whether a fault on a task comes before the task merges,
+// however well the night goes: on the first of an event every change passes,
+// and sooner than the checks and the merge queue can be through.
+func certain(f *Fault, ci float64) bool {
+	if f.When.Task != f.Task || f.When.Nth > 1 {
+		return false
+	}
+	left := map[string]float64{"claimed": 2 * ci, "started": 2 * ci, "pushed": 2 * ci, "pr_opened": 2 * ci,
+		"checks_started": 2 * ci, "checks_green": ci, "queued": ci}
+	most, ok := left[f.When.Event]
+	return ok && f.When.DelayMin < most
 }
 
 // fill takes tasks in an order, each with what blocks it, for as long as the

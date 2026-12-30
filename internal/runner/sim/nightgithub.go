@@ -1,0 +1,234 @@
+package sim
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/sunstoneinstitute/worklode/internal/run"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
+)
+
+// githubPort is the world's GitHub as one runner process reaches it. It stands
+// where the runner's REST client stands, so that client is not played.
+type githubPort struct {
+	h    *Hub
+	proc *process
+}
+
+var _ runner.GitHub = githubPort{}
+
+// ask starts a call: nil when it goes through.
+func (g githubPort) ask() error {
+	g.proc.check()
+	if g.h.w.down("github") {
+		return errNetwork
+	}
+	return nil
+}
+
+// told ends a write: the process may have died on its effect, or the answer
+// may get lost.
+func (g githubPort) told(err error) error {
+	g.proc.acted = true
+	g.proc.check()
+	if g.h.w.losesReply("github") {
+		return errNoReply
+	}
+	return err
+}
+
+func no(what, format string, args ...any) error {
+	return &runner.RefusedError{What: what, Err: fmt.Errorf(format, args...)}
+}
+
+func (g githubPort) PullRequest(_ context.Context, branch string) (*run.PullRequest, error) {
+	if err := g.ask(); err != nil {
+		return nil, err
+	}
+	pr := g.h.pr(branch)
+	if pr == nil {
+		return nil, nil //nolint:nilnil // the interface says so: no pull request is no error
+	}
+	return g.h.show(pr), nil
+}
+
+// show is a pull request as the runner's GitHub client describes one.
+func (h *Hub) show(pr *PullRequest) *run.PullRequest {
+	queued := slices.Contains(h.queue, pr)
+	out := &run.PullRequest{
+		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA,
+		Queued: queued, Dequeued: !queued && pr.dequeued != "", Dequeues: pr.dequeues, UpdatedAt: pr.updated,
+	}
+	if out.Open {
+		out.Conflicting = h.conflicts(pr.head)
+		out.Behind = h.must(h.bare, "github", "merge-base", pr.head, h.heads[mainBranch]) != h.heads[mainBranch]
+	}
+	out.ChecksDone = true
+	add := func(s *suite, fromQueue bool) {
+		for _, j := range s.jobs {
+			c := run.Check{
+				Name: j.name, JobID: j.id, RunID: s.id, Attempt: j.attempt, Conclusion: j.conclusion,
+				FromQueue: fromQueue, PassedBefore: j.passed && j.conclusion != "success", FinishedAt: j.finished,
+			}
+			if j.conclusion != "" && j.conclusion != "success" {
+				c.Log = j.log
+			}
+			if j.conclusion == "" && !fromQueue {
+				out.ChecksDone = false
+			}
+			out.Checks = append(out.Checks, c)
+		}
+	}
+	if pr.checks != nil {
+		add(pr.checks, false)
+	}
+	if pr.inQueue != nil && !queued && out.Open {
+		add(pr.inQueue, true)
+	}
+	return out
+}
+
+func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body string) (*run.PullRequest, error) {
+	if err := g.ask(); err != nil {
+		return nil, err
+	}
+	pr, err := g.h.openPR(branch, title, body)
+	if err != nil {
+		return nil, no("open a pull request", "%w", err)
+	}
+	if err := g.told(nil); err != nil {
+		return nil, err
+	}
+	return g.h.show(pr), nil
+}
+
+func (g githubPort) RerunFailed(_ context.Context, id int64) error {
+	if err := g.ask(); err != nil {
+		return err
+	}
+	if err := g.h.rerunFailed(id); err != nil {
+		return no("repeat the failed jobs", "%w", err)
+	}
+	return g.told(nil)
+}
+
+func (g githubPort) Merge(_ context.Context, number int64, head string) error {
+	if err := g.ask(); err != nil {
+		return err
+	}
+	pr := g.h.byNumber(number)
+	switch {
+	case pr == nil:
+		return no("merge", "no pull request %d", number)
+	case pr.state == "merged":
+		return nil
+	case pr.head != head:
+		return runner.ErrHeadMoved
+	}
+	if err := g.h.enqueue(pr); err != nil {
+		return no("merge", "%w", err)
+	}
+	return g.told(nil)
+}
+
+func (g githubPort) Unqueue(_ context.Context, number int64) error {
+	if err := g.ask(); err != nil {
+		return err
+	}
+	if pr := g.h.byNumber(number); pr != nil {
+		g.h.takeOut(pr)
+	}
+	return g.told(nil)
+}
+
+func (g githubPort) Deploy(_ context.Context, sha string) (run.DeployState, error) {
+	if err := g.ask(); err != nil {
+		return run.DeployNone, err
+	}
+	state, err := g.h.deployOf(sha)
+	if err != nil {
+		return run.DeployNone, no("read the deploy", "%w", err)
+	}
+	return state, nil
+}
+
+func (g githubPort) DefaultBranchHead(context.Context) (string, error) {
+	if err := g.ask(); err != nil {
+		return "", err
+	}
+	return g.h.heads[mainBranch], nil
+}
+
+// repoPort is the runner's real Repo on real git, with the world told of every
+// push. GitHub is a directory, which is gone while the network is.
+type repoPort struct {
+	runner.Repo
+	h    *Hub
+	proc *process
+}
+
+// SetTrailers passes on what the runner wants under every commit.
+func (p repoPort) SetTrailers(branch string, lines []string) {
+	if t, ok := p.Repo.(runner.Trailers); ok {
+		t.SetTrailers(branch, lines)
+	}
+}
+
+func (p repoPort) Prepare(ctx context.Context, dir, branch string) error {
+	p.proc.check()
+	return p.Repo.Prepare(ctx, dir, branch)
+}
+
+func (p repoPort) Save(ctx context.Context, branch, bundle string) (runner.Saved, error) {
+	p.proc.check()
+	return p.Repo.Save(ctx, branch, bundle)
+}
+
+func (p repoPort) Rebase(ctx context.Context, branch string) (string, error) {
+	p.proc.check()
+	p.proc.acted = true
+	return p.Repo.Rebase(ctx, branch)
+}
+
+func (p repoPort) Diff(ctx context.Context, branch string) (run.Diff, error) {
+	p.proc.check()
+	return p.Repo.Diff(ctx, branch)
+}
+
+func (p repoPort) Push(ctx context.Context, branch string) (string, error) {
+	return p.push(ctx, branch, p.Repo.Push)
+}
+
+func (p repoPort) PushSaved(ctx context.Context, branch string) (string, error) {
+	return p.push(ctx, branch, p.Repo.PushSaved)
+}
+
+// push pushes, and loses the answer when a lost reply is due: the hook ends
+// GitHub's side of the connection once the branch has moved.
+func (p repoPort) push(ctx context.Context, branch string, do func(context.Context, string) (string, error)) (string, error) {
+	p.proc.check()
+	p.proc.acted = true
+	lost := !p.h.w.down("github") && p.h.w.losesReply("github")
+	hook := filepath.Join(p.h.bare, "hooks", "post-receive")
+	if lost {
+		if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(hook, []byte("#!/bin/sh\nkill -9 $PPID\n"), 0o755); err != nil {
+			return "", err
+		}
+	}
+	out, err := do(ctx, branch)
+	if lost {
+		if rerr := os.Remove(hook); rerr != nil {
+			return "", errors.Join(err, rerr)
+		}
+	}
+	p.h.pushed(false)
+	p.proc.check()
+	return out, err
+}

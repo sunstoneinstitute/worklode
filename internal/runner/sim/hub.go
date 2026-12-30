@@ -46,6 +46,7 @@ type Hub struct {
 	others int
 	works  map[string]workFound // commit + task: what it holds
 	clash  map[string]bool      // main + head: whether it needs a rebase
+	index  string               // GIT_INDEX_FILE for git, when a call needs one of its own
 }
 
 // PullRequest is one pull request and everything GitHub knows about it.
@@ -58,7 +59,8 @@ type PullRequest struct {
 	head     string
 	state    string // open, closed or merged
 	armed    bool   // merges by itself once the checks pass
-	dequeued string // why it last left the queue without merging
+	dequeued string // why the queue threw it out, since it was last queued
+	dequeues int    // how often that happened
 	mergeSHA string
 	checks   *suite // on head
 	inQueue  *suite // the queue's latest run for it, on the queue's commit
@@ -67,14 +69,13 @@ type PullRequest struct {
 
 // suite is one run of the repository's checks on one commit.
 type suite struct {
-	id       int64
-	sha      string
-	pr       *PullRequest
-	queue    bool
-	spoiled  bool // the queue's own run fails once, whatever the change is
-	dropped  bool // a newer push or a dequeue made it pointless
-	reported bool // its outcome has been told
-	jobs     []*job
+	id      int64
+	sha     string
+	pr      *PullRequest
+	queue   bool
+	spoiled bool // the queue's own run fails once, whatever the change is
+	dropped bool // a newer push or a dequeue made it pointless
+	jobs    []*job
 }
 
 type job struct {
@@ -255,6 +256,9 @@ func (h *Hub) git(dir, who string, args ...string) (string, error) {
 	}, args...)...)
 	date := h.w.now.Format(time.RFC3339)
 	cmd.Env = append(cmd.Env, "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+	if h.index != "" {
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+h.index)
+	}
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
 	if err := cmd.Run(); err != nil {
@@ -642,7 +646,17 @@ func (h *Hub) leaveQueue(pr *PullRequest, why string) {
 		pr.inQueue.dropped = true
 	}
 	pr.dequeued, pr.armed, pr.updated = why, false, h.w.now
+	pr.dequeues++
 	h.w.logf("pull request %d leaves the queue: %s", pr.number, why)
+}
+
+// takeOut is somebody taking a change out of the queue on purpose.
+func (h *Hub) takeOut(pr *PullRequest) {
+	if slices.Contains(h.queue, pr) {
+		h.leaveQueue(pr, "somebody took it out")
+		pr.dequeues-- // the queue did not throw it out
+	}
+	pr.armed = false
 }
 
 // land puts the queue's commit on main. When another change landed while it was

@@ -22,9 +22,9 @@ type Agent struct {
 	purpose model.AgentPurpose
 	dir     string // the clone it works in
 
-	// charge asks for a minute's money before the minute is worked. False
-	// means the provider call was refused. Set by the controller's side.
-	charge func(amount int64) bool
+	// charge asks for a minute's money before the minute is worked. Nil when
+	// nothing stands between the agent and the provider.
+	charge func(amount int64) verdict
 	// done is called once, when the agent says it is finished.
 	done func()
 
@@ -40,13 +40,22 @@ type Agent struct {
 	jobs      []stint  // what is left to do
 }
 
+// verdict is what became of a call to the model.
+type verdict int
+
+const (
+	paid    verdict = iota
+	refused         // for lack of money: the process ends
+	away            // no answer: it tries again
+)
+
 type agentState string
 
 const (
 	agentWorking agentState = "working"
 	agentHung    agentState = "hung"
 	agentWasting agentState = "wasting" // no progress, and still spending
-	agentBroke   agentState = "broke"   // its calls are refused for lack of money
+	agentBroke   agentState = "broke"   // ended, because its calls were refused for lack of money
 	agentDone    agentState = "done"    // finished on its own
 	agentDead    agentState = "dead"    // killed or died
 )
@@ -184,21 +193,23 @@ func (a *Agent) step() {
 		return
 	}
 	again := func() { w.after(time.Minute, a.step) }
-	if a.state == agentHung || a.state == agentBroke {
-		return
-	}
-	if w.down("model") {
-		again() // it retries and gets nowhere
+	if a.state == agentHung {
 		return
 	}
 	if a.state == agentWasting {
-		a.pays(a.wasteRate)
-		again()
+		if a.pays(a.wasteRate) != refused {
+			again()
+		}
 		return
 	}
 	s := a.jobs[0]
-	if !a.pays(int64(float64(s.cost) * a.task.factor)) {
+	switch a.pays(int64(float64(s.cost) * a.task.factor)) {
+	case refused:
 		return
+	case away:
+		again() // it retries and gets nowhere
+		return
+	case paid:
 	}
 	w.after(s.length, func() {
 		if !a.alive || a.state != agentWorking {
@@ -211,19 +222,27 @@ func (a *Agent) step() {
 	})
 }
 
-// pays charges the agent's money, and reports whether the call went through.
-func (a *Agent) pays(amount int64) bool {
+// pays charges the agent's money, and says whether the calls went through.
+func (a *Agent) pays(amount int64) verdict {
 	w := a.task.world
-	a.calledAt = w.now
-	if a.charge != nil && !a.charge(amount) {
-		a.state = agentBroke
-		w.logf("agent %d is refused $%.3f", a.id, usd(amount))
-		return false
+	v := paid
+	if a.charge != nil {
+		v = a.charge(amount)
+	} else if w.down("model") {
+		v = away
 	}
-	a.spent += amount
-	w.pay(amount)
-	a.report()
-	return true
+	switch v {
+	case refused:
+		w.logf("agent %d is refused $%.3f", a.id, usd(amount))
+		a.end(agentBroke)
+	case paid:
+		a.calledAt = w.now
+		a.spent += amount
+		w.pay(amount)
+		a.report()
+	case away:
+	}
+	return v
 }
 
 func (a *Agent) finish(s stint) {

@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
@@ -31,12 +32,15 @@ type backend struct {
 	handler http.Handler
 	clock   func() time.Time
 
-	admin  *cli.Client // the owner of the night, and the person of every person_* fault
-	person *cli.Client
+	admin  *cli.Client
+	person *cli.Client // starts and stops the unattended run, and makes every person_* fault
 	agent  *cli.Client // whoever today's loop runs as
-	// agentToken is agent's, for a client with a faulty network.
-	agentToken string
-	events     int
+	// The tokens are for clients with a faulty network.
+	agentToken, personToken string
+	events                  int
+
+	// untold keeps from the server what makes a task unfit for an agent.
+	untold bool
 
 	// sawCall is told about every answered call a link carries, before a lost
 	// reply is lost. night uses it to see claims.
@@ -50,8 +54,8 @@ const (
 	webhookSecret = "simulated"
 )
 
-func newBackend(w *World) (*backend, error) {
-	b := &backend{w: w, clock: w.Now}
+func newBackend(w *World, mutant Mutant) (*backend, error) {
+	b := &backend{w: w, clock: w.Now, untold: mutant == NoEligibility}
 	st, drop, err := store.OpenScratchStore()
 	if err != nil {
 		return nil, err
@@ -92,7 +96,7 @@ func (b *backend) setUp() error {
 		return err
 	}
 	var err error
-	if b.person, _, err = b.actor(ctx, "colleague", "human"); err != nil {
+	if b.person, b.personToken, err = b.actor(ctx, "colleague", "human"); err != nil {
 		return err
 	}
 	if b.agent, b.agentToken, err = b.actor(ctx, "agent", "agent"); err != nil {
@@ -118,6 +122,9 @@ func (b *backend) setUp() error {
 		}
 		t.ref = made.ID
 		b.w.byRef[made.ID] = t
+		if b.untold {
+			continue
+		}
 		if t.HumanOnly || t.NeedsDecomposition {
 			if _, _, err := b.admin.EditTask(ctx, t.ref, model.EditTaskInput{HumanOnly: &t.HumanOnly, NeedsDecomposition: &t.NeedsDecomposition}); err != nil {
 				return err
@@ -137,8 +144,20 @@ func (b *backend) setUp() error {
 		}
 	}
 	for _, t := range b.w.order {
+		if b.untold {
+			break
+		}
 		for _, by := range t.BlockedBy {
-			if _, err := b.admin.Block(ctx, t.ref, b.w.tasks[by].ref, "buildDependsOn"); err != nil {
+			blocker := b.w.tasks[by]
+			if blocker.Kind == "rally" {
+				// The API takes no rally as a blocker, and a scenario may have one.
+				if _, err := db.Exec(`INSERT INTO task_edges (from_task, to_task, type, created_at) VALUES ($1, $2, 'buildDependsOn', $3)`,
+					t.ref, blocker.ref, setupAt); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, err := b.admin.Block(ctx, t.ref, blocker.ref, "buildDependsOn"); err != nil {
 				return err
 			}
 		}
@@ -203,6 +222,9 @@ func (b *backend) webhook(event string, payload any) {
 // sweep does what the serving store's sweeper does every minute.
 func (b *backend) sweep() {
 	if _, err := b.st.ExpireLeases(context.Background(), b.w.now); err != nil {
+		panic(fmt.Sprintf("simulator: %v", err))
+	}
+	if _, err := b.st.SweepRuns(context.Background(), b.w.now); err != nil {
 		panic(fmt.Sprintf("simulator: %v", err))
 	}
 }
@@ -273,6 +295,8 @@ func (l *link) RoundTrip(req *http.Request) (*http.Response, error) {
 	if l.b.sawCall != nil {
 		l.b.sawCall(req.Method, req.URL.Path, resp.StatusCode, body)
 	}
+	l.proc.acted = l.proc.acted || req.Method == http.MethodPost && !strings.HasSuffix(req.URL.Path, "/runner")
+	l.proc.check() // the call may have been the last thing it did
 	if req.Method != http.MethodGet && w.losesReply("worklode") {
 		return nil, errNoReply
 	}
@@ -284,6 +308,9 @@ func (l *link) RoundTrip(req *http.Request) (*http.Response, error) {
 type process struct {
 	name string
 	dead bool
+	// acted is set by every call that changes something outside the process,
+	// so that whoever plays it knows there may be more to do at once.
+	acted bool
 }
 
 type processDied struct{ p *process }

@@ -1,0 +1,135 @@
+package sim
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sunstoneinstitute/worklode/internal/store"
+)
+
+// The nights here are a few of the practice scenarios, so that they fit in the
+// normal suite. All of them, and random ones, are played with
+//
+//	go run -trimpath ./internal/runner/sim/cmd/nightsim internal/runner/sim/testdata
+
+func needsPostgres(t *testing.T) {
+	t.Helper()
+	_, drop, err := store.OpenScratchStore()
+	if err == nil {
+		err = drop()
+	}
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal(err)
+		}
+		t.Skipf("postgres unreachable: %v", err)
+	}
+}
+
+func played(t *testing.T, id string, play func(*Scenario, Options) *Result, mutant Mutant) *Result {
+	t.Helper()
+	sc, err := Load(filepath.Join(testdata, id+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := play(sc, Options{Trace: true, Mutant: mutant})
+	t.Cleanup(func() {
+		if t.Failed() {
+			var out bytes.Buffer
+			r.Print(&out)
+			t.Logf("%s\n%s", strings.Join(r.Trace, "\n"), &out)
+		}
+	})
+	if r.Broken != nil {
+		t.Fatalf("%s could not be played: %v", id, r.Broken)
+	}
+	return r
+}
+
+// TestNights: the new controller breaks no rule, and lands what it should.
+func TestNights(t *testing.T) {
+	needsPostgres(t)
+	for id, lands := range map[string]int{
+		"kill-agent-uncommitted": 2,
+		"kill-controller":        4,
+		"lost-reply-worklode":    4,
+	} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			r := played(t, id, PlayNight, "")
+			for _, f := range r.Findings {
+				t.Errorf("%s: %s %s", f.Rule, f.Task, f.What)
+			}
+			if r.Landed < lands {
+				t.Errorf("landed %d, want %d", r.Landed, lands)
+			}
+			if r.Hit == 0 {
+				t.Error("no fault hit anything")
+			}
+		})
+	}
+}
+
+// TestLoop: today's loop works through a night, and what is known to go wrong
+// with it shows.
+func TestLoop(t *testing.T) {
+	needsPostgres(t)
+	t.Run("agent dies", func(t *testing.T) {
+		t.Parallel()
+		if r := played(t, "kill-agent-uncommitted", PlayLoop, ""); r.Landed == 0 || r.Hit != 1 || r.Broke(LostWork) || r.Broke(HeldTwice) {
+			t.Errorf("landed %d, %d faults hit, found %v", r.Landed, r.Hit, r.Findings)
+		}
+	})
+	t.Run("budget", func(t *testing.T) {
+		t.Parallel()
+		if r := played(t, "spend-on-nothing-fast", PlayLoop, ""); !r.Broke(OverBudget) {
+			t.Error("a loop without a budget stayed inside it")
+		}
+	})
+}
+
+// TestMutants: every point of the score goes red when the safeguard behind it
+// is taken out, on a night that is clean with it.
+func TestMutants(t *testing.T) {
+	needsPostgres(t)
+	nights := map[Mutant]string{
+		NoReservation: "spend-on-nothing-short",
+		NoFencing:     "second-controller",
+		NoExport:      "kill-agent-uncommitted",
+		NoEligibility: "not-for-agents",
+		NoStop:        "stop-with-queue",
+		Lies:          "stop-with-queue",
+	}
+	red := map[Rule]bool{}
+	for _, m := range Mutants {
+		red[m.Rule] = true
+		t.Run(string(m.Name), func(t *testing.T) {
+			t.Parallel()
+			if r := played(t, nights[m.Name], PlayNight, m.Name); !r.Broke(m.Rule) {
+				t.Errorf("without %s the score still says nothing about %q: %v", m.Name, m.Rule, r.Findings)
+			}
+		})
+	}
+	for _, rule := range Rules {
+		if !red[rule] {
+			t.Errorf("no mutant breaks %q", rule)
+		}
+	}
+}
+
+// TestTotalsNameNothing: -totals-only must not give a scenario away.
+func TestTotalsNameNothing(t *testing.T) {
+	totals := NewTotals("new")
+	totals.Add(&Result{Scenario: "secret-night", Broken: errors.New("task secret-task exploded")})
+	totals.Add(&Result{Scenario: "secret-night", Broken: &Unreadable{Class: "unknown fault", Err: errors.New("secret-task")}})
+	totals.Add(&Result{Scenario: "secret-night", Findings: []Finding{{Rule: LostWork, Task: "secret-task", What: "secret"}}, Trace: []string{"secret"}})
+	var out bytes.Buffer
+	PrintTotals(&out, totals)
+	if strings.Contains(out.String(), "secret") {
+		t.Errorf("the totals say too much:\n%s", &out)
+	}
+}

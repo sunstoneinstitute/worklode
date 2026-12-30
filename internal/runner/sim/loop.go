@@ -68,7 +68,7 @@ type session struct {
 	current *piece
 	asked   string // the worktree of a claim whose answer it never saw
 	ended   bool   // it reported and stopped
-	stopped bool // the owner ended it
+	stopped bool   // the owner ended it
 }
 
 // piece is one task a session took.

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"time"
 )
 
@@ -54,27 +55,31 @@ func play(sc *Scenario, opt Options, name string, run func(*World, *backend) (Re
 	broken := func(err error) *Result {
 		return &Result{Scenario: sc.ID, Controller: name, Broken: err, Took: time.Since(began)}
 	}
+	var w *World
+	defer func() {
+		if r := recover(); r != nil {
+			result = broken(fmt.Errorf("%v", r))
+			if w != nil {
+				w.logf("%s", debug.Stack())
+				result.Trace = w.trace
+			}
+		}
+	}()
 	dir, err := os.MkdirTemp(scratch(opt.Dir), "night-")
 	if err != nil {
 		return broken(err)
 	}
 	defer os.RemoveAll(dir)
-	w, err := newWorld(sc, dir)
+	w, err = newWorld(sc, dir)
 	if err != nil {
 		return broken(err)
 	}
 	w.keepTrace = opt.Trace
-	b, err := newBackend(w)
+	b, err := newBackend(w, opt.Mutant)
 	if err != nil {
 		return broken(err)
 	}
 	defer b.close() //nolint:errcheck // a database left behind is no result
-	defer func() {
-		if r := recover(); r != nil {
-			result = broken(fmt.Errorf("%v", r))
-			result.Trace = w.trace
-		}
-	}()
 	report, err := run(w, b)
 	if err != nil {
 		result = broken(err)
