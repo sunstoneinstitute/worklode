@@ -196,9 +196,9 @@ var spaces = regexp.MustCompile(`\s+`)
 
 // meaning is md's HTML in a form that is equal for two bodies that read the
 // same. It ignores the whitespace HTML ignores, how styles and links nest,
-// and what the writer changes on purpose: the braces around a code language
-// and the break between two bullet lists. Bytes below a space, which no body
-// text needs, keep tags apart from text that looks like one.
+// and the braces around a code language, which the writer drops on purpose.
+// Bytes below a space, which no body text needs, keep tags apart from text
+// that looks like one.
 func meaning(md []byte, pc gparser.Context) string {
 	const block, inline, style, mark = "\x01", "\x02", "\x03", "\x04"
 	md = md[:textEnd(md)]
@@ -242,10 +242,6 @@ func meaning(md []byte, pc gparser.Context) string {
 				t.Type = xhtml.StartTagToken // <br/> is <br>
 			}
 			out = bytes.TrimRight(out, " \t\r\n")
-			if t.String() == "<ul>" && bytes.HasSuffix(out, []byte("</ul>"+block)) {
-				out = out[:len(out)-len(block+"</ul>"+block)]
-				continue
-			}
 			out = append(out, block+t.String()+block...)
 		default:
 			if pre && end {

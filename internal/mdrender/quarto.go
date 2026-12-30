@@ -59,17 +59,90 @@ func (calloutFenceParser) Continue(n gast.Node, reader text.Reader, pc parser.Co
 	cn := n.(*calloutNode)
 	// Not pc.BlockOffset, which is still an earlier line's here. A fence indented
 	// more than the opening one closes the open callout inside this one, if any,
-	// and is text in a code block.
+	// and is text in a code block. Any other is text only in a code fence that is
+	// closed, as in Quarto, so one left open does not take in the rest of the body.
 	if indent, pos := util.IndentWidth(line, reader.LineOffset()); indent <= cn.indent ||
 		indent < 4 && !holdsOpenCallout(cn) && !isVerbatim(pc.LastOpenedBlock().Node) {
 		rest := bytes.TrimLeft(line[pos:], ":")
-		if colons := len(line) - pos - len(rest); colons >= cn.fence && util.IsBlank(rest) && !closesInner(cn, indent, colons) {
+		if colons := len(line) - pos - len(rest); colons >= cn.fence && util.IsBlank(rest) && !closesInner(cn, indent, colons) && !inClosedCode(cn, reader, pc) {
 			cn.Close = seg.Start - seg.Padding + pos
 			reader.AdvanceToEOL()
 			return parser.Close
 		}
 	}
 	return parser.Continue | parser.HasChildren
+}
+
+// inClosedCode reports whether the current line of cn is in a code fence that
+// is closed further on. The fence is directly in cn or in callouts there: a
+// list item or quote between them ends at a line indented no more than cn.
+func inClosedCode(cn gast.Node, reader text.Reader, pc parser.Context) bool {
+	code, ok := pc.LastOpenedBlock().Node.(*gast.FencedCodeBlock)
+	if !ok {
+		return false
+	}
+	for p := code.Parent(); p != cn; p = p.Parent() {
+		if p == nil || p.Kind() != kindCallout {
+			return false
+		}
+	}
+	src := reader.Source()
+	_, seg := reader.PeekLine()
+	first := seg.Start // the line after the opening fence
+	if code.Lines().Len() > 0 {
+		first = code.Lines().At(0).Start
+	}
+	open := bytes.TrimLeft(lineAt(src, lineStart(src, lineStart(src, first)-1)), " \t>")
+	fence := open[:len(open)-len(bytes.TrimLeft(open, string(open[:1])))]
+	// What the containers of cn take from each line.
+	prefix := src[lineStart(src, seg.Start):seg.Start]
+	return fenceEnd(src, seg.Start, prefix, fence, 3-seg.Padding, pc)
+}
+
+// fenceEnds holds, by container prefix and fence, what fenceEnd last found, so
+// all its searches of a body together read each line about once.
+var fenceEnds = parser.NewContextKey()
+
+type fenceSearch struct {
+	closed bool
+	at     int // where the search ended
+}
+
+// fenceEnd reports whether a line after at closes a code fence, before a line
+// without prefix ends the container. The closing line has at most indent spaces.
+func fenceEnd(src []byte, at int, prefix, fence []byte, indent int, pc parser.Context) bool {
+	found := pc.ComputeIfAbsent(fenceEnds, func() any { return map[string]fenceSearch{} }).(map[string]fenceSearch)
+	key := string(prefix) + "\n" + string(fence)
+	if s := found[key]; s.at > at {
+		return s.closed
+	}
+	s := fenceSearch{at: len(src)}
+	for i := at + len(lineAt(src, at)) + 1; i < len(src); {
+		line := lineAt(src, i)
+		rest, ok := bytes.CutPrefix(line, prefix)
+		if !ok && !bytes.Equal(bytes.TrimRight(line, " \t\r"), bytes.TrimRight(prefix, " \t")) {
+			s.at = i
+			break
+		}
+		text := bytes.TrimLeft(rest, " ")
+		if ok && len(rest)-len(text) <= indent && bytes.HasPrefix(text, fence) && util.IsBlank(bytes.TrimLeft(text, string(fence[:1]))) {
+			s = fenceSearch{closed: true, at: i}
+			break
+		}
+		i += len(line) + 1
+	}
+	found[key] = s
+	return s.closed
+}
+
+func lineStart(src []byte, i int) int {
+	return bytes.LastIndexByte(src[:i], '\n') + 1
+}
+
+// lineAt is the rest of the line at i, without its newline.
+func lineAt(src []byte, i int) []byte {
+	line, _, _ := bytes.Cut(src[i:], []byte("\n"))
+	return line
 }
 
 // isVerbatim reports whether n is a code fence, or an HTML block that runs to
