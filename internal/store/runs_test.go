@@ -132,6 +132,17 @@ func (f *runFixture) count(q string, args ...any) (n int) {
 	return n
 }
 
+// finish moves a task and ends its lease, as done and abandon do.
+func (f *runFixture) finish(taskID, from, to string) {
+	f.Helper()
+	if err := transition(f.T, f.s, *f.now, taskID, from, to); err != nil {
+		f.Fatal(err)
+	}
+	if err := f.s.Tx(f.Context(), func(tx *sql.Tx) error { return CloseActiveLease(tx, *f.now, taskID) }); err != nil {
+		f.Fatal(err)
+	}
+}
+
 func wantErr(t *testing.T, what string, got, want error) {
 	t.Helper()
 	if !errors.Is(got, want) {
@@ -654,6 +665,33 @@ func TestNextAttemptAgainstPeople(t *testing.T) {
 		if active, total := countLeases(t, f.s, id); active != 1 || total != 1 {
 			t.Errorf("%s has %d active leases of %d, want 1 of 1", id, active, total)
 		}
+	}
+}
+
+// TestNextAttemptSkipsWhatItCannotClaim: one task that cannot be claimed
+// does not stop the run. It leaves no trace of the try.
+func TestNextAttemptSkipsWhatItCannotClaim(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	first, second, third := f.task(), f.task(), f.task()
+	r := f.start(nil)
+	if n := f.mustNext(r); n.Attempt.Task != first.ID {
+		t.Fatalf("the first task is %s", n.Attempt.Task)
+	}
+	// Every run claims as one actor, which can hold a worktree name once.
+	f.exec(`UPDATE leases SET worktree = $1 WHERE task_id = $2`, fmt.Sprintf("run-%d/%s", r.ID, second.ID), first.ID)
+	if n := f.mustNext(r); n.Attempt.Task != third.ID {
+		t.Errorf("the next task is %s, want %s", n.Attempt.Task, third.ID)
+	}
+	mustState(t, f.s, second.ID, "ready")
+	if n := f.count(`SELECT count(*) FROM state_log WHERE entity_id = $1 AND change->>'new' = 'in_progress'`, second.ID); n != 0 {
+		t.Errorf("%d state changes of %s are left", n, second.ID)
+	}
+	if n := f.next(r); n.Reason != model.NoAttemptNoneReady {
+		t.Errorf("next = %+v, want %s", n, model.NoAttemptNoneReady)
+	}
+	if got := f.run(r.ID); got.ReservedMicros != 2*r.Limits.TaskMicros {
+		t.Errorf("%d reserved, want two tasks' worth", got.ReservedMicros)
 	}
 }
 
@@ -1310,6 +1348,58 @@ func TestMergeNeedsLeave(t *testing.T) {
 	}
 }
 
+// TestMergeNeedsLeaveEachTime: a runner that asks again after a stop is
+// refused, and one that repeats a lost request is not. What it finds out about
+// the pull request is recorded either way.
+func TestMergeNeedsLeaveEachTime(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	f.task()
+	r := f.start(nil)
+	n := f.mustNext(r)
+	f.settle(r, n.Agent.ID, usd, model.AgentDone)
+	merging := func() error {
+		_, err := f.s.UpdateAttempt(t.Context(), r.ID, n.Attempt.ID,
+			model.UpdateAttemptInput{Epoch: 1, State: new(model.AttemptMerging), PRNumber: new(int64(9))})
+		return err
+	}
+	for range 2 {
+		if err := merging(); err != nil {
+			t.Fatalf("merging: %v", err)
+		}
+	}
+	if _, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, "merging after the stop", merging(), ErrRunConflict)
+	if a := f.update(r, n.Attempt.ID, model.UpdateAttemptInput{HeadSHA: new("abc")}); a.HeadSHA != "abc" || a.State != model.AttemptMerging {
+		t.Errorf("attempt = %+v, want the new head", a)
+	}
+}
+
+// TestNoMergeOfATakenTask: once a person has ended the lease, the task is
+// theirs, and the run may not merge it. A merge that has happened is recorded.
+func TestNoMergeOfATakenTask(t *testing.T) {
+	t.Parallel()
+	for _, before := range []model.AttemptState{model.AttemptWaiting, model.AttemptMerging} {
+		t.Run(string(before), func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			task := f.task()
+			r := f.start(nil)
+			n := f.mustNext(r)
+			f.settle(r, n.Agent.ID, usd, model.AgentDone)
+			f.update(r, n.Attempt.ID, model.UpdateAttemptInput{State: &before, PRNumber: new(int64(9))})
+			f.finish(task.ID, "in_review", "abandoned")
+			_, err := f.s.UpdateAttempt(t.Context(), r.ID, n.Attempt.ID,
+				model.UpdateAttemptInput{Epoch: 1, State: new(model.AttemptMerging)})
+			wantErr(t, "merging", err, ErrLeased)
+			f.update(r, n.Attempt.ID, model.UpdateAttemptInput{State: new(model.AttemptMerged), MergeSHA: new("abc")})
+			mustState(t, f.s, task.ID, "abandoned")
+		})
+	}
+}
+
 // TestTaskFollowsAttempt walks attempts through their states, with GitHub's
 // webhook coming first, last or not at all.
 func TestTaskFollowsAttempt(t *testing.T) {
@@ -1448,7 +1538,7 @@ func TestPersonTakesTheTask(t *testing.T) {
 func TestRunLeaseIsTheRuns(t *testing.T) {
 	t.Parallel()
 	f := newRunFixture(t)
-	task := f.task()
+	task, other := f.task(), f.task()
 	r := f.start(nil)
 	f.mustNext(r)
 	before, err := f.s.ActiveLease(t.Context(), task.ID)
@@ -1461,19 +1551,114 @@ func TestRunLeaseIsTheRuns(t *testing.T) {
 	}
 	wantErr(t, "release", f.s.Release(t.Context(), task.ID, SandboxActor), ErrForbidden)
 
-	// The agent may bind the lease to the place it works in.
-	const holder = "box:/workspace/.worktrees/x"
-	if got, err = f.s.RebindLeaseWorktree(t.Context(), task.ID, SandboxActor, holder); err != nil || got.Worktree != holder {
-		t.Fatalf("rebind = %+v, %v", got, err)
+	// The agent says where it works, as `lode work next` does. The lease stays
+	// under the run's name, or an agent could take the name of another task.
+	got, err = f.s.RebindLeaseWorktree(t.Context(), task.ID, SandboxActor, "run-1/"+other.ID)
+	if err != nil || got.ID != before.ID || got.Worktree != before.Worktree {
+		t.Fatalf("rebind = %+v, %v, want the lease unchanged", got, err)
+	}
+	if n := f.count(`SELECT count(*) FROM events WHERE type = 'lease.rebound'`); n != 0 {
+		t.Errorf("%d events for a rebind that changed nothing", n)
+	}
+	if n := f.next(r); n.Attempt == nil || n.Attempt.Task != other.ID {
+		t.Errorf("next = %+v, want %s", n, other.ID)
 	}
 	*f.now = f.now.Add(time.Hour)
 	if _, err := f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1}); err != nil {
 		t.Fatal(err)
 	}
 	hold, err := f.s.RunHoldOf(t.Context(), task.ID)
-	if err != nil || hold.RunID != r.ID || hold.Lease.ID != before.ID || hold.Lease.Worktree != holder ||
+	if err != nil || hold.RunID != r.ID || hold.Lease.ID != before.ID || hold.Lease.Worktree != before.Worktree ||
 		!hold.Lease.ExpiresAt.Equal(f.now.Add(2*time.Hour)) {
 		t.Errorf("hold after a rebind and a heartbeat = %+v, %v", hold, err)
+	}
+}
+
+// TestLeaseLockOrder: whatever changes a lease locks the task, then the lease,
+// then its tokens. Two changes that take them in another order can each wait
+// for the other, and Postgres then fails one of them. The test holds one of
+// the rows until the operation waits for it, and looks at the rows after it.
+func TestLeaseLockOrder(t *testing.T) {
+	t.Parallel()
+	const (
+		task   = `SELECT 1 FROM tasks WHERE id = 'HDB-1' FOR UPDATE`
+		lease  = `SELECT 1 FROM leases WHERE task_id = 'HDB-1' FOR UPDATE`
+		tokens = `SELECT 1 FROM tokens WHERE task_id = 'HDB-1' FOR UPDATE`
+	)
+	person := func(f *runFixture) {
+		if _, err := f.s.Claim(f.Context(), "HDB-1", "stig", "home", 0); err != nil {
+			f.Fatal(err)
+		}
+		if _, err := f.s.CreateTaskToken(f.Context(), "stig", "HDB-1", "sandbox", f.now.Add(time.Hour)); err != nil {
+			f.Fatal(err)
+		}
+	}
+	run := func(f *runFixture) { f.mustNext(f.start(nil)) }
+	for name, tc := range map[string]struct {
+		prepare func(*runFixture)
+		do      func(*runFixture) error
+		locks   []string
+	}{
+		"a person's done or abandon": {prepare: run, locks: []string{task, lease, tokens}, do: func(f *runFixture) error {
+			_, _, err := f.s.RecordEvent(f.Context(), "cli", "x", "task.abandoned", nil, func(tx *sql.Tx, eventID int64) error {
+				if err := Transition(tx, *f.now, "HDB-1", "in_progress", "abandoned", eventID); err != nil {
+					return err
+				}
+				return CloseActiveLease(tx, *f.now, "HDB-1")
+			})
+			return err
+		}},
+		"a person's release": {prepare: person, locks: []string{task, lease, tokens}, do: func(f *runFixture) error {
+			return f.s.Release(f.Context(), "HDB-1", "stig")
+		}},
+		"the expiry of a person's lease": {prepare: person, locks: []string{task, lease, tokens}, do: func(f *runFixture) error {
+			_, err := f.s.ExpireLeases(f.Context(), f.now.Add(24*time.Hour))
+			return err
+		}},
+		"the heartbeat": {prepare: run, locks: []string{lease, tokens}, do: func(f *runFixture) error {
+			*f.now = f.now.Add(time.Minute)
+			_, err := f.s.RunnerBeat(f.Context(), 1, model.RunnerInput{Runner: "r1", Epoch: 1})
+			return err
+		}},
+		"the sweep of an abandoned attempt": {prepare: run, locks: []string{task, lease, tokens}, do: func(f *runFixture) error {
+			_, err := f.s.SweepRuns(f.Context(), f.now.Add(24*time.Hour))
+			return err
+		}},
+		"the repeat of a lost reply": {prepare: run, locks: []string{task, tokens}, do: func(f *runFixture) error {
+			_, err := f.s.NextAttempt(f.Context(), 1, model.NextAttemptInput{Epoch: 1, RequestID: "req-1"})
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for i := range len(tc.locks) - 1 {
+				f := newRunFixture(t)
+				f.task()
+				tc.prepare(f)
+				held, err := f.s.db.BeginTx(t.Context(), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer held.Rollback()
+				if _, err := held.Exec(tc.locks[i]); err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan error, 1)
+				go func() { done <- tc.do(f) }()
+				waitForBlockedBackend(t, f.s)
+				for _, later := range tc.locks[i+1:] {
+					if _, err := held.Exec(later + ` NOWAIT`); err != nil {
+						t.Fatalf("while it waits for %s, it holds %s: %v", tc.locks[i], later, err)
+					}
+				}
+				if err := held.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-done; err != nil {
+					t.Errorf("after the wait: %v", err)
+				}
+			}
+		})
 	}
 }
 
@@ -1590,6 +1775,46 @@ func TestNextRunGoesOnWithSavedWork(t *testing.T) {
 			again := f.mustNext(f.start(nil)).Attempt
 			if (again.Branch == n.Attempt.Branch) != tc.same {
 				t.Errorf("branch = %s, the first was %s", again.Branch, n.Attempt.Branch)
+			}
+		})
+	}
+}
+
+// TestSavedWorkOutlivesAnEmptyAttempt: a run that achieves nothing does not
+// make the next one forget what an earlier one saved. Work that has landed is
+// no longer waiting for anybody.
+func TestSavedWorkOutlivesAnEmptyAttempt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		second model.UpdateAttemptInput
+		same   bool
+	}{
+		"nothing saved": {second: model.UpdateAttemptInput{State: new(model.AttemptParked), ParkReason: new(model.ParkStopped)}, same: true},
+		"landed":        {second: model.UpdateAttemptInput{State: new(model.AttemptLanded), MergeSHA: new("def")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			task := f.task()
+			once := func(in model.UpdateAttemptInput) *model.RunAttempt {
+				r := f.start(nil)
+				n := f.mustNext(r)
+				f.settle(r, n.Agent.ID, usd, model.AgentKilled)
+				f.update(r, n.Attempt.ID, in)
+				if _, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+					t.Fatal(err)
+				}
+				return n.Attempt
+			}
+			first := once(model.UpdateAttemptInput{State: new(model.AttemptParked), ParkReason: new(model.ParkStopped),
+				HeadSHA: new("abc"), SavedAt: new("saved/a")})
+			f.exec(`UPDATE tasks SET title = 'another title' WHERE id = $1`, task.ID)
+			if second := once(tc.second); second.Branch != first.Branch {
+				t.Fatalf("the second run got %s, want %s", second.Branch, first.Branch)
+			}
+			f.exec(`UPDATE tasks SET state = 'ready' WHERE id = $1`, task.ID)
+			if third := f.mustNext(f.start(nil)).Attempt; (third.Branch == first.Branch) != tc.same {
+				t.Errorf("the third run got %s, the first had %s", third.Branch, first.Branch)
 			}
 		})
 	}

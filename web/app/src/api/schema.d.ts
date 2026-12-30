@@ -9449,7 +9449,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Move the caller's active lease to a new worktree */
+        /** Move the caller's active lease to a new worktree; a lease held by an unattended run is returned unchanged */
         post: {
             parameters: {
                 query?: never;

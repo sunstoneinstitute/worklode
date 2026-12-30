@@ -92,6 +92,11 @@ func (s *Store) SweepRuns(ctx context.Context, now time.Time) (parked int, err e
 }
 
 func (s *Store) parkAbandoned(tx *sql.Tx, now time.Time, run *model.Run, a *runAttempt, eventID int64) error {
+	// Before settling the agent, which locks its token.
+	_, held, err := lockHeld(tx, a)
+	if err != nil {
+		return err
+	}
 	g, err := openAgent(tx, a.ID)
 	if err != nil {
 		return err
@@ -100,7 +105,7 @@ func (s *Store) parkAbandoned(tx *sql.Tx, now time.Time, run *model.Run, a *runA
 	if run.State == model.RunEnded {
 		outcome, reason = model.AgentKilled, model.ParkStopped
 	}
-	if !a.leaseOpen {
+	if !held {
 		reason = model.ParkTaken
 	}
 	if g != nil {

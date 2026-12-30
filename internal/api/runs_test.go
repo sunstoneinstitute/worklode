@@ -227,8 +227,9 @@ func TestRunNeedsAnIdentity(t *testing.T) {
 }
 
 // TestAgentClaimsWhatItsRunHolds is how `lode work next <task>` starts inside
-// a sandbox: the claim returns the run's lease, and the lease moves to the
-// sandbox's own worktree. Only the token bound to the task gets it.
+// a sandbox: the claim returns the run's lease, and binding it to the
+// sandbox's own worktree succeeds and changes nothing. Only the token bound to
+// the task gets it.
 func TestAgentClaimsWhatItsRunHolds(t *testing.T) {
 	t.Parallel()
 	f := newRunAPI(t)
@@ -263,8 +264,8 @@ func TestAgentClaimsWhatItsRunHolds(t *testing.T) {
 	var lease model.Lease
 	f.must(http.StatusOK, "POST", "/api/v1/tasks/"+id+"/lease/worktree", next.TaskToken,
 		model.RebindWorktreeInput{Worktree: holder}, &lease)
-	if lease.Worktree != holder {
-		t.Errorf("lease = %+v, want it held by %s", lease, holder)
+	if lease.Worktree != next.Attempt.Worktree {
+		t.Errorf("lease = %+v, want it still held as %s", lease, next.Attempt.Worktree)
 	}
 
 	// The run goes on as before: its heartbeat renews the lease, a repair
@@ -279,7 +280,7 @@ func TestAgentClaimsWhatItsRunHolds(t *testing.T) {
 	f.must(http.StatusOK, "POST", attempt+"/agents", f.bot,
 		model.StartAgentInput{Epoch: 1, RequestID: "repair", Purpose: model.AgentRepair}, &repair)
 	f.must(http.StatusOK, "POST", claim, repair.TaskToken, in, &got)
-	if got.Lease.Worktree != holder {
+	if got.Lease.Worktree != next.Attempt.Worktree {
 		t.Errorf("claim by the repair = %+v", got.Lease)
 	}
 	var brief model.Brief
