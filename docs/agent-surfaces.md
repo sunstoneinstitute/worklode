@@ -107,6 +107,13 @@ workflow narrows the state diagram, and the `done` skill says what to do without
 an `in_review`. The review task a change opens (WL-REQ-1617) names both commands
 in its body, from `internal/watcher/workflows.go`.
 
+`lode project repo add` and `lode project repo edit` print a `warning:` line on
+stdout when the project's default workflow has no way to the repo's done state
+(WL-REQ-152). With `--json`, `repo add` has it in `warnings`. `repo edit --json`
+prints an object with `repo`, `done_state` and `warnings` then, and nothing
+otherwise. A move the task's workflow has no step for is refused with what to do
+instead, in the server's own error text.
+
 **The done check (WL-REQ-135).** `lode task set state merged <id>` closes the
 task and then checks what the task declares. It writes what it finds to stderr,
 and nothing it finds changes the exit code or the shape of `--json`. The task it

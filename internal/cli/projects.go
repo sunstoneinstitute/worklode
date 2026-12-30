@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -199,16 +200,25 @@ func (c *Client) RemoveCrewMember(ctx context.Context, project, actor string) ([
 		"/api/v1/projects/"+url.PathEscape(project)+"/participants/"+url.PathEscape(actor), nil)
 }
 
-// SetRepoDoneState calls PATCH /api/v1/repos/{owner}/{name} (204, no body),
-// setting the terminal delivery state for an already-mapped repo.
-func (c *Client) SetRepoDoneState(ctx context.Context, repo, doneState string) ([]byte, error) {
+// SetRepoDoneState calls PATCH /api/v1/repos/{owner}/{name}, setting the
+// terminal delivery state for an already-mapped repo. The server answers 204
+// and no body, so empty raw bytes, unless it has a warning.
+func (c *Client) SetRepoDoneState(ctx context.Context, repo, doneState string) (model.SetRepoDoneStateResult, []byte, error) {
+	var res model.SetRepoDoneStateResult
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" {
-		return nil, fmt.Errorf("repo must be owner/name, got %q", repo)
+		return res, nil, fmt.Errorf("repo must be owner/name, got %q", repo)
 	}
-	return c.do(ctx, http.MethodPatch,
+	raw, err := c.do(ctx, http.MethodPatch,
 		"/api/v1/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(name),
 		model.SetRepoDoneStateInput{DoneState: doneState})
+	if err != nil || len(raw) == 0 {
+		return res, raw, err
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return res, nil, fmt.Errorf("decode repo edit response: %w", err)
+	}
+	return res, raw, nil
 }
 
 // RemoveRepo calls DELETE /api/v1/repos/{owner}/{name} (204, no body),
