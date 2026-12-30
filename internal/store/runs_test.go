@@ -1030,9 +1030,9 @@ func TestMergeNeedsLeave(t *testing.T) {
 		do  func(*runFixture, *model.Run)
 		ok  bool
 	}{
-		"allowed":     {may: true, do: func(*runFixture, *model.Run) {}, ok: true},
-		"may not":     {may: false, do: func(*runFixture, *model.Run) {}},
-		"time is up":  {may: true, do: func(f *runFixture, r *model.Run) { *f.now = r.Limits.ExpiresAt }},
+		"allowed":    {may: true, do: func(*runFixture, *model.Run) {}, ok: true},
+		"may not":    {may: false, do: func(*runFixture, *model.Run) {}},
+		"time is up": {may: true, do: func(f *runFixture, r *model.Run) { *f.now = r.Limits.ExpiresAt }},
 		"was stopped": {may: true, do: func(f *runFixture, r *model.Run) {
 			if _, err := f.s.EndRun(f.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
 				f.Error(err)
