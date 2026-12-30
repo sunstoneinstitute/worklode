@@ -101,17 +101,12 @@ func (s *server) blobOrigin() string {
 // place, renderWeb). Each directive is what the pages actually load:
 //
 //   - script-src 'self': layout.templ's /assets/theme.js, /assets/nav.js,
-//     /assets/ching.js and /assets/htmx.min.js, act.templ's
-//     /assets/act.js, and graph.templ's
-//     /assets/d3.min.js and /assets/graph.js. No page has an inline script.
+//     /assets/ching.js and /assets/htmx.min.js. No page has an inline script.
 //   - style-src 'self': /assets/app.css, and nothing else. No page carries a
 //     style attribute or a <style> element, and layout.templ's htmx-config
 //     meta turns off the unnonced <style> htmx would otherwise inject for its
 //     indicator class — which is what let 'unsafe-inline' go (WL-227). Adding
 //     either back breaks the page rather than silently loosening the policy.
-//     mermaid.js writes both into the SVG it draws, and both are refused here;
-//     mermaid-init.js re-applies them through the CSSOM, which style-src does
-//     not police, so a diagram is styled without reopening the directive.
 //   - font-src 'self': app.css's @font-face files under /assets/fonts/.
 //   - img-src/media-src: a rendered task body embeds /blob/{hash}, which
 //     redirects to presigned object storage — see blobOrigin.

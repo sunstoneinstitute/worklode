@@ -9,41 +9,10 @@ package api
 import (
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/store"
 	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
-
-// approvalRows maps queue rows for whichever page renders them: the Reviews
-// queue, or one document's own review panel.
-func approvalRows(rows []store.AwaitingApproval, now time.Time) []ui.ApprovalRow {
-	out := make([]ui.ApprovalRow, 0, len(rows))
-	for _, a := range rows {
-		row := ui.ApprovalRow{
-			ID:          a.ID,
-			Kind:        a.EntityKind,
-			EntityID:    a.EntityID,
-			Title:       a.Title,
-			URL:         a.URL,
-			Lane:        a.Lane,
-			TaskID:      a.Task,
-			ProjectID:   a.Project,
-			ProjectName: a.ProjectName,
-			Age:         ui.FmtAge(a.CreatedAt, now),
-			Decidable:   a.SubjectRevision != "",
-		}
-		if a.EntityKind != "pr" {
-			row.Revision = a.SubjectRevision
-		}
-		if a.RequiredActorName != nil {
-			row.RequiredActorName = *a.RequiredActorName
-		}
-		out = append(out, row)
-	}
-	return out
-}
 
 // placeholderGlobalView builds the honest placeholder for a global
 // destination (no project sidebar).

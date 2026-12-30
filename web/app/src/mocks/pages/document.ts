@@ -186,6 +186,7 @@ function whole(body: string): Block[] {
 const notFound = () => HttpResponse.json({ error: "not found" }, { status: 404 })
 const ok = () => HttpResponse.json({})
 
+// A task page's Publish names a task, not a plan: undefined leaves it to that page's mock
 export const handlers = [
   http.get("/api/v1/docs/page", ({ request }) => {
     const url = new URL(request.url)
@@ -229,6 +230,20 @@ export const handlers = [
     const page = docPages.find((p) => p.id === Number(params.id))
     if (!page) return notFound()
     Object.assign(page, { version: 3, candidate: undefined, compare: undefined })
+    return ok()
+  }),
+  http.post("/api/v1/projects/:id/tasks/publish", async ({ request }) => {
+    const { plan } = (await request.clone().json()) as { plan?: number }
+    const page = docPages.find((p) => p.id === plan)
+    if (!page) return undefined
+    page.publish = undefined
+    return ok()
+  }),
+  http.post("/api/v1/approvals/:id/decide", ({ params }) => {
+    const page = docPages.find((p) => p.approvals?.some((a) => a.id === Number(params.id)))
+    if (!page) return undefined
+    page.approvals = page.approvals?.filter((a) => a.id !== Number(params.id))
+    page.reviewers_awaiting = []
     return ok()
   }),
 ]

@@ -168,7 +168,7 @@ func TestSessionOnlyRefusesBearerAcceptsSession(t *testing.T) {
 
 // TestSessionOnlyRefusesOpenSubject checks D3's last case: on a WebOpen
 // instance with no OIDC, the open subject is refused on a sessionOnly route
-// exactly like requireSession refuses it on the web — 403, not the 200 it
+// — 403, not the 200 it
 // gets on an ordinary route granted to RoleUser.
 func TestSessionOnlyRefusesOpenSubject(t *testing.T) {
 	t.Parallel()

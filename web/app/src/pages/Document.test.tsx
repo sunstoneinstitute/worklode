@@ -169,12 +169,13 @@ test("the owner accepts the open candidate revision", async () => {
   expect(screen.getByText("version 3")).toBeInTheDocument()
 })
 
-test("the owner accepts a draft plan", async () => {
+test("the owner accepts a draft plan and publishes its draft tasks", async () => {
   await renderApp(PLAN)
   expect(await screen.findByRole("link", { name: "Edit" })).toHaveAttribute("href", `${PLAN}/edit`)
   await confirm("Accept", "Accept WL-PLAN-7")
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
-  expect(screen.getByText("2 draft tasks are not published yet.")).toBeInTheDocument()
+  await confirm("Publish 2 draft tasks", "Publish 2 draft tasks of WL-PLAN-7")
+  await waitFor(() => expect(screen.queryByRole("button", { name: /Publish/ })).not.toBeInTheDocument())
+  expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument()
 })
 
 test("an act the viewer may not make is disabled with the server's reason", async () => {
@@ -191,7 +192,7 @@ test("a refusal shows the server's reason and changes nothing", async () => {
   expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled()
 })
 
-test("a draft shows who reviewed it and which approval is open", async () => {
+test("a reviewer decides an approval where the document is read", async () => {
   await renderApp(PLAN)
   const reviewers = within(await screen.findByRole("list", { name: "Reviewers" }))
   expect(reviewers.getByText("bob").closest("li")).toHaveTextContent("bob reviewed")
@@ -200,14 +201,23 @@ test("a draft shows who reviewed it and which approval is open", async () => {
   expect(approval).toHaveTextContent("Approval 31 of Launch party, version 1")
   expect(within(approval).getByRole("link", { name: "Approval 31" })).toHaveAttribute("href", "/approvals/31")
   expect(approval).toHaveTextContent("Waiting for Stig")
-  expect(within(approval).getByRole("link", { name: "Reviews" })).toHaveAttribute("href", "/reviews")
+  let sent: unknown
+  server.events.on("request:start", async ({ request }) => {
+    if (request.url.endsWith("/api/v1/approvals/31/decide")) sent = await request.clone().json()
+  })
+  await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
+  await userEvent.type(within(approval).getByLabelText("What has to change?"), "Name the cake.")
+  await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
+  expect(await screen.findByText("No approvals open.")).toBeInTheDocument()
+  server.events.removeAllListeners()
+  expect(sent).toEqual({ verdict: "request_changes", note: "Name the cake." })
 })
 
 test("an approval with no version chosen has nothing to decide", async () => {
   docPages[1].approvals![0].subject_revision = ""
   await renderApp(PLAN)
   expect(await screen.findByText("No version has been chosen for review yet.")).toBeInTheDocument()
-  expect(screen.queryByRole("link", { name: "Reviews" })).not.toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument()
 })
 
 test("a selection in one section comments on that section's bytes in the document", async () => {

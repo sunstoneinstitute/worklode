@@ -103,9 +103,9 @@ export const handlers = [
   }),
 
   http.post("/api/v1/approvals/:id/decide", async ({ params, request }) => {
-    const { verdict, note } = (await request.json()) as components["schemas"]["DecideApprovalInput"]
+    const { verdict, note } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
     const found = find(params.id)
-    if (!found) return refuse("not found", 404)
+    if (!found) return undefined // a document page's mock may hold it
     if (!isOpen(found)) return refuse("this approval has already been decided", 409)
     if (verdict !== "approve" && !note?.trim()) return refuse("say why in a note: the author needs it to know what to do next", 422)
     found.state = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "changes_requested"
