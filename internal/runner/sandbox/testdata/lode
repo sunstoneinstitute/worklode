@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# A stand-in for lode in the tests of this package: enough of it for
+# docker/worker/worker.sh to get a worktree. TestRealLode uses the real one.
+set -euo pipefail
+[ -n "$LODE_TOKEN" ] || { echo "no token" >&2; exit 1; }
+case "$1 ${2:-}" in
+"work next")
+  [ "$3" = "$WORKLODE_TASK" ]
+  dir=$PWD/.worktrees/$WORKLODE_BRANCH
+  git worktree add --quiet "$dir" "$WORKLODE_BRANCH" >&2
+  printf '{"claimed": true, "worktree": "%s", "branch": "%s", "brief": {}}\n' "$dir" "$WORKLODE_BRANCH"
+  ;;
+"task brief") echo '{"body": "no script here"}' ;;
+"install "*) ;;
+*)
+  echo "unknown command: $*" >&2
+  exit 1
+  ;;
+esac
