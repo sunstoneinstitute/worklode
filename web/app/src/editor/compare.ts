@@ -91,7 +91,7 @@ function lines(blocks: EditorBlock[], depth = 0): Line[] {
     let content = block.content as Inline[] | { rows?: [] } | undefined
     if (TAKES_PARAGRAPH.has(block.type ?? "") && !(Array.isArray(content) && inline(content))) {
       // Its own line and its first paragraph are stored as one
-      const [first, ...rest] = children
+      const [first, ...rest] = children.slice(children.findIndex((b) => b.type !== "paragraph" || b.children?.length || inline((b.content ?? []) as Inline[])))
       if (first?.type === "paragraph") {
         content = first.content as Inline[]
         children = [...(first.children ?? []), ...rest]

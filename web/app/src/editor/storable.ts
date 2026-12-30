@@ -191,6 +191,20 @@ function fixBlocks(tr: Transaction, anchors: boolean) {
   fillOwnLines(tr)
 }
 
+// A no-break space is text
+const hasText = (node: Node) => /[^ \t\n]/.test(node.textContent)
+
+/** The first block of a group that is stored: an empty paragraph isn't */
+function firstStored(group: Node): { node: Node | null; offset: number } {
+  let offset = 0
+  for (const node of group.children) {
+    const isEmpty = node.childCount === 1 && node.firstChild!.type.name === "paragraph" && !hasText(node)
+    if (!isEmpty) return { node, offset }
+    offset += node.nodeSize
+  }
+  return { node: null, offset }
+}
+
 function fillOwnLines(tr: Transaction) {
   const { selection } = tr
   const empty: number[] = []
@@ -198,22 +212,22 @@ function fillOwnLines(tr: Transaction) {
     if (node.isTextblock || node.type.name === "table") return false
     if (node.type.name !== "blockContainer") return true
     const [own, group] = node.children
-    const first = group?.firstChild?.firstChild
-    // An empty paragraph isn't stored
-    if (!TAKES_PARAGRAPH.has(own.type.name) || !group || first?.type.name !== "paragraph" || !/\S/.test(first.textContent)) return true
-    if (/\S/.test(own.textContent) || selection.$from.parent === own || selection.$to.parent === own) return true
+    if (!TAKES_PARAGRAPH.has(own.type.name) || !group || firstStored(group).node?.firstChild!.type.name !== "paragraph") return true
+    if (hasText(own) || selection.$from.parent === own || selection.$to.parent === own) return true
     empty.push(pos + 1)
     return true
   })
   for (const own of empty.reverse()) {
     const start = own + tr.doc.nodeAt(own)!.nodeSize
     const group = tr.doc.nodeAt(start)!
-    const [first, kids] = group.firstChild!.children
+    const { node, offset } = firstStored(group)
+    const [first, kids] = node!.children
     const { anchor, head } = tr.selection
-    const text = start + 3
+    const at = start + 1 + offset
+    const text = at + 2
     const inText = (pos: number) => pos >= text && pos <= text + first.content.size
     if (group.childCount === 1 && !kids) tr.delete(start, start + group.nodeSize)
-    else tr.replaceWith(start + 1, start + 1 + group.firstChild!.nodeSize, kids?.content ?? [])
+    else tr.replaceWith(at, at + node!.nodeSize, kids?.content ?? [])
     tr.replaceWith(own + 1, start - 1, first.content)
     if (inText(anchor) && inText(head)) tr.setSelection(TextSelection.create(tr.doc, own + 1 + anchor - text, own + 1 + head - text))
   }

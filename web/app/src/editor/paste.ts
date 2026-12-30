@@ -126,7 +126,7 @@ const plain = (text: string): Run => ({ type: "text", text, styles: {} })
 
 /** A paragraph for each line */
 function readText(text: string): Reading {
-  const lines = text.split("\n").filter((line) => line.trim())
+  const lines = text.split("\n").filter((line) => /[^ \t]/.test(line))
   return { blocks: lines.map((line) => ({ type: "paragraph", content: [plain(line)] })), left: 0 }
 }
 

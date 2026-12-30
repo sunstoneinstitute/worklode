@@ -228,6 +228,11 @@ test.each(["bulletListItem", "numberedListItem"])("an empty %s takes the paragra
   expect(outline()).toEqual(["paragraph: x", `${name}: ce`, "  bulletListItem: b"])
 })
 
+test("an empty list item takes the first paragraph under it that has text", async () => {
+  const { outline } = await renderBody([p("x"), { type: "bulletListItem", content: "", children: [p(""), p("\u00a0"), p("a")] } as Blocks[number]])
+  expect(outline()).toEqual(["paragraph: x", "bulletListItem: \u00a0", "  paragraph: ", "  paragraph: a"])
+})
+
 const compose = (dom: HTMLElement, ...events: string[]) => events.forEach((name) => dom.dispatchEvent(new CompositionEvent(name, { bubbles: true })))
 
 test("the document is kept storable after an input method, though the editor's plugins change as it ends", async () => {
