@@ -515,6 +515,51 @@ func RequireCrewAuthority(tx *sql.Tx, projectID, target string, deputy bool, by 
 	return nil
 }
 
+// RequirePlanAuthority refuses a change to an investigation's plan by somebody
+// outside its Crew: its milestones and deliverables, a state reported by hand,
+// and a sign-off asked for by hand (WL-REQ-1605). An administrator may make
+// one too. kind and id name what changes: "project" and its id, or the kind and
+// id an approval would carry. Every other project keeps its open plan, and an
+// id that names nothing is left to the writer.
+//
+// It takes the project's row lock, so leaving the Crew cannot pass the check.
+func RequirePlanAuthority(tx *sql.Tx, kind, id, by string, admin bool) error {
+	if admin || by == "" {
+		return nil
+	}
+	subject := eventSubject{"project", id}
+	if kind != "project" {
+		subject = approvalSubject(kind, id)
+	}
+	projectID, err := subjectProject(tx, subject)
+	if err != nil || projectID == "" {
+		return err
+	}
+	f, err := lifecycleIdentity(context.Background(), tx, projectID)
+	if err != nil || !f.HasStages() {
+		return err
+	}
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return err
+	}
+	member, err := inCrew(tx, projectID, by)
+	if err != nil || member {
+		return err
+	}
+	return plainly(ErrForbidden, "only somebody on this project's Crew can change what it delivers and which sign-offs it needs; ask the project lead to add you")
+}
+
+// inCrew reports whether actorID is in the project's Crew.
+func inCrew(tx *sql.Tx, projectID, actorID string) (bool, error) {
+	var member bool
+	if err := tx.QueryRow(
+		`SELECT EXISTS (SELECT 1 FROM project_participants WHERE project_id = $1 AND actor_id = $2)`,
+		projectID, actorID).Scan(&member); err != nil {
+		return false, fmt.Errorf("crew of project %s: %w", projectID, err)
+	}
+	return member, nil
+}
+
 // RemoveParticipant removes actorID from projectID's Crew — every role row
 // the member holds, in one act — inside the given ingest transaction.
 // Callers reach it through RecordEvent with event type

@@ -879,7 +879,7 @@ func (s *server) observeMilestoneChange(action string, err error) {
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrInvalidInput),
-		errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrProjectClosed):
+		errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrForbidden), errors.Is(err, store.ErrProjectClosed):
 		outcome = "rejected"
 	default:
 		outcome = "error"
@@ -1085,8 +1085,10 @@ func formOutcome(err error) string {
 	if errors.Is(err, store.ErrNotFound) {
 		return "not_found"
 	}
-	if errors.Is(err, store.ErrInvalidInput) {
-		return "invalid"
+	for _, refusal := range []error{store.ErrInvalidInput, store.ErrProcess, store.ErrForbidden, store.ErrProjectClosed} {
+		if errors.Is(err, refusal) {
+			return "invalid"
+		}
 	}
 	return "error"
 }
@@ -1363,15 +1365,15 @@ var (
 
 // deliverableReportOutcome classifies a ReportDeliverableState error for the
 // outcome label. A state outside the CHECK set and an unknown deliverable are
-// the caller's input, not a fault; "refused" is the publish gate, or a closed
-// project.
+// the caller's input, not a fault; "refused" is the publish gate, a closed
+// project, or somebody outside an investigation's Crew.
 func deliverableReportOutcome(err error) string {
 	switch {
 	case err == nil:
 		return "reported"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
-	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrProjectClosed):
+	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrForbidden), errors.Is(err, store.ErrProjectClosed):
 		return "refused"
 	case errors.Is(err, store.ErrInvalidInput):
 		return "invalid"

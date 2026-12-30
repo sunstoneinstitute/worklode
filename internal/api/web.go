@@ -185,13 +185,17 @@ func webErr(w http.ResponseWriter, code int, msg string) {
 	fmt.Fprintf(w, "<!doctype html><title>%d</title><h1>%d</h1><p>%s</p>", code, code, html.EscapeString(msg))
 }
 
-// webStoreErr maps a store error to a web error page: ErrNotFound -> 404, a
-// refusal by the process (ErrProcess, ErrProjectClosed, ErrStaleRevision) ->
+// webStoreErr maps a store error to a web error page: ErrNotFound -> 404,
+// ErrForbidden -> 403 with the store's words, a refusal by the process (ErrProcess, ErrProjectClosed, ErrStaleRevision) ->
 // 409 with the store's words, anything else -> 500 (logged, detail not leaked — same policy as
 // mapStoreErr for the JSON API).
 func (s *server) webStoreErr(w http.ResponseWriter, err error) {
 	if errors.Is(err, store.ErrNotFound) {
 		webErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	if errors.Is(err, store.ErrForbidden) {
+		webErr(w, http.StatusForbidden, err.Error())
 		return
 	}
 	if errors.Is(err, store.ErrProcess) || errors.Is(err, store.ErrProjectClosed) || errors.Is(err, store.ErrStaleRevision) {

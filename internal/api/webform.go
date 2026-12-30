@@ -256,7 +256,7 @@ func (s *server) createDeliverableFromForm(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if _, err := s.recordDeliverable(ctx, "web", in); err != nil {
+	if _, err := s.recordDeliverable(ctx, "web", in, subjectFrom(r)); err != nil {
 		s.observeFormSubmission("deliverable", formOutcome(err))
 		s.webStoreErr(w, err)
 		return
@@ -299,7 +299,7 @@ func (s *server) reportDeliverableFromForm(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := s.reportDeliverableState(r.Context(), "web", id, state, "",
-		actorIDFrom(r), strings.TrimSpace(r.PostFormValue("note"))); err != nil {
+		strings.TrimSpace(r.PostFormValue("note")), subjectFrom(r)); err != nil {
 		s.webStoreErr(w, err)
 		return
 	}

@@ -82,6 +82,11 @@ func requireCrewAuthority(tx *sql.Tx, projectID, target string, deputy bool, sub
 	return store.RequireCrewAuthority(tx, projectID, target, deputy, sub.ActorID, sub.HasRole(RoleAdmin))
 }
 
+// requirePlanAuthority is store.RequirePlanAuthority for a request's subject.
+func requirePlanAuthority(tx *sql.Tx, kind, id string, sub Subject) error {
+	return store.RequirePlanAuthority(tx, kind, id, sub.ActorID, sub.HasRole(RoleAdmin))
+}
+
 // listCrewMembers handles GET /api/v1/projects/{id}/participants: the whole
 // roster, mapped from store.Participant with toCrewMember. An empty roster
 // answers with an empty list (never null — a nil []model.CrewMember marshals

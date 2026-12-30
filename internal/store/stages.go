@@ -541,6 +541,23 @@ func CheckDeclaredSeed(tx *sql.Tx, in CreateEntityEdgeInput) error {
 	return nil
 }
 
+// keepFlowPiece refuses to delete, rename or move a milestone or a deliverable
+// that the project's review flow created: every sign-off hangs on them, so
+// nobody may, an administrator included. table is "milestones" or
+// "deliverables"; an id that names nothing is left to the caller.
+func keepFlowPiece(tx *sql.Tx, table, id string) error {
+	column := map[string]string{"milestones": "title", "deliverables": "name"}[table]
+	var name string
+	err := tx.QueryRow(`SELECT `+column+` FROM `+table+` WHERE id = $1 AND created_by = $2`, id, FlowActorID).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("look up %s in %s: %w", id, table, err)
+	}
+	return plainly(ErrProcess, "%s came with this project's sign-offs, which depend on it, so nobody can delete, rename or move it", name)
+}
+
 // keepFlowDeliverable refuses to take away a deliverable the project's review
 // flow names: without it the project would count as published too early.
 func keepFlowDeliverable(tx *sql.Tx, deliverableID string) error {
