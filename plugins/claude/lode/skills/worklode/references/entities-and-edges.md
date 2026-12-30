@@ -51,6 +51,7 @@ Every pre-merged state can also go to `abandoned`; `merged`/`deployed_dev`/
 | `ready → in_review` | You: `lode review add <task> --allow-ready` |
 | `in_review → in_progress` | You: `lode task rework` (changes requested). Also a review round with an open `change_request` thread or a `changes_requested` verdict; the assignee is kept, with no lease. |
 | `→ merged` | **Webhook.** `pull_request` `closed` with `merged: true` records the merge SHA; a later `push` event to the repo's default branch is what actually calls `ResolveDelivery`, forward-only, in commit-arrival order — not the merge event itself. |
+| `→ merged` by hand | You: `lode task set state merged`, for landed work no webhook reports. It closes the task, then checks what the task declares and warns on stderr; no finding stops the close (WL-REQ-135). Run it in a clone that holds the task's branch, so it can find the merge and record it. |
 | `merged → deployed_dev` / `deployed_prod` / `released` | **Webhook.** Flux `Kustomization` reconciliation events, resolved against the repo's configured `done_state` (`project_repos.done_state`; falls back to a package default). Deployment facts can arrive out of order — `ResolveDelivery` always advances to the *furthest* milestone the recorded facts support, never backslides. |
 | `deployed_dev → deployed_prod` / `released` | Webhook, same resolver. |
 | `→ completed` | You: `lode task complete`, for work whose outcome is not code. Refused when the task has a pull request. |
