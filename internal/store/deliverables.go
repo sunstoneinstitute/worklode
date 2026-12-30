@@ -83,7 +83,8 @@ const deliverableFrom = `FROM deliverables
 	     ORDER BY ad.id LIMIT 1
 	) decl ON true
 	LEFT JOIN LATERAL (
-	    SELECT e.state, e.provenance, e.occurred_at FROM artifact_evidence e
+	    SELECT e.state, e.provenance, e.occurred_at, e.url AS reported_url, e.version AS reported_version
+	      FROM artifact_evidence e
 	     WHERE e.entity_kind = 'deliverable' AND e.entity_id = deliverables.id
 	       AND e.artifact_uri = COALESCE(decl.artifact_uri, '')
 	     ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1
