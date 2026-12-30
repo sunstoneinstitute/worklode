@@ -16,7 +16,7 @@ import (
 
 // offered reads what one approval offers the bearer of token, on both reads,
 // and checks that the decide route answers the same.
-func offered(t *testing.T, h http.Handler, who, token string, id int64) model.ApprovalAct {
+func decideOffer(t *testing.T, h http.Handler, who, token string, id int64) model.ApprovalAct {
 	t.Helper()
 	var d model.ApprovalDetail
 	decodeInto(t, doReq(t, h, "GET", strings.TrimSuffix(decidePath(id), "/decide"), token, nil), &d)
@@ -52,7 +52,7 @@ func TestDossierOfferMatchesDecide(t *testing.T) {
 	check := func(id int64, want map[string]string) {
 		t.Helper()
 		for who, reason := range want {
-			got := offered(t, it.h, who, it.tokens[who], id)
+			got := decideOffer(t, it.h, who, it.tokens[who], id)
 			if got.Allowed != (reason == "") || !strings.Contains(got.Reason, reason) {
 				t.Errorf("%s on %d: %+v, want %q", who, id, got, reason)
 			}
@@ -96,7 +96,7 @@ func TestVersionOfferMatchesDecide(t *testing.T) {
 	check := func(id int64, want map[string]string) {
 		t.Helper()
 		for who, reason := range want {
-			got := offered(t, h, who, tokens[who], id)
+			got := decideOffer(t, h, who, tokens[who], id)
 			if got.Allowed != (reason == "") || !strings.Contains(got.Reason, reason) {
 				t.Errorf("%s on %d: %+v, want %q", who, id, got, reason)
 			}

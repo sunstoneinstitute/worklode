@@ -112,6 +112,9 @@ type DocSection struct {
 	// Rule is the ref of the rule arranged at the anchor ("WL-REQ-12"), ""
 	// for a spec heading or nothing arranged.
 	Rule string `json:"rule,omitempty"`
+	// RuleStatus is the state of the rule version the section shows: a newer
+	// draft (Pending) leaves it "accepted".
+	RuleStatus string `json:"rule_status,omitempty"`
 	// Pending is the rule's newer draft version the section does not show
 	// yet, 0 when there is none (WL-REQ-1298).
 	Pending int `json:"pending,omitempty"`
@@ -148,6 +151,8 @@ type DocVersionSummary struct {
 	// Change is how the version was made: edit, or normalize for a rewrite
 	// of inline references only (WL-REQ-1855).
 	Change string `json:"change"`
+	// Accepted is whether the version was accepted (WL-REQ-1909).
+	Accepted bool `json:"accepted"`
 }
 
 // DocVersion is the full content of one document version, current or
@@ -164,6 +169,10 @@ type DocVersion struct {
 	// they stood at this version (WL-REQ-164).
 	Edges []DocEdge        `json:"edges"`
 	Rules []DocVersionRule `json:"rules"`
+	// Accepted is whether the version was accepted (WL-REQ-1909).
+	Accepted bool `json:"accepted"`
+	// BlocksBody is the body as blocks on ?as=blocks (WL-REQ-1911).
+	BlocksBody
 }
 
 // DocVersionRule is one entry a document version arranged, in position order:
@@ -466,6 +475,9 @@ type DocDetail struct {
 	// Amendments are the amends edges onto the rules this document's
 	// sections arrange (WL-REQ-165), which lode show --inline folds in.
 	Amendments []DocAmendment `json:"amendments,omitempty"`
+	// LastAcceptedVersion is the newest version that was accepted, left out
+	// when none was (WL-REQ-1910).
+	LastAcceptedVersion int `json:"last_accepted_version,omitempty"`
 	// FieldAccess names the fields the caller may not change (WL-REQ-1890).
 	FieldAccess FieldAccess `json:"field_access,omitempty"`
 }
@@ -487,6 +499,8 @@ type DocRef struct {
 	Ref    string `json:"ref"` // Doc.FormatRef: "WL-PLAN-7"
 	Title  string `json:"title"`
 	Status string `json:"status"`
+	// URL is the document's page, set only by an answer a page is drawn from.
+	URL string `json:"url,omitempty"`
 }
 
 // DocSectionGap is one section of a spec that is not planned, with its

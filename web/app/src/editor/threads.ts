@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react"
 import type { BlockNoteEditor } from "@blocknote/core"
 import { Plugin, PluginKey } from "prosemirror-state"
 import { Decoration, DecorationSet } from "prosemirror-view"
+import type { ReviewThread, ThreadSubject } from "@/api/queries"
 import { type Block, bytesToSelection, selectionToBytes } from "./bytes"
 
 // Thread highlights and thread anchors in the body editor (WL-REQ-1317). A
@@ -26,6 +27,36 @@ export type BodyComments = {
   highlights: ThreadRange[]
   /** A selection mapped to an anchor, or null for none or one that does not map */
   onSelect?: (anchor: SelectionAnchor | null) => void
+}
+
+/**
+ * The byte ranges of the open threads anchored to `version` of `subject`. A
+ * spec's threads on its arranged rules carry rule bytes, which do not map onto
+ * the rendered body, so they are listed without a highlight.
+ */
+export function openRanges(threads: ReviewThread[], subject: ThreadSubject, version: number): ThreadRange[] {
+  return threads.flatMap((t) => {
+    const a = t.anchor
+    const mine = subject.kind === "doc" ? a?.doc === subject.id && !a?.rule : a?.rule === subject.id
+    if (t.status !== "open" || !mine || a?.version !== version || a.byte_end == null || a.byte_start == null) return []
+    return [{ id: t.id ?? 0, start: a.byte_start, end: a.byte_end }]
+  })
+}
+
+/**
+ * The byte ranges, in a document's body, of the open threads on the rules it
+ * shows. Such a thread counts its bytes in the rule's text, which starts at
+ * `body_start` of the section showing it; its quote says whether the document
+ * still has that text there.
+ */
+export function openRuleRanges(threads: ReviewThread[], sections: { anchor?: string; body_start?: number }[], body: string): ThreadRange[] {
+  const bytes = utf8.encode(body)
+  return threads.flatMap(({ id = 0, status, anchor: a }) => {
+    const from = sections.find((s) => s.anchor && s.anchor === a?.doc_anchor)?.body_start
+    if (status !== "open" || !a?.rule || !a.quote || from === undefined || a.byte_start == null || a.byte_end == null) return []
+    const range = { id, start: from + a.byte_start, end: from + a.byte_end }
+    return fromUtf8.decode(bytes.slice(range.start, range.end)) === a.quote ? [range] : []
+  })
 }
 
 const highlightKey = new PluginKey<DecorationSet>("threadHighlights")

@@ -279,8 +279,11 @@ export const handlers = [
   // Reviews are read-only here: the review, its list and its guide (WL-REQ-1775)
   http.get("/api/v1/reviews", async ({ request }) => {
     await delay(LATENCY_MS)
-    const state = new URL(request.url).searchParams.get("state")
-    const body: Ok<"/api/v1/reviews", "get"> = db.reviews.filter((r) => !state || r.state === state)
+    const query = new URL(request.url).searchParams
+    const [project, state, open] = [query.get("project"), query.get("state"), query.get("open") === "true"]
+    const body: Ok<"/api/v1/reviews", "get"> = db.reviews.filter(
+      (r) => (!project || r.project === project) && (!state || r.state === state) && (!open || r.state !== "closed"),
+    )
     return HttpResponse.json(body)
   }),
 
@@ -642,7 +645,7 @@ type Inline = components["schemas"]["InlineContent"]
 
 const utf8 = new TextEncoder()
 
-async function asBlocks(request: Request, body: string): Promise<{ blocks?: EditorBlock[]; body_sha256?: string }> {
+export async function asBlocks(request: Request, body: string): Promise<{ blocks?: EditorBlock[]; body_sha256?: string }> {
   if (new URL(request.url).searchParams.get("as") !== "blocks") return {}
   // Each paragraph's run carries its UTF-8 byte offset in body, as the server's do (WL-RULE-1870)
   const blocks: EditorBlock[] = []
@@ -733,7 +736,7 @@ async function refuseBodySave(
 }
 
 // A rule ref (WL-REQ-12) names the rule by project key and number; its kind is not part of the name
-function ruleByRef(ref: string) {
+export function ruleByRef(ref: string) {
   const match = /^(.+)-[A-Z]+-(\d+)$/.exec(ref)
   if (!match) return undefined
   const [, key, n] = match

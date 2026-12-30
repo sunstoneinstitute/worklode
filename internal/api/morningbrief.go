@@ -1,16 +1,95 @@
+// morningbrief.go assembles the Morning Brief GET /api/v1/home carries
+// (WL-REQ-1768) and serves POST /api/v1/home/reviewed, the one act that moves
+// its boundary.
 package api
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
+
+// morningBrief reads and assembles the signed-in actor's brief: what needs
+// them, then what happened since their last review, with routine work
+// collapsed to a count. in and facts are what getHome already read; cards
+// fixes the order of the projects. It writes nothing.
+func (s *server) morningBrief(ctx context.Context, sub Subject, in homeInputs, facts []store.ProjectWorkFact, cards []model.HomeCard) (*model.MorningBrief, error) {
+	boundary, err := s.st.ActorEventCursor(ctx, sub.ActorID)
+	if err != nil {
+		return nil, err
+	}
+	events, through, truncated, err := s.briefEventsSince(ctx, sub, boundary)
+	if err != nil {
+		return nil, err
+	}
+
+	projectIDs := make([]string, len(in.Projects))
+	keyToProject := make(map[string]string, len(in.Projects))
+	projectsByID := make(map[string]store.Project, len(in.Projects))
+	for i, p := range in.Projects {
+		projectIDs[i] = p.ID
+		keyToProject[p.Key] = p.ID
+		projectsByID[p.ID] = p
+	}
+	repos, err := s.st.ListReposForProjects(ctx, projectIDs)
+	if err != nil {
+		return nil, err
+	}
+	repoToProject := make(map[string]string, len(repos))
+	for pid, rs := range repos {
+		for _, rm := range rs {
+			repoToProject[rm.Repo] = pid
+		}
+	}
+
+	assigned := map[string][]store.OwnedWork{}
+	for id := range in.Membership { // bounded by the actor's project count
+		work, err := s.st.OpenWorkOwnedBy(ctx, id, sub.ActorID)
+		if err != nil {
+			return nil, err
+		}
+		if len(work) > 0 {
+			assigned[id] = work
+		}
+	}
+
+	order := make([]string, len(cards))
+	for i, c := range cards {
+		order[i] = c.Project
+	}
+	tasks := make(map[string]model.Task, len(facts))
+	for _, f := range facts {
+		tasks[f.Task.ID] = f.Task
+	}
+
+	brief := assembleMorningBrief(morningBriefInputs{
+		Events:        events,
+		Truncated:     truncated,
+		Through:       through,
+		Boundary:      boundary,
+		Order:         order,
+		Projects:      projectsByID,
+		Tasks:         tasks,
+		Awaiting:      in.Awaiting,
+		Assigned:      assigned,
+		KeyToProject:  keyToProject,
+		RepoToProject: repoToProject,
+	})
+
+	outcome := morningBriefRenderRendered
+	switch {
+	case brief == nil || len(brief.Groups) == 0:
+		outcome = morningBriefRenderEmpty
+	case truncated:
+		outcome = morningBriefRenderTruncated
+	}
+	s.observeMorningBriefRender(outcome)
+	return brief, nil
+}
 
 // morningBriefEventCap bounds one brief render.
 // ponytail: flat cap, oldest-first; an actor away long enough to accrue
@@ -51,20 +130,34 @@ const (
 	briefTierRoutine morningBriefTier = 4 // routine successful work, collapsed
 )
 
-// morningBriefTierOf classifies one event type per the pinned table in the
-// plan's Global Constraints. Unknown types are routine — the default that
-// keeps a new producer from paging a human by accident.
+// briefEvents names the event types the brief lists one by one, each with its
+// tier and the words a person reads. Every other type is routine — the
+// default that keeps a new producer from paging a human by accident.
+var briefEvents = map[string]struct {
+	tier  morningBriefTier
+	label string
+}{
+	"task.stopped":   {briefTierStopped, "Task stopped"},
+	"task.abandoned": {briefTierStopped, "Task abandoned"},
+	"lease.expired":  {briefTierStopped, "Lease expired"},
+
+	"wl:DocumentSubmitted": {briefTierOutcome, "Document submitted for review"},
+	"wl:DocumentAccepted":  {briefTierOutcome, "Document accepted"},
+	"task.done":            {briefTierOutcome, "Task done"},
+	"task.reopened":        {briefTierOutcome, "Task reopened"},
+	"deliverable.created":  {briefTierOutcome, "Deliverable added"},
+	"approval.decided":     {briefTierOutcome, "Approval decided"},
+	"crew.member_added":    {briefTierOutcome, "Crew member added"},
+	"crew.member_removed":  {briefTierOutcome, "Crew member removed"},
+	"issue.promoted":       {briefTierOutcome, "Issue made into a task"},
+}
+
+// morningBriefTierOf classifies one event type.
 func morningBriefTierOf(eventType string) morningBriefTier {
-	switch eventType {
-	case "task.stopped", "task.abandoned", "lease.expired":
-		return briefTierStopped
-	case "wl:DocumentSubmitted", "wl:DocumentAccepted", "task.done",
-		"task.reopened", "deliverable.created", "approval.decided",
-		"crew.member_added", "crew.member_removed", "issue.promoted":
-		return briefTierOutcome
-	default:
-		return briefTierRoutine
+	if e, ok := briefEvents[eventType]; ok {
+		return e.tier
 	}
+	return briefTierRoutine
 }
 
 // morningBriefProject attributes one event to a project: payload "project",
@@ -113,7 +206,8 @@ type morningBriefInputs struct {
 	Through       int64
 	Boundary      int64 // the stored cursor (0 = never reviewed)
 	Order         []string
-	Projects      map[string]store.Project // by id, for Name and FocusNote
+	Projects      map[string]store.Project // by id, for Name, Key and FocusNote
+	Tasks         map[string]model.Task    // every live task by id, to name and link one
 	Awaiting      map[string]int           // ApprovalsAwaiting counts
 	Assigned      map[string][]store.OwnedWork
 	KeyToProject  map[string]string
@@ -127,7 +221,7 @@ type morningBriefInputs struct {
 // from Awaiting/Assigned, tiers 2 and 3 from events in id order, tier 4 as
 // a count. Cutoff is the highest event id examined, shown or withheld
 // (Boundary when none was); CanReview is Cutoff > Boundary.
-func assembleMorningBrief(in morningBriefInputs) *ui.MorningBriefView {
+func assembleMorningBrief(in morningBriefInputs) *model.MorningBrief {
 	hasState := false
 	for _, n := range in.Awaiting {
 		if n > 0 {
@@ -156,12 +250,15 @@ func assembleMorningBrief(in morningBriefInputs) *ui.MorningBriefView {
 		inOrder[pid] = true
 	}
 
-	groups := make(map[string]*ui.MorningBriefGroup, len(in.Order))
-	group := func(pid string) *ui.MorningBriefGroup {
+	groups := make(map[string]*model.MorningBriefGroup, len(in.Order))
+	group := func(pid string) *model.MorningBriefGroup {
 		g, ok := groups[pid]
 		if !ok {
 			proj := in.Projects[pid]
-			g = &ui.MorningBriefGroup{ProjectID: pid, Name: proj.Name, FocusNote: proj.FocusNote}
+			g = &model.MorningBriefGroup{
+				Project: pid, Name: proj.Name, FocusNote: proj.FocusNote,
+				NeedsYou: []model.MorningBriefItem{}, Outcomes: []model.MorningBriefItem{}, Stopped: []model.MorningBriefItem{},
+			}
 			groups[pid] = g
 		}
 		return g
@@ -169,15 +266,19 @@ func assembleMorningBrief(in morningBriefInputs) *ui.MorningBriefView {
 
 	for _, pid := range in.Order {
 		if n := in.Awaiting[pid]; n > 0 {
-			group(pid).NeedsYou = append(group(pid).NeedsYou, ui.MorningBriefItem{
-				Text: morningBriefAwaitingText(n),
+			group(pid).NeedsYou = append(group(pid).NeedsYou, model.MorningBriefItem{
+				Text: approvalsAwaitingText(n),
 				Href: "/reviews",
 			})
 		}
 		for _, w := range in.Assigned[pid] {
-			group(pid).NeedsYou = append(group(pid).NeedsYou, ui.MorningBriefItem{
-				Text: "Assigned to you: " + w.ID + " " + w.Title,
-				Href: "/tasks/" + w.ID,
+			href := in.taskHref(w.ID)
+			if w.Kind == "review" {
+				href = pullRequestURL(w.ID)
+			}
+			group(pid).NeedsYou = append(group(pid).NeedsYou, model.MorningBriefItem{
+				Text: strings.TrimSpace("Assigned to you: " + w.ID + " " + w.Title),
+				Href: href,
 			})
 		}
 	}
@@ -190,21 +291,20 @@ func assembleMorningBrief(in morningBriefInputs) *ui.MorningBriefView {
 		g := group(pid)
 		switch morningBriefTierOf(ev.Type) {
 		case briefTierOutcome:
-			text, href := morningBriefItemText(ev)
-			g.Outcomes = append(g.Outcomes, ui.MorningBriefItem{Text: text, Href: href})
+			g.Outcomes = append(g.Outcomes, in.eventItem(ev))
 		case briefTierStopped:
-			text, href := morningBriefItemText(ev)
-			g.Stopped = append(g.Stopped, ui.MorningBriefItem{Text: text, Href: href})
+			g.Stopped = append(g.Stopped, in.eventItem(ev))
 		default:
 			g.Routine++
 		}
 	}
 
-	view := &ui.MorningBriefView{
+	view := &model.MorningBrief{
 		Cutoff:    cutoff,
 		CanReview: cutoff > in.Boundary,
 		Truncated: in.Truncated,
 		Shown:     len(in.Events),
+		Groups:    []model.MorningBriefGroup{},
 	}
 	for _, pid := range in.Order {
 		g, ok := groups[pid]
@@ -219,73 +319,71 @@ func assembleMorningBrief(in morningBriefInputs) *ui.MorningBriefView {
 	return view
 }
 
-// morningBriefAwaitingText spells the tier-1 approvals-awaiting item, using
-// the exact singular/plural wording pinned by the Global Constraints (see
-// homeSignal in home.go for the same spelling on the Home card).
-func morningBriefAwaitingText(n int) string {
-	if n == 1 {
-		return "1 approval awaiting you"
+// taskHref is the page of task id: its canonical URL, or /tasks/{id} for a
+// task no longer listed, which the server resolves or answers 404
+// (WL-RULE-1306).
+func (in morningBriefInputs) taskHref(id string) string {
+	t, ok := in.Tasks[id]
+	if !ok {
+		return "/tasks/" + id
 	}
-	return fmt.Sprintf("%d approvals awaiting you", n)
+	return taskHref(&t, in.Projects[t.Project].Key)
 }
 
-// morningBriefItemText renders one event as a brief line: a `task` payload
-// key yields "<type>: <task id>" linking to the task; approval.decided
-// links to Reviews; anything else is the bare type label with no link.
-// Deliberately dumb — the acceptance bar is legibility, not payload
-// archaeology.
-func morningBriefItemText(ev store.Event) (text, href string) {
+// eventItem is one event as a brief line: what happened, and the task it
+// happened to when the payload names one. approval.decided links to Reviews;
+// anything else has no page. Deliberately dumb — the acceptance bar is
+// legibility, not payload archaeology.
+func (in morningBriefInputs) eventItem(ev store.Event) model.MorningBriefItem {
+	it := model.MorningBriefItem{Text: briefEvents[ev.Type].label}
 	var payload map[string]any
 	if err := json.Unmarshal(ev.Payload, &payload); err == nil {
-		if taskID, ok := payload["task"].(string); ok && taskID != "" {
-			return ev.Type + ": " + taskID, "/tasks/" + taskID
+		if id, ok := payload["task"].(string); ok && id != "" {
+			it.Text = strings.TrimSpace(it.Text + ": " + id + " " + string(in.Tasks[id].Title))
+			it.Href = in.taskHref(id)
+			return it
 		}
 	}
 	if ev.Type == "approval.decided" {
-		return ev.Type, "/reviews"
+		it.Href = "/reviews"
 	}
-	return ev.Type, ""
+	return it
 }
 
-// reviewedThroughNow advances the actor's Morning Brief boundary to the
-// cutoff the page displayed (WL-REQ-346's explicit "Reviewed through now" —
-// the one way the boundary ever moves). Forward-only via the store's
-// GREATEST upsert; clamped to the event-log horizon so a forged form value
+// reviewedThroughNow handles POST /api/v1/home/reviewed: it advances the
+// actor's Morning Brief boundary to the cutoff the page displayed
+// (WL-REQ-1768's explicit "Reviewed through now", the one way the boundary
+// ever moves). The route is session-only (WL-REQ-1771). Forward-only via the
+// store's GREATEST upsert; clamped to the event-log horizon so a forged value
 // cannot mark unseen events reviewed.
 func (s *server) reviewedThroughNow(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.sameOriginForm(r) {
+	var in model.BriefReviewedInput
+	if err := readJSON(w, r, &in); err != nil {
 		s.observeBriefReview(briefReviewInvalid)
-		webErr(w, http.StatusForbidden, "cross-origin form submissions are not accepted")
+		writeBodyErr(w, err)
 		return
 	}
-	if !parseWebForm(w, r) {
+	if in.Cutoff <= 0 {
 		s.observeBriefReview(briefReviewInvalid)
-		return
-	}
-
-	cutoff, err := strconv.ParseInt(r.PostFormValue("cutoff"), 10, 64)
-	if err != nil || cutoff <= 0 {
-		s.observeBriefReview(briefReviewInvalid)
-		webErr(w, http.StatusUnprocessableEntity, "cutoff must be a positive event id")
+		writeErr(w, http.StatusUnprocessableEntity, "cutoff must be a positive event id")
 		return
 	}
 
 	horizon, err := s.st.EventLogHorizonID(ctx)
 	if err != nil {
-		s.webStoreErr(w, err)
+		s.mapStoreErr(w, err)
 		return
 	}
-	if cutoff > horizon {
+	if in.Cutoff > horizon {
 		s.observeBriefReview(briefReviewInvalid)
-		webErr(w, http.StatusUnprocessableEntity, "cutoff is beyond what has been recorded")
+		writeErr(w, http.StatusUnprocessableEntity, "cutoff is beyond what has been recorded")
 		return
 	}
 
-	sub := subjectFrom(r)
-	advanced, err := s.st.AdvanceActorEventCursor(ctx, sub.ActorID, cutoff)
+	advanced, err := s.st.AdvanceActorEventCursor(ctx, actorIDFrom(r), in.Cutoff)
 	if err != nil {
-		s.webStoreErr(w, err)
+		s.mapStoreErr(w, err)
 		return
 	}
 	if advanced {
@@ -293,5 +391,14 @@ func (s *server) reviewedThroughNow(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.observeBriefReview(briefReviewNoop)
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// morningbriefRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
+var morningbriefRouteDocs = map[string]routeDoc{
+	"POST /api/v1/home/reviewed": {
+		summary:   "Mark the caller's Morning Brief reviewed up to the cutoff they read",
+		request:   model.BriefReviewedInput{},
+		responses: map[int]any{http.StatusNoContent: nil},
+	},
 }

@@ -1,0 +1,41 @@
+{
+  "$schema": "../form-config.schema.json",
+  "id": "deliverable",
+  "create": {
+    "title": "Declare a deliverable",
+    "submit": { "method": "POST", "url": "/api/v1/projects/{id}/deliverables", "label": "Declare deliverable" }
+  },
+  "schema": {
+    "type": "object",
+    "required": ["name"],
+    "properties": {
+      "name": { "type": "string", "title": "Name", "errorMessage": "A name is required." },
+      "description": { "type": "string", "title": "Description" },
+      "url": {
+        "type": "string",
+        "title": "URL (optional)",
+        "description": "The address this deliverable lives at, when it is known in advance. Adding it records where to look; whether the deliverable is live is reported separately."
+      },
+      "artifact": {
+        "type": "string",
+        "title": "Artifact address (optional)",
+        "description": "The catalogue address this deliverable is verified by: bigquery://, iceberg://, gs://, and so on. Its state is reported against this exact address, so copy it from the catalogue rather than typing it. An artifact address and a label are alternatives: declare one or the other, not both."
+      },
+      "label": { "type": "boolean", "title": "Identify by label (address minted at build time)" },
+      "milestone": { "type": "string", "title": "Milestone" }
+    }
+  },
+  "layout": {
+    "type": "main-sidebar",
+    "columns": {
+      "main": [
+        "name",
+        { "field": "description", "widget": "textarea", "placeholder": "What is shipped, and how would someone recognise it?" },
+        { "field": "url", "placeholder": "https://" },
+        { "field": "artifact", "placeholder": "bigquery://project.dataset.table" },
+        "label"
+      ],
+      "sidebar": ["milestone"]
+    }
+  }
+}

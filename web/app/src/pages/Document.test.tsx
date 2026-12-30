@@ -1,0 +1,266 @@
+import { act, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { http, HttpResponse } from "msw"
+import { beforeAll, expect, test, vi } from "vitest"
+import { charToPos } from "@/editor/threads"
+import { db } from "@/mocks/db"
+import { server } from "@/mocks/node"
+import { cut, docPages, openCandidate } from "@/mocks/pages/document"
+import { renderApp } from "@/test/render"
+
+const SPEC = "/projects/p1/spec/4"
+const PLAN = "/projects/p1/plan/7"
+const title = (name: string) => screen.findByRole("heading", { level: 1, name })
+const part = (name: string) => screen.findByRole("region", { name })
+
+// ProseMirror measures text, which jsdom does not lay out
+beforeAll(() => {
+  for (const proto of [Range.prototype, Text.prototype]) {
+    Object.assign(proto, { getClientRects: () => [], getBoundingClientRect: () => new DOMRect() })
+  }
+  Object.assign(document, { elementFromPoint: () => null, elementsFromPoint: () => [] })
+})
+
+async function confirm(button: string, act: string) {
+  await userEvent.click(await screen.findByRole("button", { name: button }))
+  await userEvent.click(within(screen.getByRole("group", { name: act })).getByRole("button", { name: "Confirm" }))
+}
+
+test("an accepted spec shows its facts, its relations and its versions", async () => {
+  await renderApp(SPEC)
+  const header = within((await title("Icon set")).closest("header")!)
+  for (const chip of ["accepted", "WL-SPEC-4", "version 2"]) expect(header.getByText(chip)).toBeInTheDocument()
+  const fact = (label: string) => header.getByText(label).parentElement
+  expect(fact("Created")).toHaveTextContent("by bob")
+  expect(fact("Owner")).toHaveTextContent("ada")
+  expect(fact("Issued")).toHaveTextContent("2026-10-02")
+  expect(header.getByRole("link", { name: "WL-1" })).toHaveAttribute("href", "/tasks/WL-1")
+  expect(screen.queryByRole("link", { name: "Edit" })).not.toBeInTheDocument()
+  expect(document.title).toBe("WL-SPEC-4 Icon set · Worklode")
+
+  expect(await part("Review")).toHaveTextContent("No reviewers assigned. No approvals open.")
+
+  await userEvent.click(screen.getByText("Table of contents"))
+  const contents = within(screen.getByText("Table of contents").closest("details")!).getAllByRole("row")
+  expect(contents[2]).toHaveTextContent("2 One font#sec-2version 2published")
+  expect(contents[3]).toHaveTextContent("2.1 Sizes#sec-2.1version 2draft")
+  expect(within(contents[2]).getByRole("link")).toHaveAttribute("href", "#sec-2")
+
+  const notes = await part("Notes")
+  expect(within(notes).getByRole("link", { name: "#sec-1" })).toHaveAttribute("href", "#sec-1")
+  expect(within(notes).getByRole("link", { name: "WL-2" })).toHaveAttribute("href", "/tasks/WL-2")
+  expect(notes).toHaveTextContent("stig")
+  expect(notes).toHaveTextContent("Say why.")
+
+  await userEvent.click(screen.getByText("Relations"))
+  const out = within(await part("Out of this document")).getAllByRole("listitem")
+  expect(out[0]).toHaveTextContent("#sec-1requiresWL-SPEC-3#sec-2 Launch plan")
+  expect(out[1]).toHaveTextContent("referencesthe brand book")
+  expect(within(out[1]).queryByRole("link")).not.toBeInTheDocument()
+  expect(within(await part("Into this document")).getByRole("link", { name: "WL-PLAN-5 Launch rollout" })).toHaveAttribute("href", "/projects/p1/plan/5")
+
+  await userEvent.click(screen.getByText("Versions"))
+  expect(screen.getByRole("link", { name: "Icons" })).toHaveAttribute("href", `${SPEC}/1`)
+  const rows = within(screen.getByText("Versions").closest("details")!).getAllByRole("row")
+  expect(rows[1]).toHaveTextContent(/yes$/)
+  expect(rows[2]).not.toHaveTextContent("yes")
+  expect(within(rows[2]).getByRole("link", { name: "1 to 2: what changed" })).toHaveAttribute("href", `${SPEC}/2?from=1`)
+})
+
+test("each section shows its rule, the amendments in force and what is still a draft", async () => {
+  await renderApp(SPEC)
+  const section = (await screen.findByRole("heading", { name: "2. One font" })).parentElement!
+  expect(section).toHaveAttribute("id", "rule-11")
+  expect(within(section).getByRole("link", { name: "WL-RULE-11" })).toHaveAttribute("href", "/projects/p1/rule/11")
+  expect(within(section).getByRole("link", { name: "Edit WL-RULE-11" })).toHaveAttribute("href", "/projects/p1/rule/11/edit")
+  expect(section).toHaveTextContent("invariant")
+  expect(section).toHaveTextContent("Version 3 of WL-RULE-11 is a draft and is not shown here.")
+  expect(section).toHaveTextContent("WL-REQ-13 will amend this section once it is accepted.")
+  const amendment = within(section).getByRole("group", { name: "Amended by WL-REQ-10" })
+  expect(amendment).toHaveTextContent("Amended by WL-REQ-10 (WL-SPEC-3#sec-4)")
+  expect(amendment).toHaveTextContent("Print is differentA printed page may use drawings.")
+  expect(screen.getByRole("heading", { name: "2.1 Sizes" })).toHaveAttribute("id", "sec-2.1")
+})
+
+test("the stored source leaves the amendments out and has its own address", async () => {
+  const { router } = await renderApp(SPEC)
+  const which = within(await screen.findByRole("navigation", { name: "Which text" }))
+  expect(which.getByText("With amendments")).toHaveAttribute("aria-current", "true")
+  await userEvent.click(which.getByRole("link", { name: "Stored source" }))
+  await waitFor(() => expect(screen.queryByRole("group", { name: /Amended by/ })).not.toBeInTheDocument())
+  expect(router.state.location.href).toBe(`${SPEC}?body=source`)
+  expect(which.getByText("Stored source")).toHaveAttribute("aria-current", "true")
+  expect(await screen.findByText(/Every page draws its icons/)).toBeInTheDocument()
+})
+
+test("amendments that cannot be read are said so", async () => {
+  Object.assign(docPages[0].text!, { folded: false, fold_failed: true })
+  await renderApp(SPEC)
+  expect(await screen.findByText("The amendments could not be read, so this is the stored text without them.")).toBeInTheDocument()
+})
+
+test("a link to a section or to a rule lands on it, also in a long document", async () => {
+  const landed: string[] = []
+  const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+    landed.push(this.id)
+  })
+  const body = Array.from({ length: 20 }, (_, i) => `## ${i + 1}. Part {#sec-${i + 1}}\n\nText ${i + 1}.\n`).join("\n")
+  docPages[0].text = { folded: true, sections: cut(body).map((s, i) => ({ ...s, rule: { ref: `WL-REQ-${100 + i}`, path: `/projects/p1/rule/${100 + i}` } })) }
+  docPages[0].contents = [{ rule: "WL-REQ-119", anchor: "sec-20" }]
+  const { router } = await renderApp(`${SPEC}#sec-18`)
+  expect(await screen.findByText("Text 20.")).toBeInTheDocument()
+  expect(new Set(landed)).toEqual(new Set(["sec-18"]))
+  await act(() => router.navigate({ to: ".", hash: "rule-119" } as never))
+  await waitFor(() => expect(landed.at(-1)).toBe("rule-119"))
+  expect(screen.queryByText(/does not arrange/)).not.toBeInTheDocument()
+  spy.mockRestore()
+})
+
+test("a link to a rule the document does not arrange says where it is", async () => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {})
+  await renderApp(`${SPEC}#rule-99`)
+  expect(await screen.findByText(/This document does not arrange rule 99/)).toHaveTextContent("See WL-RULE-99.")
+  expect(screen.getByRole("link", { name: "WL-RULE-99" })).toHaveAttribute("href", "/WL-RULE-99")
+})
+
+test("a spec with an open candidate opens on what it changes", async () => {
+  openCandidate()
+  const { router } = await renderApp(SPEC)
+  const body = await part("Body")
+  await waitFor(() => expect(body.querySelector("ins.bn-inserted")).toHaveTextContent("32"))
+  expect(body).toHaveTextContent("This shows what the candidate, version 3, changes in version 2, the last accepted one.")
+  expect(screen.getByRole("region", { name: "Comments" })).toHaveTextContent("To comment on the text, show it without the changes.")
+  const which = within(screen.getByRole("navigation", { name: "Which text" }))
+  expect(which.getByText("Changes")).toHaveAttribute("aria-current", "true")
+  await userEvent.click(which.getByRole("link", { name: "With amendments" }))
+  expect(await screen.findByRole("group", { name: "Amended by WL-REQ-10" })).toBeInTheDocument()
+  expect(body.querySelector("ins")).toBeNull()
+  expect(router.state.location.href).toBe(`${SPEC}?body=text`)
+  await userEvent.click(which.getByRole("link", { name: "Changes" }))
+  await waitFor(() => expect(body.querySelector("ins")).not.toBeNull())
+  expect(router.state.location.href).toBe(SPEC)
+})
+
+test("a version nobody accepted is compared with the last accepted one", async () => {
+  Object.assign(docPages[0], { status: "draft", compare: { from: 1, to: 2 } })
+  await renderApp(SPEC)
+  const body = await part("Body")
+  await waitFor(() => expect(body.querySelector("del.bn-deleted")).toHaveTextContent("Three"))
+  expect(body).toHaveTextContent("This shows what version 2 changes in version 1, the last accepted one.")
+})
+
+test("a link to a rule lands on its section among the changes", async () => {
+  openCandidate()
+  const landed: string[] = []
+  vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+    landed.push(this.id)
+  })
+  await renderApp(`${SPEC}#rule-11`)
+  await waitFor(() => expect(landed.at(-1)).toBe("sec-2"))
+  vi.restoreAllMocks()
+})
+
+test("the owner accepts the open candidate revision", async () => {
+  openCandidate()
+  await renderApp(SPEC)
+  expect(await screen.findByText("A candidate revision is open")).toBeInTheDocument()
+  await confirm("Accept revision", "Accept the candidate revision of WL-SPEC-4")
+  await waitFor(() => expect(screen.queryByText("A candidate revision is open")).not.toBeInTheDocument())
+  expect(screen.getByText("version 3")).toBeInTheDocument()
+})
+
+test("the owner accepts a draft plan", async () => {
+  await renderApp(PLAN)
+  expect(await screen.findByRole("link", { name: "Edit" })).toHaveAttribute("href", `${PLAN}/edit`)
+  await confirm("Accept", "Accept WL-PLAN-7")
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
+  expect(screen.getByText("2 draft tasks are not published yet.")).toBeInTheDocument()
+})
+
+test("an act the viewer may not make is disabled with the server's reason", async () => {
+  docPages[1].accept = { allowed: false, reason: "only ada, who owns it, may accept" }
+  await renderApp(PLAN)
+  expect(await screen.findByRole("button", { name: "Accept (only ada, who owns it, may accept)" })).toBeDisabled()
+})
+
+test("a refusal shows the server's reason and changes nothing", async () => {
+  server.use(http.post("/api/v1/docs/:id/accept", () => HttpResponse.json({ error: "a reviewer asked for changes" }, { status: 409 })))
+  await renderApp(PLAN)
+  await confirm("Accept", "Accept WL-PLAN-7")
+  expect(await screen.findByRole("alert")).toHaveTextContent("a reviewer asked for changes")
+  expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled()
+})
+
+test("a draft shows who reviewed it and which approval is open", async () => {
+  await renderApp(PLAN)
+  const reviewers = within(await screen.findByRole("list", { name: "Reviewers" }))
+  expect(reviewers.getByText("bob").closest("li")).toHaveTextContent("bob reviewed")
+  expect(reviewers.getByText("stig").closest("li")).toHaveTextContent("stig awaiting")
+  const approval = within(await screen.findByRole("list", { name: "Approvals" })).getByRole("listitem")
+  expect(approval).toHaveTextContent("Approval 31 of Launch party, version 1")
+  expect(within(approval).getByRole("link", { name: "Approval 31" })).toHaveAttribute("href", "/approvals/31")
+  expect(approval).toHaveTextContent("Waiting for Stig")
+  expect(within(approval).getByRole("link", { name: "Reviews" })).toHaveAttribute("href", "/reviews")
+})
+
+test("an approval with no version chosen has nothing to decide", async () => {
+  docPages[1].approvals![0].subject_revision = ""
+  await renderApp(PLAN)
+  expect(await screen.findByText("No version has been chosen for review yet.")).toBeInTheDocument()
+  expect(screen.queryByRole("link", { name: "Reviews" })).not.toBeInTheDocument()
+})
+
+test("a selection in one section comments on that section's bytes in the document", async () => {
+  const sent: unknown[] = []
+  server.use(
+    http.post("/api/v1/docs/2/threads", async ({ request }) => {
+      sent.push(await request.json())
+      return HttpResponse.json({ error: "stop here" }, { status: 400 })
+    }),
+  )
+  await renderApp(SPEC)
+  type Tiptap = { view: { state: { doc: Parameters<typeof charToPos>[0] } }; commands: { setTextSelection: (r: { from: number; to: number }) => void } }
+  await screen.findByText(/Every page draws/)
+  const { editor } = screen.getByRole("document", { name: "Text of 2. One font" }) as unknown as { editor: Tiptap }
+  const { doc } = editor.view.state
+  act(() => void editor.commands.setTextSelection({ from: charToPos(doc, 0, false)!, to: charToPos(doc, 10, true)! }))
+  const form = within(await screen.findByRole("form", { name: "New comment" }))
+  await userEvent.type(form.getByLabelText("Comment"), "every one?")
+  expect(screen.getByRole("button", { name: "Comment on the selection" })).toBeInTheDocument()
+  await userEvent.click(form.getByRole("button", { name: "Comment" }))
+  await waitFor(() => expect(sent).toHaveLength(1))
+  const start = docPages[0].body!.indexOf("Every page")
+  expect(sent[0]).toMatchObject({ anchor: { doc: 2, version: 2, byte_start: start, byte_end: start + 10, quote: "Every page" } })
+})
+
+test("an open thread on a rule is marked where the document shows that rule", async () => {
+  const section = docPages[0].text!.sections![1]
+  const anchor = { rule: 11, version: 1, byte_start: 1, byte_end: 11, quote: "Every page", doc_anchor: "sec-2" }
+  section.body_start = docPages[0].body!.indexOf("Every page") - 1
+  const thread = (id: number, quote: string) => ({ id, anchor: { ...anchor, quote }, intent: "note", status: "open", author: "ada", messages: [{ id, author: "ada", body: "a remark" }] })
+  server.use(http.get("/api/v1/docs/:id/threads", () => HttpResponse.json([thread(1, "Every page"), thread(2, "Other text")])))
+  await renderApp(SPEC)
+  await waitFor(() => expect(document.querySelector(".bn-thread-mark")).toHaveTextContent("Every page"))
+  expect(document.querySelectorAll(".bn-thread-mark")).toHaveLength(1)
+})
+
+test("a deleted document says who deleted it and why, and takes no comments", async () => {
+  docPages.push({ ...docPages[1], id: 40, status: "draft", accept: undefined, edit_path: undefined, approvals: undefined, path: "/docs/40", tombstone: { deleted_at: "2026-10-03T12:00:00Z", deleted_by: "stig", justification: "Held elsewhere." } })
+  await renderApp("/docs/40")
+  await title("Launch party")
+  expect(screen.getByText(/deleted this document/)).toHaveTextContent("stig deleted this document on 2026-10-03 12:00. Reason: Held elsewhere.")
+  expect(screen.queryByRole("region", { name: "Comments" })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByText("Versions"))
+  expect(screen.getByRole("link", { name: "1" })).toHaveAttribute("href", "/docs/versions/40/1")
+})
+
+test("a viewer who is not signed in cannot comment", async () => {
+  db.me = { ...db.me, id: "" }
+  await renderApp(SPEC)
+  expect(await part("Comments")).toHaveTextContent("Sign in to comment.")
+})
+
+test.each(["/projects/p1/spec/99", "/projects/p1/spec/x", "/projects/p1/plan/0", "/projects/p1/plan/00", "/docs/99"])("%s is not found", async (path) => {
+  await renderApp(path)
+  expect(await screen.findByRole("heading", { name: /not found/i })).toBeInTheDocument()
+})

@@ -476,8 +476,33 @@ func acceptDocRules(tx *sql.Tx, docID int64) ([]int64, map[int64]int, error) {
 	if err != nil || len(ids) == 0 {
 		return nil, nil, err
 	}
+	if err := markRulesAccepted(tx, ids); err != nil {
+		return nil, nil, err
+	}
 	bumped, err := moveSpecsToAcceptedRules(tx, ids, docID, "edit")
 	return ids, bumped, err
+}
+
+// markRulesAccepted records that the newest version of each rule was accepted
+// (WL-REQ-1909). It runs with every write that turns a rule's status accepted.
+func markRulesAccepted(tx *sql.Tx, ids []int64) error {
+	if _, err := tx.Exec(
+		`UPDATE rule_versions v SET accepted = true FROM rules r
+		  WHERE r.id = ANY($1) AND v.rule_id = r.id AND v.version = r.version`, ids); err != nil {
+		return fmt.Errorf("mark versions of rules %v accepted: %w", ids, err)
+	}
+	return nil
+}
+
+// LastAcceptedRuleVersion is the number of rule id's newest accepted version,
+// 0 when none was (WL-REQ-1909).
+func (s *Store) LastAcceptedRuleVersion(ctx context.Context, id int64) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT coalesce(max(version), 0) FROM rule_versions WHERE rule_id = $1 AND accepted`, id).Scan(&n); err != nil {
+		return 0, fmt.Errorf("last accepted version of rule %d: %w", id, err)
+	}
+	return n, nil
 }
 
 // GetRule reads one rule by its project key and number, with the current
@@ -681,7 +706,7 @@ func (s *Store) ruleArrangements(ctx context.Context, ids []int64) (map[int64][]
 // ListRuleVersions is a rule's version history, newest first.
 func (s *Store) ListRuleVersions(ctx context.Context, projectKey string, number int64) ([]model.RuleVersion, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT cv.version, cv.heading, cv.created_at
+		`SELECT cv.version, cv.heading, cv.created_at, cv.accepted
 		   FROM rule_versions cv
 		   JOIN rules c ON c.id = cv.rule_id
 		   JOIN projects p ON p.id = c.project_id
@@ -694,7 +719,7 @@ func (s *Store) ListRuleVersions(ctx context.Context, projectKey string, number 
 	out := []model.RuleVersion{}
 	for rows.Next() {
 		var v model.RuleVersion
-		if err := rows.Scan(&v.Version, &v.Heading, &v.CreatedAt); err != nil {
+		if err := rows.Scan(&v.Version, &v.Heading, &v.CreatedAt, &v.Accepted); err != nil {
 			return nil, fmt.Errorf("scan version of rule %s: %w", designdoc.FormatRuleRef(projectKey, number, ""), err)
 		}
 		out = append(out, v)
@@ -714,14 +739,15 @@ func (s *Store) ListRuleVersions(ctx context.Context, projectKey string, number 
 // outgoing edges are the ones snapshotted at that version
 // (rule_edge_versions); inbound edges are the current ones, since they are
 // owned by the other rule.
-func (s *Store) GetRuleVersion(ctx context.Context, projectKey string, number int64, version int) (*model.Rule, error) {
-	c, err := s.GetRule(ctx, projectKey, number)
+func (s *Store) GetRuleVersion(ctx context.Context, projectKey string, number int64, version int) (*model.RuleVersionDetail, error) {
+	rule, err := s.GetRule(ctx, projectKey, number)
 	if err != nil {
 		return nil, err
 	}
+	c := &model.RuleVersionDetail{Rule: *rule}
 	err = s.db.QueryRowContext(ctx,
-		`SELECT heading, body, change FROM rule_versions WHERE rule_id = $1 AND version = $2`,
-		c.ID, version).Scan(&c.Heading, &c.Body, &c.Change)
+		`SELECT heading, body, change, accepted FROM rule_versions WHERE rule_id = $1 AND version = $2`,
+		c.ID, version).Scan(&c.Heading, &c.Body, &c.Change, &c.Accepted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("rule %s v%d: %w", c.Ref, version, ErrNotFound)
 	}

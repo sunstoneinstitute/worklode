@@ -1,5 +1,5 @@
-// pageacts_journey_test.go drives the document and task pages' Accept and
-// Publish buttons (WL-901) through a live OIDC session, the way
+// pageacts_journey_test.go drives the task page's Publish button (WL-901)
+// and the rule page's Accept through a live OIDC session, the way
 // progress_journey_test.go drives the Progress page's writes.
 package api_test
 
@@ -16,7 +16,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-func TestDocAndTaskPageActsJourney(t *testing.T) {
+func TestPlanActsJourney(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
 	createProject(t, st, "proj")
@@ -36,23 +36,10 @@ func TestDocAndTaskPageActsJourney(t *testing.T) {
 	plan := createDocViaAPI(t, h, token, model.CreateDocInput{
 		Project: "proj", Kind: "plan", Slug: "acts-plan", Body: progressPlanBody,
 	})
-	docPage := "/projects/proj/plan/" + strconv.Itoa(plan.Number)
-	acceptRoute := `data-route="/projects/proj/progress/accept"`
 	planBody := `{"doc":` + strconv.FormatInt(plan.ID, 10) + `}`
 
-	// The owner sees Accept enabled; anyone else sees it disabled, naming the owner.
-	body := pageAs(t, h, docPage, dana)
-	for _, want := range []string{acceptRoute, `data-confirm="Accept `, `src="/assets/act.js`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("owner's draft plan page lacks %s:\n%s", want, body)
-		}
-	}
-	if body := pageAs(t, h, docPage, erin); !strings.Contains(body, "is owned by dana") || strings.Contains(body, `data-confirm="Accept `) {
-		t.Fatalf("non-owner's page should carry a disabled Accept naming dana:\n%s", body)
-	}
-
 	// The write gate holds: a request without the page header is refused.
-	req := httptest.NewRequest(http.MethodPost, "/projects/proj/progress/accept", strings.NewReader(planBody))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/proj/progress/accept", strings.NewReader(planBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.AddCookie(&http.Cookie{Name: "wl_session", Value: dana})
@@ -63,10 +50,10 @@ func TestDocAndTaskPageActsJourney(t *testing.T) {
 	}
 
 	// A non-owner's accept is the store's refusal, and nothing changes.
-	if rr := jsonPost(t, h, "/projects/proj/progress/accept", erin, planBody); rr.Code != http.StatusForbidden {
+	if rr := jsonPost(t, h, "/api/v1/projects/proj/progress/accept", erin, planBody); rr.Code != http.StatusForbidden {
 		t.Fatalf("non-owner accept = %d, body %s; want 403", rr.Code, rr.Body.String())
 	}
-	if rr := jsonPost(t, h, "/projects/proj/progress/accept", dana, planBody); rr.Code != http.StatusOK {
+	if rr := jsonPost(t, h, "/api/v1/projects/proj/progress/accept", dana, planBody); rr.Code != http.StatusOK {
 		t.Fatalf("accept = %d, body %s", rr.Code, rr.Body.String())
 	}
 
@@ -81,31 +68,21 @@ func TestDocAndTaskPageActsJourney(t *testing.T) {
 		}
 		drafts = append(drafts, id)
 	}
-	body = pageAs(t, h, docPage, dana)
-	if strings.Contains(body, acceptRoute) || !strings.Contains(body, "Publish 2 draft tasks") {
-		t.Fatalf("accepted plan page should offer Publish, not Accept:\n%s", body)
-	}
-
 	first := drafts[0]
 	taskBody := `{"task":"` + first + `"}`
 
-	// The task page's Publish, then a stale second click.
-	if body := pageAs(t, h, "/tasks/"+first, erin); !strings.Contains(body, `data-route="/projects/proj/tasks/publish"`) {
-		t.Fatalf("draft task page lacks Publish:\n%s", body)
-	}
-	if rr := jsonPost(t, h, "/projects/proj/tasks/publish", erin, taskBody); rr.Code != http.StatusOK {
+	// One task's Publish, then a stale second click.
+	const route = "/api/v1/projects/proj/tasks/publish"
+	if rr := jsonPost(t, h, route, erin, taskBody); rr.Code != http.StatusOK {
 		t.Fatalf("publish = %d, body %s", rr.Code, rr.Body.String())
 	}
-	if rr := jsonPost(t, h, "/projects/proj/tasks/publish", erin, taskBody); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "not draft") {
+	if rr := jsonPost(t, h, route, erin, taskBody); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "not draft") {
 		t.Fatalf("second publish = %d, body %s; want 409 not draft", rr.Code, rr.Body.String())
-	}
-	if body := pageAs(t, h, "/tasks/"+first, erin); strings.Contains(body, `/tasks/publish"`) {
-		t.Fatalf("ready task page still offers Publish")
 	}
 
 	// The plan's bulk Publish takes the remaining draft, then has none left.
 	bulk := `{"plan":` + strconv.FormatInt(plan.ID, 10) + `}`
-	rr = jsonPost(t, h, "/projects/proj/tasks/publish", dana, bulk)
+	rr = jsonPost(t, h, route, dana, bulk)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("bulk publish = %d, body %s", rr.Code, rr.Body.String())
 	}
@@ -113,16 +90,12 @@ func TestDocAndTaskPageActsJourney(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil || len(got.Published) != 1 || got.Published[0] != drafts[1] {
 		t.Fatalf("bulk publish reply = %s, %v; want [%s]", rr.Body.String(), err, drafts[1])
 	}
-	if rr := jsonPost(t, h, "/projects/proj/tasks/publish", dana, bulk); rr.Code != http.StatusConflict {
+	if rr := jsonPost(t, h, route, dana, bulk); rr.Code != http.StatusConflict {
 		t.Fatalf("second bulk publish = %d, body %s; want 409", rr.Code, rr.Body.String())
 	}
-	if body := pageAs(t, h, docPage, dana); strings.Contains(body, "draft task") {
-		t.Fatalf("plan page still offers Publish after every task is ready")
-	}
-
 	// Another project's task is not found on this project's route.
 	createProject(t, st, "other")
-	if rr := jsonPost(t, h, "/projects/other/tasks/publish", dana, taskBody); rr.Code != http.StatusNotFound {
+	if rr := jsonPost(t, h, "/api/v1/projects/other/tasks/publish", dana, taskBody); rr.Code != http.StatusNotFound {
 		t.Fatalf("publish via another project = %d, body %s; want 404", rr.Code, rr.Body.String())
 	}
 }
@@ -142,9 +115,27 @@ func pageAs(t *testing.T, h http.Handler, path, session string) string {
 	return rr.Body.String()
 }
 
-// TestRulePageAcceptJourney drives the rule page's Accept button: enabled for
-// the owner, disabled for anyone else, refused for a non-owner, and gone once
-// the rule is accepted.
+// apiAs calls a /api/v1 route as the app does: a session cookie, no token,
+// and on a write the headers WL-REQ-1770 asks for.
+func apiAs(t *testing.T, h http.Handler, method, path, session, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if method != http.MethodGet {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Requested-With", "lode-web")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+	}
+	if session != "" {
+		req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr
+}
+
+// TestRulePageAcceptJourney drives the rule page's Accept through live
+// sessions: allowed for the owner, refused for anyone else with the reason the
+// page shows, and gone once the rule is accepted.
 func TestRulePageAcceptJourney(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
@@ -157,57 +148,62 @@ func TestRulePageAcceptJourney(t *testing.T) {
 		"preferred_username": "erin", "name": "Erin",
 		"groups": []string{"user"}, "githubUsername": "erinh",
 	})
-	token, err := st.CreateToken(context.Background(), "dana", "journey token", nil)
-	if err != nil {
-		t.Fatalf("create token for dana: %v", err)
-	}
-	if rr := doReq(t, h, http.MethodPost, "/api/v1/rules", token, model.AddRuleInput{Project: projID, Heading: "Alone", Body: "Text.", Kind: "invariant"}); rr.Code != http.StatusCreated {
+	const rule = "/api/v1/rules/WL-RULE-1"
+	if rr := apiAs(t, h, http.MethodPost, "/api/v1/rules", dana, `{"project":"`+projID+`","heading":"Alone","body":"Text.","kind":"invariant"}`); rr.Code != http.StatusCreated {
 		t.Fatalf("add rule = %d, body %s", rr.Code, rr.Body.String())
 	}
-	page := "/projects/" + projID + "/rule/1"
-	route := page + "/accept"
-
-	body := pageAs(t, h, page, dana)
-	for _, want := range []string{`data-route="` + route + `"`, `data-confirm="Accept WL-RULE-1"`, `src="/assets/act.js`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("owner's draft rule page lacks %s:\n%s", want, body)
-		}
-	}
-	if strings.Contains(body, "Accept as substantive") {
-		t.Fatalf("a first version's page offers Accept as substantive")
-	}
-	if body := pageAs(t, h, page, erin); strings.Contains(body, `data-route="`+route+`"`) || strings.Contains(body, ">Accept<") {
-		t.Fatalf("non-owner's page should carry no Accept:\n%s", body)
+	accept := func(session string) *model.RuleAccept {
+		t.Helper()
+		var got model.RuleDetail
+		decodeInto(t, apiAs(t, h, http.MethodGet, rule, session, ""), &got)
+		return got.Accept
 	}
 
-	if rr := jsonPost(t, h, route, erin, `{}`); rr.Code != http.StatusForbidden {
+	if got := accept(dana); got == nil || !got.Allowed || got.Substantive {
+		t.Fatalf("owner's first draft = %+v, want allowed, not as substantive", got)
+	}
+	if got := accept(erin); got == nil || got.Allowed || got.Reason != "Only dana, who owns it, can accept this draft." {
+		t.Fatalf("non-owner's read = %+v", got)
+	}
+	if rr := apiAs(t, h, http.MethodPost, rule+"/accept", erin, `{}`); rr.Code != http.StatusForbidden {
 		t.Fatalf("non-owner accept = %d, body %s; want 403", rr.Code, rr.Body.String())
 	}
-	if rr := jsonPost(t, h, route, dana, `{}`); rr.Code != http.StatusOK {
+	// The write gate holds: a session cookie alone, without the app's header, is refused.
+	req := httptest.NewRequest(http.MethodPost, rule+"/accept", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.AddCookie(&http.Cookie{Name: "wl_session", Value: dana})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("accept without the app's header = %d, want 403", rec.Code)
+	}
+	if rr := apiAs(t, h, http.MethodPost, rule+"/accept", dana, `{}`); rr.Code != http.StatusOK {
 		t.Fatalf("accept = %d, body %s", rr.Code, rr.Body.String())
 	}
-	if rr := jsonPost(t, h, route, dana, `{}`); rr.Code != http.StatusConflict {
-		t.Fatalf("second accept = %d, body %s; want 409", rr.Code, rr.Body.String())
+	if rr := apiAs(t, h, http.MethodPost, rule+"/accept", dana, `{}`); rr.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("second accept = %d, body %s; want 422", rr.Code, rr.Body.String())
 	}
-	if body := pageAs(t, h, page, dana); strings.Contains(body, `data-route="`+route+`"`) {
-		t.Fatalf("accepted rule page still offers Accept")
+	if got := accept(dana); got != nil {
+		t.Fatalf("an accepted rule still offers accepting: %+v", got)
 	}
 
 	// Accept as substantive on a second version records the judgment.
-	if rr := doReq(t, h, http.MethodPut, "/api/v1/rules/WL-RULE-1", token, model.EditRuleInput{Heading: "Alone", Body: "Text, reworded."}); rr.Code != http.StatusOK {
+	if rr := apiAs(t, h, http.MethodPut, rule, dana, `{"heading":"Alone","body":"Text, reworded."}`); rr.Code != http.StatusOK {
 		t.Fatalf("edit rule = %d, body %s", rr.Code, rr.Body.String())
 	}
-	if body := pageAs(t, h, page, dana); !strings.Contains(body, "Accept as substantive") {
-		t.Fatalf("version 2's draft page lacks Accept as substantive:\n%s", body)
+	if got := accept(dana); got == nil || !got.Allowed || !got.Substantive {
+		t.Fatalf("version 2's draft = %+v, want allowed, also as substantive", got)
 	}
-	if rr := jsonPost(t, h, route, dana, `{"substantive":true}`); rr.Code != http.StatusOK {
+	if rr := apiAs(t, h, http.MethodPost, rule+"/accept", dana, `{"substantive":true}`); rr.Code != http.StatusOK {
 		t.Fatalf("substantive accept = %d, body %s", rr.Code, rr.Body.String())
 	}
 	// No spec arranges the rule, so no approval is owed and no review is
-	// minted (WL-REQ-1929); the event records the gate.
+	// minted (WL-REQ-1929); the event records the gate and who accepted.
 	var judged int
 	if err := st.DBForTests().QueryRow(`SELECT count(*) FROM events
-		WHERE type = 'rule.accepted' AND payload->>'gate' = 'judged' AND NOT payload ? 'review_task'`).Scan(&judged); err != nil {
+		WHERE type = 'rule.accepted' AND payload->>'gate' = 'judged' AND payload->>'actor' = 'dana'
+		  AND NOT payload ? 'review_task'`).Scan(&judged); err != nil {
 		t.Fatal(err)
 	}
 	if judged != 1 {

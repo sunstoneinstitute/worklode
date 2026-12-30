@@ -126,16 +126,29 @@ any future page:
 
 `src/router.tsx` declares every route in code. URLs are real paths
 (browser history), and `<Link to="...">` is typed, so a link to a missing
+route fails the type check. The pages are `/` (Home), `/inbox`, `/projects`, `/tasks`,
 route fails the type check. The pages are `/projects`, `/tasks`,
+`/reviews` (WL-REQ-1765), `/approvals/$approvalId` (WL-REQ-1766),
 `/projects/$projectId` (the Overview), `/projects/$projectId/crew`, `/projects/$projectId/documents`,
 `/projects/$projectId/activity` (`GET /api/v1/projects/{id}/activity`, whose sentences the server writes),
-`/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/intake`, `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents), `/deliveries` (every project's deliverables, `GET /api/v1/deliverables`; no bar destination, `/projects` links it) and `/drift` (WL-REQ-1362); anything else
+`/projects/$projectId/deleted`, `/projects/$projectId/deliverables`, `/projects/$projectId/deliverables/new`, `/projects/$projectId/milestones`,
+`/projects/$projectId/tasks`, `/projects/$projectId/reviews`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775),
+`/projects/$projectId/rule/$n` and `/$ver` (WL-REQ-1756),
+`/projects/$projectId/spec/$n` and `/plan/$n` with a page per version at `/$ver` (WL-REQ-1757), `/docs/$id` and `/docs/versions/$id/$n` for a document with no number,
+a task's page at `/projects/$projectId/<its kind>/$n` and `/tasks/$taskId` (WL-REQ-1755; `src/lib/task-kinds.ts` lists the kinds),
+`/intake`, `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents), `/deliveries` (every project's deliverables, `GET /api/v1/deliverables`; no bar destination, `/projects` links it) and `/drift` (WL-REQ-1362); anything else
 renders `NotFound`. `src/routes.json` lists the same paths for the Go
 server (WL-REQ-1305), and `src/router.test.tsx` fails when the tree and
 the file disagree. Add a page to both, and to `spaRoutes` in
 `internal/api/spa_routes.go`, which routes it to the SPA shell on the same
 host as the templ cockpit (WL-REQ-1303). Porting a page deletes the templ
 route it replaces in the same change.
+
+A rule, document, task or term has one canonical address
+(`/projects/$projectId/rule/$n` and `/$ver`, WL-REQ-1756;
+`/projects/$projectId/term/$slug`, WL-REQ-1368), and its Go handler answers it before the app does: it resolves the ref, redirects or answers 404,
+and then calls `spaShell`. Such a path is in `spaRoutes` and also in
+`spaViaCanonical`, which keeps `registerSPA` from registering it twice.
 
 `src/layouts/RootLayout.tsx` renders what every page shares: `Header` and
 `MobileMenu`. The root route's loader fetches `/api/v1/whoami` before any
@@ -167,8 +180,16 @@ writing markup of your own:
   states of a query.
 - `app-link.tsx`: `AppLink` takes a path the server names. It navigates inside
   the app when `routes.json` has the path and is a plain link otherwise.
+  `/rules/<ref>` and `/<ref>` navigate inside too once the ref's page is in
+  `routes.json` and its project is loaded (`src/lib/ref-path.ts`), so keep
+  handing it those. `RefLink` links a bare ref.
+  the app when `routes.json` has the path and is a plain link otherwise. It is
+  marked `aria-current` only when the caller passes it: a navigation entry does,
+  a mention of the open page does not (WL-REQ-331).
   `RefLink` links a bare ref.
-- `chip.tsx`: `StateChip` for any stored state word, `Chip` for other labels.
+- `chip.tsx`: `StateChip` for any stored state word, `EvidenceChip` for how a
+  state is known, `Chip` for other labels.
+- `fact-card.tsx`: `FactCard`, one fact on its own card under a quiet heading.
 - `scroll-table.tsx`: `ScrollTable`, a read-only table that scrolls inside its
   own box when the window is narrow.
 - `filters.tsx`: `FilterSelect` and `SearchBox`, for a list's filters in the URL.
@@ -176,6 +197,47 @@ writing markup of your own:
 - `two-step-button.tsx`: `TwoStepButton`, for every write that is not a form
   (WL-REQ-1337). It asks in place, shows the server's refusal beside the button,
   and draws a write the viewer may not make disabled with its reason.
+
+A page that shows a body reads it with `?as=blocks&reading=true` and gives the
+blocks to `src/editor/BodyView.tsx`. The server then links every reference and
+sends the HTML of what the editor has no block for; those blocks are for
+reading and must never be saved. `view-schema.ts` is what a reader sees of each
+block: a heading's anchor is its `id`, and `BodyView` scrolls to the one in the
+address. `diagrams.ts` draws mermaid blocks. `useBodyComments`
+(`src/editor/use-body-comments.tsx`) gives a body its highlighted threads and
+its comment panel. `src/pages/Rule.tsx` uses all of it.
+
+A document's page reads one answer, `GET /api/v1/docs/page` (`DocPage` in
+`internal/model/docpage.go`): the text cut at its headings, each section with
+its rule, its amendments and what is still a draft, and who may accept it.
+`src/components/document/SectionList.tsx` shows the sections, a few at a time,
+each in a `BodyView` of its own, so a spec of 60 rules stays quick to open.
+`use-landing.ts` scrolls to the address's section while they arrive.
+
+A page that shows what changed between two versions uses
+`src/components/view/BodyChanges.tsx` (WL-REQ-1912):
+
+- `<BodyChanges before={blocks} after={blocks} />` shows one read-only body with
+  added text green and underlined, and removed text red and struck through. Load
+  both sides with `?as=blocks&reading=true`, from the rule or document, from
+  `/versions/{n}`, or from `/docs/{id}?body=candidate` for an open candidate.
+  Pass `before={null}` when the old text failed to load: the new text then shows
+  with a notice, as it does when the comparison throws. It reads its props once,
+  so give it a `key` that names both versions.
+- `<TextChange before={text} after={text} />` does the same for a heading or a
+  title. Give `Page` a `tabTitle` beside it.
+- `<ChangesSwitch from={n} to={n} newer="Draft" />` switches between the changes
+  and `?view=draft`, the newer text alone. Draw it when the newest version is
+  not accepted and `last_accepted_version` is set. The page reads `view` itself.
+  A route with `validateSearch: coerceSearch` would rewrite `?view=1`, so leave
+  that off.
+
+`src/editor/body-diff.ts` makes the comparison and loads as its own chunk. It
+pairs blocks by the words they share and compares a pair word by word, a table by
+its rows and columns.
+`src/components/approval/` holds the parts every page with approvals shares:
+`ApprovalRow`, and `ApprovalDecision` for the decision itself. The server says in
+each row's `decide` whether the viewer may take it and why not.
 
 One page's own hooks go in `src/api/<feature>.ts` and its mocks in
 `src/mocks/pages/<feature>.ts`, which `src/mocks/all.ts` picks up by itself: it
@@ -218,12 +280,17 @@ WL-REQ-1796, WL-REQ-1803), the Documents page (`src/pages/ProjectDocuments.tsx`:
 mutations, WL-REQ-1805) and the Overview, whose `ProjectSummary` card
 (`src/components/ProjectSummary.tsx`, page in `src/pages/ProjectOverview.tsx`)
 reads `GET /api/v1/projects/{id}/summary` through `useProjectSummary`
-(WL-REQ-1797, WL-REQ-1804), and the Ideas pages (`useIdeas`, `useIdea` and
+(WL-REQ-1797, WL-REQ-1804). The Overview's rally and focus
+(`ProjectDirection`), agents (`AgentsAtWork`), decision rail (`DecisionRail`)
+and the task list's Evidence column all read one request,
+`GET /api/v1/projects/{id}/cockpit`, through `useProjectCockpit` in
+`projectcockpit.ts` (WL-REQ-336). `queries.ts` also covers the Ideas pages (`useIdeas`, `useIdea` and
 the idea mutations, WL-REQ-1806). An idea is private to its author until
 `POST /api/v1/ideas/{id}/share` mints its design task in the
 `LODE_INTAKE_PROJECT` project (WL-REQ-1799). The old `/work` routes are deleted, not
 redirected. Every page of the design is ported
-except Home, which is not an SPA route yet. Page code from the
+except its Home: `/` shows what the server's Home holds (WL-REQ-346), not the
+design's meetings band. Page code from the
 `worklode-design` prototype is written against `schema.d.ts`. That repo's
 `docs/API.md` describes its mock API; the server's contract is
 `GET /api/v1/openapi.json`.
@@ -305,7 +372,7 @@ lock, which `LockedDialog.tsx` explains (WL-REQ-1868). Saves send
 MSW mocks keep lock state in `db.locks` (`src/mocks/db.ts`), served by the lock
 handlers in `src/mocks/handlers.ts`.
 
-The review page (`src/pages/Review.tsx`) has no form: it reads the review and, when the latest round is focused, the focused guide, and lists threads with `ThreadItem readOnly`. The project Documents page lists open reviews (`ProjectReviews`).
+The review page (`src/pages/Review.tsx`) has no form: it reads the review and, when the latest round is focused, the focused guide, and lists threads with `ThreadItem readOnly`. A project's Reviews page (`src/pages/ProjectReviews.tsx`) lists what waits for a decision and every review; the project Documents page lists the open ones (`OpenReviews`).
 
 A document or rule body shows its threads (WL-REQ-1317): `src/editor/threads.ts`
 paints each open thread's byte range as a ProseMirror decoration, never a mark,

@@ -1,0 +1,376 @@
+import { type MouseEvent, type ReactNode, memo, useEffect, useRef, useState } from "react"
+import { cn } from "cn"
+import type { ProgressActs, ProgressOffer, ProgressPlan, ProgressSpec, ProgressTask, Touches } from "@/api/progress"
+import { AppLink, linkClass } from "@/components/view/app-link"
+import { TwoStepButton } from "@/components/view/two-step-button"
+import { type Cell, CellStrip } from "./CellStrip"
+import { StateLabel } from "./StateLabel"
+import { STALL_TONE, TASK_FILL, planLineId, sectionNumber, sectionState } from "./states"
+
+/**
+ * One spec: its reference, title, a cell per section, what moves it next and
+ * its buttons, with its plans and sections under it when open (WL-REQ-1336).
+ * Clicking the row anywhere but a link or a button opens it.
+ */
+export const SpecRow = memo(function SpecRow({
+  projectId,
+  spec,
+  open,
+  touch,
+  touches,
+  acts,
+  onToggle,
+  onGoToPlan,
+}: {
+  projectId: string
+  spec: ProgressSpec
+  open: boolean
+  /** How often a live update has changed this spec */
+  touch?: number
+  /** The same for the tasks, given to an open row only */
+  touches?: Touches
+  acts: ProgressActs
+  onToggle: (doc: number) => void
+  onGoToPlan: (spec: ProgressSpec, plan: string) => void
+}) {
+  // What the last act came to, when the row itself does not show it
+  const [note, setNote] = useState<ReactNode>()
+  const { toggleButton, keepFocus } = useKeptFocus(spec)
+  const { doc = 0, ref = "", title = "", counts, sections, planning_task: planning } = spec
+  const detailId = `d-${ref}`
+
+  const cells = (sections ?? []).map((section, index): Cell => {
+    const plans = section.plans ?? []
+    const label = [`${sectionNumber(section.anchor)} ${section.heading}`, sectionState(section.state).label, plans.join(", ")].filter(Boolean).join(" · ")
+    return {
+      key: section.anchor || String(index),
+      label,
+      className: sectionState(section.state).fill,
+      detail:
+        plans.length > 0 ? (
+          <span className="flex flex-col items-start gap-1">
+            {plans.map((plan) => (
+              <a
+                key={plan}
+                href={`#${planLineId(ref, plan)}`}
+                className={linkClass}
+                onClick={(event) => {
+                  event.preventDefault()
+                  onGoToPlan(spec, plan)
+                }}
+              >
+                Go to {plan}
+              </a>
+            ))}
+          </span>
+        ) : undefined,
+    }
+  })
+
+  const buttons: Record<string, { label: string; confirm: string; send: () => Promise<unknown> }> = {
+    accept: { label: "Accept", confirm: `Accept ${ref}`, send: () => acts.accept(doc, doc) },
+    plan: { label: "Plan", confirm: `Mint a planning task for ${ref}`, send: () => acts.plan(doc) },
+    rally: {
+      label: "Rally",
+      confirm: `Add ${ref} to the rally`,
+      send: async () => {
+        const { added = 0 } = await acts.rally(doc)
+        setNote(added > 0 ? `Added ${added} ${added === 1 ? "task" : "tasks"} to the rally.` : "Nothing left to add to the rally.")
+      },
+    },
+    review: reviewButton(projectId, ref, setNote, () => acts.review(doc, doc)),
+  }
+
+  function onClick(event: MouseEvent<HTMLElement>) {
+    const target = event.target as Element
+    // A pinned tip's clicks reach here through React though it is drawn elsewhere
+    if (!event.currentTarget.contains(target) || target.closest("a, button, [role=group]")) return
+    if (window.getSelection()?.isCollapsed === false) return
+    onToggle(doc)
+  }
+
+  return (
+    <li className="col-span-full grid grid-cols-subgrid border-t border-border first:border-t-0">
+      <div
+        onClick={onClick}
+        className="relative col-span-full grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 py-2.5 hover:bg-secondary/40 lg:grid-cols-subgrid lg:items-start"
+      >
+        {touch ? (
+          <span key={touch} aria-hidden="true" className="pointer-events-none absolute inset-y-0 -left-3 w-0.75 animate-flash rounded-full bg-primary motion-reduce:animate-flash-still dark:bg-highlight" />
+        ) : null}
+        <span className="flex items-baseline gap-2">
+          <button
+            ref={toggleButton}
+            type="button"
+            aria-expanded={open}
+            aria-controls={detailId}
+            aria-label={`Plans and sections of ${ref}`}
+            onClick={() => onToggle(doc)}
+            className="cursor-pointer rounded-sm px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <span aria-hidden="true" className={cn("inline-block transition-transform motion-reduce:transition-none", open && "rotate-90")}>
+              ›
+            </span>
+          </button>
+          <DocLink refId={ref} href={spec.url} title={title} />
+        </span>
+        <span className="min-w-0 wrap-anywhere">{title}</span>
+        <div className="col-span-full min-w-0 pt-0.5 lg:col-span-1">
+          <CellStrip label={`Sections of ${ref}`} cells={cells} />
+        </div>
+        <div className="col-span-full min-w-0 text-text-primary/75 lg:col-span-1">
+          <span className="wrap-anywhere">{spec.next?.text}</span>{" "}
+          {counts && counts.length > 0 ? (
+            <span className="block">
+              {counts.map(({ state = "", count }, index) => (
+                <span key={state}>
+                  {index > 0 ? " · " : null}
+                  <span className={STALL_TONE[state]}>
+                    {count} {state.replaceAll("_", " ")}
+                  </span>
+                </span>
+              ))}
+            </span>
+          ) : null}
+        </div>
+        <div className="col-span-full flex flex-wrap items-center gap-1.5 lg:col-span-1 lg:justify-end">
+          {planning ? <AppLink href={`/tasks/${planning}`}>Planning: {planning}</AppLink> : null}
+          <Offers offers={spec.acts} buttons={buttons} setNote={setNote} onSettled={keepFocus} />
+        </div>
+        <Note>{note}</Note>
+      </div>
+      <div id={detailId} hidden={!open} className="col-span-full flex min-w-0 flex-col gap-4 pt-1 pb-5 lg:pl-6">
+        {open ? <Detail projectId={projectId} spec={spec} touches={touches} acts={acts} keepFocus={keepFocus} /> : null}
+      </div>
+    </li>
+  )
+})
+
+/**
+ * An act that succeeds usually takes its own button away, and the keyboard's
+ * place with it. When the row's next version does, the focus goes to the
+ * row's first button.
+ */
+function useKeptFocus(spec: ProgressSpec) {
+  const toggleButton = useRef<HTMLButtonElement>(null)
+  const actedAt = useRef(0)
+  useEffect(() => {
+    if (Date.now() - actedAt.current > 5_000 || document.activeElement !== document.body) return
+    actedAt.current = 0
+    toggleButton.current?.focus({ preventScroll: true })
+  }, [spec])
+  const keepFocus = () => {
+    actedAt.current = Date.now()
+  }
+  return { toggleButton, keepFocus }
+}
+
+function DocLink({ refId, href, title }: { refId: string; href?: string; title?: string }) {
+  return (
+    <AppLink href={href || `/${refId}`} title={`${refId} · ${title ?? ""}`} className="font-medium whitespace-nowrap">
+      {refId}
+    </AppLink>
+  )
+}
+
+/** On a line of its own, so it moves nothing beside it. Always there, since a live region has to be before it can speak. */
+function Note({ children }: { children: ReactNode }) {
+  return (
+    <span role="status" className="col-span-full basis-full text-text-primary/75 empty:absolute sm:text-right">
+      {children}
+    </span>
+  )
+}
+
+function reviewButton(projectId: string, ref: string, setNote: (note: ReactNode) => void, open: () => ReturnType<ProgressActs["review"]>) {
+  return {
+    label: "Review",
+    confirm: `Request review for ${ref}`,
+    send: async () => {
+      const { id } = await open()
+      setNote(
+        <>
+          Opened{" "}
+          <AppLink href={`/projects/${projectId}/reviews/${id}`}>
+            review {id}
+          </AppLink>
+          .
+        </>,
+      )
+    },
+  }
+}
+
+/**
+ * The acts the server offers, each a two-step button, refused ones with their
+ * reason. What came of one goes in the row's note, which outlives a button
+ * that the next read takes away.
+ */
+function Offers({
+  offers,
+  buttons,
+  setNote,
+  onSettled,
+}: {
+  offers?: ProgressOffer[]
+  buttons: Record<string, { label: string; confirm: string; send: () => Promise<unknown> }>
+  setNote: (note: ReactNode) => void
+  onSettled?: () => void
+}) {
+  return (offers ?? []).map(({ act = "", reason }) => {
+    const button = buttons[act]
+    if (!button) return null
+    return (
+      <TwoStepButton
+        key={act}
+        size="xs"
+        variant="outline"
+        overlay
+        confirm={button.confirm}
+        disabledReason={reason}
+        onConfirm={async () => {
+          setNote(undefined)
+          try {
+            await button.send()
+          } catch (error) {
+            setNote(<span className={STALL_TONE.failing}>{error instanceof Error && error.message ? error.message : "The request was refused."}</span>)
+          }
+          onSettled?.()
+        }}
+      >
+        {button.label}
+      </TwoStepButton>
+    )
+  })
+}
+
+function Detail({ projectId, spec, touches, acts, keepFocus }: { projectId: string; spec: ProgressSpec; touches?: Touches; acts: ProgressActs; keepFocus: () => void }) {
+  const { ref = "", plans, sections } = spec
+  return (
+    <>
+      {plans && plans.length > 0 ? (
+        <ul aria-label={`Plans covering ${ref}`} className="flex flex-col">
+          {plans.map((plan) => (
+            <PlanLine key={plan.doc} projectId={projectId} spec={spec} plan={plan} touches={touches} acts={acts} keepFocus={keepFocus} />
+          ))}
+        </ul>
+      ) : (
+        <p className="text-text-primary/75">No plan covers this spec.</p>
+      )}
+      {sections && sections.length > 0 ? (
+        <div role="region" aria-label={`Sections of ${ref}, table`} tabIndex={0} className="max-w-full overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+          <table className="w-full min-w-md border-collapse text-left">
+            <thead>
+              <tr className="text-text-primary/60">
+                {["Section", "Heading", "State", "Plans"].map((name) => (
+                  <th key={name} scope="col" className="py-1 pr-4 font-normal">
+                    {name}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {sections.map((section, index) => (
+                <tr key={section.anchor || index} className="align-top">
+                  <td className="py-0.75 pr-4 whitespace-nowrap tabular-nums">{sectionNumber(section.anchor)}</td>
+                  <td className={cn("min-w-40 py-0.75 pr-4 wrap-break-word", (section.depth ?? 0) > 2 && "pl-4")}>{section.heading}</td>
+                  <td className="py-0.75 pr-4 whitespace-nowrap">
+                    <StateLabel state={section.state} />
+                  </td>
+                  <td className="py-0.75 text-text-primary/75">{(section.plans ?? []).join(", ")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+/** One covering plan: what it is, what it comes after, its state, a cell per task and its buttons */
+function PlanLine({
+  projectId,
+  spec,
+  plan,
+  touches,
+  acts,
+  keepFocus,
+}: {
+  projectId: string
+  spec: ProgressSpec
+  plan: ProgressPlan
+  touches?: Touches
+  acts: ProgressActs
+  keepFocus: () => void
+}) {
+  const [note, setNote] = useState<ReactNode>()
+  const { doc = 0, ref = "", requires } = plan
+  const specDoc = spec.doc ?? 0
+  return (
+    <li id={planLineId(spec.ref ?? "", ref)} className="relative flex scroll-mt-40 flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5">
+      <DocLink refId={ref} href={plan.url} title={plan.title} />
+      <span className="min-w-0 wrap-anywhere">{plan.title}</span>
+      {requires && requires.length > 0 ? <span className="text-text-primary/75">after {requires.join(", ")}</span> : null}
+      <StateLabel state={plan.state} />
+      {plan.state === "no_record" ? (
+        <span className="text-text-primary/75">no tasks minted</span>
+      ) : (
+        <>
+          <CellStrip label={`Tasks of ${ref}`} cells={(plan.tasks ?? []).map((task) => taskCell(task, touches, (merge) => acts.merge(specDoc, task.id ?? "", merge)))} />
+          <span className="text-text-primary/75">
+            {plan.landed} landed · {plan.open} open
+          </span>
+        </>
+      )}
+      <span className="flex flex-wrap items-center gap-1.5 sm:ml-auto sm:justify-end">
+        <Offers
+          offers={plan.acts}
+          setNote={setNote}
+          onSettled={keepFocus}
+          buttons={{
+            accept: { label: "Accept", confirm: `Accept ${ref}`, send: () => acts.accept(specDoc, doc) },
+            review: reviewButton(projectId, ref, setNote, () => acts.review(specDoc, doc)),
+          }}
+        />
+      </span>
+      <Note>{note}</Note>
+    </li>
+  )
+}
+
+function taskCell(task: ProgressTask, touches: Touches | undefined, onMerge: (merge: NonNullable<ProgressTask["merge"]>) => Promise<unknown>): Cell {
+  const { id = "", title, position, pr, pr_url: prUrl, merge } = task
+  return {
+    key: id,
+    label: [id, title, position].filter(Boolean).join(" · "),
+    className: TASK_FILL[task.class ?? ""] ?? "border-divider-line/70",
+    touch: touches?.[id],
+    detail: (
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <AppLink href={`/tasks/${id}`}>Open {id}</AppLink>
+        {pr && prUrl ? (
+          <a href={prUrl} className={linkClass}>
+            PR #{pr}
+          </a>
+        ) : null}
+        {merge ? (
+          <TwoStepButton
+            size="sm"
+            confirm={merge.queue ? `Queue PR #${merge.number} for merge` : `Merge PR #${merge.number}`}
+            disabledReason={merge.reason}
+            onConfirm={() => onMerge(merge)}
+          >
+            {merge.queue ? "Queue for merge" : "Merge"}
+          </TwoStepButton>
+        ) : null}
+        {/* The button says it too, but only to a mouse or a screen reader */}
+        {merge?.reason ? (
+          <span aria-hidden="true" className="basis-full text-text-primary/75">
+            {merge.reason}
+          </span>
+        ) : null}
+      </span>
+    ),
+  }
+}

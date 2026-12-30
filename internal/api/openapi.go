@@ -50,10 +50,10 @@ type routeDoc struct {
 // whose handlers serve them. mergeRouteDocs panics on a pattern two maps both
 // claim.
 var routeDocs = mergeRouteDocs(
-	adminRouteDocs, agentsessionRouteDocs, approvalRouteDocs,
+	activityRouteDocs, adminRouteDocs, agentsessionRouteDocs, approvalRouteDocs,
 	approvalflowRouteDocs, assignRouteDocs, blobRouteDocs, blobgcRouteDocs,
 	branchrulesRouteDocs, briefRouteDocs, checklistRouteDocs, cockpitRouteDocs, crewRouteDocs,
-	decisionRouteDocs, deliverableRouteDocs, deliveryRouteDocs, docRouteDocs, escalateRouteDocs,
+	decisionRouteDocs, deliverableRouteDocs, deliveryRouteDocs, docRouteDocs, docPageRouteDocs, escalateRouteDocs,
 	eventRouteDocs, eventstreamRouteDocs, governedbyRouteDocs, graphRouteDocs,
 	hierarchyRouteDocs, instructionRouteDocs, jumpRouteDocs,
 	ladderRouteDocs, lifecycleRouteDocs, mergesRouteDocs, milestoneRouteDocs,
@@ -62,9 +62,10 @@ var routeDocs = mergeRouteDocs(
 	reconcileRouteDocs, referenceRouteDocs, reviewRouteDocs, reviewchangeRouteDocs, replanRouteDocs, ruleRouteDocs,
 	ruleedgeRouteDocs, rulesupersedeRouteDocs,
 	searchRouteDocs, secretRouteDocs, skillRouteDocs, softdeleteRouteDocs,
-	taskRouteDocs, termRouteDocs, taskblockerRouteDocs, tasktokenRouteDocs,
+	taskRouteDocs, taskPageRouteDocs, termRouteDocs, taskblockerRouteDocs, tasktokenRouteDocs,
 	timelineRouteDocs, summaryRouteDocs, projectDocumentRouteDocs, projectActivityRouteDocs,
 	ideaRouteDocs, intakeRouteDocs, signoffRouteDocs, stageRouteDocs,
+	homeRouteDocs, morningbriefRouteDocs, inboxRouteDocs,
 	ideaFindingRouteDocs, inlinerefsRouteDocs, renameRouteDocs, bodylocksRouteDocs,
 )
 

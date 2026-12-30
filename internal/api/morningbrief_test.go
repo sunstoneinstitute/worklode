@@ -3,12 +3,12 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
 func TestMorningBriefTierOf(t *testing.T) {
@@ -115,7 +115,7 @@ func TestAssembleMorningBrief(t *testing.T) {
 	cases := []struct {
 		name  string
 		in    morningBriefInputs
-		check func(t *testing.T, got *ui.MorningBriefView)
+		check func(t *testing.T, got *model.MorningBrief)
 	}{
 		{
 			// the §9 order: a group with all four tiers renders NeedsYou,
@@ -135,7 +135,7 @@ func TestAssembleMorningBrief(t *testing.T) {
 				Assigned:     map[string][]store.OwnedWork{"proj1": {{Kind: "task", ID: "WL-9", Title: "Fix thing", State: "in_progress"}}},
 				KeyToProject: keyToProject,
 			},
-			check: func(t *testing.T, got *ui.MorningBriefView) {
+			check: func(t *testing.T, got *model.MorningBrief) {
 				if got == nil {
 					t.Fatal("got nil, want a view")
 				}
@@ -176,7 +176,7 @@ func TestAssembleMorningBrief(t *testing.T) {
 				Projects:     proj1,
 				KeyToProject: keyToProject,
 			},
-			check: func(t *testing.T, got *ui.MorningBriefView) {
+			check: func(t *testing.T, got *model.MorningBrief) {
 				if got == nil {
 					t.Fatal("got nil, want a view")
 				}
@@ -206,7 +206,7 @@ func TestAssembleMorningBrief(t *testing.T) {
 				Awaiting: map[string]int{"proj1": 1},
 				Assigned: map[string][]store.OwnedWork{"proj1": {{Kind: "task", ID: "WL-9", Title: "Fix thing", State: "in_progress"}}},
 			},
-			check: func(t *testing.T, got *ui.MorningBriefView) {
+			check: func(t *testing.T, got *model.MorningBrief) {
 				if got == nil {
 					t.Fatal("got nil, want a view")
 				}
@@ -236,7 +236,7 @@ func TestAssembleMorningBrief(t *testing.T) {
 				Projects:     proj1,
 				KeyToProject: keyToProject,
 			},
-			check: func(t *testing.T, got *ui.MorningBriefView) {
+			check: func(t *testing.T, got *model.MorningBrief) {
 				if got == nil {
 					t.Fatal("got nil, want a view")
 				}
@@ -266,7 +266,7 @@ func TestAssembleMorningBrief(t *testing.T) {
 				KeyToProject: keyToProject,
 				Truncated:    true,
 			},
-			check: func(t *testing.T, got *ui.MorningBriefView) {
+			check: func(t *testing.T, got *model.MorningBrief) {
 				if got == nil {
 					t.Fatal("got nil, want a view")
 				}
@@ -286,7 +286,7 @@ func TestAssembleMorningBrief(t *testing.T) {
 				Projects: proj1,
 				Awaiting: map[string]int{"proj1": 1},
 			},
-			check: func(t *testing.T, got *ui.MorningBriefView) {
+			check: func(t *testing.T, got *model.MorningBrief) {
 				if got == nil {
 					t.Fatal("got nil, want a view")
 				}
@@ -303,7 +303,7 @@ func TestAssembleMorningBrief(t *testing.T) {
 				Order:    order1,
 				Projects: proj1,
 			},
-			check: func(t *testing.T, got *ui.MorningBriefView) {
+			check: func(t *testing.T, got *model.MorningBrief) {
 				if got != nil {
 					t.Errorf("got %+v, want nil", got)
 				}
@@ -321,7 +321,7 @@ func TestAssembleMorningBrief(t *testing.T) {
 				Order:    order1,
 				Projects: proj1,
 			},
-			check: func(t *testing.T, got *ui.MorningBriefView) {
+			check: func(t *testing.T, got *model.MorningBrief) {
 				if got == nil {
 					t.Fatal("got nil, want a non-nil view")
 				}
@@ -344,7 +344,7 @@ func TestAssembleMorningBrief(t *testing.T) {
 				Order:    order1,
 				Projects: proj1,
 			},
-			check: func(t *testing.T, got *ui.MorningBriefView) {
+			check: func(t *testing.T, got *model.MorningBrief) {
 				if got == nil {
 					t.Fatal("got nil, want a non-nil view")
 				}
@@ -360,6 +360,49 @@ func TestAssembleMorningBrief(t *testing.T) {
 			got := assembleMorningBrief(tc.in)
 			tc.check(t, got)
 		})
+	}
+}
+
+// TestMorningBriefItems pins what a line says and where it leads: the event in
+// words, the task by id, title and canonical URL, and an assigned review at
+// its pull request.
+func TestMorningBriefItems(t *testing.T) {
+	got := assembleMorningBrief(morningBriefInputs{
+		Events: []store.Event{
+			{ID: 1, Type: "task.done", Payload: []byte(`{"task":"WL-1"}`)},
+			{ID: 2, Type: "task.done", Payload: []byte(`{"task":"WL-404"}`)},
+			{ID: 3, Type: "approval.decided", Payload: []byte(`{"project":"proj1"}`)},
+			{ID: 4, Type: "crew.member_added", Payload: []byte(`{"project":"proj1"}`)},
+		},
+		Order:        []string{"proj1"},
+		Projects:     map[string]store.Project{"proj1": {ID: "proj1", Name: "Proj One", Key: "WL"}},
+		Tasks:        map[string]model.Task{"WL-1": {ID: "WL-1", Project: "proj1", Kind: "feature", Title: "Ship it"}},
+		KeyToProject: map[string]string{"WL": "proj1"},
+		Awaiting:     map[string]int{"proj1": 2},
+		Assigned: map[string][]store.OwnedWork{"proj1": {
+			{Kind: "task", ID: "WL-1", Title: "Ship it"},
+			{Kind: "review", ID: "acme/site#7", Title: ""},
+		}},
+	})
+	if got == nil || len(got.Groups) != 1 {
+		t.Fatalf("brief = %+v, want one group", got)
+	}
+	wantNeeds := []model.MorningBriefItem{
+		{Text: "2 approvals awaiting you", Href: "/reviews"},
+		{Text: "Assigned to you: WL-1 Ship it", Href: "/projects/proj1/feature/1"},
+		{Text: "Assigned to you: acme/site#7", Href: "https://github.com/acme/site/pull/7"},
+	}
+	if !slices.Equal(got.Groups[0].NeedsYou, wantNeeds) {
+		t.Errorf("NeedsYou = %+v, want %+v", got.Groups[0].NeedsYou, wantNeeds)
+	}
+	wantOutcomes := []model.MorningBriefItem{
+		{Text: "Task done: WL-1 Ship it", Href: "/projects/proj1/feature/1"},
+		{Text: "Task done: WL-404", Href: "/tasks/WL-404"},
+		{Text: "Approval decided", Href: "/reviews"},
+		{Text: "Crew member added"},
+	}
+	if !slices.Equal(got.Groups[0].Outcomes, wantOutcomes) {
+		t.Errorf("Outcomes = %+v, want %+v", got.Groups[0].Outcomes, wantOutcomes)
 	}
 }
 

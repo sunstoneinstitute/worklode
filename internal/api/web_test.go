@@ -1,23 +1,21 @@
 package api_test
 
 import (
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
+
+// shellPage is the page the tests of the shared templ shell read. Any page
+// still rendered through that shell will do.
+const shellPage = "/intake"
 
 // bodyContains fails the test unless every want string appears in body,
 // reporting all misses at once.
@@ -83,8 +81,8 @@ func assertOneAriaCurrent(t *testing.T, body string) {
 }
 
 // assertNoAriaCurrent is the same invariant for a page that names no current
-// destination: Home, Reviews and Deliveries left the global list in WL-SPEC-82
-// §1, so their own page marks nothing. Never two, and never one it cannot
+// destination: Reviews and Deliveries left the global list in WL-REQ-331,
+// so their own page marks nothing. Never two, and never one it cannot
 // justify.
 func assertNoAriaCurrent(t *testing.T, body string) {
 	t.Helper()
@@ -140,7 +138,7 @@ func topbarRegion(t *testing.T, body string) string {
 func TestGlobalNavLivesInTheTopbar(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
-	body := doReq(t, h, "GET", "/", "", nil).Body.String()
+	body := doReq(t, h, "GET", shellPage, "", nil).Body.String()
 	header := topbarRegion(t, body)
 	assertOrder(t, header,
 		`<a class="brand" href="/">`,
@@ -159,29 +157,12 @@ func TestGlobalNavLivesInTheTopbar(t *testing.T) {
 func TestGlobalNavOrder(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
-	body := doReq(t, h, "GET", "/", "", nil).Body.String()
+	body := doReq(t, h, "GET", shellPage, "", nil).Body.String()
 	assertOrder(t, body, ">Ideas<", ">Intake<", ">Projects<", ">Tasks<", ">Knowledge<")
 	for _, gone := range []string{">Home<", ">Reviews<", ">Deliveries<"} {
 		if strings.Contains(topbarRegion(t, body), gone) {
 			t.Errorf("global nav still carries the retired destination %s", gone)
 		}
-	}
-}
-
-func TestGlobalDestinations(t *testing.T) {
-	t.Parallel()
-	_, h, _ := newTestServer(t)
-
-	for _, path := range []string{"/", "/reviews"} {
-		t.Run(path, func(t *testing.T) {
-			rr := doReq(t, h, "GET", path, "", nil)
-			if rr.Code != http.StatusOK {
-				t.Fatalf("%s status = %d, want 200; body %s", path, rr.Code, rr.Body.String())
-			}
-			body := rr.Body.String()
-			assertShell(t, body)
-			bodyContains(t, body, `<nav aria-label="Primary"`)
-		})
 	}
 }
 
@@ -192,7 +173,7 @@ func TestKnowledgeIsTheDocumentCorpus(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
 
-	body := doReq(t, h, "GET", "/", "", nil).Body.String()
+	body := doReq(t, h, "GET", shellPage, "", nil).Body.String()
 	bodyContains(t, body, `href="/docs"`)
 	if strings.Contains(body, `href="/knowledge"`) {
 		t.Error("primary nav still links Knowledge at the placeholder URL")
@@ -204,94 +185,13 @@ func TestKnowledgeIsTheDocumentCorpus(t *testing.T) {
 	}
 }
 
-// TestReviewsPageListsAwaitingApprovals checks the Reviews destination is
-// the real awaiting-approvals queue (WL-REQ-124), not a placeholder: a
-// seeded PR-kind approval shows its title and entity id. The page marks no
-// current destination — Reviews left the global list in WL-REQ-331.
-func TestReviewsPageListsAwaitingApprovals(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	seedAwaitingPRApproval(t, st, "acme/site#7", "Fix the widget")
-
-	rr := doReq(t, h, "GET", "/reviews", "", nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("reviews page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	bodyContains(t, body, "Fix the widget", "acme/site#7")
-	assertNoAriaCurrent(t, body)
-}
-
-// TestReviewsPageRendersNonPRLanes: the queue is one page over every
-// governed kind (WL-REQ-124). A deliverable row names its lane, and a lane
-// with no designated revision is not offered a decide form — the store
-// refuses that decide, and the page does not offer an act that can only 422.
-func TestReviewsPageRendersNonPRLanes(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	seedAwaitingDeliverableLane(t, st, "Methodology", "methodology/science-lead")
-
-	body := doReq(t, h, "GET", "/reviews", "", nil).Body.String()
-	bodyContains(t, body, "Methodology", "methodology/science-lead",
-		"No revision designated for review yet.", ">deliverable<")
-	if strings.Contains(body, `value="approve"`) {
-		t.Error("undesignated row must not offer a decide form")
-	}
-	assertNoAriaCurrent(t, body)
-}
-
-// TestReviewsPageDeliverableWithRevisionDecides: the same row, once a
-// revision is designated, is decidable and addresses the deliverables page
-// of its project (the deliverable declares no URL of its own).
-func TestReviewsPageDeliverableWithRevisionDecides(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	seeded := seedDeliverableApproval(t, st, "Casualty dataset",
-		"methodology/science-lead", "3")
-
-	body := doReq(t, h, "GET", "/reviews", "", nil).Body.String()
-	bodyContains(t, body, `value="approve"`,
-		fmt.Sprintf("/approvals/%d/decide", seeded.ID),
-		`href="/projects/`+seeded.ProjectID+`/deliverables"`, "version 3")
-	if strings.Contains(body, "No revision designated for review yet.") {
-		t.Error("a revision-bound row must keep its decide form")
-	}
-}
-
-// TestReviewsPageDocRowLinksItsPage: a doc-kind row links to the cockpit
-// page for that document, not out to GitHub.
-func TestReviewsPageDocRowLinksItsPage(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	createProject(t, st, "proj")
-	doc := seedDoc(t, st, store.DocInput{
-		Project: "proj", Kind: "spec", Number: 29, Slug: "029-reviews",
-		Body: docSpecBody, CreatedBy: "alice",
-	})
-	seedAwaitingApprovalRow(t, st, "doc", store.DocEntityID(doc.ID), "1", "alice")
-
-	body := doReq(t, h, "GET", "/reviews", "", nil).Body.String()
-	bodyContains(t, body, `href="/projects/proj/spec/29"`,
-		string(doc.Title), ">doc<")
-}
-
-// TestReviewsPageEmptyIsHonest checks an empty queue states that honestly
-// rather than showing a fabricated record.
-func TestReviewsPageEmptyIsHonest(t *testing.T) {
-	t.Parallel()
-	_, h, _ := newTestServer(t)
-
-	body := doReq(t, h, "GET", "/reviews", "", nil).Body.String()
-	bodyContains(t, body, "No approvals are waiting.")
-}
-
 // TestShellReferencesHTMX asserts the shell references the self-hosted,
 // dormant HTMX asset — no CDN, no hx-* behavior — and
 // that /assets/htmx.min.js is served unauthenticated like the other assets.
 func TestShellReferencesHTMX(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
-	body := doReq(t, h, "GET", "/", "", nil).Body.String()
+	body := doReq(t, h, "GET", shellPage, "", nil).Body.String()
 	if !strings.Contains(body, `src="/assets/htmx.min.js?v=`) {
 		t.Error("shell does not reference self-hosted HTMX")
 	}
@@ -307,7 +207,7 @@ func TestShellReferencesHTMX(t *testing.T) {
 func TestShellReferencesThemeToggle(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
-	body := doReq(t, h, "GET", "/", "", nil).Body.String()
+	body := doReq(t, h, "GET", shellPage, "", nil).Body.String()
 	if !strings.Contains(body, `id="theme"`) {
 		t.Error("shell does not render the theme-toggle button")
 	}
@@ -338,7 +238,7 @@ func TestAssetsServedWithoutAuth(t *testing.T) {
 func TestShellFingerprintsStylesheet(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
-	body := doReq(t, h, "GET", "/", "", nil).Body.String()
+	body := doReq(t, h, "GET", shellPage, "", nil).Body.String()
 	const prefix = `href="/assets/app.css?v=`
 	start := strings.Index(body, prefix)
 	if start < 0 {
@@ -400,12 +300,11 @@ func TestAppCSSContent(t *testing.T) {
 // unified frame: exactly one .shell grid, one main landmark, the page's exact
 // set of nav landmarks in render order followed by the main landmark
 // (Primary alone on global pages, Primary then Project on project pages,
-// content always after both — WL-51's WCAG 2.4.1 fix, pinned per page rather
-// than only on Home), no nav landmark nested inside main content, and — on
+// content always after both — WL-51's WCAG 2.4.1 fix, pinned per page), no nav landmark nested inside main content, and — on
 // every page that names a current destination — exactly one
 // aria-current="page". The task page and the new-task form name none (their
-// left column marks nothing), and neither do Home, Reviews and Deliveries,
-// which left the destination list in WL-REQ-331; those assert zero.
+// left column marks nothing), and neither do Reviews and Deliveries, which
+// left the destination list in WL-REQ-331; those assert zero.
 func TestEveryPageRendersTheShell(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
@@ -414,19 +313,13 @@ func TestEveryPageRendersTheShell(t *testing.T) {
 		"project": "proj", "title": "Swept task", "priority": "low", "kind": "chore",
 	})
 
-	global := []string{"Primary"}
 	project := []string{"Primary", "Project"}
 	pages := []struct {
 		path       string
 		navs       []string // every nav landmark's aria-label, in render order
 		hasCurrent bool
 	}{
-		{"/", global, false}, {"/reviews", global, false},
-		{"/projects/proj/milestones", project, true},
-		{"/projects/proj/reviews", project, true}, {"/projects/proj/decisions", project, true},
-		{"/projects/proj/deliverables", project, true},
-		{"/projects/proj/deliverables/new", project, true},
-		{"/projects/proj/chore/1", project, false},
+		{"/projects/proj/decisions", project, true},
 	}
 	for _, page := range pages {
 		t.Run(page.path, func(t *testing.T) {
@@ -467,10 +360,9 @@ func TestProjectSections(t *testing.T) {
 	st, h, _ := newTestServer(t)
 	createProject(t, st, "proj")
 
-	// Deliverables, Crew, Documents and Activity are absent on purpose: they
-	// have their own pages (webform_test.go; the SPA serves the other three).
+	// Deliverables, Crew, Documents, Activity and Reviews are absent on purpose:
+	// they have their own pages (webform_test.go; the SPA serves the other four).
 	sections := map[string]string{
-		"reviews":   "WL-REQ-124",
 		"decisions": "specs 025 and 029",
 	}
 	for section, want := range sections {
@@ -497,1016 +389,10 @@ func TestProjectSections(t *testing.T) {
 		t.Fatalf("unknown section status = %d, want 404; body %s", rr.Code, rr.Body.String())
 	}
 
-	rr = doReq(t, h, "GET", "/projects/nosuch/reviews", "", nil)
+	rr = doReq(t, h, "GET", "/projects/nosuch/decisions", "", nil)
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("unknown project section status = %d, want 404; body %s", rr.Code, rr.Body.String())
 	}
-}
-
-// TestHomePage covers Home's open-mode degradation (constraints: no actor,
-// LODE_WEB_OPEN): every project, newest activity first, and never a role
-// badge or a signal line — those claim a relationship an anonymous viewer
-// does not have.
-func TestHomePage(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj1")
-	createProject(t, st, "proj2")
-
-	// A driven clock, because task timestamps are truncated to the second:
-	// two tasks created in the same wall-clock second would tie, and the tie
-	// break is project id ascending — which is the order this test is about
-	// proving Home does not use.
-	now := time.Date(2026, 8, 1, 9, 0, 0, 0, time.UTC)
-	st.SetNowFunc(func() time.Time { return now })
-
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj1", "title": "Older work", "priority": "medium", "kind": "feature",
-	})
-	now = now.Add(time.Hour)
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj2", "title": "Newer work", "priority": "medium", "kind": "feature",
-	})
-
-	rr := doReq(t, h, "GET", "/", "", nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	assertShell(t, body)
-	assertNoAriaCurrent(t, body)
-	bodyContains(t, body, "<h1>Home</h1>")
-	if strings.Contains(body, "Current work") {
-		t.Errorf("open-mode Home still renders the retired board framing %q", "Current work")
-	}
-	assertOrder(t, body, `href="/projects/proj2"`, `href="/projects/proj1"`)
-
-	main := mainContent(t, body)
-	for _, unwanted := range []string{"You lead", "awaiting you", "You are on this project", ">Lead<", ">Member<"} {
-		if strings.Contains(main, unwanted) {
-			t.Errorf("open-mode Home claims a viewer relationship it cannot know: %q\n%s", unwanted, main)
-		}
-	}
-}
-
-// TestHomePageActorTiers drives Home as a logged-in person and pins the tier
-// order from the plan's global constraints: approvals awaiting you, then
-// projects you lead, then projects you are on. The seeded activity runs the
-// other way round (pawait is the oldest, pmember the newest), so a page that
-// sorted by activity alone would render the exact reverse.
-func TestHomePageActorTiers(t *testing.T) {
-	t.Parallel()
-	st, h, iss := newOIDCServer(t, api.Config{})
-	token := seedActor(t, st, "alice", "human", "Alice", true)
-
-	createProject(t, st, "pawait")
-	createProject(t, st, "plead")
-	createProject(t, st, "pmember")
-
-	// Driven clock: task timestamps truncate to the second, so activity has
-	// to be spaced deliberately for "tier beats recency" to mean anything.
-	now := time.Date(2026, 8, 1, 9, 0, 0, 0, time.UTC)
-	st.SetNowFunc(func() time.Time { return now })
-
-	awaitTask := createTaskViaAPI(t, h, token, map[string]any{
-		"project": "pawait", "title": "Awaiting work", "priority": "medium", "kind": "feature",
-	})["id"].(string)
-
-	// Seeded before the other two projects' tasks so pawait stays the least
-	// recently active project whatever the PR upsert touches.
-	seedEvent(t, st, "home-approval", func(tx *sql.Tx, _ int64) error {
-		if _, _, err := store.UpsertPR(tx, store.PullRequest{
-			Repo: "acme/widgets", Number: 7, Title: "Awaiting PR", State: "open",
-			HeadRef: awaitTask + "-awaiting", HeadSHA: "shaawait",
-			URL: "https://github.com/acme/widgets/pull/7", OpenedAt: st.Now(),
-		}, ""); err != nil {
-			return err
-		}
-		role := "science-leads"
-		_, err := store.InsertAwaitingApproval(tx, st.Now(), "pr",
-			store.PREntityID("acme/widgets", 7), "shaawait", "", &role, nil, nil)
-		return err
-	})
-
-	now = now.Add(time.Hour)
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "plead", "title": "Lead work", "priority": "medium", "kind": "feature",
-	})
-	now = now.Add(time.Hour)
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "pmember", "title": "Member work", "priority": "medium", "kind": "feature",
-	})
-
-	// The groups claim is what reaches the approval's required_role: the
-	// awaiting tier is earned by the group, not by being named personally.
-	iss.TokenClaims = map[string]any{
-		"preferred_username": "grace", "name": "Grace", "aud": iss.ClientID,
-		"groups": []string{"user", "science-leads"},
-	}
-	session := webLogin(t, h, "grace")
-
-	// Crew rows come after login: the actor row is minted by the callback.
-	seedEvent(t, st, "home-crew", func(tx *sql.Tx, eventID int64) error {
-		if err := store.AddParticipant(tx, st.Now(), "plead", "grace", "engineer", true, false, "alice", eventID); err != nil {
-			return err
-		}
-		return store.AddParticipant(tx, st.Now(), "pmember", "grace", "engineer", false, false, "alice", eventID)
-	})
-
-	rr := withSession(t, h, "GET", "/", session, "")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	assertShell(t, body)
-	assertNoAriaCurrent(t, body)
-	bodyContains(t, body, "<h1>Home</h1>")
-
-	main := mainContent(t, body)
-	assertOrder(t, main,
-		`href="/projects/pawait"`, "1 approval awaiting you",
-		`href="/projects/plead"`, "You lead this project",
-		`href="/projects/pmember"`, "You are on this project",
-	)
-	// One Lead badge and one Member badge: the awaiting card is a
-	// non-member's, so it carries no role at all.
-	if got := strings.Count(main, ">Lead<"); got != 1 {
-		t.Errorf("Lead badge count = %d, want 1\n%s", got, main)
-	}
-	if got := strings.Count(main, ">Member<"); got != 1 {
-		t.Errorf("Member badge count = %d, want 1\n%s", got, main)
-	}
-}
-
-// TestHomePageEmptyState covers the second required degradation: a signed-in
-// actor on no project, with nothing awaiting them, is told so and pointed at
-// the portfolio — never given a card for a project they are not on.
-func TestHomePageEmptyState(t *testing.T) {
-	t.Parallel()
-	st, h, iss := newOIDCServer(t, api.Config{})
-	token := seedActor(t, st, "alice", "human", "Alice", true)
-	createProject(t, st, "proj1")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj1", "title": "Somebody else's work", "priority": "medium", "kind": "feature",
-	})
-
-	iss.TokenClaims = map[string]any{
-		"preferred_username": "grace", "name": "Grace", "aud": iss.ClientID,
-		"groups": []string{"user"},
-	}
-	session := webLogin(t, h, "grace")
-
-	rr := withSession(t, h, "GET", "/", session, "")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	assertShell(t, body)
-	assertNoAriaCurrent(t, body)
-
-	main := mainContent(t, body)
-	bodyContains(t, main, "You are not on any project yet.", `href="/projects"`, "Browse all projects")
-	if strings.Contains(main, "homecard") {
-		t.Errorf("empty state renders a project card:\n%s", main)
-	}
-}
-
-// pollHomeGET retries GET / until the response body contains want or a 10s
-// deadline passes. Needed because the events briefEventsSince reads through
-// are gated by a commit horizon (events_test.go's eventHorizon) that a
-// concurrent transaction elsewhere on the same Postgres instance can hold
-// back — the same reason internal/api's TestBriefEventsSince polls.
-func pollHomeGET(t *testing.T, h http.Handler, session, want string) *httptest.ResponseRecorder {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		rr := withSession(t, h, "GET", "/", session, "")
-		if rr.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body %s", rr.Code, rr.Body.String())
-		}
-		if strings.Contains(rr.Body.String(), want) {
-			return rr
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("GET / never showed %q after polling; last body:\n%s", want, rr.Body.String())
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-// seedBriefTasks creates tasks WL-1 to WL-n in proj1, so the brief events a
-// test records name tasks a user may read (WL-RULE-1918). The events that
-// create them carry no payload, so the brief withholds them from a user.
-func seedBriefTasks(t *testing.T, st *store.Store, actor string, n int) {
-	t.Helper()
-	for i := 1; i <= n; i++ {
-		seedEvent(t, st, fmt.Sprintf("brief-task-%d", i), func(tx *sql.Tx, eventID int64) error {
-			task, err := store.CreateTask(tx, st.Now(), store.TaskInput{
-				ProjectID: "proj1", Title: "t", Kind: "feature", Priority: "medium", CreatedBy: actor,
-			}, eventID)
-			if err == nil && task.ID != fmt.Sprintf("WL-%d", i) {
-				err = fmt.Errorf("task id = %s, want WL-%d", task.ID, i)
-			}
-			return err
-		})
-	}
-}
-
-// TestHomePageMorningBrief drives Home as a signed-in member and checks the
-// Morning Brief section it assembles (WL-REQ-346): a tier-2 outcome, a
-// tier-3 stopped event, and three tier-4 routine events collapsed to a
-// count with no per-event text, plus the review form's hidden cutoff
-// pinned to the highest seeded event id.
-func TestHomePageMorningBrief(t *testing.T) {
-	t.Parallel()
-	st, h, iss := newOIDCServer(t, api.Config{})
-	createProject(t, st, "proj1")
-
-	iss.TokenClaims = map[string]any{
-		"preferred_username": "grace", "name": "Grace", "aud": iss.ClientID,
-		"groups": []string{"user"},
-	}
-	session := webLogin(t, h, "grace")
-
-	// Crew rows come after login: the actor row is minted by the callback.
-	seedEvent(t, st, "brief-crew", func(tx *sql.Tx, eventID int64) error {
-		return store.AddParticipant(tx, st.Now(), "proj1", "grace", "engineer", false, false, "", eventID)
-	})
-
-	seedBriefTasks(t, st, "grace", 5)
-
-	ctx := context.Background()
-	record := func(extID, typ, payload string) int64 {
-		id, _, err := st.RecordEvent(ctx, "system", extID, typ, []byte(payload), nil)
-		if err != nil {
-			t.Fatalf("record event %s: %v", extID, err)
-		}
-		return id
-	}
-	record("brief-outcome", "task.done", `{"project":"proj1","task":"WL-1"}`)
-	record("brief-stopped", "task.stopped", `{"project":"proj1","task":"WL-2"}`)
-	record("brief-routine-1", "task.created", `{"project":"proj1","task":"WL-3"}`)
-	record("brief-routine-2", "task.created", `{"project":"proj1","task":"WL-4"}`)
-	cutoff := record("brief-routine-3", "task.created", `{"project":"proj1","task":"WL-5"}`)
-
-	// The cutoff hidden field is only present once every seeded event is
-	// past the commit horizon, so polling for it also waits out the other
-	// assertions below.
-	wantCutoff := fmt.Sprintf(`name="cutoff" value="%d"`, cutoff)
-	rr := pollHomeGET(t, h, session, wantCutoff)
-	main := mainContent(t, rr.Body.String())
-	bodyContains(t, main, "Morning Brief", "3 routine updates", wantCutoff)
-	assertOrder(t, main, "task.done: WL-1", "task.stopped: WL-2")
-	if strings.Contains(main, "task.created: WL-3") {
-		t.Errorf("routine item text rendered, want a collapsed count only:\n%s", main)
-	}
-}
-
-// TestHomePageDoesNotAdvanceBoundary is the property that matters most:
-// opening Home renders the brief but must never advance the actor's review
-// boundary — only POST /home/reviewed does that. Two GETs render identical
-// brief content, and the stored cursor stays at 0 (never reviewed).
-func TestHomePageDoesNotAdvanceBoundary(t *testing.T) {
-	t.Parallel()
-	st, h, iss := newOIDCServer(t, api.Config{})
-	createProject(t, st, "proj1")
-
-	iss.TokenClaims = map[string]any{
-		"preferred_username": "grace", "name": "Grace", "aud": iss.ClientID,
-		"groups": []string{"user"},
-	}
-	session := webLogin(t, h, "grace")
-
-	seedEvent(t, st, "boundary-crew", func(tx *sql.Tx, eventID int64) error {
-		return store.AddParticipant(tx, st.Now(), "proj1", "grace", "engineer", false, false, "", eventID)
-	})
-
-	seedBriefTasks(t, st, "grace", 1)
-
-	ctx := context.Background()
-	if _, _, err := st.RecordEvent(ctx, "system", "boundary-event", "task.done",
-		[]byte(`{"project":"proj1","task":"WL-1"}`), nil); err != nil {
-		t.Fatalf("record event: %v", err)
-	}
-
-	rr1 := pollHomeGET(t, h, session, "task.done: WL-1")
-	rr2 := withSession(t, h, "GET", "/", session, "")
-	if rr2.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body %s", rr2.Code, rr2.Body.String())
-	}
-	main1 := mainContent(t, rr1.Body.String())
-	main2 := mainContent(t, rr2.Body.String())
-	if main1 != main2 {
-		t.Errorf("brief content changed between two GETs:\n--- first ---\n%s\n--- second ---\n%s", main1, main2)
-	}
-
-	cursor, err := st.ActorEventCursor(ctx, "grace")
-	if err != nil {
-		t.Fatalf("actor event cursor: %v", err)
-	}
-	if cursor != 0 {
-		t.Errorf("ActorEventCursor = %d, want 0: opening Home must not advance the boundary", cursor)
-	}
-}
-
-// TestHomePageOpenModeHasNoBrief pins open mode's degradation: no actor
-// means no boundary to keep, so the section never renders at all.
-func TestHomePageOpenModeHasNoBrief(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	createProject(t, st, "proj1")
-
-	rr := doReq(t, h, "GET", "/", "", nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body %s", rr.Code, rr.Body.String())
-	}
-	if strings.Contains(rr.Body.String(), "Morning Brief") {
-		t.Errorf("open mode renders a Morning Brief section:\n%s", rr.Body.String())
-	}
-}
-
-// TestReviewedThroughNow drives the write half of the Morning Brief: POST
-// /home/reviewed advances the actor's boundary to the cutoff Home's own form
-// displayed, and everything keyed off events (tiers 2-4) disappears from the
-// next render while tier-1 open state (an awaiting approval, an assigned
-// open task) persists across the advance, since that state comes from
-// ApprovalsAwaiting/OpenWorkOwnedBy, not from the event window.
-func TestReviewedThroughNow(t *testing.T) {
-	t.Parallel()
-	st, h, iss := newOIDCServer(t, api.Config{})
-	createProject(t, st, "proj1")
-	adminToken := seedActor(t, st, "alice", "human", "Alice", true)
-
-	iss.TokenClaims = map[string]any{
-		"preferred_username": "grace", "name": "Grace", "aud": iss.ClientID,
-		"groups": []string{"user", "science-leads"},
-	}
-	session := webLogin(t, h, "grace")
-
-	// Crew rows come after login: the actor row is minted by the callback.
-	seedEvent(t, st, "reviewed-crew", func(tx *sql.Tx, eventID int64) error {
-		return store.AddParticipant(tx, st.Now(), "proj1", "grace", "engineer", false, false, "", eventID)
-	})
-
-	// Tier-1 open state: an approval awaiting grace's group, and a task
-	// assigned to her. Neither is an event, so neither should move when the
-	// boundary advances. The approval's project comes from its PR's
-	// task_id, which UpsertPR only fills in when HeadRef names a task that
-	// actually exists (store.TaskIDFromRef) — so it needs a real task, not
-	// just a project-shaped string.
-	approvalTask := createTaskViaAPI(t, h, adminToken, map[string]any{
-		"project": "proj1", "title": "Awaiting review work", "priority": "medium", "kind": "feature",
-	})["id"].(string)
-	seedEvent(t, st, "reviewed-approval", func(tx *sql.Tx, _ int64) error {
-		if _, _, err := store.UpsertPR(tx, store.PullRequest{
-			Repo: "acme/widgets", Number: 9, Title: "Awaiting PR", State: "open",
-			HeadRef: approvalTask + "-awaiting", HeadSHA: "shareviewed",
-			URL: "https://github.com/acme/widgets/pull/9", OpenedAt: st.Now(),
-		}, ""); err != nil {
-			return err
-		}
-		role := "science-leads"
-		_, err := store.InsertAwaitingApproval(tx, st.Now(), "pr",
-			store.PREntityID("acme/widgets", 9), "shareviewed", "", &role, nil, nil)
-		return err
-	})
-	assignedTask := createTaskViaAPI(t, h, adminToken, map[string]any{
-		"project": "proj1", "title": "Assigned work", "priority": "medium", "kind": "feature",
-	})["id"].(string)
-	if rr := doReq(t, h, "POST", "/api/v1/tasks/"+assignedTask+"/assign", adminToken,
-		map[string]any{"assignee": "grace"}); rr.Code != http.StatusOK {
-		t.Fatalf("assign %s to grace: status = %d, body %s", assignedTask, rr.Code, rr.Body.String())
-	}
-
-	ctx := context.Background()
-	record := func(extID, typ, payload string) int64 {
-		id, _, err := st.RecordEvent(ctx, "system", extID, typ, []byte(payload), nil)
-		if err != nil {
-			t.Fatalf("record event %s: %v", extID, err)
-		}
-		return id
-	}
-	record("reviewed-outcome", "task.done", `{"project":"proj1","task":"WL-90"}`)
-	record("reviewed-stopped", "task.stopped", `{"project":"proj1","task":"WL-91"}`)
-	record("reviewed-routine-1", "task.created", `{"project":"proj1","task":"WL-92"}`)
-	record("reviewed-routine-2", "task.created", `{"project":"proj1","task":"WL-93"}`)
-	cutoff := record("reviewed-routine-3", "task.created", `{"project":"proj1","task":"WL-94"}`)
-
-	// pollHomeGET also waits out the commit horizon for every seeded row
-	// above, not just the events: WL-597's race.
-	wantCutoff := fmt.Sprintf(`name="cutoff" value="%d"`, cutoff)
-	pollHomeGET(t, h, session, wantCutoff)
-
-	form := url.Values{"cutoff": {strconv.FormatInt(cutoff, 10)}}
-	rr := withSession(t, h, "POST", "/home/reviewed", session, form.Encode())
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("POST /home/reviewed status = %d, want 303; body %s", rr.Code, rr.Body.String())
-	}
-	if loc := rr.Header().Get("Location"); loc != "/" {
-		t.Errorf("redirect Location = %q, want /", loc)
-	}
-
-	rr2 := withSession(t, h, "GET", "/", session, "")
-	if rr2.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body %s", rr2.Code, rr2.Body.String())
-	}
-	main := mainContent(t, rr2.Body.String())
-	for _, gone := range []string{"3 routine updates", "task.done: WL-90", "task.stopped: WL-91"} {
-		if strings.Contains(main, gone) {
-			t.Errorf("event-derived content %q still renders after review:\n%s", gone, main)
-		}
-	}
-	bodyContains(t, main, "1 approval awaiting you", "Assigned to you: "+assignedTask)
-
-	cursor, err := st.ActorEventCursor(ctx, "grace")
-	if err != nil {
-		t.Fatalf("actor event cursor: %v", err)
-	}
-	if cursor != cutoff {
-		t.Errorf("ActorEventCursor = %d, want %d", cursor, cutoff)
-	}
-}
-
-// TestReviewedThroughNowForwardOnly is the noop half: a reload of a stale
-// tab that still shows an older cutoff must not roll the boundary back, and
-// must not be treated as an error either — the redirect is the same 303.
-func TestReviewedThroughNowForwardOnly(t *testing.T) {
-	t.Parallel()
-	st, h, iss := newOIDCServer(t, api.Config{})
-	createProject(t, st, "proj1")
-
-	iss.TokenClaims = map[string]any{
-		"preferred_username": "grace", "name": "Grace", "aud": iss.ClientID,
-		"groups": []string{"user"},
-	}
-	session := webLogin(t, h, "grace")
-
-	// Crew rows come after login: the actor row is minted by the callback.
-	// Without membership the brief never renders, and the cutoff never
-	// appears on the page for pollHomeGET to wait on.
-	seedEvent(t, st, "forward-crew", func(tx *sql.Tx, eventID int64) error {
-		return store.AddParticipant(tx, st.Now(), "proj1", "grace", "engineer", false, false, "", eventID)
-	})
-
-	ctx := context.Background()
-	older, _, err := st.RecordEvent(ctx, "system", "forward-older", "task.created",
-		[]byte(`{"project":"proj1","task":"WL-1"}`), nil)
-	if err != nil {
-		t.Fatalf("record older event: %v", err)
-	}
-	newer, _, err := st.RecordEvent(ctx, "system", "forward-newer", "task.created",
-		[]byte(`{"project":"proj1","task":"WL-2"}`), nil)
-	if err != nil {
-		t.Fatalf("record newer event: %v", err)
-	}
-
-	// Wait for the horizon to reach the newer event (which implies it has
-	// also reached the older one) before advancing to it.
-	pollHomeGET(t, h, session, fmt.Sprintf(`name="cutoff" value="%d"`, newer))
-
-	rr := withSession(t, h, "POST", "/home/reviewed", session, "cutoff="+strconv.FormatInt(newer, 10))
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("advance to newer status = %d, want 303; body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = withSession(t, h, "POST", "/home/reviewed", session, "cutoff="+strconv.FormatInt(older, 10))
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("stale POST of older cutoff status = %d, want 303 (a noop, not a fault); body %s",
-			rr.Code, rr.Body.String())
-	}
-
-	cursor, err := st.ActorEventCursor(ctx, "grace")
-	if err != nil {
-		t.Fatalf("actor event cursor: %v", err)
-	}
-	if cursor != newer {
-		t.Errorf("ActorEventCursor = %d, want %d: an older cutoff must never roll the boundary back", cursor, newer)
-	}
-}
-
-// TestReviewedThroughNowRefusals covers the three ways the mutation refuses
-// a request: no live session, a cutoff that does not parse as a positive
-// number, and a cutoff beyond the event-log horizon — the forged-value case
-// that matters most, since without it a browser could mark unseen events
-// reviewed.
-func TestReviewedThroughNowRefusals(t *testing.T) {
-	t.Parallel()
-
-	t.Run("no session", func(t *testing.T) {
-		t.Parallel()
-		_, h, _ := newTestServer(t)
-		rr := doForm(t, h, "/home/reviewed", url.Values{"cutoff": {"1"}}, nil)
-		if rr.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403; body %s", rr.Code, rr.Body.String())
-		}
-	})
-
-	t.Run("unparseable cutoff", func(t *testing.T) {
-		t.Parallel()
-		st, h, iss := newOIDCServer(t, api.Config{})
-		createProject(t, st, "proj1")
-		iss.TokenClaims = map[string]any{
-			"preferred_username": "grace", "name": "Grace", "aud": iss.ClientID,
-			"groups": []string{"user"},
-		}
-		session := webLogin(t, h, "grace")
-
-		for _, cutoff := range []string{"abc", "0"} {
-			rr := withSession(t, h, "POST", "/home/reviewed", session, "cutoff="+cutoff)
-			if rr.Code != http.StatusUnprocessableEntity {
-				t.Errorf("cutoff=%q status = %d, want 422; body %s", cutoff, rr.Code, rr.Body.String())
-			}
-		}
-
-		cursor, err := st.ActorEventCursor(context.Background(), "grace")
-		if err != nil {
-			t.Fatalf("actor event cursor: %v", err)
-		}
-		if cursor != 0 {
-			t.Errorf("ActorEventCursor = %d, want 0: a refused cutoff must not touch the cursor", cursor)
-		}
-	})
-
-	t.Run("cross-origin", func(t *testing.T) {
-		t.Parallel()
-		st, h, iss := newOIDCServer(t, api.Config{})
-		createProject(t, st, "proj1")
-		iss.TokenClaims = map[string]any{
-			"preferred_username": "grace", "name": "Grace", "aud": iss.ClientID,
-			"groups": []string{"user"},
-		}
-		session := webLogin(t, h, "grace")
-
-		req := httptest.NewRequest("POST", "/home/reviewed", strings.NewReader("cutoff=1"))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Sec-Fetch-Site", "cross-site")
-		req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
-		rr := httptest.NewRecorder()
-		h.ServeHTTP(rr, req)
-		if rr.Code != http.StatusForbidden {
-			t.Fatalf("cross-origin review status = %d, want 403; body %s", rr.Code, rr.Body.String())
-		}
-
-		cursor, err := st.ActorEventCursor(context.Background(), "grace")
-		if err != nil {
-			t.Fatalf("actor event cursor: %v", err)
-		}
-		if cursor != 0 {
-			t.Errorf("ActorEventCursor = %d, want 0: a cross-origin post must not move it", cursor)
-		}
-	})
-
-	t.Run("beyond horizon", func(t *testing.T) {
-		t.Parallel()
-		st, h, iss := newOIDCServer(t, api.Config{})
-		createProject(t, st, "proj1")
-		iss.TokenClaims = map[string]any{
-			"preferred_username": "grace", "name": "Grace", "aud": iss.ClientID,
-			"groups": []string{"user"},
-		}
-		session := webLogin(t, h, "grace")
-
-		ctx := context.Background()
-		horizon, err := st.EventLogHorizonID(ctx)
-		if err != nil {
-			t.Fatalf("event log horizon: %v", err)
-		}
-
-		rr := withSession(t, h, "POST", "/home/reviewed", session,
-			"cutoff="+strconv.FormatInt(horizon+1_000_000, 10))
-		if rr.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("beyond-horizon cutoff status = %d, want 422; body %s", rr.Code, rr.Body.String())
-		}
-
-		cursor, err := st.ActorEventCursor(ctx, "grace")
-		if err != nil {
-			t.Fatalf("actor event cursor: %v", err)
-		}
-		if cursor != 0 {
-			t.Errorf("ActorEventCursor = %d, want 0: a forged cutoff beyond the horizon must not move it", cursor)
-		}
-	})
-}
-
-// briefCutoff reads the review form's hidden cutoff off the rendered page,
-// so the journey posts back what Home displayed rather than a value the test
-// computed for itself.
-func briefCutoff(t *testing.T, body string) string {
-	t.Helper()
-	_, after, ok := strings.Cut(body, `name="cutoff" value="`)
-	if !ok {
-		t.Fatalf("page carries no review form cutoff:\n%s", body)
-	}
-	value, _, ok := strings.Cut(after, `"`)
-	if !ok {
-		t.Fatalf("review form cutoff is unterminated:\n%s", body)
-	}
-	return value
-}
-
-// TestMorningBriefJourney is the Morning Brief's acceptance demonstration: the
-// brief makes the remaining human judgment obvious without showing a raw
-// activity firehose. One person logs in, work is created, finished and
-// stopped, and Home separates what needs her from what merely happened;
-// "Reviewed through now" then clears the event window and leaves the
-// standing state behind.
-//
-// Every fact the brief reports is put there through an HTTP route — no
-// store write seeds anything. It lives in this package rather than in e2e/
-// because the journey needs a session and the e2e stack runs with no login
-// provider.
-func TestMorningBriefJourney(t *testing.T) {
-	t.Parallel()
-	st, h, iss := newOIDCServer(t, api.Config{})
-	// The one fixture no route can mint: the first admin token.
-	adminToken := seedActor(t, st, "alice", "human", "Alice", true)
-
-	rr := doReq(t, h, "POST", "/api/v1/projects", adminToken,
-		map[string]any{"id": "proj1", "name": "Proj One", "key": "WL"})
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("create project: status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	iss.TokenClaims = map[string]any{
-		"preferred_username": "grace", "name": "Grace", "aud": iss.ClientID,
-		"groups": []string{"user"},
-	}
-	session := webLogin(t, h, "grace")
-
-	// Crew comes after login: grace's actor row is minted by the callback.
-	// Alice joins too — starting a task requires being on the project's crew.
-	for _, actor := range []string{"grace", "alice"} {
-		rr = doReq(t, h, "POST", "/api/v1/projects/proj1/participants", adminToken,
-			map[string]any{"actor": actor, "role": "engineer"})
-		if rr.Code != http.StatusCreated {
-			t.Fatalf("add %s to the crew: status = %d, body %s", actor, rr.Code, rr.Body.String())
-		}
-	}
-
-	newTask := func(title string) string {
-		t.Helper()
-		return createTaskViaAPI(t, h, adminToken, map[string]any{
-			"project": "proj1", "title": title, "priority": "medium", "kind": "feature",
-		})["id"].(string)
-	}
-	delivered := newTask("Ship the exporter")
-	stalled := newTask("Backfill the index")
-	mine := newTask("Decide the retention window")
-
-	post := func(path string, body any) {
-		t.Helper()
-		if rr := doReq(t, h, "POST", path, adminToken, body); rr.Code != http.StatusOK {
-			t.Fatalf("POST %s: status = %d, body %s", path, rr.Code, rr.Body.String())
-		}
-	}
-	post("/api/v1/tasks/"+mine+"/assign", map[string]any{"assignee": "grace"})
-	post("/api/v1/tasks/"+delivered+"/state", map[string]any{"state": "merged"})
-	post("/api/v1/tasks/"+stalled+"/start", nil)
-	post("/api/v1/tasks/"+stalled+"/stop", nil)
-
-	// The stop is the last event recorded, so seeing it means the whole
-	// window is past the commit horizon (see pollHomeGET).
-	main := mainContent(t, pollHomeGET(t, h, session, "task.stopped: "+stalled).Body.String())
-	bodyContains(t, main, "Morning Brief", "routine updates")
-	// Needs-you first, then the outcome, then the stopped run.
-	assertOrder(t, main,
-		"Assigned to you: "+mine,
-		"task.done: "+delivered,
-		"task.stopped: "+stalled,
-	)
-	for _, id := range []string{delivered, stalled, mine} {
-		if strings.Contains(main, "task.created: "+id) {
-			t.Errorf("creation of %s renders as its own item, want the collapsed count only:\n%s", id, main)
-		}
-	}
-
-	rr = withSession(t, h, "POST", "/home/reviewed", session, "cutoff="+briefCutoff(t, main))
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("POST /home/reviewed: status = %d, want 303; body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = withSession(t, h, "GET", "/", session, "")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET / after review: status = %d, want 200; body %s", rr.Code, rr.Body.String())
-	}
-	reviewed := mainContent(t, rr.Body.String())
-	for _, gone := range []string{
-		"task.done: " + delivered, "task.stopped: " + stalled, "routine update",
-	} {
-		if strings.Contains(reviewed, gone) {
-			t.Errorf("event window content %q survives the review:\n%s", gone, reviewed)
-		}
-	}
-	// Tier 1 is open state, not an event, so it persists across the advance.
-	bodyContains(t, reviewed, "Assigned to you: "+mine)
-}
-
-func TestTaskPage(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Add feature", "body": "do the thing", "priority": "high", "kind": "feature",
-	})
-	rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/claim", token, map[string]any{"worktree": "host:/wt-1"})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("claim status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	const (
-		repo     = "org/app"
-		mergeSHA = "mergesha1"
-	)
-	seedEvent(t, st, "pr-open", func(tx *sql.Tx, _ int64) error {
-		_, _, err := store.UpsertPR(tx, store.PullRequest{
-			Repo: repo, Number: 7, Title: "Add feature", State: "open",
-			HeadRef: "WL-1-add-feature", HeadSHA: "headsha1",
-			URL: "https://github.com/org/app/pull/7", OpenedAt: st.Now(),
-		}, "")
-		return err
-	})
-	seedEvent(t, st, "pr-merge", func(tx *sql.Tx, _ int64) error {
-		merged := st.Now()
-		ms := mergeSHA
-		_, _, err := store.UpsertPR(tx, store.PullRequest{
-			Repo: repo, Number: 7, Title: "Add feature", State: "merged",
-			HeadRef: "WL-1-add-feature", HeadSHA: "headsha1", MergeSHA: &ms,
-			URL: "https://github.com/org/app/pull/7", OpenedAt: st.Now(), MergedAt: &merged,
-		}, "")
-		return err
-	})
-	seedEvent(t, st, "artifact", func(tx *sql.Tx, _ int64) error {
-		_, err := store.CreateArtifact(tx, store.Artifact{
-			Kind: "docker_image", Name: "reg/app", Version: "1.2.3",
-			Repo: repo, SourceSHA: mergeSHA, BuiltAt: st.Now(),
-		})
-		return err
-	})
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	bodyContains(t, body,
-		"WL-1", "Add feature", // id + title
-		"in_progress",                // state
-		"alice",                      // lease holder
-		"do the thing",               // body
-		"State change",               // timeline: state entry label
-		"Pull request",               // timeline: pr entry label
-		"org/app#7",                  // pr entry summary
-		"Artifact",                   // timeline: artifact entry label
-		"docker_image reg/app 1.2.3", // artifact entry summary
-	)
-	assertShell(t, body)
-	// The task page carries the project sidebar (WL-REQ-332): both nav
-	// landmarks render, the project's name links to its Overview, and — since
-	// the task page is not itself one of the sidebar's destinations —
-	// neither nav marks a current page.
-	bodyContains(t, body, `<nav aria-label="Primary"`, `<nav aria-label="Project"`)
-	bodyContains(t, body, `<h2 class="proj-name">proj</h2>`, `<a href="/projects/proj"`, `>Overview<`)
-	assertNoAriaCurrent(t, body)
-	// WL-1 is leased but has no assignee: the "Assigned to" paragraph must
-	// not render for it.
-	if strings.Contains(body, "Assigned to") {
-		t.Fatalf("unassigned task page unexpectedly shows an assignee:\n%s", body)
-	}
-
-	// A second, human-started task: assigned to and started by "erin"
-	// without a lease. Holder must stay empty (no "Held by") while Assignee
-	// renders — the Holder/Assignee distinction this feature exists to show.
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Human task", "priority": "medium", "kind": "feature",
-	})
-	if err := st.CreateActor(context.Background(), "erin", "human", "Erin", false); err != nil {
-		t.Fatalf("create actor erin: %v", err)
-	}
-	erinToken, err := st.CreateToken(context.Background(), "erin", "test token", nil)
-	if err != nil {
-		t.Fatalf("create token for erin: %v", err)
-	}
-	store.SeedCrewForTests(t, st, "proj", "erin")
-	rr = doReq(t, h, "POST", "/api/v1/tasks/WL-2/start", erinToken, nil)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("start WL-2 status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	rr = getCanonical(t, h, "/tasks/WL-2")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body = rr.Body.String()
-	bodyContains(t, body, "Assigned to erin")
-	if strings.Contains(body, "Held by") {
-		t.Fatalf("human-started task page unexpectedly shows a lease holder:\n%s", body)
-	}
-	// The auto-assign wrote {"field":"assignee","old":"","new":"erin"}, which
-	// summarizeStateChange renders as a "set to" line.
-	bodyContains(t, body, "assignee set to erin")
-
-	// Reassigning records the previous assignee, so the timeline renders the
-	// old -> new form instead.
-	if err := st.CreateActor(context.Background(), "frank", "human", "Frank", false); err != nil {
-		t.Fatalf("create actor frank: %v", err)
-	}
-	store.SeedCrewForTests(t, st, "proj", "frank")
-	rr = doReq(t, h, "POST", "/api/v1/tasks/WL-2/assign", token, map[string]any{"assignee": "frank"})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("reassign WL-2 status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	rr = getCanonical(t, h, "/tasks/WL-2")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "assignee: erin -&gt; frank")
-
-	rr = getCanonical(t, h, "/tasks/WL-99")
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("unknown task page status = %d, want 404; body %s", rr.Code, rr.Body.String())
-	}
-}
-
-// TestTaskPageTimelineTypeIsAnAccessibleIcon asserts the Timeline "Type"
-// column (WL-298) renders each row's type as an icon, not the old plain-text
-// label, while keeping that label reachable two ways: the native title
-// tooltip for desktop hover, and an aria-label — on an element carrying
-// role="img" so assistive tech announces the label instead of trying to
-// describe the SVG — for touch and screen readers, since a title attribute
-// alone is not reliably exposed on touch.
-func TestTaskPageTimelineTypeIsAnAccessibleIcon(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Add feature", "body": "do the thing", "priority": "high", "kind": "feature",
-	})
-
-	rr := getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-
-	// The task's own creation writes a "state" timeline entry, so a fresh
-	// task's page already carries one icon to check without seeding a PR,
-	// CI run, or other fact.
-	bodyContains(t, body,
-		`class="ticon" role="img" title="State change" aria-label="State change"`,
-		`<svg`, `aria-hidden="true"`,
-	)
-	// The old plain-text cell rendered the label as element content; the
-	// icon cell must not also render it there, only in the two attributes
-	// above — otherwise the type column is back to spending the horizontal
-	// space this task exists to save.
-	if strings.Contains(body, "<td>State change</td>") {
-		t.Errorf("timeline type cell still renders the old plain-text label:\n%s", body)
-	}
-}
-
-// TestTaskPageRendersSourceLink asserts a task with a linked PR/CI fact
-// renders a source-native "Open source" link to that fact's own URL, marked
-// rel="noreferrer" — the timeline evidence Task 4 preserves.
-func TestTaskPageRendersSourceLink(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Linked", "priority": "medium", "kind": "feature",
-	})
-	const url = "https://github.com/org/app/pull/9"
-	seedEvent(t, st, "pr-good", func(tx *sql.Tx, _ int64) error {
-		_, _, err := store.UpsertPR(tx, store.PullRequest{
-			Repo: "org/app", Number: 9, Title: "Linked", State: "open",
-			HeadRef: "WL-1-linked", HeadSHA: "sha-good",
-			URL: url, OpenedAt: st.Now(),
-		}, "")
-		return err
-	})
-
-	rr := getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), `href="`+url+`" rel="noreferrer"`, "Open source")
-}
-
-// TestTaskPageEscapesHostileTimelineURL asserts a source URL with an unsafe
-// scheme (e.g. javascript:) never reaches the rendered href verbatim:
-// templ's own href sanitizer (github.com/a-h/templ's SafeURL, applied
-// automatically to every <a href=...> expression by the generated code —
-// see internal/ui/task.templ) neutralizes it into "about:invalid#TemplFailedSanitizationURL",
-// since ui.TimelineRow.URL is rendered as a plain string. This is templ's
-// equivalent safety net to html/template's contextual autoescaping (which
-// used to substitute the different placeholder "#ZgotmplZ" for the same
-// class of hostile URL) — same guarantee (never rendered verbatim), a
-// different library's placeholder token.
-func TestTaskPageEscapesHostileTimelineURL(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Hostile link", "priority": "medium", "kind": "feature",
-	})
-	const hostile = "javascript:alert(document.cookie)"
-	seedEvent(t, st, "pr-hostile", func(tx *sql.Tx, _ int64) error {
-		_, _, err := store.UpsertPR(tx, store.PullRequest{
-			Repo: "org/app", Number: 1, Title: "Hostile", State: "open",
-			HeadRef: "WL-1-hostile", HeadSHA: "sha-hostile",
-			URL: hostile, OpenedAt: st.Now(),
-		}, "")
-		return err
-	})
-
-	rr := getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	if strings.Contains(body, `href="`+hostile+`"`) {
-		t.Fatalf("hostile URL rendered verbatim in href, want escaped/rejected:\n%s", body)
-	}
-	bodyContains(t, body, "about:invalid#TemplFailedSanitizationURL")
-}
-
-func TestTaskPageShowsProgress(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	container := createContainer(t, h, token, "proj", "Container")
-	var childIDs []string
-	for _, title := range []string{"A", "B"} {
-		child := createTaskViaAPI(t, h, token, map[string]any{
-			"project": "proj", "title": title, "priority": "medium", "kind": "feature",
-			"parent": container,
-		})
-		childIDs = append(childIDs, child["id"].(string))
-	}
-
-	rr := getCanonical(t, h, "/tasks/"+container)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "(0/2 closed)", `href="/tasks/`+childIDs[0]+`"`)
-}
-
-// TestTaskPageShowsFollowUps checks both directions of the provenance edge
-// render on the task page: the origin lists its follow-ups, the follow-up
-// names its origin.
-func TestTaskPageShowsFollowUps(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Origin", "priority": "medium", "kind": "feature",
-	})
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Loose end", "priority": "medium", "kind": "chore",
-		"follow_up_to": "WL-1",
-	})
-
-	rr := getCanonical(t, h, "/tasks/WL-2")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("follow-up page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "Follow-up to", `/tasks/WL-1`)
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("origin page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "Follow-ups", `/tasks/WL-2`)
-}
-
-// TestTaskPageShowsDuplicates checks both directions of the duplicate edge
-// render on the task page: the canonical task lists its duplicates, the
-// duplicate names its canonical task.
-func TestTaskPageShowsDuplicates(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Canonical", "priority": "medium", "kind": "bug",
-	})
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Filed twice", "priority": "medium", "kind": "bug",
-	})
-	rr := doReq(t, h, "POST", "/api/v1/tasks/WL-2/edges", token,
-		map[string]any{"to": "WL-1", "type": "duplicateOf"})
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("add edge status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = getCanonical(t, h, "/tasks/WL-2")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("duplicate page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "Duplicate of", `/tasks/WL-1`)
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("canonical page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "Duplicates", `/tasks/WL-2`)
 }
 
 // TestDeployDependency walks a deployDependsOn edge through the API and the task
@@ -1535,13 +421,17 @@ func TestDeployDependency(t *testing.T) {
 		t.Errorf("brief = open_blockers %+v merge_held_by %+v, want only WL-2 holding the merge", brief.OpenBlockers, brief.MergeHeldBy)
 	}
 
-	page := getCanonical(t, h, "/tasks/WL-1").Body.String()
-	bodyContains(t, page, "Merge held by:", "deploy: holds the merge", "Deploys after",
-		"Candidates to start next:", `<a href="/tasks/WL-2">WL-2</a>,  <a href="/tasks/WL-3">WL-3</a>`)
-	if strings.Contains(page, ">blocked</span>") {
-		t.Error("the page calls a task blocked that only a deploy edge holds")
+	page := taskPageOf(t, h, token, "WL-1")
+	if p := page.Prerequisites; p == nil || !slices.Equal(p.MergeHeldBy, []string{"WL-2"}) ||
+		!slices.Equal(p.Candidates, []string{"WL-2", "WL-3"}) || p.Tree[0].Kinds != "deploy: holds the merge" {
+		t.Errorf("prerequisites = %+v, want WL-2 holding the merge and both to start", p)
 	}
-	bodyContains(t, getCanonical(t, h, "/tasks/WL-3").Body.String(), "Deploys before")
+	if page.DisplayState != "ready" || !slices.Equal(related(t, page, "deploys_after"), []string{"WL-2"}) {
+		t.Errorf("state %q, deploys after %v; want ready, WL-2: a deploy edge blocks nothing", page.DisplayState, related(t, page, "deploys_after"))
+	}
+	if got := related(t, taskPageOf(t, h, token, "WL-3"), "deploys_before"); !slices.Equal(got, []string{"WL-2"}) {
+		t.Errorf("WL-3 deploys before %v, want WL-2", got)
+	}
 
 	rr := doReq(t, h, "DELETE", "/api/v1/tasks/WL-1/edges", token, model.EdgeInput{To: to("WL-2").To, Type: "buildDependsOn"})
 	if want := "it has deployDependsOn (--stage deploy)"; rr.Code != 404 || !strings.Contains(rr.Body.String(), want) {
@@ -1550,8 +440,8 @@ func TestDeployDependency(t *testing.T) {
 	if rr := doReq(t, h, "DELETE", "/api/v1/tasks/WL-1/edges", token, to("WL-2")); rr.Code != 204 {
 		t.Fatalf("remove edge: %d %s", rr.Code, rr.Body.String())
 	}
-	if page := getCanonical(t, h, "/tasks/WL-1").Body.String(); strings.Contains(page, "Merge held by") {
-		t.Error("the page still says the merge is held after the edge is gone")
+	if p := taskPageOf(t, h, token, "WL-1").Prerequisites; p != nil {
+		t.Errorf("prerequisites = %+v after the edge is gone, want none", p)
 	}
 }
 
@@ -1570,7 +460,7 @@ func TestDeployWarningShown(t *testing.T) {
 	}
 	var detail model.TaskDetail
 	decodeInto(t, doReq(t, h, "GET", "/api/v1/tasks/WL-1", token, nil), &detail)
-	if len(detail.DeployWarnings) != 0 || strings.Contains(getCanonical(t, h, "/tasks/WL-1").Body.String(), "before <a") {
+	if len(detail.DeployWarnings) != 0 {
 		t.Errorf("warnings = %+v before anything is deployed", detail.DeployWarnings)
 	}
 
@@ -1596,126 +486,7 @@ func TestDeployWarningShown(t *testing.T) {
 	if want := (model.DeployWarning{Environment: "prod", ID: "WL-2", Title: "Adds the record", State: "ready"}); len(detail.DeployWarnings) != 1 || detail.DeployWarnings[0] != want {
 		t.Errorf("warnings = %+v, want %+v", detail.DeployWarnings, want)
 	}
-	bodyContains(t, getCanonical(t, h, "/tasks/WL-1").Body.String(), "deploy order", `On prod before <a href="/tasks/WL-2">WL-2</a>`)
-}
-
-// TestTaskPageRendersEdgeChangeSummary pins summarizeStateChange's "edge"
-// case: store.AddEdge/RemoveEdge log {"field":"edge","op",...}, not the
-// {"field","old","new"} shape every other state_log row uses, so a naive
-// decode used to render a blank "edge set to " line. Both the add and the
-// remove must render a non-blank, non-generic summary naming both endpoints.
-func TestTaskPageRendersEdgeChangeSummary(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Blocker", "priority": "medium", "kind": "feature",
-	})
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Blocked", "priority": "medium", "kind": "feature",
-	})
-
-	rr := doReq(t, h, "POST", "/api/v1/tasks/WL-2/edges", token, map[string]any{"to": "WL-1", "type": "dependsOn"})
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("add edge status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	if strings.Contains(body, "edge set to") {
-		t.Fatalf("task page renders the blank field/old/new fallback for an edge change:\n%s", body)
-	}
-	bodyContains(t, body, "edge added: WL-2 buildDependsOn WL-1")
-
-	rr = doReq(t, h, "DELETE", "/api/v1/tasks/WL-2/edges", token, map[string]any{"to": "WL-1", "type": "dependsOn"})
-	if rr.Code != http.StatusNoContent {
-		t.Fatalf("remove edge status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	bodyContains(t, rr.Body.String(), "edge removed: WL-2 buildDependsOn WL-1")
-}
-
-// The task page shows the coding-agent sessions the backbone recorded against
-// the task's lease — what is actually working on it, not just who holds it.
-func TestTaskPageShowsAgentSessions(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Add feature", "body": "do the thing", "priority": "high", "kind": "feature",
-	})
-	rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/claim", token, map[string]any{"worktree": "host:/wt-1"})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("claim status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	rr = doReq(t, h, "POST", "/api/v1/tasks/WL-1/agent-session", token, map[string]any{
-		"agent": "claude-code", "agent_version": "2.1.231", "session_id": "sess-1",
-	})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("agent-session status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	// The actor comes off the lease: a session row that cannot say who is
-	// running it renders a blank avatar.
-	bodyContains(t, rr.Body.String(), "Agent sessions", "Claude Code", "2.1.231", "running", "alice")
-}
-
-// An unheld task has no lease, and a session is recorded against a lease, so
-// there is nowhere for one to hang — the card must not appear at all rather
-// than appear empty.
-func TestTaskPageOmitsAgentSessionsWhenUnheld(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Add feature", "body": "do the thing", "priority": "high", "kind": "feature",
-	})
-
-	rr := getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	if strings.Contains(rr.Body.String(), "Agent sessions") {
-		t.Errorf("unheld task rendered an Agent sessions card:\n%s", rr.Body.String())
-	}
-}
-
-// TestTaskPageTruncatesLongTimelineSummary pins summarizeEntry's cut: a body
-// edit logs the whole new body as its "old -> new" change, which used to fill
-// the timeline's Summary column outright. The cell keeps a lead-in, and the
-// full text moves behind the "see more" disclosure.
-func TestTaskPageTruncatesLongTimelineSummary(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Long body", "priority": "medium", "kind": "feature",
-	})
-
-	body := "tail-marker " + strings.Repeat("filler words that go on and on ", 20)
-	rr := doReq(t, h, "PATCH", "/api/v1/tasks/WL-1", token, map[string]any{"body": body})
-	if rr.Code != http.StatusOK {
-		t.Fatalf("patch body status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = getCanonical(t, h, "/tasks/WL-1")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	page := rr.Body.String()
-	bodyContains(t, page, "see more", "body set to tail-marker")
-	if !strings.Contains(page, "…") {
-		t.Fatalf("long timeline summary was not truncated:\n%s", page)
+	if got := taskPageOf(t, h, token, "WL-1").DeployWarnings; !slices.Equal(got, detail.DeployWarnings) {
+		t.Errorf("the page's warnings = %+v, want the detail's %+v", got, detail.DeployWarnings)
 	}
 }

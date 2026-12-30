@@ -50,13 +50,44 @@ func (s *server) getRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	detail := model.RuleDetail{Rule: *c, InlineRefs: refs}
+	if detail.Accept, err = s.ruleAccept(r.Context(), c, actorIDFrom(r)); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	if detail.LastAcceptedVersion, err = s.st.LastAcceptedRuleVersion(r.Context(), c.ID); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
 	if wantBlocks {
-		if detail.BlocksBody, err = bodyBlocks("rule", c.Body); err != nil {
+		if detail.BlocksBody, err = s.readingBlocks(r.Context(), p, "rule", c.Body, c.Project, nil); err != nil {
 			s.mapStoreErr(w, err)
 			return
 		}
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+// ruleAccept is whether actor may accept c's newest version, nil when that is
+// no draft. The store decides again when the accept is made.
+func (s *server) ruleAccept(ctx context.Context, c *model.Rule, actor string) (*model.RuleAccept, error) {
+	if c.Status != "draft" {
+		return nil, nil
+	}
+	a := &model.RuleAccept{Substantive: c.Version > 1}
+	owner, err := s.st.RuleAcceptOwner(ctx, c.ID)
+	switch {
+	case err != nil:
+		return nil, err
+	case actor == "":
+		a.Reason = "sign in to accept"
+	case owner == "":
+		a.Reason = "This rule has no owner, and no spec that arranges it has one, so nobody can accept it."
+	case owner != actor:
+		a.Reason = "Only " + owner + ", who owns it, can accept this draft."
+	default:
+		a.Allowed = true
+	}
+	return a, nil
 }
 
 // editRule handles PUT /api/v1/rules/{id}: the rule's next draft text
@@ -243,10 +274,25 @@ func (s *server) getRuleVersion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "version must be a positive integer")
 		return
 	}
+	var p model.BodyParams
+	if err := readQuery(r, &p); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wantBlocks, ok := asBlocks(w, p)
+	if !ok {
+		return
+	}
 	c, err := s.st.GetRuleVersion(r.Context(), ref.Key, ref.Number, n)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
+	}
+	if wantBlocks {
+		if c.BlocksBody, err = s.readingBlocks(r.Context(), p, "rule", c.Body, c.Project, nil); err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, c)
 }
@@ -367,7 +413,7 @@ var ruleRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Rule{}},
 	},
 	"GET /api/v1/rules/{id}": {
-		summary:   "Get a rule by ref, with its inline references; ?as=blocks adds its body as editor blocks",
+		summary:   "Get a rule by ref, with its inline references and whether the caller may accept its draft; ?as=blocks adds its body as editor blocks",
 		responses: map[int]any{http.StatusOK: model.RuleDetail{}},
 		params:    model.BodyParams{},
 	},
@@ -398,7 +444,8 @@ var ruleRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: []model.RuleVersion{}},
 	},
 	"GET /api/v1/rules/{id}/versions/{n}": {
-		summary:   "Get a rule at one of its past versions",
-		responses: map[int]any{http.StatusOK: model.Rule{}},
+		summary:   "Get a rule at one of its versions; ?as=blocks adds that version's body as editor blocks",
+		responses: map[int]any{http.StatusOK: model.RuleVersionDetail{}},
+		params:    model.BodyParams{},
 	},
 }

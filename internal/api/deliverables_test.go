@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
-	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -78,9 +78,9 @@ func TestCreateDeliverableByLabel(t *testing.T) {
 	}
 	var errResp model.ErrorResponse
 	decodeInto(t, rr, &errResp)
-	const wantMsg = "declare an artifact address or a label, not both"
-	if errResp.Error != wantMsg {
-		t.Errorf("error = %q, want %q", errResp.Error, wantMsg)
+	const wantMsg = "Declare an artifact address or a label, not both."
+	if errResp.Fields["artifact"] != wantMsg || errResp.Error != "artifact: "+wantMsg {
+		t.Errorf("error = %+v, want %q on artifact", errResp, wantMsg)
 	}
 }
 
@@ -444,7 +444,8 @@ func TestReportDeliverableRejectsBadState(t *testing.T) {
 	}
 }
 
-// TestReportDeliverableUnknownID pins the 404 through mapStoreErr.
+// TestReportDeliverableUnknownID pins the 404, whose message the web app shows
+// beside the Report button.
 func TestReportDeliverableUnknownID(t *testing.T) {
 	t.Parallel()
 	_, h, token := newTestServer(t)
@@ -454,103 +455,64 @@ func TestReportDeliverableUnknownID(t *testing.T) {
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404; body %s", rr.Code, rr.Body.String())
 	}
+	if got := errorBody(t, rr).Error; got != "There is no deliverable COW-DEL-9. It may have been deleted." {
+		t.Errorf("error = %q", got)
+	}
 }
 
-// TestReportDeliverableFromWebForm pins the cockpit's half: the row's Report
-// form writes the same evidence with event source "web" and 303s back to the
-// project's deliverables page, which is not the route it posted to.
-func TestReportDeliverableFromWebForm(t *testing.T) {
+// TestReportDeliverableFromTheWebApp pins the web app's half: the same
+// evidence, still marked as a person's claim, under the source "web".
+func TestReportDeliverableFromTheWebApp(t *testing.T) {
 	t.Parallel()
 	st, h, _ := newTestServer(t)
 	projectID := seedProjectWithKey(t, st, "COW")
 	id := seedDeliverable(t, st, projectID, "Report PDF")
 
-	rr := doForm(t, h, "/deliverables/"+id+"/report", url.Values{"state": {"updated"}}, nil)
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d, want 303; body %s", rr.Code, rr.Body.String())
+	rr := webAppPost(t, h, "/api/v1/deliverables/"+id+"/report", `{"state":"updated","note":""}`)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body %s", rr.Code, rr.Body.String())
 	}
-	if got, want := rr.Header().Get("Location"), "/projects/"+projectID+"/deliverables"; got != want {
-		t.Errorf("Location = %q, want %q", got, want)
-	}
-	source := queryString(t, st, `SELECT source FROM events WHERE type = 'deliverable.reported'`)
-	if source != "web" {
-		t.Errorf("event source = %q, want web", source)
-	}
-	provenance := queryString(t, st, `SELECT provenance FROM artifact_evidence WHERE entity_id = $1`, id)
-	if provenance != "user_reported" {
-		t.Errorf("provenance = %q, want user_reported", provenance)
+	for query, want := range map[string]string{
+		`SELECT source FROM events WHERE type = 'deliverable.reported'`:           "web",
+		`SELECT source FROM artifact_evidence WHERE entity_id = '` + id + `'`:     "web",
+		`SELECT provenance FROM artifact_evidence WHERE entity_id = '` + id + `'`: "user_reported",
+	} {
+		if got := queryString(t, st, query); got != want {
+			t.Errorf("%s = %q, want %q", query, got, want)
+		}
 	}
 }
 
-// TestReportDeliverableFormRejectsCrossOrigin keeps the row form under the
-// same lock every other cockpit write carries.
-func TestReportDeliverableFormRejectsCrossOrigin(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	projectID := seedProjectWithKey(t, st, "COW")
-	id := seedDeliverable(t, st, projectID, "Report PDF")
-
-	rr := doForm(t, h, "/deliverables/"+id+"/report", url.Values{"state": {"updated"}},
-		map[string]string{"Sec-Fetch-Site": "cross-site"})
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403; body %s", rr.Code, rr.Body.String())
-	}
-}
-
-// TestDeliverablesPageNamesUserReportedOnly pins what the page says about
-// provenance: a person's report is labelled, an emitter's observation is not.
-// The label is what keeps a claim from reading as a verified fact.
-func TestDeliverablesPageNamesUserReportedOnly(t *testing.T) {
+// TestDeliverableListSaysWhoReported: a person's report is told apart from an
+// emitter's observation, and the list names the states a person may report.
+func TestDeliverableListSaysWhoReported(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	projectID := seedProjectWithKey(t, st, "COW")
 	observed := seedAddressDeliverable(t, st, projectID, "Datapackage", "https://data.example/cow.zip")
-	rr := doReq(t, h, "POST", "/api/v1/artifact-reports", token,
-		artifactReportBody("https://data.example/cow.zip"))
-	if rr.Code != http.StatusOK {
+	reported := seedDeliverable(t, st, projectID, "Report PDF")
+	silent := seedDeliverable(t, st, projectID, "Story")
+	if rr := doReq(t, h, "POST", "/api/v1/artifact-reports", token,
+		artifactReportBody("https://data.example/cow.zip")); rr.Code != http.StatusOK {
 		t.Fatalf("artifact report status = %d; body %s", rr.Code, rr.Body.String())
 	}
-
-	page := doReq(t, h, "GET", "/projects/"+projectID+"/deliverables", "", nil)
-	if page.Code != http.StatusOK {
-		t.Fatalf("page status = %d; body %s", page.Code, page.Body.String())
-	}
-	// The page's footnote explains the word, so the assertion has to be about
-	// the row's own marker and not about the string appearing anywhere.
-	if strings.Contains(page.Body.String(), userReportedMark) {
-		t.Errorf("the page calls an observed row User-reported:\n%s", page.Body.String())
-	}
-	got := deliverableJSON(t, h, token, observed)
-	if got.ReportedProvenance != "observed" {
-		t.Errorf("observed row provenance = %q, want observed", got.ReportedProvenance)
-	}
-
-	reported := seedDeliverable(t, st, projectID, "Report PDF")
-	rr = doReq(t, h, "POST", "/api/v1/deliverables/"+reported+"/report", token,
-		model.ReportDeliverableInput{State: "published"})
-	if rr.Code != http.StatusOK {
+	if rr := doReq(t, h, "POST", "/api/v1/deliverables/"+reported+"/report", token,
+		model.ReportDeliverableInput{State: "published"}); rr.Code != http.StatusOK {
 		t.Fatalf("report status = %d; body %s", rr.Code, rr.Body.String())
 	}
-	page = doReq(t, h, "GET", "/projects/"+projectID+"/deliverables", "", nil)
-	body := page.Body.String()
-	if !strings.Contains(body, userReportedMark) {
-		t.Errorf("the page does not label the reported row:\n%s", body)
+
+	var list model.DeliverableListResponse
+	decodeInto(t, doReq(t, h, "GET", "/api/v1/projects/"+projectID+"/deliverables", token, nil), &list)
+	want := map[string]string{observed: "observed", reported: "user_reported", silent: ""}
+	for _, d := range list.Deliverables {
+		if d.ReportedProvenance != want[d.ID] {
+			t.Errorf("%s provenance = %q, want %q", d.Name, d.ReportedProvenance, want[d.ID])
+		}
 	}
-	// The row's own affordance: a native select of the five states and a
-	// submit, posting to the deliverable's report route.
-	bodyContains(t, body,
-		`action="/deliverables/`+reported+`/report"`,
-		`<select name="state"`,
-		`value="deprecated"`)
-	// The page's footnote must no longer claim the prober is unbuilt.
-	if strings.Contains(body, "not built yet") {
-		t.Errorf("the deliverables footnote still says the prober is unbuilt:\n%s", body)
+	if !slices.Equal(list.ReportStates, model.ArtifactStates) {
+		t.Errorf("report_states = %v, want %v", list.ReportStates, model.ArtifactStates)
 	}
 }
-
-// userReportedMark is the row's provenance label as the page renders it: the
-// exact string a reader sees beside a state a person claimed.
-const userReportedMark = `<div class="def muted">User-reported</div>`
 
 // deliverableJSON reads one deliverable through the JSON API.
 func deliverableJSON(t *testing.T, h http.Handler, token, id string) model.Deliverable {

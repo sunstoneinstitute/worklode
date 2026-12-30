@@ -76,11 +76,11 @@ Test it.
 // surfaces only: a spec and a plan created over the API, the plan accepted so
 // it mints its two tasks, one task walked to merged. The spec then sits in
 // the "active" group with one open task in the plan, and all three readers —
-// the cockpit page, the JSON API and `lode doc progress --json` — say the
+// the page's data, the JSON API and `lode doc progress --json` — say the
 // same thing, because each recomputes the same derivation per call. The
 // still-open second task then carries a PR into GitHub's merge queue: a
 // signed pull_request delivery correlates the PR, and merge_group's
-// checks_requested and destroyed actions move its row tip onto and off
+// checks_requested and destroyed actions move its position onto and off
 // "queued for merge" (WL-SPEC-66 §6, §8).
 func TestProgressOverAMintedPlan(t *testing.T) {
 	ctx := context.Background()
@@ -165,7 +165,7 @@ func TestProgressOverAMintedPlan(t *testing.T) {
 	streamCtx, cancelStream := context.WithTimeout(ctx, 20*time.Second)
 	defer cancelStream()
 	streamReq, err := http.NewRequestWithContext(streamCtx, http.MethodGet,
-		srv.URL+"/projects/prog/progress/events?after=0", nil)
+		srv.URL+"/api/v1/projects/prog/progress/events?after=0", nil)
 	if err != nil {
 		t.Fatalf("build progress events request: %v", err)
 	}
@@ -182,16 +182,10 @@ func TestProgressOverAMintedPlan(t *testing.T) {
 		t.Fatalf("progress frame = %+v, want task %s merged", frame, accepted.Tasks[0].ID)
 	}
 
-	// 2c. The row fragment for this spec shows the merged task with a
-	// tooltip naming its new position on the ladder.
-	fragStatus, fragBody := getPage(t, fmt.Sprintf("%s/projects/prog/progress/spec/%d", srv.URL, spec.ID))
-	if fragStatus != 200 {
-		t.Fatalf("GET progress/spec/%d status = %d", spec.ID, fragStatus)
-	}
-	wantTip := fmt.Sprintf(`data-tip="%s · %s · merged"`, accepted.Tasks[0].ID, accepted.Tasks[0].Title)
-	if !strings.Contains(fragBody, wantTip) {
-		t.Fatalf("progress row fragment missing %q:\n%s", wantTip, fragBody)
-	}
+	// 2c. The spec's row names the merged task's new position on the ladder.
+	rowURL := fmt.Sprintf("%s/api/v1/projects/prog/progress/spec/%d", srv.URL, spec.ID)
+	pollProgressRow(t, rowURL, "the task is merged",
+		func(row model.ProgressSpec) bool { return taskPosition(row, accepted.Tasks[0].ID) == "merged" })
 
 	wantNext := fmt.Sprintf("1 open task(s) in %s", plan.Ref)
 
@@ -211,34 +205,25 @@ func TestProgressOverAMintedPlan(t *testing.T) {
 		t.Fatalf("active count = %d, want 1", p.Counts.Active)
 	}
 
-	// 4. The cockpit page draws the same row. Only one group has any spec in
-	// it, so the group card the row sits in is the "Active" one.
-	status, body := getPage(t, srv.URL+"/projects/prog/progress")
-	if status != 200 {
-		t.Fatalf("GET /projects/prog/progress status = %d", status)
+	// 4. The page's own address serves the web app, whose reader gets the
+	// same row and, on an instance open to everyone, every act refused until
+	// they sign in (WL-REQ-1337). A token's answer names no act.
+	if status, body := getPage(t, srv.URL+"/projects/prog/progress"); status != 200 || !strings.Contains(body, "<title>Worklode</title>") {
+		t.Fatalf("GET /projects/prog/progress status = %d, body:\n%s", status, body)
 	}
-	active := strings.Index(body, "<h3>Active")
-	row := strings.Index(body, ">"+spec.Ref+"</a>")
-	if active < 0 || row < active {
-		t.Fatalf("progress page does not show %s under Active (heading at %d, row at %d):\n%s",
-			spec.Ref, active, row, body)
+	row := pollProgressRow(t, rowURL, "the next act", func(row model.ProgressSpec) bool { return row.Next.Text == wantNext })
+	var acts []string
+	for _, act := range row.Acts {
+		if act.Reason == "" {
+			t.Errorf("act %s is offered to a reader who is not signed in", act.Act)
+		}
+		acts = append(acts, act.Act)
 	}
-	if !strings.Contains(body, wantNext) {
-		t.Fatalf("progress page missing next act %q:\n%s", wantNext, body)
+	if !slices.Equal(acts, []string{"accept", "rally", "review"}) {
+		t.Fatalf("spec row acts = %v, want accept, rally and review", acts)
 	}
-
-	// 4b. The spec row offers the Rally button, and both it and the plan
-	// line offer Review, enabled now that POST /api/v1/reviews exists
-	// (WL-REQ-1337).
-	if !strings.Contains(body, `data-route="rally/add"`) {
-		t.Fatalf("progress page has no Rally button:\n%s", body)
-	}
-	const reviewReason = `data-reason="Review surface (WL-SPEC-84) not yet built"`
-	if got := strings.Count(body, `data-route="/api/v1/reviews"`); got != 2 {
-		t.Fatalf("progress page has %d Review buttons, want 2 (the spec row and the plan line):\n%s", got, body)
-	}
-	if got := strings.Count(body, reviewReason); got != 0 {
-		t.Fatalf("progress page has %d disabled Review reasons, want 0:\n%s", got, body)
+	if len(got.Acts) != 0 {
+		t.Fatalf("a token is offered acts: %+v", got.Acts)
 	}
 
 	// 5. `lode doc progress --json` decodes to the same derived value.
@@ -296,10 +281,8 @@ func TestProgressOverAMintedPlan(t *testing.T) {
 		},
 	})
 
-	fragURL := fmt.Sprintf("%s/projects/prog/progress/spec/%d", srv.URL, spec.ID)
-	wantQueuedTip := fmt.Sprintf(`data-tip="%s · %s · queued for merge"`, openTask.ID, openTask.Title)
-	pollProgressFragment(t, fragURL, "PR queued for merge",
-		func(body string) bool { return strings.Contains(body, wantQueuedTip) })
+	pollProgressRow(t, rowURL, "PR queued for merge",
+		func(row model.ProgressSpec) bool { return taskPosition(row, openTask.ID) == "queued for merge" })
 
 	deliverGitHub(t, srv.URL, "merge_group", "e2e-progress-mg-2", map[string]any{
 		"action":     "destroyed",
@@ -312,32 +295,47 @@ func TestProgressOverAMintedPlan(t *testing.T) {
 			"base_ref": "refs/heads/main",
 		},
 	})
-	pollProgressFragment(t, fragURL, "PR left the merge queue",
-		func(body string) bool { return !strings.Contains(body, "queued for merge") })
+	pollProgressRow(t, rowURL, "PR left the merge queue",
+		func(row model.ProgressSpec) bool { return taskPosition(row, openTask.ID) != "queued for merge" })
 }
 
-// pollProgressFragment polls the project progress row fragment at url until
-// ok reports true on its body, or fails the test after 20s — the same bound
-// as store.AwaitCommitHorizon, since the fragment is read over a separate
-// connection from the one the webhook committed on, and a busy shared
-// Postgres instance (CI's e2e Postgres is one) can hold that back a while.
-// Never trust the first read: the caller states the condition it actually
-// needs, not "whatever is there right now".
-func pollProgressFragment(t *testing.T, url, why string, ok func(body string) bool) string {
+// taskPosition is where one of the row's tasks sits, "" when it has no such
+// task.
+func taskPosition(row model.ProgressSpec, id string) string {
+	for _, plan := range row.Plans {
+		for _, task := range plan.Tasks {
+			if task.ID == id {
+				return task.Position
+			}
+		}
+	}
+	return ""
+}
+
+// pollProgressRow polls one spec's progress row at url until ok reports true
+// on it, or fails the test after 20s — the same bound as
+// store.AwaitCommitHorizon, since the row is read over a separate connection
+// from the one the webhook committed on, and a busy shared Postgres instance
+// (CI's e2e Postgres is one) can hold that back a while. Never trust the
+// first read: the caller states the condition it actually needs, not
+// "whatever is there right now".
+func pollProgressRow(t *testing.T, url, why string, ok func(row model.ProgressSpec) bool) model.ProgressSpec {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
-	var status int
-	var body string
 	for {
-		status, body = getPage(t, url)
+		status, body := getPage(t, url)
 		if status != 200 {
 			t.Fatalf("GET %s status = %d", url, status)
 		}
-		if ok(body) {
-			return body
+		var row model.ProgressSpec
+		if err := json.Unmarshal([]byte(body), &row); err != nil {
+			t.Fatalf("decode %s: %v", body, err)
+		}
+		if ok(row) {
+			return row
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("progress row fragment: %s never true after 20s:\n%s", why, body)
+			t.Fatalf("progress row: %s never true after 20s:\n%s", why, body)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -481,7 +479,7 @@ func TestSpecProgressPerSubject(t *testing.T) {
 	}
 
 	// 3. The read as ada, polled against the commit horizon the way
-	// pollProgressFragment is, then as bob.
+	// pollProgressRow is, then as bob.
 	stalls := func(who string) map[string]string {
 		sp, _, err := clients[who].SpecProgress(ctx, spec.ID)
 		if err != nil {
@@ -515,17 +513,16 @@ func TestSpecProgressPerSubject(t *testing.T) {
 		t.Fatalf("bob's stall for %s = %q, want idle", otherTask.ID, bob[otherTask.ID])
 	}
 
-	// 4. ada's Progress page shows the counts on the spec's row.
-	status, body := getPageAs(t, srv.URL+"/projects/turns/progress", sessions["ada"])
+	// 4. ada's Progress page gets the counts on the spec's row.
+	status, body := getPageAs(t, fmt.Sprintf("%s/api/v1/projects/turns/progress/spec/%d", srv.URL, spec.ID), sessions["ada"])
 	if status != 200 {
-		t.Fatalf("GET /projects/turns/progress as ada status = %d", status)
+		t.Fatalf("GET progress row as ada status = %d", status)
 	}
-	for _, want := range []string{
-		`<span class="stall stall-your_turn">1 your turn</span>`,
-		`<span class="stall stall-idle">1 idle</span>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("ada's progress page missing %q:\n%s", want, body)
-		}
+	var row model.ProgressSpec
+	if err := json.Unmarshal([]byte(body), &row); err != nil {
+		t.Fatalf("decode %s: %v", body, err)
+	}
+	if want := []model.ProgressSlice{{State: "your_turn", Count: 1}, {State: "idle", Count: 1}}; !slices.Equal(row.Counts, want) {
+		t.Fatalf("ada's counts = %+v, want %+v", row.Counts, want)
 	}
 }

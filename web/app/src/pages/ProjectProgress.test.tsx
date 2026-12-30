@@ -1,0 +1,450 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { HttpResponse, http } from "msw"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { ProgressSpec } from "@/api/progress"
+import { server } from "@/mocks/node"
+import { mockSpec, moveMockSpec, progressDb } from "@/mocks/pages/progress"
+import { renderApp } from "@/test/render"
+
+const base = "/api/v1/projects/p1/progress"
+
+/** Stands in for the browser's EventSource, which jsdom has not got */
+class FakeEventSource extends EventTarget {
+  static opened: FakeEventSource[] = []
+  static get last() {
+    return FakeEventSource.opened.at(-1)!
+  }
+  closed = false
+  onopen?: () => void
+  onerror?: () => void
+  readonly url: string
+  constructor(url: string) {
+    super()
+    this.url = url
+    FakeEventSource.opened.push(this)
+    queueMicrotask(() => act(() => this.onopen?.()))
+  }
+  close() {
+    this.closed = true
+  }
+  frame(frame: object) {
+    this.dispatchEvent(new MessageEvent("progress", { data: JSON.stringify(frame) }))
+  }
+}
+
+let requests: { method: string; path: string; body?: unknown }[] = []
+const reads = (path: string) => requests.filter((request) => request.method === "GET" && request.path === path).length
+
+beforeEach(() => {
+  FakeEventSource.opened = []
+  vi.stubGlobal("EventSource", FakeEventSource)
+  requests = []
+  server.events.on("request:start", async ({ request }) => {
+    const entry: (typeof requests)[number] = { method: request.method, path: new URL(request.url).pathname }
+    requests.push(entry)
+    if (request.method === "POST") entry.body = JSON.parse((await request.clone().text()) || "null")
+  })
+})
+
+afterEach(() => {
+  server.events.removeAllListeners()
+  vi.unstubAllGlobals()
+  setHidden(false)
+  sessionStorage.clear()
+})
+
+function setHidden(hidden: boolean) {
+  Object.defineProperty(document, "hidden", { configurable: true, value: hidden })
+  document.dispatchEvent(new Event("visibilitychange"))
+}
+
+async function openPage(hash = "") {
+  const result = await renderApp(`/projects/p1/progress${hash}`)
+  await screen.findByRole("heading", { name: "Progress" })
+  await waitFor(() => expect(FakeEventSource.opened).toHaveLength(1))
+  return result
+}
+
+const row = (ref: string) => screen.getByRole("link", { name: ref }).closest("li")!
+const chevron = (ref: string) => screen.getByRole("button", { name: `Plans and sections of ${ref}` })
+const group = (name: string) => screen.getByRole("region", { name: new RegExp(`^${name}`) })
+const posted = () => requests.filter((request) => request.method === "POST").map(({ path, body }) => ({ path, body }))
+
+/** Someone else changed something: the frame that says so. The mock data is changed first. */
+function elsewhere(frame: object) {
+  act(() => FakeEventSource.last.frame(frame))
+}
+
+async function press(name: string, confirm: string, where: HTMLElement) {
+  fireEvent.click(within(where).getByRole("button", { name }))
+  const question = screen.getByRole("group", { name: confirm })
+  expect(posted()).toEqual([])
+  fireEvent.click(within(question).getByRole("button", { name: "Confirm" }))
+  await waitFor(() => expect(posted()).toHaveLength(1))
+}
+
+describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336)", () => {
+  it("shows the rally, the four counts, the section bar and its legend, with no percentage", async () => {
+    await openPage()
+    await waitFor(() => expect(document.title).toBe("Worklode: Progress · Worklode"))
+    const band = screen.getByRole("region", { name: "Rally" })
+    expect(within(band).getByRole("link", { name: "WL-90" })).toHaveAttribute("href", "/tasks/WL-90")
+    expect(band).toHaveTextContent("October rally")
+    expect(band).toHaveTextContent("2 of 5 members landed")
+    expect(screen.getAllByRole("term").map((term) => `${term.textContent} ${term.nextElementSibling?.textContent}`)).toEqual([
+      "Active 1",
+      "Needs planning 1",
+      "No execution record 1",
+      "Built 0",
+    ])
+    expect(screen.getByRole("img", { name: "Built: 1 section, In progress: 2 sections, Accepted, no execution record: 1 section, Unplanned: 1 section" })).toBeInTheDocument()
+    expect(screen.getByTitle("In progress: 2 sections")).toBeInTheDocument()
+    for (const legend of [
+      "Built 1 every covering plan's tasks have landed",
+      "In progress 2 a covering plan has work under way",
+      "Accepted, not started 0 a covering plan is accepted and no task has started",
+      "Accepted, no execution record 1 a covering plan is accepted with no minted task",
+      "Plan awaiting acceptance 0 every covering plan is still a draft",
+      "Unplanned 1 no plan covers this section",
+    ])
+      expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toContain(legend)
+    expect(document.body.textContent).not.toContain("%")
+  })
+
+  it("groups the specs in the server's order and leaves an empty group out", async () => {
+    await openPage()
+    const headings = within(screen.getByRole("main")).getAllByRole("heading", { level: 2 })
+    expect(headings.map((heading) => heading.textContent)).toEqual(["Sections", "Active 1", "Needs planning 1", "No execution record 1"])
+    expect(group("Active")).toHaveTextContent("work is claimable now")
+    expect(group("Needs planning")).toHaveTextContent("a human has to plan or accept")
+    expect(group("No execution record")).toHaveTextContent("the record is missing, not the work")
+  })
+
+  it("shows a spec's link, title, cells, next act, open work and planning task", async () => {
+    await openPage()
+    const icons = row("WL-SPEC-4")
+    expect(within(icons).getByRole("link", { name: "WL-SPEC-4" })).toHaveAttribute("href", "/WL-SPEC-4")
+    expect(within(icons).getByRole("link", { name: "WL-SPEC-4" })).toHaveAttribute("title", "WL-SPEC-4 · Icon set")
+    expect(icons).toHaveTextContent("2 open task(s) in WL-PLAN-5")
+    expect(icons).toHaveTextContent("1 your turn · 1 failing")
+    const cells = within(within(icons).getByRole("group", { name: "Sections of WL-SPEC-4" })).getAllByRole("button")
+    expect(cells.map((cell) => cell.getAttribute("aria-label"))).toEqual([
+      "§1 Icons · Built · WL-PLAN-5",
+      "§1.1 Sizes · In progress · WL-PLAN-5, WL-PLAN-8",
+      "§1.2 Colours · In progress · WL-PLAN-5",
+    ])
+    expect(within(row("WL-SPEC-6")).getByRole("link", { name: "Planning: WL-30" })).toHaveAttribute("href", "/tasks/WL-30")
+  })
+
+  it("opens a row on its plans and sections, by its button or by a click beside them", async () => {
+    await openPage()
+    expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(chevron("WL-SPEC-4"))
+    expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "true")
+    const [first, second] = within(screen.getByRole("list", { name: "Plans covering WL-SPEC-4" })).getAllByRole("listitem")
+    expect(first).toHaveTextContent("Draw the icons")
+    expect(first).toHaveTextContent("after WL-PLAN-4")
+    expect(first).toHaveTextContent("In progress")
+    expect(first).toHaveTextContent("1 landed · 2 open")
+    expect(within(first).getByRole("link", { name: "WL-PLAN-5" })).toHaveAttribute("title", "WL-PLAN-5 · Draw the icons")
+    expect(within(within(first).getByRole("group", { name: "Tasks of WL-PLAN-5" })).getAllByRole("button").map((cell) => cell.getAttribute("aria-label"))).toEqual([
+      "WL-21 · Outline icons · merged",
+      "WL-22 · Filled icons · in_review",
+      "WL-23 · Two-tone icons · ready",
+    ])
+    expect(second).toHaveTextContent("Plan awaiting acceptance")
+    const table = within(row("WL-SPEC-4")).getByRole("table")
+    expect(within(table).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Section", "Heading", "State", "Plans"])
+    expect(within(table).getByRole("row", { name: "§1.1 Sizes In progress WL-PLAN-5, WL-PLAN-8" })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText("Launch plan"))
+    expect(row("WL-SPEC-3")).toHaveTextContent("No plan covers this spec.")
+    fireEvent.click(screen.getByText("Launch plan"))
+    expect(row("WL-SPEC-3")).not.toHaveTextContent("No plan covers this spec.")
+
+    fireEvent.click(chevron("WL-SPEC-6"))
+    expect(screen.getByRole("list", { name: "Plans covering WL-SPEC-6" })).toHaveTextContent("no tasks minted")
+  })
+
+  it("keeps the rows open for the browser tab", async () => {
+    const { unmount } = await openPage()
+    fireEvent.click(chevron("WL-SPEC-4"))
+    unmount()
+    FakeEventSource.opened = []
+    await openPage()
+    expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "true")
+    expect(chevron("WL-SPEC-3")).toHaveAttribute("aria-expanded", "false")
+  })
+
+  it("opens the row and focuses the plan a link names", async () => {
+    await openPage("#p-WL-SPEC-4-WL-PLAN-8")
+    expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "true")
+    expect(document.getElementById("p-WL-SPEC-4-WL-PLAN-8")).toContainElement(document.activeElement as HTMLElement)
+  })
+
+  it("says so when nothing is current, and is not found without a spec", async () => {
+    progressDb.progress = { project: "p1", event_cursor: 0, counts: {}, bar: [], groups: [{ key: "active", specs: null }] }
+    const { unmount } = await openPage()
+    expect(screen.getByText("No active rally")).toBeInTheDocument()
+    expect(screen.getByText("No sections owe work.")).toBeInTheDocument()
+    expect(screen.getByText("No spec in this project is current.")).toBeInTheDocument()
+    unmount()
+    server.use(http.get("/api/v1/projects/p1", () => HttpResponse.json({ id: "p1", key: "WL", name: "Worklode", has_specs: false })))
+    await renderApp("/projects/p1/progress")
+    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
+  })
+})
+
+describe("cells (WL-REQ-1782)", () => {
+  it("shows a cell's text on hover after a moment, and never takes the pointer", async () => {
+    await openPage()
+    const cell = screen.getByRole("button", { name: /Icons · Built/ })
+    fireEvent.pointerEnter(cell, { pointerType: "mouse" })
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument()
+    const tip = await screen.findByRole("tooltip")
+    expect(tip).toHaveTextContent("§1 Icons · Built · WL-PLAN-5")
+    expect(tip).toHaveClass("pointer-events-none")
+    expect(within(tip).queryByRole("link")).not.toBeInTheDocument()
+    fireEvent.pointerLeave(cell)
+    await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument())
+  })
+
+  it("is one tab stop that the arrow keys move along", async () => {
+    await openPage()
+    const cells = within(screen.getByRole("group", { name: "Sections of WL-SPEC-4" })).getAllByRole("button")
+    expect(cells.map((cell) => cell.tabIndex)).toEqual([0, -1, -1])
+    act(() => cells[0].focus())
+    fireEvent.keyDown(cells[0], { key: "ArrowRight" })
+    expect(cells[1]).toHaveFocus()
+    expect(cells.map((cell) => cell.tabIndex)).toEqual([-1, 0, -1])
+    fireEvent.keyDown(cells[1], { key: "End" })
+    expect(cells[2]).toHaveFocus()
+    fireEvent.keyDown(cells[2], { key: "ArrowRight" })
+    expect(cells[2]).toHaveFocus()
+  })
+
+  it("pins on a click, with a link to each plan that opens the row at that plan", async () => {
+    const { router } = await openPage()
+    fireEvent.click(screen.getByRole("button", { name: /Sizes · In progress/ }))
+    const tip = await screen.findByRole("dialog", { name: /Sizes · In progress/ })
+    expect(within(tip).getAllByRole("link").map((link) => link.textContent)).toEqual(["Go to WL-PLAN-5", "Go to WL-PLAN-8"])
+    expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(within(tip).getByRole("link", { name: "Go to WL-PLAN-8" }))
+    expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "true")
+    await waitFor(() => expect(router.state.location.hash).toBe("p-WL-SPEC-4-WL-PLAN-8"))
+  })
+
+  it("offers a task's merge in its pinned text, and says why when it may not", async () => {
+    await openPage()
+    fireEvent.click(chevron("WL-SPEC-4"))
+    fireEvent.click(screen.getByRole("button", { name: /^WL-22/ }))
+    const tip = await screen.findByRole("dialog", { name: /^WL-22/ })
+    expect(within(tip).getByRole("link", { name: "Open WL-22" })).toHaveAttribute("href", "/tasks/WL-22")
+    expect(within(tip).getByRole("link", { name: "PR #7" })).toHaveAttribute("href", "https://github.com/sunstoneinstitute/worklode/pull/7")
+
+    // The first Escape takes the question back and leaves the text open
+    fireEvent.click(within(tip).getByRole("button", { name: "Merge" }))
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    expect(within(tip).getByRole("button", { name: "Merge" })).toBeInTheDocument()
+
+    server.use(http.post(`${base}/merge`, () => HttpResponse.json({ op: "op-1", queued: true })))
+    await press("Merge", "Merge PR #7", tip)
+    expect(posted()).toEqual([{ path: `${base}/merge`, body: { task: "WL-22", pr: { repo: "sunstoneinstitute/worklode", number: 7 } } }])
+
+    mockSpec(2).plans![0].tasks![1].merge = { repo: "sunstoneinstitute/worklode", number: 7, queue: true, reason: "checks have not passed" }
+    elsewhere({ specs: [2], task: "WL-22" })
+    expect(await within(tip).findByRole("button", { name: "Queue for merge (checks have not passed)" })).toBeDisabled()
+  })
+})
+
+describe("the acts (WL-REQ-1337, WL-REQ-1783)", () => {
+  it.each([
+    { button: "Accept", confirm: "Accept WL-SPEC-3", path: `${base}/accept` },
+    { button: "Plan", confirm: "Mint a planning task for WL-SPEC-3", path: `${base}/plan` },
+    { button: "Rally", confirm: "Add WL-SPEC-3 to the rally", path: `${base}/rally/add` },
+  ])("$button asks, then posts the spec", async ({ button, confirm, path }) => {
+    await openPage()
+    await press(button, confirm, row("WL-SPEC-3"))
+    expect(posted()).toEqual([{ path, body: { doc: 1 } }])
+  })
+
+  it("reads the row again after a write instead of applying it", async () => {
+    await openPage()
+    await press("Plan", "Mint a planning task for WL-SPEC-3", row("WL-SPEC-3"))
+    expect(await within(row("WL-SPEC-3")).findByRole("link", { name: "Planning: WL-99" })).toBeInTheDocument()
+    expect(within(row("WL-SPEC-3")).queryByRole("button", { name: "Plan" })).not.toBeInTheDocument()
+    expect(reads(`${base}/spec/1`)).toBeGreaterThan(0)
+    // The button that had the focus is gone, so the row keeps it
+    expect(chevron("WL-SPEC-3")).toHaveFocus()
+  })
+
+  it("accepts a plan with its own id, and draws one the viewer may not accept disabled with the reason", async () => {
+    mockSpec(2).plans![0].acts = [{ act: "accept" }]
+    await openPage()
+    fireEvent.click(chevron("WL-SPEC-4"))
+    expect(screen.getByRole("button", { name: "Accept (WL-PLAN-8 is owned by ada)" })).toBeDisabled()
+    expect(screen.getByTitle("WL-PLAN-8 is owned by ada")).toBeInTheDocument()
+    await press("Accept", "Accept WL-PLAN-5", document.getElementById("p-WL-SPEC-4-WL-PLAN-5")!)
+    expect(posted()).toEqual([{ path: `${base}/accept`, body: { doc: 5 } }])
+  })
+
+  it("requests a review and links to it", async () => {
+    server.use(http.post("/api/v1/reviews", () => HttpResponse.json({ id: 12 }, { status: 201 })))
+    await openPage()
+    await press("Review", "Request review for WL-SPEC-4", row("WL-SPEC-4"))
+    expect(posted()).toEqual([{ path: "/api/v1/reviews", body: { doc: 2 } }])
+    expect(await screen.findByRole("link", { name: "review 12" })).toHaveAttribute("href", "/projects/p1/reviews/12")
+  })
+
+  it("shows the server's reason in the row, also when the button goes away", async () => {
+    server.use(
+      http.post(`${base}/accept`, () => {
+        mockSpec(1).acts = [{ act: "rally" }]
+        return HttpResponse.json({ error: "WL-SPEC-3 is already accepted" }, { status: 409 })
+      }),
+    )
+    await openPage()
+    await press("Accept", "Accept WL-SPEC-3", row("WL-SPEC-3"))
+    await waitFor(() => expect(within(row("WL-SPEC-3")).queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
+    expect(row("WL-SPEC-3")).toHaveTextContent("WL-SPEC-3 is already accepted")
+  })
+
+  it("builds a rally at the bottom of the page: add, refused confirm, discard", async () => {
+    await openPage()
+    expect(screen.queryByRole("region", { name: "Draft rally" })).not.toBeInTheDocument()
+    await press("Rally", "Add WL-SPEC-4 to the rally", row("WL-SPEC-4"))
+    expect(await screen.findByText("Added 2 tasks to the rally.")).toBeInTheDocument()
+    const footer = await screen.findByRole("region", { name: "Draft rally" })
+    expect(footer).toHaveTextContent("Rally: 2 tasks from 1 spec")
+
+    fireEvent.click(within(footer).getByRole("button", { name: "Confirm Rally" }))
+    fireEvent.click(within(screen.getByRole("group", { name: "Publish this rally" })).getByRole("button", { name: "Confirm" }))
+    expect(await within(footer).findByRole("alert")).toHaveTextContent("WL-90 is already active; finish or abandon it first")
+
+    fireEvent.click(within(footer).getByRole("button", { name: "Discard" }))
+    fireEvent.click(within(screen.getByRole("group", { name: "Discard this rally" })).getByRole("button", { name: "Confirm" }))
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Draft rally" })).not.toBeInTheDocument())
+    expect(posted().map(({ path }) => path)).toEqual([`${base}/rally/add`, `${base}/rally/confirm`, `${base}/rally/discard`])
+  })
+})
+
+describe("live updates (WL-REQ-1339, WL-REQ-1787, WL-REQ-1788)", () => {
+  it("follows the events from the read's cursor and re-reads only what a frame names", async () => {
+    await openPage()
+    expect(FakeEventSource.last.url).toBe(`${base}/events?after=40`)
+    mockSpec(2).title = "Icon set, second edition"
+    progressDb.progress.counts = { active: 9 }
+    elsewhere({ specs: [2] })
+    elsewhere({ specs: [2] })
+    expect(await screen.findByText("Icon set, second edition")).toBeInTheDocument()
+    expect(screen.getByText("9")).toBeInTheDocument()
+    expect(reads(`${base}/spec/2`)).toBe(1)
+    expect(reads(`${base}/summary`)).toBe(1)
+    expect(reads(`${base}/spec/1`)).toBe(0)
+    expect(reads(base)).toBe(1)
+  })
+
+  it("keeps open rows, a pinned text and an asked question through an update", async () => {
+    await openPage()
+    fireEvent.click(chevron("WL-SPEC-4"))
+    fireEvent.click(within(row("WL-SPEC-4")).getAllByRole("button", { name: "Rally" })[0])
+    const question = screen.getByRole("group", { name: "Add WL-SPEC-4 to the rally" })
+    mockSpec(2).title = "Icon set, second edition"
+    elsewhere({ specs: [2], task: "WL-22" })
+    expect(await screen.findByText("Icon set, second edition")).toBeInTheDocument()
+    expect(question).toBeInTheDocument()
+    expect(within(question).getByRole("button", { name: "Confirm" })).toHaveFocus()
+    expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "true")
+
+    fireEvent.pointerDown(document.body)
+    fireEvent.click(screen.getByRole("button", { name: /^WL-22/ }))
+    const tip = await screen.findByRole("dialog", { name: /^WL-22/ })
+    mockSpec(2).plans![0].tasks![1].position = "merged"
+    elsewhere({ specs: [2], task: "WL-22" })
+    await waitFor(() => expect(tip).toHaveTextContent("WL-22 · Filled icons · merged"))
+    expect(tip).toBeInTheDocument()
+  })
+
+  it("moves a spec to its new group only once the pointer is off the list", async () => {
+    await openPage()
+    const list = group("Active").parentElement!
+    fireEvent.pointerEnter(list)
+    moveMockSpec(1, "active")
+    mockSpec(1).title = "Launch plan, agreed"
+    elsewhere({ specs: [1] })
+    expect(await screen.findByText("Launch plan, agreed")).toBeInTheDocument()
+    expect(group("Needs planning")).toContainElement(row("WL-SPEC-3"))
+    fireEvent.pointerLeave(list)
+    await waitFor(() => expect(group("Active")).toContainElement(row("WL-SPEC-3")))
+    // It joins the end, and the group it emptied is gone
+    expect(within(group("Active")).getAllByRole("link", { name: /^WL-SPEC/ }).map((link) => link.textContent)).toEqual(["WL-SPEC-4", "WL-SPEC-3"])
+    expect(screen.queryByRole("region", { name: /^Needs planning/ })).not.toBeInTheDocument()
+  })
+
+  it("adds a new spec at the end of its group and drops one that is gone", async () => {
+    await openPage()
+    const added: ProgressSpec = { doc: 11, ref: "WL-SPEC-11", title: "Sounds", group: "planning", sections: [], plans: [], acts: [] }
+    progressDb.progress.groups![1].specs!.push(added)
+    elsewhere({ specs: [11] })
+    expect(await screen.findByText("Sounds")).toBeInTheDocument()
+    expect(within(group("Needs planning")).getAllByRole("link", { name: /^WL-SPEC/ }).map((link) => link.textContent)).toEqual(["WL-SPEC-3", "WL-SPEC-11"])
+
+    progressDb.progress.groups![1].specs = [added]
+    elsewhere({ specs: [1] })
+    await waitFor(() => expect(screen.queryByText("Launch plan")).not.toBeInTheDocument())
+  })
+
+  it("reconnects after a drop, reading the whole page once and going on from its cursor", async () => {
+    await openPage()
+    fireEvent.click(chevron("WL-SPEC-4"))
+    const dropped = FakeEventSource.last
+    act(() => dropped.onerror?.())
+    expect(dropped.closed).toBe(true)
+    expect(within(screen.getByRole("region", { name: "Rally" })).getByRole("status")).toHaveTextContent("reconnecting…")
+    // Changed while the page was not listening
+    mockSpec(1).title = "Launch plan, agreed"
+    progressDb.progress.event_cursor = 55
+    expect(await screen.findByText("Launch plan, agreed")).toBeInTheDocument()
+    await waitFor(() => expect(FakeEventSource.opened).toHaveLength(2))
+    expect(FakeEventSource.last.url).toBe(`${base}/events?after=55`)
+    await waitFor(() => expect(screen.queryByText("reconnecting…")).not.toBeInTheDocument())
+    expect(reads(base)).toBe(2)
+    expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "true")
+  })
+
+  it("stops and offers sign-in when the session has ended", async () => {
+    await openPage()
+    server.use(http.get(base, () => HttpResponse.json({ error: "sign in" }, { status: 401 })))
+    act(() => FakeEventSource.last.onerror?.())
+    expect(await screen.findByRole("link", { name: "Sign in" })).toHaveAttribute("href", expect.stringContaining("/auth/login?next="))
+    expect(screen.getByText("Icon set")).toBeInTheDocument()
+    expect(FakeEventSource.opened).toHaveLength(1)
+  })
+
+  it("asks for nothing in a hidden tab, lets the connection go, and catches up when shown", async () => {
+    await openPage()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      act(() => setHidden(true))
+      const before = requests.length
+      elsewhere({ specs: [2] })
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(FakeEventSource.last.closed).toBe(false)
+      await act(() => vi.advanceTimersByTimeAsync(30_000))
+      expect(FakeEventSource.last.closed).toBe(true)
+      expect(requests).toHaveLength(before)
+    } finally {
+      vi.useRealTimers()
+    }
+    mockSpec(2).title = "Icon set, second edition"
+    act(() => setHidden(false))
+    expect(await screen.findByText("Icon set, second edition")).toBeInTheDocument()
+    await waitFor(() => expect(FakeEventSource.opened).toHaveLength(2))
+  })
+
+  it("closes the connection when the page is left", async () => {
+    const { unmount } = await openPage()
+    unmount()
+    expect(FakeEventSource.last.closed).toBe(true)
+  })
+})

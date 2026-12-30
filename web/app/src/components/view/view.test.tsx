@@ -16,6 +16,8 @@ describe("isAppPath", () => {
     ["/blob/abc", false],
     ["//evil.example/projects", false],
     ["https://evil.example/projects", false],
+    ["/", true],
+    ["/?a=1", true],
   ])("%s is %s", (href, want) => expect(isAppPath(href)).toBe(want))
 })
 
@@ -31,6 +33,22 @@ describe("AppLink", () => {
   it("is a plain link everywhere else", async () => {
     await renderWithRouter(<AppLink href="/blob/abc">File</AppLink>)
     expect(screen.getByRole("link", { name: "File" })).toHaveAttribute("href", "/blob/abc")
+  })
+})
+
+describe("AppLink to the open page", () => {
+  it("is marked current only when the caller says so (WL-REQ-331)", async () => {
+    await renderWithRouter(
+      <>
+        <AppLink href="/projects">Mention</AppLink>
+        <AppLink href="/projects" aria-current="page">
+          Destination
+        </AppLink>
+      </>,
+      { path: "/projects" },
+    )
+    expect(screen.getByRole("link", { name: "Mention" })).not.toHaveAttribute("aria-current")
+    expect(screen.getByRole("link", { name: "Destination" })).toHaveAttribute("aria-current", "page")
   })
 })
 

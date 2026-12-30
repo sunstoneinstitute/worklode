@@ -270,18 +270,11 @@ func TestBlobLifecycle(t *testing.T) {
 		}
 	}
 
-	// 5. The rendered page: images become real <img> elements pointing at the
-	// permanent /blob/ reference.
-	code, page := getPage(t, srv.URL+"/tasks/"+task.ID)
-	if code != http.StatusOK {
-		t.Fatalf("task page: %d", code)
-	}
-	for _, want := range []string{
-		`<img src="/blob/` + upA.Hash + `"`,
-		`<img src="/blob/` + upB.Hash + `"`,
-	} {
+	// 5. The page draws its images from the permanent /blob/ reference.
+	page := string(mustJSON(t, getTaskPage(t, srv.URL, task.ID).Blocks))
+	for _, want := range []string{`"/blob/` + upA.Hash + `"`, `"/blob/` + upB.Hash + `"`} {
 		if !strings.Contains(page, want) {
-			t.Errorf("task page missing %q", want)
+			t.Errorf("task page missing %q:\n%s", want, page)
 		}
 	}
 
@@ -425,12 +418,9 @@ func TestBlobLifecycle(t *testing.T) {
 	if len(refs) != 2 {
 		t.Fatalf("task has %d refs after GC, want 2: %+v", len(refs), refs)
 	}
-	code, page = getPage(t, srv.URL+"/tasks/"+task.ID)
-	if code != http.StatusOK {
-		t.Fatalf("task page after GC: %d", code)
-	}
-	if !strings.Contains(page, `<img src="/blob/`+upA.Hash+`"`) {
-		t.Error("surviving image no longer renders on the task page")
+	page = string(mustJSON(t, getTaskPage(t, srv.URL, task.ID).Blocks))
+	if !strings.Contains(page, `"/blob/`+upA.Hash+`"`) {
+		t.Error("surviving image is gone from the task page")
 	}
 	if strings.Contains(page, upB.Hash) {
 		t.Error("collected image still referenced by the task page")

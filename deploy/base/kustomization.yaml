@@ -111,3 +111,5 @@ configMapGenerator:
       - migrations/NEW-approval-decision-note.down.sql
       - migrations/NEW-editorial-path.up.sql
       - migrations/NEW-editorial-path.down.sql
+      - migrations/NEW-version-accepted.up.sql
+      - migrations/NEW-version-accepted.down.sql
