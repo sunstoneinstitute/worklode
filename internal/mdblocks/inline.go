@@ -110,11 +110,14 @@ func (c *inlineConv) walk(n ast.Node, styles map[string]bool) {
 			c.link(string(k.Destination), k.Pos(), func(sub *inlineConv) { sub.walk(k, styles) })
 		case *ast.AutoLink:
 			label := k.Label(c.src)
-			at := k.Pos()
+			at, href := k.Pos(), string(k.URL(c.src))
+			if k.AutoLinkType == ast.AutoLinkEmail && !strings.HasPrefix(strings.ToLower(href), "mailto:") {
+				href = "mailto:" + href // without it, the target is a page
+			}
 			if k.AutoLinkType == ast.AutoLinkURL || k.AutoLinkType == ast.AutoLinkEmail {
 				at = c.end + bytes.Index(c.src[c.end:], label)
 			}
-			c.link(string(k.URL(c.src)), at, func(sub *inlineConv) { sub.text(string(label), at, styles, false) })
+			c.link(href, at, func(sub *inlineConv) { sub.text(string(label), at, styles, false) })
 		case *emast.Emoji:
 			// The node has no position: the shortcode is the first one after the previous run.
 			at := c.end + bytes.Index(c.src[c.end:], []byte(":"+string(k.ShortName)+":"))
@@ -134,19 +137,34 @@ func (c *inlineConv) walk(n ast.Node, styles map[string]bool) {
 // emoji. Any other is text.
 func (c *inlineConv) source(t string, at int, styles map[string]bool) {
 	from := 0
+	char := func(i int, m, r string) int { // m at t[i] is r
+		c.text(t[from:i], at+from, styles, false)
+		c.text(r, at+i, styles, true)
+		c.end = at + i + len(m)
+		from = i + len(m)
+		return from - 1
+	}
+	// What a backslash keeps from being read may go on in the next text node.
+	rest := t + string(c.src[min(at+len(t), len(c.src)):min(at+len(t)+100, len(c.src))])
+	rest, _, _ = strings.Cut(rest, "\n")
 	for i := 0; i+1 < len(t) && !styles["code"]; i++ {
 		if m := ownEntity.FindString(t[i:min(len(t), i+maxEntity)]); m != "" {
 			if r, ok := ownRune(m); ok && (r != '{' || c.attrs) {
-				c.text(t[from:i], at+from, styles, false)
-				c.text(string(r), at+i, styles, true)
-				c.end = at + i + len(m)
-				from = i + len(m)
-				i = from - 1
+				i = char(i, m, string(r))
 				continue
 			}
 		}
-		if t[i] != '\\' || !escapable(t[i+1]) && (!isReader(t[i+1]) || readFromText(t, i+1, c.head)) {
+		if t[i] != '\\' {
 			continue
+		}
+		if !escapable(t[i+1]) {
+			if !isReader(t[i+1]) {
+				continue
+			}
+			if i+1 < len(rest) && readFromText(rest, i+1, c.head) {
+				i++ // both stay
+				continue
+			}
 		}
 		if t[i+1] == '[' || t[i+1] == ']' {
 			if c.brackets == nil {
@@ -158,6 +176,13 @@ func (c *inlineConv) source(t string, at int, styles map[string]bool) {
 			from = i + 1
 		}
 		i++
+		// After a backslash that is text, an entity would look like one that a
+		// backslash keeps from being read.
+		if t[i] == '\\' {
+			if m := entity.FindString(t[i+1:]); m != "" && !ownEntity.MatchString(m) && entityText(m) != "" {
+				i = char(i+1, m, entityText(m))
+			}
+		}
 	}
 	c.text(t[from:], at+from, styles, false)
 }

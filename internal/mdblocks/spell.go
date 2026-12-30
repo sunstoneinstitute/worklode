@@ -3,6 +3,7 @@ package mdblocks
 import (
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -24,19 +25,18 @@ type spelling struct {
 	under  bool // italic is _x_, which never joins with the ** of bold
 	url    bool // a URL in plain text starts with a numeric entity, so it cannot take in what follows it
 	colon  bool // a colon that opens a line is a numeric entity: no callout fence or definition
+	split  bool // a style that ends before one that opens after it is closed first and opened again, so none cross
 	brace  bool // braces are numeric entities: no heading attributes
 }
 
 // spellings is every spelling worth trying on runs, plainest first.
-func spellings(runs []model.InlineContent, l line) []spelling {
+func spellings(runs []model.InlineContent, l line, attrs bool) []spelling {
 	link, styled := false, false
-	var text strings.Builder
 	for _, r := range runs {
 		link = link || r.Type == "link" && len(shared(r)) > 0
 		styled = styled || r.Type == "link" || len(r.Styles) > 0
-		text.WriteString(r.Text)
 	}
-	t := text.String()
+	t := linkedText(runs)
 	out := []spelling{{}, {around: link}, {esc: true}, {esc: true, around: link}}
 	more := func(yes bool, change func(*spelling)) {
 		if !yes {
@@ -47,13 +47,17 @@ func spellings(runs []model.InlineContent, l line) []spelling {
 			out = append(out, s)
 		}
 	}
-	more(l.open && colonLine.MatchString(t), func(s *spelling) { s.colon = true })
-	more(l.lead == "# " && strings.Contains(t, "}"), func(s *spelling) { s.brace = true })
+	more(!l.cell && colonLine.MatchString(t), func(s *spelling) { s.colon = true })
+	more(attrs && l.lead == "# " && strings.Contains(t, "}"), func(s *spelling) { s.brace = true })
 	n := len(out)
-	more(styled, func(s *spelling) { s.letter = true })
+	more(true, func(s *spelling) { s.letter = true })
 	if styled {
 		for _, s := range out[n:] {
 			s.under = true
+			out = append(out, s)
+		}
+		for _, s := range out[n:] {
+			s.split = true
 			out = append(out, s)
 		}
 	}
@@ -61,17 +65,33 @@ func spellings(runs []model.InlineContent, l line) []spelling {
 	return out
 }
 
+// linkedText is the text of runs, with that of their links.
+func linkedText(runs []model.InlineContent) string {
+	var b strings.Builder
+	for _, r := range runs {
+		b.WriteString(r.Text)
+		b.WriteString(linkedText(r.Content))
+	}
+	return b.String()
+}
+
 // colonLine matches text with a line that opens with a colon.
 var colonLine = regexp.MustCompile(`(?:\A|\n)[ \t]*:`)
 
 // line says where a block's text stands.
 type line struct {
-	lead    string // what the block opens with, "" for a paragraph
-	open    bool   // the text opens a line, so it can start a block
-	cell    bool   // in a table cell
-	link    bool   // between a link's brackets
-	callout bool   // in a callout, which a line of colons ends
-	under   bool   // under a paragraph, whose definition a line after a colon is
+	lead string // what the block opens with, "" for a paragraph
+	open bool   // the text opens a line, so it can start a block
+	cell bool   // in a table cell
+	link bool   // between a link's brackets
+	where
+}
+
+// where says what a block is in.
+type where struct {
+	item    bool // in a list item, where text that opens with a box is a checkbox
+	callout bool // in a callout, which a line of colons ends
+	under   bool // under a paragraph, whose definition a line after a colon is
 }
 
 // piece is one part of a line: a delimiter, text or something else.
@@ -99,9 +119,12 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 	runs = mergeText(runs)
 	var ps []piece
 	var open []string
-	keep := make([]map[int]bool, len(runs))
+	keep, marks := make([]map[int]bool, len(runs)), make([]map[int]bool, len(runs))
 	if s.esc {
 		keep = markBrackets(runs, l.link)
+	}
+	if s.esc && s.letter && l.link {
+		marks = markBrackets(runs, false)
 	}
 	delim := func(style string, kind pieceKind) {
 		d := map[string]string{"bold": "**", "italic": "*", "strike": "~~"}[style]
@@ -115,6 +138,12 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 			delim(open[len(open)-1], closes)
 			open = open[:len(open)-1]
 		}
+	}
+	length := func(runs []model.InlineContent, style string) int {
+		if s.split && style == "strike" && len(runs) > 0 && shared(runs[0])[style] {
+			return math.MaxInt // outside the others: it shows on the spaces they lose
+		}
+		return lasts(runs, style)
 	}
 	last := func() byte { // the last byte written
 		for i := len(ps) - 1; i >= 0; i-- {
@@ -150,13 +179,28 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 			styles = around(i)
 		}
 		closeTo(styles)
+		if s.split {
+			longest := 0
+			for style := range styles {
+				if !slices.Contains(open, style) {
+					longest = max(longest, length(runs[i:], style))
+				}
+			}
+			stay := maps.Clone(styles)
+			for _, style := range open {
+				if length(runs[i:], style) < longest {
+					delete(stay, style)
+				}
+			}
+			closeTo(stay)
+		}
 		var add []string
 		for _, s := range styleOrder {
 			if styles[s] && !slices.Contains(open, s) {
 				add = append(add, s)
 			}
 		}
-		slices.SortStableFunc(add, func(x, y string) int { return lasts(runs[i:], y) - lasts(runs[i:], x) })
+		slices.SortStableFunc(add, func(x, y string) int { return length(runs[i:], y) - length(runs[i:], x) })
 		for _, style := range add {
 			delim(style, opens)
 			open = append(open, style)
@@ -173,26 +217,31 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 			ps = append(ps, piece{text: codeSpan(text)})
 			continue
 		}
-		atStart := l.open && (i == 0 || last() == '\n')
+		atStart := l.open && i == 0 || !l.cell && last() == '\n'
 		if s.esc {
-			text = escapeText(text, atStart, l.open, l.lead == "# ", keep[i])
+			text = escapeText(text, atStart, !l.cell, l.lead == "# ", s.letter, keep[i], marks[i])
 		}
 		if s.url {
-			text = plainURL.ReplaceAllStringFunc(text, func(m string) string {
-				at := len(m) - 1
-				return m[:at] + numeric(rune(m[at]))
-			})
+			ends := plainURL.FindAllStringIndex(text, -1)
+			// An address may start here and go on in the code after this.
+			n := len(text)
+			if c := text[n-1]; i+1 < len(runs) && runs[i+1].Styles["code"] && strings.Contains(runs[i+1].Text, "@") && c > ' ' && c < utf8.RuneSelf && (len(ends) == 0 || ends[len(ends)-1][1] < n) {
+				if n > 1 && notEscaped(text[:n-1]) != text[:n-1] {
+					text = text[:n-2] + string(c)
+				}
+				ends = append(ends, []int{0, len(text)})
+			}
+			text = asEntities(text, ends)
 		}
 		if s.brace {
-			text = strings.ReplaceAll(text, "{", numeric('{'))
+			text = asEntities(text, regexp.MustCompile(`\{`).FindAllStringIndex(text, -1))
 		}
-		if s.colon && l.open {
-			text = colonLine.ReplaceAllStringFunc(text, func(m string) string {
-				if m[0] != '\n' && !atStart {
-					return m
-				}
-				return m[:len(m)-1] + numeric(':')
-			})
+		if s.colon && !l.cell {
+			ends := colonLine.FindAllStringIndex(text, -1)
+			if len(ends) > 0 && !atStart && text[ends[0][0]] != '\n' {
+				ends = ends[1:]
+			}
+			text = asEntities(text, ends)
 		}
 		if l.cell {
 			text = strings.ReplaceAll(escapePipes(text), "\n", "<br>")
@@ -209,6 +258,31 @@ func writeInline(runs []model.InlineContent, s spelling, l line) string {
 		b.WriteString(p.text)
 	}
 	return b.String()
+}
+
+// asEntities is t with the last byte of each match, an ASCII character, as a
+// numeric entity.
+func asEntities(t string, matches [][]int) string {
+	var b strings.Builder
+	from := 0
+	for _, m := range matches {
+		at := m[1] - 1
+		b.WriteString(t[from:at])
+		b.WriteString(notEscaped(t[from:at])[at-from:])
+		b.WriteString(numeric(rune(t[at])))
+		from = m[1]
+	}
+	b.WriteString(t[from:])
+	return b.String()
+}
+
+// notEscaped is t with one backslash more when it ends in one that would
+// escape what follows.
+func notEscaped(t string) string {
+	if n := len(t) - len(strings.TrimRight(t, `\`)); n%2 == 1 {
+		return t + `\`
+	}
+	return t
 }
 
 // plainURL matches up to the character of a URL or an email address that
@@ -267,6 +341,11 @@ func letters(ps []piece, s spelling) {
 				continue
 			}
 			before, out := runeBefore(ps, i)
+			// No ~~ opens or closes after another tilde, even an escaped one.
+			if p.style == "strike" && before == '~' && i > 0 && ps[i-1].kind == words && strings.HasSuffix(ps[i-1].text, `\~`) {
+				ps[i-1].text = strings.TrimSuffix(ps[i-1].text, `\~`) + numeric('~')
+				before = ';'
+			}
 			after, in := runeAfter(ps, i)
 			left := !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before))
 			right := !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after))
@@ -282,11 +361,7 @@ func letters(ps []piece, s spelling) {
 			}
 			if q := &ps[out]; p.kind == opens {
 				r, n := utf8.DecodeLastRuneInString(q.text)
-				rest := q.text[:len(q.text)-n]
-				if slashes := len(rest) - len(strings.TrimRight(rest, `\`)); slashes%2 == 1 {
-					rest += `\` // else it would escape the entity
-				}
-				q.text = rest + numeric(r)
+				q.text = notEscaped(q.text[:len(q.text)-n]) + numeric(r)
 			} else {
 				r, n := utf8.DecodeRuneInString(q.text)
 				q.text = numeric(r) + q.text[n:]
@@ -348,35 +423,21 @@ func ownRune(m string) (rune, bool) {
 }
 
 // tidy is runs as they can be written: a line break ends a code span and a
-// link's text, and a style on whitespace goes unless it is on both sides.
+// link's text, spaces and tabs at the ends of a line go, as Markdown drops
+// them, and so does a style on whitespace unless it is on both sides.
 func tidy(runs []model.InlineContent) []model.InlineContent {
-	return bareSpaces(splitBreaks(runs), false)
+	runs = splitCode(runs)
+	trimLines(runs)
+	return bareSpaces(splitLinks(runs), false)
 }
 
-func splitBreaks(runs []model.InlineContent) []model.InlineContent {
+// splitCode ends each code span at a line break. The runs are copies.
+func splitCode(runs []model.InlineContent) []model.InlineContent {
 	var out []model.InlineContent
 	for _, r := range runs {
 		if r.Type == "link" {
-			in := splitBreaks(r.Content)
-			var before, after []model.InlineContent
-			if n := len(in); n > 0 && in[0].Type == "text" && !in[0].Styles["code"] {
-				if t := strings.TrimLeft(in[0].Text, "\n"); t != in[0].Text {
-					before = []model.InlineContent{{Type: "text", Text: in[0].Text[:len(in[0].Text)-len(t)]}}
-					in[0].Text = t
-				}
-			}
-			if n := len(in); n > 0 && in[n-1].Type == "text" && !in[n-1].Styles["code"] {
-				if t := strings.TrimRight(in[n-1].Text, "\n"); t != in[n-1].Text {
-					after = []model.InlineContent{{Type: "text", Text: in[n-1].Text[len(t):]}}
-					in[n-1].Text = strings.TrimRight(t, " \t")
-				}
-			}
-			r.Content = bareSpaces(in, true)
-			out = append(out, before...)
-			if len(r.Content) > 0 || len(before)+len(after) == 0 {
-				out = append(out, r)
-			}
-			out = append(out, after...)
+			r.Content = splitCode(r.Content)
+			out = append(out, r)
 			continue
 		}
 		r.Styles = maps.Clone(r.Styles)
@@ -395,6 +456,105 @@ func splitBreaks(runs []model.InlineContent) []model.InlineContent {
 				out = append(out, model.InlineContent{Type: "text", Text: t, Styles: r.Styles})
 			}
 		}
+	}
+	return out
+}
+
+// trimLines drops the spaces and tabs at the ends of each line of runs, and
+// the line breaks after the last text.
+func trimLines(runs []model.InlineContent) {
+	var texts []*string // of the runs in order, nil for a code span
+	var add func([]model.InlineContent)
+	add = func(rs []model.InlineContent) {
+		for i := range rs {
+			switch r := &rs[i]; {
+			case r.Type == "link":
+				add(r.Content)
+			case r.Styles["code"]:
+				if r.Text != "" {
+					texts = append(texts, nil)
+				}
+			default:
+				texts = append(texts, &r.Text)
+			}
+		}
+	}
+	add(runs)
+	start := true
+	for _, t := range texts {
+		if t == nil {
+			start = false
+			continue
+		}
+		var b strings.Builder
+		for i := 0; i < len(*t); i++ {
+			c := (*t)[i]
+			if start && (c == ' ' || c == '\t') {
+				continue
+			}
+			start = c == '\n'
+			b.WriteByte(c)
+		}
+		*t = b.String()
+	}
+	end, last := true, true // at a line's end, and with no text after it
+	for _, t := range slices.Backward(texts) {
+		if t == nil {
+			end, last = false, false
+			continue
+		}
+		keep := make([]byte, 0, len(*t))
+		for i := len(*t) - 1; i >= 0; i-- {
+			c := (*t)[i]
+			switch {
+			case end && (c == ' ' || c == '\t'), last && c == '\n':
+				continue
+			case c == '\n':
+				end = true
+			default:
+				end, last = false, false
+			}
+			keep = append(keep, c)
+		}
+		slices.Reverse(keep)
+		*t = string(keep)
+	}
+}
+
+// splitLinks moves the line breaks at the ends of a link's text out of it. A
+// link of breaks alone is only the breaks.
+func splitLinks(runs []model.InlineContent) []model.InlineContent {
+	var out []model.InlineContent
+	for _, r := range runs {
+		if r.Type != "link" {
+			out = append(out, r)
+			continue
+		}
+		in := mergeText(r.Content)
+		cut := func(i int, trim func(string, string) string) int {
+			if len(in) == 0 || in[i].Type != "text" || in[i].Styles["code"] {
+				return 0
+			}
+			t := trim(in[i].Text, "\n")
+			n := len(in[i].Text) - len(t)
+			in[i].Text = t
+			return n
+		}
+		before, after := cut(0, strings.TrimLeft), 0
+		for len(in) > 0 && in[0].Type == "text" && in[0].Text == "" {
+			in = in[1:]
+			before += cut(0, strings.TrimLeft)
+		}
+		for after = cut(len(in)-1, strings.TrimRight); len(in) > 0 && in[len(in)-1].Text == ""; {
+			in = in[:len(in)-1]
+			after += cut(len(in)-1, strings.TrimRight)
+		}
+		r.Content = bareSpaces(in, true)
+		out = append(out, model.InlineContent{Type: "text", Text: strings.Repeat("\n", before)})
+		if len(r.Content) > 0 {
+			out = append(out, r)
+		}
+		out = append(out, model.InlineContent{Type: "text", Text: strings.Repeat("\n", after)})
 	}
 	return mergeText(out)
 }
