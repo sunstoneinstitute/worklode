@@ -1,0 +1,87 @@
+2026-12-29T13:03:33.2112532Z ##[group]BuildKit version
+2026-12-29T13:03:33.2113042Z worklode-ci0: v0.32.2
+2026-12-29T13:03:33.2113808Z ##[endgroup]
+2026-12-29T13:03:33.2385231Z ##[group]Run docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+2026-12-29T13:03:33.2386016Z with:
+2026-12-29T13:03:33.2386445Z   context: .
+2026-12-29T13:03:33.2386870Z   target: server
+2026-12-29T13:03:33.2387309Z   push: false
+2026-12-29T13:03:33.2387738Z   tags: worklode:ci
+2026-12-29T13:03:33.2388181Z   load: false
+2026-12-29T13:03:33.2388618Z   no-cache: false
+2026-12-29T13:03:33.2389061Z   pull: false
+2026-12-29T13:03:33.2392670Z   github-token: ***
+2026-12-29T13:03:33.2393118Z env:
+2026-12-29T13:03:33.2393562Z   REGISTRY: ghcr.io/sunstoneinstitute
+2026-12-29T13:03:33.2394099Z   APP: worklode
+2026-12-29T13:03:33.2394540Z ##[endgroup]
+2026-12-29T13:03:33.6998467Z ##[group]GitHub Actions runtime token ACs
+2026-12-29T13:03:33.7000434Z refs/pull/1232/merge: read/write
+2026-12-29T13:03:33.7001458Z refs/heads/main: read
+2026-12-29T13:03:33.7002697Z ##[endgroup]
+2026-12-29T13:03:33.7003762Z ##[group]Docker info
+2026-12-29T13:03:33.7040271Z [command]/usr/bin/docker version
+2026-12-29T13:03:33.7427322Z Client: Docker Engine - Community
+2026-12-29T13:03:33.7428368Z  Version:           29.5.3
+2026-12-29T13:03:33.7429167Z  API version:       1.54
+2026-12-29T13:03:33.7429914Z  Go version:        go1.26.4
+2026-12-29T13:03:33.7430627Z  Git commit:        d1c06ef
+2026-12-29T13:03:33.7431466Z  Built:             Wed Jun  3 18:00:10 2026
+2026-12-29T13:03:33.7432258Z  OS/Arch:           linux/amd64
+2026-12-29T13:03:33.7433014Z  Context:           default
+2026-12-29T13:03:33.7433345Z 
+2026-12-29T13:03:33.7433680Z Server: Docker Engine - Community
+2026-12-29T13:03:33.7434296Z  Engine:
+2026-12-29T13:03:33.7434786Z   Version:          29.5.3
+2026-12-29T13:03:33.7435476Z   API version:      1.54 (minimum version 1.40)
+2026-12-29T13:03:33.7436259Z   Go version:       go1.26.4
+2026-12-29T13:03:33.7436875Z   Git commit:       285b471
+2026-12-29T13:03:33.7437486Z   Built:            Wed Jun  3 18:00:10 2026
+2026-12-29T13:03:33.7438105Z   OS/Arch:          linux/amd64
+2026-12-29T13:03:33.7438735Z   Experimental:     false
+2026-12-29T13:03:33.7439252Z  containerd:
+2026-12-29T13:03:33.7439758Z   Version:          v2.2.4
+2026-12-29T13:03:33.7440494Z   GitCommit:        193637f7ee8ae5f5aa5248f49e7baa3e6164966e
+2026-12-29T13:03:33.7441370Z  runc:
+2026-12-29T13:03:33.7441902Z   Version:          1.3.5
+2026-12-29T13:03:33.7442514Z   GitCommit:        v1.3.5-0-g488fc13e
+2026-12-29T13:03:33.7443179Z  docker-init:
+2026-12-29T13:03:33.8520082Z    Profile: builtin
+2026-12-29T13:03:34.2814727Z           ],
+2026-12-29T13:03:35.7419570Z 
+2026-12-29T13:03:36.0227961Z 
+2026-12-29T13:03:36.0228162Z #22 [web 8/8] RUN pnpm build
+2026-12-29T13:03:36.1809798Z #22 0.256 $ tsc -b && vite build
+2026-12-29T13:03:37.6077949Z #22 1.677 src/editor/term-marks.test.tsx(5,20): error TS2307: Cannot find module '../../../../internal/mdblocks/testdata/golden/term-marks.blocks.json' or its corresponding type declarations.
+2026-12-29T13:03:37.7714001Z #22 1.760 [ELIFECYCLE] Command failed with exit code 1.
+2026-12-29T13:03:37.7714796Z #22 ERROR: process "/bin/sh -c pnpm build" did not complete successfully: exit code: 1
+2026-12-29T13:03:37.7933682Z ------
+2026-12-29T13:03:37.7934208Z  > [web 8/8] RUN pnpm build:
+2026-12-29T13:03:37.7934702Z 0.256 $ tsc -b && vite build
+2026-12-29T13:03:37.7935926Z 1.677 src/editor/term-marks.test.tsx(5,20): error TS2307: Cannot find module '../../../../internal/mdblocks/testdata/golden/term-marks.blocks.json' or its corresponding type declarations.
+2026-12-29T13:03:37.7937709Z 1.760 [ELIFECYCLE] Command failed with exit code 1.
+2026-12-29T13:03:37.7938269Z ------
+2026-12-29T13:03:37.7939478Z WARNING: No output specified with docker-container driver. Build result will only remain in the build cache. To push result image into registry use --push or to load image into docker use --load
+2026-12-29T13:03:37.7957319Z Dockerfile:19
+2026-12-29T13:03:37.7957708Z --------------------
+2026-12-29T13:03:37.7958225Z   17 |     # The jump box the SPA shares with the templ cockpit (WL-REQ-1246).
+2026-12-29T13:03:37.7959054Z   18 |     COPY internal/ui/assets/jump.js internal/ui/assets/jump.css /src/internal/ui/assets/
+2026-12-29T13:03:37.7959720Z   19 | >>> RUN pnpm build
+2026-12-29T13:03:37.7960058Z   20 |     
+2026-12-29T13:03:37.7960384Z   21 |     FROM golang:1.27 AS build
+2026-12-29T13:03:37.7960769Z --------------------
+2026-12-29T13:03:37.7961440Z ERROR: failed to build: failed to solve: process "/bin/sh -c pnpm build" did not complete successfully: exit code: 1
+2026-12-29T13:03:37.8042277Z ##[group]Reference
+2026-12-29T13:03:38.0007963Z sunstone-cms-ci/sunstone-cms-ci0/tydu35gpy10dis2okid4izdr0
+2026-12-29T13:03:38.0009073Z ##[endgroup]
+2026-12-29T13:03:38.0009693Z ##[group]Check build summary support
+2026-12-29T13:03:38.0013233Z Build summary supported!
+2026-12-29T13:03:38.0016935Z ##[endgroup]
+2026-12-29T13:03:38.0042650Z ##[error]buildx failed with: failed to build: failed to solve: process "/bin/sh -c pnpm build" did not complete successfully: exit code: 1
+2026-12-29T13:03:38.0342250Z Post job cleanup.
+2026-12-29T13:03:38.3803446Z ##[group]Generating build summary
+2026-12-29T13:03:38.4576294Z exporting build record to /home/ghrunner/runners/default-3/_work/_temp/docker-actions-toolkit-GkcuXv/export
+2026-12-29T13:03:38.6151305Z [command]/usr/bin/docker buildx history export --builder sunstone-cms-ci --output /home/ghrunner/runners/default-3/_work/_temp/docker-actions-toolkit-GkcuXv/export/sunstoneinstitute~worklode~TYDU35.dockerbuild tydu35gpy10dis2okid4izdr0 --finalize
+2026-12-29T13:03:38.7411528Z Build record written to /home/ghrunner/runners/default-3/_work/_temp/docker-actions-toolkit-GkcuXv/export/sunstoneinstitute~worklode~TYDU35.dockerbuild (19.41 KB)
+2026-12-29T13:03:38.7412412Z Uploading sunstoneinstitute~worklode~TYDU35.dockerbuild as an artifact
+2026-12-29T13:03:38.7417153Z Artifact name is valid!

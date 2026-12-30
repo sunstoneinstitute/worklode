@@ -7,7 +7,10 @@
 package run
 
 import (
+	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -16,15 +19,28 @@ import (
 // (WL-REQ-1343); change it whenever Decide or Classify changes behaviour.
 const PolicyVersion = "1"
 
-// Facts is everything Decide may consult.
+// Facts is everything Decide may consult. A field the runner cannot fill stays
+// at its zero value, which is always the careful reading.
 type Facts struct {
-	Now      time.Time
+	Now time.Time
+	// Run is the server's record. Its Attempts are all of the run's, the final
+	// ones too: a parked attempt whose deploy failed holds later merges.
 	Run      model.Run
 	Attempts []Attempt
 	// Down lists the services the runner cannot reach now.
 	Down map[Service]bool
-	// Outages are check failures known to be the infrastructure's fault, by
-	// signature, shared across tasks. The runner carries them between passes.
+	// BackAt is when a service last came back after it was down, and never
+	// earlier than the start of the runner process. Time before it does not
+	// count against an attempt.
+	BackAt map[Service]time.Time
+	// MainChecks are the failed checks on the newest commit of each
+	// repository's default branch, by repository.
+	MainChecks map[string][]Check
+	// DeployFixed lists the repositories whose default branch deploys to dev
+	// again after a failed deploy. Until then nothing more merges there.
+	DeployFixed map[string]bool
+	// Outages are the check failures that were repeated, by signature, shared
+	// across tasks. The runner carries them between passes with Remember.
 	Outages map[string]Outage
 	// LastNext is the server's last answer when no task was handed out, and
 	// when; empty after a success.
@@ -41,7 +57,7 @@ const (
 	ServiceModel    Service = "model"
 )
 
-// Outage is a check failure that hit more than one task.
+// Outage is one check failure and the tasks whose checks were repeated for it.
 type Outage struct {
 	Since     time.Time
 	LastRetry time.Time
@@ -55,6 +71,8 @@ type Attempt struct {
 	Change  Change
 	PR      *PullRequest
 	Deploy  DeployState
+	// Taken is whether somebody else holds the task now, or its lease ended.
+	Taken bool
 }
 
 // Sandbox is the state of the attempt's open agent launch.
@@ -79,7 +97,8 @@ type Change struct {
 	Unsaved  bool   // the sandbox may hold work newer than the last save
 	Pushed   bool   // SHA is what the runner last pushed
 	Review   string // why the change needs a person's review (WL-REQ-1325); empty when it does not
-	Conflict bool   // it no longer rebases onto main without help
+	Conflict bool   // SHA does not rebase onto main without help; false again for a new SHA
+	Diff     Diff   // the change itself, for Classify
 }
 
 // PullRequest is the attempt's pull request on GitHub.
@@ -91,6 +110,7 @@ type PullRequest struct {
 	MergeSHA    string
 	Queued      bool
 	Dequeued    bool // it left the merge queue without merging since it was last queued
+	Dequeues    int  // how often the merge queue has thrown it out, over all its heads
 	Conflicting bool // GitHub says it does not merge cleanly
 	Behind      bool // its base is older than the default branch
 	Checks      []Check
@@ -109,8 +129,10 @@ type Check struct {
 	RunID      int64
 	Attempt    int    // 1 for the first run of this commit
 	Conclusion string // GitHub's word: success, failure, cancelled, timed_out, ...; empty while it runs
-	Log        string // the end of the failed job's log
-	FromQueue  bool
+	// Log is the failed job's log, up to its last megabyte. A shorter end is
+	// not enough: Go prints a failing test far above the output of the others.
+	Log       string
+	FromQueue bool
 	// PassedBefore is whether the same check has passed on this same commit.
 	PassedBefore bool
 	FinishedAt   time.Time
@@ -165,7 +187,7 @@ const (
 // to repeat: the runner checks what is already true before it acts.
 type Action struct {
 	Kind      ActionKind
-	AttemptID int64
+	AttemptID int64              // 0 for next and end
 	Purpose   model.AgentPurpose // launch
 	Outcome   model.AgentOutcome // kill, settle
 	State     model.AttemptState // state
@@ -173,7 +195,7 @@ type Action struct {
 	End       model.RunEndReason // end
 	Check     *Check             // rerun, and launch for a repair
 	HeadSHA   string             // merge
-	Outage    string             // rerun: the outage signature this failure belongs to
+	Outage    string             // rerun, rebase, merge: the signature of the failure this repeats
 	Note      string             // one plain sentence for the event log and the report
 }
 
@@ -189,4 +211,29 @@ type DiffFile struct {
 	Status  string // git's letter: A, M, D, R
 	Added   []string
 	Removed []string
+}
+
+var reSpace = regexp.MustCompile(`\s+`)
+
+// oneLine makes text safe to show on one line.
+func oneLine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?"))
+	return cut(strings.TrimSpace(reSpace.ReplaceAllString(s, " ")), 300)
+}
+
+// cut shortens s to at most n bytes without splitting a character.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	n = max(n, 0)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

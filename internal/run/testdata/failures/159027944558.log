@@ -1,0 +1,165 @@
+2026-12-23T23:15:59.7049200Z   TEST_SPARQL_URL: http://127.0.0.1:33397
+2026-12-23T23:15:59.7050775Z ##[endgroup]
+2026-12-23T23:15:59.7218381Z go build -trimpath -o bin/lode ./cmd/lode
+2026-12-23T23:16:01.2042129Z ##[group]Run make test
+2026-12-23T23:16:01.2043235Z [36;1mmake test[0m
+2026-12-23T23:16:01.2077585Z shell: /usr/bin/bash -e {0}
+2026-12-23T23:16:01.2078602Z env:
+2026-12-23T23:16:01.2079541Z   GOTOOLCHAIN: local
+2026-12-23T23:16:01.2080678Z   TEST_SPARQL_URL: http://127.0.0.1:33397
+2026-12-23T23:16:01.2082475Z   TEST_POSTGRES_DSN: ***localhost:15432/postgres?sslmode=disable
+2026-12-23T23:16:01.2083646Z   TESTCOUNT: 
+2026-12-23T23:16:01.2084573Z ##[endgroup]
+2026-12-23T23:16:01.2237737Z go test -trimpath -race  ./...
+2026-12-23T23:16:04.0599735Z ok  	github.com/sunstoneinstitute/worklode	1.255s
+2026-12-23T23:16:04.8557703Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode	1.412s
+2026-12-23T23:16:04.8558428Z ?   	github.com/sunstoneinstitute/worklode/cmd/lode-gate-check	[no test files]
+2026-12-23T23:16:04.8559091Z ?   	github.com/sunstoneinstitute/worklode/cmd/lode-hook	[no test files]
+2026-12-23T23:16:04.8559843Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-migrate	(cached)
+2026-12-23T23:16:11.7397784Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-server	1.146s
+2026-12-23T23:16:11.7398651Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-statusline	1.018s
+2026-12-23T23:16:11.7399489Z ok  	github.com/sunstoneinstitute/worklode/cmd/lode-watch	(cached)
+2026-12-23T23:16:44.5803273Z 2026/12/24 00:16:16 WARN spec-reconciler: trailer names a section, not a rule event=1002 task=WL-1 err="\"Spec: WL-SPEC-1 sec-1.1\" names a section; cite its rule ref instead, read it with `lode show WL-SPEC-1#sec-1.1`"
+2026-12-23T23:16:44.5805108Z 2026/12/24 00:16:16 WARN spec-reconciler: trailer names a section, not a rule event=1003 task=WL-1 err="\"Spec: WL-SPEC-1#sec-2 amended\" names a section; cite its rule ref instead, read it with `lode show WL-SPEC-1#sec-2`"
+2026-12-23T23:16:44.5806265Z 2026/12/24 00:16:17 WARN spec-reconciler: trailer names nothing event=2004 task=WL-1 spec=WL-RULE-999 err="rule WL-RULE-999: not found"
+2026-12-23T23:16:44.5807254Z 2026/12/24 00:16:17 WARN spec-reconciler: malformed trailer event=4001 task=WL-1 err="\"Spec: not-a-ref\": \"not-a-ref\" is not a rule ref (WL-REQ-<n>) or none"
+2026-12-23T23:16:44.5808183Z 2026/12/24 00:16:22 ERROR skill sync failed reason=boot err="sync acme/skills@main: acme/skills: github app is not installed on this repo"
+2026-12-23T23:16:44.5809305Z 2026/12/24 00:16:22 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.5810512Z 2026/12/24 00:16:22 INFO http request method=GET path=/projects status=200 duration=47.513µs
+2026-12-23T23:16:44.5811151Z 2026/12/24 00:16:22 INFO http request method=GET path=/static/app-abc123.js status=200 duration=10.55544ms
+2026-12-23T23:16:44.5811907Z 2026/12/24 00:16:22 INFO http request method=GET path=/static/missing.js status=404 duration=56.148µs
+2026-12-23T23:16:44.5812605Z 2026/12/24 00:16:22 INFO http request method=GET path=/assets/app.css status=200 duration=180.54µs
+2026-12-23T23:16:44.5813582Z 2026/12/24 00:16:22 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.5814521Z 2026/12/24 00:16:22 INFO http request method=GET path=/reviews status=200 duration=5.370921ms
+2026-12-23T23:16:44.5815230Z 2026/12/24 00:16:22 INFO http request method=GET path=/projects status=200 duration=46.431µs
+2026-12-23T23:16:44.5815951Z 2026/12/24 00:16:22 INFO http request method=GET path=/projects/web/spec/89/edit status=200 duration=25.83µs
+2026-12-23T23:16:44.5816896Z 2026/12/24 00:16:23 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.5817982Z 2026/12/24 00:16:23 INFO http request method=GET path=/projects/web/spec/89/edit status=200 duration=57.173µs
+2026-12-23T23:16:44.5819069Z 2026/12/24 00:16:23 INFO http request method=GET path=/projects/web/feature/9/edit status=200 duration=25.67µs
+2026-12-23T23:16:44.5819870Z 2026/12/24 00:16:23 INFO http request method=GET path=/projects/web/rule/7/edit status=200 duration=21.644µs
+2026-12-23T23:16:44.5820541Z 2026/12/24 00:16:23 INFO http request method=GET path=/projects/web/spec/89/2 status=404 duration=1.363171ms
+2026-12-23T23:16:44.5821217Z 2026/12/24 00:16:23 INFO http request method=GET path=/auth/login status=302 duration=220.304µs
+2026-12-23T23:16:44.5821826Z 2026/12/24 00:16:23 INFO http request method=GET path=/auth/callback status=302 duration=5.639009ms
+2026-12-23T23:16:44.5822604Z 2026/12/24 00:16:23 INFO http request method=GET path=/api/v1/whoami status=200 duration=342.109µs
+2026-12-23T23:16:44.5823315Z 2026/12/24 00:16:23 INFO http request method=GET path=/api/v1/whoami status=401 duration=26.605µs
+2026-12-23T23:16:44.5824008Z 2026/12/24 00:16:23 INFO http request method=GET path=/auth/login status=302 duration=150.689µs
+2026-12-23T23:16:44.5824707Z 2026/12/24 00:16:23 INFO http request method=GET path=/auth/callback status=302 duration=5.215239ms
+2026-12-23T23:16:44.5825379Z 2026/12/24 00:16:23 INFO http request method=POST path=/api/v1/tasks status=422 duration=604.842µs
+2026-12-23T23:16:44.5826056Z 2026/12/24 00:16:23 INFO http request method=POST path=/api/v1/tasks status=403 duration=252.836µs
+2026-12-23T23:16:44.5878940Z 2026/12/24 00:16:26 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.5952906Z 2026/12/24 00:16:26 INFO http request method=POST path=/api/v1/projects status=201 duration=5.004866ms
+2026-12-23T23:16:44.6000739Z 2026/12/24 00:16:26 INFO http request method=POST path=/api/v1/docs status=201 duration=53.997648ms
+2026-12-23T23:16:44.6039851Z 2026/12/24 00:16:26 INFO http request method=DELETE path=/api/v1/docs/1 status=200 duration=5.303654ms
+2026-12-23T23:16:44.6081233Z 2026/12/24 00:16:26 INFO http request method=GET path=/projects/wl/spec/1 status=302 duration=1.461606ms
+2026-12-23T23:16:44.6116918Z 2026/12/24 00:16:27 INFO http request method=GET path=/api/v1/events status=200 duration=1.428109ms
+2026-12-23T23:16:44.6211755Z 2026/12/24 00:16:27 INFO http request method=GET path=/api/v1/projects status=200 duration=1.384689ms
+2026-12-23T23:16:44.6250209Z 2026/12/24 00:16:27 INFO http request method=GET path=/approvals/2 status=200 duration=8.928428ms
+2026-12-23T23:16:44.6288054Z 2026/12/24 00:16:27 INFO http request method=POST path=/api/v1/docs/1/accept status=200 duration=19.711593ms
+2026-12-23T23:16:44.6331118Z 2026/12/24 00:16:27 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.6381240Z 2026/12/24 00:16:28 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.6428270Z 2026/12/24 00:16:28 INFO http request method=GET path=/tasks/WL-1 status=302 duration=4.00482ms
+2026-12-23T23:16:44.6468631Z 2026/12/24 00:16:28 INFO http request method=POST path=/api/v1/work/replan status=200 duration=29.666157ms
+2026-12-23T23:16:44.6506877Z 2026/12/24 00:16:28 INFO http request method=POST path=/api/v1/reviews/1/rounds status=201 duration=5.570173ms
+2026-12-23T23:16:44.6552193Z 2026/12/24 00:16:29 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.6604182Z 2026/12/24 00:16:29 INFO http request method=POST path=/api/v1/docs status=201 duration=38.401181ms
+2026-12-23T23:16:44.6640950Z 2026/12/24 00:16:29 INFO http request method=DELETE path=/api/v1/documents/doc-849b6493941e status=404 duration=985.493µs
+2026-12-23T23:16:44.6658810Z 2026/12/24 00:16:29 INFO http request method=POST path=/api/v1/docs/2/accept status=200 duration=33.885498ms
+2026-12-23T23:16:44.6678494Z 2026/12/24 00:16:29 INFO http request method=GET path=/api/v1/events status=200 duration=732.489µs
+2026-12-23T23:16:44.6706423Z 2026/12/24 00:16:30 INFO http request method=GET path=/api/v1/events status=200 duration=3.922292ms
+2026-12-23T23:16:44.6723882Z 2026/12/24 00:16:30 INFO http request method=POST path=/api/v1/docs status=201 duration=62.772851ms
+2026-12-23T23:16:44.6741165Z 2026/12/24 00:16:30 INFO http request method=POST path=/api/v1/tasks status=422 duration=7.231432ms
+2026-12-23T23:16:44.6760648Z 2026/12/24 00:16:30 INFO http request method=GET path=/api/v1/docs/1/progress status=200 duration=11.139154ms
+2026-12-23T23:16:44.6781479Z 2026/12/24 00:16:30 INFO http request method=GET path=/api/v1/events status=200 duration=727.354µs
+2026-12-23T23:16:44.6802754Z 2026/12/24 00:16:31 INFO http request method=POST path=/api/v1/tasks/WL-1/claim status=200 duration=18.380161ms
+2026-12-23T23:16:44.6828285Z 2026/12/24 00:16:31 INFO http request method=GET path=/api/v1/events status=200 duration=1.483222ms
+2026-12-23T23:16:44.6860333Z 2026/12/24 00:16:31 INFO http request method=PATCH path=/api/v1/tasks/WL-1/decisions/k status=200 duration=5.832263ms
+2026-12-23T23:16:44.6878612Z 2026/12/24 00:16:31 INFO http request method=PUT path=/api/v1/docs/1/revision status=200 duration=9.335386ms
+2026-12-23T23:16:44.6904708Z 2026/12/24 00:16:32 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.6926050Z 2026/12/24 00:16:32 INFO http request method=PATCH path=/api/v1/tasks/WL-1 status=200 duration=12.297767ms
+2026-12-23T23:16:44.6944125Z 2026/12/24 00:16:32 INFO http request method=GET path=/tasks/WL-1 status=302 duration=1.932061ms
+2026-12-23T23:16:44.6962039Z 2026/12/24 00:16:32 INFO http request method=GET path=/api/v1/docs status=200 duration=816.144µs
+2026-12-23T23:16:44.6985535Z 2026/12/24 00:16:32 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.7008175Z 2026/12/24 00:16:33 INFO http request method=POST path=/api/v1/tasks status=201 duration=22.042406ms
+2026-12-23T23:16:44.7026656Z 2026/12/24 00:16:33 INFO http request method=POST path=/api/v1/docs status=201 duration=42.036829ms
+2026-12-23T23:16:44.7046278Z 2026/12/24 00:16:33 INFO http request method=GET path=/projects/proj/progress/spec/10001 status=404 duration=4.780576ms
+2026-12-23T23:16:44.7071738Z 2026/12/24 00:16:33 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.7100028Z 2026/12/24 00:16:33 INFO http request method=POST path=/api/v1/projects/proj/approval-flow status=200 duration=3.529471ms
+2026-12-23T23:16:44.7120714Z 2026/12/24 00:16:33 INFO http request method=GET path=/auth/login status=302 duration=192.739µs
+2026-12-23T23:16:44.7139311Z 2026/12/24 00:16:33 INFO http request method=GET path=/auth/callback status=302 duration=6.414488ms
+2026-12-23T23:16:44.7169461Z 2026/12/24 00:16:34 INFO http request method=POST path=/api/v1/blobs/gc status=501 duration=3.711708ms
+2026-12-23T23:16:44.7191258Z 2026/12/24 00:16:34 INFO http request method=PATCH path=/api/v1/projects/p2 status=200 duration=6.446352ms
+2026-12-23T23:16:44.7209698Z 2026/12/24 00:16:34 INFO http request method=GET path=/projects/proj/milestones status=200 duration=8.308346ms
+2026-12-23T23:16:44.7229223Z 2026/12/24 00:16:34 INFO http request method=POST path=/api/v1/docs/1/reviewers status=200 duration=4.942831ms
+2026-12-23T23:16:44.7258564Z 2026/12/24 00:16:35 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.7279556Z 2026/12/24 00:16:35 INFO http request method=POST path=/api/v1/tasks status=201 duration=25.985371ms
+2026-12-23T23:16:44.7298381Z 2026/12/24 00:16:35 INFO http request method=POST path=/api/v1/tasks/WL-1/complete status=200 duration=13.87217ms
+2026-12-23T23:16:44.7316627Z 2026/12/24 00:16:35 INFO http request method=POST path=/projects/proj/deleted/docs/restore status=422 duration=4.263722ms
+2026-12-23T23:16:44.7342098Z 2026/12/24 00:16:36 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.7370861Z 2026/12/24 00:16:36 INFO http request method=POST path=/api/v1/tasks status=201 duration=19.817588ms
+2026-12-23T23:16:44.7392925Z 2026/12/24 00:16:36 INFO http request method=POST path=/api/v1/tasks/WL-2/state status=200 duration=7.931011ms
+2026-12-23T23:16:44.7410367Z 2026/12/24 00:16:36 INFO http request method=GET path=/ status=200 duration=4.954547ms
+2026-12-23T23:16:44.7431747Z 2026/12/24 00:16:36 INFO http request method=PATCH path=/api/v1/rules/WL-REQ-1 status=200 duration=11.349045ms
+2026-12-23T23:16:44.7462008Z 2026/12/24 00:16:36 INFO http request method=POST path=/api/v1/tasks status=201 duration=27.222047ms
+2026-12-23T23:16:44.7479019Z 2026/12/24 00:16:36 INFO http request method=GET path=/api/v1/tasks status=200 duration=2.135783ms
+2026-12-23T23:16:44.7581916Z 2026/12/24 00:16:37 INFO http request method=DELETE path=/api/v1/docs/1 status=422 duration=1.497253ms
+2026-12-23T23:16:44.7605841Z 2026/12/24 00:16:37 INFO http request method=POST path=/otlp/v1/logs status=400 duration=391.655µs
+2026-12-23T23:16:44.7630586Z 2026/12/24 00:16:37 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.7649436Z 2026/12/24 00:16:37 INFO http request method=POST path=/otlp/v1/logs status=403 duration=819.305µs
+2026-12-23T23:16:44.7670745Z 2026/12/24 00:16:38 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.7694021Z 2026/12/24 00:16:38 INFO http request method=POST path=/api/v1/tasks status=422 duration=673.158µs
+2026-12-23T23:16:44.7712630Z 2026/12/24 00:16:38 INFO http request method=POST path=/api/v1/tasks status=201 duration=10.519156ms
+2026-12-23T23:16:44.7731094Z 2026/12/24 00:16:39 WARN web UI is serving unauthenticated: no login provider is configured and LODE_WEB_OPEN is set; every page and every creation form is reachable by anyone who can reach this port
+2026-12-23T23:16:44.7753014Z 2026/12/24 00:16:39 INFO http request method=POST path=/api/v1/docs status=201 duration=52.567115ms
+2026-12-23T23:16:44.7774075Z 2026/12/24 00:16:40 INFO http request method=POST path=/api/v1/docs status=201 duration=51.02455ms
+2026-12-23T23:16:44.7789909Z 2026/12/24 00:16:40 INFO http request method=POST path=/api/v1/tasks status=201 duration=5.122787ms
+2026-12-23T23:16:44.7793730Z 2026/12/24 00:16:40 INFO http request method=POST path=/api/v1/tasks status=201 duration=25.678075ms
+2026-12-23T23:16:44.7793988Z 2026/12/24 00:16:40 INFO http request method=GET path=/auth/callback status=302 duration=5.544264ms
+2026-12-23T23:16:44.7794323Z 2026/12/24 00:16:40 INFO http request method=POST path=/home/reviewed status=422 duration=483.437µs
+2026-12-23T23:16:44.7794534Z --- FAIL: TestFanoutOverflowClosesSlowConnection (1.43s)
+2026-12-23T23:16:44.7795000Z     eventstream_internal_test.go:353: stream closed before "id: 506"
+2026-12-23T23:16:44.7795308Z 2026/12/24 00:16:41 INFO http request method=POST path=/api/v1/skills/recommend status=200 duration=2.009440929s
+2026-12-23T23:16:44.7795866Z 2026/12/24 00:16:44 WARN check app event subscriptions err="github GET http://127.0.0.1:46697/app: Get \"http://127.0.0.1:46697/app\": context deadline exceeded"
+2026-12-23T23:16:44.7796591Z 2026/12/24 00:16:44 WARN discover repo done_state repo=acme/widgets err="github GET http://127.0.0.1:46697/repos/acme/widgets/installation: Get \"http://127.0.0.1:46697/repos/acme/widgets/installation\": context deadline exceeded"
+2026-12-23T23:16:44.7796689Z FAIL
+2026-12-23T23:16:44.7796905Z FAIL	github.com/sunstoneinstitute/worklode/internal/api	29.178s
+2026-12-23T23:16:44.7797111Z ok  	github.com/sunstoneinstitute/worklode/internal/archive	2.252s
+2026-12-23T23:16:44.7797319Z ok  	github.com/sunstoneinstitute/worklode/internal/blobref	(cached)
+2026-12-23T23:16:44.7797533Z ok  	github.com/sunstoneinstitute/worklode/internal/blobstore	(cached)
+2026-12-23T23:16:44.7797770Z ?   	github.com/sunstoneinstitute/worklode/internal/buildinfo	[no test files]
+2026-12-23T23:16:44.7797957Z ok  	github.com/sunstoneinstitute/worklode/internal/cli	9.469s
+2026-12-23T23:17:11.6459463Z ok  	github.com/sunstoneinstitute/worklode/internal/cmd	55.747s
+2026-12-23T23:17:11.6460036Z ok  	github.com/sunstoneinstitute/worklode/internal/corpusindex	(cached)
+2026-12-23T23:17:11.6460529Z ok  	github.com/sunstoneinstitute/worklode/internal/derive	(cached)
+2026-12-23T23:17:11.6460992Z ok  	github.com/sunstoneinstitute/worklode/internal/designdoc	1.236s
+2026-12-23T23:17:11.6461456Z ok  	github.com/sunstoneinstitute/worklode/internal/disttest	1.454s
+2026-12-23T23:17:11.6461906Z ok  	github.com/sunstoneinstitute/worklode/internal/embed	(cached)
+2026-12-23T23:17:11.6462359Z ok  	github.com/sunstoneinstitute/worklode/internal/eventbus	3.558s
+2026-12-23T23:17:11.6469695Z ok  	github.com/sunstoneinstitute/worklode/internal/ffmpeg	(cached)
+2026-12-23T23:17:11.6470559Z ok  	github.com/sunstoneinstitute/worklode/internal/gate	(cached)
+2026-12-23T23:17:11.6471247Z ok  	github.com/sunstoneinstitute/worklode/internal/gitexec	1.849s
+2026-12-23T23:17:11.6471953Z ok  	github.com/sunstoneinstitute/worklode/internal/githooks	(cached)
+2026-12-23T23:17:11.6472698Z ok  	github.com/sunstoneinstitute/worklode/internal/githubauth	(cached)
+2026-12-23T23:17:11.6473436Z ok  	github.com/sunstoneinstitute/worklode/internal/graphproj	1.102s
+2026-12-23T23:17:11.6474360Z ?   	github.com/sunstoneinstitute/worklode/internal/graphproj/graphtest	[no test files]
+2026-12-23T23:17:11.6475187Z ok  	github.com/sunstoneinstitute/worklode/internal/graphserver	(cached)
+2026-12-23T23:17:11.6490220Z ?   	github.com/sunstoneinstitute/worklode/internal/oidc/oidctest	[no test files]
+2026-12-23T23:17:11.6503245Z ok  	github.com/sunstoneinstitute/worklode/internal/statusline	1.267s
+2026-12-23T23:17:20.2969404Z ok  	github.com/sunstoneinstitute/worklode/internal/store	64.717s
+2026-12-23T23:17:20.2969949Z ok  	github.com/sunstoneinstitute/worklode/internal/storederive	2.642s
+2026-12-23T23:17:20.2970456Z ok  	github.com/sunstoneinstitute/worklode/internal/summary	(cached)
+2026-12-23T23:17:20.2970929Z ok  	github.com/sunstoneinstitute/worklode/internal/tokencrypt	(cached)
+2026-12-23T23:17:20.2971410Z ok  	github.com/sunstoneinstitute/worklode/internal/typesafe	(cached)
+2026-12-23T23:17:20.2971909Z ok  	github.com/sunstoneinstitute/worklode/internal/ui	1.223s
+2026-12-23T23:17:20.2972548Z ok  	github.com/sunstoneinstitute/worklode/internal/watcher	(cached)
+2026-12-23T23:17:20.2973196Z ok  	github.com/sunstoneinstitute/worklode/internal/webapp	(cached)
+2026-12-23T23:17:20.2973650Z ok  	github.com/sunstoneinstitute/worklode/internal/worktree	(cached)
+2026-12-23T23:17:20.2974346Z FAIL
+2026-12-23T23:17:20.3299412Z make: *** [Makefile:36: test] Error 1
+2026-12-23T23:17:20.3314937Z ##[error]Process completed with exit code 2.
+2026-12-23T23:17:20.3386723Z ##[group]Run docker rm -f "oxigraph-ci-51461539786-1" || true
+2026-12-23T23:17:20.3387439Z [36;1mdocker rm -f "oxigraph-ci-51461539786-1" || true[0m
+2026-12-23T23:17:20.3413988Z shell: /usr/bin/bash -e {0}
+2026-12-23T23:17:20.3414422Z env:
+2026-12-23T23:17:20.3414736Z   GOTOOLCHAIN: local
+2026-12-23T23:17:20.3415153Z   TEST_SPARQL_URL: http://127.0.0.1:33397
+2026-12-23T23:17:20.3415607Z ##[endgroup]
