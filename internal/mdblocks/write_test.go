@@ -30,6 +30,7 @@ func TestNormalize(t *testing.T) {
 		{"needless escape dropped", "a \\* b\n", "a * b\n"},
 		{"code span with backtick", "`` a`b ``\n", "``a`b``\n"},
 		{"link", "[a **b**](http://x) <http://y> http://z.io\n", "[a **b**](http://x) <http://y> <http://z.io>\n"},
+		{"link with no text", "[](http://x)\n", "[](http://x)\n"},
 		{"emoji", "a :tada: b\n", "a 🎉 b\n"},
 		{"fence", "~~~\na\n```\n~~~\n", "````\na\n```\n````\n"},
 		{"mermaid", "```{mermaid}\ngraph TD\n```\n", "```{mermaid}\ngraph TD\n```\n"},

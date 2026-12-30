@@ -64,6 +64,8 @@ func TestParseConstructs(t *testing.T) {
 		{"footnote", "[^1]: A note.\n", "source", "[^1]: A note.", ""},
 		{"fence in a quote", "> ```\n> x\n> ```\n", "source", "> ```\n> x\n> ```", ""},
 		{"no final newline", "<!-- c -->", "source", "<!-- c -->", ""},
+		{"link with no text", "a [](http://x) b\n", "source", "a [](http://x) b", ""},
+		{"link with no text in a table", "| a |\n|---|\n| [](http://x) |\n", "source", "| a |\n|---|\n| [](http://x) |", ""},
 		{"quote of two paragraphs", "> a\n>\n> b\n", "source", "> a\n>\n> b", ""},
 	}
 	for _, c := range cases {

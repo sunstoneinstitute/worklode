@@ -1,0 +1,24 @@
+{
+  "blocks": [
+    {
+      "type": "source",
+      "props": {
+        "markdown": "Before [](http://x) after."
+      },
+      "range": {
+        "start": 0,
+        "end": 26
+      }
+    },
+    {
+      "type": "source",
+      "props": {
+        "markdown": "| a | b |\n|---|---|\n| [](http://x) | 1 |"
+      },
+      "range": {
+        "start": 28,
+        "end": 68
+      }
+    }
+  ]
+}
