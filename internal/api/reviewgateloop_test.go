@@ -1,0 +1,415 @@
+package api
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
+
+	"github.com/sunstoneinstitute/worklode/internal/githubauth"
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/review"
+	"github.com/sunstoneinstitute/worklode/internal/store"
+)
+
+// gatePR is a pull request as the fake GitHub of these tests has it.
+type gatePR struct {
+	sha, base, mergeable string
+	closed, armed        bool
+}
+
+// gateLoopEnv is a review gate loop over project proj, with acme/widgets under
+// enforce, and the GitHub it talks to. The test and the loop take turns, so nothing
+// here is locked.
+type gateLoopEnv struct {
+	t   *testing.T
+	s   *server
+	l   *reviewGateLoop
+	reg *prometheus.Registry
+	now time.Time
+	prs map[int64]*gatePR
+	// fail answers a request by its method and last path element, or by the
+	// GraphQL mutation in it, with a code instead of doing it. 200 does it and
+	// loses the answer.
+	fail  map[string]int
+	calls []string // every write, in order
+}
+
+const gateLoopRepo = "acme/widgets"
+
+func gateSHA(c string) string { return strings.Repeat(c, 40) }
+
+func newGateLoopEnv(t *testing.T) *gateLoopEnv {
+	t.Helper()
+	t.Parallel()
+	e := &gateLoopEnv{t: t, reg: prometheus.NewRegistry(), now: time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC), prs: map[int64]*gatePR{}, fail: map[string]int{}}
+	srv := httptest.NewServer(http.HandlerFunc(e.serve))
+	t.Cleanup(srv.Close)
+	st := store.OpenTestStore(t)
+	st.SetNowFunc(func() time.Time { return e.now })
+	e.s = &server{st: st, log: slog.New(slog.DiscardHandler), reviewGateKick: make(chan struct{}, 1),
+		appAuth: &githubauth.AppAuth{AppID: "1", Key: appTestKey(), BaseURL: srv.URL}}
+	e.s.initMetrics(e.reg)
+	e.s.reviewMetrics = review.NewMetrics(e.reg)
+	e.l = newReviewGateLoop(e.s, reviewGateEvery)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.CreateActor(ctx, "bot", "agent", "bot", false))
+	must(st.CreateActor(ctx, "kim", "human", "kim", false))
+	must(st.EnsureServiceActor(ctx, store.GateActorID, "Worklode"))
+	must(st.CreateProject(ctx, "proj", "Proj", "PR"))
+	must(st.AddRepo(ctx, "proj", gateLoopRepo))
+	e.gate("enforce")
+	return e
+}
+
+func (e *gateLoopEnv) gate(mode string) {
+	e.t.Helper()
+	if err := e.s.st.SetProjectSettings(e.t.Context(), "proj", map[string]json.RawMessage{
+		"review_gate": json.RawMessage(`"` + mode + `"`), "review_agent": json.RawMessage(`"bot"`)}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	p := strings.TrimPrefix(r.URL.Path, "/repos/"+gateLoopRepo)
+	what := r.Method + " " + path.Base(p)
+	if p == "/graphql" {
+		_, what, _ = strings.Cut(string(body), "{")
+		what, _, _ = strings.Cut(what[strings.Index(what, "{")+1:], "(")
+	}
+	if r.Method != http.MethodGet && !strings.HasSuffix(p, "/access_tokens") {
+		e.calls = append(e.calls, what)
+	}
+	code := e.fail[what]
+	if code != 0 && code != http.StatusOK {
+		w.WriteHeader(code)
+		io.WriteString(w, `{"message":"no"}`)
+		return
+	}
+	object := func(n int64, pr *gatePR) map[string]any {
+		state := "open"
+		if pr.closed {
+			state = "closed"
+		}
+		out := map[string]any{"number": n, "state": state, "node_id": "PR", "mergeable_state": pr.mergeable,
+			"head": map[string]any{"ref": "side", "sha": pr.sha}, "updated_at": e.now,
+			"base": map[string]any{"ref": pr.base, "repo": map[string]any{"default_branch": "main"}}}
+		if pr.armed {
+			out["auto_merge"] = map[string]any{}
+		}
+		return out
+	}
+	var reply any = map[string]any{}
+	var n int64
+	if strings.HasPrefix(p, "/pulls/") {
+		fmt.Sscanf(p, "/pulls/%d", &n)
+	}
+	pr := e.prs[n]
+	switch {
+	case p == "/installation":
+		reply = map[string]any{"id": 7}
+	case strings.HasSuffix(p, "/access_tokens"):
+		reply = map[string]any{"token": "ghs_test"}
+	case p == "":
+		reply = map[string]any{"default_branch": "main", "allow_squash_merge": true}
+	case strings.HasPrefix(p, "/rules/"):
+		reply = []any{map[string]any{"type": "required_status_checks", "parameters": map[string]any{
+			"required_status_checks": []any{map[string]any{"context": "worklode/review"}, map[string]any{"context": "ci"}}}}}
+	case strings.HasPrefix(p, "/commits/"):
+		list := []any{}
+		for n, pr := range e.prs {
+			if !pr.closed && strings.Contains(p, pr.sha) {
+				list = append(list, object(n, pr))
+			}
+		}
+		reply = list
+	case strings.HasSuffix(p, "/merge"):
+		if strings.Contains(string(body), pr.sha) {
+			pr.closed = true
+		} else {
+			w.WriteHeader(http.StatusConflict)
+		}
+	case what == "enablePullRequestAutoMerge":
+		e.prs[1].armed = strings.Contains(string(body), e.prs[1].sha)
+	case what == "disablePullRequestAutoMerge":
+		e.prs[1].armed = false
+	case strings.HasPrefix(p, "/pulls/"):
+		reply = object(n, pr)
+	case strings.HasPrefix(p, "/statuses/"):
+		var st githubauth.CommitStatus
+		json.Unmarshal(body, &st)
+		e.calls[len(e.calls)-1] = fmt.Sprintf("%.1s %s", path.Base(p), st.State)
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if code == http.StatusOK {
+		panic(http.ErrAbortHandler)
+	}
+	json.NewEncoder(w).Encode(reply)
+}
+
+// open has GitHub and Worklode know pull request n at sha.
+func (e *gateLoopEnv) open(n int64, sha string) {
+	e.t.Helper()
+	e.prs[n] = &gatePR{sha: sha, base: "main", mergeable: "clean"}
+	if err := e.s.st.Tx(e.t.Context(), func(tx *sql.Tx) error {
+		_, _, err := store.UpsertPR(tx, store.PullRequest{Repo: gateLoopRepo, Number: n, State: "open", HeadRef: "side",
+			HeadSHA: sha, BaseRef: "main", UpdatedAt: e.now}, "")
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.s.st.RecordMergeStatus(e.t.Context(), store.MergeStatus{Repo: gateLoopRepo, SHA: sha}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *gateLoopEnv) review(n int64) model.Review {
+	e.t.Helper()
+	list, err := e.s.st.ListReviews(e.t.Context(), model.ReviewListParams{Open: true})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	i := slices.IndexFunc(list, func(r model.Review) bool { return r.PRNumber == n })
+	if i < 0 {
+		e.t.Fatalf("no review of #%d in %+v", n, list)
+	}
+	return list[i]
+}
+
+func (e *gateLoopEnv) decide(n int64, verdict string) {
+	e.t.Helper()
+	r := e.review(n)
+	in := model.ReviewRoundInput{Verdict: verdict, Client: "agent"}
+	for _, p := range r.Pulls {
+		in.Heads = append(in.Heads, p.ReviewHead)
+	}
+	if err := e.s.recordEvent(e.t.Context(), "cli", "review.round", map[string]any{}, func(tx *sql.Tx, eventID int64) error {
+		_, err := store.SubmitReviewerRound(tx, e.now, r.ID, in, store.Reviewer{Actor: "bot", Judged: true}, eventID)
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// pass runs one pass and checks what it wrote to GitHub, in any order.
+func (e *gateLoopEnv) pass(when string, want ...string) {
+	e.t.Helper()
+	e.calls = nil
+	e.l.pass(e.t.Context())
+	slices.Sort(e.calls)
+	slices.Sort(want)
+	if !slices.Equal(e.calls, want) {
+		e.t.Errorf("%s: wrote %q, want %q", when, e.calls, want)
+	}
+}
+
+// counted is the counter name whose label values are labels, in any order.
+func (e *gateLoopEnv) counted(name string, labels ...string) float64 {
+	e.t.Helper()
+	families, err := e.reg.Gather()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, f := range families {
+		for _, m := range f.GetMetric() {
+			if f.GetName() == name && !slices.ContainsFunc(m.GetLabel(), func(l *dto.LabelPair) bool { return !slices.Contains(labels, l.GetValue()) }) {
+				return m.GetCounter().GetValue()
+			}
+		}
+	}
+	e.t.Fatalf("no %s%v", name, labels)
+	return 0
+}
+
+// TestReviewStatusRetries: a commit GitHub refuses does not hold the others, an
+// outage costs one call per wait, and a post whose answer was lost is done again
+// (WL-REQ-1777).
+func TestReviewStatusRetries(t *testing.T) {
+	e := newGateLoopEnv(t)
+	e.open(1, gateSHA("a"))
+	e.open(2, gateSHA("b"))
+	e.fail["POST "+gateSHA("a")] = http.StatusUnprocessableEntity
+	e.pass("one refused", "POST "+gateSHA("a"), "b pending")
+	e.pass("at once again")
+	delete(e.fail, "POST "+gateSHA("a"))
+	e.now = e.now.Add(reviewGateEvery)
+	e.pass("taken", "a pending")
+
+	e.open(1, gateSHA("c"))
+	e.open(2, gateSHA("d"))
+	e.fail["POST "+gateSHA("c")] = http.StatusBadGateway
+	e.fail["POST "+gateSHA("d")] = http.StatusBadGateway
+	e.pass("an outage", "POST "+gateSHA("c"))
+	e.pass("waiting it out")
+	clear(e.fail)
+	e.now = e.now.Add(reviewGateEvery)
+	e.fail["POST "+gateSHA("c")] = http.StatusOK
+	e.pass("a lost answer", "c pending")
+	clear(e.fail)
+	e.now = e.now.Add(4 * reviewGateEvery)
+	e.pass("posted again", "c pending", "d pending")
+	e.pass("nothing left")
+
+	unlock, ok, err := e.s.st.LockReviewGate(t.Context())
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	e.open(1, gateSHA("e"))
+	if e.calls = nil; !e.l.pass(t.Context()) || len(e.calls) > 0 {
+		t.Errorf("while another server runs a pass: wrote %q", e.calls)
+	}
+	unlock()
+	e.pass("alone again", "e pending")
+}
+
+// TestReviewStatusHolds: a success goes out only after GitHub was seen to have the
+// approved commit, on the approved branch and in no other pull request. Whatever
+// it has instead is stored.
+func TestReviewStatusHolds(t *testing.T) {
+	e := newGateLoopEnv(t)
+	approve := func(sha string) {
+		t.Helper()
+		e.open(1, sha)
+		e.pass("before a verdict", sha[:1]+" pending")
+		e.decide(1, "approved")
+		e.prs[1].mergeable = "unknown" // so it is not landed
+	}
+	approve(gateSHA("a"))
+	e.prs[1].sha = gateSHA("b") // the delivery of this push is still on its way
+	e.pass("pushed since", "a pending")
+	e.pass("the push is stored", "b pending")
+	if pr, err := e.s.st.GetPR(t.Context(), gateLoopRepo, 1); err != nil || pr.HeadSHA != gateSHA("b") {
+		t.Errorf("stored pull request = %+v, %v", pr, err)
+	}
+
+	approve(gateSHA("c"))
+	e.prs[1].base = "release"
+	e.pass("moved to another branch", "c pending")
+	e.pass("the move is stored")
+	e.prs[1].base = "main"
+
+	approve(gateSHA("d"))
+	e.prs[2] = &gatePR{sha: gateSHA("d"), base: "release"}
+	e.pass("another pull request at the commit", "d pending")
+	e.pass("the other is stored")
+	e.now = e.now.Add(reviewGateEvery)
+	e.pass("the status says who has to look", "d pending")
+	e.prs[2].closed = true
+	if _, err := e.s.syncPull(t.Context(), gateLoopRepo, &githubauth.PRFacts{Number: 2, State: "closed",
+		Raw: json.RawMessage(`{"number":2,"state":"closed","updated_at":"2026-12-30T00:00:00Z"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	e.now = e.now.Add(reviewGateMaxDelay)
+	e.pass("the other closed", "d success")
+
+	approve(gateSHA("e"))
+	e.fail["GET 1"] = http.StatusBadGateway
+	e.pass("GitHub cannot be asked", "e pending")
+	e.pass("not asked again at once")
+	clear(e.fail)
+	e.now = e.now.Add(reviewGateMaxDelay)
+	e.pass("it can again", "e success")
+	for outcome, want := range map[string]float64{"success": 2, "held": 4, "error": 0, "failure": 0} {
+		if got := e.counted("worklode_review_status_posts_total", outcome); got != want {
+			t.Errorf("worklode_review_status_posts_total{%s} = %v, want %v", outcome, got, want)
+		}
+	}
+	if got := e.counted("worklode_review_gate_syncs_total", "repaired"); got != 4 {
+		t.Errorf("worklode_review_gate_syncs_total{repaired} = %v, want 4", got)
+	}
+}
+
+// TestReviewLanding: an approved pull request is merged at the approved head alone,
+// tried again when GitHub refuses or does not answer, and taken back.
+func TestReviewLanding(t *testing.T) {
+	e := newGateLoopEnv(t)
+	ready := func(sha, mergeable string) {
+		t.Helper()
+		e.open(1, sha)
+		e.pass("before a verdict", sha[:1]+" pending")
+		e.decide(1, "approved")
+		e.prs[1].mergeable = mergeable
+	}
+	ready(gateSHA("a"), "dirty")
+	e.pass("conflicts", "a success")
+	e.prs[1].mergeable = "clean"
+	e.pass("not looked at again at once")
+	e.now = e.now.Add(reviewGateEvery)
+	e.fail["PUT merge"] = http.StatusMethodNotAllowed
+	e.pass("GitHub refuses", "PUT merge")
+	clear(e.fail)
+	e.now = e.now.Add(2 * reviewGateEvery)
+	e.pass("GitHub merges", "PUT merge")
+	e.now = e.now.Add(time.Hour)
+	e.pass("merged, and its delivery was lost")
+
+	ready(gateSHA("b"), "blocked")
+	e.pass("checks are running", "b success", "enablePullRequestAutoMerge")
+	if !e.prs[1].armed {
+		t.Fatal("auto-merge is off")
+	}
+	e.decide(1, "changes_requested")
+	e.fail["disablePullRequestAutoMerge"] = http.StatusBadGateway
+	e.pass("rejected during an outage", "b failure", "disablePullRequestAutoMerge")
+	e.pass("not tried again at once")
+	clear(e.fail)
+	e.now = e.now.Add(reviewGateEvery)
+	e.pass("taken back", "disablePullRequestAutoMerge")
+	if e.prs[1].armed {
+		t.Error("auto-merge is still on")
+	}
+	e.pass("taken back once")
+
+	// A lost answer: what was asked for is there, so nothing is asked again.
+	ready(gateSHA("c"), "blocked")
+	e.fail["enablePullRequestAutoMerge"] = http.StatusOK
+	e.pass("the answer is lost", "c success", "enablePullRequestAutoMerge")
+	clear(e.fail)
+	e.now = e.now.Add(time.Hour)
+	e.pass("found done")
+	e.pass("nothing left")
+
+	// Turning the gate down takes it back too.
+	e.gate("advisory")
+	e.pass("advisory", "c success", "disablePullRequestAutoMerge")
+
+	for op, want := range map[[2]string]float64{
+		{"merge", "ok"}: 1, {"merge", "refused"}: 1, {"merge", "waiting"}: 1,
+		{"auto_merge", "ok"}: 2, {"auto_merge", "error"}: 1, {"cancel", "ok"}: 2, {"cancel", "error"}: 1,
+	} {
+		if got := e.counted("worklode_review_landings_total", op[0], op[1]); got != want {
+			t.Errorf("worklode_review_landings_total%v = %v, want %v", op, got, want)
+		}
+	}
+	events, err := e.s.st.ListEvents(t.Context(), store.EventFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := map[string]int{}
+	for _, ev := range events {
+		n[ev.Type]++
+	}
+	if n["pr.merge_requested"] != 4 || n["pr.merge_result"] != 4 || n["pr.merge_cancelled"] != 2 {
+		t.Errorf("landing events = %v", n)
+	}
+}

@@ -207,7 +207,7 @@ func (l *reviewGateLoop) statuses(ctx context.Context) (more bool) {
 		}
 		outcome := g.State
 		var unsure error
-		if len(g.Stands) > 0 || g.On != "" {
+		if g.State == "success" && (len(g.Stands) > 0 || g.On != "") {
 			var why string
 			if why, unsure = l.hold(ctx, g); why != "" {
 				g.State, g.Description, outcome = "pending", review.StatusDescription(why), "held"
