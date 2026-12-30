@@ -20,11 +20,12 @@ type CrewMember struct {
 // /api/v1/projects/{id}/participants. An empty roster is an empty list, not
 // null. LeadHandoff is the project's pending lead-handoff ceremony, absent
 // when none is open: the ceremony is roster state. Invitations are everyone
-// invited to the project, those who have not joined yet first.
+// invited to the project, those who have not joined yet first, and absent when
+// nobody was.
 type ParticipantListResponse struct {
 	Participants []CrewMember     `json:"participants"`
 	LeadHandoff  *LeadHandoff     `json:"lead_handoff,omitempty"`
-	Invitations  []CrewInvitation `json:"invitations"`
+	Invitations  []CrewInvitation `json:"invitations,omitempty"`
 }
 
 // CrewInvitation is one person invited to a project's Crew before they can

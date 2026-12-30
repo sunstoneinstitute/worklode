@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -452,6 +453,61 @@ func TestProjectCrewAdd(t *testing.T) {
 	}
 	if len(crew) != 2 {
 		t.Fatalf("crew = %+v, want 2 members", crew)
+	}
+}
+
+// TestProjectCrewInvitations covers inviting somebody who has no actor yet:
+// they show on the roster as invited, `crew link` puts them on the Crew, and
+// `crew withdraw` takes an unused invitation back.
+func TestProjectCrewInvitations(t *testing.T) {
+	st, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	if err := st.CreateActor(context.Background(), "eva", "human", "Eva Ng", false); err != nil {
+		t.Fatal(err)
+	}
+	run := func(want string, args ...string) string {
+		t.Helper()
+		out, err := runLode(t, append([]string{"project", "crew"}, args...)...)
+		if err != nil {
+			t.Fatalf("crew %v: %v\noutput: %s", args, err, out)
+		}
+		if !strings.Contains(out, want) {
+			t.Fatalf("crew %v = %q, want %q", args, out, want)
+		}
+		return out
+	}
+	invite := func(args ...string) string {
+		t.Helper()
+		var inv model.CrewInvitation
+		out := run("", append([]string{"add", "proj", "--json"}, args...)...)
+		if err := json.Unmarshal([]byte(out), &inv); err != nil {
+			t.Fatalf("decode %q: %v", out, err)
+		}
+		return strconv.FormatInt(inv.ID, 10)
+	}
+	eva := invite("--invite", "Dr. Eva Ng", "--email", "eva@example.org", "--role", "domain-expert")
+	run("invited Late Guest to project proj as member (invitation ", "add", "proj", "--invite", "Late Guest")
+	guest := invite("--invite", "Another Guest")
+	if out := run("eva@example.org", "proj"); !strings.Contains(out, "INVITED") || !strings.Contains(out, "Late Guest") {
+		t.Fatalf("roster = %q, want both invited people", out)
+	}
+	run("added eva to project proj as domain-expert", "link", "proj", eva, "eva")
+	run("withdrew invitation "+guest, "withdraw", "proj", guest)
+	if out := run("eva", "proj"); strings.Contains(out, "eva@example.org") || strings.Contains(out, "Another Guest") {
+		t.Fatalf("roster = %q, want Eva as a member and the other guest gone", out)
+	}
+
+	for _, args := range [][]string{
+		{"add", "proj"},
+		{"add", "proj", "eva", "--invite", "Dr. Eva Ng"},
+		{"add", "proj", "eva", "--email", "eva@example.org"},
+		{"add", "proj", "--invite", "Dr. Eva Ng", "--lead"},
+		{"withdraw", "proj", eva},
+		{"link", "proj", "999999", "eva"},
+	} {
+		if out, err := runLode(t, append([]string{"project", "crew"}, args...)...); err == nil {
+			t.Errorf("crew %v: want an error, got %q", args, out)
+		}
 	}
 }
 
