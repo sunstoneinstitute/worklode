@@ -501,29 +501,21 @@ type server struct {
 	// see web.go's navWrap and metrics.go's observeNavigation.
 	navigations *prometheus.CounterVec
 
-	// homeRenders counts Home page renders, by mode (actor, open, empty);
-	// see web.go's homePage and metrics.go's observeHomeRender. navWrap
-	// already counts the "home" destination by outcome — this one says which
-	// Home the viewer got.
+	// homeRenders counts Home reads (GET /api/v1/home), by mode (actor, open,
+	// empty): which Home the viewer got. See home.go's getHome and
+	// metrics.go's observeHomeRender.
 	homeRenders *prometheus.CounterVec
 
 	// spaRequests counts requests the SPA handler answered on the public host
 	// (WL-REQ-1304), by outcome; see spaOutcomes.
 	spaRequests *prometheus.CounterVec
 
-	// inboxRenders counts cross-project inbox page renders (GET /inbox,
-	// WL-REQ-347), by outcome (empty, rendered); see inbox.go's inboxPage and
-	// metrics.go's observeInboxRender. navWrap already counts the "inbox"
-	// destination by outcome — this one says whether the viewer had anything
-	// waiting on them.
+	// inboxRenders counts cross-project inbox reads (GET /api/v1/inbox,
+	// WL-REQ-347), by outcome (empty, rendered): whether the viewer had
+	// anything waiting on them. See inbox.go's getInbox and metrics.go's
+	// observeInboxRender.
 	inboxRenders *prometheus.CounterVec
 
-	// formSubmissions counts the web UI's form POSTs, by form (deliverable,
-	// task_restore, ...) and outcome; see webform.go and
-	// observeFormSubmission.
-	// These are the cockpit's form writes; the Progress page's script writes
-	// are counted by progressWrites.
-	formSubmissions *prometheus.CounterVec
 	// progressWrites counts the Progress page's script writes (WL-REQ-1338), by
 	// route and outcome; see webform.go and observeProgressWrite.
 	progressWrites *prometheus.CounterVec
@@ -626,7 +618,7 @@ type server struct {
 	fan eventFanout
 
 	// progressStreamsActive is the number of open Progress page follows
-	// (GET /projects/{id}/progress/events, WL-REQ-1339) and progressStreamFramesSent
+	// (GET /api/v1/projects/{id}/progress/events, WL-REQ-1339) and progressStreamFramesSent
 	// the frames pushed over them; see progress.go. A per-project label is
 	// deliberately not added: unlike the log follow, one of these opens
 	// per Progress page view, so a project label here would be the page's own
@@ -640,7 +632,7 @@ type server struct {
 	eventStreamEventsWithheld *prometheus.CounterVec
 
 	// activityStreamsActive and activityStreamFramesSent are the same pair
-	// for the task page's Activity follow (GET /tasks/{id}/activity/events,
+	// for the task page's Activity follow (GET /api/v1/tasks/{id}/activity/events,
 	// WL-REQ-1237).
 	activityStreamsActive    prometheus.Gauge
 	activityStreamFramesSent prometheus.Counter
@@ -721,6 +713,12 @@ type server struct {
 	// observeProbeReport.
 	probeReports *prometheus.CounterVec
 
+	// projectActivityReads counts the project Activity page's reads, by kind
+	// filter and outcome.
+	projectActivityReads *prometheus.CounterVec
+	// deliveryLists counts reads of every project's deliverables, by whether
+	// they were filtered and outcome; see deliveries.go.
+	deliveryLists *prometheus.CounterVec
 	// deliverableReports counts user-reported deliverable state (WL-RULE-121),
 	// by source (cli, web) and outcome (reported, refused, invalid, not_found,
 	// error);
@@ -831,52 +829,18 @@ func (s *server) registerCockpit(r *router) {
 	// global destinations (WL-REQ-331) and the project-local
 	// destinations below each record one
 	// worklode_web_navigation_requests_total observation via navWrap; the
-	// routes Home, Reviews and Deliveries kept after leaving that list record
+	// routes Reviews and Deliveries kept after leaving that list record
 	// theirs the same way.
-	r.web("GET /{$}", s.navWrap("home", s.homePage))
-	r.web("POST /home/reviewed", s.navWrap("brief_review", s.requireSession(permWebWrite, s.reviewedThroughNow)))
 	// The literal-segment patterns win over the {section} wildcard below for
 	// the destinations that are built; everything else still lands on the
 	// honest placeholder.
-	r.web("GET /projects/{id}/milestones", s.navWrap("milestones", s.milestonesPage))
-	r.web("POST /projects/{id}/milestones/{mid}/references", s.navWrap("milestones", s.addMilestoneReferenceFromForm))
-	r.web("GET /projects/{id}/progress", s.navWrap("progress", s.progressPage))
-	r.web("GET /projects/{id}/progress/events", s.progressEvents)
-	// Not navWrapped: fragments are fetched by the page script, never
-	// navigated to directly, like the events stream above.
-	r.web("GET /projects/{id}/progress/spec/{doc}", s.progressRowFragment)
-	r.web("GET /projects/{id}/progress/summary", s.progressSummaryFragment)
 	// Not navWrapped: the page script fetches it and reads JSON back, so it
-	// is never a navigated page (WL-REQ-1338 rule 4), like /preview.
-	r.web("POST /projects/{id}/progress/accept", s.progressAccept)
-	r.web("POST /projects/{id}/progress/plan", s.progressPlan)
-	r.web("POST /projects/{id}/progress/rally/add", s.progressRallyAdd)
-	r.web("POST /projects/{id}/progress/rally/confirm", s.progressRallyConfirm)
-	r.web("POST /projects/{id}/progress/rally/discard", s.progressRallyDiscard)
-	r.web("POST /projects/{id}/progress/merge", s.progressMerge)
+	// is never a navigated page (WL-REQ-1338 rule 4).
 	r.web("POST /projects/{id}/tasks/publish", s.publishTasksFromPage)
-	r.web("GET /projects/{id}/deliverables", s.navWrap("deliverables", s.deliverablesPage))
-	r.web("GET /projects/{id}/deliverables/new", s.navWrap("deliverable_new", s.newDeliverablePage))
-	r.web("POST /projects/{id}/deliverables", s.navWrap("deliverable_new", s.createDeliverableFromForm))
-	r.web("POST /deliverables/{id}/report", s.navWrap("deliverables", s.reportDeliverableFromForm))
-	r.web("GET /projects/{id}/deleted", s.navWrap("deleted", s.deletedPage))
-	r.web("POST /projects/{id}/deleted/tasks/restore", s.navWrap("deleted", s.restoreTaskFromForm))
-	r.web("POST /projects/{id}/deleted/docs/restore", s.navWrap("deleted", s.restoreDocFromForm))
-	// The MarkdownInput component's fragment endpoint (WL-299): not
-	// navWrapped — it answers a fragment to the component's fetch, never a
-	// navigated page.
-	r.web("POST /preview", s.previewMarkdown)
 	r.web("GET /projects/{id}/{section}", s.navWrap("project_section", s.projectSectionPage))
-	r.web("GET /inbox", s.navWrap("inbox", s.inboxPage))
-	r.web("GET /reviews", s.navWrap("reviews", s.reviewsPage))
-	r.web("GET /approvals/{id}", s.navWrap("reviews", s.approvalPage))
-	r.web("GET /deliveries", s.navWrap("deliveries", s.globalPlaceholder("", "Deliveries",
-		"Publication, deployment, and operational delivery evidence arrive with WL-RULE-112 and WL-RULE-121.")))
-	// Knowledge is the document corpus: WL-REQ-331 defines the destination
-	// as "documents and graph-backed expert views", and /docs is the half of
-	// it that exists. /knowledge stays as a redirect so the spec's own
-	// spelling of the URL resolves; it renders no page, so it records no
-	// navigation.
+	// Knowledge is the document index at /docs, which the SPA serves
+	// (WL-REQ-331). /knowledge stays as a redirect so the rule's own spelling
+	// of the URL resolves; it renders no page, so it records no navigation.
 	r.web("GET /knowledge", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/docs", http.StatusFound)
 	})
@@ -884,15 +848,10 @@ func (s *server) registerCockpit(r *router) {
 	// canonical URL below and serve a page only for an entity that has none,
 	// so they are not navWrapped.
 	r.web("GET /tasks/{id}", s.taskPage)
-	r.web("GET /tasks/{id}/activity/events", s.taskActivityEvents)
-	// The document corpus (WL-REQ-164) is read-only in the cockpit: writing
-	// a document is an authoring act performed through the API and the CLI,
-	// where the body — the artifact itself — comes from a file.
-	r.web("GET /docs", s.navWrap("knowledge", s.docsPage))
-	r.web("GET /docs/{id}", s.docPage)
+	r.web("GET /docs/{id}", s.docAddress)
 	// /docs/versions/{id}/{n}, not /docs/{id}/versions/{n}: see routeGuards'
 	// comment on this route in router.go.
-	r.web("GET /docs/versions/{id}/{n}", s.docVersionPage)
+	r.web("GET /docs/versions/{id}/{n}", s.docVersionAddress)
 	// The reference redirect (WL-301): not navWrapped — it answers a 302,
 	// never a page.
 	r.web("GET /docs/ref/{ref...}", s.docRefRedirect)
@@ -903,25 +862,16 @@ func (s *server) registerCockpit(r *router) {
 	// route. ruleRefRedirect only ever 302s, like docRefRedirect above.
 	r.web("GET /projects/{proj}/rule/{n}", s.navWrap("knowledge", s.rulePage))
 	r.web("GET /projects/{proj}/rule/{n}/{ver}", s.navWrap("knowledge", s.rulePage))
-	r.web("POST /projects/{id}/rule/{n}/accept", s.acceptRuleFromPage)
 	r.web("GET /projects/{proj}/term/{slug}", s.navWrap("knowledge", s.termPage))
 	r.web("GET /projects/{proj}/{kind}/{n}", s.projectEntityPage)
 	r.web("GET /projects/{proj}/{kind}/{n}/{ver}", s.projectEntityPage)
 	r.web("GET /rules/{ref}", s.ruleRefRedirect)
 	r.web("GET /{ref}", s.refShortcut)
-	// The drift board (WL-SPEC-82) is the graph-backed half of Knowledge, so it
-	// marks that destination current rather than taking an eighth nav entry
-	// (see primaryNav's doc comment). Read-only: it renders no act.
-	r.web("GET /drift", s.navWrap("drift", s.driftPage))
-	// The cockpit's decide form is session-only: an open instance has no
-	// identity to attribute a decision to. Token subjects decide through
+	// The decide form on a document's page is session-only: an open instance
+	// has no identity to attribute a decision to. Everything else decides through
 	// POST /api/v1/approvals/{id}/decide, which checks group freshness
 	// (WL-REQ-1608).
 	r.web("POST /approvals/{id}/decide", s.navWrap("approval_decide", s.requireSession(permApprovalDecide, s.decideApproval)))
-	// The dependent owner's note on an open impact review (WL-REQ-124), the
-	// other half of that lifecycle: written before a prior approver decides,
-	// and a web-session act like the cockpit's decide form.
-	r.web("POST /approvals/{id}/note", s.navWrap("approval_note", s.requireSession(permApprovalNote, s.noteApproval)))
 	r.public("GET /assets/", s.assetHandler())
 }
 
@@ -993,6 +943,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/tasks", s.createTask)
 	r.api("GET /api/v1/tasks", s.listTasks)
 	r.api("GET /api/v1/tasks/{id}", s.getTask)
+	r.api("GET /api/v1/tasks/{id}/page", s.getTaskPage)
+	r.api("POST /api/v1/projects/{id}/tasks/publish", s.publishTasksInProject)
 	r.api("GET /api/v1/tasks/{id}/brief", s.taskBrief)
 	r.api("GET /api/v1/blockers", s.getBlockers)
 	r.api("GET /api/v1/tasks/{id}/blockers", s.getTaskBlockers)
@@ -1034,6 +986,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/tasks/{id}/fix", s.reportFix)
 	r.api("POST /api/v1/tasks/{id}/reopen", s.reopenTask)
 	r.api("GET /api/v1/tasks/{id}/timeline", s.taskTimeline)
+	r.api("GET /api/v1/tasks/{id}/activity", s.taskActivity)
+	r.api("GET /api/v1/tasks/{id}/activity/events", s.streamTaskActivity)
 	r.api("DELETE /api/v1/tasks/{id}", s.deleteTask)
 	r.api("POST /api/v1/tasks/{id}/undelete", s.undeleteTask)
 	r.api("GET /api/v1/tasks/{id}/blobs", s.listTaskBlobs)
@@ -1046,6 +1000,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/docs/lint", s.lintDocs)
 	r.api("POST /api/v1/docs/covers/resolve", s.resolveExternalCovers)
 	r.api("GET /api/v1/docs/sections", s.listCorpusSections)
+	r.api("GET /api/v1/docs/page", s.getDocPage)
+	r.api("GET /api/v1/docs/page/version", s.getDocVersionPage)
 	r.api("GET /api/v1/docs/{id}", s.getDoc)
 	r.api("GET /api/v1/docs/{id}/progress", s.getSpecProgress)
 	r.api("GET /api/v1/docs/{id}/versions", s.listDocVersions)
@@ -1074,6 +1030,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/refs/rename", s.renameRef)
 	r.api("GET /api/v1/projects/{id}/refs/stats", s.refStats)
 	r.api("GET /api/v1/projects/{id}/terms", s.listTerms)
+	r.api("GET /api/v1/projects/{id}/terms/{slug}", s.getTerm)
 	r.api("PUT /api/v1/docs/{id}/body", s.updateDocBody)
 	r.api("POST /api/v1/docs/{id}/patch", s.patchDoc)
 	r.api("PUT /api/v1/docs/{id}/edges", s.replaceDocEdges)
@@ -1117,7 +1074,9 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 
 	r.api("GET /api/v1/approvals", s.listApprovals)
 	r.api("POST /api/v1/approvals", s.requireApproval)
+	r.api("GET /api/v1/approvals/{id}", s.getApproval)
 	r.api("POST /api/v1/approvals/{id}/decide", s.decideApprovalAPI)
+	r.api("POST /api/v1/approvals/{id}/note", s.noteApprovalAPI)
 
 	r.api("GET /api/v1/skills", s.listSkills)
 	r.api("GET /api/v1/skills/{name}", s.getSkill)
@@ -1150,12 +1109,23 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/projects/{id}/cockpit", s.projectCockpit)
 	r.api("GET /api/v1/projects/{id}/rally", s.getProjectRally)
 	r.api("GET /api/v1/projects/{id}/progress", s.getProjectProgress)
+	r.api("GET /api/v1/projects/{id}/progress/spec/{doc}", s.getProgressSpec)
+	r.api("GET /api/v1/projects/{id}/progress/summary", s.getProgressSummary)
+	r.api("GET /api/v1/projects/{id}/progress/events", s.progressEvents)
+	r.api("POST /api/v1/projects/{id}/progress/accept", s.progressAccept)
+	r.api("POST /api/v1/projects/{id}/progress/plan", s.progressPlan)
+	r.api("POST /api/v1/projects/{id}/progress/rally/add", s.progressRallyAdd)
+	r.api("POST /api/v1/projects/{id}/progress/rally/confirm", s.progressRallyConfirm)
+	r.api("POST /api/v1/projects/{id}/progress/rally/discard", s.progressRallyDiscard)
+	r.api("POST /api/v1/projects/{id}/progress/merge", s.progressMerge)
 	r.api("GET /api/v1/projects/{id}/graph", s.getProjectGraph)
+	r.api("GET /api/v1/projects/{id}/activity", s.getProjectActivity)
 	r.api("GET /api/v1/projects/{id}/deliverables", s.listProjectDeliverables)
 	r.api("POST /api/v1/projects/{id}/deliverables", s.createDeliverable)
 	r.api("PATCH /api/v1/deliverables/{id}", s.patchDeliverable)
 	r.api("POST /api/v1/deliverables/{id}/report", s.reportDeliverable)
 	r.api("GET /api/v1/deliverables/{id}", s.getDeliverable)
+	r.api("GET /api/v1/deliverables", s.listDeliveries)
 	r.api("GET /api/v1/projects/{id}/milestones", s.listProjectMilestones)
 	r.api("POST /api/v1/projects/{id}/milestones", s.createMilestone)
 	r.api("GET /api/v1/milestones/{id}", s.getMilestone)
@@ -1169,6 +1139,10 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/projects/{id}/documents", s.createProjectDocument)
 	r.api("PATCH /api/v1/documents/{id}", s.patchProjectDocument)
 	r.api("DELETE /api/v1/documents/{id}", s.deleteProjectDocument)
+	r.api("GET /api/v1/home", s.getHome)
+	r.api("POST /api/v1/home/reviewed", s.reviewedThroughNow)
+	r.api("GET /api/v1/inbox", s.getInbox)
+	r.api("GET /api/v1/inbox/indicator", s.getInboxIndicator)
 	r.api("GET /api/v1/ideas", s.listIdeas)
 	r.api("POST /api/v1/ideas", s.createIdea)
 	r.api("GET /api/v1/ideas/{id}", s.getIdea)
@@ -1191,7 +1165,6 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/deliverables/{id}/versions", s.listDeliverableVersions)
 	r.api("POST /api/v1/deliverables/{id}/versions", s.submitDeliverableVersion)
 	r.api("GET /api/v1/deliverables/{id}/publish-gate", s.getPublishGate)
-	r.api("POST /api/v1/approvals/{id}/note", s.noteApprovalAPI)
 	r.api("GET /api/v1/projects/{id}/stage", s.getProjectStage)
 	r.api("POST /api/v1/projects/{id}/stage", s.enterStage)
 	r.api("POST /api/v1/projects/{id}/close", s.closeProject)
@@ -1233,6 +1206,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	// 503 without one. The derive POST is admin-only — it replaces org-wide
 	// named graphs.
 	r.api("GET /api/v1/drift", s.getDrift)
+	r.api("GET /api/v1/drift/board", s.getDriftBoard)
 	r.api("GET /api/v1/gaps", s.getGaps)
 	r.api("GET /api/v1/critical-path", s.getCriticalPath)
 	r.api("POST /api/v1/derive", s.postDerive)
@@ -1846,7 +1820,17 @@ func readQuery(r *http.Request, v any) error {
 // ErrUnknownBlob → 422, anything else → 500 with a generic body (the detail
 // is logged, not leaked).
 func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
+	var fe *store.FieldError
 	switch {
+	case errors.As(err, &fe):
+		status := http.StatusUnprocessableEntity
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			status = http.StatusNotFound
+		case errors.Is(err, store.ErrReferenceExists):
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, model.ErrorResponse{Error: fe.Error(), Fields: map[string]string{fe.Field: fe.Msg}})
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not found")
 	// A refusal about this row, not about the endpoint: the document accept

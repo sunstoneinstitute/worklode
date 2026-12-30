@@ -11,7 +11,8 @@ type StageDecision struct {
 
 // StageView is the derived stage (WL-REQ-119). Stage is "" before Research is
 // entered. Carryover lists the ids of open tasks created before the latest
-// transition. RecommendClosure is a recommendation the lead confirms.
+// transition; on an investigation, then those of the deliverables an earlier
+// stage left unfinished. RecommendClosure is a recommendation the lead confirms.
 type StageView struct {
 	Stage            string          `json:"stage"`
 	History          []StageDecision `json:"history"`

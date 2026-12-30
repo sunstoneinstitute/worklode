@@ -88,7 +88,7 @@ func TestHandoffMovesTheLead(t *testing.T) {
 	p.clicked(http.StatusUnprocessableEntity, "mia", "POST", "/lead-handoff/accept", nil, "lena", "dag")
 
 	p.clicked(http.StatusOK, "dag", "POST", "/lead-handoff/accept", nil, `"state":"pending"`, `"incoming_accepted_at"`)
-	p.clicked(http.StatusUnprocessableEntity, "dag", "POST", "/lead-handoff/accept", nil, "already accepted")
+	p.clicked(http.StatusUnprocessableEntity, "dag", "POST", "/lead-handoff/accept", nil, "you already accepted")
 	p.enter(p.tokens["lena"], "report", "we carry on with a gap") // still hers
 	p.clicked(http.StatusOK, "lena", "POST", "/lead-handoff/accept", nil, `"state":"completed"`)
 	if n := countEvents(t, p.st, "crew.lead_changed"); n != 1 {

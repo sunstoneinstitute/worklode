@@ -33,6 +33,9 @@ var (
 	ErrEdgeExists = errors.New("edge already exists")
 	// ErrInvalidInput means a field value failed validation.
 	ErrInvalidInput = errors.New("invalid input")
+	// ErrNotDeleted means an undelete named a live row. It is an
+	// ErrInvalidInput, so a caller that maps only that still answers 422.
+	ErrNotDeleted = fmt.Errorf("not deleted: %w", ErrInvalidInput)
 	// ErrAmbiguousSkill means a bare skill name matched more than one
 	// plugin-qualified skill; the caller must qualify it (WL-REQ-321).
 	ErrAmbiguousSkill = errors.New("ambiguous skill name")
@@ -60,6 +63,9 @@ var (
 	// ErrNotQualified means the decider does not hold the group the approval's
 	// required_role names (WL-REQ-124).
 	ErrNotQualified = errors.New("not qualified to decide this approval")
+	// ErrNotNamedReviewer is the ErrNotQualified of a sign-off the project's
+	// flow puts to one named person.
+	ErrNotNamedReviewer = fmt.Errorf("%w: it waits for the reviewer it names", ErrNotQualified)
 	// ErrNotPriorApprover means the decider never approved the entity an
 	// impact review asks about. WL-REQ-124 puts that question to "a qualified
 	// prior approver": only someone whose own approval is at stake may say
@@ -116,13 +122,20 @@ var (
 
 // FieldError is an ErrInvalidInput that names the one request field at
 // fault by its wire name, so a handler can answer 422 with
-// model.ErrorResponse.Fields (WL-REQ-1811).
+// model.ErrorResponse.Fields (WL-REQ-1811). Err, when set, is the sentinel it
+// is instead: ErrNotFound for a field naming a row that does not exist.
 type FieldError struct {
 	Field, Msg string
+	Err        error
 }
 
 func (e *FieldError) Error() string { return e.Field + ": " + e.Msg }
-func (e *FieldError) Unwrap() error { return ErrInvalidInput }
+func (e *FieldError) Unwrap() error {
+	if e.Err != nil {
+		return e.Err
+	}
+	return ErrInvalidInput
+}
 
 // pgViolation reports whether err is a Postgres error with the given
 // SQLSTATE, optionally narrowed to one named constraint (an empty constraint

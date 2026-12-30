@@ -135,6 +135,7 @@ func toCrewMember(p store.Participant) model.CrewMember {
 		DisplayName: p.DisplayName,
 		Roles:       p.Roles,
 		Lead:        p.IsLead,
+		Deputy:      p.IsDeputy,
 		AddedAt:     p.AddedAt,
 	}
 }

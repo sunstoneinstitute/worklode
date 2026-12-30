@@ -1,29 +1,17 @@
-// webform.go makes the cockpit writable: the two creation forms (a new task,
-// a declared deliverable) and the POST handlers behind them. Everything else
-// in the web UI is a projection; these are the only routes that write.
+// webform.go holds what the cockpit's remaining server-rendered writes share:
+// the same-origin guard, the form reader, the page renderer, the approval
+// acts, and the gate for page-script and web-app writes.
 //
-// Three properties hold for every handler here:
+// A form write goes through the same store code the JSON API uses, under the
+// event source "web", and answers with a redirect so a reload never writes
+// twice. It accepts only same-origin submissions (see sameOriginForm). The
+// session cookie is already SameSite=Lax; the header check is the second lock,
+// and the one that still holds in a deployment with no login provider, where
+// there is no cookie to withhold.
 //
-//   - They write through the same code the JSON API writes through
-//     (store.CreateTask via RecordEvent, recordDeliverable), so a task typed
-//     into a browser and one posted by the CLI are indistinguishable
-//     afterwards except for the event source, which is "web" precisely so
-//     that "who typed this" stays answerable.
-//   - They are POST-redirect-GET. A rejected submit re-renders the form with
-//     the message and everything the person typed; a successful one 303s to
-//     the created object, so a reload never creates a second one.
-//   - They accept only same-origin submissions (see sameOriginForm). The
-//     session cookie is already SameSite=Lax, which keeps a cross-site POST
-//     from carrying it; the header check is the second lock, and the one that
-//     still holds in a deployment with no login provider configured, where the
-//     subject is the anonymous authOpen one and there is no cookie to withhold.
-//
-// The creation forms carry permWebWrite and the decide route carries
-// permApprovalDecide (routeGuards), so reaching any of them is a policy
-// decision made in authz.go, not something these handlers re-check. The
-// decide route carries one gate more — requireSession, applied at
-// registration — because WL-REQ-124 makes deciding an approval a web-session
-// act rather than something a long-lived bearer token can do.
+// The decide route carries requireSession on top of its permission, because
+// WL-REQ-124 makes deciding an approval a web-session act rather than
+// something a long-lived bearer token can do.
 package api
 
 import (
@@ -48,16 +36,6 @@ import (
 // typed by a person, small enough that an unauthenticated open deployment
 // cannot be made to buffer megabytes per request.
 const maxWebForm = 256 << 10
-
-// deliverableFormValues are the deliverable form's fields as submitted.
-type deliverableFormValues struct {
-	Name        string
-	Description string
-	URL         string
-	Artifact    string
-	Label       bool
-	Milestone   string
-}
 
 // sameOriginForm reports whether a state-changing form submission came from
 // this application's own pages. Sec-Fetch-Site is authoritative where the
@@ -124,38 +102,12 @@ func parseWebForm(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// beginFormPost runs the three gates every creation-form POST shares —
-// same origin, a resolvable project, a readable body — counting the refusal
-// under the named form. A false ok means the response is already written.
-func (s *server) beginFormPost(w http.ResponseWriter, r *http.Request, form string) (ui.CockpitProject, bool) {
-	if !s.sameOriginForm(r) {
-		s.observeFormSubmission(form, "forbidden")
-		webErr(w, http.StatusForbidden, "cross-origin form submissions are not accepted")
-		return ui.CockpitProject{}, false
-	}
-	project, err := s.projectHeader(r.Context(), r.PathValue("id"))
-	if err != nil {
-		s.observeFormSubmission(form, formOutcome(err))
-		s.webStoreErr(w, err)
-		return ui.CockpitProject{}, false
-	}
-	if !parseWebForm(w, r) {
-		s.observeFormSubmission(form, "invalid")
-		return ui.CockpitProject{}, false
-	}
-	return project, true
-}
-
 // renderWeb writes one rendered page with the given status. Form pages use it
 // for the 422 re-render; the plain GET pages go through it too, so the
 // content type and the Content-Security-Policy are set in one place — every
 // templ page renders through here, and a task body is untrusted markup
 // (WL-REQ-231), so a page that skipped the policy would be the one that
 // needs it.
-//
-// It is also where the admin flag every page reads via ui.WithAdmin/isAdmin
-// is set, from the same Subject the route guards used — one read per request,
-// so no page recomputes roles.
 //
 // It is also the one place WL-REQ-333's inbox indicator is computed: when
 // the request names an actor, one HasInboxItems call decides the flag every
@@ -167,7 +119,6 @@ func (s *server) beginFormPost(w http.ResponseWriter, r *http.Request, form stri
 func (s *server) renderWeb(w http.ResponseWriter, r *http.Request, status int, page string, c templ.Component) {
 	ctx := r.Context()
 	sub := subjectFrom(r)
-	ctx = ui.WithAdmin(ctx, sub.HasRole(RoleAdmin))
 	if actorID := sub.ActorID; actorID != "" {
 		ctx = ui.WithActor(ctx, actorID, sub.DisplayName)
 		has, err := s.st.HasInboxItems(ctx, actorID)
@@ -182,141 +133,6 @@ func (s *server) renderWeb(w http.ResponseWriter, r *http.Request, status int, p
 	if err := c.Render(ctx, w); err != nil {
 		s.log.Error("render "+page, "err", err)
 	}
-}
-
-// --- deliverables -----------------------------------------------------------
-
-// deliverablesPage handles GET /projects/{id}/deliverables: the project's
-// declared deliverables and the affordance to declare another. It replaces
-// the honest placeholder this destination used to render.
-func (s *server) deliverablesPage(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	project, err := s.projectHeader(ctx, r.PathValue("id"))
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	items, err := s.st.ListDeliverables(ctx, project.ID)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	milestones, err := s.st.ListMilestones(ctx, project.ID)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	s.renderWeb(w, r, http.StatusOK, "deliverables page", ui.Deliverables(deliverablesView(project, items, milestones)))
-}
-
-// newDeliverablePage handles GET /projects/{id}/deliverables/new.
-func (s *server) newDeliverablePage(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	project, err := s.projectHeader(ctx, r.PathValue("id"))
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	milestones, err := s.st.ListMilestones(ctx, project.ID)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	s.renderWeb(w, r, http.StatusOK, "new deliverable page",
-		ui.NewDeliverable(newDeliverableView(project, deliverableFormValues{}, milestones, "")))
-}
-
-// createDeliverableFromForm handles POST /projects/{id}/deliverables: declare
-// the deliverable and 303 back to the list, or re-render at 422.
-func (s *server) createDeliverableFromForm(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	project, ok := s.beginFormPost(w, r, "deliverable")
-	if !ok {
-		return
-	}
-
-	values := deliverableFormValues{
-		Name:        strings.TrimSpace(r.PostFormValue("name")),
-		Description: strings.TrimSpace(r.PostFormValue("description")),
-		URL:         strings.TrimSpace(r.PostFormValue("url")),
-		Artifact:    strings.TrimSpace(r.PostFormValue("artifact")),
-		Label:       r.PostFormValue("label") != "",
-		Milestone:   strings.TrimSpace(r.PostFormValue("milestone")),
-	}
-	in, msg := validateDeliverable(project.ID, values.Name, values.Description, values.URL, values.Artifact, values.Label, values.Milestone, actorIDFrom(r))
-	if msg != "" {
-		s.observeFormSubmission("deliverable", "invalid")
-		milestones, err := s.st.ListMilestones(ctx, project.ID)
-		if err != nil {
-			s.webStoreErr(w, err)
-			return
-		}
-		s.renderWeb(w, r, http.StatusUnprocessableEntity, "new deliverable page",
-			ui.NewDeliverable(newDeliverableView(project, values, milestones, formMessage(msg))))
-		return
-	}
-
-	if _, err := s.recordDeliverable(ctx, "web", in, subjectFrom(r)); err != nil {
-		s.observeFormSubmission("deliverable", formOutcome(err))
-		s.webStoreErr(w, err)
-		return
-	}
-	s.observeFormSubmission("deliverable", "created")
-	http.Redirect(w, r, "/projects/"+project.ID+"/deliverables", http.StatusSeeOther)
-}
-
-// reportDeliverableFromForm handles POST /deliverables/{id}/report: the
-// Report control on a deliverable row (WL-RULE-121). Deliverable ids are globally
-// unique, so the route needs no project segment; the redirect back to the
-// project's deliverables page reads the project off the deliverable instead.
-//
-// It is not beginFormPost's shape — that one resolves a project from the path
-// this route does not carry — so the two shared gates are applied here: same
-// origin, and a readable form body.
-func (s *server) reportDeliverableFromForm(w http.ResponseWriter, r *http.Request) {
-	if !s.sameOriginForm(r) {
-		s.observeDeliverableReport("web", "invalid")
-		webErr(w, http.StatusForbidden, "cross-origin form submissions are not accepted")
-		return
-	}
-	if !parseWebForm(w, r) {
-		s.observeDeliverableReport("web", "invalid")
-		return
-	}
-	id := r.PathValue("id")
-	d, err := s.st.GetDeliverable(r.Context(), id)
-	if err != nil {
-		s.observeDeliverableReport("web", deliverableReportOutcome(err))
-		s.webStoreErr(w, err)
-		return
-	}
-	// The menu offers only the five, so anything else is a hand-built request
-	// and gets the terse refusal rather than a re-rendered page.
-	state := r.PostFormValue("state")
-	if ok, msg := validReportState(state); !ok {
-		s.observeDeliverableReport("web", "invalid")
-		webErr(w, http.StatusUnprocessableEntity, msg)
-		return
-	}
-	if err := s.reportDeliverableState(r.Context(), "web", id, state, "",
-		strings.TrimSpace(r.PostFormValue("note")), subjectFrom(r)); err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	http.Redirect(w, r, "/projects/"+d.Project+"/deliverables", http.StatusSeeOther)
-}
-
-// formMessage turns a JSON-API validation message ("name is required") into
-// the sentence the form shows. The API's wording is terse by convention; a
-// person reading a form is owed a sentence.
-func formMessage(msg string) string {
-	switch msg {
-	case "name is required":
-		return "A name is required."
-	case "url must be an absolute http or https address":
-		return "The URL must be an absolute http:// or https:// address."
-	}
-	return strings.ToUpper(msg[:1]) + msg[1:] + "."
 }
 
 // --- approvals (WL-REQ-124) ----------------------------------------------
@@ -385,66 +201,21 @@ func decideReturn(want string) string {
 	return want
 }
 
-// noteApproval handles POST /approvals/{id}/note, the dependent owner's note
-// on an open impact review (WL-REQ-124): what the upstream change means for
-// this entity, written down before a prior approver decides whether their
-// approval still holds. Registered behind requireSession like the decide
-// route, and it 303s back to the detail page the note is read on.
-func (s *server) noteApproval(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	if !s.sameOriginForm(r) {
-		s.observeApprovalAct("note", decisionInvalid)
-		webErr(w, http.StatusForbidden, "cross-origin form submissions are not accepted")
-		return
-	}
-	if !parseWebForm(w, r) {
-		s.observeApprovalAct("note", decisionInvalid)
-		return
-	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		s.observeApprovalAct("note", "not_found")
-		webErr(w, http.StatusNotFound, "not found")
-		return
-	}
-
-	if err := s.recordImpactNote(ctx, "web", id, actorIDFrom(r), r.PostFormValue("note")); err != nil {
-		s.approvalActErr(w, err)
-		return
-	}
-	http.Redirect(w, r, "/approvals/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
-}
-
 // approvalActErr turns a refused act on an approval — a decision or an impact
 // note — into the page the person sees. Each refusal names the rule that
 // refused, since every one of them is something they can act on: wait for
 // someone else, ask for the role, look at what the row already says, or
 // designate a revision to review.
 func (s *server) approvalActErr(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, store.ErrApprovalResolved):
-		webErr(w, http.StatusConflict, "this approval has already been decided")
-	case errors.Is(err, store.ErrNoRevision):
-		webErr(w, http.StatusUnprocessableEntity,
-			"nothing has been designated for review yet")
-	case errors.Is(err, store.ErrSelfApproval):
-		webErr(w, http.StatusForbidden, "you authored this change, so you cannot decide it")
-	case errors.Is(err, store.ErrNotQualified):
-		webErr(w, http.StatusForbidden, "deciding this approval needs a role you do not hold")
-	case errors.Is(err, store.ErrNotPriorApprover):
-		webErr(w, http.StatusForbidden,
-			"only someone who approved this entity can say whether that decision still holds")
-	case errors.Is(err, store.ErrStaleRevision):
-		webErr(w, http.StatusConflict, errVersionMoved)
-	case errors.Is(err, store.ErrForbidden):
-		webErr(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, store.ErrInvalidInput):
-		webErr(w, http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrKeyTaken), errors.Is(err, store.ErrProjectClosed):
-		webErr(w, http.StatusConflict, err.Error())
-	default:
-		s.webStoreErr(w, err)
+	if status, msg := approvalRefusal(err); status != 0 {
+		webErr(w, status, msg)
+		return
 	}
+	if errors.Is(err, store.ErrInvalidInput) {
+		webErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	s.webStoreErr(w, err)
 }
 
 // --- page-script writes (WL-REQ-1338) -----------------------------------
@@ -544,27 +315,8 @@ func (s *server) beginJSONPost(w http.ResponseWriter, r *http.Request, route str
 		return refuse(http.StatusUnsupportedMediaType, "the body must be application/json")
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxJSONPost)
-	raw, err := io.ReadAll(r.Body)
-	if err != nil {
-		return refuse(http.StatusUnprocessableEntity, "the body could not be read")
-	}
-	// Read once into raw fields before decoding into dst, so a body naming
-	// an actor is refused by the rule it breaks rather than as an unknown
-	// field. Rule 6: the acting actor is the session's, never the body's.
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return refuse(http.StatusUnprocessableEntity, "the body is not a JSON object")
-	}
-	if _, named := fields["actor"]; named {
-		return refuse(http.StatusUnprocessableEntity, "the actor is the session")
-	}
-	if dst != nil {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(dst); err != nil {
-			return refuse(http.StatusUnprocessableEntity, "the body could not be read: "+err.Error())
-		}
+	if msg := readActBody(w, r, dst); msg != "" {
+		return refuse(http.StatusUnprocessableEntity, msg)
 	}
 
 	project, err := s.projectHeader(r.Context(), r.PathValue("id"))
@@ -574,4 +326,36 @@ func (s *server) beginJSONPost(w http.ResponseWriter, r *http.Request, route str
 		return Subject{}, ui.CockpitProject{}, false
 	}
 	return subjectFrom(r), project, true
+}
+
+// readActBody reads the JSON object an act posts into dst, which may be nil
+// for a route that takes no fields and so may be sent no body. It returns what
+// is wrong with the body, or "".
+func readActBody(w http.ResponseWriter, r *http.Request, dst any) string {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONPost)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return "the body could not be read"
+	}
+	if dst == nil && len(raw) == 0 {
+		return ""
+	}
+	// Read once into raw fields before decoding into dst, so a body naming
+	// an actor is refused by the rule it breaks rather than as an unknown
+	// field. Rule 6: the acting actor is the session's, never the body's.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return "the body is not a JSON object"
+	}
+	if _, named := fields["actor"]; named {
+		return "the actor is the session"
+	}
+	if dst != nil {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(dst); err != nil {
+			return "the body could not be read: " + err.Error()
+		}
+	}
+	return ""
 }

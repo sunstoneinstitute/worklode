@@ -84,7 +84,7 @@ func TestWebAppOneHost(t *testing.T) {
 
 	// 1. Signed out, the SPA path and a templ page both send the browser to
 	// the one login.
-	for _, path := range []string{"/projects", "/reviews"} {
+	for _, path := range []string{"/projects", "/intake"} {
 		resp, body := do(http.MethodGet, path, "", nil)
 		wantStatus(resp, body, http.StatusFound)
 		if loc := resp.Header.Get("Location"); !strings.HasPrefix(loc, "/auth/login") {
@@ -118,8 +118,9 @@ func TestWebAppOneHost(t *testing.T) {
 		t.Error("/projects/web/crew rendered the templ cockpit, want the SPA shell")
 	}
 
-	// 2c. Both task pages are the SPA shell (WL-REQ-1803).
-	for _, path := range []string{"/tasks", "/projects/web/tasks"} {
+	// 2c. Both task pages are the SPA shell (WL-REQ-1803), and so are the
+	// Reviews queue and an approval (WL-REQ-1765, WL-REQ-1766).
+	for _, path := range []string{"/tasks", "/projects/web/tasks", "/reviews", "/approvals/1"} {
 		resp, body = do(http.MethodGet, path, "", cookie)
 		wantStatus(resp, body, http.StatusOK)
 		if strings.Contains(body, `<nav aria-label="Primary"`) {
@@ -127,11 +128,41 @@ func TestWebAppOneHost(t *testing.T) {
 		}
 	}
 
-	// 3. /reviews is still the templ cockpit, on the same session.
-	resp, body = do(http.MethodGet, "/reviews", "", cookie)
+	// 2d. So are Home and the inbox, and the session's own Home and inbox read
+	// over /api/v1 (WL-REQ-346, WL-REQ-347). Moving the Morning Brief's boundary
+	// takes the session: a bearer token is refused (WL-REQ-1771), and the session
+	// gets as far as the cutoff check.
+	for _, path := range []string{"/", "/inbox"} {
+		resp, body = do(http.MethodGet, path, "", cookie)
+		wantStatus(resp, body, http.StatusOK)
+		if strings.Contains(body, `<nav aria-label="Primary"`) {
+			t.Errorf("%s rendered the templ cockpit, want the SPA shell", path)
+		}
+	}
+	for path, want := range map[string]string{
+		"/api/v1/home":            `{"mode":"empty","cards":[]}`,
+		"/api/v1/inbox":           `{"buckets":[]}`,
+		"/api/v1/inbox/indicator": `{"has_items":false}`,
+	} {
+		resp, body = do(http.MethodGet, path, "", cookie)
+		wantStatus(resp, body, http.StatusOK)
+		if strings.TrimSpace(body) != want {
+			t.Errorf("%s for a person on no project = %s, want %s", path, body, want)
+		}
+	}
+	resp, body = do(http.MethodPost, "/api/v1/home/reviewed", `{"cutoff":1}`,
+		map[string]string{"Authorization": "Bearer " + bootstrapToken, "Content-Type": "application/json"})
+	wantStatus(resp, body, http.StatusForbidden)
+	resp, body = do(http.MethodPost, "/api/v1/home/reviewed", `{"cutoff":0}`, map[string]string{
+		"Cookie": "wl_session=" + session, "Sec-Fetch-Site": "same-origin", "X-Requested-With": "lode-web", "Content-Type": "application/json",
+	})
+	wantStatus(resp, body, http.StatusUnprocessableEntity)
+
+	// 3. /intake is still the templ cockpit, on the same session.
+	resp, body = do(http.MethodGet, "/intake", "", cookie)
 	wantStatus(resp, body, http.StatusOK)
 	if !strings.Contains(body, `<nav aria-label="Primary"`) {
-		t.Errorf("/reviews is not the templ cockpit: %.200s", body)
+		t.Errorf("/intake is not the templ cockpit: %.200s", body)
 	}
 
 	// 4. /api/v1: a session read, then a session write without and with the

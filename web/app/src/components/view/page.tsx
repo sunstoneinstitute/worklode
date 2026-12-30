@@ -63,7 +63,7 @@ export function Section({
   return (
     <section aria-label={title} id={id} className={cn("flex min-w-0 flex-col gap-3", className)}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-medium">
+        <h2 className="min-w-0 text-lg font-medium wrap-anywhere">
           {title}
           {count === undefined ? null : <span className="ml-2 text-sm font-normal text-text-primary/60">{count}</span>}
         </h2>
@@ -80,16 +80,19 @@ export function Disclosure({
   count,
   id,
   open,
+  onToggle,
   children,
 }: {
   title: string
   count?: ReactNode
   id?: string
   open?: boolean
+  /** Told when it opens and closes, for a part that reads its data only while open */
+  onToggle?: (open: boolean) => void
   children: ReactNode
 }) {
   return (
-    <details id={id} open={open} className="group/disclosure min-w-0 border-t border-divider-line/40 py-3 last:border-b">
+    <details id={id} open={open} onToggle={onToggle && ((event) => onToggle(event.currentTarget.open))} className="group/disclosure min-w-0 border-t border-divider-line/40 py-3 last:border-b">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-lg font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
         <span aria-hidden="true" className="text-sm transition-transform group-open/disclosure:rotate-90">
           ›

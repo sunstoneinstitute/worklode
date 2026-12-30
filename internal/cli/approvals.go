@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -64,7 +65,7 @@ func ApprovalRender(w io.Writer, a model.Approval) {
 		fmt.Fprintf(tw, "  resolved:\t%s by %s\n", LocalTime(*a.ResolvedAt), awaits(a.ResolvingActor, nil))
 	}
 	if a.DecisionNote != nil {
-		fmt.Fprintf(tw, "  reason:\t%s\n", *a.DecisionNote)
+		fmt.Fprintf(tw, "  note:\t%s\n", *a.DecisionNote)
 	}
 	tw.Flush()
 }
@@ -78,27 +79,45 @@ func ApprovalDecisionRender(w io.Writer, d model.DecideApprovalResponse) {
 	}
 }
 
-// ApprovalTable prints one row per awaiting approval: the id the cockpit's
-// decide form takes, the entity kind, the reviewer it waits on, the project,
-// how long it has waited, and the title.
+// ApprovalTable prints one row per approval: the id and the revision that
+// `lode approval decide` takes, the entity kind, the lane, the reviewer it
+// waits on, the project, how long it has waited, and the title. The revision is
+// in full, because a decision has to name it exactly.
 //
 // The title comes last and is the wrapping column, as in DocTable: it is the
 // widest value and the one a reader scans for. Who it awaits falls back to
 // the actor id when the actor has no display name, and to the required role
 // when the lane names a group rather than a person — a lane naming neither
 // (an unqualified PR lane) renders "-".
+//
+// Decided rows add a NOTE column with why (WL-REQ-1847), when any has one.
 func ApprovalTable(w io.Writer, rows []model.AwaitingApproval) {
-	tbl := newTable(
+	cols := []column{
 		column{header: "ID"},
 		column{header: "KIND"},
+		column{header: "LANE"},
+		column{header: "REVISION"},
 		holderColumn("AWAITING"),
 		column{header: "PROJECT"},
 		column{header: "REQUESTED"},
 		titleColumn("TITLE"),
-	)
+	}
+	noted := slices.ContainsFunc(rows, func(a model.AwaitingApproval) bool { return a.DecisionNote != nil })
+	if noted {
+		cols = append(cols, titleColumn("NOTE"))
+	}
+	tbl := newTable(cols...)
 	for _, a := range rows {
-		tbl.add(strconv.FormatInt(a.ID, 10), a.EntityKind, approvalAwaits(a),
-			dash(a.Project), LocalTime(a.CreatedAt), a.Title)
+		cells := []string{strconv.FormatInt(a.ID, 10), a.EntityKind, dash(a.Lane), dash(a.SubjectRevision), approvalAwaits(a),
+			dash(a.Project), LocalTime(a.CreatedAt), a.Title}
+		if noted {
+			note := ""
+			if a.DecisionNote != nil {
+				note = *a.DecisionNote
+			}
+			cells = append(cells, dash(note))
+		}
+		tbl.add(cells...)
 	}
 	tbl.flush(w)
 }

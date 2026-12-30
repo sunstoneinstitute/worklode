@@ -11,7 +11,7 @@ routes, both reading the same `events` table:
 
 - `GET /api/v1/events/stream`, the log follow, handled by `streamEvents`
   (`internal/api/eventstream.go:76`).
-- `GET /projects/{id}/progress/events`, the Progress page's live follow
+- `GET /api/v1/projects/{id}/progress/events`, the Progress page's live follow
   (WL-REQ-1339), handled by `progressEvents`
   (`internal/api/progress.go:610`).
 

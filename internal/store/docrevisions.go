@@ -524,6 +524,50 @@ func (s *Store) GetDocRevision(ctx context.Context, id int64) (*model.DocRevisio
 	return &r, nil
 }
 
+// RevisionText is a document's open candidate as the document would read once
+// it lands: each heading prints its rule's ref, and a rule the candidate left
+// alone shows its newest accepted text, which may have moved past the copy the
+// candidate opened with (WL-REQ-1298).
+func (s *Store) RevisionText(ctx context.Context, rev *model.DocRevision) (string, error) {
+	doc, err := designdoc.Parse([]byte(rev.Body))
+	if err != nil {
+		return rev.Body, nil // shown as written; accepting it is what refuses it
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT e.anchor, `+ruleRefSQL("p", "r")+`, coalesce(e.copied_heading, ''), coalesce(e.copied_body, ''), v.heading, v.body
+		   FROM doc_revision_rules e
+		   JOIN rules r ON r.id = e.rule_id
+		   JOIN projects p ON p.id = r.project_id
+		   JOIN rule_versions v ON v.rule_id = r.id
+		    AND v.version = CASE WHEN r.status = 'draft' AND r.version > 1 THEN r.version - 1 ELSE r.version END
+		  WHERE e.doc_id = $1 AND e.anchor IS NOT NULL`, rev.Doc)
+	if err != nil {
+		return "", fmt.Errorf("read the rules of doc %d's revision: %w", rev.Doc, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var anchor, ref, copiedHeading, copiedBody, heading, body string
+		if err := rows.Scan(&anchor, &ref, &copiedHeading, &copiedBody, &heading, &body); err != nil {
+			return "", fmt.Errorf("scan the rules of doc %d's revision: %w", rev.Doc, err)
+		}
+		sec := doc.SectionByAnchor(anchor)
+		if sec == nil {
+			continue
+		}
+		sec.Ref = ref
+		if sec.Title == copiedHeading && sameRuleBody(sec.Body, copiedBody) {
+			sec.Title = heading
+			if !sameRuleBody(sec.Body, body) {
+				sec.Body = sectionBody(body, sec.Index == len(doc.Sections)-1)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", fmt.Errorf("read the rules of doc %d's revision: %w", rev.Doc, err)
+	}
+	return string(doc.Bytes()), nil
+}
+
 // checkRevisionDiscarder gates withdrawing an open candidate on the document's
 // owner or the revision's author. Wider than checkDocOwner on purpose:
 // accepting is the maintainer's act, but closing a proposal without merging it

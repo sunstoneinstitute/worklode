@@ -6,13 +6,15 @@ import "time"
 // an actor holding at least one role-labelled participation row,
 // folded to one entry per actor. Roles is the sorted set of labels that
 // actor holds on the project; at most one member of a project has Lead set
-// (WL-REQ-343's accountable human). AddedAt is the earliest of the actor's
-// role rows.
+// (WL-REQ-343's accountable human), and at most one has Deputy set: they act
+// with the lead's authority whenever the lead does not. AddedAt is the earliest
+// of the actor's role rows.
 type CrewMember struct {
 	Actor       string    `json:"actor"`
 	DisplayName string    `json:"display_name"`
 	Roles       []string  `json:"roles"`
 	Lead        bool      `json:"lead"`
+	Deputy      bool      `json:"deputy"`
 	AddedAt     time.Time `json:"added_at"`
 }
 
@@ -87,7 +89,7 @@ type RequestLeadHandoffInput struct {
 }
 
 // CrewListResponse is the response body of GET /api/v1/crew: every human
-// actor on the instance (WL-REQ-1795). Lead, Roles and AddedAt are unset.
+// actor on the instance (WL-REQ-1795). Lead, Deputy, Roles and AddedAt are unset.
 type CrewListResponse struct {
 	Crew []CrewMember `json:"crew"`
 }

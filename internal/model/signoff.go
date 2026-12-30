@@ -57,8 +57,49 @@ type PublishGate struct {
 	SignOffs []Approval `json:"sign_offs"`
 	// Impact is every open question whether an approval still holds after
 	// something this deliverable was built on changed.
-	Impact    []Approval `json:"impact"`
-	Published bool       `json:"published"`
+	Impact    []ImpactQuestion `json:"impact"`
+	Published bool             `json:"published"`
+	// Stage is the first stage in which a version may be submitted, "" when
+	// the review flow names none.
+	Stage string `json:"stage"`
+	// NeedsCommit is true when a sign-off binds to a commit, so a version is
+	// named by its full commit hash.
+	NeedsCommit bool `json:"needs_commit"`
+	// Changes is why approvals of this version are in question or were opened
+	// again, oldest answer first and open questions last.
+	Changes []UpstreamChange `json:"changes"`
+}
+
+// ImpactQuestion is one open impact review on a publish gate, with what the
+// caller may do about it: write its note, or decide it once it has one.
+type ImpactQuestion struct {
+	Approval
+	Decide    *ApprovalAct `json:"decide,omitempty"`
+	WriteNote *ApprovalAct `json:"write_note,omitempty"`
+}
+
+// UpstreamChange is a new version of something a deliverable is built on, and
+// what became of the approvals it put in question (WL-REQ-124).
+type UpstreamChange struct {
+	// Approval is the id of the question the change asked.
+	Approval int64 `json:"approval"`
+	VersionRef
+	Note        Markdown  `json:"note"` // what its submitter says changed
+	SubmittedBy string    `json:"submitted_by"`
+	SubmittedAt time.Time `json:"submitted_at"`
+	// AnsweredBy said that the approvals no longer hold, and Answer is their
+	// reason. All three are empty while the question is open.
+	AnsweredBy string     `json:"answered_by"`
+	AnsweredAt *time.Time `json:"answered_at"`
+	Answer     string     `json:"answer"`
+	// Reopened is every sign-off that answer opened again.
+	Reopened []ReopenedSignOff `json:"reopened"`
+}
+
+// ReopenedSignOff is one sign-off that was given and is asked for again.
+type ReopenedSignOff struct {
+	Approval   int64  `json:"approval"`
+	ApprovedBy string `json:"approved_by"` // who had given it
 }
 
 // PublishGateParams is the query string of GET
@@ -66,10 +107,4 @@ type PublishGate struct {
 type PublishGateParams struct {
 	// Version is a revision ("v3") or the exact ref; omitted for the newest.
 	Version string `query:"version,omitempty"`
-}
-
-// ApprovalNoteInput is the body of POST /api/v1/approvals/{id}/note: what an
-// upstream change means for this deliverable.
-type ApprovalNoteInput struct {
-	Note Markdown `json:"note"`
 }

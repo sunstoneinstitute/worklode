@@ -13,21 +13,41 @@ import { LoadError } from "@/components/ui/load-state"
 import { ProjectLayout } from "@/layouts/ProjectLayout"
 import { RootLayout } from "@/layouts/RootLayout"
 import { isDocumentTab } from "@/lib/content-types"
+import { Approval } from "@/pages/Approval"
+import { Deliveries } from "@/pages/Deliveries"
+import { Documents } from "@/pages/Documents"
+import { Drift } from "@/pages/Drift"
+import { TASK_PATHS } from "@/lib/task-kinds"
+import { Document, DocumentById } from "@/pages/Document"
+import { DocumentVersion, DocumentVersionById } from "@/pages/DocumentVersion"
 import { EditBody } from "@/pages/EditBody"
 import { EditIdea } from "@/pages/EditIdea"
 import { EditRule } from "@/pages/EditRule"
+import { Home } from "@/pages/Home"
 import { IdeaIntake } from "@/pages/IdeaIntake"
 import { Ideas } from "@/pages/Ideas"
+import { Inbox } from "@/pages/Inbox"
 import { Intake } from "@/pages/Intake"
+import { NewDeliverable } from "@/pages/NewDeliverable"
 import { NewIdea } from "@/pages/NewIdea"
 import { NotFound } from "@/pages/NotFound"
+import { ProjectActivity } from "@/pages/ProjectActivity"
 import { ProjectCrew } from "@/pages/ProjectCrew"
+import { ProjectDeleted } from "@/pages/ProjectDeleted"
+import { ProjectDeliverables } from "@/pages/ProjectDeliverables"
 import { ProjectDocuments } from "@/pages/ProjectDocuments"
+import { ProjectMilestones } from "@/pages/ProjectMilestones"
 import { ProjectOverview } from "@/pages/ProjectOverview"
+import { ProjectProgress } from "@/pages/ProjectProgress"
+import { ProjectReviews } from "@/pages/ProjectReviews"
 import { ProjectTasks } from "@/pages/ProjectTasks"
 import { Review } from "@/pages/Review"
+import { Reviews } from "@/pages/Reviews"
+import { Rule } from "@/pages/Rule"
 import { Projects } from "@/pages/Projects"
+import { Task, TaskById } from "@/pages/Task"
 import { Tasks } from "@/pages/Tasks"
+import { Term } from "@/pages/Term"
 
 // Shown instead of TanStack Router's default "Something went wrong!" page
 // when the root loader (fetching whoami, below) fails. Retrying re-runs
@@ -52,6 +72,18 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   loader: ({ context }) => context.queryClient.ensureQueryData(meQueryOptions),
 })
 
+const homeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/",
+  component: Home,
+})
+
+const inboxRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "inbox",
+  component: Inbox,
+})
+
 const projectsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "projects",
@@ -64,6 +96,12 @@ const tasksRoute = createRoute({
   path: "tasks",
   component: Tasks,
   validateSearch: coerceSearch,
+})
+
+const taskByIdRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "tasks/$taskId",
+  component: TaskById,
 })
 
 const ideasRoute = createRoute({
@@ -97,6 +135,38 @@ const intakeRoute = createRoute({
   component: Intake,
 })
 
+const documentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "docs",
+  component: Documents,
+  validateSearch: coerceSearch,
+})
+
+const deliveriesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "deliveries",
+  component: Deliveries,
+  validateSearch: coerceSearch,
+})
+
+const driftRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "drift",
+  component: Drift,
+})
+
+const reviewsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "reviews",
+  component: Reviews,
+})
+
+const approvalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "approvals/$approvalId",
+  component: Approval,
+})
+
 // Pages under a project hang off this route as they are ported
 const projectRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -116,6 +186,37 @@ const projectCrewRoute = createRoute({
   component: ProjectCrew,
 })
 
+const projectDeletedRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "deleted",
+  component: ProjectDeleted,
+})
+
+const projectActivityRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "activity",
+  component: ProjectActivity,
+  validateSearch: coerceSearch,
+})
+
+const projectDeliverablesRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "deliverables",
+  component: ProjectDeliverables,
+})
+
+const newDeliverableRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "deliverables/new",
+  component: NewDeliverable,
+})
+
+const projectMilestonesRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "milestones",
+  component: ProjectMilestones,
+})
+
 const projectDocumentsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "documents",
@@ -127,11 +228,81 @@ const projectDocumentsRoute = createRoute({
   },
 })
 
+const projectProgressRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "progress",
+  component: ProjectProgress,
+})
+
 const projectTasksRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "tasks",
   component: ProjectTasks,
   validateSearch: coerceSearch,
+})
+
+// A rule's page, and one of its versions, on the canonical URLs (WL-REQ-1756)
+const ruleRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "rule/$n",
+  component: Rule,
+})
+
+const ruleVersionRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "rule/$n/$ver",
+  component: Rule,
+})
+
+// A definition's page, by the slug of the term it defines (WL-REQ-1368)
+const termRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "term/$slug",
+  component: Term,
+})
+// A task's page, under its kind (WL-REQ-1755). One route for each kind, so an
+// address of no kind stays the server's to answer.
+const taskPageRoutes = TASK_PATHS.map((kind) =>
+  createRoute({
+    getParentRoute: () => projectRoute,
+    path: `${kind}/$n`,
+    component: Task,
+  }),
+)
+
+// ?body= names the text a document's page shows: `source` the stored text,
+// `text` the readable one where the page would open on changes
+const documentSearch = (raw: Record<string, unknown>): { body?: "source" | "text" } => (raw.body === "source" || raw.body === "text" ? { body: raw.body } : {})
+
+// ?from= names the version to compare a version with
+const documentVersionSearch = (raw: Record<string, unknown>): { from?: number } => {
+  const from = Number(raw.from)
+  return Number.isInteger(from) && from > 0 ? { from } : {}
+}
+
+// A document's page, its versions and its editor, on the canonical URLs
+// (WL-REQ-1757). The literal kinds win over $kind, so a kind with a version
+// page needs its own edit route.
+const documentRoutes = (["spec", "plan"] as const).flatMap((kind) => [
+  createRoute({ getParentRoute: () => projectRoute, path: `${kind}/$n`, component: () => <Document kind={kind} />, validateSearch: documentSearch }),
+  createRoute({ getParentRoute: () => projectRoute, path: `${kind}/$n/$ver`, component: () => <DocumentVersion kind={kind} />, validateSearch: documentVersionSearch }),
+  createRoute({ getParentRoute: () => projectRoute, path: `${kind}/$n/edit`, component: () => <EditBody kind={kind} /> }),
+])
+
+// A document with no address under a project: a deleted one, or one that
+// never got a number
+const documentByIdRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "docs/$id",
+  component: DocumentById,
+  validateSearch: documentSearch,
+})
+
+const documentVersionByIdRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "docs/versions/$id/$n",
+  component: DocumentVersionById,
+  validateSearch: documentVersionSearch,
 })
 
 // The body editors, on the canonical URLs (WL-RULE-1306). The literal "rule"
@@ -148,6 +319,12 @@ const editRuleRoute = createRoute({
   component: EditRule,
 })
 
+const projectReviewsRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "reviews",
+  component: ProjectReviews,
+})
+
 const reviewRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "reviews/$reviewId",
@@ -155,20 +332,42 @@ const reviewRoute = createRoute({
 })
 
 export const routeTree = rootRoute.addChildren([
+  homeRoute,
+  inboxRoute,
   projectsRoute,
   tasksRoute,
+  taskByIdRoute,
   ideasRoute,
   newIdeaRoute,
   editIdeaRoute,
   ideaIntakeRoute,
   intakeRoute,
+  deliveriesRoute,
+  documentsRoute,
+  driftRoute,
+  reviewsRoute,
+  approvalRoute,
+  documentByIdRoute,
+  documentVersionByIdRoute,
   projectRoute.addChildren([
     projectOverviewRoute,
+    projectActivityRoute,
     projectCrewRoute,
+    projectDeletedRoute,
+    projectDeliverablesRoute,
+    newDeliverableRoute,
+    projectMilestonesRoute,
     projectDocumentsRoute,
+    projectProgressRoute,
     projectTasksRoute,
+    ruleRoute,
+    ruleVersionRoute,
+    termRoute,
+    ...taskPageRoutes,
+    ...documentRoutes,
     editBodyRoute,
     editRuleRoute,
+    projectReviewsRoute,
     reviewRoute,
   ]),
 ])

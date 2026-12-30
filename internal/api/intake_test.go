@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
@@ -356,8 +357,8 @@ func TestSelectionRefusals(t *testing.T) {
 	id, idea, intake := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID, "/api/v1/intake/"+c.Task.ID
 	yes := map[string]any{"value": "yes"}
 
-	// Nobody has adopted it.
-	it.refused(id, "sam", "POST", intake+"/selection", nil, 409, "Nobody has adopted this idea yet")
+	// Nobody has adopted it, and an agent cannot by starting.
+	it.refused(id, "bot", "POST", intake+"/selection", nil, 409, "Nobody has adopted this idea yet")
 	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "bot"}, 422, "not a person")
 	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "nobody"}, 422, "not a person")
 	it.refused(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-02"}, 409, "Pre-research starts when Gate 1")
@@ -583,4 +584,199 @@ func TestAdoptingJoinsTheIntakeCrew(t *testing.T) {
 	if !onCrew() {
 		t.Error("edda adopted an idea and is not on the intake Crew")
 	}
+}
+
+// TestStartingSelectionAdopts: a person's own pitch needs no adoption first
+// (WL-REQ-125), so whoever starts Selection has taken it on. An AI's does.
+func TestStartingSelectionAdopts(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.pitch()
+	c = it.ok(c.Task.ID, "ada", "POST", "/api/v1/intake/"+c.Task.ID+"/selection", nil)
+	it.at(c, model.IntakeSelection, model.StepLitmus)
+	if c.Task.Assignee != "ada" {
+		t.Errorf("adopter = %q, want ada", c.Task.Assignee)
+	}
+
+	i := decodeIdea(t, it.do("bot", "POST", "/api/v1/ideas",
+		map[string]any{"title": "Lakes", "body": "Which ones shrink?", "type": "general"}), http.StatusCreated)
+	i = decodeIdea(t, it.do("bot", "POST", "/api/v1/ideas/"+i.ID+"/share", nil), http.StatusOK)
+	it.refused(i.Task, "ada", "POST", "/api/v1/intake/"+i.Task+"/selection", nil, 409, "Nobody has adopted this idea yet")
+	it.ok(i.Task, "ada", "POST", "/api/v1/tasks/"+i.Task+"/assign", nil)
+	it.ok(i.Task, "ada", "POST", "/api/v1/intake/"+i.Task+"/selection", nil)
+}
+
+// TestAdoptingSeveralAtOnce: one person takes on ideas at the same moment, and
+// none of them trips over the Crew row another one adds.
+func TestAdoptingSeveralAtOnce(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	ids := make([]string, 8)
+	for i := range ids {
+		ids[i] = it.pitch().Task.ID
+	}
+	codes := make([]*httptest.ResponseRecorder, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Go(func() {
+			path := "/api/v1/tasks/" + id + "/assign"
+			if i%2 == 1 {
+				path = "/api/v1/intake/" + id + "/selection"
+			}
+			codes[i] = it.do("edda", "POST", path, nil)
+		})
+	}
+	wg.Wait()
+	for i, rr := range codes {
+		if rr.Code/100 != 2 || it.get(ids[i]).Task.Assignee != "edda" {
+			t.Errorf("idea %d = %d %s", i, rr.Code, rr.Body)
+		}
+	}
+}
+
+// TestRejectingRoleMayClose: the next move belongs to the role that sent the
+// idea back (WL-REQ-1609), beside the adopter.
+func TestRejectingRoleMayClose(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	closing, why := "/api/v1/intake/"+c.Task.ID+"/close", map[string]any{"reason": "No data."}
+	it.refused(c.Task.ID, "edda", "POST", closing, why, 403, "adopted this idea")
+	it.decided(c, "edda", "editor", "reject", "Too wide.")
+	it.refused(c.Task.ID, "sig", "POST", closing, why, 403, "adopted this idea")
+	it.refused(c.Task.ID, "rob", "POST", closing, why, 403, "adopted this idea")
+	it.refused(c.Task.ID, "edda", "POST", closing, map[string]any{"reason": " "}, 422, "Say why")
+	c = it.ok(c.Task.ID, "edda", "POST", closing, why)
+	it.at(c, model.IntakeKilled, model.StepDone)
+	if c.Ended == nil || c.Ended.By != "edda" {
+		t.Errorf("ended = %+v", c.Ended)
+	}
+}
+
+// signers is who can still give each editorial sign-off, by lane.
+func signers(c model.IntakeCandidate) map[string][]string {
+	out := map[string][]string{}
+	for _, l := range c.Signers {
+		out[strings.TrimPrefix(l.Lane, "editorial/")] = []string{}
+		for _, p := range l.People {
+			out[strings.TrimPrefix(l.Lane, "editorial/")] = append(out[strings.TrimPrefix(l.Lane, "editorial/")], p.Actor)
+		}
+	}
+	return out
+}
+
+// TestWhoCanStillSign: from the pitch on, an idea names the people who could
+// sign it off, and whoever takes part in it drops out.
+func TestWhoCanStillSign(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	want := func(c model.IntakeCandidate, editor, lead []string) {
+		t.Helper()
+		if got := signers(c); !slices.Equal(got["editor"], editor) || !slices.Equal(got["science-lead"], lead) {
+			t.Fatalf("signers = %v, want editor %v and science lead %v", got, editor, lead)
+		}
+	}
+	c := it.pitch()
+	want(c, []string{"both", "edda"}, []string{"both", "sig"})
+	if c.Signers[0].Role != "editors" || c.Signers[0].People[0].DisplayName != "both" {
+		t.Errorf("signers = %+v, want the role and a name", c.Signers)
+	}
+	id := c.Task.ID
+	// The one who adopts it cannot sign it off, whatever their login says.
+	c = it.ok(id, "both", "POST", "/api/v1/tasks/"+id+"/assign", nil)
+	want(c, []string{"edda"}, []string{"sig"})
+	it.ok(id, "both", "POST", "/api/v1/intake/"+id+"/selection", nil)
+	// An act answers with them too, and the list has them for every idea.
+	var out model.IntakeCandidate
+	decodeBody(t, it.do("both", "POST", "/api/v1/intake/"+id+"/gate1", map[string]any{"value": "no"}), http.StatusOK, &out)
+	want(out, []string{"edda"}, []string{"sig"})
+	var all model.IntakeListResponse
+	it.getInto("/api/v1/intake", &all)
+	want(all.Candidates[0], []string{"edda"}, []string{"sig"})
+	// Having answered a gate counts after handing the idea on.
+	c = it.ok(id, "both", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "sam"})
+	want(c, []string{"edda"}, []string{"sig"})
+
+	// A sign-off that is given needs nobody any more, and its giver is out of the other.
+	e := it.editorial("RIVERS")
+	want(e, []string{"both", "edda"}, []string{"both", "sig"})
+	it.decided(e, "both", "editor", "approve", "")
+	e = it.get(e.Task.ID)
+	if got := signers(e); got["editor"] != nil || !slices.Equal(got["science-lead"], []string{"sig"}) {
+		t.Errorf("signers after the first sign-off = %v", got)
+	}
+	it.decided(e, "sig", "science-lead", "approve", "")
+	if e = it.get(e.Task.ID); e.Signers == nil || len(e.Signers) != 0 {
+		t.Errorf("signers of a promoted idea = %+v, want none", e.Signers)
+	}
+}
+
+// TestEndedIdeaSaysWhy: both ways to end an idea keep who, when and why.
+func TestEndedIdeaSaysWhy(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.atGate2(it.adopted())
+	if c.Ended != nil {
+		t.Errorf("a running idea ended: %+v", c.Ended)
+	}
+	c = it.ok(c.Task.ID, "sam", "POST", "/api/v1/intake/"+c.Task.ID+"/gate2", model.Gate2Input{Picked: "stop", Notes: "No data before 2010."})
+	if c.Ended == nil || c.Ended.By != "sam" || c.Ended.At.IsZero() || c.Ended.Reason != "No data before 2010." {
+		t.Errorf("ended by a stop = %+v", c.Ended)
+	}
+
+	c = it.editorial("RIVERS")
+	it.decided(c, "edda", "editor", "reject", "Too wide.")
+	c = it.ok(c.Task.ID, "sam", "POST", "/api/v1/intake/"+c.Task.ID+"/close", map[string]any{"reason": "Nobody has time for a new round."})
+	if c.Ended == nil || c.Ended.By != "sam" || c.Ended.At.IsZero() || c.Ended.Reason != "Nobody has time for a new round." {
+		t.Errorf("ended by a close = %+v", c.Ended)
+	}
+
+	c = it.editorial("DAMS")
+	it.decided(c, "edda", "editor", "approve", "")
+	it.decided(c, "sig", "science-lead", "approve", "")
+	if c = it.get(c.Task.ID); c.Phase != model.IntakePromoted || c.Ended != nil {
+		t.Errorf("a promoted idea = %s, ended %+v", c.Phase, c.Ended)
+	}
+}
+
+// TestFindingsKeepTheirRound: what an earlier pass through Selection found is
+// told from what this one found.
+func TestFindingsKeepTheirRound(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	it.decided(c, "edda", "editor", "reject", "Too wide.")
+	idea := "/api/v1/ideas/" + c.Idea.ID
+	var research model.PreResearch
+	it.getInto(idea+"/pre-research", &research)
+	if research.Round != 1 || research.Date != "2026-10-02" || it.get(c.Task.ID).Round != 2 {
+		t.Errorf("pre-research after a rejection = %+v, want round 1", research)
+	}
+	// An older date does not hide the newer round.
+	it.ok(c.Task.ID, "sam", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-09-01", "summary": "narrower"})
+	var tests model.LitmusTestListResponse
+	it.getInto(idea+"/litmus-tests", &tests)
+	if l := tests.LitmusTests; len(l) != 2 || l[0].Round != 2 || l[0].Summary != "narrower" || l[1].Round != 1 {
+		t.Errorf("litmus tests = %+v, want round 2 before round 1", l)
+	}
+}
+
+// TestIntakeRefusalsNamePeople: a refusal calls people what they are called.
+func TestIntakeRefusalsNamePeople(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	for id, name := range map[string]string{"sam": "Sam Vik", "ada": "Ada Lind"} {
+		if err := it.st.UpsertHumanActor(t.Context(), id, name, false, "", "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := it.adopted()
+	id := c.Task.ID
+	it.refused(id, "rob", "POST", "/api/v1/intake/"+id+"/selection", nil, 403, "Sam Vik adopted this idea, so only Sam Vik can do this.")
+	it.refused(id, "rob", "POST", "/api/v1/tasks/"+id+"/assign", nil, 403, "Only Sam Vik or an administrator")
+	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "bot"}, 422, `"Bot" is not a person`)
+	it.atGate2(c)
+	twice := proposal("RIVERS")
+	twice.Crew = append(twice.Crew, twice.Crew[1])
+	it.refused(id, "sam", "POST", "/api/v1/intake/"+id+"/gate2", model.Gate2Input{Picked: "accept", Proposal: twice}, 422, "Ada Lind is named twice")
 }

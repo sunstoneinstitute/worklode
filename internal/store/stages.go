@@ -275,6 +275,9 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 		return nil, fmt.Errorf("stage of project %s: %w", projectID, err)
 	}
 	st.StageView = model.StageView{History: []model.StageDecision{}, Carryover: []string{}}
+	if err := explainGates(q, projectID, f.gates); err != nil {
+		return nil, err
+	}
 	st.Deliverables, st.Unfinished = nonNil(f.gates), []string{}
 	if !st.hasStages {
 		const none = "This project did not come from an approved idea, so it has no stages."
@@ -305,8 +308,14 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 	}
 	st.Unfinished = append(st.Unfinished, st.openTasks...)
 	for _, g := range f.gates {
-		if st.Stage != "" && f.FlowStages[strings.ToLower(g.Name)] == st.Stage && !g.Allowed {
+		at := f.FlowStages[strings.ToLower(g.Name)]
+		if st.Stage == "" || at == "" || g.Allowed {
+			continue
+		}
+		if at == st.Stage {
 			st.Unfinished = append(st.Unfinished, g.Name+" is not finished")
+		} else if slices.Index(model.Stages, at) < slices.Index(model.Stages, st.Stage) {
+			st.Carryover = append(st.Carryover, g.Deliverable)
 		}
 	}
 	st.NeedsReason = len(st.Unfinished) > 0

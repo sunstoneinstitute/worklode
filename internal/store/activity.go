@@ -18,6 +18,11 @@ import (
 // WITH ORDINALITY plus ORDER BY is what makes the ids follow the batch
 // order. Readers page this table by id, so without it one export could show
 // a tool result ahead of the decision that produced it.
+//
+// The per-task lock makes a task's ids become visible in id order. Without
+// it, two batches for one task could commit in the opposite order to the ids
+// they drew, and a live stream that had already sent the higher ids would
+// skip the lower ones for good.
 func (s *Store) AppendTaskActivity(ctx context.Context, rows []model.TaskActivity) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
@@ -42,7 +47,19 @@ func (s *Store) AppendTaskActivity(ctx context.Context, rows []model.TaskActivit
 		}
 		attrs[i] = string(b)
 	}
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("append task activity: begin: %w", err)
+	}
+	defer tx.Rollback()
+	// Sorted, so two batches that share tasks cannot wait on each other.
+	if _, err := tx.ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('task-activity:' || id, 0))
+		   FROM (SELECT DISTINCT id FROM unnest($1::text[]) AS t(id) ORDER BY id) AS batch`,
+		taskIDs); err != nil {
+		return 0, fmt.Errorf("append task activity: lock: %w", err)
+	}
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO task_activity (task_id, actor_id, agent, session_id, at, event, attrs)
 		 SELECT r.task_id, r.actor_id, r.agent, r.session_id, r.at, r.event, r.attrs
 		   FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[], $6::text[], $7::jsonb[])
@@ -58,34 +75,33 @@ func (s *Store) AppendTaskActivity(ctx context.Context, rows []model.TaskActivit
 	if err != nil {
 		return 0, fmt.Errorf("append task activity: rows affected: %w", err)
 	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("append task activity: commit: %w", err)
+	}
 	return int(n), nil
 }
 
 // taskActivityColumns is the SELECT list scanTaskActivity expects, in order.
 const taskActivityColumns = `id, task_id, actor_id, agent, session_id, at, event, attrs`
 
-// TaskActivity returns a page of one task's activity log, ordered by the
-// cursor semantics WL-REQ-1237 defines: after == 0 is the newest limit rows,
-// newest first, for the initial page; after > 0 is rows with id > after,
-// oldest of that set first, for polling a live stream forward.
-func (s *Store) TaskActivity(ctx context.Context, taskID string, after int64, limit int) ([]model.TaskActivity, error) {
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if after == 0 {
-		rows, err = s.db.QueryContext(ctx,
-			`SELECT `+taskActivityColumns+` FROM task_activity
-			  WHERE task_id = $1
-			  ORDER BY id DESC LIMIT $2`,
-			taskID, limit)
-	} else {
-		rows, err = s.db.QueryContext(ctx,
-			`SELECT `+taskActivityColumns+` FROM task_activity
-			  WHERE task_id = $1 AND id > $2
-			  ORDER BY id ASC LIMIT $3`,
-			taskID, after, limit)
-	}
+// TaskActivityBefore returns up to limit of a task's activity rows older than
+// the row before, newest first; before 0 starts at the newest row. It is how
+// a page of the log is read (WL-REQ-1237).
+func (s *Store) TaskActivityBefore(ctx context.Context, taskID string, before int64, limit int) ([]model.TaskActivity, error) {
+	return s.taskActivity(ctx, `($2 = 0 OR id < $2) ORDER BY id DESC`, taskID, before, limit)
+}
+
+// TaskActivityAfter returns up to limit of a task's activity rows newer than
+// the row after, oldest first: a live stream's next step, whose last row is
+// its new cursor.
+func (s *Store) TaskActivityAfter(ctx context.Context, taskID string, after int64, limit int) ([]model.TaskActivity, error) {
+	return s.taskActivity(ctx, `id > $2 ORDER BY id ASC`, taskID, after, limit)
+}
+
+func (s *Store) taskActivity(ctx context.Context, page, taskID string, cursor int64, limit int) ([]model.TaskActivity, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+taskActivityColumns+` FROM task_activity WHERE task_id = $1 AND `+page+` LIMIT $3`,
+		taskID, cursor, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list task activity for %s: %w", taskID, err)
 	}

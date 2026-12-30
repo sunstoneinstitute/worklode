@@ -86,7 +86,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}, []string{"destination", "outcome"})
 	s.homeRenders = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_web_home_renders_total",
-		Help: "Home page renders, by mode (" + strings.Join(homeRenderModes, ", ") +
+		Help: "Home reads (GET /api/v1/home), by mode (" + strings.Join(homeRenderModes, ", ") +
 			"). A rising \"empty\" share means people are landing on a Home with nothing on it, and a stuck \"open\" share on an instance that has a login provider means requests are arriving unauthenticated. Bounded by construction: no project or task id is a label here.",
 	}, []string{"mode"})
 	s.spaRequests = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -96,7 +96,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}, []string{"outcome"})
 	s.inboxRenders = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_web_inbox_renders_total",
-		Help: "Cross-project inbox page renders (GET /inbox, WL-REQ-347), by outcome (" +
+		Help: "Cross-project inbox reads (GET /api/v1/inbox, WL-REQ-347), by outcome (" +
 			strings.Join(inboxRenderOutcomes, ", ") +
 			"). A rising \"empty\" share means people are landing on an inbox with nothing waiting on them. Bounded by construction: no actor or task id is a label here.",
 	}, []string{"outcome"})
@@ -162,10 +162,6 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Help: "Task-scoped token mints (POST /tasks/{id}/tokens, WL-REQ-48), by outcome (" +
 			strings.Join(taskTokenOutcomes, ", ") + ").",
 	}, []string{"outcome"})
-	s.formSubmissions = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "worklode_web_form_submissions_total",
-		Help: "Web UI write-form submissions, by form (deliverable, task_restore, doc_restore, milestone_reference) and outcome (created, invalid, forbidden, not_found, error); \"created\" is an accepted submission.",
-	}, []string{"form", "outcome"})
 	s.progressWrites = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_progress_writes_total",
 		Help: "Cockpit writes issued by a page script through the WL-REQ-1338 gate (the Progress page, and the document and task pages' Accept and Publish), by route (" +
@@ -289,7 +285,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// lasts as long as the page stays open.
 	s.progressStreamsActive = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "worklode_progress_streams_active",
-		Help: "Open Progress page follows (GET /projects/{id}/progress/events, WL-REQ-1339).",
+		Help: "Open Progress page follows (GET /api/v1/projects/{id}/progress/events, WL-REQ-1339).",
 	})
 	s.progressStreamFramesSent = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "worklode_progress_stream_frames_sent_total",
@@ -311,7 +307,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// much they are pushing.
 	s.activityStreamsActive = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "worklode_activity_streams_active",
-		Help: "Open task Activity follows (GET /tasks/{id}/activity/events).",
+		Help: "Open task Activity follows (GET /api/v1/tasks/{id}/activity/events).",
 	})
 	s.activityStreamFramesSent = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "worklode_activity_stream_frames_sent_total",
@@ -337,7 +333,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}, []string{"source", "outcome"})
 	s.morningBriefRenders = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_web_morning_brief_renders_total",
-		Help: "Morning Brief section renders, by outcome (" +
+		Help: "Morning Briefs assembled for GET /api/v1/home, by outcome (" +
 			strings.Join(morningBriefRenderOutcomes, ", ") +
 			"). Bounded by construction: no project or task id is a label here.",
 	}, []string{"outcome"})
@@ -377,6 +373,28 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 			", or \"invalid\" for a payload that failed validation) and result (" +
 			strings.Join(probeReportResults, ", ") + ").",
 	}, []string{"state", "result"})
+	s.deliveryLists = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_delivery_lists_total",
+		Help: "Reads of every project's deliverables (the Deliveries page), by filter (" +
+			strings.Join(deliveryListFilters, ", ") + ") and outcome (" + strings.Join(deliveryListOutcomes, ", ") +
+			"). \"none\" is one unfiltered look at the page.",
+	}, []string{"filter", "outcome"})
+	for _, filter := range deliveryListFilters {
+		for _, outcome := range deliveryListOutcomes {
+			s.deliveryLists.WithLabelValues(filter, outcome)
+		}
+	}
+	s.projectActivityReads = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_project_activity_reads_total",
+		Help: "Project activity pages served, by kind filter (" + strings.Join(projectActivityKindLabels(), ", ") +
+			") and outcome (" + strings.Join(projectActivityOutcomes, ", ") +
+			"). A high empty share means projects are quiet beside the rest of the log, so readers page through events that are not theirs.",
+	}, []string{"kind", "outcome"})
+	for _, kind := range projectActivityKindLabels() {
+		for _, outcome := range projectActivityOutcomes {
+			s.projectActivityReads.WithLabelValues(kind, outcome)
+		}
+	}
 	s.deliverableReports = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_deliverable_reports_total",
 		Help: "Deliverable states filed by a person (WL-RULE-121), by source (" +
@@ -427,7 +445,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// built here rather than in NewServer: this is where the registerer is.
 	s.mdcache = mdrender.NewCache(reg)
 	reg.MustRegister(s.requests, s.durations, s.syncRuns, s.syncDuration, s.syncItems, s.assignments,
-		s.cockpitProjections, s.cockpitRootCauseCalls, s.navigations, s.homeRenders, s.spaRequests, s.inboxRenders, s.formSubmissions, s.progressWrites, s.progressFragmentRenders, s.taskTokens, s.authzDecisions, s.apiSessionRequests, s.refsDerived, s.refsNormalized, s.refRenames,
+		s.cockpitProjections, s.cockpitRootCauseCalls, s.navigations, s.homeRenders, s.spaRequests, s.inboxRenders, s.progressWrites, s.progressFragmentRenders, s.taskTokens, s.authzDecisions, s.apiSessionRequests, s.refsDerived, s.refsNormalized, s.refRenames,
 		s.approvalDecisions, s.approvalActs, s.approvalRequirements, s.approvalFlowApplies,
 		s.crewChanges,
 		s.milestoneChanges,
@@ -443,7 +461,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.kindAliasUses, s.deletes,
 		s.overviewReads, s.deriveRuns,
 		s.morningBriefRenders, s.briefReviews,
-		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.planBudgetChecks,
+		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.projectActivityReads, s.deliveryLists, s.planBudgetChecks,
 		s.deliverableVersions, s.publishGates,
 		s.projectDocumentWrites, s.ideaWrites, s.intakeFlow, s.jumpCompletions)
 	s.stageTransitions = newOutcomeCounter(reg, "worklode_stage_transitions_total",
@@ -529,12 +547,6 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	for _, outcome := range inboxRenderOutcomes {
 		s.inboxRenders.WithLabelValues(outcome)
 	}
-	for _, form := range []string{"deliverable",
-		formRestoreTask, formRestoreDoc, formMilestoneRef} {
-		for _, outcome := range []string{"created", "invalid", "forbidden", "not_found", "error"} {
-			s.formSubmissions.WithLabelValues(form, outcome)
-		}
-	}
 	// Every route/outcome pair, so a route nobody has exercised reads as a
 	// flat zero rather than as no-data — the difference that matters for
 	// "refused" is between none refused and none counted.
@@ -617,12 +629,12 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}
 	// Every reachable read/outcome pair, so an instance nobody has asked for
 	// an overview on reads as a flat zero rather than as no-data. no_graph is
-	// minted only for the two graph-backed reads: the other two are
-	// computed from the backbone and cannot return ErrNoGraph, so the series
-	// would be permanently flat while claiming to mean something.
+	// not minted for the critical path: it is computed from the backbone and
+	// cannot return ErrNoGraph, so the series would be permanently flat while
+	// claiming to mean something.
 	for _, read := range overviewReadKinds {
 		for _, outcome := range overviewReadOutcomes {
-			if outcome == overviewNoGraph && read != readDrift && read != readGaps {
+			if outcome == overviewNoGraph && read == readCriticalPath {
 				continue
 			}
 			s.overviewReads.WithLabelValues(read, outcome)
@@ -1008,9 +1020,8 @@ func (s *server) observeNavigation(destination, outcome string) {
 	s.navigations.WithLabelValues(destination, outcome).Inc()
 }
 
-// The three Home render modes (see homePage), which are also this metric's
-// only label values. ui.HomeView.Mode carries the same string into the
-// template, so the label and the rendered markup cannot drift apart.
+// The three Home modes (see getHome), which are also this metric's only label
+// values. model.HomeResponse.Mode carries the same string to the page.
 const (
 	homeModeActor = "actor"
 	homeModeOpen  = "open"
@@ -1019,7 +1030,7 @@ const (
 
 var homeRenderModes = []string{homeModeActor, homeModeOpen, homeModeEmpty}
 
-// observeHomeRender records one Home page render, by mode.
+// observeHomeRender records one Home read, by mode.
 // Nil-safe: tests build a *server directly without initMetrics.
 func (s *server) observeHomeRender(mode string) {
 	if s.homeRenders == nil {
@@ -1054,7 +1065,7 @@ func (s *server) observeSPA(outcome string) {
 	s.spaRequests.WithLabelValues(outcome).Inc()
 }
 
-// The inbox's two render outcomes (see inbox.go's inboxPage), which are also
+// The inbox's two outcomes (see inbox.go's getInbox), which are also
 // this metric's only label values: "empty" when assembleInbox found nothing
 // waiting (including the signed-out case, which never calls it), "rendered"
 // otherwise.
@@ -1065,32 +1076,13 @@ const (
 
 var inboxRenderOutcomes = []string{inboxRenderEmpty, inboxRenderRendered}
 
-// observeInboxRender records one inbox page render, by outcome. Nil-safe:
+// observeInboxRender records one inbox read, by outcome. Nil-safe:
 // tests build a *server directly without initMetrics.
 func (s *server) observeInboxRender(outcome string) {
 	if s.inboxRenders == nil {
 		return
 	}
 	s.inboxRenders.WithLabelValues(outcome).Inc()
-}
-
-// formOutcome classifies a creation-form error for the
-// worklode_web_form_submissions_total outcome label. Rejected input and a
-// refused cross-origin POST are recorded by their handlers as "invalid" and
-// "forbidden" — neither is an error here.
-func formOutcome(err error) string {
-	if err == nil {
-		return "created"
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		return "not_found"
-	}
-	for _, refusal := range []error{store.ErrInvalidInput, store.ErrProcess, store.ErrForbidden, store.ErrProjectClosed} {
-		if errors.Is(err, refusal) {
-			return "invalid"
-		}
-	}
-	return "error"
 }
 
 // observeAuthz records one authorization decision, called exactly once per
@@ -1256,22 +1248,12 @@ func (s *server) observeApprovalFlowApply(outcome string) {
 	s.approvalFlowApplies.WithLabelValues(outcome).Inc()
 }
 
-// observeFormSubmission records one web creation-form submission, called
-// exactly once per POST from webform.go.
-// Nil-safe: tests build a *server directly without initMetrics.
-func (s *server) observeFormSubmission(form, outcome string) {
-	if s.formSubmissions == nil {
-		return
-	}
-	s.formSubmissions.WithLabelValues(form, outcome).Inc()
-}
-
 // progressWriteRoutes and progressWriteOutcomes bound
 // worklode_progress_writes_total's two labels. The routes are WL-REQ-1341's write
-// table plus publish (the task and plan pages' Publish) and rule/accept (the rule page's Accept); the outcomes are the gate's one ("refused") plus the three a write
+// table plus publish (the task and plan pages' Publish); the outcomes are the gate's one ("refused") plus the three a write
 // handler reports for itself.
 var (
-	progressWriteRoutes   = []string{"accept", "plan", "rally/add", "rally/confirm", "rally/discard", "merge", "publish", "rule/accept"}
+	progressWriteRoutes   = []string{"accept", "plan", "rally/add", "rally/confirm", "rally/discard", "merge", "publish"}
 	progressWriteOutcomes = []string{"ok", "refused", "conflict", "error"}
 )
 
@@ -1738,7 +1720,7 @@ func (s *server) observeDelete(entity, op, outcome string) {
 // and unbounded, and which project someone looked at is a question for the
 // access log, not for a counter.
 var (
-	overviewReadKinds    = []string{readDrift, readGaps, readCriticalPath}
+	overviewReadKinds    = []string{readDrift, readGaps, readCriticalPath, readBoard}
 	overviewReadOutcomes = []string{overviewOK, overviewNoGraph, overviewErrored}
 )
 
@@ -1746,6 +1728,7 @@ const (
 	readDrift        = "drift"
 	readGaps         = "gaps"
 	readCriticalPath = "critical_path"
+	readBoard        = "board"
 
 	overviewOK      = "ok"
 	overviewNoGraph = "no_graph"
@@ -1768,7 +1751,7 @@ func overviewOutcome(err error) string {
 }
 
 // observeOverviewRead records one WL-SPEC-82 read, called exactly once on every
-// exit path of each of the five handlers.
+// exit path of each of overviewReadKinds' handlers.
 // Nil-safe: tests build a *server directly without initMetrics.
 func (s *server) observeOverviewRead(read, outcome string) {
 	if s.overviewReads == nil {
@@ -1825,7 +1808,7 @@ func (s *server) observeDeriveRun(source, outcome string) {
 	s.deriveRuns.WithLabelValues(source, outcome).Inc()
 }
 
-// The Morning Brief's render outcomes (see morningbrief.go's
+// The Morning Brief's assembly outcomes (see morningbrief.go's
 // assembleMorningBrief): "empty" is a nil view (nothing at all to show),
 // "truncated" is a non-nil view whose event fetch hit morningBriefEventCap,
 // "rendered" is everything else. These are also this metric's only label
@@ -1840,7 +1823,7 @@ var morningBriefRenderOutcomes = []string{
 	morningBriefRenderRendered, morningBriefRenderEmpty, morningBriefRenderTruncated,
 }
 
-// observeMorningBriefRender records one Morning Brief section render, by
+// observeMorningBriefRender records one Morning Brief assembled, by
 // outcome. Nil-safe: tests build a *server directly without initMetrics.
 func (s *server) observeMorningBriefRender(outcome string) {
 	if s.morningBriefRenders == nil {

@@ -14,11 +14,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +120,37 @@ func getPage(t *testing.T, url string) (int, string) {
 		t.Fatalf("read %s: %v", url, err)
 	}
 	return resp.StatusCode, string(body)
+}
+
+// getTaskPage opens a task's page as a browser does, the address and then the
+// data the page draws, and returns that data.
+func getTaskPage(t *testing.T, baseURL, id string) model.TaskPage {
+	t.Helper()
+	if code, body := getPage(t, baseURL+"/tasks/"+id); code != http.StatusOK {
+		t.Fatalf("GET /tasks/%s: status = %d, want 200 (body %s)", id, code, body)
+	}
+	code, body := getPage(t, baseURL+"/api/v1/tasks/"+id+"/page?as=blocks")
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/tasks/%s/page: status = %d, want 200 (body %s)", id, code, body)
+	}
+	var page model.TaskPage
+	if err := json.Unmarshal([]byte(body), &page); err != nil {
+		t.Fatalf("task page of %s: %v", id, err)
+	}
+	return page
+}
+
+// relatedTasks is the ids a task's page lists under one relation.
+func relatedTasks(page model.TaskPage, key string) []string {
+	var ids []string
+	for _, r := range page.Relations {
+		if r.Key == key {
+			for _, l := range r.Tasks {
+				ids = append(ids, l.ID)
+			}
+		}
+	}
+	return ids
 }
 
 // getAuthed fetches url with a bearer token and returns its status code and
@@ -503,53 +533,78 @@ func primaryNavRegion(t *testing.T, body string) string {
 	return rest[:j]
 }
 
-// assertWebPages checks the read-only web UI renders: Home shows the shared
-// shell, its own heading, and the seeded project (open-mode degradation,
-// since the e2e server runs without a session — no board framing), and the
-// task page loads. Home's Morning Brief is the same degradation seen from
-// the other side: no session means no brief and a refused POST
-// /home/reviewed. It also proves spec 056 end to end: the shared shell's
-// top bar carries the inbox indicator, the Primary nav landmark lists
-// exactly the five destinations §1 shrank it to (Home, Reviews and
-// Deliveries left the list but keep their routes, checked below), and
-// `GET /inbox` itself renders (§3).
+// assertWebPages checks the web UI on an instance with nobody signed in. Home
+// and the inbox are the SPA shell over /api/v1 reads: Home lists every project
+// and claims no relationship and no Morning Brief (WL-REQ-346), the act that
+// would move a brief's boundary is refused, and the inbox is empty
+// (WL-REQ-347). The templ shell the remaining pages share still carries the
+// inbox link and exactly WL-REQ-331's five destinations, and the task page
+// loads.
 func assertWebPages(t *testing.T, baseURL, taskID string) {
 	t.Helper()
-	code, body := getPage(t, baseURL+"/")
-	if code != http.StatusOK {
-		t.Fatalf("GET /: status = %d, want 200", code)
-	}
-	for _, want := range []string{
-		`<nav aria-label="Primary"`, `<main id="main-content"`, `href="/assets/app.css?v=`, // shared shell
-		"<h1>Home</h1>", "Demo", `href="/projects/`,
-		`href="/inbox" class="iconbtn" aria-label="Inbox"`, // 056 §4: the top bar's inbox indicator
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("home page missing %q:\n%s", want, body)
+	for _, path := range []string{"/", "/inbox"} {
+		code, body := getPage(t, baseURL+path)
+		if code != http.StatusOK || strings.Contains(body, `<nav aria-label="Primary"`) {
+			t.Fatalf("GET %s = %d, want the SPA shell:\n%s", path, code, body)
 		}
 	}
-	if strings.Contains(body, "Current work") {
-		t.Fatalf("home page still renders the retired board framing %q:\n%s", "Current work", body)
+
+	readHome := func() model.HomeResponse {
+		t.Helper()
+		code, body := getPage(t, baseURL+"/api/v1/home")
+		var home model.HomeResponse
+		if err := json.Unmarshal([]byte(body), &home); code != http.StatusOK || err != nil {
+			t.Fatalf("GET /api/v1/home = %d (%v): %s", code, err, body)
+		}
+		return home
+	}
+	home := readHome()
+	if home.Mode != "open" || home.Brief != nil {
+		t.Fatalf("home with nobody signed in = %+v, want mode open and no brief", home)
+	}
+	if !slices.ContainsFunc(home.Cards, func(c model.HomeCard) bool { return c.Name == "Demo" && c.Role == "" && c.Signal == "" }) {
+		t.Fatalf("home cards = %+v, want Demo with no role or signal", home.Cards)
 	}
 
-	// The Morning Brief's boundary (WL-REQ-346) is per actor, and this stack has
-	// no login provider: open mode renders no brief at all, and the mutation
-	// that would move a boundary is refused. The GET after the refusal is how
-	// the absence of a cursor row shows on a public surface.
-	if strings.Contains(body, "Morning Brief") {
-		t.Fatalf("open mode renders a Morning Brief section:\n%s", body)
+	// The boundary is per person, so with nobody signed in there is none to
+	// move. The read after the refusal is how that shows on a public surface.
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/api/v1/home/reviewed", strings.NewReader(`{"cutoff":1}`))
+	if err != nil {
+		t.Fatalf("build review: %v", err)
 	}
-	if code, _ := postForm(t, baseURL, "/home/reviewed", url.Values{"cutoff": {"1"}}); code != http.StatusForbidden {
-		t.Fatalf("POST /home/reviewed without a session: status = %d, want 403", code)
+	for k, v := range map[string]string{"Sec-Fetch-Site": "same-origin", "X-Requested-With": "lode-web", "Content-Type": "application/json"} {
+		req.Header.Set(k, v)
 	}
-	code, body = getPage(t, baseURL+"/")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /api/v1/home/reviewed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /api/v1/home/reviewed without a session = %d, want 403", resp.StatusCode)
+	}
+	if home := readHome(); home.Brief != nil {
+		t.Fatalf("a refused review left a brief behind: %+v", home.Brief)
+	}
+
+	for path, want := range map[string]string{"/api/v1/inbox": `{"buckets":[]}`, "/api/v1/inbox/indicator": `{"has_items":false}`} {
+		if code, body := getPage(t, baseURL+path); code != http.StatusOK || strings.TrimSpace(body) != want {
+			t.Fatalf("GET %s with nobody signed in = %d %s, want %s", path, code, body, want)
+		}
+	}
+
+	code, body := getPage(t, baseURL+"/intake")
 	if code != http.StatusOK {
-		t.Fatalf("GET / after the refused review: status = %d, want 200", code)
+		t.Fatalf("GET /intake: status = %d, want 200", code)
 	}
-	if strings.Contains(body, "Morning Brief") {
-		t.Fatalf("a refused review left a brief behind:\n%s", body)
+	for _, want := range []string{
+		`<main id="main-content"`, `href="/assets/app.css?v=`, // shared shell
+		`href="/inbox" class="iconbtn" aria-label="Inbox"`, // the top bar's inbox indicator (WL-REQ-333)
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("templ shell missing %q:\n%s", want, body)
+		}
 	}
-
 	nav := primaryNavRegion(t, body)
 	for _, want := range []string{">Ideas<", ">Intake<", ">Projects<", ">Tasks<", ">Knowledge<"} {
 		if !strings.Contains(nav, want) {
@@ -562,23 +617,9 @@ func assertWebPages(t *testing.T, baseURL, taskID string) {
 		}
 	}
 
-	code, body = getPage(t, baseURL+"/inbox")
-	if code != http.StatusOK {
-		t.Fatalf("GET /inbox: status = %d, want 200", code)
-	}
-	if !strings.Contains(body, "<h1>Inbox</h1>") {
-		t.Fatalf("inbox page missing heading:\n%s", body)
+	if code, _ := getPage(t, baseURL+"/deliveries"); code != http.StatusOK {
+		t.Fatalf("GET /deliveries: status = %d, want 200", code)
 	}
 
-	for _, path := range []string{"/reviews", "/deliveries"} {
-		code, _ := getPage(t, baseURL+path)
-		if code != http.StatusOK {
-			t.Fatalf("GET %s: status = %d, want 200 (056 §1: routes unchanged)", path, code)
-		}
-	}
-
-	code, body = getPage(t, fmt.Sprintf("%s/tasks/%s", baseURL, taskID))
-	if code != http.StatusOK {
-		t.Fatalf("GET /tasks/%s: status = %d, want 200 (body %s)", taskID, code, body)
-	}
+	getTaskPage(t, baseURL, taskID)
 }

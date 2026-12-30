@@ -37,7 +37,7 @@ func sessionFor(t *testing.T, h http.Handler, iss *oidctest.Issuer, claims map[s
 func decideForm(t *testing.T, h http.Handler, session string, id int64,
 	decision string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	form := url.Values{"decision": {decision}}
+	form := url.Values{"decision": {decision}, "note": {"looked at it"}}
 	req := httptest.NewRequest("POST", fmt.Sprintf("/approvals/%d/decide", id),
 		strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -397,24 +397,5 @@ func TestApprovalDecisionMetric(t *testing.T) {
 		if !strings.Contains(metrics, want) {
 			t.Errorf("metrics missing %s", want)
 		}
-	}
-}
-
-// TestReviewsPageRendersDecideForm checks the queue row carries the control
-// the route serves: a plain POST form of native submit buttons, pointed at
-// this row's id, keyboard-operable with no JavaScript (WL-REQ-335).
-func TestReviewsPageRendersDecideForm(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	seeded := seedAwaitingPRApproval(t, st, "acme/site#31", "Decide me")
-
-	body := doReq(t, h, "GET", "/reviews", "", nil).Body.String()
-	bodyContains(t, body,
-		fmt.Sprintf(`<form method="post" action="/approvals/%d/decide"`, seeded.ID),
-		`<button type="submit" name="decision" value="approve"`,
-		`<button type="submit" name="decision" value="request_changes"`,
-		`<button type="submit" name="decision" value="reject"`)
-	if strings.Contains(body, "hx-") || strings.Contains(body, "onclick") {
-		t.Error("the decide form depends on script rather than a plain POST")
 	}
 }

@@ -80,7 +80,8 @@ func intakeRefusal(kind error, format string, args ...any) error {
 // intakeState is one candidate with what its place is read from.
 type intakeState struct {
 	model.IntakeCandidate
-	litmus, preResearch bool // recorded in this round
+	litmus, preResearch bool   // recorded in this round
+	adopter             string // the adopter's name, for a refusal; "" without one
 }
 
 const (
@@ -91,22 +92,24 @@ const (
 			           WHERE g.rel = 'seeded_by' AND g.from_kind = 'project' AND g.to_kind = 'task' AND g.to_id = i.task
 			           ORDER BY g.created_at LIMIT 1), '')
 		FROM ideas i
-		WHERE i.task IS NOT NULL AND i.deleted_at IS NULL AND ($1 = '' OR i.task = $1)
+		WHERE i.task IS NOT NULL AND i.deleted_at IS NULL
+		  AND (coalesce(cardinality($1::text[]), 0) = 0 OR i.task = ANY($1))
 		ORDER BY i.shared_at DESC, i.id`
 	intakeTaskQuery  = `SELECT ` + taskColumns + ` FROM tasks WHERE id = ANY($1)`
 	intakeGatesQuery = `SELECT ` + decisionColumns + ` FROM decisions
 		WHERE task_id = ANY($1) AND "group" IN ('gate1', 'gate2') ORDER BY position, id`
 	intakeApprovalsQuery = `SELECT ` + approvalColumns + ` FROM approvals
 		WHERE entity_kind = 'task' AND entity_id = ANY($1) AND lane LIKE 'editorial/%' ORDER BY id DESC`
-	intakeFactsQuery = `SELECT e.payload ->> 'task', e.id, e.type, COALESCE(e.payload ->> 'actor', ''), e.received_at
+	intakeFactsQuery = `SELECT e.payload ->> 'task', e.id, e.type, COALESCE(e.payload ->> 'actor', ''), e.received_at,
+			CASE WHEN e.type = 'intake.closed' THEN COALESCE(e.payload ->> 'reason', '') ELSE '' END
 		FROM events e WHERE e.payload ->> 'task' = ANY($1) AND ` + dossierFact + ` ORDER BY e.id`
 )
 
-// loadIntake reads one candidate, or all of them for an empty taskID, newest
-// shared first. A candidate whose task was deleted on its own is included:
+// loadIntake reads the candidates of the given intake tasks, or all of them
+// when none is given, newest shared first. A candidate whose task was deleted on its own is included:
 // callers decide what that means.
-func loadIntake(ctx context.Context, q rowQueryer, taskID string) ([]*intakeState, error) {
-	rows, err := q.QueryContext(ctx, intakeQuery, taskID)
+func loadIntake(ctx context.Context, q rowQueryer, taskIDs ...string) ([]*intakeState, error) {
+	rows, err := q.QueryContext(ctx, intakeQuery, taskIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list intake: %w", err)
 	}
@@ -164,7 +167,7 @@ func loadIntake(ctx context.Context, q rowQueryer, taskID string) ([]*intakeStat
 		var task string
 		var id int64
 		var f model.DossierFact
-		err := r.Scan(&task, &id, &f.Type, &f.Actor, &f.At)
+		err := r.Scan(&task, &id, &f.Type, &f.Actor, &f.At, &f.Reason)
 		f.Revision, f.At = dossierRevision(id), f.At.UTC()
 		return task, f, err
 	})
@@ -210,6 +213,22 @@ func (c *intakeState) derive() {
 			cmp.Compare(a.Lane, b.Lane))
 	})
 	c.Phase, c.Step = c.place()
+	c.Ended = c.ending()
+}
+
+// ending is who stopped or closed a killed idea and why, nil for any other.
+func (c *intakeState) ending() *model.IntakeEnd {
+	if c.Phase != model.IntakeKilled {
+		return nil
+	}
+	if n := len(c.Facts); n > 0 && c.Facts[n-1].Type == eventIntakeClosed {
+		f := c.Facts[n-1]
+		return &model.IntakeEnd{By: f.Actor, At: f.At, Reason: f.Reason}
+	}
+	if g := c.Gate2; g != nil && g.Answer != nil && g.DecidedAt != nil && slices.Contains(g.Answer.Picked, "stop") {
+		return &model.IntakeEnd{By: g.DecidedBy, At: *g.DecidedAt, Reason: g.Answer.Notes}
+	}
+	return nil
 }
 
 // openGate is the one unanswered gate row, nil outside Selection.
@@ -292,7 +311,7 @@ func (c *intakeState) requireAdopter(caller string) error {
 	case caller:
 		return nil
 	default:
-		return intakeRefusal(ErrForbidden, "%s adopted this idea, so only %s can do this.", c.Task.Assignee, c.Task.Assignee)
+		return intakeRefusal(ErrForbidden, "%s adopted this idea, so only %s can do this.", c.adopter, c.adopter)
 	}
 }
 
@@ -315,7 +334,7 @@ func (c *intakeState) requireGate(group string) (*model.Decision, error) {
 }
 
 // currentSignOffs are the editorial rows on the dossier as it stands.
-func (c *intakeState) currentSignOffs() []model.Approval {
+func currentSignOffs(c *model.IntakeCandidate) []model.Approval {
 	var out []model.Approval
 	for _, a := range c.Approvals {
 		if a.SubjectRevision == c.Revision {
@@ -330,7 +349,7 @@ func (c *intakeState) currentSignOffs() []model.Approval {
 // ListIntake returns every shared idea with its place in the pipeline, the
 // newest shared first.
 func (s *Store) ListIntake(ctx context.Context) ([]model.IntakeCandidate, error) {
-	return s.readIntake(ctx, "")
+	return s.readIntake(ctx)
 }
 
 // GetIntake returns one candidate by its intake task, ErrNotFound when the
@@ -351,13 +370,13 @@ func (s *Store) GetIntake(ctx context.Context, taskID string) (*model.IntakeCand
 
 // readIntake reads from one snapshot, so a revision and the sign-offs on it
 // always agree.
-func (s *Store) readIntake(ctx context.Context, taskID string) ([]model.IntakeCandidate, error) {
+func (s *Store) readIntake(ctx context.Context, taskIDs ...string) ([]model.IntakeCandidate, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	states, err := loadIntake(ctx, tx, taskID)
+	states, err := loadIntake(ctx, tx, taskIDs...)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +404,11 @@ func lockIntake(tx *sql.Tx, taskID string) (*intakeState, error) {
 	if taskID == "" || len(out) == 0 {
 		return nil, fmt.Errorf("intake task %s: %w", taskID, ErrNotFound)
 	}
-	return out[0], nil
+	c := out[0]
+	if c.Task.Assignee != "" {
+		c.adopter = actorName(tx, c.Task.Assignee)
+	}
+	return c, nil
 }
 
 // lockIntakeOf is lockIntake by idea, nil for an idea its author has not
@@ -568,7 +591,7 @@ func AssignTaskAs(tx *sql.Tx, now time.Time, id, assignee, by string, admin bool
 		return true, err
 	}
 	if !human {
-		return true, intakeRefusal(ErrInvalidInput, "%q is not a person in Worklode. A named person adopts an idea and takes it through Selection.", assignee)
+		return true, intakeRefusal(ErrInvalidInput, "%q is not a person in Worklode. A named person adopts an idea and takes it through Selection.", actorName(tx, assignee))
 	}
 	// The project before the task, in the one lock order. A refusal below takes
 	// the new Crew row back with it.
@@ -597,6 +620,11 @@ func joinIntakeCrew(tx *sql.Tx, now time.Time, taskID, actor, by string) error {
 	var project string
 	if err := tx.QueryRow(`SELECT project_id FROM tasks WHERE id = $1`, taskID).Scan(&project); err != nil {
 		return fmt.Errorf("find the project of task %s: %w", taskID, err)
+	}
+	// The project row first: two ideas adopted by one person at one moment
+	// would both find them missing from the Crew.
+	if err := requireOpenProject(tx, project); err != nil {
+		return err
 	}
 	if on, err := isCrewMember(tx, project, actor); err != nil || on {
 		return err
@@ -641,7 +669,7 @@ func UnassignTaskAs(tx *sql.Tx, now time.Time, id, by string, admin bool, eventI
 // asked before an idea is adopted for the first time.
 func (c *intakeState) requireHandover(by string, admin bool) error {
 	if a := c.Task.Assignee; a != "" && a != by && !admin {
-		return intakeRefusal(ErrForbidden, "%s adopted this idea. Only %s or an administrator can hand it to somebody else.", a, a)
+		return intakeRefusal(ErrForbidden, "%s adopted this idea. Only %s or an administrator can hand it to somebody else.", c.adopter, c.adopter)
 	}
 	return nil
 }
@@ -674,6 +702,21 @@ func isHuman(tx *sql.Tx, actorID string) (bool, error) {
 // candidate as it then stands. act runs under the task's lock.
 func (s *Store) intakeAct(ctx context.Context, caller, taskID, typ string, fields map[string]any,
 	act func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error) (*model.IntakeCandidate, error) {
+	return s.intakeActAs(ctx, caller, taskID, typ, fields, nil,
+		func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error {
+			if err := c.requireAdopter(caller); err != nil {
+				return err
+			}
+			return act(tx, now, eventID, c)
+		})
+}
+
+// intakeActAs is intakeAct for the acts that are not the adopter's alone: act
+// decides who may. before, when set, runs ahead of the task's lock, for what
+// has to lock the project first.
+func (s *Store) intakeActAs(ctx context.Context, caller, taskID, typ string, fields map[string]any,
+	before func(tx *sql.Tx, now time.Time) error,
+	act func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error) (*model.IntakeCandidate, error) {
 	ext, err := randomExternalID()
 	if err != nil {
 		return nil, err
@@ -688,14 +731,16 @@ func (s *Store) intakeAct(ctx context.Context, caller, taskID, typ string, field
 	}
 	now := s.Now().UTC().Truncate(time.Second)
 	_, _, err = s.RecordEvent(ctx, "cli", ext, typ, payload, func(tx *sql.Tx, eventID int64) error {
+		if before != nil {
+			if err := before(tx, now); err != nil {
+				return err
+			}
+		}
 		c, err := lockIntake(tx, taskID)
 		if err != nil {
 			return err
 		}
 		if err := c.requireOpen(); err != nil {
-			return err
-		}
-		if err := c.requireAdopter(caller); err != nil {
 			return err
 		}
 		return act(tx, now, eventID, c)
@@ -706,15 +751,47 @@ func (s *Store) intakeAct(ctx context.Context, caller, taskID, typ string, field
 	return s.GetIntake(ctx, taskID)
 }
 
-// StartSelection opens Selection on an adopted idea by posing Gate 1.
+// StartSelection opens Selection by posing Gate 1. The adopter starts it. On a
+// person's own pitch that nobody has adopted, whoever starts Selection adopts
+// it by doing so; only an AI's pitch needs a named person first (WL-REQ-125).
 func (s *Store) StartSelection(ctx context.Context, caller, taskID string) (*model.IntakeCandidate, error) {
-	return s.intakeAct(ctx, caller, taskID, eventSelectionStarted, nil,
-		func(tx *sql.Tx, _ time.Time, _ int64, c *intakeState) error {
+	var adopts bool
+	return s.intakeActAs(ctx, caller, taskID, eventSelectionStarted, nil,
+		func(tx *sql.Tx, now time.Time) (err error) {
+			if adopts, err = startAdopts(tx, taskID, caller); err != nil || !adopts {
+				return err
+			}
+			return joinIntakeCrew(tx, now, taskID, caller, caller)
+		},
+		func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error {
+			if c.Task.Assignee == "" && adopts {
+				if err := setAssignee(tx, now, c, caller, eventID); err != nil {
+					return err
+				}
+				c.Task.Assignee = caller
+			}
+			if err := c.requireAdopter(caller); err != nil {
+				return err
+			}
 			if len(c.Gates) > 0 {
 				return intakeRefusal(ErrProcess, "Selection has already started on this idea.")
 			}
 			return poseGate(tx, c, intakeGate1)
 		})
+}
+
+// startAdopts reports whether starting Selection makes caller the adopter: a
+// person starts it, on a pitch a person wrote and nobody has adopted.
+func startAdopts(tx *sql.Tx, taskID, caller string) (bool, error) {
+	var yes bool
+	err := tx.QueryRow(`SELECT EXISTS (
+			SELECT 1 FROM ideas i JOIN tasks t ON t.id = i.task JOIN actors w ON w.id = i.author JOIN actors c ON c.id = $2
+			 WHERE i.task = $1 AND COALESCE(t.assignee, '') = '' AND w.kind = 'human' AND c.kind = 'human')`,
+		taskID, caller).Scan(&yes)
+	if err != nil {
+		return false, fmt.Errorf("read who adopted %s: %w", taskID, err)
+	}
+	return yes, nil
 }
 
 // poseGate asks the next question of a group. The first row is keyed by the
@@ -814,15 +891,7 @@ func (s *Store) RecordGate2(ctx context.Context, caller, taskID string, in model
 // openEditorialSignOffs asks every editorial lane of the story flow for its sign-off
 // on one revision.
 func openEditorialSignOffs(tx *sql.Tx, now time.Time, c *intakeState, flows []model.ApprovalFlow, revision string) error {
-	flow := MatchFlow(flows, storyLabels)
-	var lanes []model.ApprovalRequirement
-	if flow != nil {
-		for _, r := range RequirementsForEntity(*flow, "task", dossierTarget) {
-			if strings.HasPrefix(r.Lane, editorialLane) {
-				lanes = append(lanes, r)
-			}
-		}
-	}
+	lanes := editorialLanes(flows)
 	if len(lanes) == 0 {
 		return intakeRefusal(ErrProcess, "This Worklode has no approval flow that names an Editor and a Science Lead for stories. An administrator has to add one first.")
 	}
@@ -841,14 +910,22 @@ func endIntakeTask(tx *sql.Tx, now time.Time, c *intakeState, to string, eventID
 	return applyTransition(tx, now, c.Task.ID, c.Task.State, c.Task.State, to, eventID)
 }
 
-// CloseIntake ends an idea that Editorial Evaluation sent back, with the
-// adopter's reason.
+// CloseIntake ends an idea that Editorial Evaluation sent back, with a reason.
+// The next move belongs to the role that sent it back (WL-REQ-1609), so whoever
+// holds that role may close it, and so may the adopter.
 func (s *Store) CloseIntake(ctx context.Context, caller, taskID, reason string) (*model.IntakeCandidate, error) {
 	if reason = strings.TrimSpace(reason); reason == "" {
 		return nil, &FieldError{Field: "reason", Msg: "Say why you are closing this idea."}
 	}
-	return s.intakeAct(ctx, caller, taskID, eventIntakeClosed, map[string]any{"reason": reason},
+	return s.intakeActAs(ctx, caller, taskID, eventIntakeClosed, map[string]any{"reason": reason}, nil,
 		func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error {
+			if yes, err := c.sentBackBy(tx, caller); err != nil {
+				return err
+			} else if !yes {
+				if err := c.requireAdopter(caller); err != nil {
+					return err
+				}
+			}
 			if c.Round == 1 {
 				return intakeRefusal(ErrProcess, "Only an idea that the Editor or the Science Lead sent back can be closed here. To stop this one, record stop at Gate 2.")
 			}
@@ -857,6 +934,34 @@ func (s *Store) CloseIntake(ctx context.Context, caller, taskID, reason string) 
 			}
 			return endIntakeTask(tx, now, c, "abandoned", eventID)
 		})
+}
+
+// sentBackBy reports whether caller holds a role that sent this idea back to
+// Selection the last time.
+func (c *intakeState) sentBackBy(tx *sql.Tx, caller string) (bool, error) {
+	var last *model.Approval
+	for i, a := range c.Approvals {
+		if (a.State == "rejected" || a.State == "changes_requested") && a.ResolvedAt != nil &&
+			(last == nil || a.ResolvedAt.After(*last.ResolvedAt)) {
+			last = &c.Approvals[i]
+		}
+	}
+	if last == nil || last.RequiredRole == nil {
+		return false, nil
+	}
+	if last.ResolvingActor != nil && *last.ResolvingActor == caller {
+		return true, nil
+	}
+	var holds bool
+	err := tx.QueryRow(`SELECT COALESCE(groups @> to_jsonb($2::text), false) FROM actors WHERE id = $1`,
+		caller, *last.RequiredRole).Scan(&holds)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the login groups of %s: %w", caller, err)
+	}
+	return holds, nil
 }
 
 // --- the proposed project -----------------------------------------------
@@ -944,7 +1049,7 @@ func checkProposal(tx *sql.Tx, p *model.LaunchProposal) error {
 			return err
 		}
 		if seen[*m] {
-			return &FieldError{Field: "crew", Msg: fmt.Sprintf("%s is named twice as %s.", m.Actor, m.Role)}
+			return &FieldError{Field: "crew", Msg: fmt.Sprintf("%s is named twice as %s.", actorName(tx, m.Actor), m.Role)}
 		}
 		seen[*m] = true
 	}
@@ -970,7 +1075,7 @@ func requirePerson(tx *sql.Tx, field, id string) error {
 		return err
 	}
 	if !human {
-		return &FieldError{Field: field, Msg: fmt.Sprintf("%q is not a person in Worklode. Name somebody who has logged in.", id)}
+		return &FieldError{Field: field, Msg: fmt.Sprintf("%q is not a person in Worklode. Name somebody who has logged in.", actorName(tx, id))}
 	}
 	return nil
 }

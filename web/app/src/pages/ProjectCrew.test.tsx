@@ -199,7 +199,7 @@ describe("handing off the lead", () => {
     db.leadHandoffs.pfas = { id: 8, project: "pfas", from: "ingerid", to: "jonas", state: "pending", requested_at: "2026-11-11T09:00:00Z" }
     await user.click(card.getByRole("button", { name: "Confirm" }))
     // The button is gone with the handoff it was about; the reason stays
-    expect(await screen.findByText(/Only ingerid, who leads now, and jonas, who would lead next, can accept this handoff/)).toBeInTheDocument()
+    expect(await screen.findByText(/Only Ingerid Solheim, who leads now, and Jonas Berg, who would lead next, can accept this handoff/)).toBeInTheDocument()
   })
 
   it("leaves a closed project's Crew to read only", async () => {
@@ -210,6 +210,7 @@ describe("handing off the lead", () => {
     expect(await member("Tomas Lind")).toBeDefined()
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument()
     expect(screen.queryByRole("form")).not.toBeInTheDocument()
+    expect(screen.queryByText(/Invite someone|Add someone|Hand the lead/)).not.toBeInTheDocument()
   })
 })
 
@@ -218,7 +219,7 @@ describe("invitations", () => {
     await user.click(await screen.findByText("Invite someone who has never signed in"))
     const form = within(screen.getByRole("form", { name: "Invite someone" }))
     if (name) await user.type(form.getByLabelText("Name"), name)
-    if (email) await user.type(form.getByLabelText("Email (optional)"), email)
+    if (email) await user.type(form.getByLabelText("Email"), email)
     await pick(user, form, "Role", "Domain Expert")
     await user.click(form.getByRole("button", { name: "Invite them" }))
     return form
@@ -230,6 +231,7 @@ describe("invitations", () => {
     await renderApp("/projects/p1/crew")
     const form = await invite(user, "")
     expect(form.getByLabelText("Name")).toHaveAccessibleDescription(/Write the name/)
+    expect(form.getByLabelText("Email")).toHaveAccessibleDescription(/For someone who only helps, add a contributor from outside/)
     expect(form.getByText(/Worklode does not write to them/)).toBeInTheDocument()
     expect(await sent()).toEqual([])
   })
@@ -242,7 +244,7 @@ describe("invitations", () => {
     expect(card.getByText(/Domain Expert. Invited by Sam Vik/)).toBeInTheDocument()
     await user.click(card.getByText("They have signed in"))
     await user.click(card.getByRole("button", { name: "Add them to the Crew" }))
-    expect(card.getByLabelText("Who are they in Worklode?")).toHaveAccessibleDescription(/Pick the person this invitation was for/)
+    expect(card.getByLabelText("Who are they in Worklode?")).toHaveAccessibleDescription(/Pick who Robert Berg is/)
     await pick(user, card, "Who are they in Worklode?", "Bob")
     await user.click(card.getByRole("button", { name: "Add them to the Crew" }))
     expect((await member("Bob")).getByText("Domain Expert")).toBeInTheDocument()
@@ -255,10 +257,87 @@ describe("invitations", () => {
     const form = await invite(user, "Robert Berg", "robert@example.org")
     await screen.findByText("Robert Berg")
     await user.type(form.getByLabelText("Name"), "Rob")
-    await user.type(form.getByLabelText("Email (optional)"), "robert@example.org")
+    await user.type(form.getByLabelText("Email"), "robert@example.org")
     await user.click(form.getByRole("button", { name: "Invite them" }))
     expect(await form.findByText(/^robert@example.org is already invited to this project/)).toBeInTheDocument()
     await twoSteps(user, within(screen.getByText("Robert Berg").closest("li")!), "Withdraw the invitation")
     await waitFor(() => expect(screen.queryByText("Robert Berg")).not.toBeInTheDocument())
+  })
+})
+
+describe("contributors from outside", () => {
+  const outside = () => within(screen.getByRole("region", { name: /Contributors from outside/ }))
+  const add = async (user: UserEvent, name: string) => {
+    await user.click(await screen.findByText("Add someone from outside"))
+    const form = within(screen.getByRole("form", { name: "Add a contributor from outside" }))
+    if (name) await user.type(form.getByLabelText("Name"), name)
+    await user.click(form.getByRole("button", { name: "Add them" }))
+    return form
+  }
+
+  it("takes a name only, keeps them apart from invitations, and removes them again", async () => {
+    const user = userEvent.setup()
+    const sent = sentTo("POST", /\/invitations$/)
+    await renderApp("/projects/p1/crew")
+    const form = await add(user, "")
+    expect(form.getByLabelText("Name")).toHaveAccessibleDescription("Write the name of the person who helps.")
+    expect(form.queryByLabelText("Email")).not.toBeInTheDocument()
+    await user.type(form.getByLabelText("Name"), "Kari Moen")
+    await pick(user, form, "Role", "Domain Expert")
+    await user.click(form.getByRole("button", { name: "Add them" }))
+    await waitFor(() => expect(outside().getByText("Kari Moen")).toBeInTheDocument())
+    expect(await sent()).toEqual([{ display_name: "Kari Moen", email: "", role: "domain-expert" }])
+    expect(outside().getByText(/^Domain Expert. Added by Sam Vik/)).toBeInTheDocument()
+    expect(within(screen.getByRole("region", { name: /Invited, not signed in yet/ })).queryByText("Kari Moen")).not.toBeInTheDocument()
+    await user.click(outside().getByRole("button", { name: "Remove" }))
+    expect(outside().getByText(/^Remove Kari Moen from the project/)).toBeInTheDocument()
+    await user.click(outside().getByRole("button", { name: "Confirm" }))
+    await waitFor(() => expect(outside().queryByText("Kari Moen")).not.toBeInTheDocument())
+  })
+
+  it("names people who had tasks and are not on the Crew", async () => {
+    db.tasks[1].assignee = "bob"
+    await renderApp("/projects/p1/crew")
+    expect(await screen.findByText("Bob (1 task). They had tasks in this project and are not on its Crew.")).toBeInTheDocument()
+  })
+})
+
+// ingerid leads the example project; anaya, tomas, marit and jonas are on its Crew
+describe("the Crew of an investigation", () => {
+  beforeEach(() => seedExampleProject())
+  const open = () => renderApp("/projects/pfas/crew")
+
+  it("shows who the deputy is, and lets only the lead choose one", async () => {
+    const user = userEvent.setup()
+    const sent = sentTo("POST", /\/participants$/)
+    actAs("ingerid")
+    const { queryClient } = await open()
+    const form = within(await screen.findByRole("form", { name: "Add someone to the Crew" }))
+    const DEPUTY = "They are the lead's deputy, and can do everything the lead can"
+    await pick(user, form, "Person", "Anaya Rao")
+    await user.click(form.getByLabelText(DEPUTY))
+    await user.click(form.getByRole("button", { name: "Add this role" }))
+    const anaya = await member("Anaya Rao")
+    expect(await anaya.findByText("Deputy")).toBeInTheDocument()
+    expect(anaya.queryByText(/acting/i)).not.toBeInTheDocument()
+    expect(await sent()).toEqual([{ actor: "anaya", role: "member", lead: false, deputy: true }])
+    expect(screen.getByText(/^Anaya Rao is the deputy, and can do everything Ingerid Solheim can/)).toBeInTheDocument()
+    // One deputy at a time
+    expect(form.queryByLabelText(DEPUTY)).not.toBeInTheDocument()
+
+    actAs("marit")
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(anaya.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument())
+    expect((await member("Tomas Lind")).getByRole("button", { name: "Remove" })).toBeInTheDocument()
+  })
+
+  it("offers no change to someone who is not on it", async () => {
+    db.participants.pfas = db.participants.pfas.filter((m) => m.actor !== "marit")
+    actAs("marit")
+    await open()
+    expect(await screen.findByText("Only the people on this Crew change it. Ask Ingerid Solheim to add you.")).toBeInTheDocument()
+    expect(screen.queryByRole("form")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Invite someone|Add someone|Hand the lead/)).not.toBeInTheDocument()
   })
 })

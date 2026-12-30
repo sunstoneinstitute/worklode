@@ -1,12 +1,12 @@
 package api
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
 // TestBucketWorkFacts exercises the per-project bucketing shared by the
@@ -98,7 +98,7 @@ func TestLastActivity(t *testing.T) {
 }
 
 // TestAssembleHomeFacts exercises the pure projection deciding which
-// projects get a card and with what facts, per task-3-brief.md.
+// projects get a card and with what facts.
 func TestAssembleHomeFacts(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
@@ -251,17 +251,17 @@ func TestAssembleHomeFacts(t *testing.T) {
 }
 
 // cardIDs is a test helper for readable failure messages.
-func cardIDs(cards []ui.HomeCard) []string {
+func cardIDs(cards []model.HomeCard) []string {
 	out := make([]string, len(cards))
 	for i, c := range cards {
-		out[i] = c.ProjectID
+		out[i] = c.Project
 	}
 	return out
 }
 
 // TestHomeCardsOrderAndSignals exercises the pure derivation on top of
-// assembleHomeFacts per task-4-brief.md: tier, the exact signal strings, the
-// role badge, crew-initial truncation, and the sort order.
+// assembleHomeFacts: tier, the exact signal strings, the
+// role, crew truncation, and the sort order.
 func TestHomeCardsOrderAndSignals(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
@@ -301,26 +301,26 @@ func TestHomeCardsOrderAndSignals(t *testing.T) {
 			t.Fatalf("homeCards() = %d cards, want %d (got %v)", len(got), len(wantIDs), cardIDs(got))
 		}
 		for i, id := range wantIDs {
-			if got[i].ProjectID != id {
+			if got[i].Project != id {
 				t.Fatalf("card order = %v, want %v", cardIDs(got), wantIDs)
 			}
 		}
 
-		if got[0].Signal != "2 approvals awaiting you" || got[0].RoleBadge != "" {
-			t.Fatalf("await2 card = %+v, want Signal=%q RoleBadge=%q", got[0], "2 approvals awaiting you", "")
+		if got[0].Signal != "2 approvals awaiting you" || got[0].Role != "" {
+			t.Fatalf("await2 card = %+v, want Signal=%q Role=%q", got[0], "2 approvals awaiting you", "")
 		}
-		if got[1].Signal != "1 approval awaiting you" || got[1].RoleBadge != "" {
-			t.Fatalf("await1 card = %+v, want Signal=%q RoleBadge=%q", got[1], "1 approval awaiting you", "")
+		if got[1].Signal != "1 approval awaiting you" || got[1].Role != "" {
+			t.Fatalf("await1 card = %+v, want Signal=%q Role=%q", got[1], "1 approval awaiting you", "")
 		}
-		if got[2].Signal != "You lead this project" || got[2].RoleBadge != "Lead" {
-			t.Fatalf("lead card = %+v, want Signal=%q RoleBadge=%q", got[2], "You lead this project", "Lead")
+		if got[2].Signal != "You lead this project" || got[2].Role != "Lead" {
+			t.Fatalf("lead card = %+v, want Signal=%q Role=%q", got[2], "You lead this project", "Lead")
 		}
-		if got[3].Signal != "You are on this project" || got[3].RoleBadge != "Member" {
-			t.Fatalf("member card = %+v, want Signal=%q RoleBadge=%q", got[3], "You are on this project", "Member")
+		if got[3].Signal != "You are on this project" || got[3].Role != "Member" {
+			t.Fatalf("member card = %+v, want Signal=%q Role=%q", got[3], "You are on this project", "Member")
 		}
 	})
 
-	t.Run("open mode: last-activity descending, ID tiebreak, every Signal/RoleBadge empty", func(t *testing.T) {
+	t.Run("open mode: last-activity descending, ID tiebreak, every Signal/Role empty", func(t *testing.T) {
 		projB := store.Project{ID: "proj-b", Name: "B"}
 		projA := store.Project{ID: "proj-a", Name: "A"}
 		projC := store.Project{ID: "proj-c", Name: "C"}
@@ -342,19 +342,19 @@ func TestHomeCardsOrderAndSignals(t *testing.T) {
 			t.Fatalf("homeCards() = %d cards, want %d (got %v)", len(got), len(wantIDs), cardIDs(got))
 		}
 		for i, id := range wantIDs {
-			if got[i].ProjectID != id {
+			if got[i].Project != id {
 				t.Fatalf("card order = %v, want %v", cardIDs(got), wantIDs)
 			}
 			if got[i].Signal != "" {
 				t.Fatalf("open mode card %+v has non-empty Signal", got[i])
 			}
-			if got[i].RoleBadge != "" {
-				t.Fatalf("open mode card %+v has non-empty RoleBadge", got[i])
+			if got[i].Role != "" {
+				t.Fatalf("open mode card %+v has non-empty Role", got[i])
 			}
 		}
 	})
 
-	t.Run("crew truncation: seven names, five initials, CrewMore=2, lead-first order preserved", func(t *testing.T) {
+	t.Run("crew truncation: seven names, five kept, CrewMore=2, lead-first order preserved", func(t *testing.T) {
 		names := []string{"Ada Lovelace", "Bob Smith", "Cara Diaz", "Dan Ok", "Eve Chan", "Fay Wong", "Gus Lee"}
 		p := store.Project{ID: "proj-crew", Name: "Crew Project"}
 
@@ -374,14 +374,8 @@ func TestHomeCardsOrderAndSignals(t *testing.T) {
 		}
 
 		c := got[0]
-		wantInitials := []string{"AL", "BS", "CD", "DO", "EC"}
-		if len(c.CrewInitials) != len(wantInitials) {
-			t.Fatalf("CrewInitials = %v, want %v", c.CrewInitials, wantInitials)
-		}
-		for i, w := range wantInitials {
-			if c.CrewInitials[i] != w {
-				t.Fatalf("CrewInitials = %v, want %v", c.CrewInitials, wantInitials)
-			}
+		if want := names[:5]; !slices.Equal(c.Crew, want) {
+			t.Fatalf("Crew = %v, want %v", c.Crew, want)
 		}
 		if c.CrewMore != 2 {
 			t.Fatalf("CrewMore = %d, want 2", c.CrewMore)

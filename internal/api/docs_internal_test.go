@@ -1,16 +1,13 @@
 package api
 
-// docs_internal_test.go exercises the pure parts of the docs surface —
-// docSelectorFrom over a query string, docView over a detail projection — so
-// they are covered without a live store, alongside the store-backed round
-// trips in docs_test.go.
+// docs_internal_test.go exercises docSelectorFrom over a query string without
+// a live store, alongside the store-backed round trips in docs_test.go.
 
 import (
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -78,55 +75,19 @@ func TestDocSelectorFromConflicts(t *testing.T) {
 	}
 }
 
-// TestDocViewRendersBody: the document page shows a rendered body, not the
-// markdown source. The rendering happens here rather than in internal/ui,
-// which is a stdlib + internal/model leaf and cannot import mdrender, so
-// docView is where a regression would land — and a nil cache is the shape a
-// test-built *server carries.
-func TestDocViewRendersBody(t *testing.T) {
+// Only a document's owner may accept it (WL-REQ-170); anyone else is told why
+// not (WL-REQ-1337).
+func TestDocOwnerAct(t *testing.T) {
 	t.Parallel()
-	body := "## 3. Anchors {#sec-3}\n\n**prose**\n\n<script>alert(1)</script>\n"
-	v := docView(nil, mdrender.ProjectKeys{}, &model.DocDetail{
-		Doc: model.Doc{
-			ID:   25,
-			Kind: "spec",
-			Slug: "025-documents",
-			Body: model.Markdown(body),
-		},
-	}, body, false, "/docs/WL-SPEC-25")
-	got := string(v.BodyHTML)
-	// The document flavour: the anchor becomes an id, which is what the
-	// Sections table links at.
-	if !strings.Contains(got, `<h2 id="sec-3">`) {
-		t.Fatalf("section anchor missing from rendered body:\n%s", got)
-	}
-	if !strings.Contains(got, "<strong>prose</strong>") {
-		t.Fatalf("markdown was not rendered:\n%s", got)
-	}
-	// Same sanitiser as the task path: a more trusted source is not a reason
-	// to skip it.
-	if strings.Contains(got, "<script") || strings.Contains(got, "alert(1)") {
-		t.Fatalf("script survived the document render:\n%s", got)
-	}
-}
-
-// TestDocViewLinksArrangedRulesInPage covers WL-REQ-1633: a ref to a rule the
-// spec arranges links to its section on the same page, any other rule ref to
-// the /rules/ redirect.
-func TestDocViewLinksArrangedRulesInPage(t *testing.T) {
-	t.Parallel()
-	body := "## 4. Routes {#sec-4}\n\nSee WL-REQ-1305 and WL-REQ-334.\n"
-	v := docView(nil, mdrender.ProjectKeys{}, &model.DocDetail{
-		Doc:      model.Doc{ID: 83, Kind: "spec", Body: model.Markdown(body)},
-		Sections: []model.DocSection{{Anchor: "sec-4", Rule: "WL-REQ-1305"}},
-	}, body, false, "/docs/WL-SPEC-83")
-	got := string(v.BodyHTML)
-	for _, want := range []string{
-		`<a class="ref-link" href="#sec-4" rel="nofollow">WL-REQ-1305</a>`,
-		`<a class="ref-link" href="/rules/WL-REQ-334" rel="nofollow">WL-REQ-334</a>`,
+	for name, tc := range map[string]struct{ owner, viewer, reason string }{
+		"the owner":        {"alice", "alice", ""},
+		"another actor":    {"alice", "bob", "WL-PLAN-9 is owned by alice"},
+		"nobody signed in": {"alice", "", "sign in to accept"},
+		"no owner":         {"", "bob", "WL-PLAN-9 has no owner to accept it"},
 	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %s in:\n%s", want, got)
+		got := docOwnerAct(model.Doc{ProjectKey: "WL", Kind: "plan", Number: 9, Owner: tc.owner}, tc.viewer)
+		if want := (model.DocAct{Allowed: tc.reason == "", Reason: tc.reason}); got != want {
+			t.Errorf("%s: %+v, want %+v", name, got, want)
 		}
 	}
 }

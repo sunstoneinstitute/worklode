@@ -91,6 +91,11 @@ describe("formatIsoDate", () => {
 })
 
 describe("DateCell", () => {
+  it("has a name when no date is set", () => {
+    render(<DateCell value="" onChange={vi.fn()} />)
+    expect(screen.getByRole("button", { name: "Pick a date" })).toBeInTheDocument()
+  })
+
   it("renders the formatted date, not the raw ISO string", () => {
     render(<DateCell value="2026-09-15" onChange={vi.fn()} />)
 

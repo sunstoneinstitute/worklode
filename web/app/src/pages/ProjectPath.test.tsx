@@ -20,7 +20,7 @@ afterEach(() => {
   localStorage.clear()
 })
 
-const [DATASET, ANALYSIS, METHODOLOGY, REPORT, STORY] = [0, 1, 2, 3, 4]
+const [DATASET, ANALYSIS, METHODOLOGY, REPORT] = [0, 1, 2, 3]
 const HASH = "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"
 
 const open = () => renderApp("/projects/pfas")
@@ -34,7 +34,7 @@ async function next(title: string | RegExp) {
 async function card(name: string) {
   const heading = await screen.findByRole("heading", { level: 3, name })
   const item = within(heading.closest("li")!)
-  await waitFor(() => expect(item.queryByText(/^(Version \d+|Once there is a version|Someone on the Crew)/)).toBeInTheDocument())
+  await waitFor(() => expect(item.queryByText(/^(Version \d+$|Once there is a version|Someone on the Crew|The first version can come in)/)).toBeInTheDocument())
   return item
 }
 
@@ -79,7 +79,7 @@ describe("an engineering project", () => {
       if (/\/(stage|deliverables.*)$/.test(new URL(request.url).pathname)) urls.push(request.url)
     })
     await renderApp("/projects/p1")
-    expect(await screen.findByText("Draft launch copy")).toBeInTheDocument()
+    expect((await screen.findAllByText("Draft launch copy")).length).toBeGreaterThan(0)
     expect(screen.queryByRole("list", { name: "Stages" })).not.toBeInTheDocument()
     expect(screen.queryByRole("region", { name: "What happens next" })).not.toBeInTheDocument()
     expect(urls).toEqual([])
@@ -189,6 +189,23 @@ describe("closing", () => {
     const closed = await next("Nothing: this project is closed")
     expect(closed.getByText(/Ingerid Solheim closed it/)).toBeInTheDocument()
     expect(screen.queryByText(/Submit a new version|Go back|Report as published/)).not.toBeInTheDocument()
+  })
+
+  it("leaves the tasks to read, done ones too, and offers no new one", async () => {
+    signEverythingOff()
+    publishEverything()
+    inStage("research", "report", "story", "distribution")
+    db.tasks.find((t) => t.project === "pfas")!.state = "completed"
+    actAs("ingerid")
+    const { queryClient } = await open()
+    expect(await screen.findByRole("textbox", { name: "New task title" })).toBeInTheDocument()
+    project.closed = { at: "2026-12-04T10:00:00Z", by: "ingerid" }
+    await act(() => queryClient.invalidateQueries())
+    await next("Nothing: this project is closed")
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "New task title" })).not.toBeInTheDocument())
+    const row = within((await screen.findByRole("link", { name: "PFAS-1" })).closest("tr")!)
+    await waitFor(() => expect(row.getByText("Completed")).toBeInTheDocument())
+    expect(row.queryByRole("button")).not.toBeInTheDocument()
   })
 
   it("asks twice when nothing is left open", async () => {
@@ -311,8 +328,31 @@ describe("a change to what a deliverable is built on", () => {
     await user.type(question.getByRole("textbox", { name: "Note" }), "The limits section quotes the old number.")
     await user.click(question.getByRole("button", { name: "No, look at it again" }))
     await waitFor(() => expect(methodology.queryByRole("region", { name: "Question about Reproducible analysis" })).not.toBeInTheDocument())
-    expect(methodology.getByText("Waiting for a Domain Expert.")).toBeInTheDocument()
+    expect(methodology.getByText("Jonas Berg had approved it. Waiting for a Domain Expert.")).toBeInTheDocument()
+    expect(methodology.getByText("You had approved it. Waiting for you.")).toBeInTheDocument()
+    expect(methodology.getAllByText("Opened again")).toHaveLength(2)
     expect(methodology.getByRole("button", { name: "Approve version 1" })).toBeInTheDocument()
+    // What changed, in which version, by whom, and who said that it matters
+    const why = within(methodology.getByRole("region", { name: "Why sign-offs of Methodology opened again" }))
+    expect(why.getByRole("heading", { name: "Opened again because the reproducible analysis changed" })).toBeInTheDocument()
+    expect(why.getByText(/^Ingerid Solheim submitted version 2 of the reproducible analysis, /)).toBeInTheDocument()
+    expect(why.getByText(/The number over the limit goes from 12 to 13/)).toBeInTheDocument()
+    expect(why.getByText(/^You looked at the change and said that the approvals no longer hold, /)).toBeInTheDocument()
+    expect(why.getByText("The limits section quotes the old number.")).toBeInTheDocument()
+
+    // Given again, a sign-off has nothing left to explain
+    await user.click(methodology.getByRole("button", { name: "Approve version 1" }))
+    expect(await methodology.findByText(/^You approved it|^Anaya Rao approved it/)).toBeInTheDocument()
+    expect(methodology.getAllByText("Opened again")).toHaveLength(1)
+  })
+
+  it("says who changed what beside the question itself", async () => {
+    actAs("jonas")
+    await open()
+    const question = within((await card("Methodology")).getByRole("region", { name: "Question about Reproducible analysis" }))
+    expect(await question.findByText(/^Ingerid Solheim submitted version 2 of the reproducible analysis, .*; this was built on version 1\./)).toBeInTheDocument()
+    expect(question.getByText(/Corrects the unit for two waterworks/)).toBeInTheDocument()
+    expect(await question.findByRole("link", { name: /Open the change/ })).toHaveAttribute("href", expect.stringContaining("9fceb02d0ae598e95dc970b74767f19372d61af8"))
   })
 
   it("tells everyone else who answers, and lets the Crew explain the change", async () => {
@@ -388,16 +428,61 @@ describe("submitting a version", () => {
     expect(await dataset.findByText("Version 2")).toBeInTheDocument()
   })
 
-  it("shows the server's words when the stage has not come yet", async () => {
-    const user = userEvent.setup()
+  it("says when a deliverable opens, and takes no version before that", async () => {
     actAs("ingerid")
     await open()
     const story = await card("Story + social")
-    await user.click(await story.findByText("Submit the first version"))
-    await user.type(story.getByLabelText("Exact version"), "Draft 1")
-    await user.click(story.getByRole("button", { name: "Submit this version" }))
-    expect(await story.findByText(/takes versions once the project is in the Story stage/)).toBeInTheDocument()
-    expect(project.deliverables[STORY].versions).toHaveLength(0)
+    expect(story.getByText("Opens in Story")).toBeInTheDocument()
+    expect(story.getByText("The first version can come in once the project is in Story. It then needs sign-off by an Editor, a Domain Expert, a Data Scientist and a Publisher.")).toBeInTheDocument()
+    expect(await (await card("Scientific report")).findByText("Submit a new version")).toBeInTheDocument()
+    expect(story.queryByText("Submit the first version")).not.toBeInTheDocument()
+  })
+
+  it("keeps the versions of a stage the project went back from, and takes no new one until it is there again", async () => {
+    inStage("research", "report", "research")
+    actAs("ingerid")
+    await open()
+    const report = await card("Scientific report")
+    expect(report.getByText("New versions can come in once the project is back in Report.")).toBeInTheDocument()
+    expect(report.queryByText("Submit a new version")).not.toBeInTheDocument()
+    expect(await (await card("Reproducible analysis")).findByText("Submit a new version")).toBeInTheDocument()
+  })
+
+  it("names every field in its cards for a screen reader", async () => {
+    const user = userEvent.setup()
+    db.me.groups = ["domain-experts", "publishers", "editors", "science-leads"]
+    inStage("research", "report", "story")
+    actAs("ingerid")
+    const { container } = await open()
+    await card("Story + social")
+    for (const summary of container.querySelectorAll("summary")) await user.click(summary)
+    const fields = await screen.findAllByRole("textbox")
+    expect(container.querySelectorAll("textarea").length).toBeGreaterThan(4)
+    for (const field of fields) expect(field).toHaveAccessibleName()
+    for (const box of container.querySelectorAll("textarea")) expect(box.labels).toHaveLength(1)
+  })
+
+  it("asks for a commit where the process does, whatever the deliverable is called", async () => {
+    const user = userEvent.setup()
+    project.deliverables[ANALYSIS].name = "Model runs"
+    for (const d of project.deliverables) d.builtOn = d.builtOn.map((n) => (n === "Reproducible analysis" ? "Model runs" : n))
+    actAs("ingerid")
+    await open()
+    const runs = await card("Model runs")
+    await user.click(await runs.findByText("Submit a new version"))
+    expect(runs.getByLabelText("Exact version")).toHaveAccessibleDescription(/The full commit hash/)
+  })
+
+  it("shows the server's words when a version is refused", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    await open()
+    const report = await card("Scientific report")
+    await user.click(await report.findByText("Submit a new version"))
+    await user.type(report.getByLabelText("Exact version"), "Draft 1")
+    await user.click(report.getByRole("button", { name: "Submit this version" }))
+    expect(await report.findByText(/Draft 1 is already the current version of Scientific report/)).toBeInTheDocument()
+    expect(project.deliverables[REPORT].versions).toHaveLength(1)
   })
 
   it("is for the Crew only", async () => {
@@ -439,7 +524,7 @@ describe("publishing and history", () => {
     expect(await (await card("Reproducible analysis")).findByText(/Version 1 is live, not this one/)).toBeInTheDocument()
     const report = await card("Scientific report")
     expect(await report.findByText("Live without its sign-offs")).toBeInTheDocument()
-    expect(report.getByText("version 1 is already live without every sign-off, so it does not count as published.")).toBeInTheDocument()
+    expect(report.getByText("Version 1 is already live without every sign-off, so it does not count as published.")).toBeInTheDocument()
   })
 
   it("keeps earlier versions with who signed them off", async () => {

@@ -15,7 +15,9 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -200,20 +202,22 @@ func webSession(t *testing.T, base string, iss *oidctest.Issuer, username string
 	return cookieNamed(t, cb, "wl_session", username)
 }
 
-// decideAs submits the cockpit's decide form as a logged-in browser would —
-// session cookie, same-origin headers — and returns the status and body.
-func decideAs(t *testing.T, base, session string, approvalID int64, decision string) (int, string) {
+// decideAs decides one approval as the web app does: a same-origin JSON write
+// on the session cookie. An empty session sends none.
+func decideAs(t *testing.T, base, session string, approvalID int64, verdict string) (int, string) {
 	t.Helper()
-	form := url.Values{"decision": {decision}}
-	target := fmt.Sprintf("%s/approvals/%d/decide", base, approvalID)
-	req, err := http.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
+	target := fmt.Sprintf("%s/api/v1/approvals/%d/decide", base, approvalID)
+	req, err := http.NewRequest(http.MethodPost, target,
+		bytes.NewReader(mustJSON(t, model.DecideApprovalInput{Verdict: verdict})))
 	if err != nil {
 		t.Fatalf("build the decide request for approval %d: %v", approvalID, err)
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", base)
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
+	req.Header.Set("X-Requested-With", "lode-web")
+	if session != "" {
+		req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
+	}
 
 	resp, err := noRedirect.Do(req)
 	if err != nil {
@@ -437,8 +441,8 @@ func TestDocPatch(t *testing.T) {
 	if len(submitRows) != 1 || submitRows[0].Lane != "" {
 		t.Fatalf("after the submit: open rows = %s, want one unlaned row", describeLanes(submitRows))
 	}
-	if code, body := decideAs(t, srv.URL, sessions[reviewers[0]], submitRows[0].ID, "approve"); code != http.StatusSeeOther {
-		t.Fatalf("%s approving the submit's row %d: status = %d, want 303; body %s",
+	if code, body := decideAs(t, srv.URL, sessions[reviewers[0]], submitRows[0].ID, "approve"); code != http.StatusOK {
+		t.Fatalf("%s approving the submit's row %d: status = %d, want 200; body %s",
 			reviewers[0], submitRows[0].ID, code, body)
 	}
 	if _, _, err := author.RequestDocApproval(ctx, doc.ID); err != nil {
@@ -454,8 +458,8 @@ func TestDocPatch(t *testing.T) {
 
 	for _, r := range reviewers {
 		code, body := decideAs(t, srv.URL, sessions[r], lanes[r].ID, "approve")
-		if code != http.StatusSeeOther {
-			t.Fatalf("%s approving lane %d: status = %d, want 303; body %s",
+		if code != http.StatusOK {
+			t.Fatalf("%s approving lane %d: status = %d, want 200; body %s",
 				r, lanes[r].ID, code, body)
 		}
 	}
@@ -523,16 +527,24 @@ func TestDocPatch(t *testing.T) {
 		t.Fatalf("note = %+v, want the patch's own note anchored at sec-2", notes[0])
 	}
 	// A numbered document is served under its citable ref, not its row id:
-	// /docs/<id> is the fallback for a document that has no number.
+	// /docs/<id> is the fallback for a document that has no number. The page
+	// behind it reads the note over the API.
 	if doc.Ref == "" {
 		t.Fatalf("created doc carries no ref: %+v", doc)
 	}
-	code, page := getPageAs(t, srv.URL+"/docs/"+doc.Ref, sessions[reviewers[0]])
-	if code != http.StatusOK {
+	if code, _ := getPageAs(t, srv.URL+"/docs/"+doc.Ref, sessions[reviewers[0]]); code != http.StatusOK {
 		t.Fatalf("GET /docs/%s: status = %d, want 200", doc.Ref, code)
 	}
-	if !strings.Contains(page, note) {
-		t.Fatalf("the document page does not render the patch note:\n%s", page)
+	code, page := getPageAs(t, srv.URL+"/api/v1/docs/page?project=docpatch&kind=spec&number=1", sessions[reviewers[0]])
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/docs/page: status = %d, want 200; body %s", code, page)
+	}
+	var shown model.DocPage
+	if err := json.Unmarshal([]byte(page), &shown); err != nil {
+		t.Fatalf("decode the document page: %v", err)
+	}
+	if len(shown.Notes) != 1 || shown.Notes[0].Anchor != "sec-2" || !strings.Contains(string(shown.Notes[0].Body), note) {
+		t.Fatalf("the document page's notes = %+v, want the patch note", shown.Notes)
 	}
 
 	// 4. §8.2: a second accepted spec that requires sec-2 is open work
@@ -620,8 +632,8 @@ func TestDocPatch(t *testing.T) {
 	// The mark comes off when the last reopened lane is approved, and not
 	// before: after the first decision the section is still patched.
 	code, body := decideAs(t, srv.URL, sessions[reviewers[0]], reopened[reviewers[0]].ID, "approve")
-	if code != http.StatusSeeOther {
-		t.Fatalf("%s approving the reopened lane: status = %d, want 303; body %s",
+	if code != http.StatusOK {
+		t.Fatalf("%s approving the reopened lane: status = %d, want 200; body %s",
 			reviewers[0], code, body)
 	}
 	detail, _, err = author.GetDoc(ctx, doc.ID)
@@ -633,8 +645,8 @@ func TestDocPatch(t *testing.T) {
 	}
 
 	code, body = decideAs(t, srv.URL, sessions[reviewers[1]], reopened[reviewers[1]].ID, "approve")
-	if code != http.StatusSeeOther {
-		t.Fatalf("%s approving the reopened lane: status = %d, want 303; body %s",
+	if code != http.StatusOK {
+		t.Fatalf("%s approving the reopened lane: status = %d, want 200; body %s",
 			reviewers[1], code, body)
 	}
 	detail, _, err = author.GetDoc(ctx, doc.ID)

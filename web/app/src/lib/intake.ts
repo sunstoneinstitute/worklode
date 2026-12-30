@@ -39,6 +39,16 @@ export function outdatedApproval(c: Candidate, lane: string) {
   return c.approvals?.find((a) => a.lane === lane && a.state === "approved" && a.subject_revision !== c.revision)
 }
 
+/** The names of the people who can still give one editorial sign-off */
+export function signersOf(c: Candidate, lane: string) {
+  return (c.signers?.find((s) => s.lane === lane)?.people ?? []).map((p) => p.display_name || (p.actor ?? ""))
+}
+
+/** Found before Editorial Evaluation sent the idea back: the round that runs now needs its own */
+export function isEarlierRound(round: number | undefined, c: Candidate | undefined) {
+  return !!round && round < (c?.round ?? 1)
+}
+
 /** Why the viewer cannot decide this sign-off, or "" when they can. The server has the last word. */
 export function signOffBlock(c: Candidate, approval: Approval, me: WhoAmI): string {
   if (me.kind === "agent") return "Only a person can decide this."
@@ -59,6 +69,12 @@ export function signOffBlock(c: Candidate, approval: Approval, me: WhoAmI): stri
 export function sentBack(c: Candidate) {
   if (c.phase !== "selection" || (c.round ?? 1) < 2) return undefined
   return c.approvals?.find((a) => a.state === "rejected" || a.state === "changes_requested")
+}
+
+/** me holds the role that sent the dossier back, so the next move is theirs too */
+export function sentItBack(c: Candidate, me: WhoAmI) {
+  const back = sentBack(c)
+  return !!back && me.kind !== "agent" && (back.resolving_actor === me.id || !!me.groups?.includes(back.required_role ?? ""))
 }
 
 export interface Waiting {
@@ -96,7 +112,7 @@ export function waitingFor(c: Candidate, me: WhoAmI, name: Names): Waiting {
       }
     }
     default:
-      return { text: c.phase === "promoted" ? "It became a project" : "It was stopped", mine: false }
+      return { text: c.phase === "promoted" ? "It became a project" : c.ended?.reason ? `It was stopped: ${c.ended.reason}` : "It was stopped", mine: false }
   }
 }
 

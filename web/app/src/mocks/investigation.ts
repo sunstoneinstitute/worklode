@@ -70,6 +70,8 @@ export interface MockDeliverable {
   /** Oldest first */
   versions: Version[]
   approvals: Approval[]
+  /** The sign-offs each answered question opened again */
+  reopened: Map<Approval, Schemas["ReopenedSignOff"][]>
   live?: { version: string; at: string }
 }
 
@@ -113,6 +115,7 @@ export function createInvestigation(project: string, key: string, seededBy: stri
         id,
         versions: [],
         approvals: d.lanes.map((l) => laneRow(id, l, "")),
+        reopened: new Map(),
       }
     }),
   }
@@ -151,6 +154,30 @@ export function current(d: MockDeliverable) {
 const isImpact = (a: Approval) => a.review_kind === "impact"
 const isOpen = (a: Approval) => a.state === "awaiting" || a.state === "changes_requested"
 
+/** What put the approvals of one version in question: open questions, and those that opened its sign-offs again */
+function changesUnder(inv: Investigation, d: MockDeliverable, revision: string): Schemas["UpstreamChange"][] {
+  return d.approvals
+    .filter((a) => isImpact(a) && a.state !== "approved" && a.subject_revision?.startsWith(`${revision}+`))
+    .map((a) => {
+      const [upstreamId, at] = a.subject_revision!.split("+")[1].split("@")
+      const upstream = inv.deliverables.find((x) => x.id === upstreamId)!
+      const version = upstream.versions.find((v) => v.revision === at)
+      return {
+        approval: a.id,
+        deliverable: upstreamId,
+        name: upstream.name,
+        revision: at,
+        note: version?.note ?? "",
+        submitted_by: version?.created_by ?? "",
+        submitted_at: version?.created_at,
+        answered_by: a.resolving_actor ?? "",
+        answered_at: a.resolved_at ?? null,
+        answer: a.decision_note ?? "",
+        reopened: d.reopened.get(a) ?? [],
+      }
+    })
+}
+
 export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Gate {
   const newest = current(d)
   const version = asked ? d.versions.find((v) => v.revision === asked || v.ref === asked) : newest
@@ -186,6 +213,9 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
     sign_offs: signOffs,
     impact,
     published,
+    stage: d.stage,
+    needs_commit: d.lanes.some((l) => !!l.commit),
+    changes: changesUnder(inv, d, revision),
   }
 }
 
@@ -290,7 +320,7 @@ export function submitVersion(inv: Investigation, d: MockDeliverable, input: Sch
     built_on: d.builtOn.map((name) => ({ deliverable: byName(inv, name).id, name, revision: current(byName(inv, name))!.revision })),
   }
   d.versions.push(version)
-  d.approvals = d.approvals.filter((a) => !isImpact(a) || !isOpen(a))
+  d.approvals = d.approvals.filter((a) => !isImpact(a) || a.state !== "awaiting")
   for (const l of d.lanes) {
     const open = d.approvals.find((a) => !isImpact(a) && a.lane === l.lane && isOpen(a))
     if (open) Object.assign(open, { subject_revision: version.revision, state: "awaiting", resolving_actor: null, resolved_at: null, decision_note: null })
@@ -335,7 +365,9 @@ export function decideVersion(inv: Investigation, d: MockDeliverable, a: Approva
   if (!state) throw new Refusal(422, "verdict must be approve, request_changes or reject")
   Object.assign(a, { state, resolving_actor: me(), resolved_at: new Date().toISOString(), decision_note: input.note || null })
   if (isImpact(a) && state !== "approved") {
-    for (const row of d.approvals.filter((x) => !isImpact(x) && x.subject_revision === newest.revision && x.state === "approved")) {
+    const given = d.approvals.filter((x) => !isImpact(x) && x.subject_revision === newest.revision && x.state === "approved")
+    d.reopened.set(a, given.map((x) => ({ approval: x.id, approved_by: x.resolving_actor ?? "" })))
+    for (const row of given) {
       Object.assign(row, { state: "awaiting", resolving_actor: null, resolved_at: null, decision_note: null })
     }
     d.approvals = d.approvals.filter((x) => !isImpact(x) || x.state !== "awaiting")

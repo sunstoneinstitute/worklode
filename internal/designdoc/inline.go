@@ -71,17 +71,58 @@ func ruleCite(r *model.Rule) string {
 	return fmt.Sprintf("%s (%s#%s)", r.Ref, r.ArrangedIn[0].DocRef, r.ArrangedIn[0].Anchor)
 }
 
+// Fold is one in-force amendment of a rule, as it is folded into the section
+// arranging that rule. Body has its headings flattened to bold lines, and is ""
+// for an amending rule that is a heading alone. Nested is what amends the
+// amending rule in turn.
+type Fold struct {
+	Rule    *model.Rule
+	Heading string
+	Body    string
+	Nested  []Fold
+}
+
+// Folds is what the consolidated view adds to one section: the amendments in
+// force, and the rules whose amendment is not in force yet.
+type Folds struct {
+	Amendments []Fold
+	Pending    []*model.Rule
+}
+
 // RuleAmendments renders the in-force amendments of r as inlined blocks and
 // the pending ones as references, transitively.
 func (in *Inliner) RuleAmendments(r *model.Rule) (blocks, pending []string, err error) {
-	return in.ruleBlocks(r.Ref, amendersOf(r), map[string]bool{}, 0)
+	folds, err := in.ruleFolds(r.Ref, amendersOf(r), map[string]bool{}, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	blocks, pending = folds.markdown()
+	return blocks, pending, nil
 }
 
-// ruleBlocks renders the amendments by amenders of the rule root. seen keys
-// are rule refs, so a mutually-amending pair stops instead of looping.
-func (in *Inliner) ruleBlocks(root string, amenders []string, seen map[string]bool, depth int) (blocks, pending []string, err error) {
+// SectionFolds is what the rules amending the section at anchor of d fold into
+// it: nothing for a section no rule amends.
+func (in *Inliner) SectionFolds(d *model.DocDetail, anchor string) (Folds, error) {
+	var rule string
+	var amenders []string
+	for _, a := range d.Amendments {
+		if a.Anchor == anchor {
+			rule = a.Rule
+			amenders = append(amenders, a.By)
+		}
+	}
+	if len(amenders) == 0 {
+		return Folds{}, nil
+	}
+	return in.ruleFolds(rule, amenders, map[string]bool{}, 0)
+}
+
+// ruleFolds is the amendments by amenders of the rule root. seen keys are
+// rule refs, so a mutually-amending pair stops instead of looping.
+func (in *Inliner) ruleFolds(root string, amenders []string, seen map[string]bool, depth int) (Folds, error) {
+	var out Folds
 	if depth >= inlineMaxDepth {
-		return nil, nil, nil
+		return out, nil
 	}
 	seen[root] = true
 	for _, ref := range amenders {
@@ -90,28 +131,50 @@ func (in *Inliner) ruleBlocks(root string, amenders []string, seen map[string]bo
 		}
 		a, err := in.rule(ref)
 		if err != nil {
-			return nil, nil, fmt.Errorf("fetch %s: %w", ref, err)
+			return Folds{}, fmt.Errorf("fetch %s: %w", ref, err)
 		}
 		switch {
 		case a.Status == "withdrawn":
 			continue
 		case !effectiveStatus(a.Status):
-			pending = append(pending, "amendment by "+ruleCite(a))
+			out.Pending = append(out.Pending, a)
 			continue
 		}
-		nested, nestedPending, err := in.ruleBlocks(a.Ref, amendersOf(a), seen, depth+1)
+		nested, err := in.ruleFolds(a.Ref, amendersOf(a), seen, depth+1)
 		if err != nil {
-			return nil, nil, err
+			return Folds{}, err
 		}
-		pending = append(pending, nestedPending...)
-		parts := []string{"**" + string(a.Heading) + "**"}
-		if body := strings.TrimSpace(flattenHeadings(string(a.Body))); body != "" {
-			parts = append(parts, body)
-		}
-		parts = append(parts, nested...)
-		blocks = append(blocks, fmt.Sprintf("**[amending %s]:**<br>\n\n%s", ruleCite(a), strings.Join(parts, "\n\n")))
+		out.Pending = append(out.Pending, nested.Pending...)
+		out.Amendments = append(out.Amendments, Fold{
+			Rule: a, Heading: string(a.Heading),
+			Body:   strings.TrimSpace(flattenHeadings(string(a.Body))),
+			Nested: nested.Amendments,
+		})
 	}
-	return blocks, pending, nil
+	return out, nil
+}
+
+// markdown renders f as the inlined blocks and pending references of the
+// Markdown view.
+func (f Folds) markdown() (blocks, pending []string) {
+	for _, a := range f.Amendments {
+		blocks = append(blocks, a.markdown())
+	}
+	for _, r := range f.Pending {
+		pending = append(pending, "amendment by "+ruleCite(r))
+	}
+	return blocks, pending
+}
+
+func (f Fold) markdown() string {
+	parts := []string{"**" + f.Heading + "**"}
+	if f.Body != "" {
+		parts = append(parts, f.Body)
+	}
+	for _, n := range f.Nested {
+		parts = append(parts, n.markdown())
+	}
+	return fmt.Sprintf("**[amending %s]:**<br>\n\n%s", ruleCite(f.Rule), strings.Join(parts, "\n\n"))
 }
 
 // effectiveStatus is when an amendment takes effect: once the amending rule
@@ -147,13 +210,6 @@ func (in *Inliner) Consolidate(d *model.DocDetail, section string) (string, erro
 		}
 	}
 
-	// The rule at each amended anchor, and the rules amending it.
-	sectionRule, amenders := map[string]string{}, map[string][]string{}
-	for _, a := range d.Amendments {
-		sectionRule[a.Anchor] = a.Rule
-		amenders[a.Anchor] = append(amenders[a.Anchor], a.By)
-	}
-
 	inSubtree := section == ""
 	var subtreeLevel int
 	for _, sec := range parsed.Sections {
@@ -168,12 +224,11 @@ func (in *Inliner) Consolidate(d *model.DocDetail, section string) (string, erro
 				continue
 			}
 		}
-		var blocks, pending []string
-		if by := amenders[sec.Anchor]; len(by) > 0 {
-			if blocks, pending, err = in.ruleBlocks(sectionRule[sec.Anchor], by, map[string]bool{}, 0); err != nil {
-				return "", err
-			}
+		folds, err := in.SectionFolds(d, sec.Anchor)
+		if err != nil {
+			return "", err
 		}
+		blocks, pending := folds.markdown()
 		// Heading plus the section's own body only — Source() would carry
 		// the whole subtree and duplicate every nested section this loop
 		// visits on its own.

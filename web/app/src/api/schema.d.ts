@@ -196,6 +196,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approvals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get an approval with its entity, decision history, governed references and the acts the caller may take */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApprovalDetail"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approvals/{id}/decide": {
         parameters: {
             query?: never;
@@ -230,6 +286,24 @@ export interface paths {
                         "application/json": components["schemas"]["DecideApprovalResponse"];
                     };
                 };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Any non-2xx answer */
                 default: {
                     headers: {
@@ -256,7 +330,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say what an upstream change means for this deliverable */
+        /** Write the note on an open impact review, as the owner of what it is about */
         post: {
             parameters: {
                 query?: never;
@@ -279,6 +353,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Approval"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Conflict */
@@ -579,6 +662,63 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["CriticalPath"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deliverables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every project's deliverables, with their reported state, where they are and their review state */
+        get: {
+            parameters: {
+                query?: {
+                    project?: string;
+                    state?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryListResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -1128,6 +1268,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/docs/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A document as its page shows it: facts, text cut at its headings with amendments folded in, notes, relations, versions, open approvals, and what the caller may do */
+        get: {
+            parameters: {
+                query?: {
+                    id?: number;
+                    project?: string;
+                    kind?: string;
+                    number?: number;
+                    version?: number;
+                    body?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocPage"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/docs/page/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One version of a document as its page shows it */
+        get: {
+            parameters: {
+                query?: {
+                    id?: number;
+                    project?: string;
+                    kind?: string;
+                    number?: number;
+                    version?: number;
+                    body?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocVersionPage"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/docs/resolve": {
         parameters: {
             query?: never;
@@ -1230,11 +1474,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks */
+        /** Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks, and ?body=candidate answers with the open candidate's text */
         get: {
             parameters: {
                 query?: {
                     as?: string;
+                    reading?: boolean;
+                    body?: string;
                 };
                 header?: never;
                 path: {
@@ -2502,10 +2748,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get one version of a document */
+        /** Get one version of a document; ?as=blocks adds its body as editor blocks */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    as?: string;
+                    reading?: boolean;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -2700,6 +2949,51 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Drift"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drift/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the Drift page: the ready frontier, the critical path, and the graph's violations, stale intent and gaps */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DriftBoard"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -3002,6 +3296,98 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the caller's Home: their projects and the Morning Brief */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HomeResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/reviewed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark the caller's Morning Brief reviewed up to the cutoff they read */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["BriefReviewedInput"];
+                };
+            };
+            responses: {
+                /** @description No Content */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -3488,6 +3874,96 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what is waiting on the caller, ranked */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InboxResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inbox/indicator": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say whether anything is waiting on the caller */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InboxIndicator"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4572,6 +5048,66 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/projects/{id}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a project's recorded events, newest first, each as a sentence */
+        get: {
+            parameters: {
+                query?: {
+                    kind?: string;
+                    before?: number;
+                    limit?: null | number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectActivityResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/approval-flow": {
         parameters: {
             query?: never;
@@ -5359,7 +5895,9 @@ export interface paths {
         /** List a project's milestones */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    children?: boolean;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -5585,6 +6123,592 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ProjectProgress"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/progress/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept a draft spec or plan as its owner */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ProgressAcceptInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressAcceptResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/progress/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Follow a project's progress live over server-sent events */
+        get: {
+            parameters: {
+                query?: {
+                    after?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": components["schemas"]["ProgressEventFrame"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/progress/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge a task's pull request, or queue it for merge */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ProgressMergeInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressMergeResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Bad Gateway */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Service Unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/progress/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create the planning task for a spec with an unplanned section */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ProgressPlanInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressPlanResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/progress/rally/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a spec's remaining work to the project's draft rally */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ProgressRallyAddInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressRallyAddResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/progress/rally/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish the project's draft rally */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressRallyResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressRallyConflict"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/progress/rally/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discard the project's draft rally */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressRallyResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/progress/spec/{doc}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one spec's row of a project's progress */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    doc: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressSpec"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/progress/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a project's progress without its spec rows */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProgressSummary"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -6136,6 +7260,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/tasks/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish one draft task, or every draft task of a plan, from a page */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["TaskPublishInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TaskPublishResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/terms": {
         parameters: {
             query?: never;
@@ -6162,6 +7337,57 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Term"][];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/terms/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve a term in a project, with the rules that need it; ?as=blocks adds its definition as editor blocks */
+        get: {
+            parameters: {
+                query?: {
+                    as?: string;
+                    reading?: boolean;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                    slug: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TermDetail"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -6527,6 +7753,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    project?: string;
                     subject?: string;
                     reviewer?: string;
                     state?: string;
@@ -7407,11 +8634,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a rule by ref, with its inline references; ?as=blocks adds its body as editor blocks */
+        /** Get a rule by ref, with its inline references and whether the caller may accept its draft; ?as=blocks adds its body as editor blocks */
         get: {
             parameters: {
                 query?: {
                     as?: string;
+                    reading?: boolean;
                 };
                 header?: never;
                 path: {
@@ -7870,10 +9098,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a rule at one of its past versions */
+        /** Get a rule at one of its versions; ?as=blocks adds that version's body as editor blocks */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    as?: string;
+                    reading?: boolean;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -7889,7 +9120,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Rule"];
+                        "application/json": components["schemas"]["RuleVersionDetail"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -8403,6 +9634,7 @@ export interface paths {
             parameters: {
                 query?: {
                     as?: string;
+                    reading?: boolean;
                 };
                 header?: never;
                 path: {
@@ -8578,6 +9810,105 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{id}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a task's agent activity, newest first */
+        get: {
+            parameters: {
+                query?: {
+                    before?: number;
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TaskActivityResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{id}/activity/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Follow a task's agent activity as server-sent events; each message's data is one row */
+        get: {
+            parameters: {
+                query?: {
+                    after?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": components["schemas"]["TaskActivityRow"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9904,6 +11235,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{id}/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everything a task's page shows; ?as=blocks adds its body as editor blocks */
+        get: {
+            parameters: {
+                query?: {
+                    as?: string;
+                    reading?: boolean;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TaskPage"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{id}/release": {
         parameters: {
             query?: never;
@@ -10834,6 +12224,7 @@ export interface components {
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
             updated_at?: string;
+            url?: string;
             version?: number;
             warnings?: string[];
         };
@@ -10933,6 +12324,75 @@ export interface components {
             state?: string;
             subject_revision?: string;
         };
+        ApprovalAct: {
+            allowed?: boolean;
+            reason?: string;
+            self_review?: boolean;
+        };
+        ApprovalDetail: {
+            author?: string;
+            compare_url?: string;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: null | string;
+            created_by_name?: string;
+            decide?: components["schemas"]["ApprovalAct"];
+            decision_note?: null | string;
+            decision_source?: string;
+            entity_id?: string;
+            entity_kind?: string;
+            exception_authorized_by?: null | string;
+            exception_authorized_by_name?: string;
+            flow_name?: string;
+            flow_rev?: string;
+            governed?: components["schemas"]["GovernedReference"][] | null;
+            history?: components["schemas"]["ApprovalHistoryEntry"][] | null;
+            /** Format: int64 */
+            id?: number;
+            lane?: string;
+            note?: null | string;
+            project?: string;
+            project_name?: string;
+            required_actor?: null | string;
+            required_actor_name?: null | string;
+            required_role?: null | string;
+            /** Format: date-time */
+            resolved_at?: null | string;
+            resolving_actor?: null | string;
+            resolving_actor_name?: string;
+            review_kind?: string;
+            reviewed_revision?: string;
+            state?: string;
+            subject_revision?: string;
+            task?: string;
+            title?: string;
+            upstream?: components["schemas"]["GovernedReference"];
+            url?: string;
+            waiting_on?: string;
+            write_note?: components["schemas"]["ApprovalAct"];
+        };
+        ApprovalHistoryEntry: {
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: null | string;
+            decision_note?: null | string;
+            entity_id?: string;
+            entity_kind?: string;
+            exception_authorized_by?: null | string;
+            /** Format: int64 */
+            id?: number;
+            lane?: string;
+            note?: null | string;
+            required_actor?: null | string;
+            required_role?: null | string;
+            /** Format: date-time */
+            resolved_at?: null | string;
+            resolving_actor?: null | string;
+            resolving_actor_name?: string;
+            review_kind?: string;
+            state?: string;
+            subject_revision?: string;
+        };
         ApprovalListResponse: {
             approvals?: components["schemas"]["AwaitingApproval"][] | null;
         };
@@ -10967,6 +12427,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: null | string;
+            decide?: components["schemas"]["ApprovalAct"];
             decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
@@ -10989,6 +12450,8 @@ export interface components {
             task?: string;
             title?: string;
             url?: string;
+            waiting_on?: string;
+            write_note?: components["schemas"]["ApprovalAct"];
         };
         BareRule: {
             anchor?: string;
@@ -11075,6 +12538,10 @@ export interface components {
             id?: number;
             task?: string;
         };
+        BriefReviewedInput: {
+            /** Format: int64 */
+            cutoff?: number;
+        };
         ByteRange: {
             end?: number;
             start?: number;
@@ -11138,8 +12605,21 @@ export interface components {
         CloseProjectInput: {
             notes?: string;
         };
+        CockpitAgentSession: {
+            actor?: components["schemas"]["ActorSummary"];
+            agent?: string;
+            agent_version?: string;
+            /** Format: date-time */
+            last_seen_at?: string;
+            /** Format: date-time */
+            started_at?: string;
+            task?: string;
+            task_title?: string;
+            task_url?: string;
+        };
         CockpitDecision: {
             accountable?: string;
+            accountable_actor?: components["schemas"]["ActorSummary"];
             actions?: components["schemas"]["DecisionAction"][] | null;
             contrary_evidence?: components["schemas"]["EvidenceReference"][] | null;
             evidence?: components["schemas"]["EvidenceReference"][] | null;
@@ -11157,17 +12637,32 @@ export interface components {
             name?: string;
         };
         CockpitProjection: {
+            agent_sessions?: components["schemas"]["CockpitAgentSession"][] | null;
             canonical_url?: string;
             cost?: components["schemas"]["CostReport"];
             mode?: components["schemas"]["CockpitMode"];
             next_decision?: components["schemas"]["CockpitDecision"];
             pinned_focus?: components["schemas"]["Focus"];
             project?: components["schemas"]["CockpitProject"];
+            rally?: components["schemas"]["CockpitRally"];
             ranking_focus?: string[] | null;
             repositories?: components["schemas"]["Repository"][] | null;
             secondary_concerns?: components["schemas"]["SecondaryConcern"][] | null;
             stage?: components["schemas"]["StageView"];
             work?: components["schemas"]["CockpitWork"];
+        };
+        CockpitRally: {
+            done?: number;
+            id?: string;
+            open?: components["schemas"]["CockpitRallyMember"][] | null;
+            title?: string;
+            total?: number;
+            url?: string;
+        };
+        CockpitRallyMember: {
+            id?: string;
+            title?: string;
+            url?: string;
         };
         CockpitWork: {
             blocked?: components["schemas"]["CockpitWorkItem"][] | null;
@@ -11373,6 +12868,7 @@ export interface components {
             actor?: string;
             /** Format: date-time */
             added_at?: string;
+            deputy?: boolean;
             display_name?: string;
             lead?: boolean;
             roles?: string[] | null;
@@ -11510,6 +13006,14 @@ export interface components {
         };
         DeliverableListResponse: {
             deliverables?: components["schemas"]["Deliverable"][] | null;
+            report_states?: string[] | null;
+        };
+        DeliverableReview: {
+            approved?: number;
+            label?: string;
+            state?: string;
+            total?: number;
+            waiting_for?: string[];
         };
         DeliverableVersion: {
             built_on?: components["schemas"]["VersionRef"][] | null;
@@ -11525,6 +13029,35 @@ export interface components {
         };
         DeliverableVersionListResponse: {
             versions?: components["schemas"]["DeliverableVersion"][] | null;
+        };
+        Delivery: {
+            artifact?: string;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            description?: string;
+            id?: string;
+            label?: string;
+            milestone?: string;
+            milestone_title?: string;
+            name?: string;
+            project?: string;
+            project_name?: string;
+            /** Format: date-time */
+            reported_at?: null | string;
+            reported_provenance?: string;
+            reported_state?: string;
+            reported_url?: string;
+            reported_version?: string;
+            review?: components["schemas"]["DeliverableReview"];
+            /** Format: date-time */
+            updated_at?: string;
+            url?: string;
+            version?: string;
+        };
+        DeliveryListResponse: {
+            deliveries?: components["schemas"]["Delivery"][] | null;
+            states?: string[] | null;
         };
         DeployWarning: {
             environment?: string;
@@ -11573,17 +13106,33 @@ export interface components {
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
             updated_at?: string;
+            url?: string;
             version?: number;
             warnings?: string[];
+        };
+        DocAct: {
+            allowed?: boolean;
+            reason?: string;
         };
         DocAmendment: {
             anchor?: string;
             by?: string;
             rule?: string;
         };
+        DocCandidate: {
+            accept?: components["schemas"]["DocAct"];
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+        };
         DocColumnsInput: {
             issued?: null | string;
             title?: null | string;
+        };
+        DocCompare: {
+            candidate?: boolean;
+            from?: number;
+            to?: number;
         };
         DocDetail: {
             amendments?: components["schemas"]["DocAmendment"][];
@@ -11604,6 +13153,7 @@ export interface components {
             inline_refs_out?: components["schemas"]["InlineRef"][] | null;
             issued?: string;
             kind?: string;
+            last_accepted_version?: number;
             notes?: components["schemas"]["DocNote"][];
             number?: number;
             owner?: string;
@@ -11620,6 +13170,7 @@ export interface components {
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
             updated_at?: string;
+            url?: string;
             version?: number;
             warnings?: string[];
         };
@@ -11669,9 +13220,64 @@ export interface components {
             bare_rules?: components["schemas"]["BareRule"][];
             docs?: components["schemas"]["Doc"][] | null;
             planning_gaps?: components["schemas"]["DocPlanningGap"][];
+            statuses?: string[];
         };
         DocNote: {
             anchor?: string;
+            body?: string;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            /** Format: int64 */
+            doc?: number;
+            /** Format: int64 */
+            id?: number;
+            session?: string;
+            task?: string;
+        };
+        DocPage: {
+            accept?: components["schemas"]["DocAct"];
+            approvals?: components["schemas"]["AwaitingApproval"][];
+            body?: string;
+            candidate?: components["schemas"]["DocCandidate"];
+            compare?: components["schemas"]["DocCompare"];
+            contents?: components["schemas"]["DocSection"][];
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            edit_path?: string;
+            former_adr?: number;
+            generated_by_task?: string;
+            /** Format: int64 */
+            id?: number;
+            issued?: string;
+            kind?: string;
+            notes?: components["schemas"]["DocPageNote"][];
+            number?: number;
+            owner?: string;
+            path?: string;
+            project?: string;
+            project_key?: string;
+            publish?: components["schemas"]["DocPublish"];
+            ref?: string;
+            relations?: components["schemas"]["DocRelations"];
+            reviewers?: string[];
+            reviewers_awaiting?: string[];
+            slug?: string;
+            status?: string;
+            text?: components["schemas"]["DocText"];
+            title?: string;
+            tombstone?: components["schemas"]["Tombstone"];
+            /** Format: date-time */
+            updated_at?: string;
+            url?: string;
+            version?: number;
+            versions?: components["schemas"]["DocVersionSummary"][];
+            warnings?: string[];
+        };
+        DocPageNote: {
+            anchor?: string;
+            blocks?: components["schemas"]["EditorBlock"][];
             body?: string;
             /** Format: date-time */
             created_at?: string;
@@ -11700,6 +13306,11 @@ export interface components {
             gaps?: components["schemas"]["DocSectionGap"][] | null;
             sections?: number;
         };
+        DocPublish: {
+            allowed?: boolean;
+            reason?: string;
+            tasks?: number;
+        };
         DocRef: {
             /** Format: int64 */
             id?: number;
@@ -11707,6 +13318,7 @@ export interface components {
             slug?: string;
             status?: string;
             title?: string;
+            url?: string;
         };
         DocReferrer: {
             kind?: string;
@@ -11716,6 +13328,16 @@ export interface components {
         };
         DocReferrersResponse: {
             referrers?: components["schemas"]["DocReferrer"][] | null;
+        };
+        DocRelation: {
+            anchor?: string;
+            label?: string;
+            type?: string;
+            url?: string;
+        };
+        DocRelations: {
+            in?: components["schemas"]["DocRelation"][];
+            out?: components["schemas"]["DocRelation"][];
         };
         DocRevision: {
             body?: string;
@@ -11738,6 +13360,7 @@ export interface components {
             position?: number;
             published?: boolean;
             rule?: string;
+            rule_status?: string;
         };
         DocSectionGap: {
             anchor?: string;
@@ -11763,10 +13386,50 @@ export interface components {
             published?: boolean;
             ref?: string;
             rule?: string;
+            rule_status?: string;
             slug?: string;
         };
+        DocText: {
+            fold_failed?: boolean;
+            folded?: boolean;
+            preamble?: components["schemas"]["EditorBlock"][];
+            sections?: components["schemas"]["DocTextSection"][];
+        };
+        DocTextAmender: {
+            arranged_at?: string;
+            ref?: string;
+        };
+        DocTextAmendment: {
+            amendments?: components["schemas"]["DocTextAmendment"][];
+            arranged_at?: string;
+            blocks?: components["schemas"]["EditorBlock"][];
+            heading?: components["schemas"]["InlineContent"][] | null;
+            ref?: string;
+        };
+        DocTextRule: {
+            draft?: number;
+            edit_path?: string;
+            kind?: string;
+            path?: string;
+            ref?: string;
+            status?: string;
+        };
+        DocTextSection: {
+            amendments?: components["schemas"]["DocTextAmendment"][];
+            anchor?: string;
+            blocks?: components["schemas"]["EditorBlock"][];
+            body_start?: number;
+            heading?: components["schemas"]["InlineContent"][] | null;
+            level?: number;
+            pending?: components["schemas"]["DocTextAmender"][];
+            rule?: components["schemas"]["DocTextRule"];
+            task?: string;
+        };
         DocVersion: {
+            accepted?: boolean;
+            blocks?: components["schemas"]["EditorBlock"][];
             body?: string;
+            body_sha256?: string;
             /** Format: date-time */
             created_at?: string;
             /** Format: int64 */
@@ -11774,6 +13437,17 @@ export interface components {
             edges?: components["schemas"]["DocEdge"][] | null;
             issued?: string;
             rules?: components["schemas"]["DocVersionRule"][] | null;
+            title?: string;
+            version?: number;
+        };
+        DocVersionPage: {
+            /** Format: date-time */
+            created_at?: string;
+            current?: boolean;
+            doc?: components["schemas"]["Doc"];
+            issued?: string;
+            path?: string;
+            text?: components["schemas"]["DocText"];
             title?: string;
             version?: number;
         };
@@ -11786,6 +13460,7 @@ export interface components {
             rule_version?: number;
         };
         DocVersionSummary: {
+            accepted?: boolean;
             change?: string;
             /** Format: date-time */
             created_at?: string;
@@ -11797,11 +13472,20 @@ export interface components {
             actor?: string;
             /** Format: date-time */
             at?: string;
+            reason?: string;
             revision?: string;
             type?: string;
         };
         Drift: {
             acknowledged?: components["schemas"]["Deviation"][];
+            stale_intent?: components["schemas"]["DriftEdge"][] | null;
+            violations?: components["schemas"]["DriftEdge"][] | null;
+        };
+        DriftBoard: {
+            critical_path?: components["schemas"]["CriticalPath"];
+            frontier?: components["schemas"]["FrontierTask"][] | null;
+            gaps?: components["schemas"]["Gap"][] | null;
+            graph?: string;
             stale_intent?: components["schemas"]["DriftEdge"][] | null;
             violations?: components["schemas"]["DriftEdge"][] | null;
         };
@@ -11854,6 +13538,11 @@ export interface components {
             props?: unknown;
             range?: components["schemas"]["ByteRange"];
             type?: string;
+        };
+        EditorialSigners: {
+            lane?: string;
+            people?: components["schemas"]["Person"][] | null;
+            role?: string;
         };
         EndAgentSessionInput: {
             agent?: string;
@@ -12016,6 +13705,13 @@ export interface components {
             pin?: boolean;
             rule?: string;
         };
+        GovernedReference: {
+            id?: string;
+            kind?: string;
+            revision?: string;
+            title?: string;
+            url?: string;
+        };
         GraphCover: {
             /** Format: int64 */
             from_doc?: number;
@@ -12061,6 +13757,25 @@ export interface components {
             from?: number;
             to?: number;
         };
+        HomeCard: {
+            blocked?: number;
+            crew?: string[] | null;
+            crew_more?: number;
+            in_progress?: number;
+            in_review?: number;
+            key?: string;
+            /** Format: date-time */
+            last_activity?: null | string;
+            name?: string;
+            project?: string;
+            role?: string;
+            signal?: string;
+        };
+        HomeResponse: {
+            brief?: components["schemas"]["MorningBrief"];
+            cards?: components["schemas"]["HomeCard"][] | null;
+            mode?: string;
+        };
         Idea: {
             author?: string;
             body?: string;
@@ -12084,6 +13799,46 @@ export interface components {
         };
         IdeaListResponse: {
             ideas?: components["schemas"]["Idea"][] | null;
+        };
+        ImpactQuestion: {
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: null | string;
+            decide?: components["schemas"]["ApprovalAct"];
+            decision_note?: null | string;
+            entity_id?: string;
+            entity_kind?: string;
+            exception_authorized_by?: null | string;
+            /** Format: int64 */
+            id?: number;
+            lane?: string;
+            note?: null | string;
+            required_actor?: null | string;
+            required_role?: null | string;
+            /** Format: date-time */
+            resolved_at?: null | string;
+            resolving_actor?: null | string;
+            review_kind?: string;
+            state?: string;
+            subject_revision?: string;
+            write_note?: components["schemas"]["ApprovalAct"];
+        };
+        InboxBucket: {
+            items?: components["schemas"]["InboxItem"][] | null;
+            label?: string;
+        };
+        InboxIndicator: {
+            has_items?: boolean;
+        };
+        InboxItem: {
+            href?: string;
+            project?: string;
+            /** Format: date-time */
+            since?: string;
+            text?: string;
+        };
+        InboxResponse: {
+            buckets?: components["schemas"]["InboxBucket"][] | null;
         };
         InlineContent: {
             content?: components["schemas"]["InlineContent"][];
@@ -12127,6 +13882,7 @@ export interface components {
         };
         IntakeCandidate: {
             approvals?: components["schemas"]["Approval"][] | null;
+            ended?: components["schemas"]["IntakeEnd"];
             facts?: components["schemas"]["DossierFact"][] | null;
             gate1?: components["schemas"]["Decision"];
             gate2?: components["schemas"]["Decision"];
@@ -12136,8 +13892,15 @@ export interface components {
             promoted_to?: string;
             revision?: string;
             round?: number;
+            signers?: components["schemas"]["EditorialSigners"][] | null;
             step?: string;
             task?: components["schemas"]["Task"];
+        };
+        IntakeEnd: {
+            /** Format: date-time */
+            at?: string;
+            by?: string;
+            reason?: string;
         };
         IntakeListResponse: {
             candidates?: components["schemas"]["IntakeCandidate"][] | null;
@@ -12202,6 +13965,7 @@ export interface components {
             date?: string;
             id?: string;
             recommendations?: string[] | null;
+            round?: number;
             summary?: string;
         };
         LitmusTestListResponse: {
@@ -12233,6 +13997,7 @@ export interface components {
             task?: string;
         };
         Milestone: {
+            children?: components["schemas"]["MilestoneChildren"];
             /** Format: date-time */
             created_at?: string;
             created_by?: string;
@@ -12245,6 +14010,11 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
         };
+        MilestoneChildren: {
+            deliverables?: components["schemas"]["Deliverable"][] | null;
+            references?: components["schemas"]["Deliverable"][] | null;
+            tasks?: components["schemas"]["Task"][] | null;
+        };
         MilestoneDeletion: {
             deleted?: string[] | null;
             milestone?: components["schemas"]["Milestone"];
@@ -12252,6 +14022,7 @@ export interface components {
             tasks?: string[] | null;
         };
         MilestoneDetail: {
+            children?: components["schemas"]["MilestoneChildren"];
             /** Format: date-time */
             created_at?: string;
             created_by?: string;
@@ -12271,12 +14042,34 @@ export interface components {
         };
         MilestoneListResponse: {
             milestones?: components["schemas"]["Milestone"][] | null;
+            report_states?: string[];
         };
         MilestoneProgress: {
             deliverables_live?: number;
             deliverables_total?: number;
             tasks_closed?: number;
             tasks_total?: number;
+        };
+        MorningBrief: {
+            can_review?: boolean;
+            /** Format: int64 */
+            cutoff?: number;
+            groups?: components["schemas"]["MorningBriefGroup"][] | null;
+            shown?: number;
+            truncated?: boolean;
+        };
+        MorningBriefGroup: {
+            focus_note?: string;
+            name?: string;
+            needs_you?: components["schemas"]["MorningBriefItem"][] | null;
+            outcomes?: components["schemas"]["MorningBriefItem"][] | null;
+            project?: string;
+            routine?: number;
+            stopped?: components["schemas"]["MorningBriefItem"][] | null;
+        };
+        MorningBriefItem: {
+            href?: string;
+            text?: string;
         };
         OpenReviewInput: {
             allow_ready?: boolean;
@@ -12333,6 +14126,10 @@ export interface components {
             focus_note?: null | string;
             focus_pinned_by?: null | string;
         };
+        Person: {
+            actor?: string;
+            display_name?: string;
+        };
         PinnedSkill: {
             content?: string;
             description?: string;
@@ -12347,10 +14144,34 @@ export interface components {
             run_id?: string;
         };
         PreResearch: {
+            date?: string;
             findings?: string[] | null;
+            round?: number;
+        };
+        PrerequisiteNode: {
+            below?: number;
+            children?: components["schemas"]["PrerequisiteNode"][];
+            cycle?: boolean;
+            id?: string;
+            kinds?: string;
+            levels?: number;
+            needed_by?: string[];
+            ref?: boolean;
+            state?: string;
+            title?: string;
         };
         ProbeTargetsResponse: {
             artifacts?: string[] | null;
+        };
+        ProgressAcceptInput: {
+            /** Format: int64 */
+            doc?: number;
+        };
+        ProgressAcceptResponse: {
+            /** Format: int64 */
+            doc?: number;
+            minted?: number;
+            status?: string;
         };
         ProgressAct: {
             kind?: string;
@@ -12363,6 +14184,17 @@ export interface components {
             no_record?: number;
             planning?: number;
         };
+        ProgressEventFrame: {
+            /** Format: date-time */
+            at?: string;
+            event?: string;
+            /** Format: int64 */
+            plan?: number;
+            rally?: components["schemas"]["RallyBand"];
+            specs?: number[] | null;
+            state?: string;
+            task?: string;
+        };
         ProgressGroup: {
             key?: string;
             specs?: components["schemas"]["ProgressSpec"][] | null;
@@ -12374,7 +14206,25 @@ export interface components {
             reason?: string;
             repo?: string;
         };
+        ProgressMergeInput: {
+            pr?: components["schemas"]["ProgressPR"];
+            task?: string;
+        };
+        ProgressMergeResponse: {
+            op?: string;
+            queued?: boolean;
+        };
+        ProgressOffer: {
+            act?: string;
+            reason?: string;
+        };
+        ProgressPR: {
+            /** Format: int64 */
+            number?: number;
+            repo?: string;
+        };
         ProgressPlan: {
+            acts?: components["schemas"]["ProgressOffer"][];
             blocked_by?: string[];
             /** Format: int64 */
             doc?: number;
@@ -12387,6 +14237,33 @@ export interface components {
             status?: string;
             tasks?: components["schemas"]["ProgressTask"][] | null;
             title?: string;
+            url?: string;
+        };
+        ProgressPlanInput: {
+            /** Format: int64 */
+            doc?: number;
+        };
+        ProgressPlanResponse: {
+            existing?: boolean;
+            task?: string;
+        };
+        ProgressRallyAddInput: {
+            /** Format: int64 */
+            doc?: number;
+        };
+        ProgressRallyAddResponse: {
+            added?: number;
+            members?: number;
+            rally?: string;
+            specs?: number;
+        };
+        ProgressRallyConflict: {
+            active?: string;
+            error?: string;
+        };
+        ProgressRallyResponse: {
+            rally?: string;
+            state?: string;
         };
         ProgressSection: {
             anchor?: string;
@@ -12401,6 +14278,7 @@ export interface components {
             state?: string;
         };
         ProgressSpec: {
+            acts?: components["schemas"]["ProgressOffer"][];
             counts?: components["schemas"]["ProgressSlice"][] | null;
             /** Format: int64 */
             doc?: number;
@@ -12415,6 +14293,13 @@ export interface components {
             title?: string;
             /** Format: date-time */
             updated_at?: string;
+            url?: string;
+        };
+        ProgressSummary: {
+            bar?: components["schemas"]["ProgressSlice"][] | null;
+            counts?: components["schemas"]["ProgressCounts"];
+            draft?: components["schemas"]["RallyBand"];
+            rally?: components["schemas"]["RallyBand"];
         };
         ProgressTask: {
             blocked_by?: string;
@@ -12446,6 +14331,27 @@ export interface components {
             settings?: {
                 [key: string]: unknown;
             } | null;
+        };
+        ProjectActivityEntry: {
+            actor?: string;
+            /** Format: date-time */
+            at?: string;
+            changes?: string[];
+            /** Format: int64 */
+            id?: number;
+            kind?: string;
+            note?: string;
+            sentence?: components["schemas"]["SentencePart"][] | null;
+        };
+        ProjectActivityKind: {
+            label?: string;
+            value?: string;
+        };
+        ProjectActivityResponse: {
+            entries?: components["schemas"]["ProjectActivityEntry"][] | null;
+            kinds?: components["schemas"]["ProjectActivityKind"][] | null;
+            /** Format: int64 */
+            next_before?: number;
         };
         ProjectDetail: {
             approval_flow_name?: string;
@@ -12506,6 +14412,8 @@ export interface components {
             bar?: components["schemas"]["ProgressSlice"][] | null;
             counts?: components["schemas"]["ProgressCounts"];
             draft?: components["schemas"]["RallyBand"];
+            /** Format: int64 */
+            event_cursor?: number;
             groups?: components["schemas"]["ProgressGroup"][] | null;
             project?: string;
             rally?: components["schemas"]["RallyBand"];
@@ -12565,12 +14473,15 @@ export interface components {
         };
         PublishGate: {
             allowed?: boolean;
+            changes?: components["schemas"]["UpstreamChange"][] | null;
             deliverable?: string;
-            impact?: components["schemas"]["Approval"][] | null;
+            impact?: components["schemas"]["ImpactQuestion"][] | null;
             name?: string;
+            needs_commit?: boolean;
             published?: boolean;
             reasons?: string[] | null;
             sign_offs?: components["schemas"]["Approval"][] | null;
+            stage?: string;
             version?: string;
         };
         PutPreResearchInput: {
@@ -12582,6 +14493,7 @@ export interface components {
             task?: components["schemas"]["Task"];
         };
         RallyBand: {
+            acts?: components["schemas"]["ProgressOffer"][];
             id?: string;
             landed?: number;
             members?: number;
@@ -12714,6 +14626,11 @@ export interface components {
         RenewInput: {
             ttl_seconds?: number;
         };
+        ReopenedSignOff: {
+            /** Format: int64 */
+            approval?: number;
+            approved_by?: string;
+        };
         ReplaceDocEdgesInput: {
             edges?: components["schemas"]["DocEdgeInput"][] | null;
         };
@@ -12777,7 +14694,10 @@ export interface components {
             /** Format: date-time */
             opened_at?: string;
             opened_by?: string;
+            opened_by_name?: string;
+            project?: string;
             reason?: string;
+            reviewer_names?: string[];
             reviewers?: string[] | null;
             round?: number;
             rounds?: components["schemas"]["ReviewRound"][];
@@ -12785,6 +14705,9 @@ export interface components {
             rule?: number;
             state?: string;
             subject?: string;
+            subject_ref?: string;
+            subject_title?: string;
+            subject_url?: string;
             task?: string;
             threads?: components["schemas"]["ReviewThread"][];
         };
@@ -12914,6 +14837,11 @@ export interface components {
             updated_at?: string;
             version?: number;
         };
+        RuleAccept: {
+            allowed?: boolean;
+            reason?: string;
+            substantive?: boolean;
+        };
         RuleArrangement: {
             anchor?: string;
             depth?: number;
@@ -12937,6 +14865,7 @@ export interface components {
             words?: number;
         };
         RuleDetail: {
+            accept?: components["schemas"]["RuleAccept"];
             arranged_in?: components["schemas"]["RuleArrangement"][] | null;
             blocks?: components["schemas"]["EditorBlock"][];
             body?: string;
@@ -12955,6 +14884,7 @@ export interface components {
             inline_refs_in?: components["schemas"]["InlineRef"][] | null;
             inline_refs_out?: components["schemas"]["InlineRef"][] | null;
             kind?: string;
+            last_accepted_version?: number;
             /** Format: int64 */
             number?: number;
             owner?: string;
@@ -13033,9 +14963,39 @@ export interface components {
             title?: string;
         };
         RuleVersion: {
+            accepted?: boolean;
             /** Format: date-time */
             created_at?: string;
             heading?: string;
+            version?: number;
+        };
+        RuleVersionDetail: {
+            accepted?: boolean;
+            arranged_in?: components["schemas"]["RuleArrangement"][] | null;
+            blocks?: components["schemas"]["EditorBlock"][];
+            body?: string;
+            body_sha256?: string;
+            change?: string;
+            concept_iri?: string;
+            covered_by?: components["schemas"]["RulePlan"][] | null;
+            /** Format: date-time */
+            created_at?: string;
+            edges?: components["schemas"]["RuleEdge"][] | null;
+            governed_tasks?: components["schemas"]["RuleTask"][] | null;
+            heading?: string;
+            /** Format: int64 */
+            id?: number;
+            kind?: string;
+            /** Format: int64 */
+            number?: number;
+            owner?: string;
+            project?: string;
+            project_key?: string;
+            ref?: string;
+            status?: string;
+            tags?: string[] | null;
+            /** Format: date-time */
+            updated_at?: string;
             version?: number;
         };
         SearchHit: {
@@ -13075,6 +15035,10 @@ export interface components {
         };
         SecretsMaterializedInput: {
             names?: string[] | null;
+        };
+        SentencePart: {
+            text?: string;
+            url?: string;
         };
         SessionUsageBucket: {
             /** Format: int64 */
@@ -13243,6 +15207,20 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
         };
+        TaskActivityResponse: {
+            activity?: components["schemas"]["TaskActivityRow"][] | null;
+            /** Format: int64 */
+            next_before?: number;
+        };
+        TaskActivityRow: {
+            /** Format: date-time */
+            at?: string;
+            event?: string;
+            /** Format: int64 */
+            id?: number;
+            session?: string;
+            summary?: string;
+        };
         TaskBlob: {
             attached?: boolean;
             embedded?: boolean;
@@ -13332,6 +15310,7 @@ export interface components {
             slug?: string;
             status?: string;
             title?: string;
+            url?: string;
         };
         TaskGovernance: {
             current?: number;
@@ -13348,17 +15327,128 @@ export interface components {
             parent?: components["schemas"]["TaskParent"];
             progress?: components["schemas"]["TaskProgress"];
         };
+        TaskLink: {
+            deleted?: boolean;
+            id?: string;
+            kinds?: string[];
+            state?: string;
+            title?: string;
+        };
         TaskListResponse: {
             tasks?: components["schemas"]["Task"][] | null;
+        };
+        TaskPage: {
+            about?: components["schemas"]["DocRef"];
+            about_anchor?: string;
+            /** Format: int64 */
+            about_doc?: number;
+            agent_sessions?: components["schemas"]["AgentSession"][];
+            assignee?: string;
+            blobs?: components["schemas"]["TaskBlob"][];
+            blocked?: boolean;
+            blocks?: components["schemas"]["EditorBlock"][];
+            body?: string;
+            body_sha256?: string;
+            branch?: string;
+            closed?: boolean;
+            concern?: string;
+            cost?: components["schemas"]["TaskCost"];
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            decisions?: components["schemas"]["Decision"][];
+            deploy_warnings?: components["schemas"]["DeployWarning"][];
+            display_state?: string;
+            due?: string;
+            edges?: {
+                in?: components["schemas"]["TaskEdgeIn"][] | null;
+                out?: components["schemas"]["TaskEdgeOut"][] | null;
+            };
+            edit_path?: string;
+            field_access?: components["schemas"]["FieldAccess"];
+            generated?: components["schemas"]["TaskGeneratedDoc"][];
+            governed_by?: components["schemas"]["TaskGovernance"][];
+            has_activity?: boolean;
+            hierarchy?: components["schemas"]["TaskHierarchy"];
+            human_only?: boolean;
+            id?: string;
+            /** Format: int64 */
+            informed_by?: number;
+            informed_by_type?: string;
+            inline_refs_in?: components["schemas"]["InlineRef"][] | null;
+            inline_refs_out?: components["schemas"]["InlineRef"][] | null;
+            kind?: string;
+            lease?: components["schemas"]["Lease"];
+            milestone?: string;
+            milestone_title?: string;
+            needs_decomposition?: boolean;
+            path?: string;
+            plan?: components["schemas"]["DocRef"];
+            /** Format: int64 */
+            plan_doc?: number;
+            prerequisites?: components["schemas"]["TaskPrerequisites"];
+            priority?: string;
+            project?: string;
+            pull_requests?: components["schemas"]["TaskPullRequest"][] | null;
+            relations?: components["schemas"]["TaskRelation"][] | null;
+            review?: components["schemas"]["Review"];
+            reviewers?: string[];
+            secrets?: string[] | null;
+            skills?: string[] | null;
+            state?: string;
+            timeline?: components["schemas"]["TimelineRow"][] | null;
+            title?: string;
+            tombstone?: components["schemas"]["Tombstone"];
+            /** Format: date-time */
+            updated_at?: string;
         };
         TaskParent: {
             id?: string;
             state?: string;
             title?: string;
         };
+        TaskPrerequisites: {
+            below?: number;
+            candidates?: string[];
+            cycle?: string[];
+            direct?: number;
+            hidden?: number;
+            levels?: number;
+            list?: components["schemas"]["PrerequisiteNode"][];
+            merge_held_by?: string[];
+            plans?: components["schemas"]["DocRef"][];
+            remaining?: number;
+            tree?: components["schemas"]["PrerequisiteNode"][];
+        };
         TaskProgress: {
             closed?: number;
             total?: number;
+        };
+        TaskPublishInput: {
+            /** Format: int64 */
+            plan?: number;
+            task?: string;
+        };
+        TaskPublishResponse: {
+            published?: string[] | null;
+        };
+        TaskPullRequest: {
+            ci?: string;
+            label?: string;
+            /** Format: date-time */
+            merged_at?: null | string;
+            /** Format: int64 */
+            number?: number;
+            queued?: boolean;
+            repo?: string;
+            state?: string;
+            title?: string;
+            url?: string;
+        };
+        TaskRelation: {
+            key?: string;
+            label?: string;
+            tasks?: components["schemas"]["TaskLink"][] | null;
         };
         TaskRepair: {
             commits_landed?: string[];
@@ -13385,6 +15475,14 @@ export interface components {
             token?: string;
         };
         Term: {
+            instance?: boolean;
+            needed_by?: components["schemas"]["RuleEdge"][] | null;
+            rule?: components["schemas"]["Rule"];
+            slug?: string;
+        };
+        TermDetail: {
+            blocks?: components["schemas"]["EditorBlock"][];
+            body_sha256?: string;
             instance?: boolean;
             needed_by?: components["schemas"]["RuleEdge"][] | null;
             rule?: components["schemas"]["Rule"];
@@ -13434,6 +15532,15 @@ export interface components {
             task?: components["schemas"]["Task"];
             timeline?: components["schemas"]["TimelineEntry"][] | null;
         };
+        TimelineRow: {
+            /** Format: date-time */
+            at?: string;
+            detail?: string;
+            label?: string;
+            summary?: string;
+            type?: string;
+            url?: string;
+        };
         TokenResponse: {
             token?: string;
         };
@@ -13452,6 +15559,22 @@ export interface components {
             if_body_sha256?: string;
             if_version?: number;
             lock_session?: string;
+        };
+        UpstreamChange: {
+            answer?: string;
+            /** Format: date-time */
+            answered_at?: null | string;
+            answered_by?: string;
+            /** Format: int64 */
+            approval?: number;
+            deliverable?: string;
+            name?: string;
+            note?: null | string;
+            reopened?: components["schemas"]["ReopenedSignOff"][] | null;
+            revision?: string;
+            /** Format: date-time */
+            submitted_at?: string;
+            submitted_by?: string;
         };
         VersionRef: {
             deliverable?: string;

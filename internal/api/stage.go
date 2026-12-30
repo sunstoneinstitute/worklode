@@ -24,6 +24,20 @@ func (s *server) getProjectStage(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
+	s.writeStage(w, r, st)
+}
+
+// writeStage answers with where a project stands, and what the caller may do
+// about the open questions on its deliverables.
+func (s *server) writeStage(w http.ResponseWriter, r *http.Request, st *model.ProjectStage) {
+	gates := make([]*model.PublishGate, len(st.Deliverables))
+	for i := range st.Deliverables {
+		gates[i] = &st.Deliverables[i]
+	}
+	if err := s.addGateActs(r, gates...); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -54,7 +68,7 @@ func (s *server) enterStage(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	s.writeStage(w, r, out)
 }
 
 // closeProject handles POST /api/v1/projects/{id}/close: the project lead or
@@ -79,7 +93,7 @@ func (s *server) closeProject(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	s.writeStage(w, r, out)
 }
 
 // stageActOutcomes are every outcome label the two counters below carry:

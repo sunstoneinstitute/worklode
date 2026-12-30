@@ -221,6 +221,18 @@ func (s *Store) ActorDisplayNames(ctx context.Context, ids []string) (map[string
 	return out, nil
 }
 
+// actorName is what people call an actor, for a sentence somebody reads: the
+// display name, or the id where there is none. It never fails, because it is
+// only asked on the way to a refusal that rolls everything back.
+func actorName(q queryer, id string) string {
+	var name string
+	if err := q.QueryRowContext(context.Background(),
+		`SELECT coalesce(display_name, '') FROM actors WHERE id = $1`, id).Scan(&name); err != nil || name == "" {
+		return id
+	}
+	return name
+}
+
 // CreateToken mints a new bearer token for actorID and returns the plaintext
 // exactly once ("wl_" + 40 lowercase hex chars, i.e. 20 random bytes). Only
 // the SHA-256 hex digest of the plaintext is persisted. A nil expiresAt means

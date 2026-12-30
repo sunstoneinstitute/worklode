@@ -267,7 +267,7 @@ const (
 	permApprovalRequire Permission = "approval.require"
 
 	// permApprovalNote covers the dependent owner's note on an open impact
-	// review (WL-REQ-124): POST /approvals/{id}/note. Separate from
+	// review (WL-REQ-124): POST /api/v1/approvals/{id}/note. Separate from
 	// permApprovalDecide because writing down what an upstream change means
 	// for your own entity is authoring, not deciding — the decision that
 	// follows is still the prior approver's. Like the decide route it is
@@ -731,6 +731,16 @@ func subjectFrom(r *http.Request) Subject {
 // before, and every handler read the same id off one of them.
 func actorIDFrom(r *http.Request) string {
 	return subjectFrom(r).ActorID
+}
+
+// writeSource is the events.source an /api/v1 write is recorded under: "cli"
+// for a bearer token, "web" for the web app, which acts on a session cookie or,
+// on a LODE_WEB_OPEN instance, on none.
+func writeSource(r *http.Request) string {
+	if subjectFrom(r).Via == authToken {
+		return "cli"
+	}
+	return "web"
 }
 
 // --- enforcement ------------------------------------------------------------

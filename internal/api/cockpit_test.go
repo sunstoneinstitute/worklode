@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -70,6 +71,8 @@ func TestProjectCockpit(t *testing.T) {
 		`"pinned_focus":null`,
 		`"ranking_focus":[]`,
 		`"next_decision":null`,
+		`"rally":null`,
+		`"agent_sessions":[]`,
 		`"work":{"in_progress":[],"in_review":[],"ready":[],"blocked":[]}`,
 		`"secondary_concerns":[]`,
 		`"repositories":[]`,
@@ -92,9 +95,10 @@ type pinnedFocusDecode struct {
 		} `json:"pinned_by"`
 	} `json:"pinned_focus"`
 	NextDecision *struct {
-		Title       string `json:"title"`
-		Accountable string `json:"accountable"`
-		Readiness   string `json:"readiness"`
+		Title            string              `json:"title"`
+		Accountable      string              `json:"accountable"`
+		AccountableActor *model.ActorSummary `json:"accountable_actor"`
+		Readiness        string              `json:"readiness"`
 	} `json:"next_decision"`
 }
 
@@ -140,6 +144,113 @@ func TestProjectCockpitPinnedFocusAndDecision(t *testing.T) {
 		got.NextDecision.Accountable != "stig" ||
 		got.NextDecision.Readiness != "blocked on benchmark" {
 		t.Errorf("next_decision = %#v, want title/accountable/readiness populated", got.NextDecision)
+	}
+	if by := got.NextDecision.AccountableActor; by == nil || by.ID != "stig" || by.Name != "Stig Bakken" {
+		t.Errorf("next_decision.accountable_actor = %#v, want stig/Stig Bakken", by)
+	}
+}
+
+// TestProjectCockpitRally asserts the projection carries the active rally with
+// how many of its members are done, and nothing for a draft one, which steers
+// nothing (WL-REQ-99).
+func TestProjectCockpitRally(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	for _, task := range []map[string]any{
+		{"project": "proj", "title": "Done member", "priority": "high", "kind": "feature"},
+		{"project": "proj", "title": "Open member", "priority": "high", "kind": "feature"},
+		{"project": "proj", "title": "Ship the cockpit", "priority": "high", "kind": "rally", "draft": true},
+	} {
+		createTaskViaAPI(t, h, token, task)
+	}
+	post := func(path string, body any, want int) {
+		t.Helper()
+		if rr := doReq(t, h, "POST", path, token, body); rr.Code != want {
+			t.Fatalf("POST %s = %d, want %d; body %s", path, rr.Code, want, rr.Body.String())
+		}
+	}
+	for _, member := range []string{"WL-1", "WL-2"} {
+		post("/api/v1/tasks/WL-3/edges", map[string]any{"to": member, "type": "dependsOn"}, http.StatusCreated)
+	}
+	post("/api/v1/tasks/WL-1/abandon", nil, http.StatusOK)
+
+	read := func() *model.CockpitRally {
+		t.Helper()
+		rr := doReq(t, h, "GET", "/api/v1/projects/proj/cockpit", token, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("cockpit status = %d, body %s", rr.Code, rr.Body.String())
+		}
+		var got model.CockpitProjection
+		decodeInto(t, rr, &got)
+		return got.Rally
+	}
+	if got := read(); got != nil {
+		t.Fatalf("rally = %#v, want nil while it is a draft", got)
+	}
+	if rr := doReq(t, h, "PATCH", "/api/v1/tasks/WL-3", token, map[string]any{"state": "ready"}); rr.Code != http.StatusOK {
+		t.Fatalf("publish rally status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	got := read()
+	if got == nil || got.ID != "WL-3" || got.Title != "Ship the cockpit" || got.URL != "/tasks/WL-3" ||
+		got.Done != 1 || got.Total != 2 {
+		t.Fatalf("rally = %#v, want WL-3 with 1 of 2 done", got)
+	}
+	if len(got.Open) != 1 || got.Open[0] != (model.CockpitRallyMember{ID: "WL-2", Title: "Open member", URL: "/tasks/WL-2"}) {
+		t.Errorf("rally.open = %#v, want WL-2 alone", got.Open)
+	}
+}
+
+// TestProjectCockpitAgentSessions asserts a running session names its task and
+// who runs it, and is gone once it has ended: the Overview says what is
+// running now (WL-REQ-336).
+func TestProjectCockpitAgentSessions(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	agentToken := seedActor(t, st, "agent-one", "agent", "Agent One", false)
+	createTaskViaAPI(t, h, token, map[string]any{
+		"project": "proj", "title": "Delegated", "priority": "high", "kind": "feature",
+	})
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/claim", agentToken, map[string]any{"worktree": "host:/wt-1"}); rr.Code != http.StatusOK {
+		t.Fatalf("claim status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	session := map[string]any{"agent": "codex", "agent_version": "0.63.2", "session_id": "sess-1"}
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/agent-session", agentToken, session); rr.Code != http.StatusOK {
+		t.Fatalf("agent-session status = %d, body %s", rr.Code, rr.Body.String())
+	}
+
+	read := func() []model.CockpitAgentSession {
+		t.Helper()
+		rr := doReq(t, h, "GET", "/api/v1/projects/proj/cockpit", token, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("cockpit status = %d, body %s", rr.Code, rr.Body.String())
+		}
+		var got model.CockpitProjection
+		decodeInto(t, rr, &got)
+		return got.AgentSessions
+	}
+	got := read()
+	if len(got) != 1 {
+		t.Fatalf("agent_sessions = %#v, want one", got)
+	}
+	s := got[0]
+	if s.Task != "WL-1" || s.TaskTitle != "Delegated" || s.TaskURL != "/tasks/WL-1" || s.Agent != "codex" || s.AgentVersion != "0.63.2" {
+		t.Errorf("agent session = %#v, want codex 0.63.2 on WL-1", s)
+	}
+	if s.Actor == nil || s.Actor.ID != "agent-one" || s.Actor.Name != "Agent One" {
+		t.Errorf("agent session actor = %#v, want agent-one/Agent One", s.Actor)
+	}
+	if s.StartedAt.IsZero() || s.LastSeenAt.IsZero() {
+		t.Errorf("agent session times = %v, %v, want both set", s.StartedAt, s.LastSeenAt)
+	}
+
+	// Releasing the lease ends its sessions.
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/WL-1/release", agentToken, nil); rr.Code != http.StatusNoContent {
+		t.Fatalf("release status = %d, body %s", rr.Code, rr.Body.String())
+	}
+	if got := read(); len(got) != 0 {
+		t.Errorf("agent_sessions after release = %#v, want none", got)
 	}
 }
 

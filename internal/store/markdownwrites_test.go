@@ -149,7 +149,7 @@ func TestMarkdownWritesDeriveInlineRefs(t *testing.T) {
 			task.ID, time.Now()).Scan(&approval); err != nil {
 			return err
 		}
-		return SetImpactNote(tx, approval, "Breaks P1-7")
+		return SetImpactNote(tx, approval, "ada", "Breaks P1-7")
 	})
 	check(model.NodeKindApproval, strconv.FormatInt(approval, 10), "note", target+"@-")
 }

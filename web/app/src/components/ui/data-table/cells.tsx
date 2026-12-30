@@ -38,6 +38,18 @@ export function badgeStyle(option: SelectOption | undefined) {
   }
 }
 
+/** An option as its chip, where the row cannot change */
+export function ReadOnlyBadge({ value, options }: { value: string; options: SelectOption[] }) {
+  if (!value) return null
+  const option = options.find((o) => o.value === value)
+  const { className, style } = badgeStyle(option)
+  return (
+    <Badge className={className} style={style}>
+      {option?.label ?? value}
+    </Badge>
+  )
+}
+
 export function SelectCell({
   value,
   options,
@@ -131,7 +143,7 @@ export function DateCell({
       <PopoverTrigger asChild>
         {/* The icon hints that the date can be changed; it brightens with the text */}
         <button type="button" className="group inline-flex cursor-pointer items-center gap-1.5 text-left whitespace-nowrap">
-          {formatIsoDate(value)}
+          {value ? formatIsoDate(value) : <span className="sr-only">Pick a date</span>}
           <CalendarIcon size={16} className="text-muted-foreground group-hover:text-highlight" />
         </button>
       </PopoverTrigger>

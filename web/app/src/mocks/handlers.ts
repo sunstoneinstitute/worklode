@@ -219,9 +219,19 @@ export const handlers = [
     const query = new URL(request.url).searchParams
     const project = query.get("project")
     const kind = query.get("kind")
-    const hidden = query.get("hide_terminal") === "true" ? ["withdrawn", "superseded", "executed"] : []
+    const owner = query.get("owner")
+    const status = query.get("status") === "all" ? "" : query.get("status")
+    const hidden = query.get("hide_terminal") === "true" && !status ? ["withdrawn", "superseded", "executed"] : []
     const body: Ok<"/api/v1/docs", "get"> = {
-      docs: db.docs.filter((d) => (!project || d.project === project) && (!kind || d.kind === kind) && !hidden.includes(d.status ?? "")),
+      docs: db.docs.filter(
+        (d) =>
+          (!project || d.project === project) &&
+          (!kind || d.kind === kind) &&
+          (!owner || d.owner === owner) &&
+          (!status || d.status === status) &&
+          !hidden.includes(d.status ?? ""),
+      ),
+      statuses: ["draft", "accepted", "stale", "superseded", "withdrawn", "executed"],
     }
     return HttpResponse.json(body)
   }),
@@ -269,8 +279,11 @@ export const handlers = [
   // Reviews are read-only here: the review, its list and its guide (WL-REQ-1775)
   http.get("/api/v1/reviews", async ({ request }) => {
     await delay(LATENCY_MS)
-    const state = new URL(request.url).searchParams.get("state")
-    const body: Ok<"/api/v1/reviews", "get"> = db.reviews.filter((r) => !state || r.state === state)
+    const query = new URL(request.url).searchParams
+    const [project, state, open] = [query.get("project"), query.get("state"), query.get("open") === "true"]
+    const body: Ok<"/api/v1/reviews", "get"> = db.reviews.filter(
+      (r) => (!project || r.project === project) && (!state || r.state === state) && (!open || r.state !== "closed"),
+    )
     return HttpResponse.json(body)
   }),
 
@@ -487,7 +500,7 @@ export const handlers = [
     if ("error" in shared) return HttpResponse.json({ error: shared.error }, { status: shared.status })
     const input = (await request.json()) as components["schemas"]["CreateLitmusTestInput"]
     const tests = (db.litmusTests[id] ??= [])
-    const test: LitmusTest = { summary: "", recommendations: [], ...input, id: String(tests.length + 1) }
+    const test: LitmusTest = { summary: "", recommendations: [], ...input, id: String(tests.length + 1), round: 1 }
     tests.unshift(test)
     return HttpResponse.json(test, { status: 201 })
   }),
@@ -496,7 +509,7 @@ export const handlers = [
     await delay(LATENCY_MS)
     const shared = sharedIdea(String(params.id))
     if ("error" in shared) return HttpResponse.json({ error: shared.error }, { status: shared.status })
-    const body: Ok<"/api/v1/ideas/{id}/pre-research", "get"> = { findings: db.preResearch[String(params.id)] ?? [] }
+    const body: Ok<"/api/v1/ideas/{id}/pre-research", "get"> = db.preResearch[String(params.id)] ?? { findings: [] }
     return HttpResponse.json(body)
   }),
 
@@ -505,8 +518,8 @@ export const handlers = [
     const shared = sharedIdea(String(params.id))
     if ("error" in shared) return HttpResponse.json({ error: shared.error }, { status: shared.status })
     const input = (await request.json()) as components["schemas"]["PutPreResearchInput"]
-    db.preResearch[String(params.id)] = input.findings ?? []
-    const body: Ok<"/api/v1/ideas/{id}/pre-research", "put"> = { findings: input.findings ?? [] }
+    const body: Ok<"/api/v1/ideas/{id}/pre-research", "put"> = { date: new Date().toISOString().slice(0, 10), round: 1, findings: input.findings ?? [] }
+    db.preResearch[String(params.id)] = body
     return HttpResponse.json(body)
   }),
 
@@ -632,7 +645,7 @@ type Inline = components["schemas"]["InlineContent"]
 
 const utf8 = new TextEncoder()
 
-async function asBlocks(request: Request, body: string): Promise<{ blocks?: EditorBlock[]; body_sha256?: string }> {
+export async function asBlocks(request: Request, body: string): Promise<{ blocks?: EditorBlock[]; body_sha256?: string }> {
   if (new URL(request.url).searchParams.get("as") !== "blocks") return {}
   // Each paragraph's run carries its UTF-8 byte offset in body, as the server's do (WL-RULE-1870)
   const blocks: EditorBlock[] = []
@@ -723,7 +736,7 @@ async function refuseBodySave(
 }
 
 // A rule ref (WL-REQ-12) names the rule by project key and number; its kind is not part of the name
-function ruleByRef(ref: string) {
+export function ruleByRef(ref: string) {
   const match = /^(.+)-[A-Z]+-(\d+)$/.exec(ref)
   if (!match) return undefined
   const [, key, n] = match

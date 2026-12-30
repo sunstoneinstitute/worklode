@@ -76,7 +76,7 @@ func getOpenInvitation(tx *sql.Tx, id int64) (projectID, name, role string, invi
 		return fail(err)
 	}
 	if linked.Valid {
-		return fail(plainly(ErrInvalidInput, "%s has already joined the Crew as %s", name, linked.String))
+		return fail(plainly(ErrInvalidInput, "%s has already joined the Crew as %s", name, actorName(tx, linked.String)))
 	}
 	return projectID, name, role, invitedAt, nil
 }

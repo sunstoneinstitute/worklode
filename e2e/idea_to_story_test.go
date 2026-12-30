@@ -878,7 +878,7 @@ func TestNewVersionAsksAgain(t *testing.T) {
 				t.Errorf("%s of %s reads %s, want it kept until somebody answers", a.Lane, name, a.State)
 			}
 		}
-		return g.Impact[0]
+		return g.Impact[0].Approval
 	}
 
 	// The methodology still holds, says one who signed it.

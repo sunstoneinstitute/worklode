@@ -120,23 +120,12 @@ try {
   const confirm = () =>
     page.getByRole("dialog").or(page.getByRole("alertdialog")).getByRole("button", { name: /share|confirm|yes/i }).click()
   await step("the journalist shares it", async () => {
-    if (flags.phone) {
-      // The list pins its title column, and a long title covers the row's
-      // Share button on a phone. The idea's own page has one too.
-      await row.getByRole("link", { name: title }).click()
-      await page.getByRole("button", { name: "Share", exact: true }).click()
-      await shot("3-share")
-      await confirm()
-      await page.getByText("This idea is private").waitFor({ state: "detached" })
-      return
-    }
     await row.hover()
     await row.getByRole("button", { name: "Share idea" }).click()
     await shot("3-share")
     await confirm()
     await row.getByText("Intake").waitFor()
   })
-  if (flags.phone) await page.locator("#bar-back").click()
   await step("the visitor becomes the editor", async () => {
     await page.locator("#bar-who").selectOption({ label: "Emil Hart, editor" })
     await page.getByText("EM", { exact: true }).waitFor()

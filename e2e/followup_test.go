@@ -5,7 +5,7 @@ package e2e
 import (
 	"context"
 	"net/http/httptest"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
@@ -83,21 +83,12 @@ func TestFollowUpLoop(t *testing.T) {
 		t.Fatalf("claim follow-up while origin is still open: %v", err)
 	}
 
-	// 5. Both directions render on the plain (anonymous, no-login-provider)
-	// task pages.
-	status, body := getPage(t, srv.URL+"/tasks/"+followUp.ID)
-	if status != 200 {
-		t.Fatalf("follow-up page status = %d", status)
+	// 5. Each task's page names the other.
+	if got := relatedTasks(getTaskPage(t, srv.URL, followUp.ID), "follow_up_to"); !slices.Equal(got, []string{origin.ID}) {
+		t.Fatalf("follow-up's page: follow-up to %v, want %s", got, origin.ID)
 	}
-	if !strings.Contains(body, "Follow-up to") || !strings.Contains(body, origin.ID) {
-		t.Fatalf("follow-up page missing \"Follow-up to\" / origin id %s:\n%s", origin.ID, body)
-	}
-	status, body = getPage(t, srv.URL+"/tasks/"+origin.ID)
-	if status != 200 {
-		t.Fatalf("origin page status = %d", status)
-	}
-	if !strings.Contains(body, "Follow-ups") || !strings.Contains(body, followUp.ID) {
-		t.Fatalf("origin page missing \"Follow-ups\" / follow-up id %s:\n%s", followUp.ID, body)
+	if got := relatedTasks(getTaskPage(t, srv.URL, origin.ID), "follow_ups"); !slices.Contains(got, followUp.ID) {
+		t.Fatalf("origin's page: follow-ups %v, want %s among them", got, followUp.ID)
 	}
 
 	// 6. UnfollowUp removes the edge.

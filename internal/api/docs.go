@@ -194,10 +194,16 @@ func (s *server) projectKeyByID(ctx context.Context) map[string]string {
 	return keys
 }
 
-// withProjectKeys stamps each document's ProjectKey and, from it, Ref — the
-// formatted id (model.Doc.FormatRef) a client cites. Every handler whose
+// withProjectKeys stamps each document's URL, ProjectKey and, from the key, Ref —
+// the formatted id (model.Doc.FormatRef) a client cites. Every handler whose
 // response a client renders as a document ref runs its docs through this.
 func (s *server) withProjectKeys(ctx context.Context, docs []model.Doc) []model.Doc {
+	for i := range docs {
+		docs[i].URL = model.DocCanonicalURL(docs[i])
+		if docs[i].Tombstone != nil {
+			docs[i].URL = model.DocPageURL(docs[i].ID)
+		}
+	}
 	keys := s.projectKeyByID(ctx)
 	if len(keys) == 0 {
 		return docs
@@ -262,7 +268,9 @@ func (s *server) listDocs(w http.ResponseWriter, r *http.Request) {
 			s.mapStoreErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, model.DocListResponse{Docs: s.withProjectKeys(r.Context(), withoutDocBodies(docs))})
+		writeJSON(w, http.StatusOK, model.DocListResponse{
+			Docs: s.withProjectKeys(r.Context(), withoutDocBodies(docs)), Statuses: ns.DesignDocStatuses,
+		})
 	}
 }
 
@@ -403,30 +411,6 @@ func withoutDocBodies(docs []model.Doc) []model.Doc {
 		out[i] = d
 	}
 	return out
-}
-
-// docFilterFrom reads the four plain list filters off the query string. An
-// unknown value filters to nothing rather than erroring — the same way the
-// task list treats a state nobody uses. The cockpit's /docs page calls it
-// directly; the JSON API goes through docSelectorFrom, which adds WL-REQ-186's
-// derived selectors on top.
-//
-// status=all is not a status: it means "every status, terminal documents
-// included", which is what an absent status already means here. It exists so
-// `lode doc list --status all` and the cockpit's /docs?status=all can opt out
-// of the terminal-status hiding their own default asks for (12 S5).
-func docFilterFrom(r *http.Request) store.DocFilter {
-	q := r.URL.Query()
-	f := store.DocFilter{
-		Project: q.Get("project"),
-		Kind:    q.Get("kind"),
-		Status:  q.Get("status"),
-		Owner:   q.Get("owner"),
-	}
-	if f.Status == "all" {
-		f.Status = ""
-	}
-	return f
 }
 
 // addDocNote handles POST /api/v1/docs/{id}/notes: one anchored, non-blocking
@@ -604,13 +588,18 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var p model.BodyParams
-	if err := readQuery(r, &p); err != nil {
+	var q model.DocBodyParams
+	if err := readQuery(r, &q); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	p := model.BodyParams{As: q.As, Reading: q.Reading}
 	wantBlocks, ok := asBlocks(w, p)
 	if !ok {
+		return
+	}
+	if q.Body != "" && q.Body != "candidate" {
+		writeErr(w, http.StatusUnprocessableEntity, `body must be "candidate"`)
 		return
 	}
 	detail, err := s.docDetail(r, id)
@@ -618,9 +607,21 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
+	if q.Body == "candidate" {
+		if detail.Revision == nil {
+			s.mapStoreErr(w, fmt.Errorf("doc %d has no open candidate revision: %w", id, store.ErrNotFound))
+			return
+		}
+		text, err := s.st.RevisionText(r.Context(), detail.Revision)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		detail.Body = model.Markdown(text)
+	}
 	// A spec serves its assembled body, the text GET returns as body.
 	if wantBlocks {
-		if detail.BlocksBody, err = bodyBlocks("doc", detail.Body); err != nil {
+		if detail.BlocksBody, err = s.readingBlocks(r.Context(), p, "doc", detail.Body, detail.Project, arrangedAnchors(detail.Sections)); err != nil {
 			s.mapStoreErr(w, err)
 			return
 		}
@@ -629,7 +630,7 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 }
 
 // docDetail assembles GET /api/v1/docs/{id}'s projection, shared with the
-// cockpit's document page so the two cannot drift.
+// document page's answer so the two cannot drift.
 func (s *server) docDetail(r *http.Request, id int64) (*model.DocDetail, error) {
 	ctx := r.Context()
 	d, err := s.st.GetDoc(ctx, id)
@@ -667,6 +668,10 @@ func (s *server) docDetail(r *http.Request, id int64) (*model.DocDetail, error) 
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
+	// A document still opens when its version history cannot be read (WL-345).
+	if detail.LastAcceptedVersion, err = s.st.LastAcceptedDocVersion(ctx, id); err != nil {
+		s.log.Warn("reading doc without its last accepted version: versions unreadable", "doc", id, "err", err)
+	}
 	return detail, nil
 }
 
@@ -703,10 +708,36 @@ func (s *server) getDocVersion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "version must be a positive integer")
 		return
 	}
+	var p model.BodyParams
+	if err := readQuery(r, &p); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wantBlocks, ok := asBlocks(w, p)
+	if !ok {
+		return
+	}
 	v, err := s.st.GetDocVersion(r.Context(), id, version)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
+	}
+	if wantBlocks {
+		d, err := s.st.GetDoc(r.Context(), id)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		anchors := make(map[string]string, len(v.Rules))
+		for _, e := range v.Rules {
+			if e.Rule != "" {
+				anchors[e.Rule] = e.Anchor
+			}
+		}
+		if v.BlocksBody, err = s.readingBlocks(r.Context(), p, "doc", model.Markdown(v.Body), d.Project, anchors); err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, v)
 }
@@ -1352,9 +1383,9 @@ var docRouteDocs = map[string]routeDoc{
 		params:    model.DocSectionsParams{},
 	},
 	"GET /api/v1/docs/{id}": {
-		summary:   "Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks",
+		summary:   "Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks, and ?body=candidate answers with the open candidate's text",
 		responses: map[int]any{http.StatusOK: model.DocDetail{}},
-		params:    model.BodyParams{},
+		params:    model.DocBodyParams{},
 	},
 	"GET /api/v1/docs/{id}/versions": {
 		summary:   "List a document's versions",
@@ -1366,8 +1397,9 @@ var docRouteDocs = map[string]routeDoc{
 		params:    model.DocReferrersParams{},
 	},
 	"GET /api/v1/docs/{id}/versions/{n}": {
-		summary:   "Get one version of a document",
+		summary:   "Get one version of a document; ?as=blocks adds its body as editor blocks",
 		responses: map[int]any{http.StatusOK: model.DocVersion{}},
+		params:    model.BodyParams{},
 	},
 	"PUT /api/v1/docs/{id}/body": {
 		summary:   "Replace a document's body, as Markdown or (not on a spec) as editor blocks",

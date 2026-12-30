@@ -383,7 +383,7 @@ func TestRecordDecisionRefusals(t *testing.T) {
 			t.Fatalf("assign to bob: %v", err)
 		}
 		err := recordAndExpectRefusal(t, s, task.ID, "q1", "stig", ErrInvalidInput)
-		if !strings.Contains(err.Error(), "bob") {
+		if !strings.Contains(err.Error(), "assigned to Bob") {
 			t.Fatalf("refusal %v does not name the assignee", err)
 		}
 	})

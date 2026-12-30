@@ -2,10 +2,10 @@ import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent, { type UserEvent } from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { afterEach, describe, expect, it } from "vitest"
-import { candidates, recordFact } from "@/mocks/candidates"
+import { candidates, decideEditorial, recordFact } from "@/mocks/candidates"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
-import { actAs } from "@/mocks/people"
+import { PEOPLE, actAs } from "@/mocks/people"
 import { renderApp } from "@/test/render"
 
 const MINE = "idea_000000000001" // private, by the signed-in actor
@@ -165,6 +165,33 @@ describe("a shared idea before Selection", () => {
     expect((await next("Liv Dahl starts Selection")).getByText("Only Liv Dahl, who adopted this idea, can do this.")).toBeInTheDocument()
   })
 
+  it("names who can still sign it off from the start, without whoever adopts it", async () => {
+    const user = userEvent.setup()
+    actAs("marit")
+    await open(NEW)
+    let card = await next("Someone has to adopt this idea")
+    expect(card.getByText("Editor: Marit Holt")).toBeInTheDocument()
+    expect(card.getByText("Science Lead: Anaya Rao")).toBeInTheDocument()
+    await user.click(card.getByRole("button", { name: "Adopt this idea" }))
+    await user.click(card.getByRole("button", { name: "Confirm" }))
+    card = await next("Start Selection")
+    // She was the only Editor, and it is better known now than after weeks of work
+    expect(card.getByText("Editor: nobody")).toBeInTheDocument()
+    expect(card.getByText("As it stands, nobody can sign this idea off as an Editor. Ask an administrator to give someone else that role.")).toBeInTheDocument()
+  })
+
+  it("says when one person is the only one for both sign-offs", async () => {
+    candidates.get("WL-5")!.gates.push({ id: 1, task: "WL-5", group: "gate1", key: "gate1", decided_by: "anaya", decided_at: "2026-10-16T08:00:00Z" })
+    PEOPLE.find((p) => p.actor === "marit")!.groups.push("science-leads")
+    try {
+      await open(NEW)
+      const card = await next("Someone has to adopt this idea")
+      expect(card.getByText(/Two different people have to sign it off, and only one can/)).toBeInTheDocument()
+    } finally {
+      PEOPLE.find((p) => p.actor === "marit")!.groups.pop()
+    }
+  })
+
   it("lets its author delete it, and nobody else", async () => {
     const user = userEvent.setup()
     actAs("tomas")
@@ -234,6 +261,7 @@ describe("Selection", () => {
     await user.type(card.getByLabelText("Why (optional)"), "The registry already has a map.")
     await user.click(card.getByRole("button", { name: "Stop this idea for good" }))
     card = await next("Nothing: this idea was stopped")
+    expect(card.getByText(/^Sam Vik stopped it at Gate 2, .*:$/)).toBeInTheDocument()
     expect(card.getByText("The registry already has a map.")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Add source" })).not.toBeInTheDocument()
   })
@@ -260,6 +288,8 @@ describe("Editorial Evaluation", () => {
     expect(science.getByText(/Anaya Rao approved/)).toHaveTextContent(/the version of 14 October/)
     expect(science.getByRole("listitem")).toHaveTextContent(/The pitch was edited by Tomas Lind/)
     expect(signOff("Editor").getByText("Only an Editor can decide this.")).toBeInTheDocument()
+    expect(signOff("Editor").getByText("Marit Holt can decide it.")).toBeInTheDocument()
+    expect(science.getByText("Anaya Rao can decide it.")).toBeInTheDocument()
   })
 
   it.each([
@@ -315,20 +345,45 @@ describe("Editorial Evaluation", () => {
     await waitFor(() => expect(editor.getByLabelText("Note")).toHaveFocus())
     await user.type(editor.getByLabelText("Note"), "Oslo has the same story.")
     await user.click(editor.getByRole("button", { name: "Send back to Selection" }))
-    await next("Ingerid Solheim adds the litmus test result")
+    const theirs = await next("Ingerid Solheim adds the litmus test result")
+    // The next move is theirs too: whoever sent it back can also end it
+    expect(theirs.getByText("End this idea instead")).toBeInTheDocument()
 
     actAs("ingerid")
     await act(() => queryClient.invalidateQueries())
     const card = await next("Add the litmus test result")
     expect(card.getByText(/Marit Holt \(Editor\) sent this idea back/)).toBeInTheDocument()
     expect(card.getByText("Oslo has the same story.")).toBeInTheDocument()
+    // What the first round found stays to read, and says that this round needs its own
+    expect(within(screen.getByRole("region", { name: "Litmus test" })).getByText("From an earlier round")).toBeInTheDocument()
+    expect(within(screen.getByRole("region", { name: "Pre-research" })).getByText("From an earlier round")).toBeInTheDocument()
 
     await user.click(card.getByText("End this idea instead"))
     await user.click(card.getByRole("button", { name: "End this idea for good" }))
     expect(card.getByText("Write why the idea ends here.")).toBeInTheDocument()
     await user.type(card.getByLabelText("Why does it end here?"), "We agree.")
     await user.click(card.getByRole("button", { name: "End this idea for good" }))
-    await next("Nothing: this idea was stopped")
+    const ended = await next("Nothing: this idea was stopped")
+    expect(ended.getByText(/^Ingerid Solheim ended it after Editorial Evaluation sent it back, .*:$/)).toBeInTheDocument()
+    expect(ended.getByText("We agree.")).toBeInTheDocument()
+    expect(screen.getByText("Ingerid Solheim ended the idea")).toBeInTheDocument()
+  })
+
+  it("marks a new litmus test as this round's and folds the earlier one away", async () => {
+    const user = userEvent.setup()
+    const rent = candidates.get(RENT)!
+    actAs("marit")
+    decideEditorial(rent, rent.approvals.find((a) => a.lane === "editorial/editor" && a.state === "awaiting")!, { verdict: "reject", note: "Too wide.", revision: rent.facts.at(-1)!.revision })
+    actAs("ingerid")
+    await open(EDITORIAL)
+    const card = await next("Add the litmus test result")
+    await user.type(card.getByLabelText("What did the test say?"), "One city is enough.")
+    await user.click(card.getByRole("button", { name: "Add the result" }))
+    await next(/^Gate 1/)
+    const litmus = within(screen.getByRole("region", { name: "Litmus test" }))
+    expect(litmus.getByText("One city is enough.").closest("article")).not.toHaveTextContent("From an earlier round")
+    expect(litmus.getByText(/Relevant to everyone who rents/).closest("article")).toHaveTextContent("From an earlier round")
+    expect(litmus.getByText(/Relevant to everyone who rents/).closest("details")).not.toBeNull()
   })
 
   it("records nothing on a version that changed meanwhile, shows the change, and waits until it is read", async () => {
@@ -395,6 +450,8 @@ describe("the dossier", () => {
     const litmus = within(await screen.findByRole("region", { name: "Litmus test" }))
     expect(await litmus.findByRole("article", { name: "Litmus test of 12 October" })).toHaveTextContent("Strong fit once narrowed to one region.")
     expect(litmus.getByText("Too broad as pitched.").closest("details")).not.toHaveAttribute("open")
+    // Both belong to the round that still runs
+    expect(screen.queryByText("From an earlier round")).not.toBeInTheDocument()
   })
 
   it("edits the pitch in a side panel for its author", async () => {

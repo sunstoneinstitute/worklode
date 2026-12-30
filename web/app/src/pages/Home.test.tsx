@@ -1,0 +1,124 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { http, HttpResponse } from "msw"
+import { describe, expect, it } from "vitest"
+import type { components } from "@/api/schema"
+import { server } from "@/mocks/node"
+import { renderApp } from "@/test/render"
+
+type Home = components["schemas"]["HomeResponse"]
+
+function serveHome(home: Home) {
+  server.use(http.get("/api/v1/home", () => HttpResponse.json(home)))
+}
+
+const CARD = { project: "p1", name: "Worklode", key: "WL", role: "", signal: "", in_progress: 0, in_review: 0, blocked: 0, crew: [], crew_more: 0 }
+
+describe("Home (WL-REQ-346)", () => {
+  it("shows each project as one link with its role, signal, counts, Crew and last activity, in the server's order", async () => {
+    await renderApp("/")
+    expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument()
+    const projects = await screen.findByRole("region", { name: "Projects" })
+    const [first, second] = within(projects).getAllByRole("link")
+    expect(first).toHaveAttribute("href", "/projects/p1")
+    for (const fact of ["Worklode", "WL", "Lead", "2 approvals awaiting you", "In progress 4", "In review 1", "Blocked 0", "+2", "Last activity 2026-10-05 09:30"]) {
+      expect(first).toHaveTextContent(fact)
+    }
+    expect(first).toHaveAccessibleName(/Crew: Stig Bakken, Ada Lovelace, Bob, Grace Hopper, Alan Turing and 2 more/)
+    expect(second).toHaveAttribute("href", "/projects/p2")
+    for (const fact of ["Member", "You are on this project", "No activity yet"]) expect(second).toHaveTextContent(fact)
+  })
+
+  it("claims no role, signal or brief when nobody is signed in", async () => {
+    serveHome({ mode: "open", cards: [CARD] })
+    await renderApp("/")
+    const card = await screen.findByRole("link", { name: /In progress 0/ })
+    expect(card).not.toHaveTextContent(/Lead|Member|awaiting|You /)
+    expect(screen.queryByText("Morning Brief")).not.toBeInTheDocument()
+  })
+
+  it("says so when there are no projects at all", async () => {
+    serveHome({ mode: "open", cards: [] })
+    await renderApp("/")
+    expect(await screen.findByText("No projects yet.")).toBeInTheDocument()
+  })
+
+  it("points a person on no project at the full list", async () => {
+    serveHome({ mode: "empty", cards: [] })
+    await renderApp("/")
+    expect(await screen.findByText(/You are not on any project yet\./)).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Browse all projects" })).toHaveAttribute("href", "/projects")
+  })
+
+  it("offers a retry when it cannot load", async () => {
+    server.use(http.get("/api/v1/home", () => HttpResponse.json({ error: "boom" }, { status: 500 })))
+    await renderApp("/")
+    expect(await screen.findByText("Couldn't load Home.")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+  })
+})
+
+describe("Morning Brief (WL-REQ-1768)", () => {
+  it("puts what needs the person first and routine work in a count", async () => {
+    await renderApp("/")
+    const brief = await screen.findByRole("region", { name: "Morning Brief" })
+    expect(within(brief).getByRole("link", { name: "Worklode" })).toHaveAttribute("href", "/projects/p1")
+    expect(within(brief).getByText("Ship the migration first")).toBeInTheDocument()
+    expect(within(brief).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "2 approvals awaiting you",
+      "Assigned to you: WL-102 Choose the retention window",
+      "Task done: WL-90 Ship the exporter",
+      "Crew member added",
+      "Lease expired: WL-91 Backfill the index",
+    ])
+    expect(within(brief).getByRole("link", { name: "2 approvals awaiting you" })).toHaveAttribute("href", "/reviews")
+    // An event with no page is text, not a dead link
+    expect(within(brief).queryByRole("link", { name: "Crew member added" })).not.toBeInTheDocument()
+    expect(within(brief).getByText("3 routine updates")).toBeInTheDocument()
+  })
+
+  it("moves the boundary to the cutoff shown, then keeps only what still needs the person", async () => {
+    let sent: unknown
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "POST") void request.clone().json().then((body) => (sent = body))
+    })
+    await renderApp("/")
+    const brief = await screen.findByRole("region", { name: "Morning Brief" })
+    fireEvent.click(within(brief).getByRole("button", { name: "Reviewed through now" }))
+    expect(sent).toBeUndefined()
+    fireEvent.click(within(brief).getByRole("button", { name: "Confirm" }))
+
+    // The button is disabled by now, so the answer takes the focus
+    const answer = await screen.findByText("Reviewed. Your next brief starts from here.")
+    expect(answer).toHaveFocus()
+    expect(sent).toEqual({ cutoff: 412 })
+    await waitFor(() => expect(screen.queryByText("3 routine updates")).not.toBeInTheDocument())
+    expect(screen.queryByText(/^Task done/)).not.toBeInTheDocument()
+    expect(screen.getByText(/^Assigned to you: WL-102/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Reviewed through now (Nothing has happened since your last review)" })).toBeDisabled()
+    server.events.removeAllListeners()
+  })
+
+  it("shows the server's reason when the review is refused", async () => {
+    server.use(http.post("/api/v1/home/reviewed", () => HttpResponse.json({ error: "cutoff is beyond what has been recorded" }, { status: 422 })))
+    await renderApp("/")
+    fireEvent.click(await screen.findByRole("button", { name: "Reviewed through now" }))
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("cutoff is beyond what has been recorded")
+    expect(screen.queryByText(/^Reviewed\. /)).not.toBeInTheDocument()
+  })
+
+  it("says when it was cut short and when nothing needs the person", async () => {
+    serveHome({ mode: "actor", cards: [CARD], brief: { cutoff: 9, can_review: true, truncated: true, shown: 2000, groups: [] } })
+    await renderApp("/")
+    expect(await screen.findByText("Showing the oldest 2000 events since your last review.")).toBeInTheDocument()
+    expect(screen.getByText("Nothing needing you since your last review.")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Reviewed through now" })).toBeEnabled()
+  })
+
+  it("counts one routine update in the singular", async () => {
+    const group = { project: "p1", name: "Worklode", focus_note: "", needs_you: [], outcomes: [], stopped: [], routine: 1 }
+    serveHome({ mode: "actor", cards: [CARD], brief: { cutoff: 9, can_review: true, truncated: false, shown: 1, groups: [group] } })
+    await renderApp("/")
+    expect(await screen.findByText("1 routine update")).toBeInTheDocument()
+  })
+})

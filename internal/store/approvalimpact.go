@@ -1,0 +1,162 @@
+// approvalimpact.go holds who says what an upstream change means for a thing
+// that was already approved (WL-REQ-124, WL-RULE-1447): the downstream owner
+// writes the note first, and a prior approver decides after it.
+
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// noteOwnersColumn reads the people behind an impact review, for noteRulesFor:
+// whoever wrote the thing under review (the submitter of a deliverable's
+// current version, a document's owner), then the lead and the deputy of its
+// project. It needs approvalEntityJoins and p, the project.
+var noteOwnersColumn = `CASE WHEN a.review_kind = 'impact' THEN (
+		     SELECT coalesce(jsonb_agg(jsonb_build_object('actor', act.id, 'name', coalesce(nullif(act.display_name, ''), act.id),
+		                                         'on_crew', crew.held > 0)
+		                      ORDER BY own.wrote DESC, crew.lead DESC, act.id), '[]')
+		       FROM actors act
+		       CROSS JOIN LATERAL (
+		           SELECT coalesce(act.id = coalesce(d.owner, ` + deliverableAuthor("del") + `, tk.created_by), false)
+		               OR coalesce(pr.author <> '' AND lower(act.github_username) = lower(pr.author), false) AS wrote) own
+		       CROSS JOIN LATERAL (
+		           SELECT count(*) AS held, coalesce(bool_or(pp.is_lead), false) AS lead,
+		                  coalesce(bool_or(pp.is_deputy), false) AS deputy
+		             FROM project_participants pp WHERE pp.project_id = p.id AND pp.actor_id = act.id) crew
+		      WHERE act.kind = 'human' AND (own.wrote OR crew.lead OR crew.deputy)) END`
+
+// noteRules say who may write the note on one impact review, read for one
+// actor. Nil, for a row deleted before they were read, knows nobody.
+type noteRules struct {
+	actor    string
+	governed bool // a flow governs the deliverable under review
+	owners   []noteOwner
+}
+
+// noteOwner is one person who may write the note.
+type noteOwner struct {
+	Actor  string `json:"actor"`
+	Name   string `json:"name"`
+	OnCrew bool   `json:"on_crew"`
+}
+
+// noteRulesFor decodes noteOwnersColumn, nil on a row that is no impact
+// review. The author of a version that a flow governs counts only while on the
+// Crew; other work need not have a Crew.
+func noteRulesFor(actor string, raw []byte, governed bool) (*noteRules, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	n := noteRules{actor: actor, governed: governed}
+	if err := json.Unmarshal(raw, &n.owners); err != nil {
+		return nil, fmt.Errorf("decode who may write an impact note: %w", err)
+	}
+	n.owners = slices.DeleteFunc(n.owners, func(p noteOwner) bool { return governed && !p.OnCrew })
+	return &n, nil
+}
+
+// writers names the people who may write the note, for a refusal.
+func (n *noteRules) writers() string {
+	if n == nil {
+		n = &noteRules{}
+	}
+	names := make([]string, len(n.owners))
+	for i, p := range n.owners {
+		names[i] = p.Name
+	}
+	switch last := len(names) - 1; {
+	case last > 0:
+		return strings.Join(names[:last], ", ") + " or " + names[last]
+	case last == 0:
+		return names[0]
+	case n.governed:
+		return "the project's lead or deputy"
+	}
+	return "somebody who knows this work"
+}
+
+// mayWrite refuses the note to anyone but the owners. Work that no flow
+// governs and that has neither a known author nor a lead leaves it to anyone,
+// or its question could never be answered.
+func (n *noteRules) mayWrite() error {
+	if n == nil || slices.ContainsFunc(n.owners, func(p noteOwner) bool { return p.Actor == n.actor }) ||
+		len(n.owners) == 0 && !n.governed {
+		return nil
+	}
+	whose := "whoever wrote what is under review, the project's lead and the deputy"
+	if n.governed {
+		whose = "whoever submitted the current version, the project's lead and the deputy, while they are on the Crew"
+	}
+	return plainly(ErrForbidden, "Only %s can write what this change means. That is for %s.", n.writers(), whose)
+}
+
+// required refuses a decision before somebody wrote what the change means.
+func (n *noteRules) required(a *Approval) error {
+	if a.Note != nil && strings.TrimSpace(string(*a.Note)) != "" {
+		return nil
+	}
+	return plainly(ErrProcess, "Nobody has written yet what this change means. This can be decided once %s has done that.", n.writers())
+}
+
+// CheckImpactNote is CheckDecision for the note on an impact review: the
+// review is open (ErrApprovalResolved), so is the project of a deliverable a
+// flow governs (ErrProjectClosed), and the actor is an owner of what it is
+// about (ErrForbidden).
+func CheckImpactNote(a *Approval, f DecisionFacts) error {
+	if a.State != "awaiting" && a.State != "changes_requested" {
+		return ErrApprovalResolved
+	}
+	if v, ok := f.governed.(*versionRules); ok && v.closed {
+		return errClosedProject
+	}
+	return f.note.mayWrite()
+}
+
+// SetImpactNote records actorID's note on an open impact review: what the
+// upstream change means for this entity. It replaces an earlier note, until a
+// prior approver decides. CheckImpactNote says who may; ErrInvalidInput on an
+// ordinary review row or an empty note.
+func SetImpactNote(tx *sql.Tx, id int64, actorID, note string) error {
+	// A closed project is CheckImpactNote's to refuse, as in DecideApproval.
+	if err := lockApprovalSubject(tx, id); err != nil && !errors.Is(err, ErrProjectClosed) {
+		return err
+	}
+	a, err := scanApproval(tx.QueryRow(`SELECT `+approvalColumns+` FROM approvals WHERE id = $1 FOR UPDATE`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("load approval %d: %w", id, err)
+	}
+	if a.ReviewKind != "impact" {
+		return fmt.Errorf("%w: approval %d is not an impact review", ErrInvalidInput, id)
+	}
+	facts, err := decisionFacts(context.Background(), tx, actorID, []int64{id})
+	if err != nil {
+		return err
+	}
+	if err := CheckImpactNote(a, facts[id]); err != nil {
+		return err
+	}
+	if strings.TrimSpace(note) == "" {
+		return fmt.Errorf("%w: an impact note needs text", ErrInvalidInput)
+	}
+	derive, err := refsBefore(tx, model.NodeKindApproval, strconv.FormatInt(id, 10))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE approvals SET note = $1 WHERE id = $2`, note, id); err != nil {
+		return fmt.Errorf("set impact note on approval %d: %w", id, err)
+	}
+	return derive()
+}

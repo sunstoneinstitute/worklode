@@ -4,8 +4,10 @@
 package api_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,8 +51,8 @@ func TestDocRefRedirect(t *testing.T) {
 }
 
 // TestDocPageLinksAndStripsFrontmatter pins the page half of WL-301: the
-// rendered body carries no frontmatter and its plain-text references are
-// links; a resolved relation link carries its #fragment.
+// text carries no frontmatter and its plain-text references are links; a
+// resolved relation link carries its #fragment.
 func TestDocPageLinksAndStripsFrontmatter(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
@@ -64,17 +66,21 @@ func TestDocPageLinksAndStripsFrontmatter(t *testing.T) {
 		Body: "---\nstatus: draft\nrequires:\n- 004-backbone#sec-2\n---\n# Spec 9 — Amender\n\n## 1. One {#sec-1}\n\nPer 004 §2, and spec 004 §2 again.\n",
 	})
 
-	page := getCanonical(t, h, "/docs/WL-SPEC-9").Body.String()
-	if strings.Contains(page, "status: draft") {
-		t.Errorf("frontmatter leaked into the rendered body:\n%s", page)
+	page := readDocPage(t, h, token, "/projects/proj/spec/9")
+	text, err := json.Marshal(page.Text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(text), "status: draft") {
+		t.Errorf("frontmatter leaked into the text:\n%s", text)
 	}
 	// A bare corpus number is on the referring project's sequence, so the
 	// link names that project's spec (WL-723).
-	if !strings.Contains(page, `href="/WL-SPEC-4#sec-2"`) {
-		t.Errorf("body reference not autolinked to its project:\n%s", page)
+	if !strings.Contains(string(text), `"href":"/WL-SPEC-4#sec-2"`) {
+		t.Errorf("body reference not autolinked to its project:\n%s", text)
 	}
-	if !strings.Contains(page, `href="/projects/proj/spec/4#sec-2"`) {
-		t.Errorf("relation link carries no #fragment:\n%s", page)
+	if !slices.ContainsFunc(page.Relations.Out, func(r model.DocRelation) bool { return r.URL == "/projects/proj/spec/4#sec-2" }) {
+		t.Errorf("relation link carries no #fragment: %+v", page.Relations.Out)
 	}
 }
 
@@ -231,12 +237,10 @@ func TestRefShortcutBareNumberAcrossProjects(t *testing.T) {
 	}
 }
 
-// TestRuleFragmentOnDocPage: the doc page puts an element with the id
-// rule-<n> before each arranged rule's heading, ships the script that
-// reports a rule the page does not arrange, and a /<ref> redirect leaves the
-// fragment to the browser, which keeps the one it was opened with
-// (WL-REQ-1809, WL-REQ-1653).
-func TestRuleFragmentOnDocPage(t *testing.T) {
+// TestRefRedirectKeepsRuleFragment: a /<ref> redirect names the bare page, so
+// the browser keeps the #rule-<n> it was opened with (WL-REQ-1809,
+// WL-REQ-1653).
+func TestRefRedirectKeepsRuleFragment(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
@@ -244,17 +248,6 @@ func TestRuleFragmentOnDocPage(t *testing.T) {
 		Project: "proj", Kind: "spec", Number: 45, Slug: "per-project-workflows",
 		Body: "---\nstatus: draft\n---\n# Spec 45 — Workflows\n\n## 1. One {#sec-1}\n\nText.\n",
 	})
-
-	page := getCanonical(t, h, "/docs/WL-SPEC-45").Body.String()
-	if !regexp.MustCompile(`<span id="rule-\d+"></span>\s*<h2 id="sec-1">`).MatchString(page) {
-		t.Errorf("no rule-<n> anchor before the section heading:\n%s", page)
-	}
-	for _, want := range []string{`src="/assets/rule-notice.js`, `id="rule-notice"`, `data-key="WL"`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("doc page lacks %s", want)
-		}
-	}
-
 	rr := doReq(t, h, "GET", "/WL-SPEC-45", "", nil)
 	if rr.Code != http.StatusFound || rr.Header().Get("Location") != "/projects/proj/spec/45" {
 		t.Errorf("redirect = %d %q, want 302 at the bare page URL so the browser keeps #rule-<n>",

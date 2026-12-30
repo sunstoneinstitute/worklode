@@ -13,14 +13,14 @@ import {
 import { useMe, useProject, useProjects } from "@/api/queries"
 import { linkClass } from "@/components/view/app-link"
 import { TwoStepButton } from "@/components/view/two-step-button"
-import { type Candidate, adopterOf, decisionNote, sentBack, waitingFor } from "@/lib/intake"
-import { type LaunchProposal, type PlanErrors, checkPlan, oneOfRole, roleLabel, suggestKey, today } from "@/lib/investigation"
+import { type Candidate, EDITORIAL_LANES, adopterOf, decisionNote, sentBack, sentItBack, signersOf, waitingFor } from "@/lib/intake"
+import { type LaunchProposal, type PlanErrors, checkPlan, list, oneOfRole, roleLabel, suggestKey, today } from "@/lib/investigation"
 import { DossierSignOffs, Quote } from "./DossierSignOffs"
 import { LaunchFields } from "./LaunchFields"
 import { Moment } from "./Moment"
 import { More } from "./More"
 import { NextStep, type NextStepHandle } from "./NextStep"
-import { ActForm, type Choice, Choices, PersonField, TextArea, TextField } from "./fields"
+import { ActForm, type Choice, Choices, PROBLEM_TEXT, PersonField, TextArea, TextField } from "./fields"
 import { useNames } from "./people"
 
 interface ActProps {
@@ -49,8 +49,9 @@ export function IntakeNext({ candidate, onDone, ref }: ActProps & { ref?: Ref<Ne
       <SentBack candidate={candidate} />
       <p>{explain}</p>
       {mine ? form : <p className="text-text-primary/75">Only {name(adopter)}, who adopted this idea, can do this.</p>}
+      <WhoCanSign candidate={candidate} />
       <HandOver {...props} />
-      {mine && sentBack(candidate) ? <EndIdea {...props} /> : null}
+      {(mine && sentBack(candidate)) || sentItBack(candidate, me) ? <EndIdea {...props} /> : null}
     </NextStep>
   )
 
@@ -109,6 +110,7 @@ function Adopt({ candidate, onDone, ref }: ActProps & { ref?: Ref<NextStepHandle
       {approver ? (
         <p>You can sign this idea off as {oneOfRole(approver)} later, but not if you adopt it: two other people have to approve it.</p>
       ) : null}
+      <WhoCanSign candidate={candidate} />
       <div>
         <TwoStepButton confirm="Adopt this idea and take it through Selection" onConfirm={() => adopt.mutateAsync({ task: taskOf(candidate), assignee: me.id ?? "" }).then(onDone)}>
           Adopt this idea
@@ -116,6 +118,36 @@ function Adopt({ candidate, onDone, ref }: ActProps & { ref?: Ref<NextStepHandle
       </div>
       <HandOver candidate={candidate} onDone={onDone} />
     </NextStep>
+  )
+}
+
+/**
+ * Who can sign the idea off when it gets to Editorial Evaluation, from the
+ * day it is shared: an idea that nobody can sign must not get there first.
+ */
+function WhoCanSign({ candidate }: { candidate: Candidate }) {
+  const lanes = EDITORIAL_LANES.map((l) => ({ role: l.role, people: signersOf(candidate, l.lane) }))
+  const everyone = new Set(candidate.signers?.flatMap((s) => (s.people ?? []).map((p) => p.actor)))
+  const missing = lanes.filter((l) => !l.people.length)
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="font-medium">Who can sign it off later</p>
+      <ul className="flex list-disc flex-col gap-1 pl-5">
+        {lanes.map((l) => (
+          <li key={l.role}>
+            {roleLabel(l.role)}: {list(l.people, "or") || "nobody"}
+          </li>
+        ))}
+      </ul>
+      {missing.length ? (
+        <p className={PROBLEM_TEXT}>
+          As it stands, nobody can sign this idea off as {list(missing.map((l) => oneOfRole(l.role)))}. Ask an administrator to give someone else that role.
+        </p>
+      ) : everyone.size < 2 ? (
+        <p className={PROBLEM_TEXT}>Two different people have to sign it off, and only one can. Ask an administrator to give someone else one of the two roles.</p>
+      ) : null}
+      <p className="text-text-primary/75">Whoever wrote the idea, adopts it or answers a gate on it cannot.</p>
+    </div>
   )
 }
 
@@ -354,7 +386,7 @@ function SentBack({ candidate }: { candidate: Candidate }) {
   )
 }
 
-/** After Editorial Evaluation said no, the adopter can end the idea instead of trying again */
+/** After Editorial Evaluation said no, the adopter or the role that said it can end the idea instead of trying again */
 function EndIdea({ candidate, onDone }: ActProps) {
   const close = useCloseIdea(taskOf(candidate))
   const [reason, setReason] = useState("")
@@ -386,7 +418,8 @@ function EndIdea({ candidate, onDone }: ActProps) {
 
 function Finished({ candidate, ref }: { candidate: Candidate; ref?: Ref<NextStepHandle> }) {
   const name = useNames()
-  const stop = candidate.gates?.findLast((g) => g.answer?.picked?.[0] === "stop")
+  const { ended } = candidate
+  const atGate2 = candidate.gates?.at(-1)?.answer?.picked?.[0] === "stop"
   if (candidate.phase === "promoted") {
     return (
       <NextStep ref={ref} title="This idea is now a project">
@@ -398,14 +431,15 @@ function Finished({ candidate, ref }: { candidate: Candidate; ref?: Ref<NextStep
   return (
     <NextStep ref={ref} title="Nothing: this idea was stopped">
       <p>
-        {stop ? (
+        {ended ? (
           <>
-            {name(stop.decided_by ?? "")} stopped it at Gate 2, <Moment value={stop.decided_at} />.{" "}
+            {ended.by ? name(ended.by) : "Someone"} {atGate2 ? "stopped it at Gate 2" : "ended it after Editorial Evaluation sent it back"}, <Moment value={ended.at} />
+            {ended.reason ? ":" : ". No reason was written down."}
           </>
         ) : null}
-        What was found is kept here to read, and can no longer change.
       </p>
-      {stop?.answer?.notes ? <Quote>{stop.answer.notes}</Quote> : null}
+      {ended?.reason ? <Quote>{ended.reason}</Quote> : null}
+      <p>What was found is kept here to read, and can no longer change.</p>
       <p>
         <Link to="/ideas/new" className={linkClass}>
           Write a new idea

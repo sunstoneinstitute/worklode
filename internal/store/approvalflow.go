@@ -64,42 +64,11 @@ func ProjectApprovalFlow(q queryer, projectID string) (*model.ApprovalFlowSnapsh
 	if err != nil {
 		return nil, fmt.Errorf("load approval flow of project %s: %w", projectID, err)
 	}
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	var snap model.ApprovalFlowSnapshot
-	if err := json.Unmarshal(raw, &snap); err != nil {
-		return nil, fmt.Errorf("unmarshal approval flow of project %s: %w", projectID, err)
-	}
-	return &snap, nil
-}
-
-// SelfReviewPolicy reports what the approval detail page has to say about
-// self-review on one approval (WL-REQ-124, WL-REQ-344): the stamped flow's
-// name and rev, which the page names beside a self-reviewed decision, and
-// whether that flow permits self-review.
-func (s *Store) SelfReviewPolicy(ctx context.Context, kind, entityID string) (
-	name string, rev string, allowed bool, err error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	snap, err := flowSnapshot(raw)
 	if err != nil {
-		return "", "", false, fmt.Errorf("begin: %w", err)
+		return nil, fmt.Errorf("project %s: %w", projectID, err)
 	}
-	defer tx.Rollback()
-	projectID, err := projectForApproval(tx, kind, entityID)
-	if err != nil || projectID == "" {
-		return "", "", false, err
-	}
-	err = tx.QueryRow(
-		`SELECT coalesce(approval_flow_name, ''), coalesce(approval_flow_rev, '')
-		   FROM projects WHERE id = $1`, projectID).Scan(&name, &rev)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", false, nil
-	}
-	if err != nil {
-		return "", "", false, fmt.Errorf("approval flow stamp of project %s: %w", projectID, err)
-	}
-	allowed, err = SelfReviewAllowed(tx, kind, entityID)
-	return name, rev, allowed, err
+	return snap, nil
 }
 
 // MaterializeForEntity inserts the 'awaiting' rows the snapshot's flow

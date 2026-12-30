@@ -59,11 +59,11 @@ function seed() {
   }
   // Backbone documents and rules (GET /api/v1/docs, /api/v1/rules)
   const docs: Doc[] = [
-    { id: 1, ref: "WL-SPEC-3", project: "p1", kind: "spec", title: "Launch plan", status: "draft", updated_at: "2026-10-01T09:00:00Z" },
-    { id: 2, ref: "WL-SPEC-4", project: "p1", kind: "spec", title: "Icon set", status: "accepted", updated_at: "2026-10-02T09:00:00Z" },
-    { id: 3, ref: "WL-PLAN-5", project: "p1", kind: "plan", title: "Launch rollout", status: "accepted", updated_at: "2026-10-03T09:00:00Z" },
-    { id: 6, ref: "WL-PLAN-6", project: "p1", kind: "plan", title: "Old rollout", status: "executed", updated_at: "2026-09-01T09:00:00Z" },
-    { id: 4, ref: "DP-SPEC-1", project: "p2", kind: "spec", title: "Glacier schema", status: "draft", updated_at: "2026-10-04T09:00:00Z" },
+    { id: 1, ref: "WL-SPEC-3", url: "/projects/p1/spec/3", version: 1, owner: "ada", project: "p1", kind: "spec", title: "Launch plan", status: "draft", updated_at: "2026-10-01T09:00:00Z" },
+    { id: 2, ref: "WL-SPEC-4", url: "/projects/p1/spec/4", version: 2, project: "p1", kind: "spec", title: "Icon set", status: "accepted", updated_at: "2026-10-02T09:00:00Z" },
+    { id: 3, ref: "WL-PLAN-5", url: "/projects/p1/plan/5", version: 1, project: "p1", kind: "plan", title: "Launch rollout", status: "accepted", updated_at: "2026-10-03T09:00:00Z" },
+    { id: 6, ref: "WL-PLAN-6", url: "/projects/p1/plan/6", version: 3, project: "p1", kind: "plan", title: "Old rollout", status: "executed", updated_at: "2026-09-01T09:00:00Z" },
+    { id: 4, ref: "DP-SPEC-1", url: "/projects/p2/spec/1", version: 1, project: "p2", kind: "spec", title: "Glacier schema", status: "draft", updated_at: "2026-10-04T09:00:00Z" },
   ]
   const rules: Rule[] = [
     { id: 10, ref: "WL-REQ-10", project: "p1", heading: "Launch copy is reviewed", kind: "requirement", status: "accepted" },
@@ -89,12 +89,12 @@ function seed() {
   // Findings on shared ideas (WL-REQ-1800), by idea id; litmus tests newest first
   const litmusTests: Record<string, LitmusTest[]> = {
     idea_000000000002: [
-      { id: "2", date: "2026-10-12", summary: "Strong fit once narrowed to one region.", recommendations: ["Start with the Alps."] },
-      { id: "1", date: "2026-10-09", summary: "Too broad as pitched.", recommendations: ["Pick a smaller set of stations."] },
+      { id: "2", date: "2026-10-12", summary: "Strong fit once narrowed to one region.", recommendations: ["Start with the Alps."], round: 1 },
+      { id: "1", date: "2026-10-09", summary: "Too broad as pitched.", recommendations: ["Pick a smaller set of stations."], round: 1 },
     ],
   }
-  const preResearch: Record<string, string[]> = {
-    idea_000000000002: ["Station metadata is public through the WMO registry."],
+  const preResearch: Record<string, PreResearch> = {
+    idea_000000000002: { date: "2026-10-15", round: 1, findings: ["Station metadata is public through the WMO registry."] },
   }
   // LODE_INTAKE_PROJECT is set; false makes share answer 409
   const intakeConfigured: boolean = true
@@ -104,8 +104,8 @@ function seed() {
   const threads: ReviewThread[] = []
   // Reviews (WL-REQ-1322): an open review of a p1 spec and one of a p2 spec, and guides by review id
   const reviews: Review[] = [
-    { id: 1, subject: "doc", doc: 1, state: "open", base_ref: "1", round: 0, opened_by: "ada", opened_at: new Date(Date.now() - 3 * 86_400_000).toISOString(), reviewers: ["stig"], rounds: [], threads: [] },
-    { id: 2, subject: "doc", doc: 4, state: "open", base_ref: "1", round: 0, opened_by: "bob", opened_at: new Date().toISOString(), reviewers: ["ada"], rounds: [], threads: [] },
+    { id: 1, subject: "doc", doc: 1, project: "p1", subject_ref: "WL-SPEC-3", subject_title: "Launch plan", subject_url: "/projects/p1/spec/3", state: "open", base_ref: "1", round: 0, opened_by: "ada", opened_by_name: "Ada Lovelace", opened_at: new Date(Date.now() - 3 * 86_400_000).toISOString(), reviewers: ["stig"], reviewer_names: ["Stig Bakken"], rounds: [], threads: [] },
+    { id: 2, subject: "doc", doc: 4, project: "p2", subject_ref: "DP-SPEC-1", subject_title: "Glacier schema", subject_url: "/projects/p2/spec/1", state: "open", base_ref: "1", round: 0, opened_by: "bob", opened_by_name: "Bob", opened_at: new Date().toISOString(), reviewers: ["ada"], reviewer_names: ["Ada Lovelace"], rounds: [], threads: [] },
   ]
   const guides: Record<number, ReviewGuide> = {}
   return { reviews, guides, threads, me, projects, crew, participants, leadHandoffs, tasks, summaries, docs, rules, documents, ideas, litmusTests, preResearch, intakeConfigured, locks }
@@ -126,6 +126,8 @@ export class MockLocks extends Map<string, MockLock> {
 
 export type Idea = Ok<"/api/v1/ideas/{id}", "get">
 export type LitmusTest = NonNullable<Ok<"/api/v1/ideas/{id}/litmus-tests", "get">["litmus_tests"]>[number]
+
+export type PreResearch = Ok<"/api/v1/ideas/{id}/pre-research", "get">
 
 /** An idea with the server's defaults; status follows `shared` */
 export function idea(fields: Partial<Idea> & { id: string; author: string }): Idea {

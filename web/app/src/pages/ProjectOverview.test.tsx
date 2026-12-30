@@ -56,6 +56,33 @@ describe("/projects/$projectId", () => {
     await waitFor(() => expect(summaryReads).toBe(2))
   })
 
+  it("names the tab after the project and puts the decision rail after the task list", async () => {
+    await renderApp("/projects/p1")
+    const tasks = await screen.findByRole("row", { name: /Audit icon set/ })
+    const rail = screen.getByRole("complementary", { name: "Decisions and exceptions" })
+    expect(document.title).toBe("Worklode · Worklode")
+    // On a phone the rail follows the work list (WL-REQ-1761)
+    expect(tasks.compareDocumentPosition(rail)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getByRole("main")).not.toHaveTextContent("%")
+  })
+
+  it("shows how each task's state is known", async () => {
+    await renderApp("/projects/p1")
+    const evidence = (title: RegExp) => screen.getByRole("row", { name: title }).querySelector('[data-column-id="evidence"]')
+    await screen.findByRole("row", { name: /Audit icon set/ })
+    await waitFor(() => expect(evidence(/Draft launch copy/)).toHaveTextContent("Observed"))
+    expect(evidence(/Audit icon set/)).toHaveTextContent("Declared")
+    expect(within(evidence(/Audit icon set/) as HTMLElement).queryByRole("button")).not.toBeInTheDocument()
+  })
+
+  it("leaves out the rally, focus, agents, decision and exception a project does not have", async () => {
+    await renderApp("/projects/p2")
+    expect(await screen.findByRole("region", { name: "Automation boundary" })).toBeInTheDocument()
+    for (const name of ["Rally", "Focus", "Agents", "Next decision", "Unblock first"]) {
+      expect(screen.queryByRole("region", { name })).not.toBeInTheDocument()
+    }
+  })
+
   it("shows the layout error with Retry when the project fails to load", async () => {
     const user = userEvent.setup()
     server.use(http.get("/api/v1/projects/:id", () => HttpResponse.json({ error: "down" }, { status: 500 }), { once: true }))
