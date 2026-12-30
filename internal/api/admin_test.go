@@ -2,10 +2,12 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/refkind"
 )
 
@@ -313,6 +315,64 @@ func TestDeleteRepo(t *testing.T) {
 			t.Errorf("metrics missing %s:\n%s", want, metrics)
 		}
 	}
+}
+
+// TestRepoDoneStateWarning: a done state the project's default workflow has no
+// way to is written and warned about, from both routes that write one
+// (WL-REQ-152). Nothing changes for a project that chose no workflow.
+func TestRepoDoneStateWarning(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	createProject(t, st, "plain")
+	decodeWorkflows(t, h, "PUT", token, datasetWorkflows(), http.StatusOK) // no deployed_prod
+
+	add := func(project, repo, state string) []string {
+		t.Helper()
+		rr := doReq(t, h, "POST", "/api/v1/projects/"+project+"/repos", token, model.AddRepoInput{Repo: repo, DoneState: state})
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("add %s = %d, %s", repo, rr.Code, rr.Body.String())
+		}
+		var res model.AddRepoResult
+		decodeInto(t, rr, &res)
+		return res.Warnings
+	}
+	warned := func(ws []string, repo string) bool {
+		return len(ws) == 1 && strings.Contains(ws[0], repo) && strings.Contains(ws[0], "deployed_prod") && strings.Contains(ws[0], `"dataset"`)
+	}
+	if ws := add("proj", "acme/data", "deployed_prod"); !warned(ws, "acme/data") {
+		t.Errorf("add with deployed_prod warned %q", ws)
+	}
+	for _, state := range []string{"", "released"} {
+		if ws := add("proj", "acme/ok"+state, state); ws != nil {
+			t.Errorf("add with done state %q warned %q", state, ws)
+		}
+	}
+	if ws := add("plain", "acme/plain", "deployed_prod"); ws != nil {
+		t.Errorf("a project without workflows warned %q", ws)
+	}
+
+	edit := func(repo, state string, want int) string {
+		t.Helper()
+		rr := doReq(t, h, "PATCH", "/api/v1/repos/"+repo, token, model.SetRepoDoneStateInput{DoneState: state})
+		if rr.Code != want {
+			t.Fatalf("edit %s to %s = %d, want %d; %s", repo, state, rr.Code, want, rr.Body.String())
+		}
+		if got := listedDoneState(t, h, token, repo); got != state {
+			t.Errorf("%s done_state = %q, want %q", repo, got, state)
+		}
+		return rr.Body.String()
+	}
+	var res model.SetRepoDoneStateResult
+	if err := json.Unmarshal([]byte(edit("acme/ok", "deployed_prod", http.StatusOK)), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Repo != "acme/ok" || res.DoneState != "deployed_prod" || !warned(res.Warnings, "acme/ok") {
+		t.Errorf("edit answered %+v", res)
+	}
+	edit("acme/ok", "released", http.StatusNoContent)
+	edit("acme/plain", "released", http.StatusNoContent)
+	edit("acme/plain", "deployed_prod", http.StatusNoContent)
 }
 
 // TestPatchRepoDoneState covers PATCH /api/v1/repos/{owner}/{name}.

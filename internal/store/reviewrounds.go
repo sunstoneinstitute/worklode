@@ -128,7 +128,7 @@ func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.Rev
 func lockReviewTask(tx *sql.Tx, reviewID int64) (string, error) {
 	var state string
 	err := tx.QueryRow(
-		`SELECT t.state FROM tasks t JOIN reviews r ON r.task_id = t.id WHERE r.id = $1 FOR UPDATE OF t`,
+		`SELECT t.state FROM tasks t JOIN reviews r ON r.task_id = t.id WHERE r.id = $1 FOR NO KEY UPDATE OF t`,
 		reviewID).Scan(&state)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("lock task of review %d: %w", reviewID, err)
@@ -350,7 +350,7 @@ func escalateOnQuestions(tx *sql.Tx, now time.Time, taskID, escalation, actorID 
 		return err
 	}
 	// Task before review, the order lockReviewTask states.
-	if _, err := tx.Exec(`SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE`, taskID); err != nil {
+	if _, err := tx.Exec(`SELECT 1 FROM tasks WHERE id = $1 FOR NO KEY UPDATE`, taskID); err != nil {
 		return fmt.Errorf("lock task %s: %w", taskID, err)
 	}
 	body := fmt.Sprintf("Escalated to %s: the plan or spec does not cover this, so the answer waits on it.", escalation)

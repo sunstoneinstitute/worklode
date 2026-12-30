@@ -83,7 +83,7 @@ func openTaskReview(tx *sql.Tx, now time.Time, in model.OpenReviewInput, actorID
 	err := tx.QueryRow(
 		`SELECT t.state, t.project_id, coalesce(t.created_by, ''), coalesce(a.kind, '')
 		   FROM tasks t LEFT JOIN actors a ON a.id = t.created_by
-		  WHERE t.id = $1 AND t.deleted_at IS NULL FOR UPDATE OF t`, in.Task).Scan(&state, &project, &createdBy, &creatorKind)
+		  WHERE t.id = $1 AND t.deleted_at IS NULL FOR NO KEY UPDATE OF t`, in.Task).Scan(&state, &project, &createdBy, &creatorKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("task %s: %w", in.Task, ErrNotFound)
 	}
@@ -244,7 +244,7 @@ func assignReviewTasks(tx *sql.Tx, now time.Time, reviewID, docID int64, project
 			`UPDATE tasks SET assignee = $1, updated_at = $3 WHERE id = (
 			   SELECT id FROM tasks WHERE about_doc = $2 AND kind = 'review' AND assignee IS NULL
 			      AND state IN ('draft', 'ready') AND deleted_at IS NULL
-			    ORDER BY created_at, id LIMIT 1 FOR UPDATE)
+			    ORDER BY created_at, id LIMIT 1 FOR NO KEY UPDATE)
 			 RETURNING id`, r, docID, now).Scan(&taskID)
 		if errors.Is(err, sql.ErrNoRows) {
 			task, cerr := CreateTask(tx, now, TaskInput{
@@ -458,7 +458,7 @@ func (s *Store) ReviewEvents(ctx context.Context, id, after int64) (*model.Revie
 // is stamped a microsecond after the one before it.
 func SetTaskReviewers(tx *sql.Tx, now time.Time, taskID, actorID string, reviewers []string, eventID int64) error {
 	var closed bool
-	err := tx.QueryRow(`SELECT `+taskClosed("t")+` FROM tasks t WHERE t.id = $1 FOR UPDATE`, taskID).Scan(&closed)
+	err := tx.QueryRow(`SELECT `+taskClosed("t")+` FROM tasks t WHERE t.id = $1 FOR NO KEY UPDATE`, taskID).Scan(&closed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("task %s: %w", taskID, ErrNotFound)
 	}

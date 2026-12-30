@@ -73,9 +73,6 @@ func openChangeReview(cmd *cobra.Command, taskID, baseRef, reason string, allowR
 	}
 	r, raw, err := c.OpenReview(ctx, model.OpenReviewInput{Task: taskID, BaseRef: baseRef, Reason: reason, AllowReady: allowReady})
 	if err != nil {
-		if t.State == "in_progress" || allowReady {
-			err = explainUndeclaredStep(ctx, c, taskID, "in_review", err)
-		}
 		return err
 	}
 	if len(t.Reviewers) == 0 && !jsonOut(cmd) {

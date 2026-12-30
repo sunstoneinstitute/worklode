@@ -103,9 +103,17 @@ func TestDoneCheckEndToEnd(t *testing.T) {
 		t.Fatalf("lease in review = %+v, %v; want it kept", d.Lease, err)
 	}
 	land(landedBranch)
+	// The close ends a token scoped to its task, and the merge is recorded all
+	// the same.
+	scoped, _, err := agent.MintTaskToken(ctx, landed, model.TaskTokenInput{})
+	if err != nil {
+		t.Fatalf("mint task token: %v", err)
+	}
+	t.Setenv("LODE_TOKEN", scoped.Token)
 	if got := closeTask(landed); got != "" {
 		t.Errorf("landed: stderr = %q, want none", got)
 	}
+	t.Setenv("LODE_TOKEN", tok.Token)
 
 	open, openBranch := claimForMerge(t, ctx, agent, "Not landed", "e2e-done-wt-2")
 	commitOnBranch(t, root, openBranch, "wip.txt", "wip\n")
@@ -134,7 +142,7 @@ func TestDoneCheckEndToEnd(t *testing.T) {
 		t.Errorf("reported deliverable: stderr = %q, want %q", got, want)
 	}
 
-	// One merge was found, and it went through the hook's own route.
+	// One merge was found, and it counts as a local merge report.
 	rec := httptest.NewRecorder()
 	adminHandler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if want := `worklode_local_merge_reports_total{result="advanced"} 1`; !strings.Contains(rec.Body.String(), want) {

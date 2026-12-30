@@ -11,8 +11,7 @@ import (
 
 // SetChecklistItem checks or unchecks one checklist item in the task's body,
 // identified by input.Ordinal (canonical) or input.Title, exactly one of
-// which must be set. It locks the task row first (SELECT ... FOR UPDATE, the
-// same pattern Claim uses) so two concurrent calls on the same task never
+// which must be set. It locks the task row first (the pattern Claim uses) so two concurrent calls on the same task never
 // clobber each other. Returns ErrNotFound if the task does not exist, and
 // ErrInvalidInput if the identifier is missing/ambiguous or names no item.
 func SetChecklistItem(tx *sql.Tx, now time.Time, id string, input model.SetChecklistItemInput) (model.ChecklistItem, error) {
@@ -22,7 +21,7 @@ func SetChecklistItem(tx *sql.Tx, now time.Time, id string, input model.SetCheck
 
 	var body sql.NullString
 	if err := tx.QueryRow(
-		`SELECT body FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, id,
+		`SELECT body FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, id,
 	).Scan(&body); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return model.ChecklistItem{}, fmt.Errorf("task %s: %w", id, ErrNotFound)

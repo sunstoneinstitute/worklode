@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"slices"
 	"strings"
 
@@ -16,6 +15,18 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/workflow"
 )
+
+// taskAddWorkflowFlag declares `lode task add --workflow` (WL-REQ-147).
+func taskAddWorkflowFlag(cmd *cobra.Command, name *string) {
+	cmd.Flags().StringVar(name, "workflow", "",
+		"which of the project's workflows governs the task (default: the project's default; see lode project workflow)")
+}
+
+// taskEditWorkflowFlag declares `lode task edit --workflow` (WL-REQ-147).
+func taskEditWorkflowFlag(cmd *cobra.Command, name *string) {
+	cmd.Flags().StringVar(name, "workflow", "",
+		"which of the project's workflows governs the task (see lode project workflow), or \"\" for the project's default; moves no task")
+}
 
 // newProjectWorkflowCmd is `lode project workflow <id>` (WL-REQ-151): the
 // read-only view of a project's workflows and automations. A view never writes
@@ -364,41 +375,4 @@ func (c workflowChange) render(w io.Writer) {
 		fmt.Fprintf(w, "warning: %s\n", warning)
 	}
 	fmt.Fprintln(w, "nothing was written")
-}
-
-// undeclaredStep reports whether err refused moving taskID into state to
-// because the workflow governing the task has no such step, with the task and
-// that workflow. Any doubt answers false, and the server's refusal stands as it
-// came.
-func undeclaredStep(ctx context.Context, c *cli.Client, taskID, to string, err error) (model.TaskDetail, workflow.Governing, bool) {
-	var refused *cli.ClientError
-	if !errors.As(err, &refused) || refused.Status != http.StatusUnprocessableEntity {
-		return model.TaskDetail{}, workflow.Governing{}, false
-	}
-	t, _, getErr := c.GetTask(ctx, taskID)
-	if getErr != nil {
-		return model.TaskDetail{}, workflow.Governing{}, false
-	}
-	pw, _, getErr := c.GetProjectWorkflows(ctx, t.Project)
-	if getErr != nil {
-		return model.TaskDetail{}, workflow.Governing{}, false
-	}
-	g := workflow.Resolve(&pw.ProjectWorkflows, t.Workflow)
-	return t, g, workflow.Known(t.State, to) && !g.Legal(t.State, to)
-}
-
-// explainUndeclaredStep adds to a refused move what to do about it, when the
-// task's workflow is what refused it (WL-REQ-146). It returns any other error
-// unchanged.
-func explainUndeclaredStep(ctx context.Context, c *cli.Client, taskID, to string, err error) error {
-	t, g, ok := undeclaredStep(ctx, c, taskID, to, err)
-	if !ok {
-		return err
-	}
-	if t.State == "ready" && g.Declares("in_progress", to) {
-		return fmt.Errorf("workflow %q has no step ready -> %s: claim %s or start it with `lode task start %s`, then try again: %w",
-			g.Name, to, t.ID, t.ID, err)
-	}
-	return fmt.Errorf("workflow %q has no step %s -> %s: `lode project workflow %s` lists the steps it has, and `lode task edit %s --workflow <name>` puts the task under another: %w",
-		g.Name, t.State, to, t.Project, t.ID, err)
 }

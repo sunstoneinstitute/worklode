@@ -81,6 +81,9 @@ func resolveTasksBelow(tx *sql.Tx, now time.Time, repo string, frontier, eventID
 	if err != nil {
 		return err
 	}
+	if err := store.LockTaskLines(tx, tasks...); err != nil {
+		return err
+	}
 	var movedIDs []string
 	for _, taskID := range tasks {
 		moved, err := store.ResolveDelivery(tx, now, taskID, repo, eventID)

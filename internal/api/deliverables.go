@@ -130,7 +130,7 @@ func (s *server) recordDeliverable(ctx context.Context, source string, in store.
 		if err != nil {
 			return err
 		}
-		created = d
+		created, materialized = d, 0
 		snap, err := store.ProjectApprovalFlow(tx, in.ProjectID)
 		if err != nil {
 			return err

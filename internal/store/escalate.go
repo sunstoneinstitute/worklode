@@ -99,6 +99,10 @@ func (s *Store) EscalateTask(ctx context.Context, in EscalateInput) (*EscalateRe
 		func(tx *sql.Tx, eventID int64) error {
 			res = EscalateResult{}
 			now := s.nowFn().UTC().Truncate(time.Second)
+			// The task before the project row the mint takes.
+			if err := LockTaskLines(tx, in.TaskID); err != nil {
+				return err
+			}
 			joined, err := openEscalationFor(tx, in.DocID, in.Anchor)
 			if err != nil {
 				return err

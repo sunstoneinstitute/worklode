@@ -875,7 +875,10 @@ func (e *engine) abortMoves(t *testing.T, n int) {
 // back to the loop. Neither loses the firing or records half of it.
 func TestAutomationSurvivesDeadlocks(t *testing.T) {
 	t.Parallel()
-	for aborts, redelivered := range map[int]bool{2: false, 5: true} {
+	// Every try of retryStore is one Store.Tx, which itself runs an aborted
+	// transaction five times.
+	tries := 5 * (len(automationRetryWaits) + 1)
+	for aborts, redelivered := range map[int]bool{2: false, tries: true} {
 		t.Run(fmt.Sprint(aborts), func(t *testing.T) {
 			t.Parallel()
 			e := newEngine(t)

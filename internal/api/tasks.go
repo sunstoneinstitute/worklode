@@ -147,6 +147,12 @@ func (s *server) createTask(w http.ResponseWriter, r *http.Request) {
 	var created *model.Task
 	err := s.recordEvent(r.Context(), "cli", "task.created", req,
 		func(tx *sql.Tx, eventID int64) error {
+			// Creating the task locks the project, and a parent comes before that.
+			if req.Parent != "" {
+				if err := store.LockTaskLines(tx, req.Parent); err != nil {
+					return err
+				}
+			}
 			t, err := store.CreateTask(tx, now, store.TaskInput{
 				ProjectID: req.Project,
 				Title:     string(req.Title),
@@ -748,7 +754,6 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 
 	err := s.recordTaskEvent(r.Context(), "cli", "task.updated", id, req,
 		func(tx *sql.Tx, eventID int64) error {
-			// First, because it locks the project ahead of the task.
 			if req.Workflow != nil {
 				if err := store.SetTaskWorkflow(tx, s.st.Now(), id, *req.Workflow); err != nil {
 					return err

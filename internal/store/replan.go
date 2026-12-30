@@ -186,6 +186,7 @@ func (s *Store) mintReplanTask(ctx context.Context, o ReplanOpts, plan stalePlan
 		plan.Ref, plan.Ref)
 
 	txErr := s.Tx(ctx, func(tx *sql.Tx) error {
+		taskID, minted = "", false
 		if _, err := lockDoc(tx, plan.ID); err != nil {
 			return err
 		}

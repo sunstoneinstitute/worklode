@@ -73,6 +73,19 @@ func TestProjectRepoDoneState(t *testing.T) {
 		}
 	}
 
+	if strings.Contains(out, "warning") {
+		t.Errorf("a project without workflows is warned: %q", out)
+	}
+	if out, err := runLodeIn(t, strings.NewReader(`{"default": "flat", "workflows": {"flat": {"states": [`+coreJSON+`]}}}`),
+		"project", "set", "workflow", "proj", "--file", "-"); err != nil {
+		t.Fatalf("set workflow: %v\n%s", err, out)
+	}
+	const warning = `warning: repo acme/widgets is done at deployed_prod, which is not a state of the default workflow "flat"`
+	out, err = runLode(t, "project", "repo", "edit", "acme/widgets", "--done-state", "deployed_prod")
+	if err != nil || !strings.HasPrefix(out, "acme/widgets done-state: deployed_prod\n"+warning) {
+		t.Errorf("repo edit under a workflow without deployed_prod = %v, %q", err, out)
+	}
+
 	// The server rejects an unknown state, and the CLI surfaces the failure.
 	if out, err := runLode(t, "project", "repo", "edit", "acme/widgets", "--done-state", "bogus"); err == nil {
 		t.Fatalf("repo edit bogus: want error, got nil\noutput: %s", out)
