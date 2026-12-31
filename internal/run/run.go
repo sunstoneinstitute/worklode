@@ -19,13 +19,13 @@ import (
 // PolicyVersion names this set of rules. It is recorded on every run
 // (WL-REQ-1343); change it whenever Decide, Classify or ReviewReason changes
 // behaviour.
-const PolicyVersion = "5"
+const PolicyVersion = "6"
 
 // policyDigest stands for what may merge without a person: the lists of
 // DefaultPolicy and the patterns beside them. It starts with the PolicyVersion
 // it was made for. TestPolicyDigest fails when they change and the version does
 // not, and says what to write here.
-const policyDigest = "5 c6514e5ac1b6"
+const policyDigest = "6 c6514e5ac1b6"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
@@ -35,6 +35,9 @@ type Facts struct {
 	// ones too: a parked attempt whose deploy failed holds later merges.
 	Run      model.Run
 	Attempts []Attempt
+	// RunAt is when the server was asked for Run, by the clock of Now. What it
+	// says of the order of merges counts only while it is new.
+	RunAt time.Time
 	// Down lists the services the runner cannot reach now.
 	Down map[Service]bool
 	// BackAt is when a service last came back after it was down, and never
@@ -85,6 +88,8 @@ type Attempt struct {
 	Change  Change
 	PR      *PullRequest
 	Deploy  DeployState
+	// DeployHiddenWhy is what GitHub says when Deploy is hidden.
+	DeployHiddenWhy string
 	// DeployRun is the first failed job in the newest try of the workflow run
 	// that deploys the merge of this attempt. It is nil when no job failed, or
 	// no run is known. It stays when a later deploy has carried the change to
@@ -144,11 +149,22 @@ type PullRequest struct {
 	Checks      []Check
 	// ChecksDone is whether every required check on HeadSHA has a conclusion.
 	ChecksDone bool
+	// DeployOrder is what the commit status worklode/deploy-order says on
+	// HeadSHA: pending while another task has to be deployed first, success, or
+	// empty when there is none. It is not among Checks.
+	DeployOrder string
 	// MergedAt is when it merged; zero before.
 	MergedAt time.Time
 	// ReviewOpen is whether a review holds the merge (WL-REQ-1779).
 	ReviewOpen bool
-	UpdatedAt  time.Time
+	// Asked is what somebody who may write to the repository wants of a change
+	// that an earlier run finished (model.EarlierWork.Finished), by a review or
+	// a comment newer than its AnsweredAt. A push of this run answers nothing,
+	// because its agents are not told. It points to an empty string when nobody
+	// wants anything, and is nil when nobody looked. The rules read it only for
+	// such a change.
+	Asked     *string
+	UpdatedAt time.Time
 	// LeftQueueAt is when it last left the merge queue. The runner tells an old
 	// removal from a new one by it. The rules do not need it.
 	LeftQueueAt time.Time
@@ -182,6 +198,7 @@ const (
 	DeployPending   DeployState = "pending"   // merged, not confirmed
 	DeployConfirmed DeployState = "confirmed" // running on dev, or the project does not deploy
 	DeployFailed    DeployState = "failed"
+	DeployHidden    DeployState = "hidden" // GitHub refuses to show it
 )
 
 // ActionKind is one thing the runner can do.
