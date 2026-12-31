@@ -8,6 +8,7 @@ import {
   enterStage,
   findDeliverable,
   gate,
+  investigationApproval,
   investigations,
   listedDeliverable,
   projectStage,
@@ -120,7 +121,7 @@ export const handlers = [
   }),
 
   http.post("/api/v1/approvals/:id/decide", ({ params, request }) => {
-    const row = versionApproval(String(params.id))
+    const row = investigationApproval(String(params.id))
     if (!row) return
     return act(async () => {
       decideVersion(row.inv, row.deliverable, row.approval, (await request.json()) as Schemas["DecideApprovalInput"])
@@ -130,7 +131,7 @@ export const handlers = [
   }),
 
   http.post("/api/v1/approvals/:id/note", ({ params, request }) => {
-    const row = versionApproval(String(params.id))
+    const row = investigationApproval(String(params.id))
     if (!row) return
     return act(async () => {
       if (row.inv.closed) throw new Refusal(409, "this project is closed: only tasks that were still open can be finished or dropped")
@@ -143,16 +144,6 @@ export const handlers = [
     })
   }),
 ]
-
-function versionApproval(id: string) {
-  for (const inv of investigations.values()) {
-    for (const deliverable of inv.deliverables) {
-      const approval = deliverable.approvals.find((a) => String(a.id) === id)
-      if (approval) return { inv, deliverable, approval }
-    }
-  }
-  return undefined
-}
 
 /**
  * The example investigation, mid-way: in Report, with one approval in doubt.

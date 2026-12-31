@@ -3,6 +3,7 @@ import { type Deliverable, type Milestone, useDeliverables, useMilestones } from
 import { useProject } from "@/api/queries"
 import { DeliverableRow } from "@/components/DeliverableRow"
 import { Button } from "@/components/ui/button"
+import { HandSignOffs } from "@/components/investigation/HandSignOffs"
 import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 import { useHashTarget } from "@/hooks/use-hash-target"
@@ -70,6 +71,7 @@ export function ProjectDeliverables() {
           )
         }
       </QueryPart>
+      <HandSignOffs projectId={projectId} />
       <p className="max-w-prose text-text-primary/75">
         A deliverable's state is reported, never declared, and a row says which of three things it is showing. Automatic reports are observed facts: a data
         catalogue files a state against the declared address, and a scheduled check visits that address. People report the rest with Report, and those rows are

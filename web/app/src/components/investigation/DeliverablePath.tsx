@@ -27,6 +27,7 @@ import { Moment } from "./Moment"
 import { More } from "./More"
 import { SubmitVersion } from "./SubmitVersion"
 import { WebLink } from "./WebLink"
+import { WithdrawnSignOffs } from "./WithdrawnSignOffs"
 import { ActForm, TextArea } from "./fields"
 import { useNames, useWho } from "./people"
 
@@ -136,6 +137,7 @@ export function DeliverablePath({
         </More>
       ) : null}
 
+      <WithdrawnSignOffs gate={gate} />
       {(versions.data?.length ?? 0) > 1 ? <Earlier deliverable={id} versions={versions.data!.filter((v) => v.revision !== gate.version)} /> : null}
     </li>
   )

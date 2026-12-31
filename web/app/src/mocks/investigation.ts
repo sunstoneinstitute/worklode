@@ -1,6 +1,7 @@
 import type { components } from "@/api/schema"
 import { db } from "./db"
 import { me, nameOf } from "./people"
+import { byHandFacts } from "./signoffsbyhand"
 
 // The example investigations: what a promoted idea becomes, and the rules its
 // stages, versions and sign-offs follow. Simplified from the server's: the
@@ -143,6 +144,17 @@ export function findDeliverable(id: string) {
   return undefined
 }
 
+/** A sign-off or impact question of any example investigation */
+export function investigationApproval(id: string) {
+  for (const inv of investigations.values()) {
+    for (const deliverable of inv.deliverables) {
+      const approval = deliverable.approvals.find((a) => String(a.id) === id)
+      if (approval) return { inv, deliverable, approval }
+    }
+  }
+  return undefined
+}
+
 function byName(inv: Investigation, name: string) {
   return inv.deliverables.find((d) => d.name === name)!
 }
@@ -208,6 +220,7 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
   if (version && version === newest && d.live?.version === revision && !signedOff) reasons.push(`${revision} is already live without every sign-off, so it does not count as published.`)
   const allowed = reasons.length === 0
   return {
+    ...byHandFacts(inv, d),
     deliverable: d.id,
     name: d.name,
     version: revision,
