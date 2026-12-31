@@ -1,6 +1,7 @@
 package run
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"math/rand/v2"
@@ -48,9 +49,11 @@ type world struct {
 	outages  map[string]Outage
 	lastNext model.NoAttemptReason
 	nextAt   time.Time
-	stopAt   time.Time // when a person stopped it
-	outside  time.Time // when WL-99, which no run works on, is deployed
-	readAt   time.Time // when the server last answered, and what about the order
+	stopAt   time.Time       // when a person stopped it
+	outside  time.Time       // when WL-99, which no run works on, is deployed
+	below    []string        // the children of WL-50, which no run works on
+	closed   map[string]bool // the tasks that a person completed or abandoned
+	readAt   time.Time       // when the server last answered, and what about the order
 	read     map[int64]*model.MergeOrder
 	mute     time.Time // until then the runner goes by that answer
 	trace    []string
@@ -187,6 +190,33 @@ func (w *world) order() {
 			j.hears = time.Duration(rng.IntN(4)) * time.Minute
 		}
 	}
+	// A task may come after a parent, and then after each child of it.
+	w.closed = map[string]bool{}
+	for _, j := range w.tasks {
+		if rng.IntN(4) == 0 {
+			w.below = append(w.below, j.Task)
+		}
+	}
+	for _, j := range w.tasks {
+		if len(w.below) > 0 && !slices.Contains(w.below, j.Task) && rng.IntN(5) == 0 {
+			j.after = append(j.after, "WL-50")
+		}
+	}
+}
+
+// goesBefore are the tasks whose work the edges of a change count, as the
+// server names them.
+func (w *world) goesBefore(j *job) []string {
+	out := []string{}
+	for _, name := range j.after {
+		if w.closed[name] {
+			continue
+		}
+		if out = append(out, name); name == "WL-50" {
+			out = append(out, slices.DeleteFunc(slices.Clone(w.below), func(b string) bool { return w.closed[b] })...)
+		}
+	}
+	return out
 }
 
 // holds is what the merge of a change waits for, by the edges: in its own
@@ -194,25 +224,45 @@ func (w *world) order() {
 func (w *world) holds(j *job, server bool) []model.MergeWait {
 	waits := []model.MergeWait{}
 	for _, name := range j.after {
-		need := model.NeedsMerge
-		if name == "WL-99" {
-			if need = model.NeedsDeploy; !w.now.Before(w.outside) {
-				continue
-			}
-		} else if i := slices.IndexFunc(w.attempts, func(o *job) bool { return o.Task == name }); i >= 0 {
-			o := w.attempts[i]
-			if o.Repo != j.Repo {
-				need = model.NeedsDeploy
-			}
-			if o.landedAs > 0 && (!server || !w.now.Before(o.PR.MergedAt.Add(o.hears))) {
-				if state, _ := w.deploy(o); need == model.NeedsMerge || state == DeployConfirmed {
-					continue
-				}
+		works := []string{name}
+		if name == "WL-50" {
+			works = w.below
+		}
+		needs := model.MergeNeed("")
+		for _, work := range works {
+			if !w.closed[name] && !w.closed[work] {
+				needs = cmp.Or(w.lacks(j, work, server), needs)
 			}
 		}
-		waits = append(waits, model.MergeWait{Task: name, Needs: need})
+		if needs != "" {
+			waits = append(waits, model.MergeWait{Task: name, Needs: needs})
+		}
 	}
 	return waits
+}
+
+// lacks is what one task still has to do before the change may merge.
+func (w *world) lacks(j *job, work string, server bool) model.MergeNeed {
+	if work == "WL-99" {
+		if w.now.Before(w.outside) {
+			return model.NeedsDeploy
+		}
+		return ""
+	}
+	i := slices.IndexFunc(w.attempts, func(o *job) bool { return o.Task == work })
+	if i < 0 {
+		return model.NeedsMerge
+	}
+	o, need := w.attempts[i], model.NeedsMerge
+	if o.Repo != j.Repo {
+		need = model.NeedsDeploy
+	}
+	if o.landedAs > 0 && (!server || !w.now.Before(o.PR.MergedAt.Add(o.hears))) {
+		if state, _ := w.deploy(o); need == model.NeedsMerge || state == DeployConfirmed {
+			return ""
+		}
+	}
+	return need
 }
 
 // mayOrder fails the night when a merge is asked for that the facts do not
@@ -328,12 +378,22 @@ func (w *world) turn(d time.Duration) {
 		w.run.State, w.run.EndReason = model.RunEnded, model.RunEndExpired
 		w.say("the server closes the run")
 	}
-	if !w.outside.IsZero() && !w.quiet && w.chance(400) {
-		j := w.attempts[w.rng.IntN(max(1, len(w.attempts)))]
+	if !w.outside.IsZero() && !w.quiet && len(w.attempts) > 0 && w.chance(400) {
+		j := w.attempts[w.rng.IntN(len(w.attempts))]
 		if j.after = nil; w.rng.IntN(2) == 0 {
 			j.after = []string{"WL-99"}
 		}
 		w.say("%s: a person says that it comes after %v", j.Task, j.after)
+	}
+	if !w.outside.IsZero() && !w.quiet && len(w.attempts) > 0 && w.chance(300) {
+		// One that is parked, or merged and not deployed.
+		if j := w.attempts[w.rng.IntN(len(w.attempts))]; !j.open() || j.landedAs > 0 {
+			w.closed[j.Task] = true
+			w.say("%s: a person completes it", j.Task)
+		} else if w.rng.IntN(4) == 0 {
+			w.closed["WL-50"] = true
+			w.say("WL-50: a person abandons it")
+		}
 	}
 	for _, j := range w.attempts {
 		if j.open() {
@@ -520,7 +580,7 @@ func (w *world) mayMerge(j *job) {
 		return
 	}
 	w.seen["merged past a failed deploy"]++
-	if slices.Contains(j.after, failed.Task) {
+	if slices.Contains(w.goesBefore(j), failed.Task) {
 		w.failf("%s: a merge past the deploy of %s, and it comes after it", j.Task, failed.Task)
 	}
 	for _, f := range j.files.Files {
@@ -609,7 +669,7 @@ func (w *world) facts() Facts {
 		}
 		for _, j := range w.attempts {
 			if w.outside.IsZero() || !w.chance(20) {
-				w.read[j.ID] = &model.MergeOrder{After: j.after, WaitsFor: w.holds(j, true)}
+				w.read[j.ID] = &model.MergeOrder{After: w.goesBefore(j), WaitsFor: w.holds(j, true)}
 			}
 		}
 	}
@@ -1244,12 +1304,17 @@ func TestOrderNights(t *testing.T) {
 			case strings.Contains(j.Note, "in turn"):
 				seen["loops"]++
 			}
+			for _, g := range j.Agents {
+				if g.EndedAt != nil && g.EndedAt.After(last) {
+					last = *g.EndedAt
+				}
+			}
 			if j.early && len(j.Agents) > 0 {
 				w.failf("%s: %d agents for a change that was finished", j.Task, len(j.Agents))
 			}
 		}
 		if len(w.attempts) == 0 || w.run.EndReason != model.RunEndIdle || !last.IsZero() && w.now.Sub(last) > 90*time.Minute {
-			w.failf("the run ends as %s, %s after the last merge", w.run.EndReason, w.now.Sub(last))
+			w.failf("the run ends as %s, %s after the last agent or merge", w.run.EndReason, w.now.Sub(last))
 		}
 		for k, v := range w.seen {
 			seen[k] += v

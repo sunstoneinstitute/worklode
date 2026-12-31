@@ -149,8 +149,10 @@ const (
 // its change (WL-REQ-1901, Deploy order). They hold the merge and never the
 // work.
 type MergeOrder struct {
-	// After are the tasks at the other end of the edges, by number, whether or
-	// not they still hold the merge.
+	// After are the tasks whose work goes before this one, by number, whether or
+	// not they still hold the merge: those at the other end of the edges and all
+	// below them. A completed or abandoned task is not among them, nor is what is
+	// below it, since it satisfies an edge.
 	After []string `json:"after"`
 	// WaitsFor are those that hold it now. It goes by the rule of the commit
 	// status worklode/deploy-order, for the repository the change merges into.
