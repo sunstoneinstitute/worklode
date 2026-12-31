@@ -726,7 +726,7 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 			if pr.approved != "" {
 				who = "that part has changed since a person approved it"
 				if pr.raced {
-					who = "a person approved it while the run pushed that part"
+					who = "a person approved it while the run pushed that part, and no runner was there after that"
 				}
 				if pr.raced && h.w.couldSee(pr.ordered) {
 					who = "a person approved it during a push, and the run has had the time to take that back"

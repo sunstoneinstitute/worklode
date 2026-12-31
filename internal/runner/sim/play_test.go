@@ -61,7 +61,7 @@ func TestNights(t *testing.T) {
 		"suite-agents": {{Task: "T3", Why: "money for one task: it was truly used up"}},
 		"suite-github": {{Task: "T4", Why: "a person pushed to its branch"}},
 		"suite-order":  nil,
-		"suite-people": {{Task: "T1", Why: "parked: review, because it changes a database migration or stored data"}},
+		"suite-people": {{Task: "T1", Why: "parked: review, for another reason"}},
 		"suite-server": {{Task: "T2", Why: "its lease was ended by force"}, {Task: "T5", Why: stoppedByOwner}},
 	} {
 		sc, err := Load(filepath.Join(testdata, id+".json"))
