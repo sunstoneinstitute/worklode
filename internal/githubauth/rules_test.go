@@ -2,6 +2,10 @@ package githubauth
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"testing"
 )
 
@@ -38,6 +42,33 @@ func TestBranchRules(t *testing.T) {
 			}
 			f.assertTokenAuth(t, "/repos/acme/app/rules/branches/main")
 		})
+	}
+}
+
+// The statuses a merge needs come from the same list.
+func TestProtectionOf(t *testing.T) {
+	t.Parallel()
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/app/installation":
+			io.WriteString(w, `{"id":7}`)
+		case "/app/installations/7/access_tokens":
+			io.WriteString(w, `{"token":"ghs_test"}`)
+		case "/repos/acme/app/rules/branches/main":
+			io.WriteString(w, `[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}},
+				{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci"},{"context":"worklode/review"}]}}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(app.Close)
+	auth := &AppAuth{AppID: "1", Key: testKey(), BaseURL: app.URL}
+	got, err := auth.ProtectionOf(context.Background(), "acme/app", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.MergeQueue || got.PullRequest || !slices.Equal(got.RequiredStatuses, []string{"ci", "worklode/review"}) {
+		t.Errorf("ProtectionOf = %+v", got)
 	}
 }
 

@@ -1,0 +1,281 @@
+package review
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// The values of the project setting review_gate, weakest first.
+const (
+	GateOff      = "off"
+	GateAdvisory = "advisory"
+	GateEnforce  = "enforce"
+)
+
+// GateModes are the review_gate values, weakest first.
+var GateModes = []string{GateOff, GateAdvisory, GateEnforce}
+
+// StricterGate is the stricter of two review_gate values. A value it does not
+// know counts as off.
+func StricterGate(a, b string) string {
+	return GateModes[max(slices.Index(GateModes, a), slices.Index(GateModes, b), 0)]
+}
+
+// GateStates are the values of model.ReviewGate.State.
+var GateStates = []string{"approved", "rejected", "needs_person", "outdated", "missing"}
+
+// Verdict is one reviewer round of a change, as the gate judges it.
+type Verdict struct {
+	Actor    string
+	Approved bool
+	// Person is true when a human cast it in their own session. A verdict that
+	// is neither a person's nor a configured reviewer agent's never counts.
+	Person bool
+	Heads  []model.ReviewHead
+	// Judged is false when nobody checked the changed files for what needs a
+	// person. An agent's approval counts only when somebody did.
+	Judged      bool
+	NeedsPerson []string
+}
+
+// Change is what the gate decides on: the open pull requests of one task, or
+// one pull request with no task, and the verdicts of its review.
+type Change struct {
+	Mode  string
+	Pulls []model.ReviewHead
+	// Verdicts are oldest first.
+	Verdicts []Verdict
+	// OpenRequests is how many change_request threads are open, and OpenIn the
+	// other reviews that hold some of them, sorted.
+	OpenRequests int
+	OpenIn       []int64
+	// Agents are the configured reviewer agents. There is one unless the pull
+	// requests are in repositories of several projects, and then all of them
+	// must approve.
+	Agents []string
+}
+
+// Covers reports whether a verdict on heads still stands: every open pull
+// request is at a head it was cast on, into the same base branch. A pull request
+// that merged or closed since is not in pulls, and drops out (WL-REQ-1777).
+func Covers(heads, pulls []model.ReviewHead) bool {
+	if len(heads) == 0 {
+		return false
+	}
+	for _, p := range pulls {
+		if p.HeadSHA == "" || p.BaseRef == "" || !slices.Contains(heads, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// SameHeads reports whether sent names exactly the open pull requests, each at
+// its current head and base branch. An unknown head or base branch matches
+// nothing.
+func SameHeads(sent, pulls []model.ReviewHead) bool {
+	return len(sent) == len(pulls) && Covers(sent, pulls)
+}
+
+// counts reports whether verdict i counts toward the gate of c now. A person's
+// approval from before a person's latest request for changes does not, not even back
+// at the commit it was for.
+func (c Change) counts(i int) bool {
+	v := c.Verdicts[i]
+	if !Covers(v.Heads, c.Pulls) {
+		return false
+	}
+	if v.Person {
+		return !v.Approved || !slices.ContainsFunc(c.Verdicts[i:], func(r Verdict) bool { return r.Person && !r.Approved })
+	}
+	return slices.Contains(c.Agents, v.Actor) && (v.Judged || !v.Approved)
+}
+
+// Voted reports whether actor has a verdict that counts, as a person or as an
+// agent.
+func (c Change) Voted(actor string, person bool) bool {
+	for i, v := range c.Verdicts {
+		if v.Actor == actor && v.Person == person && c.counts(i) {
+			return true
+		}
+	}
+	return false
+}
+
+// answers reports whether approval v settles what person r asked for. It must be
+// about every pull request r was about that is still open, and come from the same
+// person, or from another one after a push to one of them.
+func (c Change) answers(v, r Verdict) bool {
+	about, moved := 0, false
+	for _, was := range r.Heads {
+		is := func(h model.ReviewHead) bool { return h.Repo == was.Repo && h.Number == was.Number }
+		if !slices.ContainsFunc(c.Pulls, is) {
+			continue
+		}
+		i := slices.IndexFunc(v.Heads, is)
+		if i < 0 {
+			return false
+		}
+		about++
+		moved = moved || v.Heads[i] != was
+	}
+	return v.Actor == r.Actor || moved || about == 0
+}
+
+// asked returns the people with a request for changes that nobody answered, sorted,
+// although the change may have moved on. One person can have several, on different
+// pull requests, and each needs its answer. An agent's approval is no answer.
+func (c Change) asked() []string {
+	var open []Verdict
+	for _, v := range c.Verdicts {
+		switch {
+		case !v.Person:
+		case v.Approved:
+			open = slices.DeleteFunc(open, func(r Verdict) bool { return c.answers(v, r) })
+		default:
+			open = append(open, v)
+		}
+	}
+	var who []string
+	for _, r := range open {
+		who = append(who, r.Actor)
+	}
+	slices.Sort(who)
+	return slices.Compact(who)
+}
+
+// Gate says whether the change may merge (WL-REQ-1777). It is computed on every
+// read and never stored as the truth. In order: a person who asks for changes
+// rejects it, an open change_request thread rejects it, a person's approval
+// approves it, and then the reviewer agent decides, except that a change that
+// needs a person waits for one. A change a person asked to change needs one, also
+// after a push.
+func (c Change) Gate() model.ReviewGate {
+	g := model.ReviewGate{Mode: StricterGate(c.Mode, GateOff)}
+	if len(c.Pulls) == 0 {
+		g.State, g.Summary = "missing", "No open pull request"
+		return g
+	}
+	people, agents := map[string]Verdict{}, map[string]Verdict{}
+	var order []string // people, by their latest verdict
+	earlier := false
+	for i, v := range c.Verdicts {
+		switch {
+		case !c.counts(i):
+			earlier = earlier || v.Person || slices.Contains(c.Agents, v.Actor)
+		case v.Person:
+			people[v.Actor] = v
+			order = slices.DeleteFunc(order, func(a string) bool { return a == v.Actor })
+			order = append(order, v.Actor)
+		default:
+			agents[v.Actor] = v
+		}
+	}
+	// Whatever the state, so that a reader knows a person must approve before the
+	// agent's own requests are settled.
+	for _, a := range c.Agents {
+		for _, r := range agents[a].NeedsPerson {
+			if !slices.Contains(g.NeedsPerson, r) {
+				g.NeedsPerson = append(g.NeedsPerson, r)
+			}
+		}
+	}
+	asked := c.asked()
+	for _, a := range asked {
+		if p, ok := people[a]; !ok || p.Approved {
+			g.NeedsPerson = append(g.NeedsPerson, a+" asked for changes earlier")
+		}
+	}
+	var approver string
+	for _, a := range order {
+		if !people[a].Approved {
+			g.State, g.Summary = "rejected", a+" asks for changes"
+			return g
+		}
+		approver = a
+	}
+	if c.OpenRequests > 0 {
+		g.State, g.Summary = "rejected", "1 change request is open"
+		if c.OpenRequests > 1 {
+			g.Summary = fmt.Sprintf("%d change requests are open", c.OpenRequests)
+		}
+		for i, id := range c.OpenIn {
+			g.Summary += fmt.Sprintf("%s review %d", []string{", see", " and"}[min(i, 1)], id)
+		}
+		return g
+	}
+	if approver != "" && len(asked) > 0 { // on one of the pull requests, at the commit it is still at
+		g.State, g.Summary = "needs_person", "Approved by "+approver+", but not by "+strings.Join(asked, ", ")+", who asked for changes"
+		return g
+	}
+	if approver != "" {
+		g.State, g.Summary = "approved", "Approved by "+approver
+		return g
+	}
+	var waiting []string
+	for _, a := range c.Agents {
+		v, ok := agents[a]
+		if !ok {
+			waiting = append(waiting, a)
+			continue
+		}
+		if !v.Approved {
+			g.State, g.Summary = "rejected", a+" asks for changes"
+			return g
+		}
+	}
+	switch names := strings.Join(c.Agents, ", "); {
+	case len(c.Agents) > 0 && len(waiting) == 0 && len(g.NeedsPerson) == 0:
+		g.State, g.Summary = "approved", "Approved by "+names
+	case len(c.Agents) > 0 && len(waiting) == 0:
+		g.State = "needs_person"
+		g.Summary = "Approved by " + names + ". A person must approve too: " + strings.Join(g.NeedsPerson, ", ")
+	case earlier:
+		g.State, g.Summary = "outdated", "Changed since its last review"
+	case len(waiting) > 0:
+		g.State, g.Summary = "missing", "Waits for a review by "+strings.Join(waiting, ", ")
+	default:
+		g.State, g.Summary = "missing", "Waits for a review by a person"
+	}
+	return g
+}
+
+// Status is the commit status a pull request of a change should show, in a
+// repository whose project asks for mode. Under advisory it blocks nothing and
+// only says what the gate says.
+func Status(mode string, g model.ReviewGate, draft bool) (state, description string) {
+	switch {
+	case mode != GateEnforce:
+		return "success", "Advisory: " + g.Summary
+	case g.State == "rejected":
+		return "failure", g.Summary
+	case draft:
+		return "pending", "Draft. " + g.Summary
+	case g.State == "approved":
+		return "success", g.Summary
+	}
+	return "pending", g.Summary
+}
+
+// WorseStatus reports whether status state a holds a merge more than b does.
+func WorseStatus(a, b string) bool {
+	order := []string{"success", "pending", "failure"}
+	return slices.Index(order, a) > slices.Index(order, b)
+}
+
+// maxStatusDescription is how many characters GitHub takes in the description
+// of a commit status.
+const maxStatusDescription = 140
+
+// StatusDescription fits s in the description of a GitHub commit status.
+func StatusDescription(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= maxStatusDescription {
+		return s
+	}
+	return strings.TrimSpace(string([]rune(s)[:maxStatusDescription-1])) + "…"
+}

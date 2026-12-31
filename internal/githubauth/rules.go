@@ -21,32 +21,58 @@ import (
 // queue, no PR rule"), not an error. A transport failure or a non-200 is an error, so a
 // caller never records "no queue" because GitHub was unreachable.
 func (a *AppAuth) BranchRules(ctx context.Context, repo, branch string) (mergeQueue, pullRequest bool, err error) {
+	r, err := a.ProtectionOf(ctx, repo, branch)
+	return r.MergeQueue, r.PullRequest, err
+}
+
+// BranchProtection is what the rulesets of a repo ask of a branch.
+type BranchProtection struct {
+	MergeQueue  bool
+	PullRequest bool
+	// RequiredStatuses are the contexts of the statuses and checks a merge
+	// needs.
+	RequiredStatuses []string
+}
+
+// ProtectionOf reads the rules BranchRules reports on, with the statuses they
+// require.
+func (a *AppAuth) ProtectionOf(ctx context.Context, repo, branch string) (BranchProtection, error) {
+	var out BranchProtection
 	path, err := repoPath(repo)
 	if err != nil {
-		return false, false, err
+		return out, err
 	}
 	token, err := a.InstallationToken(ctx, repo)
 	if err != nil {
-		return false, false, err
+		return out, err
 	}
 	var rules []struct {
-		Type string `json:"type"`
+		Type       string `json:"type"`
+		Parameters struct {
+			Checks []struct {
+				Context string `json:"context"`
+			} `json:"required_status_checks"`
+		} `json:"parameters"`
 	}
 	rulesURL := a.BaseURL + "/repos/" + path + "/rules/branches/" + url.PathEscape(branch)
 	code, err := githubJSON(ctx, http.MethodGet, rulesURL, "Bearer "+token, &rules)
 	if err != nil {
-		return false, false, err
+		return out, err
 	}
 	if code != http.StatusOK {
-		return false, false, fmt.Errorf("branch rules %s#%s: status %d", repo, branch, code)
+		return out, fmt.Errorf("branch rules %s#%s: status %d", repo, branch, code)
 	}
 	for _, r := range rules {
 		switch r.Type {
 		case "merge_queue":
-			mergeQueue = true
+			out.MergeQueue = true
 		case "pull_request":
-			pullRequest = true
+			out.PullRequest = true
+		case "required_status_checks":
+			for _, c := range r.Parameters.Checks {
+				out.RequiredStatuses = append(out.RequiredStatuses, c.Context)
+			}
 		}
 	}
-	return mergeQueue, pullRequest, nil
+	return out, nil
 }

@@ -22,16 +22,39 @@ var roundClients = map[string]bool{"crit": true, "web": true, "cli": true, "agen
 // approvals decision that resolves the reviewer's lane (WL-REQ-1324).
 var verdictDecisions = map[string]string{"approved": "approve", "changes_requested": "request_changes"}
 
-// SubmitReviewerRound records one reviewer's round: the threads it opens and
-// its verdict at the review's base_ref. An approval is refused while a
-// change_request thread is open (WL-REQ-1777). On a document the verdict
-// resolves the reviewer's approvals lane at base_ref (WL-REQ-1324), which is
-// where the document's self-approval rule and its flow exception live. On a
-// change, a verdict from the lease holder or the assignee is refused
-// (WL-RULE-1321), and changes_requested moves an in_review task back to
-// in_progress, lease untouched (WL-REQ-1324). An approval over an open
-// change_request never gets that far, so the verdict alone decides.
-func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.ReviewRoundInput, actorID string, eventID int64) (*model.Review, error) {
+// Reviewer is who casts a verdict, as the server knows them.
+type Reviewer struct {
+	Actor string
+	// Person is true when a human acts in their own session: a cockpit login or a
+	// `lode login` token, never a task-scoped token or an agent's client
+	// (WL-RULE-1321). Only such a verdict counts as a person's.
+	Person bool
+	// TaskToken is true for a task-scoped token.
+	TaskToken bool
+	// Judged is true when the server read which files the change touches at the
+	// heads the round names, and NeedsPerson is why they need a person.
+	Judged      bool
+	NeedsPerson []string
+}
+
+// Bounds on the reasons an agent gives for why a change needs a person.
+const (
+	maxNeedsPerson       = 20
+	maxNeedsPersonLength = 300
+)
+
+// SubmitReviewerRound records one reviewer's round: the threads it settles, the
+// threads it opens and its verdict at the review's base_ref. An approval is
+// refused while a change_request thread is open (WL-REQ-1777). On a document the
+// verdict resolves the reviewer's approvals lane at base_ref (WL-REQ-1324),
+// which is where the document's self-approval rule and its flow exception live.
+//
+// On a change the verdict covers in.Heads, which must be the change's pull
+// requests as Worklode has them now, else ErrHeadsMoved. A change with a review
+// gate takes no verdict without heads. Who may cast one is checkReviewer's.
+// changes_requested moves an in_review task back to in_progress, lease untouched
+// (WL-REQ-1324), except where the gate is advisory and must change nothing.
+func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.ReviewRoundInput, by Reviewer, eventID int64) (*model.Review, error) {
 	decision, ok := verdictDecisions[in.Verdict]
 	if !ok {
 		return nil, fmt.Errorf("verdict %q is not approved or changes_requested: %w", in.Verdict, ErrInvalidInput)
@@ -48,20 +71,42 @@ func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.Rev
 	if err != nil {
 		return nil, err
 	}
-	if rev.Task != "" {
-		if err := checkNotSelfApproval(tx, rev.Task, actorID); err != nil {
-			return nil, err
-		}
-	}
 	roster, err := reviewRoster(ctx, tx, rev)
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains(roster, actorID) {
-		return nil, fmt.Errorf("%s is not a reviewer on review %d: %w", actorID, reviewID, ErrForbidden)
+	rostered := slices.Contains(roster, by.Actor)
+	var change *GateChange
+	var selfReview bool
+	if rev.IsChange() {
+		if change, err = openChange(ctx, tx, reviewID); err != nil {
+			return nil, err
+		}
+		if selfReview, err = checkReviewer(ctx, tx, change, by); err != nil {
+			return nil, err
+		}
+	}
+	// The gate says whose verdict counts, so it needs no roster, and a pull
+	// request with no task has none.
+	if !rostered && (change == nil || (!change.Gated() && rev.Task != "")) {
+		return nil, fmt.Errorf("%s is not a reviewer on review %d: %w", by.Actor, reviewID, ErrForbidden)
+	}
+	needs, err := roundNeeds(in, by)
+	if err != nil {
+		return nil, err
+	}
+	if change != nil {
+		if err := checkHeads(change, in.Heads); err != nil {
+			return nil, err
+		}
+	} else if len(in.Heads) > 0 {
+		return nil, fmt.Errorf("review %d is of a %s and has no pull requests: %w", reviewID, rev.Subject, ErrInvalidInput)
+	}
+	if err := settleThreads(tx, now, reviewID, in.Resolve, by, eventID); err != nil {
+		return nil, err
 	}
 	for _, th := range in.Threads {
-		if _, err := OpenThread(tx, now, reviewID, th, actorID, "", "", eventID); err != nil {
+		if _, err := OpenThread(tx, now, reviewID, th, by.Actor, "", "", eventID); err != nil {
 			return nil, err
 		}
 	}
@@ -81,17 +126,27 @@ func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.Rev
 	}
 
 	ts := now.UTC().Truncate(time.Second)
+	round := rev.Round + 1
 	if _, err := tx.Exec(
-		`INSERT INTO review_rounds (review_id, round, actor_id, client, base_ref, focused, overall_note, verdict, submitted_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		reviewID, rev.Round+1, actorID, in.Client, rev.BaseRef, in.Focused, in.OverallNote, in.Verdict, ts); err != nil {
+		`INSERT INTO review_rounds (review_id, round, actor_id, client, base_ref, focused, overall_note, verdict, submitted_at,
+		                            needs_person, person, self_review)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text[], $11, $12)`,
+		reviewID, round, by.Actor, in.Client, rev.BaseRef, in.Focused, in.OverallNote, in.Verdict, ts,
+		needs, by.Person, selfReview); err != nil {
 		return nil, fmt.Errorf("record round of review %d: %w", reviewID, err)
 	}
-	if _, err := tx.Exec(`UPDATE reviews SET round = round + 1 WHERE id = $1`, reviewID); err != nil {
+	for _, h := range in.Heads {
+		if _, err := tx.Exec(
+			`INSERT INTO review_round_heads (review_id, round, repo, pr_number, head_sha, base_ref) VALUES ($1, $2, $3, $4, $5, $6)`,
+			reviewID, round, h.Repo, h.Number, h.HeadSHA, h.BaseRef); err != nil {
+			return nil, fmt.Errorf("record heads of review %d: %w", reviewID, err)
+		}
+	}
+	if _, err := tx.Exec(`UPDATE reviews SET round = $2 WHERE id = $1`, reviewID, round); err != nil {
 		return nil, fmt.Errorf("advance round of review %d: %w", reviewID, err)
 	}
 	if rev.Doc != 0 {
-		if err := decideReviewerLane(tx, ts, rev, actorID, decision); err != nil {
+		if err := decideReviewerLane(tx, ts, rev, by.Actor, decision); err != nil {
 			return nil, err
 		}
 	}
@@ -100,20 +155,23 @@ func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.Rev
 		return nil, err
 	}
 	r.State = review.State(r.Reviewers, r.Rounds, r.BaseRef, review.BlocksApproval(r.Threads))
+	if change != nil && (change.Gated() || rev.Task == "") {
+		r.State = stateOfGate(r.Gate.State)
+	}
 	if _, err := tx.Exec(`UPDATE reviews SET state = $2 WHERE id = $1`, reviewID, r.State); err != nil {
 		return nil, fmt.Errorf("set state of review %d: %w", reviewID, err)
 	}
 	subject := iri.CURIE(iri.Review(reviewID))
-	if err := recordReviewEvent(tx, ts, "wl:ReviewRoundSubmitted", subject, actorID, eventID, map[string]any{
+	if err := recordReviewEvent(tx, ts, "wl:ReviewRoundSubmitted", subject, by.Actor, eventID, map[string]any{
 		"wl:reviewRole": "reviewer", "wl:client": in.Client, "wl:focused": in.Focused, "wl:threadCount": len(in.Threads),
 	}); err != nil {
 		return nil, err
 	}
-	if err := recordReviewEvent(tx, ts, "wl:ReviewVerdictRecorded", subject, actorID, eventID,
+	if err := recordReviewEvent(tx, ts, "wl:ReviewVerdictRecorded", subject, by.Actor, eventID,
 		map[string]any{"wl:reviewVerdict": "wlc:" + in.Verdict}); err != nil {
 		return nil, err
 	}
-	if taskState == "in_review" && in.Verdict == "changes_requested" {
+	if taskState == "in_review" && in.Verdict == "changes_requested" && movesTask(change, by, rostered) {
 		if err := transitionKnown(tx, ts, rev.Task, taskState, "in_review", "in_progress", eventID); err != nil {
 			return nil, err
 		}
@@ -121,8 +179,89 @@ func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.Rev
 	return r, nil
 }
 
+// movesTask reports whether a changes_requested verdict sends the task back to
+// its worker. Under an advisory gate it moves nothing, and under any gate the
+// verdict of an agent nobody chose does not either.
+func movesTask(c *GateChange, by Reviewer, rostered bool) bool {
+	return c.Mode != review.GateAdvisory && (rostered || by.Person || slices.Contains(c.Agents, by.Actor))
+}
+
+// stateOfGate is reviews.state for a change whose gate says state.
+func stateOfGate(state string) string {
+	switch state {
+	case "approved":
+		return "approved"
+	case "rejected":
+		return "changes_requested"
+	}
+	return "open"
+}
+
+// checkHeads holds a verdict to the change it was cast on. A change with no gate
+// takes one without heads, from a client older than the gate; it never counts.
+func checkHeads(c *GateChange, heads []model.ReviewHead) error {
+	switch {
+	case len(heads) == 0 && (!c.Gated() || len(c.Pulls) == 0), review.SameHeads(heads, c.Pulls):
+		return nil
+	case len(heads) == 0:
+		return fmt.Errorf("a verdict on %s names the pull request heads it covers; read the review again: %w", c.Subject(), ErrHeadsMoved)
+	}
+	return fmt.Errorf("%s is not at the pull request heads this verdict covers; read the review again: %w", c.Subject(), ErrHeadsMoved)
+}
+
+// roundNeeds is the round's needs_person column: null when nobody judged the
+// change, so that an agent's approval does not count, else the server's reasons
+// and then the caller's.
+func roundNeeds(in model.ReviewRoundInput, by Reviewer) ([]string, error) {
+	out := slices.Clone(by.NeedsPerson)
+	for _, n := range in.NeedsPerson {
+		n = strings.Join(strings.Fields(n), " ")
+		if n == "" || slices.Contains(out, n) {
+			continue
+		}
+		if len(n) > maxNeedsPersonLength {
+			return nil, fmt.Errorf("a needs_person reason is at most %d bytes: %w", maxNeedsPersonLength, ErrInvalidInput)
+		}
+		out = append(out, n)
+	}
+	if len(in.NeedsPerson) > maxNeedsPerson {
+		return nil, fmt.Errorf("a round gives at most %d needs_person reasons: %w", maxNeedsPerson, ErrInvalidInput)
+	}
+	if by.Judged {
+		return nonNil(out), nil
+	}
+	return out, nil // nil unless the caller gave a reason
+}
+
+// settleThreads resolves the open threads the round settles, before its verdict
+// is judged. One that is closed already needs nothing. An agent settles its own
+// threads only: another reviewer's request is not its to drop.
+func settleThreads(tx *sql.Tx, now time.Time, reviewID int64, ids []int64, by Reviewer, eventID int64) error {
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
+		var review int64
+		var author, status string
+		err := tx.QueryRow(`SELECT coalesce(review_id, 0), author_id, status FROM review_threads WHERE id = $1`, id).
+			Scan(&review, &author, &status)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read thread %d: %w", id, err)
+		}
+		switch {
+		case review != reviewID:
+			return fmt.Errorf("thread %d is not a thread of review %d: %w", id, reviewID, ErrInvalidInput)
+		case status != "open":
+			continue
+		case !by.Person && author != by.Actor:
+			return fmt.Errorf("thread %d is %s's; only its author or a person resolves it: %w", id, author, ErrForbidden)
+		}
+		if _, err := ResolveThread(tx, now, id, by.Actor, "resolved", eventID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // lockReviewTask locks the task a change review is over and returns its state,
-// or "" for a document review. Lock order is task, then review: the close hook
+// or "" for a review of anything else. Lock order is task, then review: the close hook
 // in transitionKnown holds the task when it reaches the review, so a writer
 // that may transition the task takes the task first.
 func lockReviewTask(tx *sql.Tx, reviewID int64) (string, error) {
@@ -136,23 +275,40 @@ func lockReviewTask(tx *sql.Tx, reviewID int64) (string, error) {
 	return state, nil
 }
 
-// checkNotSelfApproval refuses a verdict from the task's active lease holder
-// or its assignee (WL-RULE-1321). No row records the agent session behind a
-// round, so the lease holder stands in for it.
-// ponytail: an author whose lease ended and who is not the assignee passes.
-func checkNotSelfApproval(tx *sql.Tx, taskID, actorID string) error {
-	var self bool
-	if err := tx.QueryRow(
-		`SELECT EXISTS (SELECT 1 FROM tasks t
-		                  LEFT JOIN leases l ON l.task_id = t.id AND l.released_at IS NULL
-		                 WHERE t.id = $1 AND $2 IN (t.assignee, l.actor_id))`,
-		taskID, actorID).Scan(&self); err != nil {
-		return fmt.Errorf("read lease and assignee of task %s: %w", taskID, err)
+// checkReviewer refuses a verdict on a change from somebody who may not decide it
+// (WL-RULE-1321), and reports whether it is a self review: a person deciding, in
+// their own session, a change their own agent wrote. Nobody decides while they
+// hold the task's lease. An agent never decides a change that is its own by
+// assignment or as the pull request's author, nor, where there is a gate, one
+// whose lease it held before. No row records the agent session behind a round,
+// so the lease holder stands in for it.
+func checkReviewer(ctx context.Context, tx *sql.Tx, c *GateChange, by Reviewer) (selfReview bool, err error) {
+	b, err := changeBars(ctx, tx, c, by.Actor)
+	if err != nil {
+		return false, err
 	}
-	if self {
-		return fmt.Errorf("self-approval: %s holds the lease or the assignment of task %s: %w", actorID, taskID, ErrForbidden)
+	switch {
+	case b.Lease || (b.Assignee && !by.Person):
+		return false, fmt.Errorf("self-approval: %s holds the lease or the assignment of task %s: %w", by.Actor, c.Task, ErrForbidden)
+	case by.Person:
+		return b.wrote(), nil
+	case b.Author:
+		return false, fmt.Errorf("self-approval: %s opened a pull request of %s: %w", by.Actor, c.Subject(), ErrForbidden)
+	case !c.Gated():
+		return false, nil
+	case b.HadLease:
+		return false, fmt.Errorf("self-approval: %s held the lease of task %s: %w", by.Actor, c.Task, ErrForbidden)
+	case by.TaskToken:
+		return false, fmt.Errorf("a task-scoped token decides no change: %w", ErrForbidden)
 	}
-	return nil
+	var kind string
+	if err := tx.QueryRowContext(ctx, `SELECT kind FROM actors WHERE id = $1`, by.Actor).Scan(&kind); err != nil {
+		return false, fmt.Errorf("read actor %s: %w", by.Actor, err)
+	}
+	if kind == "human" {
+		return false, fmt.Errorf("%s decides a change in the cockpit or with a `lode login` token, not through an agent: %w", by.Actor, ErrForbidden)
+	}
+	return false, nil
 }
 
 // decideReviewerLane resolves the reviewer's approvals lane at the review's
@@ -250,12 +406,20 @@ func submitChangeAuthorRound(tx *sql.Tx, now time.Time, rev *model.Review, threa
 	if !gitSHA.MatchString(in.BaseRef) {
 		return nil, fmt.Errorf("base_ref must be a 40-hex git sha, got %q: %w", in.BaseRef, ErrInvalidInput)
 	}
-	if in.BaseRef == rev.BaseRef {
+	change, err := openChange(context.Background(), tx, rev.ID)
+	if err != nil {
+		return nil, err
+	}
+	// Where there is a gate, Worklode may have advanced the review already.
+	if in.BaseRef == rev.BaseRef && !change.Gated() {
 		return nil, fmt.Errorf("nothing new to review: review %d is already at %s: %w", rev.ID, in.BaseRef, ErrInvalidInput)
 	}
-	open := map[int64]bool{}
+	open, held := map[int64]bool{}, map[int64]bool{}
 	for _, t := range threads {
 		open[t.ID] = t.Status == "open"
+		// The author does not drop a request the gate holds the change for,
+		// whatever became of its line.
+		held[t.ID] = change.Mode == review.GateEnforce && t.Intent == "change_request" && t.Author != actorID
 	}
 	ts := now.UTC().Truncate(time.Second)
 	for _, ra := range in.Reanchors {
@@ -263,6 +427,7 @@ func submitChangeAuthorRound(tx *sql.Tx, now time.Time, rev *model.Review, threa
 			return nil, fmt.Errorf("thread %d is not an open thread of review %d: %w", ra.Thread, rev.ID, ErrInvalidInput)
 		}
 		switch {
+		case ra.Status == "obsolete" && held[ra.Thread]:
 		case ra.Status == "obsolete":
 			if _, err := ResolveThread(tx, ts, ra.Thread, actorID, "obsolete", eventID); err != nil {
 				return nil, err
@@ -277,14 +442,18 @@ func submitChangeAuthorRound(tx *sql.Tx, now time.Time, rev *model.Review, threa
 		}
 		open[ra.Thread] = false
 	}
-	if _, err := tx.Exec(`UPDATE reviews SET base_ref = $2, round = round + 1, state = 'open' WHERE id = $1`,
-		rev.ID, in.BaseRef); err != nil {
-		return nil, fmt.Errorf("advance review %d: %w", rev.ID, err)
+	if in.BaseRef != rev.BaseRef {
+		if err := advanceReview(tx, rev.ID, in.BaseRef); err != nil {
+			return nil, err
+		}
 	}
 	if err := recordReviewEvent(tx, ts, "wl:ReviewRoundSubmitted", iri.CURIE(iri.Review(rev.ID)), actorID, eventID, map[string]any{
 		"wl:reviewRole": "author", "wl:client": in.Client, "wl:focused": in.Focused, "wl:threadCount": 0,
 	}); err != nil {
 		return nil, err
+	}
+	if rev.Task == "" {
+		return getReview(context.Background(), tx, rev.ID)
 	}
 	var state string
 	if err := tx.QueryRow(`SELECT state FROM tasks WHERE id = $1`, rev.Task).Scan(&state); err != nil {
@@ -296,6 +465,14 @@ func submitChangeAuthorRound(tx *sql.Tx, now time.Time, rev *model.Review, threa
 		}
 	}
 	return getReview(context.Background(), tx, rev.ID)
+}
+
+// advanceReview moves a change review to the commit baseRef, a new round.
+func advanceReview(tx *sql.Tx, id int64, baseRef string) error {
+	if _, err := tx.Exec(`UPDATE reviews SET base_ref = $2, round = round + 1, state = 'open' WHERE id = $1`, id, baseRef); err != nil {
+		return fmt.Errorf("advance review %d: %w", id, err)
+	}
+	return nil
 }
 
 // CloseReview closes an open review with outcome and emits wl:ReviewClosed.
@@ -313,7 +490,9 @@ func CloseReview(tx *sql.Tx, now time.Time, reviewID int64, outcome string, even
 
 // closeTaskReview closes the task's open review, if any, with outcome. The
 // caller holds the task row, and CloseReview moves no task, so a close cannot
-// re-enter transitionKnown.
+// re-enter transitionKnown. A task lands when its first repository does, and the
+// gate still needs the review for a pull request open in another: the review loop
+// closes it after the last one (GateReviewWork).
 func closeTaskReview(tx *sql.Tx, now time.Time, taskID, outcome string, eventID int64) error {
 	var id int64
 	err := tx.QueryRow(`SELECT id FROM reviews WHERE task_id = $1 AND closed_at IS NULL`, taskID).Scan(&id)
@@ -322,6 +501,11 @@ func closeTaskReview(tx *sql.Tx, now time.Time, taskID, outcome string, eventID 
 	}
 	if err != nil {
 		return fmt.Errorf("read open review of task %s: %w", taskID, err)
+	}
+	if c, err := openChange(context.Background(), tx, id); err != nil {
+		return err
+	} else if c.Gated() && len(c.Pulls) > 0 {
+		return nil
 	}
 	return CloseReview(tx, now, id, outcome, eventID)
 }

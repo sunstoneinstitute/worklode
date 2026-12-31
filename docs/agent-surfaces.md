@@ -224,7 +224,7 @@ A task-scoped token cannot decide at all.
 
 ## Reviewing a document or a change
 
-`lode review` drives a document or task-change review over `/api/v1/reviews` (WL-REQ-1775):
+`lode review` drives a document or change review over `/api/v1/reviews` (WL-REQ-1775):
 `add <doc-ref|task-id> [--base-ref <sha>] [--reason "…"] [--allow-ready]`, `list [--mine] [--open]`, `show <review-id> [--json]`,
 `comment <review-id> --quote "…" --intent question|change_request|note --body "…"`,
 `comment <review-id> --thread <thread-id> --body "…"`, `resolve <thread-id>`,
@@ -237,8 +237,14 @@ nothing on timeout). `--quote` must occur exactly once in the document's
 current text, the rendered body for a spec. On a change review,
 `comment --anchor <repo>:<path>:<additions|deletions>:<line> [--anchor-text …]`
 opens a thread on a line, `submit` posts HEAD and re-anchors the open threads
-(one stage line per thread on stdout), and `show` prints the raw diff when run
-in the checkout. `show` prints the guide (or "no guide", or STALE) before the
+(one stage line per thread on stdout), and `show` prints the raw diff, from the
+checkout or else from GitHub. Where the project has a review gate, a verdict
+covers commits (WL-REQ-1777). `show` remembers the pull request commits it
+printed, one file per review in `~/.cache/worklode/reviews/`, and fails without
+remembering them when a pull request was pushed to while it read the diff. `approve` and `set verdict` send
+those, and are refused when a pull request changed since. When `show` was not run
+on the machine, as in the MCP `lode` tool, they cover the commits Worklode has
+now. Stderr names the commits either way. `show` prints the guide (or "no guide", or STALE) before the
 threads and `--json` embeds it. The `worklode` skill's "Reviewing a document or a change" section names
 `exec`, `show --json`, `comment` and `approve`.
 
@@ -252,7 +258,7 @@ offset of the run's first byte, and each section heading is its own run with
 copy is never read back. The sidecar is. The flag is exclusive with `--version`
 and `--editable`.
 
-`lode review import --review <id> [--anchors <sidecar>] < result.json` is
+`lode review import --review <id> [--anchors <sidecar>] [--heads <file>] < result.json` is
 crit's `on_finish_*` hook target (WL-REQ-1776). It reads crit's finish payload
 on stdin, saves it as `finish.json` beside the sidecar (the temp directory
 without one) so a failed import can be re-run from it, and posts one reviewer
@@ -262,6 +268,10 @@ comment (the server classifies it, WL-REQ-1885), and review- and file-level
 comments as the round's overall note. A document review needs `--anchors`:
 heading lines are trimmed off a span and a span crossing a section is split.
 Comments whose anchor already has a thread are skipped, so re-running is safe.
+On a gated change the round covers the commits in `--heads`, else the ones
+`lode review show` or `exec` last showed. It is refused when a pull request
+changed since, or when the checkout is at none of them, and on a gated change with
+several pull requests: crit shows one checkout, and a verdict covers them all.
 Stdout is one line naming the round and the counts; trimmed, split and folded
 comments are named on stderr.
 
@@ -269,10 +279,13 @@ comments are named on stderr.
 (WL-REQ-1776): it launches crit with `HOME` set to a fresh temp directory
 holding a `.crit.config.json` copied from the user's, with `author` set to the
 caller and both `on_finish_*` hooks set to `lode review import --review <id>`
-(plus `--anchors` for a document). A document is written there with `lode doc
-show --anchors` and crit runs on the copy; a change runs `crit` in the task's
-worktree, which must be on the task's branch and hold no `.crit.config.json`
-or `.crit/hooks/`. `--focused` sets `LODE_REVIEW_FOCUSED=1` for the hook. On
+(plus `--anchors` for a document, and `--heads` for a gated change, naming the
+desk's `heads.json`). A document is written there with `lode doc
+show --anchors` and crit runs on the copy; a change runs `crit` in its
+worktree, which must hold no `.crit.config.json` or `.crit/hooks/`. The worktree
+must be on the task's branch, and at the pull request's commit on a gated change
+or a pull request with no task. A gated change with several pull requests is
+refused, with the commands that review it. `--focused` sets `LODE_REVIEW_FOCUSED=1` for the hook. On
 exit it prints the rounds that landed, or how to re-run the import from the
 desk's `finish.json`. `lode doctor`'s `crit` row warns when crit is missing or
 not at the tag in `internal/review/critjson/PIN`.

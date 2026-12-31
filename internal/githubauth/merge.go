@@ -11,9 +11,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 )
 
 // GitHubError is a status GitHub returned with its own explanation of it.
@@ -27,6 +29,9 @@ type GitHubError struct {
 func (e *GitHubError) Error() string {
 	return fmt.Sprintf("github: status %d: %s", e.Status, e.Message)
 }
+
+// errReplyTooLarge is a reply over the caller's limit.
+var errReplyTooLarge = errors.New("reply exceeds the limit")
 
 // maxGitHubBody bounds what a reply may cost us in memory. Every reply these
 // calls read is a small JSON object.
@@ -84,7 +89,7 @@ func githubRaw(ctx context.Context, method, url, auth, accept string, body io.Re
 		return nil, &GitHubError{Status: resp.StatusCode, Message: githubMessage(raw, resp.Status)}
 	}
 	if int64(len(raw)) > limit {
-		return nil, fmt.Errorf("github %s %s: reply exceeds %d bytes", method, url, limit)
+		return nil, fmt.Errorf("github %s %s: %w of %d bytes", method, url, errReplyTooLarge, limit)
 	}
 	return raw, nil
 }
@@ -133,34 +138,91 @@ func (a *AppAuth) PRNodeID(ctx context.Context, repo string, number int64) (stri
 	return pr.NodeID, nil
 }
 
-// EnqueuePR adds a pull request to its repository's merge queue. GraphQL,
-// not REST: GitHub refuses a REST merge on a queue-protected branch, and
-// enqueuePullRequest is the only API that queues one.
-//
-// A GraphQL refusal arrives as a 200 with an errors array. It is a refusal
-// all the same, so it comes back as a *GitHubError the merge route maps to a
-// 409 like any other 4xx.
-func (a *AppAuth) EnqueuePR(ctx context.Context, repo, nodeID string) error {
+// graphQL runs one query or mutation and decodes its data into data, when set. A
+// GraphQL error arrives as a 200 with an errors array, and comes back as a
+// *GitHubError a caller maps to a 409 like any other 4xx. It may be a refusal, a
+// rate limit or a failure at GitHub: nothing here tells them apart.
+func (a *AppAuth) graphQL(ctx context.Context, repo, query string, vars map[string]any, data any) error {
 	token, err := a.InstallationToken(ctx, repo)
 	if err != nil {
 		return err
 	}
-	in := map[string]any{
-		"query":     `mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){clientMutationId}}`,
-		"variables": map[string]any{"id": nodeID},
-	}
 	var out struct {
+		Data   json.RawMessage `json:"data"`
 		Errors []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	if err := githubCall(ctx, http.MethodPost, a.BaseURL+"/graphql", "Bearer "+token, in, &out); err != nil {
+	if err := githubCall(ctx, http.MethodPost, a.BaseURL+"/graphql", "Bearer "+token,
+		map[string]any{"query": query, "variables": vars}, &out); err != nil {
 		return err
 	}
 	if len(out.Errors) > 0 {
 		return &GitHubError{Status: http.StatusUnprocessableEntity, Message: out.Errors[0].Message}
 	}
+	if data == nil {
+		return nil
+	}
+	if err := json.Unmarshal(out.Data, data); err != nil {
+		return fmt.Errorf("decode github graphql data: %w", err)
+	}
 	return nil
+}
+
+// EnqueuePR adds a pull request to its repository's merge queue. GraphQL,
+// not REST: GitHub refuses a REST merge on a queue-protected branch, and
+// enqueuePullRequest is the only API that queues one. GitHub refuses when the pull
+// request's head is not head, which is "" when any will do.
+func (a *AppAuth) EnqueuePR(ctx context.Context, repo, nodeID, head string) error {
+	vars := map[string]any{"id": nodeID}
+	if head == "" {
+		return a.graphQL(ctx, repo, `mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){clientMutationId}}`, vars, nil)
+	}
+	vars["head"] = head
+	return a.graphQL(ctx, repo,
+		`mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$head}){clientMutationId}}`, vars, nil)
+}
+
+// DequeuePR takes a pull request out of the merge queue.
+func (a *AppAuth) DequeuePR(ctx context.Context, repo, nodeID string) error {
+	return a.graphQL(ctx, repo, `mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}`, map[string]any{"id": nodeID}, nil)
+}
+
+// InMergeQueue reports whether a pull request is in the merge queue now.
+func (a *AppAuth) InMergeQueue(ctx context.Context, repo, nodeID string) (bool, error) {
+	var out struct {
+		Node struct {
+			Queued *bool `json:"isInMergeQueue"`
+		} `json:"node"`
+	}
+	if err := a.graphQL(ctx, repo, `query($id:ID!){node(id:$id){... on PullRequest{isInMergeQueue}}}`, map[string]any{"id": nodeID}, &out); err != nil {
+		return false, err
+	}
+	if out.Node.Queued == nil {
+		return false, fmt.Errorf("github does not say whether %s of %s is in the merge queue", nodeID, repo)
+	}
+	return *out.Node.Queued, nil
+}
+
+// EnableAutoMerge leaves a pull request for GitHub to merge, or to put in its
+// merge queue, once its required checks pass. GitHub refuses when the pull
+// request's head is not head now, but keeps it armed when somebody pushes later.
+// method is MergeMethod's.
+func (a *AppAuth) EnableAutoMerge(ctx context.Context, repo, nodeID, head, method string) error {
+	vars := map[string]any{"id": nodeID, "head": head}
+	if method == "" {
+		return a.graphQL(ctx, repo,
+			`mutation($id:ID!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$head}){clientMutationId}}`, vars, nil)
+	}
+	vars["method"] = strings.ToUpper(method)
+	return a.graphQL(ctx, repo,
+		`mutation($id:ID!,$head:GitObjectID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$head,mergeMethod:$method}){clientMutationId}}`, vars, nil)
+}
+
+// DisableAutoMerge undoes EnableAutoMerge.
+func (a *AppAuth) DisableAutoMerge(ctx context.Context, repo, nodeID string) error {
+	return a.graphQL(ctx, repo,
+		`mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}`, map[string]any{"id": nodeID}, nil)
 }
 
 // MergeMethod is the merge method MergePR should use on repo: the first of
@@ -196,8 +258,9 @@ func (a *AppAuth) MergeMethod(ctx context.Context, repo string) (string, error) 
 }
 
 // MergePR merges a pull request through the REST merge endpoint with method
-// (see MergeMethod). An empty method leaves the choice to GitHub.
-func (a *AppAuth) MergePR(ctx context.Context, repo string, number int64, method string) error {
+// (see MergeMethod). An empty method leaves the choice to GitHub. GitHub answers
+// 409 when the pull request's head is not head, which is "" when any will do.
+func (a *AppAuth) MergePR(ctx context.Context, repo string, number int64, method, head string) error {
 	url, err := a.prURL(repo, number)
 	if err != nil {
 		return err
@@ -209,6 +272,9 @@ func (a *AppAuth) MergePR(ctx context.Context, repo string, number int64, method
 	in := map[string]any{}
 	if method != "" {
 		in["merge_method"] = method
+	}
+	if head != "" {
+		in["sha"] = head
 	}
 	return githubCall(ctx, http.MethodPut, url+"/merge", "Bearer "+token, in, nil)
 }

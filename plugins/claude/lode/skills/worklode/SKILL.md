@@ -183,11 +183,13 @@ lands each finish as a round (`--focused` applies the guide's skims). An agent
 works through the API: `lode review show <review-id> --json`, then `lode review
 comment <review-id> --quote "…" --intent question|change_request|note --body
 "…"` or `--thread <thread-id> --body "…"`, then `lode review approve
-<review-id>`. On a task's change, open a thread with `--anchor
+<review-id>`. On a change, open a thread with `--anchor
 <repo>:<path>:<additions|deletions>:<line> --anchor-text "…"` in place of
 `--quote`, and read the diff at the end of `lode review show <review-id>`
-without `--json`. Neither needs a checkout: without one, both read the task's
-pull request on GitHub. `lode review --help` lists the rest.
+without `--json`. Neither needs a checkout: without one, both read the pull
+request on GitHub. An approval covers the commits `lode review show` last
+showed, and is refused when the pull request changed since: read it again.
+`lode review --help` lists the rest.
 
 ## Docs, briefly
 

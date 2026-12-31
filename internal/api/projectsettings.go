@@ -45,6 +45,7 @@ func (s *server) patchProjectSettings(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
+	s.kickReviewGate()
 
 	p, err := s.st.GetProject(r.Context(), id)
 	if err != nil {

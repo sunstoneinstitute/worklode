@@ -44,10 +44,10 @@ func (s *server) recordReviewEvent(w http.ResponseWriter, r *http.Request, event
 }
 
 // allowTaskSubject is the task half of a review route's permission: the route
-// guard decided the doc permission, and a review with a task subject also
-// needs perm. task is "" for a document or rule review. It writes the 403.
-func allowTaskSubject(w http.ResponseWriter, r *http.Request, task string, perm Permission) bool {
-	if task == "" {
+// guard decided the doc permission, and a review of a change also needs perm.
+// change is false for a document or rule review. It writes the 403.
+func allowTaskSubject(w http.ResponseWriter, r *http.Request, change bool, perm Permission) bool {
+	if !change {
 		return true
 	}
 	if d := Decide(Request{Subject: subjectFrom(r), Permission: perm}); !d.Allowed {
@@ -59,12 +59,12 @@ func allowTaskSubject(w http.ResponseWriter, r *http.Request, task string, perm 
 
 // allowReview is allowTaskSubject for a route that names the review by id.
 func (s *server) allowReview(w http.ResponseWriter, r *http.Request, id int64, perm Permission) bool {
-	task, err := s.st.ReviewTask(r.Context(), id)
+	change, err := s.st.IsChangeReview(r.Context(), id)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return false
 	}
-	return allowTaskSubject(w, r, task, perm)
+	return allowTaskSubject(w, r, change, perm)
 }
 
 // refreshOpenThreads sets worklode_review_open_threads from a count after a
@@ -85,7 +85,7 @@ func (s *server) openReview(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	if !allowTaskSubject(w, r, req.Task, permTaskWrite) {
+	if !allowTaskSubject(w, r, req.Task != "", permTaskWrite) {
 		return
 	}
 	actorID, now := actorIDFrom(r), s.st.Now()
@@ -100,14 +100,24 @@ func (s *server) openReview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, rev)
 }
 
-// listReviews handles GET /api/v1/reviews.
+// listReviews handles GET /api/v1/reviews. waiting is about the caller, so the
+// answer depends on who asks.
 func (s *server) listReviews(w http.ResponseWriter, r *http.Request) {
 	var p model.ReviewListParams
 	if err := readQuery(r, &p); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	list, err := s.st.ListReviews(r.Context(), p)
+	var list []model.Review
+	var err error
+	if p.Waiting {
+		var person bool
+		if person, err = s.decidesAsPerson(r); err == nil {
+			list, err = s.st.WaitingReviews(r.Context(), p, actorIDFrom(r), person)
+		}
+	} else {
+		list, err = s.st.ListReviews(r.Context(), p)
+	}
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -127,7 +137,7 @@ func (s *server) getReview(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	if !allowTaskSubject(w, r, rev.Task, permTaskRead) {
+	if !allowTaskSubject(w, r, rev.IsChange(), permTaskRead) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rev)
@@ -255,15 +265,24 @@ func (s *server) resolveThread(w http.ResponseWriter, r *http.Request) {
 	if req.Status == "" {
 		req.Status = "resolved"
 	}
-	actorID, now := actorIDFrom(r), s.st.Now()
+	person, err := s.decidesAsPerson(r)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	by, now := store.Reviewer{Actor: actorIDFrom(r), Person: person}, s.st.Now()
 	var th *model.ReviewThread
 	if err := s.recordReviewEvent(w, r, "review.thread_resolved", map[string]any{"thread": tid}, req,
 		func(tx *sql.Tx, eventID int64) (err error) {
-			th, err = store.ResolveThread(tx, now, tid, actorID, req.Status, eventID)
+			if err := store.CheckThreadResolver(tx, tid, by); err != nil {
+				return err
+			}
+			th, err = store.ResolveThread(tx, now, tid, by.Actor, req.Status, eventID)
 			return err
 		}); err != nil {
 		return
 	}
+	s.kickReviewGate()
 	s.refreshOpenThreads(r)
 	writeJSON(w, http.StatusOK, th)
 }
@@ -315,7 +334,8 @@ func (s *server) ruleThreads(w http.ResponseWriter, r *http.Request) {
 // submitRound handles POST /api/v1/reviews/{id}/rounds. A body with a
 // verdict is a reviewer round; one with base_ref and no verdict is an author
 // round (WL-REQ-1323). client defaults to cli; the store refuses a value
-// outside the WL-REQ-1322 CHECK with 422.
+// outside the WL-REQ-1322 CHECK with 422. A verdict on pull request heads that
+// moved since is a 409, and nothing of the round is kept (WL-REQ-1777).
 func (s *server) submitRound(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathInt64(w, r, "id")
 	if !ok || !s.allowReview(w, r, id, permTaskWrite) {
@@ -338,18 +358,43 @@ func (s *server) submitRound(w http.ResponseWriter, r *http.Request) {
 		// Before the store write, never inside it (WL-REQ-1885).
 		s.classifyIntents(r, id, req.Threads)
 	}
-	submit := store.SubmitReviewerRound
-	if req.Verdict == "" {
-		submit = store.SubmitAuthorRound
+	by := store.Reviewer{Actor: actorIDFrom(r), TaskToken: subjectFrom(r).TaskID != ""}
+	if req.Verdict != "" {
+		person, err := s.decidesAsPerson(r)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		by.Person = person && req.Client != "agent"
+		if !s.judgeFiles(w, r, id, req, &by) {
+			return
+		}
 	}
-	actorID, now := actorIDFrom(r), s.st.Now()
+	now := s.st.Now()
 	var rev *model.Review
 	if err := s.recordReviewEvent(w, r, "review.round_submitted", map[string]any{"review": id}, req,
 		func(tx *sql.Tx, eventID int64) (err error) {
-			rev, err = submit(tx, now, id, req, actorID, eventID)
+			if req.Verdict == "" {
+				rev, err = store.SubmitAuthorRound(tx, now, id, req, by.Actor, eventID)
+			} else {
+				rev, err = store.SubmitReviewerRound(tx, now, id, req, by, eventID)
+			}
 			return err
 		}); err != nil {
+		if req.Verdict != "" {
+			reason := "other"
+			switch {
+			case errors.Is(err, store.ErrHeadsMoved):
+				reason = "heads"
+			case errors.Is(err, store.ErrForbidden):
+				reason = "reviewer"
+			}
+			s.reviewMetrics.RoundRefused(reason)
+		}
 		return
+	}
+	if rev.IsChange() {
+		s.kickReviewGate()
 	}
 	s.reviewMetrics.Round(rev.Subject, req.Client)
 	if req.Verdict != "" {
@@ -359,7 +404,7 @@ func (s *server) submitRound(w http.ResponseWriter, r *http.Request) {
 		for _, th := range req.Threads {
 			s.reviewMetrics.Thread(th.Intent)
 		}
-		if len(req.Threads) > 0 {
+		if len(req.Threads) > 0 || len(req.Resolve) > 0 {
 			s.refreshOpenThreads(r)
 		}
 	}
@@ -383,6 +428,8 @@ func (s *server) classifyIntents(r *http.Request, reviewID int64, threads []mode
 			if t, err := s.st.GetTask(r.Context(), rev.Task); err == nil {
 				subject.Title = string(t.Title)
 			}
+		case len(rev.Pulls) == 1:
+			subject.Title = rev.Pulls[0].Title
 		}
 	}
 	state, questions := review.IntentQuestions(subject, threads)
@@ -421,7 +468,7 @@ func (s *server) getRound(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	if !allowTaskSubject(w, r, rev.Task, permTaskRead) {
+	if !allowTaskSubject(w, r, rev.IsChange(), permTaskRead) {
 		return
 	}
 	for _, rd := range rev.Rounds {
@@ -504,7 +551,7 @@ var reviewRouteDocs = map[string]routeDoc{
 		params:    model.ReviewListParams{},
 	},
 	"GET /api/v1/reviews/{id}": {
-		summary:   "Get a review with its threads, messages and rounds",
+		summary:   "Get a review with its threads, messages and rounds, and for a change its open pull requests and gate",
 		responses: map[int]any{http.StatusOK: model.Review{}},
 	},
 	"POST /api/v1/reviews/{id}/threads": {
@@ -551,7 +598,11 @@ var reviewRouteDocs = map[string]routeDoc{
 		summary: "Submit a reviewer round (verdict set) or an author round (base_ref set, no verdict)",
 		request: model.ReviewRoundInput{},
 		responses: map[int]any{http.StatusCreated: model.Review{},
-			http.StatusForbidden: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
+			http.StatusBadRequest: model.ErrorResponse{}, http.StatusForbidden: model.ErrorResponse{},
+			http.StatusNotFound: model.ErrorResponse{}, http.StatusConflict: model.ErrorResponse{},
+			http.StatusRequestEntityTooLarge: model.ErrorResponse{},
+			http.StatusUnprocessableEntity:   model.ErrorResponse{}, http.StatusBadGateway: model.ErrorResponse{},
+			http.StatusServiceUnavailable: model.ErrorResponse{}},
 	},
 	"GET /api/v1/reviews/{id}/rounds/{n}": {
 		summary:   "Get one reviewer round of a review",

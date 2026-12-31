@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -120,7 +121,7 @@ func TestEnqueuePR(t *testing.T) {
 	f := &mergeFixture{}
 	a := f.start(t)
 
-	if err := a.EnqueuePR(context.Background(), "acme/app", "PR_node7"); err != nil {
+	if err := a.EnqueuePR(context.Background(), "acme/app", "PR_node7", ""); err != nil {
 		t.Fatalf("EnqueuePR: %v", err)
 	}
 	if !f.called("POST", "/graphql") {
@@ -134,6 +135,36 @@ func TestEnqueuePR(t *testing.T) {
 	}
 }
 
+// Each mutation names the pull request, and those that lead to a merge the head
+// they are for.
+func TestPinnedMutations(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		call func(a *AppAuth) error
+		want []string
+	}{
+		"enqueue": {func(a *AppAuth) error { return a.EnqueuePR(ctx, "acme/app", "PR_node7", "c0ffee") },
+			[]string{"enqueuePullRequest", "expectedHeadOid:$head", `"head":"c0ffee"`}},
+		"auto-merge": {func(a *AppAuth) error { return a.EnableAutoMerge(ctx, "acme/app", "PR_node7", "c0ffee", "squash") },
+			[]string{"enablePullRequestAutoMerge", "expectedHeadOid:$head", `"head":"c0ffee"`, `"method":"SQUASH"`}},
+		"auto-merge, no method": {func(a *AppAuth) error { return a.EnableAutoMerge(ctx, "acme/app", "PR_node7", "c0ffee", "") },
+			[]string{"enablePullRequestAutoMerge", "expectedHeadOid:$head", `"head":"c0ffee"`}},
+		"disarm":  {func(a *AppAuth) error { return a.DisableAutoMerge(ctx, "acme/app", "PR_node7") }, []string{"disablePullRequestAutoMerge"}},
+		"dequeue": {func(a *AppAuth) error { return a.DequeuePR(ctx, "acme/app", "PR_node7") }, []string{"dequeuePullRequest"}},
+	} {
+		f := &mergeFixture{}
+		if err := tc.call(f.start(t)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, want := range append(tc.want, "PR_node7") {
+			if sent := f.body("/graphql"); !strings.Contains(sent, want) {
+				t.Errorf("%s sent %s, want it to name %s", name, sent, want)
+			}
+		}
+	}
+}
+
 // GraphQL explains a refusal in a 200's body. It is still a refusal, so it
 // comes back typed, with GitHub's message and a 4xx status.
 func TestEnqueuePRGraphQLError(t *testing.T) {
@@ -141,7 +172,7 @@ func TestEnqueuePRGraphQLError(t *testing.T) {
 	f := &mergeFixture{graphQLError: "Pull request is in a draft state"}
 	a := f.start(t)
 
-	err := a.EnqueuePR(context.Background(), "acme/app", "PR_node7")
+	err := a.EnqueuePR(context.Background(), "acme/app", "PR_node7", "")
 	var ghErr *GitHubError
 	if !errors.As(err, &ghErr) {
 		t.Fatalf("EnqueuePR error = %v, want a *GitHubError", err)
@@ -160,14 +191,14 @@ func TestMergePR(t *testing.T) {
 	f := &mergeFixture{}
 	a := f.start(t)
 
-	if err := a.MergePR(context.Background(), "acme/app", 7, "squash"); err != nil {
+	if err := a.MergePR(context.Background(), "acme/app", 7, "squash", "c0ffee"); err != nil {
 		t.Fatalf("MergePR: %v", err)
 	}
 	if !f.called("PUT", "/repos/acme/app/pulls/7/merge") {
 		t.Fatal("the merge endpoint was never called")
 	}
-	if sent := f.body("/repos/acme/app/pulls/7/merge"); !strings.Contains(sent, `"merge_method":"squash"`) {
-		t.Errorf("merge body = %s, want the method", sent)
+	if sent := f.body("/repos/acme/app/pulls/7/merge"); !strings.Contains(sent, `"merge_method":"squash"`) || !strings.Contains(sent, `"sha":"c0ffee"`) {
+		t.Errorf("merge body = %s, want the method and the head", sent)
 	}
 }
 
@@ -177,7 +208,7 @@ func TestMergePRRefused(t *testing.T) {
 	f := &mergeFixture{mergeStatus: http.StatusMethodNotAllowed}
 	a := f.start(t)
 
-	err := a.MergePR(context.Background(), "acme/app", 7, "")
+	err := a.MergePR(context.Background(), "acme/app", 7, "", "")
 	var ghErr *GitHubError
 	if !errors.As(err, &ghErr) {
 		t.Fatalf("MergePR error = %v, want a *GitHubError", err)
@@ -209,6 +240,36 @@ func TestMergeMethod(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Errorf("MergeMethod(%v) = %q, want %q", tc.repo, got, tc.want)
+		}
+	}
+}
+
+// Only GitHub's own yes or no says whether a pull request is queued: an error, or
+// an answer that leaves it out, is neither.
+func TestInMergeQueue(t *testing.T) {
+	t.Parallel()
+	for reply, want := range map[string]string{
+		`{"data":{"node":{"isInMergeQueue":true}}}`:                                "true <nil>",
+		`{"data":{"node":{"isInMergeQueue":false}}}`:                               "false <nil>",
+		`{"data":{"node":null}}`:                                                   "false github does not say whether PR_node7 of acme/app is in the merge queue",
+		`{"data":{"node":null},"errors":[{"type":"RATE_LIMITED","message":"no"}]}`: "false github: status 422: no",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/acme/app/installation":
+				io.WriteString(w, `{"id":7}`)
+			case "/app/installations/7/access_tokens":
+				io.WriteString(w, `{"token":"ghs_test"}`)
+			default:
+				io.WriteString(w, reply)
+			}
+		}))
+		a := (&mergeFixture{}).start(t)
+		a.BaseURL = srv.URL
+		queued, err := a.InMergeQueue(context.Background(), "acme/app", "PR_node7")
+		srv.Close()
+		if got := fmt.Sprint(queued, " ", err); got != want {
+			t.Errorf("%s = %q, want %q", reply, got, want)
 		}
 	}
 }
