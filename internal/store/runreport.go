@@ -134,15 +134,16 @@ func (s *Store) namedNotTaken(ctx context.Context, run *model.Run) ([]model.RunL
 
 // leftBefore lists what the runs before this one left to a person in its
 // projects, as long as nobody has seen to it: nobody has claimed or been given
-// the task, no later run has tried it, and it is not done. What the next run
-// goes on with unasked is not a person's.
+// the task, no later run has tried it, and it is not done. A review that asks for
+// changes is not somebody seeing to it. What the next run goes on with unasked is
+// not a person's.
 func (s *Store) leftBefore(ctx context.Context, run *model.Run) ([]model.RunLeftBefore, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT a.run_id, a.task_id, a.state, a.park_reason, t.state
 		   FROM run_attempts a JOIN tasks t ON t.id = a.task_id
 		  WHERE a.run_id < $1 AND a.state = 'parked' AND t.project_id = ANY ($2) AND t.deleted_at IS NULL
 		    AND NOT (a.park_reason IN (`+nextRunGoesOn+`) AND a.pr_number = 0)
-		    AND coalesce(t.assignee, '') = '' AND t.state <> 'in_progress'
+		    AND coalesce(t.assignee, '') = '' AND (t.state <> 'in_progress' OR `+sentBackInWorklode+`)
 		    AND NOT EXISTS (SELECT 1 FROM run_attempts later WHERE later.task_id = a.task_id AND later.id > a.id)
 		    AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.task_id = a.task_id AND l.id > a.lease_id)
 		  ORDER BY a.run_id, a.id`, run.ID, run.Limits.Projects)

@@ -796,6 +796,62 @@ func TestRunTakesUpWhatWasSentBackInWorklode(t *testing.T) {
 	}
 }
 
+// TestReviewerAgentIsNeverSatisfied: runs repair a change for a reviewer agent night
+// after night, as often as one run may repair it. Then it is a person's: the gate says
+// so, no request of the agent counts any more, and later reports name the task.
+func TestReviewerAgentIsNeverSatisfied(t *testing.T) {
+	t.Parallel()
+	f := newRunGateFixture(t, "enforce")
+	f.task()
+	r := f.start(nil)
+	a := f.built(r, new([]string{}))
+	f.park(r, a.ID, model.ParkWaits)
+	f.end(r)
+	head, first, repaired := headA, a, 0
+	var p model.RunPullRequest
+	for {
+		*f.now = f.now.Add(time.Hour)
+		f.round("changes_requested", head, theBot())
+		*f.now = f.now.Add(23 * time.Hour)
+		r = f.start(nil)
+		if p = r.PullRequests[0]; len(p.Gate.NeedsPerson) > 0 || repaired > 5 {
+			break
+		}
+		n := f.sentBack(r, model.SentBack{Repo: p.Repo, Number: p.Number, HeadSHA: p.HeadSHA, By: "bot", At: p.Gate.Asked[0].At})
+		if n.Attempt == nil {
+			t.Fatalf("after %d repairs the run took %+v", repaired, n)
+		}
+		repaired++
+		f.settle(r, n.Agent.ID, usd, model.AgentDone)
+		head = fmt.Sprintf("%040d", repaired)
+		putPR(t, f.s, a.Task, prHead(runRepo, 7, head))
+		a = f.update(r, n.Attempt.ID, model.UpdateAttemptInput{State: new(model.AttemptWaiting), HeadSHA: &head, NeedsPerson: new([]string{})})
+		gateReviews(t, f.s)
+		f.park(r, a.ID, model.ParkWaits)
+		f.end(r)
+	}
+	if want := f.limits().MaxRepairs; repaired != want {
+		t.Errorf("runs repaired it %d times, want %d", repaired, want)
+	}
+	if want := []string{"bot asked for changes 3 times in a row"}; p.Gate.State != "rejected" || !slices.Equal(p.Gate.NeedsPerson, want) {
+		t.Errorf("gate = %+v, want it to need a person for %q", p.Gate, want)
+	}
+	rep, err := f.s.RunReport(t.Context(), r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []model.RunLeftBefore{{Run: a.RunID, Task: first.Task}}; !slices.Equal(rep.StillOpen, want) {
+		t.Errorf("left before this run = %+v, want %+v", rep.StillOpen, want)
+	}
+
+	// Whatever a person decides begins it anew.
+	f.end(r)
+	f.round("changes_requested", head, person("a"))
+	if p = f.start(nil).PullRequests[0]; len(p.Gate.NeedsPerson) != 0 || len(p.Gate.Asked) != 2 {
+		t.Errorf("gate = %+v once a person has asked, want both to ask, and nothing else to need one", p.Gate)
+	}
+}
+
 // TestAnsweredAt: a request counts as answered from the newest agent on. An
 // attempt without an agent answers none, and neither does one that was cut short.
 func TestAnsweredAt(t *testing.T) {

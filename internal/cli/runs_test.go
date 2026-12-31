@@ -457,7 +457,7 @@ func TestReportGroupsByWhatHolds(t *testing.T) {
 // says, and puts first what needs the person.
 func TestReportSaysWhoseReview(t *testing.T) {
 	t.Parallel()
-	items := reportItems(8, model.ParkWaits)
+	items := reportItems(9, model.ParkWaits)
 	gate := func(mode, state, summary string) *model.RunGate {
 		return &model.RunGate{ReviewGate: model.ReviewGate{Mode: mode, State: state, Summary: summary}, HeadSHA: "abc", Review: 31}
 	}
@@ -470,10 +470,14 @@ func TestReportSaysWhoseReview(t *testing.T) {
 	items[6].Reason, items[6].Note, items[6].Gate = model.ParkReview, "It changes the CI settings.", gate("enforce", "missing", "Waits for a review by bot")
 	items[7].Reason, items[7].Gate = model.ParkClosed, gate("enforce", "missing", "Worklode knows of no open pull request #107")
 	items[7].Gate.HeadSHA = ""
+	items[8].Gate = gate("enforce", "rejected", "bot asks for changes")
+	items[8].Gate.Asked, items[8].Gate.NeedsPerson = []model.GateRequest{{By: "bot"}}, []string{"bot asked for changes 3 times in a row"}
 	got := renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: testRun(), NeedsYou: items}) })
-	wantAll(t, got, "0 landed, 3 need you, 3 in review, $41.20",
+	wantAll(t, got, "0 landed, 4 need you, 3 in review, $41.20",
 		"  WL-4  Fix the thing  ($1.50, sunstone/worklode#103)\n      It is finished, and waits for its review. Read #103 and approve it, or send it back.\n"+
 			"      Review: a person has to approve it (lode review show 31).\n",
+		"  WL-9  Fix the thing  ($1.50, sunstone/worklode#108)\n      It is finished, and waits for its review. Read #108 and approve it, or send it back.\n"+
+			"      Review: bot asks for changes, and no run makes them until a person asks as well (lode review show 31).\n",
 		"It needs your review: It changes the CI settings. Merge #106, or send it back.\n      Review: Waits for a review by bot (lode review show 31).\n",
 		"\nFinished, in review: waits for a review by bot: WL-1 (#100), WL-2 (#101); ada asks for changes: WL-3 (#102). "+
 			"Worklode merges what is approved, or the next run does.\n",

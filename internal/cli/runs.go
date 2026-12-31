@@ -455,7 +455,7 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 	var needs, held, goesOn, reviewed []model.RunReportItem
 	for _, i := range rep.NeedsYou {
 		switch {
-		case waitsForReview(i) && i.Gate.State != "needs_person":
+		case waitsForReview(i) && i.Gate.State != "needs_person" && !leftToYou(i.Gate):
 			reviewed = append(reviewed, i)
 		case nextRunTakes(i):
 			goesOn = append(goesOn, i)
@@ -597,11 +597,20 @@ func gateSays(g *model.RunGate) string {
 	says := g.Summary
 	if g.State == "needs_person" {
 		says = "a person has to approve it"
+	} else if leftToYou(g) {
+		says += ", and no run makes them until a person asks as well"
 	}
 	if g.Review == 0 {
 		return "Review: " + says + "."
 	}
 	return fmt.Sprintf("Review: %s (lode review show %d).", says, g.Review)
+}
+
+// leftToYou reports whether a reviewer agent asks for changes that no run makes: the
+// change needs a person, and none has asked for them.
+func leftToYou(g *model.RunGate) bool {
+	return g.State == "rejected" && len(g.NeedsPerson) > 0 &&
+		!slices.ContainsFunc(g.Asked, func(q model.GateRequest) bool { return q.Person })
 }
 
 // waitsForReview reports whether a finished change waits for nothing but its

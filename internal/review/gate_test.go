@@ -356,3 +356,35 @@ func TestRejections(t *testing.T) {
 		}
 	}
 }
+
+func TestRow(t *testing.T) {
+	at := func(shas ...string) (out []model.ReviewHead) {
+		for i, sha := range shas {
+			out = append(out, head("o/a", int64(i+1), sha, "main"))
+		}
+		return out
+	}
+	no := func(who, sha string) Verdict { return Verdict{Actor: who, Heads: at(sha)} }
+	yes := func(who, sha string) Verdict { return Verdict{Actor: who, Heads: at(sha), Approved: true} }
+	person := func(v Verdict) Verdict { v.Person = true; return v }
+	for name, tc := range map[string]struct {
+		verdicts []Verdict
+		by       string
+		times    int
+	}{
+		"nobody":                     {},
+		"at each commit":             {[]Verdict{no("bot", "1"), no("bot", "2"), no("bot", "3")}, "bot", 3},
+		"twice at one commit":        {[]Verdict{no("bot", "1"), no("bot", "1"), no("bot", "2")}, "bot", 2},
+		"since it approved":          {[]Verdict{no("bot", "1"), no("bot", "2"), yes("bot", "3"), no("bot", "4")}, "bot", 1},
+		"since a person approved":    {[]Verdict{no("bot", "1"), person(yes("anna", "1")), no("bot", "1")}, "bot", 1},
+		"since a person asked":       {[]Verdict{no("bot", "1"), no("bot", "2"), person(no("anna", "2"))}, "", 0},
+		"the one who does it longer": {[]Verdict{no("too", "1"), no("bot", "1"), yes("bot", "2"), no("too", "2"), no("bot", "3")}, "too", 2},
+		"another agent":              {[]Verdict{no("other", "1"), no("other", "2")}, "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if by, times := (Change{Agents: []string{"bot", "too"}, Verdicts: tc.verdicts}).Row(); by != tc.by || times != tc.times {
+				t.Errorf("Row() = %q, %d, want %q, %d", by, times, tc.by, tc.times)
+			}
+		})
+	}
+}

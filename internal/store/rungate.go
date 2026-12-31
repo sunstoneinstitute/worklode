@@ -47,7 +47,8 @@ func lockPullTasks(ctx context.Context, tx *sql.Tx, repo string, number int64) e
 // requests of each change. Their last word on the commit it is at counts. When they
 // have not seen that one, because somebody else pushed it or its runner died before
 // it could say so, it is their word on the last commit that they knew. A run that has
-// not said anything leaves it to a person.
+// not said anything leaves it to a person. So does one whose repairs a reviewer agent
+// has used up, over all runs: they would go on night after night.
 //
 // An attempt that has ended without a number can have opened the pull request of its
 // branch, when it has pushed something or its runner is gone (parkAbandoned).
@@ -67,10 +68,11 @@ func loadRunReasons(ctx context.Context, db rowsQueryer, changes []*GateChange) 
 		return nil
 	}
 	rows, err := db.QueryContext(ctx,
-		`SELECT DISTINCT ON (p.repo, p.number) p.repo, p.number, a.run_id, a.needs_person IS NOT NULL, coalesce(a.needs_person, '{}')::text
+		`SELECT DISTINCT ON (p.repo, p.number) p.repo, p.number, a.run_id, a.max_repairs, a.needs_person IS NOT NULL, coalesce(a.needs_person, '{}')::text
 		   FROM unnest($1::text[], $2::bigint[], $3::text[], $4::text[], $5::text[]) AS p(repo, number, head, task, branch)
 		   JOIN LATERAL (
-		     SELECT ra.*, first_value(ra.head_sha) OVER (ORDER BY ra.id DESC) AS newest FROM run_attempts ra
+		     SELECT ra.*, ru.max_repairs, first_value(ra.head_sha) OVER (ORDER BY ra.id DESC) AS newest
+		       FROM run_attempts ra JOIN runs ru ON ru.id = ra.run_id
 		      WHERE ra.repo = p.repo AND (ra.pr_number = p.number OR (ra.pr_number = 0 AND ra.task_id = p.task
 		        AND ra.branch = p.branch AND ra.ended_at IS NOT NULL AND (ra.head_sha <> '' OR ra.needs_person IS NOT NULL)))
 		   ) a ON true
@@ -81,9 +83,10 @@ func loadRunReasons(ctx context.Context, db rowsQueryer, changes []*GateChange) 
 	_, err = collectRows(rows, "read what runs leave to a person", func(r rowScanner) (struct{}, error) {
 		var k prKey
 		var run int64
+		var repairs int
 		var judged bool
 		var said string
-		if err := r.Scan(&k.repo, &k.number, &run, &judged, &said); err != nil {
+		if err := r.Scan(&k.repo, &k.number, &run, &repairs, &judged, &said); err != nil {
 			return struct{}{}, err
 		}
 		why, err := scanTextArray(said)
@@ -93,6 +96,9 @@ func loadRunReasons(ctx context.Context, db rowsQueryer, changes []*GateChange) 
 		}
 		for _, w := range why {
 			c.Left = append(c.Left, fmt.Sprintf("unattended run %d says: %s", run, w))
+		}
+		if by, times := c.Row(); times > repairs {
+			c.Left = append(c.Left, fmt.Sprintf("%s asked for changes %d times in a row", by, times))
 		}
 		return struct{}{}, err
 	})
