@@ -72,7 +72,7 @@ func TestRunReportRender(t *testing.T) {
 		"Its agent could not go on: The task names no colour. Answer in the task and name it in the next run (--task WL-51).",
 		"The run ended before it was finished. Read #8 and merge it if its checks passed, or send it back.",
 		"To send one back, write on its pull request what to change, and request changes there or name the task",
-		"1 task not finished, which the next run goes on with: WL-52.",
+		"The next run goes on by itself with 1 task: WL-52.",
 		"4 tasks ready that the run did not get to.")
 	if a, b := strings.Index(got, "Needs you"), strings.Index(got, "Landed\n"); a < 0 || b < a {
 		t.Errorf("what needs the person must come first:\n%s", got)
@@ -126,7 +126,7 @@ func TestUnconfirmedSpend(t *testing.T) {
 // parkReasons is every reason a run leaves a task for.
 var parkReasons = []model.ParkReason{model.ParkReview, model.ParkMergeOff, model.ParkChecks, model.ParkConflict,
 	model.ParkCrashed, model.ParkUnsaved, model.ParkTaskBudget, model.ParkBudget, model.ParkBlocked, model.ParkClosed, model.ParkTaken,
-	model.ParkDeploy, model.ParkStopped, model.ParkNoChange, model.ParkOutage}
+	model.ParkDeploy, model.ParkStopped, model.ParkNoChange, model.ParkOutage, model.ParkWaits}
 
 // sentences splits a text the way a reader does.
 func sentences(s string) []string { return strings.SplitAfter(strings.ReplaceAll(s, "? ", ". "), ". ") }
@@ -218,6 +218,14 @@ func TestParkedAdvice(t *testing.T) {
 	}
 }
 
+// holds are tasks that have to be merged before something else.
+func holds(tasks ...string) (out []model.MergeWait) {
+	for _, t := range tasks {
+		out = append(out, model.MergeWait{Task: t, Title: "Do " + model.Markdown(t), State: "in_review", Needs: model.NeedsMerge})
+	}
+	return out
+}
+
 // longNight is a night of 20 invented tasks, with everything a report can say.
 func longNight() model.RunReport {
 	r := testRun()
@@ -245,11 +253,14 @@ func longNight() model.RunReport {
 		{"Load the graph page in parts", 715, model.ParkChecks, "TestGraphPages still fails after two repairs"},
 		{"Group events by day", 716, model.ParkClosed, "pull request #716 was closed without merging"},
 		{"Export the task list as CSV", 0, model.ParkBudget, ""},
-		{"Show the review's age", 0, model.ParkStopped, ""},
-		{"Link a decision to its task", 0, model.ParkStopped, ""},
+		{"Show when a deleted idea goes", 717, model.ParkWaits, ""},
+		{"Restore a deleted idea", 718, model.ParkWaits, ""},
 	} {
 		i := item(312+len(rep.NeedsYou), n.title, 240, n.pr)
 		i.Reason, i.Note = n.reason, n.note
+		if n.reason == model.ParkWaits {
+			i.WaitsFor = holds("WL-313")
+		}
 		rep.NeedsYou = append(rep.NeedsYou, i)
 	}
 	rep.NotTaken = []model.RunLeftOut{{Task: "WL-321", Reason: "it is assigned to a person"}, {Task: "WL-322", Reason: "other work must be finished first"},
@@ -259,19 +270,21 @@ func longNight() model.RunReport {
 }
 
 // TestLongNightReadsInAMinute: a person reads about 250 words in a minute, and
-// refs and costs faster. What went well is a list to skim.
+// takes a ref or a cost in at a glance. What went well is a list to skim.
 func TestLongNightReadsInAMinute(t *testing.T) {
 	t.Parallel()
 	got := renderRun(func(w io.Writer) { RunReportRender(w, longNight()) })
 	before, landed, _ := strings.Cut(got, "\nLanded\n")
 	list, rest, _ := strings.Cut(landed, "\n\n")
-	if n := len(strings.Fields(before + rest)); n > 260 {
-		t.Errorf("%d words to read, want at most 260:\n%s", n, got)
+	words := slices.DeleteFunc(strings.Fields(before+rest), func(s string) bool { return strings.ContainsAny(s, "$#") || strings.Contains(s, "WL-") })
+	if len(words) > 240 {
+		t.Errorf("%d words to read, want at most 240:\n%s", len(words), got)
 	}
 	if n := strings.Count(list, "\n") + 1; n > 11 {
 		t.Errorf("%d lines of what landed:\n%s", n, got)
 	}
-	wantAll(t, got, "11 landed, 6 need you",
+	wantAll(t, got, "11 landed, 6 need you, 2 finished and held by another task, $41.20",
+		"Merge #713, or send it back.\n      After that merge #717 (WL-319), #718 (WL-320), or let the next run do it.\n",
 		"\nNamed, but not taken\n  other work must be finished first: WL-322, WL-323\n  it is assigned to a person: WL-321\n",
 		"\nStill open from earlier runs: 3 tasks (run 10: WL-288; run 11: WL-290, WL-294).\n\nLanded\n")
 
@@ -284,6 +297,51 @@ func TestLongNightReadsInAMinute(t *testing.T) {
 	wantAll(t, got, "12 tasks (run 10: WL-288; run 11: WL-290, WL-294, WL-290, WL-291, WL-292 and 6 more).")
 	if strings.Contains(got, "did not get to") {
 		t.Errorf("it says twice what a run of named tasks did not take:\n%s", got)
+	}
+}
+
+// TestReportGroupsByWhatHolds: finished work is under the one task a person has
+// to see to first, in an order in which it can merge.
+func TestReportGroupsByWhatHolds(t *testing.T) {
+	t.Parallel()
+	waits := func(task string, pr int64, on ...model.MergeWait) model.RunReportItem {
+		return model.RunReportItem{Task: task, Title: "Finish " + model.Markdown(task), Reason: model.ParkWaits, PRNumber: pr, Repo: "a/b", WaitsFor: on}
+	}
+	far := func(task, state string, needs model.MergeNeed) model.MergeWait {
+		return model.MergeWait{Task: task, Title: "Do " + model.Markdown(task), State: state, Needs: needs}
+	}
+	review := model.RunReportItem{Task: "WL-1", Title: "Add a column", Reason: model.ParkReview, PRNumber: 1, Repo: "a/b", Note: "it is a migration"}
+	const or = ", or let the next run do it.\n"
+	for name, tc := range map[string]struct {
+		items []model.RunReportItem
+		want  []string
+	}{
+		"a chain, listed backwards": {[]model.RunReportItem{review, waits("WL-3", 3, holds("WL-2")...), waits("WL-2", 2, holds("WL-1")...)},
+			[]string{"1 needs you, 2 finished and held", "Merge #1, or send it back.\n      After that merge in this order #2 (WL-2), #3 (WL-3)" + or}},
+		"two tasks hold it": {[]model.RunReportItem{review, waits("WL-3", 3, holds("WL-1", "WL-9")...)},
+			[]string{"After that merge #3 (WL-3, once WL-9 is merged)" + or}},
+		"the deploy counts too": {[]model.RunReportItem{review, waits("WL-3", 3, far("WL-1", "in_review", model.NeedsDeploy))},
+			[]string{"After that merge #3 (WL-3, once WL-1 is deployed)" + or}},
+		"a task the run did not do": {[]model.RunReportItem{waits("WL-3", 3, holds("WL-9")...), waits("WL-4", 4, holds("WL-9")...)},
+			[]string{"0 landed, 0 need you, 2 finished", "\nHolds up finished work\n  WL-9  Do WL-9  (in review)\n      It has to be merged first. " +
+				"After that merge a/b#3 (WL-3), a/b#4 (WL-4)" + or}},
+		"merged, not deployed": {[]model.RunReportItem{waits("WL-3", 3, far("WL-9", "merged", model.NeedsDeploy))},
+			[]string{"(merged)\n      It has merged and has to be deployed first. After that merge a/b#3 (WL-3, once WL-9 is deployed)" + or}},
+		"nobody heard of the deploy": {[]model.RunReportItem{waits("WL-3", 3, far("WL-9", "merged", model.NeedsLook))},
+			[]string{"It has merged, but Worklode has heard of no deploy of its repository. Look whether it is deployed. After that merge a/b#3 (WL-3).\n"}},
+		"merged in part": {[]model.RunReportItem{waits("WL-3", 3, far("WL-9", "merged", model.NeedsMerge))},
+			[]string{"not all of it is on the default branch. Look at its pull requests."}},
+		"nothing holds it now": {[]model.RunReportItem{waits("WL-3", 3)},
+			[]string{"0 need you, $", "The next run goes on by itself with 1 task: WL-3."}},
+		"it needs a person as well": {[]model.RunReportItem{review, {Task: "WL-3", Title: "Drop a column", Reason: model.ParkReview, PRNumber: 3, Repo: "a/b", WaitsFor: holds("WL-1")}},
+			[]string{"2 need you, $", "Merge #3, or send it back. It may merge only after WL-1 is merged.\n"}},
+	} {
+		got := renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: testRun(), NeedsYou: tc.items}) })
+		for _, want := range tc.want {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: no %q in\n%s", name, want, got)
+			}
+		}
 	}
 }
 
@@ -313,8 +371,9 @@ func TestRunPlanRender(t *testing.T) {
 		p.Left = append(p.Left, model.RunLeftOut{Task: fmt.Sprintf("WL-9%d", i), Reason: "only a person may do it"})
 	}
 	p.Left = append(p.Left, model.RunLeftOut{Task: "WL-5", Reason: "it is blocked"})
+	p.WaitsFor = map[string][]model.MergeWait{"WL-3": holds("WL-1", "WL-2"), "WL-11": holds("WL-7")}
 	got := renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "ada") })
-	wantAll(t, got, LocalTime(l.ExpiresAt), "worklode", "bug, chore", "3 at a time", "$60.00 in all, at most $10.00 for one task",
+	wantAll(t, got, "These can merge only after another task: WL-3 (after WL-1 and WL-2), WL-11 (after WL-7).", LocalTime(l.ExpiresAt), "worklode", "bug, chore", "3 at a time", "$60.00 in all, at most $10.00 for one task",
 		"1 restart after a crash and 2 repairs of failed checks", "lode run stop",
 		"no: every change waits for you", "migrations", "releases to production", "ada, who starts it",
 		"It can take 12 tasks now", "and 2 more\n", "leaves out 13 tasks", "only a person may do it: WL-90, WL-91, WL-92, WL-93, WL-94, WL-95 and 6 more")
@@ -329,11 +388,12 @@ func TestRunRenderAndTable(t *testing.T) {
 	r.EndReason, r.EndNote = model.RunEndStopped, "enough"
 	r.Attempts = []model.RunAttempt{
 		{Task: "WL-1", TaskTitle: "One", State: model.AttemptLanded, PRNumber: 4, SpentMicros: 2_000_000, Agents: make([]model.RunAgent, 2)},
-		{Task: "WL-2", TaskTitle: "Two", State: model.AttemptParked, ParkReason: model.ParkCrashed, Note: "It ran out of memory.", SavedAt: "saved/2"},
+		{Task: "WL-2", TaskTitle: "Two", State: model.AttemptParked, ParkReason: model.ParkCrashed, Note: "It ran out of memory.", SavedAt: "saved/2",
+			MergeOrder: &model.MergeOrder{WaitsFor: append(holds("WL-7"), model.MergeWait{Task: "WL-8", Needs: model.NeedsLook})}},
 	}
 	got := renderRun(func(w io.Writer) { RunRender(w, r) })
 	wantAll(t, got, "run 12  ended", "it was stopped", "enough", "none yet", "$41.20 of $60.00 spent", "#4", "parked: crashed",
-		"WL-2: It ran out of memory. Its work is in saved/2.")
+		"WL-2: It ran out of memory. Its work is in saved/2. It may merge only after WL-7 is merged and somebody has looked whether WL-8 is deployed.")
 	got = renderRun(func(w io.Writer) { RunTable(w, []model.Run{r}) })
 	wantAll(t, got, "RUN", "ended: stopped", "$60.00", "ada")
 	got = renderRun(func(w io.Writer) { RunStoppedRender(w, r, true) })
