@@ -97,9 +97,9 @@ type Host struct {
 	stop  context.CancelFunc
 	talks sync.WaitGroup
 	env   []string // more of the program's environment; only tests set it
-	// pause is the first wait after something went wrong. after is how
-	// long after a limit resets the model is asked again: the clocks of the two sides
-	// differ.
+	// pause is the first wait after something went wrong. after is how long
+	// after a limit resets the model is asked again: the clocks of the two
+	// sides differ.
 	pause, after time.Duration
 
 	mu       sync.Mutex
