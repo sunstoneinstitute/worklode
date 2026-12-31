@@ -9,10 +9,11 @@ import { AcceptDrafts, AlsoAccepts, DraftsNotice, DraftsOutcome, andDrafts } fro
 import { NUMBER, ruleAnchor, useDocAddress, versionsPath } from "@/components/document/use-doc-address"
 import { hashElement } from "@/components/document/use-landing"
 import { useThreads } from "@/api/queries"
-import { AppLink } from "@/components/view/app-link"
+import { AppLink, RefLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
 import { People, ProjectLink } from "@/components/view/names"
 import { Disclosure, Empty, Fact, Page, QueryPage, Section } from "@/components/view/page"
+import { ShortList } from "@/components/view/short-list"
 import { choiceClass, switchClass } from "@/components/view/switch"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
@@ -154,7 +155,8 @@ function Review({ page }: { page: DocPage }) {
   const publish = usePublishTasks(page)
   const reviewers = page.reviewers ?? []
   const approvals = page.approvals ?? []
-  const drafts = `${page.publish?.tasks} draft ${page.publish?.tasks === 1 ? "task" : "tasks"}`
+  const toPublish = page.publish?.tasks ?? []
+  const drafts = `${toPublish.length} draft ${toPublish.length === 1 ? "task" : "tasks"}`
   return (
     <Section
       title="Review"
@@ -176,6 +178,18 @@ function Review({ page }: { page: DocPage }) {
       }
     >
       <AlsoAccepts act="Accepting this spec" accept={page.accept} page={page} />
+      {toPublish.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-text-primary/60">Draft tasks</p>
+          <ShortList items={toPublish} label="Draft tasks" more="more draft tasks">
+            {(task) => (
+              <>
+                <RefLink refId={task.id ?? ""} href={`/tasks/${task.id}`} /> {task.title}
+              </>
+            )}
+          </ShortList>
+        </div>
+      ) : null}
       {reviewers.length === 0 ? (
         <Empty>No reviewers assigned.{approvals.length === 0 ? " No approvals open." : null}</Empty>
       ) : (

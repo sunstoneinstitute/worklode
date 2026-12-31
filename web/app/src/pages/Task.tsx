@@ -141,7 +141,7 @@ function TaskView({ task }: { task: TaskPage }) {
 
 function Actions({ task }: { task: TaskPage }) {
   const signedIn = !!useMe().id
-  const publish = usePublishTask(task.project ?? "", task.id ?? "")
+  const publish = usePublishTask(task)
   return (
     <>
       {task.state === "draft" ? (

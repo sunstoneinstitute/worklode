@@ -457,6 +457,9 @@ func progressWriteOutcome(err error) string {
 	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrForbidden) {
 		return "refused"
 	}
+	if errors.As(err, new(*store.ChangedError)) {
+		return "conflict"
+	}
 	return "error"
 }
 

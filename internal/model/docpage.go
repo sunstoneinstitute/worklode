@@ -82,12 +82,14 @@ type DocAccept struct {
 	Drafts []string `json:"drafts,omitempty"`
 }
 
-// DocPublish is the act of publishing a plan's draft tasks: Tasks of them, by
-// their ids.
+// DocPublish is the act of publishing a plan's draft tasks, which the page lists
+// by id and title. SHA256 is the hash of that list, which the act sends back
+// (TaskPublishInput). It does not cover the tasks' bodies: the page does not show
+// them.
 type DocPublish struct {
 	DocAct
-	Tasks   int      `json:"tasks"`
-	TaskIDs []string `json:"task_ids"`
+	SHA256 string     `json:"sha256"`
+	Tasks  []TaskLink `json:"tasks"`
 }
 
 // DocCandidate is an open candidate revision: who made it, when, and whether

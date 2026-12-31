@@ -1,5 +1,7 @@
 import { HttpResponse, http } from "msw"
+import { refuseChanged, shaOf } from "../as-read"
 import { db } from "../db"
+import type { components } from "@/api/schema"
 import type { Ok } from "../typed"
 
 type TaskPage = Ok<"/api/v1/tasks/{id}/page", "get">
@@ -113,12 +115,15 @@ export function reset() {
   Object.assign(taskDb, seed())
 }
 
+/** The hash of what publishing a task is about: its title and its body */
+const textOf = ({ title, blocks }: TaskPage) => shaOf([title, blocks])
+
 const notFound = () => HttpResponse.json({ error: "not found" }, { status: 404 })
 
 export const handlers = [
   http.get("/api/v1/tasks/:id/page", ({ params }) => {
     const page = taskDb.tasks[String(params.id)]
-    return page ? HttpResponse.json(page) : notFound()
+    return page ? HttpResponse.json({ ...page, body_sha256: shaOf(page.blocks), text_sha256: textOf(page) }) : notFound()
   }),
 
   http.get("/api/v1/tasks/:id/activity", ({ params, request }) => {
@@ -135,10 +140,11 @@ export const handlers = [
   http.get("/api/v1/tasks/:id/activity/events", () => new HttpResponse(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(":\n\n")) }), { headers: { "Content-Type": "text/event-stream" } })),
 
   http.post("/api/v1/projects/:id/tasks/publish", async ({ request }) => {
-    const { task = "" } = (await request.json()) as { task?: string }
+    const { task = "", sha256 } = (await request.json()) as components["schemas"]["TaskPublishInput"]
     const page = taskDb.tasks[task]
     if (!page) return notFound()
-    if (page.state !== "draft") return HttpResponse.json({ error: `${task} is ${page.state}, not draft` }, { status: 409 })
+    if (page.state !== "draft") return refuseChanged("published", task, `${task} is ${page.state}, not draft`)
+    if (sha256 !== textOf(page)) return refuseChanged("published", task)
     taskDb.tasks[task] = { ...page, state: "ready", display_state: "ready" }
     const row = db.tasks.find((t) => t.id === task)
     if (row) row.state = "ready"

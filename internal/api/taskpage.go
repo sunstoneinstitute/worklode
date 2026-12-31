@@ -51,6 +51,7 @@ func (s *server) taskPageData(ctx context.Context, sub Subject, id string, p mod
 	}
 	page := &model.TaskPage{
 		TaskDetail:   *detail,
+		TextSHA256:   store.TaskTextSHA256(*t),
 		DisplayState: model.DisplayState(t.State, detail.Blocked),
 		Timeline:     timelineRows(entries),
 	}
