@@ -1,7 +1,8 @@
 // intake.go is the way from a shared idea to an approved one (WL-REQ-1609,
 // WL-REQ-1610). A shared idea has an intake task. Somebody adopts it, takes it
 // through Selection (Gate 1, pre-research, Gate 2), and an Editor and a
-// Science Lead sign off the exact dossier they read (promotion.go).
+// Science Lead sign off the exact dossier they read. promotion.go turns the
+// second sign-off into a project.
 //
 // Where an idea stands is never stored. It is read from the gate rows, the
 // findings of the current round and the task itself, and exactly one gate row
@@ -49,17 +50,20 @@ const (
 	eventProposalChanged  = "intake.proposal_changed"
 	eventIntakeParked     = "intake.parked"
 	eventIntakeClosed     = "intake.closed"
+	eventIntakePromoted   = "intake.promoted"
 )
 
-// storyLabels pick the approval flow that names an idea's approvers.
+// storyLabels are the labels a promoted project carries, and what picks its
+// approval flow.
 var storyLabels = map[string]string{"kind": "sunstone-story"}
 
 // dossierFact selects, among the events e about one task, the facts its
 // dossier is made of: what people did, except asking for, giving and
-// withdrawing sign-offs.
+// withdrawing sign-offs, and except the promotion, which would otherwise
+// outdate the very revision it promotes.
 const dossierFact = `e.payload ? 'task' AND e.source IN ('cli', 'web')
 	AND e.type NOT LIKE 'approval.%' AND e.type NOT LIKE 'agent\_session.%'
-	AND e.type NOT LIKE 'lease.%'`
+	AND e.type NOT LIKE 'lease.%' AND e.type <> 'intake.promoted'`
 
 // intakeError is a refusal a person reads as it stands. It says what is
 // missing and who can do it; kind is the sentinel a handler maps it by.
@@ -85,7 +89,10 @@ type intakeState struct {
 const (
 	intakeQuery = `SELECT ` + ideaColumns + `, i.round,
 			EXISTS (SELECT 1 FROM idea_findings f WHERE f.idea = i.id AND f.round = i.round AND f.kind = 'litmus'),
-			EXISTS (SELECT 1 FROM idea_findings f WHERE f.idea = i.id AND f.round = i.round AND f.kind = 'pre_research')
+			EXISTS (SELECT 1 FROM idea_findings f WHERE f.idea = i.id AND f.round = i.round AND f.kind = 'pre_research'),
+			COALESCE((SELECT g.from_id FROM entity_edges g
+			           WHERE g.rel = 'seeded_by' AND g.from_kind = 'project' AND g.to_kind = 'task' AND g.to_id = i.task
+			           ORDER BY g.created_at LIMIT 1), '')
 		FROM ideas i
 		WHERE i.task = ANY($1) AND i.deleted_at IS NULL`
 	intakeTaskQuery  = `SELECT ` + taskColumns + ` FROM tasks WHERE id = ANY($1)`
@@ -111,7 +118,7 @@ func loadIntake(ctx context.Context, q rowQueryer, taskIDs ...string) ([]*intake
 	}
 	out, err := collectRows(rows, "list intake", func(r rowScanner) (*intakeState, error) {
 		var c intakeState
-		i, err := scanIdeaAnd(r, &c.Round, &c.litmus, &c.preResearch)
+		i, err := scanIdeaAnd(r, &c.Round, &c.litmus, &c.preResearch, &c.PromotedTo)
 		if err != nil {
 			return nil, err
 		}
@@ -305,6 +312,8 @@ func (c *intakeState) preResearchAuthorized() bool {
 func (c *intakeState) place() (phase, step string) {
 	open := c.openGate()
 	switch {
+	case c.PromotedTo != "":
+		return model.IntakePromoted, model.StepDone
 	case deliveredStateSet[c.Task.State]:
 		return model.IntakeKilled, model.StepDone
 	case len(c.Gates) == 0 && c.Task.Assignee == "":
@@ -327,7 +336,7 @@ func (c *intakeState) place() (phase, step string) {
 }
 
 func (c *intakeState) ended() bool {
-	return c.Phase == model.IntakeKilled
+	return c.Phase == model.IntakePromoted || c.Phase == model.IntakeKilled
 }
 
 // requireOpen refuses any further write once an idea has ended.
@@ -335,6 +344,8 @@ func (c *intakeState) requireOpen() error {
 	switch {
 	case c.Task.Tombstone != nil:
 		return intakeRefusal(ErrProcess, "The intake task of this idea was deleted, so the idea can only be deleted too.")
+	case c.Phase == model.IntakePromoted:
+		return intakeRefusal(ErrProcess, "This idea became a project. Its dossier is kept as it was approved and cannot change any more.")
 	case c.Phase == model.IntakeKilled:
 		return intakeRefusal(ErrProcess, "This idea was stopped. Its dossier is kept as a record and cannot change any more.")
 	}

@@ -3,15 +3,20 @@ package api_test
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// These tests cover the two editorial sign-offs on an idea (WL-REQ-1609,
-// WL-REQ-1610). intake_test.go holds the people and the way there.
+// These tests cover the two editorial sign-offs on an idea and the project
+// they create together (WL-REQ-1609, WL-REQ-1610). intake_test.go holds the
+// people and the way there.
 
 // TestNewFactAsksForSignOffAgain records each kind of fact under one given
 // and one open sign-off. The open one moves to the new dossier, the given one
@@ -86,7 +91,9 @@ func TestNewFactAsksForSignOffAgain(t *testing.T) {
 			t.Errorf("%s %s moved the dossier %s -> %s", same.method, same.path, before.Revision, after.Revision)
 		}
 	}
-	it.decided(before, "sig", "science-lead", "approve", "")
+	if out := it.decided(before, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
+		t.Fatalf("promoted to %q, want rivers", out.PromotedTo)
+	}
 }
 
 // TestAnybodyAddsFactsUnderSignOff: no rule says who may record what was found
@@ -231,7 +238,9 @@ func TestWhoSignsOffAnIdea(t *testing.T) {
 	it.decided(c, "both", "editor", "approve", "")
 	path = fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID)
 	it.refused(id, "both", "POST", path, approve, 403, "The two have to come from two people")
-	it.decided(c, "sig", "science-lead", "approve", "")
+	if out := it.decided(c, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
+		t.Fatalf("promoted to %q", out.PromotedTo)
+	}
 }
 
 // TestFormerAdopterIsNoJudge: whoever once adopted an idea cannot sign it off,
@@ -256,5 +265,228 @@ func TestFormerAdopterIsNoJudge(t *testing.T) {
 			model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}, 403, "You adopted this idea before")
 	}
 	it.decided(c, "edda", "editor", "approve", "")
-	it.decided(c, "sig", "science-lead", "approve", "")
+	if out := it.decided(c, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
+		t.Fatalf("promoted to %q", out.PromotedTo)
+	}
+}
+
+// TestRefusedPromotionLeavesNothing takes the proposed key away before the
+// second sign-off. Neither the project nor the sign-off is recorded, and the
+// adopter gets out of it by changing the key.
+func TestRefusedPromotionLeavesNothing(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	id := c.Task.ID
+	it.decided(c, "edda", "editor", "approve", "")
+	if err := it.st.CreateProject(t.Context(), "elsewhere", "Elsewhere", "RIVERS"); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID)
+	it.refused(id, "sig", "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}, 409,
+		"Another project already uses the key RIVERS. The adopter has to choose another key")
+	if a := it.signOff(it.get(id), "science-lead"); a.State != "awaiting" {
+		t.Fatalf("sign-off after a refused promotion = %s, want awaiting", a.State)
+	}
+	var left int
+	it.scan(&left, `SELECT (SELECT count(*) FROM projects WHERE id = 'rivers') + (SELECT count(*) FROM entity_edges WHERE rel = 'seeded_by')
+		+ (SELECT count(*) FROM events WHERE type = 'intake.promoted') + (SELECT count(*) FROM milestones)`)
+	if left != 0 {
+		t.Fatalf("a refused promotion left %d rows", left)
+	}
+
+	c = it.ok(id, "sam", "PUT", "/api/v1/intake/"+id+"/proposal", proposal("DAMS"))
+	it.decided(c, "edda", "editor", "approve", "")
+	if out := it.decided(c, "sig", "science-lead", "approve", ""); out.PromotedTo != "dams" {
+		t.Fatalf("promoted to %q, want dams", out.PromotedTo)
+	}
+}
+
+// TestSignOffFromTheReviewsPage decides from signed-in browsers, as the web
+// app does: bound to the version the page showed, and promoting too.
+func TestSignOffFromTheReviewsPage(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+	createProject(t, st, "intake")
+	it := &intakeTest{T: t, st: st, h: h, tokens: map[string]string{}}
+	for _, id := range []string{"ada", "sam", "rob"} {
+		it.tokens[id] = humanToken(t, st, id, "", nil)
+	}
+	store.SeedCrewForTests(t, st, "intake", "ada", "sam")
+	i, err := st.CreateIdea(t.Context(), "ada", model.CreateIdeaInput{Title: "Rivers", Type: "general"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i, err = st.ShareIdea(t.Context(), "ada", i.ID, "intake"); err != nil {
+		t.Fatal(err)
+	}
+	it.atGate2(it.ok(i.Task, "sam", "POST", "/api/v1/tasks/"+i.Task+"/assign", nil))
+	c := it.ok(i.Task, "sam", "POST", "/api/v1/intake/"+i.Task+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")})
+
+	decide := func(who, group, lane string, in model.DecideApprovalInput) *httptest.ResponseRecorder {
+		session := sessionFor(t, h, iss, map[string]any{"preferred_username": who, "name": who, "groups": []string{"user", group}})
+		return sessionAPI(t, h, session, "POST", decidePath(it.signOff(c, lane).ID), in)
+	}
+	for want, in := range map[int]model.DecideApprovalInput{
+		http.StatusConflict:            {Verdict: "approve", Revision: "ev1"},
+		http.StatusUnprocessableEntity: {Verdict: "reject", Revision: c.Revision},
+	} {
+		if rr := decide("edda", "editors", "editor", in); rr.Code != want {
+			t.Errorf("%+v = %d %s, want %d", in, rr.Code, rr.Body, want)
+		}
+	}
+	approve := model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}
+	if rr := decide("edda", "editors", "editor", approve); rr.Code != http.StatusOK {
+		t.Fatalf("editor = %d %s", rr.Code, rr.Body)
+	}
+	if rr := decide("sig", "science-leads", "science-lead", approve); rr.Code != http.StatusOK {
+		t.Fatalf("science lead = %d %s", rr.Code, rr.Body)
+	}
+	if c = it.get(i.Task); c.PromotedTo != "rivers" {
+		t.Fatalf("after both sign-offs: %+v", c)
+	}
+}
+
+// race runs every act at once and returns their responses in order.
+func race(acts ...func() *httptest.ResponseRecorder) []*httptest.ResponseRecorder {
+	out := make([]*httptest.ResponseRecorder, len(acts))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, act := range acts {
+		wg.Go(func() {
+			<-start
+			out[i] = act()
+		})
+	}
+	close(start)
+	wg.Wait()
+	return out
+}
+
+// TestBothSignOffsAtOnce: two approvers press approve in the same moment, each
+// twice. Exactly one project exists afterwards, and one answer names it.
+func TestBothSignOffsAtOnce(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	approve := func(who, lane string) func() *httptest.ResponseRecorder {
+		path := fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, lane).ID)
+		return func() *httptest.ResponseRecorder {
+			return it.do(who, "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision})
+		}
+	}
+	rrs := race(approve("edda", "editor"), approve("sig", "science-lead"), approve("edda", "editor"), approve("sig", "science-lead"))
+	ok, promoted := 0, 0
+	for _, rr := range rrs {
+		switch rr.Code {
+		case http.StatusOK:
+			ok++
+			if strings.Contains(rr.Body.String(), `"promoted_to":"rivers"`) {
+				promoted++
+			}
+		case http.StatusConflict:
+		default:
+			t.Errorf("an approval = %d %s, want 200 or 409", rr.Code, rr.Body)
+		}
+	}
+	if ok != 2 || promoted != 1 {
+		t.Errorf("%d approvals counted and %d promoted, want 2 and 1", ok, promoted)
+	}
+	c = it.get(c.Task.ID)
+	it.at(c, model.IntakePromoted, model.StepDone)
+	it.checkProject(c.Task.ID)
+}
+
+// TestNewFactRacesTheLastSignOff: whichever lands first, no project is ever
+// created from a dossier that holds a fact its approvers did not see.
+func TestNewFactRacesTheLastSignOff(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	id := c.Task.ID
+	it.decided(c, "edda", "editor", "approve", "")
+	path := fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID)
+	rrs := race(
+		func() *httptest.ResponseRecorder {
+			return it.do("sig", "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision})
+		},
+		func() *httptest.ResponseRecorder {
+			return it.do("ada", "PATCH", "/api/v1/ideas/"+c.Idea.ID, map[string]any{"title": "Lakes"})
+		},
+		func() *httptest.ResponseRecorder {
+			return it.do("rob", "POST", "/api/v1/ideas/"+c.Idea.ID+"/litmus-tests", map[string]any{"date": "2026-10-20"})
+		})
+	signed, facts := rrs[0].Code == http.StatusOK, 0
+	for _, rr := range rrs[1:] {
+		if rr.Code/100 == 2 {
+			facts++
+		} else if rr.Code != http.StatusConflict {
+			t.Errorf("a fact = %d %s, want it recorded or 409", rr.Code, rr.Body)
+		}
+	}
+	if !signed && rrs[0].Code != http.StatusConflict {
+		t.Fatalf("the sign-off = %d %s, want 200 or 409", rrs[0].Code, rrs[0].Body)
+	}
+	after := it.get(id)
+	if len(after.Facts) != len(c.Facts)+facts {
+		t.Errorf("%d facts answered 2xx, but the dossier grew from %d to %d", facts, len(c.Facts), len(after.Facts))
+	}
+	for i := 1; i < len(after.Facts); i++ {
+		if after.Facts[i-1].Revision == after.Facts[i].Revision {
+			t.Errorf("two facts share %s", after.Facts[i].Revision)
+		}
+	}
+	if signed {
+		if after.PromotedTo != "rivers" || after.Revision != c.Revision || facts != 0 {
+			t.Fatalf("signed at %s with %d facts, stands at %s: %+v", c.Revision, facts, after.Revision, after.PromotedTo)
+		}
+		return
+	}
+	if facts == 0 || after.PromotedTo != "" || after.Revision == c.Revision {
+		t.Fatalf("not signed, %d facts, stands at %s promoted to %q", facts, after.Revision, after.PromotedTo)
+	}
+	for _, lane := range []string{"editor", "science-lead"} {
+		if a := it.signOff(after, lane); a.State != "awaiting" {
+			t.Errorf("%s at %s = %s, want it asked again", lane, after.Revision, a.State)
+		}
+	}
+}
+
+// TestTwoPromotionsWantOneKey: two ideas propose the same key and get their
+// last sign-off at once. One becomes the project, the other keeps waiting.
+func TestTwoPromotionsWantOneKey(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	cs := []model.IntakeCandidate{it.editorial("RIVERS"), it.editorial("RIVERS")}
+	acts := make([]func() *httptest.ResponseRecorder, len(cs))
+	for i, c := range cs {
+		it.decided(c, "edda", "editor", "approve", "")
+		path := fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID)
+		acts[i] = func() *httptest.ResponseRecorder {
+			return it.do("sig", "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision})
+		}
+	}
+	won := 0
+	for i, rr := range race(acts...) {
+		after := it.get(cs[i].Task.ID)
+		switch rr.Code {
+		case http.StatusOK:
+			won++
+			it.at(after, model.IntakePromoted, model.StepDone)
+			it.checkProject(after.Task.ID)
+		case http.StatusConflict:
+			if !strings.Contains(errorText(rr), "already uses the key RIVERS") {
+				t.Errorf("the other = %s", rr.Body)
+			}
+			it.at(after, model.IntakeEditorial, model.StepSignOff)
+			if a := it.signOff(after, "science-lead"); a.State != "awaiting" {
+				t.Errorf("the other's sign-off = %s, want awaiting", a.State)
+			}
+		default:
+			t.Errorf("a promotion = %d %s, want 200 or 409", rr.Code, rr.Body)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d of two promotions got the key, want 1", won)
+	}
 }

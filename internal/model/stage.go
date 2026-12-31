@@ -18,3 +18,7 @@ type StageView struct {
 	Carryover        []string        `json:"carryover"`
 	RecommendClosure bool            `json:"recommend_closure"`
 }
+
+// Stages are the bounded project's stages in order. A project with none
+// entered is an approved launch.
+var Stages = []string{"research", "report", "story", "distribution"}

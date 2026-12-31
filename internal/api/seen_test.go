@@ -565,10 +565,10 @@ func decision(verdict, note string, a model.Approval) model.DecideApprovalInput 
 func sameAnswer(t *testing.T, name string, again, first *httptest.ResponseRecorder) {
 	t.Helper()
 	wantOK(t, name, again)
-	var a, b model.Approval
+	var a, b model.DecideApprovalResponse
 	decodeInto(t, first, &a)
 	decodeInto(t, again, &b)
-	for _, r := range []*model.Approval{&a, &b} {
+	for _, r := range []*model.DecideApprovalResponse{&a, &b} {
 		if r.ResolvedAt != nil {
 			at := r.ResolvedAt.UTC().Truncate(time.Millisecond)
 			r.ResolvedAt = &at
@@ -591,7 +591,8 @@ func mustJSON(t *testing.T, v any) string {
 
 // TestEditorialSignOffKnowsTheEarlierDecision: two Editors hold the role an
 // idea's sign-off asks for. The second one's decision never replaces the first
-// unseen, and an answer that got lost can be asked for again (WL-REQ-1925).
+// unseen, and an answer that got lost can be asked for again: the approval that
+// made the project names it once more, and makes no second one (WL-REQ-1925).
 func TestEditorialSignOffKnowsTheEarlierDecision(t *testing.T) {
 	t.Parallel()
 	it := newIntakeTest(t)
@@ -622,8 +623,31 @@ func TestEditorialSignOffKnowsTheEarlierDecision(t *testing.T) {
 		t.Errorf("after the refusals the idea is\n%+v\nwant\n%+v", now, stands)
 	}
 
+	// Another idea goes through, and each approval is sent twice.
+	c = it.editorial("DAMS")
+	editor, lead := it.signOff(c, "editor"), it.signOff(c, "science-lead")
+	first := decide("edda", editor, "approve", "")
+	wantOK(t, "the Editor's approval", first)
+	last := decide("sig", lead, "approve", "Good.")
+	wantOK(t, "the last approval", last)
+	var out model.DecideApprovalResponse
+	if decodeInto(t, last, &out); out.PromotedTo != "dams" {
+		t.Fatalf("promoted to %q", out.PromotedTo)
+	}
+	for range 2 {
+		sameAnswer(t, "the approval that made the project", decide("sig", lead, "approve", "Good."), last)
+		sameAnswer(t, "the approval before it", decide("edda", editor, "approve", ""), first)
+	}
+	wantStale(t, "the other Editor's approval", decide("both", editor, "approve", ""), c.Task.ID,
+		"nothing was recorded, because Edda Moe approved the idea “Rivers” after you read it")
+	for typ, n := range map[string]int{"approval.decided": 3, "intake.promoted": 1} {
+		if got := storeEventsOfType(t, it.st, typ, n); len(got) != n {
+			t.Errorf("%d %s events, want %d", len(got), typ, n)
+		}
+	}
 	metrics := doReq(t, it.metrics, "GET", "/metrics", "", nil).Body.String()
 	for _, want := range []string{
+		`worklode_approval_decisions_total{decision="approve",outcome="repeated"} 4`,
 		`worklode_approval_decisions_total{decision="request_changes",outcome="repeated"} 1`,
 		`worklode_approval_decisions_total{decision="request_changes",outcome="resolved"} 1`,
 	} {

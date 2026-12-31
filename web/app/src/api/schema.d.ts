@@ -292,7 +292,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Approval"];
+                        "application/json": components["schemas"]["DecideApprovalResponse"];
                     };
                 };
                 /** @description Conflict */
@@ -5150,6 +5150,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ApplyApprovalFlowResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -12990,6 +12999,29 @@ export interface components {
             text_sha256?: string;
             verdict?: string;
         };
+        DecideApprovalResponse: {
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: null | string;
+            decision_note?: null | string;
+            decision_sha256?: string;
+            entity_id?: string;
+            entity_kind?: string;
+            exception_authorized_by?: null | string;
+            /** Format: int64 */
+            id?: number;
+            lane?: string;
+            note?: null | string;
+            promoted_to?: string;
+            required_actor?: null | string;
+            required_role?: null | string;
+            /** Format: date-time */
+            resolved_at?: null | string;
+            resolving_actor?: null | string;
+            review_kind?: string;
+            state?: string;
+            subject_revision?: string;
+        };
         Decision: {
             answer?: components["schemas"]["DecisionAnswer"];
             context?: string;
@@ -13984,6 +14016,7 @@ export interface components {
             gates?: components["schemas"]["Decision"][] | null;
             idea?: components["schemas"]["Idea"];
             phase?: string;
+            promoted_to?: string;
             refusal?: components["schemas"]["IntakeRefusal"];
             revision?: string;
             round?: number;
@@ -14021,6 +14054,7 @@ export interface components {
             ended?: components["schemas"]["IntakeEnd"];
             idea?: components["schemas"]["IntakeRowIdea"];
             phase?: string;
+            promoted_to?: string;
             refusal?: components["schemas"]["IntakeRefusal"];
             round?: number;
             step?: string;
@@ -14144,6 +14178,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: string;
+            due_on?: string;
             id?: string;
             position?: number;
             progress?: components["schemas"]["MilestoneProgress"];
@@ -14169,6 +14204,7 @@ export interface components {
             created_at?: string;
             created_by?: string;
             deliverables?: components["schemas"]["Deliverable"][] | null;
+            due_on?: string;
             field_access?: components["schemas"]["FieldAccess"];
             id?: string;
             inline_refs_in?: components["schemas"]["InlineRef"][] | null;

@@ -11,6 +11,24 @@ type ApprovalFlow struct {
 	// SelfReview names the entity kinds whose author may decide their own
 	// approval (WL-REQ-124).
 	SelfReview []string `json:"self_review,omitempty"`
+	// Milestones is what a project promoted under this flow starts with
+	// (WL-REQ-1603), in order.
+	Milestones []FlowMilestone `json:"milestones,omitempty"`
+}
+
+// FlowMilestone is one milestone a promoted project starts with.
+type FlowMilestone struct {
+	Title        string            `json:"title"`
+	Deliverables []FlowDeliverable `json:"deliverables"`
+}
+
+// FlowDeliverable is one deliverable a promoted project starts with.
+type FlowDeliverable struct {
+	Name string `json:"name"`
+	// Stage is the stage of the project the deliverable belongs to.
+	Stage string `json:"stage"`
+	// BuiltOn names the deliverables this one builds on.
+	BuiltOn []string `json:"built_on,omitempty"`
 }
 
 // ApprovalRequirement is one review lane a flow demands.

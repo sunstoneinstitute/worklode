@@ -224,6 +224,7 @@ var activityLines = map[string]activityLine{
 	"intake.selection_started:again": {by: "started a new round of Selection of {it}", plain: "A new round of Selection of {it} started"},
 	"intake.parked":                  {by: "parked {it}", plain: "{it} was parked"},
 	"intake.closed":                  {by: "closed {it}"},
+	"intake.promoted":                {plain: "{it} became a project"},
 }
 
 // activityShowsChanges are the types whose sentence does not already say what

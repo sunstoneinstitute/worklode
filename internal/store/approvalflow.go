@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -25,7 +27,11 @@ const FlowActorID = "worklode"
 // SetProjectApprovalFlow stamps the effective snapshot on the project.
 // Overwrites any previous snapshot: applying is an explicit, event-logged
 // act, so this is not the silent change the snapshot exists to prevent.
+// A closed project is refused with ErrProjectClosed.
 func SetProjectApprovalFlow(tx *sql.Tx, projectID string, snap model.ApprovalFlowSnapshot) error {
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return err
+	}
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		return fmt.Errorf("marshal approval flow snapshot: %w", err)
@@ -44,6 +50,53 @@ func SetProjectApprovalFlow(tx *sql.Tx, projectID string, snap model.ApprovalFlo
 	}
 	if n == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// CheckFlowFits refuses a flow the project cannot follow: reviewers named for
+// a sign-off the flow does not have, or who could never give it, and two
+// deliverables with the name of one piece, which would block the project for
+// good (flowPieceNamed). The caller holds the project's lock.
+func CheckFlowFits(tx *sql.Tx, projectID string, snap model.ApprovalFlowSnapshot) error {
+	for _, lane := range slices.Sorted(maps.Keys(snap.Reviewers)) {
+		i := slices.IndexFunc(snap.Flow.Requirements, func(r model.ApprovalRequirement) bool { return r.Lane == lane })
+		if i < 0 {
+			return &FieldError{Field: "reviewers", Msg: fmt.Sprintf("The %s flow has no sign-off %q.", snap.Flow.Name, lane)}
+		}
+		if who := snap.Reviewers[lane]; who != "" {
+			if err := checkReviewer(tx, "reviewers", who, snap.Flow.Requirements[i].EntityKind == "deliverable"); err != nil {
+				return err
+			}
+		}
+	}
+	for _, m := range snap.Flow.Milestones {
+		for _, d := range m.Deliverables {
+			have, err := deliverablesNamed(tx, projectID, d.Name)
+			if err != nil {
+				return err
+			}
+			if len(have) > 1 {
+				return plainly(ErrProcess, "the %s flow has one %s, and this project has more: %s and %s. Move one of them to another project first",
+					snap.Flow.Name, d.Name, have[0].id, have[1].id)
+			}
+		}
+	}
+	return nil
+}
+
+// checkReviewer refuses, for one request field, a named reviewer nobody
+// knows. personOnly refuses an agent too: it could never give the sign-off.
+func checkReviewer(tx *sql.Tx, field, actorID string, personOnly bool) error {
+	var kind string
+	err := tx.QueryRow(`SELECT kind FROM actors WHERE id = $1`, actorID).Scan(&kind)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return &FieldError{Field: field, Msg: fmt.Sprintf("Worklode knows nobody called %q. A person is known here after their first login.", actorID)}
+	case err != nil:
+		return fmt.Errorf("look up reviewer %s: %w", actorID, err)
+	case personOnly && kind != "human":
+		return &FieldError{Field: field, Msg: fmt.Sprintf("%s is an agent. Only a person can sign off a deliverable.", actorID)}
 	}
 	return nil
 }

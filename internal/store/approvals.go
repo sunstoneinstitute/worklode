@@ -598,9 +598,12 @@ type DecideInput struct {
 	// (checkReviewSeen).
 	DecisionSHA256 string
 	Now            time.Time
-	// EventID is the event recording this decision. An impact review hangs the
-	// approvals it opens again on it.
+	// EventID is the event recording this decision. A promotion hangs its
+	// writes on it, and an impact review the sign-offs it opens again.
 	EventID int64
+	// Flows is the instance's loaded flow set; a promotion snapshots the one
+	// that matches the new project's labels.
+	Flows []model.ApprovalFlow
 }
 
 // ErrNoDecisionNote refuses a request for changes or a rejection that does not

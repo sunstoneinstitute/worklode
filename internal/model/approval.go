@@ -272,6 +272,13 @@ type DecideApprovalInput struct {
 	DecisionSHA256 string `json:"decision_sha256,omitempty"`
 }
 
+// DecideApprovalResponse is the decided row. PromotedTo is the project the
+// decision created, "" when it created none.
+type DecideApprovalResponse struct {
+	Approval
+	PromotedTo string `json:"promoted_to,omitempty"`
+}
+
 // ApprovalNoteInput is the body of POST /api/v1/approvals/{id}/note: what an
 // upstream change means for the entity an open impact review governs
 // (WL-REQ-124).

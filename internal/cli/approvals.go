@@ -38,10 +38,11 @@ func (c *Client) RequireApproval(ctx context.Context, in model.RequireApprovalIn
 }
 
 // DecideApproval calls POST /api/v1/approvals/{id}/decide (WL-REQ-1608) and
-// returns the decided row. A token whose group sync is over 24 hours old is
-// refused on a role-gated row with a 403 saying to log in again.
-func (c *Client) DecideApproval(ctx context.Context, id int64, in model.DecideApprovalInput) (model.Approval, []byte, error) {
-	return doJSON[model.Approval](ctx, c, http.MethodPost,
+// returns the decided row, and the project the decision created. A token whose
+// group sync is over 24 hours old is refused on a role-gated row with a 403
+// saying to log in again.
+func (c *Client) DecideApproval(ctx context.Context, id int64, in model.DecideApprovalInput) (model.DecideApprovalResponse, []byte, error) {
+	return doJSON[model.DecideApprovalResponse](ctx, c, http.MethodPost,
 		"/api/v1/approvals/"+strconv.FormatInt(id, 10)+"/decide", in, "approval")
 }
 
@@ -67,6 +68,15 @@ func ApprovalRender(w io.Writer, a model.Approval) {
 		fmt.Fprintf(tw, "  note:\t%s\n", *a.DecisionNote)
 	}
 	tw.Flush()
+}
+
+// ApprovalDecisionRender writes a decided approval, and the project the
+// decision created when it created one.
+func ApprovalDecisionRender(w io.Writer, d model.DecideApprovalResponse) {
+	ApprovalRender(w, d.Approval)
+	if d.PromotedTo != "" {
+		fmt.Fprintf(w, "created project %s\n", d.PromotedTo)
+	}
 }
 
 // ApprovalTable prints one row per approval: the id and the revision that

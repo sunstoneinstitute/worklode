@@ -167,6 +167,63 @@ func ValidateFlow(f model.ApprovalFlow) error {
 				f.Name, k, FlowEntityKinds)
 		}
 	}
+	return validateFlowMilestones(f)
+}
+
+// validateFlowMilestones checks what a promoted project starts with: each
+// deliverable is named once, whatever its case, its stage is one a project
+// can be in, and what it is built on exists and never leads back to it. A
+// deliverable that broke either of those could never accept a version.
+func validateFlowMilestones(f model.ApprovalFlow) error {
+	builtOn := map[string][]string{}
+	for _, m := range f.Milestones {
+		if strings.TrimSpace(m.Title) == "" {
+			return fmt.Errorf("flow %q: a milestone has no title", f.Name)
+		}
+		for _, d := range m.Deliverables {
+			key := strings.ToLower(d.Name)
+			_, twice := builtOn[key]
+			switch {
+			case strings.TrimSpace(d.Name) == "":
+				return fmt.Errorf("flow %q milestone %q: a deliverable has no name", f.Name, m.Title)
+			case twice:
+				return fmt.Errorf("flow %q: deliverable %q is declared twice", f.Name, d.Name)
+			case !slices.Contains(model.Stages, d.Stage):
+				return fmt.Errorf("flow %q deliverable %q: stage %q is not one of %v", f.Name, d.Name, d.Stage, model.Stages)
+			}
+			builtOn[key] = d.BuiltOn
+		}
+	}
+	const visiting, done = 1, 2
+	state := map[string]int{}
+	var visit func(name string) error
+	visit = func(name string) error {
+		key := strings.ToLower(name)
+		switch state[key] {
+		case visiting:
+			return fmt.Errorf("flow %q: deliverable %q is built on itself, directly or through another", f.Name, name)
+		case done:
+			return nil
+		}
+		state[key] = visiting
+		for _, up := range builtOn[key] {
+			if _, ok := builtOn[strings.ToLower(up)]; !ok {
+				return fmt.Errorf("flow %q deliverable %q: built_on names %q, which the flow does not declare", f.Name, name, up)
+			}
+			if err := visit(up); err != nil {
+				return err
+			}
+		}
+		state[key] = done
+		return nil
+	}
+	for _, m := range f.Milestones {
+		for _, d := range m.Deliverables {
+			if err := visit(d.Name); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 

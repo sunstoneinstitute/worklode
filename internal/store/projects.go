@@ -158,7 +158,19 @@ func scanProjectSettings(raw []byte) (map[string]json.RawMessage, error) {
 
 // CreateProject registers a new project with the given immutable key.
 func (s *Store) CreateProject(ctx context.Context, id, name, key string) error {
-	_, err := s.db.ExecContext(ctx,
+	return createProject(ctx, s.db, id, name, key)
+}
+
+// CreateProjectTx is CreateProject inside a transaction the caller already has
+// open. A refusal leaves that transaction unusable: roll it back.
+func CreateProjectTx(tx *sql.Tx, id, name, key string) error {
+	return createProject(context.Background(), tx, id, name, key)
+}
+
+func createProject(ctx context.Context, db interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, id, name, key string) error {
+	_, err := db.ExecContext(ctx,
 		`INSERT INTO projects (id, name, key) VALUES ($1, $2, $3)`, id, name, key)
 	if err != nil {
 		if isUniqueViolationOn(err, "projects_key_unique") {

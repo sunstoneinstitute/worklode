@@ -210,7 +210,7 @@ func newApprovalDecideCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			cli.ApprovalRender(cmd.OutOrStdout(), a)
+			cli.ApprovalDecisionRender(cmd.OutOrStdout(), a)
 			return nil
 		},
 	}
