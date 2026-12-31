@@ -92,6 +92,63 @@ func TestDecideByAnotherActorRecordsNoSelfReview(t *testing.T) {
 	}
 }
 
+// TestSelfReviewEndsWithItsDecision: whatever replaces an author's decision on
+// their own work, someone else's decision or a reopened review, leaves no trace
+// of the self-review (WL-REQ-124).
+func TestSelfReviewEndsWithItsDecision(t *testing.T) {
+	t.Parallel()
+	ada := "ada"
+	for _, tc := range []struct {
+		name, first string // first is the author's decision
+		then        func(t *testing.T, tx *sql.Tx, a *Approval) error
+	}{
+		{"another actor decides", "request_changes", func(t *testing.T, tx *sql.Tx, a *Approval) error {
+			got, err := DecideApproval(tx, DecideInput{ApprovalID: a.ID, Decision: "approve", ActorID: ada, Now: taskTestNow})
+			if err == nil && got.ExceptionAuthorizedBy != nil {
+				t.Errorf("the decision answers exception_authorized_by %q", *got.ExceptionAuthorizedBy)
+			}
+			return err
+		}},
+		{"a verdict from GitHub", "request_changes", func(t *testing.T, tx *sql.Tx, a *Approval) error {
+			return ResolveApproval(tx, a.ID, "approved", &ada, taskTestNow)
+		}},
+		{"review requested again", "request_changes", func(t *testing.T, tx *sql.Tx, a *Approval) error {
+			return ReopenApproval(tx, a.ID)
+		}},
+		{"reopened by an impact decision", "approve", func(t *testing.T, tx *sql.Tx, a *Approval) error {
+			return reopenDependentReview(tx, taskTestNow, a)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := openTaskStore(t)
+			if err := s.CreateActor(t.Context(), ada, "human", "Ada", false); err != nil {
+				t.Fatal(err)
+			}
+			doc := docForApproval(t, s, "self-review-over", 299)
+			tx := mustBegin(t, s)
+			stampFlow(t, tx, "doc")
+			id := openApprovalID(t, tx, "doc", DocEntityID(doc.ID), "1", "")
+			own, err := DecideApproval(tx, DecideInput{
+				ApprovalID: id, Decision: tc.first, ActorID: "stig", Note: "n", Now: taskTestNow,
+			})
+			if err != nil || own.ExceptionAuthorizedBy == nil {
+				t.Fatalf("self-review = %+v, %v; want it recorded", own, err)
+			}
+			if err := tc.then(t, tx, own); err != nil {
+				t.Fatal(err)
+			}
+			var by *string
+			if err := tx.QueryRow(`SELECT exception_authorized_by FROM approvals WHERE id = $1`, id).Scan(&by); err != nil {
+				t.Fatal(err)
+			}
+			if by != nil {
+				t.Errorf("exception_authorized_by = %q, want NULL", *by)
+			}
+		})
+	}
+}
+
 // TestDecideOwnAgentsPR (WL-RULE-1321, WL-1711): an agent loop pushes its PR
 // under the person's GitHub account, so the PR's author and its human
 // reviewer are the same actor. The person may decide it from a human session
