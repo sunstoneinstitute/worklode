@@ -136,9 +136,9 @@ async function main() {
     $("bar-who").value = as
     await become(as)
     if (idea) {
-      const { candidates } = await (await fetch("/api/v1/intake")).json()
-      const found = candidates.find((c) => c.idea.title === idea)
-      to = found ? `/ideas/${found.idea.id}/intake` : "/intake"
+      const { ideas } = await (await fetch("/api/v1/ideas")).json()
+      const found = ideas.find((i) => i.title === idea)
+      to = found ? `/ideas/${found.id}/intake` : "/intake"
     }
     history.push(to)
   }

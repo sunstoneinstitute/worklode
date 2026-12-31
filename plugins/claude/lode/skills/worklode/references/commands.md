@@ -9,7 +9,7 @@ Shortcuts: `lode board` runs `lode task board`; `lode next` runs `lode work next
 - `lode actor add` — Create an actor
   Flags: --admin, --kind, --name
 
-## `lode approval` — Require, request, list and decide approvals
+## `lode approval` — Require, request, list, decide and withdraw approvals
 
 - `lode approval add` — Require an approval on one entity
   Flags: --actor, --lane, --revision, --role
@@ -17,6 +17,8 @@ Shortcuts: `lode board` runs `lode task board`; `lode next` runs `lode work next
   Flags: --note, --revision, --verdict
 - `lode approval list` — List every outstanding approval, oldest first
 - `lode approval request` — Open an approval lane for each of a document's assigned reviewers
+- `lode approval withdraw` — Withdraw an approval that was required by hand
+  Flags: --reason
 
 ## `lode blob` — Manage content-addressed blobs
 

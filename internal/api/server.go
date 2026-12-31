@@ -887,7 +887,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	// the caller's own token (WL-RULE-1823).
 	s.mcpMetrics = mcp.NewMetrics(reg)
 	mcpHandler := mcp.New(mcp.Config{
-		API: r.mux, PublicURL: s.cfg.PublicURL, SessionSecret: s.cfg.SessionSecret, Now: s.st.Now,
+		API: storablePath(r.mux), PublicURL: s.cfg.PublicURL, SessionSecret: s.cfg.SessionSecret, Now: s.st.Now,
 		Metrics: s.mcpMetrics, Lode: s.cfg.MCPLode,
 	})
 	r.bearerAPI("POST /mcp", mcpHandler.ServeHTTP)
@@ -1053,6 +1053,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/approvals/{id}", s.getApproval)
 	r.api("POST /api/v1/approvals/{id}/decide", s.decideApprovalAPI)
 	r.api("POST /api/v1/approvals/{id}/note", s.noteApprovalAPI)
+	r.api("POST /api/v1/approvals/{id}/withdraw", s.withdrawApproval)
 
 	r.api("GET /api/v1/skills", s.listSkills)
 	r.api("GET /api/v1/skills/{name}", s.getSkill)
@@ -1612,7 +1613,7 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 		}
 	}
 
-	return s.observe(mux), admin, nil
+	return s.observe(storablePath(mux)), admin, nil
 }
 
 // runSkillSync serializes full syncs via skillSyncMu. A trigger that arrives

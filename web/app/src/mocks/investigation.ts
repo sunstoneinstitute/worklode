@@ -1,6 +1,7 @@
 import type { components } from "@/api/schema"
 import { db } from "./db"
 import { me, nameOf } from "./people"
+import { byHandFacts } from "./signoffsbyhand"
 
 // The example investigations: what a promoted idea becomes, and the rules its
 // stages, versions and sign-offs follow. Simplified from the server's: the
@@ -143,6 +144,17 @@ export function findDeliverable(id: string) {
   return undefined
 }
 
+/** A sign-off or impact question of any example investigation */
+export function investigationApproval(id: string) {
+  for (const inv of investigations.values()) {
+    for (const deliverable of inv.deliverables) {
+      const approval = deliverable.approvals.find((a) => String(a.id) === id)
+      if (approval) return { inv, deliverable, approval }
+    }
+  }
+  return undefined
+}
+
 function byName(inv: Investigation, name: string) {
   return inv.deliverables.find((d) => d.name === name)!
 }
@@ -168,6 +180,7 @@ function noteWriters(inv: Investigation, d: MockDeliverable) {
 
 /** Why the viewer may not write the note on an impact question, "" when they may */
 function noteRefusal(inv: Investigation, d: MockDeliverable) {
+  if (inv.closed) return CLOSED
   const writers = noteWriters(inv, d)
   if (writers.includes(me())) return ""
   return `Only ${writers.map(nameOf).join(" or ")} can write what this change means. That is for whoever submitted the current version, the project's lead and the deputy, while they are on the Crew.`
@@ -175,6 +188,7 @@ function noteRefusal(inv: Investigation, d: MockDeliverable) {
 
 /** Why the viewer may not answer an impact question, "" when they may */
 function answerRefusal(inv: Investigation, d: MockDeliverable, a: Approval) {
+  if (inv.closed) return CLOSED
   const holds = d.approvals.some((x) => !isImpact(x) && x.state === "approved" && !!x.resolving_actor && (db.me.groups ?? []).includes(x.required_role ?? ""))
   if (!holds) return "only someone who approved this entity can say whether that decision still holds"
   if (!a.note?.trim()) return `Nobody has written yet what this change means. This can be decided once ${noteWriters(inv, d).map(nameOf).join(" or ")} has done that.`
@@ -244,7 +258,8 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
     for (const a of byHand) reasons.push(`Waiting for ${a.required_role ? `the ${a.required_role.replaceAll("-", " ")}` : "somebody"} to sign off (${a.lane || "added by hand"}).`)
     for (const a of impact) {
       const upstream = a.subject_revision?.split("+")[1]?.split("@") ?? []
-      reasons.push(`It is built on ${inv.deliverables.find((x) => x.id === upstream[0])?.name}, which has a new version (${upstream[1]}). Someone who signed off ${revision} has to say whether that still holds.`)
+      const change = `It is built on ${inv.deliverables.find((x) => x.id === upstream[0])?.name}, which has a new version (${upstream[1]}).`
+      reasons.push(inv.closed ? `${change} Nobody had said whether the sign-offs of ${revision} still hold when the project closed.` : `${change} Someone who signed off ${revision} has to say whether that still holds.`)
     }
   }
   const signedOff = !byHand.length && d.lanes.every((l) => signOffs.find((a) => a.lane === l.lane)?.state === "approved")
@@ -252,6 +267,7 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
   if (version && version === newest && d.live?.version === revision && !signedOff) reasons.push(`${revision} is already live without every sign-off, so it does not count as published.`)
   const allowed = reasons.length === 0
   return {
+    ...byHandFacts(inv, d),
     deliverable: d.id,
     name: d.name,
     version: revision,
@@ -282,14 +298,13 @@ export function projectStage(inv: Investigation): Schemas["ProjectStage"] {
     ...inv.deliverables.filter((d) => d.stage === stage && !gate(inv, d).allowed).map((d) => `${d.name} is not finished`),
   ]
   const before = inv.deliverables.filter((d) => STAGES.indexOf(d.stage) < STAGES.indexOf(stage) && !gate(inv, d).allowed)
-  // Nobody can answer in a closed project
   const questions = deliverables.flatMap((g) =>
     (g.impact ?? []).map((a) => {
       const [id, revision] = a.subject_revision?.split("+")[1]?.split("@") ?? []
       return `${g.name} has an open question: do its sign-offs still hold now that ${inv.deliverables.find((x) => x.id === id)?.name} has a new version (${revision})?`
     }),
   )
-  if (next === "distribution") unfinished.push(...questions)
+  if (next === "distribution" || (stage === "distribution" && !inv.closed)) unfinished.push(...questions)
   const everythingLive = `Everything has to be published first. Still missing: ${notLive.join(", ")}.`
   return {
     project: inv.project,
@@ -305,7 +320,7 @@ export function projectStage(inv: Investigation): Schemas["ProjectStage"] {
     next_blocked: next === "distribution" && !published ? everythingLive : "",
     needs_reason: stage !== "" && unfinished.length > 0,
     unfinished: stage === "" ? [] : unfinished,
-    close_blocked: inv.closed ? "The project is already closed." : stage !== "distribution" ? "A project closes from External Distribution." : !published ? everythingLive : questions.join(" "),
+    close_blocked: inv.closed ? "The project is already closed." : stage !== "distribution" ? "A project closes from External Distribution." : !published ? everythingLive : "",
     closed_at: inv.closed?.at ?? null,
     closed_by: inv.closed?.by ?? "",
   }
@@ -313,8 +328,10 @@ export function projectStage(inv: Investigation): Schemas["ProjectStage"] {
 
 const STAGE_WORDS: Record<string, string> = { research: "Research", report: "Report", story: "Story", distribution: "External Distribution" }
 
+const CLOSED = "this project is closed: only tasks that were still open can be finished or dropped"
+
 function mustBeOpen(inv: Investigation) {
-  if (inv.closed) throw new Refusal(409, "this project is closed: only tasks that were still open can be finished or dropped")
+  if (inv.closed) throw new Refusal(409, CLOSED)
 }
 
 /** What an investigation delivers is changed by its Crew, or an administrator */
@@ -349,7 +366,10 @@ export function closeInvestigation(inv: Investigation, notes: string) {
   mustLead(inv, "close the project")
   const state = projectStage(inv)
   if (state.close_blocked) throw new Refusal(409, state.close_blocked)
-  if (openTasks(inv.project).length && !notes.trim()) throw new Refusal(422, "tasks are still open, so say what happens to them")
+  if (state.needs_reason && !notes.trim()) {
+    const open = [state.deliverables!.some((g) => g.impact?.length) ? "questions about sign-offs" : "", openTasks(inv.project).length ? "tasks" : ""].filter(Boolean).join(" and ")
+    throw new Refusal(422, `${open} are still open, so say what happens to them. ${state.unfinished!.join(". ")}.`)
+  }
   inv.closed = { at: new Date().toISOString(), by: me() }
 }
 

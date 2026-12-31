@@ -1,5 +1,6 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
+import { investigationApproval, investigations } from "../investigation"
 import type { Ok } from "../typed"
 
 type Detail = Ok<"/api/v1/approvals/{id}", "get">
@@ -92,12 +93,14 @@ export const handlers = [
     const query = new URL(request.url).searchParams
     const state = query.get("state") || "awaiting"
     const project = query.get("project")
-    const body: Ok<"/api/v1/approvals", "get"> = { approvals: approvals.rows.filter((a) => a.state === state && (!project || a.project === project)) }
+    if (investigations.has(project ?? "")) return // signoffsbyhand.ts
+    const body: Ok<"/api/v1/approvals", "get"> = { approvals: approvals.rows.filter((a) => (state === "all" || a.state === state) && (!project || a.project === project)) }
     return HttpResponse.json(body)
   }),
 
   http.get("/api/v1/approvals/:id", ({ params }) => {
     const found = find(params.id)
+    if (!found && investigationApproval(String(params.id))) return
     if (!found) return refuse("not found", 404)
     const body: Detail = { ...found, history: approvals.rows.filter((a) => a.entity_id === found.entity_id).reverse() }
     return HttpResponse.json(body)

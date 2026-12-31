@@ -139,7 +139,7 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
       </>
     )
   } else if (stage.close_blocked) {
-    title = stage.published ? "Answer what is still open, then close the project" : "Publish everything, then close the project"
+    title = "Publish everything, then close the project"
     body = <p>{stage.close_blocked}</p>
   } else {
     title = leads ? "Everything is published: close the project" : `Everything is published: ${lead ? name(lead) : "the lead"} can close the project`
@@ -334,7 +334,8 @@ function Close({ projectId, stage, onDone }: StageProps) {
   const close = useCloseProject(projectId)
   const [notes, setNotes] = useState("")
   const [checked, setChecked] = useState(false)
-  const unfinished = (stage.unfinished ?? []).length > 0
+  const unfinished = (stage.unfinished ?? []).length
+  const questions = (stage.deliverables ?? []).flatMap((g) => g.impact ?? []).length
   const explain = <p>Closing is for good: after it nothing in the project can change, not even its Crew. Everything stays readable.</p>
   if (!unfinished) {
     return (
@@ -362,7 +363,12 @@ function Close({ projectId, stage, onDone }: StageProps) {
       {explain}
       <TextArea
         label="What happens to the unfinished work?"
-        hint="Closing does not finish these tasks. Say whether they are dropped or go on somewhere else."
+        hint={[
+          unfinished > questions ? "Closing does not finish these tasks. Say whether they are dropped or go on somewhere else." : "",
+          questions ? "Nobody can answer an open question once the project is closed. Say why it may stay open, or have it answered first." : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         rows={2}
         value={notes}
         onChange={setNotes}

@@ -3,6 +3,7 @@ import { useParams } from "@tanstack/react-router"
 import { type ApprovalDetail, type ApprovalHistoryEntry, useApproval, useNoteApproval } from "@/api/approvals"
 import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
 import { EntityLink } from "@/components/approval/ApprovalRow"
+import { ApprovalWithdrawal } from "@/components/approval/WithdrawSignOff"
 import { ReasonForm } from "@/components/approval/ReasonForm"
 import { kindName, plainVersion, sourceName, versionName, waitsFor } from "@/components/approval/words"
 import { asSentence } from "@/lib/sentence"
@@ -101,6 +102,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
         ) : null}
       </div>
       <Decision detail={detail} />
+      <ApprovalWithdrawal approval={detail} />
       {impact ? <ImpactNote detail={detail} /> : null}
       <Section title="Decision history" count={detail.history?.length}>
         <RowList label="Decision history">

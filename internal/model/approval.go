@@ -104,6 +104,10 @@ type AwaitingApproval struct {
 	// WriteNote says whether the caller may write the note on an impact
 	// review, by the rules the note route applies; nil on an ordinary review.
 	WriteNote *ApprovalAct `json:"write_note,omitempty"`
+	// Withdraw says whether the caller may withdraw the row, by the rules the
+	// withdraw route applies; nil on a row nobody can: one the review flow
+	// asks for, an impact review, and one that has been given.
+	Withdraw *ApprovalAct `json:"withdraw,omitempty"`
 }
 
 // ApprovalAct says whether the caller may take one act on an approval. Reason
@@ -255,4 +259,31 @@ type ApprovalNoteInput struct {
 	// given, the note is refused with 409 once the question is about a newer
 	// change.
 	Revision string `json:"revision,omitempty"`
+}
+
+// WithdrawApprovalInput is the body of POST /api/v1/approvals/{id}/withdraw.
+// Reason says why the sign-off is no longer needed, and is required.
+type WithdrawApprovalInput struct {
+	Reason string `json:"reason"`
+}
+
+// WithdrawnSignOff is a sign-off somebody added by hand and somebody withdrew
+// again (WL-REQ-1607): what it asked for and how far it was, who withdrew it,
+// and why.
+type WithdrawnSignOff struct {
+	Approval      int64   `json:"approval"`
+	EntityKind    string  `json:"entity_kind"`
+	EntityID      string  `json:"entity_id"`
+	Revision      string  `json:"revision"`
+	Lane          string  `json:"lane"`
+	RequiredRole  *string `json:"required_role,omitempty"`
+	RequiredActor *string `json:"required_actor,omitempty"`
+	RequestedBy   *string `json:"requested_by,omitempty"`
+	// State is where it stood: awaiting, or, once DecidedBy had turned it
+	// down, changes_requested or rejected.
+	State       string    `json:"state"`
+	DecidedBy   *string   `json:"decided_by,omitempty"`
+	WithdrawnBy string    `json:"withdrawn_by"`
+	WithdrawnAt time.Time `json:"withdrawn_at"`
+	Reason      string    `json:"reason"`
 }

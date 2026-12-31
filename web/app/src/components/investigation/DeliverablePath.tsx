@@ -32,6 +32,7 @@ import { Moment } from "./Moment"
 import { More } from "./More"
 import { SubmitVersion } from "./SubmitVersion"
 import { WebLink } from "./WebLink"
+import { WithdrawnSignOffs } from "./WithdrawnSignOffs"
 import { ActForm, TextArea } from "./fields"
 import { useNames, useWho } from "./people"
 
@@ -116,8 +117,8 @@ export function DeliverablePath({
         </div>
       ) : null}
 
-      {gate.version && !closed
-        ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} paused={paused} onDone={settle} />)
+      {gate.version
+        ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} closed={closed} paused={paused} onDone={settle} />)
         : null}
 
       {gate.version && !closed ? <OpenedAgain gate={gate} /> : null}
@@ -147,6 +148,7 @@ export function DeliverablePath({
         </More>
       ) : null}
 
+      <WithdrawnSignOffs gate={gate} />
       {(versions.data?.length ?? 0) > 1 ? <Earlier deliverable={id} versions={versions.data!.filter((v) => v.revision !== gate.version)} /> : null}
     </li>
   )
@@ -311,12 +313,14 @@ function WhatChanged({ change: c, before }: { change: UpstreamChange; before?: s
  * Something this deliverable is built on changed after people approved it.
  * Whoever submitted it says what the change means here; then one of those who
  * approved it says whether that still holds, and a no opens the sign-offs again.
+ * One that was open when the project closed stays to be read.
  */
 function ImpactQuestion({
   question,
   gate,
   gates,
   built,
+  closed,
   paused,
   onDone,
 }: {
@@ -324,6 +328,7 @@ function ImpactQuestion({
   gate: PublishGate
   gates: PublishGate[]
   built: DeliverableVersion | undefined
+  closed: boolean
   /** Why nothing on this version can be decided now */
   paused: string
   onDone: () => void
@@ -386,12 +391,14 @@ function ImpactQuestion({
           </>
         ) : null}
       </div>
-      {mayExplain ? (
+      {closed ? null : mayExplain ? (
         <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
       ) : question.note || mine ? null : (
         <p>{sentence(question.write_note?.reason ?? "")}</p>
       )}
-      {answering ? (
+      {closed ? (
+        <p>Nobody had answered this when the project closed.</p>
+      ) : answering ? (
         <DecisionForm
           label={`Does the approval of ${gate.name} still hold?`}
           approve="Yes, it still holds"

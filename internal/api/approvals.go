@@ -244,8 +244,8 @@ func (s *server) getApproval(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d)
 }
 
-// addCallerFacts fills WaitingOn, Decide and WriteNote on each row for r's
-// subject.
+// addCallerFacts fills WaitingOn, Decide, WriteNote and Withdraw on each row
+// for r's subject.
 func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval) error {
 	sub := subjectFrom(r)
 	ids := make([]int64, len(rows))
@@ -255,6 +255,10 @@ func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval)
 		gated = gated || roleGated(&a.Approval)
 	}
 	facts, err := s.st.ApprovalDecisionFacts(r.Context(), sub.ActorID, ids)
+	if err != nil {
+		return err
+	}
+	withdrawals, err := s.st.WithdrawalFacts(r.Context(), sub.ActorID, ids)
 	if err != nil {
 		return err
 	}
@@ -274,6 +278,10 @@ func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval)
 		if a.ReviewKind == "impact" {
 			note := noteAct(sub, &a.Approval, f)
 			a.WriteNote = &note
+		}
+		if w := withdrawals[a.ID]; store.Withdrawable(&a.Approval, w) {
+			act := withdrawAct(sub, &a.Approval, w)
+			a.Withdraw = &act
 		}
 	}
 	return nil
@@ -349,6 +357,18 @@ func noteAct(sub Subject, a *model.Approval, f store.DecisionFacts) model.Approv
 		return model.ApprovalAct{Reason: msg}
 	case sub.Via != authSession:
 		return model.ApprovalAct{Reason: errSignInToAct}
+	}
+	return model.ApprovalAct{Allowed: true}
+}
+
+// withdrawAct is what the withdraw route would answer sub about one sign-off.
+func withdrawAct(sub Subject, a *model.Approval, f store.WithdrawalFacts) model.ApprovalAct {
+	if sub.ActorID == "" {
+		return model.ApprovalAct{Reason: errSignInToAct}
+	}
+	if err := store.CheckWithdrawal(a, f, sub.ActorID, sub.HasRole(RoleAdmin)); err != nil {
+		_, msg := approvalRefusal(err)
+		return model.ApprovalAct{Reason: msg}
 	}
 	return model.ApprovalAct{Allowed: true}
 }
@@ -432,6 +452,46 @@ func (s *server) noteApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, a)
+}
+
+// withdrawApproval handles POST /api/v1/approvals/{id}/withdraw: a sign-off
+// somebody asked for by hand is not needed any more (WL-REQ-1607).
+// store.CheckWithdrawal says which ones can be withdrawn, and by whom.
+func (s *server) withdrawApproval(w http.ResponseWriter, r *http.Request) {
+	var req model.WithdrawApprovalInput
+	if err := readJSON(w, r, &req); err != nil {
+		s.observeApprovalAct("withdraw", decisionInvalid)
+		writeBodyErr(w, err)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		s.observeApprovalAct("withdraw", "not_found")
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	sub := subjectFrom(r)
+	if sub.ActorID == "" {
+		s.observeApprovalAct("withdraw", "refused")
+		writeErr(w, http.StatusForbidden, errSignInToAct)
+		return
+	}
+	var out *model.WithdrawnSignOff
+	err = s.recordEvent(r.Context(), writeSource(r), "approval.withdrawn", map[string]any{
+		"approval_id": id, "actor": sub.ActorID, "reason": strings.TrimSpace(req.Reason),
+	}, func(tx *sql.Tx, eventID int64) (err error) {
+		out, err = store.WithdrawSignOff(tx, store.WithdrawInput{
+			ApprovalID: id, ActorID: sub.ActorID, Admin: sub.HasRole(RoleAdmin), Reason: req.Reason,
+			Now: s.st.Now(), EventID: eventID,
+		})
+		return err
+	})
+	s.observeApprovalAct("withdraw", approvalActOutcome(err))
+	if err != nil {
+		s.approvalActAPIErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // roleGated reports whether deciding a depends on the decider's groups: it
@@ -644,6 +704,17 @@ var approvalRouteDocs = map[string]routeDoc{
 		summary:   "Decide an approval: approve, request changes or reject",
 		request:   model.DecideApprovalInput{},
 		responses: map[int]any{http.StatusOK: model.DecideApprovalResponse{}, http.StatusConflict: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
+	},
+	"POST /api/v1/approvals/{id}/withdraw": {
+		summary: "Withdraw a sign-off that was asked for by hand, on every version",
+		request: model.WithdrawApprovalInput{},
+		responses: map[int]any{
+			http.StatusOK:                  model.WithdrawnSignOff{},
+			http.StatusForbidden:           model.ErrorResponse{},
+			http.StatusNotFound:            model.ErrorResponse{},
+			http.StatusConflict:            model.ErrorResponse{},
+			http.StatusUnprocessableEntity: model.ErrorResponse{},
+		},
 	},
 	"POST /api/v1/docs/{id}/reviewers": {
 		summary:   "Add or remove a document's reviewers, or replace the set",

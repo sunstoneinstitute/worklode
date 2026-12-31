@@ -27,9 +27,8 @@ export async function seed({ as, personas }) {
   /** One idea, shared; answers its intake task's id and its own. */
   async function pitch(writer, body) {
     const { id } = await writer.must("POST", "/api/v1/ideas", body)
-    await writer.must("POST", `/api/v1/ideas/${id}/share`, {})
-    const { candidates } = await writer.must("GET", "/api/v1/intake")
-    return { id, task: candidates.find((c) => c.idea.id === id).task.id }
+    const { task } = await writer.must("POST", `/api/v1/ideas/${id}/share`, {})
+    return { id, task }
   }
   /** Lena adopts it and tests it: it waits for Gate 1. */
   async function select(idea, { litmus }) {

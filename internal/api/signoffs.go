@@ -91,9 +91,14 @@ func (s *server) getPublishGate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, gate)
 }
 
-// addGateActs says of every open impact review on the gates whether r's
-// subject may write its note and decide it.
+// addGateActs says what r's subject may do on the gates of one project: write
+// the note of each open impact review and decide it, and ask for one more
+// sign-off.
 func (s *server) addGateActs(r *http.Request, gates ...*model.PublishGate) error {
+	sub := subjectFrom(r)
+	if err := s.st.AddSignOffActs(r.Context(), sub.ActorID, sub.HasRole(RoleAdmin), gates...); err != nil {
+		return err
+	}
 	var rows []*model.AwaitingApproval
 	for _, g := range gates {
 		for _, q := range g.Impact {
