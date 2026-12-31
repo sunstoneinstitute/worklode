@@ -8,6 +8,7 @@ import { DecisionForm } from "@/components/investigation/DecisionForm"
 import { ActForm } from "@/components/investigation/fields"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { AIM } from "@/hooks/use-aimed"
+import { useSeenVersion } from "@/hooks/use-seen-version"
 import { TwoStepButton } from "./two-step-button"
 
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
@@ -190,6 +191,45 @@ describe("a click that was on its way before the act was there", () => {
     later()
     click("Refuse it")
     await waitFor(() => expect(acts).toEqual(["first", "refuse"]))
+  })
+
+  it("does not count for an act that the first click made possible", async () => {
+    const acts: string[] = []
+    const act = (name: string) => async () => acts.push(name)
+    /** What cannot be done before the change is read, and what could be all along and moves up under the pointer */
+    function Page() {
+      const [version, setVersion] = useState("v1")
+      const seen = useSeenVersion(version)
+      const wait = seen.changed ? "Read it first." : ""
+      return (
+        <>
+          <button onClick={() => setVersion("v2")}>Somebody else submits</button>
+          {seen.changed ? <button onClick={seen.markSeen}>I have read it</button> : null}
+          <DecisionForm label="Sign-off" approve="Approve" refuse="Refuse" refuseHint="" pending={false} paused={wait} onDecide={act("sign-off")} />
+          <TwoStepButton confirm="Publish it now" disabledReason={wait || undefined} onConfirm={act("publish")}>
+            Publish
+          </TwoStepButton>
+          <ActForm label="Source" submit="Add the source" pending={false} onSubmit={act("source")}>
+            {null}
+          </ActForm>
+        </>
+      )
+    }
+    render(<Page />)
+    fireEvent.change(screen.getByLabelText("Note"), { target: { value: "No" } })
+    click("Somebody else submits")
+    later()
+    click("I have read it")
+    for (const button of ["Approve", "Refuse", "Publish", "Add the source"]) click(button)
+    expect(acts).toEqual([])
+    expect(screen.queryByRole("group", { name: "Publish it now" })).not.toBeInTheDocument()
+    later()
+    click("Approve")
+    expect(acts).toEqual(["sign-off"])
+    await waitFor(() => expect(screen.getByRole("button", { name: "Approve" })).not.toHaveAttribute("aria-disabled"))
+    later()
+    click("Publish")
+    expect(screen.getByRole("group", { name: "Publish it now" })).toBeInTheDocument()
   })
 
   it("does not count for an act that became possible by itself just before", () => {
