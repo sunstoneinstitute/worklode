@@ -24,6 +24,8 @@ type githubPort struct {
 var (
 	_ runner.GitHub  = githubPort{}
 	_ runner.Reviews = githubPort{}
+	_ runner.Yeses   = githubPort{}
+	_ runner.Unseen  = repoPort{}
 )
 
 // ask starts a call: nil when it goes through.
@@ -95,6 +97,35 @@ func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 		add(pr.inQueue, true)
 	}
 	return out
+}
+
+// Yes says what the people of this night have said for a merge.
+func (g githubPort) Yes(_ context.Context, number int64) (out runner.Yes, err error) {
+	if err := g.ask(); err != nil {
+		return out, err
+	}
+	pr := g.h.byNumber(number)
+	if pr == nil {
+		return out, no("read a pull request", "there is no #%d", number)
+	}
+	if out.HeadSHA = pr.head; pr.state != "open" {
+		return out, nil
+	}
+	if out.Queued = slices.Contains(g.h.queue, pr); pr.armed && pr.byPerson {
+		out.Armed = "a person"
+	}
+	if pr.approved != "" {
+		out.Approved = "a person"
+	}
+	return out, nil
+}
+
+// Disarm is refused: nobody knows that GitHub lets an App do it.
+func (g githubPort) Disarm(context.Context, int64) error {
+	if err := g.ask(); err != nil {
+		return err
+	}
+	return no("take back the order to merge it", "Resource not accessible by integration")
 }
 
 func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body string) (*run.PullRequest, error) {
@@ -285,6 +316,12 @@ func (g githubPort) Standing(_ context.Context, number int64) (runner.Standing, 
 // Comments returns none: nobody writes any in a scenario.
 func (g githubPort) Comments(context.Context, int64, time.Time) ([]run.Comment, int, error) {
 	return nil, 0, g.ask()
+}
+
+// Since passes on the question of what is new in a change.
+func (p repoPort) Since(ctx context.Context, branch, shown string) (was, now, fresh run.Diff, err error) {
+	p.proc.check()
+	return p.Repo.(runner.Unseen).Since(ctx, branch, shown)
 }
 
 // SavedCopies passes on the question.

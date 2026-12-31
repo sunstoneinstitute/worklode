@@ -62,6 +62,8 @@ type state struct {
 	// Stuck are copies of work that landed after its run, and that GitHub does
 	// not let the runner delete.
 	Stuck []string `json:"stuck,omitempty"`
+	// First is what a person must read before anything else of the run.
+	First []string `json:"first,omitempty"`
 }
 
 // launch is an agent the server has paid for, until its sandbox is removed.
@@ -144,6 +146,8 @@ type attemptState struct {
 	// TakenUp is set once the runner's repository has the finished change that
 	// the attempt began with.
 	TakenUp bool `json:"taken_up,omitempty"`
+	// Disarmed says that a person's order to merge it was taken back.
+	Disarmed string `json:"disarmed,omitempty"`
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`

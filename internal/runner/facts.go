@@ -504,7 +504,9 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 	}
 	s.Change.Diff = known.diff
 	if judged {
-		s.Change.Review = st.Review
+		if s.Change.Review = st.Review; st.Review != "" {
+			s.Change.Review = sentence(st.Review, st.Disarmed)
+		}
 		return nil
 	}
 	switch {
@@ -513,7 +515,7 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 	case st.Result == nil:
 		// The runner that heard the agent out is gone, and a doubt may be gone
 		// with it.
-		why = sentence(why, "No record is left of what the agent said about this change.")
+		why = sentence(why, noRecord)
 	case len(st.Result.Doubts) > 0:
 		why = sentence(why, st.doubt())
 	}

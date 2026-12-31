@@ -20,6 +20,12 @@ const (
 const attemptLanded = "landed"
 
 const (
+	unseenKept     = "kept"     // it stayed off the pull request
+	unseenDisarmed = "disarmed" // it was pushed before the yes, which was taken back
+	unseenArmed    = "armed"    // it was pushed before the yes, which still stands
+)
+
+const (
 	resultOK    = "ok"
 	resultError = "error"
 )
@@ -36,7 +42,7 @@ var (
 	parkReasons = []model.ParkReason{
 		model.ParkReview, model.ParkMergeOff, model.ParkChecks, model.ParkConflict, model.ParkCrashed, model.ParkUnsaved,
 		model.ParkTaskBudget, model.ParkBudget, model.ParkBlocked, model.ParkClosed, model.ParkTaken, model.ParkDeploy,
-		model.ParkStopped, model.ParkNoChange, model.ParkOutage,
+		model.ParkStopped, model.ParkNoChange, model.ParkOutage, model.ParkWaits,
 	}
 )
 
@@ -53,6 +59,7 @@ type Metrics struct {
 	down     *prometheus.GaugeVec   // worklode_runner_service_down{service}
 	sentBack prometheus.Counter     // worklode_runner_sent_back_total
 	copies   *prometheus.CounterVec // worklode_runner_saved_copies_total{outcome}
+	unseen   *prometheus.CounterVec // worklode_runner_unseen_changes_total{outcome}
 }
 
 // NewMetrics registers the runner's instruments on reg. One Metrics may serve
@@ -84,8 +91,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}),
 		copies: counters("saved_copies_total",
 			"Copies of unfinished work that were looked at after their task had landed, by outcome (deleted|kept).", "outcome"),
+		unseen: counters("unseen_changes_total",
+			"Changes that needed a person who had already said yes to an older version, by outcome: kept off the pull request, or pushed before the yes, which was taken back (disarmed) or not (armed).", "outcome"),
 	}
-	reg.MustRegister(m.passes, m.lastPass, m.actions, m.started, m.ended, m.attempts, m.down, m.sentBack, m.copies)
+	reg.MustRegister(m.passes, m.lastPass, m.actions, m.started, m.ended, m.attempts, m.down, m.sentBack, m.copies, m.unseen)
 	// So that an alert sees a zero and not a gap.
 	for _, result := range []string{resultOK, resultError} {
 		m.passes.WithLabelValues(result)
@@ -108,6 +117,9 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	for _, o := range []string{copyDeleted, copyKept} {
 		m.copies.WithLabelValues(o)
+	}
+	for _, o := range []string{unseenKept, unseenDisarmed, unseenArmed} {
+		m.unseen.WithLabelValues(o)
 	}
 	return m
 }
@@ -183,5 +195,12 @@ func (m *Metrics) handedBack() {
 func (m *Metrics) savedCopy(outcome string) {
 	if m != nil {
 		m.copies.WithLabelValues(outcome).Inc()
+	}
+}
+
+// unseenCommits counts one change that a person's yes did not cover.
+func (m *Metrics) unseenCommits(outcome string) {
+	if m != nil {
+		m.unseen.WithLabelValues(outcome).Inc()
 	}
 }
