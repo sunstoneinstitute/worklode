@@ -1,35 +1,49 @@
 package api_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
+// These tests cover the path of a private pitch into Selection (WL-REQ-1609)
+// the way people walk it: through the API, each with their own token.
+
 // intakeTest is a server with an intake project and the people around it: ada
-// pitches, rob is on the Crew too, admin administers and bot is an agent.
+// pitches, sam adopts, edda is an Editor, sig a Science Lead, both is both,
+// rob is on the Crew too, admin administers and bot is an agent.
 type intakeTest struct {
 	*testing.T
-	h      http.Handler
-	tokens map[string]string
+	st         *store.Store
+	h, metrics http.Handler
+	tokens     map[string]string
 }
 
 func newIntakeTest(t *testing.T) *intakeTest {
 	t.Helper()
 	st := newTestStore(t)
 	createProject(t, st, "intake")
-	it := &intakeTest{T: t, tokens: map[string]string{
+	it := &intakeTest{T: t, st: st, tokens: map[string]string{
 		"admin": seedActor(t, st, "admin", "human", "Admin", true),
 		"bot":   seedActor(t, st, "bot", "agent", "Bot", false),
-		"ada":   humanToken(t, st, "ada", "", nil),
-		"rob":   humanToken(t, st, "rob", "", nil),
 	}}
-	store.SeedCrewForTests(t, st, "intake", "ada", "rob", "admin")
+	for id, groups := range map[string][]string{
+		"ada": nil, "sam": nil, "rob": nil, "edda": {"editors"}, "sig": {"science-leads"},
+		"both": {"editors", "science-leads"},
+	} {
+		it.tokens[id] = humanToken(t, st, id, "", groups)
+	}
+	store.SeedCrewForTests(t, st, "intake", "ada", "sam", "rob", "both", "sig", "admin")
 	var err error
-	if it.h, _, err = api.NewServer(st, api.Config{WebOpen: true, IntakeProject: "intake"}); err != nil {
+	if it.h, it.metrics, err = api.NewServer(st, api.Config{WebOpen: true, IntakeProject: "intake"}); err != nil {
 		t.Fatalf("new server: %v", err)
 	}
 	return it
@@ -38,4 +52,300 @@ func newIntakeTest(t *testing.T) *intakeTest {
 func (it *intakeTest) do(who, method, path string, body any) *httptest.ResponseRecorder {
 	it.Helper()
 	return doReq(it.T, it.h, method, path, it.tokens[who], body)
+}
+
+// ok sends a request that has to succeed and returns the candidate it leaves.
+func (it *intakeTest) ok(task, who, method, path string, body any) model.IntakeCandidate {
+	it.Helper()
+	if rr := it.do(who, method, path, body); rr.Code/100 != 2 {
+		it.Fatalf("%s %s %s = %d; body %s", who, method, path, rr.Code, rr.Body)
+	}
+	return it.get(task)
+}
+
+func (it *intakeTest) get(task string) model.IntakeCandidate {
+	it.Helper()
+	var c model.IntakeCandidate
+	decodeBody(it.T, it.do("rob", "GET", "/api/v1/intake/"+task, nil), http.StatusOK, &c)
+	return c
+}
+
+// refused sends a request that has to fail with code and a message containing
+// msg, and checks the candidate did not move.
+func (it *intakeTest) refused(task, who, method, path string, body any, code int, msg string) {
+	it.Helper()
+	before := it.get(task)
+	rr := it.do(who, method, path, body)
+	if rr.Code != code || !strings.Contains(errorText(rr), msg) {
+		it.Errorf("%s %s %s = %d %s; want %d %q", who, method, path, rr.Code, rr.Body, code, msg)
+	}
+	after := it.get(task)
+	if after.Revision != before.Revision || after.Phase != before.Phase || after.Step != before.Step ||
+		after.Round != before.Round || !after.Task.UpdatedAt.Equal(before.Task.UpdatedAt) || after.Task.State != before.Task.State || after.Task.Assignee != before.Task.Assignee {
+		it.Errorf("%s %s %s was refused but changed the idea:\n%+v\n%+v", who, method, path, before, after)
+	}
+}
+
+func errorText(rr *httptest.ResponseRecorder) string {
+	var e model.ErrorResponse
+	_ = json.Unmarshal(rr.Body.Bytes(), &e)
+	for _, f := range e.Fields {
+		e.Error += " " + f
+	}
+	return e.Error
+}
+
+// at checks where a candidate stands.
+func (it *intakeTest) at(c model.IntakeCandidate, phase, step string) {
+	it.Helper()
+	if c.Phase != phase || c.Step != step {
+		it.Fatalf("idea stands at %s/%s, want %s/%s", c.Phase, c.Step, phase, step)
+	}
+}
+
+// pitch has ada write and share an idea.
+func (it *intakeTest) pitch() model.IntakeCandidate {
+	it.Helper()
+	i := decodeIdea(it.T, it.do("ada", "POST", "/api/v1/ideas",
+		map[string]any{"title": "Rivers", "body": "Who dams them?\n\n- [ ] a", "type": "general"}), http.StatusCreated)
+	i = decodeIdea(it.T, it.do("ada", "POST", "/api/v1/ideas/"+i.ID+"/share", nil), http.StatusOK)
+	return it.get(i.Task)
+}
+
+// adopted is a pitch sam took on.
+func (it *intakeTest) adopted() model.IntakeCandidate {
+	it.Helper()
+	c := it.pitch()
+	return it.ok(c.Task.ID, "sam", "POST", "/api/v1/tasks/"+c.Task.ID+"/assign", nil)
+}
+
+// TestIdeaIsAdopted walks one idea from its pitch to its adopter.
+func TestIdeaIsAdopted(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+
+	c := it.pitch()
+	id, idea := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID
+	it.at(c, model.IntakeIdea, model.StepAdopt)
+	if c.Round != 1 || len(c.Facts) != 1 || c.Facts[0].Type != "idea.shared" ||
+		c.Facts[0].Actor != "ada" || c.Revision != c.Facts[0].Revision {
+		t.Fatalf("shared idea = %+v", c)
+	}
+	// What anyone records about it is a fact in its dossier.
+	c = it.ok(id, "rob", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-10-01", "summary": "fits"})
+	it.at(c, model.IntakeIdea, model.StepAdopt)
+	if len(c.Facts) != 2 || c.Facts[1].Type != "idea.finding_recorded" || c.Facts[1].Actor != "rob" || c.Revision != c.Facts[1].Revision {
+		t.Fatalf("after a litmus test: %+v", c)
+	}
+	c = it.ok(id, "ada", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "sam"})
+	it.at(c, model.IntakeSelection, model.StepStartSelection)
+
+	metrics := doReq(t, it.metrics, "GET", "/metrics", "", nil).Body.String()
+	for _, action := range []string{"captured", "adopted"} {
+		if want := fmt.Sprintf("worklode_intake_flow_total{action=%q} 1\n", action); !strings.Contains(metrics, want) {
+			t.Errorf("metrics missing %s", want)
+		}
+	}
+}
+
+// TestAdoptingRefusals tries what does not belong to an idea or belongs to
+// somebody else.
+func TestAdoptingRefusals(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.pitch()
+	id, idea := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID
+
+	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "bot"}, 422, "not a person")
+	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "nobody"}, 422, "not a person")
+
+	it.ok(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", nil)
+	it.refused(id, "rob", "POST", "/api/v1/tasks/"+id+"/assign", nil, 403, "sam adopted this idea")
+	it.refused(id, "rob", "POST", "/api/v1/tasks/"+id+"/unassign", nil, 403, "sam adopted this idea")
+	it.refused(id, "rob", "DELETE", idea, nil, 403, "Only the author")
+	c = it.ok(id, "sam", "POST", "/api/v1/tasks/"+id+"/unassign", nil)
+	it.at(c, model.IntakeIdea, model.StepAdopt)
+
+	wantErr(t, it.do("sam", "GET", "/api/v1/intake/IN-999", nil), http.StatusNotFound, "")
+}
+
+// TestIntakeTaskHasNoSideDoors tries every ordinary task, decision and
+// reference route on an idea nobody has adopted and on one somebody has.
+func TestIntakeTaskHasNoSideDoors(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	other := createTaskViaAPI(t, it.h, it.tokens["admin"], map[string]any{
+		"project": "intake", "title": "Other work", "priority": "high", "kind": "chore"})["id"].(string)
+	const intakeOnly = "is an idea in intake"
+
+	for _, c := range []model.IntakeCandidate{it.pitch(), it.adopted()} {
+		id, task := c.Task.ID, "/api/v1/tasks/"+c.Task.ID
+		doors := []struct {
+			method, path string
+			body         any
+		}{
+			{"POST", task + "/decisions", map[string]any{"key": "x", "question": "q", "response_type": "yes_no"}},
+			{"POST", task + "/decisions", map[string]any{"key": "gate2-9", "group": "gate2", "question": "q", "response_type": "yes_no"}},
+			{"PATCH", task, map[string]any{"title": "x"}},
+			{"PATCH", task, map[string]any{"body": "x"}},
+			{"PATCH", task, map[string]any{"priority": "high"}},
+			{"PUT", task + "/skills", map[string]any{"skills": []string{}}},
+			{"POST", task + "/reviewers", map[string]any{"reviewers": []string{"rob"}}},
+			{"POST", task + "/checklist", map[string]any{"title": "a", "checked": true}},
+			{"POST", task + "/decompose", map[string]any{"into": []string{"a", "b"}}},
+			{"POST", task + "/state", map[string]any{"state": "merged"}},
+			{"POST", task + "/abandon", nil},
+			{"POST", task + "/complete", map[string]any{"message": "done"}},
+			{"DELETE", task, map[string]any{"justification": "x"}},
+			{"POST", task + "/claim", map[string]any{"worktree": "w"}},
+			{"POST", task + "/start", nil},
+			{"POST", task + "/instructions", map[string]any{"body": "x"}},
+			{"POST", task + "/edges", map[string]any{"to": other, "type": "buildDependsOn"}},
+			{"POST", task + "/edges", map[string]any{"to": other, "type": "childOf"}},
+			{"POST", "/api/v1/tasks/" + other + "/edges", map[string]any{"to": id, "type": "childOf"}},
+			{"POST", "/api/v1/tasks", map[string]any{"project": "intake", "title": "t", "priority": "low", "kind": "chore", "parent": id}},
+			{"POST", "/api/v1/references", map[string]any{"from_kind": "project", "from": "intake", "to_kind": "task", "to": id, "rel": "seeded_by"}},
+			{"POST", "/api/v1/refs/rename", map[string]any{"from": id, "to": "INTAKE-900"}},
+		}
+		for _, d := range doors {
+			// sam adopted the idea and admin may do anything an administrator
+			// can: neither gets past intake here.
+			for _, who := range []string{"sam", "admin"} {
+				before := it.get(id)
+				rr := it.do(who, d.method, d.path, d.body)
+				if rr.Code == http.StatusForbidden && who == "sam" && !strings.Contains(errorText(rr), intakeOnly) {
+					continue // the route itself is an administrator's
+				}
+				if rr.Code/100 != 4 || rr.Code == http.StatusNotFound || rr.Code == http.StatusBadRequest {
+					t.Errorf("%s %s %s %v = %d %s, want a refusal", who, d.method, d.path, d.body, rr.Code, rr.Body)
+				} else if !strings.Contains(errorText(rr), intakeOnly) && !strings.Contains(errorText(rr), "it becomes a project when") {
+					t.Errorf("%s %s %s %v = %d %s, want it to say %q", who, d.method, d.path, d.body, rr.Code, rr.Body, intakeOnly)
+				}
+				after := it.get(id)
+				if a, b := asJSON(t, before), asJSON(t, after); a != b {
+					t.Fatalf("%s %s %s changed the idea:\n%s\n%s", who, d.method, d.path, a, b)
+				}
+			}
+		}
+		rr := it.do("sam", "POST", "/api/v1/tasks/claim-next", map[string]any{"project": "intake", "worktree": "w", "kind": "design"})
+		if strings.Contains(rr.Body.String(), id) {
+			t.Errorf("claim-next handed out %s, want no idea in intake", rr.Body)
+		}
+	}
+
+	// A deleted one stays deleted, unless its idea comes back too.
+	c := it.pitch()
+	if rr := it.do("ada", "DELETE", "/api/v1/ideas/"+c.Idea.ID, nil); rr.Code != http.StatusNoContent {
+		t.Fatalf("delete idea = %d %s", rr.Code, rr.Body)
+	}
+	if rr := it.do("admin", "POST", "/api/v1/tasks/"+c.Task.ID+"/undelete", nil); rr.Code != http.StatusConflict {
+		t.Errorf("undelete = %d %s, want 409", rr.Code, rr.Body)
+	}
+	if rr := it.do("sam", "GET", "/api/v1/intake/"+c.Task.ID, nil); rr.Code != http.StatusNotFound {
+		t.Errorf("deleted candidate = %d, want 404", rr.Code)
+	}
+
+	// Ordinary work is untouched: it may wait for an idea, and is assigned,
+	// decided on and closed as before.
+	c = it.pitch()
+	for _, d := range []struct {
+		path string
+		body any
+	}{
+		{"/assign", map[string]any{"assignee": "rob"}},
+		{"/assign", map[string]any{"assignee": "sam"}},
+		{"/unassign", nil},
+		{"/decisions", map[string]any{"key": "x", "question": "q", "response_type": "yes_no"}},
+		{"/decisions/x/decide", map[string]any{"value": "yes"}},
+		{"/edges", map[string]any{"to": c.Task.ID, "type": "buildDependsOn"}},
+		{"/abandon", nil},
+	} {
+		if rr := it.do("rob", "POST", "/api/v1/tasks/"+other+d.path, d.body); rr.Code/100 != 2 {
+			t.Errorf("POST %s on an ordinary task = %d %s, want it to work as before", d.path, rr.Code, rr.Body)
+		}
+	}
+}
+
+func asJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestAdoptingJoinsTheIntakeCrew: whoever takes an idea on needs nobody to add
+// them to the intake project first, and the Crew says they are there.
+func TestAdoptingJoinsTheIntakeCrew(t *testing.T) {
+	it := newIntakeTest(t)
+	c := it.pitch()
+	onCrew := func() bool {
+		return strings.Contains(it.do("sam", "GET", "/api/v1/projects/"+c.Task.Project+"/participants", nil).Body.String(), `"edda"`)
+	}
+	if onCrew() {
+		t.Fatal("edda is on the intake Crew before they adopt anything")
+	}
+	it.ok(c.Task.ID, "edda", "POST", "/api/v1/tasks/"+c.Task.ID+"/assign", nil)
+	if !onCrew() {
+		t.Error("edda adopted an idea and is not on the intake Crew")
+	}
+}
+
+// TestDeletedIdeaFreesItsAdopter: an idea that is gone keeps nobody on the
+// intake Crew.
+func TestDeletedIdeaFreesItsAdopter(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.pitch()
+	it.ok(c.Task.ID, "edda", "POST", "/api/v1/tasks/"+c.Task.ID+"/assign", nil)
+	leave := "/api/v1/projects/" + c.Task.Project + "/participants/edda"
+	if rr := it.do("edda", "DELETE", leave, nil); rr.Code/100 != 4 {
+		t.Fatalf("edda leaves with an idea in hand = %d: %s", rr.Code, rr.Body)
+	}
+	if rr := it.do("ada", "DELETE", "/api/v1/ideas/"+c.Idea.ID, nil); rr.Code != http.StatusNoContent {
+		t.Fatalf("delete the idea = %d: %s", rr.Code, rr.Body)
+	}
+	if rr := it.do("edda", "DELETE", leave, nil); rr.Code/100 != 2 {
+		t.Errorf("edda leaves after the idea is gone = %d: %s", rr.Code, rr.Body)
+	}
+}
+
+// TestAdoptingSeveralAtOnce: one person takes on ideas at the same moment, and
+// none of them trips over the Crew row another one adds.
+func TestAdoptingSeveralAtOnce(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	ids := make([]string, 8)
+	for i := range ids {
+		ids[i] = it.pitch().Task.ID
+	}
+	codes := make([]*httptest.ResponseRecorder, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Go(func() {
+			codes[i] = it.do("edda", "POST", "/api/v1/tasks/"+id+"/assign", nil)
+		})
+	}
+	wg.Wait()
+	for i, rr := range codes {
+		if rr.Code/100 != 2 || it.get(ids[i]).Task.Assignee != "edda" {
+			t.Errorf("idea %d = %d %s", i, rr.Code, rr.Body)
+		}
+	}
+}
+
+// TestIntakeRefusalsNamePeople: a refusal calls people what they are called.
+func TestIntakeRefusalsNamePeople(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	for id, name := range map[string]string{"sam": "Sam Vik", "ada": "Ada Lind"} {
+		if err := it.st.UpsertHumanActor(t.Context(), id, name, false, "", "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := it.adopted()
+	id := c.Task.ID
+	it.refused(id, "rob", "POST", "/api/v1/tasks/"+id+"/assign", nil, 403, "Only Sam Vik or an administrator")
+	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "bot"}, 422, `"Bot" is not a person`)
 }

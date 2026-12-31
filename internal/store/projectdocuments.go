@@ -3,7 +3,8 @@
 // one event (document.registered, document.updated, document.removed).
 // A row owned by an idea is read and written only while the idea is shared
 // (requireShared), so a private idea's sources are ErrNotShared to its author
-// and ErrNotFound to everyone else.
+// and ErrNotFound to everyone else. Such a write is a fact in the idea's
+// dossier, and is refused once the idea has ended.
 package store
 
 import (
@@ -168,6 +169,26 @@ func (s *Store) getWritableDocument(ctx context.Context, id, caller string) (*mo
 	return d, nil
 }
 
+// recordSourceFact makes a write on an idea's source a fact in its dossier:
+// it locks the intake task, refuses an idea that has ended, and attributes the
+// event. It does nothing for a project's row.
+func recordSourceFact(ctx context.Context, tx *sql.Tx, caller, ideaID string, eventID int64) error {
+	if ideaID == "" {
+		return nil
+	}
+	if err := requireShared(ctx, tx, caller, ideaID); err != nil {
+		return err
+	}
+	c, err := lockIntakeOf(ctx, tx, caller, ideaID)
+	if err != nil {
+		return err
+	}
+	if err := c.requireOpen(); err != nil {
+		return err
+	}
+	return AttributeEventToTask(tx, eventID, c.Task.ID)
+}
+
 // GetProjectDocument returns one row, ErrNotFound when absent.
 func (s *Store) GetProjectDocument(ctx context.Context, id string) (*model.ProjectDocument, error) {
 	d, err := scanProjectDocument(s.db.QueryRowContext(ctx,
@@ -218,11 +239,9 @@ func (s *Store) CreateProjectDocument(ctx context.Context, owner DocOwner, in mo
 	if err := validateProjectDocument(d); err != nil {
 		return nil, err
 	}
-	if err := s.recordProjectDocEvent(ctx, "document.registered", actor, d, func(tx *sql.Tx) error {
-		if owner.idea != "" {
-			if err := requireShared(ctx, tx, actor, owner.idea); err != nil {
-				return err
-			}
+	if err := s.recordProjectDocEvent(ctx, "document.registered", actor, d, func(tx *sql.Tx, eventID int64) error {
+		if err := recordSourceFact(ctx, tx, actor, owner.idea, eventID); err != nil {
+			return err
 		}
 		if owner.project != "" {
 			var ok bool
@@ -244,12 +263,56 @@ func (s *Store) CreateProjectDocument(ctx context.Context, owner DocOwner, in mo
 }
 
 // PatchProjectDocument applies the non-nil fields of in and records
-// document.updated. The owner never changes.
+// document.updated. The owner never changes. A patch that changes nothing on
+// an idea's source is no new fact in its dossier.
 func (s *Store) PatchProjectDocument(ctx context.Context, id string, in model.PatchProjectDocumentInput, actor string) (*model.ProjectDocument, error) {
 	d, err := s.getWritableDocument(ctx, id, actor)
 	if err != nil {
 		return nil, err
 	}
+	err = s.recordProjectDocEvent(ctx, "document.updated", actor, d, func(tx *sql.Tx, eventID int64) error {
+		if err := recordSourceFact(ctx, tx, actor, d.Idea, eventID); err != nil {
+			return err
+		}
+		// Read again under a lock: the patch lands on the row as it stands.
+		if d, err = scanProjectDocument(tx.QueryRow(
+			`SELECT `+projectDocColumns+` FROM project_documents WHERE id = $1 FOR UPDATE`, id)); errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("document %s: %w", id, ErrNotFound)
+		} else if err != nil {
+			return fmt.Errorf("lock document %s: %w", id, err)
+		}
+		before, _ := json.Marshal(d)
+		if err := patchDocumentFields(d, in); err != nil {
+			return err
+		}
+		if after, _ := json.Marshal(d); d.Idea != "" && string(after) == string(before) {
+			return ErrNoChange
+		}
+		d.UpdatedAt = s.Now().UTC().Truncate(time.Second)
+		if err := checkActors(tx, d.Participants); err != nil {
+			return err
+		}
+		parts, _ := json.Marshal(d.Participants)
+		if _, err := tx.Exec(
+			`UPDATE project_documents SET name = $2, category = $3, type = $4, status = $5, url = $6,
+				source = $7, milestone = $8, due = $9, date = $10,
+				participants = ARRAY(SELECT jsonb_array_elements_text($11::jsonb)), updated_at = $12
+			 WHERE id = $1`,
+			d.ID, d.Name, d.Category, d.Type, d.Status, d.URL, d.Source, d.Milestone,
+			nullIfEmpty(d.Due), nullIfEmpty(d.Date), string(parts), d.UpdatedAt); err != nil {
+			return fmt.Errorf("update document %s: %w", d.ID, err)
+		}
+		return MergeEventPayload(tx, eventID, map[string]any{"name": d.Name})
+	})
+	if err != nil && !errors.Is(err, ErrNoChange) {
+		return nil, err
+	}
+	return d, nil
+}
+
+// patchDocumentFields folds the non-nil fields of in into d and validates the
+// row they make.
+func patchDocumentFields(d *model.ProjectDocument, in model.PatchProjectDocumentInput) error {
 	for _, f := range []struct {
 		dst *string
 		src *string
@@ -269,33 +332,7 @@ func (s *Store) PatchProjectDocument(ctx context.Context, id string, in model.Pa
 			d.Participants = []string{}
 		}
 	}
-	if err := validateProjectDocument(d); err != nil {
-		return nil, err
-	}
-	d.UpdatedAt = s.Now().UTC().Truncate(time.Second)
-	if err := s.recordProjectDocEvent(ctx, "document.updated", actor, d, func(tx *sql.Tx) error {
-		if err := checkActors(tx, d.Participants); err != nil {
-			return err
-		}
-		parts, _ := json.Marshal(d.Participants)
-		res, err := tx.Exec(
-			`UPDATE project_documents SET name = $2, category = $3, type = $4, status = $5, url = $6,
-				source = $7, milestone = $8, due = $9, date = $10,
-				participants = ARRAY(SELECT jsonb_array_elements_text($11::jsonb)), updated_at = $12
-			 WHERE id = $1`,
-			d.ID, d.Name, d.Category, d.Type, d.Status, d.URL, d.Source, d.Milestone,
-			nullIfEmpty(d.Due), nullIfEmpty(d.Date), string(parts), d.UpdatedAt)
-		if err != nil {
-			return fmt.Errorf("update document %s: %w", d.ID, err)
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fmt.Errorf("document %s: %w", d.ID, ErrNotFound)
-		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	return d, nil
+	return validateProjectDocument(d)
 }
 
 // DeleteProjectDocument hard-deletes a row and records document.removed.
@@ -304,7 +341,10 @@ func (s *Store) DeleteProjectDocument(ctx context.Context, id, actor string) err
 	if err != nil {
 		return err
 	}
-	return s.recordProjectDocEvent(ctx, "document.removed", actor, d, func(tx *sql.Tx) error {
+	return s.recordProjectDocEvent(ctx, "document.removed", actor, d, func(tx *sql.Tx, eventID int64) error {
+		if err := recordSourceFact(ctx, tx, actor, d.Idea, eventID); err != nil {
+			return err
+		}
 		res, err := tx.Exec(`DELETE FROM project_documents WHERE id = $1`, id)
 		if err != nil {
 			return fmt.Errorf("delete document %s: %w", id, err)
@@ -317,7 +357,7 @@ func (s *Store) DeleteProjectDocument(ctx context.Context, id, actor string) err
 }
 
 // recordProjectDocEvent runs write inside a RecordEvent of type typ.
-func (s *Store) recordProjectDocEvent(ctx context.Context, typ, actor string, d *model.ProjectDocument, write func(tx *sql.Tx) error) error {
+func (s *Store) recordProjectDocEvent(ctx context.Context, typ, actor string, d *model.ProjectDocument, write func(tx *sql.Tx, eventID int64) error) error {
 	ext, err := randomExternalID()
 	if err != nil {
 		return err
@@ -332,7 +372,6 @@ func (s *Store) recordProjectDocEvent(ctx context.Context, typ, actor string, d 
 	if err != nil {
 		return err
 	}
-	_, _, err = s.RecordEvent(ctx, projectDocEventSource, ext, typ, payload,
-		func(tx *sql.Tx, _ int64) error { return write(tx) })
+	_, _, err = s.RecordEvent(ctx, projectDocEventSource, ext, typ, payload, write)
 	return err
 }

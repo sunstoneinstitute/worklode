@@ -2,6 +2,7 @@ package api
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -15,7 +16,8 @@ import (
 func (s *server) assignmentAction(w http.ResponseWriter, r *http.Request,
 	id, eventType, action string, payload any,
 	apply func(tx *sql.Tx, eventID int64) error) {
-	if err := s.recordEvent(r.Context(), "cli", eventType, payload, apply); err != nil {
+	err := s.recordEvent(r.Context(), "cli", eventType, payload, apply)
+	if err != nil && !errors.Is(err, store.ErrNoChange) {
 		s.mapStoreErr(w, err)
 		return
 	}
@@ -32,7 +34,7 @@ func (s *server) assignmentAction(w http.ResponseWriter, r *http.Request,
 // assignTask handles POST /api/v1/tasks/{id}/assign: sets the task's
 // assignee to the request body's assignee, or the caller when omitted. This
 // is the human-ownership counterpart to claim — it does not take a lease or
-// change state.
+// change state. On an idea in intake it is how a person adopts the idea.
 func (s *server) assignTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req model.AssignInput
@@ -44,21 +46,26 @@ func (s *server) assignTask(w http.ResponseWriter, r *http.Request) {
 	if assignee == "" {
 		assignee = actorIDFrom(r)
 	}
+	sub := subjectFrom(r)
 	s.assignmentAction(w, r, id, "task.assigned", "assign",
-		map[string]string{"task": id, "assignee": assignee},
+		map[string]string{"task": id, "assignee": assignee, "actor": sub.ActorID},
 		func(tx *sql.Tx, eventID int64) error {
-			return store.AssignTask(tx, s.st.Now(), id, assignee, eventID)
+			adopted, err := store.AssignTaskAs(tx, s.st.Now(), id, assignee, sub.ActorID, sub.HasRole(RoleAdmin), eventID)
+			if err == nil && adopted {
+				s.observeIntake(intakeAdopted)
+			}
+			return err
 		})
 }
 
 // unassignTask handles POST /api/v1/tasks/{id}/unassign: clears the task's
 // assignee. No body.
 func (s *server) unassignTask(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+	id, sub := r.PathValue("id"), subjectFrom(r)
 	s.assignmentAction(w, r, id, "task.unassigned", "unassign",
-		map[string]string{"task": id},
+		map[string]string{"task": id, "actor": sub.ActorID},
 		func(tx *sql.Tx, eventID int64) error {
-			return store.UnassignTask(tx, s.st.Now(), id, eventID)
+			return store.UnassignTaskAs(tx, s.st.Now(), id, sub.ActorID, sub.HasRole(RoleAdmin), eventID)
 		})
 }
 

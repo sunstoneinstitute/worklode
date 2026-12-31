@@ -180,9 +180,13 @@ func requireOneAffected(res sql.Result, what string, notFound error) error {
 var ErrStaleRevision = errors.New("this version is out of date")
 
 // ErrProcess refuses an act the process does not allow where the entity
-// stands now (WL-REQ-124). Wrap it with what is missing, in words a journalist
-// can act on.
+// stands now (WL-REQ-1609, WL-REQ-1602). Wrap it with what is missing, in
+// words a journalist can act on.
 var ErrProcess = errors.New("not allowed at this step")
+
+// ErrNoChange rolls an act back that would change nothing, so it leaves no
+// event behind. A caller answers with what already stands, not with an error.
+var ErrNoChange = errors.New("nothing changed")
 
 // ErrProjectClosed refuses a write on a closed project. The sentence is the
 // whole answer, the same wherever the write came from.

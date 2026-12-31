@@ -218,8 +218,10 @@ func TestIdeasAPI(t *testing.T) {
 		t.Fatalf("intake = %+v", in.Intake)
 	}
 
-	// Any idea.write holder deletes a shared idea; it is gone afterwards.
-	if rr := doReq(t, h, "DELETE", p, admin, map[string]any{"justification": "dup"}); rr.Code != http.StatusNoContent {
+	// Only its author or adopter deletes a shared idea; it is gone afterwards.
+	wantErr(t, doReq(t, h, "DELETE", p, admin, nil), http.StatusForbidden,
+		"Only the author of this idea or the person who adopted it can delete it.")
+	if rr := doReq(t, h, "DELETE", p, bob, map[string]any{"justification": "dup"}); rr.Code != http.StatusNoContent {
 		t.Fatalf("delete = %d, want 204; body %s", rr.Code, rr.Body)
 	}
 	wantErr(t, doReq(t, h, "GET", p, bob, nil), http.StatusNotFound, "")

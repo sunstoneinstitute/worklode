@@ -3470,7 +3470,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        /** Delete a private idea, or tombstone a shared one and its task */
+        /** Delete a private idea, or a shared one and its task (its author or adopter) */
         delete: {
             parameters: {
                 query?: never;
@@ -4017,6 +4017,53 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intake/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one idea's dossier by its intake task */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -13226,6 +13273,13 @@ export interface components {
             title?: string;
             version?: number;
         };
+        DossierFact: {
+            actor?: string;
+            /** Format: date-time */
+            at?: string;
+            revision?: string;
+            type?: string;
+        };
         Drift: {
             acknowledged?: components["schemas"]["Deviation"][];
             stale_intent?: components["schemas"]["DriftEdge"][] | null;
@@ -13604,6 +13658,15 @@ export interface components {
         InstructionsResponse: {
             instructions?: components["schemas"]["Instruction"][] | null;
         };
+        IntakeCandidate: {
+            facts?: components["schemas"]["DossierFact"][] | null;
+            idea?: components["schemas"]["Idea"];
+            phase?: string;
+            revision?: string;
+            round?: number;
+            step?: string;
+            task?: components["schemas"]["Task"];
+        };
         InviteCrewInput: {
             display_name?: string;
             email?: string;
@@ -13666,6 +13729,7 @@ export interface components {
             date?: string;
             id?: string;
             recommendations?: string[] | null;
+            round?: number;
             summary?: string;
         };
         LitmusTestListResponse: {
@@ -13846,7 +13910,9 @@ export interface components {
             run_id?: string;
         };
         PreResearch: {
+            date?: string;
             findings?: string[] | null;
+            round?: number;
         };
         PrerequisiteNode: {
             below?: number;

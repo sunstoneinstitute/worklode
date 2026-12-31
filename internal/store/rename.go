@@ -312,6 +312,12 @@ func RenameRef(tx *sql.Tx, now time.Time, in model.RefRenameInput, eventID int64
 	if err != nil {
 		return res, err
 	}
+	if n.kind == "task" {
+		// A dossier names the task by its ref.
+		if err := refuseIntakeRename(tx, n.id); err != nil {
+			return res, err
+		}
+	}
 	if in.Kind != "" && in.Kind != n.kind {
 		return res, fmt.Errorf("%s is a %s, not a %s: %w", in.From, n.kind, in.Kind, ErrInvalidInput)
 	}
@@ -679,7 +685,7 @@ func rewriteCitations(tx *sql.Tx, now time.Time, renames inlineref.Renames, even
 		note(t.id, "title", nt)
 		note(t.id, "body", nb)
 		mt, mb := model.Markdown(title), model.Markdown(body)
-		if err := UpdateTaskFields(tx, now, t.id, &mt, &mb, nil, nil, nil, nil, nil, nil, nil, nil); err != nil {
+		if err := writeTaskFields(tx, now, t.id, &mt, &mb, nil, nil, nil, nil, nil, nil, nil, nil); err != nil {
 			return nil, fmt.Errorf("rewrite %s: %w", t.id, err)
 		}
 	}
