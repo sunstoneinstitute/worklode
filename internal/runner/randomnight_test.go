@@ -206,6 +206,7 @@ type account struct {
 	first       string    // the commit it had then
 	mind        *reason   // while it is a draft that a person made
 	turning     time.Time // when the run made it a draft, until it has read so
+	unclear     bool      // it is a draft that a person made, and nobody can tell that from one of the run
 	opened      *reason   // once a person has opened its pull request
 	ordered     *reason   // while an order of a person stands
 	tookBack    *reason   // that, when the report says that the run took it back
@@ -812,7 +813,7 @@ func (n *randomNight) act(what, name string) bool {
 		}
 		n.happens("alice makes #%d of %s ready before %s", p.Number, a.ref, name)
 		n.hub.SetDraftAs(p.Number, false)
-		a.mind = nil
+		a.mind, a.unclear = nil, false
 	case "draft": // which leaves it in the merge queue
 		if p.Draft {
 			return false
@@ -821,7 +822,7 @@ func (n *randomNight) act(what, name string) bool {
 			n.late = n.call + 2 + n.rnd.IntN(20)
 		}
 		// Under one login nobody can tell who was faster.
-		if a.taken = true; !n.hub.OneLogin || name != "github.SetDraft" && a.turning.IsZero() {
+		if a.taken, a.unclear = true, n.hub.OneLogin && (name == "github.SetDraft" || !a.turning.IsZero()); !a.unclear {
 			a.mind = &reason{since: max(n.call, n.late)}
 		}
 		n.happens("alice makes #%d of %s a draft before %s", p.Number, a.ref, name)
@@ -840,7 +841,7 @@ func (n *randomNight) act(what, name string) bool {
 			return false
 		}
 		saw(n.remote.Head(p.Branch))
-		a.mind = nil
+		a.mind, a.unclear = nil, false
 		n.hub.SetDraftAs(p.Number, false)
 		n.hub.Arm(p.Number, "alice")
 		n.happens("alice tells GitHub to merge #%d of %s once its checks pass, before %s", p.Number, a.ref, name)
@@ -1152,7 +1153,7 @@ func (n *randomNight) judge() {
 			if a.opened != nil && a.opened.heard > 1 && !a.hers && n.prs[i].Base == "" && !strings.Contains(at.Note, "carol opened #") {
 				n.breaks(trueReport, "carol opened the pull request of %s, and the report does not say so: %q", a.ref, at.Note)
 			}
-			if p := n.prs[i]; p.Draft && (a.mind == nil || a.mind.heard > 0) && a.opened == nil && !strings.Contains(says, "draft") {
+			if p := n.prs[i]; p.Draft && !a.unclear && (a.mind == nil || a.mind.heard > 0) && a.opened == nil && !strings.Contains(says, "draft") {
 				n.breaks(trueReport, "#%d of %s is left a draft, and the report does not say so: %q", p.Number, a.ref, at.Note)
 			}
 			if a.lost != "" && !n.moved && !strings.Contains(says, "told GitHub to merge") && !strings.Contains(says, "in the merge queue") && !strings.Contains(says, "approved #") {
