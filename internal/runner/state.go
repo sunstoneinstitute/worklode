@@ -153,8 +153,8 @@ type attemptState struct {
 	Shown string `json:"shown,omitempty"`
 	// Agreed is the last yes of a person that the run took back, or has pushed
 	// something newer after. Ordered is the commit that the run last asked GitHub
-	// to merge, written before that, until GitHub has taken it out of the queue:
-	// any other order is a person's.
+	// to merge, written before that, until it has left the queue or GitHub has
+	// refused: any other order is a person's.
 	Agreed  *agreed `json:"agreed,omitempty"`
 	Ordered string  `json:"ordered,omitempty"`
 	// DraftBy is the person who has made the pull request a draft (Runner.theirs).

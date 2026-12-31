@@ -149,8 +149,8 @@ type PullRequest struct {
 	HeadSHA string
 	Open    bool
 	Draft   bool // GitHub merges none, but for one that is in the merge queue already
-	// OpenedBy is the person who opened it, if it was not the run. Theirs says why
-	// it is a person's, who opened it or has made it a draft.
+	// OpenedBy is who opened it, if it was not the run. Theirs says why it is a
+	// person's, who opened it or has made it a draft.
 	OpenedBy    string
 	Theirs      string
 	Merged      bool

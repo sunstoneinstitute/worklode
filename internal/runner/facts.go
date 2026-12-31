@@ -429,7 +429,7 @@ func (r *Runner) reconcile(ctx context.Context, s *seen, pr *run.PullRequest) {
 	if pr.Dequeued && (old || st.QueuedHead == "" || pr.HeadSHA != st.QueuedHead) {
 		pr.Dequeued, pr.TakenOut = false, false
 		pr.Checks = slices.DeleteFunc(pr.Checks, func(c run.Check) bool { return c.FromQueue })
-	} else if pr.Dequeued && !pr.Queued && st.Ordered == pr.HeadSHA {
+	} else if pr.Dequeued && !pr.Queued && st.Ordered == pr.HeadSHA { // there is nothing to take out
 		r.sayErr("state", r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Ordered = "" }))
 	}
 }
