@@ -35,6 +35,8 @@ type seen struct {
 	foreign bool
 	// settled is set once this pass has settled its last launch.
 	settled bool
+	// hold is what holds a change that is handed over now (run.Action).
+	hold string
 }
 
 func isOpen(a model.RunAttempt) bool {

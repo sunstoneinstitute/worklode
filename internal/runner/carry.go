@@ -247,6 +247,7 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) (err error)
 		}
 		return r.moveTo(ctx, s, act.State, act.Note)
 	case run.ActPark:
+		s.hold = act.Hold
 		return r.park(ctx, s, act.Park, act.Note)
 	}
 	return fmt.Errorf("the rules asked for %q, which this runner does not know", act.Kind)

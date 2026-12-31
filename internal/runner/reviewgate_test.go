@@ -699,6 +699,42 @@ func TestAskedInWorklodeTheNextNight(t *testing.T) {
 	}
 }
 
+// TestHeldByADeploy: no approval lands a change that a failed deploy to dev holds, once
+// the run is over and nobody waits for that deploy any more.
+func TestHeldByADeploy(t *testing.T) {
+	limits := runnertest.Limits()
+	limits.MaxAgents = 3
+	n := newNight(t, limits, func(spec runner.Spec) runnertest.Script {
+		s := commits(spec)
+		s.Takes = map[string]time.Duration{"WL-2": 40 * time.Minute, "WL-3": 45 * time.Minute}[spec.Task]
+		return s
+	}, "WL-1", "WL-2", "WL-3")
+	n.server.Gate = "enforce"
+	told(n)
+	n.hub.Deploys = func(string, int) run.DeployState { return run.DeployFailed }
+	approved := map[int64]bool{}
+	n.start()
+	if err := n.goOn(2000, func() bool {
+		prs, _ := n.hub.Look()
+		for _, p := range prs {
+			if p.Open && !p.Draft && !approved[p.Number] {
+				approved[p.Number] = true
+				n.server.Approve(p.Number, runnertest.Checker)
+			}
+		}
+		return false
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := n.attempt("WL-3")
+	if a.State != model.AttemptParked || a.Gate.State != "needs_person" || !strings.Contains(strings.Join(*a.NeedsPerson, " "), "deploy to dev of WL-") {
+		t.Errorf("it came to\n%s\nand the gate says %+v", n.story(), a.Gate)
+	}
+	if err := n.clean(); err != nil {
+		t.Error(err)
+	}
+}
+
 // noReviews is a server that lets the runner read no review.
 type noReviews struct{ *runnertest.Server }
 

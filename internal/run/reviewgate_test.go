@@ -1,6 +1,7 @@
 package run
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -163,6 +164,60 @@ func TestDecideReviewGate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := scene(tt.facts, tt.attempts...)
 			if got := said(Decide(f)); got != tt.want {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestWhatHoldsAChange: an agent's approval lands a change after the run, unless
+// something held it that only the run looked at.
+func TestWhatHoldsAChange(t *testing.T) {
+	const orders, stock = "internal/orders/orders.go", "internal/stock/stock.go"
+	late := func(f *Facts) { f.Run.Limits.ExpiresAt = ago(5) }
+	stop := func(f *Facts) { stopped(f, nil) }
+	apart := func(f *Facts) { stop(f); f.Down[ServiceGitHub], f.BackAt[ServiceGitHub] = true, ago(300) }
+	parked := func(f *Facts) {
+		late(f)
+		f.Run.Attempts = []model.RunAttempt{{ID: 99, Repo: "acme/shop", Task: "WL-99", State: model.AttemptParked, ParkReason: model.ParkDeploy}}
+	}
+	approved := gated("enforce", "approved")
+	unread := func(a *Attempt) { a.PR.Asked = nil }
+	busy := func(a *Attempt) { a.PR.Checks[1].Conclusion, a.PR.ChecksDone = "", false }
+	for _, tt := range []struct {
+		name     string
+		facts    func(f *Facts)
+		attempts []Attempt
+		want     string // of the last attempt: why it is parked, and what holds it
+	}{
+		{"nothing", late, []Attempt{but(green(2, stock), approved)}, "stopped"},
+		{"its review", late, []Attempt{but(green(2, stock), gated("enforce", "missing"))}, "waits"},
+		{"the order of deploys", late, []Attempt{but(green(2, stock), approved, waits("WL-9"))}, "waits"},
+		{"its checks", stop, []Attempt{but(green(2, stock), approved, busy)}, "stopped"},
+		{"a deploy that failed", late, []Attempt{undeployed(1, 4, 1, orders), but(green(2, "internal/orders/list.go"), approved)},
+			"stopped: the deploy to dev of WL-1 failed, and this change may depend on it, since both change internal/orders"},
+		{"a deploy that failed, and its checks run", stop, []Attempt{undeployed(1, 4, 1, orders), but(green(2, "internal/orders/list.go"), approved, busy)},
+			"stopped: the deploy to dev of WL-1 failed, and this change may depend on it, since both change internal/orders"},
+		{"a deploy that a person has by now", parked, []Attempt{but(green(2, stock), approved)},
+			"stopped: the deploy to dev of WL-99 failed, and it is not known what depends on it"},
+		{"the turns after a deploy that failed", late, []Attempt{undeployed(1, 4, 1, orders), but(green(2, stock), gated("enforce", "missing"))},
+			"waits: the deploy to dev of WL-1 failed, so changes go one at a time, and the run does not see to that any more"},
+		{"a review on GitHub", stop, []Attempt{but(green(2, stock), approved, busy, func(a *Attempt) { a.PR.ReviewOpen = true })}, "stopped: " + reviewOpen},
+		{"nobody knows what was asked for on GitHub", stop, []Attempt{but(green(2, stock), tookUp, approved, busy, unread)},
+			"stopped: it is not known whether somebody has asked for a change on GitHub since an earlier run finished it"},
+		{"GitHub does not answer", apart, []Attempt{but(green(2, stock), approved)}, "stopped: GitHub could not be asked about it at the end"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			acts := Decide(scene([]func(f *Facts){tt.facts}, tt.attempts...))
+			i := slices.IndexFunc(acts, func(a Action) bool { return a.Kind == ActPark && a.AttemptID == 2 })
+			if i < 0 {
+				t.Fatalf("Decide = %q", said(acts))
+			}
+			got := string(acts[i].Park)
+			if acts[i].Hold != "" {
+				got += ": " + acts[i].Hold
+			}
+			if got != tt.want {
 				t.Errorf("got  %q\nwant %q", got, tt.want)
 			}
 		})

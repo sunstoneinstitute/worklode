@@ -113,8 +113,8 @@ func (r *Runner) hear(s *seen, got model.RunAttempt, in model.UpdateAttemptInput
 }
 
 // handReasons tells the gate why a person has to approve what the run leaves. An
-// agent's approval is enough only for a change that is finished and that the run's
-// rules would have let merge.
+// agent's approval is enough only for a change that is finished, that the run's rules
+// would have let merge, and that nothing holds which only the run looks at.
 func (r *Runner) handReasons(ctx context.Context, s *seen, reason model.ParkReason) error {
 	if s.Gate == nil || s.HeadSHA == "" || s.PRNumber == 0 || s.State == model.AttemptMerged || s.PR != nil && s.PR.Merged {
 		return nil
@@ -135,6 +135,9 @@ func (r *Runner) handReasons(ctx context.Context, s *seen, reason model.ParkReas
 		// Everybody who may read the pull request can read this, so it does not quote
 		// the note, which can name a place on this machine.
 		why = append([]string{fmt.Sprintf("The run left it to a person (%s).", reason)}, why...)
+	}
+	if s.hold != "" {
+		why = append(why, "Held when the run left it: "+r.cfg.Secrets.Blank(s.hold)+".")
 	}
 	err := r.tell(ctx, s, why)
 	if err != nil && r.enough(fmt.Sprintf("%d reasons", s.ID), err) {
