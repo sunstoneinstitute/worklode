@@ -529,7 +529,17 @@ func (h *Host) report(ctx context.Context, l *launch, over bool) {
 	if rec.Session == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	within := time.Minute
+	late := ctx.Err() != nil
+	if late {
+		// The agent is killed, or the runner leaves. Its sandbox is still up, and
+		// for a killed one there is no later time.
+		ctx, within = context.WithoutCancel(ctx), 10*time.Second
+		h.mu.Lock()
+		over = l.killed
+		h.mu.Unlock()
+	}
+	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	said := model.AgentSessionInput{Agent: "claude-code", SessionID: rec.Session, Usage: rec.Use}
 	_, gone, err := h.ask(ctx, rec.Agent, "session", map[string]any{"report": said})
@@ -538,7 +548,7 @@ func (h *Host) report(ctx context.Context, l *launch, over bool) {
 			"over": true, "report": model.EndAgentSessionInput{Agent: said.Agent, SessionID: said.SessionID, Usage: said.Usage},
 		})
 	}
-	if err != nil && !gone && ctx.Err() == nil {
+	if err != nil && !gone && !late && ctx.Err() == nil {
 		h.say(l, fmt.Sprintf("its session is not in the statistics: %s", strings.TrimSpace(err.Error())))
 	}
 }

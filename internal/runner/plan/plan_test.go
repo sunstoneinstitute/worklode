@@ -348,6 +348,22 @@ func TestFalseUsage(t *testing.T) {
 	}
 }
 
+// What an agent used until it was killed is in the statistics too.
+func TestKilledAgentIsReported(t *testing.T) {
+	b := newBed(t)
+	b.open()
+	b.agent(5, 1_000_000, "call 1000 0", "hang")
+	b.wait("it has used something", func() bool { return b.h.Usage(5).SpentMicros > 1000*25 })
+	if got := b.reported(); len(got) != 0 {
+		t.Fatalf("it was reported early: %q", got)
+	}
+	b.must(b.h.Kill(t.Context(), 5))
+	got := b.reported()
+	if len(got) != 2 || !strings.HasPrefix(got[1], "/api/v1/tasks/WL-7/agent-session/end ") || !strings.Contains(got[1], `"output_tokens": 1010`) {
+		t.Errorf("the server was told %q", got)
+	}
+}
+
 // A runner that stops, pauses or dies cuts the program off. The next one goes
 // on with the same conversation, and nothing is done or counted twice.
 func TestGoesOn(t *testing.T) {
