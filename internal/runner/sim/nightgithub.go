@@ -301,6 +301,14 @@ type repoPort struct {
 	proc *process
 }
 
+// Whereabouts passes on where the work of a branch is.
+func (p repoPort) Whereabouts(branch string) string {
+	if w, ok := p.Repo.(runner.Whereabouts); ok {
+		return w.Whereabouts(branch)
+	}
+	return branch
+}
+
 // SetTrailers passes on what the runner wants under every commit.
 func (p repoPort) SetTrailers(branch string, lines []string) {
 	if t, ok := p.Repo.(runner.Trailers); ok {

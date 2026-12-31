@@ -898,6 +898,11 @@ func TestSaveTakesOnlyExpectedRefs(t *testing.T) {
 	if want := "refs/remotes/origin/HEAD\nrefs/remotes/origin/main\nrefs/worklode/begun/" + task + "\nrefs/worklode/work/" + task; got != want {
 		t.Errorf("the runner's repository has\n%s\nwant\n%s", got, want)
 	}
+	// Where the report says that the work is, a person finds it.
+	at, refs, _ := strings.Cut(r.Whereabouts(task), ", ")
+	if got, want := sh(t, t.TempDir(), "ls-remote", at, refs), sh(t, dir, "rev-parse", "refs/worklode/work/"+task)+"\trefs/worklode/work/"+task; !strings.Contains(got, want) {
+		t.Errorf("%s has %q, want %q", r.Whereabouts(task), got, want)
+	}
 	if got := sh(t, dir, "rev-parse", "refs/remotes/origin/main"); got != base {
 		t.Errorf("the bundle moved the default branch to %s", got)
 	}

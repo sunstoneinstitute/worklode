@@ -341,9 +341,9 @@ func (st *attemptState) places() string {
 	return strings.Join(all, " and ")
 }
 
-// lostWorkspace finds what workspaceOf wrote, with the machine's name, in the
-// places that the server names.
-var lostWorkspace = regexp.MustCompile(`the workspace of agent \d+ \(.*?\) on [^\s,]+`)
+// lostWorkspace finds what workspaceOf and inRepository wrote, with the machine's name,
+// in the places that the server names.
+var lostWorkspace = regexp.MustCompile(`the (?:workspace of agent \d+|runner's repository) \(.*?\) on [^\s,]+`)
 
 // result is what the attempt's agents said, for the pull request.
 type result struct {

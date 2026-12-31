@@ -33,6 +33,7 @@ import (
 //	         6. write down that it has started
 //	settle   1. kill the sandbox, and wait until nothing of it runs
 //	         2. export its work, save it in the runner's repository, write down what it said
+//	            and tell the server where that is, because its workspace goes
 //	         3. push the saved work, when nobody will go on with it
 //	         4. close the meter, and write the final spend down
 //	         5. tell the server the outcome and the final spend, which frees the rest
@@ -340,6 +341,9 @@ func (r *Runner) settle(ctx context.Context, s *seen, outcome model.AgentOutcome
 		}); err != nil {
 			return err
 		}
+	}
+	if err := r.tellSaved(ctx, s, agent.ID); err != nil && (!refused(err) || !r.failed(fmt.Sprintf("%d saved", s.ID), refusals, refusedAfter)) {
+		return err
 	}
 	spent, unknown, err := r.closeMeter(agent)
 	if err != nil {
@@ -1216,6 +1220,37 @@ func (r *Runner) tellWorkspace(ctx context.Context, s *seen, agent int64) error 
 	return r.patch(ctx, s, model.UpdateAttemptInput{SavedAt: &place})
 }
 
+// tellSaved names where the work of an agent is once its workspace is gone: until the
+// push, in the runner's repository.
+func (r *Runner) tellSaved(ctx context.Context, s *seen, agent int64) error {
+	st := r.st.attempt(&s.RunAttempt)
+	if l, known := r.st.launch(agent); !known || l.Keep || !strings.Contains(s.SavedAt, r.workspaceOf(agent)) {
+		return nil // it stays, or was never named
+	}
+	if st.allThere(&s.RunAttempt) {
+		st.Place = ""
+	} else {
+		st.Place = r.inRepository(s.Branch)
+	}
+	place := st.places()
+	return r.patch(ctx, s, model.UpdateAttemptInput{SavedAt: &place})
+}
+
+// Whereabouts is implemented by a Repo that can say where on this machine it keeps the
+// work of a branch.
+type Whereabouts interface {
+	Whereabouts(branch string) string
+}
+
+// inRepository is where on this machine the work of a branch is.
+func (r *Runner) inRepository(branch string) string {
+	at := r.cfg.StateDir + ", branch " + branch
+	if w, ok := r.cfg.Repo.(Whereabouts); ok {
+		at = w.Whereabouts(branch)
+	}
+	return fmt.Sprintf("the runner's repository (%s) on %s", at, hostname())
+}
+
 // withWorkspace is a place and the workspace of an agent that goes on from there.
 func (r *Runner) withWorkspace(place string, agent int64) string {
 	const afterThat = ", and what its agent did after that in "
@@ -1311,7 +1346,7 @@ func (r *Runner) localPlace(ctx context.Context, a model.RunAttempt) string {
 	place, err := r.pack(ctx, &a)
 	if err != nil {
 		r.sayErr(a.Task+" pack", err)
-		place = fmt.Sprintf("the runner's repository on %s (%s), branch %s", hostname(), r.cfg.StateDir, a.Branch)
+		place = r.inRepository(a.Branch)
 	}
 	st.Place = place
 	return st.places()

@@ -1208,7 +1208,7 @@ func (n *randomNight) judge() {
 			onBranch := branch[file] == m.text && (slices.Contains(words, a.branch) || at.State != model.AttemptLanded && at.PRNumber != 0)
 			switch {
 			case n.on(a, file) == m.text, inCopy, onDisk, onBranch:
-			case n.moved && !heard[m.agent] && strings.Contains(says, workspaceOf(m.agent)):
+			case n.moved && !heard[m.agent] && (strings.Contains(says, workspaceOf(m.agent)) || strings.Contains(says, "the runner's repository ("+m.on.dir)):
 				// The run went on on another machine, and never heard of it.
 			case m.on.gone && at.ParkReason == model.ParkClosed && heard[m.agent] && branch[file] != m.text && !strings.Contains(says, "the machine that ran it"):
 				n.breaks(trueReport, "%s of %s is on a machine that is gone, and the report does not say so: %q", file, a.ref, at.Note)
@@ -1451,6 +1451,17 @@ func (w watchedLauncher) Start(ctx context.Context, spec runner.Spec) error {
 		n.breaks(atTheEnd, "an agent starts on %s after the run's time", spec.Task)
 	}
 	return nil
+}
+
+// Remove holds it against what the server names: nobody finds a workspace that is gone.
+func (w watchedLauncher) Remove(ctx context.Context, agent int64) error {
+	here := slices.ContainsFunc(w.Specs(), func(s runner.Spec) bool { return s.Agent.ID == agent })
+	for _, at := range w.n.server.Record().Attempts {
+		if here && at.EndedAt == nil && strings.Contains(at.SavedAt, workspaceOf(agent)) {
+			w.n.breaks(nothingLost, "the workspace of agent %d of %s goes, and the server still names it", agent, at.Task)
+		}
+	}
+	return w.Launcher.Remove(ctx, agent)
 }
 
 // workspaceOf begins the place of an agent's workspace.

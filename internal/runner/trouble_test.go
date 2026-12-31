@@ -469,6 +469,21 @@ func TestPlaceIsNamedBeforeTheStart(t *testing.T) {
 	}
 }
 
+// TestPlaceOnceTheWorkspaceIsGone: between the end of an agent and the push its work is
+// in the runner's repository only, and the server says so. An agent that added nothing
+// leaves nothing to look for.
+func TestPlaceOnceTheWorkspaceIsGone(t *testing.T) {
+	n := one(t, nil, good)
+	n.until(func() bool { return n.said("its agent is over (done)") })
+	if a := n.attempt("WL-1"); a.HeadSHA != "" || !strings.HasPrefix(a.SavedAt, "the runner's repository (") {
+		t.Errorf("the workspace is gone, and the server names %q\n%s", a.SavedAt, n.story())
+	}
+	n.untilReady(1)
+	if a := n.attempt("WL-1"); a.SavedAt != "" {
+		t.Errorf("all of it is on the pull request, and the server names %q", a.SavedAt)
+	}
+}
+
 // TestPlaceOfAnEarlierRun stays named while the first agent has saved nothing.
 func TestPlaceOfAnEarlierRun(t *testing.T) {
 	n := one(t, nil, good)
