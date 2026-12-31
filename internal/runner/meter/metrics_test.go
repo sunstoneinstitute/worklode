@@ -112,6 +112,8 @@ func TestMetrics(t *testing.T) {
 	want("another launch's key", "refused bad_key 1")
 	b.want(b.post(1, key, "/v1/models", ""), 404, "")
 	want("another path", "refused unknown_path 1")
+	b.pack(1, "GET", "/packages/npm/unknown")
+	want("a package that no lock file names", "refused package 1")
 	b.m.Pause()
 	b.want(b.call(1, key, hello), 529, "")
 	want("a pause", "refused paused 1")

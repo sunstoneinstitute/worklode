@@ -156,7 +156,7 @@ func (r *Runner) attemptFacts(ctx context.Context, w *view, s *seen) {
 	}
 	r.keepAlive(ctx)
 	if s.box != nil && s.box.Alive && w.run.State != model.RunEnded && r.saveDue(s.RunAttempt, *s.box) {
-		r.do(ctx, s.ID, func(ctx context.Context) { r.saveLive(ctx, s.RunAttempt, *s.box) })
+		r.copyLive(ctx, s.RunAttempt, *s.box)
 	}
 	r.pullRequestFacts(ctx, s)
 	r.changeFacts(ctx, s, s.Sandbox.Agent == nil && !s.foreign)
@@ -268,6 +268,7 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 		pr, err := r.cfg.GitHub.PullRequest(sctx, s.Branch)
 		cancel()
 		r.askedGitHub(ctx, "read the pull request of "+s.Task, err)
+		r.shown(ctx, s, err)
 		if err == nil {
 			p = &poll{pr: pr, at: now}
 			r.set(func() { r.polls[s.ID] = p })
@@ -421,25 +422,32 @@ func (r *Runner) changeFacts(ctx context.Context, s *seen, look bool) {
 // lookAt reads the saved change and asks the rules whether a person must see
 // it. Both are done once per commit.
 func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
-	sha := s.Change.SHA
+	sha, judged, why := s.Change.SHA, st.ReviewedSHA == s.Change.SHA, ""
 	var known *diffOf
 	r.set(func() { known = r.diffs[s.ID] })
-	if known == nil || known.sha != sha {
+	if known == nil || known.sha != sha || !judged {
 		sctx, cancel := r.step(ctx)
 		d, err := r.cfg.Repo.Diff(sctx, s.Branch)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("read the change of %s: %w", s.Task, err)
 		}
+		if !judged {
+			why = r.cfg.Review(d)
+		}
+		// Only the verdict needs whole files, and they are many times larger
+		// than the rest. The rules must not take a missing one for an empty one.
+		for i := range d.Files {
+			d.Files[i].Old, d.Files[i].New, d.Files[i].Whole = "", "", false
+		}
 		known = &diffOf{sha: sha, diff: d}
 		r.set(func() { r.diffs[s.ID] = known })
 	}
 	s.Change.Diff = known.diff
-	if st.ReviewedSHA == sha {
+	if judged {
 		s.Change.Review = st.Review
 		return nil
 	}
-	why := r.cfg.Review(known.diff)
 	switch {
 	case st.Result == nil:
 		// The runner that heard the agent out is gone, and a doubt may be gone
@@ -553,7 +561,9 @@ func (r *Runner) facts(ctx context.Context, w *view) run.Facts {
 	r.st.read(func(st *state) { maps.Copy(f.Outages, st.Outages) })
 	if left := r.remember(f, nil); len(left) != len(f.Outages) {
 		for sig := range f.Outages {
-			if _, ok := left[sig]; !ok {
+			// One task alone is a merge or a rebase that was asked for, or a
+			// failure that only one change had.
+			if _, ok := left[sig]; !ok && len(f.Outages[sig].Tasks) > 1 {
 				r.say("", "The failure that several checks were repeated for is over.")
 				break
 			}
@@ -580,17 +590,30 @@ func (r *Runner) allowed(w *view, actions []run.Action) []run.Action {
 		byID[s.ID] = s
 	}
 	draining := r.isDraining()
+	ended := map[int64]bool{}
 	var out []run.Action
 	for _, act := range actions {
 		switch act.Kind {
 		case run.ActNext:
-			if draining || r.away() >= pauseAfter {
+			if draining || r.away() >= pauseAfter || !r.mayTakeMore(w) {
 				continue
 			}
 		case run.ActEnd:
 		default:
 			s := byID[act.AttemptID]
-			if s == nil || r.isBusy(s.ID) || s.foreign {
+			if s == nil || s.foreign {
+				continue
+			}
+			if r.isBusy(s.ID) {
+				// The copy of a living agent's work holds no end of it up. What
+				// the rules want right after that goes with it.
+				ends := act.Kind == run.ActKill || act.Kind == run.ActSettle
+				if ends && !s.starting && r.onlyCopying(s.ID) {
+					ended[s.ID] = true
+				}
+				if ended[s.ID] {
+					out = append(out, act)
+				}
 				continue
 			}
 			if act.Kind == run.ActLaunch && draining {

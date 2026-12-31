@@ -7,12 +7,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -888,7 +890,7 @@ func TestSaveTakesOnlyExpectedRefs(t *testing.T) {
 	}
 	save(t, r, bundle(t, ws, "refs/heads/"+task, "refs/heads/main", "refs/remotes/origin/main", "refs/worklode/pushed/"+task, "refs/tags/v1", "--not", base+"^@"))
 	got := sh(t, dir, "for-each-ref", "--format=%(refname)")
-	if want := "refs/remotes/origin/HEAD\nrefs/remotes/origin/main\nrefs/worklode/work/" + task; got != want {
+	if want := "refs/remotes/origin/HEAD\nrefs/remotes/origin/main\nrefs/worklode/begun/" + task + "\nrefs/worklode/work/" + task; got != want {
 		t.Errorf("the runner's repository has\n%s\nwant\n%s", got, want)
 	}
 	if got := sh(t, dir, "rev-parse", "refs/remotes/origin/main"); got != base {
@@ -973,6 +975,149 @@ func TestDiffReadsEveryKindOfChange(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestDiffReadsWholeFiles is about the text of a changed file before and after,
+// which the rules parse.
+func TestDiffReadsWholeFiles(t *testing.T) {
+	o := newOrigin(t)
+	long := strings.Repeat("a line that stays\n", 20)
+	o.push("main", map[string]string{
+		".gitattributes": "*.gen -diff\n*.go text eol=crlf\n", "old name.go": long, "gone.go": "package gone\n", "a.gen": "one\n", "kind": "text\n",
+		"latin": "caf\xe9\n", "zero": "\x00a", "same.go": "package same\n", "empty": "",
+	})
+	ws, base := o.workspace(o.repo)
+	o.push("main", map[string]string{"gone.go": "package later\n"}) // main has gone on
+	sh(t, ws, "config", "core.autocrlf", "false")
+	sh(t, ws, "mv", "old name.go", "new\"name.go")
+	write(t, ws, "new\"name.go", long+"and one more")
+	os.Remove(filepath.Join(ws, "gone.go"))
+	write(t, ws, "a.gen", "two\n")
+	os.Remove(filepath.Join(ws, "kind"))
+	if err := os.Symlink("zero", filepath.Join(ws, "kind")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, ws, "latin", "cafe\n")
+	write(t, ws, "zero", "a")
+	write(t, ws, "empty", "full\n")
+	write(t, ws, "fresh.go", "package fresh\n")
+	write(t, ws, "copy.go", "package fresh\n")
+	write(t, ws, "nothing", "")
+	write(t, ws, "huge.go", strings.Repeat("x", 4<<20+1))
+	write(t, ws, "large.go", strings.Repeat("x", 4<<20))
+	if err := os.Chmod(filepath.Join(ws, "same.go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, ws, "Everything")
+	save(t, o.repo, export(t, ws, base))
+	d, err := o.repo.Diff(t.Context(), task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type texts struct {
+		old, now string
+		whole    bool
+	}
+	want := map[string]texts{
+		"new\"name.go": {long, long + "and one more", true}, "gone.go": {"package gone\n", "", true}, "a.gen": {"one\n", "two\n", true},
+		"kind": {}, "latin": {}, "zero": {}, "empty": {"", "full\n", true}, "nothing": {"", "", true},
+		"fresh.go": {"", "package fresh\n", true}, "copy.go": {"", "package fresh\n", true}, "same.go": {"package same\n", "package same\n", true},
+		"huge.go": {}, "large.go": {"", strings.Repeat("x", 4<<20), true},
+	}
+	for _, f := range d.Files {
+		w, ok := want[f.Path]
+		if !ok || w != (texts{f.Old, f.New, f.Whole}) {
+			t.Errorf("%s (known %t): whole %t, %.40q, %.40q", f.Path, ok, f.Whole, f.Old, f.New)
+		}
+		delete(want, f.Path)
+	}
+	if len(want) != 0 {
+		t.Errorf("not in the diff: %v", slices.Sorted(maps.Keys(want)))
+	}
+}
+
+// TestDiffReadsUpToALimit reads no more of one change than fits in memory.
+func TestDiffReadsUpToALimit(t *testing.T) {
+	o := newOrigin(t)
+	ws, base := o.workspace(o.repo)
+	for i := range 20 {
+		write(t, ws, fmt.Sprintf("f%02d.go", i), strings.Repeat(string(rune('a'+i)), 4<<20))
+	}
+	commit(t, ws, "A lot")
+	save(t, o.repo, export(t, ws, base))
+	d, err := o.repo.Diff(t.Context(), task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := 0
+	for _, f := range d.Files {
+		if f.Whole {
+			whole++
+		} else if f.New != "" {
+			t.Errorf("%s has text and is not whole", f.Path)
+		}
+	}
+	if len(d.Files) != 20 || whole != 16 {
+		t.Errorf("%d of %d files are whole", whole, len(d.Files))
+	}
+}
+
+// TestFilesAreTheDefaultBranchs reads the files that say what a sandbox may
+// fetch, while the task's own branch says something else.
+func TestFilesAreTheDefaultBranchs(t *testing.T) {
+	o := newOrigin(t)
+	o.push("main", map[string]string{"go.sum": "one\n", "web/deep/go.sum": "deep\n", "same/go.sum": "same\n", "go.mod": "x\n"})
+	ws, base := o.workspace(o.repo)
+	write(t, ws, "go.sum", "evil\n")
+	write(t, ws, "evil/go.sum", "evil\n")
+	commit(t, ws, "Name another package")
+	save(t, o.repo, export(t, ws, base))
+	o.push("main", map[string]string{"go.sum": "two\n", "web/deep/go.sum": "deeper\n", "new/go.sum": "new\n"})
+	read := func(r *runner.GitRepo, branch string) string {
+		t.Helper()
+		files, err := r.Files(t.Context(), branch, func(p string) bool { return filepath.Base(p) == "go.sum" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range files {
+			got = append(got, f.Path+"="+strings.TrimSpace(f.Text))
+		}
+		slices.Sort(got)
+		return strings.Join(got, " ")
+	}
+	const before, after = "go.sum=one", "go.sum=two new/go.sum=new"
+	if got := read(o.repo, task); got != before+" same/go.sum=same web/deep/go.sum=deep" {
+		t.Errorf("before a fetch: %s", got)
+	}
+	fresh := o.open(o.bareDir(t)) // it has the newest default branch
+	if got := read(fresh, ""); got != after+" same/go.sum=same web/deep/go.sum=deeper" {
+		t.Errorf("without a branch: %s", got)
+	}
+	// Another task fetches, and this one still needs what it started from.
+	fetch := func() { _, _ = o.repo.Rebase(t.Context(), "WL-9-nothing") }
+	fetch()
+	if err := o.repo.Prepare(t.Context(), t.TempDir(), "WL-8-other"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(o.repo, task); got != before+" "+after+" same/go.sum=same web/deep/go.sum=deep web/deep/go.sum=deeper" {
+		t.Errorf("from both commits: %s", got)
+	}
+	// So does one whose agent has saved nothing yet.
+	o.push("main", map[string]string{"go.sum": "three\n"})
+	fetch()
+	if got := read(o.repo, "WL-8-other"); !strings.Contains(got, "go.sum=two") || !strings.Contains(got, "go.sum=three") {
+		t.Errorf("before the first copy: %s", got)
+	}
+}
+
+func TestFilesHaveALimit(t *testing.T) {
+	o := newOrigin(t)
+	o.push("main", map[string]string{"go.sum": strings.Repeat("x", 16<<20+1)})
+	_, err := o.repo.Files(t.Context(), "", func(p string) bool { return p == "go.sum" })
+	if err == nil || !strings.Contains(err.Error(), "go.sum") {
+		t.Errorf("got %v", err)
 	}
 }
 

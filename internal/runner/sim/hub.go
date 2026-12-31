@@ -213,6 +213,10 @@ func (h *Hub) baseline(path string) string {
 			fmt.Fprintf(&b, "// line %d of %s\n", n, path)
 		}
 	}
+	if strings.HasSuffix(path, ".go") {
+		// The rules hold a Go file that does not parse.
+		fmt.Fprintf(&b, "package %s\n\n", filepath.Base(filepath.Dir(path)))
+	}
 	space()
 	rooms := []string{colleagueRoom}
 	for _, t := range h.w.order {

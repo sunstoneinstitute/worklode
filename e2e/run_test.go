@@ -77,7 +77,8 @@ func TestRunFromReadyToLanded(t *testing.T) {
 	must(err)
 	task, _, err := admin.CreateTask(ctx, model.CreateTaskInput{
 		Project: "night", Title: "Say hello", Priority: "high", Kind: "bug",
-		Body: "Greet the world.\n\n```standin\nwrite docs/hello.txt hello\\n\nsh env >docs/env.txt\ncommit Say hello\n" +
+		Body: "Greet the world.\n\n```standin\nwrite docs/hello.txt hello\\n\nsh env | tr _- .. >docs/env.txt\n" +
+			"sh for m in example.com/named example.com/other; do python3 -c 'import sys, urllib.request as r; print(r.urlopen(sys.argv[1]).read().decode())' $GOPROXY/$m/@v/v1.2.3.info; done >docs/packages.txt 2>&1 || true\ncommit Say hello\n" +
 			"sleep 4\ncall 200 1000\nresult {\"outcome\": \"done\", \"title\": \"Say hello\", \"body\": \"It greets the world.\"}\n```\n",
 	})
 	must(err)
@@ -174,18 +175,23 @@ func TestRunFromReadyToLanded(t *testing.T) {
 		t.Errorf("main has %s commits, so more than one thing merged", n)
 	}
 
-	// The agent held its task's token and the meter's key, and nothing else.
-	env := hub.git("show", "main:docs/env.txt")
-	if !strings.Contains(env, "LODE_TOKEN=wl_") || !strings.Contains(env, "ANTHROPIC_AUTH_TOKEN=") {
+	// The agent held its task's token and the meter's key, and nothing else. It
+	// spelled them with dots, because no token as it is gets out of the runner.
+	env, dots := hub.git("show", "main:docs/env.txt"), strings.NewReplacer("_", ".", "-", ".")
+	if !strings.Contains(env, "LODE.TOKEN=wl.") || !strings.Contains(env, "ANTHROPIC.AUTH.TOKEN=wlmeter.") {
 		t.Errorf("the agent's environment is not what it should be:\n%s", env)
 	}
 	for what, secret := range map[string]string{"GitHub's token": nightHubToken, "the provider's key": "=provider-key", "the runner's token": runnerToken, "the credentials": creds} {
-		if strings.Contains(env, secret) {
+		if strings.Contains(env, dots.Replace(secret)) {
 			t.Errorf("the agent's environment held %s", what)
 		}
 		if strings.Contains(out.String(), secret) {
 			t.Errorf("the runner printed %s", what)
 		}
+	}
+	// It gets the packages that a lock file names, and no other.
+	if got := hub.git("show", "main:docs/packages.txt"); strings.Count(got, `{"Version":"v1.2.3"}`) != 1 || !strings.Contains(got, "Not in the lock files") {
+		t.Errorf("asked for two packages, the agent got\n%s", got)
 	}
 	if left, _ := filepath.Glob(filepath.Join(state, "runs", "*", "work", "*")); len(left) != 0 {
 		t.Errorf("workspaces are left: %v", left)
@@ -285,7 +291,16 @@ type nightHub struct {
 
 func newNightHub(t *testing.T) *nightHub {
 	h := &nightHub{t: t, dir: filepath.Join(t.TempDir(), "origin.git")}
-	e2eGit(t, initE2EGitRepo(t), "clone", "--quiet", "--bare", ".", h.dir)
+	repo := initE2EGitRepo(t)
+	if err := os.MkdirAll(filepath.Join(repo, "tools"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "tools", "go.sum"), []byte("example.com/named v1.2.3 h1:"+strings.Repeat("A", 43)+"=\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e2eGit(t, repo, "add", "tools")
+	e2eGit(t, repo, "commit", "--quiet", "--amend", "--no-edit")
+	e2eGit(t, repo, "clone", "--quiet", "--bare", ".", h.dir)
 	h.url = httptestServer(t, h)
 	return h
 }
@@ -313,7 +328,8 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusCreated, obj{"token": nightHubToken, "expires_at": time.Now().Add(time.Hour)})
 		return
 	case path == "/installation":
-		reply(http.StatusOK, obj{"id": 9})
+		reply(http.StatusOK, obj{"id": 9, "permissions": obj{"contents": "write", "pull_requests": "write", "actions": "write",
+			"checks": "read", "statuses": "read", "deployments": "read", "metadata": "read"}})
 		return
 	case !ok || r.Header.Get("Authorization") != "Bearer "+nightHubToken:
 		h.t.Errorf("GitHub was asked for %s %s without the App's token", r.Method, r.URL)
@@ -391,6 +407,8 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			reply(http.StatusOK, list{})
 		}
+	case "GET actions":
+		reply(http.StatusOK, obj{"workflow_runs": list{}})
 	case "GET compare":
 		from, to, _ := strings.Cut(rest, "...")
 		behind, _ := strconv.Atoi(h.git("rev-list", "--count", to+".."+from))

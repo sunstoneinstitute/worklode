@@ -27,8 +27,12 @@ type GitHubConfig struct {
 	// Environment is the GitHub environment of the deploy to dev. Empty means
 	// the repository does not deploy, so a merged change has landed.
 	Environment string
-	HTTP        *http.Client     // defaults to one with a timeout
-	Now         func() time.Time // defaults to the real clock
+	// Granted returns the permissions a GitHub App has on the repository, by
+	// GitHub's own keys ("contents": "write"). Without it Ready can only tell
+	// what the runner may read.
+	Granted func(context.Context) (map[string]string, error)
+	HTTP    *http.Client     // defaults to one with a timeout
+	Now     func() time.Time // defaults to the real clock
 }
 
 // GitHubREST is GitHub for one repository, over its REST API. The merge queue
@@ -197,7 +201,7 @@ func (g *GitHubREST) send(ctx context.Context, method, target string, in any) (b
 			msg.Message += ": " + e.Message
 		}
 	}
-	msg.Message = g.hide.clean(msg.Message)
+	msg.Message = g.hide.clean(msg.Message) + accepted(resp)
 	if wait := g.tooMuch(resp, msg.Message, now); wait > 0 {
 		return nil, "", fail(fmt.Errorf("too many requests; waiting %s", wait.Round(time.Second)))
 	}

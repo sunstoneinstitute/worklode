@@ -27,10 +27,19 @@ type Policy struct {
 	// store's own functions does not show that by itself.
 	Storage []string
 	// Generated files may change without being readable, because a required
-	// check makes them again and compares. List exactly what it compares. An
-	// entry without a wildcard also wins over Paths while the file is only
-	// edited: it names one file, and a person looks at its source.
+	// check makes them again and compares. List exactly what it compares, and
+	// nothing that agents read: what is made from an unread text is unread too.
 	Generated []string
+	// Starters are the packages, by their import paths, whose functions take a
+	// program or its arguments from their caller. Code that uses one goes to a
+	// person whenever it changes, since the change may decide what is started.
+	Starters []string
+	// Harmless are the libraries that a file may begin to use without a person,
+	// as Go import paths, and as npm: and the name of a package. The standard
+	// library is judged by the rule itself.
+	Harmless []string
+	// Told are the Go files whose help texts and descriptions agents read.
+	Told []string
 	// ReadsMayMerge lets a change to how stored data is read merge without a
 	// person. A change to how it is written never does.
 	ReadsMayMerge bool
@@ -88,6 +97,8 @@ func DefaultPolicy() Policy {
 				"**/claude*.md", "**/agents*.md", "**/gemini.md", "**/skill.md", "**/skills/**", "**/.claude/**", "**/.claude-plugin/**",
 				"**/.agents/**", "**/.codex/**", "**/.cursor/**", "**/.cursorrules", "**/.mcp.json", "**/copilot-instructions.md",
 				"plugins/**", ".worklode/**", "model_selection.md",
+				// The documents that those send agents to.
+				"docs/agent-surfaces.md", "docs/follow-ups.md", "docs/github-advanced-setup.md", "docs/specs.md",
 				// What Worklode itself sets up for an agent, runs in its hooks and
 				// hands to it.
 				"internal/harness/**", "internal/hookrun/**", "internal/hookcmd/**", "cmd/lode-hook/**", "internal/skillsync/**", "internal/skillstore/**",
@@ -128,9 +139,20 @@ func DefaultPolicy() Policy {
 		Storage: []string{"**/store/**", "**/storage/**", "**/db/**", "**/database/**", "**/persistence/**"},
 		Generated: []string{
 			// scripts/check-generated.sh and scripts/check-openapi-client.sh.
-			"internal/api/*_templ.go", "internal/ui/*_templ.go", "internal/ui/assets/app.css", "web/app/src/api/schema.d.ts",
-			// TestCommandReference compares it with the commands themselves.
-			"plugins/claude/lode/skills/worklode/references/commands.md"},
+			"internal/api/*_templ.go", "internal/ui/*_templ.go", "internal/ui/assets/app.css", "web/app/src/api/schema.d.ts"},
+		Starters: []string{"**/internal/gitexec", "**/internal/refrename", "**/internal/hookrun", "**/internal/hookcmd", "**/internal/runner", "**/internal/runner/**"},
+		Harmless: []string{
+			"github.com/sunstoneinstitute/worklode/**",
+			"github.com/a-h/templ", "github.com/a-h/templ/runtime", "github.com/alecthomas/chroma/v2/**", "github.com/alecthomas/chroma/v2",
+			"github.com/jackc/pgx/v5", "github.com/jackc/pgx/v5/**", "github.com/microcosm-cc/bluemonday", "github.com/modelcontextprotocol/go-sdk/mcp",
+			"github.com/pelletier/go-toml/v2", "github.com/pmezard/go-difflib/difflib", "github.com/prometheus/client_golang/prometheus/**",
+			"github.com/prometheus/client_golang/prometheus", "github.com/prometheus/client_model/go", "github.com/spf13/cobra", "github.com/spf13/pflag",
+			"github.com/swaggest/**", "github.com/yuin/**", "go.abhg.dev/goldmark/mermaid", "golang.org/x/net/html/**", "golang.org/x/net/html",
+			"golang.org/x/sync/**", "golang.org/x/term", "golang.org/x/text/**", "golang.org/x/time/rate", "gopkg.in/yaml.v3",
+			"npm:react", "npm:react/**", "npm:react-dom", "npm:react-dom/client", "npm:@tanstack/**", "npm:@blocknote/**", "npm:@dnd-kit/**", "npm:date-fns", "npm:date-fns/**",
+			"npm:lucide-react", "npm:radix-ui", "npm:sonner", "npm:cmdk", "npm:cn", "npm:class-variance-authority", "npm:openapi-fetch", "npm:react-day-picker",
+			"npm:prosemirror-*", "npm:y-protocols/**", "npm:y-prosemirror", "npm:yjs", "npm:msw", "npm:vitest", "npm:@testing-library/**"},
+		Told: []string{"internal/cmd/**", "internal/mcp/**"},
 	}
 }
 
@@ -155,14 +177,25 @@ func ReviewReason(d Diff) string { return DefaultPolicy().ReviewReason(d) }
 // a reason: a person who looks for nothing loses a minute, and a change that
 // should not have merged at night costs much more.
 func (p Policy) ReviewReason(d Diff) string {
+	return orAPerson(func() string { return p.reviewReason(d) })
+}
+
+// orAPerson sends a change to a person when the rules themselves fail on it.
+func orAPerson(rules func() string) (why string) {
+	defer func() {
+		if r := recover(); r != nil {
+			why = oneLine(fmt.Sprintf("The rules failed on it, so they cannot say what it does: %v.", r))
+		}
+	}()
+	return rules()
+}
+
+func (p Policy) reviewReason(d Diff) string {
 	if len(d.Files) == 0 {
 		return "It has no files to look at."
 	}
 	for _, r := range p.Paths {
 		for _, f := range d.Files {
-			if p.edited(f) {
-				continue
-			}
 			for _, name := range []string{f.Path, f.OldPath} {
 				if name != "" && matchAny(r.Globs, name) {
 					return fmt.Sprintf("It changes %s: %s.", r.Reason, oneLine(name))
@@ -170,29 +203,24 @@ func (p Policy) ReviewReason(d Diff) string {
 			}
 		}
 	}
-	for _, rule := range []func(Diff) string{p.lostTest, p.lostInterface, p.riskyLine, p.runsCode, p.storedData, p.unreadable} {
-		if why := rule(d); why != "" {
+	fs := p.read(d)
+	for _, rule := range []func([]changed) string{p.lostTest, p.lostInterface, p.riskyLine, p.runsCode, p.storedData, p.unreadable, p.kindUnknown} {
+		if why := rule(fs); why != "" {
 			return oneLine(why)
 		}
 	}
 	return ""
 }
 
-// edited is whether a file is a generated one, listed by its whole name, that
-// the change edits in lines that can be read.
-func (p Policy) edited(f DiffFile) bool {
-	return slices.Contains(p.Generated, f.Path) && f.Status == "M" && f.OldPath == "" && len(f.Added)+len(f.Removed) > 0
-}
-
 // generated is whether a required check makes the file again and compares it.
 // Where each file has its own source, that must be in the change too: the
 // check does not notice a file without one.
-func (p Policy) generated(f DiffFile, d Diff) bool {
+func (p Policy) generated(f changed, fs []changed) bool {
 	if !matchAny(p.Generated, f.Path) {
 		return false
 	}
 	name, ok := strings.CutSuffix(f.Path, "_templ.go")
-	return !ok || slices.ContainsFunc(d.Files, func(s DiffFile) bool { return s.Path == name+".templ" && (s.Status == "D") == (f.Status == "D") })
+	return !ok || slices.ContainsFunc(fs, func(s changed) bool { return s.Path == name+".templ" && (s.Status == "D") == (f.Status == "D") })
 }
 
 func (p Policy) isTest(name string) bool { return matchAny(p.Tests, name) }
@@ -208,16 +236,15 @@ var (
 )
 
 // lostTest finds a test that is gone, skipped or asserts less than before.
-func (p Policy) lostTest(d Diff) string {
+func (p Policy) lostTest(fs []changed) string {
 	added := map[string]bool{}
-	for _, f := range d.Files {
-		for _, l := range f.Added {
-			if n := testName(l); n != "" {
-				added[n] = true
-			}
+	for _, f := range fs {
+		plus, _ := f.testNames()
+		for _, n := range plus {
+			added[n] = true
 		}
 	}
-	for _, f := range d.Files {
+	for _, f := range fs {
 		wasTest := p.protected(f.Path) || f.OldPath != "" && p.protected(f.OldPath)
 		for _, l := range f.Added {
 			if reSilence.MatchString(l) {
@@ -233,28 +260,83 @@ func (p Policy) lostTest(d Diff) string {
 		if f.OldPath != "" && (!p.protected(f.Path) || p.isTest(f.OldPath) && !p.isTest(f.Path)) {
 			return fmt.Sprintf("It moves the test file %s where it no longer counts as a test.", f.OldPath)
 		}
-		asserts := 0
-		for _, l := range f.Removed {
-			if n := testName(l); n != "" && !added[n] {
+		_, gone := f.testNames()
+		for _, n := range gone {
+			if !added[n] {
 				return fmt.Sprintf("It removes or renames the test %s in %s.", n, f.Path)
 			}
-			if reAssert.MatchString(l) {
-				asserts--
+		}
+		if f.Status != "A" {
+			for _, l := range slices.Concat(f.Added, texts(f.plus)) {
+				if reSkip.MatchString(l) {
+					return fmt.Sprintf("It skips a test in %s.", f.Path)
+				}
+			}
+			if f.covers() {
+				return fmt.Sprintf("It adds a comment or a text over many lines to the test file %s, which may switch off what stands in it.", f.Path)
 			}
 		}
-		for _, l := range f.Added {
-			if f.Status != "A" && reSkip.MatchString(l) {
-				return fmt.Sprintf("It skips a test in %s.", f.Path)
-			}
-			if reAssert.MatchString(l) {
-				asserts++
-			}
-		}
-		if asserts < 0 {
+		if f.assertions() < 0 {
 			return fmt.Sprintf("It removes more assertions than it adds in the test file %s.", f.Path)
 		}
 	}
 	return ""
+}
+
+// testNames returns the tests that a file has now and had not before, and
+// those that it has no more.
+func (c changed) testNames() (plus, gone []string) {
+	if c.is != nil {
+		without := func(a, b []string) []string {
+			return slices.DeleteFunc(slices.Clone(a), func(n string) bool { return slices.Contains(b, n) })
+		}
+		return without(c.is.tests, c.was.tests), without(c.was.tests, c.is.tests)
+	}
+	names := func(lines []codeLine) []string {
+		var out []string
+		for _, l := range lines {
+			if n := testName(l.text); n != "" {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	return names(c.plus), names(c.minus)
+}
+
+// assertions is how many more a file has than before.
+func (c changed) assertions() int {
+	if c.is != nil {
+		return c.is.asserts - c.was.asserts
+	}
+	n := 0
+	for _, l := range c.plus {
+		if reAssert.MatchString(l.text) {
+			n++
+		}
+	}
+	for _, l := range c.minus {
+		if reAssert.MatchString(l.text) {
+			n--
+		}
+	}
+	return n
+}
+
+// covers is whether a script or a page gets the beginning of a comment or a
+// text that goes on after its line. What it covers is off, and no line of it
+// has changed.
+func (c changed) covers() bool {
+	if c.is != nil || document(c.Path) {
+		return false
+	}
+	for _, l := range c.plus {
+		if strings.Count(l.text, "/*") > strings.Count(l.text, "*/") || strings.Count(l.text, "`")%2 == 1 ||
+			strings.Count(l.text, `"""`)%2 == 1 || strings.Count(l.text, "'''")%2 == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func testName(l string) string {
@@ -273,41 +355,38 @@ var (
 	}
 	reCommand = regexp.MustCompile(`\bUse:\s*"([\w-]+)`)
 	reAlias   = regexp.MustCompile(`\bAliases:\s*\[\]string\{(.+)\}`)
-	reListed  = regexp.MustCompile("^[-*] `([\\w-]+(?: [\\w-]+)+)[^`]*`")
 	reFlag    = regexp.MustCompile(`\bFlags\(\)\.\w+\((?:&?[\w.\[\]]+,\s*)?"([\w-]+)"`)
 )
 
 // lostInterface finds a route, a wire field, a command or a flag that the
 // change takes away, or gives another name or type.
-func (p Policy) lostInterface(d Diff) string {
+func (p Policy) lostInterface(fs []changed) string {
 	kept := map[string]bool{}
 	types := map[string][]string{} // a file's wire fields and the types they get
-	for _, f := range d.Files {
-		for _, l := range f.Added {
-			for _, k := range interfaces(l) {
+	for _, f := range fs {
+		for _, l := range f.plus {
+			if l.inText {
+				continue // it says so, and does not do it
+			}
+			for _, k := range interfaces(l.text) {
 				kept[k[0]+k[1]] = true
 			}
-			if m := reWireField.FindStringSubmatch(l); m != nil {
+			if m := reWireField.FindStringSubmatch(l.text); m != nil {
 				types[f.Path+" "+m[3]] = append(types[f.Path+" "+m[3]], m[2])
 			}
 		}
 	}
-	for _, f := range d.Files {
-		if p.edited(f) && document(f.Path) {
-			if k := unlisted(f); k != "" {
-				return fmt.Sprintf("It removes or renames the %s, by %s.", k, f.Path)
-			}
-		}
+	for _, f := range fs {
 		if p.isTest(f.Path) || document(f.Path) {
 			continue
 		}
-		for _, l := range f.Removed {
-			for _, k := range interfaces(l) {
+		for _, l := range f.minus {
+			for _, k := range interfaces(l.text) {
 				if !kept[k[0]+k[1]] {
 					return fmt.Sprintf("It removes or renames the %s %s in %s.", k[0], k[1], f.Path)
 				}
 			}
-			m := reWireField.FindStringSubmatch(l)
+			m := reWireField.FindStringSubmatch(l.text)
 			if m == nil || m[3] == "-" {
 				continue
 			}
@@ -317,40 +396,6 @@ func (p Policy) lostInterface(d Diff) string {
 			}
 			if !slices.Contains(now, m[2]) {
 				return fmt.Sprintf("It changes the type of the wire field %s in %s.", m[3], f.Path)
-			}
-		}
-	}
-	return ""
-}
-
-// unlisted returns a command or flag that a generated reference names less
-// often than before. It finds what the code hides: a flag that is declared by
-// a helper, or under a name that is put together.
-func unlisted(f DiffFile) string {
-	listed := func(l string) []string {
-		var out []string
-		if m := reListed.FindStringSubmatch(l); m != nil {
-			out = append(out, "command "+m[1])
-		}
-		if _, flags, ok := strings.Cut(l, "Flags:"); ok {
-			for _, name := range strings.FieldsFunc(flags, func(r rune) bool { return r == ',' || r == ' ' }) {
-				if strings.HasPrefix(name, "--") {
-					out = append(out, "flag "+name)
-				}
-			}
-		}
-		return out
-	}
-	now := map[string]int{}
-	for _, l := range f.Added {
-		for _, k := range listed(l) {
-			now[k]++
-		}
-	}
-	for _, l := range f.Removed {
-		for _, k := range listed(l) {
-			if now[k]--; now[k] < 0 {
-				return k
 			}
 		}
 	}
@@ -386,12 +431,12 @@ var (
 
 // riskyLine finds sign-in code and destructive SQL outside the files that are
 // known for them.
-func (p Policy) riskyLine(d Diff) string {
-	for _, f := range d.Files {
-		if p.isTest(f.Path) || document(f.Path) || p.generated(f, d) {
+func (p Policy) riskyLine(fs []changed) string {
+	for _, f := range fs {
+		if p.isTest(f.Path) || document(f.Path) || p.generated(f, fs) {
 			continue
 		}
-		for _, l := range slices.Concat(f.Added, f.Removed) {
+		for _, l := range texts(slices.Concat(f.plus, f.minus)) {
 			if reCredential.MatchString(l) {
 				return fmt.Sprintf("It touches a line about sign-in or credentials in %s.", f.Path)
 			}
@@ -405,8 +450,8 @@ func (p Policy) riskyLine(d Diff) string {
 
 // unreadable finds a change the rules above could not read, or that lines do
 // not show.
-func (p Policy) unreadable(d Diff) string {
-	for _, f := range d.Files {
+func (p Policy) unreadable(fs []changed) string {
+	for _, f := range fs {
 		switch f.Mode {
 		case "":
 		case "100755":
@@ -418,7 +463,15 @@ func (p Policy) unreadable(d Diff) string {
 		default:
 			return fmt.Sprintf("It gives %s the file mode %s.", f.Path, f.Mode)
 		}
-		if p.generated(f, d) || picture(f.Path) || !f.Binary && len(f.Added)+len(f.Removed) > 0 {
+		if f.Status != "D" && (isGo(f.Path) || isScript(f.Path) && !p.generated(f, fs)) {
+			switch {
+			case f.err != nil:
+				return fmt.Sprintf("It changes %s, and %v.", f.Path, f.err)
+			case !f.Whole:
+				return fmt.Sprintf("It changes %s, which could not be read whole, so what it does now is not known.", f.Path)
+			}
+		}
+		if p.generated(f, fs) || picture(f.Path) || !f.Binary && len(f.Added)+len(f.Removed) > 0 {
 			continue
 		}
 		switch {
@@ -439,6 +492,8 @@ func document(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".md", ".txt", ".rst", ".adoc":
 		return true
+	case "":
+		return strings.EqualFold(path.Base(name), "readme")
 	}
 	return false
 }

@@ -122,28 +122,43 @@ var ErrAppNotInstalled = errors.New("github app is not installed on this repo")
 // One round trip: this is the whole check for "is the App installed", so a
 // caller that only needs that answer must not mint a token to get it.
 func (a *AppAuth) InstallationID(ctx context.Context, repo string) (int64, error) {
+	inst, err := a.installation(ctx, repo)
+	return inst.ID, err
+}
+
+// Permissions returns what the installation that owns repo ("owner/name") may
+// do there, by GitHub's own keys: "contents": "write". The error is
+// ErrAppNotInstalled when the App is not installed there.
+func (a *AppAuth) Permissions(ctx context.Context, repo string) (map[string]string, error) {
+	inst, err := a.installation(ctx, repo)
+	return inst.Permissions, err
+}
+
+type installation struct {
+	ID          int64             `json:"id"`
+	Permissions map[string]string `json:"permissions"`
+}
+
+func (a *AppAuth) installation(ctx context.Context, repo string) (inst installation, err error) {
 	path, err := repoPath(repo)
 	if err != nil {
-		return 0, err
+		return inst, err
 	}
 	jwtStr, err := a.appJWT()
 	if err != nil {
-		return 0, err
-	}
-	var inst struct {
-		ID int64 `json:"id"`
+		return inst, err
 	}
 	code, err := githubJSON(ctx, http.MethodGet, a.BaseURL+"/repos/"+path+"/installation", "Bearer "+jwtStr, &inst)
 	if err != nil {
-		return 0, err
+		return inst, err
 	}
 	switch code {
 	case http.StatusOK:
-		return inst.ID, nil
+		return inst, nil
 	case http.StatusNotFound:
-		return 0, fmt.Errorf("%s: %w", repo, ErrAppNotInstalled)
+		return inst, fmt.Errorf("%s: %w", repo, ErrAppNotInstalled)
 	default:
-		return 0, fmt.Errorf("github app installation for %s: status %d", repo, code)
+		return inst, fmt.Errorf("github app installation for %s: status %d", repo, code)
 	}
 }
 
