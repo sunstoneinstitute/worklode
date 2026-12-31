@@ -313,7 +313,7 @@ func RenameRef(tx *sql.Tx, now time.Time, in model.RefRenameInput, eventID int64
 		return res, err
 	}
 	if n.kind == "task" {
-		// A dossier names the task by its ref.
+		// A dossier's revision and sign-offs name the task by its ref.
 		if err := refuseIntakeRename(tx, n.id); err != nil {
 			return res, err
 		}

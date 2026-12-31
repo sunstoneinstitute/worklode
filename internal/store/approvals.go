@@ -589,7 +589,8 @@ type DecideInput struct {
 	Note string
 	// Revision, TextSHA256 and NoteSHA256 are the subject_revision, the
 	// document's text and the impact note the decider was shown, "" for a caller
-	// who does not say (checkApprovalSeen).
+	// who does not say (checkApprovalSeen). A sign-off of an idea's dossier must
+	// carry its revision.
 	Revision   string
 	TextSHA256 string
 	NoteSHA256 string
@@ -615,10 +616,10 @@ var movedByADecision = []error{ErrApprovalResolved, ErrProcess, ErrStaleRevision
 // DecideApproval records a decision on an open approval: CheckDecision over
 // the row and its DecisionFacts, then what the request itself has to carry (a
 // revision, a note), then ResolveApproval. A decision the rules refuse
-// returns their sentinel; one on an approval that there is none of is ErrNotFound;
-// one that ActorID recorded already is an AlreadyDecidedError. An allowed
-// self-decision stamps the author as exception_authorized_by, so the row
-// records that it was self-reviewed.
+// returns their sentinel; one on an approval that is gone gets approvalGone's; one
+// that ActorID recorded already is an AlreadyDecidedError. An allowed self-decision stamps
+// the author as exception_authorized_by, so the row records that it was
+// self-reviewed.
 //
 // The row is locked FOR UPDATE, so two concurrent decisions serialize and the
 // second sees the resolved state rather than overwriting it: ResolveApproval
@@ -632,6 +633,9 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 		return nil, fmt.Errorf("%w: a decision needs a deciding actor", ErrInvalidInput)
 	}
 
+	if err := lockApprovalSubject(tx, in.ApprovalID); err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
 	// Read after the lock and not with it: a read that waited for the lock sees
 	// the row as the decision before left it, and the log as it was before.
 	if err := lockRow(tx, "approvals", strconv.FormatInt(in.ApprovalID, 10)); err != nil {
@@ -642,7 +646,7 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	}
 	a, err := load()
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, plainly(ErrNotFound, "this approval was not found: it may no longer be asked for, so open the page again to see what is")
+		return nil, approvalGone(tx, in.ApprovalID, in.ActorID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load approval %d: %w", in.ApprovalID, err)
@@ -672,7 +676,10 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	if n := strings.TrimSpace(in.Note); n != "" {
 		note = &n
 	}
-	if note == nil && state != "approved" {
+	switch {
+	case facts[a.ID].governed != nil && in.Revision == "":
+		return nil, fmt.Errorf("%w: say which version you are deciding on", ErrInvalidInput)
+	case note == nil && state != "approved":
 		return nil, ErrNoDecisionNote
 	}
 	a.ExceptionAuthorizedBy = nil
@@ -790,8 +797,9 @@ func clearPatchedOnFullApproval(tx *sql.Tx, a *Approval, state string) error {
 const prEntityIDSQL = `repo || '#' || number`
 
 // ApprovalDecisionFacts reads the DecisionFacts of each approval in ids for
-// actorID, in one query, so a whole queue can say what its reader may decide.
-// An empty actorID matches nothing.
+// actorID, in one query however many there are, so a whole queue can say what
+// its reader may decide. Rows that sign off an idea's dossier add the reads of
+// loadIntake, once for all of them. An empty actorID matches nothing.
 func (s *Store) ApprovalDecisionFacts(ctx context.Context, actorID string, ids []int64) (map[int64]DecisionFacts, error) {
 	return decisionFacts(ctx, s.db, actorID, ids)
 }
@@ -824,7 +832,7 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 		                 WHERE h.entity_kind = a.entity_kind AND h.entity_id = a.entity_id
 		                   AND h.review_kind <> 'impact' AND h.state = 'approved'
 		                   AND h.resolving_actor = $1),
-		        `+noteOwnersColumn+`
+		        `+noteOwnersColumn+`, `+governedColumns+`
 		 FROM approvals a
 		 `+approvalEntityJoins+`
 		 LEFT JOIN projects p ON p.id = `+approvalProjectID+`
@@ -835,13 +843,19 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 		return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
 	}
 	defer rows.Close()
+	dossiers := map[string][]int64{} // approvals of an idea's dossier, by intake task
+	human := false
 	for rows.Next() {
 		var id int64
 		var f DecisionFacts
 		var owners []byte
-		if err := rows.Scan(&id, &f.Author, &f.Decider, &f.Plan, &f.FlowSelfReview,
-			&f.HoldsLease, &f.PriorApprover, &owners); err != nil {
+		var g governedScan
+		if err := rows.Scan(append([]any{&id, &f.Author, &f.Decider, &f.Plan, &f.FlowSelfReview,
+			&f.HoldsLease, &f.PriorApprover, &owners}, g.dest()...)...); err != nil {
 			return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
+		}
+		if g.dossierOf != "" {
+			dossiers[g.dossierOf], human = append(dossiers[g.dossierOf], id), g.human
 		}
 		if f.note, err = noteRulesFor(actorID, owners); err != nil {
 			return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
@@ -850,6 +864,20 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
+	}
+	if len(dossiers) == 0 {
+		return out, nil
+	}
+	ideas, err := loadIntake(ctx, db, slices.Collect(maps.Keys(dossiers))...)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range ideas {
+		for _, id := range dossiers[c.Idea.Task] {
+			f := out[id]
+			f.governed = &dossierRules{intakeState: c, human: human}
+			out[id] = f
+		}
 	}
 	return out, nil
 }
@@ -942,7 +970,9 @@ const approvalProjectID = `coalesce(t.project_id, d.project_id, del.project_id, 
 // approvalEntityTitle and approvalEntityURL are what a queue row renders of
 // whichever entity join matched: the title a reader scans for, and the one
 // address that opens it. A PR jumps out to GitHub and a deliverable to its
-// declared address if it has one; the rest are cockpit pages. A numbered
+// declared address if it has one; the rest are cockpit pages. An intake task opens the idea it carries,
+// because its approvers sign off the whole dossier and the task shows only the
+// pitch. A numbered
 // document opens at its canonical URL, the same spelling as
 // model.DocCanonicalURL. Every arm
 // resolves to somewhere, because the queue renders the title as a link and
@@ -958,6 +988,8 @@ const (
 		'/docs/' || d.id,
 		nullif(del.url, ''),
 		'/projects/' || del.project_id || '/deliverables#' || del.id,
+		(SELECT '/ideas/' || i.id || '/intake' FROM ideas i
+		  WHERE i.task = tk.id AND i.shared_at IS NOT NULL AND i.deleted_at IS NULL),
 		'/tasks/' || tk.id)`
 )
 

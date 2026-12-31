@@ -186,7 +186,8 @@ func newApprovalDecideCmd() *cobra.Command {
 			"<id> is the approval id `lode approval list` prints. --verdict is\n" +
 			"approve, request_changes or reject; the last two need a --note saying\n" +
 			"why. --revision is the version you read, as the list's REVISION column\n" +
-			"prints it, and the decision is refused when another one is waiting.\n\n" +
+			"prints it, and the decision is refused when another one is waiting. An\n" +
+			"editorial sign-off needs it.\n\n" +
 			"Deciding a row that needs a group requires a login within the last\n" +
 			"24 hours: run `lode login` if refused.",
 		Args:              cobra.ExactArgs(1),

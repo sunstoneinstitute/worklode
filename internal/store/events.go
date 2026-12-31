@@ -95,7 +95,7 @@ func (s *Store) RecordEvent(
 				return err
 			}
 		}
-		return settleIntakeFact(tx, id, source, typ)
+		return settleIntakeFact(tx, receivedAt, id, source, typ)
 	})
 	if txErr != nil {
 		return 0, false, txErr
@@ -104,8 +104,8 @@ func (s *Store) RecordEvent(
 }
 
 // InsertEventTx records a further event inside a transaction that already
-// records one, for an act that has several subjects: adopting an idea also
-// joins the Crew. It is written once with its act and never
+// records one, for an act that has several subjects: a promotion adds a
+// project and each of its Crew. It is written once with its act and never
 // redelivered, so it takes no external id and has no dedup.
 func InsertEventTx(tx *sql.Tx, now time.Time, source, typ string, payload any) (int64, error) {
 	ext, err := randomExternalID()

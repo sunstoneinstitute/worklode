@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -335,6 +336,41 @@ func (act *approvalAct) news(tx *sql.Tx, reader, name, outcome string) string {
 	return what
 }
 
+// approvalGone refuses a decision by actorID on approval id, which there is no
+// more: a ChangedError with the decision that sent its dossier back, as far as
+// the log says, else an ErrNotFound for a person to read. The withdrawal is an
+// event of its own that names the decision, which is the event before it
+// (withdrawSignOffs).
+func approvalGone(tx *sql.Tx, id int64, actorID string) error {
+	a := Approval{EntityKind: "task"}
+	var eventID int64
+	err := tx.QueryRow(
+		`SELECT w.payload ->> 'task', w.payload ->> 'lane',
+		        (SELECT max(d.id) FROM events d
+		          WHERE d.type = 'approval.decided' AND d.id < w.id AND d.payload ->> 'approval_id' = w.payload ->> 'because_of')
+		   FROM events w
+		  WHERE w.type = 'approval.withdrawn' AND w.payload ->> 'approval_id' = $1 AND w.payload ? 'because_of'
+		  LIMIT 1`, strconv.FormatInt(id, 10)).
+		Scan(&a.EntityID, &a.Lane, &eventID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return plainly(ErrNotFound, "this approval was not found: it may no longer be asked for, so open the page again to see what is")
+	}
+	if err != nil {
+		return fmt.Errorf("what became of approval %d: %w", id, err)
+	}
+	what, name, err := calledInADecision(tx, &a)
+	if err != nil {
+		return err
+	}
+	act, err := loadApprovalAct(tx, eventID)
+	if err != nil {
+		return err
+	}
+	e := changed("recorded", what)
+	e.Why = act.news(tx, actorID, name, ", so this sign-off is no longer asked for")
+	return e
+}
+
 // calledInADecision is what a refusal calls the subject of an approval: cite is
 // how people cite it, and name is it in a sentence.
 func calledInADecision(tx *sql.Tx, a *Approval) (cite, name string, err error) {
@@ -342,8 +378,13 @@ func calledInADecision(tx *sql.Tx, a *Approval) (cite, name string, err error) {
 		ref, err := docRefByID(tx, id)
 		return ref, ref, err
 	}
-	if a.EntityKind == "deliverable" {
+	switch {
+	case a.EntityKind == "deliverable":
 		err = tx.QueryRow(`SELECT name FROM deliverables WHERE id = $1`, a.EntityID).Scan(&name)
+	case IsEditorialSignOff(a):
+		if err = tx.QueryRow(`SELECT title FROM tasks WHERE id = $1`, a.EntityID).Scan(&name); err == nil {
+			name = "the idea " + quoted(name)
+		}
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", "", fmt.Errorf("name %s: %w", a.EntityID, err)

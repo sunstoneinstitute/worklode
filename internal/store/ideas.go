@@ -25,7 +25,7 @@ const visibleTo = `(i.author = $1 OR i.shared_at IS NOT NULL) AND i.deleted_at I
 const (
 	ideaColumns = `i.id, i.title, i.body, i.author, i.type, i.story_type, i.litmus_test_id,
 		COALESCE(to_char(i.shared_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), ''), COALESCE(i.task, ''),
-		to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), ` + ideaGate1 + `, ` + ideaGate2 + `, i.updated_at`
+		to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), ` + ideaGate1 + `, ` + ideaGate2 + `, i.proposal, i.updated_at`
 
 	// The intake side of an idea is read from its gate rows: whether the
 	// newest Gate 1 row says yes, and the newest answer at Gate 2 since then.
@@ -81,14 +81,20 @@ func scanIdea(row rowScanner) (*model.Idea, error) { return scanIdeaAnd(row) }
 // scanIdeaAnd reads ideaColumns and then whatever a query selects after them.
 func scanIdeaAnd(row rowScanner, extra ...any) (*model.Idea, error) {
 	var i model.Idea
+	var proposal []byte
 	if err := row.Scan(append([]any{&i.ID, &i.Title, &i.Body, &i.Author, &i.Type, &i.StoryType, &i.LitmusTestID,
-		&i.Shared, &i.Task, &i.Submitted, &i.Intake.PreResearchAuthorized, &i.Intake.Decision, &i.UpdatedAt},
+		&i.Shared, &i.Task, &i.Submitted, &i.Intake.PreResearchAuthorized, &i.Intake.Decision, &proposal, &i.UpdatedAt},
 		extra...)...); err != nil {
 		return nil, err
 	}
 	i.Status = "private"
 	if i.Task != "" {
 		i.Status = "intake"
+	}
+	if len(proposal) > 0 {
+		if err := json.Unmarshal(proposal, &i.Proposal); err != nil {
+			return nil, fmt.Errorf("decode proposal of idea %s: %w", i.ID, err)
+		}
 	}
 	return &i, nil
 }

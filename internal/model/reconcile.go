@@ -22,12 +22,17 @@ type ReplayResult struct {
 // actor's identity, as internal/api resolves it from the request's Subject
 // and internal/cli decodes it back — one declaration per WL-RULE-1349, not a
 // same-shaped struct in each package.
+//
+// Groups are the Keycloak groups the actor held at their last login, the names
+// an approval's required_role is matched against: they are what lets a page
+// say who may decide before anyone tries (WL-REQ-1608). Never null.
 type WhoAmI struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
 	// Name is the actor's display name, "" when none is set.
-	Name  string `json:"name,omitempty"`
-	Admin bool   `json:"admin"`
+	Name   string   `json:"name,omitempty"`
+	Admin  bool     `json:"admin"`
+	Groups []string `json:"groups"`
 }
 
 // ReconcileInput is the request body of POST /api/v1/reconcile, and what

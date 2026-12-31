@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -96,6 +97,8 @@ func (e *signoffEnv) refused(code int, method, path, token string, body any, wor
 	}
 }
 
+func decidePath(id int64) string { return fmt.Sprintf("/api/v1/approvals/%d/decide", id) }
+
 // field performs a request that must be refused for one named field, and
 // returns what is said about it.
 func (e *signoffEnv) field(method, path, token string, body any, name string) string {
@@ -129,6 +132,17 @@ func TestApprovalListFilters(t *testing.T) {
 	}
 	e.refused(http.StatusUnprocessableEntity, "GET", "/api/v1/approvals?state=everything", e.admin, nil, "all")
 	e.refused(http.StatusUnprocessableEntity, "GET", "/api/v1/approvals?entity_kind=dossier", e.admin, nil, "entity_kind")
+}
+
+// TestEditorialLaneIsNeverFiledByHand: nobody files a row that would stand in
+// for an editorial sign-off.
+func TestEditorialLaneIsNeverFiledByHand(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	task := createTaskViaAPI(t, e.h, e.admin, map[string]any{
+		"project": "heat", "title": "Intake", "priority": "medium", "kind": "decision"})["id"].(string)
+	e.refused(http.StatusConflict, "POST", "/api/v1/approvals", e.crew,
+		model.RequireApprovalInput{EntityKind: "task", EntityID: task, Lane: "editorial/editor"}, "Gate 2")
 }
 
 // TestTextNobodyCanStore: Postgres has no NUL character, so a text holding one

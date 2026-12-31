@@ -198,3 +198,21 @@ func makeNonAdminToken(t *testing.T, st *store.Store, h http.Handler, adminToken
 	}
 	return tok.Token
 }
+
+// TestWhoamiGroups: the caller's groups come back as an approval's
+// required_role names them, and as an empty list, never null, when there are
+// none.
+func TestWhoamiGroups(t *testing.T) {
+	t.Parallel()
+	st, h, admin := newTestServer(t)
+	marit := humanToken(t, st, "marit", "", []string{"editors"})
+	for _, tc := range []struct{ token, want string }{
+		{marit, `"groups":["editors"]`},
+		{makeNonAdminToken(t, st, h, admin), `"groups":[]`},
+	} {
+		rec := doReq(t, h, http.MethodGet, "/api/v1/whoami", tc.token, nil)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("whoami = %d %s; want %s", rec.Code, rec.Body.String(), tc.want)
+		}
+	}
+}
