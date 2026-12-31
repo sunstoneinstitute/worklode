@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,8 +22,9 @@ import (
 // watches, from the moment it starts or first lists a sandbox:
 //
 //   - Every second it asks the kernel how much is free where the workspaces and
-//     Docker's volumes are. Below Limits.FreeBytes it ends every sandbox. No
-//     agent can deceive this, and it covers whatever the next one misses.
+//     Docker's volumes are, and on the runner's own disk. Below Limits.FreeBytes
+//     it ends every sandbox. No agent can deceive this, and it covers whatever the
+//     next one misses.
 //   - Every two minutes it measures each sandbox, and ends one that is over
 //     Limits.DiskBytes. measure.sh does that in a container of its own, out of
 //     the agent's reach. An agent can still make it fail, with more files than
@@ -44,6 +46,11 @@ import (
 //
 // A runner that is not running does not watch. It measures at once when it is
 // back, and an agent has no model meanwhile, because the meter is gone too.
+//
+// All of this asks the daemon to end a sandbox. With an account of its own for
+// the daemon (DockerConfig.Account), whoever got out of a container is the daemon
+// and need not obey. Then only root can end it, so the host has to look at the free
+// disk as well.
 
 const (
 	// lookEvery spaces out the looks at the host's free space.
@@ -94,14 +101,17 @@ func (d *Docker) look() {
 		root, all := d.info.DockerRootDir, maps.Clone(d.watching)
 		d.mu.Unlock()
 
-		dirs := []string{root}
+		var workspaces []string
 		for _, w := range all {
-			dirs = append(dirs, w.workspace)
+			workspaces = append(workspaces, w.workspace)
 		}
-		full := false
-		if free, err := freeSpace(dirs...); err != nil {
+		free, err := d.freeSpace(root, workspaces...)
+		full := err == nil && free < d.cfg.Limits.FreeBytes
+		if err != nil {
 			slog.Error("cannot see how much of the disk is free", "error", err)
-		} else if full = free < d.cfg.Limits.FreeBytes; full {
+			// Its owner has taken the directory away.
+			full = d.cfg.Account != nil
+		} else if full {
 			slog.Error("the disk is nearly full, so every sandbox ends", "free_bytes", free, "limit_bytes", d.cfg.Limits.FreeBytes)
 		}
 		var ends sync.WaitGroup
@@ -138,6 +148,8 @@ func (d *Docker) due(w *watched) bool {
 // measure finds out what one sandbox takes, and ends it when that is too much
 // or cannot be found out.
 func (d *Docker) measure(agentID int64, w *watched) {
+	d.helpers <- struct{}{}
+	defer func() { <-d.helpers }()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*measurePatience)
 	defer cancel()
 	used, err := d.used(ctx, agentID, w.container)
@@ -216,7 +228,7 @@ func (d *Docker) used(ctx context.Context, agentID int64, containerID string) (i
 // roomFor refuses to start a sandbox that could fill the disk without going
 // over its own limit.
 func (d *Docker) roomFor(info daemon, workspace string) error {
-	free, err := freeSpace(info.DockerRootDir, workspace)
+	free, err := d.freeSpace(info.DockerRootDir, workspace)
 	if err != nil {
 		return fmt.Errorf("cannot see how much of the disk is free: %w", err)
 	}
@@ -233,7 +245,7 @@ func (d *Docker) whileRoom(ctx context.Context, info daemon) (context.Context, c
 	ctx, cancel := context.WithCancelCause(ctx)
 	go func() {
 		for ctx.Err() == nil {
-			if free, err := freeSpace(info.DockerRootDir); err != nil {
+			if free, err := d.freeSpace(info.DockerRootDir); err != nil {
 				cancel(err)
 			} else if free < d.cfg.Limits.FreeBytes/2 {
 				cancel(runner.ErrNoRoom)
@@ -248,14 +260,27 @@ func (d *Docker) whileRoom(ctx context.Context, info daemon) (context.Context, c
 }
 
 // freeSpace is what an ordinary user may still write on the fullest of the
-// disks that hold these directories. One that is gone does not count. A disk
-// that has nearly no room for another file, whatever its size, has none.
-func freeSpace(dirs ...string) (int64, error) {
+// disks that hold the daemon's data, the runner's own directory and these
+// workspaces. A workspace that is gone does not count. A disk that has nearly no
+// room for another file, whatever its size, has none.
+//
+// Where the data is, the daemon says. With one account it may be in a machine of
+// its own, where nobody can look. With an account of its own it has to be a
+// directory of this host, though not necessarily the right one: the runner's own
+// disk is what nobody can lie about.
+func (d *Docker) freeSpace(root string, workspaces ...string) (int64, error) {
 	least := int64(-1)
-	for _, dir := range dirs {
+	for i, dir := range append([]string{root, d.cfg.Dir}, workspaces...) {
+		needed := i < 2 && d.cfg.Account != nil
+		if needed && !filepath.IsAbs(dir) {
+			return 0, fmt.Errorf("Docker does not say where its data is, but %q", dir)
+		}
+		if dir == "" {
+			continue
+		}
 		var st syscall.Statfs_t
-		err := syscall.Statfs(dir, &st)
-		if errors.Is(err, syscall.ENOENT) {
+		err := d.statfs(dir, &st)
+		if errors.Is(err, syscall.ENOENT) && !needed {
 			continue
 		}
 		if err != nil {

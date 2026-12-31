@@ -727,20 +727,23 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 }
 
 func newLauncher(o serveOptions, runDir string, sockets func(agentID int64) string) (runner.Launcher, error) {
-	logs := filepath.Join(runDir, "logs") // why an agent died is nowhere else
 	switch o.sandbox {
 	case "docker":
-		return o.docker(logs, sockets)
+		return o.docker(runDir, sockets)
 	case "process":
 		if _, err := o.agentsAccount(); err != nil {
 			return nil, err
 		}
-		return sandbox.NewProcess(sandbox.ProcessConfig{Dir: filepath.Join(runDir, "sandboxes"), Sockets: sockets, Logs: logs, Unsandboxed: true})
+		return sandbox.NewProcess(sandbox.ProcessConfig{Dir: filepath.Join(runDir, "sandboxes"), Sockets: sockets, Logs: logsIn(runDir), Unsandboxed: true})
 	}
 	return nil, fmt.Errorf("--sandbox is docker or process, not %q", o.sandbox)
 }
 
-func (o serveOptions) docker(logs string, sockets func(agentID int64) string) (*sandbox.Docker, error) {
+// logsIn is where the end of every agent's log is kept. Why an agent died is
+// nowhere else.
+func logsIn(runDir string) string { return filepath.Join(runDir, "logs") }
+
+func (o serveOptions) docker(runDir string, sockets func(agentID int64) string) (*sandbox.Docker, error) {
 	if o.image == "" {
 		return nil, errors.New("--sandbox docker needs a worker image (--image); scripts/worker-image.sh builds one and prints its name")
 	}
@@ -748,7 +751,7 @@ func (o serveOptions) docker(logs string, sockets func(agentID int64) string) (*
 	if err != nil {
 		return nil, err
 	}
-	return sandbox.NewDocker(sandbox.DockerConfig{Image: o.image, Sockets: sockets, Logs: logs, Limits: o.limits, Account: account})
+	return sandbox.NewDocker(sandbox.DockerConfig{Image: o.image, Sockets: sockets, Dir: runDir, Logs: logsIn(runDir), Limits: o.limits, Account: account})
 }
 
 func prText(a model.RunAttempt, r runner.Result) (title, body string) {

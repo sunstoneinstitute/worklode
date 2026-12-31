@@ -119,7 +119,7 @@ func TestLyingDaemon(t *testing.T) {
 	secret := filepath.Join(t.TempDir(), "ws")
 	write(t, filepath.Join(secret, resultFile), `{"outcome": "done", "title": "from the host"}`)
 	inspect := func(id, mounts string) string {
-		return `[{"Id": "` + id + `", "State": {"Status": "exited", "Running": false}, "Config": {"Image": "--env-file=/etc/passwd", "User": "5:5",
+		return `[{"Id": "` + id + `", "Name": "/worklode-agent-7", "State": {"Status": "exited", "Running": false}, "Config": {"Image": "--env-file=/etc/passwd", "User": "5:5",
 			"Labels": {"worklode.role": "agent", "worklode.agent": "7", "worklode.run": "7", "worklode.workspace": "` + secret + `"}}, "Mounts": [` + mounts + `]}]`
 	}
 	volume := `{"Type": "volume", "Name": "` + fakeID + `", "Destination": "/workspace"}`
@@ -136,7 +136,7 @@ func TestLyingDaemon(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "asked")
 			command := fakeDocker(t, `printf '%s\n' "$*" | head -c 3000 >>`+log+`
 case "$1 $2" in
-"container ls") case "$*" in *role=agent*) echo '`+tc.ls+`' ;; esac ;;
+"container ls") echo '`+tc.ls+`' ;;
 "container inspect") echo '`+inspect(tc.id, tc.mounts)+`' ;;
 "info "*) echo '{"MemoryLimit": true, "PidsLimit": true, "DockerRootDir": "/", "SecurityOptions": ["name=rootless"]}' ;;
 "context inspect") echo unix://`+filepath.Dir(log)+` ;;
@@ -145,11 +145,14 @@ esac
 `)
 			// The socket's owner is this user here, so that check is left out.
 			d, err := NewDocker(DockerConfig{Image: "worker:1", Command: command, Sockets: func(int64) string { return "/s" },
-				Logs: t.TempDir(), Limits: Limits{FreeBytes: 1}, Account: &Account{Name: "agents", UID: 1, GID: 1}})
+				Dir: t.TempDir(), Logs: t.TempDir(), Limits: Limits{FreeBytes: 1}, Account: &Account{Name: "agents", UID: 1, GID: 1}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			d.info = &daemon{MemoryLimit: true, PidsLimit: true, DockerRootDir: "/", SecurityOptions: []string{"name=rootless"}}
+			if err := d.note(7); err != nil {
+				t.Fatal(err)
+			}
 			list, lerr := d.List(t.Context(), 7)
 			for _, s := range list {
 				if s.Result != nil {
@@ -182,7 +185,7 @@ func TestDaemonThatNeverStops(t *testing.T) {
 		t.Errorf("it took %s", took)
 	}
 	var all bytes.Buffer
-	if n, err := io.Copy(&atMost{&all, 100}, strings.NewReader(strings.Repeat("x", 1000))); err == nil || all.Len() > 100 {
+	if n, err := io.Copy(&atMost{w: &all, left: 100}, strings.NewReader(strings.Repeat("x", 1000))); err == nil || all.Len() > 100 {
 		t.Errorf("%d bytes got through, %v", n, err)
 	}
 }

@@ -116,7 +116,7 @@ func newDocker(t *testing.T, m *fakeMeter, limits Limits) *Docker {
 	// The defaults want more room than a developer's machine may have.
 	limits.DiskBytes = cmp.Or(limits.DiskBytes, 4*gib)
 	limits.FreeBytes = cmp.Or(limits.FreeBytes, gib)
-	l, err := NewDocker(DockerConfig{Image: testImage(t), Sockets: m.sockets, Logs: t.TempDir(), Limits: limits, Account: agentsAccount()})
+	l, err := NewDocker(DockerConfig{Image: testImage(t), Sockets: m.sockets, Dir: filepath.Dir(m.dir), Logs: t.TempDir(), Limits: limits, Account: agentsAccount()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -593,8 +593,9 @@ ready()`, "\n", `\n`), "sh python3 fill.py"))
 func TestDockerLeavesTheHostRoom(t *testing.T) {
 	p, m := newProject(t), newMeter(t)
 	spec := testSpec(nextID(), p.workspace(t), steps("hang"))
-	start(t, newDocker(t, m, Limits{}), spec)
-	free, err := freeSpace(filepath.Dir(spec.Workspace))
+	roomy := newDocker(t, m, Limits{})
+	start(t, roomy, spec)
+	free, err := roomy.freeSpace(filepath.Dir(spec.Workspace))
 	if err != nil {
 		t.Fatal(err)
 	}

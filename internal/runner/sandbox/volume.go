@@ -41,6 +41,45 @@ const (
 	lookTries = 3
 )
 
+// The launcher's own record of what it has started: an empty file for each
+// agent, from before its container is made until after it is gone.
+
+func (d *Docker) records() string { return filepath.Join(d.cfg.Dir, "started") }
+
+func (d *Docker) note(agentID int64) error {
+	if d.cfg.Account == nil {
+		return nil
+	}
+	err := os.MkdirAll(d.records(), 0o700)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(d.records(), strconv.FormatInt(agentID, 10)), nil, 0o600)
+	}
+	if err != nil {
+		return fmt.Errorf("write down that agent %d starts: %w", agentID, err)
+	}
+	return nil
+}
+
+func (d *Docker) forget(agentID int64) {
+	if d.cfg.Account != nil {
+		_ = os.Remove(filepath.Join(d.records(), strconv.FormatInt(agentID, 10))) // one too many finds no container
+	}
+}
+
+func (d *Docker) started() ([]int64, error) {
+	files, err := os.ReadDir(d.records())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read which agents were started: %w", err)
+	}
+	var ids []int64
+	for _, f := range files {
+		if id, err := strconv.ParseInt(f.Name(), 10, 64); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 // seen is what look.py says about a workspace.
 type seen struct {
 	Active float64 `json:"active"`
@@ -151,6 +190,12 @@ func (d *Docker) lookInto(ctx context.Context, agentID int64, volume string, log
 	if err != nil {
 		return seen{}, err
 	}
+	select {
+	case d.helpers <- struct{}{}:
+		defer func() { <-d.helpers }()
+	case <-ctx.Done():
+		return seen{}, ctx.Err()
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*lookPatience)
 	defer cancel()
 	args := append(helperArgs(roleLook, agentID),
@@ -169,6 +214,11 @@ func (d *Docker) lookInto(ctx context.Context, agentID int64, volume string, log
 	if err := json.Unmarshal(out, &s); err != nil {
 		return seen{}, fmt.Errorf("read what is in the workspace: %w", err)
 	}
+	// look.py has the same limits, in a container of that daemon.
+	if len(s.Result) > maxResult {
+		s.Result = ""
+	}
+	s.Log = s.Log[max(0, len(s.Log)-maxLog):]
 	return s, nil
 }
 
@@ -246,7 +296,7 @@ func (c *capped) Write(p []byte) (int, error) {
 	return c.buf.Write(p)
 }
 
-// atMost passes on up to left bytes, and fails after that.
+// atMost passes on up to left bytes, and fails after that with left below 0.
 type atMost struct {
 	w    io.Writer
 	left int64
@@ -254,7 +304,7 @@ type atMost struct {
 
 func (a *atMost) Write(p []byte) (int, error) {
 	if a.left -= int64(len(p)); a.left < 0 {
-		return 0, errors.New("it is larger than a sandbox may be")
+		return 0, errors.New("that is too much")
 	}
 	return a.w.Write(p)
 }

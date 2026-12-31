@@ -87,7 +87,7 @@ func (o serveOptions) whose(ctx context.Context, say func(string)) error {
 	if o.sandbox != "docker" {
 		return nil
 	}
-	docker, err := o.docker("", func(int64) string { return "" })
+	docker, err := o.docker(o.stateDir, func(int64) string { return "" })
 	if err != nil {
 		return err
 	}

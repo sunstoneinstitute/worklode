@@ -133,7 +133,7 @@ func TestWhoseDocker(t *testing.T) {
 				}
 			}
 			fakeDocker(t, socket)
-			o := serveOptions{sandbox: "docker", image: "worker:abc"}
+			o := serveOptions{sandbox: "docker", image: "worker:abc", stateDir: t.TempDir()}
 			if tc.apart {
 				o.account = accountOptions{"nobody", sockets}
 			}
