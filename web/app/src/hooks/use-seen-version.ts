@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { actAnswered } from "@/hooks/use-aimed"
 
 /**
  * The version the reader has seen. When the page refreshes to a newer one,
@@ -14,5 +15,13 @@ export function useSeenVersion(version: string, ownChange: (since: string) => bo
   const [seen, setSeen] = useState(version)
   const own = seen !== version && ownChange(seen)
   if (own) setSeen(version)
-  return { seen, changed: seen !== version && !own, markSeen: () => setSeen(version) }
+  return {
+    seen,
+    changed: seen !== version && !own,
+    markSeen: () => {
+      setSeen(version)
+      // The notice goes, and what stood under it moves up
+      actAnswered()
+    },
+  }
 }

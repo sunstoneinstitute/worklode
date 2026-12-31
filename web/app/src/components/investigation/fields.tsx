@@ -241,7 +241,7 @@ export function ActForm({
   }
   const refusal = useRefusal()
   const { sending, send } = useSend()
-  const aimed = useAimed(label)
+  const aimed = useAimed(label, !disabled)
   const busy = pending || sending
   const take = (start: () => Promise<unknown> | undefined) => {
     if (busy || disabled || !aimed()) return

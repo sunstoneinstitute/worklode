@@ -59,7 +59,7 @@ export function TwoStepButton({
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
   const ownReasonId = useId()
-  const aimed = useAimed(`${step} ${confirm} ${subject ?? ""}`)
+  const aimed = useAimed(`${step} ${confirm} ${subject ?? ""}`, !disabledReason)
 
   const asked = useRef(subject)
   useLayoutEffect(() => {

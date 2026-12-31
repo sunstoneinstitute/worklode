@@ -262,7 +262,7 @@ A click and the focus belong to what the reader was doing:
 
 - A click counts only for an act that has stood on the page for a moment
   (`useAimed`, `src/hooks/use-aimed.ts`), so the second half of a double click
-  never takes the next act. `ActForm`, `ReasonForm`, `AnswerForm`,
+  never takes the next act. An act that was disabled until now counts as new. `ActForm`, `ReasonForm`, `AnswerForm`,
   `TwoStepButton` and `ConfirmDialog` do this by themselves. Name the act in an
   `ActForm`'s `label`, and give the next act another label. Tests set the wait to
   0 (`src/test/setup.ts`); a script that drives a browser has to wait for it.
