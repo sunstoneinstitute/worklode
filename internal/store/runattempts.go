@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"time"
 
@@ -29,17 +30,37 @@ func (a *runAttempt) ended() bool { return a.EndedAt != nil }
 const attemptSelect = `SELECT a.id, a.run_id, a.task_id, t.title, a.state, coalesce(a.park_reason, ''), a.note,
 	a.repo, a.branch, a.worktree, a.head_sha, a.pr_number, a.merge_sha, a.saved_at, a.restarts, a.repairs,
 	a.reruns, a.spent_micros, a.unconfirmed_micros, a.unspent_micros, a.started_at, a.updated_at, a.ended_at,
-	a.lease_id, l.released_at IS NULL, a.budget_micros, a.reserved_micros
-	FROM run_attempts a JOIN tasks t ON t.id = a.task_id JOIN leases l ON l.id = a.lease_id `
+	a.lease_id, l.released_at IS NULL, a.budget_micros, a.reserved_micros,
+	coalesce(e.branch, ''), coalesce(e.head_sha, ''), coalesce(e.pr_number, 0), coalesce(e.saved_at, '')
+	FROM run_attempts a JOIN tasks t ON t.id = a.task_id JOIN leases l ON l.id = a.lease_id
+	LEFT JOIN LATERAL (` + earlierWork + `) e ON true `
+
+// earlierWork finds what the attempts before attempt a left of its task: the
+// branch and the saved copy of the last one that left anything, and the newest
+// commit and pull request known on that branch. Work before a merge is no
+// longer waiting for anybody. The query reads a.task_id and a.id.
+const earlierWork = `WITH waiting AS (
+		SELECT w.* FROM run_attempts w
+		 WHERE w.task_id = a.task_id AND w.id < a.id AND w.state = 'parked'
+		   AND w.id > (SELECT coalesce(max(m.id), 0) FROM run_attempts m
+		                WHERE m.task_id = a.task_id AND m.id < a.id AND m.merge_sha <> ''))
+	SELECT w.branch, w.saved_at,
+	       (SELECT h.head_sha FROM waiting h WHERE h.branch = w.branch AND h.head_sha <> '' ORDER BY h.id DESC LIMIT 1) AS head_sha,
+	       (SELECT p.pr_number FROM waiting p WHERE p.branch = w.branch AND p.pr_number <> 0 ORDER BY p.id DESC LIMIT 1) AS pr_number
+	  FROM waiting w WHERE w.head_sha <> '' OR w.saved_at <> '' ORDER BY w.id DESC LIMIT 1`
 
 func scanAttempt(row rowScanner) (*runAttempt, error) {
 	var a runAttempt
 	var endedAt sql.NullTime
+	var e model.EarlierWork
 	if err := row.Scan(&a.ID, &a.RunID, &a.Task, &a.TaskTitle, &a.State, &a.ParkReason, &a.Note,
 		&a.Repo, &a.Branch, &a.Worktree, &a.HeadSHA, &a.PRNumber, &a.MergeSHA, &a.SavedAt, &a.Restarts, &a.Repairs,
 		&a.Reruns, &a.SpentMicros, &a.UnconfirmedMicros, &a.UnspentMicros, &a.StartedAt, &a.UpdatedAt, &endedAt,
-		&a.leaseID, &a.leaseOpen, &a.budget, &a.reserved); err != nil {
+		&a.leaseID, &a.leaseOpen, &a.budget, &a.reserved, &e.Branch, &e.HeadSHA, &e.PRNumber, &e.SavedAt); err != nil {
 		return nil, err
+	}
+	if e.Branch != "" {
+		a.Earlier = &e
 	}
 	a.StartedAt, a.UpdatedAt, a.EndedAt = a.StartedAt.UTC(), a.UpdatedAt.UTC(), utcPtr(endedAt)
 	a.LeaseLost = !a.leaseOpen && !a.ended()
@@ -286,14 +307,10 @@ func (s *Store) openAttempt(ctx context.Context, tx *sql.Tx, now time.Time, run 
 	}
 	// Work an earlier run saved is on that run's branch, also when a later run
 	// added nothing. The title may have changed since, so the name is not
-	// worked out again. Work before a merge is no longer waiting for anybody.
+	// worked out again.
 	branch := BranchFor(task)
-	err = tx.QueryRow(
-		`SELECT a.branch FROM run_attempts a
-		  WHERE a.task_id = $1 AND a.state = 'parked' AND (a.head_sha <> '' OR a.saved_at <> '')
-		    AND NOT EXISTS (SELECT 1 FROM run_attempts later
-		                     WHERE later.task_id = a.task_id AND later.id > a.id AND later.merge_sha <> '')
-		  ORDER BY a.id DESC LIMIT 1`, task.ID).Scan(&branch)
+	err = tx.QueryRow(`SELECT e.branch FROM (SELECT $1::text AS task_id, $2::bigint AS id) a, LATERAL (`+earlierWork+`) e`,
+		task.ID, int64(math.MaxInt64)).Scan(&branch)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("earlier work on task %s: %w", task.ID, err)
 	}
