@@ -11,9 +11,10 @@ import { isCurrent, projectNavItems } from "@/lib/project-nav"
 // this alignment specifically, not the page's general 70px margin).
 const TEXT_INSET = "73px"
 
-// The current page is underlined, so it does not rest on colour alone
+// The current page is underlined, so it does not rest on colour alone. The mark
+// of focus is light like the text: --ring is the blue of this bar.
 const BAR_ITEM =
-  "flex items-center gap-2 border-b-2 border-transparent py-1 text-xs leading-none font-medium whitespace-nowrap text-text-light no-underline hover:text-text-light hover:border-text-light/50 dark:hover:text-text-light aria-[current=page]:border-text-light"
+  "flex items-center gap-2 border-b-2 border-transparent py-1 text-xs leading-none font-medium whitespace-nowrap text-text-light no-underline outline-text-light hover:text-text-light hover:border-text-light/50 dark:hover:text-text-light aria-[current=page]:border-text-light"
 
 export function ProjectToolbar({
   projectId,

@@ -69,10 +69,10 @@ function IntakeActions({ intake, onChange }: { intake: Intake; onChange: (next: 
         <button type="button" className={QUIET_BUTTON} onClick={() => decide("park")}>
           Park
         </button>
-        {/* Dark text on the soft red: red text on this card is under 3:1 */}
+        {/* Soft red with the text colour of the other buttons */}
         <button
           type="button"
-          className="h-8 cursor-pointer rounded-full bg-destructive/20 px-4 text-sm transition-colors hover:bg-destructive hover:text-text-dark"
+          className="h-8 cursor-pointer rounded-full bg-destructive/20 px-4 text-sm transition-colors hover:bg-destructive hover:text-background"
           onClick={() => decide("stop")}
         >
           Stop

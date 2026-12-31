@@ -8,7 +8,7 @@ import { TableBody, TableHead, TableHeader, TableRow } from "@/components/ui/tab
  */
 export function ScrollTable({ label, columns, children }: { label: string; columns: readonly string[]; children: ReactNode }) {
   return (
-    <div role="region" aria-label={`${label} table`} tabIndex={0} className="w-full min-w-0 overflow-x-auto rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+    <div role="region" aria-label={`${label} table`} tabIndex={0} className="w-full min-w-0 overflow-x-auto rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/80">
       <table aria-label={label} className="w-full text-sm">
         <TableHeader>
           <TableRow>
