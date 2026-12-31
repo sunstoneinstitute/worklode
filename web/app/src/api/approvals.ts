@@ -44,10 +44,11 @@ interface Proof {
   shows?: (rows: Row[]) => boolean
 }
 
-/** The approvals in what the page has read: on their own, or in an idea's dossier */
+/** The approvals in what the page has read: on their own, in an idea's dossier, or on the path of a project's deliverables */
 function approvalsIn({ queryKey, state }: Query): Row[] {
   if (queryKey[0] === "approvals") return [state.data as Row | Row[]].flat()
-  return ((state.data ?? {}) as { approvals?: Row[] | null }).approvals ?? []
+  const { approvals, deliverables } = (state.data ?? {}) as { approvals?: Row[] | null; deliverables?: components["schemas"]["PublishGate"][] | null }
+  return approvals ?? (Array.isArray(deliverables) ? deliverables.flatMap((gate) => [...(gate.sign_offs ?? []), ...(gate.impact ?? [])]) : [])
 }
 
 /** The approval as it stands: null when there is none any more, undefined when it cannot be read now */

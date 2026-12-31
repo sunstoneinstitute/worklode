@@ -1,15 +1,18 @@
 import { type ReactNode, type Ref, useId, useRef, useState } from "react"
 import { Link } from "@tanstack/react-router"
 import { perform, useCandidate } from "@/api/intake"
-import { useCloseProject, useEnterStage, useProjectStage } from "@/api/stage"
-import { isUnanswered, useMe } from "@/api/queries"
+import { useDeliverables } from "@/api/planning"
+import { useCloseProject, useEnterStage, useProjectStage, useSubmitters } from "@/api/stage"
+import { isUnanswered, useMe, useProjectCrew } from "@/api/queries"
 import { RefLink, linkClass } from "@/components/view/app-link"
 import { Refusal } from "@/components/view/refusal"
-import { Disclosure, Empty, QueryPart } from "@/components/view/page"
+import { Disclosure, Empty, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { useHashTarget } from "@/hooks/use-hash-target"
 import { type FreeFocus } from "@/lib/focus"
 import { type WayStage, stageLabel, unrecorded } from "@/lib/investigation"
-import { PROJECT_STAGES, type ProjectStage } from "@/lib/signoffs"
+import { PROJECT_STAGES, type ProjectStage, liveOf, opensIn, waitsForMe } from "@/lib/signoffs"
+import { DeliverablePath } from "./DeliverablePath"
 import { Quote } from "./DossierSignOffs"
 import { Moment } from "./Moment"
 import { More } from "./More"
@@ -26,8 +29,8 @@ export function ProjectStages({ projectId }: { projectId: string }) {
 
 /**
  * An investigation's way to publication, on its Overview (WL-REQ-1602): what
- * the lead confirms next, and how the project got here. An engineering project
- * has none of it.
+ * the lead confirms next, and each deliverable with its versions and
+ * sign-offs. An engineering project has none of it.
  */
 export function ProjectPath({ projectId }: { projectId: string }) {
   const stage = useProjectStage(projectId)
@@ -39,10 +42,47 @@ export function ProjectPath({ projectId }: { projectId: string }) {
 }
 
 function Standing({ projectId, stage }: { projectId: string; stage: ProjectStage }) {
+  const me = useMe().id
+  const name = useNames()
   const next = useRef<NextStepHandle>(null)
+  const crew = useProjectCrew(projectId)
+  const reported = useDeliverables(projectId)
+  const gates = stage.deliverables ?? []
+  const closed = !!stage.closed_at
+  const onCrew = !!crew.data?.some((m) => m.actor === me)
+  // The Deliverables page links to a card by its id
+  useHashTarget(reported.isFetched)
   return (
     <div className="flex min-w-0 flex-col gap-6 text-sm text-text-primary">
       <StageNext ref={next} projectId={projectId} stage={stage} onDone={(free) => next.current?.focus(free)} />
+      <Section title="What the project delivers" count={gates.length}>
+        {crew.data && !onCrew && !closed && gates.length ? (
+          <p className="text-text-primary/75">
+            Only the Crew submits versions.{" "}
+            <Link to="/projects/$projectId/crew" params={{ projectId }} className={linkClass}>
+              See who is on the Crew
+            </Link>{" "}
+            and ask {stage.lead ? name(stage.lead) : "one of them"} to add you.
+          </p>
+        ) : null}
+        {gates.length ? (
+          <ol className="flex flex-col gap-3">
+            {gates.map((gate) => (
+              <DeliverablePath
+                key={gate.deliverable}
+                gate={gate}
+                gates={gates}
+                live={liveOf(reported.data?.deliverables.find((d) => d.id === gate.deliverable))}
+                opens={opensIn(gate, stage)}
+                onCrew={onCrew}
+                closed={closed}
+              />
+            ))}
+          </ol>
+        ) : (
+          <Empty>This project has no deliverables yet.</Empty>
+        )}
+      </Section>
       <Story stage={stage} />
     </div>
   )
@@ -128,6 +168,7 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
       )}
       {body}
       <CarriedOver stage={stage} />
+      <WaitingForYou stage={stage} />
       {lead ? null : (
         <p>
           This project has no lead.{" "}
@@ -182,10 +223,46 @@ function CarriedOver({ stage }: { stage: ProjectStage }) {
           const deliverable = stage.deliverables?.find((g) => g.deliverable === ref)
           return (
             <li key={ref}>
-              {deliverable ? deliverable.name : <RefLink refId={ref} />}
+              {deliverable ? (
+                <a href={`#deliverable-${ref}`} className={linkClass}>
+                  {deliverable.name}
+                </a>
+              ) : (
+                <RefLink refId={ref} />
+              )}
             </li>
           )
         })}
+      </ul>
+    </div>
+  )
+}
+
+const ACT_WORDS: Record<string, (deliverable: string) => string> = {
+  question: (d) => `Say whether the approval of the ${d} still holds`,
+  note: (d) => `Say what a change means for the ${d}`,
+  "sign-off": (d) => `Sign off the ${d}`,
+}
+
+/** The reader's own open sign-offs, notes and questions, by deliverable */
+function WaitingForYou({ stage }: { stage: ProjectStage }) {
+  const me = useMe()
+  const gates = stage.deliverables ?? []
+  // Nobody signs off their own version, so who submitted it has to be known
+  const submitters = useSubmitters(gates)
+  const mine = gates.map((gate, i) => ({ gate, act: submitters[i] === undefined ? "" : waitsForMe(gate, submitters[i], me) })).filter((x) => x.act)
+  if (!mine.length) return null
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="font-medium">Waiting for you</p>
+      <ul className="flex flex-col gap-1">
+        {mine.map(({ gate, act }) => (
+          <li key={gate.deliverable}>
+            <a href={`#deliverable-${gate.deliverable}`} className={linkClass}>
+              {ACT_WORDS[act]?.(gate.name?.toLowerCase() ?? "")}
+            </a>
+          </li>
+        ))}
       </ul>
     </div>
   )
