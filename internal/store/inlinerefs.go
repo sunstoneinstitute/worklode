@@ -668,7 +668,8 @@ func NormalizeNode(tx *sql.Tx, now time.Time, project string, kind model.NodeKin
 }
 
 // normalizeTask rewrites a task's title and body. An idea's intake task keeps
-// its text: a rewrite is no fact in the idea's dossier.
+// the text its sign-offs are given on: a rewrite is no fact in the dossier, so
+// nobody would be asked again.
 func normalizeTask(tx *sql.Tx, now time.Time, n *normalizer, id string, b *strings.Builder) error {
 	if intake, err := isIntakeTask(tx, id); err != nil || intake {
 		return err

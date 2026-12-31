@@ -8,6 +8,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -76,8 +77,15 @@ func validDocDate(field, s string) error {
 	return nil
 }
 
-// validateProjectDocument checks every field of a full row.
+// validateProjectDocument checks every field of a full row. An idea's source
+// goes by its address when it has no title.
 func validateProjectDocument(d *model.ProjectDocument) error {
+	if d.Idea != "" {
+		d.URL = strings.TrimSpace(d.URL)
+		if d.Name = cmp.Or(d.Name, d.URL); d.Name == "" {
+			return intakeRefusal(ErrInvalidInput, "Give this source a title or an address.")
+		}
+	}
 	if strings.TrimSpace(d.Name) == "" {
 		return fmt.Errorf("name is empty: %w", ErrInvalidInput)
 	}
@@ -264,7 +272,7 @@ func (s *Store) CreateProjectDocument(ctx context.Context, owner DocOwner, in mo
 
 // PatchProjectDocument applies the non-nil fields of in and records
 // document.updated. The owner never changes. A patch that changes nothing on
-// an idea's source is no new fact in its dossier.
+// an idea's source records nothing, so it does not ask for a sign-off again.
 func (s *Store) PatchProjectDocument(ctx context.Context, id string, in model.PatchProjectDocumentInput, actor string) (*model.ProjectDocument, error) {
 	d, err := s.getWritableDocument(ctx, id, actor)
 	if err != nil {

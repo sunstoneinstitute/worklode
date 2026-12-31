@@ -78,13 +78,13 @@ func TestApprovalFlow(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 
-	// 1. Apply the "story" flow: it stamps the project at rev 1.
+	// 1. Apply the "story" flow: it stamps the project at rev 2.
 	applied, _, err := admin.ApplyApprovalFlow(ctx, "story", "story", nil)
 	if err != nil {
 		t.Fatalf("apply approval flow: %v", err)
 	}
-	if applied.Project.ApprovalFlowName != "story" || applied.Project.ApprovalFlowRev != "1" {
-		t.Fatalf("applied flow = %+v, want name story rev 1", applied.Project)
+	if applied.Project.ApprovalFlowName != "story" || applied.Project.ApprovalFlowRev != "2" {
+		t.Fatalf("applied flow = %+v, want name story rev 2", applied.Project)
 	}
 
 	// 2. Declaring a deliverable the flow names by target ("Methodology")

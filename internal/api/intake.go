@@ -1,5 +1,6 @@
 // intake.go serves the path of a shared idea (WL-REQ-1609, WL-REQ-1610): one
-// candidate's dossier, and the acts of Selection.
+// candidate's dossier, and the acts of Selection. The two editorial sign-offs
+// are decided on POST /api/v1/approvals/{id}/decide like every other approval.
 package api
 
 import (
@@ -25,7 +26,7 @@ func (s *server) writeIntakeErr(w http.ResponseWriter, err error) {
 
 // writeCandidate answers an act of Selection with the candidate as it now
 // stands, counting it under action.
-func (s *server) writeCandidate(w http.ResponseWriter, c *model.IntakeCandidate, err error, action string) {
+func (s *server) writeCandidate(w http.ResponseWriter, r *http.Request, c *model.IntakeCandidate, err error, action string) {
 	if err != nil {
 		s.writeIntakeErr(w, err)
 		return
@@ -33,6 +34,15 @@ func (s *server) writeCandidate(w http.ResponseWriter, c *model.IntakeCandidate,
 	s.observeIntake(action)
 	if c.Phase == model.IntakeKilled && action != intakeKilled {
 		s.observeIntake(intakeKilled)
+	}
+	s.answerCandidate(w, r, c)
+}
+
+// answerCandidate writes one candidate with the people who can sign it off.
+func (s *server) answerCandidate(w http.ResponseWriter, r *http.Request, c *model.IntakeCandidate) {
+	if err := s.st.AddEditorialSigners(r.Context(), s.flows, c); err != nil {
+		s.writeIntakeErr(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, c)
 }
@@ -44,13 +54,13 @@ func (s *server) getIntake(w http.ResponseWriter, r *http.Request) {
 		s.writeIntakeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, c)
+	s.answerCandidate(w, r, c)
 }
 
 // startSelection handles POST /api/v1/intake/{id}/selection. No body.
 func (s *server) startSelection(w http.ResponseWriter, r *http.Request) {
 	c, err := s.st.StartSelection(r.Context(), actorIDFrom(r), r.PathValue("id"))
-	s.writeCandidate(w, c, err, intakeSelectionStarted)
+	s.writeCandidate(w, r, c, err, intakeSelectionStarted)
 }
 
 // recordGate1 handles POST /api/v1/intake/{id}/gate1.
@@ -61,7 +71,7 @@ func (s *server) recordGate1(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := s.st.RecordGate1(r.Context(), actorIDFrom(r), r.PathValue("id"), in)
-	s.writeCandidate(w, c, err, intakeGate1Recorded)
+	s.writeCandidate(w, r, c, err, intakeGate1Recorded)
 }
 
 // recordGate2 handles POST /api/v1/intake/{id}/gate2.
@@ -71,14 +81,26 @@ func (s *server) recordGate2(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	c, err := s.st.RecordGate2(r.Context(), actorIDFrom(r), r.PathValue("id"), in)
-	s.writeCandidate(w, c, err, intakeGate2Recorded)
+	c, err := s.st.RecordGate2(r.Context(), actorIDFrom(r), r.PathValue("id"), in, s.flows)
+	s.writeCandidate(w, r, c, err, intakeGate2Recorded)
+}
+
+// putLaunchProposal handles PUT /api/v1/intake/{id}/proposal.
+func (s *server) putLaunchProposal(w http.ResponseWriter, r *http.Request) {
+	var in model.LaunchProposal
+	if err := readJSON(w, r, &in); err != nil {
+		writeBodyErr(w, err)
+		return
+	}
+	c, err := s.st.PutProposal(r.Context(), actorIDFrom(r), r.PathValue("id"), in)
+	s.writeCandidate(w, r, c, err, intakeProposalChanged)
 }
 
 // intakeActions bounds worklode_intake_flow_total's one label, in the order an
 // idea passes them.
 var intakeActions = []string{intakeCaptured, intakeAdopted, intakeSelectionStarted,
-	intakeGate1Recorded, intakeGate2Recorded, intakeKilled}
+	intakeGate1Recorded, intakeGate2Recorded, intakeProposalChanged, intakeSentBack,
+	intakeKilled}
 
 const (
 	intakeCaptured         = "captured"
@@ -86,6 +108,8 @@ const (
 	intakeSelectionStarted = "selection_started"
 	intakeGate1Recorded    = "gate1_recorded"
 	intakeGate2Recorded    = "gate2_recorded"
+	intakeProposalChanged  = "proposal_changed"
+	intakeSentBack         = "sent_back"
 	intakeKilled           = "killed"
 )
 
@@ -95,6 +119,14 @@ func (s *server) observeIntake(action string) {
 		return
 	}
 	s.intakeFlow.WithLabelValues(action).Inc()
+}
+
+// observeEditorialDecision counts what a recorded decision did to an idea.
+// Decisions on anything else count nothing.
+func (s *server) observeEditorialDecision(a *model.Approval) {
+	if store.IsEditorialSignOff(a) && a.State != "approved" {
+		s.observeIntake(intakeSentBack)
+	}
 }
 
 // intakeRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
@@ -115,6 +147,11 @@ var intakeRouteDocs = map[string]routeDoc{
 	"POST /api/v1/intake/{id}/gate2": {
 		summary:   "Record Gate 2: accept, narrow, park or stop",
 		request:   model.Gate2Input{},
+		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
+	},
+	"PUT /api/v1/intake/{id}/proposal": {
+		summary:   "Change the proposed project during Editorial Evaluation",
+		request:   model.LaunchProposal{},
 		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
 	},
 }

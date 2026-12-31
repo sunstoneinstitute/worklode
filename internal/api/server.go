@@ -1126,6 +1126,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/intake/{id}/selection", s.startSelection)
 	r.api("POST /api/v1/intake/{id}/gate1", s.recordGate1)
 	r.api("POST /api/v1/intake/{id}/gate2", s.recordGate2)
+	r.api("PUT /api/v1/intake/{id}/proposal", s.putLaunchProposal)
 	r.api("POST /api/v1/projects/{id}/participants", s.addCrewMember)
 	r.api("DELETE /api/v1/projects/{id}/participants/{actor}", s.removeCrewMember)
 	r.api("POST /api/v1/projects/{id}/lead-handoff", s.requestLeadHandoff)

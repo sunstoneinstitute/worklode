@@ -73,6 +73,9 @@ type DecisionFacts struct {
 	// note holds who may write the note on an impact review, nil on any other
 	// row.
 	note *noteRules
+	// governed holds the editorial path's own rules on the row: nil unless it
+	// signs off an idea's dossier.
+	governed governedRules
 }
 
 // SelfReviewable reports whether the decider is the entity's author and the
@@ -83,7 +86,8 @@ func (f DecisionFacts) SelfReviewable() bool {
 
 // CheckDecision applies the rules on who may decide an approval, in order:
 // the row is open (ErrApprovalResolved); it names a subject_revision
-// (ErrNoRevision); the decider holds the group required_role names
+// (ErrNoRevision); the editorial path lets this person decide it now
+// (governedRules); the decider holds the group required_role names
 // (ErrNotQualified); an impact review goes to someone who approved the entity
 // before (ErrNotPriorApprover), once its note says what the change means
 // (ErrProcess); and nobody decides what they wrote (ErrSelfApproval). That
@@ -102,6 +106,13 @@ func CheckDecision(a *Approval, f DecisionFacts, groups []string, humanSession b
 		return false, ErrApprovalResolved
 	case a.SubjectRevision == "":
 		return false, ErrNoRevision
+	}
+	if f.governed != nil {
+		if err := f.governed.mayDecide(a, f.Decider, groups, humanSession); err != nil {
+			return false, err
+		}
+	}
+	switch {
 	case !QualifiedForRole(a.RequiredRole, groups):
 		return false, ErrNotQualified
 	case a.ReviewKind == "impact":
