@@ -179,6 +179,15 @@ export interface paths {
                         "application/json": components["schemas"]["Approval"];
                     };
                 };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Unprocessable Entity */
                 422: {
                     headers: {

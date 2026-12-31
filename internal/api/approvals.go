@@ -689,6 +689,7 @@ var approvalRouteDocs = map[string]routeDoc{
 		responses: map[int]any{
 			http.StatusOK:                  model.Approval{},
 			http.StatusCreated:             model.Approval{},
+			http.StatusConflict:            model.ErrorResponse{},
 			http.StatusUnprocessableEntity: model.ErrorResponse{},
 		},
 	},
