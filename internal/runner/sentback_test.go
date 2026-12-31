@@ -25,7 +25,7 @@ func leftBefore(t testing.TB, why string, script func(runner.Spec) runnertest.Sc
 	}
 	branch := runnertest.Branch("WL-7")
 	n.remote.PushAs(branch, runnertest.Commit{Msg: "Do WL-7", Files: map[string]string{"a.txt": "a"}})
-	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do WL-7", oldBody); err != nil {
+	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do WL-7", oldBody, runner.Own{}); err != nil {
 		t.Fatal(err)
 	}
 	n.server.Left = map[string]model.RunPullRequest{why: {

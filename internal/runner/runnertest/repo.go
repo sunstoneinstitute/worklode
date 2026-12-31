@@ -123,6 +123,7 @@ type Origin interface {
 	Merge(sha, title string) string
 	// Files are what a branch adds, by name.
 	Files(branch string) map[string]string
+	Delete(branch string)
 }
 
 // Remote is an Origin for the pretend git.
@@ -222,6 +223,13 @@ func (r *Remote) Head(branch string) string {
 		return w.sha()
 	}
 	return ""
+}
+
+// Delete is for Origin.
+func (r *Remote) Delete(branch string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.branches, branch)
 }
 
 // Main is for Origin.
@@ -590,7 +598,7 @@ func (r *Repo) Diff(_ context.Context, branch string) (d run.Diff, err error) {
 }
 
 // Since is for runner.Unseen.
-func (r *Repo) Since(_ context.Context, branch, shown string) (was, now, fresh run.Diff, err error) {
+func (r *Repo) Since(_ context.Context, branch, shown, at string) (was, now, fresh run.Diff, err error) {
 	err = r.do("repo.Since", func() error {
 		w, ok := r.work[branch]
 		if !ok {
@@ -598,6 +606,9 @@ func (r *Repo) Since(_ context.Context, branch, shown string) (was, now, fresh r
 		}
 		r.Remote.mu.Lock()
 		old := r.Remote.known[shown]
+		if at != "" {
+			w = r.Remote.known[at]
+		}
 		r.Remote.mu.Unlock()
 		was, now = diffOf(old), diffOf(w)
 		for _, f := range now.Files {

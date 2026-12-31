@@ -60,7 +60,7 @@ func (r *Runner) askNext(ctx context.Context, back []model.SentBack) (*model.Run
 		return nil, nil, "", r.serverError(ctx, "ask for a task", err)
 	}
 	if a := got.Attempt; a != nil && got.Agent == nil && finished(a) {
-		if err := r.st.update(func(s *state) { s.Next = ""; s.forAttempt(a) }); err != nil {
+		if err := r.st.update(func(s *state) { s.Next = ""; s.begin(a) }); err != nil {
 			return nil, nil, "", err
 		}
 		r.set(func() { r.lastNext = "" })
@@ -74,7 +74,7 @@ func (r *Runner) askNext(ctx context.Context, back []model.SentBack) (*model.Run
 	}
 	err = r.st.update(func(s *state) {
 		s.Next = ""
-		s.forAttempt(got.Attempt)
+		s.begin(got.Attempt)
 		s.Launches[got.Agent.ID] = &launch{Request: id, First: true, Attempt: got.Attempt.ID, Purpose: got.Agent.Purpose, Reserved: got.Agent.ReservedMicros}
 	})
 	if err != nil {

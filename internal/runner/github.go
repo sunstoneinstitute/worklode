@@ -413,6 +413,7 @@ type pull struct {
 	MergeableState string    `json:"mergeable_state"`
 	MergedAt       time.Time `json:"merged_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+	CreatedAt      time.Time `json:"created_at"`
 	Head           struct {
 		SHA string `json:"sha"`
 	} `json:"head"`
@@ -434,8 +435,13 @@ func (g *GitHubREST) pull(ctx context.Context, number int64) (pull, error) {
 	return p, err
 }
 
-// newest returns the newest pull request for branch, or nil.
-func (g *GitHubREST) newest(ctx context.Context, branch string) (*pull, error) {
+// find returns the pull request number, or when that is zero the newest one of
+// branch, or nil.
+func (g *GitHubREST) find(ctx context.Context, branch string, number int64) (*pull, error) {
+	if number != 0 {
+		p, err := g.pull(ctx, number)
+		return &p, err
+	}
 	q := url.Values{
 		"head": {g.owner + ":" + branch}, "state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"5"},
 	}
@@ -450,9 +456,9 @@ func (g *GitHubREST) newest(ctx context.Context, branch string) (*pull, error) {
 	return &p, err
 }
 
-// PullRequest returns the newest pull request for branch. See GitHub.
-func (g *GitHubREST) PullRequest(ctx context.Context, branch string) (*run.PullRequest, error) {
-	p, err := g.newest(ctx, branch)
+// PullRequest returns a pull request with its checks. See GitHub.
+func (g *GitHubREST) PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error) {
+	p, err := g.find(ctx, branch, number)
 	if err != nil || p == nil {
 		return nil, err
 	}
@@ -641,12 +647,13 @@ func (g *GitHubREST) whoami(ctx context.Context) (string, error) {
 }
 
 // OpenPullRequest opens the branch's pull request or updates it. See GitHub.
-func (g *GitHubREST) OpenPullRequest(ctx context.Context, branch, title, body string) (*run.PullRequest, error) {
-	p, err := g.newest(ctx, branch)
+func (g *GitHubREST) OpenPullRequest(ctx context.Context, branch, title, body string, own Own) (*run.PullRequest, error) {
+	p, err := g.find(ctx, branch, own.Number)
 	if err != nil {
 		return nil, err
 	}
 	switch {
+	case p != nil && p.State != "open" && own.Is(p.Number, p.Head.SHA, p.CreatedAt):
 	case p == nil || p.State != "open":
 		repo, err := g.facts(ctx)
 		if err != nil {
@@ -663,7 +670,7 @@ func (g *GitHubREST) OpenPullRequest(ctx context.Context, branch, title, body st
 			return nil, err
 		}
 	}
-	return &run.PullRequest{Number: p.Number, HeadSHA: p.Head.SHA, Open: true, UpdatedAt: p.UpdatedAt}, nil
+	return &run.PullRequest{Number: p.Number, HeadSHA: p.Head.SHA, Open: p.State == "open", Merged: p.Merged, UpdatedAt: p.UpdatedAt}, nil
 }
 
 // RerunFailed repeats the failed jobs of a workflow run. See GitHub.

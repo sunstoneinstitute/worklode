@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -32,15 +33,18 @@ type Server interface {
 // GitHub is what the runner asks of GitHub's REST API for one repository.
 // Every write is safe to repeat: it checks what is already true first.
 type GitHub interface {
-	// PullRequest returns the pull request for branch, newest first, or nil.
+	// PullRequest returns the pull request number, or when that is zero the
+	// newest one of branch, or nil.
 	// Its checks are the required ones, or all there are when the repository
 	// requires none, and beside a failed one the failed jobs of its workflow
 	// run. Logs are filled for the failed ones only. Where none is required,
 	// ChecksDone means that every check there is has ended, a moment ago at
 	// least. It is also set when there is none at all: that is no pass.
-	PullRequest(ctx context.Context, branch string) (*run.PullRequest, error)
-	// OpenPullRequest opens it, or updates the title and body of the open one.
-	OpenPullRequest(ctx context.Context, branch, title, body string) (*run.PullRequest, error)
+	PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error)
+	// OpenPullRequest opens one for branch, or updates the title and body of
+	// the open one. When own has had one that is not open any more, it changes
+	// nothing and returns that.
+	OpenPullRequest(ctx context.Context, branch, title, body string, own Own) (*run.PullRequest, error)
 	// RerunFailed repeats the failed jobs of a workflow run. It returns
 	// ErrRunBusy while others of its jobs are still under way.
 	RerunFailed(ctx context.Context, runID int64) error
@@ -57,6 +61,22 @@ type GitHub interface {
 	Landed(ctx context.Context, number int64) (at time.Time, files []run.DiffFile, err error)
 	// DefaultBranchHead returns the newest commit on the default branch.
 	DefaultBranchHead(ctx context.Context) (string, error)
+}
+
+// Own says which pull requests of its branch are an attempt's. It has one at
+// most: a person who has closed or merged that does not want another one.
+type Own struct {
+	Number int64     // zero while it is not known
+	Since  time.Time // when the attempt began
+	Heads  []string  // the commits it has pushed
+}
+
+// Is reports whether a pull request is the attempt's.
+func (o Own) Is(number int64, head string, opened time.Time) bool {
+	if o.Number != 0 {
+		return number == o.Number
+	}
+	return slices.Contains(o.Heads, head) || !o.Since.IsZero() && !opened.Before(o.Since)
 }
 
 // Repo is the runner's own bare copy of a repository. An agent never touches

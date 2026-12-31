@@ -52,6 +52,8 @@ type Hub struct {
 	// NoDisarm is whether GitHub refuses the runner to take back a person's order
 	// to merge.
 	NoDisarm bool
+	// Deletes is whether GitHub deletes the branch of what merged.
+	Deletes bool
 
 	mu     sync.Mutex
 	prs    []*pull
@@ -70,6 +72,7 @@ type Head struct {
 type pull struct {
 	run.PullRequest
 	branch, title, body string
+	openedAt            time.Time
 	heads               []*head
 	queuedAt            time.Time
 	queuedHead          string
@@ -197,13 +200,14 @@ func (h *Hub) armed(p *pull) {
 }
 
 // Yes is for runner.Yeses.
-func (h *Hub) Yes(_ context.Context, number int64) (out runner.Yes, err error) {
+func (h *Hub) Yes(_ context.Context, branch string, number int64) (out runner.Yes, err error) {
 	err = h.do("github.Yes", func() error {
-		p, err := h.byNumber(number)
-		if err != nil {
+		p, err := h.find(branch, number)
+		if err != nil || p == nil {
 			return err
 		}
-		if out.HeadSHA = p.HeadSHA; p.Open {
+		out = runner.Yes{Number: p.Number, HeadSHA: p.HeadSHA, OpenedAt: p.openedAt, Open: p.Open, Merged: p.Merged}
+		if p.Open {
 			out.Armed, out.Approved, out.Queued = p.yes.Armed, p.yes.Approved, p.Queued
 		}
 		return nil
@@ -306,6 +310,9 @@ func (h *Hub) land(p *pull, at time.Time) {
 	p.MergeSHA = h.Origin.Merge(p.HeadSHA, p.title)
 	p.Merged, p.Open, p.mergedAt, p.UpdatedAt = true, false, at, at
 	h.merges = append(h.merges, fmt.Sprintf("#%d %s", p.Number, p.title))
+	if h.Deletes {
+		h.Origin.Delete(p.branch)
+	}
 }
 
 func (h *Hub) check(p *pull) run.Check {
@@ -334,6 +341,15 @@ func (h *Hub) do(name string, fn func() error) error {
 	})
 }
 
+// find is the pull request number, or the newest one of branch when that is
+// zero, or nil.
+func (h *Hub) find(branch string, number int64) (*pull, error) {
+	if number != 0 {
+		return h.byNumber(number)
+	}
+	return h.newest(branch), nil
+}
+
 func (h *Hub) newest(branch string) *pull {
 	for i := len(h.prs) - 1; i >= 0; i-- {
 		if h.prs[i].branch == branch {
@@ -351,11 +367,11 @@ func (h *Hub) byNumber(n int64) (*pull, error) {
 }
 
 // PullRequest is for runner.GitHub.
-func (h *Hub) PullRequest(_ context.Context, branch string) (out *run.PullRequest, err error) {
+func (h *Hub) PullRequest(_ context.Context, branch string, number int64) (out *run.PullRequest, err error) {
 	err = h.do("github.PullRequest", func() error {
-		p := h.newest(branch)
-		if p == nil {
-			return nil
+		p, err := h.find(branch, number)
+		if err != nil || p == nil {
+			return err
 		}
 		pr := p.PullRequest
 		if pr.Open {
@@ -376,15 +392,23 @@ func (h *Hub) PullRequest(_ context.Context, branch string) (out *run.PullReques
 }
 
 // OpenPullRequest is for runner.GitHub.
-func (h *Hub) OpenPullRequest(_ context.Context, branch, title, body string) (out *run.PullRequest, err error) {
+func (h *Hub) OpenPullRequest(_ context.Context, branch, title, body string, own runner.Own) (out *run.PullRequest, err error) {
 	err = h.do("github.OpenPullRequest", func() error {
-		p := h.newest(branch)
+		p, err := h.find(branch, own.Number)
+		if err != nil {
+			return err
+		}
+		if p != nil && !p.Open && own.Is(p.Number, p.HeadSHA, p.openedAt) {
+			pr := p.PullRequest
+			out = &pr
+			return nil
+		}
 		if p == nil || !p.Open {
 			sha := h.Origin.Head(branch)
 			if sha == "" {
 				return &runner.RefusedError{What: "open a pull request", Err: errors.New("there is no such branch")}
 			}
-			p = &pull{branch: branch}
+			p = &pull{branch: branch, openedAt: h.Clock.Now()}
 			p.Number, p.HeadSHA, p.Open, p.UpdatedAt = int64(len(h.prs)+1), sha, true, h.Clock.Now()
 			h.prs = append(h.prs, p)
 			h.play()

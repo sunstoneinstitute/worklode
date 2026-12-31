@@ -148,8 +148,13 @@ type attemptState struct {
 	// TakenUp is set once the runner's repository has the finished change that
 	// the attempt began with.
 	TakenUp bool `json:"taken_up,omitempty"`
-	// Disarmed says that a person's order to merge it was taken back.
+	// Shown is what the pull request showed before a push that nobody has
+	// looked behind yet (Runner.lookBehind). It is written before the push.
+	Shown string `json:"shown,omitempty"`
+	// Disarmed says that a person's order to merge it was taken back. Unseen
+	// says that it merged with a push that a person may not have seen.
 	Disarmed string `json:"disarmed,omitempty"`
+	Unseen   string `json:"unseen,omitempty"`
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`
@@ -475,6 +480,7 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 		if a.HeadSHA != "" {
 			st.Heads = []string{a.HeadSHA}
 			st.Save = &save{Saved: Saved{SHA: a.HeadSHA, Changed: true}}
+			st.Shown = shownUnknown
 		}
 		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
 		if a.State == model.AttemptMerging {
@@ -484,6 +490,10 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 	}
 	return st
 }
+
+// begin makes the state of an attempt that this runner has just been given.
+// Nobody has pushed for it since a person looked at its pull request, if any.
+func (s *state) begin(a *model.RunAttempt) { s.forAttempt(a).Shown = "" }
 
 // attempt returns a copy of one attempt's state. What its pointers lead to is
 // never changed in place: a change replaces it.
