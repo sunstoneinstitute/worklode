@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -31,14 +32,20 @@ const attemptSelect = `SELECT a.id, a.run_id, a.task_id, t.title, a.state, coale
 	a.repo, a.branch, a.worktree, a.head_sha, a.pr_number, a.merge_sha, a.saved_at, a.restarts, a.repairs,
 	a.reruns, a.spent_micros, a.unconfirmed_micros, a.unspent_micros, a.started_at, a.updated_at, a.ended_at,
 	a.lease_id, l.released_at IS NULL, a.budget_micros, a.reserved_micros,
-	coalesce(e.branch, ''), coalesce(e.head_sha, ''), coalesce(e.pr_number, 0), coalesce(e.saved_at, '')
+	coalesce(e.branch, ''), coalesce(e.head_sha, ''), coalesce(e.pr_number, 0), coalesce(e.saved_at, ''),
+	e.answered_at, coalesce((SELECT coalesce(nullif(w.note, ''), 'an earlier run left it for review') FROM run_attempts w
+	                         WHERE w.task_id = a.task_id AND w.id < a.id AND a.pr_number > 0 AND w.pr_number = a.pr_number
+	                           AND w.repo = a.repo AND w.park_reason = 'review' ORDER BY w.id DESC LIMIT 1), '')
 	FROM run_attempts a JOIN tasks t ON t.id = a.task_id JOIN leases l ON l.id = a.lease_id
 	LEFT JOIN LATERAL (` + earlierWork + `) e ON true `
 
 // earlierWork finds what the attempts before attempt a left of its task: the
 // branch and the saved copy of the last one that left anything, and the newest
-// commit and pull request known on that branch. Work before a merge is no
-// longer waiting for anybody. The query reads a.task_id and a.id.
+// commit and pull request known on that branch, with the start of the attempt
+// that pushed that commit. An attempt that goes on with a pull request begins
+// with the head of the one before, so the first to have it pushed it. Work
+// before a merge is no longer waiting for anybody. The query reads a.task_id
+// and a.id.
 const earlierWork = `WITH waiting AS (
 		SELECT w.* FROM run_attempts w
 		 WHERE w.task_id = a.task_id AND w.id < a.id AND w.state = 'parked'
@@ -46,20 +53,25 @@ const earlierWork = `WITH waiting AS (
 		                WHERE m.task_id = a.task_id AND m.id < a.id AND m.merge_sha <> ''))
 	SELECT w.branch, w.saved_at,
 	       (SELECT h.head_sha FROM waiting h WHERE h.branch = w.branch AND h.head_sha <> '' ORDER BY h.id DESC LIMIT 1) AS head_sha,
-	       (SELECT p.pr_number FROM waiting p WHERE p.branch = w.branch AND p.pr_number <> 0 ORDER BY p.id DESC LIMIT 1) AS pr_number
+	       (SELECT p.pr_number FROM waiting p WHERE p.branch = w.branch AND p.pr_number <> 0 ORDER BY p.id DESC LIMIT 1) AS pr_number,
+	       (SELECT h.started_at FROM waiting h WHERE h.branch = w.branch AND h.head_sha <> ''
+	           AND NOT EXISTS (SELECT 1 FROM waiting n WHERE n.branch = h.branch AND n.id > h.id AND n.head_sha NOT IN ('', h.head_sha))
+	         ORDER BY h.id LIMIT 1) AS answered_at
 	  FROM waiting w WHERE w.head_sha <> '' OR w.saved_at <> '' ORDER BY w.id DESC LIMIT 1`
 
 func scanAttempt(row rowScanner) (*runAttempt, error) {
 	var a runAttempt
-	var endedAt sql.NullTime
+	var endedAt, answeredAt sql.NullTime
 	var e model.EarlierWork
 	if err := row.Scan(&a.ID, &a.RunID, &a.Task, &a.TaskTitle, &a.State, &a.ParkReason, &a.Note,
 		&a.Repo, &a.Branch, &a.Worktree, &a.HeadSHA, &a.PRNumber, &a.MergeSHA, &a.SavedAt, &a.Restarts, &a.Repairs,
 		&a.Reruns, &a.SpentMicros, &a.UnconfirmedMicros, &a.UnspentMicros, &a.StartedAt, &a.UpdatedAt, &endedAt,
-		&a.leaseID, &a.leaseOpen, &a.budget, &a.reserved, &e.Branch, &e.HeadSHA, &e.PRNumber, &e.SavedAt); err != nil {
+		&a.leaseID, &a.leaseOpen, &a.budget, &a.reserved, &e.Branch, &e.HeadSHA, &e.PRNumber, &e.SavedAt,
+		&answeredAt, &e.Review); err != nil {
 		return nil, err
 	}
 	if e.Branch != "" {
+		e.AnsweredAt = utcPtr(answeredAt)
 		a.Earlier = &e
 	}
 	a.StartedAt, a.UpdatedAt, a.EndedAt = a.StartedAt.UTC(), a.UpdatedAt.UTC(), utcPtr(endedAt)
@@ -234,13 +246,19 @@ func (s *Store) startNext(ctx context.Context, runID int64, in model.NextAttempt
 			return &noAttempt{model.NoAttemptBudget}
 		}
 
-		ranked, err := eligibleForRun(ctx, tx, runID, run.Limits)
+		open, err := runPullRequests(ctx, tx, run)
+		if err != nil {
+			return err
+		}
+		sent := sentBack(open, in.SentBack)
+		takes := runTakes{run: runID, limits: run.Limits, sentBack: slices.Collect(maps.Keys(sent))}
+		ranked, err := eligibleForRun(ctx, tx, takes)
 		if err != nil {
 			return err
 		}
 		for _, c := range ranked {
 			// It may have changed since the ranking read it.
-			task, err := lockForRun(ctx, tx, runID, run.Limits, c.ID)
+			task, err := lockForRun(ctx, tx, takes, c.ID)
 			if err != nil {
 				return err
 			}
@@ -255,6 +273,9 @@ func (s *Store) startNext(ctx context.Context, runID int64, in model.NextAttempt
 			if errors.Is(err, errNotClaimed) {
 				slog.Warn("an unattended run skips a task it cannot claim", "run", runID, "task", task.ID, "err", err)
 				continue
+			}
+			if by := sent[task.ID].By; err == nil && by != "" {
+				err = MergeEventPayload(tx, eventID, map[string]any{"sent_back_by": by})
 			}
 			return err
 		}
@@ -294,7 +315,7 @@ func (s *Store) openAttempt(ctx context.Context, tx *sql.Tx, now time.Time, run 
 		return nil, err
 	}
 	worktree := fmt.Sprintf("run-%d/%s", run.ID, task.ID)
-	lease, err := claimTx(tx, now, task.ID, SandboxActor, worktree, DefaultLeaseTTL, eventID)
+	lease, err := claimTx(tx, now, task.ID, task.State, SandboxActor, worktree, DefaultLeaseTTL, eventID)
 	switch {
 	case errors.Is(err, ErrLeased), errors.Is(err, ErrBlocked), errors.Is(err, ErrBadTransition), errors.Is(err, ErrNotFound):
 		return nil, fmt.Errorf("%w: %w", errNotClaimed, err)
@@ -314,12 +335,25 @@ func (s *Store) openAttempt(ctx context.Context, tx *sql.Tx, now time.Time, run 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("earlier work on task %s: %w", task.ID, err)
 	}
+	// A task in review goes on with the pull request of the last attempt, which
+	// runRefusal has checked.
+	var head string
+	var pr int64
+	if task.State == "in_review" {
+		if err := tx.QueryRow(`SELECT head_sha, pr_number FROM run_attempts WHERE task_id = $1 ORDER BY id DESC LIMIT 1`,
+			task.ID).Scan(&head, &pr); err != nil {
+			return nil, fmt.Errorf("pull request of task %s: %w", task.ID, err)
+		}
+		if err := MergeEventPayload(tx, eventID, map[string]any{"pr_number": pr}); err != nil {
+			return nil, err
+		}
+	}
 	var id int64
 	if err := tx.QueryRow(
 		`INSERT INTO run_attempts (run_id, task_id, request_id, lease_id, repo, branch, worktree, budget_micros,
-		                           started_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING id`,
-		run.ID, task.ID, requestID, lease.ID, repo, branch, worktree, run.Limits.TaskMicros, now).Scan(&id); err != nil {
+		                           head_sha, pr_number, started_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11) RETURNING id`,
+		run.ID, task.ID, requestID, lease.ID, repo, branch, worktree, run.Limits.TaskMicros, head, pr, now).Scan(&id); err != nil {
 		return nil, fmt.Errorf("insert attempt on %s: %w", task.ID, err)
 	}
 	return s.openLaunch(ctx, tx, now, run.ID, id, requestID, model.AgentBuild, reserve, eventID)
@@ -893,6 +927,10 @@ func mayMerge(run *model.Run, a *runAttempt, now time.Time) error {
 	}
 	if !a.leaseOpen {
 		return fmt.Errorf("somebody took task %s: %w", a.Task, ErrLeased)
+	}
+	if a.Earlier != nil && a.Earlier.Review != "" {
+		return fmt.Errorf("pull request #%d of task %s was left for a person's review, and no run merges it: %w",
+			a.PRNumber, a.Task, ErrRunConflict)
 	}
 	return nil
 }

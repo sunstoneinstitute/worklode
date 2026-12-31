@@ -186,7 +186,7 @@ func (s *Store) Claim(ctx context.Context, taskID, actorID, worktree string, ttl
 	_, _, err = s.RecordEvent(ctx, "cli", extID, "lease.claimed", payload,
 		func(tx *sql.Tx, eventID int64) error {
 			var err error
-			lease, err = claimTx(tx, s.nowFn().UTC().Truncate(time.Second), taskID, actorID, worktree, ttl, eventID)
+			lease, err = claimTx(tx, s.nowFn().UTC().Truncate(time.Second), taskID, "ready", actorID, worktree, ttl, eventID)
 			return err
 		})
 	s.metrics.claim("claim", claimOutcome(err))
@@ -197,8 +197,11 @@ func (s *Store) Claim(ctx context.Context, taskID, actorID, worktree string, ttl
 }
 
 // claimTx is Claim's transactional body, shared with an unattended run, which
-// claims as one step of paying for its first agent.
-func claimTx(tx *sql.Tx, now time.Time, taskID, actorID, worktree string, ttl time.Duration, eventID int64) (*Lease, error) {
+// claims as one step of paying for its first agent. from is the state the task
+// must be in: "ready", or "in_review" for a run that goes on with its pull
+// request. That task stays in review: the pull request is open all the while,
+// and when the lease ends it waits for a person again.
+func claimTx(tx *sql.Tx, now time.Time, taskID, from, actorID, worktree string, ttl time.Duration, eventID int64) (*Lease, error) {
 	// Lock the task row first so concurrent claims serialize here.
 	// A tombstoned task is outside the claimable universe (WL-REQ-117),
 	// so it reads as ErrNotFound rather than as some other refusal.
@@ -258,10 +261,14 @@ func claimTx(tx *sql.Tx, now time.Time, taskID, actorID, worktree string, ttl ti
 		return nil, fmt.Errorf("task %s: %w", taskID, ErrBlocked)
 	}
 
-	// Task not in ready → ErrBadTransition. state came from the
+	// Task not in from → ErrBadTransition. state came from the
 	// FOR UPDATE read above, so the transition needs no re-read.
-	if err := transitionKnown(tx, now, taskID, state, "ready", "in_progress", eventID); err != nil {
-		return nil, err
+	if from != "in_review" {
+		if err := transitionKnown(tx, now, taskID, state, from, "in_progress", eventID); err != nil {
+			return nil, err
+		}
+	} else if state != from {
+		return nil, fmt.Errorf("task %s is %s, not in review: %w", taskID, state, ErrBadTransition)
 	}
 
 	expires := now.Add(ttl)

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -106,6 +107,14 @@ func (f *runFixture) update(r *model.Run, attemptID int64, in model.UpdateAttemp
 func (f *runFixture) park(r *model.Run, attemptID int64, reason model.ParkReason) *model.RunAttempt {
 	f.Helper()
 	return f.update(r, attemptID, model.UpdateAttemptInput{State: new(model.AttemptParked), ParkReason: &reason})
+}
+
+// end stops the run, as a person does.
+func (f *runFixture) end(r *model.Run) {
+	f.Helper()
+	if _, err := f.s.EndRun(f.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+		f.Fatalf("EndRun: %v", err)
+	}
 }
 
 func (f *runFixture) run(id int64) *model.Run {
@@ -1116,6 +1125,120 @@ func TestRunReport(t *testing.T) {
 	}
 	if i := rep.NeedsYou[1]; i.Note != "why review" || i.PRNumber != 1 || i.Repo != "sunstone/horndb" || i.SpentMicros != usd {
 		t.Errorf("item = %+v", i)
+	}
+}
+
+// TestReportSaysWhyANamedTaskWasNotTaken: a person who named a task finds it in
+// the report, whatever became of it.
+func TestReportSaysWhyANamedTaskWasNotTaken(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	taken, assigned, done, gone, late := f.task().ID, f.task().ID, f.task().ID, f.task().ID, f.task().ID
+	f.task() // nobody names it
+	f.exec(`UPDATE tasks SET assignee = 'stig' WHERE id = $1`, assigned)
+	f.exec(`UPDATE tasks SET state = 'completed' WHERE id = $1`, done)
+	r := f.start(func(l *model.RunLimits) { l.Tasks = []string{taken, assigned, done, gone, late}; l.MaxAgents = 1 })
+	n := f.mustNext(r)
+	if n.Attempt.Task != taken {
+		t.Fatalf("took %s first, want %s", n.Attempt.Task, taken)
+	}
+	f.exec(`UPDATE tasks SET deleted_at = now() WHERE id = $1`, gone)
+
+	why := func() map[string]string {
+		t.Helper()
+		rep, err := f.s.RunReport(t.Context(), r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, n := range rep.NotTaken {
+			got[n.Task] = n.Reason
+		}
+		return got
+	}
+	want := map[string]string{
+		assigned: "it is assigned to a person",
+		done:     "it is not ready: it is completed",
+		gone:     "it is deleted, or in another project now",
+	}
+	if got := why(); !maps.Equal(got, want) {
+		t.Errorf("while the run goes on: %v, want %v", got, want)
+	}
+	f.end(r)
+	want[late] = "the run ended before it got to it"
+	if got := why(); !maps.Equal(got, want) {
+		t.Errorf("after the run: %v, want %v", got, want)
+	}
+
+	// Without named tasks nobody expects one in particular.
+	f.settle(r, n.Agent.ID, usd, model.AgentKilled)
+	f.park(r, n.Attempt.ID, model.ParkStopped)
+	r = f.start(nil)
+	if got := why(); len(got) > 0 {
+		t.Errorf("no task was named, and the report explains %v", got)
+	}
+}
+
+// TestReportListsWhatEarlierRunsLeft: a task an earlier run left to a person
+// stays in every later report until somebody has seen to it.
+func TestReportListsWhatEarlierRunsLeft(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	many := func(l *model.RunLimits) { l.MaxAgents = 20; l.BudgetMicros = 1000 * usd }
+	left := func(r *model.Run, reason model.ParkReason, pr int64) string {
+		t.Helper()
+		f.task()
+		n := f.mustNext(r)
+		f.settle(r, n.Agent.ID, usd, model.AgentDone)
+		f.update(r, n.Attempt.ID, model.UpdateAttemptInput{State: new(model.AttemptParked), ParkReason: &reason, PRNumber: &pr})
+		return n.Attempt.Task
+	}
+	first := f.start(many)
+	review := left(first, model.ParkReview, 1)
+	blocked := left(first, model.ParkBlocked, 0)
+	short := left(first, model.ParkBudget, 2) // no run goes on with it unasked: it has a pull request
+	merged, abandoned := left(first, model.ParkReview, 3), left(first, model.ParkChecks, 4)
+	claimed, assigned := left(first, model.ParkCrashed, 0), left(first, model.ParkCrashed, 0)
+	again := left(first, model.ParkCrashed, 0)
+	left(first, model.ParkOutage, 0) // the next run goes on with it unasked
+	f.end(first)
+
+	for id, to := range map[string]string{merged: "merged", abandoned: "abandoned"} {
+		if err := transition(t, f.s, *f.now, id, "in_review", to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.s.Claim(t.Context(), claimed, "stig", "mine", 0); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`UPDATE tasks SET assignee = 'stig' WHERE id = $1`, assigned)
+
+	second := f.start(func(l *model.RunLimits) { many(l); l.Tasks = []string{again} })
+	n := f.mustNext(second)
+	f.settle(second, n.Agent.ID, usd, model.AgentCrashed)
+	f.park(second, n.Attempt.ID, model.ParkCrashed)
+	f.end(second)
+	third := f.start(many)
+	own := left(third, model.ParkReview, 9)
+
+	open := func(r *model.Run) (got []model.RunLeftBefore) {
+		t.Helper()
+		rep, err := f.s.RunReport(t.Context(), r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep.StillOpen
+	}
+	want := []model.RunLeftBefore{{Run: first.ID, Task: review}, {Run: first.ID, Task: blocked},
+		{Run: first.ID, Task: short}, {Run: second.ID, Task: again}}
+	if got := open(third); !slices.Equal(got, want) {
+		t.Errorf("left before the third run = %v, want %v (its own is %s)", got, want, own)
+	}
+	if got := open(second); !slices.Equal(got, want[:3]) {
+		t.Errorf("left before the second run = %v, want %v", got, want[:3])
+	}
+	if got := open(first); len(got) != 0 {
+		t.Errorf("left before the first run = %v", got)
 	}
 }
 

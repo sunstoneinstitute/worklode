@@ -84,6 +84,28 @@ type Run struct {
 	// ended. A list of runs has it too, and carries no Attempts.
 	OpenAttempts int          `json:"open_attempts"`
 	Attempts     []RunAttempt `json:"attempts,omitempty"`
+
+	// PullRequests are those that earlier runs opened in the run's projects,
+	// and left to a person, as long as this run could go on with them. Only the
+	// answer to a RunnerInput has them, and only while the run is active and
+	// not narrowed to named tasks. The runner looks at each on GitHub, and
+	// sends the ones a person sent back as NextAttemptInput.SentBack.
+	PullRequests []RunPullRequest `json:"pull_requests,omitempty"`
+}
+
+// RunPullRequest is a pull request that a run opened, as the run left it.
+type RunPullRequest struct {
+	Task   string `json:"task"`
+	Repo   string `json:"repo"`
+	Number int64  `json:"number"`
+	Branch string `json:"branch"`
+	// HeadSHA is the commit a run last pushed. With any other head, somebody
+	// else has pushed, and the pull request is theirs.
+	HeadSHA string `json:"head_sha"`
+	// Since is what a request for changes must be newer than: the start of the
+	// last attempt that answered one with a push, or that failed at it. An
+	// attempt cut short by money, a stop or an outage did neither.
+	Since time.Time `json:"since"`
 }
 
 // AttemptState is where one task is in a run.
@@ -145,7 +167,9 @@ type RunAttempt struct {
 	// SavedAt names where unmerged work is kept, for the report.
 	SavedAt string `json:"saved_at,omitempty"`
 	// Earlier is what the attempts before this one left of the task, or nil.
-	// This attempt's own HeadSHA, PRNumber and SavedAt say nothing about them.
+	// This attempt's own HeadSHA, PRNumber and SavedAt say nothing about them,
+	// unless it goes on with a pull request that a person sent back. Its HeadSHA
+	// and PRNumber then start as the last attempt left them.
 	Earlier     *EarlierWork `json:"earlier,omitempty"`
 	Restarts    int          `json:"restarts"`
 	Repairs     int          `json:"repairs"`
@@ -177,6 +201,14 @@ type EarlierWork struct {
 	// SavedAt is that of the last attempt that left anything. It is empty when
 	// all of that attempt's work was on the branch.
 	SavedAt string `json:"saved_at,omitempty"`
+	// AnsweredAt is the start of the attempt that pushed HeadSHA. What people
+	// wrote on the pull request after it, no push has answered yet. It is nil
+	// when nothing was pushed.
+	AnsweredAt *time.Time `json:"answered_at,omitempty"`
+	// Review is set when an attempt left the same pull request for a person's
+	// review, and says why. Such a pull request is never a run's to merge: a
+	// doubt an agent stated cannot be read off the change again.
+	Review string `json:"review,omitempty"`
 }
 
 // AgentPurpose is what one agent launch is for.
@@ -256,7 +288,8 @@ type RunPreview struct {
 	Left []RunLeftOut `json:"left"`
 }
 
-// RunLeftOut is a ready task a run may not take, and why.
+// RunLeftOut is a ready or named task that a run may not take, or did not, and
+// why.
 type RunLeftOut struct {
 	Task   string `json:"task"`
 	Reason string `json:"reason"`
@@ -303,6 +336,22 @@ type AgentSpend struct {
 type NextAttemptInput struct {
 	Epoch     int64  `json:"epoch"`
 	RequestID string `json:"request_id"`
+	// SentBack are the Run.PullRequests that a person has requested changes
+	// on. The run takes their tasks up again before it begins new ones.
+	SentBack []SentBack `json:"sent_back,omitempty"`
+}
+
+// SentBack is an open pull request on which somebody who may write to its
+// repository has requested changes, as the runner sees it on GitHub. Anyone can
+// review on a public repository, so the runner asks GitHub what By may do
+// there. The server knows only what the runner tells it: a server without
+// webhooks hears nothing of reviews.
+type SentBack struct {
+	Repo    string    `json:"repo"`
+	Number  int64     `json:"number"`
+	HeadSHA string    `json:"head_sha"` // its head on GitHub now
+	By      string    `json:"by"`       // the GitHub login
+	At      time.Time `json:"at"`       // when the review was submitted
 }
 
 // NoAttemptReason is why no task was handed out.
@@ -382,8 +431,20 @@ type RunReport struct {
 	// Underway is empty once the run has ended and the runner has put away
 	// what was still running.
 	Underway []RunReportItem `json:"underway"`
+	// NotTaken says for each task the person named, and the run never took, why.
+	NotTaken []RunLeftOut `json:"not_taken"`
+	// StillOpen is what runs before this one left to a person in its projects,
+	// and nobody has seen to since, oldest first.
+	StillOpen []RunLeftBefore `json:"still_open"`
 	// LeftOver counts eligible tasks the run did not get to.
 	LeftOver int `json:"left_over"`
+}
+
+// RunLeftBefore is a task an earlier run left to a person. That run's report
+// says what to do about it.
+type RunLeftBefore struct {
+	Run  int64  `json:"run"`
+	Task string `json:"task"`
 }
 
 // RunReportItem is one task in the report.
