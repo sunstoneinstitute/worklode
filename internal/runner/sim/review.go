@@ -7,8 +7,9 @@ import (
 
 // needsReview says why a person must approve a change before it merges, as far
 // as its paths can show it, or nothing. It is the simulator's own reading of
-// WL-REQ-1325 for this repository, made without a look at run.ReviewReason, so
-// that the one can find a mistake in the other. The agents of today's loop
+// WL-REQ-1325 for this repository, made from the text of that rule and the names
+// of the files. Extend it from there too, and never from run.ReviewReason: only
+// then can the one find a mistake in the other. The agents of today's loop
 // judge by it too, so neither way gains from it.
 //
 // A path alone does not show a removed command, route or wire field, a doubt,
@@ -40,6 +41,7 @@ var reviewPaths = []struct {
 	paths []string
 }{
 	{"it adds a migration", []string{"deploy/base/migrations/"}},
+	{"it changes how migrations run", []string{"internal/migrateapp/", "cmd/lode-migrate/"}},
 	{"it changes the route guards", []string{"internal/api/router.go", "internal/api/authz.go"}},
 	{"it changes sign-in, tokens or secrets", []string{
 		"internal/oidc/", "internal/githubauth/", "internal/tokencrypt/", "internal/secrets/",
@@ -48,9 +50,14 @@ var reviewPaths = []struct {
 		"internal/cli/login.go", "internal/cli/secrets.go", "internal/cli/token*.go",
 		"internal/cmd/login.go", "internal/cmd/logout.go", "internal/cmd/secrets*.go",
 		"internal/model/auth.go", "internal/model/oauth.go", "internal/model/secrets.go", "internal/store/github_tokens.go",
+		"internal/ui/cliauth*", "internal/runner/credential.go", "internal/runner/secrets.go",
 	}},
 	{"it changes the deploy, CI or the release", []string{
 		"deploy/", ".github/", "docker/", "Dockerfile*", "docker-compose.yml",
 	}},
 	{"it changes the reviewer", []string{"internal/review/", "internal/api/review*.go"}},
+	{"it changes the review gate", []string{
+		"internal/api/approval*.go", "internal/api/approvalflows/", "internal/store/review*.go", "internal/store/approval*.go",
+		"internal/mcp/review.go", "internal/run/review.go",
+	}},
 }
