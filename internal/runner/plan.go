@@ -43,7 +43,7 @@ func (r *Runner) askPlan(ctx context.Context, cur model.Run) (model.Run, error) 
 	if s.Stop == "" || cur.State == model.RunEnded {
 		return cur, nil
 	}
-	ended, err := r.cfg.Server.EndRun(ctx, r.cfg.RunID, model.EndRunInput{Epoch: r.epochNow(), Reason: model.RunEndStopped, Note: r.words()})
+	ended, err := r.cfg.Server.EndRun(ctx, r.cfg.RunID, model.EndRunInput{Epoch: r.epochNow(), Reason: model.RunEndStopped, Note: r.words("")})
 	if err != nil {
 		if err = r.serverError(ctx, "end the run", err); errors.Is(err, ErrFenced) {
 			return cur, err

@@ -107,6 +107,9 @@ type Attempt struct {
 	DeployWorkflow string
 	// Taken is whether somebody else holds the task now, or its lease ended.
 	Taken bool
+	// Moved is whether another machine had the attempt first. A commit that this
+	// one does not know can be the last push of that one.
+	Moved bool
 }
 
 // Sandbox is the state of the attempt's open agent launch.
@@ -142,10 +145,13 @@ type Change struct {
 
 // PullRequest is the attempt's pull request on GitHub.
 type PullRequest struct {
-	Number      int64
-	HeadSHA     string
-	Open        bool
-	Draft       bool // GitHub merges none, but for one that is in the merge queue already
+	Number  int64
+	HeadSHA string
+	Open    bool
+	Draft   bool // GitHub merges none, but for one that is in the merge queue already
+	// NotYet says why a draft is a person's, who does not want it merged yet. It
+	// is empty for a draft of the run.
+	NotYet      string
 	Merged      bool
 	MergeSHA    string
 	Queued      bool

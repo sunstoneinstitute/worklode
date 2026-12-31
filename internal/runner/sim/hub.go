@@ -13,6 +13,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/gitexec"
 	"github.com/sunstoneinstitute/worklode/internal/run"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
 )
 
 // Hub is GitHub for one repository: a real bare git repository with branches,
@@ -50,7 +51,7 @@ type Hub struct {
 	works      map[string]workFound // commit + task: what it holds
 	clash      map[string]bool      // main + head: whether it needs a rebase
 	mute       bool                 // it does not say that somebody wants a change
-	allDrafts  bool                 // it calls every pull request a draft that nothing merges
+	allDrafts  bool                 // it calls every pull request a draft that nothing merges, and makes none one
 	traps      []*trap
 	breaks     *breakage
 	index      string // GIT_INDEX_FILE for git, when a call needs one of its own
@@ -81,6 +82,7 @@ type PullRequest struct {
 	raced    bool      // a person made it ready and approved it while the runner was pushing
 	ordered  time.Time // when a person said yes to it last
 	notYet   time.Time // since when a person wants it to be a draft
+	turned   runner.Turned
 	pushedAt time.Time // when its head arrived
 	base     string    // where a person has pointed it; empty for main
 	before   string    // the head before the newest push
@@ -899,6 +901,7 @@ func (h *Hub) setDraft(pr *PullRequest, draft bool, who string) {
 	if pr.state != "open" || pr.draft == draft {
 		return
 	}
+	pr.turned = runner.Turned{Draft: draft, At: h.w.now, By: who, Us: who == theRun}
 	action, now := "ready_for_review", "ready"
 	if pr.draft, pr.updated = draft, h.w.now; draft {
 		pr.armed, pr.raced, action, now = false, false, "converted_to_draft", "a draft"

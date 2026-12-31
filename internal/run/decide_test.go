@@ -228,6 +228,9 @@ func busyRun(_ *Facts, a *Attempt) { a.PR.Checks[1].RunBusy = true }
 func takenOut(_ *Facts, a *Attempt) {
 	a.State, a.PR.Dequeued, a.PR.TakenOut = model.AttemptMerging, true, true
 }
+func notYet(_ *Facts, a *Attempt) {
+	a.PR.Draft, a.PR.NotYet = true, "a person (ann) made #7 a draft"
+}
 func lost(_ *Facts, a *Attempt) {
 	a.Change.Lost = "a file of 80 MiB; the rest is in /srv/runs/1.bundle"
 }
@@ -300,6 +303,7 @@ func TestDecide(t *testing.T) {
 		{"a person took the task", []edit{running("build", 1), set(func(a *Attempt) { a.Taken = true })}, "kill killed"},
 		{"a person merged it while an agent repaired it", []edit{pushed, running("repair", 1), merged}, "kill killed"},
 		{"a person closed it while an agent repaired it", []edit{pushed, running("repair", 1), set(func(a *Attempt) { a.State, a.PR.Open = "working", false })}, "kill killed"},
+		{"a person made it a draft again while an agent repaired it", []edit{pushed, running("repair", 1), notYet, set(func(a *Attempt) { a.State = "working" })}, "kill killed"},
 		{"a person pushed while an agent repaired it", []edit{pushed, running("repair", 1), set(func(a *Attempt) { a.State, a.PR.HeadSHA = "working", "fff" })}, "kill killed"},
 		{"the same, and GitHub is down", []edit{pushed, running("repair", 1), down(ServiceGitHub), set(func(a *Attempt) { a.State, a.PR.HeadSHA = "working", "fff" })}, ""},
 		{"Worklode is down", []edit{running("build", 40), down(ServiceWorklode)}, ""},
@@ -407,6 +411,9 @@ func TestDecide(t *testing.T) {
 		{"it merged and GitHub is down an hour after the time was up", []edit{pushed, merged, down(ServiceGitHub), expired(60)}, ""},
 		{"a person took it, and GitHub is down after a stop", []edit{pushed, down(ServiceGitHub), stopped, set(func(a *Attempt) { a.Taken = true })}, "park taken"},
 		{"a person took it out of the queue", []edit{pushed, takenOut}, "park taken"},
+		{"a person made it a draft again", []edit{pushed, notYet}, "park taken"},
+		{"a person made it a draft again and it conflicts", []edit{pushed, notYet, set(func(a *Attempt) { a.PR.Conflicting = true })}, "park taken"},
+		{"a person made it a draft again in the queue", []edit{pushed, queued, notYet}, "unqueue"},
 		{"a person took it out of the queue before the time was up", []edit{pushed, takenOut, expired(5)}, "park taken"},
 		{"a person took it out of the queue and put it back", []edit{pushed, takenOut, queued}, ""},
 		{"it is queued", []edit{pushed, queued}, ""},
@@ -942,6 +949,9 @@ func TestParkNotes(t *testing.T) {
 		{[]edit{ran("repair", "done", 1), copied}, "it is not known where its work is. Branch worklode/saved/WL-1-y may have only the work from before that agent"},
 		{[]edit{ran("repair", "done", 1), set(func(a *Attempt) { a.HeadSHA = "aaa" })}, "it is not known where its work is. Branch WL-1-x may have only the work from before that agent"},
 		{[]edit{pushed, takenOut}, "somebody took pull request #7 out of the merge queue"},
+		{[]edit{pushed, notYet}, "a person (ann) made #7 a draft"},
+		{[]edit{pushed, set(func(a *Attempt) { a.PR.HeadSHA = "fff" })}, "somebody else pushed to WL-1-x"},
+		{[]edit{pushed, set(func(a *Attempt) { a.PR.HeadSHA, a.Moved = "fff", true })}, "somebody else, or the machine that had it before this one, pushed to WL-1-x"},
 		{[]edit{broke(1_200_000, 0), set(func(a *Attempt) { a.SpentMicros = 2_800_000 })}, "the $1.20 left"},
 	} {
 		got := Decide(facts(tt.facts...))

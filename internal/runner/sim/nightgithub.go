@@ -112,7 +112,7 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	}
 	g.proc.check()
 	g.h.spring(pr.task, duringAsk)
-	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
+	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, UpdatedAt: pr.updated, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
 	if !out.Open {
 		return out, nil
 	}
@@ -142,8 +142,21 @@ func (g githubPort) SetDraft(_ context.Context, number int64, draft bool) error 
 	if pr == nil || pr.state != "open" {
 		return fmt.Errorf("pull request %d is not open", number)
 	}
-	g.h.setDraft(pr, draft, theRun)
+	if !draft || !g.h.allDrafts {
+		g.h.setDraft(pr, draft, theRun)
+	}
 	return g.told(nil)
+}
+
+// Turned says who made a pull request a draft, or ready, the last time.
+func (g githubPort) Turned(_ context.Context, number int64) (out runner.Turned, err error) {
+	if err := g.ask(); err != nil {
+		return out, err
+	}
+	if pr := g.h.byNumber(number); pr != nil {
+		out = pr.turned
+	}
+	return out, nil
 }
 
 func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body string, own runner.Own) (*run.PullRequest, error) {

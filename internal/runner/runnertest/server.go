@@ -27,6 +27,10 @@ type Server struct {
 	// Left are pull requests that earlier runs left to a person, with why. The
 	// run goes on with one that the runner says was sent back.
 	Left map[string]model.RunPullRequest
+	// HalfDone are pull requests that earlier runs left for a reason that says
+	// nothing about the task, or whose tasks the run names. It goes on with
+	// them unasked.
+	HalfDone []model.RunPullRequest
 	// NoGoingOn is a run that may not go on with any of them.
 	NoGoingOn bool
 	// OldServer does not know that people merge them by hand.
@@ -319,6 +323,15 @@ func (s *Server) NextAttempt(_ context.Context, id int64, in model.NextAttemptIn
 				g := s.open(a, model.AgentBuild, in.RequestID, min(s.left(), s.run.Limits.TaskMicros))
 				return model.NextAttemptResponse{Attempt: a, Agent: g, TaskToken: s.token()}, nil
 			}
+		}
+		if len(s.HalfDone) > 0 {
+			p := s.HalfDone[0]
+			s.HalfDone = s.HalfDone[1:]
+			a := s.begin(Task{Ref: p.Task, Title: "Title of " + p.Task, Repo: p.Repo})
+			a.HeadSHA, a.PRNumber, a.Branch = p.HeadSHA, p.Number, p.Branch
+			a.Earlier = &model.EarlierWork{Branch: p.Branch, HeadSHA: p.HeadSHA, PRNumber: p.Number, AnsweredAt: &p.Since}
+			g := s.open(a, model.AgentBuild, in.RequestID, min(s.left(), s.run.Limits.TaskMicros))
+			return model.NextAttemptResponse{Attempt: a, Agent: g, TaskToken: s.token()}, nil
 		}
 		if len(s.ready) == 0 {
 			return none(model.NoAttemptNoneReady)

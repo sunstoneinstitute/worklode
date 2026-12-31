@@ -154,11 +154,11 @@ type attemptState struct {
 	// Agreed is the last yes of a person that the run took back, or has pushed
 	// something newer after. Ordered is the commit that the run last asked GitHub
 	// to merge, written before that: any other order is a person's.
-	Agreed  *agreed `json:"agreed,omitempty"`
-	Ordered string  `json:"ordered,omitempty"`
-	// ReadyHead is the commit with which the pull request was made ready, until
-	// the run makes it a draft again. When it is one then, a person did that.
-	ReadyHead string `json:"ready_head,omitempty"`
+	Agreed  *agreed     `json:"agreed,omitempty"`
+	Ordered string      `json:"ordered,omitempty"`
+	Draft   draftMemory `json:"draft,omitzero"`
+	// Moved is whether another machine had the attempt before this one.
+	Moved bool `json:"moved,omitempty"`
 	// Behind is whether an agent had finished on another machine when this runner
 	// took over, and what the server says of the attempt does not tell whether
 	// its work was published.
@@ -519,7 +519,10 @@ func (d *stateDir) updateLaunch(agent int64, fn func(*launch)) error {
 func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 	st := s.Attempts[a.ID]
 	if st == nil {
-		st = &attemptState{Task: a.Task, Branch: a.Branch}
+		st = &attemptState{Task: a.Task, Branch: a.Branch, Moved: true}
+		if a.PRNumber != 0 {
+			st.Draft.How = draftUnknown
+		}
 		// The directory is new and the attempt is not: another runner drove it
 		// before. What that one pushed is all there is to go on.
 		if a.HeadSHA != "" {
@@ -529,7 +532,7 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 				st.Behind = a.Agents[n-1].Outcome == model.AgentDone
 			}
 			switch {
-			case a.State == model.AttemptMerging, a.Earlier != nil && a.Earlier.HeadSHA == a.HeadSHA:
+			case a.State == model.AttemptMerging, a.Earlier != nil && a.Earlier.HeadSHA == a.HeadSHA && !mayHavePushed(a):
 				// That runner has looked, or never pushed.
 			case a.State != model.AttemptMerged:
 				st.Shown = shownUnknown
@@ -539,11 +542,8 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 			}
 		}
 		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
-		if finished(a) {
-			st.ReadyHead = a.HeadSHA // that run left it ready
-		}
 		if a.State == model.AttemptMerging {
-			st.QueuedHead, st.ReadyHead = a.HeadSHA, a.HeadSHA
+			st.QueuedHead = a.HeadSHA
 		}
 		s.Attempts[a.ID] = st
 	}
@@ -552,7 +552,17 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 
 // begin makes the state of an attempt that this runner has just been given.
 // Nobody has pushed for it since a person looked at its pull request, if any.
-func (s *state) begin(a *model.RunAttempt) { s.forAttempt(a).Shown = "" }
+func (s *state) begin(a *model.RunAttempt) {
+	st := s.forAttempt(a)
+	st.Shown, st.Moved = "", false
+}
+
+// mayHavePushed is whether an attempt that goes on with a pull request had
+// something to push already: its agent's work, or the finished change on top of
+// the newest default branch.
+func mayHavePushed(a *model.RunAttempt) bool {
+	return finished(a) || slices.ContainsFunc(a.Agents, func(g model.RunAgent) bool { return g.Outcome == model.AgentDone })
+}
 
 // attempt returns a copy of one attempt's state. What its pointers lead to is
 // never changed in place: a change replaces it.
