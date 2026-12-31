@@ -210,7 +210,7 @@ export function guide(host, { personas, version, keeps, start, close }) {
 }
 
 const NOT_YET = [
-  "The hidden tests still found mistakes in the last run, with 40% of them: 69,381 steps went right, 420 wrong, and 3,538 were never reached. That was before the latest fixes. A run on this version has started.",
+  "The last hidden run used 40% of the tests: 73,335 of 73,339 steps went right. One allowed step was refused, so the three after it were not reached. No forbidden step was accepted. All tests are running now. This page is slightly newer than the version they test.",
   "No real past project has been replayed, and no colleague has tried it.",
   "This is not in production. Nothing here is connected to your real Worklode.",
 ]
