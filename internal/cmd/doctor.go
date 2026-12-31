@@ -469,7 +469,7 @@ func newDoctorCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				cmd.Println(string(b))
+				printRaw(cmd, b)
 			} else {
 				for _, c := range checks {
 					mark := "ok  "

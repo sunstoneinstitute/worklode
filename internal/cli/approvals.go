@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -47,20 +46,20 @@ func (c *Client) DecideApproval(ctx context.Context, id int64, in model.DecideAp
 // ApprovalRender writes one approval in full: what it governs, which lane,
 // what state it is in, and who owes the decision.
 func ApprovalRender(w io.Writer, a model.Approval) {
-	fmt.Fprintf(w, "%s %s\n", a.EntityKind, a.EntityID)
+	Fprintf(w, "%s %s\n", a.EntityKind, a.EntityID)
 	tw := newTabwriter(w)
-	fmt.Fprintf(tw, "  approval:\t%d\n", a.ID)
+	Fprintf(tw, "  approval:\t%d\n", a.ID)
 	if a.SubjectRevision != "" {
-		fmt.Fprintf(tw, "  revision:\t%s\n", a.SubjectRevision)
+		Fprintf(tw, "  revision:\t%s\n", a.SubjectRevision)
 	}
 	if a.Lane != "" {
-		fmt.Fprintf(tw, "  lane:\t%s\n", a.Lane)
+		Fprintf(tw, "  lane:\t%s\n", a.Lane)
 	}
-	fmt.Fprintf(tw, "  state:\t%s\n", a.State)
-	fmt.Fprintf(tw, "  awaiting:\t%s\n", awaits(a.RequiredActor, a.RequiredRole))
-	fmt.Fprintf(tw, "  requested:\t%s by %s\n", LocalTime(a.CreatedAt), awaits(a.CreatedBy, nil))
+	Fprintf(tw, "  state:\t%s\n", a.State)
+	Fprintf(tw, "  awaiting:\t%s\n", awaits(a.RequiredActor, a.RequiredRole))
+	Fprintf(tw, "  requested:\t%s by %s\n", LocalTime(a.CreatedAt), awaits(a.CreatedBy, nil))
 	if a.ResolvedAt != nil {
-		fmt.Fprintf(tw, "  resolved:\t%s by %s\n", LocalTime(*a.ResolvedAt), awaits(a.ResolvingActor, nil))
+		Fprintf(tw, "  resolved:\t%s by %s\n", LocalTime(*a.ResolvedAt), awaits(a.ResolvingActor, nil))
 	}
 	tw.Flush()
 }

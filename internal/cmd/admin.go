@@ -42,7 +42,7 @@ func newActorAddCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "created actor %s (%s)\n", a.ID, a.Kind)
+			cli.Fprintf(cmd.OutOrStdout(), "created actor %s (%s)\n", a.ID, a.Kind)
 			return nil
 		},
 	}
@@ -107,7 +107,7 @@ func newTokenAddCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), resp.Token)
+			cli.Fprintln(cmd.OutOrStdout(), resp.Token)
 			return nil
 		},
 	}
@@ -139,8 +139,8 @@ func runTaskTokenAdd(cmd *cobra.Command, task, actor string, ttl time.Duration) 
 		printRaw(cmd, raw)
 		return nil
 	}
-	fmt.Fprintln(cmd.OutOrStdout(), resp.Token)
-	fmt.Fprintf(cmd.ErrOrStderr(), "acts as %s, bound to %s, expires %s (extends with lease renewals)\n",
+	cli.Fprintln(cmd.OutOrStdout(), resp.Token)
+	cli.Fprintf(cmd.ErrOrStderr(), "acts as %s, bound to %s, expires %s (extends with lease renewals)\n",
 		resp.Actor, resp.Task, cli.LocalTime(resp.ExpiresAt))
 	return nil
 }
@@ -210,10 +210,10 @@ func newBlobGCCmd() *cobra.Command {
 			if apply {
 				verb = "deleted"
 			}
-			fmt.Fprintf(w, "%d unreferenced blob(s), %d orphan object(s); %s %d\n",
+			cli.Fprintf(w, "%d unreferenced blob(s), %d orphan object(s); %s %d\n",
 				len(res.Unreferenced), len(res.OrphanObjects), verb, res.Deleted)
 			for _, e := range res.Errors {
-				fmt.Fprintf(cmd.ErrOrStderr(), "error: %s\n", e)
+				cli.Fprintf(cmd.ErrOrStderr(), "error: %s\n", e)
 			}
 			if len(res.Errors) > 0 {
 				return fmt.Errorf("%d gc error(s)", len(res.Errors))

@@ -69,7 +69,7 @@ func newSecretsCatalogCmd() *cobra.Command {
 				if e.Baseline {
 					marker = "*"
 				}
-				fmt.Fprintf(out, "%s %-28s %s\n", marker, e.Name, e.Description)
+				cli.Fprintf(out, "%s %-28s %s\n", marker, e.Name, e.Description)
 			}
 			if len(resp.Secrets) > 0 {
 				fmt.Fprintln(out, "\n* = baseline: packed for every task, no per-task declaration needed")
@@ -91,7 +91,7 @@ func newSecretsStatusCmd() *cobra.Command {
 				return err
 			}
 			if _, _, err := c.SecretsCatalog(cmd.Context()); secretsDisabled(err) {
-				fmt.Fprintln(cmd.OutOrStdout(), errSecretsDisabled)
+				cli.Fprintln(cmd.OutOrStdout(), errSecretsDisabled)
 				return nil
 			}
 			layout, err := layoutFrom(".")
@@ -126,13 +126,13 @@ func newSecretsStatusCmd() *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "task: %s\n", taskID)
+			cli.Fprintf(out, "task: %s\n", taskID)
 			for _, name := range brief.Task.Secrets {
-				fmt.Fprintf(out, "  %-28s %s (declared)\n", name, state(name))
+				cli.Fprintf(out, "  %-28s %s (declared)\n", name, state(name))
 			}
 			for _, name := range m.Materialized {
 				if !slices.Contains(brief.Task.Secrets, name) {
-					fmt.Fprintf(out, "  %-28s %s (baseline)\n", name, state(name))
+					cli.Fprintf(out, "  %-28s %s (baseline)\n", name, state(name))
 				}
 			}
 			if len(brief.Task.Secrets) == 0 && len(m.Materialized) == 0 && len(m.Declined) == 0 {
@@ -167,10 +167,10 @@ func newSecretsPurgeCmd() *cobra.Command {
 				return err
 			}
 			if len(names) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "no secrets stored for %s\n", id)
+				cli.Fprintf(cmd.OutOrStdout(), "no secrets stored for %s\n", id)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "purged %s for %s\n", strings.Join(names, ", "), id)
+			cli.Fprintf(cmd.OutOrStdout(), "purged %s for %s\n", strings.Join(names, ", "), id)
 			return nil
 		},
 	}
@@ -238,7 +238,7 @@ func newSecretsPackCmd() *cobra.Command {
 			}); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "packed %d secrets for %s\n", len(names), taskID)
+			cli.Fprintf(cmd.OutOrStdout(), "packed %d secrets for %s\n", len(names), taskID)
 			return nil
 		},
 	}

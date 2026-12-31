@@ -4,7 +4,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -29,17 +28,17 @@ func (c *Client) RecordFix(ctx context.Context, id string, in model.FixTaskInput
 // GapRender writes the one-line confirmation for `lode task gap`.
 func GapRender(w io.Writer, taskID string, res model.LadderEventResult) {
 	if res.Recorded {
-		fmt.Fprintf(w, "%s: gap recorded\n", taskID)
+		Fprintf(w, "%s: gap recorded\n", taskID)
 		return
 	}
-	fmt.Fprintf(w, "%s: gap already recorded\n", taskID)
+	Fprintf(w, "%s: gap already recorded\n", taskID)
 }
 
 // FixRender writes the one-line confirmation for `lode task fix`.
 func FixRender(w io.Writer, taskID, phase string, res model.LadderEventResult) {
 	if res.Recorded {
-		fmt.Fprintf(w, "%s: fix %s recorded\n", taskID, phase)
+		Fprintf(w, "%s: fix %s recorded\n", taskID, phase)
 		return
 	}
-	fmt.Fprintf(w, "%s: fix %s already recorded\n", taskID, phase)
+	Fprintf(w, "%s: fix %s already recorded\n", taskID, phase)
 }

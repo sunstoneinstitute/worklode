@@ -206,7 +206,7 @@ func runTaskEdge(cmd *cobra.Command, c *cli.Client, id, otherID, msg string, cal
 		printRaw(cmd, raw)
 		return nil
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), msg+"\n", id, otherID)
+	cli.Fprintf(cmd.OutOrStdout(), msg+"\n", id, otherID)
 	return nil
 }
 
@@ -283,7 +283,7 @@ func uploadBodyImages(ctx context.Context, c *cli.Client, body, baseDir string, 
 			return "", fmt.Errorf("upload %q: %w", rel, err)
 		}
 		mapping[rel] = blob.URL
-		fmt.Fprintf(out, "uploaded %s (%s, %d bytes)\n", rel, blob.MediaType, blob.Size)
+		cli.Fprintf(out, "uploaded %s (%s, %d bytes)\n", rel, blob.MediaType, blob.Size)
 	}
 	return blobref.ReplaceDestination(body, mapping)
 }
@@ -879,11 +879,11 @@ func newTaskClaimCmd() *cobra.Command {
 					return nil
 				}
 				out := cmd.OutOrStdout()
-				fmt.Fprintf(out, "claimed %s, lease expires %s\n", id, cli.LocalTime(resp.Lease.ExpiresAt))
-				fmt.Fprintf(out, "branch: %s\n", resp.Branch)
+				cli.Fprintf(out, "claimed %s, lease expires %s\n", id, cli.LocalTime(resp.Lease.ExpiresAt))
+				cli.Fprintf(out, "branch: %s\n", resp.Branch)
 				cli.StalePlanWarning(out, resp.StalePlan)
 				fmt.Fprintln(out)
-				fmt.Fprintf(out, "  git switch -c %s\n", resp.Branch)
+				cli.Fprintf(out, "  git switch -c %s\n", resp.Branch)
 				return nil
 			}
 
@@ -932,11 +932,11 @@ func newTaskClaimCmd() *cobra.Command {
 				branch = resp.Task.ID + "-" + resp.Task.Slug
 			}
 			if resp.DryRun {
-				fmt.Fprintf(out, "would claim %s (%s) — branch %s\n", resp.Task.ID, resp.Task.Slug, branch)
+				cli.Fprintf(out, "would claim %s (%s) — branch %s\n", resp.Task.ID, resp.Task.Slug, branch)
 				return nil
 			}
-			fmt.Fprintf(out, "claimed %s (%s) — branch %s\n\n", resp.Task.ID, resp.Task.Slug, branch)
-			fmt.Fprintf(out, "  git switch -c %s\n", branch)
+			cli.Fprintf(out, "claimed %s (%s) — branch %s\n\n", resp.Task.ID, resp.Task.Slug, branch)
+			cli.Fprintf(out, "  git switch -c %s\n", branch)
 			return nil
 		},
 	}
@@ -977,7 +977,7 @@ func newTaskRenewCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "renewed %s, lease now expires %s\n", id, cli.LocalTime(l.ExpiresAt))
+			cli.Fprintf(cmd.OutOrStdout(), "renewed %s, lease now expires %s\n", id, cli.LocalTime(l.ExpiresAt))
 			return nil
 		},
 	}
@@ -1010,7 +1010,7 @@ func newTaskReleaseCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "released %s\n", id)
+			cli.Fprintf(cmd.OutOrStdout(), "released %s\n", id)
 			return nil
 		},
 	}
@@ -1254,9 +1254,9 @@ func newTaskDeleteCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "deleted %s: %s\n", t.ID, t.Title)
+			cli.Fprintf(cmd.OutOrStdout(), "deleted %s: %s\n", t.ID, t.Title)
 			if t.Tombstone != nil && t.Tombstone.Justification != "" {
-				fmt.Fprintf(cmd.OutOrStdout(), "reason: %s\n", t.Tombstone.Justification)
+				cli.Fprintf(cmd.OutOrStdout(), "reason: %s\n", t.Tombstone.Justification)
 			}
 			return nil
 		},
@@ -1485,7 +1485,7 @@ func newTaskGovernCmd() *cobra.Command {
 			if pin {
 				pinState = "pinned"
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s is now governed by %s (%s)\n", id, by, pinState)
+			cli.Fprintf(cmd.OutOrStdout(), "%s is now governed by %s (%s)\n", id, by, pinState)
 			return nil
 		},
 	}
@@ -1638,7 +1638,7 @@ func newTaskDecomposeCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s now has %d children\n",
+			cli.Fprintf(cmd.OutOrStdout(), "%s now has %d children\n",
 				resp.Parent.ID, len(resp.Children))
 			cli.TaskTable(cmd.OutOrStdout(), resp.Children)
 			return nil
@@ -1726,13 +1726,13 @@ func newTaskAttachCmd() *cobra.Command {
 					}
 					body += model.Markdown("\n" + embedMarkup(altText, blob) + "\n")
 					appended = true
-					fmt.Fprintf(cmd.OutOrStdout(), "embedded %s (%s)\n", name, blob.Hash[:12])
+					cli.Fprintf(cmd.OutOrStdout(), "embedded %s (%s)\n", name, blob.Hash[:12])
 					continue
 				}
 				if err := c.AttachBlob(ctx, id, blob.Hash, name); err != nil {
 					return err
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "attached %s (%s)\n", name, blob.Hash[:12])
+				cli.Fprintf(cmd.OutOrStdout(), "attached %s (%s)\n", name, blob.Hash[:12])
 			}
 
 			if appended {
@@ -1803,7 +1803,7 @@ func newTaskDetachCmd() *cobra.Command {
 			}
 			for _, r := range refs {
 				if r.Hash == args[1] && r.Embedded {
-					fmt.Fprintf(cmd.ErrOrStderr(),
+					cli.Fprintf(cmd.ErrOrStderr(),
 						"warning: the body still embeds %s; it stays until the body stops citing it\n",
 						args[1][:12])
 				}

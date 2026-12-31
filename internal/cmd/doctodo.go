@@ -157,8 +157,9 @@ type docTodoLinks string
 // blocked item's "requires ...", a diagnostic's "X requires Y".
 var docTodoRef = regexp.MustCompile(`\b` + refkind.KeyPattern + `-(?:` + refkind.Alternation(refkind.Doc) + `)-[0-9]+\b`)
 
-// link hyperlinks every document ref in s to its cockpit page.
+// link puts s on one line and hyperlinks every document ref in it to its cockpit page.
 func (base docTodoLinks) link(s string) string {
+	s = cli.OneLine(s)
 	if base == "" {
 		return s
 	}
@@ -385,6 +386,9 @@ const docTodoContinuedNote = "(continued) marks a document the queue returns to:
 // with a long plan ref would otherwise pad every planless row in every
 // other document out to its width, which on this corpus is most of them.
 func writeDocTodoTable(w io.Writer, links docTodoLinks, target string, items []designdoc.TodoItem, diag designdoc.Diagnostics) {
+	if links != "" {
+		w = cli.Raw(w) // or the links are cleaned away; link cleans the text
+	}
 	if len(items) == 0 {
 		fmt.Fprintf(w, "nothing outstanding: every section of %s is planned and executed\n", links.link(target))
 		writeDocTodoFooter(w, links, diag)
@@ -436,13 +440,13 @@ func writeDocTodoTable(w io.Writer, links docTodoLinks, target string, items []d
 //     count that nothing else on the row does.
 func docTodoRowFor(links docTodoLinks, it designdoc.TodoItem) docTodoRow {
 	r := docTodoRow{
-		doc: links.link(it.Doc), typ: it.Type, sections: docTodoSections(it),
+		doc: links.link(it.Doc), typ: it.Type, sections: cli.OneLine(docTodoSections(it)),
 		plan: links.link(it.Plan),
 	}
 	detail := links.link(it.Detail)
 	switch {
 	case it.Type == designdoc.TodoPlanDraft && it.Heading != "":
-		r.detail = ellipsize(it.Heading, maxHeadingCell)
+		r.detail = ellipsize(cli.OneLine(it.Heading), maxHeadingCell)
 	case it.Type == designdoc.TodoBlocked:
 		r.reason = detail
 	default:

@@ -87,13 +87,13 @@ func newSkillsRecommendCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			for _, p := range rec.Pinned {
-				fmt.Fprintf(out, "pinned\t%s\t%s\n", p.Name, p.Description)
+				cli.Fprintf(out, "pinned\t%s\t%s\n", p.Name, p.Description)
 			}
 			for _, m := range rec.Matches {
-				fmt.Fprintf(out, "%.4f\t%s\t%s\n", m.Score, m.Name, m.Description)
+				cli.Fprintf(out, "%.4f\t%s\t%s\n", m.Score, m.Name, m.Description)
 			}
 			for _, w := range rec.Warnings {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
+				cli.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
 			}
 			return nil
 		},
@@ -133,7 +133,7 @@ func newSkillsInstallCmd() *cobra.Command {
 				}
 				hash = sk.Hash
 				if sk.Deleted {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s was removed from its source repo\n", name)
+					cli.Fprintf(cmd.ErrOrStderr(), "warning: %s was removed from its source repo\n", name)
 				}
 			}
 			dirs, err := skillstore.DefaultDirs()
@@ -146,7 +146,7 @@ func newSkillsInstallCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), p)
+			cli.Fprintln(cmd.OutOrStdout(), p)
 			return publishLinked(cmd, dirs, linkIDs, name)
 		},
 	}
@@ -198,7 +198,7 @@ func publishLinked(cmd *cobra.Command, dirs skillstore.Dirs, ids []string, name 
 		}
 		targets, err := h.SkillTargets("", harness.ScopeLocal)
 		if err != nil {
-			fmt.Fprintf(errOut, "%s: skill targets: %v\n", id, err)
+			cli.Fprintf(errOut, "%s: skill targets: %v\n", id, err)
 			continue
 		}
 		for _, t := range targets {
@@ -212,10 +212,10 @@ func publishLinked(cmd *cobra.Command, dirs skillstore.Dirs, ids []string, name 
 				pr, perr = skillstore.PublishDirLink(dirs, t.Dir)
 			}
 			if perr != nil {
-				fmt.Fprintf(errOut, "%s: publish %s to %s: %v\n", id, name, t.Dir, perr)
+				cli.Fprintf(errOut, "%s: publish %s to %s: %v\n", id, name, t.Dir, perr)
 				continue
 			}
-			fmt.Fprintf(out, "%s: %s %s\n", id, pr.Action, pr.Path)
+			cli.Fprintf(out, "%s: %s %s\n", id, pr.Action, pr.Path)
 		}
 	}
 	return nil

@@ -91,11 +91,11 @@ func DriftRender(w io.Writer, d model.Drift, component string, acknowledged bool
 	tw := newTabwriter(w)
 	fmt.Fprintln(tw, "# violations (observed - declared - acknowledged)")
 	for _, e := range d.Violations {
-		fmt.Fprintf(tw, "%s\trequires\t%s\n", e.From, e.To)
+		Fprintf(tw, "%s\trequires\t%s\n", e.From, e.To)
 	}
 	fmt.Fprintln(tw, "# stale intent (declared - observed)")
 	for _, e := range d.StaleIntent {
-		fmt.Fprintf(tw, "%s\trequires\t%s\n", e.From, e.To)
+		Fprintf(tw, "%s\trequires\t%s\n", e.From, e.To)
 	}
 	if acknowledged {
 		fmt.Fprintln(tw, "# acknowledged deviations")
@@ -104,7 +104,7 @@ func DriftRender(w io.Writer, d model.Drift, component string, acknowledged bool
 			if a.Expired {
 				state = "EXPIRED"
 			}
-			fmt.Fprintf(tw, "%s\trequires\t%s\tby %s\t%s %s\n",
+			Fprintf(tw, "%s\trequires\t%s\tby %s\t%s %s\n",
 				a.From, a.To, a.SanctionedBy, state, dash(a.ValidUntil))
 		}
 	}
@@ -118,10 +118,10 @@ func GapTable(w io.Writer, gaps []model.Gap) {
 	tw := newTabwriter(w)
 	for _, g := range gaps {
 		if g.Component != "" {
-			fmt.Fprintf(tw, "no governing doc\t%s\n", g.Component)
+			Fprintf(tw, "no governing doc\t%s\n", g.Component)
 			continue
 		}
-		fmt.Fprintf(tw, "unmatched path\t%s\t%s\n", g.Repo, g.Path)
+		Fprintf(tw, "unmatched path\t%s\t%s\n", g.Repo, g.Path)
 	}
 	tw.Flush()
 }
@@ -134,13 +134,13 @@ func CriticalPathRender(w io.Writer, cp model.CriticalPath, task string) {
 	cp = CriticalPathFiltered(cp, task)
 	tw := newTabwriter(w)
 	if task == "" {
-		fmt.Fprintf(tw, "chain length\t%d\n", cp.MaxDepth)
+		Fprintf(tw, "chain length\t%d\n", cp.MaxDepth)
 	}
 	for _, t := range cp.Tasks {
-		fmt.Fprintf(tw, "%d\t%s\tfan-out %d\n", t.Depth, t.ID, t.FanOut)
+		Fprintf(tw, "%d\t%s\tfan-out %d\n", t.Depth, t.ID, t.FanOut)
 	}
 	for _, cyc := range cp.Cycles {
-		fmt.Fprintf(tw, "CYCLE\t%s\n", strings.Join(cyc, " -> "))
+		Fprintf(tw, "CYCLE\t%s\n", strings.Join(cyc, " -> "))
 	}
 	tw.Flush()
 }

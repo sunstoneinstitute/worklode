@@ -439,7 +439,7 @@ func DocLintTable(w io.Writer, findings []model.DocLintFinding) {
 // per re-resolved covers entry with the rules it now covers, or why it still
 // covers none.
 func CoversResolveTable(w io.Writer, resp model.CoversResolveResponse) {
-	fmt.Fprintf(w, "%d covers entr(ies) resolved, %d still cover no requirement\n",
+	Fprintf(w, "%d covers entr(ies) resolved, %d still cover no requirement\n",
 		len(resp.Resolved), len(resp.Unresolved))
 	if len(resp.Resolved)+len(resp.Unresolved) == 0 {
 		return
@@ -513,14 +513,14 @@ func DocVersionsTable(w io.Writer, versions []model.DocVersionSummary) {
 // the `lode doc show --version` view. current is the document's live version;
 // when it differs from v.Version, a line says the rendered version is not it.
 func DocVersionRender(w io.Writer, v model.DocVersion, current int) {
-	fmt.Fprintf(w, "%d  %s\n", v.Doc, v.Title)
-	fmt.Fprintf(w, "  version:  %d\n", v.Version)
+	Fprintf(w, "%d  %s\n", v.Doc, v.Title)
+	Fprintf(w, "  version:  %d\n", v.Version)
 	if v.Issued != "" {
-		fmt.Fprintf(w, "  issued:   %s\n", v.Issued)
+		Fprintf(w, "  issued:   %s\n", v.Issued)
 	}
-	fmt.Fprintf(w, "  snapshot: %s\n", LocalTime(v.CreatedAt))
+	Fprintf(w, "  snapshot: %s\n", LocalTime(v.CreatedAt))
 	if v.Version != current {
-		fmt.Fprintf(w, "  (not the current version; current is %d)\n", current)
+		Fprintf(w, "  (not the current version; current is %d)\n", current)
 	}
 	if v.Body != "" {
 		fmt.Fprintln(w)
@@ -529,13 +529,13 @@ func DocVersionRender(w io.Writer, v model.DocVersion, current int) {
 	if len(v.Edges) > 0 {
 		fmt.Fprintln(w, "\nedges:")
 		for _, e := range v.Edges {
-			fmt.Fprintf(w, "  %s %s\n", e.Type, docEdgeTarget(e))
+			Fprintf(w, "  %s %s\n", e.Type, docEdgeTarget(e))
 		}
 	}
 	if len(v.Rules) > 0 {
 		fmt.Fprintln(w, "\nrules:")
 		for _, r := range v.Rules {
-			fmt.Fprintf(w, "  #%s  %s v%d\n", r.Anchor, r.Rule, r.RuleVersion)
+			Fprintf(w, "  #%s  %s v%d\n", r.Anchor, r.Rule, r.RuleVersion)
 		}
 	}
 }
@@ -614,32 +614,32 @@ func DocEditableRender(w io.Writer, d model.DocDetail) {
 }
 
 func DocDetailRender(w io.Writer, d model.DocDetail) {
-	fmt.Fprintf(w, "%d  %s\n", d.ID, d.Title)
+	Fprintf(w, "%d  %s\n", d.ID, d.Title)
 	if banner := docStatusBanner(d.Doc); banner != "" {
-		fmt.Fprintf(w, "  %s\n", banner)
+		Fprintf(w, "  %s\n", banner)
 	}
-	fmt.Fprintf(w, "  project:  %s\n", d.Project)
-	fmt.Fprintf(w, "  kind:     %s\n", d.Kind)
+	Fprintf(w, "  project:  %s\n", d.Project)
+	Fprintf(w, "  kind:     %s\n", d.Kind)
 	if d.Number != 0 {
-		fmt.Fprintf(w, "  number:   %d\n", d.Number)
+		Fprintf(w, "  number:   %d\n", d.Number)
 	}
 	if ref := DocRef(d.Doc); ref != d.Kind {
-		fmt.Fprintf(w, "  ref:      %s\n", ref)
+		Fprintf(w, "  ref:      %s\n", ref)
 	}
-	fmt.Fprintf(w, "  slug:     %s\n", d.Slug)
-	fmt.Fprintf(w, "  status:   %s\n", d.Status)
-	fmt.Fprintf(w, "  version:  %d\n", d.Version)
+	Fprintf(w, "  slug:     %s\n", d.Slug)
+	Fprintf(w, "  status:   %s\n", d.Status)
+	Fprintf(w, "  version:  %d\n", d.Version)
 	if d.Issued != "" {
-		fmt.Fprintf(w, "  issued:   %s\n", d.Issued)
+		Fprintf(w, "  issued:   %s\n", d.Issued)
 	}
-	fmt.Fprintf(w, "  owner:    %s\n", dash(d.Owner))
+	Fprintf(w, "  owner:    %s\n", dash(d.Owner))
 	// Only when set: most documents predate the column or were authored
 	// outside a worktree, and a row of dashes is not worth the line (WL-REQ-177).
 	if d.GeneratedByTask != "" {
-		fmt.Fprintf(w, "  written by task: %s\n", d.GeneratedByTask)
+		Fprintf(w, "  written by task: %s\n", d.GeneratedByTask)
 	}
 	if d.Revision != nil {
-		fmt.Fprintf(w, "  open revision: by %s at %s\n", d.Revision.CreatedBy, LocalTime(d.Revision.CreatedAt))
+		Fprintf(w, "  open revision: by %s at %s\n", d.Revision.CreatedBy, LocalTime(d.Revision.CreatedAt))
 	}
 	if len(d.Sections) > 0 {
 		// The fourth column appears only when something fills it: a corpus
@@ -654,9 +654,9 @@ func DocDetailRender(w io.Writer, d model.DocDetail) {
 		}
 		fmt.Fprintln(tw, header)
 		for _, s := range d.Sections {
-			fmt.Fprintf(tw, "    %s\t%s\t%s", s.Anchor, s.Number, s.Heading)
+			Fprintf(tw, "    %s\t%s\t%s", s.Anchor, s.Number, s.Heading)
 			if len(stale) > 0 {
-				fmt.Fprintf(tw, "\t%s", strings.Join(stale[s.Anchor], ", "))
+				Fprintf(tw, "\t%s", strings.Join(stale[s.Anchor], ", "))
 			}
 			fmt.Fprintln(tw)
 		}
@@ -669,10 +669,10 @@ func DocDetailRender(w io.Writer, d model.DocDetail) {
 	if len(d.Edges) > 0 || len(d.EdgesIn) > 0 {
 		fmt.Fprintln(w, "\nedges:")
 		for _, e := range d.Edges {
-			fmt.Fprintf(w, "  %s %s %s\n", cmp.Or(DocRef(d.Doc), d.Slug), e.Type, docEdgeTarget(e))
+			Fprintf(w, "  %s %s %s\n", cmp.Or(DocRef(d.Doc), d.Slug), e.Type, docEdgeTarget(e))
 		}
 		for _, e := range d.EdgesIn {
-			fmt.Fprintf(w, "  %s %s %s\n", docEdgeTarget(e), e.Type, cmp.Or(DocRef(d.Doc), d.Slug))
+			Fprintf(w, "  %s %s %s\n", docEdgeTarget(e), e.Type, cmp.Or(DocRef(d.Doc), d.Slug))
 		}
 	}
 	InlineRefsRender(w, d.InlineRefs)
@@ -694,15 +694,14 @@ func DocNoteLine(n model.DocNote) string {
 	if n.Task != "" {
 		who += " (" + n.Task + ")"
 	}
-	return fmt.Sprintf("**note** — %s, %s: %s",
-		who, LocalTime(n.CreatedAt), strings.Join(strings.Fields(string(n.Body)), " "))
+	return OneLine(fmt.Sprintf("**note** — %s, %s: %s",
+		who, LocalTime(n.CreatedAt), strings.TrimSpace(string(n.Body))))
 }
 
 // DocNoteRender prints the one-line confirmation `lode doc note` answers with:
 // the anchor the note landed on and the note itself.
 func DocNoteRender(w io.Writer, d model.Doc, n model.DocNote) {
-	fmt.Fprintf(w, "noted on %s#%s: %s\n", DocRef(d), n.Anchor,
-		strings.Join(strings.Fields(string(n.Body)), " "))
+	Fprintf(w, "noted on %s#%s: %s\n", DocRef(d), n.Anchor, n.Body)
 }
 
 // docPatchedMarker is what a section amended in place since it was last
@@ -810,11 +809,11 @@ func DocPatchRender(w io.Writer, d model.Doc, res model.DocPatchResult, reviewer
 	if len(res.ChangedAnchors) > 0 {
 		sections = strings.Join(res.ChangedAnchors, ", ")
 	}
-	fmt.Fprintf(w, "patched %s v%d: %s, changed %s\n",
+	Fprintf(w, "patched %s v%d: %s, changed %s\n",
 		d.FormatRef(), res.NewVersion, res.Classification, sections)
 	if res.Classification == "substantive" {
 		if len(reviewers) > 0 {
-			fmt.Fprintf(w, "awaiting review again from %s\n", strings.Join(reviewers, ", "))
+			Fprintf(w, "awaiting review again from %s\n", strings.Join(reviewers, ", "))
 		}
 	} else {
 		fmt.Fprintln(w, "recorded as a note on the document")
@@ -824,7 +823,7 @@ func DocPatchRender(w io.Writer, d model.Doc, res model.DocPatchResult, reviewer
 		for i, id := range res.UnexecutedCoveringPlans {
 			ids[i] = strconv.FormatInt(id, 10)
 		}
-		fmt.Fprintf(w, "covering plans nobody has claimed work from yet: %s\n", strings.Join(ids, ", "))
+		Fprintf(w, "covering plans nobody has claimed work from yet: %s\n", strings.Join(ids, ", "))
 	}
 }
 

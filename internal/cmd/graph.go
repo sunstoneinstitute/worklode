@@ -125,7 +125,7 @@ func newGraphTriplesCmd() *cobra.Command {
 			if output != "" {
 				return os.WriteFile(output, doc, 0o644)
 			}
-			_, err = cmd.OutOrStdout().Write(doc)
+			_, err = cli.Exact(cmd.OutOrStdout()).Write(doc)
 			return err
 		},
 	}
@@ -315,7 +315,7 @@ not apply to them.`,
 			}
 			out, err := runDeriveLocal(cmd.Context(), root, host, owner, name, dryRun, c,
 				derive.Options{AllowEmpty: allowEmpty})
-			fmt.Fprint(cmd.OutOrStdout(), out)
+			fmt.Fprint(cli.Exact(cmd.OutOrStdout()), out)
 			return err
 		},
 	}

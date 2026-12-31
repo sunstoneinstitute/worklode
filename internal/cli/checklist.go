@@ -35,7 +35,7 @@ func ChecklistRender(w io.Writer, items []model.ChecklistItem) {
 		if it.Checked {
 			mark = "x"
 		}
-		fmt.Fprintf(tw, "%d\t[%s]\t%s\n", it.Ordinal, mark, it.Title)
+		Fprintf(tw, "%d\t[%s]\t%s\n", it.Ordinal, mark, it.Title)
 	}
 	tw.Flush()
 }

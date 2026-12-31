@@ -20,6 +20,9 @@ import (
 //
 // Callers must treat a nil writer as "use my existing output unchanged."
 //
+// The pager gets clean text (Printable): less -R holds back most sequences of
+// others, but $PAGER can be any program.
+//
 // The external pager is exec'd lazily, on the first byte written, so a
 // command that fails before producing any output prints its error and exits
 // without ever launching an empty pager (WL-331). A pager that turns out to
@@ -36,11 +39,11 @@ func Pager(enabled bool, out, errOut io.Writer) (io.Writer, func()) {
 	}
 	l := &lazyPager{
 		ttyFd:    uintptr(fd),
-		start:    func() (io.Writer, func(), error) { return startPager(pagerArgv(), out, errOut) },
-		fallback: out,
+		start:    func() (io.Writer, func(), error) { return startPager(pagerArgv(), Raw(out), Raw(errOut)) },
+		fallback: Raw(out),
 		note:     errOut,
 	}
-	return l, l.cleanup
+	return Printable(l), l.cleanup
 }
 
 // lazyPager defers exec'ing the external pager to the first byte written:

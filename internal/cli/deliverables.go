@@ -49,7 +49,7 @@ func (c *Client) ReportDeliverable(ctx context.Context, id string, in model.Repo
 // It names the provenance because that is the whole point of the write: the
 // state now on the deliverable is a person's claim, not an observed fact.
 func DeliverableReportRender(w io.Writer, d model.Deliverable) {
-	fmt.Fprintf(w, "reported %s %s (user-reported)\n", d.ID, d.ReportedState)
+	Fprintf(w, "reported %s %s (user-reported)\n", d.ID, d.ReportedState)
 }
 
 // DeliverableTable prints deliverables with their reported state, artifact
@@ -82,22 +82,22 @@ func DeliverableTable(w io.Writer, ds []model.Deliverable) {
 // against Artifact (WL-RULE-121) — the deliverable itself carries no state of
 // its own.
 func DeliverableRender(w io.Writer, d model.DeliverableDetail) {
-	fmt.Fprintf(w, "%s  %s\n", d.ID, d.Name)
-	fmt.Fprintf(w, "  project:   %s\n", d.Project)
-	fmt.Fprintf(w, "  milestone: %s\n", dash(d.Milestone))
-	fmt.Fprintf(w, "  artifact:  %s\n", dash(d.Artifact))
-	fmt.Fprintf(w, "  url:       %s\n", dash(d.URL))
+	Fprintf(w, "%s  %s\n", d.ID, d.Name)
+	Fprintf(w, "  project:   %s\n", d.Project)
+	Fprintf(w, "  milestone: %s\n", dash(d.Milestone))
+	Fprintf(w, "  artifact:  %s\n", dash(d.Artifact))
+	Fprintf(w, "  url:       %s\n", dash(d.URL))
 	state := d.ReportedState
 	if state == "" {
 		state = "declared"
 	}
 	if d.ReportedAt != nil {
-		fmt.Fprintf(w, "  state:     %s (reported %s)\n", state, LocalTime(*d.ReportedAt))
+		Fprintf(w, "  state:     %s (reported %s)\n", state, LocalTime(*d.ReportedAt))
 	} else {
-		fmt.Fprintf(w, "  state:     %s\n", state)
+		Fprintf(w, "  state:     %s\n", state)
 	}
-	fmt.Fprintf(w, "  created:   %s by %s\n", LocalTime(d.CreatedAt), dash(d.CreatedBy))
-	fmt.Fprintf(w, "  updated:   %s\n", LocalTime(d.UpdatedAt))
+	Fprintf(w, "  created:   %s by %s\n", LocalTime(d.CreatedAt), dash(d.CreatedBy))
+	Fprintf(w, "  updated:   %s\n", LocalTime(d.UpdatedAt))
 	if d.Description != "" {
 		fmt.Fprintf(w, "\n%s\n", d.Description)
 	}

@@ -5,7 +5,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -24,6 +23,6 @@ func (c *Client) ProjectRally(ctx context.Context, id string) (model.Rally, []by
 // tree — reusing BlockerTreeRender, since a rally's membership is exactly
 // the blocker tree rooted at it.
 func RallyRender(w io.Writer, rally model.Rally) {
-	fmt.Fprintf(w, "%s  %s\n", rally.Task.ID, rally.Task.Title)
+	Fprintf(w, "%s  %s\n", rally.Task.ID, rally.Task.Title)
 	BlockerTreeRender(w, rally.Blockers)
 }

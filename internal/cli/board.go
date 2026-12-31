@@ -49,12 +49,12 @@ func BoardRender(w io.Writer, b model.Board) {
 		return actorName(actor)
 	}
 
-	fmt.Fprintf(w, "== %s ==\n", b.Project)
+	Fprintf(w, "== %s ==\n", b.Project)
 	summaryItems(w, "PAST DUE", b.Summary.PastDue)
 	summaryItems(w, "AWAITING REVIEW", b.Summary.AwaitingReview)
 
 	if len(b.Summary.Workloads) > 0 {
-		fmt.Fprintf(w, "\nCREW\n")
+		Fprintf(w, "\nCREW\n")
 		tbl := newTable(
 			holderColumn("NAME"),
 			column{header: "AVAILABILITY"},
@@ -70,7 +70,7 @@ func BoardRender(w io.Writer, b model.Board) {
 		tbl.flush(w)
 	}
 
-	fmt.Fprintf(w, "\nTASKS\n")
+	Fprintf(w, "\nTASKS\n")
 	if len(b.Tasks) == 0 {
 		fmt.Fprintln(w, "(none)")
 		return
@@ -95,7 +95,7 @@ func summaryItems(w io.Writer, label string, items []model.SummaryItem) {
 	if len(items) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "\n%s\n", label)
+	Fprintf(w, "\n%s\n", label)
 	tbl := newTable(column{header: "ID"}, titleColumn("LABEL"), column{header: "DUE"})
 	for _, it := range items {
 		tbl.add(it.ID, it.Label, dash(it.Due))

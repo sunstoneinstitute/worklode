@@ -46,7 +46,7 @@ func (c *Client) DeleteMilestone(ctx context.Context, id string, cascade bool) (
 // named, because a milestone's grouping is not recorded anywhere the caller
 // can go back and read, and re-attaching is the only undo.
 func MilestoneDeletionRender(w io.Writer, d model.MilestoneDeletion) {
-	fmt.Fprintf(w, "deleted milestone %s  %s\n", d.Milestone.ID, d.Milestone.Title)
+	Fprintf(w, "deleted milestone %s  %s\n", d.Milestone.ID, d.Milestone.Title)
 	for _, l := range []struct {
 		label string
 		ids   []string
@@ -56,7 +56,7 @@ func MilestoneDeletionRender(w io.Writer, d model.MilestoneDeletion) {
 		{"dropped references", d.References},
 	} {
 		if len(l.ids) > 0 {
-			fmt.Fprintf(w, "  %s (%d): %s\n", l.label, len(l.ids), strings.Join(l.ids, ", "))
+			Fprintf(w, "  %s (%d): %s\n", l.label, len(l.ids), strings.Join(l.ids, ", "))
 		}
 	}
 }
@@ -94,12 +94,12 @@ func progressCell(done, total int) string {
 // DeliverableTable so a milestone's children render exactly like their own
 // listings do.
 func MilestoneRender(w io.Writer, d model.MilestoneDetail) {
-	fmt.Fprintf(w, "%s  %s\n", d.ID, d.Title)
-	fmt.Fprintf(w, "  project:  %s\n", d.Project)
-	fmt.Fprintf(w, "  position: %d\n", d.Position)
-	fmt.Fprintf(w, "  created:  %s by %s\n", LocalTime(d.CreatedAt), dash(d.CreatedBy))
-	fmt.Fprintf(w, "  updated:  %s\n", LocalTime(d.UpdatedAt))
-	fmt.Fprintf(w, "  progress: tasks %s, deliverables %s\n",
+	Fprintf(w, "%s  %s\n", d.ID, d.Title)
+	Fprintf(w, "  project:  %s\n", d.Project)
+	Fprintf(w, "  position: %d\n", d.Position)
+	Fprintf(w, "  created:  %s by %s\n", LocalTime(d.CreatedAt), dash(d.CreatedBy))
+	Fprintf(w, "  updated:  %s\n", LocalTime(d.UpdatedAt))
+	Fprintf(w, "  progress: tasks %s, deliverables %s\n",
 		progressCell(d.Progress.TasksClosed, d.Progress.TasksTotal),
 		progressCell(d.Progress.DeliverablesLive, d.Progress.DeliverablesTotal))
 	if len(d.Tasks) > 0 {

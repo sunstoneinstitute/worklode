@@ -51,40 +51,40 @@ func RefRenameRender(w io.Writer, res model.RefRenameResult, files []FileRewrite
 		verb = "Would rename"
 	}
 	for _, r := range res.Renames {
-		fmt.Fprintf(w, "%s %s %s → %s\n", verb, r.Kind, r.From, r.To)
+		Fprintf(w, "%s %s %s → %s\n", verb, r.Kind, r.From, r.To)
 	}
 	total := 0
 	for _, rw := range res.Rewrites {
 		total += rw.Citations
 	}
-	fmt.Fprintf(w, "Backbone: %d citations in %d fields\n", total, len(res.Rewrites))
+	Fprintf(w, "Backbone: %d citations in %d fields\n", total, len(res.Rewrites))
 	for _, rw := range res.Rewrites {
-		fmt.Fprintf(w, "  %s %s  %d\n", rw.Where, rw.Field, rw.Citations)
+		Fprintf(w, "  %s %s  %d\n", rw.Where, rw.Field, rw.Citations)
 	}
 	if files != nil {
-		fmt.Fprintf(w, "Files: %d\n", len(files))
+		Fprintf(w, "Files: %d\n", len(files))
 		for _, f := range files {
-			fmt.Fprintf(w, "  %s  %d\n", f.Path, f.Citations)
+			Fprintf(w, "  %s  %d\n", f.Path, f.Citations)
 		}
 	}
 	if prs != nil {
-		fmt.Fprintf(w, "Open pull requests: %d\n", len(prs))
+		Fprintf(w, "Open pull requests: %d\n", len(prs))
 		for _, p := range prs {
-			fmt.Fprintf(w, "  %s#%d  %d", p.Repo, p.Number, p.Citations)
+			Fprintf(w, "  %s#%d  %d", p.Repo, p.Number, p.Citations)
 			if p.Error != "" {
-				fmt.Fprintf(w, "  ERROR: %s", p.Error)
+				Fprintf(w, "  ERROR: %s", p.Error)
 			}
 			fmt.Fprintln(w)
 		}
 	}
 	if branch != nil {
-		fmt.Fprintf(w, "Branch %s: %d commit messages", branch.Branch, branch.Commits)
+		Fprintf(w, "Branch %s: %d commit messages", branch.Branch, branch.Commits)
 		switch {
 		case branch.Commits == 0 || branch.NewHead == "":
 		case branch.Pushed:
-			fmt.Fprintf(w, ", %.12s → %.12s, pushed", branch.OldHead, branch.NewHead)
+			Fprintf(w, ", %.12s → %.12s, pushed", branch.OldHead, branch.NewHead)
 		default:
-			fmt.Fprintf(w, ", %.12s → %.12s, NOT pushed: %s", branch.OldHead, branch.NewHead, branch.PushError)
+			Fprintf(w, ", %.12s → %.12s, NOT pushed: %s", branch.OldHead, branch.NewHead, branch.PushError)
 		}
 		fmt.Fprintln(w)
 	}
@@ -105,5 +105,5 @@ func RenamedNotice(w io.Writer, asked, current string) {
 	if a[1] == c[1] && a[3] == c[3] && rule(a[2]) && rule(c[2]) {
 		return
 	}
-	fmt.Fprintf(w, "%s was renamed to %s.\n", asked, current)
+	Fprintf(w, "%s was renamed to %s.\n", asked, current)
 }

@@ -95,7 +95,7 @@ func runListen(cmd *cobra.Command, c *cli.Client, in model.ClaimNextInput, inter
 
 	out := cmd.OutOrStdout()
 	asJSON := jsonOut(cmd)
-	enc := json.NewEncoder(out)
+	enc := json.NewEncoder(cli.JSON(out))
 	header := false
 
 	// lastID suppresses the repeat: an unclaimed pick is returned by every
@@ -138,7 +138,7 @@ func runListen(cmd *cobra.Command, c *cli.Client, in model.ClaimNextInput, inter
 			// Transport failures and server-side 5xx are what a long-lived
 			// listener exists to ride out, so they warn and retry rather than
 			// ending the watch.
-			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %v; retrying in %s\n", err, backoff)
+			cli.Fprintf(cmd.ErrOrStderr(), "warning: %v; retrying in %s\n", err, backoff)
 			if !sleepCtx(ctx, backoff) {
 				return nil
 			}

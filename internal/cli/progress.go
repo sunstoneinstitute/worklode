@@ -33,11 +33,11 @@ func (c *Client) SpecProgress(ctx context.Context, id int64) (model.SpecProgress
 // with its tasks indented under it, each with its stall reason in words.
 // Tasks the reader may not see are counted under their plan, never named.
 func SpecProgressRender(w io.Writer, sp model.SpecProgress) {
-	fmt.Fprintf(w, "%s  %s  %s\n", sp.Ref, sp.Title, sp.Status)
-	fmt.Fprintf(w, "sections: %s\n", progressStates(sp.Sections))
-	fmt.Fprintf(w, "next: %s\n", sp.Next.Text)
+	Fprintf(w, "%s  %s  %s\n", sp.Ref, sp.Title, sp.Status)
+	Fprintf(w, "sections: %s\n", progressStates(sp.Sections))
+	Fprintf(w, "next: %s\n", sp.Next.Text)
 	if len(sp.Counts) > 0 {
-		fmt.Fprintln(w, stallCounts(sp.Counts))
+		Fprintln(w, stallCounts(sp.Counts))
 	}
 	for _, p := range sp.Plans {
 		fmt.Fprintln(w)
@@ -45,7 +45,7 @@ func SpecProgressRender(w io.Writer, sp model.SpecProgress) {
 		if len(p.BlockedBy) > 0 {
 			line += "  blocked by " + strings.Join(p.BlockedBy, ", ")
 		}
-		fmt.Fprintln(w, line)
+		Fprintln(w, line)
 		for _, t := range p.Tasks {
 			line := fmt.Sprintf("  %s  %s  ", t.ID, t.Title)
 			switch {
@@ -59,10 +59,10 @@ func SpecProgressRender(w io.Writer, sp model.SpecProgress) {
 			if t.PR != 0 {
 				line += fmt.Sprintf("  PR #%d", t.PR)
 			}
-			fmt.Fprintln(w, line)
+			Fprintln(w, line)
 		}
 		if hidden := p.Landed + p.Open - len(p.Tasks); hidden > 0 {
-			fmt.Fprintf(w, "  %d more task(s) you may not read\n", hidden)
+			Fprintf(w, "  %d more task(s) you may not read\n", hidden)
 		}
 	}
 }
@@ -111,7 +111,7 @@ func ProgressTable(w io.Writer, p model.ProjectProgress) {
 			fmt.Fprintln(w)
 		}
 		printed = true
-		fmt.Fprintf(w, "%s · %d  (%s)\n", progressGroupLabels[g.Key], len(g.Specs), progressGroupHelp[g.Key])
+		Fprintf(w, "%s · %d  (%s)\n", progressGroupLabels[g.Key], len(g.Specs), progressGroupHelp[g.Key])
 		tbl := newTable(
 			column{header: "REF"},
 			titleColumn("TITLE"),
@@ -128,7 +128,7 @@ func ProgressTable(w io.Writer, p model.ProjectProgress) {
 		tbl.flush(w)
 	}
 	if !printed {
-		fmt.Fprintf(w, "no specs in %s\n", p.Project)
+		Fprintf(w, "no specs in %s\n", p.Project)
 	}
 }
 

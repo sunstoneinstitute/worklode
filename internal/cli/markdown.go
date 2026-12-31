@@ -34,7 +34,7 @@ func Markdown(w io.Writer, body string) {
 		fmt.Fprintf(w, "%s\n", strings.TrimRight(body, "\n"))
 		return
 	}
-	fmt.Fprintf(w, "%s\n", renderStyled(body, clampWidth(width)))
+	fmt.Fprintf(Raw(w), "%s\n", renderStyled(Clean(body), clampWidth(width)))
 }
 
 // blobRef matches a root-relative blob destination in a markdown body.
@@ -53,7 +53,7 @@ func MarkdownWithBase(w io.Writer, body, server string) {
 // terminalFd reports w's file descriptor when w is an interactive terminal.
 // Writers without an Fd (buffers in tests, pipes in scripts) are not.
 func terminalFd(w io.Writer) (int, bool) {
-	f, ok := w.(interface{ Fd() uintptr })
+	f, ok := Raw(w).(interface{ Fd() uintptr })
 	if !ok {
 		return 0, false
 	}
