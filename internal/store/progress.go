@@ -1,5 +1,5 @@
 // progress.go is the single bulk read behind WL-SPEC-85's progress view: one
-// project's specs, their sections, the plans covering them, the tasks those
+// project's specs, their requirements, the plans covering them, the tasks those
 // plans minted, and where each open task sits. Every step is one query over
 // the whole project — a per-document round trip here would be a query per
 // spec on a corpus that only grows.
@@ -203,26 +203,29 @@ SELECT d.id, coalesce(d.number, 0), d.title, d.status, coalesce(p.key, ''), coal
 	return out, nil
 }
 
-// progressSections attaches each spec's sections in document order. Scoped
-// to specs' own keys, not the whole project, so a caller that already
-// narrowed progressDocs to one spec reads only that spec's sections.
+// liveRequirement is the SQL condition that rules row r is what the Progress
+// page counts: a requirement that is neither superseded nor withdrawn.
+func liveRequirement(r string) string {
+	return r + ".kind = '" + designdoc.RuleKindRequirement + "' AND " + r + ".status IN ('draft', 'accepted')"
+}
+
+// progressSections attaches the sections of each spec that arrange a live
+// requirement, in document order. Nothing else in a spec is work a plan builds
+// once: not a heading or template text such as "Non-goals", and no rule of
+// another kind. Scoped to specs' own keys, not the whole project, so a caller
+// that already narrowed progressDocs to one spec reads only that spec's.
 func (s *Store) progressSections(ctx context.Context, projectID string, specs map[int64]*progress.Spec) error {
 	ids := slices.Collect(maps.Keys(specs))
 	if len(ids) == 0 {
 		return nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT sec.doc_id, sec.anchor, sec.heading, sec.depth,
-       coalesce((SELECT bool_and(dr.heading IS NOT NULL OR r.kind NOT IN ('requirement', 'catalogue'))
-                   FROM doc_rules dr LEFT JOIN rules r ON r.id = dr.rule_id
-                  WHERE dr.doc_id = sec.doc_id AND dr.position = sec.position), false),
-       coalesce((SELECT `+ruleRefSQL("rp", "r")+`
-                   FROM doc_rules dr JOIN rules r ON r.id = dr.rule_id
-                   JOIN projects rp ON rp.id = r.project_id
-                  WHERE dr.doc_id = sec.doc_id AND dr.position = sec.position
-                  LIMIT 1), '')
+SELECT sec.doc_id, sec.anchor, sec.heading, sec.depth, `+ruleRefSQL("rp", "r")+`
   FROM doc_sections sec
   JOIN docs d ON d.id = sec.doc_id
+  JOIN doc_rules dr ON dr.doc_id = sec.doc_id AND dr.position = sec.position
+  JOIN rules r ON r.id = dr.rule_id AND `+liveRequirement("r")+`
+  JOIN projects rp ON rp.id = r.project_id
  WHERE d.project_id = $1 AND d.kind = 'spec' AND d.deleted_at IS NULL
    AND d.id = ANY($2)
  ORDER BY sec.doc_id, sec.position`, projectID, ids)
@@ -234,7 +237,7 @@ SELECT sec.doc_id, sec.anchor, sec.heading, sec.depth,
 	for rows.Next() {
 		var docID int64
 		var sec progress.Section
-		if err := rows.Scan(&docID, &sec.Anchor, &sec.Heading, &sec.Depth, &sec.NotOwed, &sec.Rule); err != nil {
+		if err := rows.Scan(&docID, &sec.Anchor, &sec.Heading, &sec.Depth, &sec.Rule); err != nil {
 			return fmt.Errorf("scan progress section: %w", err)
 		}
 		if spec := specs[docID]; spec != nil {

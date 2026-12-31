@@ -66,7 +66,7 @@ async function openPage(hash = "") {
 }
 
 const row = (ref: string) => screen.getByRole("link", { name: ref }).closest("li")!
-const chevron = (ref: string) => screen.getByRole("button", { name: `Plans and sections of ${ref}` })
+const chevron = (ref: string) => screen.getByRole("button", { name: `Plans and requirements of ${ref}` })
 const group = (name: string) => screen.getByRole("region", { name: new RegExp(`^${name}`) })
 const posted = () => requests.filter((request) => request.method === "POST").map(({ path, body }) => ({ path, body }))
 
@@ -84,7 +84,7 @@ async function press(name: string, confirm: string, where: HTMLElement) {
 }
 
 describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336)", () => {
-  it("shows the rally, the four counts, the section bar and its legend, with no percentage", async () => {
+  it("shows the rally, the four counts, the bar of requirements and its legend, with no percentage", async () => {
     await openPage()
     await waitFor(() => expect(document.title).toBe("Worklode: Progress · Worklode"))
     const band = screen.getByRole("region", { name: "Rally" })
@@ -97,8 +97,8 @@ describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336
       "No execution record 1",
       "Built 0",
     ])
-    expect(screen.getByRole("img", { name: "Built: 1 section, In progress: 2 sections, Accepted, no execution record: 1 section, Unplanned: 1 section" })).toBeInTheDocument()
-    expect(screen.getByTitle("In progress: 2 sections")).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Built: 1 requirement, In progress: 2 requirements, Accepted, no execution record: 1 requirement, Unplanned: 1 requirement" })).toBeInTheDocument()
+    expect(screen.getByTitle("In progress: 2 requirements")).toBeInTheDocument()
     for (const legend of [
       "Built 1 all tasks of a plan for it have landed",
       "In progress 2 work on a plan for it is under way",
@@ -114,10 +114,21 @@ describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336
   it("groups the specs in the server's order and leaves an empty group out", async () => {
     await openPage()
     const headings = within(screen.getByRole("main")).getAllByRole("heading", { level: 2 })
-    expect(headings.map((heading) => heading.textContent)).toEqual(["Sections", "Active 1", "Needs planning 1", "No execution record 1"])
+    expect(headings.map((heading) => heading.textContent)).toEqual(["Requirements", "Active 1", "Needs planning 1", "No execution record 1"])
     expect(group("Active")).toHaveTextContent("Accepted plans have open tasks.")
     expect(group("Needs planning")).toHaveTextContent("Somebody has to write or accept a plan.")
     expect(group("No execution record")).toHaveTextContent("A plan is accepted but has no tasks. The work may be done all the same.")
+  })
+
+  it("lists the specs with nothing to build last, and counts them nowhere", async () => {
+    const terms: ProgressSpec = { doc: 12, ref: "WL-SPEC-12", title: "Terms", group: "no_requirements", next: { kind: "none", text: "no requirements" }, sections: [], plans: [], acts: [] }
+    progressDb.progress.groups!.at(-1)!.specs = [terms]
+    await openPage()
+    const headings = within(screen.getByRole("main")).getAllByRole("heading", { level: 2 })
+    expect(headings.at(-1)).toHaveTextContent("No requirements 1")
+    expect(group("No requirements")).toContainElement(row("WL-SPEC-12"))
+    expect(group("No requirements")).toHaveTextContent("Nothing in them to build, so the figures above leave them out.")
+    expect(screen.getAllByRole("term").map((term) => term.nextElementSibling?.textContent)).toEqual(["1", "1", "1", "0"])
   })
 
   it("shows a spec's link, title, cells, next act, open work and planning task", async () => {
@@ -127,16 +138,16 @@ describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336
     expect(within(icons).getByRole("link", { name: "WL-SPEC-4" })).toHaveAttribute("title", "WL-SPEC-4 · Icon set")
     expect(icons).toHaveTextContent("2 open tasks in WL-PLAN-5")
     expect(icons).toHaveTextContent("1 your turn · 1 failing")
-    const cells = within(within(icons).getByRole("group", { name: "Sections of WL-SPEC-4" })).getAllByRole("button")
+    const cells = within(within(icons).getByRole("group", { name: "Requirements of WL-SPEC-4" })).getAllByRole("button")
     expect(cells.map((cell) => cell.getAttribute("aria-label"))).toEqual([
-      "§1 Icons · Built · WL-PLAN-5",
-      "§1.1 Sizes · In progress · WL-PLAN-5, WL-PLAN-8",
-      "§1.2 Colours · In progress · WL-PLAN-5",
+      "WL-REQ-11 Icons · Built · WL-PLAN-5",
+      "WL-REQ-12 Sizes · In progress · WL-PLAN-5, WL-PLAN-8",
+      "WL-REQ-13 Colours · In progress · WL-PLAN-5",
     ])
     expect(within(row("WL-SPEC-6")).getByRole("link", { name: "Planning: WL-30" })).toHaveAttribute("href", "/tasks/WL-30")
   })
 
-  it("opens a row on its plans and sections, by its button or by a click beside them", async () => {
+  it("opens a row on its plans and requirements, by its button or by a click beside them", async () => {
     await openPage()
     expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "false")
     fireEvent.click(chevron("WL-SPEC-4"))
@@ -154,8 +165,9 @@ describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336
     ])
     expect(second).toHaveTextContent("Plan awaiting acceptance")
     const table = within(row("WL-SPEC-4")).getByRole("table")
-    expect(within(table).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Section", "Heading", "State", "Plans"])
-    expect(within(table).getByRole("row", { name: "§1.1 Sizes In progress WL-PLAN-5, WL-PLAN-8" })).toBeInTheDocument()
+    expect(within(table).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Requirement", "Heading", "State", "Plans"])
+    expect(within(table).getByRole("row", { name: "WL-REQ-12 Sizes In progress WL-PLAN-5, WL-PLAN-8" })).toBeInTheDocument()
+    expect(within(table).getByRole("link", { name: "WL-REQ-12" })).toHaveAttribute("href", "/projects/p1/rule/12")
 
     fireEvent.click(screen.getByText("Launch plan"))
     expect(row("WL-SPEC-3")).toHaveTextContent("No plan covers this spec.")
@@ -186,7 +198,7 @@ describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336
     progressDb.progress = { project: "p1", event_cursor: 0, counts: {}, bar: [], groups: [{ key: "active", specs: null }] }
     const { unmount } = await openPage()
     expect(screen.getByText("No active rally")).toBeInTheDocument()
-    expect(screen.getByText("No sections owe work.")).toBeInTheDocument()
+    expect(screen.getByText("No spec holds a requirement.")).toBeInTheDocument()
     expect(screen.getByText("No spec in this project is current.")).toBeInTheDocument()
     unmount()
     server.use(http.get("/api/v1/projects/p1", () => HttpResponse.json({ id: "p1", key: "WL", name: "Worklode", has_specs: false })))
@@ -202,7 +214,7 @@ describe("cells (WL-REQ-1782)", () => {
     fireEvent.pointerEnter(cell, { pointerType: "mouse" })
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument()
     const tip = await screen.findByRole("tooltip")
-    expect(tip).toHaveTextContent("§1 Icons · Built · WL-PLAN-5")
+    expect(tip).toHaveTextContent("WL-REQ-11 Icons · Built · WL-PLAN-5")
     expect(tip).toHaveClass("pointer-events-none")
     expect(within(tip).queryByRole("link")).not.toBeInTheDocument()
     fireEvent.pointerLeave(cell)
@@ -211,7 +223,7 @@ describe("cells (WL-REQ-1782)", () => {
 
   it("is one tab stop that the arrow keys move along", async () => {
     await openPage()
-    const cells = within(screen.getByRole("group", { name: "Sections of WL-SPEC-4" })).getAllByRole("button")
+    const cells = within(screen.getByRole("group", { name: "Requirements of WL-SPEC-4" })).getAllByRole("button")
     expect(cells.map((cell) => cell.tabIndex)).toEqual([0, -1, -1])
     act(() => cells[0].focus())
     fireEvent.keyDown(cells[0], { key: "ArrowRight" })
@@ -223,11 +235,11 @@ describe("cells (WL-REQ-1782)", () => {
     expect(cells[2]).toHaveFocus()
   })
 
-  it("pins on a click, with a link to each plan that opens the row at that plan", async () => {
+  it("pins on a click, with a link to the requirement and one to each plan that opens the row at that plan", async () => {
     const { router } = await openPage()
     fireEvent.click(screen.getByRole("button", { name: /Sizes · In progress/ }))
     const tip = await screen.findByRole("dialog", { name: /Sizes · In progress/ })
-    expect(within(tip).getAllByRole("link").map((link) => link.textContent)).toEqual(["Go to WL-PLAN-5", "Go to WL-PLAN-8"])
+    expect(within(tip).getAllByRole("link").map((link) => link.textContent)).toEqual(["Open WL-REQ-12", "Go to WL-PLAN-5", "Go to WL-PLAN-8"])
     expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "false")
     fireEvent.click(within(tip).getByRole("link", { name: "Go to WL-PLAN-8" }))
     expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "true")
