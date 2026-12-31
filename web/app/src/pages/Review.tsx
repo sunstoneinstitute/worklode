@@ -1,12 +1,11 @@
 import { useParams } from "@tanstack/react-router"
-import { HttpError, useReview, useReviewGuide } from "@/api/queries"
+import { useReview, useReviewGuide } from "@/api/queries"
 import type { Review as ReviewData, ReviewGuide } from "@/api/queries"
 import { ThreadItem } from "@/editor/CommentPanel"
-import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { AppLink } from "@/components/view/app-link"
 import { Main } from "@/components/view/main"
+import { QueryPage } from "@/components/view/page"
 import { usePageTitle } from "@/hooks/use-page-title"
-import { NotFound } from "@/pages/NotFound"
 
 /**
  * A review, read-only (WL-REQ-1775): its subject, reviewers, each round's
@@ -17,10 +16,11 @@ import { NotFound } from "@/pages/NotFound"
 export function Review() {
   const { reviewId } = useParams({ from: "/projects/$projectId/reviews/$reviewId" })
   const review = useReview(reviewId)
-  if (review.error instanceof HttpError && review.error.status === 404) return <NotFound />
-  if (review.isError) return <Main className="p-5 pt-8 lg:p-page"><LoadError message="Couldn't load this review." onRetry={() => void review.refetch()} /></Main>
-  if (!review.data) return <Main className="p-5 pt-8 lg:p-page"><LoadingBlock label="Loading review" className="h-64" /></Main>
-  return <ReviewBody review={review.data} id={reviewId} />
+  return (
+    <QueryPage query={review} noun="this review">
+      {(data) => <ReviewBody review={data} id={reviewId} />}
+    </QueryPage>
+  )
 }
 
 function ReviewBody({ review, id }: { review: ReviewData; id: string }) {
