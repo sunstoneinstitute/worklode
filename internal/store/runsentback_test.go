@@ -278,3 +278,30 @@ func TestReopenedTaskStartsAfresh(t *testing.T) {
 	}
 	mustState(t, f.s, first.Task, "in_progress")
 }
+
+// TestBeatWithALongHistory: a runner's beat stays quick after many runs. Postgres
+// would compile the read of what earlier runs left, which took 15 seconds here.
+func TestBeatWithALongHistory(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	old, a := f.leftPR(model.ParkReview)
+	const attempts, left = 6000, 60
+	f.exec(`INSERT INTO tasks (id, project_id, title, body, priority, state, kind, concern, created_by, created_at, updated_at)
+	  SELECT 'WL-' || (100000 + g), project_id, 't', '', priority, CASE WHEN g <= $2::int THEN 'in_review' ELSE 'merged' END,
+	         kind, concern, created_by, created_at, updated_at FROM tasks, generate_series(1, $3::int) g WHERE id = $1`, a.Task, left, attempts)
+	f.exec(`INSERT INTO run_attempts (run_id, task_id, request_id, lease_id, repo, branch, worktree, budget_micros, head_sha, pr_number,
+	         started_at, updated_at, state, park_reason, ended_at)
+	  SELECT run_id, 'WL-' || (100000 + g), 'x' || g, lease_id, repo, 'b' || g, worktree, 1, md5(g::text), 100000 + g,
+	         started_at, updated_at, state, park_reason, ended_at FROM run_attempts, generate_series(1, $3::int) g WHERE id = $1 AND run_id = $2`,
+		a.ID, old.ID, attempts)
+	f.exec(`ANALYZE`)
+	r := f.start(nil)
+	at := time.Now()
+	r, err := f.s.RunnerBeat(t.Context(), r.ID, "stig", model.RunnerInput{Runner: "r1", Epoch: 1})
+	if err != nil || len(r.PullRequests) != maxPullRequests {
+		t.Fatalf("the runner is told of %d pull requests, %v, want %d", len(r.PullRequests), err, maxPullRequests)
+	}
+	if took := time.Since(at); took > 5*time.Second {
+		t.Errorf("a beat took %s", took)
+	}
+}
