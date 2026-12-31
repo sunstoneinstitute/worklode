@@ -157,25 +157,41 @@ and talks to Anthropic itself. It has no tools but those that work in the task's
 sandbox, and no sandbox sees the login. The person makes a token for it with
 claude setup-token, or signs in to a directory of the runner's own with
 CLAUDE_CONFIG_DIR=<directory> claude auth login and names that with --claude-dir.
+The token is the better way. With a directory Claude Code tells the agents the
+e-mail address of the account. The runner then takes that address out of its
+logs and reports, and does not push a commit that holds it, unless --author
+names it. That goes for a commit too which the owner made with that address on a
+task's branch. The conversation of an agent stays in the directory until its
+sandbox is removed.
+
 Before each start of an agent the runner asks Claude Code which login it uses,
 and takes no other than this one. An API key or a second login that Claude Code
-finds on this machine stops the run.
+finds on this machine stops the run. So do settings for Claude Code that an
+administrator made (/etc/claude-code), and a login directory that does not
+belong to a personal subscription (Pro or Max). Of a token Claude Code does not
+say what kind of subscription it belongs to.
 
-Such a runner needs exactly one --allow-starter: the owner of the login. Nobody
-else's run may use it.
+Such a runner needs exactly one --allow-starter: the owner of the login. It
+drives only the runs that this person started with lode run start --on-plan, and
+they take only tasks which that person filed, is assigned to or named. Nothing
+can check that the login belongs to that person: that is your word.
 
 Extra usage must be switched off for that account, at claude.ai under Settings,
-Usage. At the first sign that answers are billed beyond the plan, or could be,
-the run ends, and its report says so first. The runner finds that out with one
-small request before the first task.
+Usage. The runner asks with one small request before the first task. When the
+answer does not say clearly that it is off, the run ends there, and its report
+says so first. It also ends at the first sign that answers are billed beyond the
+plan, or could be. Some accounts get no word about it. If you have seen on
+claude.ai that extra usage is off, --allow-unknown-extra-usage lets the runner go
+on without that word. If you are wrong, the agents cost real money, up to
+--max-plan-budget in a night. When the answer is that it is on, no flag helps.
 
 Budgets still count on a plan, at list price, though nobody pays it. The runner
 adds up what Claude Code says it used, so an agent may go over its limit by one
 answer. That costs no money. --max-plan-budget takes the place of --max-budget,
 so that one machine can have a value for each. Each counts only the runs that are
-paid its way. A run keeps the way it began with, and a runner that pays the other
-way refuses it. The small requests of the runner
-count for no task.
+paid its way. The person who starts a run says which way that is, and a runner of
+the other kind leaves it alone. An answer that is cut off counts by its length,
+and rather too much. The small requests of the runner count for no task.
 
 When a limit of the plan is reached, the agents keep their work and wait. They go
 on when the limit resets, if that is before the run's time is up. Otherwise the
@@ -325,7 +341,8 @@ next runner goes on with the same conversation.`,
 	f.StringArrayVar(&o.starters, "allow-starter", nil, "drive only runs that this person started, by the name lode run show prints; may be repeated, except with --on-plan")
 	f.BoolVar(&o.plan.on, "on-plan", false, "let the agents draw on a person's own Claude subscription in place of a key; needs that person's login")
 	f.StringVar(&maxPlanBudget, "max-plan-budget", "", "with --on-plan, in place of --max-budget: the same at list price, which nobody pays")
-	f.StringVar(&o.plan.dir, "claude-dir", "", "with --on-plan, in place of a token: the CLAUDE_CONFIG_DIR in which the owner signed in to Claude Code")
+	f.StringVar(&o.plan.dir, "claude-dir", "", "with --on-plan, in place of a token: the CLAUDE_CONFIG_DIR in which the owner signed in to Claude Code; the agents then learn the account's e-mail address")
+	f.BoolVar(&o.plan.unknown, "allow-unknown-extra-usage", false, "with --on-plan: work also when Claude does not say whether extra usage is switched off; if it is on, this costs real money")
 	f.StringVar(&o.plan.program, "claude", "", "with --on-plan: the program Claude Code on this machine (default: claude in PATH)")
 	f.StringVar(&o.providerURL, "provider-url", "https://api.anthropic.com", "the model provider's address")
 	f.StringVar(&o.credentials, "credentials-dir", "", "directory with the credential files (default $CREDENTIALS_DIRECTORY)")
@@ -642,7 +659,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	}
 	spends := runner.Meter(s.meter)
 	if o.plan.on {
-		if s.host, err = newPlanHost(o, runDir, creds, launcher, s.meter, s.prices, secrets, say); err != nil {
+		if s.host, err = newPlanHost(o, runDir, creds, launcher, s.meter, s.prices, secrets, author.Address, say); err != nil {
 			s.close()
 			return nil, err
 		}

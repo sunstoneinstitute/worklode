@@ -16,21 +16,25 @@ import (
 // on. Whatever nobody knows is not taken for off.
 func TestExtra(t *testing.T) {
 	for said, want := range map[string]extra{
-		`{"status":"allowed","overageStatus":"rejected","overageDisabledReason":"org_level_disabled"}`:      extraOff,
-		`{"status":"allowed","overageStatus":"rejected","overageDisabledReason":"overage_not_provisioned"}`: extraOff,
-		`{"status":"allowed","overageStatus":"allowed"}`:                                                    extraOn,
-		`{"status":"allowed","overageStatus":"allowed_warning"}`:                                            extraOn,
-		`{"status":"allowed","overageStatus":"rejected","overageDisabledReason":"out_of_credits"}`:          extraOn,
-		`{"status":"allowed","overageEnabled":true}`:                                                        extraOn,
-		`{"status":"allowed","overageEnabled":false}`:                                                       extraOff,
-		`{"status":"allowed"}`:                                                                                                      extraUnknown,
-		`{"status":"allowed","isUsingOverage":false}`:                                                                               extraUnknown,
-		`{"status":"allowed","overageStatus":"rejected"}`:                                                                           extraUnknown,
-		`{"status":"allowed","overageStatus":"rejected","overageDisabledReason":"fetch_error"}`:                                     extraUnknown,
-		`{"status":"allowed","overageStatus":"allowed","isUsingOverage":true}`:                                                      extraBilled,
-		`{"status":"allowed","overageStatus":"rejected","overageInUse":true}`:                                                       extraBilled,
-		`{"status":"allowed_warning","rateLimitType":"overage"}`:                                                                    extraBilled,
-		`{"status":"rejected","rateLimitType":"overage","overageDisabledReason":"no_limits_configured","overageStatus":"rejected"}`: extraOff,
+		`{"status":"allowed","overageStatus":"rejected","overageDisabledReason":"org_level_disabled"}`:       extraOff,
+		`{"status":"allowed","overageStatus":"rejected","overageDisabledReason":"overage_not_provisioned"}`:  extraOff,
+		`{"status":"allowed","overageStatus":"allowed"}`:                                                     extraOn,
+		`{"status":"allowed","overageStatus":"allowed_warning"}`:                                             extraOn,
+		`{"status":"allowed","overageStatus":"rejected","overageDisabledReason":"out_of_credits"}`:           extraOn,
+		`{"status":"allowed","overageStatus":"rejected","overageDisabledReason":"org_level_disabled_until"}`: extraOn,
+		`{"status":"allowed","overageStatus":"rejected","overageDisabledReason":"no_limits_configured"}`:     extraUnknown,
+		`{"status":"allowed","overageStatus":"rejected","overageDisabledReason":"a reason that is new"}`:     extraUnknown,
+		`{"status":"allowed","overageDisabledReason":"org_level_disabled"}`:                                  extraUnknown,
+		`{"status":"allowed","overageEnabled":true}`:                                                         extraOn,
+		`{"status":"allowed","overageEnabled":false}`:                                                        extraOff,
+		`{"status":"allowed"}`:                                                                                                    extraUnknown,
+		`{"status":"allowed","isUsingOverage":false}`:                                                                             extraUnknown,
+		`{"status":"allowed","overageStatus":"rejected"}`:                                                                         extraUnknown,
+		`{"status":"allowed","overageStatus":"rejected","overageDisabledReason":"fetch_error"}`:                                   extraUnknown,
+		`{"status":"allowed","overageStatus":"allowed","isUsingOverage":true}`:                                                    extraBilled,
+		`{"status":"allowed","overageStatus":"rejected","overageInUse":true}`:                                                     extraBilled,
+		`{"status":"allowed_warning","rateLimitType":"overage"}`:                                                                  extraBilled,
+		`{"status":"rejected","rateLimitType":"overage","overageDisabledReason":"org_level_disabled","overageStatus":"rejected"}`: extraOff,
 	} {
 		var l limitInfo
 		if err := json.Unmarshal([]byte(said), &l); err != nil {
@@ -93,6 +97,29 @@ func TestLoginCheck(t *testing.T) {
 	}
 }
 
+// Only what one person pays for is drawn on. A token does not say what it
+// belongs to.
+func TestKindOfSubscription(t *testing.T) {
+	token, dir := Login{Token: testLogin}, Login{Dir: "/owner"}
+	for kind, ok := range map[string]bool{
+		"max": true, "pro": true, "Claude Max": true, "Claude Pro": true, "team": false, "Claude Team": false, "enterprise": false,
+		"Claude Enterprise": false, "free": false, "Claude subscription": false, "max_new": false,
+	} {
+		if got := dir.wrong(&account{SubscriptionType: kind}); (got == "") != ok || !ok && !strings.Contains(got, kind) {
+			t.Errorf("a directory with %q: %q", kind, got)
+		}
+		if got := token.wrong(&account{TokenSource: "CLAUDE_CODE_OAUTH_TOKEN", SubscriptionType: kind}); (got == "") != ok {
+			t.Errorf("a token with %q: %q", kind, got)
+		}
+	}
+	if got := dir.wrong(&account{}); got == "" {
+		t.Error("a directory of which nobody says the kind is let through")
+	}
+	if got := token.wrong(&account{TokenSource: "CLAUDE_CODE_OAUTH_TOKEN"}); got != "" {
+		t.Errorf("a token of which nobody says the kind: %q", got)
+	}
+}
+
 // Lines that are no events are passed over, and one without an end is not kept
 // in memory.
 func TestEvents(t *testing.T) {
@@ -137,6 +164,13 @@ func TestUntrustedAnswers(t *testing.T) {
 	} {
 		if got, err := call(script); err == nil {
 			t.Errorf("%s: it was taken for %+v", name, got)
+		}
+	}
+	// It does not get to keep this machine busy for as long as a command may run.
+	for name, script := range map[string]string{"an answer": "yes", "errors": "yes >&2", "no pipe signal": "trap '' PIPE; yes"} {
+		began := time.Now()
+		if _, err := call(script); err == nil || !strings.Contains(err.Error(), "longer than") || time.Since(began) > 5*time.Second {
+			t.Errorf("%s without an end: %v after %s", name, err, time.Since(began))
 		}
 	}
 	if _, err := call("echo went wrong >&2; exit 3"); err == nil || !strings.Contains(err.Error(), "went wrong") {

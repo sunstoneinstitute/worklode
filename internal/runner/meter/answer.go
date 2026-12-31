@@ -18,6 +18,10 @@ type Answer struct {
 // Add takes in the next usage object of the answer. The counts are cumulative.
 func (a *Answer) Add(usage json.RawMessage) { a.r.merge(readUsage(usage)) }
 
+// AtLeast raises the output to a number of tokens. It is for an answer that was
+// cut off before its use was known.
+func (a *Answer) AtLeast(output int64) { a.r.tokens.Output = max(a.r.tokens.Output, output) }
+
 // Tokens is what the answer has used so far, and at which speed.
 func (a *Answer) Tokens() (rates.Tokens, string) {
 	speed := a.r.speed

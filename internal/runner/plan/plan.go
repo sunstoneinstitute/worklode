@@ -20,8 +20,9 @@
 //     to the model (login.go).
 //
 // The limits of a task hold, but not to the cent: an agent is stopped after the
-// answer that passed them. The night stops at once when answers may be paid for
-// per token (extra usage).
+// answer that passed them. The night starts only when the provider says that
+// extra usage is switched off, and stops at once when answers may be paid for
+// per token.
 package plan
 
 import (
@@ -63,6 +64,9 @@ type Config struct {
 	// Program is Claude Code, as an absolute path.
 	Program string
 	Login   Login
+	// Managed is where this machine's administrator keeps settings for the
+	// program. Empty is where the program looks; only tests set another.
+	Managed string
 	Model   string
 	Effort  string // empty is the model's own
 	// OutputTokens is the longest answer an agent may ask for. 0 is the
@@ -71,6 +75,9 @@ type Config struct {
 	// Serve is the command that serves the agent's tools (Serve in tools.go).
 	// The command of Box.Tools follows it.
 	Serve []string
+	// AllowUnknown lets a night go on when nobody says whether extra usage is
+	// switched off, for an owner who has looked. It never allows more than that.
+	AllowUnknown bool
 
 	Box Box
 	// Proxy is the sandboxes' way out: to the server and to packages. It must
@@ -80,6 +87,9 @@ type Config struct {
 
 	// Blank takes credentials out of what a person reads. Optional.
 	Blank func(string) string
+	// Hide is told the address of the account, which Blank then takes out too,
+	// and which must not be pushed. Optional.
+	Hide func(email string)
 	// Now is the clock. It defaults to the real one.
 	Now func() time.Time
 	// Log takes one plain line per thing that happened. Optional.
@@ -105,6 +115,7 @@ type Host struct {
 	mu       sync.Mutex
 	launches map[int64]*launch
 	account  subscription
+	email    string // of the account, once it is known
 	paused   bool
 	running  int           // how many programs run
 	news     chan struct{} // closed when anything of the above has changed
@@ -137,6 +148,9 @@ type record struct {
 	Prompt   string `json:"prompt,omitempty"`
 	// Session is the program's name for the conversation, once it has begun.
 	Session string `json:"session,omitempty"`
+	// Sessions are all that this launch has ever had, also those without an
+	// answer.
+	Sessions []string `json:"sessions,omitempty"`
 	// Next is what the agent is told next, other than to go on.
 	Next string `json:"next,omitempty"`
 	// Finishing is set once the agent says it is done, until its sandbox agrees.
@@ -192,6 +206,12 @@ func New(cfg Config) (*Host, error) {
 		news: make(chan struct{}), gate: make(chan struct{}),
 	}
 	h.ctx, h.stop = context.WithCancel(context.Background())
+	if b, err := os.ReadFile(h.emailFile()); err == nil && len(b) > 0 {
+		h.email = string(b)
+		if cfg.Hide != nil {
+			cfg.Hide(h.email)
+		}
+	}
 	return h, nil
 }
 
@@ -360,9 +380,14 @@ func (h *Host) Export(ctx context.Context, agentID int64, w io.Writer) error {
 
 // Remove implements runner.Launcher. The agent's readable log stays.
 func (h *Host) Remove(ctx context.Context, agentID int64) error {
-	_, err := h.hush(agentID)
+	l, err := h.hush(agentID)
 	if err := errors.Join(err, h.cfg.Box.Remove(ctx, agentID)); err != nil {
 		return err
+	}
+	if l != nil {
+		if err := h.cfg.Login.forget(h.read(l).Sessions...); err != nil {
+			return fmt.Errorf("remove the conversation of agent %d from the login directory: %w", agentID, err)
+		}
 	}
 	h.mu.Lock()
 	delete(h.launches, agentID)

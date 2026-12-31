@@ -98,8 +98,10 @@ type toolAnswer struct {
 
 // callTools hands a request to a sandbox. Whatever comes back was made by an
 // agent's machine: it is read as one JSON object of a limited size, and only
-// its text is used.
-func callTools(ctx context.Context, argv, env []string, request []byte) (toolAnswer, error) {
+// its text is used. A longer one ends the call.
+func callTools(given context.Context, argv, env []string, request []byte) (toolAnswer, error) {
+	ctx, giveUp := context.WithCancel(given)
+	defer giveUp()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // the launcher's own command
 	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
@@ -109,7 +111,7 @@ func callTools(ctx context.Context, argv, env []string, request []byte) (toolAns
 	// The end of its input is how a call is given up: then the command that runs
 	// in the sandbox ends too.
 	cmd.Cancel, cmd.WaitDelay = stdin.Close, 10*time.Second
-	out, said := limited{max: maxAnswer}, tail{}
+	out, said := limited{max: maxAnswer, full: giveUp}, limited{max: maxAnswer, full: giveUp}
 	cmd.Stdout, cmd.Stderr = &out, &said
 	if err := cmd.Start(); err != nil {
 		return toolAnswer{}, err
@@ -117,10 +119,10 @@ func callTools(ctx context.Context, argv, env []string, request []byte) (toolAns
 	_, werr := stdin.Write(append(request, '\n'))
 	err = cmd.Wait()
 	stdin.Close()
-	if ctx.Err() != nil {
-		return toolAnswer{}, ctx.Err()
+	if given.Err() != nil {
+		return toolAnswer{}, given.Err()
 	}
-	if out.over {
+	if out.over || said.over {
 		return toolAnswer{}, fmt.Errorf("its answer is longer than %d bytes", maxAnswer)
 	}
 	var a *toolAnswer
@@ -128,7 +130,7 @@ func callTools(ctx context.Context, argv, env []string, request []byte) (toolAns
 		if err = errors.Join(err, werr); err == nil {
 			err = errors.New("its answer cannot be read")
 		}
-		if s := said.String(); s != "" {
+		if s := clip(string(said.b[max(0, len(said.b)-4000):])); s != "" {
 			err = fmt.Errorf("%w: %s", err, s)
 		}
 		return toolAnswer{}, err
@@ -146,18 +148,23 @@ func shown(s string) string {
 	return s
 }
 
-// limited keeps the first bytes of what is written to it.
+// limited keeps what is written to it, up to max bytes. With more it takes
+// nothing at all any more, and calls full.
 type limited struct {
 	b    []byte
 	max  int
+	full func()
 	over bool
 }
 
 func (l *limited) Write(b []byte) (int, error) {
-	if room := l.max - len(l.b); len(b) > room {
-		l.b, l.over = append(l.b, b[:room]...), true
-	} else {
-		l.b = append(l.b, b...)
+	if l.over || len(l.b)+len(b) > l.max {
+		l.over = true
+		l.full()
+		return 0, errTooLong // the other side finds its output closed
 	}
+	l.b = append(l.b, b...)
 	return len(b), nil
 }
+
+var errTooLong = errors.New("too long")

@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -72,12 +73,15 @@ func (h *Host) environment(dir string) []string {
 			env = append(env, name+"="+v)
 		}
 	}
-	if h.cfg.Login.Dir != "" {
-		env = append(env, "CLAUDE_CONFIG_DIR="+h.cfg.Login.Dir)
-	} else {
-		env = append(env, "CLAUDE_CONFIG_DIR="+filepath.Join(dir, "config"), "CLAUDE_CODE_OAUTH_TOKEN="+h.cfg.Login.Token)
+	env = append(env, "CLAUDE_CONFIG_DIR="+h.configDir(dir))
+	if h.cfg.Login.Token != "" {
+		env = append(env, "CLAUDE_CODE_OAUTH_TOKEN="+h.cfg.Login.Token)
 	}
 	return append(env, h.env...)
+}
+
+func (h *Host) configDir(dir string) string {
+	return cmp.Or(h.cfg.Login.Dir, filepath.Join(dir, "config"))
 }
 
 // furnish makes the directories that a program finds: an empty one to work in,
@@ -250,6 +254,9 @@ func (p *program) end() {
 	})
 	p.drain(0)
 }
+
+// kill ends the program and all it started at once.
+func (p *program) kill() { _ = syscall.Kill(-p.pid, syscall.SIGKILL) }
 
 // drain waits until the program has ended and all it printed is read, for as
 // long as it takes when patience is 0. It could not end while nobody reads.

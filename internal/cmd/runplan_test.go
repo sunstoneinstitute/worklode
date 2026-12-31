@@ -73,6 +73,7 @@ func TestRunServeOnAPlan(t *testing.T) {
 		"two people":          {[]string{"1", "--on-plan", "--allow-starter", "ann", "--allow-starter", "bob"}, "exactly one --allow-starter"},
 		"two logins":          {[]string{"1", "--on-plan", "--allow-starter", "ann", "--claude-dir", t.TempDir()}, "keep one"},
 		"a login and a key":   {[]string{"1", "--claude-dir", t.TempDir()}, "--claude-dir is for a runner with --on-plan"},
+		"extra usage, a key":  {[]string{"1", "--allow-unknown-extra-usage"}, "--allow-unknown-extra-usage is for a runner with --on-plan"},
 		"a provider's place":  {[]string{"1", "--on-plan", "--allow-starter", "ann", "--provider-url", "https://provider.example"}, "none of the others can be"},
 		"no program":          {[]string{"1", "--on-plan", "--allow-starter", "ann", "--claude", "/no/such/claude"}, "needs Claude Code on this machine"},
 		"no cap":              {[]string{"--on-plan", "--allow-starter", "ann"}, "say with --max-plan-budget"},
@@ -99,6 +100,24 @@ func TestRunServeOnAPlan(t *testing.T) {
 	put(t, filepath.Join(creds, "claude-token"), "sk-ant-api03-MadeUpForThisTest00000000000000000000")
 	if _, err := call("1", "--on-plan", "--allow-starter", "ann"); err == nil || !strings.Contains(err.Error(), "billed per token") {
 		t.Errorf("an API key for a login: %v", err)
+	}
+}
+
+// TestRunServeWithManagedSettings starts nothing where an administrator's
+// settings come before the runner's.
+func TestRunServeWithManagedSettings(t *testing.T) {
+	n, creds, _, start := serviceBed(t, "alice")
+	claude, err := plantest.Install(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(creds, "claude-token"), madeUpLogin)
+	managed := t.TempDir()
+	put(t, filepath.Join(managed, "managed-settings.json"), "{}")
+	n.plan = planOptions{on: true, program: claude.Program(), managed: managed, self: []string{"/no/such/tools"}}
+	err = <-start("m").done
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(managed, "managed-settings.json")) {
+		t.Errorf("it ended with %v", err)
 	}
 }
 

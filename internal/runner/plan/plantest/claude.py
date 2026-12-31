@@ -14,17 +14,25 @@ an answer of the model with 100 tokens in and 10 out, and `call <out> [<bytes in
     write, append, commit, sh, result    as there, each through a tool
     sleep, hang                          between two answers
     crash                                kills this program, once
+    broken <bytes> [hang]                an answer that breaks off after so much
+                                         text and input of a tool, with as many
+                                         tokens of thinking that it does not show.
+                                         Then it hangs, or asks again
 
 What it says of the account comes from claude.json beside it, if there is one:
 
     account   what it says of its login, in place of the truth
     status    the same for `auth status`
     limit     members of rate_limit_info
+    limit_asked  the same in place of limit, for a start without tools
+    silent    true: not a word about the plan
     reject    {"after": <answers>, "until": <unix time>}: the plan's limit is
               reached after so many answers of all starts, until then
     fail      {"times": n, "status": 529, "word": "overloaded"}: so many answers fail
     tools     more tools than it was given
     mute      true: answers come without their use
+    sent      true: an organization sends settings with the login
+    init      false: no line that says which tools it has
 
 It writes each start to starts.jsonl beside it, with its arguments, its
 environment and its directory.
@@ -50,6 +58,9 @@ STRICT = {
     "--permission-mode": "dontAsk", "--allowedTools": "mcp__task",
 }
 
+
+EMAIL = "owner@made-up.example"
+FINISH = "the file named by $WORKLODE_RESULT holds your result"
 
 DEFAULT = [
     'sh mkdir -p standin && echo "$WORKLODE_PURPOSE" >>"standin/$WORKLODE_TASK.txt"',
@@ -91,9 +102,16 @@ def counter(name, add=0):
 def status():
     signed = os.path.exists(os.path.join(CONFIG, ".credentials.json"))
     said = {"loggedIn": bool(TOKEN) or signed, "authMethod": "oauth_token" if TOKEN else "claude.ai" if signed else "none", "apiProvider": "firstParty", "configDirectory": CONFIG}
+    if signed and not TOKEN:
+        said.update(subscriptionType="max", email=EMAIL)
     said.update(setting("status", {}))
     print(json.dumps(said, indent=2))
     sys.exit(0 if said["loggedIn"] else 1)
+
+
+def conversation(session):
+    """Where it is kept, by the directory that the program works in."""
+    return os.path.join(CONFIG, "projects", re.sub(r"[^a-zA-Z0-9]", "-", os.getcwd()), session + ".jsonl")
 
 
 def option(name):
@@ -136,11 +154,12 @@ class Talk:
     def __init__(self):
         self.model, self.server = option("--model"), Server(option("--mcp-config"))
         self.id = option("--resume") or str(uuid.uuid4())
-        self.file = os.path.join(CONFIG, "projects", self.id + ".json")
+        self.file = conversation(self.id)
+        if setting("sent", False):
+            with open(os.path.join(CONFIG, "remote-settings.json"), "w") as f:
+                f.write("{}")
         self.kept = {"prompt": "", "steps": None, "done": 0, "input": 0, "output": 0, "crashed": 0}
         if option("--resume"):
-            if not os.path.exists(self.file):
-                sys.exit(f"No conversation found with session ID: {self.id}")
             with open(self.file) as f:
                 self.kept = json.load(f)
         self.budget = float(option("--max-budget-usd"))
@@ -160,9 +179,11 @@ class Talk:
     def limit(self, **more):
         info = {"status": "allowed", "rateLimitType": "five_hour", "resetsAt": int(time.time()) + 7200, "overageStatus": "rejected",
                 "overageDisabledReason": "org_level_disabled", "isUsingOverage": False, "unifiedWindows": {"five_hour": {"utilization": 0.4}}}
-        info.update(setting("limit", {}))
+        given = setting("limit", {})
+        info.update(given if self.server.child else setting("limit_asked", given))
         info.update(more)
-        emit(type="rate_limit_event", rate_limit_info={k: v for k, v in info.items() if v is not None})
+        if not setting("silent", False):
+            emit(type="rate_limit_event", rate_limit_info={k: v for k, v in info.items() if v is not None})
 
     def answer(self, tokens_in=100, tokens_out=10, text=None, call=None):
         """One answer of the model. False means that there is none, and the end."""
@@ -181,7 +202,6 @@ class Talk:
         counter("answers", 1)
         usage = {} if setting("mute", False) else {"input_tokens": tokens_in, "output_tokens": 1, "service_tier": "standard"}
         emit(type="stream_event", event={"type": "message_start", "message": {"id": "msg_1", "model": self.model, "usage": usage}}, session_id=self.id)
-        self.limit()
         content = [{"type": "text", "text": text}] if text else []
         if call:
             content.append({"type": "tool_use", "id": "toolu_1", "name": f"mcp__task__{call[0]}", "input": call[1]})
@@ -189,10 +209,24 @@ class Talk:
         usage = {} if setting("mute", False) else {"output_tokens": tokens_out}
         emit(type="stream_event", event={"type": "message_delta", "delta": {}, "usage": usage}, session_id=self.id)
         emit(type="stream_event", event={"type": "message_stop"}, session_id=self.id)
+        self.limit()
         self.kept["input"] += tokens_in
         self.kept["output"] += tokens_out
         self.keep()
         return True
+
+    def broken(self, size, hang):
+        counter("answers", 1)
+        emit(type="stream_event", event={"type": "message_start", "message": {"id": "msg_1", "model": self.model, "usage": {"input_tokens": 100, "output_tokens": 1}}}, session_id=self.id)
+        emit(type="system", subtype="thinking_tokens", estimated_tokens=size, estimated_tokens_delta=size)
+        for delta in ({"type": "thinking_delta", "thinking": "hmm"}, {"type": "text_delta", "text": "x" * size}, {"type": "input_json_delta", "partial_json": "x" * size}):
+            emit(type="stream_event", event={"type": "content_block_delta", "index": 0, "delta": delta}, session_id=self.id)
+        while hang:
+            time.sleep(3600)
+        emit(type="stream_event", event={"type": "message_stop"}, session_id=self.id)
+        emit(type="user", message={"role": "user", "content": [{"type": "text", "text": "Your response above was cut off mid-stream."}]})
+        self.kept["input"] += 100
+        self.kept["output"] += 1
 
     def tool(self, name, given):
         got = self.server.ask("tools/call", {"name": name, "arguments": given})
@@ -203,7 +237,7 @@ class Talk:
     def script(self, said):
         """The steps for a message."""
         purpose, texts = "", [said]
-        if "$WORKLODE_RESULT holds your result" in said:
+        if FINISH in said:
             purpose, texts = "continue", [self.kept["prompt"]]
         elif not BLOCK.search(said):
             try:
@@ -245,6 +279,10 @@ class Talk:
         elif verb == "sleep":
             time.sleep(float(rest))
             return True
+        elif verb == "broken":
+            size, _, hang = rest.partition(" ")
+            self.broken(int(size), hang == "hang")
+            return self.answer(text="Where was I?")
         elif verb == "hang":
             while True:
                 time.sleep(3600)
@@ -261,13 +299,17 @@ class Talk:
         self.tool(*call)
         return True
 
-    def hear(self, said):
+    def introduce(self):
         emit(type="system", subtype="init", session_id=self.id, claude_code_version="0.0.0", model=self.model,
              tools=self.server.tools + setting("tools", []), slash_commands=[], skills=[],
              mcp_servers=[{"name": self.server.name, "status": "connected"}] if self.server.child else [])
+
+    def hear(self, said):
+        if setting("init", True):
+            self.introduce()
         if not self.server.child:
             return self.answer(text="ready") and self.end()
-        if self.kept["steps"] is None or "$WORKLODE_RESULT holds your result" in said:
+        if self.kept["steps"] is None or FINISH in said:
             if not self.answer(text="I look at the task."):
                 return None
             self.kept["prompt"] = self.kept["prompt"] or said
@@ -289,11 +331,15 @@ def main():
     for name, value in STRICT.items():
         if name not in sys.argv or value is not None and option(name) != value:
             sys.exit(f"stand-in: {name} is missing or wrong")
+    session = option("--resume")
+    if session and not os.path.exists(conversation(session)):
+        emit(type="result", subtype="error_during_execution", is_error=True, session_id=session, usage={"input_tokens": 0}, modelUsage={})
+        sys.exit(f"No conversation found with session ID: {session}")
     talk = None
     for line in sys.stdin:
         message = json.loads(line)
         if message["type"] == "control_request":
-            account = {"apiProvider": "firstParty", **({"tokenSource": "CLAUDE_CODE_OAUTH_TOKEN"} if TOKEN else {"subscriptionType": "Claude Max"})}
+            account = {"apiProvider": "firstParty", **({"tokenSource": "CLAUDE_CODE_OAUTH_TOKEN"} if TOKEN else {"subscriptionType": "Claude Max", "email": EMAIL})}
             emit(type="control_response", response={"subtype": "success", "request_id": message["request_id"], "response": {"account": setting("account", account)}})
         elif message["type"] == "user":
             talk = talk or Talk()

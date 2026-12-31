@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -57,12 +61,27 @@ func (l Login) wrong(a *account) string {
 	case l.Dir != "" && a.TokenSource != "" && a.TokenSource != "claude.ai":
 		return "it uses another login than that of " + l.Dir + " (" + clip(a.TokenSource) + ")"
 	}
-	return ""
+	return l.notPersonal(a.SubscriptionType)
+}
+
+// personal are the subscriptions of one person. The use of others may be billed
+// to an organization, by the seat or by the token.
+var personal = []string{"pro", "max"}
+
+// notPersonal says why a night may not draw on this kind of subscription, or
+// nothing. The program names it like "max" in one place and like "Claude Max"
+// in the other. It never names that of a token.
+func (l Login) notPersonal(kind string) string {
+	if kind == "" && l.Token != "" || slices.Contains(personal, strings.TrimPrefix(strings.ToLower(kind), "claude ")) {
+		return ""
+	}
+	return fmt.Sprintf("the kind of its subscription is %q, and a night may only draw on a person's own (%s)", clip(kind), strings.Join(personal, " or "))
 }
 
 // status asks the program itself how it is signed in, before it is used. For a
 // directory it is the only place that shows a token that came from elsewhere.
-func (l Login) status(ctx context.Context, program string, env []string, cwd string) error {
+// email is the address of the account, if the program names it.
+func (l Login) status(ctx context.Context, program string, env []string, cwd string) (email string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, "auth", "status") //nolint:gosec // the operator's program
@@ -73,14 +92,14 @@ func (l Login) status(ctx context.Context, program string, env []string, cwd str
 		Method       string `json:"authMethod"`
 		Provider     string `json:"apiProvider"`
 		KeySource    string `json:"apiKeySource"`
-		ConfigDir    string `json:"configDirectory"`
+		Email        string `json:"email"`
 		Subscription string `json:"subscriptionType"`
 	}
 	if jerr := json.Unmarshal(out, &said); jerr != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return "", ctx.Err()
 		}
-		return fmt.Errorf("ask Claude Code how it is signed in: %w", errors.Join(err, jerr))
+		return "", fmt.Errorf("ask Claude Code how it is signed in: %w", errors.Join(err, jerr))
 	}
 	want := "oauth_token"
 	if l.Dir != "" {
@@ -88,27 +107,128 @@ func (l Login) status(ctx context.Context, program string, env []string, cwd str
 	}
 	switch {
 	case !said.LoggedIn:
-		return &refused{"Claude Code is not signed in" + l.again()}
+		return said.Email, &refused{"Claude Code is not signed in" + l.again()}
 	case said.KeySource != "" || said.Method == "api_key":
-		return &refused{"Claude Code found an API key on this machine, and that is billed per token. Take it away"}
+		return said.Email, &refused{"Claude Code found an API key on this machine, and that is billed per token. Take it away"}
 	case said.Method != want || said.Provider != "" && said.Provider != "firstParty":
-		return &refused{fmt.Sprintf("Claude Code found another login on this machine than the one it was given (%s in place of %s). Take it away", clip(said.Method), want)}
+		return said.Email, &refused{fmt.Sprintf("Claude Code found another login on this machine than the one it was given (%s in place of %s). Take it away", clip(said.Method), want)}
+	}
+	if wrong := l.notPersonal(said.Subscription); wrong != "" {
+		return said.Email, &refused{"Claude Code does not work with this login: " + wrong}
+	}
+	return said.Email, nil
+}
+
+// check looks at everything that can be known before the program is started for
+// an agent: whose settings it would obey, and how it is signed in.
+func (h *Host) check(ctx context.Context, dir string) (email string, err error) {
+	if err := h.unmanaged(dir); err != nil {
+		return "", err
+	}
+	return h.cfg.Login.status(ctx, h.cfg.Program, h.environment(dir), filepath.Join(dir, "cwd"))
+}
+
+func (h *Host) unmanaged(dir string) error {
+	return unmanaged(cmp.Or(h.cfg.Managed, managedDir()), h.configDir(dir))
+}
+
+// managedDir is where the administrator of a machine keeps settings that Claude
+// Code obeys whatever its arguments say. They can start programs on it.
+func managedDir() string {
+	if runtime.GOOS == "darwin" {
+		return "/Library/Application Support/ClaudeCode"
+	}
+	return "/etc/claude-code"
+}
+
+// unmanaged refuses a machine, or an account, on which somebody else's settings
+// come before ours. The program itself does not say that it found some.
+func unmanaged(dir, configDir string) error {
+	in, err := os.ReadDir(dir)
+	switch {
+	case err != nil && !missing(err):
+		return &refused{"The runner cannot see whether this machine has settings of its own for Claude Code, which could start programs here: " + err.Error()}
+	case len(in) > 0:
+		return &refused{"This machine has settings of its own for Claude Code, which come before the runner's and could start programs here: " +
+			filepath.Join(dir, in[0].Name()) + ". Take them away, or let the runner work on another machine"}
+	}
+	name := filepath.Join(configDir, "remote-settings.json")
+	if _, err := os.Lstat(name); !missing(err) {
+		return &refused{"An organization has sent Claude Code settings with this login, which come before the runner's and could start programs here: " + name}
 	}
 	return nil
 }
 
-// SignedIn says why Claude Code would not work with this login on this machine,
-// or nil. It asks the program alone, and not the model. dir is a directory for
-// what the program writes meanwhile.
-func SignedIn(ctx context.Context, program string, l Login, dir string) error {
-	if err := l.check(); err != nil {
+// hide keeps the address of the account out of what others read. With a login
+// directory Claude Code tells it to the agent. It is written down because the
+// next runner may push an agent's work before it has asked the program.
+func (h *Host) hide(email string) {
+	email = strings.TrimSpace(email)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !strings.Contains(email, "@") || email == h.email {
+		return
+	}
+	h.email = email
+	if h.cfg.Hide != nil {
+		h.cfg.Hide(email)
+	}
+	if err := writeFile(h.emailFile(), []byte(email)); err != nil {
+		h.cfg.Log("write down which address to hide: " + err.Error())
+	}
+}
+
+func (h *Host) emailFile() string { return filepath.Join(h.cfg.Dir, "address") }
+
+// aSession is how the program names a conversation.
+var aSession = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// forget removes conversations from a login directory, where the program keeps
+// them beside those of the owner. With a token they are in the directory of the
+// launch and go with it.
+func (l Login) forget(sessions ...string) error {
+	if l.Dir == "" {
+		return nil
+	}
+	all := filepath.Join(l.Dir, "projects")
+	projects, err := os.ReadDir(all)
+	if missing(err) {
+		return nil
+	}
+	errs := []error{err}
+	for _, project := range projects {
+		dir, found := filepath.Join(all, project.Name()), false
+		for _, id := range sessions {
+			if !project.IsDir() || !aSession.MatchString(id) {
+				continue
+			}
+			for _, name := range []string{id + ".jsonl", id} {
+				if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+					found = true
+					errs = append(errs, os.RemoveAll(filepath.Join(dir, name)))
+				}
+			}
+		}
+		if found {
+			_ = os.Remove(dir) // stays when there is anything else in it
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// SignedIn says why Claude Code would not work with cfg's login on this machine,
+// or nil. It asks the program alone, and not the model. Of cfg it needs Program,
+// Login and Managed. Dir is for what the program writes meanwhile.
+func SignedIn(ctx context.Context, cfg Config) error {
+	if err := cfg.Login.check(); err != nil {
 		return err
 	}
-	if err := furnish(dir); err != nil {
+	if err := furnish(cfg.Dir); err != nil {
 		return err
 	}
-	h := Host{cfg: Config{Program: program, Login: l}}
-	return l.status(ctx, program, h.environment(dir), filepath.Join(dir, "cwd"))
+	h := Host{cfg: cfg}
+	_, err := h.check(ctx, cfg.Dir)
+	return err
 }
 
 // again is how the owner signs in again.

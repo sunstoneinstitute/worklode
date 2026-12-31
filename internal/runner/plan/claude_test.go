@@ -46,6 +46,7 @@ func TestClaudeCode(t *testing.T) {
 		p := &provider{t: t}
 		srv := httptest.NewServer(p)
 		t.Cleanup(srv.Close)
+		p.at = srv.URL
 		b := newBed(t)
 		b.stop()
 		b.program = program
@@ -162,6 +163,77 @@ func TestClaudeCode(t *testing.T) {
 			t.Errorf("Stop = %q", got)
 		}
 	})
+	t.Run("no word of extra usage", func(t *testing.T) {
+		b, p := setup(t)
+		p.bare = true
+		b.wait("it stops", func() bool { return b.h.Plan().Stop != "" })
+		if got := b.h.Plan().Stop; !strings.Contains(got, "it said nothing about extra usage") {
+			t.Errorf("Stop = %q", got)
+		}
+	})
+	t.Run("an answer that breaks off", func(t *testing.T) {
+		b, p := setup(t)
+		b.open()
+		p.follow(call("run", `{"command":"echo 1 >a.txt; git add -A; git commit -qm Add"}`), done)
+		p.set(func() { p.breaks = 1 })
+		b.agent(5, 5_000_000, "not a script")
+		if s := b.ended(5); s.Result == nil {
+			t.Fatal("it has no result")
+		}
+		one := int64(100*5 + 2000*10 + 3000/2)
+		if u, want := b.h.Usage(5), 3*(one+50*25)+one+(6000/bytesPerToken+1)*25; u.SpentMicros < want || u.SpentMicros > want+one || len(p.asked()) != 5 {
+			t.Errorf("Usage = %+v after %d requests, want %d", u, len(p.asked()), want)
+		}
+	})
+	t.Run("a login directory", func(t *testing.T) {
+		b, p := setup(t)
+		b.stop()
+		b.login = Login{Dir: filepath.Join(b.dir, "owner")}
+		b.must(os.Mkdir(b.login.Dir, 0o700))
+		b.must(os.WriteFile(filepath.Join(b.login.Dir, ".claude.json"), []byte(`{"oauthAccount":{"accountUuid":"11111111-1111-1111-1111-111111111111","emailAddress":"owner@made-up.example","organizationUuid":"22222222-2222-2222-2222-222222222222"},"hasCompletedOnboarding":true}`), 0o600))
+		signIn := func(kind string) {
+			b.must(os.WriteFile(filepath.Join(b.login.Dir, ".credentials.json"), fmt.Appendf(nil,
+				`{"claudeAiOauth":{"accessToken":%q,"refreshToken":"made-up","expiresAt":%d,"scopes":["user:inference","user:profile"],"subscriptionType":%q}}`,
+				testLogin, time.Now().Add(100*24*time.Hour).UnixMilli(), kind), 0o600))
+		}
+		again := func() {
+			b.start()
+			b.h.env = []string{"ANTHROPIC_BASE_URL=" + p.at}
+		}
+		signIn("enterprise")
+		again()
+		b.wait("it refuses", func() bool { return b.h.Plan().Stop != "" })
+		if got := b.h.Plan().Stop; !strings.Contains(got, `"enterprise"`) || len(p.asked()) != 0 {
+			t.Errorf("Stop = %q, after %d requests", got, len(p.asked()))
+		}
+		b.stop()
+		signIn("max")
+		again()
+		b.open()
+		p.follow(call("run", `{"command":"echo for owner@made-up.example >a.txt; git add -A; git commit -qm Add"}`), done)
+		b.agent(5, 5_000_000, "not a script")
+		if s := b.ended(5); s.Result == nil {
+			t.Fatal("it has no result")
+		}
+		if last := p.asked()[len(p.asked())-1].all; !strings.Contains(last, "email address is owner@made-up.example") {
+			t.Error("Claude Code does not tell the agent the address any more; the help of --claude-dir says so")
+		}
+		if log := read(t, filepath.Join(b.dir, "live.log")); strings.Contains(log, "made-up.example") || !strings.Contains(log, "echo for ***") {
+			t.Errorf("live.log is\n%s", log)
+		}
+		kept := func() []string {
+			all, err := filepath.Glob(filepath.Join(b.login.Dir, "projects", "*", "*"))
+			b.must(err)
+			return all
+		}
+		if got := kept(); len(got) != 1 {
+			t.Errorf("before the end of the agent there are %q", got)
+		}
+		b.must(b.h.Remove(t.Context(), 5))
+		if got := kept(); len(got) != 0 {
+			t.Errorf("after it there are %q", got)
+		}
+	})
 	t.Run("a login that is refused", func(t *testing.T) {
 		b, p := setup(t)
 		p.status = http.StatusUnauthorized
@@ -178,6 +250,8 @@ type provider struct {
 	at      string
 	headers map[string]string
 	status  int
+	bare    bool // no word about the plan
+	breaks  int  // so many answers with tools break off after 6000 bytes
 
 	mu     sync.Mutex
 	steps  []string
@@ -196,10 +270,12 @@ func (p *provider) follow(steps ...string) {
 	p.steps = steps
 }
 
-func (p *provider) limit(until time.Time) {
+func (p *provider) limit(until time.Time) { p.set(func() { p.until = until }) }
+
+func (p *provider) set(change func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.until = until
+	change()
 }
 
 func (p *provider) asked() []question {
@@ -212,7 +288,6 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.at = "http://" + r.Host
 	if got := r.Header.Get("Authorization"); r.URL.Path != "/v1/messages" || got != "Bearer "+testLogin {
 		if r.Method != http.MethodHead {
 			p.t.Errorf("%s %s, with a login of %d characters", r.Method, r.URL, len(got))
@@ -248,7 +323,9 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"status": state, "representative-claim": "five_hour", "reset": fmt.Sprint(reset.Unix()), "overage-status": "rejected",
 		"overage-disabled-reason": "org_level_disabled", "5h-utilization": "0.4", "5h-reset": fmt.Sprint(reset.Unix()), "5h-status": state,
 	} {
-		w.Header().Set("anthropic-ratelimit-unified-"+name, value)
+		if !p.bare {
+			w.Header().Set("anthropic-ratelimit-unified-"+name, value)
+		}
 	}
 	for name, value := range p.headers {
 		w.Header().Set(name, value)
@@ -277,7 +354,12 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	const used = `"input_tokens":100,"cache_creation_input_tokens":2000,"cache_read_input_tokens":3000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":2000}`
-	for _, e := range [][2]string{
+	whole := len(q.Tools) == 0 || p.breaks == 0
+	if !whole {
+		p.breaks--
+		block, delta = `{"type":"text","text":""}`, `{"type":"text_delta","text":"`+strings.Repeat("word ", 1200)+`"}`
+	}
+	for i, e := range [][2]string{
 		{"message_start", fmt.Sprintf(`"message":{"id":"msg_%d","type":"message","role":"assistant","model":%q,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{%s,"output_tokens":1}}`, time.Now().UnixNano(), q.Model, used)},
 		{"content_block_start", `"index":0,"content_block":` + block},
 		{"content_block_delta", `"index":0,"delta":` + delta},
@@ -285,6 +367,11 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		{"message_delta", fmt.Sprintf(`"delta":{"stop_reason":%q,"stop_sequence":null},"usage":{"output_tokens":50}`, why)},
 		{"message_stop", `"z":0`},
 	} {
+		if !whole && i > 2 {
+			w.(http.Flusher).Flush()
+			time.Sleep(200 * time.Millisecond) // the program shows only what it has read
+			panic(http.ErrAbortHandler) // the connection is gone
+		}
 		fmt.Fprintf(w, "event: %s\ndata: {\"type\":%q,%s}\n\n", e[0], e[0], e[1])
 	}
 }

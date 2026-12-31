@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -21,7 +22,9 @@ type planOptions struct {
 	on      bool
 	dir     string   // where that person signed in; empty is the token of claude setup-token
 	program string   // Claude Code; empty is the one in PATH
+	unknown bool     // go on when nobody says whether extra usage is off
 	self    []string // only tests change it: what serves an agent's tools
+	managed string   // only tests change it: this machine's settings for Claude Code
 }
 
 // capFlag is the flag that says what a night may cost, by the way of paying.
@@ -37,6 +40,8 @@ func (o serveOptions) checkPlan() error {
 	switch {
 	case !o.plan.on && o.plan.dir != "":
 		return errors.New("--claude-dir is for a runner with --on-plan")
+	case !o.plan.on && o.plan.unknown:
+		return errors.New("--allow-unknown-extra-usage is for a runner with --on-plan")
 	case !o.plan.on:
 		return nil
 	case len(o.starters) != 1:
@@ -75,12 +80,12 @@ func (o serveOptions) signedIn(ctx context.Context, creds map[string]string) err
 	if err != nil {
 		return err
 	}
-	return plan.SignedIn(ctx, program, l, filepath.Join(o.stateDir, "login"))
+	return plan.SignedIn(ctx, plan.Config{Program: program, Login: l, Managed: o.plan.managed, Dir: filepath.Join(o.stateDir, "login")})
 }
 
 // newPlanHost puts Claude Code on this machine between the runner and the
 // sandboxes. proxy is all that a sandbox reaches.
-func newPlanHost(o serveOptions, runDir string, creds map[string]string, boxes runner.Launcher, proxy runner.Meter, prices *priceBook, secrets *runner.Secrets, say func(string)) (*plan.Host, error) {
+func newPlanHost(o serveOptions, runDir string, creds map[string]string, boxes runner.Launcher, proxy runner.Meter, prices *priceBook, secrets *runner.Secrets, author string, say func(string)) (*plan.Host, error) {
 	box, ok := boxes.(plan.Box)
 	if !ok {
 		return nil, fmt.Errorf("--sandbox %s does not go with --on-plan", o.sandbox)
@@ -99,8 +104,13 @@ func newPlanHost(o serveOptions, runDir string, creds map[string]string, boxes r
 	}
 	return plan.New(plan.Config{
 		Dir: filepath.Join(runDir, "claude"), Logs: filepath.Join(runDir, "live"), Live: filepath.Join(o.stateDir, "live.log"),
-		Program: program, Login: l, Model: o.model, Effort: o.effort, OutputTokens: o.outputTokens, Serve: serve,
-		Box: box, Proxy: proxy, Prices: prices, Blank: secrets.Blank, Log: say, Metrics: o.metrics.plan,
+		Program: program, Login: l, Managed: o.plan.managed, Model: o.model, Effort: o.effort, OutputTokens: o.outputTokens, Serve: serve,
+		AllowUnknown: o.plan.unknown, Box: box, Proxy: proxy, Prices: prices, Log: say, Metrics: o.metrics.plan, Blank: secrets.Blank,
+		Hide: func(email string) {
+			if !strings.EqualFold(email, author) { // the operator has made that one public
+				secrets.Hide(email, "the e-mail address of the Claude account")
+			}
+		},
 	})
 }
 

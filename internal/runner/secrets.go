@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/sunstoneinstitute/worklode/internal/gitexec"
 )
@@ -53,8 +54,11 @@ const maxCredential = 512
 // with the format of one, and the values that it was made with. Nil finds the
 // formats.
 type Secrets struct {
-	exact []string
+	mu    sync.RWMutex
+	exact []known
 }
+
+type known struct{ value, what string }
 
 // NewSecrets returns a Secrets that also knows the values this machine holds.
 // Of one with several lines, like a private key, each long line counts.
@@ -63,11 +67,22 @@ func NewSecrets(values ...string) *Secrets {
 	for _, v := range values {
 		for l := range strings.Lines(v) {
 			if l = strings.TrimSpace(l); len(l) >= 16 && !strings.HasPrefix(l, "-----") {
-				s.exact = append(s.exact, l[:min(len(l), maxCredential)])
+				s.exact = append(s.exact, known{l[:min(len(l), maxCredential)], "a credential of this machine"})
 			}
 		}
 	}
 	return s
+}
+
+// Hide adds a value that is no credential and must not leave this machine
+// either, with what it is.
+func (s *Secrets) Hide(value, what string) {
+	if value == "" || len(value) > maxCredential {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.exact = append(s.exact, known{value, what})
 }
 
 // find calls hit for every credential in b, with what it is and where its value
@@ -94,14 +109,16 @@ func (s *Secrets) find(b []byte, hit func(what string, from, to int)) {
 	if s == nil {
 		return
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	for _, v := range s.exact {
-		for at := 0; ; at += len(v) {
-			i := bytes.Index(b[at:], []byte(v))
+		for at := 0; ; at += len(v.value) {
+			i := bytes.Index(b[at:], []byte(v.value))
 			if i < 0 {
 				break
 			}
 			at += i
-			hit("a credential of this machine", at, at+len(v))
+			hit(v.what, at, at+len(v.value))
 		}
 	}
 }

@@ -71,6 +71,7 @@ func TestNoSecretIsPushed(t *testing.T) {
 		"a private key":         {want: "a private key", work: file(key + "\n" + pemLine + "\n" + pemLine + "\n-----END")},
 		"a key on one line":     {want: "a private key", work: file(`"` + key + `\n` + pemLine + `\n"`)},
 		"this machine's own":    {want: "a credential of this machine", work: file("password: " + machines)},
+		"a person's address":    {want: `"b.txt" holds the address of the account`, work: file("by ann@made-up.example\n")},
 		"the default branch's":  {work: file("again " + another)},
 		"only like a token":     {work: file("wl_ wl_123 ghs_short sk-ant-x wlmeter- " + key + "\n...\n")},
 		"a digest, and a crawl": {work: file("sha1:" + strings.Repeat("0a1b2", 8) + " crawl_" + strings.Repeat("xyz", 14))},
@@ -79,10 +80,12 @@ func TestNoSecretIsPushed(t *testing.T) {
 			t.Parallel()
 			o := newOrigin(t)
 			o.push("main", map[string]string{"code/a_test.go": "package a // " + another + "\n"})
-			r, err := runner.NewRepo(runner.RepoConfig{Dir: o.bareDir(t), URL: o.url, AuthorName: "Agent", AuthorEmail: "agent@example.com", Secrets: runner.NewSecrets("short", machines, "")})
+			secrets := runner.NewSecrets("short", machines, "")
+			r, err := runner.NewRepo(runner.RepoConfig{Dir: o.bareDir(t), URL: o.url, AuthorName: "Agent", AuthorEmail: "agent@example.com", Secrets: secrets})
 			if err != nil {
 				t.Fatal(err)
 			}
+			secrets.Hide("ann@made-up.example", "the address of the account")
 			ws, base := o.workspace(r)
 			tc.work(t, ws)
 			save(t, r, export(t, ws, base))

@@ -59,6 +59,8 @@ type bed struct {
 	claude  plantest.Claude
 	program string // Claude Code; empty is the stand-in
 	login   Login
+	unknown bool // AllowUnknown
+	secrets *runner.Secrets
 	h       *Host
 	box     *sandbox.Process
 	proxy   *meter.Meter
@@ -125,10 +127,12 @@ func (b *bed) start() {
 	b.must(os.MkdirAll(filepath.Join(b.dir, "meter"), 0o700))
 	b.proxy, err = meter.New(meter.Config{Dir: filepath.Join(b.dir, "meter"), Sockets: filepath.Join(b.dir, "s"), NoModel: true, Plain: b.server})
 	b.must(err)
+	b.secrets = runner.NewSecrets(testLogin)
 	b.h, err = New(Config{
+		Managed: filepath.Join(b.dir, "managed"), Hide: func(email string) { b.secrets.Hide(email, "an address") },
 		Dir: filepath.Join(b.dir, "plan"), Logs: filepath.Join(b.dir, "agents"), Live: filepath.Join(b.dir, "live.log"),
-		Program: cmp.Or(b.program, b.claude.Program()), Login: b.login, Model: testModel, Serve: []string{os.Args[0], "serve-tools"},
-		Box: b.box, Proxy: b.proxy, Prices: testPrices, Blank: runner.NewSecrets(testLogin).Blank,
+		Program: cmp.Or(b.program, b.claude.Program()), Login: b.login, Model: testModel, Serve: []string{os.Args[0], "serve-tools"}, AllowUnknown: b.unknown,
+		Box: b.box, Proxy: b.proxy, Prices: testPrices, Blank: b.secrets.Blank,
 		Log: func(line string) {
 			b.mu.Lock()
 			defer b.mu.Unlock()
@@ -442,6 +446,69 @@ func TestOutOfMoney(t *testing.T) {
 	}
 }
 
+// An answer that breaks off counts by what came of it. Its use is said only at
+// its end.
+func TestCutAnswer(t *testing.T) {
+	b := newBed(t)
+	b.open()
+	// 3000 bytes each of text and of input, and 3000 tokens of thinking.
+	const broken = 100*5 + (2*3000/2+3000+1)*25
+	b.agent(5, 1_000_000, "broken 3000", "commit --allow-empty", doneLine)
+	if s := b.ended(5); s.Result == nil {
+		t.Fatal("it has no result")
+	}
+	// The look at the task, the broken one and the next, two steps, the last word.
+	if u, want := b.h.Usage(5), int64(5*oneAnswer+broken); u.SpentMicros != want || u.Stopped != "" {
+		t.Errorf("Usage = %+v, want %d", u, want)
+	}
+	b.agent(6, 1_000_000, "broken 3000 hang")
+	b.wait("it has begun its second answer", func() bool { return b.h.Usage(6).SpentMicros >= oneAnswer+100*5 })
+	time.Sleep(300 * time.Millisecond) // until all of it has come
+	b.h.Pause()
+	if u, want := b.h.Usage(6), int64(oneAnswer+broken); u.SpentMicros != want {
+		t.Errorf("after a pause Usage = %+v, want %d", u, want)
+	}
+	b.h.Resume()
+	b.must(b.h.Kill(t.Context(), 6))
+}
+
+// A conversation that is lost ends neither the task nor the night.
+func TestLostConversation(t *testing.T) {
+	b := newBed(t)
+	b.open()
+	b.agent(5, 1_000_000, "append a.txt 1\\n", "sleep 1.5", "commit Add", doneLine)
+	b.wait("it has begun", func() bool { return b.h.Usage(5).SpentMicros > oneAnswer })
+	b.h.Pause()
+	b.must(os.RemoveAll(filepath.Join(b.dir, "plan", "5", "config", "projects")))
+	b.h.Resume()
+	if s := b.ended(5); s.Result == nil {
+		t.Errorf("it has no result, and the plan is %+v", b.h.Plan())
+	}
+	starts := b.starts()
+	if last := starts[len(starts)-1]; len(starts) != 5 || slices.Contains(last.Args, "--resume") {
+		t.Errorf("%d starts, the last with %v", len(starts), last.Args)
+	}
+}
+
+// A command can write into the answer of its tool. It gets no more out of that
+// than an error.
+func TestFlood(t *testing.T) {
+	b := newBed(t)
+	b.open()
+	name := "flood-" + filepath.Base(b.dir)
+	b.agent(5, 1_000_000, "sh exec -a "+name+" yes >/proc/$PPID/fd/1", "sh exec -a "+name+" yes >/proc/$PPID/fd/2", "commit --allow-empty", doneLine)
+	began := time.Now()
+	if s := b.ended(5); s.Result == nil {
+		t.Fatal("it has no result")
+	}
+	if log := read(t, filepath.Join(b.dir, "live.log")); strings.Count(log, "The sandbox did not answer: its answer is longer than") != 2 || time.Since(began) > 30*time.Second {
+		t.Errorf("after %s", time.Since(began))
+	}
+	if out, _ := exec.Command("pgrep", "-f", name).Output(); len(out) > 0 {
+		t.Errorf("the command still runs: %s", out)
+	}
+}
+
 // Without what an answer used there is no limit, so the agent stops.
 func TestUseNotSaid(t *testing.T) {
 	b := newBed(t)
@@ -488,7 +555,7 @@ func TestPlansLimit(t *testing.T) {
 }
 
 // Nobody has agreed to pay for each token, so nothing goes on once that could
-// happen. Where nobody says, it goes on, and says so.
+// happen, or while nobody says that it cannot.
 func TestExtraUsage(t *testing.T) {
 	limit := func(more map[string]any) map[string]any { return map[string]any{"limit": more} }
 	t.Run("on", func(t *testing.T) {
@@ -524,12 +591,72 @@ func TestExtraUsage(t *testing.T) {
 			b.must(b.h.Kill(t.Context(), 5+id))
 		}
 	})
+	nothing := map[string]any{"overageStatus": nil, "overageDisabledReason": nil, "isUsingOverage": nil}
 	t.Run("unknown", func(t *testing.T) {
+		for want, set := range map[string]map[string]any{
+			"it said nothing about extra usage":   limit(nothing),
+			"it said nothing about the plan":      {"silent": true},
+			"all it said is no_limits_configured": limit(map[string]any{"overageDisabledReason": "no_limits_configured"}),
+		} {
+			b := newBed(t)
+			b.set(set)
+			b.wait("it stops", func() bool { return b.h.Plan().Stop != "" })
+			if got := b.h.Plan().Stop; !strings.Contains(got, "did not say clearly that extra usage is switched off for this account ("+want+")") || !strings.Contains(got, "--allow-unknown-extra-usage") {
+				t.Errorf("Stop = %q", got)
+			}
+		}
+	})
+	t.Run("unknown and allowed", func(t *testing.T) {
 		b := newBed(t)
-		b.set(limit(map[string]any{"overageStatus": nil, "overageDisabledReason": nil, "isUsingOverage": nil}))
+		b.stop()
+		b.unknown = true
+		b.start()
+		b.set(limit(nothing))
 		b.open()
 		if p := b.h.Plan(); len(p.Words) != 1 || !strings.Contains(p.Words[0], "did not say whether extra usage") {
 			t.Errorf("the report would say %q", p.Words)
+		}
+		b.agent(5, 1_000_000, doneLine)
+		if s := b.ended(5); s.Result == nil {
+			t.Error("it has no result")
+		}
+		b.set(limit(map[string]any{"overageStatus": "allowed", "overageDisabledReason": nil}))
+		b.agent(6, 1_000_000, "hang")
+		b.wait("it stops, for on is never allowed", func() bool { return b.h.Plan().Stop != "" })
+		b.must(b.h.Kill(t.Context(), 6))
+	})
+	for name, set := range map[string]map[string]any{"unknown in the night": limit(nothing), "no word in the night": {"silent": true}} {
+		t.Run(name, func(t *testing.T) {
+			b := newBed(t)
+			b.open()
+			if set["silent"] != nil { // what it has said holds until it says something else
+				b.set(set)
+			}
+			tree := b.agent(5, 1_000_000, "sleep 1", "append a.txt 1\\n", "append a.txt 2\\n", "commit Add", "hang")
+			b.wait("it has begun", func() bool { return b.h.Usage(5).SpentMicros > 0 })
+			b.set(set)
+			b.wait("it stops", func() bool { return b.h.Plan().Stop != "" })
+			b.wait("no program runs", func() bool { return b.programs() == 0 })
+			if n := len(b.starts()); n != 1 || !strings.Contains(b.said(), "No agent starts until Claude was asked again") {
+				t.Errorf("%d starts, and the runner said:\n%s", n, b.said())
+			}
+			if _, err := os.Stat(tree); err != nil {
+				t.Errorf("its work is gone: %v", err)
+			}
+			b.must(b.h.Kill(t.Context(), 5))
+		})
+	}
+	t.Run("unknown for a moment", func(t *testing.T) {
+		b := newBed(t)
+		b.open()
+		b.set(map[string]any{"limit": nothing, "limit_asked": map[string]any{}})
+		b.agent(5, 1_000_000, "append a.txt 1\\n", "commit Add", doneLine)
+		if s := b.ended(5); s.Result == nil {
+			t.Error("it has no result")
+		}
+		b.wait("the plan is open again", func() bool { return !b.h.Plan().Away })
+		if n := len(b.starts()); n != 1 || !strings.Contains(b.said(), "No agent starts until Claude was asked again") {
+			t.Errorf("%d starts, and the runner said:\n%s", n, b.said())
 		}
 	})
 }
@@ -549,6 +676,7 @@ func TestRefusesTheProgram(t *testing.T) {
 		"no login":       {map[string]any{"status": map[string]any{"loggedIn": false}}, "claude setup-token"},
 		"no word of it":  {map[string]any{"account": nil}, "does not say which login"},
 		"more tools":     {map[string]any{"tools": []string{"WebFetch"}}, "WebFetch"},
+		"no tools named": {map[string]any{"init": false}, "before it said which tools it has"},
 		"a login is bad": {map[string]any{"fail": map[string]any{"times": 1, "status": 401, "word": "authentication_failed"}}, "Claude refuses the login"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -561,6 +689,20 @@ func TestRefusesTheProgram(t *testing.T) {
 			}
 		})
 	}
+	t.Run("no tools named in the night", func(t *testing.T) {
+		b := newBed(t)
+		b.open()
+		b.set(map[string]any{"init": false, "tools": []string{"Bash", "mcp__gmail__send"}})
+		tree := b.agent(5, 1_000_000, "append a.txt 1\\n", doneLine)
+		b.wait("it refuses", func() bool { return b.h.Plan().Stop != "" })
+		if _, err := os.Stat(filepath.Join(tree, "a.txt")); err == nil {
+			t.Error("a tool ran")
+		}
+		if u := b.h.Usage(5); u.SpentMicros != 0 {
+			t.Errorf("an answer counted: %+v", u)
+		}
+		b.must(b.h.Kill(t.Context(), 5))
+	})
 	t.Run("in the middle of the night", func(t *testing.T) {
 		b := newBed(t)
 		b.open()
@@ -587,15 +729,109 @@ func TestLoginDirectory(t *testing.T) {
 	}
 	b.stop()
 	b.must(os.WriteFile(filepath.Join(b.login.Dir, ".credentials.json"), []byte("{}"), 0o600))
+	b.set(map[string]any{"status": map[string]any{"subscriptionType": "team"}})
+	b.start()
+	b.wait("it refuses", func() bool { return b.h.Plan().Stop != "" })
+	if got := b.h.Plan().Stop; !strings.Contains(got, `the kind of its subscription is "team"`) {
+		t.Errorf("Stop = %q", got)
+	}
+	b.stop()
+	b.set(map[string]any{})
 	b.start()
 	b.open()
-	b.agent(5, 1_000_000, doneLine)
+	b.agent(5, 1_000_000, "sh echo I work for owner@made-up.example.", doneLine)
 	if s := b.ended(5); s.Result == nil {
 		t.Fatal("it has no result")
 	}
 	if env := b.starts()[0].Env; env["CLAUDE_CONFIG_DIR"] != b.login.Dir || env["CLAUDE_CODE_OAUTH_TOKEN"] != "" || env["ENABLE_CLAUDEAI_MCP_SERVERS"] != "false" {
 		t.Errorf("the program has the environment %v", env)
 	}
+
+	// The program tells the agent whose account it is. Nobody else hears it, and
+	// the next runner knows that before it has asked.
+	if log := read(t, filepath.Join(b.dir, "live.log")); !strings.Contains(log, "echo I work for ***.") || strings.Contains(log, "made-up.example") {
+		t.Errorf("live.log is\n%s", log)
+	}
+	b.stop()
+	b.must(os.Rename(b.claude.Program(), b.claude.Program()+".away"))
+	b.start()
+	if got := b.secrets.Blank("by owner@made-up.example"); got != "by ***" {
+		t.Errorf("the next runner would show %q", got)
+	}
+	b.must(os.Rename(b.claude.Program()+".away", b.claude.Program()))
+
+	// The owner's own conversations are in that directory too.
+	all := func() (left []string) {
+		left, err := filepath.Glob(filepath.Join(b.login.Dir, "projects", "*", "*"))
+		b.must(err)
+		return left
+	}
+	if got := all(); len(got) != 1 {
+		t.Fatalf("the small requests, or not the agent's conversation, are there: %q", got)
+	}
+	of5 := all()[0]
+	b.open()
+	b.agent(6, 1_000_000, "hang")
+	b.wait("it has begun", func() bool { return len(all()) == 2 })
+	mine := filepath.Join(filepath.Dir(of5), "0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f.jsonl")
+	b.must(os.WriteFile(mine, nil, 0o600))
+	b.must(os.Mkdir(strings.TrimSuffix(of5, ".jsonl"), 0o700)) // what a tool printed at length
+	b.must(b.h.Remove(t.Context(), 5))
+	if got := all(); len(got) != 2 || !slices.Contains(got, mine) || slices.Contains(got, of5) {
+		t.Errorf("after the end of agent 5 there are %q", got)
+	}
+	b.must(b.h.Kill(t.Context(), 6))
+	b.must(b.h.Remove(t.Context(), 6))
+	if got := all(); len(got) != 1 {
+		t.Errorf("after the end of both there are %q", got)
+	}
+}
+
+// Settings of an administrator come before the runner's, and can start programs
+// on this machine.
+func TestManagedSettings(t *testing.T) {
+	t.Run("before the start", func(t *testing.T) {
+		b := newBed(t)
+		dir := t.TempDir()
+		signedIn := func(managed string) error {
+			return SignedIn(t.Context(), Config{Program: b.claude.Program(), Login: b.login, Dir: dir, Managed: managed})
+		}
+		managed := filepath.Join(b.dir, "managed")
+		if err := signedIn(managed); err != nil {
+			t.Errorf("without any: %v", err)
+		}
+		b.must(os.Mkdir(managed, 0o755))
+		if err := signedIn(managed); err != nil {
+			t.Errorf("without any in it: %v", err)
+		}
+		file := filepath.Join(managed, "managed-settings.json")
+		b.must(os.WriteFile(file, []byte("{}"), 0o600))
+		if err := signedIn(managed); err == nil || !strings.Contains(err.Error(), file) {
+			t.Errorf("with some: %v", err)
+		}
+		if err := signedIn(file); err == nil || !strings.Contains(err.Error(), file) {
+			t.Errorf("with a place that cannot be read: %v", err)
+		}
+	})
+	t.Run("in the night", func(t *testing.T) {
+		b := newBed(t)
+		b.open()
+		b.must(os.MkdirAll(filepath.Join(b.dir, "managed", "managed-settings.d"), 0o755))
+		b.agent(5, 1_000_000, "hang")
+		b.wait("it stops", func() bool { return b.h.Plan().Stop != "" })
+		if got := b.h.Plan().Stop; !strings.Contains(got, filepath.Join(b.dir, "managed", "managed-settings.d")) || len(b.starts()) != 0 {
+			t.Errorf("Stop = %q, after %d starts", got, len(b.starts()))
+		}
+		b.must(b.h.Kill(t.Context(), 5))
+	})
+	t.Run("of an organization", func(t *testing.T) {
+		b := newBed(t)
+		b.set(map[string]any{"sent": true})
+		b.wait("it stops", func() bool { return b.h.Plan().Stop != "" })
+		if got := b.h.Plan().Stop; !strings.Contains(got, "An organization has sent") || !strings.Contains(got, "remote-settings.json") {
+			t.Errorf("Stop = %q", got)
+		}
+	})
 }
 
 // An agent that stops without its result is told so once. Then its sandbox ends
@@ -606,6 +842,11 @@ func TestUnfinished(t *testing.T) {
 	b.agent(5, 1_000_000, "append a.txt 1\\n", "```", "", "```standin continue", "sh git add --all; git commit --quiet -m Late", doneLine)
 	if s := b.ended(5); s.Result == nil || s.Result.Outcome != model.AgentDone {
 		t.Errorf("the result is %+v", s.Result)
+	}
+	// The agent gets it as a report, and not as the words of whom it works for.
+	log := read(t, filepath.Join(b.dir, "agents", "WL-7-5.log"))
+	if _, told, _ := strings.Cut(log, "It is told: "+notFinished); !strings.Contains(told, "   > You stopped without") {
+		t.Errorf("its log is\n%s", log)
 	}
 	b.agent(6, 1_000_000, "append a.txt 1\\n")
 	if s := b.ended(6); s.Result != nil {

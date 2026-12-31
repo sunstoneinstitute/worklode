@@ -28,6 +28,8 @@ type event struct {
 	SlashCommands []string `json:"slash_commands"`
 	Skills        []string `json:"skills"`
 	Version       string   `json:"claude_code_version"`
+	// system, thinking_tokens: a guess of the program's
+	ThinkingDelta int64 `json:"estimated_tokens_delta"`
 
 	// assistant, user
 	Message struct {
@@ -43,6 +45,11 @@ type event struct {
 			Model string          `json:"model"`
 			Usage json.RawMessage `json:"usage"`
 		} `json:"message"`
+		Delta struct {
+			Text        string `json:"text"`
+			Thinking    string `json:"thinking"`
+			PartialJSON string `json:"partial_json"`
+		} `json:"delta"`
 		Usage json.RawMessage `json:"usage"`
 	} `json:"event"`
 
@@ -68,6 +75,7 @@ type event struct {
 
 // account is the login that the program is about to use, by its own words.
 type account struct {
+	Email            string `json:"email"`
 	TokenSource      string `json:"tokenSource"`
 	APIKeySource     string `json:"apiKeySource"`
 	SubscriptionType string `json:"subscriptionType"`
@@ -117,14 +125,19 @@ func (l *limitInfo) extra() extra {
 	case l.UsingExtra || l.ExtraInUse || l.Kind == "overage" && l.Status != "rejected":
 		return extraBilled
 	case l.ExtraEnabled != nil && *l.ExtraEnabled, l.ExtraStatus != "" && l.ExtraStatus != "rejected",
-		// It is on and has no credits left, which a payment changes.
-		l.ExtraOffWhy == "out_of_credits":
+		// It is on and rests: until somebody pays, or until a day comes.
+		l.ExtraOffWhy == "out_of_credits", l.ExtraOffWhy == "org_level_disabled_until":
 		return extraOn
-	case l.ExtraEnabled == nil && (l.ExtraStatus == "" || l.ExtraOffWhy == "" || l.ExtraOffWhy == "fetch_error" || l.ExtraOffWhy == "unknown"):
-		return extraUnknown
+	case l.ExtraEnabled != nil, l.ExtraStatus == "rejected" && slices.Contains(switchedOff, l.ExtraOffWhy):
+		return extraOff
 	}
-	return extraOff
+	return extraUnknown
 }
+
+// switchedOff are the provider's reasons that say that a person has to switch
+// extra usage on before it pays for anything. Every other one, also one that is
+// new, leaves the question open.
+var switchedOff = []string{"org_level_disabled", "member_level_disabled", "seat_tier_level_disabled", "overage_not_provisioned"}
 
 // name is the limit in the words of claude.ai.
 func (l *limitInfo) name() string {
