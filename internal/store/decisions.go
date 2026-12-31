@@ -686,7 +686,7 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 				answer, actorID, now, taskID, key)
 			d, err := scanDecision(row)
 			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("decision %s/%s is already answered; recording is terminal, so pose another row: %w",
+				return fmt.Errorf("decision %s/%s is already answered, and an answer is final. To ask again, add a new question: %w",
 					taskID, key, ErrBadTransition)
 			}
 			if err != nil {
