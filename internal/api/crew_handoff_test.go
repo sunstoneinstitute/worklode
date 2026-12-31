@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/oidc/oidctest"
@@ -400,5 +401,48 @@ func TestClosedProjectKeepsItsCrew(t *testing.T) {
 		if !strings.Contains(history, says) {
 			t.Errorf("history %s does not say %q", history, says)
 		}
+	}
+}
+
+// TestHandoffEndsUnderAStep: a step on a handoff that somebody else finishes
+// or cancels while the step is on its way is told so, as one is that comes
+// later, and moves nothing.
+func TestHandoffEndsUnderAStep(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ state, method, step, says string }{
+		{"completed", "POST", "/accept", "this handoff is finished: the lead has already changed"},
+		{"cancelled", "POST", "/accept", "this handoff was cancelled, so the lead stays as it was"},
+		{"cancelled", "POST", "/authorize", "this handoff was cancelled, so the lead stays as it was"},
+		{"completed", "DELETE", "", "this handoff is finished: the lead has already changed"},
+	} {
+		t.Run(c.state+c.step, func(t *testing.T) {
+			t.Parallel()
+			p := newPeople(t)
+			p.want(http.StatusCreated, "POST", "/lead-handoff", p.tokens["lena"], model.RequestLeadHandoffInput{To: "dag"})
+			read := p.read()
+			other, err := p.st.DBForTests().BeginTx(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Rollback() //nolint:errcheck // committed below
+			for _, q := range []string{`SELECT 1 FROM projects WHERE id = 'proj' FOR UPDATE`, `UPDATE crew_lead_handoffs SET state = '` + c.state + `'`} {
+				if _, err := other.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			answer := make(chan *httptest.ResponseRecorder, 1)
+			go func() { answer <- p.click("lena", c.method, "/lead-handoff"+c.step, read) }()
+			select {
+			case rr := <-answer:
+				t.Fatalf("the step did not wait: %d %s", rr.Code, rr.Body)
+			case <-time.After(300 * time.Millisecond):
+			}
+			if err := other.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if rr := <-answer; rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), c.says) {
+				t.Errorf("the step = %d %s, want 409 and %q", rr.Code, rr.Body, c.says)
+			}
+		})
 	}
 }

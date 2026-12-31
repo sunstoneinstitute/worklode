@@ -1829,6 +1829,9 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 	// it" is what the caller has to act on.
 	case errors.Is(err, store.ErrForbidden):
 		writeErr(w, http.StatusForbidden, err.Error())
+	// Ahead of ErrInvalidInput, which a step on a handoff that is over is too.
+	case errors.Is(err, store.ErrStaleRevision):
+		writeErr(w, http.StatusConflict, err.Error())
 	// A body citing a hash with no blob row: user error, not a server fault.
 	// Matched on the sentinel and not on the constraint name, because the
 	// other direction of that same FK -- a GC deleting a blob a task still
@@ -1856,7 +1859,6 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 		errors.Is(err, store.ErrProjectExists),
 		errors.Is(err, store.ErrRuleCovered),
 		errors.Is(err, store.ErrNotShared),
-		errors.Is(err, store.ErrStaleRevision),
 		errors.Is(err, store.ErrProcess),
 		errors.Is(err, store.ErrProjectClosed),
 		errors.Is(err, store.ErrReviewOpen),

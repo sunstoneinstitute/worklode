@@ -96,11 +96,19 @@ func (s *Store) LeadHandoffAsRead(ctx context.Context, projectID string, id int6
 		return nil, fmt.Errorf("lead handoff %d of project %s: %w", id, projectID, ErrNotFound)
 	case pending != nil:
 		return nil, plainly(ErrStaleRevision, "this handoff is over and another one is under way; read that one before you answer it")
-	case read.State == "completed":
-		return nil, plainly(ErrStaleRevision, "this handoff is finished: the lead has already changed")
-	default:
-		return nil, plainly(ErrStaleRevision, "this handoff was cancelled, so the lead stays as it was")
 	}
+	return nil, read.over()
+}
+
+// over refuses a step on a ceremony that is no longer pending. Somebody may
+// have finished or cancelled it after the caller read it, so it is
+// ErrStaleRevision, and to a caller that read nothing ErrInvalidInput.
+func (h *LeadHandoff) over() error {
+	kind := errors.Join(ErrStaleRevision, ErrInvalidInput)
+	if h.State == "completed" {
+		return plainly(kind, "this handoff is finished: the lead has already changed")
+	}
+	return plainly(kind, "this handoff was cancelled, so the lead stays as it was")
 }
 
 // ready reports whether the ceremony is satisfied: the incoming lead accepted,
@@ -238,7 +246,7 @@ func lockPendingHandoff(tx *sql.Tx, handoffID int64) (*LeadHandoff, error) {
 		return nil, fmt.Errorf("read lead handoff %d: %w", handoffID, err)
 	}
 	if h.State != "pending" {
-		return nil, plainly(ErrInvalidInput, "this handoff is already %s", h.State)
+		return nil, h.over()
 	}
 	return h, nil
 }

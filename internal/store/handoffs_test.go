@@ -123,7 +123,7 @@ func TestLeadHandoffAcceptance(t *testing.T) {
 		t.Fatalf("no ceremony may stay pending: %+v %v", h, err)
 	}
 	// A completed ceremony takes no further acts.
-	if _, err := acceptHandoff(t, s, hid, "bob"); !errors.Is(err, ErrInvalidInput) {
+	if _, err := acceptHandoff(t, s, hid, "bob"); !errors.Is(err, ErrStaleRevision) || !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("accept after completion: got %v", err)
 	}
 }
