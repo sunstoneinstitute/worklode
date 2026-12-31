@@ -77,8 +77,8 @@ type oddHub struct {
 	main  func() error
 }
 
-func (h *oddHub) PullRequest(ctx context.Context, branch string) (*run.PullRequest, error) {
-	pr, err := h.Hub.PullRequest(ctx, branch)
+func (h *oddHub) PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error) {
+	pr, err := h.Hub.PullRequest(ctx, branch, number)
 	if h.pull != nil && err == nil {
 		err = h.pull(branch, pr)
 	}
@@ -685,8 +685,8 @@ type slowQueue struct {
 	behind func() bool
 }
 
-func (q slowQueue) PullRequest(ctx context.Context, branch string) (*run.PullRequest, error) {
-	pr, err := q.GitHub.PullRequest(ctx, branch)
+func (q slowQueue) PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error) {
+	pr, err := q.GitHub.PullRequest(ctx, branch, number)
 	if pr != nil && pr.Open && q.behind() {
 		pr.Queued, pr.Dequeued, pr.TakenOut, pr.LeftQueueAt = false, true, true, q.left
 	}
@@ -827,5 +827,62 @@ func TestCrashedNamesTheLog(t *testing.T) {
 	want := filepath.Join(logs, strconv.FormatInt(a.Agents[len(a.Agents)-1].ID, 10)+".log")
 	if a.ParkReason != model.ParkCrashed || !strings.Contains(a.Note, want) {
 		t.Errorf("parked %s: %q, want %s", a.ParkReason, a.Note, want)
+	}
+}
+
+// TestFinishedWorkOnALostMachine loses the machine between the end of an agent
+// that finished and the push of its work, or after that. The note must not send
+// a person to a place that has only older work, nor away from the right one.
+func TestFinishedWorkOnALostMachine(t *testing.T) {
+	const lost = "the machine that ran it"
+	for _, tc := range []struct {
+		what     string
+		pushes   int // how many of the task's are over when the machine goes
+		says     string
+		saysNot  string
+		isOnHere bool // more.txt, the repair, is on GitHub
+	}{
+		{"before the repair is pushed", 1, "Look at " + lost, "Look at pull request", false},
+		{"after it", 2, "Look at pull request #1", lost, true},
+	} {
+		n := repaired(t, "more.txt", false, nil)
+		pushes, agents, over := 0, 0, false
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			agents = 0
+			for _, a := range n.server.Record().Attempts {
+				for _, g := range a.Agents {
+					if g.Outcome == model.AgentDone {
+						agents++
+					}
+				}
+			}
+			if name == "repo.Push" && pushes < tc.pushes {
+				pushes++
+				return runnertest.None
+			}
+			settled := agents == 2 && pushes == tc.pushes && n.server.Record().Attempts[0].State == map[int]model.AttemptState{1: model.AttemptWorking, 2: model.AttemptWaiting}[tc.pushes]
+			if settled && !over {
+				over = true
+				return runnertest.Kill
+			}
+			return runnertest.None
+		}
+		n.start()
+		for killed := false; !killed; {
+			var done bool
+			if done, killed, _ = n.pass(); done {
+				t.Fatalf("%s: the machine was never lost\n%s", tc.what, n.story())
+			}
+			_ = n.clock.Sleep(t.Context(), n.cfg.Interval)
+		}
+		n.gone()
+		n.play()
+		a := n.attempt("WL-1")
+		if here := n.remote.Files(runnertest.Branch("WL-1"))["more.txt"] != ""; here != tc.isOnHere {
+			t.Fatalf("%s: the repair is on GitHub: %t, and nothing is tested\n%s", tc.what, here, n.story())
+		}
+		if a.ParkReason != model.ParkUnsaved || !strings.Contains(a.Note, tc.says) || strings.Contains(a.Note, tc.saysNot) {
+			t.Errorf("%s: %s (%s), %q\n%s", tc.what, a.State, a.ParkReason, a.Note, n.story())
+		}
 	}
 }

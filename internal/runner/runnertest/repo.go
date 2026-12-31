@@ -123,6 +123,9 @@ type Origin interface {
 	Merge(sha, title string) string
 	// Files are what a branch adds, by name.
 	Files(branch string) map[string]string
+	// At is what a commit adds, whatever has become of its branch.
+	At(sha string) map[string]string
+	Delete(branch string)
 }
 
 // Remote is an Origin for the pretend git.
@@ -195,17 +198,42 @@ func (r *Remote) length() int {
 	return len(r.main)
 }
 
+// copyName is the nth name that a copy of a branch may have.
+func copyName(branch string, n int) string {
+	name := runner.SavedPrefix + branch
+	if n > 1 {
+		name += fmt.Sprintf("-%d", n)
+	}
+	return name
+}
+
+// copies returns the names of the copies there are, oldest first.
+func (r *Remote) copies(branch string) (names []string) {
+	for n := 1; n < 10; n++ {
+		if _, ok := r.branches[copyName(branch, n)]; ok {
+			names = append(names, copyName(branch, n))
+		}
+	}
+	return names
+}
+
+// holds reports whether every commit of old is in w too.
+func (w Work) holds(old Work) bool {
+	return !slices.ContainsFunc(old.Commits, func(c Commit) bool {
+		return !slices.ContainsFunc(w.Commits, func(o Commit) bool { return hash(o) == hash(c) })
+	})
+}
+
 const uncommitted = "Uncommitted work"
 
 // left is what a runner on another machine left of a branch.
 func (r *Remote) left(branch string) Work {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	w, ok := r.branches[runner.SavedPrefix+branch]
+	names := append([]string{branch}, r.copies(branch)...)
+	w, ok := r.branches[names[len(names)-1]]
 	if !ok {
-		if w, ok = r.branches[branch]; !ok {
-			return Work{Base: len(r.main)}
-		}
+		return Work{Base: len(r.main)}
 	}
 	w = clone(w)
 	if n := len(w.Commits) - 1; n >= 0 && w.Commits[n].Msg == uncommitted {
@@ -222,6 +250,13 @@ func (r *Remote) Head(branch string) string {
 		return w.sha()
 	}
 	return ""
+}
+
+// Delete is for Origin.
+func (r *Remote) Delete(branch string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.branches, branch)
 }
 
 // Main is for Origin.
@@ -429,10 +464,10 @@ func (r *Repo) Push(_ context.Context, branch string) (sha string, err error) {
 		w := r.work[branch]
 		there := r.Remote.Head(branch)
 		switch {
-		case workflows(w):
-			return runner.ErrWorkflowChange
 		case secret(w) != nil:
 			return secret(w)
+		case workflows(w):
+			return runner.ErrWorkflowChange
 		case there == w.sha():
 		case there != r.pushed[branch]:
 			return runner.ErrHeadMoved
@@ -448,26 +483,42 @@ func (r *Repo) Push(_ context.Context, branch string) (sha string, err error) {
 	return sha, err
 }
 
+// whole is the work on a branch with what was not committed.
+func (r *Repo) whole(branch string) Work {
+	w := clone(r.work[branch])
+	if len(w.Loose) > 0 {
+		w.Commits = append(w.Commits, Commit{Msg: uncommitted, Files: w.Loose})
+		w.Loose = nil
+	}
+	return w
+}
+
 // PushSaved is for runner.Repo.
 func (r *Repo) PushSaved(_ context.Context, branch string) (name string, err error) {
 	err = r.do("repo.PushSaved", func() error {
-		w := clone(r.work[branch])
-		if len(w.Loose) > 0 {
-			w.Commits = append(w.Commits, Commit{Msg: uncommitted, Files: w.Loose})
-			w.Loose = nil
+		w := r.whole(branch)
+		if err := secret(w); err != nil {
+			return err
 		}
 		if workflows(w) {
 			return runner.ErrWorkflowChange
 		}
-		if err := secret(w); err != nil {
-			return err
+		r.Remote.mu.Lock()
+		defer r.Remote.mu.Unlock()
+		var there string
+		for n := 1; ; n++ {
+			name = copyName(branch, n)
+			old, ok := r.Remote.branches[name]
+			if there = ""; !ok {
+				break
+			}
+			// A copy that another attempt or runner made is only ever added to.
+			if there = old.sha(); there == r.copied[branch] || w.holds(old) {
+				break
+			}
 		}
-		name = runner.SavedPrefix + branch
-		there := r.Remote.Head(name)
 		if there != w.sha() {
-			r.Remote.mu.Lock()
 			r.Remote.put(name, w)
-			r.Remote.mu.Unlock()
 		}
 		// What another attempt began is not this one's to drop.
 		if there == "" || there == r.copied[branch] {
@@ -481,10 +532,12 @@ func (r *Repo) PushSaved(_ context.Context, branch string) (name string, err err
 // DropSaved is for runner.Repo.
 func (r *Repo) DropSaved(_ context.Context, branch string) error {
 	return r.do("repo.DropSaved", func() error {
-		if name := runner.SavedPrefix + branch; r.copied[branch] != "" && r.Remote.Head(name) == r.copied[branch] {
-			r.Remote.mu.Lock()
-			delete(r.Remote.branches, name)
-			r.Remote.mu.Unlock()
+		r.Remote.mu.Lock()
+		defer r.Remote.mu.Unlock()
+		for _, name := range r.Remote.copies(branch) {
+			if r.Remote.branches[name].sha() == r.copied[branch] {
+				delete(r.Remote.branches, name)
+			}
 		}
 		delete(r.copied, branch)
 		return nil
@@ -512,26 +565,31 @@ func (r *Repo) DropLanded(_ context.Context, branch, head, _ string) (out runner
 	err = r.do("repo.DropLanded", func() error {
 		r.Remote.mu.Lock()
 		defer r.Remote.mu.Unlock()
-		name := runner.SavedPrefix + branch
-		saved, ok := r.Remote.branches[name]
-		if !ok {
-			return nil
-		}
 		landed := slices.Concat(r.Remote.main, r.Remote.known[head].Commits)
-		for _, c := range saved.Commits {
-			for file, text := range c.Files {
-				if !slices.ContainsFunc(landed, func(l Commit) bool { got, ok := l.Files[file]; return ok && got == text }) {
-					out.More = []string{name}
-					return nil
+		names := r.Remote.copies(branch)
+		if tip, ok := r.Remote.branches[branch]; ok && tip.sha() != head {
+			names = append(names, branch)
+		}
+		for _, name := range names {
+			more, tip := false, r.Remote.branches[name].sha()
+			for _, c := range r.Remote.branches[name].Commits {
+				for file, text := range c.Files {
+					more = more || !slices.ContainsFunc(landed, func(l Commit) bool { got, ok := l.Files[file]; return ok && got == text })
 				}
 			}
+			if name == branch && (!more || slices.ContainsFunc(out.More, func(c string) bool { return r.Remote.branches[c].sha() == tip })) {
+				continue
+			}
+			switch {
+			case more:
+				out.More = append(out.More, name)
+			case r.Remote.NoDelete:
+				out.Stuck, out.Why = append(out.Stuck, name), "its credential may not (403)"
+			default:
+				delete(r.Remote.branches, name)
+				out.Gone = append(out.Gone, name)
+			}
 		}
-		if r.Remote.NoDelete {
-			out.Stuck, out.Why = []string{name}, "its credential may not (403)"
-			return nil
-		}
-		delete(r.Remote.branches, name)
-		out.Gone = []string{name}
 		return nil
 	})
 	return out, err
@@ -549,7 +607,7 @@ func (r *Repo) Pack(_ context.Context, branch, base string) error {
 				return err
 			}
 		}
-		return nil
+		return secret(r.whole(branch))
 	})
 }
 
@@ -584,7 +642,7 @@ func (r *Repo) Diff(_ context.Context, branch string) (d run.Diff, err error) {
 }
 
 // Since is for runner.Unseen.
-func (r *Repo) Since(_ context.Context, branch, shown string) (was, now, fresh run.Diff, err error) {
+func (r *Repo) Since(_ context.Context, branch, shown, at string) (was, now, fresh run.Diff, err error) {
 	err = r.do("repo.Since", func() error {
 		w, ok := r.work[branch]
 		if !ok {
@@ -592,6 +650,9 @@ func (r *Repo) Since(_ context.Context, branch, shown string) (was, now, fresh r
 		}
 		r.Remote.mu.Lock()
 		old := r.Remote.known[shown]
+		if at != "" {
+			w = r.Remote.known[at]
+		}
 		r.Remote.mu.Unlock()
 		was, now = diffOf(old), diffOf(w)
 		for _, f := range now.Files {

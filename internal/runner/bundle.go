@@ -649,8 +649,7 @@ func (g *GitRepo) Diff(ctx context.Context, branch string) (run.Diff, error) {
 	if err != nil {
 		return run.Diff{}, err
 	}
-	d, _, err := g.diffOf(ctx, main, sha)
-	return d, err
+	return g.diffOf(ctx, main, sha)
 }
 
 // changeOf returns the newest commit of branch's work, and the default branch.
@@ -667,26 +666,26 @@ func (g *GitRepo) changeOf(ctx context.Context, branch string) (sha, main string
 	return sha, main, nil
 }
 
-// diffOf returns what sha changes since it left main, with both sides of each
-// file as git stores them.
-func (g *GitRepo) diffOf(ctx context.Context, main, sha string) (d run.Diff, sides [][2]side, err error) {
+// diffOf returns what sha changes since it left main.
+func (g *GitRepo) diffOf(ctx context.Context, main, sha string) (d run.Diff, err error) {
 	base, err := g.base(ctx, main, sha)
 	if err != nil {
-		return d, nil, err
+		return d, err
 	}
 	how := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--diff-algorithm=histogram"}
 	raw, err := g.git(ctx, opt{}, append(how, "--raw", "--no-abbrev", "-z", base, sha)...)
 	if err != nil {
-		return d, nil, err
+		return d, err
 	}
 	patch, err := g.git(ctx, opt{}, append(how, "--unified=0", base, sha)...)
 	if err != nil {
-		return d, nil, err
+		return d, err
 	}
-	if d, sides, err = parseDiff(raw, patch); err != nil {
-		return d, nil, err
+	d, sides, err := parseDiff(raw, patch)
+	if err != nil {
+		return d, err
 	}
-	return d, sides, g.readWhole(ctx, d.Files, sides)
+	return d, g.readWhole(ctx, d.Files, sides)
 }
 
 const (

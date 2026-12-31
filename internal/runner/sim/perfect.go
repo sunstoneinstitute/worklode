@@ -184,7 +184,7 @@ func needsOf(sc *Scenario, t *Task, read reading) *possibleTask {
 		t.Assignee != "" || t.Plan == "draft" || t.Elsewhere != nil {
 		return nil
 	}
-	approved := slices.ContainsFunc(sc.Faults, func(f Fault) bool { return f.Kind == PersonMerges && f.Task == t.ID })
+	approved := slices.ContainsFunc(sc.Faults, func(f Fault) bool { return (f.Kind == PersonMerges || f.Kind == MergesNow) && f.Task == t.ID })
 	if needsReview(t.Touches) != "" && !approved && !read.unreviewed {
 		return nil
 	}
@@ -239,7 +239,7 @@ func needsOf(sc *Scenario, t *Task, read reading) *possibleTask {
 		}
 	}
 
-	after := slices.Clone(t.DeployAfter)
+	after := sc.mergesAfter(t)
 	repaired := t.Work.Repair.Touches
 	if needsReview(repaired[:min(p.repairs, len(repaired))]) != "" && !approved && !read.unreviewed {
 		return nil
@@ -253,10 +253,10 @@ func needsOf(sc *Scenario, t *Task, read reading) *possibleTask {
 		}
 		at, sure := when(f)
 		switch f.Kind {
-		case PRClosed:
+		case PRClosed, PersonAsks, BaseChanged:
 			// Before there is a pull request, this hits nothing.
 			open := slices.Contains([]string{"pr_opened", "checks_started", "checks_red", "checks_green", "queued"}, f.When.Event)
-			if sure && open && at < green()+ci {
+			if sure && open && at < green()+ci || sure && f.Params.During != nil {
 				return nil
 			}
 		case EdgeAdded:

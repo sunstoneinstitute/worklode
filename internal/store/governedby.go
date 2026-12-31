@@ -18,8 +18,10 @@ import (
 // version, so the link keeps reading that text as the rule moves on;
 // without it the link follows the newest version. Re-governing an already
 // governed rule updates the pin either way and changes nothing else, so
-// re-accepting a plan is safe — except source "gate", which only adds a link
-// and leaves an existing one (pin, source, version) untouched (S51). A written
+// re-accepting a plan is safe. Two things differ for source "gate", which is a
+// Spec: trailer: it only adds a link and leaves an existing one (pin, source,
+// version) untouched (S51), and its own link takes the source of whoever links
+// the rule after it, because from then on a person vouches for it. A written
 // row logs the task under eventID, so the projector sees it (WL-REQ-1710).
 // The derived task dependencies are recomputed from the new link (WL-REQ-1901).
 func Govern(tx *sql.Tx, taskID string, ruleID int64, source string, pin bool, eventID int64) error {
@@ -36,7 +38,8 @@ func governLink(tx *sql.Tx, taskID string, ruleID int64, source string, pin bool
 	res, err := tx.Exec(
 		`INSERT INTO task_governed_by (task_id, rule_id, rule_version, source, pinned_version)
 		 SELECT $1, c.id, c.version, $3, CASE WHEN $4 THEN c.version END FROM rules c WHERE c.id = $2
-		 ON CONFLICT (task_id, rule_id) DO UPDATE SET pinned_version = EXCLUDED.pinned_version
+		 ON CONFLICT (task_id, rule_id) DO UPDATE SET pinned_version = EXCLUDED.pinned_version,
+		   source = CASE task_governed_by.source WHEN 'gate' THEN EXCLUDED.source ELSE task_governed_by.source END
 		 WHERE EXCLUDED.source <> 'gate'`,
 		taskID, ruleID, source, pin)
 	if pgViolation(err, "23503", "task_governed_by_task_id_fkey") {

@@ -178,6 +178,63 @@ func TestDropLanded(t *testing.T) {
 	}
 }
 
+// TestBranchWentOnAfterTheMerge has the task's own branch end in more than what
+// merged, or in the same, or be gone, for a machine that made it and for one
+// that has only GitHub.
+func TestBranchWentOnAfterTheMerge(t *testing.T) {
+	for _, tc := range []struct {
+		what             string
+		more, copy, gone bool
+		want             []string
+	}{
+		{what: "as it merged"},
+		{what: "deleted", gone: true},
+		{what: "with more", more: true, want: []string{task}},
+		{what: "with more, which a copy has too", more: true, copy: true, want: []string{runner.SavedPrefix + task}},
+	} {
+		for _, fresh := range []bool{false, true} {
+			o := newOrigin(t)
+			ws, base := o.workspace(o.repo)
+			write(t, ws, "a.txt", "half\n")
+			commit(t, ws, "Add a")
+			write(t, ws, "a.txt", "1\n")
+			commit(t, ws, "Mend a")
+			head := save(t, o.repo, export(t, ws, base)).SHA
+			if _, err := o.repo.Push(t.Context(), task); err != nil {
+				t.Fatal(err)
+			}
+			merge := o.land(head)
+			if tc.more {
+				write(t, ws, "b.txt", "1\n")
+				commit(t, ws, "Add b")
+				save(t, o.repo, export(t, ws, base))
+				if _, err := o.repo.Push(t.Context(), task); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.copy {
+				if _, err := o.repo.PushSaved(t.Context(), task); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.gone {
+				sh(t, o.url, "update-ref", "-d", "refs/heads/"+task)
+			}
+			repo := o.repo
+			if fresh {
+				repo = o.open(o.bareDir(t))
+			}
+			got, err := repo.DropLanded(t.Context(), task, head, merge)
+			if err != nil || !slices.Equal(got.More, tc.want) || len(got.Gone) > 0 {
+				t.Errorf("%s, another machine: %t: %+v, %v", tc.what, fresh, got, err)
+			}
+			if there := sh(t, o.url, "for-each-ref", "refs/heads/"+task) != ""; there == tc.gone {
+				t.Errorf("%s: the task's branch is there: %t", tc.what, there)
+			}
+		}
+	}
+}
+
 // TestLandedTaskKeepsNoCopy lands a task whose earlier attempts left a copy, and
 // names what is left of it only when that is more than what landed.
 func TestLandedTaskKeepsNoCopy(t *testing.T) {
@@ -327,7 +384,7 @@ func TestCopiesHoldNothingUp(t *testing.T) {
 	play := func(fault string, refuse bool) *night {
 		n := one(t, nil, good)
 		n.remote.PushAs(old, runnertest.Commit{Msg: "Do it", Files: map[string]string{"old.txt": "done"}})
-		if _, err := n.hub.OpenPullRequest(t.Context(), old, "Do it", ""); err != nil {
+		if _, err := n.hub.OpenPullRequest(t.Context(), old, "Do it", "", runner.Own{}); err != nil {
 			t.Fatal(err)
 		}
 		if fault != "" || refuse {
@@ -386,7 +443,7 @@ func TestRefusedCopyIsNamedOnce(t *testing.T) {
 	n.remote.PushAs(own, runnertest.Commit{Msg: "Begin", Files: map[string]string{"first.txt": "1"}})
 	n.remote.PushAs(old, runnertest.Commit{Msg: "Begin", Files: map[string]string{"old.txt": "done"}})
 	n.remote.PushAs(branch, runnertest.Commit{Msg: "Do it", Files: map[string]string{"old.txt": "done"}})
-	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do it", ""); err != nil {
+	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do it", "", runner.Own{}); err != nil {
 		t.Fatal(err)
 	}
 	n.hub.MergeAs(1)
@@ -413,7 +470,7 @@ func TestCopiesOfTasksAPersonLanded(t *testing.T) {
 		branch := runnertest.Branch(task)
 		n.remote.PushAs(runner.SavedPrefix+branch, runnertest.Commit{Msg: "Begin", Files: map[string]string{task: text}})
 		n.remote.PushAs(branch, runnertest.Commit{Msg: "Do it", Files: map[string]string{task: "done"}})
-		if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do it", ""); err != nil {
+		if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do it", "", runner.Own{}); err != nil {
 			t.Fatal(err)
 		}
 		return runner.SavedPrefix + branch

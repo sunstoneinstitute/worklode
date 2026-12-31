@@ -10,6 +10,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/run"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
 	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
 )
 
@@ -148,7 +149,7 @@ func finishedBefore(t *testing.T) *night {
 	}
 	branch := runnertest.Branch("WL-7")
 	n.remote.PushAs(branch, runnertest.Commit{Msg: "Do WL-7", Files: map[string]string{"a.txt": "a"}})
-	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do WL-7", ""); err != nil {
+	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do WL-7", "", runner.Own{}); err != nil {
 		t.Fatal(err)
 	}
 	n.server.Finished = []model.RunPullRequest{{Task: "WL-7", Repo: "o/r", Number: 1, Branch: branch, HeadSHA: n.remote.Head(branch), Since: n.clock.Now().Add(-time.Hour)}}

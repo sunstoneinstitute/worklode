@@ -25,14 +25,15 @@ type LandedCopies interface {
 	SavedCopies(ctx context.Context) ([]string, error)
 	// DropLanded removes the copies of branch's work whose every version of
 	// every file is also in head, the change that merged, or on the default
-	// branch, which has it as merge.
+	// branch, which has it as merge. The branch itself stays, and counts among
+	// More when it went on after that with something no copy holds.
 	DropLanded(ctx context.Context, branch, head, merge string) (Dropped, error)
 }
 
 // Dropped says what became of the copies of a branch's work, by name.
 type Dropped struct {
 	Gone []string
-	More []string // they hold more than what landed, and were not touched
+	More []string // they hold more than what landed, and were not touched. The branch may be among them
 	// Stuck hold nothing more, and GitHub refuses to delete them. Why is what it
 	// says. Asking again changes nothing.
 	Stuck []string
@@ -81,32 +82,51 @@ func (g *GitRepo) DropLanded(ctx context.Context, branch, head, merge string) (o
 	if landed == "" {
 		return out, fmt.Errorf("the merge of %s is not on the default branch", branch)
 	}
+	heads, err := g.remote(ctx, append(copyNames(branch), branch)...)
+	if err != nil {
+		return out, err
+	}
+	names := sortedCopies(heads, branch)
+	if tip := heads[branch]; tip != "" && tip != head {
+		names = append(names, branch)
+	}
+	incoming := func(i int) string { return fmt.Sprintf("refs/worklode/incoming/%d/%s", i, esc(branch)) }
+	if len(names) > 0 {
+		get := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL}
+		var gone []string
+		for i, name := range names {
+			get = append(get, "+refs/heads/"+name+":"+incoming(i))
+			gone = append(gone, "delete "+incoming(i))
+		}
+		defer func() {
+			if derr := g.refs(context.WithoutCancel(ctx), gone...); err == nil {
+				err = derr
+			}
+		}()
+		if _, err := g.remoteGit(ctx, get...); err != nil {
+			return out, err
+		}
+	}
 	// The branch may be gone from GitHub, and its commits never here.
 	if head != "" {
 		if head, err = g.resolve(ctx, head); err != nil {
 			return out, err
 		}
 	}
-	heads, err := g.remote(ctx, copyNames(branch)...)
-	if err != nil {
-		return out, err
-	}
-	for i, name := range sortedCopies(heads, branch) {
+	for _, name := range names {
 		sha := heads[name]
-		incoming := fmt.Sprintf("refs/worklode/incoming/%d/%s", i, esc(branch))
-		if _, err := g.remoteGit(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL, "+refs/heads/"+name+":"+incoming); err != nil {
-			return out, err
-		}
 		more, err := g.holdsMore(ctx, sha, head, landed)
-		if derr := g.refs(ctx, "delete "+incoming); err == nil {
-			err = derr
-		}
 		if err != nil {
 			return out, err
 		}
 		if more {
-			out.More = append(out.More, name)
+			if name != branch || !slices.ContainsFunc(out.More, func(c string) bool { return heads[c] == sha }) {
+				out.More = append(out.More, name)
+			}
 			continue
+		}
+		if name == branch {
+			continue // it is GitHub's or a person's to delete
 		}
 		switch why, err := g.deleteBranch(ctx, name, sha); {
 		case err != nil:
@@ -305,7 +325,9 @@ func (r *Runner) dropCopies(ctx context.Context, repo LandedCopies, branch, head
 	}
 	for _, name := range got.More {
 		r.say(task, fmt.Sprintf("%s stays: it holds work that did not land.", name))
-		r.cfg.Metrics.savedCopy(copyKept)
+		if name != branch {
+			r.cfg.Metrics.savedCopy(copyKept)
+		}
 	}
 	for _, name := range got.Stuck {
 		r.say(task, fmt.Sprintf("%s stays: all of it has landed, and GitHub does not let the runner delete it: %s.", name, got.Why))
@@ -390,7 +412,7 @@ func (r *Runner) oldCopies(ctx context.Context, w *view) {
 func (r *Runner) oldCopy(ctx context.Context, repo LandedCopies, branch string) error {
 	sctx, cancel := r.step(ctx)
 	defer cancel()
-	pr, err := r.cfg.GitHub.PullRequest(sctx, branch)
+	pr, err := r.cfg.GitHub.PullRequest(sctx, branch, 0)
 	if err != nil {
 		return fmt.Errorf("read the pull request of %s: %w", branch, err)
 	}

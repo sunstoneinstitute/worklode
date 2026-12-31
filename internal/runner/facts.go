@@ -220,9 +220,6 @@ func (r *Runner) sandboxFacts(w *view, s *seen) Usage {
 		s.starting, s.Sandbox.Preparing = true, true
 		s.Sandbox.Alive = true // not dead, at least: nothing was lost
 		s.Sandbox.ProgressAt = agent.StartedAt
-		if w.run.State == model.RunPaused {
-			s.Sandbox.ProgressAt = now // it may not start, which is nobody's fault
-		}
 	case !known && r.st.asking(&s.RunAttempt):
 		s.starting, s.Sandbox.Preparing = true, true // the next pass asks for the answer again
 		s.Sandbox.Alive = true
@@ -260,8 +257,8 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 		r.deployFacts(ctx, s)
 		return
 	}
-	if s.HeadSHA == "" && s.PRNumber == 0 {
-		return // nothing of it is on GitHub, or the runner died before saying so
+	if s.HeadSHA == "" && s.PRNumber == 0 && len(r.st.attempt(&s.RunAttempt).Heads) == 0 && !r.openedElsewhere(ctx, s) {
+		return // nothing of it is on GitHub
 	}
 	now := r.cfg.Now()
 	var p *poll
@@ -276,7 +273,7 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 	}
 	if old && !r.skipGitHub() {
 		sctx, cancel := r.step(ctx)
-		pr, err := r.cfg.GitHub.PullRequest(sctx, s.Branch)
+		pr, err := r.cfg.GitHub.PullRequest(sctx, s.Branch, s.PRNumber)
 		cancel()
 		r.askedGitHub(ctx, "read the pull request of "+s.Task, err)
 		r.shown(ctx, s, err)
@@ -316,6 +313,50 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 	}
 }
 
+// openedElsewhere looks for a pull request that a lost machine opened for the
+// attempt and never told the server of, and does that now. Whose work is in it
+// nobody here knows, so the attempt does not go on with it.
+func (r *Runner) openedElsewhere(ctx context.Context, s *seen) bool {
+	gh, ok := r.cfg.GitHub.(Yeses)
+	if !ok || !noRecordOf(s, r.st.attempt(&s.RunAttempt)) {
+		return false
+	}
+	const unknown = "GitHub has not said whether its work is there"
+	if r.skipGitHub() {
+		s.unknown = unknown
+		return false
+	}
+	sctx, cancel := r.step(ctx)
+	yes, err := gh.Yes(sctx, s.Branch, 0)
+	cancel()
+	r.askedGitHub(ctx, "look for a pull request of "+s.Task, err)
+	if err != nil {
+		if !refused(err) {
+			s.unknown = unknown
+		}
+		return false
+	}
+	if yes.Number == 0 || !r.own(s).Is(yes.Number, yes.HeadSHA, yes.OpenedAt) {
+		return false
+	}
+	if err := r.patch(ctx, s, model.UpdateAttemptInput{HeadSHA: &yes.HeadSHA, PRNumber: &yes.Number}); err != nil {
+		s.unknown = "the server does not know its pull request yet"
+		r.sayErr(s.Task+" head", err)
+		return false
+	}
+	return true
+}
+
+// noRecordOf is whether the attempt's last agent finished, and this runner has
+// saved nothing of it: another machine ran it.
+func noRecordOf(s *seen, st attemptState) bool {
+	if s.box != nil || len(s.Agents) == 0 {
+		return false
+	}
+	last := s.Agents[len(s.Agents)-1]
+	return last.EndedAt != nil && last.Outcome == model.AgentDone && st.Lost == nil && (st.Save == nil || st.Save.Agent != last.ID)
+}
+
 // reconcile squares what GitHub says with what the runner knows it did: it
 // finishes a write whose record a kill cut off, and does not take GitHub's
 // delay for somebody else's doing.
@@ -323,16 +364,17 @@ func (r *Runner) reconcile(ctx context.Context, s *seen, pr *run.PullRequest) {
 	st := r.st.attempt(&s.RunAttempt)
 	now := r.cfg.Now()
 
-	if pr.HeadSHA != s.HeadSHA && len(st.Heads) > 0 {
+	if ours := slices.Contains(st.Heads, pr.HeadSHA); pr.HeadSHA != s.HeadSHA && (ours || s.PRNumber != 0) {
 		switch {
-		case pr.HeadSHA == st.Heads[len(st.Heads)-1]:
-			// The push arrived and the runner died before telling the server.
+		case pr.Merged, ours && (!pr.Open || s.HeadSHA == "" || pr.HeadSHA == st.Heads[len(st.Heads)-1]):
+			// The push arrived and the runner died before telling the server. Or
+			// it ended with this commit, and nothing newer is in it.
 			in := model.UpdateAttemptInput{HeadSHA: &pr.HeadSHA, PRNumber: &pr.Number}
 			if err := r.patch(ctx, s, in); err != nil {
-				s.unknown = "the server does not know its newest push yet"
+				s.unknown = "the server does not know its commit yet"
 				r.sayErr(s.Task+" head", err)
 			}
-		case slices.Contains(st.Heads, pr.HeadSHA) && now.Sub(st.PushedAt) < lagAfter:
+		case ours && now.Sub(st.PushedAt) < lagAfter:
 			// GitHub still shows the head before the runner's last push.
 			pr.HeadSHA = s.HeadSHA
 			pr.Checks, pr.ChecksDone, pr.Conflicting = nil, false, false
@@ -389,22 +431,20 @@ func (r *Runner) askedGitHub(ctx context.Context, what string, err error) {
 // unpublished says where an agent's finished work is that is no commit on the
 // branch here, so that nobody takes the task for one without a change.
 func (r *Runner) unpublished(s *seen, st attemptState) string {
-	if s.box != nil || len(s.Agents) == 0 {
+	if noRecordOf(s, st) {
+		// What is saved here, if anything, is an earlier agent's. An agent's
+		// start sets the state to working, and only the push of its work to
+		// waiting. Until then the copy and the pull request are older.
+		if s.PRNumber != 0 && (s.State == model.AttemptWaiting || s.State == model.AttemptMerging) {
+			return fmt.Sprintf("pull request #%d", s.PRNumber)
+		}
+		return "the machine that ran it: this one has no record of its work"
+	}
+	if s.box != nil || len(s.Agents) == 0 || st.Lost != nil || st.Save == nil {
 		return ""
 	}
 	last := s.Agents[len(s.Agents)-1]
-	if last.EndedAt == nil || last.Outcome != model.AgentDone || st.Lost != nil {
-		return ""
-	}
-	switch {
-	case st.Save == nil || st.Save.Agent != last.ID:
-		// What is saved here, if anything, is an earlier agent's.
-		pr := ""
-		if s.PRNumber != 0 {
-			pr = fmt.Sprintf("pull request #%d", s.PRNumber)
-		}
-		return cmp.Or(s.SavedAt, pr, "the machine that ran it: this one has no record of its work")
-	case !st.Save.Changed && (st.Save.Snapshot != "" || st.Save.Other > 0):
+	if done := last.EndedAt != nil && last.Outcome == model.AgentDone; done && !st.Save.Changed && (st.Save.Snapshot != "" || st.Save.Other > 0) {
 		return cmp.Or(st.places(), "what it did not commit to its branch")
 	}
 	return ""
@@ -504,9 +544,7 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 	}
 	s.Change.Diff = known.diff
 	if judged {
-		if s.Change.Review = st.Review; st.Review != "" {
-			s.Change.Review = sentence(st.Review, st.Disarmed)
-		}
+		s.Change.Review = st.Review
 		return nil
 	}
 	switch {

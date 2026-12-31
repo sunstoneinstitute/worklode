@@ -19,13 +19,13 @@ import (
 // PolicyVersion names this set of rules. It is recorded on every run
 // (WL-REQ-1343); change it whenever Decide, Classify or ReviewReason changes
 // behaviour.
-const PolicyVersion = "7"
+const PolicyVersion = "8"
 
 // policyDigest stands for what may merge without a person: the lists of
 // DefaultPolicy and the patterns beside them. It starts with the PolicyVersion
 // it was made for. TestPolicyDigest fails when they change and the version does
 // not, and says what to write here.
-const policyDigest = "7 daf02173aa5c"
+const policyDigest = "8 daf02173aa5c"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
@@ -129,7 +129,7 @@ type Change struct {
 	SHA      string // newest finished commit saved; empty when there is none
 	Unsaved  bool   // the sandbox may hold work newer than the last save
 	Lost     string // why the last agent's newest work was given up, so that SHA is only part of it; empty otherwise
-	Kept     string // where work is kept that is not in SHA, in plain words, as far as anybody knows; empty when there is none
+	Kept     string // where the last agent's work is that is not in SHA, in plain words; empty when there is none, or nobody knows
 	Pushed   bool   // SHA is what the runner last pushed
 	Review   string // why the change needs a person's review (WL-REQ-1325); empty when it does not
 	Conflict bool   // SHA does not rebase onto main without help; false again for a new SHA
@@ -149,6 +149,9 @@ type PullRequest struct {
 	TakenOut    bool // somebody other than the merge queue took it out since it was last queued
 	Conflicting bool // GitHub says it does not merge cleanly
 	Behind      bool // its base is older than the default branch
+	// OtherBase is the branch it merges into, or has merged into, when that is
+	// not the default branch; empty otherwise.
+	OtherBase string
 	// Queue is whether the repository merges through a merge queue, which tests
 	// a change on top of the newest default branch.
 	Queue bool

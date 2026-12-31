@@ -47,7 +47,7 @@ const (
 
 // orderFaults are the kinds that the contract does not have. The generator
 // leaves them out, so that a seed's night stays what it was.
-var orderFaults = []string{PersonMerges, EdgeAdded}
+var orderFaults = []string{PersonMerges, EdgeAdded, MergesNow, PersonAsks, BaseChanged}
 
 func (t *Task) checkOrder(tasks map[string]*Task) error {
 	for _, id := range t.DeployAfter {
@@ -79,7 +79,7 @@ func (s *Scenario) ordered() bool {
 
 // waitsFor is what a task may not merge before, and that is not in place.
 func (t *taskTruth) waitsFor() []string {
-	return slices.DeleteFunc(slices.Clone(t.DeployAfter), func(id string) bool { return t.world.inPlace(t.world.tasks[id]) })
+	return slices.DeleteFunc(t.world.sc.mergesAfter(t.Task), func(id string) bool { return t.world.inPlace(t.world.tasks[id]) })
 }
 
 func (w *World) inPlace(b *taskTruth) bool {
@@ -121,17 +121,12 @@ func (w *World) addOrder(t *taskTruth, after string) bool {
 	return true
 }
 
-// personMerges is a person merging the change of a task after a look at it.
-func (h *Hub) personMerges(t *taskTruth) bool {
-	i := slices.IndexFunc(h.prs, func(pr *PullRequest) bool { return pr.task == t && pr.state == "open" })
-	if i < 0 {
-		return false
-	}
-	pr := h.prs[i]
+// personMerges is a person merging a change as soon as its checks pass, after a
+// look at it.
+func (h *Hub) personMerges(pr *PullRequest) {
 	h.approve(pr)
 	h.w.logf("a person approves pull request %d", pr.number)
 	h.arm(pr)
-	return true
 }
 
 // order gives the server an edge.

@@ -36,6 +36,9 @@ type serveRuns struct {
 	token string // what it lets in
 	asked int    // how often for the list
 
+	wanted int           // how often a runner wanted a task
+	behind time.Duration // how far its clock is behind this machine's
+
 	metrics runMetrics // what a service that is started next records into
 }
 
@@ -65,6 +68,9 @@ func (n *serveRuns) state(id int64) model.RunState {
 func (n *serveRuns) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.behind != 0 {
+		w.Header().Set("Date", time.Now().Add(-n.behind).UTC().Format(http.TimeFormat))
+	}
 	switch {
 	case n.down, n.mute != "" && n.mute == r.URL.Path:
 		w.WriteHeader(http.StatusBadGateway)
@@ -130,6 +136,7 @@ func (n *serveRuns) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(s.RunnerBeat(r.Context(), id, in))
 	case "attempts":
+		n.wanted++
 		if n.busy {
 			answer(nil, errors.New("not now"))
 			return
@@ -255,7 +262,7 @@ func TestRunServeWithoutARun(t *testing.T) {
 	n.add(2, func(r *model.Run) { r.PolicyVersion = "0" })
 	n.add(3, func(r *model.Run) { r.Limits.Projects = []string{"there"} })
 	n.add(4, func(r *model.Run) { r.Runner, r.RunnerSeenAt = "somebody-else", &now })
-	n.add(5, func(r *model.Run) { r.State = model.RunPaused })
+	n.add(5, func(r *model.Run) { r.State = model.RunEnded })
 	n.add(7, nil)
 	n.add(6, nil)
 	s := start("m")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,10 @@ import (
 // get.
 const standingEvery = 5 * time.Minute
 
+// closedEvery is the same for one that somebody closed without merging it: it
+// may be opened again.
+const closedEvery = time.Hour
+
 // standing is what GitHub last said about one.
 type standing struct {
 	Standing
@@ -33,47 +38,16 @@ type standing struct {
 // new task would be taken before one that somebody waits for. One pull request
 // that cannot be read again and again is left out.
 func (r *Runner) sentBack(ctx context.Context) ([]model.SentBack, error) {
-	gh, ok := r.cfg.GitHub.(Reviews)
-	var open []model.RunPullRequest
-	r.set(func() { open = r.left })
-	if !ok || len(open) == 0 {
-		return nil, nil
-	}
-	now := r.cfg.Now()
 	var out []model.SentBack
-	for _, p := range open {
-		if r.isForeign(p.Repo) || p.Number == 0 {
-			continue
+	for _, p := range r.leftOpen() {
+		if !p.GoOn {
+			continue // this run may not take it
 		}
-		var got *standing
-		r.set(func() { got = r.standings[p.Number] })
-		key := fmt.Sprintf("read what people want of #%d", p.Number)
-		if got == nil || now.Sub(got.at) >= standingEvery {
-			if r.skipGitHub() {
-				return nil, errors.New("GitHub has not said which pull requests were sent back")
-			}
-			r.keepAlive(ctx)
-			sctx, cancel := r.step(ctx)
-			st, err := gh.Standing(sctx, p.Number)
-			cancel()
-			r.askedGitHub(ctx, key, err)
-			switch {
-			case refused(err):
-				st = Standing{} // nobody has sent it back, as far as this runner may know
-			case err != nil && !r.failed(key, 3, refusedAfter):
-				return nil, fmt.Errorf("%s: %w", key, err)
-			case err != nil:
-				continue
-			default:
-				r.worked(key)
-			}
-			if st.Blind != "" {
-				r.sayErr("writers", errors.New("GitHub does not say who may write to the repository, so no pull request counts as sent back: "+st.Blind))
-			}
-			got = &standing{st, now}
-			r.set(func() { r.standings[p.Number] = got })
+		got, err := r.standing(ctx, p.Number)
+		if err != nil {
+			return nil, err
 		}
-		if !got.Open || got.By == "" || !got.At.After(p.Since) {
+		if got == nil || !got.Open || got.By == "" || !got.At.After(p.Since) {
 			continue
 		}
 		if why := got.notOurs(p.Branch, p.HeadSHA); why != "" {
@@ -83,6 +57,63 @@ func (r *Runner) sentBack(ctx context.Context) ([]model.SentBack, error) {
 		out = append(out, model.SentBack{Repo: p.Repo, Number: p.Number, HeadSHA: got.HeadSHA, By: got.By, At: got.At})
 	}
 	return out, nil
+}
+
+// leftOpen returns the pull requests that runs left to a person, as far as this
+// runner can look at them.
+func (r *Runner) leftOpen() (out []model.RunPullRequest) {
+	if _, ok := r.cfg.GitHub.(Reviews); !ok {
+		return nil
+	}
+	r.set(func() { out = slices.Clone(r.left) })
+	return slices.DeleteFunc(out, func(p model.RunPullRequest) bool { return r.isForeign(p.Repo) || p.Number == 0 })
+}
+
+// standing says how such a pull request does, from what GitHub said a moment
+// ago where it can. It is nil for one that cannot be read again and again.
+func (r *Runner) standing(ctx context.Context, number int64) (*standing, error) {
+	now := r.cfg.Now()
+	var got *standing
+	r.set(func() { got = r.standings[number] })
+	if got != nil {
+		fresh := standingEvery
+		if !got.Open && !got.Merged {
+			fresh = closedEvery
+		}
+		if now.Sub(got.at) < fresh {
+			return got, nil
+		}
+	}
+	if r.skipGitHub() {
+		return nil, errors.New("GitHub has not said how the pull requests of earlier runs do")
+	}
+	r.keepAlive(ctx)
+	sctx, cancel := r.step(ctx)
+	st, err := r.cfg.GitHub.(Reviews).Standing(sctx, number)
+	cancel()
+	key := fmt.Sprintf("read what people want of #%d", number)
+	r.askedGitHub(ctx, key, err)
+	switch {
+	case refused(err):
+		st = Standing{Open: true} // nobody has sent it back or merged it, as far as this runner may know
+	case err != nil && !r.failed(key, 3, refusedAfter):
+		return nil, fmt.Errorf("%s: %w", key, err)
+	case err != nil:
+		return nil, nil //nolint:nilnil // it is left out, and the log says why
+	default:
+		r.worked(key)
+	}
+	if st.Blind != "" {
+		r.blind(st.Blind)
+	}
+	got = &standing{st, now}
+	r.set(func() { r.standings[number] = got })
+	return got, nil
+}
+
+// blind says that GitHub does not tell who may write to the repository.
+func (r *Runner) blind(why string) {
+	r.sayErr("writers", errors.New("GitHub does not say who may write to the repository, so no pull request counts as sent back: "+why))
 }
 
 // notOurs says why no agent may go on with a pull request, or nothing.
@@ -132,7 +163,7 @@ func (r *Runner) readRequests(ctx context.Context, s *seen, first bool) (ok bool
 	case why != "":
 		r.say(s.Task, fmt.Sprintf("its agent is not told what people wrote on #%d: %s.", s.PRNumber, why))
 	case s.Earlier.AnsweredAt != nil:
-		comments, others, err := gh.Comments(sctx, s.PRNumber, *s.Earlier.AnsweredAt)
+		heard, err := gh.Comments(sctx, s.PRNumber, *s.Earlier.AnsweredAt)
 		if err != nil {
 			r.githubAway(ctx, err)
 			return false, fmt.Errorf("%s: %w", what, err)
@@ -140,12 +171,15 @@ func (r *Runner) readRequests(ctx context.Context, s *seen, first bool) (ok bool
 		if now.At.After(*s.Earlier.AnsweredAt) {
 			req.By, req.At = now.By, now.At
 		}
-		for i := range comments {
-			comments[i].Text = r.cfg.Secrets.Blank(comments[i].Text)
+		for i := range heard.Comments {
+			heard.Comments[i].Text = r.cfg.Secrets.Blank(heard.Comments[i].Text)
 		}
-		req.SetComments(comments)
-		if others > 0 {
-			r.say(s.Task, fmt.Sprintf("left out %d comments on #%d by people who may not write to the repository.", others, s.PRNumber))
+		req.SetComments(heard.Comments)
+		if heard.Others > 0 {
+			r.say(s.Task, fmt.Sprintf("left out %d comments on #%d by people who may not write to the repository.", heard.Others, s.PRNumber))
+		}
+		if heard.Blind != "" {
+			r.say(s.Task, fmt.Sprintf("left out comments on #%d, because GitHub does not say who may write to the repository: %s.", s.PRNumber, heard.Blind))
 		}
 	}
 	if len(req.Comments) > 0 {
@@ -169,7 +203,7 @@ func (r *Runner) wanted(ctx context.Context, s *seen) (*string, error) {
 	if err != nil {
 		return nil, err
 	}
-	comments, _, err := gh.Comments(sctx, s.PRNumber, *s.Earlier.AnsweredAt)
+	heard, err := gh.Comments(sctx, s.PRNumber, *s.Earlier.AnsweredAt)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +211,10 @@ func (r *Runner) wanted(ctx context.Context, s *seen) (*string, error) {
 	if now.At.After(*s.Earlier.AnsweredAt) {
 		req.By, req.At = now.By, now.At
 	}
-	req.SetComments(comments)
+	if heard.Blind != "" {
+		r.blind(heard.Blind)
+	}
+	req.SetComments(heard.Comments)
 	say := req.Say()
 	return &say, nil
 }

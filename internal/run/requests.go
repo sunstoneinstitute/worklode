@@ -41,7 +41,7 @@ func (r *Requests) SetComments(all []Comment) {
 	for i := len(all) - 1; i >= 0; i-- {
 		c := all[i]
 		c.By, c.Where = oneLine(clean(c.By)), oneLine(clean(c.Where))
-		if c.Text = strings.TrimSpace(clean(reHidden.ReplaceAllString(c.Text, ""))); c.Text == "" {
+		if c.Text = strings.TrimSpace(clean(visible(clean(c.Text)))); c.Text == "" {
 			continue
 		}
 		size := len(c.Text) + len(c.Where) + len(c.By)
