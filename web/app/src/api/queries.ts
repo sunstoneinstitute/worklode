@@ -1,13 +1,9 @@
 import { type QueryClient, type QueryKey, keepPreviousData, queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { asSentence } from "@/lib/sentence"
 import { api, wordless } from "./client"
+import { browser } from "./session"
 import type { components } from "./schema"
 import type { ErrorResponse } from "./types"
-
-/** Full-page navigation, behind an object so tests can spy on it. */
-export const browser = {
-  assign: (url: string) => window.location.assign(url),
-}
 
 /** A non-2xx answer, carrying its status so the query client can decide on a retry. */
 export class HttpError extends Error {
@@ -28,6 +24,15 @@ export class HttpError extends Error {
 
 /** Nobody knows whether this write was recorded: its answer was lost, or was a server's error. Only a 4xx is the server's own no. */
 export const isUnanswered = (error: unknown) => !(error instanceof HttpError && error.status < 500)
+
+/** An unanswered write that a later read can still show to be recorded: `recorded` settles when one does, and never when none does */
+export class LostAnswer extends Error {
+  readonly recorded: Promise<void>
+  constructor(error: Error, recorded: Promise<void>) {
+    super(error.message)
+    this.recorded = recorded
+  }
+}
 
 /** The session had ended, so the server did nothing */
 export const isSignedOut = (error: unknown) => error instanceof HttpError && error.status === 401

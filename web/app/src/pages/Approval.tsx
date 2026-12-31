@@ -125,7 +125,9 @@ function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: bo
 }
 
 function Decision({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
-  const open = detail.state === "awaiting" || detail.state === "changes_requested"
+  // An impact review that was sent back is over for whoever may not decide it
+  const sentBack = detail.review_kind === "impact" && detail.decide?.allowed === false
+  const open = detail.state === "awaiting" || (detail.state === "changes_requested" && !sentBack)
   const decided = !!detail.resolved_at || !!detail.resolving_actor
   const by = detail.resolving_actor_name || detail.resolving_actor
   const flow = detail.flow_name ? `${detail.flow_name}${detail.flow_rev ? `@${detail.flow_rev}` : ""}` : ""
