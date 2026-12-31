@@ -118,7 +118,7 @@ func TestGitHubCredentialIsAnAppOrAToken(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got, err := c(t.Context()); got != tc.token || err != nil {
+				if got, err := c.token(t.Context()); got != tc.token || err != nil {
 					t.Errorf("got %q, %v", got, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) {

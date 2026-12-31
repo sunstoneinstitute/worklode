@@ -841,6 +841,7 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	if lost := r.st.attempt(&s.RunAttempt).Lost.say(); !strings.Contains(note, lost) {
 		note = sentence(note, lost)
 	}
+	note = sentence(note, r.hiddenNote(s.ID))
 	if r.st.attempt(&s.RunAttempt).NoRoom {
 		note = sentence(note, fmt.Sprintf("The disk of %s was too full to start its agent.", hostname()))
 	}

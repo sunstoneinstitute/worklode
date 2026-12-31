@@ -132,6 +132,9 @@ type attemptState struct {
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`
+	// HiddenNote is what the server was told of GitHub not showing the pull
+	// request, while that lasts.
+	HiddenNote string `json:"hidden_note,omitempty"`
 	// NoRoom is set while an agent on it waits for room on the disk.
 	NoRoom bool `json:"no_room,omitempty"`
 	// Lost is set while the newest work of the last agent is only in one of

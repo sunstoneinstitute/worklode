@@ -268,6 +268,7 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 		pr, err := r.cfg.GitHub.PullRequest(sctx, s.Branch)
 		cancel()
 		r.askedGitHub(ctx, "read the pull request of "+s.Task, err)
+		r.shown(ctx, s, err)
 		if err == nil {
 			p = &poll{pr: pr, at: now}
 			r.set(func() { r.polls[s.ID] = p })
@@ -586,7 +587,7 @@ func (r *Runner) allowed(w *view, actions []run.Action) []run.Action {
 	for _, act := range actions {
 		switch act.Kind {
 		case run.ActNext:
-			if draining || r.away() >= pauseAfter {
+			if draining || r.away() >= pauseAfter || !r.mayTakeMore(w) {
 				continue
 			}
 		case run.ActEnd:

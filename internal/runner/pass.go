@@ -153,9 +153,12 @@ type Runner struct {
 	lastNext model.NoAttemptReason
 	nextAt   time.Time
 	neutral  neutral
-	turn     int       // whose pull request is asked for first
-	noRoom   bool      // whether the last sandbox to start found no room on the disk
-	fullAt   time.Time // and when that was
+	turn     int             // whose pull request is asked for first
+	ready    bool            // whether GitHub has said that it lets the runner work
+	readyAt  time.Time       // when it was asked last
+	hidden   map[int64]error // the attempts whose pull request GitHub refuses to show
+	noRoom   bool            // whether the last sandbox to start found no room on the disk
+	fullAt   time.Time       // and when that was
 }
 
 // poll is what GitHub last said about an attempt's pull request.
@@ -248,7 +251,7 @@ func New(cfg Config) (*Runner, error) {
 			run.ServiceGitHub: {}, run.ServiceWorklode: {}, run.ServiceModel: {},
 		},
 		polls: map[int64]*poll{}, deploys: map[int64]*deploy{}, diffs: map[int64]*diffOf{},
-		troubles: map[string]*trouble{}, busy: map[int64]context.CancelFunc{}, said: map[string]string{}, opened: map[int64]bool{},
+		troubles: map[string]*trouble{}, busy: map[int64]context.CancelFunc{}, said: map[string]string{}, opened: map[int64]bool{}, hidden: map[int64]error{},
 	}
 	r.starts, r.stopStarts = context.WithCancel(context.Background())
 	if r.cfg.Sleep == nil {
@@ -418,6 +421,9 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return r.halt(ctx, w), nil
 	}
 	r.gather(ctx, w)
+	if err := r.checkReady(ctx, w); err != nil {
+		return false, err
+	}
 	actions := r.allowed(w, r.decide(r.facts(ctx, w)))
 	r.carryOut(ctx, w, actions)
 	r.goOn(ctx, w)

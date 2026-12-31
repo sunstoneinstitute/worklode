@@ -115,6 +115,19 @@ It takes them out of its environment, so no program that it starts has them.
 Files are safer: every program of the same user can read the environment that a
 process was started with.
 
+The GitHub App needs these permissions on the repository:
+
+  Contents (read and write)         fetch it, and push the agents' branches
+  Pull requests (read and write)    open, update and merge theirs
+  Actions (read and write)          read failed logs, and repeat failed jobs
+  Checks (read)                     see what passed
+  Commit statuses (read)            the same, for older kinds of checks
+  Deployments (read)                see whether a merge arrived (--environment)
+
+The runner asks for one of each before the first task. When GitHub refuses, it
+says which permission is missing and starts nothing. It never needs Workflows:
+a change to .github/workflows is left to a person.
+
 An agent reaches the model through the runner, the Worklode server and the
 common package registries, and nothing else. A project names more hosts in
 .worklode/egress.txt on its default branch, one on each line. The runner refuses
@@ -301,28 +314,43 @@ func dropCredentials() {
 	}
 }
 
-// githubCredential returns what the runner acts on GitHub with.
-func githubCredential(o serveOptions, creds map[string]string) (runner.Credential, error) {
+// githubAccess is what the runner acts on GitHub with. granted is set for an
+// App: what it may do there, see runner.GitHubConfig.
+type githubAccess struct {
+	token   runner.Credential
+	granted func(context.Context) (map[string]string, error)
+}
+
+func (o serveOptions) github(a githubAccess) (*runner.GitHubREST, error) {
+	return runner.NewGitHub(runner.GitHubConfig{
+		Repository: o.githubRepo, Token: a.token, Granted: a.granted, BaseURL: o.githubURL, Environment: o.environment,
+	})
+}
+
+func githubCredential(o serveOptions, creds map[string]string) (githubAccess, error) {
 	token, key := creds[credGitHubToken], creds[credGitHubAppKey]
 	switch {
 	case token != "" && (key != "" || o.appID != ""):
-		return nil, errors.New("give a GitHub token or a GitHub App, not both")
+		return githubAccess{}, errors.New("give a GitHub token or a GitHub App, not both")
 	case token != "" && !strings.HasPrefix(token, "ghs_") && !o.userToken:
-		return nil, fmt.Errorf("the GitHub token (%s) is not an App's, so GitHub takes the agents' changes for a person's: "+
+		return githubAccess{}, fmt.Errorf("the GitHub token (%s) is not an App's, so GitHub takes the agents' changes for a person's: "+
 			"use a GitHub App, or allow it with --allow-user-token", credGitHubToken)
 	case token != "":
-		return runner.FixedToken(token), nil
+		return githubAccess{token: runner.FixedToken(token)}, nil
 	case o.appID != "" && key != "":
 		parsed, err := githubauth.ParseAppPrivateKey([]byte(key))
 		if err != nil {
-			return nil, err
+			return githubAccess{}, err
 		}
 		app := &githubauth.AppAuth{AppID: o.appID, Key: parsed, BaseURL: o.githubURL}
-		return runner.AppToken(app, o.githubRepo, time.Now), nil
+		return githubAccess{
+			token:   runner.AppToken(app, o.githubRepo, time.Now),
+			granted: func(ctx context.Context) (map[string]string, error) { return app.Permissions(ctx, o.githubRepo) },
+		}, nil
 	case o.appID != "" || key != "":
-		return nil, fmt.Errorf("a GitHub App needs both --github-app and its private key (%s)", credGitHubAppKey)
+		return githubAccess{}, fmt.Errorf("a GitHub App needs both --github-app and its private key (%s)", credGitHubAppKey)
 	}
-	return nil, fmt.Errorf("the runner needs a GitHub App (--github-app and %s) or a token (%s)", credGitHubAppKey, credGitHubToken)
+	return githubAccess{}, fmt.Errorf("the runner needs a GitHub App (--github-app and %s) or a token (%s)", credGitHubAppKey, credGitHubToken)
 }
 
 // served is a runner with everything it runs on.
@@ -334,16 +362,16 @@ type served struct {
 }
 
 // check looks at everything that does not depend on a run.
-func (o serveOptions) check(creds map[string]string) (author *mail.Address, github runner.Credential, err error) {
+func (o serveOptions) check(creds map[string]string) (author *mail.Address, github githubAccess, err error) {
 	author, err = mail.ParseAddress(o.author)
 	if err != nil || author.Name == "" {
-		return nil, nil, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
+		return nil, github, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
 	}
 	if creds[credProviderKey] == "" {
-		return nil, nil, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
+		return nil, github, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
 	}
 	if github, err = githubCredential(o, creds); err != nil {
-		return nil, nil, err
+		return nil, github, err
 	}
 	_, err = newLauncher(o, o.stateDir, func(int64) string { return "" })
 	return author, github, err
@@ -367,13 +395,11 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	if err := s.prices.start(ctx, o.model); err != nil {
 		return nil, err
 	}
-	gh, err := runner.NewGitHub(runner.GitHubConfig{
-		Repository: o.githubRepo, Token: github, BaseURL: o.githubURL, Environment: o.environment,
-	})
+	gh, err := o.github(github)
 	if err != nil {
 		return nil, err
 	}
-	repo, err := runner.NewRepo(repoConfig(o, github, author))
+	repo, err := runner.NewRepo(repoConfig(o, github.token, author))
 	if err != nil {
 		return nil, err
 	}

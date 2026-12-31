@@ -7,7 +7,9 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -472,5 +474,26 @@ func TestParseAppPrivateKey(t *testing.T) {
 				t.Fatal("want error")
 			}
 		})
+	}
+}
+
+func TestPermissions(t *testing.T) {
+	reply, code := `{"id":7,"permissions":{"contents":"write","checks":"read"}}`, http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/r/installation" {
+			t.Errorf("asked for %s", r.URL.Path)
+		}
+		w.WriteHeader(code)
+		_, _ = io.WriteString(w, reply)
+	}))
+	defer srv.Close()
+	app := &AppAuth{AppID: "1", Key: testKey(), BaseURL: srv.URL}
+	got, err := app.Permissions(t.Context(), "o/r")
+	if err != nil || got["contents"] != "write" || got["checks"] != "read" || len(got) != 2 {
+		t.Errorf("%v, %v", got, err)
+	}
+	reply, code = `{"message":"Not Found"}`, http.StatusNotFound
+	if _, err := app.Permissions(t.Context(), "o/r"); !errors.Is(err, ErrAppNotInstalled) {
+		t.Errorf("without the App: %v", err)
 	}
 }

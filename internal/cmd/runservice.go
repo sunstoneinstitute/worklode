@@ -51,6 +51,11 @@ func serveAll(ctx context.Context, cmd *cobra.Command, o serveOptions, getenv fu
 	if _, _, err := o.check(creds); err != nil {
 		return err
 	}
+	if err := s.permitted(ctx); err != nil {
+		if left, _ := runner.Unfinished(o.stateDir, o.githubRepo); len(left) == 0 {
+			return err
+		}
+	}
 	return s.run(ctx)
 }
 
@@ -151,8 +156,42 @@ func (s *service) look(ctx context.Context) (found []int64, left bool) {
 		if s.reached(a.err); a.err != nil {
 			return nil, false
 		}
-		return s.pick(a.runs, runner.Name(s.o.stateDir), time.Now()), false
+		found := s.pick(a.runs, runner.Name(s.o.stateDir), time.Now())
+		if len(found) == 0 {
+			return nil, false
+		}
+		// Without a permission only what is under way here goes on.
+		err := s.permitted(ctx)
+		if s.trouble("github", err); err != nil {
+			return slices.DeleteFunc(found, func(id int64) bool { return !slices.Contains(own, id) }), false
+		}
+		delete(s.told, "github")
+		return found, false
 	}
+}
+
+// permitted reports what GitHub refuses the runner that a night needs. Any
+// other trouble with GitHub may pass, and is no answer.
+func (s *service) permitted(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	creds, _, _, err := s.connect()
+	if err != nil {
+		return nil // whoever drives the run says so
+	}
+	access, err := githubCredential(s.o, creds)
+	if err != nil {
+		return nil
+	}
+	gh, err := s.o.github(access)
+	if err != nil {
+		return err
+	}
+	var no *runner.RefusedError
+	if err := gh.Ready(ctx); errors.As(err, &no) {
+		return no
+	}
+	return nil
 }
 
 // ask returns the server's runs in the repository, oldest first.
