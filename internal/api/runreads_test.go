@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -171,12 +172,23 @@ func TestRunReadsWhatItsTaskBuildsOn(t *testing.T) {
 	f.must(http.StatusOK, "PATCH", "/api/v1/tasks/"+f.task, f.person,
 		map[string]any{"body": "See " + named.Ref + " and " + inText + ".\n"}, nil)
 	f.must(http.StatusCreated, "POST", "/api/v1/tasks/"+f.task+"/governed-by", f.person, model.GovernInput{Rule: governs}, nil)
+	// An agent's own commit can name any rule in a Spec: trailer.
+	cited := f.rule("elsewhere", "be cited by an agent")
+	if _, _, err := f.st.RecordEvent(t.Context(), "cli", "cited", "task.governed", []byte(`{}`), func(tx *sql.Tx, eventID int64) error {
+		var id int64
+		if err := tx.QueryRow(`SELECT r.id FROM rules r JOIN rule_versions v ON v.rule_id = r.id WHERE v.heading = 'be cited by an agent'`).Scan(&id); err != nil {
+			return err
+		}
+		return store.Govern(tx, f.task, id, "gate", false, eventID)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	f.launch()
 
 	for _, ref := range []string{governs, below, wayBelow, amends, inText, ofOurs, ours, inNamed} {
 		f.open("/api/v1/rules/"+ref, "/api/v1/rules/"+ref+"/closure", "/api/v1/rules/"+ref+"/versions")
 	}
-	for _, ref := range []string{above, beside, amended, other} {
+	for _, ref := range []string{above, beside, amended, other, cited} {
 		f.closed("/api/v1/rules/"+ref, "/api/v1/rules/"+ref+"/closure")
 	}
 	f.closed("/api/v1/rules/" + governs + "/threads")

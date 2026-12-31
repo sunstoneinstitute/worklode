@@ -18,8 +18,10 @@ import (
 //     without: its context closure (WL-REQ-1367), and the rules that amend or
 //     replace it, because they say what it means now.
 //
-// A person wrote or published all of these links. An agent of a run cannot add
-// one, so it cannot widen what it may read.
+// A person wrote or published all of these links. An agent of a run must not be
+// able to add one, or it could widen what it may read. So a rule that governs
+// the task only because a Spec: trailer on its branch names it (source 'gate')
+// does not count: the agent writes those commits.
 
 // runDocCond is true when the document aliased d is open to the agent of a run
 // on task $2 in project $1.
@@ -47,7 +49,7 @@ func (s *Store) RunReadsRule(ctx context.Context, project, taskID string, ruleID
 			    OR (e.from_rule = n.id AND e.type IN ('amends', 'supersedes'))
 		)
 		SELECT bool_or(r.project_id = $1
-			OR EXISTS (SELECT 1 FROM task_governed_by g WHERE g.task_id = $2 AND g.rule_id = r.id)
+			OR EXISTS (SELECT 1 FROM task_governed_by g WHERE g.task_id = $2 AND g.rule_id = r.id AND g.source <> 'gate')
 			OR EXISTS (SELECT 1 FROM inline_refs i WHERE i.from_kind = 'task' AND i.from_id = $2
 			            AND i.to_kind = 'rule' AND i.to_id = r.id::text)
 			OR EXISTS (SELECT 1 FROM doc_rules dr JOIN docs d ON d.id = dr.doc_id WHERE dr.rule_id = r.id AND `+runDocCond+`))
