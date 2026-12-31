@@ -45,6 +45,7 @@ func (n *night) lines() []string {
 func newNight(t testing.TB, limits model.RunLimits, script func(runner.Spec) runnertest.Script, tasks ...string) *night {
 	t.Helper()
 	calls, clock, remote := &runnertest.Calls{}, runnertest.NewClock(), runnertest.NewRemote()
+	remote.Now = clock.Now
 	n := &night{t: t, dir: t.TempDir(), calls: calls, clock: clock, remote: remote}
 	var ready []runnertest.Task
 	for _, ref := range tasks {

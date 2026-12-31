@@ -101,7 +101,8 @@ type Repo interface {
 	// same attempt, and no other. Like Push, it refuses work with a change of a
 	// workflow in it.
 	PushSaved(ctx context.Context, branch string) (name string, err error)
-	// DropSaved removes that copy, once everything in it is on the branch.
+	// DropSaved removes that copy, once everything in it is on the branch. It
+	// returns ErrHeadMoved, and removes nothing, when GitHub does not show that.
 	DropSaved(ctx context.Context, branch string) error
 	// Pack writes everything kept of branch to base+".bundle", for git fetch,
 	// and to base+".patch", for reading: work that must not reach GitHub, or

@@ -53,6 +53,9 @@ func TestAskedAgainst(t *testing.T) {
 
 // TestCheckMoment keeps scenarios to the moments that are played.
 func TestCheckMoment(t *testing.T) {
+	if err := checkMoment(Params{During: new(duringOpen), Then: new(thenServer)}); err != nil {
+		t.Errorf("a call that fails after an order right after the push: %v", err)
+	}
 	for want, p := range map[string]Params{
 		"":       {During: new(duringPush), Then: new(thenOpen)},
 		"during": {During: new("lunch")},

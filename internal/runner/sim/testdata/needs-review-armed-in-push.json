@@ -1,7 +1,7 @@
 {
   "version": 1,
   "id": "needs-review-armed-in-push",
-  "source": "The same, but the person tells GitHub to merge it at the moment when the run pushes the repair. A known gap: when GitHub does not let the run take that order back, the change merges, and the report says so at its top.",
+  "source": "The same, but the person tells GitHub to merge it at the moment when the run pushes the repair. GitHub does not let the run take that order back, so the run puts the branch back to what that person saw.",
   "starts_at": "2026-12-01T20:00:00Z",
   "hours": 4,
   "limits": {"budget_usd": 25, "max_agents": 3, "per_task_usd": 4},

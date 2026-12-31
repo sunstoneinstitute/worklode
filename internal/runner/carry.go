@@ -958,8 +958,8 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	first = sentence(first, st.secretNote(note))
 	note = sentence(first, note)
 	note = sentence(note, st.leftNote(false), st.Unseen, st.Disarmed)
-	if st.Back != "" && !strings.Contains(note, st.Back) {
-		note = sentence(note, stillArmed(st.Back, s.PRNumber))
+	if st.Back != nil && st.Shown != "" && !strings.Contains(note, st.Back.Order) {
+		note = sentence(note, st.backNote(s.PRNumber))
 	}
 	note = sentence(note, r.hiddenNote(s.ID))
 	if reason == model.ParkCrashed {
@@ -998,7 +998,7 @@ func (r *Runner) keepRest(ctx context.Context, s *seen) (*string, error) {
 		}
 		return &place
 	}
-	published := st.Save != nil && st.Save.Changed && st.Save.SHA == s.HeadSHA && s.PRNumber != 0 && st.Back == ""
+	published := st.published(&s.RunAttempt)
 	if st.Save == nil || ((published || !st.Save.Changed) && st.Save.Snapshot == "" && st.Save.Other == 0) {
 		switch {
 		case st.Place == "" && len(st.Held) == 0 && !st.Dropped:
@@ -1007,6 +1007,9 @@ func (r *Runner) keepRest(ctx context.Context, s *seen) (*string, error) {
 			sctx, cancel := r.step(ctx)
 			err := r.cfg.Repo.DropSaved(sctx, s.Branch)
 			cancel()
+			if errors.Is(err, ErrHeadMoved) {
+				return named(st.places()), nil // GitHub shows something else than that push
+			}
 			if err != nil && !r.failed(fmt.Sprintf("drop %d", s.ID), 3, 0) {
 				return nil, fmt.Errorf("remove the copy of its unfinished work: %w", err)
 			}
@@ -1084,8 +1087,7 @@ func (r *Runner) keepElsewhere(ctx context.Context, a *model.RunAttempt) (string
 func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, error) {
 	st := r.st.attempt(a)
 	// What is on the pull request needs no copy, and neither does no work.
-	same := st.Save != nil && st.Save.SHA == a.HeadSHA && a.PRNumber != 0 && st.Back == ""
-	if st.Save == nil || ((!st.Save.Changed || same) && st.Save.Snapshot == "" && st.Save.Other == 0) {
+	if st.Save == nil || ((!st.Save.Changed || st.published(a)) && st.Save.Snapshot == "" && st.Save.Other == 0) {
 		return st.places(), nil
 	}
 	if st.Place != "" && st.PlaceOf == st.Save.key() {

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/run"
 	"github.com/sunstoneinstitute/worklode/internal/runner"
@@ -113,6 +114,8 @@ func bundle(dir string, w io.Writer) error {
 // Origin is the repository on GitHub, as Hub needs it.
 type Origin interface {
 	Head(branch string) string // empty when there is no such branch
+	// Arrived is when a commit came to a branch, the last time that it did.
+	Arrived(branch, sha string) time.Time
 	Main() string
 	Behind(sha string) bool
 	// Since are the files that changed on the default branch since sha left it.
@@ -132,19 +135,21 @@ type Origin interface {
 type Remote struct {
 	NoDelete bool // GitHub refuses to delete a branch
 	NoBack   bool // GitHub refuses to put a branch back to an older commit
+	Now      func() time.Time
 
 	mu       sync.Mutex
 	main     []Commit
 	branches map[string]Work
 	known    map[string]Work
 	pushes   []string
+	arrived  map[string]time.Time // by branch and commit
 }
 
 var _ Origin = (*Remote)(nil)
 
 // NewRemote returns a repository with one commit.
 func NewRemote() *Remote {
-	return &Remote{main: []Commit{{Msg: "Start"}}, branches: map[string]Work{}, known: map[string]Work{}}
+	return &Remote{main: []Commit{{Msg: "Start"}}, branches: map[string]Work{}, known: map[string]Work{}, arrived: map[string]time.Time{}, Now: time.Now}
 }
 
 // Land puts somebody else's commit on the default branch.
@@ -166,6 +171,14 @@ func (r *Remote) PushAs(branch string, c Commit) {
 func (r *Remote) put(branch string, w Work) {
 	r.branches[branch], r.known[w.sha()] = w, w
 	r.pushes = append(r.pushes, branch+" "+w.sha())
+	r.arrived[branch+" "+w.sha()] = r.Now()
+}
+
+// Arrived is for Origin.
+func (r *Remote) Arrived(branch, sha string) time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.arrived[branch+" "+sha]
 }
 
 // Pushes returns every change of a branch, as "branch commit".
@@ -559,6 +572,9 @@ func (r *Repo) DropSaved(_ context.Context, branch string) error {
 	return r.do("repo.DropSaved", func() error {
 		r.Remote.mu.Lock()
 		defer r.Remote.mu.Unlock()
+		if there, ok := r.Remote.branches[branch]; !ok || there.sha() != r.work[branch].sha() {
+			return runner.ErrHeadMoved
+		}
 		for _, name := range r.Remote.copies(branch) {
 			if r.Remote.branches[name].sha() == r.copied[branch] {
 				delete(r.Remote.branches, name)
