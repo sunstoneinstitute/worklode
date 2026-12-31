@@ -10,7 +10,7 @@ type ProjectProgress struct {
 	Rally   *RallyBand      `json:"rally,omitempty"` // the active rally, if any (WL-REQ-1336)
 	Draft   *RallyBand      `json:"draft,omitempty"` // the draft rally the footer offers, if any (WL-REQ-1784)
 	Counts  ProgressCounts  `json:"counts"`
-	Bar     []ProgressSlice `json:"bar"`    // owed sections by state, in state order
+	Bar     []ProgressSlice `json:"bar"`    // requirements by state, in state order
 	Groups  []ProgressGroup `json:"groups"` // WL-REQ-1335 order: active, planning, no_record, built
 	// EventCursor is the newest event this answer is sure to include. A
 	// reader who follows GET /api/v1/projects/{id}/progress/events from here
@@ -20,7 +20,7 @@ type ProjectProgress struct {
 
 // ProgressSummary is the part of ProjectProgress outside the spec rows
 // (WL-REQ-1787): the rally band, the draft rally, the group sizes and the
-// section bar. The page refreshes it on every frame.
+// bar. The page refreshes it on every frame.
 type ProgressSummary struct {
 	Rally  *RallyBand      `json:"rally,omitempty"`
 	Draft  *RallyBand      `json:"draft,omitempty"`
@@ -125,10 +125,13 @@ type ProgressAct struct {
 	Plans []string `json:"plans,omitempty"`
 }
 
+// ProgressSection is one requirement and how far its plans are, at the section
+// that arranges it. A section that arranges anything else is not listed.
 type ProgressSection struct {
 	Anchor  string   `json:"anchor"`
 	Heading string   `json:"heading"`
-	Rule    string   `json:"rule,omitempty"` // the rule arranged at this section, "" for a heading
+	Rule    string   `json:"rule,omitempty"` // the requirement's ref
+	URL     string   `json:"url,omitempty"`  // the requirement's own page
 	Depth   int      `json:"depth"`
 	State   string   `json:"state"` // built | in_progress | not_started | no_record | draft | unplanned
 	Plans   []string `json:"plans"` // refs of covering plans

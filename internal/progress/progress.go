@@ -1,11 +1,12 @@
 // Package progress derives the WL-REQ-1335 progress model — plan state,
-// section state, spec grouping, and the next act — from typed facts about a
-// project's specs, plans and tasks. Every function is a pure function: no
+// requirement state, spec grouping, and the next act — from typed facts about
+// a project's specs, plans and tasks. Every function is a pure function: no
 // I/O, no clock, no imports beyond stdlib and internal/model. Derive never
 // stores anything; a reader recomputes it per request (WL-REQ-1334).
 package progress
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"sort"
@@ -27,7 +28,8 @@ type Input struct {
 	Draft *model.RallyBand
 }
 
-// Spec is one spec document and its sections, in document order. Status and
+// Spec is one spec document and the sections of it that arrange a requirement,
+// in document order. Status and
 // Owner are carried for WL-REQ-1783's Accept button, which is offered on a
 // draft spec and enabled only for its owner; the derivation itself reads
 // neither.
@@ -45,16 +47,14 @@ type Spec struct {
 	Sections     []Section
 }
 
-// Section is one heading of a spec: no body text, the derivation never reads it.
+// Section is a section of a spec that arranges a requirement: no body text, the
+// derivation never reads it. Only a requirement is work a plan builds once, so
+// a spec heading, template text and a rule of any other kind are no Section.
 type Section struct {
 	Anchor  string
 	Heading string
-	Rule    string // the rule arranged at this section, "" for a heading
+	Rule    string // the requirement's ref
 	Depth   int
-	// NotOwed is true when the section is a spec heading, or has rules and
-	// none is of a covered kind (requirement, catalogue). Such a section is
-	// not owed (WL-REQ-1335, WL-REQ-165, WL-REQ-1295).
-	NotOwed bool
 }
 
 // Plan is one plan document: its covers edges, its requires list, and every
@@ -109,13 +109,21 @@ type CoverState struct {
 // sectionRank is WL-REQ-1335's "furthest along" order, most complete first.
 var sectionRank = []string{"built", "in_progress", "not_started", "no_record", "draft"}
 
-// BarOrder is WL-REQ-1336's section-bar order: sectionRank plus "unplanned" at
+// BarOrder is the order of WL-REQ-1336's bar: sectionRank plus "unplanned" at
 // the end. It is exported because every renderer of the derived model orders
-// section states by it.
+// requirement states by it.
 var BarOrder = append(append([]string{}, sectionRank...), "unplanned")
 
-// groupOrder is WL-REQ-1335's fixed group order.
-var groupOrder = []string{"active", "planning", "no_record", "built"}
+// NoRequirements is the key of the group for specs that hold no requirement and
+// have no other work open. There is nothing in them to build, so they are not
+// built either, and no count includes them.
+const NoRequirements = "no_requirements"
+
+// groupOrder is WL-REQ-1335's fixed group order, then NoRequirements.
+var groupOrder = []string{"active", "planning", "no_record", "built", NoRequirements}
+
+// actGroup is the group each kind of next act belongs in.
+var actGroup = map[string]string{"in_progress": "active", "draft": "planning", "no_record": "no_record"}
 
 // TaskClass is the one place WL-REQ-1335's task classification lives. A task
 // is landed once its delivery rank (model.DeliveryRanks) reaches doneState's,
@@ -174,8 +182,8 @@ func PlanState(status string, tasks []Task) string {
 	}
 }
 
-// SectionState is WL-REQ-1335: a section's state is the furthest-along state
-// among its covers. A section with no covers at all is unplanned.
+// SectionState is WL-REQ-1335: a requirement's state is the furthest-along state
+// among its covers. One with no covers at all is unplanned.
 func SectionState(covers []CoverState) string {
 	if len(covers) == 0 {
 		return "unplanned"
@@ -202,10 +210,68 @@ type planInfo struct {
 // Derive turns one project's facts into model.ProjectProgress, holding every
 // rule of WL-REQ-1335.
 func Derive(in Input) model.ProjectProgress {
-	// A withdrawn plan covers nothing (WL-REQ-1335); stale counts as accepted.
-	in.Plans = slices.DeleteFunc(slices.Clone(in.Plans), func(p Plan) bool { return p.Status == "withdrawn" })
-	plans := make(map[int64]planInfo, len(in.Plans))
-	for _, p := range in.Plans {
+	plans := planInfos(in.Plans)
+	byGroup := make(map[string][]model.ProgressSpec, len(groupOrder))
+	var cells []model.ProgressSection
+	for _, spec := range in.Specs {
+		row := deriveSpec(spec, plans)
+		byGroup[row.Group] = append(byGroup[row.Group], row)
+		cells = append(cells, row.Sections...)
+	}
+
+	out := model.ProjectProgress{Project: in.Project, Rally: in.Rally, Draft: in.Draft, Bar: bar(cells)}
+	for _, key := range groupOrder {
+		specs := byGroup[key]
+		sort.SliceStable(specs, func(i, j int) bool { return specs[i].Updated.After(specs[j].Updated) })
+		out.Groups = append(out.Groups, model.ProgressGroup{Key: key, Specs: specs})
+		countGroup(&out.Counts, key, len(specs))
+	}
+	return out
+}
+
+// countGroup puts n rows in the count of the group key names. NoRequirements
+// has none.
+func countGroup(counts *model.ProgressCounts, key string, n int) {
+	switch key {
+	case "active":
+		counts.Active = n
+	case "planning":
+		counts.Planning = n
+	case "no_record":
+		counts.NoRecord = n
+	case "built":
+		counts.Built = n
+	}
+}
+
+// bar counts requirements by state, in BarOrder. A requirement in several rows
+// counts once.
+func bar(cells []model.ProgressSection) []model.ProgressSlice {
+	counts := make(map[string]int, len(BarOrder))
+	seen := make(map[string]bool, len(cells))
+	for _, c := range cells {
+		if !seen[c.Rule] {
+			seen[c.Rule] = true
+			counts[c.State]++
+		}
+	}
+	var out []model.ProgressSlice
+	for _, state := range BarOrder {
+		if n := counts[state]; n > 0 {
+			out = append(out, model.ProgressSlice{State: state, Count: n})
+		}
+	}
+	return out
+}
+
+// planInfos derives every plan's state and strip, in id order. A withdrawn plan
+// covers nothing (WL-REQ-1335) and is left out; stale counts as accepted.
+func planInfos(in []Plan) []planInfo {
+	plans := make([]planInfo, 0, len(in))
+	for _, p := range in {
+		if p.Status == "withdrawn" {
+			continue
+		}
 		pi := planInfo{Plan: p, State: PlanState(p.Status, p.Tasks)}
 		for _, t := range p.Tasks {
 			class := TaskClass(t.State, t.DoneState)
@@ -230,134 +296,111 @@ func Derive(in Input) model.ProjectProgress {
 			}
 			pi.TaskCells = append(pi.TaskCells, cell)
 		}
-		plans[p.Doc] = pi
+		plans = append(plans, pi)
 	}
+	slices.SortStableFunc(plans, func(a, b planInfo) int { return cmp.Compare(a.Doc, b.Doc) })
+	return plans
+}
 
-	byGroup := make(map[string][]model.ProgressSpec, len(groupOrder))
-	barCounts := make(map[string]int, len(BarOrder))
-
-	for _, spec := range in.Specs {
-		coversByAnchor := make(map[string][]CoverState)
-		coveringDocs := make(map[int64]bool)
-		for _, p := range in.Plans {
-			pi := plans[p.Doc]
-			for _, c := range p.Covers {
-				if c.Spec != spec.Doc {
-					continue
-				}
-				coversByAnchor[c.Anchor] = append(coversByAnchor[c.Anchor], CoverState{
-					Cover: c, PlanRef: p.Ref, State: pi.State,
-				})
-				coveringDocs[p.Doc] = true
-			}
-		}
-
-		var sections []model.ProgressSection
-		var sawActive, sawPlanning, sawNoRecord bool
-		unplannedCount := 0
-		for _, sec := range spec.Sections {
-			if sec.NotOwed {
+// deriveSpec derives one row: the state of each requirement, the plans that
+// cover the spec, the next act and the group.
+func deriveSpec(spec Spec, plans []planInfo) model.ProgressSpec {
+	coversByAnchor := make(map[string][]CoverState)
+	var covering []planInfo
+	for _, pi := range plans {
+		covers := false
+		for _, c := range pi.Covers {
+			if c.Spec != spec.Doc {
 				continue
 			}
-			covers := coversByAnchor[sec.Anchor]
-			state := SectionState(covers)
-			var coverPlans []string
-			for _, c := range covers {
-				coverPlans = append(coverPlans, c.PlanRef)
-			}
-			sections = append(sections, model.ProgressSection{
-				Anchor: sec.Anchor, Heading: sec.Heading, Rule: sec.Rule, Depth: sec.Depth,
-				State: state, Plans: coverPlans,
+			coversByAnchor[c.Anchor] = append(coversByAnchor[c.Anchor], CoverState{
+				Cover: c, PlanRef: pi.Ref, State: pi.State,
 			})
-			barCounts[state]++
-			switch state {
-			case "in_progress", "not_started":
-				sawActive = true
-			case "unplanned", "draft":
-				sawPlanning = true
-			case "no_record":
-				sawNoRecord = true
-			}
-			if state == "unplanned" {
-				unplannedCount++
-			}
+			covers = true
 		}
-
-		groupKey := "built"
-		switch {
-		case sawActive:
-			groupKey = "active"
-		case sawPlanning:
-			groupKey = "planning"
-		case sawNoRecord:
-			groupKey = "no_record"
+		if covers {
+			covering = append(covering, pi)
 		}
+	}
 
-		var docs []int64
-		for d := range coveringDocs {
-			docs = append(docs, d)
+	var sections []model.ProgressSection
+	var sawActive, sawPlanning, sawNoRecord bool
+	unplannedCount := 0
+	for _, sec := range spec.Sections {
+		covers := coversByAnchor[sec.Anchor]
+		state := SectionState(covers)
+		var coverPlans []string
+		for _, c := range covers {
+			coverPlans = append(coverPlans, c.PlanRef)
 		}
-		sort.Slice(docs, func(i, j int) bool { return docs[i] < docs[j] })
-
-		var specPlans []model.ProgressPlan
-		var openPlans, draftPlans, noRecordPlans []string
-		var specTasks []Task
-		openTasks := 0
-		for _, d := range docs {
-			pi := plans[d]
-			specTasks = append(specTasks, pi.Tasks...)
-			specPlans = append(specPlans, model.ProgressPlan{
-				Doc: pi.Doc, Ref: pi.Ref, Title: pi.Title, Status: pi.Status,
-				Owner: pi.Owner,
-				State: pi.State, Requires: pi.Requires, BlockedBy: pi.BlockedBy, Tasks: pi.TaskCells,
-				Landed: pi.Landed, Open: pi.Open,
-			})
-			switch pi.State {
-			case "in_progress", "not_started":
-				openPlans = append(openPlans, pi.Ref)
-				openTasks += pi.Open
-			case "draft":
-				draftPlans = append(draftPlans, pi.Ref)
-			case "no_record":
-				noRecordPlans = append(noRecordPlans, pi.Ref)
-			}
-		}
-
-		byGroup[groupKey] = append(byGroup[groupKey], model.ProgressSpec{
-			Doc: spec.Doc, Ref: spec.Ref, Title: spec.Title, Updated: spec.Updated,
-			Status:       spec.Status,
-			Owner:        spec.Owner,
-			PlanningTask: spec.PlanningTask,
-			Group:        groupKey,
-			Next:         nextAct(openTasks, openPlans, draftPlans, unplannedCount, noRecordPlans),
-			Sections:     sections,
-			Plans:        specPlans,
-			Counts:       StallCounts(specTasks, 0, 0),
+		sections = append(sections, model.ProgressSection{
+			Anchor: sec.Anchor, Heading: sec.Heading, Rule: sec.Rule, Depth: sec.Depth,
+			State: state, Plans: coverPlans,
 		})
+		switch state {
+		case "in_progress", "not_started":
+			sawActive = true
+		case "unplanned", "draft":
+			sawPlanning = true
+		case "no_record":
+			sawNoRecord = true
+		}
+		if state == "unplanned" {
+			unplannedCount++
+		}
 	}
 
-	out := model.ProjectProgress{Project: in.Project, Rally: in.Rally, Draft: in.Draft}
-	for _, key := range groupOrder {
-		specs := byGroup[key]
-		sort.SliceStable(specs, func(i, j int) bool { return specs[i].Updated.After(specs[j].Updated) })
-		out.Groups = append(out.Groups, model.ProgressGroup{Key: key, Specs: specs})
-		switch key {
-		case "active":
-			out.Counts.Active = len(specs)
-		case "planning":
-			out.Counts.Planning = len(specs)
+	var specPlans []model.ProgressPlan
+	var openPlans, draftPlans, noRecordPlans []string
+	var specTasks []Task
+	openTasks := 0
+	for _, pi := range covering {
+		specTasks = append(specTasks, pi.Tasks...)
+		specPlans = append(specPlans, model.ProgressPlan{
+			Doc: pi.Doc, Ref: pi.Ref, Title: pi.Title, Status: pi.Status,
+			Owner: pi.Owner,
+			State: pi.State, Requires: pi.Requires, BlockedBy: pi.BlockedBy, Tasks: pi.TaskCells,
+			Landed: pi.Landed, Open: pi.Open,
+		})
+		switch pi.State {
+		case "in_progress", "not_started":
+			openPlans = append(openPlans, pi.Ref)
+			openTasks += pi.Open
+		case "draft":
+			draftPlans = append(draftPlans, pi.Ref)
 		case "no_record":
-			out.Counts.NoRecord = len(specs)
-		case "built":
-			out.Counts.Built = len(specs)
+			noRecordPlans = append(noRecordPlans, pi.Ref)
 		}
 	}
-	for _, state := range BarOrder {
-		if n := barCounts[state]; n > 0 {
-			out.Bar = append(out.Bar, model.ProgressSlice{State: state, Count: n})
-		}
+
+	next := nextAct(len(sections), openTasks, openPlans, draftPlans, unplannedCount, noRecordPlans)
+	groupKey := "built"
+	switch {
+	case sawActive:
+		groupKey = "active"
+	case sawPlanning:
+		groupKey = "planning"
+	case sawNoRecord:
+		groupKey = "no_record"
+	case actGroup[next.Kind] != "":
+		// Every requirement is built, and a plan is still open: one for a
+		// catalogue, or a second one for a requirement. The spec is not done.
+		groupKey = actGroup[next.Kind]
+	case len(sections) == 0:
+		groupKey = NoRequirements
 	}
-	return out
+
+	return model.ProgressSpec{
+		Doc: spec.Doc, Ref: spec.Ref, Title: spec.Title, Updated: spec.Updated,
+		Status:       spec.Status,
+		Owner:        spec.Owner,
+		PlanningTask: spec.PlanningTask,
+		Group:        groupKey,
+		Next:         next,
+		Sections:     sections,
+		Plans:        specPlans,
+		Counts:       StallCounts(specTasks, 0, 0),
+	}
 }
 
 func counted(n int, noun string) string {
@@ -368,7 +411,7 @@ func counted(n int, noun string) string {
 }
 
 // nextAct is WL-REQ-1335's next-act ladder: the first rule that applies wins.
-func nextAct(openTasks int, openPlans, draftPlans []string, unplannedCount int, noRecordPlans []string) model.ProgressAct {
+func nextAct(requirements, openTasks int, openPlans, draftPlans []string, unplannedCount int, noRecordPlans []string) model.ProgressAct {
 	switch {
 	case len(openPlans) > 0:
 		return model.ProgressAct{
@@ -385,7 +428,7 @@ func nextAct(openTasks int, openPlans, draftPlans []string, unplannedCount int, 
 	case unplannedCount > 0:
 		return model.ProgressAct{
 			Kind: "unplanned",
-			Text: counted(unplannedCount, "section") + " unplanned",
+			Text: counted(unplannedCount, "requirement") + " unplanned",
 		}
 	case len(noRecordPlans) > 0:
 		return model.ProgressAct{
@@ -393,6 +436,8 @@ func nextAct(openTasks int, openPlans, draftPlans []string, unplannedCount int, 
 			Text:  fmt.Sprintf("no execution record for %s", strings.Join(noRecordPlans, ", ")),
 			Plans: noRecordPlans,
 		}
+	case requirements == 0:
+		return model.ProgressAct{Kind: "none", Text: "no requirements"}
 	default:
 		return model.ProgressAct{Kind: "none", Text: "nothing outstanding"}
 	}

@@ -23,7 +23,7 @@ type Members struct {
 	// exist. Reusing them is what makes a second add of the same spec a
 	// no-op (WL-REQ-1784).
 	Execute []string
-	// NeedsPlanning is true when the spec has an unplanned section and no
+	// NeedsPlanning is true when the spec has an unplanned requirement and no
 	// open planning task — the caller mints one (WL-REQ-1783's planning
 	// task) and adds it.
 	NeedsPlanning bool
@@ -68,7 +68,7 @@ func RallyMembers(spec model.ProgressSpec, plans map[string]PlanFacts) Members {
 		}
 	}
 
-	// WL-REQ-1784 case 2: a spec with an unplanned section owes a plan, and
+	// WL-REQ-1784 case 2: a spec with an unplanned requirement owes a plan, and
 	// the planning task is the member — the open one when there is one.
 	for _, sec := range spec.Sections {
 		if sec.State != "unplanned" {
