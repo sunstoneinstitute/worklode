@@ -270,7 +270,8 @@ func newApprovalWithdrawCmd() *cobra.Command {
 			"Whoever required it, the project's lead or deputy, and an\n" +
 			"administrator may do this, and --reason says why. An approval the\n" +
 			"review flow asks for stays, and so do an impact review and one that\n" +
-			"was given.",
+			"was given. One that was refused stays for that version: a new version\n" +
+			"asks for it again, and there it can be withdrawn.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: withdrawableApprovalIDs,
 		RunE: func(cmd *cobra.Command, args []string) error {

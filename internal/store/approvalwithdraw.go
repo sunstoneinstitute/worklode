@@ -19,23 +19,27 @@ import (
 // WithdrawalFacts are what CheckWithdrawal reads beside the approval itself,
 // for one actor.
 type WithdrawalFacts struct {
-	askedBy string // the name of whoever asked for the sign-off
-	ofFlow  bool   // the project's review flow asks for this lane too
-	closed  bool   // the project is closed
-	leads   bool   // the actor is the project's lead or deputy
-	newer   string // the state of the newest later row of the same sign-off, "" for none
+	askedBy  string // the name of whoever asked for the sign-off
+	ofFlow   bool   // the project's review flow asks for this lane too
+	governed bool   // the review flow says how versions of the deliverable are signed off
+	closed   bool   // the project is closed
+	leads    bool   // the actor is the project's lead or deputy
+	newer    string // the state of the newest later row of the same sign-off, "" for none
+	moved    bool   // the row is at another version than the one it was last answered on
 }
 
-// Withdrawable reports whether a is a sign-off somebody could withdraw,
-// whoever asks: added by hand, not given, and the newest of its kind.
+// Withdrawable reports whether a is a sign-off a person can expect to
+// withdraw, on this version or the next, whoever asks: added by hand, not
+// given, and the newest of its kind.
 func Withdrawable(a *Approval, f WithdrawalFacts) bool {
 	return f.newer == "" && !f.closed && refuseWithdrawal(a, f) == nil
 }
 
 // CheckWithdrawal refuses, in words for the person who asked, the withdrawal
 // of a by actorID: ErrProcess for a row that is not somebody's own addition or
-// has been given, ErrProjectClosed, and ErrForbidden for anybody but the one
-// who asked for it, the project's lead or deputy, and an administrator.
+// has been answered on its version, ErrProjectClosed, and ErrForbidden for
+// anybody but the one who asked for it, the project's lead or deputy, and an
+// administrator.
 func CheckWithdrawal(a *Approval, f WithdrawalFacts, actorID string, admin bool) error {
 	if err := refuseWithdrawal(a, f); err != nil {
 		return err
@@ -43,6 +47,8 @@ func CheckWithdrawal(a *Approval, f WithdrawalFacts, actorID string, admin bool)
 	switch {
 	case f.closed:
 		return ErrProjectClosed
+	case a.State != "awaiting" && !f.moved:
+		return refusalStays(a, f)
 	case admin, f.leads, actorID != "" && a.CreatedBy != nil && *a.CreatedBy == actorID:
 		return nil
 	case f.askedBy == "":
@@ -51,8 +57,28 @@ func CheckWithdrawal(a *Approval, f WithdrawalFacts, actorID string, admin bool)
 	return plainly(ErrForbidden, "only %s, who asked for this sign-off, the project's lead or deputy, or an administrator can withdraw it", f.askedBy)
 }
 
-// refuseWithdrawal is the part of CheckWithdrawal that is true of the row
-// whoever asks.
+// refusalStays says that a version keeps a refusal, or withdrawing the
+// sign-off would undo it, and what helps.
+func refusalStays(a *Approval, f WithdrawalFacts) error {
+	answer, next := "this sign-off was turned down", "Change it, and ask again if you still need the sign-off."
+	if a.State == "changes_requested" {
+		answer = "changes were asked for"
+	}
+	switch {
+	case f.newer != "":
+		next = "A newer version has asked for this sign-off again."
+	case f.governed:
+		next = "Submit a new version: it asks for this sign-off again, and there you can withdraw it until somebody answers."
+	case a.EntityKind == "deliverable":
+		next = "It holds nothing up."
+	case a.EntityKind == "pr":
+		next = "A new commit asks for this sign-off again, and there you can withdraw it until somebody answers."
+	}
+	return plainly(ErrProcess, "%s, and that stays with this version. %s", answer, next)
+}
+
+// refuseWithdrawal is the part of CheckWithdrawal that is true of a sign-off
+// on every version, whoever asks.
 func refuseWithdrawal(a *Approval, f WithdrawalFacts) error {
 	switch {
 	case a.ReviewKind == "impact":
@@ -85,9 +111,9 @@ func withdrawalFacts(ctx context.Context, q rowsQueryer, actorID string, ids []i
 		                 WHERE pp.project_id = p.id AND pp.actor_id = $1 AND (pp.is_lead OR pp.is_deputy)),
 		        coalesce((SELECT n.state FROM approvals n
 		                   WHERE n.entity_kind = a.entity_kind AND n.entity_id = a.entity_id
-		                     AND n.lane = a.lane AND n.review_kind = a.review_kind AND n.id > a.id
-		                     AND `+addedByHandSQL+`
-		                   ORDER BY n.id DESC LIMIT 1), '')
+		                     AND `+sameSignOffSQL+` AND n.id > a.id
+		                   ORDER BY n.id DESC LIMIT 1), ''),
+		        coalesce(a.answered_revision <> a.subject_revision, false)
 		   FROM approvals a `+approvalEntityJoins+`
 		   LEFT JOIN projects p ON p.id = `+approvalProjectID+`
 		   LEFT JOIN actors by ON by.id = a.created_by
@@ -101,14 +127,17 @@ func withdrawalFacts(ctx context.Context, q rowsQueryer, actorID string, ids []i
 		var kind, lane, name string
 		var flow []byte
 		var f WithdrawalFacts
-		if err := rows.Scan(&id, &kind, &lane, &name, &flow, &f.closed, &f.askedBy, &f.leads, &f.newer); err != nil {
+		if err := rows.Scan(&id, &kind, &lane, &name, &flow, &f.closed, &f.askedBy, &f.leads, &f.newer, &f.moved); err != nil {
 			return nil, fmt.Errorf("who may withdraw a sign-off: %w", err)
 		}
 		snap, err := flowSnapshot(flow)
 		if err != nil {
 			return nil, err
 		}
-		if snap != nil && kind == "deliverable" {
+		if kind == "deliverable" {
+			f.governed = flowGoverns(snap, name)
+		}
+		if f.governed {
 			f.ofFlow = slices.ContainsFunc(RequirementsForEntity(snap.Flow, kind, name),
 				func(l model.ApprovalRequirement) bool { return strings.EqualFold(l.Lane, lane) })
 		}
@@ -129,10 +158,11 @@ type WithdrawInput struct {
 }
 
 // WithdrawSignOff withdraws a sign-off somebody added by hand, on every
-// version: its rows are deleted, except that an approval already given stays
-// as the record it is, marked so that no later version asks for it again. A
-// row of its lane that nobody asked for by hand stays as it is. The event
-// keeps what was withdrawn, why, and by whom.
+// version: a row that waits is deleted, and one that was answered, given or
+// refused, stays as the record it is, marked so that no later version asks for
+// it again. A refusal newer than the row is left alone, and so is a row of its
+// lane that nobody asked for by hand or that asks somebody else (sameSignOff).
+// The event keeps what was withdrawn, why, and by whom.
 //
 // Errors: ErrNotFound; those of CheckWithdrawal; a FieldError without a reason.
 func WithdrawSignOff(tx *sql.Tx, in WithdrawInput) (*model.WithdrawnSignOff, error) {
@@ -184,15 +214,16 @@ func WithdrawSignOff(tx *sql.Tx, in WithdrawInput) (*model.WithdrawnSignOff, err
 	}
 	var given *Approval // at the withdrawn row's version, of another sign-off
 	for _, r := range rows {
-		if r.Lane != a.Lane || r.ReviewKind != a.ReviewKind || !addedByHand(r) {
+		if !sameSignOff(&r, a) {
 			if r.State == "approved" && r.SubjectRevision == a.SubjectRevision {
 				given = &r
 			}
 			continue
 		}
-		if r.State != "approved" {
+		switch {
+		case r.ID == a.ID || r.State == "awaiting":
 			err = withdrawApproval(tx, in.EventID, &r, reason)
-		} else {
+		case r.ID < a.ID || r.State == "approved":
 			err = logWithdrawal(tx, in.EventID, &r, reason)
 		}
 		if err != nil {
@@ -215,15 +246,15 @@ func logWithdrawal(tx *sql.Tx, eventID int64, a *Approval, why string) error {
 }
 
 // approvalNotWithdrawn leaves out, in a query on approvals, an approval that
-// was given before its sign-off was withdrawn: it is a record, and nothing is
-// asked for because of it.
+// was answered before its sign-off was withdrawn: it is a record, and nothing
+// is asked for because of it.
 const approvalNotWithdrawn = `NOT EXISTS (
 	SELECT 1 FROM state_log l
 	 WHERE l.entity_kind = approvals.entity_kind AND l.entity_id = approvals.entity_id
 	   AND l.change ->> 'field' = 'approval' AND l.change ->> 'op' = 'withdraw'
 	   AND l.change ->> 'approval' = approvals.id::text)`
 
-// isWithdrawn reports whether an approval was given before its sign-off was
+// isWithdrawn reports whether an approval was answered before its sign-off was
 // withdrawn.
 func isWithdrawn(tx *sql.Tx, approvalID int64) (bool, error) {
 	var kept bool

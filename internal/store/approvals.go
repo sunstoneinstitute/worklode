@@ -555,7 +555,7 @@ func resolveApproval(tx *sql.Tx, id int64, state string,
 	resolvingActor, note, selfReviewer *string, at time.Time) error {
 	_, err := tx.Exec(
 		`UPDATE approvals SET state = $1, resolving_actor = $2, resolved_at = $3,
-		   decision_note = $4, exception_authorized_by = $5
+		   decision_note = $4, exception_authorized_by = $5, answered_revision = NULL
 		 WHERE id = $6`,
 		state, resolvingActor, at.UTC(), note, selfReviewer, id)
 	if err != nil {
@@ -1616,9 +1616,13 @@ func designateLane(tx *sql.Tx, now time.Time, reviews []Approval, newRevision st
 	return outcome, err
 }
 
-// rebindApproval moves an open approval to another revision.
+// rebindApproval moves an open approval to another revision. Changes that were
+// asked for stay asked for, and answered_revision keeps where.
 func rebindApproval(tx *sql.Tx, a *Approval, revision string) error {
-	if _, err := tx.Exec(`UPDATE approvals SET subject_revision = $1 WHERE id = $2`, revision, a.ID); err != nil {
+	if _, err := tx.Exec(
+		`UPDATE approvals SET subject_revision = $1,
+		   answered_revision = CASE state WHEN 'changes_requested' THEN coalesce(answered_revision, subject_revision) END
+		 WHERE id = $2`, revision, a.ID); err != nil {
 		return fmt.Errorf("rebind approval %d to %s: %w", a.ID, revision, err)
 	}
 	a.SubjectRevision = revision

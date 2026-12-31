@@ -240,7 +240,8 @@ named lane that already asks somebody else on that version is a 409.
 `POST /api/v1/approvals/{id}/withdraw` and takes such a sign-off back on every
 version. It is for whoever asked for it, the project's lead or deputy, and an
 administrator. A sign-off of the flow, an impact review and one that was given
-are refused with a 409.
+are refused with a 409, and so is one that was refused, on that version: the
+next version asks for it again, and there it can be withdrawn.
 
 `scripts/require-approval.sh <kind> <id> <revision> <role>` reads
 `GET /api/v1/approvals?state=all` for the production release. It passes when

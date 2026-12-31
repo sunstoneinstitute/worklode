@@ -43,6 +43,10 @@ CREATE INDEX tasks_open_idx ON tasks (id)
     WHERE deleted_at IS NULL
       AND state NOT IN ('merged', 'deployed_dev', 'deployed_prod', 'released', 'abandoned', 'completed');
 
+-- The commit on which changes were last asked for, once a push has moved the
+-- open review to a newer one: nobody has answered on that yet (WL-REQ-1607).
+ALTER TABLE approvals ADD COLUMN answered_revision text;
+
 -- A sign-off somebody asked for on a pull request without naming a commit was
 -- stored at none, so nobody could give it. An open one is about the head
 -- commit, in the lane such a sign-off now has beside the pull request's own
