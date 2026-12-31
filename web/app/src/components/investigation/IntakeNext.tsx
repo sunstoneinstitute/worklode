@@ -14,7 +14,7 @@ import {
 import { useCrew, useMe, usePreResearch, useProject, useProjects } from "@/api/queries"
 import { linkClass } from "@/components/view/app-link"
 import { TwoStepButton } from "@/components/view/two-step-button"
-import { type Candidate, EDITORIAL_LANES, adopterOf, decisionNote, sentBack, sentItBack, signersOf, waitingFor } from "@/lib/intake"
+import { type Candidate, EDITORIAL_LANES, adopterOf, canSignOff, decisionNote, sentBack, sentItBack, signersOf } from "@/lib/intake"
 import { type LaunchProposal, type PlanErrors, checkPlan, list, oneOfRole, roleLabel, suggestKey, today } from "@/lib/investigation"
 import { DossierSignOffs, Quote } from "./DossierSignOffs"
 import { LaunchFields } from "./LaunchFields"
@@ -119,7 +119,7 @@ function useStep(props: ActProps): { title: string; mine?: boolean; body: ReactN
         </>,
       )
     case "sign_off":
-      return { mine: waitingFor(candidate, me, name).mine, title: "An Editor and the Science Lead each decide", body: <SignOffStep {...props} /> }
+      return { mine: canSignOff(candidate, me), title: "An Editor and the Science Lead each decide", body: <SignOffStep {...props} /> }
     default:
       return {
         title: candidate.phase === "promoted" ? "This idea is now a project" : "Nothing: this idea was stopped",

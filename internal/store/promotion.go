@@ -72,15 +72,13 @@ func partInDossier(c *model.IntakeCandidate, lane, actor string) error {
 	return nil
 }
 
-// AddEditorialSigners fills in who can still sign each candidate off, so the
+// AddEditorialSigners fills in who can still sign the candidate off, so the
 // adopter learns that nobody can while the idea is in Selection and not after
 // it. The rules are mayDecide's; a decision checks them again.
-func (s *Store) AddEditorialSigners(ctx context.Context, flows []model.ApprovalFlow, candidates ...*model.IntakeCandidate) error {
+func (s *Store) AddEditorialSigners(ctx context.Context, flows []model.ApprovalFlow, c *model.IntakeCandidate) error {
 	lanes := editorialLanes(flows)
-	for _, c := range candidates {
-		c.Signers = []model.EditorialSigners{}
-	}
-	if len(lanes) == 0 || len(candidates) == 0 {
+	c.Signers = []model.EditorialSigners{}
+	if len(lanes) == 0 || c.Step == model.StepDone {
 		return nil
 	}
 	rows, err := s.db.QueryContext(ctx,
@@ -107,23 +105,18 @@ func (s *Store) AddEditorialSigners(ctx context.Context, flows []model.ApprovalF
 	}); err != nil {
 		return err
 	}
-	for _, c := range candidates {
-		if c.Step == model.StepDone {
+	current := currentSignOffs(c)
+	for _, l := range lanes {
+		if slices.ContainsFunc(current, func(a model.Approval) bool { return a.Lane == l.Lane && a.State == "approved" }) {
 			continue
 		}
-		current := currentSignOffs(c)
-		for _, l := range lanes {
-			if slices.ContainsFunc(current, func(a model.Approval) bool { return a.Lane == l.Lane && a.State == "approved" }) {
-				continue
+		who := model.EditorialSigners{Lane: l.Lane, Role: l.Role, People: []model.Person{}}
+		for _, p := range holding[l.Role] {
+			if partInDossier(c, l.Lane, p.Actor) == nil {
+				who.People = append(who.People, p)
 			}
-			who := model.EditorialSigners{Lane: l.Lane, Role: l.Role, People: []model.Person{}}
-			for _, p := range holding[l.Role] {
-				if partInDossier(c, l.Lane, p.Actor) == nil {
-					who.People = append(who.People, p)
-				}
-			}
-			c.Signers = append(c.Signers, who)
 		}
+		c.Signers = append(c.Signers, who)
 	}
 	return nil
 }

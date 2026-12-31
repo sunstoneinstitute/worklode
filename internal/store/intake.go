@@ -92,9 +92,7 @@ const (
 			           WHERE g.rel = 'seeded_by' AND g.from_kind = 'project' AND g.to_kind = 'task' AND g.to_id = i.task
 			           ORDER BY g.created_at LIMIT 1), '')
 		FROM ideas i
-		WHERE i.task IS NOT NULL AND i.deleted_at IS NULL
-		  AND (coalesce(cardinality($1::text[]), 0) = 0 OR i.task = ANY($1))
-		ORDER BY i.shared_at DESC, i.id`
+		WHERE i.task = ANY($1) AND i.deleted_at IS NULL`
 	intakeTaskQuery  = `SELECT ` + taskColumns + ` FROM tasks WHERE id = ANY($1)`
 	intakeGatesQuery = `SELECT ` + decisionColumns + ` FROM decisions
 		WHERE task_id = ANY($1) AND "group" IN ('gate1', 'gate2') ORDER BY position, id`
@@ -107,9 +105,9 @@ const (
 		FROM events e WHERE e.payload ->> 'task' = ANY($1) AND ` + dossierFact + ` ORDER BY e.id`
 )
 
-// loadIntake reads the candidates of the given intake tasks, or all of them
-// when none is given, newest shared first. A candidate whose task was deleted on its own is included:
-// callers decide what that means.
+// loadIntake reads the candidates of the given intake tasks, each with its whole
+// dossier; intakelist.go reads many. A candidate whose task was deleted on its
+// own is included: callers decide what that means.
 func loadIntake(ctx context.Context, q rowQueryer, taskIDs ...string) ([]*intakeState, error) {
 	rows, err := q.QueryContext(ctx, intakeQuery, taskIDs)
 	if err != nil {
@@ -359,49 +357,25 @@ func currentSignOffs(c *model.IntakeCandidate) []model.Approval {
 
 // --- reading ------------------------------------------------------------
 
-// ListIntake returns every shared idea with its place in the pipeline, the
-// newest shared first.
-func (s *Store) ListIntake(ctx context.Context) ([]model.IntakeCandidate, error) {
-	return s.readIntake(ctx)
-}
-
 // GetIntake returns one candidate by its intake task, ErrNotFound when the
-// task is not an idea's.
+// task is not an idea's. It reads from one snapshot, so the revision and the
+// sign-offs on it always agree.
 func (s *Store) GetIntake(ctx context.Context, taskID string) (*model.IntakeCandidate, error) {
-	if taskID == "" {
-		return nil, ErrNotFound
-	}
-	out, err := s.readIntake(ctx, taskID)
-	if err != nil {
-		return nil, err
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("intake task %s: %w", taskID, ErrNotFound)
-	}
-	return &out[0], nil
-}
-
-// readIntake reads from one snapshot, so a revision and the sign-offs on it
-// always agree.
-func (s *Store) readIntake(ctx context.Context, taskIDs ...string) ([]model.IntakeCandidate, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	states, err := loadIntake(ctx, tx, taskIDs...)
+	states, err := loadIntake(ctx, tx, taskID)
 	if err != nil {
 		return nil, err
 	}
-	out := []model.IntakeCandidate{}
-	for _, c := range states {
-		if c.Task.ID == "" || c.Task.Tombstone != nil {
-			continue
-		}
-		c.Task.Closed = c.ended()
-		out = append(out, c.IntakeCandidate)
+	if len(states) == 0 || states[0].Task.Tombstone != nil {
+		return nil, fmt.Errorf("intake task %s: %w", taskID, ErrNotFound)
 	}
-	return out, nil
+	c := states[0]
+	c.Task.Closed = c.ended()
+	return &c.IntakeCandidate, nil
 }
 
 // lockIntake locks one intake task and reads the candidate as it stands under
@@ -414,7 +388,7 @@ func lockIntake(tx *sql.Tx, taskID string) (*intakeState, error) {
 	if err != nil {
 		return nil, err
 	}
-	if taskID == "" || len(out) == 0 {
+	if len(out) == 0 {
 		return nil, fmt.Errorf("intake task %s: %w", taskID, ErrNotFound)
 	}
 	c := out[0]

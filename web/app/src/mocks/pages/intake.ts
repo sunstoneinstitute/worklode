@@ -17,7 +17,9 @@ import {
   seedCandidates,
   share,
   startSelection,
+  stepOf,
   toCandidate,
+  toRow,
 } from "../candidates"
 import { db } from "../db"
 import { Refusal } from "../investigation"
@@ -50,10 +52,12 @@ function byTask(id: unknown) {
 }
 
 export const handlers = [
-  http.get("/api/v1/intake", async () => {
+  http.get("/api/v1/intake", async ({ request }) => {
     await delay(import.meta.env.MODE === "test" ? 0 : 150)
     for (const i of db.ideas) candidateOfIdea(i.id ?? "")
-    const body: Ok<"/api/v1/intake", "get"> = { candidates: [...candidates.values()].filter((c) => db.ideas.some((i) => i.id === c.idea)).map(toCandidate) }
+    const ended = new URL(request.url).searchParams.get("ended") === "true"
+    const listed = [...candidates.values()].filter((c) => db.ideas.some((i) => i.id === c.idea) && (stepOf(c) === "done") === ended)
+    const body: Ok<"/api/v1/intake", "get"> = { candidates: listed.map(toRow) }
     return HttpResponse.json(body)
   }),
 
