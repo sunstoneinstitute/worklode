@@ -307,14 +307,14 @@ func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocD
 	if d.Kind != "plan" {
 		return
 	}
-	drafts, err := s.st.ListTasks(ctx, store.TaskFilter{Project: d.Project, PlanDoc: d.ID, States: []string{"draft"}})
+	drafts, err := s.st.ListTasks(ctx, store.TaskFilter{Project: d.Project, PlanDoc: d.ID, States: []string{"draft"}, OmitBody: true})
 	if err != nil {
 		s.log.Warn("plan page without Publish: draft tasks unreadable", "doc", d.ID, "err", err)
 	}
 	if len(drafts) > 0 {
-		page.Publish = &model.DocPublish{DocAct: model.DocAct{Allowed: viewer != ""}, Tasks: len(drafts)}
+		page.Publish = &model.DocPublish{DocAct: model.DocAct{Allowed: viewer != ""}, SHA256: store.DraftTasksSHA256(drafts)}
 		for _, t := range drafts {
-			page.Publish.TaskIDs = append(page.Publish.TaskIDs, t.ID)
+			page.Publish.Tasks = append(page.Publish.Tasks, model.TaskLink{ID: t.ID, Title: string(t.Title), State: t.State})
 		}
 		if viewer == "" {
 			page.Publish.Reason = "sign in to publish"
