@@ -352,6 +352,15 @@ test("an approval with no version chosen has nothing to decide", async () => {
   expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument()
 })
 
+type Tiptap = { view: { state: { doc: Parameters<typeof charToPos>[0] } }; commands: { setTextSelection: (r: { from: number; to: number }) => void } }
+
+/** Selects characters of a section's text, as a drag would */
+function select(name: string, from: number, to: number) {
+  const { editor } = screen.getByRole("document", { name }) as unknown as { editor: Tiptap }
+  const { doc } = editor.view.state
+  act(() => void editor.commands.setTextSelection({ from: charToPos(doc, from, false)!, to: charToPos(doc, to, true)! }))
+}
+
 test("a selection in one section comments on that section's bytes in the document", async () => {
   const sent: unknown[] = []
   server.use(
@@ -361,11 +370,8 @@ test("a selection in one section comments on that section's bytes in the documen
     }),
   )
   await renderApp(SPEC)
-  type Tiptap = { view: { state: { doc: Parameters<typeof charToPos>[0] } }; commands: { setTextSelection: (r: { from: number; to: number }) => void } }
   await screen.findByText(/Every page draws/)
-  const { editor } = screen.getByRole("document", { name: "Text of 2. One font" }) as unknown as { editor: Tiptap }
-  const { doc } = editor.view.state
-  act(() => void editor.commands.setTextSelection({ from: charToPos(doc, 0, false)!, to: charToPos(doc, 10, true)! }))
+  select("Text of 2. One font", 0, 10)
   const form = within(await screen.findByRole("form", { name: "New comment" }))
   await userEvent.type(form.getByLabelText("Comment"), "every one?")
   expect(screen.getByRole("button", { name: "Comment on the selection" })).toBeInTheDocument()
@@ -373,6 +379,66 @@ test("a selection in one section comments on that section's bytes in the documen
   await waitFor(() => expect(sent).toHaveLength(1))
   const start = docPages[0].body!.indexOf("Every page")
   expect(sent[0]).toMatchObject({ anchor: { doc: 2, version: 2, byte_start: start, byte_end: start + 10, quote: "Every page" } })
+})
+
+test("a comment being written stays while its writer looks at the drafts", async () => {
+  openDrafts()
+  await renderApp(SPEC)
+  await screen.findByText(/Every page draws/)
+  select("Text of 2. One font", 0, 10)
+  await userEvent.type(within(await screen.findByRole("form", { name: "New comment" })).getByLabelText("Comment"), "every one?")
+  await userEvent.click((await which()).getByRole("link", { name: "Drafts" }))
+  expect(await screen.findByText(/Every page must draw/)).toBeInTheDocument()
+  const form = screen.getByRole("form", { name: "New comment" })
+  expect(form).toHaveTextContent("On this text:Every page")
+  expect(within(form).getByLabelText("Comment")).toHaveValue("every one?")
+})
+
+/** Opens a second spec, and then the first one, so that a link between them has both at hand */
+async function openBoth() {
+  docPages.push({ ...docPages[0], id: 5, ref: "WL-SPEC-5", title: "Colour set", path: "/projects/p1/spec/5", drafts: undefined })
+  const app = await renderApp("/projects/p1/spec/5")
+  await title("Colour set")
+  await act(() => app.router.navigate({ to: SPEC as never }))
+  await title("Icon set")
+  return app
+}
+
+test("a comment typed on one spec does not follow the reader to the next", async () => {
+  const { router } = await openBoth()
+  await screen.findByText(/Every page draws/)
+  select("Text of 2. One font", 0, 10)
+  await userEvent.type(within(await screen.findByRole("form", { name: "New comment" })).getByLabelText("Comment"), "every one?")
+  await act(() => router.navigate({ to: "/projects/p1/spec/5" as never }))
+  await title("Colour set")
+  expect(screen.queryByRole("form", { name: "New comment" })).not.toBeInTheDocument()
+  expect(screen.queryByDisplayValue("every one?")).not.toBeInTheDocument()
+})
+
+test("what came of an accept stands on the spec it was about", async () => {
+  openDrafts()
+  const { router } = await openBoth()
+  await userEvent.click(await screen.findByRole("button", { name: "Show the drafts" }))
+  await act(() => router.navigate({ to: "/projects/p1/spec/5" as never, search: { view: "drafts" } as never }))
+  await title("Colour set")
+  await act(() => router.navigate({ to: SPEC as never, search: { view: "drafts" } as never }))
+  await confirm("Accept 1 draft", "Accept 1 draft of rules in WL-SPEC-4")
+  expect(await screen.findByText(/^Accepted 1 draft/)).toBeInTheDocument()
+  await act(() => router.navigate({ to: "/projects/p1/spec/5" as never, search: { view: "drafts" } as never }))
+  await title("Colour set")
+  expect(screen.queryByText(/^Accepted 1 draft/)).not.toBeInTheDocument()
+})
+
+test("two documents without a number have a list of comments each", async () => {
+  for (const [id, body] of [[40, "on the first"], [41, "on the second"]] as const) {
+    docPages.push({ ...docPages[1], id, ref: undefined, title: `Notes ${id}`, accept: undefined, edit_path: undefined, approvals: undefined, path: `/docs/${id}` })
+    db.threads.push({ id, anchor: { doc: id, version: 1 }, intent: "note", status: "open", author: "ada", messages: [{ id, author: "ada", body }] })
+  }
+  const { router } = await renderApp("/docs/40")
+  expect(await screen.findByText("on the first")).toBeInTheDocument()
+  await act(() => router.navigate({ to: "/docs/41" as never }))
+  expect(await screen.findByText("on the second")).toBeInTheDocument()
+  expect(screen.queryByText("on the first")).not.toBeInTheDocument()
 })
 
 test("an open thread on a rule is marked where the document shows that rule", async () => {
