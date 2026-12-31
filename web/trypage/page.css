@@ -1,0 +1,286 @@
+/* The page around the app: the frame for the server's own pages, and the bar
+   at the bottom. The loading view's styles are in index.html. */
+#bar[hidden],
+#guide[hidden],
+#cockpit[hidden] {
+  display: none;
+}
+
+#cockpit {
+  position: fixed;
+  inset: 0 0 var(--bar) 0;
+  z-index: 60;
+  background: var(--color-background, #fff);
+}
+#cockpit iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.cockpit-note {
+  padding: 2rem;
+  white-space: pre-wrap;
+}
+
+:root {
+  --bar: 3.5rem;
+}
+body {
+  padding-bottom: var(--bar);
+}
+#bar {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: var(--bar);
+  padding: 0 0.75rem;
+  background: #0b1f4b;
+  color: #fff;
+  font: 15px/1.2 "DM Sans Variable", system-ui, sans-serif;
+}
+#bar label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+#bar form {
+  flex: 1;
+  min-width: 0;
+}
+#bar :is(button, select, input) {
+  height: 2.75rem;
+  min-width: 0;
+  padding: 0 0.75rem;
+  border: 1px solid #ffffff80;
+  border-radius: 0.5rem;
+  background: #16306b;
+  color: #fff;
+  font-size: 16px;
+}
+#bar :is(button, select, input):focus-visible {
+  outline: 2px solid #7fd1ff;
+  outline-offset: 1px;
+}
+#bar button:disabled {
+  opacity: 0.45;
+}
+#bar input {
+  width: 100%;
+}
+#guide {
+  position: fixed;
+  inset: 0 0 var(--bar) 0;
+  z-index: 65;
+  overflow-y: auto;
+  background: var(--color-background, #f7faff);
+  color: var(--color-foreground, #071426);
+  font: 16px/1.5 "DM Sans Variable", system-ui, sans-serif;
+  outline: none;
+}
+#guide .sheet {
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 0 1rem 3rem;
+}
+#guide header {
+  margin: 0 calc(50% - 50vw) 2rem;
+  padding: 3rem max(1rem, calc(50vw - 37rem)) 2.25rem;
+  background: #0b1f4b;
+  color: #fff;
+}
+#guide header h2 {
+  margin: 0 0 0.75rem;
+  font-size: clamp(2rem, 5vw, 3rem);
+}
+#guide header p {
+  max-width: 42rem;
+}
+#guide h2 {
+  margin: 2.5rem 0 0.75rem;
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+#guide p {
+  max-width: 44rem;
+  margin: 0 0 0.75rem;
+}
+#guide :is(ol, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#guide .stages {
+  border-top: 2px solid var(--color-primary, #2050cd);
+}
+#guide .stages > li {
+  display: grid;
+  grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) minmax(0, 22rem);
+  gap: 0.5rem 2rem;
+  padding: 1.1rem 0 0.6rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+#guide h3 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+#guide .state {
+  margin: 0.25rem 0 0;
+  color: #04775a;
+  font-weight: 600;
+}
+#guide .state.gap {
+  color: #9a4a00;
+}
+.dark #guide .state {
+  color: #4fd6b0;
+}
+.dark #guide .state.gap {
+  color: #ffb574;
+}
+#guide .missing {
+  font-weight: 600;
+}
+#guide button {
+  display: block;
+  min-height: 2.75rem;
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--color-primary, #2050cd);
+  border-radius: 0.75rem;
+  background: var(--color-surface, #fff);
+  color: inherit;
+  font: inherit;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+#guide .stages button {
+  width: 100%;
+}
+#guide button b {
+  display: block;
+  font-weight: 600;
+}
+#guide button span {
+  font-size: 0.875rem;
+}
+#guide button.primary {
+  border-color: #fff8;
+  background: #2050cd;
+  color: #fff;
+  font-weight: 600;
+}
+#guide :is(button, textarea):focus-visible {
+  outline: 3px solid #4cb8f0;
+  outline-offset: 2px;
+}
+#guide .asks {
+  columns: 22rem;
+  column-gap: 2.5rem;
+  margin: 1.25rem 0 0;
+  counter-reset: ask;
+}
+#guide .asks > li {
+  break-inside: avoid;
+  padding-bottom: 1.5rem;
+  counter-increment: ask;
+}
+#guide .asks label {
+  display: block;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+#guide .asks label::before {
+  content: counter(ask) ". ";
+}
+#guide .asks p {
+  margin: 0.25rem 0 0.5rem;
+}
+#guide :is(.asks ul, .open) {
+  margin: 0 0 0.75rem;
+  padding-left: 1.1rem;
+  list-style: disc;
+}
+#guide textarea {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: 0.5rem;
+  background: var(--color-surface, #fff);
+  color: inherit;
+  font: inherit;
+}
+#guide .version {
+  margin-top: 1.5rem;
+  font-size: 0.875rem;
+}
+.ask {
+  width: min(30rem, calc(100vw - 2rem));
+  margin: auto;
+  padding: 1.5rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--color-background, #fff);
+  color: var(--color-foreground, #071426);
+  font: 16px/1.5 "DM Sans Variable", system-ui, sans-serif;
+}
+.ask::backdrop {
+  background: #0b1f4bb3;
+}
+.ask h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.ask input {
+  width: 100%;
+  height: 2.75rem;
+  margin-top: 0.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: 0.5rem;
+  background: var(--color-surface, #fff);
+  font-size: 16px;
+}
+.ask .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+.ask button {
+  min-height: 2.75rem;
+  padding: 0.5rem 1.25rem;
+  border: 1px solid var(--color-primary, #2050cd);
+  border-radius: 0.75rem;
+  background: var(--color-surface, #fff);
+  cursor: pointer;
+}
+.ask :is(button, input):focus-visible {
+  outline: 3px solid #4cb8f0;
+  outline-offset: 2px;
+}
+@media (max-width: 900px) {
+  #guide .stages > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  #bar-go,
+  #bar label span,
+  #bar-reset {
+    display: none;
+  }
+  #bar label {
+    flex: 2;
+  }
+}
