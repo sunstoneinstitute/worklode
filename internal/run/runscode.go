@@ -121,7 +121,7 @@ func (p Policy) runsCode(fs []changed) string {
 // kindUnknown finds a program in a language that the rules above cannot read.
 func (p Policy) kindUnknown(fs []changed) string {
 	for _, f := range fs {
-		if document(f.Path) || picture(f.Path) || p.generated(f, fs) || len(f.Added) == 0 {
+		if document(f.Path) || picture(f.Path) || matchAny(p.Records, f.Path) || p.generated(f, fs) || len(f.Added) == 0 {
 			continue
 		}
 		switch strings.ToLower(path.Ext(f.Path)) {
