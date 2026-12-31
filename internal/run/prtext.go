@@ -60,7 +60,7 @@ func PRText(in PRInput) (title, body string) {
 		parts = append(parts, "For the task: "+t)
 	}
 	if n := safeText(in.Note, maxNote); n != "" {
-		parts = append(parts, "The agent's note for the reviewer:\n\n"+quoteBlock(n))
+		parts = append(parts, noteHeader+"\n\n"+quoteBlock(n))
 	}
 	trailers := slices.Clone(specs)
 	if task != "" {

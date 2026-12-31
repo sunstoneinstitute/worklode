@@ -130,6 +130,14 @@ type attemptState struct {
 	Place   string   `json:"place,omitempty"`
 	PlaceOf string   `json:"place_of,omitempty"`
 	Held    []string `json:"held,omitempty"`
+	// Requests are what people want of the change, on the pull request that the
+	// attempt goes on with. It is nil until somebody has looked.
+	// EarlierDoubt is what the agent of an earlier run was not sure of: the next
+	// text of the pull request replaces the one it is in.
+	// Answered is set once an agent has changed something since.
+	Requests     *run.Requests `json:"requests,omitempty"`
+	Answered     bool          `json:"answered,omitempty"`
+	EarlierDoubt string        `json:"earlier_doubt,omitempty"`
 	// TakenUp is set once the runner's repository has the finished change that
 	// the attempt began with.
 	TakenUp bool `json:"taken_up,omitempty"`

@@ -156,6 +156,11 @@ type PullRequest struct {
 	// HeadSHA: pending while another task has to be deployed first, success, or
 	// empty when there is none. It is not among Checks.
 	DeployOrder string
+	// Asked is what somebody who may write to the repository wants of the
+	// change, in plain words: by a review that requests changes or a comment that
+	// is newer than Earlier.AnsweredAt and that no push has answered. It points to
+	// "" when nobody wants anything, and is nil when nobody looked.
+	Asked *string
 	// MergedAt is when it merged; zero before.
 	MergedAt time.Time
 	// ReviewOpen is whether a review holds the merge (WL-REQ-1779).

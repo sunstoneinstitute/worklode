@@ -71,9 +71,14 @@ func newNight(t testing.TB, limits model.RunLimits, script func(runner.Spec) run
 		PRText: func(a model.RunAttempt, r runner.Result) (string, string) {
 			return r.Title + " (" + a.Task + ")", r.Body
 		},
-		Prompt: func(p model.AgentPurpose, _ model.RunAttempt, c *run.Check) (string, error) {
+		Prompt: func(p model.AgentPurpose, _ model.RunAttempt, c *run.Check, want *run.Requests) (string, error) {
 			if c != nil {
 				return string(p) + ": " + c.Log, nil
+			}
+			if want != nil {
+				for _, w := range want.Comments {
+					p += model.AgentPurpose("; " + w.By + ": " + w.Text)
+				}
 			}
 			return string(p), nil
 		},

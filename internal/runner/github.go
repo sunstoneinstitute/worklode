@@ -60,6 +60,7 @@ type GitHubREST struct {
 	repo    *repoFacts
 	logs    map[int64]string
 	holds   map[[2]string]bool // whether the first commit contains the second
+	writers map[string]writer  // who may write to the repository
 	login   string             // who the token acts as, once it was asked for
 }
 
@@ -100,7 +101,7 @@ func NewGitHub(cfg GitHubConfig) (*GitHubREST, error) {
 	}
 	return &GitHubREST{
 		cfg: cfg, owner: owner, path: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name),
-		cache: map[string]cached{}, logs: map[int64]string{}, holds: map[[2]string]bool{},
+		cache: map[string]cached{}, logs: map[int64]string{}, holds: map[[2]string]bool{}, writers: map[string]writer{},
 	}, nil
 }
 

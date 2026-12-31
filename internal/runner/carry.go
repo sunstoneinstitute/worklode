@@ -987,7 +987,9 @@ func (r *Runner) keepElsewhere(ctx context.Context, a *model.RunAttempt) (string
 // pushCopy is the part of keepElsewhere that needs GitHub.
 func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, error) {
 	st := r.st.attempt(a)
-	if st.Save == nil || (!st.Save.Changed && st.Save.Snapshot == "" && st.Save.Other == 0) {
+	// What is on the pull request needs no copy, and neither does no work.
+	same := st.Save != nil && st.Save.SHA == a.HeadSHA && a.PRNumber != 0
+	if st.Save == nil || ((!st.Save.Changed || same) && st.Save.Snapshot == "" && st.Save.Other == 0) {
 		return st.places(), nil
 	}
 	if st.Place != "" && st.PlaceOf == st.Save.key() {
@@ -1225,6 +1227,7 @@ func (r *Runner) save(ctx context.Context, a model.RunAttempt, box Status) error
 	err = r.st.update(func(s *state) {
 		st := s.forAttempt(&a)
 		st.Save = &save{Saved: saved, Agent: box.AgentID, At: at}
+		st.Answered = st.Answered || saved.Added && st.Requests != nil
 		l := s.Launches[box.AgentID]
 		if l != nil {
 			l.LiveTries = 0
@@ -1286,6 +1289,8 @@ func (st *attemptState) hear(box Status) {
 		if next.Body == "" {
 			next.Body = old.Body
 		}
+	} else if st.EarlierDoubt != "" {
+		next.Doubts = []string{st.EarlierDoubt}
 	}
 	if n := strings.TrimSpace(next.Note); n != "" && next.Outcome == model.AgentDone && !slices.Contains(next.Doubts, n) {
 		next.Doubts = append(next.Doubts, n)

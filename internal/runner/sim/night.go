@@ -172,7 +172,7 @@ func (s *seat) boot() error {
 		PRText: func(a model.RunAttempt, r runner.Result) (title, body string) {
 			return run.PRText(run.PRInput{Task: a.Task, TaskTitle: string(a.TaskTitle), Title: r.Title, Body: r.Body, Note: r.Note})
 		},
-		Prompt: func(p model.AgentPurpose, a model.RunAttempt, _ *run.Check) (string, error) {
+		Prompt: func(p model.AgentPurpose, a model.RunAttempt, _ *run.Check, _ *run.Requests) (string, error) {
 			return string(p) + " " + a.Task, nil
 		},
 		Env: func(taskToken, meterKey string) map[string]string {

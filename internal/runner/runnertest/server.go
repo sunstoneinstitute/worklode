@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -22,6 +23,9 @@ type Server struct {
 	// Finished are changes that an earlier run left finished, because their
 	// merge had to wait for another task. Their Earlier is worked out.
 	Finished []model.RunPullRequest
+	// Left are pull requests that earlier runs left to a person, with why. The
+	// run goes on with one that the runner says was sent back.
+	Left map[string]model.RunPullRequest
 
 	mu       sync.Mutex
 	run      model.Run
@@ -190,7 +194,11 @@ func (s *Server) RunnerBeat(_ context.Context, id int64, in model.RunnerInput) (
 				s.ceilings[g.ID] = max(s.ceilings[g.ID], min(c.CeilingMicros, g.ReservedMicros))
 			}
 		}
-		return s.run, s.known(id)
+		out := s.run
+		for _, why := range slices.Sorted(maps.Keys(s.Left)) {
+			out.PullRequests = append(out.PullRequests, s.Left[why])
+		}
+		return out, s.known(id)
 	})
 }
 
@@ -257,7 +265,21 @@ func (s *Server) NextAttempt(_ context.Context, id int64, in model.NextAttemptIn
 			return none(model.NoAttemptCapacity)
 		case left <= 0 || 2*left < s.run.Limits.TaskMicros:
 			return none(model.NoAttemptBudget)
-		case len(s.ready) == 0:
+		}
+		for _, b := range in.SentBack {
+			for why, p := range s.Left {
+				if b.Repo != p.Repo || b.Number != p.Number || b.HeadSHA != p.HeadSHA || b.By == "" || !b.At.After(p.Since) {
+					continue
+				}
+				delete(s.Left, why)
+				a := s.begin(Task{Ref: p.Task, Title: "Title of " + p.Task, Repo: p.Repo})
+				a.HeadSHA, a.PRNumber, a.Branch = p.HeadSHA, p.Number, p.Branch
+				a.Earlier = &model.EarlierWork{Branch: p.Branch, HeadSHA: p.HeadSHA, PRNumber: p.Number, AnsweredAt: &p.Since, Review: why}
+				g := s.open(a, model.AgentBuild, in.RequestID, min(s.left(), s.run.Limits.TaskMicros))
+				return model.NextAttemptResponse{Attempt: a, Agent: g, TaskToken: s.token()}, nil
+			}
+		}
+		if len(s.ready) == 0 {
 			return none(model.NoAttemptNoneReady)
 		}
 		t := s.ready[0]
@@ -445,6 +467,7 @@ func (s *Server) UpdateAttempt(_ context.Context, _, attemptID int64, in model.U
 		if a.State != was.State {
 			switch {
 			case was.State == model.AttemptMerged && !final,
+				a.State == model.AttemptMerging && a.Earlier != nil && a.Earlier.Review != "" && a.Earlier.PRNumber == a.PRNumber,
 				a.State == model.AttemptMerging && (s.noStart() != "" || !s.run.Limits.MayMerge || a.LeaseLost || a.MergeOrder != nil && len(a.MergeOrder.WaitsFor) > 0),
 				final && openAgent(&a) != nil:
 				return a, errConflict

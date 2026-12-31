@@ -511,12 +511,12 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		Server: &closedServer{Server: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
 		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText, Secrets: secrets,
 		PolicyVersion: rules.PolicyVersion, Admit: o.admit,
-		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check) (string, error) {
+		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check, want *rules.Requests) (string, error) {
 			main, err := repo.DefaultBranch(ctx)
 			if err != nil {
 				return "", err
 			}
-			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check})
+			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check, Requests: want})
 		},
 		Env: agentEnv(o, agentServer, author),
 		Log: say, Metrics: o.metrics.runner, Parallel: o.parallel, Interval: o.interval,
