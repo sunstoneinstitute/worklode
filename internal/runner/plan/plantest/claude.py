@@ -35,7 +35,8 @@ What it says of the account comes from claude.json beside it, if there is one:
     fail      {"times": n, "status": 529, "word": "overloaded"}: so many answers fail
     tools     more tools than it was given
     mute      true: answers come without their use
-    sent      true: an organization sends settings with the login
+    sent      settings that an organization sends with a token. Without any, an
+              empty object is written down, as the program does
     init      false: no line that says which tools it has
 
 It writes each start to starts.jsonl beside it, with its arguments, its
@@ -159,9 +160,9 @@ class Talk:
         self.model, self.server = option("--model"), Server(option("--mcp-config"))
         self.id = option("--resume") or str(uuid.uuid4())
         self.file = conversation(self.id)
-        if setting("sent", False):
+        if TOKEN:  # it does not ask with a person's own login
             with open(os.path.join(CONFIG, "remote-settings.json"), "w") as f:
-                f.write("{}")
+                json.dump(setting("sent", {}), f, indent=2)
         self.kept = {"prompt": "", "steps": None, "done": 0, "input": 0, "output": 0, "crashed": 0}
         if option("--resume"):
             with open(self.file) as f:

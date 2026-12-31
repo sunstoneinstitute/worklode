@@ -52,6 +52,7 @@ func newNight(t testing.TB, limits model.RunLimits, script func(runner.Spec) run
 	}
 	n.server = runnertest.NewServer(calls, clock, limits, ready...)
 	n.hub = runnertest.NewHub(calls, clock, remote)
+	n.server.Hub = n.hub
 	n.meter = runnertest.NewMeter(calls, clock)
 	n.boxes = runnertest.NewLauncher(calls, clock, n.meter, script)
 	n.repo = runnertest.NewRepo(calls, remote)

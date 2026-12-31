@@ -130,6 +130,43 @@ type RunPullRequest struct {
 	// GoOn is whether this run could go on with it once a person has requested
 	// changes. It never does when it is narrowed to named tasks.
 	GoOn bool `json:"go_on"`
+	// Gate is what the review gate says of it, or nil when its project has none.
+	Gate *RunGate `json:"gate,omitempty"`
+}
+
+// RunGate is what the review gate says of a run's pull request (WL-REQ-1777),
+// worked out on every read. Mode is that of the repository's project, and never
+// off: without a gate there is no RunGate.
+type RunGate struct {
+	ReviewGate
+	// HeadSHA is the commit State is for: the one Worklode knows the pull request
+	// to be at. It is empty, and State is missing, when Worklode knows of no open
+	// pull request. A commit that was just pushed takes a moment to arrive here.
+	HeadSHA string `json:"head_sha,omitempty"`
+	// Review is the open review of the change, 0 while there is none.
+	Review int64 `json:"review,omitempty"`
+	// Asked is who asks for the changes that State is rejected for, oldest first.
+	Asked []GateRequest `json:"asked,omitempty"`
+	// AnsweredAt is when the newest agent of any run on the task was started, or
+	// nil when there was none. That agent got every request made up to then, so
+	// only one that is later is new. A push says nothing about it: the agent that
+	// pushed can have begun before the request came. An agent that was cut short
+	// by money, a stop or an outage is left out: the next run answers for it.
+	AnsweredAt *time.Time `json:"answered_at,omitempty"`
+}
+
+// GateRequest says who asks for changes to a pull request, and which review has
+// their words: in its open change_request threads and its rounds with the verdict
+// changes_requested. Those are what somebody wrote, and nobody has checked them.
+type GateRequest struct {
+	By string `json:"by"` // an actor's id
+	// Person is whether By is a person, and not a reviewer agent.
+	Person bool `json:"person,omitempty"`
+	// At is when they last cast the verdict or wrote in such a thread, in whole
+	// seconds. A verdict no longer counts after a push. A thread stays open until
+	// its author or a person resolves it. RunGate.AnsweredAt tells what is new.
+	At     time.Time `json:"at"`
+	Review int64     `json:"review"`
 }
 
 // MergedPullRequest is one of Run.PullRequests that a person has merged. The
@@ -173,9 +210,10 @@ const (
 	ParkStopped    ParkReason = "stopped"     // the run ended while it was under way
 	ParkNoChange   ParkReason = "no-change"   // the agent finished and changed nothing
 	ParkOutage     ParkReason = "outage"      // a service or the checks stayed broken
-	// ParkWaits is a finished change that a run could merge if MergeOrder let it:
-	// its pull request is open, its checks have passed, and it needs no review.
-	// Once nothing holds it, the next run that may merge takes it up unasked.
+	// ParkWaits is a finished change that a run could merge if MergeOrder and the
+	// review gate let it: its pull request is open, its checks have passed, and the
+	// run's own rules leave it to nobody. Once no other task holds it, the next run
+	// that may merge takes it up unasked. A review it still waits for is in Gate.
 	ParkWaits ParkReason = "waits"
 )
 
@@ -247,6 +285,14 @@ type RunAttempt struct {
 	// is empty once the attempt has merged. Nil is no answer, not "nothing": a
 	// runner then merges nothing.
 	MergeOrder *MergeOrder `json:"merge_order,omitempty"`
+	// NeedsPerson is why the runner's rules leave HeadSHA to a person, empty when
+	// they let it merge, and nil while the runner has not said. The review gate
+	// asks for a person in the first case and in the last.
+	NeedsPerson *[]string `json:"needs_person,omitempty"`
+	// Gate is what the review gate says of the pull request now, or nil when the
+	// project of Repo has none. Where its Mode is enforce, the server refuses state
+	// merging unless it is approved for HeadSHA.
+	Gate *RunGate `json:"gate,omitempty"`
 	// SavedAt names where unmerged work is kept, for the report.
 	SavedAt string `json:"saved_at,omitempty"`
 	// Earlier is what the attempts before this one left of the task, or nil.
@@ -446,12 +492,13 @@ type NextAttemptInput struct {
 // repository has requested changes, as the runner sees it on GitHub. Anyone can
 // review on a public repository, so the runner asks GitHub what By may do
 // there. The server knows only what the runner tells it: a server without
-// webhooks hears nothing of reviews.
+// webhooks hears nothing of reviews. What was asked for in Worklode is in
+// RunPullRequest.Gate, and the runner sends it the same way.
 type SentBack struct {
 	Repo    string    `json:"repo"`
 	Number  int64     `json:"number"`
 	HeadSHA string    `json:"head_sha"` // its head on GitHub now
-	By      string    `json:"by"`       // the GitHub login
+	By      string    `json:"by"`       // the GitHub login, or the actor of a GateRequest
 	At      time.Time `json:"at"`       // when the review was submitted
 }
 
@@ -521,6 +568,10 @@ type UpdateAttemptInput struct {
 	MergeSHA   *string       `json:"merge_sha,omitempty"`
 	SavedAt    *string       `json:"saved_at,omitempty"`
 	Reruns     *int          `json:"reruns,omitempty"`
+	// NeedsPerson is about the commit in HeadSHA, this one's or the one the server
+	// has. A new HeadSHA without it takes back what was said of the last. The
+	// server keeps the first 20 reasons, one line of at most 300 bytes each.
+	NeedsPerson *[]string `json:"needs_person,omitempty"`
 }
 
 // RunReport is GET /api/v1/runs/{id}/report: the morning report. It is
@@ -561,8 +612,11 @@ type RunReportItem struct {
 	Branch   string       `json:"branch,omitempty"`
 	SavedAt  string       `json:"saved_at,omitempty"`
 	// WaitsFor is what holds its merge now.
-	WaitsFor    []MergeWait `json:"waits_for"`
-	SpentMicros int64       `json:"spent_micros"`
+	WaitsFor []MergeWait `json:"waits_for"`
+	// Gate is what the review gate says of its pull request now, or nil when its
+	// project has none.
+	Gate        *RunGate `json:"gate,omitempty"`
+	SpentMicros int64    `json:"spent_micros"`
 	// UnconfirmedMicros is this task's part of Run.UnconfirmedMicros.
 	UnconfirmedMicros int64 `json:"unconfirmed_micros,omitempty"`
 }

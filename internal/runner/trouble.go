@@ -212,11 +212,11 @@ func (r *Runner) leaseLost(attempt int64) bool {
 }
 
 // held reports whether the server said, the last time it was asked, that the
-// attempt's merge has to wait for another task. A server that says nothing
-// about it has not let the merge go.
+// attempt's merge has to wait: for another task, or for its review. A server that
+// says nothing about the other tasks has not let the merge go.
 func (r *Runner) held(attempt int64) bool {
 	return slices.ContainsFunc(r.current().Attempts, func(a model.RunAttempt) bool {
-		return a.ID == attempt && (a.MergeOrder == nil || len(a.MergeOrder.WaitsFor) > 0)
+		return a.ID == attempt && (a.MergeOrder == nil || len(a.MergeOrder.WaitsFor) > 0 || run.GateHolds(a))
 	})
 }
 

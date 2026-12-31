@@ -28,6 +28,8 @@ type Server interface {
 	ReportAgent(ctx context.Context, runID, agentID int64, in model.ReportAgentInput) (model.RunAgent, error)
 	UpdateAttempt(ctx context.Context, runID, attemptID int64, in model.UpdateAttemptInput) (model.RunAttempt, error)
 	EndRun(ctx context.Context, runID int64, in model.EndRunInput) (model.Run, error)
+	// GetReview returns a review with its threads and rounds, and as it came.
+	GetReview(ctx context.Context, id int64) (model.Review, []byte, error)
 }
 
 // GitHub is what the runner asks of GitHub's REST API for one repository.

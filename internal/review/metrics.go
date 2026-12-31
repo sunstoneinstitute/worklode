@@ -50,8 +50,9 @@ var (
 	// and cancel for taking it back.
 	landingOps = []string{"merge", "enqueue", "auto_merge", "cancel"}
 	// landingOutcomes: waiting is a pull request GitHub would not land yet, so
-	// that nothing was asked.
-	landingOutcomes = []string{"ok", "refused", "waiting", "error"}
+	// that nothing was asked, and held one whose task an unattended run took up at
+	// the last moment.
+	landingOutcomes = []string{"ok", "refused", "waiting", "held", "error"}
 	// syncOutcomes: repaired is a pull request or a merge queue entry whose
 	// delivery was lost, ok and error are one repository read.
 	syncOutcomes = []string{"ok", "repaired", "error"}

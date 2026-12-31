@@ -815,6 +815,7 @@ type runMetrics struct {
 	agentsEnded   *prometheus.CounterVec
 	spentMicros   prometheus.Counter
 	overspends    prometheus.Counter
+	gateRefusals  *prometheus.CounterVec
 }
 
 func newRunMetrics(reg prometheus.Registerer) *runMetrics {
@@ -839,8 +840,12 @@ func newRunMetrics(reg prometheus.Registerer) *runMetrics {
 			Name: "worklode_run_overspends_total",
 			Help: "Agent launches that reported more than their reservation. Anything above zero means the runner's meter is wrong.",
 		}),
+		gateRefusals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_run_gate_refusals_total",
+			Help: "Merges of unattended runs that an enforced review gate did not let through, by the gate's state (rejected|needs_person|outdated|missing), or unknown when Worklode does not know the pull request at the run's commit.",
+		}, []string{"state"}),
 	}
-	reg.MustRegister(m.ops, m.attemptsEnded, m.agentsEnded, m.spentMicros, m.overspends)
+	reg.MustRegister(m.ops, m.attemptsEnded, m.agentsEnded, m.spentMicros, m.overspends, m.gateRefusals)
 	return m
 }
 
@@ -874,6 +879,12 @@ func (m *storeMetrics) runStart(op, outcome string, err error) {
 		outcome = runOutcome(err)
 	}
 	m.runs.ops.WithLabelValues(op, outcome).Inc()
+}
+
+func (m *storeMetrics) runGateRefused(state string) {
+	if m != nil {
+		m.runs.gateRefusals.WithLabelValues(state).Inc()
+	}
 }
 
 func (m *storeMetrics) runAttemptEnded(result string) {

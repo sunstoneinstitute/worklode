@@ -50,10 +50,11 @@ import (
 //	rerun    1. write down which attempt of the check failed
 //	         2. ask GitHub, which does nothing while a repeat runs
 //	         3. tell the server the new count, which is a number and no increment
-//	ready    1. read the run once more, then make the pull request ready. The
-//	            next pass looks at it again, and merges
-//	merge    1. read the run once more: a stopped run merges nothing,
-//	            nor does one that waits for the deploy of another task
+//	ready    1. read the run once more, tell the review gate why a person has to
+//	            see it, then make the pull request ready. The next pass looks at
+//	            it again, and merges
+//	merge    1. read the run once more: a stopped run merges nothing, nor one
+//	            that waits for the deploy of another task or for its review
 //	         2. write down the commit, and ask GitHub for that commit only; the
 //	            run's end is looked at right before the request that merges
 //	         3. tell the server
@@ -61,7 +62,8 @@ import (
 //	         2. take the pull request out of the merge queue
 //	         3. push work that is not on the pull request under another name, or
 //	            write it to files when it may not be pushed or GitHub stays away
-//	         4. make the pull request ready, when all of it is there and passed
+//	         4. tell the review gate why a person has to see it, then make the
+//	            pull request ready, when all of it is there and passed
 //	         5. tell the server, which ends the attempt
 //	end      1. read the run once more: nothing may be open
 //	         2. tell the server
@@ -258,7 +260,8 @@ func (r *Runner) patch(ctx context.Context, s *seen, in model.UpdateAttemptInput
 		return err
 	}
 	in.Epoch = r.epochNow()
-	if _, err := r.cfg.Server.UpdateAttempt(ctx, r.cfg.RunID, s.ID, in); err != nil {
+	got, err := r.cfg.Server.UpdateAttempt(ctx, r.cfg.RunID, s.ID, in)
+	if err != nil {
 		err = r.attemptError(ctx, s.ID, "tell the server about "+s.Task, err)
 		if refused(err) && in.State != nil && *in.State == model.AttemptMerging && r.held(s.ID) {
 			return errHeld
@@ -283,7 +286,7 @@ func (r *Runner) patch(ctx context.Context, s *seen, in model.UpdateAttemptInput
 	if in.Reruns != nil {
 		s.Reruns = *in.Reruns
 	}
-	return nil
+	return r.hear(s, got, in)
 }
 
 // forget drops what GitHub last said, because the runner has just changed it.
@@ -598,7 +601,8 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 	}
 	r.forget(s.ID)
 	waiting := model.AttemptWaiting
-	if err := r.patch(ctx, s, model.UpdateAttemptInput{State: &waiting, HeadSHA: &st.Save.SHA, PRNumber: &pr.Number}); err != nil {
+	in := model.UpdateAttemptInput{State: &waiting, HeadSHA: &st.Save.SHA, PRNumber: &pr.Number, NeedsPerson: r.reasonsOf(s, st.Save.SHA)}
+	if err := r.patch(ctx, s, in); err != nil {
 		return err
 	}
 	r.say(s.Task, fmt.Sprintf("pushed %s to pull request #%d.", short(st.Save.SHA), pr.Number))
@@ -953,6 +957,9 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		}
 		note = sentence(r.st.attempt(&s.RunAttempt).mergedNote(s.PRNumber, s.HeadSHA), note)
 		in.Note = &note
+		if err := r.overrule(s); err != nil {
+			return err
+		}
 	}
 	if to == model.AttemptLanded {
 		// Files the agent left uncommitted are not in what merged.
@@ -1025,6 +1032,9 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	if err != nil {
 		return err
 	}
+	if err := r.handReasons(ctx, s, reason); err != nil {
+		return err
+	}
 	still, err := r.handOver(ctx, s)
 	if err != nil && !r.enough(fmt.Sprintf("%d hand over", s.ID), err) {
 		return err
@@ -1047,7 +1057,7 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 		still = "" // it is why the run leaves it
 	}
 	note = sentence(first, note)
-	note = sentence(note, st.leftNote(false), st.Unseen, r.agreedNote(ctx, s), still, r.hiddenNote(s.ID))
+	note = sentence(note, r.stillAsked(s), st.leftNote(false), st.Unseen, r.agreedNote(ctx, s), still, r.hiddenNote(s.ID))
 	if st.Behind && (reason == model.ParkClosed || s.PR != nil && s.PR.Theirs != "") {
 		note = sentence(note, behindNote)
 	}
@@ -1279,7 +1289,7 @@ func (r *Runner) words(why string) (out string) {
 			full = fmt.Sprintf("The disk of %s was too full to start an agent, first at %s and last at %s.",
 				hostname(), s.Full.From.UTC().Format("15:04"), s.Full.To.UTC().Format("15:04 UTC"))
 		}
-		out = sentence(append(slices.Clone(s.First), why, full, stuckNote(s.Stuck))...)
+		out = sentence(append(slices.Clone(s.First), why, full, overruled(s), stuckNote(s.Stuck))...)
 	})
 	return out
 }
@@ -1463,6 +1473,9 @@ func (r *Runner) save(ctx context.Context, a model.RunAttempt, box Status) error
 		st := s.forAttempt(&a)
 		st.Save = &save{Saved: saved, Agent: box.AgentID, At: at}
 		st.Answered = st.Answered || saved.Added && st.Requests != nil
+		if saved.Added && st.Asked != nil {
+			st.Asked = &asked{By: st.Asked.By, At: st.Asked.At, Answered: true}
+		}
 		l := s.Launches[box.AgentID]
 		if l != nil {
 			l.LiveTries = 0

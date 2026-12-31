@@ -149,12 +149,13 @@ type randomNight struct {
 	landings int // how many are accounted for
 	prs      []runnertest.Shown
 	stop     *reason
-	end      time.Time // when the run's time is up
-	trouble  int       // how many calls went wrong
-	main     string    // the default branch
-	mainAt   int       // the call before which it was there
-	excused  []string  // problems that no runner could avoid
-	moved    bool      // whether it ever went on on another machine
+	end      time.Time  // when the run's time is up
+	trouble  int        // how many calls went wrong
+	main     string     // the default branch
+	mainAt   int        // the call before which it was there
+	excused  []string   // problems that no runner could avoid
+	moved    bool       // whether it ever went on on another machine
+	reviews  *reviewers // nil without a review gate
 
 	// What will go wrong.
 	left   int  // how many events more
@@ -208,6 +209,8 @@ type account struct {
 	turning     time.Time // when the run made it a draft, until it has read so
 	unclear     bool      // it is a draft that a person made, and nobody can tell that from one of the run
 	opened      *reason   // once a person has opened its pull request
+	unapproved  *reason   // while the review gate holds its merge
+	approved    *reason   // while it would let it
 	ordered     *reason   // while an order of a person stands
 	tookBack    *reason   // that, when the report says that the run took it back
 	closed      bool      // by a person, and not opened again
@@ -313,6 +316,7 @@ func playRandom(t *testing.T, seed int) *randomNight {
 	defer func() { _ = os.RemoveAll(n.dir) }()
 	n.earlier()
 	n.plan(len(n.tasks))
+	n.invite()
 
 	n.machine = &machine{dir: n.dir, boxes: n.boxes, meter: n.meter, repo: n.repo}
 	n.calls.Fault = func(_ int, name string) runnertest.Fault { return n.before(name) }
@@ -645,6 +649,7 @@ func (n *randomNight) passOn(m *machine) (done, killed bool, err error) {
 func (n *randomNight) before(name string) runnertest.Fault {
 	n.call++
 	n.look()
+	n.review(name)
 	if d := n.date; d != nil {
 		if d.nth > 0 && d.call == name && d.task.branch == n.about {
 			if d.nth--; d.nth == 0 && d.late {
@@ -937,6 +942,7 @@ func (n *randomNight) look() {
 		n.since(&a.ordered, p.Open && p.Order != "" && p.Order != runnertest.TheRun)
 		n.since(&a.unseen, p.Open && p.Order != "" && p.Order != runnertest.TheRun && n.unseenIn(a, p.HeadSHA) != "")
 	}
+	n.lookAtGate()
 	for _, a := range n.tasks {
 		holds := n.holds(a)
 		n.since(&a.held, len(holds) > 0)
@@ -995,8 +1001,15 @@ func (n *randomNight) heard(m *machine, began int) {
 		}
 	}
 	note(n.stop, m.run)
+	if n.reviews != nil {
+		for _, q := range n.reviews.asks {
+			note(q.open, m.run)
+		}
+	}
 	for _, a := range n.tasks {
 		note(a.held, m.run)
+		note(a.unapproved, m.run)
+		note(a.approved, m.run)
 		note(a.asked, m.shown[a.branch])
 		note(a.unseen, m.shown[a.branch])
 		note(a.mind, m.shown[a.branch])
@@ -1070,6 +1083,9 @@ func (n *randomNight) landed(l runnertest.Landing) {
 		}
 		if known(a.held) && !mayNot {
 			n.breaks(inOrder, "#%d of %s merges although the run knows that it waits for %s", l.Number, a.ref, strings.Join(n.holds(a), " and "))
+		}
+		if known(a.unapproved) && !mayNot {
+			n.breaks(approvedFirst, "#%d of %s merges although the run knows that nobody has approved it", l.Number, a.ref)
 		}
 		if known(n.stop) && !mayNot {
 			n.breaks(atTheEnd, "#%d of %s merges although the run knows that it is stopped", l.Number, a.ref)
@@ -1172,6 +1188,7 @@ func (n *randomNight) judge() {
 				n.breaks(trueReport, "all that agents made of %s has merged, and the report sends a person to look for more: %q", a.ref, at.Note)
 			}
 		}
+		n.judgeReview(at)
 		copied := n.copies(a)
 		branch, _ := n.remote.Branch(a.branch)
 		heard := map[int64]bool{}
@@ -1310,6 +1327,9 @@ func (w watchedHub) SetDraft(ctx context.Context, number int64, draft bool) erro
 	if draft && w.m.yes[p.Branch].Queued {
 		n.breaks(seenFirst, "the run makes #%d of %s a draft in the merge queue, from where that still merges", number, a.ref)
 	}
+	if !draft {
+		n.madeReady(w.m, p)
+	}
 	if !draft && w.m.told(a.mind, a.branch) {
 		n.breaks(seenFirst, "the run makes #%d of %s ready again, which alice has made a draft", number, a.ref)
 	}
@@ -1364,14 +1384,16 @@ func (w watchedHub) Merge(ctx context.Context, number int64, sha string, until t
 	}
 	problems := len(n.calls.Problems())
 	defer func() {
-		if n.mainAt >= w.m.shown[p.Branch] {
-			// The default branch has moved since the runner looked.
+		if n.mainAt >= w.m.shown[p.Branch] || a.unapproved != nil && a.unapproved.since > w.m.run {
+			// The default branch has moved since the runner looked, or a reviewer
+			// has said something.
 			n.excused = append(n.excused, n.calls.Problems()[problems:]...)
 		}
 	}()
 	err := w.Hub.Merge(ctx, number, sha, until)
 	// Something may have happened right before the call. Only what the process
 	// had read by then counts.
+	n.mergeAsked(w.m, a)
 	told := func(r *reason, read int) bool { return r != nil && read >= r.since }
 	if told(a.held, w.m.run) {
 		n.breaks(inOrder, "the run asks for the merge of %s, and has read that it waits for %s", a.ref, strings.Join(n.holds(a), " and "))
@@ -1402,6 +1424,11 @@ func (w watchedLauncher) Start(ctx context.Context, spec runner.Spec) error {
 	n := w.n
 	n.about = spec.Branch
 	n.held(w.m, spec.Branch, "an agent starts on")
+	defer func(before int) { // the answer can be lost, or the runner die right after it
+		if len(w.Specs()) > before {
+			n.begins(spec)
+		}
+	}(len(w.Specs()))
 	err := w.Launcher.Start(ctx, spec)
 	if err != nil {
 		return err

@@ -327,6 +327,9 @@ func RunRender(w io.Writer, r model.Run) {
 		if o := a.MergeOrder; o != nil && len(o.WaitsFor) > 0 {
 			about = append(about, "It may merge only after "+waitsText(o.WaitsFor)+".")
 		}
+		if said := gateSays(a.Gate); said != "" {
+			about = append(about, said)
+		}
 		if len(about) > 0 {
 			Fprintf(w, "\n%s: %s\n", a.Task, strings.Join(about, " "))
 		}
@@ -449,9 +452,11 @@ const (
 // as counts (WL-REQ-1768).
 func RunReportRender(w io.Writer, rep model.RunReport) {
 	r := rep.Run
-	var needs, held, goesOn []model.RunReportItem
+	var needs, held, goesOn, reviewed []model.RunReportItem
 	for _, i := range rep.NeedsYou {
 		switch {
+		case waitsForReview(i) && i.Gate.State != "needs_person":
+			reviewed = append(reviewed, i)
 		case nextRunTakes(i):
 			goesOn = append(goesOn, i)
 		case onlyWaits(i):
@@ -469,6 +474,9 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 	waiting := ""
 	if len(held) > 0 {
 		waiting = fmt.Sprintf(", %d finished and held by another task", len(held))
+	}
+	if len(reviewed) > 0 {
+		waiting += fmt.Sprintf(", %d in review", len(reviewed))
 	}
 	Fprintf(w, "%d landed, %d %s you%s, %s.\n", len(rep.Landed), len(needs), verb, waiting, runMoney(r))
 	Fprintf(w, "Run %d: %s.\n", r.ID, runState(r))
@@ -493,6 +501,10 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 			back = back || strings.Contains(advice, sendBack)
 			Fprintf(w, "  %s  %s\n", i.Task, fitTitle(w, i))
 			fmt.Fprintf(w, "      %s\n", wrapAt(w, advice, 6))
+			if said := gateSays(i.Gate); said != "" {
+				used++
+				fmt.Fprintf(w, "      %s\n", wrapAt(w, said, 6))
+			}
 			for _, l := range byHand(i) {
 				used++
 				Fprintf(w, "      %s\n", l)
@@ -533,6 +545,10 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 		used += 2
 		fmt.Fprintf(w, "\n%s\n", wrapAt(w, stillOpen(rep.StillOpen), 2))
 	}
+	if len(reviewed) > 0 {
+		used += 3
+		fmt.Fprintf(w, "\n%s\n", wrapAt(w, inReview(reviewed), 2))
+	}
 	if len(rep.Landed) > 0 {
 		fmt.Fprint(w, "\nLanded\n")
 		shown := rep.Landed
@@ -569,6 +585,50 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 			Fprintln(w, line)
 		}
 	}
+}
+
+// gateSays says in one line whose review a pull request waits for, or "" without
+// a review gate and for one that is not open any more. Why it needs a person can
+// be long, and is in the review.
+func gateSays(g *model.RunGate) string {
+	if g == nil || g.HeadSHA == "" {
+		return ""
+	}
+	says := g.Summary
+	if g.State == "needs_person" {
+		says = "a person has to approve it"
+	}
+	if g.Review == 0 {
+		return "Review: " + says + "."
+	}
+	return fmt.Sprintf("Review: %s (lode review show %d).", says, g.Review)
+}
+
+// waitsForReview reports whether a finished change waits for nothing but its
+// review: the gate is enforced, and has not approved it yet.
+func waitsForReview(i model.RunReportItem) bool {
+	return i.Reason == model.ParkWaits && len(i.WaitsFor) == 0 && i.PRNumber > 0 && i.SavedAt == "" &&
+		i.Gate != nil && i.Gate.Mode == "enforce" && i.Gate.HeadSHA != "" && i.Gate.State != "approved"
+}
+
+// inReview names in one line the finished changes that wait for their review, by
+// what the gate says of them.
+func inReview(items []model.RunReportItem) string {
+	const most = 6
+	s, last := "", ""
+	for _, i := range items[:min(len(items), most)] {
+		if says := OneLine(i.Gate.Summary); s == "" || says != last {
+			last = says
+			s += "; " + strings.ToLower(says[:min(len(says), 1)]) + says[min(len(says), 1):] + ": "
+		} else {
+			s += ", "
+		}
+		s += fmt.Sprintf("%s (#%d)", i.Task, i.PRNumber)
+	}
+	if more := len(items) - most; more > 0 {
+		s += fmt.Sprintf(" and %d more", more)
+	}
+	return fmt.Sprintf("Finished, in review: %s. Worklode merges what is approved, or the next run does.", strings.TrimPrefix(s, "; "))
 }
 
 // stillOpen names in one line what earlier runs left, by run, because that run's
@@ -741,7 +801,7 @@ func nextRunTakes(i model.RunReportItem) bool {
 	case model.ParkBudget, model.ParkStopped, model.ParkOutage:
 		return i.PRNumber == 0
 	case model.ParkWaits:
-		return len(i.WaitsFor) == 0 && i.PRNumber > 0 && i.SavedAt == ""
+		return len(i.WaitsFor) == 0 && i.PRNumber > 0 && i.SavedAt == "" && !waitsForReview(i)
 	}
 	return false
 }
@@ -961,6 +1021,9 @@ func parkedAdvice(i model.RunReportItem) string {
 		}
 	case model.ParkWaits:
 		lead, note, do = "It is finished, and had to wait for another task", dropped, publish
+		if waitsForReview(i) {
+			lead, do = "It is finished, and waits for its review", "Read "+pr+" and approve it, "+sendBack+"."
+		}
 	default:
 		lead, note, do = "The run left it to you ("+string(i.Reason)+")", goesOn, either("Look at "+pr+".", goOn)
 	}

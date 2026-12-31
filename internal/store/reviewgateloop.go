@@ -385,7 +385,10 @@ const landingUnknownFor = 5 * time.Minute
 // DueGateLandings returns the approved pull requests nobody landed yet, and the
 // landings Worklode asked for whose approval is gone. land holds only pull
 // requests whose review status is a success on GitHub, that no deploy order holds,
-// and that are not in a merge queue.
+// that are not in a merge queue, and whose task no unattended run holds: the run
+// merges it, or hands it over. While an agent of the run works on one, a landing
+// from before is taken back too. At any other time the run may have put it in the
+// queue itself.
 func (s *Store) DueGateLandings(ctx context.Context) (land, undo []GateLanding, err error) {
 	err = s.snapshot(ctx, func(db rowsQueryer) error {
 		facts, err := readGateFacts(ctx, db)
@@ -411,7 +414,7 @@ func (s *Store) DueGateLandings(ctx context.Context) (land, undo []GateLanding, 
 		if land, err = collectRows(rows, "read pull requests to land", scanGateLanding); err != nil {
 			return err
 		}
-		land = slices.DeleteFunc(land, func(l GateLanding) bool { return !approved(l) })
+		land = slices.DeleteFunc(land, func(l GateLanding) bool { return !approved(l) || facts.pulls[l.key()].heldBy != 0 })
 		rows, err = db.QueryContext(ctx,
 			`SELECT l.repo, l.head_sha, l.base_ref, l.pr_number, coalesce(pr.task_id, ''), l.op, l.attempts, l.outcome <> 'ok'
 			   FROM review_landings l JOIN github_pull_requests pr ON pr.repo = l.repo AND pr.number = l.pr_number
@@ -421,7 +424,7 @@ func (s *Store) DueGateLandings(ctx context.Context) (land, undo []GateLanding, 
 			return fmt.Errorf("read landings: %w", err)
 		}
 		undo, err = collectRows(rows, "read landings", scanGateLanding)
-		undo = slices.DeleteFunc(undo, approved)
+		undo = slices.DeleteFunc(undo, func(l GateLanding) bool { return approved(l) && !facts.pulls[l.key()].atWork })
 		return err
 	})
 	return land, undo, err
@@ -436,16 +439,24 @@ func scanGateLanding(r rowScanner) (GateLanding, error) {
 var ErrNotApproved = errors.New("the change is not approved at this head")
 
 // RequestLanding records that Worklode is about to ask GitHub for l by op, unless
-// the change is no longer approved at that head and base (ErrNotApproved). It is
-// the last look before the call.
+// the change is no longer approved at that head and base (ErrNotApproved) or an
+// unattended run has taken its task up (ErrRunHolds). It is the last look before
+// the call. From here until the answer no run takes the task up (landingAsked).
 func RequestLanding(tx *sql.Tx, now time.Time, l GateLanding, op string) error {
-	c, p, err := changeOfPull(context.Background(), tx, l.Repo, l.Number)
+	ctx := context.Background()
+	if err := lockPullTasks(ctx, tx, l.Repo, l.Number); err != nil {
+		return err
+	}
+	c, p, err := changeOfPull(ctx, tx, l.Repo, l.Number)
 	if err != nil {
 		return err
 	}
 	if c == nil || p.Mode != review.GateEnforce || p.Draft || p.HeadSHA != l.HeadSHA || p.BaseRef != l.BaseRef ||
 		c.Gate().State != "approved" {
 		return fmt.Errorf("%s: %w", l.key(), ErrNotApproved)
+	}
+	if p.heldBy != 0 {
+		return fmt.Errorf("%s: run %d: %w", l.key(), p.heldBy, ErrRunHolds)
 	}
 	next := now.Add(landingUnknownFor)
 	return writeLanding(tx, now, l, op, "requested", "", &next)

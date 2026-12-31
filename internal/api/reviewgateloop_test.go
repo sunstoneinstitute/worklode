@@ -48,9 +48,13 @@ type gateLoopEnv struct {
 	// fail answers a request by its method and last path element, or by the
 	// first field of its GraphQL, with a code instead of doing it. 200 does it and
 	// loses the answer. GraphQL has its errors in a 200, so 422 is one of those.
-	fail  map[string]int
-	calls []string // every write, in order
-	logs  bytes.Buffer
+	fail map[string]int
+	// silent has GitHub not answer a request, named as in fail, before the test has
+	// closed answer. It says on asked that the request is there.
+	silent        string
+	asked, answer chan struct{}
+	calls         []string // every write, in order
+	logs          bytes.Buffer
 }
 
 // Both are in proj. Pull request numbers and commits are never used twice, so the
@@ -112,6 +116,13 @@ func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodGet && !strings.HasSuffix(p, "/access_tokens") && what != "node" {
 		e.calls = append(e.calls, what)
+	}
+	if what == e.silent {
+		e.silent = "" // once
+		e.mu.Unlock()
+		close(e.asked)
+		<-e.answer
+		e.mu.Lock()
 	}
 	code := e.fail[what]
 	if p == "/graphql" && code == http.StatusUnprocessableEntity {
@@ -230,7 +241,9 @@ func (e *gateLoopEnv) review(n int64) model.Review {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	i := slices.IndexFunc(list, func(r model.Review) bool { return r.PRNumber == n })
+	i := slices.IndexFunc(list, func(r model.Review) bool {
+		return slices.ContainsFunc(r.Pulls, func(p model.ReviewPull) bool { return p.Number == n })
+	})
 	if i < 0 {
 		e.t.Fatalf("no review of #%d in %+v", n, list)
 	}

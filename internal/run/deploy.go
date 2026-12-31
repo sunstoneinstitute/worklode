@@ -346,6 +346,9 @@ func (p *pass) onlyHeld() bool {
 		if p.inOrder[a.ID] {
 			return !p.waitsInVain(a)
 		}
+		if p.inReview[a.ID] != "" {
+			return !p.reviewedInVain(a)
+		}
 		health, _ := p.deployOf(a)
 		return a.State != model.AttemptMerged || health != deployBroken || p.deploys[a.Repo].trying
 	})

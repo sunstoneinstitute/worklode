@@ -113,3 +113,5 @@ configMapGenerator:
       - migrations/NEW1-unattended-runs.down.sql
       - migrations/NEW2-current-model-prices.up.sql
       - migrations/NEW2-current-model-prices.down.sql
+      - migrations/NEW3-run-needs-person.up.sql
+      - migrations/NEW3-run-needs-person.down.sql

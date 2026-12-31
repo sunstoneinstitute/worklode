@@ -70,12 +70,17 @@ type Hub struct {
 	Deletes bool
 	// Slow is whether a pull request does not show the newest push yet. Optional.
 	Slow func() bool
+	// NeedsReview is whether the branch rules ask for the commit status of the
+	// review gate.
+	NeedsReview bool
 
 	mu       sync.Mutex
 	prs      []*pull
 	merges   []string
 	landings []Landing
 	reruns   []int64
+	reviewed map[string]string // the status of the review gate, by commit
+	enforced bool              // whether nothing may merge that it does not approve
 }
 
 // Head is one commit of a pull request, and how often its check has run.
@@ -498,6 +503,9 @@ func (h *Hub) PullRequest(_ context.Context, branch string, number int64) (out *
 		} else if pr.Open {
 			c := h.check(p)
 			pr.Checks, pr.ChecksDone = []run.Check{c}, c.Conclusion != ""
+			if h.NeedsReview {
+				pr.ReviewStatus = cmp.Or(h.reviewed[pr.HeadSHA], "pending")
+			}
 			pr.Behind, pr.Conflicting = h.Origin.Behind(pr.HeadSHA), h.Origin.Conflicts(pr.HeadSHA)
 			if pr.Queue, pr.Outdated = h.Queue, h.UpToDate && pr.Behind; !h.Queue && pr.ChecksDone {
 				pr.Main, pr.Since = h.Origin.Main(), h.Origin.Since(pr.HeadSHA)
@@ -594,6 +602,9 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time
 		case p.DeployOrder == "pending":
 			h.problem("asked to merge #%d while its deploy order is pending", number)
 			return &runner.RefusedError{What: "merge", Err: errors.New("a required status is pending")}
+		case (h.NeedsReview || h.enforced) && h.reviewed[sha] != "success":
+			h.problem("asked to merge #%d while its review is %q", number, h.reviewed[sha])
+			return &runner.RefusedError{What: "merge", Err: errors.New("the status worklode/review is not a success")}
 		}
 		p.by = TheRun
 		if h.Queue && p.OtherBase == "" {

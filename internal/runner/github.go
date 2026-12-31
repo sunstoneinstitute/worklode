@@ -503,7 +503,7 @@ func (g *GitHubREST) PullRequest(ctx context.Context, branch string, number int6
 	if err != nil {
 		return nil, err
 	}
-	pr.Checks, pr.ChecksDone, pr.DeployOrder = got.checks, got.done, got.order
+	pr.Checks, pr.ChecksDone, pr.DeployOrder, pr.ReviewStatus = got.checks, got.done, got.order, got.review
 	if got.free && len(pr.Checks) > 0 {
 		// Nothing says which checks to expect, so one that starts late looks
 		// like none.

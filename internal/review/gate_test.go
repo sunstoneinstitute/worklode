@@ -49,6 +49,11 @@ func TestGate(t *testing.T) {
 			Verdicts: []Verdict{agent(false, one, "a", "b")}}, "rejected", 2},
 		"a change request is open, and needs a person": {Change{Pulls: one, Agents: bot, OpenRequests: 1,
 			Verdicts: []Verdict{agent(true, one, "a")}}, "rejected", 1},
+		"agent approves what a run leaves to a person": {Change{Pulls: one, Agents: bot, Left: []string{"x", "a"},
+			Verdicts: []Verdict{agent(true, one, "a")}}, "needs_person", 2},
+		"a person approves what a run leaves to a person": {Change{Pulls: one, Agents: bot, Left: []string{"x"},
+			Verdicts: []Verdict{agent(true, one), person("anna", true, a1)}}, "approved", 1},
+		"nobody reviewed what a run leaves to a person": {Change{Pulls: one, Agents: bot, Left: []string{"x"}}, "missing", 1},
 		"needed a person before a push": {Change{Pulls: []model.ReviewHead{a2}, Agents: bot,
 			Verdicts: []Verdict{agent(true, one, "a")}}, "outdated", 0},
 		"another agent does not count": {Change{Pulls: one, Agents: []string{"other"}, Verdicts: []Verdict{agent(true, one)}}, "missing", 0},
@@ -315,5 +320,39 @@ func TestNeedsPersonFor(t *testing.T) {
 	got := NeedsPersonFor([]ChangedFile{{Path: "a.go"}, {Path: "deploy/a"}, {Path: "deploy/b"}}, true)
 	if !slices.Equal(got, []string{reasonDeploy, reasonTruncated}) {
 		t.Errorf("truncated: %q", got)
+	}
+}
+
+// TestRejections: only the verdicts that make the gate say rejected are named, the
+// last of each reviewer.
+func TestRejections(t *testing.T) {
+	now, old := head("o/a", 1, "a2", "main"), head("o/a", 1, "a1", "main")
+	v := func(review int64, who string, approved bool, h model.ReviewHead) Verdict {
+		return Verdict{Actor: who, Person: who != "bot", Judged: true, Approved: approved, Heads: []model.ReviewHead{h}, Review: review}
+	}
+	for name, tc := range map[string]struct {
+		verdicts []Verdict
+		want     []int64
+	}{
+		"none":                           {nil, nil},
+		"the agent":                      {[]Verdict{v(1, "bot", false, now)}, []int64{1}},
+		"the agent, before a push":       {[]Verdict{v(1, "bot", false, old)}, nil},
+		"the agent changed its mind":     {[]Verdict{v(1, "bot", false, now), v(2, "bot", true, now)}, nil},
+		"the agent, overruled":           {[]Verdict{v(1, "bot", false, now), v(2, "anna", true, now)}, nil},
+		"people, by their last verdict":  {[]Verdict{v(1, "anna", false, now), v(2, "ben", false, now), v(3, "anna", false, now)}, []int64{2, 3}},
+		"a person and the agent":         {[]Verdict{v(1, "bot", false, now), v(2, "anna", false, now)}, []int64{2, 1}},
+		"a person, and another approves": {[]Verdict{v(1, "anna", false, now), v(2, "ben", true, now), v(3, "bot", false, now)}, []int64{1}},
+	} {
+		c := Change{Pulls: []model.ReviewHead{now}, Agents: []string{"bot"}, Verdicts: tc.verdicts}
+		var got []int64
+		for _, r := range c.Rejections() {
+			got = append(got, r.Review)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+		if rejected := c.Gate().State == "rejected"; rejected != (len(tc.want) > 0) {
+			t.Errorf("%s: rejected = %v, and %d rejections", name, rejected, len(tc.want))
+		}
 	}
 }

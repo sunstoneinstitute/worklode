@@ -19,13 +19,13 @@ import (
 // PolicyVersion names this set of rules. It is recorded on every run
 // (WL-REQ-1343); change it whenever Decide, Classify or ReviewReason changes
 // behaviour.
-const PolicyVersion = "12"
+const PolicyVersion = "13"
 
 // policyDigest stands for what may merge without a person: the lists of
 // DefaultPolicy and the patterns beside them. It starts with the PolicyVersion
 // it was made for. TestPolicyDigest fails when they change and the version does
 // not, and says what to write here.
-const policyDigest = "12 53754bdfc3f5"
+const policyDigest = "13 53754bdfc3f5"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
@@ -184,6 +184,11 @@ type PullRequest struct {
 	// HeadSHA: pending while another task has to be deployed first, success, or
 	// empty when there is none. It is not among Checks.
 	DeployOrder string
+	// ReviewStatus is what the commit status worklode/review says on HeadSHA where
+	// GitHub merges nothing without it: pending while there is none. It is empty
+	// where nothing requires it, and is not among Checks. Who has approved the
+	// change is in RunAttempt.Gate.
+	ReviewStatus string
 	// MergedAt is when it merged; zero before.
 	MergedAt time.Time
 	// ReviewOpen is whether a review holds the merge (WL-REQ-1779).

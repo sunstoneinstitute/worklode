@@ -38,6 +38,7 @@ var attemptSelect = `SELECT a.id, a.run_id, a.task_id, t.title, a.state, coalesc
 	e.answered_at, coalesce((SELECT coalesce(nullif(w.note, ''), 'an earlier run left it for review') FROM run_attempts w
 	                         WHERE w.task_id = a.task_id AND w.id < a.id AND a.pr_number > 0 AND w.pr_number = a.pr_number
 	                           AND w.repo = a.repo AND w.park_reason = 'review' ORDER BY w.id DESC LIMIT 1), ''),
+	a.needs_person IS NOT NULL, coalesce(a.needs_person, '{}')::text,
 	la.park_reason = '` + string(model.ParkWaits) + `' AND NOT EXISTS (SELECT 1 FROM run_agents g
 	                                 WHERE g.attempt_id = a.id AND g.purpose = 'build'),
 	` + mergeOrder("a.task_id", "a.repo", "(a.merge_sha <> '' OR a.state IN ('merged', 'landed'))") + `
@@ -72,12 +73,21 @@ func scanAttempt(row rowScanner) (*runAttempt, error) {
 	var e model.EarlierWork
 	var finished sql.NullBool
 	var order []byte
+	var judged bool
+	var why string
 	if err := row.Scan(&a.ID, &a.RunID, &a.Task, &a.TaskTitle, &a.State, &a.ParkReason, &a.Note,
 		&a.Repo, &a.Branch, &a.Worktree, &a.HeadSHA, &a.PRNumber, &a.MergeSHA, &a.SavedAt, &a.Restarts, &a.Repairs,
 		&a.Reruns, &a.SpentMicros, &a.UnconfirmedMicros, &a.UnspentMicros, &a.StartedAt, &a.UpdatedAt, &endedAt,
 		&a.leaseID, &a.leaseOpen, &a.budget, &a.reserved, &e.Branch, &e.HeadSHA, &e.PRNumber, &e.SavedAt,
-		&answeredAt, &e.Review, &finished, &order); err != nil {
+		&answeredAt, &e.Review, &judged, &why, &finished, &order); err != nil {
 		return nil, err
+	}
+	if judged {
+		reasons, err := scanTextArray(why)
+		if err != nil {
+			return nil, err
+		}
+		a.NeedsPerson = new(nonNil(reasons))
 	}
 	if err := json.Unmarshal(order, &a.MergeOrder); err != nil {
 		return nil, fmt.Errorf("merge order of attempt %d: %w", a.ID, err)
@@ -193,7 +203,8 @@ type launch struct {
 // NextAttempt hands the runner the best task the run may take, claimed and
 // with its first agent paid for, in one transaction. The reservation is all
 // the task may cost, or what the run has left when that is less. A change that
-// is finished and only waited for another task needs no agent and gets none.
+// is finished and only waited for another task or its review needs no agent and
+// gets none.
 //
 // The same request id returns the same attempt. Its first token cannot be read
 // back, so a repeat gets a new one and the old one stops working. Once the run
@@ -219,6 +230,9 @@ func (s *Store) NextAttempt(ctx context.Context, runID int64, in model.NextAttem
 		return nil, err
 	}
 	out = &model.NextAttemptResponse{Attempt: &l.attempt.RunAttempt, TaskToken: l.token}
+	if err := s.withGates(ctx, out.Attempt); err != nil {
+		return nil, err // the runner asks again, with the same request id
+	}
 	if l.agent == nil {
 		outcome = "finished"
 		return out, nil
@@ -268,6 +282,11 @@ func (s *Store) startNext(ctx context.Context, runID int64, in model.NextAttempt
 		if err != nil {
 			return err
 		}
+		if len(in.SentBack) > 0 {
+			if err := countRequestsFromGate(ctx, tx, open); err != nil {
+				return err
+			}
+		}
 		sent := sentBack(open, in.SentBack)
 		takes := takesOf(run, slices.Collect(maps.Keys(sent))...)
 		ranked, err := eligibleForRun(ctx, tx, takes)
@@ -281,6 +300,11 @@ func (s *Store) startNext(ctx context.Context, runID int64, in model.NextAttempt
 				return err
 			}
 			if task == nil {
+				continue
+			}
+			if landing, err := landingAsked(ctx, tx, s.nowFn(), task.ID); err != nil {
+				return err
+			} else if landing {
 				continue
 			}
 			err = inSavepoint(tx, "open_attempt", func() error {
@@ -336,6 +360,13 @@ func (s *Store) openAttempt(ctx context.Context, tx *sql.Tx, now time.Time, run 
 	requestID string, reserve, eventID int64) (*launch, error) {
 	if err := ensureActor(ctx, tx, SandboxActor, "agent", sandboxActorName); err != nil {
 		return nil, err
+	}
+	if task.State == "in_progress" {
+		// A person sent it back in Worklode, and nobody else works on it (runRefusal).
+		if err := transitionKnown(tx, now, task.ID, task.State, task.State, "in_review", eventID); err != nil {
+			return nil, err
+		}
+		task.State = "in_review"
 	}
 	worktree := fmt.Sprintf("run-%d/%s", run.ID, task.ID)
 	lease, err := claimTx(tx, now, task.ID, task.State, SandboxActor, worktree, DefaultLeaseTTL, eventID)
@@ -874,10 +905,11 @@ var (
 //
 // Asking for merging is the runner's leave to merge, and each time anew: it is
 // refused once the run has ended, its time is up or a person has ended the
-// lease, while another task holds the merge (MergeOrder), and always when the
-// run may not merge. So after a stop, no merge can start. Landed and parked end
-// the attempt and close its lease, and need its last agent to be settled. After
-// that only Note and SavedAt can still change.
+// lease, while another task holds the merge (MergeOrder), while a review gate
+// that is enforced has not approved the commit, and always when the run may not
+// merge. So after a stop, no merge can start. Landed and parked end the attempt
+// and close its lease, and need its last agent to be settled. After that only
+// Note and SavedAt can still change.
 func (s *Store) UpdateAttempt(ctx context.Context, runID, attemptID int64, in model.UpdateAttemptInput) (out *model.RunAttempt, err error) {
 	defer func() { s.metrics.runOp("attempt", err) }()
 	if in.State != nil && !slices.Contains(attemptStates, *in.State) {
@@ -913,13 +945,22 @@ func (s *Store) UpdateAttempt(ctx context.Context, runID, attemptID int64, in mo
 		apply(&a.State, in.State)
 		apply(&a.ParkReason, in.ParkReason)
 		apply(&a.Note, in.Note)
+		if in.HeadSHA != nil && *in.HeadSHA != a.HeadSHA {
+			a.NeedsPerson = nil // that was about the last commit
+		}
 		apply(&a.HeadSHA, in.HeadSHA)
+		if in.NeedsPerson != nil {
+			a.NeedsPerson = new(runReasons(*in.NeedsPerson))
+		}
 		apply(&a.PRNumber, in.PRNumber)
 		apply(&a.MergeSHA, in.MergeSHA)
 		apply(&a.SavedAt, in.SavedAt)
 		apply(&a.Reruns, in.Reruns)
 		if in.State != nil && *in.State == model.AttemptMerging && !was.ended() {
 			if err := mayMerge(run, &was, s.nowFn()); err != nil {
+				return err
+			}
+			if err := s.gateLetsMerge(ctx, tx, a); err != nil {
 				return err
 			}
 		}
@@ -934,7 +975,7 @@ func (s *Store) UpdateAttempt(ctx context.Context, runID, attemptID int64, in mo
 	if err != nil {
 		return nil, err
 	}
-	return &a.RunAttempt, nil
+	return &a.RunAttempt, s.withGates(ctx, &a.RunAttempt)
 }
 
 // apply sets dst to *v when the caller sent v.
@@ -949,13 +990,18 @@ type facts struct {
 	state                          model.AttemptState
 	reason                         model.ParkReason
 	note, head, merge, saved, repo string
+	needsPerson                    string
 	pr                             int64
 	reruns                         int
 }
 
 func attemptFacts(a *runAttempt) facts {
-	return facts{state: a.State, reason: a.ParkReason, note: a.Note, head: a.HeadSHA, merge: a.MergeSHA,
+	f := facts{state: a.State, reason: a.ParkReason, note: a.Note, head: a.HeadSHA, merge: a.MergeSHA,
 		saved: a.SavedAt, repo: a.Repo, pr: a.PRNumber, reruns: a.Reruns}
+	if a.NeedsPerson != nil {
+		f.needsPerson = "said:" + strings.Join(*a.NeedsPerson, "\n") // a reason is one line
+	}
+	return f
 }
 
 // mayMerge refuses leave to merge the open attempt a.
@@ -1026,10 +1072,10 @@ func (s *Store) saveAttempt(tx *sql.Tx, now time.Time, was, a *runAttempt, event
 	}
 	if _, err := tx.Exec(
 		`UPDATE run_attempts SET state = $2, park_reason = $3, note = $4, head_sha = $5, pr_number = $6,
-		        merge_sha = $7, saved_at = $8, reruns = $9, updated_at = $10, ended_at = $11
+		        merge_sha = $7, saved_at = $8, reruns = $9, updated_at = $10, ended_at = $11, needs_person = $12::text[]
 		  WHERE id = $1`,
 		a.ID, a.State, nullText(string(a.ParkReason)), a.Note, a.HeadSHA, a.PRNumber,
-		a.MergeSHA, a.SavedAt, a.Reruns, now, a.EndedAt); err != nil {
+		a.MergeSHA, a.SavedAt, a.Reruns, now, a.EndedAt, a.NeedsPerson); err != nil {
 		return fmt.Errorf("update attempt %d: %w", a.ID, err)
 	}
 	fields := map[string]any{"task": a.Task, "attempt": a.ID, "state": a.State}
@@ -1038,6 +1084,9 @@ func (s *Store) saveAttempt(tx *sql.Tx, now time.Time, was, a *runAttempt, event
 	}
 	if a.Note != "" {
 		fields["note"] = a.Note
+	}
+	if a.NeedsPerson != nil && attemptFacts(a).needsPerson != attemptFacts(was).needsPerson {
+		fields["head_sha"], fields["needs_person"] = a.HeadSHA, *a.NeedsPerson
 	}
 	if err := MergeEventPayload(tx, eventID, fields); err != nil {
 		return err

@@ -7172,7 +7172,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get an unattended run with its attempts and agents */
+        /** Get an unattended run with its attempts and agents, and what the review gate says of each attempt's pull request where the project has one */
         get: {
             parameters: {
                 query?: never;
@@ -7273,7 +7273,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Claim the best eligible task for a run and reserve money for its first agent, or say why there is none */
+        /** Claim the best eligible task for a run and reserve money for its first agent, or say why there is none. A task whose pull request Worklode is landing at this moment is passed over */
         post: {
             parameters: {
                 query?: never;
@@ -7328,7 +7328,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Record what a run's runner found or did about one task */
+        /** Record what a run's runner found or did about one task. State merging is leave to merge: it is refused with 409 when the run may not merge now, when another task holds the merge, and, where the project enforces a review gate, when that has not approved the attempt's commit */
         patch: {
             parameters: {
                 query?: never;
@@ -11597,6 +11597,14 @@ export interface components {
             doc?: string;
             reason?: string;
         };
+        GateRequest: {
+            /** Format: date-time */
+            at?: string;
+            by?: string;
+            person?: boolean;
+            /** Format: int64 */
+            review?: number;
+        };
         GovernInput: {
             pin?: boolean;
             rule?: string;
@@ -12704,12 +12712,14 @@ export interface components {
             earlier?: components["schemas"]["EarlierWork"];
             /** Format: date-time */
             ended_at?: null | string;
+            gate?: components["schemas"]["RunGate"];
             head_sha?: string;
             /** Format: int64 */
             id?: number;
             lease_lost?: boolean;
             merge_order?: components["schemas"]["MergeOrder"];
             merge_sha?: string;
+            needs_person?: null | string[];
             note?: string;
             park_reason?: string;
             /** Format: int64 */
@@ -12735,6 +12745,18 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
             worktree?: string;
+        };
+        RunGate: {
+            /** Format: date-time */
+            answered_at?: null | string;
+            asked?: components["schemas"]["GateRequest"][];
+            head_sha?: string;
+            mode?: string;
+            needs_person?: string[];
+            /** Format: int64 */
+            review?: number;
+            state?: string;
+            summary?: string;
         };
         RunLeftBefore: {
             /** Format: int64 */
@@ -12773,6 +12795,7 @@ export interface components {
         };
         RunPullRequest: {
             branch?: string;
+            gate?: components["schemas"]["RunGate"];
             go_on?: boolean;
             head_sha?: string;
             /** Format: int64 */
@@ -12793,6 +12816,7 @@ export interface components {
         };
         RunReportItem: {
             branch?: string;
+            gate?: components["schemas"]["RunGate"];
             note?: string;
             /** Format: int64 */
             pr_number?: number;
@@ -13236,6 +13260,7 @@ export interface components {
             epoch?: number;
             head_sha?: null | string;
             merge_sha?: null | string;
+            needs_person?: null | string[];
             note?: null | string;
             park_reason?: null | string;
             pr_number?: null | number;

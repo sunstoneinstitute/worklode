@@ -114,6 +114,8 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	run over, a review is open, or held
 //	  by a failed deploy or by the
 //	  deploy order, and queued           leave the merge queue
+//	changes are asked for in Worklode,
+//	  or the approval is gone, and queued leave the merge queue
 //	run over                             park, as "stopped" unless there is a better reason:
 //	                                     a finished change that needs a person parks as "review",
 //	                                     unless a check of it fails
@@ -129,6 +131,8 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //
 //	by the pull request:
 //	  in the merge queue                 wait
+//	  changes are asked for in Worklode
+//	    since the last agent began       repair with the words, or park "review" when the repairs are used up
 //	  conflicts with main, time is up    park "stopped"
 //	  conflicts with main                rebase; then an agent; then park "conflict"
 //	  no check has begun on the draft    wait 10 minutes, or 30 when one is
@@ -140,13 +144,18 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	  green, needs a person, or a review
 //	    is open                          park "review"
 //	  green, the run may not merge       park "merge-off"
+//	  green, the review gate wants a
+//	    person                           park "review"
 //	  green, time is up, and another
 //	    task has to be deployed first    park "waits": a later run merges it
+//	  green, time is up, and not
+//	    approved yet                     park "waits"
 //	  green, time is up                  park "stopped", ready to merge
 //	  green, held by a failed deploy or
 //	    by the deploy order              wait
 //	  green, thrown out of the queue     queue again, rebase or repair
 //	  green, and still a draft           make it ready
+//	  green, and not approved yet        wait
 //	  green                              merge
 //
 // Whatever of this keeps a change from its merge also takes it out of the merge
@@ -175,6 +184,13 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 // deployorder.go has the details. What still waits when the run ends comes back
 // to a later run without an agent. It merges there like any other, unless a
 // person has asked for a change in the meantime.
+//
+// Where a project enforces the review gate (WL-REQ-1777), a change also waits until
+// a reviewer has approved its newest commit. It is made ready before that, or
+// nobody would look at it. A verdict is no check, and never an outage. What somebody
+// asks for in Worklode is given to one agent; after that the change waits for them
+// to look again. When nothing else is under way for 15 minutes, the change is left
+// to the server, which merges it once it is approved. reviewgate.go has the details.
 //
 // When it is known that the model does not come back in the time the run has
 // left, as with a limit of a plan, nobody waits for it: agents are stopped,
@@ -255,6 +271,8 @@ type pass struct {
 	deploys map[string]*deploys
 	// inOrder are the changes that wait for another task, and for nothing else.
 	inOrder map[int64]bool
+	// inReview are those that wait for their review alone, with what for.
+	inReview map[int64]string
 	// depends keeps what dependsOn said, by the two attempts.
 	depends map[[2]int64]string
 	// failing are the signatures of the failures each open attempt shows, red
@@ -277,7 +295,7 @@ func newPass(f Facts) *pass {
 		Facts:   f,
 		stopped: ended && f.Run.EndReason != model.RunEndExpired,
 		expired: ended && f.Run.EndReason == model.RunEndExpired,
-		inOrder: map[int64]bool{},
+		inOrder: map[int64]bool{}, inReview: map[int64]string{},
 		depends: map[[2]int64]string{},
 		failing: map[int64]map[string]bool{},
 		red:     map[int64]map[string]bool{},
@@ -407,7 +425,7 @@ func (p *pass) objection(a Attempt, pr *PullRequest) string {
 	case a.HeadSHA != "" && pr.HeadSHA != a.HeadSHA && pr.HeadSHA != a.Change.SHA:
 		return "the merge queue has another commit than the newest of this run" // whose it is shows later
 	}
-	return cmp.Or(p.held(a), p.order(a))
+	return cmp.Or(p.held(a), p.order(a), p.objects(a))
 }
 
 // step decides on one attempt, without a look at the merge queue in the states
@@ -453,6 +471,9 @@ func (p *pass) step(a Attempt, pr *PullRequest) []Action {
 		why = "the run is over"
 	case pr != nil && pr.ReviewOpen:
 		why, coming = reviewOpen, a.State == model.AttemptMerging && !pr.Dequeued
+	case pr != nil && why == "":
+		why = p.objects(a)
+		coming = why != "" && a.State == model.AttemptMerging && !pr.Dequeued
 	}
 	if held := p.overFor() >= letGoLimit; held && pr != nil && pr.Queued {
 		return park(a, model.ParkStopped, "the run ended, and the merge queue does not let it go: it may still merge")
@@ -902,13 +923,16 @@ func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Actio
 	}
 	if pr.Queued {
 		s := model.AttemptMerging
-		if p.late {
+		if p.late || GateHolds(a.RunAttempt) {
 			s = a.State // the server lets no attempt become "merging" now
 		}
 		g := p.wait(a, s, "the merge queue does not finish it", time.Time{})
 		if len(g) == 1 && g[0].Kind == ActPark {
 			return append([]Action{one(a, ActUnqueue, g[0].Note)}, g...)
 		}
+		return g
+	}
+	if g := p.answer(a, pr); g != nil {
 		return g
 	}
 	if a.Change.Conflict || pr.Conflicting {
@@ -1048,7 +1072,7 @@ func (p *pass) rebase(a Attempt, note, signature string) []Action {
 
 // green decides for a change whose required checks all passed.
 func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
-	held, order := p.held(a), p.order(a)
+	held, order, review := p.held(a), p.order(a), p.reviewed(a, pr)
 	mayNot := held != "" || order != ""
 	switch {
 	case a.Change.Review != "":
@@ -1061,8 +1085,12 @@ func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 		return park(a, model.ParkMergeOff, "it is ready, and this run may not merge")
 	case pr.HeadSHA != a.Change.SHA:
 		return p.wait(a, model.AttemptWaiting, "GitHub shows an older commit", doneAt)
+	case p.needsPerson(a) != "":
+		return park(a, model.ParkReview, p.needsPerson(a))
 	case p.late && a.State != model.AttemptMerging && order != "" && held == "":
 		return park(a, model.ParkWaits, p.orderNote(a, order))
+	case p.late && a.State != model.AttemptMerging && review != "" && held == "":
+		return park(a, model.ParkWaits, reviewNote(review))
 	case p.late && a.State != model.AttemptMerging:
 		return park(a, model.ParkStopped, sentences(onlyMerge, held, order))
 	case mayNot && a.State == model.AttemptMerging && pr.Dequeued && !p.late:
@@ -1077,12 +1105,17 @@ func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 	}
 	old := untested(a, pr)
 	switch {
-	case a.State != model.AttemptMerging && old != "":
+	// A reviewer reads one that is on top of main, and then it stays as it is until
+	// they are done: another commit would need another review.
+	case a.State != model.AttemptMerging && old != "" && (review == "" || pr.Draft):
 		return p.update(a, old)
 	case pr.Draft:
 		return []Action{one(a, ActReady, "")}
 	case slices.ContainsFunc(pr.Checks, func(c Check) bool { return c.Conclusion == "skipped" }) && p.Now.Sub(pr.UpdatedAt) < retryMerge:
 		return nil // it may have left the draft out, and begin now
+	case a.State != model.AttemptMerging && review != "":
+		p.inReview[a.ID] = review
+		return withState(a, model.AttemptWaiting)
 	case a.State != model.AttemptMerging:
 		return p.merge(a, pr, "")
 	}
@@ -1090,12 +1123,19 @@ func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 	switch {
 	case p.Now.Sub(a.UpdatedAt) < retryMerge:
 		return nil // it may not show yet
+	case pr.Dequeued && review != "" && !p.late:
+		p.inReview[a.ID] = review
+		return nil // why it was thrown out is looked at once it may merge
+	case pr.Dequeued && review != "":
+		return withState(a, model.AttemptWaiting)
 	case pr.Dequeued:
 		return p.thrownOut(a, pr, doneAt)
 	// It was asked for, and it neither queued nor merged.
 	case p.late:
 		// Taken back first, so that it cannot merge after it is parked.
 		return append([]Action{one(a, ActUnqueue, "the run ended before it was queued")}, withState(a, model.AttemptWaiting)...)
+	case review != "":
+		return append([]Action{one(a, ActUnqueue, review)}, withState(a, model.AttemptWaiting)...)
 	case old != "":
 		return p.update(a, old)
 	case retried && p.since(hubNeeds, first.Since, p.othersRefused(a)) >= mergeLimit:
@@ -1141,6 +1181,8 @@ func (p *pass) next(waiting int) []Action {
 			for _, a := range p.open {
 				if p.inOrder[a.ID] {
 					acts = append(acts, park(a, model.ParkWaits, p.orderNote(a, p.order(a)))...)
+				} else if why := p.inReview[a.ID]; why != "" {
+					acts = append(acts, park(a, model.ParkWaits, reviewNote(why))...)
 				} else {
 					acts = append(acts, p.giveUpDeploy(a)...)
 				}

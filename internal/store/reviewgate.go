@@ -36,6 +36,10 @@ type GatePull struct {
 	QueuedAt  *time.Time
 	// tried is the last try to land it at this head and base branch.
 	tried struct{ op, outcome, message, dropped string }
+	// heldBy is the unattended run that holds its task, 0 when none does, and
+	// atWork is whether an agent of the run is working on it.
+	heldBy int64
+	atWork bool
 }
 
 // landing says why the approved pull request p has not merged yet, or "" when
@@ -43,6 +47,8 @@ type GatePull struct {
 func (p GatePull) landing() string {
 	t := p.tried
 	switch {
+	case p.heldBy != 0 && p.QueuedAt == nil:
+		return fmt.Sprintf("Unattended run %d holds its task, and merges it or hands it over", p.heldBy)
 	case t.outcome == "" || t.outcome == "cancelled":
 		return ""
 	case p.QueuedAt != nil:
@@ -105,6 +111,8 @@ type GateChange struct {
 	Open     []GatePull
 	Review   *model.Review // the row alone; nil when no review is open
 	fallback string        // the mode of a change with no open pull request
+	// threads says of each open change_request thread who asks, and where.
+	threads []model.GateRequest
 }
 
 // Subject names the change for a person.
@@ -148,7 +156,8 @@ func (c *GateChange) Gated() bool { return c.Mode != review.GateOff }
 const gatePullColumns = `pr.repo, pr.number, coalesce(pr.head_sha, ''), coalesce(pr.base_ref, ''), coalesce(pr.title, ''),
 	coalesce(pr.url, ''), coalesce(pr.author, ''), pr.draft, coalesce(pr.task_id, ''),
 	coalesce(p.settings->>'review_gate', 'off'), coalesce(p.settings->>'review_agent', ''), pr.updated_at, pr.queued_at,
-	coalesce(l.op, ''), coalesce(l.outcome, ''), coalesce(l.message, ''), coalesce(l.dropped, '')`
+	coalesce(l.op, ''), coalesce(l.outcome, ''), coalesce(l.message, ''), coalesce(l.dropped, ''),
+	coalesce(h.run_id, 0), coalesce(h.state = 'working', false)`
 
 // gatePulls reads the open pull requests matching where, in the repositories a
 // project has. A repository no project has any more sends no deliveries, so its
@@ -160,6 +169,7 @@ func gatePulls(ctx context.Context, db rowsQueryer, where string, args ...any) (
 		   JOIN project_repos m ON m.repo = pr.repo JOIN projects p ON p.id = m.project_id
 		   LEFT JOIN review_landings l ON l.repo = pr.repo AND l.pr_number = pr.number
 		        AND l.head_sha = pr.head_sha AND l.base_ref = pr.base_ref
+		   LEFT JOIN LATERAL (`+holdingAttempt+`) h ON true
 		  WHERE pr.state = 'open' AND (`+where+`) ORDER BY pr.repo, pr.number`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read open pull requests: %w", err)
@@ -168,7 +178,8 @@ func gatePulls(ctx context.Context, db rowsQueryer, where string, args ...any) (
 		var p GatePull
 		var updated, queued sql.NullTime
 		err := r.Scan(&p.Repo, &p.Number, &p.HeadSHA, &p.BaseRef, &p.Title, &p.URL, &p.Author, &p.Draft, &p.Task,
-			&p.Mode, &p.Agent, &updated, &queued, &p.tried.op, &p.tried.outcome, &p.tried.message, &p.tried.dropped)
+			&p.Mode, &p.Agent, &updated, &queued, &p.tried.op, &p.tried.outcome, &p.tried.message, &p.tried.dropped,
+			&p.heldBy, &p.atWork)
 		p.UpdatedAt = updated.Time.UTC()
 		if queued.Valid {
 			t := queued.Time.UTC()
@@ -253,7 +264,8 @@ const threadOnTaskPull = `pr.task_id = r.task_id AND t.repo IN (pr.repo, split_p
 // Worklode knew its task; what that asks for still holds the change. What a person
 // decided or asked for on a pull request goes with it, whichever review they did it
 // in, closed or not: a new task or a new review does not lose it. The reviewer agent
-// reads the change again there.
+// reads the change again there. What an unattended run said of a pull request goes
+// with its commit (loadRunReasons).
 func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) error {
 	byReview := map[int64]*GateChange{}
 	byPR := map[string][]*GateChange{}
@@ -271,7 +283,7 @@ func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) er
 	ids := slices.Collect(maps.Keys(byReview))
 	rows, err := db.QueryContext(ctx,
 		`SELECT r.review_id, r.actor_id, r.verdict = 'approved', r.person, r.needs_person IS NOT NULL,
-		        coalesce(r.needs_person, '{}')::text, `+roundHeads("r")+`
+		        coalesce(r.needs_person, '{}')::text, r.submitted_at, `+roundHeads("r")+`
 		   FROM review_rounds r
 		  WHERE r.review_id = ANY($1) OR (r.person AND (r.review_id, r.round) IN (
 		          SELECT h.review_id, h.round FROM review_round_heads h WHERE h.repo || '#' || h.pr_number = ANY($2)))
@@ -284,9 +296,10 @@ func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) er
 		var v review.Verdict
 		var needs string
 		var heads []byte
-		if err := r.Scan(&id, &v.Actor, &v.Approved, &v.Person, &v.Judged, &needs, &heads); err != nil {
+		if err := r.Scan(&id, &v.Actor, &v.Approved, &v.Person, &v.Judged, &needs, &v.At, &heads); err != nil {
 			return struct{}{}, err
 		}
+		v.Review = id
 		var err error
 		if v.NeedsPerson, err = scanTextArray(needs); err != nil {
 			return struct{}{}, err
@@ -319,7 +332,9 @@ func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) er
 		          SELECT h.repo || '#' || h.pr_number FROM review_round_heads h
 		           WHERE h.review_id = r.id AND t.repo IN (h.repo, split_part(h.repo, '/', 2))
 		          UNION
-		          SELECT pr.repo || '#' || pr.number FROM github_pull_requests pr WHERE `+threadOnTaskPull+`) ELSE '{}' END::text
+		          SELECT pr.repo || '#' || pr.number FROM github_pull_requests pr WHERE `+threadOnTaskPull+`) ELSE '{}' END::text,
+		        a.id, a.kind = 'human', coalesce((SELECT max(m.created_at) FROM review_messages m
+		                                           WHERE m.thread_id = t.id AND m.actor_id = t.author_id), t.created_at)
 		   FROM review_threads t JOIN reviews r ON r.id = t.review_id AND r.subject = 'change' JOIN actors a ON a.id = t.author_id
 		  WHERE t.status = 'open' AND t.intent = 'change_request'
 		    AND (r.id = ANY($1) OR r.pr_repo || '#' || r.pr_number = ANY($2)
@@ -333,9 +348,11 @@ func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) er
 	_, err = collectRows(rows, "read open change requests", func(r rowScanner) (struct{}, error) {
 		var id int64
 		var subject, named string
-		if err := r.Scan(&id, &subject, &named); err != nil {
+		var ask model.GateRequest
+		if err := r.Scan(&id, &subject, &named, &ask.By, &ask.Person, &ask.At); err != nil {
 			return struct{}{}, err
 		}
+		ask.Review = id
 		prs, err := scanTextArray(named)
 		if err != nil {
 			return struct{}{}, err
@@ -351,13 +368,17 @@ func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) er
 		}
 		for c := range holds {
 			c.OpenRequests++
+			c.threads = append(c.threads, ask)
 			if c != own && !slices.Contains(c.OpenIn, id) {
 				c.OpenIn = append(c.OpenIn, id)
 			}
 		}
 		return struct{}{}, nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	return loadRunReasons(ctx, db, changes)
 }
 
 // fillGates sets the pulls and the gate of every open change review in reviews,
