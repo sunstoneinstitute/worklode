@@ -103,6 +103,7 @@ var staysOpen = map[string]string{
 	"POST /api/v1/intake/{id}/gate1":       "an idea",
 	"POST /api/v1/intake/{id}/gate2":       "an idea",
 	"PUT /api/v1/intake/{id}/proposal":     "an idea",
+	"POST /api/v1/intake/{id}/park":        "an idea",
 	"POST /api/v1/intake/{id}/close":       "an idea",
 }
 

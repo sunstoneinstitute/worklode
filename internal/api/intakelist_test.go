@@ -46,6 +46,11 @@ func TestIntakeListSaysWhatTheDossierSays(t *testing.T) {
 	}
 	half := it.editorial("HALF")
 	it.decided(half, "both", "editor", "approve", "")
+	refused, parked := it.editorial("REFUSED"), it.editorial("PARKED")
+	it.decided(refused, "edda", "editor", "reject", "Too wide.")
+	it.decided(parked, "sig", "science-lead", "request_changes", "Which years?")
+	act(parked, "sig", "/park", map[string]any{"reason": "The register opens in March."})
+	it.ok(parked.Task.ID, "rob", "POST", "/api/v1/ideas/"+parked.Idea.ID+"/litmus-tests", map[string]any{"date": "2026-10-03"})
 	promoted := it.editorial("DAMS")
 	it.decided(promoted, "edda", "editor", "approve", "")
 	it.decided(promoted, "sig", "science-lead", "approve", "")
@@ -64,6 +69,8 @@ func TestIntakeListSaysWhatTheDossierSays(t *testing.T) {
 		{it.atGate2(it.adopted()), model.StepGate2, nil, sam},
 		{it.editorial("RIVERS"), model.StepSignOff, []string{"editors", "science-leads"}, []string{"both", "edda", "sig"}},
 		{half, model.StepSignOff, []string{"science-leads"}, []string{"sig"}},
+		{refused, model.StepRefused, []string{"editors"}, []string{"both", "edda"}},
+		{parked, model.StepRefused, []string{"science-leads"}, []string{"both", "sig"}},
 	}
 	ended := map[string]string{
 		act(it.atGate2(it.adopted()), "sam", "/gate2", model.Gate2Input{Picked: "stop", Notes: "No data."}).Task.ID: model.IntakeKilled,
@@ -77,10 +84,10 @@ func TestIntakeListSaysWhatTheDossierSays(t *testing.T) {
 	same := func(row model.IntakeRow) {
 		t.Helper()
 		c := it.get(row.Task.ID)
-		end := func(e *model.IntakeEnd) string { b, _ := json.Marshal(e); return string(b) }
+		text := func(v any) string { b, _ := json.Marshal(v); return string(b) }
 		if row.Task.Assignee != c.Task.Assignee || row.Idea != (model.IntakeRowIdea{ID: c.Idea.ID, Title: c.Idea.Title, Author: c.Idea.Author, Shared: c.Idea.Shared}) ||
 			row.Phase != c.Phase || row.Step != c.Step || row.Round != c.Round || row.PromotedTo != c.PromotedTo ||
-			!row.ChangedAt.Equal(c.Facts[len(c.Facts)-1].At) || end(row.Ended) != end(c.Ended) {
+			!row.ChangedAt.Equal(c.Facts[len(c.Facts)-1].At) || text(row.Ended) != text(c.Ended) || text(row.Refusal) != text(c.Refusal) {
 			t.Errorf("row %+v\nsays something else than\n%+v", row, c)
 		}
 	}

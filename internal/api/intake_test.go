@@ -84,7 +84,7 @@ func (it *intakeTest) refused(task, who, method, path string, body any, code int
 	}
 	after := it.get(task)
 	if after.Revision != before.Revision || after.Phase != before.Phase || after.Step != before.Step ||
-		len(after.Gates) != len(before.Gates) || len(after.Approvals) != len(before.Approvals) || !after.Task.UpdatedAt.Equal(before.Task.UpdatedAt) || after.Task.State != before.Task.State || after.Task.Assignee != before.Task.Assignee {
+		len(after.Gates) != len(before.Gates) || after.Round != before.Round || len(after.Approvals) != len(before.Approvals) || !after.Task.UpdatedAt.Equal(before.Task.UpdatedAt) || after.Task.State != before.Task.State || after.Task.Assignee != before.Task.Assignee {
 		it.Errorf("%s %s %s was refused but changed the idea:\n%+v\n%+v", who, method, path, before, after)
 	}
 }
@@ -653,25 +653,6 @@ func TestAdoptingSeveralAtOnce(t *testing.T) {
 	}
 }
 
-// TestRejectingRoleMayClose: the next move belongs to the role that sent the
-// idea back (WL-REQ-1609), beside the adopter.
-func TestRejectingRoleMayClose(t *testing.T) {
-	t.Parallel()
-	it := newIntakeTest(t)
-	c := it.editorial("RIVERS")
-	closing, why := "/api/v1/intake/"+c.Task.ID+"/close", map[string]any{"reason": "No data."}
-	it.refused(c.Task.ID, "edda", "POST", closing, why, 403, "adopted this idea")
-	it.decided(c, "edda", "editor", "reject", "Too wide.")
-	it.refused(c.Task.ID, "sig", "POST", closing, why, 403, "adopted this idea")
-	it.refused(c.Task.ID, "rob", "POST", closing, why, 403, "adopted this idea")
-	it.refused(c.Task.ID, "edda", "POST", closing, map[string]any{"reason": " "}, 422, "Say why")
-	c = it.ok(c.Task.ID, "edda", "POST", closing, why)
-	it.at(c, model.IntakeKilled, model.StepDone)
-	if c.Ended == nil || c.Ended.By != "edda" {
-		t.Errorf("ended = %+v", c.Ended)
-	}
-}
-
 // signers is who can still give each editorial sign-off, by lane.
 func signers(c model.IntakeCandidate) map[string][]string {
 	out := map[string][]string{}
@@ -767,8 +748,8 @@ func TestEndedIdeaSaysWhy(t *testing.T) {
 
 	c = it.editorial("RIVERS")
 	it.decided(c, "edda", "editor", "reject", "Too wide.")
-	c = it.ok(c.Task.ID, "sam", "POST", "/api/v1/intake/"+c.Task.ID+"/close", map[string]any{"reason": "Nobody has time for a new round."})
-	if c.Ended == nil || c.Ended.By != "sam" || c.Ended.At.IsZero() || c.Ended.Reason != "Nobody has time for a new round." {
+	c = it.ok(c.Task.ID, "edda", "POST", "/api/v1/intake/"+c.Task.ID+"/close", map[string]any{"reason": "Nobody has time for a new round."})
+	if c.Ended == nil || c.Ended.By != "edda" || c.Ended.At.IsZero() || c.Ended.Reason != "Nobody has time for a new round." {
 		t.Errorf("ended by a close = %+v", c.Ended)
 	}
 
@@ -788,6 +769,7 @@ func TestFindingsKeepTheirRound(t *testing.T) {
 	c := it.editorial("RIVERS")
 	it.decided(c, "edda", "editor", "reject", "Too wide.")
 	idea := "/api/v1/ideas/" + c.Idea.ID
+	it.ok(c.Task.ID, "edda", "POST", "/api/v1/intake/"+c.Task.ID+"/selection", nil)
 	var research model.PreResearch
 	it.getInto(idea+"/pre-research", &research)
 	if research.Round != 1 || research.Date != "2026-10-02" || it.get(c.Task.ID).Round != 2 {

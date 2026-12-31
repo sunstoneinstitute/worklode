@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -47,6 +48,7 @@ const (
 	eventSelectionStarted = "intake.selection_started"
 	eventGateAnswered     = "intake.gate_answered"
 	eventProposalChanged  = "intake.proposal_changed"
+	eventIntakeParked     = "intake.parked"
 	eventIntakeClosed     = "intake.closed"
 	eventIntakePromoted   = "intake.promoted"
 )
@@ -101,7 +103,7 @@ const (
 	intakeAdoptersQuery = `SELECT DISTINCT entity_id, change ->> 'new' FROM state_log
 		WHERE entity_kind = 'task' AND entity_id = ANY($1) AND change ->> 'field' = 'assignee' AND change ->> 'new' <> ''`
 	intakeFactsQuery = `SELECT e.payload ->> 'task', e.id, e.type, COALESCE(e.payload ->> 'actor', ''), e.received_at,
-			CASE WHEN e.type = 'intake.closed' THEN COALESCE(e.payload ->> 'reason', '') ELSE '' END
+			CASE WHEN e.type IN ('intake.parked', 'intake.closed') THEN COALESCE(e.payload ->> 'reason', '') ELSE '' END
 		FROM events e WHERE e.payload ->> 'task' = ANY($1) AND ` + dossierFact + ` ORDER BY e.id`
 )
 
@@ -224,7 +226,53 @@ func (c *intakeState) derive() {
 			cmp.Compare(a.Lane, b.Lane))
 	})
 	c.Phase, c.Step = c.place()
+	c.Refusal = c.refusal()
 	c.Ended = c.ending()
+}
+
+// refusedSignOff is the sign-off that ended the round, nil for any other round.
+// A round asks for the sign-offs again whenever the dossier changes, so one that
+// nobody has to give any more, on an idea no gate is open on, was refused.
+// intakeSentBackFrom says the same in SQL.
+func (c *intakeState) refusedSignOff() *model.Approval {
+	var refused *model.Approval
+	for i := range c.Approvals {
+		switch c.Approvals[i].State {
+		case "awaiting":
+			return nil
+		case "rejected", "changes_requested":
+			if refused == nil { // newest revision first
+				refused = &c.Approvals[i]
+			}
+		}
+	}
+	return refused
+}
+
+// refusal is what an idea at step refused waits for, nil at any other step.
+func (c *intakeState) refusal() *model.IntakeRefusal {
+	if c.Step != model.StepRefused {
+		return nil
+	}
+	a := c.refusedSignOff()
+	r := &model.IntakeRefusal{Lane: a.Lane, Role: deref(a.RequiredRole), By: deref(a.ResolvingActor), Reason: deref(a.DecisionNote)}
+	if a.ResolvedAt != nil {
+		r.At = a.ResolvedAt.UTC()
+	}
+	r.Parked = c.parkedBefore(math.MaxInt64)
+	return r
+}
+
+// parkedBefore is how the idea was last parked after it was sent back and
+// before one event, nil when it was not.
+func (c *intakeState) parkedBefore(eventID int64) *model.IntakeParked {
+	refused := dossierRevisionID(c.refusedSignOff().SubjectRevision)
+	for _, f := range slices.Backward(c.Facts) {
+		if id := dossierRevisionID(f.Revision); f.Type == eventIntakeParked && id > refused && id < eventID {
+			return &model.IntakeParked{By: f.Actor, At: f.At, Reason: f.Reason}
+		}
+	}
+	return nil
 }
 
 // ending is who stopped or closed a killed idea and why, nil for any other.
@@ -253,8 +301,8 @@ func (c *intakeState) openGate() *model.Decision {
 }
 
 // preResearchAuthorized reports whether a pre-research finding belongs here:
-// between Gate 1 and Gate 2 of this round, or as a new fact for the two people
-// who are deciding.
+// between Gate 1 and Gate 2 of this round, or as a new fact for the people who
+// are deciding.
 func (c *intakeState) preResearchAuthorized() bool {
 	open := c.openGate()
 	return len(c.Gates) > 0 && (open == nil || open.Group == intakeGate2)
@@ -271,6 +319,8 @@ func (c *intakeState) place() (phase, step string) {
 		return model.IntakeIdea, model.StepAdopt
 	case len(c.Gates) == 0:
 		return model.IntakeSelection, model.StepStartSelection
+	case open == nil && c.refusedSignOff() != nil:
+		return model.IntakeEditorial, model.StepRefused
 	case open == nil:
 		return model.IntakeEditorial, model.StepSignOff
 	case open.Group == intakeGate1 && !c.litmus:
@@ -308,6 +358,9 @@ func (c *intakeState) requireDeletable(caller string) error {
 		return c.requireOpen()
 	case caller != c.Idea.Author && (caller == "" || caller != c.Task.Assignee):
 		return intakeRefusal(ErrForbidden, "Only the author of this idea or the person who adopted it can delete it.")
+	case c.Refusal != nil && c.Task.Tombstone == nil:
+		_, somebody := editorialRole(c.Refusal.Lane, c.Refusal.Role)
+		return intakeRefusal(ErrProcess, "Selection has started, so this idea is kept on record. %s can close it.", somebody)
 	case len(c.Gates) > 0 && c.Task.Tombstone == nil:
 		return intakeRefusal(ErrProcess, "Selection has started, so this idea is kept on record. The person who adopted it can stop it at Gate 2.")
 	}
@@ -333,6 +386,8 @@ func (c *intakeState) requireGate(group string) (*model.Decision, error) {
 	switch {
 	case len(c.Gates) == 0:
 		return nil, intakeRefusal(ErrProcess, "Selection has not started yet. Start it before you record a gate.")
+	case c.Refusal != nil:
+		return nil, c.notYourMove(ErrProcess)
 	case open == nil:
 		return nil, intakeRefusal(ErrProcess, "Both gates are recorded. The idea now waits for the Editor and the Science Lead.")
 	case open.Group == group:
@@ -344,8 +399,50 @@ func (c *intakeState) requireGate(group string) (*model.Decision, error) {
 	}
 }
 
-// currentSignOffs are the editorial rows on the dossier as it stands.
+// editorialRole names the role behind an editorial lane in a sentence: the one
+// who acted, and whoever may act.
+func editorialRole(lane, role string) (the, somebody string) {
+	switch strings.TrimPrefix(lane, editorialLane) {
+	case "editor":
+		return "The Editor", "An Editor"
+	case "science-lead":
+		return "The Science Lead", "The Science Lead"
+	}
+	return "The role " + role, "Somebody with the role " + role
+}
+
+// notYourMove refuses an act on an idea that waits for the role that sent it
+// back.
+func (c *intakeState) notYourMove(kind error) error {
+	the, somebody := editorialRole(c.Refusal.Lane, c.Refusal.Role)
+	return intakeRefusal(kind, "%s sent this back. %s says what happens next: revise, park or close.", the, somebody)
+}
+
+// requireMover admits a person who holds the role that sent the idea back, now
+// and not when it was sent back (WL-REQ-1609). It judges nothing, so it is open
+// to the author and the adopter too. staleGroups says that caller's login
+// groups are too old to go by (WL-REQ-1608).
+func (c *intakeState) requireMover(tx *sql.Tx, caller string, staleGroups bool) error {
+	var holds bool
+	err := tx.QueryRow(`SELECT kind = 'human' AND COALESCE(groups @> to_jsonb($2::text), false) FROM actors WHERE id = $1`,
+		caller, c.Refusal.Role).Scan(&holds)
+	switch {
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("read the login groups of %s: %w", caller, err)
+	case !holds:
+		return c.notYourMove(ErrForbidden)
+	case staleGroups:
+		return intakeRefusal(ErrForbidden, "Your role was last read from your login more than 24 hours ago. Log in again (lode login, or reconnect the MCP connector), then take the next step.")
+	}
+	return nil
+}
+
+// currentSignOffs are the editorial rows on the dossier as it stands. None of
+// them counts any more once one was refused.
 func currentSignOffs(c *model.IntakeCandidate) []model.Approval {
+	if c.Refusal != nil {
+		return nil
+	}
 	var out []model.Approval
 	for _, a := range c.Approvals {
 		if a.SubjectRevision == c.Revision {
@@ -527,7 +624,7 @@ func settleIntakeFact(tx *sql.Tx, now time.Time, eventID int64, source, typ stri
 	if eventID <= before {
 		return intakeRefusal(ErrProcess, "Somebody else changed this idea at the same moment. Read it again, then try once more.")
 	}
-	if c.Phase != model.IntakeEditorial {
+	if c.Step != model.StepSignOff {
 		return nil
 	}
 	return moveSignOffs(tx, now, c, dossierRevision(before))
@@ -691,6 +788,9 @@ func (s *Store) intakeAct(ctx context.Context, caller, taskID, typ string, field
 	act func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error) (*model.IntakeCandidate, error) {
 	return s.intakeActAs(ctx, caller, taskID, typ, fields, nil,
 		func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error {
+			if typ == eventGateAnswered && c.Refusal != nil {
+				return c.notYourMove(ErrForbidden)
+			}
 			if err := c.requireAdopter(caller); err != nil {
 				return err
 			}
@@ -738,10 +838,12 @@ func (s *Store) intakeActAs(ctx context.Context, caller, taskID, typ string, fie
 	return s.GetIntake(ctx, taskID)
 }
 
-// StartSelection opens Selection by posing Gate 1. The adopter starts it. On a
-// person's own pitch that nobody has adopted, whoever starts Selection adopts
-// it by doing so; only an AI's pitch needs a named person first (WL-REQ-125).
-func (s *Store) StartSelection(ctx context.Context, caller, taskID string) (*model.IntakeCandidate, error) {
+// StartSelection opens a round of Selection by posing Gate 1. The adopter starts
+// the first. On a person's own pitch that nobody has adopted, whoever starts
+// Selection adopts it by doing so; only an AI's pitch needs a named person first
+// (WL-REQ-125). Every later round is a move of the role that sent the idea back
+// (requireMover, which staleGroups is for).
+func (s *Store) StartSelection(ctx context.Context, caller, taskID string, staleGroups bool) (*model.IntakeCandidate, error) {
 	var adopts bool
 	return s.intakeActAs(ctx, caller, taskID, eventSelectionStarted, nil,
 		func(tx *sql.Tx, now time.Time) (err error) {
@@ -751,6 +853,13 @@ func (s *Store) StartSelection(ctx context.Context, caller, taskID string) (*mod
 			return joinIntakeCrew(tx, now, taskID, caller, caller)
 		},
 		func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error {
+			started := intakeRefusal(ErrProcess, "Selection has already started on this idea.")
+			switch {
+			case c.Refusal != nil:
+				return c.startNextRound(tx, caller, staleGroups, eventID)
+			case c.Round > 1:
+				return started
+			}
 			if c.Task.Assignee == "" && adopts {
 				if err := setAssignee(tx, now, c, caller, eventID); err != nil {
 					return err
@@ -761,10 +870,24 @@ func (s *Store) StartSelection(ctx context.Context, caller, taskID string) (*mod
 				return err
 			}
 			if len(c.Gates) > 0 {
-				return intakeRefusal(ErrProcess, "Selection has already started on this idea.")
+				return started
 			}
 			return poseGate(tx, c, intakeGate1)
 		})
+}
+
+// startNextRound has an idea that was sent back revised.
+func (c *intakeState) startNextRound(tx *sql.Tx, caller string, staleGroups bool, eventID int64) error {
+	if err := c.requireMover(tx, caller, staleGroups); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE ideas SET round = round + 1 WHERE task = $1`, c.Task.ID); err != nil {
+		return fmt.Errorf("start the next round of %s: %w", c.Task.ID, err)
+	}
+	if err := MergeEventPayload(tx, eventID, map[string]any{"round": c.Round + 1}); err != nil {
+		return err
+	}
+	return poseGate(tx, c, intakeGate1)
 }
 
 // startAdopts reports whether starting Selection makes caller the adopter: a
@@ -897,58 +1020,52 @@ func endIntakeTask(tx *sql.Tx, now time.Time, c *intakeState, to string, eventID
 	return applyTransition(tx, now, c.Task.ID, c.Task.State, c.Task.State, to, eventID)
 }
 
-// CloseIntake ends an idea that Editorial Evaluation sent back, with a reason.
-// The next move belongs to the role that sent it back (WL-REQ-1609), so whoever
-// holds that role may close it, and so may the adopter.
-func (s *Store) CloseIntake(ctx context.Context, caller, taskID, reason string) (*model.IntakeCandidate, error) {
+// ParkIntake leaves an idea that was sent back where it is, with a reason. The
+// role that sent it back can still have it revised or close it. Parking it
+// again with the same reason changes nothing.
+func (s *Store) ParkIntake(ctx context.Context, caller, taskID, reason string, staleGroups bool) (*model.IntakeCandidate, error) {
+	if reason = strings.TrimSpace(reason); reason == "" {
+		return nil, &FieldError{Field: "reason", Msg: "Say why you are parking this idea."}
+	}
+	return s.intakeActAs(ctx, caller, taskID, eventIntakeParked, map[string]any{"reason": reason}, nil,
+		func(tx *sql.Tx, _ time.Time, eventID int64, c *intakeState) error {
+			if err := c.requireRefused(tx, caller, staleGroups, "parked", "park"); err != nil {
+				return err
+			}
+			// The act's own event is a fact of the dossier already.
+			if p := c.parkedBefore(eventID); p != nil && p.Reason == reason {
+				return ErrNoChange
+			}
+			return nil
+		})
+}
+
+// CloseIntake ends an idea that was sent back, with a reason.
+func (s *Store) CloseIntake(ctx context.Context, caller, taskID, reason string, staleGroups bool) (*model.IntakeCandidate, error) {
 	if reason = strings.TrimSpace(reason); reason == "" {
 		return nil, &FieldError{Field: "reason", Msg: "Say why you are closing this idea."}
 	}
 	return s.intakeActAs(ctx, caller, taskID, eventIntakeClosed, map[string]any{"reason": reason}, nil,
 		func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error {
-			if yes, err := c.sentBackBy(tx, caller); err != nil {
+			if err := c.requireRefused(tx, caller, staleGroups, "closed", "stop"); err != nil {
 				return err
-			} else if !yes {
-				if err := c.requireAdopter(caller); err != nil {
-					return err
-				}
-			}
-			if c.Round == 1 {
-				return intakeRefusal(ErrProcess, "Only an idea that the Editor or the Science Lead sent back can be closed here. To stop this one, record stop at Gate 2.")
-			}
-			if c.Phase != model.IntakeSelection {
-				return intakeRefusal(ErrProcess, "The Editor and the Science Lead are deciding on this idea. It can be closed if they send it back.")
 			}
 			return endIntakeTask(tx, now, c, "abandoned", eventID)
 		})
 }
 
-// sentBackBy reports whether caller holds a role that sent this idea back to
-// Selection the last time.
-func (c *intakeState) sentBackBy(tx *sql.Tx, caller string) (bool, error) {
-	var last *model.Approval
-	for i, a := range c.Approvals {
-		if (a.State == "rejected" || a.State == "changes_requested") && a.ResolvedAt != nil &&
-			(last == nil || a.ResolvedAt.After(*last.ResolvedAt)) {
-			last = &c.Approvals[i]
-		}
+// requireRefused admits the role that sent the idea back, and nobody on an idea
+// that was not. done is what the act would have done to it, and atGate2 the
+// answer that does so in Selection.
+func (c *intakeState) requireRefused(tx *sql.Tx, caller string, staleGroups bool, done, atGate2 string) error {
+	switch {
+	case c.Refusal != nil:
+		return c.requireMover(tx, caller, staleGroups)
+	case c.Step == model.StepSignOff:
+		return intakeRefusal(ErrProcess, "The Editor and the Science Lead are deciding on this idea. It can be %s if one of them sends it back.", done)
+	default:
+		return intakeRefusal(ErrProcess, "Only an idea that the Editor or the Science Lead sent back can be %s here. Any other is %s at Gate 2, where the person who adopted it answers %s.", done, done, atGate2)
 	}
-	if last == nil || last.RequiredRole == nil {
-		return false, nil
-	}
-	if last.ResolvingActor != nil && *last.ResolvingActor == caller {
-		return true, nil
-	}
-	var holds bool
-	err := tx.QueryRow(`SELECT COALESCE(groups @> to_jsonb($2::text), false) FROM actors WHERE id = $1`,
-		caller, *last.RequiredRole).Scan(&holds)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("read the login groups of %s: %w", caller, err)
-	}
-	return holds, nil
 }
 
 // --- the proposed project -----------------------------------------------

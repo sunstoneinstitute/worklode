@@ -62,6 +62,12 @@ func (s *server) getInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	sentBack, err := s.st.ListIdeasSentBack(ctx)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+
 	keys := make(map[string]string, len(projects))
 	for _, p := range projects {
 		keys[p.ID] = p.Key
@@ -76,7 +82,7 @@ func (s *server) getInbox(w http.ResponseWriter, r *http.Request) {
 	}
 
 	buckets := assembleInbox(inboxInputs{
-		ActorID: actorID, ActorLogin: actor.GitHubUsername,
+		ActorID: actorID, ActorLogin: actor.GitHubUsername, Groups: actor.Groups, SentBack: sentBack,
 		Reviews: reviews, Changes: changes, Facts: facts, Membership: membership, Led: led, Keys: keys,
 		Now: s.st.Now(),
 	})
@@ -127,9 +133,11 @@ type inboxInputs struct {
 	Reviews    []store.InboxReview
 	Changes    []store.InboxChangeReview // open change reviews assigned to or owned by the actor
 	Facts      []store.ProjectWorkFact
-	Membership map[string]bool   // project id -> member
-	Led        map[string]bool   // project id -> is_lead
-	Keys       map[string]string // project id -> key, for a task's canonical URL
+	Groups     []string             // the actor's login groups
+	SentBack   []store.IdeaSentBack // ideas that wait for the role that sent them back
+	Membership map[string]bool      // project id -> member
+	Led        map[string]bool      // project id -> is_lead
+	Keys       map[string]string    // project id -> key, for a task's canonical URL
 	Now        time.Time
 }
 
@@ -196,13 +204,21 @@ func assembleInbox(in inboxInputs) []model.InboxBucket {
 	assignedReviews, ownedReviews := items(assignedD), items(ownedD)
 
 	pos := concernPositions(in.Facts, in.Membership, in.Now)
+	// An idea that was sent back waits for the role that did so, and not for the
+	// person who adopted it (WL-REQ-1609).
+	sentBack := make(map[string]store.IdeaSentBack, len(in.SentBack))
+	for _, i := range in.SentBack {
+		sentBack[i.Task] = i
+		hrefs[i.Task] = "/ideas/" + i.Idea + "/intake"
+	}
 	var assignedWork, ownedWork, nearWork []store.ProjectWorkFact
 	for _, f := range in.Facts {
 		if !activeTaskStates[f.Task.State] {
 			continue
 		}
+		idea, back := sentBack[f.Task.ID]
 		switch {
-		case f.Task.Assignee == in.ActorID:
+		case back && slices.Contains(in.Groups, idea.Role), !back && f.Task.Assignee == in.ActorID:
 			assignedWork = append(assignedWork, f)
 		case f.Task.CreatedBy == in.ActorID:
 			ownedWork = append(ownedWork, f)
