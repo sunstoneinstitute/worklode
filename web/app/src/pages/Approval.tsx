@@ -3,7 +3,7 @@ import { type ApprovalDetail, type ApprovalHistoryEntry, useApproval, useNoteApp
 import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
 import { EntityLink } from "@/components/approval/ApprovalRow"
 import { ReasonForm } from "@/components/approval/ReasonForm"
-import { Version } from "@/components/approval/Version"
+import { SubjectVersion, Version } from "@/components/approval/Version"
 import { hasLane, isMoment, kindName, sourceName, waitsFor } from "@/components/approval/words"
 import { asSentence } from "@/lib/sentence"
 import { AppLink } from "@/components/view/app-link"
@@ -81,7 +81,7 @@ function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: bo
           )}
         </p>
         <p className="wrap-anywhere">
-          {impact ? "Approved before at version " : isMoment(detail.subject_revision) ? `The ${kindName(detail.entity_kind)} as it was on ` : "Version "}
+          {impact ? (isMoment(detail.reviewed_revision) ? "Approved before, as it was on " : "Approved before at version ") : isMoment(detail.subject_revision) ? `The ${kindName(detail.entity_kind)} as it was on ` : "Version "}
           <Version value={impact ? detail.reviewed_revision : detail.subject_revision} />
           {impact || !detail.compare_url ? null : (
             <>
@@ -202,7 +202,7 @@ function HistoryRow({ entry, current }: { entry: ApprovalHistoryEntry; current: 
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         <AppLink href={`/approvals/${entry.id}`} aria-current={current ? "page" : undefined} className="text-13 wrap-anywhere">
           {isMoment(entry.subject_revision) ? "As it was on " : "Version "}
-          <Version value={entry.subject_revision} />
+          <SubjectVersion approval={entry} />
         </AppLink>
         <StateChip state={entry.state ?? ""} />
         {entry.review_kind === "impact" ? <Chip tone="info">impact review</Chip> : null}

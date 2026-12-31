@@ -14,6 +14,7 @@ import { Main } from "@/components/view/main"
 import { ProjectLayout } from "@/layouts/ProjectLayout"
 import { RootLayout } from "@/layouts/RootLayout"
 import { isDocumentTab } from "@/lib/content-types"
+import { parseSearch, stringifySearch } from "@/lib/search-params"
 import { Approval } from "@/pages/Approval"
 import { Deliveries } from "@/pages/Deliveries"
 import { Documents } from "@/pages/Documents"
@@ -384,7 +385,7 @@ export function createAppRouter({
   history?: RouterHistory
   queryClient: QueryClient
 }) {
-  return createRouter({ routeTree, history, context: { queryClient }, scrollRestoration: true })
+  return createRouter({ routeTree, history, context: { queryClient }, scrollRestoration: true, parseSearch, stringifySearch })
 }
 
 // Makes every Link, useNavigate and useParams type-check against these routes

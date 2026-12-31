@@ -18,11 +18,21 @@ export function isMoment(version = "") {
   return /^\d{4}-\d\d-\d\dT/.test(version)
 }
 
+/**
+ * The version an approval is about. An impact review is about two: the one
+ * decided before, and the pull request that moved on since, with its commit
+ * (ImpactRevision in internal/store/approvals.go).
+ */
+export function versionOf({ review_kind, subject_revision: whole = "" }: { review_kind?: string; subject_revision?: string }) {
+  const [, version, pull, commit] = (review_kind === "impact" && /^(.*?)\+(.+)@(.+)$/.exec(whole)) || [whole, whole]
+  return { version, pull, commit }
+}
+
 /** What an approval is about, in a sentence: its title, or its ref when Worklode has no record of it */
 export function subjectName(approval: Approval) {
   const name = approval.title || approval.entity_ref || ""
-  const version = approval.subject_revision
-  // A commit or an impact review's pair of commits says nothing in a sentence
+  const { version } = versionOf(approval)
+  // A commit says nothing in a sentence
   if (!version || approval.entity_kind === "pr") return name
   return isMoment(version) ? `${name}, as it was on ${formatTime(version)}` : `${name}, version ${version}`
 }

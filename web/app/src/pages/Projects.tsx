@@ -66,6 +66,7 @@ export function Projects() {
         getRowId={getRowId}
         title="Projects"
         titleAs="h1"
+        empty={(filtered) => (filtered ? "No projects match." : "No projects yet.")}
       />
     )
   }
