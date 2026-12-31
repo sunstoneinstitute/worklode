@@ -508,7 +508,11 @@ func (s *Store) GetRun(ctx context.Context, id int64) (*model.Run, error) {
 	if r.Attempts, err = s.runAttempts(ctx, id); err != nil {
 		return nil, err
 	}
-	return r, nil
+	attempts := make([]*model.RunAttempt, len(r.Attempts))
+	for i := range r.Attempts {
+		attempts[i] = &r.Attempts[i]
+	}
+	return r, s.withGates(ctx, attempts...)
 }
 
 // defaultRunListLimit is how many runs a list returns when the caller names
@@ -617,8 +621,21 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, actorID string, in 
 	if run, err = s.GetRun(ctx, runID); err != nil {
 		return nil, err
 	}
-	run.PullRequests, err = runPullRequests(ctx, s.db, run)
-	return run, err
+	if run.PullRequests, err = runPullRequests(ctx, s.db, run); err != nil {
+		return nil, err
+	}
+	pulls := make([]runPull, len(run.PullRequests))
+	for i, p := range run.PullRequests {
+		pulls[i] = runPull{prKey{p.Repo, p.Number}, p.Task}
+	}
+	gates, err := s.runGates(ctx, pulls)
+	if err != nil {
+		return nil, err
+	}
+	for i, k := range pulls {
+		run.PullRequests[i].Gate = gates[k]
+	}
+	return run, nil
 }
 
 // mayTakeUp refuses a person who did not start the run.

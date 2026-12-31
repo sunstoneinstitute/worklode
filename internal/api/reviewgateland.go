@@ -110,6 +110,10 @@ func (l *reviewGateLoop) land(ctx context.Context, d store.GateLanding) {
 	err = l.s.recordGateEvent(ctx, "pr.merge_requested", d.Task, payload(), func(tx *sql.Tx, _ int64) error {
 		return store.RequestLanding(tx, l.s.st.Now(), d, op)
 	})
+	if errors.Is(err, store.ErrRunHolds) {
+		l.s.reviewMetrics.Landing(op, "held")
+		return
+	}
 	if errors.Is(err, store.ErrNotApproved) {
 		return
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -40,6 +41,9 @@ type Verdict struct {
 	// person. An agent's approval counts only when somebody did.
 	Judged      bool
 	NeedsPerson []string
+	// Review holds the round, and At is when it was submitted.
+	Review int64
+	At     time.Time
 }
 
 // Change is what the gate decides on: the open pull requests of one task, or
@@ -53,6 +57,9 @@ type Change struct {
 	// other reviews that hold some of them, sorted.
 	OpenRequests int
 	OpenIn       []int64
+	// Left is why the rules of an unattended run leave the pull requests, at the
+	// commits they are at, to a person.
+	Left []string
 	// Agents are the configured reviewer agents. There is one unless the pull
 	// requests are in repositories of several projects, and then all of them
 	// must approve.
@@ -148,21 +155,11 @@ func (c Change) asked() []string {
 	return slices.Compact(who)
 }
 
-// Gate says whether the change may merge (WL-REQ-1777). It is computed on every
-// read and never stored as the truth. In order: a person who asks for changes
-// rejects it, an open change_request thread rejects it, a person's approval
-// approves it, and then the reviewer agent decides, except that a change that
-// needs a person waits for one. A change a person asked to change needs one, also
-// after a push.
-func (c Change) Gate() model.ReviewGate {
-	g := model.ReviewGate{Mode: StricterGate(c.Mode, GateOff)}
-	if len(c.Pulls) == 0 {
-		g.State, g.Summary = "missing", "No open pull request"
-		return g
-	}
-	people, agents := map[string]Verdict{}, map[string]Verdict{}
-	var order []string // people, by their latest verdict
-	earlier := false
+// latest returns the verdict of each person and each reviewer agent that counts,
+// and the people in the order of theirs. earlier reports that others do not count
+// any more.
+func (c Change) latest() (people, agents map[string]Verdict, order []string, earlier bool) {
+	people, agents = map[string]Verdict{}, map[string]Verdict{}
 	for i, v := range c.Verdicts {
 		switch {
 		case !c.counts(i):
@@ -175,13 +172,51 @@ func (c Change) Gate() model.ReviewGate {
 			agents[v.Actor] = v
 		}
 	}
+	return people, agents, order, earlier
+}
+
+// Rejections are the verdicts that ask for changes to the commits the pull
+// requests are at. Those of an agent do not count beside a person's approval.
+func (c Change) Rejections() (out []Verdict) {
+	people, agents, order, _ := c.latest()
+	for _, a := range order {
+		if !people[a].Approved {
+			out = append(out, people[a])
+		}
+	}
+	if len(out) < len(order) {
+		return out
+	}
+	for _, a := range c.Agents {
+		if v, ok := agents[a]; ok && !v.Approved {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// Gate says whether the change may merge (WL-REQ-1777). It is computed on every
+// read and never stored as the truth. In order: a person who asks for changes
+// rejects it, an open change_request thread rejects it, a person's approval
+// approves it, and then the reviewer agent decides, except that a change that
+// needs a person waits for one. A change a person asked to change needs one, also
+// after a push.
+func (c Change) Gate() model.ReviewGate {
+	g := model.ReviewGate{Mode: StricterGate(c.Mode, GateOff)}
+	if len(c.Pulls) == 0 {
+		g.State, g.Summary = "missing", "No open pull request"
+		return g
+	}
+	people, agents, order, earlier := c.latest()
 	// Whatever the state, so that a reader knows a person must approve before the
 	// agent's own requests are settled.
+	var why []string
 	for _, a := range c.Agents {
-		for _, r := range agents[a].NeedsPerson {
-			if !slices.Contains(g.NeedsPerson, r) {
-				g.NeedsPerson = append(g.NeedsPerson, r)
-			}
+		why = append(why, agents[a].NeedsPerson...)
+	}
+	for _, r := range append(why, c.Left...) {
+		if !slices.Contains(g.NeedsPerson, r) {
+			g.NeedsPerson = append(g.NeedsPerson, r)
 		}
 	}
 	asked := c.asked()

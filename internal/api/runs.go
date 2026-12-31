@@ -210,7 +210,7 @@ var runRouteDocs = map[string]routeDoc{
 		params:    model.RunPreviewParams{},
 	},
 	"GET /api/v1/runs/{id}": {
-		summary:   "Get an unattended run with its attempts and agents",
+		summary:   "Get an unattended run with its attempts and agents, and what the review gate says of each attempt's pull request where the project has one",
 		responses: map[int]any{http.StatusOK: model.Run{}},
 	},
 	"GET /api/v1/runs/{id}/report": {
@@ -228,12 +228,12 @@ var runRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Run{}},
 	},
 	"POST /api/v1/runs/{id}/attempts": {
-		summary:   "Claim the best eligible task for a run and reserve money for its first agent, or say why there is none",
+		summary:   "Claim the best eligible task for a run and reserve money for its first agent, or say why there is none. A task whose pull request Worklode is landing at this moment is passed over",
 		request:   model.NextAttemptInput{},
 		responses: map[int]any{http.StatusOK: model.NextAttemptResponse{}},
 	},
 	"PATCH /api/v1/runs/{id}/attempts/{attempt}": {
-		summary:   "Record what a run's runner found or did about one task",
+		summary:   "Record what a run's runner found or did about one task. State merging is leave to merge: it is refused with 409 when the run may not merge now, when another task holds the merge, and, where the project enforces a review gate, when that has not approved the attempt's commit",
 		request:   model.UpdateAttemptInput{},
 		responses: map[int]any{http.StatusOK: model.RunAttempt{}},
 	},

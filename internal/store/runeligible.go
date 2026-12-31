@@ -23,8 +23,15 @@ const leftPullRequest = `SELECT 1 FROM run_attempts la JOIN project_repos lr ON 
 	  AND NOT EXISTS (SELECT 1 FROM run_attempts later WHERE later.task_id = t.id AND later.id > la.id)`
 
 // leftWaiting is leftPullRequest for a finished change that only waited for
-// another task to merge.
+// another task to merge, or for its review.
 const leftWaiting = leftPullRequest + ` AND la.park_reason = 'waits'`
+
+// sentBackInWorklode is true for the task aliased t when a review sent it back,
+// which moves it to in progress, while nobody works on it: what a run left is
+// still the last that was done. Without a review gate no run goes by it.
+const sentBackInWorklode = `t.state = 'in_progress' AND EXISTS (` + leftPullRequest + `)
+	AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.task_id = t.id AND l.released_at IS NULL)
+	AND EXISTS (SELECT 1 FROM projects gp WHERE gp.id = t.project_id AND coalesce(gp.settings->>'review_gate', 'off') <> 'off')`
 
 // runRefusal is why an unattended run may not take the task aliased t, as a
 // key of runRefusals, or NULL when it may. It is the one definition of what a
@@ -35,14 +42,15 @@ const leftWaiting = leftPullRequest + ` AND la.park_reason = 'waits'`
 // run, 0 in a preview, $5 the tasks whose pull request a person sent back, and
 // $6 whether the run may merge. $8 is the person whose subscription the run draws
 // on, and empty for one that is paid per token. The row mo has the task's merge
-// order.
+// order, and st its state, in review for one that is sentBackInWorklode.
 //
 // A task in review is a run's only when the last thing that happened to it is
 // that a run left its open pull request to a person, and the person has
-// answered: by naming the task, or by requesting changes on GitHub. Whether
-// somebody has pushed to it since, only GitHub knows: the runner looks. A
-// finished change that only waited for another task needs no answer: a run that
-// may merge takes it up as soon as nothing holds it.
+// answered: by naming the task, or by requesting changes on GitHub or in
+// Worklode. Whether somebody has pushed to it since, only GitHub knows: the
+// runner looks. A finished change that only waited for another task or for its
+// review needs no answer: a run that may merge takes it up as soon as no other
+// task holds it.
 //
 // Naming a task overrides three rules, all of which wait for a person to say
 // so:
@@ -69,9 +77,9 @@ var runRefusal = `CASE
 	WHEN t.deleted_at IS NOT NULL THEN 'deleted'
 	WHEN EXISTS (SELECT 1 FROM run_attempts ra WHERE ra.task_id = t.id AND ra.run_id = $4) THEN 'tried'
 	WHEN EXISTS (SELECT 1 FROM run_attempts ra WHERE ra.task_id = t.id AND ra.ended_at IS NULL) THEN 'held'
-	WHEN t.state NOT IN ('ready', 'in_review') THEN 'state'
+	WHEN st.state NOT IN ('ready', 'in_review') THEN 'state'
 	WHEN t.state = 'in_review' AND NOT EXISTS (` + leftPullRequest + `) THEN 'not-a-runs'
-	WHEN t.state = 'in_review' AND EXISTS (` + leftPullRequest + ` AND (la.park_reason = 'closed'
+	WHEN st.state = 'in_review' AND EXISTS (` + leftPullRequest + ` AND (la.park_reason = 'closed'
 	         OR EXISTS (SELECT 1 FROM github_pull_requests p WHERE p.repo = la.repo AND p.number = la.pr_number
 	                       AND p.state <> 'open'))) THEN 'closed'
 	WHEN t.project_id <> ALL ($1::text[]) THEN 'project'
@@ -95,10 +103,10 @@ var runRefusal = `CASE
 	WHEN t.plan_doc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM docs pd
 	              WHERE pd.id = t.plan_doc AND pd.status = 'accepted' AND pd.deleted_at IS NULL) THEN 'plan'
 	WHEN EXISTS (SELECT 1 FROM github_pull_requests p WHERE p.task_id = t.id AND p.state = 'open'
-	                AND NOT (t.state = 'in_review' AND EXISTS (` + leftPullRequest + `
+	                AND NOT (st.state = 'in_review' AND EXISTS (` + leftPullRequest + `
 	                             AND la.repo = p.repo AND la.pr_number = p.number))) THEN 'pull-request'
-	WHEN t.state = 'in_review' AND t.id <> ALL ($3::text[]) AND t.id <> ALL ($5::text[])
-	     AND NOT ($6 AND mo.waits_for = '[]' AND EXISTS (` + leftWaiting + `))
+	WHEN st.state = 'in_review' AND t.id <> ALL ($3::text[]) AND t.id <> ALL ($5::text[])
+	     AND NOT (t.state = 'in_review' AND $6 AND mo.waits_for = '[]' AND EXISTS (` + leftWaiting + `))
 	     THEN CASE WHEN mo.waits_for <> '[]' AND EXISTS (` + leftWaiting + `) THEN 'waits' ELSE 'in-review' END
 	WHEN t.state = 'ready' AND t.id <> ALL ($3::text[]) AND t.id <> ALL ($5::text[]) AND EXISTS (SELECT 1 FROM run_attempts ra
 	              WHERE ra.task_id = t.id AND ra.state = 'parked'
@@ -201,6 +209,7 @@ func runCandidates(ctx context.Context, q rowsQueryer, r runTakes, only string) 
 		   FROM tasks t
 		  CROSS JOIN LATERAL (SELECT min(r.repo) AS repo FROM project_repos r WHERE r.project_id = t.project_id) tr
 		  CROSS JOIN LATERAL (SELECT `+mergeOrder("t.id", "tr.repo", "false")+` -> 'waits_for' AS waits_for) mo
+		  CROSS JOIN LATERAL (SELECT CASE WHEN `+sentBackInWorklode+` THEN 'in_review' ELSE t.state END AS state) st
 		  WHERE t.deleted_at IS NULL AND t.project_id = ANY ($1::text[])
 		    AND CASE WHEN cardinality($3::text[]) > 0 THEN t.id = ANY ($3::text[])
 		             ELSE t.state = 'ready' OR t.id = ANY ($5::text[]) OR t.state = 'in_review' AND EXISTS (`+leftWaiting+`) END
@@ -262,7 +271,7 @@ func rankForRun(ctx context.Context, q rowsQueryer, cands []runCandidate) ([]mod
 				place(ranked[i])
 			}
 		}
-		if t.State == "in_review" {
+		if t.State != "ready" {
 			goOn = append(goOn, t)
 		} else {
 			rest = append(rest, t)
