@@ -146,7 +146,7 @@ func (w *World) strike(f *firing) bool {
 		return w.hub.breakDeploy(t, p)
 	case PersonMerges:
 		return w.hub.acts(t, p, func(pr *PullRequest) {
-			pr.raced, pr.ordered, pr.disarms = p.During != nil, w.now, value(p.Disarm, false)
+			pr.raced, pr.ordered, pr.disarms = p.During != nil && *p.During != duringOpen, w.now, value(p.Disarm, false)
 			w.hub.personMerges(pr)
 		})
 	case MergesNow:
