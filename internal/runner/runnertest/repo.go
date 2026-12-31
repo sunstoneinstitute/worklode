@@ -115,6 +115,8 @@ type Origin interface {
 	Head(branch string) string // empty when there is no such branch
 	Main() string
 	Behind(sha string) bool
+	// Since are the files that changed on the default branch since sha left it.
+	Since(sha string) []string
 	Conflicts(sha string) bool
 	// Merge puts the change that ends in sha on the default branch, and
 	// returns its commit there.
@@ -125,6 +127,8 @@ type Origin interface {
 
 // Remote is an Origin for the pretend git.
 type Remote struct {
+	NoDelete bool // GitHub refuses to delete a branch
+
 	mu       sync.Mutex
 	main     []Commit
 	branches map[string]Work
@@ -234,6 +238,17 @@ func (r *Remote) Behind(sha string) bool {
 	return r.known[sha].Base < len(r.main)
 }
 
+// Since is for Origin.
+func (r *Remote) Since(sha string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []string{}
+	for _, c := range r.main[r.known[sha].Base:] {
+		out = append(out, slices.Sorted(maps.Keys(c.Files))...)
+	}
+	return out
+}
+
 // Conflicts is for Origin.
 func (r *Remote) Conflicts(sha string) bool {
 	r.mu.Lock()
@@ -278,7 +293,10 @@ type Repo struct {
 	lines  map[string][]string
 }
 
-var _ runner.Repo = (*Repo)(nil)
+var (
+	_ runner.Repo   = (*Repo)(nil)
+	_ runner.Unseen = (*Repo)(nil)
+)
 
 // NewRepo returns an empty repository of the runner's own.
 func NewRepo(calls *Calls, remote *Remote) *Repo {
@@ -490,7 +508,7 @@ func (r *Repo) SavedCopies(context.Context) (names []string, err error) {
 }
 
 // DropLanded is for runner.LandedCopies.
-func (r *Repo) DropLanded(_ context.Context, branch, head, _ string) (dropped, left []string, err error) {
+func (r *Repo) DropLanded(_ context.Context, branch, head, _ string) (out runner.Dropped, err error) {
 	err = r.do("repo.DropLanded", func() error {
 		r.Remote.mu.Lock()
 		defer r.Remote.mu.Unlock()
@@ -503,16 +521,20 @@ func (r *Repo) DropLanded(_ context.Context, branch, head, _ string) (dropped, l
 		for _, c := range saved.Commits {
 			for file, text := range c.Files {
 				if !slices.ContainsFunc(landed, func(l Commit) bool { got, ok := l.Files[file]; return ok && got == text }) {
-					left = []string{name}
+					out.More = []string{name}
 					return nil
 				}
 			}
 		}
+		if r.Remote.NoDelete {
+			out.Stuck, out.Why = []string{name}, "its credential may not (403)"
+			return nil
+		}
 		delete(r.Remote.branches, name)
-		dropped = []string{name}
+		out.Gone = []string{name}
 		return nil
 	})
-	return dropped, left, err
+	return out, err
 }
 
 // Pack is for runner.Repo.
@@ -555,13 +577,39 @@ func (r *Repo) Diff(_ context.Context, branch string) (d run.Diff, err error) {
 		if !ok {
 			return errors.New("nothing was saved")
 		}
-		files := w.files()
-		for _, name := range slices.Sorted(maps.Keys(files)) {
-			d.Files = append(d.Files, run.DiffFile{Path: name, Status: "A", Added: strings.Split(files[name], "\n"), New: files[name], Whole: true})
-		}
+		d = diffOf(w)
 		return nil
 	})
 	return d, err
+}
+
+// Since is for runner.Unseen.
+func (r *Repo) Since(_ context.Context, branch, shown string) (was, now, fresh run.Diff, err error) {
+	err = r.do("repo.Since", func() error {
+		w, ok := r.work[branch]
+		if !ok {
+			return errors.New("nothing was saved")
+		}
+		r.Remote.mu.Lock()
+		old := r.Remote.known[shown]
+		r.Remote.mu.Unlock()
+		was, now = diffOf(old), diffOf(w)
+		for _, f := range now.Files {
+			if text, ok := old.files()[f.Path]; !ok || text != f.New {
+				fresh.Files = append(fresh.Files, f)
+			}
+		}
+		return nil
+	})
+	return was, now, fresh, err
+}
+
+func diffOf(w Work) (d run.Diff) {
+	files := w.files()
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		d.Files = append(d.Files, run.DiffFile{Path: name, Status: "A", Added: strings.Split(files[name], "\n"), New: files[name], Whole: true})
+	}
+	return d
 }
 
 func (w Work) String() string { return fmt.Sprintf("%d+%v+%v", w.Base, w.Commits, w.Loose) }

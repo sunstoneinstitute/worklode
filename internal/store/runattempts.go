@@ -980,6 +980,9 @@ func mayMerge(run *model.Run, a *runAttempt, now time.Time) error {
 			if w.Needs == model.NeedsLook {
 				waits[i] = "a look at whether " + w.Task + " is deployed"
 			}
+			if w.Parent != "" {
+				waits[i] += " (it is part of " + w.Parent + ", which has a deployDependsOn edge to " + w.Task + ")"
+			}
 		}
 		return fmt.Errorf("task %s may not merge yet: it waits for %s: %w", a.Task, strings.Join(waits, ", "), ErrRunConflict)
 	}
@@ -1064,27 +1067,34 @@ func followAttempt(tx *sql.Tx, now time.Time, a *runAttempt, eventID int64) erro
 	if err != nil || !held {
 		return err
 	}
-	container, err := hasChildren(tx, a.Task)
-	if err != nil {
-		return err
-	}
-	merged := a.State == model.AttemptMerged || a.State == model.AttemptLanded || a.MergeSHA != ""
-	switch {
-	case container: // its state follows its children (WL-REQ-90)
-	case merged:
-		if slices.Contains([]string{"ready", "in_progress", "in_review"}, state) {
-			err = transitionKnown(tx, now, a.Task, state, state, "merged", eventID)
-		}
-		if err == nil && a.MergeSHA != "" {
-			err = recordRunMerge(tx, now, a)
-		}
-	case !merged && a.PRNumber > 0 && state == "in_progress":
-		err = transitionKnown(tx, now, a.Task, state, state, "in_review", eventID)
-	}
-	if err != nil || !a.ended() {
+	if err := moveAttemptTask(tx, now, a, state, eventID); err != nil || !a.ended() {
 		return err
 	}
 	return closeLease(tx, now, a.leaseID, a.Task, true, eventID)
+}
+
+// moveAttemptTask moves the attempt's task, which is locked and in state, to
+// review or to merged.
+func moveAttemptTask(tx *sql.Tx, now time.Time, a *runAttempt, state string, eventID int64) error {
+	// The state of a task with children follows them (WL-REQ-90).
+	if container, err := hasChildren(tx, a.Task); err != nil || container {
+		return err
+	}
+	if a.State != model.AttemptMerged && a.State != model.AttemptLanded && a.MergeSHA == "" {
+		if a.PRNumber > 0 && state == "in_progress" {
+			return transitionKnown(tx, now, a.Task, state, state, "in_review", eventID)
+		}
+		return nil
+	}
+	if slices.Contains([]string{"ready", "in_progress", "in_review"}, state) {
+		if err := transitionKnown(tx, now, a.Task, state, state, "merged", eventID); err != nil {
+			return err
+		}
+	}
+	if a.MergeSHA == "" {
+		return nil
+	}
+	return recordRunMerge(tx, now, a)
 }
 
 // recordRunMerge notes that the attempt's merge is on the default branch, which

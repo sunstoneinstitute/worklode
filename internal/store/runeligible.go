@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -263,46 +264,126 @@ func lockForRun(ctx context.Context, tx *sql.Tx, r runTakes, taskID string) (*mo
 	return &cands[0].Task, nil
 }
 
-// runPullRequests lists the pull requests that earlier runs left to a person
-// and this run may go on with once the person has answered on GitHub. A run
-// that is narrowed to named tasks needs no answer there.
+// leftUnmerged finds the attempts l that left a pull request of task t to a
+// person, which is the last a run did with the task, and which nobody has said
+// is merged. $1 is the projects.
+const leftUnmerged = ` FROM run_attempts l JOIN tasks t ON t.id = l.task_id
+	WHERE t.project_id = ANY ($1) AND t.deleted_at IS NULL AND t.state IN ('in_review', 'in_progress')
+	  AND l.state = 'parked' AND l.pr_number > 0 AND l.head_sha <> '' AND l.merge_sha = ''
+	  AND NOT EXISTS (SELECT 1 FROM run_attempts later WHERE later.task_id = l.task_id AND later.id > l.id) `
+
+// maxPullRequests is how many of them a runner is asked to look at. Each costs
+// it requests to GitHub every few minutes.
+const maxPullRequests = 50
+
+// runPullRequests lists the pull requests that runs left to a person, and says
+// which of them this run may go on with once the person has answered on GitHub.
+// A run that is narrowed to named tasks needs no answer there. Where there are
+// too many, those come first that the run may go on with, then those whose
+// merge another task waits for, then the newest.
 func runPullRequests(ctx context.Context, q rowsQueryer, run *model.Run) ([]model.RunPullRequest, error) {
-	if run.State != model.RunActive || len(run.Limits.Tasks) > 0 {
+	if run.State != model.RunActive {
 		return nil, nil
 	}
 	rows, err := q.QueryContext(ctx,
-		`SELECT l.task_id, l.repo, l.pr_number, l.branch, l.head_sha,
-		        greatest(e.answered_at, (SELECT max(f.started_at) FROM run_attempts f WHERE f.task_id = l.task_id
-		                                    AND f.park_reason NOT IN (`+nextRunGoesOn+`)))
-		   FROM run_attempts l JOIN tasks t ON t.id = l.task_id
-		   JOIN LATERAL (SELECT l.task_id, l.id + 1 AS id) a ON true JOIN LATERAL (`+earlierWork+`) e ON true
-		  WHERE t.project_id = ANY ($1) AND t.state = 'in_review' AND l.run_id <> $2 AND l.head_sha <> ''
-		    AND NOT EXISTS (SELECT 1 FROM run_attempts later WHERE later.task_id = l.task_id AND later.id > l.id)
-		  ORDER BY l.id`, run.Limits.Projects, run.ID)
+		`SELECT l.task_id, l.repo, l.pr_number, l.branch, l.head_sha, greatest(
+		          (SELECT e.answered_at FROM (SELECT l.task_id, l.id + 1 AS id) a, LATERAL (`+earlierWork+`) e),
+		          (SELECT max(f.started_at) FROM run_attempts f WHERE f.task_id = l.task_id
+		              AND f.park_reason NOT IN (`+nextRunGoesOn+`))),
+		        EXISTS (WITH RECURSIVE up(id) AS (SELECT l.task_id
+		                    UNION SELECT k.to_task FROM up JOIN task_edges k ON k.from_task = up.id AND k.type = 'childOf')
+		                SELECT 1 FROM up JOIN task_edges k ON k.to_task = up.id AND k.type = 'deployDependsOn')`+leftUnmerged+`ORDER BY l.id DESC`,
+		run.Limits.Projects)
 	if err != nil {
-		return nil, fmt.Errorf("pull requests of earlier runs: %w", err)
+		return nil, fmt.Errorf("pull requests that runs left: %w", err)
 	}
-	left, err := collectRows(rows, "pull requests of earlier runs", func(r rowScanner) (p model.RunPullRequest, err error) {
-		err = r.Scan(&p.Task, &p.Repo, &p.Number, &p.Branch, &p.HeadSHA, &p.Since)
+	holds := map[string]bool{}
+	left, err := collectRows(rows, "pull requests that runs left", func(r rowScanner) (p model.RunPullRequest, err error) {
+		var h bool
+		err = r.Scan(&p.Task, &p.Repo, &p.Number, &p.Branch, &p.HeadSHA, &p.Since, &h)
+		holds[p.Task] = h
 		p.Since = p.Since.UTC()
 		return p, err
 	})
 	if err != nil || len(left) == 0 {
 		return nil, err
 	}
-	// Which of them the run could take is what runRefusal says of them if every
-	// one was sent back.
-	all := runTakes{run: run.ID, limits: run.Limits}
-	for _, p := range left {
-		all.sentBack = append(all.sentBack, p.Task)
+	if len(run.Limits.Tasks) == 0 {
+		// Which of them the run could take is what runRefusal says of them if
+		// every one was sent back.
+		all := runTakes{run: run.ID, limits: run.Limits}
+		for _, p := range left {
+			all.sentBack = append(all.sentBack, p.Task)
+		}
+		cands, err := runCandidates(ctx, q, all, "")
+		if err != nil {
+			return nil, err
+		}
+		for i, p := range left {
+			left[i].GoOn = slices.ContainsFunc(cands, func(c runCandidate) bool { return c.Task.ID == p.Task && c.Refusal == "" })
+		}
 	}
-	cands, err := runCandidates(ctx, q, all, "")
-	if err != nil {
-		return nil, err
+	rank := func(p model.RunPullRequest) int {
+		switch {
+		case p.GoOn:
+			return 0
+		case holds[p.Task]:
+			return 1
+		}
+		return 2
 	}
-	return slices.DeleteFunc(left, func(p model.RunPullRequest) bool {
-		return !slices.ContainsFunc(cands, func(c runCandidate) bool { return c.Task.ID == p.Task && c.Refusal == "" })
-	}), nil
+	slices.SortStableFunc(left, func(a, b model.RunPullRequest) int { return rank(a) - rank(b) })
+	return left[:min(len(left), maxPullRequests)], nil
+}
+
+// recordMergedByHand records that a person merged a pull request which a run
+// had left to them, as the merge of the attempt that left it. That frees what
+// waits for its task, and takes it off the reports. The runner has looked at
+// GitHub, which this server may not be able to do. What the server can tell is
+// that a run left the pull request, in a project of the run that says so. With
+// anything else nothing happens.
+func (s *Store) recordMergedByHand(ctx context.Context, runID, epoch int64, m model.MergedPullRequest) (err error) {
+	outcome := "refused"
+	defer func() { s.metrics.runStart("merged_by_hand", outcome, err) }()
+	if !gitSHA.MatchString(m.MergeSHA) {
+		return nil
+	}
+	return s.recordRunEvent(ctx, "cli", "run.merged_by_hand", runID, nil, func(tx *sql.Tx, eventID int64) error {
+		run, err := lockRunFor(tx, runID, epoch)
+		if err != nil {
+			return err
+		}
+		var left, id int64
+		err = tx.QueryRowContext(ctx, `SELECT l.run_id, l.id`+leftUnmerged+`AND l.repo = $2 AND l.pr_number = $3`,
+			run.Limits.Projects, m.Repo, m.Number).Scan(&left, &id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errRunUnchanged
+		}
+		if err != nil {
+			return fmt.Errorf("find who left %s#%d: %w", m.Repo, m.Number, err)
+		}
+		a, err := lockAttempt(tx, left, id)
+		if err != nil {
+			return err
+		}
+		if a.MergeSHA != "" {
+			return errRunUnchanged
+		}
+		a.MergeSHA = m.MergeSHA
+		if _, err := tx.ExecContext(ctx, `UPDATE run_attempts SET merge_sha = $2 WHERE id = $1`, a.ID, a.MergeSHA); err != nil {
+			return fmt.Errorf("record the merge of %s#%d: %w", m.Repo, m.Number, err)
+		}
+		var state string
+		if err := tx.QueryRowContext(ctx, `SELECT state FROM tasks WHERE id = $1 FOR UPDATE`, a.Task).Scan(&state); err != nil {
+			return fmt.Errorf("lock task %s: %w", a.Task, err)
+		}
+		if err := moveAttemptTask(tx, s.nowFn(), a, state, eventID); err != nil {
+			return err
+		}
+		outcome = "ok"
+		return MergeEventPayload(tx, eventID, map[string]any{"task": a.Task, "attempt": a.ID, "left_by_run": left,
+			"repo": a.Repo, "pr_number": a.PRNumber, "merge_sha": a.MergeSHA})
+	})
 }
 
 // sentBack returns those of open that the runner has seen a person send back:
@@ -311,7 +392,7 @@ func sentBack(open []model.RunPullRequest, seen []model.SentBack) map[string]mod
 	out := map[string]model.SentBack{}
 	for _, p := range open {
 		for _, b := range seen {
-			if b.Repo == p.Repo && b.Number == p.Number && b.HeadSHA == p.HeadSHA && b.By != "" && b.At.After(p.Since) {
+			if p.GoOn && b.Repo == p.Repo && b.Number == p.Number && b.HeadSHA == p.HeadSHA && b.By != "" && b.At.After(p.Since) {
 				out[p.Task] = b
 			}
 		}

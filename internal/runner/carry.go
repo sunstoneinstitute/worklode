@@ -100,14 +100,14 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 		r.do(ctx, id, func(ctx context.Context) {
 			for _, act := range acts {
 				err := r.guarded(func() error { return r.carry(ctx, s, act) })
-				if waits := errors.Is(err, errTaken) || errors.Is(err, errHeld) || errors.Is(err, ErrRunBusy); !waits {
+				if waits := errors.Is(err, errTaken) || errors.Is(err, errHeld) || errors.Is(err, errLeft) || errors.Is(err, ErrRunBusy); !waits {
 					r.cfg.Metrics.action(act.Kind, err)
 				}
 				switch {
 				case mayNotLeave(err):
 					r.sayErr(s.Task+" park", r.byHand(ctx, s, err))
 					return
-				case errors.Is(err, errTaken), errors.Is(err, errHeld), errors.Is(err, ErrRunBusy):
+				case errors.Is(err, errTaken), errors.Is(err, errHeld), errors.Is(err, errLeft), errors.Is(err, ErrRunBusy):
 					r.quiet(s.Task + " " + string(act.Kind))
 					return // the next pass sees what there is to do instead
 				case err != nil:
@@ -524,7 +524,7 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
 		return err
 	}
-	sha, err := r.push(ctx, s, st.Save.SHA)
+	sha, yes, err := r.push(ctx, s, st.Save.SHA)
 	if refused(err) && !mayNotLeave(err) && !errors.Is(err, ErrHeadMoved) {
 		// It is tried again for a while. Until then the work must not be on
 		// this machine alone.
@@ -561,14 +561,26 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 		return err
 	}
 	r.say(s.Task, fmt.Sprintf("pushed %s to pull request #%d.", short(sha), pr.Number))
-	return nil
+	return r.armedSince(ctx, s, yes)
 }
 
 // push sends the attempt's branch to GitHub. The commit is written down
 // first: a head on GitHub that nobody here knows is somebody else's.
-func (r *Runner) push(ctx context.Context, s *seen, sha string) (string, error) {
+//
+// It pushes nothing that a person would have to look at who has said yes to
+// what is there now. The attempt is parked then, and the error is errLeft. It
+// also returns what people had said just before, for armedSince.
+func (r *Runner) push(ctx context.Context, s *seen, sha string) (string, Yes, error) {
+	number := s.PRNumber
+	if number == 0 && s.PR != nil {
+		number = s.PR.Number
+	}
+	yes, err := r.mayPush(ctx, s, number)
+	if err != nil {
+		return "", yes, err
+	}
 	now := r.cfg.Now()
-	err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
+	err = r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
 		if n := len(st.Heads); n == 0 || st.Heads[n-1] != sha {
 			heads := append(slices.Clone(st.Heads), sha)
 			st.Heads = heads[max(0, len(heads)-20):]
@@ -576,22 +588,22 @@ func (r *Runner) push(ctx context.Context, s *seen, sha string) (string, error) 
 		st.PushedAt = now
 	})
 	if err != nil {
-		return "", err
+		return "", yes, err
 	}
 	sctx, cancel := r.step(ctx)
 	defer cancel()
 	got, err := r.cfg.Repo.Push(sctx, s.Branch)
 	switch {
 	case errors.Is(err, ErrHeadMoved):
-		return "", err
+		return "", yes, err
 	case err != nil:
 		r.githubAway(ctx, err)
-		return "", fmt.Errorf("push %s: %w", s.Branch, err)
+		return "", yes, fmt.Errorf("push %s: %w", s.Branch, err)
 	case got != sha:
-		return "", fmt.Errorf("pushed %s where %s was saved", short(got), short(sha))
+		return "", yes, fmt.Errorf("pushed %s where %s was saved", short(got), short(sha))
 	}
 	r.note(run.ServiceGitHub, true)
-	return got, nil
+	return got, yes, nil
 }
 
 // rebase moves the change onto the newest default branch.
@@ -626,7 +638,8 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
 		return err
 	}
-	if _, err := r.push(ctx, s, sha); err != nil {
+	_, yes, err := r.push(ctx, s, sha)
+	if err != nil {
 		if errors.Is(err, ErrHeadMoved) {
 			r.forget(s.ID)
 			return nil // the next look at GitHub shows whose head it is
@@ -639,7 +652,7 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 		return err
 	}
 	r.say(s.Task, fmt.Sprintf("rebased onto the default branch and pushed %s.", short(sha)))
-	return nil
+	return r.armedSince(ctx, s, yes)
 }
 
 // rerun repeats the failed jobs of a check on the same commit.
@@ -695,6 +708,23 @@ func orNote(note string) string {
 func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	if s.PR == nil || head == "" {
 		return errors.New("there is no pull request to merge")
+	}
+	if main := s.PR.Main; main != "" {
+		// The rules allowed the merge on top of this commit. Without a merge
+		// queue nothing else notices that another change landed since.
+		sctx, cancel := r.step(ctx)
+		now, err := r.cfg.GitHub.DefaultBranchHead(sctx)
+		cancel()
+		r.githubAway(ctx, err)
+		if err != nil {
+			r.forget(s.ID)
+			return fmt.Errorf("read the default branch before the merge: %w", err)
+		}
+		if now != main {
+			r.forget(s.ID)
+			r.say(s.Task, "the default branch has moved since the last look. Looking again before the merge.")
+			return nil
+		}
 	}
 	if ok, err := r.mayStart(ctx, s.ID); err != nil || !ok {
 		return err
@@ -804,14 +834,15 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		if in.SavedAt, err = r.keepRest(ctx, s); err != nil {
 			return err
 		}
-		var left []string
-		if in.SavedAt, left, err = r.dropLanded(ctx, s, in.SavedAt); err != nil {
+		var copies Dropped
+		if in.SavedAt, copies, err = r.dropLanded(ctx, s, in.SavedAt); err != nil {
 			return err
 		}
 		note = sentence(r.st.attempt(&s.RunAttempt).leftNote(true), note)
-		if left = slices.DeleteFunc(left, func(name string) bool { return strings.Contains(note, name) }); len(left) > 0 {
+		if left := slices.DeleteFunc(copies.More, func(name string) bool { return strings.Contains(note, name) }); len(left) > 0 {
 			note = sentence("Work that did not land is in "+strings.Join(left, " and ")+".", note)
 		}
+		note = sentence(note, stuckNote(copies.Stuck))
 		if note != "" {
 			in.Note = &note
 			r.say(s.Task, note)
@@ -1074,6 +1105,7 @@ func (r *Runner) end(ctx context.Context, act run.Action) {
 			act.Note = sentence(act.Note, fmt.Sprintf("The disk of %s was too full to start an agent, first at %s and last at %s.",
 				hostname(), s.Full.From.UTC().Format("15:04"), s.Full.To.UTC().Format("15:04 UTC")))
 		}
+		act.Note = sentence(append(slices.Clone(s.First), act.Note, stuckNote(s.Stuck))...)
 	})
 	in := model.EndRunInput{Epoch: r.epochNow(), Reason: act.End, Note: act.Note}
 	if cur, err = r.cfg.Server.EndRun(ctx, r.cfg.RunID, in); err != nil {

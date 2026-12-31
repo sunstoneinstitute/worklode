@@ -169,6 +169,26 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 	if got := n.hub.git("for-each-ref", "refs/heads/worklode"); got != "" {
 		t.Errorf("copies are left:\n%s", got)
 	}
+
+	// A third run the same evening is more than the night may cost, and a runner
+	// that knows nothing of the first two leaves it alone.
+	run = n.run(true)
+	n.state = t.TempDir()
+	waits := n.serve(0, "--max-budget", "20")
+	want := fmt.Sprintf("Run %d is skipped: its budget is $20.00, and of the $20.00 for one night (--max-budget) runs %d, %d spent", run.ID, run.ID-2, run.ID-1)
+	for !strings.Contains(n.out.String(), want) {
+		if n.ctx.Err() != nil {
+			t.Fatalf("it does not say %q", want)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	n.must(waits.Process.Signal(os.Interrupt))
+	n.must(waits.Wait())
+	run, _, err = n.person.GetRun(n.ctx, run.ID)
+	n.must(err)
+	if run.Epoch != 0 {
+		t.Errorf("a runner took it: %+v", run)
+	}
 }
 
 // nightStory is a server, a project with one repository, and what a runner on a
@@ -268,13 +288,16 @@ func (n *nightStory) run(merge bool) model.Run {
 	return run
 }
 
-// serve starts `lode run serve` for a run.
-func (n *nightStory) serve(run int64) *exec.Cmd {
+// serve starts `lode run serve` for a run, or with 0 for any.
+func (n *nightStory) serve(run int64, more ...string) *exec.Cmd {
 	n.t.Helper()
-	cmd := exec.CommandContext(n.ctx, filepath.Join(n.bin, "lode"), "run", "serve", strconv.FormatInt(run, 10),
-		"--github-repo", nightRepo, "--github-app", "5", "--github-url", n.hub.url, "--git-url", "file://"+n.hub.dir,
+	args := []string{"run", "serve", "--github-repo", nightRepo, "--github-app", "5", "--github-url", n.hub.url, "--git-url", "file://" + n.hub.dir,
 		"--sandbox", "process", "--model", n.price.Model, "--author", "Night agents <agents@example.com>",
-		"--provider-url", modelProvider(n.t), "--max-output-tokens", "200", "--state-dir", n.state, "--interval", "1s")
+		"--provider-url", modelProvider(n.t), "--max-output-tokens", "200", "--state-dir", n.state, "--interval", "1s"}
+	if run != 0 {
+		args = append(args, strconv.FormatInt(run, 10))
+	}
+	cmd := exec.CommandContext(n.ctx, filepath.Join(n.bin, "lode"), append(args, more...)...)
 	cmd.Env = []string{
 		"PATH=" + n.bin + string(filepath.ListSeparator) + os.Getenv("PATH"), "HOME=" + n.t.TempDir(),
 		"LODE_SERVER=" + n.server, "CREDENTIALS_DIRECTORY=" + n.creds,
@@ -540,7 +563,11 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if behind > 0 {
 			status = "diverged"
 		}
-		reply(http.StatusOK, obj{"behind_by": behind, "status": status})
+		files := list{}
+		for _, name := range strings.Fields(h.git("diff", "--name-only", "--no-renames", from+"..."+to)) {
+			files = append(files, obj{"filename": name})
+		}
+		reply(http.StatusOK, obj{"behind_by": behind, "status": status, "files": files})
 	case "GET deployments":
 		if rest != "" {
 			reply(http.StatusOK, list{obj{"state": "success"}})

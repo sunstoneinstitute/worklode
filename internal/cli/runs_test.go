@@ -392,6 +392,11 @@ func TestReportGroupsByWhatHolds(t *testing.T) {
 	far := func(task, state string, needs model.MergeNeed) model.MergeWait {
 		return model.MergeWait{Task: task, Title: "Do " + model.Markdown(task), State: state, Needs: needs}
 	}
+	part := func(task string, needs model.MergeNeed) model.MergeWait {
+		w := far(task, "in_review", needs)
+		w.Parent = "WL-80"
+		return w
+	}
 	review := model.RunReportItem{Task: "WL-1", Title: "Add a column", Reason: model.ParkReview, PRNumber: 1, Repo: "a/b", Note: "it is a migration"}
 	const or = ", or let the next run do it.\n"
 	for name, tc := range map[string]struct {
@@ -417,6 +422,10 @@ func TestReportGroupsByWhatHolds(t *testing.T) {
 			[]string{"0 need you, $", "The next run goes on by itself with 1 task: WL-3."}},
 		"it needs a person as well": {[]model.RunReportItem{review, {Task: "WL-3", Title: "Drop a column", Reason: model.ParkReview, PRNumber: 3, Repo: "a/b", WaitsFor: holds("WL-1")}},
 			[]string{"2 need you, $", "Merge #3, or send it back. It may merge only after WL-1 is merged.\n"}},
+		"through a parent": {[]model.RunReportItem{review, waits("WL-3", 3, part("WL-1", model.NeedsMerge)), waits("WL-4", 4, part("WL-1", model.NeedsDeploy)), waits("WL-5", 5, holds("WL-1")...)},
+			[]string{"After that merge #3 (WL-3), #4 (WL-4, once WL-1 is deployed), #5 (WL-5)" + strings.TrimSpace(or) + " WL-3, WL-4 are part of WL-80, which deploys after WL-1.\n"}},
+		"through a parent, and it needs a person": {[]model.RunReportItem{{Task: "WL-3", Reason: model.ParkReview, PRNumber: 3, Repo: "a/b", WaitsFor: []model.MergeWait{part("WL-1", model.NeedsMerge)}}},
+			[]string{"It may merge only after WL-1 is merged (it is part of WL-80, which deploys after WL-1).\n"}},
 	} {
 		got := renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: testRun(), NeedsYou: tc.items}) })
 		for _, want := range tc.want {
@@ -453,9 +462,9 @@ func TestRunPlanRender(t *testing.T) {
 		p.Left = append(p.Left, model.RunLeftOut{Task: fmt.Sprintf("WL-9%d", i), Reason: "only a person may do it"})
 	}
 	p.Left = append(p.Left, model.RunLeftOut{Task: "WL-5", Reason: "it is blocked"})
-	p.WaitsFor = map[string][]model.MergeWait{"WL-3": holds("WL-1", "WL-2"), "WL-11": holds("WL-7")}
+	p.WaitsFor = map[string][]model.MergeWait{"WL-3": holds("WL-1", "WL-2"), "WL-11": {{Task: "WL-7", Parent: "WL-80"}}}
 	got := renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "ada") })
-	wantAll(t, got, "These can merge only after another task: WL-3 (after WL-1 and WL-2), WL-11 (after WL-7).", LocalTime(l.ExpiresAt), "worklode", "bug, chore", "3 at a time", "$60.00 in all, at most $10.00 for one task",
+	wantAll(t, got, "These can merge only after another task: WL-3 (after WL-1 and WL-2), WL-11 (after WL-7 as part of WL-80).", LocalTime(l.ExpiresAt), "worklode", "bug, chore", "3 at a time", "$60.00 in all, at most $10.00 for one task",
 		"1 restart after a crash and 2 repairs of failed checks", "lode run stop",
 		"no: every change waits for you", "migrations", "releases to production", "ada, who starts it",
 		"It can take 12 tasks now", "and 2 more\n", "leaves out 13 tasks", "only a person may do it: WL-90, WL-91, WL-92, WL-93, WL-94, WL-95 and 6 more")

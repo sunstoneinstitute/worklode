@@ -240,6 +240,11 @@ func needsOf(sc *Scenario, t *Task, read reading) *possibleTask {
 	}
 
 	after := slices.Clone(t.DeployAfter)
+	repaired := t.Work.Repair.Touches
+	if needsReview(repaired[:min(p.repairs, len(repaired))]) != "" && !approved && !read.unreviewed {
+		return nil
+	}
+
 	factors := []struct{ at, by float64 }{}
 	for i := range sc.Faults {
 		f := &sc.Faults[i]

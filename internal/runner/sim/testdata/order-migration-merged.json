@@ -1,7 +1,7 @@
 {
   "version": 1,
   "id": "order-migration-merged",
-  "source": "The same, and a person merges the migration during the night.",
+  "source": "The same, and a person merges the migration during the night, an hour after its checks passed. A run waits 15 idle minutes for that and then leaves the three changes behind it to the next run, which merges them without an agent. So 2 of 5 land.",
   "starts_at": "2026-12-01T20:00:00Z",
   "hours": 5,
   "limits": {"budget_usd": 25, "max_agents": 3, "per_task_usd": 4},

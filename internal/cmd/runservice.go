@@ -33,7 +33,8 @@ type service struct {
 	// the server. From then on the server's word counts.
 	tried map[int64]bool
 	told  map[string]string // what was said last, by subject
-	since time.Time         // since when the server does not answer
+	night nightCap
+	since time.Time // since when the server does not answer
 }
 
 // serveAll drives runs until a signal comes. It says at once what is wrong with
@@ -43,7 +44,9 @@ func serveAll(ctx context.Context, cmd *cobra.Command, o serveOptions, getenv fu
 	if o.stateDir, err = stateDir(o.stateDir); err != nil {
 		return err
 	}
-	s := &service{cmd: cmd, o: o, getenv: getenv, sigs: sigs, say: say, tried: map[int64]bool{}, told: map[string]string{}}
+	s := &service{cmd: cmd, o: o, getenv: getenv, sigs: sigs, say: say, tried: map[int64]bool{}, told: map[string]string{},
+		night: nightCap{micros: o.maxBudget, began: map[int64]time.Time{}}}
+	s.o.night = s.room
 	creds, _, _, err := s.connect()
 	if err != nil {
 		return err
@@ -61,31 +64,34 @@ func serveAll(ctx context.Context, cmd *cobra.Command, o serveOptions, getenv fu
 
 func (s *service) run(ctx context.Context) error {
 	waiting, last := false, int64(0)
+	done := map[int64]bool{} // the runs of this round
 	for {
 		found, left := s.look(ctx)
 		if left {
 			return nil
 		}
-		served := false
-		for _, id := range found {
+		found = slices.DeleteFunc(found, func(id int64) bool { return done[id] })
+		if len(found) > 0 {
+			// One at a time: what it spends counts for the next one. And each
+			// once, so that one that is over and still found does not keep the
+			// service busy.
+			id := found[0]
+			done[id] = true
 			left, err := s.serve(ctx, id)
 			switch {
 			case left, ctx.Err() != nil, errors.Is(err, runner.ErrOpenServer):
 				return err
 			case err != nil:
 				s.skip(id, err)
-				continue
+			default:
+				delete(s.told, strconv.FormatInt(id, 10))
+				if id != last {
+					waiting, last = false, id
+				}
 			}
-			delete(s.told, strconv.FormatInt(id, 10))
-			// One that is over and still found must not keep the service busy.
-			if served = id != last; served {
-				waiting, last = false, id
-			}
-			break
-		}
-		if served {
 			continue
 		}
+		clear(done)
 		if !waiting {
 			s.say("Waiting for a run in " + s.o.githubRepo + ".")
 			waiting = true
@@ -140,13 +146,14 @@ func (s *service) look(ctx context.Context) (found []int64, left bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type answer struct {
-		runs []model.Run
-		err  error
+		runs   []model.Run
+		recent []nightRun
+		err    error
 	}
 	got := make(chan answer, 1)
 	go func() {
-		runs, err := s.ask(ctx)
-		got <- answer{runs, err}
+		runs, recent, err := s.ask(ctx)
+		got <- answer{runs, recent, err}
 	}()
 	select {
 	case <-s.sigs:
@@ -156,7 +163,7 @@ func (s *service) look(ctx context.Context) (found []int64, left bool) {
 		if s.reached(a.err); a.err != nil {
 			return nil, false
 		}
-		found := s.pick(a.runs, runner.Name(s.o.stateDir), time.Now())
+		found := s.pick(a.runs, a.recent, runner.Name(s.o.stateDir), time.Now())
 		if len(found) == 0 {
 			return nil, false
 		}
@@ -194,45 +201,77 @@ func (s *service) permitted(ctx context.Context) error {
 	return nil
 }
 
-// ask returns the server's runs in the repository, oldest first.
-func (s *service) ask(ctx context.Context) ([]model.Run, error) {
+// ask returns the server's runs in the repository that are not over, oldest
+// first, and what counts for the cap of the night.
+func (s *service) ask(ctx context.Context) ([]model.Run, []nightRun, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	_, c, _, err := s.connect()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	list, _, err := c.ListRuns(ctx, model.RunListParams{Limit: 200})
+	list, _, err := c.ListRuns(ctx, model.RunListParams{Limit: maxListedRuns})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	list.Runs = slices.DeleteFunc(list.Runs, func(r model.Run) bool { return r.State != model.RunActive && r.OpenAttempts == 0 })
 	if len(list.Runs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
-	projects, _, err := c.ListProjects(ctx)
+	here, err := s.projects(ctx, c)
 	if err != nil {
-		return nil, err
-	}
-	here := map[string]bool{}
-	for _, p := range projects.Projects {
-		here[p.ID] = slices.ContainsFunc(p.Repos, func(r model.RepoMapping) bool { return strings.EqualFold(r.Repo, s.o.githubRepo) })
+		return nil, nil, err
 	}
 	list.Runs = slices.DeleteFunc(list.Runs, func(r model.Run) bool {
-		return len(r.Limits.Projects) == 0 || slices.ContainsFunc(r.Limits.Projects, func(p string) bool { return !here[p] })
+		return len(r.Limits.Projects) == 0 || slices.ContainsFunc(r.Limits.Projects, func(p string) bool { return !slices.Contains(here, p) })
 	})
+	if len(list.Runs) == 0 {
+		return nil, nil, nil
+	}
 	slices.SortFunc(list.Runs, func(a, b model.Run) int { return int(a.ID - b.ID) })
-	return list.Runs, nil
+	recent, err := s.night.recent(ctx, c, here, time.Now())
+	return list.Runs, recent, err
+}
+
+// projects returns those that work in the repository.
+func (s *service) projects(ctx context.Context, c *cli.Client) (here []string, err error) {
+	projects, _, err := c.ListProjects(ctx)
+	for _, p := range projects.Projects {
+		if slices.ContainsFunc(p.Repos, func(r model.RepoMapping) bool { return strings.EqualFold(r.Repo, s.o.githubRepo) }) {
+			here = append(here, p.ID)
+		}
+	}
+	return here, err
+}
+
+// room asks again whether a run fits into the night, once this runner drives it
+// and before it takes its first task. Two machines that take a run each at the
+// same moment see each other's here.
+func (s *service) room(ctx context.Context, c *cli.Client, r model.Run) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	now := time.Now()
+	here, err := s.projects(ctx, c)
+	if err != nil {
+		return fmt.Errorf("what the last runs spent is not known: %w", err)
+	}
+	recent, err := s.night.recent(ctx, c, here, now)
+	if err != nil {
+		return fmt.Errorf("what the last runs spent is not known: %w", err)
+	}
+	return s.night.refuse(r, recent, runner.Name(s.o.stateDir), now)
 }
 
 // pick leaves out what another runner drives and what this one must refuse. The
 // runs that this state directory drove before come first.
-func (s *service) pick(runs []model.Run, name string, now time.Time) (found []int64) {
+func (s *service) pick(runs []model.Run, recent []nightRun, name string, now time.Time) (found []int64) {
 	var others []int64
 	for _, r := range runs {
 		no := runner.CheckPolicy(r, rules.PolicyVersion)
 		if no == nil && r.State != model.RunEnded {
-			no = s.o.admit(r)
+			if no = s.o.admit(r); no == nil {
+				no = s.night.refuse(r, recent, name, now)
+			}
 		}
 		switch {
 		case !runner.Free(r, name, now):

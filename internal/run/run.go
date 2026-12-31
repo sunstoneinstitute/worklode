@@ -19,13 +19,13 @@ import (
 // PolicyVersion names this set of rules. It is recorded on every run
 // (WL-REQ-1343); change it whenever Decide, Classify or ReviewReason changes
 // behaviour.
-const PolicyVersion = "6"
+const PolicyVersion = "7"
 
 // policyDigest stands for what may merge without a person: the lists of
 // DefaultPolicy and the patterns beside them. It starts with the PolicyVersion
 // it was made for. TestPolicyDigest fails when they change and the version does
 // not, and says what to write here.
-const policyDigest = "6 a83fcd382366"
+const policyDigest = "7 daf02173aa5c"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
@@ -149,7 +149,20 @@ type PullRequest struct {
 	TakenOut    bool // somebody other than the merge queue took it out since it was last queued
 	Conflicting bool // GitHub says it does not merge cleanly
 	Behind      bool // its base is older than the default branch
-	Checks      []Check
+	// Queue is whether the repository merges through a merge queue, which tests
+	// a change on top of the newest default branch.
+	Queue bool
+	// Outdated is whether GitHub merges it only once it is on top of the newest
+	// default branch, and it is not.
+	Outdated bool
+	// Since are all files that changed on the default branch since the change
+	// left it, with the old names of renames. Nil means that nobody can say. It
+	// is read without a merge queue only, and once the checks are done.
+	Since []string
+	// Main is the commit of the default branch that Since goes up to. The runner
+	// merges only while it is the newest. The rules do not need it.
+	Main   string
+	Checks []Check
 	// ChecksDone is whether every required check on HeadSHA has a conclusion.
 	ChecksDone bool
 	// DeployOrder is what the commit status worklode/deploy-order says on

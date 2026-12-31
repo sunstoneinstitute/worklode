@@ -85,11 +85,12 @@ type Run struct {
 	OpenAttempts int          `json:"open_attempts"`
 	Attempts     []RunAttempt `json:"attempts,omitempty"`
 
-	// PullRequests are those that earlier runs opened in the run's projects,
-	// and left to a person, as long as this run could go on with them. Only the
-	// answer to a RunnerInput has them, and only while the run is active and
-	// not narrowed to named tasks. The runner looks at each on GitHub, and
-	// sends the ones a person sent back as NextAttemptInput.SentBack.
+	// PullRequests are those in the run's projects that a run, this one too,
+	// opened and left to a person, and that nobody has said are merged. Only the
+	// answer to a RunnerInput has them, and only while the run is active. The
+	// runner looks at each on GitHub. It sends the ones a person has merged as
+	// RunnerInput.Merged, and of those with GoOn the ones a person sent back as
+	// NextAttemptInput.SentBack. They are at most 50, the most useful first.
 	PullRequests []RunPullRequest `json:"pull_requests,omitempty"`
 }
 
@@ -106,6 +107,19 @@ type RunPullRequest struct {
 	// last attempt that answered one with a push, or that failed at it. An
 	// attempt cut short by money, a stop or an outage did neither.
 	Since time.Time `json:"since"`
+	// GoOn is whether this run could go on with it once a person has requested
+	// changes. It never does when it is narrowed to named tasks.
+	GoOn bool `json:"go_on"`
+}
+
+// MergedPullRequest is one of Run.PullRequests that a person has merged. The
+// runner names it only when it has seen on GitHub that it merged into the
+// default branch, and that MergeSHA is on that branch now: a server without
+// webhooks has nobody else to ask.
+type MergedPullRequest struct {
+	Repo     string `json:"repo"`
+	Number   int64  `json:"number"`
+	MergeSHA string `json:"merge_sha"` // 40 hex digits
 }
 
 // AttemptState is where one task is in a run.
@@ -147,10 +161,14 @@ const (
 
 // MergeOrder is what the deployDependsOn edges of a task say about the merge of
 // its change (WL-REQ-1901, Deploy order). They hold the merge and never the
-// work.
+// work. An edge of a task above it, at any level, counts as its own, unless it
+// points at a task that this one is part of. The commit status does not go that
+// far.
 type MergeOrder struct {
-	// After are the tasks at the other end of the edges, by number, whether or
-	// not they still hold the merge.
+	// After are the tasks whose work goes before this one, by number, whether or
+	// not they still hold the merge: those at the other end of the edges and all
+	// below them. A completed or abandoned task is not among them, nor is what is
+	// below it, since it satisfies an edge.
 	After []string `json:"after"`
 	// WaitsFor are those that hold it now. It goes by the rule of the commit
 	// status worklode/deploy-order, for the repository the change merges into.
@@ -163,6 +181,9 @@ type MergeWait struct {
 	Title Markdown  `json:"title"`
 	State string    `json:"state"`
 	Needs MergeNeed `json:"needs"`
+	// Parent is the task above the change whose edge it is, and empty for an
+	// edge of its own.
+	Parent string `json:"parent,omitempty"`
 }
 
 // MergeNeed is what has to happen to a task before the changes that wait for it
@@ -362,6 +383,10 @@ type RunnerInput struct {
 	// Agents says what the open agents have spent so far. It is all anybody
 	// knows of their cost when the runner never comes back.
 	Agents []AgentSpend `json:"agents,omitempty"`
+	// Merged goes with a heartbeat, again until the pull request is no longer
+	// among Run.PullRequests. The server records each as a merge of the run. It
+	// leaves out one that no run left in the run's projects, without an error.
+	Merged []MergedPullRequest `json:"merged,omitempty"`
 }
 
 // AgentSpend is what one agent has spent. The server keeps the highest number

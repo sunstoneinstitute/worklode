@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +23,12 @@ type Hub struct {
 
 	// Queue is whether the branch rules ask for a merge queue.
 	Queue bool
+	// UpToDate is whether they ask for a pull request on top of the newest
+	// default branch.
+	UpToDate bool
+	// Meanwhile is called while GitHub merges without a queue. When it says true,
+	// something else has landed in that moment, and GitHub does not merge.
+	Meanwhile func() bool
 	// Checks says what the one check of a head comes to. It passes by default.
 	Checks func(Head) run.Check
 	// Deploys says what comes of the deploy of a merged commit, by how often it
@@ -35,6 +42,9 @@ type Hub struct {
 	// Readers may write comments and nothing else. Everybody else may write to
 	// the repository.
 	Readers []string
+	// NoDisarm is whether GitHub refuses the runner to take back a person's order
+	// to merge.
+	NoDisarm bool
 
 	mu     sync.Mutex
 	prs    []*pull
@@ -60,6 +70,7 @@ type pull struct {
 	redeploys           []time.Time
 	says                []word
 	stranger            bool // somebody else opened it
+	yes                 runner.Yes
 }
 
 // word is what somebody wrote on a pull request.
@@ -75,7 +86,10 @@ type head struct {
 	runID    int64
 }
 
-var _ runner.GitHub = (*Hub)(nil)
+var (
+	_ runner.GitHub = (*Hub)(nil)
+	_ runner.Yeses  = (*Hub)(nil)
+)
 
 // NewHub returns GitHub without pull requests.
 func NewHub(calls *Calls, clock *Clock, origin Origin) *Hub {
@@ -144,6 +158,67 @@ func (h *Hub) MergeAs(number int64) {
 	h.land(h.prs[number-1], h.Clock.Now())
 }
 
+// Arm is a person telling GitHub to merge a pull request once its checks pass.
+func (h *Hub) Arm(number int64, by string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.play()
+	p := h.prs[number-1]
+	p.yes.Armed = by
+	h.armed(p)
+}
+
+// Approve is a person approving a pull request.
+func (h *Hub) Approve(number int64, by string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.prs[number-1].yes.Approved = by
+}
+
+// armed merges a pull request that a person has told GitHub to merge, if its
+// checks have passed. A push by the runner takes nothing back.
+func (h *Hub) armed(p *pull) {
+	if !p.Open || p.Queued || p.yes.Armed == "" || h.check(p).Conclusion != "success" {
+		return
+	}
+	at := h.check(p).FinishedAt
+	if p.yes.Armed = ""; h.Queue {
+		p.Queued, p.Dequeued, p.queuedAt, p.queuedHead = true, false, at, p.HeadSHA
+		return
+	}
+	h.land(p, at)
+}
+
+// Yes is for runner.Yeses.
+func (h *Hub) Yes(_ context.Context, number int64) (out runner.Yes, err error) {
+	err = h.do("github.Yes", func() error {
+		p, err := h.byNumber(number)
+		if err != nil {
+			return err
+		}
+		if out.HeadSHA = p.HeadSHA; p.Open {
+			out.Armed, out.Approved, out.Queued = p.yes.Armed, p.yes.Approved, p.Queued
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Disarm is for runner.Yeses.
+func (h *Hub) Disarm(_ context.Context, number int64) error {
+	return h.do("github.Disarm", func() error {
+		p, err := h.byNumber(number)
+		switch {
+		case err != nil:
+			return err
+		case h.NoDisarm:
+			return &runner.RefusedError{What: "take back the order to merge it", Err: errors.New("Resource not accessible by integration")} //nolint:staticcheck // GitHub's own words
+		}
+		p.yes.Armed = ""
+		return nil
+	})
+}
+
 // Standing is for runner.Reviews.
 func (h *Hub) Standing(_ context.Context, number int64) (out runner.Standing, err error) {
 	err = h.do("github.Standing", func() error {
@@ -199,6 +274,7 @@ func (h *Hub) play() {
 		if len(p.heads) == 0 || p.heads[len(p.heads)-1].sha != p.HeadSHA {
 			p.heads = append(p.heads, &head{sha: p.HeadSHA, at: now, attempts: 1, runID: p.Number*1000 + int64(len(p.heads))})
 		}
+		h.armed(p)
 		if p.Queued && now.Sub(p.queuedAt) >= h.QueueTime {
 			p.Queued = false
 			h.land(p, p.queuedAt.Add(h.QueueTime))
@@ -271,6 +347,9 @@ func (h *Hub) PullRequest(_ context.Context, branch string) (out *run.PullReques
 			c := h.check(p)
 			pr.Checks, pr.ChecksDone = []run.Check{c}, c.Conclusion != ""
 			pr.Behind, pr.Conflicting = h.Origin.Behind(pr.HeadSHA), h.Origin.Conflicts(pr.HeadSHA)
+			if pr.Queue, pr.Outdated = h.Queue, h.UpToDate && pr.Behind; !h.Queue && pr.ChecksDone {
+				pr.Main, pr.Since = h.Origin.Main(), h.Origin.Since(pr.HeadSHA)
+			}
 		}
 		out = &pr
 		return nil
@@ -361,9 +440,26 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time
 		if h.Origin.Conflicts(sha) {
 			return &runner.RefusedError{What: "merge", Err: errors.New("it conflicts")}
 		}
+		if h.UpToDate && h.Origin.Behind(sha) {
+			return &runner.RefusedError{What: "merge", Err: errors.New("the head branch is not up to date with the base branch")}
+		}
+		if mine, theirs := slices.Sorted(maps.Keys(h.Origin.Files(p.branch))), h.Origin.Since(sha); untested(mine, theirs) {
+			h.problem("asked to merge #%d with %v, and its checks never saw %v", number, mine, theirs)
+		}
+		if h.Meanwhile != nil && h.Meanwhile() {
+			return errors.New("the default branch moved while GitHub merged")
+		}
 		h.land(p, h.Clock.Now())
 		return nil
 	})
+}
+
+// untested is whether two changes may break each other although each one passed
+// its checks alone.
+func untested(mine, theirs []string) bool {
+	code := func(f string) bool { return !strings.HasSuffix(f, ".md") }
+	both := func(f string) bool { return slices.Contains(theirs, f) }
+	return slices.ContainsFunc(mine, both) || slices.ContainsFunc(mine, code) && slices.ContainsFunc(theirs, code)
 }
 
 // Unqueue is for runner.GitHub.

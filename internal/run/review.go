@@ -30,6 +30,9 @@ type Policy struct {
 	// check makes them again and compares. List exactly what it compares, and
 	// nothing that agents read: what is made from an unread text is unread too.
 	Generated []string
+	// Records are files of data beside documents. Nothing builds, runs or
+	// publishes anything from them, so their kind needs no rule that reads it.
+	Records []string
 	// Starters are the packages, by their import paths, whose functions take a
 	// program or its arguments from their caller. Code that uses one goes to a
 	// person whenever it changes, since the change may decide what is started.
@@ -147,6 +150,7 @@ func DefaultPolicy() Policy {
 		Generated: []string{
 			// scripts/check-generated.sh and scripts/check-openapi-client.sh.
 			"internal/api/*_templ.go", "internal/ui/*_templ.go", "internal/ui/assets/app.css", "web/app/src/api/schema.d.ts"},
+		Records:  []string{"docs/research/**/*.jsonl", "docs/research/**/*.tsv"},
 		Starters: []string{"**/internal/gitexec", "**/internal/refrename", "**/internal/hookrun", "**/internal/hookcmd", "**/internal/runner", "**/internal/runner/**"},
 		Harmless: []string{
 			"github.com/sunstoneinstitute/worklode/**",

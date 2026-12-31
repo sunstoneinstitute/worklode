@@ -1,6 +1,10 @@
 package runner_test
 
 import (
+	"encoding/pem"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -148,20 +152,20 @@ func TestDropLanded(t *testing.T) {
 				dir = o.bareDir(t)
 				repo = o.open(dir)
 			}
-			if _, _, err := repo.DropLanded(t.Context(), task, head, strings.Repeat("ab", 20)); err == nil {
+			if _, err := repo.DropLanded(t.Context(), task, head, strings.Repeat("ab", 20)); err == nil {
 				t.Error("it did not mind that the merge is not on the default branch")
 			}
 			if got, err := repo.SavedCopies(t.Context()); err != nil || len(got) != 3 {
 				t.Fatalf("GitHub has the copies %q, %v", got, err)
 			}
 			for range 2 { // a kill may have come after the first time
-				dropped, left, err := repo.DropLanded(t.Context(), task, head, merge)
+				got, err := repo.DropLanded(t.Context(), task, head, merge)
 				if err != nil {
 					t.Fatal(err)
 				}
 				there := sh(t, o.url, "for-each-ref", "refs/heads/"+name) != ""
-				if there != tc.stays || slices.Contains(left, name) != tc.stays || tc.stays && len(dropped) > 0 {
-					t.Errorf("deleted %q, left %q, and it is there: %t", dropped, left, there)
+				if there != tc.stays || slices.Contains(got.More, name) != tc.stays || tc.stays && len(got.Gone) > 0 || len(got.Stuck) > 0 {
+					t.Errorf("it says %+v, and it is there: %t", got, there)
 				}
 			}
 			if got, err := repo.SavedCopies(t.Context()); err != nil || !slices.Contains(got, runner.SavedPrefix+"WL-70-other") || !slices.Contains(got, runner.SavedPrefix+task+"-too") {
@@ -236,6 +240,169 @@ func TestCopyThatCannotBeLookedAt(t *testing.T) {
 	n.play()
 	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || n.calls.Count("repo.DropLanded") != 3 || n.calls.Count("repo.SavedCopies") > 3 {
 		t.Errorf("it came to\n%s", n.story())
+	}
+}
+
+// TestSavedCopiesOnAnEmptyDirectory lists them before anything has been fetched.
+func TestSavedCopiesOnAnEmptyDirectory(t *testing.T) {
+	o := newOrigin(t)
+	name := runner.SavedPrefix + "WL-70-other"
+	o.copies(name)
+	repo := o.open(filepath.Join(t.TempDir(), "state", "repos", "new.git"))
+	if got, err := repo.SavedCopies(t.Context()); err != nil || !slices.Equal(got, []string{name}) {
+		t.Errorf("GitHub has the copies %q, %v", got, err)
+	}
+}
+
+// TestCopyThatMayNotBeDeleted is a refusal, which no other try changes.
+func TestCopyThatMayNotBeDeleted(t *testing.T) {
+	const name = runner.SavedPrefix + task
+	land := func(t *testing.T, o *origin) (head, merge string) {
+		ws, base := o.workspace(o.repo)
+		write(t, ws, "a.txt", "1\n")
+		commit(t, ws, "Add a")
+		head = save(t, o.repo, export(t, ws, base)).SHA
+		if _, err := o.repo.PushSaved(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+		return head, o.land(head)
+	}
+	look := func(t *testing.T, o *origin, repo *runner.GitRepo, head, merge, why string) {
+		t.Helper()
+		got, err := repo.DropLanded(t.Context(), task, head, merge)
+		if err != nil || !slices.Equal(got.Stuck, []string{name}) || len(got.Gone)+len(got.More) > 0 || got.Why != why {
+			t.Errorf("it says %+v, %v", got, err)
+		}
+		if sh(t, o.url, "for-each-ref", "refs/heads/"+name) == "" {
+			t.Error("the copy is gone")
+		}
+	}
+	t.Run("a protected branch", func(t *testing.T) {
+		o := newOrigin(t)
+		head, merge := land(t, o)
+		sh(t, o.url, "config", "receive.denyDeletes", "true")
+		look(t, o, o.repo, head, merge, "deletion prohibited")
+	})
+	t.Run("a credential that may not", func(t *testing.T) {
+		o := newOrigin(t)
+		head, merge := land(t, o)
+		away := false
+		git := &cgi.Handler{Path: filepath.Join(sh(t, "", "--exec-path"), "git-http-backend"),
+			Env: []string{"GIT_PROJECT_ROOT=" + filepath.Dir(o.url), "GIT_HTTP_EXPORT_ALL=1"}}
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case !strings.Contains(r.URL.String(), "git-receive-pack"):
+				git.ServeHTTP(w, r)
+			case away:
+				http.Error(w, "try again", http.StatusBadGateway)
+			default:
+				http.Error(w, "Permission to o/r.git denied to somebody.", http.StatusForbidden)
+			}
+		}))
+		defer srv.Close()
+		ca := filepath.Join(t.TempDir(), "ca.pem")
+		if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GIT_SSL_CAINFO", ca)
+		t.Setenv("no_proxy", "127.0.0.1")
+		repo, err := runner.NewRepo(runner.RepoConfig{
+			Dir: o.bare, URL: srv.URL + "/" + filepath.Base(o.url), Token: runner.FixedToken("ghs_x"), AuthorName: "Agent", AuthorEmail: "agent@example.com",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		look(t, o, repo, head, merge, "its credential may not (403)")
+		away = true
+		if got, err := repo.DropLanded(t.Context(), task, head, merge); err == nil || len(got.Stuck) > 0 {
+			t.Errorf("it takes GitHub being away for a refusal: %+v, %v", got, err)
+		}
+	})
+}
+
+// TestCopiesHoldNothingUp plays a night with trouble around old copies beside
+// one without any: nothing else is done differently, or later.
+func TestCopiesHoldNothingUp(t *testing.T) {
+	old := runnertest.Branch("WL-11")
+	play := func(fault string, refuse bool) *night {
+		n := one(t, nil, good)
+		n.remote.PushAs(old, runnertest.Commit{Msg: "Do it", Files: map[string]string{"old.txt": "done"}})
+		if _, err := n.hub.OpenPullRequest(t.Context(), old, "Do it", ""); err != nil {
+			t.Fatal(err)
+		}
+		if fault != "" || refuse {
+			n.remote.PushAs(runner.SavedPrefix+old, runnertest.Commit{Msg: "Begin", Files: map[string]string{"old.txt": "done"}})
+		}
+		n.hub.MergeAs(1)
+		_ = n.clock.Sleep(t.Context(), 2*time.Hour)
+		n.remote.NoDelete = refuse
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			if name == fault && !(name == "repo.DropLanded" && n.calls.Count(name) > 1) { // the second is about its own task
+				return runnertest.Fail
+			}
+			return runnertest.None
+		}
+		n.play()
+		return n
+	}
+	// The questions about an old copy itself come on top. That GitHub is up is
+	// not one of them.
+	calls := func(n *night) []string {
+		return slices.DeleteFunc(n.calls.Names(), func(name string) bool {
+			return name == "repo.SavedCopies" || name == "repo.DropLanded" || name == "github.PullRequest" || name == "github.Deploy" || name == "state"
+		})
+	}
+	quiet := play("", false)
+	want := calls(quiet)
+	for what, n := range map[string]*night{
+		"they cannot be listed":   play("repo.SavedCopies", false),
+		"one cannot be looked at": play("repo.DropLanded", false),
+		"one may not be deleted":  play("", true),
+	} {
+		if got := calls(n); !slices.Equal(got, want) {
+			at := 0
+			for at < min(len(got), len(want)) && got[at] == want[at] {
+				at++
+			}
+			t.Errorf("%s: from step %d on it did %q, and without that %q", what, at, got[at:min(at+9, len(got))], want[at:min(at+9, len(want))])
+		}
+		if a, b := n.attempt("WL-1"), quiet.attempt("WL-1"); !a.StartedAt.Equal(b.StartedAt) || a.State != model.AttemptLanded || !a.EndedAt.Equal(*b.EndedAt) {
+			t.Errorf("%s: the task went from %s to %s, and without that from %s to %s", what, a.StartedAt, a.EndedAt, b.StartedAt, b.EndedAt)
+		}
+		names := n.calls.Names()
+		if claim, list := slices.Index(names, "server.NextAttempt"), slices.Index(names, "repo.SavedCopies"); claim > list {
+			t.Errorf("%s: the copies were listed before the first task was asked for", what)
+		}
+	}
+}
+
+// TestRefusedCopyIsNamedOnce asks a person to delete what the runner may not,
+// and does not ask GitHub again.
+func TestRefusedCopyIsNamedOnce(t *testing.T) {
+	n := one(t, nil, good)
+	n.remote.NoDelete = true
+	branch, own := runnertest.Branch("WL-11"), runner.SavedPrefix+runnertest.Branch("WL-1")
+	old := runner.SavedPrefix + branch
+	n.remote.PushAs(own, runnertest.Commit{Msg: "Begin", Files: map[string]string{"first.txt": "1"}})
+	n.remote.PushAs(old, runnertest.Commit{Msg: "Begin", Files: map[string]string{"old.txt": "done"}})
+	n.remote.PushAs(branch, runnertest.Commit{Msg: "Do it", Files: map[string]string{"old.txt": "done"}})
+	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do it", ""); err != nil {
+		t.Fatal(err)
+	}
+	n.hub.MergeAs(1)
+	_ = n.clock.Sleep(t.Context(), 2*time.Hour)
+	n.until(func() bool { return n.said(old + " stays") })
+	n.start()
+	n.play2()
+	a, end := n.attempt("WL-1"), n.server.Record().EndNote
+	if want := "A person can delete " + own; a.State != model.AttemptLanded || strings.Count(a.Note, want) != 1 || strings.Contains(a.SavedAt, own) {
+		t.Errorf("the task came to %s, %q, with its work at %q", a.State, a.Note, a.SavedAt)
+	}
+	if strings.Count(end, "A person can delete "+old+": all of it has landed") != 1 {
+		t.Errorf("the run's note is %q", end)
+	}
+	if n.calls.Count("repo.DropLanded") != 2 || n.said("Trouble") {
+		t.Errorf("it looked %d times\n%s", n.calls.Count("repo.DropLanded"), n.story())
 	}
 }
 
