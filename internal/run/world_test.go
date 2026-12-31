@@ -1196,6 +1196,7 @@ func TestDeployNights(t *testing.T) {
 			switch {
 			case undeployed > 1 && strings.Contains(j.Note, "until a deploy is confirmed"):
 			case strings.Contains(j.Note, "GitHub could not be reached"): // at the end, whatever held it before
+			case strings.Contains(j.Note, "while it is tried again"): // the end came during a repeat
 			case j.State == model.AttemptLanded, broken, j.ParkReason == model.ParkDeploy:
 			case j.ParkReason != model.ParkStopped, !strings.Contains(j.Note, "depend on it"):
 				w.failf("%s ends as %s %s: %s", j.Task, j.State, j.ParkReason, j.Note)

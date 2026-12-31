@@ -97,7 +97,7 @@ func (p *pass) readDeploys() {
 		}
 		for _, a := range p.open { // on its way to the default branch
 			going := a.PR != nil && !a.PR.Dequeued && (a.PR.Queued || a.State == model.AttemptMerging)
-			if d.turn == 0 && a.Repo == repo && !isMerged(a) && going && p.held(a) == "" && p.order(a) == "" {
+			if d.turn == 0 && a.Repo == repo && !isMerged(a) && going && p.held(a) == "" {
 				d.turn, d.turnTask = a.ID, a.Task
 			}
 		}
@@ -157,7 +157,7 @@ func (p *pass) held(a Attempt) string {
 		names = append(names, f.Task)
 	}
 	those := "the " + notOnDev + strings.Join(names, " and of ")
-	if !d.trying && len(d.parked) == 0 && !slices.ContainsFunc(d.failed, func(f Attempt) bool { return f.Deploy == DeployFailed }) {
+	if len(d.parked) == 0 && !slices.ContainsFunc(d.failed, func(f Attempt) bool { return f.Deploy == DeployFailed }) {
 		those += unconfirmed
 	} else {
 		those += " failed"
