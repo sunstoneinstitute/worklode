@@ -290,7 +290,15 @@ func Drafts(seed int64) *Scenario {
 			s.Faults = append(s.Faults, Fault{Kind: kind, Task: id, When: When{Task: id, Event: event, Nth: nth, DelayMin: delay}, Params: Params{During: during}})
 		}
 		if g.chance(0.6) {
-			switch g.between(0, 3) {
+			switch g.between(0, 5) {
+			case 4, 5: // while the runner is dead, which has made it ready, and queued it or not
+				event, delay, down := "queued", 0.5, g.between(3, 30)
+				if g.chance(0.6) {
+					event, delay = "checks_green", 0.1
+				}
+				kill := Params{DownMin: new(float64(down)), AgentsToo: new(g.chance(0.3))}
+				s.Faults = append(s.Faults, Fault{Kind: KillController, When: When{Task: id, Event: event, Nth: 1, DelayMin: delay}, Params: kill})
+				add(PersonDrafts, event, 1, float64(g.between(1, down-1)), nil)
 			case 0: // ready, and not queued yet
 				add(PersonDrafts, "checks_green", g.between(1, 2), 0.1, nil)
 			case 1:

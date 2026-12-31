@@ -39,6 +39,9 @@ const (
 	// DayNamed has the owner name every task with an open pull request for the
 	// next run, some with a word on what to change.
 	DayNamed Day = "sent-back-named"
+	// DayDrafts is the same, and people also make the pull requests drafts: in
+	// the day, or in the next night.
+	DayDrafts Day = "sent-back-drafts"
 	// DayReviews has a person merge by hand what waits for a review, and leave
 	// the rest to the next run, without naming anything (byhand.go).
 	DayReviews Day = "reviews"
@@ -48,13 +51,13 @@ const (
 )
 
 // answers is whether people write on the pull requests.
-func (d Day) answers() bool { return d == DaySentBack || d == DayNamed }
+func (d Day) answers() bool { return d == DaySentBack || d == DayNamed || d == DayDrafts }
 
 // reviews is whether a person merges by hand what waits for a review.
 func (d Day) reviews() bool { return d == DayReviews || d == DayReviewsNamed }
 
 // Days are all of them.
-var Days = []Day{DayNobody, DayOwner, DayCloses, DaySentBack, DayNamed, DayReviews, DayReviewsNamed}
+var Days = []Day{DayNobody, DayOwner, DayCloses, DaySentBack, DayNamed, DayDrafts, DayReviews, DayReviewsNamed}
 
 // How a first night leaves a task that did not land.
 const (

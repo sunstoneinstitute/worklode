@@ -65,7 +65,7 @@ func main() {
 	flag.BoolVar(&o.inOrder, "in-order", false, "have some tasks of the random scenarios deploy after others")
 	flag.StringVar(&o.changes, "changes", "", "have the random scenarios change the files of real changes, from this file: one change a line, its paths with tabs between them")
 	flag.BoolVar(&o.deaf, "no-webhooks", false, "have GitHub tell the server nothing, as before the app is installed")
-	flag.StringVar(&o.twice, "twice", "", "play each night and the one after it on what it left, with the new controller; between them \"nobody\" does anything, or the \"owner\" merges what is ready and names the rest, or \"owner-closes\" what is not ready too, or people answer the pull requests (\"sent-back\"), or name their tasks (\"sent-back-named\"), or a person merges what waits for a review (\"reviews\"), and names one of the rest (\"reviews-named\")")
+	flag.StringVar(&o.twice, "twice", "", "play each night and the one after it on what it left, with the new controller; between them \"nobody\" does anything, or the \"owner\" merges what is ready and names the rest, or \"owner-closes\" what is not ready too, or people answer the pull requests (\"sent-back\"), or name their tasks (\"sent-back-named\"), or also make them drafts (\"sent-back-drafts\"), or a person merges what waits for a review (\"reviews\"), and names one of the rest (\"reviews-named\")")
 	flag.BoolVar(&o.newMachine, "new-machine", false, "with -twice, give the second night a runner that has none of the first one's files")
 	flag.Int64Var(&o.seed, "seed", 1, "the first random scenario's seed")
 	flag.StringVar(&o.write, "write", "", "write the random scenarios to this directory and play nothing")

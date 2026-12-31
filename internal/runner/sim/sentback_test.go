@@ -61,7 +61,7 @@ func TestJudgeAnswers(t *testing.T) {
 func TestSentBack(t *testing.T) {
 	needsPostgres(t)
 	at := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
-	for _, day := range []Day{DaySentBack, DayNamed} {
+	for _, day := range []Day{DaySentBack, DayNamed, DayDrafts} {
 		t.Run(string(day), func(t *testing.T) {
 			t.Parallel()
 			sc := &Scenario{Version: 1, ID: "sent-back", StartsAt: at, Hours: 2,
@@ -77,7 +77,10 @@ func TestSentBack(t *testing.T) {
 				answers[f.Answer] = f.Became
 			}
 			want := dayAnswers
-			if day == DayNamed {
+			switch day {
+			case DayDrafts:
+				want = draftAnswers
+			case DayNamed:
 				// The checks of all of them have passed, so nobody can say
 				// "once they do".
 				want = slices.DeleteFunc(slices.Clone(namedAnswers), func(a Answer) bool { return a == ArmsIt })

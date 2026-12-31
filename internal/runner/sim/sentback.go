@@ -56,11 +56,15 @@ const (
 	NamesIt      Answer = "named for the next run, with a comment"
 	NamesBare    Answer = "named for the next run, without a word"
 	ArmsIt       Answer = "to merge once its checks pass, and named for the next run"
+	DraftsIt     Answer = "changes requested, and made a draft"
+	DraftsAtWork Answer = "named with a comment, and made a draft while an agent works on it"
+	DraftsAway   Answer = "named with a comment, and made a draft while the runner is dead"
 )
 
 var (
 	dayAnswers   = []Answer{AsksChanges, OnlyComments, PushesCommit, ClosesIt, MergesIt, TakesItBack, ApprovesNow}
 	namedAnswers = []Answer{NamesIt, NamesBare, AsksChanges, ArmsIt}
+	draftAnswers = []Answer{DraftsIt, DraftsAtWork, DraftsAway}
 )
 
 // answered is one such pull request, as it was when the second night began.
@@ -74,7 +78,7 @@ type answered struct {
 
 // goesOn is whether the next run may work on it.
 func (a Answer) goesOn() bool {
-	return a == AsksChanges || a == NamesIt || a == NamesBare || a == ArmsIt
+	return a == AsksChanges || a == NamesIt || a == NamesBare || a == ArmsIt || slices.Contains(draftAnswers, a)
 }
 
 // told is a prompt that a runner wrote for an agent.
@@ -160,8 +164,11 @@ func (g githubPort) Comments(_ context.Context, number int64, since time.Time) (
 // run.
 func (n *night) answerAll(day Day) (all []answered, named []string) {
 	w, choices := n.w, dayAnswers
-	if day == DayNamed {
+	switch day {
+	case DayNamed:
 		choices = namedAnswers
+	case DayDrafts:
+		choices = draftAnswers
 	}
 	i := 0 // where a scenario begins in the list
 	for _, c := range []byte(w.sc.ID) {
@@ -199,6 +206,12 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 			ask(aWriter, saidChanges)
 		case NamesIt, OnlyComments:
 			ask(theOwner, saidComment)
+		case DraftsIt:
+			ask(aWriter, saidChanges)
+			w.hub.setDraft(pr, true, aPerson)
+		case DraftsAtWork, DraftsAway:
+			ask(theOwner, saidComment)
+			w.draftsLater(pr.task, a.answer == DraftsAway)
 		case PushesCommit:
 			w.hub.personPushes(pr.task, pr.branch)
 		case ClosesIt:
@@ -221,12 +234,28 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 			ask(aWriter, saidChanges)
 			w.hub.say(pr, aWriter, saidApproved, "")
 		}
-		if day == DayNamed {
+		if day != DaySentBack {
 			named = append(named, pr.task.ref)
 		}
 		all = append(all, a)
 	}
 	return all, named
+}
+
+// draftsLater has a person make a task's pull request a draft in the second
+// night: while an agent works on it, when the run has made it a draft itself, or
+// while the runner is dead that has just made it ready.
+func (w *World) draftsLater(t *taskTruth, away bool) {
+	add := func(kind, event string, delay float64, p Params) {
+		when := When{Task: t.ID, Event: event, Nth: t.events[event] + 1, DelayMin: delay}
+		w.faults = append(w.faults, &firing{Fault: Fault{Kind: kind, Task: t.ID, When: when, Params: p}})
+	}
+	if !away {
+		add(PersonDrafts, "started", 1, Params{})
+		return
+	}
+	add(KillController, "checks_green", 0.1, Params{DownMin: new(10.0), AgentsToo: new(false)})
+	add(PersonDrafts, "checks_green", 4, Params{})
 }
 
 // judgeAnswers looks at what the second night made of them. Agents counts
