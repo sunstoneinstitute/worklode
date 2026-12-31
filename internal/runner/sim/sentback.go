@@ -248,7 +248,7 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 func (w *World) draftsLater(t *taskTruth, away bool) {
 	add := func(kind, event string, delay float64, p Params) {
 		when := When{Task: t.ID, Event: event, Nth: t.events[event] + 1, DelayMin: delay}
-		w.faults = append(w.faults, &firing{Fault: Fault{Kind: kind, Task: t.ID, When: when, Params: p}})
+		w.faults = append(w.faults, &firing{Fault: Fault{Kind: kind, Task: t.ID, When: when, Params: p}, second: true})
 	}
 	if !away {
 		add(PersonDrafts, "started", 1, Params{})

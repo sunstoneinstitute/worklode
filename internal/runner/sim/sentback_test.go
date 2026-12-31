@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -97,6 +98,13 @@ func TestSentBack(t *testing.T) {
 					t.Log(line)
 				}
 				t.Errorf("%v: %+v\n%v", p.Broken, p.Findings, p.Fates)
+			}
+			// While an agent works the run has made it a draft itself.
+			trace := strings.Join(p.Trace, "\n")
+			for _, want := range []string{"FAULT person_drafts T2: missed", "FAULT person_drafts T3: hit"} {
+				if day == DayDrafts && !strings.Contains(trace, want) {
+					t.Errorf("the second night has no %q", want)
+				}
 			}
 		})
 	}

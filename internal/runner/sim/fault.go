@@ -8,6 +8,9 @@ import (
 type firing struct {
 	Fault
 	armed bool // its moment is known, so it is not waited for any more
+	// second says that it belongs to the second of two nights, which has no
+	// faults of the scenario.
+	second bool
 	// outcome says what became of it: "" while its moment has not come.
 	outcome faultOutcome
 }
@@ -52,7 +55,7 @@ func (w *World) arm() {
 
 // fire makes a fault happen.
 func (w *World) fire(f *firing) {
-	if w.calm {
+	if w.calm && !f.second {
 		return
 	}
 	hit := w.strike(f)
