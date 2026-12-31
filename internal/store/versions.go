@@ -109,16 +109,18 @@ func carryDocMarks(tx *sql.Tx, docID int64, version int) error {
 // at an older version than the rule's accepted one to that version
 // (WL-REQ-1298). An accepted spec is bumped first, so its prior version
 // keeps the rule versions it showed, and the sections whose rule moved are
-// stamped revised in the new version; a draft spec follows without a bump.
-// landing is the spec whose own accept lands the rules, 0 for none: it shows
-// them in the version that lands, so it moves without a bump of its own. It
-// returns the other accepted specs it bumped, with their new versions. change
-// is bumpDocVersion's.
+// stamped revised in the new version; a draft spec follows without a bump. The
+// specs of a closed project keep the text they had, as a withdrawn one does:
+// nobody could approve another there. landing is the spec whose own accept
+// lands the rules, 0 for none: it shows them in the version that lands, so it
+// moves without a bump of its own. It returns the other accepted specs it
+// bumped, with their new versions. change is bumpDocVersion's.
 func moveSpecsToAcceptedRules(tx *sql.Tx, ruleIDs []int64, landing int64, change string) (map[int64]int, error) {
 	rows, err := tx.Query(
 		`SELECT DISTINCT dr.doc_id, d.status, d.version FROM doc_rules dr
 		   JOIN rules r ON r.id = dr.rule_id
 		   JOIN docs d ON d.id = dr.doc_id
+		   JOIN projects p ON p.id = d.project_id AND p.closed_at IS NULL
 		  WHERE dr.rule_id = ANY($1) AND r.status = 'accepted' AND dr.rule_version < r.version
 		    AND d.kind <> 'plan' AND d.deleted_at IS NULL
 		    AND d.status IN ('draft', 'accepted')

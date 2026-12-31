@@ -508,10 +508,10 @@ func (s *server) progressAccept(w http.ResponseWriter, r *http.Request) {
 
 // progressWriteOutcome bounds a store error to one of the write metric's
 // outcomes: "refused" is the act declined — an unknown document, an actor
-// who is not the owner — and "error" is a fault. Every write on this page
-// classifies its store errors through this one function.
+// who is not the owner, a closed project — and "error" is a fault. Every write
+// on this page classifies its store errors through this one function.
 func progressWriteOutcome(err error) string {
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrForbidden) {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrForbidden) || errors.Is(err, store.ErrProjectClosed) {
 		return "refused"
 	}
 	if errors.As(err, new(*store.ChangedError)) {

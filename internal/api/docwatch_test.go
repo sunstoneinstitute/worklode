@@ -706,3 +706,34 @@ func TestDocWatchRejectionCompletesReview(t *testing.T) {
 		t.Errorf("open approval on version 2 = %v, %v, want true", open, err)
 	}
 }
+
+// closeInvestigation makes a project one that ran through its stages and is
+// closed.
+func closeInvestigation(t *testing.T, st *store.Store, project string) {
+	t.Helper()
+	if err := st.CreateActor(t.Context(), "closer", "human", "Closer", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DBForTests().Exec(`UPDATE projects SET closed_at = now(), closed_by = 'closer',
+		approval_flow = '{"flow": {"name": "story", "milestones": [{"title": "Report", "deliverables": [{"name": "Report", "stage": "report"}]}]}}'
+		WHERE id = $1`, project); err != nil {
+		t.Fatalf("close %s: %v", project, err)
+	}
+}
+
+// TestDocWatchPassesOverAClosedProject: an event from just before the close
+// asks for nothing any more, and does not hold up the queue behind it.
+func TestDocWatchPassesOverAClosedProject(t *testing.T) {
+	t.Parallel()
+	f := newDocWatchFixture(t)
+	submitted, accepted := f.submitted(t, 1), f.accepted(t, 1)
+	closeInvestigation(t, f.st, "proj")
+	for _, ev := range []store.Event{submitted, accepted} {
+		if got := f.handle(t, ev); got != eventbus.OutcomeSuppressed {
+			t.Errorf("%s = %v, want suppressed", ev.Type, got)
+		}
+	}
+	if tasks := f.tasksAbout(t); len(tasks) != 0 {
+		t.Errorf("tasks minted in a closed project: %+v", tasks)
+	}
+}

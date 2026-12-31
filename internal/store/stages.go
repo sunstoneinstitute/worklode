@@ -247,10 +247,11 @@ func (s *Store) ProjectStage(ctx context.Context, projectID string) (*model.Proj
 	return out, err
 }
 
-// stageStanding is the stage answer with what the act also checks.
+// stageStanding is the stage answer with what the two acts also check.
 type stageStanding struct {
 	model.ProjectStage
 	hasStages  bool
+	leftOpen   string // the kinds of work the close would leave open, in words
 	leadName   string
 	deputyName string
 }
@@ -261,7 +262,7 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 		return nil, err
 	}
 	st := &stageStanding{hasStages: f.HasStages()}
-	st.Project, st.SeededBy = projectID, f.SeededBy
+	st.Project, st.SeededBy, st.ClosedBy = projectID, f.SeededBy, f.ClosedBy
 	if err := q.QueryRowContext(ctx,
 		`SELECT coalesce(l.actor_id, ''), coalesce(nullif(la.display_name, ''), l.actor_id, ''),
 		        coalesce(d.actor_id, ''), coalesce(nullif(da.display_name, ''), d.actor_id, '')
@@ -280,7 +281,8 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 	}
 	st.Deliverables, st.Unfinished = nonNil(f.gates), []string{}
 	if !st.hasStages {
-		st.NextBlocked = "This project did not come from an approved idea, so it has no stages."
+		const none = "This project did not come from an approved idea, so it has no stages."
+		st.NextBlocked, st.CloseBlocked = none, none
 		return st, nil
 	}
 
@@ -292,6 +294,11 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 		}
 	}
 	st.Published = len(f.gates) > 0 && len(notLive) == 0
+	if !f.ClosedAt.IsZero() {
+		st.ClosedAt = &f.ClosedAt
+		st.CloseBlocked = "The project is already closed."
+		return st, nil
+	}
 
 	everythingLive := "The project has no deliverables, so there is nothing to publish yet."
 	if len(notLive) > 0 {
@@ -326,10 +333,24 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 	if lastStep {
 		st.Unfinished = append(st.Unfinished, questions...)
 	}
+	var kinds []string
+	if len(questions) > 0 {
+		kinds = append(kinds, "questions about sign-offs")
+	}
+	if len(f.Work.OpenTasks) > 0 {
+		kinds = append(kinds, "tasks")
+	}
+	st.leftOpen = strings.Join(kinds, " and ")
 	if st.Next == "distribution" && !st.Published {
 		st.NextBlocked = everythingLive
 	}
 	st.NeedsReason = len(st.Unfinished) > 0
+	switch {
+	case st.Stage != "distribution":
+		st.CloseBlocked = "A project closes from External Distribution."
+	case !st.Published:
+		st.CloseBlocked = everythingLive
+	}
 	return st, nil
 }
 
@@ -366,8 +387,8 @@ func (st *stageStanding) requireStageLead(actor, act string) error {
 // ErrInvalidInput for an unknown stage or a missing reason.
 func EnterStage(tx *sql.Tx, now time.Time, projectID string, in model.EnterStageInput, actor string, eventID int64) (*model.ProjectStage, error) {
 	ctx := context.Background()
-	// The project row is the lock two stage acts and a handoff all take first,
-	// so the second one sees what the first did.
+	// The project row is the lock two stage acts, a handoff and a close all
+	// take first, so the second one sees what the first did.
 	if err := requireOpenProject(tx, projectID); err != nil {
 		return nil, err
 	}
