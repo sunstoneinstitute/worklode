@@ -40,6 +40,7 @@ type GatePull struct {
 	// atWork is whether an agent of the run is working on it.
 	heldBy int64
 	atWork bool
+	branch string
 }
 
 // landing says why the approved pull request p has not merged yet, or "" when
@@ -157,7 +158,7 @@ const gatePullColumns = `pr.repo, pr.number, coalesce(pr.head_sha, ''), coalesce
 	coalesce(pr.url, ''), coalesce(pr.author, ''), pr.draft, coalesce(pr.task_id, ''),
 	coalesce(p.settings->>'review_gate', 'off'), coalesce(p.settings->>'review_agent', ''), pr.updated_at, pr.queued_at,
 	coalesce(l.op, ''), coalesce(l.outcome, ''), coalesce(l.message, ''), coalesce(l.dropped, ''),
-	coalesce(h.run_id, 0), coalesce(h.state = 'working', false)`
+	coalesce(h.run_id, 0), coalesce(h.state = 'working', false), pr.head_ref`
 
 // gatePulls reads the open pull requests matching where, in the repositories a
 // project has. A repository no project has any more sends no deliveries, so its
@@ -179,7 +180,7 @@ func gatePulls(ctx context.Context, db rowsQueryer, where string, args ...any) (
 		var updated, queued sql.NullTime
 		err := r.Scan(&p.Repo, &p.Number, &p.HeadSHA, &p.BaseRef, &p.Title, &p.URL, &p.Author, &p.Draft, &p.Task,
 			&p.Mode, &p.Agent, &updated, &queued, &p.tried.op, &p.tried.outcome, &p.tried.message, &p.tried.dropped,
-			&p.heldBy, &p.atWork)
+			&p.heldBy, &p.atWork, &p.branch)
 		p.UpdatedAt = updated.Time.UTC()
 		if queued.Valid {
 			t := queued.Time.UTC()
@@ -264,8 +265,8 @@ const threadOnTaskPull = `pr.task_id = r.task_id AND t.repo IN (pr.repo, split_p
 // Worklode knew its task; what that asks for still holds the change. What a person
 // decided or asked for on a pull request goes with it, whichever review they did it
 // in, closed or not: a new task or a new review does not lose it. The reviewer agent
-// reads the change again there. What an unattended run said of a pull request goes
-// with its commit (loadRunReasons).
+// reads the change again there. So does the last word of the unattended runs on a pull
+// request (loadRunReasons).
 func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) error {
 	byReview := map[int64]*GateChange{}
 	byPR := map[string][]*GateChange{}

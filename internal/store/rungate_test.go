@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -345,15 +346,17 @@ func TestRunReasonsNeedAPerson(t *testing.T) {
 	wantErr(t, "taking the reason back after the end", err, ErrRunConflict)
 
 	// The next run goes on with the commit. Its silence takes nothing back, and
-	// the same reason is there once.
+	// its word does.
 	f.end(r)
 	*f.now = f.now.Add(time.Hour)
 	r2 := f.start(only(&model.Task{ID: a.Task}))
 	n := f.mustNext(r2)
 	r = r2
 	needs("a later run", "unattended run 1 says: It changes the CI settings")
+	f.update(r2, n.Attempt.ID, model.UpdateAttemptInput{NeedsPerson: new([]string{})})
+	needs("a later run lets it merge")
 	f.update(r2, n.Attempt.ID, model.UpdateAttemptInput{NeedsPerson: new([]string{"It changes the CI settings"})})
-	needs("said twice", "unattended run 1 says: It changes the CI settings")
+	needs("a later run says the same", "unattended run 2 says: It changes the CI settings")
 
 	// Another commit is another question.
 	f.settle(r2, n.Agent.ID, usd, model.AgentDone)
@@ -365,11 +368,129 @@ func TestRunReasonsNeedAPerson(t *testing.T) {
 	needs("a commit the rules let merge")
 	f.park(r2, n.Attempt.ID, model.ParkStopped)
 
-	// A commit from somebody else is not the run's.
+	// When somebody else pushes, the last word of the runs stands.
 	putPR(t, f.s, a.Task, prHead(runRepo, 7, headC))
 	needs("somebody pushed")
 	if g := f.gate(r2); g.HeadSHA != headC {
 		t.Errorf("gate = %+v, want it at the new commit", g)
+	}
+	// Back at the first commit, what was said of that counts.
+	putPR(t, f.s, a.Task, prHead(runRepo, 7, headA))
+	needs("back at the first commit", "unattended run 1 says: It changes the CI settings")
+}
+
+// TestReasonsOutliveAPush: a push that no run has judged takes back nothing that
+// the last run left to a person, whoever pushed: the reviewer agent alone does not
+// land it, and a person does (WL-REQ-1325).
+func TestReasonsOutliveAPush(t *testing.T) {
+	t.Parallel()
+	dies := func(f *runFixture, _ *model.Run) {
+		*f.now = f.now.Add(26 * time.Hour)
+		if n, err := f.s.SweepRuns(f.Context(), *f.now); err != nil || n != 1 {
+			f.Fatalf("swept %d, %v, want the attempt whose runner is gone", n, err)
+		}
+	}
+	for name, do := range map[string]func(f *runFixture){
+		"somebody else pushes": func(f *runFixture) {
+			r := f.start(nil)
+			a := f.built(r, new([]string{"It adds a migration"}))
+			f.park(r, a.ID, model.ParkReview)
+			f.end(r)
+			putPR(f.T, f.s, a.Task, prHead(runRepo, 7, headB))
+		},
+		"the runner dies before it can say that it pushed": func(f *runFixture) {
+			r := f.start(nil)
+			a := f.built(r, new([]string{}))
+			putPR(f.T, f.s, a.Task, prHead(runRepo, 7, headB))
+			dies(f, r)
+		},
+		"so does that of the second run": func(f *runFixture) {
+			r := f.start(nil)
+			a := f.built(r, new([]string{}))
+			f.park(r, a.ID, model.ParkStopped)
+			f.end(r)
+			r = f.start(only(&model.Task{ID: a.Task}))
+			n := f.mustNext(r)
+			f.settle(r, n.Agent.ID, usd, model.AgentDone)
+			putPR(f.T, f.s, a.Task, prHead(runRepo, 7, headB))
+			dies(f, r)
+		},
+		"or before it can say that it opened one": func(f *runFixture) {
+			r := f.start(nil)
+			n := f.mustNext(r)
+			f.settle(r, n.Agent.ID, usd, model.AgentDone)
+			on := func(p *PullRequest) { p.HeadRef, p.Draft = n.Attempt.Branch, true }
+			putPR(f.T, f.s, n.Attempt.Task, prHead(runRepo, 7, headB), on)
+			dies(f, r)
+			putPR(f.T, f.s, n.Attempt.Task, prHead(runRepo, 7, headB), on, func(p *PullRequest) {
+				p.Draft, p.UpdatedAt = false, p.UpdatedAt.Add(time.Hour)
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRunGateFixture(t, "enforce")
+			f.task()
+			do(f)
+			gateReviews(t, f.s)
+			f.round("approved", headB, theBot())
+			f.posted(headB)
+			if g := openReviews(t, f.s)[0].Gate; g.State != "needs_person" || len(g.NeedsPerson) != 1 {
+				t.Errorf("gate = %+v, want it to need a person, and to say why", g)
+			}
+			if land, _ := f.landings(); len(land) != 0 {
+				t.Errorf("an agent's approval lands %+v", land)
+			}
+			f.round("approved", headB, person("a"))
+			f.posted(headB)
+			if land, _ := f.landings(); len(land) != 1 {
+				t.Errorf("land = %+v once a person approved, want it", land)
+			}
+		})
+	}
+}
+
+// TestOrderOfADeadRunner: the merge that a run ordered before its runner died is
+// taken back once the change is not approved any more, and not before.
+func TestOrderOfADeadRunner(t *testing.T) {
+	t.Parallel()
+	f := newRunGateFixture(t, "enforce")
+	f.task()
+	r := f.start(nil)
+	a := f.built(r, new([]string{}))
+	f.round("approved", headA, person("a"))
+	f.posted(headA)
+	f.update(r, a.ID, model.UpdateAttemptInput{State: new(model.AttemptMerging)})
+	*f.now = f.now.Add(26 * time.Hour)
+	if n, err := f.s.SweepRuns(t.Context(), *f.now); err != nil || n != 1 {
+		t.Fatalf("swept %d, %v, want one", n, err)
+	}
+	land, undo := f.landings()
+	if len(land) != 1 || !land[0].Unsure || len(undo) != 0 {
+		t.Errorf("approved: land %+v, undo %+v, want it looked up on GitHub", land, undo)
+	}
+	f.round("changes_requested", headA, person("a"))
+	if land, undo = f.landings(); len(land) != 0 || len(undo) != 1 || undo[0].HeadSHA != headA || undo[0].BaseRef != "main" {
+		t.Errorf("rejected: land %+v, undo %+v, want the order taken back", land, undo)
+	}
+}
+
+// TestAPersonsOwnPullIsNoRuns: what a run said of its own work says nothing about
+// the pull request of somebody who does the task after it.
+func TestAPersonsOwnPullIsNoRuns(t *testing.T) {
+	t.Parallel()
+	f := newRunGateFixture(t, "enforce")
+	f.task()
+	r := f.start(nil)
+	n := f.mustNext(r)
+	f.settle(r, n.Agent.ID, usd, model.AgentBlocked)
+	f.park(r, n.Attempt.ID, model.ParkBlocked)
+	f.end(r)
+	putPR(t, f.s, n.Attempt.Task, prHead(runRepo, 7, headA), func(p *PullRequest) { p.HeadRef = n.Attempt.Branch })
+	gateReviews(t, f.s)
+	f.round("approved", headA, theBot())
+	if g := openReviews(t, f.s)[0].Gate; g.State != "approved" {
+		t.Errorf("gate = %+v, want it approved", g)
 	}
 }
 
@@ -465,6 +586,48 @@ func TestLostLandingFreesTheTask(t *testing.T) {
 	f.mustNext(r)
 }
 
+// TestLandingHoldsTheRunsTask: also when the pull request belongs to another task by
+// now, the one that a run opened it for is not handed out while it lands.
+func TestLandingHoldsTheRunsTask(t *testing.T) {
+	t.Parallel()
+	f := newRunGateFixture(t, "enforce")
+	f.task()
+	r := f.start(nil)
+	a := f.built(r, new([]string{}))
+	f.park(r, a.ID, model.ParkWaits)
+	f.end(r)
+	other := createTask(t, f.s, leaseTestNow, defaultTaskInput())
+	f.exec(`UPDATE github_pull_requests SET task_id = $1`, other.ID)
+	gateReviews(t, f.s)
+	for _, rev := range openReviews(t, f.s) {
+		if rev.Task != other.ID {
+			continue
+		}
+		if err := gateTx(t, f.s, func(tx *sql.Tx, eventID int64) error {
+			_, err := SubmitReviewerRound(tx, *f.now, rev.ID, verdict("approved", prHead(runRepo, 7, headA)), theBot(), eventID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.posted(headA)
+	land, _ := f.landings()
+	if len(land) != 1 {
+		t.Fatalf("land = %+v, want #7", land)
+	}
+	if err := f.requestLanding(land[0], "merge"); err != nil {
+		t.Fatal(err)
+	}
+	r = f.start(only(&model.Task{ID: a.Task}))
+	if n := f.next(r); n.Attempt != nil {
+		t.Errorf("handed out while its pull request lands: %+v", n.Attempt)
+	}
+	if err := f.s.SettleLanding(t.Context(), land[0], "merge", "refused", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.mustNext(r)
+}
+
 // TestLandingRacesClaim: when a run takes a task up at the moment Worklode wants
 // to land its pull request, exactly one of them does.
 func TestLandingRacesClaim(t *testing.T) {
@@ -517,6 +680,57 @@ func TestLandingRacesClaim(t *testing.T) {
 		f.end(r)
 	}
 	t.Logf("%d claims, %d landings", claims, landings)
+}
+
+// TestGateAndRunsWaitForNobody: verdicts, leave to merge, landings and heartbeats at
+// the same time never lock each other out.
+func TestGateAndRunsWaitForNobody(t *testing.T) {
+	t.Parallel()
+	f := newRunGateFixture(t, "enforce")
+	f.task()
+	r := f.start(nil)
+	a := f.built(r, new([]string{}))
+	f.round("approved", headA, theBot())
+	f.posted(headA)
+	rev := openReviews(t, f.s)[0].ID
+	it := GateLanding{Repo: runRepo, Number: 7, HeadSHA: headA, BaseRef: "main", Task: a.Task}
+	ctx := t.Context()
+	do := []func(i, k int) error{
+		func(_, k int) error {
+			state := []model.AttemptState{model.AttemptMerging, model.AttemptWaiting}[k%2]
+			_, err := f.s.UpdateAttempt(ctx, r.ID, a.ID, model.UpdateAttemptInput{Epoch: 1, State: &state})
+			return err
+		},
+		func(i, k int) error {
+			_, _, err := f.s.RecordEvent(ctx, "system", fmt.Sprintf("verdict-%d-%d", i, k), "review.test", nil, func(tx *sql.Tx, id int64) error {
+				in := verdict([]string{"approved", "changes_requested"}[k%2], prHead(runRepo, 7, headA))
+				_, err := SubmitReviewerRound(tx, f.s.Now(), rev, in, theBot(), id)
+				return err
+			})
+			return err
+		},
+		func(int, int) error { return f.requestLanding(it, "merge") },
+		func(int, int) error {
+			_, _, err := f.s.DueGateLandings(ctx)
+			return err
+		},
+		func(int, int) error {
+			_, err := f.s.RunnerBeat(ctx, r.ID, "stig", model.RunnerInput{Runner: "r1", Epoch: 1})
+			return err
+		},
+	}
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Go(func() {
+			for k := range 25 {
+				err := do[(i+k)%len(do)](i, k)
+				if err != nil && !errors.Is(err, ErrRunConflict) && !errors.Is(err, ErrRunHolds) && !errors.Is(err, ErrNotApproved) {
+					t.Errorf("step %d: %v", (i+k)%len(do), err)
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // TestRunTakesUpWhatWasSentBackInWorklode: a request for changes in Worklode
