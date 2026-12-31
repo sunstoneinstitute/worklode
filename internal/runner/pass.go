@@ -147,34 +147,36 @@ type Runner struct {
 	runAt     time.Time              // when the server was asked for it
 	left      []model.RunPullRequest // what earlier runs left to a person
 	standings map[int64]*standing    // and how that does, by number
-	fencedBy  string
-	draining  bool
-	halting   bool
-	leaving   bool
-	paused    bool
-	cut       bool
-	reopened  bool // whether the meter was opened for what the last runner left
-	lastBeat  time.Time
-	health    map[run.Service]*health
-	polls     map[int64]*poll
-	deploys   map[int64]*deploy
-	diffs     map[int64]*diffOf
-	main      mainFailures
-	asked     run.Facts      // what the rules were last asked with
-	opened    map[int64]bool // the agents this process's meter serves
-	troubles  map[string]*trouble
-	busy      map[int64]*job
-	stale     map[int64]*job // the attempts that were busy when this pass began to look
-	said      map[string]string
-	lastNext  model.NoAttemptReason
-	nextAt    time.Time
-	neutral   neutral
-	turn      int             // whose pull request is asked for first
-	ready     bool            // whether GitHub has said that it lets the runner work
-	readyAt   time.Time       // when it was asked last
-	hidden    map[int64]error // the attempts whose pull request GitHub refuses to show
-	noRoom    bool            // whether the last sandbox to start found no room on the disk
-	fullAt    time.Time       // and when that was
+	// keepMerged is set once the server has refused to hear which of them merged.
+	keepMerged bool
+	fencedBy   string
+	draining   bool
+	halting    bool
+	leaving    bool
+	paused     bool
+	cut        bool
+	reopened   bool // whether the meter was opened for what the last runner left
+	lastBeat   time.Time
+	health     map[run.Service]*health
+	polls      map[int64]*poll
+	deploys    map[int64]*deploy
+	diffs      map[int64]*diffOf
+	main       mainFailures
+	asked      run.Facts      // what the rules were last asked with
+	opened     map[int64]bool // the agents this process's meter serves
+	troubles   map[string]*trouble
+	busy       map[int64]*job
+	stale      map[int64]*job // the attempts that were busy when this pass began to look
+	said       map[string]string
+	lastNext   model.NoAttemptReason
+	nextAt     time.Time
+	neutral    neutral
+	turn       int             // whose pull request is asked for first
+	ready      bool            // whether GitHub has said that it lets the runner work
+	readyAt    time.Time       // when it was asked last
+	hidden     map[int64]error // the attempts whose pull request GitHub refuses to show
+	noRoom     bool            // whether the last sandbox to start found no room on the disk
+	fullAt     time.Time       // and when that was
 }
 
 // poll is what GitHub last said about an attempt's pull request.
@@ -407,6 +409,11 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	}
 	r.quiet("beat")
 	r.resolve(ctx)
+	if err := r.look(ctx); errors.Is(err, ErrFenced) {
+		return false, r.leave(ctx)
+	} else if err != nil {
+		r.sayErr("beat", err)
+	}
 
 	// What a job does from here on, the list and the run may show or not.
 	r.set(func() { r.stale = maps.Clone(r.busy) })
@@ -501,9 +508,9 @@ func (r *Runner) drained(w *view) bool {
 // process has not done so yet.
 func (r *Runner) beat(ctx context.Context) error {
 	epoch, spends := r.epochNow(), r.spends()
-	got, err := r.cfg.Server.RunnerBeat(ctx, r.cfg.RunID, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: spends})
+	got, err := r.beatWith(ctx, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: spends})
 	if err != nil {
-		return r.serverError(ctx, "report to the server", err)
+		return err
 	}
 	for _, s := range spends {
 		r.cfg.Meter.Allow(s.Agent, s.CeilingMicros)

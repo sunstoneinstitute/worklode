@@ -226,7 +226,7 @@ func (h *Hub) Standing(_ context.Context, number int64) (out runner.Standing, er
 		if err != nil {
 			return err
 		}
-		out = runner.Standing{Open: p.Open, HeadSHA: p.HeadSHA, Branch: p.branch, Author: "bot", Own: !p.stranger, Body: p.body}
+		out = runner.Standing{Open: p.Open, HeadSHA: p.HeadSHA, Branch: p.branch, Author: "bot", Own: !p.stranger, Body: p.body, MergeSHA: p.MergeSHA}
 		for _, w := range p.says {
 			if w.asks && !slices.Contains(h.Readers, w.By) {
 				out.By, out.At = w.By, w.At

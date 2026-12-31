@@ -34,6 +34,8 @@ type Standing struct {
 	Author string
 	Own    bool
 	Body   string
+	// MergeSHA is the commit it merged as, when the default branch has that now.
+	MergeSHA string
 	// By requested changes last, and nobody has taken that back. At is when.
 	By string
 	At time.Time
@@ -123,10 +125,12 @@ func (g *GitHubREST) reviews(ctx context.Context, number int64) (all []review, e
 // Standing says how a pull request does. See Reviews.
 func (g *GitHubREST) Standing(ctx context.Context, number int64) (Standing, error) {
 	var p struct {
-		State string `json:"state"`
-		Body  string `json:"body"`
-		User  person `json:"user"`
-		Head  struct {
+		State    string `json:"state"`
+		Merged   bool   `json:"merged"`
+		MergeSHA string `json:"merge_commit_sha"`
+		Body     string `json:"body"`
+		User     person `json:"user"`
+		Head     struct {
 			SHA  string `json:"sha"`
 			Ref  string `json:"ref"`
 			Repo struct {
@@ -134,6 +138,7 @@ func (g *GitHubREST) Standing(ctx context.Context, number int64) (Standing, erro
 			} `json:"repo"`
 		} `json:"head"`
 		Base struct {
+			Ref  string `json:"ref"`
 			Repo struct {
 				ID int64 `json:"id"`
 			} `json:"repo"`
@@ -149,6 +154,13 @@ func (g *GitHubREST) Standing(ctx context.Context, number int64) (Standing, erro
 	out := Standing{Open: p.State == "open", HeadSHA: p.Head.SHA, Author: p.User.Login, Own: us != "" && p.User.Login == us, Body: p.Body}
 	if p.Head.Repo.ID != 0 && p.Head.Repo.ID == p.Base.Repo.ID {
 		out.Branch = p.Head.Ref
+	}
+	if p.Merged {
+		on, err := g.onDefaultBranch(ctx, p.Base.Ref, p.MergeSHA)
+		if on {
+			out.MergeSHA = p.MergeSHA
+		}
+		return out, err
 	}
 	if !out.Open {
 		return out, nil
@@ -177,6 +189,28 @@ func (g *GitHubREST) Standing(ctx context.Context, number int64) (Standing, erro
 		out.Blind = orElse(out.Blind, w.blind)
 	}
 	return out, nil
+}
+
+// onDefaultBranch reports whether a pull request into base merged as sha, and
+// the default branch still has that commit.
+func (g *GitHubREST) onDefaultBranch(ctx context.Context, base, sha string) (bool, error) {
+	repo, err := g.facts(ctx)
+	if err != nil || base != repo.DefaultBranch || sha == "" {
+		return false, err
+	}
+	head, err := g.DefaultBranchHead(ctx)
+	if err != nil {
+		return false, err
+	}
+	var cmp struct {
+		BehindBy *int `json:"behind_by"`
+	}
+	// The second page leaves out the files, which nobody here reads.
+	err = g.get(ctx, g.path+"/compare/"+url.PathEscape(sha)+"..."+head+"?per_page=1&page=2", &cmp)
+	if status(err) == http.StatusNotFound {
+		return false, nil // the commit is gone
+	}
+	return err == nil && cmp.BehindBy != nil && *cmp.BehindBy == 0, err
 }
 
 // Comments returns what people wrote on a pull request. See Reviews.
