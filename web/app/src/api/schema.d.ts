@@ -11710,9 +11710,16 @@ export interface components {
         };
         MergeWait: {
             needs?: string;
+            parent?: string;
             state?: string;
             task?: string;
             title?: string;
+        };
+        MergedPullRequest: {
+            merge_sha?: string;
+            /** Format: int64 */
+            number?: number;
+            repo?: string;
         };
         Milestone: {
             /** Format: date-time */
@@ -12647,6 +12654,7 @@ export interface components {
         };
         RunPullRequest: {
             branch?: string;
+            go_on?: boolean;
             head_sha?: string;
             /** Format: int64 */
             number?: number;
@@ -12685,6 +12693,7 @@ export interface components {
             agents?: components["schemas"]["AgentSpend"][];
             /** Format: int64 */
             epoch?: number;
+            merged?: components["schemas"]["MergedPullRequest"][];
             runner?: string;
         };
         SearchHit: {

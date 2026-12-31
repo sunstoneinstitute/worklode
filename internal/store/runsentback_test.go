@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -39,7 +40,7 @@ func TestRunGoesOnWithWhatAPersonSentBack(t *testing.T) {
 	asked := f.now.Add(time.Hour)
 	*f.now = f.now.Add(8 * time.Hour)
 	r := f.start(nil)
-	want := model.RunPullRequest{Task: first.Task, Repo: "sunstone/horndb", Number: 7, Branch: first.Branch, HeadSHA: "abc", Since: first.StartedAt}
+	want := model.RunPullRequest{Task: first.Task, Repo: "sunstone/horndb", Number: 7, Branch: first.Branch, HeadSHA: "abc", Since: first.StartedAt, GoOn: true}
 	if len(r.PullRequests) != 1 || r.PullRequests[0] != want {
 		t.Fatalf("the runner is told to look at %+v, want %+v", r.PullRequests, want)
 	}
@@ -182,8 +183,8 @@ func TestRunGoesOnWithANamedPullRequest(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := f.start(named)
-			if len(r.PullRequests) != 0 {
-				t.Errorf("a run of named tasks looks for others: %+v", r.PullRequests)
+			if len(r.PullRequests) != 1 || r.PullRequests[0].GoOn {
+				t.Errorf("a run of named tasks looks at %+v, want #7 only to see whether it has merged", r.PullRequests)
 			}
 			n := f.next(r)
 			if reason == model.ParkClosed {
@@ -250,7 +251,7 @@ func TestRunLeavesOtherPullRequests(t *testing.T) {
 			}
 
 			r := f.start(nil)
-			if (len(r.PullRequests) == 1) != (tc.why == "") {
+			if slices.ContainsFunc(r.PullRequests, func(p model.RunPullRequest) bool { return p.GoOn }) != (tc.why == "") {
 				t.Errorf("the runner is told to look at %+v", r.PullRequests)
 			}
 			n := f.sentBack(r, model.SentBack{Repo: first.Repo, Number: 7, HeadSHA: "abc", By: "ada", At: f.now.Add(time.Hour)})

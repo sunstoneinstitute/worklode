@@ -398,3 +398,188 @@ func TestMergeOrderNamesAllWork(t *testing.T) {
 	walkTo(t, f.s, single.ID, "completed")
 	want("a prerequisite is completed", parent, child, grandchild)
 }
+
+// TestRunHearsOfAMergeByHand: a person merges what a run left to them, on a
+// server that GitHub tells nothing. The runner has seen it, and what waited for
+// it is free.
+func TestRunHearsOfAMergeByHand(t *testing.T) {
+	t.Parallel()
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	f := newRunFixture(t)
+	f.s.metrics = newStoreMetrics(prometheus.NewRegistry())
+	before, left := f.leftPR(model.ParkReview)
+	pre, dep := &model.Task{ID: left.Task}, f.task()
+	f.edge(dep, pre, "deployDependsOn")
+	r := f.start(only(dep))
+	n := f.mustNext(r)
+	f.done(r, n, 9)
+	beat := func(epoch int64, m model.MergedPullRequest) *model.Run {
+		t.Helper()
+		out, err := f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: epoch, Merged: []model.MergedPullRequest{m}})
+		if err != nil {
+			t.Fatalf("beat with %+v: %v", m, err)
+		}
+		return out
+	}
+
+	ok := model.MergedPullRequest{Repo: left.Repo, Number: 7, MergeSHA: sha}
+	for name, change := range map[string]func(*model.MergedPullRequest){
+		"another repository":    func(m *model.MergedPullRequest) { m.Repo = "sunstone/other" },
+		"nobody's pull request": func(m *model.MergedPullRequest) { m.Number = 8 },
+		"one under way":         func(m *model.MergedPullRequest) { m.Number = 9 },
+		"no commit":             func(m *model.MergedPullRequest) { m.MergeSHA = "" },
+		"half a commit":         func(m *model.MergedPullRequest) { m.MergeSHA = sha[:7] },
+	} {
+		m := ok
+		change(&m)
+		if got := beat(1, m); len(got.PullRequests) != 1 || f.waiting(r, n.Attempt.ID) != pre.ID+" merged" {
+			t.Fatalf("%s: the runner looks at %+v, and %s waits for %q", name, got.PullRequests, dep.ID, f.waiting(r, n.Attempt.ID))
+		}
+	}
+	mustState(t, f.s, pre.ID, "in_review")
+
+	got := beat(1, ok)
+	if len(got.PullRequests) != 0 {
+		t.Errorf("the runner still looks at %+v", got.PullRequests)
+	}
+	if w := f.waiting(got, n.Attempt.ID); w != "" {
+		t.Errorf("it has merged, and %s waits for %q", dep.ID, w)
+	}
+	mustState(t, f.s, pre.ID, "merged")
+	f.update(r, n.Attempt.ID, merging())
+	beat(1, ok)
+	if c := f.count(`SELECT count(*) FROM events WHERE type = 'run.merged_by_hand' AND payload->>'task' = $1
+	                    AND payload->>'merge_sha' = $2`, pre.ID, sha); c != 1 {
+		t.Errorf("%d events for one merge", c)
+	}
+	for outcome, want := range map[string]float64{"ok": 1, "refused": 6} {
+		if c := testutil.ToFloat64(f.s.metrics.runs.ops.WithLabelValues("merged_by_hand", outcome)); c != want {
+			t.Errorf("counted %v as %s, want %v", c, outcome, want)
+		}
+	}
+	rep, err := f.s.RunReport(t.Context(), before.ID)
+	if err != nil || len(rep.NeedsYou) != 0 || len(rep.Landed) != 1 {
+		t.Errorf("the run that left it reports %+v, %v; want it landed", rep, err)
+	}
+}
+
+// TestRunHearsOnlyOfItsProjects: a run says nothing about a pull request of
+// another project, and a runner that lost its run says nothing at all.
+func TestRunHearsOnlyOfItsProjects(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	_, left := f.leftPR(model.ParkReview)
+	if err := f.s.CreateProject(t.Context(), "other", "Other", "OTH"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.AddRepo(t.Context(), "other", "sunstone/other"); err != nil {
+		t.Fatal(err)
+	}
+	merged := []model.MergedPullRequest{{Repo: left.Repo, Number: 7, MergeSHA: strings.Repeat("a", 40)}}
+	r := f.start(func(l *model.RunLimits) { l.Projects = []string{"other"} })
+	if _, err := f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1, Merged: merged}); err != nil || len(r.PullRequests) != 0 {
+		t.Errorf("the beat of another project's run: %v; it looks at %+v", err, r.PullRequests)
+	}
+	f.end(r)
+	r = f.start(nil)
+	_, err := f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 7, Merged: merged})
+	wantErr(t, "a beat with a wrong epoch", err, ErrNotRunner)
+	mustState(t, f.s, left.Task, "in_review")
+}
+
+// TestRunLooksFirstAtWhatHoldsOthers: what the run may go on with comes first,
+// then what a task waits for, also through its parent, then the newest.
+func TestRunLooksFirstAtWhatHoldsOthers(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	tasks := []*model.Task{f.task(), f.task(), f.task(), f.task(), f.task()}
+	r := f.start(only(tasks...))
+	for i := range tasks {
+		n := f.mustNext(r)
+		f.done(r, n, int64(i+1))
+		f.park(r, n.Attempt.ID, model.ParkReview)
+	}
+	f.end(r)
+	parent, dep := f.task(), f.task()
+	f.edge(tasks[1], parent, "childOf")
+	f.edge(dep, parent, "deployDependsOn")
+	f.exec(`UPDATE tasks SET assignee = 'stig' WHERE id <> $1`, tasks[2].ID) // the run may go on with this one alone
+	var got []int64
+	for _, p := range f.start(nil).PullRequests {
+		got = append(got, p.Number)
+	}
+	if !slices.Equal(got, []int64{3, 2, 5, 4, 1}) {
+		t.Errorf("the runner looks at %v, want 3, then 2, then the newest", got)
+	}
+}
+
+// TestParentsEdgesHoldARun: until WL-1794 settles what an edge of a parent
+// means for its children, a run takes it as theirs. The commit status does not.
+func TestParentsEdgesHoldARun(t *testing.T) {
+	t.Parallel()
+	const edge = "deployDependsOn"
+	type family struct {
+		*runFixture
+		dep, parent, grand, pre *model.Task
+	}
+	for name, tc := range map[string]struct {
+		edges func(f family)
+		want  func(f family) []model.MergeWait // Task and Parent
+	}{
+		"of the parent":      {func(f family) { f.edge(f.parent, f.pre, edge) }, func(f family) []model.MergeWait { return []model.MergeWait{{Task: f.pre.ID, Parent: f.parent.ID}} }},
+		"of the grandparent": {func(f family) { f.edge(f.grand, f.pre, edge) }, func(f family) []model.MergeWait { return []model.MergeWait{{Task: f.pre.ID, Parent: f.grand.ID}} }},
+		"its own goes first": {func(f family) { f.edge(f.grand, f.pre, edge); f.edge(f.dep, f.pre, edge) },
+			func(f family) []model.MergeWait { return []model.MergeWait{{Task: f.pre.ID}} }},
+		"of a deleted parent": {func(f family) {
+			f.edge(f.parent, f.pre, edge)
+			f.exec(`UPDATE tasks SET deleted_at = now() WHERE id = $1`, f.parent.ID)
+		}, nil},
+		"to a task it is": {func(f family) { f.edge(f.grand, f.dep, edge); f.edge(f.grand, f.parent, edge) }, nil},
+		"to a task beside it": {func(f family) { f.edge(f.pre, f.parent, "childOf"); f.edge(f.parent, f.pre, edge) },
+			func(f family) []model.MergeWait { return []model.MergeWait{{Task: f.pre.ID, Parent: f.parent.ID}} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := family{runFixture: newRunFixture(t)}
+			f.dep, f.parent, f.grand, f.pre = f.task(), f.task(), f.task(), f.task()
+			f.edge(f.dep, f.parent, "childOf")
+			f.edge(f.parent, f.grand, "childOf")
+			tc.edges(f)
+			var want []model.MergeWait
+			if tc.want != nil {
+				want = tc.want(f)
+			}
+			same := func(got []model.MergeWait) bool {
+				return slices.EqualFunc(got, want, func(a, b model.MergeWait) bool { return a.Task == b.Task && a.Parent == b.Parent })
+			}
+			l := f.limits()
+			only(f.dep)(&l)
+			p, err := f.s.PreviewRun(t.Context(), l)
+			if err != nil || !same(p.WaitsFor[f.dep.ID]) {
+				t.Errorf("the preview says %+v, %v; want %+v", p, err, want)
+			}
+			r := f.start(only(f.dep))
+			n := f.mustNext(r)
+			if !same(n.Attempt.MergeOrder.WaitsFor) || len(n.Attempt.MergeOrder.After) != len(want) {
+				t.Errorf("handed out with %+v, want it to wait for %+v", n.Attempt.MergeOrder, want)
+			}
+			f.done(r, n, 7)
+			_, err = f.s.UpdateAttempt(t.Context(), r.ID, n.Attempt.ID, merging())
+			if len(want) == 0 {
+				if err != nil {
+					t.Errorf("nothing holds it: %v", err)
+				}
+				return
+			}
+			says := "to be merged"
+			if by := want[0].Parent; by != "" {
+				says = "it is part of " + by + ", which has a deployDependsOn edge to " + f.pre.ID
+			}
+			if !errors.Is(err, ErrRunConflict) || !strings.Contains(err.Error(), says) {
+				t.Errorf("merging = %v, want a refusal that says %q", err, says)
+			}
+			walkTo(t, f.s, f.pre.ID, "completed")
+			f.update(r, n.Attempt.ID, merging())
+		})
+	}
+}

@@ -218,16 +218,21 @@ SELECT DISTINCT de.environment, b.id, b.title, b.state, CAST(split_part(b.id, '-
 // prerequisite holds the merge as long as it does not pass deploySatisfied,
 // which is also what the merge status goes by. Where merged holds, nothing does.
 //
-// It is more careful than the status in one case. To deploySatisfied a
-// repository without an env_deploys row deploys nowhere. Where the project says
-// that its repository deploys, the row is missing because this server has heard
-// of no deploy, and that is no reason to merge what depends on one.
+// It is more careful than the status in two cases:
+//
+//   - To deploySatisfied a repository without an env_deploys row deploys
+//     nowhere. Where the project says that its repository deploys, the row is
+//     missing because this server has heard of no deploy, and that is no reason
+//     to merge what depends on one.
+//   - An edge of a task above this one, at any level, holds it like its own. One
+//     that points at a task this one is part of does not: the change would wait
+//     for itself.
 //
 // The work of a prerequisite is its own and that of every live childOf
 // descendant, without a completed or abandoned task and what is below it, as in
 // deploySatisfied.
 //
-// It binds `wa`, `we`, `wb`, `wr`, `ws`, `ww`, `wd`, `wt`, `wc` and `wk`.
+// It binds `wa`, `we`, `wb`, `wp`, `wr`, `ws`, `ww`, `wd`, `wt`, `wc` and `wk`.
 func mergeOrder(task, repo, merged string) string {
 	const open = `wt.state NOT IN ('abandoned','completed')`
 	// The tasks of the seed, a query for id and state, and those below them.
@@ -247,14 +252,24 @@ func mergeOrder(task, repo, merged string) string {
 	number := func(alias string) string {
 		return `CAST(split_part(` + alias + `.id, '-', 2) AS INTEGER), ` + alias + `.id`
 	}
-	return `(SELECT jsonb_build_object(
+	// wp is the task and all above it, and we each prerequisite of theirs once,
+	// by the task's own edge if there is one.
+	return `(WITH RECURSIVE wp(id) AS (SELECT ` + task + `
+	    UNION
+	    SELECT wc.id FROM wp JOIN task_edges wk ON wk.from_task = wp.id AND wk.type = 'childOf'
+	      JOIN tasks wc ON wc.id = wk.to_task AND wc.deleted_at IS NULL),
+	  we AS (SELECT DISTINCT ON (wk.to_task) wk.to_task, nullif(wk.from_task, ` + task + `) AS parent
+	    FROM task_edges wk
+	   WHERE wk.type = 'deployDependsOn' AND wk.from_task IN (SELECT id FROM wp)
+	     AND (wk.from_task = ` + task + ` OR wk.to_task NOT IN (SELECT id FROM wp))
+	   ORDER BY wk.to_task, wk.from_task <> ` + task + `, wk.from_task)
+	  SELECT jsonb_build_object(
 	     'after', (SELECT coalesce(jsonb_agg(wa.id ORDER BY ` + number("wa") + `), '[]') FROM ` + below(`
-	       SELECT wc.id, wc.state FROM task_edges wk JOIN tasks wc ON wc.id = wk.to_task AND wc.deleted_at IS NULL
-	        WHERE wk.from_task = `+task+` AND wk.type = 'deployDependsOn'`) + ` wa),
+	       SELECT wc.id, wc.state FROM we JOIN tasks wc ON wc.id = we.to_task AND wc.deleted_at IS NULL`) + ` wa),
 	     'waits_for', coalesce(jsonb_agg(jsonb_build_object(
-	          'task', wb.id, 'title', wb.title, 'state', wb.state, 'needs', ws.needs) ORDER BY ` + number("wb") + `)
+	          'task', wb.id, 'title', wb.title, 'state', wb.state, 'needs', ws.needs, 'parent', we.parent) ORDER BY ` + number("wb") + `)
 	        FILTER (WHERE ws.needs IS NOT NULL), '[]'))
-	  FROM task_edges we JOIN tasks wb ON wb.id = we.to_task AND wb.deleted_at IS NULL
+	  FROM we JOIN tasks wb ON wb.id = we.to_task AND wb.deleted_at IS NULL
 	  CROSS JOIN LATERAL (SELECT CASE
 	        WHEN ` + merged + ` THEN NULL
 	        WHEN ` + deploySatisfied("wb", repo) + ` THEN
@@ -263,6 +278,5 @@ func mergeOrder(task, repo, merged string) string {
 	        -- Before a prerequisite has any work, that of its project's repositories.
 	        WHEN ` + elsewhere + `CASE WHEN EXISTS ` + work + ` THEN wr.repo IN ` + work + ` ELSE wr.project_id = wb.project_id END
 	             AND (wr.done_state = 'deployed_prod' OR ` + heard + `)) THEN '` + string(model.NeedsDeploy) + `'
-	        ELSE '` + string(model.NeedsMerge) + `' END AS needs) ws
-	 WHERE we.from_task = ` + task + ` AND we.type = 'deployDependsOn')`
+	        ELSE '` + string(model.NeedsMerge) + `' END AS needs) ws)`
 }
