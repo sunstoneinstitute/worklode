@@ -111,14 +111,12 @@ func TestOnlyTheCrewAsksForAHandoff(t *testing.T) {
 	p.want(http.StatusCreated, "POST", "/lead-handoff", p.alice, ask)
 }
 
-// leads reads who leads the project.
-const leads = `SELECT actor_id FROM project_participants WHERE project_id = 'proj' AND is_lead`
-
 // TestHandoffMovesTheLead: both leads accept in the browser, and from then on
-// the new lead leads.
+// the stage and the close are the new lead's.
 func TestHandoffMovesTheLead(t *testing.T) {
 	t.Parallel()
 	p := newPeople(t)
+	p.enter(p.tokens["lena"], "research", "")
 
 	// Nothing to accept yet.
 	p.clicked(http.StatusNotFound, "dag", "POST", "/lead-handoff/accept", model.LeadHandoffStepInput{Handoff: 1})
@@ -127,6 +125,7 @@ func TestHandoffMovesTheLead(t *testing.T) {
 	read := p.read()
 
 	// Asking moves nothing, and a token cannot consent for anybody.
+	p.refused(http.StatusForbidden, "POST", "/stage", p.tokens["dag"], model.EnterStageInput{Stage: "report", Notes: "early"})
 	for _, step := range []string{"accept", "authorize"} {
 		p.want(http.StatusForbidden, "POST", "/lead-handoff/"+step, p.tokens["dag"], read)
 	}
@@ -134,9 +133,7 @@ func TestHandoffMovesTheLead(t *testing.T) {
 
 	p.clicked(http.StatusOK, "dag", "POST", "/lead-handoff/accept", read, `"state":"pending"`, `"incoming_accepted_at"`)
 	p.clicked(http.StatusUnprocessableEntity, "dag", "POST", "/lead-handoff/accept", read, "you already accepted")
-	if got := p.one(leads); got != "lena" { // still hers
-		t.Fatalf("lead after one acceptance = %q, want lena", got)
-	}
+	p.enter(p.tokens["lena"], "report", "we carry on with a gap") // still hers
 	p.clicked(http.StatusOK, "lena", "POST", "/lead-handoff/accept", read, `"state":"completed"`)
 	if n := countEvents(t, p.st, "crew.lead_changed"); n != 1 {
 		t.Errorf("crew.lead_changed events = %d, want 1", n)
@@ -145,8 +142,13 @@ func TestHandoffMovesTheLead(t *testing.T) {
 		t.Errorf("crew.lead_handoff_accepted events = %d, want 1", n)
 	}
 
-	if got := p.one(leads); got != "dag" {
-		t.Fatalf("lead = %q, want dag", got)
+	// A deputy appointed since changes nothing for the one who handed over.
+	p.deputize("mia")
+	back := model.EnterStageInput{Stage: "research", Notes: "the gap matters after all"}
+	p.refused(http.StatusForbidden, "POST", "/stage", p.tokens["lena"], back, "the lead is dag and the deputy is mia")
+	p.enter(p.tokens["dag"], "research", back.Notes)
+	if at := p.stage(); at.Lead != "dag" {
+		t.Fatalf("lead = %q, want dag", at.Lead)
 	}
 	// The one who leads cannot leave, the one who led can.
 	p.refused(http.StatusUnprocessableEntity, "DELETE", "/participants/dag", p.alice, nil, "hand the lead off first")
@@ -180,8 +182,8 @@ func TestHandoffWithoutTheOldLead(t *testing.T) {
 	p.clicked(http.StatusUnprocessableEntity, "mia", "POST", "/lead-handoff/authorize", read, "somebody else")
 	p.clicked(http.StatusOK, "dag", "POST", "/lead-handoff/accept", read, `"state":"pending"`)
 	p.clicked(http.StatusOK, "sara", "POST", "/lead-handoff/authorize", read, `"state":"completed"`)
-	if got := p.one(leads); got != "dag" {
-		t.Fatalf("lead = %q, want dag", got)
+	if at := p.stage(); at.Lead != "dag" {
+		t.Fatalf("lead = %q, want dag", at.Lead)
 	}
 }
 
@@ -205,8 +207,8 @@ func TestHandoffToSomebodyWhoLeft(t *testing.T) {
 		t.Errorf("the page offers %+v, want %q", h.Accept, says)
 	}
 	p.clicked(http.StatusUnprocessableEntity, "lena", "POST", "/lead-handoff/accept", read, says)
-	if got := p.one(leads); got != "lena" {
-		t.Errorf("lead = %q, want lena", got)
+	if at := p.stage(); at.Lead != "lena" {
+		t.Errorf("lead = %q, want lena", at.Lead)
 	}
 	p.clicked(http.StatusNoContent, "lena", "DELETE", "/lead-handoff", nil)
 	p.clicked(http.StatusUnprocessableEntity, "lena", "POST", "/lead-handoff", ask, left+"Add them to the Crew first")
@@ -333,11 +335,34 @@ func TestBothLeadsAcceptAtOnce(t *testing.T) {
 	if codes[0] != http.StatusOK || codes[1] != http.StatusOK {
 		t.Fatalf("accept = %v, want both 200", codes)
 	}
-	if got := p.one(leads); got != "dag" {
-		t.Fatalf("lead = %q, want dag", got)
+	if at := p.stage(); at.Lead != "dag" {
+		t.Fatalf("lead = %q, want dag", at.Lead)
 	}
 	if a, c := countEvents(t, p.st, "crew.lead_handoff_accepted"), countEvents(t, p.st, "crew.lead_changed"); a != 1 || c != 1 {
 		t.Errorf("events accepted=%d changed=%d, want 1 and 1", a, c)
+	}
+}
+
+// TestHandoffRacesStageAct: a stage act and the acceptance that ends the
+// actor's lead take turns, so the old lead's act counts only if it came first.
+func TestHandoffRacesStageAct(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	p.clicked(http.StatusCreated, "lena", "POST", "/lead-handoff", model.RequestLeadHandoffInput{To: "dag"})
+	read := p.read()
+	p.clicked(http.StatusOK, "dag", "POST", "/lead-handoff/accept", read)
+	var wg sync.WaitGroup
+	var stage, accept int
+	wg.Go(func() {
+		stage = p.do("POST", "/stage", p.tokens["lena"], model.EnterStageInput{Stage: "research"}).Code
+	})
+	wg.Go(func() { accept = p.click("lena", "POST", "/lead-handoff/accept", read).Code })
+	wg.Wait()
+	if accept != http.StatusOK || (stage != http.StatusOK && stage != http.StatusForbidden) {
+		t.Fatalf("accept = %d, stage = %d", accept, stage)
+	}
+	if at := p.stage(); (at.Stage == "research") != (stage == http.StatusOK) || at.Lead != "dag" {
+		t.Fatalf("stage act = %d, project = %+v", stage, at)
 	}
 }
 

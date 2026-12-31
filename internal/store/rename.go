@@ -403,6 +403,8 @@ func checkMove(tx *sql.Tx, n renameNode, moving bool, project, key string) error
 	var n1 int
 	var err error
 	switch n.kind {
+	case "task":
+		return RefuseStageTask(tx, n.id)
 	case "rule":
 		err = tx.QueryRow(`SELECT count(*) FROM doc_rules WHERE rule_id = $1::bigint`, n.id).Scan(&n1)
 		if err == nil && n1 > 0 {

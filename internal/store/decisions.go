@@ -431,6 +431,15 @@ func (s *Store) GetDecision(ctx context.Context, taskID, key string) (*model.Dec
 // list) runs it inside the transaction that inserts the task, so a task and
 // the questions posed on it commit together.
 func InsertDecision(tx *sql.Tx, taskID string, d model.Decision) (*model.Decision, error) {
+	if err := refuseStageWrite(tx, taskID, d.Key); err != nil {
+		return nil, err
+	}
+	return insertDecision(tx, taskID, d)
+}
+
+// insertDecision is InsertDecision for the stage act, which alone may write a
+// project's stage (WL-REQ-1602).
+func insertDecision(tx *sql.Tx, taskID string, d model.Decision) (*model.Decision, error) {
 	d.Task = taskID
 	if err := ValidateDecisionSpec(d); err != nil {
 		return nil, err
@@ -860,6 +869,9 @@ func lockDecision(tx *sql.Tx, taskID, key string) (model.Decision, error) {
 // updateDecision writes the merged row back. reposition is set when the row
 // moved to another task, where its old position means nothing.
 func updateDecision(tx *sql.Tx, id int64, taskID string, d model.Decision, reposition bool) (*model.Decision, error) {
+	if err := refuseStageWrite(tx, taskID, d.Key); err != nil {
+		return nil, err
+	}
 	var options any
 	if len(d.Options) > 0 {
 		b, err := json.Marshal(d.Options)

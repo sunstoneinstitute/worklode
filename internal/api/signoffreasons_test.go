@@ -9,7 +9,19 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// TestGateSaysWhenItOpens: the gate names the stage a deliverable takes
+// gateInStage is a deliverable's gate as the project's stage answers it.
+func (e *signoffEnv) gateInStage(name string) model.PublishGate {
+	e.t.Helper()
+	var st model.ProjectStage
+	e.want(http.StatusOK, "GET", "/api/v1/projects/heat/stage", e.crew, nil, &st)
+	i := slices.IndexFunc(st.Deliverables, func(g model.PublishGate) bool { return g.Name == name })
+	if i < 0 {
+		e.t.Fatalf("no %s among %+v", name, st.Deliverables)
+	}
+	return st.Deliverables[i]
+}
+
+// TestGateSaysWhenItOpens: both answers name the stage a deliverable takes
 // versions in and whether a version is a commit, before anything is submitted.
 func TestGateSaysWhenItOpens(t *testing.T) {
 	t.Parallel()
@@ -21,7 +33,7 @@ func TestGateSaysWhenItOpens(t *testing.T) {
 		dataset: {"research", false}, analysis: {"research", true}, methodology: {"research", false},
 		report: {"report", false}, story: {"story", false},
 	} {
-		for from, g := range map[string]model.PublishGate{"publish gate": e.gate(name, "")} {
+		for from, g := range map[string]model.PublishGate{"publish gate": e.gate(name, ""), "stage": e.gateInStage(name)} {
 			if g.Stage != want.stage || g.NeedsCommit != want.commit || g.Changes == nil || len(g.Changes) != 0 {
 				t.Errorf("%s of %s: stage %q, commit %v, changes %v; want %+v and no changes", from, name, g.Stage, g.NeedsCommit, g.Changes, want)
 			}
@@ -35,7 +47,7 @@ func TestGateSaysWhenItOpens(t *testing.T) {
 }
 
 // TestGateSaysWhatComesFirst: until everything a deliverable is built on has a
-// version whose sign-offs are complete, the gate says so in the words the
+// version whose sign-offs are complete, both answers say so in the words the
 // submit route refuses with (WL-REQ-1994).
 func TestGateSaysWhatComesFirst(t *testing.T) {
 	t.Parallel()
@@ -43,7 +55,7 @@ func TestGateSaysWhatComesFirst(t *testing.T) {
 	blocked := func(name string, ref string, words ...string) {
 		t.Helper()
 		rr := e.want(http.StatusConflict, "POST", e.versionsPath(name), e.crew, aVersion(ref), nil)
-		for from, g := range map[string]model.PublishGate{"publish gate": e.gate(name, "")} {
+		for from, g := range map[string]model.PublishGate{"publish gate": e.gate(name, ""), "stage": e.gateInStage(name)} {
 			if g.SubmitBlocked == "" || g.SubmitBlocked != errorText(rr) {
 				t.Errorf("%s of %s: submit_blocked = %q, the submit route says %q", from, name, g.SubmitBlocked, errorText(rr))
 			}
@@ -63,11 +75,13 @@ func TestGateSaysWhatComesFirst(t *testing.T) {
 		}
 	}
 	e.declare("Photo essay")
+	e.enter("research")
 	free(dataset, "Photo essay")
 	blocked(analysis, commit(1), dataset, "submit that first")
 	blocked(methodology, "m1", analysis)
 	e.submit(dataset, "d1")
 	free(analysis)
+	e.enter("report")
 	blocked(report, "r1", analysis+" and "+methodology+", which have no version yet; submit those first")
 	e.submit(analysis, commit(1))
 	blocked(report, "r1", methodology+", which has no version yet, and "+analysis+", which is not signed off yet; finish those first")
@@ -104,11 +118,10 @@ func TestFirstVersionWaitsForHandSignOffs(t *testing.T) {
 			t.Errorf("%s: submit_blocked = %q, want it to wait: %v", when, g.SubmitBlocked, want)
 		}
 	}
+	e.enter("research")
 	e.submit(dataset, "d1")
 	waits("a dataset nobody signs", false)
-	var legal model.Approval
-	e.want(http.StatusCreated, "POST", "/api/v1/approvals", e.crew,
-		model.RequireApprovalInput{EntityKind: "deliverable", EntityID: e.id[dataset], Lane: "legal", Role: "editors"}, &legal)
+	legal := e.ask(dataset, "legal", "editors", e.crew)
 	waits("asked by hand", true)
 	e.submit(dataset, "d2")
 	waits("asked by hand, and a newer version", true)
@@ -128,13 +141,14 @@ func TestGateSaysWhyApprovalsAreInQuestion(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
 	e.research()
+	e.enter("report")
 	e.submit(report, "r1")
 	e.signOff(report, "v1")
 	given := e.row(report, "report/expert", "v1")
 
 	e.want(http.StatusCreated, "POST", e.versionsPath(analysis), e.crew,
 		model.SubmitVersionInput{Ref: commit(2), URL: "https://example.org/2", Note: "Two more cities."}, nil)
-	for from, g := range map[string]model.PublishGate{"publish gate": e.gate(report, "")} {
+	for from, g := range map[string]model.PublishGate{"publish gate": e.gate(report, ""), "stage": e.gateInStage(report)} {
 		if len(g.Changes) != 1 {
 			t.Fatalf("%s: changes = %+v, want one", from, g.Changes)
 		}

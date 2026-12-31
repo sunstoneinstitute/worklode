@@ -530,9 +530,13 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/intake/{id}/close":     guarded(permIdeaWrite),
 	// Versions put up for sign-off, and the gate CI and the CMS read
 	// (WL-REQ-1608).
-	"GET /api/v1/deliverables/{id}/versions":            guarded(permDeliverableRead),
-	"POST /api/v1/deliverables/{id}/versions":           guarded(permDeliverableWrite),
-	"GET /api/v1/deliverables/{id}/publish-gate":        guarded(permDeliverableRead),
+	"GET /api/v1/deliverables/{id}/versions":     guarded(permDeliverableRead),
+	"POST /api/v1/deliverables/{id}/versions":    guarded(permDeliverableWrite),
+	"GET /api/v1/deliverables/{id}/publish-gate": guarded(permDeliverableRead),
+	// The stage and the act of its lead (WL-REQ-1602); the store checks who the
+	// lead and the deputy are.
+	"GET /api/v1/projects/{id}/stage":                   guarded(permProjectRead),
+	"POST /api/v1/projects/{id}/stage":                  guarded(permProjectWrite),
 	"POST /api/v1/projects/{id}/participants":           guarded(permCrewWrite),
 	"DELETE /api/v1/projects/{id}/participants/{actor}": guarded(permCrewWrite),
 	// Invitations (WL-REQ-1605): people who will join the Crew once they can

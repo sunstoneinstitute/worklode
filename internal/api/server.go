@@ -536,6 +536,10 @@ type server struct {
 	// a metric.
 	crewChanges *prometheus.CounterVec
 
+	// stageTransitions counts attempts to enter a stage, by outcome; see
+	// stage.go.
+	stageTransitions *outcomeCounter
+
 	// milestoneChanges counts milestone changes, by action (create, delete,
 	// delete_cascade, task_attach, deliverable_attach) and outcome; see milestones.go and
 	// observeMilestoneChange. The project, milestone and actor ids are
@@ -1140,6 +1144,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/deliverables/{id}/versions", s.listDeliverableVersions)
 	r.api("POST /api/v1/deliverables/{id}/versions", s.submitDeliverableVersion)
 	r.api("GET /api/v1/deliverables/{id}/publish-gate", s.getPublishGate)
+	r.api("GET /api/v1/projects/{id}/stage", s.getProjectStage)
+	r.api("POST /api/v1/projects/{id}/stage", s.enterStage)
 	r.api("POST /api/v1/projects/{id}/participants", s.addCrewMember)
 	r.api("DELETE /api/v1/projects/{id}/participants/{actor}", s.removeCrewMember)
 	r.api("POST /api/v1/projects/{id}/lead-handoff", s.requestLeadHandoff)

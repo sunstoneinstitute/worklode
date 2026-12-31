@@ -114,6 +114,7 @@ func TestActivityWording(t *testing.T) {
 		// The "actor" of a crew event is the member, not who acted.
 		{"crew.member_added", "cli", `{"by":"ann","actor":"bo","roles":["data-scientist","editor"]}`, project, "Ann Lee added Bo Ek to the crew as data scientist and editor"},
 		{"crew.lead_changed", "web", `{"by":"ann","to":"bo"}`, project, "Bo Ek became the lead"},
+		{"project.stage_entered", "cli", `{"by":"ann","stage":"research"}`, project, "Ann Lee moved the project to the stage Research"},
 		{"deliverable.version_submitted", "cli", `{"actor":"bo","name":"Report"}`, project,
 			"Bo Ek submitted a version of the deliverable [“Report”](/projects/p/deliverables)"},
 		{"intake.gate_answered", "cli", `{"actor":"bo","gate":"gate2"}`, task, "Bo Ek answered Gate 2 for " + one},

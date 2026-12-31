@@ -166,6 +166,7 @@ func TestDeliveriesReadTheCurrentVersion(t *testing.T) {
 			t.Errorf("%s: review = %+v, want %s %d/%d waiting for %q", when, r, state, approved, total, waiting)
 		}
 	}
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
 	e.signOff(analysis, "v1")

@@ -60,10 +60,13 @@ func selectMode(f modeFacts) cockpitMode {
 	return modeOperations
 }
 
-// modeFactsForProject remains all-false until Part 2 stores WL-REQ-342
-// promotion and Enter Research decisions. A current project is therefore an
-// ordinary Operations project; query parameters are intentionally absent.
-func modeFactsForProject(store.Project) modeFacts { return modeFacts{} }
+// modeFactsForProject reads the mode facts off what the backbone holds about
+// the project's life: the idea it came from and the stages its lead entered.
+// A project is never itself an intake candidate; the idea is. Query
+// parameters are intentionally absent.
+func modeFactsForProject(f *store.LifecycleFacts) modeFacts {
+	return modeFacts{PromotedFromIntake: f.SeededBy != "", EnteredResearch: len(f.Decisions) > 0}
+}
 
 // --- evidence classification ------------------------------------------------
 
@@ -124,12 +127,27 @@ func stateEvidence(source, eventType string, hasEvent bool) evidenceCategory {
 	}
 }
 
-// operationsModeBasis is the fixed evidence basis for modeOperations, the
-// only mode selectMode can produce until Part 2 stores promotion/Enter
-// Research facts (see modeFactsForProject).
+// operationsModeBasis is the evidence basis of a project that never had a
+// life as an investigation.
 var operationsModeBasis = model.EvidenceSummary{
 	Category: "declared",
 	Summary:  "Existing Worklode project; no intake lifecycle facts are present",
+}
+
+// modeBasis names the facts the mode was derived from: the approved idea or the
+// latest stage decision.
+func modeBasis(f *store.LifecycleFacts) model.EvidenceSummary {
+	const day = "2 January 2006"
+	var said string
+	switch n := len(f.Decisions); {
+	case n > 0:
+		said = "In " + store.StageName(f.Decisions[n-1].Stage) + " by the project lead's decision of " + f.Decisions[n-1].DecidedAt.Format(day)
+	case f.SeededBy != "":
+		said = "Approved from the idea " + f.SeededBy + "; Research is not entered yet"
+	default:
+		return operationsModeBasis
+	}
+	return model.EvidenceSummary{Category: "declared", Summary: said}
 }
 
 // costWindow is how far back Cost looks from "now": 30 days, inclusive of
@@ -146,6 +164,10 @@ const costWindow = 30 * 24 * time.Hour
 // does not exist.
 func (s *server) assembleProjectCockpit(ctx context.Context, id string) (*model.CockpitProjection, error) {
 	p, err := s.st.GetProject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	life, err := s.st.ProjectLifecycleFacts(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -241,9 +263,10 @@ func (s *server) assembleProjectCockpit(ctx context.Context, id string) (*model.
 		CanonicalURL: "/projects/" + p.ID,
 		Project:      model.CockpitProject{ID: p.ID, Name: p.Name, Key: p.Key},
 		Mode: model.CockpitMode{
-			Name:  string(selectMode(modeFactsForProject(*p))),
-			Basis: operationsModeBasis,
+			Name:  string(selectMode(modeFactsForProject(life))),
+			Basis: modeBasis(life),
 		},
+		Stage:             life.View(),
 		Rally:             rally,
 		PinnedFocus:       pinnedFocus,
 		RankingFocus:      focus,
