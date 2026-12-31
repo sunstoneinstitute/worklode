@@ -965,7 +965,11 @@ func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 		}
 		return g
 	}
-	if a.State != model.AttemptMerging {
+	old := untested(a, pr)
+	switch {
+	case a.State != model.AttemptMerging && old != "":
+		return p.update(a, old)
+	case a.State != model.AttemptMerging:
 		return p.merge(a, pr, "")
 	}
 	first, retried := p.Outages[askedToMerge+a.Task]
@@ -978,10 +982,10 @@ func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 	case p.late:
 		// Taken back first, so that it cannot merge after it is parked.
 		return append([]Action{one(a, ActUnqueue, "the run ended before it was queued")}, withState(a, model.AttemptWaiting)...)
+	case old != "":
+		return p.update(a, old)
 	case retried && p.since(hubNeeds, first.Since, p.othersRefused(a)) >= mergeLimit:
 		return park(a, model.ParkReview, "its checks passed and GitHub does not accept the merge")
-	case pr.Behind:
-		return p.rebase(a, "GitHub did not take it, and it is behind main", "")
 	}
 	return p.merge(a, pr, askedToMerge+a.Task)
 }
