@@ -65,7 +65,7 @@ func (g githubPort) PullRequest(_ context.Context, branch string) (*run.PullRequ
 func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	queued := slices.Contains(h.queue, pr)
 	out := &run.PullRequest{
-		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA,
+		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true,
 		Queued: queued, Dequeued: !queued && pr.dequeued != "", Dequeues: pr.dequeues, UpdatedAt: pr.updated,
 	}
 	if out.Open {

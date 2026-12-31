@@ -563,7 +563,11 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if behind > 0 {
 			status = "diverged"
 		}
-		reply(http.StatusOK, obj{"behind_by": behind, "status": status})
+		files := list{}
+		for _, name := range strings.Fields(h.git("diff", "--name-only", "--no-renames", from+"..."+to)) {
+			files = append(files, obj{"filename": name})
+		}
+		reply(http.StatusOK, obj{"behind_by": behind, "status": status, "files": files})
 	case "GET deployments":
 		if rest != "" {
 			reply(http.StatusOK, list{obj{"state": "success"}})

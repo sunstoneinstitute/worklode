@@ -22,6 +22,12 @@ type Hub struct {
 
 	// Queue is whether the branch rules ask for a merge queue.
 	Queue bool
+	// UpToDate is whether they ask for a pull request on top of the newest
+	// default branch.
+	UpToDate bool
+	// Meanwhile is called while GitHub merges without a queue. When it says true,
+	// something else has landed in that moment, and GitHub does not merge.
+	Meanwhile func() bool
 	// Checks says what the one check of a head comes to. It passes by default.
 	Checks func(Head) run.Check
 	// Deploys says what comes of the deploy of a merged commit, by how often it
@@ -271,6 +277,9 @@ func (h *Hub) PullRequest(_ context.Context, branch string) (out *run.PullReques
 			c := h.check(p)
 			pr.Checks, pr.ChecksDone = []run.Check{c}, c.Conclusion != ""
 			pr.Behind, pr.Conflicting = h.Origin.Behind(pr.HeadSHA), h.Origin.Conflicts(pr.HeadSHA)
+			if pr.Queue, pr.Outdated = h.Queue, h.UpToDate && pr.Behind; !h.Queue && pr.ChecksDone {
+				pr.Main, pr.Since = h.Origin.Main(), h.Origin.Since(pr.HeadSHA)
+			}
 		}
 		out = &pr
 		return nil
@@ -360,6 +369,12 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time
 		}
 		if h.Origin.Conflicts(sha) {
 			return &runner.RefusedError{What: "merge", Err: errors.New("it conflicts")}
+		}
+		if h.UpToDate && h.Origin.Behind(sha) {
+			return &runner.RefusedError{What: "merge", Err: errors.New("the head branch is not up to date with the base branch")}
+		}
+		if h.Meanwhile != nil && h.Meanwhile() {
+			return errors.New("the default branch moved while GitHub merged")
 		}
 		h.land(p, h.Clock.Now())
 		return nil

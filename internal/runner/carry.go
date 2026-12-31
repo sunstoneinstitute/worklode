@@ -696,6 +696,23 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	if s.PR == nil || head == "" {
 		return errors.New("there is no pull request to merge")
 	}
+	if main := s.PR.Main; main != "" {
+		// The rules allowed the merge on top of this commit. Without a merge
+		// queue nothing else notices that another change landed since.
+		sctx, cancel := r.step(ctx)
+		now, err := r.cfg.GitHub.DefaultBranchHead(sctx)
+		cancel()
+		r.githubAway(ctx, err)
+		if err != nil {
+			r.forget(s.ID)
+			return fmt.Errorf("read the default branch before the merge: %w", err)
+		}
+		if now != main {
+			r.forget(s.ID)
+			r.say(s.Task, "the default branch has moved since the last look. Looking again before the merge.")
+			return nil
+		}
+	}
 	if ok, err := r.mayStart(ctx, s.ID); err != nil || !ok {
 		return err
 	}
