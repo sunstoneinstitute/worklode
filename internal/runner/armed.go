@@ -335,12 +335,6 @@ func (r *Runner) lookOnce(ctx context.Context, s *seen) error {
 		return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Shown = "" })
 	}
 	said, why := yes.say(number), ""
-	if yes.Merged && st.Behind && at == st.Heads[len(st.Heads)-1] {
-		// It showed that before the agent began, so whoever merged it saw it.
-		note := sentence(fmt.Sprintf("#%d has merged without the work that its last agent finished.", number),
-			"If that is nowhere else, it is on the machine that ran it: this one has no record of it.")
-		return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Shown, st.Unseen = "", note })
-	}
 	if yes.Merged {
 		said = fmt.Sprintf("#%d has merged", number)
 	}
@@ -357,6 +351,9 @@ func (r *Runner) lookOnce(ctx context.Context, s *seen) error {
 	}
 	if yes.Merged {
 		note := sentence(said+" since the run pushed to it, and nobody knows whether a person has seen that push: "+lower(why), "Look at what landed.")
+		if st.Behind && at == st.Heads[len(st.Heads)-1] {
+			note = sentence(note, "Nobody here knows whether the work that its last agent finished is in it: if not, look at the machine that ran it.")
+		}
 		r.cfg.Metrics.unseenCommits(unseenArmed)
 		return r.first(s, note, func(st *attemptState) { st.Shown, st.Disarmed, st.Unseen = "", "", note })
 	}
