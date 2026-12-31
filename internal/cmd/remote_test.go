@@ -16,7 +16,7 @@ import (
 // Every other leaf is remote.
 var wantLocal = map[string]bool{
 	"install": true, "uninstall": true, "login": true, "logout": true, "doctor": true,
-	"channel serve": true, "run serve": true,
+	"channel serve": true, "run serve": true, "run exec": true,
 	"secret exec": true, "secret status": true, "secret purge": true,
 	"doc import": true, "graph derive": true, "gate check": true, "skill install": true,
 	"task attach": true,

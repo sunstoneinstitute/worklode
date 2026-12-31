@@ -124,6 +124,27 @@ func TestClaudeCode(t *testing.T) {
 			t.Errorf("the runner said:\n%s", b.said())
 		}
 	})
+	t.Run("a slow command", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("it takes five minutes")
+		}
+		b, p := setup(t)
+		b.open()
+		p.follow(call("run", `{"command":"sleep 290; echo slow >a.txt; git add -A; git commit -qm Slow; echo ready"}`), done)
+		b.agent(5, 5_000_000, "not a script")
+		for range 12 {
+			time.Sleep(23 * time.Second)
+			if s := b.status(5); !s.Alive {
+				t.Fatalf("it ended early: %+v\n%s", s, b.said())
+			}
+		}
+		if s := b.ended(5); s.Result == nil {
+			t.Fatal("it has no result")
+		}
+		if asked := p.asked(); len(asked) != 4 || !strings.Contains(asked[2].all, "ready") {
+			t.Errorf("%d requests, the last\n%.3000s", len(asked), asked[len(asked)-1].all)
+		}
+	})
 	t.Run("another login", func(t *testing.T) {
 		b, p := setup(t)
 		b.h.env = append(b.h.env, "ANTHROPIC_API_KEY=sk-ant-api03-made-up")
