@@ -16,7 +16,7 @@
   ],
   "others": [],
   "faults": [
-    {"when": {"task": "T1", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "server", "down_min": 1, "disarm": true}, "task": "T1"},
+    {"when": {"task": "T1", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "server", "down_min": 1}, "task": "T1"},
     {"when": {"task": "T2", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges_now", "params": {"during": "open"}, "task": "T2"},
     {"when": {"task": "T3", "event": "queued", "nth": 1, "delay_min": 1}, "kind": "person_asks", "params": {}, "task": "T3"},
     {"when": {"task": "T4", "event": "pr_opened", "nth": 1, "delay_min": 1}, "kind": "base_changed", "params": {}, "task": "T4"}

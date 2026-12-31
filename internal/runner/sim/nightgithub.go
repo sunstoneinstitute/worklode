@@ -122,6 +122,9 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	if out.Queued = slices.Contains(g.h.queue, pr); pr.armed && pr.byPerson {
 		out.Armed = "a person"
 	}
+	if out.Queued || out.Armed != "" {
+		out.Since = pr.ordered
+	}
 	if pr.approved != "" {
 		out.Approved = "a person"
 	}
@@ -131,6 +134,14 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 		}
 	}
 	return out, nil
+}
+
+// Pushed is when a commit arrived.
+func (g githubPort) Pushed(_ context.Context, branch, sha string) (time.Time, error) {
+	if err := g.ask(); err != nil {
+		return time.Time{}, err
+	}
+	return g.h.arrived[[2]string{branch, sha}], nil
 }
 
 // Disarm is refused: nobody knows that GitHub lets an App do it. A practice
