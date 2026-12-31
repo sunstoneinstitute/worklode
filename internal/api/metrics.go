@@ -1241,7 +1241,7 @@ func (s *server) observeProgressFragmentRender(fragment, outcome string) {
 }
 
 // taskTokenOutcomes bounds worklode_task_tokens_total's one label.
-var taskTokenOutcomes = []string{"ok", "not_found", "error"}
+var taskTokenOutcomes = []string{"ok", "not_found", "refused", "error"}
 
 // observeTaskToken records one POST /tasks/{id}/tokens, by outcome.
 // Nil-safe like every observer here.

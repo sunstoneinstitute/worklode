@@ -75,6 +75,63 @@ func TestMintTaskTokenRefusals(t *testing.T) {
 	}
 }
 
+// TestMintTaskTokenActors: a task token acts for its minter or for an agent.
+func TestMintTaskTokenActors(t *testing.T) {
+	t.Parallel()
+	st, h, admin := newTestServer(t)
+	createProject(t, st, "proj")
+	tokens := map[string]string{
+		"ana":  seedActor(t, st, "ana", "human", "Ana", false),
+		"bot":  seedActor(t, st, "bot", "agent", "Bot", false),
+		"root": seedActor(t, st, "root-human", "human", "Root", true),
+	}
+	seedActor(t, st, "bo", "human", "Bo", false)
+	seedActor(t, st, "bot2", "agent", "Second bot", false)
+	seedActor(t, st, "chief", "agent", "Chief bot", true)
+	seedActor(t, st, "mill", "service", "Mill", false)
+	id := createTaskViaAPI(t, h, admin, map[string]any{"project": "proj", "title": "T", "priority": "high", "kind": "feature"})["id"].(string)
+
+	for _, tc := range []struct {
+		caller, actor string
+		want          int
+	}{
+		{"ana", "", http.StatusCreated},
+		{"ana", "ana", http.StatusCreated},
+		{"ana", "bot", http.StatusCreated},
+		{"bot", "bot", http.StatusCreated},
+		{"bot", "bot2", http.StatusCreated},
+		{"root", "chief", http.StatusCreated},
+		{"ana", "bo", http.StatusForbidden},
+		{"ana", "root-human", http.StatusForbidden},
+		{"ana", "mill", http.StatusForbidden},
+		{"ana", "chief", http.StatusForbidden},
+		{"bot", "ana", http.StatusForbidden},
+		{"root", "ana", http.StatusForbidden},
+	} {
+		rr := doReq(t, h, "POST", "/api/v1/tasks/"+id+"/tokens", tokens[tc.caller], model.TaskTokenInput{Actor: tc.actor})
+		if rr.Code != tc.want {
+			t.Errorf("%s mints for %q = %d, want %d: %s", tc.caller, tc.actor, rr.Code, tc.want, rr.Body.String())
+			continue
+		}
+		if tc.want == http.StatusForbidden && !strings.Contains(rr.Body.String(), "a task token acts for you or for an agent") {
+			t.Errorf("%s mints for %q says %s", tc.caller, tc.actor, rr.Body.String())
+		}
+	}
+}
+
+// TestMintTaskTokenDefaultIsAnAgent: a person whose id is the default agent's
+// name is no agent.
+func TestMintTaskTokenDefaultIsAnAgent(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	seedActor(t, st, "sandbox", "human", "Sandra Box", false)
+	id := createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "T", "priority": "high", "kind": "feature"})["id"].(string)
+	if rr := doReq(t, h, "POST", "/api/v1/tasks/"+id+"/tokens", token, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("mint for a person called sandbox = %d, want 403: %s", rr.Code, rr.Body.String())
+	}
+}
+
 // TestTaskTokenScope is the WL-REQ-48 narrowing: a task-scoped token reaches
 // its own task's routes and the unbound worker surface, and nothing else.
 func TestTaskTokenScope(t *testing.T) {
