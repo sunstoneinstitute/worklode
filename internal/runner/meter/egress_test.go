@@ -432,3 +432,12 @@ func TestParseEgress(t *testing.T) {
 		t.Error("a launch may reach an address")
 	}
 }
+
+// TestSocketPathTooLong says what to do about a state directory in which no
+// agent can start.
+func TestSocketPathTooLong(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), strings.Repeat("long", 30))
+	if _, err := listenSocket(dir); err == nil || !strings.Contains(err.Error(), "give the runner a shorter --state-dir") {
+		t.Errorf("listenSocket = %v", err)
+	}
+}

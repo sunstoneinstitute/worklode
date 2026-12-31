@@ -26,6 +26,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a := h.proxyCaller(w, r); a != nil {
 			h.m.plain(w, r, a)
 		}
+	case h.m.cfg.NoModel && strings.HasPrefix(r.URL.Path, "/v1/"):
+		h.m.cfg.Metrics.refused(refusedPath)
+		fail(w, http.StatusForbidden, "permission_error", "There is no model here. The agent's program runs outside of this sandbox.", final)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/messages":
 		if a := h.modelCaller(w, r); a != nil {
 			h.m.messages(w, r, a)

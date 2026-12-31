@@ -105,6 +105,16 @@ func TestRunReportRender(t *testing.T) {
 	if strings.Contains(got, "Landed\n") {
 		t.Errorf("an empty list is printed:\n%s", got)
 	}
+
+	// On a person's plan nothing of it is money.
+	r.State, r.EndedAt, r.EndReason, r.ReservedMicros, r.Limits.OnPlan = model.RunEnded, new(r.CreatedAt), model.RunEndBudget, 0, true
+	got = renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: r}) })
+	wantAll(t, got, "0 landed, 0 need you, $41.20 of $60.00 spent (at list price, on your plan, not billed).",
+		"its budget or the plan was used up", "Agents used $0.25 more than was set aside for them")
+	if strings.Contains(got, "WARNING") || strings.Contains(got, "money") {
+		t.Errorf("a plan is told like money:\n%s", got)
+	}
+	wantAll(t, renderRun(func(w io.Writer) { RunTable(w, []model.Run{r}) }), " on plan ")
 }
 
 // TestUnconfirmedSpend: what a dead runner's agents may have cost is told
@@ -378,6 +388,13 @@ func TestReportGivesTheCommands(t *testing.T) {
 	if strings.Contains(got, "git push") || strings.Contains(got, moreToRead) {
 		t.Errorf("a change with a credential in it:\n%s", got)
 	}
+	address := item
+	address.Note = strings.ReplaceAll(strings.ReplaceAll(secret.Note, "a GitHub token", "an address"), "Revoke that if it is real", "To push it yourself")
+	got = report(address)
+	wantAll(t, got, "It needs your review: main.go holds an address, so no machine may push it. Take it out of every commit before you push.\n")
+	if strings.Contains(got, "git push") || strings.Contains(got, moreToRead) {
+		t.Errorf("a change with an address in it:\n%s", got)
+	}
 	secret.SavedAt = "/a b'c.bundle and .patch on vm and branch saved/x"
 	wantAll(t, report(secret), `git fetch '/a b'\''c.bundle' `, "\n      Older work of it is in branch saved/x.\n")
 }
@@ -486,14 +503,57 @@ func TestRunPlanRender(t *testing.T) {
 	}
 	p.Left = append(p.Left, model.RunLeftOut{Task: "WL-5", Reason: "it is blocked"})
 	p.WaitsFor = map[string][]model.MergeWait{"WL-3": holds("WL-1", "WL-2"), "WL-11": {{Task: "WL-7", Parent: "WL-80"}}}
-	got := renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "ada") })
+	got := renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "ada", nil) })
 	wantAll(t, got, "These can merge only after another task: WL-3 (after WL-1 and WL-2), WL-11 (after WL-7 as part of WL-80).", LocalTime(l.ExpiresAt), "worklode", "bug, chore", "3 at a time", "$60.00 in all, at most $10.00 for one task",
 		"1 restart after a crash and 2 repairs of failed checks", "lode run stop",
 		"no: every change waits for you", "migrations", "releases to production", "ada, who starts it",
-		"It can take 12 tasks now", "and 2 more\n", "leaves out 13 tasks", "only a person may do it: WL-90, WL-91, WL-92, WL-93, WL-94, WL-95 and 6 more")
+		"It can take 12 tasks now", "and 2 more\n", "leaves out 13 tasks", "only a person may do it (12 tasks): WL-90, WL-91, WL-92, WL-93, WL-94, WL-95 and 6 more",
+		"billed per token", "it is blocked: WL-5")
 	l.MayMerge, l.Tasks = true, []string{"WL-7", "WL-8"}
-	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, model.RunPreview{}, "ada") })
+	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, model.RunPreview{}, "ada", nil) })
 	wantAll(t, got, "only WL-7, WL-8", "yes, a change that passes its checks and needs no review", "no task it could take now")
+
+	// On a person's plan it says so, and what it leaves out for that reason.
+	l.OnPlan, l.Tasks = true, nil
+	p.Left = append(p.Left, model.RunLeftOut{Task: "WL-6", Reason: "it is not yours"}, model.RunLeftOut{Task: "WL-60", Reason: "it is not yours"})
+	waiting := testRun()
+	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "ada", []model.Run{waiting}) })
+	wantAll(t, got, "counted at list price on your Claude plan, not billed", "any ready task that you filed or are assigned by the start and that needs no person",
+		"it is not yours (2 tasks): WL-6, WL-60", "the budget or the plan is used up",
+		"It takes the place of run 12, which ada started at "+LocalTime(waiting.CreatedAt)+" and no night machine has taken up.")
+	if strings.Contains(got, "billed per token") || strings.Contains(got, "money") {
+		t.Errorf("a plan is told like money:\n%s", got)
+	}
+	// One that somebody else has just started stays for a while.
+	waiting.CreatedAt = time.Now().Add(-time.Minute)
+	place, stays := "It takes the place of run 12", "Run 12 is in its way: ada started it at "+LocalTime(waiting.CreatedAt)+
+		" and no night machine has taken it up yet. Until "+LocalTime(waiting.CreatedAt.Add(5*time.Minute))+" only ada can start another in its place."
+	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "ada", []model.Run{waiting}) })
+	if !strings.Contains(got, place) || strings.Contains(got, "in its way") {
+		t.Errorf("its starter reads:\n%s", got)
+	}
+	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "ben", []model.Run{waiting}) })
+	if strings.Contains(got, place) || !strings.Contains(got, stays) {
+		t.Errorf("somebody else reads:\n%s", got)
+	}
+}
+
+// TestRunRenderNamesTheMachineItWaitsFor: a night machine of the other kind
+// passes a run by, so the page says which kind has not come.
+func TestRunRenderNamesTheMachineItWaitsFor(t *testing.T) {
+	t.Parallel()
+	r := testRun()
+	r.State, r.EndedAt, r.EndReason = model.RunActive, nil, ""
+	show := func() string { return renderRun(func(w io.Writer) { RunRender(w, r) }) }
+	wantAll(t, show(), "none yet: it waits for a night machine that pays per token (lode run serve without --on-plan)")
+	r.Limits.OnPlan = true
+	wantAll(t, show(), "none yet: it waits for a night machine that is signed in to the Claude plan of ada (lode run serve --on-plan)")
+	r.Runner, r.RunnerSeenAt = "vm", new(r.CreatedAt)
+	if got := show(); strings.Contains(got, "waits for") || !strings.Contains(got, "vm, last seen") {
+		t.Errorf("a runner has it:\n%s", got)
+	}
+	r.RunnerSeenAt, r.State, r.EndedAt, r.EndReason = nil, model.RunEnded, new(r.CreatedAt), model.RunEndReplaced
+	wantAll(t, show(), "no night machine took it up", "the next run took its place")
 }
 
 // TestRunPagesKeepToTheirLines: what a task or an agent wrote stays on the line
@@ -518,7 +578,7 @@ func TestRunPagesKeepToTheirLines(t *testing.T) {
 			RunReportRender(w, model.RunReport{Run: r, NeedsYou: append(needs, waits...), Landed: landed})
 		}, 7},
 		"lode run start": {func(w io.Writer) {
-			RunPlanRender(w, r.Limits, model.RunPreview{Eligible: []model.Task{{ID: "WL-1", Title: bad}}}, "ada")
+			RunPlanRender(w, r.Limits, model.RunPreview{Eligible: []model.Task{{ID: "WL-1", Title: bad}}}, "ada", nil)
 		}, 1},
 	}
 	for name, p := range pages {
@@ -547,7 +607,7 @@ func TestRunRenderAndTable(t *testing.T) {
 			MergeOrder: &model.MergeOrder{WaitsFor: append(holds("WL-7"), model.MergeWait{Task: "WL-8", Needs: model.NeedsLook})}},
 	}
 	got := renderRun(func(w io.Writer) { RunRender(w, r) })
-	wantAll(t, got, "run 12  ended", "it was stopped", "enough", "none yet", "$41.20 of $60.00 spent", "#4", "parked: crashed",
+	wantAll(t, got, "run 12  ended", "it was stopped", "enough", "no night machine took it up", "$41.20 of $60.00 spent", "#4", "parked: crashed",
 		"WL-2: It ran out of memory. Its work is in saved/2. It may merge only after WL-7 is merged and somebody has looked whether WL-8 is deployed.")
 	got = renderRun(func(w io.Writer) { RunTable(w, []model.Run{r}) })
 	wantAll(t, got, "RUN", "ended: stopped", "$60.00", "ada")

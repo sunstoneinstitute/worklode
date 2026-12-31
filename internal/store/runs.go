@@ -10,6 +10,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -128,7 +129,7 @@ func (s *Store) TokenRunProject(ctx context.Context, token, taskID string) (proj
 
 // runColumns is the SELECT list scanRun expects, over runs aliased r.
 const runColumns = `r.id, r.state, r.kinds, r.max_agents, r.budget_micros, r.task_micros, r.expires_at,
-	r.max_restarts, r.max_repairs, r.may_merge, r.authorized_by, r.policy_version, r.created_at,
+	r.max_restarts, r.max_repairs, r.may_merge, r.on_plan, r.authorized_by, r.policy_version, r.created_at,
 	r.ended_at, coalesce(r.end_reason, ''), r.end_note, r.spent_micros, r.reserved_micros,
 	r.overspent_micros, r.unconfirmed_micros, r.runner, r.epoch, r.runner_seen_at,
 	(SELECT count(*) FROM run_attempts ra WHERE ra.run_id = r.id AND ra.ended_at IS NULL),
@@ -141,7 +142,7 @@ func scanRun(row rowScanner) (*model.Run, error) {
 	var endedAt, seenAt sql.NullTime
 	l := &r.Limits
 	if err := row.Scan(&r.ID, &r.State, &kinds, &l.MaxAgents, &l.BudgetMicros, &l.TaskMicros, &l.ExpiresAt,
-		&l.MaxRestarts, &l.MaxRepairs, &l.MayMerge, &r.AuthorizedBy, &r.PolicyVersion, &r.CreatedAt,
+		&l.MaxRestarts, &l.MaxRepairs, &l.MayMerge, &l.OnPlan, &r.AuthorizedBy, &r.PolicyVersion, &r.CreatedAt,
 		&endedAt, &r.EndReason, &r.EndNote, &r.SpentMicros, &r.ReservedMicros,
 		&r.OverspentMicros, &r.UnconfirmedMicros, &r.Runner, &r.Epoch, &seenAt, &r.OpenAttempts, &projects, &tasks); err != nil {
 		return nil, err
@@ -372,8 +373,9 @@ func (s *Store) oneRepository(ctx context.Context, projects []string) error {
 
 // StartRun starts an unattended run on the word of actorID, who must be a
 // person: every automatic action in the run rests on their decision
-// (WL-REQ-1343). A project has at most one run that has not ended, so a
-// repeated start is refused with ErrRunExists.
+// (WL-REQ-1343). A project has at most one run that has not ended. One that
+// gives way (model.Run.GivesWay) ends, and the new one takes its place. Any
+// other is in the way, with ErrRunExists.
 func (s *Store) StartRun(ctx context.Context, actorID string, in model.StartRunInput) (run *model.Run, err error) {
 	defer func() { s.metrics.runOp("start", err) }()
 	now := s.nowFn().UTC().Truncate(time.Microsecond)
@@ -404,22 +406,21 @@ func (s *Store) StartRun(ctx context.Context, actorID string, in model.StartRunI
 		if err != nil {
 			return fmt.Errorf("read actor %s: %w", actorID, err)
 		}
-		var other int64
-		var project string
-		err = tx.QueryRow(`SELECT run_id, project_id FROM run_projects WHERE live AND project_id = ANY($1)
-		                   ORDER BY project_id LIMIT 1`, l.Projects).Scan(&other, &project)
-		if err == nil {
-			return fmt.Errorf("run %d is still under way for project %s; stop it first: %w", other, project, ErrRunExists)
+		waiting, err := inTheWay(tx, l.Projects, actorID, now)
+		if err != nil {
+			return err
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("find a run under way: %w", err)
+		for _, r := range waiting {
+			if err := s.replaceRun(tx, r, actorID); err != nil {
+				return err
+			}
 		}
 		if err := tx.QueryRow(
 			`INSERT INTO runs (kinds, max_agents, budget_micros, task_micros, expires_at, max_restarts,
-			                   max_repairs, may_merge, authorized_by, policy_version, created_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+			                   max_repairs, may_merge, authorized_by, policy_version, created_at, on_plan)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
 			l.Kinds, l.MaxAgents, l.BudgetMicros, l.TaskMicros, l.ExpiresAt.UTC(), l.MaxRestarts,
-			l.MaxRepairs, l.MayMerge, actorID, policy, now).Scan(&id); err != nil {
+			l.MaxRepairs, l.MayMerge, actorID, policy, now, l.OnPlan).Scan(&id); err != nil {
 			return fmt.Errorf("insert run: %w", err)
 		}
 		if _, err := tx.Exec(`INSERT INTO run_projects (run_id, project_id) SELECT $1, unnest($2::text[])`,
@@ -439,6 +440,60 @@ func (s *Store) StartRun(ctx context.Context, actorID string, in model.StartRunI
 		return nil, err
 	}
 	return s.GetRun(ctx, id)
+}
+
+// inTheWay locks the runs of the projects that have not ended, and returns them.
+// One that does not give way to a run that actorID starts now is an error.
+func inTheWay(tx *sql.Tx, projects []string, actorID string, now time.Time) ([]*model.Run, error) {
+	rows, err := tx.Query(`SELECT DISTINCT run_id FROM run_projects WHERE live AND project_id = ANY($1) ORDER BY run_id`, projects)
+	if err != nil {
+		return nil, fmt.Errorf("find a run under way: %w", err)
+	}
+	ids, err := scanColumn[int64](rows, "find a run under way")
+	if err != nil {
+		return nil, err
+	}
+	var out []*model.Run
+	for _, id := range ids {
+		// A runner that takes it up now has the lock, or finds that it has ended.
+		r, err := lockRun(tx, id)
+		switch {
+		case err != nil:
+			return nil, err
+		case r.State == model.RunEnded:
+			continue
+		case r.Epoch > 0:
+			return nil, fmt.Errorf("run %d is still under way for project %s; stop it first: %w", id, strings.Join(r.Limits.Projects, ", "), ErrRunExists)
+		case !r.GivesWay(actorID, now):
+			age := now.Sub(r.CreatedAt).Truncate(time.Second)
+			return nil, fmt.Errorf("run %d waits for a night machine, and %s started it only %s ago; in %s another person can start one in its place, or stop it first: %w",
+				id, r.AuthorizedBy, age, model.RunReplaceWait-age, ErrRunExists)
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// replaceRun ends a locked run that no runner has taken up, for the one that
+// actorID starts now.
+func (s *Store) replaceRun(tx *sql.Tx, r *model.Run, actorID string) error {
+	ext, err := randomExternalID()
+	if err != nil {
+		return err
+	}
+	payload, err := EventPayload(map[string]any{"run": r.ID, "by": actorID})
+	if err != nil {
+		return err
+	}
+	now := s.nowFn().UTC()
+	var eventID int64
+	if err := tx.QueryRow(
+		`INSERT INTO events (source, external_id, type, payload, received_at)
+		 VALUES ('cli', $1, 'run.ended', $2, $3) RETURNING id`, ext, payload, now).Scan(&eventID); err != nil {
+		return fmt.Errorf("record the end of run %d: %w", r.ID, err)
+	}
+	return endRun(tx, now, r, model.RunEndReplaced,
+		"No night machine had taken it up when "+actorID+" started the next one.", eventID)
 }
 
 // GetRun returns a run with its attempts and their agents.
@@ -489,7 +544,13 @@ func (s *Store) ListRuns(ctx context.Context, p model.RunListParams) ([]model.Ru
 // the runner says its open agents have spent (confirmSpend), and work on a
 // run that has ended, whose open attempts still have to be put away. A run
 // whose time is up is ended first.
-func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInput) (run *model.Run, err error) {
+//
+// actorID is who the runner is. Only the person who started a run may take it
+// up on their own login, or anybody could hold up everybody's night. A bot or a
+// service account may take up every run. The runner also has to pay the way the
+// run's starter said (RunLimits.OnPlan). One that is refused leaves no trace on
+// the run.
+func (s *Store) RunnerBeat(ctx context.Context, runID int64, actorID string, in model.RunnerInput) (run *model.Run, err error) {
 	op := "beat"
 	if in.Epoch == 0 {
 		op = "takeover"
@@ -507,6 +568,9 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 			func(tx *sql.Tx, eventID int64) error {
 				r, err := lockRun(tx, runID)
 				if err != nil {
+					return err
+				}
+				if err := cmp.Or(mayTakeUp(tx, r, actorID), paysAs(r, runner, in.OnPlan)); err != nil {
 					return err
 				}
 				now := s.nowFn().UTC()
@@ -532,6 +596,9 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 			if r.Runner != runner {
 				return fmt.Errorf("runner %s drives run %d, not %s: %w", r.Runner, runID, runner, ErrNotRunner)
 			}
+			if err := paysAs(r, runner, in.OnPlan); err != nil {
+				return err
+			}
 			return beatRun(tx, s.nowFn().UTC(), runID, in.Agents)
 		})
 	}
@@ -552,6 +619,33 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 	}
 	run.PullRequests, err = runPullRequests(ctx, s.db, run)
 	return run, err
+}
+
+// mayTakeUp refuses a person who did not start the run.
+func mayTakeUp(tx *sql.Tx, r *model.Run, actorID string) error {
+	if actorID == r.AuthorizedBy {
+		return nil
+	}
+	var kind string
+	if err := tx.QueryRow(`SELECT kind FROM actors WHERE id = $1`, actorID).Scan(&kind); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read actor %s: %w", actorID, err)
+	}
+	if kind == "agent" || kind == "service" {
+		return nil
+	}
+	return fmt.Errorf("%s started run %d: a machine on the login of somebody else may not take it up, and one with an account of its own may: %w",
+		r.AuthorizedBy, r.ID, ErrForbidden)
+}
+
+// paysAs refuses a runner whose agents are not paid for as the run's starter
+// said.
+func paysAs(r *model.Run, runner string, onPlan bool) error {
+	how := map[bool]string{true: "on the Claude plan of " + r.AuthorizedBy, false: "per token"}
+	if r.Limits.OnPlan == onPlan {
+		return nil
+	}
+	return fmt.Errorf("run %d was started to be paid %s, and runner %s would pay %s: %w",
+		r.ID, how[r.Limits.OnPlan], runner, how[onPlan], ErrRunConflict)
 }
 
 // beatRun notes that the runner is alive, and renews what its open attempts

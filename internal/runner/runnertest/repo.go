@@ -441,11 +441,17 @@ func (r *Repo) Save(_ context.Context, branch, bundle string) (s runner.Saved, e
 	return s, err
 }
 
-// secret is a Worklode token in what a push would add.
+// HiddenAddress is kept back like one that runner.Secrets was told to hide.
+const HiddenAddress = "ann@made-up.example"
+
+// secret is a Worklode token, or the hidden address, in what a push would add.
 func secret(w Work) error {
 	for name, text := range w.files() {
 		if strings.Contains(text, "wl_") {
 			return &runner.SecretError{Where: "the file " + name, What: "a Worklode token"}
+		}
+		if strings.Contains(text, HiddenAddress) {
+			return &runner.SecretError{Where: "the file " + name, What: "the e-mail address of an account"}
 		}
 	}
 	return nil

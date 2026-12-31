@@ -117,16 +117,40 @@ const runWaits = "releases to production, migrations and any code that reads or 
 // previewLines is how many tasks a preview names before it counts the rest.
 const previewLines = 10
 
+// RunPayment is how a run with these limits is paid for, in the words of the
+// question before it starts.
+func RunPayment(l model.RunLimits) string {
+	if l.OnPlan {
+		return "counted at list price on your Claude plan, not billed"
+	}
+	return "billed per token"
+}
+
 // RunPlanRender prints what a person agrees to when they start a run
-// (WL-REQ-1346): the limits, what stops it, what it may merge, who answers for
-// it, and the tasks it would take now.
-func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person string) {
-	fmt.Fprintf(w, "This run works on its own until %s.\n\n", LocalTime(l.ExpiresAt))
+// (WL-REQ-1346): the limits, how it is paid for, what stops it, what it may
+// merge, who answers for it, the tasks it would take now, and what becomes of
+// the runs in the same projects that nobody has taken up.
+func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person string, waiting []model.Run) {
+	fmt.Fprintf(w, "This run works on its own until %s.\n", LocalTime(l.ExpiresAt))
+	for _, r := range waiting {
+		line := fmt.Sprintf("It takes the place of run %d, which %s started at %s and no night machine has taken up.",
+			r.ID, r.AuthorizedBy, LocalTime(r.CreatedAt))
+		if !r.GivesWay(person, time.Now()) {
+			line = fmt.Sprintf("Run %d is in its way: %s started it at %s and no night machine has taken it up yet. Until %s only %s can start another in its place.",
+				r.ID, r.AuthorizedBy, LocalTime(r.CreatedAt), LocalTime(r.CreatedAt.Add(model.RunReplaceWait)), r.AuthorizedBy)
+		}
+		fmt.Fprintf(w, "%s\n", wrapAt(w, line, 0))
+	}
+	fmt.Fprintln(w)
 	merges := "no: every change waits for you as an open pull request"
 	if l.MayMerge {
 		merges = "yes, a change that passes its checks and needs no review; whatever the repository deploys on a merge is deployed then"
 	}
-	tasks := "any ready task that needs no person, and first the pull requests of earlier runs on which somebody " +
+	whose, gone, left := "", "the money is gone", "that cannot be done without you, or not yet"
+	if l.OnPlan {
+		whose, gone, left = "you filed or are assigned by the start and that ", "the budget or the plan is used up", "that are not yours, or cannot be done without you, or not yet"
+	}
+	tasks := "any ready task that " + whose + "needs no person, and first the pull requests of earlier runs on which somebody " +
 		"who may write to the repository requests changes, or that only waited for another task"
 	if len(l.Tasks) > 0 {
 		tasks = "only " + strings.Join(l.Tasks, ", ")
@@ -137,9 +161,10 @@ func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person st
 		{"tasks", tasks},
 		{"agents", fmt.Sprintf("%d at a time", l.MaxAgents)},
 		{"budget", fmt.Sprintf("%s in all, at most %s for one task", USD(l.BudgetMicros), USD(l.TaskMicros))},
+		{"payment", RunPayment(l)},
 		{"retries", fmt.Sprintf("per task, %s after a crash and %s of failed checks; then the task waits for you",
 			count(l.MaxRestarts, "restart"), count(l.MaxRepairs, "repair"))},
-		{"stops", "when you say so (lode run stop), or when the time is up, the money is gone, or nothing is left to do"},
+		{"stops", "when you say so (lode run stop), or when the time is up, " + gone + ", or nothing is left to do"},
 		{"merges", merges},
 		{"waits for you", runWaits},
 		{"accountable", person + ", who starts it"},
@@ -172,15 +197,15 @@ func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person st
 	if len(p.Left) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "\nIt leaves out %s that cannot be done without you, or not yet:\n", count(len(p.Left), "task"))
-	for _, l := range leftOutLines(p.Left) {
+	fmt.Fprintf(w, "\nIt leaves out %s %s:\n", count(len(p.Left), "task"), left)
+	for _, l := range leftOutLines(p.Left, true) {
 		fmt.Fprintf(w, "  %s\n", l)
 	}
 }
 
 // leftOutLines says why tasks were left out, a line for each reason, the most
-// frequent first.
-func leftOutLines(left []model.RunLeftOut) (lines []string) {
+// frequent first. With counts it also says how many each time.
+func leftOutLines(left []model.RunLeftOut, counts bool) (lines []string) {
 	byReason := map[string][]string{}
 	for _, o := range left {
 		byReason[o.Reason] = append(byReason[o.Reason], o.Task)
@@ -189,7 +214,11 @@ func leftOutLines(left []model.RunLeftOut) (lines []string) {
 		return cmp.Or(len(byReason[b])-len(byReason[a]), strings.Compare(a, b))
 	})
 	for _, r := range reasons {
-		lines = append(lines, r+": "+someIDs(byReason[r], 6))
+		ids, many := byReason[r], ""
+		if counts && len(ids) > 1 {
+			many = fmt.Sprintf(" (%d tasks)", len(ids))
+		}
+		lines = append(lines, r+many+": "+someIDs(ids, 6))
 	}
 	return lines
 }
@@ -230,7 +259,11 @@ func RunTable(w io.Writer, runs []model.Run) {
 		if r.EndedAt != nil {
 			state, ends = string(r.State)+": "+string(r.EndReason), *r.EndedAt
 		}
-		tbl.add(strconv.FormatInt(r.ID, 10), state, strings.Join(r.Limits.Projects, ","), upTo(r.SpentMicros, r.UnconfirmedMicros),
+		spent := upTo(r.SpentMicros, r.UnconfirmedMicros)
+		if r.Limits.OnPlan {
+			spent += " on plan"
+		}
+		tbl.add(strconv.FormatInt(r.ID, 10), state, strings.Join(r.Limits.Projects, ","), spent,
 			USD(r.Limits.BudgetMicros), LocalTime(r.CreatedAt), LocalTime(ends), r.AuthorizedBy)
 	}
 	tbl.flush(w)
@@ -244,7 +277,7 @@ func RunRender(w io.Writer, r model.Run) {
 	if l.MayMerge {
 		mayMerge = "yes"
 	}
-	runner := "none yet"
+	runner := runNoRunner(r)
 	if r.RunnerSeenAt != nil {
 		runner = fmt.Sprintf("%s, last seen %s", oneLine(r.Runner), LocalTime(*r.RunnerSeenAt))
 	}
@@ -300,6 +333,18 @@ func RunRender(w io.Writer, r model.Run) {
 	}
 }
 
+// runNoRunner says of a run that nobody has taken up which kind of night machine
+// it waits for: one that pays another way passes it by.
+func runNoRunner(r model.Run) string {
+	switch {
+	case r.State == model.RunEnded:
+		return "no night machine took it up"
+	case r.Limits.OnPlan:
+		return "none yet: it waits for a night machine that is signed in to the Claude plan of " + r.AuthorizedBy + " (lode run serve --on-plan)"
+	}
+	return "none yet: it waits for a night machine that pays per token (lode run serve without --on-plan)"
+}
+
 // RunStoppedRender confirms a stop, and says what is still to come. A stop
 // that found nothing left to stop did not change the run, and says that.
 func RunStoppedRender(w io.Writer, r model.Run, changed bool) {
@@ -333,11 +378,17 @@ func runState(r model.Run) string {
 	if r.State != model.RunEnded {
 		return string(r.State) + ", until " + LocalTime(r.Limits.ExpiresAt)
 	}
+	budget := "its money was gone"
+	if r.Limits.OnPlan {
+		budget = "its budget or the plan was used up"
+	}
 	why := map[model.RunEndReason]string{
 		model.RunEndStopped: "it was stopped",
-		model.RunEndBudget:  "its money was gone",
+		model.RunEndBudget:  budget,
 		model.RunEndExpired: "its time was up",
 		model.RunEndIdle:    "nothing was left to do",
+		// Nobody had taken it up.
+		model.RunEndReplaced: "the next run took its place",
 	}[r.EndReason]
 	if why == "" {
 		why = string(r.EndReason)
@@ -357,6 +408,9 @@ func runMoney(r model.Run) string {
 	if r.ReservedMicros > 0 {
 		s += fmt.Sprintf(", %s held for running agents", USD(r.ReservedMicros))
 	}
+	if r.Limits.OnPlan {
+		s += " (at list price, on your plan, not billed)"
+	}
 	return s
 }
 
@@ -369,9 +423,14 @@ func upTo(spent, unconfirmed int64) string {
 	return USD(spent)
 }
 
-// overspendRender says loudly that the runner's meter failed.
+// overspendRender says loudly that the runner's meter failed. On a plan, an
+// answer is counted only once it is there, so a little too much is normal.
 func overspendRender(w io.Writer, r model.Run) {
-	if r.OverspentMicros > 0 {
+	switch {
+	case r.OverspentMicros <= 0:
+	case r.Limits.OnPlan:
+		fmt.Fprintf(w, "Agents used %s more than was set aside for them: on a plan, an agent can end only after the answer that passes its limit.\n", USD(r.OverspentMicros))
+	default:
 		fmt.Fprintf(w, "WARNING: agents spent %s more than was reserved for them. "+
 			"The meter is wrong: do not start another run before it is mended.\n", USD(r.OverspentMicros))
 	}
@@ -463,7 +522,7 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 		}
 	}
 	if len(rep.NotTaken) > 0 {
-		lines := leftOutLines(rep.NotTaken)
+		lines := leftOutLines(rep.NotTaken, false)
 		used += 2 + len(lines)
 		fmt.Fprint(w, "\nNamed, but not taken\n")
 		for _, l := range lines {
@@ -746,7 +805,7 @@ var (
 	// and base.patch, for reading. Older work can be somewhere else.
 	keptFiles = regexp.MustCompile(`^(.+?)\.bundle and \.patch on (\S+)(?: and (.+))?$`)
 	// patchAdvice is what the note says to do. The lines of byHand say it better.
-	patchAdvice = regexp.MustCompile(`(If the \.patch file is good|Revoke that if it is real), git fetch \S+ from the \.bundle file, ` +
+	patchAdvice = regexp.MustCompile(`(If the \.patch file is good|Revoke that if it is real|To push it yourself), git fetch \S+ from the \.bundle file, ` +
 		`(?:take it out of every commit, and )?push it (?:and open its pull request|to #\d+, which is older)\.?`)
 )
 
@@ -880,7 +939,7 @@ func parkedAdvice(i model.RunReportItem) string {
 			do = "Read " + pr + " and merge it if it is all the task needs, " + sendBack + "."
 		}
 	case model.ParkTaskBudget:
-		lead, note = "It used all the money one task may cost", dropped
+		lead, note = "It used the whole budget for one task", dropped
 		do = either("Finish "+pr+" yourself, or name the task in the next run with a higher --task-budget.",
 			"Split the task, or name it with a higher --task-budget in "+next+".")
 	case model.ParkOutage:
@@ -891,7 +950,7 @@ func parkedAdvice(i model.RunReportItem) string {
 	case model.ParkBudget, model.ParkStopped:
 		lead = "The run ended before it was finished"
 		if i.Reason == model.ParkBudget {
-			lead, note = "The run's money ran out before it was finished", dropped
+			lead, note = "The run's budget ran out before it was finished", dropped
 		}
 		do = either("Read "+pr+" and merge it if its checks passed, "+sendBack+".", "The next run goes on with it.")
 		if partly {
@@ -911,8 +970,11 @@ func parkedAdvice(i model.RunReportItem) string {
 		// Its lines follow, and say where the work is and what to do with it.
 		do, where, room = "", "", 3
 		i.Note = patchAdvice.ReplaceAllStringFunc(i.Note, func(s string) string {
-			if strings.HasPrefix(s, "Revoke") {
+			switch {
+			case strings.HasPrefix(s, "Revoke"):
 				return "Revoke that if it is real, and take it out of every commit before you push."
+			case strings.HasPrefix(s, "To push"):
+				return "Take it out of every commit before you push."
 			}
 			return ""
 		})

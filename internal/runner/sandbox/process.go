@@ -123,6 +123,12 @@ func (p *Process) load(agentID int64) (processRecord, error) {
 	return r, json.Unmarshal(b, &r)
 }
 
+// Tools is like Docker.Tools.
+func (p *Process) Tools(agentID int64) (argv, env []string) {
+	return []string{"python3", "-I", filepath.Join(p.cfg.Dir, "scripts", toolsScript)},
+		[]string{p.marker(agentID), "WORKLODE_SCRATCH=" + filepath.Join(p.dir(agentID), "scratch")}
+}
+
 // supervise runs the wrapper and records how it ended, which only its parent
 // can know.
 const supervise = `bash "$1/scripts/worker.sh"; echo $? >"$2/exit.tmp"; mv "$2/exit.tmp" "$2/exit"`

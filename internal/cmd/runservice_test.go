@@ -26,20 +26,22 @@ type serveRuns struct {
 	t     *testing.T
 	clock *runnertest.Clock
 
-	mu    sync.Mutex
-	runs  map[int64]*runnertest.Server
-	down  bool
-	no    string // the part of GitHub's paths that it refuses
-	busy  bool   // says that it cannot hand out a task now, so that no run ends
-	mute  string // the path that it cannot answer
-	taken func() // called when a runner takes a run, before the answer
-	token string // what it lets in
-	asked int    // how often for the list
+	mu     sync.Mutex
+	runs   map[int64]*runnertest.Server
+	down   bool
+	no     string // the part of GitHub's paths that it refuses
+	busy   bool   // says that it cannot hand out a task now, so that no run ends
+	mute   string // the path that it cannot answer
+	taken  func() // called when a runner takes a run, before the answer
+	theirs int64  // the run that this machine's token may not take up
+	token  string // what it lets in
+	asked  int    // how often for the list
 
 	wanted int           // how often a runner wanted a task
 	behind time.Duration // how far its clock is behind this machine's
 
-	metrics runMetrics // what a service that is started next records into
+	metrics runMetrics  // what a service that is started next records into
+	plan    planOptions // and how it pays
 }
 
 func (n *serveRuns) add(id int64, change func(*model.Run)) {
@@ -131,6 +133,11 @@ func (n *serveRuns) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "runner":
 		var in model.RunnerInput
 		_ = json.Unmarshal(body, &in)
+		if in.Epoch == 0 && id == n.theirs {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":"ann started it: forbidden"}`)
+			return
+		}
 		if in.Epoch == 0 && n.taken != nil {
 			n.taken()
 		}
@@ -247,7 +254,7 @@ func serviceBed(t *testing.T, starters ...string) (n *serveRuns, creds, state st
 		t.Setenv(credGitHubToken, "ghs_secret")
 		s := &serving{t: t, sigs: make(chan os.Signal, 4), done: make(chan error, 1)}
 		o := serveOptions{stateDir: state, githubRepo: "o/r", githubURL: hub.URL, gitURL: filepath.Join(state, "no-such-origin"), sandbox: "process", model: model, providerURL: "https://provider.example", askEvery: 20 * time.Millisecond, maxBudget: 50_000_000, starters: starters,
-			author: "Agents <agents@example.com>", credentials: creds, parallel: 1, interval: 10 * time.Millisecond, stop: stopOptions{within: time.Minute}, metrics: n.metrics}
+			author: "Agents <agents@example.com>", credentials: creds, parallel: 1, interval: 10 * time.Millisecond, stop: stopOptions{within: time.Minute}, metrics: n.metrics, plan: n.plan}
 		getenv := credentialVariables()
 		cmd := newRunServeCmd()
 		cmd.SetContext(t.Context())
@@ -259,7 +266,7 @@ func serviceBed(t *testing.T, starters ...string) (n *serveRuns, creds, state st
 // TestRunServeWithoutARun drives what is meant for its repository, one after
 // another, and names once what it must refuse.
 func TestRunServeWithoutARun(t *testing.T) {
-	n, creds, _, start := serviceBed(t)
+	n, creds, state, start := serviceBed(t)
 	now := time.Now()
 	n.add(2, func(r *model.Run) { r.PolicyVersion = "0" })
 	n.add(3, func(r *model.Run) { r.Limits.Projects = []string{"there"} })
@@ -291,7 +298,7 @@ func TestRunServeWithoutARun(t *testing.T) {
 		t.Errorf("it drove %v", got)
 	}
 	s.leave(syscall.SIGTERM)
-	story := s.story()
+	story := strings.ReplaceAll(s.story(), state, "") // its name has a random number
 	if strings.Count(story, "Run 2 is skipped") != 1 || !strings.Contains(story, `authorized under version "0"`) {
 		t.Errorf("run 2 is not named once:\n%s", story)
 	}
@@ -303,6 +310,21 @@ func TestRunServeWithoutARun(t *testing.T) {
 	}
 	if strings.Contains(story, "secret") || strings.Contains(story, "wl_") {
 		t.Errorf("it printed a credential:\n%s", story)
+	}
+}
+
+// TestRunServeOnAPersonsLogin skips a run that the server lets only somebody
+// else take up, and drives the next one.
+func TestRunServeOnAPersonsLogin(t *testing.T) {
+	n, _, _, start := serviceBed(t)
+	n.theirs = 6
+	n.add(6, nil)
+	n.add(7, nil)
+	s := start("m")
+	s.until("run 7", func() bool { return n.state(7) == model.RunEnded && strings.Contains(s.story(), "Waiting") })
+	s.leave(syscall.SIGTERM)
+	if got := strings.Count(s.story(), "Run 6 is skipped: report to the server: the Worklode token of this machine may not take up the run"); got != 1 || !strings.Contains(s.story(), "ann started it") {
+		t.Errorf("run 6 is named %d times:\n%s", got, s.story())
 	}
 }
 

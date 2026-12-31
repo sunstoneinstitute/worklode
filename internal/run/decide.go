@@ -175,6 +175,11 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 // to a later run without an agent. It merges there like any other, unless a
 // person has asked for a change in the meantime.
 //
+// When it is known that the model does not come back in the time the run has
+// left, as with a limit of a plan, nobody waits for it: agents are stopped,
+// what still needs one is parked "stopped", and finished changes go on to their
+// merge. The run ends once nothing is open.
+//
 // A run ends in one of two ways. When a person stops it, it is over at once.
 // When its time is up, whether or not the server has closed it already,
 // nothing begins any more: no agent, no merge, no rebase, no repeat of a check.
@@ -599,7 +604,7 @@ func (p *pass) unwanted(a Attempt, pr *PullRequest) string {
 	case a.Taken:
 		return "somebody else holds the task"
 	case p.Down[ServiceGitHub] || pr == nil:
-		return ""
+		return p.ModelGone
 	case pr.Merged:
 		return "its pull request was merged"
 	case pr.OtherBase != "":
@@ -609,7 +614,7 @@ func (p *pass) unwanted(a Attempt, pr *PullRequest) string {
 	case p.foreignHead(a, pr):
 		return "somebody else pushed to its branch"
 	}
-	return ""
+	return p.ModelGone
 }
 
 // foreignHead is whether somebody else pushed. An older head than ours may be
@@ -774,7 +779,7 @@ func (p *pass) agentEnded(a Attempt, last *model.RunAgent) []Action {
 	if lost > maxLost {
 		return park(a, model.ParkOutage, fmt.Sprintf("its agent was lost %d times", lost))
 	}
-	if last.EndedAt != nil && p.Now.Sub(*last.EndedAt) < relaunchLostWait && !p.late {
+	if last.EndedAt != nil && p.Now.Sub(*last.EndedAt) < relaunchLostWait && !p.late && p.ModelGone == "" {
 		return nil
 	}
 	return p.relaunch(a, model.AgentResume, "its agent was lost", interrupted)
@@ -832,6 +837,9 @@ func (p *pass) start(launches [][]Action) (now [][]Action, waiting int) {
 		l := g[len(g)-1]
 		a := p.open[slices.IndexFunc(p.open, func(a Attempt) bool { return a.ID == l.AttemptID })]
 		switch {
+		case p.ModelGone != "":
+			now = append(now, park(a, model.ParkStopped, sentences(p.ModelGone, "it still needs an agent: "+l.Note)))
+			continue
 		case p.Down[ServiceModel]:
 			waiting++
 			continue
@@ -1131,6 +1139,12 @@ func (p *pass) next(waiting int) []Action {
 	if p.expired || p.LastNext == model.NoAttemptExpired {
 		if idle {
 			return end(model.RunEndExpired, "its time is up")
+		}
+		return nil
+	}
+	if p.ModelGone != "" {
+		if idle {
+			return end(model.RunEndBudget, "No agent can work again before the run's time is up")
 		}
 		return nil
 	}

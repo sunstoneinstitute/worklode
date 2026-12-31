@@ -178,7 +178,7 @@ func TestRunGoesOnWithANamedPullRequest(t *testing.T) {
 			named := func(l *model.RunLimits) { l.Tasks = []string{first.Task} }
 			l := f.limits()
 			named(&l)
-			p, err := f.s.PreviewRun(t.Context(), l)
+			p, err := f.s.PreviewRun(t.Context(), "stig", l)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -238,7 +238,7 @@ func TestRunLeavesOtherPullRequests(t *testing.T) {
 			tc.spoil(f, first.Task)
 			l := f.limits()
 			l.Tasks = []string{first.Task}
-			p, err := f.s.PreviewRun(t.Context(), l)
+			p, err := f.s.PreviewRun(t.Context(), "stig", l)
 			if err != nil {
 				t.Fatal(err)
 			}

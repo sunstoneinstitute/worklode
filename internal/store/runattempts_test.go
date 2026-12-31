@@ -822,7 +822,7 @@ func TestPersonTakesTheTask(t *testing.T) {
 	if _, err := f.s.Claim(t.Context(), task.ID, "stig", "home", 0); err != nil {
 		t.Fatalf("the person claims it: %v", err)
 	}
-	got, err := f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1})
+	got, err := f.s.RunnerBeat(t.Context(), r.ID, "stig", model.RunnerInput{Runner: "r1", Epoch: 1})
 	if err != nil || !got.Attempts[0].LeaseLost {
 		t.Fatalf("beat = %+v, %v, want the lost lease shown", got, err)
 	}
@@ -872,7 +872,7 @@ func TestRunLeaseIsTheRuns(t *testing.T) {
 		t.Errorf("next = %+v, want %s", n, other.ID)
 	}
 	*f.now = f.now.Add(time.Hour)
-	if _, err := f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1}); err != nil {
+	if _, err := f.s.RunnerBeat(t.Context(), r.ID, "stig", model.RunnerInput{Runner: "r1", Epoch: 1}); err != nil {
 		t.Fatal(err)
 	}
 	hold, err := f.s.RunHoldOf(t.Context(), task.ID)
@@ -925,7 +925,7 @@ func TestLeaseLockOrder(t *testing.T) {
 		}},
 		"the heartbeat": {prepare: run, locks: []string{lease, tokens}, do: func(f *runFixture) error {
 			*f.now = f.now.Add(time.Minute)
-			_, err := f.s.RunnerBeat(f.Context(), 1, model.RunnerInput{Runner: "r1", Epoch: 1})
+			_, err := f.s.RunnerBeat(f.Context(), 1, "stig", model.RunnerInput{Runner: "r1", Epoch: 1})
 			return err
 		}},
 		"the sweep of an abandoned attempt": {prepare: run, locks: []string{task, lease, tokens}, do: func(f *runFixture) error {
@@ -977,7 +977,7 @@ func TestSpendWithoutTheRunner(t *testing.T) {
 	t.Parallel()
 	beat := func(f *runFixture, r *model.Run, agent, confirmed int64) {
 		f.Helper()
-		if _, err := f.s.RunnerBeat(f.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1, Agents: []model.AgentSpend{
+		if _, err := f.s.RunnerBeat(f.Context(), r.ID, "stig", model.RunnerInput{Runner: "r1", Epoch: 1, Agents: []model.AgentSpend{
 			{Agent: agent, ConfirmedMicros: confirmed}, {Agent: agent + 1000, ConfirmedMicros: 1}}}); err != nil {
 			f.Fatal(err)
 		}
@@ -1063,7 +1063,7 @@ func TestLostAgentLeavesTheTaskItsMoney(t *testing.T) {
 	t.Parallel()
 	beat := func(f *runFixture, r *model.Run, agent, confirmed, ceiling int64) {
 		f.Helper()
-		if _, err := f.s.RunnerBeat(f.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1, Agents: []model.AgentSpend{
+		if _, err := f.s.RunnerBeat(f.Context(), r.ID, "stig", model.RunnerInput{Runner: "r1", Epoch: 1, Agents: []model.AgentSpend{
 			{Agent: agent, ConfirmedMicros: confirmed, CeilingMicros: ceiling}}}); err != nil {
 			f.Fatal(err)
 		}

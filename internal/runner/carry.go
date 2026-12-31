@@ -550,7 +550,7 @@ func (r *Runner) byHand(ctx context.Context, s *seen, why error) error {
 	}
 	note := "It changes files under .github/workflows, so no machine may push it. If the .patch file is good, " + fetch + ", " + push
 	if secret != "" {
-		note = secret + ", so no machine may push it. Revoke that if it is real, " + fetch + ", take it out of every commit, and " + push
+		note = secret + ", so no machine may push it. " + cmp.Or(revoke(secret), "To push it yourself") + ", " + fetch + ", take it out of every commit, and " + push
 	}
 	return r.park(ctx, s, model.ParkReview, sentence(note, r.st.attempt(&s.RunAttempt).doubt()))
 }

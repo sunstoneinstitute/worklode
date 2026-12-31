@@ -310,6 +310,18 @@ func sandboxUser(info daemon) (uid, gid int) {
 	}
 }
 
+// Tools is the command that hands one call to the tools in an agent's sandbox,
+// as its user: a request on standard input, an answer on standard output
+// (docker/worker/tools.py). env is what the command needs of this environment.
+func (d *Docker) Tools(agentID int64) (argv, env []string) {
+	for _, name := range []string{"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY", "XDG_RUNTIME_DIR", "HOME"} {
+		if v, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+v)
+		}
+	}
+	return []string{d.cfg.Command, "exec", "--interactive", agentName(agentID), "python3", "-I", scripts + toolsScript}, env
+}
+
 // handOver makes the sandbox's user the owner of a workspace.
 func (d *Docker) handOver(ctx context.Context, workspace string, uid, gid int) error {
 	info, err := d.daemon(ctx)

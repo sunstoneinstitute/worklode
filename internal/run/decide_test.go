@@ -304,6 +304,9 @@ func TestDecide(t *testing.T) {
 		{"the same, and GitHub is down", []edit{pushed, running("repair", 1), down(ServiceGitHub), set(func(a *Attempt) { a.State, a.PR.HeadSHA = "working", "fff" })}, ""},
 		{"Worklode is down", []edit{running("build", 40), down(ServiceWorklode)}, ""},
 		{"Worklode is down after a stop", []edit{running("build", 1), down(ServiceWorklode), stopped}, "kill killed"},
+		{"no model before the end", []edit{running("build", 1), down(ServiceModel), modelGone}, "kill killed"},
+		{"no model before the end, and its workspace is being made ready", []edit{preparing(70), down(ServiceModel), modelGone}, "settle killed"},
+		{"no model before the end, and it has finished", []edit{running("build", 1), dead, says("done", ""), down(ServiceModel), modelGone}, "settle done"},
 		{"its workspace is being made ready", []edit{preparing(70)}, ""},
 		{"its workspace is being made ready, and GitHub is down", []edit{preparing(70), down(ServiceGitHub)}, ""},
 		{"its workspace is being made ready, seen as alive", []edit{preparing(70), set(func(a *Attempt) { a.Sandbox.Alive = true })}, ""},
@@ -340,6 +343,9 @@ func TestDecide(t *testing.T) {
 		{"the run has no money until another agent ends", []edit{ran("build", "crashed", 1), forRun(func(f *Facts) { f.Run.SpentMicros, f.Run.ReservedMicros = 46*usd, 4*usd })}, ""},
 		{"it is blocked, and the runner restarted", []edit{ran("build", "blocked", 1)}, "park blocked"},
 		{"no model after a crash", []edit{ran("build", "crashed", 1), down(ServiceModel)}, ""},
+		{"no model before the end, and it needs an agent", []edit{ran("build", "killed", 0.1), down(ServiceModel), modelGone}, "park stopped"},
+		{"no model before the end, and it needs a repair", []edit{red(ownLog, 1, 1), down(ServiceModel), modelGone}, "park stopped"},
+		{"no model before the end, and it needs none", []edit{pushed, down(ServiceModel), modelGone}, "state merging, merge"},
 		{"no GitHub after a crash", []edit{ran("build", "crashed", 1), down(ServiceGitHub)}, ""},
 		{"no GitHub and no agent yet", []edit{down(ServiceGitHub)}, ""},
 		{"no GitHub after a crash with a pull request", []edit{pushed, ran("repair", "crashed", 1), down(ServiceGitHub)}, ""},
@@ -856,6 +862,8 @@ func TestDecideNext(t *testing.T) {
 		{"stopped", []edit{stopped}, ""},
 		{"closed by the server", []edit{expired(0), forRun(func(f *Facts) { f.Run.State, f.Run.EndReason = "ended", "expired" })}, ""},
 		{"no model", []edit{last("", 0), down(ServiceModel)}, ""},
+		{"no model before the end", []edit{last("", 0), down(ServiceModel), modelGone}, "end budget"},
+		{"no model before the end, while a change is under way", []edit{busy, last("", 0), down(ServiceModel), modelGone}, "kill killed"},
 		{"no Worklode", []edit{last("", 0), down(ServiceWorklode)}, ""},
 		{"no Worklode at the end", []edit{expired(0), down(ServiceWorklode)}, ""},
 		{"no GitHub", []edit{last("", 0), down(ServiceGitHub)}, ""},
@@ -869,6 +877,9 @@ func TestDecideNext(t *testing.T) {
 		})
 	}
 }
+
+// modelGone is a limit of a plan that resets after the run.
+func modelGone(f *Facts, _ *Attempt) { f.ModelGone = "the plan's weekly limit is reached" }
 
 func review(_ *Facts, a *Attempt) {
 	a.Change.Review = "It changes the CI settings: .github/workflows/ci.yml. The agent says: is the timeout right?"

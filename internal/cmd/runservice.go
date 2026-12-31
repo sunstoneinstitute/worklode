@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -50,7 +51,7 @@ func serveAll(ctx context.Context, cmd *cobra.Command, o serveOptions, getenv fu
 		return err
 	}
 	s := &service{cmd: cmd, o: o, getenv: getenv, sigs: sigs, say: say, tried: map[int64]bool{}, told: map[string]string{},
-		night: nightCap{micros: o.maxBudget, began: map[int64]time.Time{}}}
+		night: nightCap{micros: o.maxBudget, onPlan: o.plan.on, began: map[int64]time.Time{}}}
 	s.o.night = s.room
 	creds, _, _, err := s.connect()
 	if err != nil {
@@ -59,7 +60,7 @@ func serveAll(ctx context.Context, cmd *cobra.Command, o serveOptions, getenv fu
 	if _, _, err := o.check(creds); err != nil {
 		return err
 	}
-	if err := s.permitted(ctx); err != nil {
+	if err := cmp.Or(o.signedIn(ctx, creds), s.permitted(ctx)); err != nil {
 		if left, _ := runner.Unfinished(o.stateDir, o.githubRepo); len(left) == 0 {
 			return err
 		}
@@ -174,11 +175,15 @@ func (s *service) look(ctx context.Context) (found []int64, left bool) {
 			return nil, false
 		}
 		// Without a permission only what is under way here goes on.
-		err := s.permitted(ctx)
-		if s.trouble("github", err); err != nil {
+		what, err := "github", s.permitted(ctx)
+		if err == nil && s.o.plan.on {
+			delete(s.told, what)
+			what, err = "login", s.signedIn(ctx)
+		}
+		if s.trouble(what, err); err != nil {
 			return slices.DeleteFunc(found, func(id int64) bool { return !slices.Contains(own, id) }), false
 		}
-		delete(s.told, "github")
+		delete(s.told, what)
 		return found, false
 	}
 }
@@ -205,6 +210,16 @@ func (s *service) permitted(ctx context.Context) error {
 		return no
 	}
 	return nil
+}
+
+// signedIn says why no agent could work on the owner's plan. A run that is
+// taken without a login ends at once, and somebody started it for nothing.
+func (s *service) signedIn(ctx context.Context) error {
+	creds, _, _, err := s.connect()
+	if err != nil {
+		return nil // whoever drives the run says so
+	}
+	return s.o.signedIn(ctx, creds)
 }
 
 // ask returns the server's runs in the repository that are not over, oldest
@@ -290,7 +305,7 @@ func (s *service) room(ctx context.Context, c *cli.Client, r model.Run) error {
 func (s *service) pick(runs []model.Run, recent []nightRun, name string, now time.Time) (found []int64) {
 	var others []int64
 	for _, r := range runs {
-		no := runner.CheckPolicy(r, rules.PolicyVersion)
+		no := cmp.Or(runner.CheckPayment(r, s.o.plan.on), runner.CheckPolicy(r, rules.PolicyVersion))
 		if no == nil && r.State != model.RunEnded {
 			if no = s.o.admit(r); no == nil {
 				no = s.night.refuse(r, recent, name, now, false)

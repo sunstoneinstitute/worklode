@@ -38,7 +38,7 @@ RUN for id in $(seq 100 1999) 10001; do \
       getent group "$id" >/dev/null || echo "agent$id:x:$id:" >>/etc/group; \
     done; \
     install -d -m 1777 /scratch /workspace
-COPY docker/worker/worker.sh docker/worker/forward.py docker/worker/result.py docker/worker/noprealloc.py /usr/local/lib/worklode/
+COPY docker/worker/worker.sh docker/worker/forward.py docker/worker/result.py docker/worker/tools.py docker/worker/noprealloc.py /usr/local/lib/worklode/
 # Everything that grows goes to /scratch, the one writable disk.
 ENV HOME=/scratch/home GOPATH=/scratch/go PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/scratch/go/bin
 WORKDIR /workspace

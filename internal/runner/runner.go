@@ -228,6 +228,10 @@ type Spec struct {
 	// server is, its key for the meter, and nothing else that is secret. A
 	// launcher refuses a name it does not know.
 	Env map[string]string
+	// OnlyTools is set when the agent's program runs outside of the sandbox. The
+	// sandbox then enters the task, and offers its tools until the agent's result
+	// is there.
+	OnlyTools bool
 }
 
 // Status is what a launcher knows about one sandbox.
@@ -295,6 +299,28 @@ type Usage struct {
 	Stopped string
 }
 
+// Plan is implemented by a Meter whose agents draw on a person's subscription.
+// Such a plan has limits that reset at certain times, and nobody may pay for
+// more than the plan.
+type Plan interface {
+	// Plan says how the subscription stands. The runner asks on every pass.
+	Plan() PlanState
+}
+
+// PlanState is how a subscription stands.
+type PlanState struct {
+	// Away is whether no agent may use the model now: a limit is reached, or it
+	// is not known yet that the model answers.
+	Away bool
+	Back time.Time // when the limit resets; zero when nobody said
+	Why  string    // in plain words
+	// Stop is why the run has to end now, or empty.
+	Stop string
+	// Words are what the run's report must say of the plan. The runner adds
+	// each once.
+	Words []string
+}
+
 // ErrHeadMoved means somebody else changed the branch.
 var ErrHeadMoved = errorString("the branch has moved")
 
@@ -321,6 +347,9 @@ var ErrNotYet = errorString("no task is taken yet")
 // ErrOpenServer means the server takes requests without a token. An agent could
 // drop the token of its task there and be allowed more, so no run is driven.
 var ErrOpenServer = errorString("the server answers without a token (LODE_WEB_OPEN), and an agent could then do more than its task allows")
+
+// ErrMayNotDrive means the server does not let this machine take up the run.
+var ErrMayNotDrive = errorString("the Worklode token of this machine may not take up the run")
 
 // RefusedError is an answer that repeating the call will not change: the other
 // side understood it and said no. Anything else is worth another try.

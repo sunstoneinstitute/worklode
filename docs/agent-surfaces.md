@@ -77,17 +77,24 @@ project, as before.
 
 **`lode run start`, `stop`, `show`, `list` and `report` (WL-SPEC-86)** are a
 person's commands: the server refuses a start or a stop by an agent. `lode run
-start` needs `--budget` and `--for`, and without a terminal it needs `--yes`. No
-skill names them yet, on purpose: an agent that works in a run must not learn to
-drive one.
+start` needs `--budget` and `--for`, and without a terminal it needs `--yes`. It
+is billed per token unless `--on-plan` says that it draws on the starter's own
+Claude subscription. Such a run takes only tasks that its starter filed, names
+or was assigned before it started. A run that no runner has taken up ends when
+its starter starts the next one in its project, and after five minutes also when
+somebody else does. No skill names these commands yet, on purpose: an agent that
+works in a run must not learn to drive one.
 
 **`lode run serve [run]` (WL-REQ-31)** drives a run on the runner's machine and
 holds its credentials, so no skill names it either. With a run's number it
 drives that run and exits. Without one it stays up and drives, one after
 another, the runs whose projects work in `--github-repo`, so a service unit
 needs no number in it. It then needs `--max-budget`, a cap for the runs of one
-night together, and `--allow-starter` names whose runs it takes. The exit codes
-below do not say why a runner stopped; its output does.
+night together, and `--allow-starter` names whose runs it takes. With `--on-plan`
+the agents draw on one person's Claude subscription, and `--max-plan-budget`
+takes the place of that cap. It drives only runs that were started the same way. The hidden `lode run exec` belongs to this mode:
+Claude Code starts it to reach an agent's sandbox. The exit codes below do not
+say why a runner stopped; its output does.
 
 **`lode rule referrers <ref> [--json]` (WL-REQ-1974)** lists what points to a
 rule, one entry per edge, from `GET /api/v1/rules/{id}/referrers`. `substantive`
