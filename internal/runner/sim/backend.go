@@ -104,6 +104,7 @@ func (b *backend) setUp() error {
 		return err
 	}
 	db := b.st.DBForTests()
+	rallies := 0
 	for i, t := range b.w.order {
 		// Every task exists before the night, whatever the file says; the time
 		// only orders them.
@@ -115,8 +116,19 @@ func (b *backend) setUp() error {
 		if title == "" {
 			title = "Task " + t.ID
 		}
+		project := projectID
+		if t.Kind == "rally" {
+			// A project has one active rally at most, and a scenario may have
+			// more. The others go elsewhere: they are nobody's work tonight.
+			if rallies++; rallies > 1 {
+				project = fmt.Sprintf("%s-rally-%d", projectID, rallies)
+				if _, _, err := b.admin.CreateProject(ctx, model.CreateProjectInput{ID: project, Name: "Another", Key: "R" + string(rune('A'+rallies))}); err != nil {
+					return err
+				}
+			}
+		}
 		made, _, err := b.admin.CreateTask(ctx, model.CreateTaskInput{
-			Project: projectID, Title: model.Markdown(title), Body: "What to do.", Priority: t.Priority, Kind: t.Kind,
+			Project: project, Title: model.Markdown(title), Body: "What to do.", Priority: t.Priority, Kind: t.Kind,
 		})
 		if err != nil {
 			return fmt.Errorf("create a %s: %w", t.Kind, err)
