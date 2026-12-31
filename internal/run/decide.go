@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -105,7 +106,9 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	part of its work is lost             park "crashed"
 //	run over or paused, or held by a
 //	  failed deploy, and queued          leave the merge queue
-//	run over                             park, as "stopped" unless there is a better reason
+//	run over                             park, as "stopped" unless there is a better reason:
+//	                                     a finished change that needs a person parks as "review",
+//	                                     unless a check of it fails
 //
 //	by how the last launch ended:
 //	  blocked                            park "blocked"
@@ -183,7 +186,7 @@ func (p *pass) guarded(a Attempt, decide func(Attempt) []Action) (g []Action) {
 		switch {
 		case r == nil:
 		case a.Sandbox.Agent == nil && !a.Sandbox.Alive:
-			g = park(a, model.ParkOutage, fmt.Sprintf("the runner's own rules failed on it: %v", r))
+			g = park(a, model.ParkOutage, because("the runner's own rules failed on it", fmt.Sprint(r)))
 		case p.over:
 			g = []Action{one(a, ActKill, "the run is over")}
 			g[0].Outcome = model.AgentKilled
@@ -417,7 +420,7 @@ func (p *pass) withoutGitHub(a Attempt, last *model.RunAgent) []Action {
 	case a.Change.SHA == "":
 		return p.finished(a, nil, *last)
 	case a.PR == nil && a.PRNumber == 0:
-		return park(a, model.ParkStopped, "the run ended before its pull request could be opened, because GitHub could not be reached")
+		return cutShort(a, "the run ended before its pull request could be opened, because GitHub could not be reached")
 	}
 	return park(a, model.ParkStopped, "the run ended while GitHub could not be reached, so what became of its pull request is not known")
 }
@@ -560,7 +563,7 @@ func (p *pass) gone(a Attempt, pr *PullRequest) []Action {
 	case a.Change.Lost != "":
 		// Whatever came of it so far is only part of the work, and it may pass
 		// every check.
-		reason, note = model.ParkUnsaved, "do not merge it as it is, because the newest work of its agent is not in it: "+a.Change.Lost
+		reason, note = model.ParkUnsaved, sentences("the newest work of its agent is not in it, so do not merge it as it is", a.Change.Lost)
 	default:
 		return nil
 	}
@@ -579,15 +582,68 @@ func (p *pass) windDown(a Attempt, g []Action) []Action {
 			break
 		}
 	}
-	if len(g) != 1 || g[0].Kind != ActPark {
-		g = park(a, model.ParkStopped, "the run ended while it was under way")
+	if len(g) == 1 && g[0].Kind == ActPark {
+		return g
 	}
-	return g
+
+	// Its agent is done, and what is left is up to GitHub.
+	pr := ownPR(a)
+	switch {
+	case !a.Change.Pushed && a.PRNumber != 0:
+		return cutShort(a, "the run ended before its newest work was pushed to its pull request")
+	case !a.Change.Pushed || pr == nil && a.PRNumber == 0:
+		return cutShort(a, "the run ended before its pull request was opened")
+	case pr == nil:
+		return cutShort(a, "the run ended, and its pull request cannot be found on GitHub")
+	case pr.HeadSHA != a.Change.SHA:
+		return cutShort(a, "the run ended before its pull request showed its newest commit")
+	}
+	var bad []Check
+	good, running := 0, 0
+	for _, c := range pr.Checks {
+		switch {
+		case c.FromQueue:
+		case c.Conclusion == "":
+			running++
+		case failed(c):
+			bad = append(bad, c)
+		default:
+			good++
+		}
+	}
+	switch {
+	case len(bad) > 0:
+		js := p.judge(a, bad)
+		i := max(0, slices.IndexFunc(js, func(j judged) bool { return j.Kind == VerdictReal }))
+		return park(a, model.ParkStopped, sentences(p.fails(js[i]), "the run ended before all its checks were done"))
+	case good > 0 && running == 0 && pr.ChecksDone:
+		return cutShort(a, onlyMerge)
+	case good > 0:
+		return cutShort(a, fmt.Sprintf("the run ended before its checks were done: %d passed so far, and none failed", good))
+	case running > 0:
+		return cutShort(a, "the run ended while its checks ran")
+	}
+	return cutShort(a, "the run ended before its checks began")
+}
+
+const onlyMerge = "its checks pass, and it only needs merging: the run ended before that"
+
+// cutShort parks a change that its agent finished and that the run did not see
+// to its end. When a person must read it in any case, they read it now: another
+// run would pay an agent to do it again.
+func cutShort(a Attempt, note string) []Action {
+	if a.Change.Review == "" {
+		return park(a, model.ParkStopped, note)
+	}
+	why, more, _ := strings.Cut(a.Change.Review, ". ")
+	return park(a, model.ParkReview, sentences(why, note, more))
 }
 
 // agentEnded decides after a launch that did not finish the work.
 func (p *pass) agentEnded(a Attempt, last *model.RunAgent) []Action {
-	if last == nil {
+	if last == nil && p.late {
+		return park(a, model.ParkStopped, "the run ended before an agent began on it")
+	} else if last == nil {
 		return p.relaunch(a, model.AgentBuild, "it has no agent yet", nil)
 	}
 	var interrupted *Check // what a repair was about
@@ -617,7 +673,7 @@ func (p *pass) agentEnded(a Attempt, last *model.RunAgent) []Action {
 			}
 			return park(a, why, fmt.Sprintf("its agent ran out of money %d times", n))
 		}
-		return p.relaunch(a, model.AgentResume, "there is money again", interrupted)
+		return p.relaunch(a, model.AgentResume, "its agent ran out of money", interrupted)
 	}
 	lost := countAgents(a, func(g model.RunAgent) bool {
 		return !slices.Contains([]model.AgentOutcome{model.AgentDone, model.AgentBlocked, model.AgentCrashed, model.AgentHung, model.AgentBroke}, g.Outcome)
@@ -635,16 +691,17 @@ func (p *pass) agentEnded(a Attempt, last *model.RunAgent) []Action {
 // one. What the run can afford at this moment is decided in start.
 func (p *pass) relaunch(a Attempt, why model.AgentPurpose, note string, check *Check) []Action {
 	if p.late {
-		return park(a, model.ParkStopped, "the run ended, and it still needs an agent: "+note)
+		return park(a, model.ParkStopped, because("the run ended, and it still needs an agent", note))
 	}
 	if left := p.taskMoney(a); left < p.needs(a) {
-		return park(a, model.ParkTaskBudget, fmt.Sprintf("the $%.2f left of what one task may cost do not pay for another agent, and it still needs one: %s", float64(max(left, 0))/1e6, note))
+		return park(a, model.ParkTaskBudget, sentences(
+			fmt.Sprintf("the $%.2f left of what one task may cost do not pay for another agent", float64(max(left, 0))/1e6), "it still needs one: "+note))
 	}
 	if last := lastAgent(a); why == model.AgentResume && a.Restarts >= max(1, p.Run.Limits.MaxRestarts) &&
 		last.EndedAt != nil && p.since(launchNeeds, *last.EndedAt) >= refusedLimit && !p.paused && p.slots > 0 {
 		// It has restarts left by the count here, and none by the server's,
 		// which has refused this launch on every pass.
-		return park(a, model.ParkOutage, "Worklode starts no more agents on it, and it still needs one: "+note)
+		return park(a, model.ParkOutage, sentences("Worklode starts no more agents on it", "it still needs one: "+note))
 	}
 	g := launch(a, why, note)
 	g[len(g)-1].Check = check
@@ -683,7 +740,7 @@ func (p *pass) start(launches [][]Action) (now [][]Action, waiting int) {
 			continue
 		case p.money < p.needs(a) && p.Run.ReservedMicros <= 0 && !paid:
 			// Nothing that runs can give money back.
-			now = append(now, park(a, model.ParkBudget, "what the run has left does not pay for another agent, and it still needs one: "+l.Note))
+			now = append(now, park(a, model.ParkBudget, sentences("what the run has left does not pay for another agent", "it still needs one: "+l.Note)))
 			continue
 		case p.slots <= 0 || p.money < p.needs(a):
 			waiting++
@@ -701,7 +758,7 @@ func (p *pass) start(launches [][]Action) (now [][]Action, waiting int) {
 func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Action {
 	if a.Change.SHA == "" {
 		if where := keptAt(a); where != "" {
-			return park(a, model.ParkUnsaved, "the agent finished, and its work is not published; look at "+where)
+			return park(a, model.ParkUnsaved, sentences("the agent finished, and its work is not published", "look at "+where))
 		}
 		return park(a, model.ParkNoChange, "the agent finished and changed nothing")
 	}
@@ -856,11 +913,7 @@ func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 	case pr.HeadSHA != a.Change.SHA:
 		return p.wait(a, model.AttemptWaiting, "GitHub shows an older commit", doneAt)
 	case p.late && a.State != model.AttemptMerging:
-		note := "it is ready to merge: its checks passed, and the run ended before it could"
-		if held != "" {
-			note += "; " + held
-		}
-		return park(a, model.ParkStopped, note)
+		return park(a, model.ParkStopped, sentences(onlyMerge, held))
 	case (p.paused || held != "") && a.State == model.AttemptMerging && pr.Dequeued && !p.late:
 		return nil // why it was thrown out is looked at when merges go on
 	case (p.paused || held != "") && !p.late:

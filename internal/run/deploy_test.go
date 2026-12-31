@@ -228,8 +228,8 @@ func TestDeployNotes(t *testing.T) {
 	over := func(f *Facts) { f.Run.Limits.ExpiresAt = ago(5) }
 	stoppedBefore := func(f *Facts) {
 		f.Run.Attempts = []model.RunAttempt{
-			{ID: 7, Task: "WL-7", Repo: "acme/shop", State: model.AttemptParked, ParkReason: model.ParkStopped, Note: "it is ready to merge; the deploy to dev of WL-1 failed, and nothing merges until a deploy is confirmed"},
-			{ID: 8, Task: "WL-8", Repo: "acme/shop", State: model.AttemptParked, ParkReason: model.ParkStopped, Note: "it is ready to merge; the deploy to dev of WL-11 failed, and nothing merges until a deploy is confirmed"}}
+			{ID: 7, Task: "WL-7", Repo: "acme/shop", State: model.AttemptParked, ParkReason: model.ParkStopped, Note: "its checks pass, and it only needs merging: the run ended before that. The deploy to dev of WL-1 failed, and nothing merges until a deploy is confirmed"},
+			{ID: 8, Task: "WL-8", Repo: "acme/shop", State: model.AttemptParked, ParkReason: model.ParkStopped, Note: "its checks pass, and it only needs merging: the run ended before that. The deploy to dev of WL-11 failed, and nothing merges until a deploy is confirmed"}}
 	}
 	for _, tt := range []struct {
 		name  string
@@ -238,9 +238,9 @@ func TestDeployNotes(t *testing.T) {
 		want  []string
 	}{
 		{"given up", scene([]func(f *Facts){over, stoppedBefore}, a, green(2, "internal/orders/list.go")), 1,
-			[]string{"failed 4 times: ", "progress deadline", "a person has to repair the deploy or take the change back", "it holds WL-2, WL-7"}},
+			[]string{"failed 4 times: ", "progress deadline", "A person has to repair the deploy or take the change back. It holds WL-2, WL-7."}},
 		{"ready to merge", scene([]func(f *Facts){over}, a, green(2, "internal/orders/list.go")), 2,
-			[]string{"ready to merge", "the deploy to dev of WL-1 failed", "both change internal/orders"}},
+			[]string{"only needs merging", "The deploy to dev of WL-1 failed", "both change internal/orders"}},
 		{"out of the queue", scene(nil, a, but(green(2, "internal/orders/list.go"), inQueue)), 2,
 			[]string{"the deploy to dev of WL-1 failed", "both change internal/orders"}},
 		{"not its turn", scene(nil, a, but(green(2, "internal/stock/a.go"), inQueue), but(green(3, "internal/users/a.go"), inQueue)), 3,
@@ -249,7 +249,7 @@ func TestDeployNotes(t *testing.T) {
 			[]string{"the deploy to dev of WL-1 and of WL-2 failed", "nothing merges until a deploy is confirmed"}},
 		{"a later one carried it", scene(nil, but(a, overtaken, func(a *Attempt) { a.Deploy = DeployConfirmed })), 1, []string{"a later one carried it"}},
 		{"the repeat passed", scene([]func(f *Facts){redeployed(1, 5, 5)}, but(onMain(1, "a/a.go"), func(a *Attempt) { a.Deploy = DeployConfirmed })), 1, []string{"passed when it was repeated"}},
-		{"never confirmed", scene(nil, onMain(1, "a/a.go")), 1, []string{"not confirmed after 30 minutes", "a person has to"}},
+		{"never confirmed", scene(nil, onMain(1, "a/a.go")), 1, []string{"not confirmed after 30 minutes", "A person has to"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			acts := Decide(tt.facts)

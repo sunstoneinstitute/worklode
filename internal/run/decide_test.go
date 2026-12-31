@@ -327,6 +327,11 @@ func TestDecide(t *testing.T) {
 		{"it crashed, and its work is kept elsewhere", []edit{ran("build", "crashed", 1), kept}, "launch resume"},
 		{"it finished", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.Change.SHA = "aaa" })}, "publish"},
 		{"it finished, and the run was stopped", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.Change.SHA = "aaa" }), stopped}, "park stopped"},
+		{"it finished and needs a review, and the run was stopped", []edit{ran("build", "done", 1), review, set(func(a *Attempt) { a.Change.SHA = "aaa" }), stopped}, "park review"},
+		{"the same, an hour after the time was up", []edit{ran("build", "done", 1), review, set(func(a *Attempt) { a.Change.SHA = "aaa" }), expired(60)}, "park review"},
+		{"the same, and GitHub is down", []edit{ran("build", "done", 1), review, set(func(a *Attempt) { a.Change.SHA = "aaa" }), stopped, down(ServiceGitHub)}, "park review"},
+		{"the same, and not all of its work is there", []edit{ran("build", "done", 1), review, lost, set(func(a *Attempt) { a.Change.SHA = "aaa" }), stopped}, "park unsaved"},
+		{"its agent died over a change that needs a review, and the run was stopped", []edit{ran("build", "crashed", 1), review, set(func(a *Attempt) { a.Change.SHA = "aaa" }), stopped}, "park stopped"},
 		{"it finished a repair", []edit{pushed, set(func(a *Attempt) { a.Change.SHA, a.Change.Pushed = "bbb", false })}, "publish"},
 		{"it cannot be published", []edit{ran("build", "done", 91), set(func(a *Attempt) { a.Change.SHA, a.UpdatedAt = "aaa", ago(91) })}, "park outage"},
 		{"it finished, and part of its work is lost", []edit{ran("build", "done", 1), lost, set(func(a *Attempt) { a.Change.SHA = "aaa" })}, "park unsaved"},
@@ -420,6 +425,9 @@ func TestDecide(t *testing.T) {
 		{"green, the time is up, the run may not merge", []edit{pushed, expired(0), forRun(func(f *Facts) { f.Run.Limits.MayMerge = false })}, "park merge-off"},
 		{"its checks run when the time is up", []edit{pushed, expired(59), set(func(a *Attempt) { a.PR.ChecksDone = false })}, ""},
 		{"its checks run an hour after the time was up", []edit{pushed, expired(60), set(func(a *Attempt) { a.PR.ChecksDone = false })}, "park stopped"},
+		{"its checks run, it needs a review, and the run was stopped", []edit{pushed, review, stopped, set(func(a *Attempt) { a.PR.ChecksDone = false })}, "park review"},
+		{"a check failed and others run, it needs a review, and the run was stopped", []edit{pushed, review, red(oddLog, 1, 1), stopped, set(func(a *Attempt) { a.PR.ChecksDone = false })}, "park stopped"},
+		{"it conflicts with main and needs a review, and the run was stopped", []edit{pushed, review, stopped, set(func(a *Attempt) { a.PR.Conflicting = true })}, "park stopped"},
 		{"finished after the time was up", []edit{ran("build", "done", 1), expired(20), set(func(a *Attempt) { a.Change.SHA = "aaa" })}, "publish"},
 		{"asked to merge just before the time was up", []edit{pushed, expired(0.3), set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(0.5) })}, ""},
 		{"the same, and it did not get into the queue", []edit{pushed, expired(0.8), set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(1) })}, "unqueue, state waiting"},
@@ -551,8 +559,8 @@ func TestDecide(t *testing.T) {
 				if act.AttemptID != 1 {
 					t.Errorf("%s is for attempt %d", short(act), act.AttemptID)
 				}
-				if act.Kind == ActPark && act.Note == "" {
-					t.Error("a person is not told why it was parked")
+				if act.Kind == ActPark && (act.Note == "" || len(lead(act.Note)) >= noteLead) {
+					t.Errorf("a person is not told in short why it was parked: %q", act.Note)
 				}
 				if act.Kind == ActMerge && act.HeadSHA != "aaa" {
 					t.Errorf("merges head %q", act.HeadSHA)
@@ -727,22 +735,69 @@ func TestDecideNext(t *testing.T) {
 	}
 }
 
+func review(_ *Facts, a *Attempt) {
+	a.Change.Review = "It changes the CI settings: .github/workflows/ci.yml. The agent says: is the timeout right?"
+}
+
+// lead is the part of a note that the report prints first.
+func lead(note string) string {
+	first, _, _ := strings.Cut(note, ". ")
+	return strings.TrimSuffix(first, ".")
+}
+
 // What a person cannot find out from the reason is in the note.
 func TestParkNotes(t *testing.T) {
+	noisy := strings.Replace(ownLog, "want 4", "want "+strings.Repeat("a long word ", 30), 1)
+	checks := func(cs ...Check) edit {
+		return set(func(a *Attempt) { a.PR.Checks, a.PR.ChecksDone = cs, false })
+	}
+	good, runs, bad := Check{Name: "lint", Conclusion: "success"}, Check{Name: "test"}, Check{Name: "test", Attempt: 1, Conclusion: "failure", Log: ownLog}
+	saved := []edit{ran("build", "done", 1), set(func(a *Attempt) { a.Change.SHA = "aaa" }), stopped}
+	repaired := []edit{pushed, ran("repair", "done", 50), ran("repair", "done", 40)}
 	for _, tt := range []struct {
 		facts []edit
 		want  string
 	}{
+		// A run that ended.
+		{[]edit{pushed, stopped}, "its checks pass, and it only needs merging: the run ended before that"},
+		{[]edit{pushed, expired(1), failedDeploy}, "it only needs merging: the run ended before that. The deploy to dev of WL-"},
+		{[]edit{red(ownLog, 1, 1), stopped}, "its check test fails: TestTotals: orders_test.go:40: total = 3, want 4. The run ended before it was repaired."},
+		{[]edit{red(oddLog, 1, 1), stopped}, "its check test fails: TestOdd: odd_test.go:4: odd. The run ended before it was repeated."},
+		{[]edit{red(netLog, 1, 1), stopped}, "its check test fails: the network failed (proxy.golang.org). The run ended before it was repeated."},
+		{[]edit{red(noisy, 1, 1), stopped}, "a long word a lo... The run ended before it was repaired."},
+		{[]edit{thrownOut(2, queueCheck(ownLog, 1.5)), stopped, set(func(a *Attempt) { a.Change.Diff = diffOf("internal/orders/orders_test.go") })}, "its check test fails in the merge queue: TestTotals: "},
+		{[]edit{pushed, stopped, checks(good, bad, runs)}, "its check test fails: TestTotals: orders_test.go:40: total = 3, want 4. The run ended before all its checks were done."},
+		{[]edit{pushed, stopped, checks(good, runs)}, "the run ended before its checks were done: 1 passed so far, and none failed"},
+		{[]edit{pushed, stopped, checks(good)}, "the run ended before its checks were done: 1 passed so far, and none failed"},
+		{[]edit{pushed, stopped, checks(runs)}, "the run ended while its checks ran"},
+		{[]edit{pushed, stopped, checks()}, "the run ended before its checks began"},
+		{[]edit{pushed, stopped, set(func(a *Attempt) { a.PR.HeadSHA, a.HeadSHA, a.Change.SHA = "aab", "aab", "aaa" })}, "the run ended before its pull request showed its newest commit"},
+		{[]edit{pushed, stopped, set(func(a *Attempt) { a.Change.SHA, a.Change.Pushed = "bbb", false })}, "the run ended before its newest work was pushed to its pull request"},
+		{[]edit{pushed, stopped, set(func(a *Attempt) { a.PR = nil })}, "the run ended, and its pull request cannot be found on GitHub"},
+		{saved, "the run ended before its pull request was opened"},
+		{append(saved, down(ServiceGitHub)), "because GitHub could not be reached"},
+		{append(saved, review), "It changes the CI settings: .github/workflows/ci.yml. The run ended before its pull request was opened. The agent says: is the timeout right?"},
+		{[]edit{pushed, review, stopped, checks(good, runs)}, "It changes the CI settings: .github/workflows/ci.yml. The run ended before its checks were done: 1 passed so far, and none failed. The agent says: "},
+		{[]edit{stopped}, "the run ended before an agent began on it"},
+		{[]edit{ran("build", "crashed", 1), stopped}, "the run ended, and it still needs an agent: its agent died"},
+
+		// A run that goes on.
+		{append(slices.Clone(repaired), red(ownLog, 1, 1)), "its check test still fails after 2 repairs: TestTotals: orders_test.go:40: total = 3, want 4"},
+		{[]edit{ran("build", "budget", 1), set(func(a *Attempt) { a.SpentMicros = 3_800_000 })}, "do not pay for another agent. It still needs one: its agent ran out of money"},
+		{[]edit{ran("build", "budget", 1), forRun(func(f *Facts) { f.Run.SpentMicros = 50 * usd })}, "what the run has left does not pay for another agent. It still needs one: its agent ran out of money"},
+		{[]edit{pushed, lost}, "so do not merge it as it is. "},
 		{[]edit{pushed, lost}, "the rest is in /srv/runs/1.bundle"},
 		{[]edit{pushed, queued, expired(70)}, "it may still merge"},
 		{[]edit{pushed, down(ServiceGitHub), stopped}, "what became of its pull request is not known"},
-		{[]edit{ran("build", "done", 1), kept}, "its work is not published; look at branch worklode/saved/WL-1-x"},
+		{[]edit{ran("build", "done", 1), kept}, "its work is not published. Look at branch worklode/saved/WL-1-x"},
 		{[]edit{pushed, takenOut}, "somebody took pull request #7 out of the merge queue"},
 		{[]edit{broke(1_200_000, 0), set(func(a *Attempt) { a.SpentMicros = 2_800_000 })}, "the $1.20 left"},
 	} {
 		got := Decide(facts(tt.facts...))
 		if len(got) != 1 || got[0].Kind != ActPark || !strings.Contains(got[0].Note, tt.want) {
 			t.Errorf("%+v, want a note with %q", got, tt.want)
+		} else if first := lead(got[0].Note); len(first) >= noteLead {
+			t.Errorf("the report cuts off %q", first)
 		}
 	}
 }

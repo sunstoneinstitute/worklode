@@ -779,12 +779,17 @@ func (w *world) do(f Facts, act Action) bool {
 			w.failf("%s: given up for a conflict nobody tried to solve", j.Task)
 		case act.Park == model.ParkOutage && !j.Change.Pushed && j.Change.SHA != "" && j.pushes == 0:
 			w.failf("%s: given up for a commit nobody tried to push", j.Task)
-		case act.Note == "":
-			w.failf("%s: parked without a word", j.Task)
+		case act.Note == "" || act.Park != model.ParkBlocked && len(lead(act.Note)) >= noteLead:
+			w.failf("%s: parked without a short word: %q", j.Task, act.Note)
 		case act.Park == model.ParkDeploy && w.run.State == model.RunActive && l.MayMerge && !late && slices.ContainsFunc(w.attempts, func(o *job) bool { return o.open() && o.landedAs == 0 }):
 			w.failf("%s: its deploy is given up while others work", j.Task)
-		case act.Park == model.ParkStopped && !w.down[ServiceGitHub] && j.ready() != strings.Contains(act.Note, "ready to merge"):
+		case act.Park == model.ParkStopped && !w.down[ServiceGitHub] && j.ready() != strings.Contains(act.Note, onlyMerge):
 			w.failf("%s: parked with a wrong word, ready is %v", j.Task, j.ready())
+		}
+		if last := lastAgent(j.Attempt); act.Park == model.ParkStopped && j.review != "" && !w.down[ServiceGitHub] && j.PR == nil && j.Change.SHA != "" && last.Outcome == model.AgentDone {
+			w.failf("%s: a finished change that only a person can let through goes to the next run", j.Task)
+		} else if act.Park == model.ParkReview && !j.ready() {
+			w.seen["parked for a review unpublished or unchecked"]++
 		}
 		if j.ready() && late {
 			w.seen["parked ready"]++
@@ -1025,6 +1030,7 @@ func TestDeployNights(t *testing.T) {
 			seen[string(j.State)+" "+string(j.ParkReason)]++
 			switch {
 			case undeployed > 1 && strings.Contains(j.Note, "until a deploy is confirmed"):
+			case strings.Contains(j.Note, "GitHub could not be reached"): // at the end, whatever held it before
 			case j.State == model.AttemptLanded, broken, j.ParkReason == model.ParkDeploy:
 			case j.ParkReason != model.ParkStopped, !strings.Contains(j.Note, "depend on it"):
 				w.failf("%s ends as %s %s: %s", j.Task, j.State, j.ParkReason, j.Note)
