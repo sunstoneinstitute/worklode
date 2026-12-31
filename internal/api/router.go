@@ -517,6 +517,7 @@ var routeGuards = map[string]routeGuard{
 	// From a shared idea to a project (WL-REQ-1609). guarded, not guardedAny:
 	// a task-scoped token decides nothing here. Who may take each act is the
 	// store's.
+	"GET /api/v1/intake":                                guarded(permIdeaRead),
 	"GET /api/v1/intake/{id}":                           guarded(permIdeaRead),
 	"POST /api/v1/intake/{id}/selection":                guarded(permIdeaWrite),
 	"POST /api/v1/intake/{id}/gate1":                    guarded(permIdeaWrite),

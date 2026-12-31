@@ -1,6 +1,7 @@
-// intake.go serves the path of a shared idea (WL-REQ-1609, WL-REQ-1610): one
-// candidate's dossier, and the acts of Selection. The two editorial sign-offs
-// are decided on POST /api/v1/approvals/{id}/decide like every other approval.
+// intake.go serves the path of a shared idea (WL-REQ-1609,
+// WL-REQ-1610): the candidate list, one candidate's dossier, and the acts of
+// Selection. The two editorial sign-offs are decided on
+// POST /api/v1/approvals/{id}/decide like every other approval.
 package api
 
 import (
@@ -45,6 +46,22 @@ func (s *server) answerCandidate(w http.ResponseWriter, r *http.Request, c *mode
 		return
 	}
 	writeJSON(w, http.StatusOK, c)
+}
+
+// listIntake handles GET /api/v1/intake.
+func (s *server) listIntake(w http.ResponseWriter, r *http.Request) {
+	var p model.IntakeListParams
+	if err := readQuery(r, &p); err != nil {
+		writeBodyErr(w, err)
+		return
+	}
+	sub := subjectFrom(r)
+	rows, err := s.st.ListIntake(r.Context(), sub.ActorID, sub.Groups, p.Ended)
+	if err != nil {
+		s.writeIntakeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, model.IntakeListResponse{Candidates: rows})
 }
 
 // getIntake handles GET /api/v1/intake/{id}, id being the intake task.
@@ -184,6 +201,11 @@ func (s *server) observeEditorialDecision(a *model.Approval) {
 
 // intakeRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var intakeRouteDocs = map[string]routeDoc{
+	"GET /api/v1/intake": {
+		summary:   "List shared ideas with their place in the pipeline: those that still wait for something, or with ended those that do not",
+		params:    model.IntakeListParams{},
+		responses: map[int]any{http.StatusOK: model.IntakeListResponse{}},
+	},
 	"GET /api/v1/intake/{id}": {
 		summary:   "Read one idea's dossier by its intake task",
 		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
