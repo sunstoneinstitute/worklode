@@ -218,7 +218,7 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 	res.SoundnessSeconds, res.Indexes = time.Since(started).Seconds(), indexes
 	logf("copy's storage checked in %.0fs: %d indexes, %d damaged object(s)", res.SoundnessSeconds, indexes, len(damaged))
 
-	diff = append(diff, damaged...)
+	diff = withDamage(diff, damaged)
 	res.MismatchCount = len(diff)
 	res.Mismatches = diff[:min(len(diff), maxMismatches)]
 	if len(diff) > 0 {

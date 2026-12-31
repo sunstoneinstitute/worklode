@@ -186,7 +186,7 @@ that matter:
 | `restoreSeconds` | how long the restore took |
 | `backupFinished` | when the base backup was finished |
 | `tables`, `rows`, `databaseBytes` | how much was compared |
-| `indexes`, `soundnessSeconds` | how many indexes of the copy were checked for damage, and how long the storage check took |
+| `indexes`, `soundnessSeconds` | how many indexes of the copy were checked for damage, and how long the storage check took. Expect about 20 seconds for each GB |
 
 ### How the comparison works
 

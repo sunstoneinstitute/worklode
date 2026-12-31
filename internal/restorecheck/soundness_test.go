@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // soundSeed has every index type the schema uses, rows that were updated in
@@ -219,6 +222,18 @@ func TestALostServerIsRetriedThenBlamedOnTheObject(t *testing.T) {
 		if err != nil || runs != tc.runs || (len(got) == 1 && strings.Contains(got[0].Restored, "server stopped")) != tc.found {
 			t.Errorf("lost %d times: %d runs, findings %v, error %v", tc.lost, runs, got, err)
 		}
+	}
+}
+
+func TestAnObjectIsReportedOnce(t *testing.T) {
+	t.Parallel()
+	got := withDamage(
+		[]model.RestoreMismatch{{Object: "table a", Live: "3 rows", Restored: "cannot be read: invalid page"}, {Object: "table b", Live: "3 rows", Restored: "2 rows"}},
+		[]model.RestoreMismatch{{Object: "table a", Live: onlyCopy, Restored: "damaged: invalid page"}, {Object: "index c", Live: onlyCopy, Restored: "damaged: x"}})
+	want := []model.RestoreMismatch{{Object: "table a", Live: "3 rows", Restored: "cannot be read: invalid page; damaged: invalid page"},
+		{Object: "table b", Live: "3 rows", Restored: "2 rows"}, {Object: "index c", Live: onlyCopy, Restored: "damaged: x"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
 

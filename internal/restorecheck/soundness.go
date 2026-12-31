@@ -84,6 +84,22 @@ func checkSoundness(ctx context.Context, open func(context.Context) (*pgx.Conn, 
 	return found, len(indexes), err
 }
 
+// withDamage adds the damage to the differences, one entry for each object.
+func withDamage(diff, damaged []model.RestoreMismatch) []model.RestoreMismatch {
+	at := map[string]int{}
+	for i, d := range diff {
+		at[d.Object] = i
+	}
+	for _, d := range damaged {
+		if i, ok := at[d.Object]; ok {
+			diff[i].Restored = strings.TrimPrefix(diff[i].Restored+"; "+d.Restored, "; ")
+			continue
+		}
+		diff = append(diff, d)
+	}
+	return diff
+}
+
 func runSoundChecks(ctx context.Context, open func(context.Context) (*pgx.Conn, error), checks []soundCheck) ([]model.RestoreMismatch, error) {
 	var found []model.RestoreMismatch
 	r := reader{open: open}
