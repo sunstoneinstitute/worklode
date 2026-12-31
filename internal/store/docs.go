@@ -327,6 +327,8 @@ func updateDocBodyPinned(tx *sql.Tx, now time.Time, id int64, body string, ifVer
 		if err := checkPlanTasksMinted(tx, id, parsed.doc); err != nil {
 			return nil, err
 		}
+	} else if err := lockRules(tx, id); err != nil {
+		return nil, err
 	}
 	// Every body edit is the document's next version (WL-REQ-164):
 	// bumpDocVersion snapshots the text being replaced, so an overwritten
@@ -441,6 +443,9 @@ func SetDocColumns(tx *sql.Tx, now time.Time, id int64, in model.DocColumnsInput
 // accept still rejects an anchored heading below the configured depth limit even
 // though rules 1-3 exempt drafts.
 func AcceptDoc(tx *sql.Tx, now time.Time, id int64, actorID string, eventID int64) (*model.Doc, []model.Task, error) {
+	if err := lockDocsThenRules(tx, id); err != nil {
+		return nil, nil, err
+	}
 	d, err := lockDoc(tx, id)
 	if err != nil {
 		return nil, nil, err

@@ -829,14 +829,17 @@ func DocPatchRender(w io.Writer, d model.Doc, res model.DocPatchResult, reviewer
 	}
 }
 
-// RuleFetcher reads one rule by ref for designdoc's inliner.
-func RuleFetcher(ctx context.Context, c *Client) func(string) (*model.Rule, error) {
-	return func(ref string) (*model.Rule, error) {
-		r, _, err := c.GetRule(ctx, ref)
-		if err != nil {
-			return nil, err
-		}
-		return &r, nil
+// RuleFetcher reads rules over the API for designdoc's inliner.
+func RuleFetcher(ctx context.Context, c *Client) designdoc.RuleSource {
+	return designdoc.RuleSource{
+		Rule: func(ref string) (*model.RuleDetail, error) {
+			r, _, err := c.GetRuleDetail(ctx, ref)
+			return &r, err
+		},
+		Version: func(ref string, version int) (*model.Rule, error) {
+			r, _, err := c.GetRuleVersion(ctx, ref, version)
+			return &r, err
+		},
 	}
 }
 

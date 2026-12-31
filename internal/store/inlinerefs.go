@@ -754,11 +754,14 @@ func normalizeRule(tx *sql.Tx, project string, ruleID int64, heading, body strin
 // a rename (WL-REQ-1947) also rewrites literal citations, which derive's
 // verifier refuses, and checks its own rewrite instead.
 func writeRuleText(tx *sql.Tx, project string, ruleID int64, heading, body string, eventID int64, verify bool) error {
+	if err := lockDocsThenRules(tx, 0, ruleID); err != nil {
+		return err
+	}
 	var status, oldHeading, oldBody string
 	var oldVersion int
 	if err := tx.QueryRow(
 		`SELECT r.status, v.heading, v.body, r.version FROM rules r JOIN rule_versions v ON v.rule_id = r.id AND v.version = r.version
-		  WHERE r.id = $1 FOR NO KEY UPDATE OF r`, ruleID).Scan(&status, &oldHeading, &oldBody, &oldVersion); err != nil {
+		  WHERE r.id = $1`, ruleID).Scan(&status, &oldHeading, &oldBody, &oldVersion); err != nil {
 		return fmt.Errorf("read rule %d: %w", ruleID, err)
 	}
 	ref := ruleRefOf(tx, ruleID)

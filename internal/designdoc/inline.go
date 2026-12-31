@@ -9,7 +9,9 @@
 // so borrowed text is never mistakable for the document's own, and
 // transitively, depth-capped so a mutually-amending defect cannot hang. An
 // accepted or superseded amending rule is in force, a draft one is pending
-// and listed but never folded, and a withdrawn one is left out. Inlined
+// and listed but never folded, and a withdrawn one is left out. A rule that was
+// accepted before its newest draft stays in force as it was accepted
+// (WL-REQ-1298). Inlined
 // headings are flattened to bold lines so borrowed text cannot reshape the
 // outline of the document it lands in.
 
@@ -28,24 +30,41 @@ import (
 // defect, not a rendering requirement.
 const inlineMaxDepth = 8
 
-// Inliner folds a document's rule amendments into its body. fetchRule loads
-// a rule by ref, memoized — the same amending rule can act on many sections.
+// RuleSource is where an Inliner reads rules: the store, or the API client.
+type RuleSource struct {
+	// Rule reads a rule at its newest version.
+	Rule func(ref string) (*model.RuleDetail, error)
+	// Version reads it as it stood at one version.
+	Version func(ref string, version int) (*model.Rule, error)
+}
+
+// Inliner folds a document's rule amendments into its body. Rules are
+// memoized — the same amending rule can act on many sections.
 type Inliner struct {
-	fetchRule func(string) (*model.Rule, error)
-	rules     map[string]*model.Rule
+	source RuleSource
+	rules  map[string]*model.Rule
 }
 
-func NewInliner(fetchRule func(string) (*model.Rule, error)) *Inliner {
-	return &Inliner{fetchRule: fetchRule, rules: map[string]*model.Rule{}}
+func NewInliner(source RuleSource) *Inliner {
+	return &Inliner{source: source, rules: map[string]*model.Rule{}}
 }
 
+// rule is the rule as a fold reads it. While its newest version is a draft, the
+// last accepted version is the one in force, and it is that.
 func (in *Inliner) rule(ref string) (*model.Rule, error) {
 	if r, ok := in.rules[ref]; ok {
 		return r, nil
 	}
-	r, err := in.fetchRule(ref)
+	newest, err := in.source.Rule(ref)
 	if err != nil {
 		return nil, err
+	}
+	r := &newest.Rule
+	if n := newest.LastAcceptedVersion; r.Status == "draft" && n > 0 {
+		if r, err = in.source.Version(ref, n); err != nil {
+			return nil, err
+		}
+		r.Status = "accepted"
 	}
 	in.rules[ref] = r
 	return r, nil

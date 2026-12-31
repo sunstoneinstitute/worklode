@@ -177,6 +177,9 @@ func DiscardRevision(tx *sql.Tx, _ time.Time, id int64, actorID string, eventID 
 // (WL-REQ-170), so a never-published row that disappears is legal; renumbering
 // and excess depth are violations regardless.
 func AcceptRevision(tx *sql.Tx, now time.Time, id int64, actorID string, eventID int64) (*model.Doc, error) {
+	if err := lockDocsThenRules(tx, id); err != nil {
+		return nil, err
+	}
 	d, err := lockDoc(tx, id)
 	if err != nil {
 		return nil, err

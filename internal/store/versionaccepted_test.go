@@ -258,18 +258,45 @@ func TestVersionAcceptedMigration(t *testing.T) {
 	}
 	exec(`INSERT INTO projects (id, name, key) VALUES ('p1', 'P1', 'P1')`)
 	// changes is each version's change, oldest first: e(dit) or n(ormalize).
-	rules := []struct{ status, changes, want string }{
-		{"accepted", "eee", "yyy"},
-		{"draft", "e", "n"},
-		{"draft", "eee", "yyn"},
-		{"draft", "en", "nn"},
-		{"draft", "een", "ynn"},
-		{"draft", "ene", "yyn"},
-		{"accepted", "een", "yyy"},
-		{"withdrawn", "ee", "yn"},
-		{"superseded", "e", "n"},
+	// logged is the state_log line of the rule's withdrawal: on the rule, or on
+	// a document by the rule's ref, as older lines are.
+	type entry struct{ kind, id, change string }
+	left := func(rule, old, new string) string {
+		return fmt.Sprintf(`{"field":"rule_status","rule":%q,"old":%q,"new":%q}`, rule, old, new)
+	}
+	rules := []struct {
+		status, changes, want string
+		logged                entry
+	}{
+		{"accepted", "eee", "yyy", entry{}},
+		{"draft", "e", "n", entry{}},
+		{"draft", "eee", "yyn", entry{}},
+		{"draft", "en", "nn", entry{}},
+		{"draft", "een", "ynn", entry{}},
+		{"draft", "ene", "yyn", entry{}},
+		{"accepted", "een", "yyy", entry{}},
+		// Withdrawn while its newest version was a draft.
+		{"withdrawn", "ee", "yn", entry{"rule", "8", left("P1-REQ-8", "draft", "withdrawn")}},
+		{"superseded", "e", "n", entry{}},
+		{"withdrawn", "e", "y", entry{"rule", "10", left("P1-REQ-10", "accepted", "withdrawn")}},
+		{"withdrawn", "een", "yyy", entry{"rule", "11", left("P1-REQ-11", "accepted", "withdrawn")}},
+		{"superseded", "ee", "yy", entry{"rule", "12", left("P1-RULE-12", "accepted", "superseded")}},
+		{"withdrawn", "e", "y", entry{"doc", "1", left("P1-REQ-13", "accepted", "withdrawn")}},
+		{"withdrawn", "e", "y", entry{"doc", "1", left("OLD-RULE-3", "accepted", "withdrawn")}}, // since renamed
+		// Some other rule's withdrawal, and an accept.
+		{"withdrawn", "e", "n", entry{"doc", "1", left("P2-REQ-15", "accepted", "withdrawn")}},
+		{"withdrawn", "e", "n", entry{"rule", "16", left("P1-REQ-16", "draft", "accepted")}},
+	}
+	exec(`INSERT INTO ref_aliases (old_ref, to_kind, to_id) VALUES ('OLD-RULE-3', 'rule', '14')`)
+	exec(`INSERT INTO events (id, source, external_id, type, payload, received_at) OVERRIDING SYSTEM VALUE VALUES (1, 'cli', 'x', 'rules.superseded', '{}', now())`)
+	log := func(e entry) {
+		t.Helper()
+		if e.kind != "" {
+			exec(`INSERT INTO state_log (entity_kind, entity_id, change, event_id, at) VALUES ($1, $2, $3, 1, now())`, e.kind, e.id, e.change)
+		}
 	}
 	for i, r := range rules {
+		log(r.logged)
 		exec(`INSERT INTO rules (id, project_id, number, status, version) VALUES ($1, 'p1', $1, $2, $3)`, i+1, r.status, len(r.changes))
 		for v, c := range r.changes {
 			exec(`INSERT INTO rule_versions (rule_id, version, heading, body, change)
@@ -281,10 +308,15 @@ func TestVersionAcceptedMigration(t *testing.T) {
 		want         string
 	}{
 		{"spec", "draft", "nn"}, {"spec", "accepted", "ny"}, {"spec", "withdrawn", "ny"},
-		{"plan", "stale", "ny"}, {"plan", "executed", "ny"}, {"plan", "superseded", "nn"},
+		{"plan", "stale", "ny"}, {"plan", "executed", "ny"},
+		// The first of these was superseded as a draft.
+		{"plan", "superseded", "nn"}, {"spec", "superseded", "ny"},
 		// Edited after its accept: the fill cannot tell, and says accepted.
 		{"plan", "accepted", "ny"},
 	}
+	log(entry{"doc", "6", `{"field":"status","new":"superseded"}`})
+	log(entry{"doc", "7", `{"field":"status","old":"draft","new":"accepted"}`})
+	log(entry{"doc", "7", `{"field":"status","new":"superseded"}`})
 	for i, d := range docs {
 		exec(`INSERT INTO docs (id, project_id, kind, number, slug, title, body, status, version, created_at, updated_at)
 		      OVERRIDING SYSTEM VALUE VALUES ($1, 'p1', $2, $5, $4, 'D', '', $3, 2, now(), now())`, i+1, d.kind, d.status, fmt.Sprintf("d%d", i+1), i+1)

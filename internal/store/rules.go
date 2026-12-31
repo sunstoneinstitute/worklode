@@ -468,6 +468,48 @@ func publishDocSections(tx *sql.Tx, docID, eventID int64) ([]int64, map[int64]in
 	return ids, bumped, nil
 }
 
+// lockDocsThenRules locks what a write of rules ruleIDs, or of document docID (0
+// for none) and its rules, goes on to write: the documents in id order, then the
+// rules in id order. The documents are docID, the specs that arrange one of the
+// rules, which move when it is accepted (WL-REQ-1298), and the accepted plans
+// that cover one, which become stale (WL-REQ-170).
+//
+// A transaction that writes rules and documents calls it before it locks either,
+// so that two of them wait for each other in one order and do not deadlock. Only
+// a spec that starts to arrange one of the rules after this read is locked late.
+func lockDocsThenRules(tx *sql.Tx, docID int64, ruleIDs ...int64) error {
+	if _, err := tx.Exec(
+		`WITH held(id) AS (`+docAndNamedRulesSQL+`)
+		 SELECT d.id FROM docs d
+		  WHERE d.id = $1
+		     OR (d.deleted_at IS NULL AND d.kind <> 'plan'
+		         AND d.id IN (SELECT dr.doc_id FROM doc_rules dr JOIN held ON held.id = dr.rule_id))
+		     OR (d.deleted_at IS NULL AND d.status = 'accepted'
+		         AND d.id IN (SELECT c.plan_id FROM covered_rules c JOIN held ON held.id = c.rule_id))
+		  ORDER BY d.id FOR UPDATE OF d`, docID, ruleIDs); err != nil {
+		return fmt.Errorf("lock the documents of rules %v and doc %d: %w", ruleIDs, docID, err)
+	}
+	return lockRules(tx, docID, ruleIDs...)
+}
+
+// lockRules locks rules ruleIDs and those of document docID in id order. A write
+// that holds docID and touches no other document needs only this. The lock is NO
+// KEY UPDATE for the reason resolveSupersede gives.
+func lockRules(tx *sql.Tx, docID int64, ruleIDs ...int64) error {
+	if _, err := tx.Exec(
+		`SELECT id FROM rules WHERE id IN (`+docAndNamedRulesSQL+`) ORDER BY id FOR NO KEY UPDATE`,
+		docID, ruleIDs); err != nil {
+		return fmt.Errorf("lock rules %v and those of doc %d: %w", ruleIDs, docID, err)
+	}
+	return nil
+}
+
+// docAndNamedRulesSQL is the ids of rules $2 and of those document $1 arranges,
+// in its text or in its open revision.
+const docAndNamedRulesSQL = `SELECT unnest($2::bigint[])
+	UNION SELECT rule_id FROM doc_rules WHERE doc_id = $1 AND rule_id IS NOT NULL
+	UNION SELECT rule_id FROM doc_revision_rules WHERE doc_id = $1 AND rule_id IS NOT NULL`
+
 // acceptDocRules accepts every draft rule version a document's current
 // arrangement holds (S11). A rule the document shows at an older version keeps
 // its newer draft: that text is not in the document its reader accepts, and it

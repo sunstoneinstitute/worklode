@@ -200,17 +200,16 @@ func lockDocDrafts(tx *sql.Tx, id int64, in []model.AcceptDocRule) ([]ruleDraft,
 	if err != nil {
 		return nil, err
 	}
-	// In id order, so that two accepts naming the same rules cannot deadlock.
-	byID := map[int64]ruleDraft{}
-	for _, rule := range slices.Sorted(slices.Values(ids)) {
-		if byID[rule], err = lockRuleDraft(tx, rule); err != nil {
-			return nil, err
-		}
+	if err := lockDocsThenRules(tx, 0, ids...); err != nil {
+		return nil, err
 	}
 	out := make([]ruleDraft, len(in))
 	var changed []string
 	for i, a := range in {
-		rd := byID[ids[i]]
+		rd, err := readRuleDraft(tx, ids[i])
+		if err != nil {
+			return nil, err
+		}
 		if !slices.Contains(arranged, rd.id) {
 			return nil, fmt.Errorf("%s does not arrange %s: %w", ref, rd.ref, ErrInvalidInput)
 		}

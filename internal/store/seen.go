@@ -51,18 +51,14 @@ func sameSHA(sha, text string) bool {
 
 // CheckDocSeen refuses to accept document id unless it is still at the version
 // and text of in. A spec's text is the rendered one, with the text of its rules,
-// so the draft rules an accept takes along are locked as well.
+// so they are locked too, in the order AcceptDoc locks them.
 func CheckDocSeen(tx *sql.Tx, id int64, in model.AcceptDocInput) error {
 	if in == (model.AcceptDocInput{}) {
 		return nil
 	}
-	if _, err := lockDoc(tx, id); err != nil {
+	if err := lockDocsThenRules(tx, id); err != nil {
 		return err
 	}
-	if err := lockDraftRules(tx, "doc_rules", id); err != nil {
-		return err
-	}
-	// Read again: a rule's text may have moved until its lock was held.
 	d, err := lockDoc(tx, id)
 	if err != nil {
 		return err
@@ -79,6 +75,9 @@ func CheckDocSeen(tx *sql.Tx, id int64, in model.AcceptDocInput) error {
 func CheckRevisionSeen(ctx context.Context, tx *sql.Tx, id int64, in model.AcceptDocInput) error {
 	if in == (model.AcceptDocInput{}) {
 		return nil
+	}
+	if err := lockDocsThenRules(tx, id); err != nil {
+		return err
 	}
 	d, err := lockDoc(tx, id)
 	if err != nil {
@@ -97,9 +96,6 @@ func CheckRevisionSeen(ctx context.Context, tx *sql.Tx, id int64, in model.Accep
 		return fmt.Errorf("load revision of doc %d: %w", id, err)
 	}
 	rev.Body = designdoc.StripRuleRefs(rev.Body) // as GetDocRevision serves it
-	if err := lockDraftRules(tx, "doc_revision_rules", id); err != nil {
-		return err
-	}
 	text, err := revisionText(ctx, tx, &rev)
 	if err != nil {
 		return err
@@ -108,18 +104,6 @@ func CheckRevisionSeen(ctx context.Context, tx *sql.Tx, id int64, in model.Accep
 		return nil
 	}
 	return docChanged(tx, "accepted", id)
-}
-
-// lockDraftRules locks the draft rules that table, doc_rules or
-// doc_revision_rules, arranges in document id: the ones whose text can change
-// under one version. In id order, as lockDocDrafts takes them.
-func lockDraftRules(tx *sql.Tx, table string, id int64) error {
-	if _, err := tx.Exec(
-		`SELECT 1 FROM rules WHERE status = 'draft' AND id IN (SELECT rule_id FROM `+table+` WHERE doc_id = $1)
-		  ORDER BY id FOR NO KEY UPDATE`, id); err != nil {
-		return fmt.Errorf("lock the draft rules of doc %d: %w", id, err)
-	}
-	return nil
 }
 
 func docChanged(tx *sql.Tx, act string, id int64) error {
