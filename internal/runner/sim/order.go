@@ -47,7 +47,7 @@ const (
 
 // orderFaults are the kinds that the contract does not have. The generator
 // leaves them out, so that a seed's night stays what it was.
-var orderFaults = []string{PersonMerges, EdgeAdded, MergesNow, PersonAsks, BaseChanged, PersonDrafts, PersonReadies, EventsLate, OneLogin}
+var orderFaults = []string{PersonMerges, EdgeAdded, MergesNow, PersonAsks, BaseChanged, PersonDrafts, PersonReadies, PersonRedrafts, PersonOpens, EventsLate, OneLogin}
 
 func (t *Task) checkOrder(tasks map[string]*Task) error {
 	for _, id := range t.DeployAfter {

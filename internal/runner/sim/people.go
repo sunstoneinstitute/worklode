@@ -27,6 +27,12 @@ const (
 	// says no more.
 	PersonDrafts  = "person_drafts"
 	PersonReadies = "person_readies"
+	// PersonRedrafts is a person who makes a draft of the run ready and a draft
+	// again, between two looks of the runner. It is theirs then.
+	PersonRedrafts = "person_redrafts"
+	// PersonOpens is a person who opens a pull request on the run's branch, as a
+	// draft, after the run could not.
+	PersonOpens = "person_opens"
 	// EventsLate has GitHub list events so many minutes late: who made a pull
 	// request a draft, and whether the merge queue has it.
 	EventsLate = "events_late"
@@ -84,7 +90,7 @@ func checkMoment(p Params) error {
 // peopled is whether people overrule the runner in this night.
 func (s *Scenario) peopled() bool {
 	return slices.ContainsFunc(s.Faults, func(f Fault) bool {
-		return slices.Contains([]string{MergesNow, PersonAsks, BaseChanged, PersonDrafts, PersonReadies}, f.Kind) || f.Params.During != nil
+		return slices.Contains([]string{MergesNow, PersonAsks, BaseChanged, PersonDrafts, PersonReadies, PersonRedrafts, PersonOpens}, f.Kind) || f.Params.During != nil
 	})
 }
 
@@ -96,6 +102,27 @@ func (h *Hub) openOf(t *taskTruth) *PullRequest {
 		}
 	}
 	return nil
+}
+
+// opensFirst is whether the run fails to open a pull request now. A person opens
+// one right after that.
+func (h *Hub) opensFirst(branch string) bool {
+	t := h.taskOf(branch)
+	if t == nil || !t.opensDraft || h.openOf(t) != nil {
+		return false
+	}
+	t.opensDraft = false
+	h.w.logf("the run cannot open a pull request for %s", t.ID)
+	h.w.after(minutes(0.1), func() {
+		h.w.logf("a person opens one, as a draft")
+		pr, err := h.openPR(branch, "Let me look at this first", "", true)
+		if err != nil {
+			h.w.logf("that fails: %v", err)
+			return
+		}
+		pr.byHand, pr.notYet = true, h.w.now
+	})
+	return true
 }
 
 // acts has a person do something to a task's pull request, now or at the
@@ -291,25 +318,41 @@ func People(seed int64) *Scenario {
 }
 
 // Drafts is a night of Held in which most changes may merge by themselves, and
-// people make pull requests drafts that the run has made ready. In some of them
-// GitHub lists events late, or shows one login for the run and a person.
+// people make pull requests drafts that the run has made ready, or that it works
+// on. In some of them GitHub lists events late, by seconds and now and then by
+// minutes, or shows one login for the run and a person.
 func Drafts(seed int64) *Scenario {
 	g, s := &generator{rand.New(rand.NewPCG(uint64(seed), 0xd4af))}, Held(seed)
 	s.ID, s.Source = fmt.Sprintf("drafts-%d", seed), "random, around drafts"
 	s.Faults = slices.DeleteFunc(s.Faults, func(f Fault) bool {
 		return f.Kind == PersonMerges || f.Kind == PRClosed || f.Kind == KillController || g.chance(0.5)
 	})
+	share := &generator{rand.New(rand.NewPCG(uint64(seed), 0x1a7e))}
+	at := func(kind string, p Params) {
+		s.Faults = append(s.Faults, Fault{Kind: kind, When: When{Minute: new(0.0)}, Params: p})
+	}
+	if late := float64(share.between(1, 10)) / 60; share.chance(0.4) {
+		if share.chance(0.2) {
+			late = pick(share, []float64{1, 3, 5})
+		}
+		at(EventsLate, Params{Minutes: &late})
+	}
+	oneLogin := share.chance(0.4)
+	if oneLogin {
+		at(OneLogin, Params{})
+	}
 	for i := range s.Tasks {
 		t := &s.Tasks[i]
 		if g.chance(0.8) {
 			t.Touches, t.Work.Repair.Touches = []string{fmt.Sprintf("internal/part%d/part%d.go", i+1, i+1)}, nil
 		}
+		var faults []Fault
 		add := func(kind, event string, nth int, delay float64, p Params) {
 			f := Fault{Kind: kind, When: When{Task: t.ID, Event: event, Nth: nth, DelayMin: delay}, Params: p}
 			if faultKinds[kind].needsTask {
 				f.Task = t.ID
 			}
-			s.Faults = append(s.Faults, f)
+			faults = append(faults, f)
 		}
 		ci := int(s.CI.Minutes)
 		switch g.between(0, 6) {
@@ -332,16 +375,20 @@ func Drafts(seed int64) *Scenario {
 			add(PersonReadies, "pr_opened", 1, float64(g.between(0, 5)), Params{})
 			add(PersonReadies, "started", 2, 0, Params{During: new(pick(g, []string{duringAsk, duringPush, duringOpen}))})
 		}
-	}
-	share := &generator{rand.New(rand.NewPCG(uint64(seed), 0x1a7e))} // and the rest of the night stays what it was
-	at := func(kind string, p Params) {
-		s.Faults = append(s.Faults, Fault{Kind: kind, When: When{Minute: new(0.0)}, Params: p})
-	}
-	if share.chance(0.4) {
-		at(EventsLate, Params{Minutes: new(pick(share, []float64{0.5, 1, 3, 5}))})
-	}
-	if share.chance(0.4) {
-		at(OneLogin, Params{})
+		if share.chance(0.35) { // one that the run has never made ready, instead
+			switch faults = nil; share.between(0, 3) {
+			case 0: // and with one login nobody could tell that it is not the run's
+				if !oneLogin {
+					add(PersonOpens, "started", 1, 0, Params{})
+				}
+			case 1:
+				t.Work.Defects = max(t.Work.Defects, 1)
+				add(PersonRedrafts, "started", 2, 0, Params{During: new(pick(share, []string{duringAsk, duringPush, duringOpen}))})
+			default:
+				add(PersonRedrafts, pick(share, []string{"pr_opened", "checks_started", "checks_green"}), 1, pick(share, []float64{0, 0.1, 1}), Params{})
+			}
+		}
+		s.Faults = append(s.Faults, faults...)
 	}
 	if err := s.check(); err != nil {
 		panic(fmt.Sprintf("simulator: the generator made a bad scenario: %v", err))

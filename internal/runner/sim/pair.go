@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -182,7 +183,7 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 	}
 	w.end = w.now.Add(time.Duration(w.sc.Hours * float64(time.Hour)))
 	for i := range all {
-		all[i].head = all[i].pr.head
+		all[i].head, all[i].theirs = all[i].pr.head, all[i].pr.theirs()
 	}
 	prs, prompts := len(w.hub.prs), len(n.prompts)
 	if err := n.begin(named); err != nil {
@@ -232,12 +233,19 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 			f.Became = fateReady
 		case worked:
 			f.Became = fateAgain
-		case f.Answer != "" && !f.Answer.goesOn():
+		case f.Answer != "" && (!goesOn(all, t) || w.hub.openOf(t).theirs()):
 			f.Became = fateAlone
 		case refused[t.ref] != "":
 			f.Became = "not taken up: " + refused[t.ref]
 		default:
 			f.Became = fateNoRoom
+		}
+	}
+	for _, a := range all {
+		t := a.pr.task
+		left := a.theirs || a.pr.theirs() && !slices.Contains(tried, t)
+		if said := refused[t.ref] + second.Notes[t.ID]; left && slices.Contains(named, t.ref) && !strings.Contains(said, "draft") {
+			w.breach(Overruled, t.ID, "a person has made pull request %d a draft and named its task, and nobody says that it stays one: %q", a.pr.number, said)
 		}
 	}
 	w.scoreReport(second, tried)

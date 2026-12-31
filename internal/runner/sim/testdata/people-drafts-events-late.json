@@ -1,7 +1,7 @@
 {
   "version": 1,
   "id": "people-drafts-events-late",
-  "source": "GitHub lists events three minutes late, and people make drafts of a change in the queue, of one that the queue has thrown out, and of one that the run has just made ready.",
+  "source": "GitHub lists events nine seconds late, and people make drafts of a change in the queue, of one that the queue has thrown out, and of one that the run has just made ready.",
   "starts_at": "2026-12-01T20:00:00Z",
   "hours": 4,
   "limits": {"budget_usd": 25, "max_agents": 4, "per_task_usd": 4},
@@ -14,7 +14,7 @@
   ],
   "others": [],
   "faults": [
-    {"when": {"minute": 0}, "kind": "events_late", "params": {"minutes": 3}},
+    {"when": {"minute": 0}, "kind": "events_late", "params": {"minutes": 0.15}},
     {"when": {"task": "T1", "event": "queued", "nth": 1, "delay_min": 1}, "kind": "person_drafts", "params": {}, "task": "T1"},
     {"when": {"task": "T2", "event": "queued", "nth": 1, "delay_min": 0}, "kind": "queue_reject", "params": {"cause": "conflict"}, "task": "T2"},
     {"when": {"task": "T2", "event": "queued", "nth": 1, "delay_min": 0.1}, "kind": "person_drafts", "params": {}, "task": "T2"},

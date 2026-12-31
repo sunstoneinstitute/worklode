@@ -167,3 +167,34 @@ func TestEvents(t *testing.T) {
 		}
 	}
 }
+
+// TestHandsOff: a draft of a person is no business of the run, until a person
+// makes it ready.
+func TestHandsOff(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		does func(h *Hub, pr *PullRequest)
+		bad  bool
+	}{
+		"has not seen it yet":        {func(h *Hub, pr *PullRequest) { h.handsOff(pr, "a test") }, false},
+		"has seen it":                {func(h *Hub, pr *PullRequest) { h.showed(pr); h.handsOff(pr, "a test") }, true},
+		"could have seen it":         {func(h *Hub, pr *PullRequest) { h.w.now = t0.Add(3 * time.Minute); h.handsOff(pr, "a test") }, true},
+		"makes it ready":             {func(h *Hub, pr *PullRequest) { h.showed(pr); h.setDraft(pr, false, theRun) }, true},
+		"goes on once a person does": {func(h *Hub, pr *PullRequest) { h.showed(pr); h.setDraft(pr, false, aPerson); h.handsOff(pr, "a test") }, false},
+		"has a list that is late":    {func(h *Hub, pr *PullRequest) { h.late = time.Minute; h.showed(pr); h.handsOff(pr, "a test") }, false},
+		"sees that a person opened it": {func(h *Hub, pr *PullRequest) {
+			h.late, pr.byHand = time.Minute, true
+			h.showed(pr)
+			h.handsOff(pr, "a test")
+		}, true},
+	} {
+		w := &World{now: t0, ctl: nobody{}, awake: func() time.Time { return t0.Add(-time.Hour) }}
+		h := &Hub{w: w}
+		w.hub = h
+		pr := &PullRequest{number: 1, state: "open", task: &taskTruth{Task: &Task{ID: "T1"}, world: w, events: map[string]int{}}}
+		h.setDraft(pr, true, aPerson)
+		if c.does(h, pr); len(w.found) > 0 != c.bad {
+			t.Errorf("a run that %s: %v", name, w.found)
+		}
+	}
+}

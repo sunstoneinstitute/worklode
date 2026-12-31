@@ -175,6 +175,16 @@ func (w *World) strike(f *firing) bool {
 			return false // it is one already, and nobody can tell what they want
 		}
 		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.setDraft(pr, draft, aPerson) })
+	case PersonRedrafts:
+		return w.hub.acts(t, p, func(pr *PullRequest) {
+			w.hub.setDraft(pr, false, aPerson)
+			w.hub.setDraft(pr, true, aPerson)
+		})
+	case PersonOpens:
+		if w.hub.openOf(t) != nil {
+			return false
+		}
+		t.opensDraft = true
 	case EventsLate:
 		w.hub.late = minutes(*p.Minutes)
 	case OneLogin:

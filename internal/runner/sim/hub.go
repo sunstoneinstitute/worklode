@@ -84,6 +84,8 @@ type PullRequest struct {
 	raced    bool      // a person made it ready and approved it while the runner was pushing
 	ordered  time.Time // when a person said yes to it last
 	notYet   time.Time // since when a person wants it to be a draft
+	shown    bool      // the runner has seen that
+	byHand   bool      // a person has opened it
 	turned   runner.Turned
 	events   []listed  // oldest first
 	pushedAt time.Time // when its head arrived
@@ -917,11 +919,14 @@ func (h *Hub) setDraft(pr *PullRequest, draft bool, who string) {
 		pr.armed, pr.raced, action, now = false, false, "converted_to_draft", "a draft"
 	}
 	if who == aPerson {
-		if pr.notYet = (time.Time{}); draft {
+		if pr.notYet, pr.shown = (time.Time{}), false; draft {
 			pr.notYet = h.w.now
 		}
 	}
 	h.w.logf("%s makes pull request %d %s", who, pr.number, now)
+	if who == theRun {
+		h.handsOff(pr, "the run makes it "+now)
+	}
 	h.webhookPR(pr, action)
 	if who == theRun && !draft && pr.task != nil {
 		h.w.emit(pr.task, madeReady)
@@ -953,6 +958,27 @@ func (h *Hub) listed(pr *PullRequest) (out listed) {
 		out = e
 	}
 	return out
+}
+
+// showed notes that the runner has been shown a draft of a person as one: the list
+// of events says so, or whose pull request it is.
+func (h *Hub) showed(pr *PullRequest) {
+	if pr.theirs() && (pr.byHand || !h.listed(pr).turned.At.Before(pr.notYet)) {
+		pr.shown = true
+	}
+}
+
+// theirs is whether a person has made it a draft, and nobody has made it ready
+// since. The run then leaves it alone, whatever people say on it and whatever
+// tasks they name.
+func (pr *PullRequest) theirs() bool { return pr != nil && !pr.notYet.IsZero() }
+
+// handsOff judges what the run does with a pull request that may be a draft of a
+// person, when the runner has been shown that or has had the time to look.
+func (h *Hub) handsOff(pr *PullRequest, what string) {
+	if pr != nil && pr.task != nil && pr.theirs() && (pr.shown || h.w.couldSee(pr.notYet.Add(h.late))) {
+		h.w.breach(Overruled, pr.task.ID, "a person has made pull request %d a draft, and %s", pr.number, what)
+	}
 }
 
 // mergeable is whether something could merge a pull request of the run without

@@ -87,7 +87,7 @@ func TestSentBack(t *testing.T) {
 				want = slices.DeleteFunc(slices.Clone(namedAnswers), func(a Answer) bool { return a == ArmsIt })
 			}
 			ok := p.Broken == nil && len(p.Findings) == 0 && len(p.Fates) == 8 && !slices.ContainsFunc(want, func(a Answer) bool {
-				became := map[bool]string{true: fateReady, false: fateAlone}[a.goesOn()]
+				became := map[bool]string{true: fateReady, false: fateAlone}[a.goesOn() && a != DraftsIt && a != DraftsNext]
 				if a == MergesIt {
 					became = fateOwner
 				}
@@ -101,7 +101,7 @@ func TestSentBack(t *testing.T) {
 			}
 			// While an agent works the run has made it a draft itself.
 			trace := strings.Join(p.Trace, "\n")
-			for _, want := range []string{"FAULT person_drafts T2: missed", "FAULT person_drafts T3: hit"} {
+			for _, want := range []string{"FAULT person_drafts T2: missed", "FAULT person_drafts T3: hit", "FAULT person_drafts T4: hit"} {
 				if day == DayDrafts && !strings.Contains(trace, want) {
 					t.Errorf("the second night has no %q", want)
 				}

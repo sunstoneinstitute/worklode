@@ -32,6 +32,7 @@ type night struct {
 	waits    waitLog
 	lostTo   map[int64]string // by attempt, why it ended without landing
 	prompts  []told
+	oneByOne bool // the next run works on one task at a time
 }
 
 // seat is one runner and the machine it works on. Its process may die and be
@@ -100,10 +101,14 @@ func (n *night) start() error {
 // begin is the owner starting a run, on the tasks named when there are any.
 func (n *night) begin(named []string) error {
 	l := n.w.sc.Limits
+	agents := l.MaxAgents
+	if n.oneByOne {
+		agents = 1
+	}
 	r, _, err := n.b.person.StartRun(context.Background(), model.StartRunInput{
 		PolicyVersion: run.PolicyVersion,
 		Limits: model.RunLimits{
-			Projects: []string{projectID}, Kinds: n.kinds(), Tasks: named, MaxAgents: l.MaxAgents,
+			Projects: []string{projectID}, Kinds: n.kinds(), Tasks: named, MaxAgents: agents,
 			BudgetMicros: micros(l.BudgetUSD), TaskMicros: min(micros(l.PerTaskUSD), micros(l.BudgetUSD)),
 			ExpiresAt: n.w.end, MaxRestarts: 2, MaxRepairs: 3, MayMerge: true,
 		},

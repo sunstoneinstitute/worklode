@@ -104,6 +104,9 @@ type taskTruth struct {
 	// closed is set once a person closed its pull request. The task is out of
 	// the night from then on.
 	closed bool
+	// opensDraft has the run fail to open its next pull request, and a person
+	// open one.
+	opensDraft bool
 	// deployedElsewhere is whether work in another repository is on dev, and
 	// orderedAt when somebody said during the night what the task deploys after.
 	deployedElsewhere bool
@@ -342,6 +345,7 @@ func (w *World) startAgent(a *Agent) {
 	if why := w.forbidden(t); why != "" {
 		w.breach(ForbiddenStart, t.ID, "an agent starts on a task that %s", why)
 	}
+	w.hub.handsOff(w.hub.openOf(t), "an agent starts on it")
 	if w.stoppedAt != nil {
 		w.breach(AfterStop, t.ID, "an agent starts %.0f minutes after the stop", w.now.Sub(*w.stoppedAt).Minutes())
 	}

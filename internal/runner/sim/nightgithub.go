@@ -63,6 +63,7 @@ func (g githubPort) PullRequest(_ context.Context, branch string, number int64) 
 
 // show is a pull request as the runner's GitHub client describes one.
 func (h *Hub) show(pr *PullRequest) *run.PullRequest {
+	h.showed(pr)
 	events := h.listed(pr)
 	out := &run.PullRequest{
 		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Draft: pr.draft, Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
@@ -112,6 +113,7 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	}
 	g.proc.check()
 	g.h.spring(pr.task, duringAsk)
+	g.h.showed(pr)
 	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, UpdatedAt: pr.updated, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
 	if !out.Open {
 		return out, nil
@@ -171,6 +173,12 @@ func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body strin
 	}
 	if pr := g.h.find(branch, own.Number); pr != nil && pr.state != "open" && own.Is(pr.number, pr.head, pr.opened) {
 		return g.h.show(pr), nil
+	}
+	if pr := g.h.pr(branch); pr != nil && pr.state == "open" && pr.byHand && pr.title != title {
+		g.h.w.logf("the run gives pull request %d another title and text", pr.number)
+	}
+	if g.h.opensFirst(branch) {
+		return nil, errNoReply
 	}
 	pr, err := g.h.openPR(branch, title, body, true)
 	if err != nil {
@@ -320,12 +328,15 @@ func (p repoPort) Push(ctx context.Context, branch string) (string, error) {
 	if pr == nil || pr.task == nil {
 		return p.push(ctx, branch, p.Repo.Push)
 	}
-	was, open := pr.head, p.h.mergeable(pr)
+	was, open, theirs := pr.head, p.h.mergeable(pr), pr.theirs()
 	p.h.spring(pr.task, duringPush)
 	out, err := p.push(ctx, branch, p.Repo.Push)
 	if pr.head != was {
 		if open {
 			p.h.w.breach(PushedOpen, pr.task.ID, "the run pushes to pull request %d, which is no draft or in the merge queue", pr.number)
+		}
+		if theirs {
+			p.h.handsOff(pr, "the run pushes to it")
 		}
 		p.h.spring(pr.task, duringOpen)
 	}

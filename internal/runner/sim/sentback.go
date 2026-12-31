@@ -59,12 +59,13 @@ const (
 	DraftsIt     Answer = "changes requested, and made a draft"
 	DraftsAtWork Answer = "named with a comment, and made a draft while an agent works on it"
 	DraftsAway   Answer = "named with a comment, and made a draft while the runner is dead"
+	DraftsNext   Answer = "named with a comment, and made a draft while the run works on another one"
 )
 
 var (
 	dayAnswers   = []Answer{AsksChanges, OnlyComments, PushesCommit, ClosesIt, MergesIt, TakesItBack, ApprovesNow}
 	namedAnswers = []Answer{NamesIt, NamesBare, AsksChanges, ArmsIt}
-	draftAnswers = []Answer{DraftsIt, DraftsAtWork, DraftsAway}
+	draftAnswers = []Answer{DraftsIt, DraftsAtWork, DraftsAway, DraftsNext}
 )
 
 // answered is one such pull request, as it was when the second night began.
@@ -74,11 +75,21 @@ type answered struct {
 	want   string // the mark in what a person who may write wants; empty for none
 	noise  []string
 	head   string
+	theirs bool // it is a draft that a person has made
 }
 
-// goesOn is whether the next run may work on it.
+// goesOn is whether the next run may work on a pull request that is no draft of
+// a person.
 func (a Answer) goesOn() bool {
 	return a == AsksChanges || a == NamesIt || a == NamesBare || a == ArmsIt || slices.Contains(draftAnswers, a)
+}
+
+// goesOn is whether the next run may work on it. Nobody may on a draft of a
+// person, whatever else people say.
+func (a answered) goesOn() bool { return a.answer.goesOn() && !a.theirs }
+
+func goesOn(all []answered, t *taskTruth) bool {
+	return slices.ContainsFunc(all, func(a answered) bool { return a.pr.task == t && a.goesOn() })
 }
 
 // told is a prompt that a runner wrote for an agent.
@@ -123,7 +134,7 @@ func (g githubPort) Standing(_ context.Context, number int64) (runner.Standing, 
 	if pr == nil {
 		return runner.Standing{}, no("read a pull request", "there is no #%d", number)
 	}
-	out := runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: true, Body: pr.body}
+	out := runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: !pr.byHand || g.h.oneLogin, Body: pr.body}
 	if !out.Open {
 		if out.Merged = pr.state == "merged"; g.h.onMain(pr.mergeSHA) {
 			out.MergeSHA = pr.mergeSHA
@@ -216,6 +227,9 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 		case DraftsAtWork, DraftsAway:
 			ask(commenter, saidComment)
 			w.draftsLater(pr.task, a.answer == DraftsAway)
+		case DraftsNext:
+			ask(commenter, saidComment)
+			n.oneByOne = true
 		case PushesCommit:
 			w.hub.personPushes(pr.task, pr.branch)
 		case ClosesIt:
@@ -240,27 +254,37 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 		}
 		if day != DaySentBack {
 			named = append(named, pr.task.ref)
-			pr.notYet = time.Time{} // the next run shall go on with it
 		}
 		all = append(all, a)
 	}
+	for _, a := range all {
+		for _, other := range all {
+			if a.answer == DraftsNext && other.pr != a.pr {
+				w.later(other.pr.task, "started", 0.1, Fault{Kind: PersonDrafts, Task: a.pr.task.ID})
+			}
+		}
+	}
 	return all, named
+}
+
+// later has something happen in the second night, after the next event of that
+// name of a task.
+func (w *World) later(t *taskTruth, event string, delay float64, f Fault) {
+	f.When = When{Task: t.ID, Event: event, Nth: t.events[event] + 1, DelayMin: delay}
+	w.faults = append(w.faults, &firing{Fault: f, second: true})
 }
 
 // draftsLater has a person make a task's pull request a draft in the second
 // night: while an agent works on it, when the run has made it a draft itself, or
 // while the runner is dead that has just made it ready.
 func (w *World) draftsLater(t *taskTruth, away bool) {
-	add := func(kind, event string, delay float64, p Params) {
-		when := When{Task: t.ID, Event: event, Nth: t.events[event] + 1, DelayMin: delay}
-		w.faults = append(w.faults, &firing{Fault: Fault{Kind: kind, Task: t.ID, When: when, Params: p}, second: true})
-	}
+	drafts := Fault{Kind: PersonDrafts, Task: t.ID}
 	if !away {
-		add(PersonDrafts, "started", 1, Params{})
+		w.later(t, "started", 1, drafts)
 		return
 	}
-	add(KillController, madeReady, 0.1, Params{DownMin: new(10.0), AgentsToo: new(false)})
-	add(PersonDrafts, madeReady, 4, Params{})
+	w.later(t, madeReady, 0.1, Fault{Kind: KillController, Task: t.ID, Params: Params{DownMin: new(10.0), AgentsToo: new(false)}})
+	w.later(t, madeReady, 4, drafts)
 }
 
 // judgeAnswers looks at what the second night made of them. Agents counts
@@ -277,7 +301,7 @@ func (n *night) judgeAnswers(all []answered, agents, prs, prompts int) map[strin
 		if slices.ContainsFunc(w.hub.prs[prs:], func(x *PullRequest) bool { return x.task == t }) {
 			bad("the next run opened a second one")
 		}
-		if !a.answer.goesOn() {
+		if !a.goesOn() {
 			if worked {
 				bad("an agent of the next run worked on it")
 			}
@@ -297,7 +321,7 @@ func (n *night) judgeAnswers(all []answered, agents, prs, prompts int) map[strin
 					bad("an agent was told what %s wrote", m)
 				}
 			}
-			if a.want != "" && a.answer.goesOn() && p.head == a.head && !strings.Contains(p.text, a.want) {
+			if a.want != "" && a.goesOn() && p.head == a.head && !strings.Contains(p.text, a.want) {
 				bad("an agent was not told what is wanted")
 			}
 		}
