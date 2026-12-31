@@ -288,9 +288,13 @@ type DecomposeInput struct {
 // the Publish button, `lode task publish` (draft -> ready) from a page.
 // It names one task, or a plan whose draft tasks are all published. The
 // acting actor is the session's (WL-REQ-1338 rule 6).
+//
+// Tasks, beside Plan, are the plan's draft tasks the caller was shown. The
+// publish is refused with a 409 when they are no longer the plan's draft tasks.
 type TaskPublishInput struct {
-	Task string `json:"task,omitempty"`
-	Plan int64  `json:"plan,omitempty"`
+	Task  string   `json:"task,omitempty"`
+	Plan  int64    `json:"plan,omitempty"`
+	Tasks []string `json:"tasks,omitempty"`
 }
 
 // TaskPublishResponse is the reply to POST /api/v1/projects/{id}/tasks/publish:

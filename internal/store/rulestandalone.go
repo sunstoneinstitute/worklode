@@ -101,14 +101,14 @@ func (s *Store) RuleAcceptOwner(ctx context.Context, id int64) (string, error) {
 // reviewers of every bumped spec also owe an approval of the spec's new
 // version and a review task is minted for them and the rule owner. A first
 // version amends nothing and passes no gate.
-func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64, substantive bool, actor string) (r *model.Rule, err error) {
+func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64, in model.AcceptRuleInput, actor string) (r *model.Rule, err error) {
 	defer func() { s.metrics.ruleOp("accept", err) }()
 	ref := designdoc.FormatRuleRef(projectKey, number, "")
 	extID, err := randomExternalID()
 	if err != nil {
 		return nil, err
 	}
-	payload, err := EventPayload(map[string]any{"actor": actor, "rule": ref, "substantive": substantive})
+	payload, err := EventPayload(map[string]any{"actor": actor, "rule": ref, "substantive": in.Substantive})
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +122,9 @@ func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64,
 		if err != nil {
 			return err
 		}
+		if err := rd.checkSeen(in); err != nil {
+			return err
+		}
 		if err := rd.acceptableBy(actor); err != nil {
 			return err
 		}
@@ -132,7 +135,7 @@ func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64,
 		if err != nil {
 			return err
 		}
-		return gateRuleVersion(tx, now, rd.review(actor, bumped), substantive, eventID)
+		return gateRuleVersion(tx, now, rd.review(actor, bumped), in.Substantive, eventID)
 	})
 	if err != nil {
 		return nil, err

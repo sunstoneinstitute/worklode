@@ -1761,12 +1761,15 @@ func readQuery(r *http.Request, v any) error {
 // ErrForbidden → 403, ErrBadTransition/ErrCycle/ErrInvalidInput → 422,
 // ErrLeased/ErrBlocked/ErrRepoTaken/ErrEdgeExists/ErrDocExists/
 // ErrRevisionExists/ErrReferenceExists/ErrActorExists/ErrProjectExists/
-// ErrReviewOpen/ErrReviewerLocked → 409,
+// ErrReviewOpen/ErrReviewerLocked/ChangedError → 409,
 // ErrUnknownBlob → 422, anything else → 500 with a generic body (the detail
 // is logged, not leaked).
 func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 	var fe *store.FieldError
+	var changed *store.ChangedError
 	switch {
+	case errors.As(err, &changed):
+		writeJSON(w, http.StatusConflict, model.ErrorResponse{Error: changed.Error(), Changed: changed.What})
 	case errors.As(err, &fe):
 		status := http.StatusUnprocessableEntity
 		switch {

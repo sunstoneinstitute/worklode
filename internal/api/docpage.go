@@ -152,8 +152,9 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPagePar
 	keys = keys.InPage(arrangedAnchors(d.Sections))
 	page := &model.DocPage{
 		Doc: d.Doc, Path: docPath(d.Doc),
-		Contents:  d.Sections,
-		Relations: model.DocRelations{Out: docRelations(d.Edges, keys), In: docRelations(d.EdgesIn, keys)},
+		TextSHA256: store.TextSHA256(string(d.Doc.Body)),
+		Contents:   d.Sections,
+		Relations:  model.DocRelations{Out: docRelations(d.Edges, keys), In: docRelations(d.EdgesIn, keys)},
 	}
 	if d.Number != 0 && d.Tombstone == nil && d.Kind != "spec" {
 		page.EditPath = page.Path + "/edit"
@@ -187,6 +188,9 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPagePar
 		s.log.Warn("document page without its versions: unreadable", "doc", d.ID, "err", err)
 	}
 	page.Approvals = s.docApprovals(r, d.ID)
+	for i := range page.Approvals {
+		page.Approvals[i].TextSHA256 = page.TextSHA256 // the text beside them
+	}
 	s.docActs(ctx, page, d, actorIDFrom(r))
 	return page, nil
 }
@@ -275,7 +279,14 @@ func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocD
 		page.Accept = &accept
 	}
 	if d.Revision != nil {
-		page.Candidate = &model.DocCandidate{CreatedBy: d.Revision.CreatedBy, CreatedAt: d.Revision.CreatedAt, Accept: accept}
+		text, err := s.st.RevisionText(ctx, d.Revision)
+		if err != nil {
+			s.log.Warn("document page without Accept on its revision: unreadable", "doc", d.ID, "err", err)
+			accept = model.DocAct{Reason: "the change could not be read, so it cannot be accepted here"}
+		}
+		page.Candidate = &model.DocCandidate{
+			CreatedBy: d.Revision.CreatedBy, CreatedAt: d.Revision.CreatedAt, TextSHA256: store.TextSHA256(text), Accept: accept,
+		}
 	}
 	if d.Kind != "plan" {
 		return
@@ -286,6 +297,9 @@ func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocD
 	}
 	if len(drafts) > 0 {
 		page.Publish = &model.DocPublish{DocAct: model.DocAct{Allowed: viewer != ""}, Tasks: len(drafts)}
+		for _, t := range drafts {
+			page.Publish.TaskIDs = append(page.Publish.TaskIDs, t.ID)
+		}
 		if viewer == "" {
 			page.Publish.Reason = "sign in to publish"
 		}

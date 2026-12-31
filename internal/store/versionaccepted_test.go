@@ -102,7 +102,7 @@ func TestRuleVersionAccepted(t *testing.T) {
 	}
 	accept := func() {
 		t.Helper()
-		if _, err := s.AcceptRule(ctx, "P1", 2, false, "stig"); err != nil {
+		if _, err := s.AcceptRule(ctx, "P1", 2, model.AcceptRuleInput{}, "stig"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -159,7 +159,7 @@ func TestDocVersionAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantDocFlags(t, s, d.ID, "its rule drafted", "nyy")
-	if _, err := s.AcceptRule(ctx, "P1", 3, false, "stig"); err != nil {
+	if _, err := s.AcceptRule(ctx, "P1", 3, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	wantDocFlags(t, s, d.ID, "its rule accepted", "nyyy")

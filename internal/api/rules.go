@@ -73,7 +73,7 @@ func (s *server) ruleAccept(ctx context.Context, c *model.Rule, actor string) (*
 	if c.Status != "draft" {
 		return nil, nil
 	}
-	a := &model.RuleAccept{Substantive: c.Version > 1}
+	a := &model.RuleAccept{Substantive: c.Version > 1, SHA256: store.RuleTextSHA256(string(c.Heading), string(c.Body))}
 	owner, err := s.st.RuleAcceptOwner(ctx, c.ID)
 	switch {
 	case err != nil:
@@ -179,7 +179,7 @@ func (s *server) acceptRule(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	c, err := s.st.AcceptRule(r.Context(), ref.Key, ref.Number, req.Substantive, actorIDFrom(r))
+	c, err := s.st.AcceptRule(r.Context(), ref.Key, ref.Number, req, actorIDFrom(r))
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -399,9 +399,9 @@ var ruleRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusCreated: model.Rule{}},
 	},
 	"POST /api/v1/rules/{id}/accept": {
-		summary:   "Accept a rule's newest draft version; owner only. Specs arranging it move to it, and a substantive version mints a review when several specs arrange the rule and another reviewer owes an approval",
+		summary:   "Accept a rule's newest draft version; owner only, and refused when it is no longer the draft the caller names. Specs arranging it move to it, and a substantive version mints a review when several specs arrange the rule and another reviewer owes an approval",
 		request:   model.AcceptRuleInput{},
-		responses: map[int]any{http.StatusOK: model.Rule{}},
+		responses: map[int]any{http.StatusOK: model.Rule{}, http.StatusConflict: model.ErrorResponse{}},
 	},
 	"POST /api/v1/docs/{id}/rules": {
 		summary:   "Arrange an existing rule in a spec; an accepted spec gets it in its candidate revision",

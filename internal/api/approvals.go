@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -236,7 +237,8 @@ func (s *server) getApproval(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d)
 }
 
-// addCallerFacts fills WaitingOn and Decide on each row for r's subject.
+// addCallerFacts fills WaitingOn and Decide on each row for r's subject, and
+// what a decision by them sends back.
 func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval) error {
 	sub := subjectFrom(r)
 	ids := make([]int64, len(rows))
@@ -262,6 +264,24 @@ func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval)
 		}
 		act := decideAct(sub, &a.Approval, f, stale)
 		a.Decide = &act
+	}
+	return s.addTextHashes(r.Context(), rows)
+}
+
+// addTextHashes fills TextSHA256 on the open approvals of documents.
+func (s *server) addTextHashes(ctx context.Context, rows []*model.AwaitingApproval) error {
+	docs := map[*model.AwaitingApproval]int64{}
+	for _, a := range rows {
+		if id, ok := model.DocIDFromEntityID(a.EntityID); ok && a.EntityKind == "doc" && a.WaitingOn != "" {
+			docs[a] = id
+		}
+	}
+	texts, err := s.st.DocTextSHAs(ctx, slices.Collect(maps.Values(docs)))
+	if err != nil {
+		return err
+	}
+	for a, id := range docs {
+		a.TextSHA256 = texts[id]
 	}
 	return nil
 }
@@ -464,6 +484,8 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 			Groups:       sub.Groups,
 			HumanSession: sub.humanSession(),
 			Note:         req.Note,
+			Revision:     req.Revision,
+			TextSHA256:   req.TextSHA256,
 			Now:          s.st.Now(),
 		})
 		return err
@@ -559,7 +581,7 @@ var approvalRouteDocs = map[string]routeDoc{
 		},
 	},
 	"POST /api/v1/approvals/{id}/decide": {
-		summary:   "Decide an approval: approve, request changes or reject",
+		summary:   "Decide an approval: approve, request changes or reject; refused when what it is about is no longer what the caller names",
 		request:   model.DecideApprovalInput{},
 		responses: map[int]any{http.StatusOK: model.Approval{}, http.StatusConflict: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},

@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -22,12 +20,6 @@ import (
 // hasNewerDraftSQL holds for an arrangement row x whose rule r has a draft the
 // document does not show.
 const hasNewerDraftSQL = `r.status = 'draft' AND r.version > x.rule_version`
-
-// ruleTextSHA is the digest a reader of a draft sends back to accept that text.
-func ruleTextSHA(heading, body string) string {
-	sum := sha256.Sum256([]byte(heading + "\n" + body))
-	return hex.EncodeToString(sum[:])
-}
 
 // DocDrafts is the rule drafts spec id arranges but does not show, in document
 // order without Path and Mine, and the spec's text with them in place.
@@ -84,7 +76,7 @@ func (s *Store) DocDrafts(ctx context.Context, id int64) ([]model.DocDraft, stri
 		}
 		d := model.DocDraft{
 			Rule: t.ref, Anchor: derived[i].Anchor, Number: derived[i].Number,
-			Heading: t.heading, Version: t.ruleVersion, SHA256: ruleTextSHA(t.heading, t.body), Owner: p.owner,
+			Heading: t.heading, Version: t.ruleVersion, SHA256: RuleTextSHA256(t.heading, t.body), Owner: p.owner,
 		}
 		if d.Authors, err = scanTextArray(p.authors); err != nil {
 			return nil, "", err
@@ -222,8 +214,7 @@ func lockDocDrafts(tx *sql.Tx, id int64, in []model.AcceptDocRule) ([]ruleDraft,
 		if !slices.Contains(arranged, rd.id) {
 			return nil, fmt.Errorf("%s does not arrange %s: %w", ref, rd.ref, ErrInvalidInput)
 		}
-		if rd.status != "draft" || rd.version != a.Version ||
-			(a.SHA256 != "" && !strings.EqualFold(a.SHA256, ruleTextSHA(rd.heading, rd.body))) {
+		if rd.status != "draft" || rd.version != a.Version || !sameSHA(a.SHA256, rd.text()) {
 			changed = append(changed, rd.ref)
 		}
 		out[i] = rd

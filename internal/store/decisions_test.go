@@ -262,7 +262,7 @@ func TestRecordDecisionClosesTheTask(t *testing.T) {
 	task := decisionTask(t, s)
 	poseOn(t, s, task.ID, "q1", "single_select")
 
-	d, err := s.RecordDecision(t.Context(), task.ID, "q1", "stig", answerFor("single_select"))
+	d, err := s.RecordDecision(t.Context(), task.ID, "q1", "stig", model.AnswerDecisionInput{DecisionAnswer: answerFor("single_select")})
 	if err != nil {
 		t.Fatalf("RecordDecision: %v", err)
 	}
@@ -296,7 +296,7 @@ func TestRecordDecisionEveryResponseType(t *testing.T) {
 		t.Run(rt, func(t *testing.T) {
 			task := decisionTask(t, s)
 			poseOn(t, s, task.ID, "q1", rt)
-			d, err := s.RecordDecision(t.Context(), task.ID, "q1", "stig", answerFor(rt))
+			d, err := s.RecordDecision(t.Context(), task.ID, "q1", "stig", model.AnswerDecisionInput{DecisionAnswer: answerFor(rt)})
 			if err != nil {
 				t.Fatalf("RecordDecision(%s): %v", rt, err)
 			}
@@ -317,12 +317,12 @@ func TestRecordDecisionClosesOnTheLastRow(t *testing.T) {
 	poseOn(t, s, task.ID, "q1", "yes_no")
 	poseOn(t, s, task.ID, "q2", "yes_no")
 
-	if _, err := s.RecordDecision(t.Context(), task.ID, "q1", "stig", answerFor("yes_no")); err != nil {
+	if _, err := s.RecordDecision(t.Context(), task.ID, "q1", "stig", model.AnswerDecisionInput{DecisionAnswer: answerFor("yes_no")}); err != nil {
 		t.Fatalf("answer q1: %v", err)
 	}
 	mustState(t, s, task.ID, "ready")
 
-	if _, err := s.RecordDecision(t.Context(), task.ID, "q2", "stig", answerFor("yes_no")); err != nil {
+	if _, err := s.RecordDecision(t.Context(), task.ID, "q2", "stig", model.AnswerDecisionInput{DecisionAnswer: answerFor("yes_no")}); err != nil {
 		t.Fatalf("answer q2: %v", err)
 	}
 	mustState(t, s, task.ID, "merged")
@@ -336,7 +336,7 @@ func TestRecordDecisionLeavesOtherKindsOpen(t *testing.T) {
 	task := createTask(t, s, taskTestNow, defaultTaskInput())
 	poseOn(t, s, task.ID, "q1", "yes_no")
 
-	if _, err := s.RecordDecision(t.Context(), task.ID, "q1", "stig", answerFor("yes_no")); err != nil {
+	if _, err := s.RecordDecision(t.Context(), task.ID, "q1", "stig", model.AnswerDecisionInput{DecisionAnswer: answerFor("yes_no")}); err != nil {
 		t.Fatalf("RecordDecision: %v", err)
 	}
 	mustState(t, s, task.ID, "ready")
@@ -361,10 +361,10 @@ func TestRecordDecisionRefusals(t *testing.T) {
 		// refusal is about the row rather than the state.
 		task := createTask(t, s, taskTestNow, defaultTaskInput())
 		poseOn(t, s, task.ID, "q1", "yes_no")
-		if _, err := s.RecordDecision(ctx, task.ID, "q1", "stig", answerFor("yes_no")); err != nil {
+		if _, err := s.RecordDecision(ctx, task.ID, "q1", "stig", model.AnswerDecisionInput{DecisionAnswer: answerFor("yes_no")}); err != nil {
 			t.Fatalf("first answer: %v", err)
 		}
-		_, err := s.RecordDecision(ctx, task.ID, "q1", "stig", model.DecisionAnswer{Value: "no"})
+		_, err := s.RecordDecision(ctx, task.ID, "q1", "stig", model.AnswerDecisionInput{DecisionAnswer: model.DecisionAnswer{Value: "no"}})
 		if !errors.Is(err, ErrBadTransition) {
 			t.Fatalf("re-answer err = %v, want ErrBadTransition", err)
 		}
@@ -409,8 +409,7 @@ func TestRecordDecisionRefusals(t *testing.T) {
 	t.Run("an answer the response type does not define", func(t *testing.T) {
 		task := decisionTask(t, s)
 		poseOn(t, s, task.ID, "q1", "yes_no")
-		if _, err := s.RecordDecision(ctx, task.ID, "q1", "stig",
-			model.DecisionAnswer{Value: "maybe"}); !errors.Is(err, ErrInvalidInput) {
+		if _, err := s.RecordDecision(ctx, task.ID, "q1", "stig", model.AnswerDecisionInput{DecisionAnswer: model.DecisionAnswer{Value: "maybe"}}); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("invalid value err = %v, want ErrInvalidInput", err)
 		}
 		d, err := s.GetDecision(ctx, task.ID, "q1")
@@ -423,8 +422,7 @@ func TestRecordDecisionRefusals(t *testing.T) {
 	t.Run("an unknown key", func(t *testing.T) {
 		task := decisionTask(t, s)
 		poseOn(t, s, task.ID, "q1", "yes_no")
-		if _, err := s.RecordDecision(ctx, task.ID, "nope", "stig",
-			answerFor("yes_no")); !errors.Is(err, ErrNotFound) {
+		if _, err := s.RecordDecision(ctx, task.ID, "nope", "stig", model.AnswerDecisionInput{DecisionAnswer: answerFor("yes_no")}); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("unknown key err = %v, want ErrNotFound", err)
 		}
 	})
@@ -438,7 +436,7 @@ func recordAndExpectRefusal(t *testing.T, s *Store, taskID, key, actor string, w
 	if err != nil {
 		t.Fatalf("GetTask before: %v", err)
 	}
-	_, err = s.RecordDecision(t.Context(), taskID, key, actor, answerFor("yes_no"))
+	_, err = s.RecordDecision(t.Context(), taskID, key, actor, model.AnswerDecisionInput{DecisionAnswer: answerFor("yes_no")})
 	if !errors.Is(err, want) {
 		t.Fatalf("RecordDecision err = %v, want %v", err, want)
 	}
@@ -492,7 +490,7 @@ func TestListProjectDecisions(t *testing.T) {
 	poseOn(t, s, old.ID, "b-first", "yes_no")
 	poseOn(t, s, old.ID, "a-second", "freetext")
 	poseOn(t, s, old.ID, "done", "yes_no")
-	if _, err := s.RecordDecision(ctx, old.ID, "done", "stig", answerFor("yes_no")); err != nil {
+	if _, err := s.RecordDecision(ctx, old.ID, "done", "stig", model.AnswerDecisionInput{DecisionAnswer: answerFor("yes_no")}); err != nil {
 		t.Fatal(err)
 	}
 	bobs := at(2, "feature")
@@ -573,7 +571,7 @@ func TestListProjectDecisions(t *testing.T) {
 			continue
 		}
 		taskID, key, _ := strings.Cut(tc.ref, "/")
-		if _, err := s.RecordDecision(ctx, taskID, key, tc.actor, answerFor("yes_no")); (err == nil) != tc.act.Allowed {
+		if _, err := s.RecordDecision(ctx, taskID, key, tc.actor, model.AnswerDecisionInput{DecisionAnswer: answerFor("yes_no")}); (err == nil) != tc.act.Allowed {
 			t.Errorf("%s answers %s: %v, but the list said allowed = %v", tc.actor, tc.ref, err, tc.act.Allowed)
 		}
 	}

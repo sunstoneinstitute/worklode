@@ -227,7 +227,7 @@ func TestBumpWithoutTextChangeCarriesMarks(t *testing.T) {
 		{"spec", func(t *testing.T, s *Store, _ int64) error {
 			setRuleOwner(t, s, "P1", 1, "stig")
 			draftRule(t, s, 1, "Changed.")
-			_, err := s.AcceptRule(t.Context(), "P1", 1, false, "stig")
+			_, err := s.AcceptRule(t.Context(), "P1", 1, model.AcceptRuleInput{}, "stig")
 			return err
 		}},
 		{"plan", func(t *testing.T, s *Store, id int64) error {

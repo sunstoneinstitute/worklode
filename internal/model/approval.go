@@ -101,6 +101,9 @@ type AwaitingApproval struct {
 	// Decide says whether the caller may decide the row now, by the same rules
 	// the decide route applies (WL-REQ-1766).
 	Decide *ApprovalAct `json:"decide,omitempty"`
+	// TextSHA256 is the hash of the document's text as it stands, on an open
+	// approval of a document. A decision sends it back (DecideApprovalInput).
+	TextSHA256 string `json:"text_sha256,omitempty"`
 }
 
 // ApprovalAct says whether the caller may take one act on an approval. Reason
@@ -225,9 +228,16 @@ type SetDocReviewersInput struct {
 // DecideApprovalInput is the body of POST /api/v1/approvals/{id}/decide
 // (WL-REQ-1608). Verdict is approve, request_changes or reject. Note says why:
 // required to request changes or reject, optional to approve (WL-REQ-1847).
+//
+// Revision and TextSHA256 are what the caller was shown: the approval's
+// subject_revision, which moves with each new commit of a pull request, and on
+// a document its text_sha256. The decision is refused with a 409 when either has
+// changed since. A field left out is not checked.
 type DecideApprovalInput struct {
-	Verdict string `json:"verdict"`
-	Note    string `json:"note,omitempty"`
+	Verdict    string `json:"verdict"`
+	Note       string `json:"note,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	TextSHA256 string `json:"text_sha256,omitempty"`
 }
 
 // ApprovalNoteInput is the body of POST /api/v1/approvals/{id}/note: what an

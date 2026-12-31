@@ -449,8 +449,8 @@ func reviseRule(tx *sql.Tx, id int64, heading, body string, eventID int64) (int6
 }
 
 // publishDocSections marks a document's sections published and its arranged
-// rules accepted. Accepting a document accepts every draft rule it
-// arranges and writes nothing else (S11). Each accepted rule is logged under
+// rules accepted. Accepting a document accepts every draft rule version it
+// shows and writes nothing else (S11). Each accepted rule is logged under
 // eventID on its arranging documents. It returns acceptDocRules' result.
 func publishDocSections(tx *sql.Tx, docID, eventID int64) ([]int64, map[int64]int, error) {
 	if _, err := tx.Exec(`UPDATE doc_sections SET published = true WHERE doc_id = $1`, docID); err != nil {
@@ -468,12 +468,14 @@ func publishDocSections(tx *sql.Tx, docID, eventID int64) ([]int64, map[int64]in
 	return ids, bumped, nil
 }
 
-// acceptDocRules accepts every draft rule a document's current
-// arrangement holds (S11). Called both when a document is accepted and when
-// ensureRules backfills the arrangement of a document that was already
-// accepted before the rule tables existed. A plan contains no rules
-// (WL-REQ-165); the d.kind <> 'plan' guard keeps accepting a plan from
-// ever flipping a rule.
+// acceptDocRules accepts every draft rule version a document's current
+// arrangement holds (S11). A rule the document shows at an older version keeps
+// its newer draft: that text is not in the document its reader accepts, and it
+// is accepted on its own (AcceptRule, AcceptDocRules). Called both when a
+// document is accepted and when ensureRules backfills the arrangement of a
+// document that was already accepted before the rule tables existed. A plan
+// contains no rules (WL-REQ-165); the d.kind <> 'plan' guard keeps accepting a
+// plan from ever flipping a rule.
 //
 // Every other spec arranging a rule this accepts moves to the accepted
 // version, an accepted one through a version bump (WL-REQ-1298). It
@@ -485,7 +487,7 @@ func acceptDocRules(tx *sql.Tx, docID int64) ([]int64, map[int64]int, error) {
 		  WHERE status = 'draft'
 		    AND id IN (
 		      SELECT dc.rule_id FROM doc_rules dc JOIN docs d ON d.id = dc.doc_id
-		       WHERE dc.doc_id = $1 AND d.kind <> 'plan')
+		       WHERE dc.doc_id = $1 AND d.kind <> 'plan' AND dc.rule_version = rules.version)
 		 RETURNING id`, docID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("accept rules of doc %d: %w", docID, err)

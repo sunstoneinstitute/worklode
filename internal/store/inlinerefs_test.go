@@ -167,7 +167,7 @@ func TestRuleReferencesAcrossVersions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 2, false, "stig"); err != nil {
+	if _, err := s.AcceptRule(ctx, "P1", 2, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.EditRule(ctx, "P1", 2, model.EditRuleInput{Heading: "H", Body: "No refs now."}, "stig"); err != nil {
@@ -224,7 +224,7 @@ func TestNormalizeAcceptedRule(t *testing.T) {
 	if _, err := s.AddRule(ctx, model.AddRuleInput{Project: "p1", Heading: "Names", Body: "Names P1-REQ-1.\nAnd `P1-REQ-1`."}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 2, false, "stig"); err != nil {
+	if _, err := s.AcceptRule(ctx, "P1", 2, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	before := taskCount(t, s)
@@ -259,7 +259,7 @@ func TestNormalizeRefusesForgedChange(t *testing.T) {
 	if _, err := s.AddRule(ctx, model.AddRuleInput{Project: "p1", Heading: "Names", Body: "Names P1-7."}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 1, false, "stig"); err != nil {
+	if _, err := s.AcceptRule(ctx, "P1", 1, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	err := s.Tx(ctx, func(tx *sql.Tx) error {
@@ -717,7 +717,7 @@ func TestNormalizeAcceptedRuleSectionRef(t *testing.T) {
 	if _, err := s.AddRule(ctx, model.AddRuleInput{Project: "p1", Heading: "Cites", Body: "See P1-SPEC-1#sec-1.1."}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 4, false, "stig"); err != nil {
+	if _, err := s.AcceptRule(ctx, "P1", 4, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {

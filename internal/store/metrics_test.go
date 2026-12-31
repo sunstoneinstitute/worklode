@@ -85,12 +85,10 @@ func TestDecisionMetrics(t *testing.T) {
 		t.Fatalf("edit unknown row err = %v, want ErrNotFound", err)
 	}
 
-	if _, err := s.RecordDecision(ctx, task.ID, "x-distribution", "stig",
-		model.DecisionAnswer{Value: "yes"}); err != nil {
+	if _, err := s.RecordDecision(ctx, task.ID, "x-distribution", "stig", model.AnswerDecisionInput{DecisionAnswer: model.DecisionAnswer{Value: "yes"}}); err != nil {
 		t.Fatalf("record decision: %v", err)
 	}
-	if _, err := s.RecordDecision(ctx, task.ID, "x-distribution", "stig",
-		model.DecisionAnswer{Value: "no"}); !errors.Is(err, ErrBadTransition) {
+	if _, err := s.RecordDecision(ctx, task.ID, "x-distribution", "stig", model.AnswerDecisionInput{DecisionAnswer: model.DecisionAnswer{Value: "no"}}); !errors.Is(err, ErrBadTransition) {
 		t.Fatalf("re-answer err = %v, want ErrBadTransition", err)
 	}
 

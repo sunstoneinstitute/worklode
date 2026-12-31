@@ -1019,6 +1019,10 @@ func TestRecordDocOpMetric(t *testing.T) {
 	s.RecordDocOp("submit", nil)
 	s.RecordDocOp("accept", errors.New("boom"))
 	s.RecordDocOp("accept", fmt.Errorf("doc 9 is missing review approval from ada: %w", ErrMissingApprovals))
+	s.RecordDocOp("accept", changed("accepted", "P1-SPEC-1"))
+	if got := testutil.ToFloat64(s.metrics.docOps.WithLabelValues("accept", "conflict")); got != 1 {
+		t.Errorf(`docOps{op=accept,outcome=conflict} = %v, want 1`, got)
+	}
 	if got := testutil.ToFloat64(s.metrics.docOps.WithLabelValues("submit", "ok")); got != 1 {
 		t.Errorf(`docOps{op=submit,outcome=ok} = %v, want 1`, got)
 	}

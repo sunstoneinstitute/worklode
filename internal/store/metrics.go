@@ -104,7 +104,7 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 		}, []string{"outcome"}),
 		docOps: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_doc_operations_total",
-			Help: "Design-document operations by op (create|update|patch|stale|executed|accept|submit|revise|discard|withdraw|edges|resolve|note|delete|undelete|list-versions|get-version|arrange|unarrange) and outcome (ok|error, or refused-reviewers for accept's reviewer gate (WL-REQ-170), or refused-mechanical|no-reviewers for patch's gate (WL-REQ-171)).",
+			Help: "Design-document operations by op (create|update|patch|stale|executed|accept|submit|revise|discard|withdraw|edges|resolve|note|delete|undelete|list-versions|get-version|arrange|unarrange) and outcome (ok|error, or refused-reviewers for accept's reviewer gate (WL-REQ-170) and conflict for an accept of a text that changed since it was read (WL-REQ-1925), or refused-mechanical|no-reviewers for patch's gate (WL-REQ-171)).",
 		}, []string{"op", "outcome"}),
 		docTasksMinted: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "worklode_doc_plan_tasks_minted_total",
@@ -388,7 +388,7 @@ func (m *storeMetrics) ruleOp(op string, err error) {
 		o = "not_found"
 	case errors.Is(err, ErrForbidden):
 		o = "forbidden"
-	case errors.Is(err, ErrBadTransition), errors.As(err, new(*DraftsChangedError)):
+	case errors.Is(err, ErrBadTransition), errors.As(err, new(*DraftsChangedError)), errors.As(err, new(*ChangedError)):
 		o = "conflict"
 	}
 	m.ruleOps.WithLabelValues(op, o).Inc()
@@ -417,15 +417,19 @@ func (m *storeMetrics) docOp(op string, err error) {
 }
 
 // docOpOutcome maps one document operation's error to its metric label.
-// accept and patch are the two ops with a third outcome: refused-reviewers
+// accept and patch are the two ops with more outcomes: refused-reviewers
 // picks out AcceptDoc's mechanical multi-approval gate (WL-REQ-170,
-// ErrMissingApprovals); PatchRule picks out PatchDoc's own refusals
+// ErrMissingApprovals), and conflict an accept of a text that changed since it
+// was read (ChangedError); PatchRule picks out PatchDoc's own refusals
 // (WL-REQ-171) — refused-mechanical for a rule that fired, no-reviewers for a
-// substantive patch with no one to re-approve it. Both come from a single op
-// each, so no other op's errors can land on these labels.
+// substantive patch with no one to re-approve it. Each comes from a single op,
+// so no other op's errors can land on these labels.
 func docOpOutcome(op string, err error) string {
 	if op == "accept" && errors.Is(err, ErrMissingApprovals) {
 		return "refused-reviewers"
+	}
+	if errors.As(err, new(*ChangedError)) {
+		return "conflict"
 	}
 	switch rule := PatchRule(err); {
 	case rule == "no-reviewers":

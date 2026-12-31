@@ -421,7 +421,7 @@ func (s *server) progressAccept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accepted, minted, inserted, err := s.emitDocAccepted(ctx, doc, sub.ActorID)
+	accepted, minted, inserted, err := s.emitDocAccepted(ctx, doc, sub.ActorID, model.AcceptDocInput{})
 	switch {
 	// The backbone refused the state, not the actor: the depth gate, a plan
 	// that will not parse, or a document that left draft between the check

@@ -79,6 +79,9 @@ type RuleAccept struct {
 	// Substantive is whether the draft may also be accepted as substantive
 	// (WL-REQ-171). A first version changes nothing, so it may not.
 	Substantive bool `json:"substantive"`
+	// SHA256 is the hash of the draft's heading and body, which the accept sends
+	// back (AcceptRuleInput).
+	SHA256 string `json:"sha256"`
 }
 
 // RuleArrangement is one document's placement of a rule.
@@ -138,8 +141,14 @@ type EditRuleInput struct {
 // AcceptRuleInput is the optional body of POST /api/v1/rules/{id}/accept.
 // Substantive is the author's judgment that the version is substantive
 // (WL-REQ-171), which applies the gates when no mechanical check does.
+//
+// Version and SHA256 are the draft the caller read, as RuleAccept gives it. The
+// accept is refused with a 409 when the rule's newest text is no longer that
+// draft. A field left out is not checked.
 type AcceptRuleInput struct {
-	Substantive bool `json:"substantive,omitempty"`
+	Substantive bool   `json:"substantive,omitempty"`
+	Version     int    `json:"version,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
 }
 
 // RuleMetaInput is the body of PATCH /api/v1/rules/{id} (S15). A nil

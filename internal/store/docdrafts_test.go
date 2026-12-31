@@ -226,7 +226,7 @@ func TestAcceptDocRulesAllOrNothing(t *testing.T) {
 	draftRule(t, s, 2, "Changed behind your back.")
 	changed("rewritten since", mine, "P1-REQ-2")
 	fresh, _ := docDrafts(t, s, a)
-	if _, err := s.AcceptRule(ctx, "P1", 1, false, "stig"); err != nil {
+	if _, err := s.AcceptRule(ctx, "P1", 1, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	before = docVersions(t, s, a, b)

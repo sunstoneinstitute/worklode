@@ -600,8 +600,9 @@ func answerBar(state string, blocked bool, assignee, actorID string, crew bool) 
 // Errors: ErrNotFound for an unknown task, actor or key; ErrBadTransition if
 // the task is past deciding or the row is already answered; ErrInvalidInput
 // if the task is blocked, assigned to someone else, or the answer does not
-// satisfy the row's response_type.
-func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string, a model.DecisionAnswer) (*model.Decision, error) {
+// satisfy the row's response_type; ChangedError if in names another question
+// than the one posed now.
+func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string, in model.AnswerDecisionInput) (*model.Decision, error) {
 	extID, err := randomExternalID()
 	if err != nil {
 		return nil, err
@@ -648,7 +649,10 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 			if err != nil {
 				return err
 			}
-			if err := validateAnswer(posed, a); err != nil {
+			if in.SHA256 != "" && in.SHA256 != DecisionSHA256(posed) {
+				return changed("recorded", "the question")
+			}
+			if err := validateAnswer(posed, in.DecisionAnswer); err != nil {
 				return err
 			}
 
@@ -671,7 +675,7 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 				}
 			}
 
-			answer, err := json.Marshal(a)
+			answer, err := json.Marshal(in.DecisionAnswer)
 			if err != nil {
 				return fmt.Errorf("encode answer of %s/%s: %w", taskID, key, err)
 			}

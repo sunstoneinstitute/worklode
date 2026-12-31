@@ -48,6 +48,7 @@ func (s *server) listProjectDecisions(w http.ResponseWriter, r *http.Request) {
 	out := make([]model.ProjectDecision, 0, len(rows))
 	for _, row := range rows {
 		d := row.ProjectDecision
+		d.SHA256 = store.DecisionSHA256(d.Decision)
 		if d.Decide != nil && !d.Decide.Allowed {
 			d.Decide.Reason = answerRefusal(row, sub)
 		}
@@ -143,7 +144,7 @@ func (s *server) editDecision(w http.ResponseWriter, r *http.Request) {
 // answer to one posed question. On a decision-kind task whose last open row
 // this was, the same write closes the task.
 func (s *server) decideDecision(w http.ResponseWriter, r *http.Request) {
-	var req model.DecisionAnswer
+	var req model.AnswerDecisionInput
 	if err := readJSON(w, r, &req); err != nil {
 		writeBodyErr(w, err)
 		return
@@ -194,8 +195,8 @@ var decisionRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Decision{}},
 	},
 	"POST /api/v1/tasks/{id}/decisions/{key}/decide": {
-		summary:   "Answer a posed question",
-		request:   model.DecisionAnswer{},
-		responses: map[int]any{http.StatusOK: model.Decision{}},
+		summary:   "Answer a posed question; refused when it is no longer the question the caller names",
+		request:   model.AnswerDecisionInput{},
+		responses: map[int]any{http.StatusOK: model.Decision{}, http.StatusConflict: model.ErrorResponse{}},
 	},
 }
