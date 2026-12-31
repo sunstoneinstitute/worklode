@@ -3,7 +3,7 @@ import { type ApprovalDetail, type ApprovalHistoryEntry, useApproval, useNoteApp
 import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
 import { EntityLink } from "@/components/approval/ApprovalRow"
 import { ReasonForm } from "@/components/approval/ReasonForm"
-import { kindName, sourceName, waitsFor } from "@/components/approval/words"
+import { kindName, plainVersion, sourceName, versionName, waitsFor } from "@/components/approval/words"
 import { asSentence } from "@/lib/sentence"
 import { AppLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
@@ -81,7 +81,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
         </p>
         <p className="wrap-anywhere">
           {impact ? "Approved before at version " : "Version "}
-          <Version value={impact ? detail.reviewed_revision : detail.subject_revision} />
+          <Version value={impact ? detail.reviewed_revision : versionName(detail)} />
           {impact || !detail.compare_url ? null : (
             <>
               {" · "}
@@ -241,7 +241,7 @@ function ReferenceName({ reference }: { reference: Reference }) {
 }
 
 function Version({ value }: { value?: string }) {
-  return value ? <span className="font-mono text-13">{value}</span> : <span className="text-text-primary/75">not chosen yet</span>
+  return value ? <span className="font-mono text-13">{plainVersion(value)}</span> : <span className="text-text-primary/75">not chosen yet</span>
 }
 
 /** What somebody wrote, with their line breaks */

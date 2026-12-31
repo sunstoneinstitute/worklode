@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -47,6 +47,21 @@ describe("the deliverables of an investigation", () => {
     expect(report.link).toHaveAttribute("href", `/projects/pfas#deliverable-${project.deliverables[3].id}`)
     const story = await standingOf("Story + social")
     expect(story.row).toHaveTextContent(/Opens in Story\s*No version has been submitted yet\./)
+  })
+
+  it.each(["deliverables", "milestones"])("offer nothing to do on the %s page once the project is closed", async (page) => {
+    const child = { id: "PFAS-DEL-9", project: "pfas", name: "Map" }
+    if (page === "milestones") {
+      server.use(http.get("/api/v1/projects/pfas/milestones", () => HttpResponse.json({ milestones: [{ id: "PFAS-M1", title: "Launch", children: { tasks: [], deliverables: [child] } }], report_states: ["published"] })))
+    }
+    const { queryClient } = await renderApp(`/projects/pfas/${page}`)
+    expect((await screen.findAllByRole("button", { name: "Report" })).length).toBeGreaterThan(0)
+    project.closed = { at: "2026-12-04T10:00:00Z", by: "ingerid" }
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Report" })).not.toBeInTheDocument())
+    expect(screen.queryByRole("link", { name: "Declare a deliverable" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add reference" })).not.toBeInTheDocument()
+    expect(screen.getByText("This project is closed, so nothing here can change any more.")).toBeInTheDocument()
   })
 
   it("give no reason for one that is published", async () => {

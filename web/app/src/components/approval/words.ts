@@ -11,7 +11,7 @@ export function kindName(kind = "") {
 /** An idea's dossier has no version numbers: an exact version is the event that made it, `ev42` */
 const isDossier = (revision: string) => /^ev\d+$/.test(revision)
 /** A deliverable's `v2` as a number */
-const plain = (revision: string) => revision.replace(/^v(?=\d+$)/, "")
+export const plainVersion = (revision: string) => revision.replace(/^v(?=\d+$)/, "")
 
 /** An impact review's revision names the version approved, and what it is built on that changed since */
 function parts(revision = "") {
@@ -22,8 +22,9 @@ function parts(revision = "") {
 /** The version under review, after the word "Version" */
 export function versionName(approval: Approval) {
   const { own, upstream, now } = parts(approval.subject_revision)
-  if (isDossier(own)) return `latest (${own})`
-  return upstream ? `${plain(own)}, built on ${upstream}, which is now at version ${plain(now)}` : plain(own)
+  // An approval that is decided stays with the version it covered
+  if (isDossier(own)) return approval.state === "awaiting" ? `latest (${own})` : own
+  return upstream ? `${plainVersion(own)}, built on ${upstream}, which is now at version ${plainVersion(now)}` : plainVersion(own)
 }
 
 /** What an approval is about, in a sentence: its title, or its ref when Worklode has no record of it */
@@ -32,7 +33,7 @@ export function subjectName(approval: Approval) {
   const { own } = parts(approval.subject_revision)
   // A commit says nothing in a sentence
   if (!own || approval.entity_kind === "pr") return name
-  return isDossier(own) ? `“${name}”, the latest version` : `${name}, version ${plain(own)}`
+  return isDossier(own) ? `“${name}”, the latest version` : `${name}, version ${plainVersion(own)}`
 }
 
 /** Who an open approval waits for: a person, or anyone holding a role */
