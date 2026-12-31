@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -590,6 +591,8 @@ func answerBar(state string, blocked bool, assignee, actorID string, crew bool) 
 // RecordDecision records actorID's answer to the question taskID poses under
 // key, as a "task.decided" cli event (WL-REQ-176). Recording is terminal: an
 // already-answered row is never written over — deciding again is another row.
+// The same answer from the same person is taken as sent again after its reply
+// got lost: it returns the recorded row and records nothing.
 // When the task's kind is "decision" and this was its last unanswered row,
 // the same transaction moves the task to merged. The last answer and the
 // closure are one act, so they share one event id.
@@ -640,7 +643,8 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 				return err
 			}
 			if posed.Answer != nil {
-				return alreadyAnswered(tx, posed)
+				recorded = &posed
+				return alreadyAnswered(tx, posed, actorID, in.DecisionAnswer)
 			}
 			// Crew membership is checked below, under the lock that keeps it
 			// true until the task is assigned.
@@ -720,6 +724,9 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 			// transition needs no re-read.
 			return transitionKnown(tx, now, taskID, state, state, "merged", eventID)
 		})
+	if errors.Is(err, errSameAnswer) {
+		err = nil
+	}
 	s.metrics.decision("answer", decisionOutcome(err))
 	if err != nil {
 		return nil, err
@@ -727,11 +734,26 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 	return recorded, nil
 }
 
-// alreadyAnswered refuses a second answer to d with who gave the first one, and
-// what it was.
-func alreadyAnswered(tx *sql.Tx, d model.Decision) error {
+// errSameAnswer stops an answer that its writer recorded already, as when the
+// answer to it got lost and they sent it again. It takes the second event with
+// it, and the caller gets the recorded row.
+var errSameAnswer = errors.New("this answer is recorded already")
+
+// alreadyAnswered refuses actorID's answer to d with who gave the first one, and
+// what it was, or with errSameAnswer when that is the same one from the same
+// person.
+func alreadyAnswered(tx *sql.Tx, d model.Decision, actorID string, answer model.DecisionAnswer) error {
 	who := "Somebody"
-	if d.DecidedBy != "" {
+	switch d.DecidedBy {
+	case "":
+	case actorID:
+		// As stored, where an empty list is left out
+		first, _ := json.Marshal(*d.Answer)
+		if again, err := json.Marshal(answer); err == nil && bytes.Equal(first, again) {
+			return errSameAnswer
+		}
+		who = "you"
+	default:
 		who = actorName(tx, d.DecidedBy)
 	}
 	return plainly(ErrBadTransition, "%s already answered this question, and an answer is final: %s. To ask again, add a new question",
