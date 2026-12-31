@@ -134,8 +134,7 @@ try {
   })
   await step("the analysis has an impact question to explain", async () => {
     await page.getByRole("button", { name: "Explain what the new dataset means for the analysis" }).click()
-    await page.getByText("Explain what the change means here").click()
-    await page.getByLabel("Explanation").fill("Two of 400 sensors are gone. No figure changes.")
+    await page.getByLabel("What does the change mean here?").fill("Two of 400 sensors are gone. No figure changes.")
     await shot("0-impact")
     await page.getByRole("button", { name: "Save the explanation" }).click()
     await page.getByText("What it means here").waitFor()
@@ -144,6 +143,16 @@ try {
   await step("the guide opens a step as the right person", async () => {
     await page.getByRole("button", { name: "Approve the clinics idea as Editor" }).click()
     await page.getByRole("button", { name: "Approve this version" }).waitFor()
+  })
+  await step("the editor sends the idea back, and then has it revised", async () => {
+    const decision = page.getByRole("form", { name: "Editor decision" })
+    await decision.getByLabel("Note").fill("Too wide.")
+    await decision.getByRole("button", { name: "Send it back" }).click()
+    await page.getByText("The Editor sent this back. An Editor says what happens next.").waitFor()
+    await shot("0-sent-back")
+    await page.getByText("Have it revised").click()
+    await page.getByRole("button", { name: "Start another round of Selection" }).click()
+    await page.getByText(/adds the litmus test result/).first().waitFor()
   })
   await page.locator("#bar-who").selectOption({ label: "Nora Lind, journalist" })
   await open("/ideas")()
