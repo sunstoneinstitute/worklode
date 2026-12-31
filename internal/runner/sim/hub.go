@@ -670,6 +670,7 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		}
 	}
 	h.queue = slices.DeleteFunc(h.queue, func(q *PullRequest) bool { return q == pr })
+	h.w.judgeOrder(pr)
 	pr.state, pr.mergeSHA, pr.updated, pr.armed = "merged", sha, h.w.now, false
 	h.advanceMain(sha, pr.task)
 	h.must(h.bare, "github", "update-ref", "-d", "refs/heads/"+pr.branch)

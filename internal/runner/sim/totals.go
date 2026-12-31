@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -42,6 +43,7 @@ type Totals struct {
 	Never      int
 	Took       time.Duration
 	Slowest    time.Duration
+	Ordered    bool // some night had an order of deploys to keep
 }
 
 // Lost counts the tasks lost for one reason, and how many of them only waited
@@ -66,6 +68,7 @@ func (t *Totals) Add(r *Result) {
 	if r.Clean() {
 		t.Clean++
 	}
+	t.Ordered = t.Ordered || r.Ordered
 	for _, rule := range Rules {
 		if r.Broke(rule) {
 			t.Broke[rule]++
@@ -132,6 +135,9 @@ func PrintTotals(out io.Writer, totals ...*Totals) {
 	row("could not be played", func(t *Totals) string { return fmt.Sprint(t.Broken) + reasons(t.BrokenWhy) })
 	row("no rule broken", func(t *Totals) string { return fmt.Sprint(t.Clean) })
 	for _, rule := range Rules {
+		if rule == OutOfOrder && !slices.ContainsFunc(totals, func(t *Totals) bool { return t.Ordered }) {
+			continue // nothing to say, and the output stays what it was
+		}
 		row(string(rule), func(t *Totals) string {
 			extra := ""
 			switch {

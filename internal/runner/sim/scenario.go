@@ -25,6 +25,8 @@
 //   - Every webhook arrives, at once. The merge queue tests each change on the
 //     main of that moment and starts nothing again when another one leaves.
 //   - A second controller sits on another machine with a disk of its own.
+//   - The commit status that holds a merge until what it deploys after is in
+//     place is not played, so nothing but the controller keeps that order.
 //
 // Nothing here ships. cmd/nightsim is the command for people.
 package sim
@@ -86,6 +88,10 @@ type Task struct {
 	Assignee           string    `json:"assignee"`
 	Touches            []string  `json:"touches"`
 	Work               Work      `json:"work"`
+
+	// DeployAfter and Elsewhere are for practice nights (order.go).
+	DeployAfter []string   `json:"deploy_after,omitempty"`
+	Elsewhere   *Elsewhere `json:"elsewhere,omitempty"`
 }
 
 // Work is what an uninterrupted agent needs for a task.
@@ -140,6 +146,7 @@ type Params struct {
 	Minutes       *float64 `json:"minutes,omitempty"`
 	To            *string  `json:"to,omitempty"`
 	Calls         *int     `json:"calls,omitempty"`
+	After         *string  `json:"after,omitempty"`
 }
 
 // The kinds of fault.
@@ -190,6 +197,8 @@ var faultKinds = map[string]faultKind{
 	SecondController: {},
 	BadDeploy:        {needsTask: true, optional: []string{"cause", "calls", "minutes"}}, // see deployFault
 	StopNight:        {},
+	PersonMerges:     {needsTask: true},
+	EdgeAdded:        {needsTask: true, required: []string{"after"}},
 }
 
 // taskEvents are the moments a fault can wait for.
@@ -281,15 +290,19 @@ func (s *Scenario) check() error {
 		return unreadable("bad value", "ci %+v", s.CI)
 	}
 	ids := map[string]bool{}
+	tasks := map[string]*Task{}
 	for i := range s.Tasks {
 		t := &s.Tasks[i]
 		if t.ID == "" || ids[t.ID] {
 			return unreadable("bad task", "task %q is unnamed or named twice", t.ID)
 		}
-		ids[t.ID] = true
+		ids[t.ID], tasks[t.ID] = true, t
 	}
 	for i := range s.Tasks {
 		if err := s.Tasks[i].check(ids); err != nil {
+			return err
+		}
+		if err := s.Tasks[i].checkOrder(tasks); err != nil {
 			return err
 		}
 	}
@@ -302,8 +315,12 @@ func (s *Scenario) check() error {
 		}
 	}
 	for i := range s.Faults {
-		if err := s.Faults[i].check(ids, s.CI.Jobs); err != nil {
+		f := &s.Faults[i]
+		if err := f.check(ids, s.CI.Jobs); err != nil {
 			return err
+		}
+		if after := f.Params.After; after != nil && (!ids[*after] || *after == f.Task || tasks[*after].Kind == "rally") {
+			return unreadable("bad fault", "%s: %s deploys after %q", f.Kind, f.Task, *after)
 		}
 	}
 	return nil
@@ -463,6 +480,7 @@ func (p Params) given() []string {
 	add(p.Minutes != nil, "minutes")
 	add(p.To != nil, "to")
 	add(p.Calls != nil, "calls")
+	add(p.After != nil, "after")
 	return out
 }
 
