@@ -415,9 +415,6 @@ func (r *Runner) lookOnce(ctx context.Context, s *seen) error {
 	if err := r.first(s, stillArmed(back, number), func(st *attemptState) { st.Disarmed, st.Back = "", back }); err != nil {
 		return err
 	}
-	if _, ok := r.cfg.Repo.(PutterBack); !ok || unknown {
-		return r.leaveArmed(ctx, s, number)
-	}
 	return r.putBack(ctx, s, number)
 }
 
@@ -465,6 +462,10 @@ func (r *Runner) leaveTaken(ctx context.Context, s *seen, back string, number in
 func (r *Runner) putBack(ctx context.Context, s *seen, number int64) error {
 	st := r.st.attempt(&s.RunAttempt)
 	key := fmt.Sprintf("%d back", s.ID)
+	repo, ok := r.cfg.Repo.(PutterBack)
+	if !ok || st.Shown == shownUnknown {
+		return r.leaveArmed(ctx, s, number) // nobody here knows what they saw
+	}
 	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
 		return err
 	}
@@ -479,7 +480,7 @@ func (r *Runner) putBack(ctx context.Context, s *seen, number int64) error {
 	}
 	sctx, cancel := r.step(ctx)
 	defer cancel()
-	err = r.cfg.Repo.(PutterBack).PutBack(sctx, s.Branch, st.Shown)
+	err = repo.PutBack(sctx, s.Branch, st.Shown)
 	if err == nil || errors.Is(err, ErrHeadMoved) {
 		// It may have merged as it was, and GitHub deletes the branch then.
 		yes, yerr := r.cfg.GitHub.(Yeses).Yes(sctx, s.Branch, number)
