@@ -1,7 +1,7 @@
 import { type UseMutationResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type FreeFocus, watchFocus } from "@/lib/focus"
 import { api } from "./client"
-import { HttpError, failure, queryKeys } from "./queries"
+import { HttpError, failure, queryKeys, readAgain } from "./queries"
 import type { components } from "./schema"
 
 // Intake (WL-REQ-1609): a shared idea's way through Selection and Editorial
@@ -55,7 +55,7 @@ export function useAct<V, R>(write: (vars: V) => Promise<R>, refresh: readonly (
   return useMutation({
     mutationFn: write,
     onSettled: (_data, error) => {
-      const read = Promise.all(refresh.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+      const read = readAgain(queryClient, error, refresh)
       if (!error || error instanceof HttpError) return read
     },
   })

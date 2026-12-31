@@ -208,9 +208,11 @@ describe("handing off the lead", () => {
     delete db.leadHandoffs.pfas
     db.leadHandoffs.pfas = { id: 8, project: "pfas", from: "ingerid", to: "jonas", state: "pending", requested_at: "2026-11-11T09:00:00Z" }
     await user.click(card.getByRole("button", { name: "Confirm" }))
-    // The button is gone with the handoff it was about; the reason stays
-    await waitFor(() => expect(card.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument())
-    expect(await screen.findByText(/This handoff is over and another one is under way/)).toBeInTheDocument()
+    // The button goes with the handoff it was about. The reason moves from beside it to the place that keeps it
+    await waitFor(() => {
+      expect(card.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument()
+      expect(screen.getByText(/This handoff is over and another one is under way/)).toBeInTheDocument()
+    })
   })
 
   it("says why when somebody who is not on the Crew any more asks for it", async () => {

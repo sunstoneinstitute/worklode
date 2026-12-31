@@ -67,7 +67,7 @@ export function useNoteApproval(id: string) {
       if (error) throw failure(error, response)
       return data
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["approvals"] }),
+    onSettled: (_, error) => readAgain(queryClient, error, [["approvals"]]),
   })
 }
 
@@ -87,7 +87,7 @@ export function useAddSignOff() {
       if (response.status === 200) throw new Error(`this deliverable already has a sign-off called “${name}”: choose another name`)
       return data
     },
-    onSettled: () => queryClient.invalidateQueries(),
+    onSettled: (_, error) => readAgain(queryClient, error),
   })
 }
 
@@ -104,6 +104,6 @@ export function useWithdrawApproval(onWithdrawn?: () => unknown) {
       return data
     },
     onSuccess: () => onWithdrawn?.(),
-    onSettled: () => queryClient.invalidateQueries(),
+    onSettled: (_, error) => readAgain(queryClient, error),
   })
 }
