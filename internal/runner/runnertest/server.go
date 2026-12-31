@@ -19,11 +19,15 @@ type Server struct {
 	Clock *Clock
 	// Earlier is what the runs before left of each task.
 	Earlier *model.EarlierWork
+	// Finished are changes that an earlier run left finished, because their
+	// merge had to wait for another task. Their Earlier is worked out.
+	Finished []model.RunPullRequest
 
 	mu       sync.Mutex
 	run      model.Run
 	ready    []Task
 	requests map[string]int64 // request id: agent
+	finished map[string]int64 // request id: attempt
 	ceilings map[int64]int64  // agent: the most it can have spent
 	lastID   int64
 	tokens   int
@@ -50,7 +54,7 @@ func NewServer(calls *Calls, clock *Clock, limits model.RunLimits, ready ...Task
 		limits.ExpiresAt = clock.Now().Add(8 * time.Hour)
 	}
 	return &Server{
-		Calls: calls, Clock: clock, ready: ready, requests: map[string]int64{}, ceilings: map[int64]int64{}, lastID: 100,
+		Calls: calls, Clock: clock, ready: ready, requests: map[string]int64{}, finished: map[string]int64{}, ceilings: map[int64]int64{}, lastID: 100,
 		run: model.Run{ID: 1, State: model.RunActive, Limits: limits, AuthorizedBy: "ann", CreatedAt: clock.Now()},
 	}
 }
@@ -75,6 +79,22 @@ func (s *Server) Record() model.Run {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.copyRun()
+}
+
+// Hold makes the merge of a task wait for others, as a deployDependsOn edge
+// does. Without any it lets go.
+func (s *Server) Hold(task string, others ...string) {
+	order := model.MergeOrder{After: others, WaitsFor: []model.MergeWait{}}
+	for _, o := range others {
+		order.WaitsFor = append(order.WaitsFor, model.MergeWait{Task: o, State: "in_progress", Needs: model.NeedsMerge})
+	}
+	s.Change(func(r *model.Run) {
+		for i := range r.Attempts {
+			if r.Attempts[i].Task == task {
+				r.Attempts[i].MergeOrder = &order
+			}
+		}
+	})
 }
 
 // Stop ends the run as a person does. It counts also when the run's time was
@@ -211,6 +231,19 @@ func (s *Server) NextAttempt(_ context.Context, id int64, in model.NextAttemptIn
 			}
 			return model.NextAttemptResponse{Attempt: a, Agent: g, TaskToken: s.token()}, nil
 		}
+		if id, ok := s.finished[in.RequestID]; ok {
+			a, err := s.attempt(id)
+			return model.NextAttemptResponse{Attempt: a}, err
+		}
+		if len(s.Finished) > 0 && s.noStart() == "" {
+			p := s.Finished[0]
+			s.Finished = s.Finished[1:]
+			a := s.begin(Task{Ref: p.Task, Title: "Title of " + p.Task, Repo: p.Repo})
+			a.State, a.HeadSHA, a.PRNumber, a.Branch = model.AttemptWaiting, p.HeadSHA, p.Number, p.Branch
+			a.Earlier = &model.EarlierWork{Branch: p.Branch, HeadSHA: p.HeadSHA, PRNumber: p.Number, AnsweredAt: &p.Since, Finished: true}
+			s.finished[in.RequestID] = a.ID
+			return model.NextAttemptResponse{Attempt: a}, nil
+		}
 		busy := 0
 		for i := range s.run.Attempts {
 			if a := &s.run.Attempts[i]; a.EndedAt == nil && (a.State == model.AttemptWorking || openAgent(a) != nil) {
@@ -229,16 +262,21 @@ func (s *Server) NextAttempt(_ context.Context, id int64, in model.NextAttemptIn
 		}
 		t := s.ready[0]
 		s.ready = s.ready[1:]
-		now := s.Clock.Now()
-		s.lastID++
-		s.run.Attempts = append(s.run.Attempts, model.RunAttempt{
-			ID: s.lastID, RunID: id, Task: t.Ref, TaskTitle: model.Markdown(t.Title), State: model.AttemptWorking,
-			Repo: t.Repo, Branch: Branch(t.Ref), StartedAt: now, UpdatedAt: now, Earlier: s.Earlier,
-		})
-		a := &s.run.Attempts[len(s.run.Attempts)-1]
+		a := s.begin(t)
 		g := s.open(a, model.AgentBuild, in.RequestID, min(s.left(), s.run.Limits.TaskMicros))
 		return model.NextAttemptResponse{Attempt: a, Agent: g, TaskToken: s.token()}, nil
 	})
+}
+
+func (s *Server) begin(t Task) *model.RunAttempt {
+	now := s.Clock.Now()
+	s.lastID++
+	s.run.Attempts = append(s.run.Attempts, model.RunAttempt{
+		ID: s.lastID, RunID: s.run.ID, Task: t.Ref, TaskTitle: model.Markdown(t.Title), State: model.AttemptWorking,
+		Repo: t.Repo, Branch: Branch(t.Ref), StartedAt: now, UpdatedAt: now, Earlier: s.Earlier,
+		MergeOrder: &model.MergeOrder{WaitsFor: []model.MergeWait{}},
+	})
+	return &s.run.Attempts[len(s.run.Attempts)-1]
 }
 
 // Branch is the branch of a task.
@@ -407,7 +445,7 @@ func (s *Server) UpdateAttempt(_ context.Context, _, attemptID int64, in model.U
 		if a.State != was.State {
 			switch {
 			case was.State == model.AttemptMerged && !final,
-				a.State == model.AttemptMerging && (s.noStart() != "" || !s.run.Limits.MayMerge || a.LeaseLost),
+				a.State == model.AttemptMerging && (s.noStart() != "" || !s.run.Limits.MayMerge || a.LeaseLost || a.MergeOrder != nil && len(a.MergeOrder.WaitsFor) > 0),
 				final && openAgent(&a) != nil:
 				return a, errConflict
 			}

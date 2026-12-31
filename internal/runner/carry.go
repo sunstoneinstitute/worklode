@@ -44,7 +44,8 @@ import (
 //	rerun    1. write down which attempt of the check failed
 //	         2. ask GitHub, which does nothing while a repeat runs
 //	         3. tell the server the new count, which is a number and no increment
-//	merge    1. read the run once more: a stopped or paused run merges nothing
+//	merge    1. read the run once more: a stopped or paused run merges nothing,
+//	            nor does one that waits for the deploy of another task
 //	         2. write down the commit, and ask GitHub for that commit only; the
 //	            run's end is looked at right before the request that merges
 //	         3. tell the server
@@ -99,14 +100,14 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 		r.do(ctx, id, func(ctx context.Context) {
 			for _, act := range acts {
 				err := r.guarded(func() error { return r.carry(ctx, s, act) })
-				if waits := errors.Is(err, errTaken) || errors.Is(err, ErrRunBusy); !waits {
+				if waits := errors.Is(err, errTaken) || errors.Is(err, errHeld) || errors.Is(err, ErrRunBusy); !waits {
 					r.cfg.Metrics.action(act.Kind, err)
 				}
 				switch {
 				case mayNotLeave(err):
 					r.sayErr(s.Task+" park", r.byHand(ctx, s, err))
 					return
-				case errors.Is(err, errTaken), errors.Is(err, ErrRunBusy):
+				case errors.Is(err, errTaken), errors.Is(err, errHeld), errors.Is(err, ErrRunBusy):
 					r.quiet(s.Task + " " + string(act.Kind))
 					return // the next pass sees what there is to do instead
 				case err != nil:
@@ -230,7 +231,11 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) (err error)
 func (r *Runner) patch(ctx context.Context, s *seen, in model.UpdateAttemptInput) error {
 	in.Epoch = r.epochNow()
 	if _, err := r.cfg.Server.UpdateAttempt(ctx, r.cfg.RunID, s.ID, in); err != nil {
-		return r.attemptError(ctx, s.ID, "tell the server about "+s.Task, err)
+		err = r.attemptError(ctx, s.ID, "tell the server about "+s.Task, err)
+		if refused(err) && in.State != nil && *in.State == model.AttemptMerging && r.held(s.ID) {
+			return errHeld
+		}
+		return err
 	}
 	if in.State != nil {
 		s.State = *in.State
@@ -696,6 +701,9 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	}
 	if cur := r.current(); !cur.Limits.MayMerge {
 		return errors.New("this run may not merge")
+	}
+	if r.held(s.ID) {
+		return errHeld // since the rules looked
 	}
 	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
 		st.QueuedHead, st.LeftQueueAt = head, s.PR.LeftQueueAt

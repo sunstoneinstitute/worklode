@@ -130,6 +130,9 @@ type attemptState struct {
 	Place   string   `json:"place,omitempty"`
 	PlaceOf string   `json:"place_of,omitempty"`
 	Held    []string `json:"held,omitempty"`
+	// TakenUp is set once the runner's repository has the finished change that
+	// the attempt began with.
+	TakenUp bool `json:"taken_up,omitempty"`
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`

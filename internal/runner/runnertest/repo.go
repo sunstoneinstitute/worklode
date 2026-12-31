@@ -341,6 +341,19 @@ func (r *Repo) Prepare(_ context.Context, dir, branch string) error {
 	})
 }
 
+// TakeUp is for runner.TakerUp.
+func (r *Repo) TakeUp(_ context.Context, branch, sha string) error {
+	return r.do("repo.TakeUp", func() error {
+		if r.Remote.Head(branch) != sha {
+			return runner.ErrHeadMoved
+		}
+		r.Remote.mu.Lock()
+		defer r.Remote.mu.Unlock()
+		r.work[branch], r.pushed[branch] = clone(r.Remote.branches[branch]), sha
+		return nil
+	})
+}
+
 func (r *Repo) saved(branch string) runner.Saved {
 	w := r.work[branch]
 	s := runner.Saved{SHA: w.sha(), Changed: len(w.Commits) > 0}

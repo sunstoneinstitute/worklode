@@ -138,6 +138,7 @@ type Runner struct {
 	mu       sync.Mutex // guards what follows
 	epoch    int64
 	run      model.Run
+	runAt    time.Time // when the server was asked for it
 	fencedBy string
 	draining bool
 	halting  bool
@@ -407,6 +408,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return false, nil
 	}
 	r.quiet("list")
+	asked := r.cfg.Now()
 	cur, err := r.readRun(ctx)
 	if err != nil {
 		if errors.Is(err, ErrFenced) {
@@ -424,7 +426,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		}
 	}
 
-	w := newView(cur, boxes)
+	w := newView(cur, asked, boxes)
 	r.sweep(ctx, w)
 	if cur.State == model.RunEnded {
 		r.stopStarts()
@@ -548,20 +550,21 @@ func (r *Runner) keepAlive(ctx context.Context) {
 }
 
 func (r *Runner) readRun(ctx context.Context) (model.Run, error) {
+	at := r.cfg.Now()
 	cur, err := r.cfg.Server.Run(ctx, r.cfg.RunID)
 	if err != nil {
 		r.unreached()
 		return cur, fmt.Errorf("read the run: %w", err)
 	}
 	r.reached()
-	return cur, r.fence(cur)
+	return cur, r.fence(cur, at)
 }
 
 // fence compares the run's epoch with the runner's own.
-func (r *Runner) fence(cur model.Run) error {
+func (r *Runner) fence(cur model.Run, at time.Time) error {
 	var err error
 	r.set(func() {
-		r.run = cur
+		r.run, r.runAt = cur, at
 		if r.epoch != 0 && cur.Epoch != r.epoch {
 			r.fencedBy = cur.Runner
 			if r.fencedBy == "" {
@@ -579,13 +582,14 @@ func (r *Runner) fence(cur model.Run) error {
 // that was lost looks like a refusal once, which is why nothing is given up
 // after a single one.
 func (r *Runner) serverError(ctx context.Context, what string, err error) error {
+	at := r.cfg.Now()
 	cur, rerr := r.cfg.Server.Run(ctx, r.cfg.RunID)
 	if rerr != nil {
 		r.unreached()
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	r.reached()
-	if ferr := r.fence(cur); ferr != nil {
+	if ferr := r.fence(cur, at); ferr != nil {
 		return ferr
 	}
 	if r.epochNow() == 0 && cur.Runner != "" && cur.Runner != r.st.name &&
@@ -697,7 +701,10 @@ func (r *Runner) alone(ctx context.Context) {
 // any more, going by what the server last said. It is the only thing the
 // rules ask for while the server is away.
 func (r *Runner) stopMerges(ctx context.Context, boxes []Status) {
-	w := newView(r.current(), boxes)
+	var last model.Run
+	var at time.Time
+	r.set(func() { last, at = r.run, r.runAt })
+	w := newView(last, at, boxes)
 	w.attempts = slices.DeleteFunc(w.attempts, func(s *seen) bool { return s.State != model.AttemptMerging })
 	if len(w.attempts) == 0 {
 		return
