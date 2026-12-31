@@ -350,37 +350,6 @@ func (r *Runner) reconcile(ctx context.Context, s *seen, pr *run.PullRequest) {
 	}
 }
 
-func (r *Runner) deployFacts(ctx context.Context, s *seen) {
-	s.Deploy = run.DeployPending
-	sha := s.MergeSHA
-	if sha == "" {
-		sha = s.PR.MergeSHA
-	}
-	if sha == "" {
-		return
-	}
-	now := r.cfg.Now()
-	var d *deploy
-	r.set(func() { d = r.deploys[s.ID] })
-	if (d == nil || now.Sub(d.at) >= r.cfg.PollEvery) && !r.skipGitHub() {
-		if st, err := r.askDeploy(ctx, sha); err == nil {
-			d = &deploy{state: st, at: now}
-			r.set(func() { r.deploys[s.ID] = d })
-		}
-	}
-	if d != nil && d.state != run.DeployNone {
-		s.Deploy = d.state
-	}
-}
-
-func (r *Runner) askDeploy(ctx context.Context, sha string) (run.DeployState, error) {
-	sctx, cancel := r.step(ctx)
-	defer cancel()
-	st, err := r.cfg.GitHub.Deploy(sctx, sha)
-	r.askedGitHub(ctx, "read the deploy of "+short(sha), err)
-	return st, err
-}
-
 // askedGitHub takes in how a question to GitHub went, and says so once when it
 // failed: under one name for all while GitHub is away.
 func (r *Runner) askedGitHub(ctx context.Context, what string, err error) {
@@ -515,13 +484,13 @@ func (r *Runner) mainFacts(ctx context.Context, w *view, f *run.Facts) {
 		}
 		var d *deploy
 		r.set(func() { d = r.deploys[a.ID] })
-		if d == nil || (d.state != run.DeployConfirmed && due(d.at)) {
-			if st, err := r.askDeploy(ctx, a.MergeSHA); err == nil {
-				d = &deploy{state: st, at: now}
+		if d == nil || (d.State != run.DeployConfirmed && due(d.at)) {
+			if got, err := r.askDeploy(ctx, a.MergeSHA); err == nil {
+				d = &deploy{Deploy: got, at: now}
 				r.set(func() { r.deploys[a.ID] = d })
 			}
 		}
-		if d != nil && d.state == run.DeployConfirmed {
+		if d != nil && d.State == run.DeployConfirmed {
 			fixed[a.Repo] = true
 		} else {
 			broken[a.Repo] = true

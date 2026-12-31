@@ -119,6 +119,8 @@ type Origin interface {
 	// Merge puts the change that ends in sha on the default branch, and
 	// returns its commit there.
 	Merge(sha, title string) string
+	// Files are what a branch adds, by name.
+	Files(branch string) map[string]string
 }
 
 // Remote is an Origin for the pretend git.

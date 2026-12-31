@@ -130,7 +130,7 @@ The GitHub App needs these permissions on the repository:
 
   Contents (read and write)         fetch it, and push the agents' branches
   Pull requests (read and write)    open, update and merge theirs
-  Actions (read and write)          read failed logs, and repeat failed jobs
+  Actions (read and write)          read failed logs, repeat failed jobs and deploys
   Checks (read)                     see what passed
   Commit statuses (read)            the same, for older kinds of checks
   Deployments (read)                see whether a merge arrived (--environment)

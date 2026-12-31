@@ -76,6 +76,18 @@ var stories = map[string]func(testing.TB) *night{
 		}
 		return n
 	},
+	// The deploy fails twice before it works.
+	"failed deploy": func(t testing.TB) *night {
+		n := newNight(t, runnertest.Limits(), good, "WL-1")
+		n.hub.CheckTime, n.hub.DeployTime = 3*time.Minute, 3*time.Minute
+		n.hub.Deploys = func(_ string, try int) run.DeployState {
+			if try < 3 {
+				return run.DeployFailed
+			}
+			return run.DeployConfirmed
+		}
+		return n
+	},
 }
 
 func TestStoriesEndWell(t *testing.T) {
@@ -93,6 +105,15 @@ func TestStoriesEndWell(t *testing.T) {
 	}
 	if got := n.boxes.Specs()[2].Prompt; strings.TrimSpace(got) != "repair: a.txt is wrong" {
 		t.Errorf("the repair was told %q", got)
+	}
+
+	n = stories["failed deploy"](t)
+	n.play()
+	if err := n.clean(); err != nil {
+		t.Errorf("%v\n%s", err, n.story())
+	}
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || n.hub.Redeploys() != 2 {
+		t.Errorf("after %d repeats it came to\n%s", n.hub.Redeploys(), n.story())
 	}
 
 	n = stories["queue"](t)

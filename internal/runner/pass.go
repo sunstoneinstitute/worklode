@@ -172,11 +172,6 @@ type poll struct {
 	at time.Time
 }
 
-type deploy struct {
-	state run.DeployState
-	at    time.Time
-}
-
 // diffOf is the change a branch made at one commit.
 type diffOf struct {
 	sha  string

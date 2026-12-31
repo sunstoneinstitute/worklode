@@ -601,53 +601,6 @@ func TestRerunFailed(t *testing.T) {
 	}
 }
 
-func TestDeploy(t *testing.T) {
-	const later, older = "3333333333333333333333333333333333333333", "4444444444444444444444444444444444444444"
-	list := func(shas ...string) string {
-		var ds []string
-		for i, s := range shas {
-			ds = append(ds, fmt.Sprintf(`{"id":%d,"sha":%q}`, len(shas)-i, s))
-		}
-		return "[" + strings.Join(ds, ",") + "]"
-	}
-	for name, tc := range map[string]struct {
-		list     string
-		statuses map[int]string
-		want     run.DeployState
-	}{
-		"nothing yet":                {list(), nil, run.DeployPending},
-		"an older one only":          {list(older), map[int]string{1: "success"}, run.DeployPending},
-		"it runs":                    {list(headSHA, older), map[int]string{2: "in_progress", 1: "success"}, run.DeployPending},
-		"it failed":                  {list(headSHA), map[int]string{1: "failure"}, run.DeployFailed},
-		"it worked":                  {list(headSHA), map[int]string{1: "success"}, run.DeployConfirmed},
-		"worked, since replaced":     {list(later, headSHA), map[int]string{2: "in_progress", 1: "inactive,success"}, run.DeployConfirmed},
-		"failed, a later one works":  {list(later, headSHA), map[int]string{2: "success", 1: "failure"}, run.DeployConfirmed},
-		"failed, a later one runs":   {list(later, headSHA), map[int]string{2: "in_progress", 1: "failure"}, run.DeployPending},
-		"worked, a later one failed": {list(later, headSHA), map[int]string{2: "failure", 1: "success"}, run.DeployConfirmed},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHub(t)
-			h.reply["GET "+repoPath+"/deployments"] = tc.list
-			h.reply["GET "+repoPath+"/compare/"+headSHA+"..."+later] = `{"status":"ahead"}`
-			h.reply["GET "+repoPath+"/compare/"+headSHA+"..."+older] = `{"status":"behind"}`
-			for id, s := range tc.statuses {
-				var ss []string
-				for _, one := range strings.Split(s, ",") {
-					ss = append(ss, fmt.Sprintf(`{"state":%q}`, one))
-				}
-				h.reply[fmt.Sprintf("GET %s/deployments/%d/statuses", repoPath, id)] = "[" + strings.Join(ss, ",") + "]"
-			}
-			got, err := h.client("dev").Deploy(t.Context(), headSHA)
-			if err != nil || got != tc.want {
-				t.Errorf("got %q, %v; want %q", got, err, tc.want)
-			}
-		})
-	}
-	if got, err := newHub(t).client("").Deploy(t.Context(), headSHA); err != nil || got != run.DeployConfirmed {
-		t.Errorf("without an environment: %q, %v", got, err)
-	}
-}
-
 // TestPolite asks for what it knows with the ETag, and stops asking when
 // GitHub says so.
 func TestPolite(t *testing.T) {

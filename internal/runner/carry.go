@@ -206,6 +206,8 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) (err error)
 		return r.rebase(ctx, s)
 	case run.ActRerun:
 		return r.rerun(ctx, s, act)
+	case run.ActRedeploy:
+		return r.redeploy(ctx, s, act)
 	case run.ActMerge:
 		return r.merge(ctx, s, act.HeadSHA)
 	case run.ActUnqueue:
@@ -790,9 +792,9 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		if in.SavedAt, err = r.keepRest(ctx, s); err != nil {
 			return err
 		}
-		if left := r.st.attempt(&s.RunAttempt).leftNote(true); left != "" {
-			in.Note = &left
-			r.say(s.Task, left)
+		if note = sentence(r.st.attempt(&s.RunAttempt).leftNote(true), note); note != "" {
+			in.Note = &note
+			r.say(s.Task, note)
 		}
 	}
 	if err := r.patch(ctx, s, in); err != nil {

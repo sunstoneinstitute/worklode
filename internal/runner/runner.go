@@ -50,8 +50,11 @@ type GitHub interface {
 	Merge(ctx context.Context, number int64, headSHA string, until time.Time) error
 	// Unqueue takes it out of the merge queue; not queued is no error.
 	Unqueue(ctx context.Context, number int64) error
-	// Deploy returns the state of the deploy to dev that contains sha.
-	Deploy(ctx context.Context, sha string) (run.DeployState, error)
+	// Deploy says how the deploy to dev of a commit on the default branch does.
+	Deploy(ctx context.Context, sha string) (Deploy, error)
+	// Landed returns when a pull request merged, and the files it changed: only
+	// their names and what happened to them.
+	Landed(ctx context.Context, number int64) (at time.Time, files []run.DiffFile, err error)
 	// DefaultBranchHead returns the newest commit on the default branch.
 	DefaultBranchHead(ctx context.Context) (string, error)
 }

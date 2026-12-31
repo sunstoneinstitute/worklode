@@ -55,7 +55,8 @@ type GitHubREST struct {
 	rules   *branchRules
 	repo    *repoFacts
 	logs    map[int64]string
-	login   string // who the token acts as, once it was asked for
+	holds   map[[2]string]bool // whether the first commit contains the second
+	login   string             // who the token acts as, once it was asked for
 }
 
 type cached struct {
@@ -95,7 +96,7 @@ func NewGitHub(cfg GitHubConfig) (*GitHubREST, error) {
 	}
 	return &GitHubREST{
 		cfg: cfg, owner: owner, path: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name),
-		cache: map[string]cached{}, logs: map[int64]string{},
+		cache: map[string]cached{}, logs: map[int64]string{}, holds: map[[2]string]bool{},
 	}, nil
 }
 
@@ -393,6 +394,7 @@ type pull struct {
 	MergeCommitSHA string    `json:"merge_commit_sha"`
 	Mergeable      *bool     `json:"mergeable"`
 	MergeableState string    `json:"mergeable_state"`
+	MergedAt       time.Time `json:"merged_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
 	Head           struct {
 		SHA string `json:"sha"`
@@ -440,7 +442,7 @@ func (g *GitHubREST) PullRequest(ctx context.Context, branch string) (*run.PullR
 		ReviewOpen:  len(p.Reviewers)+len(p.Teams) > 0,
 	}
 	if p.Merged {
-		pr.MergeSHA = p.MergeCommitSHA
+		pr.MergeSHA, pr.MergedAt = p.MergeCommitSHA, p.MergedAt
 	}
 	if !pr.Open {
 		pr.Conflicting = false
@@ -775,66 +777,6 @@ func (g *GitHubREST) Unqueue(ctx context.Context, number int64) error {
 		}
 	}
 	return err
-}
-
-// Deploy returns the state of the deploy to dev that contains sha. See GitHub.
-//
-// The newest deployment decides. One older deployment of this same change
-// that worked is enough all the same: what failed after it was somebody
-// else's.
-func (g *GitHubREST) Deploy(ctx context.Context, sha string) (run.DeployState, error) {
-	if g.cfg.Environment == "" {
-		return run.DeployConfirmed, nil
-	}
-	var list []struct {
-		ID  int64  `json:"id"`
-		SHA string `json:"sha"`
-	}
-	if err := g.get(ctx, g.path+"/deployments?environment="+url.QueryEscape(g.cfg.Environment)+"&per_page=30", &list); err != nil {
-		return run.DeployNone, err
-	}
-	state := run.DeployPending
-	first := true
-	for _, d := range list { // newest first
-		holds, err := g.contains(ctx, d.SHA, sha)
-		if err != nil {
-			return run.DeployNone, err
-		}
-		if !holds {
-			continue
-		}
-		var statuses []struct {
-			State string `json:"state"`
-		}
-		if err := g.get(ctx, fmt.Sprintf("%s/deployments/%d/statuses?per_page=100", g.path, d.ID), &statuses); err != nil {
-			return run.DeployNone, err
-		}
-		for _, s := range statuses {
-			if s.State == "success" {
-				return run.DeployConfirmed, nil // even when a newer one has replaced it since
-			}
-		}
-		if first && len(statuses) > 0 && (statuses[0].State == "failure" || statuses[0].State == "error") {
-			state = run.DeployFailed
-		}
-		first = false
-	}
-	return state, nil
-}
-
-// contains reports whether sha is head or one of its ancestors.
-func (g *GitHubREST) contains(ctx context.Context, head, sha string) (bool, error) {
-	if head == sha {
-		return true, nil
-	}
-	var cmp struct {
-		Status string `json:"status"`
-	}
-	err := g.get(ctx, g.path+"/compare/"+url.PathEscape(sha)+"..."+url.PathEscape(head)+"?per_page=1&page=2", &cmp)
-	if status(err) == http.StatusNotFound {
-		return false, nil // a commit GitHub no longer has
-	}
-	return cmp.Status == "ahead" || cmp.Status == "identical", err
 }
 
 // DefaultBranchHead returns the newest commit on the default branch.
