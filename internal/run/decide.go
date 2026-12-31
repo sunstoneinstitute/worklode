@@ -958,7 +958,7 @@ func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 	case mayNot && a.State == model.AttemptMerging && pr.Dequeued && !p.late:
 		return nil // why it was thrown out is looked at when merges go on
 	case mayNot && !p.late:
-		p.inOrder[a.ID] = order != "" && held == "" && !p.paused
+		p.inOrder[a.ID] = order != "" && held == ""
 		g := withState(a, model.AttemptWaiting)
 		if g != nil {
 			g[0].Note = cmp.Or(held, order)

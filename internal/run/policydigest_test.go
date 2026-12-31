@@ -137,7 +137,7 @@ func TestDecisive(t *testing.T) {
 		got[l] = true
 	}
 	for _, want := range []string{
-		"Paths deploy/**", "Tests **/*_test.go", "TestData e2e/**", "Storage **/store/**", "Generated web/app/src/api/schema.d.ts",
+		"Paths deploy/**", "Tests **/*_test.go", "TestData e2e/**", "Storage **/*store/**", "Generated web/app/src/api/schema.d.ts",
 		"ReadsMayMerge false", `pattern "os/exec"`, `pattern \.(GetObject|HeadObject|ListObjects(V2)?|GetItem|BatchGetItem)\(`, "case .png", "case 100755",
 	} {
 		if !got[want] {

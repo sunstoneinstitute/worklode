@@ -59,15 +59,23 @@ func DefaultPolicy() Policy {
 	return Policy{
 		Paths: []PathRule{
 			{"a database migration or stored data", []string{
-				"**/migrations/**", "**/migration/**", "**/migrate/**", "**/alembic/**", "**/*.sql", "**/*.prisma", "**/seeds/**"}},
+				"**/migrations/**", "**/migration/**", "**/migrate/**", "**/alembic/**", "**/*.sql", "**/*.prisma", "**/seeds/**",
+				// What applies the migrations, and what deletes stored data by itself.
+				"internal/migrateapp/**", "cmd/lode-migrate/**", "internal/api/blobgc*", "internal/api/eventretention*"}},
 			{"the CI settings", []string{
 				".github/**", ".gitlab/**", ".gitlab-ci*", ".circleci/**", ".buildkite/**", "**/jenkinsfile*", "azure-pipelines*",
 				".pre-commit-config.y*ml", ".husky/**", "**/codeowners"}},
+			{"the rules an unattended run follows", []string{
+				"internal/run/**", "internal/runner/**", "internal/api/run*", "internal/cli/run*", "internal/cmd/run*", "internal/mcp/run*",
+				"internal/model/run*", "internal/ui/run*", "internal/api/tasks.go", "internal/worktree/**",
+				// The runner runs git with it, outside every sandbox.
+				"internal/gitexec/**"}},
 			{"the review gate", []string{
-				"**/gate/**", "**/gate.*", "**/*gate-check*/**", "internal/review/rules.go", "internal/review/guide.go",
-				"internal/review/intent.go", "internal/watcher/**", "internal/api/docwatch.go", "internal/api/review*.go",
-				"internal/api/approval*", "internal/api/approvalflows/**", "internal/api/branchrules.go", "internal/api/merges.go",
-				"internal/api/mergestatus.go"}},
+				"**/gate/**", "**/gate.*", "**/*gate-check*/**", "internal/review/**", "internal/watcher/**", "internal/api/docwatch*",
+				// A feature has the same name in every layer: the server, its
+				// wire types, the commands, the MCP tools and the pages.
+				"internal/*/review*", "internal/*/approval*", "internal/*/approval*/**", "internal/*/doc*review*", "internal/*/branchrules*",
+				"internal/*/merge.*", "internal/*/merges*", "internal/*/mergestatus*"}},
 			{"the deploy settings", []string{
 				"deploy/**", "deployment/**", "deployments/**", "**/k8s/**", "**/kubernetes/**", "**/helm/**", "charts/**",
 				"**/terraform/**", "**/*.tf", "**/*.tfvars", "infra/**", "infrastructure/**", "ansible/**", "clusters/**", "flux/**",
@@ -101,16 +109,12 @@ func DefaultPolicy() Policy {
 				"docs/agent-surfaces.md", "docs/follow-ups.md", "docs/github-advanced-setup.md", "docs/specs.md",
 				// What Worklode itself sets up for an agent, runs in its hooks and
 				// hands to it.
-				"internal/harness/**", "internal/hookrun/**", "internal/hookcmd/**", "cmd/lode-hook/**", "internal/skillsync/**", "internal/skillstore/**",
-				"internal/cmd/install.go", "internal/api/instructions.go", "internal/cmd/instructions.go", "internal/cmd/sharedinstructions.go", "internal/cmd/taskinstruct.go"}},
-			{"the rules an unattended run follows", []string{
-				"internal/run/**", "internal/runner/**", "internal/cmd/run*.go", "internal/cli/runs.go", "internal/model/run*.go",
-				"internal/api/runs.go", "internal/api/tasks.go", "internal/worktree/**",
-				// The runner runs git with it, outside every sandbox.
-				"internal/gitexec/**"}},
+				"internal/harness/**", "internal/hookrun/**", "internal/hookcmd/**", "cmd/lode-hook/**", "internal/skill*/**",
+				"internal/cmd/install*", "internal/*/*instruct*", "internal/*/skill*"}},
 			{"which requests are allowed", []string{
 				"**/router.*", "**/routes.*", "**/routing.*", "**/middleware*", "**/middleware/**", "**/*guard*",
-				"internal/api/server.go", "internal/api/webform.go", "internal/serverapp/**", "internal/hooks/**", "internal/mcp/client.go"}},
+				"internal/api/server.go", "internal/api/webform.go", "internal/api/spa*", "internal/serverapp/**", "cmd/lode-server/**",
+				"internal/hooks/**", "internal/mcp/client.go"}},
 			// Most names stand twice: for a file, and for a folder of files that do
 			// not say it themselves.
 			{"sign-in, permissions, tokens or secrets", []string{
@@ -120,11 +124,14 @@ func DefaultPolicy() Policy {
 				"**/*signin*", "**/*signin*/**", "**/*sign-in*", "**/*sign-in*/**", "**/*token*", "**/*token*/**", "**/*secret*", "**/*secret*/**",
 				"**/*credential*", "**/*credential*/**", "**/*password*", "**/*password*/**", "**/*passwd*", "**/*crypt*", "**/*crypt*/**",
 				"**/*keystore*", "**/*keystore*/**", "**/*permission*", "**/*permission*/**", "**/*rbac*", "**/*rbac*/**",
-				"**/*session.*", "**/sessions.*", "**/session/**", "**/sessions/**", "**/*csrf*", "**/*csrf*/**", "**/.env*", "**/*.pem", "**/*.key",
-				// It hands out tokens and settles what a project may do.
-				"internal/api/admin.go"}},
+				"**/*session.*", "**/sessions.*", "**/session/**", "**/sessions/**", "**/*csrf*", "**/*csrf*/**", "**/*consent*", "**/.env*", "**/*.pem", "**/*.key",
+				// They hand out tokens and settle what a project may do.
+				"internal/*/admin.*", "internal/*/actor*",
+				// Which programs may sign a user in, the handles that the server
+				// signs, and how it signs in to the graph.
+				"internal/api/mcpclients*", "internal/mcp/handle*", "internal/graphserver/**"}},
 			{"what the public sees as soon as it merges", []string{
-				"www/**", "ns/*.ttl"}},
+				"www/**", "ns/**"}},
 			{"the published interface", []string{
 				"**/*.proto", "**/*.graphql", "**/*.graphqls", "**/openapi*.json", "**/openapi*.y*ml", "**/swagger*"}},
 			{"how git treats files", []string{"**/.gitattributes", "**/.gitmodules", "**/.lfsconfig", "**/.gitignore"}},
@@ -136,7 +143,7 @@ func DefaultPolicy() Policy {
 		TestData: []string{
 			"**/*_test.*", "**/tests/**", "**/test/**", "**/__tests__/**", "**/testdata/**", "**/fixtures/**", "**/__snapshots__/**", "**/golden/**",
 			"e2e/**"},
-		Storage: []string{"**/store/**", "**/storage/**", "**/db/**", "**/database/**", "**/persistence/**"},
+		Storage: []string{"**/*store/**", "**/storage/**", "**/db/**", "**/database/**", "**/persistence/**"},
 		Generated: []string{
 			// scripts/check-generated.sh and scripts/check-openapi-client.sh.
 			"internal/api/*_templ.go", "internal/ui/*_templ.go", "internal/ui/assets/app.css", "web/app/src/api/schema.d.ts"},
@@ -425,7 +432,7 @@ func interfaces(l string) [][2]string {
 }
 
 var (
-	reCredential = regexp.MustCompile(`(?i)\bauthorization\b|\bbearer\b|set-?cookie\b|\bcsrf\b|sec-fetch-site|x-requested-with|\bpassword\b|\bapi[_-]?key\b|\bclient[_-]?secret\b|\bprivate[_ -]key\b|\bjwt\b|\bhmac\.|\bbcrypt\b|insecureskipverify|rejectunauthorized|verify\s*=\s*false`)
+	reCredential = regexp.MustCompile(`(?i)(?-i:\bperm[A-Z]\w*|\bRole[A-Z]\w*|\bHasRole\(|\bDecide\(Request\b|\b(in|notIn|refuseIn)Run\()|\bstatus(unauthorized|forbidden)\b|\bauthorization\b|\bbearer\b|set-?cookie\b|\bcsrf\b|sec-fetch-site|x-requested-with|\bpassword\b|\bapi[_-]?key\b|\bclient[_-]?secret\b|\bprivate[_ -]key\b|\bjwt\b|\bhmac\.|\bbcrypt\b|insecureskipverify|rejectunauthorized|verify\s*=\s*false`)
 	reDataLoss   = regexp.MustCompile(`(?i:\b(drop|truncate)\s+(table|column|schema|database|index|type)\b|\balter\s+table\b|\bdelete\s+from\s+\w+\s*(;|"|` + "`" + `|$))|\bTRUNCATE\s+\w+`)
 )
 
@@ -438,7 +445,7 @@ func (p Policy) riskyLine(fs []changed) string {
 		}
 		for _, l := range texts(slices.Concat(f.plus, f.minus)) {
 			if reCredential.MatchString(l) {
-				return fmt.Sprintf("It touches a line about sign-in or credentials in %s.", f.Path)
+				return fmt.Sprintf("It touches a line about sign-in, permissions or credentials in %s.", f.Path)
 			}
 			if reDataLoss.MatchString(l) {
 				return fmt.Sprintf("It touches SQL that can remove stored data in %s.", f.Path)

@@ -45,6 +45,11 @@ func TestDecideDeployOrder(t *testing.T) {
 	mayNot := func(f *Facts) { f.Run.Limits.MayMerge = false }
 	read := func(minutes float64) func(f *Facts) { return func(f *Facts) { f.RunAt = ago(minutes) } }
 	oneAgent := func(f *Facts) { f.Run.Limits.MaxAgents, f.LastNextAt = 1, ago(2) }
+	landed := func(f *Facts) {
+		b := attempt(9).RunAttempt
+		b.State, b.EndedAt = model.AttemptLanded, ptr(ago(5))
+		f.Run.Attempts = append(f.Run.Attempts, b)
+	}
 	busy := but(attempt(3), func(a *Attempt) { running(model.AgentBuild, 1)(new(Facts), a) })
 	elsewhere := func(a *Attempt) { a.Repo = "acme/api" }
 	edited := func(e edit) func(a *Attempt) { return func(a *Attempt) { e(new(Facts), a) } }
@@ -78,12 +83,14 @@ func TestDecideDeployOrder(t *testing.T) {
 		// Nothing is left that could free it.
 		{"nothing happened for a while", nil, []Attempt{but(green(1, orders), waits("WL-9"), since(16))}, "1 park waits"},
 		{"something happened a moment ago", nil, []Attempt{but(green(1, orders), waits("WL-9"), since(14))}, ""},
+		{"another task reached dev a moment ago", []func(f *Facts){landed}, []Attempt{but(green(1, orders), waits("WL-9"), since(200))}, ""},
 		{"no answer for a while", nil, []Attempt{but(green(1, orders), unanswered, since(16))}, "1 park waits"},
 		{"two wait for each other", nil, []Attempt{but(green(1, orders), waits("WL-2"), since(16)), but(green(2, stock), waits("WL-1"), since(16))},
 			"1 park waits, 2 park waits"},
 		{"the deploy it waits for is repeated", nil, []Attempt{but(green(1, orders), waits("WL-2"), since(200)), but(undeployed(2, 4, 20, stock), elsewhere)}, ""},
 		{"the broken deploy is another one", nil, []Attempt{but(green(1, orders), waits("WL-9"), since(200)), but(undeployed(2, 4, 20, stock), elsewhere)},
 			"1 park waits, 2 park deploy"},
+		{"a broken deploy holds it too, and is repeated", nil, []Attempt{but(green(1, orders), waits("WL-9"), since(200)), undeployed(2, 4, 20, orders)}, ""},
 
 		// The end of the run.
 		{"time is up", []func(f *Facts){late}, []Attempt{but(green(1, orders), waits("WL-9"))}, "1 park waits"},
@@ -111,6 +118,7 @@ func TestDecideDeployOrder(t *testing.T) {
 		{"brought back, and nobody looked for comments", nil, []Attempt{but(green(1, orders), tookUp, asks(nil))}, "1 park review"},
 		{"brought back, and its check fails", nil, []Attempt{but(green(1, orders), edited(red(ownLog, 1, 2)), tookUp)}, "1 state working, 1 launch repair"},
 		{"brought back, and it conflicts", nil, []Attempt{but(green(1, orders), tookUp, func(a *Attempt) { a.Change.Conflict = true })}, "1 state working, 1 launch rebase"},
+		{"brought back, and the agent that repaired it died", nil, []Attempt{but(green(1, orders), tookUp, edited(ran(model.AgentRepair, model.AgentCrashed, 3)))}, "1 state working, 1 launch resume"},
 		{"earlier work that was not finished", nil, []Attempt{but(green(1, orders), tookUp, func(a *Attempt) { a.Earlier.Finished = false })}, "1 state working, 1 launch build"},
 		{"an earlier run left it for a review", nil, []Attempt{but(green(1, orders), func(a *Attempt) { a.Earlier = &model.EarlierWork{Review: "it changes a table"} })}, "1 park review"},
 	} {
@@ -131,10 +139,12 @@ func TestDeployOrderNotes(t *testing.T) {
 	hidden := func(a *Attempt) {
 		a.Deploy, a.DeployRun, a.DeployHiddenWhy = DeployHidden, nil, "Resource not accessible by integration"
 	}
-	left := func(f *Facts) {
-		b := attempt(9).RunAttempt
-		b.State, b.ParkReason, b.EndedAt = model.AttemptParked, model.ParkChecks, ptr(ago(60))
-		f.Run.Attempts = append(f.Run.Attempts, b)
+	left := func(why model.ParkReason) func(f *Facts) {
+		return func(f *Facts) {
+			b := attempt(9).RunAttempt
+			b.State, b.ParkReason, b.EndedAt = model.AttemptParked, why, ptr(ago(60))
+			f.Run.Attempts = append(f.Run.Attempts, b)
+		}
 	}
 	late := func(f *Facts) { f.Run.Limits.ExpiresAt = ago(1) }
 	for _, tt := range []struct {
@@ -149,7 +159,9 @@ func TestDeployOrderNotes(t *testing.T) {
 			"its checks pass, and only the merge is left: it waits for WL-9 to merge." + next},
 		{"a look", nil, []Attempt{but(green(1, orders), waits("WL-9"), needs(model.NeedsLook))},
 			"its checks pass, and only the merge is left: it waits for somebody to look whether WL-9 is deployed." + next},
-		{"what a person has to do first", []func(f *Facts){left}, []Attempt{but(green(1, orders), waits("WL-9"))},
+		{"behind another one that waits", []func(f *Facts){left(model.ParkWaits)}, []Attempt{but(green(1, orders), waits("WL-9"))},
+			"its checks pass, and only the merge is left: it waits for the deploy of WL-9." + next},
+		{"what a person has to do first", []func(f *Facts){left(model.ParkChecks)}, []Attempt{but(green(1, orders), waits("WL-9"))},
 			"its checks pass, and only the merge is left: it waits for the deploy of WL-9. This run left WL-9 to a person." + next},
 		{"a loop", nil, []Attempt{but(green(1, orders), waits("WL-2")), but(attempt(2), waits("WL-3")), but(attempt(3), waits("WL-1"))},
 			"its checks pass, and only the merge is left: it waits for the deploy of WL-2. WL-2 waits for it in turn, so a person has to take one of the edges away." + next},
