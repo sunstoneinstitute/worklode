@@ -68,9 +68,40 @@ type ProgressSlice struct {
 	Count int    `json:"count"`
 }
 
+// ProjectProgressParams is the query string of GET /api/v1/projects/{id}/progress.
+type ProjectProgressParams struct {
+	// By is what the rows are: "spec", the default, or "userstory"
+	// (WL-REQ-1844).
+	By string `query:"by,omitempty"`
+}
+
+// ProgressBySpec and ProgressByUserStory are the values of
+// ProjectProgressParams.By.
+const (
+	ProgressBySpec      = "spec"
+	ProgressByUserStory = "userstory"
+)
+
+// ProgressGroup is the rows in one group: Specs, or UserStories when the read
+// was by user story.
 type ProgressGroup struct {
-	Key   string         `json:"key"` // active | planning | no_record | built
-	Specs []ProgressSpec `json:"specs"`
+	Key         string              `json:"key"` // active | planning | no_record | built, then no_requirements by spec and no_user_story by user story
+	Specs       []ProgressSpec      `json:"specs"`
+	UserStories []ProgressUserStory `json:"user_stories,omitempty"`
+}
+
+// ProgressUserStory is one user story's row (WL-REQ-1844), read like a spec's.
+type ProgressUserStory struct {
+	// Ref is the user story's own. The row for the requirements that no user
+	// story has carries none.
+	Ref      string            `json:"ref,omitempty"`
+	Title    string            `json:"title"`
+	Group    string            `json:"group"`
+	Next     ProgressAct       `json:"next"`
+	Sections []ProgressSection `json:"sections"` // its requirements, by number
+	Plans    []ProgressPlan    `json:"plans"`
+	Counts   []ProgressSlice   `json:"counts"` // as ProgressSpec.Counts
+	URL      string            `json:"url,omitempty"`
 }
 
 type ProgressSpec struct {
@@ -128,7 +159,7 @@ type ProgressAct struct {
 // ProgressSection is one requirement and how far its plans are, at the section
 // that arranges it. A section that arranges anything else is not listed.
 type ProgressSection struct {
-	Anchor  string   `json:"anchor"`
+	Anchor  string   `json:"anchor"` // "" on a user story's row
 	Heading string   `json:"heading"`
 	Rule    string   `json:"rule,omitempty"` // the requirement's ref
 	URL     string   `json:"url,omitempty"`  // the requirement's own page

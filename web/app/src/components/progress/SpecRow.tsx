@@ -1,6 +1,6 @@
 import { type MouseEvent, type ReactNode, memo, useEffect, useId, useRef, useState } from "react"
 import { cn } from "cn"
-import type { ProgressActs, ProgressOffer, ProgressPlan, ProgressSpec, ProgressTask, Touches } from "@/api/progress"
+import { type ProgressActs, type ProgressOffer, type ProgressPlan, type ProgressSpec, type ProgressTask, type Touches, rowId } from "@/api/progress"
 import { AppLink, RefLink, linkClass } from "@/components/view/app-link"
 import { Refusal } from "@/components/view/refusal"
 import { TwoStepButton } from "@/components/view/two-step-button"
@@ -10,7 +10,7 @@ import { StateLabel } from "./StateLabel"
 import { STALL_TONE, TASK_FILL, planLineId, sectionState } from "./states"
 
 /**
- * One spec: its reference, title, a cell per requirement, what moves it next
+ * One spec, or one user story, which has no buttons of its own: its reference, title, a cell per requirement, what moves it next
  * and its buttons, with its plans and requirements under it when open (WL-REQ-1336).
  * Clicking the row anywhere but a link or a button opens it.
  */
@@ -32,14 +32,16 @@ export const SpecRow = memo(function SpecRow({
   /** The same for the tasks, given to an open row only */
   touches?: Touches
   acts: ProgressActs
-  onToggle: (doc: number) => void
+  onToggle: (id: string) => void
   onGoToPlan: (spec: ProgressSpec, plan: string) => void
 }) {
   // What the last act came to, when the row itself does not show it
   const [note, setNote] = useState<ReactNode>()
   const { toggleButton, keepFocus } = useKeptFocus(spec)
   const { doc = 0, ref = "", title = "", counts, sections, planning_task: planning } = spec
-  const detailId = `d-${ref}`
+  const id = rowId(spec)
+  const name = ref || title
+  const detailId = `d-${id}`
 
   const cells = (sections ?? []).map((section, index): Cell => {
     const plans = section.plans ?? []
@@ -55,7 +57,7 @@ export const SpecRow = memo(function SpecRow({
             {plans.map((plan) => (
               <a
                 key={plan}
-                href={`#${planLineId(ref, plan)}`}
+                href={`#${planLineId(id, plan)}`}
                 className={linkClass}
                 onClick={(event) => {
                   event.preventDefault()
@@ -89,7 +91,7 @@ export const SpecRow = memo(function SpecRow({
     // A pinned tip's clicks reach here through React though it is drawn elsewhere
     if (!event.currentTarget.contains(target) || target.closest("a, button, [role=group]")) return
     if (window.getSelection()?.isCollapsed === false) return
-    onToggle(doc)
+    onToggle(id)
   }
 
   return (
@@ -107,19 +109,19 @@ export const SpecRow = memo(function SpecRow({
             type="button"
             aria-expanded={open}
             aria-controls={detailId}
-            aria-label={`Plans and requirements of ${ref}`}
-            onClick={() => onToggle(doc)}
+            aria-label={`Plans and requirements of ${name}`}
+            onClick={() => onToggle(id)}
             className="cursor-pointer rounded-sm px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/80"
           >
             <span aria-hidden="true" className={cn("inline-block transition-transform motion-reduce:transition-none", open && "rotate-90")}>
               ›
             </span>
           </button>
-          <DocLink refId={ref} href={spec.url} title={title} />
+          {ref ? <DocLink refId={ref} href={spec.url} title={title} /> : null}
         </span>
         <span className="min-w-0 wrap-anywhere">{title}</span>
         <div className="col-span-full min-w-0 pt-0.5 lg:col-span-1">
-          <CellStrip label={`Requirements of ${ref}`} cells={cells} />
+          <CellStrip label={`Requirements of ${name}`} cells={cells} />
         </div>
         <div className="col-span-full min-w-0 text-text-primary/75 lg:col-span-1">
           <span className="wrap-anywhere">{asSentence(spec.next?.text ?? "")}</span>{" "}
@@ -265,20 +267,21 @@ function Offers({
 }
 
 function Detail({ projectId, spec, touches, acts, keepFocus }: { projectId: string; spec: ProgressSpec; touches?: Touches; acts: ProgressActs; keepFocus: () => void }) {
-  const { ref = "", plans, sections } = spec
+  const { doc, plans, sections } = spec
+  const name = spec.ref || spec.title
   return (
     <>
       {plans && plans.length > 0 ? (
-        <ul aria-label={`Plans covering ${ref}`} className="flex flex-col">
+        <ul aria-label={`Plans covering ${name}`} className="flex flex-col">
           {plans.map((plan) => (
             <PlanLine key={plan.doc} projectId={projectId} spec={spec} plan={plan} touches={touches} acts={acts} keepFocus={keepFocus} />
           ))}
         </ul>
       ) : (
-        <p className="text-text-primary/75">No plan covers this spec.</p>
+        <p className="text-text-primary/75">{doc ? "No plan covers this spec." : sections?.length ? "No plan covers these requirements." : "No requirement builds this user story."}</p>
       )}
       {sections && sections.length > 0 ? (
-        <div role="region" aria-label={`Requirements of ${ref}, table`} tabIndex={0} className="max-w-full overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/80">
+        <div role="region" aria-label={`Requirements of ${name}, table`} tabIndex={0} className="max-w-full overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/80">
           <table className="w-full min-w-md border-collapse text-left">
             <thead>
               <tr className="text-text-primary/60">
@@ -330,7 +333,7 @@ function PlanLine({
   const { doc = 0, ref = "", requires } = plan
   const specDoc = spec.doc ?? 0
   return (
-    <li id={planLineId(spec.ref ?? "", ref)} className="relative flex scroll-mt-40 flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5">
+    <li id={planLineId(rowId(spec), ref)} className="relative flex scroll-mt-40 flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5">
       <DocLink refId={ref} href={plan.url} title={plan.title} />
       <span className="min-w-0 wrap-anywhere">{plan.title}</span>
       {requires && requires.length > 0 ? <span className="text-text-primary/75">after {requires.join(", ")}</span> : null}
