@@ -252,7 +252,7 @@ test("the owner of every draft accepts them all at once", async () => {
   const done = await screen.findByText("Accepted 2 drafts. WL-SPEC-4 is now version 3.")
   server.events.removeAllListeners()
   expect(sent).toEqual([{ rules: [{ rule: "WL-RULE-11", version: 3, sha256: "a1" }, { rule: "WL-REQ-12", version: 2, sha256: "b1" }] }])
-  expect(done).toHaveFocus()
+  await waitFor(() => expect(done).toHaveFocus())
   expect(screen.getByText("version 3")).toBeInTheDocument()
   expect((await which()).queryByText("Drafts")).not.toBeInTheDocument()
 })
@@ -272,11 +272,11 @@ test("the line about an accept takes the focus once, not again when the page is 
   expect(link).toHaveFocus()
 })
 
-test("a server that fails without a word has accepted nothing, and the page says so", async () => {
+test("a server that fails without a word may have accepted, and the page says so", async () => {
   server.use(http.post("/api/v1/docs/:id/accept", () => new HttpResponse(null, { status: 503, headers: { "Content-Length": "0" } })))
   await renderApp(PLAN)
   await confirm("Accept", "Accept WL-PLAN-7")
-  expect(await screen.findByRole("alert")).toHaveTextContent("The server cannot answer now (error 503). Try again in a moment.")
+  expect(await screen.findByRole("alert")).toHaveTextContent("The server could not finish this (error 503), so it is not known whether it was recorded. The page has been read again, so look there before you try again.")
   expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled()
 })
 

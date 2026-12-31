@@ -3,12 +3,14 @@ import type { Decision, DecisionAnswer } from "@/api/decisions"
 import { useRefusal } from "@/hooks/use-refusal"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
+import { Why } from "@/components/view/why"
 import { YES_NO, picksHint } from "./words"
 
 /**
  * The form that answers one question, with the controls its kind of answer
  * takes (WL-REQ-1671). The server checks the answer again; its words show
- * above the buttons, and what was entered stays.
+ * above the buttons, and what was entered stays. When the question leaves the
+ * page, what was written goes to the corner of the window.
  */
 export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decision; onSubmit: (answer: DecisionAnswer) => Promise<unknown>; onCancel: () => void }) {
   const id = useId()
@@ -18,10 +20,11 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
   const [own, setOwn] = useState(false)
   const [text, setText] = useState("")
   const [sending, setSending] = useState(false)
-  // What is missing, or why the server refused the answer
   const [problem, setProblem] = useState("")
-  const refusal = useRefusal()
-  const error = problem || refusal.reason
+  const act = `Answer ${decision.task}/${decision.key}`
+  const refusal = useRefusal({ act, words: text })
+  // What is missing, or why the answer did not go through
+  const error = problem || (refusal.failed ? <Why error={refusal.failed} /> : null)
 
   const type = decision.response_type
   const options = decision.options ?? []
@@ -56,12 +59,12 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
     setProblem(gap)
     if (gap) return
     setSending(true)
-    await refusal.attempt(`Answer ${decision.task}/${decision.key}`, () => onSubmit(answer()))
+    await refusal.attempt(act, () => onSubmit(answer()))
     setSending(false)
   }
 
   function cancel() {
-    refusal.clear()
+    refusal.drop()
     onCancel()
   }
 

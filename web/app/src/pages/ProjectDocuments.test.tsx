@@ -97,7 +97,7 @@ describe("/projects/$projectId/documents", () => {
     await user.click(within(row).getByRole("button", { name: "Draft" }))
     await user.click(screen.getByRole("option", { name: "Final" }))
 
-    expect(await screen.findByText("Couldn't save the document")).toBeInTheDocument()
+    expect(await screen.findByText("No clear answer when trying to save the document")).toBeInTheDocument()
     await waitFor(() => expect(statusCell("Launch brief")).toHaveTextContent("Draft"))
   })
 

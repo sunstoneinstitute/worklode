@@ -1,8 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { toast } from "sonner"
 import { api } from "./client"
 import { type ListResource, useCreateInList, useRemoveFromList, useUpdateInList } from "./list-mutations"
-import { type BodySubject, type BodyTarget, HttpError, failure, projectCrewKey, queryKeys } from "./queries"
+import { type BodySubject, type BodyTarget, failure, projectCrewKey, queryKeys } from "./queries"
 import type { components } from "./schema"
 import type { Idea, ProjectDocument, Task } from "./types"
 
@@ -225,18 +224,17 @@ export function useDeleteIdea() {
   })
 }
 
-/** Shares an idea into intake. A 409 (not configured) shows the server's message. */
+/** Shares an idea into intake */
 export function useShareIdea() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationKey: IDEAS.rootKey,
+    meta: { act: "share the idea" },
     mutationFn: async (id: string) => {
       const { data, error, response } = await api.POST("/api/v1/ideas/{id}/share", { params: { path: { id } } })
       if (error) throw failure(error, response)
       return data
     },
-    onError: (error) =>
-      toast.error(error instanceof HttpError && error.status === 409 ? error.message : "Couldn't share the idea"),
     onSettled: () => queryClient.invalidateQueries({ queryKey: IDEAS.rootKey }),
   })
 }
@@ -345,12 +343,12 @@ export async function submitForm(method: "POST" | "PATCH" | "PUT", url: string, 
 // Threads on a document or rule (WL-REQ-1317, WL-REQ-1323). Each write refetches every thread list.
 type OpenThreadInput = components["schemas"]["OpenThreadInput"]
 
-function useThreadWrite<V>(write: (vars: V) => Promise<unknown>, what: string) {
+function useThreadWrite<V>(write: (vars: V) => Promise<unknown>, act: string) {
   const queryClient = useQueryClient()
   return useMutation({
+    meta: { act },
     mutationFn: write,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["threads"] }),
-    onError: (e) => toast.error(`Couldn't ${what}: ${e.message}`),
   })
 }
 
