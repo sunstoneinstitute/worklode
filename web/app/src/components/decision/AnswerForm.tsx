@@ -12,7 +12,7 @@ import { YES_NO, picksHint } from "./words"
  */
 export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decision; onSubmit: (answer: DecisionAnswer) => Promise<unknown>; onCancel: () => void }) {
   const id = useId()
-  const [picked, setPicked] = useState<string[]>([])
+  const [chosen, setChosen] = useState<string[]>([])
   const [value, setValue] = useState("")
   // Picking and writing are two answers to a question that takes either
   const [own, setOwn] = useState(false)
@@ -25,6 +25,8 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
 
   const type = decision.response_type
   const options = decision.options ?? []
+  // Someone may have taken an option away since
+  const picked = chosen.filter((label) => options.some((option) => option.label === label))
   const several = type === "multi_select"
   const writes = type === "freetext" || own
 
@@ -65,8 +67,8 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
 
   function pick(label: string, on: boolean) {
     setOwn(false)
-    if (!several) return setPicked([label])
-    setPicked((now) => (on ? [...now, label] : now.filter((other) => other !== label)))
+    if (!several) return setChosen([label])
+    setChosen((now) => (on ? [...now, label] : now.filter((other) => other !== label)))
   }
 
   const box = (label: string, autoFocus: boolean) => (

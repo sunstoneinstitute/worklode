@@ -1,5 +1,6 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
+import { refuseChanged } from "../as-read"
 import type { Ok } from "../typed"
 
 type Detail = Ok<"/api/v1/approvals/{id}", "get">
@@ -21,6 +22,7 @@ function row(id: number, fields: Partial<Detail>): Detail {
     decide: { allowed: true },
     governed: [],
     history: [],
+    text_sha256: fields.entity_kind === "doc" ? `sha of ${fields.title}` : undefined,
     ...fields,
   }
 }
@@ -104,10 +106,12 @@ export const handlers = [
   }),
 
   http.post("/api/v1/approvals/:id/decide", async ({ params, request }) => {
-    const { verdict, note } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
+    const { verdict, note, revision, text_sha256 } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
     const found = find(params.id)
     if (!found) return undefined // a document page's mock may hold it
     if (!isOpen(found)) return refuse("this approval has already been decided", 409)
+    if (revision !== found.subject_revision) return refuseChanged("decided", found.entity_ref!, `${found.entity_ref} got new commits after you read it`)
+    if (text_sha256 !== found.text_sha256) return refuseChanged("decided", found.entity_ref!)
     if (verdict !== "approve" && !note?.trim()) return refuse("say why in a note: the author needs it to know what to do next", 422)
     found.state = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "changes_requested"
     found.waiting_on = undefined

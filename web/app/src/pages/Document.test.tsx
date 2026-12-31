@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { beforeAll, expect, test, vi } from "vitest"
 import { charToPos } from "@/editor/threads"
+import { shaOf } from "@/mocks/as-read"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { cut, docPages, openCandidate, openDrafts } from "@/mocks/pages/document"
@@ -333,6 +334,50 @@ test("the owner accepts a draft plan and publishes its draft tasks", async () =>
   expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument()
 })
 
+/** What someone else does to the plan behind its open page */
+function editPlan(was: string, now: string) {
+  const plan = docPages[1]
+  plan.body = plan.body!.replace(was, now)
+  plan.text = JSON.parse(JSON.stringify(plan.text).replace(was, now))
+}
+const NEWEST = "The page now has the newest version."
+
+test("a plan someone changed since is not accepted, and the page shows its new text", async () => {
+  await renderApp(PLAN)
+  expect(await screen.findByText("Cake, then speeches.")).toBeInTheDocument()
+  editPlan("Cake, then speeches.", "Speeches, no cake.")
+  await confirm("Accept", "Accept WL-PLAN-7")
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Nothing was accepted, because someone changed WL-PLAN-7 after you read it. ${NEWEST}`)
+  expect(screen.getByText("Speeches, no cake.")).toBeInTheDocument()
+  expect(docPages[1].status).toBe("draft")
+  await confirm("Accept", "Accept WL-PLAN-7")
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+})
+
+test("a candidate revision someone changed since does not land, and the page compares with the new one", async () => {
+  openCandidate()
+  await renderApp(SPEC)
+  const body = await part("Body")
+  await waitFor(() => expect(body.querySelector("ins.bn-inserted")).toHaveTextContent("32"))
+  docPages[0].body = docPages[0].body!.replace("Every page draws", "Every page now draws")
+  await confirm("Accept revision", "Accept the candidate revision of WL-SPEC-4")
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Nothing was accepted, because someone changed WL-SPEC-4 after you read it. ${NEWEST}`)
+  await waitFor(() => expect(body).toHaveTextContent("Every page now draws"))
+  await confirm("Accept revision", "Accept the candidate revision of WL-SPEC-4")
+  await waitFor(() => expect(screen.queryByText("A candidate revision is open")).not.toBeInTheDocument())
+})
+
+test("a plan's draft tasks are published only as the page counts them", async () => {
+  await renderApp(PLAN)
+  await screen.findByRole("button", { name: "Publish 2 draft tasks" })
+  Object.assign(docPages[1].publish!, { tasks: 3, task_ids: ["WL-8", "WL-9", "WL-10"] })
+  await confirm("Publish 2 draft tasks", "Publish 2 draft tasks of WL-PLAN-7")
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Nothing was published, because the draft tasks of WL-PLAN-7 changed after you read them. ${NEWEST}`)
+  await confirm("Publish 3 draft tasks", "Publish 3 draft tasks of WL-PLAN-7")
+  await waitFor(() => expect(screen.queryByRole("button", { name: /Publish/ })).not.toBeInTheDocument())
+})
+
 test("an act the viewer may not make is disabled with the server's reason", async () => {
   docPages[1].accept = { allowed: false, reason: "only ada, who owns it, may accept" }
   await renderApp(PLAN)
@@ -356,16 +401,23 @@ test("a reviewer decides an approval where the document is read", async () => {
   expect(approval).toHaveTextContent("Approval 31 of Launch party, version 1")
   expect(within(approval).getByRole("link", { name: "Approval 31" })).toHaveAttribute("href", "/approvals/31")
   expect(approval).toHaveTextContent("Waiting for Stig")
-  let sent: unknown
+  const sent: unknown[] = []
   server.events.on("request:start", async ({ request }) => {
-    if (request.url.endsWith("/api/v1/approvals/31/decide")) sent = await request.clone().json()
+    if (request.url.endsWith("/api/v1/approvals/31/decide")) sent.push(await request.clone().json())
   })
   await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
   await userEvent.type(within(approval).getByLabelText("What has to change?"), "Name the cake.")
+  const read = shaOf(docPages[1].body)
+  editPlan("Cake, then speeches.", "Speeches, no cake.")
+  await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
+  // Nothing is decided on a text they did not read, and their words stay
+  expect(await within(approval).findByRole("alert")).toHaveTextContent(`Nothing was decided, because someone changed WL-PLAN-7 after you read it. ${NEWEST}`)
+  expect(within(approval).getByLabelText("What has to change?")).toHaveValue("Name the cake.")
   await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
   expect(await screen.findByText("No approvals open.")).toBeInTheDocument()
   server.events.removeAllListeners()
-  expect(sent).toEqual({ verdict: "request_changes", note: "Name the cake." })
+  const decision = { verdict: "request_changes", note: "Name the cake.", revision: "1" }
+  expect(sent).toEqual([{ ...decision, text_sha256: read }, { ...decision, text_sha256: shaOf(docPages[1].body) }])
 })
 
 test("an approval with no version chosen has nothing to decide", async () => {

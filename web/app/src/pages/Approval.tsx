@@ -22,13 +22,13 @@ export function Approval() {
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
       <QueryPage query={approval} noun="this approval">
         {/* What is being written belongs to one approval */}
-        {(detail) => <ApprovalBody key={detail.id} detail={detail} />}
+        {(detail) => <ApprovalBody key={detail.id} detail={detail} loading={approval.isFetching} />}
       </QueryPage>
     </div>
   )
 }
 
-function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
+function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
   const impact = detail.review_kind === "impact"
   const name = detail.title || detail.entity_ref || ""
   return (
@@ -98,7 +98,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
           </p>
         ) : null}
       </div>
-      <Decision detail={detail} />
+      <Decision detail={detail} loading={loading} />
       {impact ? <ImpactNote detail={detail} /> : null}
       <Section title="Decision history" count={detail.history?.length}>
         <RowList label="Decision history">
@@ -124,7 +124,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
   )
 }
 
-function Decision({ detail }: { detail: ApprovalDetail }) {
+function Decision({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
   const open = detail.state === "awaiting" || detail.state === "changes_requested"
   const decided = !!detail.resolved_at || !!detail.resolving_actor
   const by = detail.resolving_actor_name || detail.resolving_actor
@@ -155,7 +155,7 @@ function Decision({ detail }: { detail: ApprovalDetail }) {
       ) : (
         <p>Not decided yet.{waitsFor(detail) ? ` Waiting for ${waitsFor(detail)}.` : ""}</p>
       )}
-      {open ? <Acts detail={detail} /> : null}
+      {open ? <Acts detail={detail} loading={loading} /> : null}
     </Section>
   )
 }
@@ -164,8 +164,8 @@ function Decision({ detail }: { detail: ApprovalDetail }) {
  * What the viewer can do here: decide an impact review, or their own work
  * where that is allowed. Any other decision is made in the Reviews queue.
  */
-function Acts({ detail }: { detail: ApprovalDetail }) {
-  if (detail.review_kind === "impact" || detail.decide?.self_review || !detail.subject_revision) return <ApprovalDecision approval={detail} />
+function Acts({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
+  if (detail.review_kind === "impact" || detail.decide?.self_review || !detail.subject_revision) return <ApprovalDecision approval={detail} follow={loading} />
   if (detail.decide?.allowed === false) return <p>{asSentence(detail.decide.reason ?? "you cannot decide this approval")}</p>
   if (detail.state !== "awaiting") return null
   return (

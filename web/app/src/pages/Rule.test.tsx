@@ -117,6 +117,23 @@ test("the owner accepts a draft in two steps", async () => {
   await waitFor(() => expect(screen.queryByRole("button", { name: /Accept/ })).not.toBeInTheDocument())
 })
 
+test("a draft someone rewrote since is not accepted, and the page shows its new text", async () => {
+  await renderApp(`${RULE}?view=draft`)
+  expect(await screen.findByText("A page never loads an icon as an image.")).toBeInTheDocument()
+  // In place: the version stays
+  rulePages.details[11].body = "A page may load an icon as an image.\n"
+  const accept = async (button: string, act: string) => {
+    await userEvent.click(screen.getByRole("button", { name: button }))
+    await userEvent.click(within(screen.getByRole("group", { name: act })).getByRole("button", { name: "Confirm" }))
+  }
+  await accept("Accept", "Accept WL-RULE-11 v2")
+  expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was accepted, because someone changed WL-RULE-11 after you read it. The page now has the newest version.")
+  expect(screen.getByText("A page may load an icon as an image.")).toBeInTheDocument()
+  expect(screen.getByText("draft", { selector: "header *" })).toBeInTheDocument()
+  await accept("Accept as substantive", "Accept WL-RULE-11 v2 as substantive")
+  expect(await screen.findByText("accepted", { selector: "header *" })).toBeInTheDocument()
+})
+
 test("accepting as substantive says so, and a refusal shows the server's reason", async () => {
   let sent: unknown
   server.use(
@@ -129,7 +146,7 @@ test("accepting as substantive says so, and a refusal shows the server's reason"
   await userEvent.click(await screen.findByRole("button", { name: "Accept as substantive" }))
   await userEvent.click(within(screen.getByRole("group", { name: "Accept WL-RULE-11 v2 as substantive" })).getByRole("button", { name: "Confirm" }))
   expect(await screen.findByRole("alert")).toHaveTextContent("The rule changed since you opened it.")
-  expect(sent).toEqual({ substantive: true })
+  expect(sent).toEqual({ substantive: true, version: 2, sha256: expect.any(String) })
 })
 
 test("a first draft has nothing to accept as substantive", async () => {

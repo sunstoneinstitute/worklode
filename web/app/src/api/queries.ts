@@ -1,4 +1,5 @@
 import { keepPreviousData, queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query"
+import { asSentence } from "@/lib/sentence"
 import { api, wordless } from "./client"
 import type { components } from "./schema"
 import type { ErrorResponse } from "./types"
@@ -13,12 +14,15 @@ export class HttpError extends Error {
   status: number
   /** A 422's per-field messages, keyed by wire name (WL-REQ-1811) */
   fields?: Record<string, string>
+  /** What someone changed after the page showed it, on a 409 that refuses to act on the new text (WL-REQ-1925) */
+  changed?: string
 
-  constructor(status: number, message: string, fields?: Record<string, string>) {
+  constructor(status: number, message: string, fields?: Record<string, string>, changed?: string) {
     super(message)
     this.name = "HttpError"
     this.status = status
     this.fields = fields
+    this.changed = changed
   }
 }
 
@@ -37,7 +41,10 @@ const AROUND = new RegExp(`^${KIND}: |: ${KIND}$`, "g")
 /** A body save's 409 carries a BodyConflict or BodyLock, not an ErrorResponse, so it has no words of its own */
 export function failure(error: ErrorResponse | object, response: Response) {
   const e = error as ErrorResponse
-  return new HttpError(response.status, e.error?.replace(AROUND, "") || wordless(response.status), e.fields)
+  const reason = e.error?.replace(AROUND, "") || wordless(response.status)
+  // Every write that sends what the page showed reads the page again before it says how it went
+  const message = e.changed ? `${asSentence(reason)} The page now has the newest version.` : reason
+  return new HttpError(response.status, message, e.fields, e.changed)
 }
 
 /**

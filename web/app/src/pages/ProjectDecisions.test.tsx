@@ -120,6 +120,21 @@ it("shows a refusal beside the form and keeps what was written", async () => {
   expect(row.getByRole("radio", { name: "Yes" })).toBeChecked()
 })
 
+it("does not record an answer to a question that was reworded since, and keeps the choice", async () => {
+  const { user, row } = await open("WL-1", "date")
+  await user.click(row.getByRole("radio", { name: "Week 40: after the talk" }))
+  await user.type(row.getByLabelText("Reason"), "The hall is free")
+  const question = decisions.rows.find((d) => d.key === "date")!
+  question.options = [{ label: "Week 40", description: "before the talk" }, { label: "Week 42" }]
+  await user.click(row.getByRole("button", { name: "Record answer" }))
+  expect(await row.findByRole("alert")).toHaveTextContent("Nothing was recorded, because someone changed the question after you read it. The page now has the newest version.")
+  expect(answerOf("date")).toBeUndefined()
+  expect(row.getByRole("radio", { name: "Week 40: before the talk" })).toBeChecked()
+  expect(row.getByRole("radio", { name: "Week 42" })).toBeInTheDocument()
+  await user.click(row.getByRole("button", { name: "Record answer" }))
+  await waitFor(() => expect(answerOf("date")).toEqual({ picked: ["Week 40"], notes: "The hall is free" }))
+})
+
 it("draws the background only once it is opened", async () => {
   const user = userEvent.setup()
   await renderApp(url)

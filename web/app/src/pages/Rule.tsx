@@ -113,7 +113,7 @@ function RulePage({ rule, current, path }: { rule: RuleVersionDetail; current: R
 }
 
 function Actions({ rule, path }: { rule: RuleDetail; path: string }) {
-  const accept = useAcceptRule(rule.ref ?? "")
+  const accept = useAcceptRule(rule)
   const signedOut = rule.accept?.reason === "sign in to accept" ? rule.accept.reason : undefined
   return (
     <>

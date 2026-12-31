@@ -131,7 +131,7 @@ function RuleNotice({ page }: { page: DocPage }) {
 }
 
 function Candidate({ page }: { page: DocPage }) {
-  const accept = useAcceptCandidate(page.id ?? 0)
+  const accept = useAcceptCandidate(page)
   const candidate = page.candidate!
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-card border border-divider-line/40 p-4">
@@ -147,8 +147,8 @@ function Candidate({ page }: { page: DocPage }) {
 }
 
 function Review({ page }: { page: DocPage }) {
-  const accept = useAcceptDoc(page.id ?? 0)
-  const publish = usePublishTasks(page.project ?? "", page.id ?? 0)
+  const accept = useAcceptDoc(page)
+  const publish = usePublishTasks(page)
   const reviewers = page.reviewers ?? []
   const approvals = page.approvals ?? []
   const drafts = `${page.publish?.tasks} draft ${page.publish?.tasks === 1 ? "task" : "tasks"}`
@@ -294,7 +294,7 @@ function Body({ page }: { page: DocPage }) {
             <p role="status">
               This shows what {compare.candidate ? `the candidate, version ${compare.to},` : `version ${compare.to}`} changes in version {compare.from}, the last accepted one.
             </p>
-            <DocChanges id={page.id ?? 0} from={compare.from ?? 0} to={compare.candidate ? "candidate" : (compare.to ?? 0)} rules={rules} />
+            <DocChanges id={page.id ?? 0} from={compare.from ?? 0} to={compare.candidate ? "candidate" : (compare.to ?? 0)} sha={compare.candidate ? page.candidate?.text_sha256 : page.text_sha256} rules={rules} />
           </>
         ) : (
           <>

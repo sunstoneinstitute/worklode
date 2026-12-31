@@ -52,10 +52,15 @@ export function useDocVersionPage(address: DocAddress, version: number) {
 /** A version by its number, the text as it stands, that with its rules' drafts in place, or the open candidate revision */
 export type DocTextName = number | "published" | "drafts" | "candidate"
 
-/** One whole text of a document as blocks, to compare with another (WL-REQ-1911, WL-REQ-1924) */
-export function useDocBlocks(id: number, which: DocTextName) {
+/**
+ * One whole text of a document as blocks, to compare with another (WL-REQ-1911,
+ * WL-REQ-1924). `sha` is the hash of the text the page read, where the page
+ * offers to accept it: a copy read before the page is then not shown for it.
+ */
+export function useDocBlocks(id: number, which: DocTextName, sha?: string) {
   return useQuery({
-    queryKey: ["docs", "blocks", id, which],
+    queryKey: ["docs", "blocks", id, which, sha],
+    refetchOnWindowFocus: false, // as useDocPage
     queryFn: async () => {
       const query = { as: "blocks", reading: true }
       const path = { id: String(id) }
@@ -82,17 +87,24 @@ function useDocWrite<V, R = void>(mutationFn: (value: V) => Promise<R>) {
   })
 }
 
-export function useAcceptDoc(id: number) {
+/** Accepts a draft document at the version and the text the page shows (WL-REQ-1925) */
+export function useAcceptDoc(page: DocPage) {
   return useDocWrite<void>(async () => {
-    const { error, response } = await api.POST("/api/v1/docs/{id}/accept", { params: { path: { id: String(id) } } })
+    const { error, response } = await api.POST("/api/v1/docs/{id}/accept", {
+      params: { path: { id: String(page.id) } },
+      body: { version: page.version, sha256: page.text_sha256 },
+    })
     if (error) throw failure(error, response)
   })
 }
 
-/** Lands the open candidate revision as the document's next version (WL-REQ-219) */
-export function useAcceptCandidate(id: number) {
+/** Lands the open candidate revision the page shows as the document's next version (WL-REQ-219) */
+export function useAcceptCandidate(page: DocPage) {
   return useDocWrite<void>(async () => {
-    const { error, response } = await api.POST("/api/v1/docs/{id}/revision/accept", { params: { path: { id: String(id) } } })
+    const { error, response } = await api.POST("/api/v1/docs/{id}/revision/accept", {
+      params: { path: { id: String(page.id) } },
+      body: { version: page.version, sha256: page.candidate?.text_sha256 },
+    })
     if (error) throw failure(error, response)
   })
 }
@@ -111,10 +123,13 @@ export function useAcceptDrafts(id: number) {
   })
 }
 
-/** Publishes every draft task of a plan, as `lode task publish` does */
-export function usePublishTasks(project: string, plan: number) {
+/** Publishes the draft tasks of a plan that the page counts, as `lode task publish` does */
+export function usePublishTasks(page: DocPage) {
   return useDocWrite<void>(async () => {
-    const { error, response } = await api.POST("/api/v1/projects/{id}/tasks/publish", { params: { path: { id: project } }, body: { plan } })
+    const { error, response } = await api.POST("/api/v1/projects/{id}/tasks/publish", {
+      params: { path: { id: page.project ?? "" } },
+      body: { plan: page.id, tasks: page.publish?.task_ids ?? [] },
+    })
     if (error) throw failure(error, response)
   })
 }
