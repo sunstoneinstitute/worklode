@@ -185,12 +185,14 @@ func TestEventStreamPerActorLimit(t *testing.T) {
 }
 
 // TestAttributedTo covers the stream's project and task filters, including
-// an event that names several tasks.
+// an event that names several tasks or rules.
 func TestAttributedTo(t *testing.T) {
 	t.Parallel()
 	task := model.EventAttribution{Kind: model.EventEntityTask, ID: "A-1", Project: "a"}
 	many := model.EventAttribution{Kind: model.EventEntityTask, ID: "A-1", Project: "a",
 		Tasks: []model.EventTask{{ID: "A-1", Project: "a"}, {ID: "B-1", Project: "b"}}}
+	rules := model.EventAttribution{Kind: model.EventEntityRule, ID: "A-REQ-1", Project: "a",
+		Rules: []model.EventRule{{ID: "A-REQ-1", Project: "a"}, {ID: "B-REQ-1", Project: "b"}}}
 	idea := model.EventAttribution{Kind: model.EventEntityIdea, ID: "i", Project: "a"}
 	privateIdea := model.EventAttribution{Kind: model.EventEntityIdea, ID: "i"}
 	for _, c := range []struct {
@@ -210,6 +212,8 @@ func TestAttributedTo(t *testing.T) {
 		{"any named task", many, "", "B-1", true},
 		{"any named task's project", many, "b", "", true},
 		{"task and project", many, "a", "B-1", false},
+		{"any named rule's project", rules, "b", "", true},
+		{"no named rule's project", rules, "c", "", false},
 	} {
 		if got := c.a.AttributedTo(c.project, c.task); got != c.want {
 			t.Errorf("%s: AttributedTo = %v, want %v", c.name, got, c.want)

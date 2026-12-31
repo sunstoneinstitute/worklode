@@ -69,6 +69,7 @@ func TestFrameKind(t *testing.T) {
 		{"doc.approval_requested", "doc", "api/approvals.go"},
 		{"doc.reviewers_changed", "doc", "api/approvals.go"},
 		{"doc.deleted", "doc", "api/softdelete.go"},
+		{"doc.undeleted", "doc", "api/softdelete.go"},
 		// The two typed events name their subject by IRI and nothing else
 		// (WL-RULE-179), so the touch carries the IRI for the reader to resolve.
 		{"wl:DocumentSubmitted", "doc", "eventbus.Emit from api/docs.go submitDoc"},
@@ -87,16 +88,19 @@ func TestFrameKind(t *testing.T) {
 		{"push", "deploy", "hooks/push.go applyPush"},
 		{"deployment_status.created", "deploy", "hooks/deployment.go applyDeploymentStatus"},
 		{"flux.Kustomization.ReconciliationSucceeded", "deploy", "hooks/flux.go"},
+		{"merge.local", "deploy", "api/merges.go"},
+		// --- rules and approvals ---------------------------------------------
+		{"rule.updated", "rule", "api/rules.go patchRule"},
+		{"rule.accepted", "rule", "store/rulestandalone.go"},
+		{"approval.required", "approval", "api/approvals.go (task or doc merged by AttributeEventToApproval)"},
+		{"approval.decided", "approval", "api/approvals.go, likewise"},
 		// --- everything else resolves to nothing ---------------------------
 		{"test.event", "", "not a type the page shows"},
 		{"crew.member_added", "", "api/crew.go"},
 		{"crew.member_removed", "", "api/crew.go"},
 		{"project.focus_set", "", "store/projects.go"},
 		{"milestone.created", "", "api/milestones.go: id is the milestone"},
-		{"approval.required", "", "api/approvals.go"},
-		{"approval.decided", "", "api/approvals.go"},
 		{"approval_flow.applied", "", "api/approvalflows.go"},
-		{"merge.local", "", "api/merges.go: a set, not one task"},
 		{"inbox.imported", "", "retired inbox import"},
 		{"secrets_materialized", "", "api/secrets.go"},
 		{"deliverable.created", "", "api/deliverables.go"},
