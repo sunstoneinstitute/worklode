@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
@@ -502,10 +501,6 @@ func roleGated(a *model.Approval) bool {
 		a.EntityKind == "deliverable" && a.ReviewKind == "impact"
 }
 
-// groupsFreshFor is how old a token subject's group sync may be before it can
-// decide a role-gated approval (WL-REQ-1608).
-const groupsFreshFor = 24 * time.Hour
-
 // errGroupsStale is the WL-REQ-1608 refusal: the answer says to log in again.
 const errGroupsStale = "your group membership was last synced more than 24 hours ago: " +
 	"log in again (lode login, or reconnect the MCP connector) to decide this approval"
@@ -514,7 +509,7 @@ const errGroupsStale = "your group membership was last synced more than 24 hours
 // store.DecideApproval with the subject's
 // actor as the decider. A task-scoped token never reaches it (routeGuards).
 // A token subject deciding a role-gated row must have had its groups synced
-// within groupsFreshFor; a session subject is fresh by construction.
+// within store.GroupsFreshFor; a session subject is fresh by construction.
 func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var req model.DecideApprovalInput
@@ -615,14 +610,13 @@ func (s *server) groupsStaleFor(ctx context.Context, id int64, actorID string) (
 }
 
 // groupsStale reports whether actorID's groups were synced longer than
-// groupsFreshFor ago, or never.
+// store.GroupsFreshFor ago, or never.
 func (s *server) groupsStale(ctx context.Context, actorID string) (bool, error) {
 	actor, err := s.st.GetActor(ctx, actorID)
 	if err != nil {
 		return false, err
 	}
-	return actor.GroupsSyncedAt == nil ||
-		s.st.Now().Sub(*actor.GroupsSyncedAt) > groupsFreshFor, nil
+	return !store.GroupsFresh(actor, s.st.Now()), nil
 }
 
 // errVersionMoved answers a decision on a version that is no longer the one

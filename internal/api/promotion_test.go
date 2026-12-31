@@ -270,62 +270,6 @@ func TestFormerAdopterIsNoJudge(t *testing.T) {
 	}
 }
 
-// TestEditorialRejectionStartsARound sends an idea back, takes it through a
-// second round and then has the adopter close it.
-func TestEditorialRejectionStartsARound(t *testing.T) {
-	t.Parallel()
-	for _, verdict := range []string{"reject", "request_changes"} {
-		it := newIntakeTest(t)
-		c := it.editorial("RIVERS")
-		id, idea, intake := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID, "/api/v1/intake/"+c.Task.ID
-		first := it.signOff(c, "editor")
-		it.decided(c, "edda", "editor", verdict, "too wide")
-
-		back := it.get(id)
-		it.at(back, model.IntakeSelection, model.StepLitmus)
-		if back.Round != 2 || len(back.Approvals) != 1 || back.Approvals[0].ID != first.ID ||
-			back.Approvals[0].State == "approved" || back.Approvals[0].State == "awaiting" || back.Gate1.Key != "gate1-2" ||
-			back.Idea.Intake.PreResearchAuthorized || back.Idea.Intake.Decision != "" {
-			t.Fatalf("after %s: %+v", verdict, back)
-		}
-		withdrawn := storeEventsOfType(t, it.st, "approval.withdrawn", 1)
-		if len(withdrawn) != 1 || !strings.Contains(string(withdrawn[0].Payload), "editorial/science-lead") {
-			t.Errorf("withdrawn = %+v, want the science lead's row", withdrawn)
-		}
-		if rr := it.do("sig", "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID),
-			model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}); rr.Code != http.StatusNotFound {
-			t.Errorf("deciding the withdrawn row = %d %s, want 404", rr.Code, rr.Body)
-		}
-		if rr := it.do("edda", "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", first.ID),
-			model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}); rr.Code != http.StatusConflict {
-			t.Errorf("taking the refusal back = %d %s, want 409", rr.Code, rr.Body)
-		}
-
-		// Round 1's findings do not count, for either gate.
-		it.refused(id, "sam", "POST", intake+"/gate1", map[string]any{"value": "yes"}, 409, "Record a litmus test for this round")
-		it.refused(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-09"}, 409, "Pre-research starts")
-		it.ok(id, "sam", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-10-09"})
-		it.ok(id, "sam", "POST", intake+"/gate1", map[string]any{"value": "yes"})
-		it.refused(id, "sam", "POST", intake+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")}, 409, "Record the pre-research findings")
-		it.refused(id, "sam", "POST", intake+"/close", nil, 400, "")
-		it.refused(id, "sam", "POST", intake+"/close", map[string]any{"reason": " "}, 422, "Say why")
-		it.refused(id, "rob", "POST", intake+"/close", map[string]any{"reason": "x"}, 403, "only sam")
-
-		if verdict == "reject" {
-			c = it.ok(id, "sam", "POST", intake+"/close", map[string]any{"reason": "no longer news"})
-			it.at(c, model.IntakeKilled, model.StepDone)
-			continue
-		}
-		it.ok(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-10"})
-		c = it.ok(id, "sam", "POST", intake+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")})
-		it.refused(id, "sam", "POST", intake+"/close", map[string]any{"reason": "x"}, 409, "are deciding on this idea")
-		it.decided(c, "edda", "editor", "approve", "")
-		if out := it.decided(c, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
-			t.Fatalf("round 2 promoted to %q", out.PromotedTo)
-		}
-	}
-}
-
 // TestRefusedPromotionLeavesNothing takes the proposed key away before the
 // second sign-off. Neither the project nor the sign-off is recorded, and the
 // adopter gets out of it by changing the key.

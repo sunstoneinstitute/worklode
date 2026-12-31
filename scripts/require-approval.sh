@@ -4,7 +4,7 @@
 # (WL-REQ-124). promote-prod.yml runs it before it touches anything. Every
 # doubt is a no: a missing setting, a server that cannot be reached, an answer
 # that is not the approvals, a review still open, an approval of another
-# revision or by another role.
+# revision or by another role, an approval that names nobody who gave it.
 #
 # Usage: require-approval.sh <entity-kind> <entity-id> <revision> <required-role>
 # Reads WORKLODE_URL and WORKLODE_TOKEN from the environment.
@@ -38,7 +38,7 @@ rows="$(jq -c --arg kind "$kind" --arg id "$id" --arg revision "$revision" --arg
      | select(if .review_kind == "impact"
               then .subject_revision | startswith($revision + "+")
               else .subject_revision == $revision end)
-     | {review_kind, state, lane, by: .resolving_actor,
+     | {review_kind, state, lane, by: (.resolving_actor // ""),
         counts: (.review_kind == "review" and .required_role == $role),
         alone: ((.created_by // "worklode") != "worklode" and .created_by == .resolving_actor)}]' <<<"$answer")" \
     || refuse "Worklode's answer could not be read, so the approval of $kind $id cannot be checked."
@@ -51,8 +51,11 @@ if ! jq -e 'all(.[]; .state == "approved")' <<<"$rows" >/dev/null; then
         | (if .lane == "" then .review_kind else .lane end) + " is " + (.state | gsub("_"; " "))] | join(", ")' <<<"$rows")"
     refuse "$kind $id is not approved at $revision: $open. The reviewers decide it in Worklode."
 fi
-if ! jq -e 'any(.[]; .counts and (.alone | not))' <<<"$rows" >/dev/null; then
-    who="$(jq -r '[.[] | select(.counts) | .by] | unique | join(" and ")' <<<"$rows")"
+if ! jq -e 'any(.[]; .counts and .by != "")' <<<"$rows" >/dev/null; then
+    refuse "Worklode does not say who approved $kind $id at $revision, so it does not count. Ask again: lode approval add $kind $id --lane prod-2 --role $role --revision $revision"
+fi
+if ! jq -e 'any(.[]; .counts and .by != "" and (.alone | not))' <<<"$rows" >/dev/null; then
+    who="$(jq -r '[.[] | select(.counts and .by != "") | .by] | unique | join(" and ")' <<<"$rows")"
     refuse "$who asked for this approval and gave it too, so nobody else has looked at $kind $id. Somebody else asks for it: lode approval add $kind $id --lane prod-2 --role $role --revision $revision"
 fi
 echo "$kind $id is approved at $revision."

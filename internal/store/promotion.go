@@ -1,7 +1,8 @@
 // promotion.go is what an editorial sign-off sets in motion (WL-REQ-1609,
 // WL-REQ-1610). The last approval on the current dossier creates the project
 // in the transaction that records the approval, so either both exist or
-// neither does. A refusal sends the idea back to Selection.
+// neither does. A refusal ends the round and leaves the idea with the role that
+// refused.
 package store
 
 import (
@@ -35,6 +36,8 @@ func (c *dossierRules) mayDecide(a *Approval, actorID string, _ []string, _ bool
 		return err
 	}
 	switch {
+	case c.Refusal != nil:
+		return c.notYourMove(ErrProcess)
 	case c.Phase != model.IntakeEditorial:
 		return intakeRefusal(ErrProcess, "This idea is back in Selection. A new sign-off is asked for when it passes Gate 2 again.")
 	case a.SubjectRevision != c.Revision:
@@ -132,8 +135,7 @@ func editorialLanes(flows []model.ApprovalFlow) []model.ApprovalRequirement {
 }
 
 // afterDossierDecision promotes the idea when every sign-off stands on the
-// current dossier, and sends it back to Selection when one refuses. It
-// returns the id of the project it created, "" for none.
+// current dossier, and ends the round when one refuses. It returns the id of the project it created, "" for none.
 func afterDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) (string, error) {
 	c, err := lockIntake(tx, a.EntityID)
 	if errors.Is(err, ErrNotFound) {
@@ -149,7 +151,7 @@ func afterDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) (string, erro
 		}
 	}
 	if a.State != "approved" {
-		return "", sendBack(tx, c, a, in)
+		return "", withdrawSignOffs(tx, c, a, in)
 	}
 	for _, other := range currentSignOffs(&c.IntakeCandidate) {
 		if other.State != "approved" {
@@ -159,9 +161,9 @@ func afterDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) (string, erro
 	return promoteIdea(tx, c, in)
 }
 
-// sendBack returns an idea to Selection for another round: the sign-offs
-// nobody gave yet are withdrawn, and Gate 1 is asked afresh.
-func sendBack(tx *sql.Tx, c *intakeState, a *Approval, in DecideInput) error {
+// withdrawSignOffs takes back the sign-offs nobody gave yet when a refuses the
+// dossier. So the first refusal decides which role owns the next move.
+func withdrawSignOffs(tx *sql.Tx, c *intakeState, a *Approval, in DecideInput) error {
 	for _, other := range currentSignOffs(&c.IntakeCandidate) {
 		if other.ID == a.ID || other.State != "awaiting" {
 			continue
@@ -176,10 +178,7 @@ func sendBack(tx *sql.Tx, c *intakeState, a *Approval, in DecideInput) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE ideas SET round = round + 1 WHERE task = $1`, c.Task.ID); err != nil {
-		return fmt.Errorf("start the next round of %s: %w", c.Task.ID, err)
-	}
-	return poseGate(tx, c, intakeGate1)
+	return nil
 }
 
 // promotedProjectID is the id of the project a proposal becomes.

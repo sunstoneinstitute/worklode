@@ -500,12 +500,13 @@ func scanApproval(row rowScanner) (*Approval, error) {
 // 'changes_requested', both counting as open — for one lane of one entity;
 // ErrNotFound otherwise. It replaces OpenApprovalForEntity: with WL-REQ-124's
 // lanes, "the" open row of an entity is no longer a single thing. The PR
-// ingest reads lane "". ORDER BY id DESC is a deterministic tiebreak, not a
+// ingest reads lane "". An impact question is no review and never the answer.
+// ORDER BY id DESC is a deterministic tiebreak, not a
 // selector: the key keeps at most one open row per lane in practice.
 func OpenApprovalForLane(tx *sql.Tx, entityKind, entityID, lane string) (*Approval, error) {
 	a, err := scanApproval(tx.QueryRow(
 		`SELECT `+approvalColumns+` FROM approvals
-		 WHERE entity_kind = $1 AND entity_id = $2 AND lane = $3
+		 WHERE entity_kind = $1 AND entity_id = $2 AND lane = $3 AND review_kind = 'review'
 		   AND state IN ('awaiting', 'changes_requested')
 		 ORDER BY id DESC LIMIT 1`,
 		entityKind, entityID, lane))
@@ -1277,11 +1278,19 @@ func (s *Store) HasInboxItems(ctx context.Context, actorID string) (bool, error)
 			UNION ALL
 
 			-- WL-REQ-1769 buckets 4-5: active-state work assigned to or created by
-			-- the actor
+			-- the actor. An idea that was sent back waits for the role that did so
+			-- and not for its adopter (WL-REQ-1609)
 			SELECT 1 FROM tasks t
 			 WHERE t.deleted_at IS NULL
 			   AND t.state IN ('ready', 'in_progress', 'in_review')
-			   AND (t.assignee = $1 OR t.created_by = $1)
+			   AND (t.created_by = $1 OR t.assignee = $1 AND t.id NOT IN (SELECT i.task`+intakeSentBackFrom+`))
+
+			UNION ALL
+
+			-- WL-REQ-1769 bucket 4: ideas sent back by a role the actor holds
+			SELECT 1`+intakeSentBackFrom+`
+			   AND t.state IN ('ready', 'in_progress', 'in_review')
+			   AND (SELECT coalesce(groups @> to_jsonb(r.required_role), false) FROM actors WHERE id = $1)
 
 			UNION ALL
 
