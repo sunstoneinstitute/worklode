@@ -65,13 +65,14 @@ describe("TaskList", () => {
   it("rolls a refused state change back and shows the server's message", async () => {
     const user = userEvent.setup()
     const message = "task WL-1 cannot move from in_progress to merged"
+    const shown = "Task WL-1 cannot move from in_progress to merged."
     server.use(http.patch("/api/v1/tasks/:id", () => HttpResponse.json({ error: message }, { status: 400 })))
     await renderApp("/tasks")
     const row = await screen.findByRole("row", { name: /Draft launch copy/ })
     await user.click(within(row).getByRole("button", { name: "In progress" }))
     await user.click(screen.getByRole("option", { name: "Merged" }))
 
-    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(await screen.findByText(shown)).toBeInTheDocument()
     const state = screen.getByRole("row", { name: /Draft launch copy/ }).querySelector('[data-column-id="state"]')
     expect(state).toHaveTextContent("In progress")
   })

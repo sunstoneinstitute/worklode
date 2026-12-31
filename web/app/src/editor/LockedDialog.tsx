@@ -1,9 +1,9 @@
 import { useRef, useState } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
-import { toast } from "sonner"
 import { type BodyLock, type LockKind, unlockBody } from "@/api/mutations"
 import { useCrew } from "@/api/queries"
 import { CloseIcon } from "@/components/icons"
+import { tellFailure } from "@/lib/corner"
 import { Dialog, DialogDescription, DialogOverlay, DialogPortal, DialogTitle } from "@/components/ui/dialog"
 
 // ConfirmDialog's look (confirm-dialog.tsx)
@@ -49,8 +49,8 @@ export function LockedDialog({
     try {
       await unlockBody(kind, id)
       setStep("unlocked")
-    } catch {
-      toast.error("Couldn't unlock it")
+    } catch (error) {
+      tellFailure("unlock it", error as Error)
     } finally {
       setUnlocking(false)
     }

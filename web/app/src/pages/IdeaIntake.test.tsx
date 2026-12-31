@@ -92,7 +92,7 @@ describe("/ideas/$ideaId/intake", () => {
     await renderApp(`/ideas/${SHARED}/intake`)
     await user.click(await screen.findByRole("button", { name: "Park" }))
 
-    expect(await screen.findByText("decision refused")).toBeInTheDocument()
+    expect(await screen.findByText("Decision refused.")).toBeInTheDocument()
     await waitFor(() => expect(steps()).toContain("Decision(to do)"))
     expect(screen.queryByText("Decision recorded: Parked")).not.toBeInTheDocument()
   })

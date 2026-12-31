@@ -69,7 +69,8 @@ export function AcceptDrafts({ page, onDone }: { page: DocPage; onDone: (outcome
         disabledReason={page.drafts?.accept?.reason}
         onConfirm={async () => onDone(await accept.mutateAsync(mine))}
       >
-        Accept {count(mine.length, "draft")}
+        {/* Disabled, with the reason, when none of them is the reader's */}
+        Accept {mine.length > 0 ? count(mine.length, "draft") : "drafts"}
       </TwoStepButton>
       {mine.length > 0 ? (
         <div className="flex flex-wrap gap-x-4 gap-y-1">
