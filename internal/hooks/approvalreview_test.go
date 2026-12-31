@@ -108,9 +108,9 @@ func text(s string) *string {
 }
 
 // TestReviewOfTheRequestOfGitHub: the review GitHub itself opened with the pull
-// request waits for the reviewer it names, at the commit the branch is at now,
-// and its reviewer does not give the sign-off of a role beside it. A request on
-// GitHub does not change whom somebody asked in Worklode.
+// request is given by any reviewer there, also by one it did not name, who does
+// not give the sign-off of a role beside it. A request on GitHub does not
+// change whom somebody asked in Worklode.
 func TestReviewOfTheRequestOfGitHub(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -135,10 +135,7 @@ func TestReviewOfTheRequestOfGitHub(t *testing.T) {
 		}
 	}
 	reviewed(t, e, "carol", "carol", "approved", syncHeadSHA)
-	reviewed(t, e, "bob-old", "bob", "approved", prHeadSHA)
-	states("bob-actor awaiting , analysis-reviewers awaiting ")
-	reviewed(t, e, "bob", "bob", "approved", syncHeadSHA)
-	states("bob-actor approved bob-actor, analysis-reviewers awaiting ")
+	states("bob-actor approved carol-actor, analysis-reviewers awaiting ")
 }
 
 // TestReviewNeverAnswersAnImpactQuestion (WL-REQ-124): whether an earlier
