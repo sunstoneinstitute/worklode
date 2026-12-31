@@ -112,7 +112,7 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	}
 	g.proc.check()
 	g.h.spring(pr.task, duringAsk)
-	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, UpdatedAt: pr.updated, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
+	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
 	if !out.Open {
 		return out, nil
 	}

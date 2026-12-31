@@ -290,13 +290,9 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 				p = nil // without that the rules may not merge it, nor give it up
 			}
 		}
-		if err == nil && pr != nil && pr.Open {
-			var by string
-			by, err = r.theirDraft(ctx, s, Yes{Number: pr.Number, HeadSHA: pr.HeadSHA, Draft: pr.Draft, UpdatedAt: pr.UpdatedAt})
-			if r.askedGitHub(ctx, "read whose draft the pull request of "+s.Task+" is", err); by != "" {
-				pr.NotYet = notYet(pr.Number, by)
-			}
-			if err != nil {
+		if err == nil && pr != nil {
+			pr.Theirs, err = r.theirs(ctx, s, Yes{Number: pr.Number, OpenedBy: pr.OpenedBy, Draft: pr.Draft}, false)
+			if r.askedGitHub(ctx, "read whose the pull request of "+s.Task+" is", err); err != nil {
 				p = nil
 			}
 		}

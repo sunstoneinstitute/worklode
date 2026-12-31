@@ -518,6 +518,16 @@ func TestYes(t *testing.T) {
 		"a draft": {func(h *hub) {
 			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","draft":true`)
 		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA, Draft: true}},
+		"one that a person opened": {func(h *hub) {
+			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","user":{"login":"carol"}`)
+		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA, OpenedBy: "carol"}},
+		"one that an App opened": {func(h *hub) {
+			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","user":{"login":"our-app[bot]"}`)
+		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA}},
+		"one that a person with the runner's login opened": {func(h *hub) {
+			h.reply["POST /graphql"] = `{"data":{"viewer":{"login":"carol"}}}`
+			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","user":{"login":"carol"}`)
+		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA}},
 		"in the queue": {func(h *hub) {
 			h.reply["GET "+repoPath+"/rules/branches/main"] = `[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}]`
 			h.reply["GET "+repoPath+"/issues/7/events"] = `[{"event":"added_to_merge_queue"},{"event":"removed_from_merge_queue"},{"event":"added_to_merge_queue"}]`
@@ -531,9 +541,6 @@ func TestYes(t *testing.T) {
 			}
 			h.reply["GET "+repoPath+"/collaborators/mallory/permission"] = `{"permission":"read"}`
 			tc.set(h)
-			if tc.want.Number != 0 {
-				tc.want.UpdatedAt = time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
-			}
 			if got, err := h.client("").Yes(t.Context(), "b", 0); err != nil || got != tc.want {
 				t.Errorf("GitHub says %+v, %v", got, err)
 			}

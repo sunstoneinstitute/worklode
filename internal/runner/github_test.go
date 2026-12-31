@@ -504,6 +504,14 @@ func TestOpenPullRequest(t *testing.T) {
 		t.Errorf("update: %v, sent %s", err, h.sent[patch])
 	}
 	sent := h.sent[patch]
+	h.reply["POST /graphql"] = `{"data":{"viewer":{"login":"our-app[bot]"}}}`
+	h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","user":{"login":"carol"}`)
+	if pr, err := g.OpenPullRequest(t.Context(), "b", "Newer", "B", runner.Own{}); err != nil || pr.OpenedBy != "carol" || h.sent[pulls]+h.sent[patch] != sent {
+		t.Errorf("one that carol has opened: %+v, %v, sent %s", pr, err, h.sent[patch])
+	}
+	if pr := h.pr(g); pr.OpenedBy != "carol" || len(pr.Checks) > 0 {
+		t.Errorf("one that carol has opened is %+v", pr)
+	}
 	h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"closed"`)
 	if _, err := g.OpenPullRequest(t.Context(), "b", "T", "B", runner.Own{}); err != nil || !strings.Contains(h.sent[pulls], `"head":"b"`) || !strings.Contains(h.sent[pulls], `"base":"main"`) || !strings.Contains(h.sent[pulls], `"draft":true`) {
 		t.Errorf("open after a closed one: %v, sent %s", err, h.sent[pulls])

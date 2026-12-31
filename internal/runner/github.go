@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -165,8 +166,12 @@ func (g *GitHubREST) send(ctx context.Context, method, target string, in any) (b
 		return nil, "", fail(err)
 	}
 	defer resp.Body.Close()
+	next = nextPage(resp.Header.Get("Link"))
+	if next != "" && !strings.HasPrefix(next, g.cfg.BaseURL+"/") {
+		next = "" // the token goes nowhere else
+	}
 	if resp.StatusCode == http.StatusNotModified && was.etag != "" {
-		return was.body, was.next, nil
+		return was.body, cmp.Or(next, was.next), nil // a full page stays the same when the next one begins
 	}
 	body, err = io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
 	if err != nil {
@@ -179,10 +184,6 @@ func (g *GitHubREST) send(ctx context.Context, method, target string, in any) (b
 		return nil, "", fail(errTooMuch)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		next = nextPage(resp.Header.Get("Link"))
-		if next != "" && !strings.HasPrefix(next, g.cfg.BaseURL+"/") {
-			next = "" // the token goes nowhere else
-		}
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		g.strikes = 0
@@ -409,6 +410,7 @@ type pull struct {
 	Body           string    `json:"body"`
 	Merged         bool      `json:"merged"`
 	Draft          bool      `json:"draft"`
+	User           person    `json:"user"`
 	MergeCommitSHA string    `json:"merge_commit_sha"`
 	Mergeable      *bool     `json:"mergeable"`
 	MergeableState string    `json:"mergeable_state"`
@@ -489,6 +491,9 @@ func (g *GitHubREST) PullRequest(ctx context.Context, branch string, number int6
 	if !pr.Open {
 		pr.Conflicting = false
 		return pr, nil
+	}
+	if pr.OpenedBy, err = g.openedBy(ctx, p); err != nil || pr.OpenedBy != "" {
+		return pr, err
 	}
 	rules, err := g.branchRules(ctx)
 	if err != nil {
@@ -688,6 +693,9 @@ func (g *GitHubREST) OpenPullRequest(ctx context.Context, branch, title, body st
 			return nil, err
 		}
 	case p.Title != title || p.Body != body:
+		if by, err := g.openedBy(ctx, p); err != nil || by != "" {
+			return &run.PullRequest{Number: p.Number, HeadSHA: p.Head.SHA, Open: true, Draft: p.Draft, OpenedBy: by, UpdatedAt: p.UpdatedAt}, err
+		}
 		in := map[string]any{"title": title, "body": body}
 		if err := g.call(ctx, http.MethodPatch, g.pullPath(p.Number), in, p); err != nil {
 			return nil, err

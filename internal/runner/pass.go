@@ -156,6 +156,7 @@ type Runner struct {
 	leaving    bool
 	paused     bool
 	cut        bool
+	warned     bool // whether warnNamed has looked
 	reopened   bool // whether the meter was opened for what the last runner left
 	lastBeat   time.Time
 	health     map[run.Service]*health
@@ -463,6 +464,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return false, r.leave(ctx)
 	}
 
+	r.warnNamed(ctx, cur.Limits.Tasks)
 	w := newView(cur, asked, boxes)
 	r.sweep(ctx, w)
 	if cur.State == model.RunEnded {

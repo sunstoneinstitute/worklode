@@ -1,6 +1,7 @@
 package runnertest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -54,8 +55,9 @@ type Hub struct {
 	NoDraft, NoReady bool
 	// OneLogin is whether the runner and the persons have the same login.
 	OneLogin bool
-	// Late is whether GitHub does not show yet who made something a draft, or
-	// ready, the last time. Optional.
+	// Late is whether GitHub's list of events is behind: it does not show yet who
+	// made something a draft, or ready, the last time, nor what the merge queue
+	// has. Optional.
 	Late func() bool
 	// NoUnqueue is whether GitHub refuses the runner to take a pull request out
 	// of the merge queue. TooLate is whether it says that it does, and merges it.
@@ -94,11 +96,11 @@ type pull struct {
 	mergedAt            time.Time
 	redeploys           []time.Time
 	says                []word
-	stranger            bool          // somebody else opened it
-	order               string        // who has told GitHub to merge it once its checks pass
-	by                  string        // who ordered the merge it is queued for
-	approved, saw       string        // who approved it, and at which commit
-	turned, before      runner.Turned // by whom it was made a draft or ready last, and the time before
+	order               string          // who has told GitHub to merge it once its checks pass
+	by                  string          // who ordered the merge it is queued for
+	approved, saw       string          // who approved it, and at which commit
+	turned, before      runner.Turned   // by whom it was made a draft or ready last, and the time before
+	listed              run.PullRequest // as the list of events last showed it
 }
 
 // word is what somebody wrote on a pull request.
@@ -174,7 +176,29 @@ func (h *Hub) Body(number int64) string {
 func (h *Hub) Disown(number int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.prs[number-1].stranger = true
+	h.prs[number-1].OpenedBy = Opener
+}
+
+// OpenAs is a person opening a pull request for a branch, if it has none, and
+// says whether they could.
+func (h *Hub) OpenAs(branch, title string, draft bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if p := h.newest(branch); p != nil && p.Open || h.Origin.Head(branch) == "" {
+		return false
+	}
+	p := h.open(branch)
+	p.title, p.Draft, p.OpenedBy = title, draft, Opener
+	return true
+}
+
+// open is a new pull request, as a draft.
+func (h *Hub) open(branch string) *pull {
+	p := &pull{branch: branch, openedAt: h.Clock.Now()}
+	p.Number, p.HeadSHA, p.Open, p.Draft, p.UpdatedAt = int64(len(h.prs)+1), h.Origin.Head(branch), true, true, p.openedAt
+	h.prs = append(h.prs, p)
+	h.play()
+	return p
 }
 
 // MergeAs is a person making a pull request ready and merging it.
@@ -263,9 +287,9 @@ func (h *Hub) Yes(_ context.Context, branch string, number int64) (out runner.Ye
 		if err != nil || p == nil {
 			return err
 		}
-		out = runner.Yes{Number: p.Number, HeadSHA: p.HeadSHA, OpenedAt: p.openedAt, UpdatedAt: p.UpdatedAt, Open: p.Open, Merged: p.Merged, Draft: p.Draft}
-		if p.Open {
-			out.Armed, out.Queued = p.order, p.Queued
+		out = runner.Yes{Number: p.Number, HeadSHA: p.HeadSHA, OpenedAt: p.openedAt, OpenedBy: p.OpenedBy, Open: p.Open, Merged: p.Merged, Draft: p.Draft}
+		if p.Open && p.OpenedBy == "" {
+			out.Armed, out.Queued = p.order, p.listed.Queued
 			if p.saw == p.HeadSHA {
 				out.Approved = p.approved
 			}
@@ -314,7 +338,7 @@ func (h *Hub) Standing(_ context.Context, number int64) (out runner.Standing, er
 		if err != nil {
 			return err
 		}
-		out = runner.Standing{Open: p.Open, HeadSHA: p.HeadSHA, Branch: p.branch, Author: "bot", Own: !p.stranger, Body: p.body, Merged: p.Merged, MergeSHA: p.MergeSHA}
+		out = runner.Standing{Open: p.Open, HeadSHA: p.HeadSHA, Branch: p.branch, Author: cmp.Or(p.OpenedBy, "bot"), Own: p.OpenedBy == "", Body: p.body, Merged: p.Merged, MergeSHA: p.MergeSHA}
 		if h.Lags != nil && h.Lags() {
 			out.MergeSHA = ""
 		}
@@ -378,6 +402,11 @@ func (h *Hub) play() {
 		if p.Queued && now.Sub(p.queuedAt) >= h.QueueTime {
 			p.Queued = false
 			h.land(p, p.queuedAt.Add(h.QueueTime))
+		}
+	}
+	for _, p := range h.prs {
+		if h.Late == nil || !h.Late() {
+			p.listed = p.PullRequest
 		}
 	}
 }
@@ -462,8 +491,11 @@ func (h *Hub) PullRequest(_ context.Context, branch string, number int64) (out *
 		if err != nil || p == nil {
 			return err
 		}
-		pr := p.PullRequest
-		if pr.Open {
+		pr, l := p.PullRequest, p.listed
+		pr.Queued, pr.Dequeued, pr.Dequeues = l.Queued, l.Dequeued, l.Dequeues
+		if pr.OpenedBy != "" { // the runner asks for no more
+			pr.Queued, pr.Dequeued = false, false
+		} else if pr.Open {
 			c := h.check(p)
 			pr.Checks, pr.ChecksDone = []run.Check{c}, c.Conclusion != ""
 			pr.Behind, pr.Conflicting = h.Origin.Behind(pr.HeadSHA), h.Origin.Conflicts(pr.HeadSHA)
@@ -493,16 +525,14 @@ func (h *Hub) OpenPullRequest(_ context.Context, branch, title, body string, own
 			return nil
 		}
 		if p == nil || !p.Open {
-			sha := h.Origin.Head(branch)
-			if sha == "" {
+			if h.Origin.Head(branch) == "" {
 				return &runner.RefusedError{What: "open a pull request", Err: errors.New("there is no such branch")}
 			}
-			p = &pull{branch: branch, openedAt: h.Clock.Now()}
-			p.Number, p.HeadSHA, p.Open, p.Draft, p.UpdatedAt = int64(len(h.prs)+1), sha, true, true, h.Clock.Now()
-			h.prs = append(h.prs, p)
-			h.play()
+			p = h.open(branch)
 		}
-		p.title, p.body = title, body
+		if p.OpenedBy == "" {
+			p.title, p.body = title, body
+		}
 		pr := p.PullRequest
 		out = &pr
 		return nil

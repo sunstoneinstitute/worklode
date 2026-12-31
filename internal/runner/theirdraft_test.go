@@ -1,6 +1,7 @@
 package runner_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -14,9 +15,10 @@ import (
 )
 
 const (
-	theirDraft  = "a person (somebody) made #1 a draft, so it is not to merge yet"
-	howToGoOn   = "For another run to go on with it, request changes on it or name its task"
-	nobodySaysW = "#1 is a draft, and GitHub does not say who made it one, so it is not to merge yet"
+	leftToThem = ". Make it ready if a run should go on with it"
+	theirDraft = "#1 is a draft that somebody made" + leftToThem
+	nobodySays = "#1 is a draft, and GitHub does not say who made it one" + leftToThem
+	mergedSo   = " had made #1 a draft, and it has merged since. Unless they did that themselves, look at what landed."
 )
 
 // moves is a night with one task, whose agents write a file of the default branch
@@ -82,13 +84,13 @@ func TestTheirDraftIsLeftToThem(t *testing.T) {
 			prs, landings := n.hub.Look()
 			a := n.attempt("WL-1")
 			if len(landings) == 1 && landings[0].At.Sub(when) < 2*time.Minute { // before the run could look
-				if !strings.Contains(a.Note, "#1 was a draft when it merged") {
+				if !strings.HasPrefix(a.Note, orThis(tc.by, "somebody")+mergedSo) {
 					t.Errorf("%s, call %d: it merged as a draft, and the note says %q", what, at, a.Note)
 				}
 				continue
 			}
 			note := strings.Replace(theirDraft, "somebody", orThis(tc.by, "somebody"), 1)
-			if len(landings) > 0 || !prs[0].Draft || prs[0].Queued || prs[0].HeadSHA != head || len(a.Agents) != 1 || a.ParkReason != model.ParkTaken || !strings.HasPrefix(a.Note, note) || strings.Count(a.Note, "a draft") != 1 {
+			if len(landings) > 0 || !prs[0].Draft || prs[0].Queued || prs[0].HeadSHA != head || len(a.Agents) != 1 || a.ParkReason != model.ParkTaken || !strings.HasPrefix(a.Note, note) || strings.Count(a.Note, "is a draft") != 1 {
 				t.Errorf("%s, call %d: %d merges, a draft %t, queued %t, moved %t, %d agents: %s %q\n%s", what, at, len(landings), prs[0].Draft, prs[0].Queued, prs[0].HeadSHA != head, len(a.Agents), a.ParkReason, a.Note, n.story())
 			}
 			if err := n.clean(); err != nil {
@@ -118,7 +120,7 @@ func TestTheirDraftMergedFromTheQueue(t *testing.T) {
 	}
 	n.play()
 	a, end := n.attempt("WL-1"), n.server.Record().EndNote
-	const says = "A person (somebody) had made #1 a draft, and it has merged since. Unless they did that themselves, look at what landed."
+	const says = "somebody" + mergedSo
 	if a.State != model.AttemptLanded || a.Note != says || !strings.HasPrefix(end, "WL-1: "+says) {
 		t.Errorf("it came to %s, %q, and the run ends with %q\n%s", a.State, a.Note, end, n.story())
 	}
@@ -139,6 +141,199 @@ func TestStillInTheQueue(t *testing.T) {
 	n.play()
 	if a := n.attempt("WL-1"); a.ParkReason != model.ParkTaken || !strings.HasPrefix(a.Note, "It may still be in the merge queue: the run could not take it out. "+theirDraft) {
 		t.Errorf("it came to %s, %q\n%s", a.ParkReason, a.Note, n.story())
+	}
+}
+
+// TestQueueNotListed has GitHub's list of events not show that the change is in the
+// merge queue, where the run has put it. The run knows that itself, and takes it
+// out before it leaves it to anybody.
+func TestQueueNotListed(t *testing.T) {
+	for what, tc := range map[string]struct {
+		does func(*night)
+		park model.ParkReason
+	}{
+		"a person makes it a draft": {func(n *night) { n.hub.SetDraftAs(1, true) }, model.ParkTaken},
+		"somebody takes the task":   {func(n *night) { n.server.Change(func(r *model.Run) { r.Attempts[0].LeaseLost = true }) }, model.ParkTaken},
+		"somebody requests changes": {func(n *night) { n.hub.Say(1, "ann", "not yet", true) }, model.ParkReview},
+		"a person stops the run":    {func(n *night) { n.server.Stop() }, model.ParkStopped},
+	} {
+		for minutes := 0; minutes <= 6; minutes += 2 {
+			for _, gone := range []bool{false, true} {
+				n := one(t, nil, good)
+				n.hub.Queue, n.hub.QueueTime, n.hub.Late = true, 90*time.Minute, func() bool { return true }
+				n.until(func() bool { return n.attempt("WL-1").State == model.AttemptMerging })
+				n.minutes(minutes)
+				if tc.does(n); gone && n.r != nil {
+					n.gone()
+					n.start()
+				}
+				if end := n.clock.Now().Add(time.Hour); n.r != nil {
+					_ = n.goOn(300, func() bool { return n.clock.Now().After(end) })
+				}
+				prs, landings := n.hub.Look()
+				if a := n.attempt("WL-1"); len(landings) > 0 || prs[0].Queued || a.ParkReason != tc.park && !gone {
+					t.Errorf("%s after %d minutes, gone %t: %d merges, in the queue %t, %s %q\n%s", what, minutes, gone, len(landings), prs[0].Queued, a.ParkReason, a.Note, n.story())
+				}
+			}
+		}
+	}
+}
+
+// TestTheirDraftMergesLater is one that has been left to its person, and merges
+// while the run is still at work. Its note said that it is a draft.
+func TestTheirDraftMergesLater(t *testing.T) {
+	for who, note := range map[string]string{"somebody": theirDraft, "Somebody": nobodySays} {
+		n := newNight(t, runnertest.Limits(), good, "WL-1", "WL-2")
+		n.hub.Checks = func(h runnertest.Head) run.Check { // so that the run is still at work then
+			if h.Branch == runnertest.Branch("WL-2") {
+				return run.Check{Conclusion: "failure", Log: "--- FAIL: TestIt"}
+			}
+			return run.Check{}
+		}
+		n.hub.CheckTime = 40 * time.Minute
+		if note == nobodySays {
+			n.hub.Late = func() bool { return true }
+		}
+		drafted := false
+		n.calls.Fault = func(int, string) runnertest.Fault {
+			if prs, _ := n.hub.Look(); !drafted && len(prs) > 0 && prs[0].Open && !prs[0].Draft {
+				drafted = true
+				n.hub.SetDraftAs(1, true)
+			}
+			return runnertest.None
+		}
+		n.until(func() bool { return n.attempt("WL-1").State == model.AttemptParked })
+		if a := n.attempt("WL-1"); !strings.HasPrefix(a.Note, note) {
+			t.Errorf("the note says %q", a.Note)
+		}
+		n.hub.MergeAs(1)
+		n.until(func() bool { return n.server.Record().EndedAt != nil })
+		a, end := n.attempt("WL-1"), n.server.Record().EndNote
+		if !strings.HasPrefix(a.Note, who+mergedSo) || strings.Contains(a.Note, leftToThem) || strings.Count(end, who+mergedSo) != 1 || !strings.HasPrefix(end, "WL-1: ") {
+			t.Errorf("the note says %q, and the run ends with %q\n%s", a.Note, end, n.story())
+		}
+	}
+}
+
+// TestFasterThanTheRun has a person make the pull request a draft right before the
+// run does something with it, after it has looked: it makes that a draft itself, or
+// ready.
+func TestFasterThanTheRun(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		n, landed, did := moves(t), false, false
+		n.hub.UpToDate = true
+		if late {
+			n.hub.Late = func() bool { return did }
+		}
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			if name == "github.Merge" && !landed {
+				landed = true
+				n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{"same.txt": "theirs"}})
+			}
+			if name == "github.SetDraft" && landed && !did {
+				did = true
+				n.hub.SetDraftAs(1, true)
+			}
+			return runnertest.None
+		}
+		n.play()
+		if a := n.attempt("WL-1"); !did || a.ParkReason != model.ParkTaken || len(n.startedFor("WL-1")) != 1 || len(n.hub.Merges()) > 0 {
+			t.Errorf("late %t: it came to %s %q with %d agents\n%s", late, a.ParkReason, a.Note, len(a.Agents), n.story())
+		}
+	}
+
+	n, polled, did := one(t, nil, good), 0, false
+	n.calls.Fault = func(at int, name string) runnertest.Fault {
+		prs, _ := n.hub.Look()
+		switch {
+		case did || len(prs) == 0 || n.clock.Now().Minute() < 19:
+		case name == "github.PullRequest":
+			polled = at
+		case polled > 0 && !strings.HasPrefix(name, "github."):
+			did = true
+			n.hub.SetDraftAs(1, false)
+			n.hub.SetDraftAs(1, true)
+		}
+		return runnertest.None
+	}
+	n.play()
+	if a := n.attempt("WL-1"); !did || a.Note != theirDraft || len(n.hub.Merges()) > 0 {
+		t.Errorf("before it makes it ready: it came to %s %q\n%s", a.ParkReason, a.Note, n.story())
+	}
+}
+
+// oldHub answers the first look after each change of a draft by the run with what
+// was before it.
+type oldHub struct {
+	*runnertest.Hub
+	old  run.PullRequest
+	left int
+}
+
+func (h *oldHub) SetDraft(ctx context.Context, number int64, draft bool) error {
+	h.left = 1
+	return h.Hub.SetDraft(ctx, number, draft)
+}
+
+func (h *oldHub) PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error) {
+	pr, err := h.Hub.PullRequest(ctx, branch, number)
+	if err != nil || pr == nil || !pr.Open {
+		return pr, err
+	}
+	if h.left > 0 {
+		h.left--
+		now := *pr
+		now.Draft, now.UpdatedAt = h.old.Draft, h.old.UpdatedAt
+		return &now, nil
+	}
+	h.old = *pr
+	return pr, nil
+}
+
+// TestOwnDraftOnAnOldAnswer has nobody but the run touch the pull request.
+func TestOwnDraftOnAnOldAnswer(t *testing.T) {
+	for _, oneLogin := range []bool{false, true} {
+		n, landed := moves(t), false
+		n.hub.UpToDate, n.hub.OneLogin = true, oneLogin
+		n.cfg.GitHub = &oldHub{Hub: n.hub}
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			if !landed && name == "github.Merge" {
+				landed = true
+				n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{"same.txt": "theirs"}})
+			}
+			return runnertest.None
+		}
+		n.play()
+		if a := n.attempt("WL-1"); a.State != model.AttemptLanded {
+			t.Errorf("one login %t: it came to %s %q\n%s", oneLogin, a.ParkReason, a.Note, n.story())
+		}
+	}
+}
+
+// TestOpenedBySomebodyElse has GitHub fail to open the pull request that the run
+// asks for, once. A person sees its branch and opens one, which is theirs.
+func TestOpenedBySomebodyElse(t *testing.T) {
+	for _, draft := range []bool{false, true} {
+		for _, fault := range []runnertest.Fault{runnertest.Fail, runnertest.Kill, runnertest.None} {
+			n, did := one(t, nil, good), false
+			n.calls.Fault = func(_ int, name string) runnertest.Fault {
+				if did || name != "github.OpenPullRequest" {
+					return runnertest.None
+				}
+				did = n.hub.OpenAs(runnertest.Branch("WL-1"), "carol's", draft)
+				return fault
+			}
+			n.start()
+			n.play2()
+			prs, landings := n.hub.Look()
+			a := n.attempt("WL-1")
+			if len(prs) != 1 || len(landings) > 0 || prs[0].Title != "carol's" || prs[0].Draft != draft || a.ParkReason != model.ParkTaken || !strings.HasPrefix(a.Note, "carol opened #1 for its branch, so a run leaves it to them") || len(n.startedFor("WL-1")) != 1 {
+				t.Errorf("draft %t, %v: %d merges of %+v, and it came to %s %q\n%s", draft, fault, len(landings), prs, a.ParkReason, a.Note, n.story())
+			}
+			if n.remote.At(prs[0].HeadSHA)["WL-1/a.go"] == "" && len(n.remote.At(prs[0].HeadSHA)) == 0 {
+				t.Errorf("draft %t, %v: the work of the run is not on its branch", draft, fault)
+			}
+		}
 	}
 }
 
@@ -171,7 +366,7 @@ func before(t *testing.T, how string, left func(*runnertest.Hub)) *night {
 }
 
 // TestTheirDraftOutlivesTheRun is a draft that the run finds. It goes on with one
-// that a run has left, and with a person's when somebody asks for work on it.
+// that a run has left, and never with a person's, whatever it is asked.
 func TestTheirDraftOutlivesTheRun(t *testing.T) {
 	ready := func(h *runnertest.Hub) { _ = h.SetDraft(t.Context(), 1, false) }
 	again := func(h *runnertest.Hub) { ready(h); _ = h.SetDraft(t.Context(), 1, true) }
@@ -188,11 +383,13 @@ func TestTheirDraftOutlivesTheRun(t *testing.T) {
 		"a ready one":                                          {"half done", ready, true, ""},
 		"a person's":                                           {"half done", theirs, false, theirDraft},
 		"a person's that was finished":                         {"finished", theirs, false, theirDraft},
-		"a person's whose task the run names":                  {"named", theirs, true, ""},
-		"a person's, and somebody requests changes":            {"sent back", theirs, true, "a review is open"},
-		"one that anybody may have made, all with one login":   {"half done", shared, false, "a person (carol) made #1 a draft"},
+		"a person's whose task the run names":                  {"named", theirs, false, theirDraft},
+		"a person's, and somebody requests changes":            {"sent back", theirs, false, theirDraft},
+		"one that a run left, and somebody requests changes":   {"sent back", again, true, "a review is open"},
+		"one that anybody may have made, all with one login":   {"half done", shared, false, "#1 is a draft that carol made" + leftToThem},
 		"the same, and the run opened it as a draft":           {"half done", func(h *runnertest.Hub) { h.OneLogin = true }, true, ""},
-		"the same, and somebody asks for work":                 {"named", shared, true, ""},
+		"the same, and somebody asks for work":                 {"named", shared, false, "#1 is a draft that carol made" + leftToThem},
+		"one that a person opened":                             {"half done", func(h *runnertest.Hub) { h.Disown(1) }, false, "carol opened #1 for its branch, so a run leaves it to them"},
 		"a finished one that the earlier run could not finish": {"finished", func(*runnertest.Hub) {}, true, ""},
 	} {
 		n := before(t, tc.how, tc.left)
@@ -214,20 +411,17 @@ func TestTheirDraftOutlivesTheRun(t *testing.T) {
 	}
 }
 
-// TestRequestedChangesHoldTheMerge is a person's draft on which somebody
-// requested changes. The run makes them, makes it ready, and does not merge it,
-// although nothing else holds it.
-func TestRequestedChangesHoldTheMerge(t *testing.T) {
-	n := before(t, "half done", func(h *runnertest.Hub) {
-		h.SetDraftAs(1, false)
-		h.SetDraftAs(1, true)
-		h.Say(1, "ann", "rename a.txt", true)
-	})
-	n.play()
-	a, prs := n.attempt("WL-7"), n.hub.PRs()
-	shown, _ := n.hub.Look()
-	if prs != 1 || len(n.startedFor("WL-7")) != 1 || a.HeadSHA == a.Earlier.HeadSHA || shown[0].Merged || shown[0].Draft || a.ParkReason != model.ParkReview || !strings.Contains(a.Note, "a review is open on its pull request") {
-		t.Errorf("it came to %s %s %q, a draft %t\n%s", a.State, a.ParkReason, a.Note, shown[0].Draft, n.story())
+// TestNamedAndTheirs names two tasks for a run that does one at a time. It says at
+// once that a person has the second one.
+func TestNamedAndTheirs(t *testing.T) {
+	n := before(t, "sent back", func(h *runnertest.Hub) { h.SetDraftAs(1, false); h.SetDraftAs(1, true) })
+	n.server.Change(func(r *model.Run) { r.Limits.Tasks = []string{"WL-1", "WL-7"} })
+	n.start()
+	if _, _, err := n.pass(); err != nil {
+		t.Fatal(err)
+	}
+	if said := strings.Join(n.lines(), "\n"); strings.Count(said, "WL-7: "+theirDraft+".") != 1 {
+		t.Errorf("it says %s", said)
 	}
 }
 
@@ -255,7 +449,7 @@ func TestDiesAroundItsDraft(t *testing.T) {
 			if killed == "" {
 				break
 			}
-			if a := n.attempt("WL-1"); a.ParkReason == model.ParkTaken || strings.Contains(a.Note, "person (") {
+			if a := n.attempt("WL-1"); a.ParkReason == model.ParkTaken || strings.Contains(a.Note, leftToThem) {
 				t.Errorf("gone %t, killed at call %d (%s): it came to %s %q\n%s", gone, at, killed, a.ParkReason, a.Note, n.story())
 			}
 
@@ -447,7 +641,9 @@ func TestTurned(t *testing.T) {
 			runner.Turned{Draft: true, At: at(3), By: ours, Us: true}},
 		"it is ready":       {ours, event("convert_to_draft", "ann", 1) + "," + event("ready_for_review", ours, 2), runner.Turned{At: at(2), By: ours, Us: true}},
 		"a person's login":  {"ann", event("convert_to_draft", "ann", 1), runner.Turned{Draft: true, At: at(1), By: "ann", Us: true, Shared: true}},
-		"nobody knows ours": {"", event("convert_to_draft", ours, 1), runner.Turned{Draft: true, At: at(1), By: ours, Shared: true}},
+		"another App":       {"ann", event("convert_to_draft", ours, 1), runner.Turned{Draft: true, At: at(1), By: ours, Us: true}},
+		"nobody knows ours": {"", event("convert_to_draft", "ann", 1), runner.Turned{Draft: true, At: at(1), By: "ann"}},
+		"one who is gone":   {ours, `{"event":"convert_to_draft","created_at":"2026-01-02T01:00:00Z","actor":null}`, runner.Turned{Draft: true, At: at(1), By: "?"}},
 	} {
 		t.Run(what, func(t *testing.T) {
 			h := newHub(t)
@@ -463,6 +659,38 @@ func TestTurned(t *testing.T) {
 		h.reply["GET "+repoPath+"/issues/7/events"], h.code["GET "+repoPath+"/issues/7/events"] = `{}`, http.StatusBadGateway
 		if got, err := h.client("").Turned(t.Context(), 7); err == nil {
 			t.Errorf("GitHub says %+v", got)
+		}
+	})
+	t.Run("on a page that was not there before", func(t *testing.T) {
+		// A full page stays the same when the next one begins, and so does its
+		// ETag. Only the Link header tells of the next one.
+		h, more := newHub(t), false
+		page := "[" + strings.TrimSuffix(strings.Repeat(event("labeled", "ann", 1)+",", 100), ",") + "]"
+		h.reply["POST /graphql"] = `{"data":{"viewer":{"login":"` + ours + `"}}}`
+		h.extra = func(w http.ResponseWriter, r *http.Request) bool {
+			switch {
+			case !strings.HasSuffix(r.URL.Path, "/issues/7/events"):
+				return false
+			case r.URL.Query().Get("page") == "2":
+				fmt.Fprintf(w, "[%s]", event("convert_to_draft", "ann", 3))
+				return true
+			case more:
+				w.Header().Set("Link", fmt.Sprintf(`<%s%s/issues/7/events?per_page=100&page=2>; rel="next"`, h.srv.URL, repoPath))
+			}
+			if w.Header().Set("ETag", `"1"`); r.Header.Get("If-None-Match") == `"1"` {
+				w.WriteHeader(http.StatusNotModified)
+				return true
+			}
+			fmt.Fprint(w, page)
+			return true
+		}
+		g := h.client("")
+		if got, err := g.Turned(t.Context(), 7); err != nil || got.Draft {
+			t.Fatalf("GitHub says %+v, %v", got, err)
+		}
+		more = true
+		if got, err := g.Turned(t.Context(), 7); err != nil || !got.Draft || got.By != "ann" {
+			t.Errorf("GitHub says %+v, %v", got, err)
 		}
 	})
 }

@@ -280,6 +280,13 @@ that the run cannot make a draft gets no push. The work is then kept in a copy.
 If somebody orders the merge in the seconds of a push, and GitHub merges before
 the run can take that back, the report begins with that.
 
+A draft that a person made is theirs until somebody makes it ready again. No
+run pushes to it or merges it, also when its task is named with --task or a
+review requests changes on it. So is a pull request that a person has opened for
+the branch of a task. GitHub says who did either. With --allow-user-token a
+person and the run have the same login. The next run then also leaves alone what
+an earlier one made a draft again and did not finish.
+
 Without a merge queue, nothing tests a change together with what landed after
 its checks. The runner then rebases it and waits for its checks again, unless
 one of the two changed documents only.
