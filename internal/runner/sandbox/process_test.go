@@ -46,7 +46,7 @@ func TestEnvironmentIsTheMeters(t *testing.T) {
 		t.Errorf("the socket is %s here and %s for the meter", SocketName, meter.SocketName)
 	}
 	p, m := newProject(t), newMeter(t)
-	l, err := NewProcess(ProcessConfig{Dir: t.TempDir(), Path: []string{newBin(t)}, Sockets: m.sockets})
+	l, err := NewProcess(ProcessConfig{Dir: t.TempDir(), Path: []string{newBin(t)}, Sockets: m.sockets, Logs: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestProcess(t *testing.T) {
 	launcherTest{
 		open: func(t *testing.T, m *fakeMeter) runner.Launcher {
 			t.Helper()
-			l, err := NewProcess(ProcessConfig{Dir: dir, Path: []string{bin}, Sockets: m.sockets})
+			l, err := NewProcess(ProcessConfig{Dir: dir, Path: []string{bin}, Sockets: m.sockets, Logs: t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
 			}

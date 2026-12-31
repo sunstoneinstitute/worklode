@@ -42,6 +42,9 @@ type ProcessConfig struct {
 	// directory for it.
 	Path    []string
 	Sockets func(agentID int64) string
+	// Logs is the directory that keeps the end of every agent's log, as
+	// <agent>.log, when its sandbox is removed. Empty keeps none.
+	Logs string
 	// Unsandboxed must be set to use a Process outside tests. Whoever sets it
 	// lets the agent do anything the runner may do.
 	Unsandboxed bool
@@ -371,6 +374,7 @@ func (p *Process) Remove(_ context.Context, agentID int64) error {
 	if r.alive() {
 		return fmt.Errorf("agent %d is still running", agentID)
 	}
+	keepLog(r.Workspace, p.cfg.Logs, agentID)
 	if err := removeWorkspace(r.Workspace); err != nil {
 		return fmt.Errorf("remove the workspace of agent %d: %w", agentID, err)
 	}
