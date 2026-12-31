@@ -1,4 +1,4 @@
-import { type ReactNode, createContext, use, useLayoutEffect, useRef, useState } from "react"
+import { type ReactNode, createContext, use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import { sentence } from "@/lib/investigation"
 import { ActProblem, PROBLEM_TEXT } from "./act-problem"
 
@@ -19,14 +19,28 @@ export function Refused({ error }: { error: Error | null | undefined }) {
  * meanwhile, a newer version, a stage that moved on. The refusal such an act
  * met would go with its form or button. It is said here from then on, until
  * the reader acts again. `words` may say it in other words; null when the page
- * says it already.
+ * says it already. The focus left with the act: it goes to `onKept`, or to the
+ * refusal itself.
  */
-export function KeepRefusals({ children, words }: { children: ReactNode; words?: (error: Error) => ReactNode }) {
+export function KeepRefusals({ children, words, onKept }: { children: ReactNode; words?: (error: Error) => ReactNode; onKept?: () => void }) {
   const [error, setError] = useState<Error>()
+  const box = useRef<HTMLDivElement>(null)
+  const settle = useEffectEvent(() => {
+    if (document.activeElement !== document.body) return
+    if (onKept) onKept()
+    else box.current?.focus()
+  })
+  useEffect(() => {
+    if (error) settle()
+  }, [error])
   const own = error ? words?.(error) : null
   return (
     <Keep value={setError}>
-      {own === undefined ? <Refused error={error} /> : own && <p role="alert">{own}</p>}
+      {own === null ? null : (
+        <div ref={box} tabIndex={-1} className="outline-none">
+          {own === undefined ? <Refused error={error} /> : <p role="alert">{own}</p>}
+        </div>
+      )}
       {children}
     </Keep>
   )

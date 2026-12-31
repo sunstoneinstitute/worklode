@@ -71,7 +71,7 @@ function Dossier({ idea }: { idea: Idea }) {
   // Undefined until it is known: the findings and sources wait for it
   const version = c?.revision ?? (candidate.isError ? "" : undefined)
   const adopted = !!c && adopterOf(c) === me
-  const signing = c?.phase === "editorial"
+  const signing = c?.step === "sign_off"
   const phase = PHASES[c?.phase ?? ""]
   const finished = c?.step === "done"
   const storyType = STORY_TYPE_OPTIONS.find((option) => option.value === shown.story_type)
@@ -88,7 +88,7 @@ function Dossier({ idea }: { idea: Idea }) {
       tabTitle={shown.title}
       chips={
         <>
-          {shared ? phase ? <Chip tone={c?.phase === "promoted" ? "good" : "neutral"}>{phase.label}</Chip> : null : <Chip tone="info">Private</Chip>}
+          {shared ? phase ? <Chip tone={c?.phase === "promoted" ? "good" : "neutral"}>{c?.refusal ? (c.refusal.parked ? "Parked" : "Sent back") : phase.label}</Chip> : null : <Chip tone="info">Private</Chip>}
           {storyType ? <Chip>{storyType.label}</Chip> : null}
         </>
       }
@@ -166,7 +166,8 @@ function Pitch({ idea, canEdit, signing }: { idea: Idea; canEdit: boolean; signi
       }
     >
       <p className="rounded-card bg-surface p-5 text-base whitespace-pre-line wrap-anywhere">{idea.body || "No pitch text yet."}</p>
-      {canEdit ? (
+      {/* An open form stays, with what was typed, when the idea ends meanwhile: the server says why it saves nothing */}
+      {canEdit || editing ? (
         <SidePanel
           open={editing}
           onOpenChange={(open) => {
@@ -193,7 +194,7 @@ function Pitch({ idea, canEdit, signing }: { idea: Idea; canEdit: boolean; signi
   )
 }
 
-/** The project the idea becomes. The adopter can still change it while the two approvers decide. */
+/** The project the idea becomes. The adopter can still change it while the two approvers decide, and after one of them sent it back. */
 function Plan({ idea, candidate }: { idea: Idea; candidate: Candidate | undefined }) {
   const me = useMe().id
   const [editing, setEditing] = useState(false)
@@ -209,8 +210,8 @@ function Plan({ idea, candidate }: { idea: Idea; candidate: Candidate | undefine
         ) : null
       }
     >
-      {canEdit && editing ? (
-        <PlanForm task={candidate.task?.id ?? ""} proposal={idea.proposal ?? {}} onClose={() => setEditing(false)} />
+      {candidate && editing ? (
+        <PlanForm task={candidate.task?.id ?? ""} proposal={idea.proposal ?? {}} signing={candidate.step === "sign_off"} onClose={() => setEditing(false)} />
       ) : (
         <LaunchSummary plan={idea.proposal ?? {}} />
       )}
@@ -218,7 +219,7 @@ function Plan({ idea, candidate }: { idea: Idea; candidate: Candidate | undefine
   )
 }
 
-function PlanForm({ task, proposal, onClose }: { task: string; proposal: LaunchProposal; onClose: () => void }) {
+function PlanForm({ task, proposal, signing, onClose }: { task: string; proposal: LaunchProposal; signing: boolean; onClose: () => void }) {
   const change = useChangeProposal(task)
   const projects = useProjects()
   const taken = (projects.data ?? []).map((p) => p.key ?? "")
@@ -240,7 +241,7 @@ function PlanForm({ task, proposal, onClose }: { task: string; proposal: LaunchP
         </Button>
       }
     >
-      <p>Saving makes a new version of the dossier, and approvals already given stop counting.</p>
+      <p>Saving makes a new version of the dossier{signing ? ", and approvals already given stop counting" : ""}.</p>
       <LaunchFields plan={plan} onChange={setPlan} errors={checked ? { ...serverErrors(change.error), ...checkPlan(plan, taken) } : {}} />
     </ActForm>
   )
@@ -350,7 +351,8 @@ function Sources({ idea, version, canChange, finished, signing }: SourcesProps) 
   const onRemoveRow = useCallback((id: string) => deleteMutate(id), [deleteMutate])
   const [adding, setAdding] = useState<"" | "yes" | "closed">("")
 
-  if (!canChange) {
+  // A form that is open stays: the server says why it adds nothing any more
+  if (!canChange && adding !== "yes") {
     return (
       <Section title="Sources">
         <QueryPart query={sources} noun="the sources">
@@ -477,6 +479,7 @@ const APPROVAL_STATES: Record<string, string> = {
 /** Every answer and sign-off so far, newest first, and every change to the dossier */
 function History({ candidate }: { candidate: Candidate }) {
   const name = useNames()
+  const rounds = candidate.round ?? 1
   const decisions = [
     ...(candidate.gates ?? [])
       .filter((g) => g.decided_at)
@@ -497,9 +500,17 @@ function History({ candidate }: { candidate: Candidate }) {
         text: `${name(a.resolving_actor ?? "")} (${roleLabel(a.required_role ?? "")}) ${APPROVAL_STATES[a.state ?? ""]}`,
         note: decisionNote(a),
       })),
-    // Stop at Gate 2 is an answer above; ending an idea later is its own decision
+    // Every round of Selection after the first was asked for by the role that sent the idea back
+    ...(candidate.facts ?? [])
+      .filter((f) => f.type === "intake.selection_started")
+      .slice(1 - rounds, rounds > 1 ? undefined : 0)
+      .map((f) => ({ key: f.revision ?? "", at: f.at ?? "", text: `${name(f.actor ?? "")} asked for another round of Selection`, note: "" })),
+    ...(candidate.facts ?? [])
+      .filter((f) => f.type === "intake.parked")
+      .map((f) => ({ key: f.revision ?? "", at: f.at ?? "", text: `${name(f.actor ?? "")} parked the idea`, note: f.reason ?? "" })),
+    // Stop at Gate 2 is an answer above; closing an idea later is its own decision
     ...(candidate.ended && candidate.gates?.at(-1)?.answer?.picked?.[0] !== "stop"
-      ? [{ key: "ended", at: candidate.ended.at ?? "", text: `${name(candidate.ended.by ?? "")} ended the idea`, note: candidate.ended.reason ?? "" }]
+      ? [{ key: "ended", at: candidate.ended.at ?? "", text: `${name(candidate.ended.by ?? "")} closed the idea`, note: candidate.ended.reason ?? "" }]
       : []),
   ].sort((a, b) => b.at.localeCompare(a.at))
   const facts = [...(candidate.facts ?? [])].reverse()

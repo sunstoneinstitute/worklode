@@ -10,7 +10,7 @@ import { Chip } from "@/components/view/chip"
 import { Disclosure, Empty, Fact, Page, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { type IntakeRow, waitingFor } from "@/lib/intake"
-import { formatDay } from "@/lib/investigation"
+import { formatDay, oneOfRole, sentence } from "@/lib/investigation"
 
 /**
  * Every shared idea, grouped by where it stands (WL-REQ-342): what it waits
@@ -44,7 +44,9 @@ function Groups({ ideas }: { ideas: IntakeRow[] }) {
     ideas.filter(keep).sort((a, b) => Number(b.your_turn) - Number(a.your_turn) || (a.changed_at ?? "").localeCompare(b.changed_at ?? ""))
   const adoptable = inPhase((c) => c.step === "adopt")
   const selection = inPhase((c) => (c.phase === "idea" && c.step !== "adopt") || c.phase === "selection")
-  const editorial = inPhase((c) => c.phase === "editorial")
+  // Its own group, the parked ones last: these wait for one role to say what happens next
+  const back = inPhase((c) => c.step === "refused").sort((a, b) => Number(!!a.refusal?.parked) - Number(!!b.refusal?.parked))
+  const editorial = inPhase((c) => c.phase === "editorial" && c.step !== "refused")
 
   if (ideas.length === 0) {
     return (
@@ -66,6 +68,7 @@ function Groups({ ideas }: { ideas: IntakeRow[] }) {
       <Group title="Waiting for someone to adopt" ideas={adoptable} empty="Every shared idea has someone who takes it further." />
       <Group title="In Selection" ideas={selection} empty="No idea is in Selection. Adopt one to start." />
       <Group title="In Editorial Evaluation" ideas={editorial} empty="No idea is waiting for an Editor and the Science Lead." />
+      {back.length ? <Group title="Sent back by an Editor or the Science Lead" ideas={back} empty="" /> : null}
     </>
   )
 }
@@ -137,7 +140,8 @@ function IdeaRow({ idea: c }: { idea: IntakeRow }) {
           </Link>
           {c.your_turn ? <Chip tone="warn">Your turn</Chip> : null}
         </div>
-        {c.step === "adopt" ? null : <p>{waitingFor(c, name)}</p>}
+        {c.step === "adopt" ? null : <p className="wrap-anywhere">{waitingFor(c, name)}</p>}
+        {c.refusal ? <p>{c.your_turn ? "You say" : `${sentence(oneOfRole(c.refusal.role ?? ""), "")} says`} what happens next.</p> : null}
         <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 text-text-primary/75">
           <Fact label="Written by">{name(c.idea?.author ?? "")}</Fact>
           <Fact label="Shared">{c.idea?.shared ? formatDay(c.idea.shared) : ""}</Fact>

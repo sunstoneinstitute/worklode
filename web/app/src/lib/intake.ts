@@ -1,6 +1,6 @@
 import type { components } from "@/api/schema"
 import type { WhoAmI } from "@/api/types"
-import { list, oneOfRole } from "./investigation"
+import { list, oneOfRole, roleLabel, sentence } from "./investigation"
 
 type Schemas = components["schemas"]
 export type Candidate = Schemas["IntakeCandidate"]
@@ -9,6 +9,8 @@ export type IntakeRow = Schemas["IntakeRow"]
 /** decision_note, what the decider wrote, joins the schema with the sign-off routes; it shows when the server sends it */
 export type Approval = Schemas["Approval"]
 export type DossierFact = Schemas["DossierFact"]
+/** Who sent an idea back, and why, while their role has yet to say what happens next */
+export type IntakeRefusal = Schemas["IntakeRefusal"]
 type Names = (actor: string) => string
 
 /** The two sign-offs of Editorial Evaluation (WL-REQ-1609), in the order they show */
@@ -73,10 +75,14 @@ export function sentBack(c: Candidate) {
   return c.approvals?.find((a) => a.state === "rejected" || a.state === "changes_requested")
 }
 
-/** me holds the role that sent the dossier back, so the next move is theirs too */
-export function sentItBack(c: Candidate, me: WhoAmI) {
-  const back = sentBack(c)
-  return !!back && me.kind !== "agent" && (back.resolving_actor === me.id || !!me.groups?.includes(back.required_role ?? ""))
+/** An idea that was sent back waits for whoever holds the role that did so. An older server does not send groups; then the act is offered and the server answers. */
+export function holdsRole(me: WhoAmI, role: string) {
+  return me.kind !== "agent" && (!me.groups || me.groups.includes(role))
+}
+
+/** Who sent the idea back or parked it, and whose turn it is */
+export function sentBackTitle({ role = "", parked }: IntakeRefusal) {
+  return `The ${roleLabel(role)} ${parked ? "parked this idea" : "sent this back"}. ${sentence(oneOfRole(role), "")} says what happens next.`
 }
 
 /** One line: what a shared idea waits for, and on whom */
@@ -97,6 +103,8 @@ export function waitingFor(c: IntakeRow, name: Names): string {
       return act("answer Gate 2: is it worth a project?", "answers Gate 2: is it worth a project?")
     case "sign_off":
       return c.waits_for?.length ? `Waiting for ${list(c.waits_for.map(oneOfRole))} to approve it` : "Waiting for sign-off"
+    case "refused":
+      return c.refusal?.parked ? `Parked: ${c.refusal.parked.reason}` : `The ${roleLabel(c.refusal?.role ?? "")} sent it back: ${c.refusal?.reason}`
     default:
       return c.phase === "promoted" ? "It became a project" : c.ended?.reason ? `It was stopped: ${c.ended.reason}` : "It was stopped"
   }
