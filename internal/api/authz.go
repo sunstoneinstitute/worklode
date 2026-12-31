@@ -260,7 +260,8 @@ const (
 	permApprovalRead Permission = "approval.read"
 
 	// permApprovalRequire covers filing an ad-hoc approval requirement
-	// (WL-REQ-1607): POST /api/v1/approvals. Separate from permApprovalDecide on
+	// (WL-REQ-1607), POST /api/v1/approvals, and withdrawing one again,
+	// POST /api/v1/approvals/{id}/withdraw. Separate from permApprovalDecide on
 	// purpose — saying "this needs review" is authoring, which an agent or a
 	// CI job holding a bearer token may do, while the decision is not.
 	permApprovalRequire Permission = "approval.require"

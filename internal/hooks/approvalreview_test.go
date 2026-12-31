@@ -3,11 +3,14 @@ package hooks_test
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/hooks"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -227,6 +230,78 @@ func TestPushMovesEveryOpenReview(t *testing.T) {
 	if got := e.rawQueryString(t, `SELECT string_agg(coalesce(created_by, 'nobody'), ', ' ORDER BY created_by NULLS FIRST)
 		FROM approvals WHERE state = 'awaiting' AND subject_revision = $1`, syncHeadSHA2); got != "nobody, carol-actor" {
 		t.Errorf("asked at the next commit by %q, want nobody, carol-actor", got)
+	}
+}
+
+// TestEveryoneAskedByHandAnswersAlone: sign-offs asked for by hand of several
+// people move with a push and are answered by each of them. Changes one asked
+// for stay asked for when GitHub asks another one again, and cannot be
+// withdrawn on the commit they were asked for on, only on a newer one
+// (WL-REQ-1607).
+func TestEveryoneAskedByHandAnswersAlone(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	taskID := e.seedTask(t)
+	e.claimTask(t, taskID)
+	for login, group := range map[string]string{"bob": "analysis-reviewers", "carol": "editors"} {
+		if err := e.st.UpsertHumanActor(t.Context(), login+"-actor", login, false, login, "", []string{group}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deliverOK(t, e, "pull_request", "opened", "pull_request_opened.json")
+	asked := map[string]int64{}
+	for _, role := range []string{"editors", "analysis-reviewers"} {
+		if err := e.st.Tx(t.Context(), func(tx *sql.Tx) error {
+			a, _, err := store.RequireByHand(tx, time.Now(), model.RequireApprovalInput{EntityKind: "pr", EntityID: store.PREntityID(demoRepo, 42), Role: role}, "carol-actor")
+			if err == nil {
+				asked[role] = a.ID
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	withdraw := func(id int64) error {
+		return e.st.Tx(t.Context(), func(tx *sql.Tx) error {
+			event, err := store.InsertEventTx(tx, time.Now(), "cli", "approval.withdrawn", map[string]any{})
+			if err != nil {
+				return err
+			}
+			_, err = store.WithdrawSignOff(tx, store.WithdrawInput{ApprovalID: id, ActorID: "carol-actor", Reason: "done", Now: time.Now(), EventID: event})
+			return err
+		})
+	}
+	want := func(want string) {
+		t.Helper()
+		if got := reviewRows(t, e); got != want {
+			t.Errorf("reviews = %q, want %q", got, want)
+		}
+	}
+
+	reviewed(t, e, "bob-first", "bob", "changes_requested", prHeadSHA)
+	reviewed(t, e, "carol-first", "carol", "changes_requested", prHeadSHA)
+	head := prHeadSHA[:6]
+	want("own " + head + " changes_requested, asked " + head + " changes_requested, asked " + head + " changes_requested")
+	deliverOK(t, e, "pull_request", "bob-again", "pull_request_review_requested.json")
+	want("own " + head + " awaiting, asked " + head + " changes_requested, asked " + head + " awaiting")
+	if err := withdraw(asked["editors"]); !errors.Is(err, store.ErrProcess) || !strings.Contains(err.Error(), "A new commit asks for this sign-off again") {
+		t.Errorf("withdraw on the commit changes were asked for on = %v", err)
+	}
+
+	deliverOK(t, e, "pull_request", "pushed", "pull_request_synchronize.json")
+	want("own abc999 awaiting, asked abc999 changes_requested, asked abc999 awaiting")
+	reviewed(t, e, "bob-second", "bob", "changes_requested", syncHeadSHA)
+	if err := withdraw(asked["analysis-reviewers"]); !errors.Is(err, store.ErrProcess) {
+		t.Errorf("withdraw what bob answered on the new commit = %v", err)
+	}
+	if err := withdraw(asked["editors"]); err != nil {
+		t.Errorf("withdraw what carol has not answered on the new commit: %v", err)
+	}
+	want("own abc999 changes_requested, asked abc999 changes_requested")
+	deliverOK(t, e, "pull_request", "pushed-again", "pull_request_synchronize_second.json")
+	reviewed(t, e, "bob-third", "bob", "changes_requested", syncHeadSHA2)
+	if err := withdraw(asked["analysis-reviewers"]); !errors.Is(err, store.ErrProcess) {
+		t.Errorf("withdraw what bob answered again = %v", err)
 	}
 }
 

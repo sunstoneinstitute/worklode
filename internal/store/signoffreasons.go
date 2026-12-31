@@ -21,12 +21,26 @@ import (
 // explainGates fills in Stage, NeedsCommit, SubmitBlocked and Changes of
 // publish gates that belong to one project.
 func explainGates(q queryer, projectID string, gates []model.PublishGate) error {
+	// The roles the flow names and the sign-offs somebody withdrew are for
+	// people who add one by hand.
+	withdrawn, err := withdrawnSignOffs(q, projectID)
+	if err != nil {
+		return err
+	}
 	for i := range gates {
-		gates[i].Changes = []model.UpstreamChange{}
+		g := &gates[i]
+		g.Changes, g.FlowRoles = []model.UpstreamChange{}, []string{}
+		g.Withdrawn = nonNil(withdrawn[g.Deliverable])
 	}
 	snap, err := ProjectApprovalFlow(q, projectID)
 	if err != nil || snap == nil {
 		return err
+	}
+	roles := []string{}
+	for _, l := range snap.Flow.Requirements {
+		if l.Role != "" && !slices.Contains(roles, l.Role) {
+			roles = append(roles, l.Role)
+		}
 	}
 	changes, err := upstreamChanges(q, projectID)
 	if err != nil {
@@ -38,6 +52,7 @@ func explainGates(q queryer, projectID string, gates []model.PublishGate) error 
 	}
 	for i := range gates {
 		g := &gates[i]
+		g.FlowRoles = roles
 		if fd, _ := flowDeliverable(snap.Flow, g.Name); fd != nil {
 			g.Stage = fd.Stage
 			if len(ready.submitted[g.Deliverable]) == 0 {
@@ -155,6 +170,46 @@ func explainGate(q queryer, g *model.PublishGate) error {
 		return err
 	}
 	*g = gates[0]
+	return nil
+}
+
+// AddSignOffActs fills in, on publish gates that belong to one project,
+// whether actorID may ask for one more sign-off by hand, by the rules
+// RequirePlanAuthority applies. Nothing waits for one where no flow governs the
+// deliverable, so nothing is offered there.
+func (s *Store) AddSignOffActs(ctx context.Context, actorID string, admin bool, gates ...*model.PublishGate) error {
+	if len(gates) == 0 {
+		return nil
+	}
+	var projectID string
+	if err := s.db.QueryRowContext(ctx, `SELECT project_id FROM deliverables WHERE id = $1`,
+		gates[0].Deliverable).Scan(&projectID); err != nil {
+		return fmt.Errorf("look up deliverable %s: %w", gates[0].Deliverable, err)
+	}
+	snap, err := ProjectApprovalFlow(s.db, projectID)
+	if err != nil || snap == nil {
+		return err
+	}
+	f, err := lifecycleIdentity(ctx, s.db, projectID)
+	if err != nil {
+		return err
+	}
+	member, err := inCrew(s.db, projectID, actorID)
+	if err != nil {
+		return err
+	}
+	act := model.ApprovalAct{Allowed: true}
+	if !f.ClosedAt.IsZero() {
+		act = model.ApprovalAct{Reason: ErrProjectClosed.Error()}
+	} else if err := checkPlanAuthority(f, member, actorID, admin); err != nil {
+		act = model.ApprovalAct{Reason: err.Error()}
+	}
+	for _, g := range gates {
+		if flowGoverns(snap, g.Name) {
+			own := act
+			g.AddSignOff = &own
+		}
+	}
 	return nil
 }
 

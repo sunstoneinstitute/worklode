@@ -144,7 +144,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Help: "Acts on an approval that are not decisions (WL-REQ-124), by act (" +
 			strings.Join(approvalActKinds, ", ") + ") and outcome (" +
 			strings.Join(approvalActOutcomes, ", ") +
-			"). Today that is the dependent owner's note on an open impact review. Labels are bounded: the approval and the actor are deliberately not among them. The decision that follows a note is counted by worklode_approval_decisions_total.",
+			"). They are the dependent owner's note on an open impact review, and withdrawing a sign-off that was asked for by hand. Labels are bounded: the approval and the actor are deliberately not among them. The decision that follows a note is counted by worklode_approval_decisions_total.",
 	}, []string{"act", "outcome"})
 	s.approvalRequirements = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_approval_requirements_total",
@@ -1117,11 +1117,12 @@ var (
 )
 
 // approvalActKinds and approvalActOutcomes are the bounded label values of
-// worklode_approval_acts_total: WL-REQ-124's impact note. decisionInvalid
+// worklode_approval_acts_total: WL-REQ-124's impact note, and withdrawing a
+// sign-off that was asked for by hand. decisionInvalid
 // stands for a submission refused before the act could run; "refused" is the
 // store declining the act itself.
 var (
-	approvalActKinds    = []string{"note"}
+	approvalActKinds    = []string{"note", "withdraw"}
 	approvalActOutcomes = []string{"recorded", "conflict", "not_found",
 		"refused", decisionInvalid, "error"}
 )
@@ -1135,8 +1136,8 @@ func (s *server) observeApprovalAct(act, outcome string) {
 	s.approvalActs.WithLabelValues(act, outcome).Inc()
 }
 
-// approvalActOutcome classifies a SetImpactNote error for the outcome label,
-// mirroring approvalActAPIErr's status mapping.
+// approvalActOutcome classifies a SetImpactNote or WithdrawSignOff error for
+// the outcome label, mirroring approvalActAPIErr's status mapping.
 func approvalActOutcome(err error) string {
 	switch {
 	case err == nil:

@@ -168,7 +168,7 @@ func TestAdHocRequirementRefiling(t *testing.T) {
 
 // TestAdHocRequirementOnAPullRequest: a sign-off asked for on a pull request
 // without a commit is about its head, stands beside the pull request's own
-// review, and can be given without touching that one.
+// review, and can be given and withdrawn without touching that one.
 func TestAdHocRequirementOnAPullRequest(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
@@ -210,4 +210,10 @@ func TestAdHocRequirementOnAPullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	again(older)
+	if rr := doReq(t, h, "POST", withdrawPath(older), token, map[string]any{"reason": "asked twice"}); rr.Code != http.StatusOK {
+		t.Fatalf("withdraw = %d: %s", rr.Code, rr.Body)
+	}
+	if got := queryString(t, st, `SELECT string_agg(state, ',' ORDER BY id) FROM approvals`); got != "awaiting,approved" {
+		t.Errorf("reviews left = %q, want the own one awaiting and the one given", got)
+	}
 }
