@@ -117,6 +117,9 @@ func (s *server) listProjects(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
+	if sub := subjectFrom(r); sub.inRun() {
+		ps = slices.DeleteFunc(ps, func(p store.Project) bool { return p.ID != sub.RunProject })
+	}
 	ids := make([]string, 0, len(ps))
 	for _, p := range ps {
 		ids = append(ids, p.ID)

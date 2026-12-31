@@ -36,12 +36,14 @@ const (
 	refusedHost        = "host"         // a tunnel to a host or port that is not allowed
 	refusedHello       = "tls_hello"    // a tunnel without the right server name in it
 	refusedUnreachable = "unreachable"  // a tunnel to an allowed host with a bad address or none
+	refusedPackage     = "package"      // a package that no lock file names, or a tunnel to a registry
 	refusedOther       = "other"
 )
 
 var refusalReasons = []string{
 	refusedShort, refusedBusy, refusedStopped, refusedClosed, refusedPaused, refusedJournal, refusedTooLarge, refusedJSON,
-	refusedRule, refusedNoPrice, refusedNoCount, refusedKey, refusedPath, refusedHost, refusedHello, refusedUnreachable, refusedOther,
+	refusedRule, refusedNoPrice, refusedNoCount, refusedKey, refusedPath, refusedHost, refusedHello, refusedUnreachable,
+	refusedPackage, refusedOther,
 }
 
 // Metrics holds the meter's instruments (WL-REQ-32). A nil *Metrics records
@@ -50,6 +52,7 @@ type Metrics struct {
 	calls    *prometheus.CounterVec // worklode_meter_calls_total{outcome}
 	charged  prometheus.Counter     // worklode_meter_charged_micros_total
 	refusals *prometheus.CounterVec // worklode_meter_refusals_total{reason}
+	packages *prometheus.CounterVec // worklode_meter_packages_total{registry,outcome}
 	// meter is the one whose launches the gauges show, the latest that got
 	// these metrics.
 	meter atomic.Pointer[Meter]
@@ -70,8 +73,12 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "worklode_meter_refusals_total",
 			Help: "Requests of agents that the meter did not let through, by reason.",
 		}, []string{"reason"}),
+		packages: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_meter_packages_total",
+			Help: "Files that lock files name and agents asked for, by registry (go|npm|pypi) and outcome (cached|fetched|mismatch|failed). mismatch means that the registry sent something else than the lock file names.",
+		}, []string{"registry", "outcome"}),
 	}
-	reg.MustRegister(m.calls, m.charged, m.refusals,
+	reg.MustRegister(m.calls, m.charged, m.refusals, m.packages,
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "worklode_meter_open_reservations",
 			Help: "Launches that have a reservation and have not ended.",
@@ -87,6 +94,11 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	for _, reason := range refusalReasons {
 		m.refusals.WithLabelValues(reason)
+	}
+	for _, registry := range []string{"go", "npm", "pypi"} {
+		for _, outcome := range packageOutcomes {
+			m.packages.WithLabelValues(registry, outcome)
+		}
 	}
 	return m
 }
@@ -113,6 +125,14 @@ func (m *Metrics) refused(reason string) {
 		return
 	}
 	m.refusals.WithLabelValues(reason).Inc()
+}
+
+// packaged counts one file that a lock file names.
+func (m *Metrics) packaged(registry, outcome string) {
+	if m == nil {
+		return
+	}
+	m.packages.WithLabelValues(registry, outcome).Inc()
 }
 
 // openReservations is how many launches have not ended, and what they may still

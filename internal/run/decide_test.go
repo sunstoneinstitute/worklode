@@ -167,6 +167,25 @@ func paused(f *Facts, _ *Attempt) { f.Run.State = model.RunPaused }
 func queued(_ *Facts, a *Attempt) { a.State, a.PR.Queued = model.AttemptMerging, true }
 func behind(_ *Facts, a *Attempt) { a.PR.Behind = true }
 
+func kept(_ *Facts, a *Attempt) { a.Change.Kept = "branch worklode/saved/WL-1-x" }
+
+func conflicting(_ *Facts, a *Attempt) { a.PR.Conflicting = true }
+
+// rebased remembers that rebases of WL-1 were asked for, from the first to the
+// last.
+func rebased(since, last float64) edit {
+	return forRun(func(f *Facts) {
+		f.Outages["rebase of WL-1"] = Outage{Since: ago(since), LastRetry: ago(last), Tasks: []string{"WL-1"}}
+	})
+}
+
+// unpushed is a change that has waited for hours and was moved since, and
+// GitHub does not have it.
+func unpushed(_ *Facts, a *Attempt) {
+	a.Change.SHA, a.Change.Pushed, a.UpdatedAt = "bbb", false, ago(200)
+	a.Agents[len(a.Agents)-1].EndedAt = ptr(ago(210))
+}
+
 // greenAt sets when the two checks of a pushed change passed, minutes ago.
 func greenAt(lint, test float64) edit {
 	return func(_ *Facts, a *Attempt) {
@@ -275,6 +294,8 @@ func TestDecide(t *testing.T) {
 		{"the server may refuse another launch after a crash", []edit{ran("build", "killed", 60), ran("resume", "killed", 40), ran("resume", "crashed", 1), set(func(a *Attempt) { a.Restarts = 2 })}, "launch resume"},
 		{"its reservation ran out, and the task has money", []edit{ran("build", "budget", 1)}, "launch resume"},
 		{"the task has no money", []edit{ran("build", "budget", 1), set(func(a *Attempt) { a.SpentMicros = 3_800_000 })}, "park task-budget"},
+		{"the run paid all of a lost agent, and the task what it can have spent", []edit{ran("build", "crashed", 1), set(func(a *Attempt) { a.SpentMicros, a.UnspentMicros = 4*usd, 2*usd })}, "launch resume"},
+		{"a lost agent can have spent all the task has", []edit{ran("build", "crashed", 1), set(func(a *Attempt) { a.SpentMicros, a.UnspentMicros = 4*usd, 900_000 })}, "park task-budget"},
 		{"the task has just enough money", []edit{ran("build", "budget", 1), set(func(a *Attempt) { a.SpentMicros = 3 * usd })}, "launch resume"},
 		{"its first call did not fit into what the task has left", []edit{broke(1_200_000, 0), set(func(a *Attempt) { a.SpentMicros = 2_800_000 })}, "park task-budget"},
 		{"its second call did not fit either", []edit{broke(1_400_000, 150_000), set(func(a *Attempt) { a.SpentMicros = 2_750_000 })}, "park task-budget"},
@@ -299,6 +320,13 @@ func TestDecide(t *testing.T) {
 		{"a person took it after a crash", []edit{ran("build", "crashed", 1), set(func(a *Attempt) { a.Taken = true })}, "park taken"},
 		{resumeCheck, []edit{red(ownLog, 1, 30), ran("repair", "crashed", 1), set(func(a *Attempt) { a.State = "working" })}, "launch resume"},
 		{"it changed nothing", []edit{ran("build", "done", 1)}, "park no-change"},
+		{"it finished, and its work is kept elsewhere", []edit{ran("build", "done", 1), kept}, "park unsaved"},
+		{"the server knows of saved work", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.SavedAt = "branch worklode/saved/WL-1-x" })}, "park unsaved"},
+		{"the server knows of a commit", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.HeadSHA = "aaa" })}, "park unsaved"},
+		{"it has a pull request, and nothing is known here", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.PRNumber = 7 })}, "park unsaved"},
+		{"some is kept elsewhere, and there is a change", []edit{pushed, kept}, "state merging, merge"},
+		{"some is kept elsewhere, and some is lost", []edit{pushed, kept, lost}, "park unsaved"},
+		{"it crashed, and its work is kept elsewhere", []edit{ran("build", "crashed", 1), kept}, "launch resume"},
 		{"it finished", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.Change.SHA = "aaa" })}, "publish"},
 		{"it finished, and the run was stopped", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.Change.SHA = "aaa" }), stopped}, "park stopped"},
 		{"it finished a repair", []edit{pushed, set(func(a *Attempt) { a.Change.SHA, a.Change.Pushed = "bbb", false })}, "publish"},
@@ -359,7 +387,17 @@ func TestDecide(t *testing.T) {
 		{"a conflict an agent could not solve", []edit{pushed, ran("rebase", "done", 1), set(func(a *Attempt) { a.Change.Conflict = true })}, "park conflict"},
 		{"a new conflict after an agent solved one", []edit{pushed, ran("rebase", "done", 20), set(func(a *Attempt) { a.Change.Conflict = true })}, "state working, launch rebase"},
 		{"a third conflict", []edit{pushed, ran("rebase", "done", 90), ran("rebase", "done", 60), ran("rebase", "done", 20), set(func(a *Attempt) { a.Change.Conflict = true })}, "park conflict"},
-		{"GitHub sees a conflict for 90 minutes", []edit{pushed, set(func(a *Attempt) { a.PR.Conflicting, a.UpdatedAt = true, ago(90) })}, "park conflict"},
+		{"GitHub sees a conflict after hours of waiting", []edit{pushed, conflicting, set(func(a *Attempt) { a.UpdatedAt = ago(200) })}, "rebase"},
+		{"GitHub sees a conflict, and a rebase was just asked for", []edit{pushed, conflicting, rebased(1, 1)}, ""},
+		{"GitHub still sees it after a rebase", []edit{pushed, conflicting, rebased(3, 3)}, "rebase"},
+		{"90 minutes of rebases do not help", []edit{pushed, conflicting, rebased(90, 3), set(func(a *Attempt) { a.UpdatedAt, a.Agents[0].EndedAt = ago(3), ptr(ago(100)) })}, "park conflict"},
+		{"the same, 10 of them without GitHub", []edit{pushed, conflicting, rebased(90, 3), back(ServiceGitHub, 80), set(func(a *Attempt) { a.Agents[0].EndedAt = ptr(ago(100)) })}, "rebase"},
+		{"rebases helped, and much later there is another conflict", []edit{pushed, conflicting, rebased(95, 50)}, "rebase"},
+		{"an agent resolved one since", []edit{pushed, ran("rebase", "done", 20), conflicting, rebased(95, 3)}, "rebase"},
+		{"a rebase after hours of waiting is not pushed yet", []edit{pushed, unpushed, rebased(2, 2)}, "publish"},
+		{"a rebase for a failure after hours of waiting is not pushed yet", []edit{pushed, unpushed, asked(oddLog, 2, 2)}, "publish"},
+		{"nothing can be pushed for 90 minutes", []edit{pushed, unpushed}, "park outage"},
+		{"a person queues it after hours of waiting", []edit{pushed, queued, set(func(a *Attempt) { a.State, a.UpdatedAt = "waiting", ago(200) })}, "state merging"},
 		{"GitHub sees a conflict and no time is left", []edit{pushed, expired(1), set(func(a *Attempt) { a.PR.Conflicting = true })}, "park stopped"},
 		{"a conflict and no time left", []edit{pushed, expired(1), set(func(a *Attempt) { a.Change.Conflict = true })}, "park stopped"},
 
@@ -700,6 +738,7 @@ func TestParkNotes(t *testing.T) {
 		{[]edit{pushed, lost}, "the rest is in /srv/runs/1.bundle"},
 		{[]edit{pushed, queued, expired(70)}, "it may still merge"},
 		{[]edit{pushed, down(ServiceGitHub), stopped}, "what became of its pull request is not known"},
+		{[]edit{ran("build", "done", 1), kept}, "its work is not published; look at branch worklode/saved/WL-1-x"},
 		{[]edit{pushed, takenOut}, "somebody took pull request #7 out of the merge queue"},
 		{[]edit{broke(1_200_000, 0), set(func(a *Attempt) { a.SpentMicros = 2_800_000 })}, "the $1.20 left"},
 	} {
@@ -790,10 +829,33 @@ func TestRemember(t *testing.T) {
 	if got := Remember(f, nil); len(got) != 0 {
 		t.Errorf("still remembers %+v", got)
 	}
+	// A rebase says nothing about a failure that comes after it.
+	if got, want := shorts(Decide(facts(red(oddLog, 2, 5), rebased(30, 30)))), shorts(Decide(facts(red(oddLog, 2, 5)))); got != want {
+		t.Errorf("a failure after a rebase: %s, want %s", got, want)
+	}
 	// Nobody has seen it for an hour.
 	f = facts(running("build", 1))
 	f.Outages = map[string]Outage{sig: {Since: ago(100), LastRetry: ago(60)}}
 	if got := Remember(f, nil); len(got) != 0 {
 		t.Errorf("still remembers %+v", got)
+	}
+}
+
+// Rebases asked for in a row count from the first, and one after a pause is the
+// first of another row.
+func TestRememberRebases(t *testing.T) {
+	f := facts(pushed, conflicting)
+	for i, tt := range []struct{ pause, since time.Duration }{{0, 0}, {5 * time.Minute, 5 * time.Minute}, {3 * time.Minute, 8 * time.Minute}, {40 * time.Minute, 0}} {
+		f.Now = f.Now.Add(tt.pause)
+		f.LastNextAt = f.Now
+		acts := Decide(f)
+		if got := shorts(acts); got != "rebase" {
+			t.Fatalf("%d: Decide = %s", i, got)
+		}
+		f.Outages = Remember(f, acts)
+		o := f.Outages["rebase of WL-1"]
+		if got := f.Now.Sub(o.Since); got != tt.since || !o.LastRetry.Equal(f.Now) {
+			t.Errorf("%d: the row began %v ago, want %v: %+v", i, got, tt.since, o)
+		}
 	}
 }

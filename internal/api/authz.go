@@ -613,6 +613,11 @@ type Subject struct {
 	// routeGuard.taskScope), with the {id}-bound ones additionally requiring
 	// the path's task to be this one.
 	TaskID string
+	// RunProject is the project of that task when the token is an agent's of
+	// an unattended run, or a run holds the task (WL-SPEC-86); "" otherwise.
+	// Nobody watches such an agent, so it may write and read less: see
+	// routeGuard.inRun.
+	RunProject string
 	// Groups is the actor row's stored groups claim (store.Actor.Groups),
 	// carried through unfiltered. For a token subject it is only as fresh as
 	// the actor row's last login sync; a session subject is no fresher by
@@ -629,6 +634,9 @@ type Subject struct {
 func (s Subject) Authenticated() bool {
 	return s.Via == authToken || s.Via == authSession
 }
+
+// inRun reports whether the subject is an agent of an unattended run.
+func (s Subject) inRun() bool { return s.RunProject != "" }
 
 // humanSession reports whether a human acts on their own credential: a
 // cockpit session or a `lode login` token, never a task-scoped token
@@ -731,8 +739,11 @@ func withSubject(r *http.Request, sub Subject) *http.Request {
 
 // subjectFrom returns the request's subject, or the zero (unauthenticated)
 // Subject outside the authentication middleware.
-func subjectFrom(r *http.Request) Subject {
-	sub, _ := r.Context().Value(subjectKey{}).(Subject)
+func subjectFrom(r *http.Request) Subject { return subjectOf(r.Context()) }
+
+// subjectOf is subjectFrom for code that holds only the request's context.
+func subjectOf(ctx context.Context) Subject {
+	sub, _ := ctx.Value(subjectKey{}).(Subject)
 	return sub
 }
 
@@ -755,8 +766,9 @@ func actorIDFrom(r *http.Request) string {
 // ordinary subject passes untouched; a task-scoped one is refused unless
 // this route's guard names a task scope, and on an {id}-bound route unless
 // the path's task is the bound one. Default-deny by construction — a route
-// nobody marked is a route no task-scoped token reaches. While an unattended
-// run holds the task, a write needs a second mark, routeGuard.inRun.
+// nobody marked is a route no task-scoped token reaches. For the agent of an
+// unattended run a write needs a second mark, routeGuard.inRun, and a read of
+// more than its own task needs routeGuard.runRead.
 func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sub := subjectFrom(r)
@@ -765,8 +777,7 @@ func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.Hand
 			return
 		}
 		if g.taskScope == taskScopeAny || g.taskScope == taskScopeBound && r.PathValue("id") == sub.TaskID {
-			read := r.Method == http.MethodGet || r.Method == http.MethodHead
-			if read || g.inRun || s.notInRun(w, r, g.perm) {
+			if !sub.inRun() || s.allowInRun(w, r, g, sub) {
 				next(w, r)
 			}
 			return
@@ -778,38 +789,34 @@ func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.Hand
 	}
 }
 
-// notInRun reports whether the request may write what the agents of an
-// unattended run may not: always, except for a task-scoped token whose task a
-// run holds. It writes the refusal.
-func (s *server) notInRun(w http.ResponseWriter, r *http.Request, perm Permission) bool {
-	held, ok := s.heldByRun(w, r)
-	if ok && held {
-		s.refuseInRun(w, r, perm, "so its agent may only edit the title, body and checklist of that task and file follow-ups;"+
-			" the run submits and finishes the task, and what else is needed belongs in the agent's result")
+// allowInRun reports whether the agent of an unattended run may use the route
+// for this request. It writes the refusal.
+func (s *server) allowInRun(w http.ResponseWriter, r *http.Request, g routeGuard, sub Subject) bool {
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead
+	switch {
+	case !read && g.inRun, read && g.taskScope == taskScopeBound:
+		return true
+	case !read:
+		s.refuseInRun(w, r, g.perm, "so its agent may not change it, nor anything else but its own session and draft follow-ups;"+
+			" what it has to say belongs in the note of its result, or in a draft follow-up"+
+			" (lode task add --draft --follow-up-to "+sub.TaskID+"), and the run submits and finishes the task")
+		return false
+	case g.runRead != nil:
+		ok, err := g.runRead(s, r, sub)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return false
+		}
+		if ok {
+			return true
+		}
 	}
-	return ok && !held
+	s.refuseInRun(w, r, g.perm, "so its agent reads project "+sub.RunProject+" only, and from outside it the rules and"+
+		" documents that its task and that project build on")
+	return false
 }
 
-// heldByRun reports whether the request comes from an agent of an unattended
-// run: its token is scoped to a task that a run holds. When that cannot be
-// read it writes the error and ok is false.
-func (s *server) heldByRun(w http.ResponseWriter, r *http.Request) (held, ok bool) {
-	sub := subjectFrom(r)
-	if sub.TaskID == "" {
-		return false, true
-	}
-	_, err := s.st.RunHoldOf(r.Context(), sub.TaskID)
-	if errors.Is(err, store.ErrNotFound) {
-		return false, true
-	}
-	if err != nil {
-		s.mapStoreErr(w, err)
-		return false, false
-	}
-	return true, true
-}
-
-// refuseInRun writes the refusal of a write by a run's agent.
+// refuseInRun writes the refusal of a request by a run's agent.
 func (s *server) refuseInRun(w http.ResponseWriter, r *http.Request, perm Permission, why string) {
 	sub := subjectFrom(r)
 	d := Decision{Reason: "in_run"}
@@ -898,13 +905,25 @@ func (s *server) requestSubject(ctx context.Context, r *http.Request) (sub Subje
 	if !ok || token == "" {
 		return s.webSubject(ctx, r), false, nil
 	}
+	sub, err = s.tokenSubject(ctx, token)
+	return sub, true, err
+}
+
+// tokenSubject is the subject behind a bearer token, or store.ErrNotFound when
+// the token is not valid.
+func (s *server) tokenSubject(ctx context.Context, token string) (Subject, error) {
 	actor, boundTask, err := s.st.Authenticate(ctx, token)
 	if err != nil {
-		return Subject{}, true, err
+		return Subject{}, err
 	}
-	sub = subjectFromActor(actor, authToken)
-	sub.TaskID = boundTask
-	return sub, true, nil
+	sub := subjectFromActor(actor, authToken)
+	if boundTask != "" {
+		sub.TaskID = boundTask
+		if sub.RunProject, err = s.st.TokenRunProject(ctx, token, boundTask); err != nil {
+			return Subject{}, err
+		}
+	}
+	return sub, nil
 }
 
 // errStreamRevoked ends an open stream whose subject no longer holds what
@@ -1035,8 +1054,8 @@ func (s *server) eitherGuard(perm Permission, next http.HandlerFunc) http.Handle
 	return func(w http.ResponseWriter, r *http.Request) {
 		var sub Subject
 		if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && token != "" {
-			actor, boundTask, err := s.st.Authenticate(r.Context(), token)
-			if err != nil {
+			var err error
+			if sub, err = s.tokenSubject(r.Context(), token); err != nil {
 				if errors.Is(err, store.ErrNotFound) {
 					// A token that does not resolve is refused here and
 					// never falls through to webSubject: on an instance with
@@ -1058,8 +1077,6 @@ func (s *server) eitherGuard(perm Permission, next http.HandlerFunc) http.Handle
 				s.mapStoreErr(w, err)
 				return
 			}
-			sub = subjectFromActor(actor, authToken)
-			sub.TaskID = boundTask
 		} else {
 			sub = s.webSubject(r.Context(), r)
 		}

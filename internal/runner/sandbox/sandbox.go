@@ -9,7 +9,7 @@
 //
 // It has no network. The runner's meter listens on a unix socket; the
 // directory that holds it is the only host path in the sandbox besides the
-// workspace. The model, the Worklode server and the package registries are
+// workspace. The model, the Worklode server and the project's packages are
 // reached through that socket or not at all, so what is allowed is decided in
 // one place, outside (WL-REQ-29). The task token and the meter key are the only
 // credentials it holds (WL-REQ-1559). They arrive on standard input, so they

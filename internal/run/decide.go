@@ -42,6 +42,8 @@ const (
 	// refusedLimit is how long the server may refuse a launch it counts as one
 	// restart too many.
 	refusedLimit = 10 * time.Minute
+	// rebasePause is how long after a rebase a conflict is another one.
+	rebasePause = 10 * time.Minute
 	// lagLimit is how long GitHub may go on showing an older head after a push.
 	lagLimit = 2 * time.Minute
 	// noChecks is how long a pull request may show no check at all.
@@ -108,7 +110,7 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	  budget                             resume if there is money for more than last time,
 //	                                     else park "task-budget", or "budget" when the run has no more
 //	  killed                             resume, or park "outage" after five
-//	  done, without a change             park "no-change"
+//	  done, without a change             park "no-change", or "unsaved" when work is known elsewhere
 //	  done, and not pushed               publish
 //
 //	by the pull request:
@@ -643,7 +645,11 @@ func (p *pass) relaunch(a Attempt, why model.AgentPurpose, note string, check *C
 	return g
 }
 
-func (p *pass) taskMoney(a Attempt) int64 { return p.Run.Limits.TaskMicros - a.SpentMicros }
+// taskMoney is what the attempt's task may still cost. What a lost agent
+// cannot have spent is the run's loss, not the task's.
+func (p *pass) taskMoney(a Attempt) int64 {
+	return p.Run.Limits.TaskMicros - (a.SpentMicros - a.UnspentMicros)
+}
 
 // needs is the least money an attempt's next launch must get. When the last one
 // ended because its first calls did not fit into what it had, the same amount
@@ -692,6 +698,9 @@ func (p *pass) start(launches [][]Action) (now [][]Action, waiting int) {
 // finished decides for a change its agent calls done.
 func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Action {
 	if a.Change.SHA == "" {
+		if where := keptAt(a); where != "" {
+			return park(a, model.ParkUnsaved, "the agent finished, and its work is not published; look at "+where)
+		}
 		return park(a, model.ParkNoChange, "the agent finished and changed nothing")
 	}
 	ended := time.Time{}
@@ -699,7 +708,7 @@ func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Actio
 		ended = *last.EndedAt
 	}
 	if !a.Change.Pushed || pr == nil && a.PRNumber == 0 {
-		if p.stuckAlone(a, ended) {
+		if p.stuckAlone(a, p.askedAt(a, ended)) {
 			return park(a, model.ParkOutage, "its pull request could not be opened or updated")
 		}
 		return []Action{one(a, ActPublish, "")}
@@ -752,10 +761,41 @@ func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Actio
 	return p.green(a, pr, doneAt)
 }
 
+// keptAt is where there is work of an attempt of which this runner has no
+// commit, by all that anybody says; empty when nobody knows of any.
+func keptAt(a Attempt) string {
+	switch {
+	case a.Change.Kept != "":
+		return a.Change.Kept
+	case a.SavedAt != "":
+		return a.SavedAt
+	case a.PRNumber != 0:
+		return fmt.Sprintf("pull request #%d", a.PRNumber)
+	case a.PR != nil:
+		return fmt.Sprintf("pull request #%d", a.PR.Number)
+	case a.HeadSHA != "":
+		return "branch " + a.Branch
+	}
+	return ""
+}
+
+// askedAt is when something was last repeated or rebased for a task, or after
+// when that is later. A rebase leaves a change that waited for hours with a new
+// commit, and nothing else says so until that is pushed.
+func (p *pass) askedAt(a Attempt, after time.Time) time.Time {
+	for _, o := range p.Outages {
+		if slices.Contains(o.Tasks, a.Task) && o.LastRetry.After(after) {
+			after = o.LastRetry
+		}
+	}
+	return after
+}
+
 // wait keeps an attempt in a state, and parks it when nothing has moved for
-// too long and others get through.
+// too long and others get through. The time counts from the state's beginning,
+// so one that is not in it yet gets there first.
 func (p *pass) wait(a Attempt, s model.AttemptState, stuck string, moved time.Time) []Action {
-	if p.stuckAlone(a, moved) {
+	if a.State == s && p.stuckAlone(a, moved) {
 		return park(a, model.ParkOutage, fmt.Sprintf("%s after %d minutes", stuck, int(p.since(hubNeeds, a.UpdatedAt, moved).Minutes())))
 	}
 	return withState(a, s)
@@ -776,17 +816,28 @@ func (p *pass) conflict(a Attempt, pr *PullRequest, ended time.Time) []Action {
 	if p.late {
 		return park(a, model.ParkStopped, "the run ended, and it conflicts with main")
 	}
-	if p.since(hubNeeds, a.UpdatedAt) >= stuckLimit {
-		return park(a, model.ParkConflict, "GitHub says it conflicts with main, and a rebase does not help")
+	// Not from the last write: the change may have waited for hours before the
+	// conflict came, and a rebase that goes well writes too.
+	if o := p.Outages[askedToRebase+a.Task]; p.Now.Sub(o.LastRetry) < rebasePause {
+		if p.since(hubNeeds, o.Since, ended) >= stuckLimit {
+			return park(a, model.ParkConflict, "GitHub says it conflicts with main, and a rebase does not help")
+		}
+		if p.Now.Sub(o.LastRetry) < lagLimit {
+			return withState(a, model.AttemptWaiting) // it may not show yet
+		}
 	}
 	return p.rebase(a, "it conflicts with main", "")
 }
+
+// askedToRebase starts the name under which Outages remembers a rebase that
+// repeats no failure.
+const askedToRebase = "rebase of "
 
 // rebase moves the change first and writes the state after, so that a rebase
 // that failed is asked for again.
 func (p *pass) rebase(a Attempt, note, signature string) []Action {
 	act := one(a, ActRebase, note)
-	act.Outage = signature
+	act.Outage = cmp.Or(signature, askedToRebase+a.Task)
 	return append([]Action{act}, withState(a, model.AttemptWaiting)...)
 }
 

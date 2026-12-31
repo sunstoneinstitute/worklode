@@ -333,6 +333,9 @@ func (b *bed) holds(agent int64) {
 	if a.settled+a.held > a.reserved {
 		b.t.Fatalf("settled %d + held %d > reserved %d", a.settled, a.held, a.reserved)
 	}
+	if a.settled+a.held > a.allowed {
+		b.t.Fatalf("settled %d + held %d > allowed %d", a.settled, a.held, a.allowed)
+	}
 }
 
 func (b *bed) want(got answer, status int, kind string) {

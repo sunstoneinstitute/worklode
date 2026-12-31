@@ -51,6 +51,7 @@ jobs:
           ASSOCIATION: ${{ github.event.pull_request.author_association }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
           MG_HEAD_REF: ${{ github.event.merge_group.head_ref }}
           MG_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
@@ -73,7 +74,7 @@ jobs:
           agent_change() {
             local titles title
             if [ "${GITHUB_EVENT_NAME}" != "merge_group" ]; then
-              agent_pr "$PR_NUMBER"
+              agent_pr "$PR_NUMBER" "$PR_HEAD_SHA"
               return
             fi
             # The queue squashes, so each commit's title ends in its PR number.
@@ -87,16 +88,28 @@ jobs:
             return 1
           }
 
-          # Whether pull request $1 is an unattended agent's. The runner ends
-          # the text of each with `Worklode-Run: <number>`, also when it uses a
-          # person's token. A person who quotes that gets hosted runners. The
-          # App's login counts as well, should the line be missing.
+          # Whether pull request $1 holds an unattended agent's code. The
+          # runner ends its text and each commit with `Worklode-Run: <number>`,
+          # also when it uses a person's token. So a person's pull request on an
+          # agent's branch counts too, and so does one that only quotes the
+          # line. The App's login counts as well, should the line be missing,
+          # and so do the branches where the runner saves unfinished work.
+          # GitHub lists at most 250 commits: when they are not all there, the
+          # answer is yes. It is also yes when the pull request no longer ends in
+          # $2, the commit that this build is about: that is an old build.
           agent_pr() {
-            local text author
-            text=$(gh api "repos/$REPO/pulls/$1" --jq '(.user.login // ""), (.body // "")') || return 0
-            author=${text%%$'\n'*}
+            local pr author branch sha count marks
+            pr=$(gh api "repos/$REPO/pulls/$1" \
+              --jq '(.user.login // ""), (.head.ref // ""), (.head.sha // ""), (.commits // 0), (.body // "")') || return 0
+            { read -r author; read -r branch; read -r sha; read -r count; } <<<"$pr" || return 0
             [ -n "$author" ] && [ "$author" != "$AGENT_APP" ] || return 0
-            [[ "$text" == *Worklode-Run:* ]]
+            [ -n "$branch" ] && [[ "$branch" != worklode/saved/* ]] || return 0
+            [ -n "$sha" ] && [ "$sha" = "${2:-$sha}" ] || return 0
+            [[ "$pr" != *Worklode-Run:* ]] || return 0
+            marks=$(gh api --paginate "repos/$REPO/pulls/$1/commits?per_page=100" \
+              --jq '.[].commit.message | contains("Worklode-Run:")') || return 0
+            [ -n "$marks" ] && [ "$(wc -l <<<"$marks")" -eq "$count" ] || return 0
+            [[ "$marks" == *true* ]]
           }
 
           # A merge-queue build has no pull_request payload to inspect: the

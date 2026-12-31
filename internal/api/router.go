@@ -41,9 +41,12 @@ type routeGuard struct {
 	session bool
 	// inRun lets a task-scoped token write through this route while an
 	// unattended run holds its task (WL-SPEC-86). Without it the token is
-	// refused: nobody watches that agent, so it may write what its own work
-	// needs and nothing else. Reads need no mark.
+	// refused: nobody watches that agent, so what it writes must not become
+	// instructions for another agent before a person has read it.
 	inRun bool
+	// runRead is what that agent may read through a route that is not bound to
+	// its own task; nil refuses it. See runreads.go.
+	runRead runRead
 }
 
 type taskScope int
@@ -260,7 +263,7 @@ var routeGuards = map[string]routeGuard{
 
 	// --- tasks ---------------------------------------------------------------
 	"POST /api/v1/tasks":              guardedAny(permTaskWrite).alsoInRun(),
-	"GET /api/v1/tasks":               guardedAny(permTaskRead),
+	"GET /api/v1/tasks":               guardedAny(permTaskRead).readInRun(runReadsTasks),
 	"GET /api/v1/tasks/{id}":          guardedBound(permTaskRead),
 	"GET /api/v1/tasks/{id}/brief":    guardedBound(permTaskRead),
 	"GET /api/v1/blockers":            guarded(permTaskRead),
@@ -270,13 +273,13 @@ var routeGuards = map[string]routeGuard{
 	// A task's blob references (WL-REQ-228). Listing is a task read; both
 	// halves of the reference graph are task writes.
 	"GET /api/v1/tasks/{id}/blobs":           guardedBound(permTaskRead),
-	"POST /api/v1/tasks/{id}/blobs":          guardedBound(permTaskWrite).alsoInRun(),
+	"POST /api/v1/tasks/{id}/blobs":          guardedBound(permTaskWrite),
 	"DELETE /api/v1/tasks/{id}/blobs/{hash}": guardedBound(permTaskWrite),
-	"PATCH /api/v1/tasks/{id}":               guardedBound(permTaskWrite).alsoInRun(),
+	"PATCH /api/v1/tasks/{id}":               guardedBound(permTaskWrite),
 	"PUT /api/v1/tasks/{id}/skills":          guardedBound(permTaskWrite),
 	"POST /api/v1/tasks/{id}/reviewers":      guardedBound(permTaskWrite),
 	"GET /api/v1/tasks/{id}/checklist":       guardedBound(permTaskRead),
-	"POST /api/v1/tasks/{id}/checklist":      guardedBound(permTaskWrite).alsoInRun(),
+	"POST /api/v1/tasks/{id}/checklist":      guardedBound(permTaskWrite),
 	"POST /api/v1/tasks/{id}/edges":          guardedBound(permTaskWrite),
 	"DELETE /api/v1/tasks/{id}/edges":        guardedBound(permTaskWrite),
 	"POST /api/v1/tasks/{id}/governed-by":    guardedBound(permTaskWrite),
@@ -292,7 +295,7 @@ var routeGuards = map[string]routeGuard{
 	// The ladder's non-escalating rungs (WL-RULE-179): a gap logged without
 	// stopping, and the fixer's start/finish. Task writes like escalate, but
 	// event-only — no lease, no edge, no task state.
-	"POST /api/v1/tasks/{id}/gap":    guardedBound(permTaskWrite).alsoInRun(),
+	"POST /api/v1/tasks/{id}/gap":    guardedBound(permTaskWrite),
 	"POST /api/v1/tasks/{id}/fix":    guardedBound(permTaskWrite),
 	"POST /api/v1/tasks/{id}/reopen": guarded(permTaskWrite),
 	// Delete and undelete are task writes like the rest (WL-REQ-117). Deliberately
@@ -346,29 +349,29 @@ var routeGuards = map[string]routeGuard{
 	// accept and revision/accept, since it is another deliberate act on the
 	// document's identity rather than routine authoring.
 	"POST /api/v1/docs":        guardedAny(permDocWrite),
-	"GET /api/v1/docs":         guardedAny(permDocRead),
-	"GET /api/v1/docs/resolve": guardedAny(permDocRead),
-	"GET /api/v1/docs/lint":    guardedAny(permDocRead),
+	"GET /api/v1/docs":         guardedAny(permDocRead).readInRun(runReadsProjectQuery),
+	"GET /api/v1/docs/resolve": guardedAny(permDocRead).readInRun(runReadsAll),
+	"GET /api/v1/docs/lint":    guardedAny(permDocRead).readInRun(runReadsProjectQuery),
 	// A corpus-wide edge repair, admin-only like the importer's PUT edges.
 	"POST /api/v1/docs/covers/resolve":   guarded(permDocImport),
-	"GET /api/v1/docs/sections":          guardedAny(permDocRead),
-	"GET /api/v1/docs/{id}":              guardedAny(permDocRead),
-	"GET /api/v1/docs/{id}/versions":     guardedAny(permDocRead),
-	"GET /api/v1/docs/{id}/progress":     guardedAny(permDocRead),
+	"GET /api/v1/docs/sections":          guardedAny(permDocRead).readInRun(runReadsProjectQuery),
+	"GET /api/v1/docs/{id}":              guardedAny(permDocRead).readInRun(runReadsDoc),
+	"GET /api/v1/docs/{id}/versions":     guardedAny(permDocRead).readInRun(runReadsDoc),
+	"GET /api/v1/docs/{id}/progress":     guardedAny(permDocRead).readInRun(runReadsOwnDoc),
 	"GET /api/v1/docs/{id}/referrers":    guardedAny(permDocRead),
-	"GET /api/v1/docs/{id}/versions/{n}": guardedAny(permDocRead),
-	"GET /api/v1/rules":                  guardedAny(permDocRead),
-	"GET /api/v1/rules/{id}":             guardedAny(permDocRead),
+	"GET /api/v1/docs/{id}/versions/{n}": guardedAny(permDocRead).readInRun(runReadsDoc),
+	"GET /api/v1/rules":                  guardedAny(permDocRead).readInRun(runReadsProjectQuery),
+	"GET /api/v1/rules/{id}":             guardedAny(permDocRead).readInRun(runReadsRule),
 	"POST /api/v1/rules":                 guardedAny(permDocWrite),
 	// Accepting is the rule owner's act, gated in the store like a
 	// document accept, and not open to a task-scoped token.
 	"POST /api/v1/rules/{id}/accept":      guarded(permDocWrite),
 	"PUT /api/v1/rules/{id}":              guardedAny(permDocWrite),
 	"PATCH /api/v1/rules/{id}":            guardedAny(permDocWrite),
-	"GET /api/v1/rules/{id}/closure":      guardedAny(permDocRead),
+	"GET /api/v1/rules/{id}/closure":      guardedAny(permDocRead).readInRun(runReadsRule),
 	"GET /api/v1/rules/{id}/referrers":    guardedAny(permDocRead),
-	"GET /api/v1/rules/{id}/versions":     guardedAny(permDocRead),
-	"GET /api/v1/rules/{id}/versions/{n}": guardedAny(permDocRead),
+	"GET /api/v1/rules/{id}/versions":     guardedAny(permDocRead).readInRun(runReadsRule),
+	"GET /api/v1/rules/{id}/versions/{n}": guardedAny(permDocRead).readInRun(runReadsRule),
 	"POST /api/v1/rules/{id}/edges":       guardedAny(permDocWrite),
 	"DELETE /api/v1/rules/{id}/edges":     guardedAny(permDocWrite),
 	// The refactor primitive (S24): same guard as the rule edge write above.
@@ -376,10 +379,10 @@ var routeGuards = map[string]routeGuard{
 	// Normalizing and re-extracting inline references writes docs, tasks and
 	// rules in bulk: the permission `lode doc edit` needs (WL-REQ-1860).
 	"POST /api/v1/projects/{id}/refs/derive": guardedAny(permDocWrite),
-	"GET /api/v1/projects/{id}/refs/stats":   guardedAny(permDocRead),
+	"GET /api/v1/projects/{id}/refs/stats":   guardedAny(permDocRead).readInRun(runReadsProject),
 	// Renaming a ref spans projects, so it is not project-scoped (WL-REQ-1945).
 	"POST /api/v1/refs/rename":        guarded(permRefRename),
-	"GET /api/v1/projects/{id}/terms": guardedAny(permDocRead),
+	"GET /api/v1/projects/{id}/terms": guardedAny(permDocRead).readInRun(runReadsProject),
 	// The body editor's lock (WL-REQ-1868): permDocWrite here, and the
 	// handler also checks permTaskWrite for a task. guarded, not guardedAny:
 	// agents take no lock.
@@ -402,7 +405,7 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/docs/{id}/withdraw":       guardedAny(permDocWrite),
 	"POST /api/v1/docs/{id}/owner":          guarded(permDocWrite),
 	"POST /api/v1/docs/{id}/notes":          guardedAny(permDocWrite),
-	"GET /api/v1/docs/{id}/notes":           guardedAny(permDocRead),
+	"GET /api/v1/docs/{id}/notes":           guardedAny(permDocRead).readInRun(runReadsOwnDoc),
 	// --- reviews of documents and rules (WL-REQ-1323) ------------------------
 	// Reads take doc.read and writes doc.write, as the doc and rule routes do.
 	// A review of a task's change also needs task.read or task.write, which the
@@ -413,8 +416,8 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/reviews/{id}/threads":                guardedAny(permDocWrite),
 	"POST /api/v1/reviews/{id}/threads/{tid}/messages": guardedAny(permDocWrite),
 	"POST /api/v1/reviews/{id}/threads/{tid}/resolve":  guardedAny(permDocWrite),
-	"GET /api/v1/docs/{id}/threads":                    guardedAny(permDocRead),
-	"GET /api/v1/rules/{id}/threads":                   guardedAny(permDocRead),
+	"GET /api/v1/docs/{id}/threads":                    guardedAny(permDocRead).readInRun(runReadsOwnDoc),
+	"GET /api/v1/rules/{id}/threads":                   guardedAny(permDocRead).readInRun(runReadsOwnRule),
 	"POST /api/v1/docs/{id}/threads":                   guardedAny(permDocWrite),
 	"POST /api/v1/threads/{tid}/messages":              guardedAny(permDocWrite),
 	"POST /api/v1/threads/{tid}/resolve":               guardedAny(permDocWrite),
@@ -450,16 +453,16 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/approvals/{id}/decide": guarded(permApprovalDecide),
 
 	// --- skills --------------------------------------------------------------
-	"GET /api/v1/skills":                       guardedAny(permSkillRead),
-	"GET /api/v1/skills/{name}":                guardedAny(permSkillRead),
-	"GET /api/v1/skills/{name}/archive/{hash}": guardedAny(permSkillRead),
+	"GET /api/v1/skills":                       guardedAny(permSkillRead).readInRun(runReadsAll),
+	"GET /api/v1/skills/{name}":                guardedAny(permSkillRead).readInRun(runReadsSkill),
+	"GET /api/v1/skills/{name}/archive/{hash}": guardedAny(permSkillRead).readInRun(runReadsSkill),
 	"POST /api/v1/skills/recommend":            guardedAny(permSkillRead).alsoInRun(),
 	"POST /api/v1/skills/sync":                 guarded(permSkillAdmin),
 
 	// --- search ----------------------------------------------------------------
 	// guardedAny, not guarded: search is worker surface carrying no task id,
 	// like the skills reads above.
-	"GET /api/v1/search": guardedAny(permSearchRead),
+	"GET /api/v1/search": guardedAny(permSearchRead).readInRun(runReadsProjectQuery),
 
 	// The jump box's completions (WL-REQ-1246). Not sessionOnly, which would
 	// refuse the open subject and break the box on an open instance.
@@ -475,7 +478,7 @@ var routeGuards = map[string]routeGuard{
 	// session, since a task page's <img> and an agent's fetch both land here
 	// (see eitherGuard in authz.go).
 	"POST /api/v1/blobs":    guardedAny(permBlobWrite).alsoInRun(),
-	"GET /blob/{hash}":      guardedAny(permBlobRead),
+	"GET /blob/{hash}":      guardedAny(permBlobRead).readInRun(runReadsAll),
 	"POST /api/v1/blobs/gc": guarded(permBlobAdmin),
 
 	// --- secrets (WL-SPEC-74) ---------------------------------------------------
@@ -488,7 +491,7 @@ var routeGuards = map[string]routeGuard{
 	// taking the lease, and it writes to the task's audit trail. It belongs
 	// with claim/renew/release/start/stop; permission to read the catalog
 	// should not imply permission to write task history.
-	"POST /api/v1/tasks/{id}/secrets-materialized": guardedBound(permTaskClaim).alsoInRun(),
+	"POST /api/v1/tasks/{id}/secrets-materialized": guardedBound(permTaskClaim),
 
 	// --- delivery ------------------------------------------------------------
 	// Reporting a merge advances tasks, so it needs the same permission the
@@ -515,15 +518,15 @@ var routeGuards = map[string]routeGuard{
 
 	// --- projects, actors, tokens -------------------------------------------
 	"GET /api/v1/crew":                        guarded(permProjectRead),
-	"GET /api/v1/projects":                    guardedAny(permProjectRead),
-	"GET /api/v1/projects/resolve":            guardedAny(permProjectRead),
-	"GET /api/v1/repos/branch-rules":          guardedAny(permProjectRead),
-	"GET /api/v1/projects/{id}":               guardedAny(permProjectRead),
+	"GET /api/v1/projects":                    guardedAny(permProjectRead).readInRun(runReadsAll),
+	"GET /api/v1/projects/resolve":            guardedAny(permProjectRead).readInRun(runReadsRemote),
+	"GET /api/v1/repos/branch-rules":          guardedAny(permProjectRead).readInRun(runReadsRemote),
+	"GET /api/v1/projects/{id}":               guardedAny(permProjectRead).readInRun(runReadsProject),
 	"GET /api/v1/projects/{id}/cockpit":       guarded(permProjectRead),
 	"GET /api/v1/projects/{id}/rally":         guarded(permProjectRead),
-	"GET /api/v1/projects/{id}/progress":      guardedAny(permProjectRead),
-	"GET /api/v1/projects/{id}/graph":         guardedAny(permProjectRead),
-	"GET /api/v1/projects/{id}/rules/lint":    guardedAny(permDocRead),
+	"GET /api/v1/projects/{id}/progress":      guardedAny(permProjectRead).readInRun(runReadsProject),
+	"GET /api/v1/projects/{id}/graph":         guardedAny(permProjectRead).readInRun(runReadsProject),
+	"GET /api/v1/projects/{id}/rules/lint":    guardedAny(permDocRead).readInRun(runReadsProject),
 	"GET /api/v1/projects/{id}/deliverables":  guarded(permDeliverableRead),
 	"POST /api/v1/projects/{id}/deliverables": guarded(permDeliverableWrite),
 	"PATCH /api/v1/deliverables/{id}":         guarded(permDeliverableWrite),
@@ -608,7 +611,7 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/event-subscribers/{name}/seek": guarded(permEventAdmin),
 
 	// --- identity (WL-SPEC-80) --------------------------------------------------
-	"GET /api/v1/whoami": guardedAny(permWhoAmI),
+	"GET /api/v1/whoami": guardedAny(permWhoAmI).readInRun(runReadsAll),
 
 	// --- reconciliation (WL-SPEC-80) ---------------------------------------------
 	"POST /api/v1/reconcile": guarded(permReconcile),

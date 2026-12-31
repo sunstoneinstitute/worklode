@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +42,7 @@ type stateDir struct {
 
 // state is the content of state.json.
 type state struct {
+	Repository string `json:"repository"` // the one the run's tasks are worked in
 	// ReachedAt is when the server last answered. A runner that starts after a
 	// long outage must know that another one may have taken over.
 	ReachedAt time.Time `json:"reached_at"`
@@ -130,11 +133,20 @@ type attemptState struct {
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`
+	// HiddenNote is what the server was told of GitHub not showing the pull
+	// request, while that lasts.
+	HiddenNote string `json:"hidden_note,omitempty"`
+	// Before names the workspaces of the agents that another runner lost. What
+	// they did last is in no copy.
+	Before []string `json:"before,omitempty"`
 	// NoRoom is set while an agent on it waits for room on the disk.
 	NoRoom bool `json:"no_room,omitempty"`
 	// Lost is set while the newest work of the last agent is only in one of
 	// those files: what was saved before is then a part of the change.
 	Lost *lost `json:"lost,omitempty"`
+	// Left is what the last agent's save left behind. The change is whole
+	// without it, as far as anybody knows.
+	Left *lost `json:"left,omitempty"`
 }
 
 // lost says why the work of an agent was given up, and where it is.
@@ -149,6 +161,24 @@ func (l *lost) say() string {
 		return ""
 	}
 	return fmt.Sprintf("The last work of its agent could not be taken over (%s). It is kept in %s.", l.Why, l.Place)
+}
+
+// leftNote says what is not in the change, for the note a person reads. merged
+// is whether the change is on the default branch now.
+func (st attemptState) leftNote(merged bool) string {
+	where, held := "in the change", slices.Clone(st.Held)
+	if merged {
+		where = "in what landed"
+	}
+	var out string
+	if l := st.Left; l != nil {
+		held = slices.DeleteFunc(held, func(place string) bool { return place == l.Place })
+		out = fmt.Sprintf("Not %s: %s. It is kept in %s.", where, l.Why, l.Place)
+	}
+	if merged && len(held) > 0 {
+		out = sentence(out, "Work of an earlier agent is not in what landed. It is kept in "+strings.Join(held, " and ")+".")
+	}
+	return out
 }
 
 // span is the first and the last time something was seen.
@@ -174,14 +204,22 @@ type save struct {
 // key names what a save holds.
 func (s *save) key() string { return fmt.Sprintf("%s+%s+%d", s.SHA, s.Snapshot, s.Other) }
 
-// places names everything of the attempt that is kept off its pull request.
+// places names everything of the attempt that is kept off its pull request, or
+// nothing while this runner kept nothing: what the server names then stays.
 func (st *attemptState) places() string {
 	all := st.Held
 	if st.Place != "" {
 		all = append([]string{st.Place}, all...)
 	}
+	if len(all) > 0 || st.Dropped {
+		all = append(slices.Clone(all), st.Before...)
+	}
 	return strings.Join(all, " and ")
 }
+
+// lostWorkspace finds what workspaceOf wrote, with the machine's name, in the
+// places that the server names.
+var lostWorkspace = regexp.MustCompile(`the workspace of agent \d+ \(.*?\) on [^\s,]+`)
 
 // result is what the attempt's agents said, for the pull request.
 type result struct {
@@ -278,6 +316,52 @@ func (d *stateDir) load() error {
 	return nil
 }
 
+// Unfinished returns the runs in a repository, oldest first, that a runner on
+// this state directory left with an agent, or with a request for one.
+func Unfinished(root, repository string) ([]int64, error) {
+	dirs, err := os.ReadDir(filepath.Join(root, "runs"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read the state directory: %w", err)
+	}
+	var out []int64
+	for _, dir := range dirs {
+		id, err := strconv.ParseInt(dir.Name(), 10, 64)
+		if err != nil {
+			continue
+		}
+		var s state
+		raw, err := os.ReadFile(filepath.Join(root, "runs", dir.Name(), "state.json")) //nolint:gosec // in the runner's own directory
+		if err != nil || json.Unmarshal(raw, &s) != nil {
+			continue // whoever opens it says what is wrong
+		}
+		open := s.Next != ""
+		for _, l := range s.Launches {
+			open = open || !l.Keep
+		}
+		for _, a := range s.Attempts {
+			open = open || a.Request != nil
+		}
+		if open && strings.EqualFold(s.Repository, repository) {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// Name is what the server knows the runner of this state directory by. It is
+// empty before the directory's first run.
+func Name(root string) string {
+	name, _ := os.ReadFile(filepath.Join(root, "runner")) //nolint:gosec // in the runner's own directory
+	return string(name)
+}
+
+// Free reports whether the server would give the run to the runner of this name:
+// nobody else drives it.
+func Free(r model.Run, name string, now time.Time) bool {
+	return r.Runner == "" || r.Runner == name || r.RunnerSeenAt == nil || now.Sub(*r.RunnerSeenAt) > takeoverAfter
+}
+
 func (d *stateDir) path() string { return filepath.Join(d.dir, "state.json") }
 
 func (d *stateDir) workspace(agent int64) string {
@@ -347,6 +431,7 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 			st.Heads = []string{a.HeadSHA}
 			st.Save = &save{Saved: Saved{SHA: a.HeadSHA, Changed: true}}
 		}
+		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
 		if a.State == model.AttemptMerging {
 			st.QueuedHead = a.HeadSHA
 		}

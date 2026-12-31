@@ -2,7 +2,9 @@ package runner_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -308,7 +310,7 @@ func TestNoRepeatWhileTheWorkflowRuns(t *testing.T) {
 	}
 	n.play()
 	said := 0
-	for _, l := range n.log {
+	for _, l := range n.lines() {
 		if strings.Contains(l, "repeating the check") {
 			said++
 		}
@@ -449,8 +451,6 @@ func TestMachineGoneForGood(t *testing.T) {
 		t.Errorf("the server knows of %d micros, %d are reserved", g.ConfirmedMicros, g.ReservedMicros)
 	}
 	n.gone()
-	// All that was reserved counts as spent. Leave something for the next one.
-	n.server.Change(func(r *model.Run) { r.Limits.TaskMicros *= 2 })
 	n.boxes.Script = func(spec runner.Spec) runnertest.Script {
 		s := good(spec)
 		s.Last = func(dir string) { runnertest.CommitAll(dir, "What was there") }
@@ -464,8 +464,38 @@ func TestMachineGoneForGood(t *testing.T) {
 	if g := a.Agents[0]; g.SpentMicros != g.ReservedMicros || a.UnconfirmedMicros != g.ReservedMicros-g.ConfirmedMicros || g.ConfirmedMicros == 0 {
 		t.Errorf("nobody knows what the first agent cost, and the record says %+v", g)
 	}
+	// Its last minutes are in no copy, so the place where they may still be is
+	// not forgotten.
+	if place := fmt.Sprintf("the workspace of agent %d ", a.Agents[0].ID); !strings.HasPrefix(a.SavedAt, place) {
+		t.Errorf("the server names %q, want %s", a.SavedAt, place)
+	}
+	// The run paid all of it, and the task what the lost meter let through.
+	if g := a.Agents[0]; a.UnspentMicros == 0 || g.SpentMicros-a.UnspentMicros < g.ConfirmedMicros || a.Agents[1].ReservedMicros != a.UnspentMicros {
+		t.Errorf("the task has %d of %+v left, and its next agent got %d", a.UnspentMicros, g, a.Agents[1].ReservedMicros)
+	}
 	if err := n.clean(); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestMachineGoneAndNoMoneyLeft: the next agent's work has a copy too, and the
+// server names that and the place on the lost machine.
+func TestMachineGoneAndNoMoneyLeft(t *testing.T) {
+	n := one(t, nil, nil)
+	n.minutes(12)
+	first := n.attempt("WL-1").Agents[0].ID
+	n.gone()
+	n.boxes.Script = func(spec runner.Spec) runnertest.Script {
+		s := good(spec)
+		s.Spends = 30_000_000
+		s.First = func(dir string) { runnertest.Write(dir, "second.txt", "second") }
+		return s
+	}
+	n.play()
+	a := n.attempt("WL-1")
+	want := fmt.Sprintf(" and the workspace of agent %d ", first)
+	if a.ParkReason != model.ParkTaskBudget || !strings.HasPrefix(a.SavedAt, "branch worklode/saved/") || strings.Count(a.SavedAt, want) != 1 {
+		t.Errorf("the server names %q, want a branch%s\n%s", a.SavedAt, want, n.story())
 	}
 }
 
@@ -676,6 +706,56 @@ func TestTakenOutOfTheQueueBefore(t *testing.T) {
 		if a := n.attempt("WL-1"); !asked || a.ParkReason != tc.want {
 			t.Errorf("%s: it came to\n%s", name, n.story())
 		}
+	}
+}
+
+// TestForgottenOutages says that a failure is over when several changes had it,
+// and nothing when a merge or a rebase of one is forgotten.
+func TestForgottenOutages(t *testing.T) {
+	for name, tasks := range map[string][]string{"rebase of WL-1": {"WL-1"}, "lint: no space left": {"WL-1", "WL-2"}} {
+		t.Run(name, func(t *testing.T) {
+			n := one(t, nil, nil)
+			long := n.clock.Now().Add(-5 * time.Hour)
+			raw, err := json.Marshal(map[string]any{"outages": map[string]run.Outage{name: {Since: long, LastRetry: long, Tasks: tasks}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(n.dir, "runs", "1", "state.json")
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			n.minutes(70) // the rules forget after an hour in which GitHub was there
+			if got, want := strings.Contains(n.story(), "were repeated for is over"), len(tasks) > 1; got != want {
+				t.Errorf("it says so: %t, want %t\n%s", got, want, n.story())
+			}
+			if raw, err = os.ReadFile(file); err != nil || strings.Contains(string(raw), name) {
+				t.Errorf("it is still remembered: %v\n%s", err, raw)
+			}
+		})
+	}
+}
+
+// TestUnfinishedRuns tells a runner that starts again whether agents of a run
+// may still be there, without the server.
+func TestUnfinishedRuns(t *testing.T) {
+	n := one(t, nil, good)
+	unfinished := func(repo string, want ...int64) {
+		t.Helper()
+		if got, err := runner.Unfinished(n.dir, repo); err != nil || !slices.Equal(got, want) {
+			t.Errorf("in %s: %v, %v, want %v\n%s", repo, got, err, want, n.story())
+		}
+	}
+	unfinished("o/r")
+	n.minutes(5)
+	unfinished("O/r", 1)
+	unfinished("o/other")
+	n.play2()
+	unfinished("o/r")
+	if name := runner.Name(n.dir); name == "" || name != n.server.Record().Runner {
+		t.Errorf("its name is %q", name)
 	}
 }
 

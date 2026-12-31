@@ -34,9 +34,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a := h.modelCaller(w, r); a != nil {
 			h.m.countTokens(w, r, a)
 		}
+	case strings.HasPrefix(r.URL.Path, packagesPath) && h.a != nil:
+		if a := h.proxyCaller(w, r); a != nil {
+			h.m.packages.serve(w, r, a)
+		}
 	default:
 		h.m.cfg.Metrics.refused(refusedPath)
-		fail(w, http.StatusNotFound, "not_found_error", "The meter passes on model calls and token counts only.", final)
+		fail(w, http.StatusNotFound, "not_found_error", "The meter passes on model calls and token counts, and hands out packages on an agent's socket.", final)
 	}
 }
 
@@ -144,7 +148,7 @@ func failFor(w http.ResponseWriter, a *account, err error) {
 	case errors.Is(err, errPaused):
 		fail(w, statusOverloaded, "overloaded_error", "Model calls are paused.", 30)
 	case errors.Is(err, errBusy):
-		fail(w, http.StatusTooManyRequests, "rate_limit_error", "Other calls of this launch hold the money that this one needs.", 15)
+		fail(w, http.StatusTooManyRequests, "rate_limit_error", "Other calls of this launch hold the money that this one needs, or it is not reported to the server yet.", 15)
 	case errors.Is(err, errJournal):
 		fail(w, http.StatusInternalServerError, "api_error", "The meter cannot write its journal.", final)
 	case errors.Is(err, errTooLarge):

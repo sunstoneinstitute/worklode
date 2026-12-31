@@ -149,10 +149,14 @@ type RunAttempt struct {
 	Reruns      int    `json:"reruns"` // check runs repeated for flaky or infrastructure failures
 	SpentMicros int64  `json:"spent_micros"`
 	// UnconfirmedMicros is this attempt's part of Run.UnconfirmedMicros.
-	UnconfirmedMicros int64      `json:"unconfirmed_micros,omitempty"`
-	StartedAt         time.Time  `json:"started_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
-	EndedAt           *time.Time `json:"ended_at,omitempty"`
+	UnconfirmedMicros int64 `json:"unconfirmed_micros,omitempty"`
+	// UnspentMicros is the part of UnconfirmedMicros that no agent can have
+	// spent, going by the last AgentSpend.CeilingMicros. The run has paid it
+	// all the same, but it does not count against RunLimits.TaskMicros.
+	UnspentMicros int64      `json:"unspent_micros,omitempty"`
+	StartedAt     time.Time  `json:"started_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+	EndedAt       *time.Time `json:"ended_at,omitempty"`
 
 	Agents []RunAgent `json:"agents,omitempty"`
 }
@@ -261,11 +265,19 @@ type RunnerInput struct {
 	Agents []AgentSpend `json:"agents,omitempty"`
 }
 
-// AgentSpend is what the calls of one agent that have finished cost, without
-// an estimate for one that still runs. The server keeps the highest number.
+// AgentSpend is what one agent has spent. The server keeps the highest number
+// of each kind. ConfirmedMicros is what its finished calls cost, without an
+// estimate for one that still runs.
+//
+// CeilingMicros is the most the agent can have spent until a later report
+// arrives. The runner must make that true: its meter lets nothing past the
+// last ceiling that the server has answered. When the runner never comes back,
+// this is what counts against the task. 0 is no ceiling, and then the whole
+// reservation counts.
 type AgentSpend struct {
 	Agent           int64 `json:"agent"`
 	ConfirmedMicros int64 `json:"confirmed_micros"`
+	CeilingMicros   int64 `json:"ceiling_micros,omitempty"`
 }
 
 // NextAttemptInput is the body of POST /api/v1/runs/{id}/attempts. RequestID

@@ -264,9 +264,12 @@ func (r *Remote) Merge(sha, title string) string {
 type Repo struct {
 	*Calls
 	Remote *Remote
+	// Refuses says why a loose file is not taken over; empty when it is.
+	Refuses func(name, text string) string
 
 	mu     sync.Mutex
 	work   map[string]Work
+	begun  map[string]string
 	pushed map[string]string
 	copied map[string]string // by the branch it is a copy of
 }
@@ -275,7 +278,7 @@ var _ runner.Repo = (*Repo)(nil)
 
 // NewRepo returns an empty repository of the runner's own.
 func NewRepo(calls *Calls, remote *Remote) *Repo {
-	return &Repo{Calls: calls, Remote: remote, work: map[string]Work{}, pushed: map[string]string{}, copied: map[string]string{}}
+	return &Repo{Calls: calls, Remote: remote, work: map[string]Work{}, begun: map[string]string{}, pushed: map[string]string{}, copied: map[string]string{}}
 }
 
 func (r *Repo) do(name string, fn func() error) error {
@@ -299,6 +302,7 @@ func (r *Repo) Prepare(_ context.Context, dir, branch string) error {
 		if err != nil {
 			return err
 		}
+		r.begun[branch] = w.sha()
 		return os.WriteFile(filepath.Join(dir, workFile), b, 0o600)
 	})
 }
@@ -323,11 +327,31 @@ func (r *Repo) Save(_ context.Context, branch, bundle string) (s runner.Saved, e
 		if err := json.Unmarshal(b, &w); err != nil {
 			return &runner.RefusedError{What: "read the bundle", Err: err}
 		}
+		why := ""
+		for name, text := range w.Loose {
+			if r.Refuses != nil && why == "" {
+				why = r.Refuses(name, text)
+			}
+		}
+		if why != "" {
+			w.Loose, why = nil, "its uncommitted files ("+why+")"
+		}
 		r.work[branch] = w
 		s = r.saved(branch)
+		s.Left, s.Added = why, w.sha() != r.begun[branch]
 		return nil
 	})
 	return s, err
+}
+
+// secret is a Worklode token in what a push would add.
+func secret(w Work) error {
+	for name, text := range w.files() {
+		if strings.Contains(text, "wl_") {
+			return &runner.SecretError{Where: "the file " + name, What: "a Worklode token"}
+		}
+	}
+	return nil
 }
 
 func workflows(w Work) bool {
@@ -342,6 +366,8 @@ func (r *Repo) Push(_ context.Context, branch string) (sha string, err error) {
 		switch {
 		case workflows(w):
 			return runner.ErrWorkflowChange
+		case secret(w) != nil:
+			return secret(w)
 		case there == w.sha():
 		case there != r.pushed[branch]:
 			return runner.ErrHeadMoved
@@ -367,6 +393,9 @@ func (r *Repo) PushSaved(_ context.Context, branch string) (name string, err err
 		}
 		if workflows(w) {
 			return runner.ErrWorkflowChange
+		}
+		if err := secret(w); err != nil {
+			return err
 		}
 		name = runner.SavedPrefix + branch
 		if there := r.Remote.Head(name); there != w.sha() {
@@ -435,7 +464,7 @@ func (r *Repo) Diff(_ context.Context, branch string) (d run.Diff, err error) {
 		}
 		files := w.files()
 		for _, name := range slices.Sorted(maps.Keys(files)) {
-			d.Files = append(d.Files, run.DiffFile{Path: name, Status: "M", Added: strings.Split(files[name], "\n")})
+			d.Files = append(d.Files, run.DiffFile{Path: name, Status: "A", Added: strings.Split(files[name], "\n"), New: files[name], Whole: true})
 		}
 		return nil
 	})

@@ -15,7 +15,7 @@ import (
 // Why the meter does not admit a call.
 var (
 	errShort   = errors.New("the call does not fit in what is left of the launch's money")
-	errBusy    = errors.New("other calls of this launch hold the money this one needs")
+	errBusy    = errors.New("other calls of this launch hold the money this one needs, or the server does not know of it yet")
 	errStopped = errors.New("the launch is stopped")
 	errClosed  = errors.New("the launch has ended")
 	errPaused  = errors.New("the meter is paused")
@@ -23,11 +23,12 @@ var (
 
 // account is one launch's money. Its rule is
 //
-//	settled + held <= reserved
+//	settled + held <= ceiling <= reserved
 //
 // where held is the sum of the bounds of the calls that have no settlement
-// yet. admit is the only place that raises held, and checks the rule under mu
-// before it does.
+// yet, and ceiling is what the server knows that the launch may have spent.
+// admit is the only place that raises held, and checks the rule under mu before
+// it does.
 type account struct {
 	m       *Meter
 	agent   int64
@@ -37,6 +38,7 @@ type account struct {
 	mu       sync.Mutex
 	changed  chan struct{} // closed and replaced whenever a waiting call should look again
 	reserved pico
+	allowed  pico // the ceiling is this or reserved, whichever is less
 	settled  pico
 	guessed  pico // the part of settled that is only a bound
 	held     pico
@@ -51,6 +53,7 @@ type account struct {
 
 	slots     chan struct{}   // one for each request being read, waiting or under way
 	hosts     map[string]bool // where its tunnels may go
+	pins      *pins           // the packages that it may fetch
 	server    *listener
 	tunnels   map[net.Conn]bool
 	ctx       context.Context // ends with the launch
@@ -73,6 +76,7 @@ func newAccount(m *Meter, agent int64) *account {
 		ctx:     ctx,
 		end:     end,
 		m:       m,
+		allowed: m.ahead,
 		agent:   agent,
 		changed: make(chan struct{}),
 		calls:   map[int64]*call{},
@@ -135,16 +139,40 @@ func (a *account) enter() (leave func(), err error) {
 }
 
 // money is what a call could hold right now, and what it could hold if no
-// other call were under way.
+// other call were under way and the server knew of it.
 func (a *account) money() (free, left pico) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.reserved - a.settled - a.held, a.reserved - a.settled
+	return a.free(), a.reserved - a.settled
+}
+
+// free is what a call can hold right now. The caller holds mu.
+func (a *account) free() pico { return min(a.allowed, a.reserved) - a.settled - a.held }
+
+// allow raises the ceiling.
+func (a *account) allow(ceiling pico) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ceiling > a.allowed {
+		a.allowed = ceiling
+		a.wake()
+	}
+}
+
+// next is the ceiling the launch needs next: room for what it spends until the
+// one after that, and for the call that waits. The caller holds mu.
+func (a *account) next() pico {
+	room := a.m.ahead
+	if len(a.queue) > 0 {
+		room = max(room, a.queue[0].bound)
+	}
+	return min(a.settled.plus(a.held).plus(room), a.reserved)
 }
 
 // admit holds bound for a call and writes that to the journal. Only after it
 // returns may the call be forwarded. A call that fits once the calls before it
-// are settled waits for them; one that can never fit is refused at once.
+// are settled, or once the server knows of it, waits; one that can never fit is
+// refused at once.
 // cancel must end the call's connection to the provider.
 func (a *account) admit(ctx context.Context, bound pico, cancel context.CancelFunc) (*call, error) {
 	c := &call{bound: bound, cancel: cancel}
@@ -171,7 +199,7 @@ func (a *account) admit(ctx context.Context, bound pico, cancel context.CancelFu
 			}
 			return nil, errShort
 		}
-		if a.queue[0] == c && bound <= a.reserved-a.settled-a.held {
+		if a.queue[0] == c && bound <= a.free() {
 			break
 		}
 		changed := a.changed
@@ -273,6 +301,7 @@ func (a *account) usage() runner.Usage {
 	u := runner.Usage{
 		SpentMicros:     a.settled.plus(a.held).micros(),
 		ConfirmedMicros: int64(a.settled-a.guessed) / picoPerMicro,
+		CeilingMicros:   a.next().micros(),
 		LastCallAt:      a.lastAt,
 		OutOfMoney:      a.short,
 		Down:            a.down,

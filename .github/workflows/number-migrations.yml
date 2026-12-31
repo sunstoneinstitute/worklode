@@ -7,7 +7,8 @@ name: number-migrations
 # still collide: the merge queue's --no-new lint dequeues the loser, and on
 # `dequeued` this renumbers its migrations above main and re-arms auto-merge
 # (WL-932). A PR dequeued for any other reason is left out of the queue.
-# Numbering logic lives in scripts/check-migrations.sh --number-new.
+# Numbering logic lives in scripts/check-migrations.sh --number-new, taken from
+# main.
 
 on:
   pull_request:
@@ -116,7 +117,12 @@ jobs:
           # Dequeued: also move this PR's numbered migrations that main has
           # overtaken or that another queued PR already uses.
           [ "$ACTION" != dequeued ] || args+=(--renumber-old --taken "$(paste -sd, - <<<"$queue_nums")")
-          ./scripts/check-migrations.sh "${args[@]}"
+          # This step holds a token that writes to the repository, and nobody
+          # may have read the PR yet. So it runs main's script and nothing
+          # from the checkout.
+          script="$RUNNER_TEMP/check-migrations.sh"
+          git show refs/remotes/origin/main:scripts/check-migrations.sh > "$script"
+          bash "$script" "${args[@]}"
 
           if git diff --cached --quiet; then
             echo "Nothing to renumber."

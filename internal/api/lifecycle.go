@@ -64,7 +64,7 @@ func (s *server) claimTask(w http.ResponseWriter, r *http.Request) {
 	// An agent of an unattended run starts like any worker, by claiming its
 	// task. The run has claimed it already, so the agent gets that lease. Only
 	// the token bound to this task does; to everyone else the task is taken.
-	if subjectFrom(r).TaskID == id {
+	if sub := subjectFrom(r); sub.TaskID == id {
 		hold, err := s.st.RunHoldOf(r.Context(), id)
 		if err == nil {
 			s.writeClaim(w, r, &hold.Lease, hold.Branch)
@@ -72,6 +72,10 @@ func (s *server) claimTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if !errors.Is(err, store.ErrNotFound) {
 			s.mapStoreErr(w, err)
+			return
+		}
+		if sub.inRun() {
+			s.refuseInRun(w, r, permTaskClaim, "or did until now, so its agent may not claim it anew")
 			return
 		}
 	}

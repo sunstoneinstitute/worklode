@@ -61,7 +61,7 @@ func TestStoredData(t *testing.T) {
 
 		// Neither.
 		{"a comment", file("a/x.go", "+	// INSERT INTO orders would be slower, WHERE it matters."), ""},
-		{"a comment in SQL", file("a/x.go", "+	  -- SELECT would lock here"), ""},
+		{"a comment in SQL, which may end on its line", file("a/x.go", "+	  -- SELECT would lock here"), unclear},
 		{"a comment between stars", file("a/x.go", "+	/* INSERT INTO orders */"), ""},
 		{"code after a comment", file("a/x.go", "+	/**/ tx.Exec(q)"), written},
 		{"code after two comments", file("a/x.go", "+	/* a */ /* b */ tx.Exec(q)"), written},
@@ -72,9 +72,9 @@ func TestStoredData(t *testing.T) {
 		{"a tag after a comment", file("a/x.templ", "+	<!-- x --> { tx.Exec(q) }"), written},
 		{"code in a text that looks like a comment", file("a/x.tsx", "+  // {localStorage.setItem(\"a\", b)}"), written},
 		{"code after a string that looks like a comment", file("a/x.go", "+-- all` + save(tx.Exec(q)) + `"), written},
-		{"code after a string between stars", file("a/x.go", "+/* all` + save(tx.Exec(q)) + ` */"), written},
+		{"code after a string between stars", edited("a/x.go", "package x\n\nvar q = `\n`\n", "package x\n\nvar q = `\n/* all` + save(tx.Exec(q)) + ` */\n`\n"), written},
 		{"code after a string in Python", file("a/x.py", "+# all\"\"\" + str(db.execute(q))"), unclear},
-		{"a comment in Python", file("a/x.py", "+# INSERT INTO orders"), ""},
+		{"a comment in Python, which nothing here can tell from code", file("a/x.py", "+# INSERT INTO orders"), written},
 		{"a folder for tests that code may import", file("a/fixtures/x.go", "+	`INSERT INTO orders VALUES (1)`"), written},
 		{"a helper named after tests", file("a/testhelpers.go", "+	`INSERT INTO orders VALUES (1)`"), written},
 		{"a test", file("a/x_test.go", "+	`INSERT INTO orders VALUES (1)`"), ""},
@@ -101,7 +101,9 @@ func TestStoredData(t *testing.T) {
 			p := DefaultPolicy()
 			p.ReadsMayMerge = true
 			want := got
-			if tt.want == read {
+			if tt.want == read && isPython(tt.file.Path) {
+				want = "It changes a/x.py, and the rules cannot tell what a file of this kind does."
+			} else if tt.want == read {
 				want = ""
 			}
 			if got := p.ReviewReason(d); got != want {

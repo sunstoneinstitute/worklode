@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,7 +31,15 @@ type night struct {
 	repo   *runnertest.Repo
 	cfg    runner.Config
 	r      *runner.Runner
-	log    []string
+
+	mu  sync.Mutex // the jobs of a runner write at the same time
+	log []string
+}
+
+func (n *night) lines() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.log)
 }
 
 func newNight(t testing.TB, limits model.RunLimits, script func(runner.Spec) runnertest.Script, tasks ...string) *night {
@@ -72,7 +81,11 @@ func newNight(t testing.TB, limits model.RunLimits, script func(runner.Spec) run
 			return map[string]string{"LODE_TOKEN": token, "ANTHROPIC_AUTH_TOKEN": key}
 		},
 		Panicked: func(v any) { panic(v) },
-		Log:      func(line string) { n.log = append(n.log, clock.Now().Format("15:04 ")+line) },
+		Log: func(line string) {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			n.log = append(n.log, clock.Now().Format("15:04 ")+line)
+		},
 		Interval: time.Minute,
 	}
 	return n
@@ -154,7 +167,7 @@ func (n *night) until(ok func() bool) {
 }
 
 func (n *night) story() string {
-	return strings.Join(n.log, "\n") + "\n" + summary(n.server.Record())
+	return strings.Join(n.lines(), "\n") + "\n" + summary(n.server.Record())
 }
 
 func (n *night) attempt(task string) model.RunAttempt {
@@ -253,7 +266,7 @@ func (n *night) clean() error {
 }
 
 func (n *night) said(words string) bool {
-	return slices.ContainsFunc(n.log, func(l string) bool { return strings.Contains(l, words) })
+	return slices.ContainsFunc(n.lines(), func(l string) bool { return strings.Contains(l, words) })
 }
 
 func done(title string) *runner.Result {
@@ -269,6 +282,22 @@ func good(spec runner.Spec) runnertest.Script {
 			runnertest.CommitAll(dir, "Do "+spec.Task)
 		},
 	}
+}
+
+// TestRunnerKeepsToItsOwnLimits drives no run that this machine is not for, and
+// still winds one down that has ended.
+func TestRunnerKeepsToItsOwnLimits(t *testing.T) {
+	n := newNight(t, runnertest.Limits(), nil, "WL-1")
+	n.cfg.Admit = func(model.Run) error { return errors.New("too dear") }
+	n.start()
+	if _, _, err := n.pass(); err == nil || !strings.Contains(err.Error(), "too dear") || len(n.server.Record().Attempts) != 0 {
+		t.Fatalf("%v\n%s", err, n.story())
+	}
+	n.server.Stop()
+	if done, _, err := n.pass(); err != nil || !done {
+		t.Errorf("winding down: %t, %v", done, err)
+	}
+	n.r.Close()
 }
 
 // TestRunnerKeepsToTheAuthorizedRules drives no run that a person authorized
@@ -289,4 +318,54 @@ func TestRunnerKeepsToTheAuthorizedRules(t *testing.T) {
 		t.Errorf("winding down: %t, %v", done, err)
 	}
 	n.r.Close()
+}
+
+// TestTextsGoOnceTheChangeIsJudged keeps no whole files between two passes.
+func TestTextsGoOnceTheChangeIsJudged(t *testing.T) {
+	n := one(t, nil, good)
+	var judged, seen int
+	n.cfg.Review = func(d run.Diff) string {
+		for _, f := range d.Files {
+			if f.Whole && f.New != "" {
+				judged++
+			}
+		}
+		return ""
+	}
+	decide := n.cfg.Decide
+	n.cfg.Decide = func(f run.Facts) []run.Action {
+		for _, a := range f.Attempts {
+			for _, file := range a.Change.Diff.Files {
+				if seen++; file.Whole || file.Old+file.New != "" {
+					t.Errorf("%s still has its text", file.Path)
+				}
+			}
+		}
+		return decide(f)
+	}
+	n.play()
+	if judged != 1 || seen == 0 {
+		t.Errorf("judged %d files, and saw %d", judged, seen)
+	}
+}
+
+// TestRebasedChangeIsJudgedAgain asks the rules about every commit that may
+// merge: they read whole files, and a rebase brings in what others wrote.
+func TestRebasedChangeIsJudgedAgain(t *testing.T) {
+	n := one(t, nil, good)
+	judged := 0
+	n.cfg.Review = func(run.Diff) string { judged++; return "" }
+	decide, rebased := n.cfg.Decide, false
+	n.cfg.Decide = func(f run.Facts) []run.Action {
+		if len(f.Attempts) == 1 && f.Attempts[0].PRNumber != 0 && !rebased {
+			rebased = true
+			n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{"theirs.txt": "x"}})
+			return []run.Action{{Kind: run.ActRebase, AttemptID: f.Attempts[0].ID}}
+		}
+		return decide(f)
+	}
+	n.play()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || judged != 2 {
+		t.Errorf("judged %d times, and it came to\n%s", judged, n.story())
+	}
 }

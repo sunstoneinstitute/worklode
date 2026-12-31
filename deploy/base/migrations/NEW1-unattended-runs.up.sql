@@ -96,10 +96,15 @@ CREATE TABLE run_attempts (
     spent_micros    bigint NOT NULL DEFAULT 0 CHECK (spent_micros >= 0),
     reserved_micros bigint NOT NULL DEFAULT 0 CHECK (reserved_micros >= 0),
     unconfirmed_micros bigint NOT NULL DEFAULT 0,
+    -- The part of unconfirmed_micros that no agent can have spent
+    -- (run_agents.ceiling_micros). The run paid it, and the task's limit
+    -- leaves it out.
+    unspent_micros  bigint NOT NULL DEFAULT 0,
     started_at      timestamptz NOT NULL,
     updated_at      timestamptz NOT NULL,
     ended_at        timestamptz,
-    CONSTRAINT run_attempts_within_budget CHECK (spent_micros + reserved_micros <= budget_micros),
+    CONSTRAINT run_attempts_within_budget CHECK (spent_micros - unspent_micros + reserved_micros <= budget_micros),
+    CONSTRAINT run_attempts_unspent_check CHECK (unspent_micros BETWEEN 0 AND unconfirmed_micros),
     CONSTRAINT run_attempts_unconfirmed_check CHECK (unconfirmed_micros BETWEEN 0 AND spent_micros),
     CONSTRAINT run_attempts_parked_check CHECK ((state = 'parked') = (park_reason IS NOT NULL)),
     CONSTRAINT run_attempts_ended_check CHECK ((state IN ('landed', 'parked')) = (ended_at IS NOT NULL)),
@@ -128,6 +133,9 @@ CREATE TABLE run_agents (
     -- What it has spent for certain. An agent whose final cost is not known
     -- is charged its whole reservation, and this stays below spent_micros.
     confirmed_micros bigint NOT NULL DEFAULT 0,
+    -- The most it can have spent, as its runner's meter holds it to. NULL when
+    -- the runner has not said: then it is reserved_micros.
+    ceiling_micros  bigint CHECK (ceiling_micros BETWEEN 0 AND reserved_micros),
     -- The hash of the launch's task token: a repeat of the request replaces
     -- that token, and ending the launch revokes it.
     token_hash      text NOT NULL,
@@ -140,5 +148,7 @@ CREATE TABLE run_agents (
 );
 -- A new agent starts only after the last one is settled.
 CREATE UNIQUE INDEX run_agents_one_open ON run_agents (attempt_id) WHERE ended_at IS NULL;
+-- Every request with a task token asks whether the token is a run's.
+CREATE INDEX run_agents_token ON run_agents (token_hash);
 
 COMMIT;

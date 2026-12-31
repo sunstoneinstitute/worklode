@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -75,9 +74,8 @@ var legacyEdgeTypes = map[string]string{
 // read and published them. It writes the refusal; only the draft is set
 // without a word. Everybody else files what they like.
 func (s *server) mayFile(w http.ResponseWriter, r *http.Request, req *model.CreateTaskInput) bool {
-	held, ok := s.heldByRun(w, r)
-	if !ok || !held {
-		return ok
+	if !subjectFrom(r).inRun() {
+		return true
 	}
 	own, err := s.st.GetTask(r.Context(), subjectFrom(r).TaskID)
 	if err != nil {
@@ -92,6 +90,10 @@ func (s *server) mayFile(w http.ResponseWriter, r *http.Request, req *model.Crea
 		why = "so its agent may file a task only as a follow-up of " + own.ID + " (follow_up_to)"
 	case req.Parent != "":
 		why = "so its agent may not file a task under a parent: that would change what the parent is"
+	case len(req.GovernedBy) > 0:
+		// A task under one rule waits for the tasks under the rules it builds
+		// on, so a link here can hold up another task.
+		why = "so its agent may not file a task under rules; name them in the body, for a person to link"
 	case len(req.Secrets) > 0:
 		why = "so its agent may not file a task that asks for secrets; name them in the body, for a person to add"
 	default:
@@ -663,13 +665,6 @@ func taskGuardedFields(req model.EditTaskInput, planDoc int64) map[string]string
 	return sent
 }
 
-// textOnly reports whether an edit touches nothing but the task's title and
-// body. Any field it does not know counts as something else.
-func textOnly(req model.EditTaskInput) bool {
-	req.Title, req.Body, req.Blocks, req.IfBodySHA256, req.LockSession = nil, nil, nil, "", ""
-	return reflect.ValueOf(req).IsZero()
-}
-
 // patchTask handles PATCH /api/v1/tasks/{id}: updates only the sent fields.
 // An optional "state" field requests a state transition in the same event;
 // see patchStateFrom for the three transitions PATCH may perform.
@@ -692,9 +687,6 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 		req.Secrets == nil && req.Artifacts == nil && req.Kind == nil && req.Milestone == nil &&
 		req.Plan == nil && req.Due == nil {
 		writeErr(w, http.StatusUnprocessableEntity, "no fields to update")
-		return
-	}
-	if !textOnly(req) && !s.notInRun(w, r, permTaskWrite) {
 		return
 	}
 	if req.Due != nil {

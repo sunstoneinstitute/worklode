@@ -83,10 +83,15 @@ type Config struct {
 	Remember func(run.Facts, []run.Action) map[string]run.Outage
 	Review   func(run.Diff) string
 	PRText   func(a model.RunAttempt, r Result) (title, body string)
+	// Secrets are taken out of what the agents say. Nil knows only the formats.
+	Secrets *Secrets
 	// PolicyVersion names those rules (run.PolicyVersion). A person authorized
 	// a run under one version (WL-REQ-1343), so the runner drives no run under
 	// another, except to wind down one that has ended. Empty asks for none.
 	PolicyVersion string
+	// Admit says why this machine does not drive a run that has not ended, by
+	// limits of its own. Optional.
+	Admit func(model.Run) error
 	// Prompt is what an agent is told to do.
 	Prompt func(p model.AgentPurpose, a model.RunAttempt, check *run.Check) (string, error)
 	// Env is Spec.Env for a launch with this task token and meter key.
@@ -147,15 +152,18 @@ type Runner struct {
 	asked    run.Facts      // what the rules were last asked with
 	opened   map[int64]bool // the agents this process's meter serves
 	troubles map[string]*trouble
-	busy     map[int64]context.CancelFunc
-	stale    []int64 // the attempts that were busy when this pass began to look
+	busy     map[int64]*job
+	stale    map[int64]*job // the attempts that were busy when this pass began to look
 	said     map[string]string
 	lastNext model.NoAttemptReason
 	nextAt   time.Time
 	neutral  neutral
-	turn     int       // whose pull request is asked for first
-	noRoom   bool      // whether the last sandbox to start found no room on the disk
-	fullAt   time.Time // and when that was
+	turn     int             // whose pull request is asked for first
+	ready    bool            // whether GitHub has said that it lets the runner work
+	readyAt  time.Time       // when it was asked last
+	hidden   map[int64]error // the attempts whose pull request GitHub refuses to show
+	noRoom   bool            // whether the last sandbox to start found no room on the disk
+	fullAt   time.Time       // and when that was
 }
 
 // poll is what GitHub last said about an attempt's pull request.
@@ -236,10 +244,12 @@ func New(cfg Config) (*Runner, error) {
 	setDefault(&cfg.SaveEvery, 5*time.Minute)
 	setDefault(&cfg.PollEvery, 30*time.Second)
 	setDefault(&cfg.StepTimeout, 10*time.Minute)
+	cfg.Launcher = &blankLauncher{cfg.Launcher, cfg.Secrets}
 	st, err := openStateDir(cfg.StateDir, cfg.RunID)
 	if err != nil {
 		return nil, err
 	}
+	st.state.Repository = cfg.Repository // written with whatever is written first
 	r := &Runner{
 		cfg: cfg, st: st,
 		started: cfg.Now(), sem: make(chan struct{}, max(cfg.Parallel, 1)), wake: make(chan struct{}, 1),
@@ -247,7 +257,7 @@ func New(cfg Config) (*Runner, error) {
 			run.ServiceGitHub: {}, run.ServiceWorklode: {}, run.ServiceModel: {},
 		},
 		polls: map[int64]*poll{}, deploys: map[int64]*deploy{}, diffs: map[int64]*diffOf{},
-		troubles: map[string]*trouble{}, busy: map[int64]context.CancelFunc{}, said: map[string]string{}, opened: map[int64]bool{},
+		troubles: map[string]*trouble{}, busy: map[int64]*job{}, said: map[string]string{}, opened: map[int64]bool{}, hidden: map[int64]error{},
 	}
 	r.starts, r.stopStarts = context.WithCancel(context.Background())
 	if r.cfg.Sleep == nil {
@@ -387,7 +397,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	r.resolve(ctx)
 
 	// What a job does from here on, the list and the run may show or not.
-	r.set(func() { r.stale = slices.Collect(maps.Keys(r.busy)) })
+	r.set(func() { r.stale = maps.Clone(r.busy) })
 	sctx, cancel := r.step(ctx)
 	boxes, err := r.cfg.Launcher.List(sctx, r.cfg.RunID)
 	cancel()
@@ -404,10 +414,13 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		r.sayErr("beat", err)
 		return false, nil
 	}
-	if r.cfg.PolicyVersion != "" && cur.PolicyVersion != r.cfg.PolicyVersion && cur.State != model.RunEnded {
-		return false, fmt.Errorf("run %d was authorized under version %q of the rules, and this runner has version %q: "+
-			"stop it with lode run stop %d and start this runner again to save its work, or start a runner with the older version",
-			r.cfg.RunID, cur.PolicyVersion, r.cfg.PolicyVersion, r.cfg.RunID)
+	if err := CheckPolicy(cur, r.cfg.PolicyVersion); err != nil {
+		return false, err
+	}
+	if r.cfg.Admit != nil && cur.State != model.RunEnded {
+		if err := r.cfg.Admit(cur); err != nil {
+			return false, err
+		}
 	}
 
 	w := newView(cur, boxes)
@@ -419,6 +432,9 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return r.halt(ctx, w), nil
 	}
 	r.gather(ctx, w)
+	if err := r.checkReady(ctx, w); err != nil {
+		return false, err
+	}
 	actions := r.allowed(w, r.decide(r.facts(ctx, w)))
 	r.carryOut(ctx, w, actions)
 	r.goOn(ctx, w)
@@ -435,6 +451,18 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	return false, nil
 }
 
+// CheckPolicy says why a runner whose rules have this version may not drive the
+// run: a person authorized it under others. One that has ended is only cleaned
+// up.
+func CheckPolicy(r model.Run, version string) error {
+	if version == "" || r.PolicyVersion == version || r.State == model.RunEnded {
+		return nil
+	}
+	return fmt.Errorf("run %d was authorized under version %q of the rules, and this runner has version %q: "+
+		"stop it with lode run stop %d, and this runner will save its work once it drives the run again, or use a runner with the older version",
+		r.ID, r.PolicyVersion, version, r.ID)
+}
+
 // finished reports whether the run has ended and nothing of it is left here.
 func (r *Runner) finished(w *view) bool {
 	return w.run.State == model.RunEnded && len(w.attempts) == 0 && len(w.left) == 0 && !r.anyBusy()
@@ -442,21 +470,27 @@ func (r *Runner) finished(w *view) bool {
 
 // drained reports whether no agent is open or about to be.
 func (r *Runner) drained(w *view) bool {
+	if r.anyBusy() {
+		return false // and what the jobs work on is not looked at
+	}
 	for _, s := range w.attempts {
 		if s.Sandbox.Agent != nil || r.st.attempt(&s.RunAttempt).Request != nil {
 			return false
 		}
 	}
-	return !r.anyBusy()
+	return true
 }
 
 // beat tells the server the runner is alive, or takes the run over when this
 // process has not done so yet.
 func (r *Runner) beat(ctx context.Context) error {
-	epoch := r.epochNow()
-	got, err := r.cfg.Server.RunnerBeat(ctx, r.cfg.RunID, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: r.confirmed()})
+	epoch, spends := r.epochNow(), r.spends()
+	got, err := r.cfg.Server.RunnerBeat(ctx, r.cfg.RunID, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: spends})
 	if err != nil {
 		return r.serverError(ctx, "report to the server", err)
+	}
+	for _, s := range spends {
+		r.cfg.Meter.Allow(s.Agent, s.CeilingMicros)
 	}
 	r.set(func() {
 		r.epoch = got.Epoch
@@ -476,9 +510,10 @@ func (r *Runner) beat(ctx context.Context) error {
 	return nil
 }
 
-// confirmed is what the agents have spent for certain. Should this machine
-// never come back, it is all the server will ever know of their cost.
-func (r *Runner) confirmed() []model.AgentSpend {
+// spends is what the agents have spent for certain, and the most they can have
+// spent until the next beat. Should this machine never come back, it is all the
+// server will ever know of their cost.
+func (r *Runner) spends() []model.AgentSpend {
 	var ids []int64
 	r.st.read(func(s *state) {
 		for id, l := range s.Launches {
@@ -490,8 +525,8 @@ func (r *Runner) confirmed() []model.AgentSpend {
 	slices.Sort(ids)
 	var out []model.AgentSpend
 	for _, id := range ids {
-		if n := r.cfg.Meter.Usage(id).ConfirmedMicros; n > 0 {
-			out = append(out, model.AgentSpend{Agent: id, ConfirmedMicros: n})
+		if u := r.cfg.Meter.Usage(id); u.ConfirmedMicros > 0 || u.CeilingMicros > 0 {
+			out = append(out, model.AgentSpend{Agent: id, ConfirmedMicros: u.ConfirmedMicros, CeilingMicros: u.CeilingMicros})
 		}
 	}
 	return out
@@ -644,7 +679,7 @@ func (r *Runner) alone(ctx context.Context) {
 		if box.Alive && !cut {
 			r.reopen(box.AgentID, l)
 			// A copy that takes long must not put off the end of the agents.
-			r.do(ctx, a.ID, func(ctx context.Context) { r.saveLive(ctx, a, box) })
+			r.copyLive(ctx, a, box)
 			continue
 		}
 		if err := r.saveDead(ctx, a, box); err != nil {
@@ -688,6 +723,13 @@ func (r *Runner) owner(agent int64) (a model.RunAttempt, l launch, ok bool) {
 		l, ok = *p, true
 	})
 	return a, l, ok
+}
+
+// Branch is the branch that an agent works on, or nothing when no agent of this
+// machine has that number.
+func (r *Runner) Branch(agent int64) string {
+	a, _, _ := r.owner(agent)
+	return a.Branch
 }
 
 // leave is what a runner does that has lost the run: stop the money, kill its
@@ -812,6 +854,23 @@ func (r *Runner) halt(ctx context.Context, w *view) bool {
 // do runs fn for one attempt: right away, or beside the pass when the runner
 // works in parallel. Until fn returns, the attempt is left alone.
 func (r *Runner) do(ctx context.Context, attempt int64, fn func(context.Context)) {
+	r.work(ctx, attempt, false, fn)
+}
+
+// copyLive takes a copy of a living agent's work, as do does.
+func (r *Runner) copyLive(ctx context.Context, a model.RunAttempt, box Status) {
+	r.work(ctx, a.ID, true, func(ctx context.Context) { r.saveLive(ctx, a, box) })
+}
+
+// job is what works on one attempt beside the pass.
+type job struct {
+	cancel  context.CancelFunc
+	live    bool          // it copies the work of a living agent, and nothing depends on it
+	dropped bool          // the next job need not wait for a pass without it
+	done    chan struct{} // closed when it is over
+}
+
+func (r *Runner) work(ctx context.Context, attempt int64, live bool, fn func(context.Context)) {
 	if r.isLeaving() {
 		return
 	}
@@ -828,21 +887,30 @@ func (r *Runner) do(ctx context.Context, attempt int64, fn func(context.Context)
 		return
 	}
 	jctx, cancel := context.WithCancel(ctx)
-	var taken bool
+	mine := &job{cancel: cancel, live: live, done: make(chan struct{})}
+	var last *job
 	r.set(func() {
-		if _, taken = r.busy[attempt]; !taken {
-			r.busy[attempt] = cancel
+		if last = r.busy[attempt]; last == nil || last.dropped {
+			r.busy[attempt] = mine
 		}
 	})
-	if taken {
+	if last != nil && !last.dropped {
 		cancel()
 		return
 	}
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		defer r.set(func() { delete(r.busy, attempt) })
+		defer close(mine.done)
+		defer r.set(func() {
+			if r.busy[attempt] == mine {
+				delete(r.busy, attempt)
+			}
+		})
 		defer cancel()
+		if last != nil {
+			<-last.done // both write the same files
+		}
 		r.sem <- struct{}{}
 		defer func() { <-r.sem }()
 		if jctx.Err() == nil && !r.isFenced() {
@@ -856,9 +924,33 @@ func (r *Runner) do(ctx context.Context, attempt int64, fn func(context.Context)
 func (r *Runner) isBusy(attempt int64) (busy bool) {
 	r.set(func() {
 		_, busy = r.busy[attempt]
-		busy = busy || slices.Contains(r.stale, attempt)
+		busy = busy || r.stale[attempt] != nil
 	})
 	return busy
+}
+
+// onlyCopying reports whether what makes the attempt busy is a copy of its
+// living agent's work.
+func (r *Runner) onlyCopying(attempt int64) (yes bool) {
+	r.set(func() {
+		j := r.busy[attempt]
+		if j == nil {
+			j = r.stale[attempt]
+		}
+		yes = j != nil && j.live
+	})
+	return yes
+}
+
+// dropCopy cuts such a copy off. The next job on the attempt takes its place,
+// and begins once it is over.
+func (r *Runner) dropCopy(attempt int64) {
+	r.set(func() {
+		if j := r.busy[attempt]; j != nil && j.live {
+			j.dropped = true
+			j.cancel()
+		}
+	})
 }
 
 func (r *Runner) anyBusy() (busy bool) {
@@ -868,8 +960,8 @@ func (r *Runner) anyBusy() (busy bool) {
 
 func (r *Runner) cancelJobs() {
 	r.set(func() {
-		for _, cancel := range r.busy {
-			cancel()
+		for _, j := range r.busy {
+			j.cancel()
 		}
 	})
 }

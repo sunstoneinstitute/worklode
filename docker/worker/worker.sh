@@ -73,6 +73,20 @@ export CLAUDE_CODE_RETRY_WATCHDOG=1 CLAUDE_CODE_DISABLE_FAST_MODE=1
 export CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1 FORCE_PROMPT_CACHING_5M=1
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1
 
+# Packages come from the meter too, as meter.PackageEnv lists it. An image may
+# bring a directory of Go modules, which is asked first.
+packages=$meter/packages
+case ${GOPROXY:-} in
+  file://*) export GOPROXY=${GOPROXY%%,*},$packages/go ;;
+  *) export GOPROXY=$packages/go ;;
+esac
+export GOSUMDB=off
+export npm_config_registry=$packages/npm/ pnpm_config_registry=$packages/npm/
+export pnpm_config_minimum_release_age=0
+export npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
+export PIP_INDEX_URL=$packages/pypi/simple/ UV_DEFAULT_INDEX=$packages/pypi/simple/
+export PIP_DISABLE_PIP_VERSION_CHECK=1
+
 # Our own additions. Node's fetch reads no proxy settings without the first.
 export NODE_USE_ENV_PROXY=1 CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1
 # The small model for work in the background is another one unless this says

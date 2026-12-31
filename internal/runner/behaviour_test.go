@@ -683,8 +683,8 @@ func TestDoubtsNeedAPerson(t *testing.T) {
 	}
 }
 
-// TestSlowExportHoldsNobodyUp lets one task's export hang while a second task
-// has to go on and the server has to hear from the runner.
+// TestSlowExportHoldsNobodyUp lets the last export of one task hang while a
+// second task has to go on and the server has to hear from the runner.
 func TestSlowExportHoldsNobodyUp(t *testing.T) {
 	n := newNight(t, runnertest.Limits(), good, "WL-1", "WL-2")
 	hang := make(chan struct{})
@@ -700,7 +700,7 @@ func TestSlowExportHoldsNobodyUp(t *testing.T) {
 			return ctx.Err()
 		}
 	}}
-	n.cfg.Parallel = 3
+	n.cfg.Parallel, n.cfg.SaveEvery = 3, time.Hour // no copy of a living agent is cut off instead
 	n.start()
 	for range 400 {
 		if _, _, err := n.pass(); err != nil {

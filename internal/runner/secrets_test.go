@@ -1,0 +1,187 @@
+package runner_test
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
+	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
+)
+
+// Made here, so that no file of this repository has the format of one.
+var (
+	aToken  = "wl_" + strings.Repeat("0a1b2", 8)
+	another = "wl_" + strings.Repeat("9f8e7", 8)
+	pemLine = strings.Repeat("MIIEpAIB", 8)
+)
+
+func TestNoSecretIsPushed(t *testing.T) {
+	const machines = "the-key-of-this-machine-0815"
+	key := "-----BEGIN RSA PRIVATE" + " KEY-----"
+	for name, tc := range map[string]struct {
+		work func(t *testing.T, ws string)
+		want string // in the error; empty when it may go
+		only bool   // the branch may go, and only the copy may not
+	}{
+		"in a file": {want: `"b.txt" holds a Worklode token`, work: func(t *testing.T, ws string) {
+			write(t, ws, "b.txt", "token = "+aToken+"\n")
+			commit(t, ws, "Add b")
+		}},
+		"far into a large one": {want: `"b.bin" holds a Worklode token`, work: func(t *testing.T, ws string) {
+			// Git hands large files over in parts, and one end is in the token.
+			write(t, ws, "b.bin", strings.Repeat(strings.Repeat("\x00x", 4000)+aToken, 60))
+			commit(t, ws, "Add b")
+		}},
+		"in a commit that a later one takes back": {want: "Worklode token", work: func(t *testing.T, ws string) {
+			write(t, ws, "b.txt", aToken)
+			commit(t, ws, "Add b")
+			write(t, ws, "b.txt", "b\n")
+			commit(t, ws, "Oh no")
+		}},
+		"in a commit's text": {want: "the text of a commit holds a Worklode token", work: func(t *testing.T, ws string) {
+			write(t, ws, "b.txt", "b\n")
+			commit(t, ws, "Add b with "+aToken)
+		}},
+		"in a name": {want: "Worklode token", work: func(t *testing.T, ws string) {
+			write(t, ws, "logs/"+aToken+".txt", "b\n")
+			commit(t, ws, "Add b")
+		}},
+		"in a file that is not committed": {want: "Worklode token", only: true, work: func(t *testing.T, ws string) {
+			write(t, ws, "b.txt", "b\n")
+			commit(t, ws, "Add b")
+			write(t, ws, ".env", "LODE_TOKEN="+aToken)
+		}},
+		"GitHub's":              {want: "a GitHub token", work: file("x ghs_" + strings.Repeat("aB3", 12))},
+		"GitHub's of a person":  {want: "a GitHub token", work: file("github_pat_" + strings.Repeat("aB3_", 20))},
+		"the provider's":        {want: "a model provider's key", work: file("sk-ant-" + "api03-" + strings.Repeat("aB3-", 20))},
+		"the meter's":           {want: "an agent's key", work: file("wlmeter-" + strings.Repeat("0a", 32))},
+		"a private key":         {want: "a private key", work: file(key + "\n" + pemLine + "\n" + pemLine + "\n-----END")},
+		"a key on one line":     {want: "a private key", work: file(`"` + key + `\n` + pemLine + `\n"`)},
+		"this machine's own":    {want: "a credential of this machine", work: file("password: " + machines)},
+		"the default branch's":  {work: file("again " + another)},
+		"only like a token":     {work: file("wl_ wl_123 ghs_short sk-ant-x wlmeter- " + key + "\n...\n")},
+		"a digest, and a crawl": {work: file("sha1:" + strings.Repeat("0a1b2", 8) + " crawl_" + strings.Repeat("xyz", 14))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			o := newOrigin(t)
+			o.push("main", map[string]string{"code/a_test.go": "package a // " + another + "\n"})
+			r, err := runner.NewRepo(runner.RepoConfig{Dir: o.bareDir(t), URL: o.url, AuthorName: "Agent", AuthorEmail: "agent@example.com", Secrets: runner.NewSecrets("short", machines, "")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ws, base := o.workspace(r)
+			tc.work(t, ws)
+			save(t, r, export(t, ws, base))
+			check := func(what string, err error, want string) {
+				t.Helper()
+				var s *runner.SecretError
+				if want == "" && err == nil {
+					return
+				}
+				if !errors.As(err, &s) || want == "" || !strings.Contains(err.Error(), want) {
+					t.Errorf("%s: %v, want %q", what, err, want)
+				} else if strings.Contains(err.Error(), aToken) || strings.Contains(err.Error(), machines) {
+					t.Errorf("%s: the error shows it: %v", what, err)
+				}
+			}
+			_, err = r.PushSaved(t.Context(), task)
+			check("PushSaved", err, tc.want)
+			if tc.only {
+				tc.want = ""
+			}
+			_, err = r.Push(t.Context(), task)
+			check("Push", err, tc.want)
+			if got := sh(t, o.url, "for-each-ref", "--format=%(refname:short)"); tc.want != "" && got != "main" {
+				t.Errorf("GitHub has\n%s", got)
+			}
+			if err := r.Pack(t.Context(), task, filepath.Join(t.TempDir(), "kept")); err != nil {
+				t.Errorf("it cannot be kept as files: %v", err)
+			}
+		})
+	}
+}
+
+func file(text string) func(*testing.T, string) {
+	return func(t *testing.T, ws string) {
+		write(t, ws, "b.txt", text)
+		commit(t, ws, "Add b")
+	}
+}
+
+func TestBlank(t *testing.T) {
+	s := runner.NewSecrets("the-key-of-this-machine")
+	in := "a " + aToken + " b the-key-of-this-machine c" + aToken + aToken
+	if got := s.Blank(in); got != "a *** b *** c******" {
+		t.Errorf("got %q", got)
+	}
+	if got := (*runner.Secrets)(nil).Blank(in); got != "a *** b the-key-of-this-machine c******" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// TestAgentCommitsItsToken leaves the change to a person, as files, and shows
+// the token nowhere.
+func TestAgentCommitsItsToken(t *testing.T) {
+	n := one(t, nil, func(runner.Spec) runnertest.Script {
+		return runnertest.Script{Takes: 30 * time.Minute, Spends: 1_000_000, Result: done("Do it"), First: func(dir string) {
+			runnertest.Write(dir, "notes.txt", "I used "+aToken)
+			runnertest.CommitAll(dir, "Do it")
+		}}
+	})
+	n.play()
+	a := n.attempt("WL-1")
+	if a.State != model.AttemptParked || a.ParkReason != model.ParkReview || !strings.Contains(a.Note, "notes.txt holds a Worklode token") {
+		t.Errorf("%s (%s): %q", a.State, a.ParkReason, a.Note)
+	}
+	if !strings.Contains(a.SavedAt, ".bundle") || len(n.remote.Pushes()) != 0 {
+		t.Errorf("kept in %q, and pushed %v", a.SavedAt, n.remote.Pushes())
+	}
+	if strings.Contains(n.story()+a.Note, aToken) {
+		t.Error("the token is shown")
+	}
+}
+
+// TestAgentSaysItsToken puts it into the text of a pull request.
+func TestAgentSaysItsToken(t *testing.T) {
+	n := one(t, nil, func(spec runner.Spec) runnertest.Script {
+		s := good(spec)
+		s.Result = &runner.Result{Outcome: model.AgentDone, Title: "Use " + aToken, Body: "It works with " + aToken}
+		return s
+	})
+	var title, body string
+	n.cfg.PRText = func(_ model.RunAttempt, r runner.Result) (string, string) {
+		title, body = r.Title, r.Body
+		return title, body
+	}
+	n.play()
+	if title != "Use ***" || body != "It works with ***" || n.attempt("WL-1").State != model.AttemptLanded {
+		t.Errorf("title %q, body %q\n%s", title, body, n.story())
+	}
+}
+
+// TestCopyWaitsForTheEndOfTheToken saves a dead agent's work on GitHub only
+// once the server has ended the agent, and its token with it.
+func TestCopyWaitsForTheEndOfTheToken(t *testing.T) {
+	n := one(t, nil, func(runner.Spec) runnertest.Script {
+		return runnertest.Script{Takes: 3 * time.Minute, Spends: 1_000_000, First: func(dir string) {
+			runnertest.Write(dir, "early.txt", "early")
+			runnertest.CommitAll(dir, "Begin")
+		}}
+	})
+	var early bool
+	n.cfg.Repo = &oddRepo{Repo: n.repo, copy: func(context.Context) error {
+		a := n.attempt("WL-1")
+		early = early || a.Agents[len(a.Agents)-1].Outcome == ""
+		return nil
+	}}
+	n.play()
+	if early || len(n.remote.Pushes()) == 0 {
+		t.Errorf("early %t, pushed %v\n%s", early, n.remote.Pushes(), n.story())
+	}
+}

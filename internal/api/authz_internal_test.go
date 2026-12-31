@@ -204,19 +204,14 @@ func TestPublicRoutesAreAnExplicitList(t *testing.T) {
 func TestAgentWritesInARunAreAnExplicitList(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		"PATCH /api/v1/tasks/{id}", // title and body only, see textOnly
 		"POST /api/v1/blobs",
 		"POST /api/v1/skills/recommend", // a read with a body
 		"POST /api/v1/tasks",            // draft follow-ups only, see mayFile
 		"POST /api/v1/tasks/{id}/agent-session",
 		"POST /api/v1/tasks/{id}/agent-session/end",
-		"POST /api/v1/tasks/{id}/blobs",
-		"POST /api/v1/tasks/{id}/checklist",
 		"POST /api/v1/tasks/{id}/claim",
-		"POST /api/v1/tasks/{id}/gap", // an event, no change to the document
 		"POST /api/v1/tasks/{id}/lease/worktree",
 		"POST /api/v1/tasks/{id}/renew",
-		"POST /api/v1/tasks/{id}/secrets-materialized",
 		"POST /otlp/v1/logs",
 	}
 	var got []string
@@ -235,6 +230,44 @@ func TestAgentWritesInARunAreAnExplicitList(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("the writes open to an unattended run's agents changed.\n got: %v\nwant: %v", got, want)
+	}
+}
+
+// TestAgentReadsInARunAreAnExplicitList is the same gate for reads. The routes
+// here narrow the answer to the agent's project and what its task builds on;
+// those left out are refused.
+func TestAgentReadsInARunAreAnExplicitList(t *testing.T) {
+	t.Parallel()
+	closed := []string{
+		"GET /api/v1/docs/{id}/referrers",
+		"GET /api/v1/ideas",
+		"GET /api/v1/ideas/{id}",
+		"GET /api/v1/ideas/{id}/litmus-tests",
+		"GET /api/v1/ideas/{id}/pre-research",
+		"GET /api/v1/ideas/{id}/sources",
+		"GET /api/v1/reviews",
+		"GET /api/v1/reviews/{id}",
+		"GET /api/v1/reviews/{id}/blob",
+		"GET /api/v1/reviews/{id}/diff",
+		"GET /api/v1/reviews/{id}/events",
+		"GET /api/v1/reviews/{id}/guide",
+		"GET /api/v1/reviews/{id}/rounds/{n}",
+		"GET /api/v1/rules/{id}/referrers",
+		"GET /api/v1/secrets/catalog",
+	}
+	var got []string
+	for pattern, g := range routeGuards {
+		read := strings.HasPrefix(pattern, "GET ")
+		if g.runRead != nil && (!read || g.taskScope != taskScopeAny) {
+			t.Errorf("%q is marked readInRun, which has no effect on it", pattern)
+		}
+		if read && g.taskScope == taskScopeAny && g.runRead == nil {
+			got = append(got, pattern)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, closed) {
+		t.Errorf("the reads closed to an unattended run's agents changed.\n got: %v\nwant: %v", got, closed)
 	}
 }
 

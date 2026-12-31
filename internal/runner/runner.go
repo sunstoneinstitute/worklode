@@ -70,7 +70,7 @@ type Repo interface {
 	Save(ctx context.Context, branch, bundle string) (Saved, error)
 	// Push sends branch to GitHub, only if the remote is where the runner last
 	// left it. It returns ErrHeadMoved when somebody else pushed, and
-	// ErrWorkflowChange when no machine may push it.
+	// ErrWorkflowChange or a SecretError when no machine may push it.
 	Push(ctx context.Context, branch string) (sha string, err error)
 	// PushSaved keeps unfinished work on GitHub under another name, and
 	// returns that name for the report. A newer copy replaces the one of the
@@ -109,6 +109,10 @@ type Saved struct {
 	Snapshot string // commit holding the uncommitted files; empty when clean
 	Changed  bool   // whether the branch differs from the default branch
 	Other    int    // commits kept beside the branch, from OtherRefs or a rebase it was in
+	Added    bool   // whether the branch moved since the workspace was prepared
+	// Left says what of the bundle was not taken over, and why. The branch
+	// always is, or Save fails.
+	Left string
 }
 
 // Beginner is implemented by a Repo that may still hold work of an earlier
@@ -204,6 +208,10 @@ type Meter interface {
 	// Usage returns what the launch has spent, with every unfinished call
 	// counted at its worst case.
 	Usage(agentID int64) Usage
+	// Allow lets the launch spend up to ceiling in all, and never less than
+	// before. The runner calls it with a Usage.CeilingMicros once the server
+	// has it, so the server always knows the most a launch can have spent.
+	Allow(agentID int64, ceilingMicros int64)
 	// Close stops the key and returns the final spend. Nothing can be spent
 	// on it afterwards.
 	Close(agentID int64) (Usage, error)
@@ -220,9 +228,12 @@ type Usage struct {
 	// ConfirmedMicros is the part of it that the provider has reported, without
 	// any worst case. It is never above what was really spent.
 	ConfirmedMicros int64
-	LastCallAt      time.Time
-	OutOfMoney      bool // a call was refused because it did not fit
-	Down            bool // the provider has not answered lately
+	// CeilingMicros is what the launch needs to be allowed next, see
+	// Meter.Allow. 0 is a meter that only knows the reservation.
+	CeilingMicros int64
+	LastCallAt    time.Time
+	OutOfMoney    bool // a call was refused because it did not fit
+	Down          bool // the provider has not answered lately
 	// Stopped says why the meter refuses every further call of this launch: it
 	// saw a cost that it could not count. Empty as long as all is well.
 	Stopped string

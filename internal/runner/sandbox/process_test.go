@@ -32,7 +32,8 @@ func newBin(t *testing.T) string {
 
 // wrapperEnv is every name worker.sh gives an agent.
 func wrapperEnv() []string {
-	return append(slices.Collect(maps.Keys(meter.AgentEnv("", "", 0))), strings.Fields(`
+	names := slices.AppendSeq(slices.Collect(maps.Keys(meter.AgentEnv("", "", 0))), maps.Keys(meter.PackageEnv("")))
+	return append(names, strings.Fields(`
 		LODE_SERVER LODE_TOKEN ANTHROPIC_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL CLAUDE_CODE_EFFORT_LEVEL
 		GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL WORKLODE_BRANCH WORKLODE_PURPOSE WORKLODE_RESULT WORKLODE_TASK
 		HOME TMPDIR CLAUDE_CODE_TMPDIR NODE_USE_ENV_PROXY CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL
@@ -68,9 +69,11 @@ func TestEnvironmentIsTheMeters(t *testing.T) {
 	if !strings.HasPrefix(base, "http://127.0.0.1:") {
 		t.Fatalf("ANTHROPIC_BASE_URL = %q", base)
 	}
-	for name, want := range meter.AgentEnv(base, testMeterKey, 32000) {
-		if got[name] != want {
-			t.Errorf("%s = %q, and the meter wants %q", name, got[name], want)
+	for _, env := range []map[string]string{meter.AgentEnv(base, testMeterKey, 32000), meter.PackageEnv(base)} {
+		for name, want := range env {
+			if got[name] != want {
+				t.Errorf("%s = %q, and the meter wants %q", name, got[name], want)
+			}
 		}
 	}
 	if got["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "main-model" {

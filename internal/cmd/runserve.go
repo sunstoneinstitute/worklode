@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/mail"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,7 +56,7 @@ var credentialFiles = map[string]string{
 }
 
 type serveOptions struct {
-	runID        int64
+	runID        int64 // 0 means one run after another
 	stateDir     string
 	githubRepo   string
 	appID        string
@@ -71,10 +73,13 @@ type serveOptions struct {
 	credentials  string
 	parallel     int
 	interval     time.Duration
+	maxBudget    int64    // in millionths of a USD; 0 is no limit
+	starters     []string // who may start a run here; empty is everybody
 	stop         stopOptions
 
 	// Only tests change these.
 	gitURL, githubURL string
+	askEvery          time.Duration // how long it rests between two looks for a run
 }
 
 // stopOptions says how the runner goes when it is asked to by a service
@@ -85,12 +90,27 @@ type stopOptions struct {
 }
 
 func newRunServeCmd() *cobra.Command {
-	var o serveOptions
+	o := serveOptions{askEvery: time.Minute}
+	var maxBudget string
 	cmd := &cobra.Command{
-		Use:         "serve <run>",
+		Use:         "serve [run]",
 		Annotations: local(),
-		Short:       "Drive a run from this machine: start its agents, push their work, merge what passes",
-		Long: `Drive a run from this machine: start its agents, push their work, merge what passes.
+		Short:       "Drive one run, or each in turn, from this machine: start the agents, push their work, merge what passes",
+		Long: `Drive one run, or each in turn, from this machine: start the agents, push their work, merge what passes.
+
+Without a number it stays up and drives whichever run is meant for its
+repository, one after another, so that a person can start a run from anywhere
+with lode run start. It takes the oldest one whose projects work in
+--github-repo and that no other runner drives, and first the one it drove
+itself before a restart. With nothing to do it asks the server once a minute.
+A run it has to refuse is named once and skipped. It reads its credentials
+again for each run.
+
+Whoever may start runs on the server decides what such a runner spends. So it
+needs --max-budget, the most that one run may cost, and takes the runs of
+everybody unless --allow-starter names who may start them here. A run with a
+larger budget, or by somebody else, is skipped. With a number both are optional,
+and hold when they are given.
 
 The runner holds the credentials that no agent may see. Each one comes from
 one of three places: a variable, a file that the same variable with _FILE after
@@ -102,13 +122,31 @@ puts it.
   LODE_RUNNER_GITHUB_APP_KEY  github-app-key   the private key of the GitHub App named by --github-app
   LODE_RUNNER_GITHUB_TOKEN    github-token     an App's own token (ghs_...) instead of its key
 
-It reads them once and takes them out of its environment, so no program that
-it starts has them. Files are safer: every program of the same user can read
-the environment that a process was started with.
+It takes them out of its environment, so no program that it starts has them.
+Files are safer: every program of the same user can read the environment that a
+process was started with.
 
-An agent reaches the model through the runner, the Worklode server and the
-common package registries, and nothing else. A project names more hosts in
-.worklode/egress.txt on its default branch, one on each line. The runner refuses
+The GitHub App needs these permissions on the repository:
+
+  Contents (read and write)         fetch it, and push the agents' branches
+  Pull requests (read and write)    open, update and merge theirs
+  Actions (read and write)          read failed logs, and repeat failed jobs
+  Checks (read)                     see what passed
+  Commit statuses (read)            the same, for older kinds of checks
+  Deployments (read)                see whether a merge arrived (--environment)
+
+The runner asks for one of each before the first task. When GitHub refuses, it
+says which permission is missing and starts nothing. It never needs Workflows:
+a change to .github/workflows is left to a person.
+
+An agent reaches the model and the Worklode server through the runner, and
+nothing else. Its packages come from the runner too: those that the lock files
+on the project's default branch name with their hashes (go.sum, go.work.sum,
+pnpm-lock.yaml, uv.lock and pip's requirements files, wherever they are). The
+runner keeps what it fetched in packages/ in its state directory, which can be
+deleted while no run is on. A project names more hosts in .worklode/egress.txt
+on its default branch, one on each line; package registries stay closed. A task
+that needs a new dependency is left to a person. The runner refuses
 a server that answers without a token: an agent could drop its own there and
 do more than its task allows.
 
@@ -126,10 +164,24 @@ time for --stop-timeout, the second. With --leave-agents it leaves the agents
 running instead, for a restart: they wait for the next runner whenever they
 need the model.`,
 		Example: `  lode run serve 12 --github-repo acme/shop --github-app 123456 --model <model> \
-    --image <worker image> --author "Acme agents <agents@acme.example>"`,
-		Args: cobra.ExactArgs(1),
+    --image <worker image> --author "Acme agents <agents@acme.example>"
+  lode run serve --github-repo acme/shop --github-app 123456 --model <model> \
+    --image <worker image> --author "Acme agents <agents@acme.example>" \
+    --max-budget 50 --allow-starter alice --allow-starter bob`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var err error
+			if maxBudget != "" {
+				if o.maxBudget, err = parseUSD("max-budget", maxBudget); err != nil {
+					return err
+				}
+			}
+			if len(args) == 0 {
+				if o.maxBudget == 0 {
+					return errors.New("without a number it drives runs that others start: say with --max-budget what one of them may cost at most, in USD")
+				}
+				return runServe(cmd, o)
+			}
 			if o.runID, err = strconv.ParseInt(args[0], 10, 64); err != nil || o.runID <= 0 {
 				return fmt.Errorf("a run is named by its number, not %q; see `lode run list`", args[0])
 			}
@@ -148,6 +200,8 @@ need the model.`,
 	f.StringVar(&o.effort, "effort", "", "the agents' reasoning effort (default: the model's own)")
 	f.IntVar(&o.outputTokens, "max-output-tokens", 32_000, "the longest answer an agent may ask the model for; each call holds back the money for it")
 	f.StringVar(&o.author, "author", "", `who the agents' commits are by, as "Name <address>" (required)`)
+	f.StringVar(&maxBudget, "max-budget", "", "drive no run with a larger budget than this, in USD, e.g. 50 (required without a number)")
+	f.StringArrayVar(&o.starters, "allow-starter", nil, "drive only runs that this person started, by the name lode run show prints; may be repeated")
 	f.StringVar(&o.providerURL, "provider-url", "https://api.anthropic.com", "the model provider's address")
 	f.StringVar(&o.credentials, "credentials-dir", "", "directory with the credential files (default $CREDENTIALS_DIRECTORY)")
 	f.IntVar(&o.parallel, "parallel", 4, "how many tasks it works on at the same time, so that a slow one holds nobody up")
@@ -172,19 +226,19 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	if o.stop.within <= 0 || o.interval <= 0 {
 		return errors.New("--stop-timeout and --interval must be positive times, like 10m")
 	}
-	creds, err := readCredentials(cmp.Or(o.credentials, os.Getenv(credDirectory)))
-	if err != nil {
-		return err
-	}
-	c, cfg, err := newAPIClientWithConfig(cmd)
-	if err != nil {
-		return err
-	}
-	dropCredentials()
-
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
 	say := lines(cmd.OutOrStdout())
+	sigs := make(chan os.Signal, 4)
+	if o.runID == 0 {
+		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+		defer signal.Stop(sigs)
+		return serveAll(ctx, cmd, o, credentialVariables(), sigs, say)
+	}
+	creds, c, cfg, err := connect(cmd, o, os.Getenv)
+	if err != nil {
+		return err
+	}
 	s, err := newServed(ctx, o, creds, c, cfg, say)
 	if err != nil {
 		return err
@@ -192,10 +246,31 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	defer s.close()
 	go s.prices.keep(ctx, time.Hour)
 
-	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigs)
-	return drive(ctx, s.runner, sigs, o.stop, say)
+	_, err = drive(ctx, s.runner, sigs, o.stop, say)
+	return err
+}
+
+// connect reads the credentials, and leaves none of them in the environment.
+func connect(cmd *cobra.Command, o serveOptions, getenv func(string) string) (map[string]string, *cli.Client, cli.Config, error) {
+	defer dropCredentials()
+	creds, err := readCredentials(cmp.Or(o.credentials, getenv(credDirectory)), getenv)
+	if err != nil {
+		return nil, nil, cli.Config{}, err
+	}
+	c, cfg, err := newAPIClientWithConfig(cmd)
+	return creds, c, cfg, err
+}
+
+// credentialVariables returns what the environment says about the credentials
+// now. It is taken out of the environment when they are read first.
+func credentialVariables() func(string) string {
+	now := map[string]string{credDirectory: os.Getenv(credDirectory)}
+	for name := range credentialFiles {
+		now[name], now[name+"_FILE"] = os.Getenv(name), os.Getenv(name+"_FILE")
+	}
+	return func(name string) string { return now[name] }
 }
 
 // lines returns a function that prints one line for a thing that happened.
@@ -211,10 +286,10 @@ func lines(out io.Writer) func(string) {
 
 // readCredentials takes the credentials from dir and the environment. The
 // Worklode token goes into the variable that the client's configuration reads.
-func readCredentials(dir string) (map[string]string, error) {
+func readCredentials(dir string, getenv func(string) string) (map[string]string, error) {
 	got := map[string]string{}
 	for name, file := range credentialFiles {
-		value, from := os.Getenv(name), ""
+		value, from := getenv(name), ""
 		if value != "" {
 			from = name
 		}
@@ -232,7 +307,7 @@ func readCredentials(dir string) (map[string]string, error) {
 			from = what
 			return nil
 		}
-		if path := os.Getenv(name + "_FILE"); path != "" {
+		if path := getenv(name + "_FILE"); path != "" {
 			if err := read(path, name+"_FILE"); err != nil {
 				return nil, err
 			}
@@ -267,28 +342,56 @@ func dropCredentials() {
 	}
 }
 
-// githubCredential returns what the runner acts on GitHub with.
-func githubCredential(o serveOptions, creds map[string]string) (runner.Credential, error) {
+// admit says why this machine does not drive a run, by its own flags.
+func (o serveOptions) admit(r model.Run) error {
+	switch {
+	case o.maxBudget > 0 && r.Limits.BudgetMicros > o.maxBudget:
+		return fmt.Errorf("its budget is %s, and this runner takes up to %s (--max-budget)",
+			cli.USD(r.Limits.BudgetMicros), cli.USD(o.maxBudget))
+	case len(o.starters) > 0 && !slices.Contains(o.starters, r.AuthorizedBy):
+		return fmt.Errorf("%s started it, and this runner only takes runs of %s (--allow-starter)", r.AuthorizedBy, strings.Join(o.starters, ", "))
+	}
+	return nil
+}
+
+// githubAccess is what the runner acts on GitHub with. granted is set for an
+// App: what it may do there, see runner.GitHubConfig.
+type githubAccess struct {
+	token   runner.Credential
+	granted func(context.Context) (map[string]string, error)
+}
+
+func (o serveOptions) github(a githubAccess) (*runner.GitHubREST, error) {
+	return runner.NewGitHub(runner.GitHubConfig{
+		Repository: o.githubRepo, Token: a.token, Granted: a.granted, BaseURL: o.githubURL, Environment: o.environment,
+	})
+}
+
+// githubCredential returns what the credentials given here allow.
+func githubCredential(o serveOptions, creds map[string]string) (githubAccess, error) {
 	token, key := creds[credGitHubToken], creds[credGitHubAppKey]
 	switch {
 	case token != "" && (key != "" || o.appID != ""):
-		return nil, errors.New("give a GitHub token or a GitHub App, not both")
+		return githubAccess{}, errors.New("give a GitHub token or a GitHub App, not both")
 	case token != "" && !strings.HasPrefix(token, "ghs_") && !o.userToken:
-		return nil, fmt.Errorf("the GitHub token (%s) is not an App's, so GitHub takes the agents' changes for a person's: "+
+		return githubAccess{}, fmt.Errorf("the GitHub token (%s) is not an App's, so GitHub takes the agents' changes for a person's: "+
 			"use a GitHub App, or allow it with --allow-user-token", credGitHubToken)
 	case token != "":
-		return runner.FixedToken(token), nil
+		return githubAccess{token: runner.FixedToken(token)}, nil
 	case o.appID != "" && key != "":
 		parsed, err := githubauth.ParseAppPrivateKey([]byte(key))
 		if err != nil {
-			return nil, err
+			return githubAccess{}, err
 		}
 		app := &githubauth.AppAuth{AppID: o.appID, Key: parsed, BaseURL: o.githubURL}
-		return runner.AppToken(app, o.githubRepo, time.Now), nil
+		return githubAccess{
+			token:   runner.AppToken(app, o.githubRepo, time.Now),
+			granted: func(ctx context.Context) (map[string]string, error) { return app.Permissions(ctx, o.githubRepo) },
+		}, nil
 	case o.appID != "" || key != "":
-		return nil, fmt.Errorf("a GitHub App needs both --github-app and its private key (%s)", credGitHubAppKey)
+		return githubAccess{}, fmt.Errorf("a GitHub App needs both --github-app and its private key (%s)", credGitHubAppKey)
 	}
-	return nil, fmt.Errorf("the runner needs a GitHub App (--github-app and %s) or a token (%s)", credGitHubAppKey, credGitHubToken)
+	return githubAccess{}, fmt.Errorf("the runner needs a GitHub App (--github-app and %s) or a token (%s)", credGitHubAppKey, credGitHubToken)
 }
 
 // served is a runner with everything it runs on.
@@ -299,15 +402,24 @@ type served struct {
 	say    func(string)
 }
 
-func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *cli.Client, cfg cli.Config, say func(string)) (*served, error) {
-	author, err := mail.ParseAddress(o.author)
+// check looks at everything that does not depend on a run.
+func (o serveOptions) check(creds map[string]string) (author *mail.Address, github githubAccess, err error) {
+	author, err = mail.ParseAddress(o.author)
 	if err != nil || author.Name == "" {
-		return nil, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
+		return nil, github, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
 	}
 	if creds[credProviderKey] == "" {
-		return nil, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
+		return nil, github, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
 	}
-	github, err := githubCredential(o, creds)
+	if github, err = githubCredential(o, creds); err != nil {
+		return nil, github, err
+	}
+	_, err = newLauncher(o, o.stateDir, func(int64) string { return "" })
+	return author, github, err
+}
+
+func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *cli.Client, cfg cli.Config, say func(string)) (*served, error) {
+	author, github, err := o.check(creds)
 	if err != nil {
 		return nil, err
 	}
@@ -324,13 +436,14 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	if err := s.prices.start(ctx, o.model); err != nil {
 		return nil, err
 	}
-	gh, err := runner.NewGitHub(runner.GitHubConfig{
-		Repository: o.githubRepo, Token: github, BaseURL: o.githubURL, Environment: o.environment,
-	})
+	gh, err := o.github(github)
 	if err != nil {
 		return nil, err
 	}
-	repo, err := runner.NewRepo(repoConfig(o, github, author))
+	secrets := runner.NewSecrets(slices.Collect(maps.Values(creds))...)
+	rc := repoConfig(o, github.token, author)
+	rc.Secrets = secrets
+	repo, err := runner.NewRepo(rc)
 	if err != nil {
 		return nil, err
 	}
@@ -341,8 +454,11 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	s.meter, err = meter.New(meter.Config{
 		Dir: meterDir, Sockets: filepath.Join(runDir, "sockets"),
 		ProviderURL: o.providerURL, ProviderKey: creds[credProviderKey], Prices: s.prices, Plain: plain,
-		Hosts: allowedHosts(repo, cfg.ServerURL),
-		Log:   slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
+		Hosts: allowedHosts(repo, cfg.ServerURL), AheadMicros: aheadMicros,
+		// The runner that knows the agents is made below, and starts none before.
+		Locks:    lockFiles(repo, func(agent int64) string { return s.runner.Branch(agent) }),
+		Packages: filepath.Join(o.stateDir, "packages"),
+		Log:      slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
 	})
 	if err != nil {
 		return nil, err
@@ -355,8 +471,8 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	s.runner, err = runner.New(runner.Config{
 		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
 		Server: &closedServer{Server: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
-		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText,
-		PolicyVersion: rules.PolicyVersion,
+		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText, Secrets: secrets,
+		PolicyVersion: rules.PolicyVersion, Admit: o.admit,
 		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check) (string, error) {
 			main, err := repo.DefaultBranch(ctx)
 			if err != nil {
@@ -507,8 +623,30 @@ func agentServer(server string) (string, meter.PlainServer, error) {
 // egressFile lists the hosts a project lets its agents reach (WL-REQ-29).
 const egressFile = ".worklode/egress.txt"
 
-// allowedHosts is what an agent may reach besides the package registries: the
-// hosts of these addresses, and what the project's default branch says.
+// aheadMicros is what an agent may spend before the server knows of it, $2. Of
+// a machine that never comes back, that much more than is known counts against
+// the task. It is room for the calls between two reports, 15 seconds to a
+// minute apart: one can hold about $0.80 while it runs.
+const aheadMicros = 2_000_000
+
+// lockFiles reads the files that say which packages an agent may fetch: those of
+// the commit its task's branch started from, and the newest ones. Both are the
+// default branch's, so no agent can name a package.
+func lockFiles(repo *runner.GitRepo, branch func(agent int64) string) func(int64) ([]meter.LockFile, error) {
+	return func(agent int64) ([]meter.LockFile, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		files, err := repo.Files(ctx, branch(agent), meter.IsLockFile)
+		locks := make([]meter.LockFile, len(files))
+		for i, f := range files {
+			locks[i] = meter.LockFile(f)
+		}
+		return locks, err
+	}
+}
+
+// allowedHosts is what an agent may reach besides the model and its packages:
+// the hosts of these addresses, and what the project's default branch says.
 func allowedHosts(repo *runner.GitRepo, urls ...string) func(int64) ([]string, error) {
 	var own []string
 	for _, raw := range urls {
@@ -631,8 +769,9 @@ type driven interface {
 	Leave()
 }
 
-// drive runs r until it is done, and turns signals into a way to leave.
-func drive(ctx context.Context, r driven, sigs <-chan os.Signal, stop stopOptions, say func(string)) error {
+// drive runs r until it is done, and turns signals into a way to leave. left is
+// whether one came.
+func drive(ctx context.Context, r driven, sigs <-chan os.Signal, stop stopOptions, say func(string)) (left bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 1)
@@ -644,10 +783,11 @@ func drive(ctx context.Context, r driven, sigs <-chan os.Signal, stop stopOption
 		select {
 		case err := <-done:
 			if err != nil && ctx.Err() != nil && errors.Is(err, context.Canceled) {
-				return errors.New("the runner was cut off; a runner started again on the same state directory goes on from here")
+				err = errors.New("the runner was cut off; a runner started again on the same state directory goes on from here")
 			}
-			return err
+			return left, err
 		case sig := <-sigs:
+			left = true
 			if sig == syscall.SIGTERM {
 				if cut != nil {
 					continue
@@ -685,7 +825,7 @@ func drive(ctx context.Context, r driven, sigs <-chan os.Signal, stop stopOption
 			cancel()
 			gone = time.After(10 * time.Second)
 		case <-gone:
-			return errors.New("the runner did not stop in time; a runner started again on the same state directory goes on from here")
+			return left, errors.New("the runner did not stop in time; a runner started again on the same state directory goes on from here")
 		}
 	}
 }
