@@ -1,8 +1,8 @@
 import { useId, useState } from "react"
 import { cn } from "cn"
 import { toast } from "sonner"
-import { type Approval, type Verdict, isDecidedAs, useDecideApproval } from "@/api/approvals"
-import { HttpError, isUnanswered } from "@/api/queries"
+import { type Approval, type Verdict, useDecideApproval } from "@/api/approvals"
+import { HttpError, LostAnswer } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useAsRead } from "@/hooks/use-as-read"
@@ -49,8 +49,6 @@ export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }:
   const [asking, setAsking] = useState<Act | null>(null)
   /** The decision that stood when the form opened; none after a refusal that said what stands now */
   const [stood, setStood] = useState<string>()
-  /** What was sent, when nobody knows whether it was recorded */
-  const [lost, setLost] = useState<{ approval: Approval; verdict: Verdict; note?: string }>()
   // Cancelling the form puts focus back on the button that opened it
   const [cancelled, setCancelled] = useState<Verdict>()
   const reasonId = useId()
@@ -64,12 +62,8 @@ export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }:
 
   function ask(act: Act | null) {
     setAsking(act)
-    setLost(undefined)
     setStood(act ? approval.decision_sha256 : undefined)
   }
-
-  // The page shows by now that it was: there is nothing left to send
-  if (lost && isDecidedAs(approval, lost.approval, lost.verdict, lost.note)) ask(null)
 
   async function send(act: Act, note?: string) {
     const { subject_revision, text_sha256 } = read
@@ -80,7 +74,12 @@ export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }:
         takeNewest()
         setStood(undefined)
       }
-      if (isUnanswered(error)) setLost({ approval, verdict: act.verdict, note })
+      if (error instanceof LostAnswer) {
+        void error.recorded.then(() => {
+          toast.success(`${act.done} ${what}`)
+          setAsking((now) => (now === act ? null : now))
+        })
+      }
       throw error
     }
     toast.success(`${act.done} ${what}`)

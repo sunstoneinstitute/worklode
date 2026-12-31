@@ -1,7 +1,8 @@
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
-import { describe, expect, it } from "vitest"
+import { toast } from "sonner"
+import { afterEach, describe, expect, it } from "vitest"
 import { server } from "@/mocks/node"
 import { approvals } from "@/mocks/pages/approvals"
 import { renderApp } from "@/test/render"
@@ -155,8 +156,12 @@ describe("/approvals/$approvalId", () => {
       expect(screen.queryByText(/not known whether/)).toBeNull()
     })
 
-    it("Reopen's form closes later, when the page can only then see that it was recorded", async () => {
-      const lost = http.all("/api/v1/*", () => HttpResponse.error())
+    afterEach(() => void toast.dismiss())
+    const corner = () => within(screen.getByRole("region", { name: /Notifications/ }))
+    const lost = http.all("/api/v1/*", () => HttpResponse.error())
+
+    /** Reopen was recorded, but no answer reached the page, not even to its own look at the approval */
+    async function reopenUnheard() {
       server.use(
         http.post("/api/v1/approvals/:id/decide", () => {
           reopened()
@@ -164,11 +169,59 @@ describe("/approvals/$approvalId", () => {
           return HttpResponse.error()
         }),
       )
-      const { decision, queryClient } = await reopen()
-      expect(await decision.findByRole("alert")).toHaveTextContent("it is not known whether this was recorded")
+      const page = await reopen()
+      expect(await page.decision.findByRole("alert")).toHaveTextContent("it is not known whether this was recorded")
+      server.resetHandlers()
+      return { ...page, reread: () => act(() => page.queryClient.refetchQueries({ queryKey: ["approvals"] })) }
+    }
+
+    it("Reopen's form closes later, when the page can only then see that it was recorded", async () => {
+      const { decision, reread } = await reopenUnheard()
+      await reread()
+      await waitFor(() => expectReopened(decision))
+      expect(await corner().findByText("Reopened the review of Read the new column")).toBeInTheDocument()
+      expect(corner().queryByText(/No clear answer|was not sent/)).toBeNull()
+    })
+
+    it("Reopen counts as done when it is pressed again, though the server then refuses it", async () => {
+      const { user, decision } = await reopenUnheard()
+      server.use(http.post("/api/v1/approvals/:id/decide", () => HttpResponse.json({ error: approvals.rows[4].decide!.reason }, { status: 403 })))
+      await user.click(decision.getByRole("button", { name: "Reopen" }))
+      expect(await corner().findByText("Reopened the review of Read the new column")).toBeInTheDocument()
+      await waitFor(() => expectReopened(decision))
+      expect(corner().queryByText(/No clear answer|was refused/)).toBeNull()
+    })
+
+    it("keeps what was typed after it was sent", async () => {
+      const { user, decision, reread } = await reopenUnheard()
+      await user.type(decision.getByRole("textbox"), " on small phones")
+      await reread()
+      await waitFor(() => expectReopened(decision))
+      const note = (await corner().findByText("“Reopen: Read the new column” was recorded without your last changes")).closest("li")!
+      expect(within(note).getByRole("textbox")).toHaveValue(`${REASON} on small phones`)
+      expect(corner().queryByText(/No clear answer|was not sent/)).toBeNull()
+    })
+
+    it("an approval in the queue takes its notice back once its row has gone and it turns out to be recorded", async () => {
+      const user = userEvent.setup()
+      const { queryClient } = await renderApp("/reviews")
+      const row = within((await screen.findByText("Launch plan")).closest("li")!)
+      const unread = http.get("/api/v1/approvals/:id", () => HttpResponse.error())
+      server.use(
+        http.post("/api/v1/approvals/:id/decide", () => {
+          Object.assign(approvals.rows[0], { state: "approved", resolving_actor: "actor-1", resolved_at: "2026-10-20T10:00:00Z" })
+          return HttpResponse.error()
+        }),
+        unread,
+      )
+      await user.click(row.getByRole("button", { name: "Approve" }))
+      await user.click(row.getByRole("button", { name: "Confirm" }))
+      expect(await corner().findByText("No clear answer to “Approve Launch plan, version 1”")).toBeInTheDocument()
+      expect(screen.queryByRole("link", { name: "Launch plan" })).toBeNull()
       server.resetHandlers()
       await act(() => queryClient.refetchQueries({ queryKey: ["approvals"] }))
-      await waitFor(() => expectReopened(decision))
+      expect(await corner().findByText("Approved Launch plan, version 1")).toBeInTheDocument()
+      await waitFor(() => expect(corner().queryByText(/No clear answer/)).toBeNull())
     })
 
     it("a self-review's form closes later too, though its writer may decide again", async () => {

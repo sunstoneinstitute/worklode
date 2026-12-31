@@ -25,6 +25,15 @@ export class HttpError extends Error {
 /** Nobody knows whether this write was recorded: its answer was lost, or was a server's error. Only a 4xx is the server's own no. */
 export const isUnanswered = (error: unknown) => !(error instanceof HttpError && error.status < 500)
 
+/** An unanswered write that a later read can still show to be recorded: `recorded` settles when one does, and never when none does */
+export class LostAnswer extends Error {
+  readonly recorded: Promise<void>
+  constructor(error: Error, recorded: Promise<void>) {
+    super(error.message)
+    this.recorded = recorded
+  }
+}
+
 /** The session had ended, so the server did nothing */
 export const isSignedOut = (error: unknown) => error instanceof HttpError && error.status === 401
 
