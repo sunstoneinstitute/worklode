@@ -22,10 +22,11 @@ type githubPort struct {
 }
 
 var (
-	_ runner.GitHub  = githubPort{}
-	_ runner.Reviews = githubPort{}
-	_ runner.Yeses   = githubPort{}
-	_ runner.Unseen  = repoPort{}
+	_ runner.GitHub     = githubPort{}
+	_ runner.Reviews    = githubPort{}
+	_ runner.Yeses      = githubPort{}
+	_ runner.Unseen     = repoPort{}
+	_ runner.PutterBack = repoPort{}
 )
 
 // ask starts a call: nil when it goes through.
@@ -318,6 +319,14 @@ func (p repoPort) Push(ctx context.Context, branch string) (string, error) {
 	}
 	p.proc.check()
 	return out, err
+}
+
+// PutBack passes on that the run takes back its own last push.
+func (p repoPort) PutBack(ctx context.Context, branch, sha string) error {
+	_, err := p.push(ctx, branch, func(ctx context.Context, branch string) (string, error) {
+		return sha, p.Repo.(runner.PutterBack).PutBack(ctx, branch, sha)
+	})
+	return err
 }
 
 func (p repoPort) PushSaved(ctx context.Context, branch string) (string, error) {

@@ -794,6 +794,7 @@ func TestFirstWordsOfARunThatEnded(t *testing.T) {
 				}
 				return runnertest.None
 			})
+			n.remote.NoBack = true
 			n.play()
 			if note := n.server.Record().EndNote; !n.told() || strings.Count(note, "GitHub does not let the run take the order back") != 1 {
 				t.Errorf("%s, fault %d: the run's note is %q\n%s", what, fault, note, n.story())

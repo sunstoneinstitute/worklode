@@ -129,7 +129,8 @@ server's records and clock. Without them no run gets its first task. One that
 has a task goes on.
 
 With a number both flags are optional. --max-budget is then the most that this
-one run may cost, whatever others have spent.
+one run may cost, whatever others have spent that night. What it spends still
+counts for the night of a runner that has no number.
 
 The runner holds the credentials that no agent may see. Each one comes from
 one of three places: a variable, a file that the same variable with _FILE after
@@ -196,6 +197,11 @@ A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.
 
+A person may tell GitHub to merge a pull request while the run pushes to it. If
+that push needs a person's look, it does not merge on that order: the run takes
+the order back. Where GitHub does not let it, it puts the branch back to what the
+person saw, with a forced push, and keeps its own work in a copy.
+
 Without a merge queue, nothing tests a change together with what landed after
 its checks. The runner then rebases it and waits for its checks again, unless
 one of the two changed documents only.
@@ -208,6 +214,11 @@ address must be of this machine alone or of its tailnet.
 One runner drives a run. It keeps a small state directory, and a runner that is
 started again on the same directory goes on where the last one stopped. The end
 of each agent's log stays there, in runs/<run>/logs.
+
+This machine needs git 2.38 or newer. With an older one the run cannot tell what
+is new in a change after a rebase, so it leaves more to a person. Update the
+Worklode server before the runner: an older server does not know all that a newer
+runner tells it.
 
 An interrupt starts nothing new and leaves once the running agents are done. A
 second one saves their work and kills them. SIGTERM is the first and then, in

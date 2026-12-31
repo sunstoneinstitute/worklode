@@ -3,6 +3,7 @@ package runner_test
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -297,6 +298,7 @@ func (n *randomNight) plan(tasks int) {
 	n.hub.Queue = n.chance(50)
 	n.hub.Deletes = n.chance(50)
 	n.hub.NoDisarm = n.chance(15)
+	n.remote.NoBack = n.hub.NoDisarm && n.seed%3 == 0
 	n.hub.CheckTime = time.Duration(3+n.rnd.IntN(10)) * time.Minute
 	n.hub.QueueTime = time.Duration(2+n.rnd.IntN(25)) * time.Minute
 	n.hub.Slow = func() bool { return n.call < n.slow }
@@ -331,9 +333,9 @@ func (n *randomNight) plan(tasks int) {
 		}
 		return ""
 	}
-	n.setup = fmt.Sprintf("%d tasks, %d agents at once, until %s, %d calls of 100 go wrong%s%s%s%s", tasks, n.server.Record().Limits.MaxAgents,
+	n.setup = fmt.Sprintf("%d tasks, %d agents at once, until %s, %d calls of 100 go wrong%s%s%s%s%s", tasks, n.server.Record().Limits.MaxAgents,
 		n.end.Format("15:04"), n.faults, yes(n.hub.Queue, "a merge queue"), yes(n.hub.UpToDate, "only up to date branches merge"),
-		yes(n.hub.Deletes, "branches go when they merge"), yes(n.hub.NoDisarm, "no order to merge can be taken back"))
+		yes(n.hub.Deletes, "branches go when they merge"), yes(n.hub.NoDisarm, "no order to merge can be taken back"), yes(n.remote.NoBack, "no push either"))
 
 	// What the agents do with each task.
 	type plan struct {
@@ -480,6 +482,11 @@ func (n *randomNight) drive(passes int) {
 				_ = n.clock.Sleep(n.t.Context(), 31*time.Minute) // so long the server waits for it
 			}
 			n.boot(n.machine)
+			continue
+		case n.moved && errors.Is(err, runner.ErrFenced):
+			// The other machine had the run last, and does not come back.
+			_ = n.clock.Sleep(n.t.Context(), 31*time.Minute)
+			n.boot(m)
 			continue
 		case err != nil:
 			n.breaks(trueReport, "the runner left with: %v", err)
@@ -866,7 +873,7 @@ func (n *randomNight) landed(l runnertest.Landing) {
 			n.breaks(atTheEnd, "#%d of %s merges although the run knows that it is stopped", l.Number, a.ref)
 		}
 	} else if unseen != "" && known(a.unseen) {
-		if n.hub.NoDisarm {
+		if n.remote.NoBack {
 			a.mustSay = unseen
 		} else {
 			n.breaks(seenFirst, "%s of %s merges on the order of %s, who has not seen it, and the run had time to stop that", unseen, a.ref, l.By)
@@ -915,6 +922,18 @@ func (n *randomNight) judge() {
 		}
 		if a.mustSay != "" && !strings.Contains(says+r.EndNote, a.mustSay) {
 			n.breaks(trueReport, "%s of %s merged unseen, and the report does not say so: %q", a.mustSay, a.ref, at.Note)
+		}
+		if at.State == model.AttemptLanded && strings.Contains(says, "the machine that ran it") {
+			missing, elsewhere := false, false
+			for file, m := range a.made {
+				missing = missing || n.on(a, file) != m.text
+				elsewhere = elsewhere || m.on != n.machine
+			}
+			// Only a runner that did not see the agent end may say it does not know.
+			unsure := elsewhere && strings.Contains(says, "obody here knows whether")
+			if !missing && !unsure {
+				n.breaks(trueReport, "all that agents made of %s has merged, and the report sends a person to look for more: %q", a.ref, at.Note)
+			}
 		}
 		copied := n.copies(a)
 		branch, _ := n.remote.Branch(a.branch)

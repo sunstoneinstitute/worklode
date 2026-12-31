@@ -1,6 +1,8 @@
 package runner_test
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -120,31 +122,117 @@ func TestHarmlessRepairOfAnArmedMerge(t *testing.T) {
 	}
 }
 
-// TestArmedDuringThePush is the moment between the question and the push.
+// TestArmedDuringThePush is the moment between the question and the push. The
+// order is taken back, and where GitHub does not let the run do that, the push is.
 func TestArmedDuringThePush(t *testing.T) {
-	for _, refused := range []bool{false, true} {
-		n := repaired(t, "secret/more.txt", true, nil)
-		n.hub.NoDisarm = refused
-		pushes := 0
-		n.calls.Fault = func(_ int, name string) runnertest.Fault {
-			if name == "repo.Push" {
-				if pushes++; pushes == 2 {
-					n.hub.Arm(1, "alice")
+	branch := runnertest.Branch("WL-1")
+	copied := runner.SavedPrefix + branch
+	const said = "alice told GitHub to merge #1 while the run pushed to it"
+	for what, tc := range map[string]struct {
+		set    func(n *night)
+		reason model.ParkReason
+		note   string // of the task, with the commit that alice saw for SHA
+		first  bool   // whether the report begins with it
+		on     string // what the pull request has: before, after or theirs
+		merges bool
+	}{
+		"the order is taken back": {
+			reason: model.ParkReview, on: "after",
+			note: "it changes secret/more.txt. " + said + ", and the run took the order back.",
+		},
+		"the push is taken back": {
+			set:    func(n *night) { n.hub.NoDisarm = true },
+			reason: model.ParkReview, on: "before",
+			note: said + ", and that needs a person: it changes secret/more.txt. GitHub did not take the order back, so the run put #1 back to SHA, as it was before. " +
+				"What it had pushed is in branch " + copied + ": push it to " + branch + " if you agree.",
+		},
+		"the push is taken back, and what alice saw is good": {
+			set: func(n *night) {
+				n.hub.NoDisarm = true
+				n.hub.Checks = func(h runnertest.Head) run.Check {
+					if h.Nth == 1 && n.calls.Count("repo.PutBack") == 0 {
+						return run.Check{Conclusion: "failure", Log: "--- FAIL: TestIt"}
+					}
+					return run.Check{}
 				}
-			}
-			return runnertest.None
-		}
-		n.play()
-		a, end := n.attempt("WL-1"), n.server.Record().EndNote
-		const said = "alice told GitHub to merge #1 while the run pushed to it"
-		if a.ParkReason != model.ParkReview || !strings.Contains(a.Note, said) || !strings.Contains(a.Note, "t changes secret/more.txt") || a.SavedAt != "" {
-			t.Errorf("refused %t: it came to %s, %q\n%s", refused, a.State, a.Note, n.story())
-		}
-		if refused != strings.HasPrefix(end, "WL-1: "+said+", and that needs a person: it changes secret/more.txt. GitHub does not let the run take the order back") {
-			t.Errorf("refused %t: the run's note is %q", refused, end)
-		}
-		if refused == strings.Contains(a.Note, "took the order back") || !refused && len(n.hub.Merges()) > 0 {
-			t.Errorf("refused %t: %q, and merged are %q", refused, a.Note, n.hub.Merges())
+			},
+			reason: model.ParkReview, on: "before", merges: true,
+			note: said + ", and that needs a person: it changes secret/more.txt. GitHub did not take the order back, so the run put #1 back to SHA, as it was before. " +
+				"What it had pushed is in branch " + copied + ": push it to " + branch + " if you agree.",
+		},
+		"GitHub refuses both": {
+			set:    func(n *night) { n.hub.NoDisarm, n.remote.NoBack = true, true },
+			reason: model.ParkReview, on: "after", first: true, merges: true,
+			note: said + ", and that needs a person: it changes secret/more.txt. GitHub does not let the run take the order back, so #1 merges as soon as its checks pass. Look at it first.",
+		},
+		"GitHub never answers to the order": {
+			set: func(n *night) {
+				before := n.calls.Fault
+				n.calls.Fault = func(k int, name string) runnertest.Fault {
+					before(k, name)
+					if name == "github.Disarm" {
+						return runnertest.Fail
+					}
+					return runnertest.None
+				}
+			},
+			reason: model.ParkReview, on: "before",
+			note: said + ", and that needs a person: it changes secret/more.txt. GitHub did not take the order back, so the run put #1 back to SHA, as it was before. " +
+				"What it had pushed is in branch " + copied + ": push it to " + branch + " if you agree.",
+		},
+		"somebody pushes first": {
+			set: func(n *night) {
+				n.hub.NoDisarm = true
+				before := n.calls.Fault
+				n.calls.Fault = func(k int, name string) runnertest.Fault {
+					if name == "repo.PutBack" && n.calls.Count(name) == 1 {
+						n.remote.PushAs(branch, runnertest.Commit{Msg: "Mine", Files: map[string]string{"mine.txt": "mine"}})
+					}
+					return before(k, name)
+				}
+			},
+			reason: model.ParkTaken, on: "theirs", first: true, merges: true,
+			note: said + ", and that needs a person: it changes secret/more.txt. Somebody else has pushed since, so the run left the branch alone. #1 merges as soon as its checks pass: look at it first.",
+		},
+	} {
+		for _, queue := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, queue %t", what, queue), func(t *testing.T) {
+				n := armedInPush(t, queue, false, func(int, string) runnertest.Fault { return runnertest.None })
+				if tc.set != nil {
+					tc.set(n)
+				}
+				n.play()
+				a, end := n.attempt("WL-1"), n.server.Record().EndNote
+				pushes := slices.DeleteFunc(n.remote.Pushes(), func(p string) bool { return !strings.HasPrefix(p, branch+" ") })
+				seen := strings.TrimPrefix(pushes[0], branch+" ")
+				if want := strings.ReplaceAll(tc.note, "SHA", seen[:10]); a.ParkReason != tc.reason || a.Note != want {
+					t.Errorf("it came to %s (%s):\n%s\nnot\n%s\n%s", a.State, a.ParkReason, a.Note, want, n.story())
+				}
+				if tc.first != strings.HasPrefix(end, "WL-1: "+said) || !tc.first && strings.Contains(end, "#1") {
+					t.Errorf("the run's note is %q", end)
+				}
+				files := n.remote.Files(branch)
+				if back := files["secret/more.txt"] == ""; back != (tc.on == "before") || back && (n.remote.Head(branch) != seen || a.HeadSHA != seen) {
+					t.Errorf("the branch is at %s with %v, and the server says %s, not %s", n.remote.Head(branch), files, a.HeadSHA, seen)
+				}
+				if kept := n.remote.Files(copied)["secret/more.txt"] != "" && strings.Contains(a.SavedAt, copied); kept != (tc.on != "after") {
+					t.Errorf("a copy is there: %t, and is named as %q", kept, a.SavedAt)
+				}
+				if tc.on == "theirs" && files["mine.txt"] == "" {
+					t.Error("what somebody else pushed is gone")
+				}
+				var got []runnertest.Landing
+				for range 3 {
+					_ = n.clock.Sleep(t.Context(), time.Hour)
+					_, got = n.hub.Look()
+				}
+				if tc.merges != (len(got) > 0) || tc.on == "before" && tc.merges && got[0].HeadSHA != seen {
+					t.Errorf("merged is %+v, and alice saw %s", got, seen)
+				}
+				if err := n.clean(); err != nil {
+					t.Error(err)
+				}
+			})
 		}
 	}
 }
@@ -161,7 +249,7 @@ func armedInPush(t *testing.T, queue, refused bool, fault func(k int, name strin
 				n.hub.Arm(1, "alice")
 			}
 		}
-		if pushes < 2 {
+		if pushes < 2 || fault == nil {
 			return runnertest.None
 		}
 		since++
@@ -178,34 +266,194 @@ func (n *night) told() bool {
 
 // TestArmedDuringThePushAndTrouble breaks each call after that push once.
 func TestArmedDuringThePushAndTrouble(t *testing.T) {
-	for _, queue := range []bool{false, true} {
-		for _, refused := range []bool{false, true} {
+	branch := runnertest.Branch("WL-1")
+	copied := runner.SavedPrefix + branch
+	for what, tc := range map[string]struct {
+		set    func(n *night)
+		back   bool // whether the push has to go
+		stands bool // whether both stay, and the report begins with that
+	}{
+		"nothing is refused": {set: func(*night) {}},
+		"the order stands":   {back: true, set: func(n *night) { n.hub.NoDisarm = true }},
+		"both stand":         {stands: true, set: func(n *night) { n.hub.NoDisarm, n.remote.NoBack = true, true }},
+		"it is in the queue at once": {back: true, set: func(n *night) {
+			n.hub.Queue, n.hub.NoUnqueue, n.hub.CheckTime = true, true, 0
+		}},
+	} {
+		for _, queue := range []bool{false, true} {
+			play := func(fault func(k int, name string) runnertest.Fault) *night {
+				n := armedInPush(t, queue, false, fault)
+				tc.set(n)
+				n.play()
+				for range 3 { // a person's order goes on after the run
+					_ = n.clock.Sleep(t.Context(), time.Hour)
+					n.hub.Look()
+				}
+				return n
+			}
 			var names []string
-			armedInPush(t, queue, refused, func(_ int, name string) runnertest.Fault {
+			play(func(_ int, name string) runnertest.Fault {
 				names = append(names, name)
 				return runnertest.None
-			}).play()
+			})
 			last := len(names) - 1 // of the attempt; what follows is the end of the run
 			for names[last] != "server.UpdateAttempt" {
 				last--
 			}
+			if tc.back != slices.Contains(names, "repo.PutBack") && !tc.stands {
+				t.Fatalf("%s, queue %t: it called %q", what, queue, names)
+			}
 			for at, name := range names[:last+1] {
 				for _, fault := range []runnertest.Fault{runnertest.Kill, runnertest.LoseReply, runnertest.Fail} {
-					n := armedInPush(t, queue, refused, func(k int, _ string) runnertest.Fault {
+					if at == 0 && fault == runnertest.Fail {
+						continue // nothing was pushed, and the order is seen in time
+					}
+					n := play(func(k int, _ string) runnertest.Fault {
 						if k == at+1 {
 							return fault
 						}
 						return runnertest.None
 					})
-					n.play()
-					a := n.attempt("WL-1")
-					if a.ParkReason != model.ParkReview || !strings.Contains(a.Note, "alice told GitHub to merge #1") || len(n.hub.Merges()) > 0 && !(refused && n.told()) {
-						t.Fatalf("queue %t, refused %t, fault %d at call %d (%s): %s (%s), %q, merged %q, the run's note is %q\n%s",
-							queue, refused, fault, at, name, a.State, a.ParkReason, a.Note, n.hub.Merges(), n.server.Record().EndNote, n.story())
+					a, files := n.attempt("WL-1"), n.remote.Files(branch)
+					_, landings := n.hub.Look()
+					ok := a.ParkReason == model.ParkReview && strings.Contains(a.Note, "#1") && strings.Contains(a.Note, "secret/more.txt") &&
+						(len(landings) == 0 || tc.stands) && tc.stands == n.told()
+					if tc.back {
+						ok = ok && files["secret/more.txt"] == "" && a.HeadSHA == n.remote.Head(branch) && strings.Contains(a.SavedAt, copied) &&
+							strings.Contains(a.Note, copied) && n.remote.Files(copied)["secret/more.txt"] != ""
+					}
+					if !ok {
+						t.Fatalf("%s, queue %t, fault %d at call %d (%s): %s (%s), %q, kept at %q, merged %+v, the branch has %v, the run's note is %q\n%s",
+							what, queue, fault, at, name, a.State, a.ParkReason, a.Note, a.SavedAt, landings, files, n.server.Record().EndNote, n.story())
 					}
 				}
 			}
 		}
+	}
+}
+
+// TestPushedDuringThePutBack has somebody else push before each of those calls. The
+// run never puts anything in the place of that.
+func TestPushedDuringThePutBack(t *testing.T) {
+	branch := runnertest.Branch("WL-1")
+	for _, refused := range []bool{false, true} {
+		for _, killed := range []bool{false, true} { // whether the runner dies right then
+			for at := 1; ; at++ {
+				pushed, before := "", ""
+				n := armedInPush(t, false, true, nil)
+				n.remote.NoBack = refused
+				arm, since := n.calls.Fault, 0
+				n.calls.Fault = func(k int, name string) runnertest.Fault {
+					if n.calls.Count("repo.Push") < 2 {
+						return arm(k, name)
+					}
+					if since++; since == 1 {
+						return arm(k, name)
+					}
+					if since == at+1 {
+						before = n.remote.Head(branch)
+						n.remote.PushAs(branch, runnertest.Commit{Msg: "Mine", Files: map[string]string{"mine.txt": "mine"}})
+						if pushed = n.remote.Head(branch); killed {
+							return runnertest.Kill
+						}
+					}
+					return runnertest.None
+				}
+				n.play()
+				if pushed == "" {
+					break // the run is over by then
+				}
+				a, files := n.attempt("WL-1"), n.remote.Files(branch)
+				if n.remote.Head(branch) != pushed || files["mine.txt"] == "" {
+					t.Fatalf("refused %t, killed %t, call %d: the branch went from %s to %s, and has %v\n%s", refused, killed, at, pushed, n.remote.Head(branch), files, n.story())
+				}
+				if a.State != model.AttemptParked || files["secret/more.txt"] != "" && !n.told() {
+					t.Fatalf("refused %t, killed %t, call %d, after %s: %s (%s), %q, and the run's note is %q\n%s", refused, killed, at, before, a.State, a.ParkReason, a.Note, n.server.Record().EndNote, n.story())
+				}
+			}
+		}
+	}
+}
+
+// TestPutBackAndTheRest has something else happen as the run takes its push back:
+// one call before it, or as GitHub answers.
+func TestPutBackAndTheRest(t *testing.T) {
+	branch := runnertest.Branch("WL-1")
+	copied := runner.SavedPrefix + branch
+	const stands, merged = "Look at it first.", "#1 has merged since the run pushed to it"
+	stop := func(n *night) { n.server.Change(func(r *model.Run) { r.Limits.ExpiresAt = n.clock.Now() }) }
+	for what, tc := range map[string]struct {
+		call   string // before which it happens
+		do     func(n *night)
+		fault  runnertest.Fault // of that call
+		again  int              // how many calls of that name go wrong like that
+		reason model.ParkReason // empty when it lands
+		back   bool             // whether the branch is back at what alice saw
+		says   string           // in the note of the task
+		first  string           // at the top of the report
+	}{
+		"a person closes it": {
+			call: "repo.PushSaved", do: func(n *night) { n.hub.Close(1) }, fault: runnertest.Kill, again: 1,
+			reason: model.ParkClosed, says: "closed without merging",
+		},
+		"somebody else takes the task": {
+			call: "repo.PushSaved", fault: runnertest.Kill, again: 1,
+			do:     func(n *night) { n.server.Change(func(r *model.Run) { r.Attempts[0].LeaseLost = true }) },
+			reason: model.ParkTaken, says: stands, first: stands,
+		},
+		"it merges as it was": {
+			call: "repo.PutBack", again: 1, do: func(n *night) { n.hub.MergeAs(1) }, back: true, says: merged, first: merged,
+		},
+		"it merges as it was, and its branch goes": {
+			call: "repo.PutBack", again: 1, says: merged, first: merged,
+			do: func(n *night) { n.hub.Deletes = true; n.hub.MergeAs(1) },
+		},
+		"what alice saw merges, and the runner dies": {
+			call: "repo.PutBack", again: 1, fault: runnertest.Kill, back: true, says: "Work that did not land is in " + copied,
+			do: func(n *night) { n.hub.CheckTime, n.hub.Checks = 0, nil },
+		},
+		"the time is up, and GitHub does not answer": {call: "repo.PutBack", do: stop, fault: runnertest.Fail, again: 4, reason: model.ParkReview, back: true, says: copied},
+		"the time is up, and the runner dies":        {call: "repo.PutBack", do: stop, fault: runnertest.Kill, again: 2, reason: model.ParkReview, back: true, says: copied},
+		"its checks fail, and GitHub does not answer": {
+			call: "repo.PutBack", fault: runnertest.Fail, again: 9, reason: model.ParkReview, back: true, says: copied,
+			do: func(n *night) {
+				n.hub.CheckTime = time.Minute
+				n.hub.Checks = func(runnertest.Head) run.Check {
+					return run.Check{Conclusion: "failure", Log: "--- FAIL: TestOther"}
+				}
+			},
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			n := armedInPush(t, false, true, nil)
+			arm, wrong := n.calls.Fault, 0
+			n.calls.Fault = func(k int, name string) runnertest.Fault {
+				if name != tc.call || n.calls.Count("repo.Push") < 2 || wrong == tc.again {
+					return arm(k, name)
+				}
+				if wrong++; wrong == 1 {
+					tc.do(n)
+				}
+				return tc.fault
+			}
+			n.play()
+			a, files, end := n.attempt("WL-1"), n.remote.Files(branch), n.server.Record().EndNote
+			back := len(files) > 0 && files["secret/more.txt"] == ""
+			if a.ParkReason != tc.reason || (a.State == model.AttemptLanded) != (tc.reason == "") || tc.back != back || !strings.Contains(a.Note, tc.says) || strings.Count(a.Note, "alice told") > 1 {
+				t.Errorf("it came to %s (%s), %q, and the branch has %v\n%s", a.State, a.ParkReason, a.Note, files, n.story())
+			}
+			if n.calls.Count("github.RerunFailed") > 1 || len(a.Agents) > 2 {
+				t.Errorf("the run went on with the change meanwhile\n%s", n.story())
+			}
+			for _, words := range []string{stands, merged} {
+				if strings.Contains(end, words) != (words == tc.first) {
+					t.Errorf("the run's note is %q", end)
+				}
+			}
+			if err := n.clean(); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }
 
@@ -398,6 +646,70 @@ func TestDisarm(t *testing.T) {
 			}
 			if sent := h.sent[post]; what == "it goes" && (!strings.Contains(sent, "disablePullRequestAutoMerge") || !strings.Contains(sent, "PR_7")) {
 				t.Errorf("sent %s", sent)
+			}
+		})
+	}
+}
+
+// TestPutBack takes the runner's own last push back, and nobody else's.
+func TestPutBack(t *testing.T) {
+	for what, tc := range map[string]struct {
+		set  func(o *origin, seen, pushed string)
+		on   string // where the branch is then: seen, pushed, theirs or gone
+		fail func(error) bool
+	}{
+		"it goes": {on: "seen"},
+		"its answer was lost": {on: "seen", set: func(o *origin, seen, pushed string) {
+			sh(o.t, o.url, "update-ref", "refs/heads/"+task, seen, pushed)
+		}},
+		"a new process": {on: "seen", set: func(o *origin, _, _ string) { o.repo = o.open(o.bare) }},
+		"somebody has pushed since": {on: "theirs", set: func(o *origin, _, _ string) {
+			o.push(task, map[string]string{"mine.txt": "mine\n"})
+		}, fail: func(err error) bool { return errors.Is(err, runner.ErrHeadMoved) }},
+		"somebody has deleted it": {on: "gone", set: func(o *origin, _, _ string) {
+			sh(o.t, o.url, "update-ref", "-d", "refs/heads/"+task)
+		}, fail: func(err error) bool { return errors.Is(err, runner.ErrHeadMoved) }},
+		"GitHub allows no forced push": {on: "pushed", set: func(o *origin, _, _ string) {
+			sh(o.t, o.url, "config", "receive.denyNonFastForwards", "true")
+		}, fail: isRefused},
+	} {
+		t.Run(what, func(t *testing.T) {
+			o := newOrigin(t)
+			at := func() string { return sh(t, o.url, "for-each-ref", "--format=%(objectname)", "refs/heads/"+task) }
+			ws, base := o.workspace(o.repo)
+			var shas []string
+			for _, name := range []string{"one.txt", "two.txt"} {
+				write(t, ws, name, name+"\n")
+				commit(t, ws, "Add "+name)
+				save(t, o.repo, export(t, ws, base))
+				sha, err := o.repo.Push(t.Context(), task)
+				if err != nil {
+					t.Fatal(err)
+				}
+				shas = append(shas, sha)
+			}
+			seen, pushed := shas[0], shas[1]
+			if tc.set != nil {
+				tc.set(o, seen, pushed)
+			}
+			theirs := at()
+			copied, err := o.repo.PushSaved(t.Context(), task)
+			if err != nil || sh(t, o.url, "rev-parse", copied) != pushed {
+				t.Fatalf("no copy: %q, %v", copied, err)
+			}
+			want := map[string]string{"seen": seen, "pushed": pushed, "theirs": theirs}[tc.on]
+			for range 2 { // the second time there is nothing left to do
+				err := o.repo.PutBack(t.Context(), task, seen)
+				if got := at(); got != want || (tc.fail == nil) != (err == nil) || err != nil && !tc.fail(err) {
+					t.Fatalf("the branch is at %q, not at %q, and it says %v", got, want, err)
+				}
+			}
+			if err := o.repo.PutBack(t.Context(), task, strings.Repeat("ab", 20)); !isRefused(err) || at() != want {
+				t.Errorf("an unknown commit: %v, and the branch is at %q", err, at())
+			}
+			// The work goes on from what was pushed, not from what it was put back to.
+			if dir, _ := o.workspace(o.repo); sh(t, dir, "rev-parse", "HEAD") != pushed {
+				t.Error("the next workspace does not have the work")
 			}
 		})
 	}

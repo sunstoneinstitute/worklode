@@ -22,6 +22,7 @@ const attemptLanded = "landed"
 const (
 	unseenKept     = "kept"     // it stayed off the pull request
 	unseenDisarmed = "disarmed" // it was pushed before the yes, which was taken back
+	unseenBack     = "put_back" // it was pushed before the yes, and taken off the pull request
 	unseenArmed    = "armed"    // it was pushed before the yes, which still stands
 )
 
@@ -92,7 +93,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		copies: counters("saved_copies_total",
 			"Copies of unfinished work that were looked at after their task had landed, by outcome (deleted|kept).", "outcome"),
 		unseen: counters("unseen_changes_total",
-			"Changes that needed a person who had already said yes to an older version, by outcome: kept off the pull request, or pushed before the yes, which was taken back (disarmed) or not (armed).", "outcome"),
+			"Changes that needed a person who had already said yes to an older version, by outcome: kept off the pull request, or pushed before the yes, which was taken back (disarmed), or else the push was (put_back), or neither (armed).", "outcome"),
 	}
 	reg.MustRegister(m.passes, m.lastPass, m.actions, m.started, m.ended, m.attempts, m.down, m.sentBack, m.copies, m.unseen)
 	// So that an alert sees a zero and not a gap.
@@ -118,7 +119,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	for _, o := range []string{copyDeleted, copyKept} {
 		m.copies.WithLabelValues(o)
 	}
-	for _, o := range []string{unseenKept, unseenDisarmed, unseenArmed} {
+	for _, o := range []string{unseenKept, unseenDisarmed, unseenBack, unseenArmed} {
 		m.unseen.WithLabelValues(o)
 	}
 	return m
