@@ -25,13 +25,26 @@ type LandedCopies interface {
 	SavedCopies(ctx context.Context) ([]string, error)
 	// DropLanded removes the copies of branch's work whose every version of
 	// every file is also in head, the change that merged, or on the default
-	// branch, which has it as merge. It returns the names of those that are gone
-	// and of those that hold more, which are not touched.
-	DropLanded(ctx context.Context, branch, head, merge string) (dropped, left []string, err error)
+	// branch, which has it as merge.
+	DropLanded(ctx context.Context, branch, head, merge string) (Dropped, error)
+}
+
+// Dropped says what became of the copies of a branch's work, by name.
+type Dropped struct {
+	Gone []string
+	More []string // they hold more than what landed, and were not touched
+	// Stuck hold nothing more, and GitHub refuses to delete them. Why is what it
+	// says. Asking again changes nothing.
+	Stuck []string
+	Why   string
 }
 
 // SavedCopies is for LandedCopies.
 func (g *GitRepo) SavedCopies(ctx context.Context) ([]string, error) {
+	// It needs no commit from there, but git has to run somewhere.
+	if err := g.open(ctx); err != nil {
+		return nil, err
+	}
 	heads, err := g.remote(ctx, SavedPrefix+"*")
 	if err != nil {
 		return nil, err
@@ -45,63 +58,87 @@ func (g *GitRepo) SavedCopies(ctx context.Context) ([]string, error) {
 }
 
 // DropLanded is for LandedCopies.
-func (g *GitRepo) DropLanded(ctx context.Context, branch, head, merge string) (dropped, left []string, err error) {
+func (g *GitRepo) DropLanded(ctx context.Context, branch, head, merge string) (out Dropped, err error) {
 	if _, err := g.main(ctx, 0); err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	if err := g.check(ctx, branch); err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	landed, err := g.resolve(ctx, merge)
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	if landed != "" {
 		in, err := g.isAncestor(ctx, landed, g.mainRef())
 		if err != nil {
-			return nil, nil, err
+			return out, err
 		}
 		if !in {
 			landed = ""
 		}
 	}
 	if landed == "" {
-		return nil, nil, fmt.Errorf("the merge of %s is not on the default branch", branch)
+		return out, fmt.Errorf("the merge of %s is not on the default branch", branch)
 	}
 	// The branch may be gone from GitHub, and its commits never here.
 	if head != "" {
 		if head, err = g.resolve(ctx, head); err != nil {
-			return nil, nil, err
+			return out, err
 		}
 	}
 	heads, err := g.remote(ctx, copyNames(branch)...)
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	for i, name := range sortedCopies(heads, branch) {
 		sha := heads[name]
 		incoming := fmt.Sprintf("refs/worklode/incoming/%d/%s", i, esc(branch))
 		if _, err := g.remoteGit(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL, "+refs/heads/"+name+":"+incoming); err != nil {
-			return dropped, left, err
+			return out, err
 		}
 		more, err := g.holdsMore(ctx, sha, head, landed)
 		if derr := g.refs(ctx, "delete "+incoming); err == nil {
 			err = derr
 		}
 		if err != nil {
-			return dropped, left, err
+			return out, err
 		}
 		if more {
-			left = append(left, name)
+			out.More = append(out.More, name)
 			continue
 		}
-		ref := "refs/heads/" + name
-		if _, err := g.remoteGit(ctx, "push", "--porcelain", "--no-verify", "--force-with-lease="+ref+":"+sha, g.cfg.URL, ":"+ref); err != nil {
-			return dropped, left, err
+		switch why, err := g.deleteBranch(ctx, name, sha); {
+		case err != nil:
+			return out, err
+		case why != "":
+			out.Stuck, out.Why = append(out.Stuck, name), why
+		default:
+			out.Gone = append(out.Gone, name)
 		}
-		dropped = append(dropped, name)
 	}
-	return dropped, left, nil
+	return out, nil
+}
+
+// reNotAllowed is GitHub's refusal of a credential that may not write there.
+var reNotAllowed = regexp.MustCompile(`returned error: 403|Permission to \S+ denied`)
+
+// deleteBranch deletes a branch on GitHub that still ends in sha. no is why
+// GitHub does not allow it, for good.
+func (g *GitRepo) deleteBranch(ctx context.Context, name, sha string) (no string, err error) {
+	ref := "refs/heads/" + name
+	out, err := g.remoteGit(ctx, "push", "--porcelain", "--no-verify", "--force-with-lease="+ref+":"+sha, g.cfg.URL, ":"+ref)
+	if err == nil || ctx.Err() != nil {
+		return "", err
+	}
+	if i := strings.Index(out, "[remote rejected]"); i >= 0 { // a protected branch
+		no, _, _ = strings.Cut(out[i+len("[remote rejected]"):], "\n")
+		return strings.Trim(no, " ()"), nil
+	}
+	if m := reNotAllowed.FindString(err.Error()); m != "" {
+		return "its credential may not (403)", nil
+	}
+	return "", err
 }
 
 // sortedCopies returns which of heads are copies of a branch's work, in order.
@@ -206,59 +243,75 @@ func (g *GitRepo) entries(ctx context.Context, sha string) (map[string]string, e
 }
 
 // dropLanded removes the copies of a change that has landed, and returns the
-// place that the server is to name after that, with the copies that are left.
-// Trouble with it is no reason to call the change anything but landed.
-func (r *Runner) dropLanded(ctx context.Context, s *seen, place *string) (_ *string, left []string, err error) {
+// place that the server is to name after that. Trouble with it is no reason to
+// call the change anything but landed.
+func (r *Runner) dropLanded(ctx context.Context, s *seen, place *string) (*string, Dropped, error) {
 	repo, ok := r.cfg.Repo.(LandedCopies)
 	merge := s.MergeSHA
 	if s.PR != nil && s.PR.MergeSHA != "" {
 		merge = s.PR.MergeSHA
 	}
 	if !ok || merge == "" {
-		return place, nil, nil
+		return place, Dropped{}, nil
 	}
-	left, err = r.dropCopies(ctx, repo, s.Branch, s.HeadSHA, merge, s.Task)
+	got, err := r.dropCopies(ctx, repo, s.Branch, s.HeadSHA, merge, s.Task)
 	if err != nil {
+		r.githubAway(ctx, err)
 		if key := fmt.Sprintf("drop landed %d", s.ID); !r.failed(key, 3, 0) {
-			return nil, nil, err
+			return nil, Dropped{}, err
 		}
 		r.sayErr(s.Task+" landed copy", err)
-		return place, nil, nil
+		return place, Dropped{}, nil
 	}
 	was := s.SavedAt
 	if place != nil {
 		was = *place
 	}
-	now := placesLeft(was, s.Branch, left)
+	now := placesLeft(was, s.Branch, got.More)
 	err = r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
-		if name := copyIn(st.Place); name != "" && !slices.Contains(left, name) {
+		if name := copyIn(st.Place); name != "" && !slices.Contains(got.More, name) {
 			st.Place, st.PlaceOf, st.Dropped = "", "", true
 		}
 	})
 	if err != nil || now == s.SavedAt {
-		return place, left, err
+		return place, got, err
 	}
-	return &now, left, nil
+	return &now, got, nil
+}
+
+// stuckNote asks a person to delete the copies that the runner may not.
+func stuckNote(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	more := ""
+	if n := len(names) - 3; n > 0 {
+		names, more = names[:3], fmt.Sprintf(" and %d more", n)
+	}
+	return "A person can delete " + strings.Join(names, ", ") + more + ": all of it has landed, and GitHub does not let the runner."
 }
 
 // dropCopies does it for one branch, and says what came of it.
-func (r *Runner) dropCopies(ctx context.Context, repo LandedCopies, branch, head, merge, task string) (left []string, err error) {
+func (r *Runner) dropCopies(ctx context.Context, repo LandedCopies, branch, head, merge, task string) (Dropped, error) {
 	sctx, cancel := r.step(ctx)
 	defer cancel()
-	dropped, left, err := repo.DropLanded(sctx, branch, head, merge)
-	for _, name := range dropped {
+	got, err := repo.DropLanded(sctx, branch, head, merge)
+	for _, name := range got.Gone {
 		r.say(task, fmt.Sprintf("removed %s: all that is in it has landed.", name))
 		r.cfg.Metrics.savedCopy(copyDeleted)
 	}
 	if err != nil {
-		r.githubAway(ctx, err)
-		return nil, fmt.Errorf("remove the copies of %s, which has landed: %w", branch, err)
+		return got, fmt.Errorf("remove the copies of %s, which has landed: %w", branch, err)
 	}
-	for _, name := range left {
+	for _, name := range got.More {
 		r.say(task, fmt.Sprintf("%s stays: it holds work that did not land.", name))
 		r.cfg.Metrics.savedCopy(copyKept)
 	}
-	return left, nil
+	for _, name := range got.Stuck {
+		r.say(task, fmt.Sprintf("%s stays: all of it has landed, and GitHub does not let the runner delete it: %s.", name, got.Why))
+		r.cfg.Metrics.savedCopy(copyKept)
+	}
+	return got, nil
 }
 
 // reCopyPlace is a copy in what the server knows of a place, with the words
@@ -289,48 +342,56 @@ func placesLeft(place, branch string, left []string) string {
 	return place
 }
 
+// sweeping is the job that looks at old copies, in the place of an attempt.
+const sweeping = 0
+
 // oldCopies looks at the copies of tasks that landed after their run, mostly by
 // a person's hand. It does so once for each start of the runner, and one task a
-// pass, because nothing waits for it.
+// pass. Nothing waits for it, so it runs beside the pass, and trouble with it
+// says nothing about GitHub: whatever needs GitHub finds out by itself.
 func (r *Runner) oldCopies(ctx context.Context, w *view) {
 	repo, ok := r.cfg.Repo.(LandedCopies)
-	if !ok || r.isDraining() || w.run.State != model.RunActive || r.skipGitHub() {
+	if !ok || r.isDraining() || w.run.State != model.RunActive || r.skipGitHub() || r.isBusy(sweeping) || r.copiesListed && len(r.oldBranches) == 0 {
 		return
 	}
-	if !r.copiesListed {
-		sctx, cancel := r.step(ctx)
-		names, err := repo.SavedCopies(sctx)
-		cancel()
-		if err != nil {
-			r.githubAway(ctx, err)
-			if r.failed("list copies", 3, 0) {
-				r.copiesListed = true
+	var own []string // this run sees to them
+	for _, a := range w.run.Attempts {
+		own = append(own, a.Branch)
+	}
+	r.do(ctx, sweeping, func(ctx context.Context) {
+		if !r.copiesListed {
+			sctx, cancel := r.step(ctx)
+			names, err := repo.SavedCopies(sctx)
+			cancel()
+			if err != nil {
+				r.copiesListed = r.failed("list copies", 3, 0)
+				r.sayErr("copies", fmt.Errorf("list the copies of unfinished work: %w", err))
+				return
 			}
-			r.sayErr("copies", fmt.Errorf("list the copies of unfinished work: %w", err))
+			var stuck []string
+			r.st.read(func(s *state) { stuck = slices.Clone(s.Stuck) })
+			names = slices.DeleteFunc(names, func(name string) bool { return slices.Contains(stuck, name) })
+			r.copiesListed, r.oldBranches = true, copiedBranches(names)
+		}
+		if len(r.oldBranches) == 0 {
 			return
 		}
-		r.copiesListed, r.oldBranches = true, copiedBranches(names)
-	}
-	if len(r.oldBranches) == 0 {
-		return
-	}
-	branch := r.oldBranches[0]
-	r.oldBranches = r.oldBranches[1:]
-	if slices.ContainsFunc(w.run.Attempts, func(a model.RunAttempt) bool { return a.Branch == branch }) {
-		return // this run sees to it
-	}
-	if err := r.oldCopy(ctx, repo, branch); err != nil {
-		r.sayErr("copies", err) // the next start tries again
-	}
+		branch := r.oldBranches[0]
+		r.oldBranches = r.oldBranches[1:]
+		if slices.Contains(own, branch) {
+			return
+		}
+		if err := r.oldCopy(ctx, repo, branch); err != nil && !errors.Is(err, context.Canceled) {
+			r.sayErr("copies", err) // the next start tries again
+		}
+	})
 }
 
 func (r *Runner) oldCopy(ctx context.Context, repo LandedCopies, branch string) error {
-	r.keepAlive(ctx)
 	sctx, cancel := r.step(ctx)
 	defer cancel()
 	pr, err := r.cfg.GitHub.PullRequest(sctx, branch)
 	if err != nil {
-		r.githubAway(ctx, err)
 		return fmt.Errorf("read the pull request of %s: %w", branch, err)
 	}
 	if pr == nil || !pr.Merged || pr.MergeSHA == "" {
@@ -338,16 +399,16 @@ func (r *Runner) oldCopy(ctx context.Context, repo LandedCopies, branch string) 
 	}
 	switch d, err := r.cfg.GitHub.Deploy(sctx, pr.MergeSHA); {
 	case err != nil:
-		r.githubAway(ctx, err)
 		return fmt.Errorf("read the deploy of %s: %w", branch, err)
 	case d.State != run.DeployConfirmed:
 		return nil
 	}
-	_, err = r.dropCopies(ctx, repo, branch, pr.HeadSHA, pr.MergeSHA, "")
-	if errors.Is(err, context.Canceled) {
-		return nil
+	got, err := r.dropCopies(ctx, repo, branch, pr.HeadSHA, pr.MergeSHA, "")
+	if err != nil || len(got.Stuck) == 0 {
+		return err
 	}
-	return err
+	// The end of the run names them, and this run does not ask again.
+	return r.st.update(func(s *state) { s.Stuck = append(s.Stuck, got.Stuck...) })
 }
 
 // copiedBranches returns the branches that names may be copies of. A name that

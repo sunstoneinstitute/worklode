@@ -193,6 +193,10 @@ A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.
 
+Without a merge queue, nothing tests a change together with what landed after
+its checks. The runner then rebases it and waits for its checks again, unless
+one of the two changed documents only.
+
 With --metrics-listen it serves Prometheus metrics at /metrics: how its agents,
 its tasks and its calls to the model came out, what they cost, and whether a
 service it needs has stopped answering. Nobody has to log in there, so the

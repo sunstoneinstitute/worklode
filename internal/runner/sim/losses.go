@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -248,6 +249,8 @@ func (n *night) whyParked(r *model.Run, a *model.RunAttempt) string {
 		return "its lease was ended by force"
 	case model.ParkClosed:
 		return "a person closed its pull request"
+	case model.ParkReview:
+		return "parked: review" + ruleOf(a.Note)
 	case model.ParkWaits:
 		if len(t.waitsFor()) > 0 {
 			return "ready, and held: what it deploys after was not in place"
@@ -284,6 +287,17 @@ func (n *night) whyParked(r *model.Run, a *model.RunAttempt) string {
 		return "time was up: its checks had passed in time"
 	}
 	return "parked: " + string(a.ParkReason)
+}
+
+var reviewRule = regexp.MustCompile(`It changes ([a-zA-Z' ,-]+): `)
+
+// ruleOf is the rule that sent a change to a person, without the file it names.
+// No task in a table of losses is one that needsReview sends to a person.
+func ruleOf(note string) string {
+	if m := reviewRule.FindStringSubmatch(note); m != nil {
+		return ", because it changes " + m[1]
+	}
+	return ", for another reason"
 }
 
 // needs is the money the rest of the task truly costs, for an agent that finds

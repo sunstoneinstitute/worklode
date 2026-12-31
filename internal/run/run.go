@@ -19,13 +19,13 @@ import (
 // PolicyVersion names this set of rules. It is recorded on every run
 // (WL-REQ-1343); change it whenever Decide, Classify or ReviewReason changes
 // behaviour.
-const PolicyVersion = "6"
+const PolicyVersion = "7"
 
 // policyDigest stands for what may merge without a person: the lists of
 // DefaultPolicy and the patterns beside them. It starts with the PolicyVersion
 // it was made for. TestPolicyDigest fails when they change and the version does
 // not, and says what to write here.
-const policyDigest = "6 a83fcd382366"
+const policyDigest = "7 daf02173aa5c"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.

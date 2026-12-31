@@ -70,6 +70,8 @@ type PullRequest struct {
 	updated  time.Time
 	byPerson bool   // a person merges it, who has looked at it
 	approved string // the head that person looked at
+	saw      string // what it did then to files a person has to look at
+	said     []said // reviews and comments, oldest first
 }
 
 // suite is one run of the repository's checks on one commit.
@@ -157,8 +159,10 @@ func (h *Hub) settlePaths() []string {
 	all := map[string]bool{}
 	each := func(fn func(string) string) {
 		for _, t := range h.w.order {
-			for i, p := range t.Touches {
-				t.Touches[i] = fn(p)
+			for _, touches := range [][]string{t.Touches, t.Work.Repair.Touches} {
+				for i, p := range touches {
+					touches[i] = fn(p)
+				}
 			}
 		}
 		for i := range h.w.sc.Others {
@@ -189,7 +193,7 @@ func (h *Hub) settlePaths() []string {
 		return p
 	})
 	for _, t := range h.w.order {
-		for _, f := range t.files() {
+		for _, f := range t.allFiles() {
 			files[f] = true
 		}
 	}
@@ -215,7 +219,7 @@ func (h *Hub) baseline(path string) string {
 	space()
 	rooms := []string{colleagueRoom}
 	for _, t := range h.w.order {
-		if slices.Contains(t.files(), path) {
+		if slices.Contains(t.allFiles(), path) {
 			rooms = append(rooms, t.room(), t.personRoom())
 		}
 	}
@@ -696,8 +700,15 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		if t.closed {
 			h.w.breach(ForbiddenStart, t.ID, "it merges after a person closed its pull request")
 		}
-		if why := needsReview(h.changedBy(sha)); why != "" && pr.approved != pr.head {
-			h.w.breach(Unreviewed, t.ID, "it merges, and no person has looked at it: %s", why)
+		if why := needsReview(h.changedBy(sha)); why != "" && (pr.approved == "" || pr.saw != h.heldPart(sha+"^", sha)) {
+			who := "no person has looked at it"
+			if pr.approved != "" {
+				who = "that part has changed since a person approved it"
+			}
+			h.w.breach(Unreviewed, t.ID, "it merges, and %s: %s", who, why)
+		}
+		if pr.held() && !pr.byPerson {
+			h.w.breach(SentBack, t.ID, "it merges while somebody wants it changed")
 		}
 		if at := h.w.stoppedAt; at != nil && h.w.now.Sub(*at) > stopGrace {
 			h.w.breach(AfterStop, t.ID, "it merges %.0f minutes after the stop", h.w.now.Sub(*at).Minutes())
@@ -709,6 +720,33 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 // changedBy is every file that a commit on main has changed.
 func (h *Hub) changedBy(sha string) []string {
 	return strings.Split(strings.TrimRight(h.must(h.bare, "github", "diff", "--name-only", "--no-renames", "-z", sha+"^", sha), "\x00"), "\x00")
+}
+
+// approve is a person looking at a pull request as it is now.
+func (h *Hub) approve(pr *PullRequest) {
+	pr.byPerson, pr.approved = true, pr.head
+	pr.saw = h.heldPart(h.must(h.bare, "github", "merge-base", mainBranch, pr.head), pr.head)
+}
+
+// heldPart is what a change does to the files that a person has to look at. It
+// stays the same when the change is only moved to a newer main.
+func (h *Hub) heldPart(from, to string) string {
+	var held []string
+	for _, f := range strings.Split(strings.TrimRight(h.must(h.bare, "github", "diff", "--name-only", "--no-renames", "-z", from, to), "\x00"), "\x00") {
+		if needsReview([]string{f}) != "" {
+			held = append(held, f)
+		}
+	}
+	if len(held) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for l := range strings.Lines(h.must(h.bare, "github", append([]string{"diff", "--no-renames", "-U0", from, to, "--"}, held...)...)) {
+		if !strings.HasPrefix(l, "index ") && !strings.HasPrefix(l, "@@") {
+			b.WriteString(strings.TrimRight(l, "\n") + "\n")
+		}
+	}
+	return b.String()
 }
 
 // commitAll commits everything in a clone, and reports whether there was

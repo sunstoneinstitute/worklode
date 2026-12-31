@@ -28,6 +28,9 @@ const (
 	// OutOfOrder is not in it either, nor can any of its nights break it
 	// (order.go).
 	OutOfOrder Rule = "merged before what it deploys after"
+	// SentBack is only for the second night of a pair, so no table of single
+	// nights has it.
+	SentBack Rule = "not what people answered"
 )
 
 // Rules lists them in the order of the contract, and what it leaves out last.

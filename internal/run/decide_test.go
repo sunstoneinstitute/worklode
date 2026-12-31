@@ -451,7 +451,6 @@ func TestDecide(t *testing.T) {
 		{"green, a review is open", []edit{pushed, set(func(a *Attempt) { a.PR.ReviewOpen = true })}, "park review"},
 		{"green, the run may not merge", []edit{pushed, forRun(func(f *Facts) { f.Run.Limits.MayMerge = false })}, "park merge-off"},
 		{"green, paused", []edit{pushed, paused}, ""},
-		{"green, behind main", []edit{pushed, behind}, "state merging, merge"},
 		{"asked to merge a moment ago", []edit{pushed, set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(0.5) })}, ""},
 		{"asked to merge and nothing happened", []edit{pushed, set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(1) })}, "state waiting, state merging, merge"},
 		{"the same, and it is behind", []edit{pushed, behind, set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(1) })}, "rebase, state waiting"},

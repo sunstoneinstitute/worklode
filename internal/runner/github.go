@@ -410,6 +410,9 @@ type pull struct {
 	Base struct {
 		Ref string `json:"ref"`
 	} `json:"base"`
+	AutoMerge *struct {
+		By person `json:"enabled_by"`
+	} `json:"auto_merge"`
 	Reviewers []struct{} `json:"requested_reviewers"`
 	Teams     []struct{} `json:"requested_teams"`
 }

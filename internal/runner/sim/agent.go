@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ type Agent struct {
 	id      int
 	task    *taskTruth
 	purpose model.AgentPurpose
+	prompt  string
 	dir     string // the clone it works in
 
 	// charge asks for a minute's money before the minute is worked. Nil when
@@ -95,7 +97,7 @@ func (t *taskTruth) key() string {
 // unfinished finishes it.
 func (a *Agent) plan() {
 	t := a.task
-	have := readWork(a.dir, a.files(), t.key())
+	have := readWork(a.dir, t.allFiles(), t.key())
 	work := t.Work
 	total := math.Max(work.Minutes, 1)
 	perMinute := float64(micros(work.CostUSD)) / total
@@ -135,6 +137,7 @@ func (a *Agent) plan() {
 	if a.purpose == model.AgentRepair || have.parts[repairNo] > 0 {
 		a.planRepair(repairNo, have.parts[repairNo])
 	}
+	a.planAnswers(have)
 	if a.purpose == model.AgentRebase {
 		a.planRebase()
 	}
@@ -155,6 +158,9 @@ func (a *Agent) planRepair(no, already int) {
 		s := stint{
 			length: time.Minute, cost: int64(float64(micros(r.CostUSD)) / total),
 			line: a.lineOf(fmt.Sprintf("repair %d part %d", no, p)), file: a.fileFor(no),
+		}
+		if files := r.Touches; len(files) > 0 {
+			s.file = files[(no-1)%len(files)]
 		}
 		if p == parts {
 			s.line = a.lineOf(fmt.Sprintf("repair %d done", no))
@@ -185,6 +191,9 @@ func (t *taskTruth) files() []string {
 	}
 	return t.Touches
 }
+
+// allFiles are those and the ones a repair may change.
+func (t *taskTruth) allFiles() []string { return slices.Concat(t.files(), t.Work.Repair.Touches) }
 
 func (a *Agent) fileFor(n int) string {
 	files := a.files()
@@ -317,12 +326,13 @@ type workFound struct {
 	steps   map[int]bool
 	repairs int         // finished repairs
 	parts   map[int]int // parts of a repair, by its number
+	answers map[string]bool
 }
 
 func (f workFound) finished(lines int) bool { return len(f.steps) >= lines }
 
 func parseWork(text, key string) workFound {
-	f := workFound{steps: map[int]bool{}, parts: map[int]int{}}
+	f := workFound{steps: map[int]bool{}, parts: map[int]int{}, answers: map[string]bool{}}
 	sc := bufio.NewScanner(strings.NewReader(text))
 	done := map[int]bool{}
 	for sc.Scan() {
@@ -332,6 +342,8 @@ func parseWork(text, key string) workFound {
 		}
 		var no, part int
 		switch {
+		case strings.HasPrefix(rest, "answer "):
+			f.answers[wantMark.FindString(rest)] = true
 		case strings.HasPrefix(rest, "step "):
 			fmt.Sscanf(rest, "step %d", &no)
 			f.steps[no] = true

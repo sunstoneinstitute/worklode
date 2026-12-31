@@ -55,7 +55,11 @@ type world struct {
 	closed   map[string]bool // the tasks that a person completed or abandoned
 	readAt   time.Time       // when the server last answered, and what about the order
 	read     map[int64]*model.MergeOrder
-	mute     time.Time // until then the runner goes by that answer
+	mute     time.Time        // until then the runner goes by that answer
+	noQueue  map[string]bool  // the repositories without a merge queue
+	strict   bool             // they take a change only on top of the newest commit
+	busy     bool             // others land in them all the time
+	changed  map[int][]string // the files of each commit on the default branch
 	trace    []string
 }
 
@@ -159,7 +163,53 @@ func newWorld(t *testing.T, seed uint64, quiet bool) *world {
 	if !quiet && seed%3 > 0 {
 		w.order()
 	}
+	w.queues()
 	return w
+}
+
+// queues takes the merge queue from some repositories. Like order, it has its
+// own chance.
+func (w *world) queues() {
+	rng := rand.New(rand.NewPCG(w.seed, 13))
+	w.changed = map[int][]string{}
+	w.noQueue = map[string]bool{"acme/shop": rng.IntN(3) == 0, "acme/api": rng.IntN(3) == 0}
+	w.strict, w.busy = rng.IntN(4) == 0, rng.IntN(6) == 0
+	for _, j := range w.tasks {
+		if w.noQueue[j.Repo] && rng.IntN(5) == 0 {
+			j.files = Diff{Files: []DiffFile{file(fmt.Sprintf("docs/part%d/a.md", j.ID), "+x")}}
+			j.review = ReviewReason(j.files)
+		}
+	}
+}
+
+// since are the files that landed since the change left the default branch.
+func (w *world) since(j *job) []string {
+	out := []string{}
+	for n := j.base + 1; n <= w.main; n++ {
+		out = append(out, w.changed[n]...)
+	}
+	return out
+}
+
+// mayLand fails the night when a merge without a queue is asked for, and no
+// check has seen the change together with what landed.
+func (w *world) mayLand(j *job) {
+	since, docs := w.since(j), func(names []string) bool {
+		return !slices.ContainsFunc(names, func(n string) bool { return !strings.HasPrefix(n, "docs/") })
+	}
+	ours := []string{}
+	for _, f := range j.files.Files {
+		ours = append(ours, f.Path)
+	}
+	switch {
+	case j.base >= w.main:
+		return
+	case w.strict:
+		w.failf("%s: a merge that GitHub does not take before it is up to date", j.Task)
+	case slices.ContainsFunc(ours, func(n string) bool { return slices.Contains(since, n) }), !docs(ours) && !docs(since):
+		w.failf("%s: a merge of %v on old checks, and %v landed since", j.Task, ours, since)
+	}
+	w.seen["merged on old checks"]++
 }
 
 // order gives some tasks deployDependsOn edges, puts some into a second
@@ -347,7 +397,13 @@ func (w *world) turn(d time.Duration) {
 	if !w.quiet && w.chance(500) {
 		w.broken = !w.broken
 		w.main++
+		w.changed[w.main] = []string{"internal/broken/a.go"}
 		w.say("main is broken: %v", w.broken)
+	}
+	if (w.noQueue["acme/shop"] || w.noQueue["acme/api"]) && !w.quiet && (w.chance(200) || w.busy && w.chance(6)) {
+		w.main++
+		w.changed[w.main] = []string{[]string{"docs/part1/a.md", "docs/x.md", "internal/other/a.go", "internal/part2/a.go"}[w.rng.IntN(4)]}
+		w.say("a person merges %v", w.changed[w.main])
 	}
 	if !w.quiet && w.chance(500) {
 		w.noNet = !w.noNet
@@ -599,6 +655,9 @@ func (w *world) mayMerge(j *job) {
 
 func (w *world) land(j *job, by string) {
 	w.main++
+	for _, f := range j.files.Files {
+		w.changed[w.main] = append(w.changed[w.main], f.Path)
+	}
 	j.merges++
 	j.PR.Open, j.PR.Queued, j.PR.Merged, j.PR.MergeSHA, j.PR.UpdatedAt = false, false, true, fmt.Sprint("m", w.main), w.now
 	j.Deploy, j.deployAt, j.landedAs, j.PR.MergedAt = DeployPending, w.now.Add(3*time.Minute), w.main, w.now
@@ -698,6 +757,13 @@ func (w *world) facts() Facts {
 			pr := *j.PR
 			pr.Checks = slices.Clone(pr.Checks)
 			a.PR = &pr
+			if pr.Queue = !w.noQueue[j.Repo]; !pr.Queue {
+				pr.Behind = pr.Open && j.base < w.main
+				pr.Outdated, pr.Main = w.strict && pr.Behind, fmt.Sprint("m", w.main)
+				if pr.ChecksDone && !w.chance(50) {
+					pr.Since = w.since(j)
+				}
+			}
 			if !w.outside.IsZero() {
 				pr.DeployOrder = []string{"", "success", "success"}[j.ID%3]
 				if len(w.holds(j, true)) > 0 || w.now.Sub(j.freedAt) < j.hears {
@@ -866,6 +932,12 @@ func (w *world) do(f Facts, act Action) bool {
 		j.PRNumber, j.Change.Pushed = j.PR.Number, true
 		w.push(j)
 	case ActRebase:
+		if strings.HasPrefix(act.Outage, askedToUpdate) {
+			if !w.noQueue[j.Repo] {
+				w.failf("%s: it is moved for what landed, and the queue tests both", j.Task)
+			}
+			w.seen["updated"]++
+		}
 		j.tried++
 		if j.clash {
 			j.Change.Conflict = true
@@ -934,6 +1006,15 @@ func (w *world) do(f Facts, act Action) bool {
 			w.failf("%s: a merge of %s while the head is %s and green is %v", j.Task, act.HeadSHA, pr.HeadSHA, ok)
 		case !pr.Open || pr.Queued:
 			w.failf("%s: a merge of what is queued or closed", j.Task)
+		case w.noQueue[j.Repo]:
+			if seen := f.Attempts[slices.IndexFunc(f.Attempts, func(a Attempt) bool { return a.ID == j.ID })].PR; seen.Main != fmt.Sprint("m", w.main) {
+				w.say("     main has moved since")
+				w.seen["moved before a merge"]++
+				return false
+			}
+			if w.mayLand(j); w.quiet || !w.chance(20) {
+				w.land(j, "the run")
+			}
 		case w.quiet || !w.chance(20): // GitHub may also do nothing
 			pr.Queued, pr.Dequeued, j.queuedAt, pr.UpdatedAt = true, false, w.now, w.now
 		}
@@ -1181,7 +1262,7 @@ func TestRandomNights(t *testing.T) {
 		}
 	}
 	t.Log(ends)
-	for _, what := range []string{"landed", "stopped", "parked ready", "deployed again", "carried", "merged in order", "taken up again"} {
+	for _, what := range []string{"landed", "stopped", "parked ready", "deployed again", "carried", "merged in order", "taken up again", "updated", "merged on old checks"} {
 		if n >= 100 && ends["seen: "+what] == 0 {
 			t.Errorf("no night had %q, so they do not test it", what)
 		}
@@ -1267,7 +1348,7 @@ func TestDeployNights(t *testing.T) {
 		}
 	}
 	t.Log(seen)
-	for _, what := range []string{"deployed again", "carried", "merged past a failed deploy", "parked deploy"} {
+	for _, what := range []string{"deployed again", "carried", "merged past a failed deploy", "parked deploy", "updated", "merged on old checks", "moved before a merge"} {
 		if seen[what] == 0 {
 			t.Errorf("no night had %q, so they do not test it", what)
 		}

@@ -31,6 +31,7 @@ type night struct {
 	branches map[*taskTruth]string
 	waits    waitLog
 	lostTo   map[int64]string // by attempt, why it ended without landing
+	prompts  []told
 }
 
 // seat is one runner and the machine it works on. Its process may die and be
@@ -172,8 +173,19 @@ func (s *seat) boot() error {
 		PRText: func(a model.RunAttempt, r runner.Result) (title, body string) {
 			return run.PRText(run.PRInput{Task: a.Task, TaskTitle: string(a.TaskTitle), Title: r.Title, Body: r.Body, Note: r.Note})
 		},
-		Prompt: func(p model.AgentPurpose, a model.RunAttempt, _ *run.Check, _ *run.Requests) (string, error) {
-			return string(p) + " " + a.Task, nil
+		Prompt: func(p model.AgentPurpose, a model.RunAttempt, _ *run.Check, want *run.Requests) (string, error) {
+			text := string(p) + " " + a.Task
+			if want != nil {
+				for _, c := range want.Comments {
+					text += "\n" + c.By + ": " + c.Text
+				}
+			}
+			head := ""
+			if pr := n.w.hub.byNumber(a.PRNumber); pr != nil {
+				head = pr.head
+			}
+			n.prompts = append(n.prompts, told{a.Task, text, head})
+			return text, nil
 		},
 		Env: func(taskToken, meterKey string) map[string]string {
 			return map[string]string{

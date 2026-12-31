@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,10 @@ import (
 // get.
 const standingEvery = 5 * time.Minute
 
+// closedEvery is the same for one that somebody closed without merging it: it
+// may be opened again.
+const closedEvery = time.Hour
+
 // standing is what GitHub last said about one.
 type standing struct {
 	Standing
@@ -33,47 +38,16 @@ type standing struct {
 // new task would be taken before one that somebody waits for. One pull request
 // that cannot be read again and again is left out.
 func (r *Runner) sentBack(ctx context.Context) ([]model.SentBack, error) {
-	gh, ok := r.cfg.GitHub.(Reviews)
-	var open []model.RunPullRequest
-	r.set(func() { open = r.left })
-	if !ok || len(open) == 0 {
-		return nil, nil
-	}
-	now := r.cfg.Now()
 	var out []model.SentBack
-	for _, p := range open {
-		if r.isForeign(p.Repo) || p.Number == 0 {
-			continue
+	for _, p := range r.leftOpen() {
+		if !p.GoOn {
+			continue // this run may not take it
 		}
-		var got *standing
-		r.set(func() { got = r.standings[p.Number] })
-		key := fmt.Sprintf("read what people want of #%d", p.Number)
-		if got == nil || now.Sub(got.at) >= standingEvery {
-			if r.skipGitHub() {
-				return nil, errors.New("GitHub has not said which pull requests were sent back")
-			}
-			r.keepAlive(ctx)
-			sctx, cancel := r.step(ctx)
-			st, err := gh.Standing(sctx, p.Number)
-			cancel()
-			r.askedGitHub(ctx, key, err)
-			switch {
-			case refused(err):
-				st = Standing{} // nobody has sent it back, as far as this runner may know
-			case err != nil && !r.failed(key, 3, refusedAfter):
-				return nil, fmt.Errorf("%s: %w", key, err)
-			case err != nil:
-				continue
-			default:
-				r.worked(key)
-			}
-			if st.Blind != "" {
-				r.sayErr("writers", errors.New("GitHub does not say who may write to the repository, so no pull request counts as sent back: "+st.Blind))
-			}
-			got = &standing{st, now}
-			r.set(func() { r.standings[p.Number] = got })
+		got, err := r.standing(ctx, p.Number)
+		if err != nil {
+			return nil, err
 		}
-		if !got.Open || got.By == "" || !got.At.After(p.Since) {
+		if got == nil || !got.Open || got.By == "" || !got.At.After(p.Since) {
 			continue
 		}
 		if why := got.notOurs(p.Branch, p.HeadSHA); why != "" {
@@ -83,6 +57,58 @@ func (r *Runner) sentBack(ctx context.Context) ([]model.SentBack, error) {
 		out = append(out, model.SentBack{Repo: p.Repo, Number: p.Number, HeadSHA: got.HeadSHA, By: got.By, At: got.At})
 	}
 	return out, nil
+}
+
+// leftOpen returns the pull requests that runs left to a person, as far as this
+// runner can look at them.
+func (r *Runner) leftOpen() (out []model.RunPullRequest) {
+	if _, ok := r.cfg.GitHub.(Reviews); !ok {
+		return nil
+	}
+	r.set(func() { out = slices.Clone(r.left) })
+	return slices.DeleteFunc(out, func(p model.RunPullRequest) bool { return r.isForeign(p.Repo) || p.Number == 0 })
+}
+
+// standing says how such a pull request does, from what GitHub said a moment
+// ago where it can. It is nil for one that cannot be read again and again.
+func (r *Runner) standing(ctx context.Context, number int64) (*standing, error) {
+	now := r.cfg.Now()
+	var got *standing
+	r.set(func() { got = r.standings[number] })
+	if got != nil {
+		fresh := standingEvery
+		if !got.Open && !got.Merged {
+			fresh = closedEvery
+		}
+		if now.Sub(got.at) < fresh {
+			return got, nil
+		}
+	}
+	if r.skipGitHub() {
+		return nil, errors.New("GitHub has not said how the pull requests of earlier runs do")
+	}
+	r.keepAlive(ctx)
+	sctx, cancel := r.step(ctx)
+	st, err := r.cfg.GitHub.(Reviews).Standing(sctx, number)
+	cancel()
+	key := fmt.Sprintf("read what people want of #%d", number)
+	r.askedGitHub(ctx, key, err)
+	switch {
+	case refused(err):
+		st = Standing{Open: true} // nobody has sent it back or merged it, as far as this runner may know
+	case err != nil && !r.failed(key, 3, refusedAfter):
+		return nil, fmt.Errorf("%s: %w", key, err)
+	case err != nil:
+		return nil, nil //nolint:nilnil // it is left out, and the log says why
+	default:
+		r.worked(key)
+	}
+	if st.Blind != "" {
+		r.sayErr("writers", errors.New("GitHub does not say who may write to the repository, so no pull request counts as sent back: "+st.Blind))
+	}
+	got = &standing{st, now}
+	r.set(func() { r.standings[number] = got })
+	return got, nil
 }
 
 // notOurs says why no agent may go on with a pull request, or nothing.

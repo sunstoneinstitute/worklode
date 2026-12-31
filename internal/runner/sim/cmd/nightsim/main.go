@@ -34,6 +34,7 @@ type options struct {
 	random     int
 	hard       bool
 	calm       bool
+	held       bool
 	inOrder    bool
 	changes    string
 	deaf       bool
@@ -54,10 +55,11 @@ func main() {
 	flag.IntVar(&o.random, "random", 0, "play this many random scenarios as well")
 	flag.BoolVar(&o.hard, "hard", false, "make the random scenarios hard ones: many tasks, slow checks, faults together")
 	flag.BoolVar(&o.calm, "calm", false, "leave the faults out, to see what the order of the tasks and the limits alone cost")
+	flag.BoolVar(&o.held, "held", false, "make the random scenarios small ones around changes that need a person's review")
 	flag.BoolVar(&o.inOrder, "in-order", false, "have some tasks of the random scenarios deploy after others")
 	flag.StringVar(&o.changes, "changes", "", "have the random scenarios change the files of real changes, from this file: one change a line, its paths with tabs between them")
 	flag.BoolVar(&o.deaf, "no-webhooks", false, "have GitHub tell the server nothing, as before the app is installed")
-	flag.StringVar(&o.twice, "twice", "", "play each night and the one after it on what it left, with the new controller; between them \"nobody\" does anything, or the \"owner\" merges what is ready and names the rest, or \"owner-closes\" what is not ready too")
+	flag.StringVar(&o.twice, "twice", "", "play each night and the one after it on what it left, with the new controller; between them \"nobody\" does anything, or the \"owner\" merges what is ready and names the rest, or \"owner-closes\" what is not ready too, or people answer the pull requests (\"sent-back\"), or name their tasks (\"sent-back-named\")")
 	flag.BoolVar(&o.newMachine, "new-machine", false, "with -twice, give the second night a runner that has none of the first one's files")
 	flag.Int64Var(&o.seed, "seed", 1, "the first random scenario's seed")
 	flag.StringVar(&o.write, "write", "", "write the random scenarios to this directory and play nothing")
@@ -159,6 +161,9 @@ func run(out io.Writer, o options, paths []string) error {
 		random, seed := sim.Random, o.seed+int64(i)
 		if o.hard {
 			random = sim.Hard
+		}
+		if o.held {
+			random = sim.Held
 		}
 		sc := random(seed)
 		if o.inOrder {

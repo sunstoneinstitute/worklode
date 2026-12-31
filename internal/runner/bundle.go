@@ -645,35 +645,48 @@ func (g *GitRepo) changed(ctx context.Context, main, sha string) (bool, error) {
 
 // Diff returns the change branch makes. See Repo.
 func (g *GitRepo) Diff(ctx context.Context, branch string) (run.Diff, error) {
-	main, err := g.main(ctx, anyAge)
+	sha, main, err := g.changeOf(ctx, branch)
 	if err != nil {
 		return run.Diff{}, err
 	}
-	sha, err := g.work(ctx, branch)
-	if err != nil {
-		return run.Diff{}, err
+	d, _, err := g.diffOf(ctx, main, sha)
+	return d, err
+}
+
+// changeOf returns the newest commit of branch's work, and the default branch.
+func (g *GitRepo) changeOf(ctx context.Context, branch string) (sha, main string, err error) {
+	if main, err = g.main(ctx, anyAge); err != nil {
+		return "", "", err
+	}
+	if sha, err = g.work(ctx, branch); err != nil {
+		return "", "", err
 	}
 	if sha == "" {
-		return run.Diff{}, &RefusedError{What: "read the change of " + branch, Err: errors.New("nothing was saved of it")}
+		return "", "", &RefusedError{What: "read the change of " + branch, Err: errors.New("nothing was saved of it")}
 	}
+	return sha, main, nil
+}
+
+// diffOf returns what sha changes since it left main, with both sides of each
+// file as git stores them.
+func (g *GitRepo) diffOf(ctx context.Context, main, sha string) (d run.Diff, sides [][2]side, err error) {
 	base, err := g.base(ctx, main, sha)
 	if err != nil {
-		return run.Diff{}, err
+		return d, nil, err
 	}
 	how := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--diff-algorithm=histogram"}
 	raw, err := g.git(ctx, opt{}, append(how, "--raw", "--no-abbrev", "-z", base, sha)...)
 	if err != nil {
-		return run.Diff{}, err
+		return d, nil, err
 	}
 	patch, err := g.git(ctx, opt{}, append(how, "--unified=0", base, sha)...)
 	if err != nil {
-		return run.Diff{}, err
+		return d, nil, err
 	}
-	d, sides, err := parseDiff(raw, patch)
-	if err != nil {
-		return run.Diff{}, err
+	if d, sides, err = parseDiff(raw, patch); err != nil {
+		return d, nil, err
 	}
-	return d, g.readWhole(ctx, d.Files, sides)
+	return d, sides, g.readWhole(ctx, d.Files, sides)
 }
 
 const (
