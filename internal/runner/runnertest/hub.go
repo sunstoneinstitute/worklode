@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -373,12 +374,23 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time
 		if h.UpToDate && h.Origin.Behind(sha) {
 			return &runner.RefusedError{What: "merge", Err: errors.New("the head branch is not up to date with the base branch")}
 		}
+		if mine, theirs := slices.Sorted(maps.Keys(h.Origin.Files(p.branch))), h.Origin.Since(sha); untested(mine, theirs) {
+			h.problem("asked to merge #%d with %v, and its checks never saw %v", number, mine, theirs)
+		}
 		if h.Meanwhile != nil && h.Meanwhile() {
 			return errors.New("the default branch moved while GitHub merged")
 		}
 		h.land(p, h.Clock.Now())
 		return nil
 	})
+}
+
+// untested is whether two changes may break each other although each one passed
+// its checks alone.
+func untested(mine, theirs []string) bool {
+	code := func(f string) bool { return !strings.HasSuffix(f, ".md") }
+	both := func(f string) bool { return slices.Contains(theirs, f) }
+	return slices.ContainsFunc(mine, both) || slices.ContainsFunc(mine, code) && slices.ContainsFunc(theirs, code)
 }
 
 // Unqueue is for runner.GitHub.
