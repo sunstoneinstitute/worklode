@@ -211,6 +211,22 @@ func TestLanded(t *testing.T) {
 	}
 }
 
+// TestDeployThatFailsTwice is repeated right away and ten minutes later.
+func TestDeployThatFailsTwice(t *testing.T) {
+	n := one(t, nil, good)
+	n.hub.Deploys = func(_ string, try int) run.DeployState {
+		if try < 3 {
+			return run.DeployFailed
+		}
+		return run.DeployConfirmed
+	}
+	n.play()
+	a := n.attempt("WL-1")
+	if a.State != model.AttemptLanded || !strings.Contains(a.Note, "passed when it was repeated") || n.hub.Redeploys() != 2 || a.Reruns != 0 {
+		t.Errorf("%s after %d repeats, %d of them counted: %q\n%s", a.State, n.hub.Redeploys(), a.Reruns, a.Note, n.story())
+	}
+}
+
 // TestDeployOfALaterMerge: the change reaches dev with the deploy of somebody
 // else's, which started while the runner was away. Its own is not repeated.
 func TestDeployOfALaterMerge(t *testing.T) {
