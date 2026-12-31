@@ -131,8 +131,6 @@ export const handlers = [
     const c = candidateOfIdea(String(params.id))
     if (!c) return
     const input = (await request.clone().json()) as Schemas["CreateProjectDocumentInput"]
-    const author = db.ideas.find((i) => i.id === c.idea)?.author
-    if (![author, c.task.assignee].includes(me())) return HttpResponse.json({ error: "Only the author of this idea or the person who adopted it can add sources." }, { status: 403 })
     if (!input.name?.trim() && !input.url?.trim()) return HttpResponse.json({ error: "Give this source a title or an address." }, { status: 422 })
     return factOn(c, "document.registered")
   }),

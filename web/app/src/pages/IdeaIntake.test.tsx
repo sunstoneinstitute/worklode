@@ -687,11 +687,20 @@ describe("the dossier", () => {
     expect(document.activeElement).not.toBe(document.body)
   })
 
-  it("leaves the sources to whoever wrote or adopted the idea", async () => {
+  it.each([
+    ["while nobody is deciding", GATE2],
+    ["while the sign-offs are open", EDITORIAL],
+  ])("lets anybody add a source %s", async (_, idea) => {
+    const user = userEvent.setup()
     actAs("jonas")
-    await open(GATE2)
-    expect(await screen.findByText("Only Ada Lovelace, who wrote the idea, and Sam Vik, who adopted it, can change the sources.")).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Add source" })).not.toBeInTheDocument()
+    await open(idea)
+    await user.click(await screen.findByRole("button", { name: "Add source" }))
+    const form = within(screen.getByRole("form", { name: "Add a source" }))
+    await user.type(form.getByLabelText("Title"), "Station register")
+    await user.click(form.getByRole("button", { name: "Add the source" }))
+    if (idea === EDITORIAL) await user.click(form.getByRole("button", { name: "Confirm" }))
+    expect((await screen.findAllByText("Station register")).length).toBeGreaterThan(0)
+    expect(db.documents.at(-1)).toMatchObject({ category: "sources", idea, name: "Station register" })
   })
 
   it("shows the newest litmus test, and earlier ones folded away", async () => {

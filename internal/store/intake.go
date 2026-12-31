@@ -316,22 +316,6 @@ func (c *intakeState) requireDeletable(caller string) error {
 	return nil
 }
 
-// requireCarrier admits, while the sign-offs are open, only those who carry the
-// idea: its adopter, its author and the Crew of the project its task is in. A
-// new source or finding asks for both sign-offs again. Until then anybody may
-// add one.
-func (c *intakeState) requireCarrier(tx *sql.Tx, caller string) error {
-	if c.Phase != model.IntakeEditorial || caller != "" && (caller == c.Task.Assignee || caller == c.Idea.Author) {
-		return nil
-	}
-	if on, err := inCrew(tx, c.Task.Project, caller); err != nil || on {
-		return err
-	}
-	return intakeRefusal(ErrForbidden, "This idea is waiting for its sign-offs, and this change would ask for both again. "+
-		"Only %s, who adopted it, its author %s and people on the Crew of its project can make it now.",
-		c.adopter, actorName(tx, c.Idea.Author))
-}
-
 // requireAdopter admits only the person who adopted the idea.
 func (c *intakeState) requireAdopter(caller string) error {
 	switch c.Task.Assignee {
