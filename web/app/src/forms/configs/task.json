@@ -47,13 +47,13 @@
     "type": "main-sidebar",
     "columns": {
       "main": [
-        { "field": "title", "mobileOrder": 1 },
+        { "field": "title", "sendWhenChanged": true, "mobileOrder": 1 },
         { "field": "blocks", "widget": "richtext", "hideLabel": true, "sendWhenChanged": true, "mobileOrder": 5 }
       ],
       "sidebar": [
         { "field": "kind", "sendWhenChanged": true, "mobileOrder": 2 },
-        { "field": "priority", "mobileOrder": 3 },
-        { "field": "due", "mobileOrder": 4 }
+        { "field": "priority", "sendWhenChanged": true, "mobileOrder": 3 },
+        { "field": "due", "sendWhenChanged": true, "mobileOrder": 4 }
       ]
     }
   }

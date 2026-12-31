@@ -13,12 +13,13 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// seen.go keeps an accept, a decision, an answer or a publish (PublishTasks) on
-// the text its caller was shown (WL-REQ-1925, WL-REQ-124). The caller names the version and the hash of
-// that text. The write's own transaction compares them with what it is about to
-// act on, after it has locked the rows it writes. A hash is needed beside the
-// version because a draft is rewritten in place. A decision on a review names
-// the one it replaces in the same way. A caller who names none is not checked.
+// seen.go keeps an accept, a decision, an answer, a publish (PublishTasks) or a
+// new title on the text its caller was shown (WL-REQ-1925, WL-REQ-124). The
+// caller names the version and the hash of that text, or a title itself. The
+// write's own transaction compares them with what it is about to act on, after
+// it has locked the rows it writes. A hash is needed beside the version because
+// a draft is rewritten in place. A decision on a review names the one it
+// replaces in the same way. A caller who names none is not checked.
 
 // ChangedError refuses an act because someone changed what its caller was shown.
 // Nothing was written.
@@ -184,6 +185,29 @@ func checkApprovalSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 		return nil
 	}
 	return docChanged(tx, "decided", id)
+}
+
+// CheckTitleSeen refuses to give task id another title unless the stored one is
+// read, the one its writer saw; nil asks for no check. A title that is stored
+// already passes, so a save sent again after a lost answer does.
+func CheckTitleSeen(tx *sql.Tx, id string, title *model.Markdown, read *string) error {
+	if title == nil || read == nil {
+		return nil
+	}
+	var stored string
+	err := tx.QueryRow(`SELECT title FROM tasks WHERE id = $1 FOR UPDATE`, id).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("task %s: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("lock task %s: %w", id, err)
+	}
+	if stored == *read || stored == string(*title) {
+		return nil
+	}
+	e := changed("saved", "the title")
+	e.Why = "someone changed the title to " + quoted(stored) + " after you read it"
+	return e
 }
 
 // ReviewDecisionSHA256 is the hash of the decision that stands on a review of a

@@ -172,6 +172,17 @@ test("a reply being written stays when somebody closes its comment", async () =>
   expect(reply).not.toBeInTheDocument()
 })
 
+test("a reply to a comment that somebody closed meanwhile is refused, and the comment then shows as closed", async () => {
+  db.threads.push(thread({ id: 1, anchor: { rule: 7, version: 1 } }))
+  await renderApp("/projects/web/rule/7")
+  await userEvent.type(await screen.findByRole("textbox", { name: "Reply" }), "because")
+  db.threads[0].status = "resolved"
+  await userEvent.click(screen.getByRole("button", { name: "Reply" }))
+  expect(await screen.findByText("This comment thread is already resolved. To say more, start a new one.")).toBeInTheDocument()
+  expect(await screen.findByText("This comment is closed and takes no reply. What you wrote is still here to copy.")).toBeInTheDocument()
+  expect(screen.getByRole("textbox", { name: "Reply" })).toHaveValue("because")
+})
+
 test("open threads are highlighted as decorations and the saved body carries no marks", async () => {
   db.threads.push(
     thread({ id: 1, anchor: { doc: 90, version: 2, byte_start: 8, byte_end: 12, quote: "text" } }),
