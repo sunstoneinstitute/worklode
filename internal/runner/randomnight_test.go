@@ -42,7 +42,8 @@ const randomNights = 200
 //
 // A night is a seed. RUNNER_TEST_NIGHTS=5000 plays more of them,
 // RUNNER_TEST_SEED=17 plays that one alone and tells its whole story, and both
-// together play so many from that one on.
+// together play so many from that one on. RUNNER_TEST_HEARS=20 has Worklode hear of
+// every push after so many minutes.
 func TestRandomNights(t *testing.T) {
 	first, nights := number(t, "RUNNER_TEST_SEED", 0), number(t, "RUNNER_TEST_NIGHTS", 0)
 	alone := first > 0 && nights == 0
@@ -107,7 +108,7 @@ func TestRandomNights(t *testing.T) {
 var unnamed = strings.NewReplacer("%s", "...", "%q", "...", "%d", "N", "%t", "...")
 
 // number reads a number from the environment.
-func number(t *testing.T, name string, def int) int {
+func number(t testing.TB, name string, def int) int {
 	t.Helper()
 	s := os.Getenv(name)
 	if s == "" {
@@ -146,6 +147,7 @@ type randomNight struct {
 	events   []string
 	broken   []broken
 	call     int // the number of the last one
+	calledAt time.Time
 	landings int // how many are accounted for
 	prs      []runnertest.Shown
 	stop     *reason
@@ -648,6 +650,7 @@ func (n *randomNight) passOn(m *machine) (done, killed bool, err error) {
 // one, lets something happen, and says what goes wrong with the call.
 func (n *randomNight) before(name string) runnertest.Fault {
 	n.call++
+	n.calledAt = n.clock.Now()
 	n.look()
 	n.review(name)
 	if d := n.date; d != nil {
@@ -1436,7 +1439,7 @@ func (w watchedLauncher) Start(ctx context.Context, spec runner.Spec) error {
 	if n.stop != nil && w.m.run >= n.stop.since {
 		n.breaks(atTheEnd, "an agent starts on %s, and the run has read that it is stopped", spec.Task)
 	}
-	if !w.m.frozen && !n.clock.Now().Before(n.end) {
+	if !w.m.frozen && !n.calledAt.Before(n.end) { // somebody may do something for a minute before the call goes out
 		n.breaks(atTheEnd, "an agent starts on %s after the run's time", spec.Task)
 	}
 	return nil

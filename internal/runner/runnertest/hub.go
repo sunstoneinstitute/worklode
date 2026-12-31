@@ -44,8 +44,8 @@ type Hub struct {
 	Deploys func(sha string, try int) run.DeployState
 	// NoDeploys is why GitHub shows nobody how a deploy does. Optional.
 	NoDeploys error
-	// How long things take.
-	CheckTime, QueueTime, DeployTime time.Duration
+	// How long things take. Hears is how long Worklode takes to hear of a push.
+	CheckTime, QueueTime, DeployTime, Hears time.Duration
 
 	// Readers may write comments and nothing else. Everybody else may write to
 	// the repository.
@@ -118,6 +118,7 @@ type head struct {
 	sha      string
 	nth      int       // of the commits the pull request had, by when each came first
 	at       time.Time // when its check started
+	pushed   time.Time
 	attempts int
 	runID    int64
 }
@@ -401,7 +402,7 @@ func (h *Hub) play() {
 			if i := slices.IndexFunc(p.heads, func(h *head) bool { return h.sha == p.HeadSHA }); i >= 0 {
 				nth = p.heads[i].nth // somebody put it back, and its checks run again
 			}
-			p.heads = append(p.heads, &head{sha: p.HeadSHA, nth: nth, at: now, attempts: 1, runID: p.Number*1000 + int64(len(p.heads))})
+			p.heads = append(p.heads, &head{sha: p.HeadSHA, nth: nth, at: now, pushed: now, attempts: 1, runID: p.Number*1000 + int64(len(p.heads))})
 		}
 		h.armed(p)
 		if p.Queued && now.Sub(p.queuedAt) >= h.QueueTime {

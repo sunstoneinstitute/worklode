@@ -52,8 +52,13 @@ func (n *randomNight) invite() {
 	n.reviews = &reviewers{mode: mode, busy: []int{0, 1, 3, 3, 10}[d.IntN(5)], rnd: d, prompts: map[string][]string{}, began: map[int64]bool{}}
 	n.server.Gate, n.hub.NeedsReview = mode, d.IntN(2) == 0
 	n.server.Began = map[string]time.Time{}
+	n.hub.Hears = time.Duration([]int{0, 0, 0, 0, 0, 2, 3, 20}[rand.New(rand.NewPCG(uint64(n.seed), 4)).IntN(8)]) * time.Minute
+	if all := number(n.t, "RUNNER_TEST_HEARS", 0); all > 0 {
+		n.hub.Hears = time.Duration(all) * time.Minute
+	}
 	told(n.night)
-	n.setup += fmt.Sprintf(", the review gate is %s, GitHub asks for it %t, and a reviewer does something at %d of 100 calls", mode, n.hub.NeedsReview, n.reviews.busy)
+	n.setup += fmt.Sprintf(", the review gate is %s, GitHub asks for it %t, a reviewer does something at %d of 100 calls, and Worklode hears of a push after %s",
+		mode, n.hub.NeedsReview, n.reviews.busy, n.hub.Hears)
 	n.prs, _ = n.hub.Look()
 	for _, a := range n.tasks {
 		if a.before != "" {
@@ -79,7 +84,10 @@ func (n *randomNight) reviewed(name string, i int) {
 	if p.Draft && by == runnertest.Checker {
 		return // the server asks for no review of a draft
 	}
-	head := n.remote.Head(p.Branch)
+	head := n.hub.Heard(p.Number)
+	if head == "" {
+		return // nobody can see it yet
+	}
 	what := []string{"approves", "approves", "approves", "approves", "approves", "wants changes of", "writes a thread on", "adds to the threads on", "closes the threads on", "closes the threads on"}[v.rnd.IntN(10)]
 	if strings.HasPrefix(what, "w") && len(v.asks) > 5 {
 		return // or the night never ends
@@ -145,9 +153,11 @@ func (n *randomNight) lookAtGate() {
 		if at.EndedAt != nil || i < 0 || !n.prs[i].Open {
 			continue
 		}
-		yes := at.Gate != nil && at.Gate.State == "approved" && at.Gate.HeadSHA == n.prs[i].HeadSHA
+		// GitHub merges only the commit it is asked for, so one that somebody has
+		// pushed since, and that Worklode has not heard of, does no harm.
+		yes := at.Gate != nil && at.Gate.State == "approved" && at.Gate.HeadSHA == at.HeadSHA
 		n.since(&a.unapproved, !yes)
-		n.since(&a.approved, yes)
+		n.since(&a.approved, yes && at.HeadSHA == n.prs[i].HeadSHA)
 	}
 }
 
@@ -183,8 +193,9 @@ func (n *randomNight) begins(spec runner.Spec) {
 		return
 	}
 	a, head := n.of(spec.Branch), n.remote.Head(spec.Branch)
-	if a.everClosed {
-		return // nobody asks for changes of what is closed, as it may have been a moment ago
+	gone := slices.ContainsFunc(n.prs, func(p runnertest.Shown) bool { return p.Branch == spec.Branch && !p.Open })
+	if a.everClosed || gone {
+		return // nobody asks for changes of what is closed or has merged, as it may have been a moment ago
 	}
 	for _, q := range v.asks {
 		if q.a == a && !q.over && (q.thread || q.head == head) && !q.at.After(spec.Agent.StartedAt) && !a.hers && !strings.Contains(spec.Prompt, q.text) {

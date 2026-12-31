@@ -85,7 +85,7 @@ func (s *Server) gate(number int64, task string, needs *[]string) *model.RunGate
 		g.NeedsPerson = slices.Clone(*needs)
 	}
 	head, open := s.Hub.at(number)
-	if !open {
+	if !open || head == "" {
 		return g
 	}
 	g.HeadSHA = head
@@ -265,8 +265,14 @@ func (s *Server) GetReview(_ context.Context, id int64) (model.Review, []byte, e
 	return out, nil, err
 }
 
-// at is the commit a pull request is at, and whether it is open.
-func (h *Hub) at(number int64) (head string, open bool) {
+// Heard is the commit that Worklode knows a pull request to be at, or "".
+func (h *Hub) Heard(number int64) string {
+	head, _ := h.at(number)
+	return head
+}
+
+// at is that commit, and whether the pull request is open.
+func (h *Hub) at(number int64) (sha string, open bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if number < 1 || number > int64(len(h.prs)) {
@@ -274,7 +280,12 @@ func (h *Hub) at(number int64) (head string, open bool) {
 	}
 	h.play()
 	p := h.prs[number-1]
-	return p.HeadSHA, p.Open
+	for _, c := range p.heads {
+		if h.Clock.Now().Sub(c.pushed) >= h.Hears {
+			sha = c.sha
+		}
+	}
+	return sha, p.Open
 }
 
 // status posts the commit status of the review gate.
