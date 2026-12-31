@@ -277,7 +277,7 @@ func (w *World) untrue(report Report, t *taskTruth, landed, needs, underway bool
 	switch {
 	case landed && !merged:
 		return "the report says it landed, and it did not"
-	case merged && t.merges[0].raced && w.unseen[t.ID] && !needs && !strings.Contains(report.Notes[t.ID]+report.Top, "while the run pushed"):
+	case merged && t.merges[0].raced && w.unseen[t.ID] && !needs && !saysUnseen(report.Notes[t.ID]+report.Top):
 		return "it merged with something in it that nobody had seen, and the report does not say so"
 	case merged && t.merges[0].byPerson && report.Reasons[t.ID] == string(model.ParkTaken):
 		return "a person merged it, and the report says that somebody else has taken it over"
@@ -305,6 +305,13 @@ func (w *World) untrue(report Report, t *taskTruth, landed, needs, underway bool
 		return "it is not finished, and the report does not name it"
 	}
 	return ""
+}
+
+// saysUnseen is whether a text says that something merged which perhaps nobody
+// has seen: the run saw the order to merge come, or heard only afterwards that
+// it has merged.
+func saysUnseen(text string) bool {
+	return strings.Contains(text, "while the run pushed") || strings.Contains(text, "has merged since the run pushed to it")
 }
 
 // moving is whether anything would still bring the task further by itself.
