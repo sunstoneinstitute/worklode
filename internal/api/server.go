@@ -887,7 +887,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	// the caller's own token (WL-RULE-1823).
 	s.mcpMetrics = mcp.NewMetrics(reg)
 	mcpHandler := mcp.New(mcp.Config{
-		API: r.mux, PublicURL: s.cfg.PublicURL, SessionSecret: s.cfg.SessionSecret, Now: s.st.Now,
+		API: storablePath(r.mux), PublicURL: s.cfg.PublicURL, SessionSecret: s.cfg.SessionSecret, Now: s.st.Now,
 		Metrics: s.mcpMetrics, Lode: s.cfg.MCPLode,
 	})
 	r.bearerAPI("POST /mcp", mcpHandler.ServeHTTP)
@@ -1612,7 +1612,7 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 		}
 	}
 
-	return s.observe(mux), admin, nil
+	return s.observe(storablePath(mux)), admin, nil
 }
 
 // runSkillSync serializes full syncs via skillSyncMu. A trigger that arrives

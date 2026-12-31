@@ -1164,6 +1164,33 @@ func TestTextNobodyCanStore(t *testing.T) {
 	e.submit(dataset, "d1")
 }
 
+// TestAddressNobodyCanHave: an id with a character that cannot be stored names
+// nothing, on every route that takes one.
+func TestAddressNobodyCanHave(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	for _, id := range []string{"%00", "HEAT-1%00", "%ff"} {
+		for _, call := range []struct {
+			method, path string
+			body         any
+		}{
+			{"GET", "/api/v1/tasks/" + id, nil},
+			{"PATCH", "/api/v1/tasks/" + id, map[string]any{"title": "x"}},
+			{"GET", "/api/v1/projects/" + id, nil},
+			{"GET", "/api/v1/projects/" + id + "/stage", nil},
+			{"POST", "/api/v1/projects/" + id + "/deliverables", model.CreateDeliverableInput{Name: "x"}},
+			{"GET", "/api/v1/deliverables/" + id + "/publish-gate", nil},
+			{"POST", "/api/v1/deliverables/" + id + "/versions", model.SubmitVersionInput{Ref: "d1"}},
+			{"DELETE", "/api/v1/projects/heat/participants/" + id, nil},
+			{"GET", "/api/v1/rules/" + id, nil},
+			{"GET", "/projects/" + id, nil},
+			{"GET", "/blob/" + id, nil},
+		} {
+			e.refused(http.StatusNotFound, call.method, call.path, e.admin, call.body, "not found")
+		}
+	}
+}
+
 // TestSignOffsOnTheActivityPage: who approved what, and who said that it is
 // live, is on the project's page for everybody who can read it.
 func TestSignOffsOnTheActivityPage(t *testing.T) {
