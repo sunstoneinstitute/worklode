@@ -286,6 +286,28 @@ type Usage struct {
 	Stopped string
 }
 
+// Plan is implemented by a Meter whose agents draw on a person's subscription.
+// Such a plan has limits that reset at certain times, and nobody may pay for
+// more than the plan.
+type Plan interface {
+	// Plan says how the subscription stands. The runner asks on every pass.
+	Plan() PlanState
+}
+
+// PlanState is how a subscription stands.
+type PlanState struct {
+	// Away is whether no agent may use the model now: a limit is reached, or it
+	// is not known yet that the model answers.
+	Away bool
+	Back time.Time // when the limit resets; zero when nobody said
+	Why  string    // in plain words
+	// Stop is why the run has to end now, or empty.
+	Stop string
+	// Words are what the run's report must say of the plan. The runner adds
+	// each once.
+	Words []string
+}
+
 // ErrHeadMoved means somebody else changed the branch.
 var ErrHeadMoved = errorString("the branch has moved")
 

@@ -1,0 +1,266 @@
+package plan
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// TestClaudeCode has a real Claude Code work for the host, with a made-up login
+// and a provider on this machine. It runs only when PLAN_TEST_CLAUDE names the
+// program, because it depends on what is installed, and only without a network:
+// the program also finds logins that it was not given. For the same reason hide
+// the homes of the machine:
+//
+//	go test -c -trimpath -o /tmp/plan.test ./internal/runner/plan
+//	cd internal/runner/plan; claude=$(realpath "$(command -v claude)")
+//	unshare --net --mount sh -c "ip link set lo up; mount -t tmpfs none /root; mount -t tmpfs none /home;
+//	  PLAN_TEST_CLAUDE=$claude /tmp/plan.test -test.v -test.run TestClaudeCode"
+func TestClaudeCode(t *testing.T) {
+	program := os.Getenv("PLAN_TEST_CLAUDE")
+	if program == "" {
+		t.Skip("PLAN_TEST_CLAUDE is not set")
+	}
+	all, err := net.Interfaces()
+	if err != nil || slices.ContainsFunc(all, func(i net.Interface) bool { return i.Flags&net.FlagLoopback == 0 && i.Flags&net.FlagUp != 0 }) {
+		t.Fatalf("this machine has a network: %v, %v", all, err)
+	}
+	for _, home := range []string{"/home", "/root"} {
+		if in, err := os.ReadDir(home); err != nil || len(in) > 0 {
+			t.Fatalf("%s is not hidden: %d entries, %v", home, len(in), err)
+		}
+	}
+	setup := func(t *testing.T) (*bed, *provider) {
+		p := &provider{t: t}
+		srv := httptest.NewServer(p)
+		t.Cleanup(srv.Close)
+		b := newBed(t)
+		b.stop()
+		b.program = program
+		b.start()
+		b.h.env = []string{"ANTHROPIC_BASE_URL=" + srv.URL}
+		return b, p
+	}
+	call := func(tool, input string) string { return tool + " " + input }
+	done := call("run", `{"command":"printf %s '{\"outcome\":\"done\",\"title\":\"Fix it\"}' >\"$WORKLODE_RESULT\""}`)
+
+	t.Run("works", func(t *testing.T) {
+		b, p := setup(t)
+		b.open()
+		if n := len(p.asked()); n != 1 {
+			t.Errorf("the small request was %d", n)
+		}
+		p.follow(
+			call("write", `{"path":"a.txt","content":"one\ntwo\n"}`),
+			call("edit", `{"path":"a.txt","old":"two","new":"three"}`),
+			call("run", `{"command":"cat a.txt; env | grep -c OAUTH; seq 9000"}`),
+			call("run", `{"command":"git add -A && git commit -qm 'Fix it'"}`),
+			done)
+		tree := b.agent(5, 5_000_000, "not a script")
+		if s := b.ended(5); s.Result == nil || s.Result.Outcome != model.AgentDone {
+			t.Fatalf("the result is %+v", s.Result)
+		}
+		if got := read(t, filepath.Join(tree, "a.txt")); got != "one\nthree\n" {
+			t.Errorf("a.txt = %q", got)
+		}
+		asked := p.asked()[1:]
+		for i, q := range asked {
+			if !slices.Equal(q.tools, slices.Sorted(slices.Values(toolNames()))) || !strings.Contains(q.system, "The repository is in a sandbox on another machine") {
+				t.Errorf("request %d offers %v, and begins with %.300q", i, q.tools, q.system)
+			}
+		}
+		if last := asked[len(asked)-1]; len(asked) != 6 || !strings.Contains(last.all, `one\nthree\n0\n1\n2\n`) || !strings.Contains(last.all, "Some of it is left out here") {
+			t.Errorf("%d requests, the last\n%.3000s", len(asked), last.all)
+		}
+		if u, want := b.h.Usage(5), int64(6*(100*5+2000*10+3000/2+50*25)); u.SpentMicros != want || u.Stopped != "" {
+			t.Errorf("Usage = %+v, want %d", u, want)
+		}
+		if n := len(b.reported()); n != 2 {
+			t.Errorf("the session was reported %d times", n)
+		}
+	})
+	t.Run("goes on", func(t *testing.T) {
+		b, p := setup(t)
+		b.open()
+		p.follow(call("run", `{"command":"echo 1 >>a.txt; sleep 30"}`), call("run", `{"command":"echo 2 >>a.txt; git add -A; git commit -qm Count"}`), done)
+		tree := b.agent(5, 5_000_000, "not a script")
+		b.wait("a command runs", func() bool { _, err := os.Stat(filepath.Join(tree, "a.txt")); return err == nil })
+		b.h.Pause()
+		b.stop()
+		b.start()
+		b.h.env = []string{"ANTHROPIC_BASE_URL=" + p.at}
+		if _, err := b.h.Open(5, 5_000_000); err != nil {
+			t.Fatal(err)
+		}
+		b.status(5)
+		b.h.Resume()
+		p.limit(time.Now().Add(6 * time.Second).Truncate(time.Second))
+		if s := b.ended(5); s.Result == nil {
+			t.Fatal("it has no result")
+		}
+		if got := read(t, filepath.Join(tree, "a.txt")); got != "1\n2\n" {
+			t.Errorf("a.txt = %q", got)
+		}
+		last := p.asked()[len(p.asked())-1].all
+		if !strings.Contains(last, "You were cut off") || !strings.Contains(last, "Build the task.") {
+			t.Errorf("the last request was\n%.3000s", last)
+		}
+		if !strings.Contains(b.said(), "the plan's 5-hour limit is reached") {
+			t.Errorf("the runner said:\n%s", b.said())
+		}
+	})
+	t.Run("another login", func(t *testing.T) {
+		b, p := setup(t)
+		b.h.env = append(b.h.env, "ANTHROPIC_API_KEY=sk-ant-api03-made-up")
+		b.wait("it refuses", func() bool { return b.h.Plan().Stop != "" })
+		if n := len(p.asked()); n != 0 {
+			t.Errorf("the provider was asked %d times", n)
+		}
+		t.Log(b.h.Plan().Stop)
+	})
+	t.Run("extra usage", func(t *testing.T) {
+		b, p := setup(t)
+		p.headers = map[string]string{"anthropic-ratelimit-unified-overage-status": "allowed"}
+		b.wait("it stops", func() bool { return b.h.Plan().Stop != "" })
+		if got := b.h.Plan().Stop; !strings.Contains(got, "Extra usage is switched on") {
+			t.Errorf("Stop = %q", got)
+		}
+	})
+	t.Run("a login that is refused", func(t *testing.T) {
+		b, p := setup(t)
+		p.status = http.StatusUnauthorized
+		b.wait("it stops", func() bool { return b.h.Plan().Stop != "" })
+		if got := b.h.Plan().Stop; !strings.Contains(got, "Claude refuses the login") {
+			t.Errorf("Stop = %q", got)
+		}
+	})
+}
+
+// provider answers for the model, one step of a script after the other.
+type provider struct {
+	t       *testing.T
+	at      string
+	headers map[string]string
+	status  int
+
+	mu     sync.Mutex
+	steps  []string
+	until  time.Time
+	pasked []question
+}
+
+type question struct {
+	tools       []string
+	system, all string
+}
+
+func (p *provider) follow(steps ...string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.steps = steps
+}
+
+func (p *provider) limit(until time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.until = until
+}
+
+func (p *provider) asked() []question {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.pasked)
+}
+
+func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.at = "http://" + r.Host
+	if got := r.Header.Get("Authorization"); r.URL.Path != "/v1/messages" || got != "Bearer "+testLogin {
+		if r.Method != http.MethodHead {
+			p.t.Errorf("%s %s, with a login of %d characters", r.Method, r.URL, len(got))
+		}
+		http.Error(w, `{"type":"error","error":{"type":"not_found_error","message":"no"}}`, http.StatusNotFound)
+		return
+	}
+	var q struct {
+		Model    string
+		System   json.RawMessage
+		Tools    []struct{ Name string }
+		Messages []struct{ Content json.RawMessage }
+	}
+	if err := json.Unmarshal(body, &q); err != nil {
+		p.t.Error(err)
+	}
+	asked := question{system: string(q.System), all: string(body)}
+	for _, tool := range q.Tools {
+		// The program adds this one so that the provider keeps a cache. It does
+		// nothing, and the program does not list it either.
+		if tool.Name != "DeferredToolPlaceholder" {
+			asked.tools = append(asked.tools, tool.Name)
+		}
+	}
+	slices.Sort(asked.tools)
+	p.pasked = append(p.pasked, asked)
+
+	reset, state := time.Now().Add(2*time.Hour), "allowed"
+	if time.Now().Before(p.until) {
+		reset, state = p.until, "rejected"
+	}
+	for name, value := range map[string]string{
+		"status": state, "representative-claim": "five_hour", "reset": fmt.Sprint(reset.Unix()), "overage-status": "rejected",
+		"overage-disabled-reason": "org_level_disabled", "5h-utilization": "0.4", "5h-reset": fmt.Sprint(reset.Unix()), "5h-status": state,
+	} {
+		w.Header().Set("anthropic-ratelimit-unified-"+name, value)
+	}
+	for name, value := range p.headers {
+		w.Header().Set(name, value)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case p.status != 0:
+		w.WriteHeader(p.status)
+		io.WriteString(w, `{"type":"error","error":{"type":"authentication_error","message":"OAuth token is not valid"}}`)
+		return
+	case state == "rejected":
+		w.WriteHeader(http.StatusTooManyRequests)
+		io.WriteString(w, `{"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit."}}`)
+		return
+	}
+	results := 0
+	for _, m := range q.Messages {
+		results += strings.Count(string(m.Content), `"type":"tool_result"`)
+	}
+	block, delta, why := `{"type":"text","text":""}`, `{"type":"text_delta","text":"ready"}`, "end_turn"
+	if len(q.Tools) > 0 && results < len(p.steps) {
+		tool, input, _ := strings.Cut(p.steps[results], " ")
+		partial, _ := json.Marshal(input)
+		block = fmt.Sprintf(`{"type":"tool_use","id":"toolu_%d","name":"mcp__task__%s","input":{}}`, results, tool)
+		delta, why = fmt.Sprintf(`{"type":"input_json_delta","partial_json":%s}`, partial), "tool_use"
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	const used = `"input_tokens":100,"cache_creation_input_tokens":2000,"cache_read_input_tokens":3000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":2000}`
+	for _, e := range [][2]string{
+		{"message_start", fmt.Sprintf(`"message":{"id":"msg_%d","type":"message","role":"assistant","model":%q,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{%s,"output_tokens":1}}`, time.Now().UnixNano(), q.Model, used)},
+		{"content_block_start", `"index":0,"content_block":` + block},
+		{"content_block_delta", `"index":0,"delta":` + delta},
+		{"content_block_stop", `"index":0`},
+		{"message_delta", fmt.Sprintf(`"delta":{"stop_reason":%q,"stop_sequence":null},"usage":{"output_tokens":50}`, why)},
+		{"message_stop", `"z":0`},
+	} {
+		fmt.Fprintf(w, "event: %s\ndata: {\"type\":%q,%s}\n\n", e[0], e[0], e[1])
+	}
+}

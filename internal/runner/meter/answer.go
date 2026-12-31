@@ -33,3 +33,13 @@ func (a *Answer) Micros(prices Prices, day time.Time) (micros int64, unknown str
 	cost, unknown := a.r.price(prices, a.Model, cacheWrite1h, day)
 	return cost.micros(), unknown
 }
+
+// List is what tokens of a model cost at standard speed, in millionths of a
+// USD, rounded up. ok is false for a model without a price.
+func List(prices Prices, model string, t rates.Tokens, day time.Time) (micros int64, ok bool) {
+	p, ok := prices.Price(model, rates.Standard, day)
+	if !ok {
+		return 0, false
+	}
+	return toPico(p.Rates.Exact(t)).micros(), true
+}
