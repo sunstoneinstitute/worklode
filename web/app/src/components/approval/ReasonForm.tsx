@@ -7,6 +7,7 @@ import { actAnswered, useAimed } from "@/hooks/use-aimed"
 import { useRefusal } from "@/hooks/use-refusal"
 import { useSend } from "@/hooks/use-send"
 import { useWritten } from "@/hooks/use-written"
+import { Overtaken } from "./Overtaken"
 
 /**
  * A few words that go with an act: why changes are needed, what a change
@@ -100,23 +101,13 @@ export function ReasonForm({
           <Refusal error={failed} />
         </p>
       ) : null}
-      <div role="status" className="flex flex-col items-start gap-2 empty:hidden">
-        {overtaken ? (
-          <>
-            <p>This was changed while you were writing. The new text is above. Saving yours replaces it.</p>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                start(stored)
-                box.current?.focus()
-              }}
-            >
-              Use the new text instead
-            </Button>
-          </>
-        ) : null}
-      </div>
+      <Overtaken
+        theirs={overtaken ? stored : ""}
+        onUse={() => {
+          start(stored)
+          box.current?.focus()
+        }}
+      />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={sending}>
           {sending ? "Working…" : submit}

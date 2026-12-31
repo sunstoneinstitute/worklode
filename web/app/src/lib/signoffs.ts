@@ -97,6 +97,11 @@ export function waitsForMe(gate: PublishGate, submitter: string, me: WhoAmI) {
   return act === "sign-off" && !me.groups ? "" : act
 }
 
+/** What somebody called a sign-off, "" when nobody did: Worklode then gives it a lane like `by-hand/role:editors` (WL-REQ-1607) */
+export function laneName(lane = "") {
+  return /^by-hand(\/|$)/.test(lane) ? "" : lane
+}
+
 /** The sign-off a reason is about, `analysis/peer`: every such reason closes its first sentence with it */
 const LANE = /^((?:Waiting for|Changes were asked for by|Turned down by) .*?) \((.+)\)\.( Submit a new version\.)?$/
 
@@ -106,7 +111,7 @@ const LANE = /^((?:Waiting for|Changes were asked for by|Turned down by) .*?) \(
  * there is no version yet, and that the project is closed.
  */
 export function otherReasons(gate: PublishGate) {
-  const lanes = (gate.sign_offs ?? []).map((a) => a.lane ?? "")
+  const lanes = (gate.sign_offs ?? []).map((a) => laneName(a.lane))
   return (gate.reasons ?? [])
     .filter((r) => {
       const lane = LANE.exec(r)?.[2]
@@ -118,7 +123,7 @@ export function otherReasons(gate: PublishGate) {
 }
 
 /** A publish gate's reason without the names only the server uses: "Waiting for the editor to sign off." */
-function plainReason(reason: string) {
+export function plainReason(reason: string) {
   return asSentence(reason.replace(LANE, "$1.$3").replaceAll(/\bv(\d+)\b/g, "version $1"))
 }
 

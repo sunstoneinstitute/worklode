@@ -2,6 +2,7 @@ import { type ReactNode, useId, useRef, useState } from "react"
 import { perform } from "@/api/intake"
 import { useDecideVersion, useDeliverableVersions, useExplainImpact, useReportPublished, useVersionGate } from "@/api/stage"
 import { useMe } from "@/api/queries"
+import { Overtaken } from "@/components/approval/Overtaken"
 import { Button } from "@/components/ui/button"
 import { LoadError } from "@/components/ui/load-state"
 import { linkClass } from "@/components/view/app-link"
@@ -36,6 +37,7 @@ import { Moment } from "./Moment"
 import { More } from "./More"
 import { SubmitVersion } from "./SubmitVersion"
 import { WebLink } from "./WebLink"
+import { WithdrawnSignOffs } from "./WithdrawnSignOffs"
 import { ActForm, TextArea } from "./fields"
 import { useNames, useWho } from "./people"
 
@@ -149,6 +151,7 @@ export function DeliverablePath({
           <SubmitVersion deliverable={id} name={name} needsCommit={!!gate.needs_commit} onDone={settle} />
         </More>
 
+        <WithdrawnSignOffs gate={gate} />
         {(versions.data?.length ?? 0) > 1 ? <Earlier deliverable={id} versions={versions.data!.filter((v) => v.revision !== gate.version)} /> : null}
       </KeepRefusals>
     </li>
@@ -376,6 +379,9 @@ function ImpactQuestion({
   const { version: loaded, failed } = useUpstreamVersion(upstream?.deliverable, upstream?.revision)
   // One question stays open while what it is about moves on to newer versions
   const seen = useSeenVersion(question.subject_revision ?? "")
+  // The answer judges the explanation. The first one, and one the reader wrote here, is no news to them.
+  const [own, setOwn] = useState<string>()
+  const explanation = useSeenVersion(question.note ?? "", (since) => !since || !question.note || question.note === own)
   const approvers = approversOf(gate)
   const mine = approvers.includes(me.id ?? "")
   const mayAnswer = !!question.decide?.allowed
@@ -392,22 +398,26 @@ function ImpactQuestion({
   if (!mayAnswer) wait = asSentence(question.decide?.reason ?? "")
   else if (failed) wait = `You can answer once ${versionLabel(upstream?.revision)} of the ${upstreamName.toLowerCase()} has been read.`
   else if (!loaded) wait = `${newer} is loading. You can answer once it is on screen.`
-  else if (seen.changed) wait = "Read what changed first, then answer."
+  else if (seen.changed || explanation.changed) wait = "Read what changed first, then answer."
   const waiting = list(approvers.map(name)) || "someone who approved it"
+  let news = ""
+  if (loaded && seen.changed && (mayAnswer || mayExplain)) news = `${newer} came in while you had this open. Read what changed before you ${mayAnswer ? "answer" : "explain it"}.`
+  else if (!seen.changed && explanation.changed && mayAnswer) news = "Somebody changed what it means here while you had this open. Read it before you answer."
   return (
     <section aria-label={`Question about ${upstreamName}`} className="flex min-w-0 flex-col gap-3 rounded-card border border-divider-line/40 bg-secondary p-4">
       <h4 ref={heading} tabIndex={-1} className="font-medium outline-none">
         {title}
       </h4>
-      {(mayAnswer || mayExplain) && seen.changed && loaded ? (
+      {news ? (
         <div role="alert" className="flex flex-col items-start gap-2.5">
-          <p className="font-medium">{newer} came in while you had this open. Read what changed before you {mayAnswer ? "answer" : "explain it"}.</p>
+          <p className="font-medium">{news}</p>
           <Button
             type="button"
             variant="outline"
             className="px-4"
             onClick={() => {
               seen.markSeen()
+              explanation.markSeen()
               heading.current?.focus()
             }}
           >
@@ -425,7 +435,7 @@ function ImpactQuestion({
         ) : null}
       </div>
       {closed ? null : mayExplain ? (
-        <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
+        <ExplainImpact question={question} revision={seen.seen} onSend={setOwn} onDone={onDone} />
       ) : question.note || mine ? null : (
         <p>{asSentence(question.write_note?.reason ?? "")}</p>
       )}
@@ -458,12 +468,27 @@ function ImpactQuestion({
  * What a change means here, to write or to correct. Somebody else may write it,
  * or a newer change take it away, while this one is being written: the form
  * stays, and with it what was typed. `revision` is the change its writer has
- * read; the server refuses a note about an older one.
+ * read; the server refuses a note about an older one, and one that would
+ * replace a note which is not on the page yet.
  */
-function ExplainImpact({ question, revision, onDone }: { question: Question; revision: string; onDone: (free: FreeFocus) => void }) {
+function ExplainImpact({
+  question,
+  revision,
+  onSend,
+  onDone,
+}: {
+  question: Question
+  revision: string
+  /** Gets the note as it is sent, so the page knows it for the reader's own when it comes back */
+  onSend: (note: string) => void
+  onDone: (free: FreeFocus) => void
+}) {
   const explain = useExplainImpact()
   const id = useId()
+  const box = useRef<HTMLTextAreaElement>(null)
   const [typed, setTyped] = useState<string>()
+  /** The note that was there when its writer began to type */
+  const [from, setFrom] = useState("")
   const [checked, setChecked] = useState(false)
   // Open while there is no explanation, and folded away once the one saved here is on the page
   const [open, setOpen] = useState(!question.note)
@@ -475,7 +500,9 @@ function ExplainImpact({ question, revision, onDone }: { question: Question; rev
     setChecked(false)
     setOpen(false)
   }
-  const note = typed ?? question.note ?? ""
+  const stored = question.note ?? ""
+  const note = typed ?? stored
+  const overtaken = typed !== undefined && !explain.isPending && stored !== from && stored !== note.trim()
   return (
     <div className="flex min-w-0 flex-col items-start gap-3">
       {question.note ? (
@@ -498,19 +525,31 @@ function ExplainImpact({ question, revision, onDone }: { question: Question; rev
             setChecked(true)
             const text = note.trim()
             if (!text) return
-            return perform(explain, { id: question.id ?? 0, note: text, revision }, (free) => {
+            onSend(text)
+            return perform(explain, { id: question.id ?? 0, note: text, revision, note_sha256: question.note_sha256 }, (free) => {
               setSaved(true)
               onDone(free)
             })
           }}
         >
           <TextArea
+            ref={box}
             label="What does the change mean here?"
             hint={`${question.note ? "" : "Nobody can answer before this is written. "}For example: only one number in the table changes.`}
             rows={2}
             value={note}
-            onChange={setTyped}
+            onChange={(text) => {
+              if (typed === undefined) setFrom(stored)
+              setTyped(text)
+            }}
             error={checked && !note.trim() ? "Write what the change means for this deliverable." : undefined}
+          />
+          <Overtaken
+            theirs={overtaken ? stored : ""}
+            onUse={() => {
+              setTyped(undefined)
+              box.current?.focus()
+            }}
           />
         </ActForm>
       </div>

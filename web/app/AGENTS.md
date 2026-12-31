@@ -346,13 +346,23 @@ hold the decision instead (`useSeenVersion`) until the reader says that they rea
 the change.
 
 Every decision on an approval goes through `decideApproval`
-(`src/api/approvals.ts`), whatever it is about. It takes the approval as the page
-showed it and sends the hash of the decision that stood on it (`decision_sha256`).
-So nobody's decision is replaced unless its next writer saw it, and a refusal says
-who decided what, and why. Give a `TwoStepButton` that decides that hash in its
+(`src/api/approvals.ts`), whatever it is about: a review, a deliverable, an impact
+review, an idea's dossier. It takes the approval as the page showed it and sends
+the hash of the decision that stood on it (`decision_sha256`). So nobody's
+decision is replaced unless its next writer saw it, and a refusal says who
+decided what, and why. Give a `TwoStepButton` that decides that hash in its
 `subject` too, or hold the decision until the reader has read the other one.
+An approval can also go while it is open on a page: withdrawn by hand, or not asked
+for any more after somebody's answer. The refusal says so. It outlives the row like
+any other, and the approval's own page stays to read (`isGone`).
 
-The task form sends a changed title with the one its writer read (`asRead` of
+A text that several people may write, an impact note, goes with the hash of the
+one that stands above its form, or of none (`note_sha256`), so nobody replaces
+words they have not seen. `Overtaken` says beside the form when somebody else's
+came in, and what was typed stays. The answer to an impact review judges that
+note, so it sends the same hash, and every place that takes the answer shows the
+note. The viewer's own note, sent from the same page, counts as read. The task
+form sends a changed title with the one its writer read (`asRead` of
 `SchemaForm`). The mocks refuse an act that does not say what it is about
 (`src/mocks/as-read.ts`).
 
@@ -524,6 +534,12 @@ Rules they share:
   again.
 - Every version comes with an https link. Those from before that rule may have
   none, so a page shows the link only when there is one.
+- A project's Deliverables page shows each deliverable's version and sign-offs
+  under its name (`DeliverableStanding`), on an investigation only.
+- A closed project offers no act. `useProjectClosed` (`src/api/stage.ts`) says
+  so to a page that is not about the stages, such as the task list. What an
+  investigation delivers is changed by its Crew or an administrator only:
+  `usePlanLock` says whether the viewer may, and `PlanNote` why not.
 
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
 (`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows

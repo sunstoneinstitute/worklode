@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import { toast } from "sonner"
 import { type Deliverable, useReportDeliverable } from "@/api/planning"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -8,6 +8,7 @@ import { People } from "@/components/view/names"
 import { Row } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { versionLabel } from "@/lib/signoffs"
 
 /** What was last reported about a deliverable; one nobody reported on is only declared */
 export function DeliverableState({ state }: { state?: string }) {
@@ -19,7 +20,24 @@ export function DeliverableState({ state }: { state?: string }) {
  * reported about it. A person's report is marked, so that a claim never reads
  * as a checked fact (WL-RULE-121).
  */
-export function DeliverableRow({ deliverable: d, states, marked }: { deliverable: Deliverable; states: string[]; marked?: boolean }) {
+export function DeliverableRow({
+  deliverable: d,
+  states,
+  marked,
+  version = d.version,
+  readOnly,
+  children,
+}: {
+  deliverable: Deliverable
+  states: string[]
+  marked?: boolean
+  /** The version the row shows, which a report is about */
+  version?: string
+  /** The viewer cannot report on it */
+  readOnly?: boolean
+  /** What the project's review flow says about it, under its name */
+  children?: ReactNode
+}) {
   return (
     <Row
       id={d.id}
@@ -42,11 +60,12 @@ export function DeliverableRow({ deliverable: d, states, marked }: { deliverable
             ) : null}
             <Time value={d.created_at} />
           </p>
-          <ReportControl id={d.id ?? ""} name={d.name ?? ""} states={states} />
+          {readOnly ? null : <ReportControl id={d.id ?? ""} name={d.name ?? ""} version={version} states={states} />}
         </>
       }
     >
       <p className="font-medium wrap-anywhere">{d.name}</p>
+      {children}
       <p className="flex flex-wrap gap-x-3 gap-y-1 text-text-primary/75">
         <span className="font-mono text-xs leading-5">{d.id}</span>
       </p>
@@ -73,11 +92,11 @@ function Address({ label, value }: { label: string; value: string }) {
 }
 
 /** Files the state a person sees. The server may refuse it, and its words show beside the button. */
-function ReportControl({ id, name, states }: { id: string; name: string; states: string[] }) {
+function ReportControl({ id, name, version, states }: { id: string; name: string; version?: string; states: string[] }) {
   const [state, setState] = useState(states[0] ?? "")
   const report = useReportDeliverable()
   async function send() {
-    await report.mutateAsync({ id, state })
+    await report.mutateAsync({ id, state, version })
     toast.success(`Reported ${id} as ${state}`)
   }
   return (
@@ -94,7 +113,7 @@ function ReportControl({ id, name, states }: { id: string; name: string; states:
           ))}
         </SelectContent>
       </Select>
-      <TwoStepButton variant="outline" confirm={`Report ${id} as ${state}`} onConfirm={send}>
+      <TwoStepButton subject={version} variant="outline" confirm={`Report ${version ? `${versionLabel(version)} of ${id}` : id} as ${state}`} onConfirm={send}>
         Report
       </TwoStepButton>
     </div>

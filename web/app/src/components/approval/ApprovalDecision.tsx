@@ -43,11 +43,30 @@ const IMPACT: Act[] = [
  * `follow` takes what stands now: while the page still loads, and always on one
  * that shows the text itself. An earlier decision is on the page beside the
  * buttons, so the one it replaces is what stood when its form opened.
+ *
+ * The answer to an impact review judges its note, which the page shows. It goes
+ * with the note that stood there first, also when another came in since. One
+ * that the viewer wrote here (`ownNote`) they have read.
  */
-export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }: { approval: Approval; atEnd?: boolean; follow?: boolean; onDecided?: () => void }) {
+export function ApprovalDecision({
+  approval,
+  atEnd,
+  follow = false,
+  ownNote,
+  onDecided,
+}: {
+  approval: Approval
+  atEnd?: boolean
+  follow?: boolean
+  ownNote?: string
+  onDecided?: () => void
+}) {
   const decide = useDecideApproval()
   // Until there is a version nobody has read one, and the first is what they read
   const [read, takeNewest] = useAsRead(approval, follow || !approval.subject_revision)
+  // Nobody can answer before there is a note, so the first one is what they read
+  const [noteRead, takeNewestNote] = useAsRead(approval.note_sha256, follow || !approval.note)
+  const note_sha256 = approval.note && approval.note === ownNote ? approval.note_sha256 : noteRead
   /** The act whose form is open, and the decision that stood when it opened; none after a refusal that said what stands now */
   const [asking, setAsking] = useState<{ act: Act; stood?: string } | null>(null)
   const decision_sha256 = asking?.stood ?? approval.decision_sha256
@@ -66,13 +85,14 @@ export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }:
   async function send(act: Act, note?: string) {
     const { subject_revision, text_sha256 } = read
     try {
-      await whenThrough(decide.mutateAsync({ approval: { ...approval, subject_revision, text_sha256, decision_sha256 }, verdict: act.verdict, note }), () => {
+      await whenThrough(decide.mutateAsync({ approval: { ...approval, subject_revision, text_sha256, note_sha256, decision_sha256 }, verdict: act.verdict, note }), () => {
         toast.success(`${act.done} ${what}`)
         setAsking((now) => (now?.act === act ? null : now))
       })
     } catch (error) {
       if (error instanceof HttpError && error.changed) {
         takeNewest()
+        takeNewestNote()
         setAsking((now) => now && { act: now.act })
       }
       throw error
@@ -106,7 +126,7 @@ export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }:
           ) : (
             <TwoStepButton
               key={act.verdict}
-              subject={`${read.subject_revision} ${decision_sha256 ?? ""}`}
+              subject={`${read.subject_revision} ${note_sha256 ?? ""} ${decision_sha256 ?? ""}`}
               variant={act.ask ? "outline" : "default"}
               confirm={`${act.label === "Approve" ? "Approve" : "Confirm the decision on"} ${what}`}
               disabledReason={refused}

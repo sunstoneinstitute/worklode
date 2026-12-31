@@ -2,13 +2,14 @@ import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent, { type UserEvent } from "@testing-library/user-event"
 import { getResponse, http, HttpResponse } from "msw"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { decisionSha } from "@/mocks/as-read"
+import { decisionSha, shaOf } from "@/mocks/as-read"
 import { handlers } from "@/mocks/all"
 import { db } from "@/mocks/db"
-import { type Investigation, decideVersion, enterStage, investigations, submitVersion } from "@/mocks/investigation"
+import { type Investigation, decideVersion, enterStage, investigations, newApproval, submitVersion } from "@/mocks/investigation"
 import { server } from "@/mocks/node"
 import { seedExampleProject } from "@/mocks/pages/stage"
 import { actAs } from "@/mocks/people"
+import { withdraw } from "@/mocks/signoffsbyhand"
 import { renderApp } from "@/test/render"
 
 // ingerid leads the example project; tomas, liv, anaya, jonas and marit are its people
@@ -314,6 +315,23 @@ describe("closing", () => {
     expect(screen.queryByText(/Submit a new version|Go back|Report as published/)).not.toBeInTheDocument()
   })
 
+  it("leaves the tasks to read, done ones too, and offers no new one", async () => {
+    signEverythingOff()
+    publishEverything()
+    inStage("research", "report", "story", "distribution")
+    db.tasks.find((t) => t.project === "pfas")!.state = "completed"
+    actAs("ingerid")
+    const { queryClient } = await open()
+    expect(await screen.findByRole("textbox", { name: "New task title" })).toBeInTheDocument()
+    project.closed = { at: "2026-12-04T10:00:00Z", by: "ingerid" }
+    await act(() => queryClient.invalidateQueries())
+    await next("Nothing: this project is closed")
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "New task title" })).not.toBeInTheDocument())
+    const row = within((await screen.findByRole("link", { name: "PFAS-1" })).closest("tr")!)
+    await waitFor(() => expect(row.getByText("Completed")).toBeInTheDocument())
+    expect(row.queryByRole("button")).not.toBeInTheDocument()
+  })
+
   it("asks twice when nothing is left open", async () => {
     const user = userEvent.setup()
     signEverythingOff()
@@ -469,6 +487,41 @@ describe("signing off a version", () => {
     expect(field).not.toBeInTheDocument()
   })
 
+  /** A sign-off somebody asked for beside the review flow's */
+  function askedOf(fields: Parameters<typeof newApproval>[0]) {
+    const report = project.deliverables[REPORT]
+    const row = newApproval({ entity_kind: "deliverable", entity_id: report.id, lane: "legal", subject_revision: "v1", created_by: "tomas", ...fields })
+    report.approvals.push(row)
+    return row
+  }
+
+  it("lets the person a sign-off was asked of give it, whatever their role, and nobody else", async () => {
+    const user = userEvent.setup()
+    const row = askedOf({ required_actor: "liv" })
+    actAs("jonas")
+    const { queryClient } = await open()
+    const report = await card("Scientific report")
+    expect(await report.findByText("Waiting for Liv Dahl.")).toBeInTheDocument()
+    expect(report.queryByRole("form", { name: /^Reviewer sign-off/ })).not.toBeInTheDocument()
+    actAs("liv")
+    await act(() => queryClient.invalidateQueries())
+    const form = within(await report.findByRole("form", { name: "Reviewer sign-off of Scientific report" }))
+    await user.click(form.getByRole("button", { name: "Approve version 1" }))
+    expect(await report.findByText(/Liv Dahl approved it/)).toBeInTheDocument()
+    expect(row).toMatchObject({ state: "approved", resolving_actor: "liv" })
+  })
+
+  it("asks for a sign-off added by hand again on the next version, given or not", async () => {
+    askedOf({ required_actor: "liv" })
+    askedOf({ lane: "method", required_role: "data-scientists", state: "approved", resolving_actor: "liv", resolved_at: "2026-11-07T10:00:00Z" })
+    submitAs("ingerid", REPORT, "Draft 2")
+    actAs("tomas")
+    await open()
+    const report = await card("Scientific report")
+    expect(await report.findByText("Waiting for Liv Dahl.")).toBeInTheDocument()
+    expect(report.getByText("Waiting for a Data Scientist.")).toBeInTheDocument()
+  })
+
   it("empties the note once changes are asked for, and folds the form away", async () => {
     const user = userEvent.setup()
     actAs("jonas")
@@ -590,7 +643,7 @@ describe("signing off a version", () => {
     const question = explained()
     actAs("anaya")
     decideVersion(project, methodology, question, {
-      verdict: "request_changes", note: "Look at table 2.", revision: question.subject_revision, decision_sha256: decisionSha(question),
+      verdict: "request_changes", note: "Look at table 2.", revision: question.subject_revision, note_sha256: shaOf(question.note), decision_sha256: decisionSha(question),
     })
     actAs("jonas")
   }
@@ -632,6 +685,26 @@ describe("signing off a version", () => {
     expect(methodology.getByText("Look at table 2.", { selector: "blockquote" })).toBeInTheDocument()
     await user.click(methodology.getByRole("button", { name: "I have read it" }))
     expect(approve()).toBeEnabled()
+  })
+
+  it("keeps the reason and the words when the sign-off was withdrawn meanwhile", async () => {
+    const user = userEvent.setup()
+    const report = project.deliverables[REPORT]
+    const legal = newApproval({ entity_kind: "deliverable", entity_id: report.id, lane: "legal", required_role: "domain-experts", subject_revision: "v1", created_by: "tomas" })
+    report.approvals.push(legal)
+    actAs("jonas")
+    await open()
+    const shown = await card("Scientific report")
+    const row = within(within(shown.getByRole("list", { name: "Sign-offs of Scientific report" })).getAllByRole("listitem").at(-1)!)
+    await user.type(row.getByRole("textbox"), "Read all of it.")
+    actAs("tomas")
+    withdraw(report, legal, "The lawyer read it.")
+    actAs("jonas")
+    await user.click(row.getByRole("button", { name: "Approve version 1" }))
+    const says = /^Nothing was recorded, because Tomas Lind withdrew this sign-off of Scientific report after you read it: “The lawyer read it\.”/
+    expect(within(await shown.findByRole("region", { name: /^What you wrote under/ })).getByText("Read all of it.")).toBeInTheDocument()
+    expect(shown.getByText(says)).toBeInTheDocument()
+    expect(within(shown.getByRole("list", { name: "Sign-offs of Scientific report" })).queryAllByRole("listitem")).toHaveLength(3)
   })
 
   it("asks nobody to read a decision of their own, or one they cannot answer", async () => {
@@ -824,6 +897,43 @@ describe("a change to what a deliverable is built on", () => {
     expect(box).toHaveValue("Only the count")
   })
 
+  it("does not replace an explanation unseen when somebody else wrote or changed it, and shows both", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    const { queryClient } = await open()
+    const question = within((await card("Methodology")).getByRole("region", { name: "Question about Reproducible analysis" }))
+    const box = question.getByRole("textbox", { name: /^What does the change mean here/ })
+    const save = () => user.click(question.getByRole("button", { name: "Save the explanation" }))
+    const overtaken = "This was changed while you were writing. The new text is above. Saving yours replaces it."
+    await user.type(box, "Mine.")
+    const theirs = explained("Theirs.")
+    await save()
+    expect(await question.findByRole("alert")).toHaveTextContent(
+      "Nothing was recorded, because somebody wrote or changed this note after you read it. The page now has the newest version.",
+    )
+    expect(theirs.note).toBe("Theirs.")
+    expect(await question.findByText("Theirs.")).toBeInTheDocument()
+    expect(box).toBeVisible()
+    expect(box).toHaveValue("Mine.")
+    expect(question.getByText(overtaken)).toBeInTheDocument()
+    await save()
+    await waitFor(() => expect(box).not.toBeVisible())
+    expect(theirs.note).toBe("Mine.")
+    expect(question.queryByText(overtaken)).toBeNull()
+
+    // One that comes in by itself while they correct theirs is one click away
+    await user.click(question.getByRole("button", { name: "Change the explanation" }))
+    await user.type(box, " And more.")
+    explained("Theirs, again.")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    expect(await question.findByText(overtaken)).toBeInTheDocument()
+    expect(box).toHaveValue("Mine. And more.")
+    await user.click(question.getByRole("button", { name: "Use the new text instead" }))
+    expect(box).toHaveValue("Theirs, again.")
+    expect(box).toHaveFocus()
+    expect(question.queryByText(overtaken)).toBeNull()
+  })
+
   it("tells an approver whom the question waits for while nobody has explained the change", async () => {
     actAs("jonas")
     await open()
@@ -867,6 +977,40 @@ describe("a change to what a deliverable is built on", () => {
     expect(await methodology.findByText("Ready to publish")).toBeInTheDocument()
   })
 
+  it("takes no answer to an explanation that somebody changed, until the reader has read the new one", async () => {
+    const user = userEvent.setup()
+    const read = explained()
+    actAs("jonas")
+    const { queryClient } = await open()
+    const methodology = await card("Methodology")
+    const question = within(methodology.getByRole("region", { name: "Question about Reproducible analysis" }))
+    const yes = () => question.getByRole("button", { name: "Yes, it still holds" })
+    const sent = sentTo("POST", /\/approvals\/\d+\/decide$/)
+    await user.type(question.getByRole("textbox", { name: "Note" }), "Fine by me.")
+    explained("Table 2 loses two rows.")
+    await user.click(yes())
+    expect(await question.findByText(/^Nothing was decided, because somebody wrote or changed the note on what this change means after you read it\./)).toBeInTheDocument()
+    expect(read.state).toBe("awaiting")
+    const held = async (words: string) => {
+      expect(await question.findByText(words)).toBeInTheDocument()
+      expect(question.getByText("Somebody changed what it means here while you had this open. Read it before you answer.")).toBeInTheDocument()
+      expect(yes()).toBeDisabled()
+      expect(question.getByRole("textbox", { name: "Note" })).toHaveValue("Fine by me.")
+      await user.click(question.getByRole("button", { name: "I have read what changed" }))
+      expect(question.getByRole("heading", { level: 4 })).toHaveFocus()
+      expect(yes()).toBeEnabled()
+    }
+    await held("Table 2 loses two rows.")
+
+    // One that comes in by itself holds the answer before it is sent
+    explained("Table 2 loses three rows.")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    await held("Table 2 loses three rows.")
+    await user.click(yes())
+    expect(await methodology.findByText("Ready to publish")).toBeInTheDocument()
+    expect(await sent()).toEqual(["Only the count in section 2 moves.", "Table 2 loses three rows."].map((note) => expect.objectContaining({ note_sha256: shaOf(note) })))
+  })
+
   it.each([
     { state: "approved", note: "", says: /^Nothing was recorded, because Anaya Rao said after you read it that the approval of Methodology still holds\./ },
     { state: "changes_requested", note: "Look at table 2.", says: /^Nothing was recorded, because Anaya Rao said after you read it that the approval of Methodology no longer holds: “Look at table 2\.”/ },
@@ -903,6 +1047,26 @@ describe("a change to what a deliverable is built on", () => {
     expect(within(await methodology.findByRole("region", { name: /^What you wrote under/ })).getByText("Fine by me.")).toBeInTheDocument()
     expect(methodology.getByText(/^Nothing was recorded, because there is a new version of Methodology, so nobody has to answer this question any more\./)).toBeInTheDocument()
     expect(methodology.queryByRole("region", { name: "Question about Reproducible analysis" })).not.toBeInTheDocument()
+  })
+
+  it("asks nobody to read their own explanation, or the first one, before they answer", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    db.me.groups = ["science-leads"]
+    const { queryClient } = await open()
+    const methodology = await card("Methodology")
+    const question = within(methodology.getByRole("region", { name: "Question about Reproducible analysis" }))
+    const yes = () => question.findByRole("button", { name: "Yes, it still holds" })
+    const theirs = explained("Table 2 loses two rows.")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    expect(await yes()).toBeEnabled()
+    await user.type(question.getByRole("textbox", { name: /^What does the change mean here/ }), " No more than that.")
+    await user.click(question.getByRole("button", { name: "Save the explanation" }))
+    await waitFor(() => expect(theirs.note).toBe("Table 2 loses two rows. No more than that."))
+    expect(await question.findByText(theirs.note!, { selector: "blockquote" })).toBeInTheDocument()
+    expect(question.queryByText(/while you had this open/)).not.toBeInTheDocument()
+    await user.click(await yes())
+    expect(await methodology.findByText("Ready to publish")).toBeInTheDocument()
   })
 
   it("says so when the change could not be read, and reads it again on request", async () => {
@@ -1091,12 +1255,33 @@ describe("submitting a version", () => {
     expect(report.queryByText(/not signed off yet/)).not.toBeInTheDocument()
   })
 
+  it("counts a sign-off added by hand until it is withdrawn, on the version it was asked for too", async () => {
+    inStage("research", "report", "story")
+    const waits = "Story + social is built on Scientific report, which is not signed off yet; finish that first."
+    const report = project.deliverables[REPORT]
+    signOffsOf(REPORT, "approved")
+    const legal = newApproval({ entity_kind: "deliverable", entity_id: report.id, lane: "legal", required_role: "publishers", subject_revision: "v1", created_by: "tomas", created_at: "2026-11-06T10:00:00Z" })
+    report.approvals.push(legal)
+    // It goes along to version 2, which asks for all of them again
+    submitAs("tomas", REPORT, "Draft 2")
+    expect(legal.subject_revision).toBe("v2")
+    actAs("tomas")
+    const { queryClient } = await open()
+    const story = await card("Story + social")
+    expect(story.getByText(waits)).toBeInTheDocument()
+
+    withdraw(report, legal, "The lawyer read it.")
+    await act(() => queryClient.invalidateQueries())
+    expect(await story.findByText("Submit the first version")).toBeInTheDocument()
+    expect(story.queryByText(waits)).not.toBeInTheDocument()
+  })
+
   it("waits again when a no opened the sign-offs of what it is built on", async () => {
     project.deliverables[REPORT].versions = []
     const question = explained()
     actAs("jonas")
     decideVersion(project, project.deliverables[METHODOLOGY], question, {
-      verdict: "request_changes", note: "Look at table 2.", revision: question.subject_revision, decision_sha256: decisionSha(question),
+      verdict: "request_changes", note: "Look at table 2.", revision: question.subject_revision, note_sha256: shaOf(question.note), decision_sha256: decisionSha(question),
     })
     actAs("ingerid")
     await open()
